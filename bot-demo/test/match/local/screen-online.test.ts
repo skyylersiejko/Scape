@@ -1,0 +1,206 @@
+// @vitest-environment happy-dom
+// Online mode: the screen is a view of the controller's state. No Willow and no
+// local timers; the countdown runs from state.deadline on the controller's
+// clock; the viewer's own expired waits go out as claimTimeout; refusals are a
+// toast; the opponent's name is always text.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { GameState } from '../../../src/types';
+import type { GameAction } from '../../../src/game/actions/types';
+import { createInitialGameState, getPlayerState } from '../../../src/game/engine';
+import { applyAction } from '../../../src/game/reducer';
+import { BotGameScreen } from '../../../src/screens/BotGameScreen';
+import { FakeOnlineController, HOSTILE, SEED, T, mount, user } from './fakes';
+
+const A = 'alice';
+const B = 'bob';
+const other = (s: GameState, uid: string) => (s.player1 === uid ? s.player2 : s.player1);
+
+function onlineGenesis(): GameState {
+  return createInitialGameState('match1', A, B, 100, 100, { seed: SEED, now: Date.now() });
+}
+
+/** Both Ancients chosen through the reducer with online rules: the turn player's replenish step. */
+function startedOnline(): GameState {
+  let s = onlineGenesis();
+  for (const [by, defId] of [[A, 'nest_of_swarm'], [B, 'misty_isle']] as const) {
+    const r = applyAction(s, by, { t: 'selectAncient', defId }, { now: Date.now(), online: true });
+    if (!r.ok) throw new Error(r.reason);
+    s = r.state;
+  }
+  return s;
+}
+
+let screen: BotGameScreen | null = null;
+
+function open(ctl: FakeOnlineController, opponentName = 'Rival'): HTMLElement {
+  screen = new BotGameScreen(user(ctl.viewerUid), () => {}, { controller: ctl, opponentName });
+  return mount(screen.getElement());
+}
+
+const q = (el: HTMLElement, sel: string) => el.querySelector<HTMLElement>(sel);
+/** Let act() promises and their notifications settle. */
+const settle = () => vi.advanceTimersByTimeAsync(0);
+const kinds = (acts: GameAction[]) => acts.map(a => a.t);
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: T });
+  vi.stubGlobal('confirm', () => true);
+  vi.stubGlobal('alert', () => {});
+  localStorage.clear();
+});
+
+afterEach(() => {
+  screen?.destroy();
+  screen = null;
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe('online mode', () => {
+  it('is the default for an online controller, and needs one', () => {
+    expect(() => new BotGameScreen(user(A), () => {}, { online: true })).toThrow(/needs its controller/);
+  });
+
+  it('the picker sends only the viewer\'s own pick and waits for the opponent\'s', async () => {
+    const ctl = new FakeOnlineController(onlineGenesis(), A);
+    const el = open(ctl, 'Bob');
+    q(el, '.ancient-select-card[data-id="misty_isle"]')!.click();
+    await settle();
+    expect(ctl.acts).toEqual([{ t: 'selectAncient', defId: 'misty_isle' }]);
+    expect(getPlayerState(ctl.state, B).ancient).toBeNull();
+    expect(q(el, '.ancient-selection-subtitle')!.textContent).toBe('Waiting for Bob to choose…');
+    // A second click sends nothing: the pick is made.
+    q(el, '.ancient-select-card[data-id="nest_of_swarm"]')!.click();
+    await settle();
+    expect(ctl.acts).toHaveLength(1);
+
+    ctl.arrive(B, { t: 'selectAncient', defId: 'nest_of_swarm' });
+    expect(q(el, '.ancient-selection-screen')).toBeNull();
+    expect(q(el, '.center-turn-label')).not.toBeNull();
+  });
+
+  it('makes no moves for the opponent and runs no local timers on their turn', async () => {
+    const s = startedOnline();
+    const ctl = new FakeOnlineController(s, other(s, s.currentTurn));
+    open(ctl);
+    await vi.advanceTimersByTimeAsync(120_000);
+    // Their early deadline ran out long ago: claiming it is not this screen's job.
+    expect(ctl.acts).toEqual([]);
+    expect(ctl.state).toBe(s);
+  });
+
+  it('renders the opponent\'s moves as they arrive', () => {
+    const s = startedOnline();
+    const them = s.currentTurn;
+    const ctl = new FakeOnlineController(s, other(s, them));
+    const el = open(ctl);
+    expect(q(el, '.center-phase-text')!.textContent).toBe('REPLENISH');
+    expect(ctl.arrive(them, { t: 'advancePhase' }).ok).toBe(true);
+    expect(q(el, '.center-phase-text')!.textContent).toBe('DRAW');
+  });
+
+  it('replenish and draw advance by claimTimeout after a beat, never by advancePhase', async () => {
+    const s = startedOnline();
+    const ctl = new FakeOnlineController(s, s.currentTurn);
+    const el = open(ctl);
+    await vi.advanceTimersByTimeAsync(900);
+    expect(ctl.acts).toEqual([]);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(kinds(ctl.acts)).toEqual(['claimTimeout']);
+    expect(ctl.state.phase).toBe('draw');
+    await vi.advanceTimersByTimeAsync(1300);
+    expect(kinds(ctl.acts)).toEqual(['claimTimeout', 'claimTimeout']);
+    expect(ctl.state.phase).toBe('play1');
+    expect(q(el, '.center-phase-text')!.textContent).toBe('PLAY 1');
+    // The main window is the priority timer's; nothing more until it runs out.
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(ctl.acts).toHaveLength(2);
+  });
+
+  it('counts down from state.deadline on the controller\'s clock and claims the timeout once at expiry', async () => {
+    const s = startedOnline();
+    const ctl = new FakeOnlineController(s, s.currentTurn);
+    // The server clock runs 4 s ahead of this machine's.
+    ctl.offset = 4_000;
+    const el = open(ctl);
+    const timer = () => q(el, '#priority-timer')!.textContent;
+    expect(s.deadline).toMatchObject({ kind: 'early', at: T + 10_000 });
+    expect(timer()).toBe('⏱ 6s · you');
+
+    // Through the early steps to the main window, then let its deadline run out.
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(ctl.state.phase).toBe('play1');
+    const main = ctl.state.deadline!;
+    expect(main.kind).toBe('main');
+    const seq = ctl.state.seq;
+    await vi.advanceTimersByTimeAsync(main.at - ctl.now() - 12_300);
+    expect(timer()).toBe('⏱ 13s · you');
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(ctl.state.seq).toBe(seq);
+    await vi.advanceTimersByTimeAsync(600);
+    // One claim; the reducer applied the main window's default (advance).
+    expect(ctl.state.seq).toBe(seq + 1);
+    expect(kinds(ctl.acts).filter(t => t === 'claimTimeout')).toHaveLength(3);
+    expect(kinds(ctl.acts).every(t => t === 'claimTimeout')).toBe(true);
+  });
+
+  it('shows the opponent\'s countdown under their name', () => {
+    const s = startedOnline();
+    const ctl = new FakeOnlineController(s, other(s, s.currentTurn));
+    const el = open(ctl, 'Bob');
+    expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 10s · Bob');
+  });
+
+  it('a refused move is a toast for this player and changes nothing', async () => {
+    const s = startedOnline();
+    const ctl = new FakeOnlineController(s, s.currentTurn);
+    const el = open(ctl);
+    await vi.advanceTimersByTimeAsync(3_000);
+    const before = ctl.state;
+    ctl.mode = { refuse: 'the server said no' };
+    q(el, '#btn-next-phase')!.click();
+    await settle();
+    expect(q(el, '#notice-toast')!.textContent).toContain('That move was not accepted: the server said no');
+    expect(ctl.state).toBe(before);
+    ctl.mode = 'throw';
+    q(el, '#btn-next-phase')!.click();
+    await settle();
+    expect(q(el, '#notice-toast')!.textContent).toContain('network down');
+    expect(ctl.state).toBe(before);
+  });
+
+  it('Done Blocking sends finishBlocks and the spacebar passes priority', async () => {
+    const s0 = startedOnline();
+    const turn = s0.currentTurn;
+    const me = other(s0, turn);
+    // Test setup: the opponent's blocks step, the viewer defending.
+    const ctl = new FakeOnlineController({ ...s0, phase: 'combat', combatStep: 'blocks', priorityPlayer: me }, me);
+    const el = open(ctl);
+    q(el, '#btn-done-blocks')!.click();
+    await settle();
+    expect(ctl.acts).toEqual([{ t: 'finishBlocks' }]);
+    expect(ctl.state.combatStep).toBe('pre-damage');
+
+    // The viewer holds priority on the opponent's main phase.
+    ctl.snapshot({ ...s0, phase: 'play1', combatStep: 'none', priorityPlayer: me });
+    expect(q(el, '#btn-pass-priority')).not.toBeNull();
+    document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space' }));
+    await settle();
+    expect(ctl.acts[1]).toEqual({ t: 'passPriority' });
+    expect(ctl.state.priorityPlayer).toBe(turn);
+  });
+
+  it('the opponent\'s name and a no-contest reason render as text', () => {
+    const s = startedOnline();
+    const ctl = new FakeOnlineController(s, other(s, s.currentTurn));
+    const el = open(ctl, HOSTILE);
+    expect(q(el, '.wp-label-opp')!.textContent).toBe(HOSTILE);
+    expect(q(el, '.center-turn-label')!.textContent).toContain(HOSTILE);
+    expect(q(el, '#priority-timer')!.textContent).toContain(HOSTILE);
+    expect(document.querySelector('img[src="x"]')).toBeNull();
+
+    ctl.snapshot(ctl.state, { why: HOSTILE });
+    expect(q(el, '#no-contest-overlay')!.textContent).toContain(HOSTILE);
+    expect(document.querySelector('img[src="x"]')).toBeNull();
+  });
+});
