@@ -173,7 +173,7 @@ describe('watchAbandon', () => {
     w2.dispose();
   });
 
-  it('an illegal claim (the viewer owes a discard) waits for the next head', async () => {
+  it('a claim the reducer refuses waits for the next head', async () => {
     const session = inPlay(first);
     const { w } = watch(session);
     session.setPresence({ on: false, at: T0 });

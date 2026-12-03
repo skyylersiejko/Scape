@@ -12,14 +12,15 @@
 // claimAbandon before both picks), for this client's own connection (offline,
 // the opponent's row may be stale), and for the applied state to reach the head;
 // they stop at maxSeq. Each claim is decided on one presence row and one head,
-// and sent with {ifSeq}. The reducer also refuses claimAbandon while the viewer
-// owes a discard: that attempt ends its key, and the claim is sent again on the
-// next head (the viewer's own timeout default discards, see deadlines.ts).
+// and sent with {ifSeq}. After both picks the reducer accepts claimAbandon
+// wherever it accepts concede, a forced discard owed by either player included.
+// A claim refused all the same is retried as claimer.ts describes, and once its
+// key is done it is sent again on the next head (the key names the head).
 //
 // While this claim is pending, deadlines.ts holds the viewer's own claim that
-// would end the match by AFK, so the countdown to claimAt holds. If that held
-// claim is the discard default, the viewer must discard by hand before this
-// claim can go out.
+// would end the match by AFK, so the countdown to claimAt holds. A held discard
+// default does not stop this claim: the reducer accepts claimAbandon while the
+// viewer owes a discard.
 import type { Uid } from '../../game/actions/types';
 import type { Limits, MatchHead, MatchPresenceValue, MatchResult } from '../../net/contract';
 import { hasResult } from './result';
