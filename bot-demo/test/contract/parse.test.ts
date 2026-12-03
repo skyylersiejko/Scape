@@ -253,6 +253,18 @@ describe('parseAction: rejections', () => {
     expect(parseAction({ t: 'declareAttackers', cardIds: long.slice(0, n), on: true }).ok).toBe(true);
   });
 
+  it('fits the documented worst cases with four-digit ids', () => {
+    const ids = Array.from({ length: ACTION_MAX_IDS }, (_, i) => `c${1000 + i}`);
+    const attack = { t: 'declareAttackers', cardIds: ids, on: false } as GameAction;
+    expect(encodeAction(attack)).toHaveLength(463);
+    expect(parseAction(attack).ok).toBe(true);
+    const pairs = Array.from({ length: 26 }, (_, i) => [`c${1000 + i}`, `c${2000 + i}`] as [string, string]);
+    const block: GameAction = { t: 'declareBlockers', pairs };
+    expect(encodeAction(block)).toHaveLength(501);
+    expect(parseAction(block).ok).toBe(true);
+    expect(parseAction({ t: 'declareBlockers', pairs: [...pairs, ['c1100', 'c2100']] })).toEqual({ ok: false, reason: 'too long' });
+  });
+
   it('rejects non-actions', () => {
     const inputs: unknown[] = [
       null,
