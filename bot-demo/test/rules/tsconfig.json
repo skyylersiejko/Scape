@@ -1,0 +1,10 @@
+{
+  "//": "Type-checks the rules suites and the generator they import: npx tsc -p test/rules (the root tsconfig only covers src).",
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "allowJs": true,
+    "checkJs": false
+  },
+  "include": ["./**/*.ts"]
+}
