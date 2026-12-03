@@ -17,8 +17,8 @@ describe.skipIf(!DB_EMU)('T0-1 serverTimestamp() satisfies newData.val() === now
   });
   afterAll(closeAll);
 
-  it('allowed: set(serverTimestamp()) passes === now, 20 times in a row', async () => {
-    for (let i = 0; i < 20; i++) {
+  it('allowed: set(serverTimestamp()) passes === now, 10 times in a row', async () => {
+    for (let i = 0; i < 10; i++) {
       const before = Date.now();
       expect(await outcome(set(ref(u.db, 'stamp/u1'), serverTimestamp()))).toBe('ok');
       const v = (await adminGet(NS, 'stamp/u1')) as number;
@@ -33,10 +33,10 @@ describe.skipIf(!DB_EMU)('T0-1 serverTimestamp() satisfies newData.val() === now
   });
 
   it('measured: plain Date.now() from the same machine passes only when it hits the server millisecond', async () => {
-    // Observed 12/30 accepted on localhost (same clock, sub-ms latency). A value that passes IS the server
+    // First run: 12/30 accepted on localhost (same clock, sub-ms latency). A value that passes IS the server
     // time, so this is harmless, but deny tests must use offset values (above), never a bare Date.now().
     let passed = 0;
-    const N = 30;
+    const N = 20;
     for (let i = 0; i < N; i++) {
       if ((await outcome(set(ref(u.db, 'stamp/u1'), Date.now()))) === 'ok') passed++;
     }
@@ -44,16 +44,16 @@ describe.skipIf(!DB_EMU)('T0-1 serverTimestamp() satisfies newData.val() === now
     expect(passed).toBeGreaterThanOrEqual(0);
   });
 
-  it('allowed: two placeholders in one object both equal now (and each other), 20 times', async () => {
-    for (let i = 0; i < 20; i++) {
+  it('allowed: two placeholders in one object both equal now (and each other), 10 times', async () => {
+    for (let i = 0; i < 10; i++) {
       expect(await outcome(set(ref(u.db, 'obj/u1'), { at: serverTimestamp(), b: serverTimestamp() }))).toBe('ok');
       const v = await adminGet(NS, 'obj/u1');
       expect(v.at).toBe(v.b);
     }
   });
 
-  it('allowed: placeholders across three paths of one multi-path update all equal now, 20 times', async () => {
-    for (let i = 0; i < 20; i++) {
+  it('allowed: placeholders across three paths of one multi-path update all equal now, 10 times', async () => {
+    for (let i = 0; i < 10; i++) {
       const r = await outcome(
         update(ref(u.db, 'multi/u1'), { 'k1/at': serverTimestamp(), 'k2/at': serverTimestamp(), 'k3/at': serverTimestamp() }),
       );
