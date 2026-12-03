@@ -40,7 +40,7 @@ import {
   matchPresencePath, moveUpdate, okPath, otherPlayer, parseActionKey, pickUpdate, presencePath, resultPath,
   setupPath, startUpdate, voidPath,
   type Limits, type MatchHead, type MatchId, type MatchMeta, type MatchPresenceValue, type MatchResult,
-  type MatchSetup, type Outcome, type SetupPick,
+  type MatchSetup, type Outcome, type ResultVoid, type SetupPick, type Stamped,
 } from '../../net/contract';
 import {
   commitFor, cryptoRandomBytes, deriveSeed, newSecret, nextSetupDeadline, revealMatchesCommit,
@@ -84,7 +84,11 @@ export interface OnlineMatchSessionOptions {
   readonly randomBytes?: RandomBytes;
   /** SHA-256 provider; defaults to crypto.subtle when present. null forces the JS SHA-256. */
   readonly digestProvider?: DigestProvider | null;
-  /** Write noshow, noreveal and noancient automatically when they fall due (default true). */
+  /**
+   * Write the rule-checked deadlines automatically when they fall due (default
+   * true): noshow, noreveal, noancient, maxseq, and stale only for a player who
+   * committed but lost the secret (see dueDeadline).
+   */
   readonly setupDeadlines?: boolean;
   /** Write ok automatically when the opponent's claim checks out (default true). */
   readonly autoConfirm?: boolean;
@@ -97,6 +101,9 @@ interface Waiter {
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** A rule-checked deadline write: a setup forfeit or void, or the stale or maxseq void. */
+type Deadline = SetupDeadline | { readonly kind: 'void'; readonly why: 'stale' | 'maxseq' };
 
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -885,6 +892,11 @@ export class OnlineMatchSession {
   private settle(): void {
     const result = this._result;
     if (!hasResult(result)) return;
+    // Our own result write (a move with its claim, a deadline, an ok) reaches the
+    // listeners before the server accepts it, and is taken back if refused: act
+    // on a result only once our write has settled (forgetting the secret,
+    // clearing the lock and finishing cannot be undone).
+    if (this.inFlightSeq !== null || this.busy.has('deadline') || this.busy.has('ok')) return;
     const me = this.viewerUid;
     if (!this.done.has('secret-forgotten')) {
       this.done.add('secret-forgotten');
@@ -947,13 +959,16 @@ export class OnlineMatchSession {
     let wake = Number.POSITIVE_INFINITY;
     const meta = this._meta!;
 
-    // Setup deadlines (noshow, noreveal, noancient), automatic.
-    if (this.autoDeadlines && !hasResult(this._result) && !this._head) {
-      const plan = nextSetupDeadline(meta, this._setup, this.viewerUid, this.limits, false);
+    // Rule-checked deadlines, automatic: the setup's noshow, noreveal and
+    // noancient; a full log (maxseq), which nobody could finish; and stale only
+    // for a lost secret. Never stale otherwise: TEST_LIMITS make every match
+    // stale after 10 s.
+    if (this.autoDeadlines && !hasResult(this._result)) {
+      const plan = this.dueDeadline();
       if (plan) {
         const due = Math.max(plan.at + DEADLINE_MARGIN_MS, this.deadlineRetryAt);
         if (now >= due && !this.busy.has('deadline') && this.deadlineTries < DEADLINE_MAX_TRIES) {
-          this.writeSetupDeadline(plan.deadline);
+          this.writeDeadline(plan.deadline);
         } else {
           wake = Math.min(wake, due);
         }
@@ -982,13 +997,38 @@ export class OnlineMatchSession {
     this.setWake(wake);
   }
 
-  private writeSetupDeadline(deadline: SetupDeadline): void {
+  /** The next rule-checked deadline this player may write, and when (server time). */
+  private dueDeadline(): { readonly deadline: Deadline; readonly at: number } | null {
+    const meta = this._meta!;
+    const head = this._head;
+    if (!head) {
+      const setup = nextSetupDeadline(meta, this._setup, this.viewerUid, this.limits, false);
+      if (setup) return setup;
+      // Committed, but the secret is lost (missing here, or not the committed
+      // one) and never revealed: no setup deadline can apply to this player, and
+      // an opponent who left will not claim noreveal. Only stale ends the match.
+      const lost = this._secretStatus === 'missing' || this._secretStatus === 'mismatch';
+      if (lost && this.phase === 'handshake' && !this._setup.r?.[this.viewerUid]) {
+        return { deadline: { kind: 'void', why: 'stale' }, at: meta.at + this.limits.staleMatchMs };
+      }
+      return null;
+    }
+    // A full log: no move fits (the head rule caps seq at maxSeq), so only the
+    // maxseq void ends the match. Either player writes it, once caught up.
+    if (head.seq >= this.limits.maxSeq && this.inFlightSeq === null && this.applied === head.seq) {
+      return { deadline: { kind: 'void', why: 'maxseq' }, at: 0 };
+    }
+    return null;
+  }
+
+  private writeDeadline(deadline: Deadline): void {
     const me = this.viewerUid;
     this.deadlineTries += 1;
     void this.task('deadline', async () => {
       const db = this.db;
       if (deadline.kind === 'void') {
-        await db.set(db.ref(this.client.db, voidPath(this.mid)), { why: deadline.why, by: me, at: db.serverTimestamp() });
+        const v: Stamped<ResultVoid> = { why: deadline.why, by: me, at: db.serverTimestamp() };
+        await db.set(db.ref(this.client.db, voidPath(this.mid)), v);
       } else {
         await db.set(db.ref(this.client.db, claimPath(this.mid)), { w: me, why: 'noreveal', by: me, at: db.serverTimestamp() });
       }
