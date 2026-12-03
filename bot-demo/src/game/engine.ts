@@ -582,7 +582,8 @@ export function advancePhase(state: GameState, uid: string): GameState {
       // from the stack. Returning early from this block is safe because the code below
       // only initialises non-combat phase transitions (replenish / draw).
       const resolution = state.stack.length > 0 ? resolveStack(state) : { state, stopped: false };
-      // A zero during the resolution stops it, and the phase stays where it is (E3).
+      // A zero during the resolution stops it, and a completed win ends the game: either
+      // way the phase stays where it is (E3).
       if (resolution.stopped) return resolution.state;
       const resolved = resolution.state;
       const ps = getPlayerState(resolved, uid);
@@ -834,13 +835,14 @@ export function resolveTopOfStack(state: GameState): GameState {
   return checkWinConditions(next, hit);
 }
 
-/** A resolved stack; `stopped` when the resolution ended early (zero-WP plan E3). */
+/** A resolved stack; `stopped` when the game must stay where the resolution left it (zero-WP plan E3). */
 interface Resolution {
   state: GameState;
   /**
-   * The zero rule acted (a final-blow window opened, or a player at zero lost), or a
-   * window's stack resolved and the window was decided. The resolution then stopped
-   * where it was, and the caller must not move the phase or the turn on.
+   * The caller must not move the phase or the turn on. Either the resolution stopped
+   * where it was, because the zero rule acted (a final-blow window opened, or a player at
+   * zero lost) or a window's stack resolved and the window was decided; or it completed a
+   * win (C3) and the game is over.
    */
   stopped: boolean;
 }
@@ -859,9 +861,13 @@ interface Resolution {
  * the history) and the priority reset (a window keeps the striker's priority). After the
  * entries, only the Double Cancel Spike ritual's +2 can still bring a player to zero:
  * one that was at 1 or more until then. That zero is checked after the rituals and
- * skips STACK WAR, the history clear and the priority reset in the same way. A
- * completed win (C3: Grow's tenth landscape) does not stop the resolution; the win check
- * simply never decides again, and the end reason it recorded with the winner stays.
+ * skips STACK WAR, the history clear and the priority reset in the same way.
+ *
+ * A completed win (C3: Grow's tenth landscape) does not stop the resolution: the cards
+ * under it still resolve, the win check never decides again, and the end reason it
+ * recorded with the winner stays. The game is over, though, so the resolution reports
+ * `stopped`, and endTurn and advancePhase into combat leave the turn and the phase
+ * where they are.
  *
  * Inside an open window the stack resolves in full with no zero checks (4.0 step 1), and
  * then the window is decided (decideFinalBlow), with no stack rituals and no STACK WAR.
@@ -905,7 +911,8 @@ function resolveStack(state: GameState): Resolution {
   // The stack is gone, so the window that was open over it is gone too and
   // priority returns to the turn player.
   next = { ...next, stackHistoryPlays: [], stackWarPlayer: undefined };
-  return { state: resetPriority(next, next.currentTurn), stopped: false };
+  // A win completed during the resolution ends the game: the turn and the phase stay.
+  return { state: resetPriority(next, next.currentTurn), stopped: !!next.winner && !state.winner };
 }
 
 export function resolveEntireStack(state: GameState): GameState {
@@ -1336,7 +1343,8 @@ function endTurn(state: GameState): GameState {
 
   // Resolve any pending stack items before ending the turn so beings enter the battlefield
   const resolution = state.stack.length > 0 ? resolveStack(state) : { state, stopped: false };
-  // A zero during the resolution stops it, and the turn stays with this player (E3).
+  // A zero during the resolution stops it, and a completed win ends the game: either way
+  // the turn stays with this player (E3).
   if (resolution.stopped) return resolution.state;
 
   let next = resolution.state;
@@ -1440,9 +1448,10 @@ interface Judged {
  *
  * A decision sets `winner` and `endReason` together, as decideFinalBlow does: 'finalBlow'
  * (step 2), 'landscapes' or 'imagination' (step 3), 'life' (step 4). Only a zero stops the
- * resolution it happens in, so the entries under a completed win still resolve; with the
- * reason recorded here, their damage (or a payer left at 0 WP over the stack) cannot turn
- * it into another reason, as the reducer's engineEndReason, which reads the final WP, would.
+ * resolution it happens in, so the entries under a completed win still resolve (the turn
+ * and the phase stay, see resolveStack); with the reason recorded here, their damage (or a
+ * payer left at 0 WP over the stack) cannot turn it into another reason, as the reducer's
+ * engineEndReason, which reads the final WP, would.
  */
 function judge(state: GameState, hit: readonly string[], settled: boolean): Judged {
   if (state.winner || finalBlowStriker(state)) return { state, zero: false };

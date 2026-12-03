@@ -232,6 +232,33 @@ describe.each(MODES)('C3, %s: a completed win keeps the reason that decided it',
   });
 });
 
+// A win completed while the stack resolves for an advance ends the game there: endTurn
+// and advancePhase into combat leave the turn and the phase where they are (zero-WP plan
+// E3; review of 584d49ab). Local only: online, neither advance is accepted over a stack.
+describe('C3, local: a win completed while an advance resolves the stack', () => {
+  it.each([P1, P2])('%s lands its tenth landscape as it ends its turn: the turn stays, and no new turn starts after the win', (me) => {
+    let s = patchPlayer(turnState(me, me, { phase: 'end' }), me, {
+      willPower: 3, battlefield: landscapes(me, 9), hand: [card(id(me, 50), 'grow', me)],
+    });
+    s = step(s, me, { t: 'playCard', cardId: id(me, 50) }, local()).state;
+    s = step(s, other(me), { t: 'passPriority' }, local()).state;
+    const { state, events } = step(s, me, { t: 'advancePhase' }, local());
+    expect(outcome(state, me)).toEqual({ winner: 'me', why: 'landscapes' });
+    expect([state.phase, state.currentTurn, state.turnNumber, landsOf(state, me)]).toEqual(['end', me, s.turnNumber, 10]);
+    expect(state.log.slice(-2)).toEqual([`${me} WINS!`, 'Grow resolved.']);
+    expect(events.filter(e => e.k === 'gameOver')).toEqual([{ k: 'gameOver', winner: me, why: 'landscapes' }]);
+  });
+
+  it.each([P1, P2])('%s lands its tenth landscape as it advances from play1 into combat: the phase stays play1', (me) => {
+    let s = patchPlayer(turnState(me), me, { willPower: 3, battlefield: landscapes(me, 9), hand: [card(id(me, 50), 'grow', me)] });
+    s = step(s, me, { t: 'playCard', cardId: id(me, 50) }, local()).state;
+    const { state } = step(s, me, { t: 'advancePhase' }, local());
+    expect(outcome(state, me)).toEqual({ winner: 'me', why: 'landscapes' });
+    expect([state.phase, state.combatStep, state.currentTurn, state.turnNumber]).toEqual(['play1', 'none', me, s.turnNumber]);
+    expect(state.log.slice(-2)).toEqual([`${me} WINS!`, 'Grow resolved.']);
+  });
+});
+
 describe('C3 online: the move that ends the game carries the claim', () => {
   it('seat b resolves the Grow it paid its last WP for: the pass claims the game for seat b', () => {
     const r = prepareMove(growOnStack(P2, online()), P2, { t: 'passPriority' }, { mid: MID, seq: 3, now: T0 });
