@@ -7,8 +7,10 @@ import {
 } from '../game/engine';
 import { WillowAI } from '../game/ai';
 import type { GameAction } from '../game/actions/types';
+import { isStarted } from '../game/pending';
 import { LocalBotController } from '../match/LocalBotController';
-import type { MatchUpdate } from '../match/MatchController';
+import type { ActResult, MatchController, MatchUpdate } from '../match/MatchController';
+import { esc } from '../ui/escape';
 const BOT_SP_REWARD = 10;
 const BOT_WIN_LIMIT = 3;
 
@@ -23,6 +25,10 @@ const BOT_RESPONSE_MS = 1200;
 const BOT_AUTO_PASS_MS = 1500;
 /** Auto-advance delay for the mechanical replenish / draw steps. */
 const EARLY_PHASE_AUTO_MS = 1000;
+/** Online: how often the countdown repaints and the viewer's own deadline is checked. */
+const ONLINE_TICK_MS = 250;
+/** Online: a timeout claim that changed nothing (lost, or refused) is sent again after this. */
+const CLAIM_RETRY_MS = 5000;
 /** Watchdog interval for the "bot is stuck holding priority" safety net. */
 const SANITY_CHECK_MS = 3000;
 
@@ -57,14 +63,48 @@ type NavCallback = (screen: string, data?: Record<string, unknown>) => void;
  */
 type ApplyMode = 'set' | 'commit' | 'quiet';
 
+/** The optional third constructor argument. */
+export interface BotGameScreenOptions {
+  /**
+   * The match to show. Default: a new local game against Willow. A local game
+   * needs a LocalBotController, through which Willow moves as its own player.
+   */
+  controller?: MatchController;
+  /**
+   * Online mode: the opponent is another client. Willow, the local timers,
+   * pause and phase stops are off; the countdown runs from `state.deadline` on
+   * the controller's clock, and the viewer's own timeouts (the 1 s auto-advance
+   * of replenish and draw included) are sent as claimTimeout. Default: true when
+   * the controller's kind is 'online'.
+   */
+  online?: boolean;
+  /** The opponent's display name online (their presence name). Shown as text only. */
+  opponentName?: string;
+}
+
 export class BotGameScreen {
   private container: HTMLElement;
   private currentUser: User;
   private readonly onNav: NavCallback;
   // The controller owns the game state. `gameState` is the state this screen
   // last took in (rendered and scheduled against), as master's field was.
-  private readonly ctl: LocalBotController;
+  private readonly ctl: MatchController;
+  /** The local controller (both seats move through it at once); null online. */
+  private readonly local: LocalBotController | null;
+  private readonly online: boolean;
+  /** The player this screen renders for and moves as: the controller's viewer. */
+  private readonly viewerUid: string;
+  /** The opponent's display name online. */
+  private readonly opponentName: string;
   private readonly unsubscribe: () => void;
+  /** Online: repaints the countdown and claims the viewer's own timeouts. */
+  private onlineTickId: ReturnType<typeof setInterval> | null = null;
+  /** Online: the last timeout claim, by state seq and match-clock time (one per state, retried). */
+  private lastClaim: { seq: number; at: number } | null = null;
+  /** Online: when this screen first saw the viewer's current replenish/draw step. */
+  private earlySeen: { seq: number; at: number } | null = null;
+  /** Online: why the match ended as no contest, once it has. */
+  private noContest: string | null = null;
   /** How the notification of the move in flight is taken; null: not our move ('set'). */
   private applyMode: ApplyMode | null = null;
   /** A discard modal is scheduled (scheduleDiscardModal). */
@@ -144,24 +184,41 @@ export class BotGameScreen {
   // Willow AI
   private willow: WillowAI;
 
-  constructor(currentUser: User, onNav: NavCallback) {
+  constructor(currentUser: User, onNav: NavCallback, opts: BotGameScreenOptions = {}) {
     this.currentUser = currentUser;
     this.onNav = onNav;
     this.container = document.createElement('div');
     this.container.className = 'game-screen';
 
-    this.ctl = new LocalBotController(
-      createInitialGameState('local_bot_game', currentUser.uid, BOT_UID), currentUser.uid,
-    );
+    const injected = opts.controller;
+    this.online = opts.online ?? injected?.kind === 'online';
+    if (this.online) {
+      if (!injected) throw new Error('BotGameScreen: an online game needs its controller');
+      this.local = null;
+      this.ctl = injected;
+    } else {
+      const local = injected ?? new LocalBotController(
+        createInitialGameState('local_bot_game', currentUser.uid, BOT_UID), currentUser.uid,
+      );
+      if (!(local instanceof LocalBotController)) {
+        throw new Error('BotGameScreen: a local game needs a LocalBotController');
+      }
+      this.local = local;
+      this.ctl = local;
+    }
+    this.viewerUid = this.ctl.viewerUid;
+    this.opponentName = opts.opponentName ?? 'Opponent';
     this.gameState = this.ctl.state;
+    // A game handed over with both Ancients chosen (online: a rejoin) skips the picker.
+    if (isStarted(this.gameState) || this.gameState.winner || this.gameState.aborted) this.gamePhase = 'playing';
     this.unsubscribe = this.ctl.subscribe((u) => this.onUpdate(u));
     // Initialize hand order
-    this.handOrder = getPlayerState(this.gameState, currentUser.uid).hand.map(c => c.id);
+    this.handOrder = getPlayerState(this.gameState, this.viewerUid).hand.map(c => c.id);
 
-    // Initialize Willow AI
+    // Initialize Willow AI (it learns from local games only)
     this.willow = new WillowAI();
-    this.willow.startGame(BOT_UID, currentUser.uid);
-    this.prevPlayerHand = new Set(getPlayerState(this.gameState, currentUser.uid).hand.map(c => c.id));
+    if (!this.online) this.willow.startGame(BOT_UID, this.viewerUid);
+    this.prevPlayerHand = new Set(getPlayerState(this.gameState, this.viewerUid).hand.map(c => c.id));
 
     // Track mouse position for block drag-line
     this.mouseMoveHandler = (e: MouseEvent) => {
@@ -189,9 +246,13 @@ export class BotGameScreen {
     };
     document.addEventListener('keydown', this.spacebarHandler);
 
-    // Bot priority sanity-check watchdog: periodically verify that if the bot holds
-    // priority something is actually driving it. If not, kick-start the right flow.
-    this.botSanityTimerId = setInterval(() => this.botPrioritySanityCheck(), SANITY_CHECK_MS);
+    if (this.online) {
+      this.onlineTickId = setInterval(() => this.onlineTick(), ONLINE_TICK_MS);
+    } else {
+      // Bot priority sanity-check watchdog: periodically verify that if the bot holds
+      // priority something is actually driving it. If not, kick-start the right flow.
+      this.botSanityTimerId = setInterval(() => this.botPrioritySanityCheck(), SANITY_CHECK_MS);
+    }
 
     this.render();
   }
@@ -207,7 +268,12 @@ export class BotGameScreen {
    */
   private setState(): void {
     const newState = this.ctl.state;
-    const myUid = this.currentUser.uid;
+    const myUid = this.viewerUid;
+    // Online the picker closes once both Ancients are in (or the match ended).
+    if (this.online && this.gamePhase === 'ancient-selection'
+        && (isStarted(newState) || newState.winner || newState.aborted)) {
+      this.gamePhase = 'playing';
+    }
     const oldHand = getPlayerState(this.gameState, myUid).hand.map(c => c.id);
     const newHand = getPlayerState(newState, myUid).hand.map(c => c.id);
 
@@ -248,12 +314,14 @@ export class BotGameScreen {
     this.render();
     this.updateTimerDisplay();
 
-    // Notify Willow of player actions (detect cards leaving player's hand)
-    this.willowDetectPlayerActions(myUid, newState);
+    if (!this.online) {
+      // Notify Willow of player actions (detect cards leaving player's hand)
+      this.willowDetectPlayerActions(myUid, newState);
 
-    // Notify Willow when game ends
-    if (newState.winner && wasNotOver) {
-      this.willow.onGameEnd(newState.winner, BOT_UID);
+      // Notify Willow when game ends
+      if (newState.winner && wasNotOver) {
+        this.willow.onGameEnd(newState.winner, BOT_UID);
+      }
     }
 
     // Phase breakpoint notification
@@ -279,6 +347,9 @@ export class BotGameScreen {
       this.clearPriorityCountdown();
       return;
     }
+
+    // Online there is no bot to schedule and no local clock to start.
+    if (this.online) return;
 
     if (!this.botRunning && !this.waitingOnPlayer && !this.stackLoopRunning) {
       this.maybeBotTurn();
@@ -340,7 +411,7 @@ export class BotGameScreen {
     // Bot was left holding priority on an empty stack during the player's turn.
     const gs = this.gameState;
     if (!this.botRunning && !this.stackLoopRunning
-        && gs.currentTurn === this.currentUser.uid && gs.priorityPlayer !== this.currentUser.uid) {
+        && gs.currentTurn === this.viewerUid && gs.priorityPlayer !== this.viewerUid) {
       this.botAutoPassPriority();
       return;
     }
@@ -366,7 +437,7 @@ export class BotGameScreen {
     popup.className = 'ritual-toast';
     popup.innerHTML = `
       <div class="ritual-toast-icon">🔮</div>
-      <div class="ritual-toast-msg">${msg}</div>
+      <div class="ritual-toast-msg">${esc(msg)}</div>
       <div class="ritual-toast-sub">RITUAL ACTIVATED</div>
     `;
     this.container.appendChild(popup);
@@ -414,8 +485,64 @@ export class BotGameScreen {
     this.showRitualPopupToast(msg);
   }
 
+  /**
+   * A label naming the opponent, as HTML: master's text in a local game, and
+   * online the presence name, escaped, in the given wording.
+   */
+  private oppLabel(local: string, online: (nameHtml: string) => string): string {
+    return this.online ? online(esc(this.opponentName)) : local;
+  }
+
+  /** The viewer is the defender in a blocks step. */
+  private isDefendingBlocks(gs: GameState): boolean {
+    return gs.phase === 'combat' && gs.combatStep === 'blocks' && gs.currentTurn !== this.viewerUid;
+  }
+
+  /**
+   * Online, every 250 ms: repaint the countdown, and when the viewer's own
+   * deadline has passed, claim it (the reducer applies the wait's default, as
+   * master's local timers did). Replenish and draw are claimed after a beat
+   * (master's 1 s auto-advance). Only the viewer's own waits: claiming for an
+   * idle opponent is left to the match layer.
+   */
+  private onlineTick(): void {
+    if (this.destroyed) return;
+    this.updateTimerDisplay();
+    const gs = this.ctl.state;
+    const d = gs.deadline;
+    if (this.noContest !== null || gs.winner || gs.aborted || !d || !d.actors.includes(this.viewerUid)) return;
+    const now = this.ctl.now();
+    if (d.kind === 'early') {
+      if (this.earlySeen?.seq !== gs.seq) this.earlySeen = { seq: gs.seq, at: now };
+      if (now - this.earlySeen.at < EARLY_PHASE_AUTO_MS && now < d.at) return;
+    } else if (now < d.at) {
+      return;
+    }
+    if (this.lastClaim?.seq === gs.seq && now - this.lastClaim.at < CLAIM_RETRY_MS) return;
+    this.lastClaim = { seq: gs.seq, at: now };
+    this.act({ t: 'claimTimeout' });
+  }
+
+  /** Online: the countdown of whoever the game waits on, from `state.deadline`. */
+  private paintOnlineTimer(el: HTMLElement): void {
+    const gs = this.gameState;
+    const d = gs.deadline;
+    if (!d || gs.winner || gs.aborted || this.noContest !== null) {
+      el.style.display = 'none';
+      el.textContent = '';
+      return;
+    }
+    const remaining = Math.max(0, d.at - this.ctl.now());
+    const secs = Math.ceil(remaining / 1000);
+    const mine = d.actors.includes(this.viewerUid);
+    const label = !mine ? this.opponentName : d.kind === 'blocks' ? 'blocks' : 'you';
+    el.style.display = '';
+    el.textContent = `⏱ ${secs}s · ${label}`;
+    el.style.color = remaining <= 5000 ? 'var(--red)' : 'var(--gold)';
+  }
+
   private showTurnPopupFor(gs: GameState): void {
-    const myUid = this.currentUser.uid;
+    const myUid = this.viewerUid;
     if (this.turnPopupTimerId !== null) clearTimeout(this.turnPopupTimerId);
     this.turnPopupVisible = true;
     this.turnPopupIsMyTurn = gs.currentTurn === myUid;
@@ -436,8 +563,9 @@ export class BotGameScreen {
 
   private buildTurnPopup(): string {
     const titleClass = this.turnPopupIsMyTurn ? 'yours' : 'bots';
-    const titleText = this.turnPopupIsMyTurn ? '⚔ YOUR TURN' : '🤖 BOT\'S TURN';
-    const yieldBtn = this.turnPopupIsMyTurn
+    const titleText = this.turnPopupIsMyTurn ? '⚔ YOUR TURN' : this.oppLabel('🤖 BOT\'S TURN', n => `👤 ${n}'S TURN`);
+    // Phase stops halt a local game only.
+    const yieldBtn = this.turnPopupIsMyTurn && !this.online
       ? `<button id="btn-turn-popup-yield" class="btn-gold" style="font-size:8px;padding:5px 10px">🔴 Stop at Play 1</button>`
       : '';
     return `
@@ -457,6 +585,7 @@ export class BotGameScreen {
   // ── Bot AI ──────────────────────────────────────────────────────────────────
 
   private maybeBotTurn(): void {
+    if (this.online) return;
     if (this.gameState.currentTurn !== BOT_UID) return;
     if (this.gameState.winner) return;
     if (this.botRunning) return;
@@ -540,6 +669,7 @@ export class BotGameScreen {
   private onUpdate(u: MatchUpdate): void {
     if (this.destroyed) return;
     for (const e of u.events) if (e.k === 'popup') this.unshownPopup = e.message;
+    if (u.noContest) this.noContest = u.noContest.why || 'No contest';
     const mode = this.applyMode ?? 'set';
     if (mode === 'set') this.setState();
     else if (mode === 'commit') this.commit();
@@ -550,13 +680,37 @@ export class BotGameScreen {
    * its notification is taken as `mode` says. Returns true when it was accepted.
    */
   private actAs(uid: string, action: GameAction, mode: ApplyMode): boolean {
+    if (!this.local) {
+      // Online: only the viewer moves, and the move comes back as a notification.
+      if (uid !== this.viewerUid) return false;
+      void this.submit(action);
+      return true;
+    }
     const outer = this.applyMode;
     this.applyMode = mode;
     try {
-      return this.ctl.actNow(action, uid).ok;
+      return this.local.actNow(action, uid).ok;
     } finally {
       this.applyMode = outer;
     }
+  }
+
+  /**
+   * Online: send the viewer's move. The state changes only when the move comes
+   * back (onUpdate); a refusal is a toast for this player only (D3 R4) and a
+   * redraw of the state as it is.
+   */
+  private async submit(action: GameAction): Promise<void> {
+    let result: ActResult;
+    try {
+      result = await this.ctl.act(action);
+    } catch (e) {
+      result = { ok: false, reason: e instanceof Error ? e.message : String(e) };
+    }
+    if (result.ok || this.destroyed) return;
+    // A timeout claim can lose a race to the opponent's move; nothing to tell.
+    if (action.t !== 'claimTimeout') this.showNoticeToast(`That move was not accepted: ${result.reason}`);
+    this.render();
   }
 
   /** The player's move, taken like master's setState unless `mode` says otherwise. */
@@ -578,7 +732,7 @@ export class BotGameScreen {
   }
 
   private act(action: GameAction, mode: ApplyMode = 'set'): boolean {
-    return this.actAs(this.currentUser.uid, action, mode);
+    return this.actAs(this.viewerUid, action, mode);
   }
 
   /**
@@ -602,7 +756,7 @@ export class BotGameScreen {
    * which is master's log line plus passPriorityFor (606-609).
    */
   private claimOwnStackTimeout(): void {
-    const myUid = this.currentUser.uid;
+    const myUid = this.viewerUid;
     const closes = recordPriorityPass(this.ctl.state, myUid).bothPassed;
     if (!this.act({ t: 'claimTimeout' }, closes ? 'set' : 'commit')) this.commit();
   }
@@ -684,7 +838,7 @@ export class BotGameScreen {
    * opponent; the stack resolves only once both players have passed in succession.
    */
   private async driveStackPriority(): Promise<void> {
-    if (this.stackLoopRunning) return;
+    if (this.online || this.stackLoopRunning) return;
     this.stackLoopRunning = true;
     this.render();
     try {
@@ -713,9 +867,9 @@ export class BotGameScreen {
         const outcome = await this.awaitPlayerWait('stack', PLAYER_PRIORITY_MS);
         if (this.gameState.winner) break;
         if (outcome === 'acted') continue;   // player responded; bot now holds priority
-        if (this.gameState.priorityPlayer !== this.currentUser.uid) continue;
+        if (this.gameState.priorityPlayer !== this.viewerUid) continue;
         if (outcome === 'timeout') this.claimOwnStackTimeout();
-        else this.passPriorityFor(this.currentUser.uid, 'set');
+        else this.passPriorityFor(this.viewerUid, 'set');
       }
     } catch (e) {
       console.warn('Stack priority error:', e);
@@ -734,7 +888,7 @@ export class BotGameScreen {
    * stack window first and the gate restarts, because the board may have changed.
    */
   private async runPreDamageGate(): Promise<GameState> {
-    const myUid = this.currentUser.uid;
+    const myUid = this.viewerUid;
     for (let guard = 0; guard < 16; guard++) {
       await this.awaitUnhalted();
       if (this.destroyed) return this.gameState;
@@ -783,8 +937,9 @@ export class BotGameScreen {
    */
   private startPlayerInactivityTimer(): void {
     this.clearPlayerInactivityTimer();
+    if (this.online) return;
     const gs = this.gameState;
-    const myUid = this.currentUser.uid;
+    const myUid = this.viewerUid;
     if (gs.winner) return;
     if (this.isHalted()) return;
     if (this.waitingOnPlayer || this.botRunning || this.stackLoopRunning) return;
@@ -864,6 +1019,10 @@ export class BotGameScreen {
   private updateTimerDisplay(): void {
     const el = this.container.querySelector<HTMLElement>('#priority-timer');
     if (!el) return;
+    if (this.online) {
+      this.paintOnlineTimer(el);
+      return;
+    }
     if (this.priorityTimerEndMs === null) {
       el.style.display = 'none';
       el.textContent = '';
@@ -887,7 +1046,7 @@ export class BotGameScreen {
    * owned by `runPreDamageGate` / `handlePassPriority`.
    */
   private botAutoPassPriority(): void {
-    if (this.botAutoPassScheduled) return;
+    if (this.online || this.botAutoPassScheduled) return;
     if (this.isHalted()) return;
     this.botAutoPassScheduled = true;
     this.startPriorityCountdown(BOT_AUTO_PASS_MS, 'bot');
@@ -896,7 +1055,7 @@ export class BotGameScreen {
       this.clearPriorityCountdown();
       if (this.isHalted()) return;
       const gs = this.gameState;
-      const myUid = this.currentUser.uid;
+      const myUid = this.viewerUid;
       if (gs.currentTurn !== myUid || gs.priorityPlayer === myUid || gs.winner) return;
       if (this.botRunning || this.waitingOnPlayer || this.stackLoopRunning) return;
 
@@ -921,7 +1080,7 @@ export class BotGameScreen {
     const gs = this.gameState;
     if (gs.winner || this.gamePhase !== 'playing') return;
     if (this.isHalted()) return;
-    const myUid = this.currentUser.uid;
+    const myUid = this.viewerUid;
 
     if (gs.currentTurn !== myUid) return;                 // bot's turn: runBotTurnAsync owns it
     if (gs.priorityPlayer === myUid) return;              // player has priority
@@ -977,13 +1136,13 @@ export class BotGameScreen {
 
   // During player's attack, bot declares blockers then advances combat
   private async botDeclareBlockersAndAdvance(): Promise<void> {
-    if (this.botRunning) return;
+    if (this.online || this.botRunning) return;
     this.botRunning = true;
     try {
       await this.delay(1000);
       await this.awaitUnhalted();
       let gs = this.gameState;
-      const myUid = this.currentUser.uid;
+      const myUid = this.viewerUid;
       if (gs.currentTurn !== myUid || gs.combatStep !== 'blocks' || gs.winner) {
         return;
       }
@@ -1201,7 +1360,7 @@ export class BotGameScreen {
       let actionLabel: string = 'skip';
       if (def.spellType === 'ignite' || def.spellType === 'spike') {
         const recommendation = this.willow.recommendSpellTarget(gs, BOT_UID, def.spellType);
-        const playerPs = getPlayerState(gs, this.currentUser.uid);
+        const playerPs = getPlayerState(gs, this.viewerUid);
         const playerBeings = playerPs.battlefield.filter(b => CARD_DEFS[b.defId]?.type === 'being');
 
         if (recommendation === 'best_being' && playerBeings.length > 0) {
@@ -1270,7 +1429,9 @@ export class BotGameScreen {
       <div class="ancient-selection-screen">
         <div class="ancient-selection-header">
           <h1 class="ancient-selection-title">⭐ CHOOSE YOUR ANCIENT ⭐</h1>
-          <p class="ancient-selection-subtitle">Double-click your Ancient during the game to use its ability. Choose wisely.</p>
+          <p class="ancient-selection-subtitle">${this.online && getPlayerState(this.gameState, this.viewerUid).ancient
+            ? `Waiting for ${esc(this.opponentName)} to choose…`
+            : 'Double-click your Ancient during the game to use its ability. Choose wisely.'}</p>
         </div>
         <div class="ancient-selection-grid">
           ${ancientCards}
@@ -1281,7 +1442,13 @@ export class BotGameScreen {
     this.container.querySelectorAll<HTMLElement>('.ancient-select-card').forEach(el => {
       el.addEventListener('click', () => {
         const defId = el.dataset.id!;
-        const myUid = this.currentUser.uid;
+        const myUid = this.viewerUid;
+        if (this.online) {
+          // Only the viewer's own pick: the opponent picks on their client, and the
+          // replenish and draw steps advance by the early timeout (onlineTick).
+          if (!getPlayerState(this.ctl.state, myUid).ancient) this.act({ t: 'selectAncient', defId });
+          return;
+        }
         // One chain of moves, taken in once at the end (as master's local `gs`).
         this.act({ t: 'selectAncient', defId }, 'quiet');
         // Auto-select a random ancient for the bot
@@ -1302,7 +1469,7 @@ export class BotGameScreen {
 
   private renderGame(): void {
     const gs = this.gameState;
-    const myUid = this.currentUser.uid;
+    const myUid = this.viewerUid;
     const ps = getPlayerState(gs, myUid);
     const opp = getOpponentState(gs, myUid);
     const isMyTurn = gs.currentTurn === myUid;
@@ -1374,13 +1541,13 @@ export class BotGameScreen {
         <div class="game-area-bg" style="background-image:url('${this.getPhaseBackground(gs.phase)}')"></div>
         <!-- Opponent area -->
         <div class="opponent-area ${!myHasP ? 'priority-active' : ''}">
-          ${!myHasP ? '<div class="priority-field-label priority-field-bot">⚡ BOT HAS PRIORITY</div>' : ''}
+          ${!myHasP ? `<div class="priority-field-label priority-field-bot">${this.oppLabel('⚡ BOT HAS PRIORITY', n => `⚡ ${n} HAS PRIORITY`)}</div>` : ''}
           <!-- Opponent hand centered -->
           <div class="opp-hand-row opp-hand-center">
             <div class="opp-wp-circle" style="--wp-color:${wpColor}">
               <span class="wp-value" style="color:${wpColor}">${opp.willPower}</span>
             </div>
-            <span class="zone-label">🤖 HAND (${opp.hand.length})</span>
+            <span class="zone-label">${this.online ? '👤' : '🤖'} HAND (${opp.hand.length})</span>
             <div class="opp-hand-cards">${oppHandBacks}</div>
           </div>
           <div class="area-row">
@@ -1396,7 +1563,7 @@ export class BotGameScreen {
                 </div>
               </div>
               <div class="opp-being-col">
-                <div class="zone-label">🤖 BEINGS</div>
+                <div class="zone-label">${this.online ? '👤' : '🤖'} BEINGS</div>
                 <div class="battlefield-zone opp-being-zone ${isBlockStep && this.selectedCard ? 'block-targets-active' : ''}" id="opp-being-zone">
                   ${oppBeings.map(c => {
                     const isAtk = gs.p1State.attackers.includes(c.id) || gs.p2State.attackers.includes(c.id);
@@ -1426,7 +1593,7 @@ export class BotGameScreen {
           <span class="center-phase-text">${phaseLabel}</span>
           ${isMyTurn
             ? `<span class="center-turn-label turn-yours">⚔ YOUR TURN</span>`
-            : `<span class="center-turn-label turn-bot">🤖 BOT TURN</span>`}
+            : `<span class="center-turn-label turn-bot">${this.oppLabel('🤖 BOT TURN', n => `👤 ${n}'S TURN`)}</span>`}
           <span class="center-phase-desc">${phaseDescription}</span>
         </div>
 
@@ -1526,11 +1693,12 @@ export class BotGameScreen {
       <!-- Log bar -->
       <div class="log-bar">
         <div class="game-log" id="game-log">
-          ${(gs.log || []).slice(-6).map(l => `<div class="game-log-entry">&gt; ${l}</div>`).join('')}
+          ${(gs.log || []).slice(-6).map(l => `<div class="game-log-entry">&gt; ${esc(l)}</div>`).join('')}
         </div>
       </div>
 
       ${gs.winner ? this.buildWinOverlay(gs.winner, myUid) : ''}
+      ${!gs.winner && (this.noContest !== null || gs.aborted) ? this.buildNoContestOverlay() : ''}
       ${this.botRunning && !this.waitingOnPlayer ? `<div class="bot-thinking">🤖 Bot thinking...</div>` : ''}
 
       ${this.buildStackPopup(gs, myUid)}
@@ -1567,17 +1735,17 @@ export class BotGameScreen {
     const combatStepLabel = gs.phase === 'combat' ? ` [${gs.combatStep.toUpperCase()}]` : '';
     const priorityLabel = myHasP
       ? `<span class="priority-mine">⚡ YOUR PRIORITY</span>`
-      : `<span class="priority-bot">⚡ BOT PRIORITY</span>`;
+      : `<span class="priority-bot">${this.oppLabel('⚡ BOT PRIORITY', n => `⚡ ${n}'S PRIORITY`)}</span>`;
     const stopBtnLabel = this.phaseBreakpoint ? `🔴 STOP @ ${this.phaseBreakpoint.toUpperCase()}` : '⏸ SET STOP';
     const stopBtnClass = this.phaseBreakpoint ? 'btn-danger' : 'btn-gold';
     const turnBanner = isMyTurn
       ? `<span style="font-family:'Press Start 2P',monospace;font-size:11px;color:var(--green);background:rgba(0,255,65,0.1);padding:4px 10px;border:1px solid var(--green);letter-spacing:1px">⚔ YOUR TURN</span>`
-      : `<span style="font-family:'Press Start 2P',monospace;font-size:11px;color:var(--red);background:rgba(255,45,85,0.1);padding:4px 10px;border:1px solid var(--red);letter-spacing:1px">🤖 BOT TURN</span>`;
+      : `<span style="font-family:'Press Start 2P',monospace;font-size:11px;color:var(--red);background:rgba(255,45,85,0.1);padding:4px 10px;border:1px solid var(--red);letter-spacing:1px">${this.oppLabel('🤖 BOT TURN', n => `👤 ${n}'S TURN`)}</span>`;
 
     return `
       <div class="game-info-bar">
         <div class="player-stats">
-          <span class="wp-label-opp">BOT</span>
+          <span class="wp-label-opp">${this.oppLabel('BOT', n => n)}</span>
           <span style="font-size:9px;color:var(--text-dim)">H:${opp.hand.length} D:${opp.deck.length}</span>
         </div>
         <div class="phase-col">
@@ -1589,7 +1757,7 @@ export class BotGameScreen {
             ${turnBanner}
             ${priorityLabel}
             ${timerHtml}
-            <button id="btn-stop-auto" class="${stopBtnClass}" style="font-size:7px;padding:2px 6px;margin-left:4px">${stopBtnLabel}</button>
+            ${this.online ? '' : `<button id="btn-stop-auto" class="${stopBtnClass}" style="font-size:7px;padding:2px 6px;margin-left:4px">${stopBtnLabel}</button>`}
           </div>
         </div>
         <div class="player-stats">
@@ -1602,17 +1770,20 @@ export class BotGameScreen {
   }
 
   private buildActionBar(gs: GameState, isMyTurn: boolean, myHasP: boolean): string {
-    if (!isMyTurn && !this.waitingOnPlayer) return '';
+    // Locally the bot driver's open wait says what the player may do; online the
+    // state does (onlineWaitKind).
+    const waitKind = this.online ? this.onlineWaitKind(gs, isMyTurn, myHasP) : this.playerWait?.kind;
+    const waiting = this.online ? waitKind !== undefined : this.waitingOnPlayer;
+    if (!isMyTurn && !waiting) return '';
     // While bot is processing (and not waiting on the player), hide action buttons
-    if (this.botRunning && !this.waitingOnPlayer) return '';
+    if (this.botRunning && !waiting) return '';
 
-    const myUid = this.currentUser.uid;
+    const myUid = this.viewerUid;
     const ps = getPlayerState(gs, myUid);
     const leftBtns: string[] = [];
     const rightBtns: string[] = [];
 
-    const waitKind = this.playerWait?.kind;
-    if (this.waitingOnPlayer && waitKind !== 'blocks') {
+    if (waiting && waitKind !== 'blocks') {
       // Label the window the player is actually in, so "pass" is not ambiguous.
       // The blocks step is skipped here — it has its own Done Blocking button below.
       const label = waitKind === 'predamage'
@@ -1666,23 +1837,40 @@ export class BotGameScreen {
     `;
   }
 
+  /**
+   * Online: the window the viewer is in, as the bot driver's waits named them
+   * locally: their blocks step as defender, or priority they hold over a stack,
+   * at pre-damage, or on the opponent's turn. Undefined: none of these.
+   */
+  private onlineWaitKind(gs: GameState, isMyTurn: boolean, myHasP: boolean): PlayerWaitKind | undefined {
+    if (gs.winner || gs.aborted) return undefined;
+    if (this.isDefendingBlocks(gs)) return 'blocks';
+    if (!myHasP) return undefined;
+    if (gs.stack.length > 0) return 'stack';
+    if (gs.phase === 'combat' && gs.combatStep === 'pre-damage') return 'predamage';
+    return isMyTurn ? undefined : 'stack';
+  }
+
   private buildStackPopup(gs: GameState, myUid: string): string {
     // Only show the stack when there is one. It used to also appear whenever the bot
     // was waiting on the player, which during the blocking step rendered an "Empty"
     // stack with a Pass Priority button attached to it.
     if (gs.stack.length === 0) return '';
 
-    const targetLabel = (target: string): string => {
-      if (target === 'opponent') return 'ScapeBot';
+    // Locally exactly master's labels; online the opponent's escaped name, and
+    // 'opponent' read from the caster's side.
+    const opp = esc(this.opponentName);
+    const targetLabel = (target: string, caster: string): string => {
+      if (target === 'opponent') return this.online ? (caster === myUid ? opp : 'You') : 'ScapeBot';
       if (target === gs.player1 || target === gs.player2) {
-        return target === myUid ? 'You' : 'ScapeBot';
+        return target === myUid ? 'You' : this.online ? opp : 'ScapeBot';
       }
       for (const ps of [gs.p1State, gs.p2State]) {
         const card = ps.battlefield.find(c => c.id === target)
           ?? ps.hand.find(c => c.id === target);
         if (card) {
           const name = CARD_DEFS[card.defId]?.name ?? 'card';
-          return ps.uid === myUid ? `your ${name}` : `bot's ${name}`;
+          return ps.uid === myUid ? `your ${name}` : this.online ? `${opp}'s ${name}` : `bot's ${name}`;
         }
       }
       return 'target';
@@ -1701,8 +1889,8 @@ export class BotGameScreen {
             <div class="stack-card-preview">${imgTag}</div>
             <div class="stack-entry-info">
               <span class="stack-badge">${gs.stack.length - i}</span>
-              <span>${def?.name ?? '?'} (${entry.playerId === myUid ? 'YOU' : 'BOT'})</span>
-              ${entry.target ? `<span style="color:var(--text-dim);font-size:9px">→ ${targetLabel(entry.target)}</span>` : ''}
+              <span>${def?.name ?? '?'} (${entry.playerId === myUid ? 'YOU' : this.oppLabel('BOT', n => n)})</span>
+              ${entry.target ? `<span style="color:var(--text-dim);font-size:9px">→ ${targetLabel(entry.target, entry.playerId)}</span>` : ''}
             </div>
           </div>
         </div>
@@ -1711,7 +1899,7 @@ export class BotGameScreen {
 
     const priorityInfo = gs.priorityPlayer === myUid
       ? `<div class="priority-banner-player">⚡ You have priority — respond or pass</div>`
-      : `<div class="priority-banner-bot">⚡ Bot has priority</div>`;
+      : `<div class="priority-banner-bot">${this.oppLabel('⚡ Bot has priority', n => `⚡ ${n} has priority`)}</div>`;
 
     return `
       <div class="stack-popup">
@@ -1758,7 +1946,7 @@ export class BotGameScreen {
 
   private buildGraveyardPopup(gs: GameState): string {
     const isOpp = this.showGraveyard === 'opp';
-    const ps = isOpp ? getOpponentState(gs, this.currentUser.uid) : getPlayerState(gs, this.currentUser.uid);
+    const ps = isOpp ? getOpponentState(gs, this.viewerUid) : getPlayerState(gs, this.viewerUid);
     const label = isOpp ? '🤖 Bot Graveyard' : 'My Graveyard';
 
     return `
@@ -1889,11 +2077,30 @@ export class BotGameScreen {
     return base + (phaseColorMap[phase] || 'Scape_Ground_blue.png');
   }
 
+  /**
+   * Online: the match ended with no result (a void or dispute, CONTRACT.md §6.6,
+   * or a game called off before both Ancients were chosen). Nothing is accepted
+   * afterwards; the only way on is back to the lobby.
+   */
+  private buildNoContestOverlay(): string {
+    const why = this.noContest ?? 'The game ended before it started.';
+    return `
+      <div class="overlay" id="no-contest-overlay">
+        <div class="modal" style="text-align:center">
+          <div class="modal-title" style="color:var(--text-dim)">NO CONTEST</div>
+          <p style="margin-bottom:8px;font-size:12px;color:var(--text-dim)">${esc(why)}</p>
+          <button id="btn-back-lobby" class="btn-green" style="width:100%">Return to Lobby</button>
+        </div>
+      </div>
+    `;
+  }
+
   private buildWinOverlay(winnerUid: string, myUid: string): string {
     const won = winnerUid === myUid;
     let spMessage = '';
 
-    if (won && !this.spAwarded) {
+    // Willow's SP reward is for local games against the bot.
+    if (won && !this.spAwarded && !this.online) {
       const uid = this.currentUser.uid;
       const isGuest = uid.startsWith('guest_');
       const botWins = this.currentUser.botWins ?? 0;
@@ -1920,7 +2127,9 @@ export class BotGameScreen {
           <div class="modal-title" style="${won ? 'color:var(--gold)' : 'color:var(--red)'}">
             ${won ? '🏆 VICTORY!' : '💀 DEFEAT!'}
           </div>
-          <p style="margin-bottom:8px;font-size:12px;color:var(--text-dim)">${won ? 'You defeated the bot!' : 'The bot won this time!'}</p>
+          <p style="margin-bottom:8px;font-size:12px;color:var(--text-dim)">${won
+            ? this.oppLabel('You defeated the bot!', n => `You defeated ${n}!`)
+            : this.oppLabel('The bot won this time!', n => `${n} won this time!`)}</p>
           ${spMessage}
           <button id="btn-back-lobby" class="btn-green" style="width:100%">Return to Lobby</button>
         </div>
@@ -1942,9 +2151,9 @@ export class BotGameScreen {
       return `
         <div class="overlay" id="ritual-target-overlay">
           <div class="modal" style="text-align:center;max-width:320px">
-            <div class="modal-title" style="color:var(--red)">🔥 ${ritual.ritualName}</div>
+            <div class="modal-title" style="color:var(--red)">🔥 ${esc(ritual.ritualName)}</div>
             <p style="font-size:10px;color:var(--text-dim);margin-bottom:12px">Ritual Ignite deals ${dmg} damage. Choose a target.</p>
-            <button class="btn-target" data-target="opponent" style="background:var(--red);border-color:var(--red);width:100%;margin-bottom:4px">🎯 ScapeBot</button>
+            <button class="btn-target" data-target="opponent" style="background:var(--red);border-color:var(--red);width:100%;margin-bottom:4px">🎯 ${this.oppLabel('ScapeBot', n => n)}</button>
             ${opBeings}
             <button id="btn-cancel-ritual-target" class="btn-danger" style="width:100%;margin-top:8px">Cancel</button>
           </div>
@@ -2083,12 +2292,12 @@ export class BotGameScreen {
         <div class="modal" style="max-width:340px;text-align:center">
           <div class="modal-title" style="color:var(--cyan)">⚙ SETTINGS</div>
           <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:12px">
-            <button id="btn-settings-pause" class="${pauseBtnClass}" style="width:100%;padding:10px;font-size:10px">${pauseLabel}</button>
+            ${this.online ? '' : `<button id="btn-settings-pause" class="${pauseBtnClass}" style="width:100%;padding:10px;font-size:10px">${pauseLabel}</button>`}
             <button id="btn-settings-lobby" class="btn-green" style="width:100%;padding:10px;font-size:10px">🏠 Exit to Lobby<br><span style="font-size:8px;color:var(--text-dim)">(game stays active)</span></button>
             <button id="btn-settings-concede" class="btn-danger" style="width:100%;padding:10px;font-size:10px">🏳 Concede</button>
             <button id="btn-settings-bug" class="btn-gold" style="width:100%;padding:10px;font-size:10px">🐛 Report a Bug</button>
           </div>
-          <div style="border-top:1px solid var(--border);padding-top:10px;margin-bottom:10px">
+          ${this.online ? '' : `<div style="border-top:1px solid var(--border);padding-top:10px;margin-bottom:10px">
             <div style="font-size:9px;color:var(--gold);font-family:'Press Start 2P',monospace;margin-bottom:8px">🌿 WILLOW AI</div>
             <div style="font-size:8px;color:var(--text-dim);line-height:1.8;text-align:left;padding:0 8px">
               Games: ${stats.gamesPlayed} &nbsp;|&nbsp; Win rate: ${stats.winRate}<br>
@@ -2100,7 +2309,7 @@ export class BotGameScreen {
               <button id="btn-willow-import" class="btn-gold" style="flex:1;padding:7px;font-size:8px">⬆ Import Model</button>
             </div>
             <button id="btn-willow-reset" class="btn-danger" style="width:100%;padding:7px;font-size:8px;margin-top:6px">🗑 Reset Willow</button>
-          </div>
+          </div>`}
           <button id="btn-settings-close" class="btn-green w-full">✕ Close</button>
         </div>
       </div>
@@ -2183,7 +2392,7 @@ export class BotGameScreen {
 
   private updateBlockLinesSVG(): void {
     const gs = this.gameState;
-    const myUid = this.currentUser.uid;
+    const myUid = this.viewerUid;
 
     // Remove existing SVG
     this.container.querySelector('#block-svg')?.remove();
@@ -2297,7 +2506,7 @@ export class BotGameScreen {
 
   private attachGameListeners(): void {
     const gs = this.gameState;
-    const myUid = this.currentUser.uid;
+    const myUid = this.viewerUid;
     const ps = getPlayerState(gs, myUid);
     const isMyTurn = gs.currentTurn === myUid;
     const myHasP = gs.priorityPlayer === myUid;
@@ -2336,7 +2545,7 @@ export class BotGameScreen {
     this.container.querySelector('#btn-settings-concede')?.addEventListener('click', () => {
       if (confirm('🏳 Concede this game? This will count as a loss.')) {
         this.showSettings = false;
-        this.willow.onGameEnd(BOT_UID, BOT_UID);
+        if (!this.online) this.willow.onGameEnd(BOT_UID, BOT_UID);
         // Master set the winner and rendered, without re-scheduling anything.
         if (!this.act({ t: 'concede' }, 'commit')) this.render();
       }
@@ -2541,6 +2750,11 @@ export class BotGameScreen {
 
     this.container.querySelector('#btn-done-blocks')?.addEventListener('click', () => {
       if (isMyTurn) return; // defender blocks
+      // Online the defender ends the step themselves.
+      if (this.online) {
+        this.act({ t: 'finishBlocks' });
+        return;
+      }
       // Signal the bot that the player is done declaring blockers
       if (this.isWaitingFor('blocks')) this.settlePlayerWait('passed');
     });
@@ -2872,7 +3086,7 @@ export class BotGameScreen {
 
   private handleCardDropToZone(cardId: string, zone: string): void {
     const gs = this.gameState;
-    const myUid = this.currentUser.uid;
+    const myUid = this.viewerUid;
     const ps = getPlayerState(gs, myUid);
     const isMyTurn = gs.currentTurn === myUid;
     const myHasP = gs.priorityPlayer === myUid;
@@ -2951,9 +3165,16 @@ export class BotGameScreen {
    */
   private handlePassPriority(): void {
     const gs = this.gameState;
-    const myUid = this.currentUser.uid;
+    const myUid = this.viewerUid;
     if (gs.winner) return;
     if (this.isHalted()) return;
+
+    // Online the reducer decides what a pass does (D3 §2.6): the priority holder
+    // passes, and the defender passing at blocks ends the step.
+    if (this.online) {
+      if (gs.priorityPlayer === myUid || this.isDefendingBlocks(gs)) this.act({ t: 'passPriority' });
+      return;
+    }
 
     // A window is open and being awaited (stack response, blocks, or pre-damage) —
     // the driving loop records the pass and decides the outcome.
@@ -3019,7 +3240,7 @@ export class BotGameScreen {
 
   private botTryRespond(): boolean {
     const gs = this.gameState;
-    const myUid = this.currentUser.uid;
+    const myUid = this.viewerUid;
     const botPs = getPlayerState(gs, BOT_UID);
 
     // Staleness check: only respond if the bot actually has priority right now
@@ -3094,7 +3315,7 @@ export class BotGameScreen {
         <div class="modal-title" style="color:var(--green)">⚡ Choose a Target</div>
         <p style="font-size:10px;color:var(--text-dim);margin-bottom:12px">Click a target or cancel.</p>
         <div style="margin-bottom:8px">
-          <button class="btn-target" data-target="opponent" style="background:var(--red);border-color:var(--red);width:100%;margin-bottom:4px">🎯 ScapeBot</button>
+          <button class="btn-target" data-target="opponent" style="background:var(--red);border-color:var(--red);width:100%;margin-bottom:4px">🎯 ${this.oppLabel('ScapeBot', n => n)}</button>
           ${opBeings}
         </div>
         <button id="btn-cancel-target" class="btn-danger" style="width:100%;margin-top:8px">Cancel</button>
@@ -3143,7 +3364,7 @@ export class BotGameScreen {
       <div class="modal" style="text-align:center;max-width:320px">
         <div class="modal-title" style="color:var(--red)">🌋 Smoldering Volcano</div>
         <p style="font-size:10px;color:var(--text-dim);margin-bottom:12px">Deal 3 damage to any target.</p>
-        <button class="btn-target" data-target="opponent" style="background:var(--red);border-color:var(--red);width:100%;margin-bottom:4px">🎯 ScapeBot</button>
+        <button class="btn-target" data-target="opponent" style="background:var(--red);border-color:var(--red);width:100%;margin-bottom:4px">🎯 ${this.oppLabel('ScapeBot', n => n)}</button>
         ${opBeings}
         <button id="btn-cancel-anc" style="width:100%;margin-top:8px">Cancel</button>
       </div>
@@ -3323,7 +3544,7 @@ export class BotGameScreen {
 
   private showCultivateModal(): void {
     const gs = this.gameState;
-    const myUid = this.currentUser.uid;
+    const myUid = this.viewerUid;
     const ps = getPlayerState(gs, myUid);
     const yardBeings = ps.yard.filter(c => CARD_DEFS[c.defId]?.type === 'being');
     const bfBeings = ps.battlefield.filter(c => CARD_DEFS[c.defId]?.type === 'being');
@@ -3373,7 +3594,7 @@ export class BotGameScreen {
 
   private showStudyModal(): void {
     const gs = this.gameState;
-    const myUid = this.currentUser.uid;
+    const myUid = this.viewerUid;
     const ps = getPlayerState(gs, myUid);
     const yardSpells = ps.yard.filter(c => CARD_DEFS[c.defId]?.type === 'spell');
     const bfCards = ps.battlefield.filter(c => {
@@ -3427,7 +3648,7 @@ export class BotGameScreen {
 
   private showEvolveModal(): void {
     const gs = this.gameState;
-    const myUid = this.currentUser.uid;
+    const myUid = this.viewerUid;
     const ps = getPlayerState(gs, myUid);
     const landscapes = ps.battlefield.filter(c => CARD_DEFS[c.defId]?.type === 'landscape');
     const maxWP = Math.min(landscapes.length, ps.willPower);
@@ -3472,7 +3693,7 @@ export class BotGameScreen {
 
   private showNourishModal(): void {
     const gs = this.gameState;
-    const myUid = this.currentUser.uid;
+    const myUid = this.viewerUid;
     const ps = getPlayerState(gs, myUid);
     const bfBeings = ps.battlefield.filter(c => CARD_DEFS[c.defId]?.type === 'being');
     const yardLandscapes = ps.yard.filter(c => CARD_DEFS[c.defId]?.type === 'landscape');
@@ -3522,7 +3743,7 @@ export class BotGameScreen {
 
   private showSacAncientModal(): void {
     const gs = this.gameState;
-    const myUid = this.currentUser.uid;
+    const myUid = this.viewerUid;
     const ps = getPlayerState(gs, myUid);
     const landscapes = ps.battlefield.filter(c => CARD_DEFS[c.defId]?.type === 'landscape');
 
@@ -3580,12 +3801,12 @@ export class BotGameScreen {
 
   private owesDiscard(): boolean {
     const owed = this.ctl.state.pendingDiscard;
-    return !!owed && owed.n > 0 && owed.uid === this.currentUser.uid;
+    return !!owed && owed.n > 0 && owed.uid === this.viewerUid;
   }
 
   private showDiscardModal(): void {
     const gs = this.gameState;
-    const myUid = this.currentUser.uid;
+    const myUid = this.viewerUid;
     const ps = getPlayerState(gs, myUid);
 
     const overlay = document.createElement('div');
@@ -3626,6 +3847,10 @@ export class BotGameScreen {
     if (this.botSanityTimerId !== null) {
       clearInterval(this.botSanityTimerId);
       this.botSanityTimerId = null;
+    }
+    if (this.onlineTickId !== null) {
+      clearInterval(this.onlineTickId);
+      this.onlineTickId = null;
     }
     this.clearPlayerInactivityTimer();
     this.clearPriorityCountdown();
