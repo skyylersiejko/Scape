@@ -82,12 +82,14 @@ describe('the start state S0', () => {
 });
 
 describe('replay', () => {
-  const s0 = start().state;
+  const S0 = start();
+  const s0 = S0.state;
+  const clock = { startAt: S0.at, limits: TEST_LIMITS } as const;
   const game = playLog(s0, 45, { seed: 3 });
 
   it('rebuilds every state and digest of a played log', () => {
     expect(Object.keys(game.actions).length).toBeGreaterThanOrEqual(30);
-    const r = replay(s0, game.actions, { head: game.head });
+    const r = replay(s0, game.actions, { ...clock, head: game.head });
     expect(r.ok).toBe(true);
     expect(r.finding).toBeNull();
     expect(r.seq).toBe(game.head.seq);
@@ -100,18 +102,18 @@ describe('replay', () => {
 
   it('accepts actionEntries() pairs as well as the raw node, and leaves its inputs alone', () => {
     const frozen = JSON.parse(JSON.stringify(game.actions));
-    const r = replay(s0, actionEntries(game.actions), { head: game.head });
+    const r = replay(s0, actionEntries(game.actions), { ...clock, head: game.head });
     expect(r.ok).toBe(true);
     expect(game.actions).toEqual(frozen);
   });
 
   it('applies each entry with its server time: deadlines follow `at`, digests do not', () => {
-    const r = replay(s0, game.actions);
+    const r = replay(s0, game.actions, clock);
     const last = game.actions[actionKey(r.seq)];
     expect(r.state.deadline?.at).toBeGreaterThanOrEqual(last.at);
     const shifted: Record<string, ActionEntry> = {};
     for (const [k, e] of Object.entries(game.actions)) shifted[k] = { ...e, at: e.at + 999 };
-    const r2 = replay(s0, shifted);
+    const r2 = replay(s0, shifted, clock);
     expect(r2.ok).toBe(true);
     expect(r2.digests).toEqual(r.digests);
     expect(r2.state.deadline?.at).toBe((r.state.deadline?.at ?? 0) + 999);
@@ -120,31 +122,31 @@ describe('replay', () => {
   it('stops at a gap without a finding', () => {
     const partial = { ...game.actions };
     delete partial[actionKey(5)];
-    const r = replay(s0, partial);
+    const r = replay(s0, partial, clock);
     expect(r.ok).toBe(true);
     expect(r.seq).toBe(4);
   });
 
   it('stops after upTo', () => {
-    expect(replay(s0, game.actions, { upTo: 3 }).seq).toBe(3);
+    expect(replay(s0, game.actions, { ...clock, upTo: 3 }).seq).toBe(3);
   });
 
   it('finds a wrong digest', () => {
     const bad = { ...game.actions, [actionKey(6)]: { ...game.actions[actionKey(6)], h: 'deadbeefdeadbeef' } };
-    const r = replay(s0, bad);
+    const r = replay(s0, bad, clock);
     expect(r.ok).toBe(false);
     expect(r.finding).toMatchObject({ seq: 6, why: 'digest' });
     expect(r.seq).toBe(5);
     expect(r.state).toEqual(game.states[5]);
   });
 
-  it('finds an illegal action: the wrong player, or a card the mover does not hold', () => {
+  it('finds a move by the player who is not to act (toAct) and an illegal one (a card the mover does not hold)', () => {
     const e1 = game.actions[actionKey(1)];
     const wrongPlayer = { ...game.actions, [actionKey(1)]: { ...e1, by: e1.by === A ? B : A } };
-    expect(replay(s0, wrongPlayer).finding).toMatchObject({ seq: 1, why: 'illegal' });
+    expect(replay(s0, wrongPlayer, clock).finding).toMatchObject({ seq: 1, why: 'toAct' });
     const notInHand = encodeAction({ t: 'playCard', cardId: 'c999' });
     const forged = { ...game.actions, [actionKey(1)]: { ...e1, t: 'playCard' as const, a: notInHand } };
-    expect(replay(s0, forged).finding).toMatchObject({ seq: 1, why: 'illegal' });
+    expect(replay(s0, forged, clock).finding).toMatchObject({ seq: 1, why: 'illegal' });
   });
 
   it('finds unparsable entries: payload, type mismatch, non-canonical JSON, wrong n, bad by, at or h', () => {
@@ -160,23 +162,23 @@ describe('replay', () => {
       ['not an object', 'x'],
     ];
     for (const [label, entry] of variants) {
-      const r = replay(s0, { ...game.actions, [actionKey(1)]: entry });
+      const r = replay(s0, { ...game.actions, [actionKey(1)]: entry }, clock);
       expect(r.finding, label).toMatchObject({ seq: 1, why: 'parse' });
       expect(r.seq, label).toBe(0);
     }
   });
 
   it('checks the tip: head.toAct must name the next actor', () => {
-    const r = replay(s0, game.actions, { head: { ...game.head, toAct: game.head.toAct === A ? B : A } });
+    const r = replay(s0, game.actions, { ...clock, head: { ...game.head, toAct: game.head.toAct === A ? B : A } });
     expect(r.finding).toMatchObject({ seq: game.head.seq, why: 'toAct' });
     // A head that is ahead of the entries read so far is not checked yet.
-    expect(replay(s0, game.actions, { head: { ...game.head, seq: game.head.seq + 1 } }).ok).toBe(true);
+    expect(replay(s0, game.actions, { ...clock, head: { ...game.head, seq: game.head.seq + 1 } }).ok).toBe(true);
     expect(checkTip(s0, 0, { seq: 0, toAct: 'anyone' })).toBeNull();
   });
 
   it('applyEntry returns the move, its events and the new digest', () => {
     const e1 = game.actions[actionKey(1)];
-    const r = applyEntry(s0, 1, e1);
+    const r = applyEntry(s0, 1, e1, { prevAt: S0.at, turnMs: TEST_LIMITS.turnMs });
     if (!r.ok) throw new Error(r.finding.detail);
     expect(r.applied.move).toMatchObject({ seq: 1, by: e1.by, at: e1.at });
     expect(r.applied.digest).toBe(e1.h);
@@ -185,7 +187,9 @@ describe('replay', () => {
 });
 
 describe('a finished game and its claim', () => {
-  const s0 = start().state;
+  const S0 = start();
+  const s0 = S0.state;
+  const clock = { startAt: S0.at, limits: TEST_LIMITS } as const;
   const game = playLog(s0, 400, { seed: 11 });
 
   it('the driver plays to the end and the ending move carries the claim', () => {
@@ -196,7 +200,7 @@ describe('a finished game and its claim', () => {
   });
 
   it('replay accepts the true claim', () => {
-    const r = replay(s0, game.actions, { head: game.head, claim: game.claim });
+    const r = replay(s0, game.actions, { ...clock, head: game.head, claim: game.claim });
     expect(r.ok).toBe(true);
     expect(r.seq).toBe(game.head.seq);
   });
@@ -211,7 +215,7 @@ describe('a finished game and its claim', () => {
       { ...claim, h: '0123456789abcdef' },
     ];
     for (const c of wrong) {
-      expect(replay(s0, game.actions, { head: game.head, claim: c }).finding).toMatchObject({ why: 'claim', seq: claim.seq });
+      expect(replay(s0, game.actions, { ...clock, head: game.head, claim: c }).finding).toMatchObject({ why: 'claim', seq: claim.seq });
       expect(checkClaim(end, c, game.head)).toMatchObject({ why: 'claim' });
     }
     expect(checkClaim(end, { ...claim, seq: claim.seq! - 1 }, game.head)).toMatchObject({ why: 'claim' });

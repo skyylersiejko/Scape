@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { GameAction } from '../../src/game/actions/types';
 import {
-  MODES, P1, P2, STRANGER,
-  act, card, expectIllegal, game, ids, lands, ok, player,
+  LOCAL_ONLY, MODES, P1, P2, STRANGER,
+  act, card, expectIllegal, game, ids, lands, ok, player, viaReducer,
   type Setup,
 } from './fixtures';
 
@@ -34,12 +34,22 @@ describe('sacrificeLandscape', () => {
 });
 
 describe('sacrificeAncient', () => {
-  it.each(MODES)('%s: your Ancient goes to the yard, any time, without priority', (_m, ctx) => {
+  it.each(LOCAL_ONLY)('%s: your Ancient goes to the yard, any time, without priority', (_m, ctx) => {
     const s = game({ turn: P2, priority: P2, phase: 'play2' });
     const next = ok(act(s, P1, { t: 'sacrificeAncient' }, ctx));
     expect(player(next, P1).ancient).toBeNull();
     expect(ids(player(next, P1).yard)).toEqual(['p1-ancient']);
     expect(player(next, P2).ancient).not.toBeNull();
+  });
+
+  it("online: while you are the pending player (your turn, or holding priority on the opponent's); otherwise the reducer refuses it", () => {
+    expectIllegal(viaReducer(game({ turn: P2, priority: P2, phase: 'play2' }), P1, { t: 'sacrificeAncient' }), /not your turn/);
+    for (const s of [game({ phase: 'play2' }), game({ turn: P2, priority: P1, phase: 'play2' })]) {
+      const next = ok(viaReducer(s, P1, { t: 'sacrificeAncient' }));
+      expect(player(next, P1).ancient).toBeNull();
+      expect(ids(player(next, P1).yard)).toEqual(['p1-ancient']);
+      expect(player(next, P2).ancient).not.toBeNull();
+    }
   });
 
   it.each(MODES)('%s: rejects a player with no Ancient, and a stranger', (_m, ctx) => {

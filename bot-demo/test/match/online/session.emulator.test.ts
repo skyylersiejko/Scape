@@ -18,6 +18,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import type { GameState } from '../../../src/types';
+import { applyAction } from '../../../src/game/reducer';
 import { encodeAction } from '../../../src/game/actions/parse';
 import type { GameAction } from '../../../src/game/actions/types';
 import {
@@ -30,7 +31,7 @@ import { deriveSeed } from '../../../src/match/online/handshake';
 import { buildStartState, replay } from '../../../src/match/online/replay';
 import { prepareMove, stateDigest, toActOf } from '../../../src/match/online/moves';
 import { MATCH_MOVED_ON, OnlineMatchController, type OnlineMatchUpdate } from '../../../src/match/online/OnlineMatchController';
-import { chooseAction, seededRandom, type Policy } from './driver';
+import { chooseAction, legalActions, seededRandom, type Policy } from './driver';
 import {
   DB_HOST, createPlayer, emulatorConfig, loadRules, pair, readMatch, rest, sessionFor, until, type Player,
 } from './emulator';
@@ -286,7 +287,7 @@ describe.skipIf(!DB_HOST)('OnlineMatchSession on the emulators (demo-scape-match
     const seed = await deriveSeed(m.setup!.r![m.meta.a].s, m.setup!.r![m.meta.b].s, mid);
     const s0 = buildStartState({ mid, meta: m.meta, seed, picks: m.setup!.anc!, limits });
     if (!s0.ok) throw new Error(s0.reason);
-    const r = replay(s0.state, m.actions, { head: m.head, claim: m.result!.claim });
+    const r = replay(s0.state, m.actions, { startAt: s0.at, limits, head: m.head, claim: m.result!.claim });
     expect(r.finding).toBeNull();
     expect(r.seq).toBe(n + 1);
     expect(r.state).toEqual(sA.state());
@@ -399,6 +400,67 @@ describe.skipIf(!DB_HOST)('OnlineMatchSession on the emulators (demo-scape-match
     const m = await readMatch(mid);
     expect(m.result!.ok).toBeUndefined();
     expect(m.result!.dispute![alice.uid].seq).toBe(n + 1);
+  }, 120_000);
+
+  it('a cheater who lies in head.toAct while the opponent is away: the returning client finds the out-of-turn entry (toAct)', async () => {
+    const { mid, sA, sB } = await startMatch();
+    const handsOver = (s: GameState) => legalActions(s, bob.uid, bob.now()).find((l) => toActOf(l.next) === alice.uid);
+    await play(sA, sB, 30, { seed: 5, stop: (s) => toActOf(s) === bob.uid && s.seq > 8 && !!handsOver(s) });
+    const n = await inSync(sA, sB);
+    const state = sA.state()!;
+    // alice goes away (a reload); bob runs a modified client from here.
+    await sA.dispose();
+    await sB.dispose();
+    const db = bob.client.sdk.database;
+    // Move n + 1: legal, and it makes alice the pending player, but its head names bob.
+    const p = prepareMove(state, bob.uid, handsOver(state)!.action, { mid, seq: n + 1, now: bob.now() });
+    if (!p.ok) throw new Error(p.reason);
+    await db.update(db.ref(bob.client.db), moveUpdate({ ...p.write, toAct: bob.uid }, db.serverTimestamp()));
+    // Move n + 2: out of turn, which the rules take under that head; its own head tells the truth.
+    const forged = applyAction(p.next, bob.uid, { t: 'sacrificeAncient' }, { now: bob.now(), online: false });
+    if (!forged.ok) throw new Error(forged.reason);
+    await db.update(db.ref(bob.client.db), moveUpdate({
+      mid, seq: n + 2, by: bob.uid, t: 'sacrificeAncient', a: encodeAction({ t: 'sacrificeAncient' }),
+      h: stateDigest(forged.state), toAct: toActOf(forged.state),
+    }, db.serverTimestamp()));
+    expect((await readMatch(mid)).head).toMatchObject({ seq: n + 2, toAct: alice.uid });
+    // alice comes back: the resume replays the log and checks every entry's writer.
+    const again = session(alice, mid);
+    await again.start();
+    await until('alice disputes', () => again.outcome.kind === 'nocontest');
+    expect(again.finding).toMatchObject({ seq: n + 2, why: 'toAct' });
+    expect(again.seq()).toBe(n + 1);
+    expect((await readMatch(mid)).result!.dispute![alice.uid]).toMatchObject({ seq: n + 2, why: 'toAct' });
+  }, 120_000);
+
+  it('the same lie lets the cheater claim the away player\'s timeout at the engine deadline, before turnMs: found on return (toAct)', async () => {
+    const { mid, sA, sB } = await startMatch();
+    const handsOver = (s: GameState) => legalActions(s, bob.uid, bob.now()).find((l) => toActOf(l.next) === alice.uid);
+    await play(sA, sB, 30, { seed: 5, stop: (s) => toActOf(s) === bob.uid && s.seq > 8 && !!handsOver(s) });
+    const n = await inSync(sA, sB);
+    const state = sA.state()!;
+    await sA.dispose();
+    await sB.dispose();
+    const db = bob.client.sdk.database;
+    const now = bob.now();
+    const p = prepareMove(state, bob.uid, handsOver(state)!.action, { mid, seq: n + 1, now });
+    if (!p.ok) throw new Error(p.reason);
+    await db.update(db.ref(bob.client.db), moveUpdate({ ...p.write, toAct: bob.uid }, db.serverTimestamp()));
+    // Wait out the engine's timer for alice's wait (at most turnShownMs), not the rules' turnMs.
+    const handOverAt = (await readMatch(mid)).head!.at;
+    const timer = p.next.deadline!.at - now;
+    expect(timer).toBeLessThan(limits.turnMs);
+    await until('the engine deadline passed', () => bob.now() >= handOverAt + timer + 150, Boolean, 10_000);
+    const claim = prepareMove(p.next, bob.uid, { t: 'claimTimeout' }, { mid, seq: n + 2, now: bob.now() });
+    if (!claim.ok) throw new Error(claim.reason);
+    // The rules take it under the lying head (rule 1), so turnMs is not enforced.
+    await db.update(db.ref(bob.client.db), moveUpdate(claim.write, db.serverTimestamp()));
+    expect((await readMatch(mid)).actions![actionKey(n + 2)].at - handOverAt).toBeLessThan(limits.turnMs);
+    const again = session(alice, mid);
+    await again.start();
+    await until('alice disputes', () => again.outcome.kind === 'nocontest');
+    expect(again.finding).toMatchObject({ seq: n + 2, why: 'toAct' });
+    expect(again.finding!.detail).toMatch(/claimTimeout/);
   }, 120_000);
 
   it('a reveal that does not match its commit is disputed (reveal); a wrong start marker is disputed (start)', async () => {
@@ -725,7 +787,7 @@ describe.skipIf(!DB_HOST)('OnlineMatchSession on the emulators (demo-scape-match
       const seed = await deriveSeed(m.setup!.r![m.meta.a].s, m.setup!.r![m.meta.b].s, mid);
       const s0 = buildStartState({ mid, meta: m.meta, seed, picks: m.setup!.anc!, limits });
       if (!s0.ok) throw new Error(s0.reason);
-      const r = replay(s0.state, m.actions, { head: m.head, claim: m.result!.claim });
+      const r = replay(s0.state, m.actions, { startAt: s0.at, limits, head: m.head, claim: m.result!.claim });
       expect(r.ok).toBe(true);
       expect(r.state).toEqual(end);
       expect(r.digests[n]).toBe(m.head!.h);

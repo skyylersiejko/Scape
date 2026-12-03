@@ -181,6 +181,8 @@ export class OnlineMatchSession {
   // Game.
   private current: GameState | null = null;
   private applied = -1;
+  /** Server time of the last applied entry (S0's for seq 0): the next entry's turn check measures from it. */
+  private lastAt = 0;
   private digests: string[] = [];
   private resumeUpTo = 0;
   private inFlightSeq: number | null = null;
@@ -849,6 +851,7 @@ export class OnlineMatchSession {
     this.startState = built;
     this.current = built.state;
     this.applied = 0;
+    this.lastAt = built.at;
     this.digests = [built.digest];
     this.pregame = null;
     // A resume replays what the log already held in one go, shown as one snapshot.
@@ -865,7 +868,7 @@ export class OnlineMatchSession {
       if (this.inFlightSeq === n) break; // our own write: wait for the server's value
       if (!this.entries.has(n)) break;
       const raw = this.entries.get(n);
-      const r = applyEntry(this.current, n, raw);
+      const r = applyEntry(this.current, n, raw, { prevAt: this.lastAt, turnMs: this.limits.turnMs });
       if (!r.ok) {
         this.raiseDispute(r.finding);
         return;
@@ -874,6 +877,7 @@ export class OnlineMatchSession {
       this.rawLog[actionKey(n)] = raw;
       this.current = r.applied.state;
       this.applied = n;
+      this.lastAt = r.applied.move.at;
       this.digests[n] = r.applied.digest;
       const update: SessionUpdate = { state: r.applied.state, events: r.applied.events, move: r.applied.move };
       if (n > silentUpTo) this.notify(update);
