@@ -1,8 +1,9 @@
 // Match resilience against the Firebase emulators and the REAL rules
 // (CONTRACT.md §6.8–§6.11): turn timeouts claimed by the pending and by the
 // waiting player, the AFK end, abandon after a dropped connection, a reconnect
-// in time, rejoin after leaving to the lobby, and the queued-claim race
-// against the session's real {ifSeq} guard.
+// in time, rejoin after leaving to the lobby, the queued-claim race against
+// the session's real {ifSeq} guard, and a player who stays while the opponent
+// leaves, under the production ratio afkLimit × turnShownMs = abandonMs.
 //
 // Skipped unless FIREBASE_DATABASE_EMULATOR_HOST is set. Run by path, e.g. from bot-demo/:
 //   FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9000 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 \
@@ -14,10 +15,11 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { GameState } from '../../../src/types';
+import { getPending } from '../../../src/game/pending';
 import {
   TEST_LIMITS as L, actionEntries, matchOutcome, type ActionEntry, type Limits, type MatchNode,
 } from '../../../src/net/contract';
-import type { OnlineMatchSession } from '../../../src/match/online/session';
+import { DEADLINE_MARGIN_MS, type OnlineMatchSession } from '../../../src/match/online/session';
 import { stateDigest, toActOf } from '../../../src/match/online/moves';
 import {
   attachResilience, resumeActiveMatch, type ClaimAttempt, type Resilience, type ResilienceOptions,
@@ -374,6 +376,68 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
     const seen = log(await readMatch(mid)).length;
     await sleep(L.turnMs + 500);
     expect(log(await readMatch(mid))).toHaveLength(seen);
+  }, 60_000);
+
+  it("a player who stays while the opponent leaves: both clocks run, the AFK-ending strike waits, and the abandon claim wins (abandonMs = afkLimit × turnShownMs)", async () => {
+    // The production ratio (3 × 30 s = 90 s) on TEST_LIMITS' clock: abandonMs 6 s.
+    // Before the fix, the stayer's own third strike landed first: the leaver won by afk, final.
+    limits = { ...L, abandonMs: L.afkLimit * L.turnShownMs };
+    await loadRules(limits);
+    try {
+      const attempts = new Map<string, ClaimAttempt[]>([[alice.uid, []], [bob.uid, []]]);
+      const watchers = new Map<string, Resilience>();
+      const { mid, P, W, sP, sW } = await startMatch((sA, sB) => {
+        watchers.set(alice.uid, attach(sA, alice, { onAttempt: (a) => attempts.get(alice.uid)!.push(a) }));
+        watchers.set(bob.uid, attach(sB, bob, { onAttempt: (a) => attempts.get(bob.uid)!.push(a) }));
+      });
+      const rP = watchers.get(P.uid)!;
+      // P stays; its replenish and draw steps advance by themselves, then it idles in play1.
+      await until("P's play1", () => {
+        const st = sP.state();
+        const h = sP.head();
+        return !!st && !!h && h.seq === sP.seq() && h.toAct === P.uid && getPending(st)?.kind === 'main';
+      }, Boolean, 10_000);
+      const H = sP.head()!.at;
+      const seqH = sP.seq();
+      // W leaves for the lobby a second later (the match screen's destroy: its watchers, then the session).
+      await sleep(1_000);
+      watchers.get(W.uid)!.dispose();
+      await sW.dispose();
+      await until('P sees W off', () => sP.opponentPresence()?.on === false);
+      const off = sP.opponentPresence()!.at;
+      const banner = rP.view().abandon;
+      expect(banner).toMatchObject({ opponentOff: true, willClaim: true, claimAt: off + limits.abandonMs + DEADLINE_MARGIN_MS });
+      let held: { seq: number | null; timeouts: number } | null = null;
+      rP.subscribe((v) => {
+        if (v.turn.afkHeld && !held) held = { seq: v.turn.seq, timeouts: sP.state()?.timeouts?.[P.uid] ?? 0 };
+      });
+
+      // Two strikes go out at turnShownMs; the third would hand W the match (afk): held until the abandon claim.
+      await until('a result', () => sP.result()?.claim ?? null, Boolean, 20_000);
+      expect(sP.result()!.claim).toMatchObject({ w: P.uid, why: 'abandon', by: P.uid });
+      expect(held).toEqual({ seq: seqH + 2, timeouts: L.afkLimit - 1 });
+      const m = await readMatch(mid);
+      const tail = log(m).filter((e) => e.n > seqH);
+      expect(tail.map((e) => [e.t, e.by])).toEqual([['claimTimeout', P.uid], ['claimTimeout', P.uid], ['claimAbandon', P.uid]]);
+      expect(tail[0].at - H).toBeGreaterThanOrEqual(L.turnShownMs - 100);
+      expect(tail[0].at - H).toBeLessThan(L.turnShownMs + SLACK_MS);
+      expect(tail[1].at - tail[0].at).toBeGreaterThanOrEqual(L.turnShownMs - 100);
+      expect(tail[1].at - tail[0].at).toBeLessThan(L.turnShownMs + SLACK_MS);
+      expect(tail[2].at - off).toBeGreaterThanOrEqual(limits.abandonMs);
+      expect(tail[2].at - off).toBeLessThan(limits.abandonMs + SLACK_MS);
+      expect(m.result!.claim).toMatchObject({ w: P.uid, why: 'abandon', by: P.uid, seq: tail[2].n });
+      expect(attempts.get(P.uid)!.map((a) => [a.action, a.ifSeq, a.result.ok])).toEqual([
+        ['claimTimeout', 0, true], ['claimTimeout', 1, true], ['claimTimeout', seqH, true], ['claimTimeout', seqH + 1, true],
+        ['claimAbandon', seqH + 2, true],
+      ]);
+      expect(attempts.get(W.uid)).toEqual([]);
+      // A forfeit: final at once, for the player who stayed.
+      expect(sP.outcome).toEqual({ kind: 'final', w: P.uid, why: 'abandon' });
+      expect(matchOutcome(m.meta, m.result, m.presence, tail[2].at, limits)).toEqual({ kind: 'final', w: P.uid, why: 'abandon' });
+    } finally {
+      limits = L;
+      await loadRules(L);
+    }
   }, 60_000);
 
   it('at maxSeq the watchers send nothing, and the session voids the match (maxseq): no contest, both locks cleared', async () => {

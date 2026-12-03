@@ -61,7 +61,7 @@ describe.skipIf(!ENABLED)(`disconnect → abandon in two browsers (${PROJECT}, E
       // The stayer's screen counts down to its own claim.
       await until('the away banner', () => awayShown(stayer.page), Boolean, 10_000);
       const away = await text(stayer.page, '#match-opponent-away');
-      expect(away).toMatch(/^.+ left the match\. You win in \d+s unless they come back\.$/);
+      expect(away).toMatch(/^.+ left the match\. You win in \d+s unless they come back\. Your turn clock still runs\.$/);
       expect(Number(/You win in (\d+)s/.exec(away)?.[1])).toBeLessThanOrEqual(Math.ceil((L.abandonMs + DEADLINE_MARGIN_MS) / 1000));
 
       // abandonMs later the stayer claims the win; a forfeit is final at once.

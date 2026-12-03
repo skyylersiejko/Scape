@@ -17,6 +17,13 @@
 // watchers send every online claimTimeout (the viewer's own, early steps
 // included, and the waiting player's): no screen timer may send one too. They
 // render nothing and never disconnect anything.
+//
+// The two work together. While the abandon claim is pending, the viewer's own
+// claim that would end the match by AFK is held (deadlines.ts), so a player who
+// stays never loses by their own timeout to an opponent who left. And the
+// abandon watcher runs first on every change, so when both claims are due at
+// once (a resume, a reconnect), claimAbandon is queued ahead of the
+// claimTimeout decided on the same head.
 import { watchAbandon, NO_ABANDON, type AbandonSession, type AbandonView, type AbandonWatch } from '../abandon';
 import {
   watchTurnDeadlines, NO_TURN_DEADLINE, type TurnDeadlineSession, type TurnDeadlineView, type TurnDeadlines,
@@ -66,8 +73,12 @@ export interface Resilience {
  */
 export function attachResilience(session: ResilienceSession, options: ResilienceOptions = {}): Resilience {
   const log = options.logger ?? console;
-  const deadlines = options.deadlines === false ? null : watchTurnDeadlines(session, options);
+  // The abandon watcher first: its listeners run first on every session,
+  // visibility and clock change, so its claim is submitted first.
   const abandon = options.abandon === false ? null : watchAbandon(session, options);
+  const deadlines = options.deadlines === false
+    ? null
+    : watchTurnDeadlines(session, { ...options, abandonClaims: abandon !== null });
   const read = (): ResilienceView => ({
     turn: deadlines ? deadlines.view() : NO_TURN_DEADLINE,
     abandon: abandon ? abandon.view() : NO_ABANDON,
@@ -82,8 +93,8 @@ export function attachResilience(session: ResilienceSession, options: Resilience
     view: () => hub.get(),
     subscribe: (listener) => hub.subscribe(listener),
     refresh() {
-      deadlines?.refresh();
       abandon?.refresh();
+      deadlines?.refresh();
     },
     dispose() {
       if (disposed) return;
@@ -98,8 +109,8 @@ export function attachResilience(session: ResilienceSession, options: Resilience
 
 export {
   watchTurnDeadlines, planTurnDeadline, EARLY_AUTO_CLAIM_MS, NO_TURN_DEADLINE,
-  type AutoClaim, type TurnDeadlineInput, type TurnDeadlinePlan, type TurnDeadlineSession, type TurnDeadlineView,
-  type TurnDeadlines,
+  type AutoClaim, type TurnDeadlineInput, type TurnDeadlineOptions, type TurnDeadlinePlan, type TurnDeadlineSession,
+  type TurnDeadlineView, type TurnDeadlines,
 } from '../deadlines';
 export {
   watchAbandon, planAbandon, NO_ABANDON,

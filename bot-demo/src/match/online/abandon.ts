@@ -15,6 +15,11 @@
 // and sent with {ifSeq}. The reducer also refuses claimAbandon while the viewer
 // owes a discard: that attempt ends its key, and the claim is sent again on the
 // next head (the viewer's own timeout default discards, see deadlines.ts).
+//
+// While this claim is pending, deadlines.ts holds the viewer's own claim that
+// would end the match by AFK, so the countdown to claimAt holds. If that held
+// claim is the discard default, the viewer must discard by hand before this
+// claim can go out.
 import type { Uid } from '../../game/actions/types';
 import type { Limits, MatchHead, MatchPresenceValue, MatchResult } from '../../net/contract';
 import { hasResult } from './result';

@@ -484,7 +484,7 @@ describe.skipIf(!ENABLED)(`lobby to match in two browsers (${PROJECT}, productio
       await until('dave sees carol away', () => awayShown(d.page), Boolean);
       const away = await text(d.page, '#match-opponent-away');
       const left = Number(/You win in (\d+)s/.exec(away)?.[1]);
-      expect(away).toMatch(new RegExp(`^${carol.name} left the match\\. You win in \\d+s unless they come back\\.$`));
+      expect(away).toMatch(new RegExp(`^${carol.name} left the match\\. You win in \\d+s unless they come back\\. Your turn clock still runs\\.$`));
       expect(left).toBeGreaterThan(60);
       expect(left).toBeLessThanOrEqual(91);
 

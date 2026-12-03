@@ -8,7 +8,7 @@ import {
   TEST_LIMITS, type Limits, type MatchHead, type MatchPresenceValue, type MatchResult,
 } from '../../../src/net/contract';
 import { buildStartState } from '../../../src/match/online/replay';
-import { stateDigest, toActOf } from '../../../src/match/online/moves';
+import { stateDigest, toActOf, whyOf } from '../../../src/match/online/moves';
 import type { SessionPhase, SubmitOptions, SubmitResult } from '../../../src/match/online/types';
 import type { ResilienceSession } from '../../../src/match/online/resilience';
 import type { VisibilitySource } from '../../../src/match/online/resilience/triggers';
@@ -168,6 +168,56 @@ export class FakeSession implements ResilienceSession {
   /** The calls for one action type. */
   callsOf(t: GameAction['t']): SubmitCall[] {
     return this.calls.filter((c) => c.action.t === t);
+  }
+}
+
+/** One move an AutoSession applied. */
+export interface Landed {
+  readonly t: GameAction['t'];
+  readonly seq: number;
+  /** Server time the move was stamped with. */
+  readonly at: number;
+  /** The viewer's consecutive-timeout count after it. */
+  readonly timeouts: number;
+  readonly winner: Uid | null;
+}
+
+/**
+ * A FakeSession that plays every submit through the real reducer `latency` ms
+ * later, stamped with serverNow() then, as the database would: one move at a
+ * time in submit order; a submit whose ifSeq is no longer the applied seq and
+ * the head writes nothing ('stale'), as does any submit once a result exists
+ * ('not-playing'). A move that ends the game sets the claim the session would
+ * attach ({w, why, by: the viewer}).
+ */
+export class AutoSession extends FakeSession {
+  readonly landed: Landed[] = [];
+
+  constructor(viewer: Uid, private readonly latency = 120) {
+    super(viewer);
+  }
+
+  submit(action: GameAction, opts?: SubmitOptions): Promise<SubmitResult> {
+    const promise = super.submit(action, opts);
+    const call = this.calls[this.calls.length - 1];
+    setTimeout(() => call.reply.resolve(this.apply(action, opts)), this.latency);
+    return promise;
+  }
+
+  private apply(action: GameAction, opts: SubmitOptions | undefined): SubmitResult {
+    const now = this.serverNow();
+    const state = this.state();
+    if (this.result() || !state) return FAIL('not-playing');
+    if (opts?.ifSeq !== undefined && (opts.ifSeq !== this.seq() || opts.ifSeq !== this.head()?.seq)) return FAIL('stale');
+    const r = applyAction(state, this.viewerUid, action, { now, online: true });
+    if (!r.ok) return FAIL('illegal', r.reason);
+    const seq = this.seq() + 1;
+    const winner = r.state.winner ?? null;
+    this.landed.push({ t: action.t, seq, at: now, timeouts: r.state.timeouts?.[this.viewerUid] ?? 0, winner });
+    this.tip(r.state, seq, headOf(r.state, seq, now, this.viewerUid));
+    const why = whyOf(r.state);
+    if (winner && why) this.setResult({ claim: { w: winner, why, by: this.viewerUid, at: now, seq } });
+    return OK(seq, r.state);
   }
 }
 
