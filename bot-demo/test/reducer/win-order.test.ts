@@ -1,0 +1,206 @@
+// Rule C3, "landscape win wins" (owner, Thu 3 Dec 2026): the seat never decides
+// who wins. The win check keeps FINAL BLOW first (both players at 0 WP: the
+// player who put the last card on the stack wins, else the turn player). Then a
+// completed win beats being at 0 WP, for either player: ten landscapes first,
+// then Imagination (five Field of Imagination uses), each looked at for both
+// players. Two players who complete the same one at once are split by FINAL
+// BLOW's rule. Only when nobody completed one does a player at 0 WP lose ('life').
+//
+// Ported from the engine review of 3 Dec 2026 ("the seat decides the winner when a
+// player reaches 0 WP and completes a win condition in the same check"). Every
+// scenario is played with the same position in both seats, online and locally,
+// and must give the same result relative to its players.
+import { describe, expect, it } from 'vitest';
+import type { CardInstance, GameState } from '../../src/types';
+import type { ApplyCtx } from '../../src/game/actions/types';
+import type { GameEvent } from '../../src/game/events';
+import { applyAction } from '../../src/game/reducer';
+import { getPlayerState } from '../../src/game/engine';
+import { prepareMove } from '../../src/match/online/moves';
+import { P1, P2, T0, card, cid, local, online, other, patchPlayer, turnState } from './fixtures';
+
+const MODES = [['online', online], ['local', local]] as const;
+const MID = 'MfixEngineWinOrder00';
+
+function step(s: GameState, actor: string, action: unknown, ctx: ApplyCtx): { state: GameState; events: GameEvent[] } {
+  const r = applyAction(s, actor, action, ctx);
+  if (!r.ok) throw new Error(`${actor} ${JSON.stringify(action)} refused: ${r.reason}`);
+  return { state: r.state, events: r.events };
+}
+
+type Outcome = { winner: 'me' | 'opponent' | 'none'; why: string | undefined };
+
+function outcome(s: GameState, me: string): Outcome {
+  return { winner: !s.winner ? 'none' : s.winner === me ? 'me' : 'opponent', why: s.endReason };
+}
+
+/** The scenario played with `me` as player1 (seat a) and as player2 (seat b), relative to `me`. */
+function inBothSeats(scenario: (me: string) => GameState): { seatA: Outcome; seatB: Outcome } {
+  return { seatA: outcome(scenario(P1), P1), seatB: outcome(scenario(P2), P2) };
+}
+
+/** c1nn for P1, c2nn for P2 (the strict parser wants c<n>); nn stays clear of the fixture's cards. */
+const id = (uid: string, n: number) => `c${(uid === P1 ? 1 : 2) * 100 + n}`;
+
+const landscapes = (uid: string, count: number): CardInstance[] =>
+  Array.from({ length: count }, (_, i) => card(id(uid, 60 + i), 'landscape', uid));
+
+const landsOf = (s: GameState, uid: string) =>
+  getPlayerState(s, uid).battlefield.filter(c => c.defId === 'landscape').length;
+
+const withImagination = (s: GameState, uid: string, uses: number): GameState =>
+  uid === s.player1 ? { ...s, p1FieldOfImaginationSacCount: uses } : { ...s, p2FieldOfImaginationSacCount: uses };
+
+/** `me`'s play1 with 3 WP, nine landscapes and Grow in hand; the fixture deck's top card is a landscape. */
+function growPosition(me: string): GameState {
+  return patchPlayer(turnState(me), me, {
+    willPower: 3, battlefield: landscapes(me, 9), hand: [card(id(me, 50), 'grow', me)],
+  });
+}
+
+/** `me` casts Grow with its last 3 WP and the opponent passes: `me` holds priority over it. */
+function growOnStack(me: string, ctx: ApplyCtx): GameState {
+  const s = step(growPosition(me), me, { t: 'playCard', cardId: id(me, 50) }, ctx).state;
+  expect([s.winner, getPlayerState(s, me).willPower]).toEqual([undefined, 0]);
+  return step(s, other(me), { t: 'passPriority' }, ctx).state;
+}
+
+/** `me` at 6 WP with nine landscapes, three Merfolk and Grow in the yard (study costs 2 × 3 WP). */
+function studyPosition(me: string): GameState {
+  return patchPlayer(turnState(me), me, {
+    willPower: 6,
+    battlefield: [
+      ...landscapes(me, 9),
+      card(id(me, 80), 'merfolk', me), card(id(me, 81), 'merfolk', me), card(id(me, 82), 'merfolk', me),
+    ],
+    yard: [card(id(me, 51), 'grow', me)],
+  });
+}
+
+const studyGrow = (me: string) =>
+  ({ t: 'study', yardSpellId: id(me, 51), sacrificeIds: [id(me, 80), id(me, 81), id(me, 82)] });
+
+/** `me` at 1 WP after four Field of Imagination uses casts Ignite with its last WP; the opponent passes. */
+function imaginationPosition(me: string, ctx: ApplyCtx): GameState {
+  let s = patchPlayer(turnState(me), me, { willPower: 1, ancient: card(id(me, 30), 'field_of_imagination', me) });
+  s = withImagination(s, me, 4);
+  s = step(s, me, { t: 'playCard', cardId: cid(me, 'ign1'), target: 'opponent' }, ctx).state;
+  expect([s.winner, getPlayerState(s, me).willPower]).toEqual([undefined, 0]);
+  return step(s, other(me), { t: 'passPriority' }, ctx).state;
+}
+
+/** Both players hold nine landscapes and Grow; `me`, the turn player, casts it and the opponent answers with theirs. */
+function bothGrow(me: string, ctx: ApplyCtx): GameState {
+  let s = turnState(me);
+  for (const uid of [me, other(me)]) {
+    s = patchPlayer(s, uid, { battlefield: landscapes(uid, 9), hand: [card(id(uid, 50), 'grow', uid)] });
+  }
+  s = step(s, me, { t: 'playCard', cardId: id(me, 50) }, ctx).state;
+  s = step(s, other(me), { t: 'playCard', cardId: id(other(me), 50) }, ctx).state;
+  s = step(s, me, { t: 'passPriority' }, ctx).state;
+  return step(s, other(me), { t: 'passPriority' }, ctx).state;
+}
+
+describe.each(MODES)('C3, %s: a completed win beats being at 0 WP, in either seat', (_mode, ctx) => {
+  it('Grow cast with the last 3 WP lands the tenth landscape: the caster wins by landscapes', () => {
+    const { seatA, seatB } = inBothSeats(me => step(growOnStack(me, ctx()), me, { t: 'passPriority' }, ctx()).state);
+    expect(seatB).toEqual(seatA);
+    expect(seatA).toEqual({ winner: 'me', why: 'landscapes' });
+
+    const { state, events } = step(growOnStack(P2, ctx()), P2, { t: 'passPriority' }, ctx());
+    expect([landsOf(state, P2), getPlayerState(state, P2).willPower]).toEqual([10, 0]);
+    expect(events.filter(e => e.k === 'gameOver')).toEqual([{ k: 'gameOver', winner: P2, why: 'landscapes' }]);
+  });
+
+  it('studying Grow at 6 WP lands the tenth landscape at 0 WP: the student wins by landscapes', () => {
+    const { seatA, seatB } = inBothSeats(me => step(studyPosition(me), me, studyGrow(me), ctx()).state);
+    expect(seatB).toEqual(seatA);
+    expect(seatA).toEqual({ winner: 'me', why: 'landscapes' });
+
+    const { state, events } = step(studyPosition(P2), P2, studyGrow(P2), ctx());
+    expect([landsOf(state, P2), getPlayerState(state, P2).willPower]).toEqual([10, 0]);
+    expect(events.filter(e => e.k === 'gameOver')).toEqual([{ k: 'gameOver', winner: P2, why: 'landscapes' }]);
+  });
+
+  it('the fifth Field of Imagination use at 0 WP wins by imagination', () => {
+    const { seatA, seatB } = inBothSeats(me => step(imaginationPosition(me, ctx()), me, { t: 'useAncient' }, ctx()).state);
+    expect(seatB).toEqual(seatA);
+    expect(seatA).toEqual({ winner: 'me', why: 'imagination' });
+  });
+
+  it("without a completed win, 0 WP still loses: the opponent's Ancient, used before Grow resolves, wins by life", () => {
+    const { seatA, seatB } = inBothSeats(me => {
+      const s = step(growPosition(me), me, { t: 'playCard', cardId: id(me, 50) }, ctx()).state;
+      return step(s, other(me), { t: 'useAncient' }, ctx()).state;
+    });
+    expect(seatB).toEqual(seatA);
+    expect(seatA).toEqual({ winner: 'opponent', why: 'life' });
+  });
+
+  it("both players land the tenth landscape in one resolution: the last caster wins (FINAL BLOW's rule)", () => {
+    const { seatA, seatB } = inBothSeats(me => bothGrow(me, ctx()));
+    expect(seatB).toEqual(seatA);
+    expect(seatA).toEqual({ winner: 'opponent', why: 'landscapes' });
+    const s = bothGrow(P1, ctx());
+    expect([landsOf(s, P1), landsOf(s, P2)]).toEqual([10, 10]);
+  });
+
+  it('FINAL BLOW is unchanged: both at 0 WP, the last caster wins even against ten landscapes', () => {
+    const play = (me: string) => {
+      let s = patchPlayer(growPosition(me), other(me), { willPower: 1 });
+      s = step(s, me, { t: 'playCard', cardId: id(me, 50) }, ctx()).state;
+      s = step(s, other(me), { t: 'playCard', cardId: cid(other(me), 'ign1'), target: 'opponent' }, ctx()).state;
+      s = step(s, me, { t: 'passPriority' }, ctx()).state;
+      return step(s, other(me), { t: 'passPriority' }, ctx()).state;
+    };
+    const { seatA, seatB } = inBothSeats(play);
+    expect(seatB).toEqual(seatA);
+    expect(seatA).toEqual({ winner: 'opponent', why: 'finalBlow' });
+    expect(landsOf(play(P2), P2)).toBe(10);
+  });
+});
+
+describe('C3 online: the move that ends the game carries the claim', () => {
+  it('seat b resolves the Grow it paid its last WP for: the pass claims the game for seat b', () => {
+    const r = prepareMove(growOnStack(P2, online()), P2, { t: 'passPriority' }, { mid: MID, seq: 3, now: T0 });
+    if (!r.ok) throw new Error(r.reason);
+    expect([r.write.toAct, r.write.claim]).toEqual(['', { w: P2, why: 'game' }]);
+  });
+});
+
+// The order of the win check itself, on hand-built positions where conditions
+// already hold and nothing has checked them yet. The turn player `a` or its
+// opponent (holding priority) uses Misty Isle, whose last step is the win check.
+type Conditions = { lands?: true; imagination?: true; zero?: true };
+
+function checkedPosition(a: string, condA: Conditions, condB: Conditions, actor: 'a' | 'b', ctx: ApplyCtx): GameState {
+  const b = other(a);
+  let s = turnState(a, actor === 'a' ? a : b);
+  for (const [uid, c] of [[a, condA], [b, condB]] as const) {
+    if (c.lands) s = patchPlayer(s, uid, { battlefield: landscapes(uid, 10) });
+    if (c.zero) s = patchPlayer(s, uid, { willPower: 0 });
+    if (c.imagination) s = withImagination(s, uid, 5);
+  }
+  return step(s, actor === 'a' ? a : b, { t: 'useAncient' }, ctx).state;
+}
+
+/** [name, conditions of the turn player `a`, of its opponent, the result relative to `a`]. */
+const ORDER: Array<[string, Conditions, Conditions, Outcome]> = [
+  ['ten landscapes at 0 WP beat being at 0 WP', { lands: true, zero: true }, {}, { winner: 'me', why: 'landscapes' }],
+  ['Imagination at 0 WP beats being at 0 WP', { imagination: true, zero: true }, {}, { winner: 'me', why: 'imagination' }],
+  ['with no completed win, the player at 0 WP loses', {}, { zero: true }, { winner: 'me', why: 'life' }],
+  ['ten landscapes beat Imagination', { imagination: true }, { lands: true }, { winner: 'opponent', why: 'landscapes' }],
+  ['both ten landscapes, empty stack: the turn player', { lands: true }, { lands: true }, { winner: 'me', why: 'landscapes' }],
+  ['both Imagination, empty stack: the turn player', { imagination: true }, { imagination: true }, { winner: 'me', why: 'imagination' }],
+  ['FINAL BLOW first: both at 0 WP, the turn player wins against ten landscapes', { zero: true }, { lands: true, zero: true }, { winner: 'me', why: 'finalBlow' }],
+];
+
+describe.each(MODES)('C3, %s: the order of the win check, from either seat, whoever acts', (_mode, ctx) => {
+  it.each(ORDER)('%s', (_name, condA, condB, expected) => {
+    for (const actor of ['a', 'b'] as const) {
+      const { seatA, seatB } = inBothSeats(a => checkedPosition(a, condA, condB, actor, ctx()));
+      expect({ actor, ...seatB }).toEqual({ actor, ...seatA });
+      expect({ actor, ...seatA }).toEqual({ actor, ...expected });
+    }
+  });
+});
