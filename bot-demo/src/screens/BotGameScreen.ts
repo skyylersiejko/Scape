@@ -69,6 +69,8 @@ export class BotGameScreen {
   private applyMode: ApplyMode | null = null;
   /** A discard modal is scheduled (scheduleDiscardModal). */
   private discardModalScheduled = false;
+  /** The newest ritual popup not shown yet (showUnshownPopup). */
+  private unshownPopup: string | null = null;
   private gameState: GameState;
   private selectedCard: string | null = null;
   private botRunning = false;
@@ -198,7 +200,13 @@ export class BotGameScreen {
     return this.container;
   }
 
-  private setState(newState: GameState): void {
+  /**
+   * Take in the controller's latest state the way master's setState took a new
+   * one: hand order, Willow's notifications, popups, and the bot and priority
+   * scheduling. The screen never makes a state of its own.
+   */
+  private setState(): void {
+    const newState = this.ctl.state;
     const myUid = this.currentUser.uid;
     const oldHand = getPlayerState(this.gameState, myUid).hand.map(c => c.id);
     const newHand = getPlayerState(newState, myUid).hand.map(c => c.id);
@@ -233,7 +241,6 @@ export class BotGameScreen {
     const wasNotOver = !this.gameState.winner;
 
     this.gameState = newState;
-    if (newState !== this.ctl.state) this.ctl.replaceState(newState);
     // Settle BEFORE rendering: settling clears `waitingOnPlayer`, and rendering first
     // would paint the player's "Pass Priority" button for a window they have already
     // given up. The awaiting loop resumes on a microtask, i.e. after this render.
@@ -259,13 +266,8 @@ export class BotGameScreen {
       this.render();
     }
 
-    // Show ritual popup if one was set
-    if (newState.pendingRitualPopup) {
-      this.showRitualPopupToast(newState.pendingRitualPopup);
-      // Clear the popup from state so it doesn't show again
-      this.gameState = { ...newState, pendingRitualPopup: undefined };
-      this.ctl.replaceState(this.gameState);
-    }
+    // Show the ritual popup raised since the last one shown, once.
+    this.showUnshownPopup();
 
     // Show turn popup on turn switch
     if (turnChanged && !newState.winner) {
@@ -399,13 +401,17 @@ export class BotGameScreen {
     }, 2500);
   }
 
-  // Show ritual popup toast if one is pending in state and return state with it cleared
-  private maybeShowRitualPopup(gs: GameState): GameState {
-    if (gs.pendingRitualPopup) {
-      this.showRitualPopupToast(gs.pendingRitualPopup);
-      return { ...gs, pendingRitualPopup: undefined };
-    }
-    return gs;
+  /**
+   * Show the ritual popup raised since the last one shown, if any. Each popup is
+   * one reducer event (D3: shown once per seq). A popup raised on a quiet or
+   * commit path waits here for the next setState or bot-path check, where
+   * master's state-held popup showed.
+   */
+  private showUnshownPopup(): void {
+    const msg = this.unshownPopup;
+    if (msg === null) return;
+    this.unshownPopup = null;
+    this.showRitualPopupToast(msg);
   }
 
   private showTurnPopupFor(gs: GameState): void {
@@ -510,16 +516,16 @@ export class BotGameScreen {
   // ── State commit ───────────────────────────────────────────────────────────
 
   /**
-   * Assign game state from a priority/bot path and refresh the view.
+   * Take in the controller's latest state from a priority/bot path and refresh
+   * the view.
    *
    * Unlike `setState` this does not re-enter the bot/priority scheduling — the
    * caller is already inside that flow. It exists so no priority path can leave a
    * stale action bar or a stale clock behind, which is what happened when these
    * paths did `this.gameState = …; this.render();` by hand.
    */
-  private commit(gs: GameState): void {
-    this.gameState = gs;
-    if (gs !== this.ctl.state) this.ctl.replaceState(gs);
+  private commit(): void {
+    this.gameState = this.ctl.state;
     this.render();
     this.updateTimerDisplay();
   }
@@ -533,9 +539,10 @@ export class BotGameScreen {
    */
   private onUpdate(u: MatchUpdate): void {
     if (this.destroyed) return;
+    for (const e of u.events) if (e.k === 'popup') this.unshownPopup = e.message;
     const mode = this.applyMode ?? 'set';
-    if (mode === 'set') this.setState(u.state);
-    else if (mode === 'commit') this.commit(u.state);
+    if (mode === 'set') this.setState();
+    else if (mode === 'commit') this.commit();
   }
 
   /**
@@ -585,7 +592,7 @@ export class BotGameScreen {
   private passPriorityFor(uid: string, onClose: 'set' | 'commit'): boolean {
     const closes = recordPriorityPass(this.ctl.state, uid).bothPassed;
     if (this.actAs(uid, { t: 'passPriority' }, closes ? onClose : 'commit')) return closes;
-    this.commit(this.ctl.state);
+    this.commit();
     return false;
   }
 
@@ -597,7 +604,7 @@ export class BotGameScreen {
   private claimOwnStackTimeout(): void {
     const myUid = this.currentUser.uid;
     const closes = recordPriorityPass(this.ctl.state, myUid).bothPassed;
-    if (!this.act({ t: 'claimTimeout' }, closes ? 'set' : 'commit')) this.commit(this.ctl.state);
+    if (!this.act({ t: 'claimTimeout' }, closes ? 'set' : 'commit')) this.commit();
   }
 
   // ── Waiting on the player ──────────────────────────────────────────────────
@@ -739,7 +746,7 @@ export class BotGameScreen {
         // The stack window reset priority, so the gate starts over: the pass that
         // resolved the stack at pre-damage reopened the window for the turn player
         // (master did that here with beginPriorityWindow).
-        this.commit(this.ctl.state);
+        this.commit();
         continue;
       }
 
@@ -901,7 +908,7 @@ export class BotGameScreen {
 
       // Empty-stack window outside combat: nothing to respond to, hand it straight back
       // (a pass by the non-turn player on an empty stack returns priority).
-      if (!this.actAs(BOT_UID, { t: 'passPriority' }, 'commit')) this.commit(this.ctl.state);
+      if (!this.actAs(BOT_UID, { t: 'passPriority' }, 'commit')) this.commit();
       this.startPlayerInactivityTimer();
     }, BOT_AUTO_PASS_MS);
   }
@@ -1002,7 +1009,7 @@ export class BotGameScreen {
         Object.keys(willowAssignments).length > 0 ? 'block_selective' : 'no_block',
       );
 
-      this.commit(gs);
+      this.commit();
       await this.delay(600);
 
       // Willow is done blocking: blocks → pre-damage. The player (active player)
@@ -1013,7 +1020,7 @@ export class BotGameScreen {
       // while the bot is running, so rendering first left the player at pre-damage
       // with no Pass Priority button and no clock.
       this.botRunning = false;
-      this.commit(gs);
+      this.commit();
     } catch (e) {
       console.warn('Bot blocking error:', e);
     } finally {
@@ -1031,14 +1038,14 @@ export class BotGameScreen {
       // replenish → draw
       if (gs.phase === 'replenish') gs = this.botAct({ t: 'advancePhase' });
       if (gs.phase === 'draw') gs = this.botAct({ t: 'advancePhase' });
-      this.commit(gs);
+      this.commit();
       await this.delay(400);
 
       // play1
       if (gs.phase === 'play1') {
         gs = await this.botPlayPhase(gs);
         gs = this.botAct({ t: 'advancePhase' }); // → combat
-        this.commit(gs);
+        this.commit();
         await this.delay(400);
       }
 
@@ -1066,12 +1073,12 @@ export class BotGameScreen {
         } else {
           this.willow.recordBotAction(gs, BOT_UID, 'no_attack');
         }
-        this.commit(gs);
+        this.commit();
         await this.delay(400);
 
         // advancePhase auto-skips blocking if player has no unexhausted beings
         gs = this.botAct({ t: 'advancePhase' }); // attackers → blocks (or pre-damage if no player blockers)
-        this.commit(gs);
+        this.commit();
         await this.delay(400);
 
         if (gs.combatStep === 'blocks') {
@@ -1079,7 +1086,7 @@ export class BotGameScreen {
           // priority, so the banner and the action bar agree while we wait.
           await this.awaitPlayerWait('blocks', PLAYER_BLOCK_MS);
           gs = this.botAct({ t: 'finishBlocks' }); // blocks → pre-damage
-          this.commit(gs);
+          this.commit();
           await this.delay(400);
         }
 
@@ -1095,7 +1102,7 @@ export class BotGameScreen {
           const mode = this.botChooseDamageMode(gs);
           gs = this.botAct({ t: 'chooseDamageMode', mode });
         }
-        this.commit(gs);
+        this.commit();
         await this.delay(400);
       }
 
@@ -1104,13 +1111,13 @@ export class BotGameScreen {
         await this.awaitUnhalted();
         gs = await this.botPlayPhase(gs);
         gs = this.botAct({ t: 'advancePhase' }); // → end
-        this.commit(gs);
+        this.commit();
         await this.delay(300);
       }
 
       if (gs.phase === 'end') {
         gs = this.botAct({ t: 'advancePhase' });
-        this.commit(gs);
+        this.commit();
       }
     } catch (e) {
       console.warn('Bot turn error:', e);
@@ -1142,7 +1149,7 @@ export class BotGameScreen {
           gs = this.ctl.state;
           landPlayed++;
           this.willow.recordBotAction(gs, BOT_UID, 'play_landscape', 0.1);
-          this.commit(gs);
+          this.commit();
           await this.delay(500);
         }
       }
@@ -1162,7 +1169,7 @@ export class BotGameScreen {
         const cost = def?.cost ?? 1;
         const action = def?.isFlyer ? 'play_flyer' : (`play_being_${Math.min(5, Math.max(1, cost))}` as any);
         this.willow.recordBotAction(gs, BOT_UID, action, 0.05 * cost);
-        this.commit(gs);
+        this.commit();
         await this.delay(400);
 
         if (gs.stack.length > 0) {
@@ -1170,8 +1177,9 @@ export class BotGameScreen {
           // resolves the stack only once both sides have passed — and gives the bot
           // its own response window if the player answers.
           await this.driveStackPriority();
-          gs = this.maybeShowRitualPopup(this.gameState);
-          this.commit(gs);
+          this.showUnshownPopup();
+          gs = this.ctl.state;
+          this.commit();
           await this.delay(400);
         }
       }
@@ -1216,13 +1224,14 @@ export class BotGameScreen {
       if (this.actAs(BOT_UID, play, 'quiet')) {
         gs = this.ctl.state;
         this.willow.recordBotAction(gs, BOT_UID, actionLabel as any, 0.1);
-        this.commit(gs);
+        this.commit();
         await this.delay(400);
 
         if (gs.stack.length > 0) {
           await this.driveStackPriority();
-          gs = this.maybeShowRitualPopup(this.gameState);
-          this.commit(gs);
+          this.showUnshownPopup();
+          gs = this.ctl.state;
+          this.commit();
           await this.delay(400);
         }
       }
@@ -1284,10 +1293,9 @@ export class BotGameScreen {
           this.act({ t: 'advancePhase' }, 'quiet'); // replenish → draw
           this.act({ t: 'advancePhase' }, 'quiet'); // draw → play1
         }
-        const gs = this.ctl.state;
-        this.handOrder = getPlayerState(gs, myUid).hand.map(c => c.id);
+        this.handOrder = getPlayerState(this.ctl.state, myUid).hand.map(c => c.id);
         this.gamePhase = 'playing';
-        this.setState(gs);
+        this.setState();
       });
     });
   }
@@ -3033,7 +3041,7 @@ export class BotGameScreen {
           // The bot's response opened a fresh window (playCard resets the pass order)
           // and `playCard` already handed priority to the player, so the stack loop
           // picks straight up with the player's response window. No extra timer.
-          this.commit(this.ctl.state);
+          this.commit();
           return true;
         }
       }
