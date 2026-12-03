@@ -13,7 +13,9 @@
     "electron:preview": "vite build --config vite.electron.config.ts && electron .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:rules": "FIREBASE_DATABASE_EMULATOR_HOST=${FIREBASE_DATABASE_EMULATOR_HOST:-127.0.0.1:9000} FIREBASE_AUTH_EMULATOR_HOST=${FIREBASE_AUTH_EMULATOR_HOST:-127.0.0.1:9099} vitest run test/rules"
+    "test:rules": "FIREBASE_DATABASE_EMULATOR_HOST=${FIREBASE_DATABASE_EMULATOR_HOST:-127.0.0.1:9000} FIREBASE_AUTH_EMULATOR_HOST=${FIREBASE_AUTH_EMULATOR_HOST:-127.0.0.1:9099} vitest run test/rules",
+    "rules:build": "node tools/rules/build.mjs",
+    "rules:check": "node tools/rules/build.mjs --check"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "6.0.0",

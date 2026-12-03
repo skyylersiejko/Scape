@@ -1,0 +1,279 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "presence": {
+      ".read": "auth != null && query.orderByChild === 'on' && query.equalTo === true && query.limitToFirst !== null && query.limitToFirst <= 200",
+      ".indexOn": [
+        "on"
+      ],
+      "$uid": {
+        ".read": "auth != null",
+        ".write": "auth != null && auth.uid === $uid && newData.exists()",
+        ".validate": "(newData.hasChildren(['on', 'at', 'n']) || (!newData.hasChild('n') && !newData.hasChild('st') && newData.child('on').val() !== true))",
+        "on": {
+          ".validate": "newData.isBoolean()"
+        },
+        "at": {
+          ".validate": "newData.val() === now"
+        },
+        "n": {
+          ".validate": "newData.isString() && newData.val().matches(/^Guest-[0-9]{1,6}$/)"
+        },
+        "st": {
+          ".validate": "newData.isString() && newData.val().matches(/^(lobby|queue|match|willow)$/)"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "mm": {
+      "q": {
+        ".read": "auth != null && query.orderByChild === 'at' && query.limitToFirst !== null && query.limitToFirst <= 100",
+        ".indexOn": [
+          "at"
+        ],
+        "$uid": {
+          ".read": "auth != null && auth.uid === $uid",
+          ".write": "((auth != null && auth.uid === $uid && newData.exists() && !newData.hasChild('claim') && !data.hasChild('claim') && !root.child('active/' + $uid).exists() && newData.child('at').val() === now) || (auth != null && auth.uid === $uid && !newData.exists()) || (auth != null && !newData.exists() && root.child('presence/' + $uid + '/on').val() !== true && data.child('at').isNumber() && now - data.child('at').val() >= 120000))",
+          ".validate": "newData.hasChildren(['at', 'v'])",
+          "at": {
+            ".validate": "newData.isNumber()"
+          },
+          "v": {
+            ".validate": "newData.val() === 1"
+          },
+          "claim": {
+            ".write": "auth != null && !data.exists() && newData.child('by').val() === auth.uid && newData.child('m').isString() && newData.child('m').val().matches(/^[-0-9A-Za-z_]{20}$/) && root.child('mm/q/' + $uid + '/v').val() === 1 && !root.child('matches/' + newData.child('m').val() + '/meta').exists() && newData.parent().parent().parent().parent().child('matches/' + newData.child('m').val() + '/meta/a').val() === auth.uid && (newData.parent().parent().parent().parent().child('matches/' + newData.child('m').val() + '/meta/a').val() === $uid || newData.parent().parent().parent().parent().child('matches/' + newData.child('m').val() + '/meta/b').val() === $uid)",
+            ".validate": "newData.hasChildren(['by', 'm'])",
+            "by": {
+              ".validate": "newData.isString()"
+            },
+            "m": {
+              ".validate": "newData.isString()"
+            },
+            "$other": {
+              ".validate": false
+            }
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      }
+    },
+    "active": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "((auth != null && !data.exists() && newData.isString() && newData.val().matches(/^[-0-9A-Za-z_]{20}$/) && !root.child('matches/' + newData.val() + '/meta').exists() && newData.parent().parent().child('matches/' + newData.val() + '/meta/a').val() === auth.uid && (newData.parent().parent().child('matches/' + newData.val() + '/meta/a').val() === $uid || newData.parent().parent().child('matches/' + newData.val() + '/meta/b').val() === $uid)) || (auth != null && data.exists() && !newData.exists() && data.isString() && data.val().matches(/^[-0-9A-Za-z_]{20}$/) && (auth.uid === $uid || root.child('matches/' + data.val() + '/meta/a').val() === auth.uid || root.child('matches/' + data.val() + '/meta/b').val() === auth.uid) && (!root.child('matches/' + data.val() + '/meta').exists() || newData.parent().parent().child('matches/' + data.val() + '/result/claim').exists() || newData.parent().parent().child('matches/' + data.val() + '/result/void').exists() || newData.parent().parent().child('matches/' + data.val() + '/result/dispute').exists())))",
+        ".validate": "newData.isString() && newData.val().matches(/^[-0-9A-Za-z_]{20}$/)"
+      }
+    },
+    "matches": {
+      "$m": {
+        ".read": "auth != null && (data.child('meta/a').val() === auth.uid || data.child('meta/b').val() === auth.uid)",
+        "meta": {
+          ".write": "auth != null && !data.exists() && $m.matches(/^[-0-9A-Za-z_]{20}$/) && newData.child('a').val() === auth.uid && newData.child('b').isString() && newData.child('b').val().matches(/^[A-Za-z0-9]{1,128}$/) && newData.child('b').val() !== auth.uid && root.child('mm/q/' + auth.uid + '/v').val() === 1 && !root.child('mm/q/' + auth.uid + '/claim').exists() && root.child('mm/q/' + newData.child('b').val() + '/v').val() === 1 && !root.child('mm/q/' + newData.child('b').val() + '/claim').exists() && root.child('presence/' + newData.child('b').val() + '/on').val() === true && !root.child('active/' + auth.uid).exists() && !root.child('active/' + newData.child('b').val()).exists() && newData.parent().parent().parent().child('mm/q/' + auth.uid + '/claim/m').val() === $m && newData.parent().parent().parent().child('mm/q/' + newData.child('b').val() + '/claim/m').val() === $m && newData.parent().parent().parent().child('active/' + auth.uid).val() === $m && newData.parent().parent().parent().child('active/' + newData.child('b').val()).val() === $m",
+          ".validate": "newData.hasChildren(['a', 'b', 'mode', 'v', 'at'])",
+          "a": {
+            ".validate": "newData.isString()"
+          },
+          "b": {
+            ".validate": "newData.isString()"
+          },
+          "mode": {
+            ".validate": "newData.val() === 'casual'"
+          },
+          "v": {
+            ".validate": "newData.val() === 1"
+          },
+          "at": {
+            ".validate": "newData.val() === now"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "setup": {
+          "c": {
+            "$uid": {
+              ".write": "auth != null && auth.uid === $uid && !data.exists() && newData.exists() && (root.child('matches/' + $m + '/meta/a').val() === auth.uid || root.child('matches/' + $m + '/meta/b').val() === auth.uid) && !root.child('matches/' + $m + '/result').exists()",
+              ".validate": "newData.hasChildren(['h', 'at'])",
+              "h": {
+                ".validate": "newData.isString() && newData.val().matches(/^[0-9a-f]{64}$/)"
+              },
+              "at": {
+                ".validate": "newData.val() === now"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "r": {
+            "$uid": {
+              ".write": "auth != null && auth.uid === $uid && !data.exists() && newData.exists() && (root.child('matches/' + $m + '/meta/a').val() === auth.uid || root.child('matches/' + $m + '/meta/b').val() === auth.uid) && !root.child('matches/' + $m + '/result').exists() && root.child('matches/' + $m + '/setup/c/' + root.child('matches/' + $m + '/meta/a').val()).exists() && root.child('matches/' + $m + '/setup/c/' + root.child('matches/' + $m + '/meta/b').val()).exists()",
+              ".validate": "newData.hasChildren(['s', 'at'])",
+              "s": {
+                ".validate": "newData.isString() && newData.val().matches(/^[0-9a-f]{64}$/)"
+              },
+              "at": {
+                ".validate": "newData.val() === now"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "anc": {
+            "$uid": {
+              ".write": "auth != null && auth.uid === $uid && !data.exists() && newData.exists() && (root.child('matches/' + $m + '/meta/a').val() === auth.uid || root.child('matches/' + $m + '/meta/b').val() === auth.uid) && !root.child('matches/' + $m + '/result').exists() && root.child('matches/' + $m + '/setup/r/' + root.child('matches/' + $m + '/meta/a').val()).exists() && root.child('matches/' + $m + '/setup/r/' + root.child('matches/' + $m + '/meta/b').val()).exists()",
+              ".validate": "newData.hasChildren(['d', 'at'])",
+              "d": {
+                ".validate": "newData.isString() && newData.val().matches(/^(nest_of_swarm|misty_isle|smoldering_volcano|cavern_of_the_see|field_of_imagination)$/)"
+              },
+              "at": {
+                ".validate": "newData.val() === now"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          }
+        },
+        "head": {
+          ".write": "auth != null && newData.exists() && (root.child('matches/' + $m + '/meta/a').val() === auth.uid || root.child('matches/' + $m + '/meta/b').val() === auth.uid) && !root.child('matches/' + $m + '/result').exists() && newData.child('by').val() === auth.uid && newData.child('at').val() === now && newData.child('seq').isNumber() && ((!data.exists() && newData.child('seq').val() === 0 && newData.parent().child('setup/anc/' + root.child('matches/' + $m + '/meta/a').val()).exists() && newData.parent().child('setup/anc/' + root.child('matches/' + $m + '/meta/b').val()).exists() && newData.child('toAct').val() !== '') || (data.exists() && data.child('seq').isNumber() && newData.child('seq').val() === data.child('seq').val() + 1 && newData.child('seq').val() <= 3000 && newData.parent().child('actions/' + ('s' + (newData.child('seq').val() < 10 ? '00000' : newData.child('seq').val() < 100 ? '0000' : newData.child('seq').val() < 1000 ? '000' : newData.child('seq').val() < 10000 ? '00' : newData.child('seq').val() < 100000 ? '0' : '') + newData.child('seq').val())).exists() && newData.child('h').val() === newData.parent().child('actions/' + ('s' + (newData.child('seq').val() < 10 ? '00000' : newData.child('seq').val() < 100 ? '0000' : newData.child('seq').val() < 1000 ? '000' : newData.child('seq').val() < 10000 ? '00' : newData.child('seq').val() < 100000 ? '0' : '') + newData.child('seq').val()) + '/h').val() && ((newData.child('toAct').val() === '') ? (newData.parent().child('result/claim/seq').val() === newData.child('seq').val()) : (!newData.parent().child('result/claim').exists() && newData.parent().child('actions/' + ('s' + (newData.child('seq').val() < 10 ? '00000' : newData.child('seq').val() < 100 ? '0000' : newData.child('seq').val() < 1000 ? '000' : newData.child('seq').val() < 10000 ? '00' : newData.child('seq').val() < 100000 ? '0' : '') + newData.child('seq').val()) + '/t').val() !== 'concede' && newData.parent().child('actions/' + ('s' + (newData.child('seq').val() < 10 ? '00000' : newData.child('seq').val() < 100 ? '0000' : newData.child('seq').val() < 1000 ? '000' : newData.child('seq').val() < 10000 ? '00' : newData.child('seq').val() < 100000 ? '0' : '') + newData.child('seq').val()) + '/t').val() !== 'claimAbandon')) && ((newData.parent().child('actions/' + ('s' + (newData.child('seq').val() < 10 ? '00000' : newData.child('seq').val() < 100 ? '0000' : newData.child('seq').val() < 1000 ? '000' : newData.child('seq').val() < 10000 ? '00' : newData.child('seq').val() < 100000 ? '0' : '') + newData.child('seq').val()) + '/t').val() === 'claimAbandon') ? (root.child('matches/' + $m + '/presence/' + ((root.child('matches/' + $m + '/meta/a').val() === auth.uid) ? root.child('matches/' + $m + '/meta/b').val() : root.child('matches/' + $m + '/meta/a').val()) + '/on').val() === false && root.child('matches/' + $m + '/presence/' + ((root.child('matches/' + $m + '/meta/a').val() === auth.uid) ? root.child('matches/' + $m + '/meta/b').val() : root.child('matches/' + $m + '/meta/a').val()) + '/at').isNumber() && now - root.child('matches/' + $m + '/presence/' + ((root.child('matches/' + $m + '/meta/a').val() === auth.uid) ? root.child('matches/' + $m + '/meta/b').val() : root.child('matches/' + $m + '/meta/a').val()) + '/at').val() >= 90000) : (data.child('toAct').val() === auth.uid || newData.parent().child('actions/' + ('s' + (newData.child('seq').val() < 10 ? '00000' : newData.child('seq').val() < 100 ? '0000' : newData.child('seq').val() < 1000 ? '000' : newData.child('seq').val() < 10000 ? '00' : newData.child('seq').val() < 100000 ? '0' : '') + newData.child('seq').val()) + '/t').val() === 'concede' || (newData.parent().child('actions/' + ('s' + (newData.child('seq').val() < 10 ? '00000' : newData.child('seq').val() < 100 ? '0000' : newData.child('seq').val() < 1000 ? '000' : newData.child('seq').val() < 10000 ? '00' : newData.child('seq').val() < 100000 ? '0' : '') + newData.child('seq').val()) + '/t').val() === 'claimTimeout' && data.child('toAct').val() !== '' && data.child('toAct').val() !== auth.uid && data.child('at').isNumber() && now - data.child('at').val() >= 45000)))))",
+          ".validate": "newData.hasChildren(['seq', 'by', 'at', 'toAct', 'h'])",
+          "seq": {
+            ".validate": "newData.isNumber()"
+          },
+          "by": {
+            ".validate": "newData.isString()"
+          },
+          "at": {
+            ".validate": "newData.isNumber()"
+          },
+          "toAct": {
+            ".validate": "newData.isString() && (newData.val() === '' || newData.val() === root.child('matches/' + $m + '/meta/a').val() || newData.val() === root.child('matches/' + $m + '/meta/b').val())"
+          },
+          "h": {
+            ".validate": "newData.isString() && newData.val().matches(/^[0-9a-z]{1,16}$/)"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "actions": {
+          "$k": {
+            ".write": "auth != null && !data.exists() && newData.exists() && (root.child('matches/' + $m + '/meta/a').val() === auth.uid || root.child('matches/' + $m + '/meta/b').val() === auth.uid) && newData.child('n').isNumber() && newData.child('n').val() >= 1 && $k === ('s' + (newData.child('n').val() < 10 ? '00000' : newData.child('n').val() < 100 ? '0000' : newData.child('n').val() < 1000 ? '000' : newData.child('n').val() < 10000 ? '00' : newData.child('n').val() < 100000 ? '0' : '') + newData.child('n').val()) && newData.child('n').val() === newData.parent().parent().child('head/seq').val() && newData.child('by').val() === auth.uid && newData.child('at').val() === now && newData.child('h').val() === newData.parent().parent().child('head/h').val() && newData.child('t').isString() && newData.child('a').isString() && newData.child('a').val().beginsWith('{\"t\":\"' + newData.child('t').val() + '\"')",
+            ".validate": "newData.hasChildren(['n', 'by', 't', 'a', 'at', 'h'])",
+            "n": {
+              ".validate": "newData.isNumber()"
+            },
+            "by": {
+              ".validate": "newData.isString()"
+            },
+            "t": {
+              ".validate": "newData.isString() && newData.val().matches(/^(selectAncient|reselectAncient|advancePhase|endTurn|passPriority|playCard|declareAttackers|declareBlockers|finishBlocks|chooseDamageMode|useAncient|sacrificeAncient|sacrificeLandscape|ritualAdd|ritualRemove|resolveRitualTarget|cancelRitualTarget|cultivate|study|evolve|nourish|lastBreath|sacAncientAndLandscapes|discard|concede|claimTimeout|claimAbandon)$/)"
+            },
+            "a": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 512"
+            },
+            "at": {
+              ".validate": "newData.isNumber()"
+            },
+            "h": {
+              ".validate": "newData.isString() && newData.val().matches(/^[0-9a-z]{1,16}$/)"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "presence": {
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid && newData.exists() && (root.child('matches/' + $m + '/meta/a').val() === auth.uid || root.child('matches/' + $m + '/meta/b').val() === auth.uid)",
+            ".validate": "newData.hasChildren(['on', 'at']) && newData.child('at').val() === now",
+            "on": {
+              ".validate": "newData.isBoolean()"
+            },
+            "at": {
+              ".validate": "newData.isNumber()"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "result": {
+          "claim": {
+            ".write": "auth != null && !data.exists() && newData.exists() && (root.child('matches/' + $m + '/meta/a').val() === auth.uid || root.child('matches/' + $m + '/meta/b').val() === auth.uid) && newData.child('by').val() === auth.uid && newData.child('at').val() === now && (newData.child('w').val() === root.child('matches/' + $m + '/meta/a').val() || newData.child('w').val() === root.child('matches/' + $m + '/meta/b').val()) && !newData.parent().child('void').exists() && !newData.parent().child('dispute').exists() && newData.child('why').isString() && (((newData.child('why').val() === 'game' || newData.child('why').val() === 'concede' || newData.child('why').val() === 'afk' || newData.child('why').val() === 'abandon') && newData.child('seq').isNumber() && newData.child('seq').val() >= 1 && newData.child('seq').val() === newData.parent().parent().child('head/seq').val() && !root.child('matches/' + $m + '/actions/' + ('s' + (newData.child('seq').val() < 10 ? '00000' : newData.child('seq').val() < 100 ? '0000' : newData.child('seq').val() < 1000 ? '000' : newData.child('seq').val() < 10000 ? '00' : newData.child('seq').val() < 100000 ? '0' : '') + newData.child('seq').val())).exists() && newData.parent().parent().child('actions/' + ('s' + (newData.child('seq').val() < 10 ? '00000' : newData.child('seq').val() < 100 ? '0000' : newData.child('seq').val() < 1000 ? '000' : newData.child('seq').val() < 10000 ? '00' : newData.child('seq').val() < 100000 ? '0' : '') + newData.child('seq').val())).exists() && newData.child('h').val() === newData.parent().parent().child('head/h').val() && newData.parent().parent().child('head/toAct').val() === '' && ((newData.child('why').val() === 'concede') ? (newData.parent().parent().child('actions/' + ('s' + (newData.child('seq').val() < 10 ? '00000' : newData.child('seq').val() < 100 ? '0000' : newData.child('seq').val() < 1000 ? '000' : newData.child('seq').val() < 10000 ? '00' : newData.child('seq').val() < 100000 ? '0' : '') + newData.child('seq').val()) + '/t').val() === 'concede' && newData.child('w').val() !== auth.uid) : ((newData.child('why').val() === 'abandon') ? (newData.parent().parent().child('actions/' + ('s' + (newData.child('seq').val() < 10 ? '00000' : newData.child('seq').val() < 100 ? '0000' : newData.child('seq').val() < 1000 ? '000' : newData.child('seq').val() < 10000 ? '00' : newData.child('seq').val() < 100000 ? '0' : '') + newData.child('seq').val()) + '/t').val() === 'claimAbandon' && newData.child('w').val() === auth.uid && root.child('matches/' + $m + '/presence/' + ((root.child('matches/' + $m + '/meta/a').val() === auth.uid) ? root.child('matches/' + $m + '/meta/b').val() : root.child('matches/' + $m + '/meta/a').val()) + '/on').val() === false && root.child('matches/' + $m + '/presence/' + ((root.child('matches/' + $m + '/meta/a').val() === auth.uid) ? root.child('matches/' + $m + '/meta/b').val() : root.child('matches/' + $m + '/meta/a').val()) + '/at').isNumber() && now - root.child('matches/' + $m + '/presence/' + ((root.child('matches/' + $m + '/meta/a').val() === auth.uid) ? root.child('matches/' + $m + '/meta/b').val() : root.child('matches/' + $m + '/meta/a').val()) + '/at').val() >= 90000) : (newData.parent().parent().child('actions/' + ('s' + (newData.child('seq').val() < 10 ? '00000' : newData.child('seq').val() < 100 ? '0000' : newData.child('seq').val() < 1000 ? '000' : newData.child('seq').val() < 10000 ? '00' : newData.child('seq').val() < 100000 ? '0' : '') + newData.child('seq').val()) + '/t').val() !== 'concede' && newData.parent().parent().child('actions/' + ('s' + (newData.child('seq').val() < 10 ? '00000' : newData.child('seq').val() < 100 ? '0000' : newData.child('seq').val() < 1000 ? '000' : newData.child('seq').val() < 10000 ? '00' : newData.child('seq').val() < 100000 ? '0' : '') + newData.child('seq').val()) + '/t').val() !== 'claimAbandon' && (newData.child('why').val() === 'game' || (newData.parent().parent().child('actions/' + ('s' + (newData.child('seq').val() < 10 ? '00000' : newData.child('seq').val() < 100 ? '0000' : newData.child('seq').val() < 1000 ? '000' : newData.child('seq').val() < 10000 ? '00' : newData.child('seq').val() < 100000 ? '0' : '') + newData.child('seq').val()) + '/t').val() === 'claimTimeout' && newData.child('w').val() !== root.child('matches/' + $m + '/head/toAct').val())))))) || (newData.child('why').val() === 'noreveal' && !root.child('matches/' + $m + '/head').exists() && newData.child('w').val() === auth.uid && !newData.hasChild('seq') && !newData.hasChild('h') && root.child('matches/' + $m + '/setup/c/' + root.child('matches/' + $m + '/meta/a').val() + '/at').isNumber() && root.child('matches/' + $m + '/setup/c/' + root.child('matches/' + $m + '/meta/b').val() + '/at').isNumber() && root.child('matches/' + $m + '/setup/r/' + auth.uid).exists() && !root.child('matches/' + $m + '/setup/r/' + ((root.child('matches/' + $m + '/meta/a').val() === auth.uid) ? root.child('matches/' + $m + '/meta/b').val() : root.child('matches/' + $m + '/meta/a').val())).exists() && now - (root.child('matches/' + $m + '/setup/c/' + root.child('matches/' + $m + '/meta/a').val() + '/at').val() > root.child('matches/' + $m + '/setup/c/' + root.child('matches/' + $m + '/meta/b').val() + '/at').val() ? root.child('matches/' + $m + '/setup/c/' + root.child('matches/' + $m + '/meta/a').val() + '/at').val() : root.child('matches/' + $m + '/setup/c/' + root.child('matches/' + $m + '/meta/b').val() + '/at').val()) >= 30000))",
+            ".validate": "newData.hasChildren(['w', 'why', 'by', 'at'])",
+            "w": {
+              ".validate": "newData.isString()"
+            },
+            "why": {
+              ".validate": "newData.isString() && newData.val().matches(/^(game|concede|afk|abandon|noreveal)$/)"
+            },
+            "by": {
+              ".validate": "newData.isString()"
+            },
+            "at": {
+              ".validate": "newData.isNumber()"
+            },
+            "seq": {
+              ".validate": "newData.isNumber()"
+            },
+            "h": {
+              ".validate": "newData.isString() && newData.val().matches(/^[0-9a-z]{1,16}$/)"
+            },
+            "$other": {
+              ".validate": false
+            }
+          },
+          "ok": {
+            "$uid": {
+              ".write": "auth != null && auth.uid === $uid && !data.exists() && newData.exists() && (root.child('matches/' + $m + '/meta/a').val() === auth.uid || root.child('matches/' + $m + '/meta/b').val() === auth.uid) && root.child('matches/' + $m + '/result/claim').exists() && root.child('matches/' + $m + '/result/claim/by').val() !== auth.uid",
+              ".validate": "newData.val() === now"
+            }
+          },
+          "dispute": {
+            "$uid": {
+              ".write": "auth != null && auth.uid === $uid && !data.exists() && newData.exists() && (root.child('matches/' + $m + '/meta/a').val() === auth.uid || root.child('matches/' + $m + '/meta/b').val() === auth.uid) && !newData.parent().parent().child('void').exists() && !(root.child('matches/' + $m + '/result/claim').exists() && !root.child('matches/' + $m + '/result/dispute').exists() && (root.child('matches/' + $m + '/result/claim/why').val() === 'abandon' || root.child('matches/' + $m + '/result/claim/why').val() === 'noreveal' || root.child('matches/' + $m + '/result/ok/' + ((root.child('matches/' + $m + '/meta/a').val() === root.child('matches/' + $m + '/result/claim/by').val()) ? root.child('matches/' + $m + '/meta/b').val() : root.child('matches/' + $m + '/meta/a').val())).exists() || (root.child('matches/' + $m + '/presence/' + ((root.child('matches/' + $m + '/meta/a').val() === root.child('matches/' + $m + '/result/claim/by').val()) ? root.child('matches/' + $m + '/meta/b').val() : root.child('matches/' + $m + '/meta/a').val()) + '/on').val() === false && root.child('matches/' + $m + '/presence/' + ((root.child('matches/' + $m + '/meta/a').val() === root.child('matches/' + $m + '/result/claim/by').val()) ? root.child('matches/' + $m + '/meta/b').val() : root.child('matches/' + $m + '/meta/a').val()) + '/at').isNumber() && now - root.child('matches/' + $m + '/presence/' + ((root.child('matches/' + $m + '/meta/a').val() === root.child('matches/' + $m + '/result/claim/by').val()) ? root.child('matches/' + $m + '/meta/b').val() : root.child('matches/' + $m + '/meta/a').val()) + '/at').val() >= 90000) || (root.child('matches/' + $m + '/presence/' + ((root.child('matches/' + $m + '/meta/a').val() === root.child('matches/' + $m + '/result/claim/by').val()) ? root.child('matches/' + $m + '/meta/b').val() : root.child('matches/' + $m + '/meta/a').val()) + '/on').val() === true && root.child('matches/' + $m + '/presence/' + ((root.child('matches/' + $m + '/meta/a').val() === root.child('matches/' + $m + '/result/claim/by').val()) ? root.child('matches/' + $m + '/meta/b').val() : root.child('matches/' + $m + '/meta/a').val()) + '/at').isNumber() && root.child('matches/' + $m + '/result/claim/at').isNumber() && now - root.child('matches/' + $m + '/result/claim/at').val() >= 60000 && now - root.child('matches/' + $m + '/presence/' + ((root.child('matches/' + $m + '/meta/a').val() === root.child('matches/' + $m + '/result/claim/by').val()) ? root.child('matches/' + $m + '/meta/b').val() : root.child('matches/' + $m + '/meta/a').val()) + '/at').val() >= 60000)))",
+              ".validate": "newData.hasChildren(['seq', 'why', 'at'])",
+              "seq": {
+                ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 3000 && newData.val() % 1 === 0"
+              },
+              "why": {
+                ".validate": "newData.isString() && newData.val().length <= 64 && newData.val().matches(/^(parse|illegal|digest|toAct|claim|reveal|start)$/)"
+              },
+              "at": {
+                ".validate": "newData.val() === now"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "void": {
+            ".write": "auth != null && !data.exists() && newData.exists() && (root.child('matches/' + $m + '/meta/a').val() === auth.uid || root.child('matches/' + $m + '/meta/b').val() === auth.uid) && newData.child('by').val() === auth.uid && newData.child('at').val() === now && !newData.parent().child('claim').exists() && !newData.parent().child('dispute').exists() && newData.child('why').isString() && ((newData.child('why').val() === 'noshow' && newData.parent().parent().child('setup/c/' + auth.uid).exists() && !root.child('matches/' + $m + '/setup/c/' + ((root.child('matches/' + $m + '/meta/a').val() === auth.uid) ? root.child('matches/' + $m + '/meta/b').val() : root.child('matches/' + $m + '/meta/a').val())).exists() && root.child('matches/' + $m + '/meta/at').isNumber() && now - root.child('matches/' + $m + '/meta/at').val() >= 60000) || (newData.child('why').val() === 'noancient' && root.child('matches/' + $m + '/setup/r/' + root.child('matches/' + $m + '/meta/a').val() + '/at').isNumber() && root.child('matches/' + $m + '/setup/r/' + root.child('matches/' + $m + '/meta/b').val() + '/at').isNumber() && newData.parent().parent().child('setup/anc/' + auth.uid).exists() && !root.child('matches/' + $m + '/setup/anc/' + ((root.child('matches/' + $m + '/meta/a').val() === auth.uid) ? root.child('matches/' + $m + '/meta/b').val() : root.child('matches/' + $m + '/meta/a').val())).exists() && now - (root.child('matches/' + $m + '/setup/r/' + root.child('matches/' + $m + '/meta/a').val() + '/at').val() > root.child('matches/' + $m + '/setup/r/' + root.child('matches/' + $m + '/meta/b').val() + '/at').val() ? root.child('matches/' + $m + '/setup/r/' + root.child('matches/' + $m + '/meta/a').val() + '/at').val() : root.child('matches/' + $m + '/setup/r/' + root.child('matches/' + $m + '/meta/b').val() + '/at').val()) >= 60000) || (newData.child('why').val() === 'stale' && root.child('matches/' + $m + '/meta/at').isNumber() && now - root.child('matches/' + $m + '/meta/at').val() >= 86400000) || (newData.child('why').val() === 'maxseq' && root.child('matches/' + $m + '/head/seq').isNumber() && root.child('matches/' + $m + '/head/seq').val() >= 3000))",
+            ".validate": "newData.hasChildren(['why', 'by', 'at'])",
+            "why": {
+              ".validate": "newData.isString() && newData.val().matches(/^(noshow|noancient|stale|maxseq)$/)"
+            },
+            "by": {
+              ".validate": "newData.isString()"
+            },
+            "at": {
+              ".validate": "newData.isNumber()"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        }
+      }
+    }
+  }
+}
