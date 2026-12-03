@@ -6,7 +6,7 @@ import {
   computeDeadline, deadlineMatches, defaultGameConfig, gameConfig, getPending, PENDING_RULES,
 } from '../../src/game/pending';
 import {
-  P1, P2, T0, accepted, baseState, combatState, fakeReducer, local, online, pregameState, run, turnState, withStack,
+  P1, P2, T0, accepted, baseState, cid, combatState, fakeReducer, local, online, pregameState, run, turnState, withStack,
 } from './fixtures';
 
 const timed = (s: GameState, now = T0): GameState => ({ ...s, deadline: computeDeadline(s, { now, online: true }) });
@@ -101,18 +101,18 @@ describe('the reducer recomputes the deadline', () => {
 
   it('when the pending actor acts, even if the wait stays the same', () => {
     const s = timed(turnState(P1));
-    const next = accepted(run(fakeReducer, s, P1, { t: 'sacrificeLandscape', cardId: `${P1}-l1` }, online(T0 + 100)));
+    const next = accepted(run(fakeReducer, s, P1, { t: 'sacrificeLandscape', cardId: cid(P1, 'l1') }, online(T0 + 100)));
     expect(next.deadline).toEqual({ actors: [P1], kind: 'main', at: T0 + 100 + 30_000 });
   });
 
   it('not when the other player acts and the wait stays the same', () => {
     const s = timed(turnState(P1));
-    const next = accepted(run(fakeReducer, s, P2, { t: 'sacrificeLandscape', cardId: `${P2}-l1` }, online(T0 + 100)));
+    const next = accepted(run(fakeReducer, s, P2, { t: 'sacrificeLandscape', cardId: cid(P2, 'l1') }, online(T0 + 100)));
     expect(next.deadline).toBe(s.deadline);
   });
 
   it('when the state had no deadline yet', () => {
-    const next = accepted(run(fakeReducer, turnState(P1), P2, { t: 'sacrificeLandscape', cardId: `${P2}-l1` }, local(T0)));
+    const next = accepted(run(fakeReducer, turnState(P1), P2, { t: 'sacrificeLandscape', cardId: cid(P2, 'l1') }, local(T0)));
     expect(next.deadline).toEqual({ actors: [P1], kind: 'main', at: T0 + 30_000 });
   });
 

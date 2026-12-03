@@ -34,26 +34,47 @@ export function card(id: string, defId: string, owner: string, extra: Partial<Ca
   return { id, defId, exhausted: false, counters: 0, owner, ...extra };
 }
 
+/**
+ * The fixture cards by role. Their ids are contract card ids (`c<n>`, CARD_ID_RE),
+ * so the strict parser accepts them: P1's are c1xx and P2's c2xx (see `cid`).
+ */
+const CARD_NUMBERS = {
+  ign1: 1, ign2: 2, ign3: 3, can: 4, ins: 5, land: 6,
+  d1: 11, d2: 12, d3: 13, d4: 14, d5: 15,
+  l1: 21, l2: 22, l3: 23, mer: 24, pon: 25,
+  anc: 30,
+} as const;
+export type CardName = keyof typeof CARD_NUMBERS;
+
+/** The id of `uid`'s fixture card `name`: c1xx for P1, c2xx for P2. */
+export function cid(uid: string, name: CardName): string {
+  const seat = uid === P1 ? 1 : uid === P2 ? 2 : 0;
+  if (seat === 0) throw new Error(`cid: no fixture cards for ${uid}`);
+  return `c${seat * 100 + CARD_NUMBERS[name]}`;
+}
+
+/** The id of the stack entry `withStack` adds; the engine gives stack entries c<n> ids too. */
+export const STACK_ENTRY_ID = 'c900';
+
 function player(uid: string): PlayerGameState {
+  const c = (name: CardName, defId: string) => card(cid(uid, name), defId, uid);
   return {
     uid,
     willPower: 25,
     hand: [
-      card(`${uid}-ign1`, 'ignite', uid), card(`${uid}-ign2`, 'ignite', uid), card(`${uid}-ign3`, 'ignite', uid),
-      card(`${uid}-can`, 'cancel', uid), card(`${uid}-ins`, 'insect', uid), card(`${uid}-land`, 'landscape', uid),
+      c('ign1', 'ignite'), c('ign2', 'ignite'), c('ign3', 'ignite'),
+      c('can', 'cancel'), c('ins', 'insect'), c('land', 'landscape'),
     ],
     deck: [
-      card(`${uid}-d1`, 'landscape', uid), card(`${uid}-d2`, 'merfolk', uid), card(`${uid}-d3`, 'ignite', uid),
-      card(`${uid}-d4`, 'landscape', uid), card(`${uid}-d5`, 'grow', uid),
+      c('d1', 'landscape'), c('d2', 'merfolk'), c('d3', 'ignite'), c('d4', 'landscape'), c('d5', 'grow'),
     ],
     battlefield: [
-      card(`${uid}-l1`, 'landscape', uid), card(`${uid}-l2`, 'landscape', uid), card(`${uid}-l3`, 'landscape', uid),
-      card(`${uid}-mer`, 'merfolk', uid),
+      c('l1', 'landscape'), c('l2', 'landscape'), c('l3', 'landscape'), c('mer', 'merfolk'),
     ],
     limbo: [],
     yard: [],
     exile: [],
-    ancient: card(`${uid}-anc`, 'misty_isle', uid),
+    ancient: c('anc', 'misty_isle'),
     attackers: [],
     blockers: {},
     ready: false,
@@ -114,7 +135,7 @@ export function turnState(turn: string, holder: string = turn, over: Partial<Gam
 /** Combat at `step`; the turn player's merfolk attacks from the blocks step on. */
 export function combatState(turn: string, step: GameState['combatStep'], holder: string = turn): GameState {
   const s = turnState(turn, holder, { phase: 'combat', combatStep: step });
-  if (step === 'blocks' || step === 'pre-damage') return patchPlayer(s, turn, { attackers: [`${turn}-mer`] });
+  if (step === 'blocks' || step === 'pre-damage') return patchPlayer(s, turn, { attackers: [cid(turn, 'mer')] });
   return s;
 }
 
@@ -123,7 +144,7 @@ export function withStack(state: GameState, caster: string, holder: string): Gam
   const ps = getPlayerState(state, caster);
   const ignite = ps.hand.find(c => c.defId === 'ignite')!;
   const entry: StackEntry = {
-    id: 'st1', cardInstanceId: ignite.id, cardDefId: 'ignite', playerId: caster, target: 'opponent',
+    id: STACK_ENTRY_ID, cardInstanceId: ignite.id, cardDefId: 'ignite', playerId: caster, target: 'opponent',
   };
   const s = patchPlayer(state, caster, {
     hand: ps.hand.filter(c => c.id !== ignite.id),
@@ -136,7 +157,7 @@ export function withStack(state: GameState, caster: string, holder: string): Gam
     stackHistoryPlays: [...s.stackHistoryPlays, { defId: 'ignite', playerId: caster }],
     priorityPlayer: holder,
     stackPassedOnce: false,
-    stackPassPriority: { stackOrder: { st1: s.stack.length + 1 }, passOrder: {} },
+    stackPassPriority: { stackOrder: { [STACK_ENTRY_ID]: s.stack.length + 1 }, passOrder: {} },
   };
 }
 
