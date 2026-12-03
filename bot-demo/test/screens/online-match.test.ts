@@ -187,7 +187,7 @@ describe('OnlineMatchScreen', () => {
     const { ctx, session } = open();
     expect(session.options).toEqual({
       client: ctx.client, mid: MID, uid: ctx.uid, presence: ctx.presence, serverNow: ctx.serverNow,
-      limits: onlineLimits(), // the build's limits (net/limits.ts): LIMITS unless an emulator build asks for TEST_LIMITS
+      limits: onlineLimits(), // the build's limits (net/limits.ts): LIMITS unless an emulator build asks for TEST_LIMITS or E2E_LIMITS
     });
     expect(message()).toBe('Connecting to your opponent…');
     expect($('#btn-match-lobby')?.textContent).toBe('Back to Lobby');

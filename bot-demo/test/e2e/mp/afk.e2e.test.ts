@@ -11,8 +11,9 @@ import { eventsOf, rebuild } from './replay.ts';
 
 /**
  * Scenario 3 of the online suite (Phase 0, `e2e`): AFK, in two browsers, on a build with
- * VITE_FB_LIMITS=e2e and rules generated from E2E_LIMITS (TEST_LIMITS' turn timers:
- * turnShownMs 2 s, turnMs 3 s, the early steps 1 s, afkLimit 3; src/net/limits.ts).
+ * VITE_FB_LIMITS=e2e and rules generated from E2E_LIMITS (turnShownMs 2 s, the early
+ * steps 1 s, afkLimit 3, as in TEST_LIMITS; turnMs 5 s instead of 3 s, so the waiting
+ * player's claim comes 3 s after the idle player's own; src/net/limits.ts).
  *
  * Two guests meet in the lobby and pick their Ancients; then nobody touches anything.
  * The player to act stops acting, so their timeouts are claimed: by their own client at

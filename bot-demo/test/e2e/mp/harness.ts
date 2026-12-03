@@ -6,7 +6,7 @@
 // browser build and the rules must use the same limits: the production suites run
 // a default build on database.rules.json; the short-limits suites run a build with
 // VITE_FB_LIMITS=e2e on rules generated from the same object, E2E_LIMITS
-// (src/net/limits.ts: TEST_LIMITS with 6 s setup windows).
+// (src/net/limits.ts: TEST_LIMITS with 6 s setup windows and a 5 s turnMs).
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Browser, Page } from 'playwright-core';

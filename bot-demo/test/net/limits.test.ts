@@ -41,17 +41,29 @@ describe('resolveLimits', () => {
 });
 
 describe('E2E_LIMITS', () => {
-  it('is TEST_LIMITS with longer setup windows (noShowMs, revealMs, ancientMs) and nothing else changed', () => {
+  it('is TEST_LIMITS with longer setup windows and turn grace, and nothing else changed', () => {
     const keys = Object.keys(TEST_LIMITS) as Array<keyof Limits>;
     expect(Object.keys(E2E_LIMITS).sort()).toEqual([...keys].sort());
     const changed = keys.filter((k) => E2E_LIMITS[k] !== TEST_LIMITS[k]);
-    expect(changed.sort()).toEqual(['ancientMs', 'noShowMs', 'revealMs']);
-    expect(E2E_LIMITS).toMatchObject({ noShowMs: 6_000, revealMs: 6_000, ancientMs: 6_000 });
+    expect(changed.sort()).toEqual(['ancientMs', 'noShowMs', 'revealMs', 'turnGraceMs', 'turnMs']);
+    expect(E2E_LIMITS).toMatchObject({
+      noShowMs: 6_000, revealMs: 6_000, ancientMs: 6_000, turnGraceMs: 3_000, turnMs: 5_000,
+    });
     // Longer than the tests' windows, still far shorter than production's.
     for (const k of changed) {
       expect(E2E_LIMITS[k], k).toBeGreaterThan(TEST_LIMITS[k]);
       expect(E2E_LIMITS[k], k).toBeLessThan(LIMITS[k]);
     }
     expect(Object.isFrozen(E2E_LIMITS)).toBe(true);
+  });
+
+  it('keeps the AFK pace: the own claim at turnShownMs, the waiting player\'s 3 s later, afkLimit 3', () => {
+    expect(E2E_LIMITS.turnShownMs).toBe(TEST_LIMITS.turnShownMs);
+    expect(E2E_LIMITS.afkLimit).toBe(TEST_LIMITS.afkLimit);
+    expect(E2E_LIMITS.turnMs - E2E_LIMITS.turnShownMs).toBeGreaterThanOrEqual(3_000);
+    // contract.ts: turnMs = turnShownMs + turnGraceMs, in every set.
+    for (const limits of [LIMITS, TEST_LIMITS, E2E_LIMITS]) {
+      expect(limits.turnMs).toBe(limits.turnShownMs + limits.turnGraceMs);
+    }
   });
 });
