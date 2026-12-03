@@ -1,12 +1,42 @@
-# Dependency directories
+# Dependencies
 node_modules/
-
-# Optional npm cache directory
 .npm
 
-# dotenv environment variables file
+# Environment files
 .env
+.env.*
+!.env.example
+# Emulator-only settings for local multiplayer development (no secrets)
+!.env.emulator
 
-# Electron build output — installers are ~100 MB each and are published as
-# GitHub Release assets, not committed to the repo.
-bot-demo/release/
+# macOS Finder metadata
+.DS_Store
+
+# Generated output: npm run build:all rebuilds /build/ and /public/bot-demo/;
+# npm run electron:build (in bot-demo) rebuilds /bot-demo/dist/ and /bot-demo/release/
+/build/
+/public/bot-demo/
+/bot-demo/dist/
+/bot-demo/release/
+/bot-demo/build/icon.iconset/
+*.tsbuildinfo
+
+# Test builds for end-to-end tests
+/bot-demo/.e2e-dist/
+
+# Firebase CLI deploy cache and logs
+.firebase/
+firebase-debug.log*
+database-debug.log*
+firestore-debug.log*
+ui-debug.log
+.runtimeconfig.json
+
+# npm logs
+npm-debug.log*
+
+# Installers and large local files (published as GitHub Release assets, never committed)
+scape_builds/
+*.dmg
+*.exe
+*.blockmap
