@@ -128,7 +128,9 @@ export class OnlineMatchController implements MatchController {
    * is known) and the opponent's guest name has been read (`session.opponent`;
    * waiting at most `nameWaitMs` for it, counted from this call), or with null
    * if the session ended before it had a state (setup void, noreveal, an
-   * error); read `session.outcome` and `session.error` then.
+   * error, or session.dispose()); read `session.outcome` and `session.error`
+   * then. After a dispose (the player left) `error` is null and the outcome
+   * `open`: show no outcome for it.
    */
   static async whenReady(session: OnlineMatchSession, options: OnlineMatchControllerOptions = {}): Promise<OnlineMatchController | null> {
     const named = session.opponentNameRead(options.nameWaitMs ?? OPPONENT_NAME_WAIT_MS);

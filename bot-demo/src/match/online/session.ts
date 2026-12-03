@@ -395,7 +395,11 @@ export class OnlineMatchSession {
     return () => void this.updateListeners.delete(listener);
   }
 
-  /** Any change of the session: phase, head, presence, result, outcome, state. */
+  /**
+   * Any change of the session: phase, head, presence, result, outcome, state.
+   * dispose() fires it one last time (phase 'ended') before it drops the
+   * listeners.
+   */
   onChange(listener: () => void): () => void {
     this.changeListeners.add(listener);
     return () => void this.changeListeners.delete(listener);
@@ -553,9 +557,13 @@ export class OnlineMatchSession {
     for (const w of this.waiters.splice(0)) w.resolve({ ok: false, code: 'disposed', reason: 'the session was closed' });
     const wasFinished = this.finished;
     this.finished = true;
+    const last = [...this.changeListeners];
     this.updateListeners.clear();
     this.changeListeners.clear();
     this.presenceListeners.clear();
+    // One last change past emitChange()'s disposed guard: phase reads 'ended'
+    // now, and whoever waits on it (whenReady()) must hear so.
+    for (const l of last) this.safeCall(l);
     const release = this.release;
     this.release = null;
     // Start the leave writes before releasing the hold: the connection stays open
