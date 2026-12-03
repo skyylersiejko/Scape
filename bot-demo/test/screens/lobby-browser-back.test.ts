@@ -1,0 +1,131 @@
+// @vitest-environment happy-dom
+// Leaving a searching lobby without its buttons (review finding C5, 3 Dec 2026): browser Back,
+// an edited URL. The real main.ts router, LobbyScreen, Matchmaker and banner, over the
+// matchmaker's fake database and presence. The player starts on the start screen, so #/lobby is
+// a pushed history entry and browser Back is history.back() (happy-dom fires popstate and
+// hashchange, as a browser does). Only "Play Willow while you wait" keeps the player queued.
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import type { FakePresence, MatchDatabase } from '../net/matchmaking.fakes';
+
+const h = vi.hoisted(() => ({
+  holds: 0,
+  db: null as MatchDatabase | null,
+  presence: null as FakePresence | null,
+}));
+
+vi.mock('../../src/net/firebase', async (importOriginal) => {
+  const { matchDatabase } = await import('../net/matchmaking.fakes');
+  return {
+    ...(await importOriginal<typeof import('../../src/net/firebase')>()),
+    onlineAvailable: () => true,
+    getFirebase: async () => {
+      if (!h.db) h.db = matchDatabase();
+      return h.db.client;
+    },
+    retainOnline: () => {
+      h.holds += 1;
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        h.holds -= 1;
+      };
+    },
+  };
+});
+vi.mock('../../src/net/auth', () => ({ ensureGuest: async () => ({ uid: 'u1', name: 'Guest-1111' }) }));
+vi.mock('../../src/net/serverTime', () => ({ serverNow: () => Date.now(), watchServerTime: () => () => {} }));
+vi.mock('../../src/net/presence', async (importOriginal) => {
+  const { fakePresence } = await import('../net/matchmaking.fakes');
+  return {
+    ...(await importOriginal<typeof import('../../src/net/presence')>()),
+    startPresence: () => {
+      if (!h.presence) h.presence = fakePresence('u1', 'Guest-1111', true);
+      return h.presence;
+    },
+  };
+});
+vi.mock('../../src/match/online/resilience', () => ({
+  resumeActiveMatch: async () => null, // no unfinished match
+  watchActiveMatch: () => () => {},
+}));
+
+const $ = (selector: string) => document.querySelector<HTMLElement>(selector);
+const db = () => h.db!;
+const presence = () => h.presence!;
+/** The writes that take the player out of the queue: the entry's delete and its onDisconnect's cancel. */
+const leaveCalls = () =>
+  db().calls.filter((c) => c[1] === 'mm/q/u1' && (c[0] === 'remove' || c[0] === 'onDisconnect.cancel'));
+
+beforeAll(async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  vi.spyOn(console, 'info').mockImplementation(() => {});
+  document.body.innerHTML = '<div id="app"></div>';
+  location.hash = '#/';
+  await import('../../src/main');
+});
+
+/** Start screen → Play Online (a pushed #/lobby entry) → Play Online in the lobby → searching. */
+async function searchFromStart(): Promise<void> {
+  await vi.waitFor(() => expect($('#btn-play-online')).not.toBeNull());
+  $('#btn-play-online')!.click();
+  await vi.waitFor(() => expect($('#lobby-screen')).not.toBeNull());
+  $('#btn-lobby-play')!.click();
+  await vi.waitFor(() => expect($('#lobby-matchmaking')?.dataset.phase).toBe('searching'));
+  expect(h.holds).toBe(2); // the lobby route's and the matchmaker's
+  expect(presence().getStatus()).toBe('queue');
+}
+
+describe('leaving a searching lobby (main.ts router)', () => {
+  it('control: Play Willow while you wait keeps the player queued, and the connection held', async () => {
+    await searchFromStart();
+    const before = leaveCalls().length;
+    $('#btn-lobby-willow-wait')!.click();
+    await vi.waitFor(() => expect($('.game-screen')).not.toBeNull());
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(location.hash).toBe('#/willow');
+    expect(h.holds).toBe(1); // the matchmaker's
+    expect(leaveCalls().slice(before)).toEqual([]);
+    expect(presence().getStatus()).toBe('willow');
+    expect(db().listenerCount('active/u1')).toBe(1);
+
+    // Back in the lobby, Cancel ends the search.
+    location.hash = '#/lobby';
+    await vi.waitFor(() => expect($('#btn-lobby-cancel')).not.toBeNull());
+    $('#btn-lobby-cancel')!.click();
+    await vi.waitFor(() => expect($('#btn-lobby-play')).not.toBeNull());
+    await vi.waitFor(() => expect(h.holds).toBe(1)); // the lobby route's
+  });
+
+  it('browser Back leaves the queue: entry and onDisconnect gone, presence lobby, no hold left', async () => {
+    location.hash = '#/';
+    await searchFromStart();
+    const before = leaveCalls().length;
+    history.back();
+    await vi.waitFor(() => expect($('#btn-play')).not.toBeNull());
+    await vi.waitFor(() => expect(h.holds).toBe(0));
+    expect(location.hash).toBe('#/');
+    expect(leaveCalls().slice(before)).toEqual([['remove', 'mm/q/u1'], ['onDisconnect.cancel', 'mm/q/u1']]);
+    expect(presence().getStatus()).toBe('lobby');
+    expect(db().listenerCount('active/u1')).toBe(0);
+
+    // An ordinary Willow game from the start screen is not interrupted by a pairing any more.
+    $('#btn-play')!.click();
+    await vi.waitFor(() => expect($('.game-screen')).not.toBeNull());
+    db().emit('active/u1', '-NmmMatch00000000001');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect($('#match-found-banner')?.hidden).toBe(true);
+    expect(location.hash).toBe('#/willow');
+  });
+
+  it('an edited URL (#/willow typed in) leaves the queue too', async () => {
+    location.hash = '#/';
+    await searchFromStart();
+    const before = leaveCalls().length;
+    location.hash = '#/willow';
+    await vi.waitFor(() => expect($('.game-screen')).not.toBeNull());
+    await vi.waitFor(() => expect(h.holds).toBe(0));
+    expect(leaveCalls().slice(before)).toEqual([['remove', 'mm/q/u1'], ['onDisconnect.cancel', 'mm/q/u1']]);
+    expect(presence().getStatus()).toBe('lobby');
+  });
+});

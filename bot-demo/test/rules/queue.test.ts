@@ -1,5 +1,5 @@
 // mm/q/{uid}: the casual quick-match queue (CONTRACT.md §4.2): join, leave,
-// stale delete, the claim slot on its own, onDisconnect cleanup and reads.
+// stale and too-old deletes, the claim slot on its own, onDisconnect cleanup and reads.
 // Pairing (the claim slot inside the pairing update) is in pairing.test.ts.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -141,7 +141,8 @@ describe.skipIf(!DB_EMU)('mm/q/{uid} (casual queue)', () => {
     it('denied: the owner is online, the entry is too young, or the client is unauthenticated', async () => {
       const [u1, u2, u3] = [uid('q'), uid('q'), uid('q')];
       await online(u1, true);
-      await s.put(q(u1), { at: Date.now() - (L.queueStaleMs + 10 * SKEW), v: V });
+      // Older than queueStaleMs, younger than queueMaxAgeMs (the too-old branch below).
+      await s.put(q(u1), { at: Date.now() - (L.queueStaleMs + 2 * SKEW), v: V });
       await online(u2, false);
       await s.put(q(u2), { at: Date.now() - (L.queueStaleMs - SKEW), v: V });
       await online(u3, false);
@@ -165,6 +166,48 @@ describe.skipIf(!DB_EMU)('mm/q/{uid} (casual queue)', () => {
       await waitPast(at, L.queueStaleMs);
       await assertSucceeds(other.ref(q(u)).remove());
     }, 20_000);
+  });
+
+  describe('too-old delete (queueMaxAgeMs)', () => {
+    // Presence rows are their owners' own writes and need no connection, so an entry whose owner
+    // only claims to be online must still expire (lobby review C7, 3 Dec 2026).
+    it('allowed: anyone signed in, once the entry is queueMaxAgeMs old, whatever its owner\'s presence says', async () => {
+      const [u1, u2, u3] = [uid('q'), uid('q'), uid('q')];
+      await online(u1, true);
+      await s.put(q(u1), { at: Date.now() - (L.queueMaxAgeMs + SKEW), v: V });
+      await online(u2, false);
+      await s.put(q(u2), { at: Date.now() - (L.queueMaxAgeMs + SKEW), v: V });
+      await online(u3, true);
+      await s.put(q(u3), { at: Date.now() - (L.queueMaxAgeMs + SKEW), v: V, claim: { by: uid('x'), m: newMid() } });
+      const other = s.as(uid('x'));
+      await assertSucceeds(other.ref(q(u1)).remove());
+      await assertSucceeds(other.ref(q(u2)).remove());
+      await assertSucceeds(other.ref(q(u3)).remove());
+      for (const u of [u1, u2, u3]) expect(await s.get(q(u))).toBeNull();
+    });
+
+    it('denied: younger than queueMaxAgeMs with the owner online, unauthenticated, or anything but a delete', async () => {
+      const [u1, u2] = [uid('q'), uid('q')];
+      await online(u1, true);
+      await s.put(q(u1), { at: Date.now() - (L.queueMaxAgeMs - SKEW), v: V });
+      await online(u2, true);
+      await s.put(q(u2), { at: Date.now() - (L.queueMaxAgeMs + SKEW), v: V });
+      const other = s.as(uid('x'));
+      await assertFails(other.ref(q(u1)).remove());
+      await assertFails(s.anon().ref(q(u2)).remove());
+      await assertFails(other.ref(q(u2)).set({ at: TS, v: V }));
+      await assertFails(other.ref(`${q(u2)}/at`).remove());
+      expect(await s.get(q(u1))).not.toBeNull();
+      expect(await s.get(q(u2))).not.toBeNull();
+    });
+
+    it('the owner may still re-stamp its own entry (a new `at`, so a new place in the queue)', async () => {
+      const u = uid('q');
+      await online(u, true);
+      await s.put(q(u), { at: Date.now() - (L.queueMaxAgeMs + SKEW), v: V });
+      await assertSucceeds(s.as(u).ref(q(u)).update({ at: TS }));
+      expect((await s.get(`${q(u)}/at`)) as number).toBeGreaterThan(Date.now() - L.queueMaxAgeMs);
+    });
   });
 
   describe('claim slot (outside a pairing update)', () => {
@@ -218,6 +261,17 @@ describe.skipIf(!DB_EMU)('mm/q/{uid} (casual queue)', () => {
       const snap = await assertSucceeds(db.ref('mm/q').orderByChild('at').limitToFirst(100).once('value'));
       expect(Object.keys(snap.val() ?? {})).toContain(u);
       await assertSucceeds(db.ref('mm/q').orderByChild('at').startAt(0).limitToFirst(5).once('value'));
+    });
+
+    it("allowed: the read from a player's own position, orderByChild('at').startAt(at, uid).limitToFirst(<= 100)", async () => {
+      const [u, w] = [uid('q'), uid('q')];
+      await assertSucceeds(s.as(u).ref(q(u)).set(entry()));
+      await assertSucceeds(s.as(w).ref(q(w)).set(entry()));
+      const at = (await s.get(`${q(u)}/at`)) as number;
+      const snap = await assertSucceeds(s.as(u).ref('mm/q').orderByChild('at').startAt(at, u).limitToFirst(100).once('value'));
+      expect(Object.keys(snap.val() ?? {})).toContain(u);
+      await assertFails(s.as(u).ref('mm/q').orderByChild('at').startAt(at, u).limitToFirst(101).once('value'));
+      await assertFails(s.as(u).ref('mm/q').orderByChild('at').startAt(at, u).once('value'));
     });
 
     it('denied: the whole queue, a bigger limit, no limit, another order, limitToLast, unauthenticated, mm itself', async () => {

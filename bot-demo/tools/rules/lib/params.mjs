@@ -30,6 +30,7 @@ export function rulesParams(limits = C.LIMITS) {
     'ancientMs',
     'confirmMs',
     'queueStaleMs',
+    'queueMaxAgeMs',
     'staleMatchMs',
     'maxSeq',
     'actionMaxLen',

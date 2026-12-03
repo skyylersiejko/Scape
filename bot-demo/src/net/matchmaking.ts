@@ -10,19 +10,37 @@
 //   lobby route (into Willow, say); a watch on active/{me}.
 // - Pairing (§6.2): every queued client reads the queue query orderByChild('at').limitToFirst(100)
 //   and the lobby's online query, so they all see the same candidates: unclaimed entries of this
-//   protocol version whose owner's presence is on. Sorted by (at, uid) they are paired in order, the
-//   1st with the 2nd, the 3rd with the 4th, and so on. The older entry of a pair initiates; the newer
-//   one initiates too once it has waited NEWER_INITIATES_AFTER_MS unclaimed. A pairing is ONE root
-//   update(pairUpdate(...)), never a transaction; a permission error means another client won the
-//   race, so the client looks again after a bounded, jittered backoff.
+//   protocol version, younger than queueMaxAgeMs, whose owner's presence is on. Sorted by (at, uid)
+//   they are paired in order, the 1st with the 2nd, the 3rd with the 4th, and so on. The older entry
+//   of a pair initiates; the newer one initiates too once it has waited NEWER_INITIATES_AFTER_MS
+//   unclaimed. A pairing is ONE root update(pairUpdate(...)), never a transaction; a permission
+//   error means another client won the race, so the client looks again after a bounded, jittered
+//   backoff.
+// - Full queue query (§6.2): while our entry exists but the query is full without it (older
+//   entries fill all QUEUE_QUERY_LIMIT rows), the client also reads from its own position,
+//   orderByChild('at').startAt(ourAt, me).limitToFirst(100), and pairs on that window, where it
+//   is the oldest. Presence rows need no connection, so rows that only claim to be online could
+//   otherwise hide every newer player.
+// - Cleanup (§4.2): each look at the queue deletes a few entries anyone may delete: those at least
+//   queueMaxAgeMs old, whoever owns them, also while the online list is capped, and those at least
+//   queueStaleMs old whose owner is offline, while the online list is complete. An honest player
+//   who waits queueMaxAgeMs is deleted too and writes a new entry, losing its place.
 // - active/{me} appearing means paired, whoever paired: read the meta and the opponent's name,
 //   delete the own entry and cancel its onDisconnect, keep the hold until reset().
-// - The SDK applies a write locally before the server answers it, so while our own pairing update
-//   is in flight active/{me} shows our mid even if the server will refuse it. Those values are
-//   ignored until the update settles.
+// - The SDK applies a write locally before the server answers it, and serves that copy to every
+//   listener (one added later included) and to get(). So while any pairing update of ours is in
+//   flight, a cancelled session's too, active/{me} and the meta may show our mid even if the
+//   server will refuse it. Those values are ignored until every attempt has settled; then the
+//   current session looks at active/{me} again. If a meta cannot be read, active/{me} is read
+//   once more and its match followed instead.
 // - Reconnects: every new connection re-arms the onDisconnect and re-creates the entry when it is
-//   gone (with a new `at`). A late onDisconnect from an earlier connection, or a stale delete, is
-//   healed the same way.
+//   gone (with a new `at`). An entry deleted while connected (a late onDisconnect of another tab
+//   or an earlier page load, a stale delete) is written again the same way, also when that
+//   happened during a pairing attempt of ours: the entry is checked again when the attempt settles.
+// - Our own claim (§6.2): a claim on our entry while active/{me} names no match means its creator
+//   cleared our lock at once (a dispute allows that), and nobody can pair a claimed entry. Once no
+//   attempt of ours is in flight (and, for a claim that just arrived, after CLAIM_GRACE_MS, since a
+//   pairing's claim and lock can arrive as two messages), the owner deletes it and writes a new one.
 // - Every protocol time decision uses ctx.serverNow(), never the local clock.
 //
 // The SDK is reached through client.sdk.database only: no value imports from 'firebase/*'.
@@ -77,7 +95,10 @@ export interface Matchmaker {
   /**
    * idle or error → joining → searching (or straight to paired when a match is already active).
    * On failure the phase becomes 'error' and the promise rejects with an Error carrying the same
-   * message, which can be shown to the player. No-op in the other phases.
+   * message, which can be shown to the player. No-op in the other phases. When JOIN_TIMEOUT_MS
+   * passes after the entry write was sent, the server may hold the entry: like cancel(), the
+   * matchmaker then keeps watching until its removal has landed, and if a match was made with it
+   * meanwhile, the phase becomes 'paired' after the error.
    */
   join(): Promise<void>;
   /**
@@ -127,7 +148,7 @@ export interface MatchmakerOptions {
 export const QUEUE_QUERY_LIMIT = QUEUE_QUERY_MAX;
 /** §6.2: the newer entry of a pair initiates too once it has waited this long unclaimed (server ms). */
 export const NEWER_INITIATES_AFTER_MS = 5_000;
-/** join() gives up (phase 'error') when the entry has not been written within this time. */
+/** join() gives up (phase 'error') when the entry write has not been answered within this time. */
 export const JOIN_TIMEOUT_MS = 10_000;
 
 /** What the player is told. Short and plain. */
@@ -157,6 +178,11 @@ const WATCH_RETRY_MAX_MS = 15_000;
 /** While searching, a failed re-creation of the entry is retried this often before giving up. */
 const ESTABLISH_RETRY_MS = 2_000;
 const ESTABLISH_RETRY_LIMIT = 5;
+/**
+ * A claim that appears on our entry with no match in active/{me} is acted on after this long:
+ * the claim and the lock of one pairing update can reach us as two messages.
+ */
+const CLAIM_GRACE_MS = 1_000;
 
 // ── Pure helpers (exported for tests and tools) ───────────────────────────────
 
@@ -171,6 +197,13 @@ export interface EligibleOptions {
   readonly online?: ReadonlySet<Uid> | null;
   /** This player's uid: kept even when it is missing from `online`. */
   readonly me?: Uid;
+  /** Server time now, for `maxAgeMs`. */
+  readonly now?: number;
+  /**
+   * Entries at least this old (server ms) are left out, this player's own too: anyone may delete
+   * them (queueMaxAgeMs, §4.2). Omitted: none is too old.
+   */
+  readonly maxAgeMs?: number;
 }
 
 /** Queue order (§6.2): the smaller `at` first, ties by the smaller uid. */
@@ -181,16 +214,19 @@ export function compareEntries(x: QueueCandidate, y: QueueCandidate): number {
 
 /**
  * The entries of a queue read (mm/q as val()) that may be paired, in queue order: a valid uid key,
- * a numeric `at`, `v === PROTOCOL_VERSION`, no claim, and an owner whose presence is on.
+ * a numeric `at`, `v === PROTOCOL_VERSION`, no claim, younger than `maxAgeMs`, and an owner whose
+ * presence is on.
  */
 export function eligibleEntries(raw: unknown, options: EligibleOptions = {}): QueueCandidate[] {
   if (!isRecord(raw)) return [];
+  const { now, maxAgeMs } = options;
   const out: QueueCandidate[] = [];
   for (const [uid, value] of Object.entries(raw)) {
     if (!isUid(uid) || !isRecord(value)) continue;
     const { at, v, claim } = value;
     if (typeof at !== 'number' || !Number.isFinite(at) || v !== PROTOCOL_VERSION) continue;
     if (claim !== undefined && claim !== null) continue;
+    if (now !== undefined && maxAgeMs !== undefined && now - at >= maxAgeMs) continue;
     if (options.online && uid !== options.me && !options.online.has(uid)) continue;
     out.push({ uid, at });
   }
@@ -286,10 +322,17 @@ interface Session {
   establishFailures: number;
   /** A leftover claimed entry was removed once in this session. */
   healed: boolean;
+  /** An entry write (set) was sent: the server may hold the entry even if no answer came. */
+  entrySent: boolean;
   /** Latest values seen by the watchers; undefined until the first one arrives. */
   entry: unknown;
   active: unknown;
   queue: unknown;
+  /** The read from our own position (§6.2) while our entry is outside the full queue query. */
+  ownQueue: unknown;
+  /** The `at` that read starts at, or null when there is none. */
+  ownWindowAt: number | null;
+  stopOwnWindow: (() => void) | null;
   online: OnlineSnapshot | null;
   /** Our own pairing update is in flight (set before the SDK raises its local events). */
   pairingInFlight: boolean;
@@ -304,6 +347,8 @@ interface Session {
   evalAgain: boolean;
   evalTimer: Timer | null;
   joinTimer: Timer | null;
+  /** Looks at a claim on our own entry once CLAIM_GRACE_MS has passed. */
+  claimTimer: Timer | null;
   staleTried: Map<Uid, number>;
   timers: Set<Timer>;
   stopActive: (() => void) | null;
@@ -329,6 +374,11 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
   let session: Session | null = null;
   /** Cancelled sessions waiting for the server to remove their entry. */
   const lingering = new Set<Session>();
+  /**
+   * Our pairing updates the server has not answered yet, across every session: a new session's
+   * listener and get() see a cancelled session's unanswered update as if it had been accepted.
+   */
+  let pairingsInFlight = 0;
   let disposed = false;
 
   function setState(next: MatchmakingState): void {
@@ -407,9 +457,13 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
       establishAgain: false,
       establishFailures: 0,
       healed: false,
+      entrySent: false,
       entry: undefined,
       active: undefined,
       queue: undefined,
+      ownQueue: undefined,
+      ownWindowAt: null,
+      stopOwnWindow: null,
       online: null,
       pairingInFlight: false,
       pairing: null,
@@ -421,6 +475,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
       evalAgain: false,
       evalTimer: null,
       joinTimer: null,
+      claimTimer: null,
       staleTried: new Map(),
       timers: new Set(),
       stopActive: null,
@@ -443,8 +498,11 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
 
   function stopScanning(s: Session): void {
     for (const stop of s.stopScan.splice(0)) stop();
+    stopOwnWindow(s);
     cancelTimer(s, s.evalTimer);
     s.evalTimer = null;
+    cancelTimer(s, s.claimTimer);
+    s.claimTimer = null;
   }
 
   function stopActive(s: Session): void {
@@ -462,6 +520,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
     s.timers.clear();
     s.evalTimer = null;
     s.joinTimer = null;
+    s.claimTimer = null;
     lingering.delete(s);
     const release = s.release;
     s.release = null;
@@ -489,6 +548,25 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
     setState({ phase: 'error', message });
   }
 
+  /**
+   * JOIN_TIMEOUT_MS passed after the entry write was sent, but unanswered: the server may hold the
+   * entry, and a pairing with it too. The error shows at once (a stalled link may never answer),
+   * and the session leaves as after cancel(): it keeps its active/{me} watcher and its hold until
+   * the entry's removal has landed, then follows a match that was made (finishLeaving).
+   */
+  function timedOut(s: Session): void {
+    if (session !== s || !queued(s)) return;
+    const message = MATCHMAKING_ERRORS.timeout;
+    s.leaving = true;
+    stopScanning(s);
+    const removed = leaveQueue();
+    session = null;
+    lingering.add(s);
+    rejectJoin(s, new Error(message));
+    setState({ phase: 'error', message });
+    void finishLeaving(s, removed);
+  }
+
   // ── Joining and keeping the entry ──
 
   function join(): Promise<void> {
@@ -503,13 +581,16 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
     });
     s.joinTimer = later(s, JOIN_TIMEOUT_MS, () => {
       s.joinTimer = null;
-      if (queued(s) && s.stage === 'joining') fail(s, MATCHMAKING_ERRORS.timeout);
+      if (!queued(s) || s.stage !== 'joining') return;
+      if (s.entrySent) timedOut(s);
+      else fail(s, MATCHMAKING_ERRORS.timeout);
     });
     s.stopActive = watchValue(s, 'active', activeRef, (value) => onActive(s, value));
     s.stopScan.push(
       watchValue(s, 'entry', entryRef, (value) => onEntry(s, value)),
       watchValue(s, 'queue', queueQuery, (value) => {
         s.queue = value;
+        syncOwnWindow(s);
         evaluate(s);
       }),
       keepWatching(s, 'online', (onError) =>
@@ -564,6 +645,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
             await db.onDisconnect(entryRef).remove();
             if (!current()) return;
             if (!(s.stage === 'searching' && isRecord(s.entry))) {
+              s.entrySent = true;
               await db.set(entryRef, { at: db.serverTimestamp(), v: PROTOCOL_VERSION });
               if (!current()) return;
               s.establishFailures = 0;
@@ -639,20 +721,48 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
     void ctx.presence.setStatus('queue');
     settleJoin(s);
     setState({ phase: 'searching', since, willow: s.willow });
+    syncOwnWindow(s);
     evaluate(s);
   }
 
   function onEntry(s: Session, value: unknown): void {
     s.entry = value;
-    // Gone while searching: a late onDisconnect of an earlier connection, or a stale delete.
+    // Gone while searching: a late onDisconnect (another tab, an earlier page load), or a stale
+    // delete. During our own attempt, the attempt's end checks it instead.
     if (value === null && s.stage === 'searching' && !s.pairingInFlight) establish(s);
+    // Claimed: active/{me} should name the match; give it CLAIM_GRACE_MS to arrive. While an
+    // attempt of ours is in flight this is our own claim's local copy.
+    if (isClaimed(value) && s.stage === 'searching' && pairingsInFlight === 0 && s.claimTimer === null) {
+      s.claimTimer = later(s, CLAIM_GRACE_MS, () => {
+        s.claimTimer = null;
+        checkOwnClaim(s);
+      });
+    }
+    syncOwnWindow(s); // a new entry has a new `at`
+  }
+
+  /**
+   * §6.2: our entry carries a claim. Follow active/{me} when it names the match; otherwise the
+   * claim's creator has cleared our lock already, and nobody can pair a claimed entry, so delete
+   * it (the owner may) and write a new one.
+   */
+  function checkOwnClaim(s: Session): void {
+    if (!queued(s) || s.stage !== 'searching' || pairingsInFlight > 0 || !isClaimed(s.entry)) return;
+    if (isMatchId(s.active)) {
+      enterPaired(s, s.active);
+      return;
+    }
+    db.remove(entryRef).catch((error: unknown) => report(error, 'leave'));
+    s.entry = null; // as the SDK's local event says at once; establish() writes the new entry
+    establish(s);
   }
 
   function onActive(s: Session, value: unknown): void {
     s.active = value;
-    // While our pairing update is in flight this may be the SDK's local copy of our own write,
-    // which the server can still refuse; the attempt's outcome decides then.
-    if (s.pairingInFlight || s.leaving || !isMatchId(value)) return;
+    // While a pairing update of ours is in flight (this session's or a cancelled one's) this may
+    // be the SDK's local copy of it, which the server can still refuse; it is looked at again
+    // once every attempt has settled.
+    if (pairingsInFlight > 0 || s.leaving || !isMatchId(value)) return;
     if (queued(s)) enterPaired(s, value);
   }
 
@@ -684,14 +794,59 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
     const now = ctx.serverNow();
     // The online list is complete unless it hit its limit; then presence is not known for everyone.
     const online = snapshot.capped ? null : new Set(snapshot.users.map((user) => user.uid));
-    removeStale(s, now, online);
+    // Pair on the queue query, or on the read from our own position while the query is full
+    // without us (§6.2).
+    const read = s.ownWindowAt !== null && s.ownQueue !== undefined ? s.ownQueue : s.queue;
+    removeStale(s, now, online, read === s.queue ? [s.queue] : [s.queue, read]);
     if (now < s.nextAttemptAt) {
       scheduleScan(s, s.nextAttemptAt - now);
       return;
     }
-    const plan = planPairing(eligibleEntries(s.queue, { online, me }), me, now, newerAfterMs);
+    const candidates = eligibleEntries(read, { online, me, now, maxAgeMs: limits.queueMaxAgeMs });
+    const plan = planPairing(candidates, me, now, newerAfterMs);
     if (plan.kind === 'initiate') attemptPair(s, plan.partner.uid);
     else if (plan.kind === 'wait') scheduleScan(s, plan.until - now);
+  }
+
+  /**
+   * §6.2: while our entry exists but the queue query is full without it (QUEUE_QUERY_LIMIT older
+   * rows), also read the queue from our own position, so older rows cannot hide newer players.
+   * Started, moved to a new `at` or stopped as the entry and the query change.
+   */
+  function syncOwnWindow(s: Session): void {
+    const { entry, queue } = s;
+    const at =
+      queued(s) &&
+      s.stage === 'searching' &&
+      isRecord(entry) &&
+      typeof entry.at === 'number' &&
+      isRecord(queue) &&
+      !Object.prototype.hasOwnProperty.call(queue, me) &&
+      Object.keys(queue).length >= QUEUE_QUERY_LIMIT
+        ? entry.at
+        : null;
+    if (at === s.ownWindowAt) return;
+    stopOwnWindow(s);
+    if (at === null) return;
+    s.ownWindowAt = at;
+    const window = db.query(
+      db.ref(client.db, QUEUE_ROOT),
+      db.orderByChild('at'),
+      db.startAt(at, me),
+      db.limitToFirst(QUEUE_QUERY_LIMIT),
+    );
+    s.stopOwnWindow = watchValue(s, 'queue', window, (value) => {
+      s.ownQueue = value;
+      evaluate(s);
+    });
+  }
+
+  function stopOwnWindow(s: Session): void {
+    const stop = s.stopOwnWindow;
+    s.stopOwnWindow = null;
+    s.ownWindowAt = null;
+    s.ownQueue = undefined;
+    stop?.();
   }
 
   function scheduleScan(s: Session, ms: number): void {
@@ -702,48 +857,74 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
     });
   }
 
-  /** §4.2: anyone may delete an entry at least queueStaleMs old whose owner's presence is not on. */
-  function removeStale(s: Session, now: number, online: ReadonlySet<Uid> | null): void {
-    if (online === null || !isRecord(s.queue)) return;
+  /**
+   * §4.2: anyone may delete an entry at least queueMaxAgeMs old, whoever owns it (also while the
+   * online list is capped: presence plays no part), and one at least queueStaleMs old whose owner's
+   * presence is not on (only while the online list is complete, `online` not null).
+   */
+  function removeStale(s: Session, now: number, online: ReadonlySet<Uid> | null, reads: readonly unknown[]): void {
     let budget = STALE_DELETES_PER_SCAN;
-    for (const [uid, value] of Object.entries(s.queue)) {
-      if (budget === 0) return;
-      if (uid === me || online.has(uid) || !isUid(uid) || !isRecord(value)) continue;
-      if (typeof value.at !== 'number' || now - value.at < limits.queueStaleMs) continue;
-      const tried = s.staleTried.get(uid);
-      if (tried !== undefined && now - tried < STALE_RETRY_MS) continue;
-      s.staleTried.set(uid, now);
-      budget -= 1;
-      // Another client may delete it first; then the rules refuse ours, which is fine.
-      db.remove(db.ref(client.db, queueEntryPath(uid))).catch((error: unknown) => {
-        if (!isPermissionDenied(error)) report(error, 'stale delete');
-      });
+    for (const read of reads) {
+      if (!isRecord(read)) continue;
+      for (const [uid, value] of Object.entries(read)) {
+        if (budget === 0) return;
+        if (uid === me || !isUid(uid) || !isRecord(value) || typeof value.at !== 'number') continue;
+        const age = now - value.at;
+        const tooOld = age >= limits.queueMaxAgeMs;
+        const stale = online !== null && !online.has(uid) && age >= limits.queueStaleMs;
+        if (!tooOld && !stale) continue;
+        const tried = s.staleTried.get(uid);
+        if (tried !== undefined && now - tried < STALE_RETRY_MS) continue;
+        s.staleTried.set(uid, now);
+        budget -= 1;
+        // Another client may delete it first; then the rules refuse ours, which is fine.
+        db.remove(db.ref(client.db, queueEntryPath(uid))).catch((error: unknown) => {
+          if (!isPermissionDenied(error)) report(error, 'stale delete');
+        });
+      }
     }
   }
 
   function attemptPair(s: Session, them: Uid): void {
     s.pairingInFlight = true;
+    pairingsInFlight += 1;
     const attempt = tryPair(client, me, them).then((result) => {
       s.pairingInFlight = false;
       s.pairing = null;
-      if (result.ok) {
-        s.ownMid = result.mid;
-        s.failures = 0;
-        if (queued(s)) enterPaired(s, result.mid); // a cancelled session adopts it when it has left
-        return;
+      pairingsInFlight -= 1;
+      afterAttempt(s, result);
+      // A session started after this one was cancelled ignored active/{me} meanwhile: the
+      // server's value is known now.
+      const current = session;
+      if (pairingsInFlight === 0 && current !== null && current !== s && queued(current)) {
+        onActive(current, current.active);
       }
-      if (!result.denied) report(result.error, 'pair');
-      if (!queued(s)) return;
-      // The SDK has reverted our local copy by now, so this is the server's value: someone else
-      // may have paired us meanwhile.
-      if (isMatchId(s.active)) {
-        enterPaired(s, s.active);
-        return;
-      }
-      backoff(s);
-      evaluate(s);
     });
     s.pairing = attempt;
+  }
+
+  /** The server answered one of our pairing updates. */
+  function afterAttempt(s: Session, result: PairResult): void {
+    if (result.ok) {
+      s.ownMid = result.mid;
+      s.failures = 0;
+      if (queued(s)) enterPaired(s, result.mid); // a cancelled session adopts it when it has left
+      return;
+    }
+    if (!result.denied) report(result.error, 'pair');
+    if (!queued(s)) return;
+    // The SDK has reverted our local copy by now, so these are the server's values: someone else
+    // may have paired us meanwhile, or our entry may have changed while the attempt was in flight.
+    if (isMatchId(s.active)) {
+      enterPaired(s, s.active);
+      return;
+    }
+    if (s.stage === 'searching') {
+      if (s.entry === null) establish(s); // deleted meanwhile: its null event came during the attempt
+      else checkOwnClaim(s); // claimed by a pairing whose lock on us is gone already
+    }
+    backoff(s);
+    evaluate(s);
   }
 
   /** Bounded, jittered backoff after a lost race; a longer pause after PAIR_RETRY_LIMIT in a row. */
@@ -772,8 +953,21 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
     s.joinTimer = null;
     void leaveQueue();
     void (async () => {
-      const players = await readPlayers(s, mid);
+      let found = mid;
+      let players = await readPlayers(s, found);
       if (!live(s) || session !== s) return;
+      if (players === null) {
+        // The mid may have been a copy of a write the server refused: follow what active/{me}
+        // holds now instead.
+        const held = await readValue(activeRef);
+        if (!live(s) || session !== s) return;
+        if (isMatchId(held) && held !== found) {
+          found = held;
+          s.pairedMid = held;
+          players = await readPlayers(s, found);
+          if (!live(s) || session !== s) return;
+        }
+      }
       const opponent = players ? otherPlayer(players, me) : '';
       if (opponent === '') {
         fail(s, MATCHMAKING_ERRORS.match);
@@ -783,7 +977,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
       if (!live(s) || session !== s) return;
       s.stage = 'paired';
       settleJoin(s);
-      setState({ phase: 'paired', mid, opponent: { uid: opponent, name } });
+      setState({ phase: 'paired', mid: found, opponent: { uid: opponent, name } });
     })();
   }
 
@@ -854,10 +1048,10 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
   }
 
   /**
-   * After cancel(): once the server has removed the entry and our own pairing attempt (if any) has
-   * settled, nobody can pair this player any more. A match made before that still stands, and the
-   * opponent is waiting for it, so the player is shown as paired. Otherwise the watcher and the
-   * hold go.
+   * After cancel() or a join timeout: once the server has removed the entry and our own pairing
+   * attempt (if any) has settled, nobody can pair this player any more. A match made before that
+   * still stands, and the opponent is waiting for it, so the player is shown as paired (also over
+   * the timeout's error). Otherwise the watcher and the hold go.
    */
   async function finishLeaving(s: Session, removed: Promise<void>): Promise<void> {
     await removed;
@@ -944,4 +1138,9 @@ function sameState(a: MatchmakingState, b: MatchmakingState): boolean {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** A queue entry that carries a claim. */
+function isClaimed(value: unknown): boolean {
+  return isRecord(value) && value.claim !== undefined && value.claim !== null;
 }
