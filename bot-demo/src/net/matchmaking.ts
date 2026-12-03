@@ -24,8 +24,13 @@
 //   current session looks at active/{me} again. If a meta cannot be read, active/{me} is read
 //   once more and its match followed instead.
 // - Reconnects: every new connection re-arms the onDisconnect and re-creates the entry when it is
-//   gone (with a new `at`). A late onDisconnect from an earlier connection, or a stale delete, is
-//   healed the same way.
+//   gone (with a new `at`). An entry deleted while connected (a late onDisconnect of another tab
+//   or an earlier page load, a stale delete) is written again the same way, also when that
+//   happened during a pairing attempt of ours: the entry is checked again when the attempt settles.
+// - Our own claim (§6.2): a claim on our entry while active/{me} names no match means its creator
+//   cleared our lock at once (a dispute allows that), and nobody can pair a claimed entry. Once no
+//   attempt of ours is in flight (and, for a claim that just arrived, after CLAIM_GRACE_MS, since a
+//   pairing's claim and lock can arrive as two messages), the owner deletes it and writes a new one.
 // - Every protocol time decision uses ctx.serverNow(), never the local clock.
 //
 // The SDK is reached through client.sdk.database only: no value imports from 'firebase/*'.
@@ -160,6 +165,11 @@ const WATCH_RETRY_MAX_MS = 15_000;
 /** While searching, a failed re-creation of the entry is retried this often before giving up. */
 const ESTABLISH_RETRY_MS = 2_000;
 const ESTABLISH_RETRY_LIMIT = 5;
+/**
+ * A claim that appears on our entry with no match in active/{me} is acted on after this long:
+ * the claim and the lock of one pairing update can reach us as two messages.
+ */
+const CLAIM_GRACE_MS = 1_000;
 
 // ── Pure helpers (exported for tests and tools) ───────────────────────────────
 
@@ -307,6 +317,8 @@ interface Session {
   evalAgain: boolean;
   evalTimer: Timer | null;
   joinTimer: Timer | null;
+  /** Looks at a claim on our own entry once CLAIM_GRACE_MS has passed. */
+  claimTimer: Timer | null;
   staleTried: Map<Uid, number>;
   timers: Set<Timer>;
   stopActive: (() => void) | null;
@@ -429,6 +441,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
       evalAgain: false,
       evalTimer: null,
       joinTimer: null,
+      claimTimer: null,
       staleTried: new Map(),
       timers: new Set(),
       stopActive: null,
@@ -453,6 +466,8 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
     for (const stop of s.stopScan.splice(0)) stop();
     cancelTimer(s, s.evalTimer);
     s.evalTimer = null;
+    cancelTimer(s, s.claimTimer);
+    s.claimTimer = null;
   }
 
   function stopActive(s: Session): void {
@@ -470,6 +485,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
     s.timers.clear();
     s.evalTimer = null;
     s.joinTimer = null;
+    s.claimTimer = null;
     lingering.delete(s);
     const release = s.release;
     s.release = null;
@@ -652,8 +668,33 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
 
   function onEntry(s: Session, value: unknown): void {
     s.entry = value;
-    // Gone while searching: a late onDisconnect of an earlier connection, or a stale delete.
+    // Gone while searching: a late onDisconnect (another tab, an earlier page load), or a stale
+    // delete. During our own attempt, the attempt's end checks it instead.
     if (value === null && s.stage === 'searching' && !s.pairingInFlight) establish(s);
+    // Claimed: active/{me} should name the match; give it CLAIM_GRACE_MS to arrive. While an
+    // attempt of ours is in flight this is our own claim's local copy.
+    if (isClaimed(value) && s.stage === 'searching' && pairingsInFlight === 0 && s.claimTimer === null) {
+      s.claimTimer = later(s, CLAIM_GRACE_MS, () => {
+        s.claimTimer = null;
+        checkOwnClaim(s);
+      });
+    }
+  }
+
+  /**
+   * §6.2: our entry carries a claim. Follow active/{me} when it names the match; otherwise the
+   * claim's creator has cleared our lock already, and nobody can pair a claimed entry, so delete
+   * it (the owner may) and write a new one.
+   */
+  function checkOwnClaim(s: Session): void {
+    if (!queued(s) || s.stage !== 'searching' || pairingsInFlight > 0 || !isClaimed(s.entry)) return;
+    if (isMatchId(s.active)) {
+      enterPaired(s, s.active);
+      return;
+    }
+    db.remove(entryRef).catch((error: unknown) => report(error, 'leave'));
+    s.entry = null; // as the SDK's local event says at once; establish() writes the new entry
+    establish(s);
   }
 
   function onActive(s: Session, value: unknown): void {
@@ -758,11 +799,15 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
     }
     if (!result.denied) report(result.error, 'pair');
     if (!queued(s)) return;
-    // The SDK has reverted our local copy by now, so this is the server's value: someone else
-    // may have paired us meanwhile.
+    // The SDK has reverted our local copy by now, so these are the server's values: someone else
+    // may have paired us meanwhile, or our entry may have changed while the attempt was in flight.
     if (isMatchId(s.active)) {
       enterPaired(s, s.active);
       return;
+    }
+    if (s.stage === 'searching') {
+      if (s.entry === null) establish(s); // deleted meanwhile: its null event came during the attempt
+      else checkOwnClaim(s); // claimed by a pairing whose lock on us is gone already
     }
     backoff(s);
     evaluate(s);
@@ -979,4 +1024,9 @@ function sameState(a: MatchmakingState, b: MatchmakingState): boolean {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** A queue entry that carries a claim. */
+function isClaimed(value: unknown): boolean {
+  return isRecord(value) && value.claim !== undefined && value.claim !== null;
 }

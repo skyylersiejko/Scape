@@ -12,6 +12,7 @@ import {
   type Matchmaker,
   type MatchmakingState,
 } from '../../src/net/matchmaking';
+import { SERVER_TS } from './fakes';
 import {
   deferred,
   fakePresence,
@@ -29,6 +30,7 @@ const ACTIVE = 'active/u1';
 const QUEUE = 'mm/q';
 const PRESENCE = 'presence';
 const OFFSET = 7_000;
+const ENTRY_VALUE = { at: SERVER_TS, v: PROTOCOL_VERSION };
 const THEIRS = '-NmmMatch00000000777';
 
 const entry = (at: number, extra: Record<string, unknown> = {}) => ({ at, v: PROTOCOL_VERSION, ...extra });
@@ -160,5 +162,99 @@ describe('C1: Play Online right after Cancel while our pairing update is unanswe
     r.db.reads.set(ACTIVE, THEIRS);
     await tick(5_000);
     expect(r.mm.state()).toEqual({ phase: 'paired', mid: THEIRS, opponent: { uid: 'u3', name: 'Guest-3333' } });
+  });
+});
+
+describe('C2: our entry deleted while our own pairing update is in flight', () => {
+  it('is written again once the attempt settles', async () => {
+    const r = rig();
+    const t = r.now();
+    await searching(r, t);
+    r.db.emit(PRESENCE, online(ME, 'u2'));
+    const update = deferred();
+    r.db.holdNextUpdate(update);
+    r.db.emit(QUEUE, { u1: entry(t), u2: entry(t + 10) });
+    const mine = r.db.pushed[0];
+    r.db.emit(ACTIVE, mine); // local copy
+    r.db.emit(ENTRY, entry(t, { claim: { by: ME, m: mine } }));
+    // A late onDisconnect of an earlier page load removes mm/q/u1 first, so the update is
+    // refused; the SDK reverts (events) before the promise rejects.
+    r.db.emit(ENTRY, null);
+    r.db.emit(ACTIVE, null);
+    r.db.emit(QUEUE, { u2: entry(t + 10) });
+    update.reject(permissionDenied());
+    await tick();
+    expect(calls(r, 'set', ENTRY)).toEqual([['set', ENTRY, ENTRY_VALUE], ['set', ENTRY, ENTRY_VALUE]]);
+    expect(r.mm.state()).toMatchObject({ phase: 'searching' });
+
+    // Back in the queue: the next player is paired.
+    r.db.emit(ENTRY, entry(t + 50));
+    r.db.emit(QUEUE, { u2: entry(t + 10), u1: entry(t + 50) });
+    await tick(10_000);
+    expect(updates(r)).toHaveLength(2);
+    expect(r.errors).toEqual([]);
+  });
+});
+
+describe('C6: a claim on our own entry whose match holds no lock on us', () => {
+  it('after a lost race: the claimed entry is removed and written again, and pairing goes on', async () => {
+    const r = rig();
+    const t = r.now();
+    await searching(r, t);
+    r.db.emit(PRESENCE, online(ME, 'u2'));
+    const update = deferred();
+    r.db.holdNextUpdate(update);
+    r.db.emit(QUEUE, { u1: entry(t), u2: entry(t + 10) }); // u2's entry: we initiate at once
+    const mine = r.db.pushed[0];
+    r.db.emit(ACTIVE, mine); // local copy of our update
+    r.db.emit(ENTRY, entry(t, { claim: { by: ME, m: mine } }));
+    // u2 paired us first, then disputed at once and cleared both locks, then left the queue.
+    // Ours is refused, and the revert shows the server's values.
+    r.db.emit(ENTRY, entry(t, { claim: { by: 'u2', m: THEIRS } }));
+    r.db.emit(ACTIVE, null);
+    r.db.emit(QUEUE, { u1: entry(t, { claim: { by: 'u2', m: THEIRS } }) });
+    update.reject(permissionDenied());
+    await tick();
+    expect(calls(r, 'remove', ENTRY)).toHaveLength(1);
+    expect(calls(r, 'set', ENTRY)).toHaveLength(2); // written again, without the claim
+    expect(r.mm.state()).toMatchObject({ phase: 'searching' });
+
+    // Another player is waiting; the fresh entry is paired like any other.
+    const t2 = r.now();
+    r.db.emit(ENTRY, entry(t2 + 10));
+    r.db.emit(PRESENCE, online(ME, 'u2', 'u3'));
+    r.db.holdNextUpdate(deferred());
+    r.db.emit(QUEUE, { u3: entry(t2), u1: entry(t2 + 10) });
+    await tick(10_000);
+    expect(updates(r)).toHaveLength(2);
+    expect((updates(r)[1][2] as Record<string, unknown>)['active/u3']).toBe(r.db.pushed[1]);
+    expect(r.holds.count()).toBe(1);
+    expect(r.errors).toEqual([]);
+  });
+
+  it('seen while searching: after a short grace with no lock, the entry is written again', async () => {
+    const r = rig();
+    const t = r.now();
+    await searching(r, t);
+    r.db.emit(ENTRY, entry(t, { claim: { by: 'u2', m: THEIRS } }));
+    await tick(100);
+    expect(calls(r, 'remove', ENTRY)).toEqual([]); // the lock may still be on its way
+    await tick(5_000);
+    expect(calls(r, 'remove', ENTRY)).toHaveLength(1);
+    expect(calls(r, 'set', ENTRY)).toHaveLength(2);
+    expect(r.mm.state()).toMatchObject({ phase: 'searching' });
+  });
+
+  it('an ordinary pairing whose claim arrives before the lock: followed, the entry is never written again', async () => {
+    const r = rig();
+    const t = r.now();
+    await searching(r, t);
+    matchReads(r, THEIRS, 'u2', ME);
+    r.db.emit(ENTRY, entry(t, { claim: { by: 'u2', m: THEIRS } }));
+    r.db.emit(ACTIVE, THEIRS);
+    await tick(5_000);
+    expect(r.mm.state()).toEqual({ phase: 'paired', mid: THEIRS, opponent: { uid: 'u2', name: 'Guest-2222' } });
+    expect(calls(r, 'set', ENTRY)).toHaveLength(1); // the join's only
+    expect(calls(r, 'remove', ENTRY)).toHaveLength(1); // leaving the queue for the match
   });
 });
