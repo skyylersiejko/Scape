@@ -1,7 +1,8 @@
 // Emulator plumbing for the match-resilience suite (not a test file).
 //
-// Project demo-scape-match-res only: its RTDB namespace is
-// demo-scape-match-res-default-rtdb, and the REAL generated rules
+// Project demo-scape-match-res only (or the demo-scape- project that
+// MATCH_RES_PROJECT_ID names, e.g. to run beside another worktree): its RTDB
+// namespace is <project>-default-rtdb, and the REAL generated rules
 // (buildRulesText with the given limits) are loaded into it over REST and read
 // back to check. Players are anonymous guests on their own Node Firebase
 // clients (memory persistence), created one after the other; writes stay
@@ -25,8 +26,17 @@ setLogLevel('error');
 
 export const DB_HOST = process.env.FIREBASE_DATABASE_EMULATOR_HOST ?? '';
 export const AUTH_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? '127.0.0.1:9099';
-export const PROJECT_ID = 'demo-scape-match-res';
+export const PROJECT_ID = projectId(process.env.MATCH_RES_PROJECT_ID);
 export const NS = `${PROJECT_ID}-default-rtdb`;
+
+/** demo-scape-match-res, or the override: a demo-scape- project id, so never a real project. */
+function projectId(override: string | undefined): string {
+  if (override === undefined || override === '') return 'demo-scape-match-res';
+  if (!/^demo-scape-[a-z0-9-]{1,34}$/.test(override)) {
+    throw new Error(`MATCH_RES_PROJECT_ID must be a demo-scape- project id, not ${JSON.stringify(override)}`);
+  }
+  return override;
+}
 
 export function emulatorConfig(): OnlineConfig {
   const [dbHost, dbPort] = DB_HOST.split(':');
