@@ -220,7 +220,8 @@ export function probePage(): Snapshot {
       return el && visible(el) ? el : null;
     };
     const known = new Set(['turn-popup-overlay', 'win-overlay', 'damage-choice-overlay', 'target-overlay',
-      'ancient-choice-overlay', 'wasp-payment-overlay', 'wasp-discard-overlay', 'ritual-target-overlay']);
+      'ancient-choice-overlay', 'wasp-payment-overlay', 'wasp-discard-overlay', 'ritual-target-overlay',
+      'final-blow-overlay']);
     const turnPopup = overlayEl('#turn-popup-overlay');
     const win = overlayEl('#win-overlay');
     const dmg = overlayEl('#damage-choice-overlay');

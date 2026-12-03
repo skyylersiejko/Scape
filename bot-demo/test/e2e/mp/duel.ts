@@ -5,9 +5,13 @@
 // Differences from the Willow driver (sp/willow/driver.ts): real time instead of a paused
 // clock (the server stamps every move and the turn window is server time), two pages, and
 // the moves come back from the database, so after each input the driver waits for that
-// page's screen to change before deciding again. The policy is used as it is, plus one
-// online rule (decideOnline): a priority window on the opponent's turn waits on this page
-// (locally Willow's own driver answered it), so the player passes.
+// page's screen to change before deciding again. The policy is used as it is, plus two
+// online rules (decideOnline): a priority window on the opponent's turn waits on this page
+// (locally Willow's own driver answered it), so the player passes; and the final-blow
+// popup (#final-blow-overlay, the owner's 0 WP rules), shown only to a player at zero who
+// may still strike, is answered with its strike (#final-blow-strike), or with Accept
+// defeat (#final-blow-decline) when it offers none. After a strike the striker holds
+// priority over its blow and passes as on any stack (the policy's stack rule).
 import type { Page } from 'playwright-core';
 import { clickVisible } from '../lib/input.ts';
 import { decide, DEFAULT_POLICY_OPTIONS, newTurnMemory, type Action, type TurnMemory } from '../sp/willow/policy.ts';
@@ -35,13 +39,44 @@ export async function snapshot(page: Page): Promise<Snapshot> {
 
 const PASS: Action = { key: 'click #btn-pass-priority', label: 'pass priority', selector: '#btn-pass-priority', how: 'click' };
 
+/** The final-blow popup's two buttons (#final-blow-overlay in BotGameScreen). */
+const FINAL_BLOW_STRIKE = 'final-blow-strike';
+const FINAL_BLOW_DECLINE = 'final-blow-decline';
+const STRIKE: Action = {
+  key: `click #${FINAL_BLOW_STRIKE}`, label: 'strike the final blow', selector: `#${FINAL_BLOW_STRIKE}`, how: 'click',
+};
+const DECLINE: Action = {
+  key: `click #${FINAL_BLOW_DECLINE}`, label: 'accept defeat', selector: `#${FINAL_BLOW_DECLINE}`, how: 'click',
+};
+
 /**
- * The scripted player's candidates for one online side, best first. On the opponent's
- * turn, a priority window the policy has no answer for (Pass Priority offered, no stack
- * decision, no overlay) is passed, as Willow's local driver did for the player.
+ * Whether the final-blow popup is up on this page. The probe knows the overlay but reads
+ * no field for it, so its buttons tell (`buttons` lists the visible ones).
+ */
+export function finalBlowShown(v: GameView): boolean {
+  return v.buttons[FINAL_BLOW_STRIKE] !== undefined || v.buttons[FINAL_BLOW_DECLINE] !== undefined;
+}
+
+/** The popup's answer: its strike when it offers one, else Accept defeat. */
+function finalBlowAnswer(v: GameView): Action[] {
+  const strike = v.buttons[FINAL_BLOW_STRIKE];
+  if (strike && !strike.disabled) return [STRIKE];
+  const decline = v.buttons[FINAL_BLOW_DECLINE];
+  return decline && !decline.disabled ? [DECLINE] : [];
+}
+
+const isFinalBlowAnswer = (a: Action): boolean => a.key === STRIKE.key || a.key === DECLINE.key;
+
+/**
+ * The scripted player's candidates for one online side, best first. The final-blow popup
+ * holds the only moves left to its player, so it is answered before anything the policy
+ * would do (a turn popup drawn with it is dismissed next, in case it lies on top). On the
+ * opponent's turn, a priority window the policy has no answer for (Pass Priority offered,
+ * no stack decision, no overlay) is passed, as Willow's local driver did for the player.
  */
 export function decideOnline(v: GameView, mem: TurnMemory): Action[] {
   const actions = decide(v, mem, DEFAULT_POLICY_OPTIONS);
+  if (!v.overlays.win && finalBlowShown(v)) return [...finalBlowAnswer(v), ...(v.overlays.turnPopup ? actions : [])];
   if (actions.length > 0) return actions;
   const o = v.overlays;
   const overlay = o.turnPopup || o.win || o.damageChoice || o.target || o.ancientChoice || o.waspPayment
@@ -161,11 +196,15 @@ export async function playToTheEnd(seats: [Seat, Seat], opts: DuelOptions = {}):
       seat.inputs++;
       acted = true;
       // The move comes back from the database: wait for this screen to change (or give up
-      // after a while: a refused move only shows a toast).
-      const waitUntil = Date.now() + 3_000;
+      // after a while: a refused move only shows a toast). A final-blow answer can be
+      // several moves (the strike's harvests, then its casts): wait until the popup is gone,
+      // so it is never answered twice.
+      const answer = isFinalBlowAnswer(action);
+      const waitUntil = Date.now() + (answer ? 10_000 : 3_000);
       while (Date.now() < waitUntil) {
         const after = await snapshot(page);
-        if (after.screen !== 'game' || !after.game || stateKey(after.game) !== key) break;
+        if (after.screen !== 'game' || !after.game) break;
+        if (answer ? !finalBlowShown(after.game) || after.game.overlays.win !== null : stateKey(after.game) !== key) break;
         await sleep(40);
       }
     }
