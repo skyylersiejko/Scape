@@ -12,7 +12,7 @@ import type { Browser, Page } from 'playwright-core';
 import { expect } from 'vitest';
 import { buildRulesText } from '../../../tools/rules/lib/rules.mjs';
 import {
-  GUEST_NAME_RE, LIMITS, TEST_LIMITS, UID_RE, matchOutcome,
+  GUEST_NAME_RE, TEST_LIMITS, UID_RE, matchOutcome,
   type Limits, type MatchNode, type Outcome,
 } from '../../../src/net/contract.ts';
 import { saveFailureArtifacts } from '../lib/artifacts.ts';
@@ -34,8 +34,6 @@ const OPEN_RULES = JSON.stringify({
 
 /** Which build and rules a suite needs: production LIMITS, or TEST_LIMITS (VITE_FB_LIMITS=test). */
 export type LimitsKind = 'production' | 'test';
-
-export const limitsOf = (kind: LimitsKind): Limits => (kind === 'test' ? TEST_LIMITS : LIMITS);
 
 /**
  * True when this run serves the build the suite was written for: the suite's
@@ -108,12 +106,6 @@ export class Namespace {
 
   match(mid: string): Promise<MatchNode> {
     return this.rest<MatchNode>(`matches/${mid}`);
-  }
-
-  /** The match log as [by, t], in seq order. */
-  async moves(mid: string): Promise<Array<[string, string]>> {
-    const log = (await this.rest<Record<string, { by: string; t: string }> | null>(`matches/${mid}/actions`)) ?? {};
-    return Object.keys(log).sort().map((key): [string, string] => [log[key].by, log[key].t]);
   }
 
   /** The match's outcome as the rules see it now (matchOutcome over an owner read; server time ≈ local time here). */
@@ -222,7 +214,7 @@ export function pageModule<T>(page: Page, base: string, path: string, expression
 /** The limits the page's build runs on (src/net/limits.ts). */
 export const pageLimits = (page: Page, base: string) => pageModule<Limits>(page, base, 'src/net/limits.ts', 'm.onlineLimits()');
 
-/** Opens #/lobby (or `hashPath`) and waits until the lobby is connected; records the guest's uid and name. */
+/** Opens #/lobby and waits until the lobby is connected; records the guest's uid and name. */
 export async function openLobby(player: Player, url: string): Promise<void> {
   const page = player.page;
   await page.goto(`${url}#/lobby`);
