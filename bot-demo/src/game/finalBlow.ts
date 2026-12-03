@@ -3,20 +3,21 @@
 // A player who hits zero may still strike before the game ends, if that can bring the
 // opponent below 1 WP. A final blow is an Ignite or a Spike from the hand, aimed at the
 // opponent, paid with the striker's WP plus harvested landscapes (+1 WP each). Several
-// cards may be cast. The window itself is `state.finalBlow`; its gates and decision are
-// the engine's and the reducer's. This module only plans: which landscapes to harvest
-// and which cards to cast, for the striker (finalBlowPlan, canFinalBlow) and for the
-// player answering it (cheapestBlows with the paying rule of Q2 = B).
+// cards may be cast. The window itself is `state.finalBlow`; the engine opens and decides
+// it. This module plans: which landscapes to harvest and which cards to cast, for the
+// striker (finalBlowPlan, canFinalBlow) and for the player answering it (cheapestBlows
+// with the paying rule of Q2 = B). It also holds the window's gate (finalBlowRefusal),
+// which the reducer applies to every action.
 //
 // Pure functions of the state: no clock, no randomness, inputs never changed. The
 // numbers are the engine's: a card's cost is its CARD_DEFS cost, paid as playCard pays
 // it, and its damage is measured by running the engine's own stack resolution on a
 // scratch copy of the state, so the plans follow any change to Ignite or Spike.
 import type { GameState, PlayerGameState, StackEntry } from '../types';
-import type { GameAction } from './actions/types';
+import type { ActionOf, ActionType, GameAction } from './actions/types';
 import { CARD_DEFS } from './constants';
 import { getPlayerState, resolveTopOfStack } from './engine';
-import { opponentOf } from './pending';
+import { finalBlowStriker, opponentOf } from './pending';
 
 /** Moves that put blows on the stack: what to harvest, what to cast, and the actions that do it. */
 export interface FinalBlowPlan {
@@ -67,6 +68,69 @@ const BLOW_SPELLS: ReadonlySet<string> = new Set(['ignite', 'spike']);
 const PROBE_WP = 1_000_000;
 
 const isPlayer = (state: GameState, uid: string): boolean => uid === state.player1 || uid === state.player2;
+
+// ─── The window's gate (zero-WP plan R1, Q2 = B) ─────────────────────────────
+
+/** The striker tried something other than a final blow. */
+export const FINAL_BLOW_ONLY = 'you are below 1 WP: only a final blow';
+/** The opponent tried to act before the striker passed it priority. */
+export const FINAL_BLOW_NO_RESPONSE = 'nobody can respond to a final blow until its striker passes';
+/** The opponent, holding priority, tried something other than racing. */
+export const FINAL_BLOW_RACE_ONLY = 'answer a final blow only with an Ignite or Spike at its striker, or pass';
+/** The opponent tried to harvest at 1 WP or more. */
+export const FINAL_BLOW_HARVEST_BELOW_1 = 'during a final blow you may harvest only below 1 WP';
+
+/** Either player, at any time in a window: each keeps its own gate (a discard owed, the claims' windows). */
+const ANY_TIME_IN_WINDOW: ReadonlySet<ActionType> = new Set<ActionType>(['concede', 'claimTimeout', 'claimAbandon', 'discard']);
+
+/**
+ * Why an open final-blow window refuses `action` by `actor`, or null when it lets the
+ * action through to its own family's gate (also whenever no window is open). The
+ * reducer applies it to every action in both modes, right after the forced-discard gate.
+ *
+ * - Either player, at any time: concede, claimTimeout and claimAbandon (online; each
+ *   under its own gate), and a forced discard.
+ * - The striker: sacrificeLandscape, playCard of an Ignite or Spike from its hand aimed
+ *   at its opponent ('opponent' or the opponent's uid), and passPriority (on the
+ *   window's empty stack, the decline). Anything else: FINAL_BLOW_ONLY.
+ * - The opponent races, nothing more (Q2 = B). Nothing until it holds priority, which
+ *   it gets only when the striker passes with blows on the stack
+ *   (FINAL_BLOW_NO_RESPONSE). Then: playCard of an Ignite or Spike aimed at the
+ *   striker, passPriority, and sacrificeLandscape only while its own WP is below 1
+ *   (FINAL_BLOW_HARVEST_BELOW_1). Anything else: FINAL_BLOW_RACE_ONLY.
+ *
+ * A playCard of a card that is not in the actor's hand is left to the plays family,
+ * which refuses it with its own reason.
+ */
+export function finalBlowRefusal(state: GameState, actor: string, action: GameAction): string | null {
+  const striker = finalBlowStriker(state);
+  if (!striker || state.winner || state.aborted || !isPlayer(state, actor)) return null;
+  if (ANY_TIME_IN_WINDOW.has(action.t)) return null;
+  if (actor === striker) {
+    if (action.t === 'passPriority' || action.t === 'sacrificeLandscape') return null;
+    if (action.t === 'playCard' && blowAt(state, actor, action, opponentOf(state, actor)) !== false) return null;
+    return FINAL_BLOW_ONLY;
+  }
+  if (state.priorityPlayer !== actor) return FINAL_BLOW_NO_RESPONSE;
+  if (action.t === 'passPriority') return null;
+  if (action.t === 'playCard' && blowAt(state, actor, action, striker) !== false) return null;
+  if (action.t === 'sacrificeLandscape') {
+    return getPlayerState(state, actor).willPower < 1 ? null : FINAL_BLOW_HARVEST_BELOW_1;
+  }
+  return FINAL_BLOW_RACE_ONLY;
+}
+
+/**
+ * Whether `action` casts an Ignite or a Spike from `actor`'s hand at `victim`, a player
+ * ('opponent', or the victim's uid). Null when the card is not in the hand.
+ */
+function blowAt(state: GameState, actor: string, action: ActionOf<'playCard'>, victim: string): boolean | null {
+  const card = getPlayerState(state, actor).hand.find(c => c.id === action.cardId);
+  if (!card) return null;
+  const def = CARD_DEFS[card.defId];
+  const isBlow = def?.type === 'spell' && BLOW_SPELLS.has(def.spellType ?? '');
+  return isBlow && (action.target === 'opponent' || action.target === victim);
+}
 
 /**
  * True when `uid` has a lethal final blow now: finalBlowPlan finds one. Pure; ignores who

@@ -1,10 +1,15 @@
 // Rule C3, "landscape win wins" (owner, Thu 3 Dec 2026): the seat never decides
-// who wins. The win check keeps FINAL BLOW first (both players at 0 WP: the
-// player who put the last card on the stack wins, else the turn player). Then a
-// completed win beats being at 0 WP, for either player: ten landscapes first,
-// then Imagination (five Field of Imagination uses), each looked at for both
-// players. Two players who complete the same one at once are split by FINAL
-// BLOW's rule. Only when nobody completed one does a player at 0 WP lose ('life').
+// who wins. Both players below 1 WP comes first (FINAL BLOW): the player who did not
+// put the last card on the stack (else the turn player's opponent) gets a final-blow
+// window if it can strike, otherwise the last card's player wins. Then a completed win
+// beats being at 0 WP, for either player: ten landscapes first, then Imagination (five
+// Field of Imagination uses), each looked at for both players. Two players who complete
+// the same one at once are split by FINAL BLOW's rule. Only when nobody completed one
+// does a player who hit zero lose ('life'), unless it can strike (its window).
+//
+// The owner's 0 WP rules of the same day (zero-WP plan 4.0, Q1 = A): a player hits zero
+// when damage leaves it below 1 WP, or when it is below 1 on an empty stack. Paying your
+// last WP is not hitting zero.
 //
 // Ported from the engine review of 3 Dec 2026 ("the seat decides the winner when a
 // player reaches 0 WP and completes a win condition in the same check"). Every
@@ -28,10 +33,16 @@ function step(s: GameState, actor: string, action: unknown, ctx: ApplyCtx): { st
   return { state: r.state, events: r.events };
 }
 
-type Outcome = { winner: 'me' | 'opponent' | 'none'; why: string | undefined };
+/** The winner and why, relative to `me`; `window` names whose final-blow window is open, if any. */
+type Outcome = { winner: 'me' | 'opponent' | 'none'; why: string | undefined; window?: 'me' | 'opponent' };
 
 function outcome(s: GameState, me: string): Outcome {
-  return { winner: !s.winner ? 'none' : s.winner === me ? 'me' : 'opponent', why: s.endReason };
+  const relative = (uid: string) => (uid === me ? 'me' : 'opponent');
+  return {
+    winner: !s.winner ? 'none' : relative(s.winner),
+    why: s.endReason,
+    ...(s.finalBlow ? { window: relative(s.finalBlow.uid) } : {}),
+  };
 }
 
 /** The scenario played with `me` as player1 (seat a) and as player2 (seat b), relative to `me`. */
@@ -128,13 +139,20 @@ describe.each(MODES)('C3, %s: a completed win beats being at 0 WP, in either sea
     expect(seatA).toEqual({ winner: 'me', why: 'imagination' });
   });
 
-  it("without a completed win, 0 WP still loses: the opponent's Ancient, used before Grow resolves, wins by life", () => {
-    const { seatA, seatB } = inBothSeats(me => {
-      const s = step(growPosition(me), me, { t: 'playCard', cardId: id(me, 50) }, ctx()).state;
-      return step(s, other(me), { t: 'useAncient' }, ctx()).state;
-    });
-    expect(seatB).toEqual(seatA);
-    expect(seatA).toEqual({ winner: 'opponent', why: 'life' });
+  it("paying the last WP is not hitting zero (Q1 = A): the opponent's Ancient, used before Grow resolves, decides nothing; Grow then wins", () => {
+    const play = (me: string, resolve: boolean) => {
+      let s = step(growPosition(me), me, { t: 'playCard', cardId: id(me, 50) }, ctx()).state;
+      s = step(s, other(me), { t: 'useAncient' }, ctx()).state;
+      if (!resolve) return s;
+      s = step(s, me, { t: 'passPriority' }, ctx()).state;
+      return step(s, other(me), { t: 'passPriority' }, ctx()).state;
+    };
+    const used = inBothSeats(me => play(me, false));
+    expect(used.seatB).toEqual(used.seatA);
+    expect(used.seatA).toEqual({ winner: 'none', why: undefined });
+    const resolved = inBothSeats(me => play(me, true));
+    expect(resolved.seatB).toEqual(resolved.seatA);
+    expect(resolved.seatA).toEqual({ winner: 'me', why: 'landscapes' });
   });
 
   it("both players land the tenth landscape in one resolution: the last caster wins (FINAL BLOW's rule)", () => {
@@ -145,7 +163,7 @@ describe.each(MODES)('C3, %s: a completed win beats being at 0 WP, in either sea
     expect([landsOf(s, P1), landsOf(s, P2)]).toEqual([10, 10]);
   });
 
-  it('FINAL BLOW is unchanged: both at 0 WP, the last caster wins even against ten landscapes', () => {
+  it('FINAL BLOW: both at 0 WP, the last caster wins; the Grow under its Ignite is emptied into the yard, so no tenth landscape', () => {
     const play = (me: string) => {
       let s = patchPlayer(growPosition(me), other(me), { willPower: 1 });
       s = step(s, me, { t: 'playCard', cardId: id(me, 50) }, ctx()).state;
@@ -156,7 +174,13 @@ describe.each(MODES)('C3, %s: a completed win beats being at 0 WP, in either sea
     const { seatA, seatB } = inBothSeats(play);
     expect(seatB).toEqual(seatA);
     expect(seatA).toEqual({ winner: 'opponent', why: 'finalBlow' });
-    expect(landsOf(play(P2), P2)).toBe(10);
+    // `me` holds no blow (an empty hand), so the window is skipped and the last card wins.
+    const s = play(P2);
+    expect([landsOf(s, P2), getPlayerState(s, P2).yard.map(c => c.defId)]).toEqual([9, ['grow']]);
+    expect(s.log.slice(-2)).toEqual([
+      '⚡ Both players hit 0 WP: the stack is emptied (1 card to the yard).',
+      `⚡ FINAL BLOW: Both players at 0 WP! ${P1} wins!`,
+    ]);
   });
 });
 
@@ -171,6 +195,7 @@ describe('C3 online: the move that ends the game carries the claim', () => {
 // The order of the win check itself, on hand-built positions where conditions
 // already hold and nothing has checked them yet. The turn player `a` or its
 // opponent (holding priority) uses Misty Isle, whose last step is the win check.
+// The stack is empty, so a player at 0 WP hits zero at that check.
 type Conditions = { lands?: true; imagination?: true; zero?: true };
 
 function checkedPosition(a: string, condA: Conditions, condB: Conditions, actor: 'a' | 'b', ctx: ApplyCtx): GameState {
@@ -192,7 +217,8 @@ const ORDER: Array<[string, Conditions, Conditions, Outcome]> = [
   ['ten landscapes beat Imagination', { imagination: true }, { lands: true }, { winner: 'opponent', why: 'landscapes' }],
   ['both ten landscapes, empty stack: the turn player', { lands: true }, { lands: true }, { winner: 'me', why: 'landscapes' }],
   ['both Imagination, empty stack: the turn player', { imagination: true }, { imagination: true }, { winner: 'me', why: 'imagination' }],
-  ['FINAL BLOW first: both at 0 WP, the turn player wins against ten landscapes', { zero: true }, { lands: true, zero: true }, { winner: 'me', why: 'finalBlow' }],
+  // The opponent can harvest and Ignite: its window opens, and its ten landscapes do not win.
+  ['FINAL BLOW first: both at 0 WP, the window goes to the turn player\'s opponent, ten landscapes or not', { zero: true }, { lands: true, zero: true }, { winner: 'none', why: undefined, window: 'opponent' }],
 ];
 
 describe.each(MODES)('C3, %s: the order of the win check, from either seat, whoever acts', (_mode, ctx) => {
