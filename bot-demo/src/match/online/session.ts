@@ -46,7 +46,7 @@ import {
   commitFor, cryptoRandomBytes, deriveSeed, newSecret, nextSetupDeadline, revealMatchesCommit,
   type RandomBytes, type SetupDeadline,
 } from './handshake';
-import { ANY_TIME_ACTIONS, prepareMove } from './moves';
+import { ANY_TIME_ACTIONS, prepareMove, toActOf } from './moves';
 import { applyEntry, buildGenesis, buildStartState, checkClaim, checkStartMarker, checkTip, type StartState } from './replay';
 import { buildDebugLog, disputeSeq, hasResult, nextFinalityAt, outcomeAt } from './result';
 import { browserStore, forgetSecret, loadSecret, memoryStore, saveDebugLog, saveSecret, type KeyValueStore } from './storage';
@@ -523,6 +523,7 @@ export class OnlineMatchSession {
   // ── Join ───────────────────────────────────────────────────────────────────
 
   private async join(): Promise<void> {
+    if (this.disposed) return;
     this.release = this.retain();
     const db = this.db;
     let node: unknown;
@@ -1039,7 +1040,8 @@ export class OnlineMatchSession {
     if (seq > this.limits.maxSeq) return fail('refused', 'the match reached its move limit');
     const prepared = prepareMove(this.current, this.viewerUid, raw, { mid: this.mid, seq, now: this.clock() });
     if (!prepared.ok) return fail('illegal', prepared.reason);
-    if (this._head?.toAct !== this.viewerUid && !ANY_TIME_ACTIONS.has(prepared.action.t)) {
+    // The replayed state decides whose turn it is (the tip check keeps head.toAct equal to it).
+    if (toActOf(this.current) !== this.viewerUid && !ANY_TIME_ACTIONS.has(prepared.action.t)) {
       return fail('not-your-turn', 'it is not your turn');
     }
     const db = this.db;
