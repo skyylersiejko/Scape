@@ -264,7 +264,7 @@ export function encodeAction(a: GameAction): string {
 }
 
 /**
- * Decodes actions/{n}/a from the database: a string of at most
+ * Decodes actions/{key}/a from the database: a string of at most
  * LIMITS.actionMaxLen characters holding the canonical JSON of a valid action
  * (non-canonical spellings are rejected). Never throws.
  */

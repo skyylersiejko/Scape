@@ -35,6 +35,8 @@ export interface Limits {
   readonly turnGraceMs: number;
   /** Rule-enforced claim window: turnShownMs + turnGraceMs after head.at. */
   readonly turnMs: number;
+  /** Deadline of the replenish and draw steps (pending kind 'early'). */
+  readonly earlyMs: number;
   /** Consecutive timeouts that lose the match ('afk'). */
   readonly afkLimit: number;
   /** Offline time (match presence) after which the opponent may claim 'abandon'. */
@@ -53,7 +55,7 @@ export interface Limits {
   readonly staleMatchMs: number;
   /** Highest action seq; a match at maxSeq may be voided ('maxseq'). */
   readonly maxSeq: number;
-  /** Longest canonical action JSON (actions/{n}/a). */
+  /** Longest canonical action JSON (actions/{key}/a). */
   readonly actionMaxLen: number;
 }
 
@@ -62,6 +64,7 @@ export const LIMITS: Limits = Object.freeze({
   turnShownMs: 30_000,
   turnGraceMs: 15_000,
   turnMs: 45_000,
+  earlyMs: 10_000,
   afkLimit: 3,
   abandonMs: 90_000,
   noShowMs: 60_000,
@@ -83,6 +86,7 @@ export const TEST_LIMITS: Limits = Object.freeze({
   turnShownMs: 2_000,
   turnGraceMs: 1_000,
   turnMs: 3_000,
+  earlyMs: 1_000,
   afkLimit: 3,
   abandonMs: 3_000,
   noShowMs: 2_000,
@@ -121,10 +125,18 @@ export const CARD_ID_RE = /^c[0-9]{1,6}$/;
  */
 export const LEGACY_CARD_ID_RE =
   /^ci_(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9]{1,16}_[0-9a-z]{0,32})$/;
-/** 32 bytes as lowercase hex: commit hashes, reveal secrets, the seed. */
+/** 32 bytes as lowercase hex: commit hashes and reveal secrets. */
 export const HEX64_RE = /^[0-9a-f]{64}$/;
-/** State digests (head.h and actions/{n}/h): 1-16 lowercase letters or digits. */
+/** State digests (head.h and actions/{key}/h): 1-16 lowercase letters or digits. */
 export const DIGEST_RE = /^[0-9a-z]{1,16}$/;
+/**
+ * Action-log keys: 's' + the seq as 6 zero-padded digits (s000001). Integer
+ * keys would come back from val(), REST and range reads as arrays with holes;
+ * fixed-width string keys never do, and they sort in seq order.
+ */
+export const ACTION_KEY_RE = /^s[0-9]{6}$/;
+/** The largest seq an action key can hold. */
+export const ACTION_KEY_MAX_SEQ = 999_999;
 /** Phase 0 display names: every player is an anonymous guest. */
 export const GUEST_NAME_RE = /^Guest-[0-9]{1,6}$/;
 
@@ -204,6 +216,36 @@ export const CLAIM_WHYS = ['game', 'concede', 'afk', 'abandon', 'noreveal'] as c
 /** Claims that are final as soon as they are written (rule-checked forfeits). */
 export const FORFEIT_WHYS = ['abandon', 'noreveal'] as const satisfies readonly ClaimWhy[];
 
+/**
+ * GameState.endReason (and the gameOver event's why) as the reducer sets them:
+ * engine wins (life, landscapes, imagination, finalBlow; 'win' if none
+ * matched), concede, afk, abandon, and the pregame abort noancient (with
+ * aborted set and no winner).
+ */
+export const END_REASONS = [
+  'life',
+  'landscapes',
+  'imagination',
+  'finalBlow',
+  'concede',
+  'afk',
+  'abandon',
+  'noancient',
+  'win',
+] as const;
+export type EndReason = (typeof END_REASONS)[number];
+
+/**
+ * The claim reason for a finished state's endReason: concede, afk and abandon
+ * map to themselves, the pregame abort (noancient) to null (no claim: no
+ * contest), every other win to 'game'.
+ */
+export function claimWhyFor(endReason: string | undefined): 'game' | 'concede' | 'afk' | 'abandon' | null {
+  if (endReason === 'concede' || endReason === 'afk' || endReason === 'abandon') return endReason;
+  if (endReason === 'noancient') return null;
+  return 'game';
+}
+
 /** Why a match ended with no contest through result/void. */
 export type VoidWhy = 'noshow' | 'noancient' | 'stale' | 'maxseq';
 export const VOID_WHYS = ['noshow', 'noancient', 'stale', 'maxseq'] as const satisfies readonly VoidWhy[];
@@ -280,7 +322,7 @@ export interface MatchSetup {
 
 /**
  * matches/{mid}/head. seq 0 is the start marker (written once both Ancients are
- * picked); seq n >= 1 points at actions/{n}. toAct is the only player who may
+ * picked); seq n >= 1 points at actions/{actionKey(n)}. toAct is the only player who may
  * act next, or '' once the game is over (then result/claim exists).
  */
 export interface MatchHead {
@@ -291,7 +333,11 @@ export interface MatchHead {
   h: string;
 }
 
-/** matches/{mid}/actions/{n}: write-once, in the same update as head seq n. */
+/**
+ * matches/{mid}/actions/{actionKey(n)}: write-once, in the same update as head
+ * seq n. One update resolves every serverTimestamp() to the same now, so
+ * at === head.at for the newest action.
+ */
 export interface ActionEntry {
   n: number;
   by: Uid;
@@ -334,18 +380,25 @@ export interface MatchResult {
   void?: ResultVoid;
 }
 
-/**
- * matches/{mid} as a whole. A whole-node read may return `actions` as an array
- * (integer keys), with a hole at index 0; see actionEntries().
- */
+/** matches/{mid} as a whole. `actions` is keyed by actionKey(n); see actionEntries(). */
 export interface MatchNode {
   meta: MatchMeta;
   setup?: MatchSetup;
   head?: MatchHead;
-  actions?: Record<string, ActionEntry> | Array<ActionEntry | null | undefined>;
+  actions?: Record<string, ActionEntry>;
   presence?: Record<Uid, MatchPresenceValue>;
   result?: MatchResult;
 }
+
+// ---------------------------------------------------------------------------
+// Client storage (localStorage). The handshake and rejoin code share these.
+
+/** + mid: this player's commit secret (64 hex), written before the commit. */
+export const SECRET_STORAGE_PREFIX = 'scape.mp.secret.';
+/** + mid: the debug log saved when a match ends as no contest. */
+export const DEBUG_STORAGE_PREFIX = 'scape.mp.debug.';
+/** Debug logs kept; older ones are deleted. */
+export const DEBUG_LOGS_KEPT = 5;
 
 /** The write-side stand-in for firebase's serverTimestamp() return value. */
 export type ServerStamp = object;
@@ -369,9 +422,23 @@ function midSeg(mid: MatchId): string {
   if (!isMatchId(mid)) throw new Error(`contract: bad match id ${JSON.stringify(String(mid).slice(0, 40))}`);
   return mid;
 }
-function seqSeg(n: number): string {
-  if (!Number.isSafeInteger(n) || n < 1) throw new Error(`contract: bad action seq ${String(n)}`);
-  return String(n);
+/**
+ * The action-log key for seq n (1 <= n <= ACTION_KEY_MAX_SEQ): 's' + 6
+ * zero-padded digits, e.g. actionKey(7) === 's000007'. Use it everywhere a
+ * log key is built (paths, catch-up queries such as startAt(actionKey(n))).
+ */
+export function actionKey(n: number): string {
+  if (!Number.isSafeInteger(n) || n < 1 || n > ACTION_KEY_MAX_SEQ) {
+    throw new Error(`contract: bad action seq ${String(n)}`);
+  }
+  return `s${String(n).padStart(6, '0')}`;
+}
+
+/** The seq of an action-log key, or null if the key is not one. */
+export function parseActionKey(key: unknown): number | null {
+  if (typeof key !== 'string' || !ACTION_KEY_RE.test(key)) return null;
+  const n = Number(key.slice(1));
+  return n >= 1 ? n : null;
 }
 
 export function presencePath(uid: Uid): string {
@@ -410,9 +477,9 @@ export function headPath(mid: MatchId): string {
 export function actionsPath(mid: MatchId): string {
   return `${matchPath(mid)}/actions`;
 }
-/** actions/{n}, n >= 1 (seq 0 is the start marker and has no action). */
+/** actions/{actionKey(n)}, n >= 1 (seq 0 is the start marker and has no action). */
 export function actionPath(mid: MatchId, n: number): string {
-  return `${actionsPath(mid)}/${seqSeg(n)}`;
+  return `${actionsPath(mid)}/${actionKey(n)}`;
 }
 export function matchPresencePath(mid: MatchId, uid: Uid): string {
   return `${matchPath(mid)}/presence/${uidSeg(uid)}`;
@@ -516,7 +583,9 @@ export function otherPlayer(meta: Pick<MatchMeta, 'a' | 'b'>, uid: Uid): Uid | '
 
 /**
  * The online GameState.cfg. Both peers must build the genesis with exactly
- * this value, because it is part of the state and of its digest.
+ * this value, because it is part of the state and of its digest. With LIMITS
+ * it equals reduce-a's defaultGameConfig(true) (game/pending.ts); with
+ * TEST_LIMITS every timer shrinks with the rules' windows.
  */
 export function onlineGameConfig(limits: Limits = LIMITS): GameConfig {
   return {
@@ -525,7 +594,7 @@ export function onlineGameConfig(limits: Limits = LIMITS): GameConfig {
     timers: {
       priority: limits.turnShownMs,
       blocks: limits.turnShownMs,
-      early: limits.turnShownMs,
+      early: limits.earlyMs,
       pregame: limits.ancientMs,
     },
     abandonMs: limits.abandonMs,
@@ -533,18 +602,20 @@ export function onlineGameConfig(limits: Limits = LIMITS): GameConfig {
 }
 
 /**
- * Normalises matches/{mid}/actions read as a whole (an object keyed '1'..'n',
- * or an array with holes) into [n, entry] pairs sorted by n. Entries are not
- * validated here; replay checks each one.
+ * Turns matches/{mid}/actions (or a range of it) read with val() into
+ * [n, entry] pairs sorted by n, keeping only action keys (s000001 …). Entries
+ * are not validated here; replay checks each one, including that the seqs
+ * have no gaps.
  */
 export function actionEntries(raw: unknown): Array<[number, unknown]> {
   const out: Array<[number, unknown]> = [];
-  if (raw === null || typeof raw !== 'object') return out;
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return out;
   for (const key of Object.keys(raw)) {
-    if (!/^[1-9][0-9]{0,8}$/.test(key)) continue;
+    const n = parseActionKey(key);
+    if (n === null) continue;
     const value = (raw as Record<string, unknown>)[key];
     if (value === null || value === undefined) continue;
-    out.push([Number(key), value]);
+    out.push([n, value]);
   }
   return out.sort((x, y) => x[0] - y[0]);
 }
