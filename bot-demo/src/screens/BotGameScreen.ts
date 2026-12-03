@@ -142,6 +142,10 @@ export class BotGameScreen {
   // Player inactivity auto-pass timer
   private playerInactivityTimerId: ReturnType<typeof setTimeout> | null = null;
   private botAutoPassScheduled = false;
+  /** The toasts' fade timers: stopped when a local game ends (the online end stops every timer). */
+  private toastTimers = new Set<ReturnType<typeof setTimeout>>();
+  /** The scheduled discard check (scheduleDiscardModal), stopped when a local game ends. */
+  private discardCheckId: ReturnType<typeof setTimeout> | null = null;
 
   // Every setTimeout this screen schedules is registered here so `destroy()` can
   // cancel all of them. Previously several were fire-and-forget and kept firing
@@ -246,10 +250,10 @@ export class BotGameScreen {
     };
     document.addEventListener('keydown', this.spacebarHandler);
 
+    // Not for a match already over (opened after its end, e.g. a reload): nothing runs on.
     if (this.online) {
-      // Not for a match already over (opened after its end, e.g. a reload).
-      if (!this.onlineMatchOver(this.gameState)) this.onlineTickId = setInterval(() => this.onlineTick(), ONLINE_TICK_MS);
-    } else {
+      if (!this.matchOver(this.gameState)) this.onlineTickId = setInterval(() => this.onlineTick(), ONLINE_TICK_MS);
+    } else if (!this.matchOver(this.gameState)) {
       // Bot priority sanity-check watchdog: periodically verify that if the bot holds
       // priority something is actually driving it. If not, kick-start the right flow.
       this.botSanityTimerId = setInterval(() => this.botPrioritySanityCheck(), SANITY_CHECK_MS);
@@ -445,11 +449,21 @@ export class BotGameScreen {
     `;
     this.container.appendChild(popup);
 
-    this.ritualPopupTimerId = this.later(() => {
+    this.ritualPopupTimerId = this.toastLater(() => {
       popup.classList.add('ritual-toast-fade');
-      this.later(() => popup.remove(), 600);
+      this.toastLater(() => popup.remove(), 600);
       this.ritualPopupTimerId = null;
     }, 3500);
+  }
+
+  /** `later` for a toast's fade: tracked so the end of a local game can stop it (stopForMatchEnd). */
+  private toastLater(fn: () => void, ms: number): ReturnType<typeof setTimeout> {
+    const id = this.later(() => {
+      this.toastTimers.delete(id);
+      fn();
+    }, ms);
+    this.toastTimers.add(id);
+    return id;
   }
 
   /**
@@ -470,9 +484,9 @@ export class BotGameScreen {
     text.textContent = msg;
     toast.append(icon, text);
     this.container.appendChild(toast);
-    this.later(() => {
+    this.toastLater(() => {
       toast.classList.add('ritual-toast-fade');
-      this.later(() => toast.remove(), 600);
+      this.toastLater(() => toast.remove(), 600);
     }, 2500);
   }
 
@@ -480,14 +494,15 @@ export class BotGameScreen {
    * Show the ritual popup raised since the last one shown, if any. Each popup is
    * one reducer event (D3: shown once per seq). A popup raised on a quiet or
    * commit path waits here for the next setState or bot-path check, where
-   * master's state-held popup showed. Online, not once the match is over (the
-   * ending move can raise one): nothing shows over the result, no fade runs on.
+   * master's state-held popup showed. Not once the match is over (the ending
+   * move can raise one), in either mode: nothing shows over the result, no
+   * fade runs on.
    */
   private showUnshownPopup(): void {
     const msg = this.unshownPopup;
     if (msg === null) return;
     this.unshownPopup = null;
-    if (this.onlineMatchOver(this.gameState)) return;
+    if (this.matchOver(this.gameState)) return;
     this.showRitualPopupToast(msg);
   }
 
@@ -682,38 +697,68 @@ export class BotGameScreen {
     if (this.destroyed) return;
     for (const e of u.events) if (e.k === 'popup') this.unshownPopup = e.message;
     if (u.noContest) this.noContest = u.noContest.why || 'No contest';
-    if (this.onlineMatchOver(u.state)) this.stopForMatchEnd();
+    if (this.matchOver(u.state)) this.stopForMatchEnd();
     const mode = this.applyMode ?? 'set';
     if (mode === 'set') this.setState();
     else if (mode === 'commit') this.commit();
   }
 
   /**
-   * Online, the match is over: the state has a winner, or the match ended as no
-   * contest. Never in a local game against Willow.
+   * The match is over: the state has a winner or was aborted, or (online) the
+   * match ended as no contest. The same in a local game against Willow and
+   * online (the owner's rule, 3 Dec: panels close when a game ends).
    */
-  private onlineMatchOver(gs: GameState): boolean {
-    return this.online && (!!gs.winner || this.noContest !== null);
+  private matchOver(gs: GameState): boolean {
+    return !!gs.winner || !!gs.aborted || this.noContest !== null;
   }
 
   /**
-   * Online, the match is over (a winner, or no contest): nothing scheduled
-   * before it acts or draws afterwards. The online tick stops (the countdown is
-   * hidden and no timeout is claimed any more), and every pending timer is
-   * cancelled: the turn popup's (the popup closes), a discard check, the toasts'
-   * fades. The render that follows draws the board and the result's overlay
+   * The match is over (a winner, an abort, or no contest): nothing scheduled
+   * before it acts or draws afterwards, and every panel the player had open
+   * closes. The render that follows draws the board and the result's overlay
    * only (the win overlay, or the no-contest overlay).
+   *
+   * Online the tick stops (the countdown is hidden and no timeout is claimed
+   * any more), and every pending timer is cancelled: the turn popup's (the
+   * popup closes), a discard check, the toasts' fades. Locally the same timer
+   * set also holds Willow's delay() timers, which its loops await: cancelling
+   * them would leave those loops waiting for ever. So only the screen's own
+   * timers stop: the turn popup's, the toasts' fades, the discard check, the
+   * inactivity clock, a wait's clock and the countdown, and the watchdog.
    */
   private stopForMatchEnd(): void {
     if (this.onlineTickId !== null) {
       clearInterval(this.onlineTickId);
       this.onlineTickId = null;
     }
-    this.clearAllTimeouts();
+    if (this.online) {
+      this.clearAllTimeouts();
+    } else {
+      this.clearLater(this.turnPopupTimerId);
+      for (const id of this.toastTimers) this.clearLater(id);
+      this.clearLater(this.discardCheckId);
+      this.clearPlayerInactivityTimer();
+      this.settlePlayerWait('acted');
+      this.clearPriorityCountdown();
+      if (this.botSanityTimerId !== null) {
+        clearInterval(this.botSanityTimerId);
+        this.botSanityTimerId = null;
+      }
+    }
+    this.toastTimers.clear();
+    this.discardCheckId = null;
     this.turnPopupTimerId = null;
     this.turnPopupVisible = false;
     this.ritualPopupTimerId = null;
     this.discardModalScheduled = false;
+    // Every panel closes; renderGame draws none of the state's prompts either.
+    this.showGraveyard = null;
+    this.showNewAncient = false;
+    this.showRitualModal = false;
+    this.showSettings = false;
+    this.showBreakpointPicker = false;
+    this.breakpointHitPhase = null;
+    this.gamePaused = false;
   }
 
   /**
@@ -753,7 +798,7 @@ export class BotGameScreen {
     // claim can lose a race to the opponent's move; nothing to tell then. Nor
     // once the match is over: its result is the answer.
     this.render();
-    if (action.t !== 'claimTimeout' && !this.onlineMatchOver(this.gameState)) {
+    if (action.t !== 'claimTimeout' && !this.matchOver(this.gameState)) {
       this.showNoticeToast(`That move was not accepted: ${result.reason}`);
     }
   }
@@ -1579,11 +1624,12 @@ export class BotGameScreen {
     const wpColor = opp.willPower <= 5 ? '#ff4466' : opp.willPower <= 10 ? '#ff7700' : 'var(--red)';
     const myWpColor = ps.willPower <= 5 ? 'var(--red)' : ps.willPower <= 10 ? '#ff7700' : 'var(--gold)';
 
-    // Online, once the match is over (a winner, or no contest), nothing is drawn
-    // over its result's overlay: no prompt the state still holds (a ritual
-    // target, the damage choice, Grow's new Ancient) and no panel the player had
-    // open.
-    const prompts = !this.onlineMatchOver(gs);
+    // Once the match is over (a winner, an abort, or online a no contest), nothing
+    // is drawn over its result's overlay, in a local game too: not the stack or the
+    // ritual zone, no prompt the state still holds (a ritual target, the damage
+    // choice, Grow's new Ancient), no panel the player had open, no pause or
+    // breakpoint popup.
+    const prompts = !this.matchOver(gs);
 
     this.container.innerHTML = `
       ${this.buildInfoBar(gs, ps, opp, isMyTurn, myHasP, timerHtml)}
@@ -1752,18 +1798,18 @@ export class BotGameScreen {
       ${this.noContest !== null || (!gs.winner && gs.aborted) ? this.buildNoContestOverlay() : ''}
       ${this.botRunning && !this.waitingOnPlayer ? `<div class="bot-thinking">🤖 Bot thinking...</div>` : ''}
 
-      ${this.buildStackPopup(gs, myUid)}
-      ${this.buildRitualZonePopup(gs, myUid)}
+      ${prompts ? this.buildStackPopup(gs, myUid) : ''}
+      ${prompts ? this.buildRitualZonePopup(gs, myUid) : ''}
       ${prompts && this.showGraveyard ? this.buildGraveyardPopup(gs) : ''}
       ${prompts && this.showNewAncient ? this.buildAncientChoicePopup() : ''}
       ${prompts && gs.pendingRitualTarget && gs.pendingRitualTarget.uid === myUid ? this.buildRitualTargetPopup(gs, myUid) : ''}
       ${prompts && gs.pendingDamageChoice && gs.currentTurn === myUid ? this.buildDamageChoiceModal(gs) : ''}
       ${prompts && this.showRitualModal ? this.buildRitualModal(gs, myUid) : ''}
-      ${this.turnPopupVisible ? this.buildTurnPopup() : ''}
+      ${prompts && this.turnPopupVisible ? this.buildTurnPopup() : ''}
       ${prompts && this.showSettings ? this.buildSettingsModal() : ''}
-      ${this.showBreakpointPicker ? this.buildBreakpointPickerPopup() : ''}
-      ${this.breakpointHitPhase ? this.buildBreakpointHitPopup() : ''}
-      ${this.gamePaused ? this.buildPauseOverlay() : ''}
+      ${prompts && this.showBreakpointPicker ? this.buildBreakpointPickerPopup() : ''}
+      ${prompts && this.breakpointHitPhase ? this.buildBreakpointHitPopup() : ''}
+      ${prompts && this.gamePaused ? this.buildPauseOverlay() : ''}
 
       <!-- Player WP circle floating over field bottom-center -->
       <div class="my-wp-circle" style="--wp-color:${myWpColor}">
@@ -3842,13 +3888,14 @@ export class BotGameScreen {
    * finds it owed, as master showed it 400 ms after the sacrifice. A render
    * destroys the modal; the next one schedules it again, so the discard is
    * never lost (online it also comes back after a reload). Never once the match
-   * is over: a winner, or online a no contest (the pregame abort owes none).
-   * Online not even scheduled then.
+   * is over (a winner, an abort, or online a no contest), in either mode: not
+   * even scheduled then.
    */
   private scheduleDiscardModal(): void {
-    if (this.onlineMatchOver(this.gameState) || this.discardModalScheduled || !this.owesDiscard() || this.container.querySelector('#discard-overlay')) return;
+    if (this.matchOver(this.gameState) || this.discardModalScheduled || !this.owesDiscard() || this.container.querySelector('#discard-overlay')) return;
     this.discardModalScheduled = true;
-    this.later(() => {
+    this.discardCheckId = this.later(() => {
+      this.discardCheckId = null;
       this.discardModalScheduled = false;
       if (this.destroyed || this.gameState.winner || this.noContest !== null || !this.owesDiscard()) return;
       if (!this.container.querySelector('#discard-overlay')) this.showDiscardModal();
