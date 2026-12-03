@@ -1,0 +1,8 @@
+{
+  "//": "Type-checks the rules spike: npx tsc -p test/spike (the root tsconfig only covers src).",
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": ["./**/*.ts"]
+}
