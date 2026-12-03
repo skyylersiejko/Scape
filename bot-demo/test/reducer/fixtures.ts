@@ -209,7 +209,7 @@ export function run(reducer: Reducer, state: GameState, actor: string, action: u
   const before = JSON.stringify(state);
   const result = reducer(state, actor, action, ctx);
   expect(JSON.stringify(state)).toBe(before);
-  if (result.ok) expect(result.state.seq).toBe((state.seq ?? 0) + 1);
+  if (result.ok) expect(result.state.seq).toBe((Number.isFinite(state.seq) ? state.seq : 0) + 1);
   else expect(result.reason).toMatch(/\S/);
   return result;
 }
