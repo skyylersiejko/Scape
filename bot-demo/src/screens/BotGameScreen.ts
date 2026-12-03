@@ -4,12 +4,12 @@ import {
   createInitialGameState, getPlayerState, getOpponentState,
   advancePhase, playCard, declareAttacker, declareBlocker,
   sacrificeLandscape, useAncient, selectAncient,
-  resolveEntireStack, sacrificeAncient, addToRitualZone, removeFromRitualZone,
+  sacrificeAncient, addToRitualZone, removeFromRitualZone,
   addSpellToRitualZone, resolveRitualTarget, getPartialRitualMatches,
   isCardValidForRitualZone,
   cultivate, study, evolve, nourish, lastBreath, sacAncientAndLandscapes,
   chooseCombatDamageMode,
-  beginPriorityWindow, recordPriorityPass, resetPriority
+  recordPriorityPass
 } from '../game/engine';
 import { WillowAI } from '../game/ai';
 import type { GameAction } from '../game/actions/types';
@@ -547,13 +547,29 @@ export class BotGameScreen {
   }
 
   /**
-   * Record that `uid` passed priority in the current window and show the result.
-   * Returns true when this pass closed the window (both players have now passed).
+   * `uid` passes priority in the current window (one passPriority move). Returns
+   * true when the pass closed the window (both players have now passed): the
+   * stack resolved or, at pre-damage, combat damage resolved or the damage choice
+   * opened. Master recorded the pass with commit and applied the closing step
+   * itself; the reducer does both in one move, taken like `onClose` when the pass
+   * closes the window and like commit when it does not.
    */
-  private passPriorityFor(uid: string): boolean {
-    const { state, bothPassed } = recordPriorityPass(this.gameState, uid);
-    this.commit(state);
-    return bothPassed;
+  private passPriorityFor(uid: string, onClose: 'set' | 'commit'): boolean {
+    const closes = recordPriorityPass(this.ctl.state, uid).bothPassed;
+    if (this.actAs(uid, { t: 'passPriority' }, closes ? onClose : 'commit')) return closes;
+    this.commit(this.ctl.state);
+    return false;
+  }
+
+  /**
+   * The player's priority clock ran out on the stack: claim their own timeout.
+   * The reducer logs "Priority timed out — auto-passed." and passes for them,
+   * which is master's log line plus passPriorityFor (606-609).
+   */
+  private claimOwnStackTimeout(): void {
+    const myUid = this.currentUser.uid;
+    const closes = recordPriorityPass(this.ctl.state, myUid).bothPassed;
+    if (!this.act({ t: 'claimTimeout' }, closes ? 'set' : 'commit')) this.commit(this.ctl.state);
   }
 
   // ── Waiting on the player ──────────────────────────────────────────────────
@@ -655,18 +671,16 @@ export class BotGameScreen {
           // A response puts a card on the stack, which opens a new window for the
           // player — so loop rather than recording a pass.
           if (this.botTryRespond()) continue;
-          if (this.passPriorityFor(BOT_UID)) this.setState(resolveEntireStack(this.gameState));
+          this.passPriorityFor(BOT_UID, 'set');
           continue;
         }
 
         const outcome = await this.awaitPlayerWait('stack', PLAYER_PRIORITY_MS);
         if (this.gameState.winner) break;
         if (outcome === 'acted') continue;   // player responded; bot now holds priority
-        if (outcome === 'timeout') {
-          this.commit(addScreenLog(this.gameState, 'Priority timed out — auto-passed.'));
-        }
         if (this.gameState.priorityPlayer !== this.currentUser.uid) continue;
-        if (this.passPriorityFor(this.currentUser.uid)) this.setState(resolveEntireStack(this.gameState));
+        if (outcome === 'timeout') this.claimOwnStackTimeout();
+        else this.passPriorityFor(this.currentUser.uid, 'set');
       }
     } catch (e) {
       console.warn('Stack priority error:', e);
@@ -694,8 +708,10 @@ export class BotGameScreen {
 
       if (gs.stack.length > 0) {
         await this.driveStackPriority();
-        // The stack window reset priority, so the gate starts over.
-        this.commit(beginPriorityWindow(this.gameState, this.gameState.currentTurn));
+        // The stack window reset priority, so the gate starts over: the pass that
+        // resolved the stack at pre-damage reopened the window for the turn player
+        // (master did that here with beginPriorityWindow).
+        this.commit(this.ctl.state);
         continue;
       }
 
@@ -706,10 +722,7 @@ export class BotGameScreen {
         if (this.isHalted()) continue;
         gs = this.gameState;
         if (gs.winner || gs.combatStep !== 'pre-damage' || gs.stack.length > 0) continue;
-        if (this.passPriorityFor(BOT_UID)) {
-          this.commit(advancePhase(this.gameState, this.gameState.currentTurn));
-          return this.gameState;
-        }
+        if (this.passPriorityFor(BOT_UID, 'commit')) return this.gameState;
         continue;
       }
 
@@ -719,10 +732,7 @@ export class BotGameScreen {
       if (outcome === 'acted') continue;
       if (gs.combatStep !== 'pre-damage' || gs.stack.length > 0) continue;
       if (gs.priorityPlayer !== myUid) continue;
-      if (this.passPriorityFor(myUid)) {
-        this.commit(advancePhase(this.gameState, this.gameState.currentTurn));
-        return this.gameState;
-      }
+      if (this.passPriorityFor(myUid, 'commit')) return this.gameState;
     }
     return this.gameState;
   }
@@ -754,8 +764,7 @@ export class BotGameScreen {
         const curGs = this.gameState;
         if (curGs.currentTurn !== myUid || curGs.winner) return;
         if (this.isHalted()) return;
-        const next = advancePhase(curGs, myUid);
-        if (next !== curGs) this.setState(next);
+        this.act({ t: 'advancePhase' });
       }, EARLY_PHASE_AUTO_MS);
       return;
     }
@@ -771,8 +780,7 @@ export class BotGameScreen {
 
       // A pending damage choice is a decision, not a phase — resolve it, don't skip it.
       if (curGs.pendingDamageChoice) {
-        const resolved = chooseCombatDamageMode(curGs, myUid, 'additive');
-        if (resolved !== curGs) this.setState(resolved);
+        this.act({ t: 'chooseDamageMode', mode: 'additive' });
         return;
       }
 
@@ -783,8 +791,7 @@ export class BotGameScreen {
         return;
       }
 
-      const next = advancePhase(curGs, myUid);
-      if (next !== curGs) this.setState(next);
+      this.act({ t: 'advancePhase' });
     }, PLAYER_PRIORITY_MS);
   }
 
@@ -860,17 +867,13 @@ export class BotGameScreen {
 
       if (gs.combatStep === 'pre-damage') {
         // Bot passing here may close the pre-damage window and resolve damage.
-        if (this.passPriorityFor(BOT_UID)) {
-          const next = advancePhase(this.gameState, this.gameState.currentTurn);
-          if (next !== this.gameState) this.setState(next);
-        } else {
-          this.startPlayerInactivityTimer();
-        }
+        if (!this.passPriorityFor(BOT_UID, 'set')) this.startPlayerInactivityTimer();
         return;
       }
 
-      // Empty-stack window outside combat: nothing to respond to, hand it straight back.
-      this.commit(resetPriority(gs, myUid));
+      // Empty-stack window outside combat: nothing to respond to, hand it straight back
+      // (a pass by the non-turn player on an empty stack returns priority).
+      if (!this.actAs(BOT_UID, { t: 'passPriority' }, 'commit')) this.commit(this.ctl.state);
       this.startPlayerInactivityTimer();
     }, BOT_AUTO_PASS_MS);
   }
@@ -2445,8 +2448,7 @@ export class BotGameScreen {
         this.handlePassPriority();
         return;
       }
-      const next = advancePhase(this.gameState, myUid);
-      if (next !== this.gameState) this.setState(next);
+      this.act({ t: 'advancePhase' });
     });
 
     this.container.querySelector('#btn-end-turn')?.addEventListener('click', () => {
@@ -2460,13 +2462,9 @@ export class BotGameScreen {
         this.handlePassPriority();
         return;
       }
-      // Jump to the end step and let advancePhase run the normal end-of-turn path,
-      // which resets priority to the incoming player.
-      const ended = advancePhase(
-        resetPriority({ ...cur, phase: 'end', combatStep: 'none', pendingDamageChoice: undefined }, myUid),
-        myUid
-      );
-      this.setState(ended);
+      // Jump to the end step and run the normal end-of-turn path, which resets
+      // priority to the incoming player (the endTurn move).
+      this.act({ t: 'endTurn' });
     });
 
     this.container.querySelector('#btn-pass-priority')?.addEventListener('click', () => {
@@ -2481,8 +2479,7 @@ export class BotGameScreen {
 
     this.container.querySelector('#btn-done-attackers')?.addEventListener('click', () => {
       if (!isMyTurn || (this.botRunning && !this.waitingOnPlayer)) return;
-      const next = advancePhase(gs, myUid);
-      this.setState(next);
+      this.act({ t: 'advancePhase' });
     });
 
     // Attack with All — declare all eligible beings as attackers
@@ -2949,11 +2946,7 @@ export class BotGameScreen {
     if (gs.stack.length > 0) {
       // No loop is running (e.g. the player passed the instant the stack appeared) —
       // record the pass and start the loop, which picks up from the recorded state.
-      if (this.passPriorityFor(myUid)) {
-        this.setState(resolveEntireStack(this.gameState));
-      } else {
-        void this.driveStackPriority();
-      }
+      if (!this.passPriorityFor(myUid, 'set')) void this.driveStackPriority();
       return;
     }
 
@@ -2962,18 +2955,12 @@ export class BotGameScreen {
     // Pre-damage is a two-pass window like any other: pass, let the bot pass, then
     // damage resolves.
     if (gs.combatStep === 'pre-damage') {
-      if (this.passPriorityFor(myUid)) {
-        const next = advancePhase(this.gameState, myUid);
-        if (next !== this.gameState) this.setState(next);
-      } else {
-        this.botAutoPassPriority();
-      }
+      if (!this.passPriorityFor(myUid, 'set')) this.botAutoPassPriority();
       return;
     }
 
     // Empty stack outside combat: passing priority advances the phase.
-    const next = advancePhase(gs, myUid);
-    if (next !== gs) this.setState(next);
+    this.act({ t: 'passPriority' });
   }
 
   private handleHandCardClick(gs: GameState, ps: PlayerGameState, cardId: string, uid: string): void {
