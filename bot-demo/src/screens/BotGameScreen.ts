@@ -3,8 +3,7 @@ import { CARD_DEFS, ANCIENTS } from '../game/constants';
 import {
   createInitialGameState, getPlayerState, getOpponentState,
   advancePhase, playCard, declareAttacker, declareBlocker,
-  sacrificeLandscape, useAncient, selectAncient,
-  sacrificeAncient, addToRitualZone, removeFromRitualZone,
+  sacrificeLandscape, addToRitualZone, removeFromRitualZone,
   addSpellToRitualZone, resolveRitualTarget, getPartialRitualMatches,
   isCardValidForRitualZone,
   cultivate, study, evolve, nourish, lastBreath, sacAncientAndLandscapes,
@@ -1260,14 +1259,20 @@ export class BotGameScreen {
     this.container.querySelectorAll<HTMLElement>('.ancient-select-card').forEach(el => {
       el.addEventListener('click', () => {
         const defId = el.dataset.id!;
-        let gs = selectAncient(this.gameState, this.currentUser.uid, defId);
+        const myUid = this.currentUser.uid;
+        // One chain of moves, taken in once at the end (as master's local `gs`).
+        this.act({ t: 'selectAncient', defId }, 'quiet');
         // Auto-select a random ancient for the bot
         const botAncientId = ANCIENTS[Math.floor(Math.random() * ANCIENTS.length)];
-        gs = selectAncient(gs, BOT_UID, botAncientId);
-        // Kick off replenish/draw for player's first turn
-        gs = advancePhase(gs, this.currentUser.uid); // replenish → draw
-        gs = advancePhase(gs, this.currentUser.uid); // draw → play1
-        this.handOrder = getPlayerState(gs, this.currentUser.uid).hand.map(c => c.id);
+        this.actAs(BOT_UID, { t: 'selectAncient', defId: botAncientId }, 'quiet');
+        // Kick off replenish/draw for player's first turn (only the turn player can
+        // advance: on Willow's turn master's two advances changed nothing)
+        if (this.ctl.state.currentTurn === myUid) {
+          this.act({ t: 'advancePhase' }, 'quiet'); // replenish → draw
+          this.act({ t: 'advancePhase' }, 'quiet'); // draw → play1
+        }
+        const gs = this.ctl.state;
+        this.handOrder = getPlayerState(gs, myUid).hand.map(c => c.id);
         this.gamePhase = 'playing';
         this.setState(gs);
       });
@@ -2500,15 +2505,16 @@ export class BotGameScreen {
     // Attack with All — declare all eligible beings as attackers
     this.container.querySelector('#btn-attack-all')?.addEventListener('click', () => {
       if (!isMyTurn || (this.botRunning && !this.waitingOnPlayer)) return;
-      let newGs = gs;
-      const myPs = getPlayerState(newGs, myUid);
-      for (const c of myPs.battlefield) {
-        const def = CARD_DEFS[c.defId];
-        if (def?.type === 'being' && (!c.exhausted || def.isFlyer) && !myPs.attackers.includes(c.id)) {
-          newGs = declareAttacker(newGs, myUid, c.id);
-        }
-      }
-      if (newGs !== gs) this.setState(newGs);
+      const myPs = getPlayerState(gs, myUid);
+      const cardIds = myPs.battlefield
+        .filter(c => {
+          const def = CARD_DEFS[c.defId];
+          return def?.type === 'being' && (!c.exhausted || def.isFlyer) && !myPs.attackers.includes(c.id);
+        })
+        .map(c => c.id);
+      // The reducer skips the beings the engine refuses (a summoning-sick Wasp), as
+      // master's loop did.
+      if (cardIds.length > 0) this.act({ t: 'declareAttackers', cardIds, on: true });
     });
 
     this.container.querySelector('#btn-done-blocks')?.addEventListener('click', () => {
@@ -2541,14 +2547,8 @@ export class BotGameScreen {
     this.container.querySelectorAll<HTMLButtonElement>('.btn-ancient-choice').forEach(btn => {
       btn.addEventListener('click', () => {
         const defId = btn.dataset.defid!;
-        const newGs = selectAncient(this.gameState, myUid, defId);
-        const psNew = getPlayerState(newGs, myUid);
-        const psFixed = { ...psNew, needsNewAncient: false };
-        const fixedGs = newGs.player1 === myUid
-          ? { ...newGs, p1State: psFixed }
-          : { ...newGs, p2State: psFixed };
         this.showNewAncient = false;
-        this.setState(fixedGs);
+        if (!this.act({ t: 'reselectAncient', defId })) this.render();
       });
     });
 
@@ -2630,8 +2630,7 @@ export class BotGameScreen {
           } else if (ancDef?.id === 'cavern_of_the_see') {
             this.showCavernOfSeaModal(gs, myUid);
           } else {
-            const newState = useAncient(gs, myUid);
-            if (newState !== gs) this.setState(newState);
+            this.act({ t: 'useAncient' });
           }
         });
       }
@@ -2640,8 +2639,7 @@ export class BotGameScreen {
         el.addEventListener('contextmenu', (e) => {
           e.preventDefault();
           if (confirm('Sacrifice your Ancient? This cannot be undone.')) {
-            const newState = sacrificeAncient(gs, myUid);
-            if (newState !== gs) this.setState(newState);
+            this.act({ t: 'sacrificeAncient' });
           }
         });
       }
@@ -2692,12 +2690,10 @@ export class BotGameScreen {
 
     // Unblocked damage choice modal buttons
     this.container.querySelector('#btn-damage-additive')?.addEventListener('click', () => {
-      const newGs = chooseCombatDamageMode(this.gameState, myUid, 'additive');
-      if (newGs !== this.gameState) this.setState(newGs);
+      this.act({ t: 'chooseDamageMode', mode: 'additive' });
     });
     this.container.querySelector('#btn-damage-multiplicative')?.addEventListener('click', () => {
-      const newGs = chooseCombatDamageMode(this.gameState, myUid, 'multiplicative');
-      if (newGs !== this.gameState) this.setState(newGs);
+      this.act({ t: 'chooseDamageMode', mode: 'multiplicative' });
     });
 
     // Ritual modal open
@@ -2891,8 +2887,8 @@ export class BotGameScreen {
     if (zone === 'attack' && gs.phase === 'combat' && gs.combatStep === 'attackers' && isMyTurn) {
       const bfCard = ps.battlefield.find(c => c.id === cardId);
       if (bfCard && CARD_DEFS[bfCard.defId]?.type === 'being') {
-        const next = declareAttacker(gs, myUid, cardId);
-        if (next !== gs) this.setState(next);
+        // Toggles, as the engine's declareAttacker does: a declared attacker comes back.
+        this.act({ t: 'declareAttackers', cardIds: [cardId], on: !ps.attackers.includes(cardId) });
         return;
       }
     }
@@ -3045,18 +3041,16 @@ export class BotGameScreen {
     const isMyTurn = gs.currentTurn === uid;
 
     if (isMyCard && gs.combatStep === 'attackers' && isMyTurn) {
-      const newState = declareAttacker(gs, uid, cardId);
-      if (newState !== gs) this.setState(newState);
+      // Toggles, as the engine's declareAttacker does: a declared attacker comes back.
+      const attacking = getPlayerState(gs, uid).attackers.includes(cardId);
+      this.act({ t: 'declareAttackers', cardIds: [cardId], on: !attacking });
     } else if (!isMyCard && gs.combatStep === 'blocks' && !isMyTurn) {
       // Player clicked an opponent attacker: assign selected blocker to it
       if (this.selectedCard) {
-        const newState = declareBlocker(gs, uid, this.selectedCard, cardId);
-        if (newState !== gs) {
-          this.selectedCard = null;
-          this.setState(newState);
-        } else {
+        const blocker = this.selectedCard;
+        this.selectedCard = null;
+        if (!this.act({ t: 'declareBlockers', pairs: [[blocker, cardId]] })) {
           // Assignment failed; just deselect
-          this.selectedCard = null;
           this.updateBlockLinesSVG();
           this.render();
         }
@@ -3147,10 +3141,8 @@ export class BotGameScreen {
       btn.addEventListener('click', () => {
         const target = btn.dataset.target;
         overlay.remove();
-        // Use the live state — see showTargetPicker.
-        const current = this.gameState;
-        const newState = useAncient(current, uid, target);
-        if (newState !== current) this.setState(newState);
+        // The move applies to the live state — see showTargetPicker.
+        this.act(target ? { t: 'useAncient', target } : { t: 'useAncient' });
       });
     });
 
@@ -3198,15 +3190,13 @@ export class BotGameScreen {
       btn.addEventListener('click', () => {
         const targetCardId = btn.dataset.id!;
         overlay.remove();
-        const newState = useAncient(this.gameState, uid, targetCardId);
-        if (newState !== this.gameState) this.setState(newState);
+        this.act({ t: 'useAncient', target: targetCardId });
       });
     });
 
     overlay.querySelector('#btn-cavern-use-empty')?.addEventListener('click', () => {
       overlay.remove();
-      const newState = useAncient(this.gameState, uid);
-      if (newState !== this.gameState) this.setState(newState);
+      this.act({ t: 'useAncient' });
     });
 
     overlay.querySelector('#btn-cavern-cancel')?.addEventListener('click', () => overlay.remove());
