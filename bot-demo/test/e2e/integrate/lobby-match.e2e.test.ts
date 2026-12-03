@@ -31,8 +31,14 @@ import { clickVisible } from '../lib/input.ts';
  * 2. Willow while you wait (this replaces mm's bridge-driven check and keeps its assertions on
  *    the connection holds): the queue keeps the page's connection while the player is in a
  *    Willow game; a pairing shows the banner there, and Join now opens the match. Leaving the
- *    match from its settings ends that player's session (match presence off). Once nothing
- *    holds the connection any more, the page closes it.
+ *    match from its settings ends that player's session (match presence off) while the match
+ *    goes on, so the lobby offers Return to match (watchActiveMatch), and a reload of #/lobby
+ *    goes back into the match (resumeActiveMatch). Once nothing holds the connection any more,
+ *    the page closes it.
+ *
+ * Not here: the abandon claim. Under the production rules abandonMs is 90 s; the rules and the
+ * app would both need TEST_LIMITS (turnShownMs is in the genesis digest), and the app has no
+ * switch for that.
  *
  * Browsers start one after another, two at a time (the shared emulator can drop a namespace
  * when many connections write at once). Runs only against project demo-scape-integrate, which
@@ -421,7 +427,7 @@ describe.skipIf(!ENABLED)(`lobby to match in two browsers (${PROJECT}, productio
       (rows) => Object.values(rows ?? {}).every((row) => row?.on !== true), 10_000);
   });
 
-  it('Willow while you wait: the queue holds the connection; the banner opens the match', async () => {
+  it('Willow while you wait: the queue holds the connection; the banner opens the match; leave and rejoin', async () => {
     await withPlayers(['carol', 'dave'], async (c, d) => {
       // Carol: lobby, Play Online, then a Willow game while she waits.
       const carol = await openLobby(c.page, url, 'carol');
@@ -478,17 +484,43 @@ describe.skipIf(!ENABLED)(`lobby to match in two browsers (${PROJECT}, productio
       await until('both playing', views(c.page, d.page), ([x, y]) => x.session === 'playing' && y.session === 'playing', 30_000);
 
       // Carol leaves the match from its settings (the game stays active): her session ends and
-      // her match presence goes off. Then she leaves online play (lobby, start): nothing holds
-      // her connection any more.
-      await clearTurnPopup(c.page);
-      await press(c.page, '#btn-settings');
-      await press(c.page, '#btn-settings-lobby');
-      await until('carol back in the lobby', () => text(c.page, '#lobby-connection'), (t) => t === 'Connected');
-      expect(await phase(c.page)).toBe('idle');
-      await until('carol left the match', () => rest<{ on?: boolean } | null>(`matches/${mid}/presence/${carol.uid}`),
-        (row) => row?.on === false);
-      await until('carol st lobby', () => presence(carol.uid), (row) => row?.st === 'lobby');
-      await until('only the lobby route holds carol', () => holds(c.page, base), (n) => n === 1);
+      // her match presence goes off. Her lock stays, so the lobby offers Return to match.
+      const exitMatch = async () => {
+        await clearTurnPopup(c.page);
+        await press(c.page, '#btn-settings');
+        await press(c.page, '#btn-settings-lobby');
+        await until('carol back in the lobby', () => text(c.page, '#lobby-connection'), (t) => t === 'Connected');
+        await until('carol offered Return to match', () => phase(c.page), (p) => p === 'active');
+        expect(await text(c.page, '#btn-lobby-return')).toBe('Return to match');
+        await until('carol left the match', () => rest<{ on?: boolean } | null>(`matches/${mid}/presence/${carol.uid}`),
+          (row) => row?.on === false);
+        await until('carol st lobby', () => presence(carol.uid), (row) => row?.st === 'lobby');
+        await until('only the lobby route holds carol', () => holds(c.page, base), (n) => n === 1);
+      };
+      await exitMatch();
+      expect(await rest(`active/${carol.uid}`)).toBe(mid);
+      // Dave's screen counts down to his abandon claim (abandonMs: 90 s under these rules).
+      const awayShown = (page: Page) =>
+        page.evaluate(() => document.getElementById('match-opponent-away')?.hidden === false);
+      await until('dave sees carol away', () => awayShown(d.page), Boolean);
+      const away = await text(d.page, '#match-opponent-away');
+      const left = Number(/You win in (\d+)s/.exec(away)?.[1]);
+      expect(away).toMatch(new RegExp(`^${carol.name} left the match\\. You win in \\d+s unless they come back\\.$`));
+      expect(left).toBeGreaterThan(60);
+      expect(left).toBeLessThanOrEqual(91);
+
+      // A reload of #/lobby goes back into the match (resumeActiveMatch), in step with Dave.
+      await c.page.reload();
+      await until('carol resumed', () => matchRoute(c.page), (m) => m === mid, 30_000);
+      await until('carol in step with dave', views(c.page, d.page),
+        ([x, y]) => x.session === 'playing' && x.seq === y.seq && x.turn === y.turn, 30_000);
+      await until('carol back in the match', () => rest<{ on?: boolean } | null>(`matches/${mid}/presence/${carol.uid}`),
+        (row) => row?.on === true);
+      await until('dave sees carol back', () => awayShown(d.page), (shown) => !shown);
+
+      // She leaves again, then leaves online play (lobby, start): nothing holds her connection
+      // any more.
+      await exitMatch();
       await press(c.page, '#btn-lobby-back');
       await until('carol on the start screen', () => hash(c.page), (h) => h === '#/');
       await until('carol released', () => released(c.page, base), Boolean, grace + 5_000);
