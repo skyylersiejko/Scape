@@ -1,10 +1,12 @@
 {
-  // Type-checks the e2e harness (lib/ and sp/) with the game's compiler settings
-  // plus Node's types: npm run test:e2e:typecheck. The root tsconfig.json covers
-  // src/ only. Later suites (e.g. ../mp) add their folder to "include".
+  // Type-checks the e2e harness (lib/ and sp/) and the e2e suites with the game's
+  // compiler settings plus Node's types: npm run test:e2e:typecheck. The root
+  // tsconfig.json covers src/ only. Later suites (e.g. ../mp) add their folder to
+  // "include". Suites that load the game's modules (../lobby) need src/vite-env.d.ts
+  // for import.meta.env and the CSS imports.
   "extends": "../../../tsconfig.json",
   "compilerOptions": {
     "types": ["node"]
   },
-  "include": ["./**/*.ts", "../sp/**/*.ts"]
+  "include": ["./**/*.ts", "../sp/**/*.ts", "../lobby/**/*.ts", "../../../src/vite-env.d.ts"]
 }

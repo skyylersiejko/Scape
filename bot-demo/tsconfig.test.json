@@ -1,0 +1,11 @@
+{
+  // Type-checks the game and its tests with the game's compiler settings plus Node's
+  // types: npm run typecheck (tsconfig.json covers src/ only). test/spike, test/rules
+  // and test/e2e have their own tsconfigs (test/e2e: test/e2e/lib/tsconfig.json).
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts"],
+  "exclude": ["test/spike/**", "test/rules/**", "test/e2e/**"]
+}

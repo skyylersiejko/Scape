@@ -13,6 +13,7 @@
     "electron:preview": "vite build --config vite.electron.config.ts && electron .",
     "test": "vitest run",
     "test:watch": "vitest",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json && tsc -p test/e2e/lib/tsconfig.json && tsc -p test/rules",
     "test:rules": "FIREBASE_DATABASE_EMULATOR_HOST=${FIREBASE_DATABASE_EMULATOR_HOST:-127.0.0.1:9000} FIREBASE_AUTH_EMULATOR_HOST=${FIREBASE_AUTH_EMULATOR_HOST:-127.0.0.1:9099} vitest run test/rules",
     "test:e2e": "E2E_PORT=${E2E_PORT:-5220} vitest run --config test/e2e/lib/vitest.e2e.config.ts",
     "test:e2e:sp": "E2E_PORT=${E2E_PORT:-5220} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/sp",
