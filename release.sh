@@ -4,12 +4,16 @@
 #   ./release.sh --check <x.y.z>                    preflight only; changes nothing but a git fetch
 #   ./release.sh <x.y.z> --notes <file> [--deploy]  full release
 #
+# Keep the notes file outside the checkout: an untracked file inside it fails the clean-tree check.
+#
 # Flow: preflight -> bump the version in package.json, bot-demo/package.json, Main.js and
 # BotDemoPromo.js (INSTALLER_VERSION; RELEASE_BASE switches from scape_simple to Scape on the
 # first release) -> build game, website and installers -> commit only those files -> annotated
-# tag -> push master and tag -> draft release with both installers -> size check -> publish
-# after a y/N prompt -> download check -> website deploy only with --deploy.
-# The installers are not code-signed or notarized.
+# tag -> push master and tag together -> draft release with both installers -> size check ->
+# publish after a y/N prompt -> download check -> website deploy only with --deploy.
+# If a step fails, the script prints the commands that undo or finish the release from there.
+# The installers are not notarized. The Mac app carries only the build Mac's Apple Development
+# signature (not Developer ID), and the Windows installer is unsigned.
 set -euo pipefail
 
 REPO="skyylersiejko/Scape"
@@ -31,6 +35,37 @@ replace_once() {
   sed -i '' -E "s|$pattern|$replacement|" "$file"
 }
 
+# On a failure, print how to undo or finish the release from the stage it reached.
+STAGE=preflight
+on_exit() {
+  local code=$?
+  (( code == 0 )) && return
+  case "$STAGE" in
+    bumped)
+      print -u2 -- "\nStopped before committing. Undo the version bump with:"
+      print -u2 -- "  git restore --staged --worktree -- ${VERSION_FILES[*]}" ;;
+    tagged)
+      print -u2 -- "\nThe release commit and tag v$VERSION exist only on this Mac. Push both with:"
+      print -u2 -- "  git push --atomic origin $BRANCH refs/tags/v$VERSION"
+      print -u2 -- "or undo them with:"
+      print -u2 -- "  git tag -d v$VERSION && git reset --keep HEAD~1" ;;
+    pushed)
+      print -u2 -- "\nv$VERSION is pushed, and its tag cannot be moved. Finish the release by hand:"
+      print -u2 -- "  gh release view v$VERSION --repo $REPO >/dev/null 2>&1 || gh release create v$VERSION --repo $REPO --verify-tag --draft --title \"Scape v$VERSION\" --notes-file \"$NOTES\""
+      print -u2 -- "  gh release upload v$VERSION \"$MAC_DMG\" \"$WIN_EXE\" --repo $REPO --clobber"
+      print -u2 -- "  gh release edit v$VERSION --repo $REPO --draft=false"
+      print -u2 -- "Deploy the website only after the release is published and both downloads work." ;;
+    drafted)
+      print -u2 -- "\nv$VERSION is a draft release with both installers. Publish it with:"
+      print -u2 -- "  gh release edit v$VERSION --repo $REPO --draft=false"
+      print -u2 -- "Deploy the website only after the release is published and both downloads work." ;;
+    published)
+      print -u2 -- "\nv$VERSION is published. Once both downloads work, deploy the website with:"
+      print -u2 -- "  env -u CI npx --yes firebase-tools@$FIREBASE_TOOLS_VERSION deploy --only hosting --project $FIREBASE_PROJECT" ;;
+  esac
+}
+trap on_exit EXIT
+
 CHECK_ONLY=0
 DEPLOY=0
 VERSION=""
@@ -39,14 +74,16 @@ while (( $# )); do
   case "$1" in
     --check) CHECK_ONLY=1 ;;
     --deploy) DEPLOY=1 ;;
-    --notes) shift; NOTES="${1:-}" ;;
+    --notes) (( $# >= 2 )) || die "--notes needs a file"; shift; NOTES="$1" ;;
     -*) die "unknown option: $1" ;;
     *) VERSION="$1" ;;
   esac
   shift
 done
 
-print -r -- "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || die "usage: ./release.sh --check <x.y.z> | ./release.sh <x.y.z> --notes <file> [--deploy]"
+print -r -- "$VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' || die "usage: ./release.sh --check <x.y.z> | ./release.sh <x.y.z> --notes <file> [--deploy]"
+if [[ -n "$NOTES" ]]; then NOTES="${NOTES:A}"; fi
+[[ -z "$NOTES" || "$NOTES" != "$ROOT_DIR"/* ]] || die "keep the notes file outside the checkout: an untracked file there fails the clean-tree check"
 cd "$ROOT_DIR"
 
 step "Preflight"
@@ -72,6 +109,7 @@ if (( CHECK_ONLY )); then exit 0; fi
 [[ -n "$NOTES" && -f "$NOTES" ]] || die "pass --notes <file> with the release notes"
 
 step "Bump version $CURRENT -> $VERSION"
+STAGE=bumped
 npm version "$VERSION" --no-git-tag-version >/dev/null
 (cd "$BOT_DIR" && npm version "$VERSION" --no-git-tag-version >/dev/null)
 replace_once "$MAIN_FILE" '> version [0-9]+\.[0-9]+\.[0-9]+<' "> version $VERSION<"
@@ -100,8 +138,9 @@ unexpected="$(git status --porcelain | grep -v '^M  ' || true)"
 [[ -z "$unexpected" ]] || die "unexpected changes:\n$unexpected"
 git commit -m "Release v$VERSION"
 git tag -a "v$VERSION" -m "Scape v$VERSION"
-git push origin "$BRANCH"
-git push origin "refs/tags/v$VERSION"
+STAGE=tagged
+git push --atomic origin "$BRANCH" "refs/tags/v$VERSION"
+STAGE=pushed
 
 step "Create the draft release on $REPO"
 gh release create "v$VERSION" "$MAC_DMG" "$WIN_EXE" --repo "$REPO" --verify-tag --draft --title "Scape v$VERSION" --notes-file "$NOTES"
@@ -109,12 +148,14 @@ for f in "$MAC_DMG" "$WIN_EXE"; do
   remote_size="$(gh release view "v$VERSION" --repo "$REPO" --json assets --jq ".assets[] | select(.name == \"${f:t}\") | .size")"
   [[ "$remote_size" == "$(stat -f %z "$f")" ]] || die "uploaded size differs for ${f:t}"
 done
+STAGE=drafted
 print -n "Publish release v$VERSION now? [y/N] "
-read -r answer
-[[ "$answer" == y ]] || die "left as a draft; publish later with: gh release edit v$VERSION --repo $REPO --draft=false"
+read -r answer || answer=""
+[[ "$answer" == y ]] || die "left as a draft"
 gh release edit "v$VERSION" --repo "$REPO" --draft=false
+STAGE=published
 for name in "Scape-$VERSION-mac.dmg" "Scape-Setup-$VERSION-win.exe"; do
-  code="$(curl -s -o /dev/null -L -r 0-0 -w '%{http_code}' "https://github.com/$REPO/releases/download/v$VERSION/$name")"
+  code="$(curl -s -o /dev/null -L -r 0-0 -w '%{http_code}' "https://github.com/$REPO/releases/download/v$VERSION/$name" || true)"
   [[ "$code" == 206 || "$code" == 200 ]] || die "download check failed ($code) for $name"
 done
 
@@ -125,5 +166,6 @@ if (( DEPLOY )); then
 else
   print -- "\nWebsite not deployed. The owner deploys with:\n  env -u CI npx --yes firebase-tools@$FIREBASE_TOOLS_VERSION deploy --only hosting --project $FIREBASE_PROJECT"
 fi
+STAGE=done
 print -- "\nReleased: https://github.com/$REPO/releases/tag/v$VERSION"
-print -- "Reminder: the installers are not code-signed or notarized."
+print -- "Reminder: the installers are not notarized (Mac: development signature only; Windows: unsigned)."
