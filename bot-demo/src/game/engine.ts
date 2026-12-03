@@ -857,7 +857,8 @@ interface Resolution {
  * includes a zero from the Double Cancel Spike ritual's +2, which lands after the
  * entries. A player who paid their last WP is judged once the entries and the stack
  * rituals have resolved (Q1 = A). A completed win (C3: Grow's tenth landscape) does not
- * stop the resolution; the win check simply never decides again.
+ * stop the resolution; the win check simply never decides again, and the end reason it
+ * recorded with the winner stays.
  *
  * Inside an open window the stack resolves in full with no zero checks (4.0 step 1), and
  * then the window is decided (decideFinalBlow), with no stack rituals and no STACK WAR.
@@ -1429,6 +1430,12 @@ interface Judged {
  *    both players; a tie goes to the last card.
  * 4. One player hit zero now: the stack is emptied, and that player gets a window if it
  *    can strike (canFinalBlow); otherwise the other player wins.
+ *
+ * A decision sets `winner` and `endReason` together, as decideFinalBlow does: 'finalBlow'
+ * (step 2), 'landscapes' or 'imagination' (step 3), 'life' (step 4). Only a zero stops the
+ * resolution it happens in, so the entries under a completed win still resolve; with the
+ * reason recorded here, their damage (or a payer left at 0 WP over the stack) cannot turn
+ * it into another reason, as the reducer's engineEndReason, which reads the final WP, would.
  */
 function judge(state: GameState, hit: readonly string[], settled: boolean): Judged {
   if (state.winner || finalBlowStriker(state)) return { state, zero: false };
@@ -1443,36 +1450,41 @@ function judge(state: GameState, hit: readonly string[], settled: boolean): Judg
     const holder = opponentOf(state, last);
     const emptied = emptyStack(state, 'Both players');
     if (canFinalBlow(emptied, holder)) return { state: openFinalBlow(emptied, holder, true), zero: true };
-    return { state: addLog({ ...emptied, winner: last }, `⚡ FINAL BLOW: Both players at 0 WP! ${last} wins!`), zero: true };
+    const ended: GameState = { ...emptied, winner: last, endReason: 'finalBlow' };
+    return { state: addLog(ended, `⚡ FINAL BLOW: Both players at 0 WP! ${last} wins!`), zero: true };
   }
 
-  const completed = completedWinner(state);
-  if (completed) return { state: addLog({ ...state, winner: completed }, `${completed} WINS!`), zero: false };
+  const completed = completedWin(state);
+  if (completed) {
+    const ended: GameState = { ...state, winner: completed.winner, endReason: completed.why };
+    return { state: addLog(ended, `${completed.winner} WINS!`), zero: false };
+  }
 
   const zeroUid = players.find(hitZero);
   if (zeroUid === undefined) return { state, zero: false };
   const emptied = emptyStack(state, zeroUid);
   if (canFinalBlow(emptied, zeroUid)) return { state: openFinalBlow(emptied, zeroUid, false), zero: true };
   const winner = opponentOf(state, zeroUid);
-  return { state: addLog({ ...emptied, winner }, `${winner} WINS!`), zero: true };
+  return { state: addLog({ ...emptied, winner, endReason: 'life' }, `${winner} WINS!`), zero: true };
 }
 
 /**
  * The seat never decides (rule C3, owner, 3 Dec 2026): a completed win beats being at
  * 0 WP. Ten landscapes, then Imagination, each checked for both players; two players who
- * complete the same one at once are split by FINAL BLOW's rule.
+ * complete the same one at once are split by FINAL BLOW's rule. Returns the winner and the
+ * win it completed (its end reason).
  */
-function completedWinner(state: GameState): string | undefined {
+function completedWin(state: GameState): { winner: string; why: 'landscapes' | 'imagination' } | undefined {
   const landscapeWin = (ps: PlayerGameState) =>
     ps.battlefield.filter(c => CARD_DEFS[c.defId]?.type === 'landscape').length >= WIN_CONDITION_LANDSCAPES;
-  const completedWins: Array<[boolean, boolean]> = [
-    [landscapeWin(state.p1State), landscapeWin(state.p2State)],
-    [state.p1FieldOfImaginationSacCount >= WIN_CONDITION_FOI_SAC, state.p2FieldOfImaginationSacCount >= WIN_CONDITION_FOI_SAC],
+  const completedWins: Array<[boolean, boolean, 'landscapes' | 'imagination']> = [
+    [landscapeWin(state.p1State), landscapeWin(state.p2State), 'landscapes'],
+    [state.p1FieldOfImaginationSacCount >= WIN_CONDITION_FOI_SAC, state.p2FieldOfImaginationSacCount >= WIN_CONDITION_FOI_SAC, 'imagination'],
   ];
-  for (const [byP1, byP2] of completedWins) {
-    if (byP1 && byP2) return lastStackPlayer(state);
-    if (byP1) return state.player1;
-    if (byP2) return state.player2;
+  for (const [byP1, byP2, why] of completedWins) {
+    if (byP1 && byP2) return { winner: lastStackPlayer(state), why };
+    if (byP1) return { winner: state.player1, why };
+    if (byP2) return { winner: state.player2, why };
   }
   return undefined;
 }

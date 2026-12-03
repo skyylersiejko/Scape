@@ -188,6 +188,50 @@ describe.each(MODES)('C3, %s: a completed win beats being at 0 WP, in either sea
   });
 });
 
+// The win check records why it decided, with the winner, as a window's decision does
+// (review of 9edd67d5). Cards that resolve after a completed win, or a payer left at
+// 0 WP over the stack, cannot relabel it.
+describe.each(MODES)('C3, %s: a completed win keeps the reason that decided it', (_mode, ctx) => {
+  it("Grow lands the tenth landscape at 0 WP over its caster's Ignite at the opponent's last 2 WP: won by landscapes, whatever the Ignite does after", () => {
+    const play = (me: string) => {
+      let s = patchPlayer(turnState(me), me, {
+        willPower: 4, battlefield: landscapes(me, 9),
+        hand: [card(id(me, 50), 'grow', me), card(cid(me, 'ign1'), 'ignite', me)],
+      });
+      s = patchPlayer(s, other(me), { willPower: 2 });
+      s = step(s, me, { t: 'playCard', cardId: cid(me, 'ign1'), target: 'opponent' }, ctx()).state;
+      s = step(s, other(me), { t: 'passPriority' }, ctx()).state;
+      s = step(s, me, { t: 'playCard', cardId: id(me, 50) }, ctx()).state;
+      s = step(s, other(me), { t: 'passPriority' }, ctx()).state;
+      return step(s, me, { t: 'passPriority' }, ctx());
+    };
+    const { seatA, seatB } = inBothSeats(me => play(me).state);
+    expect(seatB).toEqual(seatA);
+    expect(seatA).toEqual({ winner: 'me', why: 'landscapes' });
+
+    const { state, events } = play(P2);
+    expect([landsOf(state, P2), getPlayerState(state, P2).willPower]).toEqual([10, 0]);
+    expect(state.log).toContain(`${P2} WINS!`);
+    expect(events.filter(e => e.k === 'gameOver')).toEqual([{ k: 'gameOver', winner: P2, why: 'landscapes' }]);
+  });
+
+  it('the fifth Field of Imagination use wins by imagination, also while the opponent sits at 0 WP over the Ignite it paid for', () => {
+    const play = (me: string) => {
+      let s = patchPlayer(turnState(other(me)), me, { ancient: card(id(me, 30), 'field_of_imagination', me) });
+      s = patchPlayer(withImagination(s, me, 4), other(me), { willPower: 1 });
+      s = step(s, other(me), { t: 'playCard', cardId: cid(other(me), 'ign1'), target: 'opponent' }, ctx()).state;
+      expect([s.priorityPlayer, getPlayerState(s, other(me)).willPower, s.stack.length]).toEqual([me, 0, 1]);
+      return step(s, me, { t: 'useAncient' }, ctx());
+    };
+    const { seatA, seatB } = inBothSeats(me => play(me).state);
+    expect(seatB).toEqual(seatA);
+    expect(seatA).toEqual({ winner: 'me', why: 'imagination' });
+
+    const { events } = play(P1);
+    expect(events.filter(e => e.k === 'gameOver')).toEqual([{ k: 'gameOver', winner: P1, why: 'imagination' }]);
+  });
+});
+
 describe('C3 online: the move that ends the game carries the claim', () => {
   it('seat b resolves the Grow it paid its last WP for: the pass claims the game for seat b', () => {
     const r = prepareMove(growOnStack(P2, online()), P2, { t: 'passPriority' }, { mid: MID, seq: 3, now: T0 });

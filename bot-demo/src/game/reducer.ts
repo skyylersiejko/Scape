@@ -182,8 +182,10 @@ function endReasonFor(state: GameState, t: ActionType): string {
  * Which of the engine's win conditions (engine.ts, the win check) the winner met:
  * 'finalBlow' (both at 0 WP), 'landscapes', 'life' (the loser's WP ran out) or
  * 'imagination' (five Field of Imagination uses). 'win' if none matches. The
- * decision of a final-blow window sets its own reason (engine.ts decideFinalBlow),
- * since by then the striker may have harvested back above 0.
+ * engine's own decisions set their reason with the winner (engine.ts judge and
+ * decideFinalBlow), so this guess from the final state is only the fallback for a
+ * winner set without one: cards may resolve after a completed win, and the striker
+ * of a final-blow window may have harvested back above 0.
  */
 export function engineEndReason(state: GameState): string {
   const winner = state.winner;
