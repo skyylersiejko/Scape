@@ -1,7 +1,8 @@
 import type { Browser } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { DEADLINE_MARGIN_MS } from '../../../src/match/online/session.ts';
-import { TEST_LIMITS, type ActionEntry, type MatchPresenceValue } from '../../../src/net/contract.ts';
+import type { ActionEntry, MatchPresenceValue } from '../../../src/net/contract.ts';
+import { E2E_LIMITS } from '../../../src/net/limits.ts';
 import { launchChrome } from '../lib/browser.ts';
 import {
   Namespace, assertConsole, awayShown, backToLobby, startMatch, suiteEnabled, text, until, winTitle, withPlayers,
@@ -9,7 +10,7 @@ import {
 
 /**
  * Scenario 2 of the online suite (Phase 0, `e2e`): disconnect → abandon, in two browsers,
- * on a build with VITE_FB_LIMITS=test and rules generated from TEST_LIMITS (abandonMs 3 s
+ * on a build with VITE_FB_LIMITS=e2e and rules generated from E2E_LIMITS (abandonMs 3 s
  * instead of 90 s; src/net/limits.ts).
  *
  * Two guests meet in the lobby and pick their Ancients; then the player to act closes the
@@ -21,24 +22,24 @@ import {
  *
  * Runs only against project demo-scape-e2e-short, which it clears; the open rules are put
  * back afterwards. From bot-demo/:
- *   VITE_FB_PROJECT_ID=demo-scape-e2e-short VITE_FB_LIMITS=test E2E_VITE_MODE=emulator E2E_PORT=5333 \
+ *   VITE_FB_PROJECT_ID=demo-scape-e2e-short VITE_FB_LIMITS=e2e E2E_VITE_MODE=emulator E2E_PORT=5333 \
  *     nice -n 19 npx vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/mp/abandon
  */
 
 const PROJECT = 'demo-scape-e2e-short';
-const ENABLED = suiteEnabled(PROJECT, 'test');
-const L = TEST_LIMITS;
+const ENABLED = suiteEnabled(PROJECT, 'e2e');
+const L = E2E_LIMITS;
 /** Server stamps vs. the claimer's estimate of server time, and the claim's own round trip. */
 const SLACK_MS = 2_000;
 
-describe.skipIf(!ENABLED)(`disconnect → abandon in two browsers (${PROJECT}, TEST_LIMITS rules)`, () => {
+describe.skipIf(!ENABLED)(`disconnect → abandon in two browsers (${PROJECT}, E2E_LIMITS rules)`, () => {
   const ns = new Namespace(PROJECT);
   let browser: Browser | undefined;
   let url = '';
 
   beforeAll(async () => {
     url = inject('e2eBaseURL');
-    await ns.prepare('test');
+    await ns.prepare('e2e');
     browser = await launchChrome();
   });
 
@@ -71,6 +72,7 @@ describe.skipIf(!ENABLED)(`disconnect → abandon in two browsers (${PROJECT}, T
       expect(last).toMatchObject({ t: 'claimAbandon', by: stayer.uid });
       expect(last.at - off!.at).toBeGreaterThanOrEqual(L.abandonMs);
       expect(last.at - off!.at).toBeLessThan(L.abandonMs + SLACK_MS);
+      console.log(`abandon: the claim came ${last.at - off!.at} ms after the leaver went offline (abandonMs ${L.abandonMs})`);
       expect(log.slice(0, -1).every((e) => e.t === 'claimTimeout'), 'nothing but timeouts before it').toBe(true);
       expect(m.result?.claim).toMatchObject({ w: stayer.uid, why: 'abandon', by: stayer.uid, seq: last.n, h: last.h });
       expect(m.head).toMatchObject({ seq: last.n, toAct: '' });

@@ -5,16 +5,18 @@
 // namespace with owner access and replaced by open rules again afterwards. The
 // browser build and the rules must use the same limits: the production suites run
 // a default build on database.rules.json; the short-limits suites run a build with
-// VITE_FB_LIMITS=test (src/net/limits.ts) on rules generated from TEST_LIMITS.
+// VITE_FB_LIMITS=e2e on rules generated from the same object, E2E_LIMITS
+// (src/net/limits.ts: TEST_LIMITS with 6 s setup windows).
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Browser, Page } from 'playwright-core';
 import { expect } from 'vitest';
 import { buildRulesText } from '../../../tools/rules/lib/rules.mjs';
 import {
-  GUEST_NAME_RE, TEST_LIMITS, UID_RE, matchOutcome,
+  GUEST_NAME_RE, UID_RE, matchOutcome,
   type Limits, type MatchNode, type Outcome,
 } from '../../../src/net/contract.ts';
+import { E2E_LIMITS } from '../../../src/net/limits.ts';
 import { saveFailureArtifacts } from '../lib/artifacts.ts';
 import { newE2EContext, type E2EContext } from '../lib/browser.ts';
 import {
@@ -32,22 +34,23 @@ const OPEN_RULES = JSON.stringify({
   rules: { '.read': true, '.write': true, presence: { '.indexOn': ['on'] }, mm: { q: { '.indexOn': ['at'] } } },
 });
 
-/** Which build and rules a suite needs: production LIMITS, or TEST_LIMITS (VITE_FB_LIMITS=test). */
-export type LimitsKind = 'production' | 'test';
+/** Which build and rules a suite needs: production LIMITS, or E2E_LIMITS (VITE_FB_LIMITS=e2e). */
+export type LimitsKind = 'production' | 'e2e';
 
 /**
  * True when this run serves the build the suite was written for: the suite's
- * project, emulator mode, and VITE_FB_LIMITS=test exactly for the short-limits suites.
+ * project, emulator mode, and VITE_FB_LIMITS=e2e for the short-limits suites
+ * (unset for the production ones).
  */
 export function suiteEnabled(project: string, kind: LimitsKind): boolean {
   const env = process.env;
   return env.VITE_FB_PROJECT_ID === project && env.E2E_VITE_MODE === 'emulator'
-    && (env.VITE_FB_LIMITS === 'test') === (kind === 'test');
+    && (env.VITE_FB_LIMITS ?? '') === (kind === 'e2e' ? 'e2e' : '');
 }
 
-/** The rules text for these limits: the committed production file, or generated from TEST_LIMITS. */
+/** The rules text for these limits: the committed production file, or generated from E2E_LIMITS. */
 export function rulesText(kind: LimitsKind): string {
-  return kind === 'test' ? buildRulesText({ limits: TEST_LIMITS }) : readFileSync(PRODUCTION_RULES_FILE, 'utf8');
+  return kind === 'e2e' ? buildRulesText({ limits: E2E_LIMITS }) : readFileSync(PRODUCTION_RULES_FILE, 'utf8');
 }
 
 export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -253,9 +256,9 @@ export const matchView = (page: Page): Promise<MatchView> =>
 export const views = (x: Page, y: Page) => async (): Promise<[MatchView, MatchView]> => [await matchView(x), await matchView(y)];
 
 /**
- * Both players at the Ancient picker, then both picks pressed at once. TEST_LIMITS give
- * the picks 2 s from the later reveal (ancientMs), after which a player who picked voids
- * the match (noancient), so neither waits for the other.
+ * Both players at the Ancient picker, then both picks pressed at once: the picks have
+ * ancientMs from the later reveal (6 s in E2E_LIMITS), after which a player who picked
+ * voids the match (noancient), so neither waits for the other.
  */
 export async function pickAncients(one: Player, two: Player, picks: [string, string]): Promise<void> {
   for (const p of [one, two]) {
@@ -279,17 +282,27 @@ export interface StartedMatch {
 
 /**
  * The handshake's server times against the setup windows, in words: the commits after the
- * pairing (noShowMs), the picks after the later reveal (ancientMs). Under TEST_LIMITS both
- * windows are 2 s, and the lobby shows "Opponent found" for 1.5 s before the match opens.
+ * pairing (noShowMs), the reveals after the later commit (revealMs), the picks after the
+ * later reveal (ancientMs), each with the time to spare. The lobby shows "Opponent found"
+ * for 1.5 s before the match opens, so the commits come 1.5 s after the pairing at the
+ * earliest; E2E_LIMITS give each window 6 s (TEST_LIMITS: 2 s).
  */
 export async function setupTimings(ns: Namespace, mid: string, limits: Limits): Promise<string> {
   const m = await ns.match(mid);
-  const after = (at: number[], from: number) => at.map((x) => x - from).sort((x, y) => x - y).map((d) => `+${d}`).join(' ');
-  const commits = Object.values(m.setup?.c ?? {}).map((c) => c.at);
-  const reveals = Object.values(m.setup?.r ?? {}).map((r) => r.at);
-  const picks = Object.values(m.setup?.anc ?? {}).map((p) => p.at);
-  return `commits ${after(commits, m.meta.at)} ms after the pairing (noShowMs ${limits.noShowMs}); `
-    + `picks ${after(picks, Math.max(...reveals))} ms after the later reveal (ancientMs ${limits.ancientMs})`;
+  const ats = (rows: Record<string, { at: number }> | undefined) => Object.values(rows ?? {}).map((row) => row.at);
+  const commits = ats(m.setup?.c);
+  const reveals = ats(m.setup?.r);
+  const picks = ats(m.setup?.anc);
+  const step = (what: string, at: number[], from: number, since: string, name: string, windowMs: number) => {
+    const d = at.map((x) => x - from).sort((x, y) => x - y);
+    return `${what} ${d.map((x) => (x < 0 ? `${x}` : `+${x}`)).join(' ')} ms after ${since} `
+      + `(${name} ${windowMs}: ${windowMs - Math.max(...d)} ms to spare)`;
+  };
+  return [
+    step('commits', commits, m.meta.at, 'the pairing', 'noShowMs', limits.noShowMs),
+    step('reveals', reveals, Math.max(...commits), 'the later commit', 'revealMs', limits.revealMs),
+    step('picks', picks, Math.max(...reveals), 'the later reveal', 'ancientMs', limits.ancientMs),
+  ].join('; ');
 }
 
 /**

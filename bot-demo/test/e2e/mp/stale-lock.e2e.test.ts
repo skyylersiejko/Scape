@@ -1,6 +1,6 @@
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
-import { TEST_LIMITS } from '../../../src/net/contract.ts';
+import { E2E_LIMITS } from '../../../src/net/limits.ts';
 import { launchChrome } from '../lib/browser.ts';
 import {
   AUTH_USER_KEY, Namespace, assertConsole, backToLobby, hash, lobbyPhase, matchRoute, matchView, press, reopen, startMatch,
@@ -9,8 +9,8 @@ import {
 
 /**
  * Scenario 5 of the online suite (Phase 0, `e2e`): a player's active/{uid} lock still
- * points at a match that already has a final result. On a build with VITE_FB_LIMITS=test
- * and rules generated from TEST_LIMITS (src/net/limits.ts).
+ * points at a match that already has a final result. On a build with VITE_FB_LIMITS=e2e
+ * and rules generated from E2E_LIMITS (src/net/limits.ts).
  *
  * The state is made through the app: two guests meet and pick; the player to act closes
  * the page mid-match (a crash: nothing of theirs runs any more); after abandonMs the other
@@ -26,25 +26,25 @@ import {
  *
  * Runs only against project demo-scape-e2e-short, which it clears; the open rules are put
  * back afterwards. From bot-demo/:
- *   VITE_FB_PROJECT_ID=demo-scape-e2e-short VITE_FB_LIMITS=test E2E_VITE_MODE=emulator E2E_PORT=5333 \
+ *   VITE_FB_PROJECT_ID=demo-scape-e2e-short VITE_FB_LIMITS=e2e E2E_VITE_MODE=emulator E2E_PORT=5333 \
  *     nice -n 19 npx vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/mp/stale-lock
  */
 
 const PROJECT = 'demo-scape-e2e-short';
-const ENABLED = suiteEnabled(PROJECT, 'test');
-const L = TEST_LIMITS;
+const ENABLED = suiteEnabled(PROJECT, 'e2e');
+const L = E2E_LIMITS;
 
 /** What the reopened app showed: the board with the result, the match route's panel, or the lobby. */
 type Shown = 'board' | 'panel' | 'lobby';
 
-describe.skipIf(!ENABLED)(`a lock whose match already has a result (${PROJECT}, TEST_LIMITS rules)`, () => {
+describe.skipIf(!ENABLED)(`a lock whose match already has a result (${PROJECT}, E2E_LIMITS rules)`, () => {
   const ns = new Namespace(PROJECT);
   let browser: Browser | undefined;
   let url = '';
 
   beforeAll(async () => {
     url = inject('e2eBaseURL');
-    await ns.prepare('test');
+    await ns.prepare('e2e');
     browser = await launchChrome();
   });
 
@@ -131,7 +131,7 @@ describe.skipIf(!ENABLED)(`a lock whose match already has a result (${PROJECT}, 
    * same code path (not run here), so would a reload of #/match/<mid> that lands after the
    * opponent's game-ending move.
    *
-   * Repro (this file, TEST_LIMITS build and rules): two guests Play Online and pick; the
+   * Repro (this file, E2E_LIMITS build and rules): two guests Play Online and pick; the
    * player to act closes the tab; the other claims abandon after 3 s (final at once) and
    * returns to the lobby; the first player opens #/lobby again in the same browser profile.
    * Expected: the board with the result (Defeat), or a panel that says how the match ended.
