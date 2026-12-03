@@ -31,6 +31,8 @@
     "bot-demo:watch": "npm --prefix bot-demo run watch",
     "bot-demo:publish": "npm run bot-demo:build",
     "bot-demo:sync": "npm run bot-demo:build",
+    "setup": "npm ci && npm --prefix bot-demo ci",
+    "build:all": "npm run bot-demo:build && npm run build",
     "test": "react-scripts test --env=jsdom",
     "eject": "react-scripts eject"
   },
