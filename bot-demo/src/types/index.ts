@@ -135,6 +135,10 @@ export interface GameState {
   stackPassPriority?: StackPassPriorityState;
   // Combat damage choice
   pendingDamageChoice?: boolean;
+  // An open final-blow window (the owner's 0 WP rules, 3 Dec 2026): `uid` hit zero and
+  // may still strike its opponent (game/finalBlow.ts). `both` is true when the opponent
+  // was below 1 WP too when the window opened. Undefined means no window is open.
+  finalBlow?: { uid: string; both: boolean };
   // Global UI popup for both players (e.g. ritual announcements, game events)
   globalPopup?: { message: string; type?: 'info' | 'warning' | 'success' };
   // Monotonically-increasing sequence number used for Firebase conflict resolution
@@ -167,6 +171,7 @@ export interface GameState {
 export type PendingKind =
   | 'pregame'
   | 'discard'
+  | 'finalBlow'
   | 'damageChoice'
   | 'blocks'
   | 'stack'

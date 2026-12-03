@@ -121,7 +121,7 @@ const COMBAT_STEPS: Record<CombatStep, true> = {
   none: true, pre: true, attackers: true, blocks: true, 'pre-damage': true, damage: true,
 };
 const PENDING_KINDS: Record<PendingKind, true> = {
-  pregame: true, discard: true, damageChoice: true, blocks: true, stack: true, predamage: true,
+  pregame: true, discard: true, finalBlow: true, damageChoice: true, blocks: true, stack: true, predamage: true,
   early: true, respond: true, main: true,
 };
 const POPUP_TYPES = { info: true, warning: true, success: true };
@@ -274,6 +274,11 @@ function check(state: unknown): void {
     }
   }
   if (!absent(s.pendingDamageChoice)) bool(s.pendingDamageChoice, 'pendingDamageChoice');
+  if (!absent(s.finalBlow)) {
+    const f = obj(s.finalBlow, 'finalBlow');
+    isPlayer(f.uid, 'finalBlow.uid');
+    bool(f.both, 'finalBlow.both');
+  }
   if (!absent(s.globalPopup)) {
     const g = obj(s.globalPopup, 'globalPopup');
     str(g.message, 'globalPopup.message');

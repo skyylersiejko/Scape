@@ -27,6 +27,7 @@ export interface PendingRule {
  * |--------------|------------------------------|-------------------------------|---------|
  * | pregame      | players without an Ancient   | abort, no contest             | no      |
  * | discard      | the pending-discard owner    | discard the last card in hand | yes     |
+ * | finalBlow    | the striker (empty stack)    | pass: decline the final blow  | yes     |
  * | stack        | priority holder              | log + pass                    | yes     |
  * | damageChoice | turn player                  | additive                      | yes     |
  * | blocks       | defender                     | finishBlocks                  | yes     |
@@ -38,6 +39,8 @@ export interface PendingRule {
 export const PENDING_RULES: Readonly<Record<PendingKind, PendingRule>> = {
   pregame: { timer: 'pregame', countsTowardAfk: false },
   discard: { timer: 'priority', countsTowardAfk: true },
+  // Its default ends the game, so the AFK count never decides anything.
+  finalBlow: { timer: 'priority', countsTowardAfk: true },
   stack: { timer: 'priority', countsTowardAfk: true },
   damageChoice: { timer: 'priority', countsTowardAfk: true },
   blocks: { timer: 'blocks', countsTowardAfk: true },
@@ -113,12 +116,23 @@ export function discardOwedBy(state: GameState): Uid | null {
 }
 
 /**
+ * The striker of an open final-blow window (`state.finalBlow`, see game/finalBlow.ts),
+ * if any. Only a window that names one of the players counts.
+ */
+export function finalBlowStriker(state: GameState): Uid | null {
+  const uid = state.finalBlow?.uid;
+  return uid === state.player1 || uid === state.player2 ? uid : null;
+}
+
+/**
  * Who the game is waiting on. Null once the game is over or aborted.
  *
- * Precedence: pregame, then a pending discard, then the stack (it must resolve
- * before anything else), then the damage choice, the blocks step, the pre-damage
- * window, a non-turn player holding priority on an empty stack, the mechanical
- * replenish/draw steps, and otherwise the turn player's main window.
+ * Precedence: pregame, then a pending discard, then an open final-blow window on
+ * an empty stack (its striker decides), then the stack (it must resolve before
+ * anything else; with a window open it names the priority holder too), then the
+ * damage choice, the blocks step, the pre-damage window, a non-turn player holding
+ * priority on an empty stack, the mechanical replenish/draw steps, and otherwise
+ * the turn player's main window.
  */
 export function getPending(state: GameState): Pending | null {
   if (state.winner || state.aborted) return null;
@@ -130,6 +144,8 @@ export function getPending(state: GameState): Pending | null {
   }
   const owing = discardOwedBy(state);
   if (owing) return { kind: 'discard', actors: [owing] };
+  const striker = finalBlowStriker(state);
+  if (striker && (state.stack?.length ?? 0) === 0) return { kind: 'finalBlow', actors: [striker] };
   if ((state.stack?.length ?? 0) > 0) return { kind: 'stack', actors: [state.priorityPlayer] };
   if (state.pendingDamageChoice) return { kind: 'damageChoice', actors: [state.currentTurn] };
   if (state.phase === 'combat' && state.combatStep === 'blocks') {
