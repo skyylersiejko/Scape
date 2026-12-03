@@ -2,9 +2,7 @@ import type { User, GameState, CardInstance, PlayerGameState, GamePhase } from '
 import { CARD_DEFS, ANCIENTS } from '../game/constants';
 import {
   createInitialGameState, getPlayerState, getOpponentState,
-  advancePhase, playCard, declareAttacker, declareBlocker,
   getPartialRitualMatches, isCardValidForRitualZone,
-  chooseCombatDamageMode,
   recordPriorityPass
 } from '../game/engine';
 import { WillowAI } from '../game/ai';
@@ -555,6 +553,23 @@ export class BotGameScreen {
   }
 
   /** The player's move, taken like master's setState unless `mode` says otherwise. */
+  /**
+   * One of Willow's moves on a bot path, taken in quietly: master's bot paths
+   * chained engine calls on a local state and rendered only at their commit
+   * points, which stay as they were. Returns the state after the move (the same
+   * state when it was refused, as the engine returned its input).
+   */
+  private botAct(action: GameAction): GameState {
+    this.actAs(BOT_UID, action, 'quiet');
+    return this.ctl.state;
+  }
+
+  /** Willow toggles one attacker, as the engine's declareAttacker toggles. */
+  private botToggleAttacker(cardId: string): GameState {
+    const attacking = getPlayerState(this.ctl.state, BOT_UID).attackers.includes(cardId);
+    return this.botAct({ t: 'declareAttackers', cardIds: [cardId], on: !attacking });
+  }
+
   private act(action: GameAction, mode: ApplyMode = 'set'): boolean {
     return this.actAs(this.currentUser.uid, action, mode);
   }
@@ -980,7 +995,7 @@ export class BotGameScreen {
       );
 
       for (const [atkId, blkId] of Object.entries(willowAssignments)) {
-        gs = declareBlocker(gs, BOT_UID, blkId, atkId);
+        gs = this.botAct({ t: 'declareBlockers', pairs: [[blkId, atkId]] });
       }
       this.willow.recordBotAction(gs, BOT_UID,
         Object.keys(willowAssignments).length === playerPs.attackers.length ? 'block_all' :
@@ -990,9 +1005,10 @@ export class BotGameScreen {
       this.commit(gs);
       await this.delay(600);
 
-      // Advance: blocks → pre-damage. The player (active player) holds priority
-      // there and must pass before damage resolves; the bot then passes too.
-      gs = advancePhase(this.gameState, myUid);
+      // Willow is done blocking: blocks → pre-damage. The player (active player)
+      // holds priority there and must pass before damage resolves; the bot then
+      // passes too.
+      gs = this.botAct({ t: 'finishBlocks' });
       // Release the bot BEFORE rendering: `buildActionBar` suppresses every button
       // while the bot is running, so rendering first left the player at pre-damage
       // with no Pass Priority button and no clock.
@@ -1013,15 +1029,15 @@ export class BotGameScreen {
     try {
       await this.awaitUnhalted();
       // replenish → draw
-      if (gs.phase === 'replenish') gs = advancePhase(gs, BOT_UID);
-      if (gs.phase === 'draw') gs = advancePhase(gs, BOT_UID);
+      if (gs.phase === 'replenish') gs = this.botAct({ t: 'advancePhase' });
+      if (gs.phase === 'draw') gs = this.botAct({ t: 'advancePhase' });
       this.commit(gs);
       await this.delay(400);
 
       // play1
       if (gs.phase === 'play1') {
         gs = await this.botPlayPhase(gs);
-        gs = advancePhase(gs, BOT_UID); // → combat
+        gs = this.botAct({ t: 'advancePhase' }); // → combat
         this.commit(gs);
         await this.delay(400);
       }
@@ -1029,8 +1045,8 @@ export class BotGameScreen {
       // combat
       if (gs.phase === 'combat') {
         await this.awaitUnhalted();
-        gs = advancePhase(gs, BOT_UID); // none → pre
-        gs = advancePhase(gs, BOT_UID); // pre → attackers
+        gs = this.botAct({ t: 'advancePhase' }); // none → pre
+        gs = this.botAct({ t: 'advancePhase' }); // pre → attackers
 
         // Ask Willow for attack strategy
         const strategy = this.willow.recommendAttackStrategy(gs, BOT_UID);
@@ -1041,11 +1057,11 @@ export class BotGameScreen {
         });
 
         if (strategy === 'all') {
-          for (const c of eligible) gs = declareAttacker(gs, BOT_UID, c.id);
+          for (const c of eligible) gs = this.botToggleAttacker(c.id);
           this.willow.recordBotAction(gs, BOT_UID, 'attack_all', 0.1);
         } else if (strategy === 'selective') {
           const toAttack = this.willow.evaluateAttackers(gs, BOT_UID, eligible);
-          for (const id of toAttack) gs = declareAttacker(gs, BOT_UID, id);
+          for (const id of toAttack) gs = this.botToggleAttacker(id);
           this.willow.recordBotAction(gs, BOT_UID, 'attack_selective', 0.05);
         } else {
           this.willow.recordBotAction(gs, BOT_UID, 'no_attack');
@@ -1054,7 +1070,7 @@ export class BotGameScreen {
         await this.delay(400);
 
         // advancePhase auto-skips blocking if player has no unexhausted beings
-        gs = advancePhase(gs, BOT_UID); // attackers → blocks (or pre-damage if no player blockers)
+        gs = this.botAct({ t: 'advancePhase' }); // attackers → blocks (or pre-damage if no player blockers)
         this.commit(gs);
         await this.delay(400);
 
@@ -1062,7 +1078,7 @@ export class BotGameScreen {
           // Blocking is the defender's step and `advancePhase` already handed them
           // priority, so the banner and the action bar agree while we wait.
           await this.awaitPlayerWait('blocks', PLAYER_BLOCK_MS);
-          gs = advancePhase(this.gameState, BOT_UID); // blocks → pre-damage
+          gs = this.botAct({ t: 'finishBlocks' }); // blocks → pre-damage
           this.commit(gs);
           await this.delay(400);
         }
@@ -1077,7 +1093,7 @@ export class BotGameScreen {
         // Bot auto-chooses best damage mode if unblocked attackers are present
         if (gs.pendingDamageChoice && gs.currentTurn === BOT_UID) {
           const mode = this.botChooseDamageMode(gs);
-          gs = chooseCombatDamageMode(gs, BOT_UID, mode);
+          gs = this.botAct({ t: 'chooseDamageMode', mode });
         }
         this.commit(gs);
         await this.delay(400);
@@ -1087,13 +1103,13 @@ export class BotGameScreen {
       if (gs.phase === 'play2') {
         await this.awaitUnhalted();
         gs = await this.botPlayPhase(gs);
-        gs = advancePhase(gs, BOT_UID); // → end
+        gs = this.botAct({ t: 'advancePhase' }); // → end
         this.commit(gs);
         await this.delay(300);
       }
 
       if (gs.phase === 'end') {
-        gs = advancePhase(gs, BOT_UID);
+        gs = this.botAct({ t: 'advancePhase' });
         this.commit(gs);
       }
     } catch (e) {
@@ -1122,9 +1138,8 @@ export class BotGameScreen {
     for (const c of [...botPs.hand]) {
       if (landPlayed >= maxLand) break;
       if (CARD_DEFS[c.defId]?.type === 'landscape') {
-        const next = playCard(gs, BOT_UID, c.id);
-        if (next !== gs) {
-          gs = next;
+        if (this.actAs(BOT_UID, { t: 'playCard', cardId: c.id }, 'quiet')) {
+          gs = this.ctl.state;
           landPlayed++;
           this.willow.recordBotAction(gs, BOT_UID, 'play_landscape', 0.1);
           this.commit(gs);
@@ -1142,9 +1157,8 @@ export class BotGameScreen {
 
     for (const c of beings) {
       const def = CARD_DEFS[c.defId];
-      const next = playCard(gs, BOT_UID, c.id);
-      if (next !== gs) {
-        gs = next;
+      if (this.actAs(BOT_UID, { t: 'playCard', cardId: c.id }, 'quiet')) {
+        gs = this.ctl.state;
         const cost = def?.cost ?? 1;
         const action = def?.isFlyer ? 'play_flyer' : (`play_being_${Math.min(5, Math.max(1, cost))}` as any);
         this.willow.recordBotAction(gs, BOT_UID, action, 0.05 * cost);
@@ -1198,9 +1212,9 @@ export class BotGameScreen {
         continue;
       }
 
-      const next = playCard(gs, BOT_UID, c.id, target);
-      if (next !== gs) {
-        gs = next;
+      const play: GameAction = target ? { t: 'playCard', cardId: c.id, target } : { t: 'playCard', cardId: c.id };
+      if (this.actAs(BOT_UID, play, 'quiet')) {
+        gs = this.ctl.state;
         this.willow.recordBotAction(gs, BOT_UID, actionLabel as any, 0.1);
         this.commit(gs);
         await this.delay(400);
@@ -3014,13 +3028,12 @@ export class BotGameScreen {
     if (action === 'respond_cancel' && topDef?.type !== 'being') {
       const cancelCard = botPs.hand.find(c => CARD_DEFS[c.defId]?.spellType === 'cancel');
       if (cancelCard && botPs.willPower >= (CARD_DEFS[cancelCard.defId]?.cost ?? 0)) {
-        const next = playCard(gs, BOT_UID, cancelCard.id);
-        if (next !== gs) {
+        if (this.actAs(BOT_UID, { t: 'playCard', cardId: cancelCard.id }, 'quiet')) {
           this.willow.recordBotAction(gs, BOT_UID, 'respond_cancel', 0.2);
           // The bot's response opened a fresh window (playCard resets the pass order)
           // and `playCard` already handed priority to the player, so the stack loop
           // picks straight up with the player's response window. No extra timer.
-          this.commit(next);
+          this.commit(this.ctl.state);
           return true;
         }
       }
