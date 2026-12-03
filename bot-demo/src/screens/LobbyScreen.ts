@@ -12,9 +12,10 @@
 // watchActiveMatch), Return to match replaces Play Online: the queue refuses a player
 // with an active match.
 //
-// The queue belongs to mm: destroy() stops this screen's listeners and timers but never
-// cancels a search, since the player may be on the way to a Willow game while queued. Back
-// leaves the queue first. Names come from other players' presence rows: untrusted text,
+// The queue belongs to mm. Leaving the lobby while queued leaves the queue, whichever way the
+// player goes (Back, browser Back or Forward, an edited URL): destroy() cancels a search,
+// except "Play Willow while you wait", which marks mm willow before it goes, and the match,
+// which resets mm first. Names come from other players' presence rows: untrusted text,
 // rendered as text nodes (ui/dom.ts), never as markup.
 
 import '../styles/lobby.css';
@@ -111,6 +112,8 @@ export class LobbyScreen implements AppScreen {
   private joinError: string | null = null;
   private cancelling = false;
   private cancelError: string | null = null;
+  /** This screen has asked mm to leave the queue (Back or destroy()); a new join resets it. */
+  private leftQueue = false;
   private elapsedEl: HTMLElement | null = null;
   private elapsedTimer: ReturnType<typeof setInterval> | null = null;
   private pairedTimer: ReturnType<typeof setTimeout> | null = null;
@@ -206,10 +209,15 @@ export class LobbyScreen implements AppScreen {
     return this.root;
   }
 
-  /** Stops every listener and timer of this screen. Leaves any queue entry to mm. */
+  /**
+   * Stops every listener and timer of this screen. A player still queued from here leaves the
+   * queue, as with Back: only "Play Willow while you wait" (mm willow) keeps it, and opening the
+   * match resets mm first.
+   */
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    if (this.queuedHere()) this.leaveQueue();
     for (const cleanup of this.cleanups.splice(0)) {
       try {
         cleanup();
@@ -235,6 +243,7 @@ export class LobbyScreen implements AppScreen {
     const { phase } = this.mm.state();
     if (this.joinInFlight || (phase !== 'idle' && phase !== 'error')) return;
     this.joinError = null;
+    this.leftQueue = false;
     let pending: Promise<void>;
     try {
       pending = Promise.resolve(this.mm.join());
@@ -296,8 +305,17 @@ export class LobbyScreen implements AppScreen {
     this.ctx.navigate({ name: 'start' }, { replace: true });
   }
 
-  /** Leaves the queue for Back, including a join from this screen that has not landed yet. */
+  /** Joining or searching (not into "Willow while you wait"), or a join from here still pending. */
+  private queuedHere(): boolean {
+    const state = this.mm.state();
+    if (state.phase === 'searching') return !state.willow;
+    return state.phase === 'joining' || this.joinInFlight !== null;
+  }
+
+  /** Leaves the queue once, including a join from this screen that has not landed yet. */
   private leaveQueue(): void {
+    if (this.leftQueue) return;
+    this.leftQueue = true;
     const warn = (error: unknown) => console.warn('[scape] lobby: leaving the queue failed:', error);
     this.callCancel().catch(warn);
     const pending = this.joinInFlight;

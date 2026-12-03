@@ -384,7 +384,8 @@ describe('LobbyScreen: mount, connection and teardown', () => {
     expect(text('#lobby-connection')).toBe('Connected');
   });
 
-  it('destroy() unsubscribes everything and stops its timers, but never leaves the queue', () => {
+  it('destroy() unsubscribes everything and stops its timers; while searching it leaves the queue', () => {
+    // Leaving the lobby another way than its buttons: browser Back or Forward, an edited URL.
     const { mm, online, presence, screen, navigate } = setup(searching(Date.now()));
     expect(mm.listenerCount).toBe(1);
     expect(online.activeCount()).toBe(1);
@@ -396,12 +397,45 @@ describe('LobbyScreen: mount, connection and teardown', () => {
     expect(online.activeCount()).toBe(0);
     expect(presence.listenerCount()).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
-    expect(mm.calls).toEqual(['setWillow:false']);
-    expect(mm.state().phase).toBe('searching');
+    expect(mm.calls).toEqual(['setWillow:false', 'cancel']);
+    expect(mm.state().phase).toBe('idle');
 
     screen.destroy(); // twice is fine
     vi.advanceTimersByTime(60_000);
     expect(navigate).not.toHaveBeenCalled();
+    expect(mm.calls).toEqual(['setWillow:false', 'cancel']);
+  });
+
+  it('destroy() after Play Willow while you wait keeps the player queued', () => {
+    const { mm, screen, log } = setup(searching(Date.now()));
+    click('#btn-lobby-willow-wait');
+    screen.destroy(); // the router leaves the lobby for #/willow
+    expect(log).toEqual(['setWillow:false', 'setWillow:true', 'navigate:willow']);
+    expect(mm.state()).toMatchObject({ phase: 'searching', willow: true });
+  });
+
+  it('destroy() while joining leaves the queue, also once the join lands', async () => {
+    const { mm, screen } = setup();
+    click('#btn-lobby-play');
+    screen.destroy();
+    expect(mm.calls).toEqual(['join', 'cancel']);
+    mm.finishJoin(Date.now());
+    await flush();
+    expect(mm.calls).toEqual(['join', 'cancel', 'cancel']);
+    expect(mm.state().phase).toBe('idle');
+  });
+
+  it('destroy() leaves nothing when idle, in error, paired, or once the match has opened', () => {
+    for (const state of [{ phase: 'idle' }, { phase: 'error', message: 'x' }, paired()] as MatchmakingState[]) {
+      const { mm, screen } = setup(state);
+      screen.destroy();
+      expect(mm.calls).toEqual([]);
+    }
+    const { mm, screen } = setup(searching(Date.now()));
+    mm.set(paired());
+    vi.advanceTimersByTime(PAIRED_DELAY_MS); // resets mm, then opens the match
+    screen.destroy();
+    expect(mm.calls).toEqual(['setWillow:false', 'reset']);
   });
 
   it('also stops a pending paired timer', () => {
