@@ -1010,11 +1010,12 @@ export class BotGameScreen {
       console.warn('Stack priority error:', e);
     } finally {
       this.stackLoopRunning = false;
-      // The stack resolved into the player's own final-blow window: the wait that
-      // setState opened for it is not this loop's to end, nor is its clock (W1).
+      // The stack resolved into a final-blow window: the wait that setState opened
+      // for the player's own window is not this loop's to end, nor is its clock (W1),
+      // nor the clock of Willow's strike, which setState started for Willow's window.
       if (!this.isWaitingFor('finalBlow')) {
         this.settlePlayerWait('acted');
-        this.clearPriorityCountdown();
+        if (!this.botStrikeRunning) this.clearPriorityCountdown();
       }
       this.render();
       this.startPlayerInactivityTimer();

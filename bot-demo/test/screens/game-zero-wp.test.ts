@@ -542,6 +542,36 @@ describe('W2: Willow at zero', () => {
     expect(vi.mocked(chooseFinalBlow)).toHaveBeenCalledTimes(1);
   });
 
+  it('its strike clock stays on show when its window opens from the stack loop (the player\'s closing pass resolves the stack)', async () => {
+    vi.mocked(chooseFinalBlow).mockImplementation((s, uid) => finalBlowPlan(s, uid));
+    // The player's Ignite at Willow on the stack, Willow to answer (5 WP: the Ignite leaves 3).
+    let s = setSide(localGame(HUMAN), HUMAN, { wp: 3, lands: [], hand: cards('ignite', HUMAN, 1, 9100) });
+    s = setSide(s, BOT, { wp: 5, lands: cards('landscape', BOT, 1, 9200), hand: cards('ignite', BOT, 1, 9300) });
+    const start: GameState = { ...cast(s, HUMAN, 'c9100'), priorityPlayer: BOT };
+    const { lc, el, sent, arrive } = openLocal(localGame(HUMAN));
+    // Stands in for the engine: the player's closing pass resolves the Ignite, Willow
+    // has hit zero and its window opens.
+    engine.after = (next, by, action) => (by === HUMAN && action.t === 'passPriority' && next.stack.length === 0
+      ? openWindow(setSide(next, BOT, { wp: 0 }), BOT)
+      : null);
+    arrive(start);
+
+    await vi.advanceTimersByTimeAsync(1_200); // Willow passes over the Ignite
+    expect(lc.state.priorityPlayer).toBe(HUMAN);
+    click(q(el, '#btn-pass-in-stack'));
+    await settle(); // the stack loop resolves the stack into Willow's window and ends
+    expect(lc.state.finalBlow).toEqual({ uid: BOT, both: false });
+    expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 2s · bot');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 1s · bot');
+    await vi.advanceTimersByTimeAsync(200);
+    expect(moves(sent, BOT)).toEqual([
+      { t: 'passPriority' },
+      { t: 'sacrificeLandscape', cardId: 'c9200' },
+      { t: 'playCard', cardId: 'c9300', target: 'opponent' },
+    ]);
+  });
+
   it('no plan: after its think delay Willow passes, which declines (and its turn does not run)', async () => {
     const { sent, arrive } = openLocal(localGame(BOT));
     arrive(openWindow(botAtZero(localGame(BOT)), BOT));
