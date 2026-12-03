@@ -210,7 +210,7 @@ export class BotGameScreen {
     this.opponentName = opts.opponentName ?? 'Opponent';
     this.gameState = this.ctl.state;
     // A game handed over with both Ancients chosen (online: a rejoin) skips the picker.
-    if (isStarted(this.gameState) || this.gameState.winner || this.gameState.aborted) this.gamePhase = 'playing';
+    if (isStarted(this.gameState) || this.gameState.winner || this.gameState.aborted || this.noContest !== null) this.gamePhase = 'playing';
     this.unsubscribe = this.ctl.subscribe((u) => this.onUpdate(u));
     // Initialize hand order
     this.handOrder = getPlayerState(this.gameState, this.viewerUid).hand.map(c => c.id);
@@ -269,9 +269,11 @@ export class BotGameScreen {
   private setState(): void {
     const newState = this.ctl.state;
     const myUid = this.viewerUid;
-    // Online the picker closes once both Ancients are in (or the match ended).
+    // Online the picker closes once both Ancients are in, or the match ended (a
+    // no contest included, e.g. a void because an Ancient was never picked), so
+    // renderGame draws the result with its Return to Lobby.
     if (this.online && this.gamePhase === 'ancient-selection'
-        && (isStarted(newState) || newState.winner || newState.aborted)) {
+        && (isStarted(newState) || newState.winner || newState.aborted || this.noContest !== null)) {
       this.gamePhase = 'playing';
     }
     const oldHand = getPlayerState(this.gameState, myUid).hand.map(c => c.id);
@@ -1705,8 +1707,8 @@ export class BotGameScreen {
         </div>
       </div>
 
-      ${gs.winner ? this.buildWinOverlay(gs.winner, myUid) : ''}
-      ${!gs.winner && (this.noContest !== null || gs.aborted) ? this.buildNoContestOverlay() : ''}
+      ${gs.winner && this.noContest === null ? this.buildWinOverlay(gs.winner, myUid) : ''}
+      ${this.noContest !== null || (!gs.winner && gs.aborted) ? this.buildNoContestOverlay() : ''}
       ${this.botRunning && !this.waitingOnPlayer ? `<div class="bot-thinking">🤖 Bot thinking...</div>` : ''}
 
       ${this.buildStackPopup(gs, myUid)}
@@ -2088,7 +2090,9 @@ export class BotGameScreen {
   /**
    * Online: the match ended with no result (a void or dispute, CONTRACT.md §6.6,
    * or a game called off before both Ancients were chosen). Nothing is accepted
-   * afterwards; the only way on is back to the lobby.
+   * afterwards; the only way on is back to the lobby. A no contest that arrives
+   * after the ending move overrides the state's winner: this overlay is drawn
+   * instead of the win overlay.
    */
   private buildNoContestOverlay(): string {
     const why = this.noContest ?? 'The game ended before it started.';
