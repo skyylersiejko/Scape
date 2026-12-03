@@ -216,6 +216,15 @@ describe.skipIf(!DB_EMU)('pairing: matches/{mid}/meta + mm/q claims + active loc
       await assertFails(s.as(b).ref(`matches/${m}/meta/at`).set(TS));
       await assertFails(s.as(a).ref(`matches/${m}/meta`).remove());
     });
+
+    it("denied: a pairing update that also claims a third player's queue entry", async () => {
+      const { a, b, c } = cast();
+      await queued(a, b, c);
+      const m = newMid();
+      await assertFails(upd(s.as(a), { ...pair(m, a, b), [`mm/q/${c}/claim`]: { by: a, m } }));
+      expect(await s.get(`mm/q/${c}/claim`)).toBeNull();
+      expect(await s.get(`matches/${m}`)).toBeNull();
+    });
   });
 
   describe('claim races: exactly one wins', () => {

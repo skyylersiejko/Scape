@@ -176,6 +176,24 @@ describe.skipIf(!DB_EMU)('matches/{mid}/result', () => {
       await assertFails(s.as(g4.a).ref(claimPath(g4.m)).set(noreveal(g4.a, g4.a)));
     });
 
+    it('denied: after a void or a dispute, or together with a dispute', async () => {
+      const g1 = await handshake(L.revealMs + SKEW, ['a']);
+      await s.put(voidPath(g1.m), { why: 'stale', by: g1.b, at: Date.now() });
+      await assertFails(s.as(g1.a).ref(claimPath(g1.m)).set(noreveal(g1.a, g1.a)));
+      const g2 = await handshake(L.revealMs + SKEW, ['a']);
+      await s.put(disputePath(g2.m, g2.b), { seq: 0, why: 'reveal', at: Date.now() });
+      await assertFails(s.as(g2.a).ref(claimPath(g2.m)).set(noreveal(g2.a, g2.a)));
+      const g3 = await handshake(L.revealMs + SKEW, ['a']);
+      await assertFails(
+        upd(s.as(g3.a), {
+          [claimPath(g3.m)]: noreveal(g3.a, g3.a),
+          [disputePath(g3.m, g3.a)]: { seq: 0, why: 'reveal', at: TS },
+        }),
+      );
+      expect(await s.get(`matches/${g3.m}/result`)).toBeNull();
+      await assertSucceeds(s.as(g3.a).ref(claimPath(g3.m)).set(noreveal(g3.a, g3.a)));
+    });
+
     it('denied: once the log has started (a head exists)', async () => {
       const { a, b, m } = await match('started', { at: { committed: ago(L.revealMs + SKEW) } });
       await s.put(`matches/${m}/setup/r/${b}`, null);

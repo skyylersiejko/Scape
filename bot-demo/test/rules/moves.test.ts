@@ -69,6 +69,21 @@ describe.skipIf(!DB_EMU)('matches/{mid}/head + actions/{key}', () => {
       await assertFails(upd(s.as(a), startUpdate(m, a, a, dig('start'), TS)));
       await assertFails(upd(s.as(b), startUpdate(m, b, a, dig('start'), TS)));
       expect(await head(m)).toBeNull();
+      // Only b's pick exists.
+      const g = await match('revealed');
+      await assertSucceeds(upd(s.as(g.b), pickUpdate(g.m, g.b, ANC_B, TS)));
+      await assertFails(upd(s.as(g.a), startUpdate(g.m, g.a, g.a, dig('start'), TS)));
+      await assertFails(upd(s.as(g.b), startUpdate(g.m, g.b, g.a, dig('start'), TS)));
+      expect(await head(g.m)).toBeNull();
+    });
+
+    it('denied: an action logged with the start marker (n 0 at s000000)', async () => {
+      const { a, m } = await match('picked');
+      const zero = { n: 0, by: a, t: 'passPriority', a: payload('passPriority'), at: TS, h: dig('start') };
+      await assertFails(upd(s.as(a), { ...startUpdate(m, a, a, dig('start'), TS), [`matches/${m}/actions/s000000`]: zero }));
+      expect(await head(m)).toBeNull();
+      expect(await s.get(`matches/${m}/actions`)).toBeNull();
+      await assertSucceeds(upd(s.as(a), startUpdate(m, a, a, dig('start'), TS)));
     });
 
     it("denied: seq not 0, toAct '' or an outsider, by another player, a client clock, a bad digest, extra fields", async () => {
@@ -171,6 +186,7 @@ describe.skipIf(!DB_EMU)('matches/{mid}/head + actions/{key}', () => {
       await assertFails(upd(s.as(a), move(m, 1, a, b, { h: 'h'.repeat(17) })));
       await assertFails(upd(s.as(a), move(m, 1, b, b))); // action and head by b, written by a
       await assertFails(upd(s.as(a), move(m, 1, a, b, { headBy: b })));
+      await assertFails(upd(s.as(a), move(m, 1, b, b, { headBy: a }))); // the action by b, the head by a
       await assertFails(upd(s.as(a), move(m, 1, a, b, { at: Date.now() - SKEW })));
       await assertFails(upd(s.as(a), move(m, 1, a, b, { at: Date.now() - SKEW, headAt: TS })));
       await assertFails(upd(s.as(a), move(m, 1, a, b, { at: TS, headAt: Date.now() + SKEW })));

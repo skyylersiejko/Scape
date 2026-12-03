@@ -188,6 +188,18 @@ describe.skipIf(!DB_EMU)('mm/q/{uid} (casual queue)', () => {
       await assertFails(s.as(u).ref(`${q(u)}/claim`).set({ by: u, m: newMid() }));
       expect(await s.get(`${q(u)}/claim`)).toEqual({ by: x, m });
     });
+
+    it('denied: a claim naming a match that already exists, even by its creator for one of its players', async () => {
+      const [u, x] = [uid('q'), uid('q')];
+      const m = newMid();
+      await s.put(`matches/${m}/meta`, { a: x, b: u, mode: 'casual', v: V, at: Date.now() });
+      await assertSucceeds(s.as(u).ref(q(u)).set(entry()));
+      await assertSucceeds(s.as(x).ref(q(x)).set(entry()));
+      await assertFails(s.as(x).ref(`${q(u)}/claim`).set({ by: x, m }));
+      await assertFails(s.as(x).ref(`${q(x)}/claim`).set({ by: x, m }));
+      expect(await s.get(`${q(u)}/claim`)).toBeNull();
+      expect(await s.get(`${q(x)}/claim`)).toBeNull();
+    });
   });
 
   describe('read', () => {
