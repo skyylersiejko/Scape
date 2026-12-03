@@ -33,6 +33,8 @@ describe('CONTRACT.md stays in step with contract.ts', () => {
       EVOLVE_MAX_WP: C.EVOLVE_MAX_WP,
       DISPUTE_WHY_MAX_LEN: C.DISPUTE_WHY_MAX_LEN,
       ACTION_KEY_MAX_SEQ: C.ACTION_KEY_MAX_SEQ,
+      LOBBY_QUERY_MAX: C.LOBBY_QUERY_MAX,
+      QUEUE_QUERY_MAX: C.QUEUE_QUERY_MAX,
     };
     const expected = { PROTOCOL_VERSION: C.PROTOCOL_VERSION, ...C.LIMITS, ...fixed };
     const expectedTest = { PROTOCOL_VERSION: C.PROTOCOL_VERSION, ...C.TEST_LIMITS, ...fixed };

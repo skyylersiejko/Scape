@@ -14,13 +14,20 @@
 // orderByChild('on').equalTo(true).limitToFirst(<= 200).
 
 import type { DataSnapshot } from 'firebase/database';
-import { PRESENCE_ROOT, PRESENCE_STATUSES, isUid, presencePath, type PresenceStatus } from './contract';
+import {
+  LOBBY_QUERY_MAX,
+  PRESENCE_ROOT,
+  PRESENCE_STATUSES,
+  isUid,
+  presencePath,
+  type PresenceStatus,
+} from './contract';
 import type { FirebaseClient } from './firebase';
 
 /** contract.ts PRESENCE_ROOT. */
 export const PRESENCE_PATH = PRESENCE_ROOT;
-/** Upper bound for the online query (D2 §2.2 allows at most 200). */
-export const ONLINE_QUERY_LIMIT = 200;
+/** Upper bound for the online query: contract.ts LOBBY_QUERY_MAX, 200 (the rules allow no more). */
+export const ONLINE_QUERY_LIMIT = LOBBY_QUERY_MAX;
 /** Names longer than this are cut when read back. */
 export const PRESENCE_NAME_MAX = 24;
 

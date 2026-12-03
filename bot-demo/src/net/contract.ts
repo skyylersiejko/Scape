@@ -110,6 +110,14 @@ export const EVOLVE_MAX_WP = 99;
 export const DISPUTE_WHY_MAX_LEN = 64;
 
 // ---------------------------------------------------------------------------
+// Query caps: the largest limitToFirst(n) the rules allow on the two list reads.
+
+/** The lobby's online query on presence: orderByChild('on').equalTo(true).limitToFirst(n). */
+export const LOBBY_QUERY_MAX = 200;
+/** The matchmaking query on mm/q: orderByChild('at').limitToFirst(n). */
+export const QUEUE_QUERY_MAX = 100;
+
+// ---------------------------------------------------------------------------
 // Identifier and value formats. The rules use the same formats.
 
 /** Firebase Auth uids: 1-128 ASCII letters or digits (test uids such as 'p1' fit). */

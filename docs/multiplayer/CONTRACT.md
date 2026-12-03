@@ -7,6 +7,7 @@ Protocol version 1. Written Thu 3 Dec 2026 by the `contract` agent (Phase 0, Wav
 | Code | `bot-demo/src/net/contract.ts` (paths, keys, shapes, limits, update builders), `bot-demo/src/game/actions/parse.ts` (action validation and encoding) |
 | Tests | `bot-demo/test/contract/` (the doc-sync test keeps the three machine-readable tables below equal to the code) |
 | Rules evidence | The rules spike's verdict, `bot-demo/tools/rules/spike/VERDICT.md` on branch `p0/spike`: GO, every check passed on the RTDB emulator |
+| Rules | `database.rules.json`, generated from `contract.ts` by `bot-demo/tools/rules/`, tested in `bot-demo/test/rules/`. Its README (`bot-demo/tools/rules/README.md`) explains each rule and lists where the rules are stricter than this document first said; §4 now states all of those. |
 | Precedence | For Phase 0 this document wins over the research drafts (D2, D3). Change it together with the code, and bump `PROTOCOL_VERSION` for anything incompatible (§11). |
 
 Phase 0 goal: two players open Scape, enter an online lobby, press **Play Online**, are paired, and play a complete match, with reloads, disconnects and timeouts handled. It runs on the free Spark plan: Realtime Database (RTDB) and Anonymous Auth, no Cloud Functions. Clients are trusted to run the same engine; the security rules enforce everything they can. **Play vs Willow** is local and does not touch anything in this document.
@@ -77,6 +78,8 @@ Phase 0 hard-codes these in the rules and the client. The names are D2 §2.3's `
 | `EVOLVE_MAX_WP` | 99 | 99 | WP | none (fixed by the protocol) | `parseAction` | Largest `wp` an `evolve` action may carry; the engine checks the real bound. |
 | `DISPUTE_WHY_MAX_LEN` | 64 | 64 | characters | none (fixed by the protocol) | rules | Longest `why` in a dispute; every dispute reason fits. |
 | `ACTION_KEY_MAX_SEQ` | 999999 | 999999 | seq | none (fixed by the protocol) | path builders | Largest seq a 6-digit action key holds; `maxSeq` must not exceed it. |
+| `LOBBY_QUERY_MAX` | 200 | 200 | rows | none (fixed by the protocol) | rules, clients | Largest `limitToFirst(n)` of the lobby's online query on `presence` (§4.1). |
+| `QUEUE_QUERY_MAX` | 100 | 100 | entries | none (fixed by the protocol) | rules, clients | Largest `limitToFirst(n)` of the matchmaking query on `mm/q` (§4.2). |
 <!-- contract-constants:end -->
 
 Invariants (tested): `turnMs = turnShownMs + turnGraceMs` in both columns; `maxSeq <= ACTION_KEY_MAX_SEQ`; every timer that `onlineGameConfig()` uses in play (priority, blocks, early) is at most `turnShownMs`, so the engine never rejects a timeout claim that the rules allow. With the production values, `onlineGameConfig()` equals `defaultGameConfig(true)` of `game/pending.ts` (priority and blocks 30000, early 10000, pregame 60000, abandonMs 90000, afkLimit 3, strictWasp true).
@@ -130,9 +133,10 @@ The path builders throw on a malformed uid, mid or seq, so bad data can never ad
 `{on: boolean, at: number, n: string, st?: 'lobby' | 'queue' | 'match' | 'willow'}`
 
 - **Write:** `auth.uid === $uid`; never deleted (`newData.exists()`); `on` is a boolean; `at === now`; `n` matches `/^Guest-[0-9]{1,6}$/`; `st` is absent or one of the four statuses; no other children. The rule reads nothing that changes during a session, so the onDisconnect write still passes when it fires (fact 3).
+- **Row shapes:** a row has `on`, `at` and `n` (and maybe `st`), or it is an offline **fragment** with no `n` and no `st` whose `on` is not `true`, such as `{on: false, at}`. The emulator checks an armed `onDisconnect().update()` child by child when it is armed (first `{on: false}`, then `{at}`, each merged with the stored row), and the client arms it before its first `set()`, so the rule must accept the fragment; for the same reason no presence rule compares two children of the row. A fragment is never online, so it never shows in the lobby query and never satisfies pairing's `presence/{b}/on === true` (§4.4).
 - **Client:** whenever `.info/connected` turns true, first `onDisconnect(presence/{me}).update({on: false, at: serverTimestamp()})`, then `set(presence/{me}, {on: true, at: serverTimestamp(), n, st})`. `update` keeps `n` and `st`, so the fired write still validates. A status change is `update(presence/{me}, {st, at: serverTimestamp()})`; `at` is the time of the last write.
 - **Self-heal:** listen to your own `presence/{me}` and, while connected, write `on: true` again whenever it reads `on: false`. A late onDisconnect from an earlier, silently dropped connection can fire after you have reconnected (fact 3).
-- **Read:** any signed-in user may read one `presence/{uid}`. The lobby list is the query `orderByChild('on').equalTo(true).limitToFirst(n)`, `n ≤ 200`, on `presence` (`.indexOn: ["on"]`). The opponent's display name comes from here.
+- **Read:** any signed-in user may read one `presence/{uid}`. The lobby list is the query `orderByChild('on').equalTo(true).limitToFirst(n)`, `n ≤ LOBBY_QUERY_MAX` (200), on `presence` (`.indexOn: ["on"]`). The opponent's display name comes from here.
 
 ### 4.2 `mm/q/{uid}`: the casual quick-match queue
 
@@ -142,14 +146,14 @@ The path builders throw on a malformed uid, mid or seq, so bad data can never ad
 - **Leave:** the owner may always delete its own entry (also through `onDisconnect().remove()`).
 - **Stale delete:** anyone signed in may delete an existing entry when its owner's presence is not on (`presence/{uid}` missing, or its `on` is not `true`) and `now - data.at >= queueStaleMs`.
 - **Claim slot `mm/q/{uid}/claim`:** written once (`!data.exists()`), only in the pairing update (§6.2): `newData.by === auth.uid`; `newData.m` is a string with the mid format (check this before building paths from it); root `mm/q/{uid}` exists with `v === PROTOCOL_VERSION` and still exists in NR; root `matches/{m}/meta` does not exist and NR `matches/{m}/meta/a === auth.uid`, with NR `meta/a` or `meta/b` equal to `$uid`; children are exactly `by` and `m`. A claim is never edited; it disappears with its entry.
-- **Read:** signed-in users, only as `orderByChild('at').limitToFirst(n)`, `n ≤ 100`, on `mm/q` (`.indexOn: ["at"]`); the owner may also read `mm/q/{uid}`.
+- **Read:** signed-in users, only as `orderByChild('at').limitToFirst(n)`, `n ≤ QUEUE_QUERY_MAX` (100), on `mm/q` (`.indexOn: ["at"]`); the owner may also read `mm/q/{uid}`.
 
 ### 4.3 `active/{uid}`: one match per player
 
 A mid string.
 
 - **Set:** only in the pairing update: `!data.exists()`; `newData` is a string with the mid format, naming a match created in this update (root `matches/{m}/meta` absent, NR present) whose NR `a === auth.uid` and whose NR `a` or `b` is `$uid`.
-- **Clear (delete only):** by `$uid` or by the other participant of the match `data.val()`, once root `matches/{data}/result/claim`, `…/void` or `…/dispute` exists, or when `matches/{data}/meta` does not exist. Never edited.
+- **Clear (delete only):** by `$uid` or by the other participant of the match `data.val()`, once NR `matches/{data}/result/claim`, `…/void` or `…/dispute` exists (so also in the same update that writes it), or when root `matches/{data}/meta` does not exist. Never edited.
 - **Read:** the owner only.
 
 ### 4.4 `matches/{mid}/meta`
@@ -171,7 +175,7 @@ All three are written by the owner (`auth.uid === $uid`), who must be a particip
 
 `{on: boolean, at: number}`. Written by the owner, a participant; `on` boolean; `at === now`; never deleted; no other children. The rule reads only the match meta, which never changes, so the onDisconnect write passes when it fires.
 
-- **Client:** on every connect, `onDisconnect(ref).set({on: false, at: serverTimestamp()})`, then `set(ref, {on: true, at: serverTimestamp()})`. Leaving the match screen while connected writes `{on: false, at}`, which starts the abandon clock. **Self-heal** as in §4.1, while on the match screen.
+- **Client:** on every connect, `onDisconnect(ref).set({on: false, at: serverTimestamp()})`, then `set(ref, {on: true, at: serverTimestamp()})`. Arm `set()`, not `update()`: an armed `update()` is checked child by child (§4.1), and `{on: false}` merged with the stored row does not pass this row's check (`on` and `at`, with `at === now`). Leaving the match screen while connected writes `{on: false, at}`, which starts the abandon clock. **Self-heal** as in §4.1, while on the match screen.
 - `at` is the time of the last change: for a disconnect, the moment the server noticed it, which for a silent network drop comes after a delay (fact 3). `abandonMs` counts from there.
 
 ### 4.7 `matches/{mid}/head`
@@ -185,18 +189,19 @@ Every head write: participant; `by === auth.uid`; `at === now`; `seq` is a numbe
   - `seq === data.seq + 1` and `seq <= maxSeq`;
   - root `actions/{KEY(seq)}` does not exist and NR `actions/{KEY(seq)}` does, and `h === NR actions/{KEY(seq)}/h`;
   - `toAct === ''` exactly when NR `result/claim` exists with `seq` equal to this seq: a move that ends the game carries its claim;
+  - a `concede` or `claimAbandon` move always ends the game: `toAct === ''`, with its claim in the same update;
   - and the writer is allowed:
-    1. `data.toAct === auth.uid` (the pending player, any action); or
+    1. `data.toAct === auth.uid` (the pending player, any action except `claimAbandon`, which needs 4 from the pending player too); or
     2. `T === 'concede'` (either player, any time); or
     3. `T === 'claimTimeout'`, `data.toAct` is the other player, and `now - data.at >= turnMs`; or
-    4. `T === 'claimAbandon'`, and root `matches/{mid}/presence/{other}` exists with `on === false` and `now - at >= abandonMs` (guard with `exists()`: a missing node never allows an abandon claim).
+    4. `T === 'claimAbandon'`, whoever writes it, and **ABANDON_OK**: root `matches/{mid}/presence/{other}` has `on === false` and a numeric `at` with `now - at >= abandonMs`. A missing presence row never qualifies (the rule guards it first), and a move needs a head, so there is no abandon claim before the start marker.
 
 ### 4.8 `matches/{mid}/actions/{key}`
 
 `{n: number, by: uid, t: ActionType, a: string, at: number, h: string}`, exactly these children. The key is `actionKey(n)`.
 
-- **Write once** (`!data.exists()`, never deleted), by a participant: `n` is a number and `$key === KEY(n)`, where `KEY(x)` = `'s' + (x < 10 ? '00000' : x < 100 ? '0000' : x < 1000 ? '000' : x < 10000 ? '00' : x < 100000 ? '0' : '') + x` (the spike's verified ternary; the generator emits it as a macro and the head rule uses it too); `n >= 1` and `n === NR head/seq`; `by === auth.uid`; `at === now` (so `at === NR head/at`); `t` is a string of 1–32 characters; `a` is a string of 1–`actionMaxLen` characters; `h === NR head/h`.
-- **Should** (if a computed `beginsWith` argument works): `a.beginsWith('{"t":"' + t + '"')`, which ties `t` to the payload. Peers check it either way (§6.6).
+- **Write once** (`!data.exists()`, never deleted), by a participant: `n` is a number and `$key === KEY(n)`, where `KEY(x)` = `'s' + (x < 10 ? '00000' : x < 100 ? '0000' : x < 1000 ? '000' : x < 10000 ? '00' : x < 100000 ? '0' : '') + x` (the spike's verified ternary; the generator emits it as a macro and the head rule uses it too); `n >= 1` and `n === NR head/seq`; `by === auth.uid`; `at === now` (so `at === NR head/at`); `t` is one of `ACTION_TYPES`; `a` is a string of 1–`actionMaxLen` characters; `h === NR head/h`.
+- **`a` begins with `{"t":"<t>"`:** `a.beginsWith('{"t":"' + t + '"')`, which ties `t` to the payload (`encodeAction` writes `t` first). The computed argument works on the emulator. Peers check `t` against the decoded action too (§6.6).
 - The head rule makes the action and the head inseparable: either one without the other is rejected. Before the start marker no head exists, so `n === NR head/seq` is simply false.
 - The log reads as an object keyed `s000001 …`; `actionEntries()` turns it into sorted `[n, entry]` pairs. Catch-up ranges use `orderByKey().startAt(actionKey(n))`.
 
@@ -204,21 +209,23 @@ Every head write: participant; `by === auth.uid`; `at === now`; `seq` is a numbe
 
 Nothing under `result` is ever edited or deleted. Every write is by a participant, once (`!data.exists()`).
 
-**`claim`** = `{w, why, by, at, seq?, h?}`: `by === auth.uid`; `at === now`; `w` is `a` or `b`; root has no `void` and no `dispute`; then one of:
+**`claim`** = `{w, why, by, at, seq?, h?}`: `by === auth.uid`; `at === now`; `w` is `a` or `b`; no `void` and no `dispute`, on root or in the same update (NR); then one of:
 
-- **Log-based** (`why` is `game`, `concede`, `afk` or `abandon`), written in the same update as the move that ended the game: `seq` is a number equal to NR `head/seq`; root `actions/{KEY(seq)}` absent and NR present; `h === NR head/h`; NR `head/toAct === ''`. With `T` = NR `actions/{KEY(seq)}/t`: `why === 'concede'` exactly when `T === 'concede'`, and then `w !== auth.uid`; `why === 'abandon'` exactly when `T === 'claimAbandon'`, and then `w === auth.uid`; `why === 'afk'` needs `T === 'claimTimeout'`.
+- **Log-based** (`why` is `game`, `concede`, `afk` or `abandon`), written in the same update as the move that ended the game: `seq` is a number equal to NR `head/seq`; root `actions/{KEY(seq)}` absent and NR present; `h === NR head/h`; NR `head/toAct === ''`. With `T` = NR `actions/{KEY(seq)}/t`: `why === 'concede'` exactly when `T === 'concede'`, and then `w !== auth.uid`; `why === 'abandon'` exactly when `T === 'claimAbandon'`, and then `w === auth.uid` and ABANDON_OK (§4.7); `why === 'afk'` needs `T === 'claimTimeout'` and `w !==` root `head/toAct`: the idle player, who was pending before the move, is never named the winner.
 - **`noreveal`** (setup forfeit, no `seq` or `h`): root head absent; `w === auth.uid`; root `setup/c/{a}` and `setup/c/{b}` exist (guard both before reading their `at`); root `setup/r/{auth.uid}` exists and `setup/r/{other}` does not; `now - max(c/{a}/at, c/{b}/at) >= revealMs` (the max is a ternary).
 
 **`ok/{uid}`** = a number, `=== now`: `auth.uid === $uid`; root `claim` exists and `claim.by !== $uid`.
 
-**`dispute/{uid}`** = `{seq, why, at}`: `auth.uid === $uid`; root has no `void`; the claim, if one exists, is not final (FINAL below); `seq` is an integer `0 … maxSeq`; `why` is one of `DISPUTE_WHYS` (length ≤ `DISPUTE_WHY_MAX_LEN`); `at === now`. A dispute ends the match as no contest. It is never rate-limited in Phase 0 (casual matches have nothing to gain).
+**`dispute/{uid}`** = `{seq, why, at}`: `auth.uid === $uid`; no `void`, on root or in the same update; the claim, if one exists, is not final (FINAL below); `seq` is an integer `0 … maxSeq`; `why` is one of `DISPUTE_WHYS` (length ≤ `DISPUTE_WHY_MAX_LEN`); `at === now`. A dispute ends the match as no contest. It is never rate-limited in Phase 0 (casual matches have nothing to gain).
 
-**`void`** = `{why, by, at}`: `by === auth.uid`; `at === now`; root has no `claim` and no `dispute`; then one of:
+**`void`** = `{why, by, at}`: `by === auth.uid`; `at === now`; no `claim` and no `dispute`, on root or in the same update; then one of:
 
 - `noshow`: NR `setup/c/{auth.uid}` exists (the voider may commit in the same update), root `setup/c/{other}` does not, and `now - meta/at >= noShowMs`;
 - `noancient`: root `setup/r/{a}` and `setup/r/{b}` exist (guard both before reading their `at`), NR `setup/anc/{auth.uid}` exists, root `setup/anc/{other}` does not, and `now - max(r/{a}/at, r/{b}/at) >= ancientMs`;
 - `stale`: `now - meta/at >= staleMatchMs`;
 - `maxseq`: root `head` exists and `head/seq >= maxSeq`.
+
+In short, a claim or a void is written only while the result has no claim, void or dispute, counting the same update; a dispute only while it has no void, counting the same update, and no final claim.
 
 **FINAL** (used by the dispute rule; clients use `matchOutcome()`, which mirrors it). With `C` = the claim and `O` = the other participant of `C.by`: a claim exists, no dispute exists, and one of:
 
@@ -457,3 +464,4 @@ Local Willow games keep master's behaviour; online games (`ctx.online === true`)
 ## 14. Changelog
 
 - **v1, Thu 3 Dec 2026** (`contract` agent): first version, updated the same day with the rules spike's verdict (GO): its verified facts replace the provisional spike caveats; the action log uses `s` + 6-digit keys (`actionKey(n)`) instead of integer keys; rule prose guards possibly-missing data with `exists()`; presence states the onDisconnect re-check, silent drops and the client self-heal. Changes from D2: Phase 0 is casual only (no ratings, no `/config` reads; limits hard-coded); a start marker at head seq 0 written with the second pick, so every move follows the same turn rule and the first move's timeout is rule-checked; no queue heartbeat and no rating `r` in queue entries; Ancient picks carry `at`; `noancient` is a no-contest void (D3 R7) and a `maxseq` void exists; the ending move and its claim go in one update, and FINAL needs the opponent's ok, their absence for `abandonMs`, or `confirmMs` while they are online (the critique's fix); concede, timeout and abandon claims are cross-checked against the ending action's type; `turnMs` 45 s is split into the shown 30 s plus 15 s of grace; the action type at `actions/{key}/t` uses this vocabulary's names (`claimTimeout`, not D2's `timeout`) and is up to 32 characters; presence carries the guest name. Reconciled the same day with the engine branches, whose behaviour wins: the replenish and draw timer is `earlyMs` (10 s, `defaultGameConfig(true)`), not `turnShownMs`; `END_REASONS` and `claimWhyFor()` follow the reducer's `endReason`; §6.8 follows the reducer's pending kinds, defaults and AFK counting; `claimAbandon` is refused before both picks; the seed is 16 bytes (`rng.ts`); `h` is the timeless digest; genesis carries no `v` field.
+- **v1, Thu 3 Dec 2026** (`integrate` agent): recorded what the generated rules enforce beyond the first text (`bot-demo/tools/rules/README.md`). Every honest client already passes these, so `PROTOCOL_VERSION` stays 1. Lobby presence accepts an offline fragment `{on: false, at}` without `n` or `st`, because the emulator checks an armed `onDisconnect().update()` child by child (§4.1; match presence therefore arms `set()`, §4.6). A `concede` or `claimAbandon` move must end the game, with its claim in the same update (§4.7). `claimAbandon` needs ABANDON_OK whoever writes it, the pending player too; a missing presence row never qualifies, and no abandon claim exists before the start marker (§4.7, §4.9). An `afk` claim cannot name the idle player as the winner (§4.9). `t` must be one of `ACTION_TYPES`, and `a` must begin with `{"t":"<t>"`, no longer a "should" (§4.8). Claims, voids and disputes exclude each other within one update too, not only on root (§4.9). `active/{uid}` may be cleared in the same update as the result (§4.3). Added `LOBBY_QUERY_MAX` (200) and `QUEUE_QUERY_MAX` (100), the query caps the rules hard-code, to `contract.ts` and §3.
