@@ -73,7 +73,6 @@ export interface ClaimerOptions {
 }
 
 export class Claimer {
-  private plan: ClaimPlan | null = null;
   private readonly keys = new Map<string, KeyState>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
@@ -87,7 +86,6 @@ export class Claimer {
   /** The claim wanted now, or null. Submits it when due; otherwise sleeps until it is. */
   set(plan: ClaimPlan | null): void {
     this.clearTimer();
-    this.plan = plan;
     if (this.stopped || !plan) return;
     const k = this.stateOf(plan.key);
     if (k.done || k.inFlight) return;
@@ -97,25 +95,9 @@ export class Claimer {
     else this.sleep(wait);
   }
 
-  /**
-   * Server time of the next attempt at the current claim: its due time (or the
-   * retry time), the current time while one is in flight, null when there is
-   * no claim or its key is finished.
-   */
-  nextAt(): number | null {
-    const plan = this.plan;
-    if (!plan || this.stopped) return null;
-    const k = this.keys.get(plan.key);
-    if (!k) return plan.at;
-    if (k.done) return null;
-    if (k.inFlight) return this.session.serverNow();
-    return Math.max(plan.at, k.retryAt);
-  }
-
   /** Stops for good: no more attempts, and results still in flight are ignored. */
   stop(): void {
     this.stopped = true;
-    this.plan = null;
     this.clearTimer();
   }
 

@@ -10,8 +10,13 @@
 //   resilience.dispose();      // leaving the match screen
 //   await session.dispose();
 //
-// Attach before or after start(): the watchers follow the session's changes
-// and act only in play. They render nothing and never disconnect anything.
+// Attach at any point after the session is constructed, before or after
+// start(): the watchers follow the session's changes and act only while its
+// phase is 'playing'. The result has dispose(), so `(s) => attachResilience(s,
+// {client})` fits OnlineMatchController's attach option. While attached, these
+// watchers send every online claimTimeout (the viewer's own, early steps
+// included, and the waiting player's): no screen timer may send one too. They
+// render nothing and never disconnect anything.
 import { watchAbandon, NO_ABANDON, type AbandonSession, type AbandonView, type AbandonWatch } from '../abandon';
 import {
   watchTurnDeadlines, NO_TURN_DEADLINE, type TurnDeadlineSession, type TurnDeadlineView, type TurnDeadlines,
@@ -53,9 +58,11 @@ export interface Resilience {
 }
 
 /**
- * Attaches the turn deadlines (§6.8) and the abandon claim (§6.9) to a running
- * session. Pass `client`, the session's FirebaseClient, so the watchers re-arm
- * when the server time offset changes.
+ * Attaches the turn deadlines (§6.8) and the abandon claim (§6.9) to a
+ * session. Safe at any point after the session is constructed, in any phase
+ * (they act only in 'playing'), and harmless after the match ended or the
+ * session was disposed. Pass `client`, the session's FirebaseClient, so the
+ * watchers re-arm when the server time offset changes.
  */
 export function attachResilience(session: ResilienceSession, options: ResilienceOptions = {}): Resilience {
   const log = options.logger ?? console;
