@@ -1,15 +1,16 @@
 // Turn deadlines and the automatic claimTimeout (CONTRACT.md §6.8) on a fake
-// session and fake timers. The race against the real submit guard is in the
-// emulator suite.
+// session and fake timers, including the viewer's own AFK-ending claim held
+// while the abandon claim is pending. The race against the real submit guard
+// is in the emulator suite; both watchers together are in attach.test.ts,
+// afk-hold.test.ts and attach-order.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TEST_LIMITS as L } from '../../../src/net/contract';
 import { DEADLINE_MARGIN_MS, DEADLINE_MAX_TRIES, DEADLINE_RETRY_MS } from '../../../src/match/online/session';
 import {
   EARLY_AUTO_CLAIM_MS, NO_TURN_DEADLINE, planTurnDeadline, watchTurnDeadlines, type TurnDeadlineInput,
-  type TurnDeadlineView,
+  type TurnDeadlineOptions, type TurnDeadlineView,
 } from '../../../src/match/online/deadlines';
 import { MAX_SLEEP_MS } from '../../../src/match/online/resilience/claimer';
-import type { WatchOptions } from '../../../src/match/online/resilience/watch';
 import {
   FAIL, FakeSession, FakeVisibility, OK, T0, fakeClockChanges, headOf, play, quietLog, startState,
 } from './fixtures';
@@ -20,6 +21,14 @@ const s1 = play(s0, first, { t: 'advancePhase' }, T0);
 const s2 = play(s1, first, { t: 'advancePhase' }, T0);
 /** play2: the same player is still pending after their own move. */
 const s3 = play(s2, first, { t: 'advancePhase' }, T0);
+/**
+ * The first player's own claimed timeouts from S0: replenish and draw (early,
+ * never counted), then play1 and play2 (one strike each). At t4 (the end step)
+ * the next own claim is the third strike, which ends the match by AFK.
+ */
+const t2 = play(play(s0, first, { t: 'claimTimeout' }, T0), first, { t: 'claimTimeout' }, T0);
+const t3 = play(t2, first, { t: 'claimTimeout' }, T0);
+const t4 = play(t3, first, { t: 'claimTimeout' }, T0);
 
 const RETRY = DEADLINE_RETRY_MS + DEADLINE_MARGIN_MS;
 const WAITING_AT = L.turnMs + DEADLINE_MARGIN_MS;
@@ -27,7 +36,7 @@ const WAITING_AT = L.turnMs + DEADLINE_MARGIN_MS;
 /** Lets settled submit replies run their callbacks. */
 const flush = () => vi.advanceTimersByTimeAsync(0);
 
-function watch(session: FakeSession, extra: WatchOptions = {}) {
+function watch(session: FakeSession, extra: TurnDeadlineOptions = {}) {
   const log = quietLog();
   const w = watchTurnDeadlines(session, { visibility: null, clockChanges: null, logger: log, ...extra });
   return { w, log };
@@ -41,7 +50,7 @@ describe('planTurnDeadline (pure)', () => {
     expect(p.view).toEqual({
       seq: 0, pending: first, kind: 'early', mine: true,
       shownAt: T0 + L.turnShownMs, claimAt: T0 + L.turnMs,
-      autoClaimAt: T0 + EARLY_AUTO_CLAIM_MS, autoClaim: 'early',
+      autoClaimAt: T0 + EARLY_AUTO_CLAIM_MS, autoClaim: 'early', afkHeld: false,
     });
     expect(p.key).not.toBeNull();
   });
@@ -70,6 +79,28 @@ describe('planTurnDeadline (pure)', () => {
     expect(none({ result: { void: { why: 'stale', by: first, at: T0 } } }).view).toBe(NO_TURN_DEADLINE);
     expect(none({ limits: { ...L, maxSeq: 2 } }).view).toBe(NO_TURN_DEADLINE);
     expect(none({ limits: { ...L, maxSeq: 3 } }).key).not.toBeNull();
+  });
+
+  it("while the abandon claim is pending, holds the viewer's own claim that would end the match by AFK, and only that", () => {
+    const plan = (viewer: string, state: typeof s0, seq: number, abandonPending?: boolean) =>
+      planTurnDeadline({ ...base, viewer, state, seq, head: headOf(state, seq, T0), abandonPending });
+    expect(t4.timeouts?.[first]).toBe(L.afkLimit - 1);
+    const held = plan(first, t4, 4, true);
+    expect(held.view).toEqual({
+      seq: 4, pending: first, kind: 'main', mine: true, shownAt: T0 + L.turnShownMs, claimAt: T0 + L.turnMs,
+      autoClaimAt: null, autoClaim: null, afkHeld: true,
+    });
+    // The same head's decision: once the hold ends, this claim goes out on this head, from head.at.
+    const free = plan(first, t4, 4, false);
+    expect(free.view).toMatchObject({ afkHeld: false, autoClaim: 'own', autoClaimAt: T0 + L.turnShownMs });
+    expect(held.key).toBe(free.key);
+    expect(plan(first, t4, 4).view.afkHeld).toBe(false);
+    // Not held: a strike that leaves the viewer short of afkLimit, an early step
+    // (never counted), and the waiting player's claim (the absent player's strike).
+    expect(plan(first, t3, 3, true).view).toMatchObject({ afkHeld: false, autoClaim: 'own' });
+    const early = { ...s0, timeouts: { [first]: L.afkLimit - 1 } };
+    expect(plan(first, early, 0, true).view).toMatchObject({ kind: 'early', afkHeld: false, autoClaim: 'early' });
+    expect(plan(second, t4, 4, true).view).toMatchObject({ mine: false, afkHeld: false, autoClaim: 'waiting' });
   });
 });
 
@@ -334,6 +365,7 @@ describe('watchTurnDeadlines', () => {
     expect(w.view()).toEqual({
       seq: 2, pending: first, kind: 'main', mine: false,
       shownAt: T0 + L.turnShownMs, claimAt: T0 + L.turnMs, autoClaimAt: T0 + WAITING_AT, autoClaim: 'waiting',
+      afkHeld: false,
     });
     session.emit();
     session.emit();
@@ -341,6 +373,45 @@ describe('watchTurnDeadlines', () => {
     session.setPhase('ended');
     expect(seen).toHaveLength(2);
     expect(seen[1]).toBe(NO_TURN_DEADLINE);
+    w.dispose();
+  });
+
+  it('abandonClaims: the AFK-ending claim waits while the opponent is away, and goes out at once on the same head when they are back', async () => {
+    const session = new FakeSession(first);
+    session.tip(t4, 4, headOf(t4, 4, T0));
+    session.setPresence({ on: false, at: T0 });
+    const { w } = watch(session, { abandonClaims: true });
+    expect(w.view()).toMatchObject({ seq: 4, afkHeld: true, autoClaimAt: null });
+    await vi.advanceTimersByTimeAsync(3 * L.turnShownMs);
+    expect(session.calls).toEqual([]);
+    // Offline, this client would not claim abandon: nothing is held, and nothing is sent either.
+    session.setConnected(false);
+    expect(w.view()).toMatchObject({ afkHeld: false });
+    session.setConnected(true);
+    expect(w.view()).toMatchObject({ afkHeld: true });
+    expect(session.calls).toEqual([]);
+    // Back: the AFK clock as normal, no fresh window; the claim was due long ago.
+    session.setPresence({ on: true, at: Date.now() });
+    expect(w.view()).toMatchObject({ afkHeld: false, autoClaim: 'own', autoClaimAt: T0 + L.turnShownMs });
+    expect(session.calls.map((c) => [c.action.t, c.opts?.ifSeq])).toEqual([['claimTimeout', 4]]);
+    w.dispose();
+  });
+
+  it('holds nothing without abandonClaims, with no presence row, or once a result exists', () => {
+    const session = new FakeSession(first);
+    session.tip(t4, 4, headOf(t4, 4, T0));
+    session.setPresence({ on: false, at: T0 });
+    const alone = watch(session).w;
+    expect(alone.view()).toMatchObject({ afkHeld: false, autoClaim: 'own' });
+    alone.dispose();
+    const { w } = watch(session, { abandonClaims: true });
+    expect(w.view().afkHeld).toBe(true);
+    session.setPresence(null);
+    expect(w.view()).toMatchObject({ afkHeld: false, autoClaim: 'own' });
+    session.setPresence({ on: false, at: T0 });
+    expect(w.view().afkHeld).toBe(true);
+    session.setResult({ claim: { w: first, why: 'concede', by: second, at: T0 } });
+    expect(w.view()).toBe(NO_TURN_DEADLINE);
     w.dispose();
   });
 });
