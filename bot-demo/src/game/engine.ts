@@ -849,16 +849,19 @@ interface Resolution {
  * Resolves the whole stack, last in first out, then the stack rituals of its history
  * and STACK WAR.
  *
- * Stop at the first zero (zero-WP plan E3). When a player hits zero, the win check
- * empties the rest of the stack into the yards and opens that player's final-blow
+ * Stop at the first zero (zero-WP plan E3). The win check runs after every entry, the
+ * last one included, as before the 0 WP rules. Damage counts at once. Once the last
+ * entry has left the stack empty, a player who paid its last WP and is still below 1
+ * hits zero too (Q1 = A), before any stack ritual. When a player hits zero, the win
+ * check empties the rest of the stack into the yards and opens that player's final-blow
  * window or ends the game. Everything after it is skipped: the remaining entries (none
  * are left), the stack rituals, STACK WAR, the history clear (the last-card rule needs
- * the history) and the priority reset (a window keeps the striker's priority). That
- * includes a zero from the Double Cancel Spike ritual's +2, which lands after the
- * entries. A player who paid their last WP is judged once the entries and the stack
- * rituals have resolved (Q1 = A). A completed win (C3: Grow's tenth landscape) does not
- * stop the resolution; the win check simply never decides again, and the end reason it
- * recorded with the winner stays.
+ * the history) and the priority reset (a window keeps the striker's priority). After the
+ * entries, only the Double Cancel Spike ritual's +2 can still bring a player to zero:
+ * one that was at 1 or more until then. That zero is checked after the rituals and
+ * skips STACK WAR, the history clear and the priority reset in the same way. A
+ * completed win (C3: Grow's tenth landscape) does not stop the resolution; the win check
+ * simply never decides again, and the end reason it recorded with the winner stays.
  *
  * Inside an open window the stack resolves in full with no zero checks (4.0 step 1), and
  * then the window is decided (decideFinalBlow), with no stack rituals and no STACK WAR.
@@ -876,15 +879,16 @@ function resolveStack(state: GameState): Resolution {
   let next = state;
   while (next.stack.length > 0) {
     const top = resolveTop(next);
-    // Only damage counts until the stack has finished resolving.
-    const judged = judge(top.state, top.hit, false);
+    // The hits count at once; the stack's being empty counts once the last entry is gone.
+    const judged = judge(top.state, top.hit, true);
     next = judged.state;
     if (judged.zero) return { state: next, stopped: true };
   }
 
   // Check stack rituals using the history from before resolution
   const rituals = stackRituals(next, historySnapshot);
-  // The stack has resolved: a player still below 1 hits zero now.
+  // Nobody was below 1 after the last entry, or the resolution would have stopped there
+  // (a completed win aside): only the Double Cancel Spike's hit can make a zero now.
   const judged = judge(rituals.state, rituals.hit, true);
   next = judged.state;
   if (judged.zero) return { state: next, stopped: true };
@@ -1415,9 +1419,12 @@ interface Judged {
  *
  * A player hits zero now when they are below 1 WP and either this step damaged them
  * (`hit`; even if they were already at 0), or the stack is empty. Paying your last WP
- * is not hitting zero: the payer is judged once the stack has resolved, or at once for a
- * payment that does not use the stack (Evolve). `settled` is false while the stack is
- * still resolving, so only damage counts until it has finished.
+ * is not hitting zero: the payer is judged once the stack has resolved, when its last
+ * entry leaves it empty (before any stack ritual), or at once for a payment that does
+ * not use the stack (Evolve). `settled` is false only inside a step that has not
+ * finished (Grow's own check, which decides a completed win at once): the empty stack
+ * then does not count yet, and zeros wait for the check that ends the step, which
+ * knows whom the step hit.
  *
  * In order:
  * 1. A winner exists, or a final-blow window is open: nothing changes (a window is

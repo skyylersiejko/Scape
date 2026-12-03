@@ -441,10 +441,12 @@ function struck(striker: string, turn: string, ctx: ApplyCtx): GameState {
   return step(s, caster, PASS, ctx);
 }
 
-/** In its window, `striker` harvests l1, Ignites the opponent and passes: the opponent holds priority. */
-function strikeAndPass(start: GameState, striker: string, ctx: ApplyCtx): GameState {
-  let s = step(start, striker, harvest(cid(striker, 'l1')), ctx);
-  s = step(s, striker, cast(cid(striker, 'ign2'), 'opponent'), ctx);
+/** In its window, `striker` harvests `land` (l1), Ignites the opponent with `ignite` (ign2) and passes: the opponent holds priority. */
+function strikeAndPass(
+  start: GameState, striker: string, ctx: ApplyCtx, land = cid(striker, 'l1'), ignite = cid(striker, 'ign2'),
+): GameState {
+  let s = step(start, striker, harvest(land), ctx);
+  s = step(s, striker, cast(ignite, 'opponent'), ctx);
   return step(s, striker, PASS, ctx);
 }
 
@@ -668,23 +670,89 @@ describe.each(MODES)('the zero rule and FINAL BLOW (%s)', (_mode, mk) => {
 
   it.each(SEATS)("test 17: %s's Spike and the Double Cancel Spike's +2 bring the opponent to zero: no STACK WAR draw, the striker holds priority, the history stays", (me) => {
     const opp = other(me);
+    // `me` keeps 1 WP: a player below 1 on the emptied stack would hit zero before any
+    // stack ritual. So nobody is below 1 after the last entry, and only the ritual's +2
+    // brings the opponent to zero (6 - 4 - 2).
     const spec: Spec = {
-      wp: 0, hand: [], oppWp: 6,
+      wp: 1, hand: [], oppWp: 6,
       stack: [['me', 'insect'], ['opp', 'merfolk'], ['opp', 'cancel'], ['me', 'cancel'], ['me', 'spike']],
     };
     const start = deepFreeze({ ...position(spec, me, opp), finalBlow: undefined, stackWarPlayer: me });
     const s = step(step(start, me, PASS, mk()), opp, PASS, mk());
-    expect([wp(s, me), wp(s, opp)]).toEqual([0, 0]);
-    expect(s.log).toContain('⚡ DOUBLE CANCEL SPIKE: Spike deals +2 bonus damage!');
-    expectWindow(s, opp, true);
+    expect([wp(s, me), wp(s, opp)]).toEqual([1, 0]);
+    expect(s.log.slice(-2)).toEqual(['⚡ DOUBLE CANCEL SPIKE: Spike deals +2 bonus damage!', windowLine(opp)]);
+    expectWindow(s, opp, false);
     expect(s.stackWarPlayer).toBeUndefined();
     for (const uid of [me, opp]) {
       const [before, after] = [getPlayerState(start, uid), getPlayerState(s, uid)];
       expect([after.hand, after.deck], uid).toEqual([before.hand, before.deck]);
     }
     expect(s.stackHistoryPlays).toEqual(start.stackHistoryPlays);
-    const end = step(s, opp, PASS, mk());
-    expect([end.winner, end.endReason, lastLog(end)]).toEqual([me, 'finalBlow', lastCardLine(me)]);
+    // A decline: `me`, at 1 WP, wins by life.
+    const declined = step(s, opp, PASS, mk());
+    expect([declined.winner, declined.endReason, lastLog(declined)]).toEqual([me, 'life', `${me} WINS!`]);
+    // A blow: the striker's Ignite takes `me` below 1 and is the last card on the stack.
+    const end = step(strikeAndPass(s, opp, mk()), me, PASS, mk());
+    expect([wp(end, me), end.winner, end.endReason, lastLog(end)]).toEqual([0, opp, 'finalBlow', lastCardLine(opp)]);
+  });
+
+  // A player who paid its last WP hits zero when the last entry leaves the stack empty,
+  // before any stack ritual (Q1 = A, E3; review of 584d49ab). The rituals the history
+  // would complete never fire: the Double Cancel Spike's +2, Knowledge Draw's cards.
+  it.each(CASES)("test 17: %s pays its last 3 WP for a Spike over two Cancels on %s's turn: it hits zero on the emptied stack, before the Double Cancel Spike's +2; with no blow the opponent wins by life", (payer, turn) => {
+    const opp = other(payer);
+    let s = patchPlayer(turnState(turn, payer), payer, {
+      willPower: 6, battlefield: [], hand: [card(id(payer, 50), 'cancel', payer), card(id(payer, 51), 'spike', payer)],
+    });
+    s = patchPlayer(s, opp, { willPower: 9, battlefield: [], hand: [card(id(opp, 50), 'cancel', opp)] });
+    s = step(s, payer, cast(id(payer, 50)), mk());
+    s = step(s, opp, cast(id(opp, 50)), mk());
+    s = step(s, payer, cast(id(payer, 51), 'opponent'), mk());
+    expect([wp(s, payer), wp(s, opp), s.stack.length]).toEqual([0, 6, 3]);
+    const { state, events } = stepWith(step(s, opp, PASS, mk()), payer, PASS, mk());
+    expect([state.winner, state.endReason, state.finalBlow, wp(state, opp)]).toEqual([opp, 'life', undefined, 2]);
+    expect(state.log.slice(-3)).toEqual(['Cancel countered Cancel.', 'Cancel resolved.', `${opp} WINS!`]);
+    expect(state.log).not.toContain('⚡ DOUBLE CANCEL SPIKE: Spike deals +2 bonus damage!');
+    expect(gameOvers(events)).toEqual([{ k: 'gameOver', winner: opp, why: 'life' }]);
+  });
+
+  /** `payer` at 3 WP with one landscape and Grow (plus `alsoInHand`); an Ignite and a landscape on top of its deck. The opponent at 5 WP holds a Cancel. */
+  const growPaidThenCancelled = (payer: string, turn: string, alsoInHand: string[]): GameState => {
+    const opp = other(payer);
+    let s = patchPlayer(turnState(turn, payer), payer, {
+      willPower: 3,
+      battlefield: [card(id(payer, 60), 'landscape', payer)],
+      hand: [card(id(payer, 50), 'grow', payer), ...alsoInHand.map((defId, i) => card(id(payer, 51 + i), defId, payer))],
+      deck: [card(id(payer, 70), 'ignite', payer), card(id(payer, 71), 'landscape', payer)],
+    });
+    s = patchPlayer(s, opp, { willPower: 5, battlefield: [], hand: [card(id(opp, 50), 'cancel', opp)] });
+    s = step(s, payer, cast(id(payer, 50)), mk());
+    s = step(s, opp, cast(id(opp, 50)), mk());
+    expect([wp(s, payer), wp(s, opp), s.stack.length]).toEqual([0, 2, 2]);
+    return s;
+  };
+
+  it.each(CASES)("test 17: %s pays its last 3 WP for a Grow the opponent Cancels on %s's turn: it hits zero before Knowledge Draw would draw it an Ignite; with no blow the opponent wins by life", (payer, turn) => {
+    const opp = other(payer);
+    const s = growPaidThenCancelled(payer, turn, []);
+    const { state, events } = stepWith(step(s, payer, PASS, mk()), opp, PASS, mk());
+    expect([state.winner, state.endReason, state.finalBlow]).toEqual([opp, 'life', undefined]);
+    expect(state.log.slice(-3)).toEqual(['Cancel countered Grow.', 'Cancel resolved.', `${opp} WINS!`]);
+    for (const uid of [payer, opp]) {
+      expect([getPlayerState(state, uid).hand, getPlayerState(state, uid).deck], uid)
+        .toEqual([getPlayerState(s, uid).hand, getPlayerState(s, uid).deck]);
+    }
+    expect(gameOvers(events)).toEqual([{ k: 'gameOver', winner: opp, why: 'life' }]);
+  });
+
+  it.each(CASES)("test 17: %s pays its last 3 WP for a Grow the opponent Cancels on %s's turn, holding an Ignite: its window opens on the emptied stack, and Knowledge Draw never fires", (payer, turn) => {
+    const opp = other(payer);
+    const s = step(step(growPaidThenCancelled(payer, turn, ['ignite']), payer, PASS, mk()), opp, PASS, mk());
+    expectWindow(s, payer, false);
+    expect(s.log.slice(-3)).toEqual(['Cancel countered Grow.', 'Cancel resolved.', windowLine(payer)]);
+    expect([getPlayerState(s, payer).hand.map(c => c.defId), getPlayerState(s, payer).deck.length]).toEqual([['ignite'], 2]);
+    const end = step(strikeAndPass(s, payer, mk(), id(payer, 60), id(payer, 51)), opp, PASS, mk());
+    expect([wp(end, opp), end.winner, end.endReason, lastLog(end)]).toEqual([0, payer, 'finalBlow', lastCardLine(payer)]);
   });
 
   it.each(SEATS)("test 18: %s's window opened with both below 1: an opponent back at 5 WP still loses to the last card", (me) => {
