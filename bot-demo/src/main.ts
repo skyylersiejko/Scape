@@ -15,6 +15,7 @@ import {
 import { ensureGuest } from './net/auth';
 import { MATCH_ID_RE } from './net/contract';
 import { createMatchmaker, type Matchmaker } from './net/matchmaking';
+import { onlineLimits } from './net/limits';
 import { resumeActiveMatch, watchActiveMatch } from './match/online/resilience';
 import { startPresence, type PresenceHandle } from './net/presence';
 import { serverNow, watchServerTime } from './net/serverTime';
@@ -291,7 +292,7 @@ function openOnlineSession(): Promise<OnlineSession> {
       const me = await ensureGuest(client);
       watchServerTime(client);
       const presence = startPresence(client, { uid: me.uid, name: me.name, status: 'lobby' });
-      const mm = createMatchmaker({ client, uid: me.uid, presence, serverNow });
+      const mm = createMatchmaker({ client, uid: me.uid, presence, serverNow }, { limits: onlineLimits() });
       const banner = mountMatchFoundBanner(mm, {
         navigate: navigateTo,
         currentRoute: () => parseRoute(location.hash) ?? { name: 'start' },

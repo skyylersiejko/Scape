@@ -30,6 +30,7 @@ import type { User } from '../types';
 import { OnlineMatchController } from '../match/online/OnlineMatchController';
 import { attachResilience, type Resilience } from '../match/online/resilience';
 import { OnlineMatchSession } from '../match/online/session';
+import { onlineLimits } from '../net/limits';
 import { el } from '../ui/dom';
 import { BotGameScreen } from './BotGameScreen';
 
@@ -132,6 +133,7 @@ export class OnlineMatchScreen implements AppScreen {
         uid: this.ctx.uid,
         presence: this.ctx.presence,
         serverNow: this.ctx.serverNow,
+        limits: onlineLimits(),
       });
     } catch (error) {
       this.showPanel(`Couldn't join this match: ${errorText(error)}.`);
