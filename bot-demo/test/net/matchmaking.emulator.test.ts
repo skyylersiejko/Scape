@@ -229,7 +229,9 @@ describe.skipIf(!DB_HOST)(`matchmaking on the emulators (${PROJECT_ID}, ${RULES_
 
   beforeAll(async () => {
     config = emulatorConfig();
-    await loadRules(RULES_FILE ? readFileSync(RULES_FILE, 'utf8') : OPEN_RULES);
+    const rules = RULES_FILE ? readFileSync(RULES_FILE, 'utf8') : OPEN_RULES;
+    await loadRules(rules);
+    expect(await rest('.settings/rules')).toEqual(JSON.parse(rules)); // in force in this namespace
     await rest('', 'DELETE');
     for (let i = 0; i < 4; i += 1) {
       const client = await createFirebaseClient(config, { name: `mm-emulator-${i}`, persistence: 'memory' });
