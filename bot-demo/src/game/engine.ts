@@ -1275,32 +1275,40 @@ function endTurn(state: GameState): GameState {
   return next;
 }
 
+/** The player who put the last card on the stack in this round of plays, else the turn player. */
+function lastStackPlayer(state: GameState): string {
+  return state.stackHistoryPlays.length > 0
+    ? state.stackHistoryPlays[state.stackHistoryPlays.length - 1].playerId
+    : state.currentTurn;
+}
+
 function checkWinConditions(state: GameState): GameState {
   // FINAL BLOW: both players at 0 WP simultaneously — last stack card player wins
   if (state.p1State.willPower <= 0 && state.p2State.willPower <= 0) {
-    const lastPlayer = state.stackHistoryPlays.length > 0
-      ? state.stackHistoryPlays[state.stackHistoryPlays.length - 1].playerId
-      : state.currentTurn;
+    const lastPlayer = lastStackPlayer(state);
     const msg = `⚡ FINAL BLOW: Both players at 0 WP! ${lastPlayer} wins!`;
     return addLog({ ...state, winner: lastPlayer }, msg);
   }
 
-  const checkPlayer = (uid: string, ps: PlayerGameState): string | undefined => {
-    const landscapes = ps.battlefield.filter(c => CARD_DEFS[c.defId]?.type === 'landscape').length;
-    if (landscapes >= WIN_CONDITION_LANDSCAPES) return uid;
-
-    const opp = getOpponentState(state, uid);
-    if (opp.willPower <= 0) return uid;
-
-    const isP1 = state.player1 === uid;
-    const foiCount = isP1 ? state.p1FieldOfImaginationSacCount : state.p2FieldOfImaginationSacCount;
-    if (foiCount >= WIN_CONDITION_FOI_SAC) return uid;
-
-    return undefined;
-  };
-
-  const winner = checkPlayer(state.player1, state.p1State)
-    ?? checkPlayer(state.player2, state.p2State);
+  // The seat never decides (rule C3, owner, 3 Dec 2026): a completed win beats
+  // being at 0 WP. Ten landscapes, then Imagination, each checked for both
+  // players; two players who complete the same one at once are split by FINAL
+  // BLOW's rule. Only when nobody has completed one does a player at 0 WP lose.
+  const landscapeWin = (ps: PlayerGameState) =>
+    ps.battlefield.filter(c => CARD_DEFS[c.defId]?.type === 'landscape').length >= WIN_CONDITION_LANDSCAPES;
+  const completedWins: Array<[boolean, boolean]> = [
+    [landscapeWin(state.p1State), landscapeWin(state.p2State)],
+    [state.p1FieldOfImaginationSacCount >= WIN_CONDITION_FOI_SAC, state.p2FieldOfImaginationSacCount >= WIN_CONDITION_FOI_SAC],
+  ];
+  let winner: string | undefined;
+  for (const [byP1, byP2] of completedWins) {
+    if (byP1 && byP2) winner = lastStackPlayer(state);
+    else if (byP1) winner = state.player1;
+    else if (byP2) winner = state.player2;
+    if (winner) break;
+  }
+  if (!winner && state.p1State.willPower <= 0) winner = state.player2;
+  if (!winner && state.p2State.willPower <= 0) winner = state.player1;
 
   if (winner) {
     return addLog({ ...state, winner }, `${winner} WINS!`);
@@ -1363,7 +1371,8 @@ export function removeFromRitualZone(state: GameState, uid: string, cardId: stri
   const battlefield = [...ps.battlefield, { ...card, exhausted: false }];
   let next = setPlayerState(state, uid, { ...ps, battlefield, ritualZone });
   next = addLog(next, `${uid} returned a Landscape from the Ritual Zone to the battlefield.`);
-  return next;
+  // A tenth landscape back on the battlefield wins at once (rule C4, owner, 3 Dec 2026).
+  return checkWinConditions(next);
 }
 
 // ─── Ritual Sequence Definitions ────────────────────────────────────────────

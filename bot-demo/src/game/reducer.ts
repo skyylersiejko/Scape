@@ -22,8 +22,12 @@ export type Reducer = (state: GameState, actor: Uid, raw: unknown, ctx: ApplyCtx
 const KNOWN_ACTIONS: ReadonlySet<string> = new Set(Object.values(ACTION_FAMILIES).flat());
 /** Before both Ancients are chosen (D3 §2.5 step 2). */
 const BEFORE_START: ReadonlySet<ActionType> = new Set<ActionType>(['selectAncient', 'concede', 'claimTimeout']);
-/** A player who owes a discard may do only these. */
-const WHILE_DISCARDING: ReadonlySet<ActionType> = new Set<ActionType>(['discard', 'concede', 'claimTimeout']);
+/**
+ * A player who owes a discard may do only these. claimAbandon goes wherever
+ * concede does: the rules let a present player claim an abandoned match while
+ * it owes a discard too (CONTRACT.md §7).
+ */
+const WHILE_DISCARDING: ReadonlySet<ActionType> = new Set<ActionType>(['discard', 'concede', 'claimTimeout', 'claimAbandon']);
 /**
  * Online, once both Ancients are chosen, only the pending player acts, except
  * with these (CONTRACT.md §8.1, the rules' exceptions of §4.7). Each keeps its
