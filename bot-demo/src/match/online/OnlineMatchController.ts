@@ -8,8 +8,10 @@
 // Construction: only once the session has a state to show. whenReady(session,
 // options) resolves the controller then (after the opponent's guest name was
 // read, waiting at most nameWaitMs, 2 s by default, so a reload shows the
-// name), or null if the session ended first; the constructor throws before
-// that. Usage:
+// name), or null if the session ended before the match started; the
+// constructor throws before that. A match that had started is shown even when
+// it already has a result (a resume after the opponent's ending move or
+// abandon claim): the board with the outcome. Usage:
 //   const controller = await OnlineMatchController.whenReady(session, { attach });
 //   if (controller) new BotGameScreen(user, onNav, { controller, opponentName });
 //
@@ -21,14 +23,19 @@
 //    `move: null`; a void or a dispute arrives once as `noContest`, also when
 //    no new seq comes with it, and also when it was decided before the first
 //    subscribe (then just after it);
-//  - act() writes the move guarded by the seq of `state` (submit's ifSeq), so
-//    an input acts only on the state the player saw: a double press, or a click
-//    queued behind the player's own move in flight, resolves
-//    `{ok: false, reason: 'the match moved on'}` instead of acting on the next
-//    step. It resolves after the move came back from the log and was applied
-//    (subscribers first), or `{ok: false}` when nothing changed, and never
-//    rejects. `selectAncient` while the picks are open is the handshake pick
-//    (session.pick()), not a log move;
+//  - act() applies overlapping calls in order, one in flight. A move that
+//    advances the step (STEP_ACTIONS: passPriority, advancePhase, endTurn,
+//    finishBlocks, chooseDamageMode, claimTimeout) is guarded by the seq of
+//    `state` (submit's ifSeq), so it acts only on the state the player saw: a
+//    double press, or one queued behind the player's own move in flight,
+//    resolves `{ok: false, reason: 'the match moved on'}` instead of acting on
+//    the next step. The other moves (card-addressed or idempotent:
+//    declareAttackers with its `on`, declareBlockers, ritualAdd, ritualRemove,
+//    playCard, concede, ...) queue unguarded and are checked again when they
+//    reach the front. act() resolves after the move came back from the log and
+//    was applied (subscribers first), or `{ok: false}` when nothing changed,
+//    and never rejects. `selectAncient` while the picks are open is the
+//    handshake pick (session.pick()), not a log move;
 //  - now() is the server clock: countdowns are `state.deadline.at - now()`;
 //  - claimsTimeouts is true when `attach` was given (match-resilience's
 //    timeout and abandon claims): it runs once the session is playing and is
@@ -68,7 +75,7 @@ export interface OnlineMatchControllerOptions {
   readonly nameWaitMs?: number;
 }
 
-/** True once the session has a state to show; false if it ended first. */
+/** True once the session has a state to show; false if it ended before the match started. */
 function untilState(session: OnlineMatchSession): Promise<boolean> {
   return new Promise((resolve) => {
     let off: () => void = () => {};
@@ -78,7 +85,8 @@ function untilState(session: OnlineMatchSession): Promise<boolean> {
         resolve(true);
         return true;
       }
-      if (session.phase === 'ended') {
+      // A match that started and has a result is still being rebuilt: wait.
+      if (session.phase === 'ended' && !session.rebuilding) {
         off();
         resolve(false);
         return true;
@@ -91,6 +99,15 @@ function untilState(session: OnlineMatchSession): Promise<boolean> {
 
 /** act()'s reason when the ifSeq guard drops an input made for an older state. */
 export const MATCH_MOVED_ON = 'the match moved on';
+
+/**
+ * The moves act() guards with the seq of the state they were made for: they
+ * advance the step, so a second press must not act on the next one. Every
+ * other move names its cards (or is idempotent) and queues in order.
+ */
+export const STEP_ACTIONS: ReadonlySet<GameAction['t']> = new Set<GameAction['t']>([
+  'passPriority', 'advancePhase', 'endTurn', 'finishBlocks', 'chooseDamageMode', 'claimTimeout',
+]);
 
 export class OnlineMatchController implements MatchController {
   readonly kind = 'online' as const;
@@ -128,7 +145,11 @@ export class OnlineMatchController implements MatchController {
    * is known) and the opponent's guest name has been read (`session.opponent`;
    * waiting at most `nameWaitMs` for it, counted from this call), or with null
    * if the session ended before it had a state (setup void, noreveal, an
-   * error); read `session.outcome` and `session.error` then.
+   * error, or session.dispose()); read `session.outcome` and `session.error`
+   * then. After a dispose (the player left) `error` is null and the outcome
+   * `open`: show no outcome for it. A match that had started resolves a
+   * controller even when it already has a result (`session.rebuilding`): its
+   * replayed state carries the winner, and a no contest arrives as noContest.
    */
   static async whenReady(session: OnlineMatchSession, options: OnlineMatchControllerOptions = {}): Promise<OnlineMatchController | null> {
     const named = session.opponentNameRead(options.nameWaitMs ?? OPPONENT_NAME_WAIT_MS);
@@ -154,8 +175,9 @@ export class OnlineMatchController implements MatchController {
         const r = await this.session.pick(action.defId);
         return r.ok ? { ok: true, state: this.last, events: [] } : { ok: false, reason: r.reason };
       }
-      // session.seq() is the seq of `state`: the session notifies each seq as it applies it.
-      const r = await this.session.submit(action, { ifSeq: this.session.seq() });
+      // session.seq() is the seq of `state`: the session notifies each seq as it
+      // applies it. Only a step-advancing move is tied to it; the rest queue.
+      const r = await this.session.submit(action, STEP_ACTIONS.has(action.t) ? { ifSeq: this.session.seq() } : {});
       if (r.ok) return { ok: true, state: r.state, events: r.events };
       return { ok: false, reason: r.code === 'stale' ? MATCH_MOVED_ON : r.reason };
     } catch (e) {

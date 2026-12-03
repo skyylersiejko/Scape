@@ -72,6 +72,11 @@ export const DEADLINE_MAX_TRIES = 40;
 export const START_FALLBACK_MS = 1500;
 /** The longest opponentNameRead() (and so whenReady()) waits for the opponent's guest name. */
 export const OPPONENT_NAME_WAIT_MS = 2000;
+/**
+ * The longest dispose() waits for the server to take the match presence off.
+ * The write goes on after that: the SDK re-sends it after a reconnect.
+ */
+export const LEAVE_WAIT_MS = 2000;
 
 export interface OnlineMatchSessionOptions {
   readonly client: FirebaseClient;
@@ -170,6 +175,13 @@ export class OnlineMatchSession {
   private _setup: MatchSetup = {};
   private _head: MatchHead | null = null;
   private _result: MatchResult | null = null;
+  /**
+   * The result the server confirmed: _result as last read while none of this
+   * client's own result writes was in flight. The SDK shows an own write in
+   * _result at once and takes it back if the server refuses it, so phase,
+   * outcome and result() read this one.
+   */
+  private confirmedResult: MatchResult | null = null;
   private _presence: Record<Uid, MatchPresenceValue> = {};
   private readonly entries = new Map<number, unknown>();
   /** The raw log as applied, keyed by action key (for the debug log). */
@@ -258,13 +270,36 @@ export class OnlineMatchSession {
 
   // ── Public surface ──────────────────────────────────────────────────────────
 
+  /**
+   * 'ended' once the server has a result (this client's own result write
+   * counts once the server took it), and after an error or dispose.
+   */
   get phase(): SessionPhase {
     if (this._error || this.disposed) return 'ended';
     if (!this.joined) return 'joining';
-    if (hasResult(this._result)) return 'ended';
+    if (hasResult(this.confirmedResult)) return 'ended';
     if (this.current) return 'playing';
     if (this.seed) return 'picking';
     return 'handshake';
+  }
+
+  /**
+   * True while a match that has started (its start marker, both reveals and
+   * both picks exist) has no state to show yet: a resume rebuilds it from the
+   * handshake data and the log, also when the match already has a result (a
+   * reload after the opponent's ending move, a return after an abandon claim),
+   * so that it checks the claim (ok or dispute) and shows the outcome. With all
+   * of these read, the state or a finding comes. False once the state exists,
+   * or when it cannot be built (a finding, an error, dispose, a match that
+   * ended before it started). whenReady() waits for the state while this is
+   * true.
+   */
+  get rebuilding(): boolean {
+    const meta = this._meta;
+    if (!this.joined || this._error || this.disposed || this.current || this._finding || !this._head || !meta) return false;
+    const r = this._setup.r ?? {};
+    const anc = this._setup.anc ?? {};
+    return !!r[meta.a] && !!r[meta.b] && !!anc[meta.a] && !!anc[meta.b];
   }
 
   /** The opponent's uid ('' before the meta is read) and guest name (null until read). */
@@ -291,9 +326,13 @@ export class OnlineMatchSession {
     return this.oppName;
   }
 
-  /** The result as the rules see it now (matchOutcome on serverNow()). */
+  /**
+   * The result as the rules see it now (matchOutcome on serverNow()), from the
+   * result the server confirmed: this client's own deadline, claim, ok or
+   * dispute counts once the server took it.
+   */
   get outcome(): Outcome {
-    return outcomeAt(this._meta, this._result, this._presence, this.clock(), this.limits);
+    return this.outcomeOf(this.confirmedResult);
   }
 
   /** Why the session could not run (missing match, not a participant), or null. */
@@ -341,8 +380,9 @@ export class OnlineMatchSession {
     return this._setup;
   }
 
+  /** The result the server confirmed (see outcome). */
   result(): MatchResult | null {
-    return this._result;
+    return this.confirmedResult;
   }
 
   /** Match presence of both players, as last read. */
@@ -379,7 +419,11 @@ export class OnlineMatchSession {
     return () => void this.updateListeners.delete(listener);
   }
 
-  /** Any change of the session: phase, head, presence, result, outcome, state. */
+  /**
+   * Any change of the session: phase, head, presence, result, outcome, state.
+   * dispose() fires it one last time (phase 'ended') before it drops the
+   * listeners.
+   */
   onChange(listener: () => void): () => void {
     this.changeListeners.add(listener);
     return () => void this.changeListeners.delete(listener);
@@ -537,29 +581,50 @@ export class OnlineMatchSession {
     for (const w of this.waiters.splice(0)) w.resolve({ ok: false, code: 'disposed', reason: 'the session was closed' });
     const wasFinished = this.finished;
     this.finished = true;
+    const last = [...this.changeListeners];
     this.updateListeners.clear();
     this.changeListeners.clear();
     this.presenceListeners.clear();
+    // One last change past emitChange()'s disposed guard: phase reads 'ended'
+    // now, and whoever waits on it (whenReady()) must hear so.
+    for (const l of last) this.safeCall(l);
     const release = this.release;
     this.release = null;
     // Start the leave writes before releasing the hold: the connection stays open
-    // for OFFLINE_GRACE_MS after the last hold, and offline the armed onDisconnect
-    // has marked this player off already.
+    // for OFFLINE_GRACE_MS after the last hold. Whichever request a close cuts
+    // off, presence ends up off (see leavePresence()).
     const leaving = this.joined && this._meta && !this._error ? this.leavePresence() : Promise.resolve();
     if (!wasFinished) this.setLobbyStatus('lobby');
     release?.();
     await leaving;
   }
 
+  /**
+   * Match presence off, then the armed onDisconnect cancelled. The off goes
+   * first: it is a put, which the SDK re-sends after a reconnect, and one
+   * connection's requests apply in order, so the cancel never applies without
+   * it (and if neither does, the onDisconnect writes off at the close). Nothing
+   * waits on the cancel: the SDK drops its callback when the connection closes
+   * before the answer. Waits for the off at most LEAVE_WAIT_MS.
+   */
   private async leavePresence(): Promise<void> {
+    const warn = (e: unknown) => this.log.warn('[scape] leaving the match:', errorText(e));
+    let off: Promise<void>;
     try {
       const db = this.db;
       const r = db.ref(this.client.db, matchPresencePath(this.mid, this.viewerUid));
-      await db.onDisconnect(r).cancel();
-      await db.set(r, { on: false, at: db.serverTimestamp() });
+      off = db.set(r, { on: false, at: db.serverTimestamp() }).catch(warn);
+      db.onDisconnect(r).cancel().catch(warn);
     } catch (e) {
-      this.log.warn('[scape] leaving the match:', errorText(e));
+      warn(e);
+      return;
     }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const waited = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, LEAVE_WAIT_MS);
+    });
+    await Promise.race([off, waited]);
+    clearTimeout(timer);
   }
 
   // ── Join ───────────────────────────────────────────────────────────────────
@@ -701,7 +766,13 @@ export class OnlineMatchSession {
       await db.onDisconnect(r).set({ on: false, at: db.serverTimestamp() });
       if (this.disposed || epoch !== this.announceEpoch) return;
       await db.set(r, { on: true, at: db.serverTimestamp() });
-      if (epoch === this.announceEpoch) this.announced = true;
+      if (epoch === this.announceEpoch) {
+        this.announced = true;
+        // An off that reached the listener before this point (the SDK raises
+        // the ack's events before the write resolves, and a later write can
+        // arrive with the ack) found us unannounced and was not healed.
+        this.healOwnPresence();
+      }
     } catch (e) {
       if (!this.disposed) this.log.warn('[scape] match presence:', errorText(e));
     }
@@ -741,6 +812,9 @@ export class OnlineMatchSession {
   }
 
   private evaluateOnce(): void {
+    // An own result write settles in an async step that then evaluates (task(),
+    // submitNow()), and nothing else changes _result within a pass.
+    if (!this.settling) this.confirmedResult = this._result;
     if (this._error || !this._meta) return;
     this.handshake();
     this.startGame();
@@ -748,6 +822,15 @@ export class OnlineMatchSession {
     this.tip();
     this.settle();
     this.schedule();
+  }
+
+  /** True while one of this client's own result writes is in flight: a move (it may carry a claim), a deadline, an ok or a dispute. */
+  private get settling(): boolean {
+    return this.inFlightSeq !== null || this.busy.has('deadline') || this.busy.has('ok') || this.busy.has('dispute');
+  }
+
+  private outcomeOf(result: MatchResult | null): Outcome {
+    return outcomeAt(this._meta, result, this._presence, this.clock(), this.limits);
   }
 
   private opponentUid(): Uid | '' {
@@ -977,23 +1060,20 @@ export class OnlineMatchSession {
   private settle(): void {
     const result = this._result;
     if (!hasResult(result)) return;
-    // Our own result write (a move with its claim, a deadline, an ok) reaches the
-    // listeners before the server accepts it, and is taken back if refused: act
-    // on a result only once our write has settled (forgetting the secret,
-    // clearing the lock and finishing cannot be undone).
-    if (this.inFlightSeq !== null || this.busy.has('deadline') || this.busy.has('ok')) return;
+    // Our own result write (a move with its claim, a deadline, an ok, a dispute)
+    // reaches the listeners before the server accepts it, and is taken back if
+    // refused: act on a result only once our write has settled (forgetting the
+    // secret, clearing the lock and finishing cannot be undone).
+    if (this.settling) return;
     const me = this.viewerUid;
     if (!this.done.has('secret-forgotten')) {
       this.done.add('secret-forgotten');
       forgetSecret(this.store, this.mid);
     }
-    if (!this.done.has('active') && !this.busy.has('active')) {
-      void this.task('active', async () => {
-        const db = this.db;
-        await db.remove(db.ref(this.client.db, activePath(me)));
-        this.done.add('active');
-      }, () => this.done.add('active'));
-    }
+    // The opponent's claim (§6.10 step 2): checked against the replay, then ok
+    // or dispute. Until it is checked (or final) the lock stays, so that a
+    // player who leaves first (a reload, the lobby) is offered the match again.
+    let unchecked = false;
     const claim = result!.claim;
     if (claim && claim.by !== me && claim.why !== 'noreveal' && !this._finding && !result!.dispute && !result!.void) {
       const seq = typeof claim.seq === 'number' ? claim.seq : -1;
@@ -1013,9 +1093,18 @@ export class OnlineMatchSession {
             this.done.add('ok');
           }, () => this.done.add('ok'));
         }
+      } else {
+        unchecked = true;
       }
     }
     const outcome = this.outcome;
+    if ((!unchecked || outcome.kind === 'final') && !this.done.has('active') && !this.busy.has('active')) {
+      void this.task('active', async () => {
+        const db = this.db;
+        await db.remove(db.ref(this.client.db, activePath(me)));
+        this.done.add('active');
+      }, () => this.done.add('active'));
+    }
     if (outcome.kind === 'nocontest' && !this.done.has('debug')) {
       this.done.add('debug');
       const d = result!.dispute ? Object.values(result!.dispute)[0] : undefined;
@@ -1219,7 +1308,8 @@ export class OnlineMatchSession {
     this.log.warn('[scape] no contest', { mid: this.mid, seq: f.seq, why: f.why, detail: f.detail });
     for (const w of this.waiters.splice(0)) w.resolve({ ok: false, code: 'not-playing', reason: `no contest: ${f.detail}` });
     const result = this._result;
-    const blocked = !!result?.void || !!result?.dispute?.[this.viewerUid] || this.outcome.kind === 'final';
+    // Our own writes in flight count here: a dispute behind them would be refused.
+    const blocked = !!result?.void || !!result?.dispute?.[this.viewerUid] || this.outcomeOf(result).kind === 'final';
     if (!this.done.has('debug')) {
       this.done.add('debug');
       this.saveDebug(f.why, f.seq, f.detail);

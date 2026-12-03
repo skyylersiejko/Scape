@@ -85,6 +85,12 @@ export interface MatchController {
    * database; resolves once the move has come back and been applied (it is
    * notified first), or with `{ok: false}` when it was refused. Calls may
    * overlap; the controller applies them in order (online: one in flight).
+   * Online, a move that advances the step (passPriority, advancePhase,
+   * endTurn, finishBlocks, chooseDamageMode, claimTimeout) applies only to the
+   * state it was made for: one queued behind an earlier move resolves
+   * `{ok: false}` ('the match moved on'), so a double press never acts on the
+   * next step. Moves that name their cards (declareAttackers with its `on`,
+   * declareBlockers, ritualAdd, ritualRemove, ...) and concede apply in order.
    */
   act(action: GameAction): Promise<ActResult>;
   /**

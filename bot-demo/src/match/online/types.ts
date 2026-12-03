@@ -12,9 +12,11 @@ import type { DisputeWhy, Limits, MatchId, MatchMeta } from '../../net/contract'
  * - `handshake`: commit and reveal, until the joint seed is known;
  * - `picking`: the Ancient picks, until the start marker exists and checks out;
  * - `playing`: moves;
- * - `ended`: the match has a result (claim, void or dispute) or the session
- *   could not join (see `error`). The outcome may still be `claimed` (waiting
- *   for confirmation) while the phase is `ended`.
+ * - `ended`: the match has a result (claim, void or dispute), the session
+ *   could not join (see `error`), or it was disposed (the player left: then
+ *   `error` is null and the outcome stays `open` unless a result had come).
+ *   The outcome may still be `claimed` (waiting for confirmation) while the
+ *   phase is `ended`.
  */
 export type SessionPhase = 'joining' | 'handshake' | 'picking' | 'playing' | 'ended';
 
