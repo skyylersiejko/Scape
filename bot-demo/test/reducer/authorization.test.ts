@@ -178,13 +178,15 @@ describe('common gates', () => {
     expect(run(applyAction, pre, P2, { t: 'claimTimeout' }, { now: T0, online: true }).ok).toBe(true);
   });
 
-  it('a player who owes a discard may only discard, concede or claim a timeout', () => {
+  it('a player who owes a discard may only discard, concede, claim a timeout or claim abandon', () => {
     const owing = { ...state, pendingDiscard: { uid: P1, n: 1 } };
     for (const t of ['advancePhase', 'endTurn', 'passPriority']) {
       const r = run(applyAction, owing, P1, { t }, { now: T0, online: false });
       expect(r.ok, t).toBe(false);
       if (!r.ok) expect(r.reason).toMatch(/discard/);
     }
+    // Online, the owner may claim an abandoned match, as it may concede.
+    expect(run(applyAction, owing, P1, { t: 'claimAbandon' }, { now: T0, online: true }).ok).toBe(true);
     // The other player is not held up by it.
     expect(run(applyAction, owing, P2, { t: 'claimAbandon' }, { now: T0, online: true }).ok).toBe(true);
   });
