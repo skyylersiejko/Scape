@@ -3,10 +3,13 @@
   // compiler settings plus Node's types: npm run test:e2e:typecheck. The root
   // tsconfig.json covers src/ only. Later suites (e.g. ../mp) add their folder to
   // "include". Suites that load the game's modules (../lobby) need src/vite-env.d.ts
-  // for import.meta.env and the CSS imports.
+  // for import.meta.env and the CSS imports. allowJs without checkJs: ../mp loads the
+  // rules generator (tools/rules/lib/rules.mjs), as tsconfig.test.json and test/rules do.
   "extends": "../../../tsconfig.json",
   "compilerOptions": {
-    "types": ["node"]
+    "types": ["node"],
+    "allowJs": true,
+    "checkJs": false
   },
   "include": [
     "./**/*.ts",
@@ -15,6 +18,7 @@
     "../fb/**/*.ts",
     "../integrate/**/*.ts",
     "../seam/**/*.ts",
+    "../mp/**/*.ts",
     "../../../src/vite-env.d.ts"
   ]
 }
