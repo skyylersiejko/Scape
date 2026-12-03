@@ -396,7 +396,7 @@ describe('U1, U2 online', () => {
 // ── U3: the local wait ────────────────────────────────────────────────────
 
 describe('U3: the player\'s local final-blow wait', () => {
-  it('30 s on the clock, then the player\'s own timeout is claimed (its default declines); the inactivity timer stands down (no advancePhase)', async () => {
+  it('30 s on the clock, then the player\'s own timeout is claimed (its default declines); nothing else is sent meanwhile (no advancePhase)', async () => {
     const { el, sent, arrive } = openLocal(localGame(HUMAN));
     arrive(humanWindow());
     expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 30s · you');
@@ -404,6 +404,22 @@ describe('U3: the player\'s local final-blow wait', () => {
     expect(sent).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
     expect(sent).toEqual(accepted(HUMAN, [{ t: 'claimTimeout' }]));
+  });
+
+  it('the inactivity timer itself stands down in a window, with no final-blow wait open: no clock of its own, no advancePhase', async () => {
+    // A second line of defence. setState and resumeAfterHalt hand an open window to
+    // its own flows first; in a window only the stack loop's and the blocks driver's
+    // finally call this timer, and there a later check returns too (the window's own
+    // wait is open, or Willow holds priority). No path depends on the guard today,
+    // hence the direct call of the screen's private method, on a screen opened on
+    // the window (nothing has armed the window's wait).
+    const { el, sent } = openLocal(humanWindow());
+    const clock = () => q(el, '#priority-timer')!.textContent;
+    const before = clock();
+    (screen as unknown as { startPlayerInactivityTimer(): void }).startPlayerInactivityTimer();
+    expect(clock()).toBe(before);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(moves(sent, HUMAN).filter((a) => a.t === 'advancePhase')).toEqual([]);
   });
 
   it('in the draw step too: the 1 s auto-advance stands down, and the claim comes at 30 s', async () => {
