@@ -144,7 +144,7 @@ export interface GameState {
   // Field ownership during Phase 0: `rng` fills rng/nextId; `reduce-a` fills the rest.
   // sfc32 generator state, four unsigned 32-bit words. Present once a seed is set.
   rng?: [number, number, number, number];
-  // Next deterministic card-instance id counter (ids become `c${n}`).
+  // Next deterministic id counter for card instances and stack entries (ids become `c${n}`).
   nextId?: number;
   // True once both Ancients are chosen.
   started?: boolean;

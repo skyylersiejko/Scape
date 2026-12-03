@@ -65,7 +65,9 @@ export interface DigestOptions {
   /**
    * Leave out the wall-clock fields, `startedAt` and `deadline.at`, so a local game
    * replayed at another time gives the same digest (golden tests). Online clients
-   * compare full digests: there both fields come from the shared match log.
+   * compare timeless digests too, `digest(state, {timeless: true})` (CONTRACT.md §7):
+   * the writer computes `h` before the server stamps the move's `at`, so its deadline
+   * differs from the one peers get by replaying with that `at`.
    */
   timeless?: boolean;
 }
