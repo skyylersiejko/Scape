@@ -45,7 +45,7 @@ FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9000 FIREBASE_AUTH_EMULATOR_HOST=127.0
 |---|---|
 | `generator` | the committed file is fresh; determinism; the size caps (offline); `KEY` against `actionKey` for 1…3000; test vs production rules; `$other: false` on every writable object; bad limits; helper precedence |
 | `presence` | lobby presence, the fb client's onDisconnect sequence, the online query |
-| `queue` | join, leave, stale delete, the claim slot on its own, onDisconnect remove, the queue query |
+| `queue` | join, leave, stale delete, too-old delete (`queueMaxAgeMs`), the claim slot on its own, onDisconnect remove, the queue query, also from a player's own position (`startAt`) |
 | `pairing` | the pairing update (consent, all or nothing), claim races, `active/{uid}` |
 | `setup` | commit, reveal and pick, in order; match reads |
 | `moves` | the start marker, moves, turn ownership, timeouts, concede, abandon, the action log |
@@ -129,13 +129,14 @@ Every write needs `auth != null`. "Participant" means `auth.uid` is `meta.a` or 
   - `now - at >= queueStaleMs`.
 
   A stale entry can be deleted, never rewritten.
+- **Too-old delete:** anyone signed in may delete an entry, claimed or not, once `now - at >= queueMaxAgeMs` (10 min), whatever the owner's presence says. A presence row is its owner's own write and needs no connection, so an entry whose owner only claims to be online must still expire. Like a stale entry, it can be deleted, never rewritten. The owner's re-join re-stamps `at`, so a player who waits that long goes to the back of the queue.
 - **Claim slot `mm/q/{uid}/claim` = `{by, m}`:** written once, only inside the pairing update, and never edited or deleted (it goes with its entry).
   - `by === auth.uid`;
   - `m` has the mid format;
   - the entry has the current `v`;
   - root `matches/{m}/meta` is absent and NR `matches/{m}/meta/a === auth.uid`;
   - `{uid}` is NR `meta/a` or `meta/b`.
-- **Read:** the owner may read its own entry. Signed-in users may read the queue only as `orderByChild('at').limitToFirst(n)`, `n ≤ 100` (`.indexOn: ["at"]`).
+- **Read:** the owner may read its own entry. Signed-in users may read the queue only as `orderByChild('at').limitToFirst(n)`, `n ≤ 100` (`.indexOn: ["at"]`), with or without a `startAt`. A client whose entry is not among the first 100 also reads from its own position, `startAt(at, uid)`.
 
 ### `active/{uid}` = mid: one match per player
 
