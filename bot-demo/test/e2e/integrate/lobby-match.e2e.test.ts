@@ -5,14 +5,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { GUEST_NAME_RE, PROTOCOL_VERSION, UID_RE } from '../../../src/net/contract.ts';
 import { saveFailureArtifacts } from '../lib/artifacts.ts';
 import { launchChrome, newE2EContext, type E2EContext, type E2EPage } from '../lib/browser.ts';
-import {
-  KNOWN_PREEXISTING,
-  assertNoUnexpectedConsole,
-  formatEntry,
-  ruleMatches,
-  type AllowRule,
-  type ConsoleCapture,
-} from '../lib/console.ts';
+import { assertNoUnexpectedConsole, formatEntry, type ConsoleCapture } from '../lib/console.ts';
 import { clickVisible } from '../lib/input.ts';
 
 /**
@@ -207,31 +200,14 @@ async function concede(page: Page): Promise<void> {
   await press(page, '#btn-settings-concede');
 }
 
-/**
- * Known, bounded and reported to match-core: when the server delivers the second Ancient pick
- * (setup) before the start marker merged into it (head), the first picker's session writes the
- * marker too; the rules refuse that write and the SDK warns. Only the first picker can lose
- * that race, so at most once per match, and only before the start state.
- */
-const START_MARKER_RACE: AllowRule = {
-  id: 'match-core-start-marker-race',
-  why: 'the first picker writes a start marker the second picker already merged; refused (benign)',
-  kind: 'console',
-  type: 'warning',
-  text: /FIREBASE WARNING: update at \/ failed: permission_denied/,
-};
+/** The SDK's warning for a write the rules refused: "FIREBASE WARNING: <op> at <path> failed: permission_denied". */
+const REFUSED_WRITE = /FIREBASE WARNING: \S+ at \S+ failed: permission_denied/;
 
-/**
- * No console problems except the start marker race, at most once per match; with `started`
- * (each capture's entry count once the match had its start state), none after it either.
- */
-function assertConsole(captures: ConsoleCapture[], started?: number[]): void {
-  const raced = captures.flatMap((c, i) => c.entries
-    .map((e, at) => ({ e, late: started !== undefined && at >= started[i] }))
-    .filter(({ e }) => ruleMatches(START_MARKER_RACE, e)));
-  expect(raced.filter(({ late }) => late).map(({ e }) => formatEntry(e)), 'refused writes after the start').toEqual([]);
-  expect(raced.length, 'the start marker race, at most once per match').toBeLessThanOrEqual(1);
-  assertNoUnexpectedConsole(captures, [...KNOWN_PREEXISTING, START_MARKER_RACE]);
+/** No console problems at all; in particular, not one write the rules refused. */
+function assertConsole(captures: ConsoleCapture[]): void {
+  const refused = captures.flatMap((c) => c.entries).filter((e) => REFUSED_WRITE.test(e.text)).map(formatEntry);
+  expect(refused, 'writes the rules refused').toEqual([]);
+  assertNoUnexpectedConsole(captures);
 }
 
 /** The match log as [by, t], in seq order. */
@@ -375,7 +351,6 @@ describe.skipIf(!ENABLED)(`lobby to match in two browsers (${PROJECT}, productio
       expect(await text(a.page, '.wp-label-opp')).toBe(bob.name);
       expect(await text(b.page, '.wp-label-opp')).toBe(alice.name);
       expect(await text(a.page, '#game-log')).toBe(await text(b.page, '#game-log'));
-      const started = [a.console.entries.length, b.console.entries.length];
 
       // The turn player ends the turn; the other browser sees it and claims its own replenish
       // and draw.
@@ -398,6 +373,7 @@ describe.skipIf(!ENABLED)(`lobby to match in two browsers (${PROJECT}, productio
       expect(againA.turn).toBe(second);
       expect(againB.turn).toBe(second);
       await until('the reloaded board', () => turnLabel(firstPage), (label) => label === 'theirs');
+      expect(await text(firstPage, '.wp-label-opp')).toBe(second === alice.uid ? alice.name : bob.name);
       expect(await text(a.page, '#game-log')).toBe(await text(b.page, '#game-log'));
       expect(await holds(firstPage, base)).toBe(2);
 
@@ -421,7 +397,7 @@ describe.skipIf(!ENABLED)(`lobby to match in two browsers (${PROJECT}, productio
         expect(await phase(page), who).toBe('idle');
       }
 
-      assertConsole([a.console, b.console], started);
+      assertConsole([a.console, b.console]);
     });
     await until('alice and bob offline', () => rest<Record<string, PresenceRow> | null>('presence'),
       (rows) => Object.values(rows ?? {}).every((row) => row?.on !== true), 10_000);
