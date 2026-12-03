@@ -1,0 +1,214 @@
+// Shared fixtures for the match-resilience unit tests (not a test file): real
+// game states from the online start state, and a fake OnlineMatchSession with
+// only the members the watchers use.
+import type { GameState } from '../../../src/types';
+import type { GameAction, Uid } from '../../../src/game/actions/types';
+import { applyAction } from '../../../src/game/reducer';
+import {
+  TEST_LIMITS, type Limits, type MatchHead, type MatchPresenceValue, type MatchResult,
+} from '../../../src/net/contract';
+import { buildStartState } from '../../../src/match/online/replay';
+import { stateDigest, toActOf } from '../../../src/match/online/moves';
+import type { SessionPhase, SubmitOptions, SubmitResult } from '../../../src/match/online/types';
+import type { ResilienceSession } from '../../../src/match/online/resilience';
+import type { VisibilitySource } from '../../../src/match/online/resilience/triggers';
+
+export const MID = '-MmatchResFixture001';
+export const A = 'alice1';
+export const B = 'bob2';
+/** The fake clock's start (server time): fake timers start here. */
+export const T0 = 1_764_770_000_000;
+const META = { a: A, b: B, at: T0 - 60_000 } as const;
+const SEED = '00112233445566778899aabbccddeeff';
+
+/** S0 of a fixed match (TEST_LIMITS timers): the first player's replenish step. */
+export function startState(): { s0: GameState; first: Uid; second: Uid } {
+  const s = buildStartState({
+    mid: MID,
+    meta: META,
+    seed: SEED,
+    picks: { [A]: { d: 'misty_isle', at: T0 - 30_000 }, [B]: { d: 'nest_of_swarm', at: T0 - 29_000 } },
+    limits: TEST_LIMITS,
+  });
+  if (!s.ok) throw new Error(s.reason);
+  return { s0: s.state, first: s.toAct, second: s.toAct === A ? B : A };
+}
+
+/** Applies `action` for `actor` online at `now`; throws when it is refused. */
+export function play(state: GameState, actor: Uid, action: GameAction, now: number): GameState {
+  const r = applyAction(state, actor, action, { now, online: true });
+  if (!r.ok) throw new Error(`fixture: ${action.t} refused: ${r.reason}`);
+  return r.state;
+}
+
+/** The head a writer would put on `state` at seq `seq`, server time `at`. */
+export function headOf(state: GameState, seq: number, at: number, by: Uid = A): MatchHead {
+  return { seq, by, at, toAct: toActOf(state), h: stateDigest(state) };
+}
+
+export interface Deferred<T> {
+  readonly promise: Promise<T>;
+  resolve(value: T): void;
+}
+
+export function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
+export interface SubmitCall {
+  readonly action: GameAction;
+  readonly opts: SubmitOptions | undefined;
+  /** serverNow() when submit() was called. */
+  readonly at: number;
+  readonly reply: Deferred<SubmitResult>;
+}
+
+export const OK = (seq: number, state: GameState): SubmitResult => ({ ok: true, seq, state, events: [] });
+export const FAIL = (code: Exclude<SubmitResult, { ok: true }>['code'], reason: string = code): SubmitResult => ({ ok: false, code, reason });
+
+/**
+ * The OnlineMatchSession members the watchers read, settable by the test.
+ * serverNow() is Date.now() (faked by vi.useFakeTimers) plus `offset`.
+ * submit() records the call and stays pending until the test replies.
+ */
+export class FakeSession implements ResilienceSession {
+  readonly viewerUid: Uid;
+  limits: Limits = TEST_LIMITS;
+  phase: SessionPhase = 'playing';
+  isConnected = true;
+  offset = 0;
+  readonly calls: SubmitCall[] = [];
+  private _state: GameState | null = null;
+  private _seq = -1;
+  private _head: MatchHead | null = null;
+  private _result: MatchResult | null = null;
+  private _presence: MatchPresenceValue | null = null;
+  private readonly changes = new Set<() => void>();
+  private readonly presences = new Set<(p: MatchPresenceValue | null) => void>();
+
+  constructor(viewer: Uid) {
+    this.viewerUid = viewer;
+  }
+
+  state(): GameState | null {
+    return this._state;
+  }
+  seq(): number {
+    return this._seq;
+  }
+  head(): MatchHead | null {
+    return this._head;
+  }
+  result(): MatchResult | null {
+    return this._result;
+  }
+  opponentPresence(): MatchPresenceValue | null {
+    return this._presence;
+  }
+  serverNow(): number {
+    return Date.now() + this.offset;
+  }
+  onChange(listener: () => void): () => void {
+    this.changes.add(listener);
+    return () => void this.changes.delete(listener);
+  }
+  onOpponentPresence(listener: (p: MatchPresenceValue | null) => void): () => void {
+    this.presences.add(listener);
+    return () => void this.presences.delete(listener);
+  }
+  submit(action: GameAction, opts?: SubmitOptions): Promise<SubmitResult> {
+    const reply = deferred<SubmitResult>();
+    this.calls.push({ action, opts, at: this.serverNow(), reply });
+    return reply.promise;
+  }
+
+  /** Listener counts (detach checks). */
+  listeners(): number {
+    return this.changes.size + this.presences.size;
+  }
+
+  // ── Test controls ──
+
+  /** The applied state at `seq` with its head (caught up). */
+  tip(state: GameState, seq: number, head: MatchHead): void {
+    this._state = state;
+    this._seq = seq;
+    this._head = head;
+    this.emit();
+  }
+  /** A head that runs ahead of the applied state. */
+  setHead(head: MatchHead | null): void {
+    this._head = head;
+    this.emit();
+  }
+  setResult(result: MatchResult | null): void {
+    this._result = result;
+    this.emit();
+  }
+  setPhase(phase: SessionPhase): void {
+    this.phase = phase;
+    this.emit();
+  }
+  setConnected(on: boolean): void {
+    this.isConnected = on;
+    this.emit();
+  }
+  setPresence(p: MatchPresenceValue | null): void {
+    this._presence = p;
+    for (const l of [...this.presences]) l(p);
+    this.emit();
+  }
+  emit(): void {
+    for (const l of [...this.changes]) l();
+  }
+  /** The calls for one action type. */
+  callsOf(t: GameAction['t']): SubmitCall[] {
+    return this.calls.filter((c) => c.action.t === t);
+  }
+}
+
+/** A visibilitychange source the test fires by hand. */
+export class FakeVisibility implements VisibilitySource {
+  private readonly listeners = new Set<() => void>();
+  addEventListener(_type: 'visibilitychange', listener: () => void): void {
+    this.listeners.add(listener);
+  }
+  removeEventListener(_type: 'visibilitychange', listener: () => void): void {
+    this.listeners.delete(listener);
+  }
+  fire(): void {
+    for (const l of [...this.listeners]) l();
+  }
+  count(): number {
+    return this.listeners.size;
+  }
+}
+
+/** A clock-change source the test fires by hand. */
+export function fakeClockChanges(): { readonly source: (l: () => void) => () => void; fire(): void; count(): number } {
+  const listeners = new Set<() => void>();
+  return {
+    source: (l) => {
+      listeners.add(l);
+      return () => void listeners.delete(l);
+    },
+    fire: () => {
+      for (const l of [...listeners]) l();
+    },
+    count: () => listeners.size,
+  };
+}
+
+/** A logger that keeps what it is given. */
+export function quietLog(): Pick<Console, 'warn' | 'info'> & { readonly lines: string[] } {
+  const lines: string[] = [];
+  return {
+    lines,
+    warn: (...args: unknown[]) => void lines.push(`warn ${args.map(String).join(' ')}`),
+    info: (...args: unknown[]) => void lines.push(`info ${args.map(String).join(' ')}`),
+  };
+}
