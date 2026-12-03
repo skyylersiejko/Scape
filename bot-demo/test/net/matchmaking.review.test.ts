@@ -8,6 +8,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PROTOCOL_VERSION, TEST_LIMITS } from '../../src/net/contract';
 import {
+  JOIN_TIMEOUT_MS,
+  MATCHMAKING_ERRORS,
   createMatchmaker,
   type Matchmaker,
   type MatchmakingState,
@@ -193,6 +195,53 @@ describe('C2: our entry deleted while our own pairing update is in flight', () =
     await tick(10_000);
     expect(updates(r)).toHaveLength(2);
     expect(r.errors).toEqual([]);
+  });
+});
+
+describe('C3: JOIN_TIMEOUT_MS after the entry write was sent', () => {
+  it('keeps watching active/{me} until the removal lands, then follows a match that was made', async () => {
+    const r = rig();
+    const set = deferred();
+    r.db.holdNextSet(set); // the server applied it, but its answer is slow
+    const outcome = r.mm.join().then(() => 'ok', (e: Error) => e.message);
+    await tick();
+    r.db.emit(ACTIVE, null);
+    const removal = deferred();
+    r.db.holdNextRemove(removal);
+    await tick(JOIN_TIMEOUT_MS);
+    expect(await outcome).toBe(MATCHMAKING_ERRORS.timeout);
+    expect(r.mm.state()).toEqual({ phase: 'error', message: MATCHMAKING_ERRORS.timeout });
+    expect(calls(r, 'remove', ENTRY)).toHaveLength(1);
+    expect(r.db.listenerCount(ACTIVE)).toBe(1);
+    expect(r.holds.count()).toBe(1);
+
+    // u2 had paired us with the entry the server already held.
+    matchReads(r, THEIRS, 'u2', ME);
+    r.db.emit(ACTIVE, THEIRS);
+    set.resolve();
+    removal.resolve();
+    await tick(10);
+    expect(r.mm.state()).toEqual({ phase: 'paired', mid: THEIRS, opponent: { uid: 'u2', name: 'Guest-2222' } });
+    expect(r.holds.count()).toBe(1);
+  });
+
+  it('with no match made, lets go once the removal has landed', async () => {
+    const r = rig();
+    r.db.holdNextSet(deferred());
+    const outcome = r.mm.join().then(() => 'ok', (e: Error) => e.message);
+    await tick();
+    r.db.emit(ACTIVE, null);
+    await tick(JOIN_TIMEOUT_MS);
+    expect(await outcome).toBe(MATCHMAKING_ERRORS.timeout);
+    await tick(10);
+    expect(r.mm.state()).toEqual({ phase: 'error', message: MATCHMAKING_ERRORS.timeout });
+    expect(r.holds.count()).toBe(0);
+    expect(r.db.listenerCount(ACTIVE)).toBe(0);
+    expect(r.presence.connectionListeners()).toBe(0);
+    // Try again starts over.
+    void r.mm.join();
+    await tick();
+    expect(r.mm.state().phase).toBe('searching');
   });
 });
 

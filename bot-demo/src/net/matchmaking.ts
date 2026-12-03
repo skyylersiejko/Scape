@@ -85,7 +85,10 @@ export interface Matchmaker {
   /**
    * idle or error → joining → searching (or straight to paired when a match is already active).
    * On failure the phase becomes 'error' and the promise rejects with an Error carrying the same
-   * message, which can be shown to the player. No-op in the other phases.
+   * message, which can be shown to the player. No-op in the other phases. When JOIN_TIMEOUT_MS
+   * passes after the entry write was sent, the server may hold the entry: like cancel(), the
+   * matchmaker then keeps watching until its removal has landed, and if a match was made with it
+   * meanwhile, the phase becomes 'paired' after the error.
    */
   join(): Promise<void>;
   /**
@@ -135,7 +138,7 @@ export interface MatchmakerOptions {
 export const QUEUE_QUERY_LIMIT = QUEUE_QUERY_MAX;
 /** §6.2: the newer entry of a pair initiates too once it has waited this long unclaimed (server ms). */
 export const NEWER_INITIATES_AFTER_MS = 5_000;
-/** join() gives up (phase 'error') when the entry has not been written within this time. */
+/** join() gives up (phase 'error') when the entry write has not been answered within this time. */
 export const JOIN_TIMEOUT_MS = 10_000;
 
 /** What the player is told. Short and plain. */
@@ -299,6 +302,8 @@ interface Session {
   establishFailures: number;
   /** A leftover claimed entry was removed once in this session. */
   healed: boolean;
+  /** An entry write (set) was sent: the server may hold the entry even if no answer came. */
+  entrySent: boolean;
   /** Latest values seen by the watchers; undefined until the first one arrives. */
   entry: unknown;
   active: unknown;
@@ -427,6 +432,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
       establishAgain: false,
       establishFailures: 0,
       healed: false,
+      entrySent: false,
       entry: undefined,
       active: undefined,
       queue: undefined,
@@ -513,6 +519,25 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
     setState({ phase: 'error', message });
   }
 
+  /**
+   * JOIN_TIMEOUT_MS passed after the entry write was sent, but unanswered: the server may hold the
+   * entry, and a pairing with it too. The error shows at once (a stalled link may never answer),
+   * and the session leaves as after cancel(): it keeps its active/{me} watcher and its hold until
+   * the entry's removal has landed, then follows a match that was made (finishLeaving).
+   */
+  function timedOut(s: Session): void {
+    if (session !== s || !queued(s)) return;
+    const message = MATCHMAKING_ERRORS.timeout;
+    s.leaving = true;
+    stopScanning(s);
+    const removed = leaveQueue();
+    session = null;
+    lingering.add(s);
+    rejectJoin(s, new Error(message));
+    setState({ phase: 'error', message });
+    void finishLeaving(s, removed);
+  }
+
   // ── Joining and keeping the entry ──
 
   function join(): Promise<void> {
@@ -527,7 +552,9 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
     });
     s.joinTimer = later(s, JOIN_TIMEOUT_MS, () => {
       s.joinTimer = null;
-      if (queued(s) && s.stage === 'joining') fail(s, MATCHMAKING_ERRORS.timeout);
+      if (!queued(s) || s.stage !== 'joining') return;
+      if (s.entrySent) timedOut(s);
+      else fail(s, MATCHMAKING_ERRORS.timeout);
     });
     s.stopActive = watchValue(s, 'active', activeRef, (value) => onActive(s, value));
     s.stopScan.push(
@@ -588,6 +615,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
             await db.onDisconnect(entryRef).remove();
             if (!current()) return;
             if (!(s.stage === 'searching' && isRecord(s.entry))) {
+              s.entrySent = true;
               await db.set(entryRef, { at: db.serverTimestamp(), v: PROTOCOL_VERSION });
               if (!current()) return;
               s.establishFailures = 0;
@@ -934,10 +962,10 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
   }
 
   /**
-   * After cancel(): once the server has removed the entry and our own pairing attempt (if any) has
-   * settled, nobody can pair this player any more. A match made before that still stands, and the
-   * opponent is waiting for it, so the player is shown as paired. Otherwise the watcher and the
-   * hold go.
+   * After cancel() or a join timeout: once the server has removed the entry and our own pairing
+   * attempt (if any) has settled, nobody can pair this player any more. A match made before that
+   * still stands, and the opponent is waiting for it, so the player is shown as paired (also over
+   * the timeout's error). Otherwise the watcher and the hold go.
    */
   async function finishLeaving(s: Session, removed: Promise<void>): Promise<void> {
     await removed;
