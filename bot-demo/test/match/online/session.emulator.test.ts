@@ -107,6 +107,21 @@ describe.skipIf(!DB_HOST)('OnlineMatchSession on the emulators (demo-scape-match
     return made;
   }
 
+  /** After a result: both active locks cleared, secrets forgotten, lobby status back, holds released. */
+  async function cleanedUp(mid: string): Promise<void> {
+    const locks = () => Promise.all([alice, bob].map((p) => rest(`active/${p.uid}`)));
+    const stopAt = Date.now() + 10_000;
+    for (let held = await locks(); held.some((l) => l !== null); held = await locks()) {
+      if (Date.now() > stopAt) throw new Error(`active locks still set: ${JSON.stringify(held)}`);
+      await sleep(50);
+    }
+    for (const p of [alice, bob]) {
+      expect(p.store.getItem(SECRET_STORAGE_PREFIX + mid)).toBeNull();
+      expect(p.statuses[p.statuses.length - 1]).toBe('lobby');
+    }
+    await until('holds released', () => [alice.holds, bob.holds], (h) => h.every((x) => x === 0));
+  }
+
   /** The pending player's id and the next legal action for them. */
   function nextMove(s: OnlineMatchSession, seed = 99): { actor: string; action: GameAction } {
     const state = s.state()!;
@@ -254,14 +269,7 @@ describe.skipIf(!DB_HOST)('OnlineMatchSession on the emulators (demo-scape-match
     // The claimer's opponent confirmed automatically; the claimer did not.
     expect(Object.keys(done.result!.ok ?? {})).toEqual([winner]);
     // Locks cleared, secrets forgotten, lobby status back, holds released.
-    await until('locks cleared', () => null, () => true);
-    expect(await rest(`active/${alice.uid}`)).toBeNull();
-    expect(await rest(`active/${bob.uid}`)).toBeNull();
-    for (const p of [alice, bob]) {
-      expect(p.store.getItem(SECRET_STORAGE_PREFIX + mid)).toBeNull();
-      expect(p.statuses[p.statuses.length - 1]).toBe('lobby');
-    }
-    await until('holds released', () => [alice.holds, bob.holds], (h) => h.every((x) => x === 0));
+    await cleanedUp(mid);
     expect(await sA.submit({ t: 'endTurn' })).toMatchObject({ ok: false, code: 'not-playing' });
   }, 120_000);
 
@@ -325,6 +333,8 @@ describe.skipIf(!DB_HOST)('OnlineMatchSession on the emulators (demo-scape-match
       expect((await sA.concede()).ok).toBe(true);
     }
     await until('final', () => sA.outcome.kind === 'final' && sB.outcome.kind === 'final');
+    // A refused concede showed its claim locally for a moment: no cleanup ran on it.
+    await cleanedUp(mid);
   }, 120_000);
 
   it('a cheating client that writes an illegal move: the honest client disputes, saves a debug log and ends as no contest', async () => {
@@ -465,6 +475,36 @@ describe.skipIf(!DB_HOST)('OnlineMatchSession on the emulators (demo-scape-match
     expect(sB.phase).toBe('ended');
   }, 120_000);
 
+  it('a lost secret (missing or mismatched) after the commit: no reveal is possible, so the match is voided as stale, never before', async () => {
+    // Both commit by hand, then lose the secret: alice's store has none (another
+    // device), bob's holds a different one. Neither can reveal, so no setup
+    // deadline applies to either; only stale ends the match, from meta.at +
+    // staleMatchMs. Both sessions write it then: one wins, the other settles on it.
+    const mid = await pair(alice, bob);
+    for (const p of [alice, bob]) {
+      const db = p.client.sdk.database;
+      await db.set(db.ref(p.client.db, commitPath(mid, p.uid)), { h: sha256Hex(hex64(`lost ${p.label}`)), at: db.serverTimestamp() });
+    }
+    bob.store.setItem(SECRET_STORAGE_PREFIX + mid, hex64('not the committed secret'));
+    const sA = session(alice, mid);
+    const sB = session(bob, mid);
+    await Promise.all([sA.start(), sB.start()]);
+    await until('secrets checked', () => [sA.secretStatus, sB.secretStatus], ([a, b]) => a === 'missing' && b === 'mismatch');
+    const staleAt = (await readMatch(mid)).meta.at + TEST_LIMITS.staleMatchMs;
+    await until('nearly stale', () => alice.now(), (t) => t >= staleAt - 1_000, 15_000);
+    expect([sA.phase, sB.phase]).toEqual(['handshake', 'handshake']);
+    expect((await readMatch(mid)).result).toBeUndefined();
+    await until('stale void', () => [sA.outcome, sB.outcome], (os) => os.every((o) => o.kind === 'nocontest'), 15_000);
+    expect(sA.outcome).toEqual({ kind: 'nocontest', why: 'stale' });
+    expect(sB.outcome).toEqual({ kind: 'nocontest', why: 'stale' });
+    const m = await readMatch(mid);
+    expect(m.result!.void).toMatchObject({ why: 'stale' });
+    expect([alice.uid, bob.uid]).toContain(m.result!.void!.by);
+    expect(m.result!.void!.at).toBeGreaterThanOrEqual(staleAt);
+    expect(m.setup!.r).toBeUndefined();
+    await cleanedUp(mid);
+  }, 60_000);
+
   it('a session restarted mid-game (reload) replays the log, keeps playing, and the stale guard refuses old decisions', async () => {
     const { sA, sB } = await startMatch();
     await play(sA, sB, 12, { seed: 13 });
@@ -492,6 +532,28 @@ describe.skipIf(!DB_HOST)('OnlineMatchSession on the emulators (demo-scape-match
     expect(await idle.submit({ t: 'advancePhase' })).toMatchObject({ ok: false });
     expect((await again.concede()).ok).toBe(true);
     await until('final', () => again.outcome.kind === 'final' && sB.outcome.kind === 'final');
+  }, 120_000);
+
+  it('a full log (head seq maxSeq) is voided as maxseq: nobody could finish it', async () => {
+    const { mid, sA, sB } = await startMatch();
+    await play(sA, sB, TEST_LIMITS.maxSeq, { seed: 2, policy: () => 'passive' });
+    expect(sA.seq()).toBe(TEST_LIMITS.maxSeq);
+    // No move fits any more (the void may already be there: either way, refused).
+    const { actor, action } = nextMove(sA);
+    const mover = actor === alice.uid ? sA : sB;
+    const late = await mover.submit(action);
+    expect(late.ok).toBe(false);
+    expect(['not-playing', 'refused']).toContain((late as { code: string }).code);
+    // Both clients write the void once caught up: one write wins, the other settles on it.
+    await until('maxseq void', () => sA.outcome.kind === 'nocontest' && sB.outcome.kind === 'nocontest');
+    expect(sA.outcome).toEqual({ kind: 'nocontest', why: 'maxseq' });
+    expect(sB.outcome).toEqual({ kind: 'nocontest', why: 'maxseq' });
+    const m = await readMatch(mid);
+    expect(m.result!.void).toMatchObject({ why: 'maxseq' });
+    expect([alice.uid, bob.uid]).toContain(m.result!.void!.by);
+    expect(m.head!.seq).toBe(TEST_LIMITS.maxSeq);
+    expect(m.actions![actionKey(TEST_LIMITS.maxSeq + 1)]).toBeUndefined();
+    await cleanedUp(mid);
   }, 120_000);
 
   it('match presence: a dropped player goes off, the opponent sees it, a reconnect re-announces and catches up, self-heal rewrites on', async () => {
