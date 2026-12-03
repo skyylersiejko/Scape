@@ -1,13 +1,14 @@
 import type { User, GameState, CardInstance, PlayerGameState, GamePhase } from '../types';
-import { CARD_DEFS, ANCIENTS } from '../game/constants';
+import { CARD_DEFS, ANCIENTS, WIN_CONDITION_FOI_SAC } from '../game/constants';
 import {
   createInitialGameState, getPlayerState, getOpponentState,
   getPartialRitualMatches, isCardValidForRitualZone,
   recordPriorityPass
 } from '../game/engine';
-import { WillowAI } from '../game/ai';
+import { WillowAI, answerFinalBlow, chooseFinalBlow } from '../game/ai';
 import type { GameAction } from '../game/actions/types';
-import { isStarted } from '../game/pending';
+import { finalBlowPlan, type FinalBlowPlan } from '../game/finalBlow';
+import { finalBlowStriker, isStarted } from '../game/pending';
 import { LocalBotController } from '../match/LocalBotController';
 import type { ActResult, MatchController, MatchUpdate } from '../match/MatchController';
 import { esc } from '../ui/escape';
@@ -34,8 +35,18 @@ const SANITY_CHECK_MS = 3000;
 
 /** What ended a wait for the player during a priority window. */
 type PlayerWaitOutcome = 'passed' | 'acted' | 'timeout';
-/** Which kind of wait is in progress — drives the label on the countdown. */
-type PlayerWaitKind = 'stack' | 'predamage' | 'blocks';
+/**
+ * Which kind of wait is in progress — drives the label on the countdown.
+ * 'finalBlow': the player's own final-blow window on its empty stack (the
+ * owner's 0 WP rules); its popup holds the choices, and the 30 s clock claims
+ * the player's own timeout, which declines.
+ */
+type PlayerWaitKind = 'stack' | 'predamage' | 'blocks' | 'finalBlow';
+
+/** The striker's line in the final-blow popup, and over its blows in the stack popup. */
+const FINAL_BLOW_LINE = 'You are at 0 WP. Nobody can respond until you pass.';
+/** Why the screen does not send a fifth Field of Imagination use below 1 WP (the engine's reason too). */
+const FIFTH_IMAGINATION_NEEDS_WP = 'You need at least 1 WP for the fifth Field of Imagination.';
 
 const BOT_UID = 'bot_opponent';
 const BOT_USER: User = {
@@ -142,6 +153,10 @@ export class BotGameScreen {
   // Player inactivity auto-pass timer
   private playerInactivityTimerId: ReturnType<typeof setTimeout> | null = null;
   private botAutoPassScheduled = false;
+  /** Willow's final-blow driver (W2) is waiting out its think delay or playing its plan. */
+  private botStrikeRunning = false;
+  /** Online: the viewer's final blow is being sent, one move after another. */
+  private strikeInFlight = false;
   /** The toasts' fade timers: stopped when a local game ends (the online end stops every timer). */
   private toastTimers = new Set<ReturnType<typeof setTimeout>>();
   /** The scheduled discard check (scheduleDiscardModal), stopped when a local game ends. */
@@ -306,6 +321,10 @@ export class BotGameScreen {
     const playerReleasedPriority = this.waitingOnPlayer
       && this.gameState.priorityPlayer === myUid
       && newState.priorityPlayer !== myUid;
+    // The player's final-blow wait is over once their window's empty stack is behind
+    // them: a blow is on the stack (the striker keeps priority, so the check above
+    // does not see it), or the window was decided.
+    const finalBlowMovedOn = this.isWaitingFor('finalBlow') && !this.isOwnWindowOnEmptyStack(newState);
 
     // Detect turn change — show popup
     const turnChanged = this.gameState.currentTurn !== newState.currentTurn;
@@ -317,7 +336,7 @@ export class BotGameScreen {
     // Settle BEFORE rendering: settling clears `waitingOnPlayer`, and rendering first
     // would paint the player's "Pass Priority" button for a window they have already
     // given up. The awaiting loop resumes on a microtask, i.e. after this render.
-    if (playerReleasedPriority) this.settlePlayerWait('acted');
+    if (playerReleasedPriority || finalBlowMovedOn) this.settlePlayerWait('acted');
     this.render();
     this.updateTimerDisplay();
 
@@ -357,6 +376,15 @@ export class BotGameScreen {
 
     // Online there is no bot to schedule and no local clock to start.
     if (this.online) return;
+
+    // FINAL BLOW (the owner's 0 WP rules): while a window is open the turn stands
+    // still. Only the window's own flows run: the striker's choice on its empty
+    // stack (the player's popup and wait, U3; Willow's strike, W2), then the one
+    // stack loop for both players (W1).
+    if (finalBlowStriker(newState) !== null) {
+      this.armFinalBlowWindow();
+      return;
+    }
 
     if (!this.botRunning && !this.waitingOnPlayer && !this.stackLoopRunning) {
       this.maybeBotTurn();
@@ -408,6 +436,11 @@ export class BotGameScreen {
     if (this.playerWait) {
       this.resumePlayerWaitClock();
       this.render();
+      return;
+    }
+    // An open final-blow window re-arms its own flow (U3, W2), or its stack loop.
+    if (finalBlowStriker(this.gameState) !== null) {
+      this.armFinalBlowWindow();
       return;
     }
     if (this.gameState.stack.length > 0 && !this.stackLoopRunning
@@ -562,7 +595,9 @@ export class BotGameScreen {
     const remaining = Math.max(0, d.at - this.ctl.now());
     const secs = Math.ceil(remaining / 1000);
     const mine = d.actors.includes(this.viewerUid);
-    const label = !mine ? this.opponentName : d.kind === 'blocks' ? 'blocks' : 'you';
+    // A final-blow window on its empty stack: the striker's clock, whose timeout declines.
+    const label = d.kind === 'finalBlow' ? (mine ? 'your final blow' : `${this.opponentName}'s final blow`)
+      : !mine ? this.opponentName : d.kind === 'blocks' ? 'blocks' : 'you';
     el.style.display = '';
     el.textContent = `⏱ ${secs}s · ${label}`;
     el.style.color = remaining <= 5000 ? 'var(--red)' : 'var(--gold)';
@@ -614,7 +649,8 @@ export class BotGameScreen {
   private maybeBotTurn(): void {
     if (this.online) return;
     if (this.gameState.currentTurn !== BOT_UID) return;
-    if (this.gameState.winner) return;
+    // W1: no turn moves while a final-blow window is open (its own flows run).
+    if (this.gameState.winner || finalBlowStriker(this.gameState) !== null) return;
     if (this.botRunning) return;
     this.botRunning = true;
     this.later(() => this.runBotTurnAsync(), 600);
@@ -784,22 +820,31 @@ export class BotGameScreen {
   /**
    * Online: send the viewer's move. The state changes only when the move comes
    * back (onUpdate); a refusal is a toast for this player only (D3 R4) and a
-   * redraw of the state as it is.
+   * redraw of the state as it is. Resolves true when the move was accepted.
    */
-  private async submit(action: GameAction): Promise<void> {
+  private async submit(action: GameAction): Promise<boolean> {
     let result: ActResult;
     try {
       result = await this.ctl.act(action);
     } catch (e) {
       result = { ok: false, reason: e instanceof Error ? e.message : String(e) };
     }
-    if (result.ok || this.destroyed) return;
+    if (result.ok) return true;
+    if (this.destroyed) return false;
     // Redraw first: a render clears whatever is appended to the screen. A timeout
     // claim can lose a race to the opponent's move; nothing to tell then. Nor
     // once the match is over: its result is the answer.
     this.render();
     if (action.t !== 'claimTimeout' && !this.matchOver(this.gameState)) {
       this.showNoticeToast(`That move was not accepted: ${result.reason}`);
+    }
+    return false;
+  }
+
+  /** Online: send `actions` one after another; stop at the first one refused (submit says why). */
+  private async submitInOrder(actions: readonly GameAction[]): Promise<void> {
+    for (const action of actions) {
+      if (!(await this.submit(action))) return;
     }
   }
 
@@ -965,8 +1010,12 @@ export class BotGameScreen {
       console.warn('Stack priority error:', e);
     } finally {
       this.stackLoopRunning = false;
-      this.settlePlayerWait('acted');
-      this.clearPriorityCountdown();
+      // The stack resolved into the player's own final-blow window: the wait that
+      // setState opened for it is not this loop's to end, nor is its clock (W1).
+      if (!this.isWaitingFor('finalBlow')) {
+        this.settlePlayerWait('acted');
+        this.clearPriorityCountdown();
+      }
       this.render();
       this.startPlayerInactivityTimer();
     }
@@ -983,7 +1032,8 @@ export class BotGameScreen {
       await this.awaitUnhalted();
       if (this.destroyed) return this.gameState;
       let gs = this.gameState;
-      if (gs.winner || gs.combatStep !== 'pre-damage' || gs.pendingDamageChoice) return gs;
+      // W1: a final-blow window stops the gate too (a pass here would be Willow's decline).
+      if (gs.winner || finalBlowStriker(gs) !== null || gs.combatStep !== 'pre-damage' || gs.pendingDamageChoice) return gs;
 
       if (gs.stack.length > 0) {
         await this.driveStackPriority();
@@ -1007,7 +1057,7 @@ export class BotGameScreen {
 
       const outcome = await this.awaitPlayerWait('predamage', PLAYER_PRIORITY_MS);
       gs = this.gameState;
-      if (gs.winner) return gs;
+      if (gs.winner || finalBlowStriker(gs) !== null) return gs;
       if (outcome === 'acted') continue;
       if (gs.combatStep !== 'pre-damage' || gs.stack.length > 0) continue;
       if (gs.priorityPlayer !== myUid) continue;
@@ -1031,6 +1081,9 @@ export class BotGameScreen {
     const gs = this.gameState;
     const myUid = this.viewerUid;
     if (gs.winner) return;
+    // U3: never in a final-blow window. Its own wait is the player's clock there,
+    // and the advancePhase this timer sends would be refused.
+    if (finalBlowStriker(gs) !== null) return;
     if (this.isHalted()) return;
     if (this.waitingOnPlayer || this.botRunning || this.stackLoopRunning) return;
     if (gs.currentTurn !== myUid || gs.priorityPlayer !== myUid) return;
@@ -1042,7 +1095,7 @@ export class BotGameScreen {
       this.playerInactivityTimerId = this.later(() => {
         this.playerInactivityTimerId = null;
         const curGs = this.gameState;
-        if (curGs.currentTurn !== myUid || curGs.winner) return;
+        if (curGs.currentTurn !== myUid || curGs.winner || finalBlowStriker(curGs) !== null) return;
         if (this.isHalted()) return;
         this.act({ t: 'advancePhase' });
       }, EARLY_PHASE_AUTO_MS);
@@ -1054,7 +1107,7 @@ export class BotGameScreen {
       this.playerInactivityTimerId = null;
       this.clearPriorityCountdown();
       const curGs = this.gameState;
-      if (curGs.currentTurn !== myUid || curGs.winner) return;
+      if (curGs.currentTurn !== myUid || curGs.winner || finalBlowStriker(curGs) !== null) return;
       if (curGs.priorityPlayer !== myUid || this.waitingOnPlayer || this.botRunning) return;
       if (this.isHalted()) return;
 
@@ -1142,9 +1195,13 @@ export class BotGameScreen {
     this.startPriorityCountdown(BOT_AUTO_PASS_MS, 'bot');
     this.later(() => {
       this.botAutoPassScheduled = false;
+      const gs = this.gameState;
+      // W1: never on a final-blow window's empty stack, where Willow holds priority
+      // only as the striker and its pass would decline (its strike driver decides).
+      // The clock on show is the window's own then, so it stays too.
+      if (finalBlowStriker(gs) !== null && gs.stack.length === 0) return;
       this.clearPriorityCountdown();
       if (this.isHalted()) return;
-      const gs = this.gameState;
       const myUid = this.viewerUid;
       if (gs.currentTurn !== myUid || gs.priorityPlayer === myUid || gs.winner) return;
       if (this.botRunning || this.waitingOnPlayer || this.stackLoopRunning) return;
@@ -1172,6 +1229,20 @@ export class BotGameScreen {
     if (this.isHalted()) return;
     const myUid = this.viewerUid;
 
+    // W1: in a final-blow window, on either turn, the watchdog never passes for
+    // Willow (on the empty stack that would decline its window). With nothing
+    // driving Willow's part, it restarts the window's own flow instead: Willow's
+    // strike driver on the empty stack, the stack loop over the blows.
+    const striker = finalBlowStriker(gs);
+    if (striker !== null) {
+      if (this.botRunning || this.waitingOnPlayer || this.stackLoopRunning || this.botStrikeRunning) return;
+      const willowToMove = gs.stack.length > 0 ? gs.priorityPlayer === BOT_UID : striker === BOT_UID;
+      if (!willowToMove) return;
+      console.warn('[SanityCheck] Final-blow window with nothing driving Willow — restarting its flow');
+      this.armFinalBlowWindow();
+      return;
+    }
+
     if (gs.currentTurn !== myUid) return;                 // bot's turn: runBotTurnAsync owns it
     if (gs.priorityPlayer === myUid) return;              // player has priority
     if (this.botRunning || this.waitingOnPlayer) return;  // already in progress
@@ -1185,6 +1256,129 @@ export class BotGameScreen {
       console.warn('[SanityCheck] Bot has priority with empty stack — triggering auto-pass');
       this.botAutoPassPriority();
     }
+  }
+
+  // ── FINAL BLOW (the owner's 0 WP rules, 3 Dec 2026) ──────────────────────
+  //
+  // A player who hits zero may get a final-blow window (`state.finalBlow`, see
+  // game/finalBlow.ts): on its empty stack only the striker acts, and it keeps
+  // priority after each blow until it passes. The engine opens, gates and
+  // decides windows; the screen draws the striker's popup (U1), runs the local
+  // clocks (U3) and drives Willow's part (W1-W3).
+
+  /** The viewer's own final-blow window is open on its empty stack: the popup's moment. */
+  private isOwnWindowOnEmptyStack(gs: GameState): boolean {
+    return finalBlowStriker(gs) === this.viewerUid && gs.stack.length === 0 && !this.matchOver(gs);
+  }
+
+  /** Willow's own final-blow window is open on its empty stack (the live state: Willow's moves are quiet). */
+  private isBotWindowOnEmptyStack(): boolean {
+    const gs = this.ctl.state;
+    return finalBlowStriker(gs) === BOT_UID && gs.stack.length === 0 && !this.matchOver(gs);
+  }
+
+  /**
+   * Locally, an open final-blow window: start whatever it waits on. On its empty
+   * stack the striker decides: the player through the popup and its 30 s wait
+   * (U3), Willow through its strike driver (W2). With blows on the stack, the
+   * one stack loop drives priority for both players (W1). Safe to call again:
+   * each flow runs once.
+   */
+  private armFinalBlowWindow(): void {
+    if (this.online || this.isHalted()) return;
+    const gs = this.gameState;
+    const striker = finalBlowStriker(gs);
+    if (striker === null || this.matchOver(gs)) return;
+    if (gs.stack.length > 0) {
+      if (!this.stackLoopRunning) void this.driveStackPriority();
+      return;
+    }
+    if (striker === this.viewerUid) void this.awaitOwnFinalBlow();
+    else void this.botFinalBlow();
+  }
+
+  /**
+   * U3: the player's own window on its empty stack. The popup holds the choices
+   * and the action bar is empty; this wait is the 30 s clock. When it runs out,
+   * the player's own timeout is claimed, whose default (the striker's pass)
+   * declines. A pass declines too, though nothing on screen offers one here.
+   */
+  private async awaitOwnFinalBlow(): Promise<void> {
+    if (this.online || this.isWaitingFor('finalBlow')) return;
+    const outcome = await this.awaitPlayerWait('finalBlow', PLAYER_PRIORITY_MS);
+    if (outcome === 'acted' || this.isHalted() || !this.isOwnWindowOnEmptyStack(this.gameState)) return;
+    this.act(outcome === 'timeout' ? { t: 'claimTimeout' } : { t: 'passPriority' });
+  }
+
+  /**
+   * W2: Willow hit zero and its own window is open on an empty stack. After its
+   * usual think delay it plays chooseFinalBlow's plan whole (harvests, then
+   * casts: quiet moves, one commit), and the stack loop takes over, which
+   * passes for it. No plan, or no blow made it onto the stack: Willow passes,
+   * which declines. Fixed rules, so nothing is recorded (W5).
+   */
+  private async botFinalBlow(): Promise<void> {
+    if (this.online || this.botStrikeRunning) return;
+    this.botStrikeRunning = true;
+    try {
+      this.startPriorityCountdown(BOT_RESPONSE_MS, 'bot');
+      await this.delay(BOT_RESPONSE_MS);
+      this.clearPriorityCountdown();
+      // Halted meanwhile: resumeAfterHalt starts the driver again.
+      if (this.isHalted() || !this.isBotWindowOnEmptyStack()) return;
+      const plan = chooseFinalBlow(this.ctl.state, BOT_UID);
+      if (!plan || !this.botPlayBlows(plan)) {
+        if (this.isBotWindowOnEmptyStack() && !this.actAs(BOT_UID, { t: 'passPriority' }, 'set')) this.commit();
+        return;
+      }
+    } finally {
+      this.botStrikeRunning = false;
+    }
+    void this.driveStackPriority();
+  }
+
+  /** Willow plays a final-blow plan's moves in order (quiet moves, one commit). True when a blow went onto the stack. */
+  private botPlayBlows(plan: FinalBlowPlan): boolean {
+    const before = this.ctl.state.stack.length;
+    for (const action of plan.actions) {
+      if (!this.actAs(BOT_UID, action, 'quiet')) break;
+    }
+    this.commit();
+    return this.ctl.state.stack.length > before;
+  }
+
+  /**
+   * U1 "Final blow": the player plays finalBlowPlan's moves in order, the
+   * harvests and then each cast at the opponent. Locally one chain of moves,
+   * taken in once at the end; online one move after another, stopping at the
+   * first one refused (its toast says why).
+   */
+  private strikeFinalBlow(): void {
+    const gs = this.ctl.state;
+    if (this.isHalted() || this.strikeInFlight || !this.isOwnWindowOnEmptyStack(gs)) return;
+    const plan = finalBlowPlan(gs, this.viewerUid);
+    if (!plan) return;
+    if (this.online) {
+      this.strikeInFlight = true;
+      void this.submitInOrder(plan.actions).finally(() => { this.strikeInFlight = false; });
+      return;
+    }
+    let refused = false;
+    for (const action of plan.actions) {
+      if (!this.act(action, 'quiet')) {
+        refused = true;
+        break;
+      }
+    }
+    this.setState();
+    // After the render: a render clears whatever is appended to the screen.
+    if (refused) this.showNoticeToast('That final blow is no longer legal.');
+  }
+
+  /** U1 "Accept defeat": the striker's pass on its window's empty stack, which declines. */
+  private declineFinalBlow(): void {
+    if (this.isHalted() || !this.isOwnWindowOnEmptyStack(this.ctl.state)) return;
+    this.act({ t: 'passPriority' });
   }
 
   // ── Willow AI: detect player actions from state diffs ─────────────────────
@@ -1233,7 +1427,7 @@ export class BotGameScreen {
       await this.awaitUnhalted();
       let gs = this.gameState;
       const myUid = this.viewerUid;
-      if (gs.currentTurn !== myUid || gs.combatStep !== 'blocks' || gs.winner) {
+      if (gs.currentTurn !== myUid || gs.combatStep !== 'blocks' || gs.winner || finalBlowStriker(gs) !== null) {
         return;
       }
 
@@ -1281,6 +1475,11 @@ export class BotGameScreen {
 
   private async runBotTurnAsync(): Promise<void> {
     let gs = this.gameState;
+    // W1: the turn stops as soon as a final-blow window opens, and the window's own
+    // flows take over (finally below). Windows open where something resolves or
+    // deals damage: the stack loops of the play phases, the pre-damage gate, and
+    // Willow's damage choice. Read from the controller: Willow's moves are quiet.
+    const windowOpen = () => finalBlowStriker(this.ctl.state) !== null;
 
     try {
       await this.awaitUnhalted();
@@ -1293,6 +1492,7 @@ export class BotGameScreen {
       // play1
       if (gs.phase === 'play1') {
         gs = await this.botPlayPhase(gs);
+        if (windowOpen()) return;
         gs = this.botAct({ t: 'advancePhase' }); // → combat
         this.commit();
         await this.delay(400);
@@ -1344,12 +1544,14 @@ export class BotGameScreen {
         // combat damage resolve.
         if (gs.combatStep === 'pre-damage') {
           gs = await this.runPreDamageGate();
+          if (windowOpen()) return;
         }
 
         // Bot auto-chooses best damage mode if unblocked attackers are present
         if (gs.pendingDamageChoice && gs.currentTurn === BOT_UID) {
           const mode = this.botChooseDamageMode(gs);
           gs = this.botAct({ t: 'chooseDamageMode', mode });
+          if (windowOpen()) return;
         }
         this.commit();
         await this.delay(400);
@@ -1359,6 +1561,7 @@ export class BotGameScreen {
       if (gs.phase === 'play2') {
         await this.awaitUnhalted();
         gs = await this.botPlayPhase(gs);
+        if (windowOpen()) return;
         gs = this.botAct({ t: 'advancePhase' }); // → end
         this.commit();
         await this.delay(300);
@@ -1370,14 +1573,22 @@ export class BotGameScreen {
       }
     } catch (e) {
       console.warn('Bot turn error:', e);
-    }
-
-    this.botRunning = false;
-    this.render();
-    // After bot turn ends, player has priority — show turn popup then start inactivity timer
-    if (!this.gameState.winner) {
-      this.showTurnPopupFor(this.gameState);
-      this.startPlayerInactivityTimer();
+    } finally {
+      this.botRunning = false;
+      if (windowOpen()) {
+        // W1: the turn stopped where a final-blow window opened, so it did not end:
+        // no turn popup. Take in the window's state (Willow's last move may have
+        // been quiet) and start its flows (U3, W2).
+        this.commit();
+        this.armFinalBlowWindow();
+      } else {
+        this.render();
+        // After bot turn ends, player has priority — show turn popup then start inactivity timer
+        if (!this.gameState.winner) {
+          this.showTurnPopupFor(this.gameState);
+          this.startPlayerInactivityTimer();
+        }
+      }
     }
   }
 
@@ -1426,6 +1637,8 @@ export class BotGameScreen {
           // resolves the stack only once both sides have passed — and gives the bot
           // its own response window if the player answers.
           await this.driveStackPriority();
+          // W1: the stack resolved into a final-blow window: the turn stops here.
+          if (finalBlowStriker(this.ctl.state) !== null) return this.ctl.state;
           this.showUnshownPopup();
           gs = this.ctl.state;
           this.commit();
@@ -1478,6 +1691,8 @@ export class BotGameScreen {
 
         if (gs.stack.length > 0) {
           await this.driveStackPriority();
+          // W1: the stack resolved into a final-blow window: the turn stops here.
+          if (finalBlowStriker(this.ctl.state) !== null) return this.ctl.state;
           this.showUnshownPopup();
           gs = this.ctl.state;
           this.commit();
@@ -1627,8 +1842,8 @@ export class BotGameScreen {
     // Once the match is over (a winner, an abort, or online a no contest), nothing
     // is drawn over its result's overlay, in a local game too: not the stack or the
     // ritual zone, no prompt the state still holds (a ritual target, the damage
-    // choice, Grow's new Ancient), no panel the player had open, no pause or
-    // breakpoint popup.
+    // choice, Grow's new Ancient, a final blow), no panel the player had open, no
+    // pause or breakpoint popup.
     const prompts = !this.matchOver(gs);
 
     this.container.innerHTML = `
@@ -1804,6 +2019,7 @@ export class BotGameScreen {
       ${prompts && this.showNewAncient ? this.buildAncientChoicePopup() : ''}
       ${prompts && gs.pendingRitualTarget && gs.pendingRitualTarget.uid === myUid ? this.buildRitualTargetPopup(gs, myUid) : ''}
       ${prompts && gs.pendingDamageChoice && gs.currentTurn === myUid ? this.buildDamageChoiceModal(gs) : ''}
+      ${prompts && this.isOwnWindowOnEmptyStack(gs) ? this.buildFinalBlowPopup(gs) : ''}
       ${prompts && this.showRitualModal ? this.buildRitualModal(gs, myUid) : ''}
       ${prompts && this.turnPopupVisible ? this.buildTurnPopup() : ''}
       ${prompts && this.showSettings ? this.buildSettingsModal() : ''}
@@ -1838,6 +2054,11 @@ export class BotGameScreen {
     const turnBanner = isMyTurn
       ? `<span style="font-family:'Press Start 2P',monospace;font-size:11px;color:var(--green);background:rgba(0,255,65,0.1);padding:4px 10px;border:1px solid var(--green);letter-spacing:1px">⚔ YOUR TURN</span>`
       : `<span style="font-family:'Press Start 2P',monospace;font-size:11px;color:var(--red);background:rgba(255,45,85,0.1);padding:4px 10px;border:1px solid var(--red);letter-spacing:1px">${this.oppLabel('🤖 BOT TURN', n => `👤 ${n}'S TURN`)}</span>`;
+    // U2: the opponent hit zero and its final-blow window is open.
+    const striker = finalBlowStriker(gs);
+    const finalBlowInfo = striker !== null && striker !== this.viewerUid && !this.matchOver(gs)
+      ? `<span id="final-blow-info" class="final-blow-info">${this.oppLabel('ScapeBot', n => n)} is at 0 WP: final blow?</span>`
+      : '';
 
     return `
       <div class="game-info-bar">
@@ -1853,6 +2074,7 @@ export class BotGameScreen {
           <div class="turn-info">
             ${turnBanner}
             ${priorityLabel}
+            ${finalBlowInfo}
             ${timerHtml}
             ${this.online ? '' : `<button id="btn-stop-auto" class="${stopBtnClass}" style="font-size:7px;padding:2px 6px;margin-left:4px">${stopBtnLabel}</button>`}
           </div>
@@ -1867,6 +2089,9 @@ export class BotGameScreen {
   }
 
   private buildActionBar(gs: GameState, isMyTurn: boolean, myHasP: boolean): string {
+    // FINAL BLOW: on a window's empty stack the striker's popup holds its choices,
+    // and nobody else may act (U1). A pass offered here would decline the blow.
+    if (finalBlowStriker(gs) !== null && gs.stack.length === 0) return '';
     // Locally the bot driver's open wait says what the player may do; online the
     // state does (onlineWaitKind).
     const waitKind = this.online ? this.onlineWaitKind(gs, isMyTurn, myHasP) : this.playerWait?.kind;
@@ -1994,7 +2219,12 @@ export class BotGameScreen {
       `;
     }).join('');
 
-    const priorityInfo = gs.priorityPlayer === myUid
+    // FINAL BLOW: the striker holding priority over its blows (U1): more may be added
+    // from the board, and nothing answers until it passes.
+    const strikerHolds = finalBlowStriker(gs) === myUid && gs.priorityPlayer === myUid;
+    const priorityInfo = strikerHolds
+      ? `<div class="priority-banner-player" id="final-blow-stack-line">${FINAL_BLOW_LINE}</div>`
+      : gs.priorityPlayer === myUid
       ? `<div class="priority-banner-player">⚡ You have priority — respond or pass</div>`
       : `<div class="priority-banner-bot">${this.oppLabel('⚡ Bot has priority', n => `⚡ ${n} has priority`)}</div>`;
 
@@ -2324,6 +2554,35 @@ export class BotGameScreen {
     `;
   }
 
+  /**
+   * U1: the striker's final-blow popup, drawn from the state while the viewer's
+   * own window is open on its empty stack. Its first button plays finalBlowPlan
+   * (the cheapest lethal blow: harvests, then casts at the opponent); its second
+   * passes, which declines.
+   */
+  private buildFinalBlowPopup(gs: GameState): string {
+    const plan = finalBlowPlan(gs, this.viewerUid);
+    const strike = plan
+      ? `<button id="final-blow-strike" class="btn-danger" style="width:100%;padding:10px;margin-bottom:8px">${esc(this.finalBlowLabel(plan))}</button>`
+      : '';
+    return `
+      <div class="overlay" id="final-blow-overlay">
+        <div class="modal final-blow-modal" style="text-align:center;max-width:360px">
+          <div class="modal-title" style="color:var(--red)">⚡ FINAL BLOW</div>
+          <p class="final-blow-line">${FINAL_BLOW_LINE}</p>
+          ${strike}
+          <button id="final-blow-decline" class="btn-green" style="width:100%;padding:10px">Accept defeat</button>
+        </div>
+      </div>
+    `;
+  }
+
+  /** "Final blow: harvest N, cast Ignite + Spike": what the strike button plays. */
+  private finalBlowLabel(plan: FinalBlowPlan): string {
+    const cards = plan.castDefIds.map(defId => CARD_DEFS[defId]?.name ?? defId).join(' + ');
+    return `Final blow: harvest ${plan.harvest.length}, cast ${cards}`;
+  }
+
 
   private buildRitualModal(gs: GameState, myUid: string): string {
     const ps = getPlayerState(gs, myUid);
@@ -2358,7 +2617,7 @@ export class BotGameScreen {
       <div style="margin-top:10px;border-top:1px solid var(--border);padding-top:8px">
         <div style="font-size:8px;font-family:'Press Start 2P',monospace;color:var(--purple-bright);margin-bottom:6px">PASSIVE RITUALS</div>
         <div style="font-size:8px;color:var(--text-dim);line-height:1.6">
-          <b style="color:var(--text)">FINAL BLOW</b>: Both at 0 WP → last stack card player wins<br>
+          <b style="color:var(--text)">FINAL BLOW</b>: at 0 WP, one last strike if you can; both below 1 → last card on the stack wins<br>
           <b style="color:var(--text)">STACK WAR</b>: 5+ cards on stack → last player draws a card<br>
           <b style="color:var(--text)">LAST BREATH</b>: 10+ yard cards → exile yard, set WP to 1<br>
           <b style="color:var(--text)">STACK RITUALS</b>: cancel/cancel/spike, grow/cancel, ignite/ignite/grow, flyer/cancel/ignite, grow+grow (diff players), being5/spike/grow<br>
@@ -2963,6 +3222,9 @@ export class BotGameScreen {
             this.showAncientTargetPicker(gs, myUid);
           } else if (ancDef?.id === 'cavern_of_the_see') {
             this.showCavernOfSeaModal(gs, myUid);
+          } else if (ancDef?.id === 'field_of_imagination' && this.fifthImaginationBelow1()) {
+            // U5: the fifth use (the win) needs at least 1 WP; the engine refuses it too.
+            this.showNoticeToast(FIFTH_IMAGINATION_NEEDS_WP);
           } else {
             this.act({ t: 'useAncient' });
           }
@@ -3026,6 +3288,10 @@ export class BotGameScreen {
     this.container.querySelector('#btn-damage-multiplicative')?.addEventListener('click', () => {
       this.act({ t: 'chooseDamageMode', mode: 'multiplicative' });
     });
+
+    // Final-blow popup (U1)
+    this.container.querySelector('#final-blow-strike')?.addEventListener('click', () => this.strikeFinalBlow());
+    this.container.querySelector('#final-blow-decline')?.addEventListener('click', () => this.declineFinalBlow());
 
     // Ritual modal open
     this.container.querySelector('#btn-rituals')?.addEventListener('click', () => {
@@ -3101,6 +3367,13 @@ export class BotGameScreen {
   private isSpellInstant(defId: string): boolean {
     const def = CARD_DEFS[defId];
     return def?.type === 'spell';
+  }
+
+  /** U5: the viewer's next Field of Imagination use would be the fifth (the win), and they are below 1 WP. */
+  private fifthImaginationBelow1(): boolean {
+    const gs = this.gameState;
+    const uses = gs.player1 === this.viewerUid ? gs.p1FieldOfImaginationSacCount : gs.p2FieldOfImaginationSacCount;
+    return uses + 1 >= WIN_CONDITION_FOI_SAC && getPlayerState(gs, this.viewerUid).willPower < 1;
   }
 
   private attachHandDragDrop(): void {
@@ -3350,6 +3623,17 @@ export class BotGameScreen {
     const topDef = CARD_DEFS[topEntry.cardDefId];
     // Only respond to the player's spells (not the bot's own)
     if (topEntry.playerId !== myUid) return false;
+
+    // FINAL BLOW: inside a window Willow answers by its fixed rules, never with
+    // Cancel, and nothing is recorded (W5). In its own window, over the player's
+    // answer, it adds another blow so that its card is last again (W2); facing
+    // the player's blows it races only when they would bring it below 1 (W3).
+    // No plan: it passes.
+    const striker = finalBlowStriker(gs);
+    if (striker !== null) {
+      const plan = striker === BOT_UID ? chooseFinalBlow(gs, BOT_UID) : answerFinalBlow(gs, BOT_UID);
+      return plan !== null && this.botPlayBlows(plan);
+    }
 
     // Ask Willow whether to counter
     const { action } = this.willow.shouldCounter(gs, BOT_UID);

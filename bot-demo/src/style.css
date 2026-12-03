@@ -558,6 +558,11 @@ button.btn-gold:hover { background:#5a3f00; box-shadow:1px 1px 0 #1a1000, var(--
 .bp-phase-btn { cursor:pointer; border:1px solid var(--border); transition:all 0.1s; }
 .bp-phase-btn:hover { border-color:var(--gold); transform:translateY(-1px); }
 
+/* ── FINAL BLOW (0 WP): the striker's popup, the opponent's info line ── */
+.final-blow-modal { border:2px solid var(--red); box-shadow:0 0 40px rgba(255,45,85,0.35), 8px 8px 0 #1a0008; }
+.final-blow-line { font-size:10px; color:var(--text); line-height:1.6; margin-bottom:12px; }
+.final-blow-info { font-family:'Press Start 2P',monospace; font-size:8px; color:var(--red); animation:pulse 1s infinite; }
+
 /* ── Opponent absence countdown popup ───────────────────────────────── */
 .absence-popup { position:fixed; top:50%; left:50%; transform:translate(-50%, -50%); background:rgba(0,0,0,0.96); border:3px solid var(--red); color:var(--red); font-family:'Press Start 2P',monospace; padding:24px 32px; z-index:750; text-align:center; min-width:260px; max-width:340px; box-shadow:0 0 30px rgba(255,45,85,0.6), 0 0 60px rgba(255,45,85,0.2), 8px 8px 0 #1a0008; animation:absencePopupIn 0.3s ease-out; pointer-events:none; }
 .absence-popup-icon { font-size:28px; margin-bottom:10px; display:block; animation:pulse 1s infinite; }
