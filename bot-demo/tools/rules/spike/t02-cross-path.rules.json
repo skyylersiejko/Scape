@@ -1,0 +1,71 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "rel": {
+      "$m": {
+        ".read": "auth != null",
+        "head": {
+          ".write": "auth != null && newData.exists()",
+          ".validate": "newData.hasChildren(['seq', 'by']) && newData.child('by').val() === auth.uid && newData.child('seq').val() === (data.exists() ? data.child('seq').val() + 1 : 1) && newData.parent().child('actions/' + newData.child('seq').val()).exists()"
+        },
+        "actions": {
+          "$n": {
+            ".write": "auth != null && !data.exists() && newData.exists()",
+            ".validate": "newData.hasChildren(['n', 'by']) && $n === newData.child('n').val() + '' && newData.child('n').val() === newData.parent().parent().child('head/seq').val() && newData.child('by').val() === auth.uid"
+          }
+        }
+      }
+    },
+    "abs": {
+      "$m": {
+        ".read": "auth != null",
+        "head": {
+          ".write": "auth != null && newData.exists()",
+          ".validate": "newData.child('seq').val() === (data.exists() ? data.child('seq').val() + 1 : 1) && newData.parent().parent().parent().child('abs/' + $m + '/actions/' + newData.child('seq').val()).exists()"
+        },
+        "actions": {
+          "$n": {
+            ".write": "auth != null && !data.exists() && newData.parent().parent().parent().parent().child('abs/' + $m + '/head/seq').val() + '' === $n",
+            ".validate": "newData.child('n').val() === newData.parent().parent().parent().parent().child('abs/' + $m + '/head/seq').val()"
+          }
+        }
+      }
+    },
+    "pre": {
+      "$m": {
+        ".read": "auth != null",
+        "head": { ".write": "auth != null" },
+        "actions": {
+          "$n": {
+            ".write": "auth != null && !data.exists()",
+            ".validate": "newData.child('n').val() === root.child('pre/' + $m + '/head/seq').val() + 1"
+          }
+        }
+      }
+    },
+    "rate": {
+      "$uid": {
+        "$kind": {
+          ".write": "auth != null && auth.uid === $uid && newData.exists()",
+          ".validate": "newData.val() === now"
+        }
+      }
+    },
+    "chat": {
+      "$id": {
+        ".read": "auth != null",
+        ".write": "auth != null && !data.exists() && newData.exists() && newData.parent().parent().child('rate/' + auth.uid + '/chat').val() === now",
+        ".validate": "newData.hasChildren(['by', 't', 'at']) && newData.child('by').val() === auth.uid && newData.child('at').val() === now"
+      }
+    },
+    "swap": {
+      "$u": {
+        ".read": "auth != null",
+        "x": { ".write": "auth != null && newData.exists() && !newData.parent().child('y').exists()" },
+        "y": { ".write": "auth != null" }
+      }
+    },
+    "deny": { ".write": false }
+  }
+}

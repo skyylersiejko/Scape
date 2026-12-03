@@ -1,0 +1,17 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "anonOnly": { "$uid": { ".write": "auth != null && auth.uid === $uid && auth.token.firebase.sign_in_provider === 'anonymous'" } },
+    "pwOnly": { "$uid": { ".write": "auth != null && auth.uid === $uid && auth.token.firebase.sign_in_provider === 'password'" } },
+    "notGuest": { "$uid": { ".write": "auth != null && auth.uid === $uid && auth.token.firebase.sign_in_provider !== 'anonymous'" } },
+    "verified": { "$uid": { ".write": "auth != null && auth.uid === $uid && auth.token.email_verified === true" } },
+    "hasEmail": { "$uid": { ".write": "auth != null && auth.uid === $uid && auth.token.email != null" } },
+    "echo": {
+      "$uid": {
+        ".write": "auth != null && auth.uid === $uid",
+        ".validate": "newData.child('p').val() === auth.token.firebase.sign_in_provider"
+      }
+    }
+  }
+}
