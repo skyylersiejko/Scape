@@ -1,0 +1,66 @@
+// A Firebase client wrapper for the emulator tests (not a test file). The
+// session reaches the SDK only through `client.sdk.database`, so a wrapped
+// client can record every write the server refused (the SDK's "FIREBASE
+// WARNING: ... permission_denied") and delay chosen listener events or reads,
+// to replay the event orders a real network produces.
+import { setTimeout as sleep } from 'node:timers/promises';
+import type { DatabaseReference, Query } from 'firebase/database';
+import type { FirebaseClient } from '../../../src/net/firebase';
+import { isPermissionDenied } from '../../../src/match/online/session';
+
+type DatabaseSdk = FirebaseClient['sdk']['database'];
+
+export interface Delay {
+  /** Matched against the database path, e.g. /matches/-Mxyz/head. */
+  readonly path: RegExp;
+  readonly ms: number;
+}
+
+export interface InstrumentOptions {
+  /** Deliver onValue events of matching paths this much later (their order kept). */
+  readonly delayListen?: Delay;
+  /** Answer get() for matching paths this much later. */
+  readonly delayGet?: Delay;
+}
+
+export interface Instrumented {
+  readonly client: FirebaseClient;
+  /** Writes the server refused, as `update /path` or `set /path`. */
+  readonly refused: string[];
+}
+
+/** The database path of a ref or query, without the host. */
+function pathOf(q: { readonly ref: { toString(): string } }): string {
+  return decodeURIComponent(new URL(q.ref.toString()).pathname);
+}
+
+export function instrument(client: FirebaseClient, opts: InstrumentOptions = {}): Instrumented {
+  const real = client.sdk.database;
+  const refused: string[] = [];
+  const watch = <T>(what: string, p: Promise<T>): Promise<T> =>
+    p.catch((e: unknown) => {
+      if (isPermissionDenied(e)) refused.push(what);
+      throw e;
+    });
+  const onValue = ((query: Query, callback: (snap: unknown) => void, ...rest: unknown[]) => {
+    const delay = opts.delayListen;
+    const deliver = delay && delay.path.test(pathOf(query))
+      ? (snap: unknown) => void setTimeout(() => callback(snap), delay.ms)
+      : callback;
+    return (real.onValue as (...args: unknown[]) => () => void)(query, deliver, ...rest);
+  }) as DatabaseSdk['onValue'];
+  const database: DatabaseSdk = {
+    ...real,
+    set: ((ref: DatabaseReference, value: unknown) => watch(`set ${pathOf(ref)}`, real.set(ref, value))) as DatabaseSdk['set'],
+    update: ((ref: DatabaseReference, values: object) =>
+      watch(`update ${pathOf(ref)}`, real.update(ref, values))) as DatabaseSdk['update'],
+    get: (async (query: Query) => {
+      const snap = await real.get(query);
+      const delay = opts.delayGet;
+      if (delay && delay.path.test(pathOf(query))) await sleep(delay.ms);
+      return snap;
+    }) as DatabaseSdk['get'],
+    onValue,
+  };
+  return { client: { ...client, sdk: { ...client.sdk, database } }, refused };
+}

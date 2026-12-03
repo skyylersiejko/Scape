@@ -25,7 +25,7 @@ import {
   DEBUG_STORAGE_PREFIX, LIMITS, SECRET_STORAGE_PREFIX, TEST_LIMITS, actionKey, commitPath, moveUpdate, pickUpdate,
   revealPath, startUpdate, type Limits,
 } from '../../../src/net/contract';
-import type { OnlineMatchSession } from '../../../src/match/online/session';
+import { START_FALLBACK_MS, type OnlineMatchSession } from '../../../src/match/online/session';
 import type { SessionUpdate } from '../../../src/match/online/types';
 import { deriveSeed } from '../../../src/match/online/handshake';
 import { buildStartState, replay } from '../../../src/match/online/replay';
@@ -35,6 +35,7 @@ import { chooseAction, seededRandom, type Policy } from './driver';
 import {
   DB_HOST, PROJECT_ID, createPlayer, emulatorConfig, loadRules, pair, readMatch, rest, sessionFor, until, type Player,
 } from './emulator';
+import { instrument, type InstrumentOptions } from './instrument';
 
 const LONG_GAME_LIMITS: Limits = Object.freeze({ ...TEST_LIMITS, maxSeq: LIMITS.maxSeq });
 const hex64 = (label: string) => createHash('sha256').update(label).digest('hex');
@@ -732,5 +733,70 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
       expect(r.digests[n]).toBe(m.head!.h);
       await until('holds released', () => alice.holds === 0 && bob.holds === 0);
     }, 240_000);
+  });
+
+  describe('in event orders a real network produces', () => {
+    const HEAD = /^\/matches\/[^/]+\/head$/;
+    /** A session over an instrumented copy of the player's client: refused writes recorded, chosen events late. */
+    const watched = (p: Player, mid: string, opts: InstrumentOptions = {}) => {
+      const w = instrument(p.client, opts);
+      return { s: session(p, mid, { client: w.client }), refused: w.refused };
+    };
+
+    it('the first picker gets the second pick before the head it carried: no marker of its own, nothing refused', async () => {
+      const mid = await pair(alice, bob);
+      // alice's head events come late, past START_FALLBACK_MS: setup first, as browsers often see it.
+      const a = watched(alice, mid, { delayListen: { path: HEAD, ms: START_FALLBACK_MS + 1_000 } });
+      const b = watched(bob, mid);
+      await Promise.all([a.s.start(), b.s.start()]);
+      await until('both picking', () => a.s.phase === 'picking' && b.s.phase === 'picking');
+      expect(await a.s.pick('misty_isle')).toEqual({ ok: true });
+      await until('bob has alice\'s pick', () => b.s.setup().anc?.[alice.uid]);
+      // bob is the second picker: his pick carries the start marker.
+      expect(await b.s.pick('nest_of_swarm')).toEqual({ ok: true });
+      await until('alice has bob\'s pick', () => a.s.setup().anc?.[bob.uid]);
+      expect(a.s.head()).toBeNull();
+      await until('both playing', () => a.s.phase === 'playing' && b.s.phase === 'playing', Boolean, 15_000);
+      expect(a.refused).toEqual([]);
+      expect(b.refused).toEqual([]);
+      expect((await readMatch(mid)).head).toMatchObject({ seq: 0, by: bob.uid });
+      expect(a.s.digestLog()).toEqual(b.s.digestLog());
+    }, 60_000);
+
+    it('simultaneous picks, neither carrying the marker: the later picker writes it and nothing is refused', async () => {
+      const mid = await pair(alice, bob);
+      const a = watched(alice, mid);
+      const b = watched(bob, mid);
+      await Promise.all([a.s.start(), b.s.start()]);
+      await until('both picking', () => a.s.phase === 'picking' && b.s.phase === 'picking');
+      const picked = await Promise.all([a.s.pick('misty_isle'), b.s.pick('nest_of_swarm')]);
+      expect(picked).toEqual([{ ok: true }, { ok: true }]);
+      await until('both playing', () => a.s.phase === 'playing' && b.s.phase === 'playing', Boolean, 15_000);
+      expect(a.refused).toEqual([]);
+      expect(b.refused).toEqual([]);
+      const m = await readMatch(mid);
+      const [atA, atB] = [m.setup!.anc![alice.uid].at, m.setup!.anc![bob.uid].at];
+      const later = atA > atB || (atA === atB && alice.uid > bob.uid) ? alice.uid : bob.uid;
+      expect(m.head).toMatchObject({ seq: 0, by: later });
+      expect(a.s.digestLog()).toEqual(b.s.digestLog());
+    }, 60_000);
+
+    it('a second pick without the marker from a client that then left: the first picker writes it after START_FALLBACK_MS', async () => {
+      const mid = await pair(alice, bob);
+      const a = watched(alice, mid);
+      const sB = session(bob, mid);
+      await Promise.all([a.s.start(), sB.start()]);
+      await until('both picking', () => a.s.phase === 'picking' && sB.phase === 'picking');
+      expect(await a.s.pick('misty_isle')).toEqual({ ok: true });
+      await until('bob has alice\'s pick', () => sB.setup().anc?.[alice.uid]);
+      await sB.dispose();
+      const db = bob.client.sdk.database;
+      await db.update(db.ref(bob.client.db), pickUpdate(mid, bob.uid, 'nest_of_swarm', db.serverTimestamp()));
+      const bobPickedAt = Date.now();
+      await until('alice playing', () => a.s.phase === 'playing', Boolean, 15_000);
+      expect(Date.now() - bobPickedAt).toBeGreaterThanOrEqual(START_FALLBACK_MS - 300);
+      expect(a.refused).toEqual([]);
+      expect((await readMatch(mid)).head).toMatchObject({ seq: 0, by: alice.uid });
+    }, 60_000);
   });
 });

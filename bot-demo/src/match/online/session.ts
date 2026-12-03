@@ -64,6 +64,12 @@ export const DEADLINE_RETRY_MS = 500;
 export const DEADLINE_MARGIN_MS = 150;
 /** Most refused attempts at one setup deadline before giving up. */
 export const DEADLINE_MAX_TRIES = 40;
+/**
+ * When neither pick carried the start marker (simultaneous picks), the later
+ * picker writes it; the earlier picker only this long after the later pick,
+ * if it is still missing.
+ */
+export const START_FALLBACK_MS = 1500;
 
 export interface OnlineMatchSessionOptions {
   readonly client: FirebaseClient;
@@ -809,6 +815,36 @@ export class OnlineMatchSession {
     return anc[meta.a] && anc[meta.b] ? anc : null;
   }
 
+  /**
+   * When this client may write a start marker that neither pick carried
+   * (server time): at once for the later picker (pick `at`, ties by uid), and
+   * START_FALLBACK_MS after the later pick for the earlier one. Normally the
+   * second picker's pick carries the marker (pick()), and the first picker
+   * must not race it: the pick and the head reach its listeners as separate
+   * events, the pick often first.
+   */
+  private startWriteAt(picks: Record<Uid, SetupPick>): number {
+    const me = this.viewerUid;
+    const other = this.opponentUid() as Uid;
+    const at = (p: SetupPick | undefined) => (typeof p?.at === 'number' ? p.at : 0);
+    const mine = at(picks[me]);
+    const theirs = at(picks[other]);
+    return mine > theirs || (mine === theirs && me > other) ? 0 : Math.max(mine, theirs) + START_FALLBACK_MS;
+  }
+
+  /**
+   * The head as the server has it, past the listener cache: get() answers from
+   * an active listener's cache, but no listener covers this query at the match
+   * root, so the server answers it. Null when there is no head; `head` is null
+   * when the one there is malformed.
+   */
+  private async headOnServer(): Promise<{ readonly head: MatchHead | null } | null> {
+    const db = this.db;
+    const q = db.query(db.ref(this.client.db, matchPath(this.mid)), db.orderByKey(), db.equalTo('head'));
+    const raw: unknown = (await db.get(q)).child('head').val();
+    return raw === null || raw === undefined ? null : { head: readHead(raw) };
+  }
+
   /** §6.4 steps 6-7: write the start marker if missing, then build and check S0. */
   private startGame(): void {
     if (this.startState || !this.seed || this._finding) return;
@@ -822,8 +858,24 @@ export class OnlineMatchSession {
         this.raiseDispute({ seq: 0, why: 'start', detail: built.reason });
         return;
       }
-      // Either client writes it when both picks exist; the first write wins.
+      // Neither pick carried it so far as we know: the later picker writes it,
+      // the earlier one only after START_FALLBACK_MS (schedule() wakes us then).
+      if (this.clock() < this.startWriteAt(picks)) return;
       void this.task('start', async () => {
+        // Ask the server first, so that the normal flow never writes a marker
+        // the rules refuse: a head on the server is on its way to our listener.
+        let onServer: { readonly head: MatchHead | null } | null = null;
+        try {
+          onServer = await this.headOnServer();
+        } catch {
+          // Unknown: write anyway; a refusal is harmless.
+        }
+        if (onServer) {
+          const h = onServer.head;
+          if (h && (!this._head || h.seq >= this._head.seq)) this._head = h;
+          return;
+        }
+        if (this._head || hasResult(this._result) || this.disposed) return;
         const db = this.db;
         this.handshakeWrites += 1;
         try {
@@ -973,6 +1025,13 @@ export class OnlineMatchSession {
           wake = Math.min(wake, due);
         }
       }
+    }
+
+    // A start marker neither pick carried: wake when this client may write it.
+    if (!this._head && !this.startState && this.seed && !hasResult(this._result)) {
+      const picks = this.bothPicks();
+      const at = picks ? this.startWriteAt(picks) : 0;
+      if (at > now) wake = Math.min(wake, at);
     }
 
     // Finality of a claim by time (confirmMs online, abandonMs offline).
