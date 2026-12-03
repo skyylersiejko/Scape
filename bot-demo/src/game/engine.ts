@@ -1,9 +1,10 @@
-import type { GameState, PlayerGameState, CardInstance, GamePhase, StackEntry, StackPassPriorityState } from '../types';
+import type { GameState, PlayerGameState, CardInstance, GamePhase, StackEntry, StackPassPriorityState, GameConfig } from '../types';
 import {
   CARD_DEFS, STARTING_HAND_SIZE, STARTING_WILL_POWER,
   buildStandardDeck, WIN_CONDITION_LANDSCAPES, WIN_CONDITION_FOI_SAC,
   MAX_LANDSCAPES_PER_TURN_HARD_CAP
 } from './constants';
+import { isRngState, nextInt, seedFrom128, shuffleWith, type RngState } from './rng';
 
 /**
  * Firebase Realtime Database stores empty JavaScript arrays as `null` (it removes
@@ -96,6 +97,27 @@ export function sanitizeGameState(state: GameState): GameState {
   };
 }
 
+// ─── Randomness, ids and the clock (Phase 0) ────────────────────────────────
+//
+// Everything random lives in the state, so the same state and the same calls always
+// give the same result (lockstep play replays a match from its seed and action log):
+// - `state.rng` is an sfc32 generator (rng.ts). Engine code draws through takeInt and
+//   takeShuffle.
+// - `state.nextId` counts the ids handed out; new ids are `c${n}`. Card instances and
+//   stack entries both take theirs from takeIds.
+// - The engine never reads the clock. createInitialGameState takes `opts.now` and falls
+//   back to Date.now() only when it is missing.
+// Each take* helper returns [value, nextState]; carry nextState forward.
+//
+// States made before Phase 0 have neither field, and ids `ci_<uuid>`. takeIds then
+// starts after the highest `c<n>` id in the state (0 if there is none), and the
+// generator is derived from the game's identity, so engine calls on them stay pure.
+// sanitizeGameState writes both fields in.
+
+/**
+ * @deprecated Makes a random legacy id (`ci_<uuid>`), which lockstep replay cannot
+ * reproduce. The engine takes ids from `takeIds`; kept for outside callers.
+ */
 export function makeId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return `ci_${crypto.randomUUID()}`;
@@ -103,17 +125,92 @@ export function makeId(): string {
   return `ci_${Date.now()}_${Math.random().toString(36).slice(2)}`;
 }
 
-export function makeInstance(defId: string, owner: string): CardInstance {
-  return { id: makeId(), defId, exhausted: false, counters: 0, owner };
+/**
+ * A new card instance. Pass an `id` from `takeIds`; leaving it out falls back to the
+ * deprecated random `makeId`.
+ */
+export function makeInstance(defId: string, owner: string, id: string = makeId()): CardInstance {
+  return { id, defId, exhausted: false, counters: 0, owner };
 }
 
-function shuffle<T>(arr: T[]): T[] {
-  const a = [...arr];
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [a[i], a[j]] = [a[j], a[i]];
+// `c` and up to 15 digits: every such number is a safe integer. Legacy `ci_…` ids never match.
+const COUNTER_ID = /^c(\d{1,15})$/;
+
+/** One past the highest `c<n>` id among the state's cards and stack entries; 0 if there is none. */
+function idFloor(state: GameState): number {
+  let floor = 0;
+  const see = (id: unknown): void => {
+    const m = typeof id === 'string' ? COUNTER_ID.exec(id) : null;
+    if (m) floor = Math.max(floor, Number(m[1]) + 1);
+  };
+  for (const ps of [state.p1State, state.p2State]) {
+    if (!ps) continue;
+    for (const zone of [ps.hand, ps.deck, ps.battlefield, ps.limbo, ps.yard, ps.exile, ps.ritualZone]) {
+      if (Array.isArray(zone)) for (const card of zone) see(card?.id);
+    }
+    see(ps.ancient?.id);
   }
-  return a;
+  if (Array.isArray(state.stack)) for (const entry of state.stack) see(entry?.id);
+  return floor;
+}
+
+function idCounter(state: GameState): number {
+  const n = state.nextId;
+  return typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 ? n : idFloor(state);
+}
+
+/** FNV-1a (32-bit) over UTF-16 code units with a salted offset basis. Only seeds legacy states. */
+function hash32(text: string, salt: number): number {
+  let h = (0x811c9dc5 ^ salt) >>> 0;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h;
+}
+
+/** The generator for a state that has none: derived from the room id, players and start time. */
+function legacyRng(state: GameState): RngState {
+  const identity = [state.id, state.player1, state.player2, state.startedAt].join('\u0000');
+  const hex = [0, 1, 2, 3].map(k => hash32(identity, k).toString(16).padStart(8, '0')).join('');
+  return seedFrom128(hex);
+}
+
+function rngOf(state: GameState): RngState {
+  return isRngState(state.rng) ? state.rng : legacyRng(state);
+}
+
+/** Takes the next `n` ids (`c${nextId}`, `c${nextId + 1}`, …) and advances `nextId`. */
+export function takeIds(state: GameState, n: number): [string[], GameState] {
+  if (!Number.isInteger(n) || n < 0) throw new RangeError(`takeIds: n must be a whole number, got ${n}`);
+  const first = idCounter(state);
+  const ids: string[] = [];
+  for (let i = 0; i < n; i++) ids.push(`c${first + i}`);
+  return [ids, { ...state, nextId: first + n }];
+}
+
+/** A uniform integer in [0, n) from the state's generator (rng.ts nextInt; RangeError for a bad n). */
+export function takeInt(state: GameState, n: number): [number, GameState] {
+  const [value, rng] = nextInt(rngOf(state), n);
+  return [value, { ...state, rng }];
+}
+
+/** A shuffled copy of `items` from the state's generator (rng.ts shuffleWith). */
+export function takeShuffle<T>(state: GameState, items: readonly T[]): [T[], GameState] {
+  const [shuffled, rng] = shuffleWith(rngOf(state), items);
+  return [shuffled, { ...state, rng }];
+}
+
+/** 16 random bytes from Web Crypto; Math.random only where Web Crypto is missing. */
+function randomSeed(): Uint8Array {
+  const bytes = new Uint8Array(16);
+  const webCrypto = (globalThis as { crypto?: Crypto }).crypto;
+  if (webCrypto && typeof webCrypto.getRandomValues === 'function') {
+    webCrypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return bytes;
 }
 
 function makeStackPassPriority(stack: StackEntry[]): StackPassPriorityState {
@@ -215,10 +312,46 @@ export function recordPriorityPass(
   };
 }
 
-export function createInitialGameState(roomId: string, p1Uid: string, p2Uid: string, p1Rank = 100, p2Rank = 100): GameState {
+/** Options for createInitialGameState. */
+export interface CreateGameOptions {
+  /**
+   * 128-bit seed: 16 bytes or 32 hex characters (rng.ts seedFrom128; RangeError
+   * otherwise). Both clients of an online match pass the same joint seed. Without one
+   * the seed comes from crypto.getRandomValues, so local games are as random as before.
+   */
+  seed?: Uint8Array | string;
+  /**
+   * Start time in ms, stored as `startedAt` (RangeError if not finite). Without it the
+   * engine reads Date.now(): its only clock read.
+   */
+  now?: number;
+  /** Rules configuration both clients share, stored (copied) as `cfg`. Not set when absent. */
+  cfg?: GameConfig;
+}
+
+/**
+ * A new game: shuffled 64-card decks, 7-card hands, 25 WP each, a random first player.
+ * Random draws happen in the same order as before Phase 0: the first player, then
+ * p1's deck, then p2's deck. Ids run c0…c63 for p1's cards and c64…c127 for p2's, and
+ * the state carries `rng` and `nextId` (128) forward.
+ */
+export function createInitialGameState(
+  roomId: string, p1Uid: string, p2Uid: string, p1Rank = 100, p2Rank = 100, opts: CreateGameOptions = {},
+): GameState {
+  const startedAt = opts.now ?? Date.now();
+  if (!Number.isFinite(startedAt)) throw new RangeError('createInitialGameState: opts.now must be a finite number');
+  let rng = seedFrom128(opts.seed ?? randomSeed());
+  let nextId = 0;
+
+  // Randomly determine who goes first
+  let coin: number;
+  [coin, rng] = nextInt(rng, 2);
+  const firstPlayer = coin === 0 ? p1Uid : p2Uid;
+
   const makePlayerState = (uid: string): PlayerGameState => {
-    const deckDefs = shuffle(buildStandardDeck());
-    const deck = deckDefs.map(defId => makeInstance(defId, uid));
+    let deckDefs: string[];
+    [deckDefs, rng] = shuffleWith(rng, buildStandardDeck());
+    const deck = deckDefs.map(defId => makeInstance(defId, uid, `c${nextId++}`));
     const hand = deck.splice(0, STARTING_HAND_SIZE);
     // ancient starts as null — each player must choose their own before the game begins
     return {
@@ -240,21 +373,21 @@ export function createInitialGameState(roomId: string, p1Uid: string, p2Uid: str
     };
   };
 
-  // Randomly determine who goes first
-  const firstPlayer = Math.random() < 0.5 ? p1Uid : p2Uid;
+  const p1State = makePlayerState(p1Uid);
+  const p2State = makePlayerState(p2Uid);
 
-  return {
+  const state: GameState = {
     id: roomId,
     player1: p1Uid,
     player2: p2Uid,
     currentTurn: firstPlayer,
     phase: 'replenish',
     combatStep: 'none',
-    p1State: makePlayerState(p1Uid),
-    p2State: makePlayerState(p2Uid),
+    p1State,
+    p2State,
     stack: [],
     log: ['Game started!'],
-    startedAt: Date.now(),
+    startedAt,
     turnNumber: 1,
     p1LandscapesThisTurn: 0,
     p2LandscapesThisTurn: 0,
@@ -271,7 +404,11 @@ export function createInitialGameState(roomId: string, p1Uid: string, p2Uid: str
     p2Rank,
     stackHistoryPlays: [],
     seq: 0,
+    rng,
+    nextId,
   };
+  if (!opts.cfg) return state;
+  return { ...state, cfg: { ...opts.cfg, timers: { ...opts.cfg.timers } } };
 }
 
 export function getPlayerState(state: GameState, uid: string): PlayerGameState {
@@ -294,8 +431,9 @@ function addLog(state: GameState, msg: string): GameState {
 export function selectAncient(state: GameState, uid: string, ancientDefId: string): GameState {
   const ps = getPlayerState(state, uid);
   // Always create a fresh ancient instance (exhausted: false) so players can use it
-  const ancient = makeInstance(ancientDefId, uid);
-  return setPlayerState(state, uid, { ...ps, ancient });
+  const [[id], next] = takeIds(state, 1);
+  const ancient = makeInstance(ancientDefId, uid, id);
+  return setPlayerState(next, uid, { ...ps, ancient });
 }
 
 export function advancePhase(state: GameState, uid: string): GameState {
@@ -495,8 +633,10 @@ export function playCard(state: GameState, uid: string, cardInstanceId: string, 
     ps = { ...ps, hand, battlefield, limbo };
     next = setPlayerState(next, uid, ps);
 
+    const [[entryId], withId] = takeIds(next, 1);
+    next = withId;
     const entry: StackEntry = {
-      id: makeId(),
+      id: entryId,
       cardInstanceId: card.id,
       cardDefId: card.defId,
       playerId: uid
@@ -530,8 +670,10 @@ export function playCard(state: GameState, uid: string, cardInstanceId: string, 
     ps = { ...ps, hand, willPower: ps.willPower - cost, limbo };
     next = setPlayerState(next, uid, ps);
 
+    const [[entryId], withId] = takeIds(next, 1);
+    next = withId;
     const entry: StackEntry = {
-      id: makeId(),
+      id: entryId,
       cardInstanceId: card.id,
       cardDefId: card.defId,
       playerId: uid,
@@ -949,8 +1091,10 @@ export function useAncient(state: GameState, uid: string, target?: string): Game
 
   switch (ancientDef.id) {
     case 'nest_of_swarm': {
-      const t1 = makeInstance('insect', uid);
-      const t2 = makeInstance('insect', uid);
+      const [[id1, id2], withIds] = takeIds(next, 2);
+      next = withIds;
+      const t1 = makeInstance('insect', uid, id1);
+      const t2 = makeInstance('insect', uid, id2);
       const psCur = getPlayerState(next, uid);
       next = setPlayerState(next, uid, {
         ...psCur,
@@ -973,8 +1117,8 @@ export function useAncient(state: GameState, uid: string, target?: string): Game
         if (idx !== -1) {
           const newHand = [...oppPs.hand];
           const recycled = newHand.splice(idx, 1)[0];
-          const newDeck = shuffle([...oppPs.deck, recycled]);
-          next = setPlayerState(next, oppUid, { ...oppPs, hand: newHand, deck: newDeck });
+          const [newDeck, shuffled] = takeShuffle(next, [...oppPs.deck, recycled]);
+          next = setPlayerState(shuffled, oppUid, { ...oppPs, hand: newHand, deck: newDeck });
           next = addLog(next, `${uid} used Cavern of the See — opponent recycled a card.`);
         }
       } else {
@@ -985,8 +1129,8 @@ export function useAncient(state: GameState, uid: string, target?: string): Game
     case 'field_of_imagination': {
       const psCur = getPlayerState(next, uid);
       const handSize = psCur.hand.length;
-      const newDeck = shuffle([...psCur.deck, ...psCur.hand]);
-      next = setPlayerState(next, uid, { ...psCur, hand: [], deck: newDeck });
+      const [newDeck, shuffled] = takeShuffle(next, [...psCur.deck, ...psCur.hand]);
+      next = setPlayerState(shuffled, uid, { ...psCur, hand: [], deck: newDeck });
       next = drawCards(next, uid, handSize);
       const isP1 = state.player1 === uid;
       next = isP1
@@ -1459,7 +1603,9 @@ function checkStackRituals(
       const growPlays = history.filter(e => CARD_DEFS[e.defId]?.spellType === 'grow');
       if (growPlays.length > 0) {
         const growCaster = growPlays[growPlays.length - 1].playerId;
-        const token = makeInstance('merfolk', growCaster);
+        const [[tokenId], withId] = takeIds(next, 1);
+        next = withId;
+        const token = makeInstance('merfolk', growCaster, tokenId);
         const casterPs = getPlayerState(next, growCaster);
         next = setPlayerState(next, growCaster, { ...casterPs, battlefield: [...casterPs.battlefield, token] });
         const msg = '⭐ POWER SUMMON: A Merfolk token enters the battlefield!';
@@ -1494,7 +1640,9 @@ function checkStackRituals(
       const ignitePlays = history.filter(e => CARD_DEFS[e.defId]?.spellType === 'ignite');
       if (ignitePlays.length > 0) {
         const igniteCaster = ignitePlays[ignitePlays.length - 1].playerId;
-        const token = makeInstance('flyer_token', igniteCaster);
+        const [[tokenId], withId] = takeIds(next, 1);
+        next = withId;
+        const token = makeInstance('flyer_token', igniteCaster, tokenId);
         const casterPs = getPlayerState(next, igniteCaster);
         next = setPlayerState(next, igniteCaster, { ...casterPs, battlefield: [...casterPs.battlefield, token] });
         const msg = '⚡ STORM FLYER: A 3/1 flyer token enters the battlefield!';
@@ -1633,15 +1781,18 @@ export function evolve(
   if (CARD_DEFS[ps.battlefield[lIdx].defId]?.type !== 'landscape') return state;
 
   const evolvedDefId = `evolved_${wpToSpend}`;
-  const evolvedCard = makeInstance(evolvedDefId, uid);
-  evolvedCard.exhausted = true;
-  evolvedCard.summonedThisTurn = true;
+  const [[evolvedId], withId] = takeIds(state, 1);
+  const evolvedCard: CardInstance = {
+    ...makeInstance(evolvedDefId, uid, evolvedId),
+    exhausted: true,
+    summonedThisTurn: true,
+  };
 
   const battlefield = [...ps.battlefield];
   battlefield.splice(lIdx, 1, evolvedCard);
   const t = Math.max(1, wpToSpend - 2);
 
-  let next = setPlayerState(state, uid, {
+  let next = setPlayerState(withId, uid, {
     ...ps, battlefield, willPower: ps.willPower - wpToSpend
   });
   const msg = `🌀 EVOLVE: Landscape transformed into ${wpToSpend}/${t} being! Spent ${wpToSpend} WP.`;
