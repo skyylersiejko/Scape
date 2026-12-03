@@ -1,0 +1,63 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "kdata": {
+      "$m": {
+        ".read": "auth != null",
+        "head": { ".write": "auth != null", ".validate": "newData.child('seq').isNumber()" },
+        "actions": {
+          "$n": {
+            ".write": "auth != null && !data.exists() && newData.exists()",
+            ".validate": "$n === (data.parent().parent().child('head/seq').exists() ? data.parent().parent().child('head/seq').val() + 1 : 0) + ''"
+          }
+        }
+      }
+    },
+    "knew": {
+      "$m": {
+        ".read": "auth != null",
+        "head": { ".write": "auth != null", ".validate": "newData.child('seq').isNumber()" },
+        "actions": {
+          "$n": {
+            ".write": "auth != null && !data.exists() && newData.exists()",
+            ".validate": "$n === newData.parent().parent().child('head/seq').val() + ''"
+          }
+        }
+      }
+    },
+    "kn": {
+      "$m": {
+        ".read": "auth != null",
+        "actions": {
+          "$n": {
+            ".write": "auth != null && !data.exists() && newData.exists()",
+            ".validate": "$n === newData.child('n').val() + ''"
+          }
+        }
+      }
+    },
+    "kpad": {
+      "$m": {
+        ".read": "auth != null",
+        "actions": {
+          "$n": {
+            ".write": "auth != null && !data.exists() && newData.exists()",
+            ".validate": "newData.child('n').isNumber() && newData.child('n').val() >= 0 && newData.child('n').val() < 1000000 && $n === 's' + (newData.child('n').val() < 10 ? '00000' : newData.child('n').val() < 100 ? '0000' : newData.child('n').val() < 1000 ? '000' : newData.child('n').val() < 10000 ? '00' : newData.child('n').val() < 100000 ? '0' : '') + newData.child('n').val()"
+          }
+        }
+      }
+    },
+    "koff": {
+      "$m": {
+        ".read": "auth != null",
+        "actions": {
+          "$n": {
+            ".write": "auth != null && !data.exists() && newData.exists()",
+            ".validate": "newData.child('n').isNumber() && newData.child('n').val() >= 0 && newData.child('n').val() < 9000000 && $n === 's' + (newData.child('n').val() + 1000000)"
+          }
+        }
+      }
+    }
+  }
+}

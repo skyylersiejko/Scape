@@ -1,0 +1,33 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "config": { ".read": true },
+    "matches": {
+      "$m": {
+        ".read": "auth != null && (root.child('matches/' + $m + '/meta/a').val() === auth.uid || root.child('matches/' + $m + '/meta/b').val() === auth.uid || root.child('admins/' + auth.uid).val() === true)",
+        "meta": {
+          ".write": "auth != null && !data.exists() && (newData.child('a').val() === auth.uid || newData.child('b').val() === auth.uid)",
+          ".validate": "newData.hasChildren(['a', 'b'])"
+        },
+        "head": {
+          ".write": "auth != null && newData.exists() && (root.child('matches/' + $m + '/meta/a').val() === auth.uid || root.child('matches/' + $m + '/meta/b').val() === auth.uid) && !root.child('matches/' + $m + '/result').exists() && root.child('matches/' + $m + '/setup/anc/' + root.child('matches/' + $m + '/meta/a').val()).exists() && root.child('matches/' + $m + '/setup/anc/' + root.child('matches/' + $m + '/meta/b').val()).exists()",
+          ".validate": "newData.hasChildren(['seq','by','at','toAct','h']) && newData.child('by').val() === auth.uid && newData.child('at').val() === now && newData.child('seq').val() === (data.exists() ? data.child('seq').val() + 1 : 1) && newData.child('seq').val() <= root.child('config/limits/maxSeq').val() && newData.parent().child('actions/' + newData.child('seq').val()).exists() && (newData.child('toAct').val() === '' || newData.child('toAct').val() === root.child('matches/' + $m + '/meta/a').val() || newData.child('toAct').val() === root.child('matches/' + $m + '/meta/b').val()) && (!data.exists() || data.child('toAct').val() === auth.uid || (data.child('toAct').val() !== '' && now - data.child('at').val() >= root.child('config/limits/turnMs').val() && newData.parent().child('actions/' + newData.child('seq').val() + '/t').val() === 'timeout'))"
+        },
+        "actions": {
+          "$n": {
+            ".write": "auth != null && !data.exists() && newData.exists() && (root.child('matches/' + $m + '/meta/a').val() === auth.uid || root.child('matches/' + $m + '/meta/b').val() === auth.uid)",
+            ".validate": "newData.hasChildren(['n','by','t','a','at','h']) && $n === newData.child('n').val() + '' && newData.child('n').val() === newData.parent().parent().child('head/seq').val() && newData.child('h').val() === newData.parent().parent().child('head/h').val() && newData.child('by').val() === auth.uid && newData.child('at').val() === now",
+            "t": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 16" },
+            "a": { ".validate": "newData.isString() && newData.val().length <= 512" },
+            "n": {},
+            "by": {},
+            "at": {},
+            "h": { ".validate": "newData.isString() && newData.val().length <= 16" },
+            "$other": { ".validate": false }
+          }
+        }
+      }
+    }
+  }
+}
