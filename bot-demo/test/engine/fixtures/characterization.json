@@ -1,0 +1,433 @@
+{
+  "about": "Scripted game (test/engine/script.ts) on the pre-Phase-0 engine with Math.random = u / 2^32 from sfc32(seed), crypto.randomUUID = 0, 1, 2, ... and Date.now = now. For each step, ids and draws count the ids made and random numbers drawn so far; digest is fnv1a64 of the canonical JSON with ci_N spelled cN and rng/nextId left out. p1Cards/p2Cards list hand then deck at the start.",
+  "runs": [
+    {
+      "seed": "00000000000000000000000000000000",
+      "now": 1764745200000,
+      "firstPlayer": "p1",
+      "startedAt": 1764745200000,
+      "p1Cards": "landscape landscape ignite landscape landscape spike landscape shroon landscape landscape wasp ignite landscape landscape shroon wasp pondus insect landscape cephalodon landscape cephalodon ignite landscape pondus landscape landscape shroon cephalodon merfolk merfolk landscape pondus landscape insect grow landscape merfolk cancel insect shroon grow landscape cancel wasp insect wasp cephalodon landscape cancel landscape spike cancel ignite landscape landscape landscape spike grow merfolk grow pondus landscape spike",
+      "p2Cards": "cancel landscape landscape cancel spike cancel landscape insect wasp ignite wasp cephalodon landscape landscape pondus grow spike ignite landscape pondus merfolk grow spike cancel cephalodon merfolk landscape shroon landscape pondus shroon landscape spike landscape grow merfolk landscape cephalodon insect landscape landscape landscape landscape shroon landscape landscape landscape landscape landscape cephalodon insect grow merfolk ignite pondus ignite landscape landscape landscape shroon wasp wasp landscape insect",
+      "steps": [
+        {
+          "label": "genesis",
+          "digest": "6a28f0ae6fb5e73e",
+          "ids": 128,
+          "draws": 127
+        },
+        {
+          "label": "a selects Nest of Swarm",
+          "digest": "a1ce3c42001d629d",
+          "ids": 129,
+          "draws": 127
+        },
+        {
+          "label": "b selects Field of Imagination",
+          "digest": "921f6a985092991c",
+          "ids": 130,
+          "draws": 127
+        },
+        {
+          "label": "a: replenish to draw",
+          "digest": "20643c803156da34",
+          "ids": 130,
+          "draws": 127
+        },
+        {
+          "label": "a: draw to play1",
+          "digest": "02fc5746e572b015",
+          "ids": 130,
+          "draws": 127
+        },
+        {
+          "label": "arrange cards",
+          "digest": "d4ace33537e68665",
+          "ids": 130,
+          "draws": 127
+        },
+        {
+          "label": "a plays a landscape",
+          "digest": "04ea21853e91737a",
+          "ids": 130,
+          "draws": 127
+        },
+        {
+          "label": "a plays Shroon",
+          "digest": "82fe55751151945b",
+          "ids": 131,
+          "draws": 127
+        },
+        {
+          "label": "b casts Spike at a",
+          "digest": "4a4435dda8e5de02",
+          "ids": 132,
+          "draws": 127
+        },
+        {
+          "label": "a casts Grow",
+          "digest": "03164e4d1d36cc3b",
+          "ids": 133,
+          "draws": 127
+        },
+        {
+          "label": "both pass; stack resolves (Power Summon)",
+          "digest": "3a5cb95680e06d2c",
+          "ids": 134,
+          "draws": 127
+        },
+        {
+          "label": "a uses Nest of Swarm",
+          "digest": "c558a52f63a4d5de",
+          "ids": 136,
+          "draws": 127
+        },
+        {
+          "label": "b uses Field of Imagination",
+          "digest": "960f3d2a4bd3809f",
+          "ids": 136,
+          "draws": 189
+        },
+        {
+          "label": "arrange a cancel for b",
+          "digest": "569745db43d17647",
+          "ids": 136,
+          "draws": 189
+        },
+        {
+          "label": "a plays Wasp",
+          "digest": "eb46cf7f21f45730",
+          "ids": 137,
+          "draws": 189
+        },
+        {
+          "label": "b casts Cancel",
+          "digest": "a28939e4eaf26bc7",
+          "ids": 138,
+          "draws": 189
+        },
+        {
+          "label": "a casts Ignite at b",
+          "digest": "95f6a396231a4b28",
+          "ids": 139,
+          "draws": 189
+        },
+        {
+          "label": "both pass; stack resolves (Storm Flyer)",
+          "digest": "a77e32505d64e94e",
+          "ids": 140,
+          "draws": 189
+        },
+        {
+          "label": "a evolves a landscape for 2 WP",
+          "digest": "ceab2130101a263b",
+          "ids": 141,
+          "draws": 189
+        },
+        {
+          "label": "a selects Cavern of the See",
+          "digest": "f7952801e98629e3",
+          "ids": 142,
+          "draws": 189
+        },
+        {
+          "label": "a uses Cavern of the See on b's hand",
+          "digest": "2397e8e872f8cd42",
+          "ids": 142,
+          "draws": 245
+        },
+        {
+          "label": "a: play1 to combat",
+          "digest": "8149d07bde98bfe2",
+          "ids": 142,
+          "draws": 245
+        },
+        {
+          "label": "a: combat none to pre",
+          "digest": "c169228ae25368ad",
+          "ids": 142,
+          "draws": 245
+        },
+        {
+          "label": "a: pre to attackers",
+          "digest": "c40e8493c22bbf78",
+          "ids": 142,
+          "draws": 245
+        },
+        {
+          "label": "a attacks with the Storm Flyer token",
+          "digest": "7c2a1695d0d8e634",
+          "ids": 142,
+          "draws": 245
+        },
+        {
+          "label": "a: attackers to pre-damage",
+          "digest": "e1604dd6f26166b9",
+          "ids": 142,
+          "draws": 245
+        },
+        {
+          "label": "a: damage choice pending",
+          "digest": "74a624cfd70929ae",
+          "ids": 142,
+          "draws": 245
+        },
+        {
+          "label": "a chooses additive damage",
+          "digest": "94718f3c64a0fb66",
+          "ids": 142,
+          "draws": 245
+        },
+        {
+          "label": "a: play2 to end",
+          "digest": "7e9c5d14d6f45805",
+          "ids": 142,
+          "draws": 245
+        },
+        {
+          "label": "a ends the turn",
+          "digest": "879a7802c093fcbd",
+          "ids": 142,
+          "draws": 245
+        },
+        {
+          "label": "b: replenish to draw",
+          "digest": "0ca14bb2488f38b6",
+          "ids": 142,
+          "draws": 245
+        },
+        {
+          "label": "b: draw to play1",
+          "digest": "353b2423456a0b4b",
+          "ids": 142,
+          "draws": 245
+        },
+        {
+          "label": "arrange a landscape for b",
+          "digest": "353b2423456a0b4b",
+          "ids": 142,
+          "draws": 245
+        },
+        {
+          "label": "b plays a landscape",
+          "digest": "38b04abd516a6a89",
+          "ids": 142,
+          "draws": 245
+        }
+      ]
+    },
+    {
+      "seed": "0123456789abcdeffedcba9876543210",
+      "now": 1764748800000,
+      "firstPlayer": "p2",
+      "startedAt": 1764748800000,
+      "p1Cards": "landscape spike ignite grow pondus landscape grow grow wasp merfolk ignite landscape merfolk spike landscape landscape landscape landscape landscape shroon landscape landscape grow cancel cephalodon cephalodon pondus pondus spike merfolk shroon landscape landscape ignite landscape shroon landscape landscape landscape insect wasp pondus landscape insect insect cancel cancel ignite landscape cancel landscape spike wasp landscape landscape insect landscape landscape shroon cephalodon merfolk cephalodon wasp landscape",
+      "p2Cards": "insect landscape wasp landscape landscape ignite insect cephalodon cancel pondus spike grow landscape wasp landscape landscape landscape pondus insect landscape grow spike landscape cancel wasp shroon landscape ignite shroon landscape insect landscape landscape landscape ignite pondus ignite spike merfolk shroon cephalodon cancel cephalodon landscape shroon spike landscape landscape grow cephalodon grow landscape landscape pondus landscape cancel merfolk merfolk landscape landscape merfolk wasp landscape landscape",
+      "steps": [
+        {
+          "label": "genesis",
+          "digest": "371bd440a8603883",
+          "ids": 128,
+          "draws": 127
+        },
+        {
+          "label": "a selects Nest of Swarm",
+          "digest": "f8721a5b54a7bb81",
+          "ids": 129,
+          "draws": 127
+        },
+        {
+          "label": "b selects Field of Imagination",
+          "digest": "73f505d750d3629d",
+          "ids": 130,
+          "draws": 127
+        },
+        {
+          "label": "a: replenish to draw",
+          "digest": "4398e4bb0f082f1c",
+          "ids": 130,
+          "draws": 127
+        },
+        {
+          "label": "a: draw to play1",
+          "digest": "a058aad332535075",
+          "ids": 130,
+          "draws": 127
+        },
+        {
+          "label": "arrange cards",
+          "digest": "c4f95f3975d96e83",
+          "ids": 130,
+          "draws": 127
+        },
+        {
+          "label": "a plays a landscape",
+          "digest": "5e76593dccdc8cb5",
+          "ids": 130,
+          "draws": 127
+        },
+        {
+          "label": "a plays Shroon",
+          "digest": "3102e7d0eaf72d0b",
+          "ids": 131,
+          "draws": 127
+        },
+        {
+          "label": "b casts Spike at a",
+          "digest": "bb4daec4a54efc54",
+          "ids": 132,
+          "draws": 127
+        },
+        {
+          "label": "a casts Grow",
+          "digest": "18bdb61e6acde934",
+          "ids": 133,
+          "draws": 127
+        },
+        {
+          "label": "both pass; stack resolves (Power Summon)",
+          "digest": "248985232676eead",
+          "ids": 134,
+          "draws": 127
+        },
+        {
+          "label": "a uses Nest of Swarm",
+          "digest": "32c973086ac4bb2c",
+          "ids": 136,
+          "draws": 127
+        },
+        {
+          "label": "b uses Field of Imagination",
+          "digest": "443092ded8b1ffa7",
+          "ids": 136,
+          "draws": 189
+        },
+        {
+          "label": "arrange a cancel for b",
+          "digest": "443092ded8b1ffa7",
+          "ids": 136,
+          "draws": 189
+        },
+        {
+          "label": "a plays Wasp",
+          "digest": "da95dfc9c968fe34",
+          "ids": 137,
+          "draws": 189
+        },
+        {
+          "label": "b casts Cancel",
+          "digest": "902e440461b91a19",
+          "ids": 138,
+          "draws": 189
+        },
+        {
+          "label": "a casts Ignite at b",
+          "digest": "9429de7186c1a898",
+          "ids": 139,
+          "draws": 189
+        },
+        {
+          "label": "both pass; stack resolves (Storm Flyer)",
+          "digest": "41ea611fcf70e836",
+          "ids": 140,
+          "draws": 189
+        },
+        {
+          "label": "a evolves a landscape for 2 WP",
+          "digest": "3e2f0732a1d677f0",
+          "ids": 141,
+          "draws": 189
+        },
+        {
+          "label": "a selects Cavern of the See",
+          "digest": "0e1ee8522cf74980",
+          "ids": 142,
+          "draws": 189
+        },
+        {
+          "label": "a uses Cavern of the See on b's hand",
+          "digest": "a8d8589e032a77b3",
+          "ids": 142,
+          "draws": 246
+        },
+        {
+          "label": "a: play1 to combat",
+          "digest": "5f9c1c55b1c6c2a1",
+          "ids": 142,
+          "draws": 246
+        },
+        {
+          "label": "a: combat none to pre",
+          "digest": "0568fc42910e1e4c",
+          "ids": 142,
+          "draws": 246
+        },
+        {
+          "label": "a: pre to attackers",
+          "digest": "8eda6493ee3e2f7b",
+          "ids": 142,
+          "draws": 246
+        },
+        {
+          "label": "a attacks with the Storm Flyer token",
+          "digest": "ec5000d0e34a4523",
+          "ids": 142,
+          "draws": 246
+        },
+        {
+          "label": "a: attackers to pre-damage",
+          "digest": "0ca116afd416e2ac",
+          "ids": 142,
+          "draws": 246
+        },
+        {
+          "label": "a: damage choice pending",
+          "digest": "b5b2b9f93b526429",
+          "ids": 142,
+          "draws": 246
+        },
+        {
+          "label": "a chooses additive damage",
+          "digest": "305b68f9b936c210",
+          "ids": 142,
+          "draws": 246
+        },
+        {
+          "label": "a: play2 to end",
+          "digest": "4a47aff42c2363eb",
+          "ids": 142,
+          "draws": 246
+        },
+        {
+          "label": "a ends the turn",
+          "digest": "f15cd77bb5bae0ca",
+          "ids": 142,
+          "draws": 246
+        },
+        {
+          "label": "b: replenish to draw",
+          "digest": "d1a718a7f722d128",
+          "ids": 142,
+          "draws": 246
+        },
+        {
+          "label": "b: draw to play1",
+          "digest": "575babce42d805d1",
+          "ids": 142,
+          "draws": 246
+        },
+        {
+          "label": "arrange a landscape for b",
+          "digest": "575babce42d805d1",
+          "ids": 142,
+          "draws": 246
+        },
+        {
+          "label": "b plays a landscape",
+          "digest": "522006a077ed0d80",
+          "ids": 142,
+          "draws": 246
+        }
+      ]
+    }
+  ]
+}
