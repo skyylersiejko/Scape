@@ -9,9 +9,10 @@
 // The tests share two players and run in order.
 //
 // Rules: the generator's rules for TEST_LIMITS, except in the last block, which
-// plays a game to its natural end. Natural games take 60-185 moves with the
-// driver, over TEST_LIMITS.maxSeq (60), so that block reloads the same rules
-// with maxSeq raised to the production 3000; every window stays TEST_LIMITS'.
+// plays a game to its natural end. How long that takes depends on the deal (from
+// the random secrets): from under 20 moves to about 185 with the driver, often
+// over TEST_LIMITS.maxSeq (60), so that block reloads the same rules with maxSeq
+// raised to the production 3000; every window stays TEST_LIMITS'.
 import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -621,8 +622,8 @@ describe.skipIf(!DB_HOST)('OnlineMatchSession on the emulators (demo-scape-match
       await play(sA, sB, 400, { seed: 17 });
       const end = sA.state()!;
       expect(end.winner).toBeTruthy();
+      // The length depends on the deal: anywhere from under 20 moves to well over 60.
       const n = sA.seq();
-      expect(n).toBeGreaterThan(TEST_LIMITS.maxSeq);
       await until('both final', () => sA.outcome.kind === 'final' && sB.outcome.kind === 'final');
       expect(sA.outcome).toEqual({ kind: 'final', w: end.winner, why: 'game' });
       expect(sB.outcome).toEqual({ kind: 'final', w: end.winner, why: 'game' });
