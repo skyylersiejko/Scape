@@ -2,8 +2,8 @@
 //
 // The anonymous user is persisted with browserLocalPersistence (see firebase.ts), so a
 // reload keeps the same uid; rejoining a match depends on that. The display name
-// ("Guest 4821") is kept in localStorage and published in presence. Tabs of one
-// browser share both, so they are the same player.
+// ("Guest-4821", contract.ts GUEST_NAME_RE) is kept in localStorage and published in
+// presence. Tabs of one browser share both, so they are the same player.
 
 import type { FirebaseClient } from './firebase';
 
@@ -16,13 +16,14 @@ export interface OnlineIdentity {
 export type NameStore = Pick<Storage, 'getItem' | 'setItem'>;
 
 export const GUEST_NAME_STORAGE_KEY = 'scape_guest_name_v1';
-const GUEST_NAME = /^Guest \d{4}$/;
+/** Same as contract.ts GUEST_NAME_RE (Phase 0: every player is an anonymous guest). */
+const GUEST_NAME = /^Guest-[0-9]{1,6}$/;
 
-/** "Guest NNNN" with NNNN in 1000-9999. `random` returns a number in [0, 1). */
+/** "Guest-NNNN" with NNNN in 1000-9999. `random` returns a number in [0, 1). */
 export function generateGuestName(random: () => number = secureRandom): string {
   const r = random();
   const unit = Number.isFinite(r) ? Math.min(Math.max(r, 0), 0.999999) : 0;
-  return `Guest ${1000 + Math.floor(unit * 9000)}`;
+  return `Guest-${1000 + Math.floor(unit * 9000)}`;
 }
 
 export function isGuestName(value: unknown): value is string {

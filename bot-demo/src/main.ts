@@ -18,7 +18,8 @@ import { serverNow, watchServerTime } from './net/serverTime';
 //   #/             start screen (also the empty hash)
 //   #/willow       local game against Willow; never loads Firebase
 //   #/lobby        online lobby (placeholder until the lobby screen lands)
-//   #/match/<mid>  online match (placeholder until the match screens land)
+//   #/match/<mid>  online match (placeholder until the match screens land); mid is a
+//                  20-character RTDB push id (contract.ts MATCH_ID_RE)
 //
 // Hash routes work under /bot-demo/ on the web, in Electron dev (http) and from file://.
 // The router owns #app: it destroys the current screen, creates the next one and puts its
@@ -55,7 +56,8 @@ export interface OnlineContext {
   readonly navigate: Navigate;
 }
 
-const MATCH_ID = /^[A-Za-z0-9_-]{1,64}$/;
+/** contract.ts MATCH_ID_RE: match ids are RTDB push ids. */
+const MATCH_ID = /^[-0-9A-Za-z_]{20}$/;
 
 /** Parses a location hash; null for anything that is not a route. */
 export function parseRoute(hash: string): Route | null {

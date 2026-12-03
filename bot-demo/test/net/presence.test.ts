@@ -14,7 +14,7 @@ const ROW = 'presence/u1';
 const ON = 'presence/u1/on';
 
 const offlineMerge = { on: false, at: SERVER_TS };
-const onlineRow = (st = 'lobby', name = 'Guest 1234') => ({ on: true, at: SERVER_TS, st, name });
+const onlineRow = (st = 'lobby', n = 'Guest-1234') => ({ on: true, at: SERVER_TS, n, st });
 
 function writes(calls: unknown[][]) {
   return calls.filter((c) => c[0] !== 'onValue' && c[0] !== 'off');
@@ -23,7 +23,7 @@ function writes(calls: unknown[][]) {
 describe('startPresence', () => {
   it('writes nothing until .info/connected is true', async () => {
     const fake = fakeDatabase();
-    startPresence(fake.client, { uid: 'u1', name: 'Guest 1234' });
+    startPresence(fake.client, { uid: 'u1', name: 'Guest-1234' });
     fake.emit(CONNECTED, false);
     await flush();
     expect(writes(fake.calls)).toEqual([]);
@@ -31,7 +31,7 @@ describe('startPresence', () => {
 
   it('arms onDisconnect before writing the online row', async () => {
     const fake = fakeDatabase();
-    startPresence(fake.client, { uid: 'u1', name: 'Guest 1234' });
+    startPresence(fake.client, { uid: 'u1', name: 'Guest-1234' });
     fake.emit(CONNECTED, true);
     await flush();
     expect(writes(fake.calls)).toEqual([
@@ -45,7 +45,7 @@ describe('startPresence', () => {
     const onError = vi.fn();
     const arm = deferred();
     fake.holdNextArm(arm);
-    startPresence(fake.client, { uid: 'u1', name: 'Guest 1234', onError });
+    startPresence(fake.client, { uid: 'u1', name: 'Guest-1234', onError });
     fake.emit(CONNECTED, true);
     arm.reject(new Error('PERMISSION_DENIED'));
     await flush();
@@ -55,7 +55,7 @@ describe('startPresence', () => {
 
   it('re-arms onDisconnect and rewrites the row on every reconnect', async () => {
     const fake = fakeDatabase();
-    startPresence(fake.client, { uid: 'u1', name: 'Guest 1234' });
+    startPresence(fake.client, { uid: 'u1', name: 'Guest-1234' });
     fake.emit(CONNECTED, true);
     await flush();
     fake.emit(CONNECTED, false);
@@ -73,7 +73,7 @@ describe('startPresence', () => {
   it('is not blocked by a request the dropped connection never answered', async () => {
     const fake = fakeDatabase();
     fake.holdNextArm(deferred()); // never settles, like a callback the SDK dropped
-    const presence = startPresence(fake.client, { uid: 'u1', name: 'Guest 1234' });
+    const presence = startPresence(fake.client, { uid: 'u1', name: 'Guest-1234' });
     fake.emit(CONNECTED, true);
     await flush();
     const waiting = presence.setStatus('queue'); // queued behind the stuck run
@@ -90,7 +90,7 @@ describe('startPresence', () => {
 
   it('setStatus rewrites the whole row with a fresh server timestamp', async () => {
     const fake = fakeDatabase();
-    const presence = startPresence(fake.client, { uid: 'u1', name: 'Guest 1234' });
+    const presence = startPresence(fake.client, { uid: 'u1', name: 'Guest-1234' });
     fake.emit(CONNECTED, true);
     await flush();
     fake.calls.length = 0;
@@ -105,7 +105,7 @@ describe('startPresence', () => {
   it('coalesces status changes made while a write is in flight', async () => {
     const fake = fakeDatabase();
     const set = deferred();
-    const presence = startPresence(fake.client, { uid: 'u1', name: 'Guest 1234' });
+    const presence = startPresence(fake.client, { uid: 'u1', name: 'Guest-1234' });
     fake.holdNextSet(set);
     fake.emit(CONNECTED, true);
     await flush();
@@ -123,7 +123,7 @@ describe('startPresence', () => {
 
   it('setStatus while offline resolves at once and is written on the next connect', async () => {
     const fake = fakeDatabase();
-    const presence = startPresence(fake.client, { uid: 'u1', name: 'Guest 1234' });
+    const presence = startPresence(fake.client, { uid: 'u1', name: 'Guest-1234' });
     await expect(presence.setStatus('queue')).resolves.toBeUndefined();
     expect(writes(fake.calls)).toEqual([]);
     fake.emit(CONNECTED, true);
@@ -133,7 +133,7 @@ describe('startPresence', () => {
 
   it('writes its row back online when another tab marked it offline', async () => {
     const fake = fakeDatabase();
-    startPresence(fake.client, { uid: 'u1', name: 'Guest 1234' });
+    startPresence(fake.client, { uid: 'u1', name: 'Guest-1234' });
     fake.emit(ON, null); // before the first announce: ignored
     fake.emit(CONNECTED, true);
     await flush();
@@ -150,7 +150,7 @@ describe('startPresence', () => {
 
   it('does not heal while disconnected', async () => {
     const fake = fakeDatabase();
-    startPresence(fake.client, { uid: 'u1', name: 'Guest 1234' });
+    startPresence(fake.client, { uid: 'u1', name: 'Guest-1234' });
     fake.emit(CONNECTED, true);
     await flush();
     fake.emit(CONNECTED, false);
@@ -162,7 +162,7 @@ describe('startPresence', () => {
 
   it('reports connection changes, starting with the current state', async () => {
     const fake = fakeDatabase();
-    const presence = startPresence(fake.client, { uid: 'u1', name: 'Guest 1234' });
+    const presence = startPresence(fake.client, { uid: 'u1', name: 'Guest-1234' });
     const seen: boolean[] = [];
     const off = presence.onConnectionChange((c) => seen.push(c));
     fake.emit(CONNECTED, true);
@@ -176,7 +176,7 @@ describe('startPresence', () => {
 
   it('stop() cancels onDisconnect, marks the row offline and removes its listeners', async () => {
     const fake = fakeDatabase();
-    const presence = startPresence(fake.client, { uid: 'u1', name: 'Guest 1234' });
+    const presence = startPresence(fake.client, { uid: 'u1', name: 'Guest-1234' });
     fake.emit(CONNECTED, true);
     await flush();
     fake.calls.length = 0;
@@ -197,21 +197,27 @@ describe('startPresence', () => {
 
   it('stop() while offline writes nothing', async () => {
     const fake = fakeDatabase();
-    const presence = startPresence(fake.client, { uid: 'u1', name: 'Guest 1234' });
+    const presence = startPresence(fake.client, { uid: 'u1', name: 'Guest-1234' });
     await presence.stop();
     expect(writes(fake.calls)).toEqual([]);
     expect(fake.listenerCount(CONNECTED)).toBe(0);
   });
 
+  it('refuses a malformed uid', () => {
+    const fake = fakeDatabase();
+    expect(() => startPresence(fake.client, { uid: '../admins/x', name: 'Guest-1234' })).toThrow(/bad uid/);
+    expect(() => startPresence(fake.client, { uid: '', name: 'Guest-1234' })).toThrow(/bad uid/);
+  });
+
   it('keeps one handle per client', async () => {
     const fake = fakeDatabase();
-    const first = startPresence(fake.client, { uid: 'u1', name: 'Guest 1234' });
-    const again = startPresence(fake.client, { uid: 'u1', name: 'Guest 1234', status: 'queue' });
+    const first = startPresence(fake.client, { uid: 'u1', name: 'Guest-1234' });
+    const again = startPresence(fake.client, { uid: 'u1', name: 'Guest-1234', status: 'queue' });
     expect(again).toBe(first);
     expect(first.getStatus()).toBe('queue');
-    expect(() => startPresence(fake.client, { uid: 'u2', name: 'Guest 5678' })).toThrow(/another user/);
+    expect(() => startPresence(fake.client, { uid: 'u2', name: 'Guest-5678' })).toThrow(/another user/);
     await first.stop();
-    expect(startPresence(fake.client, { uid: 'u2', name: 'Guest 5678' })).not.toBe(first);
+    expect(startPresence(fake.client, { uid: 'u2', name: 'Guest-5678' })).not.toBe(first);
   });
 });
 
@@ -242,20 +248,21 @@ describe('subscribeOnline', () => {
     const seen: OnlineSnapshot[] = [];
     subscribeOnline(fake.client, (s) => seen.push(s));
     fake.emit('presence', {
-      a: { on: true, at: 5, st: 'lobby', name: 'Guest 1111' },
-      b: { on: true, at: 'x', st: 'weird', name: 42 },
-      c: { on: false, at: 6, st: 'lobby', name: 'Guest 3333' },
+      a: { on: true, at: 5, st: 'lobby', n: 'Guest-1111' },
+      b: { on: true, at: 'x', st: 'weird', n: 42 },
+      c: { on: false, at: 6, st: 'lobby', n: 'Guest-3333' },
       d: 'not a row',
-      e: { on: true, name: '  \u0007Guest\u0000 9999  ' },
-      f: { on: true, name: 'x'.repeat(60) },
+      e: { on: true, n: '  \u0007Guest\u0000-9999  ', st: 'willow' },
+      f: { on: true, n: 'x'.repeat(60) },
+      'bad/key': { on: true, n: 'Guest-1' },
     });
     expect(seen).toHaveLength(1);
     expect(seen[0].count).toBe(4);
     expect(seen[0].capped).toBe(false);
     expect(seen[0].users).toEqual([
-      { uid: 'a', name: 'Guest 1111', st: 'lobby', at: 5 },
+      { uid: 'a', name: 'Guest-1111', st: 'lobby', at: 5 },
       { uid: 'b', name: 'Guest', st: null, at: null },
-      { uid: 'e', name: 'Guest 9999', st: null, at: null },
+      { uid: 'e', name: 'Guest-9999', st: 'willow', at: null },
       { uid: 'f', name: 'x'.repeat(24), st: null, at: null },
     ]);
   });

@@ -39,16 +39,17 @@ describe('routes', () => {
     expect(main.parseRoute('#/')).toEqual({ name: 'start' });
     expect(main.parseRoute('#/willow')).toEqual({ name: 'willow' });
     expect(main.parseRoute('#/lobby/')).toEqual({ name: 'lobby' });
-    expect(main.parseRoute('#/match/-Nx_9ab')).toEqual({ name: 'match', mid: '-Nx_9ab' });
+    expect(main.parseRoute('#/match/-Nx_9abcdefghijklmno')).toEqual({ name: 'match', mid: '-Nx_9abcdefghijklmno' });
     expect(main.parseRoute('#/match/')).toBeNull();
-    expect(main.parseRoute('#/match/a/b')).toBeNull();
-    expect(main.parseRoute('#/match/<img>')).toBeNull();
-    expect(main.parseRoute(`#/match/${'a'.repeat(65)}`)).toBeNull();
+    expect(main.parseRoute('#/match/abc')).toBeNull(); // match ids are 20-char push ids
+    expect(main.parseRoute('#/match/-Nx_9abcdefghijklmn/x')).toBeNull();
+    expect(main.parseRoute('#/match/<img src=x>aaaaaaaaaa')).toBeNull();
+    expect(main.parseRoute(`#/match/${'a'.repeat(21)}`)).toBeNull();
     expect(main.parseRoute('#/nope')).toBeNull();
   });
 
   it('formats hashes that parse back', () => {
-    for (const route of [{ name: 'start' }, { name: 'willow' }, { name: 'lobby' }, { name: 'match', mid: 'm1' }] as const) {
+    for (const route of [{ name: 'start' }, { name: 'willow' }, { name: 'lobby' }, { name: 'match', mid: 'test-match-000000001' }] as const) {
       expect(main.parseRoute(main.routeHash(route))).toEqual(route);
     }
   });
@@ -87,7 +88,7 @@ describe('app shell without emulator config', () => {
   });
 
   it('match routes are unavailable too', () => {
-    setHash('#/match/abc');
+    setHash('#/match/test-match-000000001');
     expect($('#online-message')?.textContent).toBe(UNAVAILABLE);
     setHash('#/');
     expect($('#btn-play')).not.toBeNull();

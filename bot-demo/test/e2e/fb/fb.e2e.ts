@@ -238,7 +238,7 @@ async function rest(path: string, method = 'GET'): Promise<unknown> {
   return res.json();
 }
 
-type Row = { on?: unknown; at?: unknown; st?: unknown; name?: unknown };
+type Row = { on?: unknown; at?: unknown; st?: unknown; n?: unknown };
 
 async function presenceRows(): Promise<Record<string, Row>> {
   return ((await rest('presence')) ?? {}) as Record<string, Row>;
@@ -358,7 +358,7 @@ async function checkEmulator(): Promise<void> {
   await waitFor('A connected', async () => (await a.page.textContent('#lobby-connection'))?.trim() === 'Connected', 20000);
   await waitFor('A sees 1 online', async () => (await countText(a.page)) === '1 online');
   const you = (await a.page.textContent('#lobby-you'))?.trim() ?? '';
-  check('lobby shows the guest name', /^You are Guest \d{4}$/.test(you), you);
+  check('lobby shows the guest name', /^You are Guest-\d{4}$/.test(you), you);
 
   const trafficB = newTraffic();
   const b = await newPage(trafficB);
@@ -369,10 +369,10 @@ async function checkEmulator(): Promise<void> {
   const uidA = await authUid(a.page);
   const uidB = await authUid(b.page);
   let rows = await presenceRows();
-  check('two presence rows {on:true, at, st:lobby, name}', !!uidA && !!uidB && uidA !== uidB
+  check('two presence rows {on:true, at, n, st:lobby}', !!uidA && !!uidB && uidA !== uidB
     && [uidA, uidB].every((u) => {
       const r = rows[u!];
-      return r && r.on === true && typeof r.at === 'number' && r.st === 'lobby' && typeof r.name === 'string' && /^Guest \d{4}$/.test(r.name);
+      return r && r.on === true && typeof r.at === 'number' && r.st === 'lobby' && typeof r.n === 'string' && /^Guest-\d{4}$/.test(r.n);
     }), JSON.stringify(rows));
 
   await a.page.reload();
@@ -397,10 +397,10 @@ async function checkEmulator(): Promise<void> {
   check('closing the second tab keeps the player online', healed === true && (await countText(a.page)) === '2 online', await countText(a.page));
 
   // Match placeholder and status.
-  await a.page.evaluate(() => { location.hash = '#/match/test-mid'; });
+  await a.page.evaluate(() => { location.hash = '#/match/test-match-000000001'; });
   const matchText = await waitFor('match placeholder', async () => (await a.page.textContent('#match-id'))?.trim(), 15000);
   const stMatch = await waitFor('st match', async () => (await presenceRows())[uidA!]?.st === 'match', 10000).catch(() => false);
-  check('#/match/<mid> shows the placeholder and sets st "match"', matchText === 'Match test-mid' && stMatch === true, matchText);
+  check('#/match/<mid> shows the placeholder and sets st "match"', matchText === 'Match test-match-000000001' && stMatch === true, matchText);
   await press(a.page, '#btn-match-lobby');
   const stLobby = await waitFor('st lobby', async () => (await presenceRows())[uidA!]?.st === 'lobby', 10000).catch(() => false);
   check('back to the lobby sets st "lobby"', stLobby === true && (await a.page.evaluate(() => location.hash)) === '#/lobby');

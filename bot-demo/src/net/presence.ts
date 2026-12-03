@@ -1,9 +1,10 @@
-// Global presence (D2 §2.2): presence/{uid} = { on, at, st, name }.
+// Global presence (D2 §2.2; contract.ts PresenceValue): presence/{uid} = { on, at, n, st }.
 //
-// While connected the row is { on: true, at: serverTimestamp(), st, name }. An
+// While connected the row is { on: true, at: serverTimestamp(), n: name, st }. An
 // onDisconnect handler, armed on the server before every online write and re-armed on
 // every reconnect, merges { on: false, at: serverTimestamp() } when the connection
-// drops, whether cleanly (goOffline, tab closed) or not. Rows are never deleted.
+// drops, whether cleanly (goOffline, tab closed) or not, keeping n and st. Rows are
+// never deleted. The API below says `name`; the stored field is `n`.
 //
 // Tabs of one browser share a uid. When one tab disconnects, its onDisconnect marks the
 // shared row offline; any tab that is still connected sees that on its own row and
@@ -15,17 +16,26 @@
 import type { DataSnapshot } from 'firebase/database';
 import type { FirebaseClient } from './firebase';
 
+/** contract.ts PRESENCE_ROOT. */
 export const PRESENCE_PATH = 'presence';
 /** Upper bound for the online query (D2 §2.2 allows at most 200). */
 export const ONLINE_QUERY_LIMIT = 200;
 /** Names longer than this are cut when read back. */
 export const PRESENCE_NAME_MAX = 24;
 
-/** Where the player is: in the lobby, queued for a match, or in a match. */
-export type PresenceStatus = 'lobby' | 'queue' | 'match';
-export const PRESENCE_STATUSES: readonly PresenceStatus[] = ['lobby', 'queue', 'match'];
+/**
+ * Where the player is (contract.ts PresenceStatus): in the lobby, queued for a match,
+ * in a match, or in a Willow game while still queued.
+ */
+export type PresenceStatus = 'lobby' | 'queue' | 'match' | 'willow';
+export const PRESENCE_STATUSES: readonly PresenceStatus[] = ['lobby', 'queue', 'match', 'willow'];
 
+/** contract.ts UID_RE: Firebase Auth uids are ASCII letters and digits. */
+const UID = /^[A-Za-z0-9]{1,128}$/;
+
+/** presence/{uid}. Throws on a malformed uid, so bad data cannot address another node. */
 export function presencePath(uid: string): string {
+  if (!UID.test(uid)) throw new Error(`presence: bad uid ${JSON.stringify(uid.slice(0, 40))}`);
   return `${PRESENCE_PATH}/${uid}`;
 }
 
@@ -125,7 +135,7 @@ function createPresence(client: FirebaseClient, options: PresenceOptions): Prese
           // still marks the row offline.
           await db.onDisconnect(rowRef).update({ on: false, at: db.serverTimestamp() });
           if (stopped || myEpoch !== epoch) return;
-          await db.set(rowRef, { on: true, at: db.serverTimestamp(), st: status, name });
+          await db.set(rowRef, { on: true, at: db.serverTimestamp(), n: name, st: status });
           if (myEpoch === epoch) announced = true;
         } while (rerun && !stopped && connected && myEpoch === epoch);
       } catch (error) {
@@ -280,10 +290,10 @@ function readOnlineSnapshot(snap: DataSnapshot, limit: number): OnlineSnapshot {
 export function parseOnlineRows(rows: ReadonlyArray<readonly [string, unknown]>, limit: number): OnlineSnapshot {
   const users: OnlineUser[] = [];
   for (const [uid, row] of rows) {
-    if (!isRecord(row) || row.on !== true) continue;
+    if (!UID.test(uid) || !isRecord(row) || row.on !== true) continue;
     users.push({
       uid,
-      name: cleanName(row.name),
+      name: cleanName(row.n),
       st: isPresenceStatus(row.st) ? row.st : null,
       at: typeof row.at === 'number' && Number.isFinite(row.at) ? row.at : null,
     });

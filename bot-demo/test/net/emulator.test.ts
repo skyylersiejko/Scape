@@ -74,7 +74,7 @@ describe.skipIf(!DB_HOST)('net layer on the emulators (demo-scape-fb)', () => {
     return res.json();
   }
 
-  const row = (uid: string) => rest(`presence/${uid}`) as Promise<{ on?: boolean; at?: number; st?: string; name?: string } | null>;
+  const row = (uid: string) => rest(`presence/${uid}`) as Promise<{ on?: boolean; at?: number; st?: string; n?: string } | null>;
   const onlineUids = () => (latest?.users ?? []).map((u) => u.uid).sort();
 
   beforeAll(async () => {
@@ -120,7 +120,7 @@ describe.skipIf(!DB_HOST)('net layer on the emulators (demo-scape-fb)', () => {
     await rest('fbtest', 'DELETE');
   });
 
-  it('publishes {on, at, st, name} and both players see "2 online"', async () => {
+  it('publishes {on, at, n, st} and both players see "2 online"', async () => {
     unsubscribe = subscribeOnline(b, (snap) => {
       latest = snap;
       snapshots += 1;
@@ -132,7 +132,7 @@ describe.skipIf(!DB_HOST)('net layer on the emulators (demo-scape-fb)', () => {
     expect(latest!.users.find((u) => u.uid === me.uid)).toMatchObject({ name: me.name, st: 'lobby' });
 
     const stored = await row(me.uid);
-    expect(stored).toMatchObject({ on: true, st: 'lobby', name: me.name });
+    expect(stored).toMatchObject({ on: true, st: 'lobby', n: me.name });
     expect(Math.abs((stored!.at as number) - serverNow())).toBeLessThan(5000);
     expect(presenceA.isConnected()).toBe(true);
   });
@@ -142,7 +142,7 @@ describe.skipIf(!DB_HOST)('net layer on the emulators (demo-scape-fb)', () => {
     a.sdk.database.goOffline(a.db);
     await until('A gone from the online list', onlineUids, (uids) => !uids.includes(me.uid));
     const stored = await row(me.uid);
-    expect(stored).toMatchObject({ on: false, st: 'lobby', name: me.name });
+    expect(stored).toMatchObject({ on: false, st: 'lobby', n: me.name });
     expect(stored!.at).toBeGreaterThanOrEqual(before);
     expect(latest!.count).toBe(1);
   });

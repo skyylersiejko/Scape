@@ -10,28 +10,30 @@ import type { FirebaseClient } from '../../src/net/firebase';
 import { memoryStore } from './fakes';
 
 describe('guest names', () => {
-  it('are "Guest NNNN" with NNNN in 1000-9999', () => {
-    expect(generateGuestName(() => 0)).toBe('Guest 1000');
-    expect(generateGuestName(() => 0.5)).toBe('Guest 5500');
-    expect(generateGuestName(() => 0.9999999)).toBe('Guest 9999');
-    expect(generateGuestName(() => 7)).toBe('Guest 9999');
-    expect(generateGuestName(() => -1)).toBe('Guest 1000');
-    expect(generateGuestName(() => Number.NaN)).toBe('Guest 1000');
+  it('are "Guest-NNNN" with NNNN in 1000-9999 (contract GUEST_NAME_RE)', () => {
+    expect(generateGuestName(() => 0)).toBe('Guest-1000');
+    expect(generateGuestName(() => 0.5)).toBe('Guest-5500');
+    expect(generateGuestName(() => 0.9999999)).toBe('Guest-9999');
+    expect(generateGuestName(() => 7)).toBe('Guest-9999');
+    expect(generateGuestName(() => -1)).toBe('Guest-1000');
+    expect(generateGuestName(() => Number.NaN)).toBe('Guest-1000');
     for (let i = 0; i < 200; i++) expect(isGuestName(generateGuestName())).toBe(true);
   });
 
   it('recognises only well-formed names', () => {
-    expect(isGuestName('Guest 4821')).toBe(true);
-    expect(isGuestName('Guest 482')).toBe(false);
-    expect(isGuestName('guest 4821')).toBe(false);
-    expect(isGuestName('Guest 4821<script>')).toBe(false);
+    expect(isGuestName('Guest-4821')).toBe(true);
+    expect(isGuestName('Guest-7')).toBe(true);
+    expect(isGuestName('Guest 4821')).toBe(false);
+    expect(isGuestName('Guest-1234567')).toBe(false);
+    expect(isGuestName('guest-4821')).toBe(false);
+    expect(isGuestName('Guest-4821<script>')).toBe(false);
     expect(isGuestName(null)).toBe(false);
   });
 
   it('keeps a stored name', () => {
-    const store = memoryStore({ [GUEST_NAME_STORAGE_KEY]: 'Guest 4821' });
-    expect(getGuestName(store)).toBe('Guest 4821');
-    expect(getGuestName(store)).toBe('Guest 4821');
+    const store = memoryStore({ [GUEST_NAME_STORAGE_KEY]: 'Guest-4821' });
+    expect(getGuestName(store)).toBe('Guest-4821');
+    expect(getGuestName(store)).toBe('Guest-4821');
   });
 
   it('creates and stores a name when none is stored, or the stored one is invalid', async () => {
@@ -96,20 +98,20 @@ function fakeAuthClient(options: { restoredUid?: string; signInError?: Error } =
 describe('ensureGuest', () => {
   it('waits for the persisted user before deciding, and reuses it', async () => {
     const fake = fakeAuthClient({ restoredUid: 'kept-uid' });
-    const store = memoryStore({ [GUEST_NAME_STORAGE_KEY]: 'Guest 1234' });
+    const store = memoryStore({ [GUEST_NAME_STORAGE_KEY]: 'Guest-1234' });
     const pending = ensureGuest(fake.client, { store });
     await Promise.resolve();
     expect(fake.order).toEqual(['authStateReady']);
     fake.restore();
-    await expect(pending).resolves.toEqual({ uid: 'kept-uid', name: 'Guest 1234' });
+    await expect(pending).resolves.toEqual({ uid: 'kept-uid', name: 'Guest-1234' });
     expect(fake.signInAnonymously).not.toHaveBeenCalled();
   });
 
   it('signs in anonymously when nobody is signed in', async () => {
     const fake = fakeAuthClient();
     fake.restore();
-    const me = await ensureGuest(fake.client, { store: memoryStore({ [GUEST_NAME_STORAGE_KEY]: 'Guest 4321' }) });
-    expect(me).toEqual({ uid: 'anon-1', name: 'Guest 4321' });
+    const me = await ensureGuest(fake.client, { store: memoryStore({ [GUEST_NAME_STORAGE_KEY]: 'Guest-4321' }) });
+    expect(me).toEqual({ uid: 'anon-1', name: 'Guest-4321' });
     expect(fake.order).toEqual(['authStateReady', 'currentUser', 'signInAnonymously']);
   });
 
