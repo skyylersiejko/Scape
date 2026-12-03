@@ -257,6 +257,51 @@ describe('U1: the striker\'s final-blow popup (local)', () => {
     click(q(el, '#final-blow-decline'));
     expect(sent).toEqual(accepted(HUMAN, [{ t: 'passPriority' }]));
   });
+
+  // Grow's new Ancient (needsNewAncient) in a window: the engine refuses the pick
+  // there (R1) and the window ends the game, so its chooser, which has no Close,
+  // must not cover the striker's Pass or a racing player's hand.
+  it('Grow\'s new Ancient, owed by the striker (its last 3 WP paid for Grow), is not drawn: only the popup, then the stack popup\'s line and Pass on top, and Space passes', async () => {
+    const { lc, el, sent, arrive } = openLocal(localGame(HUMAN));
+    const window = withPlayer(humanWindow(), HUMAN, (ps) => ({ ...ps, needsNewAncient: true }));
+    arrive(window);
+    expect(overlays(el)).toEqual(['final-blow-overlay']);
+
+    click(q(el, '#final-blow-strike'));
+    // The striker holds priority over its blow: at once under the plan's rules
+    // (E6), on this branch once Willow has passed over it.
+    await vi.advanceTimersByTimeAsync(1_300);
+    expect(lc.state.priorityPlayer).toBe(HUMAN);
+    expect(overlays(el)).toEqual([]);
+    expect(q(el, '#final-blow-stack-line')!.textContent).toBe(FINAL_BLOW_LINE);
+    expect(q(el, '#btn-pass-in-stack')).not.toBeNull();
+    space();
+    await settle();
+    expect(moves(sent, HUMAN)).toEqual([...finalBlowPlan(window, HUMAN)!.actions, { t: 'passPriority' }]);
+  });
+
+  it('Grow\'s new Ancient, owed by the other player, is not drawn in Willow\'s window: the player can race Willow\'s blow from the board', async () => {
+    vi.mocked(chooseFinalBlow).mockImplementation((s, uid) => finalBlowPlan(s, uid));
+    // Willow at 0 WP with a landscape and an Ignite; the player at 2 WP with an Ignite to race.
+    const s = withPlayer(setSide(botAtZero(localGame(HUMAN)), HUMAN, { hand: cards('ignite', HUMAN, 1, 9100) }),
+      HUMAN, (ps) => ({ ...ps, needsNewAncient: true }));
+    const { lc, el, sent, arrive } = openLocal(localGame(HUMAN));
+    arrive(openWindow(s, BOT));
+    expect(overlays(el)).toEqual([]);
+
+    // Willow strikes after its think delay; the player then holds priority over its
+    // blow (at once on this branch; under E6 once the stack loop has passed for Willow).
+    await vi.advanceTimersByTimeAsync(2_400);
+    expect(lc.state.stack.map((e) => e.cardInstanceId)).toEqual(['c9300']);
+    expect(lc.state.priorityPlayer).toBe(HUMAN);
+    expect(overlays(el)).toEqual([]);
+    expect(q(el, '#btn-pass-in-stack')).not.toBeNull();
+
+    // The race: the player's Ignite at Willow.
+    click(q(el, '#hand-cards .hand-card[data-id="c9100"]'));
+    click(q(el, '#target-overlay .btn-target[data-target="opponent"]'));
+    expect(moves(sent, HUMAN)).toEqual([{ t: 'playCard', cardId: 'c9100', target: 'opponent' }]);
+  });
 });
 
 describe('U1, U2 online', () => {
@@ -328,6 +373,24 @@ describe('U1, U2 online', () => {
       });
     }
   }
+
+  it('Grow\'s new Ancient is not drawn in a window: not over the striker\'s popup, not over the stack of the player racing its blow', () => {
+    const owing = (s: GameState, uid: string) => withPlayer(s, uid, (ps) => ({ ...ps, needsNewAncient: true }));
+    // A's window on its empty stack; A owes a new Ancient.
+    const striker = openOnline(owing(onlineWindow(A, A), A), A);
+    expect(overlays(striker.el)).toEqual(['final-blow-overlay']);
+    screen!.destroy();
+
+    // A's blow on the stack (A paid its last WP); B holds priority over it with an
+    // Ignite to race, and owes a new Ancient.
+    let s = setSide(setSide(onlineWindow(A, A), A, { wp: 1 }), B, { hand: cards('ignite', B, 1, 9400) });
+    s = { ...owing(cast(s, A, 'c9100'), B), priorityPlayer: B };
+    s = { ...s, deadline: computeDeadline(s, { now: Date.now(), online: true }) };
+    const racer = openOnline(s, B);
+    expect(overlays(racer.el)).toEqual([]);
+    expect(q(racer.el, '#btn-pass-in-stack')).not.toBeNull();
+    expect(q(racer.el, '#hand-cards .hand-card[data-id="c9400"]')).not.toBeNull();
+  });
 });
 
 // ── U3: the local wait ────────────────────────────────────────────────────

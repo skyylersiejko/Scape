@@ -1845,6 +1845,10 @@ export class BotGameScreen {
     // choice, Grow's new Ancient, a final blow), no panel the player had open, no
     // pause or breakpoint popup.
     const prompts = !this.matchOver(gs);
+    // Grow's new Ancient waits while a final-blow window is open: the engine refuses
+    // the pick there (R1), and its chooser, which has no Close, would cover the
+    // striker's Pass and a racing player's hand. The window ends the game.
+    const ancientChoice = prompts && this.showNewAncient && finalBlowStriker(gs) === null;
 
     this.container.innerHTML = `
       ${this.buildInfoBar(gs, ps, opp, isMyTurn, myHasP, timerHtml)}
@@ -2016,7 +2020,7 @@ export class BotGameScreen {
       ${prompts ? this.buildStackPopup(gs, myUid) : ''}
       ${prompts ? this.buildRitualZonePopup(gs, myUid) : ''}
       ${prompts && this.showGraveyard ? this.buildGraveyardPopup(gs) : ''}
-      ${prompts && this.showNewAncient ? this.buildAncientChoicePopup() : ''}
+      ${ancientChoice ? this.buildAncientChoicePopup() : ''}
       ${prompts && gs.pendingRitualTarget && gs.pendingRitualTarget.uid === myUid ? this.buildRitualTargetPopup(gs, myUid) : ''}
       ${prompts && gs.pendingDamageChoice && gs.currentTurn === myUid ? this.buildDamageChoiceModal(gs) : ''}
       ${prompts && this.isOwnWindowOnEmptyStack(gs) ? this.buildFinalBlowPopup(gs) : ''}
@@ -3357,8 +3361,9 @@ export class BotGameScreen {
       this.dismissTurnPopup();
     });
 
-    // Check if needsNewAncient is set for player
-    if (ps.needsNewAncient && !this.showNewAncient) {
+    // Check if needsNewAncient is set for player. Not in a final-blow window, where
+    // the pick is refused and the chooser is not drawn (renderGame).
+    if (ps.needsNewAncient && !this.showNewAncient && finalBlowStriker(gs) === null) {
       this.showNewAncient = true;
       this.render();
     }
