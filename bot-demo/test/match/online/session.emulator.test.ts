@@ -656,8 +656,15 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
     expect(seen.slice(0, 2)).toEqual([false, true]);
 
     // A late onDisconnect from a dead connection marks bob off while he is connected: he heals it.
+    // Wait on what alice observes after the write (bob was shown on before it, too).
+    const mark = seen.length;
     await rest(`matches/${mid}/presence/${bob.uid}`, 'PUT', { on: false, at: Date.now() });
-    await until('bob healed', () => sB.presence()[bob.uid]?.on === true && sA.opponentPresence()?.on === true);
+    await until('alice sees bob off, then on again', () => {
+      const after = seen.slice(mark);
+      const off = after.indexOf(false);
+      return off >= 0 && after.indexOf(true, off + 1) > off;
+    });
+    expect(sB.presence()[bob.uid]?.on).toBe(true);
     expect(seen.filter((v) => v === false).length).toBeGreaterThanOrEqual(2);
     expect((await sA.concede()).ok).toBe(true);
     await until('final', () => sA.outcome.kind === 'final' && sB.outcome.kind === 'final');
