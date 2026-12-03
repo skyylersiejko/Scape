@@ -14,6 +14,12 @@ test/e2e/
   sp/golden.ts              golden CLI: record | check | play
   sp/golden/willow.json     the golden transcript (committed)
   sp/willow/                scripted player, DOM probe, log recorder, transcript, coverage
+  seam/online.e2e.test.ts   online mode on a loopback pair of controllers (no Firebase)
+  lobby/                    visual check of the lobby and the match-found banner (fake Matchmaker)
+  fb/fb.e2e.ts              Firebase client and app shell checks (a Node script, not a vitest suite)
+  mp/                       online, two browsers: natural-end, cheat, abandon, afk, stale-lock
+  mp/harness.ts             their shared plumbing; duel.ts plays both sides, replay.ts rebuilds a match
+  integrate/                online, two browsers: lobby to match through the app
 ```
 
 ## Running
@@ -50,7 +56,7 @@ plain `node test/e2e/sp/golden.ts`.
 | `E2E_HOST` | `127.0.0.1` | Interface the server binds. |
 | `E2E_SERVER` | `dev` | `dev`: Vite dev server in-process (no HMR, no watcher). `dist`: `vite build` into `.e2e-dist/<E2E_DIST_NAME>`, served with `vite preview`. Never builds into `dist/`, `public/bot-demo` or `build/`. |
 | `E2E_DIST_NAME` | `e2e` | Folder under `.e2e-dist/` for `dist`. |
-| `E2E_VITE_MODE` | Vite's default | Vite `--mode` for the server (e.g. an emulator mode once one exists). |
+| `E2E_VITE_MODE` | Vite's default | Vite `--mode` for the server. `emulator` loads `.env.emulator`, which points the app at the local Firebase emulators (the online suites). |
 | `E2E_BASE_URL` | unset | Use an already running server, e.g. `http://127.0.0.1:5220/bot-demo/`. `E2E_PORT` and `E2E_SERVER` are then ignored and nothing is stopped. |
 | `E2E_HEADED` | unset | `1` shows the browser window (debugging only). |
 | `E2E_SEED` | unset | Seed for `golden.ts record` / `play` when `--seed` is not given. |

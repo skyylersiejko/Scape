@@ -29,15 +29,16 @@ import { clickVisible } from '../lib/input.ts';
  *    goes back into the match (resumeActiveMatch). Once nothing holds the connection any more,
  *    the page closes it.
  *
- * Not here: the abandon claim. Under the production rules abandonMs is 90 s; the rules and the
- * app would both need TEST_LIMITS (turnShownMs is in the genesis digest), and the app has no
- * switch for that.
+ * Not here: the abandon claim. This suite runs on the production limits, where abandonMs is
+ * 90 s; test/e2e/mp/abandon covers it on a VITE_FB_LIMITS=e2e build with rules built from
+ * E2E_LIMITS (abandonMs 3 s).
  *
  * Browsers start one after another, two at a time (the shared emulator can drop a namespace
  * when many connections write at once). Runs only against project demo-scape-integrate, which
  * it clears; the open rules are put back afterwards. From bot-demo/:
- *   VITE_FB_PROJECT_ID=demo-scape-integrate E2E_VITE_MODE=emulator E2E_PORT=5342 \
- *     nice -n 19 npx vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/integrate
+ *   nice -n 19 npm run test:e2e:integrate
+ * which sets VITE_FB_PROJECT_ID=demo-scape-integrate, VITE_FB_LIMITS empty (production limits)
+ * and E2E_VITE_MODE=emulator, on port 5342 unless E2E_PORT says otherwise.
  */
 
 const PROJECT = 'demo-scape-integrate';
