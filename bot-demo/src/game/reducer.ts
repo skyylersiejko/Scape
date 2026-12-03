@@ -24,6 +24,12 @@ const KNOWN_ACTIONS: ReadonlySet<string> = new Set(Object.values(ACTION_FAMILIES
 const BEFORE_START: ReadonlySet<ActionType> = new Set<ActionType>(['selectAncient', 'concede', 'claimTimeout']);
 /** A player who owes a discard may do only these. */
 const WHILE_DISCARDING: ReadonlySet<ActionType> = new Set<ActionType>(['discard', 'concede', 'claimTimeout']);
+/**
+ * Online, once both Ancients are chosen, only the pending player acts, except
+ * with these (CONTRACT.md §8.1, the rules' exceptions of §4.7). Each keeps its
+ * own gate.
+ */
+const ANY_TURN_ONLINE: ReadonlySet<ActionType> = new Set<ActionType>(['concede', 'claimTimeout', 'claimAbandon']);
 /** Every other action is voluntary and resets the actor's consecutive-timeout count. */
 const NOT_VOLUNTARY: ReadonlySet<ActionType> = new Set<ActionType>(['claimTimeout', 'claimAbandon']);
 
@@ -107,6 +113,13 @@ function reduce(table: HandlerTable, state: GameState, actor: Uid, raw: unknown,
   if (isIllegal(out)) return fail(out.illegal);
   if (!isObject(out)) return fail(`${action.t} produced no state`);
   if (out === input || out === state) return fail(`${action.t} changed nothing`);
+  // Online turn ownership: the pending player is head.toAct, the only player the
+  // rules let move. Checked after the family's gate, so a move that is illegal
+  // anyway keeps its family's reason; what it refuses are the actions local play
+  // allows at any time (sacrifices, the ritual zone, Grow's reselect).
+  if (ctx.online && isStarted(state) && !ANY_TURN_ONLINE.has(action.t) && pendingBefore?.actors[0] !== actor) {
+    return fail('it is not your turn');
+  }
 
   // 5. Post-processing.
   let next: GameState = { ...out, seq: seqOf(state) + 1 };

@@ -6,7 +6,7 @@ import {
   computeDeadline, deadlineMatches, defaultGameConfig, gameConfig, getPending, PENDING_RULES,
 } from '../../src/game/pending';
 import {
-  P1, P2, T0, accepted, baseState, cid, combatState, fakeReducer, local, online, pregameState, run, turnState, withStack,
+  P1, P2, T0, accepted, baseState, cid, combatState, fakeReducer, local, online, pregameState, rejected, run, turnState, withStack,
 } from './fixtures';
 
 const timed = (s: GameState, now = T0): GameState => ({ ...s, deadline: computeDeadline(s, { now, online: true }) });
@@ -105,10 +105,12 @@ describe('the reducer recomputes the deadline', () => {
     expect(next.deadline).toEqual({ actors: [P1], kind: 'main', at: T0 + 100 + 30_000 });
   });
 
-  it('not when the other player acts and the wait stays the same', () => {
+  it('not when the other player acts and the wait stays the same (locally; online only the pending player acts)', () => {
     const s = timed(turnState(P1));
-    const next = accepted(run(fakeReducer, s, P2, { t: 'sacrificeLandscape', cardId: cid(P2, 'l1') }, online(T0 + 100)));
+    const next = accepted(run(fakeReducer, s, P2, { t: 'sacrificeLandscape', cardId: cid(P2, 'l1') }, local(T0 + 100)));
     expect(next.deadline).toBe(s.deadline);
+    expect(rejected(run(fakeReducer, s, P2, { t: 'sacrificeLandscape', cardId: cid(P2, 'l1') }, online(T0 + 100))))
+      .toBe('it is not your turn');
   });
 
   it('when the state had no deadline yet', () => {

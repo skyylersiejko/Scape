@@ -1,7 +1,9 @@
 // Authorization matrix for the turn, priority and combat actions:
 // actor (turn player / non-turn player / stranger) × who holds priority × situation,
 // local and online. The expected outcome comes from a small oracle written from the
-// D3 §2.5 gate table (online) and master's checks (local), independent of the code.
+// D3 §2.5 gate table (online) and master's checks (local), independent of the code,
+// plus CONTRACT.md §8.1 online: only the pending player acts, except claimTimeout and
+// claimAbandon (and concede, which is not in this matrix).
 import { describe, expect, it } from 'vitest';
 import type { GameState } from '../../src/types';
 import type { ApplyCtx } from '../../src/game/actions/types';
@@ -108,6 +110,9 @@ function actorFor(role: Role, turn: string): string {
   return role === 'T' ? turn : role === 'N' ? other(turn) : STRANGER;
 }
 
+/** CONTRACT.md §8.1: what a player who is not pending may still send online. */
+const ANY_TURN_ONLINE = new Set(['concede', 'claimTimeout', 'claimAbandon']);
+
 function check(name: string, mode: Mode, now = T0 + 1): string[] {
   const mismatches: string[] = [];
   const spec = ORACLE[name];
@@ -118,9 +123,10 @@ function check(name: string, mode: Mode, now = T0 + 1): string[] {
           const state = situation(sit, turn, holder === 'T' ? turn : other(turn));
           const ctx: ApplyCtx = { now, online: mode === 'online' };
           const result = run(applyAction, state, actorFor(role, turn), spec.action(turn), ctx);
-          const expected = name === 'claimTimeout' && now >= state.deadline!.at
+          const allowed = name === 'claimTimeout' && now >= state.deadline!.at
             ? role !== 'S'
             : spec.ok({ sit, role, holder, mode });
+          const expected = allowed && (mode === 'local' || ANY_TURN_ONLINE.has(name) || role === pendingRole(sit, holder));
           if (result.ok !== expected) {
             mismatches.push(`${name} ${mode} turn=${turn} sit=${sit} holder=${holder} role=${role}: `
               + `expected ${expected ? 'ok' : 'reject'}, got ${result.ok ? 'ok' : `reject (${result.reason})`}`);
