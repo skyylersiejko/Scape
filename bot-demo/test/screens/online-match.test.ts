@@ -1,0 +1,285 @@
+// @vitest-environment happy-dom
+// The match route's screen (OnlineMatchScreen), with fakes for the match session, the
+// controller's whenReady and the game screen: "Connecting to <opponent>…" while the
+// session joins and the handshake runs, then the game screen over the controller; why a
+// match ended or could not be joined, with Back to Lobby; and what leaving disposes at
+// every stage.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Outcome } from '../../src/net/contract';
+import { OnlineMatchScreen, connectingText, endedText } from '../../src/screens/OnlineMatchScreen';
+import type { User } from '../../src/types';
+import { HOSTILE, MID, fakeContext } from './lobby-fakes';
+
+interface Deferred<T> {
+  readonly promise: Promise<T>;
+  resolve(value: T): void;
+}
+
+const fakes = vi.hoisted(() => {
+  function deferred<T>(): Deferred<T> {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((res) => { resolve = res; });
+    return { promise, resolve };
+  }
+
+  class FakeSession {
+    readonly viewerUid: string;
+    phase = 'joining';
+    error: string | null = null;
+    outcome: Outcome = { kind: 'open' };
+    opponent: { uid: string; name: string | null } = { uid: '', name: null };
+    seqValue = -1;
+    stateValue: { currentTurn: string; phase: string } | null = null;
+    disposed = 0;
+    readonly started = deferred<void>();
+    private readonly listeners = new Set<() => void>();
+
+    constructor(readonly options: { client: unknown; mid: string; uid: string; presence: unknown; serverNow: unknown }) {
+      if (options.mid === 'not-a-mid') throw new Error('matchPath: bad match id');
+      this.viewerUid = options.uid;
+      state.sessions.push(this);
+    }
+
+    start(): Promise<void> {
+      return this.started.promise;
+    }
+    onChange(listener: () => void): () => void {
+      this.listeners.add(listener);
+      return () => void this.listeners.delete(listener);
+    }
+    emit(): void {
+      for (const listener of [...this.listeners]) listener();
+    }
+    listenerCount(): number {
+      return this.listeners.size;
+    }
+    state(): { currentTurn: string; phase: string } | null {
+      return this.stateValue;
+    }
+    seq(): number {
+      return this.seqValue;
+    }
+    dispose(): Promise<void> {
+      this.disposed += 1;
+      return Promise.resolve();
+    }
+  }
+
+  class FakeController {
+    disposed = 0;
+    dispose(): void {
+      this.disposed += 1;
+    }
+  }
+
+  class FakeGame {
+    readonly element = document.createElement('div');
+    destroyed = 0;
+    constructor(
+      readonly user: unknown,
+      readonly onNav: (screen: string) => void,
+      readonly opts: { controller: unknown; opponentName?: string },
+    ) {
+      this.element.id = 'fake-game';
+      state.games.push(this);
+    }
+    getElement(): HTMLElement {
+      return this.element;
+    }
+    destroy(): void {
+      this.destroyed += 1;
+    }
+  }
+
+  const state = {
+    sessions: [] as FakeSession[],
+    games: [] as FakeGame[],
+    /** whenReady() resolves with what the test passes to ready.resolve(). */
+    ready: deferred<FakeController | null>(),
+    readyCalls: 0,
+  };
+  return { state, deferred, FakeSession, FakeController, FakeGame };
+});
+
+vi.mock('../../src/match/online/session', () => ({ OnlineMatchSession: fakes.FakeSession }));
+vi.mock('../../src/match/online/OnlineMatchController', () => ({
+  OnlineMatchController: {
+    whenReady: () => {
+      fakes.state.readyCalls += 1;
+      return fakes.state.ready.promise;
+    },
+  },
+}));
+vi.mock('../../src/screens/BotGameScreen', () => ({ BotGameScreen: fakes.FakeGame }));
+
+const USER = { uid: 'guest_1', username: 'Player' } as User;
+const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+let screen: OnlineMatchScreen | null = null;
+
+function open(mid = MID) {
+  const context = fakeContext();
+  screen = new OnlineMatchScreen(context.ctx, mid, USER);
+  document.body.replaceChildren(screen.getElement());
+  return { ...context, screen, session: fakes.state.sessions.at(-1)! };
+}
+
+const $ = (selector: string) => document.querySelector<HTMLElement>(selector);
+const message = () => $('#match-message')?.textContent;
+
+beforeEach(() => {
+  fakes.state.sessions.length = 0;
+  fakes.state.games.length = 0;
+  fakes.state.ready = fakes.deferred();
+  fakes.state.readyCalls = 0;
+});
+
+afterEach(() => {
+  screen?.destroy();
+  screen = null;
+  document.body.replaceChildren();
+});
+
+describe('OnlineMatchScreen', () => {
+  it('connecting: the panel follows the opponent\'s name, as text; the root follows the session', async () => {
+    const { ctx, session } = open();
+    expect(session.options).toEqual({
+      client: ctx.client, mid: MID, uid: ctx.uid, presence: ctx.presence, serverNow: ctx.serverNow,
+    });
+    expect(message()).toBe('Connecting to your opponent…');
+    expect($('#btn-match-lobby')?.textContent).toBe('Back to Lobby');
+    const root = $('#online-match')!;
+    expect(root.dataset).toMatchObject({ session: 'joining', seq: '-1' });
+
+    session.phase = 'handshake';
+    session.opponent = { uid: 'opp1', name: 'Guest-2042' };
+    session.emit();
+    expect(message()).toBe('Connecting to Guest-2042…');
+    expect(root.dataset.session).toBe('handshake');
+
+    session.opponent = { uid: 'opp1', name: HOSTILE };
+    session.emit();
+    expect(message()).toBe(`Connecting to ${HOSTILE}…`);
+    expect(document.querySelector('img')).toBeNull();
+
+    session.phase = 'picking';
+    session.stateValue = { currentTurn: 'opp1', phase: 'replenish' };
+    session.emit();
+    expect(root.dataset).toMatchObject({ session: 'picking', seq: '-1', turn: 'opp1', phase: 'replenish' });
+  });
+
+  it('ready: the game screen takes over with the controller and the name; its lobby button replaces the route', async () => {
+    const { navigate, session } = open();
+    session.opponent = { uid: 'opp1', name: 'Guest-2042' };
+    session.started.resolve();
+    await flush();
+    expect(fakes.state.readyCalls).toBe(1);
+    const controller = new fakes.FakeController();
+    fakes.state.ready.resolve(controller);
+    await flush();
+
+    expect(fakes.state.games).toHaveLength(1);
+    const game = fakes.state.games[0];
+    expect(game.user).toBe(USER);
+    expect(game.opts).toEqual({ controller, opponentName: 'Guest-2042' });
+    expect($('#fake-game')).not.toBeNull();
+    expect($('#match-message')).toBeNull();
+
+    // Updates still reach the root, and no longer touch a panel.
+    session.phase = 'playing';
+    session.seqValue = 4;
+    session.stateValue = { currentTurn: 'me1', phase: 'play1' };
+    session.emit();
+    expect($('#online-match')!.dataset).toMatchObject({ session: 'playing', seq: '4', turn: 'me1', phase: 'play1' });
+
+    game.onNav('lobby');
+    expect(navigate).toHaveBeenCalledWith({ name: 'lobby' }, { replace: true });
+
+    // Leaving: the game screen disposes the controller (and so the session) itself.
+    screen!.destroy();
+    screen!.destroy();
+    expect(game.destroyed).toBe(1);
+    expect(session.disposed).toBe(0);
+    expect(controller.disposed).toBe(0);
+    expect(session.listenerCount()).toBe(0);
+  });
+
+  it('a name not read yet: the game screen says Opponent', async () => {
+    const { session } = open();
+    session.started.resolve();
+    await flush();
+    fakes.state.ready.resolve(new fakes.FakeController());
+    await flush();
+    expect(fakes.state.games[0].opts.opponentName).toBe('Opponent');
+  });
+
+  it('a match the player cannot join says why, disposes the session and offers the lobby', async () => {
+    const { navigate, session } = open();
+    session.phase = 'ended';
+    session.error = 'you are not a player in this match';
+    session.started.resolve();
+    await flush();
+    fakes.state.ready.resolve(null);
+    await flush();
+
+    expect(message()).toBe("Couldn't join this match: you are not a player in this match.");
+    expect(session.disposed).toBe(1);
+    expect(fakes.state.games).toHaveLength(0);
+    // A later change of the session does not put "Connecting" back.
+    session.opponent = { uid: 'opp1', name: 'Guest-2042' };
+    session.emit();
+    expect(message()).toBe("Couldn't join this match: you are not a player in this match.");
+    $('#btn-match-lobby')!.click();
+    expect(navigate).toHaveBeenCalledWith({ name: 'lobby' }, { replace: true });
+  });
+
+  it('a mid the session refuses says why', () => {
+    open('not-a-mid');
+    expect(message()).toBe("Couldn't join this match: matchPath: bad match id.");
+  });
+
+  it('leaving while the session joins disposes it; nothing is built afterwards', async () => {
+    const { session } = open();
+    screen!.destroy();
+    expect(session.disposed).toBe(1);
+    session.started.resolve();
+    await flush();
+    expect(fakes.state.readyCalls).toBe(0);
+    expect(fakes.state.games).toHaveLength(0);
+  });
+
+  it('leaving during the handshake: a controller that arrives later is disposed, not shown', async () => {
+    const { session } = open();
+    session.started.resolve();
+    await flush();
+    screen!.destroy();
+    expect(session.disposed).toBe(1);
+    const controller = new fakes.FakeController();
+    fakes.state.ready.resolve(controller);
+    await flush();
+    expect(controller.disposed).toBe(1);
+    expect(fakes.state.games).toHaveLength(0);
+  });
+});
+
+describe('the match panel texts', () => {
+  const session = (over: Partial<{ error: string | null; outcome: Outcome }>) => ({
+    viewerUid: 'me1', error: null, outcome: { kind: 'open' } as Outcome, ...over,
+  });
+
+  it('connecting', () => {
+    expect(connectingText(null)).toBe('Connecting to your opponent…');
+    expect(connectingText('Guest-2042')).toBe('Connecting to Guest-2042…');
+  });
+
+  it('ended before a state: errors, no contest and setup forfeits', () => {
+    expect(endedText(session({ error: 'the match does not exist' }))).toBe("Couldn't join this match: the match does not exist.");
+    expect(endedText(session({ outcome: { kind: 'nocontest', why: 'noshow' } }))).toBe('No contest: a player did not connect in time.');
+    expect(endedText(session({ outcome: { kind: 'nocontest', why: 'dispute' } }))).toBe('No contest: the match was called off (dispute).');
+    expect(endedText(session({ outcome: { kind: 'final', w: 'me1', why: 'noreveal' } })))
+      .toBe('You win: your opponent did not finish connecting.');
+    expect(endedText(session({ outcome: { kind: 'claimed', w: 'opp1', why: 'noreveal' } })))
+      .toBe('Your opponent wins: this device did not finish connecting.');
+    expect(endedText(session({}))).toBe('The match ended before it started.');
+  });
+});

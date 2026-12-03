@@ -3,6 +3,7 @@ import type { User } from './types';
 import { BotGameScreen } from './screens/BotGameScreen';
 import { LobbyScreen } from './screens/LobbyScreen';
 import { mountMatchFoundBanner, type MatchFoundBanner } from './screens/MatchFoundBanner';
+import { OnlineMatchScreen } from './screens/OnlineMatchScreen';
 import { StartScreen } from './screens/StartScreen';
 import {
   getFirebase,
@@ -24,8 +25,8 @@ import { serverNow, watchServerTime } from './net/serverTime';
 //                  the lobby stays connected through the matchmaker: Willow while you wait)
 //   #/lobby        online lobby (LobbyScreen): who is online, and Play Online through the
 //                  page's one Matchmaker
-//   #/match/<mid>  online match (placeholder until the match screens land); mid is a
-//                  20-character RTDB push id (contract.ts MATCH_ID_RE)
+//   #/match/<mid>  online match (OnlineMatchScreen: the match session, then the game screen
+//                  in online mode); mid is a 20-character RTDB push id (contract.ts MATCH_ID_RE)
 //
 // Hash routes work under /bot-demo/ on the web, in Electron dev (http) and from file://.
 // The router owns #app: it destroys the current screen, creates the next one and puts its
@@ -185,8 +186,9 @@ function createStartScreen(): AppScreen {
   });
 }
 
-function createWillowScreen(): AppScreen {
-  const guest: User = {
+/** The guest the game screen is given, on the Willow route and online. */
+function guestUser(): User {
+  return {
     uid: `guest_${Date.now()}`,
     username: 'Player',
     rank: 100,
@@ -197,8 +199,10 @@ function createWillowScreen(): AppScreen {
     friends: [],
     avatarColor: '#00ff88',
   };
+}
 
-  return new BotGameScreen(guest, (nav: string) => {
+function createWillowScreen(): AppScreen {
+  return new BotGameScreen(guestUser(), (nav: string) => {
     if (nav === 'lobby') goStart();
   });
 }
@@ -223,7 +227,7 @@ function mountOnline(key: string, gen: number, mid: string | null): void {
         serverNow,
         navigate: navigateTo,
       };
-      return mid === null ? new LobbyScreen(ctx, session.mm) : new MatchPlaceholder(ctx, mid);
+      return mid === null ? new LobbyScreen(ctx, session.mm) : new OnlineMatchScreen(ctx, mid, guestUser());
     }),
     (error: unknown) => {
       console.warn('[scape] online play failed to start:', error);
@@ -299,7 +303,7 @@ function connectErrorText(error: unknown): string {
   return `Couldn't reach online play${code ? ` (${code})` : ''}. Go back and try again.`;
 }
 
-// ── Placeholder screens ───────────────────────────────────────────────────────
+// ── Message screen ────────────────────────────────────────────────────────────
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -344,26 +348,6 @@ class MessageScreen implements AppScreen {
       el('h1', { id: 'online-title', text: title }),
       el('p', { id: 'online-message', text }),
       button('btn-online-back', 'Back', onBack),
-    );
-  }
-
-  getElement(): HTMLElement {
-    return this.root;
-  }
-
-  destroy(): void {}
-}
-
-/** Stand-in for the online match screen (match agents replace it). */
-class MatchPlaceholder implements AppScreen {
-  private readonly root: HTMLElement;
-
-  constructor(ctx: OnlineContext, mid: string) {
-    this.root = panelPage(
-      el('h1', { id: 'match-title', text: 'Online Match' }),
-      el('p', { id: 'match-id', text: `Match ${mid}` }),
-      el('p', { style: 'color:var(--text-dim)', text: 'Online matches arrive in a later Phase 0 step.' }),
-      button('btn-match-lobby', 'Back to Lobby', () => ctx.navigate({ name: 'lobby' }, { replace: true })),
     );
   }
 

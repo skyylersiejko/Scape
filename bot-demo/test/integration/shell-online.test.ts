@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
-// The app shell's online wiring (main.ts), with fakes for Firebase, sign-in, presence and the
-// matchmaker: one online session per page whose ONE Matchmaker outlives the lobby screen (two
-// for one uid would fight over mm/q/{uid}), the match-found banner mounted once, presence
-// 'lobby' set before the lobby screen and 'match' on the match route, and the matchmaker
-// disposed only when the page really goes away.
+// The app shell's online wiring (main.ts), with fakes for Firebase, sign-in, presence, the
+// matchmaker and the match screen: one online session per page whose ONE Matchmaker outlives
+// the lobby screen (two for one uid would fight over mm/q/{uid}), the match-found banner
+// mounted once, presence 'lobby' set before the lobby screen and 'match' on the match route,
+// the match route's OnlineMatchScreen built on the session, and the matchmaker disposed only
+// when the page really goes away. OnlineMatchScreen itself: test/screens/online-match.test.ts.
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FakeMatchmaker, FakePresence } from '../screens/lobby-fakes';
 import { MID, paired, searching } from '../screens/lobby-fakes';
@@ -15,6 +16,8 @@ const fakes = vi.hoisted(() => ({
   holds: 0,
   mm: null as FakeMatchmaker | null,
   presence: null as FakePresence | null,
+  /** What each OnlineMatchScreen was built with. */
+  matchScreens: [] as Array<{ uid: string; mid: string; user: { uid: string; username: string } }>,
 }));
 
 vi.mock('../../src/net/firebase', async (importOriginal) => ({
@@ -52,6 +55,19 @@ vi.mock('../../src/net/presence', async (importOriginal) => {
     subscribeOnline: () => () => {},
   };
 });
+vi.mock('../../src/screens/OnlineMatchScreen', () => ({
+  OnlineMatchScreen: class {
+    private readonly root = document.createElement('div');
+    constructor(ctx: { uid: string }, mid: string, user: { uid: string; username: string }) {
+      this.root.id = 'online-match';
+      fakes.matchScreens.push({ uid: ctx.uid, mid, user });
+    }
+    getElement(): HTMLElement {
+      return this.root;
+    }
+    destroy(): void {}
+  },
+}));
 vi.mock('../../src/net/matchmaking', async (importOriginal) => {
   const { FakeMatchmaker } = await import('../screens/lobby-fakes');
   return {
@@ -128,7 +144,10 @@ describe('the online session (main.ts)', () => {
     $('#btn-match-found-join')!.click();
     expect(fakes.log).toContain('reset');
     expect(location.hash).toBe(`#/match/${MID}`);
-    await vi.waitFor(() => expect($('#match-id')?.textContent).toBe(`Match ${MID}`));
+    await vi.waitFor(() => expect($('#online-match')).not.toBeNull());
+    expect(fakes.matchScreens).toEqual([
+      { uid: 'me1', mid: MID, user: expect.objectContaining({ uid: expect.stringMatching(/^guest_/), username: 'Player' }) },
+    ]);
     expect(fakes.presence?.getStatus()).toBe('match');
     expect($('#match-found-banner')?.hidden).toBe(true);
     expect(fakes.holds).toBe(1); // the match route's
