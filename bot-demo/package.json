@@ -10,13 +10,23 @@
     "preview": "vite preview",
     "electron:dev": "ELECTRON_DEV=true electron .",
     "electron:build": "tsc && vite build --config vite.electron.config.ts && electron-builder",
-    "electron:preview": "vite build --config vite.electron.config.ts && electron ."
+    "electron:preview": "vite build --config vite.electron.config.ts && electron .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:rules": "FIREBASE_DATABASE_EMULATOR_HOST=${FIREBASE_DATABASE_EMULATOR_HOST:-127.0.0.1:9000} FIREBASE_AUTH_EMULATOR_HOST=${FIREBASE_AUTH_EMULATOR_HOST:-127.0.0.1:9099} vitest run test/rules"
   },
   "devDependencies": {
+    "@firebase/rules-unit-testing": "6.0.0",
+    "@types/node": "24.19.4",
     "electron": "^35.0.0",
     "electron-builder": "^26.0.0",
+    "firebase": "13.4.0",
+    "firebase-tools": "15.38.0",
+    "happy-dom": "21.0.4",
+    "playwright-core": "1.65.2",
     "typescript": "~5.9.3",
-    "vite": "^7.3.1"
+    "vite": "^7.3.1",
+    "vitest": "5.1.2"
   },
   "main": "electron/main.cjs",
   "build": {
