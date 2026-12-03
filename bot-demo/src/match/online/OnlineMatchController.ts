@@ -8,8 +8,10 @@
 // Construction: only once the session has a state to show. whenReady(session,
 // options) resolves the controller then (after the opponent's guest name was
 // read, waiting at most nameWaitMs, 2 s by default, so a reload shows the
-// name), or null if the session ended first; the constructor throws before
-// that. Usage:
+// name), or null if the session ended before the match started; the
+// constructor throws before that. A match that had started is shown even when
+// it already has a result (a resume after the opponent's ending move or
+// abandon claim): the board with the outcome. Usage:
 //   const controller = await OnlineMatchController.whenReady(session, { attach });
 //   if (controller) new BotGameScreen(user, onNav, { controller, opponentName });
 //
@@ -68,7 +70,7 @@ export interface OnlineMatchControllerOptions {
   readonly nameWaitMs?: number;
 }
 
-/** True once the session has a state to show; false if it ended first. */
+/** True once the session has a state to show; false if it ended before the match started. */
 function untilState(session: OnlineMatchSession): Promise<boolean> {
   return new Promise((resolve) => {
     let off: () => void = () => {};
@@ -78,7 +80,8 @@ function untilState(session: OnlineMatchSession): Promise<boolean> {
         resolve(true);
         return true;
       }
-      if (session.phase === 'ended') {
+      // A match that started and has a result is still being rebuilt: wait.
+      if (session.phase === 'ended' && !session.rebuilding) {
         off();
         resolve(false);
         return true;
@@ -130,7 +133,9 @@ export class OnlineMatchController implements MatchController {
    * if the session ended before it had a state (setup void, noreveal, an
    * error, or session.dispose()); read `session.outcome` and `session.error`
    * then. After a dispose (the player left) `error` is null and the outcome
-   * `open`: show no outcome for it.
+   * `open`: show no outcome for it. A match that had started resolves a
+   * controller even when it already has a result (`session.rebuilding`): its
+   * replayed state carries the winner, and a no contest arrives as noContest.
    */
   static async whenReady(session: OnlineMatchSession, options: OnlineMatchControllerOptions = {}): Promise<OnlineMatchController | null> {
     const named = session.opponentNameRead(options.nameWaitMs ?? OPPONENT_NAME_WAIT_MS);

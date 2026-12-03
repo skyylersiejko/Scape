@@ -278,6 +278,18 @@ export class OnlineMatchSession {
     return 'handshake';
   }
 
+  /**
+   * True while a match that has started (its start marker exists) has no state
+   * to show yet: a resume rebuilds it from the handshake data and the log, also
+   * when the match already has a result (a reload after the opponent's ending
+   * move, a return after an abandon claim). False once the state exists, or
+   * when it cannot be built (a finding, an error, dispose). whenReady() waits
+   * for the state while this is true.
+   */
+  get rebuilding(): boolean {
+    return this.joined && !this._error && !this.disposed && this._head !== null && this.current === null && this._finding === null;
+  }
+
   /** The opponent's uid ('' before the meta is read) and guest name (null until read). */
   get opponent(): OpponentInfo {
     return { uid: this.opponentUid(), name: this.oppName };

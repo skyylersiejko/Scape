@@ -17,7 +17,7 @@ import {
 import { OPPONENT_NAME_WAIT_MS } from '../../../src/match/online/session';
 import { buildGenesis } from '../../../src/match/online/replay';
 import { toActOf } from '../../../src/match/online/moves';
-import { A, META, MID, SEED, playLog, start } from './fixtures';
+import { A, B, META, MID, SEED, playLog, start } from './fixtures';
 
 const genesis = buildGenesis({ mid: MID, meta: META, seed: SEED });
 const s0 = start().state;
@@ -29,6 +29,8 @@ class FakeSession {
   readonly viewerUid = A;
   phase: SessionPhase = 'picking';
   outcome: Outcome = { kind: 'open' };
+  /** A started match with no state yet (a resume, also with a result). */
+  rebuilding = false;
   current: GameState | null = genesis;
   applied = -1;
   readonly submits: Array<{ action: GameAction; opts: SubmitOptions }> = [];
@@ -146,6 +148,38 @@ describe('construction', () => {
     g.change();
     expect(await never).toBeNull();
     expect(g.listeners()).toBe(0);
+  });
+
+  it('a resume of a match that started and already has a result: whenReady waits for the rebuilt state, then shows it', async () => {
+    const f = new FakeSession();
+    f.current = null;
+    f.phase = 'ended';
+    f.outcome = { kind: 'final', w: B, why: 'abandon' };
+    f.rebuilding = true;
+    let settled = false;
+    const ready = OnlineMatchController.whenReady(asSession(f));
+    void ready.then(() => void (settled = true));
+    f.change();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(settled).toBe(false);
+    // The replay is done: the state carries the result.
+    const end = game.states[game.states.length - 1];
+    f.current = end;
+    f.applied = game.states.length - 1;
+    f.rebuilding = false;
+    f.change();
+    const c = await ready;
+    expect(c).toBeInstanceOf(OnlineMatchController);
+    expect(c!.state).toBe(end);
+    // One that cannot be rebuilt (a finding before the state) resolves null.
+    const g = new FakeSession();
+    g.current = null;
+    g.phase = 'ended';
+    g.rebuilding = true;
+    const never = OnlineMatchController.whenReady(asSession(g));
+    g.rebuilding = false;
+    g.change();
+    expect(await never).toBeNull();
   });
 
   it('is an online controller for the session\'s viewer, on the server clock', () => {

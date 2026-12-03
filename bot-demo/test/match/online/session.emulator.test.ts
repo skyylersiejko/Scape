@@ -762,6 +762,53 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
     expect(await cA.act({ t: 'concede' })).toMatchObject({ ok: false });
   }, 120_000);
 
+  // A resume of a match that already has a result: the session rebuilds the
+  // state and whenReady() shows it (the board with the outcome), as for any
+  // resume; only a match that ended before it started resolves null.
+  it('a return after the opponent claimed abandon: whenReady resolves the replayed result, and the lock is cleared', async () => {
+    const { mid, sA, sB } = await startMatch();
+    await play(sA, sB, 3, { seed: 61 });
+    // alice's page closes (her match presence goes off); after abandonMs bob claims the win.
+    await sA.dispose();
+    await until('bob sees alice off', () => sB.opponentPresence()?.on === false);
+    const off = sB.opponentPresence()!.at;
+    await until('abandonMs passed', () => sB.serverNow(), (t) => t > off + TEST_LIMITS.abandonMs + DEADLINE_MARGIN_MS, 10_000);
+    expect((await sB.submit({ t: 'claimAbandon' })).ok).toBe(true);
+    await until('bob final', () => sB.outcome.kind === 'final');
+    expect(await rest(`active/${alice.uid}`)).toBe(mid);
+    // alice opens the match again.
+    const back = session(alice, mid);
+    await back.start();
+    const ctl = await OnlineMatchController.whenReady(back);
+    expect(ctl).toBeInstanceOf(OnlineMatchController);
+    expect(ctl!.state).toEqual(sB.state());
+    expect(ctl!.state.winner).toBe(bob.uid);
+    expect(ctl!.state.endReason).toBe('abandon');
+    expect(back.outcome).toEqual({ kind: 'final', w: bob.uid, why: 'abandon' });
+    await cleanedUp(mid);
+    ctl!.dispose();
+  }, 60_000);
+
+  it('a reload after the opponent\'s ending move, its claim pending: whenReady resolves the result, and the session confirms it', async () => {
+    const { mid, sA, sB } = await startMatch();
+    await play(sA, sB, 3, { seed: 62 });
+    await sA.dispose();
+    // bob concedes while alice is away: his claim names alice and waits for her ok.
+    expect((await sB.concede()).ok).toBe(true);
+    expect((await readMatch(mid)).result!.ok).toBeUndefined();
+    const back = session(alice, mid);
+    await back.start();
+    const ctl = await OnlineMatchController.whenReady(back);
+    expect(ctl).toBeInstanceOf(OnlineMatchController);
+    expect(ctl!.state).toEqual(sB.state());
+    expect(ctl!.state.winner).toBe(alice.uid);
+    await until('alice confirmed', () => back.outcome.kind === 'final' && sB.outcome.kind === 'final');
+    expect(back.outcome).toEqual({ kind: 'final', w: alice.uid, why: 'concede' });
+    expect(Object.keys((await readMatch(mid)).result!.ok ?? {})).toEqual([alice.uid]);
+    await cleanedUp(mid);
+    ctl!.dispose();
+  }, 60_000);
+
   describe('a game to its natural end (rules with maxSeq raised to the production 3000)', () => {
     beforeAll(async () => {
       await env?.cleanup();
