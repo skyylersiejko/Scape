@@ -156,6 +156,11 @@ describe.skipIf(!DB_EMU)('matches/{mid}/head + actions/{key}', () => {
         await assertFails(upd(s.as(a), move(m, 1, a, b, { key: k })));
       }
       await assertFails(upd(s.as(a), move(m, 1, a, b, { n: 2 })));
+      // A copy of the move at a future key in the same update would plant (and block) that slot.
+      const planted = { n: 1, by: a, t: 'passPriority', a: payload('passPriority'), at: TS, h: dig('s1') };
+      await assertFails(upd(s.as(a), { ...move(m, 1, a, b), [`matches/${m}/actions/${key(5)}`]: planted }));
+      await assertFails(upd(s.as(a), { ...move(m, 1, a, b), [`matches/${m}/actions/${key(5)}`]: { ...planted, n: 5 } }));
+      expect(await s.get(`matches/${m}/actions`)).toBeNull();
       await assertSucceeds(upd(s.as(a), move(m, 1, a, b)));
     });
 
@@ -167,6 +172,7 @@ describe.skipIf(!DB_EMU)('matches/{mid}/head + actions/{key}', () => {
       await assertFails(upd(s.as(a), move(m, 1, b, b))); // action and head by b, written by a
       await assertFails(upd(s.as(a), move(m, 1, a, b, { headBy: b })));
       await assertFails(upd(s.as(a), move(m, 1, a, b, { at: Date.now() - SKEW })));
+      await assertFails(upd(s.as(a), move(m, 1, a, b, { at: Date.now() - SKEW, headAt: TS })));
       await assertFails(upd(s.as(a), move(m, 1, a, b, { at: TS, headAt: Date.now() + SKEW })));
       await assertFails(upd(s.as(a), move(m, 1, a, c)));
       await assertFails(upd(s.as(a), move(m, 1, a, 'nobody')));

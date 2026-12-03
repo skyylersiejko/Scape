@@ -211,6 +211,7 @@ describe.skipIf(!DB_EMU)('matches/{mid}/result', () => {
       const { a, b, c, m } = await claimed();
       await assertFails(s.as(a).ref(okPath(m, a)).set(TS));
       await assertFails(s.as(a).ref(okPath(m, b)).set(TS));
+      await assertFails(s.as(b).ref(okPath(m, a)).set(TS));
       await assertFails(s.as(c).ref(okPath(m, c)).set(TS));
       await assertFails(s.anon().ref(okPath(m, b)).set(TS));
       const fresh = await match('started');
