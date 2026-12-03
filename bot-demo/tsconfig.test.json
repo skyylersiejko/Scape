@@ -2,9 +2,13 @@
   // Type-checks the game and its tests with the game's compiler settings plus Node's
   // types: npm run typecheck (tsconfig.json covers src/ only). test/spike, test/rules
   // and test/e2e have their own tsconfigs (test/e2e: test/e2e/lib/tsconfig.json).
+  // allowJs without checkJs: test/match/online/emulator.ts imports the rules generator
+  // (tools/rules/lib/rules.mjs), as test/rules/tsconfig.json does.
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "types": ["node"]
+    "types": ["node"],
+    "allowJs": true,
+    "checkJs": false
   },
   "include": ["src/**/*.ts", "test/**/*.ts"],
   "exclude": ["test/spike/**", "test/rules/**", "test/e2e/**"]
