@@ -1,0 +1,146 @@
+// @vitest-environment happy-dom
+// The app shell's online wiring (main.ts), with fakes for Firebase, sign-in, presence and the
+// matchmaker: one online session per page whose ONE Matchmaker outlives the lobby screen (two
+// for one uid would fight over mm/q/{uid}), the match-found banner mounted once, presence
+// 'lobby' set before the lobby screen and 'match' on the match route, and the matchmaker
+// disposed only when the page really goes away.
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { FakeMatchmaker, FakePresence } from '../screens/lobby-fakes';
+import { MID, paired, searching } from '../screens/lobby-fakes';
+
+const fakes = vi.hoisted(() => ({
+  /** Presence status writes ('presence:<st>') and matchmaker calls, in order. */
+  log: [] as string[],
+  created: 0,
+  holds: 0,
+  mm: null as FakeMatchmaker | null,
+  presence: null as FakePresence | null,
+}));
+
+vi.mock('../../src/net/firebase', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/net/firebase')>()),
+  onlineAvailable: () => true,
+  getFirebase: async () => ({}),
+  retainOnline: () => {
+    fakes.holds += 1;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      fakes.holds -= 1;
+    };
+  },
+}));
+vi.mock('../../src/net/auth', () => ({ ensureGuest: async () => ({ uid: 'me1', name: 'Guest-1314' }) }));
+vi.mock('../../src/net/serverTime', () => ({ serverNow: () => Date.now(), watchServerTime: () => {} }));
+vi.mock('../../src/net/presence', async (importOriginal) => {
+  const { fakePresence } = await import('../screens/lobby-fakes');
+  return {
+    ...(await importOriginal<typeof import('../../src/net/presence')>()),
+    startPresence: () => {
+      if (!fakes.presence) {
+        const presence = fakePresence();
+        const setStatus = presence.setStatus;
+        presence.setStatus = (status) => {
+          fakes.log.push(`presence:${status}`);
+          return setStatus(status);
+        };
+        fakes.presence = presence;
+      }
+      return fakes.presence;
+    },
+    subscribeOnline: () => () => {},
+  };
+});
+vi.mock('../../src/net/matchmaking', async (importOriginal) => {
+  const { FakeMatchmaker } = await import('../screens/lobby-fakes');
+  return {
+    ...(await importOriginal<typeof import('../../src/net/matchmaking')>()),
+    createMatchmaker: () => {
+      fakes.created += 1;
+      fakes.mm = new FakeMatchmaker({ phase: 'idle' }, fakes.log);
+      return fakes.mm;
+    },
+  };
+});
+
+function $(selector: string): HTMLElement | null {
+  return document.querySelector<HTMLElement>(selector);
+}
+
+function setHash(hash: string): void {
+  location.hash = hash;
+  window.dispatchEvent(new HashChangeEvent('hashchange'));
+}
+
+function pagehide(persisted: boolean): void {
+  window.dispatchEvent(Object.assign(new Event('pagehide'), { persisted }));
+}
+
+const banners = () => document.querySelectorAll('#match-found-banner').length;
+
+beforeAll(async () => {
+  document.body.innerHTML = '<div id="app"></div>';
+  await import('../../src/main');
+});
+
+afterAll(() => {
+  setHash('#/'); // tears down whatever is mounted
+});
+
+describe('the online session (main.ts)', () => {
+  it('#/lobby opens one session: LobbyScreen on the matchmaker, the banner on the body', async () => {
+    setHash('#/lobby');
+    await vi.waitFor(() => expect($('#lobby-screen')).not.toBeNull());
+    expect(fakes.created).toBe(1);
+    expect(banners()).toBe(1);
+    expect(fakes.presence?.getStatus()).toBe('lobby');
+    expect(fakes.holds).toBe(1); // the lobby route's
+  });
+
+  it('keeps that matchmaker through Willow while you wait; back in the lobby, lobby comes first', async () => {
+    const mm = fakes.mm!;
+    mm.set(searching(Date.now()));
+    $('#btn-lobby-willow-wait')!.click();
+    expect(location.hash).toBe('#/willow');
+    expect($('#lobby-screen')).toBeNull();
+    await fakes.presence!.setStatus('willow'); // what mm does on setWillow(true)
+    expect(fakes.log).not.toContain('dispose');
+
+    fakes.log.length = 0;
+    setHash('#/lobby');
+    await vi.waitFor(() => expect($('#lobby-screen')).not.toBeNull());
+    // The router sets 'lobby' before it builds the screen; the screen then puts the queued
+    // player back to 'queue' through mm.
+    expect(fakes.log).toEqual(['presence:lobby', 'setWillow:false']);
+    expect(fakes.created).toBe(1);
+    expect(fakes.mm).toBe(mm);
+    expect(banners()).toBe(1);
+    await mm.cancel();
+  });
+
+  it('the banner opens a match for a pairing away from the lobby; the match route sets match', async () => {
+    setHash('#/willow');
+    const mm = fakes.mm!;
+    mm.set(paired('Guest-2042', MID));
+    expect($('#match-found-banner')?.hidden).toBe(false);
+    expect($('#match-found-name')?.textContent).toBe('Guest-2042');
+    $('#btn-match-found-join')!.click();
+    expect(fakes.log).toContain('reset');
+    expect(location.hash).toBe(`#/match/${MID}`);
+    await vi.waitFor(() => expect($('#match-id')?.textContent).toBe(`Match ${MID}`));
+    expect(fakes.presence?.getStatus()).toBe('match');
+    expect($('#match-found-banner')?.hidden).toBe(true);
+    expect(fakes.holds).toBe(1); // the match route's
+    expect(fakes.created).toBe(1);
+  });
+
+  it('disposes the matchmaker and removes the banner only when the page goes away', () => {
+    pagehide(true); // into the back/forward cache: the page may come back
+    expect(fakes.log).not.toContain('dispose');
+    expect(banners()).toBe(1);
+    pagehide(false);
+    expect(fakes.log).toContain('dispose');
+    expect(banners()).toBe(0);
+  });
+});

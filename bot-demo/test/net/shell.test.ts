@@ -53,11 +53,8 @@ describe('routes', () => {
       expect(main.parseRoute(main.routeHash(route))).toEqual(route);
     }
   });
-
-  it('formats the online count', () => {
-    expect(main.formatOnlineCount({ count: 2, users: [], capped: false, limit: 200 })).toBe('2 online');
-    expect(main.formatOnlineCount({ count: 200, users: [], capped: true, limit: 200 })).toBe('200+ online');
-  });
+  // The online count's format ("N online", "200+ online") is LobbyScreen's onlineCountText,
+  // tested in test/screens/lobby.test.ts.
 });
 
 describe('app shell without emulator config', () => {

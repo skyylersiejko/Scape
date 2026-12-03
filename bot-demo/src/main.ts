@@ -1,6 +1,8 @@
 import './style.css';
 import type { User } from './types';
 import { BotGameScreen } from './screens/BotGameScreen';
+import { LobbyScreen } from './screens/LobbyScreen';
+import { mountMatchFoundBanner, type MatchFoundBanner } from './screens/MatchFoundBanner';
 import { StartScreen } from './screens/StartScreen';
 import {
   getFirebase,
@@ -11,14 +13,17 @@ import {
 } from './net/firebase';
 import { ensureGuest } from './net/auth';
 import { MATCH_ID_RE } from './net/contract';
-import { startPresence, subscribeOnline, type OnlineSnapshot, type PresenceHandle } from './net/presence';
+import { createMatchmaker, type Matchmaker } from './net/matchmaking';
+import { startPresence, type PresenceHandle } from './net/presence';
 import { serverNow, watchServerTime } from './net/serverTime';
 
 // ── App shell: hash router ────────────────────────────────────────────────────
 //
 //   #/             start screen (also the empty hash)
-//   #/willow       local game against Willow; never loads Firebase
-//   #/lobby        online lobby (placeholder until the lobby screen lands)
+//   #/willow       local game against Willow; never loads Firebase (a player who queued in
+//                  the lobby stays connected through the matchmaker: Willow while you wait)
+//   #/lobby        online lobby (LobbyScreen): who is online, and Play Online through the
+//                  page's one Matchmaker
 //   #/match/<mid>  online match (placeholder until the match screens land); mid is a
 //                  20-character RTDB push id (contract.ts MATCH_ID_RE)
 //
@@ -218,7 +223,7 @@ function mountOnline(key: string, gen: number, mid: string | null): void {
         serverNow,
         navigate: navigateTo,
       };
-      return mid === null ? new LobbyPlaceholder(ctx) : new MatchPlaceholder(ctx, mid);
+      return mid === null ? new LobbyScreen(ctx, session.mm) : new MatchPlaceholder(ctx, mid);
     }),
     (error: unknown) => {
       console.warn('[scape] online play failed to start:', error);
@@ -234,11 +239,23 @@ interface OnlineSession {
   readonly uid: string;
   readonly name: string;
   readonly presence: PresenceHandle;
+  /**
+   * The page's one matchmaker; two for one uid would fight over mm/q/{uid}. It outlives
+   * the lobby screen: during "Willow while you wait" it keeps the player queued and holds
+   * the connection itself. It sets presence 'queue', 'willow' and 'lobby'; the router
+   * sets 'lobby' on every lobby mount and 'match' on the match route.
+   */
+  readonly mm: Matchmaker;
+  /** "Opponent found" for a pairing away from the lobby, on document.body. */
+  readonly banner: MatchFoundBanner;
 }
 
 let sessionPromise: Promise<OnlineSession> | null = null;
 
-/** Loads Firebase, signs the guest in and starts server time and presence, once. */
+/**
+ * Loads Firebase, signs the guest in and starts server time, presence and matchmaking,
+ * once. The session lasts as long as the page (see endOnlineSession).
+ */
 function openOnlineSession(): Promise<OnlineSession> {
   if (!sessionPromise) {
     const pending = (async (): Promise<OnlineSession> => {
@@ -246,7 +263,17 @@ function openOnlineSession(): Promise<OnlineSession> {
       const me = await ensureGuest(client);
       watchServerTime(client);
       const presence = startPresence(client, { uid: me.uid, name: me.name, status: 'lobby' });
-      return { client, uid: me.uid, name: me.name, presence };
+      const mm = createMatchmaker({ client, uid: me.uid, presence, serverNow });
+      const banner = mountMatchFoundBanner(mm, {
+        navigate: navigateTo,
+        currentRoute: () => parseRoute(location.hash) ?? { name: 'start' },
+      });
+      document.body.append(banner.element);
+      const session: OnlineSession = { client, uid: me.uid, name: me.name, presence, mm, banner };
+      window.addEventListener('pagehide', (event) => {
+        if (!event.persisted) endOnlineSession(session);
+      });
+      return session;
     })();
     sessionPromise = pending;
     pending.catch(() => {
@@ -254,6 +281,15 @@ function openOnlineSession(): Promise<OnlineSession> {
     });
   }
   return sessionPromise;
+}
+
+/**
+ * The page is going away (not into the back/forward cache): stop the banner and the
+ * matchmaker. A queue entry left behind goes with its onDisconnect.
+ */
+function endOnlineSession(session: OnlineSession): void {
+  session.banner.destroy();
+  session.mm.dispose();
 }
 
 function connectErrorText(error: unknown): string {
@@ -264,10 +300,6 @@ function connectErrorText(error: unknown): string {
 }
 
 // ── Placeholder screens ───────────────────────────────────────────────────────
-
-/** If the database has not connected after this long, say so (D2 §5.8). */
-const UNREACHABLE_AFTER_MS = 15000;
-const UNREACHABLE_TEXT = 'Servers are full or unreachable; play Willow offline';
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -320,51 +352,6 @@ class MessageScreen implements AppScreen {
   }
 
   destroy(): void {}
-}
-
-export function formatOnlineCount(snapshot: OnlineSnapshot): string {
-  return `${snapshot.capped ? `${snapshot.limit}+` : snapshot.count} online`;
-}
-
-/** Title and live online count. Replaced by the `lobby` agent's LobbyScreen. */
-class LobbyPlaceholder implements AppScreen {
-  private readonly root: HTMLElement;
-  private readonly cleanups: Array<() => void> = [];
-
-  constructor(ctx: OnlineContext) {
-    const count = el('p', { id: 'lobby-online-count', text: 'Counting players…' });
-    const connection = el('p', { id: 'lobby-connection', style: 'color:var(--text-dim)', text: 'Connecting…' });
-    this.root = panelPage(
-      el('h1', { id: 'lobby-title', text: 'Online Lobby' }),
-      count,
-      el('p', { id: 'lobby-you', text: `You are ${ctx.name}` }),
-      connection,
-      button('btn-lobby-back', 'Back', () => ctx.navigate({ name: 'start' }, { replace: true })),
-    );
-
-    this.cleanups.push(subscribeOnline(
-      ctx.client,
-      (snapshot) => { count.textContent = formatOnlineCount(snapshot); },
-      { onError: () => { count.textContent = "Couldn't load who is online"; } },
-    ));
-
-    const unreachable = setTimeout(() => {
-      if (!ctx.presence.isConnected()) connection.textContent = UNREACHABLE_TEXT;
-    }, UNREACHABLE_AFTER_MS);
-    this.cleanups.push(() => clearTimeout(unreachable));
-    this.cleanups.push(ctx.presence.onConnectionChange((connected) => {
-      if (connected) connection.textContent = 'Connected';
-      else if (connection.textContent !== UNREACHABLE_TEXT) connection.textContent = 'Connecting…';
-    }));
-  }
-
-  getElement(): HTMLElement {
-    return this.root;
-  }
-
-  destroy(): void {
-    for (const cleanup of this.cleanups.splice(0)) cleanup();
-  }
 }
 
 /** Stand-in for the online match screen (match agents replace it). */
