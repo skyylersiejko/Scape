@@ -1606,6 +1606,10 @@ export function removeFromRitualZone(state: GameState, uid: string, cardId: stri
   let next = setPlayerState(state, uid, { ...ps, battlefield, ritualZone });
   next = addLog(next, `${uid} returned a Landscape from the Ritual Zone to the battlefield.`);
   // A tenth landscape back on the battlefield wins at once (rule C4, owner, 3 Dec 2026).
+  // Only that return runs the win check (zero-WP plan E9): any other return is not a
+  // "check now" move for a player whose opponent paid their last WP.
+  const isLandscape = (c: CardInstance) => CARD_DEFS[c.defId]?.type === 'landscape';
+  if (!isLandscape(card) || battlefield.filter(isLandscape).length < WIN_CONDITION_LANDSCAPES) return next;
   return checkWinConditions(next);
 }
 
