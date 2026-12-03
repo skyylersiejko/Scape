@@ -1250,6 +1250,7 @@ export function useAncient(state: GameState, uid: string, target?: string): Game
 
   const ancientDef = CARD_DEFS[ps.ancient.defId];
   if (!ancientDef) return state;
+  if (ancientDef.id === 'field_of_imagination' && !mayUseFifthImagination(state, uid)) return state;
 
   const oppUid = state.player1 === uid ? state.player2 : state.player1;
 
@@ -1313,6 +1314,15 @@ export function useAncient(state: GameState, uid: string, target?: string): Game
   next = addLog(next, `${uid} used Ancient: ${ancientDef.name}.`);
   next = { ...next, priorityPlayer: oppUid };
   return checkWinConditions(next, hit);
+}
+
+/**
+ * The use of Field of Imagination that would complete Imagination (the fifth) needs at
+ * least 1 WP (owner, 3 Dec 2026; zero-WP plan E8). The other uses need none.
+ */
+export function mayUseFifthImagination(state: GameState, uid: string): boolean {
+  const uses = state.player1 === uid ? state.p1FieldOfImaginationSacCount : state.p2FieldOfImaginationSacCount;
+  return uses + 1 < WIN_CONDITION_FOI_SAC || getPlayerState(state, uid).willPower >= 1;
 }
 
 function endTurn(state: GameState): GameState {

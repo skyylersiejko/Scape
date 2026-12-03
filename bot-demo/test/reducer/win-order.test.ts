@@ -9,7 +9,7 @@
 //
 // The owner's 0 WP rules of the same day (zero-WP plan 4.0, Q1 = A): a player hits zero
 // when damage leaves it below 1 WP, or when it is below 1 on an empty stack. Paying your
-// last WP is not hitting zero.
+// last WP is not hitting zero, and the fifth Field of Imagination use needs 1 WP (E8).
 //
 // Ported from the engine review of 3 Dec 2026 ("the seat decides the winner when a
 // player reaches 0 WP and completes a win condition in the same check"). Every
@@ -91,12 +91,12 @@ function studyPosition(me: string): GameState {
 const studyGrow = (me: string) =>
   ({ t: 'study', yardSpellId: id(me, 51), sacrificeIds: [id(me, 80), id(me, 81), id(me, 82)] });
 
-/** `me` at 1 WP after four Field of Imagination uses casts Ignite with its last WP; the opponent passes. */
-function imaginationPosition(me: string, ctx: ApplyCtx): GameState {
-  let s = patchPlayer(turnState(me), me, { willPower: 1, ancient: card(id(me, 30), 'field_of_imagination', me) });
+/** `me` at `wp` WP after four Field of Imagination uses casts Ignite (1 WP; by default its last); the opponent passes. */
+function imaginationPosition(me: string, ctx: ApplyCtx, wp = 1): GameState {
+  let s = patchPlayer(turnState(me), me, { willPower: wp, ancient: card(id(me, 30), 'field_of_imagination', me) });
   s = withImagination(s, me, 4);
   s = step(s, me, { t: 'playCard', cardId: cid(me, 'ign1'), target: 'opponent' }, ctx).state;
-  expect([s.winner, getPlayerState(s, me).willPower]).toEqual([undefined, 0]);
+  expect([s.winner, getPlayerState(s, me).willPower]).toEqual([undefined, wp - 1]);
   return step(s, other(me), { t: 'passPriority' }, ctx).state;
 }
 
@@ -133,8 +133,12 @@ describe.each(MODES)('C3, %s: a completed win beats being at 0 WP, in either sea
     expect(events.filter(e => e.k === 'gameOver')).toEqual([{ k: 'gameOver', winner: P2, why: 'landscapes' }]);
   });
 
-  it('the fifth Field of Imagination use at 0 WP wins by imagination', () => {
-    const { seatA, seatB } = inBothSeats(me => step(imaginationPosition(me, ctx()), me, { t: 'useAncient' }, ctx()).state);
+  it('the fifth Field of Imagination use is refused at 0 WP (E8), and wins by imagination at 1 WP', () => {
+    for (const me of [P1, P2]) {
+      expect(applyAction(imaginationPosition(me, ctx()), me, { t: 'useAncient' }, ctx()))
+        .toEqual({ ok: false, reason: 'you need at least 1 WP for the fifth Field of Imagination' });
+    }
+    const { seatA, seatB } = inBothSeats(me => step(imaginationPosition(me, ctx(), 2), me, { t: 'useAncient' }, ctx()).state);
     expect(seatB).toEqual(seatA);
     expect(seatA).toEqual({ winner: 'me', why: 'imagination' });
   });
