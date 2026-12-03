@@ -821,8 +821,11 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
 
   it('OnlineMatchController: picks through selectAncient, moves through act() (ifSeq), one notification per seq, attach, noContest once', async () => {
     const mid = await pair(alice, bob);
-    const sA = session(alice, mid);
-    const sB = session(bob, mid);
+    // Instrumented clients: no write either app makes may be refused.
+    const wA = instrument(alice.client);
+    const wB = instrument(bob.client);
+    const sA = session(alice, mid, { client: wA.client });
+    const sB = session(bob, mid, { client: wB.client });
     await Promise.all([sA.start(), sB.start()]);
     // alice's controller has the timeout claims attached (a stand-in for match-resilience); bob's does not.
     const attached: Array<{ session: OnlineMatchSession; phase: string; stopped: boolean }> = [];
@@ -901,13 +904,16 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
     expect((await idle.act({ t: 'advancePhase' })).ok).toBe(false);
     expect((idle === cA ? seenA : seenB).length).toBe(before);
 
-    // A cheat ends it as no contest: notified once.
+    // A cheat ends it as no contest: notified once. bob's client writes it on
+    // his turn, the only time the rules take his write; alice moves until then
+    // (one move may leave her to act, e.g. a passPriority the engine hands back).
     const n = sA.seq();
-    if (toActOf(cA.state) !== bob.uid) {
+    for (let i = 0; i < 20 && toActOf(cA.state) !== bob.uid; i++) {
       const r = await cA.act(chooseAction(cA.state, alice.uid, cA.now(), rand, 'passive')!);
       if (!r.ok) throw new Error(r.reason);
       await inSync(sA, sB);
     }
+    expect(toActOf(cA.state)).toBe(bob.uid);
     cB.dispose();
     const db = bob.client.sdk.database;
     await db.update(db.ref(bob.client.db), moveUpdate({
@@ -916,6 +922,8 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
     await until('no contest', () => seenA.some((u) => u.noContest));
     expect(seenA.filter((u) => u.noContest)).toEqual([{ state: cA.state, events: [], move: null, noContest: { why: 'dispute' } }]);
     expect(sA.seq()).toBeGreaterThanOrEqual(n);
+    // The cheat went through bob's own client, beside his session: nothing the apps wrote was refused.
+    expect([wA.refused, wB.refused]).toEqual([[], []]);
     expect(attached[0].stopped).toBe(false);
     cA.dispose();
     expect(attached[0].stopped).toBe(true);
