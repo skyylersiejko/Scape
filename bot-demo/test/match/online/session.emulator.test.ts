@@ -1,0 +1,735 @@
+// OnlineMatchSession against the Firebase emulators and the REAL rules
+// (CONTRACT.md §6.3–§6.7): two Node clients, anonymous guests, paired with
+// pairUpdate, playing through the handshake, moves, results and disputes.
+//
+// Skipped unless FIREBASE_DATABASE_EMULATOR_HOST is set. Run by path, e.g. from bot-demo/:
+//   FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9000 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 \
+//     nice -n 19 npx vitest run --maxWorkers=4 test/match/online/session.emulator.test.ts
+// Uses project demo-scape-match-core only (namespace demo-scape-match-core-default-rtdb).
+// The tests share two players and run in order.
+//
+// Rules: the generator's rules for TEST_LIMITS, except in the last block, which
+// plays a game to its natural end. How long that takes depends on the deal (from
+// the random secrets): from under 20 moves to about 185 with the driver, often
+// over TEST_LIMITS.maxSeq (60), so that block reloads the same rules with maxSeq
+// raised to the production 3000; every window stays TEST_LIMITS'.
+import { createHash } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { RulesTestEnvironment } from '@firebase/rules-unit-testing';
+import type { GameState } from '../../../src/types';
+import { encodeAction } from '../../../src/game/actions/parse';
+import type { GameAction } from '../../../src/game/actions/types';
+import {
+  DEBUG_STORAGE_PREFIX, LIMITS, SECRET_STORAGE_PREFIX, TEST_LIMITS, actionKey, commitPath, moveUpdate, pickUpdate,
+  revealPath, startUpdate, type Limits,
+} from '../../../src/net/contract';
+import type { OnlineMatchSession } from '../../../src/match/online/session';
+import type { SessionUpdate } from '../../../src/match/online/types';
+import { deriveSeed } from '../../../src/match/online/handshake';
+import { buildStartState, replay } from '../../../src/match/online/replay';
+import { prepareMove, stateDigest, toActOf } from '../../../src/match/online/moves';
+import { MATCH_MOVED_ON, OnlineMatchController, type OnlineMatchUpdate } from '../../../src/match/online/OnlineMatchController';
+import { chooseAction, seededRandom, type Policy } from './driver';
+import {
+  DB_HOST, createPlayer, emulatorConfig, loadRules, pair, readMatch, rest, sessionFor, until, type Player,
+} from './emulator';
+
+const LONG_GAME_LIMITS: Limits = Object.freeze({ ...TEST_LIMITS, maxSeq: LIMITS.maxSeq });
+const hex64 = (label: string) => createHash('sha256').update(label).digest('hex');
+const sha256Hex = (hex: string) => createHash('sha256').update(Buffer.from(hex, 'hex')).digest('hex');
+
+describe.skipIf(!DB_HOST)('OnlineMatchSession on the emulators (demo-scape-match-core)', () => {
+  let env: RulesTestEnvironment | null = null;
+  let alice: Player;
+  let bob: Player;
+  let limits: Limits = TEST_LIMITS;
+  const open: OnlineMatchSession[] = [];
+
+  const session = (p: Player, mid: string, over = {}) => {
+    const s = sessionFor(p, mid, limits, over);
+    open.push(s);
+    return s;
+  };
+
+  /** Every update a session notifies, in order. */
+  function record(s: OnlineMatchSession): SessionUpdate[] {
+    const seen: SessionUpdate[] = [];
+    s.subscribe((u) => seen.push(u));
+    return seen;
+  }
+
+  async function inSync(a: OnlineMatchSession, b: OnlineMatchSession): Promise<number> {
+    const [n] = await until(
+      'both sessions at the head',
+      () => [a.seq(), b.seq(), a.head()?.seq ?? -1, b.head()?.seq ?? -1],
+      ([x, y, hx, hy]) => x >= 0 && x === y && x === hx && y === hy,
+    );
+    return n;
+  }
+
+  /** Pairs alice (a) with bob (b), runs both sessions through the handshake and the picks. */
+  async function startMatch(picks: [string, string] = ['misty_isle', 'nest_of_swarm']) {
+    const mid = await pair(alice, bob);
+    const sA = session(alice, mid);
+    const sB = session(bob, mid);
+    const updatesA = record(sA);
+    const updatesB = record(sB);
+    await Promise.all([sA.start(), sB.start()]);
+    await until('both picking', () => [sA.phase, sB.phase], (ps) => ps.every((p) => p === 'picking'));
+    expect(await sA.pick(picks[0])).toEqual({ ok: true });
+    expect(await sB.pick(picks[1])).toEqual({ ok: true });
+    await until('both playing', () => [sA.phase, sB.phase], (ps) => ps.every((p) => p === 'playing'));
+    await inSync(sA, sB);
+    return { mid, sA, sB, updatesA, updatesB };
+  }
+
+  /** Plays up to `moves` moves with the driver, each decided on the synced state. Returns the moves made. */
+  async function play(
+    sA: OnlineMatchSession, sB: OnlineMatchSession, moves: number,
+    opts: { seed?: number; policy?: (uid: string) => Policy; stop?: (s: GameState) => boolean } = {},
+  ): Promise<number> {
+    const rand = seededRandom(opts.seed ?? 1);
+    let made = 0;
+    for (; made < moves; made++) {
+      await inSync(sA, sB);
+      const state = sA.state()!;
+      if (state.winner || opts.stop?.(state)) break;
+      const actor = toActOf(state);
+      const mover = actor === sA.viewerUid ? sA : sB;
+      const action = chooseAction(state, actor, mover.serverNow(), rand, opts.policy?.(actor) ?? 'rush');
+      if (!action) throw new Error(`no legal action at seq ${sA.seq() + 1}`);
+      const r = await mover.submit(action);
+      if (!r.ok) throw new Error(`seq ${sA.seq() + 1}: ${r.code}: ${r.reason} (${JSON.stringify(action)})`);
+      expect(r.seq).toBe(mover.seq());
+    }
+    await inSync(sA, sB);
+    return made;
+  }
+
+  /** After a result: both active locks cleared, secrets forgotten, lobby status back, holds released. */
+  async function cleanedUp(mid: string): Promise<void> {
+    const locks = () => Promise.all([alice, bob].map((p) => rest(`active/${p.uid}`)));
+    const stopAt = Date.now() + 10_000;
+    for (let held = await locks(); held.some((l) => l !== null); held = await locks()) {
+      if (Date.now() > stopAt) throw new Error(`active locks still set: ${JSON.stringify(held)}`);
+      await sleep(50);
+    }
+    for (const p of [alice, bob]) {
+      expect(p.store.getItem(SECRET_STORAGE_PREFIX + mid)).toBeNull();
+      expect(p.statuses[p.statuses.length - 1]).toBe('lobby');
+    }
+    await until('holds released', () => [alice.holds, bob.holds], (h) => h.every((x) => x === 0));
+  }
+
+  /** The pending player's id and the next legal action for them. */
+  function nextMove(s: OnlineMatchSession, seed = 99): { actor: string; action: GameAction } {
+    const state = s.state()!;
+    const actor = toActOf(state) as string;
+    const action = chooseAction(state, actor, s.serverNow(), seededRandom(seed), 'rush');
+    if (!action) throw new Error('no legal action');
+    return { actor, action };
+  }
+
+  beforeAll(async () => {
+    env = await loadRules(TEST_LIMITS);
+    await rest('', 'PUT', null);
+    const config = emulatorConfig();
+    // alice hashes with Web Crypto, bob with the pure-JS fallback: they must agree.
+    alice = await createPlayer(config, 'alice', undefined);
+    bob = await createPlayer(config, 'bob', null);
+  }, 60_000);
+
+  afterEach(async () => {
+    for (const s of open.splice(0)) await s.dispose();
+  });
+
+  afterAll(async () => {
+    for (const s of open.splice(0)) await s.dispose();
+    await alice?.close();
+    await bob?.close();
+    await env?.cleanup();
+  });
+
+  it('joins, commits, reveals and derives the same seed on both sides (JS and Web Crypto SHA-256)', async () => {
+    const mid = await pair(alice, bob);
+    const sA = session(alice, mid);
+    const sB = session(bob, mid);
+    expect(sA.phase).toBe('joining');
+    await Promise.all([sA.start(), sB.start()]);
+    expect(sA.opponent.uid).toBe(bob.uid);
+    expect(sB.opponent.uid).toBe(alice.uid);
+    await until('both picking', () => [sA.phase, sB.phase], (ps) => ps.every((p) => p === 'picking'));
+
+    const m = await readMatch(mid);
+    for (const p of [alice, bob]) {
+      // The secret was stored before the commit, and the commit is SHA-256 of its bytes.
+      const secret = p.store.getItem(SECRET_STORAGE_PREFIX + mid)!;
+      expect(secret).toMatch(/^[0-9a-f]{64}$/);
+      expect(m.setup!.c![p.uid].h).toBe(sha256Hex(secret));
+      expect(m.setup!.r![p.uid].s).toBe(secret);
+      expect(m.presence![p.uid].on).toBe(true);
+    }
+    expect(m.setup!.r![alice.uid].at).toBeGreaterThanOrEqual(Math.max(m.setup!.c![alice.uid].at, m.setup!.c![bob.uid].at));
+    // Same seed, so the same genesis.
+    expect(stateDigest(sA.state()!)).toBe(stateDigest(sB.state()!));
+    const seed = await deriveSeed(m.setup!.r![alice.uid].s, m.setup!.r![bob.uid].s, mid, null);
+    expect(sA.state()!.rng).toEqual(sB.state()!.rng);
+    expect(sA.state()!.id).toBe(mid);
+    expect(seed).toMatch(/^[0-9a-f]{32}$/);
+    expect(alice.statuses).toContain('match');
+    expect(sA.secretStatus).toBe('ok');
+    expect(sA.picks()).toEqual({ mine: null, theirs: null });
+
+    // Picks: alice first (alone), bob second (with the start marker in the same update).
+    expect(await sB.pick('not_an_ancient')).toMatchObject({ ok: false });
+    expect(await sA.pick('cavern_of_the_see')).toEqual({ ok: true });
+    expect(await sA.pick('misty_isle')).toMatchObject({ ok: false });
+    expect(sA.picks()).toEqual({ mine: 'cavern_of_the_see', theirs: null });
+    // Bob picks once he has seen alice's pick, so he is the second picker and merges the marker.
+    await until('bob sees alice\'s pick', () => !!sB.setup().anc?.[alice.uid]);
+    expect(sB.picks()).toEqual({ mine: null, theirs: null });
+    expect(await sB.pick('smoldering_volcano')).toEqual({ ok: true });
+    await until('both playing', () => [sA.phase, sB.phase], (ps) => ps.every((p) => p === 'playing'));
+    await inSync(sA, sB);
+
+    const after = await readMatch(mid);
+    expect(after.head).toMatchObject({ seq: 0, by: bob.uid });
+    expect(after.head!.at).toBe(after.setup!.anc![bob.uid].at);
+    const s0 = buildStartState({
+      mid, meta: after.meta, seed, limits,
+      picks: { [alice.uid]: after.setup!.anc![alice.uid], [bob.uid]: after.setup!.anc![bob.uid] },
+    });
+    if (!s0.ok) throw new Error(s0.reason);
+    expect(after.head!.h).toBe(s0.digest);
+    expect(after.head!.toAct).toBe(s0.toAct);
+    expect(sA.state()).toEqual(s0.state);
+    expect(sB.state()).toEqual(s0.state);
+    expect(sA.digestLog()).toEqual([s0.digest]);
+    expect(sA.picks()).toEqual({ mine: 'cavern_of_the_see', theirs: 'smoldering_volcano' });
+    expect(sA.seq()).toBe(0);
+  }, 60_000);
+
+  it('simultaneous picks: both picks land alone, then exactly one start marker, and both agree on S0', async () => {
+    const mid = await pair(alice, bob);
+    const sA = session(alice, mid);
+    const sB = session(bob, mid);
+    await Promise.all([sA.start(), sB.start()]);
+    await until('both picking', () => sA.phase === 'picking' && sB.phase === 'picking');
+    const [pa, pb] = await Promise.all([sA.pick('misty_isle'), sB.pick('cavern_of_the_see')]);
+    expect(pa).toEqual({ ok: true });
+    expect(pb).toEqual({ ok: true });
+    await until('both playing', () => sA.phase === 'playing' && sB.phase === 'playing');
+    await inSync(sA, sB);
+    const m = await readMatch(mid);
+    expect(m.head!.seq).toBe(0);
+    expect([alice.uid, bob.uid]).toContain(m.head!.by);
+    expect(sA.state()).toEqual(sB.state());
+    expect(sA.digestLog()).toEqual([m.head!.h]);
+    expect(sA.finding).toBeNull();
+    expect(sB.finding).toBeNull();
+  }, 60_000);
+
+  it('plays legal moves from both sides, applying every entry from the log, and ends with a concede: claim, ok, final', async () => {
+    const { mid, sA, sB, updatesA, updatesB } = await startMatch();
+    const made = await play(sA, sB, 40, { seed: 4 });
+    expect(made).toBeGreaterThan(30);
+    const n = await inSync(sA, sB);
+    expect(sA.state()).toEqual(sB.state());
+    expect(sA.digestLog()).toEqual(sB.digestLog());
+    expect(sA.digestLog()).toHaveLength(n + 1);
+
+    // The log in the database: one entry per seq, each with the head's server time.
+    const m = await readMatch(mid);
+    expect(Object.keys(m.actions!).sort()).toEqual(Array.from({ length: n }, (_, i) => actionKey(i + 1)));
+    expect(m.head!.at).toBe(m.actions![actionKey(n)].at);
+    expect(m.head!.h).toBe(sA.digestLog()[n]);
+
+    // Each seq was notified once, in order, on both sides (S0 and the genesis came as snapshots).
+    for (const ups of [updatesA, updatesB]) {
+      expect(ups.filter((u) => u.move).map((u) => u.move!.seq)).toEqual(Array.from({ length: n }, (_, i) => i + 1));
+    }
+    // Every move was replayed with its server time.
+    const lastUpdate = updatesB[updatesB.length - 1];
+    expect(lastUpdate.move!.at).toBe(m.actions![actionKey(n)].at);
+
+    // The player who is not to act concedes (any time).
+    const waiting = toActOf(sA.state()!) === alice.uid ? sB : sA;
+    const winner = waiting === sA ? bob.uid : alice.uid;
+    const r = await waiting.concede();
+    expect(r.ok).toBe(true);
+    await until('both final', () => [sA.outcome, sB.outcome], (os) => os.every((o) => o.kind === 'final'));
+    expect(sA.outcome).toEqual({ kind: 'final', w: winner, why: 'concede' });
+    expect(sB.outcome).toEqual({ kind: 'final', w: winner, why: 'concede' });
+    expect(sA.phase).toBe('ended');
+
+    const done = await readMatch(mid);
+    expect(done.result!.claim).toMatchObject({ w: winner, why: 'concede', by: waiting.viewerUid, seq: n + 1, h: done.head!.h });
+    expect(done.head!.toAct).toBe('');
+    // The claimer's opponent confirmed automatically; the claimer did not.
+    expect(Object.keys(done.result!.ok ?? {})).toEqual([winner]);
+    // Locks cleared, secrets forgotten, lobby status back, holds released.
+    await cleanedUp(mid);
+    expect(await sA.submit({ t: 'endTurn' })).toMatchObject({ ok: false, code: 'not-playing' });
+  }, 120_000);
+
+  it('a fresh client replays the log to the same state and digest, and a restarted session resumes a finished match', async () => {
+    const { mid, sA, sB } = await startMatch(['nest_of_swarm', 'misty_isle']);
+    await play(sA, sB, 25, { seed: 8 });
+    const n = await inSync(sA, sB);
+    const r0 = await (toActOf(sA.state()!) === alice.uid ? sB : sA).concede();
+    expect(r0.ok).toBe(true);
+    await until('final', () => sA.outcome.kind === 'final' && sB.outcome.kind === 'final');
+
+    // A third reader with the owner's view: seed from the reveals, S0, replay.
+    const m = await readMatch(mid);
+    const seed = await deriveSeed(m.setup!.r![m.meta.a].s, m.setup!.r![m.meta.b].s, mid);
+    const s0 = buildStartState({ mid, meta: m.meta, seed, picks: m.setup!.anc!, limits });
+    if (!s0.ok) throw new Error(s0.reason);
+    const r = replay(s0.state, m.actions, { head: m.head, claim: m.result!.claim });
+    expect(r.finding).toBeNull();
+    expect(r.seq).toBe(n + 1);
+    expect(r.state).toEqual(sA.state());
+    expect(r.state).toEqual(sB.state());
+    expect(r.digests).toEqual(sA.digestLog());
+
+    // A reload: a new session for alice on the same client and storage.
+    await sA.dispose();
+    const again = session(alice, mid);
+    const seen = record(again);
+    await again.start();
+    await until('resumed', () => again.seq() === n + 1 && again.outcome.kind === 'final');
+    expect(again.state()).toEqual(r.state);
+    expect(again.digestLog()).toEqual(r.digests);
+    expect(again.phase).toBe('ended');
+    // The resume is one snapshot, not n moves.
+    expect(seen.filter((u) => u.move !== null)).toHaveLength(0);
+    expect(seen[seen.length - 1].state).toEqual(r.state);
+  }, 120_000);
+
+  it('both clients racing for the same seq: exactly one write wins and both stay in sync', async () => {
+    const { mid, sA, sB } = await startMatch();
+    await play(sA, sB, 6, { seed: 21 });
+    const n = await inSync(sA, sB);
+    const { actor, action } = nextMove(sA);
+    const mover = actor === alice.uid ? sA : sB;
+    const other = mover === sA ? sB : sA;
+    // The pending player's move and the other player's concede, both for seq n + 1, at once.
+    const [rm, rc] = await Promise.all([mover.submit(action), other.concede()]);
+    expect([rm.ok, rc.ok].filter(Boolean)).toHaveLength(1);
+    const loserCode = rm.ok ? (rc as { code: string }).code : (rm as { code: string }).code;
+    expect(loserCode).toBe('refused');
+    const m = await readMatch(mid);
+    expect(m.head!.seq).toBe(n + 1);
+    expect(m.actions![actionKey(n + 1)].t).toBe(rm.ok ? action.t : 'concede');
+    expect(m.actions![actionKey(n + 2)]).toBeUndefined();
+    await inSync(sA, sB);
+    expect(sA.state()).toEqual(sB.state());
+    expect(sA.digestLog()).toEqual(sB.digestLog());
+    expect(sA.finding).toBeNull();
+    expect(sB.finding).toBeNull();
+    if (rm.ok) {
+      // The game went on: it still finishes cleanly.
+      expect((await sA.concede()).ok).toBe(true);
+    }
+    await until('final', () => sA.outcome.kind === 'final' && sB.outcome.kind === 'final');
+    // A refused concede showed its claim locally for a moment: no cleanup ran on it.
+    await cleanedUp(mid);
+  }, 120_000);
+
+  it('a cheating client that writes an illegal move: the honest client disputes, saves a debug log and ends as no contest', async () => {
+    const { mid, sA, sB } = await startMatch();
+    await play(sA, sB, 30, { seed: 5, stop: (s) => toActOf(s) === bob.uid && s.seq > 8 });
+    const n = await inSync(sA, sB);
+    expect(toActOf(sA.state()!)).toBe(bob.uid);
+    await sB.dispose(); // bob runs a modified client from here
+    const db = bob.client.sdk.database;
+    const forged = moveUpdate({
+      mid, seq: n + 1, by: bob.uid, t: 'playCard', a: encodeAction({ t: 'playCard', cardId: 'c999' }),
+      h: 'deadbeefdeadbeef', toAct: alice.uid,
+    }, db.serverTimestamp());
+    await db.update(db.ref(bob.client.db), forged); // the rules allow it: bob is to act
+    await until('alice disputes', () => sA.outcome.kind === 'nocontest');
+    expect(sA.finding).toMatchObject({ seq: n + 1, why: 'illegal' });
+    expect(sA.phase).toBe('ended');
+    expect(sA.seq()).toBe(n);
+    const m = await readMatch(mid);
+    expect(m.result!.dispute![alice.uid]).toMatchObject({ seq: n + 1, why: 'illegal' });
+    const log = JSON.parse(alice.store.getItem(DEBUG_STORAGE_PREFIX + mid)!);
+    expect(log).toMatchObject({ v: 1, mid, me: alice.uid, why: 'illegal', seq: n + 1 });
+    expect(log.digests).toHaveLength(n + 1);
+    expect(Object.keys(log.actions)).toContain(actionKey(n + 1));
+    expect(alice.warnings.some((w) => w.includes('[scape] no contest'))).toBe(true);
+    // The dispute froze the log: nothing more can be written.
+    const again = moveUpdate({ mid, seq: n + 2, by: bob.uid, t: 'concede', a: '{"t":"concede"}', h: 'abc', toAct: '', claim: { w: alice.uid, why: 'concede' } }, db.serverTimestamp());
+    await expect(db.update(db.ref(bob.client.db), again)).rejects.toThrow(/permission/i);
+    await until('alice lock cleared', () => null, () => true);
+    expect(await rest(`active/${alice.uid}`)).toBeNull();
+  }, 120_000);
+
+  it('a cheating client that writes a legal move with a wrong digest: the honest client disputes (digest)', async () => {
+    const { mid, sA, sB } = await startMatch();
+    await play(sA, sB, 30, { seed: 6, stop: (s) => toActOf(s) === bob.uid && s.seq > 6 });
+    const n = await inSync(sA, sB);
+    await sB.dispose();
+    const { action } = nextMove(sA, 3);
+    const prepared = prepareMove(sA.state()!, bob.uid, action, { mid, seq: n + 1, now: bob.now() });
+    if (!prepared.ok) throw new Error(prepared.reason);
+    const db = bob.client.sdk.database;
+    await db.update(db.ref(bob.client.db), moveUpdate({ ...prepared.write, h: '0000000000000000' }, db.serverTimestamp()));
+    await until('alice disputes', () => sA.outcome.kind === 'nocontest');
+    expect(sA.finding).toMatchObject({ seq: n + 1, why: 'digest' });
+    expect((await readMatch(mid)).result!.dispute![alice.uid]).toMatchObject({ why: 'digest' });
+  }, 120_000);
+
+  it('a false win claim riding on a legal move: the claimer\'s opponent disputes instead of confirming', async () => {
+    const { mid, sA, sB } = await startMatch();
+    await play(sA, sB, 30, { seed: 9, stop: (s) => toActOf(s) === bob.uid && s.seq > 6 });
+    const n = await inSync(sA, sB);
+    await sB.dispose();
+    const { action } = nextMove(sA, 5);
+    const prepared = prepareMove(sA.state()!, bob.uid, action, { mid, seq: n + 1, now: bob.now() });
+    if (!prepared.ok) throw new Error(prepared.reason);
+    expect(prepared.next.winner).toBeFalsy();
+    const db = bob.client.sdk.database;
+    // A true digest, but toAct '' and a game claim naming bob: the rules cannot tell.
+    await db.update(db.ref(bob.client.db), moveUpdate({ ...prepared.write, toAct: '', claim: { w: bob.uid, why: 'game' } }, db.serverTimestamp()));
+    await until('alice disputes', () => sA.outcome.kind === 'nocontest');
+    expect(['toAct', 'claim']).toContain(sA.finding!.why);
+    const m = await readMatch(mid);
+    expect(m.result!.ok).toBeUndefined();
+    expect(m.result!.dispute![alice.uid].seq).toBe(n + 1);
+  }, 120_000);
+
+  it('a reveal that does not match its commit is disputed (reveal); a wrong start marker is disputed (start)', async () => {
+    // Bob commits to one secret and reveals another.
+    let mid = await pair(alice, bob);
+    let sA = session(alice, mid);
+    await sA.start();
+    const db = bob.client.sdk.database;
+    await db.set(db.ref(bob.client.db, commitPath(mid, bob.uid)), { h: sha256Hex(hex64('one')), at: db.serverTimestamp() });
+    await until('alice revealed', () => !!sA.setup().r?.[alice.uid]);
+    await db.set(db.ref(bob.client.db, revealPath(mid, bob.uid)), { s: hex64('two'), at: db.serverTimestamp() });
+    await until('alice disputes the reveal', () => sA.outcome.kind === 'nocontest');
+    expect(sA.finding).toMatchObject({ seq: 0, why: 'reveal' });
+
+    // Bob plays the handshake honestly by hand, then writes a start marker with the wrong digest.
+    mid = await pair(alice, bob);
+    sA = session(alice, mid);
+    await sA.start();
+    const secret = hex64(`bob ${mid}`);
+    await db.set(db.ref(bob.client.db, commitPath(mid, bob.uid)), { h: sha256Hex(secret), at: db.serverTimestamp() });
+    await until('alice revealed', () => !!sA.setup().r?.[alice.uid]);
+    await db.set(db.ref(bob.client.db, revealPath(mid, bob.uid)), { s: secret, at: db.serverTimestamp() });
+    await until('alice picking', () => sA.phase === 'picking');
+    expect(await sA.pick('misty_isle')).toEqual({ ok: true });
+    const m = await readMatch(mid);
+    const seed = await deriveSeed(m.setup!.r![m.meta.a].s, m.setup!.r![m.meta.b].s, mid);
+    const s0 = buildStartState({
+      mid, meta: m.meta, seed, limits,
+      picks: { [alice.uid]: m.setup!.anc![alice.uid], [bob.uid]: { d: 'misty_isle', at: bob.now() } },
+    });
+    if (!s0.ok) throw new Error(s0.reason);
+    await db.update(db.ref(bob.client.db), {
+      ...pickUpdate(mid, bob.uid, 'misty_isle', db.serverTimestamp()),
+      ...startUpdate(mid, bob.uid, s0.toAct, 'ffffffffffffffff', db.serverTimestamp()),
+    });
+    await until('alice disputes the start marker', () => sA.outcome.kind === 'nocontest');
+    expect(sA.finding).toMatchObject({ seq: 0, why: 'start' });
+  }, 120_000);
+
+  it('setup deadlines: noshow void, noreveal claim (final at once), noancient void', async () => {
+    // noshow: bob never commits.
+    let mid = await pair(alice, bob);
+    let sA = session(alice, mid);
+    await sA.start();
+    await until('noshow void', () => sA.outcome.kind === 'nocontest', Boolean, 15_000);
+    expect(sA.outcome).toEqual({ kind: 'nocontest', why: 'noshow' });
+    let m = await readMatch(mid);
+    expect(m.result!.void).toMatchObject({ why: 'noshow', by: alice.uid });
+    expect(m.result!.void!.at - m.meta.at).toBeGreaterThanOrEqual(TEST_LIMITS.noShowMs);
+
+    // noreveal: bob commits and never reveals; alice wins.
+    mid = await pair(alice, bob);
+    sA = session(alice, mid);
+    await sA.start();
+    const db = bob.client.sdk.database;
+    await db.set(db.ref(bob.client.db, commitPath(mid, bob.uid)), { h: sha256Hex(hex64('kept')), at: db.serverTimestamp() });
+    await until('noreveal claim', () => sA.outcome.kind === 'final', Boolean, 15_000);
+    expect(sA.outcome).toEqual({ kind: 'final', w: alice.uid, why: 'noreveal' });
+    m = await readMatch(mid);
+    expect(m.result!.claim).toMatchObject({ w: alice.uid, why: 'noreveal', by: alice.uid });
+    expect(m.result!.claim!.seq).toBeUndefined();
+    expect(await rest(`active/${alice.uid}`)).toBeNull();
+
+    // noancient: both sessions reach the picks; bob never picks.
+    mid = await pair(alice, bob);
+    sA = session(alice, mid);
+    const sB = session(bob, mid);
+    await Promise.all([sA.start(), sB.start()]);
+    await until('both picking', () => sA.phase === 'picking' && sB.phase === 'picking');
+    expect(await sA.pick('field_of_imagination')).toEqual({ ok: true });
+    await until('noancient void', () => sA.outcome.kind === 'nocontest' && sB.outcome.kind === 'nocontest', Boolean, 15_000);
+    expect(sB.outcome).toEqual({ kind: 'nocontest', why: 'noancient' });
+    expect(await sB.pick('misty_isle')).toMatchObject({ ok: false });
+    expect(sB.phase).toBe('ended');
+  }, 120_000);
+
+  it('a lost secret (missing or mismatched) after the commit: no reveal is possible, so the match is voided as stale, never before', async () => {
+    // Both commit by hand, then lose the secret: alice's store has none (another
+    // device), bob's holds a different one. Neither can reveal, so no setup
+    // deadline applies to either; only stale ends the match, from meta.at +
+    // staleMatchMs. Both sessions write it then: one wins, the other settles on it.
+    const mid = await pair(alice, bob);
+    for (const p of [alice, bob]) {
+      const db = p.client.sdk.database;
+      await db.set(db.ref(p.client.db, commitPath(mid, p.uid)), { h: sha256Hex(hex64(`lost ${p.label}`)), at: db.serverTimestamp() });
+    }
+    bob.store.setItem(SECRET_STORAGE_PREFIX + mid, hex64('not the committed secret'));
+    const sA = session(alice, mid);
+    const sB = session(bob, mid);
+    await Promise.all([sA.start(), sB.start()]);
+    await until('secrets checked', () => [sA.secretStatus, sB.secretStatus], ([a, b]) => a === 'missing' && b === 'mismatch');
+    const staleAt = (await readMatch(mid)).meta.at + TEST_LIMITS.staleMatchMs;
+    await until('nearly stale', () => alice.now(), (t) => t >= staleAt - 1_000, 15_000);
+    expect([sA.phase, sB.phase]).toEqual(['handshake', 'handshake']);
+    expect((await readMatch(mid)).result).toBeUndefined();
+    await until('stale void', () => [sA.outcome, sB.outcome], (os) => os.every((o) => o.kind === 'nocontest'), 15_000);
+    expect(sA.outcome).toEqual({ kind: 'nocontest', why: 'stale' });
+    expect(sB.outcome).toEqual({ kind: 'nocontest', why: 'stale' });
+    const m = await readMatch(mid);
+    expect(m.result!.void).toMatchObject({ why: 'stale' });
+    expect([alice.uid, bob.uid]).toContain(m.result!.void!.by);
+    expect(m.result!.void!.at).toBeGreaterThanOrEqual(staleAt);
+    expect(m.setup!.r).toBeUndefined();
+    await cleanedUp(mid);
+  }, 60_000);
+
+  it('a session restarted mid-game (reload) replays the log, keeps playing, and the stale guard refuses old decisions', async () => {
+    const { sA, sB } = await startMatch();
+    await play(sA, sB, 12, { seed: 13 });
+    const n = await inSync(sA, sB);
+    await sA.dispose();
+    await sleep(50);
+    const again = session(alice, sA.mid);
+    const seen = record(again);
+    await again.start();
+    await inSync(again, sB);
+    expect(again.seq()).toBe(n);
+    expect(again.state()).toEqual(sB.state());
+    expect(seen.filter((u) => u.move)).toHaveLength(0);
+    // ifSeq: a decision made for an older seq is not written.
+    const { actor, action } = nextMove(sB);
+    const mover = actor === alice.uid ? again : sB;
+    expect(await mover.submit(action, { ifSeq: n - 1 })).toMatchObject({ ok: false, code: 'stale' });
+    const ok = await mover.submit(action, { ifSeq: n });
+    expect(ok.ok).toBe(true);
+    await play(again, sB, 10, { seed: 14 });
+    expect(again.digestLog()).toEqual(sB.digestLog());
+    // Not your turn: refused locally, nothing written.
+    const pending = toActOf(sB.state()!);
+    const idle = pending === alice.uid ? sB : again;
+    expect(await idle.submit({ t: 'advancePhase' })).toMatchObject({ ok: false });
+    expect((await again.concede()).ok).toBe(true);
+    await until('final', () => again.outcome.kind === 'final' && sB.outcome.kind === 'final');
+  }, 120_000);
+
+  it('a full log (head seq maxSeq) is voided as maxseq: nobody could finish it', async () => {
+    const { mid, sA, sB } = await startMatch();
+    await play(sA, sB, TEST_LIMITS.maxSeq, { seed: 2, policy: () => 'passive' });
+    expect(sA.seq()).toBe(TEST_LIMITS.maxSeq);
+    // No move fits any more (the void may already be there: either way, refused).
+    const { actor, action } = nextMove(sA);
+    const mover = actor === alice.uid ? sA : sB;
+    const late = await mover.submit(action);
+    expect(late.ok).toBe(false);
+    expect(['not-playing', 'refused']).toContain((late as { code: string }).code);
+    // Both clients write the void once caught up: one write wins, the other settles on it.
+    await until('maxseq void', () => sA.outcome.kind === 'nocontest' && sB.outcome.kind === 'nocontest');
+    expect(sA.outcome).toEqual({ kind: 'nocontest', why: 'maxseq' });
+    expect(sB.outcome).toEqual({ kind: 'nocontest', why: 'maxseq' });
+    const m = await readMatch(mid);
+    expect(m.result!.void).toMatchObject({ why: 'maxseq' });
+    expect([alice.uid, bob.uid]).toContain(m.result!.void!.by);
+    expect(m.head!.seq).toBe(TEST_LIMITS.maxSeq);
+    expect(m.actions![actionKey(TEST_LIMITS.maxSeq + 1)]).toBeUndefined();
+    await cleanedUp(mid);
+  }, 120_000);
+
+  it('match presence: a dropped player goes off, the opponent sees it, a reconnect re-announces and catches up, self-heal rewrites on', async () => {
+    const { mid, sA, sB } = await startMatch();
+    await play(sA, sB, 20, { seed: 41, stop: (st) => toActOf(st) === alice.uid });
+    expect(toActOf(sA.state()!)).toBe(alice.uid);
+    const seen: Array<boolean | null> = [];
+    sA.onOpponentPresence((p) => seen.push(p ? p.on : null));
+    expect(sA.opponentPresence()?.on).toBe(true);
+    expect(sA.isConnected).toBe(true);
+
+    // Bob's connection drops: his armed onDisconnect sets {on: false, at} (§4.6).
+    bob.client.sdk.database.goOffline(bob.client.db);
+    await until('alice sees bob off', () => sA.opponentPresence()?.on === false);
+    expect(sB.isConnected).toBe(false);
+    const offAt = sA.opponentPresence()!.at;
+    expect(Math.abs(offAt - alice.now())).toBeLessThan(5_000);
+
+    // Alice keeps moving while she is to act; bob misses those entries.
+    let moved = 0;
+    while (toActOf(sA.state()!) === alice.uid && moved < 3) {
+      const { action } = nextMove(sA, 50 + moved);
+      const r = await sA.submit(action);
+      if (!r.ok) throw new Error(r.reason);
+      moved += 1;
+    }
+    expect(moved).toBeGreaterThan(0);
+    expect(sB.seq()).toBeLessThan(sA.seq());
+
+    // Bob reconnects: on: true again, and the log catches up.
+    bob.client.sdk.database.goOnline(bob.client.db);
+    await until('bob back on', () => sA.opponentPresence()?.on === true);
+    await inSync(sA, sB);
+    expect(sB.state()).toEqual(sA.state());
+    expect(sB.digestLog()).toEqual(sA.digestLog());
+    expect(seen.slice(0, 2)).toEqual([false, true]);
+
+    // A late onDisconnect from a dead connection marks bob off while he is connected: he heals it.
+    await rest(`matches/${mid}/presence/${bob.uid}`, 'PUT', { on: false, at: Date.now() });
+    await until('bob healed', () => sB.presence()[bob.uid]?.on === true && sA.opponentPresence()?.on === true);
+    expect(seen.filter((v) => v === false).length).toBeGreaterThanOrEqual(2);
+    expect((await sA.concede()).ok).toBe(true);
+    await until('final', () => sA.outcome.kind === 'final' && sB.outcome.kind === 'final');
+  }, 120_000);
+
+  it('OnlineMatchController: picks through selectAncient, moves through act() (ifSeq), one notification per seq, attach, noContest once', async () => {
+    const mid = await pair(alice, bob);
+    const sA = session(alice, mid);
+    const sB = session(bob, mid);
+    await Promise.all([sA.start(), sB.start()]);
+    // alice's controller has the timeout claims attached (a stand-in for match-resilience); bob's does not.
+    const attached: Array<{ session: OnlineMatchSession; phase: string; stopped: boolean }> = [];
+    const attach = (s: OnlineMatchSession) => {
+      const a = { session: s, phase: s.phase, stopped: false };
+      attached.push(a);
+      return { dispose: () => void (a.stopped = true) };
+    };
+    const [cA, cB] = await Promise.all([OnlineMatchController.whenReady(sA, { attach }), OnlineMatchController.whenReady(sB)]);
+    if (!cA || !cB) throw new Error('no controller');
+    expect(cA.kind).toBe('online');
+    expect(cA.viewerUid).toBe(alice.uid);
+    expect(cA.state.id).toBe(mid);
+    expect([cA.claimsTimeouts, cB.claimsTimeouts]).toEqual([true, false]);
+    expect(attached).toHaveLength(0);
+    const seenA: OnlineMatchUpdate[] = [];
+    const seenB: OnlineMatchUpdate[] = [];
+    cA.subscribe((u) => seenA.push(u));
+    cB.subscribe((u) => seenB.push(u));
+    expect(Math.abs(cA.now() - Date.now())).toBeLessThan(5_000);
+
+    const picked = await cA.act({ t: 'selectAncient', defId: 'misty_isle' });
+    expect(picked.ok).toBe(true);
+    expect(cA.state.p1State.ancient?.defId ?? cA.state.p2State.ancient?.defId).toBe('misty_isle');
+    expect((await cB.act({ t: 'selectAncient', defId: 'nest_of_swarm' })).ok).toBe(true);
+    await until('both playing', () => sA.phase === 'playing' && sB.phase === 'playing');
+    await inSync(sA, sB);
+    expect(cA.state).toEqual(cB.state);
+    expect(cA.state.started).toBe(true);
+    expect(attached).toEqual([{ session: sA, phase: 'playing', stopped: false }]);
+
+    const rand = seededRandom(31);
+    for (let i = 0; i < 8; i++) {
+      await inSync(sA, sB);
+      const actor = toActOf(cA.state);
+      const c = actor === alice.uid ? cA : cB;
+      const action = chooseAction(c.state, actor, c.now(), rand, 'rush')!;
+      const r = await c.act(action);
+      if (!r.ok) throw new Error(r.reason);
+      expect(r.state).toBe(c.state); // notified first, then resolved
+    }
+    await inSync(sA, sB);
+    for (const seen of [seenA, seenB]) {
+      const moves = seen.filter((u) => u.move);
+      expect(moves).toHaveLength(8);
+      expect(moves.every((u) => u.state.seq === moves[0].state.seq + moves.indexOf(u))).toBe(true);
+    }
+    expect(seenB[seenB.length - 1].state).toEqual(cA.state);
+    // A double press: the second input was made for the same state and is dropped.
+    {
+      const actor = toActOf(cA.state);
+      const c = actor === alice.uid ? cA : cB;
+      const seen = c === cA ? seenA : seenB;
+      const action = chooseAction(c.state, actor, c.now(), rand, 'rush')!;
+      const before = seen.length;
+      const [first, second] = await Promise.all([c.act(action), c.act(action)]);
+      expect(first.ok).toBe(true);
+      expect(second).toEqual({ ok: false, reason: MATCH_MOVED_ON });
+      expect(seen.length).toBe(before + 1);
+      await inSync(sA, sB);
+    }
+    // Not the viewer's turn: refused, nothing notified.
+    const idle = toActOf(cA.state) === alice.uid ? cB : cA;
+    const before = (idle === cA ? seenA : seenB).length;
+    expect((await idle.act({ t: 'advancePhase' })).ok).toBe(false);
+    expect((idle === cA ? seenA : seenB).length).toBe(before);
+
+    // A cheat ends it as no contest: notified once.
+    const n = sA.seq();
+    if (toActOf(cA.state) !== bob.uid) {
+      const r = await cA.act(chooseAction(cA.state, alice.uid, cA.now(), rand, 'passive')!);
+      if (!r.ok) throw new Error(r.reason);
+      await inSync(sA, sB);
+    }
+    cB.dispose();
+    const db = bob.client.sdk.database;
+    await db.update(db.ref(bob.client.db), moveUpdate({
+      mid, seq: sA.seq() + 1, by: bob.uid, t: 'discard', a: encodeAction({ t: 'discard', cardId: 'c999' }), h: 'abc', toAct: alice.uid,
+    }, db.serverTimestamp()));
+    await until('no contest', () => seenA.some((u) => u.noContest));
+    expect(seenA.filter((u) => u.noContest)).toEqual([{ state: cA.state, events: [], move: null, noContest: { why: 'dispute' } }]);
+    expect(sA.seq()).toBeGreaterThanOrEqual(n);
+    expect(attached[0].stopped).toBe(false);
+    cA.dispose();
+    expect(attached[0].stopped).toBe(true);
+    expect(await cA.act({ t: 'concede' })).toMatchObject({ ok: false });
+  }, 120_000);
+
+  describe('a game to its natural end (rules with maxSeq raised to the production 3000)', () => {
+    beforeAll(async () => {
+      await env?.cleanup();
+      env = await loadRules(LONG_GAME_LIMITS);
+      limits = LONG_GAME_LIMITS;
+    }, 60_000);
+
+    afterAll(async () => {
+      await env?.cleanup();
+      env = await loadRules(TEST_LIMITS);
+      limits = TEST_LIMITS;
+    }, 60_000);
+
+    it('plays legal moves until the engine names a winner: the ending move carries the claim, the loser confirms, both are final', async () => {
+      const { mid, sA, sB } = await startMatch(['smoldering_volcano', 'nest_of_swarm']);
+      await play(sA, sB, 400, { seed: 17 });
+      const end = sA.state()!;
+      expect(end.winner).toBeTruthy();
+      // The length depends on the deal: anywhere from under 20 moves to well over 60.
+      const n = sA.seq();
+      await until('both final', () => sA.outcome.kind === 'final' && sB.outcome.kind === 'final');
+      expect(sA.outcome).toEqual({ kind: 'final', w: end.winner, why: 'game' });
+      expect(sB.outcome).toEqual({ kind: 'final', w: end.winner, why: 'game' });
+      const loser = end.winner === alice.uid ? bob.uid : alice.uid;
+      const m = await readMatch(mid);
+      expect(m.result!.claim).toMatchObject({ w: end.winner, why: 'game', by: m.actions![actionKey(n)].by, seq: n, h: m.head!.h });
+      expect(Object.keys(m.result!.ok ?? {})).toEqual(m.result!.claim!.by === loser ? [end.winner] : [loser]);
+      expect(m.head).toMatchObject({ seq: n, toAct: '' });
+      expect(sA.digestLog()).toEqual(sB.digestLog());
+
+      // A fresh replay of the whole log reaches the same state and digest.
+      const seed = await deriveSeed(m.setup!.r![m.meta.a].s, m.setup!.r![m.meta.b].s, mid);
+      const s0 = buildStartState({ mid, meta: m.meta, seed, picks: m.setup!.anc!, limits });
+      if (!s0.ok) throw new Error(s0.reason);
+      const r = replay(s0.state, m.actions, { head: m.head, claim: m.result!.claim });
+      expect(r.ok).toBe(true);
+      expect(r.state).toEqual(end);
+      expect(r.digests[n]).toBe(m.head!.h);
+      await until('holds released', () => alice.holds === 0 && bob.holds === 0);
+    }, 240_000);
+  });
+});

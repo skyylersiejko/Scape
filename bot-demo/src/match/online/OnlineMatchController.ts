@@ -1,0 +1,216 @@
+// OnlineMatchController: seam's MatchController (design D3 §3.1) over an
+// OnlineMatchSession, so BotGameScreen can play online. Owner during Phase 0:
+// `match-core`.
+//
+// It implements seam's src/match/MatchController.ts; the Online* names below
+// are aliases of seam's types, kept for this module's users.
+//
+// Construction: only once the session has a state to show. whenReady(session,
+// options) resolves the controller then, or null if the session ended first;
+// the constructor throws before that. Usage:
+//   const controller = await OnlineMatchController.whenReady(session, { attach });
+//   if (controller) new BotGameScreen(user, onNav, { controller, opponentName });
+//
+// What the screen can rely on (seam's rules 1-4):
+//  - `state` is the latest notified state: the genesis (plus the viewer's own
+//    Ancient pick) while the picks are open, then the replay of the log;
+//  - every change arrives through subscribe(), once per log seq, the viewer's
+//    own moves included; snapshots (genesis, own pick, S0, a resumed log) have
+//    `move: null`; a void or a dispute arrives once as `noContest`, also when
+//    no new seq comes with it, and also when it was decided before the first
+//    subscribe (then just after it);
+//  - act() writes the move guarded by the seq of `state` (submit's ifSeq), so
+//    an input acts only on the state the player saw: a double press, or a click
+//    queued behind the player's own move in flight, resolves
+//    `{ok: false, reason: 'the match moved on'}` instead of acting on the next
+//    step. It resolves after the move came back from the log and was applied
+//    (subscribers first), or `{ok: false}` when nothing changed, and never
+//    rejects. `selectAncient` while the picks are open is the handshake pick
+//    (session.pick()), not a log move;
+//  - now() is the server clock: countdowns are `state.deadline.at - now()`;
+//  - claimsTimeouts is true when `attach` was given (match-resilience's
+//    timeout and abandon claims): it runs once the session is playing and is
+//    disposed with the controller. Without it the screen's own fallback claims
+//    run, race-safe through the ifSeq guard.
+import type { GameState } from '../../types';
+import type { GameAction, Uid } from '../../game/actions/types';
+import type { ActResult, MatchController, MatchListener, MatchUpdate } from '../MatchController';
+import type { OnlineMatchSession } from './session';
+import type { SessionUpdate } from './types';
+
+/** seam's ActResult. */
+export type OnlineActResult = ActResult;
+/** seam's MatchUpdate. */
+export type OnlineMatchUpdate = MatchUpdate;
+/** seam's MatchListener. */
+export type OnlineMatchListener = MatchListener;
+
+/** What `attach` returns: stopped when the controller is disposed. */
+export interface OnlineMatchAttachment {
+  dispose(): void;
+}
+
+export interface OnlineMatchControllerOptions {
+  /**
+   * Online timeout and abandon claims, e.g. `(s) => attachResilience(s, opts)`
+   * (match-resilience). Called once, when the session is playing (never if it
+   * ends first); disposed with the controller. When given, `claimsTimeouts` is
+   * true and the screen leaves timeout claims to it.
+   */
+  readonly attach?: (session: OnlineMatchSession) => OnlineMatchAttachment;
+}
+
+/** act()'s reason when the ifSeq guard drops an input made for an older state. */
+export const MATCH_MOVED_ON = 'the match moved on';
+
+export class OnlineMatchController implements MatchController {
+  readonly kind = 'online' as const;
+  readonly viewerUid: Uid;
+  readonly session: OnlineMatchSession;
+  /** True when options.attach claims the timeouts; the screen's own claims then stay off. */
+  readonly claimsTimeouts: boolean;
+  private last: GameState;
+  private readonly listeners = new Set<OnlineMatchListener>();
+  private readonly offs: Array<() => void> = [];
+  private attach: OnlineMatchControllerOptions['attach'] | null;
+  private attached: OnlineMatchAttachment | null = null;
+  private noContestSent = false;
+  private disposed = false;
+
+  /**
+   * Wraps a started session that already has a state to show (phase
+   * `picking` or later; see whenReady()). Throws otherwise.
+   */
+  constructor(session: OnlineMatchSession, options: OnlineMatchControllerOptions = {}) {
+    const state = session.state();
+    if (!state) throw new Error('OnlineMatchController: the session has no state yet (wait for whenReady)');
+    this.session = session;
+    this.viewerUid = session.viewerUid;
+    this.last = state;
+    this.attach = options.attach ?? null;
+    this.claimsTimeouts = this.attach !== null;
+    this.offs.push(session.subscribe((u) => this.onUpdate(u)));
+    this.offs.push(session.onChange(() => this.onChange()));
+    this.onChange();
+  }
+
+  /**
+   * Resolves with a controller once the session has a state to show (the seed
+   * is known), or null if the session ended before that (setup void, noreveal,
+   * an error); read `session.outcome` and `session.error` then.
+   */
+  static whenReady(session: OnlineMatchSession, options: OnlineMatchControllerOptions = {}): Promise<OnlineMatchController | null> {
+    return new Promise((resolve) => {
+      let off: () => void = () => {};
+      const check = (): boolean => {
+        if (session.state()) {
+          off();
+          resolve(new OnlineMatchController(session, options));
+          return true;
+        }
+        if (session.phase === 'ended') {
+          off();
+          resolve(null);
+          return true;
+        }
+        return false;
+      };
+      if (!check()) off = session.onChange(() => void check());
+    });
+  }
+
+  /** The latest notified state. */
+  get state(): GameState {
+    return this.last;
+  }
+
+  /** Server time (Date.now() + .info/serverTimeOffset): the clock of state.deadline.at. */
+  now(): number {
+    return this.session.serverNow();
+  }
+
+  async act(action: GameAction): Promise<OnlineActResult> {
+    if (this.disposed) return { ok: false, reason: 'the match is closed' };
+    try {
+      if (action.t === 'selectAncient' && this.session.phase === 'picking') {
+        const r = await this.session.pick(action.defId);
+        return r.ok ? { ok: true, state: this.last, events: [] } : { ok: false, reason: r.reason };
+      }
+      // session.seq() is the seq of `state`: the session notifies each seq as it applies it.
+      const r = await this.session.submit(action, { ifSeq: this.session.seq() });
+      if (r.ok) return { ok: true, state: r.state, events: r.events };
+      return { ok: false, reason: r.code === 'stale' ? MATCH_MOVED_ON : r.reason };
+    } catch (e) {
+      return { ok: false, reason: e instanceof Error ? e.message : String(e) };
+    }
+  }
+
+  subscribe(listener: OnlineMatchListener): () => void {
+    if (this.disposed) return () => {};
+    this.listeners.add(listener);
+    // A no contest decided before anyone listened (a resumed match, or one that
+    // ended while the screen was being built) is delivered once, just after.
+    if (!this.noContestSent && this.session.outcome.kind === 'nocontest') queueMicrotask(() => this.checkNoContest());
+    return () => void this.listeners.delete(listener);
+  }
+
+  /**
+   * Stops notifications, stops the attached timeout claims and leaves the match
+   * (session.dispose(): match presence off, lobby status back).
+   */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.attach = null;
+    for (const off of this.offs.splice(0)) off();
+    this.listeners.clear();
+    const attached = this.attached;
+    this.attached = null;
+    try {
+      attached?.dispose();
+    } catch (e) {
+      console.warn('[scape] online timeout claims did not stop cleanly:', e);
+    }
+    void this.session.dispose();
+  }
+
+  private onUpdate(u: SessionUpdate): void {
+    this.last = u.state;
+    this.notify({ state: u.state, events: u.events, move: u.move ? { by: u.move.by, action: u.move.action } : null });
+  }
+
+  private onChange(): void {
+    this.checkNoContest();
+    this.checkAttach();
+  }
+
+  private checkNoContest(): void {
+    if (this.noContestSent || this.disposed || this.listeners.size === 0) return;
+    const outcome = this.session.outcome;
+    if (outcome.kind !== 'nocontest') return;
+    this.noContestSent = true;
+    this.notify({ state: this.last, events: [], move: null, noContest: { why: outcome.why } });
+  }
+
+  /** Starts the attached timeout claims once, when the session is playing. */
+  private checkAttach(): void {
+    const attach = this.attach;
+    if (!attach || this.disposed || this.session.phase !== 'playing') return;
+    this.attach = null;
+    try {
+      this.attached = attach(this.session);
+    } catch (e) {
+      console.warn('[scape] online timeout claims could not start:', e);
+    }
+  }
+
+  private notify(update: OnlineMatchUpdate): void {
+    for (const listener of [...this.listeners]) {
+      try {
+        listener(update);
+      } catch (e) {
+        console.warn('[scape] match listener threw:', e);
+      }
+    }
+  }
+}
