@@ -1,6 +1,8 @@
 // Fakes for the matchmaker's unit tests, built on fb's call-recording fakeDatabase (fakes.ts).
 // It adds what matchmaking.ts calls beyond presence: get, remove, push, a root ref,
-// onDisconnect().remove(), and update() outcomes that a test can hold or fail.
+// onDisconnect().remove(), startAt(), and update() outcomes that a test can hold or fail.
+// A query with startAt(value, key) listens on its own path, ownWindowPath(value, key), so a test
+// can answer it apart from the plain queue query on mm/q.
 
 import type { MatchmakerContext } from '../../src/net/matchmaking';
 import type { PresenceHandle, PresenceStatus } from '../../src/net/presence';
@@ -21,6 +23,11 @@ export interface MatchDatabase extends FakeDatabase {
 
 type Target = { path: string };
 
+/** Where the fake delivers a startAt(value, key) query on mm/q (see the header). */
+export function ownWindowPath(value: unknown, key?: string): string {
+  return `mm/q@${String(value)},${key ?? ''}`;
+}
+
 export function matchDatabase(): MatchDatabase {
   const fake = fakeDatabase();
   const database = fake.client.sdk.database as unknown as Record<string, unknown>;
@@ -35,6 +42,11 @@ export function matchDatabase(): MatchDatabase {
 
   Object.assign(database, {
     ref: (_db: unknown, path = '') => ({ path }),
+    startAt: (value: unknown, key?: string) => ({ type: 'startAt', value, key }),
+    query: (r: Target, ...constraints: Array<{ type?: string; value?: unknown; key?: string }>) => {
+      const start = constraints.find((c) => c?.type === 'startAt');
+      return { path: start ? ownWindowPath(start.value, start.key) : r.path, constraints, isQuery: true };
+    },
     get: (r: Target) => {
       fake.calls.push(['get', r.path]);
       const value = reads.has(r.path) ? reads.get(r.path) : null;

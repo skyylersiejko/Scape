@@ -10,11 +10,21 @@
 //   lobby route (into Willow, say); a watch on active/{me}.
 // - Pairing (§6.2): every queued client reads the queue query orderByChild('at').limitToFirst(100)
 //   and the lobby's online query, so they all see the same candidates: unclaimed entries of this
-//   protocol version whose owner's presence is on. Sorted by (at, uid) they are paired in order, the
-//   1st with the 2nd, the 3rd with the 4th, and so on. The older entry of a pair initiates; the newer
-//   one initiates too once it has waited NEWER_INITIATES_AFTER_MS unclaimed. A pairing is ONE root
-//   update(pairUpdate(...)), never a transaction; a permission error means another client won the
-//   race, so the client looks again after a bounded, jittered backoff.
+//   protocol version, younger than queueMaxAgeMs, whose owner's presence is on. Sorted by (at, uid)
+//   they are paired in order, the 1st with the 2nd, the 3rd with the 4th, and so on. The older entry
+//   of a pair initiates; the newer one initiates too once it has waited NEWER_INITIATES_AFTER_MS
+//   unclaimed. A pairing is ONE root update(pairUpdate(...)), never a transaction; a permission
+//   error means another client won the race, so the client looks again after a bounded, jittered
+//   backoff.
+// - Full queue query (§6.2): while our entry exists but the query is full without it (older
+//   entries fill all QUEUE_QUERY_LIMIT rows), the client also reads from its own position,
+//   orderByChild('at').startAt(ourAt, me).limitToFirst(100), and pairs on that window, where it
+//   is the oldest. Presence rows need no connection, so rows that only claim to be online could
+//   otherwise hide every newer player.
+// - Cleanup (§4.2): each look at the queue deletes a few entries anyone may delete: those at least
+//   queueMaxAgeMs old, whoever owns them, also while the online list is capped, and those at least
+//   queueStaleMs old whose owner is offline, while the online list is complete. An honest player
+//   who waits queueMaxAgeMs is deleted too and writes a new entry, losing its place.
 // - active/{me} appearing means paired, whoever paired: read the meta and the opponent's name,
 //   delete the own entry and cancel its onDisconnect, keep the hold until reset().
 // - The SDK applies a write locally before the server answers it, and serves that copy to every
@@ -187,6 +197,13 @@ export interface EligibleOptions {
   readonly online?: ReadonlySet<Uid> | null;
   /** This player's uid: kept even when it is missing from `online`. */
   readonly me?: Uid;
+  /** Server time now, for `maxAgeMs`. */
+  readonly now?: number;
+  /**
+   * Entries at least this old (server ms) are left out, this player's own too: anyone may delete
+   * them (queueMaxAgeMs, §4.2). Omitted: none is too old.
+   */
+  readonly maxAgeMs?: number;
 }
 
 /** Queue order (§6.2): the smaller `at` first, ties by the smaller uid. */
@@ -197,16 +214,19 @@ export function compareEntries(x: QueueCandidate, y: QueueCandidate): number {
 
 /**
  * The entries of a queue read (mm/q as val()) that may be paired, in queue order: a valid uid key,
- * a numeric `at`, `v === PROTOCOL_VERSION`, no claim, and an owner whose presence is on.
+ * a numeric `at`, `v === PROTOCOL_VERSION`, no claim, younger than `maxAgeMs`, and an owner whose
+ * presence is on.
  */
 export function eligibleEntries(raw: unknown, options: EligibleOptions = {}): QueueCandidate[] {
   if (!isRecord(raw)) return [];
+  const { now, maxAgeMs } = options;
   const out: QueueCandidate[] = [];
   for (const [uid, value] of Object.entries(raw)) {
     if (!isUid(uid) || !isRecord(value)) continue;
     const { at, v, claim } = value;
     if (typeof at !== 'number' || !Number.isFinite(at) || v !== PROTOCOL_VERSION) continue;
     if (claim !== undefined && claim !== null) continue;
+    if (now !== undefined && maxAgeMs !== undefined && now - at >= maxAgeMs) continue;
     if (options.online && uid !== options.me && !options.online.has(uid)) continue;
     out.push({ uid, at });
   }
@@ -308,6 +328,11 @@ interface Session {
   entry: unknown;
   active: unknown;
   queue: unknown;
+  /** The read from our own position (§6.2) while our entry is outside the full queue query. */
+  ownQueue: unknown;
+  /** The `at` that read starts at, or null when there is none. */
+  ownWindowAt: number | null;
+  stopOwnWindow: (() => void) | null;
   online: OnlineSnapshot | null;
   /** Our own pairing update is in flight (set before the SDK raises its local events). */
   pairingInFlight: boolean;
@@ -436,6 +461,9 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
       entry: undefined,
       active: undefined,
       queue: undefined,
+      ownQueue: undefined,
+      ownWindowAt: null,
+      stopOwnWindow: null,
       online: null,
       pairingInFlight: false,
       pairing: null,
@@ -470,6 +498,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
 
   function stopScanning(s: Session): void {
     for (const stop of s.stopScan.splice(0)) stop();
+    stopOwnWindow(s);
     cancelTimer(s, s.evalTimer);
     s.evalTimer = null;
     cancelTimer(s, s.claimTimer);
@@ -561,6 +590,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
       watchValue(s, 'entry', entryRef, (value) => onEntry(s, value)),
       watchValue(s, 'queue', queueQuery, (value) => {
         s.queue = value;
+        syncOwnWindow(s);
         evaluate(s);
       }),
       keepWatching(s, 'online', (onError) =>
@@ -691,6 +721,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
     void ctx.presence.setStatus('queue');
     settleJoin(s);
     setState({ phase: 'searching', since, willow: s.willow });
+    syncOwnWindow(s);
     evaluate(s);
   }
 
@@ -707,6 +738,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
         checkOwnClaim(s);
       });
     }
+    syncOwnWindow(s); // a new entry has a new `at`
   }
 
   /**
@@ -762,14 +794,59 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
     const now = ctx.serverNow();
     // The online list is complete unless it hit its limit; then presence is not known for everyone.
     const online = snapshot.capped ? null : new Set(snapshot.users.map((user) => user.uid));
-    removeStale(s, now, online);
+    // Pair on the queue query, or on the read from our own position while the query is full
+    // without us (§6.2).
+    const read = s.ownWindowAt !== null && s.ownQueue !== undefined ? s.ownQueue : s.queue;
+    removeStale(s, now, online, read === s.queue ? [s.queue] : [s.queue, read]);
     if (now < s.nextAttemptAt) {
       scheduleScan(s, s.nextAttemptAt - now);
       return;
     }
-    const plan = planPairing(eligibleEntries(s.queue, { online, me }), me, now, newerAfterMs);
+    const candidates = eligibleEntries(read, { online, me, now, maxAgeMs: limits.queueMaxAgeMs });
+    const plan = planPairing(candidates, me, now, newerAfterMs);
     if (plan.kind === 'initiate') attemptPair(s, plan.partner.uid);
     else if (plan.kind === 'wait') scheduleScan(s, plan.until - now);
+  }
+
+  /**
+   * §6.2: while our entry exists but the queue query is full without it (QUEUE_QUERY_LIMIT older
+   * rows), also read the queue from our own position, so older rows cannot hide newer players.
+   * Started, moved to a new `at` or stopped as the entry and the query change.
+   */
+  function syncOwnWindow(s: Session): void {
+    const { entry, queue } = s;
+    const at =
+      queued(s) &&
+      s.stage === 'searching' &&
+      isRecord(entry) &&
+      typeof entry.at === 'number' &&
+      isRecord(queue) &&
+      !Object.prototype.hasOwnProperty.call(queue, me) &&
+      Object.keys(queue).length >= QUEUE_QUERY_LIMIT
+        ? entry.at
+        : null;
+    if (at === s.ownWindowAt) return;
+    stopOwnWindow(s);
+    if (at === null) return;
+    s.ownWindowAt = at;
+    const window = db.query(
+      db.ref(client.db, QUEUE_ROOT),
+      db.orderByChild('at'),
+      db.startAt(at, me),
+      db.limitToFirst(QUEUE_QUERY_LIMIT),
+    );
+    s.stopOwnWindow = watchValue(s, 'queue', window, (value) => {
+      s.ownQueue = value;
+      evaluate(s);
+    });
+  }
+
+  function stopOwnWindow(s: Session): void {
+    const stop = s.stopOwnWindow;
+    s.stopOwnWindow = null;
+    s.ownWindowAt = null;
+    s.ownQueue = undefined;
+    stop?.();
   }
 
   function scheduleScan(s: Session, ms: number): void {
@@ -780,22 +857,31 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
     });
   }
 
-  /** §4.2: anyone may delete an entry at least queueStaleMs old whose owner's presence is not on. */
-  function removeStale(s: Session, now: number, online: ReadonlySet<Uid> | null): void {
-    if (online === null || !isRecord(s.queue)) return;
+  /**
+   * §4.2: anyone may delete an entry at least queueMaxAgeMs old, whoever owns it (also while the
+   * online list is capped: presence plays no part), and one at least queueStaleMs old whose owner's
+   * presence is not on (only while the online list is complete, `online` not null).
+   */
+  function removeStale(s: Session, now: number, online: ReadonlySet<Uid> | null, reads: readonly unknown[]): void {
     let budget = STALE_DELETES_PER_SCAN;
-    for (const [uid, value] of Object.entries(s.queue)) {
-      if (budget === 0) return;
-      if (uid === me || online.has(uid) || !isUid(uid) || !isRecord(value)) continue;
-      if (typeof value.at !== 'number' || now - value.at < limits.queueStaleMs) continue;
-      const tried = s.staleTried.get(uid);
-      if (tried !== undefined && now - tried < STALE_RETRY_MS) continue;
-      s.staleTried.set(uid, now);
-      budget -= 1;
-      // Another client may delete it first; then the rules refuse ours, which is fine.
-      db.remove(db.ref(client.db, queueEntryPath(uid))).catch((error: unknown) => {
-        if (!isPermissionDenied(error)) report(error, 'stale delete');
-      });
+    for (const read of reads) {
+      if (!isRecord(read)) continue;
+      for (const [uid, value] of Object.entries(read)) {
+        if (budget === 0) return;
+        if (uid === me || !isUid(uid) || !isRecord(value) || typeof value.at !== 'number') continue;
+        const age = now - value.at;
+        const tooOld = age >= limits.queueMaxAgeMs;
+        const stale = online !== null && !online.has(uid) && age >= limits.queueStaleMs;
+        if (!tooOld && !stale) continue;
+        const tried = s.staleTried.get(uid);
+        if (tried !== undefined && now - tried < STALE_RETRY_MS) continue;
+        s.staleTried.set(uid, now);
+        budget -= 1;
+        // Another client may delete it first; then the rules refuse ours, which is fine.
+        db.remove(db.ref(client.db, queueEntryPath(uid))).catch((error: unknown) => {
+          if (!isPermissionDenied(error)) report(error, 'stale delete');
+        });
+      }
     }
   }
 

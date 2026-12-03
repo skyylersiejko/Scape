@@ -36,7 +36,7 @@
         ],
         "$uid": {
           ".read": "auth != null && auth.uid === $uid",
-          ".write": "((auth != null && auth.uid === $uid && newData.exists() && !newData.hasChild('claim') && !data.hasChild('claim') && !root.child('active/' + $uid).exists() && newData.child('at').val() === now) || (auth != null && auth.uid === $uid && !newData.exists()) || (auth != null && !newData.exists() && root.child('presence/' + $uid + '/on').val() !== true && data.child('at').isNumber() && now - data.child('at').val() >= 120000))",
+          ".write": "((auth != null && auth.uid === $uid && newData.exists() && !newData.hasChild('claim') && !data.hasChild('claim') && !root.child('active/' + $uid).exists() && newData.child('at').val() === now) || (auth != null && auth.uid === $uid && !newData.exists()) || (auth != null && !newData.exists() && root.child('presence/' + $uid + '/on').val() !== true && data.child('at').isNumber() && now - data.child('at').val() >= 120000) || (auth != null && !newData.exists() && data.child('at').isNumber() && now - data.child('at').val() >= 600000))",
           ".validate": "newData.hasChildren(['at', 'v'])",
           "at": {
             ".validate": "newData.isNumber()"

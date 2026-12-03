@@ -51,6 +51,11 @@ export interface Limits {
   readonly confirmMs: number;
   /** A queue entry this old whose owner is offline may be deleted by anyone. */
   readonly queueStaleMs: number;
+  /**
+   * A queue entry this old may be deleted by anyone, whatever its owner's presence says
+   * (presence rows need no connection, so an owner may only claim to be online).
+   */
+  readonly queueMaxAgeMs: number;
   /** A match this old with no claim may be voided ('stale'). */
   readonly staleMatchMs: number;
   /** Highest action seq; a match at maxSeq may be voided ('maxseq'). */
@@ -72,6 +77,7 @@ export const LIMITS: Limits = Object.freeze({
   ancientMs: 60_000,
   confirmMs: 60_000,
   queueStaleMs: 120_000,
+  queueMaxAgeMs: 600_000,
   staleMatchMs: 86_400_000,
   maxSeq: 3_000,
   actionMaxLen: 512,
@@ -94,6 +100,7 @@ export const TEST_LIMITS: Limits = Object.freeze({
   ancientMs: 2_000,
   confirmMs: 2_000,
   queueStaleMs: 3_000,
+  queueMaxAgeMs: 10_000,
   staleMatchMs: 10_000,
   maxSeq: 60,
   actionMaxLen: 512,

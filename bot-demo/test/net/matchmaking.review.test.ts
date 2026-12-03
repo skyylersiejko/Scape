@@ -10,7 +10,9 @@ import { PROTOCOL_VERSION, TEST_LIMITS } from '../../src/net/contract';
 import {
   JOIN_TIMEOUT_MS,
   MATCHMAKING_ERRORS,
+  QUEUE_QUERY_LIMIT,
   createMatchmaker,
+  eligibleEntries,
   type Matchmaker,
   type MatchmakingState,
 } from '../../src/net/matchmaking';
@@ -21,6 +23,7 @@ import {
   holdCounter,
   matchContext,
   matchDatabase,
+  ownWindowPath,
   permissionDenied,
   type FakePresence,
   type MatchDatabase,
@@ -305,5 +308,66 @@ describe('C6: a claim on our own entry whose match holds no lock on us', () => {
     expect(r.mm.state()).toEqual({ phase: 'paired', mid: THEIRS, opponent: { uid: 'u2', name: 'Guest-2222' } });
     expect(calls(r, 'set', ENTRY)).toHaveLength(1); // the join's only
     expect(calls(r, 'remove', ENTRY)).toHaveLength(1); // leaving the queue for the match
+  });
+});
+
+describe('C7: entries whose owners only claim to be online fill the queue query', () => {
+  const zombies = Array.from({ length: QUEUE_QUERY_LIMIT }, (_, i) => `z${String(i).padStart(3, '0')}`);
+  /** 200 presence rows: the online list is capped, so presence is not known for everyone. */
+  const crowd = () => online(...zombies, ...Array.from({ length: 98 }, (_, i) => `w${i}`), ME, 'u2');
+
+  it('a player outside the first QUEUE_QUERY_LIMIT entries reads from its own position and pairs', async () => {
+    const r = rig();
+    const t = r.now();
+    await searching(r, t);
+    r.db.emit(PRESENCE, crowd());
+    // Younger than queueMaxAgeMs, so nobody may delete them yet.
+    r.db.emit(QUEUE, Object.fromEntries(zombies.map((z, i) => [z, entry(t - 2_000 + i)])));
+    const own = ownWindowPath(t, ME);
+    expect(r.db.listenerCount(own)).toBe(1);
+    expect(r.db.queries).toContainEqual({
+      path: own,
+      constraints: [
+        { type: 'orderByChild', key: 'at' },
+        { type: 'startAt', value: t, key: ME },
+        { type: 'limitToFirst', n: QUEUE_QUERY_LIMIT },
+      ],
+    });
+    r.db.emit(own, { u1: entry(t), u2: entry(t + 10) });
+    expect(updates(r)).toHaveLength(1);
+    expect((updates(r)[0][2] as Record<string, unknown>)[`active/u2`]).toBe(r.db.pushed[0]);
+    expect(calls(r, 'remove', 'mm/q/z000')).toEqual([]);
+  });
+
+  it('entries at least queueMaxAgeMs old are skipped and deleted, also while the online list is capped', async () => {
+    const r = rig();
+    const t = r.now();
+    await searching(r, t);
+    r.db.emit(PRESENCE, crowd());
+    r.db.emit(QUEUE, Object.fromEntries(zombies.map((z, i) => [z, entry(t - 86_400_000 + i)])));
+    await tick();
+    const removed = r.db.calls.filter((c) => c[0] === 'remove').map((c) => c[1]);
+    expect(removed.length).toBeGreaterThan(0);
+    expect(removed.every((path) => /^mm\/q\/z\d{3}$/.test(String(path)))).toBe(true);
+    // Not candidates either: this player is alone with u2 in its own window.
+    r.db.emit(ownWindowPath(t, ME), { u1: entry(t), u2: entry(t + 10) });
+    expect(updates(r)).toHaveLength(1);
+  });
+
+  it('once this player is inside the queue query again, the own-position read stops', async () => {
+    const r = rig();
+    const t = r.now();
+    await searching(r, t);
+    r.db.emit(PRESENCE, crowd());
+    r.db.emit(QUEUE, Object.fromEntries(zombies.map((z, i) => [z, entry(t - 2_000 + i)])));
+    expect(r.db.listenerCount(ownWindowPath(t, ME))).toBe(1);
+    r.db.emit(QUEUE, { u1: entry(t) });
+    expect(r.db.listenerCount(ownWindowPath(t, ME))).toBe(0);
+  });
+
+  it('eligibleEntries skips entries at least maxAgeMs old, this player\'s own too', () => {
+    const raw = { old: entry(0), me: entry(5), young: entry(20) };
+    expect(eligibleEntries(raw, { me: 'me', now: 20, maxAgeMs: 15 })).toEqual([{ uid: 'young', at: 20 }]);
+    expect(eligibleEntries(raw, { me: 'me' })).toHaveLength(3);
   });
 });

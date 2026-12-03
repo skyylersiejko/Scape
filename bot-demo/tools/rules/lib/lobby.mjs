@@ -78,6 +78,16 @@ export function queueRules(p) {
             "data.child('at').isNumber()",
             `now - data.child('at').val() >= ${L.queueStaleMs}`,
           ),
+          // Too old: anyone signed in, once the entry is queueMaxAgeMs old,
+          // whatever the owner's presence says. A presence row is its owner's
+          // own write and needs no connection, so an entry whose owner only
+          // claims to be online must still expire. Arithmetic, so last too.
+          and(
+            AUTH,
+            '!newData.exists()',
+            "data.child('at').isNumber()",
+            `now - data.child('at').val() >= ${L.queueMaxAgeMs}`,
+          ),
         ),
         '.validate': "newData.hasChildren(['at', 'v'])",
         at: { '.validate': 'newData.isNumber()' },
