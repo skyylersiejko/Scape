@@ -21,6 +21,12 @@ export interface InstrumentOptions {
   readonly delayListen?: Delay;
   /** Answer get() for matching paths this much later. */
   readonly delayGet?: Delay;
+  /**
+   * Resolve set() for matching paths this much later, after the server took
+   * the write (and the SDK raised its events): what the caller does once the
+   * write is done comes late, as when the ack and a later write arrive together.
+   */
+  readonly delaySet?: Delay;
 }
 
 export interface Instrumented {
@@ -51,7 +57,12 @@ export function instrument(client: FirebaseClient, opts: InstrumentOptions = {})
   }) as DatabaseSdk['onValue'];
   const database: DatabaseSdk = {
     ...real,
-    set: ((ref: DatabaseReference, value: unknown) => watch(`set ${pathOf(ref)}`, real.set(ref, value))) as DatabaseSdk['set'],
+    set: ((ref: DatabaseReference, value: unknown) => {
+      const delay = opts.delaySet;
+      const done = real.set(ref, value);
+      const late = delay && delay.path.test(pathOf(ref)) ? done.then(() => sleep(delay.ms)).then(() => undefined) : done;
+      return watch(`set ${pathOf(ref)}`, late);
+    }) as DatabaseSdk['set'],
     update: ((ref: DatabaseReference, values: object) =>
       watch(`update ${pathOf(ref)}`, real.update(ref, values))) as DatabaseSdk['update'],
     get: (async (query: Query) => {

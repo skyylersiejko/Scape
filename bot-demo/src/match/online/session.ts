@@ -701,7 +701,13 @@ export class OnlineMatchSession {
       await db.onDisconnect(r).set({ on: false, at: db.serverTimestamp() });
       if (this.disposed || epoch !== this.announceEpoch) return;
       await db.set(r, { on: true, at: db.serverTimestamp() });
-      if (epoch === this.announceEpoch) this.announced = true;
+      if (epoch === this.announceEpoch) {
+        this.announced = true;
+        // An off that reached the listener before this point (the SDK raises
+        // the ack's events before the write resolves, and a later write can
+        // arrive with the ack) found us unannounced and was not healed.
+        this.healOwnPresence();
+      }
     } catch (e) {
       if (!this.disposed) this.log.warn('[scape] match presence:', errorText(e));
     }

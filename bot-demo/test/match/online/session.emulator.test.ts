@@ -26,7 +26,7 @@ import {
   DEBUG_STORAGE_PREFIX, LIMITS, SECRET_STORAGE_PREFIX, TEST_LIMITS, actionKey, commitPath, moveUpdate, pickUpdate,
   revealPath, startUpdate, type Limits,
 } from '../../../src/net/contract';
-import { START_FALLBACK_MS, type OnlineMatchSession } from '../../../src/match/online/session';
+import { START_FALLBACK_MS, type OnlineMatchSession, type OnlineMatchSessionOptions } from '../../../src/match/online/session';
 import type { SessionUpdate } from '../../../src/match/online/types';
 import { deriveSeed } from '../../../src/match/online/handshake';
 import { buildStartState, replay } from '../../../src/match/online/replay';
@@ -808,9 +808,9 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
     const HEAD = /^\/matches\/[^/]+\/head$/;
     const NAME = /^\/presence\/[^/]+\/n$/;
     /** A session over an instrumented copy of the player's client: refused writes recorded, chosen events late. */
-    const watched = (p: Player, mid: string, opts: InstrumentOptions = {}) => {
+    const watched = (p: Player, mid: string, opts: InstrumentOptions = {}, over: Partial<OnlineMatchSessionOptions> = {}) => {
       const w = instrument(p.client, opts);
-      return { s: session(p, mid, { client: w.client }), refused: w.refused };
+      return { s: session(p, mid, { ...over, client: w.client }), refused: w.refused };
     };
     const shownName = (p: Player) => p.name.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 24) || null;
 
@@ -899,6 +899,32 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
       expect(r.ok).toBe(true);
       await until('the move applied on both', () => stuck.s.seq() === n + 1 && sB.seq() === n + 1);
       c2!.dispose();
+    }, 60_000);
+
+    it('an off that arrives while the announce completes is still healed', async () => {
+      const mid = await pair(alice, bob);
+      // bob's announce finishes 1 s after the server took its on: true (the ack's events come first).
+      const mine = new RegExp(`^/matches/[^/]+/presence/${bob.uid}$`);
+      const sB = watched(bob, mid, { delaySet: { path: mine, ms: 1_000 } }, { setupDeadlines: false }).s;
+      const owner = async (): Promise<{ on: boolean; at: number } | null> => rest(`matches/${mid}/presence/${bob.uid}`);
+      void sB.start();
+      // His on: true is on the server; his announce has not finished yet.
+      let on: { on: boolean; at: number } | null = null;
+      const seenOnBy = Date.now() + 5_000;
+      while (!(on = await owner())?.on) {
+        if (Date.now() > seenOnBy) throw new Error('bob never announced');
+        await sleep(10);
+      }
+      await rest(`matches/${mid}/presence/${bob.uid}`, 'PUT', { on: false, at: Date.now() });
+      await until('bob sees the late off', () => sB.presence()[bob.uid]?.on === false);
+      // He heals it once his announce is done.
+      const stopAt = Date.now() + 5_000;
+      while (!(await owner())?.on) {
+        if (Date.now() > stopAt) throw new Error('bob stayed off while connected');
+        await sleep(25);
+      }
+      expect((await owner())!.at).toBeGreaterThan(on.at);
+      await sB.dispose();
     }, 60_000);
   });
 });
