@@ -17,9 +17,12 @@
 //   race, so the client looks again after a bounded, jittered backoff.
 // - active/{me} appearing means paired, whoever paired: read the meta and the opponent's name,
 //   delete the own entry and cancel its onDisconnect, keep the hold until reset().
-// - The SDK applies a write locally before the server answers it, so while our own pairing update
-//   is in flight active/{me} shows our mid even if the server will refuse it. Those values are
-//   ignored until the update settles.
+// - The SDK applies a write locally before the server answers it, and serves that copy to every
+//   listener (one added later included) and to get(). So while any pairing update of ours is in
+//   flight, a cancelled session's too, active/{me} and the meta may show our mid even if the
+//   server will refuse it. Those values are ignored until every attempt has settled; then the
+//   current session looks at active/{me} again. If a meta cannot be read, active/{me} is read
+//   once more and its match followed instead.
 // - Reconnects: every new connection re-arms the onDisconnect and re-creates the entry when it is
 //   gone (with a new `at`). A late onDisconnect from an earlier connection, or a stale delete, is
 //   healed the same way.
@@ -329,6 +332,11 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
   let session: Session | null = null;
   /** Cancelled sessions waiting for the server to remove their entry. */
   const lingering = new Set<Session>();
+  /**
+   * Our pairing updates the server has not answered yet, across every session: a new session's
+   * listener and get() see a cancelled session's unanswered update as if it had been accepted.
+   */
+  let pairingsInFlight = 0;
   let disposed = false;
 
   function setState(next: MatchmakingState): void {
@@ -650,9 +658,10 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
 
   function onActive(s: Session, value: unknown): void {
     s.active = value;
-    // While our pairing update is in flight this may be the SDK's local copy of our own write,
-    // which the server can still refuse; the attempt's outcome decides then.
-    if (s.pairingInFlight || s.leaving || !isMatchId(value)) return;
+    // While a pairing update of ours is in flight (this session's or a cancelled one's) this may
+    // be the SDK's local copy of it, which the server can still refuse; it is looked at again
+    // once every attempt has settled.
+    if (pairingsInFlight > 0 || s.leaving || !isMatchId(value)) return;
     if (queued(s)) enterPaired(s, value);
   }
 
@@ -723,27 +732,40 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
 
   function attemptPair(s: Session, them: Uid): void {
     s.pairingInFlight = true;
+    pairingsInFlight += 1;
     const attempt = tryPair(client, me, them).then((result) => {
       s.pairingInFlight = false;
       s.pairing = null;
-      if (result.ok) {
-        s.ownMid = result.mid;
-        s.failures = 0;
-        if (queued(s)) enterPaired(s, result.mid); // a cancelled session adopts it when it has left
-        return;
+      pairingsInFlight -= 1;
+      afterAttempt(s, result);
+      // A session started after this one was cancelled ignored active/{me} meanwhile: the
+      // server's value is known now.
+      const current = session;
+      if (pairingsInFlight === 0 && current !== null && current !== s && queued(current)) {
+        onActive(current, current.active);
       }
-      if (!result.denied) report(result.error, 'pair');
-      if (!queued(s)) return;
-      // The SDK has reverted our local copy by now, so this is the server's value: someone else
-      // may have paired us meanwhile.
-      if (isMatchId(s.active)) {
-        enterPaired(s, s.active);
-        return;
-      }
-      backoff(s);
-      evaluate(s);
     });
     s.pairing = attempt;
+  }
+
+  /** The server answered one of our pairing updates. */
+  function afterAttempt(s: Session, result: PairResult): void {
+    if (result.ok) {
+      s.ownMid = result.mid;
+      s.failures = 0;
+      if (queued(s)) enterPaired(s, result.mid); // a cancelled session adopts it when it has left
+      return;
+    }
+    if (!result.denied) report(result.error, 'pair');
+    if (!queued(s)) return;
+    // The SDK has reverted our local copy by now, so this is the server's value: someone else
+    // may have paired us meanwhile.
+    if (isMatchId(s.active)) {
+      enterPaired(s, s.active);
+      return;
+    }
+    backoff(s);
+    evaluate(s);
   }
 
   /** Bounded, jittered backoff after a lost race; a longer pause after PAIR_RETRY_LIMIT in a row. */
@@ -772,8 +794,21 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
     s.joinTimer = null;
     void leaveQueue();
     void (async () => {
-      const players = await readPlayers(s, mid);
+      let found = mid;
+      let players = await readPlayers(s, found);
       if (!live(s) || session !== s) return;
+      if (players === null) {
+        // The mid may have been a copy of a write the server refused: follow what active/{me}
+        // holds now instead.
+        const held = await readValue(activeRef);
+        if (!live(s) || session !== s) return;
+        if (isMatchId(held) && held !== found) {
+          found = held;
+          s.pairedMid = held;
+          players = await readPlayers(s, found);
+          if (!live(s) || session !== s) return;
+        }
+      }
       const opponent = players ? otherPlayer(players, me) : '';
       if (opponent === '') {
         fail(s, MATCHMAKING_ERRORS.match);
@@ -783,7 +818,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
       if (!live(s) || session !== s) return;
       s.stage = 'paired';
       settleJoin(s);
-      setState({ phase: 'paired', mid, opponent: { uid: opponent, name } });
+      setState({ phase: 'paired', mid: found, opponent: { uid: opponent, name } });
     })();
   }
 
