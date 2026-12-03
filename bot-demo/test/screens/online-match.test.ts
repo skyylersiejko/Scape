@@ -268,7 +268,7 @@ describe('OnlineMatchScreen', () => {
     const away = { opponentOff: true, offSince: fakes.NOW - 1000, claimAt: fakes.NOW + 30_000, willClaim: true };
     resilience.set(away);
     expect(banner.hidden).toBe(false);
-    expect(banner.textContent).toBe('Guest-2042 left the match. You win in 30s unless they come back.');
+    expect(banner.textContent).toBe('Guest-2042 left the match. You win in 30s unless they come back. Your turn clock still runs.');
     resilience.set({ ...away, willClaim: false }); // e.g. this client went offline: no claim to count down to
     expect(banner.hidden).toBe(true);
     resilience.set(away);
@@ -349,8 +349,8 @@ describe('the match panel texts', () => {
   });
 
   it('away', () => {
-    expect(awayText('Guest-2042', 90)).toBe('Guest-2042 left the match. You win in 90s unless they come back.');
-    expect(awayText(null, 0)).toBe('Your opponent left the match. You win in 0s unless they come back.');
+    expect(awayText('Guest-2042', 90)).toBe('Guest-2042 left the match. You win in 90s unless they come back. Your turn clock still runs.');
+    expect(awayText(null, 0)).toBe('Your opponent left the match. You win in 0s unless they come back. Your turn clock still runs.');
   });
 
   it('ended before a state: errors, no contest and setup forfeits', () => {

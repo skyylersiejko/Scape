@@ -69,7 +69,7 @@ function errorText(error: unknown): string {
 
 /** The away banner's text: `secondsLeft` until this client claims the win by abandon. */
 export function awayText(opponentName: string | null, secondsLeft: number): string {
-  return `${opponentName ?? 'Your opponent'} left the match. You win in ${secondsLeft}s unless they come back.`;
+  return `${opponentName ?? 'Your opponent'} left the match. You win in ${secondsLeft}s unless they come back. Your turn clock still runs.`;
 }
 
 const AWAY_STYLE = 'position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:900;padding:8px 14px;'
