@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { canonicalJson } from '../../src/game/codec';
-import { deepFreeze } from './helpers';
+import { canonicalJson, decodeState, encodeState, stripUndefined, validateGameState } from '../../src/game/codec';
+import { digest } from '../../src/game/digest';
+import type { GameState } from '../../src/types';
+import { deepFreeze, rtdbRoundTrip, seeded } from './helpers';
+import { runScript } from './script';
 
 describe('canonicalJson', () => {
   it('sorts keys at every depth', () => {
@@ -60,5 +63,160 @@ describe('canonicalJson', () => {
   it('does not change its input', () => {
     const data = deepFreeze({ b: [{ y: 1, x: undefined }], a: null });
     expect(canonicalJson(data)).toBe('{"b":[{"y":1}]}');
+  });
+});
+
+// ─── encodeState / decodeState / validateGameState ──────────────────────────
+
+describe('encodeState and decodeState', () => {
+  const steps = runScript(seeded());
+
+  it('round-trip every state of the scripted game exactly', () => {
+    for (const { label, state } of steps) {
+      const text = encodeState(state);
+      const back = decodeState(text);
+      expect(back.ok, label).toBe(true);
+      if (!back.ok) continue;
+      expect(digest(back.state), label).toBe(digest(state));
+      expect(encodeState(back.state), label).toBe(text);
+      expect(back.state, label).toEqual(state);
+    }
+  });
+
+  it('a game continued from decoded saves at every step is the same game', () => {
+    const live = steps.map(s => digest(s.state));
+    const resumed = runScript(seeded(), undefined, s => {
+      const back = decodeState(encodeState(s));
+      if (!back.ok) throw new Error(back.reason);
+      return back.state;
+    }).map(s => digest(s.state));
+    expect(resumed).toEqual(live);
+  });
+
+  it('round-trip every state through RTDB (stripUndefined, write, read, decode)', () => {
+    for (const { label, state } of steps) {
+      const back = decodeState(rtdbRoundTrip(stripUndefined(state)));
+      expect(back.ok, `${label}: ${back.ok ? '' : back.reason}`).toBe(true);
+      if (back.ok) expect(digest(back.state), label).toBe(digest(state));
+    }
+    const resumed = runScript(seeded(), undefined, s => {
+      const back = decodeState(rtdbRoundTrip(stripUndefined(s)));
+      if (!back.ok) throw new Error(back.reason);
+      return back.state;
+    }).map(s => digest(s.state));
+    expect(resumed).toEqual(steps.map(s => digest(s.state)));
+  });
+
+  it('encodes as canonical JSON', () => {
+    const s = steps[5].state;
+    expect(encodeState(s)).toBe(canonicalJson(s));
+    expect(encodeState(s)).not.toMatch(/undefined|\n/);
+  });
+
+  it('accepts text, a parsed object, or an object with undefined fields', () => {
+    const s = steps[8].state;
+    for (const input of [encodeState(s), JSON.parse(encodeState(s)), { ...s, winner: undefined }]) {
+      const back = decodeState(input);
+      expect(back.ok).toBe(true);
+      if (back.ok) expect(digest(back.state)).toBe(digest(s));
+    }
+  });
+
+  it('rejects input that is not a state, without throwing', () => {
+    const cases: Array<[unknown, RegExp]> = [
+      ['{not json', /not valid JSON/],
+      ['[]', /not an object/],
+      ['"text"', /not an object/],
+      [null, /not an object/],
+      [42, /not an object/],
+      [[steps[0].state], /not an object/],
+      [{}, /^id: not a string/],
+      [{ id: 'r' }, /^player1: not a non-empty string/],
+      [{ id: 'r', player1: 'a', player2: 'a' }, /^player2: same as player1/],
+    ];
+    for (const [input, reason] of cases) {
+      const r = decodeState(input);
+      expect(r.ok, JSON.stringify(input)?.slice(0, 40)).toBe(false);
+      if (!r.ok) expect(r.reason).toMatch(reason);
+    }
+  });
+
+  it('names the first problem in a damaged state', () => {
+    const s = steps[12].state;
+    const p1 = s.p1State;
+    const damaged: Array<[Record<string, unknown>, RegExp]> = [
+      [{ phase: 'lunch' }, /^phase: unknown phase "lunch"/],
+      [{ combatStep: 'x' }, /^combatStep: /],
+      [{ turnNumber: '3' }, /^turnNumber: not a finite number/],
+      [{ log: 'Game started!' }, /^log: not a list/],
+      [{ stack: [{ id: 'c999', cardInstanceId: 'c1', cardDefId: 'spike', playerId: 'mallory' }] }, /^stack\[0\]\.playerId: not a player/],
+      [{ p1State: { ...p1, hand: [{ ...p1.hand[0], defId: 'dragon' }] } }, /^p1State\.hand\[0\]\.defId: unknown card "dragon"/],
+      [{ p1State: { ...p1, hand: [p1.hand[0], p1.hand[0]] } }, /^p1State\.hand\[1\]\.id: duplicate id/],
+      [{ p1State: { ...p1, uid: 'bob' } }, /^p1State\.uid: not "alice"/],
+      [{ p1State: { ...p1, willPower: Infinity } }, /^p1State\.willPower: /],
+      [{ rng: [1, 2, 3] }, /^rng: not four unsigned 32-bit integers/],
+      [{ rng: [1, 2, 3, -4] }, /^rng: /],
+      [{ nextId: 1.5 }, /^nextId: not a whole number/],
+      [{ deadline: { actors: ['alice'], kind: 'nap', at: 1 } }, /^deadline\.kind: unknown kind "nap"/],
+      [{ deadline: { actors: ['mallory'], kind: 'main', at: 1 } }, /^deadline\.actors\[0\]: not a player/],
+      [{ pendingDiscard: { uid: 'alice', n: 0 } }, /^pendingDiscard\.n: not a whole number >= 1/],
+      [{ timeouts: { mallory: 1 } }, /^timeouts\.mallory: not a player/],
+      [{ started: 'yes' }, /^started: not a boolean/],
+      [{ aborted: { why: 3 } }, /^aborted\.why: not a string/],
+      [{ cfg: { afkLimit: 4, strictWasp: true, timers: { priority: 1, blocks: 1, early: 1 }, abandonMs: 1 } }, /^cfg\.timers\.pregame: /],
+      [{ winner: 'mallory' }, /^winner: not a player/],
+    ];
+    for (const [patch, reason] of damaged) {
+      const r = decodeState({ ...s, ...patch });
+      expect(r.ok, JSON.stringify(patch).slice(0, 60)).toBe(false);
+      if (!r.ok) expect(r.reason).toMatch(reason);
+    }
+  });
+
+  it('repairs what sanitize repairs instead of rejecting it', () => {
+    const s = steps[12].state;
+    const r = decodeState({ ...s, priorityPlayer: 'mallory', seq: null, nextId: 3 });
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.state.priorityPlayer).toBe(s.currentTurn);
+      expect(r.state.seq).toBe(0);
+      expect(r.state.nextId).toBe(s.nextId);
+    }
+  });
+
+  it('accepts the reducer\'s Phase 0 fields when well formed', () => {
+    const s = steps[12].state;
+    const full = {
+      ...s,
+      started: true,
+      deadline: { actors: ['alice'], kind: 'main', at: 1764770030000 },
+      pendingDiscard: { uid: 'bob', n: 1 },
+      timeouts: { alice: 0, bob: 2 },
+      endReason: 'concede',
+      aborted: { why: 'desync' },
+      cfg: { afkLimit: 3, strictWasp: true, timers: { priority: 30000, blocks: 30000, early: 10000, pregame: 60000 }, abandonMs: 90000 },
+      v: 1,
+    } as GameState;
+    const r = decodeState(encodeState(full));
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.state).toEqual(full);
+    const nulls = decodeState({ ...s, deadline: null, pendingDiscard: null, aborted: null });
+    expect(nulls.ok).toBe(true);
+  });
+});
+
+describe('validateGameState', () => {
+  it('passes every engine state and never throws', () => {
+    for (const { label, state } of runScript(seeded())) expect(validateGameState(state), label).toBeNull();
+    for (const junk of [undefined, null, 0, 'x', [], {}, { p1State: 5 }, Object.create(null)]) {
+      expect(() => validateGameState(junk)).not.toThrow();
+      expect(validateGameState(junk)).toMatch(/: /);
+    }
+  });
+
+  it('checks nextId against the ids in the state when called on its own', () => {
+    const s = runScript(seeded())[3].state;
+    expect(validateGameState({ ...s, nextId: 10 })).toMatch(/^nextId: 10 would reuse an id \(the highest is c129\)/);
+    expect(validateGameState({ ...s, nextId: undefined })).toBeNull();
   });
 });

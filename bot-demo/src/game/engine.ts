@@ -1,4 +1,6 @@
-import type { GameState, PlayerGameState, CardInstance, GamePhase, StackEntry, StackPassPriorityState, GameConfig } from '../types';
+import type {
+  GameState, PlayerGameState, CardInstance, GamePhase, StackEntry, StackPassPriorityState, GameConfig, GameDeadline,
+} from '../types';
 import {
   CARD_DEFS, STARTING_HAND_SIZE, STARTING_WILL_POWER,
   buildStandardDeck, WIN_CONDITION_LANDSCAPES, WIN_CONDITION_FOI_SAC,
@@ -6,95 +8,162 @@ import {
 } from './constants';
 import { isRngState, nextInt, seedFrom128, shuffleWith, type RngState } from './rng';
 
+// ─── RTDB normalisation ──────────────────────────────────────────────────────
+//
+// Firebase Realtime Database changes data on the way through:
+// - a write that contains `undefined` anywhere is rejected (stripUndefined removes it);
+// - `null`, empty arrays and empty objects are not stored, so they come back missing;
+// - an object whose keys are all small integers comes back as an array, and an array
+//   with holes can come back as an object keyed "0", "1", …
+// sanitizeGameState undoes the read side. Lockstep play sends actions, not states, so
+// this is for saves, fixtures, debug snapshots and states from before Phase 0. Keyed
+// fields use card ids (`c<n>`, `ci_<uuid>`) and uids as keys, never bare integers.
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
 /**
- * Firebase Realtime Database stores empty JavaScript arrays as `null` (it removes
- * the node entirely). When game state is read back from Firebase, any arrays that
- * were empty at write-time come back as `null`, which causes TypeErrors wherever
- * the code calls `.filter()`, `.length`, spread (`[...arr]`), etc.
- *
- * This function normalises a Firebase-sourced PlayerGameState by replacing every
- * null array/object field with its proper empty equivalent before the state is
- * used by the game engine or UI.
+ * A list field as an array: missing or null → []; an object keyed "0", "1", … (RTDB's
+ * form of an array with holes) → its values in index order. Anything else is returned
+ * as it is, for validation to reject.
  */
+function asList<T>(v: unknown): T[] {
+  if (v === null || v === undefined) return [];
+  if (isObject(v)) {
+    const keys = Object.keys(v);
+    if (keys.every(k => /^\d+$/.test(k))) return keys.sort((a, b) => Number(a) - Number(b)).map(k => v[k] as T);
+  }
+  return v as T[];
+}
+
+/**
+ * A keyed field as an object: missing or null → {}; an array (RTDB's form of an object
+ * whose keys are all small integers) → an object keyed by index, holes left out.
+ * Anything else is returned as it is, for validation to reject.
+ */
+function asRecord<T>(v: unknown): Record<string, T> {
+  if (v === null || v === undefined) return {};
+  if (Array.isArray(v)) {
+    const out: Record<string, T> = {};
+    v.forEach((item, i) => {
+      if (item !== null && item !== undefined) out[String(i)] = item as T;
+    });
+    return out;
+  }
+  return v as Record<string, T>;
+}
+
+/**
+ * A deep copy of `value` that RTDB accepts: object properties whose value is
+ * `undefined` are removed, and `undefined` inside an array, or as the whole value,
+ * becomes `null`, as in JSON. The engine leaves `undefined` fields behind (for example
+ * `stackPassPriority` after a window closes), so strip anything it built before writing
+ * it. Plain data only; does not change `value`.
+ */
+export function stripUndefined<T>(value: T): T {
+  if (value === undefined) return null as unknown as T;
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    return Array.from(value, item => (item === undefined ? null : stripUndefined(item))) as unknown as T;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (item !== undefined) out[key] = stripUndefined(item);
+  }
+  return out as T;
+}
+
 function sanitizePlayerState(ps: PlayerGameState): PlayerGameState {
-  // Cast through unknown so TypeScript doesn't complain about the null checks
-  // on fields that are declared as non-nullable in the type definition.
-  type NullablePS = {
-    hand: CardInstance[] | null;
-    deck: CardInstance[] | null;
-    battlefield: CardInstance[] | null;
-    limbo: CardInstance[] | null;
-    yard: CardInstance[] | null;
-    exile: CardInstance[] | null;
-    attackers: string[] | null;
-    ritualZone: CardInstance[] | null;
-    blockers: Record<string, string> | null;
-  };
-  const p = ps as unknown as NullablePS;
+  const p: Record<string, unknown> = isObject(ps) ? ps : {};
   return {
-    ...ps,
-    hand: p.hand ?? [],
-    deck: p.deck ?? [],
-    battlefield: p.battlefield ?? [],
-    limbo: p.limbo ?? [],
-    yard: p.yard ?? [],
-    exile: p.exile ?? [],
-    attackers: p.attackers ?? [],
-    ritualZone: p.ritualZone ?? [],
-    blockers: p.blockers ?? {},
+    ...(p as unknown as PlayerGameState),
+    hand: asList(p.hand),
+    deck: asList(p.deck),
+    battlefield: asList(p.battlefield),
+    limbo: asList(p.limbo),
+    yard: asList(p.yard),
+    exile: asList(p.exile),
+    attackers: asList(p.attackers),
+    ritualZone: asList(p.ritualZone),
+    blockers: asRecord(p.blockers),
+    // RTDB does not store null, so "no Ancient" comes back as a missing field.
+    ancient: (p.ancient ?? null) as CardInstance | null,
   };
 }
 
 /**
- * Normalise a GameState that was round-tripped through Firebase.
- * Call this on every state object received from Firebase before passing it to
- * the game engine or the render functions.
+ * Normalises a GameState read back from RTDB or JSON, or made before Phase 0, so the
+ * engine and the renderers can use it. Pure: returns a new object and never changes
+ * `state`. A state the engine made comes out with the same digest.
+ *
+ * - Restores what RTDB drops or reshapes: missing lists become [], missing keyed
+ *   objects {}, a missing Ancient null, a missing `deadline.actors` []; array/object
+ *   swaps are undone.
+ * - Repairs as before Phase 0: currentTurn and priorityPlayer must be players (else
+ *   player1, then the turn player), and a non-finite seq becomes 0. A missing
+ *   stackPassedOnce stays missing (it means false, and a fresh game has none), so
+ *   sanitizing does not change a fresh game's digest; a null one is removed.
+ * - `rng`: when missing, derived from the room id, players and start time, the same
+ *   generator the engine would use for the state. `nextId`: when missing, or too low to
+ *   keep ids unique, one past the highest `c<n>` id in the state (0 if there is none).
+ * - The other Phase 0 fields mean "none" or "the default" when missing (no deadline,
+ *   no timeouts, not started, default rules), so they stay missing; only their RTDB
+ *   shape is restored.
+ * - Anything else malformed is left as it is: decodeState's validation rejects it.
  */
 export function sanitizeGameState(state: GameState): GameState {
-  type NullableGS = {
-    stack: StackEntry[] | null;
-    log: string[] | null;
-    stackHistoryPlays: Array<{ defId: string; playerId: string }> | null;
-    priorityPlayer: string | null;
-    stackPassPriority: {
-      stackOrder: Record<string, number> | null;
-      passOrder: Record<string, number> | null;
-    } | null;
-  };
-  const s = state as unknown as NullableGS;
+  const s = state as unknown as Record<string, unknown>;
   const p1Uid = state.player1;
   const p2Uid = state.player2;
   const validCurrentTurn = state.currentTurn === p1Uid || state.currentTurn === p2Uid
     ? state.currentTurn
     : p1Uid;
-  const validPriority = ((): string => {
-    if (s.priorityPlayer === p1Uid || s.priorityPlayer === p2Uid) return s.priorityPlayer;
-    return validCurrentTurn;
-  })();
+  // Backwards compat: older Firebase states written before priority tracking was added
+  // have no priorityPlayer; default to the current turn player.
+  const validPriority = s.priorityPlayer === p1Uid || s.priorityPlayer === p2Uid
+    ? s.priorityPlayer as string
+    : validCurrentTurn;
   const validSeq = typeof state.seq === 'number' && Number.isFinite(state.seq)
     ? state.seq
     : 0;
-  return {
+  const win = s.stackPassPriority;
+  const out: GameState = {
     ...state,
     currentTurn: validCurrentTurn,
-    stack: s.stack ?? [],
-    log: s.log ?? [],
-    stackHistoryPlays: s.stackHistoryPlays ?? [],
-    // Backwards compat: older Firebase states written before priority tracking was added
-    // will have priorityPlayer as null/undefined — default to the current turn player.
+    stack: asList(s.stack),
+    log: asList(s.log),
+    stackHistoryPlays: asList(s.stackHistoryPlays),
     priorityPlayer: validPriority,
-    // Backwards compat: default to false (no one has passed yet)
-    stackPassedOnce: state.stackPassedOnce ?? false,
     seq: validSeq,
-    stackPassPriority: s.stackPassPriority
-      ? {
-        stackOrder: s.stackPassPriority.stackOrder ?? {},
-        passOrder: s.stackPassPriority.passOrder ?? {},
-      }
-      : undefined,
+    // A window keeps its keyed maps even when RTDB dropped them for being empty. (A
+    // window over an empty stack with no passes is dropped whole: it cannot be told
+    // apart from no window.)
+    stackPassPriority: isObject(win)
+      ? { stackOrder: asRecord(win.stackOrder), passOrder: asRecord(win.passOrder) }
+      : win === null || win === undefined ? undefined : win as unknown as StackPassPriorityState,
     p1State: sanitizePlayerState(state.p1State),
     p2State: sanitizePlayerState(state.p2State),
   };
+
+  if (s.stackPassedOnce === null) delete out.stackPassedOnce;
+
+  // Phase 0 fields owned by the reducer: restore the RTDB shape only.
+  if (isObject(s.deadline)) out.deadline = { ...(s.deadline as unknown as GameDeadline), actors: asList(s.deadline.actors) };
+  if (s.timeouts === null) delete out.timeouts;
+  else if (s.timeouts !== undefined) out.timeouts = asRecord(s.timeouts);
+
+  // Phase 0 fields owned by this module.
+  if (s.rng === null || s.rng === undefined) {
+    out.rng = legacyRng(state);
+  } else if (!isRngState(s.rng) && isRngState(asList(s.rng))) {
+    out.rng = asList(s.rng) as RngState;
+  }
+  const floor = idFloor(out);
+  const n = s.nextId;
+  if (n === null || n === undefined) out.nextId = floor;
+  else if (typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && n < floor) out.nextId = floor;
+  return out;
 }
 
 // ─── Randomness, ids and the clock (Phase 0) ────────────────────────────────
