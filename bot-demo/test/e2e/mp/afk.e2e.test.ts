@@ -48,7 +48,7 @@ describe.skipIf(!ENABLED)(`AFK in two browsers (${PROJECT}, TEST_LIMITS rules)`,
 
   it('the player to act stops acting: each timeout is claimed, the third counted one loses the match (afk); both pages show it', async () => {
     await withPlayers(browser!, 'mp-afk', ['erin', 'frank'], async (erin, frank) => {
-      const { mid, first: idle, second: other, started, setup } = await startMatch(ns, erin, frank, url, L);
+      const { mid, first: idle, second: other, setup } = await startMatch(ns, erin, frank, url, L);
       console.log(`afk: ${setup}`);
 
       // Nobody acts. Defeat for the idle player, Victory for the other.
@@ -83,7 +83,7 @@ describe.skipIf(!ENABLED)(`AFK in two browsers (${PROJECT}, TEST_LIMITS rules)`,
         await until(`${p.name} lock cleared`, () => ns.rest(`active/${p.uid}`), (lock) => lock === null);
       }
       for (const p of [idle, other]) await backToLobby(p);
-      assertConsole([erin.console, frank.console], started);
+      assertConsole([erin.console, frank.console]);
     });
   });
 });

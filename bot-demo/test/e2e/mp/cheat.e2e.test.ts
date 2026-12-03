@@ -77,14 +77,14 @@ describe.skipIf(!ENABLED)(`a cheating client against an honest browser (${PROJEC
    * the first player is to act in play1 at seq 2. Returns the match as the cheater sees it.
    */
   async function readyToCheat(one: Player, two: Player) {
-    const { mid, first: cheater, second: honest, started } = await startMatch(ns, one, two, url, LIMITS, ['nest_of_swarm', 'nest_of_swarm']);
+    const { mid, first: cheater, second: honest } = await startMatch(ns, one, two, url, LIMITS, ['nest_of_swarm', 'nest_of_swarm']);
     await until('both at play1 of the first turn', views(one.page, two.page),
       ([x, y]) => x.phase === 'play1' && y.phase === 'play1' && x.seq === '2' && y.seq === '2', 30_000);
     const m = await ns.match(mid);
     const { state } = await rebuild(mid, m, LIMITS);
     expect(m.head).toMatchObject({ seq: 2, toAct: cheater.uid });
     expect(toActOf(state)).toBe(cheater.uid);
-    return { mid, cheater, honest, started, head: m.head as MatchHead, state };
+    return { mid, cheater, honest, head: m.head as MatchHead, state };
   }
 
   /** The honest page found the forgery: its dispute, its debug log, No contest on screen; no winner. */
@@ -124,7 +124,7 @@ describe.skipIf(!ENABLED)(`a cheating client against an honest browser (${PROJEC
       expect(await ns.rest<ActionEntry>(`matches/${mid}/actions/${actionKey(3)}`), 'the rules took it').toMatchObject({ by: cheater.uid, t: 'playCard' });
 
       await expectNoContest(mid, honest, cheater, 3, 'illegal');
-      assertConsole([...ivy.captures, ...jon.captures], undefined, [NO_CONTEST_WARNING]);
+      assertConsole([...ivy.captures, ...jon.captures], [NO_CONTEST_WARNING]);
     });
   });
 
@@ -141,7 +141,7 @@ describe.skipIf(!ENABLED)(`a cheating client against an honest browser (${PROJEC
       expect(await ns.rest<ActionEntry>(`matches/${mid}/actions/${actionKey(3)}`), 'the rules took it').toMatchObject({ by: cheater.uid, h: forged });
 
       await expectNoContest(mid, honest, cheater, 3, 'digest');
-      assertConsole([...kim.captures, ...lou.captures], undefined, [NO_CONTEST_WARNING]);
+      assertConsole([...kim.captures, ...lou.captures], [NO_CONTEST_WARNING]);
     });
   });
 
@@ -176,7 +176,7 @@ describe.skipIf(!ENABLED)(`a cheating client against an honest browser (${PROJEC
       await page.goto(`${url}#/lobby`);
       await until('back on the match route', () => matchView(page), (v) => v.session !== undefined, 30_000);
       await expectNoContest(mid, honest, cheater, 4, 'toAct');
-      assertConsole([...max.captures, ...nia.captures], undefined, [NO_CONTEST_WARNING]);
+      assertConsole([...max.captures, ...nia.captures], [NO_CONTEST_WARNING]);
     });
   });
 });

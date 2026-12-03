@@ -18,8 +18,7 @@ import {
 import { saveFailureArtifacts } from '../lib/artifacts.ts';
 import { newE2EContext, type E2EContext } from '../lib/browser.ts';
 import {
-  KNOWN_PREEXISTING, assertNoUnexpectedConsole, formatEntry, ruleMatches,
-  type AllowRule, type ConsoleCapture, type ConsoleEntry,
+  KNOWN_PREEXISTING, assertNoUnexpectedConsole, formatEntry, type AllowRule, type ConsoleCapture,
 } from '../lib/console.ts';
 import { clickVisible } from '../lib/input.ts';
 
@@ -282,8 +281,6 @@ export interface StartedMatch {
   /** The player to act at the start state (head.toAct of the start marker), and the other one. */
   readonly first: Player;
   readonly second: Player;
-  /** Each player's console entry count once both were playing (for assertConsole). */
-  readonly started: number[];
   /** How the handshake went against the setup windows (setupTimings). */
   readonly setup: string;
 }
@@ -323,8 +320,7 @@ export async function startMatch(
   expect([one.uid, two.uid]).toContain(x.turn);
   expect(y.turn).toBe(x.turn);
   const [first, second] = x.turn === one.uid ? [one, two] : [two, one];
-  const started = entryCounts([one.console, two.console]);
-  return { mid, first, second, started, setup: await setupTimings(ns, mid, limits) };
+  return { mid, first, second, setup: await setupTimings(ns, mid, limits) };
 }
 
 /** The game-over overlay's title ('' while there is none). */
@@ -342,20 +338,8 @@ export async function backToLobby(player: Player): Promise<void> {
 
 // ── Console ───────────────────────────────────────────────────────────────────
 
-/**
- * Known, bounded and reported to match-core: when the server delivers the second Ancient pick
- * (setup) before the start marker merged into it (head), the first picker's session writes the
- * marker too; the rules refuse that write and the SDK warns. Only the first picker can lose
- * that race, so at most once per match, and only before the start state.
- * TODO(match-core start-marker fix): remove
- */
-export const START_MARKER_RACE: AllowRule = {
-  id: 'match-core-start-marker-race',
-  why: 'the first picker writes a start marker the second picker already merged; refused (benign)',
-  kind: 'console',
-  type: 'warning',
-  text: /FIREBASE WARNING: update at \/ failed: permission_denied/,
-};
+/** The SDK's warning for a write the rules refused: "FIREBASE WARNING: <op> at <path> failed: permission_denied". */
+const REFUSED_WRITE = /FIREBASE WARNING: \S+ at \S+ failed: permission_denied/;
 
 /** CONTRACT.md §9: a client that disputes logs its finding with console.warn('[scape] no contest', …). */
 export const NO_CONTEST_WARNING: AllowRule = {
@@ -367,19 +351,11 @@ export const NO_CONTEST_WARNING: AllowRule = {
 };
 
 /**
- * No console problems except the start marker race, at most once per match (TODO(match-core
- * start-marker fix): remove that allowance). With `started` (each capture's entry count once
- * the match had its start state), the race is not allowed after it either. `extra` allows
- * more, per suite.
+ * No console problems at all (`extra` allows a suite's expected ones); in particular, not
+ * one write the rules refused, whatever the allowances say.
  */
-export function assertConsole(captures: ConsoleCapture[], started?: number[], extra: AllowRule[] = []): void {
-  const raced = captures.flatMap((c, i) => c.entries
-    .map((e: ConsoleEntry, at: number) => ({ e, late: started !== undefined && at >= (started[i] ?? 0) }))
-    .filter(({ e }) => ruleMatches(START_MARKER_RACE, e)));
-  expect(raced.filter(({ late }) => late).map(({ e }) => formatEntry(e)), 'refused writes after the start').toEqual([]);
-  expect(raced.length, 'the start marker race, at most once per match').toBeLessThanOrEqual(1);
-  assertNoUnexpectedConsole(captures, [...KNOWN_PREEXISTING, START_MARKER_RACE, ...extra]);
+export function assertConsole(captures: ConsoleCapture[], extra: AllowRule[] = []): void {
+  const refused = captures.flatMap((c) => c.entries).filter((e) => REFUSED_WRITE.test(e.text)).map(formatEntry);
+  expect(refused, 'writes the rules refused').toEqual([]);
+  assertNoUnexpectedConsole(captures, [...KNOWN_PREEXISTING, ...extra]);
 }
-
-/** Each capture's entry count now (for assertConsole's `started`). */
-export const entryCounts = (captures: ConsoleCapture[]) => captures.map((c) => c.entries.length);

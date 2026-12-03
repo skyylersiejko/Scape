@@ -4,7 +4,7 @@ import { LIMITS } from '../../../src/net/contract.ts';
 import { launchChrome } from '../lib/browser.ts';
 import { newSeat, playToTheEnd, PROBE_SCRIPT, snapshot, type Seat } from './duel.ts';
 import {
-  Namespace, assertConsole, backToLobby, entryCounts, matchView, meetInLobby, pageLimits, pickAncients, suiteEnabled,
+  Namespace, assertConsole, backToLobby, matchView, meetInLobby, pageLimits, pickAncients, suiteEnabled,
   text, until, views, winTitle, withPlayers,
 } from './harness.ts';
 import { eventsOf, rebuild } from './replay.ts';
@@ -21,8 +21,8 @@ import { eventsOf, rebuild } from './replay.ts';
  * and plays on. Then: one Victory and one Defeat; the result final with why 'game'; the
  * replayed log ends with a natural end reason and every timeout in it is an early step's
  * auto-advance (every real decision was made by the players, in time); both locks cleared;
- * both back in the lobby; nothing on the console but the start marker race (TODO(match-core
- * start-marker fix): remove).
+ * both back in the lobby; nothing on the console, and not one write the rules refused. The
+ * opponent's guest name shows on both boards, also after the reload.
  *
  * Runs only against project demo-scape-e2e, which it clears; the open rules are put back
  * afterwards. From bot-demo/:
@@ -62,7 +62,10 @@ describe.skipIf(!ENABLED)(`online match to a natural end in two browsers (${PROJ
       await pickAncients(alice, bob, ['nest_of_swarm', 'nest_of_swarm']);
       await until('both playing', views(alice.page, bob.page),
         ([x, y]) => x.session === 'playing' && y.session === 'playing', 30_000);
-      const started = entryCounts([alice.console, bob.console]);
+      for (const [page, opponent] of [[alice.page, bob], [bob.page, alice]] as const) {
+        await until('the board', async () => (await snapshot(page)).screen, (s) => s === 'game', 30_000);
+        expect(await text(page, '.wp-label-opp'), 'the opponent\'s name').toBe(opponent.guest);
+      }
 
       // Both sides scripted; at the start of the third turn the player to act reloads.
       const seats: [Seat, Seat] = [newSeat('alice', () => alice.page), newSeat('bob', () => bob.page)];
@@ -84,8 +87,7 @@ describe.skipIf(!ENABLED)(`online match to a natural end in two browsers (${PROJ
           expect(mine.turn).toBe(player.uid);
           expect(theirs.turn).toBe(player.uid);
           await until(`${player.name}'s board`, async () => (await snapshot(player.page)).game?.turn ?? null, (t) => t === 'you', 30_000);
-          // TODO(match-core reload name fix): the reloaded page names the opponent 'Opponent'
-          // until match-core's fix lands, so its name is not checked here.
+          expect(await text(player.page, '.wp-label-opp'), 'the opponent\'s name after the reload').toBe(other.guest);
         },
       });
       expect(reload, 'the reload happened').not.toBeNull();
@@ -137,7 +139,7 @@ describe.skipIf(!ENABLED)(`online match to a natural end in two browsers (${PROJ
         expect(await text(p.page, '#lobby-you')).toBe(`You are ${p.guest}`);
       }
 
-      assertConsole([alice.console, bob.console], started);
+      assertConsole([alice.console, bob.console]);
     });
   });
 });
