@@ -1,0 +1,64 @@
+import { describe, expect, it } from 'vitest';
+import { canonicalJson } from '../../src/game/codec';
+import { deepFreeze } from './helpers';
+
+describe('canonicalJson', () => {
+  it('sorts keys at every depth', () => {
+    expect(canonicalJson({ b: 1, a: { d: [{ z: 1, y: 2 }], c: true } })).toBe('{"a":{"c":true,"d":[{"y":2,"z":1}]},"b":1}');
+  });
+
+  it('does not depend on insertion order', () => {
+    const a: Record<string, number> = {};
+    const b: Record<string, number> = {};
+    for (const k of ['m', 'c10', 'c9', 'B', 'a', '10', '9', '_']) a[k] = k.length;
+    for (const k of ['_', '9', '10', 'a', 'B', 'c9', 'c10', 'm']) b[k] = k.length;
+    expect(canonicalJson(a)).toBe(canonicalJson(b));
+    // UTF-16 code-unit order: digits, then upper case, then '_', then lower case. Integer-like
+    // keys are ordered as strings too ("10" before "9"), unlike Object.keys.
+    expect(canonicalJson(a)).toBe('{"10":2,"9":1,"B":1,"_":1,"a":1,"c10":3,"c9":2,"m":1}');
+  });
+
+  it('leaves out undefined and null properties but keeps empty arrays and objects', () => {
+    expect(canonicalJson({ a: undefined, b: null, c: [], d: {}, e: 0, f: '', g: false }))
+      .toBe('{"c":[],"d":{},"e":0,"f":"","g":false}');
+  });
+
+  it('writes undefined, null and holes inside arrays as null, like JSON.stringify', () => {
+    const arr = [1, undefined, null, , 5];
+    expect(canonicalJson(arr)).toBe('[1,null,null,null,5]');
+    expect(canonicalJson(arr)).toBe(JSON.stringify(arr));
+  });
+
+  it('writes strings and numbers as JSON.stringify does', () => {
+    for (const s of ['', 'plain', 'quote"back\\slash', 'line\nbreak\ttab', '⚔ 🌿 —', '\u0001', '\ud800 lone']) {
+      expect(canonicalJson(s)).toBe(JSON.stringify(s));
+    }
+    for (const n of [0, -0, 1, -1.5, 1e21, 1e-7, 4294967295, Number.MAX_SAFE_INTEGER]) {
+      expect(canonicalJson(n)).toBe(JSON.stringify(n));
+    }
+    expect(canonicalJson(Number.NaN)).toBe('null');
+    expect(canonicalJson(Infinity)).toBe('null');
+    expect(canonicalJson({ n: -Infinity })).toBe('{"n":null}');
+  });
+
+  it('treats functions and symbols as undefined, and a top-level undefined as null', () => {
+    expect(canonicalJson({ f: () => 1, s: Symbol('x'), k: 1 })).toBe('{"k":1}');
+    expect(canonicalJson([() => 1])).toBe('[null]');
+    expect(canonicalJson(undefined)).toBe('null');
+    expect(canonicalJson(null)).toBe('null');
+  });
+
+  it('rejects bigint', () => {
+    expect(() => canonicalJson({ n: 1n })).toThrow(TypeError);
+  });
+
+  it('round-trips null-free data through JSON.parse', () => {
+    const data = { z: [1, 'two', { three: [3, [], {}] }], a: { b: { c: 'd' } }, n: -12.5, t: true };
+    expect(JSON.parse(canonicalJson(data))).toEqual(data);
+  });
+
+  it('does not change its input', () => {
+    const data = deepFreeze({ b: [{ y: 1, x: undefined }], a: null });
+    expect(canonicalJson(data)).toBe('{"b":[{"y":1}]}');
+  });
+});
