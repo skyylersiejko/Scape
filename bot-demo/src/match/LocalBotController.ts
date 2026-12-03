@@ -65,6 +65,15 @@ export class LocalBotController implements MatchController {
     return result;
   }
 
+  /**
+   * TEMPORARY, for the seam refactor only (removed once every screen path acts
+   * through the reducer): store a state the screen computed itself, without
+   * notifying anyone.
+   */
+  replaceState(state: GameState): void {
+    this.current = state;
+  }
+
   subscribe(listener: MatchListener): () => void {
     if (this.disposed) return () => {};
     this.listeners.add(listener);

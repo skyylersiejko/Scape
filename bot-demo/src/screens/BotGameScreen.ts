@@ -12,6 +12,9 @@ import {
   beginPriorityWindow, recordPriorityPass, resetPriority
 } from '../game/engine';
 import { WillowAI } from '../game/ai';
+import type { GameAction } from '../game/actions/types';
+import { LocalBotController } from '../match/LocalBotController';
+import type { MatchUpdate } from '../match/MatchController';
 const BOT_SP_REWARD = 10;
 const BOT_WIN_LIMIT = 3;
 
@@ -57,10 +60,27 @@ const BOT_USER: User = {
 
 type NavCallback = (screen: string, data?: Record<string, unknown>) => void;
 
+/**
+ * How the screen takes the notification of one of its own moves (master's two
+ * ways of storing a state, plus none):
+ *  - 'set': like master's setState: render, then re-schedule the bot and the clocks;
+ *  - 'commit': like master's commit: render only (the caller is already inside a
+ *    bot or priority flow);
+ *  - 'quiet': nothing; the caller renders once its chain of moves is done, as
+ *    master's bot paths did with a local `gs` and one commit at the end.
+ */
+type ApplyMode = 'set' | 'commit' | 'quiet';
+
 export class BotGameScreen {
   private container: HTMLElement;
   private currentUser: User;
   private readonly onNav: NavCallback;
+  // The controller owns the game state. `gameState` is the state this screen
+  // last took in (rendered and scheduled against), as master's field was.
+  private readonly ctl: LocalBotController;
+  private readonly unsubscribe: () => void;
+  /** How the notification of the move in flight is taken; null: not our move ('set'). */
+  private applyMode: ApplyMode | null = null;
   private gameState: GameState;
   private selectedCard: string | null = null;
   private botRunning = false;
@@ -140,7 +160,11 @@ export class BotGameScreen {
     this.container = document.createElement('div');
     this.container.className = 'game-screen';
 
-    this.gameState = createInitialGameState('local_bot_game', currentUser.uid, BOT_UID);
+    this.ctl = new LocalBotController(
+      createInitialGameState('local_bot_game', currentUser.uid, BOT_UID), currentUser.uid,
+    );
+    this.gameState = this.ctl.state;
+    this.unsubscribe = this.ctl.subscribe((u) => this.onUpdate(u));
     // Initialize hand order
     this.handOrder = getPlayerState(this.gameState, currentUser.uid).hand.map(c => c.id);
 
@@ -221,6 +245,7 @@ export class BotGameScreen {
     const wasNotOver = !this.gameState.winner;
 
     this.gameState = newState;
+    if (newState !== this.ctl.state) this.ctl.replaceState(newState);
     // Settle BEFORE rendering: settling clears `waitingOnPlayer`, and rendering first
     // would paint the player's "Pass Priority" button for a window they have already
     // given up. The awaiting loop resumes on a microtask, i.e. after this render.
@@ -251,6 +276,7 @@ export class BotGameScreen {
       this.showRitualPopupToast(newState.pendingRitualPopup);
       // Clear the popup from state so it doesn't show again
       this.gameState = { ...newState, pendingRitualPopup: undefined };
+      this.ctl.replaceState(this.gameState);
     }
 
     // Show turn popup on turn switch
@@ -482,8 +508,42 @@ export class BotGameScreen {
    */
   private commit(gs: GameState): void {
     this.gameState = gs;
+    if (gs !== this.ctl.state) this.ctl.replaceState(gs);
     this.render();
     this.updateTimerDisplay();
+  }
+
+  // ── Moves through the controller ──────────────────────────────────────────
+
+  /**
+   * Every change of the game arrives here, our own moves included. A move made
+   * by this screen is taken as its call site asked (`applyMode`); anything else
+   * is taken like master's setState.
+   */
+  private onUpdate(u: MatchUpdate): void {
+    if (this.destroyed) return;
+    const mode = this.applyMode ?? 'set';
+    if (mode === 'set') this.setState(u.state);
+    else if (mode === 'commit') this.commit(u.state);
+  }
+
+  /**
+   * One move by `uid` (the player, or Willow as its own player). Applied at once;
+   * its notification is taken as `mode` says. Returns true when it was accepted.
+   */
+  private actAs(uid: string, action: GameAction, mode: ApplyMode): boolean {
+    const outer = this.applyMode;
+    this.applyMode = mode;
+    try {
+      return this.ctl.actNow(action, uid).ok;
+    } finally {
+      this.applyMode = outer;
+    }
+  }
+
+  /** The player's move, taken like master's setState unless `mode` says otherwise. */
+  private act(action: GameAction, mode: ApplyMode = 'set'): boolean {
+    return this.actAs(this.currentUser.uid, action, mode);
   }
 
   /**
@@ -2232,8 +2292,8 @@ export class BotGameScreen {
       if (confirm('🏳 Concede this game? This will count as a loss.')) {
         this.showSettings = false;
         this.willow.onGameEnd(BOT_UID, BOT_UID);
-        this.gameState = { ...this.gameState, winner: BOT_UID };
-        this.render();
+        // Master set the winner and rendered, without re-scheduling anything.
+        if (!this.act({ t: 'concede' }, 'commit')) this.render();
       }
     });
     this.container.querySelector('#btn-settings-pause')?.addEventListener('click', () => {
@@ -2615,9 +2675,7 @@ export class BotGameScreen {
     });
     this.container.querySelector('#btn-cancel-ritual-target')?.addEventListener('click', () => {
       // Cancel the ritual target — just clear the pending and leave the cards in yard
-      const cleared: GameState = { ...this.gameState, pendingRitualTarget: undefined };
-      this.gameState = cleared;
-      this.render();
+      if (!this.act({ t: 'cancelRitualTarget' }, 'commit')) this.render();
     });
 
     // Unblocked damage choice modal buttons
@@ -3592,6 +3650,8 @@ export class BotGameScreen {
       document.removeEventListener('keydown', this.spacebarHandler);
       this.spacebarHandler = null;
     }
+    this.unsubscribe();
+    this.ctl.dispose();
   }
 }
 
