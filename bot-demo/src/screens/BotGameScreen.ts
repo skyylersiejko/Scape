@@ -3,10 +3,7 @@ import { CARD_DEFS, ANCIENTS } from '../game/constants';
 import {
   createInitialGameState, getPlayerState, getOpponentState,
   advancePhase, playCard, declareAttacker, declareBlocker,
-  sacrificeLandscape, addToRitualZone, removeFromRitualZone,
-  addSpellToRitualZone, resolveRitualTarget, getPartialRitualMatches,
-  isCardValidForRitualZone,
-  cultivate, study, evolve, nourish, lastBreath, sacAncientAndLandscapes,
+  getPartialRitualMatches, isCardValidForRitualZone,
   chooseCombatDamageMode,
   recordPriorityPass
 } from '../game/engine';
@@ -72,6 +69,8 @@ export class BotGameScreen {
   private readonly unsubscribe: () => void;
   /** How the notification of the move in flight is taken; null: not our move ('set'). */
   private applyMode: ApplyMode | null = null;
+  /** A discard modal is scheduled (scheduleDiscardModal). */
+  private discardModalScheduled = false;
   private gameState: GameState;
   private selectedCard: string | null = null;
   private botRunning = false;
@@ -1538,6 +1537,7 @@ export class BotGameScreen {
     this.updateBlockLinesSVG();
     // Repaint the clock into the freshly-built DOM.
     this.updateTimerDisplay();
+    this.scheduleDiscardModal();
   }
 
   private buildInfoBar(gs: GameState, ps: PlayerGameState, opp: PlayerGameState, isMyTurn: boolean, myHasP: boolean, timerHtml: string): string {
@@ -2598,8 +2598,7 @@ export class BotGameScreen {
         const cardId = el.dataset.id!;
         const card = ps.battlefield.find(c => c.id === cardId);
         if (card && CARD_DEFS[card.defId]?.type === 'landscape') {
-          const newState = sacrificeLandscape(gs, myUid, cardId);
-          if (newState !== gs) this.setState(newState);
+          this.act({ t: 'sacrificeLandscape', cardId });
         }
       });
       el.addEventListener('dragstart', (e) => {
@@ -2653,8 +2652,7 @@ export class BotGameScreen {
       el.addEventListener('contextmenu', (e) => {
         e.preventDefault();
         const cardId = el.dataset.id!;
-        const newState = removeFromRitualZone(gs, myUid, cardId);
-        if (newState !== gs) this.setState(newState);
+        this.act({ t: 'ritualRemove', cardId });
       });
     });
 
@@ -2678,9 +2676,7 @@ export class BotGameScreen {
     this.container.querySelector('#ritual-target-overlay')?.querySelectorAll<HTMLButtonElement>('.btn-target').forEach(btn => {
       btn.addEventListener('click', () => {
         const target = btn.dataset.target!;
-        const newState = resolveRitualTarget(this.gameState, myUid, target);
-        if (newState !== this.gameState) this.setState(newState);
-        else this.render();
+        if (!this.act({ t: 'resolveRitualTarget', target })) this.render();
       });
     });
     this.container.querySelector('#btn-cancel-ritual-target')?.addEventListener('click', () => {
@@ -2716,8 +2712,7 @@ export class BotGameScreen {
     this.container.querySelector('#btn-last-breath')?.addEventListener('click', () => {
       if (!isMyTurn || (this.botRunning && !this.waitingOnPlayer)) return;
       if (confirm('💀 LAST BREATH: Exile your entire yard and set WP to 1?')) {
-        const newState = lastBreath(gs, myUid);
-        if (newState !== gs) this.setState(newState);
+        this.act({ t: 'lastBreath' });
       }
     });
 
@@ -2868,8 +2863,7 @@ export class BotGameScreen {
         const cardType = CARD_DEFS[bfCard.defId]?.type;
         if (cardType === 'landscape' || cardType === 'being') {
           if (!isCardValidForRitualZone(gs, myUid, bfCard)) return;
-          const next = addToRitualZone(gs, myUid, cardId);
-          if (next !== gs) this.setState(next);
+          this.act({ t: 'ritualAdd', cardId });
           return;
         }
       }
@@ -2877,8 +2871,7 @@ export class BotGameScreen {
       const handCard = ps.hand.find(c => c.id === cardId);
       if (handCard && CARD_DEFS[handCard.defId]?.type === 'spell') {
         if (!isCardValidForRitualZone(gs, myUid, handCard)) return;
-        const next = addSpellToRitualZone(gs, myUid, cardId);
-        if (next !== gs) this.setState(next);
+        this.act({ t: 'ritualAdd', cardId });
         return;
       }
     }
@@ -3351,9 +3344,8 @@ export class BotGameScreen {
     overlay.querySelector('#btn-cultivate-confirm')?.addEventListener('click', () => {
       const yardId = (overlay.querySelector<HTMLSelectElement>('#cultivate-yard-select'))?.value ?? '';
       const sacIds = Array.from(overlay.querySelectorAll<HTMLInputElement>('.sac-being-cb:checked')).map(cb => cb.value);
-      const newState = cultivate(this.gameState, myUid, yardId, sacIds);
       overlay.remove();
-      if (newState !== this.gameState) this.setState(newState);
+      this.act({ t: 'cultivate', yardBeingId: yardId, sacrificeIds: sacIds });
     });
     overlay.querySelector('#btn-cultivate-cancel')?.addEventListener('click', () => overlay.remove());
   }
@@ -3406,9 +3398,8 @@ export class BotGameScreen {
       const spellId = (overlay.querySelector<HTMLSelectElement>('#study-spell-select'))?.value ?? '';
       const sacIds = Array.from(overlay.querySelectorAll<HTMLInputElement>('.sac-card-cb:checked')).map(cb => cb.value);
       // For spells that need a target, we'll pass undefined and let user pick later
-      const newState = study(this.gameState, myUid, spellId, sacIds);
       overlay.remove();
-      if (newState !== this.gameState) this.setState(newState);
+      this.act({ t: 'study', yardSpellId: spellId, sacrificeIds: sacIds });
     });
     overlay.querySelector('#btn-study-cancel')?.addEventListener('click', () => overlay.remove());
   }
@@ -3452,9 +3443,8 @@ export class BotGameScreen {
     overlay.querySelector('#btn-evolve-confirm')?.addEventListener('click', () => {
       const wp = parseInt((overlay.querySelector<HTMLInputElement>('#evolve-wp-input'))?.value ?? '1', 10);
       const landId = (overlay.querySelector<HTMLSelectElement>('#evolve-land-select'))?.value ?? '';
-      const newState = evolve(this.gameState, myUid, wp, landId);
       overlay.remove();
-      if (newState !== this.gameState) this.setState(newState);
+      this.act({ t: 'evolve', wp, landscapeId: landId });
     });
     overlay.querySelector('#btn-evolve-cancel')?.addEventListener('click', () => overlay.remove());
   }
@@ -3503,9 +3493,8 @@ export class BotGameScreen {
     overlay.querySelector('#btn-nourish-confirm')?.addEventListener('click', () => {
       const beingId = (overlay.querySelector<HTMLSelectElement>('#nourish-being-select'))?.value ?? '';
       const landId = (overlay.querySelector<HTMLSelectElement>('#nourish-land-select'))?.value ?? '';
-      const newState = nourish(this.gameState, myUid, beingId, landId);
       overlay.remove();
-      if (newState !== this.gameState) this.setState(newState);
+      this.act({ t: 'nourish', beingId, yardLandscapeId: landId });
     });
     overlay.querySelector('#btn-nourish-cancel')?.addEventListener('click', () => overlay.remove());
   }
@@ -3544,15 +3533,33 @@ export class BotGameScreen {
     overlay.querySelector('#btn-sac-ancient-confirm')?.addEventListener('click', () => {
       const landIds = Array.from(overlay.querySelectorAll<HTMLInputElement>('.sac-land-cb:checked')).map(cb => cb.value);
       if (landIds.length !== 2) { alert('Select exactly 2 landscapes.'); return; }
-      const newState = sacAncientAndLandscapes(this.gameState, myUid, landIds);
       overlay.remove();
-      if (newState !== this.gameState) {
-        this.setState(newState);
-        // Show discard modal after drawing
-        this.later(() => this.showDiscardModal(), 400);
-      }
+      // The discard it owes shows from the state (scheduleDiscardModal).
+      this.act({ t: 'sacAncientAndLandscapes', landscapeIds: [landIds[0], landIds[1]] });
     });
     overlay.querySelector('#btn-sac-ancient-cancel')?.addEventListener('click', () => overlay.remove());
+  }
+
+  /**
+   * The forced discard after sacAncientAndLandscapes shows while the state says
+   * the viewer owes it (`pendingDiscard`), 400 ms after the render that first
+   * finds it owed, as master showed it 400 ms after the sacrifice. A render
+   * destroys the modal; the next one schedules it again, so the discard is
+   * never lost (online it also comes back after a reload).
+   */
+  private scheduleDiscardModal(): void {
+    if (this.discardModalScheduled || !this.owesDiscard() || this.container.querySelector('#discard-overlay')) return;
+    this.discardModalScheduled = true;
+    this.later(() => {
+      this.discardModalScheduled = false;
+      if (this.destroyed || this.gameState.winner || !this.owesDiscard()) return;
+      if (!this.container.querySelector('#discard-overlay')) this.showDiscardModal();
+    }, 400);
+  }
+
+  private owesDiscard(): boolean {
+    const owed = this.ctl.state.pendingDiscard;
+    return !!owed && owed.n > 0 && owed.uid === this.currentUser.uid;
   }
 
   private showDiscardModal(): void {
@@ -3581,18 +3588,9 @@ export class BotGameScreen {
     overlay.querySelectorAll<HTMLButtonElement>('.discard-card-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         const cardId = btn.dataset.id!;
-        const curPs = getPlayerState(this.gameState, myUid);
-        const idx = curPs.hand.findIndex(c => c.id === cardId);
-        if (idx !== -1) {
-          const newHand = [...curPs.hand];
-          const discarded = newHand.splice(idx, 1)[0];
-          const newYard = [...curPs.yard, discarded];
-          const newGs = this.gameState.player1 === myUid
-            ? { ...this.gameState, p1State: { ...curPs, hand: newHand, yard: newYard } }
-            : { ...this.gameState, p2State: { ...curPs, hand: newHand, yard: newYard } };
-          overlay.remove();
-          this.setState(newGs);
-        }
+        overlay.remove();
+        // Refused (not in hand any more): the next render shows the modal again.
+        if (!this.act({ t: 'discard', cardId })) this.render();
       });
     });
   }
