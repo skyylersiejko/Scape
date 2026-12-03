@@ -1,0 +1,282 @@
+# End-to-end tests
+
+Browser tests for bot-demo, driven through `playwright-core` and the installed
+Google Chrome (`channel: 'chrome'`; nothing is downloaded). The first suite plays
+a complete single-player game against Willow and keeps a golden transcript of it,
+so that refactors can show that Play vs Willow still behaves exactly as before.
+
+```
+test/e2e/
+  README.md
+  lib/                      reusable harness (servers, Chrome, determinism, clock, console, artefacts)
+  lib/harness.e2e.test.ts   the harness's own test: two players, one server
+  sp/willow.e2e.test.ts     the Play vs Willow suite
+  sp/golden.ts              golden CLI: record | check | play
+  sp/golden/willow.json     the golden transcript (committed)
+  sp/willow/                scripted player, DOM probe, log recorder, transcript, coverage
+```
+
+## Running
+
+Run from `bot-demo/`. On the shared Mac, put `nice -n 19` in front of each.
+
+| Command | What it does |
+| --- | --- |
+| `npm run test:e2e:sp` | Play vs Willow end to end in headless Chrome (about 15 s) and compare with the golden |
+| `npm run test:e2e` | Every e2e suite (`test/e2e/**/*.e2e.test.ts`): the Willow suite and the harness's own two-player test |
+| `npm run golden:check` | Replay the golden's setup once and compare byte for byte; prints the first differences |
+| `npm run golden:record` | Play twice, require identical transcripts, then write `sp/golden/willow.json` |
+| `node test/e2e/sp/golden.ts play --seed A --seed B` | Play one game per seed and print what each covers (for choosing a seed) |
+| `npm run test:e2e:typecheck` | `tsc` over `lib/` and `sp/` (the root `tsconfig.json` covers `src/` only) |
+
+`npx vitest run` (the default config) never starts a browser. It runs the
+harness's pure unit tests (`test/e2e/**/*.unit.test.ts`) as the `e2e-helpers`
+project, next to the game's own `unit` project. Browser suites use their own
+config, `lib/vitest.e2e.config.ts`, which starts one game server for the run
+(`lib/globalSetup.ts`) and hands its URL to tests as `inject('e2eBaseURL')`.
+
+Requirements: Google Chrome installed, and a Node that strips TypeScript types
+by default (22.18+ or 23.6+; this Mac has 24), because the golden CLI runs as
+plain `node test/e2e/sp/golden.ts`.
+
+### Environment
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `E2E_PORT` | `5220` | Port of the server the harness starts (strict: fails if taken). Each agent or suite uses its own range; the harness agent's is 5220-5229. |
+| `E2E_HOST` | `127.0.0.1` | Interface the server binds. |
+| `E2E_SERVER` | `dev` | `dev`: Vite dev server in-process (no HMR, no watcher). `dist`: `vite build` into `.e2e-dist/<E2E_DIST_NAME>`, served with `vite preview`. Never builds into `dist/`, `public/bot-demo` or `build/`. |
+| `E2E_DIST_NAME` | `e2e` | Folder under `.e2e-dist/` for `dist`. |
+| `E2E_VITE_MODE` | Vite's default | Vite `--mode` for the server (e.g. an emulator mode once one exists). |
+| `E2E_BASE_URL` | unset | Use an already running server, e.g. `http://127.0.0.1:5220/bot-demo/`. `E2E_PORT` and `E2E_SERVER` are then ignored and nothing is stopped. |
+| `E2E_HEADED` | unset | `1` shows the browser window (debugging only). |
+| `E2E_SEED` | unset | Seed for `golden.ts record` / `play` when `--seed` is not given. |
+| `GOLDEN_FILE` | `test/e2e/sp/golden/willow.json` | Golden file for `golden.ts` (absolute, or relative to `bot-demo/`). Same as `--file`. |
+
+Example: `E2E_PORT=5224 E2E_SERVER=dist E2E_DIST_NAME=check nice -n 19 npm run golden:check`.
+
+## What a run controls
+
+Every game runs in a new browser context, prepared before any page loads
+(`lib/browser.ts`, `newE2EContext`):
+
+- **Fresh storage.** An empty context, so localStorage is empty and Willow
+  starts from its default model (the start screen shows `Games 0`).
+- **Seeded randomness** (`lib/determinism.ts`). An init script replaces
+  `Math.random`, `crypto.getRandomValues` and `crypto.randomUUID` before the
+  app's code runs. Each API gets its own sfc32 stream, seeded with cyrb128 of
+  the master seed and the API's name, so moving a caller from one API to another
+  (the `rng` change) does not shift what the other APIs return. The page exposes
+  `window.__e2eDeterminism` (seed and call counts). The streams are pinned in
+  `determinism.unit.test.ts`; changing them means bumping `DETERMINISM_VERSION`
+  and re-recording. Any API can be left alone (`stubs` / `determinism: false`).
+- **A paused fake clock** (`lib/clock.ts`). Playwright's clock is installed at
+  2026-01-01T00:00:00Z and paused one second later, before navigation. Nothing
+  time-based (`Date.now`, timers, `requestAnimationFrame`, `performance.now`)
+  moves until the test calls `advance(ms)`, which fires due timers in order.
+  The Willow driver advances in 100 ms steps, and 100 ms after each action, so
+  the bot's thinking delays, the turn popups and the 30 s turn timeouts happen
+  at the same virtual times on every run, however busy the machine is.
+- **A fixed page.** Viewport 1440x900 at device scale 1, locale en-US,
+  timezone UTC, service workers blocked.
+- **A hermetic network.** Only loopback hosts are served. `fonts.googleapis.com`
+  (the game's stylesheet imports two typefaces from it) gets an empty
+  stylesheet; any other host is aborted, which shows up as a `requestfailed`
+  console problem and fails the run.
+
+## The Play vs Willow suite
+
+`sp/willow.e2e.test.ts` plays one game and checks it five ways: the start
+screen and the five Ancients; a full game to a natural end (`WINS!` or
+`FINAL BLOW` in the log) within the turn limit; Return to Lobby back to the
+start screen, where Willow now counts one game; no unexpected console output;
+and the golden transcript.
+
+The game is played by `sp/willow/driver.ts` (`runWillowGame`): start screen,
+Start (or a "Play vs Willow" button, if one appears), the Ancient (Nest of Swarm
+by default), then a loop that reads the screen, asks the scripted player for
+its next input, clicks it and advances the clock. The scripted player
+(`sp/willow/policy.ts`, `POLICY_VERSION`) decides only from what the screen
+shows and is written to reach every screen the seam refactor touches: the
+Ancient, landscapes, Spike/Ignite with targets, Grow and the new-Ancient choice,
+Cancel on Willow's spells, the Wasp payment, attacks, blocks (survivors, even
+trades, chump blocks when the attack is lethal), the damage choice, and
+sacrificing a landscape. The driver gives up with a clear error after 80 turns
+or two minutes of virtual time without any change on screen.
+
+Clicks go through `lib/input.ts` (`clickVisible`): the game's action bar
+overlaps the middle of the being row, so it clicks the first point of an element
+that is not covered, as a person would.
+
+### The transcript
+
+`sp/willow/transcript.ts` defines it. It is read from the DOM only, never from
+game state:
+
+- `meta`: the setup to replay (format, seed and stubs, clock start, step sizes,
+  policy version, Ancient, turn limit);
+- `start` / `after`: the start screen before and after the game (button text,
+  Willow's stats card);
+- `turns[]`: per turn as shown on screen, who plays, the virtual time it
+  started, the phase, both sides (Will-Power, hand, deck, landscapes and how
+  many are exhausted, beings by name with their flags, graveyard, Ancient; your
+  hand by name), the scripted player's inputs, and the game-log lines of that
+  turn;
+- `end`: the game-over overlay and both sides at the end.
+
+The game shows only the last six log lines. `sp/willow/log.ts` records the log
+window of every render with a MutationObserver and stitches the windows back
+into the whole log. Log lines are normalised: the player's uid becomes `YOU`,
+Willow's becomes `WILLOW`, and card or stack ids become `#1`, `#2`, ... in order
+of first appearance (`LineNormalizer`). Ids are recognised by their known
+formats (`ci_<uuid>`, `ci_<ms>_<base36>`, `c<n>` after the rng change) and,
+whatever their format, when they were seen on screen as a card's `data-id`.
+
+### Fields the golden ignores
+
+The seam agent will route play through the reducer, and the rng agent moves the
+engine's randomness into the game state. Neither may count as a behaviour
+change, so `IGNORED_STATE_FIELDS` in `sp/willow/transcript.ts` names what the
+golden never compares:
+
+| Field | Why |
+| --- | --- |
+| `seq`, `started`, `deadline`, `timeouts`, `endReason` | reducer bookkeeping (`timeouts` only after a timeout claim) |
+| `pendingRitualPopup` | the reducer clears it before every action |
+| `rng`, `nextId` | RNG state and the card-id counter (rng) |
+
+Because the transcript is a projection of the screen, none of these is ever
+recorded, and card and stack ids compare by order of first appearance, never by
+value. `projectionViolations` finds any of these names used as a key, or a raw
+card id; the driver throws when a transcript has one, and
+`transcript.unit.test.ts` checks the committed golden with it.
+
+### The golden
+
+`sp/golden/willow.json` is the transcript of the game played with seed
+`scape-e2e-27`: a victory in 10 turns, 87 player inputs, 83 log lines, 72.2 s
+of game time. `golden:check` replays its `meta`, so the check needs no
+arguments. On a difference it prints the first differing JSON paths and writes
+`test-results/golden/willow.actual.json` and `willow.expected.json` for a full
+diff. It refuses a golden written by another `TRANSCRIPT_FORMAT`,
+`POLICY_VERSION` or `DETERMINISM_VERSION`.
+
+`sp/willow/coverage.ts` measures what a game exercises (17 features: each
+spell, the new-Ancient choice, Cancel, Wasp, blocks, both damage choices,
+sacrifice, single and all-out attacks, the Ancient, a spell at Willow, Willow's
+spells and Cancels, rituals). Seed `scape-e2e-27` covers 12. The golden's unit
+test fails if a golden covers fewer than half.
+
+### Re-recording
+
+Re-record when the game is meant to behave differently, for example after the
+rng change: the engine then draws from a state-carried sfc32 seeded from
+`crypto.getRandomValues`. The harness seeds that API too, so the game stays
+deterministic, but the same seed plays a different game.
+
+1. `npm run golden:check` shows the difference (expected).
+2. `npm run golden:record` plays the golden's own seed twice and writes the
+   golden only if both runs agree. It prints the coverage.
+3. If the coverage drops below half (9 of 17), choose another seed:
+   `node test/e2e/sp/golden.ts play --seed scape-e2e-1 --seed scape-e2e-2 ...`
+   prints the result and coverage of each, then
+   `npm run golden:record -- --seed <best>`.
+4. `npm run golden:check` twice, `npx vitest run`, and commit
+   `sp/golden/willow.json` with a message that says why it changed.
+
+To try the production build instead of the dev server, add
+`E2E_SERVER=dist`; both give the same transcript.
+
+When changing the transcript's shape, the scripted player or the injected
+randomness, bump `TRANSCRIPT_FORMAT`, `POLICY_VERSION` or `DETERMINISM_VERSION`
+and re-record.
+
+## Using the harness in a new suite
+
+Name browser suites `*.e2e.test.ts` under `test/e2e/` (e.g. `test/e2e/mp/`) and
+pure helper tests `*.unit.test.ts`. Add new folders to `lib/tsconfig.json`'s
+`include`.
+
+| Module | Exports |
+| --- | --- |
+| `lib/server.ts` | `startServer({ mode, port, host, distName, viteMode, readyTimeoutMs })` and `startServerFromEnv()` return `{ url, origin, kind, close() }`; `waitForHttpOk(url)` |
+| `lib/env.ts` | `readE2EEnv()`, `DEFAULT_E2E_PORT` |
+| `lib/browser.ts` | `launchChrome({ headless })`; `newE2EContext(browser, { determinism, clock, network, viewport })` returns `{ context, determinism, clockStart, advance(ms), newPage(label), close() }`; `newPage` returns `{ page, console }` |
+| `lib/determinism.ts` | `installDeterminism`, `resolveDeterminism`, `DEFAULT_SEED`, `DETERMINISM_VERSION` |
+| `lib/clock.ts` | `installPausedClock(context, start)`, `advance(context, ms)`, `DEFAULT_CLOCK_START` |
+| `lib/console.ts` | `ConsoleCapture` (`entries`, `problems()`, `unexpected(rules)`), `assertNoUnexpectedConsole(captures, rules)`, `KNOWN_PREEXISTING`, `formatEntry` |
+| `lib/artifacts.ts` | `saveFailureArtifacts(page, name, { console, json, error })` (screenshot, DOM, console, JSON, error into `test-results/<name>/`), `resultsDir(name)` |
+| `lib/input.ts` | `clickVisible(locator, { button, clickCount, timeout })` |
+| `lib/paths.ts` | `BOT_DEMO_DIR`, `TEST_RESULTS_DIR`, `E2E_DIST_DIR`, `VITE_CONFIG_FILE` |
+
+Two players against the same server, one browser, two isolated contexts
+(`lib/harness.e2e.test.ts` is a working version that checks the isolation):
+
+```ts
+import { inject, it } from 'vitest';
+import { launchChrome, newE2EContext } from '../lib/browser.ts';
+import { DEFAULT_CLOCK_START } from '../lib/clock.ts';
+import { assertNoUnexpectedConsole } from '../lib/console.ts';
+import { saveFailureArtifacts } from '../lib/artifacts.ts';
+
+it('two players', async () => {
+  const browser = await launchChrome();
+  try {
+    const alice = await newE2EContext(browser, { determinism: { seed: 'mp-alice' }, clock: { start: DEFAULT_CLOCK_START } });
+    const bob = await newE2EContext(browser, { determinism: { seed: 'mp-bob' }, clock: { start: DEFAULT_CLOCK_START + 60_000 } });
+    const a = await alice.newPage('alice');
+    const b = await bob.newPage('bob');
+    try {
+      await a.page.goto(inject('e2eBaseURL'));
+      await b.page.goto(inject('e2eBaseURL'));
+      // ... act, then move both clocks
+      await alice.advance(100);
+      await bob.advance(100);
+      assertNoUnexpectedConsole([a.console, b.console]);
+    } catch (e) {
+      await saveFailureArtifacts(a.page, 'mp-alice', { console: a.console, error: e });
+      await saveFailureArtifacts(b.page, 'mp-bob', { console: b.console, error: e });
+      throw e;
+    }
+  } finally {
+    await browser.close();
+  }
+});
+```
+
+Things to know:
+
+- Each context has its own clock; advance both. Code that waits on real I/O
+  (a Firebase emulator, websockets) may be simpler with `clock: false`, or with
+  regular `advance` calls while waiting.
+- Two contexts with the same seed and clock start produce the same "random"
+  values and the same `Date.now()`, so the same `guest_<ms>` uid and the same
+  UUIDs. Give each player its own seed and clock start, as above.
+- The network filter allows loopback only. If the emulators listen elsewhere,
+  pass `network: { allowHosts: [...] }`.
+- Close every browser and server you start (`finally`); `server.close()` and
+  `context.close()` are safe to call twice.
+
+## Console output that fails a run
+
+`ConsoleCapture` records everything a page reports. Problems are
+`console.error`, `console.warning`, `console.assert`, uncaught page errors,
+failed requests and HTTP statuses of 400 or more. The quiet types (`log`,
+`info`, `debug`, ...) are recorded but never fail a run; in dev mode the Vite
+client logs `[vite] connecting...` and `[vite] connected.` at debug level.
+
+The allowlist of known pre-existing problems, `KNOWN_PREEXISTING` in
+`lib/console.ts`, is empty: on `p0/base`, the 60 seeded games swept while
+choosing the golden's seed (dev server) and the golden game on the production
+build logged no warning, error, page error or failed request. To accept a new one, add a rule with an `id`, a `why` and the
+narrowest `text` (and `url`) pattern that matches it, or pass a suite's own
+rules to `assertNoUnexpectedConsole`.
+
+## Failure artefacts
+
+A failing run writes to `test-results/<name>/`: `screenshot.png` (full page),
+`page.html`, `console.txt`, `transcript.json` (with `partialLog`, the log so far),
+`flow.json` and `error.txt`. `test-results/golden/` holds the actual and
+expected transcripts of a failed check, and `play` outputs. `test-results/`,
+`.e2e-dist/` and `.vitest-cache/` are build and test output; in the Phase 0
+worktrees they are ignored through `.git/info/exclude`.

@@ -1,0 +1,10 @@
+{
+  // Type-checks the e2e harness (lib/ and sp/) with the game's compiler settings
+  // plus Node's types: npm run test:e2e:typecheck. The root tsconfig.json covers
+  // src/ only. Later suites (e.g. ../mp) add their folder to "include".
+  "extends": "../../../tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": ["./**/*.ts", "../sp/**/*.ts"]
+}

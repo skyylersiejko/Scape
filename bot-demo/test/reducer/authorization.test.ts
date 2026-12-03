@@ -10,7 +10,7 @@ import { buildRegistry, HANDLERS } from '../../src/game/actions/registry';
 import { turnHandlers } from '../../src/game/actions/turn';
 import { computeDeadline } from '../../src/game/pending';
 import {
-  P1, P2, STRANGER, T0, baseState, combatState, other, run, turnState, withStack,
+  P1, P2, STRANGER, T0, baseState, cid, combatState, other, run, turnState, withStack,
 } from './fixtures';
 
 type Situation =
@@ -77,11 +77,11 @@ const ORACLE: Record<string, { action: (turn: string) => unknown; ok: (c: Case) 
       && (role === holder || (sit === 'blocks' && role === 'N')),
   },
   declareAttackers: {
-    action: turn => ({ t: 'declareAttackers', cardIds: [`${turn}-mer`], on: true }),
+    action: turn => ({ t: 'declareAttackers', cardIds: [cid(turn, 'mer')], on: true }),
     ok: ({ sit, role, holder, mode }) => role === 'T' && sit === 'attackers' && (mode === 'local' || holder === 'T'),
   },
   declareBlockers: {
-    action: turn => ({ t: 'declareBlockers', pairs: [[`${other(turn)}-mer`, `${turn}-mer`]] }),
+    action: turn => ({ t: 'declareBlockers', pairs: [[cid(other(turn), 'mer'), cid(turn, 'mer')]] }),
     ok: ({ sit, role, holder, mode }) => role === 'N' && isBlocks(sit)
       && (mode === 'local' || (sit === 'blocks' && holder === 'N')),
   },
