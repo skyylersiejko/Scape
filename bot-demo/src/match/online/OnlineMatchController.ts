@@ -2,12 +2,8 @@
 // OnlineMatchSession, so BotGameScreen can play online. Owner during Phase 0:
 // `match-core`.
 //
-// The types below mirror seam's src/match/MatchController.ts (on p0/seam: kind,
-// viewerUid, state, now(), act(), subscribe(), dispose(), claimsTimeouts,
-// ActResult, MatchUpdate with move and noContest). That file is not on this
-// branch yet, so the class satisfies it structurally; once seam is merged,
-// integrate adds `implements MatchController` and swaps these aliases for its
-// imports.
+// It implements seam's src/match/MatchController.ts; the Online* names below
+// are aliases of seam's types, kept for this module's users.
 //
 // Construction: only once the session has a state to show. whenReady(session,
 // options) resolves the controller then, or null if the session ended first;
@@ -38,24 +34,16 @@
 //    run, race-safe through the ifSeq guard.
 import type { GameState } from '../../types';
 import type { GameAction, Uid } from '../../game/actions/types';
-import type { GameEvent } from '../../game/events';
+import type { ActResult, MatchController, MatchListener, MatchUpdate } from '../MatchController';
 import type { OnlineMatchSession } from './session';
 import type { SessionUpdate } from './types';
 
 /** seam's ActResult. */
-export type OnlineActResult =
-  | { ok: true; state: GameState; events: readonly GameEvent[] }
-  | { ok: false; reason: string };
-
+export type OnlineActResult = ActResult;
 /** seam's MatchUpdate. */
-export interface OnlineMatchUpdate {
-  readonly state: GameState;
-  readonly events: readonly GameEvent[];
-  readonly move: { readonly by: Uid; readonly action: GameAction } | null;
-  readonly noContest?: { readonly why: string };
-}
-
-export type OnlineMatchListener = (update: OnlineMatchUpdate) => void;
+export type OnlineMatchUpdate = MatchUpdate;
+/** seam's MatchListener. */
+export type OnlineMatchListener = MatchListener;
 
 /** What `attach` returns: stopped when the controller is disposed. */
 export interface OnlineMatchAttachment {
@@ -75,7 +63,7 @@ export interface OnlineMatchControllerOptions {
 /** act()'s reason when the ifSeq guard drops an input made for an older state. */
 export const MATCH_MOVED_ON = 'the match moved on';
 
-export class OnlineMatchController {
+export class OnlineMatchController implements MatchController {
   readonly kind = 'online' as const;
   readonly viewerUid: Uid;
   readonly session: OnlineMatchSession;
