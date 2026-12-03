@@ -6,8 +6,10 @@
 // are aliases of seam's types, kept for this module's users.
 //
 // Construction: only once the session has a state to show. whenReady(session,
-// options) resolves the controller then, or null if the session ended first;
-// the constructor throws before that. Usage:
+// options) resolves the controller then (after the opponent's guest name was
+// read, waiting at most nameWaitMs, 2 s by default, so a reload shows the
+// name), or null if the session ended first; the constructor throws before
+// that. Usage:
 //   const controller = await OnlineMatchController.whenReady(session, { attach });
 //   if (controller) new BotGameScreen(user, onNav, { controller, opponentName });
 //
@@ -35,7 +37,7 @@
 import type { GameState } from '../../types';
 import type { GameAction, Uid } from '../../game/actions/types';
 import type { ActResult, MatchController, MatchListener, MatchUpdate } from '../MatchController';
-import type { OnlineMatchSession } from './session';
+import { OPPONENT_NAME_WAIT_MS, type OnlineMatchSession } from './session';
 import type { SessionUpdate } from './types';
 
 /** seam's ActResult. */
@@ -58,6 +60,33 @@ export interface OnlineMatchControllerOptions {
    * true and the screen leaves timeout claims to it.
    */
   readonly attach?: (session: OnlineMatchSession) => OnlineMatchAttachment;
+  /**
+   * The longest whenReady() waits for the opponent's guest name (default
+   * OPPONENT_NAME_WAIT_MS, 2 s). The name is cosmetic: past this, the screen
+   * shows none.
+   */
+  readonly nameWaitMs?: number;
+}
+
+/** True once the session has a state to show; false if it ended first. */
+function untilState(session: OnlineMatchSession): Promise<boolean> {
+  return new Promise((resolve) => {
+    let off: () => void = () => {};
+    const check = (): boolean => {
+      if (session.state()) {
+        off();
+        resolve(true);
+        return true;
+      }
+      if (session.phase === 'ended') {
+        off();
+        resolve(false);
+        return true;
+      }
+      return false;
+    };
+    if (!check()) off = session.onChange(() => void check());
+  });
 }
 
 /** act()'s reason when the ifSeq guard drops an input made for an older state. */
@@ -96,27 +125,16 @@ export class OnlineMatchController implements MatchController {
 
   /**
    * Resolves with a controller once the session has a state to show (the seed
-   * is known), or null if the session ended before that (setup void, noreveal,
-   * an error); read `session.outcome` and `session.error` then.
+   * is known) and the opponent's guest name has been read (`session.opponent`;
+   * waiting at most `nameWaitMs` for it, counted from this call), or with null
+   * if the session ended before it had a state (setup void, noreveal, an
+   * error); read `session.outcome` and `session.error` then.
    */
-  static whenReady(session: OnlineMatchSession, options: OnlineMatchControllerOptions = {}): Promise<OnlineMatchController | null> {
-    return new Promise((resolve) => {
-      let off: () => void = () => {};
-      const check = (): boolean => {
-        if (session.state()) {
-          off();
-          resolve(new OnlineMatchController(session, options));
-          return true;
-        }
-        if (session.phase === 'ended') {
-          off();
-          resolve(null);
-          return true;
-        }
-        return false;
-      };
-      if (!check()) off = session.onChange(() => void check());
-    });
+  static async whenReady(session: OnlineMatchSession, options: OnlineMatchControllerOptions = {}): Promise<OnlineMatchController | null> {
+    const named = session.opponentNameRead(options.nameWaitMs ?? OPPONENT_NAME_WAIT_MS);
+    if (!(await untilState(session))) return null;
+    await named;
+    return new OnlineMatchController(session, options);
   }
 
   /** The latest notified state. */
