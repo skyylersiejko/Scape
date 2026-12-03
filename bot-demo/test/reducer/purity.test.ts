@@ -82,7 +82,8 @@ describe('fuzz: random actions from random players', () => {
   function randomAction(s: GameState, rand: () => number): unknown {
     const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)];
     const ids = [s.p1State, s.p2State].flatMap(ps => [...ps.hand, ...ps.battlefield].map(c => c.id));
-    const id = () => pick([...ids, 'missing']);
+    // 'c999999' is a well-formed card id that names no card.
+    const id = () => pick([...ids, 'c999999']);
     return pick([
       { t: 'advancePhase' }, { t: 'endTurn' }, { t: 'passPriority' }, { t: 'passPriority' }, { t: 'passPriority' },
       { t: 'finishBlocks' }, { t: 'claimTimeout' }, { t: 'claimTimeout' }, { t: 'claimAbandon' },
