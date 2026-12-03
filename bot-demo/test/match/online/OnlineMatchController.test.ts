@@ -12,7 +12,7 @@ import type {
   SessionPhase, SessionUpdate, SimpleResult, SubmitOptions, SubmitResult,
 } from '../../../src/match/online/types';
 import {
-  MATCH_MOVED_ON, OnlineMatchController, type OnlineMatchUpdate,
+  MATCH_MOVED_ON, OnlineMatchController, STEP_ACTIONS, type OnlineMatchUpdate,
 } from '../../../src/match/online/OnlineMatchController';
 import { OPPONENT_NAME_WAIT_MS } from '../../../src/match/online/session';
 import { buildGenesis } from '../../../src/match/online/replay';
@@ -232,23 +232,28 @@ describe('whenReady() and the opponent\'s name', () => {
 });
 
 describe('act()', () => {
-  it('submits every action with ifSeq = the seq of the state it shows, resolving after the update was notified', async () => {
+  it('submits a step-advancing move with ifSeq = the seq of the state it shows, any other move unguarded; resolves after the update was notified', async () => {
     const f = new FakeSession().playing();
     const c = control(f);
     const seen = recorder(c);
     const actor = toActOf(s0) as string;
     expect(actor).toBeTruthy();
-    for (const action of [{ t: 'advancePhase' }, { t: 'claimTimeout' }, { t: 'concede' }] as GameAction[]) {
+    expect([...STEP_ACTIONS].sort()).toEqual(['advancePhase', 'chooseDamageMode', 'claimTimeout', 'endTurn', 'finishBlocks', 'passPriority']);
+    // The fake plays these through the four moves of its log.
+    const moves: GameAction[] = [
+      { t: 'advancePhase' }, { t: 'claimTimeout' }, { t: 'declareAttackers', cardIds: ['c1'], on: true }, { t: 'concede' },
+    ];
+    for (const action of moves) {
       const seq = f.seq();
       const r = await c.act(action);
-      expect(f.submits[f.submits.length - 1]).toEqual({ action, opts: { ifSeq: seq } });
+      expect(f.submits[f.submits.length - 1]).toEqual({ action, opts: STEP_ACTIONS.has(action.t) ? { ifSeq: seq } : {} });
       expect(r).toEqual({ ok: true, state: game.states[seq + 1], events: EVENTS });
       expect(c.state).toBe(game.states[seq + 1]);
       expect(seen[seen.length - 1].state).toBe(r.ok ? r.state : null);
     }
   });
 
-  it('a double press: the second input was made for the same state, so it is dropped as "the match moved on"', async () => {
+  it('a double press of a step-advancing move: the second was made for the same state, so it is dropped as "the match moved on"', async () => {
     const f = new FakeSession().playing();
     const c = control(f);
     const seen = recorder(c);
@@ -257,6 +262,20 @@ describe('act()', () => {
     expect(second).toEqual({ ok: false, reason: MATCH_MOVED_ON });
     expect(f.submits.map((s) => s.opts)).toEqual([{ ifSeq: 0 }, { ifSeq: 0 }]);
     expect(seen).toHaveLength(1);
+  });
+
+  it('overlapping card moves apply in order; a step move made behind them, for the older state, is dropped', async () => {
+    const f = new FakeSession().playing();
+    const c = control(f);
+    const seen = recorder(c);
+    const results = await Promise.all([
+      c.act({ t: 'declareAttackers', cardIds: ['c12'], on: true }),
+      c.act({ t: 'declareAttackers', cardIds: ['c15'], on: true }),
+      c.act({ t: 'advancePhase' }),
+    ]);
+    expect(results.map((r) => (r.ok ? 'ok' : r.reason))).toEqual(['ok', 'ok', MATCH_MOVED_ON]);
+    expect(f.submits.map((s) => s.opts)).toEqual([{}, {}, { ifSeq: 0 }]);
+    expect(seen.map((u) => u.move?.action.t)).toEqual(['declareAttackers', 'declareAttackers']);
   });
 
   it('maps refusals to {ok: false, reason} and never rejects', async () => {
@@ -285,7 +304,7 @@ describe('act()', () => {
     f.playing();
     f.onSubmit = async () => ({ ok: false, code: 'illegal', reason: 'both Ancients are chosen' });
     expect(await c.act({ t: 'selectAncient', defId: 'misty_isle' })).toEqual({ ok: false, reason: 'both Ancients are chosen' });
-    expect(f.submits).toEqual([{ action: { t: 'selectAncient', defId: 'misty_isle' }, opts: { ifSeq: 0 } }]);
+    expect(f.submits).toEqual([{ action: { t: 'selectAncient', defId: 'misty_isle' }, opts: {} }]);
     expect(f.picks).toHaveLength(2);
   });
 });

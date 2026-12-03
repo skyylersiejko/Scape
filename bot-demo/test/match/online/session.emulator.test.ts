@@ -33,7 +33,7 @@ import type { SessionUpdate } from '../../../src/match/online/types';
 import { deriveSeed } from '../../../src/match/online/handshake';
 import { buildStartState, replay } from '../../../src/match/online/replay';
 import { prepareMove, stateDigest, toActOf } from '../../../src/match/online/moves';
-import { MATCH_MOVED_ON, OnlineMatchController, type OnlineMatchUpdate } from '../../../src/match/online/OnlineMatchController';
+import { MATCH_MOVED_ON, OnlineMatchController, STEP_ACTIONS, type OnlineMatchUpdate } from '../../../src/match/online/OnlineMatchController';
 import { chooseAction, legalActions, seededRandom, type Policy } from './driver';
 import {
   DB_HOST, PROJECT_ID, createPlayer, emulatorConfig, loadRules, pair, readMatch, rest, sessionFor, until, type Player,
@@ -724,14 +724,25 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
       expect(moves.every((u) => u.state.seq === moves[0].state.seq + moves.indexOf(u))).toBe(true);
     }
     expect(seenB[seenB.length - 1].state).toEqual(cA.state);
-    // A double press: the second input was made for the same state and is dropped.
+    // A double press of a step-advancing move: the second was made for the same state and is dropped.
     {
-      const actor = toActOf(cA.state);
-      const c = actor === alice.uid ? cA : cB;
-      const seen = c === cA ? seenA : seenB;
-      const action = chooseAction(c.state, actor, c.now(), rand, 'rush')!;
+      let step: { c: OnlineMatchController; action: GameAction } | null = null;
+      for (let i = 0; i < 10 && !step; i++) {
+        await inSync(sA, sB);
+        const actor = toActOf(cA.state);
+        const c = actor === alice.uid ? cA : cB;
+        const found = legalActions(c.state, actor, c.now()).find((l) => STEP_ACTIONS.has(l.action.t));
+        if (found) {
+          step = { c, action: found.action };
+        } else {
+          const r = await c.act(chooseAction(c.state, actor, c.now(), rand, 'rush')!);
+          if (!r.ok) throw new Error(r.reason);
+        }
+      }
+      if (!step) throw new Error('no step-advancing move came up');
+      const seen = step.c === cA ? seenA : seenB;
       const before = seen.length;
-      const [first, second] = await Promise.all([c.act(action), c.act(action)]);
+      const [first, second] = await Promise.all([step.c.act(step.action), step.c.act(step.action)]);
       expect(first.ok).toBe(true);
       expect(second).toEqual({ ok: false, reason: MATCH_MOVED_ON });
       expect(seen.length).toBe(before + 1);
