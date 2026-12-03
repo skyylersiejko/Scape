@@ -33,6 +33,7 @@ import {
   LIMITS,
   MATCHES_ROOT,
   PROTOCOL_VERSION,
+  QUEUE_QUERY_MAX,
   QUEUE_ROOT,
   activePath,
   isGuestName,
@@ -122,8 +123,8 @@ export interface MatchmakerOptions {
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
-/** Rows read by the queue query (the rules allow at most 100). */
-export const QUEUE_QUERY_LIMIT = 100;
+/** Rows read by the queue query: contract.ts QUEUE_QUERY_MAX, 100 (the rules allow no more). */
+export const QUEUE_QUERY_LIMIT = QUEUE_QUERY_MAX;
 /** §6.2: the newer entry of a pair initiates too once it has waited this long unclaimed (server ms). */
 export const NEWER_INITIATES_AFTER_MS = 5_000;
 /** join() gives up (phase 'error') when the entry has not been written within this time. */

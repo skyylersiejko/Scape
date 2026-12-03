@@ -9,6 +9,7 @@ import { digest } from '../../src/game/digest';
 import { createInitialGameState } from '../../src/game/engine';
 import { defaultGameConfig } from '../../src/game/pending';
 import { DIGEST_RE, LOBBY_QUERY_MAX, QUEUE_QUERY_MAX, onlineGameConfig } from '../../src/net/contract';
+import { QUEUE_QUERY_LIMIT } from '../../src/net/matchmaking';
 import { ONLINE_QUERY_LIMIT } from '../../src/net/presence';
 
 interface RulesFile {
@@ -37,7 +38,8 @@ describe('query caps', () => {
     expect(queryCaps(RULES.rules.presence['.read'])).toEqual([LOBBY_QUERY_MAX]);
   });
 
-  it('the rules cap the queue query at QUEUE_QUERY_MAX', () => {
+  it('the matchmaker asks the queue for at most what the rules allow', () => {
+    expect(QUEUE_QUERY_LIMIT).toBe(QUEUE_QUERY_MAX);
     expect(queryCaps(RULES.rules.mm.q['.read'])).toEqual([QUEUE_QUERY_MAX]);
   });
 });
