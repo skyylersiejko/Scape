@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
 // The match route's screen (OnlineMatchScreen), with fakes for the match session, the
-// controller's whenReady and the game screen: "Connecting to <opponent>…" while the
-// session joins and the handshake runs, then the game screen over the controller; why a
-// match ended or could not be joined, with Back to Lobby; and what leaving disposes at
-// every stage.
+// controller's whenReady, match-resilience and the game screen: "Connecting to
+// <opponent>…" while the session joins and the handshake runs, then the game screen over
+// the controller (with the resilience watchers attached, and the away banner on their
+// abandon view); why a match ended or could not be joined, with Back to Lobby; and what
+// leaving disposes at every stage.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Outcome } from '../../src/net/contract';
-import { OnlineMatchScreen, connectingText, endedText } from '../../src/screens/OnlineMatchScreen';
+import { OnlineMatchScreen, awayText, connectingText, endedText } from '../../src/screens/OnlineMatchScreen';
 import type { User } from '../../src/types';
 import { HOSTILE, MID, fakeContext } from './lobby-fakes';
 
@@ -63,6 +64,30 @@ const fakes = vi.hoisted(() => {
       this.disposed += 1;
       return Promise.resolve();
     }
+    serverNow(): number {
+      return NOW;
+    }
+  }
+
+  type AbandonView = { opponentOff: boolean; offSince: number | null; claimAt: number | null; willClaim: boolean };
+  const PRESENT: AbandonView = { opponentOff: false, offSince: null, claimAt: null, willClaim: false };
+
+  /** attachResilience's result: the test sets the abandon view and it notifies. */
+  class FakeResilience {
+    private current = { turn: {}, abandon: PRESENT };
+    readonly listeners = new Set<() => void>();
+    view() {
+      return this.current;
+    }
+    subscribe(listener: () => void): () => void {
+      this.listeners.add(listener);
+      return () => void this.listeners.delete(listener);
+    }
+    set(abandon: AbandonView): void {
+      this.current = { ...this.current, abandon };
+      for (const listener of [...this.listeners]) listener();
+    }
+    dispose(): void {}
   }
 
   class FakeController {
@@ -97,17 +122,31 @@ const fakes = vi.hoisted(() => {
     /** whenReady() resolves with what the test passes to ready.resolve(). */
     ready: deferred<FakeController | null>(),
     readyCalls: 0,
+    /** whenReady()'s options. */
+    readyOptions: null as { attach?: (session: unknown) => unknown } | null,
+    /** attachResilience() calls, with what each returned. */
+    attached: [] as Array<{ session: unknown; options: unknown; resilience: FakeResilience }>,
   };
-  return { state, deferred, FakeSession, FakeController, FakeGame };
+  /** The fake server clock. */
+  const NOW = 1_000_000;
+  return { state, deferred, FakeSession, FakeController, FakeGame, FakeResilience, PRESENT, NOW };
 });
 
 vi.mock('../../src/match/online/session', () => ({ OnlineMatchSession: fakes.FakeSession }));
 vi.mock('../../src/match/online/OnlineMatchController', () => ({
   OnlineMatchController: {
-    whenReady: () => {
+    whenReady: (_session: unknown, options: { attach?: (session: unknown) => unknown }) => {
       fakes.state.readyCalls += 1;
+      fakes.state.readyOptions = options;
       return fakes.state.ready.promise;
     },
+  },
+}));
+vi.mock('../../src/match/online/resilience', () => ({
+  attachResilience: (session: unknown, options: unknown) => {
+    const resilience = new fakes.FakeResilience();
+    fakes.state.attached.push({ session, options, resilience });
+    return resilience;
   },
 }));
 vi.mock('../../src/screens/BotGameScreen', () => ({ BotGameScreen: fakes.FakeGame }));
@@ -132,6 +171,8 @@ beforeEach(() => {
   fakes.state.games.length = 0;
   fakes.state.ready = fakes.deferred();
   fakes.state.readyCalls = 0;
+  fakes.state.readyOptions = null;
+  fakes.state.attached.length = 0;
 });
 
 afterEach(() => {
@@ -169,11 +210,16 @@ describe('OnlineMatchScreen', () => {
   });
 
   it('ready: the game screen takes over with the controller and the name; its lobby button replaces the route', async () => {
-    const { navigate, session } = open();
+    const { ctx, navigate, session } = open();
     session.opponent = { uid: 'opp1', name: 'Guest-2042' };
     session.started.resolve();
     await flush();
     expect(fakes.state.readyCalls).toBe(1);
+    // The controller attaches match-resilience's watchers, with the client.
+    const attach = fakes.state.readyOptions?.attach;
+    expect(attach).toBeTypeOf('function');
+    expect(attach!(session)).toBe(fakes.state.attached[0].resilience);
+    expect(fakes.state.attached).toMatchObject([{ session, options: { client: ctx.client } }]);
     const controller = new fakes.FakeController();
     fakes.state.ready.resolve(controller);
     await flush();
@@ -202,6 +248,34 @@ describe('OnlineMatchScreen', () => {
     expect(session.disposed).toBe(0);
     expect(controller.disposed).toBe(0);
     expect(session.listenerCount()).toBe(0);
+  });
+
+  it('the away banner counts down to the abandon claim while the opponent is off', async () => {
+    const { session } = open();
+    session.opponent = { uid: 'opp1', name: 'Guest-2042' };
+    session.started.resolve();
+    await flush();
+    // The controller attaches once the session plays, here (a resume) before it is ready.
+    fakes.state.readyOptions!.attach!(session);
+    const resilience = fakes.state.attached[0].resilience;
+    fakes.state.ready.resolve(new fakes.FakeController());
+    await flush();
+    const banner = $('#match-opponent-away')!;
+    expect(banner.hidden).toBe(true);
+
+    const away = { opponentOff: true, offSince: fakes.NOW - 1000, claimAt: fakes.NOW + 30_000, willClaim: true };
+    resilience.set(away);
+    expect(banner.hidden).toBe(false);
+    expect(banner.textContent).toBe('Guest-2042 left the match. You win in 30s unless they come back.');
+    resilience.set({ ...away, willClaim: false }); // e.g. this client went offline: no claim to count down to
+    expect(banner.hidden).toBe(true);
+    resilience.set(away);
+    expect(banner.hidden).toBe(false);
+    resilience.set(fakes.PRESENT); // back
+    expect(banner.hidden).toBe(true);
+
+    screen!.destroy();
+    expect(resilience.listeners.size).toBe(0);
   });
 
   it('a name not read yet: the game screen says Opponent', async () => {
@@ -270,6 +344,11 @@ describe('the match panel texts', () => {
   it('connecting', () => {
     expect(connectingText(null)).toBe('Connecting to your opponent…');
     expect(connectingText('Guest-2042')).toBe('Connecting to Guest-2042…');
+  });
+
+  it('away', () => {
+    expect(awayText('Guest-2042', 90)).toBe('Guest-2042 left the match. You win in 90s unless they come back.');
+    expect(awayText(null, 0)).toBe('Your opponent left the match. You win in 0s unless they come back.');
   });
 
   it('ended before a state: errors, no contest and setup forfeits', () => {
