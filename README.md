@@ -11,7 +11,7 @@ Scape is a digital card game. This repository holds three parts that ship togeth
 Live site: https://scape-fc6ca.web.app (Firebase Hosting, project `scape-fc6ca`).
 
 ## Requirements
-- Node 24.14.0 (`nvm use` reads `.nvmrc`; Vite 7 needs Node 20.19 or newer) and npm 11. macOS for the release script.
+- Node 24.14.0 (`nvm use` reads `.nvmrc`) and npm 11. Vite 7 needs Node 20.19+ or 22.12+, and the desktop build needs 22.12+. macOS for the release script.
 - The website needs `NODE_OPTIONS=--openssl-legacy-provider` on modern Node; the npm scripts set it.
 
 ## Setup
@@ -27,13 +27,15 @@ Live site: https://scape-fc6ca.web.app (Firebase Hosting, project `scape-fc6ca`)
     npm run build:all
 Builds the game into `public/bot-demo/`, then the website into `build/`. Build output is not committed. The website's webpack file names include content hashes that depend on the folder the build runs in, so builds from different folders produce the same code under different file names.
 
+If `CI` is set (for example in GitHub Actions), run `env -u CI npm run build:all`: Create React App 3 turns the website's existing lint warnings into errors when `CI` is set.
+
 ## Deploy the website (owner only)
 `env -u CI npx --yes firebase-tools@15.38.0 deploy --only hosting --project scape-fc6ca` runs `npm run build:all` first (`predeploy` in `firebase.json`). `./release.sh <x.y.z> --notes <file> --deploy` does the same after a release.
 
 ## Release the desktop app
     ./release.sh --check 1.3.2
-    ./release.sh 1.3.2 --notes path/to/notes.md
-See the header of `release.sh`. New installers are published at https://github.com/skyylersiejko/Scape/releases. Installers up to v1.3.1 stay at https://github.com/skyylersiejko/scape_simple/releases, and the site links there until the first release from this repository.
+    ./release.sh 1.3.2 --notes ~/scape-release-notes-1.3.2.md
+Keep the notes file outside the checkout: an untracked file inside it fails the script's clean-tree check. If a step fails, the script prints the commands that undo or finish the release. See the header of `release.sh`. New installers are published at https://github.com/skyylersiejko/Scape/releases. Installers up to v1.3.1 stay at https://github.com/skyylersiejko/scape_simple/releases, and the site links there until the first release from this repository.
 
 ## History
 This repository continues https://github.com/skyylersiejko/scape_simple (archived December 2026) with its full history and tags.
@@ -43,5 +45,5 @@ This repository continues https://github.com/skyylersiejko/scape_simple (archive
 - The tag `archive/scape_simple-main` keeps the unrelated first commit of scape_simple's `main` branch.
 
 ## Known issues
-- Installers are not code-signed or notarized, so macOS Gatekeeper and Windows SmartScreen show warnings. The Mac DMG targets the build machine's architecture (Apple silicon).
+- The installers are not notarized. The Mac app carries only the build Mac's Apple Development signature (not a Developer ID), so macOS Gatekeeper warns. The Windows installer is unsigned, so Windows SmartScreen warns. The Mac DMG targets the build machine's architecture (Apple silicon).
 - There are no automated tests yet.
