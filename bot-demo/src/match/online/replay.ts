@@ -11,7 +11,7 @@ import type { Uid } from '../../game/actions/types';
 import type { GameEvent } from '../../game/events';
 import {
   ANCIENT_IDS, LIMITS, actionEntries, isDigest, onlineGameConfig,
-  type DisputeWhy, type MatchHead, type ResultClaim,
+  type DisputeWhy, type Limits, type MatchHead, type ResultClaim,
 } from '../../net/contract';
 import { stateDigest, toActOf, whyOf } from './moves';
 import type { AppliedMove, Finding, GenesisInputs } from './types';
@@ -29,6 +29,12 @@ export interface StartState {
   readonly digest: string;
   /** toActOf(S0): the start marker's toAct. */
   readonly toAct: Uid;
+  /**
+   * S0's server time: the later pick's `at`. The start marker is written with
+   * the second pick or after it, so this is at or before the marker's `at`.
+   * Entry 1's turn check measures from it (§6.6).
+   */
+  readonly at: number;
 }
 
 export type StartResult = ({ readonly ok: true } & StartState) | { readonly ok: false; readonly reason: string };
@@ -73,7 +79,7 @@ export function buildStartState(g: GenesisInputs): StartResult {
     const s0: GameState = { ...second.state, deadline: computeDeadline(second.state, { now: later, online: true }) };
     const toAct = toActOf(s0);
     if (toAct === '') return { ok: false, reason: 'nobody acts first' };
-    return { ok: true, genesis, state: s0, digest: stateDigest(s0), toAct };
+    return { ok: true, genesis, state: s0, digest: stateDigest(s0), toAct, at: later };
   } catch (e) {
     return { ok: false, reason: `start state: ${e instanceof Error ? e.message : String(e)}` };
   }
@@ -101,13 +107,45 @@ export type EntryResult = { readonly ok: true; readonly applied: AppliedEntry } 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const finding = (seq: number, why: DisputeWhy, detail: string): EntryResult => ({ ok: false, finding: { seq, why, detail } });
 
+/** What the turn check of entry n needs besides the state before it (§6.6 step 3). */
+export interface TurnClock {
+  /** Server time of entry n - 1; for entry 1, StartState.at. */
+  readonly prevAt: number;
+  /** The rules' window for the waiting player's claimTimeout (limits.turnMs). */
+  readonly turnMs: number;
+}
+
+/**
+ * §6.6 step 3: the rules' writer check (§4.7) against the replayed state, which
+ * no head can falsify. The writer of entry `move.seq` must be toActOf(state),
+ * the state before it, except for concede (either player), claimAbandon (the
+ * rules check presence) and a claimTimeout by the waiting player at least
+ * `turnMs` after the previous entry. The rules measure that window from head.at,
+ * which is entry n - 1's `at`, or for entry 1 the start marker's `at` (at or
+ * after StartState.at), so no honest log fails it. After the game has ended,
+ * applyAction refuses every entry instead. Null when it checks out.
+ */
+export function checkTurn(state: GameState, move: Pick<AppliedMove, 'seq' | 'by' | 'action' | 'at'>, clock: TurnClock): Finding | null {
+  const toAct = toActOf(state);
+  const t = move.action.t;
+  if (toAct === '' || move.by === toAct || t === 'concede' || t === 'claimAbandon') return null;
+  if (t !== 'claimTimeout') return { seq: move.seq, why: 'toAct', detail: `${t} by ${move.by}, but ${toAct} is to act` };
+  const waited = move.at - clock.prevAt;
+  if (waited >= clock.turnMs) return null;
+  return {
+    seq: move.seq,
+    why: 'toAct',
+    detail: `claimTimeout by ${move.by}, ${waited} ms after the previous entry; the waiting player needs ${clock.turnMs} ms`,
+  };
+}
+
 /**
  * Checks and applies log entry `n` (the raw value read from actions/{actionKey(n)})
- * on `state`, CONTRACT.md §6.6 steps 1-4: the entry's shape, its payload
- * (decodeAction, `t` agreeing), legality (applyAction with ctx.now = the entry's
- * server `at`), and its digest.
+ * on `state`, CONTRACT.md §6.6 steps 1-5: the entry's shape, its payload
+ * (decodeAction, `t` agreeing), its writer (checkTurn with `clock`), legality
+ * (applyAction with ctx.now = the entry's server `at`), and its digest.
  */
-export function applyEntry(state: GameState, n: number, raw: unknown): EntryResult {
+export function applyEntry(state: GameState, n: number, raw: unknown, clock: TurnClock): EntryResult {
   if (!isObject(raw)) return finding(n, 'parse', 'the entry is not an object');
   const { by, at, h, t, a } = raw;
   if (raw.n !== n) return finding(n, 'parse', `entry n ${String(raw.n)} at seq ${n}`);
@@ -118,14 +156,14 @@ export function applyEntry(state: GameState, n: number, raw: unknown): EntryResu
   if (!decoded.ok) return finding(n, 'parse', `payload: ${decoded.reason}`);
   const action = decoded.action;
   if (action.t !== t) return finding(n, 'parse', `entry t ${String(t)} but payload ${action.t}`);
+  const move: AppliedMove = { seq: n, by, action, at };
+  const turn = checkTurn(state, move, clock);
+  if (turn) return { ok: false, finding: turn };
   const applied = applyAction(state, by, action, { now: at, online: true });
   if (!applied.ok) return finding(n, 'illegal', `${action.t} by ${by}: ${applied.reason}`);
   const d = stateDigest(applied.state);
   if (d !== h) return finding(n, 'digest', `digest ${d}, entry says ${h}`);
-  return {
-    ok: true,
-    applied: { move: { seq: n, by, action, at }, state: applied.state, events: applied.events, digest: d },
-  };
+  return { ok: true, applied: { move, state: applied.state, events: applied.events, digest: d } };
 }
 
 /** At the tip (`seq === head.seq`, seq >= 1): head.toAct must be toActOf(state) (§6.6). Null when it checks out. */
@@ -158,6 +196,10 @@ export function checkClaim(
 }
 
 export interface ReplayOptions {
+  /** S0's server time (StartState.at): entry 1's turn check measures from it. */
+  readonly startAt: number;
+  /** The rules' limits (turnMs, for the turn check). Defaults to LIMITS; tests pass TEST_LIMITS. */
+  readonly limits?: Pick<Limits, 'turnMs'>;
   /** Check the tip against this head: toAct once the replay reaches head.seq. */
   readonly head?: MatchHead | null;
   /** Check this log-based claim once the replay reaches claim.seq. */
@@ -185,13 +227,14 @@ export interface ReplayResult {
 
 /**
  * Rebuilds a match from its start state S0 (buildStartState) and its log,
- * checking every entry (§6.6). `log` is the `actions` node as read with val(),
- * or its actionEntries() pairs. Entries are applied for n = 1, 2, … with no gaps;
- * the replay stops at the first gap without a finding (later entries may still
- * be on their way). Pure: match-resilience uses it for reload and rejoin, and
- * a fresh client reaches the same state and digest as the players.
+ * checking every entry (§6.6), its writer included. `log` is the `actions` node
+ * as read with val(), or its actionEntries() pairs. Entries are applied for
+ * n = 1, 2, … with no gaps; the replay stops at the first gap without a finding
+ * (later entries may still be on their way). Pure: match-resilience uses it for
+ * reload and rejoin, and a fresh client reaches the same state and digest as
+ * the players.
  */
-export function replay(start: GameState, log: unknown, opts: ReplayOptions = {}): ReplayResult {
+export function replay(start: GameState, log: unknown, opts: ReplayOptions): ReplayResult {
   const pairs = Array.isArray(log) ? (log as Array<[number, unknown]>) : actionEntries(log);
   const byN = new Map<number, unknown>();
   for (const [n, v] of pairs) if (!byN.has(n)) byN.set(n, v);
@@ -209,9 +252,12 @@ export function replay(start: GameState, log: unknown, opts: ReplayOptions = {})
     if (claim && typeof claim.seq === 'number' && claim.seq === seq) return checkClaim(state, claim, opts.head);
     return null;
   };
+  const turnMs = (opts.limits ?? LIMITS).turnMs;
+  let prevAt = opts.startAt;
   for (let n = 1; n <= upTo && byN.has(n); n++) {
-    const r = applyEntry(state, n, byN.get(n));
+    const r = applyEntry(state, n, byN.get(n), { prevAt, turnMs });
     if (!r.ok) return done(r.finding);
+    prevAt = r.applied.move.at;
     state = r.applied.state;
     seq = n;
     digests.push(r.applied.digest);
