@@ -1371,7 +1371,8 @@ export function removeFromRitualZone(state: GameState, uid: string, cardId: stri
   const battlefield = [...ps.battlefield, { ...card, exhausted: false }];
   let next = setPlayerState(state, uid, { ...ps, battlefield, ritualZone });
   next = addLog(next, `${uid} returned a Landscape from the Ritual Zone to the battlefield.`);
-  return next;
+  // A tenth landscape back on the battlefield wins at once (rule C4, owner, 3 Dec 2026).
+  return checkWinConditions(next);
 }
 
 // ─── Ritual Sequence Definitions ────────────────────────────────────────────
