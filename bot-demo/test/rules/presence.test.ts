@@ -47,6 +47,17 @@ describe.skipIf(!DB_EMU)('presence/{uid} (lobby presence)', () => {
       expect(await s.get(row(u))).toMatchObject({ on: false, st: 'queue', n: 'Guest-1234' });
     });
 
+    it('allowed (a known limit): a partial update without `at` keeps the old `at`', async () => {
+      // No rule here may compare two fields of the row (the onDisconnect finding,
+      // tools/rules/README.md), so `at` is checked only when it is written.
+      // Nothing that guards a write reads lobby presence `at`.
+      const u = uid('p');
+      const old = Date.now() - SKEW;
+      await s.put(row(u), { ...presenceValue(true), st: 'lobby', at: old });
+      await assertSucceeds(s.as(u).ref(row(u)).update({ st: 'queue' }));
+      expect(await s.get(row(u))).toMatchObject({ st: 'queue', at: old });
+    });
+
     it('denied: another user, and an unauthenticated client', async () => {
       const u = uid('p');
       await assertFails(s.as(uid('x')).ref(row(u)).set(presenceValue(true)));
