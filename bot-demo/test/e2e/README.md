@@ -61,6 +61,7 @@ plain `node test/e2e/sp/golden.ts`.
 | `E2E_HEADED` | unset | `1` shows the browser window (debugging only). |
 | `E2E_SEED` | unset | Seed for `golden.ts record` / `play` when `--seed` is not given. |
 | `GOLDEN_FILE` | `test/e2e/sp/golden/willow.json` | Golden file for `golden.ts` (absolute, or relative to `bot-demo/`). Same as `--file`. |
+| `E2E_MP_PROJECT`, `E2E_MP_SHORT_PROJECT`, `E2E_INTEGRATE_PROJECT` | see [Online (two browsers)](#online-two-browsers) | The project, and so the database namespace, of each online script. |
 
 Example: `E2E_PORT=5224 E2E_SERVER=dist E2E_DIST_NAME=check nice -n 19 npm run golden:check`.
 
@@ -82,14 +83,24 @@ suites also check `VITE_FB_LIMITS`) and skips itself otherwise, so a plain
 (`src/net/limits.ts`) and must match the rules the suite loads, so each build has its
 own script:
 
-| Command | Suites | Project | Limits (app and rules) | Port |
+| Command | Suites | Project: variable (default) | Limits (app and rules) | Port |
 | --- | --- | --- | --- | --- |
-| `npm run test:e2e:mp` | `mp/natural-end`, `mp/cheat` | `demo-scape-e2e` | production (`database.rules.json`) | 5330 |
-| `npm run test:e2e:mp:short` | `mp/abandon`, `mp/afk`, `mp/stale-lock` | `demo-scape-e2e-short` | `VITE_FB_LIMITS=e2e`: `E2E_LIMITS`, rules built from them | 5333 |
-| `npm run test:e2e:integrate` | `integrate/` | `demo-scape-integrate` | production (`VITE_FB_LIMITS` set empty) | 5342 |
+| `npm run test:e2e:mp` | `mp/natural-end`, `mp/cheat` | `E2E_MP_PROJECT` (`demo-scape-e2e`) | production (`database.rules.json`) | 5330 |
+| `npm run test:e2e:mp:short` | `mp/abandon`, `mp/afk`, `mp/stale-lock` | `E2E_MP_SHORT_PROJECT` (`demo-scape-e2e-short`) | `VITE_FB_LIMITS=e2e`: `E2E_LIMITS`, rules built from them | 5333 |
+| `npm run test:e2e:integrate` | `integrate/` | `E2E_INTEGRATE_PROJECT` (`demo-scape-integrate`) | production (`VITE_FB_LIMITS` set empty) | 5342 |
 
-`E2E_PORT` picks another port, e.g. `E2E_PORT=5345 nice -n 19 npm run test:e2e:integrate`.
-Run one script at a time: two runs of a script clear each other's namespace, and the
+`E2E_PORT` picks another port. The project variables pick another project, and so
+another namespace: the script passes the project to the app as `VITE_FB_PROJECT_ID`,
+and the suites read the same variable. A project must match
+`^demo-scape-[a-z0-9-]{1,34}$`, or the suites refuse to load. Unset or empty means the
+default. Every suite clears its namespace, so runners that share the emulator each use
+their own projects and ports, e.g.
+
+```sh
+E2E_MP_PROJECT=demo-scape-integrate-e2e E2E_PORT=5346 nice -n 19 npm run test:e2e:mp
+```
+
+Two runs in one project clear each other's data. Run your scripts one at a time: the
 shared emulator can drop a namespace when many connections write at once.
 
 ## What a run controls

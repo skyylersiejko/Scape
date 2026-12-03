@@ -3,8 +3,8 @@ import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { E2E_LIMITS } from '../../../src/net/limits.ts';
 import { launchChrome } from '../lib/browser.ts';
 import {
-  AUTH_USER_KEY, Namespace, assertConsole, backToLobby, hash, lobbyPhase, matchRoute, matchView, press, reopen, startMatch,
-  suiteEnabled, text, until, winTitle, withPlayers, type Player,
+  AUTH_USER_KEY, Namespace, assertConsole, backToLobby, hash, lobbyPhase, matchRoute, matchView, mpProject, press,
+  reopen, startMatch, suiteEnabled, text, until, winTitle, withPlayers, type Player,
 } from './harness.ts';
 
 /**
@@ -30,7 +30,7 @@ import {
  *     nice -n 19 npx vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/mp/stale-lock
  */
 
-const PROJECT = 'demo-scape-e2e-short';
+const PROJECT = mpProject('e2e');
 const ENABLED = suiteEnabled(PROJECT, 'e2e');
 const L = E2E_LIMITS;
 

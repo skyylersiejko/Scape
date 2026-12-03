@@ -37,6 +37,37 @@ const OPEN_RULES = JSON.stringify({
 /** Which build and rules a suite needs: production LIMITS, or E2E_LIMITS (VITE_FB_LIMITS=e2e). */
 export type LimitsKind = 'production' | 'e2e';
 
+/** What a project override must be: a demo- project, so it can never name a real one. */
+const PROJECT_ID_RE = /^demo-scape-[a-z0-9-]{1,34}$/;
+
+/**
+ * The project, and so the namespace, a suite runs in: the environment variable
+ * `variable` when it is set, else `fallback`. Runners that share the emulator
+ * each set their own, so no suite clears another runner's namespace. The npm
+ * scripts pass the same value to the app as VITE_FB_PROJECT_ID, so suiteEnabled()
+ * still matches. Throws, so the suite refuses to load, on anything but a
+ * demo-scape- project id.
+ */
+export function projectFromEnv(variable: string, fallback: string): string {
+  const value = process.env[variable];
+  if (value === undefined || value === '') return fallback;
+  if (!PROJECT_ID_RE.test(value)) {
+    throw new Error(`${variable} must be a demo-scape- project id (${PROJECT_ID_RE.source}), not ${JSON.stringify(value)}`);
+  }
+  return value;
+}
+
+/**
+ * The project of the mp suites built for these limits: E2E_MP_PROJECT (default
+ * demo-scape-e2e) for the production ones, E2E_MP_SHORT_PROJECT (default
+ * demo-scape-e2e-short) for the E2E_LIMITS ones.
+ */
+export function mpProject(kind: LimitsKind): string {
+  return kind === 'e2e'
+    ? projectFromEnv('E2E_MP_SHORT_PROJECT', 'demo-scape-e2e-short')
+    : projectFromEnv('E2E_MP_PROJECT', 'demo-scape-e2e');
+}
+
 /**
  * True when this run serves the build the suite was written for: the suite's
  * project, emulator mode, and VITE_FB_LIMITS=e2e for the short-limits suites

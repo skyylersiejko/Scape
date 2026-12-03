@@ -5,7 +5,8 @@ import type { ActionEntry, MatchPresenceValue } from '../../../src/net/contract.
 import { E2E_LIMITS } from '../../../src/net/limits.ts';
 import { launchChrome } from '../lib/browser.ts';
 import {
-  Namespace, assertConsole, awayShown, backToLobby, startMatch, suiteEnabled, text, until, winTitle, withPlayers,
+  Namespace, assertConsole, awayShown, backToLobby, mpProject, startMatch, suiteEnabled, text, until, winTitle,
+  withPlayers,
 } from './harness.ts';
 
 /**
@@ -26,7 +27,7 @@ import {
  *     nice -n 19 npx vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/mp/abandon
  */
 
-const PROJECT = 'demo-scape-e2e-short';
+const PROJECT = mpProject('e2e');
 const ENABLED = suiteEnabled(PROJECT, 'e2e');
 const L = E2E_LIMITS;
 /** Server stamps vs. the claimer's estimate of server time, and the claim's own round trip. */

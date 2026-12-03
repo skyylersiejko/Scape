@@ -5,7 +5,7 @@ import type { ActionEntry } from '../../../src/net/contract.ts';
 import { E2E_LIMITS } from '../../../src/net/limits.ts';
 import { launchChrome } from '../lib/browser.ts';
 import {
-  Namespace, assertConsole, backToLobby, startMatch, suiteEnabled, until, views, winTitle, withPlayers,
+  Namespace, assertConsole, backToLobby, mpProject, startMatch, suiteEnabled, until, views, winTitle, withPlayers,
 } from './harness.ts';
 import { eventsOf, rebuild } from './replay.ts';
 
@@ -29,7 +29,7 @@ import { eventsOf, rebuild } from './replay.ts';
  *     nice -n 19 npx vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/mp/afk
  */
 
-const PROJECT = 'demo-scape-e2e-short';
+const PROJECT = mpProject('e2e');
 const ENABLED = suiteEnabled(PROJECT, 'e2e');
 const L = E2E_LIMITS;
 

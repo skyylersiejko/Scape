@@ -7,6 +7,7 @@ import { saveFailureArtifacts } from '../lib/artifacts.ts';
 import { launchChrome, newE2EContext, type E2EContext, type E2EPage } from '../lib/browser.ts';
 import { assertNoUnexpectedConsole, formatEntry, type ConsoleCapture } from '../lib/console.ts';
 import { clickVisible } from '../lib/input.ts';
+import { projectFromEnv } from '../mp/harness.ts';
 
 /**
  * The online lobby and match wired into the app (Phase 0, `integrate`): two real browsers, the
@@ -34,14 +35,15 @@ import { clickVisible } from '../lib/input.ts';
  * E2E_LIMITS (abandonMs 3 s).
  *
  * Browsers start one after another, two at a time (the shared emulator can drop a namespace
- * when many connections write at once). Runs only against project demo-scape-integrate, which
- * it clears; the open rules are put back afterwards. From bot-demo/:
+ * when many connections write at once). Runs only against project demo-scape-integrate, or the
+ * demo-scape- project E2E_INTEGRATE_PROJECT names, which it clears; the open rules are put
+ * back afterwards. From bot-demo/:
  *   nice -n 19 npm run test:e2e:integrate
- * which sets VITE_FB_PROJECT_ID=demo-scape-integrate, VITE_FB_LIMITS empty (production limits)
- * and E2E_VITE_MODE=emulator, on port 5342 unless E2E_PORT says otherwise.
+ * which sets VITE_FB_PROJECT_ID to that project, VITE_FB_LIMITS empty (production limits) and
+ * E2E_VITE_MODE=emulator, on port 5342 unless E2E_PORT says otherwise.
  */
 
-const PROJECT = 'demo-scape-integrate';
+const PROJECT = projectFromEnv('E2E_INTEGRATE_PROJECT', 'demo-scape-integrate');
 const NAMESPACE = `${PROJECT}-default-rtdb`;
 const DB_HOST = process.env.FIREBASE_DATABASE_EMULATOR_HOST ?? '127.0.0.1:9000';
 const AUTH_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? '127.0.0.1:9099';

@@ -4,7 +4,7 @@ import { LIMITS } from '../../../src/net/contract.ts';
 import { launchChrome } from '../lib/browser.ts';
 import { newSeat, playToTheEnd, PROBE_SCRIPT, snapshot, type Seat } from './duel.ts';
 import {
-  Namespace, assertConsole, backToLobby, matchView, meetInLobby, pageLimits, pickAncients, suiteEnabled,
+  Namespace, assertConsole, backToLobby, matchView, meetInLobby, mpProject, pageLimits, pickAncients, suiteEnabled,
   text, until, views, winTitle, withPlayers,
 } from './harness.ts';
 import { eventsOf, rebuild } from './replay.ts';
@@ -30,7 +30,7 @@ import { eventsOf, rebuild } from './replay.ts';
  *     nice -n 19 npx vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/mp/natural-end
  */
 
-const PROJECT = 'demo-scape-e2e';
+const PROJECT = mpProject('production');
 const ENABLED = suiteEnabled(PROJECT, 'production');
 const NATURAL_ENDS = ['life', 'landscapes', 'imagination', 'finalBlow', 'win'];
 

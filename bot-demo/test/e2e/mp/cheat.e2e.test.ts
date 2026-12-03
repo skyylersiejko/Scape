@@ -12,7 +12,7 @@ import {
 import { launchChrome } from '../lib/browser.ts';
 import {
   DB_HOST, NO_CONTEST_WARNING, Namespace, assertConsole, awayShown, backToLobby, matchView, noContestShown, reopen,
-  rulesText, startMatch, suiteEnabled, text, until, views, withPlayers, type Player,
+  mpProject, rulesText, startMatch, suiteEnabled, text, until, views, withPlayers, type Player,
 } from './harness.ts';
 import { rebuild } from './replay.ts';
 
@@ -41,7 +41,7 @@ import { rebuild } from './replay.ts';
  *     nice -n 19 npx vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/mp/cheat
  */
 
-const PROJECT = 'demo-scape-e2e';
+const PROJECT = mpProject('production');
 const ENABLED = suiteEnabled(PROJECT, 'production');
 const SERVER_TIMESTAMP = { '.sv': 'timestamp' };
 
