@@ -14,6 +14,7 @@ import type {
 import {
   MATCH_MOVED_ON, OnlineMatchController, type OnlineMatchUpdate,
 } from '../../../src/match/online/OnlineMatchController';
+import { OPPONENT_NAME_WAIT_MS } from '../../../src/match/online/session';
 import { buildGenesis } from '../../../src/match/online/replay';
 import { toActOf } from '../../../src/match/online/moves';
 import { A, META, MID, SEED, playLog, start } from './fixtures';
@@ -43,6 +44,9 @@ class FakeSession {
     return { ok: true, seq, state, events: EVENTS };
   };
   onPick: (defId: AncientId) => Promise<SimpleResult> = async () => ({ ok: true });
+  /** What opponentNameRead() resolves with; the default has the name already read. */
+  nameRead: Promise<string | null> = Promise.resolve('Fern');
+  readonly nameWaits: number[] = [];
   private queue: Promise<unknown> = Promise.resolve();
   private readonly updates = new Set<(u: SessionUpdate) => void>();
   private readonly changes = new Set<() => void>();
@@ -74,6 +78,10 @@ class FakeSession {
   pick(defId: AncientId): Promise<SimpleResult> {
     this.picks.push(defId);
     return this.onPick(defId);
+  }
+  opponentNameRead(timeoutMs?: number): Promise<string | null> {
+    this.nameWaits.push(timeoutMs ?? -1);
+    return this.nameRead;
   }
   async dispose(): Promise<void> {
     this.disposed += 1;
@@ -146,6 +154,46 @@ describe('construction', () => {
     expect(c.viewerUid).toBe(A);
     expect(c.now()).toBe(1_234_567);
     expect(c.claimsTimeouts).toBe(false);
+  });
+});
+
+describe('whenReady() and the opponent\'s name', () => {
+  it('resolves once the state is there and the name has been read (bounded by nameWaitMs, 2 s by default)', async () => {
+    const f = new FakeSession();
+    f.current = null;
+    f.phase = 'handshake';
+    let named: (name: string | null) => void = () => {};
+    f.nameRead = new Promise((resolve) => {
+      named = resolve;
+    });
+    let ready: OnlineMatchController | null | undefined;
+    void OnlineMatchController.whenReady(asSession(f)).then((c) => {
+      ready = c;
+    });
+    expect(f.nameWaits).toEqual([OPPONENT_NAME_WAIT_MS]);
+    f.current = genesis;
+    f.phase = 'picking';
+    f.change();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(ready).toBeUndefined();
+    named('Fern');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(ready).toBeInstanceOf(OnlineMatchController);
+
+    const g = new FakeSession();
+    await OnlineMatchController.whenReady(asSession(g), { nameWaitMs: 250 });
+    expect(g.nameWaits).toEqual([250]);
+  });
+
+  it('a session that ends before it has a state: null at once, without waiting for the name', async () => {
+    const f = new FakeSession();
+    f.current = null;
+    f.phase = 'handshake';
+    f.nameRead = new Promise(() => {});
+    const ready = OnlineMatchController.whenReady(asSession(f));
+    f.phase = 'ended';
+    f.change();
+    expect(await ready).toBeNull();
   });
 });
 

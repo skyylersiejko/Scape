@@ -5,7 +5,8 @@
 // Skipped unless FIREBASE_DATABASE_EMULATOR_HOST is set. Run by path, e.g. from bot-demo/:
 //   FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9000 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 \
 //     nice -n 19 npx vitest run --maxWorkers=4 test/match/online/session.emulator.test.ts
-// Uses project demo-scape-match-core only (namespace demo-scape-match-core-default-rtdb).
+// Uses one demo project: demo-scape-match-core (namespace demo-scape-match-core-default-rtdb),
+// or the demo-scape-* project named by MATCH_CORE_PROJECT_ID (see emulator.ts).
 // The tests share two players and run in order.
 //
 // Rules: the generator's rules for TEST_LIMITS, except in the last block, which
@@ -25,7 +26,7 @@ import {
   DEBUG_STORAGE_PREFIX, LIMITS, SECRET_STORAGE_PREFIX, TEST_LIMITS, actionKey, commitPath, moveUpdate, pickUpdate,
   revealPath, startUpdate, type Limits,
 } from '../../../src/net/contract';
-import type { OnlineMatchSession } from '../../../src/match/online/session';
+import { START_FALLBACK_MS, type OnlineMatchSession } from '../../../src/match/online/session';
 import type { SessionUpdate } from '../../../src/match/online/types';
 import { deriveSeed } from '../../../src/match/online/handshake';
 import { buildStartState, replay } from '../../../src/match/online/replay';
@@ -33,14 +34,15 @@ import { prepareMove, stateDigest, toActOf } from '../../../src/match/online/mov
 import { MATCH_MOVED_ON, OnlineMatchController, type OnlineMatchUpdate } from '../../../src/match/online/OnlineMatchController';
 import { chooseAction, legalActions, seededRandom, type Policy } from './driver';
 import {
-  DB_HOST, createPlayer, emulatorConfig, loadRules, pair, readMatch, rest, sessionFor, until, type Player,
+  DB_HOST, PROJECT_ID, createPlayer, emulatorConfig, loadRules, pair, readMatch, rest, sessionFor, until, type Player,
 } from './emulator';
+import { instrument, type InstrumentOptions } from './instrument';
 
 const LONG_GAME_LIMITS: Limits = Object.freeze({ ...TEST_LIMITS, maxSeq: LIMITS.maxSeq });
 const hex64 = (label: string) => createHash('sha256').update(label).digest('hex');
 const sha256Hex = (hex: string) => createHash('sha256').update(Buffer.from(hex, 'hex')).digest('hex');
 
-describe.skipIf(!DB_HOST)('OnlineMatchSession on the emulators (demo-scape-match-core)', () => {
+describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`, () => {
   let env: RulesTestEnvironment | null = null;
   let alice: Player;
   let bob: Player;
@@ -793,5 +795,103 @@ describe.skipIf(!DB_HOST)('OnlineMatchSession on the emulators (demo-scape-match
       expect(r.digests[n]).toBe(m.head!.h);
       await until('holds released', () => alice.holds === 0 && bob.holds === 0);
     }, 240_000);
+  });
+
+  describe('in event orders a real network produces', () => {
+    const HEAD = /^\/matches\/[^/]+\/head$/;
+    const NAME = /^\/presence\/[^/]+\/n$/;
+    /** A session over an instrumented copy of the player's client: refused writes recorded, chosen events late. */
+    const watched = (p: Player, mid: string, opts: InstrumentOptions = {}) => {
+      const w = instrument(p.client, opts);
+      return { s: session(p, mid, { client: w.client }), refused: w.refused };
+    };
+    const shownName = (p: Player) => p.name.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 24) || null;
+
+    it('the first picker gets the second pick before the head it carried: no marker of its own, nothing refused', async () => {
+      const mid = await pair(alice, bob);
+      // alice's head events come late, past START_FALLBACK_MS: setup first, as browsers often see it.
+      const a = watched(alice, mid, { delayListen: { path: HEAD, ms: START_FALLBACK_MS + 1_000 } });
+      const b = watched(bob, mid);
+      await Promise.all([a.s.start(), b.s.start()]);
+      await until('both picking', () => a.s.phase === 'picking' && b.s.phase === 'picking');
+      expect(await a.s.pick('misty_isle')).toEqual({ ok: true });
+      await until('bob has alice\'s pick', () => b.s.setup().anc?.[alice.uid]);
+      // bob is the second picker: his pick carries the start marker.
+      expect(await b.s.pick('nest_of_swarm')).toEqual({ ok: true });
+      await until('alice has bob\'s pick', () => a.s.setup().anc?.[bob.uid]);
+      expect(a.s.head()).toBeNull();
+      await until('both playing', () => a.s.phase === 'playing' && b.s.phase === 'playing', Boolean, 15_000);
+      expect(a.refused).toEqual([]);
+      expect(b.refused).toEqual([]);
+      expect((await readMatch(mid)).head).toMatchObject({ seq: 0, by: bob.uid });
+      expect(a.s.digestLog()).toEqual(b.s.digestLog());
+    }, 60_000);
+
+    it('simultaneous picks, neither carrying the marker: the later picker writes it and nothing is refused', async () => {
+      const mid = await pair(alice, bob);
+      const a = watched(alice, mid);
+      const b = watched(bob, mid);
+      await Promise.all([a.s.start(), b.s.start()]);
+      await until('both picking', () => a.s.phase === 'picking' && b.s.phase === 'picking');
+      const picked = await Promise.all([a.s.pick('misty_isle'), b.s.pick('nest_of_swarm')]);
+      expect(picked).toEqual([{ ok: true }, { ok: true }]);
+      await until('both playing', () => a.s.phase === 'playing' && b.s.phase === 'playing', Boolean, 15_000);
+      expect(a.refused).toEqual([]);
+      expect(b.refused).toEqual([]);
+      const m = await readMatch(mid);
+      const [atA, atB] = [m.setup!.anc![alice.uid].at, m.setup!.anc![bob.uid].at];
+      const later = atA > atB || (atA === atB && alice.uid > bob.uid) ? alice.uid : bob.uid;
+      expect(m.head).toMatchObject({ seq: 0, by: later });
+      expect(a.s.digestLog()).toEqual(b.s.digestLog());
+    }, 60_000);
+
+    it('a second pick without the marker from a client that then left: the first picker writes it after START_FALLBACK_MS', async () => {
+      const mid = await pair(alice, bob);
+      const a = watched(alice, mid);
+      const sB = session(bob, mid);
+      await Promise.all([a.s.start(), sB.start()]);
+      await until('both picking', () => a.s.phase === 'picking' && sB.phase === 'picking');
+      expect(await a.s.pick('misty_isle')).toEqual({ ok: true });
+      await until('bob has alice\'s pick', () => sB.setup().anc?.[alice.uid]);
+      await sB.dispose();
+      const db = bob.client.sdk.database;
+      await db.update(db.ref(bob.client.db), pickUpdate(mid, bob.uid, 'nest_of_swarm', db.serverTimestamp()));
+      const bobPickedAt = Date.now();
+      await until('alice playing', () => a.s.phase === 'playing', Boolean, 15_000);
+      expect(Date.now() - bobPickedAt).toBeGreaterThanOrEqual(START_FALLBACK_MS - 300);
+      expect(a.refused).toEqual([]);
+      expect((await readMatch(mid)).head).toMatchObject({ seq: 0, by: alice.uid });
+    }, 60_000);
+
+    it('a reload: whenReady waits for the opponent\'s name when it is read late, and gives up on it after nameWaitMs', async () => {
+      const { mid, sA, sB } = await startMatch();
+      await play(sA, sB, 4, { seed: 51 });
+      await sA.dispose();
+      // The name's answer comes 600 ms late; the state is ready long before.
+      const slow = watched(alice, mid, { delayGet: { path: NAME, ms: 600 } });
+      const t0 = Date.now();
+      await slow.s.start();
+      const c = await OnlineMatchController.whenReady(slow.s);
+      expect(c).not.toBeNull();
+      expect(slow.s.opponent.name).toBe(shownName(bob));
+      expect(Date.now() - t0).toBeGreaterThanOrEqual(500);
+      expect(c!.state).toEqual(sB.state());
+      c!.dispose();
+      // A name that does not come in time: no name, and the match goes on.
+      const stuck = watched(alice, mid, { delayGet: { path: NAME, ms: 3_000 } });
+      const t1 = Date.now();
+      await stuck.s.start();
+      const c2 = await OnlineMatchController.whenReady(stuck.s, { nameWaitMs: 300 });
+      expect(c2).not.toBeNull();
+      expect(Date.now() - t1).toBeLessThan(2_000);
+      expect(stuck.s.opponent.name).toBeNull();
+      expect(stuck.s.phase).toBe('playing');
+      const n = await inSync(stuck.s, sB);
+      const { actor, action } = nextMove(sB);
+      const r = await (actor === alice.uid ? c2!.act(action) : sB.submit(action));
+      expect(r.ok).toBe(true);
+      await until('the move applied on both', () => stuck.s.seq() === n + 1 && sB.seq() === n + 1);
+      c2!.dispose();
+    }, 60_000);
   });
 });
