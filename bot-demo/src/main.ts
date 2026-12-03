@@ -1,191 +1,186 @@
 import './style.css';
 import type { User } from './types';
 import { BotGameScreen } from './screens/BotGameScreen';
-import { WillowAI } from './game/ai';
+import { StartScreen } from './screens/StartScreen';
+import {
+  getFirebase,
+  onlineAvailable,
+  retainOnline,
+  ONLINE_UNAVAILABLE_MESSAGE,
+  type FirebaseClient,
+} from './net/firebase';
+import { ensureGuest } from './net/auth';
+import { startPresence, subscribeOnline, type OnlineSnapshot, type PresenceHandle } from './net/presence';
+import { serverNow, watchServerTime } from './net/serverTime';
 
-const app = document.getElementById('app')!;
-const LOGO_URL = `${import.meta.env.BASE_URL}cards/Scape_logo.png`;
+// ── App shell: hash router ────────────────────────────────────────────────────
+//
+//   #/             start screen (also the empty hash)
+//   #/willow       local game against Willow; never loads Firebase
+//   #/lobby        online lobby (placeholder until the lobby screen lands)
+//   #/match/<mid>  online match (placeholder until the match screens land)
+//
+// Hash routes work under /bot-demo/ on the web, in Electron dev (http) and from file://.
+// The router owns #app: it destroys the current screen, creates the next one and puts its
+// element into #app. Online routes hold the database connection (retainOnline) while
+// mounted; without emulator config they only show ONLINE_UNAVAILABLE_MESSAGE.
 
-function lrToLabel(rate: number): string {
-  if (rate <= 0.2) return 'Cautious';
-  if (rate <= 0.4) return 'Careful';
-  if (rate <= 0.6) return 'Balanced';
-  if (rate <= 0.8) return 'Fast';
-  return 'Aggressive';
+/** A mounted screen. The router puts getElement() into #app and calls destroy() on leaving. */
+export interface AppScreen {
+  getElement(): HTMLElement;
+  destroy(): void;
 }
 
-function buildWillowWidget(): string {
-  const w = new WillowAI();
-  const s = w.getStats();
-  const hasModel = s.gamesPlayed > 0;
-  const confidence = hasModel
-    ? Math.min(99, Math.round((1 - parseFloat(s.explorationRate) / 100) * 100))
-    : 0;
+export type Route =
+  | { readonly name: 'start' }
+  | { readonly name: 'willow' }
+  | { readonly name: 'lobby' }
+  | { readonly name: 'match'; readonly mid: string };
 
-  const lr = WillowAI.getLearningRate();
-  const lrPct = Math.round(lr * 100);
-  const lrLabel = lrToLabel(lr);
-
-  // Progress bar fill based on patterns learned (cap display at 500)
-  const learnPct = Math.min(100, Math.round(s.patternsLearned / 5));
-
-  const statusDot = hasModel
-    ? `<span style="color:var(--green)">●</span>`
-    : `<span style="color:var(--text-dim)">○</span>`;
-
-  return `
-    <div id="willow-widget" style="
-      position:absolute;top:16px;right:16px;
-      background:var(--bg2);border:2px solid var(--border);
-      box-shadow:3px 3px 0 var(--purple),inset 0 0 0 1px rgba(122,58,237,0.15);
-      padding:20px 22px;min-width:320px;max-width:380px;
-      font-family:'Share Tech Mono',monospace;
-    ">
-      <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">
-        <span style="font-size:20px">🌿</span>
-        <span style="font-family:'Press Start 2P',monospace;font-size:12px;color:var(--gold);letter-spacing:1px">WILLOW AI</span>
-        ${statusDot}
-      </div>
-
-      <div style="font-size:14px;color:var(--text-dim);line-height:2.2">
-        <div style="display:flex;justify-content:space-between">
-          <span>Games</span>
-          <span style="color:var(--text)">${s.gamesPlayed}</span>
-        </div>
-        <div style="display:flex;justify-content:space-between">
-          <span>Win rate</span>
-          <span style="color:${hasModel ? 'var(--green)' : 'var(--text-dim)'}">${s.winRate}</span>
-        </div>
-        <div style="display:flex;justify-content:space-between">
-          <span>Confidence</span>
-          <span style="color:var(--cyan)">${confidence}%</span>
-        </div>
-        <div style="display:flex;justify-content:space-between">
-          <span>Size</span>
-          <span style="color:var(--text)">${s.modelSizeKB > 0 ? s.modelSizeKB + 'KB' : '—'}</span>
-        </div>
-      </div>
-
-      <div style="margin:12px 0 8px;height:6px;background:var(--bg3);border:1px solid var(--border)">
-        <div style="height:100%;width:${learnPct}%;background:var(--purple-light);transition:width .3s"></div>
-      </div>
-      <div style="font-size:11px;color:var(--text-dim);text-align:right">${s.patternsLearned} patterns learned</div>
-
-      <div style="margin:14px 0 6px">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-          <span style="font-size:12px;color:var(--text-dim)">Learning Speed</span>
-          <span id="lr-label" style="font-size:12px;color:var(--cyan)">${lrLabel}</span>
-        </div>
-        <input id="lr-slider" type="range" min="0" max="100" value="${lrPct}" style="
-          width:100%;height:6px;-webkit-appearance:none;appearance:none;
-          background:linear-gradient(to right,var(--purple-dark),var(--gold));
-          border-radius:2px;outline:none;cursor:pointer;
-        " />
-        <div style="display:flex;justify-content:space-between;margin-top:4px">
-          <span style="font-size:9px;color:var(--text-dim)">Cautious</span>
-          <span style="font-size:9px;color:var(--text-dim)">Aggressive</span>
-        </div>
-      </div>
-
-      <div style="display:flex;gap:8px;margin-top:14px">
-        <button id="btn-w-import" class="btn-gold" style="flex:1;padding:8px;font-size:11px">⬆ Load</button>
-        <button id="btn-w-export" class="btn-gold" style="flex:1;padding:8px;font-size:11px" ${!hasModel ? 'disabled' : ''}>⬇ Save</button>
-        <button id="btn-w-reset" class="btn-danger" style="flex:1;padding:8px;font-size:11px" ${!hasModel ? 'disabled' : ''}>✕</button>
-      </div>
-    </div>
-  `;
+export interface NavigateOptions {
+  /** Replace the current history entry instead of adding one. */
+  readonly replace?: boolean;
 }
 
-function attachWillowWidgetListeners(): void {
-  // Learning rate slider
-  const slider = document.getElementById('lr-slider') as HTMLInputElement | null;
-  const label = document.getElementById('lr-label');
-  slider?.addEventListener('input', () => {
-    const rate = parseInt(slider.value, 10) / 100;
-    WillowAI.setLearningRate(rate);
-    if (label) label.textContent = lrToLabel(rate);
+export type Navigate = (route: Route, options?: NavigateOptions) => void;
+
+/** What online screens (lobby, match) receive from the shell. */
+export interface OnlineContext {
+  readonly client: FirebaseClient;
+  readonly uid: string;
+  /** The guest name published in presence. */
+  readonly name: string;
+  readonly presence: PresenceHandle;
+  readonly serverNow: () => number;
+  readonly navigate: Navigate;
+}
+
+const MATCH_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** Parses a location hash; null for anything that is not a route. */
+export function parseRoute(hash: string): Route | null {
+  let path = hash.startsWith('#') ? hash.slice(1) : hash;
+  if (path.length > 1 && path.endsWith('/')) path = path.slice(0, -1);
+  if (path === '' || path === '/') return { name: 'start' };
+  if (path === '/willow') return { name: 'willow' };
+  if (path === '/lobby') return { name: 'lobby' };
+  const match = /^\/match\/([^/]+)$/.exec(path);
+  if (match && MATCH_ID.test(match[1])) return { name: 'match', mid: match[1] };
+  return null;
+}
+
+export function routeHash(route: Route): string {
+  switch (route.name) {
+    case 'start': return '#/';
+    case 'willow': return '#/willow';
+    case 'lobby': return '#/lobby';
+    case 'match': return `#/match/${route.mid}`;
+  }
+}
+
+function routeKey(route: Route): string {
+  return route.name === 'match' ? `match:${route.mid}` : route.name;
+}
+
+interface Mounted {
+  readonly key: string;
+  screen: AppScreen;
+  /** Releases this route's connection hold. */
+  readonly release: (() => void) | null;
+}
+
+let root: HTMLElement | null = null;
+let mounted: Mounted | null = null;
+let generation = 0;
+
+function resolveLocation(): void {
+  const route = parseRoute(location.hash);
+  if (route) {
+    show(route);
+    return;
+  }
+  const start: Route = { name: 'start' };
+  location.replace(routeHash(start));
+  show(start);
+}
+
+/** Changes the route and mounts it synchronously (hashchange then finds it mounted). */
+function navigateTo(route: Route, options: NavigateOptions = {}): void {
+  const hash = routeHash(route);
+  if (!parseRoute(hash)) throw new Error(`not a route: ${hash}`);
+  if (location.hash !== hash) {
+    if (options.replace) location.replace(hash);
+    else location.hash = hash;
+  }
+  show(route);
+}
+
+function goStart(): void {
+  navigateTo({ name: 'start' }, { replace: true });
+}
+
+function show(route: Route): void {
+  if (!root) return;
+  const key = routeKey(route);
+  if (mounted && mounted.key === key) return;
+  const gen = ++generation;
+  switch (route.name) {
+    case 'start':
+      mount(key, null, createStartScreen);
+      break;
+    case 'willow':
+      mount(key, null, createWillowScreen);
+      break;
+    case 'lobby':
+      mountOnline(key, gen, null);
+      break;
+    case 'match':
+      mountOnline(key, gen, route.mid);
+      break;
+  }
+}
+
+function mount(key: string, release: (() => void) | null, create: () => AppScreen): void {
+  const previous = mounted;
+  mounted = null;
+  if (previous) {
+    previous.screen.destroy();
+    previous.release?.();
+  }
+  let screen: AppScreen;
+  try {
+    screen = create();
+  } catch (error) {
+    console.error('[scape] screen failed to open:', error);
+    screen = new MessageScreen('Something went wrong', 'This screen could not be opened.', goStart);
+  }
+  mounted = { key, screen, release };
+  root!.replaceChildren(screen.getElement());
+}
+
+/** Replaces the screen of the current route, if the router has not moved on. */
+function swap(gen: number, create: () => AppScreen): void {
+  if (gen !== generation || !mounted || !root) return;
+  let screen: AppScreen;
+  try {
+    screen = create();
+  } catch (error) {
+    console.error('[scape] screen failed to open:', error);
+    screen = new MessageScreen('Something went wrong', 'This screen could not be opened.', goStart);
+  }
+  mounted.screen.destroy();
+  mounted.screen = screen;
+  root.replaceChildren(screen.getElement());
+}
+
+function createStartScreen(): AppScreen {
+  return new StartScreen({
+    onStart: () => navigateTo({ name: 'willow' }),
+    onPlayOnline: () => navigateTo({ name: 'lobby' }),
   });
-
-  document.getElementById('btn-w-export')?.addEventListener('click', () => {
-    const w = new WillowAI();
-    const json = w.exportModel();
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `willow-model-${Date.now()}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  });
-
-  document.getElementById('btn-w-import')?.addEventListener('click', () => {
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = '.json';
-    input.onchange = () => {
-      const file = input.files?.[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
-        const w = new WillowAI();
-        const ok = w.importModel(reader.result as string);
-        if (ok) {
-          showStartScreen();
-        } else {
-          alert('Invalid or incompatible Willow model file.');
-        }
-      };
-      reader.readAsText(file);
-    };
-    input.click();
-  });
-
-  document.getElementById('btn-w-reset')?.addEventListener('click', () => {
-    if (confirm('Reset all Willow learning data? This cannot be undone.')) {
-      const w = new WillowAI();
-      w.resetModel();
-      showStartScreen();
-    }
-  });
 }
 
-function showStartScreen(): void {
-  teardownActiveGame();
-  app.innerHTML = `
-    <div style="position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;gap:24px;background:rgba(51, 0, 51);">
-      ${buildWillowWidget()}
-      <img src="${LOGO_URL}" alt="Scape" style="max-width:min(420px,80vw);height:auto;" />
-      <button id="btn-play" style="
-        font-family:'Press Start 2P',monospace;
-        font-size:14px;
-        padding:16px 48px;
-        background:var(--gold,#ffd700);
-        color:#000;
-        border:2px solid var(--gold,#ffd700);
-        cursor:pointer;
-      ">Start</button>
-    </div>
-  `;
-  document.getElementById('btn-play')!.addEventListener('click', startGame);
-  attachWillowWidgetListeners();
-}
-
-/**
- * The game screen currently mounted, if any. Kept so it can be torn down: without
- * this, leaving a game to the lobby left its watchdog interval, mousemove listener
- * and spacebar listener alive, so a second game ran with two of each.
- */
-let activeGame: BotGameScreen | null = null;
-
-function teardownActiveGame(): void {
-  if (!activeGame) return;
-  activeGame.destroy();
-  activeGame = null;
-}
-
-function startGame(): void {
-  teardownActiveGame();
-
+function createWillowScreen(): AppScreen {
   const guest: User = {
     uid: `guest_${Date.now()}`,
     username: 'Player',
@@ -198,16 +193,205 @@ function startGame(): void {
     avatarColor: '#00ff88',
   };
 
-  const screen = new BotGameScreen(guest, (nav: string) => {
-    if (nav === 'lobby') {
-      teardownActiveGame();
-      showStartScreen();
-    }
+  return new BotGameScreen(guest, (nav: string) => {
+    if (nav === 'lobby') goStart();
   });
-  activeGame = screen;
-
-  app.innerHTML = '';
-  app.appendChild(screen.getElement());
 }
 
-showStartScreen();
+/** `mid` null mounts the lobby, otherwise that match. */
+function mountOnline(key: string, gen: number, mid: string | null): void {
+  if (!onlineAvailable()) {
+    mount(key, null, () => new MessageScreen('Play Online', ONLINE_UNAVAILABLE_MESSAGE, goStart));
+    return;
+  }
+  const release = retainOnline();
+  mount(key, release, () => new MessageScreen('Play Online', 'Connecting…', goStart));
+  openOnlineSession().then(
+    (session) => swap(gen, () => {
+      const status = mid === null ? 'lobby' : 'match';
+      if (session.presence.getStatus() !== status) void session.presence.setStatus(status);
+      const ctx: OnlineContext = {
+        client: session.client,
+        uid: session.uid,
+        name: session.name,
+        presence: session.presence,
+        serverNow,
+        navigate: navigateTo,
+      };
+      return mid === null ? new LobbyPlaceholder(ctx) : new MatchPlaceholder(ctx, mid);
+    }),
+    (error: unknown) => {
+      console.warn('[scape] online play failed to start:', error);
+      swap(gen, () => new MessageScreen('Play Online', connectErrorText(error), goStart));
+    },
+  );
+}
+
+// ── Online session (one per page) ─────────────────────────────────────────────
+
+interface OnlineSession {
+  readonly client: FirebaseClient;
+  readonly uid: string;
+  readonly name: string;
+  readonly presence: PresenceHandle;
+}
+
+let sessionPromise: Promise<OnlineSession> | null = null;
+
+/** Loads Firebase, signs the guest in and starts server time and presence, once. */
+function openOnlineSession(): Promise<OnlineSession> {
+  if (!sessionPromise) {
+    const pending = (async (): Promise<OnlineSession> => {
+      const client = await getFirebase();
+      const me = await ensureGuest(client);
+      watchServerTime(client);
+      const presence = startPresence(client, { uid: me.uid, name: me.name, status: 'lobby' });
+      return { client, uid: me.uid, name: me.name, presence };
+    })();
+    sessionPromise = pending;
+    pending.catch(() => {
+      if (sessionPromise === pending) sessionPromise = null;
+    });
+  }
+  return sessionPromise;
+}
+
+function connectErrorText(error: unknown): string {
+  const code = typeof error === 'object' && error !== null && 'code' in error
+    ? String((error as { code: unknown }).code)
+    : '';
+  return `Couldn't reach online play${code ? ` (${code})` : ''}. Go back and try again.`;
+}
+
+// ── Placeholder screens ───────────────────────────────────────────────────────
+
+/** If the database has not connected after this long, say so (D2 §5.8). */
+const UNREACHABLE_AFTER_MS = 15000;
+const UNREACHABLE_TEXT = 'Servers are full or unreachable; play Willow offline';
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  props: { id?: string; className?: string; style?: string; text?: string } = {},
+  ...children: Node[]
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (props.id) node.id = props.id;
+  if (props.className) node.className = props.className;
+  if (props.style) node.setAttribute('style', props.style);
+  if (props.text !== undefined) node.textContent = props.text;
+  node.append(...children);
+  return node;
+}
+
+function button(id: string, label: string, onClick: () => void): HTMLButtonElement {
+  const b = el('button', { id, text: label });
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+function panelPage(...children: Node[]): HTMLElement {
+  return el(
+    'div',
+    { style: 'display:flex;align-items:center;justify-content:center;height:100vh;background:rgba(51, 0, 51);' },
+    el(
+      'div',
+      {
+        className: 'pixel-box',
+        style: 'display:flex;flex-direction:column;align-items:center;gap:16px;padding:32px 40px;min-width:min(420px,90vw);text-align:center;',
+      },
+      ...children,
+    ),
+  );
+}
+
+class MessageScreen implements AppScreen {
+  private readonly root: HTMLElement;
+
+  constructor(title: string, text: string, onBack: () => void) {
+    this.root = panelPage(
+      el('h1', { id: 'online-title', text: title }),
+      el('p', { id: 'online-message', text }),
+      button('btn-online-back', 'Back', onBack),
+    );
+  }
+
+  getElement(): HTMLElement {
+    return this.root;
+  }
+
+  destroy(): void {}
+}
+
+export function formatOnlineCount(snapshot: OnlineSnapshot): string {
+  return `${snapshot.capped ? `${snapshot.limit}+` : snapshot.count} online`;
+}
+
+/** Title and live online count. Replaced by the `lobby` agent's LobbyScreen. */
+class LobbyPlaceholder implements AppScreen {
+  private readonly root: HTMLElement;
+  private readonly cleanups: Array<() => void> = [];
+
+  constructor(ctx: OnlineContext) {
+    const count = el('p', { id: 'lobby-online-count', text: 'Counting players…' });
+    const connection = el('p', { id: 'lobby-connection', style: 'color:var(--text-dim)', text: 'Connecting…' });
+    this.root = panelPage(
+      el('h1', { id: 'lobby-title', text: 'Online Lobby' }),
+      count,
+      el('p', { id: 'lobby-you', text: `You are ${ctx.name}` }),
+      connection,
+      button('btn-lobby-back', 'Back', () => ctx.navigate({ name: 'start' }, { replace: true })),
+    );
+
+    this.cleanups.push(subscribeOnline(
+      ctx.client,
+      (snapshot) => { count.textContent = formatOnlineCount(snapshot); },
+      { onError: () => { count.textContent = "Couldn't load who is online"; } },
+    ));
+
+    const unreachable = setTimeout(() => {
+      if (!ctx.presence.isConnected()) connection.textContent = UNREACHABLE_TEXT;
+    }, UNREACHABLE_AFTER_MS);
+    this.cleanups.push(() => clearTimeout(unreachable));
+    this.cleanups.push(ctx.presence.onConnectionChange((connected) => {
+      if (connected) connection.textContent = 'Connected';
+      else if (connection.textContent !== UNREACHABLE_TEXT) connection.textContent = 'Connecting…';
+    }));
+  }
+
+  getElement(): HTMLElement {
+    return this.root;
+  }
+
+  destroy(): void {
+    for (const cleanup of this.cleanups.splice(0)) cleanup();
+  }
+}
+
+/** Stand-in for the online match screen (match agents replace it). */
+class MatchPlaceholder implements AppScreen {
+  private readonly root: HTMLElement;
+
+  constructor(ctx: OnlineContext, mid: string) {
+    this.root = panelPage(
+      el('h1', { id: 'match-title', text: 'Online Match' }),
+      el('p', { id: 'match-id', text: `Match ${mid}` }),
+      el('p', { style: 'color:var(--text-dim)', text: 'Online matches arrive in a later Phase 0 step.' }),
+      button('btn-match-lobby', 'Back to Lobby', () => ctx.navigate({ name: 'lobby' }, { replace: true })),
+    );
+  }
+
+  getElement(): HTMLElement {
+    return this.root;
+  }
+
+  destroy(): void {}
+}
+
+// ── Boot ──────────────────────────────────────────────────────────────────────
+
+const appRoot = typeof document === 'undefined' ? null : document.getElementById('app');
+if (appRoot) {
+  root = appRoot;
+  window.addEventListener('hashchange', resolveLocation);
+  resolveLocation();
+}
