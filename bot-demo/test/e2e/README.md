@@ -24,6 +24,9 @@ Run from `bot-demo/`. On the shared Mac, put `nice -n 19` in front of each.
 | --- | --- |
 | `npm run test:e2e:sp` | Play vs Willow end to end in headless Chrome (about 15 s) and compare with the golden |
 | `npm run test:e2e` | Every e2e suite (`test/e2e/**/*.e2e.test.ts`): the Willow suite and the harness's own two-player test |
+| `npm run test:e2e:mp` | Online, two browsers: the natural-end and cheat suites on production limits (needs the emulators; see [Online (two browsers)](#online-two-browsers)) |
+| `npm run test:e2e:mp:short` | Online, two browsers: the abandon, AFK and stale-lock suites on a `VITE_FB_LIMITS=e2e` build (needs the emulators) |
+| `npm run test:e2e:integrate` | Online, two browsers: lobby, matchmaking and the match route through the app (needs the emulators) |
 | `npm run golden:check` | Replay the golden's setup once and compare byte for byte; prints the first differences |
 | `npm run golden:record` | Play twice, require identical transcripts, then write `sp/golden/willow.json` |
 | `node test/e2e/sp/golden.ts play --seed A --seed B` | Play one game per seed and print what each covers (for choosing a seed) |
@@ -54,6 +57,34 @@ plain `node test/e2e/sp/golden.ts`.
 | `GOLDEN_FILE` | `test/e2e/sp/golden/willow.json` | Golden file for `golden.ts` (absolute, or relative to `bot-demo/`). Same as `--file`. |
 
 Example: `E2E_PORT=5224 E2E_SERVER=dist E2E_DIST_NAME=check nice -n 19 npm run golden:check`.
+
+### Online (two browsers)
+
+The online suites play the real app (dev server in emulator mode, `.env.emulator`) in
+one Chrome context per player, against the local Firebase emulators: Auth on
+127.0.0.1:9099 and the Realtime Database on 127.0.0.1:9000. Start the emulators first;
+the scripts never start or restart them. The browsers find the emulators through
+`.env.emulator`'s `VITE_FB_*` values; the suites' owner access goes through
+`FIREBASE_DATABASE_EMULATOR_HOST` (the integrate suite also reads
+`FIREBASE_AUTH_EMULATOR_HOST`), which defaults to the same host, so leave those unset.
+Each suite loads its rules into its project's namespace, clears it before and after,
+and leaves open rules there.
+
+A suite runs only when the run sets its project and `E2E_VITE_MODE=emulator` (the mp
+suites also check `VITE_FB_LIMITS`) and skips itself otherwise, so a plain
+`npm run test:e2e` skips all of them. The limits are compiled into the app
+(`src/net/limits.ts`) and must match the rules the suite loads, so each build has its
+own script:
+
+| Command | Suites | Project | Limits (app and rules) | Port |
+| --- | --- | --- | --- | --- |
+| `npm run test:e2e:mp` | `mp/natural-end`, `mp/cheat` | `demo-scape-e2e` | production (`database.rules.json`) | 5330 |
+| `npm run test:e2e:mp:short` | `mp/abandon`, `mp/afk`, `mp/stale-lock` | `demo-scape-e2e-short` | `VITE_FB_LIMITS=e2e`: `E2E_LIMITS`, rules built from them | 5333 |
+| `npm run test:e2e:integrate` | `integrate/` | `demo-scape-integrate` | production (`VITE_FB_LIMITS` set empty) | 5342 |
+
+`E2E_PORT` picks another port, e.g. `E2E_PORT=5345 nice -n 19 npm run test:e2e:integrate`.
+Run one script at a time: two runs of a script clear each other's namespace, and the
+shared emulator can drop a namespace when many connections write at once.
 
 ## What a run controls
 
