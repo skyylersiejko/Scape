@@ -22,7 +22,7 @@ import {
  * the outcome or just the lobby, never hang; the lock is cleared; and the lobby works: Play
  * Online pairs the two players again in a new match.
  *
- * The skipped test below is an app bug found here (OnlineMatchScreen, see its comment).
+ * The last test below pins an app bug found here (fixed; see its comment).
  *
  * Runs only against project demo-scape-e2e-short, which it clears; the open rules are put
  * back afterwards. From bot-demo/:
@@ -119,25 +119,24 @@ describe.skipIf(!ENABLED)(`a lock whose match already has a result (${PROJECT}, 
   });
 
   /**
-   * APP BUG (OnlineMatchScreen, found by e2e on 3 Dec 2026; skipped until fixed).
+   * Was an app bug (found by e2e on 3 Dec 2026, fixed in match-core the same day).
    *
-   * A resumed match that already has a result is shown with the setup-forfeit panel:
+   * A resumed match that already had a result was shown with the setup-forfeit panel:
    * "Your opponent wins: this device did not finish connecting." although the match was
    * played and this player lost by abandon (or by any other claim). The session's phase is
    * 'ended' as soon as it has read a result, before the seed and the state exist, so
-   * OnlineMatchController.whenReady() resolves null and the screen shows endedText(), which
-   * assumes a match that ended before its start state; the session is then disposed, so it
-   * also never confirms (ok) a claim it should confirm (CONTRACT.md §6.10 step 2). By the
-   * same code path (not run here), so would a reload of #/match/<mid> that lands after the
-   * opponent's game-ending move.
+   * OnlineMatchController.whenReady() resolved null and the screen showed endedText(), which
+   * assumes a match that ended before its start state; the session was then disposed, so it
+   * also never confirmed (ok) a claim it should confirm (CONTRACT.md §6.10 step 2). Now
+   * whenReady() waits while the session rebuilds a started match (session.rebuilding), so
+   * the board shows the result.
    *
    * Repro (this file, E2E_LIMITS build and rules): two guests Play Online and pick; the
    * player to act closes the tab; the other claims abandon after 3 s (final at once) and
    * returns to the lobby; the first player opens #/lobby again in the same browser profile.
    * Expected: the board with the result (Defeat), or a panel that says how the match ended.
-   * Actual: #match-message "Your opponent wins: this device did not finish connecting."
    */
-  it.skip('BUG: the reopened app explains a finished match as a failed connection', async () => {
+  it('the reopened app explains a finished match by its result, not as a failed connection', async () => {
     await withPlayers(browser!, 'mp-stale-lock-bug', ['ida', 'jay'], async (ida, jay) => {
       const { shown, said } = await reopenOverAStaleLock(ida, jay);
       expect(shown).not.toBe('lobby');
