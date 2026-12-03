@@ -3,14 +3,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TEST_LIMITS as L } from '../../../src/net/contract';
 import { DEADLINE_MARGIN_MS } from '../../../src/match/online/session';
 import type { OnlineMatchSession } from '../../../src/match/online/session';
+import type { OnlineMatchControllerOptions } from '../../../src/match/online/OnlineMatchController';
 import {
   NO_ABANDON, NO_TURN_DEADLINE, attachResilience, type ResilienceSession, type ResilienceView,
 } from '../../../src/match/online/resilience';
 import { FakeSession, FakeVisibility, T0, fakeClockChanges, headOf, play, quietLog, startState } from './fixtures';
 
-// The real session is what integrate passes.
+// The real session is what integrate passes, through OnlineMatchController's attach option.
 const realSessionFits = (s: OnlineMatchSession): ResilienceSession => s;
+const controllerOptions: OnlineMatchControllerOptions = { attach: (s) => attachResilience(s, { client: null }) };
 void realSessionFits;
+void controllerOptions;
 
 const { s0, first, second } = startState();
 const s1 = play(s0, first, { t: 'advancePhase' }, T0);

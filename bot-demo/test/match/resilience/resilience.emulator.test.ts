@@ -23,6 +23,7 @@ import {
   attachResilience, resumeActiveMatch, type ClaimAttempt, type Resilience, type ResilienceOptions,
 } from '../../../src/match/online/resilience';
 import { EARLY_AUTO_CLAIM_MS } from '../../../src/match/online/deadlines';
+import { OnlineMatchController, type OnlineMatchControllerOptions } from '../../../src/match/online/OnlineMatchController';
 import { FakeVisibility } from './fixtures';
 import {
   DB_HOST, createPlayer, emulatorConfig, loadRules, pair, readMatch, rest, sessionFor, until, type Player,
@@ -330,6 +331,49 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
     expect(r.view().turn).toMatchObject({ seq: 1, kind: 'early', mine: true, autoClaimAt: m.head!.at + EARLY_AUTO_CLAIM_MS });
     expect(attempts).toHaveLength(1);
     expect((await sP.concede()).ok).toBe(true);
+  }, 60_000);
+
+  it("integrate's call: OnlineMatchController.whenReady(session, {attach}) starts the claims in play (the early auto-advance) and stops them with the controller", async () => {
+    const mid = await pair(alice, bob);
+    const sA = session(alice, mid);
+    const sB = session(bob, mid);
+    const attempts = new Map<string, ClaimAttempt[]>([[alice.uid, []], [bob.uid, []]]);
+    const options = (p: Player): OnlineMatchControllerOptions => ({
+      attach: (s) => attachResilience(s, {
+        client: p.client, visibility: null, logger: { warn: () => {}, info: () => {} },
+        onAttempt: (a) => attempts.get(p.uid)!.push(a),
+      }),
+    });
+    const readyA = OnlineMatchController.whenReady(sA, options(alice));
+    const readyB = OnlineMatchController.whenReady(sB, options(bob));
+    await sA.start();
+    await sB.start();
+    const [cA, cB] = await Promise.all([readyA, readyB]);
+    expect(cA?.claimsTimeouts).toBe(true);
+    expect(cB?.claimsTimeouts).toBe(true);
+    // The picks through the controller (selectAncient while picking is the handshake pick).
+    expect(await cA!.act({ t: 'selectAncient', defId: 'misty_isle' })).toMatchObject({ ok: true });
+    expect(await cB!.act({ t: 'selectAncient', defId: 'nest_of_swarm' })).toMatchObject({ ok: true });
+    await until('both playing', () => [sA.phase, sB.phase], (ps) => ps.every((p) => p === 'playing'));
+    const first = toActOf(sA.state()!);
+    const startAt = sA.head()!.at;
+
+    // Nobody touches anything: the first player's replenish and draw steps advance by themselves.
+    await until('two early claims applied', () => Math.min(sA.seq(), sB.seq()), (n) => n >= 2, 10_000);
+    const m = await readMatch(mid);
+    const [e1, e2] = log(m);
+    expect([e1, e2].map((e) => [e.t, e.by])).toEqual([['claimTimeout', first], ['claimTimeout', first]]);
+    expect(e1.at - startAt).toBeGreaterThanOrEqual(EARLY_AUTO_CLAIM_MS - 100);
+    expect(e1.at - startAt).toBeLessThan(EARLY_AUTO_CLAIM_MS + SLACK_MS);
+    expect(e2.at - e1.at).toBeLessThan(EARLY_AUTO_CLAIM_MS + SLACK_MS);
+    expect(attempts.get(first)!.slice(0, 2).map((a) => [a.ifSeq, a.result.ok])).toEqual([[0, true], [1, true]]);
+
+    // Disposing the controllers disposes the attached watchers: no more claims.
+    cA!.dispose();
+    cB!.dispose();
+    const seen = log(await readMatch(mid)).length;
+    await sleep(L.turnMs + 500);
+    expect(log(await readMatch(mid))).toHaveLength(seen);
   }, 60_000);
 
   it('at maxSeq the watchers send nothing, and the session voids the match (maxseq): no contest, both locks cleared', async () => {
