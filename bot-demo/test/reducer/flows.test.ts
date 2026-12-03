@@ -10,7 +10,7 @@ import { computeDeadline, getPending } from '../../src/game/pending';
 import { turnHandlers } from '../../src/game/actions/turn';
 import { getPlayerState } from '../../src/game/engine';
 import {
-  P1, P2, STRANGER, T0, accepted, baseState, card, combatState, fakeReducer, local, online, other,
+  P1, P2, STRANGER, T0, accepted, baseState, card, cid, combatState, fakeReducer, local, online, other,
   patchPlayer, pregameState, rejected, run, turnState, withStack,
 } from './fixtures';
 
@@ -23,7 +23,7 @@ function eventsOf(s: GameState, actor: string, action: unknown, ctx: ApplyCtx): 
   return { state: r.state, events: r.events };
 }
 
-const ignite = (uid: string, n = 1) => ({ t: 'playCard', cardId: `${uid}-ign${n}`, target: 'opponent' });
+const ignite = (uid: string, n: 1 | 2 | 3 = 1) => ({ t: 'playCard', cardId: cid(uid, `ign${n}`), target: 'opponent' });
 const wp = (s: GameState, uid: string) => getPlayerState(s, uid).willPower;
 /** The state with its deadline set as if the current wait began at `now`. */
 const timed = (s: GameState, now = T0): GameState => ({ ...s, deadline: computeDeadline(s, { now, online: true }) });
@@ -56,7 +56,7 @@ describe.each([['local', local()], ['online', online()]] as const)('stack war (%
     const war = `⚔ STACK WAR: ${P1} draws a card for playing the last card!`;
     expect(state.stack).toEqual([]);
     expect([wp(state, P1), wp(state, P2)]).toEqual([18, 17]);
-    expect(getPlayerState(state, P1).hand.map(c => c.id)).toContain(`${P1}-d1`);
+    expect(getPlayerState(state, P1).hand.map(c => c.id)).toContain(cid(P1, 'd1'));
     expect(events).toContainEqual({ k: 'popup', message: war });
     expect(events.find(e => e.k === 'log')).toMatchObject({ k: 'log', lines: expect.arrayContaining([war]) });
   });
@@ -72,7 +72,7 @@ describe.each([P1, P2])('pre-damage with %s attacking', T => {
     s = step(s, T, { t: 'advancePhase' }, ctx);
     s = step(s, T, { t: 'advancePhase' }, ctx);
     expect([s.phase, s.combatStep]).toEqual(['combat', 'attackers']);
-    s = step(s, T, { t: 'declareAttackers', cardIds: [`${T}-mer`], on: true }, ctx);
+    s = step(s, T, { t: 'declareAttackers', cardIds: [cid(T, 'mer')], on: true }, ctx);
     s = step(s, T, { t: 'advancePhase' }, ctx);
     expect([s.combatStep, s.priorityPlayer]).toEqual(['blocks', N]);
     return s;
@@ -91,19 +91,19 @@ describe.each([P1, P2])('pre-damage with %s attacking', T => {
     s = step(s, T, { t: 'chooseDamageMode', mode: 'additive' }, ctx);
     expect([s.phase, s.combatStep, s.pendingDamageChoice]).toEqual(['play2', 'none', undefined]);
     expect(wp(s, N)).toBe(23);
-    expect(getPlayerState(s, T).battlefield.find(c => c.id === `${T}-mer`)?.exhausted).toBe(true);
+    expect(getPlayerState(s, T).battlefield.find(c => c.id === cid(T, 'mer'))?.exhausted).toBe(true);
   });
 
   it('blocked: both passes resolve combat at once, with no damage choice', () => {
-    let s = step(toBlocks(), N, { t: 'declareBlockers', pairs: [[`${N}-mer`, `${T}-mer`]] }, ctx);
-    expect(rejected(run(fakeReducer, s, N, { t: 'declareBlockers', pairs: [[`${N}-mer`, `${T}-mer`]] }, ctx)))
+    let s = step(toBlocks(), N, { t: 'declareBlockers', pairs: [[cid(N, 'mer'), cid(T, 'mer')]] }, ctx);
+    expect(rejected(run(fakeReducer, s, N, { t: 'declareBlockers', pairs: [[cid(N, 'mer'), cid(T, 'mer')]] }, ctx)))
       .toMatch(/no blocker changed/);
     s = step(s, N, { t: 'finishBlocks' }, ctx);
     s = step(s, T, { t: 'passPriority' }, ctx);
     s = step(s, N, { t: 'passPriority' }, ctx);
     expect([s.phase, s.pendingDamageChoice]).toEqual(['play2', undefined]);
-    expect(getPlayerState(s, T).yard.map(c => c.id)).toEqual([`${T}-mer`]);
-    expect(getPlayerState(s, N).yard.map(c => c.id)).toEqual([`${N}-mer`]);
+    expect(getPlayerState(s, T).yard.map(c => c.id)).toEqual([cid(T, 'mer')]);
+    expect(getPlayerState(s, N).yard.map(c => c.id)).toEqual([cid(N, 'mer')]);
     expect([wp(s, T), wp(s, N)]).toEqual([25, 25]);
   });
 
@@ -129,7 +129,7 @@ describe('blocks and timeouts', () => {
   const N = P2;
   const atBlocks = () => {
     let s = combatState(T, 'attackers');
-    s = step(s, T, { t: 'declareAttackers', cardIds: [`${T}-mer`], on: true }, online(T0 - 5));
+    s = step(s, T, { t: 'declareAttackers', cardIds: [cid(T, 'mer')], on: true }, online(T0 - 5));
     return step(s, T, { t: 'advancePhase' }, online(T0));
   };
 
@@ -156,14 +156,14 @@ describe('blocks and timeouts', () => {
 
   it('online, blocks continue after a spell cast during the step resolves (R1)', () => {
     let s = step(atBlocks(), N, ignite(N), online(T0 + 1));
-    expect(rejected(run(fakeReducer, s, N, { t: 'declareBlockers', pairs: [[`${N}-mer`, `${T}-mer`]] }, online(T0 + 2))))
+    expect(rejected(run(fakeReducer, s, N, { t: 'declareBlockers', pairs: [[cid(N, 'mer'), cid(T, 'mer')]] }, online(T0 + 2))))
       .toMatch(/priority|stack/);
     expect(rejected(run(fakeReducer, s, N, { t: 'finishBlocks' }, online(T0 + 2)))).toMatch(/stack/);
     s = step(s, T, { t: 'passPriority' }, online(T0 + 3));
     s = step(s, N, { t: 'passPriority' }, online(T0 + 4));
     expect([s.combatStep, s.priorityPlayer, s.stack.length]).toEqual(['blocks', N, 0]);
     expect(s.deadline).toEqual({ actors: [N], kind: 'blocks', at: T0 + 4 + 30_000 });
-    s = step(s, N, { t: 'declareBlockers', pairs: [[`${N}-mer`, `${T}-mer`]] }, online(T0 + 5));
+    s = step(s, N, { t: 'declareBlockers', pairs: [[cid(N, 'mer'), cid(T, 'mer')]] }, online(T0 + 5));
     s = step(s, N, { t: 'finishBlocks' }, online(T0 + 6));
     expect([s.combatStep, s.priorityPlayer]).toEqual(['pre-damage', T]);
   });
@@ -192,8 +192,8 @@ describe('the damage choice', () => {
     const ps = getPlayerState(s, T);
     return timed({
       ...patchPlayer(s, T, {
-        battlefield: [...ps.battlefield, card(`${T}-pon`, 'pondus', T)],
-        attackers: [`${T}-mer`, `${T}-pon`],
+        battlefield: [...ps.battlefield, card(cid(T, 'pon'), 'pondus', T)],
+        attackers: [cid(T, 'mer'), cid(T, 'pon')],
       }),
       pendingDamageChoice: true,
     });
@@ -328,7 +328,7 @@ describe('the forced discard', () => {
     expect(s.deadline).toEqual({ actors: [P1], kind: 'discard', at: T0 + 30_000 });
     expect(rejected(run(fakeReducer, s, P2, { t: 'claimTimeout' }, online(T0 + 29_999)))).toMatch(/not passed/);
     const { state, events } = eventsOf(s, P2, { t: 'claimTimeout' }, online(T0 + 30_000));
-    expect(getPlayerState(state, P1).yard.map(c => c.id)).toEqual([`${P1}-land`]);
+    expect(getPlayerState(state, P1).yard.map(c => c.id)).toEqual([cid(P1, 'land')]);
     expect(getPlayerState(state, P1).hand).toHaveLength(5);
     expect('pendingDiscard' in state).toBe(false);
     expect(state.timeouts).toEqual({ [P1]: 1 });
