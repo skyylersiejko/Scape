@@ -127,11 +127,12 @@ describe('resolveRitualTarget', () => {
 
 describe('cancelRitualTarget', () => {
   const pending = (owner = P1) => game({
+    ...offTurn,
     p1: { yard: [card('p1-y-wasp', 'wasp', P1)] },
     patch: { pendingRitualTarget: { ritualName: 'Flock Control', uid: owner } },
   });
 
-  it.each(MODES)('%s: the owner drops the pending target; the cards stay in the yard', (_m, ctx) => {
+  it.each(MODES)('%s: the owner drops the pending target, any time; the cards stay in the yard', (_m, ctx) => {
     const s = pending();
     const next = ok(act(s, P1, { t: 'cancelRitualTarget' }, ctx));
     expect(next.pendingRitualTarget).toBeUndefined();
