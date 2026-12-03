@@ -28,6 +28,7 @@ import type { SessionUpdate } from '../../../src/match/online/types';
 import { deriveSeed } from '../../../src/match/online/handshake';
 import { buildStartState, replay } from '../../../src/match/online/replay';
 import { prepareMove, stateDigest, toActOf } from '../../../src/match/online/moves';
+import { OnlineMatchController, type OnlineMatchUpdate } from '../../../src/match/online/OnlineMatchController';
 import { chooseAction, seededRandom, type Policy } from './driver';
 import {
   DB_HOST, createPlayer, emulatorConfig, loadRules, pair, readMatch, rest, sessionFor, until, type Player,
@@ -490,6 +491,73 @@ describe.skipIf(!DB_HOST)('OnlineMatchSession on the emulators (demo-scape-match
     expect(await idle.submit({ t: 'advancePhase' })).toMatchObject({ ok: false });
     expect((await again.concede()).ok).toBe(true);
     await until('final', () => again.outcome.kind === 'final' && sB.outcome.kind === 'final');
+  }, 120_000);
+
+  it('OnlineMatchController: picks through selectAncient, moves through act(), one notification per seq, noContest once', async () => {
+    const mid = await pair(alice, bob);
+    const sA = session(alice, mid);
+    const sB = session(bob, mid);
+    await Promise.all([sA.start(), sB.start()]);
+    const [cA, cB] = await Promise.all([OnlineMatchController.whenReady(sA), OnlineMatchController.whenReady(sB)]);
+    if (!cA || !cB) throw new Error('no controller');
+    expect(cA.kind).toBe('online');
+    expect(cA.viewerUid).toBe(alice.uid);
+    expect(cA.state.id).toBe(mid);
+    const seenA: OnlineMatchUpdate[] = [];
+    const seenB: OnlineMatchUpdate[] = [];
+    cA.subscribe((u) => seenA.push(u));
+    cB.subscribe((u) => seenB.push(u));
+    expect(Math.abs(cA.now() - Date.now())).toBeLessThan(5_000);
+
+    const picked = await cA.act({ t: 'selectAncient', defId: 'misty_isle' });
+    expect(picked.ok).toBe(true);
+    expect(cA.state.p1State.ancient?.defId ?? cA.state.p2State.ancient?.defId).toBe('misty_isle');
+    expect((await cB.act({ t: 'selectAncient', defId: 'nest_of_swarm' })).ok).toBe(true);
+    await until('both playing', () => sA.phase === 'playing' && sB.phase === 'playing');
+    await inSync(sA, sB);
+    expect(cA.state).toEqual(cB.state);
+    expect(cA.state.started).toBe(true);
+
+    const rand = seededRandom(31);
+    for (let i = 0; i < 8; i++) {
+      await inSync(sA, sB);
+      const actor = toActOf(cA.state);
+      const c = actor === alice.uid ? cA : cB;
+      const action = chooseAction(c.state, actor, c.now(), rand, 'rush')!;
+      const r = await c.act(action);
+      if (!r.ok) throw new Error(r.reason);
+      expect(r.state).toBe(c.state); // notified first, then resolved
+    }
+    await inSync(sA, sB);
+    for (const seen of [seenA, seenB]) {
+      const moves = seen.filter((u) => u.move);
+      expect(moves).toHaveLength(8);
+      expect(moves.every((u) => u.state.seq === moves[0].state.seq + moves.indexOf(u))).toBe(true);
+    }
+    expect(seenB[seenB.length - 1].state).toEqual(cA.state);
+    // Not the viewer's turn: refused, nothing notified.
+    const idle = toActOf(cA.state) === alice.uid ? cB : cA;
+    const before = (idle === cA ? seenA : seenB).length;
+    expect((await idle.act({ t: 'advancePhase' })).ok).toBe(false);
+    expect((idle === cA ? seenA : seenB).length).toBe(before);
+
+    // A cheat ends it as no contest: notified once.
+    const n = sA.seq();
+    if (toActOf(cA.state) !== bob.uid) {
+      const r = await cA.act(chooseAction(cA.state, alice.uid, cA.now(), rand, 'passive')!);
+      if (!r.ok) throw new Error(r.reason);
+      await inSync(sA, sB);
+    }
+    cB.dispose();
+    const db = bob.client.sdk.database;
+    await db.update(db.ref(bob.client.db), moveUpdate({
+      mid, seq: sA.seq() + 1, by: bob.uid, t: 'discard', a: encodeAction({ t: 'discard', cardId: 'c999' }), h: 'abc', toAct: alice.uid,
+    }, db.serverTimestamp()));
+    await until('no contest', () => seenA.some((u) => u.noContest));
+    expect(seenA.filter((u) => u.noContest)).toEqual([{ state: cA.state, events: [], move: null, noContest: { why: 'dispute' } }]);
+    expect(sA.seq()).toBeGreaterThanOrEqual(n);
+    cA.dispose();
+    expect(await cA.act({ t: 'concede' })).toMatchObject({ ok: false });
   }, 120_000);
 
   describe('a game to its natural end (rules with maxSeq raised to the production 3000)', () => {
