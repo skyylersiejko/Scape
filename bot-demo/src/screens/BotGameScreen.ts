@@ -451,7 +451,8 @@ export class BotGameScreen {
 
   /**
    * A short message for this player only, e.g. a move the game refused (D3 R4).
-   * Same look as the ritual toast; never part of the shared game log.
+   * Same look as the ritual toast; never part of the shared game log. Like it,
+   * it lives until the next render: show it after rendering.
    */
   private showNoticeToast(msg: string): void {
     this.container.querySelector('#notice-toast')?.remove();
@@ -708,9 +709,10 @@ export class BotGameScreen {
       result = { ok: false, reason: e instanceof Error ? e.message : String(e) };
     }
     if (result.ok || this.destroyed) return;
-    // A timeout claim can lose a race to the opponent's move; nothing to tell.
-    if (action.t !== 'claimTimeout') this.showNoticeToast(`That move was not accepted: ${result.reason}`);
+    // Redraw first: a render clears whatever is appended to the screen. A timeout
+    // claim can lose a race to the opponent's move; nothing to tell then.
     this.render();
+    if (action.t !== 'claimTimeout') this.showNoticeToast(`That move was not accepted: ${result.reason}`);
   }
 
   /** The player's move, taken like master's setState unless `mode` says otherwise. */
@@ -3336,8 +3338,9 @@ export class BotGameScreen {
         // The reducer refuses the play outright if priority has moved on: say so in
         // a toast (master wrote it into the game log, D3 R4).
         if (!this.act(target ? { t: 'playCard', cardId, target } : { t: 'playCard', cardId })) {
-          this.showNoticeToast('That play is no longer legal — priority moved on.');
+          // Redraw first: a render clears whatever is appended to the screen.
           this.render();
+          this.showNoticeToast('That play is no longer legal — priority moved on.');
         }
       });
     });
