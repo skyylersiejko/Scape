@@ -505,10 +505,16 @@ export class BotGameScreen {
    * master's local timers did). Replenish and draw are claimed after a beat
    * (master's 1 s auto-advance). Only the viewer's own waits: claiming for an
    * idle opponent is left to the match layer.
+   *
+   * A controller that claims timeouts itself (`claimsTimeouts`, match-resilience's
+   * deadline watcher) owns all of this: the screen then only paints, so no
+   * timeout is ever claimed twice. The claims here are the fallback for
+   * controllers without one (the test fakes and the loopback pair).
    */
   private onlineTick(): void {
     if (this.destroyed) return;
     this.updateTimerDisplay();
+    if (this.ctl.claimsTimeouts === true) return;
     const gs = this.ctl.state;
     const d = gs.deadline;
     if (this.noContest !== null || gs.winner || gs.aborted || !d || !d.actors.includes(this.viewerUid)) return;

@@ -204,3 +204,66 @@ describe('online mode', () => {
     expect(document.querySelector('img[src="x"]')).toBeNull();
   });
 });
+
+describe('a controller that claims timeouts itself (claimsTimeouts)', () => {
+  /** The waits the screen's own fallback claims, each with the viewer pending. */
+  function scenarios(): Array<{ name: string; state: GameState; viewer: string }> {
+    const started = startedOnline();
+    // Pregame: the opponent has picked, the viewer has not.
+    const r = applyAction(onlineGenesis(), B, { t: 'selectAncient', defId: 'misty_isle' }, { now: Date.now(), online: true });
+    if (!r.ok) throw new Error(r.reason);
+    return [
+      { name: 'early', state: started, viewer: started.currentTurn },
+      { name: 'pregame', state: r.state, viewer: A },
+    ];
+  }
+  const claims = (ctl: FakeOnlineController) => ctl.acts.filter(a => a.t === 'claimTimeout').length;
+
+  it('the screen never sends claimTimeout: not the early beat, not at expiry, not as a retry', async () => {
+    for (const { name, state, viewer } of scenarios()) {
+      const ctl = new FakeOnlineController(state, viewer, { claimsTimeouts: true });
+      open(ctl);
+      // Well past the 1 s beat, every deadline (pregame 60 s) and the 5 s retry window.
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(claims(ctl), name).toBe(0);
+      expect(ctl.state, name).toBe(state);
+      screen!.destroy();
+      screen = null;
+    }
+
+    // The main window, reached by the controller's own claims (as the watcher's would arrive).
+    const s = startedOnline();
+    const me = s.currentTurn;
+    const ctl = new FakeOnlineController(s, me, { claimsTimeouts: true });
+    const el = open(ctl);
+    expect(ctl.arrive(me, { t: 'claimTimeout' }).ok).toBe(true);
+    expect(ctl.arrive(me, { t: 'claimTimeout' }).ok).toBe(true);
+    expect(ctl.state.deadline!.kind).toBe('main');
+    await vi.advanceTimersByTimeAsync(ctl.state.deadline!.at - ctl.now() + 30_000);
+    expect(claims(ctl)).toBe(0);
+    expect(ctl.acts).toEqual([]);
+    // The countdown still paints, from the deadline: run out, the viewer's.
+    expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 0s · you');
+  });
+
+  it('paints the countdown from state.deadline as before', async () => {
+    const s = startedOnline();
+    const ctl = new FakeOnlineController(s, s.currentTurn, { claimsTimeouts: true });
+    const el = open(ctl);
+    expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 10s · you');
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 6s · you');
+    expect(ctl.acts).toEqual([]);
+  });
+
+  it('without it the screen claims, as the fallback (the same waits)', async () => {
+    for (const { name, state, viewer } of scenarios()) {
+      const ctl = new FakeOnlineController(state, viewer);
+      open(ctl);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(claims(ctl), name).toBeGreaterThan(0);
+      screen!.destroy();
+      screen = null;
+    }
+  });
+});

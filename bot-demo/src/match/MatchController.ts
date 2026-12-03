@@ -64,6 +64,12 @@ export interface MatchController {
    * client; the screen turns its bot driver and local timers off.
    */
   readonly kind: 'local' | 'online';
+  /**
+   * true: the controller claims every timeout itself (online: match-resilience's
+   * deadline watcher); the screen never sends claimTimeout and only paints the
+   * countdown.
+   */
+  readonly claimsTimeouts?: boolean;
   /** The player this client renders for and moves as. Online it may be player2. */
   readonly viewerUid: Uid;
   /** The current state (see 1 above). */

@@ -64,15 +64,18 @@ type Mode = 'apply' | { refuse: string } | 'throw';
 export class FakeOnlineController implements MatchController {
   readonly kind = 'online' as const;
   readonly viewerUid: Uid;
+  /** Set: this controller claims timeouts itself (as match-resilience's watcher does). */
+  readonly claimsTimeouts?: boolean;
   readonly acts: GameAction[] = [];
   offset = 0;
   mode: Mode = 'apply';
   private current: GameState;
   private readonly listeners = new Set<MatchListener>();
 
-  constructor(state: GameState, viewerUid: Uid) {
+  constructor(state: GameState, viewerUid: Uid, opts: { claimsTimeouts?: boolean } = {}) {
     this.current = state;
     this.viewerUid = viewerUid;
+    if (opts.claimsTimeouts !== undefined) this.claimsTimeouts = opts.claimsTimeouts;
   }
 
   get state(): GameState { return this.current; }
