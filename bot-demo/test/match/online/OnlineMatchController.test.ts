@@ -1,0 +1,347 @@
+// OnlineMatchController over a fake session: seam's MatchController contract
+// (act with the ifSeq guard, the selectAncient pick, update mapping, noContest
+// once, attach and claimsTimeouts, dispose). The emulator suite drives two
+// controllers over real sessions.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { GameState } from '../../../src/types';
+import type { AncientId, GameAction } from '../../../src/game/actions/types';
+import type { GameEvent } from '../../../src/game/events';
+import type { Outcome } from '../../../src/net/contract';
+import type { OnlineMatchSession } from '../../../src/match/online/session';
+import type {
+  SessionPhase, SessionUpdate, SimpleResult, SubmitOptions, SubmitResult,
+} from '../../../src/match/online/types';
+import {
+  MATCH_MOVED_ON, OnlineMatchController, type OnlineMatchUpdate,
+} from '../../../src/match/online/OnlineMatchController';
+import { buildGenesis } from '../../../src/match/online/replay';
+import { toActOf } from '../../../src/match/online/moves';
+import { A, META, MID, SEED, playLog, start } from './fixtures';
+
+const genesis = buildGenesis({ mid: MID, meta: META, seed: SEED });
+const s0 = start().state;
+const game = playLog(s0, 4, { seed: 3 });
+const EVENTS: readonly GameEvent[] = [];
+
+/** The parts of OnlineMatchSession the controller uses, driven by hand. */
+class FakeSession {
+  readonly viewerUid = A;
+  phase: SessionPhase = 'picking';
+  outcome: Outcome = { kind: 'open' };
+  current: GameState | null = genesis;
+  applied = -1;
+  readonly submits: Array<{ action: GameAction; opts: SubmitOptions }> = [];
+  readonly picks: AncientId[] = [];
+  disposed = 0;
+  /** What submit() does; the default applies the move (notifying first) unless ifSeq is stale, like the session. */
+  onSubmit: (action: GameAction, opts: SubmitOptions) => Promise<SubmitResult> = async (action, opts) => {
+    await Promise.resolve();
+    if (opts.ifSeq !== undefined && opts.ifSeq !== this.applied) return { ok: false, code: 'stale', reason: 'stale' };
+    const seq = this.applied + 1;
+    const state = game.states[seq] ?? game.states[game.states.length - 1];
+    this.emit({ state, events: EVENTS, move: { seq, by: A, action, at: 5 } }, seq);
+    return { ok: true, seq, state, events: EVENTS };
+  };
+  onPick: (defId: AncientId) => Promise<SimpleResult> = async () => ({ ok: true });
+  private queue: Promise<unknown> = Promise.resolve();
+  private readonly updates = new Set<(u: SessionUpdate) => void>();
+  private readonly changes = new Set<() => void>();
+
+  state(): GameState | null {
+    return this.current;
+  }
+  seq(): number {
+    return this.applied;
+  }
+  serverNow(): number {
+    return 1_234_567;
+  }
+  subscribe(l: (u: SessionUpdate) => void): () => void {
+    this.updates.add(l);
+    return () => void this.updates.delete(l);
+  }
+  onChange(l: () => void): () => void {
+    this.changes.add(l);
+    return () => void this.changes.delete(l);
+  }
+  /** One at a time, in order, like the session's queue. */
+  submit(action: GameAction, opts: SubmitOptions = {}): Promise<SubmitResult> {
+    this.submits.push({ action, opts });
+    const run = this.queue.then(() => this.onSubmit(action, opts));
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+  pick(defId: AncientId): Promise<SimpleResult> {
+    this.picks.push(defId);
+    return this.onPick(defId);
+  }
+  async dispose(): Promise<void> {
+    this.disposed += 1;
+  }
+
+  /** The session applied something: notify it (seq order), then the change. */
+  emit(u: SessionUpdate, seq?: number): void {
+    if (seq !== undefined) this.applied = seq;
+    this.current = u.state;
+    for (const l of [...this.updates]) l(u);
+    this.change();
+  }
+  change(): void {
+    for (const l of [...this.changes]) l();
+  }
+  listeners(): number {
+    return this.updates.size + this.changes.size;
+  }
+  playing(): this {
+    this.phase = 'playing';
+    this.current = s0;
+    this.applied = 0;
+    return this;
+  }
+}
+
+const asSession = (f: FakeSession) => f as unknown as OnlineMatchSession;
+const control = (f: FakeSession, options = {}) => new OnlineMatchController(asSession(f), options);
+function recorder(c: OnlineMatchController): OnlineMatchUpdate[] {
+  const seen: OnlineMatchUpdate[] = [];
+  c.subscribe((u) => seen.push(u));
+  return seen;
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('construction', () => {
+  it('needs a state to show: the constructor throws before one; whenReady waits for it, or resolves null if the session ends first', async () => {
+    const f = new FakeSession();
+    f.current = null;
+    f.phase = 'handshake';
+    expect(() => control(f)).toThrow(/whenReady/);
+
+    const ready = OnlineMatchController.whenReady(asSession(f));
+    f.change();
+    f.current = genesis;
+    f.phase = 'picking';
+    f.change();
+    const c = await ready;
+    expect(c).toBeInstanceOf(OnlineMatchController);
+    expect(c!.state).toBe(genesis);
+    // whenReady's own listener is gone: only the controller's two remain.
+    expect(f.listeners()).toBe(2);
+
+    const g = new FakeSession();
+    g.current = null;
+    g.phase = 'handshake';
+    const never = OnlineMatchController.whenReady(asSession(g));
+    g.phase = 'ended';
+    g.change();
+    expect(await never).toBeNull();
+    expect(g.listeners()).toBe(0);
+  });
+
+  it('is an online controller for the session\'s viewer, on the server clock', () => {
+    const c = control(new FakeSession());
+    expect(c.kind).toBe('online');
+    expect(c.viewerUid).toBe(A);
+    expect(c.now()).toBe(1_234_567);
+    expect(c.claimsTimeouts).toBe(false);
+  });
+});
+
+describe('act()', () => {
+  it('submits every action with ifSeq = the seq of the state it shows, resolving after the update was notified', async () => {
+    const f = new FakeSession().playing();
+    const c = control(f);
+    const seen = recorder(c);
+    const actor = toActOf(s0) as string;
+    expect(actor).toBeTruthy();
+    for (const action of [{ t: 'advancePhase' }, { t: 'claimTimeout' }, { t: 'concede' }] as GameAction[]) {
+      const seq = f.seq();
+      const r = await c.act(action);
+      expect(f.submits[f.submits.length - 1]).toEqual({ action, opts: { ifSeq: seq } });
+      expect(r).toEqual({ ok: true, state: game.states[seq + 1], events: EVENTS });
+      expect(c.state).toBe(game.states[seq + 1]);
+      expect(seen[seen.length - 1].state).toBe(r.ok ? r.state : null);
+    }
+  });
+
+  it('a double press: the second input was made for the same state, so it is dropped as "the match moved on"', async () => {
+    const f = new FakeSession().playing();
+    const c = control(f);
+    const seen = recorder(c);
+    const [first, second] = await Promise.all([c.act({ t: 'passPriority' }), c.act({ t: 'passPriority' })]);
+    expect(first.ok).toBe(true);
+    expect(second).toEqual({ ok: false, reason: MATCH_MOVED_ON });
+    expect(f.submits.map((s) => s.opts)).toEqual([{ ifSeq: 0 }, { ifSeq: 0 }]);
+    expect(seen).toHaveLength(1);
+  });
+
+  it('maps refusals to {ok: false, reason} and never rejects', async () => {
+    const f = new FakeSession().playing();
+    const c = control(f);
+    f.onSubmit = async () => ({ ok: false, code: 'illegal', reason: 'you cannot do that now' });
+    expect(await c.act({ t: 'endTurn' })).toEqual({ ok: false, reason: 'you cannot do that now' });
+    f.onSubmit = async () => ({ ok: false, code: 'stale', reason: 'the match moved on from seq 0' });
+    expect(await c.act({ t: 'endTurn' })).toEqual({ ok: false, reason: MATCH_MOVED_ON });
+    f.onSubmit = async () => {
+      throw new Error('network down');
+    };
+    expect(await c.act({ t: 'endTurn' })).toEqual({ ok: false, reason: 'network down' });
+    expect(c.state).toBe(s0);
+  });
+
+  it('selectAncient while the picks are open is the handshake pick, not a move; once playing it is a move', async () => {
+    const f = new FakeSession();
+    const c = control(f);
+    expect(await c.act({ t: 'selectAncient', defId: 'misty_isle' })).toEqual({ ok: true, state: genesis, events: [] });
+    expect(f.picks).toEqual(['misty_isle']);
+    expect(f.submits).toHaveLength(0);
+    f.onPick = async () => ({ ok: false, reason: 'you have already picked' });
+    expect(await c.act({ t: 'selectAncient', defId: 'misty_isle' })).toEqual({ ok: false, reason: 'you have already picked' });
+
+    f.playing();
+    f.onSubmit = async () => ({ ok: false, code: 'illegal', reason: 'both Ancients are chosen' });
+    expect(await c.act({ t: 'selectAncient', defId: 'misty_isle' })).toEqual({ ok: false, reason: 'both Ancients are chosen' });
+    expect(f.submits).toEqual([{ action: { t: 'selectAncient', defId: 'misty_isle' }, opts: { ifSeq: 0 } }]);
+    expect(f.picks).toHaveLength(2);
+  });
+});
+
+describe('subscribe()', () => {
+  it('one MatchUpdate per session update: move {by, action}, or null for a snapshot; no replay of the current state', () => {
+    const f = new FakeSession();
+    const c = control(f);
+    const seen = recorder(c);
+    expect(seen).toHaveLength(0);
+    f.emit({ state: s0, events: [], move: null }, 0);
+    expect(seen).toEqual([{ state: s0, events: [], move: null }]);
+    expect(c.state).toBe(s0);
+    const action: GameAction = { t: 'advancePhase' };
+    f.emit({ state: game.states[1], events: EVENTS, move: { seq: 1, by: A, action, at: 99 } }, 1);
+    expect(seen[1]).toEqual({ state: game.states[1], events: EVENTS, move: { by: A, action } });
+    expect(Object.keys(seen[1].move!)).toEqual(['by', 'action']);
+    expect(c.state).toBe(game.states[1]);
+  });
+
+  it('unsubscribe stops one listener; a listener that throws does not stop the others', () => {
+    const f = new FakeSession();
+    const c = control(f);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const a: OnlineMatchUpdate[] = [];
+    const b: OnlineMatchUpdate[] = [];
+    c.subscribe(() => {
+      throw new Error('boom');
+    });
+    const offA = c.subscribe((u) => a.push(u));
+    c.subscribe((u) => b.push(u));
+    f.emit({ state: s0, events: [], move: null }, 0);
+    expect([a.length, b.length]).toEqual([1, 1]);
+    expect(warn).toHaveBeenCalled();
+    offA();
+    f.emit({ state: game.states[1], events: [], move: null }, 1);
+    expect([a.length, b.length]).toEqual([1, 2]);
+  });
+
+  it('noContest: one update when the outcome turns no contest, with no new seq, on the last state', () => {
+    const f = new FakeSession().playing();
+    const c = control(f);
+    const seen = recorder(c);
+    f.change();
+    expect(seen).toHaveLength(0);
+    f.outcome = { kind: 'nocontest', why: 'maxseq' };
+    f.change();
+    f.change();
+    expect(seen).toEqual([{ state: s0, events: [], move: null, noContest: { why: 'maxseq' } }]);
+  });
+
+  it('a no contest decided before the first subscribe is delivered once, just after it', async () => {
+    const f = new FakeSession().playing();
+    f.outcome = { kind: 'nocontest', why: 'dispute' };
+    const c = control(f);
+    const seen = recorder(c);
+    expect(seen).toHaveLength(0);
+    await Promise.resolve();
+    expect(seen).toEqual([{ state: s0, events: [], move: null, noContest: { why: 'dispute' } }]);
+    const later = recorder(c);
+    f.change();
+    await Promise.resolve();
+    expect(seen).toHaveLength(1);
+    expect(later).toHaveLength(0);
+  });
+});
+
+describe('attach and claimsTimeouts', () => {
+  it('starts the attachment once, when the session is playing, and stops it with the controller', () => {
+    const f = new FakeSession();
+    const stop = vi.fn();
+    const attach = vi.fn(() => ({ dispose: stop }));
+    const c = control(f, { attach });
+    expect(c.claimsTimeouts).toBe(true);
+    f.change();
+    expect(attach).not.toHaveBeenCalled();
+    f.playing();
+    f.change();
+    f.change();
+    expect(attach).toHaveBeenCalledTimes(1);
+    expect(attach).toHaveBeenCalledWith(f);
+    expect(stop).not.toHaveBeenCalled();
+    c.dispose();
+    c.dispose();
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(f.disposed).toBe(1);
+  });
+
+  it('starts at once on a session already playing (a rejoin); never on one that ended first or after dispose', () => {
+    const playing = new FakeSession().playing();
+    const attach = vi.fn(() => ({ dispose: () => {} }));
+    control(playing, { attach });
+    expect(attach).toHaveBeenCalledTimes(1);
+
+    const ended = new FakeSession();
+    const late = vi.fn(() => ({ dispose: () => {} }));
+    control(ended, { attach: late });
+    ended.phase = 'ended';
+    ended.change();
+    expect(late).not.toHaveBeenCalled();
+
+    const left = new FakeSession();
+    const gone = vi.fn(() => ({ dispose: () => {} }));
+    control(left, { attach: gone }).dispose();
+    left.playing();
+    left.change();
+    expect(gone).not.toHaveBeenCalled();
+  });
+
+  it('an attachment that throws is reported and the controller keeps working', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const f = new FakeSession().playing();
+    const c = control(f, { attach: () => { throw new Error('no watcher'); } });
+    expect(warn).toHaveBeenCalled();
+    expect((await c.act({ t: 'advancePhase' })).ok).toBe(true);
+    expect(() => c.dispose()).not.toThrow();
+  });
+});
+
+describe('dispose()', () => {
+  it('stops notifications, refuses later act() calls without touching the session, and leaves the match once', async () => {
+    const f = new FakeSession().playing();
+    const c = control(f);
+    const seen = recorder(c);
+    c.dispose();
+    expect(f.listeners()).toBe(0);
+    expect(f.disposed).toBe(1);
+    expect(await c.act({ t: 'advancePhase' })).toMatchObject({ ok: false });
+    expect(f.submits).toHaveLength(0);
+    f.emit({ state: game.states[1], events: [], move: null }, 1);
+    expect(seen).toHaveLength(0);
+    const off = c.subscribe(() => {
+      throw new Error('never called');
+    });
+    expect(off).toBeTypeOf('function');
+    f.outcome = { kind: 'nocontest', why: 'stale' };
+    f.change();
+    await Promise.resolve();
+    expect(seen).toHaveLength(0);
+  });
+});

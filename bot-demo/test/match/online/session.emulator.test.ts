@@ -29,7 +29,7 @@ import type { SessionUpdate } from '../../../src/match/online/types';
 import { deriveSeed } from '../../../src/match/online/handshake';
 import { buildStartState, replay } from '../../../src/match/online/replay';
 import { prepareMove, stateDigest, toActOf } from '../../../src/match/online/moves';
-import { OnlineMatchController, type OnlineMatchUpdate } from '../../../src/match/online/OnlineMatchController';
+import { MATCH_MOVED_ON, OnlineMatchController, type OnlineMatchUpdate } from '../../../src/match/online/OnlineMatchController';
 import { chooseAction, seededRandom, type Policy } from './driver';
 import {
   DB_HOST, createPlayer, emulatorConfig, loadRules, pair, readMatch, rest, sessionFor, until, type Player,
@@ -599,16 +599,25 @@ describe.skipIf(!DB_HOST)('OnlineMatchSession on the emulators (demo-scape-match
     await until('final', () => sA.outcome.kind === 'final' && sB.outcome.kind === 'final');
   }, 120_000);
 
-  it('OnlineMatchController: picks through selectAncient, moves through act(), one notification per seq, noContest once', async () => {
+  it('OnlineMatchController: picks through selectAncient, moves through act() (ifSeq), one notification per seq, attach, noContest once', async () => {
     const mid = await pair(alice, bob);
     const sA = session(alice, mid);
     const sB = session(bob, mid);
     await Promise.all([sA.start(), sB.start()]);
-    const [cA, cB] = await Promise.all([OnlineMatchController.whenReady(sA), OnlineMatchController.whenReady(sB)]);
+    // alice's controller has the timeout claims attached (a stand-in for match-resilience); bob's does not.
+    const attached: Array<{ session: OnlineMatchSession; phase: string; stopped: boolean }> = [];
+    const attach = (s: OnlineMatchSession) => {
+      const a = { session: s, phase: s.phase, stopped: false };
+      attached.push(a);
+      return { dispose: () => void (a.stopped = true) };
+    };
+    const [cA, cB] = await Promise.all([OnlineMatchController.whenReady(sA, { attach }), OnlineMatchController.whenReady(sB)]);
     if (!cA || !cB) throw new Error('no controller');
     expect(cA.kind).toBe('online');
     expect(cA.viewerUid).toBe(alice.uid);
     expect(cA.state.id).toBe(mid);
+    expect([cA.claimsTimeouts, cB.claimsTimeouts]).toEqual([true, false]);
+    expect(attached).toHaveLength(0);
     const seenA: OnlineMatchUpdate[] = [];
     const seenB: OnlineMatchUpdate[] = [];
     cA.subscribe((u) => seenA.push(u));
@@ -623,6 +632,7 @@ describe.skipIf(!DB_HOST)('OnlineMatchSession on the emulators (demo-scape-match
     await inSync(sA, sB);
     expect(cA.state).toEqual(cB.state);
     expect(cA.state.started).toBe(true);
+    expect(attached).toEqual([{ session: sA, phase: 'playing', stopped: false }]);
 
     const rand = seededRandom(31);
     for (let i = 0; i < 8; i++) {
@@ -641,6 +651,19 @@ describe.skipIf(!DB_HOST)('OnlineMatchSession on the emulators (demo-scape-match
       expect(moves.every((u) => u.state.seq === moves[0].state.seq + moves.indexOf(u))).toBe(true);
     }
     expect(seenB[seenB.length - 1].state).toEqual(cA.state);
+    // A double press: the second input was made for the same state and is dropped.
+    {
+      const actor = toActOf(cA.state);
+      const c = actor === alice.uid ? cA : cB;
+      const seen = c === cA ? seenA : seenB;
+      const action = chooseAction(c.state, actor, c.now(), rand, 'rush')!;
+      const before = seen.length;
+      const [first, second] = await Promise.all([c.act(action), c.act(action)]);
+      expect(first.ok).toBe(true);
+      expect(second).toEqual({ ok: false, reason: MATCH_MOVED_ON });
+      expect(seen.length).toBe(before + 1);
+      await inSync(sA, sB);
+    }
     // Not the viewer's turn: refused, nothing notified.
     const idle = toActOf(cA.state) === alice.uid ? cB : cA;
     const before = (idle === cA ? seenA : seenB).length;
@@ -662,7 +685,9 @@ describe.skipIf(!DB_HOST)('OnlineMatchSession on the emulators (demo-scape-match
     await until('no contest', () => seenA.some((u) => u.noContest));
     expect(seenA.filter((u) => u.noContest)).toEqual([{ state: cA.state, events: [], move: null, noContest: { why: 'dispute' } }]);
     expect(sA.seq()).toBeGreaterThanOrEqual(n);
+    expect(attached[0].stopped).toBe(false);
     cA.dispose();
+    expect(attached[0].stopped).toBe(true);
     expect(await cA.act({ t: 'concede' })).toMatchObject({ ok: false });
   }, 120_000);
 
