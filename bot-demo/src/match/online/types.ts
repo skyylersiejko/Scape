@@ -56,7 +56,17 @@ export type SubmitFailure =
   /** Any other write error. */
   | 'error'
   /** dispose() was called. */
-  | 'disposed';
+  | 'disposed'
+  /** `ifSeq` was given and the applied seq or the head had moved on when the call reached the front of the queue. Nothing was checked or written. */
+  | 'stale';
+
+export interface SubmitOptions {
+  /**
+   * Write only if the applied seq and the head seq both still equal this when
+   * the call reaches the front of the queue; otherwise resolve `stale`.
+   */
+  readonly ifSeq?: number;
+}
 
 export type SubmitResult =
   | { readonly ok: true; readonly seq: number; readonly state: GameState; readonly events: readonly GameEvent[] }

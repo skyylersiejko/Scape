@@ -53,7 +53,7 @@ import { browserStore, forgetSecret, loadSecret, memoryStore, saveDebugLog, save
 import { webCryptoDigest, type DigestProvider } from './sha256';
 import type {
   AppliedMove, Finding, OpponentInfo, PickView, SecretStatus, SessionListener, SessionPhase, SessionUpdate,
-  SimpleResult, SubmitFailure, SubmitResult,
+  SimpleResult, SubmitFailure, SubmitOptions, SubmitResult,
 } from './types';
 
 /** How long a head ahead of the replayed log may wait for its entries before a catch-up read. */
@@ -364,9 +364,15 @@ export class OnlineMatchSession {
    * Submits a move for the viewer (§6.5). Serialised: one move in flight. Resolves
    * once the move has come back from the log and been applied (subscribers are
    * notified first), or with the reason nothing was written or applied.
+   *
+   * `opts.ifSeq`: write only if, when this call reaches the front of the queue,
+   * both the applied seq and the head seq still equal `ifSeq`; otherwise resolve
+   * `{ok: false, code: 'stale'}` without checking or writing. Use it for moves
+   * decided on a given state (a claimTimeout armed for head N must not apply to
+   * the step after the player's own move N+1).
    */
-  submit(action: GameAction): Promise<SubmitResult> {
-    const run = this.queue.then(() => this.submitNow(action));
+  submit(action: GameAction, opts: SubmitOptions = {}): Promise<SubmitResult> {
+    const run = this.queue.then(() => this.submitNow(action, opts));
     this.queue = run.catch(() => undefined);
     return run;
   }
@@ -1015,9 +1021,12 @@ export class OnlineMatchSession {
 
   // ── Moves (§6.5) ─────────────────────────────────────────────────────────────
 
-  private async submitNow(raw: GameAction): Promise<SubmitResult> {
+  private async submitNow(raw: GameAction, opts: SubmitOptions): Promise<SubmitResult> {
     const fail = (code: SubmitFailure, reason: string): SubmitResult => ({ ok: false, code, reason });
     if (this.disposed) return fail('disposed', 'the session was closed');
+    if (opts.ifSeq !== undefined && (this.applied !== opts.ifSeq || (this._head !== null && this._head.seq !== opts.ifSeq))) {
+      return fail('stale', `the match moved on from seq ${opts.ifSeq} (applied ${this.applied}, head ${this._head?.seq ?? 'none'})`);
+    }
     if (!this.current || this._finding || this._error || hasResult(this._result)) {
       return fail('not-playing', hasResult(this._result) ? 'the match is over' : 'the match is not in play');
     }
