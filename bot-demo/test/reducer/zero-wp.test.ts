@@ -873,6 +873,47 @@ describe('R4 (online): the AFK forfeit leaves a window to decide the game', () =
   });
 });
 
+// Timeouts inside a window, and a timeout default that opens one (review of 584d49ab).
+// Inside a window the stack waits are ordinary 'stack' waits: the waiting player's claim
+// passes for the idle one, and the pass that resolves the window's stack decides it. A
+// damage choice's default can open a window, which the AFK forfeit leaves alone (R4).
+describe('timeouts in and into a window (online)', () => {
+  it.each(CASES)("%s's window on %s's turn: the striker idles over its blow, then the opponent over the striker's pass; each claim passes for the idle player, and the last one decides the window", (striker, turn) => {
+    const caster = other(striker);
+    let s = step(struck(striker, turn, online()), striker, harvest(cid(striker, 'l1')), online());
+    s = step(s, striker, cast(cid(striker, 'ign2'), 'opponent'), online());
+    expect([getPending(s), s.deadline?.kind]).toEqual([{ kind: 'stack', actors: [striker] }, 'stack']);
+    const due = s.deadline!.at;
+    expect(refusal(s, caster, { t: 'claimTimeout' }, online(due - 1))).toBe('the deadline has not passed');
+    const passed = stepWith(s, caster, { t: 'claimTimeout' }, online(due));
+    s = passed.state;
+    expect([getPending(s), s.timeouts?.[striker], s.winner]).toEqual([{ kind: 'stack', actors: [caster] }, 1, undefined]);
+    expect(passed.events.filter(e => e.k === 'timeout')).toEqual([{ k: 'timeout', uid: striker, kind: 'stack' }]);
+    const r = prepareMove(s, striker, { t: 'claimTimeout' }, { mid: 'MzeroWpStackTimeout1', seq: s.seq + 1, now: s.deadline!.at });
+    if (!r.ok) throw new Error(r.reason);
+    expect([wp(r.next, caster), r.next.winner, r.next.endReason, r.next.finalBlow]).toEqual([0, striker, 'finalBlow', undefined]);
+    expect([r.write.toAct, r.write.claim]).toEqual(['', { w: striker, why: 'game' }]);
+  });
+
+  it.each(SEATS)("%s, attacking with two timeouts, idles at the damage choice: the defender's claim deals the damage, which opens the defender's window and forfeits nothing; the defender's own claim declines", (attacker) => {
+    const defender = other(attacker);
+    let s = patchPlayer(patchPlayer(combatState(attacker, 'pre-damage'), attacker, { willPower: 3 }), defender, { willPower: 2 });
+    s = step(step(s, attacker, PASS, online()), defender, PASS, online());
+    expect(getPending(s)).toEqual({ kind: 'damageChoice', actors: [attacker] });
+    s = deepFreeze({ ...s, timeouts: { [attacker]: 2 } });
+    const opened = stepWith(s, defender, { t: 'claimTimeout' }, online(s.deadline!.at));
+    expect(opened.state.timeouts?.[attacker]).toBe(3);
+    expectWindow(opened.state, defender, false);
+    expect([wp(opened.state, defender), opened.state.phase, opened.state.combatStep, opened.state.pendingDamageChoice])
+      .toEqual([0, 'play2', 'none', undefined]);
+    expect(opened.events.filter(e => e.k === 'timeout' || e.k === 'gameOver'))
+      .toEqual([{ k: 'timeout', uid: attacker, kind: 'damageChoice' }]);
+    const end = stepWith(opened.state, defender, { t: 'claimTimeout' }, online(T0));
+    expect([end.state.winner, end.state.endReason]).toEqual([attacker, 'life']);
+    expect(gameOvers(end.events)).toEqual([{ k: 'gameOver', winner: attacker, why: 'life' }]);
+  });
+});
+
 describe('test 14 (online): a window ends with either player\'s abandon claim or concession', () => {
   it.each(CASES)("%s's window on %s's turn", (striker, turn) => {
     const caster = other(striker);
