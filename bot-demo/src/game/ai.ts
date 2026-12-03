@@ -13,6 +13,7 @@ import type {
   GameState, PlayerGameState, CardInstance,
 } from '../types';
 import { CARD_DEFS } from './constants';
+import type { FinalBlowPlan } from './finalBlow';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -1011,4 +1012,49 @@ export class WillowAI {
       return null;
     }
   }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  Final blow (the owner's rules for 0 WP, 3 Dec 2026; zero-WP plan W2, W3)
+// ═══════════════════════════════════════════════════════════════════════════════
+//
+// Fixed rules, not learned: neither decision is a BotAction, neither is recorded,
+// and MODEL_VERSION does not change (W5). Both return a plan from game/finalBlow.ts
+// whose `actions` the screen dispatches as Willow, in order, or null to pass.
+// Stubs for now: both return null until zw-willow's rules land.
+
+/**
+ * Willow as the striker, holding priority in its own open final-blow window
+ * (`state.finalBlow.uid === uid`): the blow(s) to play now, or null to pass (W2).
+ *
+ * - On the window's empty stack: finalBlowPlan(state, uid), Willow's cheapest lethal
+ *   blow, which the screen's driver plays whole (harvests and casts, quiet moves, one
+ *   commit) before the stack loop passes for it. Null passes, and on the empty stack
+ *   that declines: the game ends.
+ * - With blows on the stack, after the human answered Willow's blow: another blow if
+ *   Willow can pay for one, so that its card is the last on the stack; otherwise null.
+ * - Willow strikes only when it has a lethal blow (Settled 12).
+ */
+export function chooseFinalBlow(state: GameState, uid: string): FinalBlowPlan | null {
+  void state;
+  void uid;
+  return null;
+}
+
+/**
+ * Willow as the striker's opponent, holding priority over the striker's blows in an open
+ * final-blow window (`state.finalBlow.uid !== uid`): the answer, or null to pass (W3).
+ * botTryRespond asks this before its Cancel logic; Cancel is no answer under Q2 = B.
+ *
+ * - Answers only when the blows on the stack aimed at Willow would bring it below 1
+ *   (stackDamageTo). Otherwise null: Willow passes and wins by `life`, since an answer
+ *   would spend its WP and give the striker priority to add another blow.
+ * - The answer is one card aimed at the striker: an Ignite if Willow can pay for it,
+ *   else a Spike. Q2 = B's paying rule: Willow harvests only while below 1 WP
+ *   (cheapestBlows with `harvestOnlyBelow1` and `maxCasts: 1`).
+ */
+export function answerFinalBlow(state: GameState, uid: string): FinalBlowPlan | null {
+  void state;
+  void uid;
+  return null;
 }
