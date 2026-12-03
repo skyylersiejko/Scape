@@ -112,8 +112,12 @@ export interface MatchmakerOptions {
   readonly retainOnline?: () => () => void;
   /** §6.2: a newer entry initiates too once it has waited this long unclaimed (server ms). */
   readonly newerInitiatesAfterMs?: number;
-  /** Unexpected write and listener errors; console.warn when omitted. Lost pairing races are not errors. */
-  readonly onError?: (error: unknown) => void;
+  /**
+   * Unexpected write and listener errors, with what was being done ('join', 'pair', 'leave', 'match',
+   * 'name', 'read', 'stale delete', 'subscriber', or a listener: 'active', 'entry', 'queue',
+   * 'online'); console.warn when omitted. Lost pairing races and refused joins are not errors.
+   */
+  readonly onError?: (error: unknown, what: string) => void;
 }
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -310,7 +314,8 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
   const limits = options.limits ?? LIMITS;
   const retain = options.retainOnline ?? retainPageConnection;
   const newerAfterMs = options.newerInitiatesAfterMs ?? NEWER_INITIATES_AFTER_MS;
-  const report = options.onError ?? ((error: unknown) => console.warn('[scape] matchmaking:', error));
+  const report =
+    options.onError ?? ((error: unknown, what: string) => console.warn(`[scape] matchmaking (${what}):`, error));
   const { client } = ctx;
   const db = client.sdk.database;
   const me = ctx.uid;
@@ -332,7 +337,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
       try {
         cb(next);
       } catch (error) {
-        report(error);
+        report(error, 'subscriber');
       }
     }
   }
@@ -357,7 +362,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
   }
 
   /** Keeps a listener on while the session lives; re-adds it after the server cancels it. */
-  function keepWatching(s: Session, start: (onError: (error: unknown) => void) => () => void): () => void {
+  function keepWatching(s: Session, what: string, start: (onError: (error: unknown) => void) => () => void): () => void {
     let stopped = false;
     let off: (() => void) | null = null;
     let retry: Timer | null = null;
@@ -366,7 +371,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
       off = start((error) => {
         if (stopped) return;
         off = null;
-        report(error);
+        report(error, what);
         retry = later(s, delay, () => {
           retry = null;
           if (!stopped) subscribe();
@@ -384,8 +389,8 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
     };
   }
 
-  function watchValue(s: Session, target: Query, onData: (value: unknown) => void): () => void {
-    return keepWatching(s, (onError) => db.onValue(target, (snap: DataSnapshot) => onData(snap.val()), onError));
+  function watchValue(s: Session, what: string, target: Query, onData: (value: unknown) => void): () => void {
+    return keepWatching(s, what, (onError) => db.onValue(target, (snap: DataSnapshot) => onData(snap.val()), onError));
   }
 
   function newSession(): Session {
@@ -467,8 +472,8 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
   function leaveQueue(): Promise<void> {
     const removed = db.remove(entryRef);
     // Never awaited: an onDisconnect request may go unanswered when the connection drops.
-    db.onDisconnect(entryRef).cancel().catch((error: unknown) => report(error));
-    return removed.catch((error: unknown) => report(error));
+    db.onDisconnect(entryRef).cancel().catch((error: unknown) => report(error, 'leave'));
+    return removed.catch((error: unknown) => report(error, 'leave'));
   }
 
   function fail(s: Session, message: string): void {
@@ -499,14 +504,14 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
       s.joinTimer = null;
       if (queued(s) && s.stage === 'joining') fail(s, MATCHMAKING_ERRORS.timeout);
     });
-    s.stopActive = watchValue(s, activeRef, (value) => onActive(s, value));
+    s.stopActive = watchValue(s, 'active', activeRef, (value) => onActive(s, value));
     s.stopScan.push(
-      watchValue(s, entryRef, (value) => onEntry(s, value)),
-      watchValue(s, queueQuery, (value) => {
+      watchValue(s, 'entry', entryRef, (value) => onEntry(s, value)),
+      watchValue(s, 'queue', queueQuery, (value) => {
         s.queue = value;
         evaluate(s);
       }),
-      keepWatching(s, (onError) =>
+      keepWatching(s, 'online', (onError) =>
         subscribeOnline(
           client,
           (snapshot) => {
@@ -599,10 +604,10 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
           }
         }
       } else {
-        report(error);
+        report(error, 'join');
       }
     } catch (failure) {
-      report(failure);
+      report(failure, 'join');
     }
     if (!queued(s)) return 'stop';
     if (s.stage === 'joining') {
@@ -619,7 +624,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
     try {
       return (await db.get(target)).val();
     } catch (error) {
-      report(error);
+      report(error, 'read');
       return undefined;
     }
   }
@@ -710,7 +715,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
       budget -= 1;
       // Another client may delete it first; then the rules refuse ours, which is fine.
       db.remove(db.ref(client.db, queueEntryPath(uid))).catch((error: unknown) => {
-        if (!isPermissionDenied(error)) report(error);
+        if (!isPermissionDenied(error)) report(error, 'stale delete');
       });
     }
   }
@@ -726,7 +731,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
         if (queued(s)) enterPaired(s, result.mid); // a cancelled session adopts it when it has left
         return;
       }
-      if (!result.denied) report(result.error);
+      if (!result.denied) report(result.error, 'pair');
       if (!queued(s)) return;
       // The SDK has reverted our local copy by now, so this is the server's value: someone else
       // may have paired us meanwhile.
@@ -791,7 +796,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
         }
         if (value !== null) return null; // malformed: reading again will not help
       } catch (error) {
-        report(error);
+        report(error, 'match');
       }
       if (attempt < META_READ_TRIES) {
         await new Promise<void>((resolve) => later(s, META_RETRY_MS * attempt, resolve));
@@ -820,7 +825,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
       const value: unknown = snap?.val();
       if (isGuestName(value)) return value;
     } catch (error) {
-      report(error);
+      report(error, 'name');
     }
     const listed = s.online?.users.find((user) => user.uid === uid)?.name;
     return isGuestName(listed) ? listed : null;
@@ -900,7 +905,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
     try {
       cb(state);
     } catch (error) {
-      report(error);
+      report(error, 'subscriber');
     }
     return () => {
       subscribers.delete(cb);
