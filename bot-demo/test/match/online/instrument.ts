@@ -4,7 +4,7 @@
 // WARNING: ... permission_denied") and delay chosen listener events or reads,
 // to replay the event orders a real network produces.
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { DatabaseReference, Query } from 'firebase/database';
+import type { DatabaseReference, OnDisconnect, Query } from 'firebase/database';
 import type { FirebaseClient } from '../../../src/net/firebase';
 import { isPermissionDenied } from '../../../src/match/online/session';
 
@@ -27,6 +27,12 @@ export interface InstrumentOptions {
    * write is done comes late, as when the ack and a later write arrive together.
    */
   readonly delaySet?: Delay;
+  /**
+   * onDisconnect(ref).cancel() for matching paths is sent, but its promise
+   * never settles: the SDK drops the callback of a request already sent when
+   * the connection closes before the answer.
+   */
+  readonly dropCancel?: RegExp;
 }
 
 export interface Instrumented {
@@ -72,6 +78,21 @@ export function instrument(client: FirebaseClient, opts: InstrumentOptions = {})
       return snap;
     }) as DatabaseSdk['get'],
     onValue,
+    onDisconnect: ((ref: DatabaseReference) => {
+      const od = real.onDisconnect(ref);
+      if (!opts.dropCancel?.test(pathOf(ref))) return od;
+      const dropped: Pick<OnDisconnect, 'cancel' | 'remove' | 'set' | 'setWithPriority' | 'update'> = {
+        cancel: () => {
+          od.cancel().catch(() => {});
+          return new Promise<void>(() => {});
+        },
+        remove: () => od.remove(),
+        set: (value) => od.set(value),
+        setWithPriority: (value, priority) => od.setWithPriority(value, priority),
+        update: (values) => od.update(values),
+      };
+      return dropped as OnDisconnect;
+    }) as DatabaseSdk['onDisconnect'],
   };
   return { client: { ...client, sdk: { ...client.sdk, database } }, refused };
 }

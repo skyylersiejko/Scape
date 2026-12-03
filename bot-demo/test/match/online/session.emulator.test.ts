@@ -26,7 +26,9 @@ import {
   DEBUG_STORAGE_PREFIX, LIMITS, SECRET_STORAGE_PREFIX, TEST_LIMITS, actionKey, commitPath, moveUpdate, pickUpdate,
   revealPath, startUpdate, type Limits,
 } from '../../../src/net/contract';
-import { DEADLINE_MARGIN_MS, START_FALLBACK_MS, type OnlineMatchSession, type OnlineMatchSessionOptions } from '../../../src/match/online/session';
+import {
+  DEADLINE_MARGIN_MS, LEAVE_WAIT_MS, START_FALLBACK_MS, type OnlineMatchSession, type OnlineMatchSessionOptions,
+} from '../../../src/match/online/session';
 import type { SessionUpdate } from '../../../src/match/online/types';
 import { deriveSeed } from '../../../src/match/online/handshake';
 import { buildStartState, replay } from '../../../src/match/online/replay';
@@ -1112,6 +1114,42 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
       expect(trail.filter((k) => k.startsWith('ended'))).toEqual([]);
       expect((await readMatch(mid)).result).toBeUndefined();
       ctl!.dispose();
+    }, 60_000);
+
+    // Leaving: dispose() writes match presence off and cancels the armed
+    // onDisconnect. The SDK drops the callback of a request already sent when
+    // the connection closes (goOffline after the last hold, a network drop),
+    // and a put stays pending until the next connection.
+    const presenceOf = (uid: string) => new RegExp(`^/matches/[^/]+/presence/${uid}$`);
+    const within = <T>(p: Promise<T>, ms: number): Promise<T | 'pending'> =>
+      Promise.race([p, sleep(ms).then(() => 'pending' as const)]);
+
+    it('leaving while the onDisconnect cancel never answers: presence still goes off, and dispose() settles', async () => {
+      const mid = await pair(alice, bob);
+      const a = watched(alice, mid, { dropCancel: presenceOf(alice.uid) });
+      const sB = session(bob, mid);
+      await Promise.all([a.s.start(), sB.start()]);
+      await until('both picking', () => a.s.phase === 'picking' && sB.phase === 'picking');
+      expect(await a.s.pick('misty_isle')).toEqual({ ok: true });
+      expect(await sB.pick('nest_of_swarm')).toEqual({ ok: true });
+      await until('both playing', () => a.s.phase === 'playing' && sB.phase === 'playing');
+      await until('bob sees alice on', () => sB.opponentPresence()?.on === true);
+      const leaving = a.s.dispose();
+      await until('bob sees alice off', () => sB.opponentPresence()?.on === false, Boolean, 5_000);
+      expect((await rest(`matches/${mid}/presence/${alice.uid}`))?.on).toBe(false);
+      expect(await within(leaving, LEAVE_WAIT_MS + 1_000)).not.toBe('pending');
+    }, 60_000);
+
+    it('leaving while the server is slow to answer the off write: dispose() settles after LEAVE_WAIT_MS, presence goes off', async () => {
+      const mid = await pair(alice, bob);
+      const a = watched(alice, mid, { delaySet: { path: presenceOf(alice.uid), ms: LEAVE_WAIT_MS + 3_000 } }, { setupDeadlines: false });
+      const sB = session(bob, mid, { setupDeadlines: false });
+      await Promise.all([a.s.start(), sB.start()]);
+      await until('bob sees alice on', () => sB.opponentPresence()?.on === true);
+      const t0 = Date.now();
+      expect(await within(a.s.dispose(), LEAVE_WAIT_MS + 1_000)).not.toBe('pending');
+      expect(Date.now() - t0).toBeGreaterThanOrEqual(LEAVE_WAIT_MS - 100);
+      await until('bob sees alice off', () => sB.opponentPresence()?.on === false, Boolean, 5_000);
     }, 60_000);
   });
 });

@@ -72,6 +72,11 @@ export const DEADLINE_MAX_TRIES = 40;
 export const START_FALLBACK_MS = 1500;
 /** The longest opponentNameRead() (and so whenReady()) waits for the opponent's guest name. */
 export const OPPONENT_NAME_WAIT_MS = 2000;
+/**
+ * The longest dispose() waits for the server to take the match presence off.
+ * The write goes on after that: the SDK re-sends it after a reconnect.
+ */
+export const LEAVE_WAIT_MS = 2000;
 
 export interface OnlineMatchSessionOptions {
   readonly client: FirebaseClient;
@@ -579,23 +584,40 @@ export class OnlineMatchSession {
     const release = this.release;
     this.release = null;
     // Start the leave writes before releasing the hold: the connection stays open
-    // for OFFLINE_GRACE_MS after the last hold, and offline the armed onDisconnect
-    // has marked this player off already.
+    // for OFFLINE_GRACE_MS after the last hold. Whichever request a close cuts
+    // off, presence ends up off (see leavePresence()).
     const leaving = this.joined && this._meta && !this._error ? this.leavePresence() : Promise.resolve();
     if (!wasFinished) this.setLobbyStatus('lobby');
     release?.();
     await leaving;
   }
 
+  /**
+   * Match presence off, then the armed onDisconnect cancelled. The off goes
+   * first: it is a put, which the SDK re-sends after a reconnect, and one
+   * connection's requests apply in order, so the cancel never applies without
+   * it (and if neither does, the onDisconnect writes off at the close). Nothing
+   * waits on the cancel: the SDK drops its callback when the connection closes
+   * before the answer. Waits for the off at most LEAVE_WAIT_MS.
+   */
   private async leavePresence(): Promise<void> {
+    const warn = (e: unknown) => this.log.warn('[scape] leaving the match:', errorText(e));
+    let off: Promise<void>;
     try {
       const db = this.db;
       const r = db.ref(this.client.db, matchPresencePath(this.mid, this.viewerUid));
-      await db.onDisconnect(r).cancel();
-      await db.set(r, { on: false, at: db.serverTimestamp() });
+      off = db.set(r, { on: false, at: db.serverTimestamp() }).catch(warn);
+      db.onDisconnect(r).cancel().catch(warn);
     } catch (e) {
-      this.log.warn('[scape] leaving the match:', errorText(e));
+      warn(e);
+      return;
     }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const waited = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, LEAVE_WAIT_MS);
+    });
+    await Promise.race([off, waited]);
+    clearTimeout(timer);
   }
 
   // ── Join ───────────────────────────────────────────────────────────────────
