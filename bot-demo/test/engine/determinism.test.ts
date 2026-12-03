@@ -6,18 +6,12 @@ import { nextU32, seedFrom128, shuffleWith } from '../../src/game/rng';
 import { digest } from '../../src/game/digest';
 import { buildStandardDeck } from '../../src/game/constants';
 import type { CardInstance, GameConfig, GameState } from '../../src/types';
-import { deepFreeze } from './helpers';
+import { NOW, SEED, deepFreeze, seeded } from './helpers';
 import { runScript } from './script';
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
-
-const SEED = '5eed5eed5eed5eed5eed5eed5eed5eed';
-const NOW = 1764770000000;
-
-const seeded = (seed = SEED, now = NOW) => () =>
-  createInitialGameState('room-det', 'alice', 'bob', 100, 100, { seed, now });
 
 function allCards(s: GameState): CardInstance[] {
   return [s.p1State, s.p2State].flatMap(ps => [
