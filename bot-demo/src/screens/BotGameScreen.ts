@@ -678,10 +678,32 @@ export class BotGameScreen {
   private onUpdate(u: MatchUpdate): void {
     if (this.destroyed) return;
     for (const e of u.events) if (e.k === 'popup') this.unshownPopup = e.message;
-    if (u.noContest) this.noContest = u.noContest.why || 'No contest';
+    if (u.noContest) {
+      this.noContest = u.noContest.why || 'No contest';
+      this.stopForNoContest();
+    }
     const mode = this.applyMode ?? 'set';
     if (mode === 'set') this.setState();
     else if (mode === 'commit') this.commit();
+  }
+
+  /**
+   * Online, the match ended as no contest: nothing scheduled before it acts or
+   * draws afterwards. The online tick stops (the countdown is hidden and no
+   * timeout is claimed any more), and every pending timer is cancelled: the
+   * turn popup's (the popup closes), a discard check, the toasts' fades. The
+   * render that follows draws the board and the no-contest overlay only.
+   */
+  private stopForNoContest(): void {
+    if (this.onlineTickId !== null) {
+      clearInterval(this.onlineTickId);
+      this.onlineTickId = null;
+    }
+    this.clearAllTimeouts();
+    this.turnPopupTimerId = null;
+    this.turnPopupVisible = false;
+    this.ritualPopupTimerId = null;
+    this.discardModalScheduled = false;
   }
 
   /**
@@ -1544,6 +1566,11 @@ export class BotGameScreen {
     const wpColor = opp.willPower <= 5 ? '#ff4466' : opp.willPower <= 10 ? '#ff7700' : 'var(--red)';
     const myWpColor = ps.willPower <= 5 ? 'var(--red)' : ps.willPower <= 10 ? '#ff7700' : 'var(--gold)';
 
+    // Online, once the match ended as no contest, nothing is drawn over its
+    // overlay: no prompt the state still holds (a ritual target, the damage
+    // choice, Grow's new Ancient) and no panel the player had open.
+    const prompts = this.noContest === null;
+
     this.container.innerHTML = `
       ${this.buildInfoBar(gs, ps, opp, isMyTurn, myHasP, timerHtml)}
 
@@ -1713,13 +1740,13 @@ export class BotGameScreen {
 
       ${this.buildStackPopup(gs, myUid)}
       ${this.buildRitualZonePopup(gs, myUid)}
-      ${this.showGraveyard ? this.buildGraveyardPopup(gs) : ''}
-      ${this.showNewAncient ? this.buildAncientChoicePopup() : ''}
-      ${gs.pendingRitualTarget && gs.pendingRitualTarget.uid === myUid ? this.buildRitualTargetPopup(gs, myUid) : ''}
-      ${gs.pendingDamageChoice && gs.currentTurn === myUid ? this.buildDamageChoiceModal(gs) : ''}
-      ${this.showRitualModal ? this.buildRitualModal(gs, myUid) : ''}
+      ${prompts && this.showGraveyard ? this.buildGraveyardPopup(gs) : ''}
+      ${prompts && this.showNewAncient ? this.buildAncientChoicePopup() : ''}
+      ${prompts && gs.pendingRitualTarget && gs.pendingRitualTarget.uid === myUid ? this.buildRitualTargetPopup(gs, myUid) : ''}
+      ${prompts && gs.pendingDamageChoice && gs.currentTurn === myUid ? this.buildDamageChoiceModal(gs) : ''}
+      ${prompts && this.showRitualModal ? this.buildRitualModal(gs, myUid) : ''}
       ${this.turnPopupVisible ? this.buildTurnPopup() : ''}
-      ${this.showSettings ? this.buildSettingsModal() : ''}
+      ${prompts && this.showSettings ? this.buildSettingsModal() : ''}
       ${this.showBreakpointPicker ? this.buildBreakpointPickerPopup() : ''}
       ${this.breakpointHitPhase ? this.buildBreakpointHitPopup() : ''}
       ${this.gamePaused ? this.buildPauseOverlay() : ''}
@@ -3800,14 +3827,15 @@ export class BotGameScreen {
    * the viewer owes it (`pendingDiscard`), 400 ms after the render that first
    * finds it owed, as master showed it 400 ms after the sacrifice. A render
    * destroys the modal; the next one schedules it again, so the discard is
-   * never lost (online it also comes back after a reload).
+   * never lost (online it also comes back after a reload). Never once the match
+   * is over: a winner, or online a no contest (the pregame abort owes none).
    */
   private scheduleDiscardModal(): void {
-    if (this.discardModalScheduled || !this.owesDiscard() || this.container.querySelector('#discard-overlay')) return;
+    if (this.noContest !== null || this.discardModalScheduled || !this.owesDiscard() || this.container.querySelector('#discard-overlay')) return;
     this.discardModalScheduled = true;
     this.later(() => {
       this.discardModalScheduled = false;
-      if (this.destroyed || this.gameState.winner || !this.owesDiscard()) return;
+      if (this.destroyed || this.gameState.winner || this.noContest !== null || !this.owesDiscard()) return;
       if (!this.container.querySelector('#discard-overlay')) this.showDiscardModal();
     }, 400);
   }
