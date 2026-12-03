@@ -30,6 +30,7 @@ import {
   DEADLINE_MARGIN_MS, LEAVE_WAIT_MS, START_FALLBACK_MS, type OnlineMatchSession, type OnlineMatchSessionOptions,
 } from '../../../src/match/online/session';
 import type { SessionUpdate } from '../../../src/match/online/types';
+import type { DigestProvider } from '../../../src/match/online/sha256';
 import { deriveSeed } from '../../../src/match/online/handshake';
 import { buildStartState, replay } from '../../../src/match/online/replay';
 import { prepareMove, stateDigest, toActOf } from '../../../src/match/online/moves';
@@ -511,6 +512,9 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
     await sA.start();
     await until('noshow void', () => sA.outcome.kind === 'nocontest', Boolean, 15_000);
     expect(sA.outcome).toEqual({ kind: 'nocontest', why: 'noshow' });
+    // Ended before it started: no state will come.
+    expect(sA.rebuilding).toBe(false);
+    expect(await OnlineMatchController.whenReady(sA)).toBeNull();
     let m = await readMatch(mid);
     expect(m.result!.void).toMatchObject({ why: 'noshow', by: alice.uid });
     expect(m.result!.void!.at - m.meta.at).toBeGreaterThanOrEqual(TEST_LIMITS.noShowMs);
@@ -523,6 +527,7 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
     await db.set(db.ref(bob.client.db, commitPath(mid, bob.uid)), { h: sha256Hex(hex64('kept')), at: db.serverTimestamp() });
     await until('noreveal claim', () => sA.outcome.kind === 'final', Boolean, 15_000);
     expect(sA.outcome).toEqual({ kind: 'final', w: alice.uid, why: 'noreveal' });
+    expect(await OnlineMatchController.whenReady(sA)).toBeNull();
     m = await readMatch(mid);
     expect(m.result!.claim).toMatchObject({ w: alice.uid, why: 'noreveal', by: alice.uid });
     expect(m.result!.claim!.seq).toBeUndefined();
@@ -819,6 +824,76 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
     expect(back.outcome).toEqual({ kind: 'final', w: alice.uid, why: 'concede' });
     expect(Object.keys((await readMatch(mid)).result!.ok ?? {})).toEqual([alice.uid]);
     await cleanedUp(mid);
+    ctl!.dispose();
+  }, 60_000);
+
+  /**
+   * At S0 the player to act (the cheater, P) waits for the honest player (W) to
+   * leave, then writes a game-ending move with a false win claim (a wrong
+   * digest; the rules accept it). Returns both and the match.
+   */
+  async function falseClaimWhileAway() {
+    const { mid, sA, sB } = await startMatch();
+    const P = toActOf(sA.state()!) === alice.uid ? alice : bob;
+    const W = P === alice ? bob : alice;
+    await (W === alice ? sA : sB).dispose(); // W reloads, or steps out to the lobby
+    await (P === alice ? sA : sB).dispose(); // P's own honest session would dispute the write below
+    const db = P.client.sdk.database;
+    await db.update(db.ref(P.client.db), moveUpdate({
+      mid, seq: 1, by: P.uid, t: 'advancePhase', a: encodeAction({ t: 'advancePhase' }), h: 'bogus0000', toAct: '',
+      claim: { w: P.uid, why: 'game' },
+    }, db.serverTimestamp()));
+    expect(await rest(`active/${W.uid}`)).toBe(mid);
+    return { mid, P, W };
+  }
+
+  /** Polls the owner's view until `accept`. */
+  async function owner<T>(what: string, path: string, accept: (v: T) => boolean): Promise<T> {
+    const stopAt = Date.now() + 10_000;
+    for (let v = (await rest(path)) as T; ; v = (await rest(path)) as T) {
+      if (accept(v)) return v;
+      if (Date.now() > stopAt) throw new Error(`timed out waiting for ${what}; last ${JSON.stringify(v)}`);
+      await sleep(50);
+    }
+  }
+
+  it('a return after a false win claim written while this player was away: the replay disputes it, and noContest arrives', async () => {
+    const { mid, W } = await falseClaimWhileAway();
+    // W comes back the way the match route opens a match.
+    const back = session(W, mid);
+    await back.start();
+    expect(back.outcome.kind).toBe('claimed');
+    const ctl = await OnlineMatchController.whenReady(back);
+    expect(ctl).toBeInstanceOf(OnlineMatchController);
+    const seen: OnlineMatchUpdate[] = [];
+    ctl!.subscribe((u) => seen.push(u));
+    await until('noContest', () => seen.some((u) => u.noContest), Boolean, 10_000);
+    expect(seen.filter((u) => u.noContest).map((u) => u.noContest)).toEqual([{ why: 'dispute' }]);
+    expect(back.finding).toMatchObject({ seq: 1, why: 'digest' });
+    expect((await readMatch(mid)).result!.dispute![W.uid]).toMatchObject({ seq: 1, why: 'digest' });
+    expect(back.outcome).toEqual({ kind: 'nocontest', why: 'dispute' });
+    await owner(`${W.label}'s lock cleared`, `active/${W.uid}`, (v) => v === null);
+    ctl!.dispose();
+  }, 60_000);
+
+  it('a return that leaves again before the replay checked the opponent\'s claim keeps the lock, so the next return disputes it', async () => {
+    const { mid, W } = await falseClaimWhileAway();
+    // A slow hash: this session is gone (a quick reload, Back) before it could check the claim.
+    const subtle = globalThis.crypto.subtle;
+    const slow: DigestProvider = { digest: async (alg, data) => (await sleep(300), subtle.digest(alg, data)) };
+    const quick = session(W, mid, { digestProvider: slow });
+    await quick.start();
+    await quick.dispose();
+    await sleep(500);
+    expect(await rest(`active/${W.uid}`)).toBe(mid);
+    expect((await readMatch(mid)).result!.dispute).toBeUndefined();
+    // The lobby offers the match again: the next return checks the claim.
+    const back = session(W, mid);
+    await back.start();
+    const ctl = await OnlineMatchController.whenReady(back);
+    expect(ctl).toBeInstanceOf(OnlineMatchController);
+    await owner(`${W.label}'s dispute`, `matches/${mid}/result/dispute/${W.uid}`, (v: { why?: string } | null) => v?.why === 'digest');
+    await owner(`${W.label}'s lock cleared`, `active/${W.uid}`, (v) => v === null);
     ctl!.dispose();
   }, 60_000);
 

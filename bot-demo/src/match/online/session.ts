@@ -284,15 +284,22 @@ export class OnlineMatchSession {
   }
 
   /**
-   * True while a match that has started (its start marker exists) has no state
-   * to show yet: a resume rebuilds it from the handshake data and the log, also
-   * when the match already has a result (a reload after the opponent's ending
-   * move, a return after an abandon claim). False once the state exists, or
-   * when it cannot be built (a finding, an error, dispose). whenReady() waits
-   * for the state while this is true.
+   * True while a match that has started (its start marker, both reveals and
+   * both picks exist) has no state to show yet: a resume rebuilds it from the
+   * handshake data and the log, also when the match already has a result (a
+   * reload after the opponent's ending move, a return after an abandon claim),
+   * so that it checks the claim (ok or dispute) and shows the outcome. With all
+   * of these read, the state or a finding comes. False once the state exists,
+   * or when it cannot be built (a finding, an error, dispose, a match that
+   * ended before it started). whenReady() waits for the state while this is
+   * true.
    */
   get rebuilding(): boolean {
-    return this.joined && !this._error && !this.disposed && this._head !== null && this.current === null && this._finding === null;
+    const meta = this._meta;
+    if (!this.joined || this._error || this.disposed || this.current || this._finding || !this._head || !meta) return false;
+    const r = this._setup.r ?? {};
+    const anc = this._setup.anc ?? {};
+    return !!r[meta.a] && !!r[meta.b] && !!anc[meta.a] && !!anc[meta.b];
   }
 
   /** The opponent's uid ('' before the meta is read) and guest name (null until read). */
@@ -1063,13 +1070,10 @@ export class OnlineMatchSession {
       this.done.add('secret-forgotten');
       forgetSecret(this.store, this.mid);
     }
-    if (!this.done.has('active') && !this.busy.has('active')) {
-      void this.task('active', async () => {
-        const db = this.db;
-        await db.remove(db.ref(this.client.db, activePath(me)));
-        this.done.add('active');
-      }, () => this.done.add('active'));
-    }
+    // The opponent's claim (§6.10 step 2): checked against the replay, then ok
+    // or dispute. Until it is checked (or final) the lock stays, so that a
+    // player who leaves first (a reload, the lobby) is offered the match again.
+    let unchecked = false;
     const claim = result!.claim;
     if (claim && claim.by !== me && claim.why !== 'noreveal' && !this._finding && !result!.dispute && !result!.void) {
       const seq = typeof claim.seq === 'number' ? claim.seq : -1;
@@ -1089,9 +1093,18 @@ export class OnlineMatchSession {
             this.done.add('ok');
           }, () => this.done.add('ok'));
         }
+      } else {
+        unchecked = true;
       }
     }
     const outcome = this.outcome;
+    if ((!unchecked || outcome.kind === 'final') && !this.done.has('active') && !this.busy.has('active')) {
+      void this.task('active', async () => {
+        const db = this.db;
+        await db.remove(db.ref(this.client.db, activePath(me)));
+        this.done.add('active');
+      }, () => this.done.add('active'));
+    }
     if (outcome.kind === 'nocontest' && !this.done.has('debug')) {
       this.done.add('debug');
       const d = result!.dispute ? Object.values(result!.dispute)[0] : undefined;
