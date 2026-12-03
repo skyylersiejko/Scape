@@ -37,14 +37,6 @@ type PlayerWaitOutcome = 'passed' | 'acted' | 'timeout';
 /** Which kind of wait is in progress — drives the label on the countdown. */
 type PlayerWaitKind = 'stack' | 'predamage' | 'blocks';
 
-/**
- * Append a UI-side line to the game log. Mirrors the engine's own private `addLog`
- * cap so the log cannot grow without bound.
- */
-function addScreenLog(gs: GameState, msg: string): GameState {
-  return { ...gs, log: [...(gs.log || []).slice(-49), msg] };
-}
-
 const BOT_UID = 'bot_opponent';
 const BOT_USER: User = {
   uid: BOT_UID,
@@ -386,6 +378,29 @@ export class BotGameScreen {
       this.later(() => popup.remove(), 600);
       this.ritualPopupTimerId = null;
     }, 3500);
+  }
+
+  /**
+   * A short message for this player only, e.g. a move the game refused (D3 R4).
+   * Same look as the ritual toast; never part of the shared game log.
+   */
+  private showNoticeToast(msg: string): void {
+    this.container.querySelector('#notice-toast')?.remove();
+    const toast = document.createElement('div');
+    toast.id = 'notice-toast';
+    toast.className = 'ritual-toast';
+    const icon = document.createElement('div');
+    icon.className = 'ritual-toast-icon';
+    icon.textContent = '⚠';
+    const text = document.createElement('div');
+    text.className = 'ritual-toast-msg';
+    text.textContent = msg;
+    toast.append(icon, text);
+    this.container.appendChild(toast);
+    this.later(() => {
+      toast.classList.add('ritual-toast-fade');
+      this.later(() => toast.remove(), 600);
+    }, 2500);
   }
 
   // Show ritual popup toast if one is pending in state and return state with it cleared
@@ -2893,30 +2908,26 @@ export class BotGameScreen {
     if (!isMyTurn && def.type !== 'spell') return;
 
     if (zone === 'landscape' && def.type === 'landscape') {
-      const next = playCard(gs, myUid, cardId);
-      if (next !== gs) this.setState(next);
+      this.act({ t: 'playCard', cardId });
     } else if (zone === 'being' && def.type === 'being') {
       if (card.defId === 'wasp') {
         this.showWaspPaymentModal(gs, myUid, cardId);
       } else {
-        const next = playCard(gs, myUid, cardId);
-        if (next !== gs) this.setState(next);
+        this.act({ t: 'playCard', cardId });
       }
     } else if (zone === 'attack' && def.type === 'being' && gs.phase === 'combat' && gs.combatStep === 'attackers') {
       // Play being from hand to attack zone
       if (card.defId === 'wasp') {
         this.showWaspPaymentModal(gs, myUid, cardId);
       } else {
-        const afterPlay = playCard(gs, myUid, cardId);
-        if (afterPlay !== gs) this.setState(afterPlay);
+        this.act({ t: 'playCard', cardId });
       }
     } else if (def.type === 'spell') {
       // Cast spell — show target picker if needed
       if (def.spellType === 'ignite' || def.spellType === 'spike') {
         this.showTargetPicker(gs, myUid, cardId);
       } else {
-        const next = playCard(gs, myUid, cardId);
-        if (next !== gs) this.setState(next);
+        this.act({ t: 'playCard', cardId });
       }
     }
   }
@@ -2990,12 +3001,9 @@ export class BotGameScreen {
     }
 
     this.selectedCard = null;
-    const newState = playCard(gs, uid, cardId);
-    if (newState !== gs) {
-      // setState starts the shared stack-priority loop, which gives the bot its
-      // response window and resolves only when both players have passed.
-      this.setState(newState);
-    }
+    // Taken like setState, which starts the shared stack-priority loop: it gives the
+    // bot its response window and resolves only when both players have passed.
+    this.act({ t: 'playCard', cardId });
   }
 
   private botTryRespond(): boolean {
@@ -3089,19 +3097,18 @@ export class BotGameScreen {
 
     overlay.querySelectorAll<HTMLButtonElement>('.btn-target').forEach(btn => {
       btn.addEventListener('click', () => {
-        const target = btn.dataset.target ?? '';
+        // No target attribute means no target: leave the field out rather than send ''.
+        const target = btn.dataset.target;
         overlay.remove();
         this.selectedCard = null;
-        // Play from the CURRENT state, not the snapshot captured when this modal
-        // opened. Using the snapshot discarded anything that happened while the
+        // The move applies to the CURRENT state, not the snapshot captured when this
+        // modal opened. Using the snapshot discarded anything that happened while the
         // modal was up (a bot response, a phase advance) and rolled the game back.
-        // `playCard` now also refuses the play outright if priority has moved on.
-        const current = this.gameState;
-        const newState = playCard(current, uid, cardId, target);
-        if (newState !== current) {
-          this.setState(newState);
-        } else {
-          this.commit(addScreenLog(current, 'That play is no longer legal — priority moved on.'));
+        // The reducer refuses the play outright if priority has moved on: say so in
+        // a toast (master wrote it into the game log, D3 R4).
+        if (!this.act(target ? { t: 'playCard', cardId, target } : { t: 'playCard', cardId })) {
+          this.showNoticeToast('That play is no longer legal — priority moved on.');
+          this.render();
         }
       });
     });
@@ -3250,8 +3257,7 @@ export class BotGameScreen {
       if (!canPayB) return;
       overlay.remove();
       // Pay with 3 lands (1 extra)
-      const newState = playCard(this.gameState, uid, cardId, undefined, 1);
-      if (newState !== this.gameState) this.setState(newState);
+      this.act({ t: 'playCard', cardId, pay: { k: 'extraLandscape' } });
     });
 
     overlay.querySelector('#btn-wasp-cancel')?.addEventListener('click', () => overlay.remove());
@@ -3298,24 +3304,11 @@ export class BotGameScreen {
         const discardId = btn.dataset.id!;
         overlay.remove();
 
-        // Discard from the CURRENT state, then play the wasp from the result. This
-        // used to derive from the snapshot taken when the modal opened, which threw
-        // away anything that happened in the meantime.
-        let discardedGs = this.gameState;
-        const snapPs = getPlayerState(discardedGs, uid);
-        const idx = snapPs.hand.findIndex(c => c.id === discardId);
-        if (idx !== -1) {
-          const newHand = [...snapPs.hand];
-          const discarded = newHand.splice(idx, 1)[0];
-          const newYard = [...snapPs.yard, discarded];
-          discardedGs = discardedGs.player1 === uid
-            ? { ...discardedGs, p1State: { ...snapPs, hand: newHand, yard: newYard } }
-            : { ...discardedGs, p2State: { ...snapPs, hand: newHand, yard: newYard } };
-        }
-
-        // Now play the wasp (normal 2-land cost) from the discarded state
-        const newState = playCard(discardedGs, uid, waspCardId);
-        if (newState !== discardedGs) this.setState(newState);
+        // One move on the CURRENT state: discard the card, then play the wasp at its
+        // normal 2-land cost, both or neither (the reducer's Wasp payment). This used
+        // to derive from the snapshot taken when the modal opened, which threw away
+        // anything that happened in the meantime.
+        this.act({ t: 'playCard', cardId: waspCardId, pay: { k: 'discard', cardId: discardId } });
       });
     });
 
