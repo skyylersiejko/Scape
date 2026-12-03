@@ -126,7 +126,7 @@ export class FakeSession implements ResilienceSession {
     return reply.promise;
   }
 
-  /** Listener counts (detach checks). */
+  /** Listener counts (dispose checks). */
   listeners(): number {
     return this.changes.size + this.presences.size;
   }

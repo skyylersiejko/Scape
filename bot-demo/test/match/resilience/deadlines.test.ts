@@ -90,7 +90,7 @@ describe('watchTurnDeadlines', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(session.calls).toHaveLength(1);
     expect(session.calls[0]).toMatchObject({ action: { t: 'claimTimeout' }, opts: { ifSeq: 2 }, at: T0 + L.turnShownMs });
-    w.detach();
+    w.dispose();
   });
 
   it('sends the early auto-advance as a claimTimeout 1 s after head.at', async () => {
@@ -101,7 +101,7 @@ describe('watchTurnDeadlines', () => {
     expect(session.calls).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(1);
     expect(session.calls.map((c) => [c.action.t, c.opts?.ifSeq, c.at])).toEqual([['claimTimeout', 0, T0 + EARLY_AUTO_CLAIM_MS]]);
-    w.detach();
+    w.dispose();
   });
 
   it("claims the opponent's timeout once turnMs has passed, and not before", async () => {
@@ -117,7 +117,7 @@ describe('watchTurnDeadlines', () => {
     expect(session.calls).toHaveLength(1);
     expect(session.calls[0].at).toBeGreaterThanOrEqual(T0 + L.turnMs);
     expect(session.calls[0]).toMatchObject({ action: { t: 'claimTimeout' }, opts: { ifSeq: 0 } });
-    w.detach();
+    w.dispose();
   });
 
   it('re-arms on every head change and never sends twice for one head', async () => {
@@ -142,7 +142,7 @@ describe('watchTurnDeadlines', () => {
     session.emit();
     await vi.advanceTimersByTimeAsync(20_000);
     expect(session.calls).toHaveLength(1);
-    w.detach();
+    w.dispose();
   });
 
   it('the queued-claim race: armed for N, the viewer’s own move lands as N+1 first; N+1 gets its own full deadline', async () => {
@@ -165,7 +165,7 @@ describe('watchTurnDeadlines', () => {
     expect(session.calls).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(1);
     expect(session.calls.map((c) => c.opts?.ifSeq)).toEqual([2, 3]);
-    w.detach();
+    w.dispose();
   });
 
   it(`retries a refusal after DEADLINE_RETRY_MS + DEADLINE_MARGIN_MS, at most DEADLINE_MAX_TRIES times`, async () => {
@@ -186,7 +186,7 @@ describe('watchTurnDeadlines', () => {
     expect(session.calls).toHaveLength(DEADLINE_MAX_TRIES);
     expect(session.calls.every((c) => c.opts?.ifSeq === 0)).toBe(true);
     expect(log.lines.some((l) => l.includes('giving up'))).toBe(true);
-    w.detach();
+    w.dispose();
   });
 
   it('stops retrying once the head moves, and arms the next head instead', async () => {
@@ -203,7 +203,7 @@ describe('watchTurnDeadlines', () => {
     expect(session.calls).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(moved + WAITING_AT - Date.now());
     expect(session.calls.map((c) => c.opts?.ifSeq)).toEqual([0, 1]);
-    w.detach();
+    w.dispose();
   });
 
   it('does not retry what cannot change: stale, illegal, not-playing', async () => {
@@ -217,7 +217,7 @@ describe('watchTurnDeadlines', () => {
       await flush();
       await vi.advanceTimersByTimeAsync(5 * RETRY);
       expect(session.calls).toHaveLength(1);
-      w.detach();
+      w.dispose();
     }
   });
 
@@ -235,11 +235,11 @@ describe('watchTurnDeadlines', () => {
     expect(a.calls).toHaveLength(0);
     expect(b.calls).toHaveLength(0);
     expect(wa.view()).toBe(NO_TURN_DEADLINE);
-    wa.detach();
-    wb.detach();
+    wa.dispose();
+    wb.dispose();
   });
 
-  it('detach stops everything, also a reply that arrives later', async () => {
+  it('dispose stops everything, also a reply that arrives later', async () => {
     const vis = new FakeVisibility();
     const clock = fakeClockChanges();
     const session = new FakeSession(first);
@@ -250,8 +250,8 @@ describe('watchTurnDeadlines', () => {
     expect(clock.count()).toBe(1);
     await vi.advanceTimersByTimeAsync(EARLY_AUTO_CLAIM_MS);
     expect(session.calls).toHaveLength(1);
-    w.detach();
-    w.detach();
+    w.dispose();
+    w.dispose();
     expect(session.listeners()).toBe(0);
     expect(vis.count()).toBe(0);
     expect(clock.count()).toBe(0);
@@ -282,7 +282,7 @@ describe('watchTurnDeadlines', () => {
     expect(session.calls).toHaveLength(1);
     session.setConnected(true);
     expect(session.calls.map((c) => c.opts?.ifSeq)).toEqual([1, 2]);
-    w.detach();
+    w.dispose();
   });
 
   it('re-arms when the server clock offset changes and when the page becomes visible', async () => {
@@ -310,7 +310,7 @@ describe('watchTurnDeadlines', () => {
     expect(session.calls).toHaveLength(1);
     vis.fire();
     expect(session.calls.map((c) => c.opts?.ifSeq)).toEqual([2, 3]);
-    w.detach();
+    w.dispose();
   });
 
   it('stops at maxSeq: no move can follow it', async () => {
@@ -321,7 +321,7 @@ describe('watchTurnDeadlines', () => {
     await vi.advanceTimersByTimeAsync(30_000);
     expect(session.calls).toHaveLength(0);
     expect(w.view()).toBe(NO_TURN_DEADLINE);
-    w.detach();
+    w.dispose();
   });
 
   it('the read model: pending player, kind, deadlines and this client’s claim; notified only on change', async () => {
@@ -341,6 +341,6 @@ describe('watchTurnDeadlines', () => {
     session.setPhase('ended');
     expect(seen).toHaveLength(2);
     expect(seen[1]).toBe(NO_TURN_DEADLINE);
-    w.detach();
+    w.dispose();
   });
 });

@@ -18,8 +18,11 @@ export interface Watcher<V> {
   subscribe(listener: (view: V) => void): () => void;
   /** Looks again now. It also does on every session change, clock-offset change and visibility change. */
   refresh(): void;
-  /** Stops for good: no further claims (one already in flight is left to the session). Idempotent. */
-  detach(): void;
+  /**
+   * The disposer: stops for good, with no further claims (one already in
+   * flight is left to the session). Leaves the session running. Idempotent.
+   */
+  dispose(): void;
 }
 
 /** A read model: holds the latest view and tells subscribers when it changes. */

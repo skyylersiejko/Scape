@@ -43,8 +43,8 @@ describe('attachResilience', () => {
     expect(session.calls.map((c) => [c.action.t, c.opts?.ifSeq])).toEqual([['claimAbandon', 2]]);
     expect(r.deadlines).not.toBeNull();
     expect(r.abandon).not.toBeNull();
-    r.detach();
-    r.detach();
+    r.dispose();
+    r.dispose();
     expect(session.listeners()).toBe(0);
     expect(vis.count()).toBe(0);
     expect(clock.count()).toBe(0);
@@ -60,7 +60,7 @@ describe('attachResilience', () => {
     expect(onlyAbandon.deadlines).toBeNull();
     expect(onlyAbandon.view().turn).toBe(NO_TURN_DEADLINE);
     expect(session.calls.map((c) => c.action.t)).toEqual(['claimAbandon']);
-    onlyAbandon.detach();
+    onlyAbandon.dispose();
 
     const other = new FakeSession(first);
     other.tip(s0, 0, headOf(s0, 0, T0));
@@ -70,6 +70,6 @@ describe('attachResilience', () => {
     expect(onlyTurns.view().abandon).toBe(NO_ABANDON);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(other.calls.map((c) => c.action.t)).toEqual(['claimTimeout']);
-    onlyTurns.detach();
+    onlyTurns.dispose();
   });
 });

@@ -104,9 +104,9 @@ export type AbandonWatch = Watcher<AbandonView>;
 export function watchAbandon(session: AbandonSession, options: WatchOptions = {}): AbandonWatch {
   const log = options.logger ?? console;
   const hub = new ViewHub<AbandonView>(NO_ABANDON, log);
-  let detached = false;
+  let disposed = false;
   const evaluate = serial(() => {
-    if (detached) return;
+    if (disposed) return;
     const head = session.head();
     const plan = planAbandon({
       limits: session.limits,
@@ -135,9 +135,9 @@ export function watchAbandon(session: AbandonSession, options: WatchOptions = {}
     view: () => hub.get(),
     subscribe: (listener) => hub.subscribe(listener),
     refresh: () => evaluate(),
-    detach() {
-      if (detached) return;
-      detached = true;
+    dispose() {
+      if (disposed) return;
+      disposed = true;
       claimer.stop();
       for (const off of offs.splice(0)) off();
       hub.clear();

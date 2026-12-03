@@ -7,7 +7,7 @@
 //   const resilience = attachResilience(session, { client });
 //   await session.start();
 //   ...
-//   resilience.detach();       // leaving the match screen
+//   resilience.dispose();      // leaving the match screen
 //   await session.dispose();
 //
 // Attach before or after start(): the watchers follow the session's changes
@@ -45,8 +45,11 @@ export interface Resilience {
   subscribe(listener: (view: ResilienceView) => void): () => void;
   /** Both watchers look again now. */
   refresh(): void;
-  /** The disposer: detaches both watchers. Idempotent; call it before or after session.dispose(). */
-  detach(): void;
+  /**
+   * The disposer: stops both watchers (the session keeps running; dispose it
+   * separately). Idempotent; call it before or after session.dispose().
+   */
+  dispose(): void;
 }
 
 /**
@@ -65,7 +68,7 @@ export function attachResilience(session: ResilienceSession, options: Resilience
   const hub = new ViewHub<ResilienceView>(read(), log);
   const update = () => hub.set(read());
   const offs = [deadlines?.subscribe(update), abandon?.subscribe(update)];
-  let detached = false;
+  let disposed = false;
   return {
     deadlines,
     abandon,
@@ -75,12 +78,12 @@ export function attachResilience(session: ResilienceSession, options: Resilience
       deadlines?.refresh();
       abandon?.refresh();
     },
-    detach() {
-      if (detached) return;
-      detached = true;
+    dispose() {
+      if (disposed) return;
+      disposed = true;
       for (const off of offs.splice(0)) off?.();
-      deadlines?.detach();
-      abandon?.detach();
+      deadlines?.dispose();
+      abandon?.dispose();
       hub.clear();
     },
   };

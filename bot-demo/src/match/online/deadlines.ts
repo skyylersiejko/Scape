@@ -146,9 +146,9 @@ export type TurnDeadlines = Watcher<TurnDeadlineView>;
 export function watchTurnDeadlines(session: TurnDeadlineSession, options: WatchOptions = {}): TurnDeadlines {
   const log = options.logger ?? console;
   const hub = new ViewHub<TurnDeadlineView>(NO_TURN_DEADLINE, log);
-  let detached = false;
+  let disposed = false;
   const evaluate = serial(() => {
-    if (detached) return;
+    if (disposed) return;
     const plan = planTurnDeadline({
       viewer: session.viewerUid,
       limits: session.limits,
@@ -173,9 +173,9 @@ export function watchTurnDeadlines(session: TurnDeadlineSession, options: WatchO
     view: () => hub.get(),
     subscribe: (listener) => hub.subscribe(listener),
     refresh: () => evaluate(),
-    detach() {
-      if (detached) return;
-      detached = true;
+    dispose() {
+      if (disposed) return;
+      disposed = true;
       claimer.stop();
       for (const off of offs.splice(0)) off();
       hub.clear();

@@ -87,7 +87,7 @@ describe('watchAbandon', () => {
     await flush();
     await vi.advanceTimersByTimeAsync(10_000);
     expect(session.calls).toHaveLength(1);
-    w.detach();
+    w.dispose();
   });
 
   it('on: true again stops the clock', async () => {
@@ -99,7 +99,7 @@ describe('watchAbandon', () => {
     expect(w.view()).toBe(NO_ABANDON);
     await vi.advanceTimersByTimeAsync(30_000);
     expect(session.calls).toHaveLength(0);
-    w.detach();
+    w.dispose();
   });
 
   it('a missing presence never allows a claim', async () => {
@@ -109,7 +109,7 @@ describe('watchAbandon', () => {
     await vi.advanceTimersByTimeAsync(30_000);
     expect(session.calls).toHaveLength(0);
     expect(w.view()).toBe(NO_ABANDON);
-    w.detach();
+    w.dispose();
   });
 
   it('waits for the start marker (the reducer refuses claimAbandon before both picks)', async () => {
@@ -124,7 +124,7 @@ describe('watchAbandon', () => {
     session.phase = 'playing';
     session.tip(s0, 0, headOf(s0, 0, T0 + 10));
     expect(session.calls.map((c) => [c.action.t, c.opts?.ifSeq])).toEqual([['claimAbandon', 0]]);
-    w.detach();
+    w.dispose();
   });
 
   it('waits while this client is offline', async () => {
@@ -137,7 +137,7 @@ describe('watchAbandon', () => {
     expect(w.view()).toMatchObject({ opponentOff: true, willClaim: false });
     session.setConnected(true);
     expect(session.calls).toHaveLength(1);
-    w.detach();
+    w.dispose();
   });
 
   it('retries a refusal, at most DEADLINE_MAX_TRIES times; stops when the opponent returns', async () => {
@@ -156,7 +156,7 @@ describe('watchAbandon', () => {
     session.setPresence({ on: true, at: T0 + 3_500 });
     await vi.advanceTimersByTimeAsync(10 * RETRY);
     expect(session.calls).toHaveLength(2);
-    w.detach();
+    w.dispose();
 
     const again = inPlay();
     const w2 = watch(again).w;
@@ -170,7 +170,7 @@ describe('watchAbandon', () => {
     }
     await vi.advanceTimersByTimeAsync(60_000);
     expect(again.calls).toHaveLength(DEADLINE_MAX_TRIES);
-    w2.detach();
+    w2.dispose();
   });
 
   it('an illegal claim (the viewer owes a discard) waits for the next head', async () => {
@@ -185,7 +185,7 @@ describe('watchAbandon', () => {
     // The viewer's own timeout default discarded: a new head, and the claim goes again.
     session.tip(s2, 3, { ...headOf(s2, 3, Date.now(), first) });
     expect(session.calls.map((c) => c.opts?.ifSeq)).toEqual([2, 3]);
-    w.detach();
+    w.dispose();
   });
 
   it('re-arms on visibility changes (a throttled background tab)', async () => {
@@ -197,11 +197,11 @@ describe('watchAbandon', () => {
     expect(session.calls).toHaveLength(0);
     vis.fire();
     expect(session.calls).toHaveLength(1);
-    w.detach();
+    w.dispose();
     expect(vis.count()).toBe(0);
   });
 
-  it('the read model, notified on change; detach stops it', async () => {
+  it('the read model, notified on change; dispose stops it', async () => {
     const session = inPlay();
     const { w } = watch(session);
     const seen: AbandonView[] = [];
@@ -212,7 +212,7 @@ describe('watchAbandon', () => {
     expect(seen).toHaveLength(1);
     session.setConnected(false);
     expect(seen[1]).toMatchObject({ willClaim: false });
-    w.detach();
+    w.dispose();
     expect(session.listeners()).toBe(0);
     session.setConnected(true);
     await vi.advanceTimersByTimeAsync(30_000);
