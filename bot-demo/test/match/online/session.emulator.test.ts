@@ -493,6 +493,49 @@ describe.skipIf(!DB_HOST)('OnlineMatchSession on the emulators (demo-scape-match
     await until('final', () => again.outcome.kind === 'final' && sB.outcome.kind === 'final');
   }, 120_000);
 
+  it('match presence: a dropped player goes off, the opponent sees it, a reconnect re-announces and catches up, self-heal rewrites on', async () => {
+    const { mid, sA, sB } = await startMatch();
+    await play(sA, sB, 20, { seed: 41, stop: (st) => toActOf(st) === alice.uid });
+    expect(toActOf(sA.state()!)).toBe(alice.uid);
+    const seen: Array<boolean | null> = [];
+    sA.onOpponentPresence((p) => seen.push(p ? p.on : null));
+    expect(sA.opponentPresence()?.on).toBe(true);
+    expect(sA.isConnected).toBe(true);
+
+    // Bob's connection drops: his armed onDisconnect sets {on: false, at} (§4.6).
+    bob.client.sdk.database.goOffline(bob.client.db);
+    await until('alice sees bob off', () => sA.opponentPresence()?.on === false);
+    expect(sB.isConnected).toBe(false);
+    const offAt = sA.opponentPresence()!.at;
+    expect(Math.abs(offAt - alice.now())).toBeLessThan(5_000);
+
+    // Alice keeps moving while she is to act; bob misses those entries.
+    let moved = 0;
+    while (toActOf(sA.state()!) === alice.uid && moved < 3) {
+      const { action } = nextMove(sA, 50 + moved);
+      const r = await sA.submit(action);
+      if (!r.ok) throw new Error(r.reason);
+      moved += 1;
+    }
+    expect(moved).toBeGreaterThan(0);
+    expect(sB.seq()).toBeLessThan(sA.seq());
+
+    // Bob reconnects: on: true again, and the log catches up.
+    bob.client.sdk.database.goOnline(bob.client.db);
+    await until('bob back on', () => sA.opponentPresence()?.on === true);
+    await inSync(sA, sB);
+    expect(sB.state()).toEqual(sA.state());
+    expect(sB.digestLog()).toEqual(sA.digestLog());
+    expect(seen.slice(0, 2)).toEqual([false, true]);
+
+    // A late onDisconnect from a dead connection marks bob off while he is connected: he heals it.
+    await rest(`matches/${mid}/presence/${bob.uid}`, 'PUT', { on: false, at: Date.now() });
+    await until('bob healed', () => sB.presence()[bob.uid]?.on === true && sA.opponentPresence()?.on === true);
+    expect(seen.filter((v) => v === false).length).toBeGreaterThanOrEqual(2);
+    expect((await sA.concede()).ok).toBe(true);
+    await until('final', () => sA.outcome.kind === 'final' && sB.outcome.kind === 'final');
+  }, 120_000);
+
   it('OnlineMatchController: picks through selectAncient, moves through act(), one notification per seq, noContest once', async () => {
     const mid = await pair(alice, bob);
     const sA = session(alice, mid);
