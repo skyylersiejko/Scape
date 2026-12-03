@@ -8,5 +8,12 @@
   "compilerOptions": {
     "types": ["node"]
   },
-  "include": ["./**/*.ts", "../sp/**/*.ts", "../lobby/**/*.ts", "../../../src/vite-env.d.ts"]
+  "include": [
+    "./**/*.ts",
+    "../sp/**/*.ts",
+    "../lobby/**/*.ts",
+    "../fb/**/*.ts",
+    "../integrate/**/*.ts",
+    "../../../src/vite-env.d.ts"
+  ]
 }
