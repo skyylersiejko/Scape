@@ -26,7 +26,7 @@ import {
   DEBUG_STORAGE_PREFIX, LIMITS, SECRET_STORAGE_PREFIX, TEST_LIMITS, actionKey, commitPath, moveUpdate, pickUpdate,
   revealPath, startUpdate, type Limits,
 } from '../../../src/net/contract';
-import { START_FALLBACK_MS, type OnlineMatchSession, type OnlineMatchSessionOptions } from '../../../src/match/online/session';
+import { DEADLINE_MARGIN_MS, START_FALLBACK_MS, type OnlineMatchSession, type OnlineMatchSessionOptions } from '../../../src/match/online/session';
 import type { SessionUpdate } from '../../../src/match/online/types';
 import { deriveSeed } from '../../../src/match/online/handshake';
 import { buildStartState, replay } from '../../../src/match/online/replay';
@@ -925,6 +925,146 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
       }
       expect((await owner())!.at).toBeGreaterThan(on.at);
       await sB.dispose();
+    }, 60_000);
+
+    // An own result write shows in the listeners at once and is taken back if
+    // the server refuses it: the opponent acted first (here: while alice was
+    // offline, so her write went out on her return) or it was early by the
+    // server's clock (here: alice's clock runs ahead). Neither may end the match
+    // for alice's controller or whenReady.
+    const SKEW = 1_500;
+    const offline = (p: Player) => p.client.sdk.database.goOffline(p.client.db);
+    const online = (p: Player) => p.client.sdk.database.goOnline(p.client.db);
+    /** `phase/outcome kind` of a session at each change, repeats dropped. */
+    const trailOf = (s: OnlineMatchSession): string[] => {
+      const trail: string[] = [];
+      const note = () => {
+        const k = `${s.phase}/${s.outcome.kind}`;
+        if (trail[trail.length - 1] !== k) trail.push(k);
+      };
+      note();
+      s.onChange(note);
+      return trail;
+    };
+    const resolvedOf = <T>(p: Promise<T>): { done: boolean } => {
+      const r = { done: false };
+      void p.then(() => void (r.done = true));
+      return r;
+    };
+
+    it('an own noancient void sent from offline and refused on return: no noContest, the match plays on', async () => {
+      const mid = await pair(alice, bob);
+      const a = watched(alice, mid);
+      const sB = session(bob, mid);
+      await Promise.all([a.s.start(), sB.start()]);
+      const [cA, cB] = await Promise.all([OnlineMatchController.whenReady(a.s), OnlineMatchController.whenReady(sB)]);
+      if (!cA || !cB) throw new Error('no controller');
+      const seenA: OnlineMatchUpdate[] = [];
+      cA.subscribe((u) => seenA.push(u));
+      const trail = trailOf(a.s);
+      expect((await cA.act({ t: 'selectAncient', defId: 'misty_isle' })).ok).toBe(true);
+      const r = (await rest(`matches/${mid}/setup/r`)) as Record<string, { at: number }>;
+      const due = Math.max(...Object.values(r).map((x) => x.at)) + TEST_LIMITS.ancientMs + DEADLINE_MARGIN_MS;
+      try {
+        // alice's link drops after her pick; bob picks on time, which starts the match.
+        offline(alice);
+        expect((await cB.act({ t: 'selectAncient', defId: 'nest_of_swarm' })).ok).toBe(true);
+        await until('bob playing', () => sB.phase === 'playing');
+        // alice, cut off, passes her noancient deadline: her void goes out from her stale copy.
+        await until('past alice\'s deadline', () => alice.now(), (t) => t > due + 500, 10_000);
+      } finally {
+        online(alice);
+      }
+      await until('alice\'s void refused', () => a.refused.includes(`set /matches/${mid}/result/void`), Boolean, 15_000);
+      await until('alice playing', () => a.s.phase === 'playing', Boolean, 15_000);
+      await sleep(300);
+      expect(seenA.filter((u) => u.noContest)).toEqual([]);
+      expect(trail.filter((k) => k.startsWith('ended'))).toEqual([]);
+      expect(trail[trail.length - 1]).toBe('playing/open');
+      expect(cA.state.started).toBe(true);
+      expect((await readMatch(mid)).result).toBeUndefined();
+      cA.dispose();
+      cB.dispose();
+    }, 60_000);
+
+    it('an own noreveal claim sent from offline and refused on return: whenReady still resolves a controller', async () => {
+      const mid = await pair(alice, bob);
+      const a = watched(alice, mid);
+      await a.s.start();
+      const trail = trailOf(a.s);
+      const ready = OnlineMatchController.whenReady(a.s);
+      const settled = resolvedOf(ready);
+      // bob commits by hand and keeps his secret; alice reveals on her own.
+      const bdb = bob.client.sdk.database;
+      const secret = hex64(`bob ${mid}`);
+      await until('alice committed', () => a.s.setup().c?.[alice.uid]);
+      await bdb.set(bdb.ref(bob.client.db, commitPath(mid, bob.uid)), { h: sha256Hex(secret), at: bdb.serverTimestamp() });
+      await until('alice revealed', () => a.s.setup().r?.[alice.uid]);
+      const c = (await rest(`matches/${mid}/setup/c`)) as Record<string, { at: number }>;
+      const due = Math.max(...Object.values(c).map((x) => x.at)) + TEST_LIMITS.revealMs + DEADLINE_MARGIN_MS;
+      try {
+        await until('shortly before alice\'s deadline', () => alice.now(), (t) => t > due - 400, 10_000);
+        offline(alice);
+        await until('past alice\'s deadline', () => alice.now(), (t) => t > due + 500, 10_000);
+        // bob reveals late, before any result reached the server.
+        await bdb.set(bdb.ref(bob.client.db, revealPath(mid, bob.uid)), { s: secret, at: bdb.serverTimestamp() });
+      } finally {
+        online(alice);
+      }
+      await until('whenReady resolved', () => settled.done, Boolean, 15_000);
+      const ctl = await ready;
+      expect(ctl).toBeInstanceOf(OnlineMatchController);
+      await until('alice\'s claim refused', () => a.refused.includes(`set /matches/${mid}/result/claim`), Boolean, 15_000);
+      await sleep(300);
+      expect(a.s.phase).toBe('picking');
+      expect(trail.filter((k) => k.startsWith('ended'))).toEqual([]);
+      expect((await readMatch(mid)).result).toBeUndefined();
+      ctl!.dispose();
+    }, 60_000);
+
+    it('an own noancient void the server refuses as early (clock ahead): no noContest, the match plays on', async () => {
+      const mid = await pair(alice, bob);
+      const a = watched(alice, mid, {}, { serverNow: () => alice.now() + SKEW });
+      const sB = session(bob, mid);
+      await Promise.all([a.s.start(), sB.start()]);
+      const [cA, cB] = await Promise.all([OnlineMatchController.whenReady(a.s), OnlineMatchController.whenReady(sB)]);
+      if (!cA || !cB) throw new Error('no controller');
+      const seenA: OnlineMatchUpdate[] = [];
+      cA.subscribe((u) => seenA.push(u));
+      const trail = trailOf(a.s);
+      expect((await cA.act({ t: 'selectAncient', defId: 'misty_isle' })).ok).toBe(true);
+      const mark = a.refused.length;
+      await until('alice\'s early void refused', () => a.refused.slice(mark).includes(`set /matches/${mid}/result/void`), Boolean, 10_000);
+      // bob picks inside the server's window.
+      expect((await cB.act({ t: 'selectAncient', defId: 'nest_of_swarm' })).ok).toBe(true);
+      await until('both playing', () => a.s.phase === 'playing' && sB.phase === 'playing', Boolean, 15_000);
+      await sleep(300);
+      expect(seenA.filter((u) => u.noContest)).toEqual([]);
+      expect(trail.filter((k) => k.startsWith('ended'))).toEqual([]);
+      expect(cA.state.started).toBe(true);
+      expect((await readMatch(mid)).result).toBeUndefined();
+      cA.dispose();
+      cB.dispose();
+    }, 60_000);
+
+    it('an own noshow void the server refuses as early: whenReady resolves a controller once the opponent is in', async () => {
+      const mid = await pair(alice, bob);
+      const a = watched(alice, mid, {}, { serverNow: () => alice.now() + SKEW });
+      await a.s.start();
+      const trail = trailOf(a.s);
+      const ready = OnlineMatchController.whenReady(a.s);
+      const settled = resolvedOf(ready);
+      await until('alice\'s early void refused', () => a.refused.includes(`set /matches/${mid}/result/void`), Boolean, 10_000);
+      // bob's client joins late, but inside the server's noShowMs.
+      const sB = session(bob, mid);
+      await sB.start();
+      await until('whenReady resolved', () => settled.done, Boolean, 15_000);
+      const ctl = await ready;
+      expect(ctl).toBeInstanceOf(OnlineMatchController);
+      await until('both picking', () => a.s.phase === 'picking' && sB.phase === 'picking', Boolean, 15_000);
+      expect(trail.filter((k) => k.startsWith('ended'))).toEqual([]);
+      expect((await readMatch(mid)).result).toBeUndefined();
+      ctl!.dispose();
     }, 60_000);
   });
 });

@@ -170,6 +170,13 @@ export class OnlineMatchSession {
   private _setup: MatchSetup = {};
   private _head: MatchHead | null = null;
   private _result: MatchResult | null = null;
+  /**
+   * The result the server confirmed: _result as last read while none of this
+   * client's own result writes was in flight. The SDK shows an own write in
+   * _result at once and takes it back if the server refuses it, so phase,
+   * outcome and result() read this one.
+   */
+  private confirmedResult: MatchResult | null = null;
   private _presence: Record<Uid, MatchPresenceValue> = {};
   private readonly entries = new Map<number, unknown>();
   /** The raw log as applied, keyed by action key (for the debug log). */
@@ -258,10 +265,14 @@ export class OnlineMatchSession {
 
   // ── Public surface ──────────────────────────────────────────────────────────
 
+  /**
+   * 'ended' once the server has a result (this client's own result write
+   * counts once the server took it), and after an error or dispose.
+   */
   get phase(): SessionPhase {
     if (this._error || this.disposed) return 'ended';
     if (!this.joined) return 'joining';
-    if (hasResult(this._result)) return 'ended';
+    if (hasResult(this.confirmedResult)) return 'ended';
     if (this.current) return 'playing';
     if (this.seed) return 'picking';
     return 'handshake';
@@ -291,9 +302,13 @@ export class OnlineMatchSession {
     return this.oppName;
   }
 
-  /** The result as the rules see it now (matchOutcome on serverNow()). */
+  /**
+   * The result as the rules see it now (matchOutcome on serverNow()), from the
+   * result the server confirmed: this client's own deadline, claim, ok or
+   * dispute counts once the server took it.
+   */
   get outcome(): Outcome {
-    return outcomeAt(this._meta, this._result, this._presence, this.clock(), this.limits);
+    return this.outcomeOf(this.confirmedResult);
   }
 
   /** Why the session could not run (missing match, not a participant), or null. */
@@ -341,8 +356,9 @@ export class OnlineMatchSession {
     return this._setup;
   }
 
+  /** The result the server confirmed (see outcome). */
   result(): MatchResult | null {
-    return this._result;
+    return this.confirmedResult;
   }
 
   /** Match presence of both players, as last read. */
@@ -747,6 +763,9 @@ export class OnlineMatchSession {
   }
 
   private evaluateOnce(): void {
+    // An own result write settles in an async step that then evaluates (task(),
+    // submitNow()), and nothing else changes _result within a pass.
+    if (!this.settling) this.confirmedResult = this._result;
     if (this._error || !this._meta) return;
     this.handshake();
     this.startGame();
@@ -754,6 +773,15 @@ export class OnlineMatchSession {
     this.tip();
     this.settle();
     this.schedule();
+  }
+
+  /** True while one of this client's own result writes is in flight: a move (it may carry a claim), a deadline, an ok or a dispute. */
+  private get settling(): boolean {
+    return this.inFlightSeq !== null || this.busy.has('deadline') || this.busy.has('ok') || this.busy.has('dispute');
+  }
+
+  private outcomeOf(result: MatchResult | null): Outcome {
+    return outcomeAt(this._meta, result, this._presence, this.clock(), this.limits);
   }
 
   private opponentUid(): Uid | '' {
@@ -983,11 +1011,11 @@ export class OnlineMatchSession {
   private settle(): void {
     const result = this._result;
     if (!hasResult(result)) return;
-    // Our own result write (a move with its claim, a deadline, an ok) reaches the
-    // listeners before the server accepts it, and is taken back if refused: act
-    // on a result only once our write has settled (forgetting the secret,
-    // clearing the lock and finishing cannot be undone).
-    if (this.inFlightSeq !== null || this.busy.has('deadline') || this.busy.has('ok')) return;
+    // Our own result write (a move with its claim, a deadline, an ok, a dispute)
+    // reaches the listeners before the server accepts it, and is taken back if
+    // refused: act on a result only once our write has settled (forgetting the
+    // secret, clearing the lock and finishing cannot be undone).
+    if (this.settling) return;
     const me = this.viewerUid;
     if (!this.done.has('secret-forgotten')) {
       this.done.add('secret-forgotten');
@@ -1225,7 +1253,8 @@ export class OnlineMatchSession {
     this.log.warn('[scape] no contest', { mid: this.mid, seq: f.seq, why: f.why, detail: f.detail });
     for (const w of this.waiters.splice(0)) w.resolve({ ok: false, code: 'not-playing', reason: `no contest: ${f.detail}` });
     const result = this._result;
-    const blocked = !!result?.void || !!result?.dispute?.[this.viewerUid] || this.outcome.kind === 'final';
+    // Our own writes in flight count here: a dispute behind them would be refused.
+    const blocked = !!result?.void || !!result?.dispute?.[this.viewerUid] || this.outcomeOf(result).kind === 'final';
     if (!this.done.has('debug')) {
       this.done.add('debug');
       this.saveDebug(f.why, f.seq, f.detail);
