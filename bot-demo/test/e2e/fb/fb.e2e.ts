@@ -21,9 +21,10 @@
 //      start screen, in a Willow game or on #/lobby.
 //   C. Emulator mode: two players see "2 online"; a reload keeps the uid; a second tab
 //      of the same player does not double count and closing it keeps the player online;
-//      closing a browser drops the count (onDisconnect); #/match/<mid> sets st 'match';
-//      leaving for a Willow game closes the database connection and the row goes
-//      on:false, with no Firebase traffic during that game.
+//      closing a browser drops the count (onDisconnect); #/match/<mid> of a match that
+//      does not exist says so, and its Back to Lobby sets st 'lobby' again; leaving for a
+//      Willow game closes the database connection and the row goes on:false, with no
+//      Firebase traffic during that game.
 
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -396,11 +397,13 @@ async function checkEmulator(): Promise<void> {
   const healed = await waitFor('A online again after closing its second tab', async () => (await presenceRows())[uidA!]?.on === true, 10000).catch(() => false);
   check('closing the second tab keeps the player online', healed === true && (await countText(a.page)) === '2 online', await countText(a.page));
 
-  // Match placeholder and status.
+  // A match that does not exist: the match route says why and offers the lobby.
   await a.page.evaluate(() => { location.hash = '#/match/test-match-000000001'; });
-  const matchText = await waitFor('match placeholder', async () => (await a.page.textContent('#match-id'))?.trim(), 15000);
-  const stMatch = await waitFor('st match', async () => (await presenceRows())[uidA!]?.st === 'match', 10000).catch(() => false);
-  check('#/match/<mid> shows the placeholder and sets st "match"', matchText === 'Match test-match-000000001' && stMatch === true, matchText);
+  const matchText = await waitFor('match error', async () => {
+    const t = (await a.page.textContent('#match-message'))?.trim();
+    return t?.startsWith("Couldn't join") ? t : null;
+  }, 15000).catch(() => '');
+  check('#/match/<mid> of a match that does not exist says so', matchText === "Couldn't join this match: the match does not exist.", matchText);
   await press(a.page, '#btn-match-lobby');
   const stLobby = await waitFor('st lobby', async () => (await presenceRows())[uidA!]?.st === 'lobby', 10000).catch(() => false);
   check('back to the lobby sets st "lobby"', stLobby === true && (await a.page.evaluate(() => location.hash)) === '#/lobby');
