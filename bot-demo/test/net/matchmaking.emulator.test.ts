@@ -6,9 +6,12 @@
 //     nice -n 19 npx vitest run --maxWorkers=4 test/net/matchmaking.emulator.test.ts
 // Rules: open by default. MM_RULES_FILE=<rules JSON built with TEST_LIMITS> loads those rules
 // instead, e.g. the Phase 0 rules: `node tools/rules/build.mjs --print --test > rules.json`.
-// The two race tests run only with rules, because only the rules make a race safe.
+// The two race tests run only with rules, because only the rules make a race safe; so do the
+// lobby review's regressions (C1, C6, C7, 3 Dec 2026), whose outcome the rules decide.
 //
 // Uses project demo-scape-mm and only its namespace, demo-scape-mm-default-rtdb, which it clears.
+// MM_PROJECT_ID=demo-scape-<id> picks another project (and namespace), so that a worktree can run
+// this suite in a namespace of its own.
 // @firebase/rules-unit-testing loads rules into the namespace named by its projectId, so it is
 // given that namespace (the one the clients use) as the projectId.
 //
@@ -18,9 +21,11 @@
 // concurrent: two initiators fire their pairing update together.
 
 import { readFileSync } from 'node:fs';
+import net from 'node:net';
 import { initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
+import type { DatabaseReference } from 'firebase/database';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { PROTOCOL_VERSION, TEST_LIMITS } from '../../src/net/contract';
+import { PROTOCOL_VERSION, TEST_LIMITS, pairUpdate } from '../../src/net/contract';
 import {
   OFFLINE_GRACE_MS,
   createFirebaseClient,
@@ -33,6 +38,7 @@ import { GUEST_NAME_STORAGE_KEY, ensureGuest } from '../../src/net/auth';
 import { startPresence, type PresenceHandle } from '../../src/net/presence';
 import { isServerTimeKnown, serverNow, watchServerTime } from '../../src/net/serverTime';
 import {
+  QUEUE_QUERY_LIMIT,
   createMatchmaker,
   tryPair,
   type Matchmaker,
@@ -44,7 +50,8 @@ import { memoryStore } from './fakes';
 const DB_HOST = process.env.FIREBASE_DATABASE_EMULATOR_HOST;
 const AUTH_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? '127.0.0.1:9099';
 const RULES_FILE = process.env.MM_RULES_FILE ?? '';
-const PROJECT_ID = 'demo-scape-mm';
+const PROJECT_ID = process.env.MM_PROJECT_ID || 'demo-scape-mm';
+if (!PROJECT_ID.startsWith('demo-scape-')) throw new Error(`MM_PROJECT_ID must start with demo-scape-, not ${PROJECT_ID}`);
 const OPEN_RULES = JSON.stringify({
   rules: {
     '.read': true,
@@ -67,6 +74,32 @@ async function until<T>(what: string, read: () => T | Promise<T>, accept: (value
     value = await read();
   }
   return value;
+}
+
+/** A TCP proxy to `target` (host:port) that delays every chunk by `delayMs`, each way, in order. */
+async function delayProxy(target: string, delayMs: number): Promise<{ port: number; close(): void }> {
+  const [host, port] = target.split(':');
+  const sockets = new Set<net.Socket>();
+  const server = net.createServer((down) => {
+    const up = net.connect(Number(port), host);
+    for (const socket of [down, up]) {
+      sockets.add(socket);
+      socket.on('error', () => {});
+      socket.on('close', () => sockets.delete(socket));
+    }
+    down.on('data', (chunk) => setTimeout(() => up.write(chunk), delayMs));
+    up.on('data', (chunk) => setTimeout(() => down.write(chunk), delayMs));
+    down.on('close', () => setTimeout(() => up.destroy(), delayMs));
+    up.on('close', () => setTimeout(() => down.destroy(), delayMs));
+  });
+  await new Promise<void>((resolve) => server.listen(0, host, resolve));
+  return {
+    port: (server.address() as net.AddressInfo).port,
+    close() {
+      for (const socket of sockets) socket.destroy();
+      server.close();
+    },
+  };
 }
 
 function emulatorConfig(): OnlineConfig {
@@ -203,6 +236,55 @@ describe.skipIf(!DB_HOST)(`matchmaking on the emulators (${PROJECT_ID}, ${RULES_
     const both = await Promise.all([paired(mx), paired(my)]);
     expect(both[0].mid).toBe(both[1].mid);
     return both;
+  }
+
+  /** p as its matchmaker sees it: `hook` sees every update() first; the update still runs. */
+  function withUpdateHook(p: Player, hook: (values: Record<string, unknown>) => void): Player {
+    const real = p.client.sdk.database;
+    const update = ((target: DatabaseReference, values: object) => {
+      hook(values as Record<string, unknown>);
+      return real.update(target, values);
+    }) as typeof real.update;
+    return { ...p, client: { ...p.client, sdk: { ...p.client.sdk, database: { ...real, update } } } };
+  }
+
+  const isPairing = (values: Record<string, unknown>): string | null => {
+    const meta = Object.keys(values).find((key) => /^matches\/[^/]+\/meta$/.test(key));
+    return meta === undefined ? null : meta.split('/')[1];
+  };
+
+  /** A client besides the four, whose database connection goes to `databasePort` (a proxy). */
+  async function extraPlayer(label: string, databasePort: number): Promise<Player> {
+    const via: OnlineConfig = {
+      ...config,
+      databasePort,
+      databaseURL: `http://${config.emulatorHost}:${databasePort}?ns=${config.namespace}`,
+    };
+    const client = await createFirebaseClient(via, { name: `mm-emulator-${label}`, persistence: 'memory' });
+    const me = await ensureGuest(client, { store: memoryStore({ [GUEST_NAME_STORAGE_KEY]: 'Guest-1009' }) });
+    const presence = startPresence(client, { uid: me.uid, name: me.name });
+    await until(`${label} online`, () => rest(`presence/${me.uid}`), (row) => row?.on === true);
+    return { label, client, uid: me.uid, name: me.name, presence, holds: holdsFor(client) };
+  }
+
+  /** Deletes a client from extraPlayer(), after disposing its matchmakers. */
+  async function dropPlayer(p: Player): Promise<void> {
+    p.holds.reset(); // no grace timer may call goOffline on the deleted client
+    const bounded = (work: Promise<unknown>) => Promise.race([work.catch(() => {}), sleep(3_000)]);
+    const db = p.client.sdk.database;
+    await bounded(db.onDisconnect(db.ref(p.client.db, `mm/q/${p.uid}`)).cancel());
+    await bounded(p.presence.stop());
+    await bounded(deleteFirebaseClient(p.client));
+  }
+
+  /** Queue entries and presence rows for `uids`, as owners who hold no connection write them over REST. */
+  async function seedEntries(uids: readonly string[], at: (i: number) => unknown): Promise<void> {
+    const rows: Record<string, unknown> = {};
+    uids.forEach((uid, i) => {
+      rows[`presence/${uid}`] = { on: true, at: { '.sv': 'timestamp' }, n: `Guest-${9000 + i}` };
+      rows[`mm/q/${uid}`] = { at: at(i), v: PROTOCOL_VERSION };
+    });
+    await rest('', 'PATCH', rows); // one owner write, not a burst
   }
 
   async function writeEntry(p: Player): Promise<void> {
@@ -448,5 +530,127 @@ describe.skipIf(!DB_HOST)(`matchmaking on the emulators (${PROJECT_ID}, ${RULES_
     const [sa, sb] = await Promise.all([paired(ma), paired(mb)]);
     expect(sa.mid).toBe(sb.mid);
     expect(Object.keys(await rest('matches'))).toEqual([sa.mid]);
+  });
+
+  // ── Lobby review regressions (3 Dec 2026) ──
+
+  it.skipIf(!RULES_FILE)('C1: Play Online right after Cancel, while our pairing update is unsent, follows only a match the server holds', async () => {
+    const [a, b] = players;
+    let unsent: string | null = null;
+    // A's link drops just as its pairing update goes out: the SDK keeps the update, and shows its
+    // lock and meta locally, until the link is back.
+    const ma = matchmaker(withUpdateHook(a, (values) => {
+      const mid = isPairing(values);
+      if (mid === null || unsent !== null) return;
+      unsent = mid;
+      a.client.sdk.database.goOffline(a.client.db);
+    }));
+    const states: MatchmakingState[] = [];
+    ma.subscribe((s) => states.push(s));
+    const mb = matchmaker(b);
+    await ma.join();
+    await mb.join(); // A is older: it initiates at once
+    const phantom = await until('A sends its pairing update', () => unsent, (mid) => mid !== null);
+    expect(a.presence.isConnected()).toBe(false);
+
+    void ma.cancel(); // Cancel ...
+    expect(ma.state()).toEqual({ phase: 'idle' });
+    const joined = ma.join(); // ... and Play Online
+    await sleep(1_000);
+    expect(ma.state()).toEqual({ phase: 'joining' });
+
+    // Back online, the server refuses the update (A's entry went with its onDisconnect). Before the
+    // fix, the new search had taken the update's local lock and meta for a pairing: it opened the
+    // match the server never had, and left B searching alone.
+    a.client.sdk.database.goOnline(a.client.db);
+    await joined;
+    const sa = await paired(ma);
+    expect(sa.mid, 'A followed its own unsent pairing').not.toBe(phantom);
+    const sb = await paired(mb);
+    expect(sb.mid).toBe(sa.mid);
+    expect(states.filter((s) => s.phase === 'paired').map((s) => (s as Paired).mid)).toEqual([sa.mid]);
+    expect(await rest(`matches/${phantom}/meta`)).toBeNull(); // the server refused it
+    // A's new entry is the newer one now, so B created the match.
+    expect(await rest(`matches/${sa.mid}/meta`)).toMatchObject({ a: b.uid, b: a.uid });
+    expect(await rest(`active/${a.uid}`)).toBe(sa.mid);
+  });
+
+  it.skipIf(!RULES_FILE)('C6: a claim on our entry whose lock was cleared at once: the entry is written again, and pairing goes on', async () => {
+    const [w, x] = players; // w writes raw, as an attacker could; x is an honest player
+    const proxy = await delayProxy(DB_HOST ?? '', 40);
+    const v = await extraPlayer('V', proxy.port); // 40 ms each way to the server
+    try {
+      let attempts = 0;
+      const mv = matchmaker(withUpdateHook(v, (values) => {
+        if (isPairing(values) !== null) attempts += 1;
+      }));
+      await mv.join();
+      await sleep(1_500);
+
+      // W, on one connection with nothing awaited in between: an entry, a pairing with V, a dispute
+      // that clears both locks, and its entry removed. V, older, tries to pair with W's entry, and
+      // its own update's local copy hides W's lock on it while it lasts.
+      const db = w.client.sdk.database;
+      const root = db.ref(w.client.db);
+      const m = db.push(db.ref(w.client.db, 'matches')).key as string;
+      const burst = await Promise.allSettled([
+        db.set(db.ref(w.client.db, `mm/q/${w.uid}`), { at: db.serverTimestamp(), v: PROTOCOL_VERSION }),
+        db.update(root, pairUpdate(m, w.uid, v.uid, db.serverTimestamp())),
+        db.update(root, {
+          [`matches/${m}/result/dispute/${w.uid}`]: { seq: 0, why: 'start', at: db.serverTimestamp() },
+          [`active/${v.uid}`]: null,
+          [`active/${w.uid}`]: null,
+        }),
+        db.remove(db.ref(w.client.db, `mm/q/${w.uid}`)),
+      ]);
+      expect(burst.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled', 'fulfilled', 'fulfilled']);
+
+      // V's entry carried W's claim with no lock behind it: V deleted it and wrote a new one.
+      await until('V\'s entry written again without a claim', () => rest(`mm/q/${v.uid}`), (e) => e !== null && e.claim === undefined, 8_000);
+      expect(attempts).toBe(1);
+      expect(mv.state()).toMatchObject({ phase: 'searching' });
+      expect(await rest(`active/${v.uid}`)).toBeNull();
+
+      const mx = matchmaker(x);
+      await mx.join();
+      const [sv, sx] = await Promise.all([paired(mv), paired(mx)]);
+      expect(sv.mid).toBe(sx.mid);
+      expect(await rest(`matches/${sv.mid}/meta`)).toMatchObject({ a: v.uid, b: x.uid });
+    } finally {
+      for (const mm of matchmakers) mm.dispose();
+      await dropPlayer(v);
+      proxy.close();
+    }
+  });
+
+  it.skipIf(!RULES_FILE)('C7: QUEUE_QUERY_LIMIT older entries whose owners only claim to be online: two newer players still pair', async () => {
+    const [a, b] = players;
+    const crowd = Array.from({ length: QUEUE_QUERY_LIMIT }, (_, i) => `crowd${String(i).padStart(3, '0')}`);
+    await seedEntries(crowd, () => ({ '.sv': 'timestamp' }));
+    const ma = matchmaker(a);
+    const mb = matchmaker(b);
+    await ma.join();
+    await mb.join();
+    // Both are outside the queue query (the crowd fills it); each reads from its own position.
+    const both = (await Promise.all([ma, mb].map((mm) =>
+      until('paired', () => mm.state(), (s) => s.phase === 'paired', 6_000)))) as Paired[];
+    expect(both[0].mid).toBe(both[1].mid);
+    // The older entry created the match, and nobody had to delete the crowd for it.
+    expect(await rest(`matches/${both[0].mid}/meta`)).toMatchObject({ a: a.uid, b: b.uid });
+    const queue = (await rest('mm/q')) ?? {};
+    expect(crowd.filter((uid) => queue[uid] !== undefined)).toHaveLength(QUEUE_QUERY_LIMIT);
+  });
+
+  it.skipIf(!RULES_FILE)('C7: entries at least queueMaxAgeMs old are deleted, whatever their owners\' presence says', async () => {
+    const [a] = players;
+    const old = serverNow() - TEST_LIMITS.queueMaxAgeMs - 1_000;
+    const aged = ['aged0', 'aged1', 'aged2'];
+    await seedEntries(aged, (i) => old + i);
+    const ma = matchmaker(a);
+    await ma.join();
+    for (const uid of aged) await until(`${uid} deleted`, () => rest(`mm/q/${uid}`), (e) => e === null, 5_000);
+    expect(await rest(`presence/${aged[0]}`)).toMatchObject({ on: true });
+    expect(ma.state()).toMatchObject({ phase: 'searching' });
+    expect(await rest('matches')).toBeNull();
   });
 });
