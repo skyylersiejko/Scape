@@ -737,11 +737,13 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
 
   describe('in event orders a real network produces', () => {
     const HEAD = /^\/matches\/[^/]+\/head$/;
+    const NAME = /^\/presence\/[^/]+\/n$/;
     /** A session over an instrumented copy of the player's client: refused writes recorded, chosen events late. */
     const watched = (p: Player, mid: string, opts: InstrumentOptions = {}) => {
       const w = instrument(p.client, opts);
       return { s: session(p, mid, { client: w.client }), refused: w.refused };
     };
+    const shownName = (p: Player) => p.name.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 24) || null;
 
     it('the first picker gets the second pick before the head it carried: no marker of its own, nothing refused', async () => {
       const mid = await pair(alice, bob);
@@ -797,6 +799,37 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
       expect(Date.now() - bobPickedAt).toBeGreaterThanOrEqual(START_FALLBACK_MS - 300);
       expect(a.refused).toEqual([]);
       expect((await readMatch(mid)).head).toMatchObject({ seq: 0, by: alice.uid });
+    }, 60_000);
+
+    it('a reload: whenReady waits for the opponent\'s name when it is read late, and gives up on it after nameWaitMs', async () => {
+      const { mid, sA, sB } = await startMatch();
+      await play(sA, sB, 4, { seed: 51 });
+      await sA.dispose();
+      // The name's answer comes 600 ms late; the state is ready long before.
+      const slow = watched(alice, mid, { delayGet: { path: NAME, ms: 600 } });
+      const t0 = Date.now();
+      await slow.s.start();
+      const c = await OnlineMatchController.whenReady(slow.s);
+      expect(c).not.toBeNull();
+      expect(slow.s.opponent.name).toBe(shownName(bob));
+      expect(Date.now() - t0).toBeGreaterThanOrEqual(500);
+      expect(c!.state).toEqual(sB.state());
+      c!.dispose();
+      // A name that does not come in time: no name, and the match goes on.
+      const stuck = watched(alice, mid, { delayGet: { path: NAME, ms: 3_000 } });
+      const t1 = Date.now();
+      await stuck.s.start();
+      const c2 = await OnlineMatchController.whenReady(stuck.s, { nameWaitMs: 300 });
+      expect(c2).not.toBeNull();
+      expect(Date.now() - t1).toBeLessThan(2_000);
+      expect(stuck.s.opponent.name).toBeNull();
+      expect(stuck.s.phase).toBe('playing');
+      const n = await inSync(stuck.s, sB);
+      const { actor, action } = nextMove(sB);
+      const r = await (actor === alice.uid ? c2!.act(action) : sB.submit(action));
+      expect(r.ok).toBe(true);
+      await until('the move applied on both', () => stuck.s.seq() === n + 1 && sB.seq() === n + 1);
+      c2!.dispose();
     }, 60_000);
   });
 });

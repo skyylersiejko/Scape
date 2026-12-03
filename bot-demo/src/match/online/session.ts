@@ -70,6 +70,8 @@ export const DEADLINE_MAX_TRIES = 40;
  * if it is still missing.
  */
 export const START_FALLBACK_MS = 1500;
+/** The longest opponentNameRead() (and so whenReady()) waits for the opponent's guest name. */
+export const OPPONENT_NAME_WAIT_MS = 2000;
 
 export interface OnlineMatchSessionOptions {
   readonly client: FirebaseClient;
@@ -173,6 +175,11 @@ export class OnlineMatchSession {
   /** The raw log as applied, keyed by action key (for the debug log). */
   private readonly rawLog: Record<string, unknown> = {};
   private oppName: string | null = null;
+  // Settles once the opponent's name has been read, or could not be (cosmetic).
+  private nameSettle: () => void = () => {};
+  private readonly nameRead = new Promise<void>((resolve) => {
+    this.nameSettle = resolve;
+  });
 
   // Handshake.
   private secret: string | null = null;
@@ -261,6 +268,25 @@ export class OnlineMatchSession {
   /** The opponent's uid ('' before the meta is read) and guest name (null until read). */
   get opponent(): OpponentInfo {
     return { uid: this.opponentUid(), name: this.oppName };
+  }
+
+  /**
+   * Waits for the opponent's guest name: resolves with it once read, or with
+   * null when it could not be read or `timeoutMs` passed first. The name is
+   * cosmetic and never holds up the match; whenReady() waits on it so that a
+   * reload shows the name.
+   */
+  async opponentNameRead(timeoutMs = OPPONENT_NAME_WAIT_MS): Promise<string | null> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, Math.max(0, timeoutMs));
+    });
+    try {
+      await Promise.race([this.nameRead, timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+    return this.oppName;
   }
 
   /** The result as the rules see it now (matchOutcome on serverNow()). */
@@ -497,6 +523,7 @@ export class OnlineMatchSession {
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
+    this.nameSettle();
     this.clearWake();
     for (const off of this.offs.splice(0)) {
       try {
@@ -634,8 +661,8 @@ export class OnlineMatchSession {
 
   private async readOpponentName(): Promise<void> {
     const o = this.opponentUid();
-    if (!o) return;
     try {
+      if (!o) return;
       const db = this.db;
       const v: unknown = (await db.get(db.ref(this.client.db, `${presencePath(o)}/n`))).val();
       if (typeof v === 'string' && !this.disposed) {
@@ -645,6 +672,8 @@ export class OnlineMatchSession {
       }
     } catch {
       // The name is cosmetic.
+    } finally {
+      this.nameSettle();
     }
   }
 
