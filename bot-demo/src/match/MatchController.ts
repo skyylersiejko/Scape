@@ -48,9 +48,11 @@ export interface MatchUpdate {
    */
   readonly move: { readonly by: Uid; readonly action: GameAction } | null;
   /**
-   * Set when the match ended with no result that the state shows (online: a
-   * void or a dispute ends a casual match as "no contest", CONTRACT.md §6.6).
-   * Nothing is accepted afterwards.
+   * Set when the match ended with no result (online: a void or a dispute ends a
+   * casual match as "no contest", CONTRACT.md §6.6). Nothing is accepted
+   * afterwards. It may arrive after a state with a winner (a dispute of the
+   * claim, or a false claim, after the ending move): it overrides that result,
+   * so a screen shows no contest, not Victory or Defeat.
    */
   readonly noContest?: { readonly why: string };
 }
