@@ -15,6 +15,7 @@ import {
 import { ensureGuest } from './net/auth';
 import { MATCH_ID_RE } from './net/contract';
 import { createMatchmaker, type Matchmaker } from './net/matchmaking';
+import { resumeActiveMatch, watchActiveMatch } from './match/online/resilience';
 import { startPresence, type PresenceHandle } from './net/presence';
 import { serverNow, watchServerTime } from './net/serverTime';
 
@@ -24,7 +25,9 @@ import { serverNow, watchServerTime } from './net/serverTime';
 //   #/willow       local game against Willow; never loads Firebase (a player who queued in
 //                  the lobby stays connected through the matchmaker: Willow while you wait)
 //   #/lobby        online lobby (LobbyScreen): who is online, and Play Online through the
-//                  page's one Matchmaker
+//                  page's one Matchmaker; Return to match instead while the player has an
+//                  unfinished match (active/{me}). The first lobby mount after sign-in goes
+//                  straight to that match (CONTRACT.md §6.10 step 1)
 //   #/match/<mid>  online match (OnlineMatchScreen: the match session, then the game screen
 //                  in online mode); mid is a 20-character RTDB push id (contract.ts MATCH_ID_RE)
 //
@@ -213,27 +216,48 @@ function mountOnline(key: string, gen: number, mid: string | null): void {
     mount(key, null, () => new MessageScreen('Play Online', ONLINE_UNAVAILABLE_MESSAGE, goStart));
     return;
   }
+  // Only the lobby mount that signs the guest in resumes an unfinished match: later lobby
+  // mounts (e.g. after leaving a match that goes on) offer Return to match instead.
+  const resume = mid === null && sessionPromise === null;
   const release = retainOnline();
   mount(key, release, () => new MessageScreen('Play Online', 'Connecting…', goStart));
   openOnlineSession().then(
-    (session) => swap(gen, () => {
-      const status = mid === null ? 'lobby' : 'match';
-      if (session.presence.getStatus() !== status) void session.presence.setStatus(status);
-      const ctx: OnlineContext = {
-        client: session.client,
-        uid: session.uid,
-        name: session.name,
-        presence: session.presence,
-        serverNow,
-        navigate: navigateTo,
-      };
-      return mid === null ? new LobbyScreen(ctx, session.mm) : new OnlineMatchScreen(ctx, mid, guestUser());
-    }),
+    async (session) => {
+      if (resume) {
+        // Never rejects: when active/{me} cannot be read, the lobby it is.
+        const active = await resumeActiveMatch({ client: session.client, uid: session.uid });
+        if (active && gen === generation) {
+          navigateTo({ name: 'match', mid: active.mid }, { replace: true });
+          return;
+        }
+      }
+      swap(gen, () => createOnlineScreen(session, mid));
+    },
     (error: unknown) => {
       console.warn('[scape] online play failed to start:', error);
       swap(gen, () => new MessageScreen('Play Online', connectErrorText(error), goStart));
     },
   );
+}
+
+function createOnlineScreen(session: OnlineSession, mid: string | null): AppScreen {
+  const status = mid === null ? 'lobby' : 'match';
+  if (session.presence.getStatus() !== status) void session.presence.setStatus(status);
+  const ctx: OnlineContext = {
+    client: session.client,
+    uid: session.uid,
+    name: session.name,
+    presence: session.presence,
+    serverNow,
+    navigate: navigateTo,
+  };
+  if (mid !== null) return new OnlineMatchScreen(ctx, mid, guestUser());
+  const me = { client: session.client, uid: session.uid };
+  return new LobbyScreen(ctx, session.mm, {
+    watchActiveMatch: (listener) => watchActiveMatch(me, listener, {
+      onError: (error) => console.warn('[scape] lobby: could not read your active match:', error),
+    }),
+  });
 }
 
 // ── Online session (one per page) ─────────────────────────────────────────────

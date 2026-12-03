@@ -8,6 +8,10 @@
 //                                         |-- Cancel --> idle
 //                                         '-- Play Willow while you wait --> #/willow, still queued
 //
+// While the player has an unfinished match (active/{me}, from the router's
+// watchActiveMatch), Return to match replaces Play Online: the queue refuses a player
+// with an active match.
+//
 // The queue belongs to mm: destroy() stops this screen's listeners and timers but never
 // cancels a search, since the player may be on the way to a Willow game while queued. Back
 // leaves the queue first. Names come from other players' presence rows: untrusted text,
@@ -43,6 +47,13 @@ export interface LobbyScreenOptions {
   readonly pairedDelayMs?: number;
   /** With no connection this long after opening, say the servers are unreachable (D2 §5.8). Default 15000 ms. */
   readonly unreachableAfterMs?: number;
+  /**
+   * The player's unfinished match (active/{me}, CONTRACT.md §6.10): calls the listener with
+   * its mid, or null, once read and on every change, and returns the unsubscribe function.
+   * While it reports a mid, Return to match replaces Play Online. Default: none (the router
+   * passes match-resilience's watchActiveMatch).
+   */
+  readonly watchActiveMatch?: (listener: (mid: string | null) => void) => () => void;
 }
 
 /** How long "Opponent found: <name>" shows in the lobby before the match opens. */
@@ -59,7 +70,7 @@ const STATUS_TEXT: Readonly<Record<PresenceStatus, string>> = {
   willow: 'playing Willow',
 };
 
-type PlayView = 'idle' | 'joining' | 'searching' | 'paired' | 'error';
+type PlayView = 'idle' | 'joining' | 'searching' | 'paired' | 'error' | 'active';
 type Connection = 'connecting' | 'connected' | 'unreachable';
 
 /** m:ss (h:mm:ss past an hour); negative or invalid input counts as 0. */
@@ -104,6 +115,8 @@ export class LobbyScreen implements AppScreen {
   private elapsedTimer: ReturnType<typeof setInterval> | null = null;
   private pairedTimer: ReturnType<typeof setTimeout> | null = null;
   private pairedMid: string | null = null;
+  /** The player's unfinished match, as watchActiveMatch last reported it. */
+  private activeMid: string | null = null;
 
   constructor(
     private readonly ctx: OnlineContext,
@@ -165,6 +178,13 @@ export class LobbyScreen implements AppScreen {
     this.state = mm.state();
     this.render();
     this.cleanups.push(mm.subscribe((state) => this.onState(state)));
+    if (options.watchActiveMatch) {
+      this.cleanups.push(options.watchActiveMatch((mid) => {
+        if (this.destroyed) return;
+        this.activeMid = mid;
+        this.render();
+      }));
+    }
 
     const subscribe = options.subscribeOnline ?? subscribeOnline;
     this.cleanups.push(subscribe(ctx.client, (snapshot) => this.renderOnline(snapshot), {
@@ -328,6 +348,9 @@ export class LobbyScreen implements AppScreen {
   private buildView(): [PlayView, HTMLElement] {
     const state = this.state;
     if ((state.phase === 'idle' || state.phase === 'error') && this.joinInFlight) return ['joining', this.joiningView()];
+    if ((state.phase === 'idle' || state.phase === 'error') && this.activeMid !== null) {
+      return ['active', this.activeView(this.activeMid)];
+    }
     switch (state.phase) {
       case 'idle':
         return this.joinError === null ? ['idle', this.idleView()] : ['error', this.errorView(this.joinError)];
@@ -351,6 +374,19 @@ export class LobbyScreen implements AppScreen {
         attrs: { id: 'btn-lobby-play', type: 'button' },
         on: { click: () => this.playOnline() },
       }, 'Play Online'),
+      this.willowButton(),
+    );
+  }
+
+  private activeView(mid: string): HTMLElement {
+    return el('div', { class: 'lobby-matchmaking-idle' },
+      el('div', { class: 'lobby-matchmaking-title' }, 'Match in progress'),
+      el('p', { class: 'lobby-matchmaking-subtitle' }, 'Your online match is still on.'),
+      el('button', {
+        class: 'btn-green lobby-play-btn',
+        attrs: { id: 'btn-lobby-return', type: 'button' },
+        on: { click: () => this.ctx.navigate({ name: 'match', mid }) },
+      }, 'Return to match'),
       this.willowButton(),
     );
   }

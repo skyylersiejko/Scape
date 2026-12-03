@@ -4,7 +4,8 @@
 // the lobby screen (two for one uid would fight over mm/q/{uid}), the match-found banner
 // mounted once, presence 'lobby' set before the lobby screen and 'match' on the match route,
 // the match route's OnlineMatchScreen built on the session, and the matchmaker disposed only
-// when the page really goes away. OnlineMatchScreen itself: test/screens/online-match.test.ts.
+// when the page really goes away. OnlineMatchScreen itself: test/screens/online-match.test.ts;
+// resuming an active match after sign-in and Return to match: shell-resume.test.ts.
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FakeMatchmaker, FakePresence } from '../screens/lobby-fakes';
 import { MID, paired, searching } from '../screens/lobby-fakes';
@@ -55,6 +56,10 @@ vi.mock('../../src/net/presence', async (importOriginal) => {
     subscribeOnline: () => () => {},
   };
 });
+vi.mock('../../src/match/online/resilience', () => ({
+  resumeActiveMatch: async () => null, // no unfinished match
+  watchActiveMatch: () => () => {},
+}));
 vi.mock('../../src/screens/OnlineMatchScreen', () => ({
   OnlineMatchScreen: class {
     private readonly root = document.createElement('div');
