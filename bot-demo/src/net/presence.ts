@@ -14,30 +14,22 @@
 // orderByChild('on').equalTo(true).limitToFirst(<= 200).
 
 import type { DataSnapshot } from 'firebase/database';
+import { PRESENCE_ROOT, PRESENCE_STATUSES, isUid, presencePath, type PresenceStatus } from './contract';
 import type { FirebaseClient } from './firebase';
 
 /** contract.ts PRESENCE_ROOT. */
-export const PRESENCE_PATH = 'presence';
+export const PRESENCE_PATH = PRESENCE_ROOT;
 /** Upper bound for the online query (D2 §2.2 allows at most 200). */
 export const ONLINE_QUERY_LIMIT = 200;
 /** Names longer than this are cut when read back. */
 export const PRESENCE_NAME_MAX = 24;
 
-/**
- * Where the player is (contract.ts PresenceStatus): in the lobby, queued for a match,
- * in a match, or in a Willow game while still queued.
- */
-export type PresenceStatus = 'lobby' | 'queue' | 'match' | 'willow';
-export const PRESENCE_STATUSES: readonly PresenceStatus[] = ['lobby', 'queue', 'match', 'willow'];
-
-/** contract.ts UID_RE: Firebase Auth uids are ASCII letters and digits. */
-const UID = /^[A-Za-z0-9]{1,128}$/;
-
-/** presence/{uid}. Throws on a malformed uid, so bad data cannot address another node. */
-export function presencePath(uid: string): string {
-  if (!UID.test(uid)) throw new Error(`presence: bad uid ${JSON.stringify(uid.slice(0, 40))}`);
-  return `${PRESENCE_PATH}/${uid}`;
-}
+// From contract.ts, re-exported for this module's importers:
+// - PresenceStatus: where the player is: in the lobby, queued for a match, in a match,
+//   or in a Willow game while still queued; PRESENCE_STATUSES lists them.
+// - presencePath(uid): presence/{uid}. Throws on a malformed uid, so bad data cannot
+//   address another node.
+export { PRESENCE_STATUSES, presencePath, type PresenceStatus };
 
 // ── Own presence ──────────────────────────────────────────────────────────────
 
@@ -290,7 +282,7 @@ function readOnlineSnapshot(snap: DataSnapshot, limit: number): OnlineSnapshot {
 export function parseOnlineRows(rows: ReadonlyArray<readonly [string, unknown]>, limit: number): OnlineSnapshot {
   const users: OnlineUser[] = [];
   for (const [uid, row] of rows) {
-    if (!UID.test(uid) || !isRecord(row) || row.on !== true) continue;
+    if (!isUid(uid) || !isRecord(row) || row.on !== true) continue;
     users.push({
       uid,
       name: cleanName(row.n),

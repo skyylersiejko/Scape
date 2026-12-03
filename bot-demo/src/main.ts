@@ -10,6 +10,7 @@ import {
   type FirebaseClient,
 } from './net/firebase';
 import { ensureGuest } from './net/auth';
+import { MATCH_ID_RE } from './net/contract';
 import { startPresence, subscribeOnline, type OnlineSnapshot, type PresenceHandle } from './net/presence';
 import { serverNow, watchServerTime } from './net/serverTime';
 
@@ -56,9 +57,6 @@ export interface OnlineContext {
   readonly navigate: Navigate;
 }
 
-/** contract.ts MATCH_ID_RE: match ids are RTDB push ids. */
-const MATCH_ID = /^[-0-9A-Za-z_]{20}$/;
-
 /** Parses a location hash; null for anything that is not a route. */
 export function parseRoute(hash: string): Route | null {
   let path = hash.startsWith('#') ? hash.slice(1) : hash;
@@ -67,7 +65,7 @@ export function parseRoute(hash: string): Route | null {
   if (path === '/willow') return { name: 'willow' };
   if (path === '/lobby') return { name: 'lobby' };
   const match = /^\/match\/([^/]+)$/.exec(path);
-  if (match && MATCH_ID.test(match[1])) return { name: 'match', mid: match[1] };
+  if (match && MATCH_ID_RE.test(match[1])) return { name: 'match', mid: match[1] };
   return null;
 }
 

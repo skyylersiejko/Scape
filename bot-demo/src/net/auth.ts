@@ -5,6 +5,7 @@
 // ("Guest-4821", contract.ts GUEST_NAME_RE) is kept in localStorage and published in
 // presence. Tabs of one browser share both, so they are the same player.
 
+import { isGuestName } from './contract';
 import type { FirebaseClient } from './firebase';
 
 export interface OnlineIdentity {
@@ -16,8 +17,6 @@ export interface OnlineIdentity {
 export type NameStore = Pick<Storage, 'getItem' | 'setItem'>;
 
 export const GUEST_NAME_STORAGE_KEY = 'scape_guest_name_v1';
-/** Same as contract.ts GUEST_NAME_RE (Phase 0: every player is an anonymous guest). */
-const GUEST_NAME = /^Guest-[0-9]{1,6}$/;
 
 /** "Guest-NNNN" with NNNN in 1000-9999. `random` returns a number in [0, 1). */
 export function generateGuestName(random: () => number = secureRandom): string {
@@ -26,9 +25,8 @@ export function generateGuestName(random: () => number = secureRandom): string {
   return `Guest-${1000 + Math.floor(unit * 9000)}`;
 }
 
-export function isGuestName(value: unknown): value is string {
-  return typeof value === 'string' && GUEST_NAME.test(value);
-}
+/** contract.ts isGuestName: GUEST_NAME_RE (Phase 0: every player is an anonymous guest). */
+export { isGuestName };
 
 // This page's name, used when storage is missing, broken or holds no valid name.
 let pageName: string | null = null;
