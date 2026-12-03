@@ -1,9 +1,11 @@
 // Emulator plumbing for the online match suites (not a test file).
 //
-// Project demo-scape-match-core only: its RTDB namespace is
-// demo-scape-match-core-default-rtdb, and the REAL generated rules are loaded
-// into it through @firebase/rules-unit-testing. Players are anonymous guests
-// on their own Node Firebase clients (createFirebaseClient, memory persistence).
+// One demo project: demo-scape-match-core unless MATCH_CORE_PROJECT_ID names
+// another demo-scape-* project (so parallel runners each get their own
+// namespace, e.g. demo-scape-integrate-mc). Its RTDB namespace is
+// <project>-default-rtdb, and the REAL generated rules are loaded into it
+// through @firebase/rules-unit-testing. Players are anonymous guests on their
+// own Node Firebase clients (createFirebaseClient, memory persistence).
 // Writes stay sequential, from at most two clients at a time (the shared
 // emulator has a race under bursts from many connections).
 import { initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
@@ -28,7 +30,10 @@ setLogLevel('error');
 
 export const DB_HOST = process.env.FIREBASE_DATABASE_EMULATOR_HOST ?? '';
 export const AUTH_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? '127.0.0.1:9099';
-export const PROJECT_ID = 'demo-scape-match-core';
+export const PROJECT_ID = process.env.MATCH_CORE_PROJECT_ID ?? 'demo-scape-match-core';
+if (!PROJECT_ID.startsWith('demo-scape-')) {
+  throw new Error(`MATCH_CORE_PROJECT_ID must name a demo-scape-* project, not ${JSON.stringify(PROJECT_ID)}`);
+}
 export const NS = `${PROJECT_ID}-default-rtdb`;
 
 export function emulatorConfig(): OnlineConfig {

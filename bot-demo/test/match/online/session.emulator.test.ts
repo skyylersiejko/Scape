@@ -5,7 +5,8 @@
 // Skipped unless FIREBASE_DATABASE_EMULATOR_HOST is set. Run by path, e.g. from bot-demo/:
 //   FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9000 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 \
 //     nice -n 19 npx vitest run --maxWorkers=4 test/match/online/session.emulator.test.ts
-// Uses project demo-scape-match-core only (namespace demo-scape-match-core-default-rtdb).
+// Uses one demo project: demo-scape-match-core (namespace demo-scape-match-core-default-rtdb),
+// or the demo-scape-* project named by MATCH_CORE_PROJECT_ID (see emulator.ts).
 // The tests share two players and run in order.
 //
 // Rules: the generator's rules for TEST_LIMITS, except in the last block, which
@@ -32,14 +33,14 @@ import { prepareMove, stateDigest, toActOf } from '../../../src/match/online/mov
 import { MATCH_MOVED_ON, OnlineMatchController, type OnlineMatchUpdate } from '../../../src/match/online/OnlineMatchController';
 import { chooseAction, seededRandom, type Policy } from './driver';
 import {
-  DB_HOST, createPlayer, emulatorConfig, loadRules, pair, readMatch, rest, sessionFor, until, type Player,
+  DB_HOST, PROJECT_ID, createPlayer, emulatorConfig, loadRules, pair, readMatch, rest, sessionFor, until, type Player,
 } from './emulator';
 
 const LONG_GAME_LIMITS: Limits = Object.freeze({ ...TEST_LIMITS, maxSeq: LIMITS.maxSeq });
 const hex64 = (label: string) => createHash('sha256').update(label).digest('hex');
 const sha256Hex = (hex: string) => createHash('sha256').update(Buffer.from(hex, 'hex')).digest('hex');
 
-describe.skipIf(!DB_HOST)('OnlineMatchSession on the emulators (demo-scape-match-core)', () => {
+describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`, () => {
   let env: RulesTestEnvironment | null = null;
   let alice: Player;
   let bob: Player;
