@@ -218,3 +218,15 @@ describe('deprecated helpers', () => {
     expect(next.nextId).toBe(129);
   });
 });
+
+describe('golden digests', () => {
+  // Both clients of a match must compute these exact values: a change here is a change
+  // to the lockstep protocol and needs a new engine version. The browser smoke run of
+  // this branch reproduced the whole list of step digests in Chrome.
+  it('pin the seeded genesis and the end of the scripted game', () => {
+    const steps = runScript(seeded());
+    expect(digest(steps[0].state)).toBe('ab4145cf734be2ee');
+    expect(digest(steps[0].state, { timeless: true })).toBe('cf3d09ab8d71a300');
+    expect(digest(steps[steps.length - 1].state)).toBe('267fa8ab4eba0aa9');
+  });
+});
