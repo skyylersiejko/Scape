@@ -9,6 +9,7 @@ so that refactors can show that Play vs Willow still behaves exactly as before.
 test/e2e/
   README.md
   lib/                      reusable harness (servers, Chrome, determinism, clock, console, artefacts)
+  lib/harness.e2e.test.ts   the harness's own test: two players, one server
   sp/willow.e2e.test.ts     the Play vs Willow suite
   sp/golden.ts              golden CLI: record | check | play
   sp/golden/willow.json     the golden transcript (committed)
@@ -22,7 +23,7 @@ Run from `bot-demo/`. On the shared Mac, put `nice -n 19` in front of each.
 | Command | What it does |
 | --- | --- |
 | `npm run test:e2e:sp` | Play vs Willow end to end in headless Chrome (about 15 s) and compare with the golden |
-| `npm run test:e2e` | Every e2e suite (`test/e2e/**/*.e2e.test.ts`) |
+| `npm run test:e2e` | Every e2e suite (`test/e2e/**/*.e2e.test.ts`): the Willow suite and the harness's own two-player test |
 | `npm run golden:check` | Replay the golden's setup once and compare byte for byte; prints the first differences |
 | `npm run golden:record` | Play twice, require identical transcripts, then write `sp/golden/willow.json` |
 | `node test/e2e/sp/golden.ts play --seed A --seed B` | Play one game per seed and print what each covers (for choosing a seed) |
@@ -208,7 +209,8 @@ pure helper tests `*.unit.test.ts`. Add new folders to `lib/tsconfig.json`'s
 | `lib/input.ts` | `clickVisible(locator, { button, clickCount, timeout })` |
 | `lib/paths.ts` | `BOT_DEMO_DIR`, `TEST_RESULTS_DIR`, `E2E_DIST_DIR`, `VITE_CONFIG_FILE` |
 
-Two players against the same server, one browser, two isolated contexts:
+Two players against the same server, one browser, two isolated contexts
+(`lib/harness.e2e.test.ts` is a working version that checks the isolation):
 
 ```ts
 import { inject, it } from 'vitest';
