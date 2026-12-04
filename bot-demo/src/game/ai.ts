@@ -10,9 +10,12 @@
  */
 
 import type {
-  GameState, PlayerGameState, CardInstance,
+  GameState, PlayerGameState, CardInstance, StackEntry,
 } from '../types';
 import { CARD_DEFS } from './constants';
+import { getPlayerState } from './engine';
+import { cheapestBlows, finalBlowPlan, stackDamageTo, type FinalBlowPlan } from './finalBlow';
+import { finalBlowStriker, opponentOf } from './pending';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -1011,4 +1014,99 @@ export class WillowAI {
       return null;
     }
   }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+//  Final blow (the owner's rules for 0 WP, 3 Dec 2026; zero-WP plan W2, W3)
+// ═══════════════════════════════════════════════════════════════════════════════
+//
+// Fixed rules, not learned: neither decision is a BotAction, neither is recorded,
+// and MODEL_VERSION does not change (W5). Both return a plan from game/finalBlow.ts
+// whose `actions` the screen dispatches as Willow, in order, or null to pass. Both
+// are pure functions of the state, and both are null unless Willow holds priority
+// in an open window of a game still on.
+//
+// Both follow the window's decision (plan 4.0), applied to the stack as it stands:
+// if every player passed from here, the striker's opponent would win by `life` when
+// it ends at 1 WP or more and was not below 1 when the window opened; otherwise the
+// player whose card is on top, the last card on the stack, would win (`finalBlow`).
+// The striker's own WP never counts. Willow acts only when passing would lose.
+
+/** The open final-blow window, when `uid` holds priority in it and the game is on; null otherwise. */
+function windowAtPriority(state: GameState, uid: string): { striker: string; both: boolean } | null {
+  const striker = finalBlowStriker(state);
+  if (striker === null || state.winner || state.aborted) return null;
+  if (uid !== state.player1 && uid !== state.player2) return null;
+  if (state.priorityPlayer !== uid) return null;
+  return { striker, both: state.finalBlow?.both === true };
+}
+
+/**
+ * Who wins the window if every player passes from here, so that `stack` (not empty)
+ * resolves as it stands: the window's decision (plan 4.0, E4, E7). The opponent's WP
+ * at the end comes from stackDamageTo, the engine's own resolution.
+ */
+function winnerIfAllPass(state: GameState, stack: readonly StackEntry[], striker: string, both: boolean): string {
+  const opponent = opponentOf(state, striker);
+  const opponentEndsAt = getPlayerState(state, opponent).willPower - stackDamageTo(state, opponent);
+  if (!both && opponentEndsAt >= 1) return opponent;
+  return stack[stack.length - 1].playerId;
+}
+
+/**
+ * Willow as the striker, holding priority in its own open final-blow window
+ * (`state.finalBlow.uid === uid`): the blow(s) to play now, or null to pass (W2).
+ *
+ * - On the window's empty stack: finalBlowPlan(state, uid), Willow's cheapest lethal
+ *   blow, which the screen's driver plays whole (harvests and casts, quiet moves, one
+ *   commit) before the stack loop passes for it. Null passes, and on the empty stack
+ *   that declines: the game ends. Willow strikes only when it has a lethal blow
+ *   (Settled 12); in a window that opened with both players below 1, any castable
+ *   blow is lethal, because the last card decides there.
+ * - With blows on the stack, the human's answer on top: finalBlowPlan again, which
+ *   counts Willow's blows already there. That is the cheapest blow Willow can pay for
+ *   that puts its card last again (more, if the stack would no longer bring the human
+ *   below 1). Null when Willow cannot pay for one: then the human's card is last.
+ * - Willow's own blow on top (priority came back after its cast): null while the stack
+ *   as it stands wins for Willow, which it always does once the driver has played a
+ *   whole lethal plan. Another card would only be spent. If the stack would leave the
+ *   human at 1 WP or more (a plan played in part), finalBlowPlan: the rest of a lethal
+ *   blow, or null.
+ */
+export function chooseFinalBlow(state: GameState, uid: string): FinalBlowPlan | null {
+  const open = windowAtPriority(state, uid);
+  if (!open || open.striker !== uid) return null;
+  const stack = state.stack ?? [];
+  if (stack.length > 0 && winnerIfAllPass(state, stack, uid, open.both) === uid) return null;
+  return finalBlowPlan(state, uid);
+}
+
+/**
+ * Willow as the striker's opponent, holding priority over the striker's blows in an open
+ * final-blow window (`state.finalBlow.uid !== uid`): the answer, or null to pass (W3).
+ * botTryRespond asks this before its Cancel logic; Cancel is no answer under Q2 = B.
+ *
+ * - Answers only when the blows on the stack aimed at Willow, all of them, would bring
+ *   it below 1 (stackDamageTo). Otherwise null: Willow passes and wins by `life`, since
+ *   an answer would spend its WP and give the striker priority to add another blow.
+ *   In a window that opened with Willow below 1 too (`both`), WP does not save it: the
+ *   last card decides, so Willow answers whenever the striker's card is on top. Under
+ *   Q2 = B that is the same rule, because Willow harvests to 1 WP at most and every
+ *   blow deals at least 2.
+ * - The answer is one card aimed at the striker: an Ignite if Willow can pay for it,
+ *   else a Spike. Q2 = B's paying rule: Willow harvests only while below 1 WP
+ *   (cheapestBlows with `harvestOnlyBelow1` and `maxCasts: 1`; the cost breaks the tie
+ *   for the Ignite). Null when Willow cannot pay for either.
+ * - Each time the striker adds another blow and passes, Willow holds priority again and
+ *   is asked again: it answers again under the same rules.
+ * - Willow's own answer on top (the striker passed without adding a blow): null.
+ *   Its card is the last, so passing wins.
+ * - Null on an empty stack: there is no blow to answer.
+ */
+export function answerFinalBlow(state: GameState, uid: string): FinalBlowPlan | null {
+  const open = windowAtPriority(state, uid);
+  if (!open || open.striker === uid) return null;
+  const stack = state.stack ?? [];
+  if (stack.length === 0 || winnerIfAllPass(state, stack, open.striker, open.both) === uid) return null;
+  return cheapestBlows(state, uid, { needed: 0, harvestOnlyBelow1: true, maxCasts: 1 });
 }
