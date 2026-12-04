@@ -214,6 +214,25 @@ describe('U1: the striker\'s final-blow popup (local)', () => {
     expect(sent).toEqual([]);
   });
 
+  // On a window's empty stack only the striker passes (its decline). The other
+  // player has no pass to make there, in any step: its Space sends nothing.
+  for (const [turn, phase, combatStep] of [
+    [HUMAN, 'play1', 'none'], [BOT, 'play1', 'none'], [HUMAN, 'combat', 'pre-damage'], [BOT, 'combat', 'blocks'],
+  ] as const) {
+    it(`the player's Space sends nothing in Willow's window on its empty stack (${turn === HUMAN ? 'the player\'s' : 'Willow\'s'} turn, ${combatStep === 'none' ? phase : combatStep}); Willow then strikes as usual`, async () => {
+      vi.mocked(chooseFinalBlow).mockImplementation((s, uid) => finalBlowPlan(s, uid));
+      const window: GameState = { ...openWindow(botAtZero(localGame(turn)), BOT), phase, combatStep };
+      const { el, sent, arrive } = openLocal(localGame(turn));
+      arrive(window);
+      space();
+      await settle();
+      expect(sent).toEqual([]);
+      expect(q(el, '#notice-toast')).toBeNull();
+      await vi.advanceTimersByTimeAsync(1_200);
+      expect(sent).toEqual(accepted(BOT, finalBlowPlan(window, BOT)!.actions));
+    });
+  }
+
   it('the action bar is empty on a window\'s empty stack: no Pass Priority, Next Phase or End Turn (it would decline)', () => {
     const { el, arrive } = openLocal(localGame(HUMAN));
     expect(q(el, '.action-bar #btn-next-phase')).not.toBeNull();
@@ -358,6 +377,14 @@ describe('U1, U2 online', () => {
           expect(q(el, '.action-bar')).toBeNull();
         });
 
+        it('the other player\'s Space sends nothing: only the striker passes on the window\'s empty stack (no refused pass, no toast)', async () => {
+          const { ctl, el } = openOnline(onlineWindow(striker, turn), other(striker));
+          space();
+          await settle();
+          expect(ctl.acts).toEqual([]);
+          expect(q(el, '#notice-toast')).toBeNull();
+        });
+
         it('"Final blow" sends finalBlowPlan\'s moves one after another; "Accept defeat" sends a pass', async () => {
           const s = onlineWindow(striker, turn);
           const { ctl, el } = openOnline(s, striker);
@@ -375,6 +402,50 @@ describe('U1, U2 online', () => {
       });
     }
   }
+
+  /** Test setup: the same window in the combat blocks step instead (its turn player attacks, the other defends), with its deadline. */
+  function atBlocks(s: GameState): GameState {
+    const b: GameState = { ...s, phase: 'combat', combatStep: 'blocks' };
+    return { ...b, deadline: computeDeadline(b, { now: Date.now(), online: true }) };
+  }
+
+  // Online a window can open at blocks: a defender's spell that resolves there can
+  // take the attacker to zero, and the step stays blocks. The defender's pass at
+  // blocks ends the step, so Space sent one for the defender in the attacker's
+  // window too, which the reducer refused with a toast ("nobody can respond to a
+  // final blow until its striker passes").
+  for (const striker of [A, B]) {
+    for (const attacker of [striker, other(striker)]) {
+      it(`at blocks, ${striker === A ? 'player 1' : 'player 2'} strikes as the ${attacker === striker ? 'attacker' : 'defender'}: the other player's Space sends nothing (no refused pass, no toast)`, async () => {
+        const { ctl, el } = openOnline(atBlocks(onlineWindow(striker, attacker)), other(striker));
+        expect(q(el, '.action-bar')).toBeNull();
+        space();
+        await settle();
+        expect(ctl.acts).toEqual([]);
+        expect(q(el, '#notice-toast')).toBeNull();
+      });
+    }
+  }
+
+  it('guard: at blocks the striker\'s Space over its blow passes, then the defender\'s, now holding priority: the window\'s stack resolves', async () => {
+    const s = atBlocks(onlineWindow(A, A));
+    const striker = openOnline(s, A);
+    click(q(striker.el, '#final-blow-strike'));
+    await settle();
+    expect(striker.ctl.state.priorityPlayer).toBe(A); // E6: the striker keeps priority over its blow
+    space();
+    await settle();
+    expect(striker.ctl.acts).toEqual([...finalBlowPlan(s, A)!.actions, { t: 'passPriority' }]);
+    expect(striker.ctl.state.priorityPlayer).toBe(B);
+
+    screen!.destroy();
+    const defender = openOnline(striker.ctl.state, B);
+    space();
+    await settle();
+    expect(defender.ctl.acts).toEqual([{ t: 'passPriority' }]);
+    expect([defender.ctl.state.winner, defender.ctl.state.endReason]).toEqual([A, 'finalBlow']);
+    expect(q(defender.el, '#notice-toast')).toBeNull();
+  });
 
   it('Grow\'s new Ancient is not drawn in a window: not over the striker\'s popup, not over the stack of the player racing its blow', () => {
     const owing = (s: GameState, uid: string) => withPlayer(s, uid, (ps) => ({ ...ps, needsNewAncient: true }));

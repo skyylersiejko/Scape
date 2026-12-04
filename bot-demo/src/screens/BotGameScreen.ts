@@ -3547,6 +3547,14 @@ export class BotGameScreen {
     if (gs.winner) return;
     if (this.isHalted()) return;
 
+    // FINAL BLOW: on a window's empty stack only the striker passes, and its pass
+    // declines (R2). The other player has no pass to make there; the reducer
+    // refuses one, online with a toast (the defender at blocks, below, sent one).
+    // So whatever led here (Space, a Pass button, a wait), nothing is sent for
+    // that player and no wait of theirs is settled.
+    const striker = finalBlowStriker(gs);
+    if (striker !== null && striker !== myUid && gs.stack.length === 0) return;
+
     // Online the reducer decides what a pass does (D3 §2.6): the priority holder
     // passes, and the defender passing at blocks ends the step.
     if (this.online) {
