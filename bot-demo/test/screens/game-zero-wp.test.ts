@@ -509,6 +509,56 @@ describe('U1, U2 online', () => {
     });
   }
 
+  // With blows on a window's stack the action bar offered the defender Done Blocking
+  // all the same. Its finishBlocks is refused there (R1), with a toast: "nobody can
+  // respond to a final blow until its striker passes" or "answer a final blow only
+  // with an Ignite or Spike at its striker, or pass" for the other player, "you are
+  // below 1 WP: only a final blow" for a defending striker.
+  for (const striker of [A, B]) {
+    for (const attacker of [striker, other(striker)]) {
+      const defender = other(attacker);
+      it(`at blocks, ${striker === A ? 'player 1' : 'player 2'} strikes as the ${attacker === striker ? 'attacker' : 'defender'}, its blow on the stack: no Done Blocking (no action bar) for the defender, ${defender === striker ? 'the striker' : 'the other player'}, whoever holds priority; the stack popup's Pass goes to the priority holder`, () => {
+        const struck = blowAtBlocks(striker, attacker);
+        const holding = openOnline(struck, defender);
+        expect(holding.ctl.state.priorityPlayer).toBe(striker);
+        expect(q(holding.el, '#btn-done-blocks')).toBeNull();
+        expect(q(holding.el, '.action-bar')).toBeNull();
+        expect(!!q(holding.el, '#btn-pass-in-stack')).toBe(defender === striker);
+
+        screen!.destroy();
+        const passed = openOnline(moved(struck, striker, [{ t: 'passPriority' }]), defender);
+        expect(passed.ctl.state.priorityPlayer).toBe(other(striker));
+        expect(q(passed.el, '#btn-done-blocks')).toBeNull();
+        expect(q(passed.el, '.action-bar')).toBeNull();
+        expect(!!q(passed.el, '#btn-pass-in-stack')).toBe(defender !== striker);
+      });
+    }
+
+    it(`at blocks, ${striker === A ? 'player 1' : 'player 2'} strikes as the attacker and passes: the defender, holding priority over the blow, has no Done Blocking and races with an Ignite from the board; the striker passes, and the defender's Space passes: its card is last and wins by FINAL BLOW`, async () => {
+      const defender = other(striker);
+      const s = moved(blowAtBlocks(striker, striker, cards('ignite', defender, 1, 9400)), striker, [{ t: 'passPriority' }]);
+      const { ctl, el } = openOnline(s, defender);
+      expect(ctl.state.priorityPlayer).toBe(defender);
+      expect(q(el, '#btn-done-blocks')).toBeNull();
+      expect(q(el, '#btn-pass-in-stack')).not.toBeNull();
+      click(q(el, '#hand-cards .hand-card[data-id="c9400"]'));
+      click(q(el, '#target-overlay .btn-target[data-target="opponent"]'));
+      await settle();
+      expect(ctl.state.stack.map((e) => e.cardInstanceId)).toEqual(['c9100', 'c9400']);
+      expect(ctl.state.priorityPlayer).toBe(striker);
+
+      expect(ctl.arrive(striker, { t: 'passPriority' }).ok).toBe(true);
+      await settle();
+      expect(ctl.state.priorityPlayer).toBe(defender);
+      expect(q(el, '#btn-done-blocks')).toBeNull();
+      space();
+      await settle();
+      expect(ctl.acts).toEqual([{ t: 'playCard', cardId: 'c9400', target: 'opponent' }, { t: 'passPriority' }]);
+      expect([ctl.state.winner, ctl.state.endReason]).toEqual([defender, 'finalBlow']);
+      expect(q(el, '#notice-toast')).toBeNull();
+    });
+  }
+
   it('Grow\'s new Ancient is not drawn in a window: not over the striker\'s popup, not over the stack of the player racing its blow', () => {
     const owing = (s: GameState, uid: string) => withPlayer(s, uid, (ps) => ({ ...ps, needsNewAncient: true }));
     // A's window on its empty stack; A owes a new Ancient.

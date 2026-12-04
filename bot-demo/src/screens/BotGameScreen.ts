@@ -2150,7 +2150,11 @@ export class BotGameScreen {
       }
     }
 
-    if (!isMyTurn && gs.phase === 'combat' && gs.combatStep === 'blocks') {
+    // Never in a final-blow window (its empty stack returned above). With blows on
+    // the stack R1 refuses finishBlocks, with a toast: the defender holding priority
+    // passes from the stack popup, or casts a blow from the board (a race, or the
+    // striker's next blow).
+    if (!isMyTurn && gs.phase === 'combat' && gs.combatStep === 'blocks' && finalBlowStriker(gs) === null) {
       const cls = waitKind === 'blocks' ? 'btn-green pulse-anim' : 'btn-green';
       rightBtns.push(`<button id="btn-done-blocks" class="${cls}">🛡 Done Blocking</button>`);
     }
