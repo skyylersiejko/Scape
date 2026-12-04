@@ -26,7 +26,8 @@
 // default is the decline (the owner's 0 WP rules, 3 Dec 2026). The viewer's
 // other claims still go out, the window's stack claims (kind 'stack') included,
 // and strikes keep counting. If the opponent comes back first, the held claim
-// goes out at once while it is still due on the same head: no fresh window.
+// goes out on the same head at its deadline, or at once if that has passed: no
+// fresh window.
 //
 // A claim is decided on one head and sent with submit(action, {ifSeq}): when the
 // match has moved on by the time the call reaches the front of the session's
@@ -143,17 +144,27 @@ export interface TurnDeadlinePlan {
  *    where the reducer's afkForfeit would not forfeit: when the default itself
  *    ends the game, or, under plan R4 (CONTRACT §6.8), while a final-blow
  *    window is open after the default, one the default just opened included.
- *    In a window, then, the viewer's own 'stack' claim at afkLimit - 1 is held
- *    too, although it would not end the match by AFK. That is wider than R4
- *    needs, and kept on purpose: a hold can only favour the player who stayed.
- *    The abandon claim, accepted in a window, ends the match for that player,
- *    and if the opponent comes back first, the held claim goes out at once on
- *    the same head;
+ *    There the hold can only favour the player who stayed, with one exception.
+ *    A default that ends the game ends it the same way once the opponent is
+ *    back. In a window, the viewer's own 'stack' claim at afkLimit - 1 (2
+ *    under LIMITS) arises only for the striker after the opponent's race (a
+ *    blow resets the striker's count), a race that wins the window for the
+ *    opponent unless the striker casts again, or for the opponent after the
+ *    striker's pass, and then its pass, the default, resolves the stack at
+ *    once. A window the default opens for the viewer waits on the viewer's
+ *    'finalBlow' claim, held anyway (below). The exception is a default that
+ *    opens the absent opponent's window. Unheld, the claim goes out at the
+ *    shown deadline, and turnMs later the waiting claim declines that window:
+ *    the player who stayed wins, which under LIMITS can be before the abandon
+ *    claim falls due. Held, an opponent who comes back after that moment but
+ *    before the abandon claim gets its window and may strike;
  *  - in the viewer's final-blow window on an empty stack (kind 'finalBlow'), at
  *    any count: its default is the decline, which ends the game, and there the
  *    opponent is always the one who wins it. Once the viewer has cast a blow,
  *    the window's stack is kind 'stack', whose default is a pass as on any
  *    stack: held only by the AFK test.
+ * A held claim stays decided on its head: if the opponent comes back first, it
+ * goes out on that head at its deadline, or at once if that has passed.
  */
 function ownClaimEndsMatch(state: GameState, kind: PendingKind, viewer: Uid): boolean {
   if (kind === 'finalBlow') return true;
