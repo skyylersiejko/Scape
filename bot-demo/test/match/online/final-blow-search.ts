@@ -1,7 +1,8 @@
 // The offline half of final-blow.emulator.test.ts (not a test file): from a match's
 // start state, a seeded search for a sequence of legal moves that opens a final-blow
 // window (the owner's 0 WP rules, 3 Dec 2026; `state.finalBlow`, game/finalBlow.ts),
-// and the simulation that turns moves into the writes a session makes.
+// the moves that strike a window out, and the simulation that turns moves into the
+// writes a session makes.
 //
 // A walk plays the moves of the player the online code names (toActOf), choosing among
 // driver.ts's candidates that the reducer accepts online, with one step of look-ahead:
@@ -16,13 +17,22 @@
 // reaches its bound gives up, and the next seed is tried. The moves found are then
 // replayed through prepareMove (simulate), the pre-check and write a session makes.
 //
+// A window is struck out by fixed rules (strikeOutSteps): the striker's plan and pass,
+// then Willow's rules for whoever holds priority, until the game ends. Its moves are a
+// function of the window's state, so a search that wants a window by how its race ends
+// (raceOf, in the acceptance a walk applies to each window it could open) and the test
+// that plays the window out over the network (the same function on the same state) see
+// one sequence of moves.
+//
 // Deterministic for a given start state and options: no clock (move n is simulated at
 // the start time plus n * MOVE_MS, which moves only the deadlines, and the digests are
 // timeless), and the only randomness is seededRandom(seed), one seed per walk.
 import type { GameState } from '../../../src/types';
 import type { GameAction, Uid } from '../../../src/game/actions/types';
+import { answerFinalBlow, chooseFinalBlow } from '../../../src/game/ai';
 import { CARD_DEFS } from '../../../src/game/constants';
 import { getPlayerState } from '../../../src/game/engine';
+import { finalBlowPlan } from '../../../src/game/finalBlow';
 import { opponentOf } from '../../../src/game/pending';
 import { applyAction } from '../../../src/game/reducer';
 import type { MoveWrite } from '../../../src/net/contract';
@@ -95,6 +105,69 @@ function blowsInHand(state: GameState, uid: Uid): number {
 
 /** True when `state` has an open final-blow window. */
 const windowOpen = (state: GameState): boolean => !!state.finalBlow && !state.winner;
+
+/** Passing priority: the striker's decline on a window's empty stack; over blows, the stack resolves once both have passed. */
+export const PASS: GameAction = { t: 'passPriority' };
+
+/**
+ * The moves that strike out the open window `window`. The striker plays finalBlowPlan's
+ * actions in order (the harvests, then each cast at the opponent: what the popup's
+ * "Final blow" sends) and passes. Then, whenever priority comes back, Willow's fixed
+ * rules decide for whoever holds it (ai.ts, W2 and W3): the opponent races with
+ * answerFinalBlow's card (an Ignite or Spike at the striker it can pay for) or passes;
+ * the striker adds chooseFinalBlow's blow to put its card last again, or passes. Until
+ * the game ends.
+ *
+ * Played with the online reducer at time 0: no decision here reads the clock (it moves
+ * only the deadlines), so the moves are a function of the window's state. raceOf judges
+ * these moves, and the test simulates and sends these moves. Throws when the striker has
+ * no plan, the reducer refuses a move, or the game has not ended within 20 turns of
+ * priority.
+ */
+export function strikeOutSteps(window: GameState): Step[] {
+  const striker = window.finalBlow?.uid;
+  if (!striker || !windowOpen(window)) throw new Error('strike-out: no open final-blow window');
+  const plan = finalBlowPlan(window, striker);
+  if (!plan) throw new Error('strike-out: the striker has no final blow in its own window');
+  const steps: Step[] = [];
+  let state = window;
+  const play = (by: Uid, actions: readonly GameAction[]): void => {
+    for (const action of actions) {
+      const r = applyAction(state, by, action, { now: 0, online: true });
+      if (!r.ok) throw new Error(`strike-out: ${by} ${JSON.stringify(action)} was refused: ${r.reason}`);
+      steps.push({ by, action });
+      state = r.state;
+    }
+  };
+  play(striker, [...plan.actions, PASS]);
+  for (let turns = 0; turns < 20; turns++) {
+    if (state.winner) return steps;
+    const actor = toActOf(state) as Uid;
+    const blows = actor === striker ? chooseFinalBlow(state, actor) : answerFinalBlow(state, actor);
+    play(actor, blows ? blows.actions : [PASS]);
+  }
+  throw new Error('strike-out: the game did not end within 20 turns of priority');
+}
+
+/** Who cast each card in `steps`, in order (in a window every playCard is a blow). */
+export const castersIn = (steps: readonly Step[]): Uid[] =>
+  steps.filter((st) => st.action.t === 'playCard').map((st) => st.by);
+
+/** How a window's race ends: no race, or whose card is the last cast on the window's stack. */
+export type RaceEnd = 'no race' | 'opponent last' | 'striker last';
+
+/**
+ * How the race ends when `window` is struck out (strikeOutSteps): 'no race' when the
+ * opponent casts no card; otherwise who casts the last card, 'opponent last' or
+ * 'striker last' (the striker casts again after the opponent's last answer). Only the
+ * casts count, not who wins: the tests assert the winner.
+ */
+export function raceOf(window: GameState): RaceEnd {
+  const striker = window.finalBlow!.uid;
+  const casters = castersIn(strikeOutSteps(window));
+  if (casters.every((by) => by === striker)) return 'no race';
+  return casters[casters.length - 1] === striker ? 'striker last' : 'opponent last';
+}
 
 /**
  * Plays `steps` from `start` through prepareMove, as the writers would: move i gets log

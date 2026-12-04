@@ -22,7 +22,9 @@
 //  2. searches S0 offline for legal moves that open the window it wants
 //     (final-blow-search.ts: seeded walks, deterministic for a given S0, bounded at
 //     SEARCH, at most a few seconds); a deal with no such window within the bound is
-//     conceded and dealt again, at most MAX_DEALS deals;
+//     conceded and dealt again, at most MAX_DEALS deals. The race test wants a window
+//     by who casts the last card when it is struck out (raceOf), so its winner is
+//     pinned: the moves it judged (strikeOutSteps) are the moves played;
 //  3. plays those moves through the two controllers, each by the player toActOf names,
 //     once that player's session has applied every move before it; each move resolves
 //     when it has come back from the log, and its digest must be the simulation's;
@@ -37,8 +39,8 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import type { GameState } from '../../../src/types';
-import type { GameAction, Uid } from '../../../src/game/actions/types';
-import { answerFinalBlow, chooseFinalBlow } from '../../../src/game/ai';
+import type { Uid } from '../../../src/game/actions/types';
+import { answerFinalBlow } from '../../../src/game/ai';
 import { CARD_DEFS } from '../../../src/game/constants';
 import { getPlayerState } from '../../../src/game/engine';
 import { finalBlowPlan } from '../../../src/game/finalBlow';
@@ -55,23 +57,30 @@ import {
   DB_HOST, PROJECT_ID, createPlayer, emulatorConfig, loadRules, pair, readMatch, rest, sessionFor, until, type Player,
 } from './emulator';
 import { instrument } from './instrument';
-import { extend, findWindow, type SimClock, type Simulated, type Step, type WindowPath } from './final-blow-search';
+import {
+  PASS, castersIn, extend, findWindow, raceOf, strikeOutSteps, type SimClock, type Simulated, type Step, type WindowPath,
+} from './final-blow-search';
 
 const LONG_GAME_LIMITS: Limits = Object.freeze({ ...TEST_LIMITS, maxSeq: LIMITS.maxSeq });
 /** alice's Ancient, then bob's (as the natural-end test picks). */
 const PICKS = ['smoldering_volcano', 'nest_of_swarm'] as const;
 /** Deals tried per test before it fails: a deal with no wanted window within the bound is conceded. */
-const MAX_DEALS = 3;
+const MAX_DEALS = 4;
 /**
  * The search's bound per deal: at most 30 walks (seeds 1..30) of at most 800 moves, each
- * trying at most 3200 moves in all. Measured offline over 200 deals for each kind of
- * window wanted here: a single window, one the opponent cannot race, and one with both
- * players below 1 in every deal; one the opponent races in 197 (a deal misses about 1.5%
- * of the time, so all MAX_DEALS deals miss in roughly 3 runs in a million). Each search
- * took at most 3.4 s.
+ * trying at most 3200 moves in all. Measured offline on 3 Dec over 200 deals (S0 from 200
+ * seeds, with these picks and limits), for each kind of window wanted here: a single
+ * window and one the opponent cannot race in all 200; one with both players below 1 in
+ * 198; a race the opponent's card ends in 196 (a 2% miss). A search took at most 3.9 s
+ * (30 walks that find nothing, about 0.12 s each). All MAX_DEALS deals miss for that
+ * race in about 2 runs in 10 million (4 in a million at 4.5%, the 95% upper bound of its
+ * miss rate), and less often for the other kinds.
+ * A race the striker's card ends (it casts again after the opponent's last answer) has
+ * no test: it misses 46.5% of deals within 30 walks and 18.5% within 80 (up to 11 s), so
+ * missing less than once in 100,000 runs would take 16 deals of 30 walks (about 65 s of
+ * search) or 7 of 80 (about 75 s).
  */
 const SEARCH = { walks: 30, maxMoves: 800 } as const;
-const PASS: GameAction = { t: 'passPriority' };
 const quiet = { warn: () => {}, info: () => {} };
 
 /** The game as two clients play it. */
@@ -108,30 +117,13 @@ function opponentRaces(window: GameState): boolean {
 }
 
 /**
- * The window struck out, simulated from `path`: the striker plays finalBlowPlan's
- * actions in order (the harvests, then each cast at the opponent: what the popup's
- * "Final blow" sends) and passes. Then, whenever priority comes back, Willow's fixed
- * rules decide for whoever holds it (ai.ts, W2 and W3): the opponent races with
- * answerFinalBlow's card (an Ignite or Spike at the striker it can pay for) or passes;
- * the striker adds chooseFinalBlow's blow to put its card last again, or passes. Until
- * the game ends.
+ * The window struck out, simulated from `path` through prepareMove: strikeOutSteps'
+ * moves (the striker's plan and pass, then answerFinalBlow for the opponent and
+ * chooseFinalBlow for the striker whenever priority comes back, until the game ends).
+ * They are the moves raceOf judged when the search accepted this window.
  */
 function strikeOut(path: Simulated, clock: SimClock): Simulated {
-  const window = path.states[path.states.length - 1];
-  const striker = strikerOf(window);
-  const plan = finalBlowPlan(window, striker);
-  if (!plan) throw new Error('the striker has no final blow in its own window');
-  const strike: Step[] = [...plan.actions, PASS].map((action) => ({ by: striker, action }));
-  let sim = extend(path, strike, clock);
-  for (let turns = 0; turns < 20; turns++) {
-    const state = sim.states[sim.states.length - 1];
-    if (state.winner) return sim;
-    const actor = toActOf(state) as Uid;
-    const blows = actor === striker ? chooseFinalBlow(state, actor) : answerFinalBlow(state, actor);
-    const steps: Step[] = blows ? blows.actions.map((action) => ({ by: actor, action })) : [{ by: actor, action: PASS }];
-    sim = extend(sim, steps, clock);
-  }
-  throw new Error('the window did not end within 20 turns of priority');
+  return extend(path, strikeOutSteps(path.states[path.states.length - 1]), clock);
 }
 
 describe.skipIf(!DB_HOST)(`FINAL BLOW over the emulators, production rules (${PROJECT_ID})`, () => {
@@ -397,23 +389,24 @@ describe.skipIf(!DB_HOST)(`FINAL BLOW over the emulators, production rules (${PR
       + `${nameOf(striker)} wins by finalBlow`);
   }, 150_000);
 
-  it('a striker whose opponent races: the answer over the network, priority back to the striker, and the last card on the stack wins by finalBlow', async () => {
-    const { live, path } = await dealWithWindow('race', (w) => !w.finalBlow!.both && opponentRaces(w));
+  it('the opponent races and its card ends last: its answer over the network, priority back to the striker, and the opponent\'s last card wins by finalBlow', async () => {
+    const { live, path } = await dealWithWindow('race the opponent ends', (w) => !w.finalBlow!.both && raceOf(w) === 'opponent last');
     const window = await intoWindow(live, path);
     const striker = strikerOf(window);
     const opponent = opponentOf(window, striker);
     const n = path.steps.length;
     const sim = strikeOut(path, live.clock);
-    const raced = sim.steps.slice(n).filter((st) => st.by === opponent && st.action.t === 'playCard');
-    expect(raced.length).toBeGreaterThan(0);
-    // The winner put the last card on the stack.
+    // The race as pinned: the opponent casts, and the last card cast is the opponent's.
+    const casters = castersIn(sim.steps.slice(n));
+    expect(casters).toContain(opponent);
+    expect(casters[casters.length - 1]).toBe(opponent);
+    // The last card wins, not the striker: the opponent, by finalBlow (the striker's blows take it below 1).
     const end = sim.states[sim.states.length - 1];
-    const lastCast = sim.steps.filter((st) => st.action.t === 'playCard').pop()!;
-    expect(end.winner).toBe(lastCast.by);
+    expect([end.winner, end.endReason]).toEqual([opponent, 'finalBlow']);
     await execute(live, sim, n, sim.steps.length);
-    await checkEnd(live, sim, { winner: lastCast.by, endReason: 'finalBlow' });
-    console.log(`[final-blow] race: ${windowLine(live, path)}; then ${describeMoves(sim.steps.slice(n), sim.states.slice(n))}: `
-      + `${nameOf(end.winner!)} wins by finalBlow`);
+    await checkEnd(live, sim, { winner: opponent, endReason: 'finalBlow' });
+    console.log(`[final-blow] race, opponent last: ${windowLine(live, path)}; then `
+      + `${describeMoves(sim.steps.slice(n), sim.states.slice(n))}: ${nameOf(opponent)} wins by finalBlow`);
   }, 150_000);
 
   it('a striker who declines: its pass on the empty window stack ends the game for the opponent, by life', async () => {
