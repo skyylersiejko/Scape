@@ -942,7 +942,10 @@ describe('U6: the Rituals menu', () => {
 // zw-engine and zw-willow are merged, so these games use no stand-ins:
 // `engine.next` and `engine.after` stay null (every move goes through the real
 // reducer) and chooseFinalBlow and answerFinalBlow are Willow's real decisions.
-// Each game starts before anyone is at zero, and the engine opens the window.
+// The engine opens every window. Each game starts before anyone is at zero,
+// except 'opened at pre-damage on its own turn' under 'Willow at zero': as test
+// setup, Willow starts that game at 0 WP on its own turn, and the engine opens
+// its window when the player's Ignite hits it.
 
 describe('with the real engine and Willow', () => {
   beforeEach(async () => {
