@@ -121,11 +121,16 @@ describe("planTurnDeadline in a final-blow window, production LIMITS (pure)", ()
       });
     });
 
-    it(`guard: the window's stack claims are held only when they would end the match by AFK (${label})`, () => {
+    it(`guard: the window's stack claims are held only at the AFK count, as on any stack (${label})`, () => {
       // The striker holds priority over its own blow (plan E6).
       const mine = withBlow(openWindow(play1, striker), striker);
       expect(getPending(mine)).toEqual({ kind: 'stack', actors: [striker] });
       expect(plan(striker, mine, true).view).toMatchObject({ kind: 'stack', afkHeld: false, autoClaim: 'own' });
+      // At afkLimit - 1 the count test holds the claim, as on any stack. In a window that
+      // claim no longer ends the match by AFK (the reducer's afkForfeit leaves a window to
+      // decide, plan R4, CONTRACT §6.8), so here the hold is wider than it needs to be.
+      // Harmless: the abandon claim, accepted in a window, ends the match for the player
+      // who stayed, and the held claim goes out at once if the opponent comes back.
       const lastStrike = withBlow(openWindow(play1, striker, LIMITS.afkLimit - 1), striker);
       expect(plan(striker, lastStrike, true).view).toMatchObject({ kind: 'stack', afkHeld: true, autoClaimAt: null });
       // The opponent holds priority over the striker's blow (after the striker passed).
