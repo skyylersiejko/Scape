@@ -1278,6 +1278,7 @@ describe('with the real engine and Willow', () => {
       click(q(el, '#btn-pass-in-stack')); // Willow 2 → 0: its window
       await settle();
       expect(lc.state.finalBlow).toEqual({ uid: BOT, both: false });
+      const records = willowRecords();
       await vi.advanceTimersByTimeAsync(2_400); // Willow strikes, then passes over its blow
       expect(moves(sent, BOT).slice(1)).toEqual([
         { t: 'sacrificeLandscape', cardId: 'c9200' },
@@ -1298,6 +1299,7 @@ describe('with the real engine and Willow', () => {
       expect(lc.state.priorityPlayer).toBe(HUMAN);
       click(q(el, '#btn-pass-in-stack'));
       await settle();
+      expect(records).not.toHaveBeenCalled(); // the added blow is a fixed rule, not recorded (W5 for W2)
       expect(result(lc.state)).toEqual([BOT, 'finalBlow']);
       expect(lastLog(lc.state)).toBe('⚡ FINAL BLOW: bot_opponent put the last card on the stack and wins!');
       expect(overlays(el)).toEqual(['win-overlay']);
