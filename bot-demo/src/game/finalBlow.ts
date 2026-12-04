@@ -88,8 +88,8 @@ const ANY_TIME_IN_WINDOW: ReadonlySet<ActionType> = new Set<ActionType>(['conced
  * action through to its own family's gate (also whenever no window is open). The
  * reducer applies it to every action in both modes, right after the forced-discard gate.
  *
- * - Either player, at any time: concede, claimTimeout and claimAbandon (online; each
- *   under its own gate), and a forced discard.
+ * - Either player, at any time: concede and claimTimeout (both modes), claimAbandon
+ *   (online), each under its own gate, and a forced discard.
  * - The striker: sacrificeLandscape, playCard of an Ignite or Spike from its hand aimed
  *   at its opponent ('opponent' or the opponent's uid), and passPriority (on the
  *   window's empty stack, the decline). Anything else: FINAL_BLOW_ONLY.
