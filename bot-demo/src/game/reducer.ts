@@ -184,8 +184,9 @@ function endReasonFor(state: GameState, t: ActionType): string {
  * 'imagination' (five Field of Imagination uses). 'win' if none matches. The
  * engine's own decisions set their reason with the winner (engine.ts judge and
  * decideFinalBlow), so this guess from the final state is only the fallback for a
- * winner set without one: cards may resolve after a completed win, and the striker
- * of a final-blow window may have harvested back above 0.
+ * winner set without one: a completed win may leave a payer at 0 WP over the cards it
+ * left on the stack, and the striker of a final-blow window may have harvested back
+ * above 0.
  */
 export function engineEndReason(state: GameState): string {
   const winner = state.winner;

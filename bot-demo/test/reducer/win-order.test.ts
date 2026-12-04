@@ -17,12 +17,15 @@
 // and must give the same result relative to its players.
 import { describe, expect, it } from 'vitest';
 import type { CardInstance, GameState } from '../../src/types';
-import type { ApplyCtx } from '../../src/game/actions/types';
+import type { ApplyCtx, GameAction } from '../../src/game/actions/types';
 import type { GameEvent } from '../../src/game/events';
 import { applyAction } from '../../src/game/reducer';
 import { getPlayerState } from '../../src/game/engine';
-import { prepareMove } from '../../src/match/online/moves';
-import { P1, P2, T0, card, cid, local, online, other, patchPlayer, turnState } from './fixtures';
+import { getPending } from '../../src/game/pending';
+import { prepareMove, stateDigest, toActOf } from '../../src/match/online/moves';
+import { replay } from '../../src/match/online/replay';
+import type { MatchHead, MoveWrite, ResultClaim } from '../../src/net/contract';
+import { P1, P2, T0, card, cid, deepFreeze, local, online, other, patchPlayer, turnState } from './fixtures';
 
 const MODES = [['online', online], ['local', local]] as const;
 const MID = 'MfixEngineWinOrder00';
@@ -159,12 +162,16 @@ describe.each(MODES)('C3, %s: a completed win beats being at 0 WP, in either sea
     expect(resolved.seatA).toEqual({ winner: 'me', why: 'landscapes' });
   });
 
-  it("both players land the tenth landscape in one resolution: the last caster wins (FINAL BLOW's rule)", () => {
+  // A completed win stops the resolution (zero-WP plan E3, as decided on the review of
+  // fe9901a6): the first caster's Grow, under the win, never resolves.
+  it("both players cast Grow for their tenth landscape: the last caster's Grow resolves first and wins, and the other Grow stays on the stack, unresolved", () => {
     const { seatA, seatB } = inBothSeats(me => bothGrow(me, ctx()));
     expect(seatB).toEqual(seatA);
     expect(seatA).toEqual({ winner: 'opponent', why: 'landscapes' });
     const s = bothGrow(P1, ctx());
-    expect([landsOf(s, P1), landsOf(s, P2)]).toEqual([10, 10]);
+    expect([landsOf(s, P1), landsOf(s, P2)]).toEqual([9, 10]);
+    expect([s.stack.map(e => [e.playerId, e.cardDefId]), getPlayerState(s, P1).limbo.map(c => c.id)])
+      .toEqual([[[P1, 'grow']], [id(P1, 50)]]);
   });
 
   it('FINAL BLOW: both at 0 WP, the last caster wins; the Grow under its Ignite is emptied into the yard, so no tenth landscape', () => {
@@ -189,10 +196,11 @@ describe.each(MODES)('C3, %s: a completed win beats being at 0 WP, in either sea
 });
 
 // The win check records why it decided, with the winner, as a window's decision does
-// (review of 9edd67d5). Cards that resolve after a completed win, or a payer left at
-// 0 WP over the stack, cannot relabel it.
+// (review of 9edd67d5). A completed win also stops the resolution (zero-WP plan E3, as
+// decided on the review of fe9901a6): the cards under it stay on the stack, unresolved,
+// and a payer left at 0 WP over them cannot relabel the win.
 describe.each(MODES)('C3, %s: a completed win keeps the reason that decided it', (_mode, ctx) => {
-  it("Grow lands the tenth landscape at 0 WP over its caster's Ignite at the opponent's last 2 WP: won by landscapes, whatever the Ignite does after", () => {
+  it("Grow lands the tenth landscape at 0 WP over its caster's Ignite at the opponent's last 2 WP: won by landscapes; the Ignite stays on the stack, unresolved, and the opponent keeps its 2 WP", () => {
     const play = (me: string) => {
       let s = patchPlayer(turnState(me), me, {
         willPower: 4, battlefield: landscapes(me, 9),
@@ -210,8 +218,9 @@ describe.each(MODES)('C3, %s: a completed win keeps the reason that decided it',
     expect(seatA).toEqual({ winner: 'me', why: 'landscapes' });
 
     const { state, events } = play(P2);
-    expect([landsOf(state, P2), getPlayerState(state, P2).willPower]).toEqual([10, 0]);
-    expect(state.log).toContain(`${P2} WINS!`);
+    expect([landsOf(state, P2), getPlayerState(state, P2).willPower, getPlayerState(state, P1).willPower]).toEqual([10, 0, 2]);
+    expect(state.stack.map(e => [e.playerId, e.cardDefId, e.target])).toEqual([[P2, 'ignite', 'opponent']]);
+    expect(state.log.slice(-2)).toEqual([`${P2} WINS!`, 'Grow resolved.']);
     expect(events.filter(e => e.k === 'gameOver')).toEqual([{ k: 'gameOver', winner: P2, why: 'landscapes' }]);
   });
 
@@ -229,6 +238,107 @@ describe.each(MODES)('C3, %s: a completed win keeps the reason that decided it',
 
     const { events } = play(P1);
     expect(events.filter(e => e.k === 'gameOver')).toEqual([{ k: 'gameOver', winner: P1, why: 'imagination' }]);
+  });
+});
+
+// A win completed in the middle of a resolution stops it as a zero does (zero-WP plan E3:
+// "a window opens or a winner is set ... the rest of it is skipped"; decided on the review
+// of fe9901a6). The cards under the Grow stay on the stack, and in limbo, unresolved; no
+// stack ritual, STACK WAR, history clear or priority reset follows, and the win's own
+// lines end the log. No stack ritual can complete a win itself: none puts a landscape on
+// the battlefield or uses Field of Imagination.
+
+const PASS: GameAction = { t: 'passPriority' };
+/** [`me`, the turn player]: each seat, on its own turn and on the opponent's. */
+const CASES: Array<[string, string]> = [P1, P2].flatMap(uid => [[uid, uid], [uid, other(uid)]] as Array<[string, string]>);
+
+/** `turn`'s play1, `turn` holding priority; `me` has 6 WP, nine landscapes and Grow besides the fixture hand. */
+function midStackStart(me: string, turn: string): GameState {
+  const s = turnState(turn);
+  return patchPlayer(s, me, {
+    willPower: 6, battlefield: landscapes(me, 9), hand: [...getPlayerState(s, me).hand, card(id(me, 50), 'grow', me)],
+  });
+}
+
+/**
+ * The turn player and its opponent trade Ignites, two each; `me` then casts Grow on top,
+ * the fifth card (STACK WAR's player), and both pass. Resolved in full, the history would
+ * fire Flame Wave (Ignite, Ignite, Grow) and the STACK WAR draw.
+ */
+function midStackMoves(me: string, turn: string): Array<[string, GameAction]> {
+  const opp = other(me);
+  const second = other(turn);
+  const ignite = (uid: string, name: 'ign1' | 'ign2'): GameAction => ({ t: 'playCard', cardId: cid(uid, name), target: 'opponent' });
+  return [
+    [turn, ignite(turn, 'ign1')], [second, ignite(second, 'ign1')],
+    [turn, ignite(turn, 'ign2')], [second, ignite(second, 'ign2')],
+    // The turn player holds priority again: on the opponent's turn it passes it to `me`.
+    ...(turn === me ? [] : [[opp, PASS] as [string, GameAction]]),
+    [me, { t: 'playCard', cardId: id(me, 50) }], [opp, PASS], [me, PASS],
+  ];
+}
+
+describe.each(MODES)('C3, %s: a win completed in the middle of a resolution stops it (E3)', (_mode, ctx) => {
+  it.each(CASES)("%s's Grow lands its tenth landscape on top of four Ignites, on %s's turn: the Ignites stay on the stack and in limbo, and nothing follows the win", (me, turn) => {
+    const opp = other(me);
+    const moves = midStackMoves(me, turn);
+    let s = midStackStart(me, turn);
+    for (const [by, action] of moves.slice(0, -1)) s = step(s, by, action, ctx()).state;
+    expect([s.stack.length, s.stackWarPlayer, getPlayerState(s, me).willPower, getPlayerState(s, opp).willPower])
+      .toEqual([5, me, 1, 23]);
+    const [lastBy, lastAction] = moves[moves.length - 1];
+    const { state, events } = step(s, lastBy, lastAction, ctx());
+    expect(outcome(state, me)).toEqual({ winner: 'me', why: 'landscapes' });
+    // The four Ignites under the Grow stay on the stack, unresolved, with their cards in limbo.
+    expect(state.stack).toEqual(s.stack.slice(0, 4));
+    for (const uid of [me, opp]) {
+      expect(getPlayerState(state, uid).limbo.map(c => c.id), uid).toEqual([cid(uid, 'ign1'), cid(uid, 'ign2')]);
+    }
+    expect([getPlayerState(state, me).willPower, getPlayerState(state, opp).willPower]).toEqual([1, 23]);
+    // Only the win's own lines: no Ignite resolves, no Flame Wave, no STACK WAR, no popup.
+    expect(events).toEqual([
+      { k: 'log', lines: [`${me} WINS!`, 'Grow resolved.'] },
+      { k: 'gameOver', winner: me, why: 'landscapes' },
+    ]);
+    expect([landsOf(state, me), landsOf(state, opp), state.pendingRitualPopup]).toEqual([10, 3, undefined]);
+    // Nobody drew: the Grow took only the landscape on top of `me`'s deck.
+    for (const uid of [me, opp]) {
+      const [before, after] = [getPlayerState(s, uid), getPlayerState(state, uid)];
+      expect([after.hand, after.deck], uid).toEqual([before.hand, uid === me ? before.deck.slice(1) : before.deck]);
+    }
+    // No history clear and no priority reset: the pass window holds both passes.
+    expect([state.stackHistoryPlays, state.stackWarPlayer]).toEqual([s.stackHistoryPlays, me]);
+    expect([state.priorityPlayer, state.stackPassedOnce, state.stackPassPriority])
+      .toEqual([turn, true, { stackOrder: s.stackPassPriority?.stackOrder, passOrder: { [opp]: 1, [me]: 2 } }]);
+    expect([toActOf(state), getPending(state)]).toEqual(['', null]);
+  });
+});
+
+describe('C3 online: a win completed in the middle of a resolution', () => {
+  it.each(CASES)("%s's Grow lands its tenth landscape on top of four Ignites, on %s's turn: the resolving pass claims the game, and the log replays to the same digests", (me, turn) => {
+    const start = deepFreeze(midStackStart(me, turn));
+    const moves = midStackMoves(me, turn);
+    let s = start;
+    const writes: MoveWrite[] = [];
+    moves.forEach(([by, action], i) => {
+      const r = prepareMove(s, by, action, { mid: MID, seq: i + 1, now: T0 + i + 1 });
+      if (!r.ok) throw new Error(`move ${i + 1}: ${r.reason}`);
+      writes.push(r.write);
+      s = r.next;
+    });
+    expect([s.winner, s.endReason, s.stack.length, s.log.slice(-2)]).toEqual([me, 'landscapes', 4, [`${me} WINS!`, 'Grow resolved.']]);
+    expect(writes.map(w => w.claim)).toEqual([...Array(moves.length - 1).fill(undefined), { w: me, why: 'game' }]);
+    expect(writes[writes.length - 1].toAct).toBe('');
+
+    const log = writes.map((w, i): [number, unknown] => [w.seq, { n: w.seq, by: w.by, t: w.t, a: w.a, at: T0 + i + 1, h: w.h }]);
+    const tip = writes[writes.length - 1];
+    const head: MatchHead = { seq: tip.seq, by: tip.by, at: T0 + tip.seq, toAct: tip.toAct, h: tip.h };
+    const claim: ResultClaim = { w: me, why: 'game', by: tip.by, at: T0 + tip.seq, seq: tip.seq, h: tip.h };
+    const replayed = replay(start, log, { startAt: T0, head, claim });
+    expect(replayed.finding).toBeNull();
+    expect([replayed.ok, replayed.seq]).toEqual([true, moves.length]);
+    expect(replayed.digests).toEqual([stateDigest(start), ...writes.map(w => w.h)]);
+    expect(replayed.state).toEqual(s);
   });
 });
 
