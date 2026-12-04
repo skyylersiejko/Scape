@@ -18,7 +18,7 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { CardInstance, GameState } from '../../src/types';
 import type { GameAction } from '../../src/game/actions/types';
-import { answerFinalBlow, chooseFinalBlow } from '../../src/game/ai';
+import { WillowAI, answerFinalBlow, chooseFinalBlow } from '../../src/game/ai';
 import { createInitialGameState, makeInstance, playCard } from '../../src/game/engine';
 import { cheapestBlows, finalBlowPlan } from '../../src/game/finalBlow';
 import { computeDeadline } from '../../src/game/pending';
@@ -778,6 +778,12 @@ describe('with the real engine and Willow', () => {
   const result = (s: GameState) => [s.winner, s.endReason];
   /** Test setup: `uid`'s deck. */
   const withDeck = (s: GameState, uid: string, deck: CardInstance[]) => withPlayer(s, uid, (ps) => ({ ...ps, deck }));
+  /** What Willow records for its learning from here on (W5: nothing of its final-blow decisions). */
+  function willowRecords() {
+    const spy = vi.spyOn(WillowAI.prototype, 'recordBotAction');
+    onTestFinished(() => spy.mockRestore());
+    return spy;
+  }
 
   /** Run the clock in 100 ms steps until `done()` holds, for at most `ms`. */
   async function until(done: () => boolean, ms: number, what: string): Promise<void> {
@@ -878,6 +884,7 @@ describe('with the real engine and Willow', () => {
     it('strike and pass; Willow has no answer and passes; the window\'s stack resolves: the player wins by FINAL BLOW, no stall', async () => {
       const { lc, el, sent } = openLocal(lastWpIgnite());
       await castIntoOwnWindow(el);
+      const records = willowRecords();
       click(q(el, '#final-blow-strike'));
       await settle();
       expect(moves(sent, HUMAN).slice(-2)).toEqual([
@@ -894,6 +901,7 @@ describe('with the real engine and Willow', () => {
       expect(lc.state.priorityPlayer).toBe(BOT);
       await vi.advanceTimersByTimeAsync(1_200); // Willow: no answer, so it passes, and the stack resolves
       expect(moves(sent, BOT)).toEqual([{ t: 'passPriority' }, { t: 'passPriority' }]);
+      expect(records).not.toHaveBeenCalled(); // no respond_pass recorded in the window (W5)
       expect(result(lc.state)).toEqual([HUMAN, 'finalBlow']);
       expect(lastLog(lc.state)).toBe('⚡ FINAL BLOW: guest_1 put the last card on the stack and wins!');
       expect(overlays(el)).toEqual(['win-overlay']);
@@ -905,6 +913,7 @@ describe('with the real engine and Willow', () => {
       const { lc, el, sent } = openLocal(lastWpIgnite(cards('ignite', BOT, 1, 9300)));
       await castIntoOwnWindow(el);
       expect(moves(sent, BOT)).toEqual([{ t: 'passPriority' }]); // no answer before the window: Willow answers only with Cancel
+      const records = willowRecords();
       click(q(el, '#final-blow-strike'));
       await settle();
       space();
@@ -917,6 +926,7 @@ describe('with the real engine and Willow', () => {
       space();
       await vi.advanceTimersByTimeAsync(1_200); // Willow passes over its own answer: the stack resolves
       expect(moves(sent, BOT).slice(1)).toEqual([{ t: 'playCard', cardId: 'c9300', target: 'opponent' }, { t: 'passPriority' }]);
+      expect(records).not.toHaveBeenCalled(); // the answer is a fixed rule, not recorded (W5)
       expect(result(lc.state)).toEqual([BOT, 'finalBlow']);
       expect(lastLog(lc.state)).toBe('⚡ FINAL BLOW: bot_opponent put the last card on the stack and wins!');
       expect(overlays(el)).toEqual(['win-overlay']);
@@ -1072,6 +1082,42 @@ describe('with the real engine and Willow', () => {
       expect(overlays(el)).toEqual(['win-overlay']);
       expect(refused(sent)).toEqual([]);
     });
+
+    it('a last-WP Ignite cast while blocking Willow\'s attack: blocks end, the stack resolves into the player\'s window before damage; the turn stops; the player strikes and wins, with no combat damage', async () => {
+      // Willow at 3 WP with a Merfolk to attack, an empty hand and deck; the player at
+      // 1 WP with an Insect that could block, a landscape and two Ignites.
+      let s = setSide(localGame(HUMAN), HUMAN, {
+        wp: 1, lands: [...cards('landscape', HUMAN, 1, 9000), ...cards('insect', HUMAN, 1, 9500)], hand: cards('ignite', HUMAN, 2, 9100),
+      });
+      s = withDeck(setSide(s, BOT, { wp: 3, lands: cards('merfolk', BOT, 1, 9400), hand: [] }), BOT, []);
+      const { lc, el, sent } = openLocal(s);
+      click(q(el, '#btn-end-turn'));
+      await until(() => lc.state.combatStep === 'blocks' && !!q(el, '#btn-done-blocks') && !q(el, '#turn-popup-overlay'),
+        10_000, 'the player\'s blocks step');
+      expect(lc.state.p2State.attackers).toEqual(['c9400']);
+
+      castAtWillow(el, 'c9100'); // instead of blocking: the last WP
+      await until(() => lc.state.stack.length > 0 && lc.state.priorityPlayer === HUMAN && !!q(el, '#btn-pass-in-stack'),
+        10_000, 'the player to pass over its Ignite');
+      click(q(el, '#btn-pass-in-stack'));
+      await settle();
+      expect(lc.state.finalBlow).toEqual({ uid: HUMAN, both: false });
+      expect([lc.state.currentTurn, lc.state.phase, lc.state.combatStep]).toEqual([BOT, 'combat', 'pre-damage']);
+      expect(overlays(el)).toEqual(['final-blow-overlay']);
+      expect(q(el, '.action-bar')).toBeNull();
+
+      const botMoves = moves(sent, BOT).length;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(moves(sent, BOT).length).toBe(botMoves);
+      click(q(el, '#final-blow-strike'));
+      await settle();
+      space();
+      await vi.advanceTimersByTimeAsync(1_200); // Willow has no answer and passes
+      expect(result(lc.state)).toEqual([HUMAN, 'finalBlow']);
+      expect(lc.state.p1State.willPower).toBe(0); // no combat damage was dealt
+      expect(overlays(el)).toEqual(['win-overlay']);
+      expect(refused(sent)).toEqual([]);
+    });
   });
 
   describe('Willow at zero', () => {
@@ -1086,6 +1132,7 @@ describe('with the real engine and Willow', () => {
       expect(overlays(el)).toEqual([]);
       expect(q(el, '#final-blow-info')!.textContent).toBe('ScapeBot is at 0 WP: final blow?');
       expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 2s · bot');
+      const records = willowRecords();
 
       await vi.advanceTimersByTimeAsync(1_200); // Willow strikes
       expect(moves(sent, BOT).slice(1)).toEqual([
@@ -1097,6 +1144,7 @@ describe('with the real engine and Willow', () => {
       expect(lc.state.priorityPlayer).toBe(HUMAN);
       click(q(el, '#btn-pass-in-stack'));
       await settle();
+      expect(records).not.toHaveBeenCalled(); // the strike is a fixed rule, not recorded (W5)
       expect(result(lc.state)).toEqual([BOT, 'finalBlow']);
       expect(lastLog(lc.state)).toBe('⚡ FINAL BLOW: bot_opponent put the last card on the stack and wins!');
       expect(overlays(el)).toEqual(['win-overlay']);
