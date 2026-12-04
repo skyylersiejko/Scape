@@ -18,9 +18,10 @@
 // key is done it is sent again on the next head (the key names the head).
 //
 // While this claim is pending, deadlines.ts holds the viewer's own claim that
-// would end the match by AFK, so the countdown to claimAt holds. A held discard
-// default does not stop this claim: the reducer accepts claimAbandon while the
-// viewer owes a discard.
+// would end the match by AFK, or decline its final blow (kind finalBlow), so
+// the countdown to claimAt holds. A held discard default does not stop this
+// claim: the reducer accepts claimAbandon while the viewer owes a discard or is
+// in a final-blow window.
 import type { Uid } from '../../game/actions/types';
 import type { Limits, MatchHead, MatchPresenceValue, MatchResult } from '../../net/contract';
 import { hasResult } from './result';

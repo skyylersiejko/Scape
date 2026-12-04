@@ -19,11 +19,11 @@
 // render nothing and never disconnect anything.
 //
 // The two work together. While the abandon claim is pending, the viewer's own
-// claim that would end the match by AFK is held (deadlines.ts), so a player who
-// stays never loses by their own timeout to an opponent who left. And the
-// abandon watcher runs first on every change, so when both claims are due at
-// once (a resume, a reconnect), claimAbandon is queued ahead of the
-// claimTimeout decided on the same head.
+// claim that would end the match by AFK, or decline its final blow, is held
+// (deadlines.ts), so a player who stays never loses by their own timeout to an
+// opponent who left. And the abandon watcher runs first on every change, so
+// when both claims are due at once (a resume, a reconnect), claimAbandon is
+// queued ahead of the claimTimeout decided on the same head.
 import { watchAbandon, NO_ABANDON, type AbandonSession, type AbandonView, type AbandonWatch } from '../abandon';
 import {
   watchTurnDeadlines, NO_TURN_DEADLINE, type TurnDeadlineSession, type TurnDeadlineView, type TurnDeadlines,
