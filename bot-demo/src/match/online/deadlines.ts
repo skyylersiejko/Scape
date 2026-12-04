@@ -19,11 +19,15 @@
 // Both players stay on that AFK clock at all times, with one exception: while
 // this client's abandon claim is pending (the opponent's match presence is off
 // and this client will claim abandon, §6.9: see abandon.ts), the viewer's own
-// claim that would END the match by AFK (the one that brings the viewer's count
-// to afkLimit and hands the win to the absent opponent) is held, so the abandon
-// claim ends the match instead. The viewer's other claims still go out, and
-// strikes keep counting. If the opponent comes back first, the held claim goes
-// out at once while it is still due on the same head: no fresh window.
+// claim that would END the match in the absent opponent's favour is held, so the
+// abandon claim ends the match instead. Two claims do that: the one that brings
+// the viewer's count to afkLimit (AFK), and the viewer's own claim in its
+// final-blow window on an empty stack (kind 'finalBlow', at any count), whose
+// default is the decline (the owner's 0 WP rules, 3 Dec 2026). The viewer's
+// other claims still go out, the window's stack claims (kind 'stack') included,
+// and strikes keep counting. If the opponent comes back first, the held claim
+// goes out on the same head at its deadline, or at once if that has passed: no
+// fresh window.
 //
 // A claim is decided on one head and sent with submit(action, {ifSeq}): when the
 // match has moved on by the time the call reaches the front of the session's
@@ -86,9 +90,11 @@ export interface TurnDeadlineView {
   readonly autoClaimAt: number | null;
   readonly autoClaim: AutoClaim | null;
   /**
-   * True while the viewer's own claim that would end the match by AFK is held
-   * (autoClaimAt is then null): the opponent is away and this client's abandon
-   * claim is pending. It goes out if the opponent comes back first.
+   * True while the viewer's own claim that would end the match in the opponent's
+   * favour is held (autoClaimAt is then null): the one that would end it by AFK,
+   * or the decline in the viewer's final-blow window (kind 'finalBlow'). The
+   * opponent is away and this client's abandon claim is pending. It goes out if
+   * the opponent comes back first.
    */
   readonly afkHeld: boolean;
 }
@@ -117,7 +123,7 @@ export interface TurnDeadlineInput {
   /**
    * True while this client's abandon claim is pending (planAbandon's willClaim,
    * with the abandon watcher running): the viewer's own claim that would end the
-   * match by AFK is then held. Default false.
+   * match by AFK, or decline its final blow, is then held. Default false.
    */
   readonly abandonPending?: boolean;
 }
@@ -129,11 +135,41 @@ export interface TurnDeadlinePlan {
 }
 
 /**
- * Whether the viewer's own claimTimeout on `state` would end the match by AFK,
- * as the reducer's afkForfeit decides it: a counted kind whose default brings
- * the viewer's consecutive timeouts to the game's afkLimit.
+ * Whether the viewer's own claimTimeout on `state` is held while this client's
+ * abandon claim is pending, because it may end the match in the opponent's
+ * favour. Two tests decide it:
+ *  - by AFK: a counted kind whose default brings the viewer's consecutive
+ *    timeouts to the game's afkLimit. The test sees only the kind and the
+ *    count, not the state the default leaves, so it holds such a claim even
+ *    where the reducer's afkForfeit would not forfeit: when the default itself
+ *    ends the game, or, under plan R4 (CONTRACT §6.8), while a final-blow
+ *    window is open after the default, one the default just opened included.
+ *    There the hold can only favour the player who stayed, with one exception.
+ *    A default that ends the game ends it the same way once the opponent is
+ *    back. In a window, the viewer's own 'stack' claim at afkLimit - 1 (2
+ *    under LIMITS) arises only for the striker after the opponent's race (a
+ *    blow resets the striker's count), a race that wins the window for the
+ *    opponent unless the striker casts again, or for the opponent after the
+ *    striker's pass, and then its pass, the default, resolves the stack at
+ *    once. A window the default opens for the viewer waits on the viewer's
+ *    'finalBlow' claim, held anyway (below). The exception is a default that
+ *    opens the absent opponent's window. Unheld, the claim goes out at the
+ *    shown deadline, and turnMs later the waiting claim declines that window:
+ *    the player who stayed wins, which under LIMITS can be before the abandon
+ *    claim falls due. Held, an opponent who comes back after that moment but
+ *    before the abandon claim gets its window and may strike. This hold,
+ *    wider than R4 needs, is kept on purpose, this exception included
+ *    (main-session decision, 3 Dec 2026);
+ *  - in the viewer's final-blow window on an empty stack (kind 'finalBlow'), at
+ *    any count: its default is the decline, which ends the game, and there the
+ *    opponent is always the one who wins it. Once the viewer has cast a blow,
+ *    the window's stack is kind 'stack', whose default is a pass as on any
+ *    stack: held only by the AFK test.
+ * A held claim stays decided on its head: if the opponent comes back first, it
+ * goes out on that head at its deadline, or at once if that has passed.
  */
 function ownClaimEndsMatch(state: GameState, kind: PendingKind, viewer: Uid): boolean {
+  if (kind === 'finalBlow') return true;
   if (!PENDING_RULES[kind].countsTowardAfk) return false;
   const limit = gameConfig(state, true).afkLimit;
   return limit > 0 && (state.timeouts?.[viewer] ?? 0) + 1 >= limit;
@@ -145,8 +181,8 @@ function ownClaimEndsMatch(state: GameState, kind: PendingKind, viewer: Uid): bo
  * result, the applied state is at the head (seq === head.seq), the head names a
  * player to act, that player is the state's single pending actor, and a move
  * can still follow (head.seq < maxSeq). While `abandonPending`, the viewer's own
- * claim that would end the match by AFK is held; the key stays the head's, so
- * the same claim goes out if the hold ends on that head.
+ * claim that would end the match by AFK, or decline its final blow, is held; the
+ * key stays the head's, so the same claim goes out if the hold ends on that head.
  */
 export function planTurnDeadline(input: TurnDeadlineInput): TurnDeadlinePlan {
   const none: TurnDeadlinePlan = { view: NO_TURN_DEADLINE, key: null };
@@ -183,7 +219,8 @@ export interface TurnDeadlineOptions extends WatchOptions {
   /**
    * This client also sends the abandon claim (watchAbandon on the same session;
    * attachResilience sets this). While that claim is pending, the viewer's own
-   * claim that would end the match by AFK is held. Default false: nothing is held.
+   * claim that would end the match by AFK, or decline its final blow, is held.
+   * Default false: nothing is held.
    */
   readonly abandonClaims?: boolean;
 }
