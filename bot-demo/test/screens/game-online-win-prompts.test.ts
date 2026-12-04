@@ -12,8 +12,11 @@
 //  - nothing the screen had scheduled runs on, and nothing new is scheduled:
 //    the online tick, the turn popup and its timer, a discard check, the toasts
 //    and their fades. Also for a screen opened on a match already won.
-// A local game against Willow is unchanged. The last block pins what a local
-// win leaves over its overlay today, the local half the owner decides on.
+// A local game against Willow keeps its prompts and panels while it runs. The
+// last block is the local half: it pinned what a local win left over its
+// overlay, for the owner to decide, and the owner did (3 Dec, the 0 WP rules:
+// "auto close the graveyard panel as the game ends"). Since then a local win
+// draws nothing over its overlay either, and the screen's own timers stop.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GameState } from '../../src/types';
 import type { GameAction } from '../../src/game/actions/types';
@@ -353,36 +356,40 @@ describe('a local game against Willow is unchanged', () => {
   }
 });
 
-describe('a local win against Willow, as today (the local half, for the owner to decide)', () => {
-  // Today a local win draws its overlay and then, over it, whatever was open or
-  // pending, with every button but Return to Lobby unwired. This is what the
-  // online change above would change for Willow if it were made local too.
+describe('a local win against Willow: its overlay alone too (the owner\'s rule, 3 Dec)', () => {
+  // Until the owner's 0 WP rules a local win drew its overlay and then, over it,
+  // whatever was open or pending, with every button but Return to Lobby unwired
+  // (these tests pinned that, for the owner to decide). The owner asked for the
+  // panels to close as the game ends, so a local win now does what an online
+  // one does: nothing over the overlay, whose Return to Lobby works.
   for (const p of PANELS) {
-    it(`${p.name}, open when Willow wins: still drawn over the win overlay, and its Close does nothing`, () => {
+    it(`${p.name}, open when Willow wins: closed under the win overlay, whose Return to Lobby works`, () => {
       const { lc, el } = openLocal(localMainPhase());
       q(el, p.button)!.click();
+      expect(overlays(el)).toEqual([p.id]);
       lc.actNow({ t: 'concede' }); // stands in for Willow's winning move: the human concedes, Willow wins
       expect(lc.state.winner).toBe(BOT);
-      expect(overlays(el)).toEqual(['win-overlay', p.id]);
-      q(el, p.close)!.click();
-      expect(overlays(el)).toEqual(['win-overlay', p.id]);
+      expectOnlyWin(el, false);
+      backToLobby(el);
     });
   }
 
   for (const p of PROMPTS.slice(1)) {
-    it(`${p.name}, pending when Willow wins: still drawn over the win overlay`, () => {
+    it(`${p.name}, pending when Willow wins: not drawn over the win overlay`, () => {
       const { lc, el } = openLocal(p.add(localMainPhase(), HUMAN));
       expect(overlays(el)).toEqual([p.id]);
       lc.actNow({ t: 'concede' });
-      expect(overlays(el)).toEqual(['win-overlay', p.id]);
+      expectOnlyWin(el, false);
+      backToLobby(el);
     });
   }
 
-  it('the owed discard, when Willow wins: never shown, and the screen\'s timers still run', () => {
+  it('the owed discard, when Willow wins: never shown, and the screen\'s own timers stop', () => {
     const { lc, el } = openLocal(PROMPTS[0].add(localMainPhase(), HUMAN));
     lc.actNow({ t: 'concede' });
+    expect(vi.getTimerCount()).toBe(0);
     vi.advanceTimersByTime(1_000);
-    expect(overlays(el)).toEqual(['win-overlay']);
-    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    expectOnlyWin(el, false);
+    backToLobby(el);
   });
 });
