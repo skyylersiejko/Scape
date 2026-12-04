@@ -7,6 +7,8 @@
 // claim is (afk-hold.test.ts), and the abandon claim ends the match for the
 // player who stayed. Only that claim: the window's stack claims, the waiting
 // player's claim and the viewer's other claims are unchanged (the "guard" tests).
+// One coverage test times the case where the AFK hold can favour the opponent: a
+// claim whose default opens the absent opponent's window (deadlines.ts).
 //
 // The windows are set by hand on real online states (state.finalBlow, the striker
 // at 0 WP with priority), so these tests do not depend on how the engine opens
@@ -17,11 +19,13 @@ import type { GameState } from '../../../src/types';
 import type { Uid } from '../../../src/game/actions/types';
 import { beginPriorityWindow } from '../../../src/game/engine';
 import { computeDeadline, getPending, opponentOf } from '../../../src/game/pending';
-import { LIMITS, matchOutcome } from '../../../src/net/contract';
+import { LIMITS, matchOutcome, type MatchHead } from '../../../src/net/contract';
 import { DEADLINE_MARGIN_MS } from '../../../src/match/online/session';
 import { buildStartState } from '../../../src/match/online/replay';
+import { planAbandon } from '../../../src/match/online/abandon';
 import { planTurnDeadline, type TurnDeadlineInput } from '../../../src/match/online/deadlines';
 import { attachResilience } from '../../../src/match/online/resilience';
+import { P1, P2, combatState, patchPlayer } from '../../reducer/fixtures';
 import { A, AutoSession, B, FakeSession, MID, T0, headOf, play, quietLog } from './fixtures';
 
 /** How long after a submit the AutoSession stamps the move. */
@@ -129,8 +133,9 @@ describe("planTurnDeadline in a final-blow window, production LIMITS (pure)", ()
       // At afkLimit - 1 the count test holds the claim, as on any stack. In a window that
       // claim no longer ends the match by AFK (the reducer's afkForfeit leaves a window to
       // decide, plan R4, CONTRACT §6.8), so here the hold is wider than it needs to be.
-      // Harmless: the abandon claim, accepted in a window, ends the match for the player
-      // who stayed, and the held claim goes out at once if the opponent comes back.
+      // The count is set by hand: in play a blow resets the striker's count, so its claim
+      // reaches afkLimit - 1 in a window only over the opponent's race, where the hold can
+      // only favour the player who stayed (ownClaimEndsMatch in deadlines.ts).
       const lastStrike = withBlow(openWindow(play1, striker, LIMITS.afkLimit - 1), striker);
       expect(plan(striker, lastStrike, true).view).toMatchObject({ kind: 'stack', afkHeld: true, autoClaimAt: null });
       // The opponent holds priority over the striker's blow (after the striker passed).
@@ -145,6 +150,47 @@ describe("planTurnDeadline in a final-blow window, production LIMITS (pure)", ()
     expect(plan(first, play1, true).view).toMatchObject({ kind: 'main', afkHeld: false, autoClaim: 'own' });
     const lastStrike = { ...play1, timeouts: { [first]: LIMITS.afkLimit - 1 } };
     expect(plan(first, lastStrike, true).view).toMatchObject({ kind: 'main', afkHeld: true, autoClaimAt: null });
+  });
+
+  it("coverage: a counted claim at afkLimit - 1 whose default opens the absent opponent's window is held too, though unheld the viewer would win before the abandon claim", () => {
+    // ownClaimEndsMatch's one case where the AFK test's wider hold can favour the opponent.
+    // The viewer's merfolk (power 2) attacks unblocked, and the viewer owes the damage
+    // choice at afkLimit - 1. Its additive default brings the opponent from 2 WP to 0 while
+    // the opponent holds Ignites and landscapes, a lethal blow at the viewer's 2 WP, so the
+    // reducer opens the opponent's window and, under R4, does not forfeit. That part is the
+    // reducer's: the window is set by hand below, as everywhere in this file.
+    const viewOf = (viewer: Uid, state: GameState, head: MatchHead, abandonPending: boolean) => planTurnDeadline({
+      viewer, limits: LIMITS, phase: 'playing', result: null, state, seq: head.seq, head, abandonPending,
+    }).view;
+    for (const viewer of [P1, P2]) {
+      let s = combatState(viewer, 'pre-damage');
+      const away = opponentOf(s, viewer);
+      s = patchPlayer(patchPlayer(s, viewer, { willPower: 2 }), away, { willPower: 2 });
+      s = play({ ...s, timeouts: { [viewer]: LIMITS.afkLimit - 2 } }, viewer, { t: 'claimTimeout' }, T0 - 2_000);
+      s = play(s, away, { t: 'passPriority' }, T0);
+      expect([getPending(s), s.timeouts?.[viewer]]).toEqual([{ kind: 'damageChoice', actors: [viewer] }, LIMITS.afkLimit - 1]);
+      const head = headOf(s, SEQ, T0, away);
+      // The opponent leaves a second after its pass.
+      const abandonAt = planAbandon({
+        limits: LIMITS, phase: 'playing', connected: true, seq: SEQ, head, result: null, presence: { on: false, at: T0 + 1_000 },
+      }).view.claimAt!;
+      expect(abandonAt).toBe(T0 + 1_000 + LIMITS.abandonMs + DEADLINE_MARGIN_MS);
+      // The AFK test sees only the kind and the count: held.
+      expect(viewOf(viewer, s, head, true)).toMatchObject({ kind: 'damageChoice', mine: true, afkHeld: true, autoClaimAt: null });
+      // Unheld, the claim would go out at the shown deadline and open the opponent's window;
+      // the viewer's waiting claim on it, the decline that makes the viewer the winner, would
+      // fall due turnMs later, before the abandon claim. Held, an opponent back in between
+      // gets its window.
+      const unheldAt = viewOf(viewer, s, head, false).autoClaimAt!;
+      expect(unheldAt).toBe(T0 + LIMITS.turnShownMs);
+      const opened = openWindow({ ...s, pendingDamageChoice: undefined, timeouts: { [viewer]: LIMITS.afkLimit } }, away);
+      const waiting = viewOf(viewer, opened, headOf(opened, SEQ + 1, unheldAt, viewer), true);
+      expect(waiting).toMatchObject({
+        pending: away, kind: 'finalBlow', mine: false, afkHeld: false,
+        autoClaim: 'waiting', autoClaimAt: unheldAt + LIMITS.turnMs + DEADLINE_MARGIN_MS,
+      });
+      expect(waiting.autoClaimAt!).toBeLessThan(abandonAt);
+    }
   });
 });
 
