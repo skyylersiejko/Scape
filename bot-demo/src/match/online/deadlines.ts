@@ -134,16 +134,26 @@ export interface TurnDeadlinePlan {
 }
 
 /**
- * Whether the viewer's own claimTimeout on `state` would end the match in the
- * opponent's favour, so that it is held while this client's abandon claim is
- * pending:
- *  - by AFK, as the reducer's afkForfeit decides it: a counted kind whose
- *    default brings the viewer's consecutive timeouts to the game's afkLimit;
+ * Whether the viewer's own claimTimeout on `state` is held while this client's
+ * abandon claim is pending, because it may end the match in the opponent's
+ * favour. Two tests decide it:
+ *  - by AFK: a counted kind whose default brings the viewer's consecutive
+ *    timeouts to the game's afkLimit. The test sees only the kind and the
+ *    count, not the state the default leaves, so it holds such a claim even
+ *    where the reducer's afkForfeit would not forfeit: when the default itself
+ *    ends the game, or, under plan R4 (CONTRACT §6.8), while a final-blow
+ *    window is open after the default, one the default just opened included.
+ *    In a window, then, the viewer's own 'stack' claim at afkLimit - 1 is held
+ *    too, although it would not end the match by AFK. That is wider than R4
+ *    needs, and kept on purpose: a hold can only favour the player who stayed.
+ *    The abandon claim, accepted in a window, ends the match for that player,
+ *    and if the opponent comes back first, the held claim goes out at once on
+ *    the same head;
  *  - in the viewer's final-blow window on an empty stack (kind 'finalBlow'), at
  *    any count: its default is the decline, which ends the game, and there the
  *    opponent is always the one who wins it. Once the viewer has cast a blow,
  *    the window's stack is kind 'stack', whose default is a pass as on any
- *    stack: not held, unless it is the AFK-ending claim.
+ *    stack: held only by the AFK test.
  */
 function ownClaimEndsMatch(state: GameState, kind: PendingKind, viewer: Uid): boolean {
   if (kind === 'finalBlow') return true;
