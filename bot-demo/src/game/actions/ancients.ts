@@ -1,10 +1,13 @@
 import type { GameState } from '../../types';
 import { ANCIENTS } from '../constants';
-import { getOpponentState, getPlayerState, selectAncient, useAncient } from '../engine';
+import { getOpponentState, getPlayerState, mayUseFifthImagination, selectAncient, useAncient } from '../engine';
 import type { ActionHandler, HandlerTable, Uid } from './types';
 import { baseGate, illegal, isDamageTarget, withPlayer } from './plays';
 
 // Owner during Phase 0: `reduce-b`. Registers: selectAncient, reselectAncient, useAncient.
+
+/** The refusal of the fifth Field of Imagination use below 1 WP (zero-WP plan E8). */
+export const FIFTH_IMAGINATION_NEEDS_WP = 'you need at least 1 WP for the fifth Field of Imagination';
 
 // One player's opening pick. Today one click makes both picks and starts the
 // first turn (BotGameScreen 1185-1194: human pick, random bot pick, then
@@ -53,7 +56,8 @@ function ancientTargetError(state: GameState, actor: Uid, defId: string, target:
 
 // Gate: the engine's (an untapped Ancient, priority, a main phase), on either
 // player's turn, as the screen allows "whenever the player has priority"
-// (BotGameScreen 2552-2553). Online play also checks the target.
+// (BotGameScreen 2552-2553). The fifth Field of Imagination use, which completes
+// Imagination, needs at least 1 WP (owner, 3 Dec 2026). Online play also checks the target.
 const useAncientHandler: ActionHandler<'useAncient'> = (state, actor, action, ctx) => {
   const gate = baseGate(state, actor);
   if (gate) return illegal(gate);
@@ -62,6 +66,9 @@ const useAncientHandler: ActionHandler<'useAncient'> = (state, actor, action, ct
   if (ancient.exhausted) return illegal('your Ancient is already used');
   if (state.priorityPlayer !== actor) return illegal('you do not hold priority');
   if (state.phase !== 'play1' && state.phase !== 'play2') return illegal('Ancients are used in a main phase');
+  if (ancient.defId === 'field_of_imagination' && !mayUseFifthImagination(state, actor)) {
+    return illegal(FIFTH_IMAGINATION_NEEDS_WP);
+  }
   const target = action.target ?? undefined;
   if (ctx.online) {
     const err = ancientTargetError(state, actor, ancient.defId, target);

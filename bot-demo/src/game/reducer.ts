@@ -5,9 +5,10 @@
 import type { GameState } from '../types';
 import { CARD_DEFS, WIN_CONDITION_FOI_SAC, WIN_CONDITION_LANDSCAPES } from './constants';
 import type { GameEvent } from './events';
+import { finalBlowRefusal } from './finalBlow';
 import {
-  computeDeadline, deadlineMatches, discardOwedBy, gameConfig, getPending, isStarted, opponentOf, PENDING_RULES,
-  type Pending,
+  computeDeadline, deadlineMatches, discardOwedBy, finalBlowStriker, gameConfig, getPending, isStarted, opponentOf,
+  PENDING_RULES, type Pending,
 } from './pending';
 import { claimTimeoutVia, turnHandlers, type Dispatch } from './actions/turn';
 import { HANDLERS } from './actions/registry';
@@ -104,6 +105,10 @@ function reduce(table: HandlerTable, state: GameState, actor: Uid, raw: unknown,
   if (state.aborted) return fail('the game was aborted');
   if (!isStarted(state) && !BEFORE_START.has(action.t)) return fail('both Ancients must be chosen first');
   if (discardOwedBy(state) === actor && !WHILE_DISCARDING.has(action.t)) return fail('discard a card first');
+  // A final-blow window, in both modes (zero-WP plan R1): the striker may only strike
+  // or pass, and the opponent only race once the striker has passed it priority.
+  const windowRefusal = finalBlowRefusal(state, actor, action);
+  if (windowRefusal) return fail(windowRefusal);
 
   // 3 + 4. The family's gate and the engine operation.
   const handler = handlerFor(table, action.t);
@@ -135,6 +140,8 @@ function reduce(table: HandlerTable, state: GameState, actor: Uid, raw: unknown,
 
   const ended = (!!next.winner && !state.winner) || (!!next.aborted && !state.aborted);
   if (ended && !next.endReason) next = { ...next, endReason: endReasonFor(next, action.t) };
+  // An ended game has no open final-blow window (a concede or an abandon claim in one).
+  if (ended && next.finalBlow) next = { ...next, finalBlow: undefined };
 
   next = withDeadline(state, next, actor, action.t, pendingBefore, ctx);
   return { ok: true, state: next, events: eventsFor(state, next, action.t, pendingBefore, ended) };
@@ -149,9 +156,13 @@ function isPlayableState(state: unknown): state is GameState {
 
 const seqOf = (state: GameState) => (typeof state.seq === 'number' && Number.isFinite(state.seq) ? state.seq : 0);
 
-/** Online only: the claim that brings an idle player to `cfg.afkLimit` timeouts makes the other player the winner. */
+/**
+ * Online only: the claim that brings an idle player to `cfg.afkLimit` timeouts makes the
+ * other player the winner. Not while a final-blow window is open (zero-WP plan R4): the
+ * window decides, also one that the claimed timeout's default just opened.
+ */
 function afkForfeit(state: GameState, pendingBefore: Pending | null, ctx: ApplyCtx): GameState {
-  if (!ctx.online || !pendingBefore || state.winner || state.aborted) return state;
+  if (!ctx.online || !pendingBefore || state.winner || state.aborted || finalBlowStriker(state)) return state;
   if (!PENDING_RULES[pendingBefore.kind].countsTowardAfk) return state;
   const limit = gameConfig(state, true).afkLimit;
   if (!(limit > 0)) return state;
@@ -168,9 +179,14 @@ function endReasonFor(state: GameState, t: ActionType): string {
 }
 
 /**
- * Which of the engine's win conditions (engine.ts:1065-1096) the winner met:
+ * Which of the engine's win conditions (engine.ts, the win check) the winner met:
  * 'finalBlow' (both at 0 WP), 'landscapes', 'life' (the loser's WP ran out) or
- * 'imagination' (five Field of Imagination uses). 'win' if none matches.
+ * 'imagination' (five Field of Imagination uses). 'win' if none matches. The
+ * engine's own decisions set their reason with the winner (engine.ts judge and
+ * decideFinalBlow), so this guess from the final state is only the fallback for a
+ * winner set without one: a completed win may leave a payer at 0 WP over the cards it
+ * left on the stack, and the striker of a final-blow window may have harvested back
+ * above 0.
  */
 export function engineEndReason(state: GameState): string {
   const winner = state.winner;

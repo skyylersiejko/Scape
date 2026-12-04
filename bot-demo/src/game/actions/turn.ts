@@ -96,6 +96,8 @@ function applyDefault(state: GameState, kind: PendingKind, idle: Uid, dispatch: 
       return dispatch(state, idle, { t: 'finishBlocks' }, ctx);
     case 'predamage':
     case 'respond':
+    // The striker's pass on the window's empty stack: it declines the final blow.
+    case 'finalBlow':
       return dispatch(state, idle, { t: 'passPriority' }, ctx);
     case 'early':
     case 'main':

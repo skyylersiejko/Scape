@@ -20,7 +20,9 @@ import { applyEntry, checkClaim, checkTurn } from '../../src/match/online/replay
 import { planAbandon } from '../../src/match/online/abandon';
 import { DEADLINE_MARGIN_MS } from '../../src/match/online/session';
 import { LIMITS } from '../../src/net/contract';
-import { P1, P2, T0, cid, combatState, local, online, other, pregameState, turnState, withStack } from './fixtures';
+import {
+  P1, P2, T0, cid, combatState, local, online, other, patchPlayer, pregameState, turnState, withStack,
+} from './fixtures';
 
 const MID = 'MfixEngineAbandon000';
 const SEQ = 7;
@@ -73,7 +75,15 @@ const KINDS: Array<[string, string, (turn: string) => GameState]> = [
   ['the main phase with a ritual target held', 'main', turn => turnState(turn, turn, {
     pendingRitualTarget: { ritualName: 'Ignite Surge', uid: turn, igniteBoost: 1 },
   })],
+  // The zero-WP plan's test 14: in a final-blow window, the striker's claimAbandon and the opponent's.
+  ['a final-blow window, the turn player strikes', 'finalBlow', turn => finalBlowWindow(turnState(turn, turn), turn)],
+  ['a final-blow window, the other player strikes', 'finalBlow', turn => finalBlowWindow(turnState(turn, other(turn)), other(turn))],
 ];
+
+/** `striker` hit zero: at 0 WP, holding priority, with its final-blow window open on an empty stack. */
+function finalBlowWindow(s: GameState, striker: string): GameState {
+  return { ...patchPlayer(s, striker, { willPower: 0 }), priorityPlayer: striker, finalBlow: { uid: striker, both: false } };
+}
 
 describe.each(KINDS)('online, %s', (_name, kind, build) => {
   it.each([P1, P2])('turn player %s: either player may concede or claim abandon, and the peers agree', (turn) => {

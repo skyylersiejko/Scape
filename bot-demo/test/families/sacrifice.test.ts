@@ -33,6 +33,56 @@ describe('sacrificeLandscape', () => {
   });
 });
 
+// The reducer's gate in a final-blow window, in both modes (zero-WP plan R1, Q2 = B): the
+// striker harvests at will; its opponent only once it holds priority, and only below 1 WP.
+// Card ids are c<n>: the reducer's parser takes contract card ids only.
+describe('sacrificeLandscape in a final-blow window', () => {
+  /** P1's window, P1 at 0 WP. With `stacked`, P1's Ignite is on the stack and P2 holds priority. */
+  const inWindow = (p2Wp: number, stacked: boolean) => game({
+    priority: stacked ? P2 : P1,
+    p1: {
+      willPower: 0,
+      battlefield: [card('c101', 'landscape', P1), card('c102', 'landscape', P1)],
+      ...(stacked ? { limbo: [card('c110', 'ignite', P1)] } : {}),
+    },
+    p2: { willPower: p2Wp, battlefield: [card('c201', 'landscape', P2), card('c202', 'landscape', P2)] },
+    patch: {
+      finalBlow: { uid: P1, both: p2Wp < 1 },
+      ...(stacked ? { stack: [{ id: 'c900', cardInstanceId: 'c110', cardDefId: 'ignite', playerId: P1, target: 'opponent' }] } : {}),
+    },
+  });
+  const harvest = (cardId: string): GameAction => ({ t: 'sacrificeLandscape', cardId });
+
+  it.each(MODES)('%s: guard: the striker harvests, and the window stays open', (_m, ctx) => {
+    const next = ok(viaReducer(inWindow(2, false), P1, harvest('c101'), ctx));
+    expect([player(next, P1).willPower, next.finalBlow, next.priorityPlayer]).toEqual([1, { uid: P1, both: false }, P1]);
+    ok(viaReducer(next, P1, harvest('c102'), ctx));
+  });
+
+  it.each(MODES)('%s: the opponent may not harvest before the striker passes it priority, even below 1 WP', (_m, ctx) => {
+    for (const p2Wp of [0, 2]) {
+      expect(viaReducer(inWindow(p2Wp, false), P2, harvest('c201'), ctx))
+        .toEqual({ illegal: 'nobody can respond to a final blow until its striker passes' });
+    }
+  });
+
+  it.each(MODES)('%s: holding priority, the opponent harvests from below 1 WP, but not from 1 or more', (_m, ctx) => {
+    const once = ok(viaReducer(inWindow(0, true), P2, harvest('c201'), ctx));
+    expect(player(once, P2).willPower).toBe(1);
+    const atOne = { illegal: 'during a final blow you may harvest only below 1 WP' };
+    expect(viaReducer(once, P2, harvest('c202'), ctx)).toEqual(atOne);
+    expect(viaReducer(inWindow(2, true), P2, harvest('c201'), ctx)).toEqual(atOne);
+  });
+
+  it.each(MODES)('%s: neither player sacrifices an Ancient in the window', (_m, ctx) => {
+    expect(viaReducer(inWindow(2, false), P1, { t: 'sacrificeAncient' }, ctx)).toEqual({ illegal: 'you are below 1 WP: only a final blow' });
+    expect(viaReducer(inWindow(2, false), P2, { t: 'sacrificeAncient' }, ctx))
+      .toEqual({ illegal: 'nobody can respond to a final blow until its striker passes' });
+    expect(viaReducer(inWindow(0, true), P2, { t: 'sacrificeAncient' }, ctx))
+      .toEqual({ illegal: 'answer a final blow only with an Ignite or Spike at its striker, or pass' });
+  });
+});
+
 describe('sacrificeAncient', () => {
   it.each(LOCAL_ONLY)('%s: your Ancient goes to the yard, any time, without priority', (_m, ctx) => {
     const s = game({ turn: P2, priority: P2, phase: 'play2' });

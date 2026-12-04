@@ -117,6 +117,23 @@ describe('ritualRemove', () => {
     expectIllegal(act(s, P1, { t: 'ritualRemove', cardId: 'p2-rz-land' }, ctx), /not in your ritual zone/);
     expectIllegal(act(s, STRANGER, { t: 'ritualRemove', cardId: 'p2-rz-land' }, ctx), /not a player/);
   });
+
+  // Rule C4 narrowed (zero-WP plan E9): only a returned landscape that makes ten runs the
+  // win check. Any other return is not a "check now" move: here it would decide P2, below
+  // 1 WP on an empty stack.
+  it.each(MODES)('%s: a return that does not make ten landscapes runs no win check', (_m, ctx) => {
+    for (const parked of [card('p1-rz-land', 'landscape', P1, { exhausted: true }), card('p1-rz-merfolk', 'merfolk', P1)]) {
+      const s = game({ p1: { battlefield: lands(P1, 8), ritualZone: [parked] }, p2: { willPower: 0 } });
+      const next = ok(act(s, P1, { t: 'ritualRemove', cardId: parked.id }, ctx));
+      expect([next.winner, player(next, P1).battlefield.length], parked.defId).toEqual([undefined, 9]);
+    }
+  });
+
+  it.each(MODES)('%s: guard: the tenth landscape back on the battlefield wins at once', (_m, ctx) => {
+    const s = game({ p1: { battlefield: lands(P1, 9), ritualZone: [card('p1-rz-land', 'landscape', P1, { exhausted: true })] } });
+    const next = ok(act(s, P1, { t: 'ritualRemove', cardId: 'p1-rz-land' }, ctx));
+    expect(next.winner).toBe(P1);
+  });
 });
 
 describe('resolveRitualTarget', () => {

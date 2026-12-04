@@ -5,8 +5,12 @@ import type { GameConfig, GameState } from '../../src/types';
 import {
   computeDeadline, deadlineMatches, defaultGameConfig, gameConfig, getPending, PENDING_RULES,
 } from '../../src/game/pending';
+import { claimTimeoutVia } from '../../src/game/actions/turn';
+import type { GameAction } from '../../src/game/actions/types';
+import { applyAction } from '../../src/game/reducer';
 import {
-  P1, P2, T0, accepted, baseState, cid, combatState, fakeReducer, local, online, pregameState, rejected, run, turnState, withStack,
+  P1, P2, STRANGER, T0, accepted, baseState, cid, combatState, fakeReducer, local, online, pregameState, rejected, run, turnState,
+  withStack,
 } from './fixtures';
 
 const timed = (s: GameState, now = T0): GameState => ({ ...s, deadline: computeDeadline(s, { now, online: true }) });
@@ -29,6 +33,28 @@ describe('getPending', () => {
     ['end', turnState(P1, P1, { phase: 'end' }), { kind: 'main', actors: [P1] }],
     ['a finished game', turnState(P1, P1, { winner: P1 }), null],
     ['an aborted game', turnState(P1, P1, { aborted: { why: 'desync' } }), null],
+    // A final-blow window (zero-WP plan R3): its striker decides while the stack is empty.
+    ['a final-blow window on the opponent\'s turn', turnState(P1, P2, { finalBlow: { uid: P2, both: false } }),
+      { kind: 'finalBlow', actors: [P2] }],
+    ['a final-blow window while the other player holds priority', turnState(P1, P1, { finalBlow: { uid: P2, both: true } }),
+      { kind: 'finalBlow', actors: [P2] }],
+    ['a final-blow window on the striker\'s own turn', turnState(P2, P2, { finalBlow: { uid: P2, both: false } }),
+      { kind: 'finalBlow', actors: [P2] }],
+    ['a final-blow window during a damage choice',
+      { ...combatState(P1, 'pre-damage'), pendingDamageChoice: true, finalBlow: { uid: P2, both: false } },
+      { kind: 'finalBlow', actors: [P2] }],
+    ['a final-blow window at blocks', { ...combatState(P1, 'blocks', P1), finalBlow: { uid: P1, both: false } },
+      { kind: 'finalBlow', actors: [P1] }],
+    ['a final-blow window at pre-damage', { ...combatState(P1, 'pre-damage', P2), finalBlow: { uid: P1, both: false } },
+      { kind: 'finalBlow', actors: [P1] }],
+    ['guard: a final-blow window with blows on the stack is the stack, for the priority holder',
+      { ...withStack(turnState(P1), P1, P2), finalBlow: { uid: P1, both: false } }, { kind: 'stack', actors: [P2] }],
+    ['guard: a forced discard comes before a final-blow window',
+      turnState(P1, P1, { finalBlow: { uid: P1, both: false }, pendingDiscard: { uid: P2, n: 1 } }),
+      { kind: 'discard', actors: [P2] }],
+    ['guard: a final-blow window that names no player is no window',
+      turnState(P1, P1, { finalBlow: { uid: STRANGER, both: false } }), { kind: 'main', actors: [P1] }],
+    ['guard: a finished game with a final-blow window', turnState(P1, P1, { winner: P1, finalBlow: { uid: P2, both: false } }), null],
   ];
   it.each(cases)('%s', (_name, state, expected) => {
     expect(getPending(state)).toEqual(expected);
@@ -56,7 +82,7 @@ describe('config', () => {
 
   it('every pending kind has a timer and an AFK rule', () => {
     expect(Object.keys(PENDING_RULES).sort()).toEqual(
-      ['blocks', 'damageChoice', 'discard', 'early', 'main', 'predamage', 'pregame', 'respond', 'stack'],
+      ['blocks', 'damageChoice', 'discard', 'early', 'finalBlow', 'main', 'predamage', 'pregame', 'respond', 'stack'],
     );
     expect(Object.entries(PENDING_RULES).filter(([, r]) => !r.countsTowardAfk).map(([k]) => k).sort())
       .toEqual(['early', 'pregame']);
@@ -77,6 +103,12 @@ describe('computeDeadline', () => {
     const d = computeDeadline(state, { now: T0, online: true });
     expect(d?.at).toBe(T0 + ms);
     expect(deadlineMatches(d, getPending(state))).toBe(true);
+  });
+
+  it('a final-blow window: the striker, on the priority timer', () => {
+    const s = turnState(P1, P1, { cfg, finalBlow: { uid: P2, both: false } });
+    expect(computeDeadline(s, { now: T0, online: true })).toEqual({ actors: [P2], kind: 'finalBlow', at: T0 + 5_000 });
+    expect(PENDING_RULES.finalBlow).toEqual({ timer: 'priority', countsTowardAfk: true });
   });
 
   it('is null when nothing is pending', () => {
@@ -121,5 +153,26 @@ describe('the reducer recomputes the deadline', () => {
   it('to null when the game ends', () => {
     const next = accepted(run(fakeReducer, timed(turnState(P1)), P2, { t: 'concede' }, online()));
     expect(next.deadline).toBeNull();
+  });
+});
+
+describe('a claimed timeout in a final-blow window', () => {
+  it('applies passPriority for the striker, its decline, and counts toward AFK', () => {
+    const s = timed(turnState(P1, P1, { finalBlow: { uid: P2, both: false } }));
+    const seen: Array<[string, GameAction]> = [];
+    const claim = claimTimeoutVia((state, actor, action) => {
+      seen.push([actor, action]);
+      return { ...state, log: [...state.log, 'default applied'] };
+    });
+    const out = claim(s, P1, { t: 'claimTimeout' }, online(s.deadline!.at));
+    expect(seen).toEqual([[P2, { t: 'passPriority' }]]);
+    expect((out as GameState).timeouts).toEqual({ [P2]: 1 });
+  });
+
+  it.each([['online', online], ['local', local]] as const)('%s: the timeout event names the finalBlow wait', (_mode, ctx) => {
+    const s = timed(turnState(P2, P2, { finalBlow: { uid: P2, both: false } }));
+    const r = run(applyAction, s, P1, { t: 'claimTimeout' }, ctx(s.deadline!.at));
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.events.filter(e => e.k === 'timeout')).toEqual([{ k: 'timeout', uid: P2, kind: 'finalBlow' }]);
   });
 });
