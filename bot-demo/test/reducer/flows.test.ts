@@ -403,13 +403,25 @@ describe('end reasons', () => {
     expect(events.at(-1)).toEqual({ k: 'gameOver', winner: P1, why: 'life' });
   });
 
-  it("'finalBlow' when both players reach 0 together", () => {
+  it("'finalBlow' when the player hit to zero strikes back and its card is the last", () => {
     let s = patchPlayer(patchPlayer(turnState(P1), P1, { willPower: 3 }), P2, { willPower: 3 });
     s = step(s, P1, ignite(P1), local());
     s = step(s, P2, ignite(P2), local());
     s = step(s, P1, { t: 'passPriority' }, local());
+    s = step(s, P2, { t: 'passPriority' }, local());
+    // P2's Ignite brings P1 to 0: P1's Ignite under it goes to P1's yard unresolved, and
+    // P1, who can strike, gets its final-blow window (zero-WP plan E2, E4).
+    expect([wp(s, P1), wp(s, P2), s.winner, s.finalBlow]).toEqual([0, 2, undefined, { uid: P1, both: false }]);
+    expect(getPlayerState(s, P1).yard.map(c => c.id)).toEqual([cid(P1, 'ign1')]);
+    expect(s.log.slice(-2)).toEqual([
+      `⚡ ${P1} hit 0 WP: the stack is emptied (1 card to the yard).`,
+      `⚡ ${P1} is at 0 WP and may strike a final blow.`,
+    ]);
+    s = step(s, P1, { t: 'sacrificeLandscape', cardId: cid(P1, 'l1') }, local());
+    s = step(s, P1, ignite(P1, 2), local());
+    s = step(s, P1, { t: 'passPriority' }, local());
     const state = step(s, P2, { t: 'passPriority' }, local());
-    expect([wp(state, P1), wp(state, P2), state.winner, state.endReason]).toEqual([0, 0, P2, 'finalBlow']);
+    expect([wp(state, P1), wp(state, P2), state.winner, state.endReason]).toEqual([0, 0, P1, 'finalBlow']);
   });
 
   it("'concede' when the handler gives no reason", () => {

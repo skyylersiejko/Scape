@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { FIFTH_IMAGINATION_NEEDS_WP } from '../../src/game/actions/ancients';
 import { ANCIENTS } from '../../src/game/constants';
 import type { CardInstance } from '../../src/types';
 import {
@@ -184,5 +185,47 @@ describe('useAncient', () => {
     expect(player(next, P1).hand).toHaveLength(2);
     expect(player(next, P1).deck).toHaveLength(1);
     expect(next.p1FieldOfImaginationSacCount).toBe(1);
+  });
+
+  // The use that completes Imagination, the fifth, needs at least 1 WP (owner, Thu 3 Dec
+  // 2026; zero-WP plan E8). The others need none.
+  describe('the fifth Field of Imagination use', () => {
+    const NEEDS_WP = 'you need at least 1 WP for the fifth Field of Imagination';
+    /** P1 after `uses` uses at `wp` WP; with `stacked`, P2's Merfolk is on the stack (no zero is judged over it). */
+    const imagination = (uses: number, wp: number, stacked = false) => withAncient('field_of_imagination', {
+      p1: { willPower: wp, hand: [card('p1-h-a', 'insect', P1)], deck: [card('p1-d-a', 'landscape', P1)] },
+      ...(stacked ? { p2: { limbo: [card('p2-merfolk', 'merfolk', P2)] } } : {}),
+      patch: {
+        p1FieldOfImaginationSacCount: uses,
+        ...(stacked ? { stack: [{ id: 'st1', cardInstanceId: 'p2-merfolk', cardDefId: 'merfolk', playerId: P2 }] } : {}),
+      },
+    });
+
+    it.each(MODES)('%s: is refused below 1 WP, with its reason, by the handler and the reducer', (_m, ctx) => {
+      expect(FIFTH_IMAGINATION_NEEDS_WP).toBe(NEEDS_WP);
+      for (const wp of [0, -1]) {
+        for (const stacked of [false, true]) {
+          const r = act(imagination(4, wp, stacked), P1, { t: 'useAncient' }, ctx);
+          expect(r, `${wp} WP, stacked ${stacked}`).toEqual({ illegal: NEEDS_WP });
+        }
+      }
+      expect(viaReducer(imagination(4, 0), P1, { t: 'useAncient' }, ctx)).toEqual({ illegal: NEEDS_WP });
+    });
+
+    it.each(MODES)('%s: guard: at 1 WP or more it completes Imagination', (_m, ctx) => {
+      for (const wp of [1, 5]) {
+        const next = ok(act(imagination(4, wp), P1, { t: 'useAncient' }, ctx));
+        expect([next.winner, next.p1FieldOfImaginationSacCount], `${wp} WP`).toEqual([P1, 5]);
+      }
+      const ended = ok(viaReducer(imagination(4, 1), P1, { t: 'useAncient' }, ctx));
+      expect([ended.winner, ended.endReason]).toEqual([P1, 'imagination']);
+    });
+
+    it.each(MODES)('%s: guard: the first four uses need no WP', (_m, ctx) => {
+      for (const uses of [0, 1, 2, 3]) {
+        const next = ok(act(imagination(uses, 0, true), P1, { t: 'useAncient' }, ctx));
+        expect(next.p1FieldOfImaginationSacCount, `use ${uses + 1}`).toBe(uses + 1);
+      }
+    });
   });
 });

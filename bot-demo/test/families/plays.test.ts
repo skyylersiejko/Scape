@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import type { GameAction } from '../../src/game/actions/types';
 import {
   LOCAL, MODES, ONLINE, P1, P2, STRANGER,
-  act, card, expectIllegal, game, ids, lands, ok, player,
+  act, card, expectIllegal, game, ids, lands, ok, player, viaReducer,
 } from './fixtures';
 
 const land = () => card('p1-h-land', 'landscape', P1);
@@ -200,5 +201,73 @@ describe('playCard: Wasp payment', () => {
   it.each(MODES)('%s: an unknown payment kind is rejected', (_m, ctx) => {
     const action = { t: 'playCard', cardId: 'p1-h-wasp', pay: { k: 'bogus' } } as unknown as Parameters<typeof act>[2];
     expectIllegal(act(waspGame(3), P1, action, ctx), /unknown Wasp payment/);
+  });
+});
+
+// The reducer's gate in a final-blow window, in both modes (zero-WP plan R1, E6, Q2 = B):
+// the striker casts only an Ignite or a Spike at its opponent and keeps priority; the
+// opponent casts nothing until it holds priority, and then only an Ignite or a Spike at
+// the striker. Card ids are c<n>: the reducer's parser takes contract card ids only.
+describe('playCard in a final-blow window', () => {
+  /** P1's window on P2's turn, P1 at 3 WP (harvested). With `stacked`, P1's Ignite is on the stack and P2 holds priority. */
+  const inWindow = (stacked: boolean) => game({
+    turn: P2,
+    priority: stacked ? P2 : P1,
+    p1: {
+      willPower: 3,
+      hand: [
+        card('c101', 'ignite', P1), card('c102', 'spike', P1), card('c103', 'cancel', P1),
+        card('c104', 'insect', P1), card('c105', 'landscape', P1),
+      ],
+      battlefield: [...lands(P1, 2), card('c120', 'merfolk', P1)],
+      ...(stacked ? { limbo: [card('c110', 'ignite', P1)] } : {}),
+    },
+    p2: {
+      willPower: 2,
+      hand: [card('c201', 'ignite', P2), card('c202', 'cancel', P2), card('c203', 'landscape', P2)],
+      battlefield: [...lands(P2, 2), card('c220', 'merfolk', P2)],
+    },
+    patch: {
+      finalBlow: { uid: P1, both: false },
+      ...(stacked ? { stack: [{ id: 'c900', cardInstanceId: 'c110', cardDefId: 'ignite', playerId: P1, target: 'opponent' }] } : {}),
+    },
+  });
+  const ONLY_A_BLOW = { illegal: 'you are below 1 WP: only a final blow' };
+  const RACE_ONLY = { illegal: 'answer a final blow only with an Ignite or Spike at its striker, or pass' };
+
+  it.each(MODES)('%s: the striker casts an Ignite or a Spike at the opponent, and keeps priority', (_m, ctx) => {
+    for (const [cardId, target] of [['c101', 'opponent'], ['c102', P2]] as const) {
+      const next = ok(viaReducer(inWindow(false), P1, { t: 'playCard', cardId, target }, ctx));
+      expect([next.stack.length, next.priorityPlayer], cardId).toEqual([1, P1]);
+    }
+  });
+
+  it.each(MODES)('%s: the striker casts nothing else', (_m, ctx) => {
+    const others: GameAction[] = [
+      { t: 'playCard', cardId: 'c103' }, { t: 'playCard', cardId: 'c104' }, { t: 'playCard', cardId: 'c105' },
+      { t: 'playCard', cardId: 'c101', target: P1 }, { t: 'playCard', cardId: 'c101', target: 'c220' },
+    ];
+    for (const action of others) expect(viaReducer(inWindow(false), P1, action, ctx), JSON.stringify(action)).toEqual(ONLY_A_BLOW);
+    // A card that is not in the hand is left to the family's own refusal.
+    expectIllegal(viaReducer(inWindow(false), P1, { t: 'playCard', cardId: 'c199', target: 'opponent' }, ctx), /not in your hand/);
+  });
+
+  it.each(MODES)('%s: the opponent casts nothing until the striker passes it priority', (_m, ctx) => {
+    expect(viaReducer(inWindow(false), P2, { t: 'playCard', cardId: 'c201', target: 'opponent' }, ctx))
+      .toEqual({ illegal: 'nobody can respond to a final blow until its striker passes' });
+  });
+
+  it.each(MODES)('%s: guard: holding priority, the opponent races with an Ignite at the striker; priority goes back to the striker', (_m, ctx) => {
+    for (const target of ['opponent', P1]) {
+      const next = ok(viaReducer(inWindow(true), P2, { t: 'playCard', cardId: 'c201', target }, ctx));
+      expect([next.stack.length, next.priorityPlayer], target).toEqual([2, P1]);
+    }
+  });
+
+  it.each(MODES)('%s: holding priority, the opponent casts nothing else, not even a landscape on its own turn', (_m, ctx) => {
+    const others: GameAction[] = [
+      { t: 'playCard', cardId: 'c202' }, { t: 'playCard', cardId: 'c203' }, { t: 'playCard', cardId: 'c201', target: 'c120' },
+    ];
+    for (const action of others) expect(viaReducer(inWindow(true), P2, action, ctx), JSON.stringify(action)).toEqual(RACE_ONLY);
   });
 });
