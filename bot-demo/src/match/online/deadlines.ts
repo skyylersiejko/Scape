@@ -157,7 +157,9 @@ export interface TurnDeadlinePlan {
  *    shown deadline, and turnMs later the waiting claim declines that window:
  *    the player who stayed wins, which under LIMITS can be before the abandon
  *    claim falls due. Held, an opponent who comes back after that moment but
- *    before the abandon claim gets its window and may strike;
+ *    before the abandon claim gets its window and may strike. This hold,
+ *    wider than R4 needs, is kept on purpose, this exception included
+ *    (main-session decision, 3 Dec 2026);
  *  - in the viewer's final-blow window on an empty stack (kind 'finalBlow'), at
  *    any count: its default is the decline, which ends the game, and there the
  *    opponent is always the one who wins it. Once the viewer has cast a blow,
