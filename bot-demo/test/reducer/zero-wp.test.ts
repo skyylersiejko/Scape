@@ -1018,6 +1018,34 @@ describe('E1 (local): combat damage dealt while cards are on the stack', () => {
   });
 });
 
+// Combat damage over a live stack is reached online too (review of fe9901a6): the
+// attacker holds priority during its own damage choice (A3), may cast, and once the
+// defender has passed may choose the damage with its card still on the stack.
+describe.each(MODES)('E1 (%s): combat damage over a live stack, reached through the damage choice', (_mode, mk) => {
+  it.each(SEATS)("%s attacks at 1 WP, pays its last WP for an Ignite at the defender during the damage choice, then deals the damage: both are below 1; the defender's window opens with both, and its decline gives the attacker the game by the last card", (attacker) => {
+    const defender = other(attacker);
+    let s = patchPlayer(patchPlayer(combatState(attacker, 'pre-damage'), attacker, { willPower: 1 }), defender, { willPower: 2 });
+    s = step(step(s, attacker, PASS, mk()), defender, PASS, mk());
+    expect(getPending(s)).toEqual({ kind: 'damageChoice', actors: [attacker] });
+    s = step(s, attacker, cast(cid(attacker, 'ign1'), AT_OPPONENT), mk());
+    s = step(s, defender, PASS, mk());
+    expect([wp(s, attacker), wp(s, defender), s.priorityPlayer, s.stack.length, s.pendingDamageChoice])
+      .toEqual([0, 2, attacker, 1, true]);
+    s = step(s, attacker, { t: 'chooseDamageMode', mode: 'additive' }, mk());
+    // Both below 1, the defender hit: FINAL BLOW. The attacker put the last card on the
+    // stack, so the window is the defender's, with both.
+    expect([wp(s, attacker), wp(s, defender)]).toEqual([0, 0]);
+    expectWindow(s, defender, true);
+    expect([s.phase, s.combatStep, s.pendingDamageChoice]).toEqual(['play2', 'none', undefined]);
+    expect([getPlayerState(s, attacker).limbo, yardOf(s, attacker)]).toEqual([[], [cid(attacker, 'ign1')]]);
+    expect(s.log.slice(-2)).toEqual([emptiedLine('Both players', 1), windowLine(defender)]);
+    const { state, events } = stepWith(s, defender, PASS, mk());
+    expect([state.winner, state.endReason, state.finalBlow, lastLog(state)])
+      .toEqual([attacker, 'finalBlow', undefined, lastCardLine(attacker)]);
+    expect(gameOvers(events)).toEqual([{ k: 'gameOver', winner: attacker, why: 'finalBlow' }]);
+  });
+});
+
 describe.each(MODES)('Settled 1: Evolve is judged at once (%s)', (_mode, mk) => {
   const evolveL1 = (uid: string): GameAction => ({ t: 'evolve', wp: 2, landscapeId: cid(uid, 'l1') });
 
