@@ -13,11 +13,6 @@ import * as S from '../../../src/net/social-contract.ts';
 /** The claim reasons decided by the action log; the others are decided by the setup. */
 const LOG_WHYS = ['game', 'concede', 'afk', 'abandon'];
 const SETUP_WHYS = ['noreveal', 'noancient'];
-/**
- * The match modes the meta rule accepts. The contract knows 'ranked' too, but no
- * rule checks a ranked meta yet, so it stays refused until lib/matches.mjs does.
- */
-const RULED_MODES = ['casual'];
 
 /**
  * Word lists with rules for single words: [name, the contract's list, the words
@@ -28,7 +23,7 @@ const RULED_WORDS = [
   ['CLAIM_WHYS', C.CLAIM_WHYS, [...LOG_WHYS, ...SETUP_WHYS], 'lib/matches.mjs'],
   ['FORFEIT_WHYS', C.FORFEIT_WHYS, ['abandon', ...SETUP_WHYS], 'lib/matches.mjs'],
   ['VOID_WHYS', C.VOID_WHYS, ['noshow', 'noancient', 'stale', 'maxseq'], 'lib/matches.mjs'],
-  ['MATCH_MODES', C.MATCH_MODES, [...RULED_MODES, 'ranked'], 'lib/matches.mjs'],
+  ['MATCH_MODES', C.MATCH_MODES, ['casual', 'ranked'], 'lib/matches.mjs'],
   ['HISTORY_WHYS', C.HISTORY_WHYS, [...LOG_WHYS, ...SETUP_WHYS, 'ruled'], 'lib/ranked.mjs'],
   ['CONFIG_FLAGS', C.CONFIG_FLAGS, ['ranked', 'chat', 'dm', 'chatRead'], 'lib/config.mjs'],
   ['CHAT_READ_MODES', C.CHAT_READ_MODES, ['all', 'accounts', 'none'], 'lib/chat.mjs'],
@@ -99,7 +94,6 @@ export function rulesParams(limits = C.LIMITS, rings = S.RINGS) {
       ancients: [...C.ANCIENT_IDS],
       actionTypes: [...C.ACTION_TYPES],
       budgetFreeActions: [...C.BUDGET_FREE_ACTIONS],
-      modes: RULED_MODES,
       matchModes: [...C.MATCH_MODES],
       presenceStatuses: [...C.PRESENCE_STATUSES],
       claimWhys: [...C.CLAIM_WHYS],
