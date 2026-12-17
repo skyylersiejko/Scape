@@ -189,7 +189,7 @@ describe.skipIf(!DB_EMU)('matches/{mid}/head + actions/{key}', () => {
       await assertFails(upd(s.as(a), move(m, 1, a, b, { h: 'h'.repeat(17) })));
       await assertFails(upd(s.as(a), move(m, 1, b, b))); // action and head by b, written by a
       await assertFails(upd(s.as(a), move(m, 1, a, b, { headBy: b })));
-      await assertFails(upd(s.as(a), move(m, 1, b, b, { headBy: a }))); // the action by b, the head by a
+      await assertFails(upd(s.as(a), move(m, 1, b, b, { headBy: a, na: 1, nb: 0, ws: TS }))); // the action by b, the head by a with a's own counts
       await assertFails(upd(s.as(a), move(m, 1, a, b, { at: Date.now() - SKEW })));
       await assertFails(upd(s.as(a), move(m, 1, a, b, { at: Date.now() - SKEW, headAt: TS })));
       await assertFails(upd(s.as(a), move(m, 1, a, b, { at: TS, headAt: Date.now() + SKEW })));

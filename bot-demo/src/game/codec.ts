@@ -297,6 +297,8 @@ function check(state: unknown): void {
     list(d.actors, 'deadline.actors').forEach((a, i) => isPlayer(a, `deadline.actors[${i}]`));
     if (!has(PENDING_KINDS, d.kind)) fail('deadline.kind', `unknown kind ${JSON.stringify(d.kind)}`);
     num(d.at, 'deadline.at');
+    for (const key of ['since', 'windowAt'] as const) if (!absent(d[key])) num(d[key], `deadline.${key}`);
+    if (!absent(d.acted) && d.acted !== true) fail('deadline.acted', 'neither absent nor true');
   }
   if (!absent(s.pendingDiscard)) {
     const d = obj(s.pendingDiscard, 'pendingDiscard');
@@ -318,6 +320,7 @@ function check(state: unknown): void {
     const t = obj(c.timers, 'cfg.timers');
     for (const key of ['priority', 'blocks', 'early', 'pregame'] as const) num(t[key], `cfg.timers.${key}`, 0);
     num(c.abandonMs, 'cfg.abandonMs', 0);
+    for (const key of ['windowMs', 'windowShownMs'] as const) if (!absent(c[key])) num(c[key], `cfg.${key}`, 0);
   }
   if (!absent(s.v)) num(s.v, 'v');
 }

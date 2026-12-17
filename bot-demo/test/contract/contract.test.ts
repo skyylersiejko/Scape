@@ -134,6 +134,8 @@ describe('limits', () => {
       strictWasp: true,
       timers: { priority: 30_000, blocks: 30_000, early: 10_000, pregame: 60_000 },
       abandonMs: 90_000,
+      windowMs: 180_000,
+      windowShownMs: 165_000,
     });
     expect(onlineGameConfig()).toEqual(onlineGameConfig(LIMITS));
     expect(onlineGameConfig()).not.toBe(onlineGameConfig());

@@ -63,11 +63,12 @@ export function fnv1a64(text: string): string {
 
 export interface DigestOptions {
   /**
-   * Leave out the wall-clock fields, `startedAt` and `deadline.at`, so a local game
-   * replayed at another time gives the same digest (golden tests). Online clients
-   * compare timeless digests too, `digest(state, {timeless: true})` (CONTRACT.md §7):
-   * the writer computes `h` before the server stamps the move's `at`, so its deadline
-   * differs from the one peers get by replaying with that `at`.
+   * Leave out the wall-clock fields, `startedAt` and the deadline's times (`at`,
+   * `since`, `windowAt`), so a local game replayed at another time gives the same
+   * digest (golden tests). Online clients compare timeless digests too,
+   * `digest(state, {timeless: true})` (CONTRACT.md §7): the writer computes `h` before
+   * the server stamps the move's `at`, so its deadline, and the start of a turn window
+   * that the move opens, differ from what peers get by replaying with that `at`.
    */
   timeless?: boolean;
 }
@@ -83,7 +84,7 @@ function withoutClock(state: GameState): Record<string, unknown> {
   const deadline = copy.deadline;
   if (deadline !== null && typeof deadline === 'object') {
     const d: Record<string, unknown> = { ...(deadline as object) };
-    delete d.at;
+    for (const time of ['at', 'since', 'windowAt']) delete d[time];
     copy.deadline = d;
   }
   return copy;

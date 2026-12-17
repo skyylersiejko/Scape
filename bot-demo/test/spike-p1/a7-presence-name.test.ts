@@ -75,9 +75,10 @@ describe.skipIf(!DB_EMU || !AUTH_EMU)('A7 presence names and onDisconnect', () =
     await s.put(`profiles/${p.uid}`, null);
     expect(await drop(p)).toMatchObject({ on: false, n: p.name, st: 'lobby' });
     goOnline(p.c.db);
-    // Arming again and an {on, at} update never look at n; a full set does.
+    // Arming again never looks at n. Going online does, also without writing it: the
+    // real rules check the name of an online row (test/rules/presence.test.ts).
     expect(await arm(p)).toBe('ok');
-    expect(await p.c.update({ [`${p.path}/on`]: true, [`${p.path}/at`]: TS })).toBe('ok');
+    expect(await p.c.update({ [`${p.path}/on`]: true, [`${p.path}/at`]: TS })).toBe('denied');
     expect(await online(p, p.name)).toBe('denied');
     expect(await online(p, 'Guest-1111')).toBe('ok');
     expect(await drop(p)).toMatchObject({ on: false, n: 'Guest-1111', st: 'lobby' });

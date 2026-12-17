@@ -4,7 +4,7 @@
 // A finished ranked game is applied once, in one update that creates the match's
 // result/applied and moves both ratings. Everything here that belongs to it asks
 // for exactly that: applied is missing on root and there on NR.
-import { ADMIN, AUTH, CFG, DAY, IS_NOW, IS_NUMBER, LOGGED, MID, NAME, NEW, NOOP_DELETE, NR, OLD, OTHER_FALSE, POSTER, RBAN, and, or, queryFirst, queryLast, tern } from './expr.mjs';
+import { ADMIN, AUTH, CFG, CFGN, DAY, IS_NOW, IS_NUMBER, LOGGED, MID, NAME, NEW, NOOP_DELETE, NR, OLD, OTHER_FALSE, POSTER, RBAN, and, or, queryFirst, queryLast, tern } from './expr.mjs';
 import { queueRules } from './lobby.mjs';
 
 /** One field of match m before this update, and after it. m is an expression for a match id. */
@@ -29,8 +29,9 @@ const HAS_MID = and("newData.child('m').isString()", `${NEW('m')}.matches(${MID}
 const COUNTED_TODAY = and(`${NEW('d')} === ${DAY}`, `${NEW('n')} === ${tern(`${OLD('d')} === ${DAY}`, `${OLD('n')} + 1`, '1')}`);
 const IS_STRING = { '.validate': 'newData.isString()' };
 
-/** x may still play ranked today. Also for the ranked meta rule. */
-export const capOk = (x) => or(`root.child('ratings/' + ${x} + '/dd').val() !== ${DAY}`, `root.child('ratings/' + ${x} + '/dn').val() < ${CFG('limits/rankedPerDay')}`);
+/** x may still play ranked today. Also for the ranked meta rule. Without the limit nobody may, also who hasn't played yet. */
+export const capOk = (x) =>
+  and(CFGN('limits/rankedPerDay'), or(`root.child('ratings/' + ${x} + '/dd').val() !== ${DAY}`, `root.child('ratings/' + ${x} + '/dn').val() < ${CFG('limits/rankedPerDay')}`));
 
 /** mm/r/{uid} = {at, v, r, claim?}: the ranked queue, the casual one with conditions. */
 export function rankedQueueRules(p) {
@@ -59,6 +60,7 @@ export function rankedQueueRules(p) {
           `${NEW('r')} === root.child('ratings/' + $uid + '/r').val()`,
           `${NEW('at')} === now`,
           capOk('$uid'),
+          CFGN('limits/maxOpenDisputes'),
           or("!root.child('rk/dz/' + $uid + '/n').exists()", `root.child('rk/dz/' + $uid + '/n').val() < ${CFG('limits/maxOpenDisputes')}`),
           `!${RBAN('$uid')}`,
         ),
@@ -152,7 +154,8 @@ function gamesRules() {
   return {
     $x: {
       $y: {
-        '.read': and(AUTH, or('auth.uid === $x', 'auth.uid === $y')),
+        // Admins too: whoever rules on a match applies it, and needs both counts for that.
+        '.read': and(AUTH, or('auth.uid === $x', 'auth.uid === $y', ADMIN)),
         '.write': and(AUTH, 'newData.exists()', HAS_MID, ranked(m), pairOf(m, '$x', '$y'), applying(4, m)),
         '.validate': and("newData.hasChildren(['d', 'n', 'm'])", COUNTED_TODAY),
         d: IS_NUMBER,
@@ -175,7 +178,7 @@ function openDisputesRules() {
         'newData.exists()',
         or(
           and("!newData.hasChild('log')", HAS_MID, playerOf(m, '$uid'), firstDispute(3, m), `${NEW('n')} === ${tern("data.child('n').exists()", `${OLD('n')} + 1`, '1')}`),
-          and(ADMIN, "newData.child('n').isNumber()", `${NEW('n')} >= 0`, LOGGED(3, "'dz'", '$uid')),
+          and(ADMIN, "newData.child('n').isNumber()", `${NEW('n')} >= 0`, LOGGED(3, "'dz'", '$uid', 'n')),
         ),
       ),
       '.validate': "newData.hasChildren(['n', 'm'])",

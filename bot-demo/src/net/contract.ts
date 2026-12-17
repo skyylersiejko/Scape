@@ -1683,7 +1683,8 @@ export function otherPlayer(meta: Pick<MatchMeta, 'a' | 'b'>, uid: Uid): Uid | '
  * The online GameState.cfg. Both peers must build the genesis with exactly
  * this value, because it is part of the state and of its digest. With LIMITS
  * it equals reduce-a's defaultGameConfig(true) (game/pending.ts); with
- * TEST_LIMITS every timer shrinks with the rules' windows.
+ * TEST_LIMITS every timer shrinks with the rules' windows. The turn window is
+ * in it, so the engine and the replay know how long a player may keep the turn.
  */
 export function onlineGameConfig(limits: Limits = LIMITS): GameConfig {
   return {
@@ -1696,6 +1697,8 @@ export function onlineGameConfig(limits: Limits = LIMITS): GameConfig {
       pregame: limits.ancientMs,
     },
     abandonMs: limits.abandonMs,
+    windowMs: limits.windowMs,
+    windowShownMs: limits.windowShownMs,
   };
 }
 

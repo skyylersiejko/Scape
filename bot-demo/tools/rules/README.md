@@ -44,7 +44,7 @@ The generator is plain Node 24 with no dependencies. It imports the two contract
 | `lib/chat.mjs` | `chat`, `mchat`, `dm` |
 | `lib/mod.mjs` | `mod/s`, `mod/rb`, `mod/reports`, `mod/log` |
 
-- **A module** exports one function per name, `xxxRules(p)`, which returns that node's rules as a plain object. It reads no files and knows no other module, with one exception: `ranked.mjs` takes the claim slot of `mm/r` from the one of `mm/q`.
+- **A module** exports one function per name, `xxxRules(p)`, which returns that node's rules as a plain object. It reads no files and knows no other module, with two exceptions: `ranked.mjs` takes the claim slot of `mm/r` from the one of `mm/q`, and `matches.mjs` takes `capOk` from `ranked.mjs`.
 - **`rules.mjs`** calls them in the order of `TOP_LEVEL_NAMES` (`contract.ts`). A name without a module stops the build, and so does a module without a name. It puts `mm` and `mod` together from two modules each, and adds the delete of a lock that is already gone to `active`.
 - **`p`** has the limits, the ring sizes, formats (`p.re`), word lists (`p.vocab`), query caps and lengths. Some words have a rule of their own, such as each claim reason. When the contract adds or drops one of those, `params.mjs` stops the build and names the module that needs a new branch.
 - **`buildRules({limits, rings})`** uses the production values by default. Tests pass `TEST_LIMITS` and `TEST_RINGS`.
@@ -58,6 +58,7 @@ The generator is plain Node 24 with no dependencies. It imports the two contract
 - **Who, when and whether belong on the row.** A field's own `.validate` runs only when that field is written. In a row that can be overwritten, a client leaves a field out and keeps the old author, name or time. Check it in the row's `.write` or `.validate`, as `newData.child('by').val() === auth.uid`. The one exception is lobby presence (see the onDisconnect finding).
 - **Every object asks for its children and refuses the rest:** `newData.hasChildren([…])` in its `.validate`, in every branch, and `$other: OTHER_FALSE`. Without the first it takes a string of any length in place of the object.
 - **A parent's `.write` covers everything below it.** A part with a `.write` of its own is refused by name in the `.write` above: `!newData.hasChild('rv')`.
+- **No priorities.** Any node can carry one beside its value, a text of any length that `val()`, `hasChildren()` and `$other` don't show. `rules.mjs` refuses them on every writable node; modules add nothing.
 - **Write-once, no deletes.** `.validate` doesn't run on a delete, so a node whose existence matters asks for `!data.exists()` and `newData.exists()` in `.write`.
 - **Server time.** Every `at` equals `now`, and deadlines compare `now` with stored server times.
 - **Deletes and onDisconnect writes never look at the provider or at `email_verified`.** A token that changes while such a write is armed must not make it fail when it fires.
@@ -147,6 +148,8 @@ Each suite loads its rules into a namespace of its own, `<prefix>-<suite>`, and 
 | `s.put`, `s.patch`, `s.get` | the owner's hand, past the rules |
 | `seedMatch`, `move`, `logClaim`, `presenceValue`, `upd`, `uid`, `cast`, `newMid`, … | matches and moves, fresh ids |
 
+Two more files are shared: `ranked-world.ts` (players with ratings, ranked matches at every stage) and `social-world.ts` (`openSocial`, `bentRows`, `byField`, `refusesThenTakes`, `raw` for requests that the SDK would never send).
+
 - The emulator's `now` is real time. A deadline test seeds old times through `s.put` or really waits.
 - A client-clock value is offset by ±1000 ms, never 0, so it can't equal `now` by accident.
 - Where a refusal is the point, show in the same test that the right writer, token or value passes. Otherwise a typo in the update looks like a rule that works.
@@ -158,6 +161,15 @@ Each suite loads its rules into a namespace of its own, `<prefix>-<suite>`, and 
 | `default-deny` | everything not listed; containers; lists without their query; every Phase 1 area for strangers, other players and tokens that don't qualify |
 | `partial-writes` | rows of a match, the lobby and the queue, written field by field |
 | `presence`, `queue`, `pairing`, `setup`, `moves`, `match-presence`, `result` | the lobby, the casual queue and the match, path by path |
+| `head-v2`, `final-v2`, `noancient` | the action budget and the turn window; when a result is final; the ranked forfeit for not picking an Ancient |
+| `accounts` | usernames, profiles and inboxes |
+| `ranked-queue`, `ranked-pair` | who may queue for ranked, and the pairing with its frozen ratings, stakes and limits |
+| `apply`, `wallet`, `leaderboard` | the rating change of a match, once and whole, with a property test; SP; the season's board |
+| `ranked-dispute`, `disputes`, `ruling` | disputes, their records and reviews, an admin's ruling, and the whole way by the players themselves |
+| `social-rings`, `social-lobby`, `social-mchat`, `social-dm` | the three chats: numbers, slots, field-by-field writes, two writers at once, and what each chat asks for besides |
+| `social-friends`, `social-limits`, `social-reports`, `social-modlog` | friends and blocks; gaps, daily limits and slow mode; reports with their evidence; mutes, bans, deletions and the log |
+| `social-reads`, `social-who`, `social-text` | who reads what by which query; 22 acts by 13 kinds of people; every character of a message against `TEXT_RE` |
+| `social-production`, `social-priority` | the committed file with the launch values and the real ring sizes; priorities |
 
 ## Changing a rule
 
@@ -174,14 +186,14 @@ A **new top-level name** also goes into `TOP_LEVEL_NAMES` of `contract.ts` and i
 
 On the emulator, an armed `onDisconnect().update(…)` is checked child by child when it is armed: first `{on: false}`, then `{at}`, each merged with the stored row.
 
-- **update().** A row rule that reads a sibling (`newData.child('at').val() === now`, or `hasChildren([...])` on a row that doesn't exist yet) denies the armed update. The presence client arms `update({on: false, at})` before its first `set()`. Lobby presence therefore never compares two fields of the row, checks the name on the field `n` alone, and accepts the fragment `{on: false, at}`. When the update fires, it merges with the stored row and keeps `n` and `st`.
+- **update().** A row rule that reads a sibling (`newData.child('at').val() === now`, or `hasChildren([...])` on a row that doesn't exist yet) denies the armed update. The presence client arms `update({on: false, at})` before its first `set()`. Lobby presence therefore accepts the fragment `{on: false, at}`, and on a row that is online a write that moves only `at`, whatever its name. When the update fires, it merges with the stored row and keeps `n` and `st`.
 - **set().** An armed `onDisconnect().set(…)` is checked as one value. Match presence keeps `at === now` on the row, because the abandon clock depends on it, so its client must arm `set()`.
 
-A fired onDisconnect write that fails its rules is dropped silently. That is why no presence rule reads anything that can change during a session.
+A fired onDisconnect write that fails its rules is dropped silently. That is why nothing that the fired write needs can change during a session.
 
 ## Checks that back each other up
 
-In Phase 0 a mutation check weakened each rule term of presence, the queue, `active` and `matches` in turn. A test caught every one except these, which another term also enforces, so no test can tell the two apart. Keep both.
+Mutation checks weakened every condition of the rules in turn (Phase 0: the lobby and the match; Phase 1: everything, about 3,500 weakened versions). A test caught every one except these, which another term also enforces, so no test can tell the two apart. Keep both.
 
 | Term | Also enforced by |
 |---|---|
@@ -194,3 +206,31 @@ In Phase 0 a mutation check weakened each rule term of presence, the queue, `act
 | claim slot and lock: `NR meta/a === auth.uid` | meta must be created in the same update, by `a` |
 | claim: `seq === NR head/seq` | the only new action an update can write is at `KEY(NR head/seq)` |
 | head: `claimAbandon` needs `ABANDON_OK` | the `abandon` claim it must carry needs `ABANDON_OK` |
+| claim slot of `mm/r`, `rk/pend`: the same terms as `mm/q` and `active` above | meta, in the same way |
+| meta: `!data.exists()` | the claim slots: no root meta of that id |
+| meta: `ranked` with the ranked fields, never without | `rk/pend`: the NR meta is ranked; the meta's `.validate` |
+| the word lists of `mode`, `why` and `k` on the field | the `.write` of the row names each word |
+| head: no claim while `toAct` is set | claim: NR `head/toAct` is empty |
+| head: a timeout needs somebody else who is to move | a finished game has a result; whoever is to move may do anything anyway |
+| action, claim: the writer is a player of the match | the head; `w === auth.uid` |
+| claim: `seq` is at least 1 and its action is new | the only new action is at NR `head/seq` |
+| FINAL and `applied`: there is a claim | its fields and its `ok` don't exist without one |
+| `applied`, `ratings`, `history`, `wallet`, `rk/pair`: the match is ranked | each other |
+| `history`: write-once, nothing applied before, never `ruled` for nobody | `applied` is new; no apply after a ruling for nobody |
+| `wallet`: `fw` is a whole number from 0 up | it is today or the old value |
+| `usernames`: an email account, its own uid, no profile yet | `profiles` |
+| `rk/dz`, `rk/pz`, dispute record: the writer is a player of the match | only a player has a dispute |
+| `rk/pz`: no marker and no dispute yet | `rk/dz`, and the locks: the two can't meet again before |
+| ruling, `rk/dz`, review: an admin, who is also the log entry's `by` | `mod/log` |
+| review: the record exists | the row's required fields |
+| `auth != null`, type and `/config` guards, `limitToLast !== null` | without them the next term is an error, which refuses |
+| a name in a row's `hasChildren`; a field's own rule for `by`, `at`, `n`, `s`, `mu`, `until` | the row compares that field |
+| chat head: `s` is the old one + 1; head and slot: the two players or friends | the other one of the two |
+| `friends`: the writer and both requests | the row of the other direction |
+| `BUMPED`: the old stamp isn't from this millisecond, for `fr`, `blk`, `rep` | the stamp's `x` is this row, which is new (in the chats nothing else does it; tested) |
+| `rate`: the list of kinds | other kinds have no limits |
+| text: at least one character; `st` on the field: staff | `TEXT_RE`; the row |
+| `mod/s`: nobody mutes itself | nobody mutes an admin, only an admin a mod |
+| reports: the format of `lo` and `hi`; that they, or the match, name `tgt` | they equal the writer or `tgt`; the stored message is by `tgt` |
+| reports and log: the lists of kinds and acts, the length of `q` | each branch names its own; `q` equals a stored text |
+| log: the slot of a deletion, the format of a dispute key | the stored message; the record must exist |
