@@ -24,6 +24,7 @@
     "../window/**/*.ts",
     "../social/**/*.ts",
     "../ranked-queue/**/*.ts",
+    "../reconnect/**/*.ts",
     "../../../src/vite-env.d.ts"
   ]
 }

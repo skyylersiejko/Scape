@@ -1,6 +1,0 @@
-{
-  // Type-checks this suite with the harness's settings: npx tsc -p test/e2e/reconnect. Once
-  // "../reconnect/**/*.ts" is in ../lib/tsconfig.json, npm run typecheck covers it and this file can go.
-  "extends": "../lib/tsconfig.json",
-  "include": ["../lib/**/*.ts", "../mp/**/*.ts", "./**/*.ts", "../../net/account-emulator.ts", "../../../src/vite-env.d.ts"]
-}

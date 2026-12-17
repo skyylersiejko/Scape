@@ -192,9 +192,9 @@ describe('OnlineMatchScreen with chrome items', () => {
   });
 });
 
-it('without items the screen is the board and the away banner, and only it listens', async () => {
+it('without items the screen is only the board, and only it listens', async () => {
   open();
   await boardOpens();
-  expect([...$('#online-match')!.children].map((child) => child.id)).toEqual(['fake-game', 'match-opponent-away']);
+  expect([...$('#online-match')!.children].map((child) => child.id)).toEqual(['fake-game']);
   expect(state.session!.listeners.size).toBe(1);
 });
