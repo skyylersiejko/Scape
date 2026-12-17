@@ -116,7 +116,7 @@ export class WillowDriver {
   private playerWaitTimeoutId: ReturnType<typeof setTimeout> | null = null;
   waitingOnPlayer = false;  // bot is waiting for player to pass priority
   // Guard so only one stack-priority loop drives the stack at a time.
-  stackLoopRunning = false;
+  private stackLoopRunning = false;
 
   // Player inactivity auto-pass timer
   private playerInactivityTimerId: ReturnType<typeof setTimeout> | null = null;
@@ -178,9 +178,70 @@ export class WillowDriver {
     this.stop();
   }
 
+  // ── What the game waits on ──────────────────────────────────────────────────
+
+  /**
+   * The screen took in `newState` the way master's setState took a new one: start
+   * whatever the game waits on now (a final-blow window, Willow's turn or blocks, the
+   * stack, the player's own clock). Safe to call again: each flow runs once.
+   */
+  schedule(newState: GameState): void {
+    const myUid = this.ctl.viewerUid;
+    if (newState.winner) {
+      this.settlePlayerWait('acted');
+      this.clearPriorityCountdown();
+      return;
+    }
+
+    // FINAL BLOW (the owner's 0 WP rules): while a window is open the turn stands
+    // still. Only the window's own flows run: the striker's choice on its empty
+    // stack (the player's popup and wait, U3; Willow's strike, W2), then the one
+    // stack loop for both players (W1).
+    if (finalBlowStriker(newState) !== null) {
+      this.armFinalBlowWindow();
+      return;
+    }
+
+    if (!this.botRunning && !this.waitingOnPlayer && !this.stackLoopRunning) {
+      this.maybeBotTurn();
+    }
+
+    // Anything on the stack is driven by the one stack-priority loop, on either
+    // turn. The loop is idempotent, so calling it here is the only entry point
+    // needed — this replaces the two separate schedulers that used to race.
+    if (newState.stack.length > 0 && !this.stackLoopRunning &&
+        !this.botRunning && !this.waitingOnPlayer) {
+      void this.driveStackPriority();
+      return;
+    }
+
+    // If player's combat blocks step: trigger bot blocking
+    if (!this.botRunning && !this.waitingOnPlayer && !this.stackLoopRunning &&
+        newState.currentTurn === myUid &&
+        newState.phase === 'combat' && newState.combatStep === 'blocks') {
+      void this.botDeclareBlockersAndAdvance();
+      return;
+    }
+
+    // Bot briefly holds priority during the player's turn (e.g. after ancient use)
+    // with nothing on the stack — hand it back after a beat.
+    if (!this.botRunning && !this.waitingOnPlayer && !this.stackLoopRunning &&
+        newState.currentTurn === myUid &&
+        newState.priorityPlayer !== myUid &&
+        newState.combatStep !== 'blocks' &&
+        newState.stack.length === 0) {
+      this.botAutoPassPriority();
+      return;
+    }
+
+    // Start turn timer when player has priority on their own turn
+    // (handles both auto-advance for replenish/draw and 30s inactivity for other phases)
+    this.startPlayerInactivityTimer();
+  }
+
   // ── Bot AI ──────────────────────────────────────────────────────────────────
 
-  maybeBotTurn(): void {
+  private maybeBotTurn(): void {
     if (this.ui.gameState.currentTurn !== BOT_UID) return;
     // W1: no turn moves while a final-blow window is open (its own flows run).
     if (this.ui.gameState.winner || finalBlowStriker(this.ui.gameState) !== null) return;
@@ -474,7 +535,7 @@ export class WillowDriver {
    * Safe to call unconditionally — it clears any previous clock and returns without
    * arming one when it is not the player's window to hold.
    */
-  startPlayerInactivityTimer(): void {
+  private startPlayerInactivityTimer(): void {
     this.clearPlayerInactivityTimer();
     const gs = this.ui.gameState;
     const myUid = this.ctl.viewerUid;
@@ -651,7 +712,7 @@ export class WillowDriver {
    * one stack loop drives priority for both players (W1). Safe to call again:
    * each flow runs once.
    */
-  armFinalBlowWindow(): void {
+  private armFinalBlowWindow(): void {
     if (this.isHalted()) return;
     const gs = this.ui.gameState;
     const striker = finalBlowStriker(gs);
@@ -752,7 +813,7 @@ export class WillowDriver {
   }
 
   // During player's attack, bot declares blockers then advances combat
-  async botDeclareBlockersAndAdvance(): Promise<void> {
+  private async botDeclareBlockersAndAdvance(): Promise<void> {
     if (this.botRunning) return;
     this.botRunning = true;
     try {

@@ -1,0 +1,276 @@
+// WillowDriver without a page (Phase 1, willow-driver): Willow's turn, the waits for the
+// player, pause, the watchdog, her final blow, and the end of a game, on a fake screen.
+// This file runs in plain node on purpose: the driver must never need the DOM.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CardInstance, GameState } from '../../../src/types';
+import type { GameAction } from '../../../src/game/actions/types';
+import { ANCIENTS } from '../../../src/game/constants';
+import { getPlayerState, makeInstance } from '../../../src/game/engine';
+import { LocalBotController } from '../../../src/match/LocalBotController';
+import { GameClock } from '../../../src/match/local/clock';
+import { BOT_UID } from '../../../src/match/local/WillowDriver';
+import type { ApplyMode, WillowDriver, WillowUi } from '../../../src/match/local/WillowDriver';
+import { BOT, HUMAN, T, genesis, withPlayer } from './fakes';
+
+/**
+ * The least a screen has to be: it holds the state it last took in, takes the
+ * notification of each move as it was asked to (set, commit or quiet), and writes down
+ * what it is told to show.
+ */
+class FakeScreen implements WillowUi {
+  gameState: GameState;
+  gamePhase: WillowUi['gamePhase'] = 'playing';
+  gamePaused = false;
+  breakpointHitPhase: string | null = null;
+  readonly clock = new GameClock();
+  readonly driver: WillowDriver;
+  /** Every move made through this screen, with the time it was made. */
+  readonly moves: Array<{ by: string; t: GameAction['t']; ok: boolean; at: number }> = [];
+  /** Whose turn each turn popup announced. */
+  readonly turnPopups: string[] = [];
+  private mode: ApplyMode = 'set';
+
+  constructor(readonly ctl: LocalBotController) {
+    this.gameState = ctl.state;
+    ctl.subscribe(() => {
+      if (this.mode === 'quiet') return;
+      this.gameState = ctl.state;
+      if (this.mode === 'set') this.driver.schedule(this.gameState);
+    });
+    this.driver = ctl.startWillow(this, this.clock);
+  }
+
+  matchOver(gs: GameState): boolean { return !!gs.winner || !!gs.aborted; }
+  isOwnWindowOnEmptyStack(gs: GameState): boolean {
+    return gs.finalBlow?.uid === HUMAN && gs.stack.length === 0 && !this.matchOver(gs);
+  }
+  actAs(uid: string, action: GameAction, mode: ApplyMode): boolean {
+    const outer = this.mode;
+    this.mode = mode;
+    const { ok } = this.ctl.actNow(action, uid);
+    this.mode = outer;
+    this.moves.push({ by: uid, t: action.t, ok, at: Date.now() - T });
+    return ok;
+  }
+  act(action: GameAction, mode: ApplyMode = 'set'): boolean { return this.actAs(HUMAN, action, mode); }
+  commit(): void { this.gameState = this.ctl.state; }
+  render(): void {}
+  updateTimerDisplay(): void {}
+  showTurnPopupFor(gs: GameState): void { this.turnPopups.push(gs.currentTurn); }
+  showUnshownPopup(): void {}
+  /** The player passes, where a wait is open for them (all these tests need of a pass). */
+  handlePassPriority(): void { this.driver.settlePlayerWait('passed'); }
+
+  /** The pause button, as the game screen does it. */
+  pause(): void {
+    this.gamePaused = true;
+    this.driver.clearPlayerInactivityTimer();
+    this.driver.haltPlayerWaitClock();
+    this.driver.clearPriorityCountdown();
+  }
+  resume(): void {
+    this.gamePaused = false;
+    this.driver.resumeAfterHalt();
+  }
+  by(uid: string): string[] { return this.moves.filter((m) => m.by === uid && m.ok).map((m) => m.t); }
+}
+
+const cards = (defId: string, owner: string, n: number, from: number): CardInstance[] =>
+  Array.from({ length: n }, (_, i) => makeInstance(defId, owner, `c${from + i}`));
+
+/** Both Ancients chosen through the reducer, then (test setup) `turn` at `phase` with priority, both hands and boards empty. */
+function table(turn: string, phase: GameState['phase']): GameState {
+  const ctl = new LocalBotController(genesis(), HUMAN, { now: () => T });
+  ctl.actNow({ t: 'selectAncient', defId: 'nest_of_swarm' });
+  ctl.actNow({ t: 'selectAncient', defId: 'misty_isle' }, BOT);
+  let s: GameState = { ...ctl.state, currentTurn: turn, priorityPlayer: turn, phase, combatStep: 'none' };
+  for (const uid of [HUMAN, BOT]) s = withPlayer(s, uid, (ps) => ({ ...ps, hand: [], battlefield: [] }));
+  return s;
+}
+
+function open(state: GameState): FakeScreen {
+  return new FakeScreen(new LocalBotController(state, HUMAN, { now: () => Date.now() }));
+}
+
+/** The player's turn, an Ignite on Willow just cast, and Willow's think time and pass behind it: their own wait is open. */
+async function playerWaitingOnStack(): Promise<FakeScreen> {
+  const s = withPlayer(table(HUMAN, 'play1'), HUMAN, (ps) => ({ ...ps, hand: cards('ignite', HUMAN, 1, 9000) }));
+  const ui = open(s);
+  expect(ui.act({ t: 'playCard', cardId: 'c9000', target: 'opponent' })).toBe(true);
+  await vi.advanceTimersByTimeAsync(1200);
+  expect(ui.by(BOT)).toEqual(['passPriority']);
+  expect(ui.driver.playerWait?.kind).toBe('stack');
+  return ui;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: T });
+  vi.spyOn(Math, 'random').mockReturnValue(0.5);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+describe('WillowDriver: Willow plays', () => {
+  it('runs in plain node', () => {
+    expect(typeof document).toBe('undefined');
+  });
+
+  it('plays her turn to the end, waits for the player before damage, and hands the turn over', async () => {
+    // Her deck holds only Cancels, which she keeps for an answer: what she draws changes nothing.
+    let s = withPlayer(table(BOT, 'replenish'), BOT, (ps) => ({
+      ...ps, hand: cards('landscape', BOT, 1, 9100), battlefield: cards('merfolk', BOT, 1, 9200), deck: cards('cancel', BOT, 5, 9400),
+    }));
+    s = { ...s, p2TurnCount: 2, turnNumber: 4 };
+    const ui = open(s);
+    const wp = getPlayerState(s, HUMAN).willPower;
+    ui.driver.schedule(ui.gameState);
+    expect(ui.driver.botRunning).toBe(true);
+    // Her draw, her landscape and her attack; then the player's window before damage.
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(ui.by(BOT).slice(0, 4)).toEqual(['advancePhase', 'advancePhase', 'playCard', 'advancePhase']);
+    expect(ui.by(BOT)).toContain('declareAttackers');
+    expect(ui.driver.playerWait?.kind).toBe('predamage');
+    expect(ui.driver.waitingOnPlayer).toBe(true);
+    expect(getPlayerState(ui.ctl.state, HUMAN).willPower).toBe(wp);
+    ui.handlePassPriority();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(getPlayerState(ui.ctl.state, HUMAN).willPower).toBeLessThan(wp);
+    expect(ui.ctl.state.currentTurn).toBe(HUMAN);
+    expect(ui.turnPopups).toEqual([HUMAN]);
+    expect(ui.driver.botRunning).toBe(false);
+    // What the screen took in is the live state again once her quiet moves are over.
+    expect(ui.gameState).toBe(ui.ctl.state);
+  });
+
+  it('picks her Ancient at random, as a quiet move: live at once, not yet what the screen took in', () => {
+    vi.mocked(Math.random).mockReturnValue(0.999);
+    const ui = open(genesis());
+    const shown = ui.gameState;
+    ui.driver.pickAncient();
+    expect(getPlayerState(ui.ctl.state, BOT).ancient?.defId).toBe(ANCIENTS[ANCIENTS.length - 1]);
+    expect(ui.gameState).toBe(shown);
+  });
+
+  it('strikes her final blow after her think time, and the blow decides the game', async () => {
+    let s = withPlayer(table(BOT, 'play1'), BOT, (ps) => ({
+      ...ps, willPower: 0, hand: cards('ignite', BOT, 1, 9300), battlefield: cards('landscape', BOT, 1, 9200),
+    }));
+    s = withPlayer(s, HUMAN, (ps) => ({ ...ps, willPower: 2 }));
+    s = { ...s, finalBlow: { uid: BOT_UID, both: false } };
+    const ui = open(s);
+    ui.driver.schedule(ui.gameState);
+    await vi.advanceTimersByTimeAsync(1199);
+    expect(ui.by(BOT)).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(ui.by(BOT)).toEqual(['sacrificeLandscape', 'playCard']);
+    // She passes over her own blow; the player may answer, and passes.
+    await vi.advanceTimersByTimeAsync(1200);
+    expect(ui.driver.playerWait?.kind).toBe('stack');
+    ui.handlePassPriority();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ui.ctl.state.winner).toBe(BOT);
+    expect(ui.ctl.state.endReason).toBe('finalBlow');
+  });
+});
+
+describe('WillowDriver: waiting for the player', () => {
+  it('gives the player 30 s over a stack, then claims their timeout', async () => {
+    const ui = await playerWaitingOnStack();
+    expect(ui.driver.waitingOnPlayer).toBe(true);
+    expect(ui.driver.priorityTimerOwner).toBe('you');
+    expect(ui.driver.priorityTimerEndMs).toBe(Date.now() + 30_000);
+    const wp = getPlayerState(ui.ctl.state, BOT).willPower;
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(ui.ctl.state.stack).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(ui.by(HUMAN)).toEqual(['playCard', 'claimTimeout']);
+    expect(ui.ctl.state.stack).toEqual([]);
+    expect(getPlayerState(ui.ctl.state, BOT).willPower).toBeLessThan(wp);
+    expect(ui.driver.waitingOnPlayer).toBe(false);
+  });
+
+  it('a pause keeps what was left of the wait, however long it lasts', async () => {
+    const ui = await playerWaitingOnStack();
+    await vi.advanceTimersByTimeAsync(10_000);
+    ui.pause();
+    expect(ui.driver.isHalted()).toBe(true);
+    expect(ui.driver.priorityTimerEndMs).toBeNull();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(ui.ctl.state.stack).toHaveLength(1);
+    expect(ui.by(HUMAN)).toEqual(['playCard']);
+    ui.resume();
+    expect(ui.driver.priorityTimerEndMs).toBe(Date.now() + 20_000);
+    await vi.advanceTimersByTimeAsync(19_999);
+    expect(ui.ctl.state.stack).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(ui.by(HUMAN)).toEqual(['playCard', 'claimTimeout']);
+  });
+
+  it.each([
+    ['a pause', (ui: FakeScreen) => { ui.gamePaused = true; }, (ui: FakeScreen) => { ui.gamePaused = false; }],
+    ['a phase stop', (ui: FakeScreen) => { ui.breakpointHitPhase = 'play1'; }, (ui: FakeScreen) => { ui.breakpointHitPhase = null; }],
+  ])('Willow sits still through %s and goes on afterwards', async (_name, stop, go) => {
+    const ui = open(table(BOT, 'replenish'));
+    stop(ui);
+    ui.driver.schedule(ui.gameState);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(ui.moves).toEqual([]);
+    go(ui);
+    ui.driver.resumeAfterHalt();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(ui.by(BOT).slice(0, 2)).toEqual(['advancePhase', 'advancePhase']);
+  });
+});
+
+describe('WillowDriver: with the game', () => {
+  it('its watchdog hands priority back when nothing drives Willow', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const ui = open({ ...table(HUMAN, 'play1'), priorityPlayer: BOT });
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect(warn).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1 + 1_500);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(ui.by(BOT)).toEqual(['passPriority']);
+    expect(ui.ctl.state.priorityPlayer).toBe(HUMAN);
+  });
+
+  it('the move that ends the game stops every clock and lets the open wait go', async () => {
+    const ui = await playerWaitingOnStack();
+    expect(ui.act({ t: 'concede' }, 'commit')).toBe(true);
+    expect(ui.driver.waitingOnPlayer).toBe(false);
+    expect(ui.driver.priorityTimerEndMs).toBeNull();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(ui.by(HUMAN)).toEqual(['playCard', 'concede']);
+  });
+
+  it('closing the controller in the middle of her turn ends it: nothing moves, nothing is left running', async () => {
+    const ui = open(withPlayer(table(BOT, 'replenish'), BOT, (ps) => ({ ...ps, hand: cards('landscape', BOT, 3, 9100) })));
+    ui.driver.schedule(ui.gameState);
+    await vi.advanceTimersByTimeAsync(1_100);
+    const before = ui.by(BOT);
+    expect(before.length).toBeGreaterThan(2);
+    ui.ctl.dispose();
+    expect(ui.driver.isHalted()).toBe(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(ui.by(BOT)).toEqual(before);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('does not start anything for a game that is already over', () => {
+    open({ ...table(HUMAN, 'play1'), winner: HUMAN, endReason: 'life' });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('a game has one driver: starting again ends the one before', () => {
+    const ui = open(table(HUMAN, 'play1'));
+    const second = ui.ctl.startWillow(ui, ui.clock);
+    expect(ui.driver.isHalted()).toBe(true);
+    expect(second.isHalted()).toBe(false);
+    expect(vi.getTimerCount()).toBe(1);  // one watchdog
+  });
+});

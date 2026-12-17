@@ -204,6 +204,7 @@ export class BotGameScreen {
       this.onlineTickId = setInterval(() => this.onlineTick(), ONLINE_TICK_MS);
     }
 
+    // Willow takes the other seat of a local game. Online there is no Willow.
     this.driver = this.local ? this.local.startWillow(this.willowUi(), this.clock) : null;
 
     this.render();
@@ -321,59 +322,9 @@ export class BotGameScreen {
       this.showTurnPopupFor(newState);
     }
 
-    if (newState.winner) {
-      this.driver?.settlePlayerWait('acted');
-      this.driver?.clearPriorityCountdown();
-      return;
-    }
-
-    // Online there is no bot to schedule and no local clock to start.
-    if (this.online) return;
-
-    // FINAL BLOW (the owner's 0 WP rules): while a window is open the turn stands
-    // still. Only the window's own flows run: the striker's choice on its empty
-    // stack (the player's popup and wait, U3; Willow's strike, W2), then the one
-    // stack loop for both players (W1).
-    if (finalBlowStriker(newState) !== null) {
-      this.driver!.armFinalBlowWindow();
-      return;
-    }
-
-    if (!this.botRunning && !this.waitingOnPlayer && !this.driver!.stackLoopRunning) {
-      this.driver!.maybeBotTurn();
-    }
-
-    // Anything on the stack is driven by the one stack-priority loop, on either
-    // turn. The loop is idempotent, so calling it here is the only entry point
-    // needed — this replaces the two separate schedulers that used to race.
-    if (newState.stack.length > 0 && !this.driver!.stackLoopRunning &&
-        !this.botRunning && !this.waitingOnPlayer) {
-      void this.driver!.driveStackPriority();
-      return;
-    }
-
-    // If player's combat blocks step: trigger bot blocking
-    if (!this.botRunning && !this.waitingOnPlayer && !this.driver!.stackLoopRunning &&
-        newState.currentTurn === myUid &&
-        newState.phase === 'combat' && newState.combatStep === 'blocks') {
-      void this.driver!.botDeclareBlockersAndAdvance();
-      return;
-    }
-
-    // Bot briefly holds priority during the player's turn (e.g. after ancient use)
-    // with nothing on the stack — hand it back after a beat.
-    if (!this.botRunning && !this.waitingOnPlayer && !this.driver!.stackLoopRunning &&
-        newState.currentTurn === myUid &&
-        newState.priorityPlayer !== myUid &&
-        newState.combatStep !== 'blocks' &&
-        newState.stack.length === 0) {
-      this.driver!.botAutoPassPriority();
-      return;
-    }
-
-    // Start turn timer when player has priority on their own turn
-    // (handles both auto-advance for replenish/draw and 30s inactivity for other phases)
-    this.driver?.startPlayerInactivityTimer();
+    // Locally, start whatever the game waits on now. Online there is no bot to schedule
+    // and no local clock to start.
+    this.driver?.schedule(newState);
   }
 
   /** True when any blocking modal/overlay is currently on screen. */
