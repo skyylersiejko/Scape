@@ -16,6 +16,7 @@ import {
   seedMatch,
   uid,
   upd,
+  waitFor,
   type Suite,
 } from './helpers';
 
@@ -307,6 +308,30 @@ describe.skipIf(!DB_EMU)('pairing: matches/{mid}/meta + mm/q claims + active loc
           [`active/${a}`]: null,
         }),
       );
+    });
+
+    it('a lock that is gone already may be "deleted" by anyone signed in, so it never refuses the update around it', async () => {
+      const { a, b, c } = cast();
+      await assertSucceeds(s.as(c).ref(`active/${a}`).remove());
+      await assertFails(s.anon().ref(`active/${a}`).remove());
+      const m = newMid();
+      await seedMatch(s, m, { a, b, stage: 'meta', at: { meta: Date.now() - 60_000 } });
+      await s.put(`active/${b}`, null);
+      await assertSucceeds(
+        upd(s.as(a), { [`matches/${m}/result/void`]: { why: 'stale', by: a, at: TS }, [`active/${a}`]: null, [`active/${b}`]: null }),
+      );
+    });
+
+    it('denied: that "delete" removing a lock after all, when it was armed for a disconnect before the lock was set', async () => {
+      const { a, b, c } = cast();
+      const db = s.as(c);
+      await assertSucceeds(db.ref(`active/${a}`).onDisconnect().remove());
+      await assertSucceeds(db.ref(`presence/${c}`).onDisconnect().update({ on: false, at: TS })); // tells when it has fired
+      const m = newMid();
+      await seedMatch(s, m, { a, b, stage: 'started' });
+      db.goOffline();
+      await waitFor(async () => ((await s.get(`presence/${c}/on`)) === false ? true : undefined));
+      expect(await s.get(`active/${a}`)).toBe(m);
     });
 
     it('denied: clear while the match is running, by an outsider, unauthenticated, or as an edit', async () => {

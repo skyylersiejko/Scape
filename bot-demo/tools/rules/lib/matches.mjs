@@ -21,6 +21,26 @@ const MB = `${M('meta/b')}.val()`;
 const PART = or(`${MA} === auth.uid`, `${MB} === auth.uid`);
 /** The participant who is not the writer (use only after PART). */
 const OTHER = tern(`${MA} === auth.uid`, MB, MA);
+const RANKED = `${M('meta/mode')}.val() === 'ranked'`;
+
+/**
+ * FINAL: nobody can dispute the claim any more. `at(sub)` is the node result/{sub}
+ * and `okOf(x)` result/ok/{x}: on root for a dispute, on the new tree for an apply.
+ * Each of its three ways is written once or grows with now, and a dispute only
+ * comes before them, so what is final stays final. No presence: the loser writes it.
+ */
+function final(p, at, okOf) {
+  const OPPONENT = tern(`${MA} === ${at('claim/by')}.val()`, MB, MA); // the claimer's
+  return and(
+    `${at('claim')}.exists()`,
+    `!${at('dispute')}.exists()`,
+    or(
+      ...p.vocab.finalAtOnceWhys.map((w) => `${at('claim/why')}.val() === '${w}'`),
+      `${okOf(OPPONENT)}.exists()`,
+      and(`${at('claim/at')}.isNumber()`, elapsed(`${at('claim/at')}.val()`, p.limits.disputeWindowMs)),
+    ),
+  );
+}
 
 export function matchesRules(p) {
   const L = p.limits;
@@ -291,55 +311,24 @@ function resultRules(p, ABANDON_OK) {
     ),
   );
 
-  // noreveal: both committed, I revealed, the opponent did not within revealMs of the later commit.
-  const CA = `${Mx('setup/c/', MA, '/at')}`;
-  const CB = `${Mx('setup/c/', MB, '/at')}`;
+  // Setup forfeits: the opponent stopped before the game began, and the writer wins.
+  const CA = Mx('setup/c/', MA, '/at');
+  const CB = Mx('setup/c/', MB, '/at');
+  const RA = Mx('setup/r/', MA, '/at');
+  const RB = Mx('setup/r/', MB, '/at');
+  // Both committed, I revealed, the opponent did not within revealMs of the later commit.
   const NOREVEAL = and(
     `${WHY} === 'noreveal'`,
-    `!${M('head')}.exists()`,
-    `${W} === auth.uid`,
-    "!newData.hasChild('seq')",
-    "!newData.hasChild('h')",
     `${CA}.isNumber()`,
     `${CB}.isNumber()`,
     `${Mx('setup/r/', 'auth.uid')}.exists()`,
     `!${Mx('setup/r/', OTHER)}.exists()`,
     elapsed(max2(`${CA}.val()`, `${CB}.val()`), L.revealMs),
   );
-
-  // FINAL (pre-write): a claim, no dispute, and the claimer's opponent O agreed,
-  // or the claim is a forfeit, or O has been offline for abandonMs, or O has
-  // been online for the whole confirmMs since the claim.
-  const CL = (f) => M(`result/claim/${f}`);
-  const O = tern(`${MA} === ${CL('by')}.val()`, MB, MA);
-  const POf = (f) => Mx('presence/', O, `/${f}`);
-  const FINAL = and(
-    `${M('result/claim')}.exists()`,
-    `!${M('result/dispute')}.exists()`,
-    or(
-      ...V.forfeitWhys.map((w) => `${CL('why')}.val() === '${w}'`),
-      `${Mx('result/ok/', O)}.exists()`,
-      and(`${POf('on')}.val() === false`, `${POf('at')}.isNumber()`, elapsed(`${POf('at')}.val()`, L.abandonMs)),
-      and(
-        `${POf('on')}.val() === true`,
-        `${POf('at')}.isNumber()`,
-        `${CL('at')}.isNumber()`,
-        elapsed(`${CL('at')}.val()`, L.confirmMs),
-        elapsed(`${POf('at')}.val()`, L.confirmMs),
-      ),
-    ),
-  );
-
-  // Voids (no contest), each from the writer's own state.
-  const RA = `${Mx('setup/r/', MA, '/at')}`;
-  const RB = `${Mx('setup/r/', MB, '/at')}`;
-  const NOSHOW = and(
-    `${WHY} === 'noshow'`,
-    `${NM}.child('setup/c/' + auth.uid).exists()`,
-    `!${Mx('setup/c/', OTHER)}.exists()`,
-    `${M('meta/at')}.isNumber()`,
-    elapsed(`${M('meta/at')}.val()`, L.noShowMs),
-  );
+  // Both revealed, I picked (perhaps in this update), the opponent did not within
+  // ancientMs of the later reveal. In a casual match that is a no contest, see the
+  // voids. In a ranked one both hands can be worked out by now, so a free way out
+  // would be a way to dodge a bad hand: the opponent loses.
   const NOANCIENT = and(
     `${WHY} === 'noancient'`,
     `${RA}.isNumber()`,
@@ -347,6 +336,24 @@ function resultRules(p, ABANDON_OK) {
     `${NM}.child('setup/anc/' + auth.uid).exists()`,
     `!${Mx('setup/anc/', OTHER)}.exists()`,
     elapsed(max2(`${RA}.val()`, `${RB}.val()`), L.ancientMs),
+  );
+  const FORFEIT = and(
+    `!${M('head')}.exists()`,
+    `${W} === auth.uid`,
+    "!newData.hasChild('seq')",
+    "!newData.hasChild('h')",
+    or(NOREVEAL, and(RANKED, NOANCIENT)),
+  );
+
+  const FINAL = final(p, (sub) => M(`result/${sub}`), (x) => Mx('result/ok/', x));
+
+  // Voids (no contest), each from the writer's own state.
+  const NOSHOW = and(
+    `${WHY} === 'noshow'`,
+    `${NM}.child('setup/c/' + auth.uid).exists()`,
+    `!${Mx('setup/c/', OTHER)}.exists()`,
+    `${M('meta/at')}.isNumber()`,
+    elapsed(`${M('meta/at')}.val()`, L.noShowMs),
   );
   const STALE = and(`${WHY} === 'stale'`, `${M('meta/at')}.isNumber()`, elapsed(`${M('meta/at')}.val()`, L.staleMatchMs));
   const MAXSEQ = and(`${WHY} === 'maxseq'`, `${M('head/seq')}.isNumber()`, `${M('head/seq')}.val() >= ${L.maxSeq}`);
@@ -364,7 +371,7 @@ function resultRules(p, ABANDON_OK) {
         "!newData.parent().child('void').exists()",
         "!newData.parent().child('dispute').exists()",
         "newData.child('why').isString()",
-        or(LOG_CLAIM, NOREVEAL),
+        or(LOG_CLAIM, FORFEIT),
       ),
       '.validate': "newData.hasChildren(['w', 'why', 'by', 'at'])",
       w: { '.validate': 'newData.isString()' },
@@ -392,7 +399,8 @@ function resultRules(p, ABANDON_OK) {
     },
     dispute: {
       $uid: {
-        // Either player, before a claim is final; never rate-limited in Phase 0.
+        // Either player, until a claim is final or an admin has ruled. Never
+        // rate-limited: who can't dispute must watch a false claim become final.
         '.write': and(
           AUTH,
           'auth.uid === $uid',
@@ -400,6 +408,7 @@ function resultRules(p, ABANDON_OK) {
           'newData.exists()',
           PART,
           "!newData.parent().parent().child('void').exists()",
+          `!${M('result/ruling')}.exists()`,
           not(FINAL),
         ),
         '.validate': "newData.hasChildren(['seq', 'why', 'at'])",
@@ -424,7 +433,7 @@ function resultRules(p, ABANDON_OK) {
         "!newData.parent().child('claim').exists()",
         "!newData.parent().child('dispute').exists()",
         "newData.child('why').isString()",
-        or(NOSHOW, NOANCIENT, STALE, MAXSEQ),
+        or(NOSHOW, and(not(RANKED), NOANCIENT), STALE, MAXSEQ),
       ),
       '.validate': "newData.hasChildren(['why', 'by', 'at'])",
       why: { '.validate': enumCheck(V.voidWhys) },

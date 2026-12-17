@@ -1,6 +1,7 @@
-// matches/{mid}/result (CONTRACT.md §4.9, §6.7): the casual result. The claim
-// rides on the ending move (or is a noreveal forfeit), the opponent's ok, the
-// dispute while the claim is not FINAL, and the no-contest voids.
+// matches/{mid}/result (CONTRACT.md §4.9, §6.7): the claim, which rides on the
+// ending move or is a noreveal forfeit, the opponent's ok, the dispute, and the
+// no-contest voids. In suites of their own: final-v2, noancient, and what only a
+// ranked match has (ranked-dispute, apply, ruling).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { claimPath, disputePath, okPath, voidPath } from '../../src/net/contract';
 import {
@@ -247,81 +248,15 @@ describe.skipIf(!DB_EMU)('matches/{mid}/result', () => {
     });
   });
 
-  describe('dispute/{uid}: allowed until the claim is FINAL', () => {
+  // When a claim is final, and so can't be disputed any more, is in final-v2.test.ts.
+  describe('dispute/{uid}', () => {
     const dispute = (why = 'digest', seq = 1) => ({ seq, why, at: TS });
-    /** A claim by a (game, w a) made `claimAgo` ms ago, with b's match presence. */
-    async function claimedBy(claimAgo: number, bPresence?: [boolean, number], extra: Record<string, unknown> = {}) {
-      const g = await match('started', { presence: bPresence ? { b: bPresence } : undefined });
-      await s.patch({
-        [`matches/${g.m}/head`]: { seq: 1, by: g.a, at: ago(claimAgo), toAct: '', h: dig('s1') },
-        [`matches/${g.m}/result/claim`]: { w: g.a, why: 'game', by: g.a, at: ago(claimAgo), seq: 1, h: dig('s1'), ...extra },
-      });
-      return g;
-    }
-
     it('allowed: mid-game with no claim, every dispute reason', async () => {
       for (const why of ['parse', 'illegal', 'digest', 'toAct', 'claim', 'reveal', 'start']) {
         const { b, m } = await match('started');
         await assertSucceeds(s.as(b).ref(disputePath(m, b)).set(dispute(why, 0)));
       }
     });
-
-    it('allowed: a fresh claim (no ok; the opponent online, offline only briefly, or never present)', async () => {
-      const g1 = await claimedBy(0, [true, ago(10 * L.confirmMs)]);
-      await assertSucceeds(s.as(g1.b).ref(disputePath(g1.m, g1.b)).set(dispute('claim')));
-      const g2 = await claimedBy(0, [false, ago(L.abandonMs - SKEW)]);
-      await assertSucceeds(s.as(g2.b).ref(disputePath(g2.m, g2.b)).set(dispute('claim')));
-      const g3 = await claimedBy(10 * L.confirmMs); // no presence row: never final without ok
-      await assertSucceeds(s.as(g3.b).ref(disputePath(g3.m, g3.b)).set(dispute('claim')));
-    });
-
-    it('allowed: an old claim while the opponent came back online recently (not online for the whole window)', async () => {
-      const g = await claimedBy(L.confirmMs + SKEW, [true, ago(L.confirmMs - SKEW)]);
-      await assertSucceeds(s.as(g.b).ref(disputePath(g.m, g.b)).set(dispute('claim')));
-    });
-
-    it('allowed: after the other player already disputed (a dispute ends finality)', async () => {
-      const g = await claimedBy(L.confirmMs + SKEW, [true, ago(10 * L.confirmMs)]);
-      await s.put(disputePath(g.m, g.b), { seq: 1, why: 'claim', at: Date.now() });
-      await assertSucceeds(s.as(g.a).ref(disputePath(g.m, g.a)).set(dispute('claim')));
-    });
-
-    it('denied (FINAL 1): a forfeit claim, abandon or noreveal, is final at once', async () => {
-      for (const why of ['abandon', 'noreveal']) {
-        const g = await claimedBy(0, [true, Date.now()], { why });
-        await assertFails(s.as(g.b).ref(disputePath(g.m, g.b)).set(dispute('claim')));
-      }
-    });
-
-    it("denied (FINAL 2): the opponent's ok exists", async () => {
-      const g = await claimedBy(0, [true, Date.now()]);
-      await s.put(okPath(g.m, g.b), Date.now());
-      await assertFails(s.as(g.b).ref(disputePath(g.m, g.b)).set(dispute('claim')));
-      await assertFails(s.as(g.a).ref(disputePath(g.m, g.a)).set(dispute('claim')));
-    });
-
-    it('denied (FINAL 3): the opponent has been offline for abandonMs', async () => {
-      const g = await claimedBy(0, gone());
-      await assertFails(s.as(g.b).ref(disputePath(g.m, g.b)).set(dispute('claim')));
-    });
-
-    it('denied (FINAL 4): the opponent has been online for confirmMs since the claim', async () => {
-      const g = await claimedBy(L.confirmMs + SKEW, [true, ago(L.confirmMs + 2 * SKEW)]);
-      await assertFails(s.as(g.b).ref(disputePath(g.m, g.b)).set(dispute('claim')));
-    });
-
-    it('server time (FINAL 4): allowed right after the claim, denied confirmMs later while online', async () => {
-      const online: [boolean, number] = [true, ago(10 * L.confirmMs)];
-      const g1 = await match('started', { presence: { b: online } });
-      const g2 = await match('started', { presence: { b: online } });
-      for (const g of [g1, g2]) {
-        await assertSucceeds(upd(s.as(g.a), move(g.m, 1, g.a, '', { claim: logClaim(g.a, 'game', g.a, 1) })));
-      }
-      await assertSucceeds(s.as(g1.b).ref(disputePath(g1.m, g1.b)).set(dispute('claim')));
-      const at = (await s.get(`${claimPath(g2.m)}/at`)) as number;
-      await waitPast(at, L.confirmMs);
-      await assertFails(s.as(g2.b).ref(disputePath(g2.m, g2.b)).set(dispute('claim')));
-    }, 15_000);
 
     it('denied: after a void, or with a void in the same update', async () => {
       const g = await match('started', { at: { meta: ago(L.staleMatchMs + SKEW) } });
