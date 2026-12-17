@@ -322,7 +322,7 @@ describe.skipIf(!DB_EMU)('chat rings', () => {
     for (const who of [mod, admin]) {
       const good = await w.post(who, 'with a badge', { st: true });
       const slot = Object.keys(good).find((p) => p.startsWith('chat/g/m/')) as string;
-      await w.refusesThenTakes(who, good, Object.fromEntries([false, 1, 'true', { x: true }].map((st) => [`st = ${JSON.stringify(st)}`, changed(good, slot, { st })])));
+      await w.refusesThenTakes(who, good, Object.fromEntries([false, 1, 'true', { x: true }, { '.value': true, '.priority': 'x' }].map((st) => [`st = ${JSON.stringify(st)}`, changed(good, slot, { st })])));
       await w.takes(who, await w.post(who, 'without one'));
     }
   });
