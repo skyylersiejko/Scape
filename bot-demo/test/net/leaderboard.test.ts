@@ -22,6 +22,7 @@ import {
   readGamesPlayed,
   readRankedBan,
   topStartsAt,
+  type BoardRow,
   type Game,
   type StaffContext,
 } from '../../src/net/leaderboard';
@@ -38,7 +39,7 @@ let server: FakeServer;
 const uidOf = (i: number) => `p${String(i).padStart(3, '0')}`;
 /** lb rows: [uid, {r, n}] for these ratings, in that order. */
 const lbRows = (...ratings: number[]) => ratings.map((r, i): [string, unknown] => [uidOf(i), { r, n: `Name${i}` }]);
-const view = (rows: ReturnType<typeof rankRows>) => rows.map(({ place, rating, uid }) => `${place} ${rating} ${uid}`);
+const view = (rows: readonly BoardRow[]) => rows.map(({ place, rating, uid }) => `${place} ${rating} ${uid}`);
 
 /** The board of season `season`, with one row per rating. */
 function board(ratings: number[], season = 'S1'): void {
