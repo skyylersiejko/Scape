@@ -19,6 +19,9 @@ import { blocksRules, freqRules, friendsRules, prefsRules, rateRules } from './s
  */
 export const NOOP_DELETE = and(AUTH, '!data.exists()', '!newData.exists()');
 
+/** Every recommended change. */
+export const FIXED = Object.freeze({ noopDelete: true, rowChecks: true, shapeChecks: true });
+
 /** Adds the NOOP_DELETE branch to the two locks that applies and disputes clear. */
 function withNoopDeletes(tree) {
   for (const lock of [tree.rules.active.$uid, tree.rules.rk.pend.$uid]) lock['.write'] = or(lock['.write'], NOOP_DELETE);
@@ -27,15 +30,15 @@ function withNoopDeletes(tree) {
 
 /**
  * Every P1 module. `extra` adds spike-only probe nodes, `emKey` swaps the inbox
- * key macro. `noopDelete` (A2) and `rowChecks` (A10) are the two rule changes
- * recommended in VERDICT-P1.md.
+ * key macro. `noopDelete` (A2), `rowChecks` (A10) and `shapeChecks` (A12) are
+ * the rule changes recommended in VERDICT-P1.md; FIXED turns all three on.
  */
-export function buildP1({ which = TEST, extra = {}, emKey, noopDelete = false, rowChecks = false } = {}) {
-  const tree = p1Tree(which, extra, emKey, rowChecks);
+export function buildP1({ which = TEST, extra = {}, emKey, noopDelete = false, rowChecks = false, shapeChecks = false } = {}) {
+  const tree = p1Tree(which, extra, emKey, rowChecks, shapeChecks);
   return noopDelete ? withNoopDeletes(tree) : tree;
 }
 
-function p1Tree(which, extra, emKey, rowChecks) {
+function p1Tree(which, extra, emKey, rowChecks, shapeChecks) {
   const p = p1Params(which);
   return {
     rules: {
@@ -60,11 +63,11 @@ function p1Tree(which, extra, emKey, rowChecks) {
       friends: friendsRules(),
       freq: freqRules(),
       blocks: blocksRules(),
-      prefs: prefsRules(),
+      prefs: prefsRules({ shapeChecks }),
       chat: chatRules(p, { rowChecks }),
       mchat: mchatRules(p, { rowChecks }),
       dm: dmRules(p, { rowChecks }),
-      mod: { ...modRules(p), disputes: disputesRules(p) },
+      mod: { ...modRules(p), disputes: disputesRules(p, { shapeChecks }) },
       ...extra,
     },
   };

@@ -4,7 +4,12 @@ import { AUTH, NR, OTHER_FALSE, and, enumCheck, formatCheck, oneOf, or } from '.
 import { ADMIN, BUMPED, LOGGED, MID, queryLast } from './macros.mjs';
 import { CAPS, DISPUTE_REVIEWS } from './params.mjs';
 
-export function disputesRules(p) {
+/**
+ * `shapeChecks` (A12): a parent's .write grant covers its children, so the record
+ * must refuse a ready-made `rv`; and a node whose fields are all optional must
+ * ask for children, or it takes a bare string of any length.
+ */
+export function disputesRules(p, { shapeChecks = false } = {}) {
   const N = (f) => `newData.child('${f}').val()`;
   const RM = (s) => `root.child('matches/' + ${N('m')} + '/meta/${s}')`;
   const opp = `(${RM('a')}.val() === auth.uid ? ${RM('b')}.val() : ${RM('a')}.val())`;
@@ -14,7 +19,7 @@ export function disputesRules(p) {
     '.indexOn': ['at'],
     $k: {
       '.read': and(AUTH, or(ADMIN, "data.child('u').val() === auth.uid")),
-      '.write': and(AUTH, '!data.exists()', 'newData.exists()', "newData.child('m').isString()", `${N('m')}.matches(${MID})`,
+      '.write': and(AUTH, '!data.exists()', 'newData.exists()', shapeChecks ? "!newData.hasChild('rv')" : '', "newData.child('m').isString()", `${N('m')}.matches(${MID})`,
         `$k === ${N('m')} + '_' + auth.uid`, `${N('u')} === auth.uid`,
         or(`${RM('a')}.val() === auth.uid`, `${RM('b')}.val() === auth.uid`),
         `${NR(3)}.child('matches/' + ${N('m')} + '/result/dispute/' + auth.uid).exists()`,
@@ -29,6 +34,7 @@ export function disputesRules(p) {
       at: { '.validate': 'newData.val() === now' },
       x: {
         '.write': and(AUTH, '!data.exists()', 'newData.exists()', "root.child('mod/disputes/' + $k + '/u').val() === auth.uid"),
+        ...(shapeChecks ? { '.validate': 'newData.hasChildren()' } : {}),
         v: { '.validate': 'newData.isNumber()' },
         hp: { '.validate': formatCheck(p.re.digest) },
         hx: { '.validate': formatCheck(p.re.digest) },

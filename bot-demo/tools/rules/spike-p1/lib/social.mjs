@@ -77,11 +77,12 @@ export function blocksRules() {
   };
 }
 
-export function prefsRules() {
+export function prefsRules({ shapeChecks = false } = {}) {
   return {
     $u: {
       '.read': and(AUTH, 'auth.uid === $u'),
       '.write': and(AUTH, 'auth.uid === $u'),
+      ...(shapeChecks ? { '.validate': 'newData.hasChildren()' } : {}),
       frOff: { '.validate': 'newData.isBoolean()' },
       $other: OTHER_FALSE,
     },
