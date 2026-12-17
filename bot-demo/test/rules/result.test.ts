@@ -323,9 +323,11 @@ describe.skipIf(!DB_EMU)('matches/{mid}/result', () => {
     const voidOf = (why: string, by: string, extra: Record<string, unknown> = {}) => ({ why, by, at: TS, ...extra });
 
     it('noshow: allowed with my commit (before or in the same update) once noShowMs passed and the opponent never committed', async () => {
-      const g1 = await match('meta', { at: { meta: ago(L.noShowMs + SKEW) } });
-      await s.put(`matches/${g1.m}/setup/c/${g1.a}`, { h: hex64('c'), at: ago(SKEW) });
-      await assertSucceeds(s.as(g1.a).ref(voidPath(g1.m)).set(voidOf('noshow', g1.a)));
+      for (const me of ['a', 'b'] as const) {
+        const g1 = await match('meta', { at: { meta: ago(L.noShowMs + SKEW) } });
+        await s.put(`matches/${g1.m}/setup/c/${g1[me]}`, { h: hex64('c'), at: ago(SKEW) });
+        await assertSucceeds(s.as(g1[me]).ref(voidPath(g1.m)).set(voidOf('noshow', g1[me])));
+      }
       const g2 = await match('meta', { at: { meta: ago(L.noShowMs + SKEW) } });
       await assertSucceeds(
         upd(s.as(g2.b), {
@@ -390,6 +392,35 @@ describe.skipIf(!DB_EMU)('matches/{mid}/result', () => {
       await assertFails(s.as(g2.a).ref(voidPath(g2.m)).set(voidOf('maxseq', g2.a)));
       const g3 = await match('picked');
       await assertFails(s.as(g3.a).ref(voidPath(g3.m)).set(voidOf('maxseq', g3.a)));
+    });
+
+    it('denied: any reason but the one that holds, since only some of them can be ruled in a ranked match', async () => {
+      const young = (ms: number) => ({ meta: ago(ms + 3 * SKEW), committed: ago(ms + 2 * SKEW), revealed: ago(ms + SKEW) });
+      const states: Array<[why: string, make: () => Promise<{ a: string; m: string }>]> = [
+        ['noshow', async () => {
+          const g = await match('meta', { at: { meta: ago(L.noShowMs + SKEW) } });
+          await s.put(`matches/${g.m}/setup/c/${g.a}`, { h: hex64('c'), at: ago(SKEW) });
+          return g;
+        }],
+        ['noancient', async () => {
+          const g = await match('revealed', { at: young(L.ancientMs) });
+          await s.put(`matches/${g.m}/setup/anc/${g.a}`, { d: 'misty_isle', at: ago(SKEW) });
+          return g;
+        }],
+        ['stale', () => match('started', { at: { meta: ago(L.staleMatchMs + SKEW) } })],
+        ['maxseq', async () => {
+          const g = await match('started');
+          await s.put(`matches/${g.m}/head/seq`, L.maxSeq);
+          return g;
+        }],
+      ];
+      for (const [why, make] of states) {
+        const { a, m } = await make();
+        for (const other of ['noshow', 'noancient', 'stale', 'maxseq', 'noreveal', ''].filter((x) => x !== why)) {
+          await assertFails(s.as(a).ref(voidPath(m)).set(voidOf(other, a)));
+        }
+        await assertSucceeds(s.as(a).ref(voidPath(m)).set(voidOf(why, a)));
+      }
     });
 
     it('denied: after a claim or a dispute, a second void, by/at/why mismatches, extra fields, outsiders', async () => {

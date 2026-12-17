@@ -41,6 +41,12 @@ describe.skipIf(!DB_EMU)('noancient: the opponent did not pick in time', () => {
     expect(await s.get(claimPath(h.m))).toMatchObject({ w: h.b, why: 'noancient', by: h.b });
   });
 
+  it('ranked, denied: another reason for the same win', async () => {
+    const g = await match('ranked', { picked: ['a'] });
+    for (const why of ['noreveal', 'abandon', 'concede', 'game', 'afk', 'stale', '']) await assertFails(s.as(g.a).ref(claimPath(g.m)).set(claim(g.a, g.a, { why })));
+    await assertSucceeds(s.as(g.a).ref(claimPath(g.m)).set(claim(g.a, g.a)));
+  });
+
   it('casual: the same claim is denied, and the void ends the match', async () => {
     const g = await match('casual', { picked: ['a'] });
     await assertFails(s.as(g.a).ref(claimPath(g.m)).set(claim(g.a, g.a)));
@@ -55,13 +61,23 @@ describe.skipIf(!DB_EMU)('noancient: the opponent did not pick in time', () => {
     expect(await s.get(`matches/${g.m}/result`)).toBeNull();
   });
 
-  it('ranked, denied: too early, counted from the LATER reveal', async () => {
-    const g = await match('ranked', { revealed: L.ancientMs - SKEW, picked: ['a'] });
-    await assertFails(s.as(g.a).ref(claimPath(g.m)).set(claim(g.a, g.a)));
-    for (const late of ['a', 'b'] as const) {
-      const h = await match('ranked', { picked: ['a'] });
-      await s.put(`matches/${h.m}/setup/r/${h[late]}/at`, ago(L.ancientMs - SKEW));
-      await assertFails(s.as(h.a).ref(claimPath(h.m)).set(claim(h.a, h.a)));
+  it('denied too early, counted from the LATER reveal, whoever made it: the claim of a ranked match and the void of a casual one', async () => {
+    const ends = {
+      ranked: (m: string, me: string) => s.as(me).ref(claimPath(m)).set(claim(me, me)),
+      casual: (m: string, me: string) => s.as(me).ref(voidPath(m)).set(voided(me)),
+    };
+    for (const mode of ['ranked', 'casual'] as const) {
+      for (const me of ['a', 'b'] as const) {
+        const g = await match(mode, { revealed: L.ancientMs - SKEW, picked: [me] });
+        await assertFails(ends[mode](g.m, g[me]));
+        for (const late of ['a', 'b'] as const) {
+          const h = await match(mode, { picked: [me] });
+          await s.put(`matches/${h.m}/setup/r/${h[late]}/at`, ago(L.ancientMs - SKEW));
+          await assertFails(ends[mode](h.m, h[me]));
+          await s.put(`matches/${h.m}/setup/r/${h[late]}/at`, ago(LATE));
+          await assertSucceeds(ends[mode](h.m, h[me]));
+        }
+      }
     }
   });
 

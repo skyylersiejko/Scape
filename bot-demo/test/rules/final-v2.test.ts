@@ -17,16 +17,17 @@ describe.skipIf(!DB_EMU)('FINAL: when a claim can no longer be disputed', () => 
   });
   afterAll(() => s?.close());
 
-  /** A match that a has just ended with a claim for itself, `age` ms ago. */
-  async function claimed(o: { age?: number; why?: string; presence?: [boolean, number]; mode?: string } = {}) {
+  /** A match that a (or b) has just ended with a claim for itself, `age` ms ago. */
+  async function claimed(o: { by?: 'a' | 'b'; age?: number; why?: string; presence?: [boolean, number]; mode?: string } = {}) {
     const { a, b } = cast();
     const m = newMid();
     const at = ago(o.age ?? 0);
+    const by = o.by === 'b' ? b : a;
     await seedMatch(s, m, { a, b, stage: 'started', presence: o.presence && { b: o.presence } });
     await s.patch({
       [`matches/${m}/meta/mode`]: o.mode ?? 'casual',
-      [`matches/${m}/head`]: { seq: 1, by: a, at, toAct: '', h: dig('s1'), na: 1, nb: 0, ws: at },
-      [claimPath(m)]: { w: a, why: o.why ?? 'game', by: a, at, seq: 1, h: dig('s1') },
+      [`matches/${m}/head`]: { seq: 1, by, at, toAct: '', h: dig('s1'), na: 1, nb: 0, ws: at },
+      [claimPath(m)]: { w: by, why: o.why ?? 'game', by, at, seq: 1, h: dig('s1') },
     });
     return { a, b, m, at };
   }
@@ -89,15 +90,17 @@ describe.skipIf(!DB_EMU)('FINAL: when a claim can no longer be disputed', () => 
   });
 
   it("the ok of the claimer's opponent is final at once; one in the claimer's own place is worth nothing", async () => {
-    const g = await claimed();
-    await assertFails(s.as(g.a).ref(okPath(g.m, g.b)).set(TS));
-    await assertFails(s.as(g.a).ref(okPath(g.m, g.a)).set(TS));
-    await assertSucceeds(s.as(g.b).ref(okPath(g.m, g.b)).set(TS));
-    await assertFails(disputeBy(g.b, g.m));
-    await assertFails(disputeBy(g.a, g.m));
-    const h = await claimed();
-    await s.put(okPath(h.m, h.a), Date.now());
-    await assertSucceeds(disputeBy(h.b, h.m));
+    for (const [by, other] of [['a', 'b'], ['b', 'a']] as const) {
+      const g = await claimed({ by });
+      await assertFails(s.as(g[by]).ref(okPath(g.m, g[other])).set(TS));
+      await assertFails(s.as(g[by]).ref(okPath(g.m, g[by])).set(TS));
+      await assertSucceeds(s.as(g[other]).ref(okPath(g.m, g[other])).set(TS));
+      await assertFails(disputeBy(g[other], g.m));
+      await assertFails(disputeBy(g[by], g.m));
+      const h = await claimed({ by });
+      await s.put(okPath(h.m, h[by]), Date.now());
+      await assertSucceeds(disputeBy(h[other], h.m));
+    }
   });
 
   it('a dispute first: nothing makes the claim final any more, and the other player may still add its own', async () => {

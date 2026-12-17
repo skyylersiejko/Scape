@@ -77,12 +77,12 @@ describe.skipIf(!DB_EMU)('ranked pairing', () => {
 
   it('the claims: they name the writer and this new match, and nothing else; an old match of the two is no consent', async () => {
     const { a, b, update } = await queuedPair(s);
-    const old = await rankedMatch(s, { a, b });
-    for (const p of [a, b]) {
-      const path = rankedQueueClaimPath(p.uid);
+    const claims = [a, b].map((p) => rankedQueueClaimPath(p.uid));
+    for (const path of claims) {
       for (const fields of [{ by: b.uid }, { by: undefined }, { by: 1 }, { m: undefined }, { x: 1 }]) expect([fields, await says(a, changed(update, path, fields))]).toEqual([fields, 'denied']);
-      for (const by of [a, b]) expect(await says(by, { [path]: { by: by.uid, m: old.mid } })).toBe('denied');
     }
+    const old = await rankedMatch(s, { a, b });
+    for (const by of [a, b]) for (const path of claims) expect(await says(by, { [path]: { by: by.uid, m: old.mid } })).toBe('denied');
     expect(await says(a, update)).toBe('denied'); // the old match still holds both
     await s.patch(Object.fromEntries([a, b].flatMap((p) => [[activePath(p.uid), null], [rkPendPath(p.uid), null]])));
     expect(await says(a, update)).toBe('accepted');
