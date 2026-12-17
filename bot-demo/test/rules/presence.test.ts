@@ -1,6 +1,7 @@
 // presence/{uid}: lobby presence (CONTRACT.md §4.1), including the fb client's
 // exact write sequence (src/net/presence.ts on p0/fb) and its onDisconnect.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { claimUsernameUpdate } from '../../src/net/contract';
 import {
   DB_EMU,
   SKEW,
@@ -10,6 +11,7 @@ import {
   openSuite,
   presenceValue,
   uid,
+  upd,
   waitFor,
   type Suite,
 } from './helpers';
@@ -48,9 +50,9 @@ describe.skipIf(!DB_EMU)('presence/{uid} (lobby presence)', () => {
     });
 
     it('allowed (a known limit): a partial update without `at` keeps the old `at`', async () => {
-      // No rule here may compare two fields of the row (the onDisconnect finding,
-      // tools/rules/README.md), so `at` is checked only when it is written.
-      // Nothing that guards a write reads lobby presence `at`.
+      // An armed onDisconnect().update() is checked child by child, so a row can't
+      // ask for a new `at`: it is checked only when it is written. Nothing that
+      // guards a write reads lobby presence `at`.
       const u = uid('p');
       const old = Date.now() - SKEW;
       await s.put(row(u), { ...presenceValue(true), st: 'lobby', at: old });
@@ -115,6 +117,92 @@ describe.skipIf(!DB_EMU)('presence/{uid} (lobby presence)', () => {
       await assertFails(db.ref(`${row(u)}/on`).set(true)); // a fragment can't go online without a name
       await assertSucceeds(db.ref(row(u)).set(presenceValue(true)));
     });
+  });
+
+  describe('the name of an account', () => {
+    /** An account that is online under its username. */
+    async function online() {
+      const p = await s.seedPlayer(uid('ann'));
+      await assertSucceeds(p.db.ref(row(p.uid)).set({ on: true, at: TS, n: p.n, st: 'lobby' }));
+      return p;
+    }
+
+    it('allowed: its username or a guest name, also field by field', async () => {
+      const p = await online();
+      const db = p.db.ref(row(p.uid));
+      await assertSucceeds(db.update({ st: 'queue', at: TS }));
+      await assertSucceeds(db.update({ on: false, at: TS }));
+      await assertSucceeds(db.update({ on: true, at: TS }));
+      await assertSucceeds(db.update({ n: 'Guest-12' }));
+      await assertSucceeds(db.update({ n: p.n, st: 'match' }));
+      expect(await s.get(row(p.uid))).toMatchObject({ on: true, n: p.n, st: 'match' });
+    });
+
+    it('denied: a username for a guest, the name of somebody else or of nobody, another spelling; online or offline', async () => {
+      const [p, q] = [await online(), await online()];
+      const guest = uid('guy');
+      for (const on of [true, false]) {
+        for (const n of [p.n, 'Nobody_1']) await assertFails(s.asGuest(guest).ref(row(guest)).set({ on, at: TS, n }));
+        for (const n of [p.n, q.n.toUpperCase(), `${q.n} `, 'Nobody_1']) await assertFails(q.db.ref(row(q.uid)).set({ on, at: TS, n }));
+      }
+      await assertFails(q.db.ref(`${row(q.uid)}/n`).set(p.n));
+    });
+
+    it('denied: the claim of a name and presence under it in one update; one after the other passes', async () => {
+      const u = uid('newbie');
+      const db = s.asAccount(u);
+      const claim = claimUsernameUpdate(u, u, TS);
+      const appear = { on: true, at: TS, n: u, st: 'lobby' };
+      await assertFails(upd(db, { ...claim, [row(u)]: appear }));
+      await assertSucceeds(upd(db, claim));
+      await assertSucceeds(db.ref(row(u)).set(appear));
+    });
+
+    it('a name that was taken away cannot stay in the lobby: no write keeps the row online, until it has another name', async () => {
+      for (const taken of [null, 'Renamed_1']) {
+        const p = await online();
+        await s.put(taken ? `profiles/${p.uid}/n` : `profiles/${p.uid}`, taken);
+        const db = p.db.ref(row(p.uid));
+        await assertFails(db.update({ st: 'queue', at: TS }));
+        await assertFails(db.update({ st: 'queue' }));
+        await assertFails(db.update({ on: true, at: TS }));
+        await assertFails(db.set({ on: true, at: TS, n: p.n, st: 'lobby' }));
+        await assertSucceeds(db.update({ on: false, at: TS }));
+        await assertFails(db.update({ on: true, at: TS }));
+        await assertSucceeds(db.set({ on: true, at: TS, n: 'Guest-12', st: 'lobby' }));
+        await assertSucceeds(db.update({ st: 'queue', at: TS }));
+      }
+    });
+
+    it('a disconnect still marks the row offline when the name was taken away after it was armed', async () => {
+      const p = await s.seedPlayer(uid('ann'));
+      const db = p.db.ref(row(p.uid));
+      await assertSucceeds(db.onDisconnect().update({ on: false, at: TS }));
+      await assertSucceeds(db.set({ on: true, at: TS, n: p.n, st: 'lobby' }));
+      await s.put(`profiles/${p.uid}`, null);
+      p.db.goOffline();
+      const fired = await waitFor(async () => {
+        const v = await s.get(row(p.uid));
+        return v?.on === false ? v : undefined;
+      });
+      expect(fired).toMatchObject({ on: false, n: p.n, st: 'lobby' });
+      // Back again: the offline row can be armed, and goes online under a guest name.
+      p.db.goOnline();
+      await assertSucceeds(db.onDisconnect().update({ on: false, at: TS }));
+      await assertFails(db.set({ on: true, at: TS, n: p.n, st: 'lobby' }));
+      await assertSucceeds(db.set({ on: true, at: TS, n: 'Guest-12', st: 'lobby' }));
+    }, 20_000);
+  });
+
+  it('denied: a bare value in place of the row, which a friend who listens to it would download', async () => {
+    const u = uid('p');
+    const db = s.as(u).ref(row(u));
+    for (const v of ['x'.repeat(5000), '', 'Guest-1', 7, true, false]) {
+      await assertFails(db.set(v));
+      await assertFails(db.onDisconnect().set(v));
+    }
+    await assertFails(db.set({ on: 'x'.repeat(5000), at: TS }));
+    expect(await s.get(row(u))).toBeNull();
   });
 
   describe('onDisconnect', () => {

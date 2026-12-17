@@ -16,20 +16,17 @@ import { MACRO_MARKS } from './expr.mjs';
 /**
  * Hits that are no holes: [check, where, why nobody gains anything]. A line that
  * no longer matches anything fails the build, so take it out with the fix.
- * The line marked OPEN is a hole, and says how to close it.
  */
 export const HARMLESS = [
   ['row', '/presence/$uid: at', 'its owner writes it alone, and no rule reads it'],
-  ['row', '/presence/$uid: n', 'on the row it would refuse an armed onDisconnect (VERDICT-P1 A7); an old name was the same player\'s'],
+  ['row', '/presence/$uid: n', 'the row asks for it while it is online; offline too, it would refuse an armed onDisconnect (VERDICT-P1 A7)'],
   ['row', '/rate/$uid/$kind: at', 'a stamp counts only with at === now, which BUMPED() asks for'],
   ['row', '/mod/s/$uid: mu', 'staff only, and the linked log entry has the same end'],
   ['row', '/mod/s/$uid: at', 'staff only, and the linked log entry has the time'],
   ['row', '/mod/rb/$uid: until', 'admins only, and the linked log entry has the same end'],
   ['row', '/mod/rb/$uid: at', 'admins only, and the linked log entry has the time'],
   ['row', '/matches/$m/head: toAct', 'the two players of a match never change'],
-  ['bare', '/presence/$uid', 'OPEN: its owner can store a string of any length, and a friend who listens to this row downloads it. newData.hasChildren() in the offline branch (lobby.mjs) closes it'],
   ['nested', '/mod/disputes/$k/x', 'the same player may write it right afterwards anyway'],
-  ['macro', 'lobby.mjs: queryFirst', 'the two list reads of Phase 0, with the caps of the contract'],
 ];
 
 /** Throws with every problem that is not on the list, and with every line of the list that is not needed. */

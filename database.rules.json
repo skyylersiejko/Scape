@@ -3,14 +3,14 @@
     ".read": false,
     ".write": false,
     "presence": {
-      ".read": "auth != null && query.orderByChild === 'on' && query.equalTo === true && query.limitToFirst !== null && query.limitToFirst <= 200",
+      ".read": "auth != null && query.orderByChild === 'on' && query.limitToFirst !== null && query.limitToFirst <= 200 && query.equalTo === true",
       ".indexOn": [
         "on"
       ],
       "$uid": {
         ".read": "auth != null",
         ".write": "auth != null && auth.uid === $uid && newData.exists()",
-        ".validate": "(newData.hasChildren(['on', 'at', 'n']) || (!newData.hasChild('n') && !newData.hasChild('st') && newData.child('on').val() !== true))",
+        ".validate": "((newData.hasChildren(['on', 'at', 'n']) && (newData.child('on').val() !== true || (newData.child('n').isString() && (newData.child('n').val().matches(/^Guest-[0-9]{1,6}$/) || newData.child('n').val() === root.child('profiles/' + $uid + '/n').val())))) || (newData.hasChildren() && !newData.hasChild('n') && !newData.hasChild('st') && newData.child('on').val() !== true))",
         "on": {
           ".validate": "newData.isBoolean()"
         },

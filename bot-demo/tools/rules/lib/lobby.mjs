@@ -1,18 +1,15 @@
 // Lobby-side rules: presence/{uid}, the casual queue mm/q/{uid}, and the
 // one-match lock active/{uid}. CONTRACT.md §4.1–§4.3.
-import { AUTH, NAME, NR, OTHER_FALSE, and, enumCheck, formatCheck, or, re } from './expr.mjs';
+import { AUTH, NAME, NR, OTHER_FALSE, and, enumCheck, formatCheck, or, queryFirst, re } from './expr.mjs';
 
 /** presence/{uid} = {on, at, n, st?}: lobby presence. */
 export function presenceRules(p) {
+  const OFFLINE = "newData.child('on').val() !== true";
+  /** A guest name, or the account's username as it is now. `n` is the node of the name. */
+  const ownName = (n) => and(`${n}.isString()`, or(`${n}.val().matches(${re(p.re.guestName)})`, `${n}.val() === ${NAME('$uid')}.val()`));
   return {
     // The lobby list: only this bounded query reads the whole node (spike T0-5).
-    '.read': and(
-      AUTH,
-      "query.orderByChild === 'on'",
-      'query.equalTo === true',
-      'query.limitToFirst !== null',
-      `query.limitToFirst <= ${p.lobbyQueryMax}`,
-    ),
+    '.read': and(AUTH, queryFirst('on', p.lobbyQueryMax), 'query.equalTo === true'),
     '.indexOn': ['on'],
     $uid: {
       '.read': AUTH,
@@ -20,20 +17,21 @@ export function presenceRules(p) {
       // offline, a fragment without n and st. The fragment is what the client's
       // first onDisconnect().update({on: false, at}) looks like: it is armed
       // before the first set(), and the emulator checks an armed update child
-      // by child ({on: false}, then {at}), so it cannot see the siblings. For
-      // the same reason no rule here compares two children of the row.
+      // by child ({on: false}, then {at}), so it cannot see the siblings.
       // Fragments are never online, so they never show in the lobby query and
       // never satisfy pairing (presence/{b}/on === true).
+      // Every write of an online row checks its name again, also one that leaves
+      // the name out: a username that was taken away can't stay in the lobby. An
+      // offline row is exempt, or a fired onDisconnect would be refused and its
+      // player would stay online for good (VERDICT-P1 A7).
       '.write': and(AUTH, 'auth.uid === $uid', 'newData.exists()'),
       '.validate': or(
-        "newData.hasChildren(['on', 'at', 'n'])",
-        and("!newData.hasChild('n')", "!newData.hasChild('st')", "newData.child('on').val() !== true"),
+        and("newData.hasChildren(['on', 'at', 'n'])", or(OFFLINE, ownName("newData.child('n')"))),
+        and('newData.hasChildren()', "!newData.hasChild('n')", "!newData.hasChild('st')", OFFLINE),
       ),
       on: { '.validate': 'newData.isBoolean()' },
       at: { '.validate': 'newData.val() === now' },
-      // A guest name, or the account's own username. On this field only: on the
-      // row it would refuse the armed update above (VERDICT-P1 A7).
-      n: { '.validate': and('newData.isString()', or(`newData.val().matches(${re(p.re.guestName)})`, `newData.val() === ${NAME('$uid')}.val()`)) },
+      n: { '.validate': ownName('newData') },
       st: { '.validate': enumCheck(p.vocab.presenceStatuses) },
       $other: OTHER_FALSE,
     },
@@ -48,12 +46,7 @@ export function queueRules(p) {
   return {
     q: {
       // Matching reads only this bounded query; owners read their own entry.
-      '.read': and(
-        AUTH,
-        "query.orderByChild === 'at'",
-        'query.limitToFirst !== null',
-        `query.limitToFirst <= ${p.queueQueryMax}`,
-      ),
+      '.read': and(AUTH, queryFirst('at', p.queueQueryMax)),
       '.indexOn': ['at'],
       $uid: {
         '.read': and(AUTH, 'auth.uid === $uid'),
