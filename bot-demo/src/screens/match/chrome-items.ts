@@ -10,6 +10,7 @@
 export { autoPassChip } from '../../ui/match/AutoPassChip';
 
 // In-match chat
+export { matchChat, matchChatOver } from '../../ui/MatchChat';
 
 // Ranked: the stakes line
 

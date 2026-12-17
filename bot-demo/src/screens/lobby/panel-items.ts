@@ -12,6 +12,7 @@ export { accountPanel } from './AccountPanel';
 // Profile and SP
 
 // Lobby chat
+export { lobbyChatPanel } from '../../ui/ChatPanel';
 
 // Friends
 
