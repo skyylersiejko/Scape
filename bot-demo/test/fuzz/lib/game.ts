@@ -416,9 +416,11 @@ export class FuzzGame {
  * when anything else differs.
  */
 function sameCardsPerZone(x: GameState, y: GameState): string {
+  // A card as text whatever the order of its keys: a decoded state has them sorted.
+  const text = (card: object) => JSON.stringify(Object.fromEntries(Object.entries(card).sort(([a], [b]) => (a < b ? -1 : 1))));
   const zones = (s: GameState) => {
     const out = new Map<string, string[]>();
-    for (const { card, uid, zone } of cardsIn(s)) out.set(`${uid}.${zone}`, [...(out.get(`${uid}.${zone}`) ?? []), JSON.stringify(card)]);
+    for (const { card, uid, zone } of cardsIn(s)) out.set(`${uid}.${zone}`, [...(out.get(`${uid}.${zone}`) ?? []), text(card)]);
     return out;
   };
   const strip = (s: GameState) => digest({ ...s, p1State: { ...s.p1State, ...EMPTY }, p2State: { ...s.p2State, ...EMPTY } });

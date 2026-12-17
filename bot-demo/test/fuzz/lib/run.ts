@@ -19,7 +19,7 @@ export interface RunOptions {
   readonly autopass: boolean;
   /** Also legal's seeded natural and wild games for every k-th seed (0: none). */
   readonly legalEvery: number;
-  /** Shorten each finding's move list. */
+  /** Shorten the move lists of the first three findings of each kind (the rest keep seed and step). */
   readonly shrink: boolean;
   /** Called after each seed with the summary so far. */
   readonly onSeed?: (summary: RunSummary, seed: number) => void;
@@ -111,6 +111,7 @@ export function runSeeds(opts: RunOptions): { summary: RunSummary; repros: Repro
   const repros: Repro[] = [];
   const t0 = performance.now();
   let onlineClean = 0;
+  const shrunk: Record<string, number> = {};
   for (let seed = opts.from; seed <= opts.to; seed++) {
     const spec = specFor(seed);
     const g = playFuzzGame(spec, { level: opts.level });
@@ -133,7 +134,9 @@ export function runSeeds(opts: RunOptions): { summary: RunSummary; repros: Repro
     }
     const first = g.violations.find(v => !NOTES.has(v.id));
     if (first) {
-      const r = opts.shrink ? shrink(spec, g.steps, first, g.idleSince, { level: opts.level }) : null;
+      const r = opts.shrink && (shrunk[first.id] = (shrunk[first.id] ?? 0) + 1) <= 3
+        ? shrink(spec, g.steps, first, g.idleSince, { level: opts.level })
+        : null;
       if (r) repros.push(r);
       summary.findings.push({
         seed, id: first.id, step: first.step, detail: first.detail, game: describeSpec(spec),
