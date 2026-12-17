@@ -183,7 +183,17 @@ export type PendingKind =
 export interface GameDeadline {
   actors: string[];
   kind: PendingKind;
+  /** The earlier of "since + the kind's timer" and, with a turn window, its shown end. */
   at: number;
+  /** With a turn window only: when this wait began (the last action's time). */
+  since?: number;
+  /** With a turn window only: when the game began to wait for this player. */
+  windowAt?: number;
+  /**
+   * With a turn window only: true once this player has acted in it (a claimed timeout
+   * is no act), absent before. False never leaves the reducer (pending.ts, timedOut).
+   */
+  acted?: boolean;
 }
 
 export interface GameConfig {
@@ -191,6 +201,10 @@ export interface GameConfig {
   strictWasp: boolean;
   timers: { priority: number; blocks: number; early: number; pregame: number };
   abandonMs: number;
+  /** Online only, both or neither: how long a player may keep the turn (CONTRACT.md §6.8). Absent: no window. */
+  windowMs?: number;
+  /** The window as the players see it: windowMs less the rules' grace. */
+  windowShownMs?: number;
 }
 
 export interface PlayerGameState {
