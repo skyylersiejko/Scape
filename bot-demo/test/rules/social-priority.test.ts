@@ -7,7 +7,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as K from '../../src/net/contract';
 import * as C from '../../src/net/social-contract';
-import { DB_EMU, TS, V, cast, move, newMid, presenceValue, seedMatch, uid } from './helpers';
+import { DB_EMU, TS, V, cast, hex64, newMid, presenceValue, seedMatch, uid } from './helpers';
 import { openSocial, outcome, type Update, type Who, type World } from './social-world';
 
 /** The update with a priority on one of its values: each row, each field of a row, each bare value. */
@@ -61,14 +61,14 @@ describe.skipIf(!DB_EMU)('priorities', () => {
     const account: Who = { uid: u, db: w.s.asAccount(u, { email }) };
     const { a, b } = cast();
     const mid = newMid();
-    await seedMatch(w.s, mid, { a, b, stage: 'started', presence: { a: [true, Date.now()], b: [true, Date.now()] } });
+    await seedMatch(w.s, mid, { a, b, stage: 'meta' });
     const acts: Array<[string, Who, Update]> = [
       ['presence', guest, { [K.presencePath(guest.uid)]: presenceValue(true) }],
       ['the casual queue', guest, { [K.queueEntryPath(guest.uid)]: { at: TS, v: V } }],
       ['a username', account, K.claimUsernameUpdate(u, u, TS, '#aabbcc')],
       ['an inbox', account, K.inboxClaimUpdate(u, email)],
       ['presence in a match', { uid: a, db: w.s.as(a) }, { [K.matchPresencePath(mid, a)]: { on: true, at: TS } }],
-      ['a move', { uid: a, db: w.s.as(a) }, move(mid, 1, a, b)],
+      ['the setup of a match', { uid: a, db: w.s.as(a) }, { [K.commitPath(mid, a)]: { h: hex64('a seed'), at: TS } }],
     ];
     for (const [what, who, good] of acts) {
       const bent = withPriority(good);
