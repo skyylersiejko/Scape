@@ -367,6 +367,15 @@ export function chatConfig(limits: Partial<ConfigLimits> = {}, flags: object = {
   };
 }
 
+/** Who may read the lobby's messages: the switch, and an account where it asks for one. */
+export function chatReads(server: FakeServer) {
+  return (path: string, uid: string): boolean => {
+    if (path !== 'chat/g/m') return true;
+    const mode = server.value('config/flags/chatRead');
+    return mode === 'all' || (mode === 'accounts' && server.pages.some((page) => page.uid === uid && page.world.user?.token.provider === 'password'));
+  };
+}
+
 /**
  * The conditions that a client meets in a race, as SOCIAL.md §4 states them: the number, the gaps,
  * the day, a mute. The real rules are tested by test/rules and by chat.emulator.test.ts.
