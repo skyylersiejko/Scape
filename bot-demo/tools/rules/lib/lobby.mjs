@@ -5,6 +5,8 @@ import { AUTH, NAME, NR, OTHER_FALSE, and, enumCheck, formatCheck, or, queryFirs
 /** presence/{uid} = {on, at, n, st?}: lobby presence. */
 export function presenceRules(p) {
   const OFFLINE = "newData.child('on').val() !== true";
+  /** The row was online and keeps its status. Its name can't have changed either: `n` checks itself. */
+  const ONLY_AT = and("data.child('on').val() === true", "newData.child('st').val() === data.child('st').val()");
   /** A guest name, or the account's username as it is now. `n` is the node of the name. */
   const ownName = (n) => and(`${n}.isString()`, or(`${n}.val().matches(${re(p.re.guestName)})`, `${n}.val() === ${NAME('$uid')}.val()`));
   return {
@@ -21,12 +23,14 @@ export function presenceRules(p) {
       // Fragments are never online, so they never show in the lobby query and
       // never satisfy pairing (presence/{b}/on === true).
       // Every write of an online row checks its name again, also one that leaves
-      // the name out: a username that was taken away can't stay in the lobby. An
-      // offline row is exempt, or a fired onDisconnect would be refused and its
-      // player would stay online for good (VERDICT-P1 A7).
+      // the name out: under a username that was taken away nobody goes online or
+      // changes the status. An offline row is exempt, or a fired onDisconnect would
+      // be refused and its player would stay online for good (VERDICT-P1 A7). So is
+      // a write that moves only `at`: that is how the armed update looks while the
+      // row is still online, and the client arms it before it writes its new name.
       '.write': and(AUTH, 'auth.uid === $uid', 'newData.exists()'),
       '.validate': or(
-        and("newData.hasChildren(['on', 'at', 'n'])", or(OFFLINE, ownName("newData.child('n')"))),
+        and("newData.hasChildren(['on', 'at', 'n'])", or(OFFLINE, ownName("newData.child('n')"), ONLY_AT)),
         and('newData.hasChildren()', "!newData.hasChild('n')", "!newData.hasChild('st')", OFFLINE),
       ),
       on: { '.validate': 'newData.isBoolean()' },

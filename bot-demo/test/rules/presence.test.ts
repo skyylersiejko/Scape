@@ -158,21 +158,44 @@ describe.skipIf(!DB_EMU)('presence/{uid} (lobby presence)', () => {
       await assertSucceeds(db.ref(row(u)).set(appear));
     });
 
-    it('a name that was taken away cannot stay in the lobby: no write keeps the row online, until it has another name', async () => {
+    it('under a name that was taken away nobody goes online or changes the status, until the row has another name', async () => {
       for (const taken of [null, 'Renamed_1']) {
         const p = await online();
         await s.put(taken ? `profiles/${p.uid}/n` : `profiles/${p.uid}`, taken);
         const db = p.db.ref(row(p.uid));
-        await assertFails(db.update({ st: 'queue', at: TS }));
-        await assertFails(db.update({ st: 'queue' }));
-        await assertFails(db.update({ on: true, at: TS }));
+        for (const st of ['queue', null]) {
+          await assertFails(db.update({ st, at: TS }));
+          await assertFails(db.update({ st }));
+        }
         await assertFails(db.set({ on: true, at: TS, n: p.n, st: 'lobby' }));
+        await assertFails(db.update({ n: p.n, at: TS }));
         await assertSucceeds(db.update({ on: false, at: TS }));
         await assertFails(db.update({ on: true, at: TS }));
         await assertSucceeds(db.set({ on: true, at: TS, n: 'Guest-12', st: 'lobby' }));
         await assertSucceeds(db.update({ st: 'queue', at: TS }));
       }
     });
+
+    it("the client's way to another name while it stays online: arm again, then write the whole row", async () => {
+      // src/net/presence.ts setName(). The armed update is checked child by child, and
+      // its `at` against a row that is still online under the old name.
+      for (const taken of [null, 'Renamed_1']) {
+        const p = await online();
+        const db = p.db.ref(row(p.uid));
+        await assertSucceeds(db.onDisconnect().update({ on: false, at: TS }));
+        await s.put(taken ? `profiles/${p.uid}/n` : `profiles/${p.uid}`, taken);
+        await assertSucceeds(db.onDisconnect().update({ on: false, at: TS }));
+        const next = { on: true, n: taken ?? 'Guest-12', st: 'queue' };
+        await assertSucceeds(db.set({ ...next, at: TS }));
+        expect(await s.get(row(p.uid))).toMatchObject(next);
+        p.db.goOffline();
+        const fired = await waitFor(async () => {
+          const v = await s.get(row(p.uid));
+          return v?.on === false ? v : undefined;
+        });
+        expect(fired).toMatchObject({ ...next, on: false });
+      }
+    }, 20_000);
 
     it('a disconnect still marks the row offline when the name was taken away after it was armed', async () => {
       const p = await s.seedPlayer(uid('ann'));
