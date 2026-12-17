@@ -1,0 +1,206 @@
+// Running a range of seeds (not a test file): the fuzz games, the hostile logs and the
+// auto-pass measurement, with every finding shortened, as one summary. The CI part and
+// the long run (test/fuzz/*.test.ts, tools/fuzz/long.mjs) both use it.
+import { seededRandom } from '../../match/online/driver';
+import { NOTES, type GameStats, type Level } from './game';
+import { runHostile, type HostileResult } from './hostile';
+import { measureFuzzGame, measureLegalGame, mergeTally, type AutopassTally } from './autopass';
+import { shrink, type Repro } from './shrink';
+import { playFuzzGame, specFor } from './play';
+import { T0, show, type GameSpec } from './model';
+
+export interface RunOptions {
+  readonly from: number;
+  readonly to: number;
+  readonly level: Level;
+  /** Hostile logs from every k-th online game that ran clean (0: none). */
+  readonly hostileEvery: number;
+  /** Auto-pass measured in the online fuzz games. */
+  readonly autopass: boolean;
+  /** Also legal's seeded natural and wild games for every k-th seed (0: none). */
+  readonly legalEvery: number;
+  /** Shorten each finding's move list. */
+  readonly shrink: boolean;
+  /** Called after each seed with the summary so far. */
+  readonly onSeed?: (summary: RunSummary, seed: number) => void;
+}
+
+export interface FindingReport {
+  readonly seed: number;
+  readonly id: string;
+  readonly step: number;
+  readonly detail: string;
+  /** The game, in words. */
+  readonly game: string;
+  /** The shortened list, when one was made: its length, the original's, and the finding on it. */
+  readonly short: { readonly steps: number; readonly of: number; readonly runs: number; readonly step: number; readonly detail: string } | null;
+}
+
+export interface RunSummary {
+  seeds: { from: number; to: number; done: number };
+  level: Level;
+  games: { online: number; local: number; natural: number; wild: number };
+  /** Steps that landed in the fuzz games (both players, claims included). */
+  steps: number;
+  ms: number;
+  /** `mode:endReason`, or `mode:running` for a game that hit its step limit. */
+  ends: Record<string, number>;
+  /** Limits, policies, idle players and stallers met. */
+  scenarios: Record<string, number>;
+  stats: GameStats;
+  findings: FindingReport[];
+  /** Findings that do not stop a game (game.ts NOTES), counted, with the first. */
+  notes: Record<string, { count: number; first: { seed: number; step: number; detail: string } }>;
+  hostile: HostileResult;
+  autopass: AutopassTally;
+}
+
+export const emptyStats = (): GameStats => ({
+  byType: {}, claims: { own: 0, waiting: 0, windowOnly: 0, struck: 0, freeByWindow: 0 }, refusedByRules: 0,
+  windowsOpened: 0, rituals: 0, illegalTried: 0, roundTrips: 0, alternatives: 0, bounds: { afk: 0, abandon: 0 },
+});
+
+export function emptySummary(from: number, to: number, level: Level): RunSummary {
+  return {
+    seeds: { from, to, done: 0 }, level, games: { online: 0, local: 0, natural: 0, wild: 0 }, steps: 0, ms: 0,
+    ends: {}, scenarios: {}, stats: emptyStats(), findings: [], notes: {}, hostile: { cases: 0, byKind: {}, wrong: [] }, autopass: {},
+  };
+}
+
+/** Adds the numbers of `b` into `a`, key by key, at any depth. */
+function addInto(a: Record<string, unknown>, b: Record<string, unknown>): void {
+  for (const [k, v] of Object.entries(b)) {
+    if (typeof v === 'number') a[k] = ((a[k] as number | undefined) ?? 0) + v;
+    else if (v && typeof v === 'object' && !Array.isArray(v)) addInto((a[k] ??= {}) as Record<string, unknown>, v as Record<string, unknown>);
+  }
+}
+const bump = (r: Record<string, number>, k: string, n = 1): void => { r[k] = (r[k] ?? 0) + n; };
+
+/** The game of `spec`, in words. */
+export function describeSpec(spec: GameSpec): string {
+  const pol = `${spec.policy[spec.a]} vs ${spec.policy[spec.b]}`;
+  const who = (uid: string) => (uid === spec.a ? 'a' : 'b');
+  if (spec.mode === 'local') return `local, ${pol}${spec.keeper ? `, ${who(spec.keeper)} keeps its blows` : ''}`;
+  return [
+    `online, ${spec.limits} limits, ${pol}`,
+    spec.staller ? `${who(spec.staller)} stalls` : '',
+    spec.keeper ? `${who(spec.keeper)} keeps its blows` : '',
+    spec.idle ? `${who(spec.idle.who)} ${spec.idle.kind} from step ${spec.idle.fromStep}` : '',
+  ].filter(Boolean).join(', ');
+}
+
+/** A shortened failure as text: the game, the finding, and the steps that still show it. */
+export function reproText(r: Repro): string {
+  const t0 = r.spec.mode === 'online' ? Math.max(...Object.values(r.spec.picks).map(p => p.at)) : T0;
+  const who = (uid: string) => (uid === r.spec.a ? 'a' : 'b');
+  const line = (i: number, s: Repro['steps'][number]) =>
+    `${String(i + 1).padStart(4)}. +${s.at - t0} ms ${who(s.by)} ${show(s.action)}${s.signedAt !== s.at ? ` (signed at +${s.signedAt - t0})` : ''} [${s.kind}]`;
+  const refused = r.violation.refused;
+  return [
+    `seed ${r.seed} (${describeSpec(r.spec)}): ${r.found.id} at step ${r.found.step} of ${r.originalSteps}: ${r.found.detail}`,
+    `shortened in ${r.runs} replays to ${r.steps.length} steps; ${r.violation.id} at step ${r.violation.step}: ${r.violation.detail}`,
+    ...(r.idleSince !== null ? [`the idle player stops at +${r.idleSince - t0} ms`] : []),
+    ...r.steps.map((s, i) => line(i, s)),
+    ...(refused ? [`${line(r.steps.length, refused)}   <- refused`] : []),
+  ].join('\n');
+}
+
+/** Plays seeds `from`..`to`; the findings come back shortened (the Repro of each, for a file). */
+export function runSeeds(opts: RunOptions): { summary: RunSummary; repros: Repro[] } {
+  const summary = emptySummary(opts.from, opts.to, opts.level);
+  const repros: Repro[] = [];
+  const t0 = performance.now();
+  let onlineClean = 0;
+  for (let seed = opts.from; seed <= opts.to; seed++) {
+    const spec = specFor(seed);
+    const g = playFuzzGame(spec, { level: opts.level });
+    summary.games[spec.mode] += 1;
+    summary.steps += g.steps.length;
+    bump(summary.ends, `${spec.mode}:${g.state.winner ? String(g.state.endReason) : 'running'}`);
+    if (spec.mode === 'online') {
+      bump(summary.scenarios, `limits:${spec.limits}`);
+      if (spec.staller) bump(summary.scenarios, 'staller');
+      if (spec.keeper) bump(summary.scenarios, 'keeper');
+      if (spec.idle) bump(summary.scenarios, `idle:${spec.idle.kind}`);
+    }
+    for (const uid of [spec.a, spec.b]) bump(summary.scenarios, `policy:${spec.mode}:${spec.policy[uid]}`);
+    addInto(summary.stats as unknown as Record<string, unknown>, g.stats as unknown as Record<string, unknown>);
+
+    for (const v of g.violations) {
+      if (!NOTES.has(v.id)) continue;
+      const n = (summary.notes[v.id] ??= { count: 0, first: { seed, step: v.step, detail: v.detail } });
+      n.count += 1;
+    }
+    const first = g.violations.find(v => !NOTES.has(v.id));
+    if (first) {
+      const r = opts.shrink ? shrink(spec, g.steps, first, g.idleSince, { level: opts.level }) : null;
+      if (r) repros.push(r);
+      summary.findings.push({
+        seed, id: first.id, step: first.step, detail: first.detail, game: describeSpec(spec),
+        short: r ? { steps: r.steps.length, of: r.originalSteps, runs: r.runs, step: r.violation.step, detail: r.violation.detail } : null,
+      });
+    } else if (spec.mode === 'online') {
+      onlineClean += 1;
+      if (opts.hostileEvery > 0 && onlineClean % opts.hostileEvery === 0) {
+        const h = runHostile(g, seededRandom(Math.imul(seed, 7) + 1));
+        summary.hostile.cases += h.cases;
+        for (const [k, n] of Object.entries(h.byKind)) bump(summary.hostile.byKind, k, n);
+        for (const w of h.wrong) summary.hostile.wrong.push({ ...w, detail: `seed ${seed}: ${w.detail}` });
+      }
+      if (opts.autopass) measureFuzzGame(summary.autopass, g);
+    }
+    if (opts.legalEvery > 0 && seed % opts.legalEvery === 0) {
+      measureLegalGame(summary.autopass, seed, 'natural');
+      measureLegalGame(summary.autopass, seed, 'wild');
+      summary.games.natural += 1;
+      summary.games.wild += 1;
+    }
+    summary.seeds.done += 1;
+    summary.ms = Math.round(performance.now() - t0);
+    opts.onSeed?.(summary, seed);
+  }
+  return { summary, repros };
+}
+
+/** Two summaries of disjoint seed ranges as one. */
+export function mergeSummaries(a: RunSummary, b: RunSummary): RunSummary {
+  const out: RunSummary = JSON.parse(JSON.stringify(a));
+  out.seeds = { from: Math.min(a.seeds.from, b.seeds.from), to: Math.max(a.seeds.to, b.seeds.to), done: a.seeds.done + b.seeds.done };
+  out.ms = Math.max(a.ms, b.ms);
+  out.steps += b.steps;
+  addInto(out.games as unknown as Record<string, unknown>, b.games as unknown as Record<string, unknown>);
+  addInto(out.ends, b.ends);
+  addInto(out.scenarios, b.scenarios);
+  addInto(out.stats as unknown as Record<string, unknown>, b.stats as unknown as Record<string, unknown>);
+  out.findings.push(...b.findings);
+  out.findings.sort((x, y) => x.seed - y.seed);
+  for (const [id, n] of Object.entries(b.notes)) {
+    const m = out.notes[id];
+    if (!m) out.notes[id] = { ...n };
+    else {
+      m.count += n.count;
+      if (n.first.seed < m.first.seed) m.first = n.first;
+    }
+  }
+  out.hostile.cases += b.hostile.cases;
+  addInto(out.hostile.byKind, b.hostile.byKind);
+  out.hostile.wrong.push(...b.hostile.wrong);
+  mergeTally(out.autopass, b.autopass);
+  return out;
+}
+
+/** The summary in a few lines of plain words. */
+export function summaryText(s: RunSummary): string {
+  const c = s.stats.claims;
+  const ends = Object.entries(s.ends).sort((x, y) => y[1] - x[1]).map(([k, n]) => `${k} ${n}`).join(', ');
+  return [
+    `seeds ${s.seeds.from}-${s.seeds.to} (${s.seeds.done} done) at level ${s.level}: ${s.games.online} online and ${s.games.local} local games, ${s.steps} moves, ${(s.ms / 1000).toFixed(1)} s`,
+    `ends: ${ends}`,
+    `claims: ${c.own} by the player whose deadline it was, ${c.waiting} by the waiting player (${c.windowOnly} that only the turn window allowed); ${c.struck} took a strike, ${c.freeByWindow} took none because the player had acted in the window that cut the deadline`,
+    `writes the head rule refused: ${s.stats.refusedByRules}; alternative claims compared: ${s.stats.alternatives}; illegal actions tried: ${s.stats.illegalTried}; round trips: ${s.stats.roundTrips}; final-blow windows: ${s.stats.windowsOpened}; rituals: ${s.stats.rituals}`,
+    `idle players: ${s.stats.bounds.afk} silent ones checked against the AFK bound, ${s.stats.bounds.abandon} gone ones against the abandon claim`,
+    `findings: ${s.findings.length}${s.findings.length ? ` (${s.findings.map(f => `seed ${f.seed} ${f.id} at ${f.step}`).join('; ')})` : ''}`,
+    `notes: ${Object.entries(s.notes).map(([id, n]) => `${id} ${n.count} (first: seed ${n.first.seed}, step ${n.first.step})`).join('; ') || 'none'}`,
+    `hostile logs: ${s.hostile.cases} cases, ${s.hostile.wrong.length} wrong`,
+  ].join('\n');
+}
