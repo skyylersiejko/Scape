@@ -1,0 +1,13 @@
+// The staff screen's tabs (registry.ts), one per line: re-export the tab from its own module,
+// under its feature's comment, e.g.
+//   export { reportsTab } from './tabs/ReportsTab';
+// The comments keep lines added by different people apart, so they merge without conflicts.
+// Export nothing else here. Position comes from each tab's order, not from this list.
+
+// Moderation: reports, mutes, log, switches
+
+// Disputes
+
+// Top 100
+
+export {};

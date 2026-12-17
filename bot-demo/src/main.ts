@@ -15,7 +15,7 @@ import {
   type FirebaseClient,
 } from './net/firebase';
 import { ensureGuest } from './net/auth';
-import { MATCH_ID_RE } from './net/contract';
+import { MATCH_ID_RE, isUid } from './net/contract';
 import { createMatchmaker, type Matchmaker } from './net/matchmaking';
 import { onlineLimits } from './net/limits';
 import { resumeActiveMatch, watchActiveMatch } from './match/online/resilience';
@@ -33,6 +33,10 @@ import { serverNow, watchServerTime } from './net/serverTime';
 //                  straight to that match (CONTRACT.md §6.10 step 1)
 //   #/match/<mid>  online match (OnlineMatchScreen: the match session, then the game screen
 //                  in online mode); mid is a 20-character RTDB push id (contract.ts MATCH_ID_RE)
+//   #/account, #/profile, #/profile/<uid>, #/leaderboard, #/friends, #/admin
+//                  online screens whose code is fetched when the route opens (loadScreen), so a
+//                  Willow game never downloads it. Placeholders until their features exist, and
+//                  nothing links to them yet. #/profile is the player's own
 //
 // Hash routes work under /bot-demo/ on the web, in Electron dev (http) and from file://.
 // The router owns #app: it destroys the current screen, creates the next one and puts its
@@ -49,7 +53,16 @@ export type Route =
   | { readonly name: 'start' }
   | { readonly name: 'willow' }
   | { readonly name: 'lobby' }
-  | { readonly name: 'match'; readonly mid: string };
+  | { readonly name: 'match'; readonly mid: string }
+  | OnDemandRoute;
+
+/** The routes whose screens are fetched when they open. A profile without `uid` is the player's own. */
+export type OnDemandRoute =
+  | { readonly name: 'account' }
+  | { readonly name: 'profile'; readonly uid?: string }
+  | { readonly name: 'leaderboard' }
+  | { readonly name: 'friends' }
+  | { readonly name: 'admin' };
 
 export interface NavigateOptions {
   /** Replace the current history entry instead of adding one. */
@@ -69,7 +82,7 @@ export interface OnlineContext {
   readonly navigate: Navigate;
 }
 
-/** What the lobby's feature panels receive. */
+/** What the on-demand screens and the lobby's feature panels receive. */
 export interface ShellContext extends OnlineContext {
   /** The page's one matchmaker. */
   readonly mm: Matchmaker;
@@ -84,6 +97,13 @@ export function parseRoute(hash: string): Route | null {
   if (path === '/lobby') return { name: 'lobby' };
   const match = /^\/match\/([^/]+)$/.exec(path);
   if (match && MATCH_ID_RE.test(match[1])) return { name: 'match', mid: match[1] };
+  if (path === '/account') return { name: 'account' };
+  if (path === '/profile') return { name: 'profile' };
+  const profile = /^\/profile\/([^/]+)$/.exec(path);
+  if (profile && isUid(profile[1])) return { name: 'profile', uid: profile[1] };
+  if (path === '/leaderboard') return { name: 'leaderboard' };
+  if (path === '/friends') return { name: 'friends' };
+  if (path === '/admin') return { name: 'admin' };
   return null;
 }
 
@@ -93,11 +113,12 @@ export function routeHash(route: Route): string {
     case 'willow': return '#/willow';
     case 'lobby': return '#/lobby';
     case 'match': return `#/match/${route.mid}`;
+    case 'profile': return route.uid === undefined ? '#/profile' : `#/profile/${route.uid}`;
+    case 'account':
+    case 'leaderboard':
+    case 'friends':
+    case 'admin': return `#/${route.name}`;
   }
-}
-
-function routeKey(route: Route): string {
-  return route.name === 'match' ? `match:${route.mid}` : route.name;
 }
 
 interface Mounted {
@@ -139,7 +160,7 @@ function goStart(): void {
 
 function show(route: Route): void {
   if (!root) return;
-  const key = routeKey(route);
+  const key = routeHash(route);
   if (mounted && mounted.key === key) return;
   const gen = ++generation;
   switch (route.name) {
@@ -155,6 +176,8 @@ function show(route: Route): void {
     case 'match':
       mountOnline(key, gen, route.mid);
       break;
+    default:
+      mountOnDemand(key, gen, route);
   }
 }
 
@@ -162,7 +185,7 @@ function mount(key: string, release: (() => void) | null, create: () => AppScree
   const previous = mounted;
   mounted = null;
   if (previous) {
-    previous.screen.destroy();
+    close(previous.screen);
     previous.release?.();
   }
   let screen: AppScreen;
@@ -186,9 +209,22 @@ function swap(gen: number, create: () => AppScreen): void {
     console.error('[scape] screen failed to open:', error);
     screen = new MessageScreen('Something went wrong', 'This screen could not be opened.', goStart);
   }
-  mounted.screen.destroy();
+  if (gen !== generation) {
+    close(screen); // it went to another route while it was being built
+    return;
+  }
+  close(mounted.screen);
   mounted.screen = screen;
   root.replaceChildren(screen.getElement());
+}
+
+/** Destroys a screen. One that throws must not keep the next one from opening. */
+function close(screen: AppScreen): void {
+  try {
+    screen.destroy();
+  } catch (error) {
+    console.error('[scape] screen did not close cleanly:', error);
+  }
 }
 
 function createStartScreen(): AppScreen {
@@ -252,22 +288,93 @@ function mountOnline(key: string, gen: number, mid: string | null): void {
 function createOnlineScreen(session: OnlineSession, mid: string | null): AppScreen {
   const status = mid === null ? 'lobby' : 'match';
   if (session.presence.getStatus() !== status) void session.presence.setStatus(status);
-  const ctx: OnlineContext = {
+  const { mm, ...ctx } = shellContext(session);
+  if (mid !== null) return new OnlineMatchScreen(ctx, mid, guestUser(), Object.values(matchChromeItems));
+  const me = { client: session.client, uid: session.uid };
+  return new LobbyScreen(ctx, mm, {
+    watchActiveMatch: (listener) => watchActiveMatch(me, listener, {
+      onError: (error) => console.warn('[scape] lobby: could not read your active match:', error),
+    }),
+    panels: Object.values(lobbyPanels),
+  });
+}
+
+function shellContext(session: OnlineSession): ShellContext {
+  return {
     client: session.client,
     uid: session.uid,
     name: session.name,
     presence: session.presence,
     serverNow,
     navigate: navigateTo,
+    mm: session.mm,
   };
-  if (mid !== null) return new OnlineMatchScreen(ctx, mid, guestUser(), Object.values(matchChromeItems));
-  const me = { client: session.client, uid: session.uid };
-  return new LobbyScreen(ctx, session.mm, {
-    watchActiveMatch: (listener) => watchActiveMatch(me, listener, {
-      onError: (error) => console.warn('[scape] lobby: could not read your active match:', error),
-    }),
-    panels: Object.values(lobbyPanels),
+}
+
+// ── On-demand screens ─────────────────────────────────────────────────────────
+
+/** The heading while an on-demand screen connects and when it can't open. */
+const ON_DEMAND_TITLES: Readonly<Record<OnDemandRoute['name'], string>> = {
+  account: 'Account',
+  profile: 'Profile',
+  leaderboard: 'Leaderboard',
+  friends: 'Friends',
+  admin: 'Scape', // gives nothing away to players who are not staff
+};
+
+/** Fetches the code of a route's screen. Rejects when offline, or when a new version replaced the files. */
+async function loadScreen(route: OnDemandRoute): Promise<(ctx: ShellContext) => AppScreen> {
+  switch (route.name) {
+    case 'account': {
+      const { AccountScreen } = await import('./screens/AccountScreen');
+      return (ctx) => new AccountScreen(ctx);
+    }
+    case 'profile': {
+      const { ProfileScreen } = await import('./screens/ProfileScreen');
+      return (ctx) => new ProfileScreen(ctx, route.uid ?? ctx.uid);
+    }
+    case 'leaderboard': {
+      const { LeaderboardScreen } = await import('./screens/LeaderboardScreen');
+      return (ctx) => new LeaderboardScreen(ctx);
+    }
+    case 'friends': {
+      const { FriendsScreen } = await import('./screens/FriendsScreen');
+      return (ctx) => new FriendsScreen(ctx);
+    }
+    case 'admin': {
+      const { AdminScreen } = await import('./screens/AdminScreen');
+      return (ctx) => new AdminScreen(ctx);
+    }
+  }
+}
+
+/**
+ * Like the lobby: holds the connection and shows "Connecting…" until the session is open and
+ * the screen's code is here. Leaving meanwhile releases the hold, and swap() then builds
+ * nothing. Presence is left alone: it says 'lobby', or what the matchmaker or a match set.
+ */
+function mountOnDemand(key: string, gen: number, route: OnDemandRoute): void {
+  const title = ON_DEMAND_TITLES[route.name];
+  if (!onlineAvailable()) {
+    mount(key, null, () => new MessageScreen(title, ONLINE_UNAVAILABLE_MESSAGE, goStart));
+    return;
+  }
+  const release = retainOnline();
+  mount(key, release, () => new MessageScreen(title, 'Connecting…', goStart));
+  const loading = loadScreen(route).catch((error: unknown) => {
+    console.warn(`[scape] the code of ${key} could not be loaded:`, error);
+    return () => new MessageScreen(title, "This page couldn't be loaded. Reload the app and try again.", goStart);
   });
+  openOnlineSession().then(
+    async (session) => {
+      const create = await loading;
+      swap(gen, () => create(shellContext(session)));
+    },
+    (error: unknown) => {
+      console.warn('[scape] online play failed to start:', error);
+      swap(gen, () => new MessageScreen(title, connectErrorText(error), goStart));
+    },
+  );
 }
 
 // ── Online session (one per page) ─────────────────────────────────────────────
