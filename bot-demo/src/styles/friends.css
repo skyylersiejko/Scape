@@ -1,0 +1,157 @@
+/* Friends: the lobby's panel (ui/FriendsPanel.ts, .friends-panel), #/friends (screens/FriendsScreen.ts,
+   .friends-screen), a thread of private messages in either (ui/DmThread.ts, .dm-thread, which also
+   takes the lobby chat's .chatbox parts from chat.css), and what other screens show of friends
+   (ui/friend-actions.ts: the player button, the question, the notice). Every class starts with
+   .friends- or .dm-, so no other screen changes. */
+
+.friends-panel [hidden], .friends-screen [hidden], .dm-thread [hidden],
+.friends-notice[hidden], .friends-player-button[hidden] { display: none !important; }
+
+/* ── Rows: a friend, a request, a blocked player ───────────────────────────── */
+
+.friends-list, .friends-requests-list { display: flex; flex-direction: column; gap: 2px; list-style: none; }
+.friends-row, .friends-request, .friends-blocked { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.friends-request, .friends-blocked { padding: 6px; }
+.friends-row.is-open { background: #2d1b6966; }
+
+/* The whole row opens the thread: one button, big enough for a finger. */
+.friends-open {
+  display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; min-height: 44px; padding: 6px;
+  text-align: left; text-transform: none; letter-spacing: 0; color: var(--text);
+  background: none; border: 1px solid transparent; box-shadow: none;
+}
+.friends-open:hover { transform: none; color: var(--text); background: #2d1b6966; box-shadow: none; }
+.friends-open:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
+
+.friends-dot { flex: none; width: 8px; height: 8px; background: var(--text-dim); }
+.friends-dot.is-online { background: var(--green); }
+.friends-dot.is-searching { background: var(--gold); }
+.friends-dot.is-match { background: var(--red); }
+.friends-dot.is-willow { background: var(--cyan); }
+.friends-dot.is-offline, .friends-dot.is-unknown { background: none; border: 1px solid var(--text-dim); }
+
+.friends-who { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
+.friends-name { min-width: 0; overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.friends-activity, .friends-when { font-size: 11px; color: var(--text-dim); }
+.friends-unread { flex: none; min-width: 20px; padding: 0 5px; font-size: 11px; line-height: 18px; text-align: center; color: var(--bg); background: var(--gold); }
+
+.friends-buttons { display: flex; flex: none; gap: 6px; }
+.friends-buttons button, .friends-foot button, .friends-add button, .friends-state button, .friends-gate button {
+  min-height: 36px; padding: 4px 10px; font-size: 11px; letter-spacing: 0; box-shadow: none;
+}
+.friends-buttons button:hover, .friends-foot button:hover, .friends-add button:hover { transform: none; }
+.friends-panel button:focus-visible, .friends-screen button:focus-visible, .friends-screen input:focus-visible,
+.friends-panel input:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+
+/* ── Words around the lists ────────────────────────────────────────────────── */
+
+.friends-state { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.friends-reading, .friends-empty, .friends-more, .friends-hint, .friends-thread-empty {
+  font-size: 12px; line-height: 1.5; color: var(--text-dim); overflow-wrap: anywhere;
+}
+.friends-reading:not([hidden]), .friends-empty { padding: 6px; }
+.friends-gate { display: flex; flex-direction: column; gap: 6px; padding: 6px; }
+.friends-gate button { min-height: 44px; text-transform: none; font-size: 13px; }
+.friends-gate-text { font-size: 13px; line-height: 1.5; color: var(--text-dim); overflow-wrap: anywhere; }
+.friends-subheading, .friends-section-heading {
+  padding: 6px 6px 2px; font-size: 11px; letter-spacing: 1px; text-transform: uppercase; color: var(--purple-bright);
+}
+.friends-more { padding: 0 6px 6px; }
+
+.friends-add { display: flex; flex-direction: column; gap: 4px; padding: 6px; }
+.friends-add-row { display: flex; gap: 6px; }
+.friends-add .friends-add-box { flex: 1; min-width: 0; min-height: 40px; font-size: 16px; } /* 16px: an iPhone doesn't zoom */
+.friends-add button { min-height: 40px; }
+.friends-add-note { font-size: 12px; line-height: 1.5; color: var(--green); overflow-wrap: anywhere; }
+.friends-add-note.is-bad { color: #ff8099; }
+
+.friends-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px; }
+
+/* ── The lobby's panel ─────────────────────────────────────────────────────── */
+
+.friends-panel { min-height: 0; }
+.friends-panel .lobby-panel-header { justify-content: space-between; }
+.friends-summary { font-family: 'Share Tech Mono', monospace; font-size: 11px; letter-spacing: 0; text-transform: none; color: var(--text); white-space: nowrap; }
+.friends-panel-list { display: flex; flex-direction: column; max-height: 420px; }
+.friends-panel-list .friends-list { flex: none; }
+.friends-panel-thread { display: flex; flex-direction: column; height: 420px; min-height: 0; }
+.friends-requests { border-bottom: 1px solid var(--border); }
+
+/* ── One thread ────────────────────────────────────────────────────────────── */
+
+.dm-thread { display: flex; flex: 1 1 0; flex-direction: column; min-height: 0; background: var(--bg2); }
+.dm-bar { display: flex; flex: none; align-items: center; gap: 8px; padding: 6px; border-bottom: 1px solid var(--border); }
+.dm-bar .dm-back { flex: none; min-height: 36px; padding: 4px 10px; font-size: 11px; letter-spacing: 0; box-shadow: none; }
+.dm-bar .dm-back:hover { transform: none; }
+.dm-who { display: flex; flex-direction: column; min-width: 0; }
+.dm-name { overflow: hidden; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; color: var(--purple-bright); }
+.dm-status { font-size: 11px; color: var(--text-dim); }
+.dm-thread .chatline { padding: 8px; border-top: 1px solid var(--border); }
+
+/* ── #/friends ─────────────────────────────────────────────────────────────── */
+
+.friends-screen {
+  display: flex; flex-direction: column; height: 100%; min-height: 0;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background:
+    radial-gradient(ellipse at 50% 0%, #2d1b6933 0%, transparent 70%),
+    radial-gradient(ellipse at 50% 100%, #006b1c22 0%, transparent 70%),
+    var(--bg);
+}
+.friends-screen-bar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 16px; border-bottom: 2px solid var(--border); background: var(--bg2); }
+.friends-screen-bar button { min-height: 40px; font-size: 11px; }
+.friends-screen-title { font-family: 'Press Start 2P', monospace; font-size: 12px; color: var(--text); text-shadow: var(--pixel-shadow); }
+.friends-screen-summary { margin-left: auto; font-size: 12px; color: var(--text-dim); }
+.friends-screen-body { display: flex; flex: 1; gap: 16px; min-height: 0; padding: 16px; }
+.friends-screen-lists {
+  display: flex; flex: 0 1 420px; flex-direction: column; gap: 12px; min-width: 0; padding: 6px; overflow-y: auto;
+  background: var(--bg2); border: 2px solid var(--border);
+}
+.friends-section { display: flex; flex-direction: column; gap: 2px; }
+.friends-optout { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 6px; font-size: 13px; cursor: pointer; }
+.friends-optout input { flex: none; width: 18px; height: 18px; accent-color: var(--green); }
+.friends-screen-thread { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; border: 2px solid var(--border); background: var(--bg2); }
+.friends-thread-empty { margin: auto; padding: 16px; text-align: center; }
+
+/* A phone: the lists, or the thread instead of them. */
+@media (max-width: 720px) {
+  .friends-screen-bar { padding: 8px 10px; }
+  .friends-screen-summary { flex-basis: 100%; margin-left: 0; }
+  .friends-screen-body { padding: 10px; }
+  .friends-screen-lists { flex: 1; }
+  .friends-screen:not(.is-thread) .friends-screen-thread { display: none; }
+  .friends-screen.is-thread .friends-screen-lists { display: none; }
+  .friends-panel-thread { height: min(70vh, 460px); }
+}
+
+/* ── For one player, anywhere ──────────────────────────────────────────────── */
+
+.friends-player-button { min-height: 36px; padding: 4px 10px; font-size: 11px; letter-spacing: 0; box-shadow: none; }
+.friends-player-button:hover { transform: none; }
+.friends-player-button.is-compact { min-height: 28px; padding: 2px 8px; font-size: 10px; }
+.friends-player-button.is-idle { color: var(--text-dim); background: none; border-color: var(--border); cursor: default; }
+
+/* ── The question, and the notice ──────────────────────────────────────────── */
+
+.friends-dialog-layer { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px; background: #0a0015cc; }
+.friends-dialog {
+  display: flex; flex-direction: column; gap: 14px; width: min(420px, 100%); padding: 20px;
+  background: var(--bg2); border: 2px solid var(--purple-light); box-shadow: 6px 6px 0 var(--purple-dark), var(--glow-purple);
+}
+.friends-dialog-title { font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; color: var(--text); }
+.friends-dialog-text { font-size: 13px; line-height: 1.5; color: var(--text-dim); }
+.friends-dialog-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+.friends-dialog-buttons button { min-height: 44px; font-size: 12px; }
+.friends-dialog .friends-dialog-yes { border-color: var(--red); background: #3d0010; color: var(--red); box-shadow: 3px 3px 0 #1a0008; }
+.friends-dialog button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+
+.friends-notice {
+  position: fixed; z-index: 10500; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+  width: max-content; max-width: calc(100vw - 24px); padding: 10px 14px; font-size: 13px; line-height: 1.4; overflow-wrap: anywhere;
+  color: var(--text); background: var(--bg2); border: 2px solid var(--green); box-shadow: 3px 3px 0 var(--green-dark);
+}
+
+/* Touch: the size of a fingertip. */
+@media (pointer: coarse) {
+  .friends-buttons button, .friends-foot button, .friends-add button, .dm-bar .dm-back, .friends-player-button { min-height: 44px; min-width: 44px; }
+}

@@ -15,6 +15,7 @@ export { accountPanel } from './AccountPanel';
 export { lobbyChatPanel } from '../../ui/ChatPanel';
 
 // Friends
+export { friendsPanel } from '../../ui/FriendsPanel';
 
 // Staff
 

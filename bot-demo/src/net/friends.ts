@@ -118,8 +118,11 @@ export interface PageFriends {
   readonly view: FriendsView;
   /** Calls `listener` after every change of the view. Returns the function that stops it. */
   subscribe(listener: () => void): () => void;
-  /** Keeps the lists up to date until the returned function is called. */
-  hold(): () => void;
+  /**
+   * Keeps the lists up to date until the returned function is called. After the last hold they
+   * stay for RELEASE_MS, unless every hold that ended in that time was taken with `linger` false.
+   */
+  hold(linger?: boolean): () => void;
   /** After `failed`: reads the lists again. */
   retry(): void;
   /** Resolves once the lists have been read (or have failed, or after a while without an answer). */
@@ -198,6 +201,8 @@ export function createFriends(ctx: OnlineContext, options: FriendsOptions = {}):
 
   let holds = 0;
   let releaseTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Until then the listeners stay after the last hold: one that lingers has ended not long ago. */
+  let lingerUntil = 0;
   let offs: Array<() => void> = [];
   /** The account's listeners are on (they need a username). */
   let accountParts = false;
@@ -605,7 +610,7 @@ export function createFriends(ctx: OnlineContext, options: FriendsOptions = {}):
     await until(() => gate?.what !== 'loading');
   };
 
-  function hold(): () => void {
+  function hold(linger = true): () => void {
     holds += 1;
     clearTimeout(releaseTimer);
     attach();
@@ -614,11 +619,14 @@ export function createFriends(ctx: OnlineContext, options: FriendsOptions = {}):
       if (!held) return;
       held = false;
       holds -= 1;
+      if (linger) lingerUntil = Date.now() + RELEASE_MS;
       if (holds > 0) return;
       clearTimeout(releaseTimer);
-      releaseTimer = setTimeout(() => {
+      const left = lingerUntil - Date.now();
+      if (left <= 0) detach();
+      else releaseTimer = setTimeout(() => {
         if (holds === 0) detach();
-      }, RELEASE_MS);
+      }, left);
     };
   }
 
