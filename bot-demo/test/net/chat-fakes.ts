@@ -274,9 +274,12 @@ export class FakePage {
           reject(error);
           return;
         }
-        const listen = this.listens.get(keyOf(target));
-        if (listen && listen.remote !== undefined) {
-          resolve(snapshot(this.shown(listen))); // a listener's copy, however old, answers at once
+        // A listener's copy, however old, answers at once: of the same query, or of a path above.
+        const above = [...this.listens.values()].find((listen) => listen.remote !== undefined
+          && (target.query || listen.target.query ? keyOf(listen.target) === keyOf(target) : `${target.path}/`.startsWith(`${listen.target.path}/`)));
+        if (above) {
+          const value = valueAt(this.shown(above), target.path.slice(above.target.path.length));
+          resolve(snapshot(target.query ? this.shown(above) : value));
           return;
         }
         if (!this.connected) {
