@@ -1156,7 +1156,7 @@ export class OnlineMatchSession {
       if (at > now) wake = Math.min(wake, at);
     }
 
-    // Finality of a claim by time (confirmMs online, abandonMs offline).
+    // Finality of a claim by time (disputeWindowMs after it).
     if (hasResult(this._result)) {
       const at = nextFinalityAt(meta, this._result, this._presence, now, this.limits);
       if (at !== null) wake = Math.min(wake, at + DEADLINE_MARGIN_MS);

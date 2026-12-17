@@ -3,7 +3,7 @@
 // be deleted only once its match is gone or has a result.
 import { describe, expect, it } from 'vitest';
 import type { FirebaseClient } from '../../../src/net/firebase';
-import { activePath, metaPath } from '../../../src/net/contract';
+import { PROTOCOL_VERSION, activePath, metaPath } from '../../../src/net/contract';
 import { readActiveMatch, resumeActiveMatch, watchActiveMatch } from '../../../src/match/online/rejoin';
 import { quietLog } from './fixtures';
 
@@ -38,7 +38,7 @@ function fakeDb(init: { lock?: string | null; matches?: Record<string, { result?
       const m = /^matches\/([^/]+)\/meta$/.exec(r.path);
       if (m) {
         if (!matches.has(m[1])) throw denied();
-        return { val: () => ({ a: ME, b: 'bob2', mode: 'casual', v: 1, at: 1 }) };
+        return { val: () => ({ a: ME, b: 'bob2', mode: 'casual', v: PROTOCOL_VERSION, at: 1 }) };
       }
       throw new Error(`unexpected get ${r.path}`);
     },

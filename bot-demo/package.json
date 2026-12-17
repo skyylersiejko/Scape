@@ -24,7 +24,9 @@
     "golden:record": "E2E_PORT=${E2E_PORT:-5220} node test/e2e/sp/golden.ts record",
     "golden:check": "E2E_PORT=${E2E_PORT:-5220} node test/e2e/sp/golden.ts check",
     "rules:build": "node tools/rules/build.mjs",
-    "rules:check": "node tools/rules/build.mjs --check"
+    "rules:check": "node tools/rules/build.mjs --check",
+    "config:build": "node tools/config/build.mjs",
+    "config:check": "node tools/config/build.mjs --check"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "6.0.0",

@@ -11,7 +11,12 @@ export const QUEUE_QUERY_MAX = 100;
 
 /** The claim reasons the result rules know how to check. */
 const LOG_WHYS = ['game', 'concede', 'afk', 'abandon'];
-const SETUP_WHYS = ['noreveal'];
+const SETUP_WHYS = ['noreveal', 'noancient'];
+/**
+ * The match modes the meta rule accepts. The contract knows 'ranked' too, but no
+ * rule checks a ranked meta yet, so it stays refused until lib/ranked.mjs does.
+ */
+const RULED_MODES = ['casual'];
 
 function sameSet(a, b) {
   return a.length === b.length && [...a].sort().join() === [...b].sort().join();
@@ -47,11 +52,14 @@ export function rulesParams(limits = C.LIMITS) {
   if (!sameSet(C.CLAIM_WHYS, [...LOG_WHYS, ...SETUP_WHYS])) {
     throw new Error(`rules: CLAIM_WHYS changed (${C.CLAIM_WHYS.join(', ')}); update lib/matches.mjs`);
   }
-  if (!sameSet(C.FORFEIT_WHYS, ['abandon', 'noreveal'])) {
+  if (!sameSet(C.FORFEIT_WHYS, ['abandon', 'noreveal', 'noancient'])) {
     throw new Error(`rules: FORFEIT_WHYS changed (${C.FORFEIT_WHYS.join(', ')}); update lib/matches.mjs`);
   }
   if (!sameSet(C.VOID_WHYS, ['noshow', 'noancient', 'stale', 'maxseq'])) {
     throw new Error(`rules: VOID_WHYS changed (${C.VOID_WHYS.join(', ')}); update lib/matches.mjs`);
+  }
+  if (!sameSet(C.MATCH_MODES, [...RULED_MODES, 'ranked'])) {
+    throw new Error(`rules: MATCH_MODES changed (${C.MATCH_MODES.join(', ')}); update lib/matches.mjs`);
   }
   for (const t of ['concede', 'claimTimeout', 'claimAbandon']) {
     if (!C.ACTION_TYPES.includes(t)) throw new Error(`rules: action type ${t} is missing from ACTION_TYPES`);
@@ -70,7 +78,7 @@ export function rulesParams(limits = C.LIMITS) {
     vocab: Object.freeze({
       ancients: [...C.ANCIENT_IDS],
       actionTypes: [...C.ACTION_TYPES],
-      modes: [...C.MATCH_MODES],
+      modes: RULED_MODES,
       presenceStatuses: [...C.PRESENCE_STATUSES],
       claimWhys: [...C.CLAIM_WHYS],
       logWhys: LOG_WHYS,

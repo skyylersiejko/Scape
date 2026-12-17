@@ -23,7 +23,7 @@ import { applyAction } from '../../../src/game/reducer';
 import { encodeAction } from '../../../src/game/actions/parse';
 import type { GameAction } from '../../../src/game/actions/types';
 import {
-  DEBUG_STORAGE_PREFIX, LIMITS, SECRET_STORAGE_PREFIX, TEST_LIMITS, actionKey, commitPath, headPath, moveUpdate, pickUpdate,
+  DEBUG_STORAGE_PREFIX, LIMITS, PROTOCOL_VERSION, SECRET_STORAGE_PREFIX, TEST_LIMITS, actionKey, commitPath, headPath, moveUpdate, pickUpdate,
   revealPath, startUpdate, type Limits,
 } from '../../../src/net/contract';
 import {
@@ -362,7 +362,7 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
     const m = await readMatch(mid);
     expect(m.result!.dispute![alice.uid]).toMatchObject({ seq: n + 1, why: 'illegal' });
     const log = JSON.parse(alice.store.getItem(DEBUG_STORAGE_PREFIX + mid)!);
-    expect(log).toMatchObject({ v: 1, mid, me: alice.uid, why: 'illegal', seq: n + 1 });
+    expect(log).toMatchObject({ v: PROTOCOL_VERSION, mid, me: alice.uid, why: 'illegal', seq: n + 1 });
     expect(log.digests).toHaveLength(n + 1);
     expect(Object.keys(log.actions)).toContain(actionKey(n + 1));
     expect(alice.warnings.some((w) => w.includes('[scape] no contest'))).toBe(true);
