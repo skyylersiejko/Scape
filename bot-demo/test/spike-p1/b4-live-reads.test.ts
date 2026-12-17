@@ -3,7 +3,7 @@
 // what does cut a running listener?
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { EmailAuthProvider, linkWithCredential, signInAnonymously, signOut } from 'firebase/auth';
-import { get, goOffline, goOnline, limitToLast, onValue, orderByChild, query, ref } from 'firebase/database';
+import { enableLogging, get, goOffline, goOnline, limitToLast, onValue, orderByChild, query, ref } from 'firebase/database';
 import { FIXED, p1RulesText } from '../../tools/rules/spike-p1/lib/index.mjs';
 import { AUTH_EMU, DB_EMU, PASSWORD, closeAll, deleteTrackedUsers, newEmail, openSpace, outcome, realClient, sleep, track, type Client, type RealClient, type Space } from './helpers';
 import { CONFIG, TEST_RINGS } from './world';
@@ -163,5 +163,34 @@ describe.skipIf(!DB_EMU || !AUTH_EMU)('B4 the chatRead switch', () => {
       got.push(await now());
     }
     expect(got).toEqual(['live', 'stopped', 'live', 'stopped', 'live']);
+  }, 30_000);
+
+  it('why it is silent: the server announces the cut, but the SDK does not recognise its own query; a plain listener gets the error', async () => {
+    await flag('all');
+    // `mods` is read whole, by admins only: a plain path whose rule depends on data, like the chat query.
+    const boss = 'adminsp6';
+    await s.put(`admins/${boss}`, true);
+    const c = s.account(boss);
+    const lines: string[] = [];
+    enableLogging((m: string) => void lines.push(m));
+    try {
+      let plain: string | null = null;
+      onValue(ref(c.db, 'mods'), () => undefined, (e) => { plain = e.message; });
+      const L = await started(c);
+      await s.put(`admins/${boss}`, null);
+      await flag('none');
+      await sleep(400);
+      expect(plain).toMatch(/permission_denied/);
+      expect([L.cut(), await state(L)]).toEqual([null, 'silent']);
+    } finally {
+      enableLogging(false);
+    }
+    const revoked = lines.filter((m) => /handleServerMessage c /.test(m)).map((m) => m.slice(m.indexOf('handleServerMessage c ') + 22));
+    console.log(`[B4] the server said: ${revoked.join(' | ')}`);
+    const asked = lines.find((m) => /Listen called for \/chat\/g\/m/.test(m));
+    console.log(`[B4] the SDK had asked for: ${asked?.slice(asked.indexOf('Listen called'))}`);
+    expect(revoked).toHaveLength(2); // one for each listener
+    expect(revoked.some((m) => m.includes('chat/g/m') && m.includes('"sin"'))).toBe(true);
+    expect(asked).not.toContain('sin');
   }, 30_000);
 });
