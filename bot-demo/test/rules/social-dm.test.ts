@@ -83,6 +83,13 @@ describe.skipIf(!DB_EMU)('direct messages', () => {
     await w.takes(ben, await w.dm(ben, ann, 'the other one still writes'));
     await lift();
     await w.takes(ann, await w.dm(ann, ben, 'not muted any more'));
+    for (const [mu, what] of [['tomorrow', 'a damaged end mutes'], [Date.now() - 1, 'a mute that is over']] as const) {
+      await w.s.put(C.mutePath(ann.uid), { mu, why: 'spam', at: 1, log: '-Mlog000000000000001' });
+      const next = await w.dm(ann, ben, what);
+      if (typeof mu === 'string') await w.refuses(ann, { [what]: next });
+      else await w.takes(ann, next, what);
+    }
+    await w.s.put(C.mutePath(ann.uid), null);
   });
 
   it('ids that are no uids have no thread', async () => {

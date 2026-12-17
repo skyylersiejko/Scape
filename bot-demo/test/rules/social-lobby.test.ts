@@ -154,14 +154,20 @@ describe.skipIf(!DB_EMU)('lobby chat', () => {
     await w.s.put(HEAD, head);
   });
 
-  it.each(['chatMs', 'chatDay', 'chatMaxLen', 'chatMinAgeMs', 'lobbyGapMs', 'lobbySoftDay', 'lobbySlowGapMs'])('a missing or damaged limits/%s closes the lobby', async (key) => {
-    const before = (await w.s.get('config/limits'))[key];
-    const good = await w.post(ann, 'hello');
-    for (const v of [null, String(before), true, { x: before }]) {
-      await w.config({ [`limits/${key}`]: v });
-      await w.refuses(ann, { [`${key} = ${JSON.stringify(v)}`]: good });
+  it.each(['chatMs', 'chatDay', 'chatMaxLen', 'chatMinAgeMs', 'lobbyGapMs', 'lobbySoftDay', 'lobbySlowGapMs'])('a missing or damaged limits/%s closes the lobby at any time of the day, whether that post needs it or not', async (key) => {
+    const limits = await w.s.get('config/limits');
+    const moments: Array<[string, Partial<C.LobbyHead>, Update]> = [['the first post of a day', { d: today() - 1 }, {}], ['a later one', { d: today(), dn: 5 }, {}], ['in slow mode', { d: today(), dn: 5 }, { lobbySoftDay: 5 }]];
+    for (const [when, head, values] of moments) {
+      const now: Update = { ...limits, ...values };
+      await w.s.patch({ 'config/limits': now, [HEAD]: { ...(await w.s.get(HEAD)), ...head } });
+      const good = await w.post(ann, 'hello');
+      for (const v of [null, String(now[key]), true, { x: now[key] }]) {
+        await w.config({ [`limits/${key}`]: v });
+        await w.refuses(ann, { [`${when}, ${key} = ${JSON.stringify(v)}`]: good });
+      }
+      await w.config({ [`limits/${key}`]: now[key] });
+      await w.takes(ann, good, when);
     }
-    await w.config({ [`limits/${key}`]: before });
-    await w.takes(ann, good);
+    await w.s.put('config/limits', limits);
   });
 });

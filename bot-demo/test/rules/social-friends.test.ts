@@ -50,6 +50,7 @@ describe.skipIf(!DB_EMU)('friends, requests, blocks and preferences', () => {
         'other capitals': changed(good, row, { n: a.n.toUpperCase() }),
         'two players with one stamp': { ...(await w.ask(a, cyd)), ...good },
         "in somebody else's name": { [C.requestPath(b.uid, cyd.uid)]: { at: TS, n: cyd.n }, [stamp]: good[stamp] },
+        "from somebody else, under his own name": { [C.requestPath(b.uid, cyd.uid)]: { at: TS, n: a.n }, [stamp]: good[stamp] },
         "in his own list, from somebody else": { [C.requestPath(a.uid, cyd.uid)]: { at: TS, n: cyd.n }, [stamp]: changed(good, stamp, { x: a.uid })[stamp] },
       });
       const again = await w.ask(a, b);
@@ -90,11 +91,11 @@ describe.skipIf(!DB_EMU)('friends, requests, blocks and preferences', () => {
       const good = await w.ask(a, b);
       for (const [x, y] of [[a, b], [b, a]]) {
         await w.s.put(C.blockPath(x.uid, y.uid), { at: 1 });
-        await w.refuses(a, { [`${x.n} blocks ${y.n}`]: good });
+        await w.refuses(a, { [`${x.n} blocks ${y.n}`]: good, ...(x === a ? { 'lifting his block in the same update': { ...good, [C.blockPath(a.uid, b.uid)]: null } } : {}) });
         await w.s.put(C.blockPath(x.uid, y.uid), null);
       }
       await w.befriend(a, b);
-      await w.refuses(a, { 'friends already': good });
+      await w.refuses(a, { 'friends already': good, 'ending it in the same update': { ...good, [C.friendPath(a.uid, b.uid)]: null, [C.friendPath(b.uid, a.uid)]: null } });
       await w.takes(a, C.removeUpdate(a.uid, b.uid));
       await w.takes(a, good, 'after the end');
     });
@@ -171,6 +172,9 @@ describe.skipIf(!DB_EMU)('friends, requests, blocks and preferences', () => {
         'with a new request of his own': { ...good, [C.requestPath(a.uid, b.uid)]: { at: TS, n: b.n }, [stamp]: (await w.ask(b, a))[stamp] },
       });
       await w.refuses(b, { 'the same again': good, 'a new date': { [`${ba}/at`]: TS } });
+      // Not even with a request, which friends can't send each other.
+      await requested(b, a);
+      await w.refuses(b, { 'between friends': good });
     });
 
     it('one request gives consent once: after the end nobody renews it without asking again', async () => {

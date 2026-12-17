@@ -51,7 +51,12 @@ describe.skipIf(!DB_EMU)('in-match chat', () => {
       await end();
     }
     const m = await w.match(ben, ann);
+    await w.takes(ben, await w.say(ben, m, 'the mute is gone'));
+    const row = { why: 'spam', at: 1, log: pushId() };
+    await w.s.put(C.mutePath(ben.uid), { ...row, mu: Date.now() - 1 });
     await w.takes(ben, await w.say(ben, m, 'the mute is over'));
+    await w.s.put(C.mutePath(ben.uid), { ...row, mu: 'tomorrow' });
+    await w.refuses(ben, { 'a damaged end mutes': await w.say(ben, m, 'hello') });
   });
 
   it('the length of a text: up to mchatMaxLen; an emote needs no limit', async () => {
@@ -82,18 +87,16 @@ describe.skipIf(!DB_EMU)('in-match chat', () => {
     await w.takes(ann, good);
   });
 
-  it('a player who is blocked by the other one is silent, emotes included; the one who blocks is not', async () => {
+  it.each(['a', 'b'])('a player who is blocked by the other one is silent, emotes included; the one who blocks is not (seat %s)', async (seat) => {
     const ben = await w.player('ben');
-    const m = await w.match(ann, ben);
+    const m = seat === 'a' ? await w.match(ann, ben) : await w.match(ben, ann);
     await w.s.put(C.blockPath(ben.uid, ann.uid), { at: 1 });
     await w.refuses(ann, { 'a text': await w.say(ann, m, 'why?'), 'an emote': await w.say(ann, m, GG) });
     await w.takes(ben, await w.say(ben, m, 'bye'), 'the one who blocks');
     await w.takes(ann, await w.say(ann, mid, GG), 'in another match');
     await w.s.patch({ [C.blockPath(ben.uid, ann.uid)]: null, [C.blockPath(gus.uid, ann.uid)]: { at: 1 }, [C.blockPath(ann.uid, ben.uid)]: { at: 1 } });
     await w.takes(ann, await w.say(ann, m, 'blocked by somebody else, and blocking herself'));
-    const seatB = await w.match(ben, ann); // the same with the seats turned round
-    await w.refuses(ben, { 'from seat a': await w.say(ben, seatB, GG) });
-    await w.s.put(C.blocksPath(gus.uid), null);
+    await w.s.patch({ [C.blocksPath(gus.uid)]: null, [C.blocksPath(ann.uid)]: null });
   });
 
   it('open for mchatOpenMs from the start of the match, whatever became of the match', async () => {

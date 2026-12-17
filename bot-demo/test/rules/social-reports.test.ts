@@ -9,8 +9,7 @@ type Evidence = { k: C.ReportKind } & Update;
 const KINDS = C.REPORT_KINDS;
 /** The kinds that quote a message of a chat. */
 const QUOTES = ['lobby', 'dm', 'mchat'] as const;
-/** The kinds that only a poster can file, and those of a match, for guests too. */
-const OF_POSTERS = ['lobby', 'dm', 'name'] as const;
+/** The kinds of a match, which guests file too. Who may file the others is in social-who. */
 const OF_PLAYERS = ['mchat', 'player'] as const;
 
 describe.skipIf(!DB_EMU)('reports', () => {
@@ -49,11 +48,14 @@ describe.skipIf(!DB_EMU)('reports', () => {
   };
   /** ann's report of something new that ben did. */
   const good = async (k: C.ReportKind, more: Update = {}): Promise<Update> => w.report(ann, ben.uid, { ...(await EVIDENCE[k](ben, ann)), ...more });
-  /** The same report by somebody else, stamped for it. */
+  const stampFor = async (who: Who, id: string): Promise<Update> => {
+    const stamp = C.ratePath(who.uid, 'rep');
+    return { [stamp]: (await w.report(who, 'anybody', { id, k: 'name', q: 'x' }))[stamp] };
+  };
+  /** The same report by somebody else, under an id of its own: the first one may be filed already. */
   const as = async (who: Who, update: Update): Promise<Update> => {
-    const path = reportOf(update);
-    const mine = await w.report(who, 'anybody', { k: 'name', q: 'x' });
-    return { [path]: { ...update[path], by: who.uid }, [C.ratePath(who.uid, 'rep')]: { ...mine[C.ratePath(who.uid, 'rep')], x: path.split('/').pop() } };
+    const id = pushId();
+    return { [C.reportPath(id)]: { ...update[reportOf(update)], by: who.uid }, ...(await stampFor(who, id)) };
   };
 
   describe.each(KINDS)('%s', (k) => {
@@ -128,11 +130,11 @@ describe.skipIf(!DB_EMU)('reports', () => {
       await w.takes(ann, update);
       const evidence = C.REPORT_FIELDS[k][0];
       for (const who of [ann, ben, await w.mod(), await w.admin()]) {
-        const stamp = (await as(who, update))[C.ratePath(who.uid, 'rep')];
+        const stamp = await stampFor(who, path.split('/').pop() as string);
         const row = update[path];
         const parts: Update = { [path]: null, [`${path}/note`]: null, [`${path}/why`]: 'other', [`${path}/tgt`]: cyd.uid, [`${path}/by`]: who.uid, [`${path}/at`]: TS, [`${path}/${evidence}`]: row[evidence], [`${path}/zz`]: 1, [C.REPORTS_ROOT]: null };
-        const bent = Object.fromEntries(Object.entries(parts).map(([p, v]) => [`${p} = ${JSON.stringify(v)}`, { [p]: v, [C.ratePath(who.uid, 'rep')]: stamp }]));
-        await w.refuses(who, { ...bent, 'the same again': { ...update, ...(await as(who, update)) } });
+        const bent = Object.fromEntries(Object.entries(parts).map(([p, v]) => [`${p} = ${JSON.stringify(v)}`, { [p]: v, ...stamp }]));
+        await w.refuses(who, { ...bent, 'the same again': { [path]: { ...row, by: who.uid }, ...stamp } });
       }
     });
   });
@@ -199,17 +201,19 @@ describe.skipIf(!DB_EMU)('reports', () => {
   });
 
   it('a DM report names the two in their order, and only the two can file it, friends or not', async () => {
-    const evidence = await EVIDENCE.dm(ben, ann);
-    const update = await w.report(ann, ben.uid, evidence);
-    const path = reportOf(update);
-    const { lo, hi } = update[path];
-    const put = (values: Update) => changed(update, path, values);
-    await w.refuses(ann, { 'turned round': put({ lo: hi, hi: lo }), 'both the same': put({ hi: lo }), 'somebody else first': put({ lo: cyd.uid }), 'somebody else second': put({ hi: cyd.uid }), 'a path': put({ hi: `${hi}/m` }), 'numbers': put({ lo: 1, hi: 2 }) });
-    for (const who of [cyd, await w.mod(), await w.admin()]) await w.refuses(who, { [`by ${who.n}`]: await as(who, update) });
-    // The thread stays where it is when a friendship ends.
-    await w.takes(ann, C.removeUpdate(ann.uid, ben.uid));
-    await w.takes(ann, update, 'after the end of the friendship');
-    await w.befriend(ann, ben);
+    for (const [by, tgt] of [[ann, ben], [ben, ann]]) {
+      const evidence = await EVIDENCE.dm(tgt, by);
+      const update = await w.report(by, tgt.uid, evidence);
+      const path = reportOf(update);
+      const { lo, hi } = update[path];
+      const put = (values: Update) => changed(update, path, values);
+      await w.refuses(by, { 'turned round': put({ lo: hi, hi: lo }), 'both the first': put({ hi: lo }), 'both the second': put({ lo: hi }), 'somebody else first': put({ lo: cyd.uid }), 'somebody else second': put({ hi: cyd.uid }), 'a path': put({ hi: `${hi}/m` }), 'numbers': put({ lo: 1, hi: 2 }) });
+      for (const who of [cyd, await w.mod(), await w.admin()]) await w.refuses(who, { [`by ${who.n}`]: await as(who, update) });
+      // The thread stays where it is when a friendship ends.
+      await w.takes(by, C.removeUpdate(by.uid, tgt.uid));
+      await w.takes(by, update, 'after the end of the friendship');
+      await w.befriend(ann, ben);
+    }
   });
 
   it.each(OF_PLAYERS)('%s: by either player of that match about the other one, guests and unverified accounts too, long after the match', async (k) => {
@@ -217,13 +221,18 @@ describe.skipIf(!DB_EMU)('reports', () => {
     const pairs: Array<[string, Who, Who & { n?: string }]> = [
       ['a guest about an account', gus, ben], ['an account about a guest', ann, gus], ['a guest about a guest', kim, gus], ['an unverified account', w.unverified(cyd), ben],
     ];
-    for (const [what, by, tgt] of pairs) {
-      const evidence = await EVIDENCE[k](tgt, by);
+    for (const [i, [what, by, tgt]] of [...pairs, ...pairs].entries()) {
+      // Each pair twice: whoever is reported sits once in seat a and once in seat b.
+      const game = i < pairs.length ? await w.match(by, tgt) : await w.match(tgt, by);
+      if (k === 'mchat') await w.takes(tgt, await w.say(tgt, game, C.emoteText('gg')));
+      const evidence: Evidence = k === 'mchat' ? { k, mid: game, s: 1, q: C.emoteText('gg') } : { k, mid: game };
       const update = await w.report(by, tgt.uid, evidence);
       const path = reportOf(update);
       const elsewhere = [await w.match(by, cyd.uid === by.uid ? ann : cyd), await w.match(tgt, cyd.uid === by.uid ? ann : cyd)];
       await w.refuses(by, {
         "another match of the reporter's": changed(update, path, { mid: elsewhere[0] }), "another match of the other one's": changed(update, path, { mid: elsewhere[1] }),
+        ...(k === 'mchat' ? { 'a message of the reporter, under the other one\'s name': await ownWords(by, tgt, game) } : {}),
+        'about somebody else': changed(update, path, { tgt: 'somebody' }), 'about the reporter': changed(update, path, { tgt: by.uid }),
         'a match that does not exist': changed(update, path, { mid: pushId() }), 'a path': changed(update, path, { mid: `${evidence.mid}/meta` }), 'no match': changed(update, path, { mid: '' }), 'a number': changed(update, path, { mid: 5 }),
       });
       for (const who of [await w.player('stranger'), await w.mod()]) await w.refuses(who, { [`${what}, filed by ${who.n}`]: await as(who, update) });
@@ -234,20 +243,11 @@ describe.skipIf(!DB_EMU)('reports', () => {
     }
   });
 
-  it.each(OF_POSTERS)('%s: only by an account that may post; muted, it still may', async (k) => {
-    const update = await good(k);
-    const same: Array<[string, Who]> = [
-      ['a stranger', { uid: ann.uid, db: w.s.anon() }],
-      ['a guest', { uid: ann.uid, db: w.s.asGuest(ann.uid) }],
-      ['not verified', w.unverified(ann)],
-      ['an account without an address', { uid: ann.uid, db: w.s.asAccount(ann.uid, { email: null }) }],
-      ["somebody else's address", { uid: ann.uid, db: w.s.asAccount(ann.uid, { email: ben.email }) }],
-    ];
-    for (const [what, who] of same) await w.refuses(who, { [what]: update });
-    const lift = await w.mute(ann);
-    await w.takes(ann, update, 'muted');
-    await lift();
-  });
+  /** by's report of its own message in that match, as if tgt had written it. */
+  const ownWords = async (by: Who, tgt: Who, mid: string): Promise<Update> => {
+    await w.takes(by, await w.say(by, mid, C.emoteText('wp')));
+    return w.report(by, tgt.uid, { k: 'mchat', mid, s: 2, q: C.emoteText('wp') });
+  };
 
   it('a name is reported as it is now, letter by letter, and a guest has none', async () => {
     const dan = await w.player('dan');
@@ -255,6 +255,9 @@ describe.skipIf(!DB_EMU)('reports', () => {
     const path = reportOf(update);
     const put = (values: Update) => changed(update, path, values);
     await w.refuses(ann, { 'in capitals': put({ q: dan.n.toUpperCase() }), 'its key': put({ q: `${dan.k}_` }), "somebody else's name": put({ q: ben.n }), 'a guest': put({ tgt: w.guest().uid }) });
+    // A guest has no name, and a report without one must not find the two equal.
+    const { q: _q, ...noName } = update[path];
+    await w.refuses(ann, { 'a guest, without a name': { ...update, [path]: { ...noName, tgt: w.guest().uid } } });
     await w.s.put(`profiles/${dan.uid}/n`, 'Dan_the_2nd');
     await w.refuses(ann, { 'the old name': update });
     await w.takes(ann, put({ q: 'Dan_the_2nd' }));
@@ -265,7 +268,7 @@ describe.skipIf(!DB_EMU)('reports', () => {
     const [oddMid, at] = ['odd', Date.now()];
     const message = { s: 1, by: ben.uid, t: 'odd', at };
     await w.s.patch({
-      'chat/g/m/odd': message, [`dm/${ann.uid}/${odd}/m/k1`]: { ...message, by: odd }, [`profiles/${odd}/n`]: 'odd',
+      'chat/g/m/odd': message, [`dm/${ann.uid}/${odd}/m/k1`]: { ...message, by: odd }, [`dm/${ann.uid}/zzodd/m/odd`]: { ...message, by: 'zzodd' }, [`profiles/${odd}/n`]: 'odd',
       [`matches/${oddMid}/meta`]: { a: ann.uid, b: ben.uid }, [`mchat/${oddMid}/m/k1`]: message,
     });
     const real = await w.match(ann, ben);
@@ -279,6 +282,7 @@ describe.skipIf(!DB_EMU)('reports', () => {
     await w.refuses(ann, {
       'a lobby slot': await file(ben.uid, { k: 'lobby', slot: 'odd', ...quote }),
       'a DM partner': await file(odd, { k: 'dm', lo: ann.uid, hi: odd, slot: 'k1', ...quote }),
+      'a DM slot': await file('zzodd', { k: 'dm', lo: ann.uid, hi: 'zzodd', slot: 'odd', ...quote }),
       'a match, of a message': await file(ben.uid, { k: 'mchat', mid: oddMid, slot: 'k1', ...quote }),
       'an in-match slot': await file(ben.uid, { k: 'mchat', mid: real, slot: 'odd', ...quote }),
       'a match, of a player': await file(ben.uid, { k: 'player', mid: oddMid }),

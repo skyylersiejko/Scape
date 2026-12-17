@@ -132,6 +132,16 @@ describe.skipIf(!DB_EMU)('moderation: an act and its log entry', () => {
       });
     });
 
+    it('denied: about an id that is no uid, also to lift it', async () => {
+      const me = staff(by);
+      const bob = await w.player('bob');
+      for (const [what, good] of [['set', put(me.uid, bob.uid)], ['lift', lift(me.uid, bob.uid)]] as const) {
+        const [row, entry] = [path(bob.uid), entryOf(good)];
+        const of = (id: string): Update => ({ [row.replace(bob.uid, id)]: good[row], [entry]: { ...good[entry], tgt: id } });
+        await w.refusesThenTakes(me, of(bob.uid), Object.fromEntries(['no-uid', 'x y', 'x'.repeat(129), 'bob_1'].map((id) => [`${what}: ${id}`, of(id)])));
+      }
+    });
+
     it('denied: a new act that keeps a part of the old row, or its time', async () => {
       const me = staff(by);
       const bob = await w.player('bob');
@@ -330,7 +340,7 @@ describe.skipIf(!DB_EMU)("the entry's own rule, with every act open to anyone", 
   let ann: Player;
   let acts: Record<C.ModAct, Update>;
   beforeAll(async () => {
-    w = await openSocial('modlog-entry', { open: ['mod/s/$uid', 'mod/rb/$uid', 'chat/g/m/$slot', 'matches/$m/result/ruling', 'mod/disputes/$k/rv', 'rk/dz/$uid', 'config/flags/chat'] });
+    w = await openSocial('modlog-entry', { open: ['mod/s/$uid', 'mod/rb/$uid', 'chat/g/m/$slot', 'matches/$m/result/ruling', 'mod/disputes/$k/rv', 'rk/dz/$uid', 'config/flags/chat', 'config/flags/zz'] });
     by = { mod: await w.mod(), admin: await w.admin() };
     ann = await w.player('ann');
     acts = await oneOfEach(w, by, ann);
@@ -373,6 +383,54 @@ describe.skipIf(!DB_EMU)("the entry's own rule, with every act open to anyone", 
     await w.refuses(who, { 'the same entry again': good });
   });
 
+  /** Where each act writes its values, for this target, and the format that its target has. */
+  const ROWS: Partial<Record<C.ModAct, (tgt: string) => string>> = {
+    mute: (u) => `mod/s/${u}`, unmute: (u) => `mod/s/${u}`, rban: (u) => `mod/rb/${u}`, dz: (u) => `rk/dz/${u}`,
+    ruling: (m) => `matches/${m}/result/ruling`, review: (k) => `mod/disputes/${k}/rv`, flag: (f) => `config/flags/${f}`,
+  };
+  /** The act and its entry with these values in both, under new ids; undefined takes a value away. */
+  const both = (act: C.ModAct, values: Update, tgt?: string): Update => {
+    const [good, id] = [acts[act], pushId()];
+    const entry: Update = { ...good[entryOf(good)], ...values, ...(tgt === undefined ? {} : { tgt }) };
+    const row = (ROWS[act] as (t: string) => string)(entry.tgt);
+    const drop = (x: Update) => Object.fromEntries(Object.entries(x).filter(([, v]) => v !== undefined));
+    const value = act === 'flag' ? (entry.v ?? null) : drop({ ...good[(ROWS[act] as (t: string) => string)(good[entryOf(good)].tgt)], ...values, log: id });
+    return { [row]: value, [`mod/log/${id}`]: drop(entry) };
+  };
+
+  it.each(C.MOD_ACTS.filter((a) => a !== 'del'))('%s: a value that is missing or no such value stays out, though the act has the same', async (act) => {
+    const bad: Record<string, unknown[]> = { mu: ['soon', true], until: ['soon', true], why: ['x'.repeat(C.NOTE_MAX_LEN + 1), 7], w: ['x'.repeat(129), 7], n: ['0', true], v: ['nobody', 1] };
+    const bent: Record<string, Update> = {};
+    for (const f of C.MOD_ACT_FIELDS[act]) for (const v of [undefined, ...bad[f]]) bent[`${f} = ${v}`] = both(act, { [f]: v });
+    // Nor does the entry tell a good story about an act that did something else.
+    const good = both(act, {});
+    const row = Object.keys(good).find((p) => !p.startsWith('mod/log/')) as string;
+    const other: Update = { mu: Date.now() + HOUR, until: Date.now() + 2 * HOUR, why: 'another', w: '', n: 5 };
+    for (const f of C.MOD_ACT_FIELDS[act]) bent[`${f} is another one in the act`] = act === 'flag' ? { ...good, [row]: true } : changed(good, row, { [f]: other[f] });
+    await w.refusesThenTakes(by[MAY[act]], good, bent);
+  });
+
+  it.each(C.MOD_ACTS.filter((a) => a !== 'del'))('%s: about something that can not be its target, though the act is there too', async (act) => {
+    const uids = ['no-uid', 'x'.repeat(129), 'a b'];
+    const odd: Record<string, string[]> = { mute: uids, unmute: uids, rban: uids, dz: uids, ruling: ['short', `${pushId()}x`], review: [pushId(), `${pushId()}_no-uid`, 'x_y'], flag: ['zz'] };
+    await w.refusesThenTakes(by[MAY[act]], both(act, {}), Object.fromEntries(odd[act].map((tgt) => [tgt, both(act, {}, tgt)])));
+  });
+
+  it('one act has one entry: a second one that tells the same stays out', async () => {
+    for (const act of C.MOD_ACTS.filter((a) => a !== 'del' && a !== 'flag')) {
+      const good = both(act, {});
+      const row = good[entryOf(good)];
+      await w.refusesThenTakes(by[MAY[act]], good, { [`${act}: two entries`]: { ...good, [`mod/log/${pushId()}`]: row } });
+      await w.refuses(by[MAY[act]], { [`${act}: another entry later`]: { [`mod/log/${pushId()}`]: row } });
+    }
+  });
+
+  it('a deletion: the number is the one that is stored, not only one of the same slot', async () => {
+    await w.s.put('chat/g/m/k1', { s: 25, by: ann.uid, n: ann.n, t: 'rude', at: 1 });
+    const of = (s: number): Update => ({ 'chat/g/m/k1': null, [`mod/log/g${s}`]: { by: by.mod.uid, act: 'del', tgt: ann.uid, s, slot: 'k1', q: 'rude', at: TS } });
+    await w.refusesThenTakes(by.mod, of(25), { 'a lap before': of(17), 'a lap later': of(33) });
+  });
+
   /** The act's row with another entry's id, where it names one. */
   const relinked = (good: Update, entry: string, id: string): Update =>
     Object.fromEntries(Object.entries(good).filter(([p, v]) => p !== entry && v !== null && typeof v === 'object' && 'log' in v).map(([p, v]) => [p, { ...v, log: id }]));
@@ -412,9 +470,31 @@ describe.skipIf(!DB_EMU)("the act's own rule, with the log open to anyone", () =
     };
     await w.refusesThenTakes(who, good, bent);
     if (act !== liftAct) await w.refusesThenTakes(who, lifted, { 'a lift called by the act itself': changed(lifted, entryOf(lifted), { act }) });
-    // With the log open the row still stands by itself.
+    // With the log open the row still stands by itself, whatever the entry agrees to.
     const next = put(who.uid, bob.uid, { why: 'again' });
-    await w.refusesThenTakes(who, next, bentRows(next, who.uid, { rows: [path(bob.uid)] }));
+    const [row, entry2] = [path(bob.uid), entryOf(next)];
+    const agreed = (values: Update) => changed(changed(next, row, values), entry2, values);
+    const { why: _r, ...rowWithout } = next[row];
+    const { why: _e, ...entryWithout } = next[entry2];
+    await w.refusesThenTakes(who, next, {
+      ...bentRows(next, who.uid, { rows: [row] }),
+      'no reason in either': { [row]: rowWithout, [entry2]: entryWithout },
+      'a reason that is too long in both': agreed({ why: 'x'.repeat(C.NOTE_MAX_LEN + 1) }),
+      'a number as the reason of both': agreed({ why: 7 }),
+      'a word as the end of both': agreed({ [end]: 'soon' }),
+      'the past as the end of both': agreed({ [end]: Date.now() - SKEW }),
+    });
+  });
+
+  it('who may act is in the act\'s rule too, not only in the entry\'s', async () => {
+    const bob = await w.player('bob');
+    const was = await w.player('was');
+    await w.s.put(`mods/${was.uid}`, false);
+    const { mute, 'ranked ban': rban } = SANCTIONS;
+    for (const who of [ann, was, w.guest()]) await w.refuses(who, { [`${who.uid} mutes`]: mute.put(who.uid, bob.uid), [`${who.uid} lifts`]: mute.lift(who.uid, bob.uid) });
+    for (const who of [ann, was, by.mod]) await w.refuses(who, { [`${who.n} bans`]: rban.put(who.uid, bob.uid), [`${who.n} lifts a ban`]: rban.lift(who.uid, bob.uid) });
+    await w.takes(by.mod, mute.put(by.mod.uid, bob.uid));
+    await w.takes(by.admin, rban.put(by.admin.uid, bob.uid));
   });
 
   it('a deletion: nobody but staff, and an entry under the number of this message, by whoever deletes it', async () => {
@@ -427,6 +507,11 @@ describe.skipIf(!DB_EMU)("the act's own rule, with the log open to anyone", () =
       'no entry': without(good, entry),
       'under another number': { 'chat/g/m/k1': null, 'mod/log/g10': good[entry] },
       'in the name of an admin': changed(good, entry, { by: by.admin.uid }),
+      // Staff take a message away; they never put other words into somebody's mouth.
+      'other words in its place': { ...good, 'chat/g/m/k1': { s, by: ann.uid, n: ann.n, t: 'sorry', at: TS } },
+      'other words alone': { ...without(good, 'chat/g/m/k1'), 'chat/g/m/k1/t': 'sorry' },
+      'a part of it': { ...without(good, 'chat/g/m/k1'), 'chat/g/m/k1/t': null },
+      'the same message as their own': { ...good, 'chat/g/m/k1': { s, by: by.mod.uid, n: by.mod.n, t: 'rude', at: TS } },
     });
   });
 });

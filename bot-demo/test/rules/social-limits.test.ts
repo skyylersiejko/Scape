@@ -186,6 +186,9 @@ describe.skipIf(!DB_EMU)('gaps, daily limits and slow mode', () => {
       'an older time': changed(next, stamp, { at: 1 }),
       'the time left as it was': { [`${stamp}/n`]: row.n + 1 },
       'the count left as it was': { [`${stamp}/at`]: TS },
+      // The next one would count from 1 again.
+      'the right count on the day before': changed(next, stamp, { d: today() - 1 }),
+      'the right count on the day after': changed(next, stamp, { d: today() + 1 }),
       'a target that is too long': changed(next, stamp, { x: 'x'.repeat(C.RATE_TARGET_MAX_LEN + 1) }),
       'a target that is no text': changed(next, stamp, { x: 7 }),
       'a field too many': changed(next, stamp, { zz: 1 }),
@@ -208,13 +211,38 @@ describe.skipIf(!DB_EMU)('gaps, daily limits and slow mode', () => {
     for (const kind of kinds) await free(kind);
   });
 
-  it('a stamp serves one update: the next one of the same millisecond can not use it too', async () => {
+  it.each(kinds.filter((k) => k !== 'disp'))('%s: a stamp that was made before serves nothing later', async (kind) => {
+    const who = await KINDS[kind].actor();
+    const stamp = C.ratePath(who.uid, kind);
+    const act = await KINDS[kind].act(who, 0);
+    await w.takes(who, { [stamp]: act[stamp] }, 'the stamp alone');
+    await w.refuses(who, { 'the act, a moment later': without(act, stamp) });
+    await w.takes(who, { ...act, [stamp]: C.rateStamp(await rowOf(who, kind), today(), TS, act[stamp].x) });
+  });
+
+  /** Two messages of one player, the second without a stamp of its own. */
+  const PAIRS: Record<string, (who: Player, i: number) => Promise<[Update, Update]>> = {
+    chat: async (who, i) => {
+      const first = await w.post(who, `first ${i}`);
+      return [first, without(await w.post(who, `second ${i}`, { head: first[C.lobbyHeadPath()] }), C.ratePath(who.uid, 'chat'))];
+    },
+    mchat: async (who, i) => {
+      const [mid] = await matchWith(who, 0);
+      const first = await w.say(who, mid, `first ${i}`);
+      return [first, without(await w.say(who, mid, `second ${i}`, { head: first[C.mchatHeadPath(mid)] }), C.ratePath(who.uid, 'mchat'))];
+    },
+    dm: async (who, i) => {
+      const to = await partner(who, 0);
+      await w.befriend(who, to);
+      const first = await w.dm(who, to, `first ${i}`);
+      return [first, without(await w.dm(who, to, `second ${i}`, { head: first[C.dmHeadPath(who.uid, to.uid)] }), C.ratePath(who.uid, 'dm'))];
+    },
+  };
+  it.each(Object.keys(PAIRS))('%s: a stamp serves one update: the next one of the same millisecond can not use it too', async (kind) => {
     const who = await w.player('pat');
     let passed = 0;
     for (let i = 0; i < 25; i++) {
-      const first = await w.post(who, `first ${i}`);
-      const head = first[C.lobbyHeadPath()];
-      const second = without(await w.post(who, `second ${i}`, { head }), C.ratePath(who.uid, 'chat'));
+      const [first, second] = await PAIRS[kind](who, i);
       // Back to back on one connection, most such pairs are handled within one millisecond.
       const got = await Promise.all([outcome(who.db.ref().update(first)), outcome(who.db.ref().update(second))]);
       expect(got[0]).toBe('ok');
