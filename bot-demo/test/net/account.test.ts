@@ -1,0 +1,664 @@
+// account.ts, the page's account: making one, the username, the verified email, its inbox, signing
+// in and out. The servers are a stand-in (account-fakes.ts); account.emulator.test.ts runs the same
+// against the real rules. What a player may do (the gates) is in account-gates.test.ts.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  ACCOUNT_MARK_KEY,
+  ANSWER_WAIT_MS,
+  AccountError,
+  MAIL_WAIT_MS,
+  VERIFY_LOOK_FOR_MS,
+  VERIFY_LOOK_MS,
+  accountErrorOf,
+  accountOf,
+  createAccount,
+  type AccountProblem,
+  type PageAccount,
+} from '../../src/net/account';
+import { GUEST_NAME_STORAGE_KEY } from '../../src/net/auth';
+import { startPresence } from '../../src/net/presence';
+import { FakeWorld, authError, denied } from './account-fakes';
+import { SERVER_TS, deferred } from './fakes';
+
+const EMAIL = 'fox@test.invalid';
+const PASSWORD = 'the right one';
+const MID = '-NabcdefghijklmnopqZ';
+const guest = { uid: 'u1' };
+const account = { uid: 'u1', email: EMAIL };
+const verified = { uid: 'u1', email: EMAIL, verified: true };
+const FOX = { 'usernames/fox': 'u1', 'profiles/u1': { n: 'Fox', k: 'fox', at: 1 } };
+const INBOX = { 'em/fox@test,invalid': 'u1' };
+
+const store = new Map<string, string>();
+const memory = {
+  getItem: (key: string) => store.get(key) ?? null,
+  setItem: (key: string, value: string) => void store.set(key, value),
+  removeItem: (key: string) => void store.delete(key),
+};
+let opened: PageAccount[] = [];
+
+/** Lets everything that waits only for promises happen. */
+const settle = () => vi.advanceTimersByTimeAsync(0);
+const problemOf = (error: unknown) => (error instanceof AccountError ? error.problem : error);
+const problem = (asked: Promise<unknown>): Promise<AccountProblem | unknown> => asked.then(() => 'none', problemOf);
+
+async function page(world: FakeWorld, data: Record<string, unknown> = {}) {
+  world.put(data);
+  const reload = vi.fn(() => { world.log.push('page loads again'); });
+  const presence = startPresence(world.client, { uid: world.user!.uid, name: 'Guest-1234' });
+  await settle();
+  world.put({ '.info/connected': true });
+  const me = createAccount({ client: world.client, uid: world.user!.uid }, { store: memory, reload });
+  opened.push(me);
+  await settle();
+  world.log.length = 0;
+  const mm = { cancel: vi.fn(async () => { world.log.push('search cancelled'); }) };
+  return { world, me, presence, reload, mm, log: world.log };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal('localStorage', memory); // the guest name
+  store.clear();
+  store.set(GUEST_NAME_STORAGE_KEY, 'Guest-1234');
+  opened = [];
+});
+afterEach(() => {
+  for (const me of opened) me.stop();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+describe('the steps', () => {
+  it('a guest', async () => {
+    const { me } = await page(new FakeWorld(guest));
+    expect(me.state).toEqual({ step: 'guest', username: null, color: null, email: null, verified: false, inbox: 'checking', signedOut: false });
+  });
+
+  it('a guest is known to be one before the server has answered; an account is not', () => {
+    const asGuest = createAccount({ client: new FakeWorld(guest).client, uid: 'u1' }, { store: memory });
+    const asAccount = createAccount({ client: new FakeWorld(account).client, uid: 'u1' }, { store: memory });
+    opened.push(asGuest, asAccount);
+    expect(asGuest.state.step).toBe('guest');
+    expect(asAccount.state.step).toBe('loading');
+  });
+
+  it('an account without a username', async () => {
+    const { me } = await page(new FakeWorld(account));
+    expect(me.state).toMatchObject({ step: 'username', email: EMAIL, username: null });
+  });
+
+  it('a username, but the email is not verified', async () => {
+    const { me } = await page(new FakeWorld(account), { ...FOX, 'profiles/u1/c': '#12ab34' });
+    expect(me.state).toMatchObject({ step: 'verify', username: 'Fox', color: '#12ab34', verified: false });
+  });
+
+  it('a verified email whose inbox is this account\'s', async () => {
+    const { me, log } = await page(new FakeWorld(verified), { ...FOX, ...INBOX });
+    expect(me.state).toMatchObject({ step: 'ready', username: 'Fox', verified: true, inbox: 'mine' });
+    expect(log).toEqual([]); // nothing was written
+  });
+
+  it('a verified email claims its inbox by itself', async () => {
+    const world = new FakeWorld(verified);
+    world.mayRead = (path) => !path.startsWith('em/') || world.value(path) === 'u1';
+    const { me } = await page(world, FOX);
+    expect(world.value('em/fox@test,invalid')).toBe('u1');
+    expect(me.state).toMatchObject({ step: 'ready', inbox: 'mine' });
+  });
+
+  it('an inbox that another account holds', async () => {
+    const world = new FakeWorld(verified);
+    world.mayRead = (path) => !path.startsWith('em/');
+    world.rule = (writes) => !('em/fox@test,invalid' in writes);
+    const { me } = await page(world, { ...FOX, 'em/fox@test,invalid': 'u2' });
+    expect(me.state).toMatchObject({ step: 'inbox', inbox: 'taken' });
+    expect(world.value('em/fox@test,invalid')).toBe('u2');
+  });
+
+  it('an address with a character that Scape can\'t use asks nothing', async () => {
+    const world = new FakeWorld({ uid: 'u1', email: 'fox+scape@test.invalid', verified: true });
+    const asked = vi.fn(() => true);
+    world.rule = asked;
+    const { me } = await page(world, FOX);
+    expect(me.state).toMatchObject({ step: 'inbox', inbox: 'character' });
+    expect(asked.mock.calls.flat().filter((writes) => Object.keys(writes as object).some((path) => path.startsWith('em/')))).toEqual([]);
+  });
+
+  it('is shared by the whole page, and tells its listeners only about changes', async () => {
+    const world = new FakeWorld(account);
+    const me = accountOf({ client: world.client, uid: 'u1' });
+    opened.push(me);
+    expect(accountOf({ client: world.client, uid: 'u1' })).toBe(me);
+    const seen: string[] = [];
+    const off = me.subscribe((state) => seen.push(state.step));
+    await settle();
+    world.emitToken();
+    await settle();
+    world.put(FOX);
+    off();
+    world.put({ 'profiles/u1/c': '#000000' });
+    expect(seen).toEqual(['loading', 'username', 'verify']);
+  });
+});
+
+describe('a guest makes an account', () => {
+  const input = { email: ` ${EMAIL} `, password: 'eight chars', username: ' Fox ' };
+
+  it('keeps the uid, takes the new token, sends the email, claims the name and shows it, in this order', async () => {
+    const { me, log, presence, world } = await page(new FakeWorld(guest));
+    const created = me.create(input);
+    await settle();
+    await expect(created).resolves.toEqual({ mail: null, username: null });
+    expect(log).toEqual([
+      'link', 'new token', 'mail verify',
+      'update usernames/fox profiles/u1',
+      'arm presence/u1', 'set presence/u1',
+    ]);
+    expect(world.value('profiles/u1')).toEqual({ n: 'Fox', k: 'fox', at: SERVER_TS });
+    expect(world.value('presence/u1')).toMatchObject({ on: true, n: 'Fox' });
+    expect(presence.name).toBe('Fox');
+    expect(me.state).toMatchObject({ step: 'verify', username: 'Fox', email: EMAIL });
+  });
+
+  it.each<[string, Partial<typeof input>, AccountProblem]>([
+    ['a name that is too short', { username: 'Fo' }, 'username-format'],
+    ['a name with a space', { username: 'Red Fox' }, 'username-format'],
+    ['a guest\'s name', { username: 'Guest_12' }, 'username-format'],
+    ['no email address', { email: 'fox' }, 'email'],
+    ['a short password', { password: 'seven c' }, 'password-short'],
+  ])('%s is refused before anything is sent', async (_what, change, expected) => {
+    const { me, log } = await page(new FakeWorld(guest));
+    const refused = problem(me.create({ ...input, ...change }));
+    await settle();
+    expect(await refused).toBe(expected);
+    expect(log).toEqual([]);
+    expect(me.state.step).toBe('guest');
+  });
+
+  it.each<[string, string, AccountProblem]>([
+    ['taken', 'u2', 'username-taken'],
+    ['reserved', '-', 'username-reserved'],
+  ])('a name that is %s is refused while there is no account yet', async (_what, owner, expected) => {
+    const { me, log } = await page(new FakeWorld(guest), { 'usernames/fox': owner });
+    const refused = problem(me.create(input));
+    await settle();
+    expect(await refused).toBe(expected);
+    expect(log).toEqual([]);
+  });
+
+  it('an address that has an account says so, and the guest stays a guest', async () => {
+    const world = new FakeWorld(guest);
+    world.records.set(EMAIL, { uid: 'u2', password: PASSWORD, verified: true });
+    const { me } = await page(world);
+    const refused = me.create(input).catch((error: unknown) => error);
+    await settle();
+    const error = (await refused) as AccountError;
+    expect(error.problem).toBe('email-in-use');
+    expect(error.message).toContain('Sign in to that account instead');
+    expect(error.message).not.toContain('fox');
+    expect(me.state.step).toBe('guest');
+  });
+
+  it('without a connection nothing is tried', async () => {
+    const { me, log, world } = await page(new FakeWorld(guest));
+    world.put({ '.info/connected': false });
+    const refused = problem(me.create(input));
+    await settle();
+    expect(await refused).toBe('offline');
+    expect(log).toEqual([]);
+  });
+
+  it('a name lost to somebody faster is a step left to do, not a failed account', async () => {
+    const world = new FakeWorld(guest);
+    const { me, presence } = await page(world);
+    world.rule = (writes) => !('usernames/fox' in writes);
+    world.taken = { 'usernames/fox': 'u2' };
+    const created = me.create(input);
+    await settle();
+    expect(await created).toEqual({ mail: null, username: expect.objectContaining({ problem: 'username-taken' }) });
+    expect(me.state).toMatchObject({ step: 'username', email: EMAIL });
+    expect(presence.name).toBe('Guest-1234');
+    expect(world.value('presence/u1')).toMatchObject({ on: true, n: 'Guest-1234' });
+  });
+
+  it('an email that could not be sent is a step left to do as well, and can be sent at once', async () => {
+    const { me, world } = await page(new FakeWorld(guest));
+    world.fail('sendEmailVerification', authError('auth/too-many-requests'));
+    const created = me.create(input);
+    await settle();
+    expect(await created).toEqual({ mail: expect.objectContaining({ problem: 'too-many' }), username: null });
+    expect(me.state).toMatchObject({ step: 'verify', username: 'Fox' });
+    expect(me.mailWait('verify')).toBe(0);
+  });
+
+  it('a new token that does not come does not stop the rest', async () => {
+    const { me, world } = await page(new FakeWorld(guest));
+    world.fail('getIdToken', authError('auth/network-request-failed'));
+    const created = me.create(input);
+    await settle();
+    expect(await created).toEqual({ mail: null, username: null });
+    expect(me.state).toMatchObject({ step: 'verify', username: 'Fox' });
+  });
+});
+
+describe('the username', () => {
+  it('is tried again with a new token when the first try is refused', async () => {
+    const { me, log, world } = await page(new FakeWorld(account));
+    let first = true;
+    world.rule = (writes) => {
+      if (!('usernames/fox' in writes) || !first) return true;
+      first = false;
+      return false;
+    };
+    const claimed = me.claimUsername('Fox');
+    await settle();
+    await expect(claimed).resolves.toBeUndefined();
+    expect(log).toEqual([
+      'update usernames/fox profiles/u1', 'new token', 'update usernames/fox profiles/u1',
+      'arm presence/u1', 'set presence/u1',
+    ]);
+    expect(me.state).toMatchObject({ step: 'verify', username: 'Fox' });
+  });
+
+  it('is not tried for ever', async () => {
+    const { me, log, world } = await page(new FakeWorld(account));
+    world.rule = (writes) => !('usernames/fox' in writes);
+    const refused = problem(me.claimUsername('Fox'));
+    await settle();
+    expect(await refused).toBe('unknown');
+    expect(log.filter((entry) => entry.startsWith('update usernames'))).toHaveLength(2);
+    expect(me.state).toMatchObject({ step: 'username', username: null });
+  });
+
+  it('is not shown to anybody before the server has said yes', async () => {
+    const { me, log, presence, world } = await page(new FakeWorld(account));
+    const answer = deferred();
+    world.holdWrite = answer.promise;
+    const claimed = me.claimUsername('Fox');
+    await settle();
+    expect(world.value('profiles/u1')).toMatchObject({ n: 'Fox' }); // the SDK shows our own write
+    expect(me.state.username).toBeNull();
+    expect(presence.name).toBe('Guest-1234');
+    expect(log).toEqual(['update usernames/fox profiles/u1']);
+    answer.resolve();
+    await claimed;
+    expect(presence.name).toBe('Fox');
+  });
+
+  it('that another tab has claimed meanwhile is the account\'s name', async () => {
+    const { me, presence, world } = await page(new FakeWorld(account));
+    world.rule = (writes) => !('usernames/fox' in writes);
+    world.taken = { 'profiles/u1': { n: 'Wolf', k: 'wolf', at: 1 } };
+    const refused = problem(me.claimUsername('Fox'));
+    await settle();
+    expect(await refused).toBe('username-kept');
+    expect(me.state).toMatchObject({ step: 'verify', username: 'Wolf' });
+    expect(presence.name).toBe('Wolf');
+  });
+
+  it('claimed in another tab reaches this tab\'s row too', async () => {
+    const { me, presence, world } = await page(new FakeWorld(account));
+    world.put(FOX);
+    await settle();
+    expect(me.state.username).toBe('Fox');
+    expect(presence.name).toBe('Fox');
+    expect(world.value('presence/u1')).toMatchObject({ on: true, n: 'Fox' });
+  });
+
+  it('that the owner of the game has removed gives the guest name back, and a new one may be chosen', async () => {
+    const { me, presence, world } = await page(new FakeWorld(account), FOX);
+    expect(presence.name).toBe('Fox');
+    world.put({ 'profiles/u1': null });
+    await settle();
+    expect(me.state.step).toBe('username');
+    expect(presence.name).toBe('Guest-1234');
+  });
+
+  it('can be looked up without claiming it, by its lookalike key', async () => {
+    const { me } = await page(new FakeWorld(guest), { 'usernames/fox': 'u2', 'usernames/adm1n': '-', 'usernames/admln': '-' });
+    expect(await me.checkUsername('F0X')).toBe('username-taken');
+    expect(await me.checkUsername('Admin')).toBe('username-reserved');
+    expect(await me.checkUsername('Wolf')).toBeNull();
+    expect(await me.checkUsername('x')).toBe('username-format');
+  });
+});
+
+describe('the verified email', () => {
+  it('is what the token says, after a new one was asked for', async () => {
+    const { me, log, world } = await page(new FakeWorld(account), FOX);
+    world.records.get(EMAIL)!.verified = true;
+    const checked = me.checkVerified();
+    await settle();
+    expect(await checked).toBe(true);
+    expect(log.slice(0, 2)).toEqual(['reload user', 'new token']);
+    expect(me.state).toMatchObject({ step: 'ready', verified: true, inbox: 'mine' });
+  });
+
+  it('is not what user.emailVerified says', async () => {
+    const world = new FakeWorld(account);
+    world.user!.emailVerified = true;
+    const { me } = await page(world, FOX);
+    expect(me.state).toMatchObject({ step: 'verify', verified: false });
+  });
+
+  it('asks for no new token while the link has not been opened', async () => {
+    const { me, log } = await page(new FakeWorld(account), FOX);
+    const checked = me.checkVerified();
+    await settle();
+    expect(await checked).toBe(false);
+    expect(log).toEqual(['reload user']);
+  });
+
+  it('two questions at once are one', async () => {
+    const { me, log } = await page(new FakeWorld(account), FOX);
+    void me.checkVerified();
+    void me.checkVerified();
+    await settle();
+    expect(log).toEqual(['reload user']);
+  });
+
+  it('without a connection says so', async () => {
+    const { me, world } = await page(new FakeWorld(account), FOX);
+    world.fail('reload', authError('auth/network-request-failed'));
+    const refused = problem(me.checkVerified());
+    await settle();
+    expect(await refused).toBe('offline');
+  });
+
+  it('is looked for at once, every 15 seconds and for 10 minutes', async () => {
+    const { me, log } = await page(new FakeWorld(account), FOX);
+    me.followVerification();
+    await settle();
+    expect(log).toEqual(['reload user']);
+    await vi.advanceTimersByTimeAsync(VERIFY_LOOK_MS * 3);
+    expect(log).toHaveLength(4);
+    await vi.advanceTimersByTimeAsync(VERIFY_LOOK_FOR_MS * 2);
+    expect(log).toHaveLength(1 + VERIFY_LOOK_FOR_MS / VERIFY_LOOK_MS);
+  });
+
+  it('is not looked for any more once it is there, or when nobody looks', async () => {
+    const { me, log, world } = await page(new FakeWorld(account), FOX);
+    const stop = me.followVerification();
+    await vi.advanceTimersByTimeAsync(VERIFY_LOOK_MS);
+    stop();
+    await vi.advanceTimersByTimeAsync(VERIFY_LOOK_MS * 4);
+    expect(log).toHaveLength(2);
+    me.followVerification();
+    world.records.get(EMAIL)!.verified = true;
+    await vi.advanceTimersByTimeAsync(VERIFY_LOOK_MS);
+    const asked = log.length;
+    await vi.advanceTimersByTimeAsync(VERIFY_LOOK_MS * 4);
+    expect(me.state.step).toBe('ready');
+    expect(log).toHaveLength(asked);
+  });
+
+  it('is asked for when the player comes back to the tab', async () => {
+    const tab = Object.assign(new EventTarget(), { visibilityState: 'hidden' });
+    vi.stubGlobal('document', tab);
+    const { log, me } = await page(new FakeWorld(account), FOX);
+    tab.dispatchEvent(new Event('visibilitychange'));
+    expect(log).toEqual([]);
+    tab.visibilityState = 'visible';
+    tab.dispatchEvent(new Event('visibilitychange'));
+    await settle();
+    expect(log).toEqual(['reload user']);
+    me.stop();
+    tab.dispatchEvent(new Event('visibilitychange'));
+    await settle();
+    expect(log).toEqual(['reload user']);
+  });
+});
+
+describe('the inbox', () => {
+  it('without an answer is tried again, and is not called a refusal', async () => {
+    const world = new FakeWorld(verified);
+    world.fail('get em/fox@test,invalid', new Error('network'));
+    const { me } = await page(world, { ...FOX, ...INBOX });
+    expect(me.state).toMatchObject({ step: 'inbox', inbox: 'checking' });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(me.state).toMatchObject({ step: 'ready', inbox: 'mine' });
+  });
+
+  it('that this account claimed in another tab a moment ago is its own', async () => {
+    const world = new FakeWorld(verified);
+    let claimed = false;
+    world.mayRead = (path) => !path.startsWith('em/') || claimed;
+    world.rule = (writes) => {
+      if (!('em/fox@test,invalid' in writes)) return true;
+      claimed = true;
+      world.taken = INBOX;
+      return false;
+    };
+    const { me } = await page(world, FOX);
+    expect(me.state).toMatchObject({ step: 'ready', inbox: 'mine' });
+  });
+});
+
+describe('emails', () => {
+  it('are sent at most once a minute', async () => {
+    const { me, log } = await page(new FakeWorld(account), FOX);
+    await me.sendVerification();
+    expect(me.mailWait('verify')).toBe(MAIL_WAIT_MS);
+    expect(await problem(me.sendVerification())).toBe('mail-wait');
+    expect(me.mailWait('reset')).toBe(0);
+    await vi.advanceTimersByTimeAsync(MAIL_WAIT_MS);
+    await me.sendVerification();
+    expect(log.filter((entry) => entry === 'mail verify')).toHaveLength(2);
+  });
+
+  it('a forgotten password gets the same answer for a known and an unknown address', async () => {
+    const known = await page(new FakeWorld(account));
+    await expect(known.me.forgotPassword(EMAIL)).resolves.toBeUndefined();
+    const unknown = await page(new FakeWorld(guest));
+    await expect(unknown.me.forgotPassword('nobody@test.invalid')).resolves.toBeUndefined();
+    expect(unknown.me.mailWait('reset')).toBe(known.me.mailWait('reset'));
+    expect(await problem(unknown.me.forgotPassword('nobody@test.invalid'))).toBe('mail-wait');
+  });
+
+  it('a forgotten password still says what the player can do something about', async () => {
+    const { me, world } = await page(new FakeWorld(guest));
+    expect(await problem(me.forgotPassword('nobody'))).toBe('email');
+    world.fail('sendPasswordResetEmail', authError('auth/network-request-failed'));
+    expect(await problem(me.forgotPassword(EMAIL))).toBe('offline');
+    world.fail('sendPasswordResetEmail', authError('auth/too-many-requests'));
+    expect(await problem(me.forgotPassword(EMAIL))).toBe('too-many');
+    expect(me.mailWait('reset')).toBe(0);
+  });
+});
+
+describe('signing in', () => {
+  const guestWithAccount = () => {
+    const world = new FakeWorld(guest);
+    world.records.set(EMAIL, { uid: 'a1', password: PASSWORD, verified: true });
+    return world;
+  };
+
+  it('takes everything back as the old player, then changes the user, then loads the page again', async () => {
+    const { me, log, mm, world } = await page(guestWithAccount());
+    const done = me.signIn(` ${EMAIL}`, PASSWORD, mm);
+    await settle();
+    await expect(done).resolves.toBeUndefined();
+    expect(log).toEqual([
+      'password', 'search cancelled',
+      'disarm presence/u1', 'update presence/u1/on presence/u1/at',
+      'offline', 'user a1', 'page loads again',
+    ]);
+    expect(world.value('presence/u1')).toMatchObject({ on: false });
+  });
+
+  it('a wrong password touches nothing: the player stays online and goes on', async () => {
+    const { me, log, mm, presence, reload } = await page(guestWithAccount());
+    const refused = problem(me.signIn(EMAIL, 'the wrong one', mm));
+    await settle();
+    expect(await refused).toBe('wrong-login');
+    expect(log).toEqual(['password']);
+    expect(presence.isConnected()).toBe(true);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('gives the same answer for an unknown address as for a wrong password', async () => {
+    const { me, mm } = await page(guestWithAccount());
+    const wrong = me.signIn(EMAIL, 'the wrong one', mm).catch((error: Error) => error.message);
+    const unknown = me.signIn('nobody@test.invalid', PASSWORD, mm).catch((error: Error) => error.message);
+    await settle();
+    expect(await unknown).toBe(await wrong);
+  });
+
+  it.each<[string, Record<string, unknown>, AccountProblem]>([
+    ['a match is running', { 'active/u1': MID, [`matches/${MID}/meta`]: { a: 'u1', b: 'u2', at: 1 } }, 'match-running'],
+    ['a ranked result is open', { 'rk/pend/u1': MID }, 'result-open'],
+  ])('is refused while %s, before the password is sent', async (_what, data, expected) => {
+    const { me, log, mm } = await page(guestWithAccount(), data);
+    const refused = problem(me.signIn(EMAIL, PASSWORD, mm));
+    await settle();
+    expect(await refused).toBe(expected);
+    expect(log).toEqual([]);
+  });
+
+  it('is refused when the search ends in a match at the last moment', async () => {
+    const world = guestWithAccount();
+    const { me, log, presence, reload } = await page(world);
+    const mm = {
+      cancel: async () => {
+        world.put({ 'active/u1': MID, [`matches/${MID}/meta`]: { a: 'u2', b: 'u1', at: 1 } });
+      },
+    };
+    const refused = problem(me.signIn(EMAIL, PASSWORD, mm));
+    await settle();
+    expect(await refused).toBe('match-running');
+    expect(log).toEqual(['password']);
+    expect(world.user!.uid).toBe('u1');
+    expect(presence.isConnected()).toBe(true);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('does not wait for ever for the server to take the player offline', async () => {
+    const world = guestWithAccount();
+    const { me, log, mm } = await page(world);
+    world.holdWrite = new Promise(() => {}); // presence off: no answer
+    const done = me.signIn(EMAIL, PASSWORD, mm);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(done).resolves.toBeUndefined();
+    expect(log.slice(-3)).toEqual(['offline', 'user a1', 'page loads again']);
+  });
+
+  it('that fails half-way loads the page again: the player is offline already', async () => {
+    const world = guestWithAccount();
+    const { me, log, mm, reload } = await page(world);
+    Object.defineProperty(world, 'user', { get: () => user, set: () => { throw authError('auth/internal-error'); } });
+    const user = Object.assign(Object.create(null), { uid: 'u1' });
+    const refused = problem(me.signIn(EMAIL, PASSWORD, mm));
+    await settle();
+    expect(await refused).toBe('unknown');
+    expect(log).toContain('offline');
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('signing out', () => {
+  it('takes everything back, forgets the account and loads the page again', async () => {
+    const { me, log, mm } = await page(new FakeWorld(verified), { ...FOX, ...INBOX });
+    expect(store.get(ACCOUNT_MARK_KEY)).toBe('1');
+    const done = me.signOut(mm);
+    await settle();
+    await done;
+    expect(log).toEqual([
+      'sign out', 'search cancelled',
+      'disarm presence/u1', 'update presence/u1/on presence/u1/at',
+      'offline', 'user nobody', 'page loads again',
+    ]);
+    expect(store.has(ACCOUNT_MARK_KEY)).toBe(false);
+  });
+
+  it('is refused while a match is running, and the account is not forgotten', async () => {
+    const { me, log, mm } = await page(new FakeWorld(account), {
+      ...FOX, 'active/u1': MID, [`matches/${MID}/meta`]: { a: 'u1', b: 'u2', at: 1 },
+    });
+    const refused = problem(me.signOut(mm));
+    await settle();
+    expect(await refused).toBe('match-running');
+    expect(log).toEqual([]);
+    expect(store.get(ACCOUNT_MARK_KEY)).toBe('1');
+  });
+
+  it('is not for a guest, who could never come back', async () => {
+    const { me, log, mm } = await page(new FakeWorld(guest));
+    expect(await problem(me.signOut(mm))).toBe('unknown');
+    expect(log).toEqual([]);
+  });
+
+  it('that nobody asked for is told: this browser had an account, and now it is a guest', async () => {
+    store.set(ACCOUNT_MARK_KEY, '1');
+    const { me } = await page(new FakeWorld(guest));
+    expect(me.state).toMatchObject({ step: 'guest', signedOut: true });
+    me.stayGuest();
+    expect(me.state).toMatchObject({ step: 'guest', signedOut: false });
+    expect(store.has(ACCOUNT_MARK_KEY)).toBe(false);
+  });
+});
+
+describe('the colour', () => {
+  it('is written to the profile', async () => {
+    const { me, log } = await page(new FakeWorld(account), FOX);
+    await me.setColor('#00ff88');
+    expect(log).toEqual(['set profiles/u1/c']);
+    expect(me.state.color).toBe('#00ff88');
+  });
+
+  it('that is refused goes back to what it was', async () => {
+    const { me, world } = await page(new FakeWorld(account), { ...FOX, 'profiles/u1/c': '#111111' });
+    world.rule = () => false;
+    expect(await problem(me.setColor('#00ff88'))).toBe('unknown');
+    expect(me.state.color).toBe('#111111');
+    expect(await problem(me.setColor('red'))).toBe('unknown');
+  });
+});
+
+describe('what went wrong', () => {
+  it('an answer that never comes counts as no connection', async () => {
+    const { me, world } = await page(new FakeWorld(account));
+    world.holdWrite = new Promise(() => {});
+    const refused = problem(me.claimUsername('Fox'));
+    await vi.advanceTimersByTimeAsync(ANSWER_WAIT_MS);
+    expect(await refused).toBe('offline');
+  });
+
+  it('the page of a player who is not signed in any more says so', async () => {
+    const { me, world, mm } = await page(new FakeWorld(account), FOX);
+    world.user = null;
+    for (const asked of [me.claimUsername('Fox'), me.checkVerified(), me.sendVerification(), me.signIn(EMAIL, PASSWORD, mm)]) {
+      expect(await problem(asked)).toBe('changed');
+    }
+  });
+
+  it('never repeats what an Auth error carries', () => {
+    const error = authError('auth/some-new-code', { message: `Bad address ${EMAIL}`, customData: { email: EMAIL, _tokenResponse: { idToken: 'abc' } } });
+    const told = accountErrorOf(error);
+    expect(told.problem).toBe('unknown');
+    expect(told.message).toBe('Something went wrong. Try again. (auth/some-new-code)');
+    expect(Object.keys(told)).toEqual(['problem', 'name']);
+    expect(accountErrorOf(new Error(`secret ${EMAIL}`)).message).toBe('Something went wrong. Try again.');
+    expect(accountErrorOf(Object.assign(new Error(''), { code: `x ${EMAIL}` })).message).toBe('Something went wrong. Try again.');
+    expect(accountErrorOf(denied()).message).toBe('Something went wrong. Try again. (PERMISSION_DENIED)');
+    expect(accountErrorOf(told)).toBe(told);
+  });
+
+  it('nothing is written to the console with an address in it', async () => {
+    const said: string[] = [];
+    for (const kind of ['log', 'info', 'warn', 'error'] as const) {
+      vi.spyOn(console, kind).mockImplementation((...args: unknown[]) => { said.push(args.map(String).join(' ')); });
+    }
+    const world = new FakeWorld(verified);
+    world.mayRead = (path) => !path.startsWith('em/');
+    world.rule = (writes) => !Object.keys(writes).some((path) => path.startsWith('em/') || path.startsWith('usernames/'));
+    const { me, mm } = await page(world);
+    await problem(me.claimUsername('Fox'));
+    await problem(me.signIn(EMAIL, 'the wrong one', mm));
+    world.failListener('profiles/u1');
+    await settle();
+    expect(said.length).toBeGreaterThan(0);
+    expect(said.join('\n')).not.toMatch(/fox|test.invalid|the (right|wrong) one/i);
+  });
+});
