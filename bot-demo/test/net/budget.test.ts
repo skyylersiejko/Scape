@@ -563,6 +563,24 @@ describe('another tab is online', () => {
     expect(fake.online).toBe(false);
   });
 
+  it('taken over from just after leaving the lobby: whatever asks for the connection later, it stays closed', async () => {
+    const { shell, tab, fake, firebase, server } = await browser();
+    await shell.open();
+    const other = tab();
+    void other.ask();
+    await wait(1_000);
+    await shell.willow(); // the lobby's hold is gone, and firebase.ts closes the connection in a moment
+    other.useHere();
+    await wait(LAG_MS);
+    void other.opened({ client: server.client('other').client, uid: ME, openMatch: () => {}, leave: () => {} });
+    server.clients[1].connect();
+    await wait(10_000);
+    const later = firebase.retainOnline(); // a screen of this page that is still there
+    await wait(1_000);
+    expect(fake.online).toBe(false);
+    later();
+  });
+
   it('a match that ran in the other tab opens here', async () => {
     const { shell, other, server, went } = await withOther();
     server.rows.set(`active/${ME}`, MID);
