@@ -7,6 +7,7 @@ import {
   appliedPath,
   applyUpdate,
   claimPath,
+  historyPath,
   historyRowPath,
   leaderboardRowPath,
   okAndApplyUpdate,
@@ -344,6 +345,23 @@ describe.skipIf(!DB_EMU)('the apply', () => {
     const after = await rows(g);
     expect([after.a.board, after.b.board]).toEqual([{ r: after.a.rating.r, n: g.a.n }, null]);
     expect(after.b.rating.g).toBe(g.b.rating.g + 1);
+  });
+
+  it("history: a player's newest games in order, for anyone signed in; no row is changed, deleted or added by hand", async () => {
+    const a = await rated(s, 'alice');
+    const mids: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const g = await endedMatch(s, { a: { ...a, rating: await s.get(ratingPath(a.uid)) }, ...FINAL });
+      expect(await apply(g, g.b)).toBe('accepted');
+      mids.push(g.mid);
+    }
+    const seen: string[] = [];
+    (await s.asGuest(uid('guy')).ref(historyPath(a.uid)).orderByChild('at').limitToLast(2).once('value')).forEach((row) => void seen.push(row.key!));
+    expect(seen).toEqual(mids.slice(1));
+    const path = historyRowPath(a.uid, mids[0]);
+    const row = await s.get(path);
+    const writes = [{ [path]: null }, { [path]: row }, { [`${path}/why`]: 'ruled' }, { [`${path}/w`]: !row.w }, { [historyPath(a.uid)]: null }, { [historyRowPath(a.uid, newMid())]: { ...row, at: TS } }];
+    for (const by of [a, boss]) for (const write of writes) expect([write, await send(by, write)]).toEqual([write, 'denied']);
   });
 
   it('without a board row for a player who has to have one: denied, unless the old row is still true', async () => {
