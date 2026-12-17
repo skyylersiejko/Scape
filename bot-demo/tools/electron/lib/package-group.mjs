@@ -1,0 +1,48 @@
+// C13: C1, C3, C5 and C8 again in the package that electron-builder makes: the files are in one
+// archive (app.asar), and Electron runs as the app itself.
+import { join } from 'node:path';
+import { watchConsole } from './console-check.mjs';
+import { checkReload, checkSamePlayer } from './online-checks.mjs';
+import { buildPackage, removePackage } from './package.mjs';
+import { checkOrigin, checkPictures } from './page-checks.mjs';
+import { Check } from './report.mjs';
+import { goOnline } from './screens.mjs';
+import { assertSafe } from './stage.mjs';
+
+export async function packageGroup({ checks: { C13 }, desktops, keep, shot }) {
+  const made = await C13.part('electron-builder', async () => buildPackage());
+  if (!made?.ok) {
+    if (made) C13.skip(made.reason);
+    return;
+  }
+  C13.measure('packageMegabytes', made.megabytes);
+  const again = { C1: new Check('C1'), C3: new Check('C3'), C5: new Check('C5'), C8: new Check('C8') };
+  const profile = desktops.profile('package');
+  const start = (label) => desktops.start(label, profile, { executable: made.executable });
+  try {
+    assertSafe(made.resources);
+    await C13.part('The package', async () => {
+      const first = await start('package');
+      C13.fact('isPackaged', await first.app.evaluate(({ app }) => app.isPackaged));
+      await checkOrigin(again.C1, first, join(made.resources, 'app.asar', 'dist'));
+      await checkPictures(again.C3, first);
+      const me = await goOnline(first.page, 'the package');
+      await shot(first.page, 'package-lobby');
+      await checkReload(again.C8, first.page, me);
+      await watchConsole(again.C5, first);
+      await first.quit();
+
+      const second = await start('package again');
+      checkSamePlayer(again.C8, me, await goOnline(second.page, 'the package'), 'samePlayerAfterClosing');
+      await watchConsole(again.C5, second);
+      await second.quit();
+    });
+    C13.expect(C13.facts.isPackaged !== false, 'Electron does not run as a packaged app.');
+    for (const [id, check] of Object.entries(again)) C13.include(id, check);
+    C13.note('The package was made with the project\'s own settings, but with another name and id, the check\'s entry file, and unsigned. Signing, notarization, '
+      + 'the disk image and the packages for Windows and Linux were not tried.');
+  } finally {
+    await desktops.stopAll();
+    if (!keep) removePackage();
+  }
+}
