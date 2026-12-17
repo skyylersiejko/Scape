@@ -11,7 +11,7 @@ const fixed = buildP1(FIXED).rules;
 /** Rows where keeping an old value gains nothing: the player's own, or staff's. */
 const HARMLESS = [
   '/profiles/$uid: n, k, at', // each may only keep its value once set
-  '/presence/$uid: at, n',
+  '/presence/$uid: at', // n is on the row since phase 1's rules, while it is online
   '/rate/$uid/$kind: at', // a stamp without its new time doesn't count (a10)
   '/blocks/$u/$b: at',
   '/mod/s/$uid: at',

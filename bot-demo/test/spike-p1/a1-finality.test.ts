@@ -7,8 +7,7 @@
 // expression as the dispute rule, so a test can ask the server "is it final?".
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { get, ref } from 'firebase/database';
-import { TEST_LIMITS, disputePath, matchPresencePath } from '../../src/net/contract';
-import { buildRulesText } from '../../tools/rules/lib/rules.mjs';
+import { disputePath, matchPresencePath } from '../../src/net/contract';
 import { finalProbe, p1RulesText } from '../../tools/rules/spike-p1/lib/index.mjs';
 import { DB_EMU, SKEW, TS, ago, awayFromMidnight, closeAll, lastError, openSpace, outcome, sleep, waitPast, type Client, type Outcome, type Space } from './helpers';
 import { CONFIG, L, applyUpdate, rankedDisputeUpdate, seedCasual, seedRanked, type World } from './world';
@@ -16,26 +15,7 @@ import { CONFIG, L, applyUpdate, rankedDisputeUpdate, seedCasual, seedRanked, ty
 const W = L.disputeWindowMs;
 const dispute = (why = 'claim', seq = 1) => ({ seq, why, at: TS });
 
-describe.skipIf(!DB_EMU)('A1 control: the Phase 0 rules let the loser reopen a final claim (finding P2)', () => {
-  let s: Space;
-  beforeAll(async () => {
-    s = await openSpace('a1-v1', buildRulesText({ limits: TEST_LIMITS }));
-  });
-  afterAll(closeAll);
-
-  it('FINAL 3 (away for abandonMs) and FINAL 4 (online and silent for confirmMs): refused, then accepted after one presence write', async () => {
-    for (const presence of [
-      [false, ago(TEST_LIMITS.abandonMs + SKEW)],
-      [true, ago(TEST_LIMITS.confirmMs + 2 * SKEW)],
-    ] as Array<[boolean, number]>) {
-      const g = await seedCasual(s, { v: 1, claimAt: ago(TEST_LIMITS.confirmMs + SKEW), presence });
-      const bob = s.guest(g.b);
-      expect(await bob.set(disputePath(g.mid, g.b), dispute())).toBe('denied');
-      expect(await bob.set(matchPresencePath(g.mid, g.b), { on: true, at: TS })).toBe('ok');
-      expect(await bob.set(disputePath(g.mid, g.b), dispute())).toBe('ok');
-    }
-  });
-});
+// The control, version 1's rules letting the loser reopen a final claim, stands in VERDICT-P1.md (A1); test/rules/final-v2.test.ts checks the opposite on the real rules.
 
 describe.skipIf(!DB_EMU)('A1 FINAL v2 is monotonic', () => {
   let s: Space;
