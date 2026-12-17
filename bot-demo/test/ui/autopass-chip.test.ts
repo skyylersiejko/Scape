@@ -263,6 +263,18 @@ describe('a press that comes just too late', () => {
     expect(shields()).toEqual([]);
   });
 
+  it('is the player\'s own again when sending the pass failed', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { space, shields } = board();
+    const { session } = mount();
+    session.submit = () => Promise.reject(new Error('no such session'));
+    await wait(SENT);
+    expect(space()).toBe(true);
+    expect(shields()).toEqual([]);
+    expect(warn.mock.calls).toEqual([['[scape] auto-pass:', 'no such session']]);
+    warn.mockRestore();
+  });
+
   it('still types a space in a text field', async () => {
     const { space } = board();
     mount();

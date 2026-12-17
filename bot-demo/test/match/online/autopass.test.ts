@@ -418,13 +418,14 @@ describe('the watcher', () => {
     expect(second.results).toEqual([]);
   });
 
-  it('a submit that throws is logged and nothing else happens', async () => {
+  it('a submit that throws is logged, and reported like any other pass that was not taken', async () => {
     const session = new FakeSession(me);
     session.submit = () => Promise.reject(new Error('no such session'));
-    const { results, log } = attach(session);
+    const { sent, results, log } = attach(session);
     show(session, ignite, 7);
     await wait(5_000);
-    expect(results).toEqual([]);
+    expect(sent).toEqual([7]);
+    expect(results).toEqual([[7, 'error']]);
     expect(log.lines).toEqual(['warn [scape] auto-pass: no such session']);
   });
 

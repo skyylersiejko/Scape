@@ -10,8 +10,8 @@
 //
 // It never plays for someone who has left. Any move of a player's resets their count of
 // missed deadlines (state.timeouts), and the match ends when that count reaches afkLimit:
-// passing for an absent player would keep the opponent waiting for ever. So it stops at the
-// first missed deadline, until the player acts by hand.
+// passing for an absent player would set it back, and the opponent would wait longer for the
+// end. So it stops at the first missed deadline, until the player acts by hand.
 import type { GameState, PendingKind } from '../../types';
 import type { GameAction, Uid } from '../../game/actions/types';
 import { responseReasons, type ResponseReason } from '../../game/legal';
@@ -118,7 +118,7 @@ export interface AutoPassOptions {
   readonly enabled: () => boolean;
   /** A pass goes out now, decided on `seq`. */
   readonly onSend?: (seq: number) => void;
-  /** What became of it: `ok` once it was applied, `stale` when the match had moved on by itself. */
+  /** What became of it, after every onSend: `ok` once it was applied, `stale` when the match had moved on by itself. */
   readonly onResult?: (seq: number, result: SubmitResult) => void;
   readonly logger?: Pick<Console, 'warn'>;
 }
@@ -176,12 +176,15 @@ export function attachAutoPass(session: AutoPassSession, options: AutoPassOption
   const send = (seq: number): void => {
     triedSeq = seq;
     options.onSend?.(seq);
-    session.submit({ t: 'passPriority' }, { ifSeq: seq }).then(
-      (result) => {
+    session.submit({ t: 'passPriority' }, { ifSeq: seq })
+      .catch((error: unknown): SubmitResult => {
+        const reason = error instanceof Error ? error.message : String(error);
+        log.warn('[scape] auto-pass:', reason);
+        return { ok: false, code: 'error', reason };
+      })
+      .then((result) => {
         if (!disposed) options.onResult?.(seq, result);
-      },
-      (error: unknown) => log.warn('[scape] auto-pass:', error instanceof Error ? error.message : String(error)),
-    );
+      });
   };
 
   const off = session.onChange(look);
