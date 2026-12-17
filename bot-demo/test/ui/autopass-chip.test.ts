@@ -120,6 +120,13 @@ describe('the switch', () => {
     }
   });
 
+  it('is never pressed with Space, which is the board\'s key; with Enter it is', () => {
+    mount();
+    const pressedBy = (code: string) => $('#btn-auto-pass').dispatchEvent(new KeyboardEvent('keyup', { code, bubbles: true, cancelable: true }));
+    expect(pressedBy('Space')).toBe(false); // the browser presses a button on keyup, unless that is prevented
+    expect(pressedBy('Enter')).toBe(true);
+  });
+
   it('is an item in the corner of the match screen', () => {
     expect(Object.values(chromeItems)).toContain(autoPassChip);
     expect(autoPassChip.slot).toBe('corner');
