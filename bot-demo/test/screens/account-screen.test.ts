@@ -51,8 +51,12 @@ class FakeAccount implements PageAccount {
   }
   mailWait = (kind: MailKind) => this.waits[kind];
   followVerification = () => {
+    let on = true;
     this.looking += 1;
-    return () => { this.looking -= 1; };
+    return () => {
+      if (on) this.looking -= 1;
+      on = false; // stopping twice is stopping once
+    };
   };
   checkUsername = vi.fn<PageAccount['checkUsername']>(async () => null);
   create = vi.fn<PageAccount['create']>(async () => DONE);
@@ -465,7 +469,7 @@ describe('signing in', () => {
   it('is what a player gets whose sign-in was lost, and playing on as a guest too', async () => {
     const { account } = open(SIGNED_OUT);
     expect(view()).toBe('sign-in');
-    expect(all()).toContain('You were signed out. Sign in again to play with your account.');
+    expect(all()).toContain('You were signed out. Sign in again to play with your account. What you did as Guest-1314 since then is not added to it.');
     await press('guest');
     expect(account.stayGuest).toHaveBeenCalledTimes(1);
     expect(view()).toBe('create');
@@ -616,6 +620,17 @@ describe('the page', () => {
     expect(vi.getTimerCount()).toBe(0);
     expect(account.stop).not.toHaveBeenCalled(); // it belongs to the page, not to the screen
   });
+});
+
+it('does not go on looking for a verified email when the player left while one was being sent', async () => {
+  const { account, screen } = open(UNVERIFIED);
+  const sent = hold<void>();
+  account.sendVerification.mockReturnValue(sent.promise);
+  await press('mail');
+  screen.destroy();
+  sent.resolve();
+  await settle();
+  expect(account.looking).toBe(0);
 });
 
 describe('with the real account', () => {

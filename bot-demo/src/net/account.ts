@@ -329,7 +329,7 @@ const PROBLEMS = {
   'username-reserved': 'That name is reserved. Try another.',
   'username-kept': 'You already have a username. It stays with your account.',
   'wrong-login': 'That email and password do not match a Scape account. Check both, or use "Forgot your password?".',
-  disabled: 'This account has been switched off.',
+  disabled: 'This account has been switched off. You can still play as a guest.',
   'too-many': 'Too many tries. Wait a few minutes, then try again.',
   'mail-wait': 'An email is on its way. You can send another one in a minute.',
   offline: 'No connection. Check your internet and try again.',

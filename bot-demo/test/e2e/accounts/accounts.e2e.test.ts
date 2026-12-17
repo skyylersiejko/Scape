@@ -6,7 +6,7 @@ import { deleteUsers, newAddress, resetByMail, verifyByMail } from '../../net/ac
 import { launchChrome } from '../lib/browser.ts';
 import { assertNoUnexpectedConsole, type AllowRule } from '../lib/console.ts';
 import {
-  AUTH_USER_KEY, Namespace, assertConsole, hash, openLobby, press, projectFromEnv, reopen, sleep, suiteEnabled, text, until, withPlayers,
+  AUTH_USER_KEY, Namespace, hash, openLobby, press, projectFromEnv, reopen, sleep, suiteEnabled, text, until, withPlayers,
   type Player,
 } from '../mp/harness.ts';
 
@@ -28,6 +28,9 @@ import {
 
 const PROJECT = projectFromEnv('E2E_ACCOUNTS_PROJECT', 'demo-scape-accounts-e2e');
 const PASSWORD = 'not-a-real-password';
+const NEW_PASSWORD = 'another-unreal-password';
+/** What no line in the console may hold: an address, a password, a token (a JWT begins with eyJ). */
+const SECRETS = ['@test.invalid', PASSWORD, NEW_PASSWORD, 'eyJ'];
 const tool = (file: string) => readFileSync(new URL(`../../../tools/config/${file}`, import.meta.url), 'utf8');
 
 const WRONG_PASSWORD: AllowRule = {
@@ -118,6 +121,14 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`accounts in the browser (
   const onlyOnline = (...players: string[]) =>
     until('who is online', online, (now) => JSON.stringify(now) === JSON.stringify([...players].sort()), 15_000);
 
+  /** The players' consoles hold no problem but the `expected` ones, and no secret in any line. */
+  function assertQuiet(players: Player[], expected: AllowRule[] = []): void {
+    const captures = players.flatMap((player) => player.captures);
+    const lines = captures.flatMap(({ entries }) => entries.map((entry) => entry.text));
+    expect(lines.filter((line) => SECRETS.some((secret) => line.includes(secret)))).toEqual([]);
+    assertNoUnexpectedConsole(captures, expected);
+  }
+
   /** From the lobby to the page after "Create account". */
   async function makeAccount(player: Player, username: string, email: string): Promise<void> {
     await toAccount(player.page, 'create');
@@ -205,7 +216,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`accounts in the browser (
 
       const seen = await list();
       expect(seen.filter((rows) => rows.length > 1), 'two rows at once').toEqual([]);
-      assertConsole([...ann.captures, ...bob.captures], [WRONG_PASSWORD]);
+      assertQuiet([ann, bob], [WRONG_PASSWORD]);
     }));
 
   it('two tabs are one player, whatever either of them does with the account', () =>
@@ -265,7 +276,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`accounts in the browser (
       await onlyOnline(bob.uid);
       const seen = await list();
       expect(seen.filter((rows) => rows.length > 1), 'two rows at once').toEqual([]);
-      assertConsole([...ann.captures, ...bob.captures]);
+      assertQuiet([ann, bob]);
     }));
 
   it('a new password by email, and inboxes that can\'t be used say why', () =>
@@ -294,9 +305,9 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`accounts in the browser (
       await press(ann.page, '#btn-account-forgot');
       await press(ann.page, '#btn-account-forgot-go');
       await message(ann.page, 'If there is an account with this address');
-      await resetByMail(plus, 'another-password');
+      await resetByMail(plus, NEW_PASSWORD);
       await press(ann.page, '#btn-account-sign-in');
-      await fill(ann.page, { password: 'another-password' });
+      await fill(ann.page, { password: NEW_PASSWORD });
       await press(ann.page, '#btn-account-sign-in-go');
       await account(ann.page, 'inbox');
       expect(await uidOf(ann.page)).toBe(ann.uid);
@@ -312,7 +323,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`accounts in the browser (
       expect(await read(bob.page, '.account-card')).toContain('Another Scape account already uses the inbox of');
       await backToLobby(bob.page, 'Yak');
 
-      assertConsole(ann.captures);
-      assertNoUnexpectedConsole(bob.captures, [REFUSED_INBOX]);
+      assertQuiet([ann]);
+      assertQuiet([bob], [REFUSED_INBOX]);
     }));
 });

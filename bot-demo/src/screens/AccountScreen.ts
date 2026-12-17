@@ -175,7 +175,7 @@ export class AccountScreen implements AppScreen {
     let warnedAbout = '';
     return this.form('create', [
       el('p', { class: 'account-text' },
-        `You are playing as ${this.ctx.presence.name}. With an account you have a name of your own and can play ranked, chat and add friends. You keep everything you have as a guest.`),
+        `You are playing as ${this.ctx.presence.name}. With an account you have your own name on every device, and you can play ranked, chat and add friends. You keep everything you have as a guest.`),
       username.group, email.group, password.group,
     ], 'Create account', async () => {
       const address = email.input.value.trim();
@@ -202,7 +202,7 @@ export class AccountScreen implements AppScreen {
     const password = this.passwordField('current-password');
     return this.form('sign-in', [
       el('p', { class: 'account-text' }, this.state.signedOut
-        ? 'You were signed out. Sign in again to play with your account.'
+        ? `You were signed out. Sign in again to play with your account. What you did as ${this.ctx.presence.name} since then is not added to it.`
         : `You then play with your account instead of ${this.ctx.presence.name}. What you did as that guest is not added to the account, and you can't go back to that guest.`),
       this.state.signedOut && this.link('Play on as a guest', 'btn-account-guest', () => {
         this.account.stayGuest();
@@ -243,6 +243,7 @@ export class AccountScreen implements AppScreen {
     this.leaving.push(() => stopLooking());
     const again = this.button('Send the email again', 'btn-account-mail', () => this.act(async () => {
       await this.account.sendVerification();
+      if (this.destroyed) return;
       stopLooking();
       stopLooking = this.account.followVerification();
       this.say('good', 'The email is on its way.');
