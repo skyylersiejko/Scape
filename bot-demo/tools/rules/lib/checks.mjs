@@ -19,7 +19,7 @@ import { MACRO_MARKS } from './expr.mjs';
  */
 export const HARMLESS = [
   ['row', '/presence/$uid: at', 'its owner writes it alone, and no rule reads it'],
-  ['row', '/presence/$uid: n', 'the row asks for it while it is online; offline too, it would refuse an armed onDisconnect (VERDICT-P1 A7)'],
+  ['row', '/presence/$uid: n', 'the row asks for it while it is online; offline, or when only `at` moves, it would refuse an armed onDisconnect (VERDICT-P1 A7)'],
   ['row', '/rate/$uid/$kind: at', 'a stamp counts only with at === now, which BUMPED() asks for'],
   ['row', '/mod/s/$uid: mu', 'staff only, and the linked log entry has the same end'],
   ['row', '/mod/s/$uid: at', 'staff only, and the linked log entry has the time'],
