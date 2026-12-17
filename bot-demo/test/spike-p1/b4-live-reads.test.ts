@@ -189,8 +189,13 @@ describe.skipIf(!DB_EMU || !AUTH_EMU)('B4 the chatRead switch', () => {
     console.log(`[B4] the server said: ${revoked.join(' | ')}`);
     const asked = lines.find((m) => /Listen called for \/chat\/g\/m/.test(m));
     console.log(`[B4] the SDK had asked for: ${asked?.slice(asked.indexOf('Listen called'))}`);
-    expect(revoked).toHaveLength(2); // one for each listener
-    expect(revoked.some((m) => m.includes('chat/g/m') && m.includes('"sin"'))).toBe(true);
+    // One for each listener. The SDK logs for every client of this file, and the
+    // previous test's watcher starts its chat listener again when the flag returns,
+    // so there can be a second line for the chat.
+    expect(revoked.filter((m) => m.startsWith('{"p":"mods"'))).toHaveLength(1);
+    const chat = revoked.filter((m) => m.startsWith('{"p":"chat/g/m"'));
+    expect(chat.length).toBeGreaterThanOrEqual(1);
+    for (const m of chat) expect(m).toContain('"sin"');
     expect(asked).not.toContain('sin');
   }, 30_000);
 });
