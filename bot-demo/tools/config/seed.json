@@ -1,0 +1,29 @@
+{
+  "chat/g/h": {
+    "s": 0,
+    "at": 0,
+    "d": 0,
+    "dn": 0
+  },
+  "usernames/admln": "-",
+  "usernames/admlnlstrator": "-",
+  "usernames/mod": "-",
+  "usernames/moderator": "-",
+  "usernames/staff": "-",
+  "usernames/system": "-",
+  "usernames/support": "-",
+  "usernames/help": "-",
+  "usernames/offlclal": "-",
+  "usernames/owner": "-",
+  "usernames/root": "-",
+  "usernames/server": "-",
+  "usernames/scape": "-",
+  "usernames/scapebot": "-",
+  "usernames/wlllow": "-",
+  "usernames/player": "-",
+  "usernames/null": "-",
+  "usernames/undeflned": "-",
+  "usernames/everyone": "-",
+  "usernames/here": "-",
+  "usernames/dev": "-"
+}

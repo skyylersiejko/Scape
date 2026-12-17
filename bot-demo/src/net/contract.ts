@@ -562,7 +562,7 @@ export interface MatchHead {
    * Protocol v2 (CONTRACT.md §4.7): the moves written by a (na) and by b (nb),
    * and when the window of the current toAct started (ws). Optional ONLY until the
    * v2 head rules and the session land together; then every head has all three
-   * and these lose their `?`. See HeadCounters.
+   * and these lose their `?`. See HeadBefore.
    */
   na?: number;
   nb?: number;
@@ -1158,61 +1158,63 @@ export function pickUpdate(mid: MatchId, uid: Uid, d: AncientId, ts: ServerStamp
   return { [pickPath(mid, uid)]: pick };
 }
 
-/**
- * The v2 counters as a head write carries them: na and nb, the moves each player
- * has written; ws, when the window of the new toAct started (a stored time while
- * toAct stays the same, serverTimestamp() when it changes).
- *
- * TRANSITIONAL: startUpdate() and moveUpdate() take them as an optional last
- * argument and write exactly the v1 head without it, because today's head rule
- * refuses unknown fields. This is NOT the final form. When the v2 head rules and
- * the session land together, the argument becomes required and so do
- * MatchHead's na, nb and ws.
- */
-export interface HeadCounters {
-  na: number;
-  nb: number;
-  ws: number | ServerStamp;
-}
+// The v2 counters of a head: na and nb, the moves each player has written, and
+// ws, when the window of the current toAct started.
+//
+// TRANSITIONAL: startUpdate() and moveUpdate() write them only when asked to, by
+// an optional last argument, because today's head rule refuses unknown fields.
+// This is NOT the final form. When the v2 head rules and the session land
+// together, both always write them: HeadBefore becomes a required argument of
+// moveUpdate(), and na, nb and ws required fields of MatchHead.
 
-/** The start marker's counters: nobody has moved, and the first window starts now. */
-export function startCounters(ts: ServerStamp): HeadCounters {
-  return { na: 0, nb: 0, ws: ts };
+/** What moveUpdate() counts from: the two players, and the head that the move follows. */
+export interface HeadBefore {
+  meta: Pick<MatchMeta, 'a' | 'b'>;
+  /**
+   * The head as the server confirmed it. Never the SDK's local copy of an
+   * unanswered update: its ws is an estimate, and the rules want the stored one.
+   */
+  head: Pick<MatchHead, 'seq' | 'toAct' | 'na' | 'nb' | 'ws'>;
 }
 
 /**
- * The counters of the head after `prev`, for a move by `by` that leaves `toAct`
- * to act: the mover's count goes up by one, and the window starts again only
- * when toAct changes.
+ * The counters of the next head. The mover's count goes up by one. ws stays
+ * exactly as stored while toAct stays the same, and is a new server timestamp
+ * when the turn changes hands; the rules refuse either mistake, so only this
+ * function decides it.
  */
-export function nextCounters(
-  meta: Pick<MatchMeta, 'a' | 'b'>,
-  prev: Pick<MatchHead, 'toAct' | 'na' | 'nb' | 'ws'>,
-  by: Uid,
-  toAct: Uid | '',
-  ts: ServerStamp,
-): HeadCounters {
+function countersAfter(before: HeadBefore, m: Pick<MoveWrite, 'seq' | 'by' | 'toAct'>, ts: ServerStamp) {
+  const { meta, head } = before;
+  if (m.seq !== head.seq + 1) throw new Error(`contract: move ${m.seq} does not follow head ${head.seq}`);
+  if (otherPlayer(meta, m.by) === '') throw new Error(`contract: ${shown(m.by)} is not in this match`);
+  const { na, nb, ws } = head;
+  if (typeof na !== 'number' || typeof nb !== 'number' || typeof ws !== 'number') {
+    throw new Error('contract: the head before this move has no counters');
+  }
   return {
-    na: (prev.na ?? 0) + (by === meta.a ? 1 : 0),
-    nb: (prev.nb ?? 0) + (by === meta.b ? 1 : 0),
-    ws: toAct === prev.toAct && typeof prev.ws === 'number' ? prev.ws : ts,
+    na: na + (m.by === meta.a ? 1 : 0),
+    nb: nb + (m.by === meta.b ? 1 : 0),
+    ws: m.toAct === head.toAct ? ws : ts,
   };
 }
 
-/** A head as written; see HeadCounters for why the counters are still optional. */
-type HeadWrite = Stamped<Omit<MatchHead, keyof HeadCounters>> & Partial<HeadCounters>;
+/** A head as written, with or without the counters. */
+type HeadWrite = Stamped<Omit<MatchHead, 'na' | 'nb' | 'ws'>> & { na?: number; nb?: number; ws?: number | ServerStamp };
 
-/** The start marker: head seq 0, written once both picks exist. `counters`: startCounters(ts), see HeadCounters. */
+/**
+ * The start marker: head seq 0, written once both picks exist. With `counters`
+ * it carries the v2 counters: nobody has moved, and the first window starts now.
+ */
 export function startUpdate(
   mid: MatchId,
   by: Uid,
   toAct: Uid,
   h: string,
   ts: ServerStamp,
-  counters?: HeadCounters,
+  v2?: { readonly counters: true },
 ): Record<string, unknown> {
   if (toAct === '') throw new Error('contract: the start marker needs a player to act');
-  const head: HeadWrite = { seq: 0, by, at: ts, toAct, h, ...counters };
+  const head: HeadWrite = { seq: 0, by, at: ts, toAct, h, ...(v2?.counters && { na: 0, nb: 0, ws: ts }) };
   return { [headPath(mid)]: head };
 }
 
@@ -1232,13 +1234,13 @@ export interface MoveWrite {
   claim?: { w: Uid; why: 'game' | 'concede' | 'afk' | 'abandon' };
 }
 
-/** One move. `counters`: nextCounters(meta, head, m.by, m.toAct, ts), see HeadCounters. */
-export function moveUpdate(m: MoveWrite, ts: ServerStamp, counters?: HeadCounters): Record<string, unknown> {
+/** One move. With `before`, the head it follows, the new head carries the v2 counters. */
+export function moveUpdate(m: MoveWrite, ts: ServerStamp, before?: HeadBefore): Record<string, unknown> {
   if ((m.toAct === '') !== (m.claim !== undefined)) {
     throw new Error('contract: a move ends the game (toAct "") exactly when it carries a claim');
   }
   const entry: Stamped<ActionEntry> = { n: m.seq, by: m.by, t: m.t, a: m.a, at: ts, h: m.h };
-  const head: HeadWrite = { seq: m.seq, by: m.by, at: ts, toAct: m.toAct, h: m.h, ...counters };
+  const head: HeadWrite = { seq: m.seq, by: m.by, at: ts, toAct: m.toAct, h: m.h, ...(before && countersAfter(before, m, ts)) };
   const out: Record<string, unknown> = {
     [actionPath(m.mid, m.seq)]: entry,
     [headPath(m.mid)]: head,

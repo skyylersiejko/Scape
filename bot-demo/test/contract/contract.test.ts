@@ -39,7 +39,6 @@ import {
   matchPresencePath,
   metaPath,
   moveUpdate,
-  nextCounters,
   okPath,
   onlineGameConfig,
   otherPlayer,
@@ -53,14 +52,15 @@ import {
   resultPath,
   revealPath,
   setupPath,
-  startCounters,
   startUpdate,
   utcDay,
   voidPath,
   type ClaimWhy,
   type Limits,
+  type MatchHead,
   type MatchPresenceValue,
   type MatchResult,
+  type MoveWrite,
 } from '../../src/net/contract';
 
 const MID = '-NtestMatch000000001';
@@ -330,34 +330,47 @@ describe('update builders', () => {
     expect(Object.keys(merged)).toEqual([pickPath(MID, 'p2'), headPath(MID)]);
   });
 
-  it('head counters: only when they are passed (they become required with the v2 head rules)', () => {
-    expect(startUpdate(MID, 'p2', 'p1', 'abc', TS, startCounters(TS))).toEqual({
-      [headPath(MID)]: { seq: 0, by: 'p2', at: TS, toAct: 'p1', h: 'abc', na: 0, nb: 0, ws: TS },
-    });
-    const move = { mid: MID, seq: 5, by: 'p1', t: 'passPriority', a: '{"t":"passPriority"}', h: 'd1', toAct: 'p2' } as const;
-    const plain = moveUpdate(move, TS);
-    const counted = moveUpdate(move, TS, { na: 3, nb: 2, ws: 1_000 });
-    expect(counted[headPath(MID)]).toEqual({ ...(plain[headPath(MID)] as object), na: 3, nb: 2, ws: 1_000 });
-    expect(counted[actionPath(MID, 5)]).toEqual(plain[actionPath(MID, 5)]);
-    expect(Object.keys(plain[headPath(MID)] as object).sort()).toEqual(['at', 'by', 'h', 'seq', 'toAct']);
-    expect(hasUndefined(plain)).toBe(false);
-  });
-
-  it('nextCounters counts the mover and restarts the window only when the turn changes hands', () => {
+  describe('head counters (optional until the v2 head rules land)', () => {
     const meta = { a: 'p1', b: 'p2' };
-    const head = { toAct: 'p1', na: 4, nb: 7, ws: 1_000 };
-    // p1 acts and keeps the turn: the window goes on.
-    expect(nextCounters(meta, head, 'p1', 'p1', TS)).toEqual({ na: 5, nb: 7, ws: 1_000 });
-    // p1 hands over: p2's window starts now.
-    expect(nextCounters(meta, head, 'p1', 'p2', TS)).toEqual({ na: 5, nb: 7, ws: TS });
-    // p2 times p1 out and p1 still has the turn: p2's action is counted, p1's window goes on.
-    expect(nextCounters(meta, head, 'p2', 'p1', TS)).toEqual({ na: 4, nb: 8, ws: 1_000 });
-    // The game ends: nobody is to act, which is a change too.
-    expect(nextCounters(meta, head, 'p1', '', TS)).toEqual({ na: 5, nb: 7, ws: TS });
-    // The first move after the start marker.
-    expect(nextCounters(meta, { toAct: 'p2', na: 0, nb: 0, ws: 900 }, 'p2', 'p2', TS)).toEqual({ na: 0, nb: 1, ws: 900 });
-    // A head of today's rules has no counters yet.
-    expect(nextCounters(meta, { toAct: 'p1' }, 'p1', 'p1', TS)).toEqual({ na: 1, nb: 0, ws: TS });
+    /** The head after move 11: p1 has the turn since 1,000. */
+    const head = { seq: 11, toAct: 'p1', na: 4, nb: 7, ws: 1_000 };
+    const move = { mid: MID, seq: 12, by: 'p1', t: 'passPriority', a: '{"t":"passPriority"}', h: 'd1', toAct: 'p1' } as const;
+    const counters = (over: Partial<MoveWrite>, before = head) => {
+      const { na, nb, ws } = moveUpdate({ ...move, ...over }, TS, { meta, head: before })[headPath(MID)] as MatchHead;
+      return { na, nb, ws };
+    };
+
+    it('are written only when asked for: without the argument the head is version 1\'s', () => {
+      expect(startUpdate(MID, 'p2', 'p1', 'abc', TS, { counters: true })).toEqual({
+        [headPath(MID)]: { seq: 0, by: 'p2', at: TS, toAct: 'p1', h: 'abc', na: 0, nb: 0, ws: TS },
+      });
+      const plain = moveUpdate(move, TS);
+      const counted = moveUpdate(move, TS, { meta, head });
+      expect(plain[headPath(MID)]).toEqual({ seq: 12, by: 'p1', at: TS, toAct: 'p1', h: 'd1' });
+      expect(counted[headPath(MID)]).toEqual({ seq: 12, by: 'p1', at: TS, toAct: 'p1', h: 'd1', na: 5, nb: 7, ws: 1_000 });
+      expect(counted[actionPath(MID, 12)]).toEqual(plain[actionPath(MID, 12)]);
+      expect(hasUndefined(plain)).toBe(false);
+    });
+
+    it('count the mover, and keep the stored window exactly while the turn stays', () => {
+      expect(counters({})).toEqual({ na: 5, nb: 7, ws: 1_000 });
+      // p2 times p1 out, and p1 still has the turn: p2's move is counted, p1's window goes on.
+      expect(counters({ by: 'p2', t: 'claimTimeout' })).toEqual({ na: 4, nb: 8, ws: 1_000 });
+      // The first move after the start marker.
+      expect(counters({ seq: 1, by: 'p2', toAct: 'p2' }, { seq: 0, toAct: 'p2', na: 0, nb: 0, ws: 900 })).toEqual({ na: 0, nb: 1, ws: 900 });
+    });
+
+    it('start a new window, at the server\'s time, when the turn changes hands or the game ends', () => {
+      expect(counters({ toAct: 'p2' })).toEqual({ na: 5, nb: 7, ws: TS });
+      expect(counters({ toAct: '', claim: { w: 'p1', why: 'game' } })).toEqual({ na: 5, nb: 7, ws: TS });
+    });
+
+    it('can\'t be built on the wrong head, by a stranger, or from a head without them', () => {
+      expect(() => counters({}, { ...head, seq: 12 })).toThrow(/does not follow/);
+      expect(() => counters({}, { ...head, seq: 10 })).toThrow(/does not follow/);
+      expect(() => counters({ by: 'p3' })).toThrow(/not in this match/);
+      expect(() => moveUpdate(move, TS, { meta, head: { seq: 11, toAct: 'p1' } })).toThrow(/no counters/);
+    });
   });
 
   it('moveUpdate writes the action and head together, with one stamp', () => {
