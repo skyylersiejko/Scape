@@ -84,7 +84,7 @@
 
 .t100 { display: flex; flex-direction: column; gap: 14px; max-width: 960px; font-size: 14px; line-height: 1.5; }
 .t100 h2 { font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
-.t100 h3 { font-size: 10px; line-height: 1.6; margin-bottom: 8px; }
+.t100 h3 { font-size: 11px; line-height: 1.6; margin-bottom: 8px; }
 .t100 button { min-height: 44px; font-size: 12px; }
 .t100 :is(button, a, input):focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 .t100-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
