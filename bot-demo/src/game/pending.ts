@@ -21,7 +21,8 @@ export interface PendingRule {
 
 /**
  * Per-kind rules from D3 §2.7. The default each kind applies when its timeout is
- * claimed lives in `actions/turn.ts` (claimTimeout).
+ * claimed lives in `actions/turn.ts` (claimTimeout). A kind that counts toward AFK
+ * does so only when the turn window did not cut its wait short (timeoutCountsTowardAfk).
  *
  * | kind         | actors                       | default on timeout            | AFK     |
  * |--------------|------------------------------|-------------------------------|---------|
@@ -59,13 +60,13 @@ export const DEFAULT_TIMERS: Readonly<GameConfig['timers']> = {
 };
 export const DEFAULT_AFK_LIMIT = 3;
 export const DEFAULT_ABANDON_MS = 90_000;
+/** Online only: how long a player may keep the turn without handing it over (CONTRACT.md §6.8). */
+export const DEFAULT_WINDOW_MS = 180_000;
+/** The same window as the players see it: less the rules' 15 s of grace. */
+export const DEFAULT_WINDOW_SHOWN_MS = 165_000;
 
-/**
- * The rules configuration a new game should carry. Online games forfeit after
- * `afkLimit` consecutive timeouts and enforce Wasp's payment; local Willow games
- * keep master's behaviour (no AFK forfeit, the bot's free Wasp).
- */
-export function defaultGameConfig(online: boolean): GameConfig {
+/** The defaults every game has, whatever its config names. */
+function baseConfig(online: boolean): GameConfig {
   return {
     afkLimit: online ? DEFAULT_AFK_LIMIT : 0,
     strictWasp: online,
@@ -74,16 +75,32 @@ export function defaultGameConfig(online: boolean): GameConfig {
   };
 }
 
-/** The state's config, with any missing field filled from the defaults. */
+/**
+ * The rules configuration a new game should carry. Online games forfeit after
+ * `afkLimit` consecutive timeouts, enforce Wasp's payment and limit how long a
+ * player keeps the turn; local Willow games keep master's behaviour (no AFK
+ * forfeit, the bot's free Wasp, no turn window).
+ */
+export function defaultGameConfig(online: boolean): GameConfig {
+  const base = baseConfig(online);
+  return online ? { ...base, windowMs: DEFAULT_WINDOW_MS, windowShownMs: DEFAULT_WINDOW_SHOWN_MS } : base;
+}
+
+const isDuration = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+
+/**
+ * The state's config, with any missing field filled from the defaults, except the
+ * turn window: a game whose config names none has none (see `turnWindow`).
+ */
 export function gameConfig(state: GameState, online: boolean): GameConfig {
-  const base = defaultGameConfig(online);
+  const base = baseConfig(online);
   const cfg = state.cfg;
   if (!cfg || typeof cfg !== 'object') return base;
   const timers = { ...base.timers };
   if (cfg.timers && typeof cfg.timers === 'object') {
     for (const name of Object.keys(timers) as TimerName[]) {
       const ms = cfg.timers[name];
-      if (typeof ms === 'number' && Number.isFinite(ms) && ms >= 0) timers[name] = ms;
+      if (isDuration(ms)) timers[name] = ms;
     }
   }
   return {
@@ -91,7 +108,30 @@ export function gameConfig(state: GameState, online: boolean): GameConfig {
     strictWasp: typeof cfg.strictWasp === 'boolean' ? cfg.strictWasp : base.strictWasp,
     timers,
     abandonMs: typeof cfg.abandonMs === 'number' && Number.isFinite(cfg.abandonMs) ? cfg.abandonMs : base.abandonMs,
+    ...(isDuration(cfg.windowMs) && isDuration(cfg.windowShownMs)
+      ? { windowMs: cfg.windowMs, windowShownMs: cfg.windowShownMs }
+      : {}),
   };
+}
+
+/** The two lengths of the turn window. */
+export interface TurnWindow {
+  /** When the waiting player may claim a timeout by it: the rules' length. */
+  readonly ms: number;
+  /** As the players see it, and when the pending player's own client claims. */
+  readonly shownMs: number;
+}
+
+/**
+ * The turn window of a game, or null when it has none: local games, and any game
+ * whose config does not name both lengths. The window starts when the game starts
+ * to wait for a player and ends when it waits for the other one (CONTRACT.md §6.8);
+ * the deadline carries its start (`windowAt`).
+ */
+export function turnWindow(state: GameState, online: boolean): TurnWindow | null {
+  if (!online) return null;
+  const { windowMs, windowShownMs } = gameConfig(state, online);
+  return windowMs === undefined || windowShownMs === undefined ? null : { ms: windowMs, shownMs: windowShownMs };
 }
 
 /** The other player. */
@@ -164,15 +204,58 @@ export function timerFor(state: GameState, kind: PendingKind, online: boolean): 
   return gameConfig(state, online).timers[PENDING_RULES[kind].timer];
 }
 
-/** A fresh deadline for whoever is pending now, measured from `ctx.now`. Null when nothing is pending. */
+/**
+ * The deadline of a wait that begins at `ctx.now`, for whoever is pending now. Null
+ * when nothing is pending.
+ *
+ * In a game with a turn window it ends at the shown end of the pending player's
+ * window when that comes first. `state.deadline`, the deadline that ran until now,
+ * says when that window started: it goes on while the game waits for the same
+ * player, and a new one starts at `ctx.now` when the wait passes to the other.
+ * Nobody has a window before both Ancients are chosen.
+ */
 export function computeDeadline(state: GameState, ctx: Pick<ApplyCtx, 'now' | 'online'>): GameDeadline | null {
   const pending = getPending(state);
   if (!pending) return null;
-  return {
-    actors: [...pending.actors],
-    kind: pending.kind,
-    at: ctx.now + timerFor(state, pending.kind, ctx.online),
-  };
+  const { kind } = pending;
+  const actors = [...pending.actors];
+  const turnEnd = ctx.now + timerFor(state, kind, ctx.online);
+  const window = kind === 'pregame' ? null : turnWindow(state, ctx.online);
+  if (!window) return { actors, kind, at: turnEnd };
+  const windowAt = windowStart(state.deadline, actors[0]) ?? ctx.now;
+  return { actors, kind, at: Math.min(turnEnd, windowAt + window.shownMs), since: ctx.now, windowAt };
+}
+
+/** When `uid`'s running window started, if `deadline` was a wait for `uid` alone. */
+function windowStart(deadline: GameDeadline | null | undefined, uid: Uid): number | null {
+  if (!deadline || !Array.isArray(deadline.actors) || deadline.actors.length !== 1 || deadline.actors[0] !== uid) return null;
+  return typeof deadline.windowAt === 'number' && Number.isFinite(deadline.windowAt) ? deadline.windowAt : null;
+}
+
+/**
+ * Whether the turn window cuts the running wait short: `state.deadline` ends with
+ * the window, before the player has had the kind's whole turn time.
+ */
+export function endsByWindow(state: GameState, online: boolean): boolean {
+  const d = state.deadline;
+  if (!online || !d || typeof d.since !== 'number') return false;
+  return d.at < d.since + timerFor(state, d.kind, online);
+}
+
+/**
+ * Whether a timeout claimed on the running wait counts toward AFK: the kind
+ * counts, and the player had the kind's whole turn time. One that only the turn
+ * window allows does not: that player is slow, not away (CONTRACT.md §6.8).
+ *
+ * Who claims, and when, takes no part. The window and the turn time have the same
+ * grace for the waiting player, so whichever ends first does so for both claims.
+ * And a claim's writer signs the new state before the server stamps the claim's
+ * time: a count that hung on that time would differ between the two clients
+ * whenever their clocks disagree near the line.
+ */
+export function timeoutCountsTowardAfk(state: GameState, pending: Pending, online: boolean): boolean {
+  if (!PENDING_RULES[pending.kind].countsTowardAfk) return false;
+  return !deadlineMatches(state.deadline, pending) || !endsByWindow(state, online);
 }
 
 /** True when `deadline` was set for exactly this pending kind and set of actors. */

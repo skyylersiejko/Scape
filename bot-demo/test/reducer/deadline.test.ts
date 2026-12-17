@@ -67,9 +67,11 @@ describe('getPending', () => {
 });
 
 describe('config', () => {
-  it('defaults: today\'s timings, AFK and strict Wasp online only', () => {
+  it('defaults: today\'s timings, AFK, strict Wasp and the turn window online only', () => {
     const timers = { priority: 30_000, blocks: 30_000, early: 10_000, pregame: 60_000 };
-    expect(defaultGameConfig(true)).toEqual({ afkLimit: 3, strictWasp: true, timers, abandonMs: 90_000 });
+    expect(defaultGameConfig(true)).toEqual({
+      afkLimit: 3, strictWasp: true, timers, abandonMs: 90_000, windowMs: 180_000, windowShownMs: 165_000,
+    });
     expect(defaultGameConfig(false)).toEqual({ afkLimit: 0, strictWasp: false, timers, abandonMs: 90_000 });
   });
 

@@ -3,7 +3,7 @@
 // checks; online games add the D3 §2.5 priority, stack and step gates.
 import type { GameState, PendingKind } from '../../types';
 import { advancePhase as engineAdvance, getPlayerState, resetPriority } from '../engine';
-import { deadlineMatches, getPending, PENDING_RULES } from '../pending';
+import { deadlineMatches, getPending, timeoutCountsTowardAfk } from '../pending';
 import { combatHandlers } from './combat';
 import { priorityHandlers } from './priority';
 import type {
@@ -109,7 +109,8 @@ function applyDefault(state: GameState, kind: PendingKind, idle: Uid, dispatch: 
  * claimTimeout: a pending actor may claim their own timeout at any time (their
  * client's clock ran out); anyone else once `ctx.now` reaches the stored deadline.
  * The idle player then gets the kind's default, applied through `dispatch` as if
- * they had acted, and the kinds that count toward AFK add one to their count.
+ * they had acted, and the kinds that count toward AFK add one to their count,
+ * unless the turn window cut the wait short (timeoutCountsTowardAfk).
  * The AFK forfeit itself, and the deadline that follows, are the reducer's.
  */
 export function claimTimeoutVia(dispatch: Dispatch): ActionHandler<'claimTimeout'> {
@@ -126,7 +127,7 @@ export function claimTimeoutVia(dispatch: Dispatch): ActionHandler<'claimTimeout
     const result = applyDefault(state, pending.kind, pending.actors[0], dispatch, ctx);
     if (isIllegal(result)) return illegal(`timeout default refused: ${result.illegal}`);
     if (result === state) return illegal('the timeout default changed nothing');
-    return PENDING_RULES[pending.kind].countsTowardAfk ? countTimeouts(result, pending.actors) : result;
+    return timeoutCountsTowardAfk(state, pending, ctx.online) ? countTimeouts(result, pending.actors) : result;
   };
 }
 

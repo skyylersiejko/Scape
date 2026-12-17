@@ -5,7 +5,7 @@
 import type { GameState } from '../../types';
 import { createInitialGameState } from '../../game/engine';
 import { applyAction } from '../../game/reducer';
-import { computeDeadline } from '../../game/pending';
+import { computeDeadline, turnWindow } from '../../game/pending';
 import { decodeAction } from '../../game/actions/parse';
 import type { Uid } from '../../game/actions/types';
 import type { GameEvent } from '../../game/events';
@@ -32,7 +32,7 @@ export interface StartState {
   /**
    * S0's server time: the later pick's `at`. The start marker is written with
    * the second pick or after it, so this is at or before the marker's `at`.
-   * Entry 1's turn check measures from it (§6.6).
+   * Entry 1's turn check measures from it, and so does the first turn window (§6.6).
    */
   readonly at: number;
 }
@@ -56,9 +56,9 @@ export function buildGenesis(g: Pick<GenesisInputs, 'mid' | 'meta' | 'seed' | 'l
 /**
  * S0 (CONTRACT.md §7): the genesis, then selectAncient for `a` with
  * ctx.now = its pick's `at`, then for `b` with its own `at`. The pending
- * deadline is then measured from the later pick (§6.8: before the first move
- * the engine's deadline runs from the later Ancient pick), which only matters
- * when `b` picked first. Never throws.
+ * deadline and the first player's turn window are then measured from the later
+ * pick (§6.8: before the first move both run from the later Ancient pick),
+ * which only matters when `b` picked first. Never throws.
  */
 export function buildStartState(g: GenesisInputs): StartResult {
   try {
@@ -76,7 +76,9 @@ export function buildStartState(g: GenesisInputs): StartResult {
     const second = applyAction(first.state, b, { t: 'selectAncient', defId: pb.d }, { now: pb.at, online: true });
     if (!second.ok) return { ok: false, reason: `b's pick: ${second.reason}` };
     const later = Math.max(pa.at, pb.at);
-    const s0: GameState = { ...second.state, deadline: computeDeadline(second.state, { now: later, online: true }) };
+    // Without the deadline b's pick left: its window started at b's pick, and would go on.
+    const picked: GameState = { ...second.state, deadline: null };
+    const s0: GameState = { ...picked, deadline: computeDeadline(picked, { now: later, online: true }) };
     const toAct = toActOf(s0);
     if (toAct === '') return { ok: false, reason: 'nobody acts first' };
     return { ok: true, genesis, state: s0, digest: stateDigest(s0), toAct, at: later };
@@ -111,7 +113,11 @@ const finding = (seq: number, why: DisputeWhy, detail: string): EntryResult => (
 export interface TurnClock {
   /** Server time of entry n - 1; for entry 1, StartState.at. */
   readonly prevAt: number;
-  /** The rules' window for the waiting player's claimTimeout (limits.turnMs). */
+  /**
+   * How long the waiting player's claimTimeout has to wait (limits.turnMs). The turn
+   * window, the other way to claim, is in the state: its length in `cfg`, its start
+   * in the deadline.
+   */
   readonly turnMs: number;
 }
 
@@ -119,11 +125,15 @@ export interface TurnClock {
  * §6.6 step 3: the rules' writer check (§4.7) against the replayed state, which
  * no head can falsify. The writer of entry `move.seq` must be toActOf(state),
  * the state before it, except for concede (either player), claimAbandon (the
- * rules check presence) and a claimTimeout by the waiting player at least
- * `turnMs` after the previous entry. The rules measure that window from head.at,
- * which is entry n - 1's `at`, or for entry 1 the start marker's `at` (at or
- * after StartState.at), so no honest log fails it. After the game has ended,
- * applyAction refuses every entry instead. Null when it checks out.
+ * rules check presence) and a claimTimeout by the waiting player, either
+ *  - at least `turnMs` after the previous entry. The rules measure it from
+ *    head.at, which is entry n - 1's `at`; or
+ *  - at least windowMs after the pending player's turn window started, as the
+ *    replayed state has it (§6.8). The rules measure it from head.ws, which is the
+ *    `at` of the last entry that changed who is to act.
+ * Before there is such an entry the rules measure both from the start marker's
+ * `at`, at or after StartState.at, so no honest log fails this. After the game has
+ * ended, applyAction refuses every entry instead. Null when it checks out.
  */
 export function checkTurn(state: GameState, move: Pick<AppliedMove, 'seq' | 'by' | 'action' | 'at'>, clock: TurnClock): Finding | null {
   const toAct = toActOf(state);
@@ -132,10 +142,14 @@ export function checkTurn(state: GameState, move: Pick<AppliedMove, 'seq' | 'by'
   if (t !== 'claimTimeout') return { seq: move.seq, why: 'toAct', detail: `${t} by ${move.by}, but ${toAct} is to act` };
   const waited = move.at - clock.prevAt;
   if (waited >= clock.turnMs) return null;
+  const window = turnWindow(state, true);
+  const kept = move.at - (state.deadline?.windowAt ?? move.at);
+  if (window && kept >= window.ms) return null;
   return {
     seq: move.seq,
     why: 'toAct',
-    detail: `claimTimeout by ${move.by}, ${waited} ms after the previous entry; the waiting player needs ${clock.turnMs} ms`,
+    detail: `claimTimeout by ${move.by}, ${waited} ms after the previous entry; the waiting player needs ${clock.turnMs} ms`
+      + (window ? `, or ${window.ms} ms of ${toAct}'s turn window (${kept} ms so far)` : ''),
   };
 }
 
