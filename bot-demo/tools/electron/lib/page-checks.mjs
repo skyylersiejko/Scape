@@ -114,7 +114,7 @@ export async function checkBadNetwork({ C3, C4 }, desktops, port, beforeClosing)
       cause: 'src/style.css line 1 imports both typefaces from fonts.googleapis.com, and neither the first paint nor the app\'s script runs before that '
         + 'request ends. Without internet it fails at once and the app opens as usual; on a network that swallows the request (a hotel or train login page, '
         + 'a firewall) Chromium gives up after about 30 s. Nothing here depends on file://.',
-      fix: 'Ship the two fonts with the app (both are under the SIL Open Font License) and drop the @import. src/style.css belongs to p1-mobile.',
+      fix: 'Ship the two fonts with the app (both are under the SIL Open Font License) and drop the @import.',
       when: 'now',
     });
 

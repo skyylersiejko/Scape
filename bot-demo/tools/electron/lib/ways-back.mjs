@@ -7,7 +7,7 @@ import { hash, press, sleep } from './suite.mjs';
 const PICKER = {
   cause: 'renderAncientSelection() in src/screens/BotGameScreen.ts draws the title and the five cards and nothing else. In a browser the Back button '
     + 'helps; the app has none (electron/main.cjs removes the menu).',
-  fix: 'A Back button on the picker that calls onNav(\'lobby\'), as Exit to Lobby in the game\'s settings does. The file belongs to p1-willow-driver, then p1-mobile.',
+  fix: 'A Back button on the picker that calls onNav(\'lobby\'), as Exit to Lobby in the game\'s settings does.',
   when: 'now',
 };
 const LINK = {

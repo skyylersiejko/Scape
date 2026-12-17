@@ -4,6 +4,7 @@
 //   verify the address, sign out and in, refuse a wrong password, and stay signed in after a
 //   relaunch. It uses its own Firebase app ("check") beside the game's, so this works already.
 // - The accounts screen, played as a player would. Until p1-accounts has built it, C7 is pending.
+//   On a Mac, pasting into its fields needs the app to have an Edit menu.
 import { join } from 'node:path';
 import { watchConsole } from './console-check.mjs';
 import { firstLine } from './report.mjs';
@@ -42,6 +43,7 @@ export async function accountsGroup(run) {
   if (!first) return;
   const sdk = await C7.part('Email and password through the SDK', () => checkSdk(C7, first.page, backend, chunks, account(1)));
   const played = await C7.part('The accounts screen', () => playScreen(C7, first, account(2)), () => shot(first.page, 'account-failed'));
+  await C7.part('The Edit menu', () => checkEditMenu(C7, first, { needed: Boolean(played) }));
   await C5.part('Console', () => watchConsole(C5, first, [WRONG_PASSWORD]));
   await first.quit();
   if (!sdk && !played) return;
@@ -61,6 +63,23 @@ export async function accountsGroup(run) {
     await watchConsole(C5, second);
     await second.quit();
   });
+}
+
+/**
+ * On a Mac, Cmd+C, V, X and A in a text field are entries of the app's Edit menu, and without one
+ * they do nothing. A problem as soon as there are fields to paste a password into, a note until then.
+ */
+async function checkEditMenu(check, desktop, { needed }) {
+  if (process.platform !== 'darwin') return;
+  const canPaste = await desktop.app.evaluate(({ Menu }) =>
+    Menu.getApplicationMenu()?.items.some((menu) => menu.submenu?.items.some((entry) => entry.role === 'paste')) ?? false);
+  check.fact('macEditMenu', canPaste);
+  if (canPaste) return;
+  const what = 'On a Mac, Cmd+V, Cmd+C and Cmd+A do nothing in the app\'s text fields, so nobody can paste an email or a password.';
+  const cause = 'electron/main.cjs removes the menu, and with it these keys.';
+  const fix = 'On the Mac, set a menu with the roles appMenu and editMenu instead of none.';
+  if (needed) check.problem(what, { cause, fix, when: 'now' });
+  else check.note(`${what} ${cause} ${fix} Nobody notices yet, because the app has no text field.`);
 }
 
 // ── The SDK ───────────────────────────────────────────────────────────────────
