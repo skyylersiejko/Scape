@@ -83,8 +83,47 @@ export const SOCIAL_UID_RE = /^[A-Za-z0-9]{1,128}$/;
 export const PUSH_ID_RE = /^[-0-9A-Za-z_]{20}$/;
 /** A ring slot key, k0 … k999. Never an integer key, which val() would turn into an array. */
 export const SLOT_RE = /^k[0-9]{1,3}$/;
-/** Message text: one line with at least one visible character. Its length is checked apart. */
-export const TEXT_RE = /^[^\u0000-\u001f]*[^\s\u0000-\u001f][^\u0000-\u001f]*$/;
+/** UTF-16 code units from `first` to `last`, both included. */
+export type CodeRange = readonly [first: number, last: number];
+/**
+ * What a message never contains: the C0 controls (line breaks, tab, NUL,
+ * escape), DEL and the C1 controls, and U+2027-202F, which holds the line and
+ * paragraph separators, the direction overrides and the narrow space that
+ * browsers put into formatted times (clients turn that one into a plain space
+ * before they check the text).
+ */
+export const TEXT_NEVER_RANGES: readonly CodeRange[] = Object.freeze([
+  [0x0000, 0x001f],
+  [0x007f, 0x009f],
+  [0x2027, 0x202f],
+] as const);
+/** What is not enough on its own: all of the above, and every space and zero-width character. */
+export const TEXT_BLANK_RANGES: readonly CodeRange[] = Object.freeze([
+  [0x0000, 0x0020],
+  [0x007f, 0x00a0],
+  [0x1680, 0x1680],
+  [0x2000, 0x2010],
+  [0x2027, 0x202f],
+  [0x205f, 0x2070],
+  [0x3000, 0x3000],
+  [0xfefe, 0xff00],
+] as const);
+/**
+ * The inside of a regex class, with the characters themselves instead of
+ * escapes. A rules regex reads \n, \x1f and \u0000 as the plain letters and has
+ * no \s, so an escape would silently open the rules (VERDICT-P1 A13). Nor can its
+ * ranges begin or end with a line end or an invisible format character, which is
+ * why some of the ranges above reach one character past the group they are for.
+ */
+function classOf(ranges: readonly CodeRange[]): string {
+  const ch = String.fromCharCode;
+  return ranges.map(([first, last]) => (first === last ? ch(first) : `${ch(first)}-${ch(last)}`)).join('');
+}
+/**
+ * Message text: one line with at least one visible character. Its length is
+ * checked apart. The source has no escapes, so a rule can use it as it is.
+ */
+export const TEXT_RE = new RegExp(`^[^${classOf(TEXT_NEVER_RANGES)}]*[^${classOf(TEXT_BLANK_RANGES)}][^${classOf(TEXT_NEVER_RANGES)}]*$`);
 
 // ---------------------------------------------------------------------------
 // Vocabularies.
@@ -389,8 +428,8 @@ export function dmPair(u: Uid, v: Uid): { lo: Uid; hi: Uid } {
 
 /**
  * True for text the rules accept as a message: 1 to maxLen UTF-16 units (never
- * more than TEXT_HARD_MAX), on one line, not only spaces. Pass the /config
- * limit (chatMaxLen, mchatMaxLen or dmMaxLen).
+ * more than TEXT_HARD_MAX), on one line, with something visible in it. Pass the
+ * /config limit (chatMaxLen, mchatMaxLen or dmMaxLen).
  */
 export function isMessageText(v: unknown, maxLen: number = TEXT_HARD_MAX): v is string {
   return typeof v === 'string' && v.length <= Math.min(maxLen, TEXT_HARD_MAX) && TEXT_RE.test(v);
@@ -568,7 +607,7 @@ function stamp(p: RateInput, kind: RateKind, ts: ServerStamp, x?: string): Recor
   return { [ratePath(p.by, kind)]: rateStamp(p.rates?.[kind], p.day, ts, x) };
 }
 function textOf(t: string): string {
-  if (!isMessageText(t)) throw new Error('social: a message is one line of 1 to 500 characters, not only spaces');
+  if (!isMessageText(t)) throw new Error(`social: a message is one line of 1 to ${TEXT_HARD_MAX} characters with something visible in it`);
   return t;
 }
 function nameOf(n: string): string {
@@ -710,6 +749,13 @@ export function blockUpdate(p: BlockInput, ts: ServerStamp): Record<string, unkn
 export function unblockUpdate(by: Uid, uid: Uid): Record<string, unknown> {
   notSelf(by, uid);
   return { [blockPath(by, uid)]: null };
+}
+
+/** Switches incoming friend requests off (true) or on (false) for yourself. */
+export function prefsUpdate(by: Uid, frOff: boolean): Record<string, unknown> {
+  if (typeof frOff !== 'boolean') throw new Error('social: frOff is true or false');
+  const prefs: PrefsValue = { frOff };
+  return { [prefsPath(by)]: prefs };
 }
 
 /** A report. For a message, `s` and `q` are the message's own `s` and `t`; for a name, `q` is the username. */

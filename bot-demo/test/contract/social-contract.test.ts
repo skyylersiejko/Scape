@@ -72,6 +72,7 @@ const SAMPLES: Record<string, () => Update> = {
   removeUpdate: () => S.removeUpdate(me, 'p2'),
   blockUpdate: () => S.blockUpdate({ ...base, uid: 'p2' }, TS),
   unblockUpdate: () => S.unblockUpdate(me, 'p2'),
+  prefsUpdate: () => S.prefsUpdate(me, true),
   reportUpdate: () => S.reportUpdate({ ...report, k: 'lobby', s: 7, q: 'rude' }, TS),
   reportDoneUpdate: () => S.reportDoneUpdate(RID, me, 'acted', TS),
   muteUpdate: () => S.muteUpdate({ by: me, uid: 'p2', mu: NOW + S.MUTE_MS.h1, why: 'spam', log: LOG }, TS),
@@ -244,12 +245,88 @@ describe('slow mode', () => {
 });
 
 describe('message text', () => {
-  it('is one line with something visible in it', () => {
-    for (const t of ['hi', ' hi ', 'a', '.', ':gg:', 'שלום', '日本語', '👍🏽', '<img src=x onerror=alert(1)>', 'a‮b', 'x'.repeat(500)]) {
-      expect(S.isMessageText(t), JSON.stringify(t)).toBe(true);
+  const ch = (code: number) => String.fromCharCode(code);
+  const hex = (code: number) => `U+${code.toString(16).toUpperCase().padStart(4, '0')}`;
+
+  it('is one line with something visible in it, in any script', () => {
+    const fine = [
+      'hi',
+      ' hi ',
+      'a',
+      '.',
+      ':gg:',
+      '<img src=x onerror=alert(1)>',
+      'x'.repeat(500),
+      '\u{1f44d}', // an emoji: two UTF-16 units
+      '\u{1f44d}\u{1f3fd}', // with a skin tone
+      '\u{1f468}\u200d\u{1f469}\u200d\u{1f467}', // a family, joined with U+200D
+      '\u{1f3f3}\ufe0f\u200d\u{1f308}', // the rainbow flag
+      'caf\u00e9 \u00f1 \u00fc', // accents as one character
+      'cafe\u0301 n\u0303', // and as combining marks
+      'Z\u0351\u036b\u0343a', // a stack of marks: refused by nothing here, trimmed when shown
+      '\u0645\u064e\u0631\u0652\u062d\u064e\u0628\u064b\u0627', // Arabic with its vowel signs
+      '\u05e9\u05dc\u05d5\u05dd', // Hebrew
+      '\u3072\u3089\u304c\u306a \u30ab\u30ca', // kana
+      '\uff76\uff85\uff01', // half-width kana, full-width "!"
+      '\u65e5\u672c\u8a9e \ud55c\uad6d\uc5b4', // kanji, Hangul
+      '\u0928\u092e\u0938\u094d\u0924\u0947', // Devanagari
+    ];
+    for (const t of fine) expect(S.isMessageText(t), JSON.stringify(t)).toBe(true);
+    const lineEnds = ['\n', '\r', '\r\n', '\v', '\f', '\u0085', '\u2028', '\u2029'];
+    const controls = ['\u0000', '\t', '\u001b', '\u007f', '\u009b', '\u202a', '\u202d', '\u202e'];
+    for (const c of [...lineEnds, ...controls]) {
+      for (const t of [`${c}a`, `a${c}b`, `a${c}`, c]) expect(S.isMessageText(t), JSON.stringify(t)).toBe(false);
     }
-    for (const t of ['', ' ', '   ', '\t', 'a\nb', 'a\rb', '\n', 'a\u0000', 'a\u001fb', 'x'.repeat(501), 7, null, undefined, ['a']]) {
-      expect(S.isMessageText(t), JSON.stringify(t)).toBe(false);
+    const blank = ['', ' ', '   ', '\u00a0', '\u3000\u3000', '\u2003\u2009', '\u200b', '\u200d\u2060\ufeff', ' \u200e \u2066'];
+    for (const t of blank) expect(S.isMessageText(t), JSON.stringify(t)).toBe(false);
+    for (const t of ['x'.repeat(501), 7, null, undefined, ['a']]) expect(S.isMessageText(t), JSON.stringify(t)).toBe(false);
+  });
+
+  it('refuses the narrow space of formatted times, so clients make it a plain one first', () => {
+    const pasted = `at 3:45${ch(0x202f)}PM`;
+    expect(S.isMessageText(pasted)).toBe(false);
+    expect(S.isMessageText(pasted.replaceAll(ch(0x202f), ' '))).toBe(true);
+  });
+
+  // The next two use code points written out here, not the exported ranges, so
+  // that they notice when an edge moves.
+  it('draws the line around the never-allowed characters at both ends of each range', () => {
+    for (const code of [0x0000, 0x001f, 0x007f, 0x009f, 0x2027, 0x202f]) {
+      for (const t of [`${ch(code)}ab`, `a${ch(code)}b`, `ab${ch(code)}`]) expect(S.isMessageText(t), hex(code)).toBe(false);
+    }
+    for (const code of [0x0020, 0x007e, 0x00a0, 0x2026, 0x2030]) {
+      for (const t of [`${ch(code)}ab`, `a${ch(code)}b`, `ab${ch(code)}`]) expect(S.isMessageText(t), hex(code)).toBe(true);
+    }
+  });
+
+  it('draws the line around the blank characters at both ends of each range', () => {
+    const notEnough = [0x0020, 0x00a0, 0x1680, 0x2000, 0x2010, 0x205f, 0x2070, 0x3000, 0xfefe, 0xff00];
+    for (const code of notEnough) {
+      for (const t of [ch(code), ch(code).repeat(3), ` ${ch(code)} `]) expect(S.isMessageText(t), hex(code)).toBe(false);
+      for (const t of [`a${ch(code)}`, `${ch(code)}a`]) expect(S.isMessageText(t), hex(code)).toBe(true);
+    }
+    const enough = [0x0021, 0x007e, 0x00a1, 0x167f, 0x1681, 0x1fff, 0x2011, 0x2026, 0x2030, 0x205e, 0x2071, 0x2fff, 0x3001, 0xfefd, 0xff01];
+    for (const code of enough) expect(S.isMessageText(ch(code)), hex(code)).toBe(true);
+  });
+
+  it('follows the exported ranges for every UTF-16 unit', () => {
+    const within = (ranges: readonly S.CodeRange[], code: number) => ranges.some(([first, last]) => code >= first && code <= last);
+    const wrong: string[] = [];
+    for (let code = 0; code <= 0xffff; code++) {
+      if (S.TEXT_RE.test(`a${ch(code)}b`) === within(S.TEXT_NEVER_RANGES, code)) wrong.push(`${hex(code)} in a text`);
+      if (S.TEXT_RE.test(ch(code)) === within(S.TEXT_BLANK_RANGES, code)) wrong.push(`${hex(code)} alone`);
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it('has range ends that a rules regex can take', () => {
+    for (const [first, last] of [...S.TEXT_NEVER_RANGES, ...S.TEXT_BLANK_RANGES]) {
+      expect(first, hex(first)).toBeLessThanOrEqual(last);
+      for (const code of [first, last]) {
+        // A line end ends the literal, the parser drops format characters, and
+        // ] [ \ ^ - / mean something inside a class.
+        expect(ch(code), hex(code)).not.toMatch(/[\n\r\p{Zl}\p{Zp}\p{Cf}\]\[\\^\-/]/u);
+      }
     }
   });
 
@@ -530,6 +607,12 @@ describe('friends and blocks', () => {
     expect(S.unblockUpdate('p1', 'p2')).toEqual({ 'blocks/p1/p2': null });
   });
 
+  it('prefsUpdate writes the whole preference', () => {
+    expect(S.prefsUpdate('p1', true)).toEqual({ 'prefs/p1': { frOff: true } });
+    expect(S.prefsUpdate('p1', false)).toEqual({ 'prefs/p1': { frOff: false } });
+    for (const v of [undefined, null, 0, 'true']) expect(() => S.prefsUpdate('p1', v as unknown as boolean), String(v)).toThrow(/true or false/);
+  });
+
   it('plays a friendship from request to block without leaving half of anything', () => {
     const db = new Db();
     const pair = () => [db.get('friends/ann/Ben'), db.get('friends/Ben/ann')].map((v) => v !== null);
@@ -742,6 +825,7 @@ describe('player updates refuse malformed ids', () => {
       () => S.blockUpdate({ ...bad, uid: 'p2' }, TS),
       () => S.blockUpdate({ ...base, uid }, TS),
       () => S.unblockUpdate('p2', uid),
+      () => S.prefsUpdate(uid, true),
       () => S.reportUpdate({ ...report, by: uid, k: 'player', mid: MID }, TS),
       () => S.reportUpdate({ ...report, tgt: uid, k: 'player', mid: MID }, TS),
     ];
@@ -770,6 +854,8 @@ describe('vocabularies and /config keys', () => {
       // What tools/rules/lib/expr.mjs re() accepts.
       expect(re.flags, re.source).toBe('');
       expect(re.source.startsWith('^') && re.source.endsWith('$') && !re.source.includes('/'), re.source).toBe(true);
+      // A rules regex reads \n and \u0000 as plain letters and has no \s (VERDICT-P1 A13).
+      expect(re.source, re.source).not.toContain('\\');
     }
   });
 
