@@ -137,7 +137,7 @@ export const MOD_ACT_FIELDS = Object.freeze({
   unmute: ['mu', 'why'],
   del: ['s', 'slot', 'q'],
   ruling: ['w'],
-  review: ['r'],
+  review: [],
   dz: ['n'],
   rban: ['until', 'why'],
   flag: ['v'],
@@ -311,7 +311,7 @@ export type ModLogEntry = LogBase &
     | { act: 'mute' | 'unmute'; tgt: Uid; mu: number; why: string }
     | { act: 'del'; tgt: Uid; s: number; slot: string; q: string }
     | { act: 'ruling'; tgt: MatchId; w: Uid | '' }
-    | { act: 'review'; tgt: string; r: string }
+    | { act: 'review'; tgt: string }
     | { act: 'dz'; tgt: Uid; n: number }
     | { act: 'rban'; tgt: Uid; until: number; why: string }
     | { act: 'flag'; tgt: string; v: boolean | string }
@@ -556,16 +556,16 @@ function actLogId(id: string): string {
 
 /** What every rate-limited update needs. */
 export interface RateInput {
-  /** The signed-in player, auth.uid. */
-  me: Uid;
-  /** The whole rate/{me} node as last read (null before the first stamp); the builder picks its own kind. */
+  /** The writer: the signed-in player, auth.uid. */
+  by: Uid;
+  /** The whole rate/{by} node as last read (null before the first stamp); the builder picks its own kind. */
   rates: RateRows | null;
   /** Today's UTC day number by the server's clock: utcDay(serverNow()). */
   day: number;
 }
 
 function stamp(p: RateInput, kind: RateKind, ts: ServerStamp, x?: string): Record<string, unknown> {
-  return { [ratePath(p.me, kind)]: rateStamp(p.rates?.[kind], p.day, ts, x) };
+  return { [ratePath(p.by, kind)]: rateStamp(p.rates?.[kind], p.day, ts, x) };
 }
 function textOf(t: string): string {
   if (!isMessageText(t)) throw new Error('social: a message is one line of 1 to 500 characters, not only spaces');
@@ -580,8 +580,8 @@ function nextSeq(head: { s: number } | null): number {
   return head.s === 0 ? 1 : seqOf(head.s) + 1;
 }
 
-export interface LobbyPostWrite extends RateInput {
-  /** Your username, exactly as in profiles/{me}/n. */
+export interface LobbyPostInput extends RateInput {
+  /** Your username, exactly as in profiles/{by}/n. */
   n: string;
   t: string;
   /** chat/g/h as just read. While it is missing the lobby is closed. */
@@ -590,13 +590,13 @@ export interface LobbyPostWrite extends RateInput {
   st?: boolean;
 }
 
-/** A lobby post: the head moves to the next number, the message takes its slot, and rate/{me}/chat is stamped. */
-export function lobbyPostUpdate(p: LobbyPostWrite, ts: ServerStamp, rings: Rings = RINGS): Record<string, unknown> {
+/** A lobby post: the head moves to the next number, the message takes its slot, and rate/{by}/chat is stamped. */
+export function lobbyPostUpdate(p: LobbyPostInput, ts: ServerStamp, rings: Rings = RINGS): Record<string, unknown> {
   if (!p.head) throw new Error('social: the lobby has no head yet (LOBBY_HEAD_SEED)');
   const s = nextSeq(p.head);
   const d = dayOf(p.day);
   const head: Stamped<LobbyHead> = { s, at: ts, d, dn: p.head.d === d ? p.head.dn + 1 : 1 };
-  const message: Stamped<LobbyMessage> = { s, by: uidSeg(p.me), n: nameOf(p.n), t: textOf(p.t), at: ts };
+  const message: Stamped<LobbyMessage> = { s, by: uidSeg(p.by), n: nameOf(p.n), t: textOf(p.t), at: ts };
   if (p.st) message.st = true;
   return {
     [lobbyHeadPath()]: head,
@@ -605,7 +605,7 @@ export function lobbyPostUpdate(p: LobbyPostWrite, ts: ServerStamp, rings: Rings
   };
 }
 
-export interface DmWrite extends RateInput {
+export interface DmInput extends RateInput {
   /** The friend it goes to. */
   to: Uid;
   t: string;
@@ -613,19 +613,19 @@ export interface DmWrite extends RateInput {
   head: Pick<ThreadHead, 's'> | null;
 }
 
-/** A direct message: the thread's head, its slot, and rate/{me}/dm stamped for this partner. */
-export function dmUpdate(p: DmWrite, ts: ServerStamp, rings: Rings = RINGS): Record<string, unknown> {
+/** A direct message: the thread's head, its slot, and rate/{by}/dm stamped for this partner. */
+export function dmUpdate(p: DmInput, ts: ServerStamp, rings: Rings = RINGS): Record<string, unknown> {
   const s = nextSeq(p.head);
-  const head: Stamped<ThreadHead> = { s, by: uidSeg(p.me), at: ts };
-  const message: Stamped<ThreadMessage> = { s, by: p.me, t: textOf(p.t), at: ts };
+  const head: Stamped<ThreadHead> = { s, by: uidSeg(p.by), at: ts };
+  const message: Stamped<ThreadMessage> = { s, by: p.by, t: textOf(p.t), at: ts };
   return {
-    [dmHeadPath(p.me, p.to)]: head,
-    [dmMessagePath(p.me, p.to, s, rings)]: message,
+    [dmHeadPath(p.by, p.to)]: head,
+    [dmMessagePath(p.by, p.to, s, rings)]: message,
     ...stamp(p, 'dm', ts, p.to),
   };
 }
 
-export interface MchatWrite extends RateInput {
+export interface MchatInput extends RateInput {
   mid: MatchId;
   /** Typed text, or an emote as emoteText() gives it. */
   t: string;
@@ -633,11 +633,11 @@ export interface MchatWrite extends RateInput {
   head: Pick<ThreadHead, 's'> | null;
 }
 
-/** An in-match message: the chat's head, its slot, and rate/{me}/mchat stamped for this match. */
-export function mchatUpdate(p: MchatWrite, ts: ServerStamp, rings: Rings = RINGS): Record<string, unknown> {
+/** An in-match message: the chat's head, its slot, and rate/{by}/mchat stamped for this match. */
+export function mchatUpdate(p: MchatInput, ts: ServerStamp, rings: Rings = RINGS): Record<string, unknown> {
   const s = nextSeq(p.head);
-  const head: Stamped<ThreadHead> = { s, by: uidSeg(p.me), at: ts };
-  const message: Stamped<ThreadMessage> = { s, by: p.me, t: textOf(p.t), at: ts };
+  const head: Stamped<ThreadHead> = { s, by: uidSeg(p.by), at: ts };
+  const message: Stamped<ThreadMessage> = { s, by: p.by, t: textOf(p.t), at: ts };
   return {
     [mchatHeadPath(p.mid)]: head,
     [mchatMessagePath(p.mid, s, rings)]: message,
@@ -645,75 +645,75 @@ export function mchatUpdate(p: MchatWrite, ts: ServerStamp, rings: Rings = RINGS
   };
 }
 
-export interface RequestWrite extends RateInput {
+export interface RequestInput extends RateInput {
   to: Uid;
-  /** Your username, exactly as in profiles/{me}/n. */
+  /** Your username, exactly as in profiles/{by}/n. */
   n: string;
 }
 
-/** A friend request, with rate/{me}/fr stamped for its recipient. */
-export function requestUpdate(p: RequestWrite, ts: ServerStamp): Record<string, unknown> {
-  notSelf(p.me, p.to);
+/** A friend request, with rate/{by}/fr stamped for its recipient. */
+export function requestUpdate(p: RequestInput, ts: ServerStamp): Record<string, unknown> {
+  notSelf(p.by, p.to);
   const request: Stamped<RequestValue> = { at: ts, n: nameOf(p.n) };
-  return { [requestPath(p.to, p.me)]: request, ...stamp(p, 'fr', ts, p.to) };
+  return { [requestPath(p.to, p.by)]: request, ...stamp(p, 'fr', ts, p.to) };
 }
 
 /** Accepts `from`'s request: both friends entries appear, and both requests go (the second clears a crossing one). */
-export function acceptUpdate(me: Uid, from: Uid, ts: ServerStamp): Record<string, unknown> {
-  notSelf(me, from);
+export function acceptUpdate(by: Uid, from: Uid, ts: ServerStamp): Record<string, unknown> {
+  notSelf(by, from);
   const friend: Stamped<FriendValue> = { at: ts };
   return {
-    [friendPath(me, from)]: friend,
-    [friendPath(from, me)]: { ...friend },
-    [requestPath(me, from)]: null,
-    [requestPath(from, me)]: null,
+    [friendPath(by, from)]: friend,
+    [friendPath(from, by)]: { ...friend },
+    [requestPath(by, from)]: null,
+    [requestPath(from, by)]: null,
   };
 }
 
 /** Declines `from`'s request. */
-export function declineUpdate(me: Uid, from: Uid): Record<string, unknown> {
-  notSelf(me, from);
-  return { [requestPath(me, from)]: null };
+export function declineUpdate(by: Uid, from: Uid): Record<string, unknown> {
+  notSelf(by, from);
+  return { [requestPath(by, from)]: null };
 }
 
 /** Takes back your request to `to`. */
-export function cancelUpdate(me: Uid, to: Uid): Record<string, unknown> {
-  notSelf(me, to);
-  return { [requestPath(to, me)]: null };
+export function cancelUpdate(by: Uid, to: Uid): Record<string, unknown> {
+  notSelf(by, to);
+  return { [requestPath(to, by)]: null };
 }
 
 /** Ends a friendship, in both directions. */
-export function removeUpdate(me: Uid, friend: Uid): Record<string, unknown> {
-  notSelf(me, friend);
-  return { [friendPath(me, friend)]: null, [friendPath(friend, me)]: null };
+export function removeUpdate(by: Uid, friend: Uid): Record<string, unknown> {
+  notSelf(by, friend);
+  return { [friendPath(by, friend)]: null, [friendPath(friend, by)]: null };
 }
 
-export interface BlockWrite extends RateInput {
+export interface BlockInput extends RateInput {
   /** The player to block. */
   uid: Uid;
 }
 
 /** Blocks a player: also ends the friendship and deletes requests both ways. Deleting what is not there is allowed. */
-export function blockUpdate(p: BlockWrite, ts: ServerStamp): Record<string, unknown> {
-  notSelf(p.me, p.uid);
+export function blockUpdate(p: BlockInput, ts: ServerStamp): Record<string, unknown> {
+  notSelf(p.by, p.uid);
   const block: Stamped<BlockValue> = { at: ts };
   return {
-    [blockPath(p.me, p.uid)]: block,
-    ...removeUpdate(p.me, p.uid),
-    [requestPath(p.me, p.uid)]: null,
-    [requestPath(p.uid, p.me)]: null,
+    [blockPath(p.by, p.uid)]: block,
+    ...removeUpdate(p.by, p.uid),
+    [requestPath(p.by, p.uid)]: null,
+    [requestPath(p.uid, p.by)]: null,
     ...stamp(p, 'blk', ts, p.uid),
   };
 }
 
 /** Lifts a block. The friendship does not come back by itself. */
-export function unblockUpdate(me: Uid, uid: Uid): Record<string, unknown> {
-  notSelf(me, uid);
-  return { [blockPath(me, uid)]: null };
+export function unblockUpdate(by: Uid, uid: Uid): Record<string, unknown> {
+  notSelf(by, uid);
+  return { [blockPath(by, uid)]: null };
 }
 
 /** A report. For a message, `s` and `q` are the message's own `s` and `t`; for a name, `q` is the username. */
-export type ReportWrite = RateInput & {
+export type ReportInput = RateInput & {
   /** push(ref(db, REPORTS_ROOT)).key. */
   id: string;
   /** The reported player: the message's author, the name's owner or your opponent. */
@@ -727,11 +727,11 @@ export type ReportWrite = RateInput & {
     | { k: 'player'; mid: MatchId }
   );
 
-/** Files a report with its evidence, and rate/{me}/rep stamped for this report id. */
-export function reportUpdate(p: ReportWrite, ts: ServerStamp, rings: Rings = RINGS): Record<string, unknown> {
-  notSelf(p.me, p.tgt);
+/** Files a report with its evidence, and rate/{by}/rep stamped for this report id. */
+export function reportUpdate(p: ReportInput, ts: ServerStamp, rings: Rings = RINGS): Record<string, unknown> {
+  notSelf(p.by, p.tgt);
   if (!REPORT_WHYS.includes(p.why)) throw new Error(`social: bad report reason ${show(p.why)}`);
-  const base: Stamped<ReportBase> = { by: p.me, tgt: p.tgt, why: p.why, at: ts };
+  const base: Stamped<ReportBase> = { by: p.by, tgt: p.tgt, why: p.why, at: ts };
   if (p.note !== undefined && p.note !== '') base.note = noteOf(p.note, 'note');
   let report: Stamped<ReportValue>;
   switch (p.k) {
@@ -739,7 +739,7 @@ export function reportUpdate(p: ReportWrite, ts: ServerStamp, rings: Rings = RIN
       report = { ...base, k: 'lobby', slot: ringSlot(p.s, rings.lobby), s: p.s, q: textOf(p.q) };
       break;
     case 'dm':
-      report = { ...base, k: 'dm', ...dmPair(p.me, p.tgt), slot: ringSlot(p.s, rings.dm), s: p.s, q: textOf(p.q) };
+      report = { ...base, k: 'dm', ...dmPair(p.by, p.tgt), slot: ringSlot(p.s, rings.dm), s: p.s, q: textOf(p.q) };
       break;
     case 'mchat':
       report = { ...base, k: 'mchat', mid: pushSeg(p.mid, 'match id'), slot: ringSlot(p.s, rings.mchat), s: p.s, q: textOf(p.q) };
@@ -757,9 +757,9 @@ export function reportUpdate(p: ReportWrite, ts: ServerStamp, rings: Rings = RIN
 }
 
 /** Closes a report (staff). Written once. */
-export function reportDoneUpdate(id: string, me: Uid, r: ReportResult, ts: ServerStamp): Record<string, unknown> {
+export function reportDoneUpdate(id: string, by: Uid, r: ReportResult, ts: ServerStamp): Record<string, unknown> {
   if (!REPORT_RESULTS.includes(r)) throw new Error(`social: bad report result ${show(r)}`);
-  const done: Stamped<ReportDone> = { by: uidSeg(me), r, at: ts };
+  const done: Stamped<ReportDone> = { by: uidSeg(by), r, at: ts };
   return { [reportDonePath(id)]: done };
 }
 
@@ -781,9 +781,9 @@ function endOf(end: number): number {
 }
 
 /** Ends a mute or a ranked ban early. */
-export interface LiftWrite {
+export interface LiftInput {
   /** The staff member, auth.uid. */
-  me: Uid;
+  by: Uid;
   /** The sanctioned player. */
   uid: Uid;
   /** Optional reason; stored as '' when left out. */
@@ -791,12 +791,12 @@ export interface LiftWrite {
   /** push(ref(db, MODLOG_ROOT)).key. */
   log: string;
 }
-export interface MuteWrite extends LiftWrite {
+export interface MuteInput extends LiftInput {
   /** End time in ms: serverNow() + one of MUTE_MS, or SANCTION_FOREVER. */
   mu: number;
   why: string;
 }
-export interface RbanWrite extends LiftWrite {
+export interface RbanInput extends LiftInput {
   /** End time in ms, at most SANCTION_FOREVER. */
   until: number;
   why: string;
@@ -806,50 +806,50 @@ export interface RbanWrite extends LiftWrite {
 function sanctionUpdate(
   path: string,
   act: 'mute' | 'unmute' | 'rban',
-  p: LiftWrite,
+  p: LiftInput,
   end: { mu: number | ServerStamp } | { until: number | ServerStamp },
   why: string,
   ts: ServerStamp,
 ): Record<string, unknown> {
-  notSelf(p.me, p.uid);
+  notSelf(p.by, p.uid);
   const log = actLogId(p.log);
   return {
     [path]: { ...end, why, at: ts, log },
-    [modLogPath(log)]: { by: p.me, act, tgt: p.uid, ...end, why, at: ts },
+    [modLogPath(log)]: { by: p.by, act, tgt: p.uid, ...end, why, at: ts },
   };
 }
 
 /** Mutes a player until `mu` (staff), with its log entry. */
-export function muteUpdate(p: MuteWrite, ts: ServerStamp): Record<string, unknown> {
+export function muteUpdate(p: MuteInput, ts: ServerStamp): Record<string, unknown> {
   return sanctionUpdate(mutePath(p.uid), 'mute', p, { mu: endOf(p.mu) }, reasonOf(p.why), ts);
 }
 /** Ends a mute now (staff): `mu` is the server's now, which is how the rules tell it from a mute. */
-export function unmuteUpdate(p: LiftWrite, ts: ServerStamp): Record<string, unknown> {
+export function unmuteUpdate(p: LiftInput, ts: ServerStamp): Record<string, unknown> {
   return sanctionUpdate(mutePath(p.uid), 'unmute', p, { mu: ts }, noteOf(p.why ?? '', 'the reason'), ts);
 }
 /** Bans a player from ranked until `until` (admins), with its log entry. */
-export function rbanUpdate(p: RbanWrite, ts: ServerStamp): Record<string, unknown> {
+export function rbanUpdate(p: RbanInput, ts: ServerStamp): Record<string, unknown> {
   return sanctionUpdate(rankedBanPath(p.uid), 'rban', p, { until: endOf(p.until) }, reasonOf(p.why), ts);
 }
 /** Ends a ranked ban now (admins): `until` is the server's now. The act is `rban` too. */
-export function unrbanUpdate(p: LiftWrite, ts: ServerStamp): Record<string, unknown> {
+export function unrbanUpdate(p: LiftInput, ts: ServerStamp): Record<string, unknown> {
   return sanctionUpdate(rankedBanPath(p.uid), 'rban', p, { until: ts }, noteOf(p.why ?? '', 'the reason'), ts);
 }
 
-export interface DeleteWrite {
+export interface DeleteInput {
   /** The staff member, auth.uid. */
-  me: Uid;
+  by: Uid;
   /** The message as stored: the rules compare all three fields with its slot. */
   msg: Pick<LobbyMessage, 's' | 'by' | 't'>;
 }
 
 /** Deletes a lobby message (staff). Its log entry keeps the author and the text. */
-export function deleteUpdate(p: DeleteWrite, ts: ServerStamp, rings: Rings = RINGS): Record<string, unknown> {
-  const { s, by, t } = p.msg;
+export function deleteUpdate(p: DeleteInput, ts: ServerStamp, rings: Rings = RINGS): Record<string, unknown> {
+  const { s, t } = p.msg;
   const entry: Stamped<ModLogEntry> = {
-    by: uidSeg(p.me),
+    by: uidSeg(p.by),
     act: 'del',
-    tgt: uidSeg(by),
+    tgt: uidSeg(p.msg.by),
     s,
     slot: ringSlot(s, rings.lobby),
     q: textOf(t),

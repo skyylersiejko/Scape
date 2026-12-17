@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import * as C from '../../src/net/contract';
 import * as S from '../../src/net/social-contract';
-import type { LobbyHead, LobbyMessage, RateRows, ReportWrite, Rings, ThreadHead, ThreadMessage } from '../../src/net/social-contract';
+import type { LobbyHead, LobbyMessage, RateRows, ReportInput, Rings, ThreadHead, ThreadMessage } from '../../src/net/social-contract';
 
 const TS = { '.sv': 'timestamp' }; // what firebase's serverTimestamp() returns
 const MID = '-NtestMatch000000001';
@@ -59,7 +59,7 @@ function resolve(value: unknown, now: number): unknown {
 
 const rates: RateRows = { chat: { at: 1, d: DAY, n: 4 }, dm: { at: 1, d: DAY - 1, n: 9, x: 'p9' } };
 const me = 'p1';
-const base = { me, rates, day: DAY };
+const base = { by: me, rates, day: DAY };
 const report = { ...base, id: RID, tgt: 'p2', why: 'abuse' as const };
 const SAMPLES: Record<string, () => Update> = {
   lobbyPostUpdate: () => S.lobbyPostUpdate({ ...base, n: 'Alice', t: 'hello', head: { s: 6, d: DAY, dn: 2 } }, TS),
@@ -74,18 +74,18 @@ const SAMPLES: Record<string, () => Update> = {
   unblockUpdate: () => S.unblockUpdate(me, 'p2'),
   reportUpdate: () => S.reportUpdate({ ...report, k: 'lobby', s: 7, q: 'rude' }, TS),
   reportDoneUpdate: () => S.reportDoneUpdate(RID, me, 'acted', TS),
-  muteUpdate: () => S.muteUpdate({ me, uid: 'p2', mu: NOW + S.MUTE_MS.h1, why: 'spam', log: LOG }, TS),
-  unmuteUpdate: () => S.unmuteUpdate({ me, uid: 'p2', log: LOG }, TS),
-  rbanUpdate: () => S.rbanUpdate({ me, uid: 'p2', until: S.SANCTION_FOREVER, why: 'alts', log: LOG }, TS),
-  unrbanUpdate: () => S.unrbanUpdate({ me, uid: 'p2', log: LOG }, TS),
-  deleteUpdate: () => S.deleteUpdate({ me, msg: { s: 7, by: 'p2', t: 'rude' } }, TS),
+  muteUpdate: () => S.muteUpdate({ by: me, uid: 'p2', mu: NOW + S.MUTE_MS.h1, why: 'spam', log: LOG }, TS),
+  unmuteUpdate: () => S.unmuteUpdate({ by: me, uid: 'p2', log: LOG }, TS),
+  rbanUpdate: () => S.rbanUpdate({ by: me, uid: 'p2', until: S.SANCTION_FOREVER, why: 'alts', log: LOG }, TS),
+  unrbanUpdate: () => S.unrbanUpdate({ by: me, uid: 'p2', log: LOG }, TS),
+  deleteUpdate: () => S.deleteUpdate({ by: me, msg: { s: 7, by: 'p2', t: 'rude' } }, TS),
 };
 
 /** Posts one lobby message into `db` the way the client does: read the head and own rates, then update. */
 function post(db: Db, by: string, t: string, now: number, rings: Rings, st = false): Update {
   const map = S.lobbyPostUpdate(
     {
-      me: by,
+      by,
       rates: db.get<RateRows>(S.ratesPath(by)),
       day: Math.floor(now / 86_400_000),
       n: `N_${by}`,
@@ -206,7 +206,7 @@ describe('rate rows', () => {
 
   it('each builder counts its own kind, whatever the other rows say', () => {
     const all: RateRows = Object.fromEntries(S.RATE_KINDS.map((k, i) => [k, { at: 1, d: DAY, n: 10 * (i + 1) }]));
-    const p = { me, rates: all, day: DAY };
+    const p = { by: me, rates: all, day: DAY };
     const n = (u: Update, kind: string) => (u[`rate/${me}/${kind}`] as { n: number }).n;
     expect(n(S.lobbyPostUpdate({ ...p, n: 'A', t: 'x', head: S.LOBBY_HEAD_SEED }, TS), 'chat')).toBe(11);
     expect(n(S.mchatUpdate({ ...p, mid: MID, t: 'x', head: null }, TS), 'mchat')).toBe(21);
@@ -219,7 +219,7 @@ describe('rate rows', () => {
   it('refuses a time where a day number belongs', () => {
     for (const day of [NOW, Math.floor(NOW / 1_000), 0, -1, DAY + 0.5, Number.NaN]) {
       expect(() => S.rateStamp(null, day, TS), String(day)).toThrow(/bad day number/);
-      expect(() => S.blockUpdate({ me, rates: null, day, uid: 'p2' }, TS), String(day)).toThrow(/bad day number/);
+      expect(() => S.blockUpdate({ by: me, rates: null, day, uid: 'p2' }, TS), String(day)).toThrow(/bad day number/);
     }
   });
 });
@@ -317,7 +317,7 @@ describe('DM threads', () => {
     for (let i = 1; i <= 11; i++) {
       const [from, to] = i % 3 === 0 ? ['Bob', 'alice'] : ['alice', 'Bob'];
       const head = db.get<ThreadHead>(S.dmHeadPath(from, to));
-      db.update(S.dmUpdate({ me: from, rates: db.get(S.ratesPath(from)), day: DAY, to, t: `m${i}`, head }, TS, rings), NOW + i);
+      db.update(S.dmUpdate({ by: from, rates: db.get(S.ratesPath(from)), day: DAY, to, t: `m${i}`, head }, TS, rings), NOW + i);
     }
     expect(db.get('dm/Bob/alice/h')).toEqual({ s: 11, by: 'alice', at: NOW + 11 });
     expect(S.ringMessages<ThreadMessage>(db.get('dm/Bob/alice/m')).map((m) => `${m.s}${m.by}`)).toEqual(['8alice', '9Bob', '10alice', '11alice']);
@@ -405,8 +405,8 @@ describe('paths', () => {
     expect(squat).toHaveLength(20);
     expect(() => S.modLogPath(squat)).toThrow(/bad log id/);
     for (const log of [squat, 'g7']) {
-      expect(() => S.muteUpdate({ me, uid: 'p2', mu: S.SANCTION_FOREVER, why: 'x', log }, TS), log).toThrow(/bad log id/);
-      expect(() => S.rbanUpdate({ me, uid: 'p2', until: S.SANCTION_FOREVER, why: 'x', log }, TS), log).toThrow(/bad log id/);
+      expect(() => S.muteUpdate({ by: me, uid: 'p2', mu: S.SANCTION_FOREVER, why: 'x', log }, TS), log).toThrow(/bad log id/);
+      expect(() => S.rbanUpdate({ by: me, uid: 'p2', until: S.SANCTION_FOREVER, why: 'x', log }, TS), log).toThrow(/bad log id/);
     }
   });
 });
@@ -452,7 +452,7 @@ describe('chat updates', () => {
   });
 
   it('lobbyPostUpdate: the first post ever, the first of a day, the wrap and the staff badge', () => {
-    const first = S.lobbyPostUpdate({ me, rates: null, day: DAY, n: 'A', t: 'x', head: S.LOBBY_HEAD_SEED }, TS);
+    const first = S.lobbyPostUpdate({ by: me, rates: null, day: DAY, n: 'A', t: 'x', head: S.LOBBY_HEAD_SEED }, TS);
     expect(first['chat/g/h']).toEqual({ s: 1, at: TS, d: DAY, dn: 1 });
     expect(first['rate/p1/chat']).toEqual({ at: TS, d: DAY, n: 1 });
     const next = S.lobbyPostUpdate({ ...base, n: 'A', t: 'x', head: { s: 499, d: DAY - 1, dn: 1_200 }, st: true }, TS);
@@ -478,7 +478,7 @@ describe('chat updates', () => {
       'dm/Bob/alice/m/k1': { s: 1, by, t: 'hi', at: TS },
       [`rate/${by}/dm`]: { at: TS, d: DAY, n: 1, x: to },
     });
-    const send = (by: string, to: string) => S.dmUpdate({ me: by, rates: null, day: DAY, to, t: 'hi', head: null }, TS);
+    const send = (by: string, to: string) => S.dmUpdate({ by, rates: null, day: DAY, to, t: 'hi', head: null }, TS);
     expect(send('alice', 'Bob')).toEqual(want('alice', 'Bob'));
     expect(send('Bob', 'alice')).toEqual(want('Bob', 'alice'));
     const wrap = S.dmUpdate({ ...base, to: 'p2', t: 'hi', head: { s: 99 } }, TS);
@@ -536,16 +536,16 @@ describe('friends and blocks', () => {
     const pending = () => [db.get('freq/ann/Ben'), db.get('freq/Ben/ann')].map((v) => v !== null);
     const rows = (u: string) => db.get<RateRows>(S.ratesPath(u));
     // Both ask each other before either answer arrives.
-    db.update(S.requestUpdate({ me: 'ann', rates: rows('ann'), day: DAY, to: 'Ben', n: 'ann' }, TS), NOW);
-    db.update(S.requestUpdate({ me: 'Ben', rates: rows('Ben'), day: DAY, to: 'ann', n: 'Ben' }, TS), NOW + 1);
+    db.update(S.requestUpdate({ by: 'ann', rates: rows('ann'), day: DAY, to: 'Ben', n: 'ann' }, TS), NOW);
+    db.update(S.requestUpdate({ by: 'Ben', rates: rows('Ben'), day: DAY, to: 'ann', n: 'Ben' }, TS), NOW + 1);
     expect(pending()).toEqual([true, true]);
     db.update(S.acceptUpdate('Ben', 'ann', TS), NOW + 2);
     expect([pair(), pending()]).toEqual([[true, true], [false, false]]);
     db.update(S.removeUpdate('ann', 'Ben'), NOW + 3);
     expect([pair(), pending()]).toEqual([[false, false], [false, false]]);
-    db.update(S.requestUpdate({ me: 'ann', rates: rows('ann'), day: DAY, to: 'Ben', n: 'ann' }, TS), NOW + 4);
+    db.update(S.requestUpdate({ by: 'ann', rates: rows('ann'), day: DAY, to: 'Ben', n: 'ann' }, TS), NOW + 4);
     db.update(S.acceptUpdate('Ben', 'ann', TS), NOW + 5);
-    db.update(S.blockUpdate({ me: 'Ben', rates: rows('Ben'), day: DAY, uid: 'ann' }, TS), NOW + 6);
+    db.update(S.blockUpdate({ by: 'Ben', rates: rows('Ben'), day: DAY, uid: 'ann' }, TS), NOW + 6);
     expect([pair(), pending()]).toEqual([[false, false], [false, false]]);
     expect(db.get('blocks/Ben/ann')).toEqual({ at: NOW + 6 });
     expect(db.get('rate/ann/fr')).toEqual({ at: NOW + 4, d: DAY, n: 2, x: 'Ben' });
@@ -563,9 +563,9 @@ describe('friends and blocks', () => {
       () => S.blockUpdate({ ...base, uid: me }, TS),
       () => S.unblockUpdate(me, me),
       () => S.reportUpdate({ ...report, tgt: me, k: 'player', mid: MID }, TS),
-      () => S.muteUpdate({ me, uid: me, mu: S.SANCTION_FOREVER, why: 'x', log: LOG }, TS),
-      () => S.unmuteUpdate({ me, uid: me, log: LOG }, TS),
-      () => S.rbanUpdate({ me, uid: me, until: S.SANCTION_FOREVER, why: 'x', log: LOG }, TS),
+      () => S.muteUpdate({ by: me, uid: me, mu: S.SANCTION_FOREVER, why: 'x', log: LOG }, TS),
+      () => S.unmuteUpdate({ by: me, uid: me, log: LOG }, TS),
+      () => S.rbanUpdate({ by: me, uid: me, until: S.SANCTION_FOREVER, why: 'x', log: LOG }, TS),
     ];
     for (const f of self) expect(f, String(f)).toThrow(/yourself/);
   });
@@ -574,7 +574,7 @@ describe('friends and blocks', () => {
 describe('reports', () => {
   const stamp = { 'rate/p1/rep': { at: TS, d: DAY, n: 1, x: RID } };
   const core = { by: 'p1', tgt: 'p2', why: 'abuse', at: TS };
-  const file = (p: Record<string, unknown>, rings?: Rings) => S.reportUpdate({ ...report, ...p } as ReportWrite, TS, rings);
+  const file = (p: Record<string, unknown>, rings?: Rings) => S.reportUpdate({ ...report, ...p } as ReportInput, TS, rings);
 
   it('quote a lobby message, a DM and an in-match message from the slot the rules look in', () => {
     expect(file({ k: 'lobby', s: 512, q: 'rude' })).toEqual({
@@ -642,36 +642,36 @@ describe('reports', () => {
 describe('staff acts', () => {
   it('mute and ranked ban: the sanction and its log entry name each other', () => {
     const mu = NOW + S.MUTE_MS.h24;
-    expect(S.muteUpdate({ me: 'mod1', uid: 'p2', mu, why: 'spam in the lobby', log: LOG }, TS)).toEqual({
+    expect(S.muteUpdate({ by: 'mod1', uid: 'p2', mu, why: 'spam in the lobby', log: LOG }, TS)).toEqual({
       'mod/s/p2': { mu, why: 'spam in the lobby', at: TS, log: LOG },
       [`mod/log/${LOG}`]: { by: 'mod1', act: 'mute', tgt: 'p2', mu, why: 'spam in the lobby', at: TS },
     });
-    expect(S.rbanUpdate({ me: 'boss', uid: 'p2', until: S.SANCTION_FOREVER, why: 'farming alts', log: LOG }, TS)).toEqual({
+    expect(S.rbanUpdate({ by: 'boss', uid: 'p2', until: S.SANCTION_FOREVER, why: 'farming alts', log: LOG }, TS)).toEqual({
       'mod/rb/p2': { until: S.SANCTION_FOREVER, why: 'farming alts', at: TS, log: LOG },
       [`mod/log/${LOG}`]: { by: 'boss', act: 'rban', tgt: 'p2', until: S.SANCTION_FOREVER, why: 'farming alts', at: TS },
     });
   });
 
   it('lifting one writes the server time as its end, on both sides', () => {
-    expect(S.unmuteUpdate({ me: 'mod1', uid: 'p2', log: LOG }, TS)).toEqual({
+    expect(S.unmuteUpdate({ by: 'mod1', uid: 'p2', log: LOG }, TS)).toEqual({
       'mod/s/p2': { mu: TS, why: '', at: TS, log: LOG },
       [`mod/log/${LOG}`]: { by: 'mod1', act: 'unmute', tgt: 'p2', mu: TS, why: '', at: TS },
     });
-    expect(S.unrbanUpdate({ me: 'boss', uid: 'p2', why: 'appeal accepted', log: LOG }, TS)).toEqual({
+    expect(S.unrbanUpdate({ by: 'boss', uid: 'p2', why: 'appeal accepted', log: LOG }, TS)).toEqual({
       'mod/rb/p2': { until: TS, why: 'appeal accepted', at: TS, log: LOG },
       [`mod/log/${LOG}`]: { by: 'boss', act: 'rban', tgt: 'p2', until: TS, why: 'appeal accepted', at: TS },
     });
   });
 
   it('a new sanction needs a reason and an end time, not a length', () => {
-    const mute = (p: object) => () => S.muteUpdate({ me, uid: 'p2', mu: NOW, why: 'x', log: LOG, ...p }, TS);
-    const rban = (p: object) => () => S.rbanUpdate({ me, uid: 'p2', until: NOW, why: 'x', log: LOG, ...p }, TS);
+    const mute = (p: object) => () => S.muteUpdate({ by: me, uid: 'p2', mu: NOW, why: 'x', log: LOG, ...p }, TS);
+    const rban = (p: object) => () => S.rbanUpdate({ by: me, uid: 'p2', until: NOW, why: 'x', log: LOG, ...p }, TS);
     for (const why of ['', '   ', undefined]) {
       expect(mute({ why })).toThrow(/reason/);
       expect(rban({ why })).toThrow(/reason/);
     }
     expect(mute({ why: 'x'.repeat(201) })).toThrow(/at most 200/);
-    expect(() => S.unmuteUpdate({ me, uid: 'p2', why: 'x'.repeat(201), log: LOG }, TS)).toThrow(/at most 200/);
+    expect(() => S.unmuteUpdate({ by: me, uid: 'p2', why: 'x'.repeat(201), log: LOG }, TS)).toThrow(/at most 200/);
     for (const end of [S.MUTE_MS.d7, 0, -1, NOW + 0.5, S.SANCTION_FOREVER + 1, Number.NaN]) {
       expect(mute({ mu: end }), String(end)).toThrow(/ends at a time in ms/);
       expect(rban({ until: end }), String(end)).toThrow(/ends at a time in ms/);
@@ -681,15 +681,15 @@ describe('staff acts', () => {
   });
 
   it('deleteUpdate empties the slot and keeps author and text in the log', () => {
-    expect(S.deleteUpdate({ me: 'mod1', msg: { s: 1_007, by: 'p2', t: 'rude' } }, TS)).toEqual({
+    expect(S.deleteUpdate({ by: 'mod1', msg: { s: 1_007, by: 'p2', t: 'rude' } }, TS)).toEqual({
       'chat/g/m/k7': null,
       'mod/log/g1007': { by: 'mod1', act: 'del', tgt: 'p2', s: 1_007, slot: 'k7', q: 'rude', at: TS },
     });
-    expect(Object.keys(S.deleteUpdate({ me: 'mod1', msg: { s: 9, by: 'p2', t: 'x' } }, TS, S.TEST_RINGS))).toEqual(['chat/g/m/k1', 'mod/log/g9']);
+    expect(Object.keys(S.deleteUpdate({ by: 'mod1', msg: { s: 9, by: 'p2', t: 'x' } }, TS, S.TEST_RINGS))).toEqual(['chat/g/m/k1', 'mod/log/g9']);
     const db = seededLobby();
     for (let i = 1; i <= 10; i++) post(db, 'p2', `m${i}`, NOW + i, S.TEST_RINGS);
     const msg = db.get<LobbyMessage>('chat/g/m/k1') as LobbyMessage; // message 9
-    db.update(S.deleteUpdate({ me: 'mod1', msg }, TS, S.TEST_RINGS), NOW + 11);
+    db.update(S.deleteUpdate({ by: 'mod1', msg }, TS, S.TEST_RINGS), NOW + 11);
     expect(S.ringMessages<LobbyMessage>(db.get('chat/g/m')).map((m) => m.s)).toEqual([3, 4, 5, 6, 7, 8, 10]);
     expect(db.get('chat/g/h')).toMatchObject({ s: 10 }); // the next post is still 11
     expect(db.get('mod/log/g9')).toMatchObject({ tgt: 'p2', q: 'm9' });
@@ -708,25 +708,25 @@ describe('staff acts', () => {
 
   it('refuse malformed ids', () => {
     for (const uid of BAD_UIDS) {
-      expect(() => S.muteUpdate({ me, uid, mu: NOW, why: 'x', log: LOG }, TS), uid).toThrow(/bad uid/);
-      expect(() => S.muteUpdate({ me: uid, uid: 'p2', mu: NOW, why: 'x', log: LOG }, TS), uid).toThrow(/bad uid/);
-      expect(() => S.unmuteUpdate({ me, uid, log: LOG }, TS), uid).toThrow(/bad uid/);
-      expect(() => S.rbanUpdate({ me, uid, until: NOW, why: 'x', log: LOG }, TS), uid).toThrow(/bad uid/);
-      expect(() => S.unrbanUpdate({ me, uid, log: LOG }, TS), uid).toThrow(/bad uid/);
-      expect(() => S.deleteUpdate({ me: uid, msg: { s: 1, by: 'p2', t: 'x' } }, TS), uid).toThrow(/bad uid/);
-      expect(() => S.deleteUpdate({ me, msg: { s: 1, by: uid, t: 'x' } }, TS), uid).toThrow(/bad uid/);
+      expect(() => S.muteUpdate({ by: me, uid, mu: NOW, why: 'x', log: LOG }, TS), uid).toThrow(/bad uid/);
+      expect(() => S.muteUpdate({ by: uid, uid: 'p2', mu: NOW, why: 'x', log: LOG }, TS), uid).toThrow(/bad uid/);
+      expect(() => S.unmuteUpdate({ by: me, uid, log: LOG }, TS), uid).toThrow(/bad uid/);
+      expect(() => S.rbanUpdate({ by: me, uid, until: NOW, why: 'x', log: LOG }, TS), uid).toThrow(/bad uid/);
+      expect(() => S.unrbanUpdate({ by: me, uid, log: LOG }, TS), uid).toThrow(/bad uid/);
+      expect(() => S.deleteUpdate({ by: uid, msg: { s: 1, by: 'p2', t: 'x' } }, TS), uid).toThrow(/bad uid/);
+      expect(() => S.deleteUpdate({ by: me, msg: { s: 1, by: uid, t: 'x' } }, TS), uid).toThrow(/bad uid/);
       expect(() => S.reportDoneUpdate(RID, uid, 'acted', TS), uid).toThrow(/bad uid/);
     }
     for (const log of BAD_PUSH_IDS) {
-      expect(() => S.muteUpdate({ me, uid: 'p2', mu: NOW, why: 'x', log }, TS), log).toThrow(/bad log id/);
-      expect(() => S.unrbanUpdate({ me, uid: 'p2', log }, TS), log).toThrow(/bad log id/);
+      expect(() => S.muteUpdate({ by: me, uid: 'p2', mu: NOW, why: 'x', log }, TS), log).toThrow(/bad log id/);
+      expect(() => S.unrbanUpdate({ by: me, uid: 'p2', log }, TS), log).toThrow(/bad log id/);
     }
   });
 });
 
 describe('player updates refuse malformed ids', () => {
   it.each(BAD_UIDS)('uid %j', (uid) => {
-    const bad = { ...base, me: uid };
+    const bad = { ...base, by: uid };
     const calls: Array<() => unknown> = [
       () => S.lobbyPostUpdate({ ...bad, n: 'A', t: 'x', head: S.LOBBY_HEAD_SEED }, TS),
       () => S.mchatUpdate({ ...bad, mid: MID, t: 'x', head: null }, TS),
@@ -742,7 +742,7 @@ describe('player updates refuse malformed ids', () => {
       () => S.blockUpdate({ ...bad, uid: 'p2' }, TS),
       () => S.blockUpdate({ ...base, uid }, TS),
       () => S.unblockUpdate('p2', uid),
-      () => S.reportUpdate({ ...report, me: uid, k: 'player', mid: MID }, TS),
+      () => S.reportUpdate({ ...report, by: uid, k: 'player', mid: MID }, TS),
       () => S.reportUpdate({ ...report, tgt: uid, k: 'player', mid: MID }, TS),
     ];
     for (const f of calls) expect(f, String(f)).toThrow(/bad uid/);
