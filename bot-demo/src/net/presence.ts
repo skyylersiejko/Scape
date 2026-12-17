@@ -51,6 +51,7 @@ export interface PresenceOptions {
 
 export interface PresenceHandle {
   readonly uid: string;
+  /** The name in the row. Live: OwnPresence.setName changes it. */
   readonly name: string;
   /** Mirrors `.info/connected`. */
   isConnected(): boolean;
@@ -70,13 +71,29 @@ export interface PresenceHandle {
   stop(): Promise<void>;
 }
 
-const handles = new WeakMap<FirebaseClient, PresenceHandle>();
+/** The page's own presence, as startPresence returns it: its name can still change. */
+export interface OwnPresence extends PresenceHandle {
+  /**
+   * Publishes another name: the username this player has just claimed, or the guest name
+   * again when the account's profile is gone. The rules compare `n` with the profile as it
+   * was before the write (CONTRACT.md §4.1), so claim the username first and call this
+   * once that write is acknowledged. Written and resolved like setStatus.
+   */
+  setName(name: string): Promise<void>;
+}
+
+const handles = new WeakMap<FirebaseClient, OwnPresence>();
+
+/** The presence running on `client`; null before startPresence and after stop(). */
+export function ownPresence(client: FirebaseClient): OwnPresence | null {
+  return handles.get(client) ?? null;
+}
 
 /**
  * Starts publishing the player's presence on `client`. One handle per client: a second
  * call for the same uid returns the running handle (applying `status` if given).
  */
-export function startPresence(client: FirebaseClient, options: PresenceOptions): PresenceHandle {
+export function startPresence(client: FirebaseClient, options: PresenceOptions): OwnPresence {
   const running = handles.get(client);
   if (running) {
     if (running.uid !== options.uid) {
@@ -96,13 +113,14 @@ interface Run {
   readonly settle: () => void;
 }
 
-function createPresence(client: FirebaseClient, options: PresenceOptions): PresenceHandle {
+function createPresence(client: FirebaseClient, options: PresenceOptions): OwnPresence {
   const db = client.sdk.database;
-  const { uid, name } = options;
+  const { uid } = options;
   const report = options.onError ?? ((error: unknown) => console.warn('[scape] presence:', error));
   const rowRef = db.ref(client.db, presencePath(uid));
   const onRef = db.ref(client.db, `${presencePath(uid)}/on`);
 
+  let name = options.name;
   let status: PresenceStatus = options.status ?? 'lobby';
   let connected = false;
   let stopped = false;
@@ -176,13 +194,17 @@ function createPresence(client: FirebaseClient, options: PresenceOptions): Prese
     (error) => report(error),
   );
 
-  const handle: PresenceHandle = {
+  const handle: OwnPresence = {
     uid,
-    name,
+    get name() { return name; },
     isConnected: () => connected,
     getStatus: () => status,
     setStatus(next: PresenceStatus): Promise<void> {
       status = next;
+      return announce();
+    },
+    setName(next: string): Promise<void> {
+      name = next;
       return announce();
     },
     onConnectionChange(listener: (connected: boolean) => void): () => void {
