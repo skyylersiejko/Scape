@@ -1,7 +1,7 @@
 // Willow's driver: what a local game does by itself. It moves Willow (her turns, her
-// blocks, her answers), waits for the player where the game waits for them, and runs the
-// local clocks: the 30 s windows, the countdown, the pause and the phase stops. (Phase 1
-// moves the stack and her final blows here too: retention.md §7.1, D3 §3.4 S3d.)
+// blocks, her answers, her final blows), drives priority over the stack and at
+// pre-damage, waits for the player where the game waits for them, and runs the local
+// clocks: the 30 s windows, the countdown, the pause and the phase stops.
 //
 // The code moved out of the game screen word for word. `this.ui` is the screen, through
 // the few members the driver may use (WillowUi), and `this.ctl` the controller. Two states
@@ -13,7 +13,7 @@
 // wait, the countdown). Online there is no Willow and no local clock, so no driver.
 import type { GameState } from '../../types';
 import { ANCIENTS, CARD_DEFS } from '../../game/constants';
-import { getOpponentState, getPlayerState } from '../../game/engine';
+import { getOpponentState, getPlayerState, recordPriorityPass } from '../../game/engine';
 import { WillowAI, answerFinalBlow, chooseFinalBlow } from '../../game/ai';
 import type { GameAction } from '../../game/actions/types';
 import type { FinalBlowPlan } from '../../game/finalBlow';
@@ -23,9 +23,11 @@ import type { GameClock } from './clock';
 
 // ── Timing ───────────────────────────────────────────────────────────────────
 /** How long the player gets to act while holding priority. */
-export const PLAYER_PRIORITY_MS = 30000;
+const PLAYER_PRIORITY_MS = 30000;
 /** How long the player gets to declare blockers. */
 const PLAYER_BLOCK_MS = 30000;
+/** How long the bot "thinks" before responding to or passing on a priority window. */
+const BOT_RESPONSE_MS = 1200;
 /** How long the bot holds priority before auto-passing it back on an empty stack. */
 const BOT_AUTO_PASS_MS = 1500;
 /** Auto-advance delay for the mechanical replenish / draw steps. */
@@ -67,15 +69,10 @@ export interface WillowUi {
   readonly gamePaused: boolean;
   /** The phase stop the game has reached; null while it runs on. */
   readonly breakpointHitPhase: string | null;
-  // The stack and the final-blow windows, which the screen still drives:
-  readonly stackLoopRunning: boolean;
-  readonly botStrikeRunning: boolean;
-  driveStackPriority(): Promise<void>;
-  runPreDamageGate(): Promise<GameState>;
-  passPriorityFor(uid: string, onClose: 'set' | 'commit'): boolean;
-  armFinalBlowWindow(): void;
   /** The match is over: a winner, or an abort. */
   matchOver(gs: GameState): boolean;
+  /** The player's own final-blow window is open on its empty stack: the popup's moment. */
+  isOwnWindowOnEmptyStack(gs: GameState): boolean;
   /** One move by `uid` (the player, or Willow), taken in as `mode` says. True when it was accepted. */
   actAs(uid: string, action: GameAction, mode: ApplyMode): boolean;
   /** The player's own move: a clock that ran out moves for them. True when it was accepted. */
@@ -118,10 +115,14 @@ export class WillowDriver {
   } | null = null;
   private playerWaitTimeoutId: ReturnType<typeof setTimeout> | null = null;
   waitingOnPlayer = false;  // bot is waiting for player to pass priority
+  // Guard so only one stack-priority loop drives the stack at a time.
+  stackLoopRunning = false;
 
   // Player inactivity auto-pass timer
   private playerInactivityTimerId: ReturnType<typeof setTimeout> | null = null;
   private botAutoPassScheduled = false;
+  /** Willow's final-blow driver (W2) is waiting out its think delay or playing its plan. */
+  private botStrikeRunning = false;
 
   // Bot priority sanity-check watchdog: periodically ensures the bot isn't stuck
   private botSanityTimerId: ReturnType<typeof setInterval> | null = null;
@@ -207,13 +208,48 @@ export class WillowDriver {
    * only the player's inactivity timer, so the bot kept playing through them.
    * Returns immediately once the screen is destroyed so loops can unwind.
    */
-  async awaitUnhalted(): Promise<void> {
+  private async awaitUnhalted(): Promise<void> {
     while (this.isHalted() && !this.destroyed && !this.ui.gameState.winner) {
       await this.clock.delay(250);
     }
   }
 
-  // ── Willow's moves ─────────────────────────────────────────────────────────
+  /**
+   * Re-arm whichever priority window was live after a pause or breakpoint ends.
+   * The bot and stack loops resume on their own (they park on `isHalted()`); this
+   * only has to restore the player-side clock and restart the loop if nothing is
+   * driving a stack that is still sitting there.
+   */
+  resumeAfterHalt(): void {
+    if (this.isHalted() || this.ui.gameState.winner) return;
+
+    // A window that was open when we halted just picks up where it left off.
+    if (this.playerWait) {
+      this.resumePlayerWaitClock();
+      this.ui.render();
+      return;
+    }
+    // An open final-blow window re-arms its own flow (U3, W2), or its stack loop.
+    if (finalBlowStriker(this.ui.gameState) !== null) {
+      this.armFinalBlowWindow();
+      return;
+    }
+    if (this.ui.gameState.stack.length > 0 && !this.stackLoopRunning
+        && !this.botRunning && !this.waitingOnPlayer) {
+      void this.driveStackPriority();
+      return;
+    }
+    // Bot was left holding priority on an empty stack during the player's turn.
+    const gs = this.ui.gameState;
+    if (!this.botRunning && !this.stackLoopRunning
+        && gs.currentTurn === this.ctl.viewerUid && gs.priorityPlayer !== this.ctl.viewerUid) {
+      this.botAutoPassPriority();
+      return;
+    }
+    this.startPlayerInactivityTimer();
+  }
+
+  // ── Willow's moves, and passes ─────────────────────────────────────────────
 
   /**
    * One of Willow's moves on a bot path, taken in quietly: master's bot paths
@@ -232,6 +268,32 @@ export class WillowDriver {
     return this.botAct({ t: 'declareAttackers', cardIds: [cardId], on: !attacking });
   }
 
+  /**
+   * `uid` passes priority in the current window (one passPriority move). Returns
+   * true when the pass closed the window (both players have now passed): the
+   * stack resolved or, at pre-damage, combat damage resolved or the damage choice
+   * opened. Master recorded the pass with commit and applied the closing step
+   * itself; the reducer does both in one move, taken like `onClose` when the pass
+   * closes the window and like commit when it does not.
+   */
+  passPriorityFor(uid: string, onClose: 'set' | 'commit'): boolean {
+    const closes = recordPriorityPass(this.ctl.state, uid).bothPassed;
+    if (this.ui.actAs(uid, { t: 'passPriority' }, closes ? onClose : 'commit')) return closes;
+    this.ui.commit();
+    return false;
+  }
+
+  /**
+   * The player's priority clock ran out on the stack: claim their own timeout.
+   * The reducer logs "Priority timed out — auto-passed." and passes for them,
+   * which is master's log line plus passPriorityFor (606-609).
+   */
+  private claimOwnStackTimeout(): void {
+    const myUid = this.ctl.viewerUid;
+    const closes = recordPriorityPass(this.ctl.state, myUid).bothPassed;
+    if (!this.ui.act({ t: 'claimTimeout' }, closes ? 'set' : 'commit')) this.ui.commit();
+  }
+
   // ── Waiting on the player ──────────────────────────────────────────────────
 
   /**
@@ -239,7 +301,7 @@ export class WillowDriver {
    * 'passed' when they pass, 'acted' when they instead respond (which opens a new
    * window for the bot), or 'timeout' when the clock runs out.
    */
-  awaitPlayerWait(kind: PlayerWaitKind, timeoutMs: number): Promise<PlayerWaitOutcome> {
+  private awaitPlayerWait(kind: PlayerWaitKind, timeoutMs: number): Promise<PlayerWaitOutcome> {
     // Never leave an earlier wait dangling.
     this.settlePlayerWait('acted');
     return new Promise<PlayerWaitOutcome>((resolve) => {
@@ -283,7 +345,7 @@ export class WillowDriver {
   }
 
   /** Restore a frozen player wait with the time it had left. */
-  resumePlayerWaitClock(): void {
+  private resumePlayerWaitClock(): void {
     const wait = this.playerWait;
     if (!wait || this.playerWaitTimeoutId !== null) return;
     // Always give at least a second back, so resuming never instantly times out.
@@ -292,6 +354,115 @@ export class WillowDriver {
     wait.deadlineMs = this.clock.now() + remaining;
     this.startPriorityCountdown(remaining, wait.kind === 'blocks' ? 'blocks' : 'you');
     this.playerWaitTimeoutId = this.clock.later(() => this.settlePlayerWait('timeout'), remaining);
+  }
+
+  // ── Stack priority ─────────────────────────────────────────────────────────
+
+  /**
+   * Drive priority over a non-empty stack until it resolves.
+   *
+   * This is the single implementation for both turns. Previously the player's turn
+   * used an event-driven tracker while the bot's turn awaited one player pass and
+   * then resolved the whole stack unconditionally — so the bot never got a response
+   * window on its own turn, and two different code paths could record passes for
+   * the same window.
+   *
+   * Whoever holds priority acts or passes; a response opens a fresh window for the
+   * opponent; the stack resolves only once both players have passed in succession.
+   */
+  async driveStackPriority(): Promise<void> {
+    if (this.stackLoopRunning) return;
+    this.stackLoopRunning = true;
+    this.ui.render();
+    try {
+      // Bounded so a logic error degrades into "stack resolves" rather than a hang.
+      for (let guard = 0; guard < 64; guard++) {
+        await this.awaitUnhalted();
+        if (this.destroyed) break;
+        const gs = this.ui.gameState;
+        if (gs.winner || gs.stack.length === 0) break;
+
+        if (gs.priorityPlayer === BOT_UID) {
+          this.startPriorityCountdown(BOT_RESPONSE_MS, 'bot');
+          await this.clock.delay(BOT_RESPONSE_MS);
+          this.clearPriorityCountdown();
+          // The game may have been paused during the think delay.
+          if (this.isHalted()) continue;
+          if (this.ui.gameState.winner) break;
+          if (this.ui.gameState.priorityPlayer !== BOT_UID || this.ui.gameState.stack.length === 0) continue;
+          // A response puts a card on the stack, which opens a new window for the
+          // player — so loop rather than recording a pass.
+          if (this.botTryRespond()) continue;
+          this.passPriorityFor(BOT_UID, 'set');
+          continue;
+        }
+
+        const outcome = await this.awaitPlayerWait('stack', PLAYER_PRIORITY_MS);
+        if (this.ui.gameState.winner) break;
+        if (outcome === 'acted') continue;   // player responded; bot now holds priority
+        if (this.ui.gameState.priorityPlayer !== this.ctl.viewerUid) continue;
+        if (outcome === 'timeout') this.claimOwnStackTimeout();
+        else this.passPriorityFor(this.ctl.viewerUid, 'set');
+      }
+    } catch (e) {
+      console.warn('Stack priority error:', e);
+    } finally {
+      this.stackLoopRunning = false;
+      // The stack resolved into a final-blow window: the wait that setState opened
+      // for the player's own window is not this loop's to end, nor is its clock (W1),
+      // nor the clock of Willow's strike, which setState started for Willow's window.
+      if (!this.isWaitingFor('finalBlow')) {
+        this.settlePlayerWait('acted');
+        if (!this.botStrikeRunning) this.clearPriorityCountdown();
+      }
+      this.ui.render();
+      this.startPlayerInactivityTimer();
+    }
+  }
+
+  /**
+   * Run the pre-damage priority window: the active player passes, then the defender,
+   * and only then does combat damage resolve. A spell cast during the window opens a
+   * stack window first and the gate restarts, because the board may have changed.
+   */
+  private async runPreDamageGate(): Promise<GameState> {
+    const myUid = this.ctl.viewerUid;
+    for (let guard = 0; guard < 16; guard++) {
+      await this.awaitUnhalted();
+      if (this.destroyed) return this.ui.gameState;
+      let gs = this.ui.gameState;
+      // W1: a final-blow window stops the gate too (a pass here would be Willow's decline).
+      if (gs.winner || finalBlowStriker(gs) !== null || gs.combatStep !== 'pre-damage' || gs.pendingDamageChoice) return gs;
+
+      if (gs.stack.length > 0) {
+        await this.driveStackPriority();
+        // The stack window reset priority, so the gate starts over: the pass that
+        // resolved the stack at pre-damage reopened the window for the turn player
+        // (master did that here with beginPriorityWindow).
+        this.ui.commit();
+        continue;
+      }
+
+      if (gs.priorityPlayer === BOT_UID) {
+        this.startPriorityCountdown(BOT_RESPONSE_MS, 'bot');
+        await this.clock.delay(BOT_RESPONSE_MS);
+        this.clearPriorityCountdown();
+        if (this.isHalted()) continue;
+        gs = this.ui.gameState;
+        if (gs.winner || gs.combatStep !== 'pre-damage' || gs.stack.length > 0) continue;
+        if (this.passPriorityFor(BOT_UID, 'commit')) return this.ui.gameState;
+        continue;
+      }
+
+      const outcome = await this.awaitPlayerWait('predamage', PLAYER_PRIORITY_MS);
+      gs = this.ui.gameState;
+      if (gs.winner || finalBlowStriker(gs) !== null) return gs;
+      if (outcome === 'acted') continue;
+      if (gs.combatStep !== 'pre-damage' || gs.stack.length > 0) continue;
+      if (gs.priorityPlayer !== myUid) continue;
+      if (this.passPriorityFor(myUid, 'commit')) return this.ui.gameState;
+    }
+    return this.ui.gameState;
   }
 
   // ── Player turn timer ──────────────────────────────────────────────────────
@@ -312,7 +483,7 @@ export class WillowDriver {
     // and the advancePhase this timer sends would be refused.
     if (finalBlowStriker(gs) !== null) return;
     if (this.isHalted()) return;
-    if (this.waitingOnPlayer || this.botRunning || this.ui.stackLoopRunning) return;
+    if (this.waitingOnPlayer || this.botRunning || this.stackLoopRunning) return;
     if (gs.currentTurn !== myUid || gs.priorityPlayer !== myUid) return;
 
     const isEarlyPhase = gs.phase === 'replenish' || gs.phase === 'draw';
@@ -362,7 +533,7 @@ export class WillowDriver {
 
   // ── Priority countdown ─────────────────────────────────────────────────────
 
-  startPriorityCountdown(durationMs: number, owner: 'you' | 'bot' | 'blocks'): void {
+  private startPriorityCountdown(durationMs: number, owner: 'you' | 'bot' | 'blocks'): void {
     this.clearPriorityCountdown();
     this.priorityTimerEndMs = this.clock.now() + durationMs;
     this.priorityTimerOwner = owner;
@@ -405,11 +576,11 @@ export class WillowDriver {
       if (this.isHalted()) return;
       const myUid = this.ctl.viewerUid;
       if (gs.currentTurn !== myUid || gs.priorityPlayer === myUid || gs.winner) return;
-      if (this.botRunning || this.waitingOnPlayer || this.ui.stackLoopRunning) return;
+      if (this.botRunning || this.waitingOnPlayer || this.stackLoopRunning) return;
 
       if (gs.combatStep === 'pre-damage') {
         // Bot passing here may close the pre-damage window and resolve damage.
-        if (!this.ui.passPriorityFor(BOT_UID, 'set')) this.startPlayerInactivityTimer();
+        if (!this.passPriorityFor(BOT_UID, 'set')) this.startPlayerInactivityTimer();
         return;
       }
 
@@ -436,23 +607,23 @@ export class WillowDriver {
     // strike driver on the empty stack, the stack loop over the blows.
     const striker = finalBlowStriker(gs);
     if (striker !== null) {
-      if (this.botRunning || this.waitingOnPlayer || this.ui.stackLoopRunning || this.ui.botStrikeRunning) return;
+      if (this.botRunning || this.waitingOnPlayer || this.stackLoopRunning || this.botStrikeRunning) return;
       const willowToMove = gs.stack.length > 0 ? gs.priorityPlayer === BOT_UID : striker === BOT_UID;
       if (!willowToMove) return;
       console.warn('[SanityCheck] Final-blow window with nothing driving Willow — restarting its flow');
-      this.ui.armFinalBlowWindow();
+      this.armFinalBlowWindow();
       return;
     }
 
     if (gs.currentTurn !== myUid) return;                 // bot's turn: runBotTurnAsync owns it
     if (gs.priorityPlayer === myUid) return;              // player has priority
     if (this.botRunning || this.waitingOnPlayer) return;  // already in progress
-    if (this.ui.stackLoopRunning) return;                    // stack loop owns it
+    if (this.stackLoopRunning) return;                    // stack loop owns it
     if (this.botAutoPassScheduled) return;                // auto-pass already scheduled
 
     if (gs.stack.length > 0) {
       console.warn('[SanityCheck] Bot has priority with stack items — driving stack priority');
-      void this.ui.driveStackPriority();
+      void this.driveStackPriority();
     } else {
       console.warn('[SanityCheck] Bot has priority with empty stack — triggering auto-pass');
       this.botAutoPassPriority();
@@ -460,9 +631,81 @@ export class WillowDriver {
   }
 
   // ── FINAL BLOW (the owner's 0 WP rules, 3 Dec 2026) ──────────────────────
+  //
+  // A player who hits zero may get a final-blow window (`state.finalBlow`, see
+  // game/finalBlow.ts): on its empty stack only the striker acts, and it keeps
+  // priority after each blow until it passes. The engine opens, gates and
+  // decides windows; the screen draws the striker's popup and plays its choice
+  // (U1); this driver runs the local clocks (U3) and drives Willow's part (W1-W3).
+
+  /** Willow's own final-blow window is open on its empty stack (the live state: Willow's moves are quiet). */
+  private isBotWindowOnEmptyStack(): boolean {
+    const gs = this.ctl.state;
+    return finalBlowStriker(gs) === BOT_UID && gs.stack.length === 0 && !this.ui.matchOver(gs);
+  }
+
+  /**
+   * Locally, an open final-blow window: start whatever it waits on. On its empty
+   * stack the striker decides: the player through the popup and its 30 s wait
+   * (U3), Willow through its strike driver (W2). With blows on the stack, the
+   * one stack loop drives priority for both players (W1). Safe to call again:
+   * each flow runs once.
+   */
+  armFinalBlowWindow(): void {
+    if (this.isHalted()) return;
+    const gs = this.ui.gameState;
+    const striker = finalBlowStriker(gs);
+    if (striker === null || this.ui.matchOver(gs)) return;
+    if (gs.stack.length > 0) {
+      if (!this.stackLoopRunning) void this.driveStackPriority();
+      return;
+    }
+    if (striker === this.ctl.viewerUid) void this.awaitOwnFinalBlow();
+    else void this.botFinalBlow();
+  }
+
+  /**
+   * U3: the player's own window on its empty stack. The popup holds the choices
+   * and the action bar is empty; this wait is the 30 s clock. When it runs out,
+   * the player's own timeout is claimed, whose default (the striker's pass)
+   * declines. A pass declines too, though nothing on screen offers one here.
+   */
+  private async awaitOwnFinalBlow(): Promise<void> {
+    if (this.isWaitingFor('finalBlow')) return;
+    const outcome = await this.awaitPlayerWait('finalBlow', PLAYER_PRIORITY_MS);
+    if (outcome === 'acted' || this.isHalted() || !this.ui.isOwnWindowOnEmptyStack(this.ui.gameState)) return;
+    this.ui.act(outcome === 'timeout' ? { t: 'claimTimeout' } : { t: 'passPriority' });
+  }
+
+  /**
+   * W2: Willow hit zero and its own window is open on an empty stack. After its
+   * usual think delay it plays chooseFinalBlow's plan whole (harvests, then
+   * casts: quiet moves, one commit), and the stack loop takes over, which
+   * passes for it. No plan, or no blow made it onto the stack: Willow passes,
+   * which declines. Fixed rules, so nothing is recorded (W5).
+   */
+  private async botFinalBlow(): Promise<void> {
+    if (this.botStrikeRunning) return;
+    this.botStrikeRunning = true;
+    try {
+      this.startPriorityCountdown(BOT_RESPONSE_MS, 'bot');
+      await this.clock.delay(BOT_RESPONSE_MS);
+      this.clearPriorityCountdown();
+      // Halted meanwhile: resumeAfterHalt starts the driver again.
+      if (this.isHalted() || !this.isBotWindowOnEmptyStack()) return;
+      const plan = chooseFinalBlow(this.ctl.state, BOT_UID);
+      if (!plan || !this.botPlayBlows(plan)) {
+        if (this.isBotWindowOnEmptyStack() && !this.ui.actAs(BOT_UID, { t: 'passPriority' }, 'set')) this.ui.commit();
+        return;
+      }
+    } finally {
+      this.botStrikeRunning = false;
+    }
+    void this.driveStackPriority();
+  }
 
   /** Willow plays a final-blow plan's moves in order (quiet moves, one commit). True when a blow went onto the stack. */
-  botPlayBlows(plan: FinalBlowPlan): boolean {
+  private botPlayBlows(plan: FinalBlowPlan): boolean {
     const before = this.ctl.state.stack.length;
     for (const action of plan.actions) {
       if (!this.ui.actAs(BOT_UID, action, 'quiet')) break;
@@ -633,7 +876,7 @@ export class WillowDriver {
         // passes (or responds, which opens a stack window first), and only then does
         // combat damage resolve.
         if (gs.combatStep === 'pre-damage') {
-          gs = await this.ui.runPreDamageGate();
+          gs = await this.runPreDamageGate();
           if (windowOpen()) return;
         }
 
@@ -670,7 +913,7 @@ export class WillowDriver {
         // no turn popup. Take in the window's state (Willow's last move may have
         // been quiet) and start its flows (U3, W2).
         this.ui.commit();
-        this.ui.armFinalBlowWindow();
+        this.armFinalBlowWindow();
       } else {
         this.ui.render();
         // After bot turn ends, player has priority — show turn popup then start inactivity timer
@@ -726,7 +969,7 @@ export class WillowDriver {
           // Hand priority to the player and run the shared priority loop, which
           // resolves the stack only once both sides have passed — and gives the bot
           // its own response window if the player answers.
-          await this.ui.driveStackPriority();
+          await this.driveStackPriority();
           // W1: the stack resolved into a final-blow window: the turn stops here.
           if (finalBlowStriker(this.ctl.state) !== null) return this.ctl.state;
           this.ui.showUnshownPopup();
@@ -780,7 +1023,7 @@ export class WillowDriver {
         await this.clock.delay(400);
 
         if (gs.stack.length > 0) {
-          await this.ui.driveStackPriority();
+          await this.driveStackPriority();
           // W1: the stack resolved into a final-blow window: the turn stops here.
           if (finalBlowStriker(this.ctl.state) !== null) return this.ctl.state;
           this.ui.showUnshownPopup();
@@ -794,7 +1037,7 @@ export class WillowDriver {
     return gs;
   }
 
-  botTryRespond(): boolean {
+  private botTryRespond(): boolean {
     const gs = this.ui.gameState;
     const myUid = this.ctl.viewerUid;
     const botPs = getPlayerState(gs, BOT_UID);

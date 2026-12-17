@@ -2,25 +2,21 @@ import type { User, GameState, CardInstance, PlayerGameState, GamePhase } from '
 import { CARD_DEFS, ANCIENTS, WIN_CONDITION_FOI_SAC } from '../game/constants';
 import {
   createInitialGameState, getPlayerState, getOpponentState,
-  getPartialRitualMatches, isCardValidForRitualZone,
-  recordPriorityPass
+  getPartialRitualMatches, isCardValidForRitualZone
 } from '../game/engine';
-import { chooseFinalBlow } from '../game/ai';
 import type { GameAction } from '../game/actions/types';
 import { finalBlowPlan, type FinalBlowPlan } from '../game/finalBlow';
 import { finalBlowStriker, isStarted } from '../game/pending';
 import { LocalBotController } from '../match/LocalBotController';
 import type { ActResult, MatchController, MatchUpdate } from '../match/MatchController';
 import { GameClock } from '../match/local/clock';
-import { BOT_UID, EARLY_PHASE_AUTO_MS, PLAYER_PRIORITY_MS } from '../match/local/WillowDriver';
+import { BOT_UID, EARLY_PHASE_AUTO_MS } from '../match/local/WillowDriver';
 import type { ApplyMode, PlayerWaitKind, WillowDriver, WillowUi } from '../match/local/WillowDriver';
 import { esc } from '../ui/escape';
 const BOT_SP_REWARD = 10;
 const BOT_WIN_LIMIT = 3;
 
 // ── Timing ───────────────────────────────────────────────────────────────────
-/** How long the bot "thinks" before responding to or passing on a priority window. */
-const BOT_RESPONSE_MS = 1200;
 /** Online: how often the countdown repaints and the viewer's own deadline is checked. */
 const ONLINE_TICK_MS = 250;
 /** Online: a timeout claim that changed nothing (lost, or refused) is sent again after this. */
@@ -108,13 +104,9 @@ export class BotGameScreen {
   /** The driver waits for the player, who may act although Willow's turn or a stack is running. */
   private get waitingOnPlayer(): boolean { return this.driver?.waitingOnPlayer ?? false; }
 
-  // Guard so only one stack-priority loop drives the stack at a time.
-  private stackLoopRunning = false;
   // Set by destroy(); halts every loop so an abandoned screen stops acting.
   private destroyed = false;
 
-  /** Willow's final-blow driver (W2) is waiting out its think delay or playing its plan. */
-  private botStrikeRunning = false;
   /** Online: the viewer's final blow is being sent, one move after another. */
   private strikeInFlight = false;
   /** The toasts' fade timers: stopped when a local game ends (the online end stops every timer). */
@@ -229,13 +221,8 @@ export class BotGameScreen {
       get gamePhase() { return screen.gamePhase; },
       get gamePaused() { return screen.gamePaused; },
       get breakpointHitPhase() { return screen.breakpointHitPhase; },
-      get stackLoopRunning() { return screen.stackLoopRunning; },
-      get botStrikeRunning() { return screen.botStrikeRunning; },
-      driveStackPriority: () => this.driveStackPriority(),
-      runPreDamageGate: () => this.runPreDamageGate(),
-      passPriorityFor: (uid, onClose) => this.passPriorityFor(uid, onClose),
-      armFinalBlowWindow: () => this.armFinalBlowWindow(),
       matchOver: (gs) => this.matchOver(gs),
+      isOwnWindowOnEmptyStack: (gs) => this.isOwnWindowOnEmptyStack(gs),
       actAs: (uid, action, mode) => this.actAs(uid, action, mode),
       act: (action, mode) => this.act(action, mode),
       commit: () => this.commit(),
@@ -348,25 +335,25 @@ export class BotGameScreen {
     // stack (the player's popup and wait, U3; Willow's strike, W2), then the one
     // stack loop for both players (W1).
     if (finalBlowStriker(newState) !== null) {
-      this.armFinalBlowWindow();
+      this.driver!.armFinalBlowWindow();
       return;
     }
 
-    if (!this.botRunning && !this.waitingOnPlayer && !this.stackLoopRunning) {
+    if (!this.botRunning && !this.waitingOnPlayer && !this.driver!.stackLoopRunning) {
       this.driver!.maybeBotTurn();
     }
 
     // Anything on the stack is driven by the one stack-priority loop, on either
     // turn. The loop is idempotent, so calling it here is the only entry point
     // needed — this replaces the two separate schedulers that used to race.
-    if (newState.stack.length > 0 && !this.stackLoopRunning &&
+    if (newState.stack.length > 0 && !this.driver!.stackLoopRunning &&
         !this.botRunning && !this.waitingOnPlayer) {
-      void this.driveStackPriority();
+      void this.driver!.driveStackPriority();
       return;
     }
 
     // If player's combat blocks step: trigger bot blocking
-    if (!this.botRunning && !this.waitingOnPlayer && !this.stackLoopRunning &&
+    if (!this.botRunning && !this.waitingOnPlayer && !this.driver!.stackLoopRunning &&
         newState.currentTurn === myUid &&
         newState.phase === 'combat' && newState.combatStep === 'blocks') {
       void this.driver!.botDeclareBlockersAndAdvance();
@@ -375,7 +362,7 @@ export class BotGameScreen {
 
     // Bot briefly holds priority during the player's turn (e.g. after ancient use)
     // with nothing on the stack — hand it back after a beat.
-    if (!this.botRunning && !this.waitingOnPlayer && !this.stackLoopRunning &&
+    if (!this.botRunning && !this.waitingOnPlayer && !this.driver!.stackLoopRunning &&
         newState.currentTurn === myUid &&
         newState.priorityPlayer !== myUid &&
         newState.combatStep !== 'blocks' &&
@@ -387,41 +374,6 @@ export class BotGameScreen {
     // Start turn timer when player has priority on their own turn
     // (handles both auto-advance for replenish/draw and 30s inactivity for other phases)
     this.driver?.startPlayerInactivityTimer();
-  }
-
-  /**
-   * Re-arm whichever priority window was live after a pause or breakpoint ends.
-   * The bot and stack loops resume on their own (they park on `isHalted()`); this
-   * only has to restore the player-side clock and restart the loop if nothing is
-   * driving a stack that is still sitting there.
-   */
-  private resumeAfterHalt(): void {
-    if (this.isHalted() || this.gameState.winner) return;
-
-    // A window that was open when we halted just picks up where it left off.
-    if (this.driver!.playerWait) {
-      this.driver!.resumePlayerWaitClock();
-      this.render();
-      return;
-    }
-    // An open final-blow window re-arms its own flow (U3, W2), or its stack loop.
-    if (finalBlowStriker(this.gameState) !== null) {
-      this.armFinalBlowWindow();
-      return;
-    }
-    if (this.gameState.stack.length > 0 && !this.stackLoopRunning
-        && !this.botRunning && !this.waitingOnPlayer) {
-      void this.driveStackPriority();
-      return;
-    }
-    // Bot was left holding priority on an empty stack during the player's turn.
-    const gs = this.gameState;
-    if (!this.botRunning && !this.stackLoopRunning
-        && gs.currentTurn === this.viewerUid && gs.priorityPlayer !== this.viewerUid) {
-      this.driver!.botAutoPassPriority();
-      return;
-    }
-    this.driver!.startPlayerInactivityTimer();
   }
 
   /** True when any blocking modal/overlay is currently on screen. */
@@ -760,141 +712,6 @@ export class BotGameScreen {
     return this.actAs(this.viewerUid, action, mode);
   }
 
-  /**
-   * `uid` passes priority in the current window (one passPriority move). Returns
-   * true when the pass closed the window (both players have now passed): the
-   * stack resolved or, at pre-damage, combat damage resolved or the damage choice
-   * opened. Master recorded the pass with commit and applied the closing step
-   * itself; the reducer does both in one move, taken like `onClose` when the pass
-   * closes the window and like commit when it does not.
-   */
-  private passPriorityFor(uid: string, onClose: 'set' | 'commit'): boolean {
-    const closes = recordPriorityPass(this.ctl.state, uid).bothPassed;
-    if (this.actAs(uid, { t: 'passPriority' }, closes ? onClose : 'commit')) return closes;
-    this.commit();
-    return false;
-  }
-
-  /**
-   * The player's priority clock ran out on the stack: claim their own timeout.
-   * The reducer logs "Priority timed out — auto-passed." and passes for them,
-   * which is master's log line plus passPriorityFor (606-609).
-   */
-  private claimOwnStackTimeout(): void {
-    const myUid = this.viewerUid;
-    const closes = recordPriorityPass(this.ctl.state, myUid).bothPassed;
-    if (!this.act({ t: 'claimTimeout' }, closes ? 'set' : 'commit')) this.commit();
-  }
-
-  // ── Stack priority ─────────────────────────────────────────────────────────
-
-  /**
-   * Drive priority over a non-empty stack until it resolves.
-   *
-   * This is the single implementation for both turns. Previously the player's turn
-   * used an event-driven tracker while the bot's turn awaited one player pass and
-   * then resolved the whole stack unconditionally — so the bot never got a response
-   * window on its own turn, and two different code paths could record passes for
-   * the same window.
-   *
-   * Whoever holds priority acts or passes; a response opens a fresh window for the
-   * opponent; the stack resolves only once both players have passed in succession.
-   */
-  private async driveStackPriority(): Promise<void> {
-    if (this.online || this.stackLoopRunning) return;
-    this.stackLoopRunning = true;
-    this.render();
-    try {
-      // Bounded so a logic error degrades into "stack resolves" rather than a hang.
-      for (let guard = 0; guard < 64; guard++) {
-        await this.driver!.awaitUnhalted();
-        if (this.destroyed) break;
-        const gs = this.gameState;
-        if (gs.winner || gs.stack.length === 0) break;
-
-        if (gs.priorityPlayer === BOT_UID) {
-          this.driver!.startPriorityCountdown(BOT_RESPONSE_MS, 'bot');
-          await this.clock.delay(BOT_RESPONSE_MS);
-          this.driver!.clearPriorityCountdown();
-          // The game may have been paused during the think delay.
-          if (this.isHalted()) continue;
-          if (this.gameState.winner) break;
-          if (this.gameState.priorityPlayer !== BOT_UID || this.gameState.stack.length === 0) continue;
-          // A response puts a card on the stack, which opens a new window for the
-          // player — so loop rather than recording a pass.
-          if (this.driver!.botTryRespond()) continue;
-          this.passPriorityFor(BOT_UID, 'set');
-          continue;
-        }
-
-        const outcome = await this.driver!.awaitPlayerWait('stack', PLAYER_PRIORITY_MS);
-        if (this.gameState.winner) break;
-        if (outcome === 'acted') continue;   // player responded; bot now holds priority
-        if (this.gameState.priorityPlayer !== this.viewerUid) continue;
-        if (outcome === 'timeout') this.claimOwnStackTimeout();
-        else this.passPriorityFor(this.viewerUid, 'set');
-      }
-    } catch (e) {
-      console.warn('Stack priority error:', e);
-    } finally {
-      this.stackLoopRunning = false;
-      // The stack resolved into a final-blow window: the wait that setState opened
-      // for the player's own window is not this loop's to end, nor is its clock (W1),
-      // nor the clock of Willow's strike, which setState started for Willow's window.
-      if (!this.driver!.isWaitingFor('finalBlow')) {
-        this.driver!.settlePlayerWait('acted');
-        if (!this.botStrikeRunning) this.driver!.clearPriorityCountdown();
-      }
-      this.render();
-      this.driver!.startPlayerInactivityTimer();
-    }
-  }
-
-  /**
-   * Run the pre-damage priority window: the active player passes, then the defender,
-   * and only then does combat damage resolve. A spell cast during the window opens a
-   * stack window first and the gate restarts, because the board may have changed.
-   */
-  private async runPreDamageGate(): Promise<GameState> {
-    const myUid = this.viewerUid;
-    for (let guard = 0; guard < 16; guard++) {
-      await this.driver!.awaitUnhalted();
-      if (this.destroyed) return this.gameState;
-      let gs = this.gameState;
-      // W1: a final-blow window stops the gate too (a pass here would be Willow's decline).
-      if (gs.winner || finalBlowStriker(gs) !== null || gs.combatStep !== 'pre-damage' || gs.pendingDamageChoice) return gs;
-
-      if (gs.stack.length > 0) {
-        await this.driveStackPriority();
-        // The stack window reset priority, so the gate starts over: the pass that
-        // resolved the stack at pre-damage reopened the window for the turn player
-        // (master did that here with beginPriorityWindow).
-        this.commit();
-        continue;
-      }
-
-      if (gs.priorityPlayer === BOT_UID) {
-        this.driver!.startPriorityCountdown(BOT_RESPONSE_MS, 'bot');
-        await this.clock.delay(BOT_RESPONSE_MS);
-        this.driver!.clearPriorityCountdown();
-        if (this.isHalted()) continue;
-        gs = this.gameState;
-        if (gs.winner || gs.combatStep !== 'pre-damage' || gs.stack.length > 0) continue;
-        if (this.passPriorityFor(BOT_UID, 'commit')) return this.gameState;
-        continue;
-      }
-
-      const outcome = await this.driver!.awaitPlayerWait('predamage', PLAYER_PRIORITY_MS);
-      gs = this.gameState;
-      if (gs.winner || finalBlowStriker(gs) !== null) return gs;
-      if (outcome === 'acted') continue;
-      if (gs.combatStep !== 'pre-damage' || gs.stack.length > 0) continue;
-      if (gs.priorityPlayer !== myUid) continue;
-      if (this.passPriorityFor(myUid, 'commit')) return this.gameState;
-    }
-    return this.gameState;
-  }
-
   // ── Priority countdown ─────────────────────────────────────────────────────
 
   /**
@@ -929,78 +746,12 @@ export class BotGameScreen {
   // A player who hits zero may get a final-blow window (`state.finalBlow`, see
   // game/finalBlow.ts): on its empty stack only the striker acts, and it keeps
   // priority after each blow until it passes. The engine opens, gates and
-  // decides windows; the screen draws the striker's popup (U1), runs the local
-  // clocks (U3) and drives Willow's part (W1-W3).
+  // decides windows; the screen draws the striker's popup and plays its choice
+  // (U1). Locally Willow's driver runs the clocks (U3) and Willow's part (W1-W3).
 
   /** The viewer's own final-blow window is open on its empty stack: the popup's moment. */
   private isOwnWindowOnEmptyStack(gs: GameState): boolean {
     return finalBlowStriker(gs) === this.viewerUid && gs.stack.length === 0 && !this.matchOver(gs);
-  }
-
-  /** Willow's own final-blow window is open on its empty stack (the live state: Willow's moves are quiet). */
-  private isBotWindowOnEmptyStack(): boolean {
-    const gs = this.ctl.state;
-    return finalBlowStriker(gs) === BOT_UID && gs.stack.length === 0 && !this.matchOver(gs);
-  }
-
-  /**
-   * Locally, an open final-blow window: start whatever it waits on. On its empty
-   * stack the striker decides: the player through the popup and its 30 s wait
-   * (U3), Willow through its strike driver (W2). With blows on the stack, the
-   * one stack loop drives priority for both players (W1). Safe to call again:
-   * each flow runs once.
-   */
-  private armFinalBlowWindow(): void {
-    if (this.online || this.isHalted()) return;
-    const gs = this.gameState;
-    const striker = finalBlowStriker(gs);
-    if (striker === null || this.matchOver(gs)) return;
-    if (gs.stack.length > 0) {
-      if (!this.stackLoopRunning) void this.driveStackPriority();
-      return;
-    }
-    if (striker === this.viewerUid) void this.awaitOwnFinalBlow();
-    else void this.botFinalBlow();
-  }
-
-  /**
-   * U3: the player's own window on its empty stack. The popup holds the choices
-   * and the action bar is empty; this wait is the 30 s clock. When it runs out,
-   * the player's own timeout is claimed, whose default (the striker's pass)
-   * declines. A pass declines too, though nothing on screen offers one here.
-   */
-  private async awaitOwnFinalBlow(): Promise<void> {
-    if (this.online || this.driver!.isWaitingFor('finalBlow')) return;
-    const outcome = await this.driver!.awaitPlayerWait('finalBlow', PLAYER_PRIORITY_MS);
-    if (outcome === 'acted' || this.isHalted() || !this.isOwnWindowOnEmptyStack(this.gameState)) return;
-    this.act(outcome === 'timeout' ? { t: 'claimTimeout' } : { t: 'passPriority' });
-  }
-
-  /**
-   * W2: Willow hit zero and its own window is open on an empty stack. After its
-   * usual think delay it plays chooseFinalBlow's plan whole (harvests, then
-   * casts: quiet moves, one commit), and the stack loop takes over, which
-   * passes for it. No plan, or no blow made it onto the stack: Willow passes,
-   * which declines. Fixed rules, so nothing is recorded (W5).
-   */
-  private async botFinalBlow(): Promise<void> {
-    if (this.online || this.botStrikeRunning) return;
-    this.botStrikeRunning = true;
-    try {
-      this.driver!.startPriorityCountdown(BOT_RESPONSE_MS, 'bot');
-      await this.clock.delay(BOT_RESPONSE_MS);
-      this.driver!.clearPriorityCountdown();
-      // Halted meanwhile: resumeAfterHalt starts the driver again.
-      if (this.isHalted() || !this.isBotWindowOnEmptyStack()) return;
-      const plan = chooseFinalBlow(this.ctl.state, BOT_UID);
-      if (!plan || !this.driver!.botPlayBlows(plan)) {
-        if (this.isBotWindowOnEmptyStack() && !this.actAs(BOT_UID, { t: 'passPriority' }, 'set')) this.commit();
-        return;
-      }
-    } finally {
-      this.botStrikeRunning = false;
-    }
-    void this.driveStackPriority();
   }
 
   /**
@@ -2257,7 +2008,7 @@ export class BotGameScreen {
         this.driver?.haltPlayerWaitClock();
         this.driver?.clearPriorityCountdown();
       } else {
-        this.resumeAfterHalt();
+        this.driver?.resumeAfterHalt();
       }
       this.render();
     });
@@ -2347,7 +2098,7 @@ export class BotGameScreen {
       this.phaseBreakpoint = null;
       this.showBreakpointPicker = false;
       this.render();
-      this.resumeAfterHalt();
+      this.driver?.resumeAfterHalt();
     });
     this.container.querySelector('#btn-bp-close')?.addEventListener('click', () => {
       this.showBreakpointPicker = false;
@@ -2364,13 +2115,13 @@ export class BotGameScreen {
     this.container.querySelector('#btn-bp-hit-continue')?.addEventListener('click', () => {
       this.breakpointHitPhase = null;
       this.render();
-      this.resumeAfterHalt();
+      this.driver?.resumeAfterHalt();
     });
     this.container.querySelector('#btn-bp-hit-clear')?.addEventListener('click', () => {
       this.breakpointHitPhase = null;
       this.phaseBreakpoint = null;
       this.render();
-      this.resumeAfterHalt();
+      this.driver?.resumeAfterHalt();
     });
 
     // Pause overlay — open settings
@@ -2894,14 +2645,14 @@ export class BotGameScreen {
     // the step. In a window only the priority holder passes: with blows on the
     // stack the reducer refuses anyone else's pass, with a toast (the defender's
     // while the striker holds priority over its blow, E6).
-    if (this.online) {
+    if (!this.driver) {
       if (gs.priorityPlayer === myUid || (striker === null && this.isDefendingBlocks(gs))) this.act({ t: 'passPriority' });
       return;
     }
 
     // A window is open and being awaited (stack response, blocks, or pre-damage) —
     // the driving loop records the pass and decides the outcome.
-    if (this.driver?.playerWait) {
+    if (this.driver.playerWait) {
       this.driver.settlePlayerWait('passed');
       return;
     }
@@ -2912,7 +2663,7 @@ export class BotGameScreen {
     if (gs.stack.length > 0) {
       // No loop is running (e.g. the player passed the instant the stack appeared) —
       // record the pass and start the loop, which picks up from the recorded state.
-      if (!this.passPriorityFor(myUid, 'set')) void this.driveStackPriority();
+      if (!this.driver.passPriorityFor(myUid, 'set')) void this.driver.driveStackPriority();
       return;
     }
 
@@ -2921,7 +2672,7 @@ export class BotGameScreen {
     // Pre-damage is a two-pass window like any other: pass, let the bot pass, then
     // damage resolves.
     if (gs.combatStep === 'pre-damage') {
-      if (!this.passPriorityFor(myUid, 'set')) this.driver!.botAutoPassPriority();
+      if (!this.driver.passPriorityFor(myUid, 'set')) this.driver.botAutoPassPriority();
       return;
     }
 
