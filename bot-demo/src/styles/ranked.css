@@ -1,0 +1,34 @@
+/* Ranked in the lobby (screens/lobby/RankedPanel.ts). Every class starts with .ranked-, so no
+   other screen changes. Buttons are at least 44px high, text at least 11px. */
+
+.ranked-panel { flex: none; }
+.ranked-panel .ranked-content { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 12px 14px; overflow: visible; }
+
+/* ── The card ────────────────────────────────────────────────────────────────── */
+
+.ranked-card { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; background: var(--bg3); border: 1px solid var(--border-bright); }
+.ranked-card-label { font-size: 11px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 1px; }
+.ranked-card-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.ranked-rating { font-family: 'Press Start 2P', monospace; font-size: 18px; line-height: 1.4; color: var(--gold); text-shadow: var(--pixel-shadow); font-variant-numeric: tabular-nums; }
+.ranked-title { font-size: 13px; color: var(--purple-bright); text-transform: uppercase; letter-spacing: 1px; }
+.ranked-line { font-size: 13px; line-height: 1.4; color: var(--text); overflow-wrap: anywhere; }
+.ranked-line[hidden] { display: none; }
+.ranked-placement { color: var(--cyan); }
+
+/* ── The button and what it says ─────────────────────────────────────────────── */
+
+.ranked-action { flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.ranked-panel .ranked-play-btn { min-height: 44px; max-width: 100%; padding: 10px 22px; font-size: 13px; line-height: 1.4; white-space: normal; text-align: left; overflow-wrap: anywhere; }
+/* Disabled, it says what stands in the way: it must stay readable. */
+.ranked-panel .ranked-play-btn:disabled { opacity: 1; color: var(--text-dim); border-color: var(--border); background: var(--bg3); text-transform: none; letter-spacing: 0; }
+.ranked-panel .ranked-play-btn:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.ranked-note { font-size: 13px; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
+.ranked-note.is-stakes { font-size: 15px; color: var(--gold); }
+.ranked-note[hidden], .ranked-error[hidden] { display: none; }
+.ranked-error { max-width: 100%; padding: 8px 12px; font-size: 13px; line-height: 1.5; color: #ff8099; background: #1a0008; border: 1px solid var(--red); overflow-wrap: anywhere; }
+
+@media (max-width: 480px) {
+  .ranked-panel .ranked-content { padding: 10px; }
+  .ranked-action { align-items: stretch; }
+  .ranked-panel .ranked-play-btn { text-align: center; }
+}
