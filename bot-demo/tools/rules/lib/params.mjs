@@ -116,6 +116,8 @@ export function rulesParams(limits = C.LIMITS, rings = S.RINGS) {
       reportResults: [...S.REPORT_RESULTS],
       modActs: [...S.MOD_ACTS],
     }),
+    /** No username key begins with this: it would look like a guest's name. */
+    guestPrefix: C.USERNAME_GUEST_PREFIX,
     /** The fields a report of each kind, and a log entry of each act, carries beside the common ones. */
     reportFields: S.REPORT_FIELDS,
     modActFields: S.MOD_ACT_FIELDS,
