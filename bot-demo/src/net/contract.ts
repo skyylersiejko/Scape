@@ -49,7 +49,7 @@ export interface Limits {
   readonly noShowMs: number;
   /** After the later commit: a revealed player may claim 'noreveal'. */
   readonly revealMs: number;
-  /** After the later reveal: Ancient pick window; then 'noancient' (no contest). */
+  /** After the later reveal: Ancient pick window; then 'noancient' (a void in casual, a forfeit in ranked). */
   readonly ancientMs: number;
   /**
    * Unused since protocol version 2 (it was the confirmation window while the
@@ -699,7 +699,7 @@ export interface LbRow {
   r: number;
   n: string;
 }
-/** wallet/{uid}: SP, the UTC day of the last first-win bonus (0: never), the last applied match. */
+/** wallet/{uid}: SP, the UTC day of the last ranked win (0: none yet), the last applied match. */
 export interface WalletRow {
   sp: number;
   fw: number;
@@ -1342,8 +1342,8 @@ export function rankedPairUpdate(p: RankedPairInput, ts: ServerStamp): Record<st
 
 /**
  * The locks a ranked update deletes along with its writes. Deleting a lock that
- * is already gone, or that names a newer match, makes the rules refuse the whole
- * update, so every caller has to say what it knows.
+ * names a newer match makes the rules refuse the whole update (one that is gone
+ * already may be deleted), so every caller has to say what it knows.
  */
 export interface LockClears {
   /**
