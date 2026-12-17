@@ -781,10 +781,13 @@
     "mod": {
       "s": {
         ".read": "auth != null && (root.child('admins/' + auth.uid).val() === true || root.child('mods/' + auth.uid).val() === true)",
+        ".indexOn": [
+          "mu"
+        ],
         "$uid": {
           ".read": "auth != null && auth.uid === $uid",
-          ".write": "auth != null && (root.child('admins/' + auth.uid).val() === true || root.child('mods/' + auth.uid).val() === true) && newData.exists() && $uid !== auth.uid && root.child('admins/' + $uid).val() !== true && (root.child('admins/' + auth.uid).val() === true || root.child('mods/' + $uid).val() !== true) && newData.child('log').isString() && newData.child('log').val().matches(/^[-0-9A-Za-z_]{20}$/) && !root.child('mod/log/' + newData.child('log').val()).exists() && newData.parent().parent().parent().child('mod/log/' + newData.child('log').val() + '/by').val() === auth.uid && newData.parent().parent().parent().child('mod/log/' + newData.child('log').val() + '/act').val() === ((newData.child('mu').val() === now) ? 'unmute' : 'mute') && newData.parent().parent().parent().child('mod/log/' + newData.child('log').val() + '/tgt').val() === $uid && newData.parent().parent().parent().child('mod/log/' + newData.child('log').val() + '/mu').val() === newData.child('mu').val()",
-          ".validate": "newData.hasChildren(['mu', 'why', 'at', 'log'])",
+          ".write": "auth != null && (root.child('admins/' + auth.uid).val() === true || root.child('mods/' + auth.uid).val() === true) && newData.exists() && $uid !== auth.uid && root.child('admins/' + $uid).val() !== true && (root.child('admins/' + auth.uid).val() === true || root.child('mods/' + $uid).val() !== true) && newData.child('log').isString() && newData.child('log').val().matches(/^[-0-9A-Za-z_]{20}$/) && !root.child('mod/log/' + newData.child('log').val()).exists() && newData.parent().parent().parent().child('mod/log/' + newData.child('log').val() + '/by').val() === auth.uid && newData.parent().parent().parent().child('mod/log/' + newData.child('log').val() + '/act').val() === ((newData.child('mu').val() === now) ? 'unmute' : 'mute') && newData.parent().parent().parent().child('mod/log/' + newData.child('log').val() + '/tgt').val() === $uid && newData.parent().parent().parent().child('mod/log/' + newData.child('log').val() + '/mu').val() === newData.child('mu').val() && newData.parent().parent().parent().child('mod/log/' + newData.child('log').val() + '/why').val() === newData.child('why').val()",
+          ".validate": "newData.hasChildren(['mu', 'why', 'at', 'log']) && newData.child('mu').isNumber() && newData.child('mu').val() >= now && newData.child('at').val() === now",
           "mu": {
             ".validate": "newData.isNumber() && newData.val() >= now"
           },
@@ -795,7 +798,7 @@
             ".validate": "newData.val() === now"
           },
           "log": {
-            ".validate": "newData.isString() && newData.val().length <= 32"
+            ".validate": "newData.isString()"
           },
           "$other": {
             ".validate": false
@@ -804,10 +807,13 @@
       },
       "rb": {
         ".read": "auth != null && (root.child('admins/' + auth.uid).val() === true || root.child('mods/' + auth.uid).val() === true)",
+        ".indexOn": [
+          "until"
+        ],
         "$uid": {
           ".read": "auth != null && auth.uid === $uid",
-          ".write": "auth != null && root.child('admins/' + auth.uid).val() === true && newData.exists() && $uid !== auth.uid && newData.child('log').isString() && newData.child('log').val().matches(/^[-0-9A-Za-z_]{20}$/) && !root.child('mod/log/' + newData.child('log').val()).exists() && newData.parent().parent().parent().child('mod/log/' + newData.child('log').val() + '/by').val() === auth.uid && newData.parent().parent().parent().child('mod/log/' + newData.child('log').val() + '/act').val() === 'rban' && newData.parent().parent().parent().child('mod/log/' + newData.child('log').val() + '/tgt').val() === $uid && newData.parent().parent().parent().child('mod/log/' + newData.child('log').val() + '/until').val() === newData.child('until').val()",
-          ".validate": "newData.hasChildren(['until', 'why', 'at', 'log'])",
+          ".write": "auth != null && root.child('admins/' + auth.uid).val() === true && newData.exists() && $uid !== auth.uid && newData.child('log').isString() && newData.child('log').val().matches(/^[-0-9A-Za-z_]{20}$/) && !root.child('mod/log/' + newData.child('log').val()).exists() && newData.parent().parent().parent().child('mod/log/' + newData.child('log').val() + '/by').val() === auth.uid && newData.parent().parent().parent().child('mod/log/' + newData.child('log').val() + '/act').val() === 'rban' && newData.parent().parent().parent().child('mod/log/' + newData.child('log').val() + '/tgt').val() === $uid && newData.parent().parent().parent().child('mod/log/' + newData.child('log').val() + '/until').val() === newData.child('until').val() && newData.parent().parent().parent().child('mod/log/' + newData.child('log').val() + '/why').val() === newData.child('why').val()",
+          ".validate": "newData.hasChildren(['until', 'why', 'at', 'log']) && newData.child('until').isNumber() && newData.child('until').val() >= now && newData.child('at').val() === now",
           "until": {
             ".validate": "newData.isNumber() && newData.val() >= now"
           },
@@ -818,7 +824,7 @@
             ".validate": "newData.val() === now"
           },
           "log": {
-            ".validate": "newData.isString() && newData.val().length <= 32"
+            ".validate": "newData.isString()"
           },
           "$other": {
             ".validate": false
@@ -897,7 +903,7 @@
         ],
         "$id": {
           ".write": "auth != null && (root.child('admins/' + auth.uid).val() === true || root.child('mods/' + auth.uid).val() === true) && !data.exists() && newData.exists() && (root.child('admins/' + auth.uid).val() === true || newData.child('act').val() === 'mute' || newData.child('act').val() === 'unmute' || newData.child('act').val() === 'del')",
-          ".validate": "newData.hasChildren(['by', 'act', 'tgt', 'at']) && ((newData.child('act').val() === 'del') ? (newData.child('s').isNumber() && $id === 'g' + newData.child('s').val() && newData.child('slot').val() === 'k' + (newData.child('s').val() % 500) && root.child('chat/g/m/' + newData.child('slot').val() + '/s').val() === newData.child('s').val() && root.child('chat/g/m/' + newData.child('slot').val() + '/by').val() === newData.child('tgt').val() && root.child('chat/g/m/' + newData.child('slot').val() + '/t').val() === newData.child('q').val() && !newData.parent().parent().parent().child('chat/g/m/' + newData.child('slot').val()).exists()) : $id.matches(/^[-0-9A-Za-z_]{20}$/))",
+          ".validate": "newData.hasChildren(['by', 'act', 'tgt', 'at']) && newData.child('tgt').isString() && ((newData.child('act').val() === 'del' && newData.hasChildren(['s', 'slot', 'q']) && !newData.hasChild('mu') && !newData.hasChild('why') && !newData.hasChild('w') && !newData.hasChild('n') && !newData.hasChild('until') && !newData.hasChild('v') && newData.child('s').isNumber() && $id === 'g' + newData.child('s').val() && newData.child('slot').val() === 'k' + (newData.child('s').val() % 500) && root.child('chat/g/m/' + newData.child('slot').val() + '/s').val() === newData.child('s').val() && root.child('chat/g/m/' + newData.child('slot').val() + '/by').val() === newData.child('tgt').val() && root.child('chat/g/m/' + newData.child('slot').val() + '/t').val() === newData.child('q').val() && !newData.parent().parent().parent().child('chat/g/m/' + newData.child('slot').val()).exists()) || ($id.matches(/^[-0-9A-Za-z_]{20}$/) && !$id.beginsWith('g') && ((newData.child('act').val() === 'mute' && newData.hasChildren(['mu', 'why']) && !newData.hasChild('s') && !newData.hasChild('slot') && !newData.hasChild('q') && !newData.hasChild('w') && !newData.hasChild('n') && !newData.hasChild('until') && !newData.hasChild('v') && newData.child('tgt').val().matches(/^[A-Za-z0-9]{1,128}$/) && newData.child('mu').val() !== now && newData.parent().parent().parent().child('mod/s/' + newData.child('tgt').val() + '/log').val() === $id && newData.parent().parent().parent().child('mod/s/' + newData.child('tgt').val() + '/mu').val() === newData.child('mu').val() && newData.parent().parent().parent().child('mod/s/' + newData.child('tgt').val() + '/why').val() === newData.child('why').val()) || (newData.child('act').val() === 'unmute' && newData.hasChildren(['mu', 'why']) && !newData.hasChild('s') && !newData.hasChild('slot') && !newData.hasChild('q') && !newData.hasChild('w') && !newData.hasChild('n') && !newData.hasChild('until') && !newData.hasChild('v') && newData.child('tgt').val().matches(/^[A-Za-z0-9]{1,128}$/) && newData.child('mu').val() === now && newData.parent().parent().parent().child('mod/s/' + newData.child('tgt').val() + '/log').val() === $id && newData.parent().parent().parent().child('mod/s/' + newData.child('tgt').val() + '/mu').val() === newData.child('mu').val() && newData.parent().parent().parent().child('mod/s/' + newData.child('tgt').val() + '/why').val() === newData.child('why').val()) || (newData.child('act').val() === 'ruling' && newData.hasChildren(['w']) && !newData.hasChild('mu') && !newData.hasChild('why') && !newData.hasChild('s') && !newData.hasChild('slot') && !newData.hasChild('q') && !newData.hasChild('n') && !newData.hasChild('until') && !newData.hasChild('v') && newData.child('tgt').val().matches(/^[-0-9A-Za-z_]{20}$/) && newData.parent().parent().parent().child('matches/' + newData.child('tgt').val() + '/result/ruling' + '/log').val() === $id && newData.parent().parent().parent().child('matches/' + newData.child('tgt').val() + '/result/ruling' + '/w').val() === newData.child('w').val()) || (newData.child('act').val() === 'review' && !newData.hasChild('mu') && !newData.hasChild('why') && !newData.hasChild('s') && !newData.hasChild('slot') && !newData.hasChild('q') && !newData.hasChild('w') && !newData.hasChild('n') && !newData.hasChild('until') && !newData.hasChild('v') && newData.child('tgt').val().matches(/^[-0-9A-Za-z_]{20}_[A-Za-z0-9]{1,128}$/) && newData.parent().parent().parent().child('mod/disputes/' + newData.child('tgt').val() + '/rv' + '/log').val() === $id) || (newData.child('act').val() === 'dz' && newData.hasChildren(['n']) && !newData.hasChild('mu') && !newData.hasChild('why') && !newData.hasChild('s') && !newData.hasChild('slot') && !newData.hasChild('q') && !newData.hasChild('w') && !newData.hasChild('until') && !newData.hasChild('v') && newData.child('tgt').val().matches(/^[A-Za-z0-9]{1,128}$/) && newData.parent().parent().parent().child('rk/dz/' + newData.child('tgt').val() + '/log').val() === $id && newData.parent().parent().parent().child('rk/dz/' + newData.child('tgt').val() + '/n').val() === newData.child('n').val()) || (newData.child('act').val() === 'rban' && newData.hasChildren(['until', 'why']) && !newData.hasChild('mu') && !newData.hasChild('s') && !newData.hasChild('slot') && !newData.hasChild('q') && !newData.hasChild('w') && !newData.hasChild('n') && !newData.hasChild('v') && newData.child('tgt').val().matches(/^[A-Za-z0-9]{1,128}$/) && newData.parent().parent().parent().child('mod/rb/' + newData.child('tgt').val() + '/log').val() === $id && newData.parent().parent().parent().child('mod/rb/' + newData.child('tgt').val() + '/until').val() === newData.child('until').val() && newData.parent().parent().parent().child('mod/rb/' + newData.child('tgt').val() + '/why').val() === newData.child('why').val()) || (newData.child('act').val() === 'flag' && newData.hasChildren(['v']) && !newData.hasChild('mu') && !newData.hasChild('why') && !newData.hasChild('s') && !newData.hasChild('slot') && !newData.hasChild('q') && !newData.hasChild('w') && !newData.hasChild('n') && !newData.hasChild('until') && newData.child('tgt').val().matches(/^(ranked|chat|dm|chatRead)$/) && newData.parent().parent().parent().child('config/flags/' + newData.child('tgt').val()).val() === newData.child('v').val()))))",
           "by": {
             ".validate": "newData.val() === auth.uid"
           },
@@ -905,7 +911,7 @@
             ".validate": "newData.isString() && newData.val().matches(/^(mute|unmute|del|ruling|review|dz|rban|flag)$/)"
           },
           "tgt": {
-            ".validate": "newData.isString() && newData.val().length <= 160"
+            ".validate": "newData.isString()"
           },
           "at": {
             ".validate": "newData.val() === now"
@@ -916,26 +922,26 @@
           "until": {
             ".validate": "newData.isNumber()"
           },
-          "n": {
-            ".validate": "newData.isNumber()"
+          "why": {
+            ".validate": "newData.isString() && newData.val().length <= 200"
           },
           "s": {
             ".validate": "newData.isNumber()"
           },
-          "w": {
-            ".validate": "newData.isString() && newData.val().length <= 128"
-          },
           "slot": {
-            ".validate": "newData.isString() && newData.val().length <= 4"
+            ".validate": "newData.isString()"
           },
           "q": {
             ".validate": "newData.isString() && newData.val().length <= 500"
           },
-          "note": {
-            ".validate": "newData.isString() && newData.val().length <= 200"
+          "w": {
+            ".validate": "newData.isString() && newData.val().length <= 128"
           },
-          "r": {
-            ".validate": "newData.isString() && newData.val().matches(/^(upheld|rejected|engine|unclear)$/)"
+          "n": {
+            ".validate": "newData.isNumber()"
+          },
+          "v": {
+            ".validate": "(newData.isBoolean() || (newData.isString() && newData.val().matches(/^(all|accounts|none)$/)))"
           },
           "$other": {
             ".validate": false

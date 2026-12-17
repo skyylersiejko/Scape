@@ -1,18 +1,43 @@
 // Moderation: mod/s (mutes), mod/rb (ranked bans), mod/reports and mod/log.
 // SOCIAL.md §4.8-§4.10. mod/disputes is in disputes.mjs.
-import { ADMIN, AUTH, BUMPED, IS_ME, IS_NOW, IS_NUMBER, LOGGED, MID, NAME, NEW, NR, OTHER_FALSE, POSTER, SLOT, STAFF, STRING, UID, and, enumCheck, or, queryLast, re, tern } from './expr.mjs';
+import { ADMIN, AUTH, BUMPED, CFG_AT, IS_ME, IS_NOW, IS_NUMBER, LOGGED, MID, NAME, NEW, NR, OTHER_FALSE, POSTER, SLOT, STAFF, STRING, UID, and, enumCheck, oneOf, or, queryLast, re, tern } from './expr.mjs';
 
 export function modRules(p) {
   return { s: mutesRules(p), rb: rankedBansRules(p), reports: reportsRules(p), log: logRules(p) };
 }
 
-/** An end of now or later: lifting a mute or a ban early writes now. */
-const END = Object.freeze({ '.validate': 'newData.isNumber() && newData.val() >= now' });
+/**
+ * The fields of a row whose kind decides them: all of `table[kind]`, and none of
+ * the others that the table knows. What no kind has is refused by $other.
+ */
+function exactly(table, kind) {
+  const own = table[kind];
+  const others = [...new Set(Object.values(table).flat())].filter((f) => !own.includes(f));
+  return and(own.length ? `newData.hasChildren([${own.map((f) => `'${f}'`).join(', ')}])` : '', ...others.map((f) => `!newData.hasChild('${f}')`));
+}
+
+/**
+ * The row of a sanction: until `end`, why, since when, and the id of the log entry
+ * of the act that wrote it. The next act on the same player writes over it, so end
+ * and time are on the row too; LOGGED() checks the other two there.
+ */
+function sanctionRow(p, end) {
+  const END = '>= now'; // lifting a sanction early writes now
+  return {
+    '.validate': and(`newData.hasChildren(['${end}', 'why', 'at', 'log'])`, `newData.child('${end}').isNumber()`, `${NEW(end)} ${END}`, `${NEW('at')} === now`),
+    [end]: { '.validate': `newData.isNumber() && newData.val() ${END}` },
+    why: STRING(p.maxLen.note),
+    at: IS_NOW,
+    log: { '.validate': 'newData.isString()' },
+    $other: OTHER_FALSE,
+  };
+}
 
 /** mod/s/{uid} = {mu, why, at, log}: muted until mu. Staff, with a log entry; only an admin mutes a mod, nobody an admin. */
 function mutesRules(p) {
   return {
     '.read': and(AUTH, STAFF),
+    '.indexOn': ['mu'],
     $uid: {
       '.read': and(AUTH, 'auth.uid === $uid'),
       '.write': and(
@@ -22,14 +47,9 @@ function mutesRules(p) {
         '$uid !== auth.uid',
         "root.child('admins/' + $uid).val() !== true",
         or(ADMIN, "root.child('mods/' + $uid).val() !== true"),
-        LOGGED(3, tern(`${NEW('mu')} === now`, "'unmute'", "'mute'"), '$uid', 'mu'),
+        LOGGED(3, tern(`${NEW('mu')} === now`, "'unmute'", "'mute'"), '$uid', 'mu', 'why'),
       ),
-      '.validate': "newData.hasChildren(['mu', 'why', 'at', 'log'])",
-      mu: END,
-      why: STRING(p.maxLen.note),
-      at: IS_NOW,
-      log: STRING(32),
-      $other: OTHER_FALSE,
+      ...sanctionRow(p, 'mu'),
     },
   };
 }
@@ -38,15 +58,11 @@ function mutesRules(p) {
 function rankedBansRules(p) {
   return {
     '.read': and(AUTH, STAFF),
+    '.indexOn': ['until'],
     $uid: {
       '.read': and(AUTH, 'auth.uid === $uid'),
-      '.write': and(AUTH, ADMIN, 'newData.exists()', '$uid !== auth.uid', LOGGED(3, "'rban'", '$uid', 'until')),
-      '.validate': "newData.hasChildren(['until', 'why', 'at', 'log'])",
-      until: END,
-      why: STRING(p.maxLen.note),
-      at: IS_NOW,
-      log: STRING(32),
-      $other: OTHER_FALSE,
+      '.write': and(AUTH, ADMIN, 'newData.exists()', '$uid !== auth.uid', LOGGED(3, "'rban'", '$uid', 'until', 'why')),
+      ...sanctionRow(p, 'until'),
     },
   };
 }
@@ -136,41 +152,73 @@ function reportsRules(p) {
   };
 }
 
+/** What mods may log. Everything else is for admins. */
+const ACTS_OF_MODS = ['mute', 'unmute', 'del'];
+
 /**
- * mod/log/{id} = {by, act, tgt, at} and the fields of its act: append-only. The
- * deletion of lobby message s is g{s}, with the text it removed.
+ * mod/log/{id} = {by, act, tgt, at} and exactly the fields of its act: written
+ * once, in the update that does what it says. The act's own rule asks for a new
+ * entry (LOGGED) and the entry asks for the act, so the log has every act and
+ * nothing that didn't happen. One exception: a switch is a bare value that can't
+ * name an entry, so the entry of a flip is checked, but can't be demanded.
  */
 function logRules(p) {
+  const TGT = NEW('tgt');
   const ACT = (a) => `${NEW('act')} === '${a}'`;
-  const slot = (tree, f) => `${tree}.child('chat/g/m/' + ${NEW('slot')}${f ? ` + '/${f}'` : ''})`;
-  const DEL = and(
+  const about = (format) => `${TGT}.matches(${format})`;
+  /** The row that the act writes names this entry as its log, and both have the same values. */
+  const wrote = (row, ...same) => {
+    const after = (f) => `${NR(3)}.child(${row} + '/${f}').val()`;
+    return and(`${after('log')} === $id`, ...same.map((f) => `${after(f)} === ${NEW(f)}`));
+  };
+  const muted = wrote(`'mod/s/' + ${TGT}`, 'mu', 'why');
+  const slot = `'chat/g/m/' + ${NEW('slot')}`;
+  const stored = (f) => `root.child(${slot} + '/${f}').val()`;
+
+  /** The ids g1, g2, … belong to the deletions of these messages, so nobody can take one in advance. */
+  const PUSH_ID = and(`$id.matches(${MID})`, "!$id.beginsWith('g')");
+  const DELETION = and(
     "newData.child('s').isNumber()",
     `$id === 'g' + ${NEW('s')}`,
     `${NEW('slot')} === ${SLOT(NEW('s'), p.rings.lobby)}`,
-    `${slot('root', 's')}.val() === ${NEW('s')}`,
-    `${slot('root', 'by')}.val() === ${NEW('tgt')}`,
-    `${slot('root', 't')}.val() === ${NEW('q')}`,
-    `!${slot(NR(3), '')}.exists()`,
+    `${stored('s')} === ${NEW('s')}`,
+    `${stored('by')} === ${TGT}`,
+    `${stored('t')} === ${NEW('q')}`,
+    `!${NR(3)}.child(${slot}).exists()`,
   );
+  const acts = {
+    mute: and(about(UID), `${NEW('mu')} !== now`, muted),
+    unmute: and(about(UID), `${NEW('mu')} === now`, muted),
+    ruling: and(about(MID), wrote(`'matches/' + ${TGT} + '/result/ruling'`, 'w')),
+    review: and(about(re(p.re.disputeKey)), wrote(`'mod/disputes/' + ${TGT} + '/rv'`)),
+    dz: and(about(UID), wrote(`'rk/dz/' + ${TGT}`, 'n')),
+    rban: and(about(UID), wrote(`'mod/rb/' + ${TGT}`, 'until', 'why')),
+    flag: and(about(oneOf(p.vocab.configFlags)), `${CFG_AT('flags/', TGT, '', NR(3))}.val() === ${NEW('v')}`),
+  };
+  const entry = (act, check) => and(ACT(act), exactly(p.modActFields, act), check);
   return {
     '.read': and(AUTH, STAFF, queryLast('at', p.caps.modlog)),
     '.indexOn': ['at'],
     $id: {
-      '.write': and(AUTH, STAFF, '!data.exists()', 'newData.exists()', or(ADMIN, ACT('mute'), ACT('unmute'), ACT('del'))),
-      '.validate': and("newData.hasChildren(['by', 'act', 'tgt', 'at'])", tern(ACT('del'), DEL, `$id.matches(${MID})`)),
+      '.write': and(AUTH, STAFF, '!data.exists()', 'newData.exists()', or(ADMIN, ...ACTS_OF_MODS.map(ACT))),
+      '.validate': and(
+        "newData.hasChildren(['by', 'act', 'tgt', 'at'])",
+        "newData.child('tgt').isString()",
+        or(entry('del', DELETION), and(PUSH_ID, or(...Object.entries(acts).map(([act, check]) => entry(act, check))))),
+      ),
       by: IS_ME,
       act: { '.validate': enumCheck(p.vocab.modActs) },
-      tgt: STRING(160),
+      tgt: { '.validate': 'newData.isString()' },
       at: IS_NOW,
       mu: IS_NUMBER,
       until: IS_NUMBER,
-      n: IS_NUMBER,
+      why: STRING(p.maxLen.note),
       s: IS_NUMBER,
-      w: STRING(128),
-      slot: STRING(4),
+      slot: { '.validate': 'newData.isString()' },
       q: STRING(p.maxLen.text),
-      note: STRING(p.maxLen.rulingNote),
-      r: { '.validate': enumCheck(p.vocab.disputeReviews) },
+      w: STRING(128), // a uid, or nothing
+      n: IS_NUMBER,
+      v: { '.validate': or('newData.isBoolean()', enumCheck(p.vocab.chatReadModes)) },
       $other: OTHER_FALSE,
     },
   };
