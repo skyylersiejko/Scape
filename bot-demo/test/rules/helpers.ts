@@ -53,6 +53,8 @@ export const V = PROTOCOL_VERSION;
 export const SKEW = 1000;
 
 export type Db = ReturnType<RulesTestContext['database']>;
+/** Each client's way to read its database as the owner: upd() needs it. */
+const ownerRead = new WeakMap<Db, Suite['get']>();
 
 /** What an account's token says. */
 export interface Token {
@@ -130,9 +132,15 @@ export async function openSuite(name: string, limits: Limits = L, rings: Rings =
   await owner('PUT', '', null);
   const put = async (path: string, value: unknown) => void (await owner('PUT', path, value));
   const patch = async (updates: Record<string, unknown>) => void (await owner('PATCH', '', updates));
-  const asGuest = (uid: string) => env.authenticatedContext(uid, { firebase: { sign_in_provider: 'anonymous' } }).database();
+  const get = (path: string) => owner('GET', path);
+  const clientOf = (context: RulesTestContext) => {
+    const db = context.database();
+    ownerRead.set(db, get);
+    return db;
+  };
+  const asGuest = (uid: string) => clientOf(env.authenticatedContext(uid, { firebase: { sign_in_provider: 'anonymous' } }));
   const asAccount = (uid: string, { verified = true, email = addressOf(uid) }: Token = {}) =>
-    env.authenticatedContext(uid, { ...(email === null ? {} : { email }), email_verified: verified, firebase: { sign_in_provider: 'password' } }).database();
+    clientOf(env.authenticatedContext(uid, { ...(email === null ? {} : { email }), email_verified: verified, firebase: { sign_in_provider: 'password' } }));
   const asStaff = (list: 'admins' | 'mods') => async (uid: string) => {
     await put(`${list}/${uid}`, true);
     return asAccount(uid);
@@ -145,7 +153,7 @@ export async function openSuite(name: string, limits: Limits = L, rings: Rings =
     asAccount,
     asAdmin: asStaff('admins'),
     asMod: asStaff('mods'),
-    anon: () => env.unauthenticatedContext().database(),
+    anon: () => clientOf(env.unauthenticatedContext()),
     seedConfig: async () => {
       await put('config', testConfig());
       await patch(launchSeed());
@@ -158,7 +166,7 @@ export async function openSuite(name: string, limits: Limits = L, rings: Rings =
     },
     put,
     patch,
-    get: (path) => owner('GET', path),
+    get,
     close: async () => {
       await env.cleanup();
     },
@@ -234,7 +242,7 @@ export function matchNode(s: MatchSeed): Record<string, any> {
     setup.anc = { [s.a]: { d: ANC_A, at: at('picked') }, [s.b]: { d: ANC_B, at: at('picked') } };
   }
   if (Object.keys(setup).length) node.setup = setup;
-  if (upTo('started')) node.head = { seq: 0, by: s.a, at: at('started'), toAct: s.toAct ?? s.a, h: dig('start') };
+  if (upTo('started')) node.head = { seq: 0, by: s.a, at: at('started'), toAct: s.toAct ?? s.a, h: dig('start'), na: 0, nb: 0, ws: at('started') };
   if (s.presence) {
     node.presence = {};
     for (const who of ['a', 'b'] as const) {
@@ -265,6 +273,21 @@ export interface MoveOpts {
   key?: string;
   headBy?: string;
   claim?: Record<string, unknown>;
+  /** The head's counters. Left out, they are the right ones: see upd(). */
+  na?: unknown;
+  nb?: unknown;
+  ws?: unknown;
+}
+
+/** A counter of a head: move() doesn't know the head it follows, so upd() works it out. */
+class Counter {
+  constructor(readonly mid: string, readonly by: string, readonly toAct: string, readonly field: 'na' | 'nb' | 'ws') {}
+  /** Counted on from the match as it is stored (CONTRACT.md §4.7). */
+  after({ meta, head }: { meta: { a: string; b: string }; head?: Record<string, any> }): unknown {
+    const old = head ?? { na: 0, nb: 0 };
+    if (this.field === 'ws') return this.toAct === old.toAct ? old.ws : TS;
+    return old[this.field] + (this.by === (this.field === 'na' ? meta.a : meta.b) ? 1 : 0);
+  }
 }
 
 /** The canonical payload for a payload-free action type: {"t":"<t>"}. */
@@ -286,7 +309,14 @@ export function move(mid: string, seq: number, by: string, toAct: string, o: Mov
       at: o.at ?? TS,
       h,
     },
-    [`matches/${mid}/head`]: { seq, by: o.headBy ?? by, at: o.headAt ?? o.at ?? TS, toAct, h: o.headH ?? h },
+    [`matches/${mid}/head`]: {
+      seq,
+      by: o.headBy ?? by,
+      at: o.headAt ?? o.at ?? TS,
+      toAct,
+      h: o.headH ?? h,
+      ...Object.fromEntries((['na', 'nb', 'ws'] as const).map((f) => [f, o[f] === undefined ? new Counter(mid, by, toAct, f) : o[f]])),
+    },
   };
   if (o.claim) out[`matches/${mid}/result/claim`] = o.claim;
   return out;
@@ -297,9 +327,18 @@ export function logClaim(w: string, why: string, by: string, seq: number, h = di
   return { w, why, by, at: TS, seq, h };
 }
 
-/** Root multi-path update. */
-export function upd(db: Db, updates: Record<string, unknown>): Promise<unknown> {
-  return db.ref().update(updates);
+/** Root multi-path update. The counters that move() left open are counted on from the stored head, read right before. */
+export async function upd(db: Db, updates: Record<string, unknown>): Promise<unknown> {
+  const matches = new Map<string, any>();
+  const filled = async (v: unknown): Promise<unknown> => {
+    if (v instanceof Counter) {
+      if (!matches.has(v.mid)) matches.set(v.mid, await ownerRead.get(db)!(`matches/${v.mid}`));
+      return v.after(matches.get(v.mid));
+    }
+    if (!v || typeof v !== 'object' || '.sv' in v) return v;
+    return Object.fromEntries(await Promise.all(Object.entries(v).map(async ([k, x]) => [k, await filled(x)])));
+  };
+  return db.ref().update((await filled(updates)) as Record<string, unknown>);
 }
 
 /** Polls the owner view until fn returns a value, or throws after timeoutMs. */
