@@ -4,7 +4,7 @@
 // ritual zone, the Rituals menu, Last Breath, the landscape sacrifice and the
 // forced discard) now go through the controller and give exactly the state
 // master's engine calls gave.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { CardInstance, GameState } from '../../../src/types';
 import {
   addToRitualZone, cultivate, evolve, getPlayerState, lastBreath, nourish, removeFromRitualZone,
@@ -255,6 +255,43 @@ describe('the local screen', () => {
     expect(ctl.state).toBe(before);
     expect(ctl.state.log).toBe(logBefore);
     expect(q(el, '#notice-toast')!.textContent).toBe('⚠That play is no longer legal — priority moved on.');
+  });
+
+  it('the settings reach Willow\'s model: export, reset and import', async () => {
+    const exported: Blob[] = [];
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((b) => { exported.push(b as Blob); return 'blob:model'; });
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const said: string[] = [];
+    vi.stubGlobal('alert', (m: string) => { said.push(m); });
+    // The file the player picks when the import button opens the file dialog.
+    let picked = '';
+    vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (this: HTMLInputElement) {
+      Object.defineProperty(this, 'files', { value: [new File([picked], 'willow.json')] });
+      this.onchange!(new Event('change'));
+    });
+    onTestFinished(() => { vi.restoreAllMocks(); });
+    /** Open the settings and read how many games Willow has learned from. */
+    const games = (el: HTMLElement) => {
+      click(q(el, '#btn-settings'));
+      return /Games: (\d+)/.exec(q(el, '#settings-overlay')!.textContent!)![1];
+    };
+
+    // A conceded game is one she learns from.
+    const first = open(humanMainPhase()).el;
+    expect(games(first)).toBe('0');
+    click(q(first, '#btn-settings-concede'));
+    screen!.destroy();
+
+    const { el } = open(humanMainPhase());
+    expect(games(el)).toBe('1');
+    click(q(el, '#btn-willow-export'));
+    picked = await exported[0].text();
+    click(q(el, '#btn-willow-reset'));
+    expect(games(el)).toBe('0');
+    click(q(el, '#btn-willow-import'));
+    await vi.waitFor(() => expect(said).toEqual(['Willow model imported successfully!']));
+    expect(games(el)).toBe('1');
   });
 
   it('a hostile log line renders as text', () => {

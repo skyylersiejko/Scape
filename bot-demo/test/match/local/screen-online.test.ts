@@ -3,7 +3,7 @@
 // local timers; the countdown runs from state.deadline on the controller's
 // clock; the viewer's own expired waits go out as claimTimeout; refusals are a
 // toast; the opponent's name is always text.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { GameState } from '../../../src/types';
 import type { GameAction } from '../../../src/game/actions/types';
 import { createInitialGameState, getPlayerState } from '../../../src/game/engine';
@@ -87,6 +87,22 @@ describe('online mode', () => {
     // Their early deadline ran out long ago: claiming it is not this screen's job.
     expect(ctl.acts).toEqual([]);
     expect(ctl.state).toBe(s);
+  });
+
+  it('has no Willow: no driver is made, and her saved model is never read (a local game does both)', () => {
+    const read = vi.spyOn(Object.getPrototypeOf(localStorage) as Storage, 'getItem');
+    const keys = () => read.mock.calls.map(([key]) => key);
+    const driver = () => (screen as unknown as { driver: unknown }).driver;
+    onTestFinished(() => read.mockRestore());
+
+    open(new FakeOnlineController(startedOnline(), A));
+    expect(driver()).toBeNull();
+    expect(keys()).not.toContain('willow_ai_model_v1');
+    screen!.destroy();
+
+    screen = new BotGameScreen(user(A), () => {});
+    expect(driver()).not.toBeNull();
+    expect(keys()).toContain('willow_ai_model_v1');
   });
 
   it('renders the opponent\'s moves as they arrive', () => {
