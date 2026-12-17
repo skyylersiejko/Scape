@@ -1,11 +1,15 @@
-// Guest identity for online play: anonymous Firebase sign-in plus a local display name.
+// Who this page plays as: the Firebase user and the name the others see.
 //
-// The anonymous user is persisted with browserLocalPersistence (see firebase.ts), so a
-// reload keeps the same uid; rejoining a match depends on that. The display name
-// ("Guest-4821", contract.ts GUEST_NAME_RE) is kept in localStorage and published in
-// presence. Tabs of one browser share both, so they are the same player.
+// Without an account that is a guest: an anonymous user plus a display name ("Guest-4821",
+// contract.ts GUEST_NAME_RE) kept in localStorage. With one it is the account's user and
+// its username (profiles/{uid}/n). Making, changing and leaving an account is account.ts.
+//
+// The user is persisted with browserLocalPersistence (see firebase.ts), so a reload keeps
+// the same uid; rejoining a match depends on that. Tabs of one browser share the user and
+// the name, so they are the same player, and a tab that signs in or out changes the player
+// of all the others: see followSignIn().
 
-import { isGuestName } from './contract';
+import { USERNAME_RE, isGuestName, profilePath } from './contract';
 import type { FirebaseClient } from './firebase';
 
 export interface OnlineIdentity {
@@ -25,7 +29,7 @@ export function generateGuestName(random: () => number = secureRandom): string {
   return `Guest-${1000 + Math.floor(unit * 9000)}`;
 }
 
-/** contract.ts isGuestName: GUEST_NAME_RE (Phase 0: every player is an anonymous guest). */
+/** contract.ts isGuestName: GUEST_NAME_RE. */
 export { isGuestName };
 
 // This page's name, used when storage is missing, broken or holds no valid name.
@@ -70,14 +74,19 @@ function writeName(store: NameStore | null, name: string): void {
 export interface EnsureGuestOptions {
   /** Where the guest name lives; localStorage when omitted, null for none. */
   readonly store?: NameStore | null;
+  /** The page to load again when the player changes under it; this one when omitted, null for none. */
+  readonly page?: PlayerPage | null;
 }
+
+/** How long a page waits for an account's username before it goes on under the guest name. */
+export const USERNAME_WAIT_MS = 5000;
 
 const identities = new WeakMap<FirebaseClient, Promise<OnlineIdentity>>();
 
 /**
- * Signs in anonymously on the first online visit and returns the player's uid and
- * guest name. A user restored from persistence is reused, so this never creates a
- * second account for the same browser. Concurrent calls share one sign-in.
+ * Who plays on this page: the user restored from persistence, else a new guest (anonymous
+ * sign-in), so a browser never gets a second user. The name is an account's username, if it
+ * has one, and otherwise the guest name. Concurrent calls share one sign-in.
  */
 export function ensureGuest(client: FirebaseClient, options: EnsureGuestOptions = {}): Promise<OnlineIdentity> {
   let pending = identities.get(client);
@@ -99,8 +108,134 @@ async function signInGuest(client: FirebaseClient, options: EnsureGuestOptions):
   if (!user) {
     user = (await client.sdk.auth.signInAnonymously(client.auth)).user;
   }
-  const store = options.store === undefined ? defaultStore() : options.store;
-  return { uid: user.uid, name: getGuestName(store) };
+  const { uid } = user;
+  // Before anything uses the database: see followSignIn.
+  followSignIn(client, uid, options.page === undefined ? browserPage() : options.page);
+  const guestName = getGuestName(options.store === undefined ? defaultStore() : options.store);
+  const username = user.isAnonymous === false ? await readUsername(client, uid) : null;
+  return { uid, name: username ?? guestName };
+}
+
+/** The account's username; null when it has none, or when no answer came in time (account.ts then sets it later). */
+async function readUsername(client: FirebaseClient, uid: string): Promise<string | null> {
+  const db = client.sdk.database;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), USERNAME_WAIT_MS); });
+  try {
+    const name = await Promise.race([
+      db.get(db.ref(client.db, `${profilePath(uid)}/n`)).then((snap): unknown => snap.val()),
+      late,
+    ]);
+    return typeof name === 'string' && USERNAME_RE.test(name) ? name : null;
+  } catch (error) {
+    console.warn('[scape] your username could not be read:', error);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ── The player changes under a page ───────────────────────────────────────────
+
+/** What followSignIn needs of the page. */
+export interface PlayerPage {
+  /** location.hash */
+  hash(): string;
+  /** False while the tab is in the background. */
+  visible(): boolean;
+  /** Calls `listener` after every change of the hash or the visibility. */
+  onChange(listener: () => void): void;
+  /** Loads the page again at this hash. */
+  reload(hash: string): void;
+}
+
+/** The screens that work without a connection: the start screen and the game against Willow (main.ts). */
+const LOCAL_HASH_RE = /^(?:#?\/?|#\/willow\/?)$/;
+
+/** How long a page that was signed out by another tab waits for that tab's new guest. */
+const NEXT_GUEST_WAIT_MS = 1500;
+
+const changed = new WeakSet<FirebaseClient>();
+const endings = new WeakMap<FirebaseClient, () => void>();
+
+/**
+ * True once somebody else is signed in than the player this page was opened for. The page is
+ * then offline for good, and loads again as soon as it may (followSignIn). Don't take such a
+ * client online again: everything the page holds belongs to the player before.
+ */
+export function playerChanged(client: FirebaseClient): boolean {
+  return changed.has(client);
+}
+
+/**
+ * For the tab that signs in or out itself (account.ts), once the user has changed or may have:
+ * this page is done with its player and loads again like the others, but without waiting for
+ * another tab's guest.
+ */
+export function endPlayer(client: FirebaseClient): void {
+  endings.get(client)?.();
+}
+
+/**
+ * The sign-in belongs to the whole browser. When one tab signs in or out, the SDK changes the
+ * user of every other tab too, and of their open database connections. Such a page still shows
+ * the player before. It can't write that player's rows any more, and what it has armed on the
+ * server (presence off, the queue entry's removal) would fire as the new user and be refused,
+ * so the player before would stay online for good (CONTRACT.md §4.11, VERDICT-P1 B2).
+ *
+ * So the page goes offline the moment its player changes, before the database hears of it: the
+ * connection then closes as the old player's, and everything armed fires. For that this must be
+ * called before anything uses the database, because the SDK calls the listeners in the order in
+ * which they were added, and the database adds its own on first use.
+ *
+ * After that the page loads again for the new player: at once on an online screen, when it is
+ * looked at if it is in the background, and from the start screen or a game against Willow,
+ * which go on undisturbed, at the next online screen. A match route opens the lobby instead:
+ * the match was the other player's. After a sign-out the page first waits a moment for the
+ * guest that the other tab becomes, so that the two don't make one each.
+ */
+function followSignIn(client: FirebaseClient, uid: string, page: PlayerPage | null): void {
+  const { auth, database } = client.sdk;
+  if (typeof auth.onIdTokenChanged !== 'function') return; // a unit test's client without it
+  let loading = false;
+  const reload = () => {
+    if (loading || !page || LOCAL_HASH_RE.test(page.hash()) || !page.visible()) return;
+    loading = true;
+    database.goOffline(client.db); // the router may have asked for the connection again
+    page.reload(page.hash().startsWith('#/match/') ? '#/lobby' : page.hash());
+  };
+  const end = () => {
+    if (changed.has(client)) return;
+    changed.add(client);
+    database.goOffline(client.db);
+    page?.onChange(reload);
+  };
+  endings.set(client, () => {
+    end();
+    reload();
+  });
+  auth.onIdTokenChanged(client.auth, (user) => {
+    if (user?.uid === uid && !changed.has(client)) return;
+    end();
+    if (user) reload();
+    else setTimeout(reload, NEXT_GUEST_WAIT_MS);
+  });
+}
+
+function browserPage(): PlayerPage | null {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return null;
+  return {
+    hash: () => window.location.hash,
+    visible: () => document.visibilityState !== 'hidden',
+    onChange(listener) {
+      window.addEventListener('hashchange', listener);
+      document.addEventListener('visibilitychange', listener);
+    },
+    reload(hash) {
+      if (window.location.hash !== hash) window.history.replaceState(null, '', hash);
+      window.location.reload();
+    },
+  };
 }
 
 function defaultStore(): NameStore | null {
