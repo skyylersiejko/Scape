@@ -422,7 +422,7 @@ Just after 00:00 UTC the client's day can lag behind the server's, and a write i
 |---|---|---|
 | lobby messages | `config/flags/chatRead` (everyone may read it) | Stop it. Start it again if this player may read; with `accounts`, look again after a guest has linked an account. Otherwise show that the chat is closed, not the old messages. |
 | reports, the log, the lists of mutes and ranked bans | the player's own `adminPath(me)` and `modPath(me)` | Stop them. Start them again if the player is still staff. |
-| all of them | the player signs in or out | Stop every listener before it, and start them again after it. |
+| all of them | the player signs in or out | Every listener must stop before it and start again after it. The app reloads the page then, which does both. A guest who creates an account keeps its uid and its listeners. |
 
 Pass an error callback too: it runs when a listener starts without permission, and production may call it where the emulator doesn't. A player's other listeners can't lose their permission while the player stays the same: the end of a friendship, a block, a mute and the other switches cut none of them.
 
