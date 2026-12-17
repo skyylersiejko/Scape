@@ -16,6 +16,9 @@
 // is away and this client will claim the win, a banner (#match-opponent-away) counts
 // down to that claim.
 //
+// Every other feature around the board is an item of match/chrome.ts, mounted with the game
+// screen and disposed before it.
+//
 // Leaving the route destroys this screen. Once the game screen exists, its
 // destroy() disposes the controller, which disposes the session (match presence
 // off, lobby status back, the session's connection hold released); before that,
@@ -33,6 +36,7 @@ import { OnlineMatchSession } from '../match/online/session';
 import { onlineLimits } from '../net/limits';
 import { el } from '../ui/dom';
 import { BotGameScreen } from './BotGameScreen';
+import { MatchChrome, type MatchChromeItem } from './match/chrome';
 
 /** What the panel says while the session joins and the handshake runs. */
 export function connectingText(opponentName: string | null): string {
@@ -79,6 +83,8 @@ export class OnlineMatchScreen implements AppScreen {
   private readonly ctx: OnlineContext;
   private readonly mid: string;
   private readonly user: User;
+  private readonly chromeItems: readonly MatchChromeItem[];
+  private chrome: MatchChrome | null = null;
   private readonly root: HTMLElement;
   /** The panel's text while a panel shows; null once the game screen took over. */
   private message: HTMLElement | null = null;
@@ -94,11 +100,15 @@ export class OnlineMatchScreen implements AppScreen {
   private offAway: (() => void) | null = null;
   private awayTimer: ReturnType<typeof setInterval> | null = null;
 
-  /** `user` is the guest the game screen is given (online it plays as the session's uid). */
-  constructor(ctx: OnlineContext, mid: string, user: User) {
+  /**
+   * `user` is the guest the game screen is given (online it plays as the session's uid).
+   * `chromeItems` go around the board; the router passes the listed ones (chrome-items.ts).
+   */
+  constructor(ctx: OnlineContext, mid: string, user: User, chromeItems: readonly MatchChromeItem[] = []) {
     this.ctx = ctx;
     this.mid = mid;
     this.user = user;
+    this.chromeItems = chromeItems;
     // display: contents lays the game screen out as a child of #app, as on the Willow route.
     this.root = el('div', {
       attrs: { id: 'online-match', style: 'display:contents', 'data-session': 'joining', 'data-seq': -1 },
@@ -120,6 +130,7 @@ export class OnlineMatchScreen implements AppScreen {
     this.offAway?.();
     this.offAway = null;
     this.stopAwayTimer();
+    this.chrome?.dispose();
     if (this.game) this.game.destroy(); // disposes the controller and, through it, the session
     else void this.session?.dispose();
   }
@@ -176,7 +187,8 @@ export class OnlineMatchScreen implements AppScreen {
     }
     this.message = null;
     this.connecting = false;
-    this.root.replaceChildren(this.game.getElement(), this.away);
+    this.chrome = new MatchChrome(this.chromeItems, { ...this.ctx, session, controller, resilience: () => this.resilience });
+    this.root.replaceChildren(this.game.getElement(), this.away, ...this.chrome.mount());
   }
 
   private watchAway(resilience: Resilience): void {

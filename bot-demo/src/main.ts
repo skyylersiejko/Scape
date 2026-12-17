@@ -3,6 +3,7 @@ import type { User } from './types';
 import { BotGameScreen } from './screens/BotGameScreen';
 import { LobbyScreen } from './screens/LobbyScreen';
 import { mountMatchFoundBanner, type MatchFoundBanner } from './screens/MatchFoundBanner';
+import * as matchChromeItems from './screens/match/chrome-items';
 import { OnlineMatchScreen } from './screens/OnlineMatchScreen';
 import { StartScreen } from './screens/StartScreen';
 import {
@@ -252,7 +253,7 @@ function createOnlineScreen(session: OnlineSession, mid: string | null): AppScre
     serverNow,
     navigate: navigateTo,
   };
-  if (mid !== null) return new OnlineMatchScreen(ctx, mid, guestUser());
+  if (mid !== null) return new OnlineMatchScreen(ctx, mid, guestUser(), Object.values(matchChromeItems));
   const me = { client: session.client, uid: session.uid };
   return new LobbyScreen(ctx, session.mm, {
     watchActiveMatch: (listener) => watchActiveMatch(me, listener, {
