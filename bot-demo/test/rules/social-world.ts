@@ -149,6 +149,8 @@ export interface World {
   /** Each bent update is refused, and leaves the database as it was. */
   refuses(who: Who, bent: Record<string, Update>): Promise<void>;
   takes(who: Who, update: Update, what?: string): Promise<void>;
+  /** An update as JSON text, sent without the SDK, which refuses some by itself. 'invalid': the server didn't even ask the rules. */
+  raw(who: Player, json: string): Promise<Outcome | 'invalid'>;
   /** Each bent update is refused, then the good one passes. */
   refusesThenTakes(who: Who, good: Update, bent: Record<string, Update>): Promise<void>;
 
@@ -218,6 +220,15 @@ export async function openSocial(name: string, { limits = NO_LIMITS, open = [] }
     send,
     refuses,
     takes,
+    raw: async (who, json) => {
+      await sleep(2);
+      const part = (x: unknown) => Buffer.from(JSON.stringify(x)).toString('base64url');
+      const token = { sub: who.uid, user_id: who.uid, email: who.email, email_verified: true, iat: 0, exp: 3600, firebase: { sign_in_provider: 'password' } };
+      const res = await fetch(`http://${DB_EMU}/.json?ns=${s.ns}&auth=${part({ alg: 'none', type: 'JWT' })}.${part(token)}.`, { method: 'PATCH', body: json });
+      const got = ({ 200: 'ok', 400: 'invalid', 401: 'denied' } as const)[res.status];
+      if (!got) throw new Error(`raw(): ${res.status} ${await res.text()}`);
+      return got;
+    },
     refusesThenTakes: async (who, good, bent) => {
       await refuses(who, bent);
       await takes(who, good);

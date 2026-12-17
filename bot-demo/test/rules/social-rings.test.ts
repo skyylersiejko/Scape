@@ -212,6 +212,33 @@ describe.skipIf(!DB_EMU)('chat rings', () => {
       });
     });
 
+    it('without the SDK: the server refuses two paths into one row, and numbers in another form jam nothing', async () => {
+      const good = await chat.next(ann, 'hello');
+      const { slot, head } = await parts();
+      const more: Record<string, Update> = {
+        'another text': { [`${slot}/t`]: 'x'.repeat(5_000) },
+        'another writer': { [`${slot}/by`]: ben.uid },
+        'a field too many': { [`${slot}/zz`]: 1 },
+        'a priority': { [`${slot}/.priority`]: 'x' },
+        'another number': { [`${head}/s`]: 1 },
+      };
+      for (const [what, part] of Object.entries(more)) {
+        for (const update of [{ ...good, ...part }, { ...part, ...good }]) expect([what, await w.raw(ann, JSON.stringify(update))]).toEqual([what, 'invalid']);
+      }
+      expect(await w.raw(ann, JSON.stringify(changed(good, slot, { '.priority': 'x' })))).toBe('denied');
+      expect(await w.raw(ann, JSON.stringify(good))).toBe('ok');
+      // 7.0, 70e-1 and 7.00000000000000000001 are 7. The head keeps what it was sent.
+      for (const form of [(n: string) => `${n}.0`, (n: string) => `${n}0e-1`, (n: string) => `${n}.00000000000000000001`]) {
+        const s = await headS();
+        const json = JSON.stringify(await chat.next(ann, 'hello'));
+        const odd = json.replace(/:(\d+)(?=[,}])/g, (_, n: string) => `:${form(n)}`);
+        expect(odd).not.toBe(json);
+        expect(await w.raw(ann, odd)).toBe('ok');
+        await write(ben, 'next');
+        expect(await write(ann, 'and next')).toBe(s + 3);
+      }
+    });
+
     it('two writers at once: one gets the number, the other is refused whole and succeeds with the next', async () => {
       const lost: Update[] = [];
       for (let i = 0; i < 6; i++) {
