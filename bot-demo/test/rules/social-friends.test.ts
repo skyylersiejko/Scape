@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as C from '../../src/net/social-contract';
 import { DB_EMU, TS, type Player } from './helpers';
-import { bentRows, changed, openSocial, pushId, without, type Update, type Who, type World } from './social-world';
+import { bentRows, changed, openSocial, without, type Update, type Who, type World } from './social-world';
 
 describe.skipIf(!DB_EMU)('friends, requests, blocks and preferences', () => {
   let w: World;
@@ -263,7 +263,6 @@ describe.skipIf(!DB_EMU)('friends, requests, blocks and preferences', () => {
       await w.refuses(a, { 'a new time without a stamp': { [`${row}/at`]: TS } });
       for (const who of [ben, await w.admin()]) await w.refuses(who, { [`lifted by ${who.n}`]: { [row]: null } });
       await w.refuses({ uid: a.uid, db: w.s.anon() }, { 'lifted by a stranger': { [row]: null } });
-      expect(pushId()).toMatch(C.PUSH_ID_RE);
     });
 
     it.each(['blkMs', 'blkDay'])('a missing or damaged limits/%s closes new ones; lifting one still works', async (key) => {

@@ -210,6 +210,9 @@ describe.skipIf(!DB_EMU)('reads', () => {
       const guest = await listen(w.guest('lee'), C.lobbyMessagesPath(), last);
       const account = await listen({ uid: cyd.uid, db: w.s.asAccount(cyd.uid) }, C.lobbyMessagesPath(), last);
       const staff = await listen({ uid: mod.uid, db: w.s.asAccount(mod.uid) }, C.lobbyMessagesPath(), last);
+      // The head stays readable, so whoever hears of it has heard of every message before it.
+      let head = 0;
+      w.s.asGuest('mia').ref(C.lobbyHeadPath()).on('value', (snap) => void (head = snap.val().s));
       await say('one');
       await until(() => [guest, account, staff].every((x) => x.at(-1) === 'one'));
       expect([guest.at(-1), account.at(-1), staff.at(-1)]).toEqual(['one', 'one', 'one']);
@@ -219,8 +222,9 @@ describe.skipIf(!DB_EMU)('reads', () => {
       expect([guest.at(-1), account.at(-1), staff.at(-1)]).toEqual(['one', 'two', 'two']);
       await w.config({ 'flags/chatRead': 'none' });
       await say('three');
-      await sleep(300);
-      expect([guest.at(-1), account.at(-1), staff.at(-1)]).toEqual(['one', 'two', 'two']);
+      const s = (await w.s.get(C.lobbyHeadPath())).s;
+      await until(() => head === s);
+      expect([head, guest.at(-1), account.at(-1), staff.at(-1)]).toEqual([s, 'one', 'two', 'two']);
       await w.config({ 'flags/chatRead': 'all' });
     });
 

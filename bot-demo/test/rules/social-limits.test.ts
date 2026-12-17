@@ -202,6 +202,19 @@ describe.skipIf(!DB_EMU)('gaps, daily limits and slow mode', () => {
     await w.takes(who, changed({ [stamp]: C.rateStamp(await rowOf(who, kind), today(), TS) }, stamp, { x: 'x'.repeat(C.RATE_TARGET_MAX_LEN) }), 'a stamp alone only costs its owner');
   });
 
+  // The missing limits of the other kinds are in the suites of their acts.
+  it.each(['dispMs', 'dispDay'])('a missing or damaged limits/%s closes the stamp of a casual dispute', async (key) => {
+    const who = w.guest();
+    const good = await KINDS.disp.act(who, 0);
+    const before = (await w.s.get('config/limits'))[key];
+    for (const v of [null, String(before), true]) {
+      await w.config({ [`limits/${key}`]: v });
+      await w.refuses(who, { [`${key} = ${v}`]: good });
+    }
+    await w.config({ [`limits/${key}`]: before });
+    await w.takes(who, good);
+  });
+
   it('one kind does not use up another one', async () => {
     const who = await w.player('pat');
     await w.befriend(who, await partner(who, 0));
