@@ -9,7 +9,7 @@ import type { AllowRule } from '../lib/console.ts';
 import { BOT_DEMO_DIR, E2E_DIST_DIR, VITE_CONFIG_FILE } from '../lib/paths.ts';
 import { waitForHttpOk } from '../lib/server.ts';
 import {
-  DB_HOST, Namespace, assertConsole, matchRoute, matchView, openLobby, press, projectFromEnv, reopen, sleep, startMatch,
+  DB_HOST, Namespace, assertConsole, matchRoute, matchView, openLobby, pageModule, press, projectFromEnv, reopen, sleep, startMatch,
   suiteEnabled, text, until, views, withPlayers, type Player,
 } from '../mp/harness.ts';
 import { isPatched, patchMainPlugin } from './main-patch.ts';
@@ -24,7 +24,8 @@ import { isPatched, patchMainPlugin } from './main-patch.ts';
  * 2. The same player opens the game in a second tab: it asks first, then takes the match over,
  *    and the opponent never sees the player go, neither on the screen nor in the database.
  * 3. After a restart the start screen says that a match is waiting, and leads back to it. On an
- *    iPhone the match says once why Scape has to stay open.
+ *    iPhone the match says once why Scape has to stay open. (And a picture of the turn window's
+ *    notice in its place.)
  * 4. The lobby says when the servers are out of reach, when its place on them was given back
  *    because nobody was there, and when the page is too old for them.
  * Each state is photographed at 1280x800 and 390x844 into test-results/reconnect/.
@@ -298,6 +299,16 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`reconnecting in real brow
       await until('bob to read that she is back', () => shown(bob.page, '#match-opponent-back'), Boolean, 10_000);
       await sleep(1_000);
       expect(await shown(page, '#match-ios-note')).toBe(false); // read once on this device
+
+      // The turn window's notice where it stands, beside the auto-pass switch. In a match it comes
+      // after 2:15 in one turn, so here it is the item itself, told that the window is ending.
+      await pageModule(page, new URL(url).pathname, 'src/ui/match/TurnWindowNotice.ts', `(() => {
+        const item = m.mountTurnWindowNotice({ session: { limits: { windowMs: 180000 } }, resilience: { view: () => ({ turn: { mine: true, byWindow: true } }) } });
+        document.querySelector('.match-chrome-top').append(item.el);
+        item.update();
+      })()`);
+      expect(await text(page, '.match-chrome-top .match-window-notice:not([hidden])')).toBe("You've had the turn for almost 3 minutes.");
+      await shots(page, 'turn-window-notice');
       assertConsole([...alice.captures, ...bob.captures]);
     }));
 

@@ -48,6 +48,37 @@
 /* The game's buttons show no focus. These can be reached with Tab. */
 .match-notice button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
 
+/* The turn window (ui/match/TurnWindowNotice.ts): just below the countdown, which stands in the
+   second row of the bar at the top. Nothing on it is to be pressed. */
+.match-window-notice {
+  margin-top: 52px;
+  padding: 4px 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: center;
+  text-wrap: balance;
+  pointer-events: none;
+  color: var(--gold);
+  background: var(--bg2);
+  border: 1px solid var(--gold);
+}
+.match-window-notice[hidden] { display: none; }
+/* Small screens: the bar has two or three rows there, and the auto-pass switch hangs below it on
+   the right (autopass.css: 52px from the top, 25px high, 44px for a finger). Below the switch,
+   near the countdown, over the opponent's card backs. */
+@media (max-width: 900px) {
+  .match-window-notice {
+    align-self: flex-end;
+    margin-top: 73px;
+    margin-right: calc(12px + env(safe-area-inset-right));
+    max-width: min(260px, calc(100vw - 24px));
+    text-align: right;
+  }
+}
+@media (max-width: 900px) and (pointer: coarse) {
+  .match-window-notice { margin-top: 92px; }
+}
+
 /* The connection is gone: the board is covered. The cover belongs to the box, behind its words
    and in front of everything that is not in the place `result`. */
 .match-offline.is-covering::before {
