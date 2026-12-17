@@ -54,8 +54,8 @@ export class ChatLog<M extends LogMessage> {
   private readonly newest: HTMLButtonElement;
   private readonly rows = new Map<number, { readonly el: HTMLElement; readonly menu: HTMLElement; readonly message: M }>();
   private readonly sizes: ResizeObserver | null;
-  /** The layout that `sizes` has told of last; null where it never tells. */
-  private size: string | null = null;
+  /** The layout that `sizes` has told of last, '' before the first time; null in a browser without it. */
+  private size: string | null;
   /** The reader is at the end, so new messages scroll in. */
   private atEnd = true;
   private closeActions: (() => void) | null = null;
@@ -95,6 +95,7 @@ export class ChatLog<M extends LogMessage> {
       this.size = this.layout();
       if (this.atEnd) this.toEnd();
     });
+    this.size = this.sizes && '';
     this.sizes?.observe(this.scroller);
     this.sizes?.observe(this.list);
   }

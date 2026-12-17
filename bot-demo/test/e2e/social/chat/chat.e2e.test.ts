@@ -82,6 +82,9 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the chats in the browser 
   }
 
   const LOBBY = 'lobby-chat-log';
+  const place = (page: Page) => page.$eval(`#${LOBBY}`, (log) => ({
+    fromEnd: log.scrollHeight - log.scrollTop - log.clientHeight, tooWide: log.scrollWidth - log.clientWidth, top: log.scrollTop,
+  }));
   const row = (s: number, t: string) => ({ s, by: 'eveeveeveeve', n: 'Eve', t, at: Date.now() - 3_600_000 + s * 1_000 });
 
   it('E6: an account posts, a guest reads; markup is text; slow mode counts for everybody', () =>
@@ -129,6 +132,15 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the chats in the browser 
       await says(gus.page, LOBBY, ['hello from Fern', MARKUP, 'one more']);
       expect(await ann.page.inputValue('#lobby-chat-input')).toBe('');
 
+      // Everything at once, after a reload: the newest is in sight, above the hint and the box.
+      const more = Array.from({ length: 30 }, (_, i) => row(i + 4, `message ${i + 4}`));
+      await ns.rest('', 'PATCH', JSON.stringify({ ...Object.fromEntries(more.map((m) => [`chat/g/m/k${m.s}`, m])), 'chat/g/h/s': 33 }));
+      await ann.page.reload();
+      await until('the box', () => visible(ann.page, '#lobby-chat-input').catch(() => false), Boolean, 30_000);
+      await until('slow mode', () => visible(ann.page, '#lobby-chat-slow'), Boolean);
+      await sleep(300);
+      expect((await place(ann.page)).fromEnd).toBeCloseTo(0, 0);
+
       assertConsole([...ann.captures, ...gus.captures]);
     }));
 
@@ -147,19 +159,16 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the chats in the browser 
       await openLobby(gus, url);
       await until('twenty messages', () => said(page, LOBBY), (now) => now.length === 20);
 
-      const place = () => page.$eval(`#${LOBBY}`, (log) => ({
-        fromEnd: log.scrollHeight - log.scrollTop - log.clientHeight, tooWide: log.scrollWidth - log.clientWidth, top: log.scrollTop,
-      }));
       const topOf = (s: number) => page.$eval(`#${LOBBY} [data-s="${s}"]`, (line) => line.getBoundingClientRect().top);
-      expect(await place()).toMatchObject({ fromEnd: expect.closeTo(0, 0), tooWide: 0 });
+      expect(await place(page)).toMatchObject({ fromEnd: expect.closeTo(0, 0), tooWide: 0 });
       await put(row(46, 'the newest'));
       await until('the newest at the end', () => said(page, LOBBY), (now) => now.at(-1) === 'the newest');
-      expect((await place()).fromEnd).toBeCloseTo(0, 0);
+      expect((await place(page)).fromEnd).toBeCloseTo(0, 0);
 
       // Back to the top, and further: what is being read doesn't move.
       await page.hover(`#${LOBBY}`);
       await page.mouse.wheel(0, -20_000);
-      await until('the top', place, ({ top }) => top === 0);
+      await until('the top', () => place(page), ({ top }) => top === 0);
       const before = await topOf(27);
       await press(page, `#btn-${LOBBY}-older`);
       await until('forty messages', () => said(page, LOBBY), (now) => now[0] === 'message 6'); // 26 has left the twenty and stayed
@@ -169,12 +178,12 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the chats in the browser 
       await until('the way to the newest', () => visible(page, `#btn-${LOBBY}-newest`), Boolean);
       expect(await topOf(27)).toBe(reading);
       await press(page, `#btn-${LOBBY}-newest`);
-      await until('the end', place, ({ fromEnd }) => fromEnd < 1);
+      await until('the end', () => place(page), ({ fromEnd }) => fromEnd < 1);
       expect(await visible(page, `#btn-${LOBBY}-newest`)).toBe(false);
 
       await page.setViewportSize({ width: 390, height: 844 });
-      await until('the end on a phone', place, ({ fromEnd }) => fromEnd < 1);
-      expect((await place()).tooWide).toBe(0);
+      await until('the end on a phone', () => place(page), ({ fromEnd }) => fromEnd < 1);
+      expect((await place(page)).tooWide).toBe(0);
       assertConsole(gus.captures);
     }));
 

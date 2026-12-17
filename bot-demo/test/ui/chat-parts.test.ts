@@ -173,6 +173,15 @@ describe('the messages', () => {
       expect(top()).toBe(2);
     });
 
+    it('nor is it when the log comes into sight together with what takes room from it', () => {
+      const { log, scroller } = openLog();
+      const { resize } = layOut(scroller);
+      log.show(range(1, 20));
+      resize(2 * ROW_PX, 15 * ROW_PX); // the box to type in has appeared below it
+      sized.forEach((tell) => tell());
+      expect(scroller.scrollTop).toBe(18 * ROW_PX);
+    });
+
     it('the way to the newest goes away when the reader gets there alone', () => {
       const { show, newest, scroller } = openScrolled(range(1, 10));
       scroller.scrollTop = 0;
