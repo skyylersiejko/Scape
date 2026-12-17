@@ -1,10 +1,10 @@
 // mm/r/{uid}: the ranked queue (CONTRACT.md §4.12). Who may wait in it, with what,
-// and who may take an entry out. The claim slot belongs to the pairing
-// (ranked-pair.test.ts).
+// and who may take an entry out; and before it, a player's first ratings row. The
+// claim slot belongs to the pairing (ranked-pair.test.ts).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { RANKED_QUEUE_QUERY_MAX, activePath, inboxPath, emailKey, pairUpdate, presencePath, queueEntryPath, rankedQueueEntryPath, ratingPath, rkDzPath, rkPendPath } from '../../src/net/contract';
+import { RANKED_QUEUE_QUERY_MAX, activePath, inboxPath, emailKey, initRatingUpdate, pairUpdate, presencePath, profilePath, queueEntryPath, rankedQueueEntryPath, ratingPath, rkDzPath, rkPendPath } from '../../src/net/contract';
 import { DB_EMU, L, SKEW, TS, V, assertFails, assertSucceeds, newMid, openSuite, uid, upd, type Db, type Suite } from './helpers';
-import { CONFIG, attempt, awayFromMidnight, queue, rated, today, withConfig, type Rated } from './ranked-world';
+import { CONFIG, attempt, awayFromMidnight, byField, changed, queue, rated, today, withConfig, type Rated } from './ranked-world';
 
 const ago = (ms: number) => Date.now() - ms;
 
@@ -19,6 +19,52 @@ describe.skipIf(!DB_EMU)('mm/r: the ranked queue', () => {
 
   const entry = (p: Rated, o: Record<string, unknown> = {}) => ({ at: TS, v: V, r: p.rating.r, ...o });
   const join = (p: Rated, o: Record<string, unknown> = {}, db: Db = p.db) => attempt(db.ref(rankedQueueEntryPath(p.uid)).set(entry(p, o)));
+
+  describe('the first ratings row', () => {
+    const start = CONFIG.elo.start;
+    const first = (u: string, o: Record<string, unknown> = {}) => changed(initRatingUpdate(u, start, TS), ratingPath(u), o);
+    const says = (db: Db, update: Record<string, unknown>) => attempt(upd(db, update));
+
+    it('allowed: an account with a name and its inbox, at the start of the ladder with every count at zero, and once', async () => {
+      const p = await s.seedPlayer(uid('alice'));
+      const path = ratingPath(p.uid);
+      expect(await says(p.db, first(p.uid))).toBe('accepted');
+      const row = await s.get(path);
+      expect(row).toEqual({ r: start, g: 0, w: 0, l: 0, st: 0, bs: 0, best: start, dd: 0, dn: 0, at: expect.any(Number) });
+      for (const write of [first(p.uid), { [path]: null }, { [`${path}/r`]: start + 1 }, { [`${path}/at`]: TS }, { [`${path}/dn`]: 0 }]) expect([write, await says(p.db, write)]).toEqual([write, 'denied']);
+      expect(await s.get(path)).toEqual(row);
+    });
+
+    it('denied: any other number, a match, a field too many or too few, the own clock', async () => {
+      const p = await s.seedPlayer(uid('alice'));
+      const numbers = ['r', 'g', 'w', 'l', 'st', 'bs', 'best', 'dd', 'dn'];
+      const good = first(p.uid)[ratingPath(p.uid)];
+      const wrong = [
+        ...numbers.flatMap((f) => [{ [f]: good[f] + 1 }, { [f]: good[f] - 1 }, { [f]: String(good[f]) }, { [f]: undefined }]),
+        { r: start + 100, best: start + 100 }, { at: ago(SKEW) }, { at: Date.now() + SKEW }, { at: undefined }, { m: newMid() }, { m: '' }, { x: 1 },
+      ];
+      for (const o of wrong) expect([o, await says(p.db, first(p.uid, o))]).toEqual([o, 'denied']);
+      for (const omit of numbers) expect([omit, await says(p.db, byField(first(p.uid), ratingPath(p.uid), [omit]))]).toEqual([omit, 'denied']);
+      await assertFails(p.db.ref(ratingPath(p.uid)).set(start));
+      expect(await says(p.db, first(p.uid))).toBe('accepted');
+    });
+
+    it('denied: a guest, an address that is not verified, no inbox, no username, somebody else, a stranger, and without the start in /config', async () => {
+      const [p, q] = [await s.seedPlayer(uid('alice')), await s.seedPlayer(uid('bob'))];
+      const good = first(p.uid);
+      for (const db of [s.asGuest(p.uid), s.asAccount(p.uid, { verified: false }), s.asAccount(p.uid, { email: q.email }), q.db, await s.asAdmin(uid('boss')), s.anon()]) expect(await says(db, good)).toBe('denied');
+      for (const path of [inboxPath(emailKey(p.email)), profilePath(p.uid)]) {
+        const old = await s.get(path);
+        await s.put(path, null);
+        expect([path, await says(p.db, good)]).toEqual([path, 'denied']);
+        await s.put(path, old);
+      }
+      await withConfig(s, 'elo/start', null, async () => {
+        for (const r of [start, undefined, 0]) expect([r, await says(p.db, first(p.uid, { r, best: r }))]).toEqual([r, 'denied']);
+      });
+      expect(await says(p.db, good)).toBe('accepted');
+    });
+  });
 
   describe('join', () => {
     it('allowed: an account with a name, its inbox and a rating, with that rating; again to take a new place', async () => {
