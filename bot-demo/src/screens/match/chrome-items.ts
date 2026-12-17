@@ -9,6 +9,7 @@
 // Auto-pass
 
 // In-match chat
+export { matchChat, matchChatOver } from '../../ui/MatchChat';
 
 // Ranked: the stakes line
 

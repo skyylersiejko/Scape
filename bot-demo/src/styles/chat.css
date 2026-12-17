@@ -75,9 +75,9 @@
 
 /* ── In a match ─────────────────────────────────────────────────────────────── */
 
+.matchchat-place { pointer-events: none; }
 /* Over the dialogs it stays where it was under them: screens/match/chrome.ts, slot `side`. */
 .matchchat-place.is-result { position: fixed; top: calc(88px + env(safe-area-inset-top)); left: calc(12px + env(safe-area-inset-left)); }
-.matchchat-place { pointer-events: none; }
 .matchchat { position: relative; width: max-content; }
 .matchchat[hidden] { display: none; }
 .matchchat-bar { display: flex; align-items: flex-start; gap: 8px; }
@@ -90,13 +90,16 @@
 .matchchat-count { margin-left: 6px; padding: 0 5px; color: var(--bg); background: var(--gold); }
 .matchchat-count[hidden] { display: none; }
 
-.matchchat-bubble { max-width: min(320px, calc(100vw - 110px)); max-height: calc(3 * 1.4em + 10px); padding: 4px 10px; overflow: hidden; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; color: var(--text); background: var(--bg2); border: 1px solid var(--gold); }
+/* Three lines at most: whoever wants the rest opens the chat. */
+.matchchat-bubble { display: -webkit-box; max-width: min(320px, calc(100vw - 110px)); padding: 4px 10px; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; color: var(--text); background: var(--bg2); border: 1px solid var(--gold); }
 /* Collapsed, not hidden: a screen reader announces only what appears in a region it can see. */
-.matchchat-bubble:empty { max-height: 0; padding: 0; border: 0; }
+.matchchat-bubble:empty { padding: 0; border: 0; }
 .matchchat-says { color: var(--text-dim); }
 
 .matchchat-panel { position: absolute; z-index: 1; top: calc(100% + 6px); left: 0; display: flex; flex-direction: column; gap: 8px; width: min(340px, calc(100vw - 24px)); padding: 8px; overflow-y: auto; overscroll-behavior: contain; pointer-events: auto; background: var(--bg2); border: 2px solid var(--purple-light); box-shadow: 4px 4px 0 var(--purple-dark); }
 .matchchat-panel[hidden] { display: none; }
+/* One column: the two halves add nothing, and the messages give way first when there is little room. */
+.matchchat-talk, .matchchat-quick { display: contents; }
 .matchchat-panel .chatlog { flex: 1 1 180px; min-height: 60px; background: var(--bg); border: 1px solid var(--border); }
 .matchchat-emotes { flex: none; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .matchchat-emotes[hidden] { display: none; }
@@ -110,15 +113,27 @@
 .matchchat-note:empty { display: none; }
 .matchchat .matchchat-mute { flex: none; align-self: flex-start; min-height: 32px; padding: 4px 8px; font-size: 12px; letter-spacing: 0; text-transform: none; color: var(--text-dim); background: none; }
 
-/* A low screen has no room below the button: beside it, with the emotes in fewer rows. */
+/* On a phone the Ancients to choose from begin where the button is: above them. */
+@media (max-width: 720px) {
+  .matchchat-place.is-result { top: calc(4px + env(safe-area-inset-top)); }
+}
+/* There the notice of auto-pass (autopass.css) is beside the button. The bubble goes below it. */
+@media (max-width: 900px) {
+  .matchchat-bubble { margin-top: 24px; }
+}
+/* A low screen has no room below the button: beside it, in two columns. */
 @media (max-height: 500px) {
-  .matchchat-panel { top: 0; left: calc(100% + 8px); width: min(480px, calc(100vw - 120px)); }
+  .matchchat-panel { top: 0; left: calc(100% + 8px); flex-direction: row; width: min(640px, calc(100vw - 84px - env(safe-area-inset-left) - env(safe-area-inset-right))); }
+  .matchchat-talk, .matchchat-quick { display: flex; flex: 1 1 0; flex-direction: column; gap: 8px; min-width: 0; }
   .matchchat-panel .chatlog { flex-basis: 60px; }
-  .matchchat-emotes { grid-template-columns: repeat(6, 1fr); }
+  .matchchat-emotes { grid-template-columns: repeat(4, 1fr); }
 }
 
 /* Touch: the size of a fingertip. */
 @media (pointer: coarse) {
   .chatlog button, .chatlog .chatlog-more,
   .matchchat .matchchat-toggle, .matchchat .matchchat-mute, .matchchat-emotes button { min-width: 44px; min-height: 44px; }
+}
+@media (pointer: coarse) and (max-width: 900px) {
+  .matchchat-bubble { margin-top: 42px; }
 }
