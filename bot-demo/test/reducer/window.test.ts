@@ -293,10 +293,15 @@ describe.each(SEATS)('whole turns (%s)', (_seat, me) => {
     // turn goes in one run, with no strike, and then the game waits for the other player.
     for (const [by, from] of [[me, L.windowShownMs], [you, L.windowMs]] as const) {
       const r = claimAll(s, by, T0 + from);
-      // A creature could attack, so the run ends where combat asks the other player.
+      // A creature could attack, so the run ends where combat asks the other player. With
+      // the answer the turn comes back, in the second main phase, with a whole new window.
       expect(r.phases).toEqual(['play1', 'combat/none', 'combat/pre', 'combat/attackers', 'combat/pre-damage']);
       expect(r.counts).toEqual([0, 0, 0, 0, 0]);
       expect([r.state.winner, toActOf(r.state)]).toEqual([undefined, you]);
+      const back = act(r.state, you, { t: 'passPriority' }, r.at + 1_000);
+      expect([back.phase, back.deadline]).toEqual(['play2', {
+        actors: [me], kind: 'main', since: r.at + 1_000, windowAt: r.at + 1_000, at: r.at + 1_000 + L.turnShownMs,
+      }]);
       const plain = claimAll(noBeings(s, me), by, T0 + from);
       expect(plain.phases).toEqual(['play1', 'play2', 'end']);
       expect([plain.state.winner, count(plain.state), plain.state.currentTurn, plain.state.phase]).toEqual([undefined, 0, you, 'replenish']);

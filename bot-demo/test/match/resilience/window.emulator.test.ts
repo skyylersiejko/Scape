@@ -10,6 +10,8 @@
 // tests share two players and run in order.
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { GameAction } from '../../../src/game/actions/types';
+import { getPending } from '../../../src/game/pending';
 import { TEST_LIMITS as L, actionEntries, type ActionEntry, type MatchNode } from '../../../src/net/contract';
 import type { OnlineMatchSession } from '../../../src/match/online/session';
 import { toActOf } from '../../../src/match/online/moves';
@@ -19,6 +21,9 @@ import {
 import {
   DB_HOST, createPlayer, emulatorConfig, loadRules, pair, readMatch, rest, sessionFor, until, type Player,
 } from './emulator';
+
+/** Network and timer slack for "about this long after" checks on a local emulator. */
+const SLACK_MS = 900;
 
 describe.skipIf(!DB_HOST)('the turn window on the emulators', () => {
   let alice: Player;
@@ -46,7 +51,29 @@ describe.skipIf(!DB_HOST)('the turn window on the emulators', () => {
     return n;
   }
 
-  /** Pairs the two, runs both to play, and names who acts first (P) and who waits (W). */
+  /** The first of `actions` that the session takes. */
+  async function submitFirst(s: OnlineMatchSession, actions: readonly GameAction[]): Promise<GameAction> {
+    for (const action of actions) if ((await s.submit(action)).ok) return action;
+    throw new Error(`none of these was legal: ${actions.map((a) => a.t).join(', ')}`);
+  }
+
+  const sideOf = (s: OnlineMatchSession, uid: string) => (s.state()!.player1 === uid ? s.state()!.p1State : s.state()!.p2State);
+
+  /** Moves of the turn player that keep the turn, the ones that stay in the main phase first. */
+  function turnKeepers(s: OnlineMatchSession, uid: string): GameAction[] {
+    const st = s.state()!;
+    const me = sideOf(s, uid);
+    const land = me.hand.find((c) => c.defId === 'landscape');
+    const here = me.battlefield.find((c) => c.defId === 'landscape');
+    return [
+      ...(me.ancient ? [{ t: 'sacrificeAncient' } as const] : []),
+      ...(land ? [{ t: 'playCard', cardId: land.id } as const] : []),
+      ...(here ? [{ t: 'sacrificeLandscape', cardId: here.id } as const] : []),
+      ...(st.phase === 'end' ? [] : [{ t: 'advancePhase' } as const]),
+    ];
+  }
+
+  /** Pairs the two, runs both to play, and names who acts first (P) and who waits (W). Neither has a creature: no Nest of Swarm. */
   async function startMatch() {
     const mid = await pair(alice, bob);
     const sA = session(alice, mid);
@@ -55,7 +82,7 @@ describe.skipIf(!DB_HOST)('the turn window on the emulators', () => {
     await sB.start();
     await until('both picking', () => [sA.phase, sB.phase], (ps) => ps.every((p) => p === 'picking'));
     expect(await sA.pick('misty_isle')).toEqual({ ok: true });
-    expect(await sB.pick('nest_of_swarm')).toEqual({ ok: true });
+    expect(await sB.pick('misty_isle')).toEqual({ ok: true });
     await until('both playing', () => [sA.phase, sB.phase], (ps) => ps.every((p) => p === 'playing'));
     await inSync(sA, sB);
     const P = toActOf(sA.state()!) === alice.uid ? alice : bob;
@@ -138,8 +165,120 @@ describe.skipIf(!DB_HOST)('the turn window on the emulators', () => {
     expect(await sW.submit({ t: 'advancePhase' })).toMatchObject({ ok: true, seq: 6 });
     expect(await inSync(sP, sW)).toBe(6);
     expect(sP.state()).toEqual(sW.state());
-    // Every attempt before the window's end was refused by the rules, and only those.
+    // One claim was taken. The others came too early: refused by the rules, or not sent
+    // because P had just moved.
     expect(attempts.filter((a) => a.result.ok)).toHaveLength(1);
-    expect(attempts.filter((a) => !a.result.ok && a.result.code !== 'refused')).toEqual([]);
+    const why = attempts.flatMap((a) => (a.result.ok ? [] : [a.result.code]));
+    expect(why).toContain('refused');
+    expect(why.filter((code) => code !== 'refused' && code !== 'stale')).toEqual([]);
+  }, 60_000);
+
+  /**
+   * P acts before every deadline and never hands the turn over, until the window is over.
+   * The shown turn time is 2 s; P's own client, when it runs, also advances the replenish
+   * and draw steps after 1 s. The waiting player's turn time is 3 s.
+   */
+  it.each([
+    ['their own client claims the steps that are left, at the shown end of the window', true],
+    ['their client claims nothing, so the waiting player does, at the end of the window', false],
+  ] as const)('a player who acts before every deadline: %s; they lose the turn, not the match, and play on in the next one', async (_label, ownClient) => {
+    const { mid, P, W, sP, sW, startAt } = await startMatch();
+    const refused: ClaimAttempt[] = [];
+    const onAttempt = (a: ClaimAttempt) => {
+      if (!a.result.ok) refused.push(a);
+    };
+    const rW = attach(sW, W, { onAttempt });
+    if (ownClient) attach(sP, P, { onAttempt });
+    let handedOver = 0; // the seq that ended P's turn
+    sW.subscribe((u) => {
+      if (u.move && handedOver === 0 && u.state.currentTurn === W.uid) handedOver = u.move.seq;
+    });
+    const over = startAt + (ownClient ? L.windowShownMs : L.windowMs);
+    const byHand: number[] = [];
+    for (;;) {
+      // 1.4 s after each head, or 2.2 s when only W's claims could come first.
+      const due = sP.head()!.at + (ownClient ? 1_400 : 2_200);
+      if (due > over - 300) break;
+      const seq = sP.seq();
+      await sleep(Math.max(0, due - P.serverNow()));
+      if (sP.seq() !== seq) continue; // its own client advanced a replenish or draw step
+      await submitFirst(sP, turnKeepers(sP, P.uid));
+      byHand.push(sP.seq());
+    }
+    expect(byHand.length).toBeGreaterThanOrEqual(3);
+    expect(sP.state()!.currentTurn).toBe(P.uid);
+    const last = sP.seq();
+
+    await until("W's turn", () => handedOver, (seq) => seq > 0, 10_000);
+    await inSync(sP, sW);
+    // The rest of the turn went in one run of claims by the same client, from the window's end on.
+    const run = log(await readMatch(mid)).slice(last, handedOver);
+    expect(run.length).toBeGreaterThanOrEqual(1);
+    expect(run.map((e) => [e.t, e.by])).toEqual(run.map(() => ['claimTimeout', ownClient ? P.uid : W.uid]));
+    let from = over;
+    for (const e of run) {
+      // The server stamps the claim when it arrives; a client's clock estimate may be a few ms off.
+      expect(e.at).toBeGreaterThanOrEqual(from - 100);
+      expect(e.at).toBeLessThan(from + SLACK_MS);
+      from = e.at;
+    }
+    // No strike, no dispute, nothing decided.
+    expect(sP.state()!.timeouts?.[P.uid] ?? 0).toBe(0);
+    expect([sP.finding, sW.finding]).toEqual([null, null]);
+    expect([sP.outcome.kind, sW.outcome.kind]).toEqual(['open', 'open']);
+
+    // W's turn (its client advances the first two steps), then P plays on as if nothing had happened.
+    await until("W's play1", () => getPending(sW.state()!)?.kind, (k) => k === 'main', 10_000);
+    expect(await sW.submit({ t: 'endTurn' })).toMatchObject({ ok: true });
+    await until("P's next turn", () => sP.state()!.currentTurn === P.uid && sP.seq() === sP.head()?.seq);
+    await submitFirst(sP, turnKeepers(sP, P.uid));
+    await inSync(sP, sW);
+    expect(sP.state()).toEqual(sW.state());
+    expect(sP.state()).toMatchObject({ currentTurn: P.uid });
+    expect(sP.state()!.timeouts?.[P.uid] ?? 0).toBe(0);
+    // A whole window again: it started when W ended its turn.
+    expect(rW.view().turn).toMatchObject({ pending: P.uid, claimAt: sW.head()!.at + L.turnMs });
+    expect(rW.view().turn).not.toHaveProperty('byWindow');
+    expect(refused).toEqual([]);
+    expect((await sP.concede()).ok).toBe(true);
+  }, 60_000);
+
+  it('an honest turn longer than the window, with priority handed over on the way, is not touched', async () => {
+    const { mid, P, W, sP, sW, startAt } = await startMatch();
+    attach(sP, P);
+    attach(sW, W);
+    // W answers whatever P asks, at once.
+    sW.onChange(() => {
+      const kind = sW.state() && toActOf(sW.state()!) === W.uid ? getPending(sW.state()!)?.kind : undefined;
+      if ((kind === 'respond' || kind === 'stack') && sW.seq() === sW.head()?.seq) void sW.submit({ t: 'passPriority' }, { ifSeq: sW.seq() });
+    });
+    await until("P's play1", () => getPending(sP.state()!)?.kind, (k) => k === 'main', 10_000);
+    // P takes 1.5 s over every move. Its Ancient asks W, late in the first window.
+    const after = async (act: () => Promise<unknown>) => {
+      const seq = sP.seq();
+      await sleep(Math.max(0, sP.head()!.at + 1_500 - P.serverNow()));
+      expect(sP.seq()).toBe(seq);
+      await act();
+    };
+    const land = sideOf(sP, P.uid).hand.find((c) => c.defId === 'landscape');
+    if (land) await after(() => submitFirst(sP, [{ t: 'playCard', cardId: land.id }]));
+    await after(() => submitFirst(sP, [{ t: 'useAncient' }]));
+    await until('W has answered', () => toActOf(sP.state()!) === P.uid && sP.seq() === sP.head()?.seq);
+    const back = sP.head()!;
+    expect(back.ws).toBe(back.at);
+    expect(back.ws).toBeGreaterThan(startAt + 3_000);
+    await after(() => submitFirst(sP, [{ t: 'sacrificeAncient' }]));
+    while (sP.state()!.phase !== 'end') await after(() => submitFirst(sP, [{ t: 'advancePhase' }]));
+    await after(() => submitFirst(sP, [{ t: 'advancePhase' }]));
+
+    expect(sP.state()!.currentTurn).toBe(W.uid);
+    const entries = log(await readMatch(mid));
+    const ended = entries.find((e) => e.n === sP.seq())!;
+    expect(ended.at - startAt).toBeGreaterThan(L.windowMs);
+    // Nothing was claimed but P's own replenish and draw steps.
+    expect(entries.filter((e) => e.t === 'claimTimeout' && e.n <= ended.n).map((e) => [e.n, e.by])).toEqual([[1, P.uid], [2, P.uid]]);
+    expect(sP.state()!.timeouts?.[P.uid] ?? 0).toBe(0);
+    expect([sP.outcome.kind, sW.outcome.kind]).toEqual(['open', 'open']);
+    expect((await sP.concede()).ok).toBe(true);
   }, 60_000);
 });

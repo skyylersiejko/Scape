@@ -16,6 +16,12 @@
 //    gets the same default, and the claim that brings them to afkLimit ends the
 //    game ('afk'; the session attaches the claim to the move).
 //
+// Both limits end earlier when the pending player's turn window does (it started
+// at head.ws, §6.8): windowShownMs after its start for the viewer's own wait,
+// windowMs for the opponent's. From then on every further step is overdue at once,
+// so a player who kept the turn that long loses the rest of it, step by step. Such
+// a timeout leaves the AFK count alone (game/pending.ts, timeoutCountsTowardAfk).
+//
 // Both players stay on that AFK clock at all times, with one exception: while
 // this client's abandon claim is pending (the opponent's match presence is off
 // and this client will claim abandon, §6.9: see abandon.ts), the viewer's own
@@ -36,7 +42,7 @@
 // at maxSeq (no move can follow it).
 import type { GameState, PendingKind } from '../../types';
 import type { Uid } from '../../game/actions/types';
-import { PENDING_RULES, gameConfig, getPending } from '../../game/pending';
+import { endsByWindow, gameConfig, getPending, timeoutCountsTowardAfk, type Pending } from '../../game/pending';
 import type { Limits, MatchHead, MatchPresenceValue, MatchResult } from '../../net/contract';
 import { planAbandon } from './abandon';
 import { hasResult } from './result';
@@ -82,9 +88,9 @@ export interface TurnDeadlineView {
   readonly kind: PendingKind | null;
   /** True when the game waits on the viewer. */
   readonly mine: boolean;
-  /** head.at + turnShownMs: the deadline shown to players. */
+  /** The deadline shown to players: head.at + turnShownMs, or head.ws + windowShownMs if that is earlier. */
   readonly shownAt: number | null;
-  /** head.at + turnMs: from then on the waiting player may claim the timeout. */
+  /** From then on the waiting player may claim the timeout: head.at + turnMs, or head.ws + windowMs if that is earlier. */
   readonly claimAt: number | null;
   /** When this client sends claimTimeout; null when it will not. */
   readonly autoClaimAt: number | null;
@@ -97,6 +103,12 @@ export interface TurnDeadlineView {
    * the opponent comes back first.
    */
   readonly afkHeld: boolean;
+  /**
+   * True when the pending player's turn window cuts this step short, so its
+   * countdown starts below the usual turn time (turnWindowNotice says why). Absent
+   * otherwise.
+   */
+  readonly byWindow?: true;
 }
 
 export const NO_TURN_DEADLINE: TurnDeadlineView = Object.freeze({
@@ -113,7 +125,7 @@ export const NO_TURN_DEADLINE: TurnDeadlineView = Object.freeze({
 
 export interface TurnDeadlineInput {
   readonly viewer: Uid;
-  readonly limits: Pick<Limits, 'turnShownMs' | 'turnMs' | 'maxSeq'>;
+  readonly limits: Pick<Limits, 'turnShownMs' | 'turnMs' | 'windowShownMs' | 'windowMs' | 'maxSeq'>;
   readonly phase: SessionPhase;
   readonly state: GameState | null;
   /** The seq of `state` (the session's seq()). */
@@ -138,9 +150,10 @@ export interface TurnDeadlinePlan {
  * Whether the viewer's own claimTimeout on `state` is held while this client's
  * abandon claim is pending, because it may end the match in the opponent's
  * favour. Two tests decide it:
- *  - by AFK: a counted kind whose default brings the viewer's consecutive
- *    timeouts to the game's afkLimit. The test sees only the kind and the
- *    count, not the state the default leaves, so it holds such a claim even
+ *  - by AFK: a timeout that counts and brings the viewer's consecutive
+ *    timeouts to the game's afkLimit. One that the turn window cut short does
+ *    not count, so it is never held by this test. The test sees only the wait
+ *    and the count, not the state the default leaves, so it holds such a claim even
  *    where the reducer's afkForfeit would not forfeit: when the default itself
  *    ends the game, or, under plan R4 (CONTRACT §6.8), while a final-blow
  *    window is open after the default, one the default just opened included.
@@ -168,9 +181,9 @@ export interface TurnDeadlinePlan {
  * A held claim stays decided on its head: if the opponent comes back first, it
  * goes out on that head at its deadline, or at once if that has passed.
  */
-function ownClaimEndsMatch(state: GameState, kind: PendingKind, viewer: Uid): boolean {
-  if (kind === 'finalBlow') return true;
-  if (!PENDING_RULES[kind].countsTowardAfk) return false;
+function ownClaimEndsMatch(state: GameState, pending: Pending, viewer: Uid): boolean {
+  if (pending.kind === 'finalBlow') return true;
+  if (!timeoutCountsTowardAfk(state, pending, true)) return false;
   const limit = gameConfig(state, true).afkLimit;
   return limit > 0 && (state.timeouts?.[viewer] ?? 0) + 1 >= limit;
 }
@@ -194,23 +207,39 @@ export function planTurnDeadline(input: TurnDeadlineInput): TurnDeadlinePlan {
   if (!pending || pending.actors.length !== 1 || pending.actors[0] !== head.toAct) return none;
   const mine = head.toAct === input.viewer;
   const early = pending.kind === 'early';
-  const claimAt = head.at + limits.turnMs;
-  const afkHeld = mine && input.abandonPending === true && ownClaimEndsMatch(state, pending.kind, input.viewer);
-  const autoClaimAt = mine ? head.at + (early ? EARLY_AUTO_CLAIM_MS : limits.turnShownMs) : claimAt + DEADLINE_MARGIN_MS;
+  // Each limit of the wait (from head.at) ends with the turn window (from head.ws) if that is earlier.
+  const windowAt = typeof head.ws === 'number' && Number.isFinite(head.ws) ? head.ws : Infinity;
+  const shown = (turn: number): number => Math.min(head.at + turn, windowAt + limits.windowShownMs);
+  const claimAt = Math.min(head.at + limits.turnMs, windowAt + limits.windowMs);
+  const afkHeld = mine && input.abandonPending === true && ownClaimEndsMatch(state, pending, input.viewer);
+  const autoClaimAt = mine ? shown(early ? EARLY_AUTO_CLAIM_MS : limits.turnShownMs) : claimAt + DEADLINE_MARGIN_MS;
   return {
     view: {
       seq: head.seq,
       pending: head.toAct,
       kind: pending.kind,
       mine,
-      shownAt: head.at + limits.turnShownMs,
+      shownAt: shown(limits.turnShownMs),
       claimAt,
       autoClaimAt: afkHeld ? null : autoClaimAt,
       autoClaim: afkHeld ? null : mine ? (early ? 'early' : 'own') : 'waiting',
       afkHeld,
+      ...(endsByWindow(state, true) ? { byWindow: true } : {}),
     },
     key: `${head.seq}:${head.at}:${head.h}`,
   };
+}
+
+/**
+ * Why the viewer's countdown is short, for the screen to show beside it, or null.
+ * Not null from the moment a step gets less than its whole turn time because the
+ * viewer has kept the turn for almost windowMs: the last turnShownMs of the window.
+ */
+export function turnWindowNotice(view: Pick<TurnDeadlineView, 'mine' | 'byWindow'>, limits: Pick<Limits, 'windowMs'>): string | null {
+  if (!view.mine || view.byWindow !== true) return null;
+  const seconds = Math.round(limits.windowMs / 1000);
+  const length = seconds % 60 === 0 ? `${seconds / 60} minute${seconds === 60 ? '' : 's'}` : `${seconds} seconds`;
+  return `You've had the turn for almost ${length}.`;
 }
 
 export type TurnDeadlines = Watcher<TurnDeadlineView>;

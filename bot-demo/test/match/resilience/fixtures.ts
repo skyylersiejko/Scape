@@ -41,7 +41,7 @@ export function play(state: GameState, actor: Uid, action: GameAction, now: numb
   return r.state;
 }
 
-/** The head a writer would put on `state` at seq `seq`, server time `at`. */
+/** The head a writer would put on `state` at seq `seq`, server time `at`, as if its turn window started with it. */
 export function headOf(state: GameState, seq: number, at: number, by: Uid = A): MatchHead {
   return { seq, by, at, toAct: toActOf(state), h: stateDigest(state), na: 0, nb: 0, ws: at };
 }
@@ -214,7 +214,10 @@ export class AutoSession extends FakeSession {
     const seq = this.seq() + 1;
     const winner = r.state.winner ?? null;
     this.landed.push({ t: action.t, seq, at: now, timeouts: r.state.timeouts?.[this.viewerUid] ?? 0, winner });
-    this.tip(r.state, seq, headOf(r.state, seq, now, this.viewerUid));
+    // As the rules keep it: the turn window goes on while the same player is to act.
+    const before = this.head();
+    const head = headOf(r.state, seq, now, this.viewerUid);
+    this.tip(r.state, seq, before?.toAct === head.toAct ? { ...head, ws: before.ws } : head);
     const why = whyOf(r.state);
     if (winner && why) this.setResult({ claim: { w: winner, why, by: this.viewerUid, at: now, seq } });
     return OK(seq, r.state);
