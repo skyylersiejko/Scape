@@ -74,14 +74,15 @@ export const SINGLE_LINE = `/^[^${CTL_CLASS}]*[^${BLANK_CLASS}][^${CTL_CLASS}]*$
 /** The drafts' two spellings; neither compiles (A13). */
 export const SINGLE_LINE_S3 = '/^[^\\u0000-\\u001f]*[^\\s\\u0000-\\u001f][^\\u0000-\\u001f]*$/';
 export const SINGLE_LINE_DOT = '/^.*\\S.*$/';
-export const TEXT = (maxKey, line = SINGLE_LINE) =>
+/** `node` is newData in the text's own rule, or newData.child('t') in its row's. */
+export const TEXT = (maxKey, node = 'newData') =>
   and(
-    'newData.isString()',
-    'newData.val().length >= 1',
+    `${node}.isString()`,
+    `${node}.val().length >= 1`,
     CFGN(`limits/${maxKey}`),
-    `newData.val().length <= ${CFG(`limits/${maxKey}`)}`,
-    'newData.val().length <= 500',
-    `newData.val().matches(${line})`,
+    `${node}.val().length <= ${CFG(`limits/${maxKey}`)}`,
+    `${node}.val().length <= 500`,
+    `${node}.val().matches(${SINGLE_LINE})`,
   );
 
 /** fold(x): the username claim key. replace() replaces every occurrence (A6). */

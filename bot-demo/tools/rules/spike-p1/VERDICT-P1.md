@@ -4,9 +4,11 @@
 
 **A13 is partly "no":** the one-line text regex of `drafts/social.md` §3 (S3) and the plan's own fallback for it (`/^.*\S.*$/`) are both rejected by the rules compiler. A replacement that works is below.
 
+**A10 is partly "no", and it is a security hole in the planned chat rules:** a hostile client can put its own words under another player's name, in the lobby, in a match and in DMs, and then report that player with evidence the rules accept. The plan's fallback covers only the staff badge. A fix that works is below ("Ring slots can be written field by field").
+
 **One rule change is recommended to p1-rules-ranked (A2):** let anyone signed in delete a lock that is already gone. Without it, one missing lock refuses a whole apply or a whole dispute.
 
-A10-A12, A14 and B1-B4 are still being run. This file is updated and committed after each group.
+A11, A12, A14 and B1-B4 are still being run. This file is updated and committed after each group.
 
 ## How it was run
 
@@ -31,6 +33,7 @@ A10-A12, A14 and B1-B4 are still being run. This file is updated and committed a
 | **A7** the presence name | **YES** | `a7-presence-name.test.ts`, 6 tests, real users.<br>• Armed before the first online write (the order in `presence.ts`), fired by a dropped connection: `on: false`, name and status kept.<br>• The same when the profile is deleted between arming and firing, when the connection drops before the first online write, and when a guest links and picks a username while the handler is armed.<br>• A guest, another account and an account without a username can't take the name, in any spelling.<br>• Control: with the check on the **row** instead of the `n` child, the fired update is refused and the player stays "online" for good. | Keep the check on `presence/{uid}/n` only, never on the row.<br>The name is compared with the profile as it was **before** the write, so claim the username first and write presence after it; both in one update are refused.<br>After a profile is deleted, writing the full row with the old name is refused: the client must fall back to its Guest name. |
 | **A8** expression forms | **YES, all of them** | `a8-expressions.test.ts`, 11 tests.<br>• `'k' + (s % R)` for **every** `s` from 1 to 1,200 and rings of 500, 100, 32, 8 and 4: one slot each, `k0` at every multiple, never `k1.0`. Every neighbouring or differently written slot is refused.<br>• Also right for large `s`, up to 9,007,199,254,740,991, and `'g' + s` (the delete log key) stays plain digits that far.<br>• `newData.val() === (x === $uid)`, `-x` and `0 - x` (missing or text `x` refuses), ternaries that return a path fragment on both trees, `$s === root…val()`.<br>• String `<` between `$` variables or data: 256 pairs, all as in JavaScript. | Use the forms as the plan writes them. The head does not need to carry the slot index.<br>A missing winner or season compares as "not equal" and does not crash the rule.<br>`$lo < $hi` is available, so `dm/{lo}/{hi}` could enforce its order in the rules. The plan does not need it. |
 | **A9** head v2 | **YES** | `a9-head-v2.test.ts`, 8 tests, real waits.<br>• Start marker: only `na: 0, nb: 0, ws: now`; a v1 head is refused.<br>• Moves: 11 wrong counters or windows while the turn stays, and 4 when it changes hands, are all refused.<br>• `claimTimeout` branch 1: refused before 3,000 ms, accepted after.<br>• Branch 2: a staller acted 7 times, each inside the 3 s deadline. The opponent's claim was refused at 5, 1,527, 3,042, 4,559, 6,071 and 7,585 ms and **accepted at 9,065 ms** (`windowMs` 9,000). Each further timeout is immediate until the turn changes hands.<br>• Budget: action 29 passes, 30 is refused. `concede`, `claimTimeout` and `claimAbandon` work past it.<br>• Two tabs sending the same seq: one lands, 10 of 10, counters exact. | Use PLAN §3.7 as written: `headRules()` in `lib/matches2.mjs`.<br>The client must send the **old** `ws` while `toAct` stays the same, and a server timestamp when it changes; either mistake refuses the move. |
+| **A10** rings and staff actions | **PARTLY: three parts yes, one no**<br>Staff delete pair: yes.<br>Closing a report later: yes.<br>The newest message can't be changed: yes.<br>**Overwriting a slot leaves nothing old behind: NO.** The plan's fallback is not enough; the fix below works. | `a10-rings-mod.test.ts`, 24 tests.<br>• Delete pair: a delete lands only with its exact `mod/log/g{s}` entry. 18 wrong attempts are refused (delete alone, log alone, other text, author, sequence, slot, key, clock or act, one log for two messages, a replacement text, the author, a guest).<br>• Report: staff close it after the quoted message was overwritten; only once. Control: with the evidence in `.validate` instead of `.write`, closing it is refused.<br>• Newest message: 9 ways to edit, remove or skip it are refused.<br>• **Field by field, with the rules as planned, all of these were accepted:** Eve's text under Vic's `by` and `n`; a text with the old staff badge; forged messages in a match and in DMs, each followed by an accepted report against Vic; a lobby post that keeps the head's old `at` and so skips the global gap; a guest and a muted player "typing" by keeping an old text.<br>• With the row checks, all of them are refused, and normal posts pass, written whole or field by field. | Put the checks on the **row**, see below. Cost: 742 B.<br>Keep the report's evidence in `.write`, and the delete log as planned. |
 | **A13** message text | **PARTLY: the planned regex and its fallback don't compile. The replacement works.** | `a13-text.test.ts`, 7 tests.<br>• `\s` and `\S` in a rule regex: `Illegal regular expression, 'whitespacechar' not found`.<br>• **The trap:** `\n`, `\x1f` and `\u0000` in a rule regex compile but mean plain letters. `[^\n]` refuses the letter n. `[^\u0000-\u001f]` refuses every character from `0` to `u`, so nearly all text, and lets line breaks through.<br>• `.` matches line breaks. `$` is strict: no trailing line break slips through.<br>• `SINGLE_LINE` gives the same answer as the client regex below for all 63,488 BMP characters (compared locally) and for about 11,000 of them on the server, alone and between letters.<br>• **`.length` counts UTF-16 units, exactly like JavaScript** (15 texts): a thumbs-up is 2, a joined family is 11, `é` is 1 or 2 as typed. 280 units pass, 281 don't. | Use `SINGLE_LINE` (107 B in a rule) and `TEXT()` from `lib/macros.mjs`.<br>The client can count with `text.length`.<br>`lobbySoftDay` does not need halving: escaped control characters never get in.<br>Text made only of certain invisible characters still passes, such as U+3164, U+2800, U+00AD and variation selectors. `displayText()` should show a message with nothing left in it as "(empty)". |
 
 ## The lock deletes (A2, `a2-locks.test.ts`, 8 tests)
@@ -56,6 +59,26 @@ Applies and disputes also clear `rk/pend/{a}`, `rk/pend/{b}` and `active/{me}`. 
 | `active/{me}` | Delete it only if it was just read and names this match. After the claim the player may already be in a new casual match. | The same. |
 
 Accepting a friend and blocking a player also delete rows that may not exist. Their rules in the plan don't ask for existing data, so both pass (tested).
+
+## Ring slots can be written field by field (A10)
+
+A child's `.validate` runs only when that child is written. A client that overwrites a ring slot as `…/k1/s`, `…/k1/t` and `…/k1/at` leaves the old `by`, `n` and `st` in place, and no rule looks at them. The plan and `drafts/social.md` check `by`, `n`, `at` and `st` only in those child rules.
+
+**The fix, tested:** repeat those checks in the `.validate` of the row itself, which runs on every write below it.
+
+| Row | Add to its own `.validate` |
+|---|---|
+| `chat/g/m/$slot` | `by === auth.uid`, `at === now`, `n ===` root `profiles/{auth.uid}/n`, and `!newData.hasChild('st') \|\| STAFF` |
+| `mchat/{mid}/m/$slot` | `by === auth.uid`, `at === now`, and the whole "who may say this" check on `t` (an emote, or `POSTER && NOTMUTED && TEXT`), which moves up from the `t` child |
+| `dm/{lo}/{hi}/m/$slot` | `by === auth.uid`, `at === now` |
+| `chat/g/h` | `at === now` |
+| `mchat/{mid}/h`, `dm/{lo}/{hi}/h` | `by === auth.uid`, `at === now` |
+
+The plan's fallback (refuse an old `st`) stops the badge trick only. The stolen name still works with it (tested).
+
+**Nothing else has this hole.** I listed every row of the Phase 1 stubs and of the Phase 0 file whose checks sit only on its children. The others are either create-only, so every field must be new, or they belong to the player or to staff (presence, profile, rate, blocks, mutes, bans), where keeping an old value gains nothing. A rate stamp without its new time does not count as a stamp (tested).
+
+**For the rules agents:** in a row that can be overwritten, check identity, time and permission on the row, never only on a child. p1-rules-base could make the generator refuse the pattern: a row whose `.write` does not need `!data.exists()`, with a child `.validate` that mentions `auth.uid`, `now`, `root.` or `parent()`, and no mention of that child in the row's own rules.
 
 ## The one-line text regex (A13)
 
@@ -88,6 +111,7 @@ U+2010 and U+2070 are refused only when they are the whole message.
 
 - **p1-rules-ranked:** the no-op delete branch on `rk/pend/$uid` and `active/$uid` (A2). FINAL v2 (A1) and head v2 (A9) as planned.
 - **p1-contract:** FINAL v2 as planned. Which lock deletes each builder carries: the table above (A2). `qa` and `qb` keep their format check (A3). Lists use `limitToLast` (A4).
-- **p1-social-contract:** `limitToLast(50)` windows (A4). `TEXT_RE` is the client regex above, and U+202F becomes a space before sending (A13).
+- **p1-rules-social:** the row checks on all three rings (A10), before anything else. `TEXT()` with `SINGLE_LINE` (A13).
+- **p1-social-contract:** SOCIAL.md must not say that nothing of an old message survives in a slot: that holds only because of the row checks, so list them as rules (A10). `limitToLast(50)` windows (A4). `TEXT_RE` is the client regex above, and U+202F becomes a space before sending (A13).
 - **p1-rules-base:** `EKEY`, `EMAIL_PLAIN` and the fold as planned (A5, A6). The presence name check on the `n` child only (A7). `renderRules` escapes non-ASCII (A13).
 - **p1-accounts:** claim the username first, write presence second (A7). Better wording for a refused address (A5).

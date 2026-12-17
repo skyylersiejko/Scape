@@ -6,6 +6,7 @@ import { TEST } from '../../tools/rules/spike-p1/lib/params.mjs';
 import { TS, ago, newMid, newUid, utcDay, type Space } from './helpers';
 
 export const L = TEST.limits;
+export const TEST_RINGS = TEST.rings;
 export const V2 = 2;
 
 // ---------------------------------------------------------------------------

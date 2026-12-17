@@ -27,14 +27,15 @@ function withNoopDeletes(tree) {
 
 /**
  * Every P1 module. `extra` adds spike-only probe nodes, `emKey` swaps the inbox
- * key macro, `noopDelete` is the lock variant recommended in VERDICT-P1.md.
+ * key macro. `noopDelete` (A2) and `rowChecks` (A10) are the two rule changes
+ * recommended in VERDICT-P1.md.
  */
-export function buildP1({ which = TEST, extra = {}, emKey, noopDelete = false } = {}) {
-  const tree = p1Tree(which, extra, emKey);
+export function buildP1({ which = TEST, extra = {}, emKey, noopDelete = false, rowChecks = false } = {}) {
+  const tree = p1Tree(which, extra, emKey, rowChecks);
   return noopDelete ? withNoopDeletes(tree) : tree;
 }
 
-function p1Tree(which, extra, emKey) {
+function p1Tree(which, extra, emKey, rowChecks) {
   const p = p1Params(which);
   return {
     rules: {
@@ -60,9 +61,9 @@ function p1Tree(which, extra, emKey) {
       freq: freqRules(),
       blocks: blocksRules(),
       prefs: prefsRules(),
-      chat: chatRules(p),
-      mchat: mchatRules(p),
-      dm: dmRules(p),
+      chat: chatRules(p, { rowChecks }),
+      mchat: mchatRules(p, { rowChecks }),
+      dm: dmRules(p, { rowChecks }),
       mod: { ...modRules(p), disputes: disputesRules(p) },
       ...extra,
     },
