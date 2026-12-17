@@ -263,9 +263,12 @@ describe.skipIf(!DB_HOST)(`accounts on the emulators (${PROJECT_ID})`, { timeout
   it('what a player armed on the server fires as that player, even if nothing was taken back', async () => {
     const fox = await account('Fox');
     const guest = await open();
+    await guest.mm.join();
+    expect(await rest(`mm/q/${guest.uid}`)).not.toBeNull();
     // As in a second tab: the SDK changes the user, and nobody asked this page first.
     await guest.client.sdk.auth.signInWithEmailAndPassword(guest.client.auth, fox.email, PASSWORD);
     await until('the guest offline', () => rest(`presence/${guest.uid}/on`), (on) => on === false);
+    await until('the search ended', () => rest(`mm/q/${guest.uid}`), (entry) => entry === null);
     expect(playerChanged(guest.client)).toBe(true);
     expect(guest.presence.isConnected()).toBe(false);
   });

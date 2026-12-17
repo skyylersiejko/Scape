@@ -6,7 +6,7 @@ import { deleteUsers, newAddress, resetByMail, verifyByMail } from '../../net/ac
 import { launchChrome } from '../lib/browser.ts';
 import { assertNoUnexpectedConsole, type AllowRule } from '../lib/console.ts';
 import {
-  AUTH_USER_KEY, Namespace, hash, openLobby, press, projectFromEnv, reopen, sleep, suiteEnabled, text, until, withPlayers,
+  AUTH_USER_KEY, Namespace, hash, lobbyPhase, openLobby, press, projectFromEnv, reopen, sleep, suiteEnabled, text, until, withPlayers,
   type Player,
 } from '../mp/harness.ts';
 
@@ -242,6 +242,10 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`accounts in the browser (
       await shows(list, [`${ann.uid} Owl`]);
 
       // One tab signs out: the other one is somebody else now, so it loads again, as the same new guest.
+      // It was searching for an opponent, and nobody may be paired with a player who is gone.
+      await press(one, '#btn-lobby-play');
+      await until('the search', () => lobbyPhase(one), (phase) => phase === 'searching');
+      expect(Object.keys((await ns.rest<object | null>('mm/q')) ?? {})).toEqual([ann.uid]);
       await press(two, '#btn-account-sign-out');
       await account(two, 'create');
       await until('the first tab to load again', () => stays(one), (now) => !now);
@@ -249,6 +253,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`accounts in the browser (
       const guest = (await uidOf(one))!;
       expect(guest).not.toBe(ann.uid);
       expect(await uidOf(two)).toBe(guest);
+      expect(await ns.rest('mm/q')).toBeNull();
       await shows(list, [`${guest} ${ann.guest}`]);
       await onlyOnline(guest, bob.uid);
 
