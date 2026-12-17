@@ -162,7 +162,7 @@ export function dmRules(p) {
               AUTH,
               'newData.exists()',
               PART,
-              '$lo !== $hi',
+              '$lo < $hi', // one thread per pair: in the other order it would be a second one that nobody reads
               `$lo.matches(${UID})`,
               `$hi.matches(${UID})`,
               POSTER,
