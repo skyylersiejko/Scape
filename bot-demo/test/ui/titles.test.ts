@@ -18,27 +18,28 @@ describe('bandOf', () => {
     [1600, 'Master'], [1799, 'Master'],
     [1800, 'Grand Master'], [3000, 'Grand Master'],
   ])('the built-in bands: %i is %s', (rating, name) => {
-    expect(bandOf(rating).name).toBe(name);
-    expect(bandOf(rating, PRODUCTION.titles).name).toBe(name);
+    expect(bandOf(rating)?.name).toBe(name);
+    expect(bandOf(rating, PRODUCTION.titles)?.name).toBe(name);
   });
 
   it('takes the bands of /config, in whatever order the database lists them', () => {
     const titles: Record<string, ConfigTitle> = { gold: { min: 1500, name: 'Gold' }, bronze: { min: 0, name: 'Bronze' }, silver: { min: 1300, name: 'Silver' } };
     const reversed = Object.fromEntries(Object.entries(titles).reverse());
     for (const list of [titles, reversed]) {
-      expect([1299, 1300, 1499, 1500, 2400].map((r) => bandOf(r, list).name)).toEqual(['Bronze', 'Silver', 'Silver', 'Gold', 'Gold']);
+      expect([1299, 1300, 1499, 1500, 2400].map((r) => bandOf(r, list)?.name)).toEqual(['Bronze', 'Silver', 'Silver', 'Gold', 'Gold']);
     }
   });
 
-  it('a rating below every band gets the lowest; no band at all means the built-in ones', () => {
-    expect(bandOf(150, { a: { min: 500, name: 'Rookie' }, b: { min: 900, name: 'Pro' } }).name).toBe('Rookie');
-    expect(bandOf(1250, {}).name).toBe('Adept');
+  it('a rating below every band has none, as config/titles defines them; no band at all means the built-in ones', () => {
+    expect(bandOf(150, { a: { min: 500, name: 'Rookie' }, b: { min: 900, name: 'Pro' } })).toBeNull();
+    expect(bandOf(500, { a: { min: 500, name: 'Rookie' }, b: { min: 900, name: 'Pro' } })?.name).toBe('Rookie');
+    expect(bandOf(1250, {})?.name).toBe('Adept');
   });
 
-  it('two bands from the same rating: always the same one, by key', () => {
+  it('two bands from the same rating: always the one with the smaller key, whatever the order', () => {
     const one = { x: { min: 1000, name: 'Second' }, a: { min: 1000, name: 'First' } };
     const two = { a: { min: 1000, name: 'First' }, x: { min: 1000, name: 'Second' } };
-    expect([bandOf(1200, one).name, bandOf(1200, two).name]).toEqual(['Second', 'Second']);
+    expect([bandOf(1200, one)?.name, bandOf(1200, two)?.name]).toEqual(['First', 'First']);
   });
 });
 
@@ -80,6 +81,12 @@ describe('titleOf', () => {
     expect(config.titles).toBe(RANK_TITLES);
     expect(titleOf(config, { r: 1450, g: 30 }).text).toBe('Expert');
     expect(titleOf(config, { r: 1450, g: 3 }).text).toBe('Provisional 3/10');
+  });
+
+  it('a rating below every band of /config: no title, and nothing in its place', () => {
+    const raw = productionConfig() as { titles: Record<string, ConfigTitle> };
+    raw.titles = { t0: { min: 1000, name: 'Rookie' } };
+    expect(titleOf(readConfig(raw), { r: 950, g: 40 })).toEqual({ name: '', placement: null, text: '' });
   });
 
   it('titles the owner changed in /config take effect at once', () => {

@@ -24,30 +24,32 @@ export interface Placement {
 }
 
 export interface RankTitle {
-  /** The band's name, e.g. "Expert"; "Provisional" during placement. */
+  /**
+   * The band's name, e.g. "Expert"; "Provisional" during placement; '' for a rating below every
+   * band, which /config gives no title.
+   */
   readonly name: string;
   /** During placement, how far it is; null once placed, and when /config doesn't say how many games it takes. */
   readonly placement: Placement | null;
-  /** What a screen shows: "Expert", or "Provisional 4/10". */
+  /** What a screen shows: "Expert", or "Provisional 4/10" (or ''). */
   readonly text: string;
 }
 
-/** The bands from the lowest up; equal lowest ratings by key, so the answer never depends on the database's order. */
-function bands(titles: Readonly<Record<string, ConfigTitle>>): ConfigTitle[] {
-  return Object.entries(titles)
-    .filter(([, title]) => Number.isFinite(title.min) && title.name !== '')
-    .sort(([kx, x], [ky, y]) => x.min - y.min || (kx < ky ? -1 : kx > ky ? 1 : 0))
-    .map(([, title]) => title);
-}
+const byKey = ([x]: [string, unknown], [y]: [string, unknown]): number => (x < y ? -1 : x > y ? 1 : 0);
 
 /**
- * The band of a rating: the title with the highest `min` at or below it, and the lowest band for
- * a rating below all of them. With no band at all, those of the built-in copy.
+ * The band of a rating: the title with the highest `min` at or below it (config/titles: "the
+ * title of every placed player rated at least `min`, up to the next one"). Of two bands with the
+ * same `min`, the one with the smaller key. Null below every band. With no band at all, the
+ * built-in ones count.
  */
-export function bandOf(rating: number, titles: Readonly<Record<string, ConfigTitle>> = RANK_TITLES): ConfigTitle {
-  const own = bands(titles);
-  const list = own.length > 0 ? own : bands(RANK_TITLES);
-  return list.findLast((title) => title.min <= rating) ?? list[0];
+export function bandOf(rating: number, titles: Readonly<Record<string, ConfigTitle>> = RANK_TITLES): ConfigTitle | null {
+  const entries = Object.entries(Object.keys(titles).length > 0 ? titles : RANK_TITLES).sort(byKey);
+  let best: ConfigTitle | null = null;
+  for (const [, title] of entries) {
+    if (title.min <= rating && (best === null || title.min > best.min)) best = title;
+  }
+  return best;
 }
 
 /**
@@ -63,6 +65,6 @@ export function titleOf(config: TitleConfig, player: { readonly r: number; reado
     const played = Math.max(0, Math.floor(g));
     return { name: PROVISIONAL, placement: { played, of: place }, text: `${PROVISIONAL} ${played}/${place}` };
   }
-  const { name } = bandOf(player.r, config.titles);
+  const name = bandOf(player.r, config.titles)?.name ?? '';
   return { name, placement: null, text: name };
 }
