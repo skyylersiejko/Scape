@@ -6,6 +6,9 @@ export function modRules(p) {
   return { s: mutesRules(p), rb: rankedBansRules(p), reports: reportsRules(p), log: logRules(p) };
 }
 
+/** Text whose format or value the rule of its row checks. */
+const IS_STRING = Object.freeze({ '.validate': 'newData.isString()' });
+
 /**
  * The fields of a row whose kind decides them: all of `table[kind]`, and none of
  * the others that the table knows. What no kind has is refused by $other.
@@ -28,7 +31,7 @@ function sanctionRow(p, end) {
     [end]: { '.validate': `newData.isNumber() && newData.val() ${END}` },
     why: STRING(p.maxLen.note),
     at: IS_NOW,
-    log: { '.validate': 'newData.isString()' },
+    log: IS_STRING,
     $other: OTHER_FALSE,
   };
 }
@@ -69,44 +72,32 @@ function rankedBansRules(p) {
 
 /**
  * mod/reports/{id} = {by, k, tgt, why, at, note?, done?} and the evidence of its
- * kind, written once by the reporter. The evidence is checked in .write, not in
- * .validate: the row's .validate runs again when staff write `done`, and by then
- * the message may have been overwritten.
+ * kind, written once by the reporter. The evidence is compared with what is stored,
+ * and a field that the kind doesn't have is refused: a quote that nobody checked
+ * must never look checked. All of that is in .write, not in .validate, because the
+ * row's .validate runs again when staff write `done`, and by then the message may
+ * have been overwritten.
  */
 function reportsRules(p) {
-  const KIND = (k) => `${NEW('k')} === '${k}'`;
   const TGT = NEW('tgt');
-  const slotOk = `newData.child('slot').isString() && ${NEW('slot')}.matches(${re(p.re.slot)})`;
-  const midOk = `newData.child('mid').isString() && ${NEW('mid')}.matches(${MID})`;
-  /** The stored message at `base` equals {s, by: tgt, t: q}. */
+  /** Field f is text of this format: asked before it becomes part of a path. */
+  const is = (f, format) => and(`newData.child('${f}').isString()`, `${NEW(f)}.matches(${format})`);
+  const SLOT_KEY = is('slot', re(p.re.slot));
+  /** The message stored at `base` has the number s, is by tgt and says q. exactly() has made sure of s and q. */
   const quoted = (base) =>
-    and(
-      `root.child(${base} + '/s').val() === ${NEW('s')}`,
-      "newData.child('s').isNumber()",
-      `root.child(${base} + '/by').val() === ${TGT}`,
-      "newData.child('q').isString()",
-      `root.child(${base} + '/t').val() === ${NEW('q')}`,
-    );
+    and(`root.child(${base} + '/s').val() === ${NEW('s')}`, `root.child(${base} + '/by').val() === ${TGT}`, `root.child(${base} + '/t').val() === ${NEW('q')}`);
   /** The reporter and tgt are x and y, in either order. */
   const between = (x, y) => or(and(`${x} === auth.uid`, `${y} === ${TGT}`), and(`${y} === auth.uid`, `${x} === ${TGT}`));
   const meta = (f) => `root.child('matches/' + ${NEW('mid')} + '/meta/${f}').val()`;
-  const PLAYERS = between(meta('a'), meta('b'));
+  const OPPONENTS = and(is('mid', MID), between(meta('a'), meta('b')));
 
-  const LOBBY = and(KIND('lobby'), POSTER, slotOk, quoted(`'chat/g/m/' + ${NEW('slot')}`));
-  const DM = and(
-    KIND('dm'),
-    POSTER,
-    slotOk,
-    "newData.child('lo').isString()",
-    "newData.child('hi').isString()",
-    `${NEW('lo')}.matches(${UID})`,
-    `${NEW('hi')}.matches(${UID})`,
-    between(NEW('lo'), NEW('hi')),
-    quoted(`'dm/' + ${NEW('lo')} + '/' + ${NEW('hi')} + '/m/' + ${NEW('slot')}`),
-  );
-  const MCHAT = and(KIND('mchat'), slotOk, midOk, PLAYERS, quoted(`'mchat/' + ${NEW('mid')} + '/m/' + ${NEW('slot')}`));
-  const USERNAME = and(KIND('name'), POSTER, "newData.child('q').isString()", `${NAME(TGT)}.val() === ${NEW('q')}`);
-  const PLAYER = and(KIND('player'), midOk, PLAYERS);
+  const kinds = {
+    lobby: and(POSTER, SLOT_KEY, quoted(`'chat/g/m/' + ${NEW('slot')}`)),
+    dm: and(POSTER, SLOT_KEY, is('lo', UID), is('hi', UID), between(NEW('lo'), NEW('hi')), quoted(`'dm/' + ${NEW('lo')} + '/' + ${NEW('hi')} + '/m/' + ${NEW('slot')}`)),
+    mchat: and(SLOT_KEY, OPPONENTS, quoted(`'mchat/' + ${NEW('mid')} + '/m/' + ${NEW('slot')}`)),
+    name: and(POSTER, `${NAME(TGT)}.val() === ${NEW('q')}`),
+    player: OPPONENTS,
+  };
   return {
     '.read': and(AUTH, STAFF, queryLast('at', p.caps.reports)),
     '.indexOn': ['at'],
@@ -116,29 +107,26 @@ function reportsRules(p) {
         '!data.exists()',
         'newData.exists()',
         `$id.matches(${MID})`,
-        "!newData.hasChild('done')",
-        `${NEW('by')} === auth.uid`,
-        `${NEW('at')} === now`,
+        "!newData.hasChild('done')", // or it could be closed before anyone has seen it
+        is('tgt', UID),
         `${TGT} !== auth.uid`,
-        "newData.child('tgt').isString()",
-        `${TGT}.matches(${UID})`,
         BUMPED('rep', 3, '$id'),
-        or(LOBBY, DM, MCHAT, USERNAME, PLAYER),
+        or(...Object.entries(kinds).map(([k, evidence]) => and(`${NEW('k')} === '${k}'`, exactly(p.reportFields, k), evidence))),
       ),
       '.validate': "newData.hasChildren(['by', 'k', 'tgt', 'why', 'at'])",
-      by: { '.validate': 'newData.isString()' },
+      by: IS_ME,
       k: { '.validate': enumCheck(p.vocab.reportKinds) },
-      tgt: { '.validate': 'newData.isString()' },
+      tgt: IS_STRING,
       why: { '.validate': enumCheck(p.vocab.reportWhys) },
-      at: IS_NUMBER,
+      at: IS_NOW,
       note: STRING(p.maxLen.note),
-      slot: STRING(4),
+      slot: IS_STRING,
       s: IS_NUMBER,
       q: STRING(p.maxLen.text),
-      lo: STRING(128),
-      hi: STRING(128),
-      mid: STRING(20),
-      // Staff close a report once.
+      lo: IS_STRING,
+      hi: IS_STRING,
+      mid: IS_STRING,
+      // Staff close a report once. Who did it is in the report itself, not in the log.
       done: {
         '.write': and(AUTH, STAFF, '!data.exists()', 'newData.exists()', "root.child('mod/reports/' + $id).exists()"),
         '.validate': "newData.hasChildren(['by', 'r', 'at'])",
@@ -208,13 +196,13 @@ function logRules(p) {
       ),
       by: IS_ME,
       act: { '.validate': enumCheck(p.vocab.modActs) },
-      tgt: { '.validate': 'newData.isString()' },
+      tgt: IS_STRING,
       at: IS_NOW,
       mu: IS_NUMBER,
       until: IS_NUMBER,
       why: STRING(p.maxLen.note),
       s: IS_NUMBER,
-      slot: { '.validate': 'newData.isString()' },
+      slot: IS_STRING,
       q: STRING(p.maxLen.text),
       w: STRING(128), // a uid, or nothing
       n: IS_NUMBER,
