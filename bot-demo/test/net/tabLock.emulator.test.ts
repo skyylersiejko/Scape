@@ -35,8 +35,11 @@ afterAll(() => {
   else process.env.MATCH_RES_PROJECT_ID = usual;
 });
 
-/** Nothing here waits for a player's clock to run out. */
-const limits: Limits = Object.freeze({ ...TEST_LIMITS, turnShownMs: 29_000, turnMs: 30_000, abandonMs: 30_000, ancientMs: 30_000, noShowMs: 30_000, revealMs: 30_000 });
+/** Nothing here waits for a player's clock to run out: long turns, and a turn window to match (windowMs = 3 turnMs). */
+const limits: Limits = Object.freeze({
+  ...TEST_LIMITS, turnShownMs: 29_000, turnMs: 30_000, windowMs: 90_000, windowShownMs: 89_000,
+  abandonMs: 30_000, ancientMs: 30_000, noShowMs: 30_000, revealMs: 30_000,
+});
 /** How long the server takes at most to notice a closed connection and tell the others. */
 const SEEN_MS = 1_500;
 

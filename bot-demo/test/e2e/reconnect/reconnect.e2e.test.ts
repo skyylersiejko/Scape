@@ -20,7 +20,7 @@ import { isPatched, patchMainPlugin } from './main-patch.ts';
  * 1. A player's network is gone for 10 s in the middle of a match: at once the board is covered
  *    and says how long it has been and what that means; the opponent reads that the player has
  *    left; when the network is back, the board shows what was missed and is free again, and the
- *    opponent reads that the player is back.
+ *    opponent reads that the player is back. A reload then asks nothing: it is the only tab.
  * 2. The same player opens the game in a second tab: it asks first, then takes the match over,
  *    and the opponent never sees the player go, neither on the screen nor in the database.
  * 3. After a restart the start screen says that a match is waiting, and leads back to it. On an
@@ -78,6 +78,15 @@ const CLOCK_AHEAD = `(() => {
 const IPHONE = `Object.defineProperty(Navigator.prototype, 'userAgent', {
   get: () => 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
 })`;
+/** Every cover this load of the page has shown, in window.__covers. */
+const WATCH_COVERS = `(() => {
+  const seen = [];
+  window.__covers = seen;
+  new MutationObserver(() => {
+    const kind = document.getElementById('online-cover')?.dataset.cover;
+    if (kind && seen.at(-1) !== kind) seen.push(kind);
+  }).observe(document, { attributes: true, childList: true, subtree: true });
+})()`;
 /** Every text the opponent's away banner ever had while it was shown, in window.__away. */
 const WATCH_AWAY = `(() => {
   const seen = [];
@@ -220,7 +229,14 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`reconnecting in real brow
       expect(await shown(bob.page, '#match-opponent-away')).toBe(false);
       await shots(bob.page, 'opponent-back');
 
-      // The board is hers again: she concedes, and both read the result.
+      // A reload in the middle of the match: the page is the only one, so it asks nothing.
+      await alice.ctx.context.addInitScript(WATCH_COVERS);
+      await alice.page.reload();
+      await until('the match after the reload', () => matchView(alice.page), (v) => v.session === 'playing', 30_000);
+      await sleep(1_000);
+      expect(await alice.page.evaluate(() => (window as unknown as { __covers: string[] }).__covers)).toEqual([]);
+
+      // The board is hers: she concedes, and both read the result.
       await concede(alice.page);
       await until('the result', () => text(bob.page, '#match-result strong'), (t) => t === 'You win: confirmed', 15_000);
       expect(await text(bob.page, '#match-result-why')).toBe('Your opponent conceded.');
