@@ -1,7 +1,7 @@
 // Phase 1 spike: the shared macros of PLAN §4.2, written with the generator's
 // own helpers (tools/rules/lib/expr.mjs). Spike code: p1-rules-base owns the
 // real macros. Nothing here is loaded by the game or by rules:build.
-import { NR, and, oneOf, or, re, tern } from '../../lib/expr.mjs';
+import { NR, and, or, re, tern } from '../../lib/expr.mjs';
 
 /** uid and push-id formats (contract.ts UID_RE, MATCH_ID_RE). */
 export const MID = re(/^[-0-9A-Za-z_]{20}$/);
@@ -10,7 +10,6 @@ export const USERNAME = re(/^[A-Za-z0-9_]{3,16}$/);
 /** A folded key has no 0, 1 or i; rn->m and vv->w can make it shorter than the name. */
 export const USERNAME_KEY = re(/^[a-z0-9_]{2,16}$/);
 
-export const GUEST = "auth.token.firebase.sign_in_provider === 'anonymous'";
 export const ACCOUNT = "auth.token.firebase.sign_in_provider === 'password'";
 export const VERIFIED = 'auth.token.email_verified === true';
 
@@ -108,5 +107,3 @@ export const LOGGED = (depth, act, tgt) => {
     `${NR(depth)}.child('mod/log/' + ${L} + '/tgt').val() === ${tgt}`,
   );
 };
-
-export { oneOf };

@@ -3,9 +3,9 @@
 // Appendix A). Spike code, not for production.
 import { AUTH, NR, OTHER_FALSE, and, or, tern } from '../../lib/expr.mjs';
 import { queueRules } from '../../lib/lobby.mjs';
-import { ADMIN, CFG, CFGN, DAY, LOGGED, MID, POSTER, RBAN, queryFirst, queryLast } from './macros.mjs';
+import { ADMIN, CFG, DAY, LOGGED, MID, POSTER, RBAN, queryFirst, queryLast } from './macros.mjs';
 import { capOk } from './matches2.mjs';
-import { CAPS, CLAIM_WHYS } from './params.mjs';
+import { CAPS } from './params.mjs';
 
 const NEW = (f) => `newData.child('${f}').val()`;
 const OLD = (f) => `data.child('${f}').val()`;
@@ -240,5 +240,3 @@ export function walletRules() {
     },
   };
 }
-
-export { CLAIM_WHYS, CFGN };

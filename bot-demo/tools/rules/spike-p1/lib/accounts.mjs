@@ -2,7 +2,7 @@
 // rule, and config/admins/mods. Spike code, not for production.
 import { AUTH, NR, OTHER_FALSE, and, or, re, tern } from '../../lib/expr.mjs';
 import { presenceRules } from '../../lib/lobby.mjs';
-import { ACCOUNT, ADMIN, EKEY, EMAIL_PLAIN, FOLD, LOGGED, USERNAME, USERNAME_KEY, VERIFIED } from './macros.mjs';
+import { ACCOUNT, ADMIN, EKEY, EMAIL_PLAIN, FOLD, USERNAME, USERNAME_KEY, VERIFIED } from './macros.mjs';
 
 export function usernamesRules() {
   return {
@@ -67,4 +67,3 @@ export function configRules() {
 }
 export const adminsRules = () => ({ $uid: { '.read': and(AUTH, 'auth.uid === $uid') } });
 export const modsRules = () => ({ '.read': and(AUTH, ADMIN), $uid: { '.read': and(AUTH, 'auth.uid === $uid') } });
-export { LOGGED };
