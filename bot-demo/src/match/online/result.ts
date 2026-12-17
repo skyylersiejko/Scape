@@ -1,8 +1,8 @@
-// The casual result (CONTRACT.md §4.9 FINAL, §6.7) and the no-contest debug
-// log (§9). Owner during Phase 0: `match-core`. Pure: the clock is a parameter.
+// The result of a match, casual or ranked (CONTRACT.md §4.9 FINAL, §6.7), and
+// the no-contest debug log (§9). Pure: the clock is a parameter.
 import type { Uid } from '../../game/actions/types';
 import {
-  DISPUTE_WHYS, FORFEIT_WHYS, LIMITS, PROTOCOL_VERSION, matchOutcome, otherPlayer,
+  DISPUTE_WHYS, FORFEIT_WHYS, LIMITS, PROTOCOL_VERSION, matchOutcome,
   type ClaimWhy, type DisputeWhy, type Limits, type MatchHead, type MatchId, type MatchMeta,
   type MatchPresenceValue, type MatchResult, type MatchSetup, type Outcome,
 } from '../../net/contract';
@@ -19,39 +19,31 @@ export function outcomeAt(
   result: MatchResult | null | undefined,
   presence: Record<Uid, MatchPresenceValue> | null | undefined,
   now: number,
-  limits: Pick<Limits, 'abandonMs' | 'confirmMs'> = LIMITS,
+  limits: Pick<Limits, 'disputeWindowMs'> = LIMITS,
 ): Outcome {
   if (!meta) return { kind: 'open' };
   return matchOutcome(meta, result, presence, now, limits);
 }
 
 /**
- * The server time at which a claimed (not yet final) result may become final
- * with no further writes: when the claimer's opponent O has been off for
- * abandonMs, or online for confirmMs since both the claim and O's last
- * presence write. Null when the outcome is not `claimed`, or when only an `ok`
- * can make it final (O has no presence row). A new presence write moves it.
+ * The server time at which a claimed (not yet final) result becomes final with
+ * no further writes: disputeWindowMs after the claim. Null when the outcome is
+ * not `claimed`. Only an `ok` or a dispute can settle it sooner; presence plays
+ * no part (its parameter stays for the callers).
  */
 export function nextFinalityAt(
   meta: Pick<MatchMeta, 'a' | 'b'>,
   result: MatchResult | null | undefined,
   presence: Record<Uid, MatchPresenceValue> | null | undefined,
   now: number,
-  limits: Pick<Limits, 'abandonMs' | 'confirmMs'> = LIMITS,
+  limits: Pick<Limits, 'disputeWindowMs'> = LIMITS,
 ): number | null {
-  const outcome = matchOutcome(meta, result, presence, now, limits);
-  if (outcome.kind !== 'claimed' || !result?.claim) return null;
-  const claim = result.claim;
-  const o = otherPlayer(meta, claim.by);
-  if (o === '') return null;
-  const p = presence?.[o];
-  if (!p || typeof p.at !== 'number') return null;
-  if (p.on === false) return p.at + limits.abandonMs;
-  if (p.on === true && typeof claim.at === 'number') return Math.max(claim.at, p.at) + limits.confirmMs;
-  return null;
+  if (matchOutcome(meta, result, presence, now, limits).kind !== 'claimed') return null;
+  const at = result?.claim?.at;
+  return typeof at === 'number' ? at + limits.disputeWindowMs : null;
 }
 
-/** Forfeit claims are final as soon as they are written (FINAL rule 1). */
+/** A rule-checked forfeit (abandon, noreveal, noancient). Like a concede, it is final as soon as it is written. */
 export function isForfeit(why: ClaimWhy): boolean {
   return (FORFEIT_WHYS as readonly ClaimWhy[]).includes(why);
 }
