@@ -22,6 +22,7 @@
     "../accounts/**/*.ts",
     "../autopass/**/*.ts",
     "../window/**/*.ts",
+    "../social/**/*.ts",
     "../../../src/vite-env.d.ts"
   ]
 }

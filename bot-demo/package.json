@@ -23,6 +23,7 @@
     "test:e2e:accounts": "VITE_FB_PROJECT_ID=${E2E_ACCOUNTS_PROJECT:-demo-scape-accounts-e2e} VITE_FB_LIMITS= E2E_VITE_MODE=emulator E2E_PORT=${E2E_PORT:-5600} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/accounts",
     "test:e2e:autopass": "VITE_FB_PROJECT_ID=${E2E_AUTOPASS_PROJECT:-demo-scape-autopass-e2e} VITE_FB_LIMITS= E2E_VITE_MODE=emulator E2E_PORT=${E2E_PORT:-5630} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/autopass",
     "test:e2e:window": "VITE_FB_PROJECT_ID=${E2E_WINDOW_PROJECT:-demo-scape-e2e-window} VITE_FB_LIMITS=e2e E2E_VITE_MODE=emulator E2E_PORT=${E2E_PORT:-5670} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/window",
+    "test:e2e:chat": "VITE_FB_PROJECT_ID=${E2E_CHAT_PROJECT:-demo-scape-chat-e2e} VITE_FB_LIMITS= E2E_VITE_MODE=emulator E2E_PORT=${E2E_PORT:-5610} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/social/chat",
     "test:e2e:typecheck": "tsc -p test/e2e/lib/tsconfig.json",
     "golden:record": "E2E_PORT=${E2E_PORT:-5220} node test/e2e/sp/golden.ts record",
     "golden:check": "E2E_PORT=${E2E_PORT:-5220} node test/e2e/sp/golden.ts check",
