@@ -4,6 +4,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { RESERVED_USERNAMES, claimUsernameUpdate, emailKey, inboxClaimUpdate, inboxPath, profilePath, usernameKey, usernamePath } from '../../src/net/contract';
 import { DB_EMU, SKEW, TS, addressOf, assertFails, assertSucceeds, openSuite, uid, upd, type Suite } from './helpers';
+import { byOtherSignIn } from './ranked-world';
 
 describe.skipIf(!DB_EMU)('accounts', () => {
   let s: Suite;
@@ -73,6 +74,26 @@ describe.skipIf(!DB_EMU)('accounts', () => {
       }
       for (const bad of [7, true, { a: name }]) await assertFails(upd(db, { [`usernames/${k}`]: u, [`profiles/${u}`]: { n: bad, k, at: TS } }));
       await assertSucceeds(upd(db, by(name, k)));
+    });
+
+    it('denied: a bad name under its own key, where only the format of the name is wrong', async () => {
+      const u = uid('ann');
+      const db = s.asAccount(u);
+      // Two letters; 18 that fold into nine; the Kelvin sign, which becomes a plain k in lower case.
+      for (const [bad, k] of [['ab', 'ab'], ['rn'.repeat(9), 'm'.repeat(9)], ['vv'.repeat(9), 'w'.repeat(9)], ['\u212Aathy_7', 'kathy_7']]) {
+        expect(usernameKey(bad), bad).toBe(k);
+        await assertFails(upd(db, { [`usernames/${k}`]: u, [`profiles/${u}`]: { n: bad, k, at: TS } }));
+      }
+      await assertSucceeds(upd(db, { 'usernames/kathy_7': u, [`profiles/${u}`]: { n: 'Kathy_7', k: 'kathy_7', at: TS } }));
+    });
+
+    it('denied: by way of another sign-in than email and password', async () => {
+      const u = uid('ann');
+      const other = byOtherSignIn(s, { uid: u, email: addressOf(u) });
+      const name = fresh();
+      await assertFails(upd(other, claim(u, name)));
+      await assertFails(upd(other, inboxClaimUpdate(u, addressOf(u))));
+      await assertSucceeds(upd(s.asAccount(u), { ...claim(u, name), ...inboxClaimUpdate(u, addressOf(u)) }));
     });
 
     it('denied: one half without the other, another value in the username, a missing or an extra field, the own clock', async () => {

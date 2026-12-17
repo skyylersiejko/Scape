@@ -145,6 +145,8 @@ describe.skipIf(!DB_EMU)('the apply', () => {
       expect(await s.get(`${resultPath(g.mid)}/ok`)).toBeNull();
       expect(await send(g.b, okAndApplyUpdate(byB, TS))).toBe('accepted');
       expect((await s.get(okPath(g.mid, g.b.uid))) === (await s.get(appliedPath(g.mid))).at).toBe(true);
+      const h = await endedMatch(s, { by: 'b', w: 'b' }); // the same from the other seat
+      expect(await send(h.a, okAndApplyUpdate(await applyInputs(h, h.a), TS))).toBe('accepted');
     });
 
     it('allowed at once after a forfeit or a concede; after game and afk only when the window is over', async () => {
@@ -240,6 +242,15 @@ describe.skipIf(!DB_EMU)('the apply', () => {
       expect(await send(g.a, without(update, ...Object.keys(update).filter((p) => update[p] === null)))).toBe('accepted');
     });
 
+    it('denied: without any one of its rows in a placement game too, where a rating that stays hides nothing', async () => {
+      const g = await endedMatch(s, { a: { g: 0, w: 0, l: 0, st: 0 }, ...FINAL });
+      const update = applyUpdate(await applyInputs(g, g.a), TS);
+      const needed = Object.keys(update).filter((p) => update[p] !== null);
+      expect(needed).toHaveLength(10); // a has no board row yet
+      for (const path of needed) expect([path, await send(g.a, without(update, path))]).toEqual([path, 'denied']);
+      expect(await send(g.a, update)).toBe('accepted');
+    });
+
     it('denied: any number off by one, any other text, a field too many or too few, a row of another match', async () => {
       const { g, update, needed } = await full();
       const before = await rows(g);
@@ -278,6 +289,7 @@ describe.skipIf(!DB_EMU)('the apply', () => {
       expect(extras).toHaveLength(10);
       extras.push([historyRowPath(c.uid, g.mid), { o: g.a.uid, n: g.a.n, w: false, d: 0, r: c.rating.r, why: 'game', at: TS }]);
       for (const [path, row] of extras) expect([path, await send(g.a, { ...update, [path]: row })]).toEqual([path, 'denied']);
+      for (const p of [g.a, g.b]) expect(await send(g.a, changed(update, historyRowPath(p.uid, g.mid), { o: c.uid, n: c.n }))).toBe('denied'); // as the opponent
       expect(await send(g.a, update)).toBe('accepted');
     });
 
@@ -291,6 +303,20 @@ describe.skipIf(!DB_EMU)('the apply', () => {
       for (const day of [today() - 1, today() + 1]) expect(await send(g.a, applyUpdate({ ...input, day }, TS))).toBe('denied');
       expect(await send(g.a, applyUpdate({ ...input, names: { a: g.b.n, b: g.a.n } }, TS))).toBe('denied');
       expect(await send(g.a, applyUpdate(input, TS))).toBe('accepted');
+    });
+
+    it("denied: one player's change wrong, also when all its rows agree with it and the other one's is right", async () => {
+      for (const who of ['a', 'b'] as const) {
+        const { g, update } = await full();
+        const input = await applyInputs(g, g.a);
+        for (const sb of [g.meta.sb - 1, g.meta.sb + 1, 0]) {
+          const lie = applyUpdate({ ...input, meta: { ...g.meta, sb } }, TS); // b wins sb
+          const own = Object.fromEntries(Object.keys(update).filter((p) => p.includes(g[who].uid)).map((p) => [p, lie[p]]));
+          const applied = { [who === 'a' ? 'da' : 'db']: (lie[appliedPath(g.mid)] as Record<string, unknown>)[who === 'a' ? 'da' : 'db'] };
+          expect([who, sb, await send(g.a, changed({ ...update, ...own }, appliedPath(g.mid), applied))]).toEqual([who, sb, 'denied']);
+        }
+        expect(await send(g.a, update)).toBe('accepted');
+      }
     });
 
     it('a row written field by field is refused when a field is left out, unless the old value is the right one', async () => {
@@ -360,6 +386,9 @@ describe.skipIf(!DB_EMU)('the apply', () => {
     const after = await rows(g);
     expect([after.a.board, after.b.board]).toEqual([{ r: after.a.rating.r, n: g.a.n }, null]);
     expect(after.b.rating.g).toBe(g.b.rating.g + 1);
+    const h = await endedMatch(s, FINAL); // the same from the other seat
+    await s.put(rankedBanPath(h.a.uid), { until: Date.now() + 60_000, why: 'x', at: 1, log: newMid() });
+    expect([await apply(h, h.b), await apply(h, h.b, { banned: { a: true } })]).toEqual(['denied', 'accepted']);
   });
 
   it("history: a player's newest games in order, for anyone signed in; no row is changed, deleted or added by hand", async () => {
@@ -379,6 +408,15 @@ describe.skipIf(!DB_EMU)('the apply', () => {
     for (const by of [a, boss]) for (const write of writes) expect([write, await send(by, write)]).toEqual([write, 'denied']);
   });
 
+  it('denied: a history row before the apply, which would keep the apply out for good', async () => {
+    const g = await endedMatch(s, FINAL);
+    for (const [me, other] of [[g.b, g.a], [g.a, g.b]]) {
+      const row = { o: other.uid, n: other.n, w: false, d: 0, r: me.rating.r, why: 'game', at: TS }; // true as long as nothing is applied
+      for (const by of [me, other, boss]) expect(await send(by, { [historyRowPath(me.uid, g.mid)]: row })).toBe('denied');
+    }
+    expect(await apply(g, g.a)).toBe('accepted');
+  });
+
   it('without a board row for a player who has to have one: denied, unless the old row is still true', async () => {
     const g = await endedMatch(s, { a: { g: 0, w: 0, l: 0 }, ...FINAL }); // a is in placement: b's rating stays
     const update = applyUpdate(await applyInputs(g, g.a), TS);
@@ -386,6 +424,19 @@ describe.skipIf(!DB_EMU)('the apply', () => {
     expect(await send(g.a, without(update, board))).toBe('denied');
     await s.put(board, { r: g.b.rating.r, n: g.b.n });
     expect(await send(g.a, without(update, board))).toBe('accepted');
+  });
+
+  it('the board row is needed from the game that ends placement on, and again when a ranked ban is over, for either seat', async () => {
+    for (const who of ['a', 'b'] as const) {
+      const last = await endedMatch(s, { [who]: { g: CONFIG.elo.place - 1, w: 0, l: 1 }, ...FINAL });
+      const back = await endedMatch(s, FINAL);
+      await s.put(rankedBanPath(back[who].uid), { until: Date.now() - SKEW, why: 'x', at: 1, log: newMid() });
+      for (const g of [last, back]) {
+        const update = applyUpdate(await applyInputs(g, g.a), TS);
+        expect(await send(g.a, without(update, leaderboardRowPath(SEASON, g[who].uid)))).toBe('denied');
+        expect(await send(g.a, update)).toBe('accepted');
+      }
+    }
   });
 
   it('after a ruling that names a winner: applied for that player, with the reason `ruled`, by anyone who may', async () => {
@@ -403,6 +454,25 @@ describe.skipIf(!DB_EMU)('the apply', () => {
       expect(await send(by, update)).toBe('accepted');
       const after = await rows(g);
       expect([after.applied.w, after.a.history.why, after.b.history.why, after.a.rating.r]).toEqual([g.b.uid, 'ruled', 'ruled', 1184]);
+    }
+  });
+
+  it('denied: after a ruling for nobody, a result in which both lose', async () => {
+    const g = await endedMatch(s);
+    await s.patch({ [`${resultPath(g.mid)}/dispute/${g.b.uid}`]: { seq: 4, why: 'claim', at: 1 }, [rulingPath(g.mid)]: { w: '', by: boss.uid, at: 1, log: newMid() } });
+    for (const by of [g.a, g.b, boss]) {
+      const input = await applyInputs(g, by, { clearPend: false, active: null });
+      const won = (w: string): Record<string, any> => applyUpdate({ ...input, result: { ruling: { w } } }, TS);
+      const [byB, byA] = [won(g.b.uid), won(g.a.uid)];
+      const path = appliedPath(g.mid);
+      // The losing half of each of the two possible results.
+      let update: Record<string, any> = Object.fromEntries(Object.keys(byA).map((p) => [p, p.includes(g.a.uid) ? byB[p] : byA[p]]));
+      update = changed(update, path, { w: '', da: byB[path].da, db: byA[path].db });
+      expect([update[ratingPath(g.a.uid)].r, update[ratingPath(g.b.uid)].r]).toEqual([1184, 1184]);
+      for (const why of ['ruled', 'game']) {
+        for (const x of [g.a, g.b]) update = changed(update, historyRowPath(x.uid, g.mid), { why });
+        expect([why, await send(by, update)]).toEqual([why, 'denied']);
+      }
     }
   });
 

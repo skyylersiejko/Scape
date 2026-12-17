@@ -33,6 +33,8 @@ describe.skipIf(!DB_EMU)('mm/r: the ranked queue', () => {
       expect(row).toEqual({ r: start, g: 0, w: 0, l: 0, st: 0, bs: 0, best: start, dd: 0, dn: 0, at: expect.any(Number) });
       for (const write of [first(p.uid), { [path]: null }, { [`${path}/r`]: start + 1 }, { [`${path}/at`]: TS }, { [`${path}/dn`]: 0 }]) expect([write, await says(p.db, write)]).toEqual([write, 'denied']);
       expect(await s.get(path)).toEqual(row);
+      const g = await s.seedPlayer(uid('gina'), { email: 'Gi.Na.R@googlemail.com' }); // Gmail ignores dots, so its inboxes are kept without them
+      expect(await says(g.db, first(g.uid))).toBe('accepted');
     });
 
     it('denied: any other number, a match, a field too many or too few, the own clock', async () => {
@@ -74,7 +76,6 @@ describe.skipIf(!DB_EMU)('mm/r: the ranked queue', () => {
       expect(first).toMatchObject({ v: V, r: 1337 });
       expect(await join(p)).toBe('accepted');
       expect((await s.get(rankedQueueEntryPath(p.uid))).at).toBeGreaterThan(first.at);
-      // Gmail ignores dots, so its inboxes are kept without them.
       const g = await s.seedPlayer(uid('gina'), { email: 'Gi.Na.Q@googlemail.com' });
       await s.put(ratingPath(g.uid), ratingOf());
       expect(await join({ ...g, rating: ratingOf() })).toBe('accepted');

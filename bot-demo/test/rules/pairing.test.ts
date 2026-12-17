@@ -292,6 +292,8 @@ describe.skipIf(!DB_EMU)('pairing: matches/{mid}/meta + mm/q claims + active loc
         await s.put(`matches/${m}/result`, result);
         await assertSucceeds(s.as(a).ref(`active/${a}`).remove()); // the owner
         await assertSucceeds(s.as(a).ref(`active/${b}`).remove()); // the other player
+        await s.put(`active/${a}`, m);
+        await assertSucceeds(s.as(b).ref(`active/${a}`).remove()); // and the other way round
       }
       const u = uid('dangling');
       await s.put(`active/${u}`, newMid()); // a lock whose match does not exist

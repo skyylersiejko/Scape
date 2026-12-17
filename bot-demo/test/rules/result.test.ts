@@ -108,6 +108,20 @@ describe.skipIf(!DB_EMU)('matches/{mid}/result', () => {
       await assertFails(upd(s.as(g3.a), move(g3.m, 1, g3.a, '', { t: 'passPriority', claim: logClaim(g3.b, 'afk', g3.a, 1) })));
     });
 
+    it('denied: the reason of a setup forfeit on the ending move, which would make it final at once', async () => {
+      for (const mode of ['casual', 'ranked']) {
+        const g = await match('started', { at: { started: ago(L.turnMs + SKEW) } });
+        await s.put(`matches/${g.m}/meta/mode`, mode);
+        for (const t of ['claimTimeout', 'passPriority'] as const) {
+          for (const why of ['noreveal', 'noancient', 'timeout', '']) {
+            await assertFails(upd(s.as(g.b), move(g.m, 1, g.b, '', { t, claim: logClaim(g.b, why, g.b, 1) })));
+            await assertFails(upd(s.as(g.a), move(g.m, 1, g.a, '', { t, claim: logClaim(g.b, why, g.a, 1) })));
+          }
+        }
+        await assertSucceeds(upd(s.as(g.b), move(g.m, 1, g.b, '', { t: 'claimTimeout', claim: logClaim(g.b, 'afk', g.b, 1) })));
+      }
+    });
+
     it('denied: a second claim, a claim after a void or a dispute, a claim together with a void, an outsider, unauthenticated', async () => {
       const g1 = await match('started');
       await assertSucceeds(upd(s.as(g1.a), move(g1.m, 1, g1.a, '', { claim: logClaim(g1.a, 'game', g1.a, 1) })));
@@ -157,6 +171,19 @@ describe.skipIf(!DB_EMU)('matches/{mid}/result', () => {
       const g2 = await handshake(L.revealMs + SKEW, ['a']);
       await s.put(`matches/${g2.m}/setup/c/${g2.b}/at`, ago(L.revealMs - SKEW)); // b committed later
       await assertFails(s.as(g2.a).ref(claimPath(g2.m)).set(noreveal(g2.a, g2.a)));
+    });
+
+    it('the same for either seat, whoever committed later', async () => {
+      for (const me of ['a', 'b'] as const) {
+        for (const later of ['a', 'b'] as const) {
+          const g = await handshake(L.revealMs + 2 * SKEW, [me]);
+          const set = () => s.as(g[me]).ref(claimPath(g.m)).set(noreveal(g[me], g[me]));
+          await s.put(`matches/${g.m}/setup/c/${g[later]}/at`, ago(L.revealMs - SKEW));
+          await assertFails(set());
+          await s.put(`matches/${g.m}/setup/c/${g[later]}/at`, ago(L.revealMs + SKEW));
+          await assertSucceeds(set());
+        }
+      }
     });
 
     it("denied: I didn't reveal, the opponent did reveal, the opponent didn't commit, I name the opponent, seq/h present", async () => {

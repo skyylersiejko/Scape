@@ -100,7 +100,7 @@ export async function rated(s: Suite, name: string, o: Partial<RatingRow> = {}):
 }
 
 /** The player by way of another sign-in, whose token has the same verified address: only email accounts count. */
-export const byOtherSignIn = (s: Suite, p: Player): Db =>
+export const byOtherSignIn = (s: Suite, p: Pick<Player, 'uid' | 'email'>): Db =>
   s.env.authenticatedContext(p.uid, { email: p.email, email_verified: true, firebase: { sign_in_provider: 'google.com' } }).database();
 
 // ---------------------------------------------------------------------------

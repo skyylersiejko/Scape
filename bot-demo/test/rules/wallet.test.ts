@@ -48,11 +48,11 @@ describe.skipIf(!DB_EMU)('wallets', () => {
     const path = walletPath(g.a.uid);
     const other = await rated(s, 'carol');
     const everyone = [g.a.db, g.b.db, other.db, boss, s.asGuest(g.a.uid), s.anon()];
-    for (const db of everyone) for (const m of [g.mid, newMid()]) await assertFails(db.ref(path).set({ sp: GAME, fw: today(), m }));
+    for (const db of everyone) for (const m of [g.mid, newMid()]) for (const fw of [0, today()]) await assertFails(db.ref(path).set({ sp: GAME, fw, m }));
     expect(await send(g, await apply(g))).toBe('accepted');
     const { sp } = await s.get(path);
     for (const db of everyone) {
-      await assertFails(db.ref(path).set({ sp: sp + GAME, fw: today(), m: g.mid }));
+      for (const fw of [0, today()]) await assertFails(db.ref(path).set({ sp: sp + GAME, fw, m: g.mid }));
       await assertFails(db.ref(`${path}/sp`).set(sp + GAME));
       await assertFails(db.ref(path).remove());
     }

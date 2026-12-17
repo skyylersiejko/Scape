@@ -298,7 +298,7 @@ describe.skipIf(!DB_EMU)('ranked pairing', () => {
     const { a, b, mid, update } = await queuedPair(s);
     const c = await rated(s, 'carol');
     await queue(s, c);
-    for (const extra of [{ [rankedQueueClaimPath(c.uid)]: { by: a.uid, m: mid } }, { [activePath(c.uid)]: mid }, { [rkPendPath(c.uid)]: mid }, { [rkPpPath(a.uid, c.uid)]: { d: today(), n: 1, m: mid } }, { [rkPpPath(c.uid, b.uid)]: { d: today(), n: 1, m: mid } }]) {
+    for (const extra of [{ [rankedQueueClaimPath(c.uid)]: { by: a.uid, m: mid } }, { [activePath(c.uid)]: mid }, { [rkPendPath(c.uid)]: mid }, ...[[a, c], [c, a], [b, c], [c, b]].map(([x, y]) => ({ [rkPpPath(x.uid, y.uid)]: { d: today(), n: 1, m: mid } }))]) {
       expect([extra, await says(a, { ...update, ...extra })]).toEqual([extra, 'denied']);
     }
     const second = rankedPairUpdate(pairing(a, c), TS);
@@ -345,7 +345,12 @@ describe.skipIf(!DB_EMU)('ranked pairing', () => {
         await s.put(`matches/${g.mid}/result`, result);
         const c = await rated(s, 'carol');
         expect([await clear(c, g.a), await attempt(s.anon().ref(rkPendPath(g.a.uid)).remove())]).toEqual(['denied', 'denied']);
-        expect([await clear(g.b, g.a), await clear(boss, g.b)]).toEqual(['accepted', 'accepted']);
+        for (const by of [g.a, g.b, boss]) expect(await attempt(by.db.ref(rkPendPath(g.a.uid)).set(newMid()))).toBe('denied'); // taken away, never changed
+        expect([await clear(g.a, g.b), await clear(boss, g.a)]).toEqual(['accepted', 'accepted']);
+        await s.patch({ [rkPendPath(g.a.uid)]: g.mid, [rkPendPath(g.b.uid)]: g.mid });
+        expect([await clear(g.b, g.a), await clear(g.b, g.b)]).toEqual(['accepted', 'accepted']);
+        // Once it is gone, the old match can't bring it back.
+        for (const by of [g.a, g.b]) for (const of of [g.a, g.b]) expect(await attempt(by.db.ref(rkPendPath(of.uid)).set(g.mid))).toBe('denied');
       }
       const p = await rated(s, 'alice');
       await s.put(rkPendPath(p.uid), newMid());
