@@ -591,7 +591,9 @@ function actLogId(id: string): string {
 // ---------------------------------------------------------------------------
 // Multi-path updates. Pass each result to update(ref(db), …) as ONE update;
 // `ts` is firebase's serverTimestamp(). Each map is complete: the rate row or
-// log entry that the rules demand with the act is always in it.
+// log entry that the rules demand with the act is always in it. Each value is a
+// whole row: never split one into paths to its fields, because a field left out
+// keeps its old value and the rules judge the finished row.
 
 /** What every rate-limited update needs. */
 export interface RateInput {
@@ -609,6 +611,11 @@ function stamp(p: RateInput, kind: RateKind, ts: ServerStamp, x?: string): Recor
 function textOf(t: string): string {
   if (!isMessageText(t)) throw new Error(`social: a message is one line of 1 to ${TEXT_HARD_MAX} characters with something visible in it`);
   return t;
+}
+/** Quoted text equals the stored one, so a later, stricter TEXT_RE must not stop anyone from reporting or deleting it. */
+function quoteOf(q: string): string {
+  if (typeof q !== 'string' || q === '' || q.length > TEXT_HARD_MAX) throw new Error(`social: a quote is the stored text, 1 to ${TEXT_HARD_MAX} characters`);
+  return q;
 }
 function nameOf(n: string): string {
   if (typeof n !== 'string' || n === '') throw new Error('social: a username is needed');
@@ -782,13 +789,13 @@ export function reportUpdate(p: ReportInput, ts: ServerStamp, rings: Rings = RIN
   let report: Stamped<ReportValue>;
   switch (p.k) {
     case 'lobby':
-      report = { ...base, k: 'lobby', slot: ringSlot(p.s, rings.lobby), s: p.s, q: textOf(p.q) };
+      report = { ...base, k: 'lobby', slot: ringSlot(p.s, rings.lobby), s: p.s, q: quoteOf(p.q) };
       break;
     case 'dm':
-      report = { ...base, k: 'dm', ...dmPair(p.by, p.tgt), slot: ringSlot(p.s, rings.dm), s: p.s, q: textOf(p.q) };
+      report = { ...base, k: 'dm', ...dmPair(p.by, p.tgt), slot: ringSlot(p.s, rings.dm), s: p.s, q: quoteOf(p.q) };
       break;
     case 'mchat':
-      report = { ...base, k: 'mchat', mid: pushSeg(p.mid, 'match id'), slot: ringSlot(p.s, rings.mchat), s: p.s, q: textOf(p.q) };
+      report = { ...base, k: 'mchat', mid: pushSeg(p.mid, 'match id'), slot: ringSlot(p.s, rings.mchat), s: p.s, q: quoteOf(p.q) };
       break;
     case 'name':
       report = { ...base, k: 'name', q: nameOf(p.q) };
@@ -898,7 +905,7 @@ export function deleteUpdate(p: DeleteInput, ts: ServerStamp, rings: Rings = RIN
     tgt: uidSeg(p.msg.by),
     s,
     slot: ringSlot(s, rings.lobby),
-    q: textOf(t),
+    q: quoteOf(t),
     at: ts,
   };
   return { [lobbyMessagePath(s, rings)]: null, [modLogPath(delLogId(s))]: entry };

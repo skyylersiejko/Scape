@@ -338,12 +338,24 @@ describe('message text', () => {
     expect(S.isMessageText('x'.repeat(501), 10_000)).toBe(false);
   });
 
-  it('is checked by every builder that writes text', () => {
+  it('is checked by every builder that sends a message', () => {
     for (const t of ['', '  ', 'two\nlines', 'x'.repeat(501), undefined as unknown as string]) {
       expect(() => S.lobbyPostUpdate({ ...base, n: 'A', t, head: S.LOBBY_HEAD_SEED }, TS)).toThrow(/one line/);
       expect(() => S.dmUpdate({ ...base, to: 'p2', t, head: null }, TS)).toThrow(/one line/);
       expect(() => S.mchatUpdate({ ...base, mid: MID, t, head: null }, TS)).toThrow(/one line/);
-      expect(() => S.reportUpdate({ ...report, k: 'dm', s: 1, q: t }, TS)).toThrow(/one line/);
+    }
+  });
+
+  it('is quoted as it is stored, even when it would not be accepted today', () => {
+    const odd = 'an old rule\nlet this through';
+    expect(S.isMessageText(odd)).toBe(false);
+    const quote = (k: 'lobby' | 'dm') => (S.reportUpdate({ ...report, k, s: 1, q: odd }, TS)[`mod/reports/${RID}`] as { q: string }).q;
+    expect([quote('lobby'), quote('dm')]).toEqual([odd, odd]);
+    expect((S.reportUpdate({ ...report, k: 'mchat', mid: MID, s: 1, q: odd }, TS)[`mod/reports/${RID}`] as { q: string }).q).toBe(odd);
+    expect(S.deleteUpdate({ by: me, msg: { s: 7, by: 'p2', t: odd } }, TS)['mod/log/g7']).toMatchObject({ q: odd });
+    for (const q of ['', 'x'.repeat(501), undefined as unknown as string]) {
+      expect(() => S.reportUpdate({ ...report, k: 'dm', s: 1, q }, TS)).toThrow(/stored text/);
+      expect(() => S.deleteUpdate({ by: me, msg: { s: 7, by: 'p2', t: q } }, TS)).toThrow(/stored text/);
     }
   });
 });

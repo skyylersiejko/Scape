@@ -140,7 +140,7 @@ The tunable limits live in `/config`. Their values, for production and for tests
 
 Every write needs `auth != null`. Every `at` is written with `serverTimestamp()` and must equal `now`. Every object has exactly the fields listed. Whatever is not listed here is denied, deletes included.
 
-**Checks sit on the row.** A *row* is one object of the table below as it will be after the update, for example the whole of `chat/g/m/{slot}`. A client can write a row field by field, and a field's own `.validate` runs only when that field is written: a check that sits on `by` alone never sees a write that leaves `by` out and so keeps the old author. Therefore:
+**Checks sit on the row.** A *row* is one object of the table below as it will be after the update, for example the whole of `chat/g/m/{slot}`. A client can write a row field by field, and a field's own `.validate` runs only when that field is written: a check that sits on `by` alone never sees a write that leaves `by` out and so keeps the old author (CONTRACT §1). Therefore:
 
 - **In any row that can be overwritten, identity, time and permission are checked on the row, never only on a field.** The row's own `.write` and `.validate` run for every write at or below it. Overwritable rows are the heads and slots of the rings, rate rows, blocks, preferences, mutes and ranked bans. The others are created once, so all their fields are new.
 - The required fields are checked on the row too (`hasChildren`), so nobody can delete a single field, for example the `d` of a rate row to start its count again.
@@ -379,7 +379,7 @@ Each builder returns one map for **one** `update(ref(db), map)`. `ts` is `server
 
 - **They throw** on malformed ids, on the writer naming itself, on text and notes that the rules always refuse, and on two plain mistakes: a sanction without a reason, and a length where its end time belongs. The limits in `/config` they can't know; check those first (§6.1).
 - **What they need from you:** the rate-limited ones take `rates`, the whole `rate/{by}` node as last read, and pick their own kind from it; `day`, `utcDay(serverNow())`; and the messages take the head as just read (`null` for a match or a pair without messages; the lobby's must exist).
-- **A report's `q` is the stored text,** not what the screen shows after `displayText()` (§6.5): pass the message's own `s` and `t`. `deleteUpdate()` takes the message the same way.
+- **A report's `q` is the stored text,** not what the screen shows after `displayText()` (§6.5): pass the message's own `s` and `t`. `deleteUpdate()` takes the message the same way. Neither checks the quote against `TEXT_RE`, so a message that a later, stricter rule would refuse can still be reported and deleted.
 - Blocking and accepting delete nodes that may not exist. The rules allow that.
 
 ## 6. What every client does
