@@ -1,9 +1,11 @@
-// Shared helpers for the Phase 0 rules suites (bot-demo/test/rules).
+// Shared helpers for the rules suites (bot-demo/test/rules).
 //
-// Each suite loads the GENERATED rules, built with the contract's TEST_LIMITS
-// (deadlines of 2-3 s instead of 30-90 s), into its own emulator namespace
-// `demo-scape-rules-<suite>` through @firebase/rules-unit-testing, so suites run
-// in parallel without sharing data. Suites skip when
+// Each suite loads the GENERATED rules, built with the contracts' TEST_LIMITS
+// (deadlines of 2-3 s instead of 30-90 s) and TEST_RINGS (chats of 4-8 slots),
+// into its own emulator namespace `<prefix>-<suite>` through
+// @firebase/rules-unit-testing, so suites run in parallel without sharing data.
+// The prefix is RULES_NS_PREFIX, or `demo-scape-rules`: whoever works at the same
+// time as somebody else sets their own. Suites skip when
 // FIREBASE_DATABASE_EMULATOR_HOST is unset.
 //
 // Test hygiene (spike VERDICT.md):
@@ -12,7 +14,10 @@
 // - deadline checks seed `at` values in the past through the owner (which the
 //   server compares against its real `now`), or really wait a TEST_LIMITS
 //   deadline: the server's `now` cannot be faked;
-// - players are synthetic guests with an explicit anonymous sign-in provider.
+// - a token always says how its player signed in: as() and asGuest() are
+//   anonymous, asAccount() is an email account, verified unless told otherwise;
+// - a suite that touches accounts, chat or ranked play starts with seedConfig():
+//   a missing /config value closes its feature.
 import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
@@ -23,7 +28,9 @@ import {
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
 import { setLogLevel } from 'firebase/app';
-import { ANCIENT_IDS, PROTOCOL_VERSION, TEST_LIMITS, actionKey, type Limits } from '../../src/net/contract';
+import { ANCIENT_IDS, DAY_MS, PROTOCOL_VERSION, TEST_LIMITS, actionKey, emailKey, isUsername, usernameKey, type Limits } from '../../src/net/contract';
+import { TEST_RINGS, type Rings } from '../../src/net/social-contract';
+import { launchSeed, testConfig } from '../../tools/config/lib/config.mjs';
 import { buildRulesText } from '../../tools/rules/lib/rules.mjs';
 
 export { assertFails, assertSucceeds, sleep };
@@ -33,23 +40,58 @@ setLogLevel('error');
 
 /** host:port of the RTDB emulator, or '' (the suites skip themselves). */
 export const DB_EMU = process.env.FIREBASE_DATABASE_EMULATOR_HOST ?? '';
-export const PROJECT = 'demo-scape-rules';
+/** The namespace prefix of every suite. */
+export const PROJECT = process.env.RULES_NS_PREFIX ?? 'demo-scape-rules';
+if (!/^demo-scape[-a-z0-9]*$/.test(PROJECT)) throw new Error(`RULES_NS_PREFIX must begin with demo-scape: ${PROJECT}`);
 /** The write-side server timestamp placeholder (serverTimestamp() / ServerValue.TIMESTAMP). */
 export const TS = Object.freeze({ '.sv': 'timestamp' });
 export const L: Limits = TEST_LIMITS;
+/** The ring sizes of the rules under test: pass them to the update builders too. */
+export const RINGS: Rings = TEST_RINGS;
 export const V = PROTOCOL_VERSION;
 /** Client-clock offsets for deny cases: never a bare Date.now(). */
 export const SKEW = 1000;
 
 export type Db = ReturnType<RulesTestContext['database']>;
 
+/** What an account's token says. */
+export interface Token {
+  /** The address was verified when the token was issued. Default true. */
+  verified?: boolean;
+  /** Default addressOf(uid); null: a token without an address. */
+  email?: string | null;
+}
+
+/** A player that seedPlayer() has set up, with a client of its own. */
+export interface Player {
+  readonly uid: string;
+  readonly db: Db;
+  /** The username, and its key in usernames/. */
+  readonly n: string;
+  readonly k: string;
+  readonly email: string;
+}
+
 export interface Suite {
   readonly env: RulesTestEnvironment;
   readonly ns: string;
   /** A signed-in guest (anonymous sign-in provider) on its own connection. */
   as(uid: string): Db;
+  asGuest(uid: string): Db;
+  /** An email account: the token alone, with nothing in the database. */
+  asAccount(uid: string, token?: Token): Db;
+  /** A verified account with its entry in admins/ or mods/, which this writes. */
+  asAdmin(uid: string): Promise<Db>;
+  asMod(uid: string): Promise<Db>;
   /** An unauthenticated client. */
   anon(): Db;
+  /** The test values of /config, the reserved usernames and the lobby chat's first head. */
+  seedConfig(): Promise<void>;
+  /**
+   * An account that may play ranked and post: username, profile (a day old, or
+   * since `at`) and inbox. Its ratings row is its own to write.
+   */
+  seedPlayer(uid: string, o?: { n?: string; email?: string; at?: number }): Promise<Player>;
   /** Owner writes and reads (rules bypassed), over REST. */
   put(path: string, value: unknown): Promise<void>;
   patch(updates: Record<string, unknown>): Promise<void>;
@@ -57,17 +99,20 @@ export interface Suite {
   close(): Promise<void>;
 }
 
-/** The rules under test: the generator's output for these limits. */
-export function testRules(limits: Limits = L): string {
-  return buildRulesText({ limits });
+/** The rules under test: the generator's output for these limits and ring sizes. */
+export function testRules(limits: Limits = L, rings: Rings = RINGS): string {
+  return buildRulesText({ limits, rings });
 }
 
-export async function openSuite(name: string, limits: Limits = L): Promise<Suite> {
+/** The default address of a test account. */
+export const addressOf = (uid: string): string => `${uid.toLowerCase()}@test.invalid`;
+
+export async function openSuite(name: string, limits: Limits = L, rings: Rings = RINGS): Promise<Suite> {
   const ns = `${PROJECT}-${name}`;
   const [host, port] = DB_EMU.split(':');
   const env = await initializeTestEnvironment({
     projectId: ns,
-    database: { host, port: Number(port), rules: testRules(limits) },
+    database: { host, port: Number(port), rules: testRules(limits, rings) },
   });
   const url = (path: string) => {
     const p = path.replace(/^\/+|\/+$/g, '');
@@ -83,13 +128,36 @@ export async function openSuite(name: string, limits: Limits = L): Promise<Suite
     return res.json();
   };
   await owner('PUT', '', null);
+  const put = async (path: string, value: unknown) => void (await owner('PUT', path, value));
+  const patch = async (updates: Record<string, unknown>) => void (await owner('PATCH', '', updates));
+  const asGuest = (uid: string) => env.authenticatedContext(uid, { firebase: { sign_in_provider: 'anonymous' } }).database();
+  const asAccount = (uid: string, { verified = true, email = addressOf(uid) }: Token = {}) =>
+    env.authenticatedContext(uid, { ...(email === null ? {} : { email }), email_verified: verified, firebase: { sign_in_provider: 'password' } }).database();
+  const asStaff = (list: 'admins' | 'mods') => async (uid: string) => {
+    await put(`${list}/${uid}`, true);
+    return asAccount(uid);
+  };
   return {
     env,
     ns,
-    as: (uid) => env.authenticatedContext(uid, { firebase: { sign_in_provider: 'anonymous' } }).database(),
+    as: asGuest,
+    asGuest,
+    asAccount,
+    asAdmin: asStaff('admins'),
+    asMod: asStaff('mods'),
     anon: () => env.unauthenticatedContext().database(),
-    put: async (path, value) => void (await owner('PUT', path, value)),
-    patch: async (updates) => void (await owner('PATCH', '', updates)),
+    seedConfig: async () => {
+      await put('config', testConfig());
+      await patch(launchSeed());
+    },
+    seedPlayer: async (uid, { n = uid, email = addressOf(uid), at = Date.now() - DAY_MS } = {}) => {
+      if (!isUsername(n)) throw new Error(`seedPlayer: "${n}" can't be a username, pass one as n`);
+      const k = usernameKey(n);
+      await patch({ [`profiles/${uid}`]: { n, k, at }, [`usernames/${k}`]: uid, [`em/${emailKey(email)}`]: uid });
+      return { uid, db: asAccount(uid, { email }), n, k, email };
+    },
+    put,
+    patch,
     get: (path) => owner('GET', path),
     close: async () => {
       await env.cleanup();
