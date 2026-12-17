@@ -14,7 +14,7 @@
 import type { User } from 'firebase/auth';
 import type { OnlineContext, Route } from '../main';
 import { readActiveMatch } from '../match/online/rejoin';
-import { getGuestName } from './auth';
+import { endPlayer, getGuestName } from './auth';
 import { applyConfigOf, configOf, limitsOf, type ClientConfig } from './config';
 import {
   DAY_MS,
@@ -443,7 +443,7 @@ export interface PageAccount {
 export interface AccountOptions {
   /** localStorage when omitted, null for none. */
   readonly store?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null;
-  /** Loads the page again. */
+  /** Loads the page again for the next player; auth.ts endPlayer when omitted. */
   readonly reload?: () => void;
 }
 
@@ -480,7 +480,7 @@ export function createAccount(
 ): PageAccount {
   const { auth: authSdk, database: db } = client.sdk;
   const store = options.store === undefined ? browserStore() : options.store;
-  const reload = options.reload ?? (() => window.location.reload());
+  const reload = options.reload ?? (() => endPlayer(client));
   const root = () => db.ref(client.db);
 
   const signedIn = client.auth.currentUser;

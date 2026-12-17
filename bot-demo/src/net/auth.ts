@@ -156,6 +156,7 @@ const LOCAL_HASH_RE = /^(?:#?\/?|#\/willow\/?)$/;
 const NEXT_GUEST_WAIT_MS = 1500;
 
 const changed = new WeakSet<FirebaseClient>();
+const endings = new WeakMap<FirebaseClient, () => void>();
 
 /**
  * True once somebody else is signed in than the player this page was opened for. The page is
@@ -164,6 +165,15 @@ const changed = new WeakSet<FirebaseClient>();
  */
 export function playerChanged(client: FirebaseClient): boolean {
   return changed.has(client);
+}
+
+/**
+ * For the tab that signs in or out itself (account.ts), once the user has changed or may have:
+ * this page is done with its player and loads again like the others, but without waiting for
+ * another tab's guest.
+ */
+export function endPlayer(client: FirebaseClient): void {
+  endings.get(client)?.();
 }
 
 /**
@@ -187,18 +197,26 @@ export function playerChanged(client: FirebaseClient): boolean {
 function followSignIn(client: FirebaseClient, uid: string, page: PlayerPage | null): void {
   const { auth, database } = client.sdk;
   if (typeof auth.onIdTokenChanged !== 'function') return; // a unit test's client without it
+  let loading = false;
   const reload = () => {
-    if (!page || LOCAL_HASH_RE.test(page.hash()) || !page.visible()) return;
+    if (loading || !page || LOCAL_HASH_RE.test(page.hash()) || !page.visible()) return;
+    loading = true;
     database.goOffline(client.db); // the router may have asked for the connection again
     page.reload(page.hash().startsWith('#/match/') ? '#/lobby' : page.hash());
   };
+  const end = () => {
+    if (changed.has(client)) return;
+    changed.add(client);
+    database.goOffline(client.db);
+    page?.onChange(reload);
+  };
+  endings.set(client, () => {
+    end();
+    reload();
+  });
   auth.onIdTokenChanged(client.auth, (user) => {
-    if (!changed.has(client)) {
-      if (user?.uid === uid) return;
-      changed.add(client);
-      database.goOffline(client.db);
-      page?.onChange(reload);
-    }
+    if (user?.uid === uid && !changed.has(client)) return;
+    end();
     if (user) reload();
     else setTimeout(reload, NEXT_GUEST_WAIT_MS);
   });

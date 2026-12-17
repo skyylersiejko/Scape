@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   GUEST_NAME_STORAGE_KEY,
   USERNAME_WAIT_MS,
+  endPlayer,
   ensureGuest,
   playerChanged,
   type PlayerPage,
@@ -182,6 +183,27 @@ describe('when the player changes under a page', () => {
     const t = await open('#/lobby');
     t.emit(null);
     await vi.advanceTimersByTimeAsync(1500);
+    expect(t.reloads).toEqual(['#/lobby']);
+  });
+
+  it('the tab that signs out itself does not wait for another one, and no page loads twice', async () => {
+    const t = await open('#/account');
+    t.emit(null); // the guard starts to wait
+    endPlayer(t.client);
+    expect(t.reloads).toEqual(['#/account']);
+    t.emit({ uid: 'g2', isAnonymous: true });
+    t.go('#/lobby');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(t.reloads).toEqual(['#/account']);
+  });
+
+  it('a page that had to let go of its player loads again even if the sign-in failed after all', async () => {
+    const t = await open('#/willow'); // the player did not wait for it
+    endPlayer(t.client);
+    expect(playerChanged(t.client)).toBe(true);
+    expect(t.log).toEqual(['offline']);
+    expect(t.reloads).toEqual([]);
+    t.go('#/lobby');
     expect(t.reloads).toEqual(['#/lobby']);
   });
 
