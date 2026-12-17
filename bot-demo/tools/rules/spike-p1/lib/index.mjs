@@ -1,5 +1,6 @@
 // Phase 1 spike: assembles every P1 stub module into one rules tree and checks
 // it with the production size guard (tools/rules/lib/rules.mjs checkLimits).
+import { AUTH, and, or } from '../../lib/expr.mjs';
 import { activeRules } from '../../lib/lobby.mjs';
 import { checkLimits, renderRules } from '../../lib/rules.mjs';
 import { adminsRules, configRules, emRules, modsRules, presence2Rules, profilesRules, usernamesRules } from './accounts.mjs';
@@ -11,8 +12,29 @@ import { TEST, p1Params } from './params.mjs';
 import { historyRules, lbRules, mmRules, ratingsRules, rkRules, walletRules } from './ranked.mjs';
 import { blocksRules, freqRules, friendsRules, prefsRules, rateRules } from './social.mjs';
 
-/** Every P1 module. `extra` adds spike-only probe nodes, `emKey` swaps the inbox key macro. */
-export function buildP1({ which = TEST, extra = {}, emKey } = {}) {
+/**
+ * A delete that changes nothing: no data before, none after. An update is all or
+ * nothing, so without this branch one optional delete of a lock that is already
+ * gone refuses the whole apply or dispute that carries it (A2).
+ */
+export const NOOP_DELETE = and(AUTH, '!data.exists()', '!newData.exists()');
+
+/** Adds the NOOP_DELETE branch to the two locks that applies and disputes clear. */
+function withNoopDeletes(tree) {
+  for (const lock of [tree.rules.active.$uid, tree.rules.rk.pend.$uid]) lock['.write'] = or(lock['.write'], NOOP_DELETE);
+  return tree;
+}
+
+/**
+ * Every P1 module. `extra` adds spike-only probe nodes, `emKey` swaps the inbox
+ * key macro, `noopDelete` is the lock variant recommended in VERDICT-P1.md.
+ */
+export function buildP1({ which = TEST, extra = {}, emKey, noopDelete = false } = {}) {
+  const tree = p1Tree(which, extra, emKey);
+  return noopDelete ? withNoopDeletes(tree) : tree;
+}
+
+function p1Tree(which, extra, emKey) {
   const p = p1Params(which);
   return {
     rules: {
@@ -47,9 +69,17 @@ export function buildP1({ which = TEST, extra = {}, emKey } = {}) {
   };
 }
 
+/**
+ * renderRules with every character from DEL up written as a JSON \uXXXX escape.
+ * The one-line text regex needs the characters themselves in the rule (A13);
+ * this keeps the file pure ASCII, with nothing invisible in it.
+ */
+export const renderAscii = (obj) =>
+  renderRules(obj).replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
 export function p1RulesText(options) {
   const obj = buildP1(options);
-  const text = renderRules(obj);
+  const text = renderAscii(obj);
   checkLimits(text, obj);
   return text;
 }
