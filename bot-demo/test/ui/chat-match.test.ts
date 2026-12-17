@@ -184,6 +184,7 @@ describe('talking', () => {
       says('ann', i + 1, text);
       await settle();
       expect(gus.bubble()).toBe(`${MARKUP}${TURNED_SHOWN}: ${shown}`);
+      expect(gus.find('#match-chat-bubble bdi').textContent).toBe(shown); // whichever way it runs, the name stays where it is
     }
     gus.toggle();
     expect(gus.texts()).toEqual([MARKUP, TURNED_SHOWN, '(empty)', LONG_WORD]);

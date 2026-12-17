@@ -86,7 +86,7 @@ function openChat(ctx: MatchChromeContext, { rings, mutes = chatMutes(), actions
     attrs: { id: 'btn-match-chat', type: 'button', 'aria-expanded': 'false', 'aria-controls': 'match-chat-panel' },
     on: { click: (event) => (panel.hidden ? open(event.detail === 0) : close()) },
   }, 'Chat', count);
-  const bubble = el('div', { class: 'matchchat-bubble', attrs: { id: 'match-chat-bubble', role: 'status', dir: 'auto' } });
+  const bubble = el('div', { class: 'matchchat-bubble', attrs: { id: 'match-chat-bubble', role: 'status' } });
 
   const log = new ChatLog<Row>({
     id: 'match-chat-log',
@@ -160,7 +160,7 @@ function openChat(ctx: MatchChromeContext, { rings, mutes = chatMutes(), actions
     if (!panel.hidden) return;
     unread += 1;
     clearTimeout(bubbleTimer);
-    bubble.replaceChildren(el('span', { class: 'matchchat-says' }, `${displayText(opponentName())}: `), wordsOf(t));
+    bubble.replaceChildren(el('span', { class: 'matchchat-says' }, `${displayText(opponentName())}: `), el('bdi', null, wordsOf(t)));
     bubbleTimer = setTimeout(hush, BUBBLE_MS);
     render();
   }
