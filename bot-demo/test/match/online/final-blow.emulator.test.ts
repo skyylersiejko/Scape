@@ -10,9 +10,10 @@
 // MATCH_CORE_PROJECT_ID (see emulator.ts). The tests share two players and run in
 // order, one match at a time, each player's writes one after another.
 //
-// Rules: the generator's rules for TEST_LIMITS with maxSeq raised to the production
-// 3000, as the natural-end block of session.emulator.test.ts loads them: a game into a
-// window takes about 100 to 750 moves. Every window stays TEST_LIMITS' (turnMs 3 s).
+// Rules: the generator's rules for TEST_LIMITS with maxSeq and the action budget raised
+// to the production values, as the natural-end block of session.emulator.test.ts loads
+// them: a game into a window takes about 100 to 750 moves. Every window stays TEST_LIMITS'
+// (turnMs 3 s).
 //
 // Simulate, then execute. The deal comes from both players' random secrets, so no
 // window can be written down ahead. Each test:
@@ -61,7 +62,7 @@ import {
   PASS, castersIn, extend, findWindow, raceOf, strikeOutSteps, type SimClock, type Simulated, type Step, type WindowPath,
 } from './final-blow-search';
 
-const LONG_GAME_LIMITS: Limits = Object.freeze({ ...TEST_LIMITS, maxSeq: LIMITS.maxSeq });
+const LONG_GAME_LIMITS: Limits = Object.freeze({ ...TEST_LIMITS, maxSeq: LIMITS.maxSeq, maxActsPerPlayer: LIMITS.maxActsPerPlayer });
 /** alice's Ancient, then bob's (as the natural-end test picks). */
 const PICKS = ['smoldering_volcano', 'nest_of_swarm'] as const;
 /** Deals tried per test before it fails: a deal with no wanted window within the bound is conceded. */

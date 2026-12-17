@@ -6,7 +6,7 @@
 // the database after it, including every other path of the same multi-path
 // update (spike T0-2). Inside the match, `newData.parent()…` up to the match
 // node is used instead of NR to keep the expressions short.
-import { AUTH, KEY, NR, OTHER_FALSE, and, elapsed, enumCheck, formatCheck, max2, not, oneOf, or, re, tern } from './expr.mjs';
+import { AUTH, IS_NUMBER, KEY, NEW, NR, OLD, OTHER_FALSE, and, elapsed, enumCheck, formatCheck, max2, not, oneOf, or, re, tern } from './expr.mjs';
 
 /** root.child('matches/' + $m + '/<sub>'), sub fixed. */
 const M = (sub) => `root.child('matches/' + $m + '/${sub}')`;
@@ -107,17 +107,20 @@ function setupRules(p) {
 }
 
 /**
- * head = {seq, by, at, toAct, h}: the start marker (seq 0) once both Ancients
- * are picked, then one write per move together with its write-once action.
+ * head = {seq, by, at, toAct, h, na, nb, ws}: the start marker (seq 0) once both
+ * Ancients are picked, then one write per move together with its write-once
+ * action. na and nb count the moves of a and of b; ws is when the window of the
+ * current toAct started.
  */
 function headRules(p, ABANDON_OK) {
   const L = p.limits;
-  const S = "newData.child('seq').val()";
+  const S = NEW('seq');
   const NM = 'newData.parent()'; // the match after the write
   const act = (suffix) => `${NM}.child('actions/' + ${KEY(S)}${suffix ? ` + '${suffix}'` : ''})`;
   const T = `${act('/t')}.val()`; // the type of the action this head points at
-  const TO = "newData.child('toAct').val()";
-  const PREV_TO = "data.child('toAct').val()";
+  const TO = NEW('toAct');
+  const PREV_TO = OLD('toAct');
+  const counted = (x, f) => `${NEW(f)} === ${tern(`${x} === auth.uid`, `${OLD(f)} + 1`, OLD(f))}`;
   return {
     '.write': and(
       AUTH,
@@ -125,8 +128,8 @@ function headRules(p, ABANDON_OK) {
       PART,
       // Any claim, dispute or void freezes the log.
       `!${M('result')}.exists()`,
-      "newData.child('by').val() === auth.uid",
-      "newData.child('at').val() === now",
+      `${NEW('by')} === auth.uid`,
+      `${NEW('at')} === now`,
       "newData.child('seq').isNumber()",
       or(
         // Start marker: seq 0 once both picks exist (the second pick may be in this update).
@@ -136,15 +139,28 @@ function headRules(p, ABANDON_OK) {
           `${NM}.child('setup/anc/' + ${MA}).exists()`,
           `${NM}.child('setup/anc/' + ${MB}).exists()`,
           `${TO} !== ''`,
+          `${NEW('na')} === 0`,
+          `${NEW('nb')} === 0`,
+          `${NEW('ws')} === now`,
         ),
         // Move: seq + 1, with actions/KEY(seq) written in this same update.
         and(
           'data.exists()',
-          "data.child('seq').isNumber()",
-          `${S} === data.child('seq').val() + 1`,
+          ...['seq', 'at', 'na', 'nb', 'ws'].map((f) => `data.child('${f}').isNumber()`),
+          `${S} === ${OLD('seq')} + 1`,
           `${S} <= ${L.maxSeq}`,
           `${act('')}.exists()`,
-          `newData.child('h').val() === ${act('/h')}.val()`,
+          `${NEW('h')} === ${act('/h')}.val()`,
+          // The writer's count goes up by one, the other one stays.
+          counted(MA, 'na'),
+          counted(MB, 'nb'),
+          // The window goes on while the turn stays with the same player.
+          `${NEW('ws')} === ${tern(`${TO} === ${PREV_TO}`, OLD('ws'), 'now')}`,
+          // The writer's action budget, which never keeps anyone from leaving or claiming a deadline.
+          or(
+            `${tern(`${MA} === auth.uid`, NEW('na'), NEW('nb'))} <= ${L.maxActsPerPlayer}`,
+            ...p.vocab.budgetFreeActions.map((t) => `${T} === '${t}'`),
+          ),
           // The game ends (toAct '') exactly when this update carries the claim for this seq;
           // concede and claimAbandon always end it.
           tern(
@@ -161,24 +177,27 @@ function headRules(p, ABANDON_OK) {
               `${PREV_TO} === auth.uid`, // the pending player, any action
               `${T} === 'concede'`, // either player, any time
               and(
-                // the waiting player, once turnMs has passed since the head (server clock)
+                // the waiting player, turnMs after the last action or windowMs after the
+                // pending player's window started (server clock)
                 `${T} === 'claimTimeout'`,
                 `${PREV_TO} !== ''`,
                 `${PREV_TO} !== auth.uid`,
-                "data.child('at').isNumber()",
-                elapsed("data.child('at').val()", L.turnMs),
+                or(elapsed(OLD('at'), L.turnMs), elapsed(OLD('ws'), L.windowMs)),
               ),
             ),
           ),
         ),
       ),
     ),
-    '.validate': "newData.hasChildren(['seq', 'by', 'at', 'toAct', 'h'])",
-    seq: { '.validate': 'newData.isNumber()' },
+    '.validate': "newData.hasChildren(['seq', 'by', 'at', 'toAct', 'h', 'na', 'nb', 'ws'])",
+    seq: IS_NUMBER,
     by: { '.validate': 'newData.isString()' },
-    at: { '.validate': 'newData.isNumber()' },
+    at: IS_NUMBER,
     toAct: { '.validate': `newData.isString() && (newData.val() === '' || newData.val() === ${MA} || newData.val() === ${MB})` },
     h: { '.validate': formatCheck(p.re.digest) },
+    na: IS_NUMBER,
+    nb: IS_NUMBER,
+    ws: IS_NUMBER,
     $other: OTHER_FALSE,
   };
 }

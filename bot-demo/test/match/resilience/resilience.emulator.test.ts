@@ -129,43 +129,52 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
   });
 
   it("the waiting player's claimTimeout: refused before turnMs, accepted after; three counted timeouts end the game (afk), final", async () => {
-    const { mid, P, W, sP, sW, startAt } = await startMatch();
-    const seen = record(sP);
-    // W's clock runs 2 s ahead of the server, so every claim is first tried
-    // before turnMs has passed on the server: the rules refuse it, and the
-    // watcher retries until the server's clock agrees. P never claims (no watcher).
-    W.skew = 2_000;
-    const attempts: ClaimAttempt[] = [];
-    const r = attach(sW, W, { abandon: false, onAttempt: (a) => attempts.push(a) });
-    expect(r.view().turn).toMatchObject({ seq: 0, pending: P.uid, kind: 'early', mine: false, autoClaim: 'waiting' });
+    // This test is about turnMs. P sits idle through a whole turn here, so the turn
+    // window (ws, CONTRACT.md §4.7) must not end first: it would let W's claims in early.
+    limits = { ...L, windowMs: 60_000 };
+    await loadRules(limits);
+    try {
+      const { mid, P, W, sP, sW, startAt } = await startMatch();
+      const seen = record(sP);
+      // W's clock runs 2 s ahead of the server, so every claim is first tried
+      // before turnMs has passed on the server: the rules refuse it, and the
+      // watcher retries until the server's clock agrees. P never claims (no watcher).
+      W.skew = 2_000;
+      const attempts: ClaimAttempt[] = [];
+      const r = attach(sW, W, { abandon: false, onAttempt: (a) => attempts.push(a) });
+      expect(r.view().turn).toMatchObject({ seq: 0, pending: P.uid, kind: 'early', mine: false, autoClaim: 'waiting' });
 
-    await until('the afk claim, final on both sides', () => [sP.outcome.kind, sW.outcome.kind], (k) => k.every((x) => x === 'final'), 40_000);
-    await until('P applied every claim', () => seen.length, (n) => n === 5);
-    const m = await readMatch(mid);
-    const entries = log(m);
-    // replenish, draw (early: no AFK), play1, play2, end (each counts): the third counted one ends it.
-    expect(entries.map((e) => [e.t, e.by])).toEqual(Array.from({ length: 5 }, () => ['claimTimeout', W.uid]));
-    let headAt = startAt;
-    for (const e of entries) {
-      expect(e.at - headAt).toBeGreaterThanOrEqual(L.turnMs);
-      expect(e.at - headAt).toBeLessThan(L.turnMs + SLACK_MS);
-      headAt = e.at;
+      await until('the afk claim, final on both sides', () => [sP.outcome.kind, sW.outcome.kind], (k) => k.every((x) => x === 'final'), 40_000);
+      await until('P applied every claim', () => seen.length, (n) => n === 5);
+      const m = await readMatch(mid);
+      const entries = log(m);
+      // replenish, draw (early: no AFK), play1, play2, end (each counts): the third counted one ends it.
+      expect(entries.map((e) => [e.t, e.by])).toEqual(Array.from({ length: 5 }, () => ['claimTimeout', W.uid]));
+      let headAt = startAt;
+      for (const e of entries) {
+        expect(e.at - headAt).toBeGreaterThanOrEqual(L.turnMs);
+        expect(e.at - headAt).toBeLessThan(L.turnMs + SLACK_MS);
+        headAt = e.at;
+      }
+      const refused = attempts.filter((a) => !a.result.ok && a.result.code === 'refused');
+      const accepted = attempts.filter((a) => a.result.ok);
+      expect(accepted.map((a) => a.ifSeq)).toEqual([0, 1, 2, 3, 4]);
+      expect(refused.length).toBeGreaterThanOrEqual(5);
+      // Never stale or illegal: each head was claimed once it was due, never twice.
+      expect(attempts.every((a) => a.result.ok || (!a.result.ok && a.result.code === 'refused'))).toBe(true);
+
+      // The claim names the other player, rides on seq 5, and P (connected) confirms it.
+      expect(m.result!.claim).toMatchObject({ w: W.uid, why: 'afk', by: W.uid, seq: 5, h: m.head!.h });
+      expect(m.head!.toAct).toBe('');
+      expect(seen.map((x) => x.kinds)).toEqual([['early'], ['early'], ['main'], ['main'], ['main']]);
+      expect(seen.map((x) => x.state.timeouts?.[P.uid] ?? 0)).toEqual([0, 0, 1, 2, 3]);
+      expect(sP.state()!).toMatchObject({ winner: W.uid, endReason: 'afk' });
+      expect(m.result!.ok?.[P.uid]).toBeTypeOf('number');
+      expect(r.view().turn.seq).toBeNull();
+    } finally {
+      limits = L;
+      await loadRules(L);
     }
-    const refused = attempts.filter((a) => !a.result.ok && a.result.code === 'refused');
-    const accepted = attempts.filter((a) => a.result.ok);
-    expect(accepted.map((a) => a.ifSeq)).toEqual([0, 1, 2, 3, 4]);
-    expect(refused.length).toBeGreaterThanOrEqual(5);
-    // Never stale or illegal: each head was claimed once it was due, never twice.
-    expect(attempts.every((a) => a.result.ok || (!a.result.ok && a.result.code === 'refused'))).toBe(true);
-
-    // The claim names the other player, rides on seq 5, and P (connected) confirms it.
-    expect(m.result!.claim).toMatchObject({ w: W.uid, why: 'afk', by: W.uid, seq: 5, h: m.head!.h });
-    expect(m.head!.toAct).toBe('');
-    expect(seen.map((x) => x.kinds)).toEqual([['early'], ['early'], ['main'], ['main'], ['main']]);
-    expect(seen.map((x) => x.state.timeouts?.[P.uid] ?? 0)).toEqual([0, 0, 1, 2, 3]);
-    expect(sP.state()!).toMatchObject({ winner: W.uid, endReason: 'afk' });
-    expect(m.result!.ok?.[P.uid]).toBeTypeOf('number');
-    expect(r.view().turn.seq).toBeNull();
   }, 90_000);
 
   it("the pending player's own claims: the early auto-advance after 1 s, the default at turnShownMs; its third counted timeout loses (afk)", async () => {

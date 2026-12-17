@@ -558,15 +558,11 @@ export interface MatchHead {
   at: number;
   toAct: Uid | '';
   h: string;
-  /**
-   * Protocol v2 (CONTRACT.md §4.7): the moves written by a (na) and by b (nb),
-   * and when the window of the current toAct started (ws). Optional ONLY until the
-   * v2 head rules and the session land together; then every head has all three
-   * and these lose their `?`. See HeadBefore.
-   */
-  na?: number;
-  nb?: number;
-  ws?: number;
+  /** The moves written by a, and by b: what the action budget counts (maxActsPerPlayer). */
+  na: number;
+  nb: number;
+  /** When the window of the current toAct started. A move that keeps the turn keeps it (windowMs). */
+  ws: number;
 }
 
 /**
@@ -1158,15 +1154,6 @@ export function pickUpdate(mid: MatchId, uid: Uid, d: AncientId, ts: ServerStamp
   return { [pickPath(mid, uid)]: pick };
 }
 
-// The v2 counters of a head: na and nb, the moves each player has written, and
-// ws, when the window of the current toAct started.
-//
-// TRANSITIONAL: startUpdate() and moveUpdate() write them only when asked to, by
-// an optional last argument, because today's head rule refuses unknown fields.
-// This is NOT the final form. When the v2 head rules and the session land
-// together, both always write them: HeadBefore becomes a required argument of
-// moveUpdate(), and na, nb and ws required fields of MatchHead.
-
 /** What moveUpdate() counts from: the two players, and the head that the move follows. */
 export interface HeadBefore {
   meta: Pick<MatchMeta, 'a' | 'b'>;
@@ -1188,9 +1175,7 @@ function countersAfter(before: HeadBefore, m: Pick<MoveWrite, 'seq' | 'by' | 'to
   if (m.seq !== head.seq + 1) throw new Error(`contract: move ${m.seq} does not follow head ${head.seq}`);
   if (otherPlayer(meta, m.by) === '') throw new Error(`contract: ${shown(m.by)} is not in this match`);
   const { na, nb, ws } = head;
-  if (typeof na !== 'number' || typeof nb !== 'number' || typeof ws !== 'number') {
-    throw new Error('contract: the head before this move has no counters');
-  }
+  if (![na, nb, ws].every(Number.isFinite)) throw new Error('contract: the head before this move has no counters');
   return {
     na: na + (m.by === meta.a ? 1 : 0),
     nb: nb + (m.by === meta.b ? 1 : 0),
@@ -1198,23 +1183,13 @@ function countersAfter(before: HeadBefore, m: Pick<MoveWrite, 'seq' | 'by' | 'to
   };
 }
 
-/** A head as written, with or without the counters. */
-type HeadWrite = Stamped<Omit<MatchHead, 'na' | 'nb' | 'ws'>> & { na?: number; nb?: number; ws?: number | ServerStamp };
+/** A head as written: its window starts with it, or goes on from the stored time. */
+type HeadWrite = Stamped<Omit<MatchHead, 'ws'>> & { ws: number | ServerStamp };
 
-/**
- * The start marker: head seq 0, written once both picks exist. With `counters`
- * it carries the v2 counters: nobody has moved, and the first window starts now.
- */
-export function startUpdate(
-  mid: MatchId,
-  by: Uid,
-  toAct: Uid,
-  h: string,
-  ts: ServerStamp,
-  v2?: { readonly counters: true },
-): Record<string, unknown> {
+/** The start marker: head seq 0, written once both picks exist. Nobody has moved yet, and the first window starts with it. */
+export function startUpdate(mid: MatchId, by: Uid, toAct: Uid, h: string, ts: ServerStamp): Record<string, unknown> {
   if (toAct === '') throw new Error('contract: the start marker needs a player to act');
-  const head: HeadWrite = { seq: 0, by, at: ts, toAct, h, ...(v2?.counters && { na: 0, nb: 0, ws: ts }) };
+  const head: HeadWrite = { seq: 0, by, at: ts, toAct, h, na: 0, nb: 0, ws: ts };
   return { [headPath(mid)]: head };
 }
 
@@ -1234,13 +1209,13 @@ export interface MoveWrite {
   claim?: { w: Uid; why: 'game' | 'concede' | 'afk' | 'abandon' };
 }
 
-/** One move. With `before`, the head it follows, the new head carries the v2 counters. */
-export function moveUpdate(m: MoveWrite, ts: ServerStamp, before?: HeadBefore): Record<string, unknown> {
+/** One move on top of `before`, the head it follows: the new head counts on from that one. */
+export function moveUpdate(m: MoveWrite, ts: ServerStamp, before: HeadBefore): Record<string, unknown> {
   if ((m.toAct === '') !== (m.claim !== undefined)) {
     throw new Error('contract: a move ends the game (toAct "") exactly when it carries a claim');
   }
   const entry: Stamped<ActionEntry> = { n: m.seq, by: m.by, t: m.t, a: m.a, at: ts, h: m.h };
-  const head: HeadWrite = { seq: m.seq, by: m.by, at: ts, toAct: m.toAct, h: m.h, ...(before && countersAfter(before, m, ts)) };
+  const head: HeadWrite = { seq: m.seq, by: m.by, at: ts, toAct: m.toAct, h: m.h, ...countersAfter(before, m, ts) };
   const out: Record<string, unknown> = {
     [actionPath(m.mid, m.seq)]: entry,
     [headPath(m.mid)]: head,

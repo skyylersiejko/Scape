@@ -43,7 +43,7 @@ export function play(state: GameState, actor: Uid, action: GameAction, now: numb
 
 /** The head a writer would put on `state` at seq `seq`, server time `at`. */
 export function headOf(state: GameState, seq: number, at: number, by: Uid = A): MatchHead {
-  return { seq, by, at, toAct: toActOf(state), h: stateDigest(state) };
+  return { seq, by, at, toAct: toActOf(state), h: stateDigest(state), na: 0, nb: 0, ws: at };
 }
 
 export interface Deferred<T> {
