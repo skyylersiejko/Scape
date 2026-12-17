@@ -1,0 +1,68 @@
+/* Auto-pass on the match screen (ui/match/AutoPassChip.ts): the switch in the corner, its
+   explanation and its notice beside it, and the shields over the pass buttons. */
+
+.auto-pass { position: relative; }
+.auto-pass[hidden] { display: none; }
+
+.auto-pass-chip {
+  padding: 4px 8px;
+  font-size: 11px;
+  line-height: 1.4;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: nowrap;
+  border-width: 1px;
+  border-color: var(--border-bright);
+  background: var(--bg2);
+  color: var(--text-dim);
+  box-shadow: none;
+}
+.auto-pass-chip[aria-pressed='true'] { border-color: var(--green-dark); color: var(--green); }
+.auto-pass-chip:hover { transform: none; box-shadow: var(--glow-purple); }
+
+/* Left of the switch, where the board has nothing to press. Out of the corner's row, so that
+   it never pushes the other controls there around. */
+.auto-pass-beside {
+  position: absolute;
+  top: 0;
+  right: calc(100% + 8px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  width: max-content;
+  max-width: 376px;
+  pointer-events: none;
+}
+
+.auto-pass-hint,
+.auto-pass-notice {
+  padding: 4px 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  background: var(--bg2);
+  border: 1px solid var(--border-bright);
+  color: var(--text);
+}
+.auto-pass-hint { display: flex; align-items: center; gap: 8px; pointer-events: auto; }
+.auto-pass-hint[hidden] { display: none; }
+/* Collapsed, not hidden: a screen reader announces only what appears in a region it can see. */
+.auto-pass-notice:empty { padding: 0; border: 0; }
+.auto-pass-hint button { padding: 4px 10px; font-size: 11px; border-width: 1px; box-shadow: none; }
+
+.auto-pass-shield { position: fixed; }
+
+/* Touch: the size of a fingertip. */
+@media (pointer: coarse) {
+  .auto-pass-chip,
+  .auto-pass-hint button { min-width: 44px; min-height: 44px; }
+}
+
+/* Small and touch screens: the opponent's yard button is in the corner too. Above it. */
+@media (max-width: 900px), (max-height: 500px), (pointer: coarse) {
+  .auto-pass { margin-top: -36px; }
+}
+/* No room beside it there: below. */
+@media (max-width: 900px) {
+  .auto-pass-beside { top: calc(100% + 6px); right: 0; max-width: min(260px, calc(100vw - 24px)); }
+}

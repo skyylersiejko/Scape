@@ -109,7 +109,10 @@ describe.each(SEATS)('the plan, as %s', (_seat, me) => {
   });
 
   it.each(Object.entries(NOT_A_WINDOW))('%s: not my window', (_name, spec) => {
-    expect(planAutoPass(inputFor(position(spec, me), me))).toEqual({ kind: 'none', why: 'not my window' });
+    const s = position(spec, me);
+    expect(planAutoPass(inputFor(s, me))).toEqual({ kind: 'none', why: 'not my window' });
+    // Nor when the head names me all the same.
+    expect(planAutoPass(inputFor(s, me, { head: { ...headOf(s, 41, T0), toAct: me } }))).toEqual({ kind: 'none', why: 'not my window' });
   });
 
   it('a final-blow window is never passed, not even under a stack', () => {
@@ -270,6 +273,7 @@ describe('the watcher', () => {
       await wait(190);
       session.setPresence({ on: i % 2 === 0, at: session.serverNow() });
     }
+    expect(vi.getTimerCount()).toBe(1);
     await wait(40);
     expect(calls()).toEqual([pass(7, 800)]);
     session.emit();
@@ -396,6 +400,7 @@ describe('the watcher', () => {
     show(first.session, ignite, 7);
     await wait(700);
     first.auto.dispose();
+    expect(vi.getTimerCount()).toBe(0);
     first.auto.dispose();
     first.auto.refresh();
     show(first.session, being, 8);
