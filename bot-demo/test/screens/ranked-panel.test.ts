@@ -249,6 +249,7 @@ describe('words', () => {
     expect(stakesText({ win: 19, lose: 13, placement: true })).toBe('Placement game: no rating change');
     expect(stakesOf({ win: 13, lose: 19, placement: false })).toBe('win +13 / lose −19');
     expect(stakesOf({ win: 13, lose: 19, placement: true })).toBe('Placement game: no rating change');
+    expect(stakesOf({ win: 19, lose: 0, placement: false })).toBe('win +19 / lose 0'); // at the rating floor
   });
 
   it('streaks', () => {

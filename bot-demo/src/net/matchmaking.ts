@@ -106,7 +106,7 @@ import { blocksPath } from './social-contract';
 export interface RankedTerms {
   /** Rating points gained by a win. */
   readonly win: number;
-  /** Rating points lost by a loss, as a positive number. */
+  /** Rating points lost by a loss, as a positive number; less just above config/elo/floor. */
   readonly lose: number;
   /** One of the two is in placement: neither rating moves, whatever `win` and `lose` say. */
   readonly placement: boolean;
@@ -1273,7 +1273,9 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
         const value: unknown = (await db.get(db.ref(client.db, metaPath(mid)))).val();
         if (isRecord(value) && isUid(value.a) && isUid(value.b) && value.a !== value.b) {
           if (value.a !== me && value.b !== me) return null;
-          return { opponent: otherPlayer({ a: value.a, b: value.b }, me), ranked: termsOf(value, value.a === me) };
+          // A casual match leaves /config alone, as it did before there was ranked.
+          const ranked = value.mode === 'ranked' ? termsOf(value, value.a === me, configOf(client).value.elo?.floor) : null;
+          return { opponent: otherPlayer({ a: value.a, b: value.b }, me), ranked };
         }
         if (value !== null) return null; // malformed: reading again will not help
       } catch (error) {
@@ -1429,10 +1431,14 @@ function sameState(a: MatchmakingState, b: MatchmakingState): boolean {
 }
 
 /** §6.12: `a` wins sa or loses sb, `b` wins sb or loses sa, and nothing moves when pl is true. Null for a casual meta. */
-function termsOf(meta: Record<string, unknown>, isA: boolean): RankedTerms | null {
+function termsOf(meta: Record<string, unknown>, isA: boolean, floor: number | undefined): RankedTerms | null {
   const { sa, sb, pl } = meta;
   if (meta.mode !== 'ranked' || typeof sa !== 'number' || typeof sb !== 'number') return null;
-  return { win: isA ? sa : sb, lose: isA ? sb : sa, placement: pl === true };
+  const lose = isA ? sb : sa;
+  // No rating falls below config/elo/floor (§4.12): just above it, a loss costs only what is left.
+  const mine = isA ? meta.ra : meta.rb;
+  const room = typeof mine === 'number' && floor !== undefined ? Math.max(0, mine - floor) : lose;
+  return { win: isA ? sa : sb, lose: Math.min(lose, room), placement: pl === true };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -343,6 +343,8 @@ describe('a ranked pairing', () => {
   it.each([
     ['b wins sb and loses sa', meta('u2', ME), { win: 19, lose: 13, placement: false }],
     ['in placement nothing moves', meta(ME, 'u2', { pl: true }), { win: 13, lose: 19, placement: true }],
+    ['just above the floor a loss costs what is left above it', meta(ME, 'u2', { ra: 110 }), { win: 13, lose: 10, placement: false }],
+    ['at the floor a loss costs nothing', meta('u2', ME, { rb: 100 }), { win: 19, lose: 0, placement: false }],
     ['a casual match has no stakes', { a: 'u2', b: ME, mode: 'casual', v: PROTOCOL_VERSION, at: 5 }, undefined],
   ])('paired by somebody else: %s', async (_, found, ranked) => {
     for (const mode of ['ranked', 'casual'] as const) { // what counts is the match, not what was searched for
