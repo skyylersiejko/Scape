@@ -6,7 +6,7 @@
 // around the board; why a match ended or could not be joined, with Back to Lobby; and what
 // leaving disposes at every stage. The items themselves: test/ui/match-status-*.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CLAIM_WHYS, LIMITS, type ClaimWhy, type Outcome } from '../../src/net/contract';
+import { CLAIM_WHYS, LIMITS, SECRET_STORAGE_PREFIX, type ClaimWhy, type Outcome } from '../../src/net/contract';
 import { onlineLimits } from '../../src/net/limits';
 import { OnlineMatchScreen, connectingText, endedText } from '../../src/screens/OnlineMatchScreen';
 import type { MatchChromeItem } from '../../src/screens/match/chrome';
@@ -312,6 +312,28 @@ describe('OnlineMatchScreen', () => {
     expect(message()).toBe("Couldn't join this match: you are not a player in this match.");
     $('#btn-match-lobby')!.click();
     expect(navigate).toHaveBeenCalledWith({ name: 'lobby' }, { replace: true });
+  });
+
+  it('a match that is gone or not the player\'s waits for nobody any more; one that could not be read does', async () => {
+    const secret = `${SECRET_STORAGE_PREFIX}${MID}`;
+    for (const [error, waits] of [
+      ['the match does not exist', false],
+      ['you are not a player in this match', false],
+      ['could not read the match: Client is offline.', true],
+    ] as const) {
+      localStorage.setItem(secret, 'ab'.repeat(32));
+      fakes.state.ready = fakes.deferred();
+      const { session } = open();
+      session.phase = 'ended';
+      session.error = error;
+      session.started.resolve();
+      await flush();
+      fakes.state.ready.resolve(null);
+      await flush();
+      expect(localStorage.getItem(secret) !== null, error).toBe(waits);
+      screen!.destroy();
+    }
+    localStorage.clear();
   });
 
   it('a mid the session refuses says why', () => {

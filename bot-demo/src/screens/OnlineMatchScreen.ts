@@ -32,6 +32,7 @@ import type { User } from '../types';
 import { OnlineMatchController } from '../match/online/OnlineMatchController';
 import { attachResilience, type Resilience } from '../match/online/resilience';
 import { OnlineMatchSession } from '../match/online/session';
+import { browserStore, forgetSecret } from '../match/online/storage';
 import { onlineLimits } from '../net/limits';
 import { el } from '../ui/dom';
 import { claimReason, noContestReason } from '../ui/match/ResultStatus';
@@ -60,6 +61,9 @@ export function endedText(session: Pick<OnlineMatchSession, 'error' | 'outcome' 
       return 'The match ended before it started.';
   }
 }
+
+/** session.error for a match that is gone, or that belongs to other players. */
+const NOT_OURS = ['the match does not exist', 'you are not a player in this match'];
 
 const PAGE_STYLE = 'display:flex;align-items:center;justify-content:center;height:100vh;background:rgba(51, 0, 51);';
 const BOX_STYLE = 'display:flex;flex-direction:column;align-items:center;gap:16px;padding:32px 40px;'
@@ -150,6 +154,8 @@ export class OnlineMatchScreen implements AppScreen {
     }
     if (!controller) {
       this.showPanel(endedText(session));
+      // Such a match waits for nobody: without its secret the start screen no longer says so.
+      if (session.error && NOT_OURS.includes(session.error)) forgetSecret(browserStore(), this.mid);
       void session.dispose();
       return;
     }
