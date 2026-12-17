@@ -207,7 +207,9 @@ describe('SOCIAL.md stays in step with social-contract.ts', () => {
     expect(listed.sort()).toEqual(functionsNamed('Update'));
   });
 
-  it('value shapes: each written value has the documented fields, and each documented shape is written', () => {
+  // Whole rows matter for security: the rules check a row as it ends up, and a
+  // field left out would keep its old value (SOCIAL.md §4, VERDICT-P1 A10).
+  it('value shapes: every builder writes whole rows with the documented fields, and each documented shape is written', () => {
     const rows = tableRows('social-paths')
       .filter(([, , value, writers]) => value.startsWith('`{') && writers !== '(container)')
       .map(([path, , value]) => {

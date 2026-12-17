@@ -7,7 +7,7 @@ Part of protocol version 2. Written Thu 17 Dec 2026 by the `social-contract` age
 | Code | `bot-demo/src/net/social-contract.ts` (paths, ring sizes, vocabularies, value shapes, update builders) |
 | Tests | `bot-demo/test/contract/social-contract.test.ts` (behaviour), `bot-demo/test/contract/social-doc-sync.test.ts` (keeps the machine-readable tables below equal to the code) |
 | Rules | `bot-demo/tools/rules/lib/{social,chat,mod}.mjs`, generated into `database.rules.json`; the shared macros are in `lib/expr.mjs` |
-| Rules evidence | The Phase 1 rules spike, `bot-demo/tools/rules/spike-p1/VERDICT-P1.md` ("VERDICT-P1"), items A4, A8, A10 and A13 (§10) |
+| Rules evidence | The Phase 1 rules spike, `bot-demo/tools/rules/spike-p1/VERDICT-P1.md` ("VERDICT-P1"), items A4, A8, A10, A13 and B4 (§10) |
 | Companion | `docs/multiplayer/CONTRACT.md` holds accounts, ranked play, matches, disputes (`mod/disputes`) and `/config`. Its §1 (how the rules language behaves) and §2 (uids, match ids, usernames) apply here too, and so do its words **root** (the database before the update) and **NR** (the database after the whole update). |
 | Precedence | For the paths below this document wins over the plan's drafts. Change it together with the code (§9). |
 
@@ -140,6 +140,13 @@ The tunable limits live in `/config`. Their values, for production and for tests
 
 Every write needs `auth != null`. Every `at` is written with `serverTimestamp()` and must equal `now`. Every object has exactly the fields listed. Whatever is not listed here is denied, deletes included.
 
+**Checks sit on the row.** A *row* is one object of the table below as it will be after the update, for example the whole of `chat/g/m/{slot}`. A client can write a row field by field, and a field's own `.validate` runs only when that field is written: a check that sits on `by` alone never sees a write that leaves `by` out and so keeps the old author. Therefore:
+
+- **In any row that can be overwritten, identity, time and permission are checked on the row, never only on a field.** The row's own `.write` and `.validate` run for every write at or below it. Overwritable rows are the heads and slots of the rings, rate rows, blocks, preferences, mutes and ranked bans. The others are created once, so all their fields are new.
+- The required fields are checked on the row too (`hasChildren`), so nobody can delete a single field, for example the `d` of a rate row to start its count again.
+- Conditions below that name a field (`by === auth.uid`) mean that field of the finished row.
+- Clients write whole rows. The builders of §5 do, and nothing here needs a write to a single field.
+
 <!-- social-paths:begin -->
 | Path | Builder | Value | Writers (summary) | Readers |
 |---|---|---|---|---|
@@ -185,7 +192,7 @@ The top of each area is a constant: `RATE_ROOT` = `rate`, `LOBBY_CHAT_ROOT` = `c
 
 `{at: number, d: number, n: number, x?: string}`: the player's last act of one kind, that act's UTC day, how many there were on that day, and the act's one target.
 
-- **Write:** `auth.uid === $uid`; `$kind` is one of `RATE_KINDS`; never deleted; `at === now`; `d` is today; `n === data.n + 1` when `data.d` is today, otherwise `n === 1`; `n <= limits/{kind}Day`; when a row exists, `now - data.at >= limits/{kind}Ms`; `x` is absent or a string of at most `RATE_TARGET_MAX_LEN` characters. Both limits must be numbers in `/config`; if one is missing, the kind is closed.
+- **Write:** `auth.uid === $uid`; `$kind` is one of `RATE_KINDS`; never deleted; `at === now`; `d` is today; `n === data.n + 1` when `data.d` is today, otherwise `n === 1`; `n <= limits/{kind}Day`; when a row exists, `now - data.at >= limits/{kind}Ms`; `x` is absent or a string of at most `RATE_TARGET_MAX_LEN` characters. All of this on the row (§4). Both limits must be numbers in `/config`; if one is missing, the kind is closed.
 - **Read:** the owner, the whole of `rate/{uid}`.
 - The rate rule does not ask for the act itself. A stamp alone only uses up its owner's allowance. The acts ask for the stamp (**stamped**, §1), and one update can hold only one row per kind, so one stamp always covers one act for one target.
 - `rateStamp(prev, day, ts, x)` builds the row from the stored one. The update builders of §5 call it.
@@ -206,7 +213,7 @@ The top of each area is a constant: `RATE_ROOT` = `rate`, `LOBBY_CHAT_ROOT` = `c
 
 The lobby, every match and every friend pair has its own ring: a head `<base>/h`, which holds the number `s` of the newest message, and `size` slots below `<base>/m`. Message `s` sits in slot `'k' + (s % size)`.
 
-| Write | Conditions |
+| Row | Conditions, all on the row |
 |---|---|
 | Head | `newData` exists; `s` is a number; `s === data.s + 1`, or `1` while there is no head (the lobby's head must exist first, §4.3); NR `<base>/m/{the slot of s}/s === s`; `at === now`; `by === auth.uid` where the head has a `by` |
 | Slot | `newData` exists; `s` is a number; `$slot === 'k' + (s % size)`; `s ===` NR `<base>/h/s`; `s ===` root `<base>/h/s + 1`, or `1` while there is no head; `by === auth.uid`; `at === now`; and the chat's own conditions below |
@@ -216,7 +223,7 @@ What follows:
 - **Head and message are one write.** Neither is accepted without the other, so the numbers run 1, 2, 3, … without gaps.
 - **Writers race for a number, and one wins.** The other update is refused whole; its client reads the head again and retries (§6.2).
 - **Only the message `size` numbers later overwrites a message.** Nobody can rewrite the newest message, write ahead, or keep an old one alive.
-- **A slot is replaced whole,** so nothing of the old message survives in it, a staff badge included.
+- **An old author, name, time or badge can't be kept.** Overwriting a slot does not clear it: a hostile client can write it field by field and leave fields out. The rules check author, name, time, badge and permission on the finished row, so such a write is refused unless those are the new writer's own. Old text can stay, but only under its new writer's own name.
 - **Order is `s`, only `s`.** `at` never runs backwards along it. Slot keys are not in order (`k10` sorts before `k9`), so use `orderByChild('s')`, or `ringMessages()` on slots read with `val()`.
 - **A jump in the numbers a reader sees** is a message that staff deleted, or messages that were overwritten while it was away.
 
@@ -225,13 +232,13 @@ What follows:
 **Head** `chat/g/h` = `{s, at, d, dn}`: the number, time and UTC day of the newest post, and how many posts everyone made on that day.
 
 - **Seed:** the owner writes `LOBBY_HEAD_SEED` (`{s: 0, at: 0, d: 0, dn: 0}`) once, from the console or the command line. Until then the lobby is closed for posting. **Never reset it:** deletion log ids are `g{s}`, and log entries are never deleted, so a number must never come back. To empty the lobby, delete `chat/g/m` alone.
-- **Write:** the ring's head conditions; `data` exists; `d` is today; `dn === data.dn + 1` when `data.d` is today, otherwise `1`; and `now - data.at` is at least `limits/lobbyGapMs`, or `limits/lobbySlowGapMs` in slow mode.
+- **Write:** the ring's head conditions; `data` exists; `d` is today; `dn === data.dn + 1` when `data.d` is today, otherwise `1`; and `now - data.at` is at least `limits/lobbyGapMs`, or `limits/lobbySlowGapMs` in slow mode. The head's `at === now` carries the gap: a post that kept the old time would let the next one follow at once.
 - **Slow mode:** the day already has `limits/lobbySoftDay` posts, that is `data.d` is today and `data.dn >= limits/lobbySoftDay`. It ends by itself at 00:00 UTC. `isSlowMode(head, day, softDay)` computes the same. With it a day holds at most `lobbySoftDay` posts plus one per slow gap.
 - **Read:** anyone signed in, also while `flags/chatRead` is `none`: the head gives away only counts and times.
 
 **Message** `chat/g/m/{slot}` = `{s, by, n, t, at, st?}`: number, author, the author's username, text, time, and the staff badge.
 
-- **Post:** the ring's slot conditions; a poster; not muted; `flags/chat === true`; stamped (`chat`); `n ===` root `profiles/{auth.uid}/n`, so a post needs a claimed username; `t` is text (`chatMaxLen`); `st` is absent, or is `true` and the writer is staff; and `limits/chatMinAgeMs` is `0`, or `now -` root `profiles/{auth.uid}/at` is at least that.
+- **Post:** the ring's slot conditions; a poster; not muted; `flags/chat === true`; stamped (`chat`); on the row, `n ===` root `profiles/{auth.uid}/n`, so a post needs a claimed username, and no `st` unless the writer is staff (then `true`); `t` is text (`chatMaxLen`); and `limits/chatMinAgeMs` is `0`, or `now -` root `profiles/{auth.uid}/at` is at least that.
 - **Delete:** staff, for any existing message, with NR `mod/log/g{data.s}/by === auth.uid`. The entry's own rule (§4.10) checks that it describes this message and that the slot is empty afterwards. Nobody edits a message.
 - **Read:** anyone signed in, only as `orderByChild('s').limitToLast(n)` with `n <= LOBBY_WINDOW_MAX`, with or without `endAt`, while `flags/chatRead` is `all`, or is `accounts` and the reader is an account. No rule grants the whole ring or a single slot, not even to staff. `.indexOn: ["s"]`.
 
@@ -240,7 +247,7 @@ What follows:
 Head `{s, by, at}` and messages `{s, by, t, at}`, outside `matches/{mid}` so that a rejoin never downloads it. **Other** is the player of the match who is not the writer.
 
 - **Write:** the ring conditions; `$mid` has the match-id format; the writer is root `matches/{mid}/meta/a` or `b`; `now - meta.at < limits/mchatOpenMs` (`meta.at` never changes, so this covers the handshake, the game and the result screen, whatever happens to presence or `active`); root `blocks/{other}/{auth.uid}` does not exist; stamped (`mchat`, the match id).
-- **`t`** is an emote (`EMOTE_RE`), or it is text (`mchatMaxLen`) by a poster who is not muted. So guests, unverified accounts and muted players have the emotes and nothing else.
+- **`t`** is an emote (`EMOTE_RE`), or it is text (`mchatMaxLen`) by a poster who is not muted. The whole of this check is on the row: on the field alone, a guest could leave `t` out and "type" the old message of the slot. So guests, unverified accounts and muted players have the emotes and nothing else.
 - **Delete:** nobody. The owner's prune command deletes `mchat/{mid}` together with its match.
 - **Read:** the two players, the whole node (at most `MCHAT_RING` messages). Staff can't read it.
 
@@ -447,25 +454,26 @@ Just after 00:00 UTC the client's day can lag behind the server's, and a write i
 **The rules guarantee:**
 
 - In every chat, only posters write text; the others have the emotes in their own matches. `by` is the real writer, and a lobby name is the writer's own unique username.
-- Messages can't be edited, forged, pinned or reordered, and nobody can rewrite the newest one. Only staff delete, only in the lobby, and the log keeps the author and the text.
+- Messages can't be edited, pinned, reordered or put under another player's name, and nobody can rewrite the newest one. Only staff delete, only in the lobby, and the log keeps the author and the text.
 - A friendship needs a request from one side and the other side's acceptance, each time. A DM needs a friendship at the moment it is written. A block stops requests, in-match messages to the blocker, and pairing.
 - Every gap and daily count of §3 holds per account, whatever the client does. The lobby's gap and slow mode hold for everyone together.
 - A report's quote is what the reported player really wrote, or the name it really has.
 - Every mute, unmute, deletion, ruling, review, count edit and ranked ban leaves an entry that no client can change, and none of those entries describes an act that did not happen. No client can make anyone staff. A mod can't sanction staff.
 - The lobby can't grow past `LOBBY_RING` messages, a thread past `DM_RING`, or a match's chat past `MCHAT_RING`.
 
-**Who can read what:** lobby messages, anyone signed in (guests too) unless `flags/chatRead` says otherwise. DMs and in-match chat, the two players only, not staff. Friends, blocks, preferences and rate rows, their owner only. A mute, the muted player and staff; only staff see who wrote it. Reports and the log, staff only; a reported player is never told.
+**Who can read what:** lobby messages, anyone signed in (guests too) unless `flags/chatRead` says otherwise. DMs and in-match chat, the two players only, not staff. Friends, blocks, preferences and rate rows, their owner only. A mute, the muted player and staff; only staff see who wrote it. Reports and the log, staff only; a reported player is never told, unless it is staff itself.
 
 ## 8. What it does not guarantee
 
 - **One person can have several accounts.** An inbox costs little, and alias services make more of them. Mutes, bans and blocks hold for one uid, so a determined player can come back with another inbox.
 - **Slow mode can be forced.** With the launch limits, about a dozen verified accounts can use up the day's `lobbySoftDay` posts in minutes and then take most of the one post a minute that is left until 00:00 UTC. Staff can mute them; the rules can't tell them from a busy day.
 - **Text is visible until someone acts.** There is no filter. A deleted message disappears from honest screens; a modified client may have kept it.
+- **Nothing expires by age.** A quiet lobby or thread keeps its old messages until new ones overwrite them.
 - **Evidence has a limit.** Once a message has been overwritten (`LOBBY_RING` posts later in the lobby, `DM_RING` in a thread, `MCHAT_RING` in a match) it can't be reported or deleted. The author can cause that by writing on: in a match, half a minute of emotes is enough. Report at once; a `player` report needs no quote. Screenshots prove nothing.
 - **Reports can be many.** Each player can file up to `repDay` a day, guests too for matches they played, and the same match can be reported again. Staff page back by `at`.
-- **A block can be guessed** from refused writes. The blocked player still sees the blocker's lobby posts and presence.
+- **A block can be guessed** from refused writes, and a declined request from its absence. The blocked player still sees the blocker's lobby posts and presence.
 - **DMs are private, not secret.** They are not end-to-end encrypted: the owner of the Firebase project can read everything in the console.
-- **Staff are trusted.** A mod can mute anyone who isn't staff, delete any lobby message, and close a report about itself. The log and the report show who did it, and an admin can undo a mute, but a deleted message doesn't come back. An admin's switch flips are logged by the honest client only (§4.10).
+- **Staff are trusted.** A mod can mute anyone who isn't staff, delete any lobby message, and read and close reports about itself. The log and the report show who did it, and an admin can undo a mute, but a deleted message doesn't come back. An admin's switch flips are logged by the honest client only (§4.10).
 - **Reads can't be limited.** The rules bound each query, not how often it runs. A script can still burn the month's download quota (CONTRACT §10).
 - **Online status can be faked,** and so can its absence.
 - **Only the emulator was tested.** Production is checked in the launch smoke test (CONTRACT §12).
@@ -485,19 +493,21 @@ Answers of the rules spike (VERDICT-P1, database emulator v4.11.2) that this con
 |---|---|---|
 | A4 | **Yes.** `limitToLast` in a read rule works for every list of this area: `get()`, live listeners, child events and `endAt` paging. No limit, a larger limit, `limitToFirst` and any other order are refused. | Lists are read newest first with `limitToLast`, without negated sort keys. Every queried node needs its `.indexOn`: without it `get()` fails, and a live listener downloads the whole node. |
 | A8 | **Yes.** `'k' + (s % size)` gives the right slot for every `s` and every ring size used here, and `'g' + s` stays plain digits, up to the largest safe integer. String `<` compares as in JavaScript. | Slot keys and deletion log ids as written. The head doesn't carry a slot index. The DM rule compares the two ids. |
-| A10 | **Not answered by the spike yet.** | This contract assumes yes: a delete can require its log entry, the entry can describe the message it removes, `done` can be written after the evidence is gone, and an overwrite leaves nothing behind. The check below agrees. |
+| A10 | **Three parts yes, one no.** Yes: a delete lands only with its exact log entry, staff can close a report after its evidence was overwritten, and the newest message can't be changed. **No:** overwriting a slot does not clear it. Written field by field, it keeps every field left out. With the checks on the fields, as the plan had them, one player's text appeared under another's name in the lobby, in a match and in DMs, and a report that quoted it passed. | Identity, time and permission are checked on the row (§4). With that, every variant is refused. The plan's fallback (refusing an old badge) is not enough. |
 | A13 | **The planned one-line regex and its fallback don't compile; a replacement works.** A rules regex has no `\s`. `\n`, `\x1f` and `\u0000` compile but mean plain letters, so `[^\u0000-\u001f]` refuses ordinary letters and lets line breaks through. `.length` counts UTF-16 units like JavaScript. | `TEXT_RE` is the replacement, character for character (§2). Controls never get in, so `limits/lobbySoftDay` keeps its planned value. |
+| B4 | **Open.** Does changing `flags/chatRead` also stop listeners that are already attached, or only new reads? | Until it is answered, count on new reads only: an immediate stop for everyone would need a rules deploy. |
 
-**The whole contract on the emulator (17 Dec, a scratch run).** Every builder of §5, and the log-writing builders of `contract.ts`, ran against rules that follow §4: the spike's stubs of all Phase 1 modules, plus the demands that this document adds to the plan. All 203 checks came out as written here: 112 writes and reads accepted, 85 refused, 6 stored values compared. The added demands are:
+**The whole contract on the emulator (17 Dec, scratch runs).** Every builder of §5, and the log-writing builders of `contract.ts`, ran against rules that follow §4: the spike's stubs of all Phase 1 modules with the checks on the row, plus the demands that this document adds to the plan. All 251 checks came out as written here: 143 writes and reads accepted, 101 refused, 7 stored values compared. In a second run, 32 attempts to delete or edit part of a row (a head, a rate row, someone's message, a mute, a report, a log entry, half of a friendship) were all refused. What this document adds to the plan:
 
 | Demand | Without it |
 |---|---|
+| Identity, time and permission are checked on the row (§4, found by the spike) | A player's words appear under another player's name, and a report quotes them as evidence. |
 | Accepting uses up the requests between the two (§4.6) | A kept request renews a friendship later, without asking again. |
 | A report carries no evidence field of another kind (§4.9) | A report can show staff a quote that nobody checked. |
 | A log entry needs its act, with equal values and no other field (§4.10) | Staff can log a mute that never happened, or with another reason. |
 | `$lo < $hi` in `dm/{lo}/{hi}` (§4.5) | A modified client can open a second thread that nobody reads. |
 
-They cost about 7 KB of rules. The permanent tests are the rules agent's (`bot-demo/test/rules/social-*.test.ts`).
+Together they cost about 8 KB of rules. The permanent tests are the rules agent's (`bot-demo/test/rules/social-*.test.ts`).
 
 ## 11. Changelog
 
