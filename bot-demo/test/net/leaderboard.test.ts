@@ -367,6 +367,8 @@ describe('the ranked ban', () => {
     const { client } = staff();
     expect(await after(readRankedBan(client, 'fox'))).toEqual({ until: NOON + 3_600_000, why: 'farming', at: NOON - 5 });
     expect(await after(readRankedBan(client, 'bob'))).toBeNull();
+    server.put({ 'mod/rb/eve': { until: 'soon', why: 'x', at: 1 } }); // only the console could write it
+    expect(await after(readRankedBan(client, 'eve'))).toBeNull();
   });
 
   it('runs while its end is after now, and is over at its end', () => {
