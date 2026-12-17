@@ -1,0 +1,61 @@
+/* What the match screen says about the connection, the opponent and the result
+   (ui/match/ConnectionBanner.ts, OpponentStatus.ts, ResultStatus.ts), in the places `top` and
+   `result` around the board. One box for all of them; a colour says what kind of news it is. */
+
+.match-notices { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+
+.match-notice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  max-width: min(560px, calc(100vw - 24px));
+  padding: 8px 14px;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  background: var(--bg2);
+  border: 1px solid var(--notice);
+  box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.6);
+  --notice: var(--gold);
+}
+.match-notice[hidden] { display: none; }
+.match-notice.is-good { --notice: var(--green); }
+.match-notice.is-info { --notice: var(--border-bright); }
+
+.match-notice strong {
+  font-family: 'Press Start 2P', monospace;
+  font-size: 10px;
+  font-weight: normal;
+  line-height: 1.7;
+  color: var(--notice);
+}
+.match-notice.is-info strong { color: var(--text); }
+.match-notice .match-clock { font-variant-numeric: tabular-nums; }
+
+.match-notice button {
+  margin-top: 4px;
+  padding: 6px 14px;
+  font-size: 11px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.match-notice button[hidden] { display: none; }
+/* The game's buttons show no focus. These can be reached with Tab. */
+.match-notice button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+
+/* The connection is gone: the board is covered. The cover belongs to the box, behind its words
+   and in front of everything that is not in the place `result`. */
+.match-offline.is-covering::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: rgba(10, 0, 21, 0.7);
+}
+
+@media (pointer: coarse) {
+  .match-notice button { min-height: 44px; }
+}

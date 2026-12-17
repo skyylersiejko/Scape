@@ -5,6 +5,11 @@
 // Export nothing else here. Position comes from each item's slot and order, not from this list.
 
 // Own connection, the opponent's status, the result's status
+// (The place `top`, order 20, is for the line in the last seconds of a turn window.)
+export { connectionBanner } from '../../ui/match/ConnectionBanner';
+export { opponentStatus } from '../../ui/match/OpponentStatus';
+export { resultStatus } from '../../ui/match/ResultStatus';
+export { tabTitle } from '../../ui/tabTitle';
 
 // Auto-pass
 export { autoPassChip } from '../../ui/match/AutoPassChip';
