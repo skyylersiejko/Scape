@@ -79,7 +79,7 @@ async function checkEditMenu(check, desktop, { needed }) {
   const cause = 'electron/main.cjs removes the menu, and with it these keys.';
   const fix = 'On the Mac, set a menu with the roles appMenu and editMenu instead of none.';
   if (needed) check.problem(what, { cause, fix, when: 'now' });
-  else check.note(`${what} ${cause} ${fix} Nobody notices yet, because the app has no text field.`);
+  else check.note(`${what} ${cause} ${fix} Hardly anybody notices yet: the only field to type in is the number in the Evolve dialog.`);
 }
 
 // ── The SDK ───────────────────────────────────────────────────────────────────
