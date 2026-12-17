@@ -1,0 +1,124 @@
+/* The chats: the lobby's (ui/ChatPanel.ts, .chatbox), a match's (ui/MatchChat.ts, .matchchat), and
+   the two parts they share (ui/chat-parts.ts): the messages (.chatlog) and the line to type in
+   (.chatline). style.css has older chat classes of its own (.chat-*, .lobby-chat-*); these don't
+   use them. */
+
+/* ── Messages ───────────────────────────────────────────────────────────────── */
+
+.chatlog { position: relative; display: flex; flex: 1 1 0; flex-direction: column; min-height: 0; }
+.chatlog[hidden] { display: none; }
+/* position: the rows measure themselves against it. overflow-anchor: the log keeps its own place. */
+.chatlog-scroll { position: relative; flex: 1 1 0; min-height: 0; padding: 6px 8px; overflow-y: auto; overflow-anchor: none; overscroll-behavior: contain; }
+.chatlog-scroll:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
+.chatlog-empty { padding: 8px 4px; font-size: 13px; line-height: 1.5; color: var(--text-dim); }
+.chatlog-empty[hidden] { display: none; }
+
+.chatlog-list { display: flex; flex-direction: column; gap: 8px; list-style: none; }
+.chatlog-row { min-width: 0; padding: 3px 4px 4px 8px; border-left: 2px solid var(--border); }
+.chatlog-row.is-mine { border-left-color: var(--green-dark); background: #2d1b6944; }
+.chatlog-head { display: flex; align-items: center; gap: 6px; min-height: 20px; font-size: 12px; }
+.chatlog-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--purple-bright); }
+.is-mine .chatlog-name { color: var(--green); }
+.chatlog-staff { flex: none; padding: 0 5px; font-size: 11px; line-height: 1.5; color: var(--bg); background: var(--gold); }
+.chatlog-time { flex: none; font-size: 11px; color: var(--text-dim); }
+/* A word without a space breaks anywhere, and a glyph wider than the log ends at its edge. */
+.chatlog-text { overflow: hidden; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; unicode-bidi: isolate; }
+
+.chatlog-menu { display: flex; flex: none; margin-left: auto; }
+.chatlog button { min-height: 32px; padding: 4px 10px; font-size: 12px; border-width: 1px; box-shadow: none; }
+.chatlog button:hover { transform: none; }
+.chatlog button:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+.chatlog .chatlog-more { min-width: 28px; min-height: 20px; padding: 0 4px; line-height: 1; letter-spacing: 0; color: var(--text-dim); background: none; border-color: transparent; }
+.chatlog .chatlog-more:hover,
+.chatlog .chatlog-more[aria-expanded='true'] { color: var(--text); border-color: var(--border-bright); }
+.chatlog-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 6px; }
+.chatlog-older { display: block; width: 100%; margin-bottom: 8px; }
+.chatlog-older[hidden], .chatlog-newest[hidden] { display: none; }
+.chatlog .chatlog-newest { position: absolute; right: 0; bottom: 8px; left: 0; width: max-content; margin: 0 auto; border-color: var(--green); background: var(--green-dark); }
+
+/* ── The line to type in: 16px, or an iPhone zooms in when it is touched ───── */
+
+.chatline { flex: none; }
+.chatline[hidden] { display: none; }
+.chatline-row { display: flex; align-items: center; gap: 8px; }
+.chatline .chatline-box { flex: 1; min-width: 0; min-height: 44px; padding: 8px 10px; font-size: 16px; }
+.chatline-box:read-only { color: var(--text-dim); }
+.chatline-left { flex: none; min-width: 2ch; font-size: 12px; text-align: right; color: var(--gold); }
+.chatline button { flex: none; min-height: 44px; padding: 8px 12px; box-shadow: none; }
+.chatline button:hover { transform: none; }
+.chatline button:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+.chatline button[hidden] { display: none; }
+.chatline-wait, .chatline-note { font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.chatline-wait { padding-top: 6px; color: var(--gold); }
+.chatline-wait[hidden] { display: none; }
+.chatline-note { color: #ff8099; }
+.chatline-note:not(:empty) { padding-top: 6px; }
+
+/* ── The lobby's panel ──────────────────────────────────────────────────────── */
+
+.chatbox { flex: 1 1 0; min-height: 260px; }
+.chatbox-state { flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.chatbox-status { padding: 10px 12px; font-size: 13px; line-height: 1.5; color: var(--text-dim); }
+.chatbox-status[hidden], .chatbox-state button[hidden] { display: none; }
+.chatbox-state button { margin: 0 12px 12px; min-height: 44px; }
+.chatbox-hint { flex: none; padding: 6px 10px; font-size: 12px; line-height: 1.5; color: var(--gold); border-top: 1px solid var(--border); }
+.chatbox-hint[hidden] { display: none; }
+.chatbox .chatline { padding: 8px; border-top: 1px solid var(--border); }
+.chatbox-gate { flex: none; display: flex; flex-direction: column; gap: 6px; margin-top: auto; padding: 8px; border-top: 1px solid var(--border); }
+.chatbox-gate[hidden], .chatbox-gate button[hidden], .chatbox-gate-text[hidden] { display: none; }
+.chatbox-gate button { min-height: 44px; text-transform: none; letter-spacing: 0; font-size: 13px; }
+.chatbox-gate-text { font-size: 13px; line-height: 1.5; color: var(--text-dim); overflow-wrap: anywhere; }
+
+@media (max-width: 720px) {
+  .chatbox { flex: none; height: min(70vh, 460px); }
+}
+
+/* ── In a match ─────────────────────────────────────────────────────────────── */
+
+/* Over the dialogs it stays where it was under them: screens/match/chrome.ts, slot `side`. */
+.matchchat-place.is-result { position: fixed; top: calc(88px + env(safe-area-inset-top)); left: calc(12px + env(safe-area-inset-left)); }
+.matchchat-place { pointer-events: none; }
+.matchchat { position: relative; width: max-content; }
+.matchchat[hidden] { display: none; }
+.matchchat-bar { display: flex; align-items: flex-start; gap: 8px; }
+.matchchat button { pointer-events: auto; border-width: 1px; box-shadow: none; }
+.matchchat button:hover { transform: none; }
+.matchchat button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+
+.matchchat .matchchat-toggle { flex: none; padding: 4px 10px; font-size: 12px; line-height: 1.5; letter-spacing: 0; text-transform: none; border-color: var(--border-bright); background: var(--bg2); color: var(--text); }
+.matchchat .matchchat-toggle[aria-expanded='true'] { border-color: var(--green-dark); color: var(--green); }
+.matchchat-count { margin-left: 6px; padding: 0 5px; color: var(--bg); background: var(--gold); }
+.matchchat-count[hidden] { display: none; }
+
+.matchchat-bubble { max-width: min(320px, calc(100vw - 110px)); max-height: calc(3 * 1.4em + 10px); padding: 4px 10px; overflow: hidden; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; color: var(--text); background: var(--bg2); border: 1px solid var(--gold); }
+/* Collapsed, not hidden: a screen reader announces only what appears in a region it can see. */
+.matchchat-bubble:empty { max-height: 0; padding: 0; border: 0; }
+.matchchat-says { color: var(--text-dim); }
+
+.matchchat-panel { position: absolute; z-index: 1; top: calc(100% + 6px); left: 0; display: flex; flex-direction: column; gap: 8px; width: min(340px, calc(100vw - 24px)); padding: 8px; overflow-y: auto; overscroll-behavior: contain; pointer-events: auto; background: var(--bg2); border: 2px solid var(--purple-light); box-shadow: 4px 4px 0 var(--purple-dark); }
+.matchchat-panel[hidden] { display: none; }
+.matchchat-panel .chatlog { flex: 1 1 180px; min-height: 60px; background: var(--bg); border: 1px solid var(--border); }
+.matchchat-emotes { flex: none; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.matchchat-emotes[hidden] { display: none; }
+.matchchat-emotes button { min-height: 34px; padding: 4px; font-size: 12px; letter-spacing: 0; text-transform: none; color: var(--gold); }
+.matchchat-emotes button[aria-disabled='true'] { opacity: 0.5; }
+.matchchat-emotes button.is-sending { opacity: 1; border-color: var(--gold); }
+.matchchat-emote { color: var(--gold); }
+.matchchat-hint { flex: none; font-size: 12px; line-height: 1.5; color: var(--text-dim); overflow-wrap: anywhere; }
+.matchchat-hint[hidden] { display: none; }
+.matchchat-note { flex: none; font-size: 12px; line-height: 1.5; color: #ff8099; }
+.matchchat-note:empty { display: none; }
+.matchchat .matchchat-mute { flex: none; align-self: flex-start; min-height: 32px; padding: 4px 8px; font-size: 12px; letter-spacing: 0; text-transform: none; color: var(--text-dim); background: none; }
+
+/* A low screen has no room below the button: beside it, with the emotes in fewer rows. */
+@media (max-height: 500px) {
+  .matchchat-panel { top: 0; left: calc(100% + 8px); width: min(480px, calc(100vw - 120px)); }
+  .matchchat-panel .chatlog { flex-basis: 60px; }
+  .matchchat-emotes { grid-template-columns: repeat(6, 1fr); }
+}
+
+/* Touch: the size of a fingertip. */
+@media (pointer: coarse) {
+  .chatlog button, .chatlog .chatlog-more,
+  .matchchat .matchchat-toggle, .matchchat .matchchat-mute, .matchchat-emotes button { min-width: 44px; min-height: 44px; }
+}
