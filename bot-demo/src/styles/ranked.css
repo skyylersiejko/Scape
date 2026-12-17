@@ -23,6 +23,7 @@
 .ranked-panel .ranked-play-btn:disabled { opacity: 1; color: var(--text-dim); border-color: var(--border); background: var(--bg3); text-transform: none; letter-spacing: 0; }
 .ranked-panel .ranked-play-btn:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 .ranked-note { font-size: 13px; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
+.ranked-note.is-stakes { font-size: 15px; color: var(--gold); }
 .ranked-note[hidden], .ranked-error[hidden] { display: none; }
 .ranked-error { max-width: 100%; padding: 8px 12px; font-size: 13px; line-height: 1.5; color: #ff8099; background: #1a0008; border: 1px solid var(--red); overflow-wrap: anywhere; }
 

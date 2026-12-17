@@ -180,6 +180,7 @@ export const rankedPanel: LobbyPanel = {
       }
       note.textContent = say;
       note.hidden = say === '';
+      note.classList.toggle('is-stakes', state.phase === 'paired' && state.ranked !== undefined);
       // A search that ended for a reason the button shows anyway needs no second line.
       error.textContent = failure ?? '';
       error.hidden = failure === null || failure === missing?.text;
