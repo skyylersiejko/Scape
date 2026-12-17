@@ -6,7 +6,8 @@
 // the database after it, including every other path of the same multi-path
 // update (spike T0-2). Inside the match, `newData.parent()…` up to the match
 // node is used instead of NR to keep the expressions short.
-import { AUTH, IS_NUMBER, KEY, NEW, NR, OLD, OTHER_FALSE, and, elapsed, enumCheck, formatCheck, max2, not, oneOf, or, re, tern } from './expr.mjs';
+import { ADMIN, AUTH, CFG, CFGN, CFG_AT, DAY, IS_NOW, IS_NUMBER, KEY, MID, NEW, NR, OLD, OTHER_FALSE, POSTER, RBAN, UID, and, elapsed, enumCheck, formatCheck, max2, not, oneOf, or, re, tern } from './expr.mjs';
+import { capOk } from './ranked.mjs';
 
 /** root.child('matches/' + $m + '/<sub>'), sub fixed. */
 const M = (sub) => `root.child('matches/' + $m + '/${sub}')`;
@@ -22,6 +23,7 @@ const PART = or(`${MA} === auth.uid`, `${MB} === auth.uid`);
 /** The participant who is not the writer (use only after PART). */
 const OTHER = tern(`${MA} === auth.uid`, MB, MA);
 const RANKED = `${M('meta/mode')}.val() === 'ranked'`;
+const IS_STRING = { '.validate': 'newData.isString()' };
 
 /**
  * FINAL: nobody can dispute the claim any more. `at(sub)` is the node result/{sub}
@@ -55,7 +57,8 @@ export function matchesRules(p) {
 
   return {
     $m: {
-      '.read': and(AUTH, or("data.child('meta/a').val() === auth.uid", "data.child('meta/b').val() === auth.uid")),
+      // The two players, and admins, who replay disputed games.
+      '.read': and(AUTH, or("data.child('meta/a').val() === auth.uid", "data.child('meta/b').val() === auth.uid", ADMIN)),
       meta: metaRules(p),
       setup: setupRules(p),
       head: headRules(p, ABANDON_OK),
@@ -66,40 +69,91 @@ export function matchesRules(p) {
   };
 }
 
-/** meta = {a, b, mode, v, at}: created once, by `a`, in the pairing update. */
+/** What a ranked meta has beyond a casual one, frozen at pairing: each rating, game count, Elo row and stake, and placement. */
+const RANKED_META = { ra: IS_NUMBER, rb: IS_NUMBER, ga: IS_NUMBER, gb: IS_NUMBER, qa: IS_STRING, qb: IS_STRING, sa: IS_NUMBER, sb: IS_NUMBER, pl: { '.validate': 'newData.isBoolean()' } };
+
+/** meta = {a, b, mode, v, at}, and RANKED_META if ranked: created once, by `a`, in the pairing update. */
 function metaRules(p) {
-  const B = "newData.child('b').val()";
+  const A = 'auth.uid';
+  const B = NEW('b');
   const nr = NR(3);
+  const both = (check) => [A, B].map(check);
+  /** x waits in this queue and nobody has claimed it; this same update does. */
+  const consents = (queue) => (x) =>
+    and(
+      `root.child('${queue}/' + ${x} + '/v').val() === ${p.version}`,
+      `!root.child('${queue}/' + ${x} + '/claim').exists()`,
+      `${nr}.child('${queue}/' + ${x} + '/claim/m').val() === $m`,
+    );
+  /** x is free, and this same update locks it to this match. */
+  const locks = (lock) => (x) => and(`!root.child('${lock}/' + ${x}).exists()`, `${nr}.child('${lock}/' + ${x}).val() === $m`);
+
+  const CASUAL = and(`${NEW('mode')} === 'casual'`, both(consents('mm/q')));
+
+  const isRated = (x, r, g) => and(`${NEW(r)} === root.child('ratings/' + ${x} + '/r').val()`, `${NEW(g)} === root.child('ratings/' + ${x} + '/g').val()`);
+  const [AB, BA] = [`${NEW('ra')} - ${NEW('rb')}`, `${NEW('rb')} - ${NEW('ra')}`];
+  // What x wins by winning: the gain in the one row of the Elo table that holds the
+  // difference of the ratings. The key's format first, or it could name another node.
+  const stakes = (row, gain, diff) => {
+    const at = (f) => `${CFG_AT('elo/rows/', NEW(row), `/${f}`)}.val()`;
+    return and(`newData.child('${row}').isString()`, `${NEW(row)}.matches(${re(p.re.eloRow)})`, `${at('lo')} <= ${diff}`, `${diff} < ${at('hi')}`, `${NEW(gain)} === ${at('g')}`);
+  };
+  const pair = (kind, x, y, f) => `'rk/${kind}/' + ${x} + '/' + ${y}${f ? ` + '/${f}'` : ''}`;
+  const RANKED = and(
+    `${NEW('mode')} === 'ranked'`,
+    `${CFG('flags/ranked')} === true`,
+    POSTER, // b proved the same when it joined
+    both(consents('mm/r')),
+    both(locks('rk/pend')),
+    "newData.child('ra').isNumber()",
+    "newData.child('rb').isNumber()",
+    isRated(A, 'ra', 'ga'),
+    isRated(B, 'rb', 'gb'),
+    `${tern(`${NEW('ra')} > ${NEW('rb')}`, AB, BA)} <= ${CFG('limits/maxGap')}`,
+    stakes('qa', 'sa', AB),
+    stakes('qb', 'sb', BA),
+    // Placement: nobody's rating moves while either has too few games.
+    `${NEW('pl')} === (${NEW('ga')} < ${CFG('elo/place')} || ${NEW('gb')} < ${CFG('elo/place')})`,
+    // Today's limits, of each player and of the two together.
+    both(capOk),
+    CFGN('limits/pairPerDay'),
+    or(`root.child(${pair('pair', A, B, 'd')}).val() !== ${DAY}`, `root.child(${pair('pair', A, B, 'n')}).val() < ${CFG('limits/pairPerDay')}`),
+    `${nr}.child(${pair('pp', A, B, 'm')}).val() === $m`,
+    `${nr}.child(${pair('pp', B, A, 'm')}).val() === $m`,
+    `!root.child(${pair('pz', A, B)}).exists()`,
+    both((x) => not(RBAN(x))),
+  );
+  const list = (fields) => `[${fields.map((f) => `'${f}'`).join(', ')}]`;
   return {
     '.write': and(
       AUTH,
       '!data.exists()',
-      `$m.matches(${re(p.re.mid)})`,
-      "newData.child('a').val() === auth.uid",
+      `$m.matches(${MID})`,
+      `${NEW('a')} === auth.uid`,
       "newData.child('b').isString()",
-      `${B}.matches(${re(p.re.uid)})`,
+      `${B}.matches(${UID})`,
       `${B} !== auth.uid`,
-      // Consent: both players are queued with this protocol version and unclaimed,
-      // b is online, and neither is in a match.
-      `root.child('mm/q/' + auth.uid + '/v').val() === ${p.version}`,
-      "!root.child('mm/q/' + auth.uid + '/claim').exists()",
-      `root.child('mm/q/' + ${B} + '/v').val() === ${p.version}`,
-      `!root.child('mm/q/' + ${B} + '/claim').exists()`,
       `root.child('presence/' + ${B} + '/on').val() === true`,
-      "!root.child('active/' + auth.uid).exists()",
-      `!root.child('active/' + ${B}).exists()`,
-      // The same update claims both queue entries and locks both players to this match.
-      `${nr}.child('mm/q/' + auth.uid + '/claim/m').val() === $m`,
-      `${nr}.child('mm/q/' + ${B} + '/claim/m').val() === $m`,
-      `${nr}.child('active/' + auth.uid).val() === $m`,
-      `${nr}.child('active/' + ${B}).val() === $m`,
+      both(locks('active')),
+      // No block, whoever of the two set it.
+      `!root.child('blocks/' + ${A} + '/' + ${B}).exists()`,
+      `!root.child('blocks/' + ${B} + '/' + ${A}).exists()`,
+      or(CASUAL, RANKED),
     ),
-    '.validate': "newData.hasChildren(['a', 'b', 'mode', 'v', 'at'])",
-    a: { '.validate': 'newData.isString()' },
-    b: { '.validate': 'newData.isString()' },
-    mode: { '.validate': enumCheck(p.vocab.modes) },
+    // A ranked meta has every field of a ranked one, and a casual meta has none of them.
+    '.validate': and(
+      `newData.hasChildren(${list(['a', 'b', 'mode', 'v', 'at'])})`,
+      or(
+        and(`${NEW('mode')} === 'ranked'`, `newData.hasChildren(${list(Object.keys(RANKED_META))})`),
+        and(`${NEW('mode')} !== 'ranked'`, Object.keys(RANKED_META).map((f) => `!newData.hasChild('${f}')`)),
+      ),
+    ),
+    a: IS_STRING,
+    b: IS_STRING,
+    mode: { '.validate': enumCheck(p.vocab.matchModes) },
     v: { '.validate': `newData.val() === ${p.version}` },
-    at: { '.validate': 'newData.val() === now' },
+    at: IS_NOW,
+    ...RANKED_META,
     $other: OTHER_FALSE,
   };
 }
