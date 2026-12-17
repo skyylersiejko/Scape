@@ -6,18 +6,16 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { LIMITS, TEST_LIMITS, TOP_LEVEL_NAMES, emailKey, usernameKey, utcDay } from '../../src/net/contract';
 import { RINGS, TEST_RINGS, TEXT_RE, ringSlot } from '../../src/net/social-contract';
+import { HARMLESS, checkRules, findProblems } from '../../tools/rules/lib/checks.mjs';
 import { BUMPED, CFG, CFGN, CFG_AT, DAY, EKEY, FOLD, KEY, SLOT, and, group, not, oneOf, or, re, tern } from '../../tools/rules/lib/expr.mjs';
 import { checkWords } from '../../tools/rules/lib/params.mjs';
 import {
-  HARMLESS,
   MAX_EXPRESSION_BYTES,
   MAX_RULES_BYTES,
   buildRules,
   buildRulesText,
   checkLimits,
-  checkRules,
   expressions,
-  findProblems,
   renderRules,
 } from '../../tools/rules/lib/rules.mjs';
 import { key } from './helpers';
