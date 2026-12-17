@@ -202,7 +202,7 @@ export class LobbyScreen implements AppScreen {
     const side = this.panels.mount('players', 'chat', 'friends');
     if (side.length > 0) {
       this.root.querySelector('.lobby-flex-body')!.append(
-        el('div', { class: 'lobby-sidebar', attrs: { style: 'width:320px;max-width:100%;flex-shrink:0;min-height:0' } }, side));
+        el('div', { class: 'lobby-sidebar', attrs: { style: 'flex:0 0 320px' } }, side));
     }
 
     const subscribe = options.subscribeOnline ?? subscribeOnline;
