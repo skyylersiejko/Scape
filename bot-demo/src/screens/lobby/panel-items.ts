@@ -5,6 +5,7 @@
 // Export nothing else here. Position comes from each panel's tab and order, not from this list.
 
 // Account
+export { accountPanel } from './AccountPanel';
 
 // Ranked, leaderboard
 

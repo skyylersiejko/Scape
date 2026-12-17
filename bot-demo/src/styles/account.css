@@ -1,0 +1,89 @@
+/* The account page (screens/AccountScreen.ts) and the account's panel in the lobby
+   (screens/lobby/AccountPanel.ts). Every class starts with .account-, so no other screen changes. */
+
+/* ── Page: one card that scrolls, because the app around it never does ───────── */
+
+.account-screen {
+  display: flex;
+  height: 100%;
+  max-height: 100dvh;
+  overflow-y: auto;
+  padding:
+    calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right))
+    calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
+  background:
+    radial-gradient(ellipse at 50% 0%, #2d1b6933 0%, transparent 70%),
+    radial-gradient(ellipse at 50% 100%, #006b1c22 0%, transparent 70%),
+    var(--bg);
+}
+.account-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: min(460px, 100%);
+  margin: auto; /* centred, and still reachable at the top when it is taller than the screen */
+  padding: 24px;
+  background: var(--bg2);
+  border: 2px solid var(--purple-light);
+  box-shadow: 6px 6px 0 var(--purple-dark), var(--glow-purple);
+}
+.account-title { font-size: 15px; line-height: 1.6; outline: none; }
+.account-body, .account-form, .account-part { display: flex; flex-direction: column; gap: 14px; }
+.account-text { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.account-text strong { color: var(--gold); font-weight: normal; }
+
+/* ── Buttons, big enough for a finger ────────────────────────────────────────── */
+
+.account-screen button { min-height: 44px; font-size: 13px; }
+.account-screen :is(button, input):focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.account-screen.is-busy { cursor: progress; }
+.account-tabs { display: flex; border-bottom: 2px solid var(--border); }
+.account-screen .account-tab { flex: 1; padding: 8px 4px; border: none; background: none; box-shadow: none; color: var(--text-dim); transform: none; }
+.account-screen .account-tab[aria-pressed='true'] { color: var(--green); box-shadow: 0 2px 0 var(--green); }
+.account-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.account-actions button { flex: 1 1 180px; }
+.account-screen .account-link { align-self: flex-start; padding: 4px 0; border: none; background: none; box-shadow: none; color: var(--purple-bright); text-transform: none; letter-spacing: 0; text-decoration: underline; transform: none; }
+.account-screen .account-link:hover { color: var(--text); }
+
+/* ── Fields: 16px, or an iPhone zooms in when one is touched ─────────────────── */
+
+.account-field { display: flex; flex-direction: column; gap: 6px; }
+.account-label { font-size: 12px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 1px; }
+.account-screen .account-input { min-height: 44px; font-size: 16px; }
+.account-input[aria-invalid='true'] { border-color: var(--red); }
+.account-input:autofill { -webkit-text-fill-color: var(--text); box-shadow: 0 0 0 100px var(--bg3) inset; }
+.account-hint { font-size: 12px; line-height: 1.5; color: var(--text-dim); }
+.account-hint:empty { display: none; }
+.account-password { display: flex; gap: 8px; }
+.account-password .account-input { flex: 1; min-width: 0; }
+.account-password button { flex: none; width: 76px; padding: 8px; }
+
+/* ── What happened ───────────────────────────────────────────────────────────── */
+
+.account-message { padding: 10px 12px; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; border: 1px solid var(--border-bright); background: var(--bg3); }
+.account-message[hidden] { display: none; }
+.account-message[data-tone='error'] { color: #ff8099; border-color: var(--red); background: #1a0008; }
+.account-message[data-tone='good'] { color: var(--green); border-color: var(--green); background: #001a08; }
+
+/* ── The account ─────────────────────────────────────────────────────────────── */
+
+.account-profile, .account-leave { padding-top: 14px; border-top: 1px solid var(--border); }
+.account-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 14px; }
+.account-row .account-label { flex: 0 0 84px; }
+.account-name { color: var(--gold); font-size: 16px; font-weight: normal; }
+.account-address { min-width: 0; overflow-wrap: anywhere; }
+.account-screen .account-color { width: 64px; height: 44px; padding: 4px; cursor: pointer; }
+
+/* ── Lobby panel ─────────────────────────────────────────────────────────────── */
+
+.account-panel { flex: none; }
+.account-panel[hidden] { display: none; }
+.account-panel .lobby-panel-content { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 10px 14px; }
+.account-panel-text { flex: 1 1 240px; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.account-panel button { flex: none; min-height: 44px; }
+
+@media (max-width: 480px) {
+  .account-screen { padding: calc(10px + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) calc(10px + env(safe-area-inset-left)); }
+  .account-card { padding: 16px; box-shadow: 4px 4px 0 var(--purple-dark); }
+  .account-panel button { flex: 1 1 100%; }
+}
