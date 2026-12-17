@@ -85,6 +85,13 @@ describe.skipIf(!DB_EMU)('wallets', () => {
     expect(await send(g, update)).toBe('accepted');
   });
 
+  it('a price of 0 is one; below 0, or with a fraction, nothing can be applied', async () => {
+    const g = await endedMatch(s, FINAL);
+    for (const game of [-5, 2.5]) await withConfig(s, 'sp/game', game, async () => expect([game, await send(g, await apply(g))]).toEqual([game, 'denied']));
+    await withConfig(s, 'sp/game', 0, async () => expect(await send(g, await apply(g))).toBe('accepted'));
+    expect([(await s.get(walletPath(g.a.uid))).sp, (await s.get(walletPath(g.b.uid))).sp]).toEqual([BONUS, 0]);
+  });
+
   it('read: anyone signed in, one at a time', async () => {
     const p = await rated(s, 'alice');
     await assertSucceeds(s.asGuest(uid('guy')).ref(walletPath(p.uid)).once('value'));
