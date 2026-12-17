@@ -12,12 +12,11 @@
 // The controller carries match-resilience's watchers (attachResilience): they send
 // every claimTimeout (the viewer's own, the early replenish and draw steps, and the
 // waiting player's after turnMs) and the abandon claim, so the screen only paints
-// the countdown (claimsTimeouts). They stop with the controller. While the opponent
-// is away and this client will claim the win, a banner (#match-opponent-away) counts
-// down to that claim.
+// the countdown (claimsTimeouts). They stop with the controller.
 //
-// Every other feature around the board is an item of match/chrome.ts, mounted with the game
-// screen and disposed before it.
+// Every feature around the board is an item of match/chrome.ts, mounted with the game screen and
+// disposed before it: what the player reads about the connection, the opponent and the result
+// too (ui/match/ConnectionBanner.ts, OpponentStatus.ts, ResultStatus.ts).
 //
 // Leaving the route destroys this screen. Once the game screen exists, its
 // destroy() disposes the controller, which disposes the session (match presence
@@ -33,8 +32,11 @@ import type { User } from '../types';
 import { OnlineMatchController } from '../match/online/OnlineMatchController';
 import { attachResilience, type Resilience } from '../match/online/resilience';
 import { OnlineMatchSession } from '../match/online/session';
+import { browserStore, forgetSecret } from '../match/online/storage';
+import { showingMatch } from '../net/budget';
 import { onlineLimits } from '../net/limits';
 import { el } from '../ui/dom';
+import { claimReason, noContestReason } from '../ui/match/ResultStatus';
 import { BotGameScreen } from './BotGameScreen';
 import { MatchChrome, type MatchChromeItem } from './match/chrome';
 
@@ -44,24 +46,25 @@ export function connectingText(opponentName: string | null): string {
 }
 
 /** Why the match ended before it had a state to show, or could not be joined. */
-export function endedText(session: Pick<OnlineMatchSession, 'error' | 'outcome' | 'viewerUid'>): string {
+export function endedText(session: Pick<OnlineMatchSession, 'error' | 'outcome' | 'viewerUid' | 'limits'>): string {
   if (session.error) return `Couldn't join this match: ${session.error}.`;
   const outcome = session.outcome;
   switch (outcome.kind) {
     case 'nocontest':
-      return outcome.why === 'noshow'
-        ? 'No contest: a player did not connect in time.'
-        : `No contest: the match was called off (${outcome.why}).`;
+      return `No contest: ${noContestReason(outcome.why)}.`;
     case 'claimed':
-    case 'final':
-      // Before the start state only a setup forfeit (noreveal) names a winner.
-      return outcome.w === session.viewerUid
-        ? 'You win: your opponent did not finish connecting.'
-        : 'Your opponent wins: this device did not finish connecting.';
+    case 'final': {
+      const won = outcome.w === session.viewerUid;
+      const why = claimReason(outcome.why, won, session.limits);
+      return `${won ? 'You win' : 'Your opponent wins'}${why === '' ? '' : `: ${why}`}.`;
+    }
     default:
       return 'The match ended before it started.';
   }
 }
+
+/** session.error for a match that is gone, or that belongs to other players. */
+const NOT_OURS = ['the match does not exist', 'you are not a player in this match'];
 
 const PAGE_STYLE = 'display:flex;align-items:center;justify-content:center;height:100vh;background:rgba(51, 0, 51);';
 const BOX_STYLE = 'display:flex;flex-direction:column;align-items:center;gap:16px;padding:32px 40px;'
@@ -70,14 +73,6 @@ const BOX_STYLE = 'display:flex;flex-direction:column;align-items:center;gap:16p
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
-
-/** The away banner's text: `secondsLeft` until this client claims the win by abandon. */
-export function awayText(opponentName: string | null, secondsLeft: number): string {
-  return `${opponentName ?? 'Your opponent'} left the match. You win in ${secondsLeft}s unless they come back. Your turn clock still runs.`;
-}
-
-const AWAY_STYLE = 'position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:900;padding:8px 14px;'
-  + 'background:rgba(51,0,51,0.92);border:1px solid var(--gold);color:var(--gold);font-size:11px;text-align:center;';
 
 export class OnlineMatchScreen implements AppScreen {
   private readonly ctx: OnlineContext;
@@ -94,11 +89,9 @@ export class OnlineMatchScreen implements AppScreen {
   private game: BotGameScreen | null = null;
   private offChange: (() => void) | null = null;
   private destroyed = false;
-  /** Counts down to this client's abandon claim while the opponent is away. */
-  private readonly away: HTMLElement;
   private resilience: Resilience | null = null;
-  private offAway: (() => void) | null = null;
-  private awayTimer: ReturnType<typeof setInterval> | null = null;
+  /** Tells the page's cover (net/budget.ts) to leave a running match alone. */
+  private readonly offShowing = showingMatch(() => ({ live: this.session?.phase !== 'ended', board: this.game !== null }));
 
   /**
    * `user` is the guest the game screen is given (online it plays as the session's uid).
@@ -113,7 +106,6 @@ export class OnlineMatchScreen implements AppScreen {
     this.root = el('div', {
       attrs: { id: 'online-match', style: 'display:contents', 'data-session': 'joining', 'data-seq': -1 },
     });
-    this.away = el('div', { attrs: { id: 'match-opponent-away', role: 'status', style: AWAY_STYLE, hidden: true } });
     this.showPanel(connectingText(null), true);
     void this.open();
   }
@@ -125,11 +117,9 @@ export class OnlineMatchScreen implements AppScreen {
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.offShowing();
     this.offChange?.();
     this.offChange = null;
-    this.offAway?.();
-    this.offAway = null;
-    this.stopAwayTimer();
     this.chrome?.dispose();
     if (this.game) this.game.destroy(); // disposes the controller and, through it, the session
     else void this.session?.dispose();
@@ -160,11 +150,7 @@ export class OnlineMatchScreen implements AppScreen {
     const client = this.ctx.client;
     const controller = await OnlineMatchController.whenReady(session, {
       // client: the watchers re-arm at once when the server time offset changes.
-      attach: (s) => {
-        const resilience = attachResilience(s, { client });
-        this.watchAway(resilience);
-        return resilience;
-      },
+      attach: (s) => (this.resilience = attachResilience(s, { client })),
     });
     if (this.destroyed) {
       controller?.dispose();
@@ -172,6 +158,8 @@ export class OnlineMatchScreen implements AppScreen {
     }
     if (!controller) {
       this.showPanel(endedText(session));
+      // Such a match waits for nobody: without its secret the start screen no longer says so.
+      if (session.error && NOT_OURS.includes(session.error)) forgetSecret(browserStore(), this.mid);
       void session.dispose();
       return;
     }
@@ -188,34 +176,7 @@ export class OnlineMatchScreen implements AppScreen {
     this.message = null;
     this.connecting = false;
     this.chrome = new MatchChrome(this.chromeItems, { ...this.ctx, session, controller, resilience: () => this.resilience });
-    this.root.replaceChildren(this.game.getElement(), this.away, ...this.chrome.mount());
-  }
-
-  private watchAway(resilience: Resilience): void {
-    if (this.destroyed) return;
-    this.resilience = resilience;
-    this.offAway = resilience.subscribe(() => this.paintAway());
-    this.paintAway();
-  }
-
-  /** Shows the away banner while the opponent is off and this client will claim; hides it otherwise. */
-  private paintAway(): void {
-    const view = this.resilience?.view().abandon;
-    const session = this.session;
-    if (this.destroyed || !view || !session || !view.opponentOff || !view.willClaim || view.claimAt === null) {
-      this.away.hidden = true;
-      this.stopAwayTimer();
-      return;
-    }
-    const secondsLeft = Math.max(0, Math.ceil((view.claimAt - session.serverNow()) / 1000));
-    this.away.textContent = awayText(session.opponent.name, secondsLeft);
-    this.away.hidden = false;
-    this.awayTimer ??= setInterval(() => this.paintAway(), 1000);
-  }
-
-  private stopAwayTimer(): void {
-    if (this.awayTimer !== null) clearInterval(this.awayTimer);
-    this.awayTimer = null;
+    this.root.replaceChildren(this.game.getElement(), ...this.chrome.mount());
   }
 
   private onSessionChange(): void {

@@ -80,6 +80,13 @@ export interface OwnPresence extends PresenceHandle {
    * once that write is acknowledged. Written and resolved like setStatus.
    */
   setName(name: string): Promise<void>;
+  /**
+   * Stops like stop(), but leaves the row as it is: another tab of this browser goes on as the
+   * same player and has announced them already (tabLock.ts). Resolves once the server has dropped
+   * this connection's onDisconnect handler. Only then may the connection close, or the server
+   * marks the player offline for everybody.
+   */
+  handOver(): Promise<void>;
 }
 
 const handles = new WeakMap<FirebaseClient, OwnPresence>();
@@ -225,6 +232,21 @@ function createPresence(client: FirebaseClient, options: PresenceOptions): OwnPr
       try {
         await db.onDisconnect(rowRef).cancel();
         await db.update(rowRef, { on: false, at: db.serverTimestamp() });
+      } catch (error) {
+        report(error);
+      }
+    },
+    async handOver(): Promise<void> {
+      if (stopped || !connected) return handle.stop(); // nothing is armed, and stop() writes nothing
+      stopped = true;
+      offConnected();
+      offOwnRow();
+      run?.settle();
+      run = null;
+      connectionListeners.clear();
+      if (handles.get(client) === handle) handles.delete(client);
+      try {
+        await db.onDisconnect(rowRef).cancel();
       } catch (error) {
         report(error);
       }

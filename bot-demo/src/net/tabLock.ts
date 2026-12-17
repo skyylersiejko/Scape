@@ -1,0 +1,369 @@
+// One online tab per browser. All tabs of a browser are the same player (CONTRACT.md §4.1), so two
+// that are online would play over each other, and take two of the database's 100 connections. The
+// tab that is online holds a lock with the browser. Another one asks the player first (budget.ts
+// shows the question) and can take over.
+//
+// Taking over in the middle of a match must not look like leaving it: the opponent would see the
+// player go, and their countdown to a win would start. So the two tabs overlap for a moment:
+//   1. The new tab steals the lock. The browser tells the old one, which is covered at once.
+//   2. The new tab goes online and announces the player: in the match that active/{me} names, and
+//      in presence/{me}. Both tabs write the same rows, so nobody sees a difference.
+//   3. It tells the old one that it has arrived.
+//   4. The old one has the server forget what it would do when this connection closes (mark the
+//      player offline), waits for the answer, and closes it. It writes nothing. Its screens do,
+//      when they are taken down, but into a connection that never opens again: that page is loaded
+//      afresh before it goes online once more.
+// If the new tab doesn't arrive, the old one leaves like any other, and the player is marked
+// offline: then nobody is there.
+
+import type { Uid } from '../game/actions/types';
+import { readActiveMatch } from '../match/online/rejoin';
+import { matchPresencePath, type MatchId } from './contract';
+import type { FirebaseClient } from './firebase';
+import { ownPresence } from './presence';
+
+// ── The browser's lock ────────────────────────────────────────────────────────
+
+/** The name of the lock, and of the channel on which the tabs talk. */
+export const ONLINE_LOCK = 'scape-online';
+
+/** One holder per browser. */
+export interface LockPort {
+  /** Takes the lock if it is free, or becomes free within `waitMs`. */
+  take(waitMs: number): Promise<boolean>;
+  /** Takes it from the tab that has it. */
+  steal(): Promise<void>;
+  release(): void;
+}
+
+/** The Web Locks API. `onLost`: another tab has stolen the lock from this one. */
+export function webLock(locks: Pick<LockManager, 'request'>, onLost: () => void): LockPort {
+  /** Ends the hold; null while this tab doesn't have the lock. */
+  let drop: (() => void) | null = null;
+
+  /** True once this tab has the lock, false when `options.signal` ended the wait. */
+  function request(options: LockOptions): Promise<boolean> {
+    return new Promise((resolve, reject) => {
+      let mine: (() => void) | null = null;
+      const held = locks.request(ONLINE_LOCK, options, () => new Promise<void>((done) => {
+        drop = mine = done;
+        resolve(true);
+      }));
+      held.catch((error: unknown) => {
+        if (mine === null) {
+          if (options.signal?.aborted) resolve(false);
+          else reject(error);
+        } else if (drop === mine) {
+          drop = null;
+          onLost();
+        }
+      });
+    });
+  }
+
+  return {
+    async take(waitMs) {
+      if (drop) return true;
+      const wait = new AbortController();
+      const timer = setTimeout(() => wait.abort(), waitMs);
+      try {
+        return (await request({ signal: wait.signal })) || drop !== null; // stolen meanwhile, by this tab
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+    async steal() {
+      await request({ steal: true });
+    },
+    release() {
+      drop?.();
+      drop = null;
+    },
+  };
+}
+
+/** What the tabs say to each other. */
+type Message =
+  | { readonly t: 'ask' | 'steal'; readonly from: string }
+  | { readonly t: 'held'; readonly to: string }
+  /** The new tab has announced the player, in this match too if there is one. */
+  | { readonly t: 'arrived'; readonly mid: MatchId | null };
+
+export type TabChannel = Pick<BroadcastChannel, 'postMessage' | 'addEventListener'>;
+
+/**
+ * The same over a channel, for browsers without Web Locks and for pages that come over plain http
+ * from another machine (a phone that tries the dev server). Whoever has the lock answers when
+ * another tab asks; no answer means it is free. Two that ask at once: the lower id wins.
+ */
+export function channelLock(channel: TabChannel, onLost: () => void, id = newId()): LockPort {
+  let held = false;
+  let refuse: (() => void) | null = null;
+  const post = (message: Message) => channel.postMessage(message);
+
+  channel.addEventListener('message', ({ data }: MessageEvent<Message>) => {
+    if (data.t === 'ask') {
+      if (held || (refuse && id < data.from)) post({ t: 'held', to: data.from });
+    } else if (data.t === 'held') {
+      if (data.to === id) refuse?.();
+    } else if (data.t === 'steal') {
+      refuse?.();
+      if (!held) return;
+      held = false;
+      onLost();
+    }
+  });
+
+  return {
+    async take(waitMs) {
+      if (held) return true;
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          held = true;
+          resolve();
+        }, waitMs);
+        refuse = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        post({ t: 'ask', from: id });
+      });
+      refuse = null;
+      return held;
+    },
+    async steal() {
+      held = true;
+      post({ t: 'steal', from: id });
+    },
+    release() {
+      held = false;
+    },
+  };
+}
+
+const newId = (): string => Math.random().toString(36).slice(2);
+
+// ── This tab ──────────────────────────────────────────────────────────────────
+
+/**
+ * - `idle`: this tab has not asked for the lock, or has given it back: it is not online
+ * - `elsewhere`: another tab has it
+ * - `here`: this tab has it and may go online
+ * - `left`: another tab has taken over from this one, which stays offline until it is loaded again
+ */
+export type TabState = 'idle' | 'elsewhere' | 'here' | 'left';
+
+/** The page's online session, as far as a handover needs it. */
+export interface OnlineTab {
+  readonly client: FirebaseClient;
+  readonly uid: Uid;
+  /** Opens the match that was running in the other tab. */
+  readonly openMatch: (mid: MatchId) => void;
+  /** Stops what still works for the player here (the search, its banner): this tab has left. */
+  readonly leave: () => void;
+}
+
+export interface TabGuard {
+  readonly state: TabState;
+  /** Calls `listener` after every change of the state. Returns the function that stops it. */
+  subscribe(listener: () => void): () => void;
+  /** Asks for the lock: `here` when it is this tab's now, else `elsewhere`. Never rejects. */
+  ask(): Promise<void>;
+  /** The player wants to go on here: takes over from the other tab. A tab that has left is loaded again for it. */
+  useHere(): void;
+  /** This tab is offline and doesn't need the lock any more. */
+  giveBack(): void;
+  /**
+   * The page has signed in and announced itself. After a takeover: announces the player in the
+   * running match, tells the other tab to go, and opens that match. Resolves when that is done,
+   * which is at once without a takeover, and never in a tab that has left.
+   */
+  opened(tab: OnlineTab): Promise<void>;
+}
+
+export interface TabGuardOptions {
+  /** Makes the lock; by default the browser's, or the channel's where there is none. */
+  readonly lock?: (onLost: () => void) => LockPort;
+  /** null where the browser has none. */
+  readonly channel?: TabChannel | null;
+  readonly reload?: () => void;
+}
+
+/** A page that is loaded again may find its own lock not yet released, so a free lock is waited for this long. */
+export const TAKE_WAIT_MS = 500;
+/** How long the old tab waits for the new one to arrive before it leaves on its own. */
+export const ARRIVAL_WAIT_MS = 10_000;
+/** The longest the old tab waits for the server's answer before it closes the connection. */
+export const LETTING_GO_MS = 2_000;
+/** In sessionStorage: this tab is loaded again because the player pressed "Use here". */
+export const USE_HERE_KEY = 'scape.use-here';
+
+export function createTabGuard(options: TabGuardOptions = {}): TabGuard {
+  const reload = options.reload ?? (() => location.reload());
+  const channel = options.channel === undefined ? browserChannel() : options.channel;
+  const lock = (options.lock ?? browserLock(channel))(lost);
+  const listeners = new Set<() => void>();
+
+  let state: TabState = 'idle';
+  let asking: Promise<void> | null = null;
+  let tab: OnlineTab | null = null;
+  /** The lock came from another tab, which still waits to hear that this one has arrived. */
+  let takeover = false;
+
+  function set(next: TabState): void {
+    if (state === next) return;
+    state = next;
+    for (const listener of [...listeners]) listener();
+  }
+
+  // ── Taking over ──
+
+  async function steal(): Promise<void> {
+    await lock.steal();
+    takeover = true;
+    set('here');
+    if (tab) void arrive(tab);
+  }
+
+  async function arrive({ client, uid, openMatch }: OnlineTab): Promise<void> {
+    takeover = false;
+    const db = client.sdk.database;
+    let mid: MatchId | null = null;
+    try {
+      mid = await readActiveMatch({ client, uid });
+      if (mid !== null) {
+        // As the match session does when it opens, a moment from now (session.ts announce).
+        const row = db.ref(client.db, matchPresencePath(mid, uid));
+        await db.onDisconnect(row).set({ on: false, at: db.serverTimestamp() });
+        await db.set(row, { on: true, at: db.serverTimestamp() });
+      }
+      const presence = ownPresence(client);
+      await presence?.setStatus(mid === null ? presence.getStatus() : 'match');
+    } catch (error) {
+      console.warn('[scape] taking over from the other tab:', error);
+      return; // not told, the other tab leaves on its own
+    }
+    if (state !== 'here') return; // a third tab has taken over meanwhile
+    channel?.postMessage({ t: 'arrived', mid } satisfies Message);
+    if (mid !== null) openMatch(mid);
+  }
+
+  // ── Letting go ──
+
+  /** Set when the other tab has arrived or is overdue: what it has taken over, null for nothing. */
+  let takenOver: { readonly mid: MatchId | null } | null | undefined;
+  let overdue: ReturnType<typeof setTimeout> | undefined;
+  let gone = false;
+
+  function lost(): void {
+    overdue = setTimeout(() => letGo(null), ARRIVAL_WAIT_MS);
+    set('left');
+  }
+
+  channel?.addEventListener('message', ({ data }: MessageEvent<Message>) => {
+    if (data.t === 'arrived' && state === 'left') letGo({ mid: data.mid });
+  });
+
+  function letGo(there: { readonly mid: MatchId | null } | null): void {
+    clearTimeout(overdue);
+    takenOver = there;
+    if (gone || !tab) return; // opened() comes back to it
+    gone = true;
+    void goOffline(tab, there);
+  }
+
+  async function goOffline({ client, uid, leave }: OnlineTab, there: { readonly mid: MatchId | null } | null): Promise<void> {
+    const db = client.sdk.database;
+    if (there) {
+      const forgotten = [
+        ownPresence(client)?.handOver(),
+        there.mid === null ? null : db.onDisconnect(db.ref(client.db, matchPresencePath(there.mid, uid))).cancel(),
+      ];
+      const answered = Promise.all(forgotten).catch((error: unknown) => {
+        console.warn('[scape] handing over to the other tab:', error);
+      });
+      await Promise.race([answered, new Promise((resolve) => setTimeout(resolve, LETTING_GO_MS))]);
+    }
+    db.goOffline(client.db);
+    leave();
+  }
+
+  return {
+    get state() {
+      return state;
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    ask() {
+      if (state === 'here' || state === 'left') return Promise.resolve();
+      asking ??= (async () => {
+        try {
+          if (takeMark()) await steal();
+          else set((await lock.take(TAKE_WAIT_MS)) ? 'here' : 'elsewhere');
+        } catch (error) {
+          // A browser that can't keep its tabs apart must not keep the player from playing.
+          console.warn('[scape] no lock for the one online tab:', error);
+          set('here');
+        }
+      })().finally(() => { asking = null; });
+      return asking;
+    },
+    useHere() {
+      if (state === 'left') {
+        setMark();
+        reload();
+      } else if (state === 'elsewhere') {
+        steal().catch((error: unknown) => console.warn('[scape] taking over from the other tab:', error));
+      }
+    },
+    giveBack() {
+      if (state !== 'here') return;
+      takeover = false;
+      lock.release();
+      set('idle');
+    },
+    async opened(session) {
+      tab = session;
+      if (state === 'left') {
+        // It was taken over while it was still signing in.
+        if (takenOver !== undefined) letGo(takenOver);
+        await new Promise<never>(() => {});
+      }
+      if (takeover) await arrive(session);
+    },
+  };
+}
+
+// ── The browser ───────────────────────────────────────────────────────────────
+
+function browserChannel(): TabChannel | null {
+  return typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(ONLINE_LOCK);
+}
+
+function browserLock(channel: TabChannel | null): (onLost: () => void) => LockPort {
+  const locks = typeof navigator === 'undefined' ? undefined : (navigator.locks as LockManager | undefined);
+  if (locks) return (onLost) => webLock(locks, onLost);
+  if (channel) return (onLost) => channelLock(channel, onLost);
+  return () => ({ take: async () => true, steal: async () => {}, release: () => {} }); // no way to know of other tabs
+}
+
+function setMark(): void {
+  try {
+    sessionStorage.setItem(USE_HERE_KEY, '1');
+  } catch {
+    // Not remembered: the question comes once more.
+  }
+}
+
+/** True once after setMark(): a tab that the browser copies must not take over as well. */
+function takeMark(): boolean {
+  try {
+    const set = sessionStorage.getItem(USE_HERE_KEY) !== null;
+    if (set) sessionStorage.removeItem(USE_HERE_KEY);
+    return set;
+  } catch {
+    return false;
+  }
+}

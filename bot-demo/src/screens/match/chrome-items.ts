@@ -4,7 +4,12 @@
 // The comments keep lines added by different people apart, so they merge without conflicts.
 // Export nothing else here. Position comes from each item's slot and order, not from this list.
 
-// Own connection, the opponent's status, the result's status
+// Own connection, the opponent's status, the result's status, the turn window's notice
+export { connectionBanner } from '../../ui/match/ConnectionBanner';
+export { opponentStatus } from '../../ui/match/OpponentStatus';
+export { resultStatus } from '../../ui/match/ResultStatus';
+export { turnWindowItem } from '../../ui/match/TurnWindowNotice';
+export { tabTitle } from '../../ui/tabTitle';
 
 // Auto-pass
 export { autoPassChip } from '../../ui/match/AutoPassChip';
