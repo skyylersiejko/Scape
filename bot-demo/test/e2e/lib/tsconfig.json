@@ -23,6 +23,7 @@
     "../autopass/**/*.ts",
     "../window/**/*.ts",
     "../social/**/*.ts",
+    "../ranked-queue/**/*.ts",
     "../../../src/vite-env.d.ts"
   ]
 }

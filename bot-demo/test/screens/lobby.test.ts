@@ -203,6 +203,13 @@ describe('LobbyScreen: Play Online', () => {
     expect(mm.calls).toEqual(['join']);
   });
 
+  it('a ranked search says who it pairs with', () => {
+    const mm = setup({ ...searching(Date.now()), mode: 'ranked' } as MatchmakingState).mm;
+    expect(text('.lobby-matchmaking-subtitle')).toBe('You will be paired with a ranked player near your rating.');
+    mm.set(searching(Date.now()));
+    expect(text('.lobby-matchmaking-subtitle')).toBe('You will be paired with the next player who presses Play Online.');
+  });
+
   it('a since in the future shows 0:00', () => {
     const { ctx } = setup(searching(Date.now() + 60_000));
     expect(ctx.serverNow()).toBeLessThan(Date.now() + 60_000);

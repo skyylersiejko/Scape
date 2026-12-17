@@ -125,4 +125,6 @@
 .match-found-banner[hidden] { display: none; }
 .match-found-name { color: var(--gold); overflow-wrap: anywhere; }
 .match-found-seconds { color: var(--green); font-variant-numeric: tabular-nums; }
+.match-found-stakes { color: var(--gold); }
+.match-found-stakes[hidden] { display: none; }
 .match-found-banner .match-found-join { flex-shrink: 0; font-size: 12px; padding: 6px 14px; }

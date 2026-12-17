@@ -439,7 +439,9 @@ export class LobbyScreen implements AppScreen {
       el('div', { class: 'lobby-matchmaking-status', attrs: { id: 'lobby-mm-status' } },
         this.cancelling ? 'Leaving the queue…' : 'Searching for an opponent…'),
       this.elapsedEl,
-      el('p', { class: 'lobby-matchmaking-subtitle' }, 'You will be paired with the next player who presses Play Online.'),
+      el('p', { class: 'lobby-matchmaking-subtitle' }, this.state.phase === 'searching' && this.state.mode === 'ranked'
+        ? 'You will be paired with a ranked player near your rating.'
+        : 'You will be paired with the next player who presses Play Online.'),
       el('div', { class: 'lobby-matchmaking-actions' },
         el('button', {
           class: 'btn-danger',
