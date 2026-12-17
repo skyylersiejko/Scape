@@ -26,6 +26,12 @@ export interface StateCtx {
 
 const isLandscape = (defId: string) => CARD_DEFS[defId]?.type === 'landscape';
 const wpOf = (s: GameState, uid: Uid) => (uid === s.player1 ? s.p1State : s.p2State).willPower;
+/** CONTRACT §8's completed wins: ten landscapes on the battlefield, or five uses of Field of Imagination. */
+const completedBy = (s: GameState): Uid[] => [s.player1, s.player2].filter(uid => {
+  const ps = uid === s.player1 ? s.p1State : s.p2State;
+  const uses = uid === s.player1 ? s.p1FieldOfImaginationSacCount : s.p2FieldOfImaginationSacCount;
+  return ps.battlefield.filter(c => isLandscape(c.defId)).length >= 10 || (uses ?? 0) >= 5;
+});
 
 /**
  * What must hold in every state of a game, after any accepted action:
@@ -85,6 +91,10 @@ export function stateFindings(s: GameState, ctx: StateCtx): Found {
       if (wpOf(s, uid) < 1) bad('zero', `${uid} has ${wpOf(s, uid)} WP on an empty stack, the game running and no final-blow window`);
     }
   }
+  // A completed win ends the game at once (a final-blow window aside, which may have opened first).
+  if (!s.winner && !s.aborted && !s.finalBlow && completedBy(s).length > 0) {
+    bad('completed', `${completedBy(s).join(' and ')} completed a win and the game goes on`);
+  }
 
   if (s.winner) {
     if (!(END_REASONS as readonly string[]).includes(s.endReason ?? '') || s.endReason === 'noancient') {
@@ -122,6 +132,16 @@ export function stateFindings(s: GameState, ctx: StateCtx): Found {
   if (pending && !s.winner && !s.aborted) {
     const own = applyAction(s, pending.actors[0], { t: 'claimTimeout' }, { now: s.deadline?.at ?? 0, online: ctx.online });
     if (!own.ok) bad('stuck', `the pending player's own timeout is refused (${pending.kind}): ${own.reason}`);
+    // The other player's claim: refused until the stored deadline, taken from it on
+    // (in play the rules add their grace on top).
+    const waiting = pending.actors.length === 1 && s.deadline ? other(s, pending.actors[0]) : null;
+    if (waiting) {
+      const at = applyAction(s, waiting, { t: 'claimTimeout' }, { now: s.deadline!.at, online: ctx.online });
+      if (!at.ok) bad('stuck', `the waiting player's claim at the deadline is refused (${pending.kind}): ${at.reason}`);
+      if (applyAction(s, waiting, { t: 'claimTimeout' }, { now: s.deadline!.at - 1, online: ctx.online }).ok) {
+        bad('stuck', `the waiting player's claim 1 ms before the deadline is taken (${pending.kind})`);
+      }
+    }
   }
   return out;
 }
@@ -224,6 +244,8 @@ export function stepFindings(prev: GameState, by: Uid, action: GameAction, next:
     switch (next.endReason) {
       case 'life':
         if (wpOf(next, w) < 1) bad('end', `life: the winner ${w} has ${wpOf(next, w)} WP`);
+        // A completed win beats hitting zero (CONTRACT §8), and nothing completes one inside a final-blow window.
+        if (completedBy(next).length > 0) bad('end', `life, though ${completedBy(next).join(' and ')} completed a win`);
         break;
       case 'landscapes': {
         const n = (w === next.player1 ? next.p1State : next.p2State).battlefield.filter(c => isLandscape(c.defId)).length;
