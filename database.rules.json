@@ -549,7 +549,7 @@
         ".read": "auth != null && auth.uid === $uid",
         "$kind": {
           ".write": "auth != null && auth.uid === $uid && newData.exists() && $kind.matches(/^(chat|mchat|dm|fr|rep|blk|disp)$/)",
-          ".validate": "newData.hasChildren(['at', 'd', 'n']) && root.child('config/limits/' + $kind + 'Ms').isNumber() && root.child('config/limits/' + $kind + 'Day').isNumber() && newData.child('d').val() === ((now - now % 86400000) / 86400000) && newData.child('n').val() === ((data.child('d').val() === ((now - now % 86400000) / 86400000)) ? (data.child('n').val() + 1) : 1) && newData.child('n').val() <= root.child('config/limits/' + $kind + 'Day').val() && (!data.exists() || now - data.child('at').val() >= root.child('config/limits/' + $kind + 'Ms').val())",
+          ".validate": "newData.hasChildren(['at', 'd', 'n']) && newData.child('at').val() === now && root.child('config/limits/' + $kind + 'Ms').isNumber() && root.child('config/limits/' + $kind + 'Day').isNumber() && newData.child('d').val() === ((now - now % 86400000) / 86400000) && newData.child('n').val() === ((data.child('d').val() === ((now - now % 86400000) / 86400000)) ? (data.child('n').val() + 1) : 1) && newData.child('n').val() <= root.child('config/limits/' + $kind + 'Day').val() && (!data.exists() || now - data.child('at').val() >= root.child('config/limits/' + $kind + 'Ms').val())",
           "at": {
             ".validate": "newData.val() === now"
           },
@@ -717,7 +717,7 @@
       "$u": {
         ".read": "auth != null && auth.uid === $u",
         "$f": {
-          ".write": "auth != null && $f.matches(/^[A-Za-z0-9]{1,128}$/) && $u !== $f && ((!data.exists() && newData.exists() && auth.token.firebase.sign_in_provider === 'password' && auth.token.email_verified === true && auth.token.email != null && root.child('em/' + (auth.token.email.toLowerCase().replace('@googlemail.com', '@gmail.com').endsWith('@gmail.com') ? (auth.token.email.toLowerCase().replace('@googlemail.com', '@gmail.com').replace('@gmail.com', '').replace('.', '') + '@gmail,com') : auth.token.email.toLowerCase().replace('@googlemail.com', '@gmail.com').replace('.', ','))).val() === auth.uid && ((auth.uid === $u && root.child('freq/' + $u + '/' + $f).exists()) || (auth.uid === $f && root.child('freq/' + $f + '/' + $u).exists())) && newData.parent().parent().parent().child('friends/' + $f + '/' + $u).exists()) || (!newData.exists() && (auth.uid === $u || auth.uid === $f) && !newData.parent().parent().parent().child('friends/' + $f + '/' + $u).exists()))",
+          ".write": "auth != null && $f.matches(/^[A-Za-z0-9]{1,128}$/) && $u !== $f && ((!data.exists() && newData.exists() && auth.token.firebase.sign_in_provider === 'password' && auth.token.email_verified === true && auth.token.email != null && root.child('em/' + (auth.token.email.toLowerCase().replace('@googlemail.com', '@gmail.com').endsWith('@gmail.com') ? (auth.token.email.toLowerCase().replace('@googlemail.com', '@gmail.com').replace('@gmail.com', '').replace('.', '') + '@gmail,com') : auth.token.email.toLowerCase().replace('@googlemail.com', '@gmail.com').replace('.', ','))).val() === auth.uid && ((auth.uid === $u && root.child('freq/' + $u + '/' + $f).exists()) || (auth.uid === $f && root.child('freq/' + $f + '/' + $u).exists())) && newData.parent().parent().parent().child('friends/' + $f + '/' + $u).exists() && !newData.parent().parent().parent().child('freq/' + $u + '/' + $f).exists() && !newData.parent().parent().parent().child('freq/' + $f + '/' + $u).exists()) || (!newData.exists() && (auth.uid === $u || auth.uid === $f) && !newData.parent().parent().parent().child('friends/' + $f + '/' + $u).exists()))",
           ".validate": "newData.hasChildren(['at'])",
           "at": {
             ".validate": "newData.val() === now"
@@ -769,7 +769,7 @@
       "$u": {
         ".read": "auth != null && auth.uid === $u",
         ".write": "auth != null && auth.uid === $u",
-        ".validate": "newData.hasChildren()",
+        ".validate": "newData.hasChildren(['frOff'])",
         "frOff": {
           ".validate": "newData.isBoolean()"
         },

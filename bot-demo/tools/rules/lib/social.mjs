@@ -5,7 +5,8 @@ import { AUTH, BUMPED, CFG_AT, DAY, IS_NOW, IS_NUMBER, NAME, NEW, NR, OLD, OTHER
 /**
  * rate/{uid}/{kind} = {at, d, n, x?}: the player's last act of a kind, its UTC
  * day, how many that day, and its target. The acts ask for a fresh one with
- * BUMPED(); a stamp alone only uses up its owner's allowance.
+ * BUMPED(); a stamp alone only uses up its owner's allowance. Nobody deletes one:
+ * the count would begin again.
  */
 export function rateRules(p) {
   const limit = (suffix) => CFG_AT('limits/', '$kind', suffix);
@@ -16,6 +17,7 @@ export function rateRules(p) {
         '.write': and(AUTH, 'auth.uid === $uid', 'newData.exists()', `$kind.matches(${oneOf(p.vocab.rateKinds)})`),
         '.validate': and(
           "newData.hasChildren(['at', 'd', 'n'])",
+          `${NEW('at')} === now`,
           `${limit('Ms')}.isNumber()`,
           `${limit('Day')}.isNumber()`,
           `${NEW('d')} === ${DAY}`,
@@ -33,9 +35,14 @@ export function rateRules(p) {
   };
 }
 
-/** friends/{u}/{f} = {at}: both directions in one update, made by whoever accepts a request, deleted by either. */
+/**
+ * friends/{u}/{f} = {at}: both directions in one update, made by whoever accepts a
+ * request, deleted by either. Accepting uses up every request between the two: one
+ * that stayed would renew the friendship later without asking again.
+ */
 export function friendsRules() {
-  const asked = (me, other) => and(`auth.uid === ${me}`, `root.child('freq/' + ${me} + '/' + ${other}).exists()`);
+  const request = (tree, to, from) => `${tree}.child('freq/' + ${to} + '/' + ${from}).exists()`;
+  const asked = (me, other) => and(`auth.uid === ${me}`, request('root', me, other));
   const BACK = `${NR(3)}.child('friends/' + $f + '/' + $u).exists()`; // the other direction, after the update
   return {
     $u: {
@@ -46,7 +53,15 @@ export function friendsRules() {
           `$f.matches(${UID})`,
           '$u !== $f',
           or(
-            and('!data.exists()', 'newData.exists()', POSTER, or(asked('$u', '$f'), asked('$f', '$u')), BACK),
+            and(
+              '!data.exists()',
+              'newData.exists()',
+              POSTER,
+              or(asked('$u', '$f'), asked('$f', '$u')),
+              BACK,
+              `!${request(NR(3), '$u', '$f')}`,
+              `!${request(NR(3), '$f', '$u')}`,
+            ),
             and('!newData.exists()', or('auth.uid === $u', 'auth.uid === $f'), `!${BACK}`),
           ),
         ),
@@ -116,7 +131,7 @@ export function prefsRules() {
     $u: {
       '.read': and(AUTH, 'auth.uid === $u'),
       '.write': and(AUTH, 'auth.uid === $u'),
-      '.validate': 'newData.hasChildren()', // or it takes a bare string of any length
+      '.validate': "newData.hasChildren(['frOff'])",
       frOff: { '.validate': 'newData.isBoolean()' },
       $other: OTHER_FALSE,
     },
