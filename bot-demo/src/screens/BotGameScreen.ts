@@ -11,6 +11,7 @@ import { finalBlowPlan, type FinalBlowPlan } from '../game/finalBlow';
 import { finalBlowStriker, isStarted } from '../game/pending';
 import { LocalBotController } from '../match/LocalBotController';
 import type { ActResult, MatchController, MatchUpdate } from '../match/MatchController';
+import { GameClock } from '../match/local/clock';
 import { esc } from '../ui/escape';
 const BOT_SP_REWARD = 10;
 const BOT_WIN_LIMIT = 3;
@@ -162,10 +163,9 @@ export class BotGameScreen {
   /** The scheduled discard check (scheduleDiscardModal), stopped when a local game ends. */
   private discardCheckId: ReturnType<typeof setTimeout> | null = null;
 
-  // Every setTimeout this screen schedules is registered here so `destroy()` can
-  // cancel all of them. Previously several were fire-and-forget and kept firing
-  // against a screen the player had already left.
-  private pendingTimeouts = new Set<ReturnType<typeof setTimeout>>();
+  // Every setTimeout this screen schedules is registered with its clock so `destroy()`
+  // can cancel all of them.
+  private readonly clock = new GameClock();
 
   // Bot priority sanity-check watchdog: periodically ensures the bot isn't stuck
   private botSanityTimerId: ReturnType<typeof setInterval> | null = null;
@@ -271,7 +271,7 @@ export class BotGameScreen {
     } else if (!this.matchOver(this.gameState)) {
       // Bot priority sanity-check watchdog: periodically verify that if the bot holds
       // priority something is actually driving it. If not, kick-start the right flow.
-      this.botSanityTimerId = setInterval(() => this.botPrioritySanityCheck(), SANITY_CHECK_MS);
+      this.botSanityTimerId = this.clock.every(() => this.botPrioritySanityCheck(), SANITY_CHECK_MS);
     }
 
     this.render();
@@ -491,7 +491,7 @@ export class BotGameScreen {
 
   /** `later` for a toast's fade: tracked so the end of a local game can stop it (stopForMatchEnd). */
   private toastLater(fn: () => void, ms: number): ReturnType<typeof setTimeout> {
-    const id = this.later(() => {
+    const id = this.clock.later(() => {
       this.toastTimers.delete(id);
       fn();
     }, ms);
@@ -609,7 +609,7 @@ export class BotGameScreen {
     this.turnPopupVisible = true;
     this.turnPopupIsMyTurn = gs.currentTurn === myUid;
     this.render();
-    this.turnPopupTimerId = this.later(() => {
+    this.turnPopupTimerId = this.clock.later(() => {
       this.dismissTurnPopup();
     }, 3000);
   }
@@ -653,38 +653,7 @@ export class BotGameScreen {
     if (this.gameState.winner || finalBlowStriker(this.gameState) !== null) return;
     if (this.botRunning) return;
     this.botRunning = true;
-    this.later(() => this.runBotTurnAsync(), 600);
-  }
-
-  private delay(ms: number): Promise<void> {
-    return new Promise(resolve => { this.later(resolve, ms); });
-  }
-
-  // ── Timeout bookkeeping ────────────────────────────────────────────────────
-
-  /**
-   * `setTimeout` that registers itself so `destroy()` can cancel it. Every deferred
-   * action in this screen goes through here; otherwise a screen the player has left
-   * keeps mutating state behind a new game.
-   */
-  private later(fn: () => void, ms: number): ReturnType<typeof setTimeout> {
-    const id = setTimeout(() => {
-      this.pendingTimeouts.delete(id);
-      fn();
-    }, ms);
-    this.pendingTimeouts.add(id);
-    return id;
-  }
-
-  private clearLater(id: ReturnType<typeof setTimeout> | null): void {
-    if (id === null) return;
-    clearTimeout(id);
-    this.pendingTimeouts.delete(id);
-  }
-
-  private clearAllTimeouts(): void {
-    for (const id of this.pendingTimeouts) clearTimeout(id);
-    this.pendingTimeouts.clear();
+    this.clock.later(() => this.runBotTurnAsync(), 600);
   }
 
   // ── Halting (pause / phase breakpoint) ─────────────────────────────────────
@@ -701,7 +670,7 @@ export class BotGameScreen {
    */
   private async awaitUnhalted(): Promise<void> {
     while (this.isHalted() && !this.destroyed && !this.gameState.winner) {
-      await this.delay(250);
+      await this.clock.delay(250);
     }
   }
 
@@ -768,16 +737,16 @@ export class BotGameScreen {
       this.onlineTickId = null;
     }
     if (this.online) {
-      this.clearAllTimeouts();
+      this.clock.clearAllTimeouts();
     } else {
-      this.clearLater(this.turnPopupTimerId);
-      for (const id of this.toastTimers) this.clearLater(id);
-      this.clearLater(this.discardCheckId);
+      this.clock.clearLater(this.turnPopupTimerId);
+      for (const id of this.toastTimers) this.clock.clearLater(id);
+      this.clock.clearLater(this.discardCheckId);
       this.clearPlayerInactivityTimer();
       this.settlePlayerWait('acted');
       this.clearPriorityCountdown();
       if (this.botSanityTimerId !== null) {
-        clearInterval(this.botSanityTimerId);
+        this.clock.clearEvery(this.botSanityTimerId);
         this.botSanityTimerId = null;
       }
     }
@@ -908,9 +877,9 @@ export class BotGameScreen {
     this.settlePlayerWait('acted');
     return new Promise<PlayerWaitOutcome>((resolve) => {
       this.waitingOnPlayer = true;
-      this.playerWait = { kind, resolve, deadlineMs: Date.now() + timeoutMs, frozenMs: null };
+      this.playerWait = { kind, resolve, deadlineMs: this.clock.now() + timeoutMs, frozenMs: null };
       this.startPriorityCountdown(timeoutMs, kind === 'blocks' ? 'blocks' : 'you');
-      this.playerWaitTimeoutId = this.later(() => this.settlePlayerWait('timeout'), timeoutMs);
+      this.playerWaitTimeoutId = this.clock.later(() => this.settlePlayerWait('timeout'), timeoutMs);
       this.render();
     });
   }
@@ -920,7 +889,7 @@ export class BotGameScreen {
     const wait = this.playerWait;
     if (!wait) return;
     this.playerWait = null;
-    this.clearLater(this.playerWaitTimeoutId);
+    this.clock.clearLater(this.playerWaitTimeoutId);
     this.playerWaitTimeoutId = null;
     this.clearPriorityCountdown();
     this.waitingOnPlayer = false;
@@ -940,8 +909,8 @@ export class BotGameScreen {
     const wait = this.playerWait;
     if (!wait || this.playerWaitTimeoutId === null) return;
     // Bank what is left; resume re-arms with exactly that.
-    wait.frozenMs = Math.max(0, wait.deadlineMs - Date.now());
-    this.clearLater(this.playerWaitTimeoutId);
+    wait.frozenMs = Math.max(0, wait.deadlineMs - this.clock.now());
+    this.clock.clearLater(this.playerWaitTimeoutId);
     this.playerWaitTimeoutId = null;
     this.clearPriorityCountdown();
   }
@@ -951,11 +920,11 @@ export class BotGameScreen {
     const wait = this.playerWait;
     if (!wait || this.playerWaitTimeoutId !== null) return;
     // Always give at least a second back, so resuming never instantly times out.
-    const remaining = Math.max(1000, wait.frozenMs ?? (wait.deadlineMs - Date.now()));
+    const remaining = Math.max(1000, wait.frozenMs ?? (wait.deadlineMs - this.clock.now()));
     wait.frozenMs = null;
-    wait.deadlineMs = Date.now() + remaining;
+    wait.deadlineMs = this.clock.now() + remaining;
     this.startPriorityCountdown(remaining, wait.kind === 'blocks' ? 'blocks' : 'you');
-    this.playerWaitTimeoutId = this.later(() => this.settlePlayerWait('timeout'), remaining);
+    this.playerWaitTimeoutId = this.clock.later(() => this.settlePlayerWait('timeout'), remaining);
   }
 
   // ── Stack priority ─────────────────────────────────────────────────────────
@@ -986,7 +955,7 @@ export class BotGameScreen {
 
         if (gs.priorityPlayer === BOT_UID) {
           this.startPriorityCountdown(BOT_RESPONSE_MS, 'bot');
-          await this.delay(BOT_RESPONSE_MS);
+          await this.clock.delay(BOT_RESPONSE_MS);
           this.clearPriorityCountdown();
           // The game may have been paused during the think delay.
           if (this.isHalted()) continue;
@@ -1047,7 +1016,7 @@ export class BotGameScreen {
 
       if (gs.priorityPlayer === BOT_UID) {
         this.startPriorityCountdown(BOT_RESPONSE_MS, 'bot');
-        await this.delay(BOT_RESPONSE_MS);
+        await this.clock.delay(BOT_RESPONSE_MS);
         this.clearPriorityCountdown();
         if (this.isHalted()) continue;
         gs = this.gameState;
@@ -1093,7 +1062,7 @@ export class BotGameScreen {
 
     if (isEarlyPhase) {
       // Auto-advance the mechanical steps.
-      this.playerInactivityTimerId = this.later(() => {
+      this.playerInactivityTimerId = this.clock.later(() => {
         this.playerInactivityTimerId = null;
         const curGs = this.gameState;
         if (curGs.currentTurn !== myUid || curGs.winner || finalBlowStriker(curGs) !== null) return;
@@ -1104,7 +1073,7 @@ export class BotGameScreen {
     }
 
     this.startPriorityCountdown(PLAYER_PRIORITY_MS, 'you');
-    this.playerInactivityTimerId = this.later(() => {
+    this.playerInactivityTimerId = this.clock.later(() => {
       this.playerInactivityTimerId = null;
       this.clearPriorityCountdown();
       const curGs = this.gameState;
@@ -1130,7 +1099,7 @@ export class BotGameScreen {
   }
 
   private clearPlayerInactivityTimer(): void {
-    this.clearLater(this.playerInactivityTimerId);
+    this.clock.clearLater(this.playerInactivityTimerId);
     this.playerInactivityTimerId = null;
   }
 
@@ -1138,17 +1107,17 @@ export class BotGameScreen {
 
   private startPriorityCountdown(durationMs: number, owner: 'you' | 'bot' | 'blocks'): void {
     this.clearPriorityCountdown();
-    this.priorityTimerEndMs = Date.now() + durationMs;
+    this.priorityTimerEndMs = this.clock.now() + durationMs;
     this.priorityTimerOwner = owner;
     // Paint immediately: the clock used to be started by paths that run after the
     // last render, leaving it running but hidden.
     this.updateTimerDisplay();
-    this.priorityCountdownInterval = setInterval(() => this.updateTimerDisplay(), 250);
+    this.priorityCountdownInterval = this.clock.every(() => this.updateTimerDisplay(), 250);
   }
 
   private clearPriorityCountdown(): void {
     if (this.priorityCountdownInterval !== null) {
-      clearInterval(this.priorityCountdownInterval);
+      this.clock.clearEvery(this.priorityCountdownInterval);
       this.priorityCountdownInterval = null;
     }
     this.priorityTimerEndMs = null;
@@ -1172,7 +1141,7 @@ export class BotGameScreen {
       el.textContent = '';
       return;
     }
-    const remaining = Math.max(0, this.priorityTimerEndMs - Date.now());
+    const remaining = Math.max(0, this.priorityTimerEndMs - this.clock.now());
     const secs = Math.ceil(remaining / 1000);
     const label = this.priorityTimerOwner === 'bot' ? 'bot'
       : this.priorityTimerOwner === 'blocks' ? 'blocks'
@@ -1194,7 +1163,7 @@ export class BotGameScreen {
     if (this.isHalted()) return;
     this.botAutoPassScheduled = true;
     this.startPriorityCountdown(BOT_AUTO_PASS_MS, 'bot');
-    this.later(() => {
+    this.clock.later(() => {
       this.botAutoPassScheduled = false;
       const gs = this.gameState;
       // W1: never on a final-blow window's empty stack, where Willow holds priority
@@ -1323,7 +1292,7 @@ export class BotGameScreen {
     this.botStrikeRunning = true;
     try {
       this.startPriorityCountdown(BOT_RESPONSE_MS, 'bot');
-      await this.delay(BOT_RESPONSE_MS);
+      await this.clock.delay(BOT_RESPONSE_MS);
       this.clearPriorityCountdown();
       // Halted meanwhile: resumeAfterHalt starts the driver again.
       if (this.isHalted() || !this.isBotWindowOnEmptyStack()) return;
@@ -1424,7 +1393,7 @@ export class BotGameScreen {
     if (this.online || this.botRunning) return;
     this.botRunning = true;
     try {
-      await this.delay(1000);
+      await this.clock.delay(1000);
       await this.awaitUnhalted();
       let gs = this.gameState;
       const myUid = this.viewerUid;
@@ -1454,7 +1423,7 @@ export class BotGameScreen {
       );
 
       this.commit();
-      await this.delay(600);
+      await this.clock.delay(600);
 
       // Willow is done blocking: blocks → pre-damage. The player (active player)
       // holds priority there and must pass before damage resolves; the bot then
@@ -1488,7 +1457,7 @@ export class BotGameScreen {
       if (gs.phase === 'replenish') gs = this.botAct({ t: 'advancePhase' });
       if (gs.phase === 'draw') gs = this.botAct({ t: 'advancePhase' });
       this.commit();
-      await this.delay(400);
+      await this.clock.delay(400);
 
       // play1
       if (gs.phase === 'play1') {
@@ -1496,7 +1465,7 @@ export class BotGameScreen {
         if (windowOpen()) return;
         gs = this.botAct({ t: 'advancePhase' }); // → combat
         this.commit();
-        await this.delay(400);
+        await this.clock.delay(400);
       }
 
       // combat
@@ -1524,12 +1493,12 @@ export class BotGameScreen {
           this.willow.recordBotAction(gs, BOT_UID, 'no_attack');
         }
         this.commit();
-        await this.delay(400);
+        await this.clock.delay(400);
 
         // advancePhase auto-skips blocking if player has no unexhausted beings
         gs = this.botAct({ t: 'advancePhase' }); // attackers → blocks (or pre-damage if no player blockers)
         this.commit();
-        await this.delay(400);
+        await this.clock.delay(400);
 
         if (gs.combatStep === 'blocks') {
           // Blocking is the defender's step and `advancePhase` already handed them
@@ -1537,7 +1506,7 @@ export class BotGameScreen {
           await this.awaitPlayerWait('blocks', PLAYER_BLOCK_MS);
           gs = this.botAct({ t: 'finishBlocks' }); // blocks → pre-damage
           this.commit();
-          await this.delay(400);
+          await this.clock.delay(400);
         }
 
         // Pre-damage: a real two-pass priority window. The bot passes, the player
@@ -1555,7 +1524,7 @@ export class BotGameScreen {
           if (windowOpen()) return;
         }
         this.commit();
-        await this.delay(400);
+        await this.clock.delay(400);
       }
 
       // play2
@@ -1565,7 +1534,7 @@ export class BotGameScreen {
         if (windowOpen()) return;
         gs = this.botAct({ t: 'advancePhase' }); // → end
         this.commit();
-        await this.delay(300);
+        await this.clock.delay(300);
       }
 
       if (gs.phase === 'end') {
@@ -1611,7 +1580,7 @@ export class BotGameScreen {
           landPlayed++;
           this.willow.recordBotAction(gs, BOT_UID, 'play_landscape', 0.1);
           this.commit();
-          await this.delay(500);
+          await this.clock.delay(500);
         }
       }
     }
@@ -1631,7 +1600,7 @@ export class BotGameScreen {
         const action = def?.isFlyer ? 'play_flyer' : (`play_being_${Math.min(5, Math.max(1, cost))}` as any);
         this.willow.recordBotAction(gs, BOT_UID, action, 0.05 * cost);
         this.commit();
-        await this.delay(400);
+        await this.clock.delay(400);
 
         if (gs.stack.length > 0) {
           // Hand priority to the player and run the shared priority loop, which
@@ -1643,7 +1612,7 @@ export class BotGameScreen {
           this.showUnshownPopup();
           gs = this.ctl.state;
           this.commit();
-          await this.delay(400);
+          await this.clock.delay(400);
         }
       }
     }
@@ -1688,7 +1657,7 @@ export class BotGameScreen {
         gs = this.ctl.state;
         this.willow.recordBotAction(gs, BOT_UID, actionLabel as any, 0.1);
         this.commit();
-        await this.delay(400);
+        await this.clock.delay(400);
 
         if (gs.stack.length > 0) {
           await this.driveStackPriority();
@@ -1697,7 +1666,7 @@ export class BotGameScreen {
           this.showUnshownPopup();
           gs = this.ctl.state;
           this.commit();
-          await this.delay(400);
+          await this.clock.delay(400);
         }
       }
     }
@@ -4199,7 +4168,7 @@ export class BotGameScreen {
   private scheduleDiscardModal(): void {
     if (this.matchOver(this.gameState) || this.discardModalScheduled || !this.owesDiscard() || this.container.querySelector('#discard-overlay')) return;
     this.discardModalScheduled = true;
-    this.discardCheckId = this.later(() => {
+    this.discardCheckId = this.clock.later(() => {
       this.discardCheckId = null;
       this.discardModalScheduled = false;
       if (this.destroyed || this.gameState.winner || this.noContest !== null || !this.owesDiscard()) return;
@@ -4253,7 +4222,7 @@ export class BotGameScreen {
     if (this.ritualPopupTimerId !== null) clearTimeout(this.ritualPopupTimerId);
     if (this.turnPopupTimerId !== null) clearTimeout(this.turnPopupTimerId);
     if (this.botSanityTimerId !== null) {
-      clearInterval(this.botSanityTimerId);
+      this.clock.clearEvery(this.botSanityTimerId);
       this.botSanityTimerId = null;
     }
     if (this.onlineTickId !== null) {
@@ -4263,7 +4232,7 @@ export class BotGameScreen {
     this.clearPlayerInactivityTimer();
     this.clearPriorityCountdown();
     // Every tracked setTimeout, including the ones that used to be fire-and-forget.
-    this.clearAllTimeouts();
+    this.clock.clearAllTimeouts();
     if (this.mouseMoveHandler) {
       document.removeEventListener('mousemove', this.mouseMoveHandler);
       this.mouseMoveHandler = null;
