@@ -137,10 +137,9 @@ function readMeta(v: unknown): MatchMeta | null {
 
 function readHead(v: unknown): MatchHead | null {
   if (!isObject(v)) return null;
-  const { seq, by, at, toAct, h } = v;
-  if (typeof seq !== 'number' || typeof by !== 'string' || typeof at !== 'number' || typeof toAct !== 'string' || typeof h !== 'string') {
-    return null;
-  }
+  const { seq, by, at, toAct, h, na, nb, ws } = v;
+  if (typeof by !== 'string' || typeof toAct !== 'string' || typeof h !== 'string') return null;
+  if (![seq, at, na, nb, ws].every((x) => typeof x === 'number')) return null;
   return v as unknown as MatchHead;
 }
 
@@ -174,6 +173,13 @@ export class OnlineMatchSession {
   private _meta: MatchMeta | null = null;
   private _setup: MatchSetup = {};
   private _head: MatchHead | null = null;
+  /**
+   * The head the server confirmed: _head as last read while none of this
+   * client's own heads (a move, a start marker) was in flight. The SDK shows an
+   * own head in _head at once, with times it guessed, and the next move must
+   * carry the stored ws to the millisecond (CONTRACT.md §4.7).
+   */
+  private confirmedHead: MatchHead | null = null;
   private _result: MatchResult | null = null;
   /**
    * The result the server confirmed: _result as last read while none of this
@@ -545,12 +551,14 @@ export class OnlineMatchSession {
     try {
       const from = Math.max(1, this.applied + 1);
       const q = db.query(db.ref(this.client.db, actionsPath(this.mid)), db.orderByKey(), db.startAt(actionKey(from)));
-      const [log, head] = await Promise.all([db.get(q), db.get(db.ref(this.client.db, headPath(this.mid)))]);
+      // Not the head from the listener cache: with a move in flight that is the
+      // SDK's guess, and it would replace the server's value that comes with the ack.
+      const [log, onServer] = await Promise.all([db.get(q), this.headOnServer()]);
       if (this.disposed) return;
       log.forEach((child) => {
         this.ingestEntry(child.key, child.val());
       });
-      const h = readHead(head.val());
+      const h = onServer?.head;
       if (h && (!this._head || h.seq >= this._head.seq)) this._head = h;
     } catch (e) {
       if (!this.disposed) this.log.warn('[scape] match catch-up failed:', errorText(e));
@@ -815,6 +823,7 @@ export class OnlineMatchSession {
     // An own result write settles in an async step that then evaluates (task(),
     // submitNow()), and nothing else changes _result within a pass.
     if (!this.settling) this.confirmedResult = this._result;
+    if (this.inFlightSeq === null && this.handshakeWrites === 0) this.confirmedHead = this._head;
     if (this._error || !this._meta) return;
     this.handshake();
     this.startGame();
@@ -1031,6 +1040,9 @@ export class OnlineMatchSession {
       if (silentOnly && n > silentUpTo) break;
       if (this.inFlightSeq === n) break; // our own write: wait for the server's value
       if (!this.entries.has(n)) break;
+      // An entry and its head come in one update but through two listeners. A
+      // subscriber may answer the entry at once, and that move counts on from this head.
+      if (!this.confirmedHead || this.confirmedHead.seq < n) break;
       const raw = this.entries.get(n);
       const r = applyEntry(this.current, n, raw, { prevAt: this.lastAt, turnMs: this.limits.turnMs });
       if (!r.ok) {
@@ -1265,8 +1277,10 @@ export class OnlineMatchSession {
     if (toActOf(this.current) !== this.viewerUid && !ANY_TIME_ACTIONS.has(prepared.action.t)) {
       return fail('not-your-turn', 'it is not your turn');
     }
+    const head = this.confirmedHead;
+    if (!head || head.seq !== this.applied) return fail('behind', 'the log is still arriving; try again');
     const db = this.db;
-    const map = moveUpdate(prepared.write, db.serverTimestamp());
+    const map = moveUpdate(prepared.write, db.serverTimestamp(), { meta: this._meta!, head });
     const applied = new Promise<SubmitResult>((resolve) => this.waiters.push({ seq, resolve }));
     this.inFlightSeq = seq;
     try {

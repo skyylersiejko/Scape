@@ -843,7 +843,7 @@ describe('test 13 (online): a match log through a window', () => {
 
     const log = writes.map((w, i): [number, unknown] => [w.seq, { n: w.seq, by: w.by, t: w.t, a: w.a, at: T0 + i + 1, h: w.h }]);
     const tip = writes[writes.length - 1];
-    const head: MatchHead = { seq: tip.seq, by: tip.by, at: T0 + tip.seq, toAct: tip.toAct, h: tip.h };
+    const head: MatchHead = { seq: tip.seq, by: tip.by, at: T0 + tip.seq, toAct: tip.toAct, h: tip.h, na: 0, nb: 0, ws: T0 };
     const claim: ResultClaim = { w: striker, why: 'game', by: tip.by, at: T0 + tip.seq, seq: tip.seq, h: tip.h };
     const replayed = replay(start, log, { startAt: T0, head, claim });
     expect(replayed.finding).toBeNull();

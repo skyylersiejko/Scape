@@ -50,7 +50,7 @@ describe.skipIf(!DB_EMU)('A9 head v2', () => {
   /** The v2 move update on top of `old`; `f` overrides head fields. */
   const moveWrite = (g: Game, old: HeadV2, by: string, t: MoveWrite['t'], toAct: string, f: Fields = {}, claim?: MoveWrite['claim']) => {
     const seq = old.seq + 1;
-    const upd = moveUpdate({ mid: g.mid, seq, by, t, a: `{"t":"${t}"}`, h: h(seq), toAct, claim }, TS) as Record<string, object>;
+    const upd = moveUpdate({ mid: g.mid, seq, by, t, a: `{"t":"${t}"}`, h: h(seq), toAct, claim }, TS, { meta: { a: g.a, b: g.b }, head: old }) as Record<string, object>;
     return {
       ...upd,
       [headPath(g.mid)]: {
@@ -66,7 +66,8 @@ describe.skipIf(!DB_EMU)('A9 head v2', () => {
     const g = await ready();
     const bad: Fields[] = [{ na: 1 }, { nb: 1 }, { na: -1 }, { na: '0' }, { ws: ago(SKEW) }, { ws: Date.now() + SKEW }, { ws: 0 }, { na: null }, { nb: null }, { ws: null }];
     for (const f of bad) expect(await g.A.update(startWrite(g, g.a, f)), JSON.stringify(f)).toBe('denied');
-    expect(await g.A.update(startUpdate(g.mid, g.a, g.a, h(0), TS)), 'a v1 head').toBe('denied');
+    const { na: _na, nb: _nb, ws: _ws, ...v1Head } = startWrite(g, g.a)[headPath(g.mid)] as unknown as HeadV2;
+    expect(await g.A.update({ [headPath(g.mid)]: v1Head }), 'a v1 head').toBe('denied');
     expect(await g.B.update(startWrite(g, g.b))).toBe('ok'); // either player writes it
     const first = await head(g);
     expect(first).toMatchObject({ seq: 0, na: 0, nb: 0, toAct: g.a });

@@ -66,10 +66,14 @@ describe.skipIf(!ENABLED)(`a cheating client against an honest browser (${PROJEC
     await ns.restore();
   });
 
-  /** Writes a move as `uid`, as a modified client would: the action entry and the head in one update. */
+  /**
+   * Writes a move as `uid`, as a modified client would: the action entry and the head in
+   * one update. The counters go on from the head on the server, or the rules refuse it.
+   */
   async function writeAs(uid: string, move: MoveWrite): Promise<void> {
+    const { meta, head } = await ns.match(move.mid);
     const db = rules!.authenticatedContext(uid).database();
-    await db.ref().update(moveUpdate(move, SERVER_TIMESTAMP));
+    await db.ref().update(moveUpdate(move, SERVER_TIMESTAMP, { meta, head: head! }));
   }
 
   /**

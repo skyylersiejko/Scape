@@ -13,6 +13,7 @@ import { encodeAction, parseAction } from '../../../src/game/actions/parse';
 import { LIMITS, actionKey, type ActionEntry, type MatchHead } from '../../../src/net/contract';
 import { buildStartState } from '../../../src/match/online/replay';
 import { prepareMove, stateDigest, toActOf } from '../../../src/match/online/moves';
+import { countedOn } from './fixtures';
 
 export const A = 'uidAAAAAAAAAAAAAAAAAAAAAAAA1';
 export const B = 'uidBBBBBBBBBBBBBBBBBBBBBBBB2';
@@ -22,16 +23,17 @@ export const T0 = 1_764_770_000_000;
 /**
  * The head rule's writer check for a move (§4.7): the previous head's toAct may
  * write any action (rule 1); concede at any time (2); claimTimeout by the
- * waiting player once turnMs has passed since the previous head (3);
- * claimAbandon against a player whose match presence has been off for abandonMs
- * (4; `away` stands for that presence). The new head's toAct is only checked to
- * be '', a or b.
+ * waiting player once turnMs has passed since the previous head, or windowMs
+ * since the pending player's window started (3); claimAbandon against a player
+ * whose match presence has been off for abandonMs (4; `away` stands for that
+ * presence). The new head's toAct is only checked to be '', a or b.
  */
 export function rulesAllowMove(prev: MatchHead, by: Uid, t: string, now: number, toAct: string, away: Uid | null = null): boolean {
   if (!(toAct === '' || toAct === A || toAct === B)) return false;
   return prev.toAct === by
     || t === 'concede'
-    || (t === 'claimTimeout' && prev.toAct !== '' && prev.toAct !== by && now - prev.at >= LIMITS.turnMs)
+    || (t === 'claimTimeout' && prev.toAct !== '' && prev.toAct !== by
+      && (now - prev.at >= LIMITS.turnMs || now - prev.ws >= LIMITS.windowMs))
     || (t === 'claimAbandon' && away !== null && away !== by);
 }
 
@@ -64,7 +66,7 @@ export class Match {
     this.state = start.state;
     this.states.push(start.state);
     this.now = start.at;
-    this.head = { seq: 0, by: B, at: this.now, toAct: start.toAct, h: start.digest };
+    this.head = { seq: 0, by: B, at: this.now, toAct: start.toAct, h: start.digest, na: 0, nb: 0, ws: this.now };
     this.heads.push(this.head);
   }
 
@@ -110,7 +112,7 @@ export class Match {
 
   private push(entry: ActionEntry, toAct: Uid | '', next: GameState): void {
     this.log[actionKey(entry.n)] = entry;
-    this.head = { seq: entry.n, by: entry.by, at: entry.at, toAct, h: entry.h };
+    this.head = { seq: entry.n, by: entry.by, at: entry.at, toAct, h: entry.h, ...countedOn(this.head, entry.by, toAct, entry.at, A) };
     this.heads.push(this.head);
     this.seq = entry.n;
     this.now = entry.at;

@@ -208,7 +208,7 @@ describe('engine review: a false intermediate toAct (verify-determinism-1)', () 
     ]);
     expect(cheat.states[3].log.some(l => l.includes('completed Landscape Draw'))).toBe(true);
     // The rejoining peer sees only the tip head, which tells the truth.
-    const head = { seq: 3, by: P1, at: RT0 + 400, toAct: toActOf(cheat.states[3]), h: stateDigest(cheat.states[3]) };
+    const head = { seq: 3, by: P1, at: RT0 + 400, toAct: toActOf(cheat.states[3]), h: stateDigest(cheat.states[3]), na: 3, nb: 0, ws: RT0 };
     const r = replay(start, cheat.log, { startAt, head });
     expect(r).toMatchObject({ ok: false, seq: 1, finding: { seq: 2, why: 'toAct' } });
   });

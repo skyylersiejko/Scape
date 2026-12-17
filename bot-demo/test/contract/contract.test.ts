@@ -323,14 +323,14 @@ describe('update builders', () => {
   it('pickUpdate and startUpdate', () => {
     expect(pickUpdate(MID, 'p2', 'misty_isle', TS)).toEqual({ [pickPath(MID, 'p2')]: { d: 'misty_isle', at: TS } });
     expect(startUpdate(MID, 'p2', 'p1', 'abc', TS)).toEqual({
-      [headPath(MID)]: { seq: 0, by: 'p2', at: TS, toAct: 'p1', h: 'abc' },
+      [headPath(MID)]: { seq: 0, by: 'p2', at: TS, toAct: 'p1', h: 'abc', na: 0, nb: 0, ws: TS },
     });
     expect(() => startUpdate(MID, 'p2', '', 'abc', TS)).toThrow(/start marker/);
     const merged = { ...pickUpdate(MID, 'p2', 'misty_isle', TS), ...startUpdate(MID, 'p2', 'p1', 'abc', TS) };
     expect(Object.keys(merged)).toEqual([pickPath(MID, 'p2'), headPath(MID)]);
   });
 
-  describe('head counters (optional until the v2 head rules land)', () => {
+  describe('head counters', () => {
     const meta = { a: 'p1', b: 'p2' };
     /** The head after move 11: p1 has the turn since 1,000. */
     const head = { seq: 11, toAct: 'p1', na: 4, nb: 7, ws: 1_000 };
@@ -339,18 +339,6 @@ describe('update builders', () => {
       const { na, nb, ws } = moveUpdate({ ...move, ...over }, TS, { meta, head: before })[headPath(MID)] as MatchHead;
       return { na, nb, ws };
     };
-
-    it('are written only when asked for: without the argument the head is version 1\'s', () => {
-      expect(startUpdate(MID, 'p2', 'p1', 'abc', TS, { counters: true })).toEqual({
-        [headPath(MID)]: { seq: 0, by: 'p2', at: TS, toAct: 'p1', h: 'abc', na: 0, nb: 0, ws: TS },
-      });
-      const plain = moveUpdate(move, TS);
-      const counted = moveUpdate(move, TS, { meta, head });
-      expect(plain[headPath(MID)]).toEqual({ seq: 12, by: 'p1', at: TS, toAct: 'p1', h: 'd1' });
-      expect(counted[headPath(MID)]).toEqual({ seq: 12, by: 'p1', at: TS, toAct: 'p1', h: 'd1', na: 5, nb: 7, ws: 1_000 });
-      expect(counted[actionPath(MID, 12)]).toEqual(plain[actionPath(MID, 12)]);
-      expect(hasUndefined(plain)).toBe(false);
-    });
 
     it('count the mover, and keep the stored window exactly while the turn stays', () => {
       expect(counters({})).toEqual({ na: 5, nb: 7, ws: 1_000 });
@@ -369,35 +357,40 @@ describe('update builders', () => {
       expect(() => counters({}, { ...head, seq: 12 })).toThrow(/does not follow/);
       expect(() => counters({}, { ...head, seq: 10 })).toThrow(/does not follow/);
       expect(() => counters({ by: 'p3' })).toThrow(/not in this match/);
-      expect(() => moveUpdate(move, TS, { meta, head: { seq: 11, toAct: 'p1' } })).toThrow(/no counters/);
+      // What a head of version 1 looks like, read past the types.
+      expect(() => moveUpdate(move, TS, { meta, head: { seq: 11, toAct: 'p1' } as MatchHead })).toThrow(/no counters/);
     });
   });
 
   it('moveUpdate writes the action and head together, with one stamp', () => {
-    const u = moveUpdate({ mid: MID, seq: 5, by: 'p1', t: 'passPriority', a: '{"t":"passPriority"}', h: 'd1', toAct: 'p2' }, TS);
+    const before = { meta: { a: 'p1', b: 'p2' }, head: { seq: 4, toAct: 'p1', na: 2, nb: 2, ws: 1_000 } };
+    const u = moveUpdate({ mid: MID, seq: 5, by: 'p1', t: 'passPriority', a: '{"t":"passPriority"}', h: 'd1', toAct: 'p2' }, TS, before);
     expect(u).toEqual({
       [actionPath(MID, 5)]: { n: 5, by: 'p1', t: 'passPriority', a: '{"t":"passPriority"}', at: TS, h: 'd1' },
-      [headPath(MID)]: { seq: 5, by: 'p1', at: TS, toAct: 'p2', h: 'd1' },
+      [headPath(MID)]: { seq: 5, by: 'p1', at: TS, toAct: 'p2', h: 'd1', na: 3, nb: 2, ws: TS },
     });
     expect(Object.keys(u)).toEqual([`matches/${MID}/actions/s000005`, `matches/${MID}/head`]);
     expect(hasUndefined(u)).toBe(false);
   });
 
   it('moveUpdate carries the claim exactly when the move ends the game', () => {
+    const before = { meta: { a: 'p1', b: 'p2' }, head: { seq: 8, toAct: 'p1', na: 4, nb: 4, ws: 1_000 } };
     const u = moveUpdate(
       { mid: MID, seq: 9, by: 'p2', t: 'concede', a: '{"t":"concede"}', h: 'd9', toAct: '', claim: { w: 'p1', why: 'concede' } },
       TS,
+      before,
     );
     expect(u[claimPath(MID)]).toEqual({ w: 'p1', why: 'concede', by: 'p2', at: TS, seq: 9, h: 'd9' });
     expect((u[headPath(MID)] as { toAct: string }).toAct).toBe('');
     expect(hasUndefined(u)).toBe(false);
     expect(() =>
-      moveUpdate({ mid: MID, seq: 9, by: 'p2', t: 'concede', a: '{"t":"concede"}', h: 'd9', toAct: '' }, TS),
+      moveUpdate({ mid: MID, seq: 9, by: 'p2', t: 'concede', a: '{"t":"concede"}', h: 'd9', toAct: '' }, TS, before),
     ).toThrow(/claim/);
     expect(() =>
       moveUpdate(
         { mid: MID, seq: 9, by: 'p2', t: 'endTurn', a: '{"t":"endTurn"}', h: 'd9', toAct: 'p1', claim: { w: 'p1', why: 'game' } },
         TS,
+        before,
       ),
     ).toThrow(/claim/);
   });

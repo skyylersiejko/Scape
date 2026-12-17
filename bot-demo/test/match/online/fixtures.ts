@@ -27,6 +27,11 @@ export function start(over: { seed?: string; pickA?: { d: string; at: number }; 
   return s;
 }
 
+/** The counters of the head after `prev`, as moveUpdate() writes them and the server stamps them. `a` is the match's a. */
+export function countedOn(prev: MatchHead, by: Uid, toAct: Uid | '', at: number, a: Uid = A): Pick<MatchHead, 'na' | 'nb' | 'ws'> {
+  return { na: prev.na + (by === a ? 1 : 0), nb: prev.nb + (by === a ? 0 : 1), ws: toAct === prev.toAct ? prev.ws : at };
+}
+
 export interface PlayedLog {
   /** The log as the database holds it: actions/{actionKey(n)} = entry. */
   readonly actions: Record<string, ActionEntry>;
@@ -52,7 +57,7 @@ export function playLog(s0: GameState, moves: number, opts: { seed?: number; pol
   const digests: string[] = [];
   let state = s0;
   let now = opts.t0 ?? META.at + 10_000;
-  let head: MatchHead = { seq: 0, by: A, at: now, toAct: toActOf(s0), h: 'h0' };
+  let head: MatchHead = { seq: 0, by: A, at: now, toAct: toActOf(s0), h: 'h0', na: 0, nb: 0, ws: now };
   let claim: ResultClaim | null = null;
   for (let n = 1; n <= moves && !state.winner; n++) {
     const actor = toActOf(state);
@@ -69,7 +74,7 @@ export function playLog(s0: GameState, moves: number, opts: { seed?: number; pol
     state = applied.state;
     states.push(state);
     digests[n] = w.h;
-    head = { seq: n, by: actor, at, toAct: w.toAct, h: w.h };
+    head = { seq: n, by: actor, at, toAct: w.toAct, h: w.h, ...countedOn(head, actor, w.toAct, at) };
     if (w.claim) claim = { w: w.claim.w, why: w.claim.why, by: actor, at, seq: n, h: w.h };
     now += 100;
   }

@@ -196,7 +196,7 @@ describe("the abandon window is unchanged: the opponent's presence off for aband
   it('the client: no claim while the opponent is present or has no row; then abandonMs after it went off', () => {
     const base = {
       limits: LIMITS, phase: 'playing' as const, connected: true, seq: SEQ, result: null,
-      head: { seq: SEQ, by: P2, at: T0, toAct: P1, h: '0' },
+      head: { seq: SEQ, by: P2, at: T0, toAct: P1, h: '0', na: 0, nb: 0, ws: T0 },
     };
     expect(planAbandon({ ...base, presence: null }).view.claimAt).toBeNull();
     expect(planAbandon({ ...base, presence: { on: true, at: T0 } }).view.claimAt).toBeNull();
