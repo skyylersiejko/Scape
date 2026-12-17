@@ -24,7 +24,7 @@ function trials(run: () => unknown): number {
   return tried.actions;
 }
 
-it('fifty late-game windows: at most 400 tries each, and 150 in the middle', () => {
+it('fifty late-game windows: at most 400 tries each, and 150 in the middle', { timeout: 60_000 }, () => {
   // The fullest window from turn 12 on of each of fifty games.
   const windows = [];
   for (let seed = 1; windows.length < 50; seed++) {

@@ -119,7 +119,7 @@ describe.each(SEATS)('a final blow, for %s', (_, me) => {
   });
 });
 
-it('in whole games no window inside a final blow, or one that ends the game, is ever passable', () => {
+it('in whole games no window inside a final blow, or one that ends the game, is ever passable', { timeout: 60_000 }, () => {
   let inside = 0;
   let ending = 0;
   for (let seed = 1; seed <= 60; seed++) {

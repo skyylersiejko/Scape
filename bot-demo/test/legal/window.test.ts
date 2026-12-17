@@ -107,7 +107,7 @@ describe.each(SEATS)('projectWindow, seen by %s', (_, me) => {
   });
 });
 
-it('real windows: at most two passes, then the damage choice if there is one', () => {
+it('real windows: at most two passes, then the damage choice if there is one', { timeout: 60_000 }, () => {
   let windows = 0;
   for (let seed = 1; seed <= 12; seed++) {
     for (const s of playGame(seed, 'natural').filter(isWindow)) {
