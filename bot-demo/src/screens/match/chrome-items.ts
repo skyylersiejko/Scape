@@ -1,0 +1,17 @@
+// The match screen's items (chrome.ts), one per line: re-export the item from its own module,
+// under its feature's comment, e.g.
+//   export { matchChat } from '../../ui/MatchChat';
+// The comments keep lines added by different people apart, so they merge without conflicts.
+// Export nothing else here. Position comes from each item's slot and order, not from this list.
+
+// Own connection, the opponent's status, the result's status
+
+// Auto-pass
+
+// In-match chat
+
+// Ranked: the stakes line
+
+// Disputes: export the debug log
+
+export {};

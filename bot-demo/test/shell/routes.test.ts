@@ -1,0 +1,325 @@
+// @vitest-environment happy-dom
+// The routes whose screens are fetched on demand (main.ts: #/account, #/profile, #/leaderboard,
+// #/friends, #/admin), with fakes for Firebase, sign-in, presence, the matchmaker and the
+// screens: each opens its own screen on the page's one session; leaving at any moment, also
+// while the connection or the screen's code is on its way, builds nothing and gives the
+// connection hold back; and a screen that fails never takes the router with it. Also what the
+// router hands to the lobby and the match screen: the listed panels and chrome items.
+// Without online config: routes-offline.test.ts.
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Route, ShellContext } from '../../src/main';
+import { MID, paired, type FakeMatchmaker, type FakePresence } from '../screens/lobby-fakes';
+
+const fakes = vi.hoisted(() => {
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((res) => { resolve = res; });
+    return { promise, resolve };
+  }
+
+  const state = {
+    /** Presence writes, and screens as they are built and destroyed. */
+    log: [] as string[],
+    holds: 0,
+    mm: null as FakeMatchmaker | null,
+    presence: null as FakePresence | null,
+    /** What getFirebase() does. */
+    connect: (async () => ({})) as () => Promise<unknown>,
+    /** What fetching the friends screen's code waits for, or fails with. */
+    friendsCode: (async () => {}) as () => Promise<void>,
+    built: [] as Array<{ name: string; ctx: ShellContext; args: unknown[] }>,
+    /** Run by the next screen while it is being built, and when it is destroyed. */
+    onBuild: null as ((ctx: ShellContext) => void) | null,
+    onDestroy: null as (() => void) | null,
+    /** What the match screen was given after (ctx, mid, user). */
+    chromeItems: undefined as unknown,
+  };
+
+  function screen(name: string) {
+    return class {
+      readonly root = document.createElement('div');
+      private readonly onDestroy = state.onDestroy;
+      constructor(ctx: ShellContext, ...args: unknown[]) {
+        this.root.id = `fake-${name}`;
+        state.built.push({ name, ctx, args });
+        state.log.push(`build ${name}`);
+        state.onBuild?.(ctx);
+      }
+      getElement() { return this.root; }
+      destroy() {
+        state.log.push(`destroy ${name}`);
+        this.onDestroy?.();
+      }
+    };
+  }
+  return { state, deferred, screen };
+});
+const { state } = fakes;
+
+vi.mock('../../src/net/firebase', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/net/firebase')>()),
+  onlineAvailable: () => true,
+  getFirebase: () => state.connect(),
+  retainOnline: () => {
+    state.holds += 1;
+    let released = false;
+    return () => {
+      if (!released) state.holds -= 1;
+      released = true;
+    };
+  },
+}));
+vi.mock('../../src/net/auth', () => ({ ensureGuest: async () => ({ uid: 'me1', name: 'Guest-1314' }) }));
+vi.mock('../../src/net/serverTime', () => ({ serverNow: () => Date.now(), watchServerTime: () => {} }));
+vi.mock('../../src/net/presence', async (importOriginal) => {
+  const { fakePresence } = await import('../screens/lobby-fakes');
+  return {
+    ...(await importOriginal<typeof import('../../src/net/presence')>()),
+    startPresence: () => {
+      const presence = fakePresence();
+      const setStatus = presence.setStatus;
+      presence.setStatus = (status) => {
+        state.log.push(`presence ${status}`);
+        return setStatus(status);
+      };
+      state.presence = presence;
+      return presence;
+    },
+    subscribeOnline: () => () => {},
+  };
+});
+vi.mock('../../src/net/matchmaking', async (importOriginal) => {
+  const { FakeMatchmaker } = await import('../screens/lobby-fakes');
+  return {
+    ...(await importOriginal<typeof import('../../src/net/matchmaking')>()),
+    createMatchmaker: () => (state.mm = new FakeMatchmaker()),
+  };
+});
+vi.mock('../../src/match/online/resilience', () => ({
+  resumeActiveMatch: async () => null,
+  watchActiveMatch: () => () => {},
+}));
+vi.mock('../../src/screens/OnlineMatchScreen', () => ({
+  OnlineMatchScreen: class {
+    private readonly root = document.createElement('div');
+    constructor(_ctx: unknown, _mid: string, _user: unknown, chromeItems: unknown) {
+      this.root.id = 'online-match';
+      state.chromeItems = chromeItems;
+    }
+    getElement() { return this.root; }
+    destroy() {}
+  },
+}));
+
+vi.mock('../../src/screens/AccountScreen', () => ({ AccountScreen: fakes.screen('account') }));
+vi.mock('../../src/screens/ProfileScreen', () => ({ ProfileScreen: fakes.screen('profile') }));
+vi.mock('../../src/screens/LeaderboardScreen', () => ({ LeaderboardScreen: fakes.screen('leaderboard') }));
+vi.mock('../../src/screens/AdminScreen', () => ({ AdminScreen: fakes.screen('admin') }));
+vi.mock('../../src/screens/FriendsScreen', async () => {
+  await state.friendsCode();
+  return { FriendsScreen: fakes.screen('friends') };
+});
+vi.mock('../../src/screens/lobby/panel-items', () => ({
+  listed: { id: 'listed', tab: 'chat', order: 1, mount: () => ({ el: document.createElement('section'), dispose() {} }) },
+}));
+vi.mock('../../src/screens/match/chrome-items', () => ({ listed: { id: 'a chrome item' } }));
+
+type Main = typeof import('../../src/main');
+let main: Main;
+
+const $ = (selector: string) => document.querySelector<HTMLElement>(selector);
+const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+function setHash(hash: string): void {
+  location.hash = hash;
+  window.dispatchEvent(new HashChangeEvent('hashchange'));
+}
+
+/** Opens a route and waits for its (fake) screen. */
+async function open(hash: string, name: string): Promise<void> {
+  setHash(hash);
+  await vi.waitFor(() => expect($(`#fake-${name}`)).not.toBeNull());
+}
+
+const onStart = () => $('#btn-play') !== null;
+
+beforeAll(async () => {
+  document.body.innerHTML = '<div id="app"></div>';
+  main = await import('../../src/main');
+});
+
+beforeEach(() => {
+  state.log.length = 0;
+  state.built.length = 0;
+  state.onBuild = null;
+  state.onDestroy = null;
+});
+
+afterEach(() => {
+  setHash('#/');
+  expect(state.holds).toBe(0); // every route gave its hold back
+  vi.restoreAllMocks();
+});
+
+describe('hashes', () => {
+  it.each<[string, Route]>([
+    ['#/account', { name: 'account' }],
+    ['#/profile', { name: 'profile' }],
+    ['#/profile/Ab3dEfGhIjKlMnOpQrStUvWxYz12', { name: 'profile', uid: 'Ab3dEfGhIjKlMnOpQrStUvWxYz12' }],
+    ['#/leaderboard', { name: 'leaderboard' }],
+    ['#/friends', { name: 'friends' }],
+    ['#/admin', { name: 'admin' }],
+  ])('%s is a route', (hash, route) => {
+    expect(main.parseRoute(hash)).toEqual(route);
+    expect(main.routeHash(route)).toBe(hash);
+  });
+
+  it.each([
+    '#/profile/not-a-uid', '#/profile/a/b', '#/profile/<img src=x>', '#/profile/%61', `#/profile/${'a'.repeat(129)}`,
+    '#/account/x', '#/leaderboard?all', '#/friends/me1', '#/admin/reports', '#/ADMIN', '#account',
+  ])('%s is none', (hash) => {
+    expect(main.parseRoute(hash)).toBeNull();
+  });
+});
+
+// These open the page's session, so they come first.
+describe('while the page connects', () => {
+  it('says when online play cannot be reached; Back leads to the start screen', async () => {
+    const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    state.connect = () => Promise.reject(Object.assign(new Error('offline'), { code: 'auth/network-request-failed' }));
+    setHash('#/account');
+    expect($('#online-message')!.textContent).toBe('Connecting…');
+    await vi.waitFor(() => expect($('#online-message')!.textContent).toContain('auth/network-request-failed'));
+    expect(state.built).toEqual([]);
+    expect(warnings).toHaveBeenCalled();
+    $('#btn-online-back')!.click();
+    expect(location.hash).toBe('#/');
+    expect(onStart()).toBe(true);
+  });
+
+  it('builds nothing for a player who has left meanwhile', async () => {
+    const connection = fakes.deferred<unknown>();
+    state.connect = () => connection.promise;
+    setHash('#/account');
+    expect(state.holds).toBe(1);
+    setHash('#/');
+    expect(state.holds).toBe(0);
+    connection.resolve({});
+    await vi.waitFor(() => expect(state.mm).not.toBeNull()); // the session is open
+    await flush();
+    expect(state.built).toEqual([]);
+    expect(onStart()).toBe(true);
+  });
+});
+
+// The friends screen's code is fetched once, so these come before any other test that opens it.
+describe('while a screen\'s code is on its way', () => {
+  it('says when it cannot be fetched; Back leads to the start screen', async () => {
+    const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    state.friendsCode = () => Promise.reject(new TypeError('Failed to fetch dynamically imported module'));
+    setHash('#/friends');
+    await vi.waitFor(() => expect($('#online-message')!.textContent).toContain('Reload the app and try again.'));
+    expect($('#online-title')!.textContent).toBe('Friends');
+    expect(warnings).toHaveBeenCalledTimes(1);
+    $('#btn-online-back')!.click();
+    expect(onStart()).toBe(true);
+  });
+
+  it('builds nothing for a player who has moved on, and leaves the screen they went to alone', async () => {
+    const code = fakes.deferred<void>();
+    state.friendsCode = () => code.promise;
+    setHash('#/friends');
+    await flush();
+    expect($('#online-message')!.textContent).toBe('Connecting…');
+    await open('#/account', 'account');
+    expect(state.holds).toBe(1); // the account route's; the friends route gave its own back
+
+    code.resolve();
+    await flush();
+    expect(state.log).toEqual(['build account']);
+    expect($('#fake-account')).not.toBeNull();
+
+    await open('#/friends', 'friends'); // and now it opens
+  });
+});
+
+describe('each route', () => {
+  it.each([
+    ['#/account', 'account', []],
+    ['#/profile', 'profile', ['me1']], // your own
+    ['#/profile/opp1', 'profile', ['opp1']],
+    ['#/leaderboard', 'leaderboard', []],
+    ['#/friends', 'friends', []],
+    ['#/admin', 'admin', []],
+  ])('%s opens its screen on the page\'s session', async (hash, name, args) => {
+    await open(hash, name);
+    expect(state.built).toEqual([{ name, args, ctx: expect.objectContaining({ uid: 'me1', name: 'Guest-1314' }) }]);
+    const { ctx } = state.built[0];
+    expect(ctx.mm).toBe(state.mm);
+    expect(ctx.presence).toBe(state.presence);
+    expect(state.holds).toBe(1);
+
+    setHash('#/');
+    expect(state.log).toEqual([`build ${name}`, `destroy ${name}`]); // and presence was left alone
+  });
+
+  it('goes from one player\'s profile to another\'s with a screen of its own', async () => {
+    await open('#/profile/opp1', 'profile');
+    state.built[0].ctx.navigate({ name: 'profile', uid: 'opp2' });
+    await vi.waitFor(() => expect(state.built).toHaveLength(2));
+    expect(state.built[1].args).toEqual(['opp2']);
+    expect(state.log).toEqual(['build profile', 'destroy profile', 'build profile']);
+    expect(state.holds).toBe(1);
+  });
+
+  it('shows "Opponent found" to a queued player', async () => {
+    await open('#/friends', 'friends');
+    state.mm!.set(paired('Guest-2042', MID));
+    expect($('#match-found-banner')!.hidden).toBe(false);
+    $('#btn-match-found-join')!.click();
+    expect(location.hash).toBe(`#/match/${MID}`);
+    await vi.waitFor(() => expect($('#online-match')).not.toBeNull());
+  });
+});
+
+describe('a screen that fails or leaves', () => {
+  it('while being built gives way to a message, and the router goes on', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    state.onBuild = () => { throw new Error('boom'); };
+    setHash('#/account');
+    await vi.waitFor(() => expect($('#online-message')!.textContent).toBe('This screen could not be opened.'));
+    expect(errors).toHaveBeenCalledTimes(1);
+    state.onBuild = null;
+    await open('#/leaderboard', 'leaderboard');
+  });
+
+  it('when it is closed does not keep the next one from opening', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    state.onDestroy = () => { throw new Error('boom'); };
+    await open('#/account', 'account');
+    state.onDestroy = null;
+    setHash('#/');
+    expect(onStart()).toBe(true);
+    expect(errors).toHaveBeenCalledTimes(1);
+  });
+
+  it('for another route while being built is closed, and the other route stays', async () => {
+    state.onBuild = (ctx) => {
+      state.onBuild = null;
+      ctx.navigate({ name: 'leaderboard' }, { replace: true });
+    };
+    setHash('#/account');
+    await vi.waitFor(() => expect($('#fake-leaderboard')).not.toBeNull());
+    expect(location.hash).toBe('#/leaderboard');
+    expect($('#fake-account')).toBeNull();
+    expect(state.log).toEqual(['build account', 'destroy account', 'build leaderboard']);
+  });
+});
+
+it('the lobby gets the listed panels, the match screen the listed chrome items', async () => {
+  setHash('#/lobby');
+  await vi.waitFor(() => expect($('#lobby-screen [data-item="listed"]')).not.toBeNull());
+  setHash(`#/match/${MID}`);
+  await vi.waitFor(() => expect($('#online-match')).not.toBeNull());
+  expect(state.chromeItems).toEqual([{ id: 'a chrome item' }]);
+});

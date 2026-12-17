@@ -17,6 +17,8 @@
 // except "Play Willow while you wait", which marks mm willow before it goes, and the match,
 // which resets mm first. Names come from other players' presence rows: untrusted text,
 // rendered as text nodes (ui/dom.ts), never as markup.
+//
+// Every other feature of the lobby (ranked, chat, friends, ...) is a panel of lobby/panels.ts.
 
 import '../styles/lobby.css';
 import type { AppScreen, OnlineContext } from '../main';
@@ -31,6 +33,7 @@ import {
   type SubscribeOnlineOptions,
 } from '../net/presence';
 import { el } from '../ui/dom';
+import { LobbyPanels, type LobbyPanel } from './lobby/panels';
 
 /** subscribeOnline of net/presence, or a stand-in (tests, the visual harness). */
 export type SubscribeOnline = (
@@ -55,6 +58,8 @@ export interface LobbyScreenOptions {
    * passes match-resilience's watchActiveMatch).
    */
   readonly watchActiveMatch?: (listener: (mid: string | null) => void) => () => void;
+  /** The feature panels. Default: none (the router passes the listed ones, lobby/panel-items.ts). */
+  readonly panels?: readonly LobbyPanel[];
 }
 
 /** How long "Opponent found: <name>" shows in the lobby before the match opens. */
@@ -101,6 +106,7 @@ export class LobbyScreen implements AppScreen {
   private readonly listEl: HTMLElement;
   private readonly cappedEl: HTMLElement;
   private readonly playEl: HTMLElement;
+  private readonly panels: LobbyPanels;
   private readonly pairedDelayMs: number;
   private readonly cleanups: Array<() => void> = [];
   private destroyed = false;
@@ -187,6 +193,16 @@ export class LobbyScreen implements AppScreen {
         this.activeMid = mid;
         this.render();
       }));
+    }
+
+    // Feature panels: the Play tab's under Play Online, the others in a column on the right.
+    this.panels = new LobbyPanels(options.panels ?? [], { ...ctx, mm });
+    this.cleanups.push(() => this.panels.dispose());
+    this.root.querySelector('.lobby-main')!.append(...this.panels.mount('play'));
+    const side = this.panels.mount('players', 'chat', 'friends');
+    if (side.length > 0) {
+      this.root.querySelector('.lobby-flex-body')!.append(
+        el('div', { class: 'lobby-sidebar', attrs: { style: 'flex:0 0 320px' } }, side));
     }
 
     const subscribe = options.subscribeOnline ?? subscribeOnline;
@@ -525,6 +541,7 @@ export class LobbyScreen implements AppScreen {
     this.listEl.replaceChildren(...rows, ...(empty ? [empty] : []));
     this.cappedEl.hidden = !snapshot.capped;
     this.cappedEl.textContent = snapshot.capped ? `Showing the first ${snapshot.limit} players online.` : '';
+    this.panels.setOnline(snapshot);
   }
 
   private playerRow(user: OnlineUser, isMe: boolean): HTMLElement {
@@ -547,6 +564,7 @@ export class LobbyScreen implements AppScreen {
     this.cappedEl.hidden = true;
     this.listEl.replaceChildren(
       el('div', { class: 'lobby-empty lobby-online-error', attrs: { id: 'lobby-players-error' } }, "Couldn't load who is online."));
+    this.panels.setOnline(null);
   }
 
   private showConnection(next: Connection): void {
