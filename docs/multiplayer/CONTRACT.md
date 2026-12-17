@@ -40,6 +40,7 @@ Two players open Scape, enter an online lobby, press **Play Online** or **Play R
 12. **Strings.** `replace(a, b)` replaces every occurrence, left to right, and takes both as plain text. `toLowerCase()`, `endsWith()`, `beginsWith()` and `matches()` work on `auth.token.email`.
 13. **Lookups by written keys.** `root.child('config/elo/rows/' + key + '/lo')` works with a `key` from `newData`, and a missing row denies. Check the key's format first: a key with a slash walks to another node.
 14. **A child's `.validate` runs only when that child is written.** A row that may be written over can therefore be changed field by field, with the earlier writer's other fields left in place: somebody else's name above a new text, or an old time. So check who, when and whether on the row itself, whose `.validate` runs at every write below it, and never only on a child. Everything §4 demands of a row is meant that way.
+15. **A parent's `.write` covers its children, and a node need not be an object.** Whoever may write a new row may bring along any child the row can have, also one with its own writers. So the row's rule refuses such a child by name: `claim` in a queue entry, `rv` in a dispute record. And `$other: false` says nothing about a bare string in place of the object: demand `hasChildren()` of every row, also where all its fields are optional.
 
 Both spikes ran on the emulator only; production behaviour is an open risk (§12).
 
@@ -233,7 +234,7 @@ The path builders throw on a malformed uid, mid, seq or key, so bad data can nev
 - **Leave:** the owner may always delete its own entry (also through `onDisconnect().remove()`).
 - **Stale delete:** anyone signed in may delete an existing entry when its owner's presence is not on (`presence/{uid}` missing, or its `on` is not `true`) and `now - data.at >= queueStaleMs`.
 - **Too-old delete:** anyone signed in may delete an existing entry once `now - data.at >= queueMaxAgeMs` (10 min), whatever its owner's presence says. A presence row is its owner's own write and needs no connection, so an entry whose owner only claims to be online must still expire; without this, about 100 such entries written once over REST would fill every client's queue query for good. An honest player who waits that long is deleted too and writes a new entry (§6.2), so it loses its place. No owner write can keep the place, since every one stamps `at === now`; a rule that let one keep it would let a script keep its entries alive the same way.
-- **Claim slot `mm/q/{uid}/claim`:** written once (`!data.exists()`), only in the pairing update (§6.2): `newData.by === auth.uid`; `newData.m` is a string with the mid format (check this before building paths from it); root `mm/q/{uid}` exists with `v === PROTOCOL_VERSION` and still exists in NR; root `matches/{m}/meta` does not exist and NR `matches/{m}/meta/a === auth.uid`, with NR `meta/a` or `meta/b` equal to `$uid` and NR `meta/mode === 'casual'`; children are exactly `by` and `m`. A claim is never edited; it disappears with its entry.
+- **Claim slot `mm/q/{uid}/claim`:** written once (`!data.exists()`), only in the pairing update (§6.2): `newData.by === auth.uid`; `newData.m` is a string with the mid format (check this before building paths from it); root `mm/q/{uid}` exists with `v === PROTOCOL_VERSION` and still exists in NR; root `matches/{m}/meta` does not exist and NR `matches/{m}/meta/a === auth.uid`, with NR `meta/a` or `meta/b` equal to `$uid`; children are exactly `by` and `m`. A claim is never edited; it disappears with its entry.
 - **Read:** signed-in users, only as `orderByChild('at').limitToFirst(n)`, `n ≤ QUEUE_QUERY_MAX` (100), on `mm/q` (`.indexOn: ["at"]`), with or without a `startAt` (§6.2 reads from the player's own position with `startAt(at, uid)`); the owner may also read `mm/q/{uid}`.
 
 ### 4.3 `active/{uid}`: one match per player
@@ -321,7 +322,7 @@ Nothing under `result` is ever edited or deleted. Every node is written once (`!
 
 **`ok/{uid}`** = a number, `=== now`: `auth.uid === $uid`; root `claim` exists and `claim.by !== $uid`.
 
-**`dispute/{uid}`** = `{seq, why, at}`: `auth.uid === $uid`; no `void`, on root or in the same update; the claim, if one exists, is not final on root (FINAL below); `seq` is an integer `0 … maxSeq`; `why` is one of `DISPUTE_WHYS` (length ≤ `DISPUTE_WHY_MAX_LEN`); `at === now`. A dispute ends the match as no contest. It is never rate-limited, in either mode: an honest player who could not dispute would have to watch a false claim become final. **In a ranked match** it brings its record and counts against both players (§4.13): NR `mod/disputes/{mid}_{auth.uid}` exists and, if root has no dispute yet, NR `rk/dz/{a}/m`, `rk/dz/{b}/m`, `rk/pz/{a}/{b}` and `rk/pz/{b}/{a}` are all `$mid`.
+**`dispute/{uid}`** = `{seq, why, at}`: `auth.uid === $uid`; no `void`, on root or in the same update; no `ruling` on root (a late second dispute would change nothing and only bring a settled match back onto the admins' list); the claim, if one exists, is not final on root (FINAL below); `seq` is an integer `0 … maxSeq`; `why` is one of `DISPUTE_WHYS` (length ≤ `DISPUTE_WHY_MAX_LEN`); `at === now`. A dispute ends the match as no contest. It is never rate-limited, in either mode: an honest player who could not dispute would have to watch a false claim become final. **In a ranked match** it brings its record and counts against both players (§4.13): NR `mod/disputes/{mid}_{auth.uid}` exists and, if root has no dispute yet, NR `rk/dz/{a}/m`, `rk/dz/{b}/m`, `rk/pz/{a}/{b}` and `rk/pz/{b}/{a}` are all `$mid`.
 
 **`void`** = `{why, by, at}`: `by === auth.uid`; `at === now`; no `claim` and no `dispute`, on root or in the same update; then one of:
 
@@ -330,7 +331,7 @@ Nothing under `result` is ever edited or deleted. Every node is written once (`!
 - `stale`: `now - meta/at >= staleMatchMs`;
 - `maxseq`: root `head` exists and `head/seq >= maxSeq`.
 
-In short, a claim or a void is written only while the result has no claim, void or dispute, counting the same update; a dispute only while it has no void, counting the same update, and no final claim.
+In short, a claim or a void is written only while the result has no claim, void or dispute, counting the same update; a dispute only while it has no void, counting the same update, no final claim and no ruling.
 
 **FINAL** (the dispute rule reads it on root, `applied` on NR; clients use `matchOutcome()`, which mirrors it). With `C` = the claim and `O` = the other participant of `C.by`: a claim exists, no dispute exists, and one of:
 
@@ -423,7 +424,7 @@ The rules know who is asking from the token and a few nodes. They use these name
 
 **`lb/{season}/{uid}`** = `{r, n}`: the board. Anyone signed in may write a row, but only the exact truth: `$season === config/season/k`; NR `ratings/{uid}/g >= config/elo/place`; `r === NR ratings/{uid}/r`; `n === root profiles/{uid}/n`; not `RBAN($uid)`. In practice the apply writes it; a player may put its own row right after an edit in the console. Never deleted by a client.
 
-**`wallet/{uid}`** = `{sp, fw, m}`: SP, the UTC day of the last ranked win, and the last applied match. Only with that match's new `applied`: `sp` is the old `sp` (or 0) `+ config/sp/game`, and `+ config/sp/firstWin` for a win when the old `fw !== DAY`; `fw` is `DAY` after a win, else unchanged (or 0). `newWalletRow(old, won, day, sp, mid)` computes it.
+**`wallet/{uid}`** = `{sp, fw, m}`: SP, the UTC day of the last ranked win, and the last applied match. Only with that match's new `applied`: `sp` is the old `sp` (or 0) `+ config/sp/game`, and `+ config/sp/firstWin` for a win when the old `fw !== DAY`; `fw` is `DAY` after a win, else unchanged (or 0). `newWalletRow(old, won, day, sp, mid)` computes it. No wallet has to be created beforehand. One that was damaged in the console stops every apply of that player until it is repaired.
 
 **`rk/pend/{uid}`** = mid: the ranked match that is not settled yet. `active` goes as soon as a match has a result; this lock stays until the ratings are right, so a player meets the next opponent with its true rating, and the loser has a reason to apply.
 
@@ -437,7 +438,7 @@ The rules know who is asking from the token and a few nodes. They use these name
 
 **`rk/dz/{uid}`** = `{n, m, log?}`: how many disputed ranked games of `uid` wait for a ruling; `m` is the last.
 
-- **One more, for both players,** in the first dispute of a ranked match, as a whole new row `{n, m}`: `m` is that match, `$uid` played in it, root has no dispute of it, NR has the writer's, the writer played in it, and `n === data.n + 1` (`1` if there was none). The writer can't read its opponent's count, so `rankedDisputeUpdate()` writes `n` as `increment(1)` (fact 11).
+- **One more, for both players,** in the first dispute of a ranked match, as a whole new row `{n, m}` without `log`: `m` is that match, `$uid` played in it, root has no dispute of it, NR has the writer's, the writer played in it, and `n === data.n + 1` (`1` if there was none). The writer can't read its opponent's count, so `rankedDisputeUpdate()` writes `n` as `increment(1)` (fact 11).
 - **An admin** may set any `n >= 0` with a linked log entry (`act` `dz`, `tgt` the uid, the same `n`). The player can never lower it.
 
 **`rk/pz/{x}/{y}`** = the mid of a disputed match: these two can't meet in ranked until it has been ruled. Written in both directions by the first dispute, under the same conditions as `rk/dz`, if there is none. Deleted only by an admin, when NR has that match's `ruling`.
@@ -446,12 +447,12 @@ The rules know who is asking from the token and a few nodes. They use these name
 
 A dispute (§4.9) stops the match. Its **record** puts it on the admins' list.
 
-**The record** = `{m, u, k, why, seq, at}`: match, disputer, the match's mode, and the dispute's own reason and seq. Written once: `$k === m + '_' + auth.uid`; `u === auth.uid`, a participant of `m`; `k === meta.mode`; NR `matches/{m}/result/dispute/{u}` exists; `why`, `seq` and `at` as in the dispute. It holds nothing that could fail on its own, so it can never stop a dispute. Then:
+**The record** = `{m, u, k, why, seq, at}`: match, disputer, the match's mode, and the dispute's own reason and seq. Written once: `$k === m + '_' + auth.uid`; `u === auth.uid`, a participant of `m`; `k === meta.mode`; NR `matches/{m}/result/dispute/{u}` exists; `why`, `seq` and `at` as in the dispute. It holds nothing that could fail on its own, so it can never stop a dispute. A new record must come without `rv`: the player writes the record, and could otherwise bring a forged review along (fact 15). Then:
 
 - **Ranked:** in the same update as the dispute, which requires it (§4.9): `rankedDisputeUpdate()`. Its `first` says that the match has no dispute yet; only then does it count and mark both players. If both dispute at the same moment, the later one is refused: read the result again and send it with `first: false`.
 - **Casual:** afterwards, best effort, `disputeRecordUpdate()`, and only if an account is involved (the writer is an `ACCOUNT`, or root `profiles/{the opponent}/n` is a string), so that guests can't fill the list. It needs a fresh `rate/{uid}/disp` stamp for this match (SOCIAL.md; `config/limits/dispMs`, `dispDay`). The dispute itself stays free and unlimited.
 
-**`x`** = `{v, hp?, hx?, d?, ua?, cv?}`, the diagnostics: the disputer, once, after the record, best effort: protocol version, its digests before and after `seq`, what it found, its user agent and its build, each within the lengths of §3.
+**`x`** = `{v, hp?, hx?, d?, ua?, cv?}`, the diagnostics: the disputer, once, after the record, best effort: protocol version, its digests before and after `seq`, what it found, its user agent and its build, each within the lengths of §3. `v` is required, so it is always an object (fact 15).
 
 **`rv`** = `{by, r, at, note?, log}`, the review: an admin, once; `r` is one of `DISPUTE_REVIEWS`; `log` is linked (`act` `review`, `tgt` the record's key). A casual dispute gets nothing more.
 
@@ -833,7 +834,7 @@ All of these belong to protocol version 1: every v1 client decides winners this 
 | Emulator vs production | The rules facts of §1 were verified on the RTDB emulator only. The Auth emulator is a reimplementation, so what a token says right after a guest has linked an email or an account has verified it is the least certain fact. | Re-check in the launch smoke test with two real accounts; fallback for `ACCOUNT`: `auth.token.email != null`. |
 | Silent network drops | Not tested on the emulator. The server fires onDisconnect only once it notices the dead connection. | `abandonMs` counts from the fire time; a missing or stale presence never allows an abandon claim. |
 | Silent onDisconnect drops and late fires | A fired write that fails its rules is dropped without notice; a late fire from a dead earlier connection can mark a reconnected player offline. | Presence rules read nothing that changes during a session; clients self-heal their own presence (§4.1, §4.6). |
-| Rules size | The emulator enforces no limit, and one huge expression crashed it on 3 Dec. Firebase documents 256 KiB for rules. | The generator asserts the whole file < 256 KiB and each expression < 16 KiB, and never PUTs oversized rules to the shared emulator. |
+| Rules size | The emulator enforces no limit, and one huge expression crashed it on 3 Dec. Firebase documents 256 KiB for rules. The spike's draft of all Phase 1 rules is 107 KB, its largest expression 6.7 KB. | The generator asserts the whole file < 256 KiB and each expression < 16 KiB, and never PUTs oversized rules to the shared emulator. |
 | Version 2 not built yet | The spike tested drafts of its rules, not the rules themselves, the session or the engine's turn window. | Allow and deny tests for every branch of §4, two-client and two-browser tests, then the security review. |
 
 ## 13. Left to Phase 2
@@ -859,7 +860,7 @@ Chat, friends, direct messages, blocks, reports, mutes, ranked bans and the mode
 - **v2, Thu 17 Dec 2026** (`p1-contract`, Phase 1; plan approved the same day): accounts, ranked play, disputes that an admin can rule on, and three changes to what the rules accept in every match. `PROTOCOL_VERSION` is 2; version 1 was never deployed, so there is nothing to migrate.
   - **Finality** (§4.9, §6.7). Presence no longer counts: a claim is final with the opponent's `ok`, at once if it is a forfeit or a `concede`, or when nobody has disputed it for `disputeWindowMs` (3 minutes). In version 1 a loser could reopen a final claim by announcing its presence again. `confirmMs` is unused and stays only because names are never removed.
   - **The head** (§4.7, §6.5, §6.8) counts each player's moves (`na`, `nb`, at most `maxActsPerPlayer`) and remembers since when `toAct` has had the turn (`ws`), so that a player can neither fill the log nor hold the turn for hours. In the builders the three are optional until the rules, the session and the engine use them.
-  - **Pairing** (§4.4) is refused when either player has blocked the other, in both modes, and a claim names a match of its own queue's mode.
+  - **Pairing** (§4.4) is refused when either player has blocked the other, in both modes.
   - **New:** accounts with unique usernames and one account per inbox (§4.11; lobby presence carries the username, §4.1); the ranked queue, the stakes frozen at pairing, and the rating change that happens exactly once (§4.4, §4.12, §6.12); the ranked forfeit `noancient` (§4.9); dispute records, reviews and rulings (§4.13); `/config` for everything the owner may change live, and who may change it (§4.14). Timers stay built in: they are part of each game's digest.
-  - **Different from the Phase 1 plan,** each for a reason found while building: `rankedDisputeUpdate()` counts with `increment(1)`, because a player can't read its opponent's `rk/dz` (§4.12); admins may read `rk/pair` too, or they couldn't apply a game they ruled (§4.10); a lock that is gone may be "deleted", and the callers of the apply and of the dispute say which locks they know of, because one wrong lock refuses the whole update (§4.3, §6.12).
+  - **Different from the Phase 1 plan,** each for a reason found while building: `rankedDisputeUpdate()` counts with `increment(1)`, because a player can't read its opponent's `rk/dz` (§4.12); admins may read `rk/pair` too, or they couldn't apply a game they ruled (§4.10); a lock that is gone may be "deleted", and the callers of the apply and of the dispute say which locks they know of, because one wrong lock refuses the whole update (§4.3, §6.12); nobody can dispute any more after a ruling (§4.9).
   - **Unchanged:** the handshake, the action vocabulary and its encoding (§5), the log, replay and the digest apart from the turn window, and every rule of §8 about winning.
