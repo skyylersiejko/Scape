@@ -17,7 +17,7 @@ export const AUTO_PASS_NOTICE_MS = 2_000;
 /** How long after an automatic pass a press may still have been meant for the window it closed. */
 export const LATE_PRESS_MS = 500;
 
-/** The board's buttons that pass (BotGameScreen): in the action bar, in the stack popup, and at blocks. */
+/** The board's buttons that pass: in the action bar, in the stack popup, and at blocks. */
 const PASS_BUTTONS = '#btn-pass-priority, #btn-pass-in-stack, #btn-done-blocks';
 
 export const autoPassChip: MatchChromeItem = {
