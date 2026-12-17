@@ -7,6 +7,7 @@
 // Own connection, the opponent's status, the result's status
 
 // Auto-pass
+export { autoPassChip } from '../../ui/match/AutoPassChip';
 
 // In-match chat
 
