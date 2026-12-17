@@ -75,7 +75,7 @@ export type Navigate = (route: Route, options?: NavigateOptions) => void;
 export interface OnlineContext {
   readonly client: FirebaseClient;
   readonly uid: string;
-  /** The guest name published in presence. */
+  /** The name published in presence when the screen opened. `presence.name` follows later changes. */
   readonly name: string;
   readonly presence: PresenceHandle;
   readonly serverNow: () => number;
@@ -303,7 +303,7 @@ function shellContext(session: OnlineSession): ShellContext {
   return {
     client: session.client,
     uid: session.uid,
-    name: session.name,
+    name: session.presence.name, // a guest who makes an account gets a username while the page is open
     presence: session.presence,
     serverNow,
     navigate: navigateTo,

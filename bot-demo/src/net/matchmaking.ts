@@ -57,6 +57,7 @@ import {
   isGuestName,
   isMatchId,
   isUid,
+  isUsername,
   metaPath,
   otherPlayer,
   pairUpdate,
@@ -1018,12 +1019,12 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
         );
       });
       const value: unknown = snap?.val();
-      if (isGuestName(value)) return value;
+      if (isGuestName(value) || isUsername(value)) return value;
     } catch (error) {
       report(error, 'name');
     }
     const listed = s.online?.users.find((user) => user.uid === uid)?.name;
-    return isGuestName(listed) ? listed : null;
+    return isGuestName(listed) || isUsername(listed) ? listed : null;
   }
 
   // ── Leaving ──

@@ -36,7 +36,7 @@ export async function pageGroup({ checks, desktops, ports, shot }) {
     await C12.part('The second start', async () => {
       const second = await desktops.start('second start', profile);
       await checkKept(checks, second, memory);
-      await C11.part('A second copy of the app', () => checkSecondCopy(C11, desktops, second, (copy) => watchConsole(C5, copy)));
+      await C11.part('A second copy of the app', () => checkSecondCopy(C11, desktops, second));
       await watchConsole(C5, second);
       await second.quit();
     });

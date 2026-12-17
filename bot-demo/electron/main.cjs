@@ -6,17 +6,15 @@ const VITE_DEV_URL = 'http://localhost:5173/bot-demo/';
 
 app.setName('Scape');
 
-// `?.` below: test/electron/electron-stand-in.cjs does not know these two calls of Electron yet.
-
 /**
  * The game has no menu bar. On a Mac it needs one all the same: the keys for copy, paste and
  * select all are entries of the Edit menu there, and without it nobody can paste a password.
  */
 function setMenu() {
   const menu = process.platform === 'darwin'
-    ? Menu.buildFromTemplate?.([{ role: 'appMenu' }, { role: 'editMenu' }])
+    ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }])
     : null;
-  Menu.setApplicationMenu(menu ?? null);
+  Menu.setApplicationMenu(menu);
 }
 
 function createWindow() {
@@ -62,7 +60,7 @@ function openWindow() {
 // One copy at a time. A second one can't read what the first one has stored, so it would start as
 // a new guest, and forget everything when it closes. Starting it brings the open window to the
 // front instead. (macOS does that by itself, Windows and Linux open a second copy.)
-if (app.requestSingleInstanceLock?.() === false) {
+if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', openWindow);

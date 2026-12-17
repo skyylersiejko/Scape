@@ -33,6 +33,7 @@ Run from `bot-demo/`. On the shared Mac, put `nice -n 19` in front of each.
 | `npm run test:e2e:mp` | Online, two browsers: the natural-end and cheat suites on production limits (needs the emulators; see [Online (two browsers)](#online-two-browsers)) |
 | `npm run test:e2e:mp:short` | Online, two browsers: the abandon, AFK and stale-lock suites on a `VITE_FB_LIMITS=e2e` build (needs the emulators) |
 | `npm run test:e2e:integrate` | Online, two browsers: lobby, matchmaking and the match route through the app (needs the emulators) |
+| `npm run test:e2e:accounts` | Accounts: making one, signing out and in, a second tab, a forgotten password (needs the emulators) |
 | `npm run golden:check` | Replay the golden's setup once and compare byte for byte; prints the first differences |
 | `npm run golden:record` | Play twice, require identical transcripts, then write `sp/golden/willow.json` |
 | `node test/e2e/sp/golden.ts play --seed A --seed B` | Play one game per seed and print what each covers (for choosing a seed) |
@@ -88,6 +89,7 @@ own script:
 | `npm run test:e2e:mp` | `mp/natural-end`, `mp/cheat` | `E2E_MP_PROJECT` (`demo-scape-e2e`) | production (`database.rules.json`) | 5330 |
 | `npm run test:e2e:mp:short` | `mp/abandon`, `mp/afk`, `mp/stale-lock` | `E2E_MP_SHORT_PROJECT` (`demo-scape-e2e-short`) | `VITE_FB_LIMITS=e2e`: `E2E_LIMITS`, rules built from them | 5333 |
 | `npm run test:e2e:integrate` | `integrate/` | `E2E_INTEGRATE_PROJECT` (`demo-scape-integrate`) | production (`VITE_FB_LIMITS` set empty) | 5342 |
+| `npm run test:e2e:accounts` | `accounts/` | `E2E_ACCOUNTS_PROJECT` (`demo-scape-accounts-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5600 |
 
 `E2E_PORT` picks another port. The project variables pick another project, and so
 another namespace: the script passes the project to the app as `VITE_FB_PROJECT_ID`,

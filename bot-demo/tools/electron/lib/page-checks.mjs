@@ -5,7 +5,6 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { onDisk } from './desktop.mjs';
 import { brokenPictures, goTo, settled } from './screens.mjs';
 import { silentServer } from './servers.mjs';
 import { APP, pictures } from './stage.mjs';
@@ -329,41 +328,21 @@ export async function checkKept({ C11, C12 }, desktop, before) {
 }
 
 /**
- * C11: what a second copy of the app makes of the first one's data. macOS brings the running app
- * to the front instead; Windows and Linux start another process. The second copy stays hidden.
+ * C11: a second start of the app on the same profile ends by itself, before it has a window, and
+ * brings the open one to the front. (Only recorded here: whoever uses this Mac is not interrupted.)
  */
-export async function checkSecondCopy(check, desktops, first, beforeClosing) {
-  await first.page.evaluate(() => {
-    window.__heard = 0;
-    new BroadcastChannel('scape-check').onmessage = () => { window.__heard += 1; };
-    return new Promise((held) => {
-      navigator.locks.request('scape-check', () => {
-        held();
-        return new Promise(() => {}); // until the app closes
-      });
-    });
+export async function checkSecondCopy(check, desktops, first) {
+  await first.app.evaluate(({ BrowserWindow }) => {
+    const [window] = BrowserWindow.getAllWindows();
+    globalThis.__asked = [];
+    for (const name of ['show', 'focus']) window[name] = () => { globalThis.__asked.push(name); };
   });
-  const second = await desktops.start('second copy', first.profile, { hidden: true });
-  const got = await second.page.evaluate(async (key) => {
-    new BroadcastChannel('scape-check').postMessage('hello');
-    localStorage.setItem('scape-check', 'stored by the second copy');
-    return {
-      knowsWillowsMemory: localStorage.getItem(key) !== null,
-      keepsTheLock: await navigator.locks.request('scape-check', { ifAvailable: true }, (lock) => lock === null),
-    };
-  }, WILLOW_MODEL_KEY);
-  await beforeClosing(second);
-  await second.quit(); // closing writes everything that is ever going to be written
-  check.fact('secondCopy', {
-    ...got,
-    isHeard: (await first.page.evaluate(() => window.__heard)) > 0,
-    whatItStoresIsKept: onDisk(first.profile, 'stored by the second copy'),
-  });
-  if (!got.knowsWillowsMemory || !got.keepsTheLock) {
-    check.note('A second copy of the app, opened while the first one runs, starts as if it were new: no Willow memory, another guest, and what it stores is '
-      + 'gone when it closes. Locks and channels do not reach from one copy to the other, so a guard against a second tab does not stop it. macOS brings '
-      + 'the running app to the front instead of starting another; Windows and Linux do not. Cure: app.requestSingleInstanceLock() in electron/main.cjs.');
-  }
+  const second = await desktops.start('second copy', first.profile, { hidden: true }).catch(() => null);
+  const asked = await first.app.evaluate(() => globalThis.__asked);
+  check.fact('secondCopy', { opens: second !== null, bringsTheFirstToTheFront: asked.includes('focus') });
+  check.expect(second === null, 'A second copy of the app opens beside the first one, as a new guest.');
+  check.expect(asked.includes('focus'), 'Starting the app again does not bring its window to the front.');
+  await second?.quit();
 }
 
 /** C4: an address that is no route opens the start screen. */

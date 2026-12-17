@@ -19,6 +19,7 @@
     "../integrate/**/*.ts",
     "../seam/**/*.ts",
     "../mp/**/*.ts",
+    "../accounts/**/*.ts",
     "../../../src/vite-env.d.ts"
   ]
 }

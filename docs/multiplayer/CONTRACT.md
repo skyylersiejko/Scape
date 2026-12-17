@@ -393,6 +393,7 @@ The rules know who is asking from the token and a few nodes. They use these name
 - **Afterwards** `n`, `k` and `at` never change. The owner may write `c`.
 - **Write presence with the new name only after the claim has succeeded** (§4.1).
 - An account may choose its username before it verifies its email.
+- **The sign-in belongs to the browser.** When one tab signs in or out, the player of every other tab changes with it, and so does the user of their open connections. A page whose player was changed goes offline before the database uses the new token, so that everything it has armed fires as the old player, and loads again (`src/net/auth.ts`, `playerChanged`). For that, `ensureGuest()` comes before anything that uses the database.
 - Nobody may delete a profile that a pending ranked match still needs: the apply reads both names, so it would be refused for good (a rule for whoever runs the console).
 
 **`em/{ekey}`** = uid: which account holds an inbox. One inbox has one account, so spare addresses of one mailbox don't make spare players.

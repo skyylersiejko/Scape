@@ -34,8 +34,10 @@ const app = Object.assign(new EventEmitter(), {
   ...recorded('exit', 'quit', 'setName', 'setPath', 'setAppLogsPath', 'setActivationPolicy'),
   commandLine: recorded('appendSwitch'),
   whenReady: () => Promise.resolve(),
+  requestSingleInstanceLock: () => true,
 });
-const electron = { app, BrowserWindow, Menu: recorded('setApplicationMenu'), session: { defaultSession: session } };
+const Menu = { ...recorded('setApplicationMenu'), buildFromTemplate: (template) => template };
+const electron = { app, BrowserWindow, Menu, session: { defaultSession: session } };
 
 const load = Module._load;
 Module._load = function loadStandIn(request, ...rest) {
