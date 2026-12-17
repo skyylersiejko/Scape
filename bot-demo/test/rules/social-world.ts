@@ -76,8 +76,9 @@ export const pathIn = (update: Update, start: string): string => {
 /**
  * The update with one of its rows bent, in the ways that no row may be: a bare
  * value in place of the object, a field that doesn't exist, each field missing or
- * an object, a client's clock, somebody else as the writer. `rows` are the rows to
- * bend (all of them when left out); `optional` fields may be missing.
+ * an object, a priority on the row or on a field (a string that no reader of val()
+ * sees), a client's clock, somebody else as the writer. `rows` are the rows to bend
+ * (all of them when left out); `optional` fields may be missing.
  */
 export function bentRows(update: Update, me: string, { rows, optional = [] }: { rows?: string[]; optional?: string[] } = {}): Record<string, Update> {
   const out: Record<string, Update> = {};
@@ -90,10 +91,12 @@ export function bentRows(update: Update, me: string, { rows, optional = [] }: { 
     put('as true', true);
     put('with a field too many', { ...row, zz: 1 });
     put('with an object in a field too many', { ...row, zz: { zz: 1 } });
+    put('with a priority', { ...row, '.priority': 'x' });
     for (const f of Object.keys(row)) {
       const { [f]: _gone, ...rest } = row;
       if (!optional.includes(f)) put(`without ${f}`, Object.keys(rest).length ? rest : { zz: 1 });
       put(`with an object as ${f}`, { ...row, [f]: { zz: 1 } });
+      put(`with a priority on ${f}`, { ...row, [f]: { '.value': row[f], '.priority': 'x' } });
     }
     if ('at' in row) for (const ms of [-SKEW, SKEW]) put(`with a clock ${ms} ms off`, { ...row, at: Date.now() + ms });
     if ('by' in row) put('in the name of somebody else', { ...row, by: me === 'somebody' ? 'other' : 'somebody' });
