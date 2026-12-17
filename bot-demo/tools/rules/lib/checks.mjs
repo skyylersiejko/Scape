@@ -16,6 +16,7 @@ import { MACRO_MARKS } from './expr.mjs';
 /**
  * Hits that are no holes: [check, where, why nobody gains anything]. A line that
  * no longer matches anything fails the build, so take it out with the fix.
+ * The line marked OPEN is a hole, and says how to close it.
  */
 export const HARMLESS = [
   ['row', '/presence/$uid: at', 'its owner writes it alone, and no rule reads it'],
@@ -26,7 +27,7 @@ export const HARMLESS = [
   ['row', '/mod/rb/$uid: until', 'admins only, and the linked log entry has the same end'],
   ['row', '/mod/rb/$uid: at', 'admins only, and the linked log entry has the time'],
   ['row', '/matches/$m/head: toAct', 'the two players of a match never change'],
-  ['bare', '/presence/$uid', 'its owner writes it alone, and without on: true nobody sees it'],
+  ['bare', '/presence/$uid', 'OPEN: its owner can store a string of any length, and a friend who listens to this row downloads it. newData.hasChildren() in the offline branch (lobby.mjs) closes it'],
   ['nested', '/mod/disputes/$k/x', 'the same player may write it right afterwards anyway'],
   ['macro', 'lobby.mjs: queryFirst', 'the two list reads of Phase 0, with the caps of the contract'],
 ];
