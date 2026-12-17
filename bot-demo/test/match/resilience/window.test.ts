@@ -200,6 +200,25 @@ describe('two players, production limits', () => {
       }
     });
 
+    // Nothing of that turn counts any more: the strikes come from their next three turns.
+    it('leaving right after a move late in their own turn takes longest: 135 s before, 552 s now', async () => {
+      for (const [limits, expected] of [[ENDLESS, 135], [LIMITS, 552]] as const) {
+        const t = table(A, limits);
+        watchers(t, B);
+        open.push(quickPlayer(t, B));
+        const leave = slowPlayer(t, A, 34_000);
+        await vi.advanceTimersByTimeAsync(140_000);
+        leave();
+        const last = t.moves.at(-1)!;
+        expect([last.by, last.strikes]).toEqual([A, 0]);
+        expect(seconds(t, last.at)).toBeGreaterThan(135);
+        await vi.advanceTimersByTimeAsync(15 * 60_000);
+        expect([t.match.state.winner, t.match.state.endReason]).toEqual([B, 'afk']);
+        expect(Math.abs((t.moves.at(-1)!.at - last.at) / 1_000 - expected)).toBeLessThan(2);
+        for (const stop of open.splice(0)) stop();
+      }
+    });
+
     it('with their own client running, after 92 s, as before', async () => {
       for (const limits of [ENDLESS, LIMITS]) {
         const t = table(A, limits);
@@ -216,9 +235,9 @@ describe('two players, production limits', () => {
   /**
    * The slow player: acts `after` ms into each wait of its own turns while it has a move that
    * keeps the turn (its Ancient, a landscape, then the phases up to the end step), passes when
-   * asked in the other's turn, and never ends its turn itself.
+   * asked in the other's turn, and never ends its turn itself. Returns the function that stops it.
    */
-  function slowPlayer(t: Table, uid: Uid, after: number): void {
+  function slowPlayer(t: Table, uid: Uid, after: number): () => void {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const act = async () => {
       const s = t.match.state;
@@ -238,8 +257,14 @@ describe('two players, production limits', () => {
       clearTimeout(timer);
       if (t.match.pending === uid) timer = setTimeout(() => void act(), t.match.state.currentTurn === uid ? after : 1_000);
     };
-    open.push(t.seats[uid].onChange(arm), () => clearTimeout(timer));
+    const off = t.seats[uid].onChange(arm);
+    const stop = () => {
+      off();
+      clearTimeout(timer);
+    };
+    open.push(stop);
     arm();
+    return stop;
   }
 
   it.each([
