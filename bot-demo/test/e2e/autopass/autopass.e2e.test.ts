@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { CARD_DEFS } from '../../../src/game/constants.ts';
+import { getPlayerState } from '../../../src/game/engine.ts';
 import { LIMITS } from '../../../src/net/contract.ts';
 import { resultsDir } from '../lib/artifacts.ts';
 import { launchChrome, newE2EContext } from '../lib/browser.ts';
@@ -107,6 +108,14 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`auto-pass in two browsers
     return top !== undefined && top.playerId !== move.by && CARD_DEFS[top.cardDefId].type === 'spell';
   };
 
+  /** Why a window was left to them, and which spells they could cast: "own turn, predamage: spell (cancel)". */
+  const stopOf = ({ before, by, window, reasons }: Answered) => {
+    const { hand, willPower } = getPlayerState(before, by);
+    const spells = hand.map((c) => CARD_DEFS[c.defId]).filter((def) => def.type === 'spell' && willPower >= (def.cost ?? 0)).map((def) => def.id);
+    const why = reasons.map((reason) => (reason === 'spell' ? `spell (${[...new Set(spells)].sort().join(' ')})` : reason));
+    return `${before.currentTurn === by ? 'own' : 'their'} turn, ${window}: ${why.join(', ')}`;
+  };
+
   it('whole matches: passed within about a second where there is nothing to do, never elsewhere, and a late press does nothing', async () => {
     const seen = { passed: 0, spellPassed: 0, spellLeftToThem: 0, latePress: 0 };
     const matches: unknown[] = [];
@@ -121,10 +130,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`auto-pass in two browsers
         const players = people.map((p) => {
           const { mine, automatic } = windowsOf(p, log);
           const stops: Record<string, number> = {};
-          for (const move of mine.filter((m) => m.reasons.length > 0)) {
-            const why = `${move.before.currentTurn === move.by ? 'own' : 'their'} turn, ${move.window}: ${move.reasons.join(', ')}`;
-            stops[why] = (stops[why] ?? 0) + 1;
-          }
+          for (const stop of mine.filter((move) => move.reasons.length > 0).map(stopOf)) stops[stop] = (stops[stop] ?? 0) + 1;
           return {
             who: p.eager ? 'casts every spell at once' : 'holds on to spells', result: p.result, clicks: p.clicks,
             windows: mine.length, saved: automatic.length, after: automatic.map((move) => move.after).sort((a, b) => a - b), stops,

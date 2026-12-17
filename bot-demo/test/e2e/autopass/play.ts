@@ -22,6 +22,8 @@ import { newTurnMemory, type Action } from '../sp/willow/policy.ts';
 import type { GameView } from '../sp/willow/probe.ts';
 
 export const PATIENCE_MS = 2_500;
+/** A click is given up after this long. Its button is gone then, and if it comes back it belongs to another state. */
+const CLICK_MS = 300;
 /** A press this long after an automatic pass would still hit what the board shows next. */
 const LATE_MS = 350;
 const WINDOWS = ['stack', 'predamage', 'respond', 'blocks'];
@@ -62,6 +64,8 @@ export interface Person {
   result: 'victory' | 'defeat' | 'unknown' | null;
   /** Every click the page took, the turn popup's Okay included. */
   clicks: number;
+  /** The seq of the state they last clicked in. */
+  acted: number;
   /** The seqs of the windows they passed by hand. */
   readonly passed: number[];
   /** The seqs of the states in which they pressed too late. */
@@ -71,7 +75,7 @@ export interface Person {
 }
 
 export const person = (player: Player, { eager = false, late = false } = {}): Person =>
-  ({ player, eager, late, result: null, clicks: 0, passed: [], pressedLate: [], notices: [] });
+  ({ player, eager, late, result: null, clicks: 0, acted: -1, passed: [], pressedLate: [], notices: [] });
 
 /** Plays both boards until both show the end of the game, or until `enough()`, which is asked again and again meanwhile. */
 export async function playTogether(people: readonly [Person, Person], enough: () => Promise<boolean> = async () => false): Promise<void> {
@@ -98,8 +102,7 @@ async function playOne(p: Person, over: () => boolean): Promise<void> {
   let tried = new Set<string>();
   for (let changed = Date.now(); !over();) {
     await automaticPasses(p);
-    const snap = await snapshot(page);
-    const g = snap.screen === 'game' ? snap.game : null;
+    const g = await look(page);
     if (g?.overlays.win) {
       p.result = g.overlays.win.result;
       return;
@@ -123,21 +126,37 @@ async function playOne(p: Person, over: () => boolean): Promise<void> {
       continue;
     }
     tried.add(action.key);
-    const { seq } = await matchView(page);
-    if (!(await click(page, action))) continue; // redrawn under the pointer: look again
+    const seq = Number((await matchView(page)).seq);
+    if (!(await click(page, action))) {
+      tried.delete(action.key); // redrawn under the pointer: look again
+      continue;
+    }
     action.remember?.(memory);
     p.clicks++;
-    if (isPass) p.passed.push(Number(seq));
-    // The move comes back from the database. A final blow can be several moves: until its popup is gone.
+    p.acted = seq;
+    if (isPass) p.passed.push(seq);
+    // The move comes back from the database, also when all that shows at first is a popup closing.
+    // A final blow can be several moves: until its popup is gone.
     const striking = finalBlowShown(g);
     const before = key;
     const waitUntil = Date.now() + (striking ? 10_000 : 3_000);
-    for (let after = await snapshot(page); after.game && Date.now() < waitUntil; after = await snapshot(page)) {
-      if (striking ? !finalBlowShown(after.game) || after.game.overlays.win : stateKey(after.game) !== before) break;
-      await sleep(30);
+    for (let after: GameView | null = g; after && Date.now() < waitUntil; after = await look(page)) {
+      if (striking ? !finalBlowShown(after) || after.overlays.win : stateKey(after) !== before) break;
+      await sleep(80);
     }
   }
 }
+
+/** The board as the page shows it, or null. */
+async function look(page: Page): Promise<GameView | null> {
+  const { screen, game } = await snapshot(page);
+  return screen === 'game' && game ? withOwners(game) : null;
+}
+
+/** Online the stack popup names the opponent, where the probe looks for "(BOT)". Without this nobody would ever cast a Cancel. */
+const withOwners = (g: GameView): GameView => ({
+  ...g, stack: g.stack.map((entry) => (entry.owner ? entry : { ...entry, owner: 'bot', card: entry.card.replace(/ \([^()]*\)$/, '') })),
+});
 
 /** `usual` for a player who first casts every spell they can afford: Cancel on whatever the opponent has put on the stack, the others any time. */
 function eagerly(g: GameView, usual: Action[]): Action[] {
@@ -154,7 +173,7 @@ async function click(page: Page, action: Action): Promise<boolean> {
   try {
     await page.mouse.move(0, 0);
     await clickVisible(page.locator(action.selector), {
-      timeout: 5_000, button: action.how === 'rightclick' ? 'right' : 'left', clickCount: action.how === 'dblclick' ? 2 : 1,
+      timeout: CLICK_MS, button: action.how === 'rightclick' ? 'right' : 'left', clickCount: action.how === 'dblclick' ? 2 : 1,
     });
     return true;
   } catch {
@@ -169,11 +188,12 @@ async function automaticPasses(p: Person): Promise<void> {
   p.notices.push(...passes.map((pass) => pass.text));
   const last = passes.at(-1);
   if (!p.late || !last || Date.now() - last.at > LATE_MS) return;
-  const { seq } = await matchView(page);
+  const seq = Number((await matchView(page)).seq);
+  if (seq === p.acted) return; // quicker than this look: they have already made their next move
   await page.keyboard.press('Space');
   for (const [x, y] of last.places) await page.mouse.click(x, y);
   if (Date.now() - last.at > LATE_MS + 100) return; // this computer was busy: not a late press any more
-  p.pressedLate.push(Number(seq));
+  p.pressedLate.push(seq);
   await sleep(last.at + 700 - Date.now()); // and then nothing, so that whatever it did shows
 }
 
