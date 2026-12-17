@@ -1,11 +1,12 @@
-// Keeps docs/multiplayer/CONTRACT.md and src/net/contract.ts in step: the
-// doc's machine-readable tables must equal the code's exports. What must be
-// listed is read from the exports, so nothing can be added to contract.ts
-// without documenting it.
+// Keeps docs/multiplayer/CONTRACT.md in step with src/net/contract.ts and
+// tools/config: the doc's machine-readable tables must equal the code. What
+// must be listed is read from the code, so nothing can be added to contract.ts
+// or to /config without documenting it.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import * as C from '../../src/net/contract';
+import { productionConfig, testConfig } from '../../tools/config/lib/config.mjs';
 
 const DOC = readFileSync(fileURLToPath(new URL('../../../docs/multiplayer/CONTRACT.md', import.meta.url)), 'utf8');
 const EXPORTS = C as unknown as Record<string, unknown>;
@@ -34,7 +35,14 @@ const exported = <T>(is: (v: unknown) => v is T): Record<string, T> =>
   Object.fromEntries(Object.entries(EXPORTS).filter((e): e is [string, T] => is(e[1])));
 const isWordList = (v: unknown): v is readonly string[] => Array.isArray(v) && v.every((w) => typeof w === 'string');
 
-describe('CONTRACT.md stays in step with contract.ts', () => {
+/** Every leaf of /config as 'a/b': value, but for the two parts the doc describes in words: the Elo rows and the titles. */
+function configLeaves(value: unknown, path = ''): Record<string, string> {
+  if (path === 'elo/rows' || path === 'titles') return {};
+  if (value === null || typeof value !== 'object') return { [path]: String(value) };
+  return Object.assign({}, ...Object.entries(value).map(([k, v]) => configLeaves(v, path ? `${path}/${k}` : k)));
+}
+
+describe('CONTRACT.md stays in step with contract.ts and tools/config', () => {
   it('constants table: every limit and every exported number, with its value and test value', () => {
     const fixed = exported((v): v is number => typeof v === 'number');
     const doc: Record<string, number> = {};
@@ -82,9 +90,28 @@ describe('CONTRACT.md stays in step with contract.ts', () => {
     }
   });
 
-  it('mentions every exported update builder and helper', () => {
-    for (const name of ['pairUpdate', 'pickUpdate', 'startUpdate', 'moveUpdate', 'matchOutcome', 'actionEntries', 'actionKey', 'parseActionKey', 'onlineGameConfig', 'claimWhyFor']) {
-      expect(DOC, name).toContain(`\`${name}`);
+  it('config table: every value of /config, with its test value, and the titles', () => {
+    const doc: Record<string, string> = {};
+    const docTest: Record<string, string> = {};
+    for (const [key, value, testValue] of tableRows('contract-config')) {
+      expect(unquote(key) in doc, `duplicate row ${key}`).toBe(false);
+      doc[unquote(key)] = value;
+      docTest[unquote(key)] = testValue;
     }
+    expect(doc).toEqual(configLeaves(productionConfig()));
+    expect(docTest).toEqual(configLeaves(testConfig()));
+    const titles = Object.values(productionConfig().titles).sort((x, y) => x.min - y.min);
+    expect(DOC).toContain(`: ${titles.map((t) => `${t.name} ${t.min}`).join(', ')}.`);
+  });
+
+  it('mentions every exported function but the path builders and format checks', () => {
+    const names = Object.keys(EXPORTS).filter((k) => typeof EXPORTS[k] === 'function' && !k.endsWith('Path') && !/^is[A-Z]/.test(k));
+    expect(names.length).toBeGreaterThan(20);
+    for (const name of names) expect(DOC, name).toContain(`\`${name}(`);
+  });
+
+  it('names every format, and spells out the username folds', () => {
+    for (const name of Object.keys(exported((v): v is RegExp => v instanceof RegExp))) expect(DOC, name).toContain(`\`${name}\``);
+    expect(DOC).toContain(C.USERNAME_FOLDS.map(([from, to]) => `\`${from}→${to}\``).join(', '));
   });
 });
