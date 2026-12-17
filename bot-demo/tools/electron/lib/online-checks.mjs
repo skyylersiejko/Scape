@@ -73,9 +73,9 @@ export async function checkOriginHeaders(check, desktop, port) {
       fix: 'Nothing in the app; Google\'s servers would have to answer this origin. Try it with the real project.',
       when: 'now',
     });
-    check.note('Electron gives a page from a file access to every server: no Origin and no Referer is sent, and CORS is not applied. So Google\'s real servers '
-      + 'cannot refuse the desktop app for its origin, but a key restricted to web addresses (HTTP referrers) will refuse it. With app:// the page gets a real '
-      + 'origin and CORS applies, so the sign-in has to be checked again then.');
+    check.note('Electron lets a page from a file talk to every server: the sign-in sends no Origin and no Referer, and CORS is not applied. So Google\'s sign-in '
+      + 'servers cannot turn the desktop app away for its origin, but an API key that is restricted to web addresses (HTTP referrers) will not work in it. '
+      + 'The database\'s connection does name its origin, file://. With app:// the page gets a real origin and CORS applies, so the sign-in has to be checked again then.');
   } finally {
     server.closeAllConnections();
     server.close();
@@ -101,6 +101,7 @@ export async function checkPresence(check, desktop, backend, me, chunks) {
 
 /** C9: the process dies at once. The server has to notice and say that the player is gone. */
 export async function checkCrash(check, desktop, backend, me) {
+  await backend.untilPresence(me.uid, true);
   const gone = desktop.kill();
   check.measure('offlineAfterACrashMs', await backend.untilPresence(me.uid, false));
   check.fact('offlineAfterACrash', true);
@@ -111,6 +112,7 @@ export async function checkCrash(check, desktop, backend, me) {
 
 /** C9: the window closes and the app quits. */
 export async function checkGoodbye(check, desktop, backend, me) {
+  await backend.untilPresence(me.uid, true);
   const gone = desktop.quit();
   check.measure('offlineAfterClosingMs', await backend.untilPresence(me.uid, false));
   check.fact('offlineAfterClosing', true);

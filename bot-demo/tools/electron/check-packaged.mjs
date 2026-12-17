@@ -54,6 +54,7 @@ const NOT_LIKE_THE_REAL_APP = [
   'Windows open behind the others, without the focus, and are not slowed down while covered, as macOS does with a real window.',
   'Downloads go to a folder without the Mac\'s save dialog; writing the clipboard is refused at the last step.',
   'alert() and confirm() are answered by the check, without the Mac\'s own message box.',
+  'A stand-in takes the place of the Mac\'s keychain.',
 ];
 
 function options() {

@@ -8,7 +8,7 @@ import { APP, BOT_DEMO, STAGE, listFiles, plainEnv, runTool } from './stage.mjs'
 
 const OUT = join(STAGE, 'package');
 /** Not the real name or id, so that macOS never takes this one for an installed Scape. */
-const NAME = 'Scape Electron Check';
+export const NAME = 'Scape Electron Check';
 const APP_ID = 'com.scape.electron-check';
 const LSREGISTER = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
 const NO_NETWORK = ['/usr/bin/sandbox-exec', '-p', '(version 1)(allow default)(deny network*)'];

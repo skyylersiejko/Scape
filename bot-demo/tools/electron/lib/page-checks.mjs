@@ -342,7 +342,7 @@ export async function checkKept({ C11, C12 }, desktop, before) {
  * C11: what a second copy of the app makes of the first one's data. macOS brings the running app
  * to the front instead; Windows and Linux start another process. The second copy stays hidden.
  */
-export async function checkSecondCopy(check, desktops, first) {
+export async function checkSecondCopy(check, desktops, first, beforeClosing) {
   await first.page.evaluate(() => {
     window.__heard = 0;
     new BroadcastChannel('scape-check').onmessage = () => { window.__heard += 1; };
@@ -361,6 +361,7 @@ export async function checkSecondCopy(check, desktops, first) {
       keepsTheLock: await navigator.locks.request('scape-check', { ifAvailable: true }, (lock) => lock === null),
     };
   }, WILLOW_MODEL_KEY);
+  await beforeClosing(second);
   await second.quit();
   check.fact('secondCopy', { ...got, isHeard: (await first.page.evaluate(() => window.__heard)) > 0 });
   if (!got.knowsWillowsMemory || !got.keepsTheLock) {
