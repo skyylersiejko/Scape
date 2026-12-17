@@ -2,7 +2,7 @@
 // (including onDisconnect firing on goOffline and being re-armed after a reconnect).
 //
 // Skipped unless FIREBASE_DATABASE_EMULATOR_HOST is set, e.g. from bot-demo/:
-//   FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9000 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 \
+//   FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9100 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9199 \
 //     nice -n 19 npx vitest run --maxWorkers=4 test/net
 // Uses project demo-scape-fb only and clears presence/ in its namespace first. Every test
 // here shares two clients, so they run in order within this one file.
@@ -21,7 +21,7 @@ import { startPresence, subscribeOnline, type OnlineSnapshot, type PresenceHandl
 import { memoryStore } from './fakes';
 
 const DB_HOST = process.env.FIREBASE_DATABASE_EMULATOR_HOST;
-const AUTH_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? '127.0.0.1:9099';
+const AUTH_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? '127.0.0.1:9199';
 const PROJECT_ID = 'demo-scape-fb';
 
 function emulatorConfig(): OnlineConfig {

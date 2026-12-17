@@ -25,7 +25,7 @@ import { memoryStore } from '../../../src/match/online/storage';
 setLogLevel('error');
 
 export const DB_HOST = process.env.FIREBASE_DATABASE_EMULATOR_HOST ?? '';
-export const AUTH_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? '127.0.0.1:9099';
+export const AUTH_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? '127.0.0.1:9199';
 export const PROJECT_ID = projectId(process.env.MATCH_RES_PROJECT_ID);
 export const NS = `${PROJECT_ID}-default-rtdb`;
 

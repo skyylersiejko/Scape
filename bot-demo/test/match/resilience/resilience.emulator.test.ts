@@ -6,7 +6,7 @@
 // leaves, under the production ratio afkLimit × turnShownMs = abandonMs.
 //
 // Skipped unless FIREBASE_DATABASE_EMULATOR_HOST is set. Run by path, e.g. from bot-demo/:
-//   FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9000 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 \
+//   FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9100 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9199 \
 //     nice -n 19 npx vitest run --maxWorkers=4 test/match/resilience
 // Uses project demo-scape-match-res only (namespace demo-scape-match-res-default-rtdb),
 // with the generator's rules for TEST_LIMITS (turnMs 3 s, abandonMs 3 s). The

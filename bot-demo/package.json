@@ -14,7 +14,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json && tsc -p test/e2e/lib/tsconfig.json && tsc -p test/rules",
-    "test:rules": "FIREBASE_DATABASE_EMULATOR_HOST=${FIREBASE_DATABASE_EMULATOR_HOST:-127.0.0.1:9000} FIREBASE_AUTH_EMULATOR_HOST=${FIREBASE_AUTH_EMULATOR_HOST:-127.0.0.1:9099} vitest run test/rules",
+    "test:rules": "FIREBASE_DATABASE_EMULATOR_HOST=${FIREBASE_DATABASE_EMULATOR_HOST:-127.0.0.1:9100} FIREBASE_AUTH_EMULATOR_HOST=${FIREBASE_AUTH_EMULATOR_HOST:-127.0.0.1:9199} vitest run test/rules",
     "test:e2e": "E2E_PORT=${E2E_PORT:-5220} vitest run --config test/e2e/lib/vitest.e2e.config.ts",
     "test:e2e:sp": "E2E_PORT=${E2E_PORT:-5220} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/sp",
     "test:e2e:mp": "VITE_FB_PROJECT_ID=${E2E_MP_PROJECT:-demo-scape-e2e} E2E_VITE_MODE=emulator E2E_PORT=${E2E_PORT:-5330} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/mp/natural-end test/e2e/mp/cheat",

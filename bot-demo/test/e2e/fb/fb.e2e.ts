@@ -7,7 +7,7 @@
 //       re-records start-screen.base.html from git ref p0/base (needs git)
 //
 // Needs Google Chrome (playwright-core, channel 'chrome'). The online checks need the
-// shared emulators (auth 127.0.0.1:9099, database 127.0.0.1:9000) and use project
+// shared emulators (auth 127.0.0.1:9199, database 127.0.0.1:9100) and use project
 // demo-scape-fb only; they clear presence/ in that namespace first. Ports: 5260 (dev,
 // default mode), 5261 (dev, emulator mode), 5262 (preview of a default build), 5263
 // (base dev server, --record-base only). Builds go to .e2e-dist/ only.
@@ -45,8 +45,8 @@ const PORT_BASE = 5263;
 
 const PROJECT_ID = 'demo-scape-fb';
 const NAMESPACE = `${PROJECT_ID}-default-rtdb`;
-const DB = 'http://127.0.0.1:9000';
-const AUTH = 'http://127.0.0.1:9099';
+const DB = 'http://127.0.0.1:9100';
+const AUTH = 'http://127.0.0.1:9199';
 const UNAVAILABLE = "Online play isn't available in this build yet";
 const OFFLINE_GRACE_MS = 3000;
 const AUTH_USER_KEY = 'firebase:authUser:demo-key:[DEFAULT]';
@@ -84,7 +84,7 @@ async function waitFor<T>(what: string, fn: () => Promise<T | null | undefined |
 const FIREBASE_HOSTS = /firebaseio\.com|firebasedatabase\.app|identitytoolkit\.googleapis\.com|securetoken\.googleapis\.com|firebaseapp\.com|firebaseinstallations\.googleapis\.com|firebase\.googleapis\.com|gstatic\.com\/firebasejs/;
 
 function isFirebaseTraffic(url: string): boolean {
-  return /^(https?|wss?):\/\/(127\.0\.0\.1|localhost|\[::1\]):(9000|9099)\//.test(url) || FIREBASE_HOSTS.test(url);
+  return /^(https?|wss?):\/\/(127\.0\.0\.1|localhost|\[::1\]):(9100|9199)\//.test(url) || FIREBASE_HOSTS.test(url);
 }
 
 /** Dev-server URL of a pre-bundled Firebase SDK module. */
@@ -346,7 +346,7 @@ async function checkDefaultBuild(): Promise<void> {
 async function checkEmulator(): Promise<void> {
   console.log('\nC. emulator mode, dev server :5261, project demo-scape-fb');
   if (!(await emulatorsUp())) {
-    check('emulators reachable (auth 9099, database 9000)', false);
+    check('emulators reachable (auth 9199, database 9100)', false);
     return;
   }
   await rest('presence', 'DELETE');

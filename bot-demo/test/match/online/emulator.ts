@@ -29,7 +29,7 @@ import type { DigestProvider } from '../../../src/match/online/sha256';
 setLogLevel('error');
 
 export const DB_HOST = process.env.FIREBASE_DATABASE_EMULATOR_HOST ?? '';
-export const AUTH_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? '127.0.0.1:9099';
+export const AUTH_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? '127.0.0.1:9199';
 export const PROJECT_ID = process.env.MATCH_CORE_PROJECT_ID ?? 'demo-scape-match-core';
 if (!PROJECT_ID.startsWith('demo-scape-')) {
   throw new Error(`MATCH_CORE_PROJECT_ID must name a demo-scape-* project, not ${JSON.stringify(PROJECT_ID)}`);

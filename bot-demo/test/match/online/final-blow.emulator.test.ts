@@ -4,7 +4,7 @@
 // sends it (OnlineMatchController.act), by the player the online code names (toAct).
 //
 // Skipped unless FIREBASE_DATABASE_EMULATOR_HOST is set. Run by path, e.g. from bot-demo/:
-//   FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9000 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 \
+//   FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9100 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9199 \
 //     MATCH_CORE_PROJECT_ID=demo-scape-<yours> nice -n 19 npx vitest run test/match/online/final-blow.emulator.test.ts
 // Uses one demo project: demo-scape-match-core, or the demo-scape-* project named by
 // MATCH_CORE_PROJECT_ID (see emulator.ts). The tests share two players and run in

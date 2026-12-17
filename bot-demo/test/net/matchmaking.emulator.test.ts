@@ -2,7 +2,7 @@
 // presence, server time and onDisconnect, pairing through the actual queue.
 //
 // Skipped unless FIREBASE_DATABASE_EMULATOR_HOST is set, e.g. from bot-demo/:
-//   FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9000 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 \
+//   FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9100 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9199 \
 //     nice -n 19 npx vitest run --maxWorkers=4 test/net/matchmaking.emulator.test.ts
 // Rules: open by default. MM_RULES_FILE=<rules JSON built with TEST_LIMITS> loads those rules
 // instead, e.g. the Phase 0 rules: `node tools/rules/build.mjs --print --test > rules.json`.
@@ -48,7 +48,7 @@ import {
 import { memoryStore } from './fakes';
 
 const DB_HOST = process.env.FIREBASE_DATABASE_EMULATOR_HOST;
-const AUTH_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? '127.0.0.1:9099';
+const AUTH_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? '127.0.0.1:9199';
 const RULES_FILE = process.env.MM_RULES_FILE ?? '';
 const PROJECT_ID = process.env.MM_PROJECT_ID || 'demo-scape-mm';
 if (!PROJECT_ID.startsWith('demo-scape-')) throw new Error(`MM_PROJECT_ID must start with demo-scape-, not ${PROJECT_ID}`);

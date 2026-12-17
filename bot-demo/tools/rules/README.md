@@ -29,10 +29,10 @@ The generator is plain Node 24 with no dependencies. It imports `contract.ts` th
 The suites need the Realtime Database and Auth emulators. They skip when `FIREBASE_DATABASE_EMULATOR_HOST` is unset.
 
 ```sh
-FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9000 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 npx vitest run test/rules --maxWorkers=4
+FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9100 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9199 npx vitest run test/rules --maxWorkers=4
 ```
 
-`npm run test:rules` sets the same hosts by default. The `emulators` block of `firebase.json` puts Auth on 127.0.0.1:9099, the database on 127.0.0.1:9000 and the UI on 4000. To start them, use a `demo-` project, which never touches a real one: `firebase emulators:start --only auth,database --project demo-scape-rules`.
+`npm run test:rules` sets the same hosts by default. The `emulators` block of `firebase.json` puts Auth on 127.0.0.1:9199, the database on 127.0.0.1:9100 and the UI on 4010 (not the Firebase defaults, which another project on the same machine may be using). To start them, use a `demo-` project, which never touches a real one: `firebase emulators:start --only auth,database --project demo-scape-rules`.
 
 - **Rules and namespaces.** Each suite builds its rules from `TEST_LIMITS` (turnMs 3 s, abandonMs 3 s, maxSeq 60, …). It loads them into its own namespace, `demo-scape-rules-<suite>`, which is cleared when the suite opens. The emulator's `now` is real time, so the deadline tests really wait.
 - **Clients and seeding.** Every client signs in as an anonymous guest (`sign_in_provider: 'anonymous'`). Setup data goes in over REST as the owner (`Authorization: Bearer owner`), which bypasses the rules.

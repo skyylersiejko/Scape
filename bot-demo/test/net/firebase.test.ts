@@ -90,7 +90,7 @@ describe('resolveOnlineConfig', () => {
     expect(resolveOnlineConfig({ VITE_FB_MODE: 'emulator', VITE_FB_PROJECT_ID: 'demo-Scape' }).ok).toBe(false);
   });
 
-  it('defaults to 127.0.0.1 with auth 9099 and database 9000', () => {
+  it('defaults to 127.0.0.1 with auth 9199 and database 9100', () => {
     expect(resolveOnlineConfig({ VITE_FB_MODE: ' emulator ', VITE_FB_PROJECT_ID: 'demo-scape-fb' })).toEqual({
       ok: true,
       config: {
@@ -98,10 +98,10 @@ describe('resolveOnlineConfig', () => {
         projectId: 'demo-scape-fb',
         apiKey: 'demo-key',
         emulatorHost: '127.0.0.1',
-        authPort: 9099,
-        databasePort: 9000,
+        authPort: 9199,
+        databasePort: 9100,
         namespace: 'demo-scape-fb-default-rtdb',
-        databaseURL: 'http://127.0.0.1:9000?ns=demo-scape-fb-default-rtdb',
+        databaseURL: 'http://127.0.0.1:9100?ns=demo-scape-fb-default-rtdb',
       },
     });
   });
@@ -126,7 +126,7 @@ describe('resolveOnlineConfig', () => {
 
   it('rejects malformed hosts and ports', () => {
     const base = { VITE_FB_MODE: 'emulator', VITE_FB_PROJECT_ID: 'demo-scape-fb' };
-    for (const host of ['http://127.0.0.1', '127.0.0.1:9000', 'a b', 'x/y']) {
+    for (const host of ['http://127.0.0.1', '127.0.0.1:9100', 'a b', 'x/y']) {
       expect(resolveOnlineConfig({ ...base, VITE_FB_EMULATOR_HOST: host }).ok).toBe(false);
     }
     for (const port of ['abc', '0', '70000', '90.5', '-1']) {
@@ -157,11 +157,11 @@ describe('createFirebaseClient', () => {
     const fb = await freshModule();
     await fb.createFirebaseClient(config, { name: 'one' });
     expect(sdk.calls).toEqual([
-      ['initializeApp', { apiKey: 'demo-key', projectId: 'demo-scape-test', databaseURL: 'http://127.0.0.1:9000?ns=demo-scape-test-default-rtdb' }, 'one'],
+      ['initializeApp', { apiKey: 'demo-key', projectId: 'demo-scape-test', databaseURL: 'http://127.0.0.1:9100?ns=demo-scape-test-default-rtdb' }, 'one'],
       ['initializeAuth', 'one', { persistence: { type: 'LOCAL' } }],
-      ['connectAuthEmulator', 'http://127.0.0.1:9099', { disableWarnings: true }],
+      ['connectAuthEmulator', 'http://127.0.0.1:9199', { disableWarnings: true }],
       ['getDatabase', 'one'],
-      ['connectDatabaseEmulator', '127.0.0.1', 9000],
+      ['connectDatabaseEmulator', '127.0.0.1', 9100],
     ]);
     expect(fb.isFirebaseLoaded()).toBe(true);
   });

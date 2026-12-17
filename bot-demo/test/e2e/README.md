@@ -69,7 +69,7 @@ Example: `E2E_PORT=5224 E2E_SERVER=dist E2E_DIST_NAME=check nice -n 19 npm run g
 
 The online suites play the real app (dev server in emulator mode, `.env.emulator`) in
 one Chrome context per player, against the local Firebase emulators: Auth on
-127.0.0.1:9099 and the Realtime Database on 127.0.0.1:9000. Start the emulators first;
+127.0.0.1:9199 and the Realtime Database on 127.0.0.1:9100. Start the emulators first;
 the scripts never start or restart them. The browsers find the emulators through
 `.env.emulator`'s `VITE_FB_*` values; the suites' owner access goes through
 `FIREBASE_DATABASE_EMULATOR_HOST` (the integrate suite also reads
