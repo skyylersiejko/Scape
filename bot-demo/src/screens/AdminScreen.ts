@@ -59,8 +59,8 @@ export class AdminScreen implements AppScreen {
     const ctx: AdminTabContext = { ...this.ctx, role };
     const content = el('main', { attrs: { id: 'admin-tab', style: 'flex:1;min-height:0;overflow:auto;padding:12px 16px' } });
     const buttons = tabs.map((tab) => el('button', {
-      class: 'navbar-btn',
-      attrs: { type: 'button', 'data-tab': tab.id },
+      class: 'auth-tab',
+      attrs: { type: 'button', 'data-tab': tab.id, style: 'flex:none' },
       on: { click: () => select(tab) },
     }, tab.label));
     const select = (tab: AdminTab): void => {
@@ -68,7 +68,11 @@ export class AdminScreen implements AppScreen {
       this.open = new ItemGroup('admin tab');
       const shown = this.open.mount(tab.id, () => tab.mount(ctx));
       content.replaceChildren(shown ?? el('p', null, 'This tab could not be opened.'));
-      for (const button of buttons) button.setAttribute('aria-current', String(button.dataset.tab === tab.id));
+      for (const button of buttons) {
+        const open = button.dataset.tab === tab.id;
+        button.classList.toggle('active', open);
+        button.setAttribute('aria-current', String(open));
+      }
     };
     this.root.replaceChildren(
       el('div', { class: 'lobby-screen' },
