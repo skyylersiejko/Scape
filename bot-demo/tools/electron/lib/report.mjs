@@ -91,12 +91,16 @@ export class Check {
     return this.looked ? null : 'Not reached: an earlier step failed.';
   }
 
-  /** Runs one part of the check and adds its time. An error becomes a problem; returns undefined then. */
+  /**
+   * Runs one part of the check and adds its time. An error becomes a problem, and the result is
+   * undefined; one that says the run cannot go on (CannotRun) goes through.
+   */
   async part(what, run, onError) {
     const from = performance.now();
     try {
       return await run();
     } catch (error) {
+      if (error?.stopsTheRun) throw error;
       this.problem(`${what}: ${firstLine(error)}`);
       await onError?.(error);
       return undefined;

@@ -18,8 +18,10 @@ export const STAGE = join(BOT_DEMO, '.e2e-dist', 'electron');
 export const APP = join(STAGE, 'app');
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 
-/** The check could not do its work: the run stops and exits with an error. */
-export class CannotRun extends Error {}
+/** The check could not do its work: the run stops and exits with an error (Check.part lets it through). */
+export class CannotRun extends Error {
+  stopsTheRun = true;
+}
 
 /** Every file under `dir`, as paths relative to it with "/". */
 export function listFiles(dir) {

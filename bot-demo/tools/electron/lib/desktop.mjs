@@ -1,7 +1,7 @@
 // Starts, watches and stops the staged desktop app, one window at a time. Playwright drives it
 // (_electron.launch with the app's own binary, so without Playwright's extra Chromium switches).
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { _electron } from 'playwright-core';
@@ -53,6 +53,12 @@ function frontPid() {
   }
 }
 
+/** Whether `word` is in what the app keeps in localStorage on the disk (the profile's own files; plain text in them). */
+export function onDisk(profile, word) {
+  const folder = join(profile, 'Local Storage', 'leveldb');
+  return readdirSync(folder).some((file) => readFileSync(join(folder, file)).includes(word));
+}
+
 /** Opens and closes the app for one whole run, and answers for what it leaves behind. */
 export class Desktops {
   /** `allow`: the "host:port" pairs the app may reach. `tmp`: where throwaway profiles go. */
@@ -72,8 +78,8 @@ export class Desktops {
   }
 
   /**
-   * Starts the app on `profile` and waits for the start screen. One window at a time: throws
-   * while another is open, unless this one stays hidden.
+   * Starts the app on `profile` and waits for the start screen. One window at a time: one that a
+   * failed check left open is closed first, unless this one stays hidden.
    *
    * `executable`: the packaged app's binary, instead of Electron with the staged folder.
    * `allow`: what this visit may reach, instead of the emulators.
@@ -81,10 +87,9 @@ export class Desktops {
    * `waitForStart: false`: return as soon as the window exists.
    */
   async start(label, profile, { executable = null, hidden = false, allow = this.allow, redirect = {}, waitForStart = true } = {}) {
-    if (this.open && !hidden) throw new Error(`${label}: ${this.open.label} is still open`);
+    if (this.open && !hidden) await this.open.kill();
     const network = { allow, redirect };
-    const desktop = await Desktop.launch({ label, profile, executable, hidden, waitForStart, network });
-    this.all.push(desktop);
+    const desktop = await Desktop.launch({ label, profile, executable, hidden, waitForStart, network, created: (one) => this.all.push(one) });
     if (!hidden) {
       this.open = desktop;
       void desktop.exited.then(() => {
@@ -134,7 +139,7 @@ class Desktop {
     });
   }
 
-  static async launch({ label, profile, executable, hidden, waitForStart, network }) {
+  static async launch({ label, profile, executable, hidden, waitForStart, network, created }) {
     const app = await _electron.launch({
       executablePath: executable ?? electronBinary(),
       args: executable ? [] : [APP],
@@ -149,6 +154,7 @@ class Desktop {
       }),
     });
     const desktop = new Desktop({ label, profile, app, hidden });
+    created(desktop);
     try {
       const context = app.context();
       context.setDefaultTimeout(15_000);

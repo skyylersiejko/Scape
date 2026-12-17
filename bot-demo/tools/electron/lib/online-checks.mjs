@@ -1,11 +1,9 @@
 // The checks that need the emulators: C6 sign-in, C8 the same player, C9 presence, and C4's
 // online screens.
-import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync } from 'node:fs';
-import { createServer } from 'node:http';
-import { join } from 'node:path';
+import { onDisk } from './desktop.mjs';
 import { goOnline, goTo, opened, storedUid, withSdk } from './screens.mjs';
-import { text, until } from './suite.mjs';
+import { plainServer } from './servers.mjs';
+import { hash, text, until } from './suite.mjs';
 import { addScreen } from './ways-back.mjs';
 
 /**
@@ -40,45 +38,26 @@ export async function checkSignIn(check, desktop, backend, chunks) {
  * emulator allows everybody, so it cannot tell.
  */
 export async function checkOriginHeaders(check, desktop, port) {
-  const seen = {};
-  const note = (what, { headers }) => {
-    seen[what] = { origin: headers.origin ?? null, referer: headers.referer ?? null };
-  };
-  const server = createServer((request, response) => {
-    note(request.method.toLowerCase(), request);
-    response.writeHead(200, { 'content-type': 'application/json' }).end('{"answer":42}');
-  });
-  server.on('upgrade', (request, socket) => {
-    note('webSocket', request);
-    // RFC 6455: accept the connection, then close it at once (an empty close frame).
-    const accept = createHash('sha1').update(`${request.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
-    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
-    socket.end(Buffer.from([0x88, 0x00]));
-  });
-  await new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(port, '127.0.0.1', resolve);
-  });
+  const server = await plainServer(port);
   try {
     const read = await desktop.page.evaluate(async (at) => {
       await new Promise((done) => { new WebSocket(`ws://${at}/`).onclose = done; });
       // What the Auth SDK sends: JSON with a header of its own, so a browser would ask first (OPTIONS).
       return fetch(`http://${at}/`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-client-version': 'check' }, body: '{}' })
         .then((answer) => answer.json(), (error) => error.message);
-    }, `127.0.0.1:${port}`);
-    check.fact('sentByThePage', seen);
+    }, server.address);
+    check.fact('sentByThePage', server.seen);
     check.fact('corsApplies', read.answer !== 42);
-    check.expect(seen.post !== undefined && read.answer === 42, `The page could not read the answer of a server that allows no other origin: ${JSON.stringify(read)}.`, {
+    check.expect(read.answer === 42, `The page could not read the answer of a server that allows no other origin: ${JSON.stringify(read)}.`, {
       cause: 'Chromium applies CORS to this page, so every server has to allow its origin.',
-      fix: 'Nothing in the app; Google\'s servers would have to answer this origin. Try it with the real project.',
+      fix: 'Nothing in the app; Google\'s servers would have to allow this origin. Try it with the real project.',
       when: 'now',
     });
     check.note('Electron lets a page from a file talk to every server: the sign-in sends no Origin and no Referer, and CORS is not applied. So Google\'s sign-in '
       + 'servers cannot turn the desktop app away for its origin, but an API key that is restricted to web addresses (HTTP referrers) will not work in it. '
       + 'The database\'s connection does name its origin, file://. With app:// the page gets a real origin and CORS applies, so the sign-in has to be checked again then.');
   } finally {
-    server.closeAllConnections();
-    server.close();
+    await server.close();
   }
 }
 
@@ -138,7 +117,7 @@ const ROUTES = [
   ['A match that does not exist', `#/match/${'-'.repeat(19)}A`],
 ];
 
-/** C4: each online screen, and the way back from it. Starts and ends in the lobby. */
+/** C4: each online screen, and the way back from it. Starts in the lobby and ends on the start screen. */
 export async function tourOnlineScreens(check, page) {
   for (const [name, route] of ROUTES) {
     await goTo(page, route);
@@ -153,13 +132,26 @@ export async function tourOnlineScreens(check, page) {
   await page.waitForSelector('#btn-play');
 }
 
-/** C8: location.reload(), which signing in and out will use (PLAN §3.8), keeps the page and the player. */
+/**
+ * C8: location.reload(), with which signing in and out will end (PLAN §3.8), comes back to the
+ * same screen as the same player. Ends in the lobby.
+ */
 export async function checkReload(check, page, me) {
-  await page.evaluate(() => location.reload());
-  await page.waitForSelector('#btn-play');
-  await goOnline(page, 'the app after a reload');
-  check.fact('samePlayerAfterAReload', (await storedUid(page)) === me.uid && (await text(page, '#lobby-you')) === `You are ${me.name}`);
-  check.expect(check.facts.samePlayerAfterAReload, 'Another player after location.reload().');
+  await goTo(page, '#/account');
+  await opened(page);
+  await page.evaluate(() => {
+    window.__beforeTheReload = true;
+    location.reload();
+  });
+  await until('the page to reload', () => page.evaluate(() => window.__beforeTheReload === undefined && document.querySelector('#app')?.childElementCount > 0).catch(() => false), Boolean);
+  await opened(page);
+  const route = await hash(page);
+  await goTo(page, '#/lobby');
+  await until('the lobby', () => text(page, '#lobby-connection'), (t) => t === 'Connected', 30_000);
+  const same = (await storedUid(page)) === me.uid && (await text(page, '#lobby-you')) === `You are ${me.name}`;
+  check.fact('afterAReload', { samePlayer: same, sameScreen: route === '#/account' });
+  check.expect(same, 'Another player after location.reload().');
+  check.expect(route === '#/account', `location.reload() on #/account leads to ${route}.`);
 }
 
 /**
@@ -168,9 +160,7 @@ export async function checkReload(check, page, me) {
  * what is not written yet. Reads the profile's own files.
  */
 export async function untilOnDisk(check, desktop, me) {
-  const folder = join(desktop.profile, 'Local Storage', 'leveldb');
-  const written = () => readdirSync(folder).some((file) => readFileSync(join(folder, file)).includes(me.uid));
-  await until('the player on the disk', async () => written(), Boolean, 90_000);
+  await until('the player on the disk', async () => onDisk(desktop.profile, me.uid), Boolean, 90_000);
   check.measure('playerOnTheDiskAfterMs', Math.round(performance.now() - me.at));
   check.note('Electron writes what the app stores to the disk after 5 s, later at most once a minute, and always when the app closes normally. After a crash or '
     + 'a power cut the last minute can be missing: a guest or sign-in that is seconds old, Willow\'s last game. Cure, if wanted: session.flushStorageData() in electron/main.cjs.');

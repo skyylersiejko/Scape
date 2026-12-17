@@ -2,10 +2,11 @@
 // suites' scripted player through the screen. At the app's third turn it is closed and started
 // again, and has to find its way back. On the way, C4 looks at the match's screens.
 import { join } from 'node:path';
-import { openOpponent, serve } from './browser.mjs';
+import { openOpponent } from './browser.mjs';
 import { watchConsole } from './console-check.mjs';
 import { openSettings } from './page-checks.mjs';
 import { brokenPictures, goOnline, settled } from './screens.mjs';
+import { serveFiles } from './servers.mjs';
 import { APP } from './stage.mjs';
 import {
   LIMITS, awayShown, eventsOf, hash, isProblem, lobbyPhase, matchRoute, matchView, newSeat, playToTheEnd, press, rebuild, snapshot, text, until,
@@ -21,7 +22,7 @@ const ANCIENT = '.ancient-select-card[data-id="nest_of_swarm"]';
 export async function checkMatch({ backend, checks, desktops, ports, shot, versions }, app, profile, me) {
   const { C4, C5, C10 } = checks;
   let desktop = app;
-  const site = await serve(join(APP, 'dist'), ports.opponent);
+  const site = await serveFiles(join(APP, 'dist'), ports.opponent);
   let browser = null;
   try {
     browser = await openOpponent();
@@ -113,7 +114,8 @@ async function relaunch(check, { backend, desktops, profile, desktop, theirs, me
   check.fact('whileClosed', { stillInTheMatch: JSON.stringify(lock).includes(mid), opponentIsTold: true, matchPresence: presence?.on });
 
   const next = await desktops.start('back in the match', profile);
-  check.fact('opensOn', (await next.page.$('#btn-play-online')) ? 'the start screen' : await hash(next.page));
+  const start = await next.page.evaluate(() => document.querySelector('#app').textContent);
+  check.fact('opensOn', { screen: (await next.page.$('#btn-play-online')) ? 'the start screen' : await hash(next.page), mentionsTheMatch: /\bmatch\b/i.test(start) });
   const again = await goOnline(next.page, 'the app');
   const [mine] = await until('both in step', async () => [await matchView(next.page), await matchView(theirs)],
     ([x, y]) => x.session === 'playing' && x.seq === y.seq && x.turn === y.turn, 30_000);
@@ -127,8 +129,10 @@ async function relaunch(check, { backend, desktops, profile, desktop, theirs, me
   check.expect(again.uid === me.uid && mine.turn === me.uid, 'The app came back as somebody else.');
   check.expect(Number(mine.seq) >= Number(before.seq), `The match went back from move ${before.seq} to ${mine.seq}.`);
   await until('the opponent to see the app again', () => awayShown(theirs), (shown) => !shown, 15_000);
-  check.note('After a restart the app opens on the start screen. The player has to press Play Online to get back; their turn clock (30 s) and the '
-    + 'opponent\'s countdown to a win (90 s) run on until then, and nothing on the start screen says so.');
+  if (!check.facts.opensOn.mentionsTheMatch) {
+    check.note('After a restart the app opens on the start screen, and nothing there says that a match is waiting. The player has to press Play Online to get back; '
+      + `their turn clock (${LIMITS.turnShownMs / 1000} s) and the opponent's countdown to a win (${LIMITS.abandonMs / 1000} s) run on until then.`);
+  }
   return next;
 }
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Check, TITLES, differences, newChecks, table } from '../../tools/electron/lib/report.mjs';
+import { CannotRun } from '../../tools/electron/lib/stage.mjs';
 
 /** The report of the packaged-app check (tools/electron/lib/report.mjs): when a check passes, and when two runs agree. */
 
@@ -58,6 +59,12 @@ describe('part', () => {
     expect(result).toBeUndefined();
     expect(told).toBeInstanceOf(Error);
     expect(c.reason).toBe('Opening: no window');
+  });
+
+  it('lets an error through that says the check cannot do its work: that is no result', async () => {
+    const c = check();
+    await expect(c.part('Opening', async () => { throw new CannotRun('no Chrome'); })).rejects.toThrow('no Chrome');
+    expect(c.problems).toEqual([]);
   });
 });
 

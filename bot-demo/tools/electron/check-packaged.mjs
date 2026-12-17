@@ -133,6 +133,7 @@ async function main() {
     for (const group of groups) {
       console.log(`${group.name}: ${group.checks.join(' ')}…`);
       await group.run(run);
+      await desktops.stopAll(); // after a failed check, something may still be open
     }
   } finally {
     playersDeleted = await cleanUp();

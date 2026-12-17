@@ -3,13 +3,14 @@
 // on the same profile to see what it kept.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { APP, pictures } from './stage.mjs';
-import { addScreen } from './ways-back.mjs';
+import { onDisk } from './desktop.mjs';
 import { brokenPictures, goTo, settled } from './screens.mjs';
+import { silentServer } from './servers.mjs';
+import { APP, pictures } from './stage.mjs';
 import { hash, newSeat, playToTheEnd, press, sleep, text, until } from './suite.mjs';
+import { addScreen } from './ways-back.mjs';
 
 const WILLOW_MODEL_KEY = 'willow_ai_model_v1';
 const DIST = join(APP, 'dist');
@@ -65,22 +66,24 @@ export async function checkPictures(check, desktop) {
   check.expect(missing.length === 0, `The app does not hold ${missing.join(', ')} (names are case-sensitive in the package).`);
   check.expect(failed.length === 0, `These pictures do not load: ${failed.join(', ')}.`);
 
-  const fonts = await desktop.page.evaluate(() => {
+  const typefaces = await desktop.page.evaluate(async () => {
     const context = document.createElement('canvas').getContext('2d');
     const width = (family) => {
       context.font = `40px ${family}`;
       return context.measureText('SCAPE Willow 0123').width;
     };
-    return ['Press Start 2P', 'Share Tech Mono'].map((family) => ({
-      family,
-      ownShape: width(`"${family}", monospace`) !== width('monospace'),
-      webFont: [...document.fonts].some((face) => face.family.replace(/"/g, '') === family),
-    }));
+    const out = {};
+    for (const family of ['Press Start 2P', 'Share Tech Mono']) {
+      const loaded = await document.fonts.load(`40px "${family}"`).catch(() => []);
+      if (loaded.length > 0) out[family] = 'loaded by the page';
+      else out[family] = width(`"${family}", monospace`) === width('monospace') ? 'missing, the plain monospace font instead' : 'installed on this Mac';
+    }
+    return out;
   });
   await desktop.look();
   const outside = [...new Set(desktop.seen.requests.filter((r) => !r.ok).map((r) => new URL(r.url).host))];
-  check.fact('fontsFrom', outside);
-  check.fact('fontsWithoutNetwork', fonts.map((f) => `${f.family}: ${f.ownShape ? 'installed on this Mac' : 'the plain monospace font'}`));
+  check.fact('asksTheInternetFor', outside);
+  check.fact('typefacesWithoutNetwork', typefaces);
   if (outside.includes('fonts.googleapis.com')) {
     check.note('Both typefaces (Press Start 2P, Share Tech Mono) come from fonts.googleapis.com (src/style.css line 1). The check lets nothing out, '
       + 'so it saw what a player without internet sees: the plain monospace font. The real fonts were not loaded here.');
@@ -93,30 +96,17 @@ export async function checkPictures(check, desktop) {
  * network, the first Play Online ends on a message, which needs a way back too.
  */
 export async function checkBadNetwork({ C3, C4 }, desktops, port, beforeClosing) {
-  const sockets = new Set();
-  const server = createServer((socket) => {
-    sockets.add(socket);
-    socket.on('error', () => {});
-    socket.on('close', () => sockets.delete(socket));
-  });
-  await new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(port, '127.0.0.1', resolve);
-  });
-  const hangUp = () => {
-    for (const socket of sockets) socket.destroy();
-    server.close();
-  };
+  const fonts = await silentServer(port);
   try {
     const waited = 5_000;
     const desktop = await desktops.start('bad network', desktops.profile('bad-network'), {
-      allow: [], redirect: { 'fonts.googleapis.com:443': `127.0.0.1:${port}` }, hidden: true, waitForStart: false,
+      allow: [], redirect: { 'fonts.googleapis.com:443': fonts.address }, hidden: true, waitForStart: false,
     });
-    await until('the app to ask for the fonts', async () => sockets.size, (n) => n > 0, 15_000);
+    await until('the app to ask for the fonts', async () => fonts.connections(), (n) => n > 0, 15_000);
     await sleep(waited);
     const shownWhileWaiting = (await desktop.page.$('#btn-play')) !== null;
     const from = performance.now();
-    hangUp();
+    fonts.close();
     await desktop.page.waitForSelector('#btn-play', { timeout: 15_000 });
     C3.fact('opensWhileTheFontServerIsSilent', shownWhileWaiting);
     C3.measure('silentFontServer', { emptyForMs: waited, shownAfterHangingUpMs: Math.round(performance.now() - from) });
@@ -135,7 +125,7 @@ export async function checkBadNetwork({ C3, C4 }, desktops, port, beforeClosing)
     await beforeClosing(desktop);
     await desktop.quit();
   } finally {
-    hangUp();
+    fonts.close();
   }
 }
 
@@ -356,14 +346,19 @@ export async function checkSecondCopy(check, desktops, first, beforeClosing) {
   const second = await desktops.start('second copy', first.profile, { hidden: true });
   const got = await second.page.evaluate(async (key) => {
     new BroadcastChannel('scape-check').postMessage('hello');
+    localStorage.setItem('scape-check', 'stored by the second copy');
     return {
       knowsWillowsMemory: localStorage.getItem(key) !== null,
       keepsTheLock: await navigator.locks.request('scape-check', { ifAvailable: true }, (lock) => lock === null),
     };
   }, WILLOW_MODEL_KEY);
   await beforeClosing(second);
-  await second.quit();
-  check.fact('secondCopy', { ...got, isHeard: (await first.page.evaluate(() => window.__heard)) > 0 });
+  await second.quit(); // closing writes everything that is ever going to be written
+  check.fact('secondCopy', {
+    ...got,
+    isHeard: (await first.page.evaluate(() => window.__heard)) > 0,
+    whatItStoresIsKept: onDisk(first.profile, 'stored by the second copy'),
+  });
   if (!got.knowsWillowsMemory || !got.keepsTheLock) {
     check.note('A second copy of the app, opened while the first one runs, starts as if it were new: no Willow memory, another guest, and what it stores is '
       + 'gone when it closes. Locks and channels do not reach from one copy to the other, so a guard against a second tab does not stop it. macOS brings '

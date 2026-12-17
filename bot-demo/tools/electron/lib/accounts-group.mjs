@@ -6,6 +6,7 @@
 // - The accounts screen, played as a player would. Until p1-accounts has built it, C7 is pending.
 import { join } from 'node:path';
 import { watchConsole } from './console-check.mjs';
+import { firstLine } from './report.mjs';
 import { goOnline, goTo, opened } from './screens.mjs';
 import { APP, sdkChunks } from './stage.mjs';
 import { AUTH_USER_KEY, sleep, until } from './suite.mjs';
@@ -168,15 +169,20 @@ async function openAccount(page) {
  */
 async function send(page, what, { email, password }, done) {
   for (let round = 1; round <= 3; round += 1) {
-    const emails = page.locator('input[type="email"]:visible');
-    if (await emails.count()) await emails.first().fill(email);
-    for (const field of await page.locator('input[type="password"]:visible').all()) await field.fill(password);
-    for (const box of await page.locator('input[type="checkbox"]:visible').all()) await box.check();
-    await pressText(page, what);
+    try {
+      const emails = page.locator('input[type="email"]:visible');
+      if (await emails.count()) await emails.first().fill(email);
+      for (const field of await page.locator('input[type="password"]:visible').all()) await field.fill(password);
+      for (const box of await page.locator('input[type="checkbox"]:visible').all()) await box.check();
+      await pressText(page, what);
+    } catch (error) {
+      throw error instanceof CannotOperate ? error : new CannotOperate(`${firstLine(error)}.`);
+    }
     const user = await until(String(what), () => storedUser(page), (now) => Boolean(now && done(now)), 5_000).catch(() => null);
     if (user) return;
   }
-  throw new CannotOperate(`The form behind ${what} does not finish.`);
+  const says = await page.evaluate(() => document.querySelector('#app').innerText.replace(/\s+/g, ' ').slice(0, 300)).catch(() => '');
+  throw new CannotOperate(`The form behind ${what} does not finish; the screen says: "${says}".`);
 }
 
 async function pressText(page, what) {
