@@ -453,7 +453,7 @@ Pass an error callback too: it runs when a listener starts without permission, a
 | inbox refused | the account screen's message: this address can't be used, or another account uses it | emotes | the same |
 | muted | "You're muted until … (reason)", or "permanently" from `SANCTION_FOREVER` on | emotes | muted for DMs; requests still work |
 
-The rules see only the sign-in token. So call `getIdToken(true)` after the player has verified, and decide "verified" from the token's `email_verified` claim, not from `user.emailVerified`, which can be true while the token still says no (VERDICT-P1 B1).
+The rules see only the sign-in token. After the player has verified, refresh it as CONTRACT §4.11 says, and decide "verified" from the token's `email_verified` claim, not from `user.emailVerified`, which can be true while the token still says no (VERDICT-P1 B1).
 
 ### 6.7 Staff
 
