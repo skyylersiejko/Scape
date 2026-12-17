@@ -1,0 +1,365 @@
+// responseReasons: when auto-pass must stop. Every reason from a hand-built window, and
+// then the same window with one detail changed, where that reason is gone. What is listed
+// is all there is: every row checks the whole answer, in both seats.
+import { describe, expect, it } from 'vitest';
+import { responseReasons, type ResponseReason } from '../../src/game/legal';
+import { getPending } from '../../src/game/pending';
+import { STRANGER, other } from '../reducer/fixtures';
+import { ONLINE, SEATS, changed, idOf, position, times, type Spec } from './positions';
+
+interface Row {
+  when: string;
+  spec: Spec;
+  stop: ResponseReason[];
+  /** The same window but for this detail: [the detail, the change, what is left to stop for]. */
+  but: Array<[string, Spec, ResponseReason[]]>;
+}
+
+/** The opponent's Pondus on the stack: a window in which nothing can go wrong. */
+const QUIET: Spec = { stack: [['opp', 'pondus']] };
+/** The same on my own turn, with my own Pondus. */
+const MY_TURN: Spec = { turn: 'me', stack: [['me', 'pondus']] };
+/** The opponent's Pondus attacks me. */
+const ATTACKED: Spec = { opp: { field: ['pondus'] }, attackers: ['pondus'] };
+
+const ROWS: Record<ResponseReason, Row[]> = {
+  spell: [
+    {
+      when: 'a spell I can pay for',
+      spec: { ...QUIET, me: { wp: 3, hand: ['spike'] } },
+      stop: ['spell'],
+      but: [
+        ['one WP short', { me: { wp: 2 } }, []],
+        ['it is in the yard', { me: { hand: [], yard: ['spike'] } }, []],
+        ['it is a being, and not my turn', { me: { hand: ['insect'], field: ['landscape'] } }, []],
+      ],
+    },
+    {
+      when: 'any spell counts, also a Cancel with nothing to cancel',
+      spec: { at: 'pre-damage', me: { hand: ['cancel'] } },
+      stop: ['spell'],
+      but: [['2 WP', { me: { wp: 2 } }, []]],
+    },
+    {
+      when: 'the tenth landscape, which wins at once',
+      spec: { ...MY_TURN, me: { field: times(9, 'landscape'), hand: ['landscape'] } },
+      stop: ['spell'],
+      but: [
+        ['it would be the ninth', { me: { field: times(8, 'landscape') } }, []],
+        ["this turn's landscapes are played", { over: { p1LandscapesThisTurn: 3, p2LandscapesThisTurn: 3 } }, []],
+      ],
+    },
+    {
+      when: 'a being that would be the fifth card on the stack (STACK WAR: draw a card)',
+      spec: { turn: 'me', stack: times(4, 'insect').map(x => ['me', x] as const), me: { field: ['landscape'], hand: ['insect'] } },
+      stop: ['spell'],
+      but: [
+        ['it would be the fourth', { stack: times(3, 'insect').map(x => ['me', x] as const) }, []],
+        ['I cannot pay for it', { me: { field: ['landscape*'] } }, []],
+      ],
+    },
+  ],
+
+  spellAfterSacrifice: [
+    {
+      when: 'a Spike at 1 WP, with two landscapes to give up',
+      spec: { ...QUIET, me: { wp: 1, hand: ['spike'], field: ['landscape', 'landscape*'] } },
+      stop: ['spellAfterSacrifice'],
+      but: [
+        ['only one landscape', { me: { field: ['landscape'] } }, []],
+        ['3 WP: no sacrifice needed', { me: { wp: 3 } }, ['spell']],
+      ],
+    },
+    {
+      when: 'the landscape to give up is in the ritual zone',
+      spec: { ...QUIET, me: { wp: 2, hand: ['spike'], zone: ['landscape'] } },
+      stop: ['spellAfterSacrifice'],
+      but: [
+        ['the zone is empty', { me: { zone: [] } }, []],
+        ['it is my tenth: taking it back would win, so that is a reason by itself', { me: { field: times(9, 'landscape') } }, ['spellAfterSacrifice', 'ritualFires']],
+      ],
+    },
+  ],
+
+  ability: [
+    {
+      when: "an unused Ancient in a main phase, the opponent's too",
+      spec: { ...QUIET, me: { ancient: 'misty_isle' } },
+      stop: ['ability'],
+      but: [
+        ['it is used', { me: { ancient: 'misty_isle*' } }, []],
+        ['in combat', { at: 'pre-damage' }, []],
+        ['in the end step', { at: 'end' }, []],
+      ],
+    },
+    {
+      when: 'the fifth Field of Imagination at 0 WP, with a landscape to give up for the 1 WP it needs',
+      spec: {
+        ...QUIET, me: { wp: 0, ancient: 'field_of_imagination', field: ['landscape'] },
+        over: { p1FieldOfImaginationSacCount: 4, p2FieldOfImaginationSacCount: 4 },
+      },
+      stop: ['ability', 'danger'],
+      but: [['no landscape', { me: { field: [] } }, ['danger']]],
+    },
+  ],
+
+  ritualFires: [
+    {
+      when: 'a landscape in the ritual zone and one to add: Landscape Draw',
+      spec: { ...QUIET, me: { zone: ['landscape'], field: ['landscape'] } },
+      stop: ['ritualFires'],
+      but: [
+        ['none to add', { me: { field: [] } }, []],
+        ['both on the battlefield: that takes two moves', { me: { zone: [], field: ['landscape', 'landscape'] } }, []],
+      ],
+    },
+    {
+      when: 'a Wasp in the ritual zone and one to add: Flock Control',
+      spec: { ...QUIET, me: { zone: ['wasp'], field: ['wasp'] } },
+      stop: ['ritualFires'],
+      but: [['a Merfolk to add', { me: { field: ['merfolk'] } }, []]],
+    },
+    {
+      when: 'a Cancel I cannot cast, with five cards in my yard: Void Cancel',
+      spec: { ...QUIET, me: { wp: 2, hand: ['cancel'], yard: times(5, 'insect') } },
+      stop: ['ritualFires'],
+      but: [['four cards', { me: { yard: times(4, 'insect') } }, []]],
+    },
+  ],
+
+  block: [
+    {
+      when: 'a being that can block',
+      spec: { ...ATTACKED, at: 'blocks', me: { field: ['merfolk'] } },
+      stop: ['block'],
+      but: [
+        ['it is tapped', { me: { field: ['merfolk*'] } }, []],
+        ['the attacker flies', { opp: { field: ['wasp'] }, attackers: ['wasp'] }, []],
+        ['it blocks that attacker already', { blocks: [['merfolk', 'pondus']] }, []],
+        ['the blocks are over', { at: 'pre-damage' }, []],
+      ],
+    },
+    {
+      when: 'a being that blocks one attacker and could block another',
+      spec: { at: 'blocks', me: { field: ['merfolk'] }, opp: { field: ['pondus', 'insect'] }, attackers: ['pondus', 'insect'], blocks: [['merfolk', 'pondus']] },
+      stop: ['block'],
+      but: [['the other does not attack', { attackers: ['pondus'] }, []]],
+    },
+    {
+      when: 'a Wasp that can come back from the ritual zone',
+      spec: { ...ATTACKED, at: 'blocks', me: { zone: ['wasp'] } },
+      stop: ['block'],
+      but: [['a landscape in the zone', { me: { zone: ['landscape'] } }, []]],
+    },
+    {
+      when: 'a tapped Wasp: in and out of the ritual zone untaps it',
+      spec: { ...ATTACKED, at: 'blocks', me: { field: ['wasp*'] } },
+      stop: ['block'],
+      but: [['the zone is taken by my tenth landscape: bringing that back wins', { me: { field: ['wasp*', ...times(9, 'landscape')], zone: ['landscape'] } }, ['ritualFires']]],
+    },
+  ],
+
+  combatSave: [
+    {
+      when: 'my Wasp blocks, and could hide in the ritual zone before the damage',
+      spec: { ...ATTACKED, at: 'pre-damage', me: { field: ['wasp'] }, blocks: [['wasp', 'pondus']] },
+      stop: ['combatSave', 'danger'],
+      but: [
+        ['it does not block', { blocks: [] }, []],
+        ['a Merfolk blocks: it fits no ritual', { me: { field: ['merfolk'] }, blocks: [['merfolk', 'pondus']] }, []],
+      ],
+    },
+    {
+      when: 'my Wasp attacks, and a landscape has to leave the ritual zone for it first',
+      spec: { turn: 'me', at: 'pre-damage', me: { field: ['wasp'], zone: ['landscape'] }, opp: { field: ['pondus'] }, attackers: ['wasp'] },
+      stop: ['combatSave', 'danger'],
+      but: [['it stays home', { attackers: [] }, []]],
+    },
+    {
+      when: 'a card cast while the attacker chooses the damage: my last chance before it',
+      spec: { ...ATTACKED, at: 'pre-damage', me: { field: ['wasp'] }, blocks: [['wasp', 'pondus']], stack: [['opp', 'ignite']], over: { pendingDamageChoice: true } },
+      stop: ['combatSave', 'danger'],
+      but: [['before the choice: another window comes first', { over: { pendingDamageChoice: false } }, []]],
+    },
+  ],
+
+  danger: [
+    {
+      when: 'a lethal Ignite, and a landscape that would save me',
+      spec: { me: { wp: 2, field: ['landscape'] }, stack: [['opp', 'ignite']] },
+      stop: ['danger'],
+      but: [
+        ['one WP more', { me: { wp: 3 } }, []],
+        ['nothing can save me: still my call', { me: { field: [] } }, ['danger']],
+      ],
+    },
+    {
+      when: 'my own Ignite is about to win',
+      spec: { turn: 'me', opp: { wp: 2 }, stack: [['me', 'ignite']] },
+      stop: ['danger'],
+      but: [
+        ['the opponent has one WP more', { opp: { wp: 3 } }, []],
+        ['the opponent could still strike a final blow: it looks the same to me', { opp: { hand: ['ignite'], field: ['landscape'] } }, ['danger']],
+      ],
+    },
+    {
+      when: 'I have paid my last WP, and lose when the stack has resolved',
+      spec: { ...QUIET, me: { wp: 0 } },
+      stop: ['danger'],
+      but: [['1 WP', { me: { wp: 1 } }, []]],
+    },
+    {
+      when: 'combat damage that is lethal only when it is multiplied',
+      spec: { at: 'pre-damage', me: { wp: 12, field: ['landscape'] }, opp: { field: ['pondus', 'cephalodon'] }, attackers: ['pondus', 'cephalodon'] },
+      stop: ['danger'],
+      but: [['one WP more', { me: { wp: 13 } }, []]],
+    },
+    {
+      when: 'a Spike at my Wasp, which could hide in the ritual zone',
+      spec: { me: { field: ['wasp'] }, stack: [['opp', 'spike', 'wasp']] },
+      stop: ['danger'],
+      but: [
+        ['at my Merfolk, which fits no ritual', { me: { field: ['merfolk'] }, stack: [['opp', 'spike', 'merfolk']] }, []],
+        ['the Wasp hides there already', { me: { field: [], zone: ['wasp'] } }, []],
+        ['a Cancel of mine is on top of it', { stack: [['opp', 'spike', 'wasp'], ['me', 'cancel']] }, []],
+      ],
+    },
+    {
+      when: 'Flame Wave (Ignite, Ignite, Grow) is about to take a landscape I could give up myself',
+      spec: { me: { field: ['landscape'] }, stack: [['opp', 'ignite'], ['opp', 'ignite'], ['opp', 'grow']] },
+      stop: ['danger'],
+      but: [['no second Ignite', { stack: [['opp', 'ignite'], ['opp', 'grow']] }, []]],
+    },
+    {
+      when: "with one more card in my yard, my Cancel would exile the opponent's",
+      spec: { turn: 'me', me: { field: ['landscape'], yard: times(3, 'insect') }, opp: { yard: ['insect'] }, stack: [['opp', 'ignite'], ['me', 'cancel']] },
+      stop: ['danger'],
+      but: [
+        ['an Ancient will do as well', { me: { field: [], ancient: 'misty_isle*' } }, ['danger']],
+        ['two cards more are missing', { me: { yard: times(2, 'insect') } }, []],
+        ['the opponent has none to exile', { opp: { yard: [] } }, []],
+      ],
+    },
+    {
+      when: 'Flock Control would take the attacker before it deals its damage',
+      spec: { ...ATTACKED, at: 'pre-damage', me: { field: ['wasp', 'wasp'] } },
+      stop: ['danger'],
+      but: [
+        ['one Wasp', { me: { field: ['wasp'] } }, []],
+        ['the being does not attack, so it can be taken later', { attackers: [] }, []],
+      ],
+    },
+    {
+      when: "the opponent's next move could be a Smoldering Volcano that finishes me, and a landscape would save me",
+      spec: { ...QUIET, me: { wp: 3, field: ['landscape'] }, opp: { ancient: 'smoldering_volcano' } },
+      stop: ['danger'],
+      but: [
+        ['one WP more', { me: { wp: 4 } }, []],
+        ['it is used', { opp: { ancient: 'smoldering_volcano*' } }, []],
+        ['it is another Ancient', { opp: { ancient: 'misty_isle' } }, []],
+        ['nothing to give up', { me: { field: [] } }, []],
+        ['on my own turn, with my card on the stack', MY_TURN, ['danger']],
+        ['in the draw step: no window of mine comes before the main phase', { at: 'draw' }, ['danger']],
+        ['in the end step: my turn comes first', { at: 'end' }, []],
+      ],
+    },
+    {
+      when: "the opponent's next move could be an Ignite studied from the yard",
+      spec: { stack: [['opp', 'cancel']], me: { wp: 2, field: ['landscape'] }, opp: { yard: ['ignite'], field: ['merfolk'] } },
+      stop: ['danger'],
+      but: [
+        ['one WP more', { me: { wp: 3 } }, []],
+        ['no card to give up for it', { opp: { field: [] } }, []],
+        ['the card on the stack will do', { ...QUIET, opp: { field: [] } }, ['danger']],
+        ['on my own turn', MY_TURN, []],
+      ],
+    },
+    {
+      when: "the opponent's next move could be a ritual Ignite whose target is still open",
+      spec: { ...QUIET, me: { wp: 3, field: ['landscape'] }, ritualOf: ['opp', 'Ignite Surge'] },
+      stop: ['danger'],
+      but: [['one WP more', { me: { wp: 4 } }, []]],
+    },
+  ],
+
+  decision: [
+    {
+      when: 'a new Ancient to choose, after Grow',
+      spec: { ...QUIET, me: { needsNewAncient: true } },
+      stop: ['decision'],
+      but: [["the opponent's to choose", { me: { needsNewAncient: false }, opp: { needsNewAncient: true } }, []]],
+    },
+    {
+      when: "a ritual's target to choose",
+      spec: { ...QUIET, opp: { field: ['pondus'] }, ritualOf: 'me' },
+      stop: ['decision'],
+      but: [["the opponent's to choose", { ritualOf: 'opp' }, []]],
+    },
+    {
+      when: "a ritual's message has just come up",
+      spec: { ...QUIET, over: { pendingRitualPopup: 'STACK WAR' } },
+      stop: ['decision'],
+      but: [['it is gone', { over: { pendingRitualPopup: undefined } }, []]],
+    },
+  ],
+};
+
+describe.each(SEATS)('responseReasons for %s', (_, me) => {
+  const reasons = (spec: Spec): ResponseReason[] => responseReasons(position(spec, me), me, ONLINE);
+
+  describe.each(Object.entries(ROWS).flatMap(([reason, rows]) => rows.map(row => [reason, row.when, row] as const)))('%s: %s', (reason, _when, { spec, stop, but }) => {
+    it('stops', () => {
+      expect(stop).toContain(reason);
+      expect(reasons(spec)).toEqual(stop);
+    });
+
+    it.each(but)('but: %s', (_detail, change, want) => {
+      expect(reasons(changed(spec, change))).toEqual(want);
+    });
+  });
+
+  it.each<[string, Spec]>([
+    ['stack', QUIET],
+    ['stack', MY_TURN],
+    ['stack', { at: 'pre-damage', stack: [['opp', 'ignite']] }],
+    ['predamage', { at: 'pre-damage' }],
+    ['predamage', { at: 'pre-damage', turn: 'me' }],
+    ['respond', {}],
+    ['respond', { at: 'end' }],
+    ['blocks', { ...ATTACKED, at: 'blocks' }],
+  ])('nothing to stop for with an empty hand and nothing in play: %s', (kind, spec) => {
+    const s = position(spec, me);
+    expect(getPending(s)).toEqual({ kind, actors: [me] });
+    expect(responseReasons(s, me, ONLINE)).toEqual([]);
+    // Nor with what can be done just as well later: landscapes to give up, a Wasp to park, a being to play.
+    const later: Spec = { me: { field: ['landscape', 'landscape', ...(kind === 'blocks' ? [] : ['wasp', 'merfolk'])], hand: ['landscape', 'insect', 'pondus'] } };
+    expect(reasons(changed(spec, later))).toEqual([]);
+  });
+
+  it.each<[string, Spec]>([
+    ['main', { turn: 'me' }],
+    ['main', { turn: 'me', at: 'attackers', me: { field: ['merfolk'] } }],
+    ['early', { turn: 'me', at: 'draw' }],
+    ['damageChoice', { turn: 'me', at: 'pre-damage', me: { field: ['pondus'] }, attackers: ['pondus'], over: { pendingDamageChoice: true } }],
+    ['discard', { ...QUIET, discard: 'me', me: { hand: ['insect'] } }],
+    ['pregame', { over: { started: false } }],
+  ])('every other wait is a decision: %s', (kind, spec) => {
+    const s = position(spec, me);
+    expect(getPending(s)!.kind).toBe(kind);
+    expect(responseReasons(s, me, ONLINE)).toEqual(['decision']);
+  });
+
+  it('a window that is not mine, a stranger and a finished game are a decision too: empty means "pass for me"', () => {
+    const s = position({ ...QUIET, holder: 'opp' }, me);
+    expect(responseReasons(s, me, ONLINE)).toEqual(['decision']);
+    expect(responseReasons(s, other(me), ONLINE)).toEqual([]);
+    expect(responseReasons(s, STRANGER, ONLINE)).toEqual(['decision']);
+    expect(responseReasons(position({ ...QUIET, over: { winner: me } }, me), me, ONLINE)).toEqual(['decision']);
+  });
+
+  it('a Spike that hits my other two of a kind: the Wasp it is aimed at is the one that is safe', () => {
+    const s = position({ me: { field: ['wasp', 'wasp', 'wasp'] }, stack: [['opp', 'spike', 'wasp#2']] }, me);
+    expect(s.stack[0].target).toBe(idOf(s, me, 'wasp#2'));
+    expect(responseReasons(s, me, ONLINE)).toEqual(['danger']);
+  });
+});

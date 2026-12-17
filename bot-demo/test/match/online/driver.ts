@@ -11,6 +11,14 @@ import { applyAction } from '../../../src/game/reducer';
 import { getOpponentState, getPlayerState } from '../../../src/game/engine';
 import { CARD_DEFS, ANCIENTS } from '../../../src/game/constants';
 
+// Every legal action and the reasons to stop are the game's own (src/game/legal.ts), given
+// here for tests that want them. The driver keeps its shorter list in its own order: seeded
+// games replay the choices it makes from it. So the game's legalActions has another name here.
+export {
+  enumerateActions, hasNonPassAction, legalActions as everyLegalAction, legalActionsForCard, projectWindow, responseReasons,
+} from '../../../src/game/legal';
+export type { LegalCtx, ResponseReason } from '../../../src/game/legal';
+
 /** A small seeded generator (mulberry32) for the driver's own choices. */
 export function seededRandom(seed: number): () => number {
   let a = seed >>> 0;
