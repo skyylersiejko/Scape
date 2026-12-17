@@ -9,5 +9,4 @@
 // Disputes
 
 // Top 100
-
-export {};
+export { top100Tab } from './top100/Top100Tab';

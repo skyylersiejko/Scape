@@ -79,3 +79,51 @@
   .lb-table { font-size: 13px; }
   .lb-table th, .lb-table td { padding-left: 4px; padding-right: 4px; }
 }
+
+/* ── The staff's Top 100 tab, inside #admin-tab ───────────────────────────────── */
+
+.t100 { display: flex; flex-direction: column; gap: 14px; max-width: 960px; font-size: 14px; line-height: 1.5; }
+.t100 h2 { font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.t100 h3 { font-size: 10px; line-height: 1.6; margin-bottom: 8px; }
+.t100 button { min-height: 44px; font-size: 12px; }
+.t100 :is(button, a, input):focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.t100-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.t100-head h2 { flex: 1; }
+.t100-as-of, .t100-intro, .t100-dim { color: var(--text-dim); font-size: 13px; }
+.t100-as-of:empty, .t100-status:empty, .t100-result:empty { display: none; }
+.t100-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.t100-table { width: 100%; border-collapse: collapse; }
+.t100-table th { padding: 6px 8px; border-bottom: 2px solid var(--border); color: var(--text-dim); font-size: 11px; font-weight: normal; letter-spacing: 1px; text-align: left; text-transform: uppercase; }
+.t100-table td { height: 40px; padding: 2px 8px; border-bottom: 1px solid var(--bg3); vertical-align: middle; }
+.t100-table .t100-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.t100-player { max-width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.t100-open { padding: 4px 12px; }
+.t100-scroll { overflow-x: auto; }
+.t100-games td { height: 36px; }
+.t100-when { white-space: nowrap; color: var(--text-dim); }
+.t100-won td:nth-child(3) { color: var(--green); }
+.t100-lost td:nth-child(3) { color: var(--red); }
+.t100-back { align-self: flex-start; }
+.t100-who { display: flex; flex-direction: column; gap: 4px; }
+.t100-line { color: var(--purple-bright); }
+.t100-link { align-self: flex-start; color: var(--purple-bright); padding: 8px 0; }
+.t100-link:hover { color: var(--text); }
+.t100-part, .t100-ban { padding: 12px; border: 1px solid var(--border); background: var(--bg3); }
+.t100-warn { color: var(--gold); }
+.t100-warn::before { content: '! '; }
+.t100-ok { color: var(--green); }
+.t100-opponents { list-style: none; display: flex; flex-direction: column; gap: 2px; }
+.t100-form { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; max-width: 520px; }
+.t100-field { display: flex; flex-direction: column; gap: 6px; }
+.t100-label { font-size: 12px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 1px; }
+.t100 .t100-input { min-height: 44px; font-size: 16px; } /* 16px, or an iPhone zooms in */
+.t100 .t100-input:disabled { opacity: 0.5; }
+.t100-check { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
+.t100-check input { width: 20px; height: 20px; }
+.t100-form .btn-danger { align-self: flex-start; }
+.t100-result { margin-top: 10px; overflow-wrap: anywhere; }
+
+@media (max-width: 600px) {
+  .t100-table th, .t100-table td { padding-left: 4px; padding-right: 4px; }
+  .t100-player { max-width: 9em; }
+}
