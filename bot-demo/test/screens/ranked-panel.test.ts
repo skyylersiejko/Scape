@@ -11,7 +11,7 @@ import { RANK_TITLES, utcDay, type MatchMode } from '../../src/net/contract';
 import type { MatchmakingState } from '../../src/net/matchmaking';
 import { LobbyScreen } from '../../src/screens/LobbyScreen';
 import * as panelItems from '../../src/screens/lobby/panel-items';
-import { rankedPanel, stakesText, streakText, titleOf } from '../../src/screens/lobby/RankedPanel';
+import { rankedPanel, stakesOf, stakesText, streakText, titleOf } from '../../src/screens/lobby/RankedPanel';
 import { accountPanel } from '../../src/screens/lobby/AccountPanel';
 import { FakeWorld } from '../net/account-fakes';
 import { FakeMatchmaker, HOSTILE, MID, fakeContext, fakeOnline } from './lobby-fakes';
@@ -247,6 +247,8 @@ describe('words', () => {
   it('what is at stake', () => {
     expect(stakesText({ win: 19, lose: 13, placement: false })).toBe('Opponent found: win +19 / lose −13');
     expect(stakesText({ win: 19, lose: 13, placement: true })).toBe('Placement game: no rating change');
+    expect(stakesOf({ win: 13, lose: 19, placement: false })).toBe('win +13 / lose −19');
+    expect(stakesOf({ win: 13, lose: 19, placement: true })).toBe('Placement game: no rating change');
   });
 
   it('streaks', () => {

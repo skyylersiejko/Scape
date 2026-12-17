@@ -25,9 +25,14 @@ type Rating = Pick<RatingRow, 'r' | 'g' | 'w' | 'l' | 'st'>;
 
 const PLAY = 'Play Ranked';
 
+/** The stakes alone, "win +13 / lose −19" or "Placement game: no rating change", for any screen. */
+export function stakesOf(terms: RankedTerms): string {
+  return terms.placement ? 'Placement game: no rating change' : `win +${terms.win} / lose −${terms.lose}`;
+}
+
 /** What the lobby says the moment a ranked opponent is found. */
 export function stakesText(terms: RankedTerms): string {
-  return terms.placement ? 'Placement game: no rating change' : `Opponent found: win +${terms.win} / lose −${terms.lose}`;
+  return terms.placement ? stakesOf(terms) : `Opponent found: ${stakesOf(terms)}`;
 }
 
 /** The band of config/titles with the highest `min` at or below `r`; "Provisional" during placement. */
