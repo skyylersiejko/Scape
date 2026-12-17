@@ -516,11 +516,13 @@ describe('a player who has left, with auto-pass on', () => {
     let passes = 0;
     let afk = 0;
     for (let seed = 1; seed <= 30; seed++) {
+      vi.setSystemTime(T0); // each match begins at T0, whatever the one before took
       const rand = seededRandom(seed);
       const pick = (at: number) => ({ d: ANCIENTS[Math.floor(rand() * ANCIENTS.length)], at });
       const start = buildStartState({
         mid: MID, meta: { a: A, b: B, at: T0 - 60_000 }, seed: seed.toString(16).padStart(32, '0'),
-        picks: { [A]: pick(T0 - 30_000), [B]: pick(T0 - 29_000) }, limits: TEST_LIMITS,
+        // The turn window starts at the later pick: 1 s before T0, as in a match that has just begun.
+        picks: { [A]: pick(T0 - 2_000), [B]: pick(T0 - 1_000) }, limits: TEST_LIMITS,
       });
       if (!start.ok) throw new Error(start.reason);
       const leaves = seed % 2 === 0 ? A : B;
