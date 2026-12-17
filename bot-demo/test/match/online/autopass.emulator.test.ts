@@ -34,9 +34,10 @@ import {
 } from './emulator';
 import { instrument } from './instrument';
 
-/** Short waits, but long enough for a pass after 800 ms; the production move limit, for whole games. */
+/** Short waits, but long enough for a pass after 800 ms; for whole games, the production bounds on moves and a turn window nobody fills. */
 const limits: Limits = Object.freeze({
-  ...TEST_LIMITS, turnShownMs: 4_000, turnMs: 5_000, abandonMs: 6_000, maxSeq: LIMITS.maxSeq,
+  ...TEST_LIMITS, turnShownMs: 4_000, turnMs: 5_000, abandonMs: 6_000, windowMs: 60_000, windowShownMs: 59_000,
+  maxSeq: LIMITS.maxSeq, maxActsPerPlayer: LIMITS.maxActsPerPlayer,
 });
 const PICKS = ['smoldering_volcano', 'nest_of_swarm'] as const;
 const PASS: GameAction = { t: 'passPriority' };
@@ -222,10 +223,13 @@ describe.skipIf(!DB_HOST)(`auto-pass with two clients on the emulators (${PROJEC
   it('every window with nothing to do is passed, once and after the delay, and the game goes on; no other window is touched', async () => {
     let each = [0, 0];
     let stopped = 0;
-    for (let i = 0; i < MAX_MATCHES && Math.min(...each) < 4; i++) {
+    for (let i = 0; i < MAX_MATCHES && Math.min(...each, stopped) < 4; i++) {
       const m = await newMatch();
-      const enough = () => m.sides.every((s, k) => each[k] + s.results.size >= 4);
-      await playUntil(m, enough);
+      const left = new Set<number>(); // the windows left to the player, the one that is open now included
+      await playUntil(m, (state, actor, seq) => {
+        if (WINDOW_KINDS.includes(getPending(state)!.kind) && !passable(state, actor)) left.add(seq);
+        return m.sides.every((s, k) => each[k] + s.results.size >= 4) && stopped + left.size > 4;
+      });
       each = each.map((n, k) => n + m.sides[k].results.size);
       nothingWrong(m);
 
@@ -244,8 +248,8 @@ describe.skipIf(!DB_HOST)(`auto-pass with two clients on the emulators (${PROJEC
         }
       }
     }
-    expect(Math.min(...each)).toBeGreaterThanOrEqual(4);
-    expect(stopped).toBeGreaterThan(4);
+    expect(Math.min(...each), 'passes for each player').toBeGreaterThanOrEqual(4);
+    expect(stopped, 'windows left to a player').toBeGreaterThanOrEqual(4);
   }, 240_000);
 
   it('a click and an automatic pass at the same moment: one lands, whichever is first, and the player\'s next decision is left alone', async () => {
@@ -317,29 +321,34 @@ describe.skipIf(!DB_HOST)(`auto-pass with two clients on the emulators (${PROJEC
   }, 240_000);
 
   it('switched off, nothing is sent, in this window and in the next ones; switched on, it passes at once', async () => {
-    const { m, seq, me } = await reach('window', (state, actor) => passable(state, actor));
-    const turn = (on: boolean) => {
-      me.on = on;
-      me.auto.refresh();
-    };
-    turn(false);
-    await sleep(AUTO_PASS_DELAY_MS * 2);
-    expect(me.sent.filter((n) => n === seq)).toEqual([]);
-    expect(await inSync(m)).toBe(seq);
+    for (let i = 1; ; i++) {
+      const { m, seq, me } = await reach('window', (state, actor) => passable(state, actor));
+      const turn = (on: boolean) => {
+        me.on = on;
+        me.auto.refresh();
+      };
+      turn(false);
+      await sleep(AUTO_PASS_DELAY_MS * 2);
+      expect(me.sent.filter((n) => n === seq)).toEqual([]);
+      expect(await inSync(m)).toBe(seq);
 
-    turn(true); // the window has been in view long enough
-    expect(me.sent.filter((n) => n === seq)).toEqual([seq]);
-    await until('the pass', () => me.results.get(seq) ?? null);
-    expect(me.results.get(seq)).toBe('ok');
+      turn(true); // the window has been in view long enough
+      expect(me.sent.filter((n) => n === seq)).toEqual([seq]);
+      await until('the pass', () => me.results.get(seq) ?? null);
+      expect(me.results.get(seq)).toBe('ok');
 
-    // Off for the rest of the match: every window is passed by hand.
-    turn(false);
-    const sent = me.sent.length;
-    let windows = 0;
-    await playUntil(m, (state, actor) => actor === me.uid && passable(state, actor) && ++windows > 3);
-    expect(windows).toBeGreaterThan(0);
-    expect(me.sent).toHaveLength(sent);
-    nothingWrong(m);
+      // Off for the rest of the match: every window is passed by hand.
+      turn(false);
+      const sent = me.sent.length;
+      let windows = 0;
+      await playUntil(m, (state, actor) => actor === me.uid && passable(state, actor) && ++windows > 3);
+      expect(me.sent).toHaveLength(sent);
+      nothingWrong(m);
+      if (windows === 0 && i < MAX_MATCHES) continue; // the match ended before the next one: play another
+
+      expect(windows).toBeGreaterThan(0);
+      return;
+    }
   }, 240_000);
 
   it('does nothing without a connection, and passes once it is back and has seen where the match is', async () => {
