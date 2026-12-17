@@ -7,7 +7,7 @@ Part of protocol version 2. Written Thu 17 Dec 2026 by the `social-contract` age
 | Code | `bot-demo/src/net/social-contract.ts` (paths, ring sizes, vocabularies, value shapes, update builders) |
 | Tests | `bot-demo/test/contract/social-contract.test.ts` (behaviour), `bot-demo/test/contract/social-doc-sync.test.ts` (keeps the machine-readable tables below equal to the code) |
 | Rules | `bot-demo/tools/rules/lib/{social,chat,mod}.mjs`, generated into `database.rules.json`; the shared macros are in `lib/expr.mjs` |
-| Rules evidence | The Phase 1 rules spike, `bot-demo/tools/rules/spike-p1/VERDICT-P1.md` ("VERDICT-P1"), items A4, A8, A10, A13 and B4 (§10) |
+| Rules evidence | The Phase 1 rules spike, `bot-demo/tools/rules/spike-p1/VERDICT-P1.md` ("VERDICT-P1"), items A4, A8, A10, A12, A13 and B4 (§10) |
 | Companion | `docs/multiplayer/CONTRACT.md` holds accounts, ranked play, matches, disputes (`mod/disputes`) and `/config`. Its §1 (how the rules language behaves) and §2 (uids, match ids, usernames) apply here too, and so do its words **root** (the database before the update) and **NR** (the database after the whole update). |
 | Precedence | For the paths below this document wins over the plan's drafts. Change it together with the code (§9). |
 
@@ -143,7 +143,8 @@ Every write needs `auth != null`. Every `at` is written with `serverTimestamp()`
 **Checks sit on the row.** A *row* is one object of the table below as it will be after the update, for example the whole of `chat/g/m/{slot}`. A client can write a row field by field, and a field's own `.validate` runs only when that field is written: a check that sits on `by` alone never sees a write that leaves `by` out and so keeps the old author (CONTRACT §1). Therefore:
 
 - **In any row that can be overwritten, identity, time and permission are checked on the row, never only on a field.** The row's own `.write` and `.validate` run for every write at or below it. Overwritable rows are the heads and slots of the rings, rate rows, blocks, preferences, mutes and ranked bans. The others are created once, so all their fields are new.
-- The required fields are checked on the row too (`hasChildren`), so nobody can delete a single field, for example the `d` of a rate row to start its count again.
+- **Every row requires its fields on the row** (`newData.hasChildren([...])` with all fields that have no `?`). Without that a row takes a bare value in place of the object, such as a 5,000-character string, and single fields could be deleted, for example the `d` of a rate row to start its count again.
+- A part with its own write rule (`mod/reports/{id}/done`) is refused by name in the rule of the row around it, because a parent's `.write` covers everything below it.
 - Conditions below that name a field (`by === auth.uid`) mean that field of the finished row.
 - Clients write whole rows. The builders of §5 do, and nothing here needs a write to a single field.
 
@@ -282,7 +283,7 @@ One thread per friend pair, with head `{s, by, at}` and messages `{s, by, t, at}
 - **What a block does in the rules:** it refuses friend requests in both directions (§4.6), the blocked player's in-match messages to the blocker (§4.4), and pairing the two in casual and ranked (CONTRACT, `matches/{mid}/meta`). `blockUpdate()` also ends the friendship, which stops DMs.
 - **What it doesn't do:** the lobby is shared, so the blocker's own client hides the blocked player's posts. The rules don't force the unfriending either; a client that leaves it out keeps its own friend.
 
-**Preferences** = `{frOff: boolean}`: `true` means nobody may send this player friend requests. Written, deleted and read by the owner only, guests included, without a stamp; missing means `false`.
+**Preferences** = `{frOff: boolean}`, with `frOff` required on the row: `true` means nobody may send this player friend requests. Written, deleted and read by the owner only, guests included, without a stamp; missing means `false`.
 
 ### 4.8 `mod/s/{uid}` and `mod/rb/{uid}`: mutes and ranked bans
 
@@ -494,14 +495,16 @@ Answers of the rules spike (VERDICT-P1, database emulator v4.11.2) that this con
 | A4 | **Yes.** `limitToLast` in a read rule works for every list of this area: `get()`, live listeners, child events and `endAt` paging. No limit, a larger limit, `limitToFirst` and any other order are refused. | Lists are read newest first with `limitToLast`, without negated sort keys. Every queried node needs its `.indexOn`: without it `get()` fails, and a live listener downloads the whole node. |
 | A8 | **Yes.** `'k' + (s % size)` gives the right slot for every `s` and every ring size used here, and `'g' + s` stays plain digits, up to the largest safe integer. String `<` compares as in JavaScript. | Slot keys and deletion log ids as written. The head doesn't carry a slot index. The DM rule compares the two ids. |
 | A10 | **Three parts yes, one no.** Yes: a delete lands only with its exact log entry, staff can close a report after its evidence was overwritten, and the newest message can't be changed. **No:** overwriting a slot does not clear it. Written field by field, it keeps every field left out. With the checks on the fields, as the plan had them, one player's text appeared under another's name in the lobby, in a match and in DMs, and a report that quoted it passed. | Identity, time and permission are checked on the row (§4). With that, every variant is refused. The plan's fallback (refusing an old badge) is not enough. |
+| A12 | Two holes next to its question. **An object that requires no field takes a bare string of any length,** as the planned `prefs/{uid}` did. And a parent's `.write` covers a child that has its own. | Every row requires its fields, `prefs/{uid}` too, and `done` is refused when a report is filed (§4). |
 | A13 | **The planned one-line regex and its fallback don't compile; a replacement works.** A rules regex has no `\s`. `\n`, `\x1f` and `\u0000` compile but mean plain letters, so `[^\u0000-\u001f]` refuses ordinary letters and lets line breaks through. `.length` counts UTF-16 units like JavaScript. | `TEXT_RE` is the replacement, character for character (§2). Controls never get in, so `limits/lobbySoftDay` keeps its planned value. |
 | B4 | **Open.** Does changing `flags/chatRead` also stop listeners that are already attached, or only new reads? | Until it is answered, count on new reads only: an immediate stop for everyone would need a rules deploy. |
 
-**The whole contract on the emulator (17 Dec, scratch runs).** Every builder of §5, and the log-writing builders of `contract.ts`, ran against rules that follow §4: the spike's stubs of all Phase 1 modules with the checks on the row, plus the demands that this document adds to the plan. All 251 checks came out as written here: 143 writes and reads accepted, 101 refused, 7 stored values compared. In a second run, 32 attempts to delete or edit part of a row (a head, a rate row, someone's message, a mute, a report, a log entry, half of a friendship) were all refused. What this document adds to the plan:
+**The whole contract on the emulator (17 Dec, scratch runs).** Every builder of §5, and the log-writing builders of `contract.ts`, ran against rules that follow §4: the spike's stubs of all Phase 1 modules with the checks on the row, plus the demands that this document adds to the plan. All 641 checks came out as written here: 143 writes and reads accepted, 491 refused, 7 stored values compared. Among the refusals, every row of 23 kinds of update was tried as a bare value, with an extra field, without each of its required fields, with a client clock and under another writer. In a second run, 32 attempts to delete or edit part of a row (a head, a rate row, someone's message, a mute, a report, a log entry, half of a friendship) were all refused. What this document adds to the plan:
 
 | Demand | Without it |
 |---|---|
 | Identity, time and permission are checked on the row (§4, found by the spike) | A player's words appear under another player's name, and a report quotes them as evidence. |
+| Every row requires its fields (§4; the spike found it for `prefs/{uid}`) | A row takes a string of any length in place of the object. |
 | Accepting uses up the requests between the two (§4.6) | A kept request renews a friendship later, without asking again. |
 | A report carries no evidence field of another kind (§4.9) | A report can show staff a quote that nobody checked. |
 | A log entry needs its act, with equal values and no other field (§4.10) | Staff can log a mute that never happened, or with another reason. |
