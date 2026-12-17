@@ -464,6 +464,9 @@ describe('emails', () => {
     expect(await problem(me.forgotPassword(EMAIL))).toBe('offline');
     world.fail('sendPasswordResetEmail', authError('auth/too-many-requests'));
     expect(await problem(me.forgotPassword(EMAIL))).toBe('too-many');
+    // The free plan sends 1,000 verification and 150 password emails a day: "wait a few minutes" would be wrong.
+    world.fail('sendPasswordResetEmail', authError('auth/quota-exceeded'));
+    expect(await problem(me.forgotPassword(EMAIL))).toBe('quota');
     expect(me.mailWait('reset')).toBe(0);
   });
 });

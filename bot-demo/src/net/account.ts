@@ -331,6 +331,7 @@ const PROBLEMS = {
   'wrong-login': 'That email and password do not match a Scape account. Check both, or use "Forgot your password?".',
   disabled: 'This account has been switched off. You can still play as a guest.',
   'too-many': 'Too many tries. Wait a few minutes, then try again.',
+  quota: 'Scape has reached a limit for today. Try again later, tomorrow at the latest.',
   'mail-wait': 'An email is on its way. You can send another one in a minute.',
   offline: 'No connection. Check your internet and try again.',
   'match-running': 'You are in a match. Finish or concede it first.',
@@ -365,7 +366,7 @@ const AUTH_CODES: Readonly<Record<string, AccountProblem>> = {
   'auth/user-not-found': 'wrong-login',
   'auth/user-disabled': 'disabled',
   'auth/too-many-requests': 'too-many',
-  'auth/quota-exceeded': 'too-many',
+  'auth/quota-exceeded': 'quota', // the project's emails of the day, above all
   'auth/network-request-failed': 'offline',
   'auth/user-token-expired': 'changed', // the SDK signs the user out, and auth.ts loads the page again
 };
