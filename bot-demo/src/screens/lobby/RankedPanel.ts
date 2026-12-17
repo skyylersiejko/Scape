@@ -14,10 +14,11 @@ import '../../styles/ranked.css';
 import type { Route } from '../../main';
 import { watchActiveMatch } from '../../match/online/rejoin';
 import { watchMissing, type Missing } from '../../net/account';
-import { configOf, type ClientConfig } from '../../net/config';
+import { configOf } from '../../net/config';
 import { ratingPath, type RatingRow } from '../../net/contract';
 import type { RankedTerms } from '../../net/matchmaking';
 import { el } from '../../ui/dom';
+import { titleOf } from '../../ui/titles';
 import type { LobbyPanel, LobbyPanelContext } from './panels';
 
 /** What the card shows of ratings/{me}. */
@@ -33,16 +34,6 @@ export function stakesOf(terms: RankedTerms): string {
 /** What the lobby says the moment a ranked opponent is found. */
 export function stakesText(terms: RankedTerms): string {
   return terms.placement ? stakesOf(terms) : `Opponent found: ${stakesOf(terms)}`;
-}
-
-/** The band of config/titles with the highest `min` at or below `r`; "Provisional" during placement. */
-export function titleOf(config: ClientConfig, rating: Pick<Rating, 'r' | 'g'>): string {
-  if (config.elo && rating.g < config.elo.place) return 'Provisional';
-  let best: { min: number; name: string } | null = null;
-  for (const title of Object.values(config.titles)) {
-    if (title.min <= rating.r && (best === null || title.min > best.min)) best = title;
-  }
-  return best?.name ?? '';
 }
 
 /** "3 wins in a row", "Lost the last game"; '' before the first game. */
@@ -91,13 +82,22 @@ export const rankedPanel: LobbyPanel = {
     }, PLAY);
     const note = el('p', { class: 'ranked-note', attrs: { id: 'lobby-ranked-note', 'aria-live': 'polite' } });
     const error = el('p', { class: 'ranked-error', attrs: { id: 'lobby-ranked-error', role: 'alert' } });
+    const board = el('a', {
+      class: 'ranked-board-link',
+      attrs: { id: 'lobby-ranked-board', href: '#/leaderboard' },
+      on: { click: (event) => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; // a new tab: the browser's
+        event.preventDefault();
+        ctx.navigate({ name: 'leaderboard' });
+      } },
+    }, 'Leaderboard');
     const panel = el('section', { class: 'lobby-panel ranked-panel', attrs: { id: 'lobby-ranked', 'aria-labelledby': 'lobby-ranked-heading' } },
       el('h2', { class: 'lobby-panel-header', attrs: { id: 'lobby-ranked-heading' } }, 'Ranked'),
       el('div', { class: 'lobby-panel-content ranked-content' },
         el('div', { class: 'ranked-card', attrs: { id: 'lobby-ranked-card' } },
           el('p', { class: 'ranked-card-label' }, 'Your rating'),
           el('p', { class: 'ranked-card-top' }, rating, title),
-          games, streak, placement),
+          games, streak, placement, board),
         el('div', { class: 'ranked-action' }, button, note, error)));
 
     /** Where the button goes instead of searching; null: it searches. */
@@ -124,11 +124,11 @@ export const rankedPanel: LobbyPanel = {
       const values = config.value;
       const known: Rating | null = isRating(row) ? row : row === null && values.elo ? { r: values.elo.start, g: 0, w: 0, l: 0, st: 0 } : null;
       rating.textContent = known ? String(known.r) : row === undefined ? '…' : '—';
-      title.textContent = known ? titleOf(values, known) : '';
+      const named = known ? titleOf(values, known) : null;
+      title.textContent = named?.name ?? '';
       games.textContent = known ? gamesText(known) : row === 'unreadable' ? "Your rating can't be read right now." : '';
       streak.textContent = known ? streakText(known.st) : '';
-      const place = values.elo?.place;
-      placement.textContent = known && place !== undefined && known.g < place ? `Placement ${known.g}/${place}` : '';
+      placement.textContent = named?.placement ? `Placement ${named.placement.played}/${named.placement.of}` : '';
       for (const line of [games, streak, placement]) line.hidden = line.textContent === '';
     }
 

@@ -32,3 +32,5 @@
   .ranked-action { align-items: stretch; }
   .ranked-panel .ranked-play-btn { text-align: center; }
 }
+.ranked-board-link { align-self: flex-start; padding: 12px 0; color: var(--purple-bright); font-size: 13px; }
+.ranked-board-link:hover, .ranked-board-link:focus-visible { color: var(--text); }

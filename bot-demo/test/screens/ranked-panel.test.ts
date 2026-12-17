@@ -11,7 +11,8 @@ import { RANK_TITLES, utcDay, type MatchMode } from '../../src/net/contract';
 import type { MatchmakingState } from '../../src/net/matchmaking';
 import { LobbyScreen } from '../../src/screens/LobbyScreen';
 import * as panelItems from '../../src/screens/lobby/panel-items';
-import { rankedPanel, stakesOf, stakesText, streakText, titleOf } from '../../src/screens/lobby/RankedPanel';
+import { rankedPanel, stakesOf, stakesText, streakText } from '../../src/screens/lobby/RankedPanel';
+import { titleOf } from '../../src/ui/titles';
 import { accountPanel } from '../../src/screens/lobby/AccountPanel';
 import { FakeWorld } from '../net/account-fakes';
 import { FakeMatchmaker, HOSTILE, MID, fakeContext, fakeOnline } from './lobby-fakes';
@@ -258,10 +259,10 @@ describe('words', () => {
 
   it('titles, by the highest band reached', () => {
     const config = readConfig(RAW_CONFIG);
-    const names = [0, 1099, 1100, 1250, 1399, 1400, 1600, 1800, 2400].map((r) => titleOf(config, { r, g: 30 }));
+    const names = [0, 1099, 1100, 1250, 1399, 1400, 1600, 1800, 2400].map((r) => titleOf(config, { r, g: 30 }).name);
     expect(names).toEqual(['Novice', 'Novice', 'Apprentice', 'Adept', 'Adept', 'Expert', 'Master', 'Grand Master', 'Grand Master']);
-    expect(titleOf(config, { r: 1800, g: 9 })).toBe('Provisional');
-    expect(titleOf(readConfig({ ...RAW_CONFIG, titles: null }), { r: 1250, g: 30 })).toBe(RANK_TITLES.t2.name); // the built-in copy
+    expect(titleOf(config, { r: 1800, g: 9 }).name).toBe('Provisional');
+    expect(titleOf(readConfig({ ...RAW_CONFIG, titles: null }), { r: 1250, g: 30 }).name).toBe(RANK_TITLES.t2.name); // the built-in copy
   });
 });
 
