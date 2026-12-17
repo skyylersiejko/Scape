@@ -2,6 +2,7 @@ import './style.css';
 import type { User } from './types';
 import { BotGameScreen } from './screens/BotGameScreen';
 import { LobbyScreen } from './screens/LobbyScreen';
+import * as lobbyPanels from './screens/lobby/panel-items';
 import { mountMatchFoundBanner, type MatchFoundBanner } from './screens/MatchFoundBanner';
 import * as matchChromeItems from './screens/match/chrome-items';
 import { OnlineMatchScreen } from './screens/OnlineMatchScreen';
@@ -66,6 +67,12 @@ export interface OnlineContext {
   readonly presence: PresenceHandle;
   readonly serverNow: () => number;
   readonly navigate: Navigate;
+}
+
+/** What the lobby's feature panels receive. */
+export interface ShellContext extends OnlineContext {
+  /** The page's one matchmaker. */
+  readonly mm: Matchmaker;
 }
 
 /** Parses a location hash; null for anything that is not a route. */
@@ -259,6 +266,7 @@ function createOnlineScreen(session: OnlineSession, mid: string | null): AppScre
     watchActiveMatch: (listener) => watchActiveMatch(me, listener, {
       onError: (error) => console.warn('[scape] lobby: could not read your active match:', error),
     }),
+    panels: Object.values(lobbyPanels),
   });
 }
 
