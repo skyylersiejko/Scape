@@ -22,7 +22,7 @@ import {
 } from '../../src/net/contract';
 import { blockPath, rankedBanPath } from '../../src/net/social-contract';
 import { DB_EMU, SKEW, TS, V, assertFails, assertSucceeds, newMid, openSuite, uid, upd, type Suite } from './helpers';
-import { CONFIG, attempt, awayFromMidnight, changed, pairing, queue, queuedPair, rankedMatch, rated, today, withConfig, without, type Rated } from './ranked-world';
+import { CONFIG, attempt, awayFromMidnight, byOtherSignIn, changed, pairing, queue, queuedPair, rankedMatch, rated, ratingOf, today, withConfig, without, type Rated } from './ranked-world';
 
 const RANKED_FIELDS = ['ra', 'rb', 'ga', 'gb', 'qa', 'qb', 'sa', 'sb', 'pl'];
 
@@ -75,6 +75,28 @@ describe.skipIf(!DB_EMU)('ranked pairing', () => {
     expect(await says(a, update)).toBe('accepted');
   });
 
+  it('the claims: they name the writer and this new match, and nothing else; an old match of the two is no consent', async () => {
+    const { a, b, update } = await queuedPair(s);
+    const old = await rankedMatch(s, { a, b });
+    for (const p of [a, b]) {
+      const path = rankedQueueClaimPath(p.uid);
+      for (const fields of [{ by: b.uid }, { by: undefined }, { by: 1 }, { m: undefined }, { x: 1 }]) expect([fields, await says(a, changed(update, path, fields))]).toEqual([fields, 'denied']);
+      for (const by of [a, b]) expect(await says(by, { [path]: { by: by.uid, m: old.mid } })).toBe('denied');
+    }
+    expect(await says(a, update)).toBe('denied'); // the old match still holds both
+    await s.patch(Object.fromEntries([a, b].flatMap((p) => [[activePath(p.uid), null], [rkPendPath(p.uid), null]])));
+    expect(await says(a, update)).toBe('accepted');
+  });
+
+  it('allowed: by a Gmail account, whose inbox is kept without the dots of its address', async () => {
+    const gina = await s.seedPlayer(uid('gina'), { email: 'Gi.Na.P@googlemail.com' });
+    const a = { ...gina, rating: ratingOf() };
+    await s.put(ratingPath(a.uid), a.rating);
+    const b = await rated(s, 'bob');
+    await queue(s, a, b);
+    expect(await says(a, rankedPairUpdate(pairing(a, b), TS))).toBe('accepted');
+  });
+
   it('denied: any frozen number that is not the truth, or missing, and any other field', async () => {
     const { a, b, mid, update } = await queuedPair(s, { r: 1250, g: 14 }, { r: 1180, g: 30 });
     const meta = update[metaPath(mid)] as Record<string, any>;
@@ -84,7 +106,7 @@ describe.skipIf(!DB_EMU)('ranked pairing', () => {
     bad.push({ pl: true }, { pl: undefined }, { pl: 0 }, { pl: 'false' });
     bad.push({ qa: 'r13', qb: 'r19', sa: 19, sb: 13 }); // each with the other one's row
     bad.push({ ra: 1180, rb: 1250 }, { ra: 1250.5 });
-    bad.push({ a: b.uid, b: a.uid }, { v: V + 1 }, { at: Date.now() - SKEW }, { at: Date.now() + SKEW }, { w: a.uid }, { mode: 'friendly' }, { mode: undefined });
+    bad.push({ a: b.uid, b: a.uid }, { v: V + 1 }, { v: undefined }, { at: Date.now() - SKEW }, { at: Date.now() + SKEW }, { at: undefined }, { w: a.uid }, { mode: 'friendly' }, { mode: undefined });
     for (const fields of bad) expect([fields, await says(a, changed(update, metaPath(mid), fields))]).toEqual([fields, 'denied']);
     expect(await untouched(mid, a, b)).toBe(true);
     expect(await says(a, update)).toBe('accepted');
@@ -102,29 +124,31 @@ describe.skipIf(!DB_EMU)('ranked pairing', () => {
     // A casual match with a ranked one's fields or rows.
     expect(await says(a, changed(update, metaPath(mid), { mode: 'casual' }))).toBe('denied');
     for (const f of RANKED_FIELDS) expect([f, await says(a, changed(casual, metaPath(mid), { [f]: meta[f] }))]).toEqual([f, 'denied']);
+    expect(await says(a, changed(casual, metaPath(mid), Object.fromEntries(RANKED_FIELDS.map((f) => [f, meta[f]]))))).toBe('denied'); // all nine
     for (const path of [rkPendPath(a.uid), rkPendPath(b.uid), rkPpPath(a.uid, b.uid)]) expect([path, await says(a, { ...casual, [path]: update[path] })]).toEqual([path, 'denied']);
     expect(await untouched(mid, a, b)).toBe(true);
     expect(await says(a, casual)).toBe('accepted');
   });
 
-  it('the stakes come from the one row of the table that holds the difference: both ends of all 33 rows', async () => {
+  it('the stakes come from the one row of the table that holds the difference: both ends of all 33 rows, and for each seat both rows beside it', async () => {
     const rows = Object.entries(CONFIG.elo.rows);
     const ends = rows.flatMap(([q, { lo, hi }]) => [lo, hi - 1].filter((d) => Math.abs(d) <= CONFIG.limits.maxGap).map((d) => [q, d] as const));
     expect(ends.length).toBe(64); // the open ends of the first and the last row are out of reach
+    const beside = (q: string) => [-1, 1].map((by) => `r${String(Number(q.slice(1)) + by).padStart(2, '0')}`).filter((r) => r in CONFIG.elo.rows);
     for (const [q, d] of ends) {
       const { a, mid, update } = await queuedPair(s, { r: 1300 + d }, { r: 1300 });
       const meta = update[metaPath(mid)] as Record<string, any>;
       expect([d, meta.qa, meta.sa + meta.sb]).toEqual([d, q, 32]);
-      const next = `r${String((Number(q.slice(1)) + 1) % 33).padStart(2, '0')}`;
-      expect([d, await says(a, changed(update, metaPath(mid), { qa: next, sa: CONFIG.elo.rows[next].g }))]).toEqual([d, 'denied']);
+      for (const r of beside(meta.qa)) expect([d, r, await says(a, changed(update, metaPath(mid), { qa: r, sa: CONFIG.elo.rows[r].g }))]).toEqual([d, r, 'denied']);
+      for (const r of beside(meta.qb)) expect([d, r, await says(a, changed(update, metaPath(mid), { qb: r, sb: CONFIG.elo.rows[r].g }))]).toEqual([d, r, 'denied']);
       expect([d, await says(a, update)]).toEqual([d, 'accepted']);
     }
   }, 60_000);
 
   it('denied: a row key that is none, and a table that is missing or damaged', async () => {
     const { a, mid, update } = await queuedPair(s); // equals: r16, 16 points
-    for (const qa of ['r1', 'r016', 'R16', 'r16 ', 'r16\n', '', 'x16', 'r33', 'r16/', '../rows/r16', 'r16/../r16', 16, true, { a: 1 }]) {
-      expect([qa, await says(a, changed(update, metaPath(mid), { qa }))]).toEqual([qa, 'denied']);
+    for (const q of ['r1', 'r016', 'R16', 'r16 ', 'r16\n', '', 'x16', 'r33', 'r16/', '../rows/r16', 'r16/../r16', 16, true, { a: 1 }]) {
+      for (const seat of ['qa', 'qb']) expect([seat, q, await says(a, changed(update, metaPath(mid), { [seat]: q }))]).toEqual([seat, q, 'denied']);
     }
     const row = CONFIG.elo.rows.r16;
     for (const [path, value] of [['rows', null], ['rows/r16', null], ['rows/r16/lo', null], ['rows/r16/hi', null], ['rows/r16/g', null], ['rows/r16/lo', 'x'], ['rows/r16/hi', true], ['rows/r16', row.g]] as const) {
@@ -256,7 +280,7 @@ describe.skipIf(!DB_EMU)('ranked pairing', () => {
     const c = await rated(s, 'carol');
     await queue(s, c);
     expect([await says(b, update), await says(c, update), await attempt(upd(s.anon(), update))]).toEqual(['denied', 'denied', 'denied']);
-    for (const db of [s.asGuest(a.uid), s.asAccount(a.uid, { verified: false }), s.asAccount(a.uid, { email: b.email })]) expect(await attempt(upd(db, update))).toBe('denied');
+    for (const db of [s.asGuest(a.uid), s.asAccount(a.uid, { verified: false }), s.asAccount(a.uid, { email: b.email }), byOtherSignIn(s, a)]) expect(await attempt(upd(db, update))).toBe('denied');
     const self = { ...without(update, ...Object.keys(update).filter((p) => p.includes(b.uid))), [metaPath(mid)]: { ...(update[metaPath(mid)] as object), b: a.uid }, [rkPpPath(a.uid, 'x')]: null };
     expect(await says(a, without(self, rkPpPath(a.uid, 'x')))).toBe('denied');
     expect(await says(a, update)).toBe('accepted');

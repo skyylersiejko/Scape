@@ -245,6 +245,7 @@ describe.skipIf(!DB_EMU)('rulings', () => {
       expect(await send(boss, good)).toBe('accepted');
       const up = newMid();
       expect(await send(boss, { [path]: { n: 2, m: g.mid, log: up }, [modLogPath(up)]: { by: boss.uid, act: 'dz', tgt: g.b.uid, n: 2, at: TS } })).toBe('accepted');
+      expect(await send(boss, without(good, modLogPath(log)))).toBe('denied'); // the entry of the first change again
     });
 
     it('one log entry does not do for both counts', async () => {

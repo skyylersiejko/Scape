@@ -132,8 +132,7 @@ describe.skipIf(!DB_EMU)('a ranked dispute', () => {
     expect(await send(carol, { [rkDzPath(g.a.uid)]: { n: plus(1), m: g.mid } })).toBe('denied');
     for (const extra of [
       { [rkDzPath(carol.uid)]: { n: plus(1), m: g.mid } },
-      { [rkPzPath(g.b.uid, carol.uid)]: g.mid },
-      { [rkPzPath(carol.uid, g.b.uid)]: g.mid },
+      ...[g.a, g.b].flatMap((p) => [{ [rkPzPath(p.uid, carol.uid)]: g.mid }, { [rkPzPath(carol.uid, p.uid)]: g.mid }]),
       { [`rk/pz/${g.b.uid}/${g.b.uid}`]: g.mid },
     ]) {
       expect([extra, await send(g.b, { ...good, ...extra })]).toEqual([extra, 'denied']);

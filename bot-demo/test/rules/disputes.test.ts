@@ -67,6 +67,7 @@ describe.skipIf(!DB_EMU)('dispute records', () => {
       const cases: Array<[string, Casual, 'a' | 'b', string]> = [
         ['an account against a guest', await casual(), 'a', 'accepted'],
         ['a guest against an account', await casual({ by: 'b' }), 'b', 'accepted'],
+        ['the same from the other seat', await casual({ a: guest('alice'), b: await account('bob') }), 'a', 'accepted'],
         ['two accounts', await casual({ b: await account('bob'), by: 'b' }), 'b', 'accepted'],
         ['two guests', await casual({ a: guest('alice') }), 'a', 'denied'],
       ];
@@ -250,7 +251,10 @@ describe.skipIf(!DB_EMU)('dispute records', () => {
         expect([fields, await send(boss, changed(good, entry, fields))]).toEqual([fields, 'denied']);
       }
       for (const fields of [{ log: newMid() }, { log: 'short' }, { log: 7 }, { log: undefined }]) expect([fields, await send(boss, changed(good, row, fields))]).toEqual([fields, 'denied']);
-      // An entry that is there already says nothing about this review.
+      // An entry that is there already does not count, even if it says the right thing.
+      expect(await send(boss, { [entry]: good[entry] })).toBe('accepted');
+      expect(await send(boss, without(good, entry))).toBe('denied');
+      await s.put(entry, null);
       const h = await recorded();
       expect(await send(boss, good)).toBe('accepted');
       expect(await send(boss, without(review(h, { log }), entry))).toBe('denied');
@@ -262,7 +266,7 @@ describe.skipIf(!DB_EMU)('dispute records', () => {
       const g = await recorded();
       const good = review(g);
       const row = disputeReviewPath(g.mid, g.a.uid);
-      for (const fields of [{ r: 'guilty' }, { r: '' }, { r: 1 }, { r: undefined }, { note: 'n'.repeat(RULING_NOTE_MAX_LEN + 1) }, { note: 1 }, { at: Date.now() - SKEW }, { at: undefined }, { by: undefined }, { x: 1 }]) {
+      for (const fields of [{ r: 'guilty' }, { r: '' }, { r: 1 }, { r: undefined }, { note: 'n'.repeat(RULING_NOTE_MAX_LEN + 1) }, { note: 1 }, { at: Date.now() - SKEW }, { at: undefined }, { by: g.a.uid }, { by: undefined }, { x: 1 }]) {
         expect([fields, await send(boss, changed(good, row, fields))]).toEqual([fields, 'denied']);
       }
       expect(await send(boss, { ...good, [row]: true })).toBe('denied');

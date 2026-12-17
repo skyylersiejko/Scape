@@ -4,7 +4,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { RANKED_QUEUE_QUERY_MAX, activePath, inboxPath, emailKey, initRatingUpdate, pairUpdate, presencePath, profilePath, queueEntryPath, rankedQueueEntryPath, ratingPath, rkDzPath, rkPendPath } from '../../src/net/contract';
 import { DB_EMU, L, SKEW, TS, V, assertFails, assertSucceeds, newMid, openSuite, uid, upd, type Db, type Suite } from './helpers';
-import { CONFIG, attempt, awayFromMidnight, byField, changed, queue, rated, today, withConfig, type Rated } from './ranked-world';
+import { CONFIG, attempt, awayFromMidnight, byField, byOtherSignIn, changed, queue, rated, ratingOf, today, withConfig, type Rated } from './ranked-world';
 
 const ago = (ms: number) => Date.now() - ms;
 
@@ -52,7 +52,7 @@ describe.skipIf(!DB_EMU)('mm/r: the ranked queue', () => {
     it('denied: a guest, an address that is not verified, no inbox, no username, somebody else, a stranger, and without the start in /config', async () => {
       const [p, q] = [await s.seedPlayer(uid('alice')), await s.seedPlayer(uid('bob'))];
       const good = first(p.uid);
-      for (const db of [s.asGuest(p.uid), s.asAccount(p.uid, { verified: false }), s.asAccount(p.uid, { email: q.email }), q.db, await s.asAdmin(uid('boss')), s.anon()]) expect(await says(db, good)).toBe('denied');
+      for (const db of [s.asGuest(p.uid), s.asAccount(p.uid, { verified: false }), s.asAccount(p.uid, { email: q.email }), byOtherSignIn(s, p), q.db, await s.asAdmin(uid('boss')), s.anon()]) expect(await says(db, good)).toBe('denied');
       for (const path of [inboxPath(emailKey(p.email)), profilePath(p.uid)]) {
         const old = await s.get(path);
         await s.put(path, null);
@@ -74,11 +74,15 @@ describe.skipIf(!DB_EMU)('mm/r: the ranked queue', () => {
       expect(first).toMatchObject({ v: V, r: 1337 });
       expect(await join(p)).toBe('accepted');
       expect((await s.get(rankedQueueEntryPath(p.uid))).at).toBeGreaterThan(first.at);
+      // Gmail ignores dots, so its inboxes are kept without them.
+      const g = await s.seedPlayer(uid('gina'), { email: 'Gi.Na.Q@googlemail.com' });
+      await s.put(ratingPath(g.uid), ratingOf());
+      expect(await join({ ...g, rating: ratingOf() })).toBe('accepted');
     });
 
     it('denied: a guest, an address that is not verified, no inbox or one of another account, somebody else, a stranger', async () => {
       const [p, q] = [await rated(s, 'alice'), await rated(s, 'bob')];
-      for (const db of [s.asGuest(p.uid), s.asAccount(p.uid, { verified: false }), s.asAccount(p.uid, { email: null }), s.asAccount(p.uid, { email: q.email }), q.db, s.anon()]) {
+      for (const db of [s.asGuest(p.uid), s.asAccount(p.uid, { verified: false }), s.asAccount(p.uid, { email: null }), s.asAccount(p.uid, { email: q.email }), byOtherSignIn(s, p), q.db, s.anon()]) {
         expect(await join(p, {}, db)).toBe('denied');
       }
       await s.put(inboxPath(emailKey(p.email)), null);
@@ -184,6 +188,9 @@ describe.skipIf(!DB_EMU)('mm/r: the ranked queue', () => {
         await s.put(presencePath(p.uid), online === null ? null : { on: online, at: 1, n: p.n });
         const row = rankedQueueEntryPath(p.uid);
         expect(await attempt(s.anon().ref(row).remove())).toBe('denied');
+        for (const write of [{ [row]: entry(p) }, { [`${row}/at`]: TS }, { [`${row}/r`]: p.rating.r + 1 }, { [`${row}/v`]: null }]) {
+          expect([online, age, write, await attempt(upd(other, write))]).toEqual([online, age, write, 'denied']); // taken away, never rewritten
+        }
         expect([online, age, await attempt(other.ref(row).remove())]).toEqual([online, age, says]);
       }
     });

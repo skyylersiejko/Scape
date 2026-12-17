@@ -266,6 +266,21 @@ describe.skipIf(!DB_EMU)('the apply', () => {
       expect(await send(g.a, update)).toBe('accepted');
     }, 30_000);
 
+    it('denied: a third player drawn into it, whose rows would be right as well', async () => {
+      const g = await endedMatch(s, FINAL);
+      const c = await rated(s, 'carol'); // the same numbers as both players
+      const update = applyUpdate(await applyInputs(g, g.a), TS);
+      const extras: Array<[path: string, row: unknown]> = [g.a, g.b].flatMap((p) =>
+        Object.keys(update)
+          .filter((path) => path.includes(p.uid) && update[path] !== null && !path.startsWith('lb/'))
+          .map((path): [string, unknown] => [path.replace(p.uid, c.uid), update[path]]),
+      );
+      expect(extras).toHaveLength(10);
+      extras.push([historyRowPath(c.uid, g.mid), { o: g.a.uid, n: g.a.n, w: false, d: 0, r: c.rating.r, why: 'game', at: TS }]);
+      for (const [path, row] of extras) expect([path, await send(g.a, { ...update, [path]: row })]).toEqual([path, 'denied']);
+      expect(await send(g.a, update)).toBe('accepted');
+    });
+
     it('denied: the result turned round, also when every row agrees with it', async () => {
       const { g } = await full();
       const input = await applyInputs(g, g.a);
