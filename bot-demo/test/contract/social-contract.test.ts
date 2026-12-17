@@ -353,6 +353,8 @@ describe('message text', () => {
     expect([quote('lobby'), quote('dm')]).toEqual([odd, odd]);
     expect((S.reportUpdate({ ...report, k: 'mchat', mid: MID, s: 1, q: odd }, TS)[`mod/reports/${RID}`] as { q: string }).q).toBe(odd);
     expect(S.deleteUpdate({ by: me, msg: { s: 7, by: 'p2', t: odd } }, TS)['mod/log/g7']).toMatchObject({ q: odd });
+    const longest = 'x'.repeat(500);
+    expect(S.deleteUpdate({ by: me, msg: { s: 7, by: 'p2', t: longest } }, TS)['mod/log/g7']).toMatchObject({ q: longest });
     for (const q of ['', 'x'.repeat(501), undefined as unknown as string]) {
       expect(() => S.reportUpdate({ ...report, k: 'dm', s: 1, q }, TS)).toThrow(/stored text/);
       expect(() => S.deleteUpdate({ by: me, msg: { s: 7, by: 'p2', t: q } }, TS)).toThrow(/stored text/);
