@@ -7,7 +7,7 @@ Part of protocol version 2. Written Thu 17 Dec 2026 by the `social-contract` age
 | Code | `bot-demo/src/net/social-contract.ts` (paths, ring sizes, vocabularies, value shapes, update builders) |
 | Tests | `bot-demo/test/contract/social-contract.test.ts` (behaviour), `bot-demo/test/contract/social-doc-sync.test.ts` (keeps the machine-readable tables below equal to the code) |
 | Rules | `bot-demo/tools/rules/lib/{social,chat,mod}.mjs`, generated into `database.rules.json`; the shared macros are in `lib/expr.mjs` |
-| Rules evidence | The Phase 1 rules spike, `bot-demo/tools/rules/spike-p1/VERDICT-P1.md` ("VERDICT-P1"), items A4, A8, A10, A12, A13 and B4 (§10) |
+| Rules evidence | The Phase 1 rules spike, `bot-demo/tools/rules/spike-p1/VERDICT-P1.md` ("VERDICT-P1"), items A4, A8, A10, A12, A13, B1 and B4 (§10) |
 | Companion | `docs/multiplayer/CONTRACT.md` holds accounts, ranked play, matches, disputes (`mod/disputes`) and `/config`. Its §1 (how the rules language behaves) and §2 (uids, match ids, usernames) apply here too, and so do its words **root** (the database before the update) and **NR** (the database after the whole update). |
 | Precedence | For the paths below this document wins over the plan's drafts. Change it together with the code (§9). |
 
@@ -241,7 +241,7 @@ What follows:
 
 - **Post:** the ring's slot conditions; a poster; not muted; `flags/chat === true`; stamped (`chat`); on the row, `n ===` root `profiles/{auth.uid}/n`, so a post needs a claimed username, and no `st` unless the writer is staff (then `true`); `t` is text (`chatMaxLen`); and `limits/chatMinAgeMs` is `0`, or `now -` root `profiles/{auth.uid}/at` is at least that.
 - **Delete:** staff, for any existing message, with NR `mod/log/g{data.s}/by === auth.uid`. The entry's own rule (§4.10) checks that it describes this message and that the slot is empty afterwards. Nobody edits a message.
-- **Read:** anyone signed in, only as `orderByChild('s').limitToLast(n)` with `n <= LOBBY_WINDOW_MAX`, with or without `endAt`, while `flags/chatRead` is `all`, or is `accounts` and the reader is an account. No rule grants the whole ring or a single slot, not even to staff. `.indexOn: ["s"]`.
+- **Read:** anyone signed in, only as `orderByChild('s').limitToLast(n)` with `n <= LOBBY_WINDOW_MAX`, with or without `endAt`, while `flags/chatRead` is `all`, or is `accounts` and the reader is an account. No rule grants the whole ring or a single slot, not even to staff. `.indexOn: ["s"]`. Changing the switch also cuts listeners that are already running (§6.3).
 
 ### 4.4 `mchat/{mid}`: in-match chat
 
@@ -349,7 +349,7 @@ A mute is `{mu, why, at, log}`, a ranked ban `{until, why, at, log}`: the end, t
 
 `admins/{uid}` and `mods/{uid}` are `true`. There is no write rule anywhere below them, so only the console or the command line can appoint staff; a generator test checks that. Everyone reads their own entry; admins read all of `mods`. Rules compare with `=== true`, so a `false` entry means nothing.
 
-The switches `flags/{ranked, chat, dm, chatRead}` belong to `/config` (CONTRACT). An admin flips them with `configFlagUpdate()`. `flags/chat` closes the lobby only. For the rest the owner has a lever in the console: a kind's `…Day` limit at 0 closes it, for example `limits/mchatDay` for in-match chat (emotes included) or `limits/frDay` for friend requests.
+The switches `flags/{ranked, chat, dm, chatRead}` belong to `/config` (CONTRACT). An admin flips them with `configFlagUpdate()`. `flags/chatRead` is a hard stop: changing it cuts running listeners at once, so closing the lobby chat needs no rules deploy (§10, B4). `flags/chat` closes posting in the lobby only. For the rest the owner has a lever in the console: a kind's `…Day` limit at 0 closes it, for example `limits/mchatDay` for in-match chat (emotes included) or `limits/frDay` for friend requests.
 
 ## 5. Updates
 
@@ -416,6 +416,16 @@ Just after 00:00 UTC the client's day can lag behind the server's, and a write i
 - **DMs:** listen to `dmHeadPath(me, friend)` for each friend; open a thread with `orderByChild('s').limitToLast(30)`. Unread means `h.by !== me && h.s > lastRead`, with `lastRead` kept in localStorage.
 - **Identify a message by `s`, never by its slot.** A deleted message arrives as `child_removed`, and an older one moves into the window. Where the window covers the whole ring (a match, or the test rings), an overwrite arrives as `child_changed` on the same slot.
 
+**A listener can die without an error.** When its read permission goes away, the server stops it at once. On a plain path the error callback runs. On a query nothing happens, and the lobby's messages and all staff lists are queries (§10, B4). The dead listener looks alive, stays dead when the permission returns, also silences a second listener on the same query, and makes `get()` of that query answer from its old copy. What helps is to stop every listener of that query and start again, or a reconnect. So watch what the permission depends on:
+
+| Listener | Watch | When it changes |
+|---|---|---|
+| lobby messages | `config/flags/chatRead` (everyone may read it) | Stop it. Start it again if this player may read; with `accounts`, look again after a guest has linked an account. Otherwise show that the chat is closed, not the old messages. |
+| reports, the log, the lists of mutes and ranked bans | the player's own `adminPath(me)` and `modPath(me)` | Stop them. Start them again if the player is still staff. |
+| all of them | the player signs in or out | Stop every listener before it, and start them again after it. |
+
+Pass an error callback too: it runs when a listener starts without permission, and production may call it where the emulator doesn't. A player's other listeners can't lose their permission while the player stays the same: the end of a friendship, a block, a mute and the other switches cut none of them.
+
 ### 6.4 Friends and blocks
 
 - If the other player has already asked you, accept instead of asking back. `acceptUpdate()` clears requests that crossed.
@@ -443,9 +453,11 @@ Just after 00:00 UTC the client's day can lag behind the server's, and a write i
 | inbox refused | the account screen's message: this address can't be used, or another account uses it | emotes | the same |
 | muted | "You're muted until … (reason)", or "permanently" from `SANCTION_FOREVER` on | emotes | muted for DMs; requests still work |
 
+The rules see only the sign-in token. So call `getIdToken(true)` after the player has verified, and decide "verified" from the token's `email_verified` claim, not from `user.emailVerified`, which can be true while the token still says no (VERDICT-P1 B1).
+
 ### 6.7 Staff
 
-- Read `adminPath(me)` and `modPath(me)` to decide what to show. The rules never rely on that reading. Nobody can look up whether another player is staff, except admins in `mods`, so explain a refused mute with "this player may be staff".
+- Read `adminPath(me)` and `modPath(me)` to decide what to show, and listen to them while a staff list is open (§6.3). The rules never rely on that reading. Nobody can look up whether another player is staff, except admins in `mods`, so explain a refused mute with "this player may be staff".
 - Running mutes: `orderByChild('mu').startAt(serverNow())` on `MUTES_ROOT`. Ranked bans: the same with `until` on `RANKED_BANS_ROOT`.
 - A message can be deleted or reported only while it is in its ring: `ringHolds(s, head.s, size)`. To find one lobby message, query `orderByChild('s').equalTo(s).limitToLast(1)`.
 - A mute doesn't delete anything, and a deletion doesn't mute.
@@ -475,7 +487,7 @@ Just after 00:00 UTC the client's day can lag behind the server's, and a write i
 - **A block can be guessed** from refused writes, and a declined request from its absence. The blocked player still sees the blocker's lobby posts and presence.
 - **DMs are private, not secret.** They are not end-to-end encrypted: the owner of the Firebase project can read everything in the console.
 - **Staff are trusted.** A mod can mute anyone who isn't staff, delete any lobby message, and read and close reports about itself. The log and the report show who did it, and an admin can undo a mute, but a deleted message doesn't come back. An admin's switch flips are logged by the honest client only (§4.10).
-- **Reads can't be limited.** The rules bound each query, not how often it runs. A script can still burn the month's download quota (CONTRACT §10).
+- **Reads can't be limited.** The rules bound each query, not how often it runs. A script can still burn the month's download quota (CONTRACT §10). `flags/chatRead` at `none` ends the lobby's part of that at once.
 - **Online status can be faked,** and so can its absence.
 - **Only the emulator was tested.** Production is checked in the launch smoke test (CONTRACT §12).
 
@@ -497,7 +509,8 @@ Answers of the rules spike (VERDICT-P1, database emulator v4.11.2) that this con
 | A10 | **Three parts yes, one no.** Yes: a delete lands only with its exact log entry, staff can close a report after its evidence was overwritten, and the newest message can't be changed. **No:** overwriting a slot does not clear it. Written field by field, it keeps every field left out. With the checks on the fields, as the plan had them, one player's text appeared under another's name in the lobby, in a match and in DMs, and a report that quoted it passed. | Identity, time and permission are checked on the row (§4). With that, every variant is refused. The plan's fallback (refusing an old badge) is not enough. |
 | A12 | Two holes next to its question. **An object that requires no field takes a bare string of any length,** as the planned `prefs/{uid}` did. And a parent's `.write` covers a child that has its own. | Every row requires its fields, `prefs/{uid}` too, and `done` is refused when a report is filed (§4). |
 | A13 | **The planned one-line regex and its fallback don't compile; a replacement works.** A rules regex has no `\s`. `\n`, `\x1f` and `\u0000` compile but mean plain letters, so `[^\u0000-\u001f]` refuses ordinary letters and lets line breaks through. `.length` counts UTF-16 units like JavaScript. | `TEXT_RE` is the replacement, character for character (§2). Controls never get in, so `limits/lobbySoftDay` keeps its planned value. |
-| B4 | **Open.** Does changing `flags/chatRead` also stop listeners that are already attached, or only new reads? | Until it is answered, count on new reads only: an immediate stop for everyone would need a rules deploy. |
+| B1 | **Yes.** After `getIdToken(true)` the next write counts as verified, on the same connection. `reload()` alone changes only `user.emailVerified`. | The token's claim decides what the input shows (§6.6). |
+| B4 | **A hard cut, but a silent one.** Changing `flags/chatRead` stops running listeners at once (`accounts` stops only guests), and they stay dead when the flag returns. No error arrives. A staff role that is taken away cuts the staff lists the same way, while listeners on a plain path do get the error (own check, 17 Dec). The server announces every cut, but it describes a query with two extra default fields (`sin`, `ein`), so the SDK (firebase 13.4.0) doesn't recognise its own query. | Clients watch the permission and restart their listeners themselves (§6.3). Whether production is as silent belongs in the launch smoke test. |
 
 **The whole contract on the emulator (17 Dec, scratch runs).** Every builder of §5, and the log-writing builders of `contract.ts`, ran against rules that follow §4: the spike's stubs of all Phase 1 modules with the checks on the row, plus the demands that this document adds to the plan. All 641 checks came out as written here: 143 writes and reads accepted, 491 refused, 7 stored values compared. Among the refusals, every row of 23 kinds of update was tried as a bare value, with an extra field, without each of its required fields, with a client clock and under another writer. In a second run, 32 attempts to delete or edit part of a row (a head, a rate row, someone's message, a mute, a report, a log entry, half of a friendship) were all refused. What this document adds to the plan:
 
