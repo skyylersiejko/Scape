@@ -146,6 +146,7 @@ Every write needs `auth != null`. Every `at` is written with `serverTimestamp()`
 - **Every row requires its fields on the row** (`newData.hasChildren([...])` with all fields that have no `?`). Without that a row takes a bare value in place of the object, such as a 5,000-character string, and single fields could be deleted, for example the `d` of a rate row to start its count again.
 - A part with its own write rule (`mod/reports/{id}/done`) is refused by name in the rule of the row around it, because a parent's `.write` covers everything below it.
 - Conditions below that name a field (`by === auth.uid`) mean that field of the finished row.
+- No node takes a priority (CONTRACT §1, fact 16).
 - Clients write whole rows. The builders of §5 do, and nothing here needs a write to a single field.
 
 <!-- social-paths:begin -->
@@ -193,7 +194,7 @@ The top of each area is a constant: `RATE_ROOT` = `rate`, `LOBBY_CHAT_ROOT` = `c
 
 `{at: number, d: number, n: number, x?: string}`: the player's last act of one kind, that act's UTC day, how many there were on that day, and the act's one target.
 
-- **Write:** `auth.uid === $uid`; `$kind` is one of `RATE_KINDS`; never deleted; `at === now`; `d` is today; `n === data.n + 1` when `data.d` is today, otherwise `n === 1`; `n <= limits/{kind}Day`; when a row exists, `now - data.at >= limits/{kind}Ms`; `x` is absent or a string of at most `RATE_TARGET_MAX_LEN` characters. All of this on the row (§4). Both limits must be numbers in `/config`; if one is missing, the kind is closed.
+- **Write:** `auth.uid === $uid`; `$kind` is one of `RATE_KINDS`; never deleted; `at === now`; `d` is today; `n === data.n + 1` when `data.d` is today, otherwise `n === 1`; `n <= limits/{kind}Day`; when a row exists, `now - data.at >= limits/{kind}Ms`; `x` is absent or a string of at most `RATE_TARGET_MAX_LEN` characters. All of this on the row (§4), except the type and length of `x`: a stamp that leaves `x` out keeps the old target, which fits only an act on that same target. Both limits must be numbers in `/config`; if one is missing, the kind is closed.
 - **Read:** the owner, the whole of `rate/{uid}`.
 - The rate rule does not ask for the act itself. A stamp alone only uses up its owner's allowance. The acts ask for the stamp (**stamped**, §1), and one update can hold only one row per kind, so one stamp always covers one act for one target.
 - `rateStamp(prev, day, ts, x)` builds the row from the stored one. The update builders of §5 call it.

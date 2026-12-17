@@ -133,6 +133,24 @@ describe('rules generator', () => {
     expect(missing).toEqual([]);
   });
 
+  it('every node that a client may write refuses a priority, a text of any length that no other check sees', () => {
+    const missing: string[] = [];
+    let nodes = 0;
+    const walk = (node: Node, path: string, covered: boolean) => {
+      const writable = covered || (node['.write'] !== undefined && node['.write'] !== false);
+      if (writable && node['.validate'] !== false) {
+        nodes += 1;
+        if (!String(node['.validate']).startsWith('newData.getPriority() === root.getPriority()')) missing.push(path);
+      }
+      for (const [k, v] of Object.entries(node)) {
+        if (!k.startsWith('.') && v && typeof v === 'object') walk(v as Node, `${path}/${k}`, writable);
+      }
+    };
+    walk(buildRules().rules as Node, '', false);
+    expect(missing).toEqual([]);
+    expect(nodes).toBeGreaterThan(200);
+  });
+
   it('refuses bad limits and rings, and a maxSeq that does not fit a 6-digit key', () => {
     expect(() => buildRules({ limits: { ...LIMITS, turnMs: 0 } })).toThrow(/turnMs/);
     expect(() => buildRules({ limits: { ...LIMITS, abandonMs: 1.5 } })).toThrow(/abandonMs/);
