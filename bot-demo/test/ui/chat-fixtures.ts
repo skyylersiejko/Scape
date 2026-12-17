@@ -21,26 +21,35 @@ export function nothingRan(root: ParentNode): void {
 export const ROW_PX = 40;
 export const VIEW_PX = 200;
 
-/** The log's messages are ROW_PX high each, VIEW_PX are in sight, and it scrolls no further than that. */
-export function layOut(scroller: HTMLElement): void {
+/**
+ * The log's messages are ROW_PX high each, VIEW_PX are in sight, and it scrolls no further than
+ * that. `resize` gives it another height: the browser may scroll then too, and says so before it
+ * tells of the new size.
+ */
+export function layOut(scroller: HTMLElement): { resize(viewPx: number, top: number): void } {
   const rows = () => [...scroller.querySelectorAll<HTMLElement>('.chatlog-row')];
   const height = () => rows().length * ROW_PX;
+  let view = VIEW_PX;
   let top = 0;
+  const scrollTo = (to: number) => {
+    top = Math.max(0, Math.min(to, height() - view));
+    scroller.dispatchEvent(new Event('scroll'));
+  };
   Object.defineProperties(scroller, {
     scrollHeight: { get: height },
-    clientHeight: { get: () => VIEW_PX },
-    scrollTop: {
-      get: () => top,
-      set: (to: number) => {
-        top = Math.max(0, Math.min(to, height() - VIEW_PX));
-        scroller.dispatchEvent(new Event('scroll'));
-      },
-    },
+    clientHeight: { get: () => view },
+    scrollTop: { get: () => top, set: scrollTo },
   });
   vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) {
     return Math.max(0, rows().indexOf(this)) * ROW_PX;
   });
   vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(ROW_PX);
+  return {
+    resize(viewPx, to) {
+      view = viewPx;
+      scrollTo(to);
+    },
+  };
 }
 
 /** Presses the key where the keyboard is. Returns false when somebody has kept it from doing what it does by default. */

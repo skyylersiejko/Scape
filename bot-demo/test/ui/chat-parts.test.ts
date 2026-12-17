@@ -109,57 +109,94 @@ describe('the messages', () => {
   });
 
   describe('with a layout', () => {
+    /** Tells every log on the page that something has a new size, as the browser does after a layout. */
+    let sized: Array<() => void> = [];
+    beforeEach(() => {
+      sized = [];
+      vi.stubGlobal('ResizeObserver', class {
+        constructor(tell: () => void) { sized.push(tell); }
+        observe() {}
+        disconnect() {}
+      });
+    });
+    afterEach(() => void vi.unstubAllGlobals());
+
     function openScrolled(messages: LogMessage[]) {
       const open = openLog();
-      layOut(open.scroller);
+      const { resize } = layOut(open.scroller);
+      const laidOut = () => sized.forEach((tell) => tell());
       open.log.show(messages);
-      return { ...open, newest: open.find<HTMLButtonElement>('#btn-talk-newest'), top: () => open.scroller.scrollTop / ROW_PX };
+      laidOut();
+      return {
+        ...open,
+        newest: open.find<HTMLButtonElement>('#btn-talk-newest'),
+        top: () => open.scroller.scrollTop / ROW_PX,
+        show(next: LogMessage[], older?: 'some') {
+          open.log.show(next, older);
+          laidOut();
+        },
+        resize(viewPx: number, to: number) {
+          resize(viewPx, to);
+          laidOut();
+        },
+      };
     }
 
     it('keeps the newest in sight while the reader is there', () => {
-      const { log, top, newest } = openScrolled(range(1, 10));
+      const { show, top, newest } = openScrolled(range(1, 10));
       expect(top()).toBe(5); // five of ten fit in
-      log.show(range(1, 12));
+      show(range(1, 12));
       expect([top(), newest.hidden]).toEqual([7, true]);
     });
 
     it('leaves a reader alone who looks back, and shows the way to the newest', () => {
-      const { log, top, newest, scroller } = openScrolled(range(1, 10));
+      const { show, top, newest, scroller } = openScrolled(range(1, 10));
       scroller.scrollTop = ROW_PX;
-      log.show(range(1, 10));
+      show(range(1, 10));
       expect([top(), newest.hidden]).toEqual([1, true]);
-      log.show(range(1, 11));
+      show(range(1, 11));
       expect([top(), newest.hidden]).toEqual([1, false]);
       newest.click();
       expect([top(), newest.hidden]).toEqual([6, true]);
-      log.show(range(1, 12)); // and from there on it follows again
+      show(range(1, 12)); // and from there on it follows again
       expect(top()).toBe(7);
     });
 
+    it('a new layout is not the reader: the phone is turned, and the newest stays in sight', () => {
+      const { resize, show, top, scroller } = openScrolled(range(1, 20));
+      resize(2 * ROW_PX, 9 * ROW_PX); // far from the end, where the browser has put it
+      expect(top()).toBe(18);
+      show(range(1, 21));
+      expect(top()).toBe(19);
+      scroller.scrollTop = 3 * ROW_PX; // this is the reader
+      resize(5 * ROW_PX, 2 * ROW_PX);
+      expect(top()).toBe(2);
+    });
+
     it('the way to the newest goes away when the reader gets there alone', () => {
-      const { log, newest, scroller } = openScrolled(range(1, 10));
+      const { show, newest, scroller } = openScrolled(range(1, 10));
       scroller.scrollTop = 0;
-      log.show(range(1, 11));
+      show(range(1, 11));
       expect(newest.hidden).toBe(false);
       scroller.scrollTop = 6 * ROW_PX;
       expect(newest.hidden).toBe(true);
     });
 
     it('whatever comes or goes above, the same message stays where the reader looks', () => {
-      const { log, top, scroller } = openScrolled(range(11, 20));
+      const { show, top, scroller } = openScrolled(range(11, 20));
       scroller.scrollTop = 2 * ROW_PX; // 13 is at the top
-      log.show(range(1, 20)); // ten older ones
+      show(range(1, 20)); // ten older ones
       expect(top()).toBe(12);
-      log.show([...range(3, 12), ...range(14, 20)]); // two are pushed out, and 13 itself is deleted
+      show([...range(3, 12), ...range(14, 20)]); // two are pushed out, and 13 itself is deleted
       expect(top()).toBe(9); // 14 is the second row that can be seen, as before
     });
 
     it('asking for older ones keeps the place, also in a chat so short that its top is near its end', () => {
-      const { log, top, find, scroller } = openScrolled(range(11, 16));
-      log.show(range(11, 16), 'some');
+      const { show, top, find, scroller } = openScrolled(range(11, 16));
+      show(range(11, 16), 'some');
       scroller.scrollTop = 0;
       find('#btn-talk-older').click();
-      log.show(range(1, 16));
+      show(range(1, 16));
       expect(top()).toBe(10); // 11 is at the top, as before
     });
   });

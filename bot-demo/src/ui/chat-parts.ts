@@ -54,6 +54,8 @@ export class ChatLog<M extends LogMessage> {
   private readonly newest: HTMLButtonElement;
   private readonly rows = new Map<number, { readonly el: HTMLElement; readonly menu: HTMLElement; readonly message: M }>();
   private readonly sizes: ResizeObserver | null;
+  /** The layout that `sizes` has told of last; null where it never tells. */
+  private size: string | null = null;
   /** The reader is at the end, so new messages scroll in. */
   private atEnd = true;
   private closeActions: (() => void) | null = null;
@@ -79,6 +81,7 @@ export class ChatLog<M extends LogMessage> {
       attrs: { id, role: 'log', 'aria-label': options.label, tabindex: 0 },
       on: {
         scroll: () => {
+          if (this.size !== null && this.size !== this.layout()) return; // the browser did that, to fit a new layout
           const { scrollHeight, scrollTop, clientHeight } = this.scroller;
           this.atEnd = scrollHeight - scrollTop - clientHeight < NEAR_END_PX;
           if (this.atEnd) this.newest.hidden = true;
@@ -87,9 +90,13 @@ export class ChatLog<M extends LogMessage> {
       },
     }, this.olderButton, this.empty, this.list);
     this.el = el('div', { class: 'chatlog' }, this.scroller, this.newest);
-    // The log comes into sight, or a keyboard takes half of the screen: the end stays in sight.
-    this.sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => { if (this.atEnd) this.toEnd(); });
+    // The log comes into sight, the phone is turned, a keyboard takes half of the screen, the font arrives: the end stays in sight.
+    this.sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
+      this.size = this.layout();
+      if (this.atEnd) this.toEnd();
+    });
     this.sizes?.observe(this.scroller);
+    this.sizes?.observe(this.list);
   }
 
   /** Shows these messages, oldest first. Those that are there already stay as they are. */
@@ -140,6 +147,11 @@ export class ChatLog<M extends LogMessage> {
 
   dispose(): void {
     this.sizes?.disconnect();
+  }
+
+  private layout(): string {
+    const { clientWidth, clientHeight, scrollHeight } = this.scroller;
+    return `${clientWidth} ${clientHeight} ${scrollHeight}`;
   }
 
   private toEnd(): void {
