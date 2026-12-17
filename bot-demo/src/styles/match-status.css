@@ -1,6 +1,8 @@
-/* What the match screen says about the connection, the opponent and the result
-   (ui/match/ConnectionBanner.ts, OpponentStatus.ts, ResultStatus.ts), in the places `top` and
-   `result` around the board. One box for all of them; a colour says what kind of news it is. */
+/* What Scape says about the player's connection and the match that depends on it: on the match
+   screen, on the start screen, and in a cover over any online page. */
+
+/* The match screen, around the board: ui/match/ConnectionBanner.ts, OpponentStatus.ts and
+   ResultStatus.ts. One box for all of them; a colour says what kind of news it is. */
 
 .match-notices { display: flex; flex-direction: column; align-items: center; gap: 8px; }
 
@@ -85,7 +87,37 @@
 }
 .match-waiting button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
 
+/* Over everything, the match-found banner included (net/budget.ts). */
+.online-cover {
+  position: fixed;
+  inset: 0;
+  z-index: 11000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(10, 0, 21, 0.92);
+}
+.online-cover-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  width: min(480px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 28px 24px;
+  text-align: center;
+}
+.online-cover-box h1 { font-size: 15px; line-height: 1.7; }
+.online-cover-box p { font-size: 14px; line-height: 1.6; color: var(--text); }
+.online-cover-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+.online-cover-actions button { padding: 10px 18px; font-size: 13px; letter-spacing: 0; text-transform: none; }
+.online-cover-actions button[hidden] { display: none; }
+.online-cover-actions button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+
 @media (pointer: coarse) {
   .match-notice button,
-  .match-waiting button { min-height: 44px; }
+  .match-waiting button,
+  .online-cover-actions button { min-height: 44px; }
 }

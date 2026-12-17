@@ -1,0 +1,415 @@
+// One online tab per browser (src/net/tabLock.ts), with a fake browser and a fake database
+// (tabLock-fakes.ts): who has the lock, and above all the handover in the middle of a match, in
+// which the opponent must never see the player leave. The same with the real SDK and server:
+// tabLock.emulator.test.ts; in real browsers: test/e2e/reconnect.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { activePath, matchPresencePath, metaPath, presencePath } from '../../src/net/contract';
+import { ownPresence, startPresence } from '../../src/net/presence';
+import {
+  ARRIVAL_WAIT_MS,
+  LETTING_GO_MS,
+  TAKE_WAIT_MS,
+  USE_HERE_KEY,
+  channelLock,
+  createTabGuard,
+  webLock,
+  type LockPort,
+  type TabGuard,
+} from '../../src/net/tabLock';
+import { FakeChannels, FakeLocks, FakeServer, LAG_MS, type FakeClient } from './tabLock-fakes';
+
+const ME = 'u1';
+const MID = '-Nx_9abcdefghijklmno';
+const MATCH_ROW = matchPresencePath(MID, ME);
+const LOBBY_ROW = presencePath(ME);
+
+const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+const warn = vi.spyOn(console, 'warn');
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  warn.mockReset().mockImplementation(() => {});
+  const marks = new Map<string, string>();
+  vi.stubGlobal('sessionStorage', {
+    getItem: (key: string) => marks.get(key) ?? null,
+    setItem: (key: string, value: string) => void marks.set(key, value),
+    removeItem: (key: string) => void marks.delete(key),
+  });
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+// ── The lock ──────────────────────────────────────────────────────────────────
+
+const KINDS: Array<[string, () => (onLost: () => void) => LockPort]> = [
+  ['Web Locks', () => {
+    const locks = new FakeLocks();
+    return (onLost) => webLock(locks, onLost);
+  }],
+  ['a channel between the tabs', () => {
+    const channels = new FakeChannels();
+    return (onLost) => channelLock(channels.port(), onLost);
+  }],
+];
+
+describe.each(KINDS)('the lock, over %s', (_name, browser) => {
+  /** Two tabs of one browser. `lost` has the names of those the lock was taken from. */
+  function tabs() {
+    const open = browser();
+    const lost: string[] = [];
+    return { a: open(() => lost.push('a')), b: open(() => lost.push('b')), lost };
+  }
+  async function take(tab: LockPort): Promise<boolean> {
+    const taken = tab.take(TAKE_WAIT_MS);
+    await wait(TAKE_WAIT_MS + LAG_MS);
+    return taken;
+  }
+
+  it('is free for the first tab and not for the second, until it is given back', async () => {
+    const { a, b, lost } = tabs();
+    expect(await take(a)).toBe(true);
+    expect(await take(a)).toBe(true);
+    expect(await take(b)).toBe(false);
+    a.release();
+    expect(await take(b)).toBe(true);
+    expect(await take(a)).toBe(false);
+    expect(lost).toEqual([]);
+  });
+
+  it('can be stolen, and the tab that had it hears of it once', async () => {
+    const { a, b, lost } = tabs();
+    await take(a);
+    await Promise.all([b.steal(), wait(LAG_MS)]);
+    await wait(10);
+    expect(lost).toEqual(['a']);
+    a.release(); // must not give away what is now b's
+    expect(await take(a)).toBe(false);
+    await Promise.all([a.steal(), wait(LAG_MS)]);
+    await wait(10);
+    expect(lost).toEqual(['a', 'b']);
+    expect(await take(a)).toBe(true);
+  });
+
+  it('two tabs that ask at once: one gets it', async () => {
+    const { a, b } = tabs();
+    const both = Promise.all([a.take(TAKE_WAIT_MS), b.take(TAKE_WAIT_MS)]);
+    await wait(TAKE_WAIT_MS * 2 + LAG_MS);
+    expect((await both).filter(Boolean)).toHaveLength(1);
+  });
+
+  it('a tab that steals it before its question is answered has it', async () => {
+    const { a, b, lost } = tabs();
+    await take(a);
+    const asked = b.take(TAKE_WAIT_MS);
+    const stolen = b.steal();
+    await wait(TAKE_WAIT_MS * 2);
+    await stolen;
+    expect(await asked).toBe(true);
+    expect(lost).toEqual(['a']);
+    expect(await take(a)).toBe(false);
+  });
+});
+
+it('a page that is loaded again gets its lock back although the old page lets go of it late', async () => {
+  const locks = new FakeLocks();
+  const before = webLock(locks, () => {});
+  const first = before.take(TAKE_WAIT_MS);
+  await wait(LAG_MS);
+  expect(await first).toBe(true);
+  const after = webLock(locks, () => {}).take(TAKE_WAIT_MS);
+  await wait(TAKE_WAIT_MS - 100);
+  before.release();
+  await wait(LAG_MS);
+  expect(await after).toBe(true);
+});
+
+// ── The handover ──────────────────────────────────────────────────────────────
+
+/** A browser, its tabs, and the database that the opponent watches. */
+function browser() {
+  const locks = new FakeLocks();
+  const channels = new FakeChannels();
+  const server = new FakeServer();
+  let count = 0;
+
+  function tab() {
+    const name = 'ABC'[count++];
+    const fake = server.client(name);
+    const reload = vi.fn();
+    const openMatch = vi.fn();
+    const leave = vi.fn();
+    const channel = channels.port();
+    const guard: TabGuard = createTabGuard({ lock: (onLost) => webLock(locks, onLost), channel, reload });
+    const opened = vi.fn();
+    return {
+      name, fake, guard, reload, openMatch, leave, channel, opened,
+      /** Signs in and announces the player, as main.ts does once the tab is admitted. */
+      async open(status: 'lobby' | 'match' = 'lobby'): Promise<void> {
+        fake.connect();
+        startPresence(fake.client, { uid: ME, name: 'Guest-1234', status });
+        void guard.opened({ client: fake.client, uid: ME, openMatch, leave }).then(opened);
+        await wait(0);
+      },
+    };
+  }
+  type Tab = ReturnType<typeof tab>;
+
+  /** The first tab, in a match. Its session has armed and announced the match presence. */
+  async function inMatch(): Promise<Tab> {
+    const a = tab();
+    void a.guard.ask();
+    await wait(LAG_MS);
+    await a.open('match');
+    server.rows.set(activePath(ME), MID);
+    server.rows.set(metaPath(MID), { a: ME, b: 'u2' });
+    await announce(a.fake);
+    server.changes.length = 0;
+    return a;
+  }
+
+  return { locks, channels, server, tab, inMatch };
+}
+
+/** What the match session does on every connect (session.ts announce). */
+async function announce(fake: FakeClient): Promise<void> {
+  const { database } = fake.client.sdk;
+  const row = database.ref(fake.client.db, MATCH_ROW);
+  void database.onDisconnect(row).set({ on: false });
+  void database.set(row, { on: true });
+  await wait(200);
+}
+
+/** What its dispose() does when the screen is taken down: off, and nothing armed any more. */
+function dispose(fake: FakeClient): void {
+  const { database } = fake.client.sdk;
+  const row = database.ref(fake.client.db, MATCH_ROW);
+  void database.set(row, { on: false });
+  void database.onDisconnect(row).cancel();
+}
+
+const isOn = (value: unknown) => (value as { on: boolean }).on;
+
+/** Asks, is told that another tab is online, and goes on here. */
+async function useHere(tab: { guard: TabGuard }): Promise<void> {
+  void tab.guard.ask();
+  await wait(TAKE_WAIT_MS + LAG_MS);
+  expect(tab.guard.state).toBe('elsewhere');
+  tab.guard.useHere();
+  await wait(LAG_MS);
+  expect(tab.guard.state).toBe('here');
+}
+
+describe('taking over from another tab', () => {
+  it('in a match: the opponent never sees the player go, whatever the old tab does afterwards', async () => {
+    const { server, tab, inMatch } = browser();
+    const a = await inMatch();
+    const b = tab();
+    await useHere(b);
+    expect(a.guard.state).toBe('left');
+    await wait(3_000); // the new tab is still loading
+    expect(a.fake.online).toBe(true);
+    await b.open();
+    await wait(1_000);
+
+    expect(b.openMatch).toHaveBeenCalledWith(MID);
+    expect(b.opened).toHaveBeenCalledTimes(1);
+    expect(a.fake.online).toBe(false);
+    expect(a.leave).toHaveBeenCalledTimes(1);
+    dispose(a.fake); // its screens are taken down
+    void ownPresence(a.fake.client)?.setStatus('lobby');
+    await wait(60_000);
+
+    const seen = [...server.history(MATCH_ROW), ...server.history(LOBBY_ROW)];
+    expect(seen.length).toBeGreaterThan(1);
+    expect(seen.map(isOn)).not.toContain(false);
+    expect(isOn(server.rows.get(MATCH_ROW))).toBe(true);
+    expect(server.rows.get(LOBBY_ROW)).toMatchObject({ on: true, st: 'match' });
+  });
+
+  it('the old tab goes only after the new one has announced the player', async () => {
+    const { server, channels, tab, inMatch } = browser();
+    const a = await inMatch();
+    const b = tab();
+    await useHere(b);
+    await b.open();
+    let arrivedAt = 0;
+    while (!channels.said.some((m) => (m as { t: string }).t === 'arrived')) {
+      expect(a.fake.online).toBe(true);
+      await wait(5);
+      arrivedAt += 5;
+      expect(arrivedAt).toBeLessThan(1_000);
+    }
+    expect(server.changes.filter((change) => change.by === 'B').map((change) => change.path)).toContain(MATCH_ROW);
+    expect(b.fake.armedPaths).toContain(MATCH_ROW); // if the new tab closes now, the player is marked offline
+    await wait(500);
+    expect(a.fake.online).toBe(false);
+  });
+
+  it('outside a match only the presence is handed over, and nothing is opened', async () => {
+    const { server, tab } = browser();
+    const a = tab();
+    void a.guard.ask();
+    await wait(LAG_MS);
+    await a.open();
+    await wait(200);
+    server.changes.length = 0;
+    const b = tab();
+    await useHere(b);
+    await b.open();
+    await wait(1_000);
+    expect(b.openMatch).not.toHaveBeenCalled();
+    expect(b.opened).toHaveBeenCalled();
+    expect(a.fake.online).toBe(false);
+    expect(server.history(LOBBY_ROW).map(isOn)).not.toContain(false);
+    expect(server.rows.get(LOBBY_ROW)).toMatchObject({ on: true, st: 'lobby' });
+  });
+
+  it('a new tab that never comes online: the old one leaves by itself, and the player is offline', async () => {
+    const { server, tab, inMatch } = browser();
+    const a = await inMatch();
+    const b = tab();
+    await useHere(b);
+    await wait(ARRIVAL_WAIT_MS - LAG_MS * 2);
+    expect(a.fake.online).toBe(true);
+    await wait(LAG_MS * 2);
+    expect(a.fake.online).toBe(false);
+    expect(isOn(server.rows.get(MATCH_ROW))).toBe(false);
+    expect(isOn(server.rows.get(LOBBY_ROW))).toBe(false);
+    expect(a.leave).toHaveBeenCalledTimes(1);
+  });
+
+  it('a server that does not answer holds the old tab up for two seconds at most', async () => {
+    const { tab, inMatch } = browser();
+    const a = await inMatch();
+    const b = tab();
+    await useHere(b);
+    const { database } = a.fake.client.sdk;
+    (database as { onDisconnect: unknown }).onDisconnect = () => ({ cancel: () => new Promise(() => {}) });
+    await b.open();
+    await wait(LETTING_GO_MS);
+    expect(a.fake.online).toBe(true);
+    await wait(1_000);
+    expect(a.fake.online).toBe(false);
+  });
+
+  it('a tab that was still signing in when it was taken over opens nothing and goes as well', async () => {
+    const { server, tab } = browser();
+    const a = tab();
+    void a.guard.ask();
+    await wait(LAG_MS);
+    const b = tab();
+    await useHere(b);
+    await b.open();
+    await wait(1_000);
+    server.changes.length = 0;
+    await a.open(); // only now
+    await wait(1_000);
+    expect(a.opened).not.toHaveBeenCalled();
+    expect(a.fake.online).toBe(false);
+    expect(server.history(LOBBY_ROW).map(isOn)).not.toContain(false);
+  });
+
+  it('a third tab that takes over before the second has arrived: both others go', async () => {
+    const { server, tab, inMatch } = browser();
+    const a = await inMatch();
+    const [b, c] = [tab(), tab()];
+    await useHere(b);
+    await useHere(c);
+    expect([a.guard.state, b.guard.state, c.guard.state]).toEqual(['left', 'left', 'here']);
+    await b.open();
+    await c.open();
+    await wait(1_000);
+    expect([a.fake.online, b.fake.online, c.fake.online]).toEqual([false, false, true]);
+    expect(b.openMatch).not.toHaveBeenCalled();
+    expect(c.openMatch).toHaveBeenCalledWith(MID);
+    expect(server.history(MATCH_ROW).map(isOn)).not.toContain(false);
+    expect(isOn(server.rows.get(MATCH_ROW))).toBe(true);
+  });
+
+  it('a tab that was online before takes over with the session it has', async () => {
+    const { tab, server, inMatch } = browser();
+    const b = tab();
+    void b.guard.ask();
+    await wait(LAG_MS);
+    await b.open();
+    b.fake.close(); // it went back to the start screen
+    b.guard.giveBack();
+    expect(b.guard.state).toBe('idle');
+    const a = await inMatch();
+    await useHere(b);
+    b.fake.connect();
+    await wait(1_000);
+    expect(b.openMatch).toHaveBeenCalledWith(MID);
+    expect(a.fake.online).toBe(false);
+    expect(server.history(MATCH_ROW).map(isOn)).not.toContain(false);
+  });
+});
+
+describe('one tab at a time', () => {
+  it('a tab that is offline gives the lock back, and the next one is not asked', async () => {
+    const { tab } = browser();
+    const [a, b] = [tab(), tab()];
+    void a.guard.ask();
+    await wait(LAG_MS);
+    a.guard.giveBack();
+    void b.guard.ask();
+    await wait(LAG_MS);
+    expect(b.guard.state).toBe('here');
+    void a.guard.ask();
+    await wait(TAKE_WAIT_MS);
+    expect(a.guard.state).toBe('elsewhere');
+    b.guard.giveBack();
+    void a.guard.ask();
+    await wait(LAG_MS);
+    expect(a.guard.state).toBe('here'); // nobody was taken over from
+    await a.open();
+    await wait(1_000);
+    expect(a.openMatch).not.toHaveBeenCalled();
+  });
+
+  it('"Use here" in a tab that has left loads it again, and that takes over without a question', async () => {
+    const { tab } = browser();
+    const a = tab();
+    void a.guard.ask();
+    await wait(LAG_MS);
+    const b = tab();
+    await useHere(b);
+    expect(a.reload).not.toHaveBeenCalled();
+    a.guard.useHere();
+    expect(a.reload).toHaveBeenCalledTimes(1);
+    expect(a.guard.state).toBe('left'); // until then it stays offline
+
+    const again = tab(); // the page that was loaded again
+    void again.guard.ask();
+    await wait(LAG_MS);
+    expect(again.guard.state).toBe('here');
+    expect(b.guard.state).toBe('left');
+    expect(sessionStorage.getItem(USE_HERE_KEY)).toBeNull(); // once: the next load asks again
+  });
+
+  it('asks again and again without harm, and tells of every change once', async () => {
+    const { tab } = browser();
+    const a = tab();
+    const states: string[] = [];
+    const off = a.guard.subscribe(() => states.push(a.guard.state));
+    for (let i = 0; i < 3; i++) void a.guard.ask();
+    await wait(TAKE_WAIT_MS);
+    await a.guard.ask();
+    expect(states).toEqual(['here']);
+    off();
+    a.guard.giveBack();
+    expect(states).toEqual(['here']);
+  });
+
+  it('a browser that refuses the lock does not keep the player from playing', async () => {
+    const guard = createTabGuard({
+      channel: null,
+      lock: (onLost) => webLock({ request: (() => Promise.reject(new DOMException('no', 'SecurityError'))) as never }, onLost),
+    });
+    await guard.ask();
+    expect(guard.state).toBe('here');
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+});

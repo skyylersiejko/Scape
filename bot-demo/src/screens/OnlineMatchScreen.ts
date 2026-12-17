@@ -33,6 +33,7 @@ import { OnlineMatchController } from '../match/online/OnlineMatchController';
 import { attachResilience, type Resilience } from '../match/online/resilience';
 import { OnlineMatchSession } from '../match/online/session';
 import { browserStore, forgetSecret } from '../match/online/storage';
+import { showingMatch } from '../net/budget';
 import { onlineLimits } from '../net/limits';
 import { el } from '../ui/dom';
 import { claimReason, noContestReason } from '../ui/match/ResultStatus';
@@ -89,6 +90,8 @@ export class OnlineMatchScreen implements AppScreen {
   private offChange: (() => void) | null = null;
   private destroyed = false;
   private resilience: Resilience | null = null;
+  /** Tells the page's cover (net/budget.ts) to leave a running match alone. */
+  private readonly offShowing = showingMatch(() => ({ live: this.session?.phase !== 'ended', board: this.game !== null }));
 
   /**
    * `user` is the guest the game screen is given (online it plays as the session's uid).
@@ -114,6 +117,7 @@ export class OnlineMatchScreen implements AppScreen {
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.offShowing();
     this.offChange?.();
     this.offChange = null;
     this.chrome?.dispose();

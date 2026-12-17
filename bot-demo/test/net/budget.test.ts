@@ -1,0 +1,593 @@
+// @vitest-environment happy-dom
+// The page's place on the servers (src/net/budget.ts): when it is given back, when it is taken
+// again, and what the player reads and can do meanwhile. A page is built here as main.ts builds it
+// (shell() below), on the real firebase.ts, auth.ts, presence.ts and tabLock.ts. Only the SDK, the
+// browser's lock and the clock are stand-ins. In real browsers: test/e2e/reconnect.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Route } from '../../src/main';
+import { PROTOCOL_VERSION, configPath, presencePath } from '../../src/net/contract';
+import type { TabGuard } from '../../src/net/tabLock';
+import { FakeChannels, FakeLocks, FakeServer, LAG_MS, type FakeClient } from './tabLock-fakes';
+
+const ME = 'u1';
+const MID = '-Nx_9abcdefghijklmno';
+const ROW = presencePath(ME);
+const MIN = 60_000;
+
+/** The page's client, and the sign-in of this browser. */
+const sdk = vi.hoisted(() => ({
+  page: null as unknown as FakeClient,
+  loaded: 0,
+  userChanged: (() => {}) as (user: { uid: string } | null) => void,
+}));
+
+vi.mock('firebase/app', () => ({
+  initializeApp: () => {
+    sdk.loaded += 1;
+    return {};
+  },
+}));
+vi.mock('firebase/auth', () => ({
+  browserLocalPersistence: {},
+  initializeAuth: () => ({ authStateReady: async () => {}, currentUser: { uid: 'u1', isAnonymous: true } }),
+  connectAuthEmulator: () => {},
+  onIdTokenChanged: (_auth: unknown, listener: typeof sdk.userChanged) => { sdk.userChanged = listener; },
+}));
+vi.mock('firebase/database', () => {
+  const names = ['ref', 'serverTimestamp', 'get', 'set', 'update', 'remove', 'onDisconnect', 'onValue', 'goOffline', 'goOnline'];
+  const database = () => sdk.page.client.sdk.database as unknown as Record<string, (...args: unknown[]) => unknown>;
+  return {
+    ...Object.fromEntries(names.map((name) => [name, (...args: unknown[]) => database()[name](...args)])),
+    getDatabase: () => {
+      setTimeout(() => sdk.page.connect(), LAG_MS);
+      return {};
+    },
+    connectDatabaseEmulator: () => {},
+  };
+});
+
+const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+let hidden = false;
+Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (hidden ? 'hidden' : 'visible') });
+
+function setHidden(value: boolean): void {
+  hidden = value;
+  document.dispatchEvent(new Event('visibilitychange'));
+}
+
+const press = (type = 'pointerdown') => void window.dispatchEvent(new Event(type));
+
+/** A key as the browser sends it: to whatever has the focus. True if something kept it for itself. */
+function key(code: string): boolean {
+  const event = new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true });
+  (document.activeElement ?? document.body).dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
+const $ = (selector: string) => document.querySelector<HTMLElement>(selector);
+const cover = () => $('#online-cover')?.dataset.cover ?? null;
+const title = () => $('#online-cover-title')?.textContent;
+const text = () => $('#online-cover-text')?.textContent;
+const buttons = () => [...document.querySelectorAll<HTMLButtonElement>('#online-cover button')].filter((b) => !b.hidden).map((b) => b.textContent);
+const inert = () => $('#app')!.hasAttribute('inert');
+
+let cleanup: Array<() => void> = [];
+
+beforeEach(() => {
+  vi.stubEnv('VITE_FB_MODE', 'emulator');
+  vi.stubEnv('VITE_FB_PROJECT_ID', 'demo-scape-p1-reconnect-budget');
+  vi.spyOn(console, 'info').mockImplementation(() => {});
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  document.body.innerHTML = '<div id="app"><button id="below"></button></div>';
+  location.hash = '#/lobby';
+  sessionStorage.clear();
+  hidden = false;
+  sdk.loaded = 0;
+});
+afterEach(() => {
+  for (const end of cleanup.splice(0)) end();
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+/** A browser with one page that main.ts runs, and other tabs. */
+async function browser() {
+  vi.resetModules(); // a page starts with fresh modules
+  const budget = await import('../../src/net/budget');
+  const firebase = await import('../../src/net/firebase');
+  const auth = await import('../../src/net/auth');
+  const presence = await import('../../src/net/presence');
+  const { createTabGuard, webLock } = await import('../../src/net/tabLock');
+  vi.useFakeTimers();
+
+  const locks = new FakeLocks();
+  const channels = new FakeChannels();
+  const server = new FakeServer();
+  const fake = (sdk.page = server.client('page'));
+  const reload = vi.fn();
+  const canReload = vi.fn(async () => true);
+  const leave = vi.fn();
+  const cancelSearch = vi.fn();
+  const went: Route[] = [];
+
+  const tab = (reloadTab: () => void = () => {}): TabGuard =>
+    createTabGuard({ lock: (onLost) => webLock(locks, onLost), channel: channels.port(), reload: reloadTab });
+
+  const online = budget.createOnlinePage({
+    navigate: (route) => {
+      went.push(route);
+      if (route.name === 'willow') void shell.willow();
+    },
+    guard: () => tab(reload),
+    reload,
+    canReload,
+  });
+
+  /** What main.ts does with it: a session per page, and one hold for the route that is open. */
+  const shell = {
+    session: null as Promise<void> | null,
+    release: null as (() => void) | null,
+    /** Opens the lobby, or another online route, and waits until it is there. */
+    async open(): Promise<void> {
+      const before = shell.release;
+      shell.release = online.hold();
+      before?.();
+      shell.session ??= online.admitted().then(async () => {
+        const client = await firebase.getFirebase();
+        const me = await auth.ensureGuest(client, { store: null });
+        presence.startPresence(client, { uid: me.uid, name: me.name });
+        await online.opened({ client, uid: me.uid, cancelSearch, leave });
+      });
+      await wait(200);
+    },
+    /** Goes to Willow or to the start screen. */
+    async willow(): Promise<void> {
+      shell.release?.();
+      shell.release = null;
+      await wait(0);
+    },
+  };
+  cleanup.push(() => shell.release?.());
+
+  return { budget, firebase, shell, server, fake, locks, reload, canReload, cancelSearch, leave, went, tab };
+}
+
+const isOn = (server: FakeServer) => (server.rows.get(ROW) as { on: boolean } | undefined)?.on ?? null;
+
+// ── Nobody is here ────────────────────────────────────────────────────────────
+
+describe('nobody is here', () => {
+  it('after ten minutes without a press the connection is given back, and the page says why', async () => {
+    const { shell, server, fake, locks } = await browser();
+    await shell.open();
+    expect([fake.online, isOn(server), cover(), inert()]).toEqual([true, true, null, false]);
+
+    await wait(10 * MIN - 2_000);
+    expect(cover()).toBeNull();
+    await wait(3_000);
+    expect(cover()).toBe('resting');
+    expect(title()).toBe('Offline to save server slots');
+    expect(text()).toContain('10 minutes');
+    expect(text()).toContain('Press a key or touch the screen to come back.');
+    expect(inert()).toBe(true);
+    await wait(5_000); // firebase.ts closes it after a moment
+    expect([fake.online, isOn(server), locks.held]).toEqual([false, false, false]);
+  });
+
+  it.each(['pointerdown', 'pointermove', 'wheel', 'keydown'])('%s keeps it', async (type) => {
+    const { shell, fake } = await browser();
+    await shell.open();
+    for (let i = 0; i < 3; i++) {
+      await wait(9 * MIN);
+      press(type);
+    }
+    await wait(9 * MIN);
+    expect([fake.online, cover()]).toEqual([true, null]);
+  });
+
+  it.each([['a key', () => key('Space')], ['a touch', () => press()]])('%s brings it back, and does nothing else', async (_name, act) => {
+    const { shell, server, fake } = await browser();
+    const below = vi.fn();
+    document.addEventListener('keydown', below);
+    cleanup.push(() => document.removeEventListener('keydown', below));
+    await shell.open();
+    await wait(11 * MIN);
+    act();
+    expect(cover()).toBe('waking');
+    expect(inert()).toBe(true);
+    expect(below).not.toHaveBeenCalled();
+    await wait(200);
+    expect([fake.online, isOn(server)]).toEqual([true, true]);
+    expect(cover()).toBe('waking'); // a click ends on what is under the finger: that is still the cover
+    await wait(300);
+    expect([cover(), inert()]).toEqual([null, false]);
+    await wait(9 * MIN);
+    expect(fake.online).toBe(true); // ten minutes from that press
+  });
+
+  it('a search or a match keeps the connection, and the ten minutes start after it', async () => {
+    const { shell, firebase, fake } = await browser();
+    await shell.open();
+    const inMatch = firebase.retainOnline();
+    await wait(30 * MIN);
+    expect([fake.online, cover()]).toEqual([true, null]);
+    inMatch();
+    await wait(9 * MIN);
+    expect(cover()).toBeNull();
+    await wait(1 * MIN + 1_000);
+    expect(cover()).toBe('resting');
+  });
+
+  it('in the background after five minutes; back in front it returns by itself', async () => {
+    const { shell, server, fake, locks } = await browser();
+    await shell.open();
+    setHidden(true);
+    await wait(5 * MIN - 2_000);
+    expect(fake.online).toBe(true);
+    await wait(10_000);
+    expect([fake.online, isOn(server), locks.held]).toEqual([false, false, false]);
+    setHidden(false);
+    await wait(600);
+    expect([fake.online, isOn(server), cover()]).toEqual([true, true, null]);
+  });
+
+  it('in the background for a moment now and then: nothing happens', async () => {
+    const { shell, server, fake } = await browser();
+    await shell.open();
+    server.changes.length = 0;
+    for (let i = 0; i < 4; i++) {
+      setHidden(true);
+      await wait(4 * MIN);
+      setHidden(false);
+      await wait(1_000);
+    }
+    expect([fake.online, cover(), server.changes]).toEqual([true, null, []]);
+  });
+
+  it('in the background during a match it stays, and five minutes after the match it goes', async () => {
+    const { shell, firebase, fake } = await browser();
+    await shell.open();
+    const inMatch = firebase.retainOnline();
+    setHidden(true);
+    await wait(20 * MIN);
+    expect(fake.online).toBe(true);
+    inMatch();
+    await wait(4 * MIN);
+    expect(fake.online).toBe(true);
+    await wait(1 * MIN + 5_000);
+    expect(fake.online).toBe(false);
+  });
+
+  it('tells a listener before the connection goes and when it is taken again', async () => {
+    const { shell, budget, fake } = await browser();
+    const heard: string[] = [];
+    const stop = budget.onResting((resting) => heard.push(`${resting ? 'resting' : 'back'}, ${fake.online ? 'online' : 'offline'}`));
+    await shell.open();
+    await wait(11 * MIN);
+    expect(heard).toEqual(['resting, online']); // its last writes still go out
+    press();
+    await wait(1_000);
+    expect(heard).toEqual(['resting, online', 'back, offline']);
+    stop();
+    await wait(11 * MIN);
+    expect(heard).toHaveLength(2);
+  });
+
+  it('a page that comes back through another screen is no longer resting', async () => {
+    const { shell, budget, fake } = await browser();
+    const heard: boolean[] = [];
+    cleanup.push(budget.onResting((resting) => heard.push(resting)));
+    await shell.open();
+    await wait(11 * MIN);
+    await shell.willow();
+    await wait(5_000);
+    await shell.open();
+    expect([heard, fake.online, cover()]).toEqual([[true, false], true, null]);
+  });
+
+  it('a page that is left before it has signed in gives the lock back soon', async () => {
+    const { shell, locks } = await browser();
+    shell.session = new Promise(() => {}); // the sign-in never ends: a network that swallows everything
+    await shell.open();
+    expect(locks.held).toBe(true);
+    await shell.willow();
+    await wait(8_000);
+    expect(locks.held).toBe(true); // it may still be on its way
+    await wait(4_000);
+    expect(locks.held).toBe(false);
+  });
+
+  it('the start screen and a game against Willow are never covered, and need no lock', async () => {
+    const { shell, fake, locks } = await browser();
+    await shell.open();
+    await shell.willow();
+    await wait(5_000);
+    expect([fake.online, locks.held]).toEqual([false, false]);
+    await wait(20 * MIN);
+    expect([cover(), inert()]).toEqual([null, false]);
+    await shell.open();
+    expect([fake.online, cover()]).toEqual([true, null]);
+  });
+
+  it('going to Willow from under a cover takes the cover down', async () => {
+    const { shell } = await browser();
+    await shell.open();
+    await wait(11 * MIN);
+    expect(cover()).toBe('resting');
+    await shell.willow();
+    expect([cover(), inert()]).toEqual([null, false]);
+  });
+});
+
+// ── No connection ─────────────────────────────────────────────────────────────
+
+describe('no connection', () => {
+  it('after fifteen seconds it says that the servers are out of reach, and what to do', async () => {
+    const { shell, fake } = await browser();
+    fake.refused = true;
+    await shell.open();
+    await wait(14_000);
+    expect(cover()).toBeNull();
+    await wait(2_000);
+    expect(cover()).toBe('unreachable');
+    expect(title()).toBe("Can't reach the servers");
+    expect(text()).toContain('They may be full');
+    expect(buttons()).toEqual(['Retry', 'Play Willow']);
+    expect(document.activeElement?.id).toBe('btn-online-cover');
+  });
+
+  it('a connection that goes while the page is in use counts from then, and its return clears the page', async () => {
+    const { shell, fake } = await browser();
+    await shell.open();
+    await wait(1 * MIN);
+    fake.close();
+    await wait(14_000);
+    expect(cover()).toBeNull();
+    await wait(2_000);
+    expect(cover()).toBe('unreachable');
+    fake.connect();
+    await wait(100);
+    expect([cover(), inert()]).toEqual([null, false]);
+  });
+
+  it('a match that is on the screen says it itself; one that is still opening does not', async () => {
+    const { shell, budget, fake } = await browser();
+    await shell.open();
+    let board = false;
+    const gone = budget.showingMatch(() => ({ live: true, board }));
+    fake.close();
+    await wait(16_000);
+    expect(cover()).toBe('unreachable');
+    board = true;
+    await wait(1_000);
+    expect(cover()).toBeNull();
+    gone();
+    await wait(1_000);
+    expect(cover()).toBe('unreachable');
+  });
+
+  it('Retry: asks the servers again, and goes on when they answer', async () => {
+    const { shell, fake, reload } = await browser();
+    await shell.open();
+    fake.refused = true;
+    fake.close();
+    await wait(16_000);
+    fake.refused = false;
+    $('#btn-online-cover')!.click();
+    expect(text()).toBe('Trying again…');
+    expect($('#btn-online-cover')).toHaveProperty('disabled', true);
+    await wait(500);
+    expect([cover(), fake.online]).toEqual([null, true]);
+    await wait(10_000);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('Retry without an answer loads the page again: the SDK never comes back once the servers were full', async () => {
+    const { shell, fake, reload } = await browser();
+    fake.refused = true;
+    await shell.open();
+    await wait(16_000);
+    $('#btn-online-cover')!.click();
+    await wait(4_000);
+    expect(reload).not.toHaveBeenCalled();
+    await wait(2_000);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('Retry without a network never loads the page again: the player would be left with nothing', async () => {
+    const { shell, fake, reload, canReload } = await browser();
+    canReload.mockResolvedValue(false);
+    fake.refused = true;
+    await shell.open();
+    await wait(16_000);
+    $('#btn-online-cover')!.click();
+    await wait(10_000);
+    expect(reload).not.toHaveBeenCalled();
+    expect([cover(), text()?.includes('They may be full'), buttons()]).toEqual(['unreachable', true, ['Retry', 'Play Willow']]);
+    expect($('#btn-online-cover')).toHaveProperty('disabled', false);
+  });
+
+  it('Play Willow leaves it behind, and nothing reloads the game', async () => {
+    const { shell, fake, reload, went } = await browser();
+    fake.refused = true;
+    await shell.open();
+    await wait(16_000);
+    $('#btn-online-cover-willow')!.click();
+    await wait(1 * MIN);
+    expect(went).toEqual([{ name: 'willow' }]);
+    expect([cover(), inert()]).toEqual([null, false]);
+    expect(reload).not.toHaveBeenCalled();
+  });
+});
+
+// ── The keyboard ──────────────────────────────────────────────────────────────
+
+it('under a cover Space and Enter reach only its buttons; the browser keeps its own shortcuts', async () => {
+  const { shell, fake } = await browser();
+  const below = vi.fn();
+  document.addEventListener('keydown', below);
+  cleanup.push(() => document.removeEventListener('keydown', below));
+  fake.refused = true;
+  await shell.open();
+  await wait(16_000);
+  expect(key('Space')).toBe(false); // Retry has the focus: the browser presses it
+  (document.activeElement as HTMLElement).blur();
+  below.mockClear();
+  expect([key('Space'), key('Enter')]).toEqual([true, true]);
+  expect(below).not.toHaveBeenCalled();
+  expect(key('KeyR')).toBe(false);
+  expect(below).toHaveBeenCalledTimes(1);
+});
+
+// ── The version ───────────────────────────────────────────────────────────────
+
+describe('a page that is too old', () => {
+  const tooOld = (server: FakeServer) => server.put(configPath(), { version: { engine: PROTOCOL_VERSION + 1 } }, 'the owner');
+
+  it('says so on the lobby, stops the search, and loads the new one', async () => {
+    const { shell, server, reload, cancelSearch } = await browser();
+    await shell.open();
+    expect([cover(), cancelSearch.mock.calls.length]).toEqual([null, 0]);
+    tooOld(server);
+    expect(cover()).toBe('outdated');
+    expect(title()).toBe('There is a new version of Scape');
+    expect(buttons()).toEqual(['Reload to update', 'Play Willow']);
+    await wait(5_000);
+    expect(cancelSearch).toHaveBeenCalledTimes(1);
+    $('#btn-online-cover')!.click();
+    expect(reload).toHaveBeenCalledTimes(1);
+    await wait(1_000);
+    expect(text()).toContain('This is still the old one.');
+  });
+
+  it('leaves a running match and its result alone, and says it after them', async () => {
+    const { shell, server, budget } = await browser();
+    await shell.open();
+    const view = { live: true, board: false };
+    const gone = budget.showingMatch(() => view);
+    tooOld(server);
+    await wait(2_000);
+    expect(cover()).toBeNull();
+    view.board = true;
+    view.live = false;
+    await wait(2_000);
+    expect(cover()).toBeNull();
+    gone();
+    await wait(1_000);
+    expect(cover()).toBe('outdated');
+  });
+});
+
+// ── Several tabs ──────────────────────────────────────────────────────────────
+
+describe('another tab is online', () => {
+  async function withOther() {
+    const all = await browser();
+    const other = all.tab();
+    void other.ask();
+    await wait(LAG_MS);
+    expect(other.state).toBe('here');
+    return { ...all, other };
+  }
+
+  it('asks the player before anything of this page goes online', async () => {
+    const { shell } = await withOther();
+    await shell.open();
+    await wait(600);
+    expect(cover()).toBe('elsewhere');
+    expect(title()).toBe('Scape is open in another tab');
+    expect(buttons()).toEqual(['Use here', 'Play Willow']);
+    await wait(1 * MIN);
+    expect(sdk.loaded).toBe(0);
+  });
+
+  it('goes on by itself once the other tab is closed or offline', async () => {
+    const { shell, other, fake } = await withOther();
+    await shell.open();
+    await wait(1_000);
+    other.giveBack();
+    await wait(3_000);
+    expect([cover(), fake.online]).toEqual([null, true]);
+  });
+
+  it('a tab in the background does not take the place that has become free', async () => {
+    const { shell, other } = await withOther();
+    await shell.open();
+    await wait(1_000);
+    setHidden(true);
+    other.giveBack();
+    await wait(1 * MIN);
+    expect(sdk.loaded).toBe(0);
+    setHidden(false);
+    await wait(3_000);
+    expect(cover()).toBeNull();
+  });
+
+  it('Use here: the other tab leaves, and this one goes on', async () => {
+    const { shell, other, fake } = await withOther();
+    await shell.open();
+    await wait(1_000);
+    $('#btn-online-cover')!.click();
+    await wait(1_000);
+    expect(other.state).toBe('left');
+    expect([cover(), fake.online]).toEqual([null, true]);
+  });
+
+  it('taken over from: the page is offline for good, whatever is opened on it', async () => {
+    const { shell, tab, fake, leave, reload, server } = await browser();
+    await shell.open();
+    const other = tab();
+    void other.ask();
+    await wait(1_000);
+    expect(other.state).toBe('elsewhere');
+    other.useHere();
+    await wait(LAG_MS);
+    expect(cover()).toBe('left');
+    expect(title()).toBe('Opened in another tab');
+    expect(buttons()).toEqual(['Use here', 'Play Willow']);
+    void other.opened({ client: server.client('other').client, uid: ME, openMatch: () => {}, leave: () => {} });
+    server.clients[1].connect();
+    await wait(1_000);
+    expect([fake.online, leave.mock.calls.length]).toEqual([false, 1]);
+
+    await shell.willow();
+    expect(cover()).toBeNull();
+    await wait(20 * MIN);
+    expect(reload).not.toHaveBeenCalled(); // the game against Willow goes on
+    await shell.open();
+    expect(reload).toHaveBeenCalledTimes(1); // only a fresh page may go online again
+    await wait(1 * MIN);
+    expect(fake.online).toBe(false);
+  });
+
+  it('a match that ran in the other tab opens here', async () => {
+    const { shell, other, server, went } = await withOther();
+    server.rows.set(`active/${ME}`, MID);
+    server.rows.set(`matches/${MID}/meta`, { a: ME, b: 'u2' });
+    void other;
+    await shell.open();
+    await wait(1_000);
+    $('#btn-online-cover')!.click();
+    await wait(1_000);
+    expect(went).toEqual([{ name: 'match', mid: MID }]);
+    expect(cover()).toBeNull();
+  });
+});
+
+it('somebody else has signed in meanwhile: the page loads again instead of going on as the player before', async () => {
+  const { shell, fake } = await browser();
+  const loadAgain = vi.spyOn(window.location, 'reload').mockImplementation(() => {});
+  await shell.open();
+  await shell.willow();
+  location.hash = '#/willow';
+  await wait(5_000);
+  sdk.userChanged({ uid: 'u9' }); // in another tab
+  location.hash = '#/lobby';
+  await shell.open();
+  await wait(5_000);
+  expect(fake.online).toBe(false);
+  expect(loadAgain).toHaveBeenCalled();
+});
