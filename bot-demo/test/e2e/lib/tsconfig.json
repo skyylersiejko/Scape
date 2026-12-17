@@ -20,6 +20,7 @@
     "../seam/**/*.ts",
     "../mp/**/*.ts",
     "../accounts/**/*.ts",
+    "../autopass/**/*.ts",
     "../../../src/vite-env.d.ts"
   ]
 }

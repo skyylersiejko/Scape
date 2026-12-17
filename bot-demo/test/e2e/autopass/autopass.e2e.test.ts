@@ -30,13 +30,13 @@ import { PATIENCE_MS, WATCH_SCRIPT, person, playTogether, readLog, type Answered
  * until what they are about has happened. Every match is checked.
  *
  * Needs the emulators. Runs only against its own project, E2E_AUTOPASS_PROJECT (default
- * demo-scape-p1-autopass), which it clears. From bot-demo/:
- *   VITE_FB_PROJECT_ID=demo-scape-p1-autopass VITE_FB_LIMITS= E2E_VITE_MODE=emulator E2E_PORT=5630 \
+ * demo-scape-autopass-e2e), which it clears. From bot-demo/:
+ *   VITE_FB_PROJECT_ID=demo-scape-autopass-e2e VITE_FB_LIMITS= E2E_VITE_MODE=emulator E2E_PORT=5630 \
  *     nice -n 19 npx vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/autopass
  * Screenshots of the switch and the notice go to test-results/autopass/ too.
  */
 
-const PROJECT = projectFromEnv('E2E_AUTOPASS_PROJECT', 'demo-scape-p1-autopass');
+const PROJECT = projectFromEnv('E2E_AUTOPASS_PROJECT', 'demo-scape-autopass-e2e');
 const MATCHES = 4;
 const NOTICE = 'Passed automatically: no response';
 const EXPLANATION = 'When you have no response, the game passes for you. Turn this off to always stop.';

@@ -20,6 +20,8 @@ test/e2e/
   mp/                       online, two browsers: natural-end, cheat, abandon, afk, stale-lock
   mp/harness.ts             their shared plumbing; duel.ts plays both sides, replay.ts rebuilds a match
   integrate/                online, two browsers: lobby to match through the app
+  accounts/                 accounts in real browsers, with a second tab
+  autopass/                 online, two browsers: auto-pass in whole matches
 ```
 
 ## Running
@@ -34,6 +36,7 @@ Run from `bot-demo/`. On the shared Mac, put `nice -n 19` in front of each.
 | `npm run test:e2e:mp:short` | Online, two browsers: the abandon, AFK and stale-lock suites on a `VITE_FB_LIMITS=e2e` build (needs the emulators) |
 | `npm run test:e2e:integrate` | Online, two browsers: lobby, matchmaking and the match route through the app (needs the emulators) |
 | `npm run test:e2e:accounts` | Accounts: making one, signing out and in, a second tab, a forgotten password (needs the emulators) |
+| `npm run test:e2e:autopass` | Online, two browsers: auto-pass in whole matches, its switch, the clicks it saves (needs the emulators) |
 | `npm run golden:check` | Replay the golden's setup once and compare byte for byte; prints the first differences |
 | `npm run golden:record` | Play twice, require identical transcripts, then write `sp/golden/willow.json` |
 | `node test/e2e/sp/golden.ts play --seed A --seed B` | Play one game per seed and print what each covers (for choosing a seed) |
@@ -90,6 +93,7 @@ own script:
 | `npm run test:e2e:mp:short` | `mp/abandon`, `mp/afk`, `mp/stale-lock` | `E2E_MP_SHORT_PROJECT` (`demo-scape-e2e-short`) | `VITE_FB_LIMITS=e2e`: `E2E_LIMITS`, rules built from them | 5333 |
 | `npm run test:e2e:integrate` | `integrate/` | `E2E_INTEGRATE_PROJECT` (`demo-scape-integrate`) | production (`VITE_FB_LIMITS` set empty) | 5342 |
 | `npm run test:e2e:accounts` | `accounts/` | `E2E_ACCOUNTS_PROJECT` (`demo-scape-accounts-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5600 |
+| `npm run test:e2e:autopass` | `autopass/` | `E2E_AUTOPASS_PROJECT` (`demo-scape-autopass-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5630 |
 
 `E2E_PORT` picks another port. The project variables pick another project, and so
 another namespace: the script passes the project to the app as `VITE_FB_PROJECT_ID`,
@@ -101,6 +105,10 @@ their own projects and ports, e.g.
 ```sh
 E2E_MP_PROJECT=demo-scape-integrate-e2e E2E_PORT=5346 nice -n 19 npm run test:e2e:mp
 ```
+
+Auto-pass is on in every online match, so a window in which a player can do nothing lasts
+0.8 s. A suite that needs such a window to stay open sets
+`localStorage['scape.autopass.v1'] = '{"on":false,"explained":true}'` before the page loads.
 
 Two runs in one project clear each other's data. Run your scripts one at a time: the
 shared emulator can drop a namespace when many connections write at once.

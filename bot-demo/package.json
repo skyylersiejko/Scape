@@ -21,6 +21,7 @@
     "test:e2e:mp:short": "VITE_FB_PROJECT_ID=${E2E_MP_SHORT_PROJECT:-demo-scape-e2e-short} VITE_FB_LIMITS=e2e E2E_VITE_MODE=emulator E2E_PORT=${E2E_PORT:-5333} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/mp/abandon test/e2e/mp/afk test/e2e/mp/stale-lock",
     "test:e2e:integrate": "VITE_FB_PROJECT_ID=${E2E_INTEGRATE_PROJECT:-demo-scape-integrate} VITE_FB_LIMITS= E2E_VITE_MODE=emulator E2E_PORT=${E2E_PORT:-5342} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/integrate",
     "test:e2e:accounts": "VITE_FB_PROJECT_ID=${E2E_ACCOUNTS_PROJECT:-demo-scape-accounts-e2e} VITE_FB_LIMITS= E2E_VITE_MODE=emulator E2E_PORT=${E2E_PORT:-5600} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/accounts",
+    "test:e2e:autopass": "VITE_FB_PROJECT_ID=${E2E_AUTOPASS_PROJECT:-demo-scape-autopass-e2e} VITE_FB_LIMITS= E2E_VITE_MODE=emulator E2E_PORT=${E2E_PORT:-5630} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/autopass",
     "test:e2e:typecheck": "tsc -p test/e2e/lib/tsconfig.json",
     "golden:record": "E2E_PORT=${E2E_PORT:-5220} node test/e2e/sp/golden.ts record",
     "golden:check": "E2E_PORT=${E2E_PORT:-5220} node test/e2e/sp/golden.ts check",
