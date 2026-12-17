@@ -601,7 +601,7 @@ describe('U3: the player\'s local final-blow wait', () => {
     const { el, sent } = openLocal(humanWindow());
     const clock = () => q(el, '#priority-timer')!.textContent;
     const before = clock();
-    (screen as unknown as { startPlayerInactivityTimer(): void }).startPlayerInactivityTimer();
+    (screen as unknown as { driver: { startPlayerInactivityTimer(): void } }).driver.startPlayerInactivityTimer();
     expect(clock()).toBe(before);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(moves(sent, HUMAN).filter((a) => a.t === 'advancePhase')).toEqual([]);

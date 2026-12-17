@@ -12,37 +12,25 @@ import { finalBlowStriker, isStarted } from '../game/pending';
 import { LocalBotController } from '../match/LocalBotController';
 import type { ActResult, MatchController, MatchUpdate } from '../match/MatchController';
 import { GameClock } from '../match/local/clock';
+import { EARLY_PHASE_AUTO_MS, PLAYER_PRIORITY_MS } from '../match/local/WillowDriver';
+import type { ApplyMode, PlayerWaitKind, WillowDriver, WillowUi } from '../match/local/WillowDriver';
 import { esc } from '../ui/escape';
 const BOT_SP_REWARD = 10;
 const BOT_WIN_LIMIT = 3;
 
 // ── Timing ───────────────────────────────────────────────────────────────────
-/** How long the player gets to act while holding priority. */
-const PLAYER_PRIORITY_MS = 30000;
 /** How long the player gets to declare blockers. */
 const PLAYER_BLOCK_MS = 30000;
 /** How long the bot "thinks" before responding to or passing on a priority window. */
 const BOT_RESPONSE_MS = 1200;
 /** How long the bot holds priority before auto-passing it back on an empty stack. */
 const BOT_AUTO_PASS_MS = 1500;
-/** Auto-advance delay for the mechanical replenish / draw steps. */
-const EARLY_PHASE_AUTO_MS = 1000;
 /** Online: how often the countdown repaints and the viewer's own deadline is checked. */
 const ONLINE_TICK_MS = 250;
 /** Online: a timeout claim that changed nothing (lost, or refused) is sent again after this. */
 const CLAIM_RETRY_MS = 5000;
 /** Watchdog interval for the "bot is stuck holding priority" safety net. */
 const SANITY_CHECK_MS = 3000;
-
-/** What ended a wait for the player during a priority window. */
-type PlayerWaitOutcome = 'passed' | 'acted' | 'timeout';
-/**
- * Which kind of wait is in progress — drives the label on the countdown.
- * 'finalBlow': the player's own final-blow window on its empty stack (the
- * owner's 0 WP rules); its popup holds the choices, and the 30 s clock claims
- * the player's own timeout, which declines.
- */
-type PlayerWaitKind = 'stack' | 'predamage' | 'blocks' | 'finalBlow';
 
 /** The striker's line in the final-blow popup, and over its blows in the stack popup. */
 const FINAL_BLOW_LINE = 'You are at 0 WP. Nobody can respond until you pass.';
@@ -63,17 +51,6 @@ const BOT_USER: User = {
 };
 
 type NavCallback = (screen: string, data?: Record<string, unknown>) => void;
-
-/**
- * How the screen takes the notification of one of its own moves (master's two
- * ways of storing a state, plus none):
- *  - 'set': like master's setState: render, then re-schedule the bot and the clocks;
- *  - 'commit': like master's commit: render only (the caller is already inside a
- *    bot or priority flow);
- *  - 'quiet': nothing; the caller renders once its chain of moves is done, as
- *    master's bot paths did with a local `gs` and one commit at the end.
- */
-type ApplyMode = 'set' | 'commit' | 'quiet';
 
 /** The optional third constructor argument. */
 export interface BotGameScreenOptions {
@@ -132,27 +109,16 @@ export class BotGameScreen {
   // SP award tracking (bot wins)
   private spAwarded = false;
 
-  // ── Priority state ────────────────────────────────────────────────────────
-  // Exactly one wait for the player can be outstanding at a time. `playerWait`
-  // holds its resolver; `settlePlayerWait` is the only way it completes, so a pass,
-  // a response and a timeout can never all fire against the same window.
-  private playerWait: {
-    kind: PlayerWaitKind;
-    resolve: (o: PlayerWaitOutcome) => void;
-    /** Absolute deadline while the clock is running. */
-    deadlineMs: number;
-    /** Time banked by a pause; null while the clock is running. */
-    frozenMs: number | null;
-  } | null = null;
-  private playerWaitTimeoutId: ReturnType<typeof setTimeout> | null = null;
-  private waitingOnPlayer = false;  // bot is waiting for player to pass priority
+  /** Willow's side of a local game, with its waits and clocks; null online, where there is neither. */
+  private readonly driver: WillowDriver | null;
+  /** The driver waits for the player, who may act although Willow's turn or a stack is running. */
+  private get waitingOnPlayer(): boolean { return this.driver?.waitingOnPlayer ?? false; }
+
   // Guard so only one stack-priority loop drives the stack at a time.
   private stackLoopRunning = false;
   // Set by destroy(); halts every loop so an abandoned screen stops acting.
   private destroyed = false;
 
-  // Player inactivity auto-pass timer
-  private playerInactivityTimerId: ReturnType<typeof setTimeout> | null = null;
   private botAutoPassScheduled = false;
   /** Willow's final-blow driver (W2) is waiting out its think delay or playing its plan. */
   private botStrikeRunning = false;
@@ -185,12 +151,6 @@ export class BotGameScreen {
 
   // Ritual popup dismiss timer
   private ritualPopupTimerId: ReturnType<typeof setTimeout> | null = null;
-
-  // Priority countdown timer. `priorityTimerOwner` is what the clock is waiting on,
-  // so the player can see whose clock is running instead of an unlabelled number.
-  private priorityTimerEndMs: number | null = null;
-  private priorityTimerOwner: 'you' | 'bot' | 'blocks' | null = null;
-  private priorityCountdownInterval: ReturnType<typeof setInterval> | null = null;
 
   // Turn popup state
   private turnPopupVisible = false;
@@ -274,11 +234,29 @@ export class BotGameScreen {
       this.botSanityTimerId = this.clock.every(() => this.botPrioritySanityCheck(), SANITY_CHECK_MS);
     }
 
+    this.driver = this.local ? this.local.startWillow(this.willowUi(), this.clock) : null;
+
     this.render();
   }
 
   getElement(): HTMLElement {
     return this.container;
+  }
+
+  /** What Willow's driver may see and ask of this screen. */
+  private willowUi(): WillowUi {
+    const screen = this;
+    return {
+      get gameState() { return screen.gameState; },
+      get gamePaused() { return screen.gamePaused; },
+      get breakpointHitPhase() { return screen.breakpointHitPhase; },
+      get botRunning() { return screen.botRunning; },
+      get stackLoopRunning() { return screen.stackLoopRunning; },
+      act: (action, mode) => this.act(action, mode),
+      render: () => this.render(),
+      updateTimerDisplay: () => this.updateTimerDisplay(),
+      handlePassPriority: () => this.handlePassPriority(),
+    };
   }
 
   /**
@@ -312,7 +290,7 @@ export class BotGameScreen {
     this.handOrder = [...preserved, ...newCards];
 
     // Clear player inactivity timer on every state change (action resets it)
-    this.clearPlayerInactivityTimer();
+    this.driver?.clearPlayerInactivityTimer();
 
     // If a priority window was open for the player and their action handed priority
     // away (they responded on the stack, or used their ancient), the window is over:
@@ -324,7 +302,7 @@ export class BotGameScreen {
     // The player's final-blow wait is over once their window's empty stack is behind
     // them: a blow is on the stack (the striker keeps priority, so the check above
     // does not see it), or the window was decided.
-    const finalBlowMovedOn = this.isWaitingFor('finalBlow') && !this.isOwnWindowOnEmptyStack(newState);
+    const finalBlowMovedOn = this.driver?.isWaitingFor('finalBlow') && !this.isOwnWindowOnEmptyStack(newState);
 
     // Detect turn change — show popup
     const turnChanged = this.gameState.currentTurn !== newState.currentTurn;
@@ -336,7 +314,7 @@ export class BotGameScreen {
     // Settle BEFORE rendering: settling clears `waitingOnPlayer`, and rendering first
     // would paint the player's "Pass Priority" button for a window they have already
     // given up. The awaiting loop resumes on a microtask, i.e. after this render.
-    if (playerReleasedPriority || finalBlowMovedOn) this.settlePlayerWait('acted');
+    if (playerReleasedPriority || finalBlowMovedOn) this.driver?.settlePlayerWait('acted');
     this.render();
     this.updateTimerDisplay();
 
@@ -354,9 +332,9 @@ export class BotGameScreen {
     if (phaseChanged && this.phaseBreakpoint && newState.phase === this.phaseBreakpoint &&
         newState.currentTurn === myUid && !newState.winner) {
       this.breakpointHitPhase = newState.phase;
-      this.clearPlayerInactivityTimer();
-      this.haltPlayerWaitClock();
-      this.clearPriorityCountdown();
+      this.driver?.clearPlayerInactivityTimer();
+      this.driver?.haltPlayerWaitClock();
+      this.driver?.clearPriorityCountdown();
       this.render();
     }
 
@@ -369,8 +347,8 @@ export class BotGameScreen {
     }
 
     if (newState.winner) {
-      this.settlePlayerWait('acted');
-      this.clearPriorityCountdown();
+      this.driver?.settlePlayerWait('acted');
+      this.driver?.clearPriorityCountdown();
       return;
     }
 
@@ -420,7 +398,7 @@ export class BotGameScreen {
 
     // Start turn timer when player has priority on their own turn
     // (handles both auto-advance for replenish/draw and 30s inactivity for other phases)
-    this.startPlayerInactivityTimer();
+    this.driver?.startPlayerInactivityTimer();
   }
 
   /**
@@ -433,8 +411,8 @@ export class BotGameScreen {
     if (this.isHalted() || this.gameState.winner) return;
 
     // A window that was open when we halted just picks up where it left off.
-    if (this.playerWait) {
-      this.resumePlayerWaitClock();
+    if (this.driver!.playerWait) {
+      this.driver!.resumePlayerWaitClock();
       this.render();
       return;
     }
@@ -455,7 +433,7 @@ export class BotGameScreen {
       this.botAutoPassPriority();
       return;
     }
-    this.startPlayerInactivityTimer();
+    this.driver!.startPlayerInactivityTimer();
   }
 
   /** True when any blocking modal/overlay is currently on screen. */
@@ -656,22 +634,12 @@ export class BotGameScreen {
     this.clock.later(() => this.runBotTurnAsync(), 600);
   }
 
-  // ── Halting (pause / phase breakpoint) ─────────────────────────────────────
-
-  /** True while the game is deliberately stopped and nothing should act. */
-  private isHalted(): boolean {
-    return this.destroyed || this.gamePaused || this.breakpointHitPhase !== null;
-  }
-
   /**
-   * Park until the game is un-halted. Pause and phase breakpoints previously stopped
-   * only the player's inactivity timer, so the bot kept playing through them.
-   * Returns immediately once the screen is destroyed so loops can unwind.
+   * True while the game is deliberately stopped and nothing should act: the driver's
+   * word. Online there is no pause and no phase stop, only a screen that was left.
    */
-  private async awaitUnhalted(): Promise<void> {
-    while (this.isHalted() && !this.destroyed && !this.gameState.winner) {
-      await this.clock.delay(250);
-    }
+  private isHalted(): boolean {
+    return this.driver ? this.driver.isHalted() : this.destroyed;
   }
 
   // ── State commit ───────────────────────────────────────────────────────────
@@ -742,9 +710,9 @@ export class BotGameScreen {
       this.clock.clearLater(this.turnPopupTimerId);
       for (const id of this.toastTimers) this.clock.clearLater(id);
       this.clock.clearLater(this.discardCheckId);
-      this.clearPlayerInactivityTimer();
-      this.settlePlayerWait('acted');
-      this.clearPriorityCountdown();
+      this.driver?.clearPlayerInactivityTimer();
+      this.driver?.settlePlayerWait('acted');
+      this.driver?.clearPriorityCountdown();
       if (this.botSanityTimerId !== null) {
         this.clock.clearEvery(this.botSanityTimerId);
         this.botSanityTimerId = null;
@@ -865,68 +833,6 @@ export class BotGameScreen {
     if (!this.act({ t: 'claimTimeout' }, closes ? 'set' : 'commit')) this.commit();
   }
 
-  // ── Waiting on the player ──────────────────────────────────────────────────
-
-  /**
-   * Hand the player a priority window and wait for them to close it. Resolves with
-   * 'passed' when they pass, 'acted' when they instead respond (which opens a new
-   * window for the bot), or 'timeout' when the clock runs out.
-   */
-  private awaitPlayerWait(kind: PlayerWaitKind, timeoutMs: number): Promise<PlayerWaitOutcome> {
-    // Never leave an earlier wait dangling.
-    this.settlePlayerWait('acted');
-    return new Promise<PlayerWaitOutcome>((resolve) => {
-      this.waitingOnPlayer = true;
-      this.playerWait = { kind, resolve, deadlineMs: this.clock.now() + timeoutMs, frozenMs: null };
-      this.startPriorityCountdown(timeoutMs, kind === 'blocks' ? 'blocks' : 'you');
-      this.playerWaitTimeoutId = this.clock.later(() => this.settlePlayerWait('timeout'), timeoutMs);
-      this.render();
-    });
-  }
-
-  /** The single exit for a player wait — idempotent, so a late timer is harmless. */
-  private settlePlayerWait(outcome: PlayerWaitOutcome): void {
-    const wait = this.playerWait;
-    if (!wait) return;
-    this.playerWait = null;
-    this.clock.clearLater(this.playerWaitTimeoutId);
-    this.playerWaitTimeoutId = null;
-    this.clearPriorityCountdown();
-    this.waitingOnPlayer = false;
-    wait.resolve(outcome);
-  }
-
-  /** True when a wait of this kind is currently outstanding. */
-  private isWaitingFor(kind: PlayerWaitKind): boolean {
-    return this.playerWait?.kind === kind;
-  }
-
-  /**
-   * Freeze an open player wait. Pause used to clear only the visible countdown, so a
-   * 30s window still timed out — and auto-passed — while the game sat paused.
-   */
-  private haltPlayerWaitClock(): void {
-    const wait = this.playerWait;
-    if (!wait || this.playerWaitTimeoutId === null) return;
-    // Bank what is left; resume re-arms with exactly that.
-    wait.frozenMs = Math.max(0, wait.deadlineMs - this.clock.now());
-    this.clock.clearLater(this.playerWaitTimeoutId);
-    this.playerWaitTimeoutId = null;
-    this.clearPriorityCountdown();
-  }
-
-  /** Restore a frozen player wait with the time it had left. */
-  private resumePlayerWaitClock(): void {
-    const wait = this.playerWait;
-    if (!wait || this.playerWaitTimeoutId !== null) return;
-    // Always give at least a second back, so resuming never instantly times out.
-    const remaining = Math.max(1000, wait.frozenMs ?? (wait.deadlineMs - this.clock.now()));
-    wait.frozenMs = null;
-    wait.deadlineMs = this.clock.now() + remaining;
-    this.startPriorityCountdown(remaining, wait.kind === 'blocks' ? 'blocks' : 'you');
-    this.playerWaitTimeoutId = this.clock.later(() => this.settlePlayerWait('timeout'), remaining);
-  }
-
   // ── Stack priority ─────────────────────────────────────────────────────────
 
   /**
@@ -948,15 +854,15 @@ export class BotGameScreen {
     try {
       // Bounded so a logic error degrades into "stack resolves" rather than a hang.
       for (let guard = 0; guard < 64; guard++) {
-        await this.awaitUnhalted();
+        await this.driver!.awaitUnhalted();
         if (this.destroyed) break;
         const gs = this.gameState;
         if (gs.winner || gs.stack.length === 0) break;
 
         if (gs.priorityPlayer === BOT_UID) {
-          this.startPriorityCountdown(BOT_RESPONSE_MS, 'bot');
+          this.driver!.startPriorityCountdown(BOT_RESPONSE_MS, 'bot');
           await this.clock.delay(BOT_RESPONSE_MS);
-          this.clearPriorityCountdown();
+          this.driver!.clearPriorityCountdown();
           // The game may have been paused during the think delay.
           if (this.isHalted()) continue;
           if (this.gameState.winner) break;
@@ -968,7 +874,7 @@ export class BotGameScreen {
           continue;
         }
 
-        const outcome = await this.awaitPlayerWait('stack', PLAYER_PRIORITY_MS);
+        const outcome = await this.driver!.awaitPlayerWait('stack', PLAYER_PRIORITY_MS);
         if (this.gameState.winner) break;
         if (outcome === 'acted') continue;   // player responded; bot now holds priority
         if (this.gameState.priorityPlayer !== this.viewerUid) continue;
@@ -982,12 +888,12 @@ export class BotGameScreen {
       // The stack resolved into a final-blow window: the wait that setState opened
       // for the player's own window is not this loop's to end, nor is its clock (W1),
       // nor the clock of Willow's strike, which setState started for Willow's window.
-      if (!this.isWaitingFor('finalBlow')) {
-        this.settlePlayerWait('acted');
-        if (!this.botStrikeRunning) this.clearPriorityCountdown();
+      if (!this.driver!.isWaitingFor('finalBlow')) {
+        this.driver!.settlePlayerWait('acted');
+        if (!this.botStrikeRunning) this.driver!.clearPriorityCountdown();
       }
       this.render();
-      this.startPlayerInactivityTimer();
+      this.driver!.startPlayerInactivityTimer();
     }
   }
 
@@ -999,7 +905,7 @@ export class BotGameScreen {
   private async runPreDamageGate(): Promise<GameState> {
     const myUid = this.viewerUid;
     for (let guard = 0; guard < 16; guard++) {
-      await this.awaitUnhalted();
+      await this.driver!.awaitUnhalted();
       if (this.destroyed) return this.gameState;
       let gs = this.gameState;
       // W1: a final-blow window stops the gate too (a pass here would be Willow's decline).
@@ -1015,9 +921,9 @@ export class BotGameScreen {
       }
 
       if (gs.priorityPlayer === BOT_UID) {
-        this.startPriorityCountdown(BOT_RESPONSE_MS, 'bot');
+        this.driver!.startPriorityCountdown(BOT_RESPONSE_MS, 'bot');
         await this.clock.delay(BOT_RESPONSE_MS);
-        this.clearPriorityCountdown();
+        this.driver!.clearPriorityCountdown();
         if (this.isHalted()) continue;
         gs = this.gameState;
         if (gs.winner || gs.combatStep !== 'pre-damage' || gs.stack.length > 0) continue;
@@ -1025,7 +931,7 @@ export class BotGameScreen {
         continue;
       }
 
-      const outcome = await this.awaitPlayerWait('predamage', PLAYER_PRIORITY_MS);
+      const outcome = await this.driver!.awaitPlayerWait('predamage', PLAYER_PRIORITY_MS);
       gs = this.gameState;
       if (gs.winner || finalBlowStriker(gs) !== null) return gs;
       if (outcome === 'acted') continue;
@@ -1036,94 +942,7 @@ export class BotGameScreen {
     return this.gameState;
   }
 
-  // ── Player turn timer ──────────────────────────────────────────────────────
-
-  /**
-   * Start the player's own clock: a short auto-advance through the mechanical
-   * replenish / draw steps, otherwise the 30s inactivity window.
-   *
-   * Safe to call unconditionally — it clears any previous clock and returns without
-   * arming one when it is not the player's window to hold.
-   */
-  private startPlayerInactivityTimer(): void {
-    this.clearPlayerInactivityTimer();
-    if (this.online) return;
-    const gs = this.gameState;
-    const myUid = this.viewerUid;
-    if (gs.winner) return;
-    // U3: never in a final-blow window. Its own wait is the player's clock there,
-    // and the advancePhase this timer sends would be refused.
-    if (finalBlowStriker(gs) !== null) return;
-    if (this.isHalted()) return;
-    if (this.waitingOnPlayer || this.botRunning || this.stackLoopRunning) return;
-    if (gs.currentTurn !== myUid || gs.priorityPlayer !== myUid) return;
-
-    const isEarlyPhase = gs.phase === 'replenish' || gs.phase === 'draw';
-
-    if (isEarlyPhase) {
-      // Auto-advance the mechanical steps.
-      this.playerInactivityTimerId = this.clock.later(() => {
-        this.playerInactivityTimerId = null;
-        const curGs = this.gameState;
-        if (curGs.currentTurn !== myUid || curGs.winner || finalBlowStriker(curGs) !== null) return;
-        if (this.isHalted()) return;
-        this.act({ t: 'advancePhase' });
-      }, EARLY_PHASE_AUTO_MS);
-      return;
-    }
-
-    this.startPriorityCountdown(PLAYER_PRIORITY_MS, 'you');
-    this.playerInactivityTimerId = this.clock.later(() => {
-      this.playerInactivityTimerId = null;
-      this.clearPriorityCountdown();
-      const curGs = this.gameState;
-      if (curGs.currentTurn !== myUid || curGs.winner || finalBlowStriker(curGs) !== null) return;
-      if (curGs.priorityPlayer !== myUid || this.waitingOnPlayer || this.botRunning) return;
-      if (this.isHalted()) return;
-
-      // A pending damage choice is a decision, not a phase — resolve it, don't skip it.
-      if (curGs.pendingDamageChoice) {
-        this.act({ t: 'chooseDamageMode', mode: 'additive' });
-        return;
-      }
-
-      // With cards on the stack, timing out means passing priority — not skipping the
-      // phase, which would resolve the stack without giving the bot its window.
-      if (curGs.stack.length > 0) {
-        this.handlePassPriority();
-        return;
-      }
-
-      this.act({ t: 'advancePhase' });
-    }, PLAYER_PRIORITY_MS);
-  }
-
-  private clearPlayerInactivityTimer(): void {
-    this.clock.clearLater(this.playerInactivityTimerId);
-    this.playerInactivityTimerId = null;
-  }
-
   // ── Priority countdown ─────────────────────────────────────────────────────
-
-  private startPriorityCountdown(durationMs: number, owner: 'you' | 'bot' | 'blocks'): void {
-    this.clearPriorityCountdown();
-    this.priorityTimerEndMs = this.clock.now() + durationMs;
-    this.priorityTimerOwner = owner;
-    // Paint immediately: the clock used to be started by paths that run after the
-    // last render, leaving it running but hidden.
-    this.updateTimerDisplay();
-    this.priorityCountdownInterval = this.clock.every(() => this.updateTimerDisplay(), 250);
-  }
-
-  private clearPriorityCountdown(): void {
-    if (this.priorityCountdownInterval !== null) {
-      this.clock.clearEvery(this.priorityCountdownInterval);
-      this.priorityCountdownInterval = null;
-    }
-    this.priorityTimerEndMs = null;
-    this.priorityTimerOwner = null;
-    this.updateTimerDisplay();
-  }
 
   /**
    * The only writer for the countdown element. Owns text, colour *and* visibility,
@@ -1132,19 +951,20 @@ export class BotGameScreen {
   private updateTimerDisplay(): void {
     const el = this.container.querySelector<HTMLElement>('#priority-timer');
     if (!el) return;
-    if (this.online) {
+    if (!this.driver) {
       this.paintOnlineTimer(el);
       return;
     }
-    if (this.priorityTimerEndMs === null) {
+    const { priorityTimerEndMs, priorityTimerOwner } = this.driver;
+    if (priorityTimerEndMs === null) {
       el.style.display = 'none';
       el.textContent = '';
       return;
     }
-    const remaining = Math.max(0, this.priorityTimerEndMs - this.clock.now());
+    const remaining = Math.max(0, priorityTimerEndMs - this.clock.now());
     const secs = Math.ceil(remaining / 1000);
-    const label = this.priorityTimerOwner === 'bot' ? 'bot'
-      : this.priorityTimerOwner === 'blocks' ? 'blocks'
+    const label = priorityTimerOwner === 'bot' ? 'bot'
+      : priorityTimerOwner === 'blocks' ? 'blocks'
       : 'you';
     el.style.display = '';
     el.textContent = `⏱ ${secs}s · ${label}`;
@@ -1162,7 +982,7 @@ export class BotGameScreen {
     if (this.online || this.botAutoPassScheduled) return;
     if (this.isHalted()) return;
     this.botAutoPassScheduled = true;
-    this.startPriorityCountdown(BOT_AUTO_PASS_MS, 'bot');
+    this.driver!.startPriorityCountdown(BOT_AUTO_PASS_MS, 'bot');
     this.clock.later(() => {
       this.botAutoPassScheduled = false;
       const gs = this.gameState;
@@ -1170,7 +990,7 @@ export class BotGameScreen {
       // only as the striker and its pass would decline (its strike driver decides).
       // The clock on show is the window's own then, so it stays too.
       if (finalBlowStriker(gs) !== null && gs.stack.length === 0) return;
-      this.clearPriorityCountdown();
+      this.driver!.clearPriorityCountdown();
       if (this.isHalted()) return;
       const myUid = this.viewerUid;
       if (gs.currentTurn !== myUid || gs.priorityPlayer === myUid || gs.winner) return;
@@ -1178,14 +998,14 @@ export class BotGameScreen {
 
       if (gs.combatStep === 'pre-damage') {
         // Bot passing here may close the pre-damage window and resolve damage.
-        if (!this.passPriorityFor(BOT_UID, 'set')) this.startPlayerInactivityTimer();
+        if (!this.passPriorityFor(BOT_UID, 'set')) this.driver!.startPlayerInactivityTimer();
         return;
       }
 
       // Empty-stack window outside combat: nothing to respond to, hand it straight back
       // (a pass by the non-turn player on an empty stack returns priority).
       if (!this.actAs(BOT_UID, { t: 'passPriority' }, 'commit')) this.commit();
-      this.startPlayerInactivityTimer();
+      this.driver!.startPlayerInactivityTimer();
     }, BOT_AUTO_PASS_MS);
   }
 
@@ -1274,8 +1094,8 @@ export class BotGameScreen {
    * declines. A pass declines too, though nothing on screen offers one here.
    */
   private async awaitOwnFinalBlow(): Promise<void> {
-    if (this.online || this.isWaitingFor('finalBlow')) return;
-    const outcome = await this.awaitPlayerWait('finalBlow', PLAYER_PRIORITY_MS);
+    if (this.online || this.driver!.isWaitingFor('finalBlow')) return;
+    const outcome = await this.driver!.awaitPlayerWait('finalBlow', PLAYER_PRIORITY_MS);
     if (outcome === 'acted' || this.isHalted() || !this.isOwnWindowOnEmptyStack(this.gameState)) return;
     this.act(outcome === 'timeout' ? { t: 'claimTimeout' } : { t: 'passPriority' });
   }
@@ -1291,9 +1111,9 @@ export class BotGameScreen {
     if (this.online || this.botStrikeRunning) return;
     this.botStrikeRunning = true;
     try {
-      this.startPriorityCountdown(BOT_RESPONSE_MS, 'bot');
+      this.driver!.startPriorityCountdown(BOT_RESPONSE_MS, 'bot');
       await this.clock.delay(BOT_RESPONSE_MS);
-      this.clearPriorityCountdown();
+      this.driver!.clearPriorityCountdown();
       // Halted meanwhile: resumeAfterHalt starts the driver again.
       if (this.isHalted() || !this.isBotWindowOnEmptyStack()) return;
       const plan = chooseFinalBlow(this.ctl.state, BOT_UID);
@@ -1394,7 +1214,7 @@ export class BotGameScreen {
     this.botRunning = true;
     try {
       await this.clock.delay(1000);
-      await this.awaitUnhalted();
+      await this.driver!.awaitUnhalted();
       let gs = this.gameState;
       const myUid = this.viewerUid;
       if (gs.currentTurn !== myUid || gs.combatStep !== 'blocks' || gs.winner || finalBlowStriker(gs) !== null) {
@@ -1439,7 +1259,7 @@ export class BotGameScreen {
     } finally {
       this.botRunning = false;
       this.render();
-      this.startPlayerInactivityTimer();
+      this.driver!.startPlayerInactivityTimer();
     }
   }
 
@@ -1452,7 +1272,7 @@ export class BotGameScreen {
     const windowOpen = () => finalBlowStriker(this.ctl.state) !== null;
 
     try {
-      await this.awaitUnhalted();
+      await this.driver!.awaitUnhalted();
       // replenish → draw
       if (gs.phase === 'replenish') gs = this.botAct({ t: 'advancePhase' });
       if (gs.phase === 'draw') gs = this.botAct({ t: 'advancePhase' });
@@ -1470,7 +1290,7 @@ export class BotGameScreen {
 
       // combat
       if (gs.phase === 'combat') {
-        await this.awaitUnhalted();
+        await this.driver!.awaitUnhalted();
         gs = this.botAct({ t: 'advancePhase' }); // none → pre
         gs = this.botAct({ t: 'advancePhase' }); // pre → attackers
 
@@ -1503,7 +1323,7 @@ export class BotGameScreen {
         if (gs.combatStep === 'blocks') {
           // Blocking is the defender's step and `advancePhase` already handed them
           // priority, so the banner and the action bar agree while we wait.
-          await this.awaitPlayerWait('blocks', PLAYER_BLOCK_MS);
+          await this.driver!.awaitPlayerWait('blocks', PLAYER_BLOCK_MS);
           gs = this.botAct({ t: 'finishBlocks' }); // blocks → pre-damage
           this.commit();
           await this.clock.delay(400);
@@ -1529,7 +1349,7 @@ export class BotGameScreen {
 
       // play2
       if (gs.phase === 'play2') {
-        await this.awaitUnhalted();
+        await this.driver!.awaitUnhalted();
         gs = await this.botPlayPhase(gs);
         if (windowOpen()) return;
         gs = this.botAct({ t: 'advancePhase' }); // → end
@@ -1556,7 +1376,7 @@ export class BotGameScreen {
         // After bot turn ends, player has priority — show turn popup then start inactivity timer
         if (!this.gameState.winner) {
           this.showTurnPopupFor(this.gameState);
-          this.startPlayerInactivityTimer();
+          this.driver!.startPlayerInactivityTimer();
         }
       }
     }
@@ -2068,7 +1888,7 @@ export class BotGameScreen {
     if (finalBlowStriker(gs) !== null && gs.stack.length === 0) return '';
     // Locally the bot driver's open wait says what the player may do; online the
     // state does (onlineWaitKind).
-    const waitKind = this.online ? this.onlineWaitKind(gs, isMyTurn, myHasP) : this.playerWait?.kind;
+    const waitKind = this.online ? this.onlineWaitKind(gs, isMyTurn, myHasP) : this.driver?.playerWait?.kind;
     const waiting = this.online ? waitKind !== undefined : this.waitingOnPlayer;
     if (!isMyTurn && !waiting) return '';
     // While bot is processing (and not waiting on the player), hide action buttons
@@ -2892,9 +2712,9 @@ export class BotGameScreen {
       if (this.gamePaused) {
         // The bot and stack loops park on `isHalted()`; stop every clock, including
         // an open priority window's, so nothing auto-passes while paused.
-        this.clearPlayerInactivityTimer();
-        this.haltPlayerWaitClock();
-        this.clearPriorityCountdown();
+        this.driver?.clearPlayerInactivityTimer();
+        this.driver?.haltPlayerWaitClock();
+        this.driver?.clearPriorityCountdown();
       } else {
         this.resumeAfterHalt();
       }
@@ -3092,7 +2912,7 @@ export class BotGameScreen {
         return;
       }
       // Signal the bot that the player is done declaring blockers
-      if (this.isWaitingFor('blocks')) this.settlePlayerWait('passed');
+      if (this.driver?.isWaitingFor('blocks')) this.driver.settlePlayerWait('passed');
     });
 
     // Graveyard buttons
@@ -3540,8 +3360,8 @@ export class BotGameScreen {
 
     // A window is open and being awaited (stack response, blocks, or pre-damage) —
     // the driving loop records the pass and decides the outcome.
-    if (this.playerWait) {
-      this.settlePlayerWait('passed');
+    if (this.driver?.playerWait) {
+      this.driver.settlePlayerWait('passed');
       return;
     }
 
@@ -4215,10 +4035,7 @@ export class BotGameScreen {
   }
 
   destroy(): void {
-    // Stop every loop before tearing timers down: `isHalted()` parks the bot and
-    // stack loops, and settling the wait releases anything awaiting the player.
     this.destroyed = true;
-    this.settlePlayerWait('acted');
     if (this.ritualPopupTimerId !== null) clearTimeout(this.ritualPopupTimerId);
     if (this.turnPopupTimerId !== null) clearTimeout(this.turnPopupTimerId);
     if (this.botSanityTimerId !== null) {
@@ -4229,8 +4046,8 @@ export class BotGameScreen {
       clearInterval(this.onlineTickId);
       this.onlineTickId = null;
     }
-    this.clearPlayerInactivityTimer();
-    this.clearPriorityCountdown();
+    // Online the countdown is painted one last time (the driver hides its own as it ends).
+    if (this.online) this.updateTimerDisplay();
     // Every tracked setTimeout, including the ones that used to be fire-and-forget.
     this.clock.clearAllTimeouts();
     if (this.mouseMoveHandler) {
@@ -4242,6 +4059,8 @@ export class BotGameScreen {
       this.spacebarHandler = null;
     }
     this.unsubscribe();
+    // A local controller disposes Willow's driver with it: every loop stops, and a wait
+    // for the player is released.
     this.ctl.dispose();
   }
 }

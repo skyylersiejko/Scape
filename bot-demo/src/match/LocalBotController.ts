@@ -11,6 +11,9 @@ import type { GameState } from '../types';
 import type { GameAction, Uid } from '../game/actions/types';
 import { applyAction } from '../game/reducer';
 import type { ActResult, MatchController, MatchListener, MatchUpdate } from './MatchController';
+import type { GameClock } from './local/clock';
+import { WillowDriver } from './local/WillowDriver';
+import type { WillowUi } from './local/WillowDriver';
 
 export interface LocalBotControllerOptions {
   /** Clock for `ApplyCtx.now` and `now()`. Default: Date.now. */
@@ -23,6 +26,8 @@ export class LocalBotController implements MatchController {
   private current: GameState;
   private readonly clock: () => number;
   private readonly listeners = new Set<MatchListener>();
+  /** Willow's side of the game and its clocks, once a screen shows it (startWillow). */
+  private driver: WillowDriver | null = null;
   private disposed = false;
 
   /**
@@ -65,6 +70,17 @@ export class LocalBotController implements MatchController {
     return result;
   }
 
+  /**
+   * Willow takes the other seat of the game that the screen behind `ui` shows, on that
+   * screen's clock. The driver ends with this controller. A game has one driver: starting
+   * again disposes the one before.
+   */
+  startWillow(ui: WillowUi, clock: GameClock): WillowDriver {
+    this.driver?.dispose();
+    this.driver = new WillowDriver(this, ui, clock);
+    return this.driver;
+  }
+
   subscribe(listener: MatchListener): () => void {
     if (this.disposed) return () => {};
     this.listeners.add(listener);
@@ -74,6 +90,7 @@ export class LocalBotController implements MatchController {
   dispose(): void {
     this.disposed = true;
     this.listeners.clear();
+    this.driver?.dispose();
   }
 
   /** Every listener hears every update; the first error is rethrown afterwards. */
