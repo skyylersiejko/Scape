@@ -8,9 +8,9 @@
 import { join } from 'node:path';
 import { watchConsole } from './console-check.mjs';
 import { firstLine } from './report.mjs';
-import { goOnline, goTo, opened } from './screens.mjs';
+import { goOnline, goTo, lobbyName, opened } from './screens.mjs';
 import { APP, sdkChunks } from './stage.mjs';
-import { AUTH_USER_KEY, sleep, until } from './suite.mjs';
+import { AUTH_USER_KEY, sleep, text, until } from './suite.mjs';
 
 /** How the accounts screen is recognised and operated. If p1-accounts names things differently, change this. */
 const SCREEN = {
@@ -37,7 +37,11 @@ export async function accountsGroup(run) {
   const chunks = sdkChunks(join(APP, 'dist'));
   const profile = desktops.profile('account');
   const stamp = Date.now();
-  const account = (n) => ({ email: `electron-${stamp + n}@test.invalid`, password: `Check-${crypto.randomUUID()}` });
+  const account = (n) => ({
+    email: `electron-${stamp + n}@test.invalid`,
+    password: `Check-${crypto.randomUUID()}`,
+    username: `Check_${(stamp + n).toString(36)}`,
+  });
 
   const first = await C7.part('Starting the app', () => desktops.start('account', profile));
   if (!first) return;
@@ -57,8 +61,9 @@ export async function accountsGroup(run) {
     }
     if (played) {
       const me = await goOnline(second.page, 'the account');
-      C7.fact('screenAfterARelaunch', { stillSignedIn: me.uid === played.uid });
+      C7.fact('screenAfterARelaunch', { stillSignedIn: me.uid === played.uid, sameName: me.name === played.name });
       C7.expect(me.uid === played.uid, 'Another player after a relaunch with an account.');
+      C7.expect(me.name === played.name, 'Another name after a relaunch with an account.');
     }
     await watchConsole(C5, second);
     await second.quit();
@@ -135,7 +140,7 @@ async function checkSdk(check, page, backend, chunks, { email, password }) {
 // ── The accounts screen ───────────────────────────────────────────────────────
 
 /** Creates an account from the app's guest, signs out, signs in again. Null while the screen can't be played. */
-async function playScreen(check, desktop, { email, password }) {
+async function playScreen(check, desktop, { email, password, username }) {
   const { page } = desktop;
   const me = await goOnline(page, 'the app');
   await openAccount(page);
@@ -146,7 +151,7 @@ async function playScreen(check, desktop, { email, password }) {
   }
   const isAccount = (user) => user?.email === email;
   try {
-    await send(page, SCREEN.create, { email, password }, isAccount);
+    await send(page, SCREEN.create, { email, password, username }, isAccount);
     const kept = (await storedUser(page)).uid === me.uid;
     await openAccount(page);
     await pressText(page, SCREEN.signOut);
@@ -155,10 +160,15 @@ async function playScreen(check, desktop, { email, password }) {
     await desktop.look(); // the app may have made a new guest by now: it has to be deleted too
     await send(page, SCREEN.signIn, { email, password }, isAccount);
     const again = (await storedUser(page)).uid === me.uid;
-    check.fact('screen', { createKeepsThePlayer: kept, signsOut: true, signInFindsThePlayer: again });
+    await openLobby(page);
+    await until('the lobby', () => text(page, '#lobby-connection'), (state) => state === 'Connected', 20_000);
+    const name = await lobbyName(page);
+    check.fact('screen', {
+      createKeepsThePlayer: kept, signsOut: true, signInFindsThePlayer: again, theLobbyShows: name === username ? 'the username' : 'a guest name',
+    });
     check.expect(kept, 'Creating an account made another player.');
     check.expect(again, 'Signing in again found another player.');
-    return { uid: me.uid };
+    return { uid: me.uid, name };
   } catch (error) {
     if (!(error instanceof CannotOperate)) throw error;
     check.pending(`The accounts screen is there, but this script cannot operate it: ${error.message} Adapt SCREEN in tools/electron/lib/accounts-group.mjs.`);
@@ -172,26 +182,36 @@ const storedUser = (page) => page.evaluate((key) => {
   return user && { uid: user.uid, email: user.email ?? null };
 }, AUTH_USER_KEY).catch(() => undefined);
 
-/** Opens the accounts screen; signing in and out reload the page, so the app may have to come up first. */
-async function openAccount(page) {
+/** Opens the lobby; signing in and out reload the page, so the app may have to come up first. */
+async function openLobby(page) {
   await sleep(500);
   await page.waitForFunction(() => document.querySelector('#app')?.childElementCount > 0);
   await goTo(page, '#/lobby');
   await page.waitForSelector('#lobby-connection');
+}
+
+async function openAccount(page) {
+  await openLobby(page);
   await goTo(page, SCREEN.route);
   await opened(page);
 }
 
 /**
  * Fills in the form on the screen and presses the last button that says `what`, until `done`. A
- * form behind a tab or a link of the same words takes two rounds: the first opens it.
+ * form behind a tab or a link of the same words takes two rounds: the first opens it. An empty
+ * text field can only be the username: the email and the password have fields of their own kind.
  */
-async function send(page, what, { email, password }, done) {
+async function send(page, what, { email, password, username = null }, done) {
   for (let round = 1; round <= 3; round += 1) {
     try {
       const emails = page.locator('input[type="email"]:visible');
       if (await emails.count()) await emails.first().fill(email);
       for (const field of await page.locator('input[type="password"]:visible').all()) await field.fill(password);
+      if (username !== null) {
+        for (const field of await page.locator('input[type="text"]:visible, input:not([type]):visible').all()) {
+          if ((await field.inputValue()) === '') await field.fill(username);
+        }
+      }
       for (const box of await page.locator('input[type="checkbox"]:visible').all()) await box.check();
       await pressText(page, what);
     } catch (error) {

@@ -5,7 +5,7 @@ import { hash, press, sleep } from './suite.mjs';
 
 /** The Ancient picker keeps the player, in a Willow game and online. */
 const PICKER = {
-  cause: 'renderAncientSelection() in src/screens/BotGameScreen.ts draws the title and the five cards and nothing else. In a browser the Back button '
+  cause: 'renderAncientSelection() in src/screens/BotGameScreen.ts (GameScreen.ts once p1-willow-driver is in) draws the title and the five cards and nothing else. In a browser the Back button '
     + 'helps; the app has none (electron/main.cjs removes the menu).',
   fix: 'A Back button on the picker that calls onNav(\'lobby\'), as Exit to Lobby in the game\'s settings does.',
   when: 'now',

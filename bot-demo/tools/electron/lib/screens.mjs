@@ -1,6 +1,6 @@
 // What a player can do on a screen of the app: the buttons that lead back, and the steps the
 // checks share. Everything goes through the page, as a player would.
-import { AUTH_USER_KEY, GUEST_NAME_RE, UID_RE, hash, press, text, until } from './suite.mjs';
+import { AUTH_USER_KEY, GUEST_NAME_RE, UID_RE, USERNAME_RE, hash, press, text, until } from './suite.mjs';
 
 /**
  * The visible buttons and links on the page whose words lead away from the screen. The packaged
@@ -60,11 +60,14 @@ export async function goOnline(page, who) {
   const uid = await storedUid(page);
   if (!UID_RE.test(uid)) throw new Error(`${who}: no signed-in player (uid ${JSON.stringify(uid)})`);
   const mid = where.startsWith('#/match/') ? where.slice('#/match/'.length) : null;
-  const name = mid === null ? (await text(page, '#lobby-you')).replace(/^You are /, '') : null;
-  if (name !== null && !GUEST_NAME_RE.test(name)) throw new Error(`${who}: unexpected name ${JSON.stringify(name)}`);
+  const name = mid === null ? await lobbyName(page) : null;
+  if (name !== null && !GUEST_NAME_RE.test(name) && !USERNAME_RE.test(name)) throw new Error(`${who}: unexpected name ${JSON.stringify(name)}`);
   const at = performance.now();
   return { uid, name, mid, ms: Math.round(at - from), at };
 }
+
+/** The name the lobby gives the player: Guest-1234, or an account's username. */
+export const lobbyName = async (page) => (await text(page, '#lobby-you')).replace(/^You are /, '');
 
 /** Changes the route as a link would. */
 export const goTo = (page, route) => page.evaluate((to) => { location.hash = to; }, route);

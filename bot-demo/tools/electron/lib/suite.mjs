@@ -31,5 +31,5 @@ export const {
   AUTH_USER_KEY, Namespace, awayShown, hash, lobbyPhase, matchRoute, matchView, press, sleep, text, until, winTitle,
 } = await import(`${e2e}/mp/harness.ts`);
 export const { eventsOf, rebuild } = await import(`${e2e}/mp/replay.ts`);
-export const { LIMITS, GUEST_NAME_RE, UID_RE, matchOutcome } = await import('../../../src/net/contract.ts');
+export const { LIMITS, GUEST_NAME_RE, UID_RE, USERNAME_RE, matchOutcome } = await import('../../../src/net/contract.ts');
 export const { resolveOnlineConfig } = await import('../../../src/net/firebase.ts');
