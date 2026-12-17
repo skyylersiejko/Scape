@@ -4,15 +4,21 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { ANCIENTS } from '../../src/game/constants';
 import { ACTION_FAMILIES } from '../../src/game/actions/types';
+import { E2E_LIMITS } from '../../src/net/limits';
 import {
   ACTION_KEY_MAX_SEQ,
   ACTION_TYPES,
   ANCIENT_IDS,
+  BUDGET_FREE_ACTIONS,
   CLAIM_WHYS,
   END_REASONS,
+  FINAL_AT_ONCE_WHYS,
+  FORFEIT_WHYS,
+  HISTORY_WHYS,
   LIMITS,
   PROTOCOL_VERSION,
   TEST_LIMITS,
+  TOP_LEVEL_NAMES,
   actionEntries,
   actionKey,
   actionPath,
@@ -33,6 +39,7 @@ import {
   matchPresencePath,
   metaPath,
   moveUpdate,
+  nextCounters,
   okPath,
   onlineGameConfig,
   otherPlayer,
@@ -46,8 +53,11 @@ import {
   resultPath,
   revealPath,
   setupPath,
+  startCounters,
   startUpdate,
+  utcDay,
   voidPath,
+  type ClaimWhy,
   type Limits,
   type MatchPresenceValue,
   type MatchResult,
@@ -67,21 +77,28 @@ function hasUndefined(v: unknown): boolean {
 describe('limits', () => {
   const keys = Object.keys(LIMITS).sort();
 
-  it('production and test limits have the same names and are frozen', () => {
-    expect(Object.keys(TEST_LIMITS).sort()).toEqual(keys);
-    expect(Object.isFrozen(LIMITS)).toBe(true);
-    expect(Object.isFrozen(TEST_LIMITS)).toBe(true);
+  it('production, test and two-browser limits have the same names and are frozen', () => {
+    for (const l of [LIMITS, TEST_LIMITS, E2E_LIMITS]) {
+      expect(Object.keys(l).sort()).toEqual(keys);
+      expect(Object.isFrozen(l)).toBe(true);
+    }
   });
 
   it.each([
     ['LIMITS', LIMITS],
     ['TEST_LIMITS', TEST_LIMITS],
+    ['E2E_LIMITS', E2E_LIMITS],
   ] as const)('%s holds the invariants', (_name, l: Limits) => {
     for (const k of keys) {
       const v = l[k as keyof Limits];
       expect(Number.isSafeInteger(v) && v > 0, k).toBe(true);
     }
     expect(l.turnMs).toBe(l.turnShownMs + l.turnGraceMs);
+    // The turn window: the same grace as a turn, and room for at least three full turns in it.
+    expect(l.windowShownMs).toBe(l.windowMs - l.turnGraceMs);
+    expect(l.windowMs).toBeGreaterThanOrEqual(3 * l.turnMs);
+    // The budget: both players at theirs still leave the log room for a concede or a claim.
+    expect(l.maxActsPerPlayer).toBe(l.maxSeq / 2 - 1);
     expect(l.maxSeq).toBeLessThanOrEqual(ACTION_KEY_MAX_SEQ);
     expect(l.actionMaxLen).toBe(512);
     const cfg = onlineGameConfig(l);
@@ -91,13 +108,24 @@ describe('limits', () => {
     expect(cfg.timers.pregame).toBe(l.ancientMs);
   });
 
-  it('uses the approved Phase 0 defaults', () => {
+  it('uses the approved defaults, and protocol version 2', () => {
     expect(LIMITS.turnShownMs).toBe(30_000);
     expect(LIMITS.earlyMs).toBe(10_000);
     expect(LIMITS.afkLimit).toBe(3);
     expect(LIMITS.abandonMs).toBe(90_000);
     expect(LIMITS.ancientMs).toBe(60_000);
-    expect(PROTOCOL_VERSION).toBe(1);
+    expect(LIMITS.disputeWindowMs).toBe(180_000);
+    expect(LIMITS.windowMs).toBe(180_000);
+    expect(LIMITS.maxActsPerPlayer).toBe(1_499);
+    expect(PROTOCOL_VERSION).toBe(2);
+  });
+
+  it('in production, a staller cannot run a match into a stale void, and an offline opponent could have been abandoned first', () => {
+    // Every action of the budget at the very end of its turn still ends before the match is stale.
+    expect(LIMITS.maxActsPerPlayer * LIMITS.turnMs).toBe(67_455_000);
+    expect(LIMITS.maxActsPerPlayer * LIMITS.turnMs).toBeLessThan(LIMITS.staleMatchMs);
+    // A false claim against an offline player gains nothing over the abandon claim that was open before it is final.
+    expect(LIMITS.disputeWindowMs).toBeGreaterThan(LIMITS.abandonMs);
   });
 
   it('builds one online GameState.cfg', () => {
@@ -146,6 +174,34 @@ describe('vocabularies', () => {
     }
     expect(claimWhyFor(undefined)).toBe('game');
     expect(claimWhyFor('somethingNew')).toBe('game');
+  });
+});
+
+describe('version 2 vocabularies', () => {
+  it('a missed Ancient pick is a forfeit, and a concede is final without one', () => {
+    expect(CLAIM_WHYS).toEqual(['game', 'concede', 'afk', 'abandon', 'noreveal', 'noancient']);
+    expect([...FORFEIT_WHYS].sort()).toEqual(['abandon', 'noancient', 'noreveal']);
+    expect([...FINAL_AT_ONCE_WHYS].sort()).toEqual([...FORFEIT_WHYS, 'concede'].sort());
+    for (const why of FINAL_AT_ONCE_WHYS) expect(CLAIM_WHYS, why).toContain(why);
+    // The two whose truth only a replay can show wait for the opponent or the window.
+    expect(CLAIM_WHYS.filter((w) => !(FINAL_AT_ONCE_WHYS as readonly string[]).includes(w))).toEqual(['game', 'afk']);
+  });
+
+  it('a history row says why its game ended, or that an admin ruled it', () => {
+    expect(HISTORY_WHYS).toEqual([...CLAIM_WHYS, 'ruled']);
+  });
+
+  it('the action budget never stops a player from leaving or claiming a deadline', () => {
+    expect([...BUDGET_FREE_ACTIONS].sort()).toEqual(['claimAbandon', 'claimTimeout', 'concede']);
+    for (const t of BUDGET_FREE_ACTIONS) expect(ACTION_TYPES, t).toContain(t);
+  });
+
+  it('top-level names: unique, none of the old Scape\'s, none that reads back as an array', () => {
+    expect(new Set(TOP_LEVEL_NAMES).size).toBe(TOP_LEVEL_NAMES.length);
+    for (const name of TOP_LEVEL_NAMES) expect(name, name).toMatch(/^[a-z]+$/);
+    // CONTRACT.md §1: the names the old Scape used in the same database.
+    const legacy = ['users', 'challenges', 'gameRooms', 'chats', 'friendRequests', 'tournaments', 'globalChat', 'announcements', 'matchmakingQueue'];
+    expect(TOP_LEVEL_NAMES.filter((n) => legacy.includes(n))).toEqual([]);
   });
 });
 
@@ -274,6 +330,36 @@ describe('update builders', () => {
     expect(Object.keys(merged)).toEqual([pickPath(MID, 'p2'), headPath(MID)]);
   });
 
+  it('head counters: only when they are passed (they become required with the v2 head rules)', () => {
+    expect(startUpdate(MID, 'p2', 'p1', 'abc', TS, startCounters(TS))).toEqual({
+      [headPath(MID)]: { seq: 0, by: 'p2', at: TS, toAct: 'p1', h: 'abc', na: 0, nb: 0, ws: TS },
+    });
+    const move = { mid: MID, seq: 5, by: 'p1', t: 'passPriority', a: '{"t":"passPriority"}', h: 'd1', toAct: 'p2' } as const;
+    const plain = moveUpdate(move, TS);
+    const counted = moveUpdate(move, TS, { na: 3, nb: 2, ws: 1_000 });
+    expect(counted[headPath(MID)]).toEqual({ ...(plain[headPath(MID)] as object), na: 3, nb: 2, ws: 1_000 });
+    expect(counted[actionPath(MID, 5)]).toEqual(plain[actionPath(MID, 5)]);
+    expect(Object.keys(plain[headPath(MID)] as object).sort()).toEqual(['at', 'by', 'h', 'seq', 'toAct']);
+    expect(hasUndefined(plain)).toBe(false);
+  });
+
+  it('nextCounters counts the mover and restarts the window only when the turn changes hands', () => {
+    const meta = { a: 'p1', b: 'p2' };
+    const head = { toAct: 'p1', na: 4, nb: 7, ws: 1_000 };
+    // p1 acts and keeps the turn: the window goes on.
+    expect(nextCounters(meta, head, 'p1', 'p1', TS)).toEqual({ na: 5, nb: 7, ws: 1_000 });
+    // p1 hands over: p2's window starts now.
+    expect(nextCounters(meta, head, 'p1', 'p2', TS)).toEqual({ na: 5, nb: 7, ws: TS });
+    // p2 times p1 out and p1 still has the turn: p2's action is counted, p1's window goes on.
+    expect(nextCounters(meta, head, 'p2', 'p1', TS)).toEqual({ na: 4, nb: 8, ws: 1_000 });
+    // The game ends: nobody is to act, which is a change too.
+    expect(nextCounters(meta, head, 'p1', '', TS)).toEqual({ na: 5, nb: 7, ws: TS });
+    // The first move after the start marker.
+    expect(nextCounters(meta, { toAct: 'p2', na: 0, nb: 0, ws: 900 }, 'p2', 'p2', TS)).toEqual({ na: 0, nb: 1, ws: 900 });
+    // A head of today's rules has no counters yet.
+    expect(nextCounters(meta, { toAct: 'p1' }, 'p1', 'p1', TS)).toEqual({ na: 1, nb: 0, ws: TS });
+  });
+
   it('moveUpdate writes the action and head together, with one stamp', () => {
     const u = moveUpdate({ mid: MID, seq: 5, by: 'p1', t: 'passPriority', a: '{"t":"passPriority"}', h: 'd1', toAct: 'p2' }, TS);
     expect(u).toEqual({
@@ -312,6 +398,16 @@ describe('helpers', () => {
     expect(otherPlayer(meta, 'p3')).toBe('');
   });
 
+  it('utcDay is the rules\' (now - now % 86400000) / 86400000', () => {
+    const DAY = (now: number) => (now - (now % 86400000)) / 86400000;
+    const midnight = Date.UTC(2026, 11, 17);
+    for (const t of [0, 1, midnight - 1, midnight, midnight + 1, midnight + 86_399_999, midnight + 86_400_000, Date.UTC(2026, 11, 17, 23, 59, 59, 999)]) {
+      expect(utcDay(t), String(t)).toBe(DAY(t));
+    }
+    expect(utcDay(midnight)).toBe(utcDay(midnight - 1) + 1);
+    expect(utcDay(Date.UTC(1970, 0, 2))).toBe(1);
+  });
+
   it('actionEntries sorts action keys and drops everything else', () => {
     const raw = { s000010: 'ten', s000002: 'two', s000001: 'one', '1': 'int', s1: 'short', s000000: 'zero', x: 1, s000003: null };
     expect(actionEntries(raw)).toEqual([
@@ -326,42 +422,63 @@ describe('helpers', () => {
   });
 });
 
-describe('matchOutcome mirrors FINAL', () => {
+describe('matchOutcome mirrors FINAL v2', () => {
   const meta = { a: 'p1', b: 'p2' };
-  const claim = { w: 'p1', why: 'game' as const, by: 'p1', at: 1_000_000, seq: 40, h: 'd' };
+  const t = 1_000_000;
+  const claimOf = (why: ClaimWhy) => ({ w: 'p1', why, by: 'p1', at: t, seq: 40, h: 'd' });
+  const claim = claimOf('game');
+  const W = LIMITS.disputeWindowMs;
   const on = (at: number): Record<string, MatchPresenceValue> => ({ p2: { on: true, at } });
   const off = (at: number): Record<string, MatchPresenceValue> => ({ p2: { on: false, at } });
-  const t = claim.at;
 
-  it('open, no contest and claimed', () => {
+  it('open, and no contest', () => {
     expect(matchOutcome(meta, undefined, undefined, t)).toEqual({ kind: 'open' });
     expect(matchOutcome(meta, {}, undefined, t)).toEqual({ kind: 'open' });
     expect(matchOutcome(meta, { void: { why: 'noshow', by: 'p1', at: t } }, undefined, t)).toEqual({ kind: 'nocontest', why: 'noshow' });
     const disputed: MatchResult = { claim, dispute: { p2: { seq: 40, why: 'digest', at: t } } };
-    expect(matchOutcome(meta, disputed, undefined, t + 10 * LIMITS.confirmMs)).toEqual({ kind: 'nocontest', why: 'dispute' });
-    expect(matchOutcome(meta, { claim }, undefined, t + 10 * LIMITS.confirmMs)).toEqual({ kind: 'claimed', w: 'p1', why: 'game' });
+    expect(matchOutcome(meta, disputed, undefined, t + 10 * W)).toEqual({ kind: 'nocontest', why: 'dispute' });
   });
 
-  it('final with the opponent ok, or for forfeits', () => {
-    expect(matchOutcome(meta, { claim, ok: { p2: t + 5 } }, on(0), t + 1)).toEqual({ kind: 'final', w: 'p1', why: 'game' });
-    expect(matchOutcome(meta, { claim, ok: { p1: t + 5 } }, on(0), t + 1).kind).toBe('claimed');
-    expect(matchOutcome(meta, { claim: { ...claim, why: 'abandon' } }, undefined, t).kind).toBe('final');
-    expect(matchOutcome(meta, { claim: { ...claim, why: 'noreveal', seq: undefined, h: undefined } }, undefined, t).kind).toBe('final');
+  it('a forfeit or a concede is final as soon as it is written', () => {
+    for (const why of ['abandon', 'noreveal', 'noancient', 'concede'] as const) {
+      expect(matchOutcome(meta, { claim: claimOf(why) }, undefined, t), why).toEqual({ kind: 'final', w: 'p1', why });
+    }
+    for (const why of ['game', 'afk'] as const) {
+      expect(matchOutcome(meta, { claim: claimOf(why) }, undefined, t), why).toEqual({ kind: 'claimed', w: 'p1', why });
+    }
   });
 
-  it('final after abandonMs offline, or confirmMs online for the whole window', () => {
-    expect(matchOutcome(meta, { claim }, off(t), t + LIMITS.abandonMs - 1).kind).toBe('claimed');
-    expect(matchOutcome(meta, { claim }, off(t), t + LIMITS.abandonMs).kind).toBe('final');
-    expect(matchOutcome(meta, { claim }, on(t - 5_000), t + LIMITS.confirmMs - 1).kind).toBe('claimed');
-    expect(matchOutcome(meta, { claim }, on(t - 5_000), t + LIMITS.confirmMs).kind).toBe('final');
-    // Reconnected after the claim: the window restarts at the reconnect.
-    expect(matchOutcome(meta, { claim }, on(t + 30_000), t + LIMITS.confirmMs).kind).toBe('claimed');
-    expect(matchOutcome(meta, { claim }, on(t + 30_000), t + 30_000 + LIMITS.confirmMs).kind).toBe('final');
+  it('the ok of the claimer\'s opponent makes it final, the claimer\'s own does not', () => {
+    expect(matchOutcome(meta, { claim, ok: { p2: t + 5 } }, undefined, t + 6)).toEqual({ kind: 'final', w: 'p1', why: 'game' });
+    expect(matchOutcome(meta, { claim, ok: { p1: t + 5 } }, undefined, t + 6).kind).toBe('claimed');
   });
 
-  it('takes injected limits', () => {
-    expect(matchOutcome(meta, { claim }, off(t), t + TEST_LIMITS.abandonMs, TEST_LIMITS).kind).toBe('final');
-    expect(matchOutcome(meta, { claim }, off(t), t + TEST_LIMITS.abandonMs).kind).toBe('claimed');
+  it('otherwise it is final exactly disputeWindowMs after the claim', () => {
+    expect(matchOutcome(meta, { claim }, undefined, t + W - 1).kind).toBe('claimed');
+    expect(matchOutcome(meta, { claim }, undefined, t + W).kind).toBe('final');
+    // Injected limits: the same claim under the test rules.
+    expect(matchOutcome(meta, { claim }, undefined, t + TEST_LIMITS.disputeWindowMs - 1, TEST_LIMITS).kind).toBe('claimed');
+    expect(matchOutcome(meta, { claim }, undefined, t + TEST_LIMITS.disputeWindowMs, TEST_LIMITS).kind).toBe('final');
+  });
+
+  it('ignores presence: the loser can neither hold a result open nor is it final early because they left', () => {
+    for (const presence of [undefined, null, {}, on(0), on(t), on(t + W - 1), off(0), off(t)]) {
+      expect(matchOutcome(meta, { claim }, presence, t + W - 1).kind, JSON.stringify(presence)).toBe('claimed');
+      expect(matchOutcome(meta, { claim }, presence, t + W).kind, JSON.stringify(presence)).toBe('final');
+    }
+  });
+
+  it('never goes back: once final, final at every later time', () => {
+    const results: MatchResult[] = [{ claim }, { claim, ok: { p2: t + 5 } }, { claim: claimOf('abandon') }];
+    for (const result of results) {
+      let final = false;
+      for (let now = t; now <= t + 3 * W; now += W / 8) {
+        const kind = matchOutcome(meta, result, now % 2 ? on(now) : off(now), now).kind;
+        if (final) expect(kind, String(now - t)).toBe('final');
+        final ||= kind === 'final';
+      }
+      expect(final).toBe(true);
+    }
   });
 });
 
@@ -369,7 +486,7 @@ describe('plain Node', () => {
   it('imports contract.ts without a bundler (the rules generator relies on it)', () => {
     const script = `const m = await import(${JSON.stringify(CONTRACT_TS)}); console.log(JSON.stringify([m.PROTOCOL_VERSION, m.LIMITS.turnMs, m.actionPath(${JSON.stringify(MID)}, 7)]));`;
     const out = execFileSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' });
-    expect(JSON.parse(out.trim().split('\n').pop() ?? '')).toEqual([1, 45_000, `matches/${MID}/actions/s000007`]);
+    expect(JSON.parse(out.trim().split('\n').pop() ?? '')).toEqual([2, 45_000, `matches/${MID}/actions/s000007`]);
   });
 
   it('has no runtime imports', () => {

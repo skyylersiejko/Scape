@@ -54,50 +54,76 @@ The spike ran on the emulator only; production behaviour is an open risk (§12).
 
 ## 3. Constants
 
-Phase 0 hard-codes these in the rules and the client. The names are D2 §2.3's `/config/limits` names, so P1 can move them to `/config` unchanged. Tests use the **test values** (`TEST_LIMITS`): the emulator's `now` is real time, so rules and E2E tests really wait. Generate the test rules from `TEST_LIMITS` and inject the same object into the client.
+These are built into the client and the rules; the security rules are generated from them. They are never `/config` values: the timers are part of every game's digest and of the rules, so a live edit would desync running matches. The values the owner can change live (caps, SP, the Elo table, chat limits, switches) are in `/config` (§4.14).
+
+Tests use the **test values** (`TEST_LIMITS`): the emulator's `now` is real time, so rules and E2E tests really wait. Generate the test rules from `TEST_LIMITS` and inject the same object into the client. The two-browser suites use `E2E_LIMITS` (`src/net/limits.ts`), which is `TEST_LIMITS` with more room where two real browsers race a deadline.
 
 <!-- contract-constants:begin -->
-| Name | Value | Test value | Unit | `/config` path in P1 | Enforced by | Meaning |
-|---|---|---|---|---|---|---|
-| `PROTOCOL_VERSION` | 1 | 1 | version | `config/version/engine` | rules, clients | Carried as `v` by queue entries and match meta; the rules accept only this value. |
-| `turnShownMs` | 30000 | 2000 | ms | `config/limits/turnShownMs` | clients, engine | Turn and priority deadline shown to players, counted from `head.at`. The pending player's own client applies its default here. Every engine timer used in play is at most this. |
-| `turnGraceMs` | 15000 | 1000 | ms | `config/limits/turnGraceMs` | clients | Network grace after the shown deadline. |
-| `turnMs` | 45000 | 3000 | ms | `config/limits/turnMs` | rules | `turnShownMs + turnGraceMs`: from `head.at`, the waiting player may write `claimTimeout`. |
-| `earlyMs` | 10000 | 1000 | ms | `config/limits/earlyMs` | engine | Deadline of the replenish and draw steps (pending kind `early`). The turn player's client advances after 1 s by sending `claimTimeout`. |
-| `afkLimit` | 3 | 3 | timeouts | `config/limits/afkLimit` | engine | Consecutive timeouts that lose the match (`afk`). |
-| `abandonMs` | 90000 | 3000 | ms | `config/limits/abandonMs` | rules | Opponent's match presence off this long: the present player may claim `abandon`. Also makes a claim final. Starts when the server notices the disconnect. |
-| `noShowMs` | 60000 | 2000 | ms | `config/limits/noShowMs` | rules | From `meta.at`: a committed player whose opponent never committed may void (`noshow`). |
-| `revealMs` | 30000 | 2000 | ms | `config/limits/revealMs` | rules | From the later commit: a revealed player whose opponent has not revealed wins (`noreveal`). |
-| `ancientMs` | 60000 | 2000 | ms | `config/limits/ancientMs` | rules | From the later reveal: the Ancient pick window; then a player who picked may void (`noancient`). |
-| `confirmMs` | 60000 | 2000 | ms | `config/limits/confirmMs` | rules | A claim is final once the claimer's opponent has been online this long since the claim. |
-| `queueStaleMs` | 120000 | 3000 | ms | `config/limits/queueStaleMs` | rules | A queue entry this old whose owner's presence is off may be deleted by anyone. |
-| `queueMaxAgeMs` | 600000 | 10000 | ms | `config/limits/queueMaxAgeMs` | rules, clients | A queue entry this old may be deleted by anyone, whatever its owner's presence says; clients no longer pair with it. |
-| `staleMatchMs` | 86400000 | 10000 | ms | `config/limits/staleMatchMs` | rules | A match this old with no claim may be voided (`stale`). |
-| `maxSeq` | 3000 | 60 | actions | `config/limits/maxSeq` | rules | Highest action seq; a match whose head reached it may be voided (`maxseq`). |
-| `actionMaxLen` | 512 | 512 | characters | `config/limits/actionMaxLen` | rules, `parseAction` | Longest canonical action JSON (`actions/{key}/a`). |
-| `ACTION_MAX_IDS` | 52 | 52 | ids | none (fixed by the protocol) | `parseAction` | Most ids in one id list of an action. |
-| `EVOLVE_MAX_WP` | 99 | 99 | WP | none (fixed by the protocol) | `parseAction` | Largest `wp` an `evolve` action may carry; the engine checks the real bound. |
-| `DISPUTE_WHY_MAX_LEN` | 64 | 64 | characters | none (fixed by the protocol) | rules | Longest `why` in a dispute; every dispute reason fits. |
-| `ACTION_KEY_MAX_SEQ` | 999999 | 999999 | seq | none (fixed by the protocol) | path builders | Largest seq a 6-digit action key holds; `maxSeq` must not exceed it. |
-| `LOBBY_QUERY_MAX` | 200 | 200 | rows | none (fixed by the protocol) | rules, clients | Largest `limitToFirst(n)` of the lobby's online query on `presence` (§4.1). |
-| `QUEUE_QUERY_MAX` | 100 | 100 | entries | none (fixed by the protocol) | rules, clients | Largest `limitToFirst(n)` of the matchmaking query on `mm/q` (§4.2). |
+| Name | Value | Test value | Unit | Enforced by | Meaning |
+|---|---|---|---|---|---|
+| `PROTOCOL_VERSION` | 2 | 2 | version | rules, clients | Carried as `v` by queue entries and match meta; the rules accept only this value. A client older than `config/version/engine` asks for a reload. |
+| `turnShownMs` | 30000 | 2000 | ms | clients, engine | Turn and priority deadline shown to players, counted from `head.at`. The pending player's own client applies its default here. Every engine timer used in play is at most this. |
+| `turnGraceMs` | 15000 | 1000 | ms | clients | Network grace after a shown deadline (the turn's and the window's). |
+| `turnMs` | 45000 | 3000 | ms | rules | `turnShownMs + turnGraceMs`: from `head.at`, the waiting player may write `claimTimeout`. |
+| `earlyMs` | 10000 | 1000 | ms | engine | Deadline of the replenish and draw steps (pending kind `early`). The turn player's client advances after 1 s by sending `claimTimeout`. |
+| `afkLimit` | 3 | 3 | timeouts | engine | Consecutive timeouts that lose the match (`afk`). |
+| `abandonMs` | 90000 | 3000 | ms | rules | Opponent's match presence off this long: the present player may claim `abandon`. Starts when the server notices the disconnect. |
+| `noShowMs` | 60000 | 2000 | ms | rules | From `meta.at`: a committed player whose opponent never committed may void (`noshow`). |
+| `revealMs` | 30000 | 2000 | ms | rules | From the later commit: a revealed player whose opponent has not revealed wins (`noreveal`). |
+| `ancientMs` | 60000 | 2000 | ms | rules | From the later reveal: the Ancient pick window. After it a player who picked may void a casual match, or wins a ranked one (`noancient`). |
+| `confirmMs` | 60000 | 2000 | ms | nothing | Unused since version 2; `disputeWindowMs` replaced it. Kept because names are never removed. |
+| `disputeWindowMs` | 180000 | 2000 | ms | rules, clients | From `claim.at`: a claim nobody disputed is final, whatever presence says (§4.9). |
+| `queueStaleMs` | 120000 | 3000 | ms | rules | A queue entry this old whose owner's presence is off may be deleted by anyone. |
+| `queueMaxAgeMs` | 600000 | 10000 | ms | rules, clients | A queue entry this old may be deleted by anyone, whatever its owner's presence says; clients no longer pair with it. |
+| `staleMatchMs` | 86400000 | 10000 | ms | rules | A match this old with no claim may be voided (`stale`). |
+| `maxSeq` | 3000 | 60 | actions | rules | Highest action seq; a match whose head reached it may be voided (`maxseq`). |
+| `actionMaxLen` | 512 | 512 | characters | rules, `parseAction` | Longest canonical action JSON (`actions/{key}/a`). |
+| `maxActsPerPlayer` | 1499 | 29 | actions | rules | Actions one player may write in a match (`head.na`, `head.nb`). Past it only `BUDGET_FREE_ACTIONS` are accepted from that player (§4.7). |
+| `windowMs` | 180000 | 9000 | ms | rules | The turn window: from `head.ws`, the waiting player may write `claimTimeout` without waiting for `turnMs` (§4.7). |
+| `windowShownMs` | 165000 | 8000 | ms | clients, engine | The same window as the engine and the players see it: `windowMs - turnGraceMs`. |
+| `ACTION_MAX_IDS` | 52 | 52 | ids | `parseAction` | Most ids in one id list of an action. |
+| `EVOLVE_MAX_WP` | 99 | 99 | WP | `parseAction` | Largest `wp` an `evolve` action may carry; the engine checks the real bound. |
+| `DISPUTE_WHY_MAX_LEN` | 64 | 64 | characters | rules | Longest `why` in a dispute; every dispute reason fits. |
+| `RULING_NOTE_MAX_LEN` | 200 | 200 | characters | rules | Longest `note` of a ruling or a dispute review. |
+| `DISPUTE_DETAIL_MAX_LEN` | 200 | 200 | characters | rules | Longest `d` in a dispute's diagnostics (§4.13). |
+| `DISPUTE_UA_MAX_LEN` | 160 | 160 | characters | rules | Longest `ua` there. |
+| `DISPUTE_BUILD_MAX_LEN` | 40 | 40 | characters | rules | Longest `cv` there. |
+| `ACTION_KEY_MAX_SEQ` | 999999 | 999999 | seq | path builders | Largest seq a 6-digit action key holds; `maxSeq` must not exceed it. |
+| `DAY_MS` | 86400000 | 86400000 | ms | rules, clients | One UTC day. Daily caps and SP count days: `utcDay(t)` is the rules' `(now - now % 86400000) / 86400000`. |
+| `LOBBY_QUERY_MAX` | 200 | 200 | rows | rules, clients | Largest `limitToFirst(n)` of the lobby's online query on `presence` (§4.1). |
+| `QUEUE_QUERY_MAX` | 100 | 100 | entries | rules, clients | Largest `limitToFirst(n)` of the matchmaking query on `mm/q` (§4.2). |
+| `RANKED_QUEUE_QUERY_MAX` | 100 | 100 | entries | rules, clients | The same for `mm/r` (§4.12). |
+| `LB_QUERY_MAX` | 100 | 100 | rows | rules, clients | Largest `limitToLast(n)` of the leaderboard query on `lb/{season}` (§4.12). |
+| `HISTORY_QUERY_MAX` | 50 | 50 | rows | rules, clients | Largest `limitToLast(n)` on `history/{uid}` (§4.12). |
+| `DISPUTES_QUERY_MAX` | 100 | 100 | records | rules, clients | Largest `limitToLast(n)` on `mod/disputes` (§4.13). |
+| `DEBUG_LOGS_KEPT` | 5 | 5 | logs | clients | Debug logs a client keeps on the device (§9). |
 <!-- contract-constants:end -->
 
-Invariants (tested): `turnMs = turnShownMs + turnGraceMs` in both columns; `maxSeq <= ACTION_KEY_MAX_SEQ`; every timer that `onlineGameConfig()` uses in play (priority, blocks, early) is at most `turnShownMs`, so the engine never rejects a timeout claim that the rules allow. With the production values, `onlineGameConfig()` equals `defaultGameConfig(true)` of `game/pending.ts` (priority and blocks 30000, early 10000, pregame 60000, abandonMs 90000, afkLimit 3, strictWasp true).
+Invariants (tested for the production, test and two-browser values): `turnMs = turnShownMs + turnGraceMs`; `windowShownMs = windowMs - turnGraceMs`; `windowMs >= 3 × turnMs`; `maxActsPerPlayer = maxSeq / 2 - 1`; `maxSeq <= ACTION_KEY_MAX_SEQ`; every timer that `onlineGameConfig()` uses in play (priority, blocks, early) is at most `turnShownMs`, so the engine never rejects a timeout claim that the rules allow. In production also `maxActsPerPlayer × turnMs < staleMatchMs` (67,455 s < 86,400 s: spending the whole budget at the last moment of every turn still ends before the match is stale) and `disputeWindowMs > abandonMs`. With the production values, `onlineGameConfig()` equals `defaultGameConfig(true)` of `game/pending.ts` (priority and blocks 30000, early 10000, pregame 60000, abandonMs 90000, afkLimit 3, strictWasp true).
 
 <!-- contract-vocab:begin -->
 | Vocabulary | Values |
 |---|---|
 | `ACTION_TYPES` | `selectAncient`, `reselectAncient`, `advancePhase`, `endTurn`, `passPriority`, `playCard`, `declareAttackers`, `declareBlockers`, `finishBlocks`, `chooseDamageMode`, `useAncient`, `sacrificeAncient`, `sacrificeLandscape`, `ritualAdd`, `ritualRemove`, `resolveRitualTarget`, `cancelRitualTarget`, `cultivate`, `study`, `evolve`, `nourish`, `lastBreath`, `sacAncientAndLandscapes`, `discard`, `concede`, `claimTimeout`, `claimAbandon` |
+| `BUDGET_FREE_ACTIONS` | `concede`, `claimTimeout`, `claimAbandon` |
 | `ANCIENT_IDS` | `nest_of_swarm`, `misty_isle`, `smoldering_volcano`, `cavern_of_the_see`, `field_of_imagination` |
-| `MATCH_MODES` | `casual` |
+| `MATCH_MODES` | `casual`, `ranked` |
 | `PRESENCE_STATUSES` | `lobby`, `queue`, `match`, `willow` |
-| `CLAIM_WHYS` | `game`, `concede`, `afk`, `abandon`, `noreveal` |
-| `FORFEIT_WHYS` | `abandon`, `noreveal` |
+| `CLAIM_WHYS` | `game`, `concede`, `afk`, `abandon`, `noreveal`, `noancient` |
+| `FORFEIT_WHYS` | `abandon`, `noreveal`, `noancient` |
+| `FINAL_AT_ONCE_WHYS` | `abandon`, `noreveal`, `noancient`, `concede` |
+| `HISTORY_WHYS` | `game`, `concede`, `afk`, `abandon`, `noreveal`, `noancient`, `ruled` |
 | `VOID_WHYS` | `noshow`, `noancient`, `stale`, `maxseq` |
 | `DISPUTE_WHYS` | `parse`, `illegal`, `digest`, `toAct`, `claim`, `reveal`, `start` |
+| `DISPUTE_REVIEWS` | `upheld`, `rejected`, `engine`, `unclear` |
 | `END_REASONS` | `life`, `landscapes`, `imagination`, `finalBlow`, `concede`, `afk`, `abandon`, `noancient`, `win` |
+| `CONFIG_FLAGS` | `ranked`, `chat`, `dm`, `chatRead` |
+| `CHAT_READ_MODES` | `all`, `accounts`, `none` |
+| `RESERVED_USERNAMES` | `admin`, `administrator`, `mod`, `moderator`, `staff`, `system`, `support`, `help`, `official`, `owner`, `root`, `server`, `scape`, `scapebot`, `willow`, `player`, `null`, `undefined`, `everyone`, `here`, `dev` |
+| `TOP_LEVEL_NAMES` | `presence`, `mm`, `matches`, `active`, `usernames`, `profiles`, `em`, `ratings`, `history`, `lb`, `wallet`, `rk`, `rate`, `chat`, `mchat`, `dm`, `friends`, `freq`, `blocks`, `prefs`, `mod`, `admins`, `mods`, `config` |
 <!-- contract-vocab:end -->
+
+The vocabularies of chat, friends and moderation (`RATE_KINDS`, `EMOTES`, `REPORT_KINDS`, `MOD_ACTS`, …) are in `docs/multiplayer/SOCIAL.md`.
 
 ## 4. Data layout and who writes what
 
@@ -109,22 +135,45 @@ All paths are from the database root. **NR** means the database as it will be af
 | `presence/{uid}` | `presencePath(uid)` | `{on, at, n, st?}` | the owner, plus its onDisconnect |
 | `mm/q/{uid}` | `queueEntryPath(uid)` | `{at, v, claim?}` | the owner; anyone may delete a stale entry |
 | `mm/q/{uid}/claim` | `queueClaimPath(uid)` | `{by, m}` | the pairing player, once, in the pairing update |
+| `mm/r/{uid}` | `rankedQueueEntryPath(uid)` | `{at, v, r, claim?}` | the owner; anyone may delete a stale entry (§4.12) |
+| `mm/r/{uid}/claim` | `rankedQueueClaimPath(uid)` | `{by, m}` | the pairing player, once, in the ranked pairing update |
 | `active/{uid}` | `activePath(uid)` | mid | the pairing update; cleared by either player after a result |
-| `matches/{mid}` | `matchPath(mid)` | the match | (read root for participants) |
-| `matches/{mid}/meta` | `metaPath(mid)` | `{a, b, mode, v, at}` | `a`, once, in the pairing update |
+| `matches/{mid}` | `matchPath(mid)` | the match | (read root for participants and admins) |
+| `matches/{mid}/meta` | `metaPath(mid)` | `{a, b, mode, v, at}`; ranked: also `{ra, rb, ga, gb, qa, qb, sa, sb, pl}` | `a`, once, in the pairing update |
 | `matches/{mid}/setup` | `setupPath(mid)` | `{c, r, anc}` | (container) |
 | `matches/{mid}/setup/c/{uid}` | `commitPath(mid, uid)` | `{h, at}` | the owner, once |
 | `matches/{mid}/setup/r/{uid}` | `revealPath(mid, uid)` | `{s, at}` | the owner, once, after both commits |
 | `matches/{mid}/setup/anc/{uid}` | `pickPath(mid, uid)` | `{d, at}` | the owner, once, after both reveals |
-| `matches/{mid}/head` | `headPath(mid)` | `{seq, by, at, toAct, h}` | the start marker, then every move (§4.7) |
+| `matches/{mid}/head` | `headPath(mid)` | `{seq, by, at, toAct, h, na, nb, ws}` | the start marker, then every move (§4.7) |
 | `matches/{mid}/actions` | `actionsPath(mid)` | the log | (container) |
 | `matches/{mid}/actions/{key}` | `actionPath(mid, n)` | `{n, by, t, a, at, h}` | the mover, once, with head seq n; `key = actionKey(n)` |
 | `matches/{mid}/presence/{uid}` | `matchPresencePath(mid, uid)` | `{on, at}` | the owner, plus its onDisconnect |
-| `matches/{mid}/result` | `resultPath(mid)` | `{claim, ok, dispute, void}` | (container) |
+| `matches/{mid}/result` | `resultPath(mid)` | `{claim, ok, dispute, void, applied, ruling}` | (container) |
 | `matches/{mid}/result/claim` | `claimPath(mid)` | `{w, why, by, at, seq?, h?}` | a participant, once (§4.9) |
 | `matches/{mid}/result/ok/{uid}` | `okPath(mid, uid)` | number | the claimer's opponent, once |
 | `matches/{mid}/result/dispute/{uid}` | `disputePath(mid, uid)` | `{seq, why, at}` | the owner, once, before the claim is final |
 | `matches/{mid}/result/void` | `voidPath(mid)` | `{why, by, at}` | a participant, once |
+| `matches/{mid}/result/applied` | `appliedPath(mid)` | `{w, da, db, by, at}` | ranked: a participant or an admin, once, in the apply (§6.12) |
+| `matches/{mid}/result/ruling` | `rulingPath(mid)` | `{w, by, at, note?, log}` | ranked: an admin, once, after a no contest |
+| `usernames/{key}` | `usernamePath(key)` | uid, or `-` for a reserved name | an account, once, with its profile; `key = usernameKey(name)` |
+| `profiles/{uid}` | `profilePath(uid)` | `{n, k, at, c?}` | the account, once, with its username; later only `c` |
+| `em/{ekey}` | `inboxPath(ekey)` | uid | a verified account, once; `ekey = emailKey(its email)` |
+| `ratings/{uid}` | `ratingPath(uid)` | `{r, g, w, l, st, bs, best, dd, dn, at, m?}` | the owner, once, with the first values; then only the apply |
+| `history/{uid}` | `historyPath(uid)` | the player's ranked games | (container) |
+| `history/{uid}/{mid}` | `historyRowPath(uid, mid)` | `{o, n, w, d, r, why, at}` | the apply, once |
+| `lb/{season}` | `leaderboardPath(season)` | the season's board | (container) |
+| `lb/{season}/{uid}` | `leaderboardRowPath(season, uid)` | `{r, n}` | anyone, but only the exact truth; in practice the apply |
+| `wallet/{uid}` | `walletPath(uid)` | `{sp, fw, m}` | the apply |
+| `rk/pend/{uid}` | `rkPendPath(uid)` | mid | the ranked pairing update; deleted once that match is settled |
+| `rk/pp/{x}/{y}` | `rkPpPath(x, y)` | `{d, n, m}` | the ranked pairing update, both directions |
+| `rk/pair/{x}/{y}` | `rkPairPath(x, y)` | `{d, n, m}` | the apply, both directions |
+| `rk/dz/{uid}` | `rkDzPath(uid)` | `{n, m, log?}` | a match's first ranked dispute, for both players; admins |
+| `rk/pz/{x}/{y}` | `rkPzPath(x, y)` | mid | a match's first ranked dispute, both directions; deleted with the ruling |
+| `mod/disputes/{mid}_{uid}` | `disputeRecordPath(mid, uid)` | `{m, u, k, why, seq, at}` | the disputer, once (§4.13) |
+| `mod/disputes/{mid}_{uid}/x` | `disputeDiagnosticsPath(mid, uid)` | `{v, hp?, hx?, d?, ua?, cv?}` | the disputer, once, after the record |
+| `mod/disputes/{mid}_{uid}/rv` | `disputeReviewPath(mid, uid)` | `{by, r, at, note?, log}` | an admin, once |
+| `config` | `configPath()` | §4.14 | the owner, from the console or a tool |
+| `config/flags/{flag}` | `configFlagPath(flag)` | boolean; for `chatRead` one of `CHAT_READ_MODES` | admins |
 <!-- contract-paths:end -->
 
 The path builders throw on a malformed uid, mid or seq, so bad data can never address another node. The update builders `pairUpdate`, `pickUpdate`, `startUpdate` and `moveUpdate` return the exact multi-path maps described below. Value shapes are the TypeScript interfaces in `contract.ts` (`PresenceValue`, `QueueEntry`, `MatchMeta`, `MatchHead`, `ActionEntry`, …); `Stamped<T>` is the write-side shape with `at: serverTimestamp()`.

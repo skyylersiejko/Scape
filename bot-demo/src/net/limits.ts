@@ -1,4 +1,4 @@
-// Which limits the online client runs on (Phase 0).
+// Which limits the online client runs on.
 //
 // The rules hard-code the production LIMITS (contract.ts). Emulator tests that
 // must wait out a deadline (abandon, AFK) load rules built from shorter limits,
@@ -17,7 +17,11 @@ import { LIMITS, TEST_LIMITS, type Limits } from './contract';
  *   shows "Opponent found" for 1.5 s before the match opens;
  * - turnGraceMs 3 s, so turnMs 5 s (TEST_LIMITS: 1 s and 3 s): an idle player's
  *   own client claims its timeout at turnShownMs (2 s), and the waiting player's
- *   claim of the same turn now comes 3 s later instead of 1 s.
+ *   claim of the same turn now comes 3 s later instead of 1 s;
+ * - disputeWindowMs 6 s (TEST_LIMITS: 2 s): a browser must notice a false claim,
+ *   replay the game and dispute it inside this window;
+ * - windowMs 15 s, shown 12 s (TEST_LIMITS: 9 s and 8 s): three turnMs, less the
+ *   same grace.
  * Everything else is TEST_LIMITS: turnShownMs, earlyMs, afkLimit, abandonMs, …
  */
 export const E2E_LIMITS: Limits = Object.freeze({
@@ -27,6 +31,9 @@ export const E2E_LIMITS: Limits = Object.freeze({
   noShowMs: 6_000,
   revealMs: 6_000,
   ancientMs: 6_000,
+  disputeWindowMs: 6_000,
+  windowMs: 15_000,
+  windowShownMs: 12_000,
 });
 
 /** The limits for a Vite env. Pure: reads only `env`. */

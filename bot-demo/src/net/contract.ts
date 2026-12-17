@@ -1,10 +1,12 @@
-// Phase 0 online-play contract, protocol version 1: Realtime Database paths,
-// value shapes, limits and a few pure helpers shared by the game, the net
-// layer, the rules generator and the tests.
+// Online-play contract, protocol version 2: Realtime Database paths, value
+// shapes, limits, multi-path updates and a few pure helpers shared by the game,
+// the net layer, the rules generator and the tests. Matches, accounts, ranked
+// play and /config live here; chat, friends and moderation live in
+// social-contract.ts (docs/multiplayer/SOCIAL.md).
 //
-// The prose spec is docs/multiplayer/CONTRACT.md. A test keeps its constants
-// table equal to LIMITS, TEST_LIMITS and the schema constants below.
-// Owner during Phase 0: `contract`. Add exports; never rename them.
+// The prose spec is docs/multiplayer/CONTRACT.md. A test keeps its constants,
+// vocabulary, path and /config tables equal to the code.
+// Owner during Phase 1: `p1-contract`. Add exports; never rename them.
 //
 // This file has no runtime imports (the one import is type-only), so plain
 // Node 24 can import it directly through type stripping, e.g. from
@@ -22,11 +24,13 @@ import type { GameConfig } from '../types';
  * shapes, action encoding, rules, or anything that changes how a log replays
  * (engine rules, RNG consumption order, id scheme, digest).
  */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 // ---------------------------------------------------------------------------
-// Limits. Phase 0 hard-codes these (no /config reads). The names are D2 §2.3's
-// /config/limits names, so P1 can move them to /config/limits/<name> as is.
+// Limits: the protocol's timings and bounds. They are built-in constants, never
+// /config values: the timers are part of every game's digest and of the rules,
+// so a live edit would desync running matches. Economy values (caps, chat
+// limits, SP, the Elo table) are in /config (ScapeConfig below).
 
 export interface Limits {
   /** Turn and priority deadline shown to players (engine timers use it). */
@@ -47,8 +51,14 @@ export interface Limits {
   readonly revealMs: number;
   /** After the later reveal: Ancient pick window; then 'noancient' (no contest). */
   readonly ancientMs: number;
-  /** Claim confirmation window while the opponent is online. */
+  /**
+   * Unused since protocol version 2 (it was the confirmation window while the
+   * opponent is online); disputeWindowMs replaced it. Kept because names are
+   * never removed.
+   */
   readonly confirmMs: number;
+  /** After claim.at: a claim nobody disputed is final, whatever presence says. */
+  readonly disputeWindowMs: number;
   /** A queue entry this old whose owner is offline may be deleted by anyone. */
   readonly queueStaleMs: number;
   /**
@@ -62,9 +72,22 @@ export interface Limits {
   readonly maxSeq: number;
   /** Longest canonical action JSON (actions/{key}/a). */
   readonly actionMaxLen: number;
+  /**
+   * Actions one player may write in a match (head.na, head.nb): maxSeq / 2 - 1.
+   * Past it only BUDGET_FREE_ACTIONS are accepted from that player, so nobody
+   * can spam a lost game into a 'maxseq' void.
+   */
+  readonly maxActsPerPlayer: number;
+  /**
+   * The turn window: once the same player has been pending this long (since
+   * head.ws), the waiting player may claim each remaining step's timeout.
+   */
+  readonly windowMs: number;
+  /** The turn window as the engine and the players see it: windowMs - turnGraceMs. */
+  readonly windowShownMs: number;
 }
 
-/** Production values (Phase 0 rules hard-code these). */
+/** Production values (the rules hard-code these). */
 export const LIMITS: Limits = Object.freeze({
   turnShownMs: 30_000,
   turnGraceMs: 15_000,
@@ -76,11 +99,15 @@ export const LIMITS: Limits = Object.freeze({
   revealMs: 30_000,
   ancientMs: 60_000,
   confirmMs: 60_000,
+  disputeWindowMs: 180_000,
   queueStaleMs: 120_000,
   queueMaxAgeMs: 600_000,
   staleMatchMs: 86_400_000,
   maxSeq: 3_000,
   actionMaxLen: 512,
+  maxActsPerPlayer: 1_499,
+  windowMs: 180_000,
+  windowShownMs: 165_000,
 });
 
 /**
@@ -99,11 +126,15 @@ export const TEST_LIMITS: Limits = Object.freeze({
   revealMs: 2_000,
   ancientMs: 2_000,
   confirmMs: 2_000,
+  disputeWindowMs: 2_000,
   queueStaleMs: 3_000,
   queueMaxAgeMs: 10_000,
   staleMatchMs: 10_000,
   maxSeq: 60,
   actionMaxLen: 512,
+  maxActsPerPlayer: 29,
+  windowMs: 9_000,
+  windowShownMs: 8_000,
 });
 
 // ---------------------------------------------------------------------------
@@ -116,13 +147,32 @@ export const EVOLVE_MAX_WP = 99;
 /** Longest `why` text in a dispute. */
 export const DISPUTE_WHY_MAX_LEN = 64;
 
+/** Longest `note` of an admin's ruling or dispute review. */
+export const RULING_NOTE_MAX_LEN = 200;
+/** Longest `d` (detail), `ua` (user agent) and `cv` (client build) in a dispute's diagnostics. */
+export const DISPUTE_DETAIL_MAX_LEN = 200;
+export const DISPUTE_UA_MAX_LEN = 160;
+export const DISPUTE_BUILD_MAX_LEN = 40;
+
+/** One UTC day in ms: daily caps, SP and utcDay() count these. */
+export const DAY_MS = 86_400_000;
+
 // ---------------------------------------------------------------------------
-// Query caps: the largest limitToFirst(n) the rules allow on the two list reads.
+// Query caps: the largest limitToFirst(n) or limitToLast(n) the rules allow on
+// the list reads.
 
 /** The lobby's online query on presence: orderByChild('on').equalTo(true).limitToFirst(n). */
 export const LOBBY_QUERY_MAX = 200;
 /** The matchmaking query on mm/q: orderByChild('at').limitToFirst(n). */
 export const QUEUE_QUERY_MAX = 100;
+/** The ranked matchmaking query on mm/r: orderByChild('at').limitToFirst(n). */
+export const RANKED_QUEUE_QUERY_MAX = 100;
+/** The leaderboard query on lb/{season}: orderByChild('r').limitToLast(n). */
+export const LB_QUERY_MAX = 100;
+/** A player's games, on history/{uid}: orderByChild('at').limitToLast(n). */
+export const HISTORY_QUERY_MAX = 50;
+/** The admins' dispute list, on mod/disputes: orderByChild('at').limitToLast(n). */
+export const DISPUTES_QUERY_MAX = 100;
 
 // ---------------------------------------------------------------------------
 // Identifier and value formats. The rules use the same formats.
@@ -152,8 +202,79 @@ export const DIGEST_RE = /^[0-9a-z]{1,16}$/;
 export const ACTION_KEY_RE = /^s[0-9]{6}$/;
 /** The largest seq an action key can hold. */
 export const ACTION_KEY_MAX_SEQ = 999_999;
-/** Phase 0 display names: every player is an anonymous guest. */
+/** Display names of guests (anonymous players). */
 export const GUEST_NAME_RE = /^Guest-[0-9]{1,6}$/;
+
+/** Display names of accounts: 3-16 ASCII letters, digits or '_', unique by usernameKey(). */
+export const USERNAME_RE = /^[A-Za-z0-9_]{3,16}$/;
+/**
+ * Username claim keys, usernames/{key} with key = usernameKey(name). Folding
+ * removes every 0, 1 and i and can turn two letters into one, so a key is
+ * sometimes shorter than its name.
+ */
+export const USERNAME_KEY_RE = /^[2-9a-hj-z_]{2,16}$/;
+/**
+ * The lookalike folds of usernameKey(): after lowercasing, each pair replaces
+ * every occurrence, in this order. The rules build the same chain from this list.
+ */
+export const USERNAME_FOLDS = [
+  ['0', 'o'],
+  ['1', 'l'],
+  ['i', 'l'],
+  ['rn', 'm'],
+  ['vv', 'w'],
+] as const;
+/** No username may have a key that starts like this: guests are Guest-NNNN. */
+export const USERNAME_GUEST_PREFIX = 'guest';
+/** The value of usernames/{key} for a name nobody may claim. It is not a uid, so nobody owns it. */
+export const USERNAME_RESERVED = '-';
+/** The reserved names. The /config seed claims the key of each with USERNAME_RESERVED. */
+export const RESERVED_USERNAMES = [
+  'admin',
+  'administrator',
+  'mod',
+  'moderator',
+  'staff',
+  'system',
+  'support',
+  'help',
+  'official',
+  'owner',
+  'root',
+  'server',
+  'scape',
+  'scapebot',
+  'willow',
+  'player',
+  'null',
+  'undefined',
+  'everyone',
+  'here',
+  'dev',
+] as const;
+/** Profile colours (profiles/{uid}/c). */
+export const PROFILE_COLOR_RE = /^#[0-9a-f]{6}$/;
+
+/**
+ * The only addresses that can claim an inbox, after lowercasing: ASCII letters,
+ * digits, '.', '_' and '-' before the '@'. Everything else is refused, such as a
+ * '+', an apostrophe or a letter outside a-z, so tell the player the address has
+ * a character we can't use.
+ */
+export const PLAIN_EMAIL_RE = /^[a-z0-9._-]+@[a-z0-9.-]+$/;
+/** Inbox keys, em/{ekey} with ekey = emailKey(email). Database keys can't hold a '.'. */
+export const EMAIL_KEY_RE = /^[a-z0-9,_-]+@[a-z0-9,-]+$/;
+
+/** Season keys (config/season/k, lb/{season}). Never a bare number: those keys read back as arrays. */
+export const SEASON_KEY_RE = /^S[0-9]{1,4}$/;
+/**
+ * Keys of the Elo table's rows (config/elo/rows, meta.qa, meta.qb): r00 ... r32.
+ * The rules check qa and qb against it before they build a path from them: a key
+ * with a slash would walk to another node.
+ */
+export const ELO_ROW_RE = /^r[0-9]{2}$/;
+/** Keys of mod/disputes: the match id, '_', the disputer's uid. */
+export const DISPUTE_RECORD_KEY_RE = /^[-0-9A-Za-z_]{20}_[A-Za-z0-9]{1,128}$/;
 
 export function isUid(v: unknown): v is Uid {
   return typeof v === 'string' && UID_RE.test(v);
@@ -169,6 +290,43 @@ export function isDigest(v: unknown): v is string {
 }
 export function isGuestName(v: unknown): v is string {
   return typeof v === 'string' && GUEST_NAME_RE.test(v);
+}
+/** A name an account may claim. Whether it is free (or reserved) only the database knows. */
+export function isUsername(v: unknown): v is string {
+  return typeof v === 'string' && USERNAME_RE.test(v) && !usernameKey(v).startsWith(USERNAME_GUEST_PREFIX);
+}
+/** An address that can claim an inbox (PLAIN_EMAIL_RE), in any letter case. */
+export function isPlainEmail(v: unknown): v is string {
+  return typeof v === 'string' && PLAIN_EMAIL_RE.test(v.toLowerCase());
+}
+
+/**
+ * The key that makes a username unique: lowercase, then USERNAME_FOLDS, so
+ * lookalikes such as "WiIlow" and "Willow" share one key. The same string
+ * operations as the rules' fold(); a test keeps them equal.
+ */
+export function usernameKey(name: string): string {
+  let key = name.toLowerCase();
+  for (const [from, to] of USERNAME_FOLDS) key = key.replaceAll(from, to);
+  return key;
+}
+
+/**
+ * The key of the inbox behind an address: lowercase; googlemail.com is
+ * gmail.com, where dots in the name don't count; every remaining '.' becomes
+ * ','. The same string operations as the rules' EKEY. Only a plain address
+ * (isPlainEmail) may be claimed.
+ */
+export function emailKey(email: string): string {
+  const e = email.toLowerCase().replaceAll('@googlemail.com', '@gmail.com');
+  return e.endsWith('@gmail.com')
+    ? `${e.replaceAll('@gmail.com', '').replaceAll('.', '')}@gmail,com`
+    : e.replaceAll('.', ',');
+}
+
+/** The UTC day number of a server time: the rules' DAY, (now - now % 86400000) / 86400000. */
+export function utcDay(ms: number): number {
+  return Math.floor(ms / DAY_MS);
 }
 
 // ---------------------------------------------------------------------------
@@ -218,18 +376,31 @@ type UnlistedAction = Exclude<ActionType, (typeof ACTION_TYPES)[number]>;
 export const ACTION_TYPES_COMPLETE: [UnlistedAction] extends [never] ? true : never = true;
 
 export type MatchId = string;
-export type MatchMode = 'casual';
-export const MATCH_MODES = ['casual'] as const satisfies readonly MatchMode[];
+export type MatchMode = 'casual' | 'ranked';
+export const MATCH_MODES = ['casual', 'ranked'] as const satisfies readonly MatchMode[];
 
 /** Optional lobby status in presence/{uid}/st. */
 export type PresenceStatus = 'lobby' | 'queue' | 'match' | 'willow';
 export const PRESENCE_STATUSES = ['lobby', 'queue', 'match', 'willow'] as const satisfies readonly PresenceStatus[];
 
-/** Why a claim names a winner. Log-based: game, concede, afk, abandon. Setup: noreveal. */
-export type ClaimWhy = 'game' | 'concede' | 'afk' | 'abandon' | 'noreveal';
-export const CLAIM_WHYS = ['game', 'concede', 'afk', 'abandon', 'noreveal'] as const satisfies readonly ClaimWhy[];
-/** Claims that are final as soon as they are written (rule-checked forfeits). */
-export const FORFEIT_WHYS = ['abandon', 'noreveal'] as const satisfies readonly ClaimWhy[];
+/**
+ * Why a claim names a winner. Log-based: game, concede, afk, abandon. Setup:
+ * noreveal, and noancient in ranked only (casual voids a missing pick instead).
+ */
+export type ClaimWhy = 'game' | 'concede' | 'afk' | 'abandon' | 'noreveal' | 'noancient';
+export const CLAIM_WHYS = ['game', 'concede', 'afk', 'abandon', 'noreveal', 'noancient'] as const satisfies readonly ClaimWhy[];
+/** Rule-checked forfeits: the rules verify the loser's absence or missed deadline themselves. */
+export const FORFEIT_WHYS = ['abandon', 'noreveal', 'noancient'] as const satisfies readonly ClaimWhy[];
+/**
+ * Claims that are final as soon as they are written: the forfeits, and
+ * 'concede', which can hurt only the player who wrote it.
+ */
+export const FINAL_AT_ONCE_WHYS = ['abandon', 'noreveal', 'noancient', 'concede'] as const satisfies readonly ClaimWhy[];
+/** history/{uid}/{mid}/why: the claim's reason, or 'ruled' when an admin's ruling named the winner. */
+export type HistoryWhy = ClaimWhy | 'ruled';
+export const HISTORY_WHYS = [...CLAIM_WHYS, 'ruled'] as const satisfies readonly HistoryWhy[];
+/** Moves the action budget never refuses (maxActsPerPlayer): a player can always leave or claim a deadline. */
+export const BUDGET_FREE_ACTIONS = ['concede', 'claimTimeout', 'claimAbandon'] as const satisfies readonly ActionType[];
 
 /**
  * GameState.endReason (and the gameOver event's why) as the reducer sets them:
@@ -277,11 +448,24 @@ export const DISPUTE_WHYS = [
   'start',
 ] as const satisfies readonly DisputeWhy[];
 
+/** What an admin concluded about one player's dispute (mod/disputes/{mid}_{uid}/rv/r). */
+export type DisputeVerdict = 'upheld' | 'rejected' | 'engine' | 'unclear';
+export const DISPUTE_REVIEWS = ['upheld', 'rejected', 'engine', 'unclear'] as const satisfies readonly DisputeVerdict[];
+
 // ---------------------------------------------------------------------------
 // Value shapes, as read back from the database. Every `at` is written with
 // serverTimestamp() and must equal the server's `now` (rules check it).
 
-/** presence/{uid}: lobby presence. onDisconnect().update({on:false, at}) keeps n and st. */
+/** One value for each seat of a match: `a` is meta.a's, `b` is meta.b's. */
+export interface Seats<T> {
+  readonly a: T;
+  readonly b: T;
+}
+
+/**
+ * presence/{uid}: lobby presence. n is a guest name, or the account's own
+ * username. onDisconnect().update({on:false, at}) keeps n and st.
+ */
 export interface PresenceValue {
   on: boolean;
   at: number;
@@ -302,6 +486,11 @@ export interface QueueEntry {
   claim?: QueueClaim;
 }
 
+/** mm/r/{uid}: the ranked queue entry. r is its owner's rating (ratings/{uid}/r). */
+export interface RankedQueueEntry extends QueueEntry {
+  r: number;
+}
+
 /** active/{uid}: the player's current match id. */
 export type ActiveValue = MatchId;
 
@@ -312,6 +501,29 @@ export interface MatchMeta {
   mode: MatchMode;
   v: number;
   at: number;
+}
+
+/** The Elo table rows and gains of a pairing: qa and sa if a wins, qb and sb if b wins. */
+export interface RankedStakes {
+  qa: string;
+  qb: string;
+  sa: number;
+  sb: number;
+}
+
+/**
+ * matches/{mid}/meta of a ranked match. Everything a rating change depends on is
+ * checked and frozen at pairing: both ratings (ra, rb) and ranked games (ga,
+ * gb), the stakes (the winner gains sa or sb, the loser loses the same), and pl,
+ * placement: a player still has too few ranked games, so neither rating moves.
+ */
+export interface RankedMeta extends MatchMeta, RankedStakes {
+  mode: 'ranked';
+  ra: number;
+  rb: number;
+  ga: number;
+  gb: number;
+  pl: boolean;
 }
 
 /** matches/{mid}/setup/c/{uid}: h = sha256 hex of the 32 secret bytes. */
@@ -346,6 +558,15 @@ export interface MatchHead {
   at: number;
   toAct: Uid | '';
   h: string;
+  /**
+   * Protocol v2 (CONTRACT.md §4.7): the moves written by a (na) and by b (nb),
+   * and when the window of the current toAct started (ws). Optional ONLY until the
+   * v2 head rules and the session land together; then every head has all three
+   * and these lose their `?`. See HeadCounters.
+   */
+  na?: number;
+  nb?: number;
+  ws?: number;
 }
 
 /**
@@ -387,12 +608,34 @@ export interface ResultVoid {
   by: Uid;
   at: number;
 }
-/** matches/{mid}/result. ok/{uid} holds the confirmation time. */
+/**
+ * matches/{mid}/result/applied: the ranked result changed both ratings, once.
+ * da and db are the changes before the rating floor (0 in placement).
+ */
+export interface Applied {
+  w: Uid;
+  da: number;
+  db: number;
+  by: Uid;
+  at: number;
+}
+/** matches/{mid}/result/ruling: an admin's decision on a ranked no contest. w '' upholds it. */
+export interface Ruling {
+  w: Uid | '';
+  by: Uid;
+  at: number;
+  note?: string;
+  /** The id of its mod/log entry, written in the same update. */
+  log: string;
+}
+/** matches/{mid}/result. ok/{uid} holds the confirmation time. applied and ruling: ranked only. */
 export interface MatchResult {
   claim?: ResultClaim;
   ok?: Record<Uid, number>;
   dispute?: Record<Uid, ResultDispute>;
   void?: ResultVoid;
+  applied?: Applied;
+  ruling?: Ruling;
 }
 
 /** matches/{mid} as a whole. `actions` is keyed by actionKey(n); see actionEntries(). */
@@ -404,6 +647,222 @@ export interface MatchNode {
   presence?: Record<Uid, MatchPresenceValue>;
   result?: MatchResult;
 }
+
+/** A ranked match's meta (the rules make a ranked meta carry every ranked field). */
+export function isRankedMeta(meta: MatchMeta | null | undefined): meta is RankedMeta {
+  return !!meta && meta.mode === 'ranked';
+}
+
+// Accounts.
+
+/** profiles/{uid}: n the username, k its key in usernames/, at when it was claimed, c the profile colour. */
+export interface Profile {
+  n: string;
+  k: string;
+  at: number;
+  c?: string;
+}
+
+// Ranked play. Only an apply (applyUpdate) changes these after they are created.
+
+/**
+ * ratings/{uid}: r rating, g ranked games, w wins, l losses, st streak (wins
+ * count up from 1, losses down from -1), bs best win streak, best best rating,
+ * dn ranked games applied on the UTC day dd, m the last applied match (absent
+ * until the first).
+ */
+export interface RatingRow {
+  r: number;
+  g: number;
+  w: number;
+  l: number;
+  st: number;
+  bs: number;
+  best: number;
+  dd: number;
+  dn: number;
+  at: number;
+  m?: MatchId;
+}
+/** history/{uid}/{mid}: o opponent, n its username, w won, d the rating change made, r the new rating. */
+export interface HistoryRow {
+  o: Uid;
+  n: string;
+  w: boolean;
+  d: number;
+  r: number;
+  why: HistoryWhy;
+  at: number;
+}
+/** lb/{season}/{uid}: the player's rating and username, for placed players only. */
+export interface LbRow {
+  r: number;
+  n: string;
+}
+/** wallet/{uid}: SP, the UTC day of the last first-win bonus (0: never), the last applied match. */
+export interface WalletRow {
+  sp: number;
+  fw: number;
+  m: MatchId;
+}
+/**
+ * rk/pair/{x}/{y} (applied games) and rk/pp/{x}/{y} (pairings): n of them on the
+ * UTC day d, the last in match m. Both directions are written together.
+ */
+export interface PairRow {
+  d: number;
+  n: number;
+  m: MatchId;
+}
+/** rk/dz/{uid}: n disputed ranked games wait for review; m is the last one; log names an admin edit. */
+export interface DzRow {
+  n: number;
+  m: MatchId;
+  log?: string;
+}
+
+// Dispute records (mod/disputes/{mid}_{uid}).
+
+/** x: what the disputer's client saw, for the admin replay. Best effort; never part of the dispute. */
+export interface DisputeDiagnostics {
+  /** PROTOCOL_VERSION of the client. */
+  v: number;
+  /** Its digests after seq - 1 and after seq. */
+  hp?: string;
+  hx?: string;
+  /** What it found (DISPUTE_DETAIL_MAX_LEN), its user agent and its build. */
+  d?: string;
+  ua?: string;
+  cv?: string;
+}
+/** rv: an admin's review of one dispute. */
+export interface DisputeReview {
+  by: Uid;
+  r: DisputeVerdict;
+  at: number;
+  note?: string;
+  log: string;
+}
+/** m the match, u the disputer, k the match's mode; why and seq are the dispute's own. */
+export interface DisputeRecord {
+  m: MatchId;
+  u: Uid;
+  k: MatchMode;
+  why: DisputeWhy;
+  seq: number;
+  at: number;
+  x?: DisputeDiagnostics;
+  rv?: DisputeReview;
+}
+
+// ---------------------------------------------------------------------------
+// /config: the values the owner can change without a release. Public to read;
+// clients write nothing but the admins' flags. Built by tools/config
+// (CONTRACT.md §4.14). Whatever is missing closes its feature: a rule that reads
+// a missing value denies, and the client says "unavailable".
+
+/** config/flags/chatRead: who may read the lobby chat. */
+export type ChatReadMode = 'all' | 'accounts' | 'none';
+export const CHAT_READ_MODES = ['all', 'accounts', 'none'] as const satisfies readonly ChatReadMode[];
+/** config/flags: the switches an admin may flip from the admin screen. */
+export interface ConfigFlags {
+  ranked: boolean;
+  chat: boolean;
+  dm: boolean;
+  chatRead: ChatReadMode;
+}
+export type ConfigFlag = keyof ConfigFlags;
+export const CONFIG_FLAGS = ['ranked', 'chat', 'dm', 'chatRead'] as const satisfies readonly ConfigFlag[];
+/** One row of the Elo table: for lo <= winner's rating - loser's rating < hi, the winner gains g. */
+export interface EloRow {
+  lo: number;
+  hi: number;
+  g: number;
+}
+export type EloRows = Readonly<Record<string, EloRow>>;
+/** config/elo: the first rating, the lowest, the placement games, the table (elo.ts). K is informational. */
+export interface ConfigElo {
+  start: number;
+  floor: number;
+  place: number;
+  K: number;
+  rows: EloRows;
+}
+/**
+ * config/limits. <kind>Ms and <kind>Day are the gap and the UTC day's cap of
+ * rate/{uid}/{kind} (SOCIAL.md).
+ */
+export interface ConfigLimits {
+  /** Ranked: the largest rating gap of a pairing; games a day; games and pairings a day with one opponent; the pause. */
+  maxGap: number;
+  rankedPerDay: number;
+  pairPerDay: number;
+  pairingsPerDay: number;
+  maxOpenDisputes: number;
+  /** Lobby chat, per account, and the youngest account that may post. */
+  chatMs: number;
+  chatDay: number;
+  chatMaxLen: number;
+  chatMinAgeMs: number;
+  /** Lobby chat, everyone together: the gap, the posts that start slow mode, the gap in slow mode. */
+  lobbyGapMs: number;
+  lobbySoftDay: number;
+  lobbySlowGapMs: number;
+  /** Friend chat. */
+  dmMs: number;
+  dmDay: number;
+  dmMaxLen: number;
+  /** In-match chat, open this long after meta.at. */
+  mchatMs: number;
+  mchatDay: number;
+  mchatMaxLen: number;
+  mchatOpenMs: number;
+  /** Friend requests, reports, blocks, casual dispute records. */
+  frMs: number;
+  frDay: number;
+  repMs: number;
+  repDay: number;
+  blkMs: number;
+  blkDay: number;
+  dispMs: number;
+  dispDay: number;
+}
+export interface ConfigSeason {
+  k: string;
+  name: string;
+  start: number;
+}
+/** config/titles/{key}: the title of every placed player rated at least `min`, up to the next one. */
+export interface ConfigTitle {
+  min: number;
+  name: string;
+}
+/** config/sp: SP for an applied ranked game, and more for the first ranked win of the UTC day. */
+export interface ConfigSp {
+  game: number;
+  firstWin: number;
+}
+/** /config as a whole. */
+export interface ScapeConfig {
+  /** engine: the PROTOCOL_VERSION a client must have; an older page asks for a reload. */
+  version: { engine: number };
+  season: ConfigSeason;
+  flags: ConfigFlags;
+  elo: ConfigElo;
+  limits: ConfigLimits;
+  titles: Readonly<Record<string, ConfigTitle>>;
+  sp: ConfigSp;
+}
+
+/** config/titles in production, and the client's fallback when /config can't be read. Rules never read titles. */
+export const RANK_TITLES: Readonly<Record<string, ConfigTitle>> = Object.freeze({
+  t0: { min: 0, name: 'Novice' },
+  t1: { min: 1100, name: 'Apprentice' },
+  t2: { min: 1250, name: 'Adept' },
+  t3: { min: 1400, name: 'Expert' },
+  t4: { min: 1600, name: 'Master' },
+  t5: { min: 1800, name: 'Grand Master' },
+});
 
 // ---------------------------------------------------------------------------
 // Client storage (localStorage). The handshake and rejoin code share these.
@@ -426,16 +885,72 @@ export type Stamped<T> = { [K in keyof T]: K extends 'at' ? ServerStamp : T[K] }
 
 export const PRESENCE_ROOT = 'presence';
 export const QUEUE_ROOT = 'mm/q';
+export const RANKED_QUEUE_ROOT = 'mm/r';
 export const ACTIVE_ROOT = 'active';
 export const MATCHES_ROOT = 'matches';
+export const USERNAMES_ROOT = 'usernames';
+export const PROFILES_ROOT = 'profiles';
+export const INBOX_ROOT = 'em';
+export const RATINGS_ROOT = 'ratings';
+export const HISTORY_ROOT = 'history';
+export const LB_ROOT = 'lb';
+export const WALLET_ROOT = 'wallet';
+export const RK_ROOT = 'rk';
+export const DISPUTES_ROOT = 'mod/disputes';
+export const CONFIG_ROOT = 'config';
 
+/**
+ * Every top-level name of the database (the ones after `active` are new in
+ * Phase 1; SOCIAL.md owns those this file has no builder for). None is a name
+ * the old Scape used. Anything else is denied.
+ */
+export const TOP_LEVEL_NAMES = [
+  'presence',
+  'mm',
+  'matches',
+  'active',
+  'usernames',
+  'profiles',
+  'em',
+  'ratings',
+  'history',
+  'lb',
+  'wallet',
+  'rk',
+  'rate',
+  'chat',
+  'mchat',
+  'dm',
+  'friends',
+  'freq',
+  'blocks',
+  'prefs',
+  'mod',
+  'admins',
+  'mods',
+  'config',
+] as const;
+
+function shown(v: unknown): string {
+  return JSON.stringify(String(v).slice(0, 40));
+}
 function uidSeg(uid: Uid): string {
-  if (!isUid(uid)) throw new Error(`contract: bad uid ${JSON.stringify(String(uid).slice(0, 40))}`);
+  if (!isUid(uid)) throw new Error(`contract: bad uid ${shown(uid)}`);
   return uid;
 }
 function midSeg(mid: MatchId): string {
-  if (!isMatchId(mid)) throw new Error(`contract: bad match id ${JSON.stringify(String(mid).slice(0, 40))}`);
+  if (!isMatchId(mid)) throw new Error(`contract: bad match id ${shown(mid)}`);
   return mid;
+}
+/** A path segment in one of this file's formats, or an error naming what it should have been. */
+function seg(what: string, re: RegExp, v: string): string {
+  if (typeof v !== 'string' || !re.test(v)) throw new Error(`contract: bad ${what} ${shown(v)}`);
+  return v;
+}
+/** {x}/{y}: two different players, x's side of a pair. */
+function pairSeg(x: Uid, y: Uid): string {
+  if (x === y) throw new Error('contract: a pair needs two different players');
+  return `${uidSeg(x)}/${uidSeg(y)}`;
 }
 /**
  * The action-log key for seq n (1 <= n <= ACTION_KEY_MAX_SEQ): 's' + 6
@@ -514,10 +1029,114 @@ export function disputePath(mid: MatchId, uid: Uid): string {
 export function voidPath(mid: MatchId): string {
   return `${resultPath(mid)}/void`;
 }
+/** Ranked only: the one record that the ratings were changed. */
+export function appliedPath(mid: MatchId): string {
+  return `${resultPath(mid)}/applied`;
+}
+/** Ranked only: an admin's decision on a no contest. */
+export function rulingPath(mid: MatchId): string {
+  return `${resultPath(mid)}/ruling`;
+}
+
+/** key = usernameKey(name). */
+export function usernamePath(key: string): string {
+  return `${USERNAMES_ROOT}/${seg('username key', USERNAME_KEY_RE, key)}`;
+}
+export function profilePath(uid: Uid): string {
+  return `${PROFILES_ROOT}/${uidSeg(uid)}`;
+}
+/** ekey = emailKey(email). */
+export function inboxPath(ekey: string): string {
+  return `${INBOX_ROOT}/${seg('inbox key', EMAIL_KEY_RE, ekey)}`;
+}
+
+export function rankedQueueEntryPath(uid: Uid): string {
+  return `${RANKED_QUEUE_ROOT}/${uidSeg(uid)}`;
+}
+export function rankedQueueClaimPath(uid: Uid): string {
+  return `${rankedQueueEntryPath(uid)}/claim`;
+}
+export function ratingPath(uid: Uid): string {
+  return `${RATINGS_ROOT}/${uidSeg(uid)}`;
+}
+/** A player's games: read it as orderByChild('at').limitToLast(n), n <= HISTORY_QUERY_MAX. */
+export function historyPath(uid: Uid): string {
+  return `${HISTORY_ROOT}/${uidSeg(uid)}`;
+}
+export function historyRowPath(uid: Uid, mid: MatchId): string {
+  return `${historyPath(uid)}/${midSeg(mid)}`;
+}
+/** A season's board: read it as orderByChild('r').limitToLast(n), n <= LB_QUERY_MAX. */
+export function leaderboardPath(season: string): string {
+  return `${LB_ROOT}/${seg('season key', SEASON_KEY_RE, season)}`;
+}
+export function leaderboardRowPath(season: string, uid: Uid): string {
+  return `${leaderboardPath(season)}/${uidSeg(uid)}`;
+}
+export function walletPath(uid: Uid): string {
+  return `${WALLET_ROOT}/${uidSeg(uid)}`;
+}
+/** The ranked match whose result is not settled yet. */
+export function rkPendPath(uid: Uid): string {
+  return `${RK_ROOT}/pend/${uidSeg(uid)}`;
+}
+/** x's count of ranked pairings with y on one day (PairRow). */
+export function rkPpPath(x: Uid, y: Uid): string {
+  return `${RK_ROOT}/pp/${pairSeg(x, y)}`;
+}
+/** x's count of applied ranked games with y on one day (PairRow). */
+export function rkPairPath(x: Uid, y: Uid): string {
+  return `${RK_ROOT}/pair/${pairSeg(x, y)}`;
+}
+/** A player's disputed ranked games that wait for review (DzRow). */
+export function rkDzPath(uid: Uid): string {
+  return `${RK_ROOT}/dz/${uidSeg(uid)}`;
+}
+/** The pair marker: x and y can't meet in ranked until this match's dispute is ruled. */
+export function rkPzPath(x: Uid, y: Uid): string {
+  return `${RK_ROOT}/pz/${pairSeg(x, y)}`;
+}
+
+/** The key of uid's dispute record in match mid. */
+export function disputeRecordKey(mid: MatchId, uid: Uid): string {
+  return `${midSeg(mid)}_${uidSeg(uid)}`;
+}
+export function disputeRecordPath(mid: MatchId, uid: Uid): string {
+  return `${DISPUTES_ROOT}/${disputeRecordKey(mid, uid)}`;
+}
+export function disputeDiagnosticsPath(mid: MatchId, uid: Uid): string {
+  return `${disputeRecordPath(mid, uid)}/x`;
+}
+export function disputeReviewPath(mid: MatchId, uid: Uid): string {
+  return `${disputeRecordPath(mid, uid)}/rv`;
+}
+
+export function configPath(): string {
+  return CONFIG_ROOT;
+}
+/** A switch an admin may flip. */
+export function configFlagPath(flag: ConfigFlag): string {
+  if (!(CONFIG_FLAGS as readonly string[]).includes(flag)) throw new Error(`contract: bad config flag ${shown(flag)}`);
+  return `${CONFIG_ROOT}/flags/${flag}`;
+}
+
+// Written together with the paths above, but owned by SOCIAL.md, so not exported here.
+/** A fresh mod/log entry: its id is a push id, and never starts with g, which marks a deleted lobby message. */
+function modLogPath(id: string): string {
+  return `mod/log/${seg('log id', LOG_ID_RE, id)}`;
+}
+const LOG_ID_RE = /^[-0-9A-Za-fh-z_][-0-9A-Za-z_]{19}$/;
+/** The stamp that limits casual dispute records. */
+function disputeRatePath(uid: Uid): string {
+  return `rate/${uidSeg(uid)}/disp`;
+}
 
 // ---------------------------------------------------------------------------
 // Multi-path updates. Pass the result to update(ref(db), ...) as ONE update;
 // `ts` is firebase's serverTimestamp(). Merge two of them with object spread.
+// Every builder is pure: it works only on what the caller has just read, and it
+// computes exactly the values the rules check. After a refusal, read again and
+// rebuild. One refused path refuses the whole update.
 
 /** Pairing: `a` (the caller, queued) creates match `mid` with queued player `b`. */
 export function pairUpdate(mid: MatchId, a: Uid, b: Uid, ts: ServerStamp): Record<string, unknown> {
@@ -539,10 +1158,61 @@ export function pickUpdate(mid: MatchId, uid: Uid, d: AncientId, ts: ServerStamp
   return { [pickPath(mid, uid)]: pick };
 }
 
-/** The start marker: head seq 0, written once both picks exist. */
-export function startUpdate(mid: MatchId, by: Uid, toAct: Uid, h: string, ts: ServerStamp): Record<string, unknown> {
+/**
+ * The v2 counters as a head write carries them: na and nb, the moves each player
+ * has written; ws, when the window of the new toAct started (a stored time while
+ * toAct stays the same, serverTimestamp() when it changes).
+ *
+ * TRANSITIONAL: startUpdate() and moveUpdate() take them as an optional last
+ * argument and write exactly the v1 head without it, because today's head rule
+ * refuses unknown fields. This is NOT the final form. When the v2 head rules and
+ * the session land together, the argument becomes required and so do
+ * MatchHead's na, nb and ws.
+ */
+export interface HeadCounters {
+  na: number;
+  nb: number;
+  ws: number | ServerStamp;
+}
+
+/** The start marker's counters: nobody has moved, and the first window starts now. */
+export function startCounters(ts: ServerStamp): HeadCounters {
+  return { na: 0, nb: 0, ws: ts };
+}
+
+/**
+ * The counters of the head after `prev`, for a move by `by` that leaves `toAct`
+ * to act: the mover's count goes up by one, and the window starts again only
+ * when toAct changes.
+ */
+export function nextCounters(
+  meta: Pick<MatchMeta, 'a' | 'b'>,
+  prev: Pick<MatchHead, 'toAct' | 'na' | 'nb' | 'ws'>,
+  by: Uid,
+  toAct: Uid | '',
+  ts: ServerStamp,
+): HeadCounters {
+  return {
+    na: (prev.na ?? 0) + (by === meta.a ? 1 : 0),
+    nb: (prev.nb ?? 0) + (by === meta.b ? 1 : 0),
+    ws: toAct === prev.toAct && typeof prev.ws === 'number' ? prev.ws : ts,
+  };
+}
+
+/** A head as written; see HeadCounters for why the counters are still optional. */
+type HeadWrite = Stamped<Omit<MatchHead, keyof HeadCounters>> & Partial<HeadCounters>;
+
+/** The start marker: head seq 0, written once both picks exist. `counters`: startCounters(ts), see HeadCounters. */
+export function startUpdate(
+  mid: MatchId,
+  by: Uid,
+  toAct: Uid,
+  h: string,
+  ts: ServerStamp,
+  counters?: HeadCounters,
+): Record<string, unknown> {
   if (toAct === '') throw new Error('contract: the start marker needs a player to act');
-  const head: Stamped<MatchHead> = { seq: 0, by, at: ts, toAct, h };
+  const head: HeadWrite = { seq: 0, by, at: ts, toAct, h, ...counters };
   return { [headPath(mid)]: head };
 }
 
@@ -562,12 +1232,13 @@ export interface MoveWrite {
   claim?: { w: Uid; why: 'game' | 'concede' | 'afk' | 'abandon' };
 }
 
-export function moveUpdate(m: MoveWrite, ts: ServerStamp): Record<string, unknown> {
+/** One move. `counters`: nextCounters(meta, head, m.by, m.toAct, ts), see HeadCounters. */
+export function moveUpdate(m: MoveWrite, ts: ServerStamp, counters?: HeadCounters): Record<string, unknown> {
   if ((m.toAct === '') !== (m.claim !== undefined)) {
     throw new Error('contract: a move ends the game (toAct "") exactly when it carries a claim');
   }
   const entry: Stamped<ActionEntry> = { n: m.seq, by: m.by, t: m.t, a: m.a, at: ts, h: m.h };
-  const head: Stamped<MatchHead> = { seq: m.seq, by: m.by, at: ts, toAct: m.toAct, h: m.h };
+  const head: HeadWrite = { seq: m.seq, by: m.by, at: ts, toAct: m.toAct, h: m.h, ...counters };
   const out: Record<string, unknown> = {
     [actionPath(m.mid, m.seq)]: entry,
     [headPath(m.mid)]: head,
@@ -584,6 +1255,441 @@ export function moveUpdate(m: MoveWrite, ts: ServerStamp): Record<string, unknow
     out[claimPath(m.mid)] = claim;
   }
   return out;
+}
+
+// Accounts.
+
+/**
+ * Claims `name` for an account and creates its profile. Once per account in
+ * Phase 1. Write presence with the new name only after this has succeeded: its
+ * rule reads the profile as it was before the write, so one update for both is
+ * refused.
+ */
+export function claimUsernameUpdate(uid: Uid, name: string, ts: ServerStamp, color?: string): Record<string, unknown> {
+  if (!isUsername(name)) throw new Error(`contract: bad username ${shown(name)}`);
+  const k = usernameKey(name);
+  const profile: Stamped<Profile> = { n: name, k, at: ts };
+  if (color !== undefined) profile.c = seg('profile colour', PROFILE_COLOR_RE, color);
+  return { [usernamePath(k)]: uid, [profilePath(uid)]: profile };
+}
+
+/** Claims the inbox behind the account's verified address, which chat and ranked need. */
+export function inboxClaimUpdate(uid: Uid, email: string): Record<string, unknown> {
+  if (!isPlainEmail(email)) throw new Error('contract: only a plain email address can claim an inbox');
+  return { [inboxPath(emailKey(email))]: uidSeg(uid) };
+}
+
+// Ranked play.
+
+/** A player's first ratings row: `start` is config/elo/start, every counter 0, no last match. */
+export function initRatingUpdate(uid: Uid, start: number, ts: ServerStamp): Record<string, unknown> {
+  const row: Stamped<RatingRow> = { r: start, g: 0, w: 0, l: 0, st: 0, bs: 0, best: start, dd: 0, dn: 0, at: ts };
+  return { [ratingPath(uid)]: row };
+}
+
+/** What a ranked pairing needs, all read just before it. */
+export interface RankedPairInput {
+  mid: MatchId;
+  /** The caller, who creates the match. */
+  a: Uid;
+  b: Uid;
+  ratings: Seats<Pick<RatingRow, 'r' | 'g'>>;
+  /** rankedStakes(config.elo.rows, ratings.a.r, ratings.b.r) of elo.ts. */
+  stakes: RankedStakes;
+  /** config/elo/place. */
+  place: number;
+  /** utcDay(serverNow()). */
+  day: number;
+  /** a: rk/pp/{a}/{b}, b: rk/pp/{b}/{a}; null when there is none. */
+  pairings: Seats<PairRow | null>;
+}
+
+/** Ranked pairing: `a` (the caller, in the ranked queue) creates match `mid` with `b`, both locked until it is settled. */
+export function rankedPairUpdate(p: RankedPairInput, ts: ServerStamp): Record<string, unknown> {
+  const { mid, a, b, ratings, stakes } = p;
+  if (a === b) throw new Error('contract: a player cannot be paired with themselves');
+  const meta: Stamped<RankedMeta> = {
+    a,
+    b,
+    mode: 'ranked',
+    v: PROTOCOL_VERSION,
+    at: ts,
+    ra: ratings.a.r,
+    rb: ratings.b.r,
+    ga: ratings.a.g,
+    gb: ratings.b.g,
+    qa: seg('Elo row', ELO_ROW_RE, stakes.qa),
+    qb: seg('Elo row', ELO_ROW_RE, stakes.qb),
+    sa: stakes.sa,
+    sb: stakes.sb,
+    pl: ratings.a.g < p.place || ratings.b.g < p.place,
+  };
+  const claim: QueueClaim = { by: a, m: mid };
+  return {
+    [metaPath(mid)]: meta,
+    [rankedQueueClaimPath(a)]: claim,
+    [rankedQueueClaimPath(b)]: { ...claim },
+    [activePath(a)]: mid,
+    [activePath(b)]: mid,
+    [rkPendPath(a)]: mid,
+    [rkPendPath(b)]: mid,
+    [rkPpPath(a, b)]: newPairRow(p.pairings.a, p.day, mid),
+    [rkPpPath(b, a)]: newPairRow(p.pairings.b, p.day, mid),
+  };
+}
+
+/**
+ * The locks a ranked update deletes along with its writes. Deleting a lock that
+ * is already gone, or that names a newer match, makes the rules refuse the whole
+ * update, so every caller has to say what it knows.
+ */
+export interface LockClears {
+  /**
+   * Delete rk/pend of both players. True on a first try: both still name this
+   * match then, because pairing sets both and they can only go together with
+   * applied, a void or a dispute. (A player can read only its own, so there is
+   * nothing to check.) False to try again after a refusal: each player's own
+   * client clears its lock once it sees how the match ended. Where an earlier
+   * dispute or void let both go already (an apply after a ruling, a match's second
+   * dispute), neither is deleted, whatever this says.
+   */
+  clearPend: boolean;
+  /** active/{by} as just read, null when there is none. It is deleted only when it names this match. */
+  active: MatchId | null;
+}
+
+/** `pendSet`: both rk/pend rows must still name the match. */
+function lockDeletes(
+  d: LockClears & { mid: MatchId; by: Uid; meta: Pick<MatchMeta, 'a' | 'b'> },
+  pendSet: boolean,
+): Record<string, null> {
+  const out: Record<string, null> = {};
+  if (pendSet && d.clearPend) {
+    out[rkPendPath(d.meta.a)] = null;
+    out[rkPendPath(d.meta.b)] = null;
+  }
+  if (d.active === d.mid) out[activePath(d.by)] = null;
+  return out;
+}
+
+/** What an apply needs, all read just before it. */
+export interface ApplyInputs extends LockClears {
+  mid: MatchId;
+  /** The writer: either player, or an admin. */
+  by: Uid;
+  meta: RankedMeta;
+  /** The match's result node. rankedWinner() picks the winner from it. */
+  result: Pick<MatchResult, 'claim' | 'dispute' | 'void'> & { ruling?: Pick<Ruling, 'w'> };
+  ratings: Seats<RatingRow>;
+  /** profiles/{uid}/n. */
+  names: Seats<string>;
+  /** a: rk/pair/{a}/{b}, b: rk/pair/{b}/{a}; null when there is none. */
+  pairs: Seats<PairRow | null>;
+  wallets: Seats<WalletRow | null>;
+  /** The /config values it uses (pass the whole ScapeConfig). */
+  config: {
+    readonly elo: Pick<ConfigElo, 'floor' | 'place'>;
+    readonly season: Pick<ConfigSeason, 'k'>;
+    readonly sp: ConfigSp;
+  };
+  /** utcDay(serverNow()). */
+  day: number;
+  /** Ranked-banned right now: that player gets no leaderboard row. Only the player itself and staff can read a ban. */
+  banned?: Partial<Seats<boolean>>;
+}
+
+/**
+ * Who an apply names as the winner, and why: an admin's ruling that names a
+ * player, else the claim. Null while nothing decides it: no claim, or a dispute
+ * or void without such a ruling. It says nothing about time: check
+ * matchOutcome() for a claim.
+ */
+export function rankedWinner(result: ApplyInputs['result']): { w: Uid; why: HistoryWhy } | null {
+  if (result.ruling && result.ruling.w !== '') return { w: result.ruling.w, why: 'ruled' };
+  if (!result.claim || result.void || (result.dispute && Object.keys(result.dispute).length > 0)) return null;
+  return { w: result.claim.w, why: result.claim.why };
+}
+
+/** The rating changes of a and b if `w` wins, before the floor: the stakes frozen in the meta, or 0 in placement. */
+export function applyDeltas(
+  meta: Pick<RankedMeta, 'a' | 'b' | 'sa' | 'sb' | 'pl'>,
+  w: Uid,
+): { da: number; db: number } {
+  if (otherPlayer(meta, w) === '') throw new Error(`contract: the winner ${shown(w)} is not in this match`);
+  if (meta.pl) return { da: 0, db: 0 };
+  return w === meta.a ? { da: meta.sa, db: 0 - meta.sa } : { da: 0 - meta.sb, db: meta.sb };
+}
+
+/** The numbers of a ratings row: all of it but the stamp and the match. */
+export type RatingNumbers = Omit<RatingRow, 'at' | 'm'>;
+
+/** A ratings row after one more game: `delta` from applyDeltas(), `floor` from config/elo, `day` the UTC day. */
+export function newRatingRow(old: RatingNumbers, delta: number, won: boolean, floor: number, day: number): RatingNumbers {
+  const r = Math.max(floor, old.r + delta);
+  const st = won ? (old.st > 0 ? old.st + 1 : 1) : old.st < 0 ? old.st - 1 : -1;
+  return {
+    r,
+    g: old.g + 1,
+    w: old.w + (won ? 1 : 0),
+    l: old.l + (won ? 0 : 1),
+    st,
+    bs: Math.max(old.bs, st),
+    best: Math.max(old.best, r),
+    dd: day,
+    dn: old.dd === day ? old.dn + 1 : 1,
+  };
+}
+
+/** A wallet after one more applied game: SP for the game, and the bonus for the first win of the UTC day. */
+export function newWalletRow(old: WalletRow | null, won: boolean, day: number, sp: ConfigSp, mid: MatchId): WalletRow {
+  const { sp: had, fw } = old ?? { sp: 0, fw: 0 };
+  return { sp: had + sp.game + (won && fw !== day ? sp.firstWin : 0), fw: won ? day : fw, m: mid };
+}
+
+/** A pair counter (rk/pair or rk/pp) after one more: it starts again at 1 on a new UTC day. */
+export function newPairRow(old: PairRow | null, day: number, mid: MatchId): PairRow {
+  return { d: day, n: old && old.d === day ? old.n + 1 : 1, m: mid };
+}
+
+/**
+ * The apply: changes both ratings for a final ranked result, exactly once. It
+ * writes result/applied, both ratings, both history rows, both pair counters,
+ * both wallets and the leaderboard rows of placed players who are not banned.
+ * The rules accept it only whole, and only with these values.
+ */
+export function applyUpdate(i: ApplyInputs, ts: ServerStamp): Record<string, unknown> {
+  const { mid, meta, config, day } = i;
+  const win = rankedWinner(i.result);
+  if (!win) throw new Error('contract: nothing to apply: no claim, or a no contest without a ruling that names a winner');
+  const { da, db } = applyDeltas(meta, win.w);
+  const applied: Stamped<Applied> = { w: win.w, da, db, by: uidSeg(i.by), at: ts };
+  const out: Record<string, unknown> = { [appliedPath(mid)]: applied };
+  const sides = [
+    { seat: 'a', self: meta.a, other: 'b', opponent: meta.b, delta: da },
+    { seat: 'b', self: meta.b, other: 'a', opponent: meta.a, delta: db },
+  ] as const;
+  for (const { seat, self, other, opponent, delta } of sides) {
+    const won = win.w === self;
+    const old = i.ratings[seat];
+    const next = newRatingRow(old, delta, won, config.elo.floor, day);
+    const rating: Stamped<RatingRow> = { ...next, at: ts, m: mid };
+    const game: Stamped<HistoryRow> = {
+      o: opponent,
+      n: i.names[other],
+      w: won,
+      d: next.r - old.r,
+      r: next.r,
+      why: win.why,
+      at: ts,
+    };
+    out[ratingPath(self)] = rating;
+    out[historyRowPath(self, mid)] = game;
+    out[rkPairPath(self, opponent)] = newPairRow(i.pairs[seat], day, mid);
+    out[walletPath(self)] = newWalletRow(i.wallets[seat], won, day, config.sp, mid);
+    if (next.g >= config.elo.place && !i.banned?.[seat]) {
+      const row: LbRow = { r: next.r, n: i.names[seat] };
+      out[leaderboardRowPath(config.season.k, self)] = row;
+    }
+  }
+  return { ...out, ...lockDeletes(i, win.why !== 'ruled') };
+}
+
+/**
+ * The claimer's opponent agrees and applies in one update: its ok makes the
+ * claim final for the rules of the same update. If it is refused, write the ok
+ * alone and then applyUpdate() without the pending locks (clearPend false).
+ */
+export function okAndApplyUpdate(i: ApplyInputs, ts: ServerStamp): Record<string, unknown> {
+  const claim = i.result.claim;
+  if (!claim || otherPlayer(i.meta, claim.by) !== i.by) {
+    throw new Error("contract: only the claimer's opponent may write ok");
+  }
+  return { [okPath(i.mid, i.by)]: ts, ...applyUpdate(i, ts) };
+}
+
+// Disputes.
+
+export interface RankedDisputeInput extends LockClears {
+  mid: MatchId;
+  meta: Pick<MatchMeta, 'a' | 'b'>;
+  /** The disputer. */
+  by: Uid;
+  seq: number;
+  why: DisputeWhy;
+  /**
+   * True when the match has no dispute yet: it then counts against both players.
+   * False when the opponent has disputed already: only the dispute and its
+   * record are written.
+   */
+  first: boolean;
+}
+
+/**
+ * firebase's increment(1), spelled out because this file imports nothing at
+ * runtime (a test keeps them equal). The rules see the resulting number.
+ */
+const PLUS_ONE: ServerStamp = Object.freeze({ '.sv': Object.freeze({ increment: 1 }) });
+
+/**
+ * A ranked dispute: the dispute itself and its record for the admins, and, for
+ * the match's first one, +1 open dispute for both players and the marker that
+ * keeps this pair apart until a ruling. Never rate-limited. The counts go up on
+ * the server, because a player can't read its opponent's.
+ */
+export function rankedDisputeUpdate(d: RankedDisputeInput, ts: ServerStamp): Record<string, unknown> {
+  const { a, b } = d.meta;
+  if (otherPlayer(d.meta, d.by) === '') throw new Error(`contract: ${shown(d.by)} is not in this match`);
+  const dispute: Stamped<ResultDispute> = { seq: d.seq, why: d.why, at: ts };
+  const out: Record<string, unknown> = {
+    [disputePath(d.mid, d.by)]: dispute,
+    [disputeRecordPath(d.mid, d.by)]: disputeRecord(d, 'ranked', ts),
+  };
+  if (d.first) {
+    out[rkDzPath(a)] = { n: PLUS_ONE, m: d.mid };
+    out[rkDzPath(b)] = { n: PLUS_ONE, m: d.mid };
+    out[rkPzPath(a, b)] = d.mid;
+    out[rkPzPath(b, a)] = d.mid;
+  }
+  return { ...out, ...lockDeletes(d, d.first) };
+}
+
+/** The record carries only what the dispute carries, so nothing optional can ever block a dispute. */
+function disputeRecord(
+  d: { mid: MatchId; by: Uid; seq: number; why: DisputeWhy },
+  k: MatchMode,
+  ts: ServerStamp,
+): Stamped<Omit<DisputeRecord, 'x' | 'rv'>> {
+  return { m: d.mid, u: d.by, k, why: d.why, seq: d.seq, at: ts };
+}
+
+export interface DisputeRecordInput {
+  mid: MatchId;
+  /** The disputer; its dispute is already written, with this seq and why. */
+  by: Uid;
+  seq: number;
+  why: DisputeWhy;
+  /** utcDay(serverNow()). */
+  day: number;
+  /** rate/{by}/disp as just read, null when there is none. */
+  rate: { readonly d: number; readonly n: number } | null;
+}
+
+/**
+ * The record of a casual dispute, with the stamp that limits such records. Write
+ * it after the dispute, which it can never block, and only when an account is
+ * involved (the rules refuse a record of two guests).
+ */
+export function disputeRecordUpdate(d: DisputeRecordInput, ts: ServerStamp): Record<string, unknown> {
+  const n = d.rate && d.rate.d === d.day ? d.rate.n + 1 : 1;
+  return {
+    [disputeRecordPath(d.mid, d.by)]: disputeRecord(d, 'casual', ts),
+    [disputeRatePath(d.by)]: { at: ts, d: d.day, n, x: d.mid },
+  };
+}
+
+export interface DisputeReviewInput {
+  mid: MatchId;
+  /** Whose dispute. */
+  uid: Uid;
+  /** The admin. */
+  by: Uid;
+  r: DisputeVerdict;
+  note?: string;
+  /** A fresh push id for the mod/log entry. */
+  log: string;
+}
+
+function checkedNote(note: string): string {
+  if (note.length > RULING_NOTE_MAX_LEN) throw new Error(`contract: a note is at most ${RULING_NOTE_MAX_LEN} characters`);
+  return note;
+}
+
+/** An admin's review of one dispute record, with its log entry. All a casual dispute ever gets. */
+export function disputeReviewUpdate(d: DisputeReviewInput, ts: ServerStamp): Record<string, unknown> {
+  const review: Stamped<DisputeReview> = { by: uidSeg(d.by), r: d.r, at: ts, log: d.log };
+  if (d.note !== undefined) review.note = checkedNote(d.note);
+  return {
+    [disputeReviewPath(d.mid, d.uid)]: review,
+    [modLogPath(d.log)]: { by: d.by, act: 'review', tgt: disputeRecordKey(d.mid, d.uid), at: ts },
+  };
+}
+
+export interface RulingInput {
+  mid: MatchId;
+  meta: RankedMeta;
+  /** The admin. */
+  by: Uid;
+  /** The winner, or '' to uphold the no contest. */
+  w: Uid | '';
+  note?: string;
+  /** A fresh push id for the ruling's mod/log entry. */
+  log: string;
+  /**
+   * A disputed match: both rk/dz rows as just read, and a fresh push id for the
+   * log entry of each. Both counts go down by one and the pair marker goes. Null
+   * for a maxseq or stale void, which counted nothing and marked nobody.
+   */
+  disputed: { readonly dz: Seats<DzRow>; readonly logs: Seats<string> } | null;
+  /** Reviews of this match's dispute records. */
+  reviews?: ReadonlyArray<Omit<DisputeReviewInput, 'mid' | 'by'>>;
+  /**
+   * Apply the rating change in the same update; needs a winner. Without it the
+   * admin must send applyUpdate() next: no player's client will, because their
+   * rk/pend locks went with the dispute or void.
+   */
+  apply?: Omit<ApplyInputs, 'mid' | 'by' | 'meta' | 'result' | keyof LockClears>;
+}
+
+/**
+ * An admin's ruling on a ranked no contest: a disputed match, or a maxseq or
+ * stale void after the start marker. The ruling, each changed count and each
+ * review have their own mod/log entry, which the rules require in the same
+ * update.
+ */
+export function rulingUpdate(r: RulingInput, ts: ServerStamp): Record<string, unknown> {
+  const { mid, meta, by, w } = r;
+  if (w !== '' && otherPlayer(meta, w) === '') throw new Error(`contract: the winner ${shown(w)} is not in this match`);
+  const logIds = [r.log, ...(r.disputed ? [r.disputed.logs.a, r.disputed.logs.b] : []), ...(r.reviews ?? []).map((v) => v.log)];
+  if (new Set(logIds).size !== logIds.length) throw new Error('contract: every log entry of a ruling needs its own id');
+  const ruling: Stamped<Ruling> = { w, by: uidSeg(by), at: ts, log: r.log };
+  if (r.note !== undefined) ruling.note = checkedNote(r.note);
+  const out: Record<string, unknown> = {
+    [rulingPath(mid)]: ruling,
+    [modLogPath(r.log)]: { by, act: 'ruling', tgt: mid, w, at: ts },
+  };
+  if (r.disputed) {
+    for (const seat of ['a', 'b'] as const) {
+      const uid = meta[seat];
+      const old = r.disputed.dz[seat];
+      const log = r.disputed.logs[seat];
+      const row: DzRow = { n: Math.max(0, old.n - 1), m: old.m, log };
+      out[rkDzPath(uid)] = row;
+      out[modLogPath(log)] = { by, act: 'dz', tgt: uid, n: row.n, at: ts };
+    }
+    out[rkPzPath(meta.a, meta.b)] = null;
+    out[rkPzPath(meta.b, meta.a)] = null;
+  }
+  for (const v of r.reviews ?? []) Object.assign(out, disputeReviewUpdate({ ...v, mid, by }, ts));
+  if (r.apply) {
+    Object.assign(out, applyUpdate({ ...r.apply, mid, by, meta, result: { ruling: { w } }, clearPend: false, active: null }, ts));
+  }
+  return out;
+}
+
+// /config.
+
+/** An admin flips a switch, with its mod/log entry. */
+export function configFlagUpdate<F extends ConfigFlag>(
+  flag: F,
+  value: ConfigFlags[F],
+  by: Uid,
+  log: string,
+  ts: ServerStamp,
+): Record<string, unknown> {
+  return {
+    [configFlagPath(flag)]: value,
+    [modLogPath(log)]: { by: uidSeg(by), act: 'flag', tgt: flag, v: value, at: ts },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -643,17 +1749,19 @@ export type Outcome =
   | { kind: 'nocontest'; why: VoidWhy | 'dispute' };
 
 /**
- * Decides the outcome from the result node. A claim is final when no dispute
- * exists and one of: it is a forfeit (abandon, noreveal); the opponent of the
- * claimer wrote ok; that opponent's match presence has been off for abandonMs;
- * or that opponent has been online for confirmMs since the claim.
+ * Decides the outcome from the result node (FINAL v2). A claim is final when no
+ * dispute exists and one of: its reason is final at once (a forfeit, or a
+ * concede); the claimer's opponent wrote ok; or disputeWindowMs has passed since
+ * the claim. Each of these is write-once or grows with time, and a dispute may
+ * only come before them, so a result that is final stays final. Presence, which
+ * the loser controls, no longer counts; its parameter stays for the callers.
  */
 export function matchOutcome(
   meta: Pick<MatchMeta, 'a' | 'b'>,
   result: MatchResult | null | undefined,
-  presence: Record<Uid, MatchPresenceValue> | null | undefined,
+  _presence: Record<Uid, MatchPresenceValue> | null | undefined,
   now: number,
-  limits: Pick<Limits, 'abandonMs' | 'confirmMs'> = LIMITS,
+  limits: Pick<Limits, 'disputeWindowMs'> = LIMITS,
 ): Outcome {
   if (!result) return { kind: 'open' };
   if (result.dispute && Object.keys(result.dispute).length > 0) return { kind: 'nocontest', why: 'dispute' };
@@ -661,14 +1769,9 @@ export function matchOutcome(
   const claim = result.claim;
   if (!claim) return { kind: 'open' };
   const decided = { w: claim.w, why: claim.why };
-  if ((FORFEIT_WHYS as readonly ClaimWhy[]).includes(claim.why)) return { kind: 'final', ...decided };
+  if ((FINAL_AT_ONCE_WHYS as readonly ClaimWhy[]).includes(claim.why)) return { kind: 'final', ...decided };
   const other = otherPlayer(meta, claim.by);
-  if (other === '') return { kind: 'claimed', ...decided };
-  if (result.ok && result.ok[other] !== undefined) return { kind: 'final', ...decided };
-  const p = presence ? presence[other] : undefined;
-  if (p && p.on === false && now - p.at >= limits.abandonMs) return { kind: 'final', ...decided };
-  if (p && p.on === true && now - claim.at >= limits.confirmMs && now - p.at >= limits.confirmMs) {
-    return { kind: 'final', ...decided };
-  }
+  if (other !== '' && result.ok?.[other] !== undefined) return { kind: 'final', ...decided };
+  if (typeof claim.at === 'number' && now - claim.at >= limits.disputeWindowMs) return { kind: 'final', ...decided };
   return { kind: 'claimed', ...decided };
 }
