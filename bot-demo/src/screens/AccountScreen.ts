@@ -288,10 +288,10 @@ export class AccountScreen implements AppScreen {
     const address = el('span', { class: 'account-address' });
     const color = el('input', {
       class: 'account-color',
-      attrs: { id: 'account-color', type: 'color', 'aria-label': 'Your colour' },
+      attrs: { id: 'account-color', type: 'color', 'aria-label': 'Your color' },
       on: {
         change: () => void this.account.setColor(color.value).then(
-          () => this.say('good', 'Your colour is saved.'),
+          () => this.say('good', 'Your color is saved.'),
           (error: unknown) => this.say('error', accountErrorOf(error).message),
         ),
       },
@@ -305,7 +305,7 @@ export class AccountScreen implements AppScreen {
     return el('section', { class: 'account-part account-profile' },
       el('div', { class: 'account-row' }, el('span', { class: 'account-label' }, 'Username'), name),
       el('div', { class: 'account-row' }, el('span', { class: 'account-label' }, 'Email'), address),
-      el('div', { class: 'account-row' }, el('label', { class: 'account-label', attrs: { for: 'account-color' } }, 'Colour'), color));
+      el('div', { class: 'account-row' }, el('label', { class: 'account-label', attrs: { for: 'account-color' } }, 'Color'), color));
   }
 
   private signOutPart(): HTMLElement {

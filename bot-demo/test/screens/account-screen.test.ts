@@ -446,7 +446,7 @@ describe('a complete account', () => {
     field('color').dispatchEvent(new Event('change'));
     await settle();
     expect(account.setColor).toHaveBeenCalledExactlyOnceWith('#00ff00');
-    expect(message()).toEqual({ tone: 'good', text: 'Your colour is saved.' });
+    expect(message()).toEqual({ tone: 'good', text: 'Your color is saved.' });
     account.setColor.mockRejectedValueOnce(new AccountError('offline'));
     field('color').dispatchEvent(new Event('change'));
     await settle();

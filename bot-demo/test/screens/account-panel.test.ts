@@ -10,7 +10,7 @@ import { FakeMatchmaker, fakeContext, fakeOnline, searching } from './lobby-fake
 
 const EMAIL = 'fox@test.invalid';
 const FOX = { 'usernames/fox': 'me1', 'profiles/me1': { n: 'Fox', k: 'fox', at: 1 } };
-const OPEN = 'Opening it ends your search.';
+const OPEN = 'Going there ends your search.';
 
 let opened: Array<() => void> = [];
 const settle = () => vi.advanceTimersByTimeAsync(0);

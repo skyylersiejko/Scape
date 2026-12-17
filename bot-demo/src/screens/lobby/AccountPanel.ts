@@ -48,7 +48,7 @@ export const accountPanel: LobbyPanel = {
       if (words) {
         const { phase } = ctx.mm.state();
         const searching = phase === 'joining' || phase === 'searching';
-        text.textContent = searching ? `${words.text} Opening it ends your search.` : words.text;
+        text.textContent = searching ? `${words.text} Going there ends your search.` : words.text;
         open.textContent = words.button;
       }
       const you = panel.closest('#lobby-screen')?.querySelector('#lobby-you');
