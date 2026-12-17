@@ -8,6 +8,7 @@
 export { accountPanel } from './AccountPanel';
 
 // Ranked, leaderboard
+export { rankedPanel } from './RankedPanel';
 
 // Profile and SP
 
