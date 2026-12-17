@@ -298,6 +298,7 @@ function check(state: unknown): void {
     if (!has(PENDING_KINDS, d.kind)) fail('deadline.kind', `unknown kind ${JSON.stringify(d.kind)}`);
     num(d.at, 'deadline.at');
     for (const key of ['since', 'windowAt'] as const) if (!absent(d[key])) num(d[key], `deadline.${key}`);
+    if (!absent(d.acted) && d.acted !== true) fail('deadline.acted', 'neither absent nor true');
   }
   if (!absent(s.pendingDiscard)) {
     const d = obj(s.pendingDiscard, 'pendingDiscard');

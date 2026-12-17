@@ -27,7 +27,10 @@ function turnOf(me: Uid, kind: 'main' | 'early'): GameState {
   return kind === 'early' ? turn : play(play(turn, me, { t: 'advancePhase' }, T0), me, { t: 'advancePhase' }, T0);
 }
 
-/** The head and the state of a wait for `me` that began `since` ms into a window that started at T0. */
+/**
+ * The head and the state of a wait for `me` that began `since` ms into a window that started
+ * at T0, with a move of `me`'s when the two differ.
+ */
 function inWindow(me: Uid, since: number, kind: 'main' | 'early' = 'main', seq = 5): { state: GameState; seq: number; head: MatchHead } {
   const base = turnOf(me, kind);
   const opened: GameState = { ...base, deadline: computeDeadline({ ...base, deadline: null }, { now: T0, online: true }) };
@@ -66,14 +69,17 @@ describe.each([['the first player', first], ['the second player', second]] as co
     expect(plan(me, inWindow(me, SHOWN - 300, 'early'))).toMatchObject({ autoClaim: 'early', autoClaimAt: T0 + SHOWN });
   });
 
-  it('a claim that takes no strike is never held back while the opponent is away: it cannot end the match', () => {
+  it('while the opponent is away, a claim is held back only if it takes a strike: no other can end the match', () => {
     const strikes = { [me]: L.afkLimit - 1 };
-    const last = (since: number) => {
+    const last = (since: number, acted = true) => {
       const w = inWindow(me, since);
-      return plan(me, { ...w, state: { ...w.state, timeouts: strikes } }, true);
+      const { acted: _acted, ...deadline } = w.state.deadline!;
+      return plan(me, { ...w, state: { ...w.state, deadline: { ...deadline, ...(acted ? { acted } : {}) }, timeouts: strikes } }, true);
     };
     expect(last(SHOWN - TURN)).toMatchObject({ afkHeld: true, autoClaimAt: null });
     expect(last(SHOWN - TURN + 1)).toMatchObject({ afkHeld: false, autoClaim: 'own', autoClaimAt: T0 + SHOWN });
+    // A player who has done nothing since the window began takes the strike there too.
+    expect(last(SHOWN - TURN + 1, false)).toMatchObject({ afkHeld: true, autoClaimAt: null });
   });
 
   it('a head without a window start has only the turn time', () => {
@@ -175,47 +181,71 @@ describe('two players, production limits', () => {
   const seconds = (t: Table, at: number) => (at - t.match.start.at) / 1_000;
 
   describe('a player who is away loses by AFK', () => {
+    /** Ends the match by B's claims alone, and checks how: A's strikes only go up, to the third. */
+    async function ends(t: Table): Promise<number> {
+      await vi.advanceTimersByTimeAsync(15 * 60_000);
+      expect([t.match.state.winner, t.match.state.endReason]).toEqual([B, 'afk']);
+      const left = t.moves.findLastIndex((x) => x.by === A);
+      const strikes = t.moves.slice(left + 1).filter((x) => x.of === A).map((x) => x.strikes);
+      expect(strikes).toEqual([...strikes].sort());
+      expect(strikes.at(-1)).toBe(LIMITS.afkLimit);
+      const end = t.moves.at(-1)!.at;
+      if (t.limits !== ENDLESS) {
+        // At the latest when the window of the first own turn ends in which they did nothing at all.
+        const turns = [...new Set(t.moves.map((x) => x.turn))].map((turn) => t.moves.filter((x) => x.turn === turn));
+        const idle = turns.findIndex((of) => of[0].turnOf === A && !of.some((x) => x.by === A));
+        if (idle >= 0) {
+          const began = idle === 0 ? t.match.start.at : turns[idle - 1].at(-1)!.at;
+          expect(end - began).toBeLessThan(LIMITS.windowMs + 1_000);
+        }
+      }
+      for (const stop of open.splice(0)) stop();
+      return end;
+    }
+
     // [whose turn it is when the player goes away, cards a turn the other player asks them about, seconds before, now]
     it.each([
-      ['their own turn', 2, 226, 279],
-      ['their own turn', 1, 226, 370],
-      ['their own turn', 0, 226, 505],
+      ['their own turn', 2, 226, 180],
+      ['their own turn', 1, 226, 180],
+      ['their own turn', 0, 226, 180],
       ["the opponent's turn", 2, 237, 237],
-      ["the opponent's turn", 1, 235, 283],
-      ["the opponent's turn", 0, 230, 509],
-    ] as const)('from %s, asked about %i cards a turn: after %i s before, %i s now', async (from, cards, before, now) => {
+      ["the opponent's turn", 1, 235, 234],
+      ["the opponent's turn", 0, 230, 185],
+    ] as const)('from the start of %s, asked about %i cards a turn: after %i s before, %i s now', async (from, cards, before, now) => {
       for (const [limits, expected] of [[ENDLESS, before], [LIMITS, now]] as const) {
         const t = table(from === 'their own turn' ? A : B, limits);
         watchers(t, B);
         open.push(quickPlayer(t, B, { cards }));
-        await vi.advanceTimersByTimeAsync(15 * 60_000);
-        const { winner, endReason } = t.match.state;
-        expect([winner, endReason]).toEqual([B, 'afk']);
-        expect(Math.abs(seconds(t, t.moves.at(-1)!.at) - expected)).toBeLessThan(2);
-        // The strikes only ever go up, and never by a step the window cut short.
-        const strikes = t.moves.filter((x) => x.of === A).map((x) => x.strikes);
-        expect(strikes).toEqual([...strikes].sort());
-        expect(strikes.at(-1)).toBe(LIMITS.afkLimit);
-        for (const stop of open.splice(0)) stop();
+        expect(Math.abs(seconds(t, await ends(t)) - expected)).toBeLessThan(2);
       }
     });
 
-    // Nothing of that turn counts any more: the strikes come from their next three turns.
-    it('leaving right after a move late in their own turn takes longest: 135 s before, 552 s now', async () => {
-      for (const [limits, expected] of [[ENDLESS, 135], [LIMITS, 552]] as const) {
+    // The move is an act in that window, so the window's end takes no strike. It costs the other
+    // player the rest of that window, their own turn, and at most one whole window after it.
+    // [when, cards a turn the other player asks them about, seconds before, now, a move every ms, until]
+    it.each([
+      ['late in their own turn', 0, 135, 229, 34_000, 137_000],
+      ['late in their own turn', 1, 135, 278, 34_000, 137_000],
+      ['late in their own turn', 2, 135, 283, 34_000, 137_000],
+      // The longest of all, and only where their client does not leave the replenish step by
+      // itself: almost the whole window is left, and only one step of it is worth a strike.
+      ['in their replenish step', 0, 226, 364, 500, 1_000],
+      ['in their replenish step', 1, 226, 369, 500, 1_000],
+      ['in their replenish step', 2, 226, 279, 500, 1_000],
+    ] as const)('right after a move %s, asked about %i cards a turn: after %i s before, %i s now', async (
+      _when, cards, before, now, every, until,
+    ) => {
+      for (const [limits, expected] of [[ENDLESS, before], [LIMITS, now]] as const) {
         const t = table(A, limits);
         watchers(t, B);
-        open.push(quickPlayer(t, B));
-        const leave = slowPlayer(t, A, 34_000);
-        await vi.advanceTimersByTimeAsync(140_000);
+        open.push(quickPlayer(t, B, { cards }));
+        const leave = slowPlayer(t, A, every);
+        await vi.advanceTimersByTimeAsync(until);
         leave();
         const last = t.moves.at(-1)!;
         expect([last.by, last.strikes]).toEqual([A, 0]);
-        expect(seconds(t, last.at)).toBeGreaterThan(135);
-        await vi.advanceTimersByTimeAsync(15 * 60_000);
-        expect([t.match.state.winner, t.match.state.endReason]).toEqual([B, 'afk']);
-        expect(Math.abs((t.moves.at(-1)!.at - last.at) / 1_000 - expected)).toBeLessThan(2);
-        for (const stop of open.splice(0)) stop();
+        expect(until - (last.at - t.match.start.at)).toBeLessThan(1_000);
+        expect(Math.abs((await ends(t) - last.at) / 1_000 - expected)).toBeLessThan(2);
       }
     });
 

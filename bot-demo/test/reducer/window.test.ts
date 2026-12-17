@@ -1,7 +1,8 @@
 // The turn window in the engine (CONTRACT.md §6.8), online only: a player may keep
 // the turn for windowMs without handing it over. Which actions end a window and
-// which do not, the deadline at its edges, which timeouts count toward AFK, and
-// whole turns of a slow and of an absent player. The real reducer, both seats.
+// which do not, what an act in it is, the deadline at its edges, which timeouts count
+// toward AFK, and whole turns of a slow, an idle and an absent player. The real
+// reducer, both seats.
 // The replay against the rules is in test/match/online/window.test.ts.
 import { describe, expect, it } from 'vitest';
 import type { GameState, PendingKind } from '../../src/types';
@@ -23,15 +24,31 @@ const SEATS = [['seat a', P1], ['seat b', P2]] as const;
 const advance = { t: 'advancePhase' };
 const claim = { t: 'claimTimeout' };
 
-/** `s` online under `limits`, waiting for its pending player since `since`, in a window that started at `windowAt`. */
+/**
+ * `s` online under `limits`, waiting for its pending player since `since`, in a window that
+ * started at `windowAt`. When the two differ, an act of the player's began the wait.
+ */
 function waiting(s: GameState, since = T0, windowAt = since, limits: Limits = L): GameState {
   const game: GameState = { ...s, cfg: onlineGameConfig(limits), deadline: null };
   const opened: GameState = { ...game, deadline: computeDeadline(game, online(windowAt)) };
   return since === windowAt ? opened : { ...opened, deadline: computeDeadline(opened, online(since)) };
 }
 
-/** One action through the real reducer (inputs frozen), or an error. */
-const act = (s: GameState, by: Uid, action: unknown, now: number): GameState => accepted(run(applyAction, s, by, action, online(now)));
+/** The same wait of a player who has done nothing since their window began. */
+function idle(s: GameState): GameState {
+  const { acted: _acted, ...deadline } = s.deadline!;
+  return { ...s, deadline };
+}
+
+/**
+ * One action through the real reducer (inputs frozen), or an error. The deadline it
+ * leaves says `acted: true` or nothing at all: both clients hash the state.
+ */
+function act(s: GameState, by: Uid, action: unknown, now: number): GameState {
+  const next = accepted(run(applyAction, s, by, action, online(now)));
+  if (next.deadline && 'acted' in next.deadline) expect(next.deadline.acted).toBe(true);
+  return next;
+}
 
 const noBeings = (s: GameState, uid: Uid): GameState => patchPlayer(s, uid, {
   battlefield: (uid === s.player1 ? s.p1State : s.p2State).battlefield.filter(c => c.defId !== 'merfolk'),
@@ -110,30 +127,45 @@ it('the two lists cover every action of a running game, except those that end it
 
 describe.each(SEATS)('which actions end a turn window (%s)', (_seat, me) => {
   it.each(KEEPS)('goes on: %s', (_label, state, action) => {
-    const s = waiting(state(me), T0 + 1_000, T0);
-    expect(s.deadline).toMatchObject({ actors: [me], windowAt: T0 });
-    const next = act(s, me, action(me), T0 + 2_500);
-    expect(toActOf(next)).toBe(me);
-    expect(next.deadline).toMatchObject({ actors: [me], windowAt: T0, since: T0 + 2_500 });
+    const acted = waiting(state(me), T0 + 1_000, T0);
+    expect(acted.deadline).toMatchObject({ actors: [me], windowAt: T0, acted: true });
+    for (const s of [acted, idle(acted)]) {
+      const next = act(s, me, action(me), T0 + 2_500);
+      expect(toActOf(next)).toBe(me);
+      expect(next.deadline).toMatchObject({ actors: [me], windowAt: T0, since: T0 + 2_500 });
+      // From here on they have acted in this window. A claimed timeout is no act: that stays as it was.
+      expect(next.deadline!.acted).toBe(action(me) === claim ? s.deadline!.acted : true);
+    }
   });
 
-  it.each(ENDS)('ends, and the other player gets a whole one: %s', (_label, state, action) => {
+  it.each(ENDS)('ends, and the other player gets a whole one, not yet acted in: %s', (_label, state, action) => {
     const s = waiting(state(me), T0 + 1_000, T0);
-    const next = act(s, me, action(me), T0 + 2_500);
     const you = other(me);
+    const next = act(s, me, action(me), T0 + 2_500);
     expect(toActOf(next)).toBe(you);
     expect(next.deadline).toMatchObject({ actors: [you], windowAt: T0 + 2_500, since: T0 + 2_500 });
+    expect(next.deadline).not.toHaveProperty('acted');
+  });
+
+  it('a timeout claimed by the waiting player is no act either', () => {
+    const acted = waiting(turnState(me), T0 + 1_000, T0);
+    for (const s of [acted, idle(acted)]) {
+      const next = act(s, other(me), claim, T0 + 1_000 + L.turnMs);
+      expect(next.deadline).toMatchObject({ actors: [me], windowAt: T0, since: T0 + 1_000 + L.turnMs });
+      expect(next.deadline!.acted).toBe(s.deadline!.acted);
+    }
   });
 
   it('a turn handed over and back starts afresh: casting, the pass, and the resolution', () => {
     const you = other(me);
     let s = act(waiting(turnState(me), T0 + 5_000, T0), me, { t: 'playCard', cardId: cid(me, 'ign1'), target: 'opponent' }, T0 + 5_500);
     s = act(s, you, { t: 'passPriority' }, T0 + 6_000);
-    expect(s.deadline).toMatchObject({ actors: [me], kind: 'stack', windowAt: T0 + 6_000, at: T0 + 8_000 });
+    // What the caster did before the cast was in the window before this one.
+    expect(s.deadline).toEqual({ actors: [me], kind: 'stack', since: T0 + 6_000, windowAt: T0 + 6_000, at: T0 + 8_000 });
     // The caster's own pass resolves the stack in its own turn: the same window goes on.
     s = act(s, me, { t: 'passPriority' }, T0 + 6_500);
     expect([s.stack.length, s.deadline]).toEqual([0, {
-      actors: [me], kind: 'main', since: T0 + 6_500, windowAt: T0 + 6_000, at: T0 + 8_500,
+      actors: [me], kind: 'main', since: T0 + 6_500, windowAt: T0 + 6_000, at: T0 + 8_500, acted: true,
     }]);
   });
 });
@@ -154,9 +186,12 @@ describe('the deadline: the earlier of the turn time and the shown end of the wi
   describe.each(SEATS)('%s', (_seat, me) => {
     it.each(ROWS)('a wait that began %i ms into the window ends %i ms into it; cut short: %s', (since, at, cut) => {
       const s = waiting(turnState(me), T0 + since, T0);
-      expect(s.deadline).toEqual({ actors: [me], kind: 'main', at: T0 + at, since: T0 + since, windowAt: T0 });
+      const deadline = { actors: [me], kind: 'main', at: T0 + at, since: T0 + since, windowAt: T0 };
+      expect(s.deadline).toEqual(since === 0 ? deadline : { ...deadline, acted: true });
       expect(endsByWindow(s, true)).toBe(cut);
+      // Free only where the window cuts the step short, and only for a player who has acted in it.
       expect(timeoutCountsTowardAfk(s, getPending(s)!, true)).toBe(!cut);
+      expect(timeoutCountsTowardAfk(idle(s), getPending(s)!, true)).toBe(true);
     });
 
     it('the waiting player may claim from that moment on, not 1 ms before', () => {
@@ -212,7 +247,8 @@ describe('who has a window', () => {
     s = act(s, P2, { t: 'selectAncient', defId: 'misty_isle' }, T0 + 100);
     expect(s.deadline).toEqual({ actors: [P1], kind: 'pregame', at: T0 + 100 + L.ancientMs });
     s = act(s, P1, { t: 'selectAncient', defId: 'misty_isle' }, T0 + 700);
-    expect(s.deadline).toMatchObject({ actors: [P1], kind: 'early', since: T0 + 700, windowAt: T0 + 700 });
+    // The pick is no act in the window that it starts.
+    expect(s.deadline).toEqual({ actors: [P1], kind: 'early', at: T0 + 700 + L.earlyMs, since: T0 + 700, windowAt: T0 + 700 });
   });
 });
 
@@ -230,23 +266,33 @@ describe('which timeouts count toward AFK', () => {
   const lastWhole = L.windowShownMs - L.turnShownMs;
 
   describe.each(SEATS)('%s', (_seat, me) => {
-    it.each(KINDS)('%s: one with the whole turn time counts, one the window cut short does not, whoever claims it', (kind, state) => {
+    it.each(KINDS)('%s: every timeout counts, except one the window cut short for a player who has acted in it; whoever claims', (kind, state) => {
+      const whole = waiting(state(me), T0 + lastWhole, T0);
+      const cut = waiting(state(me), T0 + lastWhole + 1, T0);
+      expect([whole, cut].map(s => [s.deadline!.kind, endsByWindow(s, true)])).toEqual([[kind, false], [kind, true]]);
       for (const by of [me, other(me)]) {
-        const whole = waiting(state(me), T0 + lastWhole, T0);
-        expect(whole.deadline?.kind).toBe(kind);
-        expect(act(whole, by, claim, whole.deadline!.at).timeouts).toEqual({ [me]: 1 });
-        const cut = waiting(state(me), T0 + lastWhole + 1, T0);
+        for (const s of [whole, idle(whole), idle(cut)]) {
+          expect(act(s, by, claim, s.deadline!.at).timeouts).toEqual({ [me]: 1 });
+          expect(act({ ...s, timeouts: { [me]: 2 } }, by, claim, s.deadline!.at)).toMatchObject({ winner: other(me), endReason: 'afk' });
+        }
         expect(act(cut, by, claim, cut.deadline!.at).timeouts).toBeUndefined();
         // The count from before stays as it is: the timeout is no move of the player's either.
-        expect(act({ ...cut, timeouts: { [me]: 2 } }, by, claim, cut.deadline!.at)).toMatchObject({ timeouts: { [me]: 2 } });
-        expect(act({ ...cut, timeouts: { [me]: 2 } }, by, claim, cut.deadline!.at).winner).toBeUndefined();
+        const third = act({ ...cut, timeouts: { [me]: 2 } }, by, claim, cut.deadline!.at);
+        expect([third.timeouts, third.winner]).toEqual([{ [me]: 2 }, undefined]);
+      }
+    });
+
+    it('a replenish or draw step never counts, whether the player has acted or not', () => {
+      const cut = waiting(turnState(me, me, { phase: 'draw' }), T0 + L.windowShownMs - 1, T0);
+      for (const s of [cut, idle(cut)]) {
+        for (const by of [me, other(me)]) expect(act(s, by, claim, s.deadline!.at).timeouts).toBeUndefined();
       }
     });
 
     it('the moment of the claim takes no part: the writer\'s clock and the server\'s give the same state', () => {
       // The waiting player's clock 2 s ahead of the server, the case of the emulator test; and a claim that arrives late.
-      for (const since of [lastWhole, lastWhole + 1, L.windowShownMs - 1]) {
-        const s = waiting(turnState(me), T0 + since, T0);
+      const waits = [lastWhole, lastWhole + 1, L.windowShownMs - 1].map(since => waiting(turnState(me), T0 + since, T0));
+      for (const s of [...waits, ...waits.map(idle)]) {
         const at = T0 + L.windowMs;
         const signed = act(s, other(me), claim, at + 2_000);
         for (const server of [at, at + 1, at + 1_999, at + 30_000]) {
@@ -314,13 +360,48 @@ describe.each(SEATS)('whole turns (%s)', (_seat, me) => {
     expect([counted.phases, counted.state.winner, counted.state.endReason]).toEqual([['play1', 'combat/none', 'combat/pre'], you, 'afk']);
   });
 
+  /**
+   * The production limits, the idle player's client claiming nothing: the waiting one claims each
+   * step 45 s after it began and, once 3 minutes are over, every further step at once.
+   */
+  const WAITING_CLAIMS = [45_150, 90_300, 135_450, 180_150, 180_250] as const;
+
+  it('a player who does nothing in their window loses the match when it ends', () => {
+    let s = waiting(turnState(me, me, { phase: 'replenish' }), T0, T0, LIMITS);
+    const steps = WAITING_CLAIMS.map(at => {
+      const step = [s.deadline!.kind, endsByWindow(s, true)];
+      s = act(s, you, claim, T0 + at);
+      return [...step, count(s), s.winner];
+    });
+    // The replenish and the draw step never count. The last two waits are the window's, and they count.
+    expect(steps).toEqual([
+      ['early', false, 0, undefined], ['early', false, 0, undefined], ['main', false, 1, undefined],
+      ['main', true, 2, undefined], ['main', true, 3, you],
+    ]);
+    expect([s.endReason, s.deadline]).toEqual(['afk', null]);
+  });
+
+  it('one act in the window is enough: the same player loses only the rest of the turn', () => {
+    let s = waiting(noBeings(turnState(me, me, { phase: 'replenish' }), me), T0, T0, LIMITS);
+    for (const at of WAITING_CLAIMS.slice(0, 3)) s = act(s, you, claim, T0 + at);
+    expect([count(s), s.deadline!.acted]).toEqual([1, undefined]);
+    // In the last second before anyone may claim; their own move also clears the count.
+    s = act(s, me, { t: 'sacrificeLandscape', cardId: cid(me, 'l1') }, T0 + 164_900);
+    expect([count(s), s.deadline]).toEqual([0, {
+      actors: [me], kind: 'main', since: T0 + 164_900, windowAt: T0, at: T0 + 165_000, acted: true,
+    }]);
+    const rest = claimAll(s, you, T0 + 180_150);
+    expect([rest.phases, rest.counts]).toEqual([['play2', 'end'], [0, 0]]);
+    expect([rest.state.winner, rest.state.currentTurn]).toEqual([undefined, you]);
+  });
+
   it('a player who plays on in the next turn starts with a clean count and a whole window', () => {
     const s = waiting(noBeings(turnState(me), me), T0 + 7_000, T0);
     let next = claimAll(s, you, T0 + L.windowMs).state;
     next = act(next, you, { t: 'endTurn' }, T0 + 12_000);
-    expect(next.deadline).toMatchObject({ actors: [me], kind: 'early', windowAt: T0 + 12_000 });
+    expect(next.deadline).toEqual({ actors: [me], kind: 'early', since: T0 + 12_000, windowAt: T0 + 12_000, at: T0 + 12_000 + L.earlyMs });
     next = act(next, me, advance, T0 + 12_500);
-    expect([count(next), endsByWindow(next, true)]).toEqual([0, false]);
+    expect([count(next), next.deadline!.acted, endsByWindow(next, true)]).toEqual([0, true, false]);
   });
 
   it('a player who is away, their client running: AFK in the same turn, as before (production limits)', () => {
@@ -341,24 +422,31 @@ describe.each(SEATS)('whole turns (%s)', (_seat, me) => {
 describe('the window and the stored state', () => {
   const s = act(waiting(turnState(P1), T0 + 1_000, T0), P1, { t: 'sacrificeLandscape', cardId: cid(P1, 'l1') }, T0 + 2_000);
 
-  it('the timeless digest leaves out when the window started, when the wait began and when it ends; the player and the kind stay in', () => {
+  it('the timeless digest leaves out the window\'s times; the player, the kind and whether they have acted stay in', () => {
     const timeless = (x: GameState) => digest(x, { timeless: true });
     const d = s.deadline!;
-    expect(d).toEqual({ actors: [P1], kind: 'main', at: T0 + 4_000, since: T0 + 2_000, windowAt: T0 });
+    expect(d).toEqual({ actors: [P1], kind: 'main', at: T0 + 4_000, since: T0 + 2_000, windowAt: T0, acted: true });
     expect(timeless({ ...s, deadline: { ...d, at: 1, since: 2, windowAt: 3 } })).toBe(timeless(s));
-    expect(timeless({ ...s, deadline: { actors: d.actors, kind: d.kind, at: 1 } })).toBe(timeless(s));
+    expect(timeless({ ...s, deadline: { actors: d.actors, kind: d.kind, at: 1, acted: true } })).toBe(timeless(s));
     expect(timeless({ ...s, deadline: { ...d, actors: [P2] } })).not.toBe(timeless(s));
     expect(timeless({ ...s, deadline: { ...d, kind: 'early' } })).not.toBe(timeless(s));
+    // It decides a later strike, and both clients know it from the log alone.
+    expect(timeless(idle(s))).not.toBe(timeless(s));
     expect(digest({ ...s, deadline: { ...d, windowAt: 3 } })).not.toBe(digest(s));
     // Both clients must agree on the length, so that is in the digest.
     expect(timeless({ ...s, cfg: { ...s.cfg!, windowMs: 1 } })).not.toBe(timeless(s));
   });
 
-  it('survives the codec, which refuses a window that is no number', () => {
-    const back = decodeState(encodeState(s));
-    expect(back.ok && [back.state.deadline, back.state.cfg]).toEqual([s.deadline, s.cfg]);
+  it('survives the codec, which refuses a window that is no number, and an act that is neither true nor absent', () => {
+    for (const x of [s, idle(s)]) {
+      const back = decodeState(encodeState(x));
+      expect(back.ok && [back.state.deadline, back.state.cfg]).toEqual([x.deadline, x.cfg]);
+      expect(validateGameState(x)).toBeNull();
+    }
     const reason = (over: Partial<GameState>) => validateGameState({ ...s, ...over });
-    expect(reason({})).toBeNull();
+    for (const acted of [false, 1, 'true']) {
+      expect(reason({ deadline: { ...s.deadline!, acted: acted as boolean } })).toMatch(/^deadline\.acted: neither absent nor true/);
+    }
     expect(reason({ deadline: { ...s.deadline!, since: Number.NaN } })).toMatch(/^deadline\.since: not a finite number/);
     expect(reason({ deadline: { ...s.deadline!, windowAt: '5' as unknown as number } })).toMatch(/^deadline\.windowAt: not a finite number/);
     expect(reason({ cfg: { ...s.cfg!, windowMs: -1 } })).toMatch(/^cfg\.windowMs: not a finite number >= 0/);

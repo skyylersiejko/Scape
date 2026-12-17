@@ -189,6 +189,11 @@ export interface GameDeadline {
   since?: number;
   /** With a turn window only: when the game began to wait for this player. */
   windowAt?: number;
+  /**
+   * With a turn window only: true once this player has acted in it (a claimed timeout
+   * is no act), absent before. False never leaves the reducer (pending.ts, timedOut).
+   */
+  acted?: boolean;
 }
 
 export interface GameConfig {

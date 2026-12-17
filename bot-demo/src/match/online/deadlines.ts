@@ -20,7 +20,8 @@
 // at head.ws, §6.8): windowShownMs after its start for the viewer's own wait,
 // windowMs for the opponent's. From then on every further step is overdue at once,
 // so a player who kept the turn that long loses the rest of it, step by step. Such
-// a timeout leaves the AFK count alone (game/pending.ts, timeoutCountsTowardAfk).
+// a timeout leaves the AFK count of a player who has acted in that window alone; one
+// who has done nothing in it takes the strike (game/pending.ts, timeoutCountsTowardAfk).
 //
 // Both players stay on that AFK clock at all times, with one exception: while
 // this client's abandon claim is pending (the opponent's match presence is off
@@ -151,13 +152,14 @@ export interface TurnDeadlinePlan {
  * abandon claim is pending, because it may end the match in the opponent's
  * favour. Two tests decide it:
  *  - by AFK: a timeout that counts and brings the viewer's consecutive
- *    timeouts to the game's afkLimit. One that the turn window cut short does
- *    not count, so it is never held by this test. The test sees only the wait
- *    and the count, not the state the default leaves, so it holds such a claim even
- *    where the reducer's afkForfeit would not forfeit: when the default itself
- *    ends the game, or, under plan R4 (CONTRACT §6.8), while a final-blow
- *    window is open after the default, one the default just opened included.
- *    There the hold can only favour the player who stayed, with one exception.
+ *    timeouts to the game's afkLimit. One that only the turn window allows does
+ *    not count for a viewer who has acted in that window, so it is never held by
+ *    this test. The test sees only the wait and the count, not the state the
+ *    default leaves, so it holds such a claim even where the reducer's afkForfeit
+ *    would not forfeit: when the default itself ends the game, or, under plan R4
+ *    (CONTRACT §6.8), while a final-blow window is open after the default, one the
+ *    default just opened included. There the hold can only favour the player who
+ *    stayed, with one exception.
  *    A default that ends the game ends it the same way once the opponent is
  *    back. In a window, the viewer's own 'stack' claim at afkLimit - 1 (2
  *    under LIMITS) arises only for the striker after the opponent's race (a

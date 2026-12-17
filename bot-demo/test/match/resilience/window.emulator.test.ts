@@ -243,6 +243,39 @@ describe.skipIf(!DB_HOST)('the turn window on the emulators', () => {
     expect((await sP.concede()).ok).toBe(true);
   }, 60_000);
 
+  it('a player who does nothing from the start of their window: its end takes the strikes, and both clients agree that the match ends by AFK', async () => {
+    const { mid, P, W, sP, sW, startAt } = await startMatch();
+    // P's client claims nothing either (no watcher), so W's does it all.
+    const strikes: number[] = [];
+    sP.subscribe((u) => {
+      if (u.move) strikes.push(u.state.timeouts?.[P.uid] ?? 0);
+    });
+    attach(sW, W);
+    await until('the end on both sides', () => [sP.outcome.kind, sW.outcome.kind], (kinds) => kinds.every((k) => k !== 'open'), 30_000);
+
+    const m = await readMatch(mid);
+    const entries = log(m);
+    expect(entries.map((e) => [e.t, e.by])).toEqual(Array.from({ length: 5 }, () => ['claimTimeout', W.uid]));
+    // The replenish and the draw step went by the turn time. The three steps that count went
+    // by the window alone, in one run: none of them had its turn time.
+    const waited = entries.map((e, i) => e.at - (i === 0 ? startAt : entries[i - 1].at));
+    expect(waited.map((ms) => ms >= L.turnMs)).toEqual([true, true, false, false, false]);
+    for (const e of entries.slice(2)) {
+      expect(e.at - startAt).toBeGreaterThanOrEqual(L.windowMs);
+      expect(e.at - startAt).toBeLessThan(L.windowMs + 2 * SLACK_MS);
+    }
+    expect(strikes).toEqual([0, 0, 1, 2, 3]);
+
+    // No dispute: the same end for both, claimed by W and confirmed by P.
+    expect([sP.finding, sW.finding]).toEqual([null, null]);
+    const won = { kind: 'final', w: W.uid, why: 'afk' };
+    expect([sP.outcome, sW.outcome]).toEqual([won, won]);
+    expect(m.result!.claim).toMatchObject({ w: W.uid, why: 'afk', by: W.uid, seq: 5, h: m.head!.h });
+    expect(m.result!.ok?.[P.uid]).toBeTypeOf('number');
+    expect(sP.state()).toEqual(sW.state());
+    expect(sP.state()).toMatchObject({ winner: W.uid, endReason: 'afk' });
+  }, 60_000);
+
   it('an honest turn longer than the window, with priority handed over on the way, is not touched', async () => {
     const { mid, P, W, sP, sW, startAt } = await startMatch();
     attach(sP, P);

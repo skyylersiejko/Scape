@@ -21,8 +21,8 @@ export interface PendingRule {
 
 /**
  * Per-kind rules from D3 §2.7. The default each kind applies when its timeout is
- * claimed lives in `actions/turn.ts` (claimTimeout). A kind that counts toward AFK
- * does so only when the turn window did not cut its wait short (timeoutCountsTowardAfk).
+ * claimed lives in `actions/turn.ts` (claimTimeout). For a kind that counts toward AFK,
+ * `timeoutCountsTowardAfk` decides each timeout: the turn window makes one exception.
  *
  * | kind         | actors                       | default on timeout            | AFK     |
  * |--------------|------------------------------|-------------------------------|---------|
@@ -213,6 +213,9 @@ export function timerFor(state: GameState, kind: PendingKind, online: boolean): 
  * says when that window started: it goes on while the game waits for the same
  * player, and a new one starts at `ctx.now` when the wait passes to the other.
  * Nobody has a window before both Ancients are chosen.
+ *
+ * `acted` goes on with the window. What ended the last wait was an action of the
+ * player, unless `timedOut` has marked it as a claimed timeout.
  */
 export function computeDeadline(state: GameState, ctx: Pick<ApplyCtx, 'now' | 'online'>): GameDeadline | null {
   const pending = getPending(state);
@@ -222,14 +225,28 @@ export function computeDeadline(state: GameState, ctx: Pick<ApplyCtx, 'now' | 'o
   const turnEnd = ctx.now + timerFor(state, kind, ctx.online);
   const window = kind === 'pregame' ? null : turnWindow(state, ctx.online);
   if (!window) return { actors, kind, at: turnEnd };
-  const windowAt = windowStart(state.deadline, actors[0]) ?? ctx.now;
-  return { actors, kind, at: Math.min(turnEnd, windowAt + window.shownMs), since: ctx.now, windowAt };
+  const running = runningWindow(state.deadline, actors[0]);
+  const windowAt = running?.windowAt ?? ctx.now;
+  return {
+    actors, kind, at: Math.min(turnEnd, windowAt + window.shownMs), since: ctx.now, windowAt,
+    ...(running?.acted ? { acted: true } : {}),
+  };
 }
 
-/** When `uid`'s running window started, if `deadline` was a wait for `uid` alone. */
-function windowStart(deadline: GameDeadline | null | undefined, uid: Uid): number | null {
+/** `uid`'s window that goes on after `deadline`, if that was a wait for `uid` alone. */
+function runningWindow(deadline: GameDeadline | null | undefined, uid: Uid): { windowAt: number; acted: boolean } | null {
   if (!deadline || !Array.isArray(deadline.actors) || deadline.actors.length !== 1 || deadline.actors[0] !== uid) return null;
-  return typeof deadline.windowAt === 'number' && Number.isFinite(deadline.windowAt) ? deadline.windowAt : null;
+  if (typeof deadline.windowAt !== 'number' || !Number.isFinite(deadline.windowAt)) return null;
+  return { windowAt: deadline.windowAt, acted: deadline.acted ?? true };
+}
+
+/**
+ * `state` after a claimed timeout, for the deadline that follows: the idle player did not
+ * act, so a window that goes on is acted in only if it was before.
+ */
+export function timedOut(state: GameState): GameState {
+  const d = state.deadline;
+  return !d || d.windowAt === undefined ? state : { ...state, deadline: { ...d, acted: d.acted ?? false } };
 }
 
 /**
@@ -244,8 +261,9 @@ export function endsByWindow(state: GameState, online: boolean): boolean {
 
 /**
  * Whether a timeout claimed on the running wait counts toward AFK: the kind
- * counts, and the player had the kind's whole turn time. One that only the turn
- * window allows does not: that player is slow, not away (CONTRACT.md §6.8).
+ * counts, and the player had the kind's whole turn time or has done nothing since
+ * their window began. Only a player who has acted in it is slow and not away: for
+ * them a timeout that only the window allows is free (CONTRACT.md §6.8).
  *
  * Who claims, and when, takes no part. The window and the turn time have the same
  * grace for the waiting player, so whichever ends first does so for both claims.
@@ -255,7 +273,7 @@ export function endsByWindow(state: GameState, online: boolean): boolean {
  */
 export function timeoutCountsTowardAfk(state: GameState, pending: Pending, online: boolean): boolean {
   if (!PENDING_RULES[pending.kind].countsTowardAfk) return false;
-  return !deadlineMatches(state.deadline, pending) || !endsByWindow(state, online);
+  return !deadlineMatches(state.deadline, pending) || !endsByWindow(state, online) || state.deadline?.acted !== true;
 }
 
 /** True when `deadline` was set for exactly this pending kind and set of actors. */
