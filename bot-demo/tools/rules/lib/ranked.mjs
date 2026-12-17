@@ -178,7 +178,7 @@ function openDisputesRules() {
         'newData.exists()',
         or(
           and("!newData.hasChild('log')", HAS_MID, playerOf(m, '$uid'), firstDispute(3, m), `${NEW('n')} === ${tern("data.child('n').exists()", `${OLD('n')} + 1`, '1')}`),
-          and(ADMIN, "newData.child('n').isNumber()", `${NEW('n')} >= 0`, LOGGED(3, "'dz'", '$uid')),
+          and(ADMIN, "newData.child('n').isNumber()", `${NEW('n')} >= 0`, LOGGED(3, "'dz'", '$uid', 'n')),
         ),
       ),
       '.validate': "newData.hasChildren(['n', 'm'])",

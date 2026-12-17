@@ -1,12 +1,12 @@
-// matches/{mid}: meta, setup (commit, reveal, Ancient pick), head, the
-// write-once action log, match presence and the casual result.
-// CONTRACT.md §4.4–§4.9.
+// matches/{mid}: meta, setup (commit, reveal, Ancient pick), head, the write-once
+// action log, match presence, and the result with a ranked match's apply and
+// ruling. CONTRACT.md §4.4–§4.9. The rows that an apply changes are in ranked.mjs.
 //
 // Naming: `root` is the database before the write and NR (newData walked up)
 // the database after it, including every other path of the same multi-path
 // update (spike T0-2). Inside the match, `newData.parent()…` up to the match
 // node is used instead of NR to keep the expressions short.
-import { ADMIN, AUTH, CFG, CFGN, CFG_AT, DAY, IS_NOW, IS_NUMBER, KEY, MID, NEW, NR, OLD, OTHER_FALSE, POSTER, RBAN, UID, and, elapsed, enumCheck, formatCheck, max2, not, oneOf, or, re, tern } from './expr.mjs';
+import { ADMIN, AUTH, CFG, CFGN, CFG_AT, DAY, IS_NOW, IS_NUMBER, KEY, LOGGED, MID, NEW, NR, OLD, OTHER_FALSE, POSTER, RBAN, STRING, UID, and, elapsed, enumCheck, formatCheck, max2, not, oneOf, or, re, tern } from './expr.mjs';
 import { capOk } from './ranked.mjs';
 
 /** root.child('matches/' + $m + '/<sub>'), sub fixed. */
@@ -327,7 +327,7 @@ function matchPresenceRules() {
   };
 }
 
-/** result = {claim, ok/{uid}, dispute/{uid}, void}: each written once, never edited or deleted. */
+/** result = {claim, ok/{uid}, dispute/{uid}, void, applied, ruling}: each written once, never edited or deleted. */
 function resultRules(p, ABANDON_OK) {
   const L = p.limits;
   const V = p.vocab;
@@ -400,6 +400,19 @@ function resultRules(p, ABANDON_OK) {
   );
 
   const FINAL = final(p, (sub) => M(`result/${sub}`), (x) => Mx('result/ok/', x));
+  // A ranked dispute brings its record for the admins, and the match's first one also
+  // counts against both players and keeps the pair apart until a ruling.
+  const nr = NR(5); // from result/dispute/$uid
+  const RECORDED = and(
+    `${nr}.child('mod/disputes/' + $m + '_' + auth.uid).exists()`,
+    or(
+      `${M('result/dispute')}.exists()`,
+      and(
+        [MA, MB].map((x) => `${nr}.child('rk/dz/' + ${x} + '/m').val() === $m`),
+        [[MA, MB], [MB, MA]].map(([x, y]) => `${nr}.child('rk/pz/' + ${x} + '/' + ${y}).val() === $m`),
+      ),
+    ),
+  );
 
   // Voids (no contest), each from the writer's own state.
   const NOSHOW = and(
@@ -464,6 +477,7 @@ function resultRules(p, ABANDON_OK) {
           "!newData.parent().parent().child('void').exists()",
           `!${M('result/ruling')}.exists()`,
           not(FINAL),
+          or(not(RANKED), RECORDED),
         ),
         '.validate': "newData.hasChildren(['seq', 'why', 'at'])",
         seq: {
@@ -495,5 +509,89 @@ function resultRules(p, ABANDON_OK) {
       at: { '.validate': 'newData.isNumber()' },
       $other: OTHER_FALSE,
     },
+    applied: appliedRules(p),
+    ruling: rulingRules(p),
+  };
+}
+
+/**
+ * applied = {w, da, db, by, at}: this match has changed both ratings. By either
+ * player or an admin, once the match is decided. It exists only together with every
+ * row it changes, and each of those rows (ranked.mjs) asks for an `applied` that is
+ * new in the same update: so there is the whole apply, once, or none of it.
+ */
+function appliedRules(p) {
+  const RES = 'newData.parent()'; // the result after the write: the loser's ok may come along
+  const nr = NR(4);
+  const W = NEW('w');
+  const RULED = and(`${RES}.child('ruling/w').isString()`, `${RES}.child('ruling/w').val() !== ''`);
+  const FINAL = final(p, (sub) => `${RES}.child('${sub}')`, (x) => `${RES}.child('ok/' + ${x})`);
+  const stake = (f) => `${M(`meta/${f}`)}.val()`;
+  /** What x gains or loses: its own stake if it won, the other one's if not, nothing in placement. */
+  const change = (x, mine, theirs) => tern(`${stake('pl')} === true`, '0', tern(`${W} === ${x}`, stake(mine), `0 - ${stake(theirs)}`));
+  const rating = (x, f) => `${nr}.child('ratings/' + ${x} + '/${f}').val()`;
+  const changed = (x, y) =>
+    and(
+      `${rating(x, 'm')} === $m`,
+      `${nr}.child('history/' + ${x} + '/' + $m).exists()`,
+      `${nr}.child('rk/pair/' + ${x} + '/' + ${y} + '/m').val() === $m`,
+      `${nr}.child('wallet/' + ${x} + '/m').val() === $m`,
+      // The board is true: no row for who isn't placed or is banned, else the new rating.
+      or(`${rating(x, 'g')} < ${CFG('elo/place')}`, RBAN(x), `${nr}.child('lb/' + ${CFG('season/k')} + '/' + ${x} + '/r').val() === ${rating(x, 'r')}`),
+    );
+  return {
+    '.write': and(
+      AUTH,
+      '!data.exists()',
+      'newData.exists()',
+      or(PART, ADMIN),
+      RANKED,
+      `${NEW('by')} === auth.uid`,
+      `${NEW('at')} === now`,
+      // An admin's ruling names the winner, else the claim once it is final.
+      tern(RULED, `${W} === ${RES}.child('ruling/w').val()`, and(FINAL, `${W} === ${RES}.child('claim/w').val()`)),
+      `${NEW('da')} === ${change(MA, 'sa', 'sb')}`,
+      `${NEW('db')} === ${change(MB, 'sb', 'sa')}`,
+      changed(MA, MB),
+      changed(MB, MA),
+    ),
+    '.validate': "newData.hasChildren(['w', 'da', 'db', 'by', 'at'])",
+    w: IS_STRING,
+    da: IS_NUMBER,
+    db: IS_NUMBER,
+    by: IS_STRING,
+    at: IS_NUMBER,
+    $other: OTHER_FALSE,
+  };
+}
+
+/**
+ * ruling = {w, by, at, note?, log}: an admin decides a ranked no contest, once: a
+ * disputed match, or one that had started and is void as maxseq or stale. w is the
+ * winner, or '' if the no contest stands.
+ */
+function rulingRules(p) {
+  const W = NEW('w');
+  const VOID = `${M('result/void/why')}.val()`;
+  return {
+    '.write': and(
+      AUTH,
+      ADMIN,
+      '!data.exists()',
+      'newData.exists()',
+      RANKED,
+      or(`${M('result/dispute')}.exists()`, and(`${M('head')}.exists()`, or(`${VOID} === 'maxseq'`, `${VOID} === 'stale'`))),
+      `${NEW('by')} === auth.uid`,
+      `${NEW('at')} === now`,
+      or(`${W} === ''`, `${W} === ${MA}`, `${W} === ${MB}`),
+      LOGGED(4, "'ruling'", '$m', 'w'),
+    ),
+    '.validate': "newData.hasChildren(['w', 'by', 'at', 'log'])",
+    w: IS_STRING,
+    by: IS_STRING,
+    at: IS_NUMBER,
+    log: IS_STRING,
+    note: STRING(p.maxLen.rulingNote),
+    $other: OTHER_FALSE,
   };
 }
