@@ -22,6 +22,7 @@ test/e2e/
   integrate/                online, two browsers: lobby to match through the app
   accounts/                 accounts in real browsers, with a second tab
   autopass/                 online, two browsers: auto-pass in whole matches
+  window/                   online, two browsers: a player who stalls, and the turn window
 ```
 
 ## Running
@@ -37,6 +38,7 @@ Run from `bot-demo/`. On the shared Mac, put `nice -n 19` in front of each.
 | `npm run test:e2e:integrate` | Online, two browsers: lobby, matchmaking and the match route through the app (needs the emulators) |
 | `npm run test:e2e:accounts` | Accounts: making one, signing out and in, a second tab, a forgotten password (needs the emulators) |
 | `npm run test:e2e:autopass` | Online, two browsers: auto-pass in whole matches, its switch, the clicks it saves (needs the emulators) |
+| `npm run test:e2e:window` | Online, two browsers: a player who acts just before every deadline loses the rest of the turn (needs the emulators) |
 | `npm run golden:check` | Replay the golden's setup once and compare byte for byte; prints the first differences |
 | `npm run golden:record` | Play twice, require identical transcripts, then write `sp/golden/willow.json` |
 | `node test/e2e/sp/golden.ts play --seed A --seed B` | Play one game per seed and print what each covers (for choosing a seed) |
@@ -94,6 +96,7 @@ own script:
 | `npm run test:e2e:integrate` | `integrate/` | `E2E_INTEGRATE_PROJECT` (`demo-scape-integrate`) | production (`VITE_FB_LIMITS` set empty) | 5342 |
 | `npm run test:e2e:accounts` | `accounts/` | `E2E_ACCOUNTS_PROJECT` (`demo-scape-accounts-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5600 |
 | `npm run test:e2e:autopass` | `autopass/` | `E2E_AUTOPASS_PROJECT` (`demo-scape-autopass-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5630 |
+| `npm run test:e2e:window` | `window/` | `E2E_WINDOW_PROJECT` (`demo-scape-e2e-window`) | `VITE_FB_LIMITS=e2e`: `E2E_LIMITS`, rules built from them | 5670 |
 
 `E2E_PORT` picks another port. The project variables pick another project, and so
 another namespace: the script passes the project to the app as `VITE_FB_PROJECT_ID`,
