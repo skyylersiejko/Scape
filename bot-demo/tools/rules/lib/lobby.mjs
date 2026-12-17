@@ -1,6 +1,6 @@
 // Lobby-side rules: presence/{uid}, the casual queue mm/q/{uid}, and the
 // one-match lock active/{uid}. CONTRACT.md §4.1–§4.3.
-import { AUTH, NR, OTHER_FALSE, and, enumCheck, formatCheck, or, re } from './expr.mjs';
+import { AUTH, NAME, NR, OTHER_FALSE, and, enumCheck, formatCheck, or, re } from './expr.mjs';
 
 /** presence/{uid} = {on, at, n, st?}: lobby presence. */
 export function presenceRules(p) {
@@ -31,7 +31,9 @@ export function presenceRules(p) {
       ),
       on: { '.validate': 'newData.isBoolean()' },
       at: { '.validate': 'newData.val() === now' },
-      n: { '.validate': formatCheck(p.re.guestName) },
+      // A guest name, or the account's own username. On this field only: on the
+      // row it would refuse the armed update above (VERDICT-P1 A7).
+      n: { '.validate': and('newData.isString()', or(`newData.val().matches(${re(p.re.guestName)})`, `newData.val() === ${NAME('$uid')}.val()`)) },
       st: { '.validate': enumCheck(p.vocab.presenceStatuses) },
       $other: OTHER_FALSE,
     },

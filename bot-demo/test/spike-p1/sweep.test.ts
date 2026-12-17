@@ -1,11 +1,10 @@
 // The claims of VERDICT-P1.md that only these rows have the holes of A10 and
-// A12: every row of the Phase 1 stubs and of the Phase 0 file, by pattern.
+// A12: every row of the Phase 1 stubs, by pattern. The generator checks the real
+// rules for the same holes on every build (checkRules() in tools/rules/lib/checks.mjs).
 import { describe, expect, it } from 'vitest';
-import { buildRules } from '../../tools/rules/lib/rules.mjs';
 import { FIXED, buildP1 } from '../../tools/rules/spike-p1/lib/index.mjs';
 import { childOnlyChecks, nestedWrites, shapeless } from '../../tools/rules/spike-p1/lib/sweep.mjs';
 
-const phase0 = (buildRules() as { rules: object }).rules;
 const planned = buildP1().rules;
 const fixed = buildP1(FIXED).rules;
 
@@ -26,17 +25,15 @@ describe('rule patterns behind A10 and A12', () => {
     // With the row checks: `t`, where both authors passed the same check, and
     // `st`, which the row checks in another form (!hasChild('st') || STAFF).
     expect(childOnlyChecks(fixed).sort()).toEqual([...HARMLESS, '/chat/g/m/$slot: t, st', '/dm/$lo/$hi/m/$slot: t'].sort());
-    expect(childOnlyChecks(phase0)).toEqual(['/presence/$uid: at']);
   });
 
   it("children with their own .write that the parent's covers: rv, and x, whose writer is the same player", () => {
     expect(nestedWrites(planned)).toEqual(['/mod/disputes/$k/x', '/mod/disputes/$k/rv']);
     expect(nestedWrites(fixed)).toEqual(['/mod/disputes/$k/x']);
-    expect(nestedWrites(phase0)).toEqual([]);
   });
 
   it('writable objects that take a bare string: prefs and the diagnostics', () => {
     expect(shapeless(planned).sort()).toEqual(['/mod/disputes/$k/x', '/prefs/$u']);
-    expect([shapeless(fixed), shapeless(phase0)]).toEqual([[], []]);
+    expect(shapeless(fixed)).toEqual([]);
   });
 });
