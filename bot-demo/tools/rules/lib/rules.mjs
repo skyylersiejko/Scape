@@ -8,7 +8,7 @@ import { chatRules, dmRules, mchatRules } from './chat.mjs';
 import { checkRules } from './checks.mjs';
 import { adminsRules, configRules, modsRules } from './config.mjs';
 import { disputesRules } from './disputes.mjs';
-import { NOOP_DELETE, or } from './expr.mjs';
+import { NOOP_DELETE, and, or } from './expr.mjs';
 import { activeRules, presenceRules, queueRules } from './lobby.mjs';
 import { matchesRules } from './matches.mjs';
 import { modRules } from './mod.mjs';
@@ -59,6 +59,24 @@ function lockRules(p) {
 }
 
 /**
+ * Any node can carry a priority beside its value: a string of any length that
+ * val(), hasChildren() and $other don't show, and that everybody who reads the node
+ * downloads. The game has none, so no node that a client may write takes one. The
+ * root has none either, because nobody writes there. The condition compares with it
+ * because checks.mjs takes "getPriority() === null" for something that is never true.
+ */
+const NO_PRIORITY = 'newData.getPriority() === root.getPriority()';
+
+/** The tree with NO_PRIORITY in the .validate of every node that some .write covers. */
+function withoutPriorities(node, covered = false) {
+  const writable = covered || (node['.write'] !== undefined && node['.write'] !== false);
+  const isNode = (k, v) => !k.startsWith('.') && v && typeof v === 'object';
+  const out = Object.fromEntries(Object.entries(node).map(([k, v]) => [k, isNode(k, v) ? withoutPriorities(v, writable) : v]));
+  if (writable && node['.validate'] !== false) out['.validate'] = and(NO_PRIORITY, node['.validate']);
+  return out;
+}
+
+/**
  * The rules object: everything not listed is denied. `limits` and `rings`
  * default to production; tests pass TEST_LIMITS and TEST_RINGS. Throws when
  * checkRules() finds something.
@@ -69,7 +87,7 @@ export function buildRules({ limits = PRODUCTION_LIMITS, rings = PRODUCTION_RING
   const rules = { '.read': false, '.write': false };
   for (const name of TOP_LEVEL_NAMES) {
     if (!MODULES[name]) throw new Error(`rules: no module builds ${name} (TOP_LEVEL_NAMES): add it to MODULES in lib/rules.mjs`);
-    rules[name] = MODULES[name](p);
+    rules[name] = withoutPriorities(MODULES[name](p));
   }
   for (const name of Object.keys(MODULES)) {
     if (!rules[name]) throw new Error(`rules: ${name} is not in TOP_LEVEL_NAMES of contract.ts: add it there or take it out of MODULES`);
