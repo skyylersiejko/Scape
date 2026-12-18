@@ -48,6 +48,33 @@
 /* The game's buttons show no focus. These can be reached with Tab. */
 .match-notice button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
 
+/* Where the chat button stands at the top left over the result (before and after play, on a screen
+   up to 720 px wide: chat.css), the result's column keeps out of its strip, as the info bar does
+   (style.css: 64 px), so that the result's first line starts beside the button, not under it. */
+@media (max-width: 720px) {
+  .match-chrome-result:has(.matchchat-place.is-result > .matchchat:not([hidden])) {
+    padding-left: calc(64px + env(safe-area-inset-left));
+    padding-right: calc(12px + env(safe-area-inset-right));
+  }
+}
+/* There the info bar takes two or three lines, as tall as the result or taller, and "Report <name>"
+   (ReportDialog.ts) would lie on it under the result. It stands at the foot of the screen instead,
+   over the finished match's hand, and under the match chat when that is open. Not on a low screen,
+   where the game's own result box (about 400 px high up to 480 px wide, 480 px up to 720) would
+   reach it. */
+@media (max-width: 480px) and (min-height: 540px), (max-width: 720px) and (min-height: 600px) {
+  .match-chrome-result #btn-report-opponent {
+    position: fixed;
+    z-index: -1;
+    left: 0;
+    right: 0;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    width: max-content;
+    max-width: calc(100vw - 24px);
+    margin: 0 auto;
+  }
+}
+
 /* The turn window (ui/match/TurnWindowNotice.ts): just below the countdown, which stands in the
    second row of the bar at the top. Nothing on it is to be pressed. */
 .match-window-notice {
