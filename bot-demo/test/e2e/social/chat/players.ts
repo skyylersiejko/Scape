@@ -9,12 +9,13 @@ let made = 0;
 /**
  * Makes the guest who is in the lobby a full account, the way a player does it: the account page,
  * a username, an email and a password, the link in the mail. Ends in the lobby. The user is the
- * same as before, so `player.uid` stays; the suite deletes it.
+ * same as before, so `player.uid` stays; the suite deletes it. Its address begins with the suite's
+ * `prefix` (<prefix>-<n>@test.invalid), so that each suite's users are told apart.
  */
-export async function becomeAccount(player: Player, username: string): Promise<void> {
+export async function becomeAccount(player: Player, username: string, prefix = 'chat'): Promise<void> {
   const { page } = player;
   made += 1;
-  const email = `chat-${run}${made}@test.invalid`; // can't exist (RFC 2606)
+  const email = `${prefix}-${run}${made}@test.invalid`; // can't exist (RFC 2606)
   const view = (wanted: string) => until(`${player.name}'s account page: ${wanted}`,
     () => page.evaluate(() => document.getElementById('account-screen')?.dataset.view ?? ''), (now) => now === wanted, 30_000);
   await press(page, '#btn-lobby-account');

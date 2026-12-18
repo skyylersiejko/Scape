@@ -6,7 +6,7 @@ import { deleteUsers } from '../../../net/account-emulator.ts';
 import { launchChrome } from '../../lib/browser.ts';
 import { KNOWN_PREEXISTING, assertNoUnexpectedConsole, type AllowRule, type ConsoleCapture } from '../../lib/console.ts';
 import { Namespace, openLobby, press, projectFromEnv, sleep, suiteEnabled, text, until, withPlayers, type Player } from '../../mp/harness.ts';
-import { becomeAccount } from './players.ts';
+import { becomeAccount } from '../chat/players.ts';
 
 /**
  * Friends in real browsers, with real accounts and the production rules.
@@ -115,8 +115,8 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`friends in the browser ($
       await openLobby(bob, url);
       expect(await text(ann.page, '#btn-lobby-friends-gate')).toBe('Create an account to add friends');
       await look(ann.page, 'lobby-guest', '#lobby-friends');
-      await becomeAccount(ann, 'Wren');
-      await becomeAccount(bob, 'Juno');
+      await becomeAccount(ann, 'Wren', 'friends');
+      await becomeAccount(bob, 'Juno', 'friends');
 
       // A request by username, as typed, and its acceptance.
       await type(ann.page, '#lobby-friends-add-input', 'juno');
@@ -185,7 +185,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`friends in the browser ($
     withPlayers(browser, 'friends-cost', ['ann', 'bob'], async (ann) => {
       prepare(ann);
       await openLobby(ann, url);
-      await becomeAccount(ann, 'Wren');
+      await becomeAccount(ann, 'Wren', 'friends');
       const me = ann.uid;
       const at = Date.now() - 3_600_000;
       const friends = Array.from({ length: 20 }, (_, i) => ({ uid: `Friend${String(i).padStart(2, '0')}xxxxxxxxxxxxxxxxxxxx`, name: `Friend_${i}` }));
