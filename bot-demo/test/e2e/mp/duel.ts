@@ -39,7 +39,7 @@ export async function snapshot(page: Page): Promise<Snapshot> {
 
 const PASS: Action = { key: 'click #btn-pass-priority', label: 'pass priority', selector: '#btn-pass-priority', how: 'click' };
 
-/** The final-blow popup's two buttons (#final-blow-overlay in BotGameScreen). */
+/** The final-blow popup's two buttons (#final-blow-overlay in GameScreen). */
 const FINAL_BLOW_STRIKE = 'final-blow-strike';
 const FINAL_BLOW_DECLINE = 'final-blow-decline';
 const STRIKE: Action = {

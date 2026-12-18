@@ -61,9 +61,10 @@ export type MatchListener = (update: MatchUpdate) => void;
 
 export interface MatchController {
   /**
-   * 'local': both seats on this device (Willow plays the other one; the screen
-   * runs its bot driver and local timers). 'online': the opponent is another
-   * client; the screen turns its bot driver and local timers off.
+   * 'local': both seats on this device. Willow plays the other one: her driver
+   * and the local clocks start with the controller's startWillow() when a screen
+   * shows the game (LocalBotController.ts). 'online': the opponent is another
+   * client, and nothing of Willow runs.
    */
   readonly kind: 'local' | 'online';
   /**

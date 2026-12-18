@@ -1,5 +1,5 @@
 /**
- * The game shows only the last six lines of its log (BotGameScreen renders
+ * The game shows only the last six lines of its log (GameScreen renders
  * `log.slice(-6)` into #game-log on every render). To get the whole log from the
  * DOM, an observer installed before the app starts records the #game-log window
  * of every render, including renders that are replaced again within the same
