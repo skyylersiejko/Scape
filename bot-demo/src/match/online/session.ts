@@ -29,18 +29,18 @@
 // Firebase is reached only through client.sdk (no static firebase imports).
 import type { DataSnapshot, DatabaseReference } from 'firebase/database';
 import type { GameState } from '../../types';
-import type { AncientId, GameAction, Uid } from '../../game/actions/types';
+import type { ActionType, AncientId, GameAction, Uid } from '../../game/actions/types';
 import type { GameEvent } from '../../game/events';
 import { applyAction } from '../../game/reducer';
 import { retainOnline, type FirebaseClient } from '../../net/firebase';
 import { serverNow as pageServerNow } from '../../net/serverTime';
 import type { PresenceStatus } from '../../net/presence';
 import {
-  ANCIENT_IDS, LIMITS, actionKey, actionsPath, activePath, claimPath, disputePath, headPath, isUid, matchPath,
-  matchPresencePath, moveUpdate, okPath, otherPlayer, parseActionKey, pickUpdate, presencePath, resultPath,
-  setupPath, startUpdate, voidPath,
-  type Limits, type MatchHead, type MatchId, type MatchMeta, type MatchPresenceValue, type MatchResult,
-  type MatchSetup, type Outcome, type ResultVoid, type SetupPick, type Stamped,
+  ANCIENT_IDS, BUDGET_FREE_ACTIONS, FINAL_AT_ONCE_WHYS, LIMITS, actionKey, actionsPath, activePath, claimPath, headPath,
+  isRankedMeta, isUid, matchPath, matchPresencePath, moveUpdate, okPath, otherPlayer, parseActionKey, pickUpdate,
+  presencePath, resultPath, setupPath, startUpdate, voidPath,
+  type ClaimWhy, type Limits, type MatchHead, type MatchId, type MatchMeta, type MatchPresenceValue,
+  type MatchResult, type MatchSetup, type Outcome, type ResultVoid, type SetupPick, type Stamped,
 } from '../../net/contract';
 import {
   commitFor, cryptoRandomBytes, deriveSeed, newSecret, nextSetupDeadline, revealMatchesCommit,
@@ -48,7 +48,11 @@ import {
 } from './handshake';
 import { ANY_TIME_ACTIONS, prepareMove, toActOf } from './moves';
 import { applyEntry, buildGenesis, buildStartState, checkClaim, checkStartMarker, checkTip, type StartState } from './replay';
-import { buildDebugLog, disputeSeq, hasResult, nextFinalityAt, outcomeAt } from './result';
+import {
+  NOT_FINAL_AGAIN_MS, applyRanked, clearPending, confirmRanked, disputeMatch, onRankedActivity, rankedActivity,
+  type ApplyAnswer, type RankedOptions,
+} from './ranked';
+import { buildDebugLog, disputeSeq, hasResult, nextFinalityAt, outcomeAt, rankedResultOf, type RankedResult } from './result';
 import { browserStore, forgetSecret, loadSecret, memoryStore, saveDebugLog, saveSecret, type KeyValueStore } from './storage';
 import { webCryptoDigest, type DigestProvider } from './sha256';
 import type {
@@ -103,9 +107,69 @@ export interface OnlineMatchSessionOptions {
    * committed but lost the secret (see dueDeadline).
    */
   readonly setupDeadlines?: boolean;
-  /** Write ok automatically when the opponent's claim checks out (default true). */
+  /**
+   * Write ok automatically when the opponent's claim checks out (default true). In a
+   * ranked match the ok carries the whole apply (CONTRACT.md §6.12), unless autoApply is false.
+   */
   readonly autoConfirm?: boolean;
+  /**
+   * Ranked: apply a final result automatically (default true): at once for a forfeit or a
+   * concede, with the claimer's opponent's ok, or once the claim's window has passed.
+   */
+  readonly autoApply?: boolean;
+  /**
+   * A session without a screen (resolvePending's check of an opponent's claim): it writes no
+   * match presence, and a match screen's session for the same match closes it on start.
+   */
+  readonly headless?: boolean;
   readonly logger?: Pick<Console, 'warn' | 'info'>;
+}
+
+/**
+ * What submit() answers when the viewer has written all maxActsPerPlayer moves of the match:
+ * only concede and the timeouts are left (BUDGET_FREE_ACTIONS). Its own reason; the code is
+ * 'illegal' until SubmitFailure (types.ts) has one of its own, because nothing is written.
+ */
+export const BUDGET_SPENT_CODE: SubmitFailure = 'illegal';
+
+/** The words of that answer. */
+export function budgetSpentReason(limits: Pick<Limits, 'maxActsPerPlayer'>): string {
+  return `You have used all ${limits.maxActsPerPlayer} moves a player has in one match. `
+    + 'You can still concede; every other step now waits for its timeout.';
+}
+
+/** True for an action that the action budget never refuses (concede and the timeout claims). */
+export function isBudgetFree(t: ActionType): boolean {
+  return (BUDGET_FREE_ACTIONS as readonly ActionType[]).includes(t);
+}
+
+// ── The page's sessions, by client and match ──────────────────────────────────
+
+const openSessions = new WeakMap<FirebaseClient, Map<MatchId, Set<OnlineMatchSession>>>();
+const sessionWatchers = new WeakMap<FirebaseClient, Set<(mid: MatchId) => void>>();
+
+/** True while a started session for this match is open on this client (a screen's, or a headless one). */
+export function isMatchOpen(client: FirebaseClient, mid: MatchId): boolean {
+  return (openSessions.get(client)?.get(mid)?.size ?? 0) > 0;
+}
+
+/** Calls `listener` with the match whenever a session of the client opens or closes. */
+export function onMatchSessions(client: FirebaseClient, listener: (mid: MatchId) => void): () => void {
+  let all = sessionWatchers.get(client);
+  if (!all) sessionWatchers.set(client, (all = new Set()));
+  const entry = (mid: MatchId) => listener(mid);
+  all.add(entry);
+  return () => void all.delete(entry);
+}
+
+function sessionsChanged(client: FirebaseClient, mid: MatchId): void {
+  for (const listener of [...(sessionWatchers.get(client) ?? [])]) {
+    try {
+      listener(mid);
+    } catch (e) {
+      console.warn('[scape] a session listener threw:', errorText(e));
+    }
+  }
 }
 
 interface Waiter {
@@ -156,6 +220,8 @@ export class OnlineMatchSession {
   readonly mid: MatchId;
   readonly viewerUid: Uid;
   readonly limits: Limits;
+  /** No screen: no match presence, and a screen's session for the match closes it (see the option). */
+  readonly headless: boolean;
 
   private readonly client: FirebaseClient;
   private readonly db: FirebaseClient['sdk']['database'];
@@ -167,6 +233,7 @@ export class OnlineMatchSession {
   private readonly digestProvider: DigestProvider | null;
   private readonly autoDeadlines: boolean;
   private readonly autoConfirm: boolean;
+  private readonly autoApply: boolean;
   private readonly log: Pick<Console, 'warn' | 'info'>;
 
   // The match as last read.
@@ -227,6 +294,15 @@ export class OnlineMatchSession {
   private deadlineTries = 0;
   private deadlineRetryAt = 0;
 
+  // Ranked (CONTRACT.md §6.12).
+  private applyRunning = false;
+  /** What this session's apply came to; null before it has. */
+  private applyAnswer: ApplyAnswer | null = null;
+  /** After a 'not-final' answer: not before this server time again. */
+  private applyAgainAt = 0;
+  /** onRankedResult() listeners, each with the value it was last called with (as JSON). */
+  private readonly rankedListeners = new Set<{ readonly listener: (result: RankedResult) => void; key: string }>();
+
   // Listeners and lifecycle.
   private readonly offs: Array<() => void> = [];
   private readonly updateListeners = new Set<SessionListener>();
@@ -261,6 +337,8 @@ export class OnlineMatchSession {
     this.digestProvider = options.digestProvider !== undefined ? options.digestProvider : webCryptoDigest();
     this.autoDeadlines = options.setupDeadlines ?? true;
     this.autoConfirm = options.autoConfirm ?? true;
+    this.autoApply = options.autoApply ?? true;
+    this.headless = options.headless ?? false;
     this.log = options.logger ?? console;
     // The path builders throw on a malformed mid or uid before anything is read.
     matchPath(this.mid);
@@ -339,6 +417,42 @@ export class OnlineMatchSession {
    */
   get outcome(): Outcome {
     return this.outcomeOf(this.confirmedResult);
+  }
+
+  /**
+   * A ranked match's result as the screen shows it (CONTRACT.md §6.12): confirming until
+   * when, counting, applied with both changes, waiting for review, or no contest; for a
+   * casual match `unranked`. From the result the server confirmed, on serverNow().
+   */
+  get rankedResult(): RankedResult {
+    return rankedResultOf({
+      meta: this._meta,
+      result: this.confirmedResult,
+      viewer: this.viewerUid,
+      now: this.clock(),
+      limits: this.limits,
+      last: this.applyAnswer ?? rankedActivity(this.client, this.mid).last,
+    });
+  }
+
+  /**
+   * Calls `listener` with rankedResult whenever it changes (once at once, with the current
+   * one). Returns the function that stops it. dispose() stops them all.
+   */
+  onRankedResult(listener: (result: RankedResult) => void): () => void {
+    const now = this.rankedResult;
+    const entry = { listener, key: JSON.stringify(now) };
+    this.rankedListeners.add(entry);
+    this.safeCall(() => listener(now));
+    return () => void this.rankedListeners.delete(entry);
+  }
+
+  /** How many more moves the viewer may write (maxActsPerPlayer); null before the start marker. */
+  movesLeft(): number | null {
+    const head = this._head;
+    const meta = this._meta;
+    if (!head || !meta) return null;
+    return Math.max(0, this.limits.maxActsPerPlayer - (this.viewerUid === meta.a ? head.na : head.nb));
   }
 
   /** Why the session could not run (missing match, not a participant), or null. */
@@ -593,6 +707,8 @@ export class OnlineMatchSession {
     this.updateListeners.clear();
     this.changeListeners.clear();
     this.presenceListeners.clear();
+    this.rankedListeners.clear();
+    this.unregister();
     // One last change past emitChange()'s disposed guard: phase reads 'ended'
     // now, and whoever waits on it (whenReady()) must hear so.
     for (const l of last) this.safeCall(l);
@@ -600,8 +716,8 @@ export class OnlineMatchSession {
     this.release = null;
     // Start the leave writes before releasing the hold: the connection stays open
     // for OFFLINE_GRACE_MS after the last hold. Whichever request a close cuts
-    // off, presence ends up off (see leavePresence()).
-    const leaving = this.joined && this._meta && !this._error ? this.leavePresence() : Promise.resolve();
+    // off, presence ends up off (see leavePresence()). A headless session wrote none.
+    const leaving = this.joined && this._meta && !this._error && !this.headless ? this.leavePresence() : Promise.resolve();
     if (!wasFinished) this.setLobbyStatus('lobby');
     release?.();
     await leaving;
@@ -637,8 +753,31 @@ export class OnlineMatchSession {
 
   // ── Join ───────────────────────────────────────────────────────────────────
 
+  /** Counts this session among the page's open ones; a screen's session closes a headless one of the same match. */
+  private register(): void {
+    let all = openSessions.get(this.client);
+    if (!all) openSessions.set(this.client, (all = new Map()));
+    let mine = all.get(this.mid);
+    if (!mine) all.set(this.mid, (mine = new Set()));
+    if (!this.headless) for (const other of [...mine]) if (other.headless) void other.dispose();
+    mine.add(this);
+    sessionsChanged(this.client, this.mid);
+  }
+
+  private unregister(): void {
+    const mine = openSessions.get(this.client)?.get(this.mid);
+    if (!mine?.delete(this)) return;
+    if (mine.size === 0) openSessions.get(this.client)?.delete(this.mid);
+    sessionsChanged(this.client, this.mid);
+  }
+
   private async join(): Promise<void> {
     if (this.disposed) return;
+    this.register();
+    // The page's ranked writes for this match (an apply, a dispute) settle outside the tasks.
+    this.offs.push(onRankedActivity(this.client, (mid) => {
+      if (mid === this.mid) this.evaluate();
+    }));
     this.release = this.retain();
     const db = this.db;
     let node: unknown;
@@ -759,7 +898,7 @@ export class OnlineMatchSession {
     this.connected = now;
     if (now) {
       this.announceEpoch += 1;
-      void this.announce(this.announceEpoch);
+      if (!this.headless) void this.announce(this.announceEpoch);
       if (this._meta && this.current) void this.catchUp();
     }
     this.emitChange();
@@ -833,9 +972,20 @@ export class OnlineMatchSession {
     this.schedule();
   }
 
-  /** True while one of this client's own result writes is in flight: a move (it may carry a claim), a deadline, an ok or a dispute. */
+  /**
+   * True while one of this client's own result writes is in flight: a move (it may carry a
+   * claim), a deadline, an ok, or a write of ranked.ts for this match (a dispute, its record,
+   * an apply). A ranked dispute is sent again until it is in: between its attempts the
+   * result follows the server.
+   */
   private get settling(): boolean {
-    return this.inFlightSeq !== null || this.busy.has('deadline') || this.busy.has('ok') || this.busy.has('dispute');
+    return this.inFlightSeq !== null || this.busy.has('deadline') || this.busy.has('ok')
+      || rankedActivity(this.client, this.mid).writing;
+  }
+
+  /** What ranked.ts needs of this session. */
+  private rankedOptions(): RankedOptions {
+    return { uid: this.viewerUid, serverNow: this.clock, limits: this.limits, retain: this.retain, logger: this.log };
   }
 
   private outcomeOf(result: MatchResult | null): Outcome {
@@ -1087,7 +1237,10 @@ export class OnlineMatchSession {
     // player who leaves first (a reload, the lobby) is offered the match again.
     let unchecked = false;
     const claim = result!.claim;
-    if (claim && claim.by !== me && claim.why !== 'noreveal' && !this._finding && !result!.dispute && !result!.void) {
+    const ranked = isRankedMeta(this._meta);
+    // A setup forfeit (noreveal, ranked noancient) has no log to check: the rules checked it.
+    const setupForfeit = claim?.why === 'noreveal' || claim?.why === 'noancient';
+    if (claim && claim.by !== me && !setupForfeit && !this._finding && !result!.dispute && !result!.void) {
       const seq = typeof claim.seq === 'number' ? claim.seq : -1;
       // The claim, the head and the ending entry come in one update but through
       // three listeners: decide once the head and the replay have both reached it.
@@ -1099,17 +1252,14 @@ export class OnlineMatchSession {
         if (bad) {
           this.raiseDispute(bad);
         } else if (this.autoConfirm && !result!.ok?.[me] && !this.busy.has('ok') && !this.done.has('ok')) {
-          void this.task('ok', async () => {
-            const db = this.db;
-            await db.set(db.ref(this.client.db, okPath(this.mid, me)), db.serverTimestamp());
-            this.done.add('ok');
-          }, () => this.done.add('ok'));
+          this.confirm(ranked, claim.why, !!result!.applied);
         }
       } else {
         unchecked = true;
       }
     }
     const outcome = this.outcome;
+    if (ranked) this.settleRanked(outcome);
     if ((!unchecked || outcome.kind === 'final') && !this.done.has('active') && !this.busy.has('active')) {
       void this.task('active', async () => {
         const db = this.db;
@@ -1127,6 +1277,62 @@ export class OnlineMatchSession {
     if (outcome.kind === 'final' || outcome.kind === 'nocontest') this.finish();
   }
 
+  /**
+   * The claimer's opponent agrees with a claim that checked out (CONTRACT.md §6.7 step 2). A
+   * casual match writes ok. A ranked one sends its ok with the whole apply (§6.12 step 2;
+   * confirmRanked() falls back to the ok alone), or the ok alone with autoApply off; a ranked
+   * forfeit or concede needs no ok: it is final at once and each client applies it.
+   */
+  private confirm(ranked: boolean, why: ClaimWhy, applied: boolean): void {
+    const me = this.viewerUid;
+    if (ranked && (FINAL_AT_ONCE_WHYS as readonly ClaimWhy[]).includes(why)) return;
+    if (ranked && this.autoApply) {
+      if (applied) return;
+      void this.task('ok', async () => {
+        const answer = await confirmRanked(this.client, this.mid, this.rankedOptions());
+        this.done.add('ok');
+        if (answer === 'refused') this.log.warn('[scape] the ok was refused (a dispute or a void may have come first)');
+      });
+      return;
+    }
+    void this.task('ok', async () => {
+      const db = this.db;
+      await db.set(db.ref(this.client.db, okPath(this.mid, me)), db.serverTimestamp());
+      this.done.add('ok');
+    }, () => this.done.add('ok'));
+  }
+
+  /**
+   * Ranked (CONTRACT.md §6.12): apply a final result (a forfeit or a concede at once, a
+   * claim once its opponent's ok is in or its window has passed), and let go of this
+   * player's rk/pend lock once the match is applied, void or disputed.
+   */
+  private settleRanked(outcome: Outcome): void {
+    const result = this.confirmedResult;
+    if (this.autoApply && outcome.kind === 'final' && !result?.applied && !this.busy.has('ok')) this.applyFinal();
+    const over = !!result?.applied || !!result?.void || (!!result?.dispute && Object.keys(result.dispute).length > 0);
+    if (over && !this.done.has('pend') && !this.busy.has('pend')) {
+      void this.task('pend', async () => {
+        // Once: the resolver of the next start clears a lock that is left.
+        this.done.add('pend');
+        await clearPending(this.client, this.mid, { uid: this.viewerUid, logger: this.log });
+      });
+    }
+  }
+
+  /** applyRanked() for this match, once (again after a 'not-final' answer, NOT_FINAL_AGAIN_MS later). */
+  private applyFinal(): void {
+    if (this.applyRunning || this.done.has('apply') || this.clock() < this.applyAgainAt) return;
+    this.applyRunning = true;
+    void applyRanked(this.client, this.mid, this.rankedOptions()).then((answer) => {
+      this.applyRunning = false;
+      this.applyAnswer = answer;
+      if (answer === 'not-final') this.applyAgainAt = this.clock() + NOT_FINAL_AGAIN_MS;
+      else this.done.add('apply');
+      this.evaluate();
+    });
+  }
+
   /** The match is decided: lobby status back, release the hold (listeners stay until dispose). */
   private finish(): void {
     if (this.finished) return;
@@ -1138,10 +1344,14 @@ export class OnlineMatchSession {
     release?.();
   }
 
-  /** Wakes the driver for setup deadlines, finality and a stalled log. */
+  /** Wakes the driver for setup deadlines, finality, a stalled log, and an apply to ask again. */
   private schedule(): void {
-    if (this.finished) return;
     const now = this.clock();
+    if (this.finished) {
+      // A decided match: only a ranked apply that was 'not-final' (this clock ahead of the server's) waits.
+      if (this.applyAgainAt > now && !this.done.has('apply')) this.setWake(this.applyAgainAt);
+      return;
+    }
     let wake = Number.POSITIVE_INFINITY;
     const meta = this._meta!;
 
@@ -1173,6 +1383,7 @@ export class OnlineMatchSession {
       const at = nextFinalityAt(meta, this._result, this._presence, now, this.limits);
       if (at !== null) wake = Math.min(wake, at + DEADLINE_MARGIN_MS);
     }
+    if (this.applyAgainAt > now && !this.done.has('apply')) wake = Math.min(wake, this.applyAgainAt);
 
     // A head ahead of the applied log: catch up if the entries do not arrive.
     if (this.current && this._head && this._head.seq > this.applied && this.inFlightSeq === null) {
@@ -1223,7 +1434,8 @@ export class OnlineMatchSession {
         const v: Stamped<ResultVoid> = { why: deadline.why, by: me, at: db.serverTimestamp() };
         await db.set(db.ref(this.client.db, voidPath(this.mid)), v);
       } else {
-        await db.set(db.ref(this.client.db, claimPath(this.mid)), { w: me, why: 'noreveal', by: me, at: db.serverTimestamp() });
+        // noreveal, or in a ranked match noancient: a forfeit, and this player wins.
+        await db.set(db.ref(this.client.db, claimPath(this.mid)), { w: me, why: deadline.why, by: me, at: db.serverTimestamp() });
       }
     }, () => {
       // Not yet by the server's clock, or the opponent acted: decide again shortly.
@@ -1279,6 +1491,11 @@ export class OnlineMatchSession {
     }
     const head = this.confirmedHead;
     if (!head || head.seq !== this.applied) return fail('behind', 'the log is still arriving; try again');
+    // The action budget (CONTRACT.md §4.7): the rules would refuse it, so say why and write nothing.
+    const used = this.viewerUid === this._meta!.a ? head.na : head.nb;
+    if (used >= this.limits.maxActsPerPlayer && !isBudgetFree(prepared.action.t)) {
+      return fail(BUDGET_SPENT_CODE, budgetSpentReason(this.limits));
+    }
     const db = this.db;
     const map = moveUpdate(prepared.write, db.serverTimestamp(), { meta: this._meta!, head });
     const applied = new Promise<SubmitResult>((resolve) => this.waiters.push({ seq, resolve }));
@@ -1329,15 +1546,15 @@ export class OnlineMatchSession {
       this.saveDebug(f.why, f.seq, f.detail);
     }
     if (blocked || this.busy.has('dispute')) return;
+    // Ranked: with its record and both counters, sent again until it is in or the claim is
+    // final. Casual: alone, its record after it when an account is involved (ranked.ts).
+    const seq = disputeSeq(f.seq, this.limits);
+    const digest = (n: number) => (n >= 0 && typeof this.digests[n] === 'string' ? { [n === seq ? 'hx' : 'hp']: this.digests[n] } : {});
     void this.task('dispute', async () => {
-      const db = this.db;
-      await db.set(db.ref(this.client.db, disputePath(this.mid, this.viewerUid)), {
-        seq: disputeSeq(f.seq, this.limits),
-        why: f.why,
-        at: db.serverTimestamp(),
-      });
-    }, () => {
-      this.log.warn('[scape] the dispute was refused (the claim may already be final)');
+      const answer = await disputeMatch(this.client, {
+        mid: this.mid, meta: this._meta!, seq, why: f.why, detail: f.detail, ...digest(seq - 1), ...digest(seq),
+      }, this.rankedOptions());
+      if (answer === 'too-late' || answer === 'gave-up') this.log.warn('[scape] the dispute was refused (the claim may already be final)');
     });
   }
 
@@ -1399,6 +1616,14 @@ export class OnlineMatchSession {
   private emitChange(): void {
     if (this.disposed) return;
     for (const l of [...this.changeListeners]) this.safeCall(l);
+    if (this.rankedListeners.size === 0) return;
+    const ranked = this.rankedResult;
+    const key = JSON.stringify(ranked);
+    for (const entry of [...this.rankedListeners]) {
+      if (entry.key === key) continue;
+      entry.key = key;
+      this.safeCall(() => entry.listener(ranked));
+    }
   }
 
   private safeCall(fn: () => void): void {

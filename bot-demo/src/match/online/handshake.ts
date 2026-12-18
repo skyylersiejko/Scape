@@ -62,10 +62,13 @@ export async function deriveSeed(
 
 // ── Setup deadlines (rule-checked, CONTRACT.md §4.9) ──────────────────────────
 
-/** A setup forfeit or void this player may write now, per the rules' windows. */
+/**
+ * A setup forfeit or void this player may write now, per the rules' windows. noancient
+ * is a void in a casual match and a forfeit claim in a ranked one (§4.9).
+ */
 export type SetupDeadline =
   | { readonly kind: 'void'; readonly why: 'noshow' | 'noancient' }
-  | { readonly kind: 'claim'; readonly why: 'noreveal' };
+  | { readonly kind: 'claim'; readonly why: 'noreveal' | 'noancient' };
 
 export interface SetupDeadlinePlan {
   /** What may be written at `at` (server time), if the opponent still has not acted by then. */
@@ -81,13 +84,15 @@ const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFi
  * - `noshow` void: I committed, the opponent has not, from meta.at + noShowMs;
  * - `noreveal` claim: both committed, I revealed and the opponent has not, from
  *   the later commit + revealMs (only before the start marker);
- * - `noancient` void: both revealed, I picked and the opponent has not, from
- *   the later reveal + ancientMs.
+ * - `noancient`: both revealed, I picked and the opponent has not, from the
+ *   later reveal + ancientMs. A void in a casual match; in a ranked one
+ *   (meta.mode) a claim that I win: both hands can be worked out by then, so a
+ *   free way out would be a way to dodge a bad hand.
  * Null when none applies. The caller writes it once serverNow() >= at, and
  * treats a refusal as "not yet" (the server's clock decides).
  */
 export function nextSetupDeadline(
-  meta: Pick<MatchMeta, 'a' | 'b' | 'at'>,
+  meta: Pick<MatchMeta, 'a' | 'b' | 'at'> & { readonly mode?: MatchMeta['mode'] },
   setup: MatchSetup | null | undefined,
   me: Uid,
   limits: Pick<Limits, 'noShowMs' | 'revealMs' | 'ancientMs'>,
@@ -112,7 +117,8 @@ export function nextSetupDeadline(
     const ra = num(r[meta.a]?.at);
     const rb = num(r[meta.b]?.at);
     if (ra === null || rb === null) return null;
-    return { deadline: { kind: 'void', why: 'noancient' }, at: Math.max(ra, rb) + limits.ancientMs };
+    const deadline: SetupDeadline = meta.mode === 'ranked' ? { kind: 'claim', why: 'noancient' } : { kind: 'void', why: 'noancient' };
+    return { deadline, at: Math.max(ra, rb) + limits.ancientMs };
   }
   return null;
 }
