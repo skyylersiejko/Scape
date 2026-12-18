@@ -6,7 +6,7 @@ import { adminPath } from '../../../src/net/social-contract.ts';
 import { DB_HOST, lobbyPhase, matchRoute, matchView, openLobby, sleep, until, type Player } from '../mp/harness.ts';
 import { rebuild } from '../mp/replay.ts';
 import {
-  ENABLED, LOADED_TWICE, PASSWORD, PROJECT, World, account, accountView, comeBack, concede, coverOf, covered, hashOf, inLobby, lobbyNames, lobbyTab,
+  DESKTOP, ENABLED, LOADED_TWICE, PASSWORD, PHONE_SIDE, PROJECT, World, account, accountView, comeBack, concede, coverOf, covered, hashOf, inLobby, lobbyNames, lobbyTab,
   misfits, newTab, note, pairCasual, pairRanked, person, pick, playBoth, pressAs, quiet, rankedButton, read, refusedWrites, replayed,
   scene, shot, testConfig, uidOf, visible, winTitle, type Cast, type PlayerOptions,
 } from './lib.ts';
@@ -32,10 +32,10 @@ CONFIG.elo.place = 1;
 const LONG = 'WWWWWWWWWWWWWWWW';
 
 /**
- * Bug E2E-3 (reports/e2e.md): on an upright phone (390 px) the opponent's 16-letter name pushes the
+ * Bug E2E-3 (reports/e2e.md): in a desktop window 390 px wide the opponent's 16-letter name pushes the
  * priority line past the right edge and the clock wholly off the screen. Allowed there only, and recorded.
  */
-const BUG_E2E_3 = { at: 'board-390x844', misfit: /^(span\.priority-bot|#priority-timer) sticks out/ };
+const BUG_E2E_3 = { at: 'board-desktop-390x844', misfit: /^(span\.priority-bot|#priority-timer) sticks out/ };
 
 describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
   const world = new World(inject('e2eBaseURL'));
@@ -484,13 +484,31 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
 
   // ── B7 ───────────────────────────────────────────────────────────────────
 
-  it('B7: a username longer than the space for it, and one called "You" (bugs E2E-2, E2E-3)', () => scene(world, 'b7', async (cast) => {
+  it('B7: a username longer than the space for it, and one called "You" (bugs E2E-1, E2E-2, E2E-3)', () => scene(world, 'b7', async (cast) => {
     const { players: [wil, you] } = await accounts(cast, [LONG, 'You']);
     const found: Record<string, string[]> = {};
     const shots: Record<string, string> = {};
     const look = async (name: string, page: Page, root = 'body') => {
       found[name] = await misfits(page, root, [LONG]);
       shots[name] = await shot(page, `between-b7-${name}`);
+    };
+    /** The leaderboard, the profile and the lobby (its Players and Chat tabs where it has tabs) of `p`, who played Wil. */
+    const looksAround = async (p: Player, tag: string) => {
+      await p.page.evaluate(() => { location.hash = '#/leaderboard'; });
+      // The board has the other cases' players too: wait for these two.
+      await until('the board', () => p.page.locator(`#lb-rows tr[data-uid="${wil.uid}"], #lb-rows tr[data-uid="${p.uid}"]`).count(), (n) => n === 2, 30_000);
+      await look(`leaderboard-${tag}`, p.page, '#leaderboard-screen');
+      await p.page.evaluate(() => { location.hash = '#/profile'; });
+      await until('the game row', () => p.page.locator('#pf-games tbody tr').count(), (n) => n === 1, 30_000);
+      await look(`profile-${tag}`, p.page);
+      await p.page.evaluate(() => { location.hash = '#/lobby'; });
+      await inLobby(p.page);
+      if (!(await visible(p.page, '#lobby-tab-players'))) return look(`lobby-${tag}`, p.page, '#lobby-screen');
+      for (const tab of ['players', 'chat'] as const) {
+        await lobbyTab(p, tab);
+        await look(`lobby-${tab}-${tag}`, p.page, '#lobby-screen');
+      }
+      await lobbyTab(p, 'play');
     };
     await until("You's list", () => lobbyNames(you.page), (names) => names.includes(LONG));
     await post(wil, 'hello from the longest name');
@@ -525,41 +543,67 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
     const picker = await until('the Volcano picker', () => wil.page.$$eval('.overlay .btn-target', (b) => b.map((x) => x.textContent?.trim() ?? '')), (t) => t.length > 0, 10_000);
     shots.picker = await shot(wil.page, 'between-b7-volcano-picker-you');
     await wil.page.click('#btn-cancel-anc');
+    // A desktop window as narrow as a phone, or as low: the board's rules for an upright phone are for touch screens only.
     for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
       await you.page.setViewportSize(size);
       await sleep(500);
-      await look(`board-${size.width}x${size.height}`, you.page);
+      await look(`board-desktop-${size.width}x${size.height}`, you.page);
     }
-    await you.page.setViewportSize({ width: 1280, height: 800 });
+    await you.page.setViewportSize(DESKTOP);
     await concede(you);
     expect(await ended(you, wil)).toEqual(['💀 DEFEAT!', '🏆 VICTORY!']);
-    const results = { loser: await read(you.page, '#win-overlay p'), winner: await read(wil.page, '#win-overlay p') };
+    const results: Record<string, string> = { loser: await read(you.page, '#win-overlay p'), winner: await read(wil.page, '#win-overlay p') };
     expect(results.loser).toBe(`${LONG} won this time!`);
     await look('result-1280', you.page);
     await applied(mid, wil, you);
+    await looksAround(you, '1280x800');
+    await pressAs(wil, '#btn-back-lobby');
+    await inLobby(wil.page);
 
-    // The leaderboard and the profiles, at three sizes.
-    for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844 }, { width: 844, height: 390 }]) {
-      await you.page.setViewportSize(size);
-      await you.page.evaluate(() => { location.hash = '#/leaderboard'; });
-      // The board has the other cases' players too: wait for these two.
-      await until('the board', () => you.page.locator(`#lb-rows tr[data-uid="${wil.uid}"], #lb-rows tr[data-uid="${you.uid}"]`).count(), (n) => n === 2, 30_000);
-      await look(`leaderboard-${size.width}x${size.height}`, you.page, '#leaderboard-screen');
-      await you.page.evaluate(() => { location.hash = '#/profile'; });
-      await until('the game row', () => you.page.locator('#pf-games tbody tr').count(), (n) => n === 1, 30_000);
-      await look(`profile-${size.width}x${size.height}`, you.page);
-      await you.page.evaluate(() => { location.hash = '#/lobby'; });
-      await inLobby(you.page);
-      await look(`lobby-${size.width}x${size.height}`, you.page, '#lobby-screen');
+    // A phone, Pia's, plays Wil: its account made on its side (as Bob's in the story), its board looked
+    // at upright ("Play anyway") and on its side while Wil has the priority, so that his name is in its bar.
+    const pia = await cast.device(PHONE_SIDE, 'pia');
+    await openLobby(pia, world.url);
+    await account(pia, 'Pia');
+    const mid2 = await pairRanked(wil, pia);
+    await pick(wil, pia, ['nest_of_swarm', 'nest_of_swarm']);
+    // Wil's own main phase, his clock running in Pia's bar (a phone on its side shows no priority label).
+    const wilsPriority = async () => {
+      const v = await viewOf(pia.page);
+      return v.session === 'playing' && v.turn === wil.uid && v.phase === 'play1' && (await read(pia.page, '#priority-timer')).includes(LONG);
+    };
+    if (!(await wilsPriority())) await playBoth([person(wil), person(pia, { touch: true })], { enough: wilsPriority, limitMs: 120_000 });
+    const bar: Record<string, string> = {};
+    const under: Record<string, Record<string, Record<string, number>>> = {};
+    for (const size of [{ width: 390, height: 844 }, { width: PHONE_SIDE.width, height: PHONE_SIDE.height }]) {
+      await pia.page.setViewportSize(size);
+      await sleep(500);
+      if (await visible(pia.page, '#btn-rotate-anyway')) await pressAs(pia, '#btn-rotate-anyway');
+      expect(await wilsPriority(), "still Wil's priority").toBe(true);
+      bar[`${size.width}x${size.height}`] = `${await read(pia.page, 'span.priority-bot')} | ${await read(pia.page, '#priority-timer')}`;
+      // Bug E2E-1: what the match's own lines lie over on a phone.
+      under[`${size.width}x${size.height}`] = await overlaps(pia.page, ['#match-stakes', '#auto-pass-hint', '#btn-match-chat', '#match-chat-bubble'],
+        ['#priority-timer', '.opp-wp-circle', '.opp-hand-cards', '#auto-pass-hint', '#btn-auto-pass']);
+      await look(`phone-board-${size.width}x${size.height}`, pia.page);
     }
+    await concede(wil);
+    expect(await ended(pia, wil)).toEqual(['🏆 VICTORY!', '💀 DEFEAT!']);
+    results.phone = await read(pia.page, '#win-overlay p');
+    await look('phone-result-844x390', pia.page);
+    await applied(mid2, wil, pia);
+    for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
+      await pia.page.setViewportSize(size);
+      await looksAround(pia, `phone-${size.width}x${size.height}`);
+    }
+
     const known = (found[BUG_E2E_3.at] ?? []).filter((m) => BUG_E2E_3.misfit.test(m));
     // Bug E2E-2: the opponent called "You" is "You" in the chat, the bubble, the picker and the result.
-    notes.b7 = { found, known: { 'E2E-3': known }, labels, picker, bubble, chatRows, results, shots };
+    notes.b7 = { found, known: { 'E2E-3': known }, labels, picker, bubble, chatRows, bar, under, results, shots };
     const bad = Object.entries(found)
       .map(([at, list]) => [at, list.filter((m) => !(at === BUG_E2E_3.at && BUG_E2E_3.misfit.test(m)))] as const)
       .filter(([, list]) => list.length > 0);
     expect(bad, 'what does not fit').toEqual([]);
-    quiet([...wil.captures, ...you.captures]);
+    quiet([...wil.captures, ...you.captures, ...pia.captures]);
   }));
 
   // ── B8 ───────────────────────────────────────────────────────────────────
@@ -673,6 +717,32 @@ function timeline(pages: Array<[string, Page]>): { seen: string[]; stop(): void 
   })();
   return { seen, stop: () => { on = false; } };
 }
+
+/**
+ * How much of each `under` element (per cent of its area) each `over` element lies on, for the
+ * pairs that touch; elements not on screen are left out. The match's chrome is above the board.
+ */
+const overlaps = (page: Page, over: string[], under: string[]) => page.evaluate(({ over, under }) => {
+  const box = (selector: string) => {
+    const found = document.querySelector<HTMLElement>(selector);
+    if (!found || found.closest('[hidden]') || found.getClientRects().length === 0) return null;
+    return found.getBoundingClientRect();
+  };
+  const out: Record<string, Record<string, number>> = {};
+  for (const o of over) {
+    const a = box(o);
+    if (!a) continue;
+    for (const u of under) {
+      const b = box(u);
+      if (!b || u === o || b.width * b.height === 0) continue;
+      const w = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
+      const h = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+      const share = Math.round((w * h) / (b.width * b.height) * 100);
+      if (share > 0) (out[o] ??= {})[u] = share;
+    }
+  }
+  return out;
+}, { over, under });
 
 /** The match screen's progress; {} while the page loads. */
 const viewOf = (page: Page) => matchView(page).catch(() => ({} as Awaited<ReturnType<typeof matchView>>));
