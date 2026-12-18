@@ -932,13 +932,17 @@ button.btn-gold:hover { background:#5a3f00; box-shadow:1px 1px 0 #1a1000, var(--
   .ancient-col .card, .ancient-col > div[style*="width:112px"] { width: 60px !important; height: 84px !important; }
   .ritual-col > .ritual-hint-active { display: none; }
   .landscape-zone .card, .my-landscape-zone .card { width: 44px; height: 62px; }
-  /* Online, the info bar leaves the chat button and auto-pass their room (see above), and says
-     the turn, priority and the clock in the narrower typeface, so that they keep to a line each. */
+  .ancient-selection-grid { width: 100%; }
+  .ancient-select-card { width: calc(50% - 5px); }
+}
+/* A window as narrow as a phone held upright, with a finger or a mouse: online, the info bar leaves
+   the chat button and auto-pass their room (at the same places there, see above), and says the
+   turn, priority and the clock in the narrower typeface, each on a line of its own when they don't
+   fit on one, so that a long name never pushes the clock off the screen. */
+@media (max-width: 480px) {
   #online-match .game-info-bar { padding-left: 64px; padding-right: 124px; }
   #online-match .turn-info { flex-wrap: wrap; }
   #online-match .turn-info > span { font-family: 'Share Tech Mono', monospace !important; letter-spacing: 0 !important; }
-  .ancient-selection-grid { width: 100%; }
-  .ancient-select-card { width: calc(50% - 5px); }
 }
 /* The start screen on a phone or a tablet held upright: the Willow panel no longer covers the logo
    or the buttons (it stands at the top right, absolutely): it comes after them, and the screen

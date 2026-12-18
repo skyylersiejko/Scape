@@ -25,5 +25,10 @@
   "usernames/undeflned": "-",
   "usernames/everyone": "-",
   "usernames/here": "-",
-  "usernames/dev": "-"
+  "usernames/dev": "-",
+  "usernames/you": "-",
+  "usernames/me": "-",
+  "usernames/opponent": "-",
+  "usernames/frlend": "-",
+  "usernames/bot": "-"
 }

@@ -1,5 +1,6 @@
-// The result of the match, over the Victory, Defeat and No Contest dialogs: who wins and why, how
-// long the result can still be disputed, and what a ranked match did to the rating and the SP.
+// The result of the match, over the Victory, Defeat and No Contest dialogs: who wins and why (how
+// a game played to its end was won, when it wasn't by life), how long the result can still be
+// disputed, and what a ranked match did to the rating and the SP.
 //
 // The session settles all of that by itself (CONTRACT.md §4.9 FINAL): a concede or a forfeit is
 // final at once, and so is a result that the opponent's game agrees with; any other is final
@@ -9,6 +10,7 @@
 // rating from history/{me}/{mid}, the SP from the wallet as it was before and as it is then. A
 // ranked match goes by the session's rankedResult (CONTRACT.md §6.12): it knows a ruling that names
 // a winner, and an apply this page gave up on for now ('later').
+import { WIN_CONDITION_LANDSCAPES } from '../../game/constants';
 import { nextFinalityAt, type RankedResult } from '../../match/online/result';
 import {
   historyRowPath,
@@ -104,12 +106,18 @@ export function mountResultStatus({ session, client, viewerUid }: Pick<MatchChro
     box.classList.toggle('is-info', !won);
     say(headline, ruled !== null ? `${won ? 'You win' : 'Your opponent wins'}: decided by review` : headlineOf(outcome, won, ranked));
     say(countdown, outcome.kind === 'claimed' ? ` (can be disputed for ${clockText(untilFinal())})` : '');
-    tell(why, ruled !== null ? 'An admin reviewed the game and named the winner.' : whyOf(outcome, won, session.limits));
+    tell(why, ruled !== null ? 'An admin reviewed the game and named the winner.' : whyOf(outcome, won, session.limits, endReasonOf(outcome)));
     tell(rating, ranked ? ratingOf(rr, gains) : '');
     tell(sp, gains ? spOf(gains) : '');
 
     if (outcome.kind === 'claimed') tickTimer ??= setInterval(draw, 1000);
     else stopTicking();
+  }
+
+  /** The game's own reason (GameState.endReason) once this page's game has the claim's winner too. */
+  function endReasonOf(outcome: Outcome): string | undefined {
+    const state = session.state();
+    return outcome.kind !== 'open' && outcome.kind !== 'nocontest' && state?.winner === outcome.w ? state.endReason : undefined;
   }
 
   function untilFinal(): number {
@@ -129,16 +137,16 @@ export function mountResultStatus({ session, client, viewerUid }: Pick<MatchChro
       case 'nocontest':
         return 'Your rating stays as it is.';
       case 'confirming':
-        return placement ? 'Placement match: your rating stays as it is.' : 'Your rating changes once the result is confirmed.';
+        return placement ? 'Placement game: your rating stays as it is.' : 'Your rating changes once the result is confirmed.';
       case 'counting':
-        if (placement) return 'Placement match: your rating stays as it is.';
+        if (placement) return 'Placement game: your rating stays as it is.';
         return rr.later ? 'Your rating could not be saved just now: it changes the next time you open the game.' : 'Your rating changes in a moment.';
       case 'applied':
         if (counted) {
-          if (placement) return `Placement match: your rating stays at ${counted.rating}.`;
+          if (placement) return `Placement game: your rating stays at ${counted.rating}.`;
           return `Rating ${counted.rating} (${counted.change === 0 ? 'no change' : signed(counted.change)})`;
         }
-        return placement ? 'Placement match: your rating stays as it is.' : 'Your rating changes in a moment.';
+        return placement ? 'Placement game: your rating stays as it is.' : 'Your rating changes in a moment.';
     }
   }
 
@@ -178,9 +186,10 @@ function headlineOf(outcome: Outcome, won: boolean, ranked: boolean): string {
   return `${won ? 'You win' : 'Your opponent wins'}: ${outcome.kind === 'final' ? 'confirmed' : 'confirming'}`;
 }
 
-function whyOf(outcome: Outcome, won: boolean, limits: Pick<Limits, 'abandonMs' | 'afkLimit'>): string {
+function whyOf(outcome: Outcome, won: boolean, limits: Pick<Limits, 'abandonMs' | 'afkLimit'>, endReason: string | undefined): string {
   if (outcome.kind === 'open') return '';
-  const text = outcome.kind === 'nocontest' ? noContestReason(outcome.why) : claimReason(outcome.why, won, limits);
+  const text = outcome.kind === 'nocontest' ? noContestReason(outcome.why)
+    : outcome.why === 'game' ? wonHow(endReason, won) : claimReason(outcome.why, won, limits);
   const sentence = text === '' ? '' : `${text[0].toUpperCase()}${text.slice(1)}.`;
   return outcome.kind === 'claimed' ? `${sentence} You don't have to wait here.`.trim() : sentence;
 }
@@ -201,6 +210,24 @@ export function claimReason(why: ClaimWhy, won: boolean, limits: Pick<Limits, 'a
       return `${won ? 'your opponent' : 'this device'} did not finish connecting`;
     case 'noancient':
       return `${who} did not choose an Ancient in time`;
+  }
+}
+
+/**
+ * How a game played to its end was won, from the game's endReason (CONTRACT.md END_REASONS), as a
+ * sentence without its full stop; empty for a win by life, and for a reason not known (yet).
+ */
+export function wonHow(endReason: string | undefined, won: boolean): string {
+  const who = won ? 'you' : 'your opponent';
+  switch (endReason) {
+    case 'imagination':
+      return `${who} won by Imagination`;
+    case 'finalBlow':
+      return `${who} won by a final blow`;
+    case 'landscapes':
+      return `${who} won with ${WIN_CONDITION_LANDSCAPES} landscapes`;
+    default:
+      return '';
   }
 }
 

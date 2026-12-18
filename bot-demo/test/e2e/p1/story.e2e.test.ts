@@ -4,8 +4,8 @@ import type { MatchNode, RankedMeta, RatingRow } from '../../../src/net/contract
 import { modPath, mutePath } from '../../../src/net/social-contract.ts';
 import { openLobby, until, type Player } from '../mp/harness.ts';
 import {
-  ENABLED, PHONE_SIDE, PROJECT, World, account, testConfig, blocksIn, inLobby, lobbyNames, lobbyTab, misfits, note, pairRanked, person, pick,
-  playBoth, pressAs, quiet, rankedButton, rankedCard, read, replayed, scene, shot, signIn, signOut, staffPanelShown, uidOf, visible,
+  ENABLED, PHONE_SIDE, PROJECT, World, account, testConfig, blocksIn, inLobby, lieOn, lobbyNames, lobbyTab, misfits, note, pairRanked, person, pick,
+  playBoth, pressAs, quiet, rankedButton, rankedCard, read, replayed, scene, shot, signIn, signOut, staffPanelShown, stakesChip, uidOf, visible,
   winTitle, type Person,
 } from './lib.ts';
 
@@ -24,7 +24,8 @@ import {
  * reports in the Reports tab, through the lobby's Staff panel, and mutes Bob. Bob signs in on his
  * phone on its side (844x390, touch): the mute came with him. They play ranked once more, the
  * phone by touch: what the match chat's bubble and auto-pass's explanation cover there is written
- * down. Now both are placed: the leaderboard, the profiles and the SP on both sides.
+ * down; the stakes, once folded into their chip after the first seconds of play, cover nothing there
+ * (bug E2E-1). Now both are placed: the leaderboard, the profiles and the SP on both sides.
  *
  * Nobody but the moderator ever sees the Staff panel. No browser's console may show a warning or an
  * error (also "Using an unspecified index"), and the rules refuse no write.
@@ -173,7 +174,7 @@ describe.skipIf(!ENABLED)(`the long story (${PROJECT})`, () => {
       for (const p of [one.winner, one.loser]) {
         const won = p === one.winner;
         expect(await world.ns.rest<RatingRow>(`ratings/${p.uid}`), `${p.name}'s rating`).toMatchObject({ r: 1200, g: 1, w: won ? 1 : 0, l: won ? 0 : 1 });
-        await until(`${p.name}'s result on the match screen`, () => read(p.page, '#match-result-rating'), (now) => now === 'Placement match: your rating stays at 1200.');
+        await until(`${p.name}'s result on the match screen`, () => read(p.page, '#match-result-rating'), (now) => now === 'Placement game: your rating stays at 1200.');
       }
       shots.result1 = await shot(one.winner.page, 'story-06-ranked-result');
 
@@ -285,24 +286,24 @@ describe.skipIf(!ENABLED)(`the long story (${PROJECT})`, () => {
       await sayInMatch(ann, 'rematch! good luck');
       await until("the phone's bubble", () => read(bobOnPhone.page, '#match-chat-bubble'), (now) => now === 'Ann: rematch! good luck');
       shots.phoneBubble = await shot(bobOnPhone.page, 'story-13-phone-board-bubble-844x390');
-      // What the match's top lines lie over on the phone: how much of the opponent's WP, Ancient and hand (per cent).
-      // Bug E2E-1 (reports/e2e.md): the stakes line lies over the opponent's WP circle and hand, the whole match long.
-      const phoneTop = await bobOnPhone.page.evaluate(() => {
-        const box = (s: string) => document.querySelector(s)?.getBoundingClientRect() ?? null;
-        const over = (a: DOMRect | null, b: DOMRect | null) => {
-          if (!a || !b || b.width * b.height === 0) return 0;
-          const w = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
-          const h = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
-          return Math.round((w * h) / (b.width * b.height) * 100);
-        };
-        const targets = { wp: '.opp-wp-circle', ancient: '.opponent-area .ancient-col .card', hand: '.opponent-area .opp-hand-row, .opponent-area [class*="hand"]' };
-        const out: Record<string, Record<string, number>> = {};
-        for (const [name, sel] of Object.entries({ stakes: '#match-stakes', chat: '#btn-match-chat', bubble: '#match-chat-bubble' })) {
-          out[name] = Object.fromEntries(Object.entries(targets).map(([t, ts]) => [t, over(box(sel), box(ts))]));
-        }
-        return out;
-      });
-      note('story-phone-top', phoneTop); // at once: the story's own note comes only at its end
+      // What the match's top lines lie over on the phone: how much of the opponent's WP, Ancient and hand, the
+      // clock and auto-pass's explanation (per cent). Bug E2E-1 (reports/e2e.md): the stakes line lay over the
+      // opponent's WP circle and hand the whole match long. Now it shows whole for the first seconds of play
+      // only, then folds into a chip at the left, which lies over none of them.
+      const top = { stakes: '#match-stakes', chip: '#btn-match-stakes', chat: '#btn-match-chat', bubble: '#match-chat-bubble' };
+      const under = {
+        wp: '.opp-wp-circle', ancient: '.opponent-area .ancient-col .card', hand: '.opponent-area .opp-hand-row, .opponent-area [class*="hand"]',
+        clock: '#priority-timer', autoPass: '#auto-pass-hint',
+      };
+      const phoneEarly = await lieOn(bobOnPhone.page, top, under);
+      const chip = await stakesChip(bobOnPhone.page);
+      const phoneTop = await lieOn(bobOnPhone.page, top, under);
+      note('story-phone-top', { early: phoneEarly, chip, folded: phoneTop }); // at once: the story's own note comes only at its end
+      // Bob is the second player (meta.b): he wins meta.sb, and loses what Ann would win.
+      expect(chip, "Bob's stakes on the chip").toEqual(meta2.sb === meta2.sa ? [`±${meta2.sb}`] : [`+${meta2.sb}`, `−${meta2.sa}`]);
+      const onNothing = { wp: 0, ancient: 0, hand: 0, clock: 0, autoPass: 0 };
+      expect(phoneTop.stakes, 'the stakes line, folded').toEqual(onNothing);
+      expect(phoneTop.chip, 'the stakes chip').toEqual(onNothing);
 
       const game2: [Person, Person] = [person(ann), person(bobOnPhone, { touch: true })];
       await playBoth(game2, { patienceMs: 2_000 });

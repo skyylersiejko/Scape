@@ -251,6 +251,14 @@ export const RESERVED_USERNAMES = [
   'everyone',
   'here',
   'dev',
+  // Words the game itself shows in place of a player's name: the player's own ("You", the
+  // lobby's "Me", whose key "rne" also folds to), the fallbacks for a name not known yet
+  // ("Opponent", "Friend") and Willow's on the board ("BOT").
+  'you',
+  'me',
+  'opponent',
+  'friend',
+  'bot',
 ] as const;
 /** Profile colours (profiles/{uid}/c). */
 export const PROFILE_COLOR_RE = /^#[0-9a-f]{6}$/;

@@ -137,7 +137,7 @@ Invariants (tested for the production, test and two-browser values): `turnMs = t
 | `END_REASONS` | `life`, `landscapes`, `imagination`, `finalBlow`, `concede`, `afk`, `abandon`, `noancient`, `win` |
 | `CONFIG_FLAGS` | `ranked`, `chat`, `dm`, `chatRead` |
 | `CHAT_READ_MODES` | `all`, `accounts`, `none` |
-| `RESERVED_USERNAMES` | `admin`, `administrator`, `mod`, `moderator`, `staff`, `system`, `support`, `help`, `official`, `owner`, `root`, `server`, `scape`, `scapebot`, `willow`, `player`, `null`, `undefined`, `everyone`, `here`, `dev` |
+| `RESERVED_USERNAMES` | `admin`, `administrator`, `mod`, `moderator`, `staff`, `system`, `support`, `help`, `official`, `owner`, `root`, `server`, `scape`, `scapebot`, `willow`, `player`, `null`, `undefined`, `everyone`, `here`, `dev`, `you`, `me`, `opponent`, `friend`, `bot` |
 | `TOP_LEVEL_NAMES` | `presence`, `mm`, `matches`, `active`, `usernames`, `profiles`, `em`, `ratings`, `history`, `lb`, `wallet`, `rk`, `rate`, `chat`, `mchat`, `dm`, `friends`, `freq`, `blocks`, `prefs`, `mod`, `admins`, `mods`, `config` |
 <!-- contract-vocab:end -->
 

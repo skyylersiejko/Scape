@@ -167,6 +167,21 @@ describe('online mode', () => {
     expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 10s · Bob');
   });
 
+  it("keeps the opponent's name as written in the turn and priority lines, and the rest in plain words", () => {
+    const s = startedOnline();
+    const them = s.currentTurn;
+    const me = other(s, them);
+    const ctl = new FakeOnlineController({ ...s, currentTurn: me, priorityPlayer: me }, me);
+    const el = open(ctl, 'Ann');
+    // Their turn comes, with their priority: the popup, the banner over the field, the info bar.
+    ctl.snapshot({ ...s, phase: 'play1', priorityPlayer: them });
+    expect(q(el, '.turn-popup-title')!.textContent).toBe("👤 Ann's turn");
+    expect(q(el, '.center-turn-label')!.textContent).toBe("👤 Ann's turn");
+    expect(q(el, '.turn-info > span')!.textContent).toBe("👤 Ann's turn");
+    expect(q(el, '.priority-bot')!.textContent).toBe("⚡ Ann's priority");
+    expect(q(el, '.priority-field-bot')!.textContent).toBe('⚡ Ann has priority');
+  });
+
   it('a refused move is a toast for this player and changes nothing', async () => {
     const s = startedOnline();
     const ctl = new FakeOnlineController(s, s.currentTurn);

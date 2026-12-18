@@ -561,7 +561,7 @@ export class GameScreen {
 
   private buildTurnPopup(): string {
     const titleClass = this.turnPopupIsMyTurn ? 'yours' : 'bots';
-    const titleText = this.turnPopupIsMyTurn ? '⚔ YOUR TURN' : this.oppLabel('🤖 BOT\'S TURN', n => `👤 ${n}'S TURN`);
+    const titleText = this.turnPopupIsMyTurn ? '⚔ YOUR TURN' : this.oppLabel('🤖 BOT\'S TURN', n => `👤 ${n}'s turn`);
     // Phase stops halt a local game only.
     const yieldBtn = this.turnPopupIsMyTurn && !this.online
       ? `<button id="btn-turn-popup-yield" class="btn-gold" style="font-size:8px;padding:5px 10px">🔴 Stop at Play 1</button>`
@@ -1198,7 +1198,7 @@ export class GameScreen {
         <div class="game-area-bg" style="background-image:url('${this.getPhaseBackground(gs.phase)}')"></div>
         <!-- Opponent area -->
         <div class="opponent-area ${!myHasP ? 'priority-active' : ''}">
-          ${!myHasP ? `<div class="priority-field-label priority-field-bot">${this.oppLabel('⚡ BOT HAS PRIORITY', n => `⚡ ${n} HAS PRIORITY`)}</div>` : ''}
+          ${!myHasP ? `<div class="priority-field-label priority-field-bot">${this.oppLabel('⚡ BOT HAS PRIORITY', n => `⚡ ${n} has priority`)}</div>` : ''}
           <!-- Opponent hand centered -->
           <div class="opp-hand-row opp-hand-center">
             <div class="opp-wp-circle" style="--wp-color:${wpColor}">
@@ -1250,7 +1250,7 @@ export class GameScreen {
           <span class="center-phase-text">${phaseLabel}</span>
           ${isMyTurn
             ? `<span class="center-turn-label turn-yours">⚔ YOUR TURN</span>`
-            : `<span class="center-turn-label turn-bot">${this.oppLabel('🤖 BOT TURN', n => `👤 ${n}'S TURN`)}</span>`}
+            : `<span class="center-turn-label turn-bot">${this.oppLabel('🤖 BOT TURN', n => `👤 ${n}'s turn`)}</span>`}
           <span class="center-phase-desc">${phaseDescription}</span>
         </div>
 
@@ -1404,12 +1404,12 @@ export class GameScreen {
     const combatStepLabel = gs.phase === 'combat' ? ` [${gs.combatStep.toUpperCase()}]` : '';
     const priorityLabel = myHasP
       ? `<span class="priority-mine">⚡ YOUR PRIORITY</span>`
-      : `<span class="priority-bot">${this.oppLabel('⚡ BOT PRIORITY', n => `⚡ ${n}'S PRIORITY`)}</span>`;
+      : `<span class="priority-bot">${this.oppLabel('⚡ BOT PRIORITY', n => `⚡ ${n}'s priority`)}</span>`;
     const stopBtnLabel = this.phaseBreakpoint ? `🔴 STOP @ ${this.phaseBreakpoint.toUpperCase()}` : '⏸ SET STOP';
     const stopBtnClass = this.phaseBreakpoint ? 'btn-danger' : 'btn-gold';
     const turnBanner = isMyTurn
       ? `<span style="font-family:'Press Start 2P',monospace;font-size:11px;color:var(--green);background:rgba(0,255,65,0.1);padding:4px 10px;border:1px solid var(--green);letter-spacing:1px">⚔ YOUR TURN</span>`
-      : `<span style="font-family:'Press Start 2P',monospace;font-size:11px;color:var(--red);background:rgba(255,45,85,0.1);padding:4px 10px;border:1px solid var(--red);letter-spacing:1px">${this.oppLabel('🤖 BOT TURN', n => `👤 ${n}'S TURN`)}</span>`;
+      : `<span style="font-family:'Press Start 2P',monospace;font-size:11px;color:var(--red);background:rgba(255,45,85,0.1);padding:4px 10px;border:1px solid var(--red);letter-spacing:1px">${this.oppLabel('🤖 BOT TURN', n => `👤 ${n}'s turn`)}</span>`;
     // U2: the opponent hit zero and its final-blow window is open.
     const striker = finalBlowStriker(gs);
     const finalBlowInfo = striker !== null && striker !== this.viewerUid && !this.matchOver(gs)

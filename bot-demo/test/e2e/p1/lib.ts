@@ -655,6 +655,38 @@ export async function misfits(page: Page, root = 'body', names: readonly string[
   }, { selector: root, names });
 }
 
+/**
+ * How much of each `under` element each `over` element lies on, as e2e measures it: the share of
+ * the covered element's area, in whole per cent, from the boxes on screen. Every pair is there
+ * (0 when they don't touch); an element hidden, invisible or not in the page counts as nowhere.
+ */
+export function lieOn<O extends string, U extends string>(page: Page, over: Record<O, string>, under: Record<U, string>): Promise<Record<O, Record<U, number>>> {
+  return page.evaluate(({ over, under }) => {
+    const box = (selector: string) => {
+      const found = document.querySelector<HTMLElement>(selector);
+      if (!found || found.closest('[hidden]') || found.getClientRects().length === 0 || getComputedStyle(found).visibility === 'hidden') return null;
+      return found.getBoundingClientRect();
+    };
+    const share = (a: DOMRect | null, b: DOMRect | null) => {
+      if (!a || !b || b.width * b.height === 0) return 0;
+      const w = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
+      const h = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+      return Math.round((w * h) / (b.width * b.height) * 100);
+    };
+    return Object.fromEntries(Object.entries(over).map(([o, os]) => [o,
+      Object.fromEntries(Object.entries(under).map(([u, us]) => [u, share(box(os), box(us))]))]));
+  }, { over: over as Record<string, string>, under: under as Record<string, string> }) as Promise<Record<O, Record<U, number>>>;
+}
+
+/**
+ * The ranked stakes on a touch screen once play is under way (ui/match/StakesLine.ts): the line
+ * folded into its chip at the left. Returns what the chip says, line by line ("+13", "−19").
+ */
+export async function stakesChip(page: Page, ms = 20_000): Promise<string[]> {
+  await until('the stakes chip', () => visible(page, '#btn-match-stakes'), Boolean, ms);
+  return page.$$eval('#btn-match-stakes > span', (lines) => lines.map((line) => line.textContent ?? ''));
+}
+
 // ── The console ──────────────────────────────────────────────────────────────
 
 /** The SDK's warning for a write the rules refused. */
