@@ -153,6 +153,12 @@ export function isMatchOpen(client: FirebaseClient, mid: MatchId): boolean {
   return (openSessions.get(client)?.get(mid)?.size ?? 0) > 0;
 }
 
+/** The session a match screen of this page has open on the match (not a headless check), or null. */
+export function screenSessionOf(client: FirebaseClient, mid: MatchId): OnlineMatchSession | null {
+  for (const s of openSessions.get(client)?.get(mid) ?? []) if (!s.headless) return s;
+  return null;
+}
+
 /** Calls `listener` with the match whenever a session of the client opens or closes. */
 export function onMatchSessions(client: FirebaseClient, listener: (mid: MatchId) => void): () => void {
   let all = sessionWatchers.get(client);
