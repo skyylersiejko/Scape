@@ -570,11 +570,18 @@ export function flipSwitch<F extends ConfigFlag>(ctx: ModContext, flag: F, value
 
 // ── Reports ───────────────────────────────────────────────────────────────────
 
-/** What a player reports. `by` is always the reported player. */
+/**
+ * What a player reports. `by` is always the reported player. A message (lobby, private, in a
+ * match), a player after a match, or a name wherever it is shown (a profile, a list of players).
+ */
 export type ReportTarget =
   | { readonly k: 'lobby' | 'dm'; readonly s: number; readonly by: Uid; readonly name: string; readonly text: string }
   | { readonly k: 'mchat'; readonly mid: MatchId; readonly s: number; readonly by: Uid; readonly name: string; readonly text: string }
-  | { readonly k: 'player'; readonly mid: MatchId; readonly by: Uid; readonly name: string | null };
+  | { readonly k: 'player'; readonly mid: MatchId; readonly by: Uid; readonly name: string | null }
+  | { readonly k: 'name'; readonly by: Uid; readonly name: string };
+
+/** A message that a report quotes. */
+type QuotedTarget = Extract<ReportTarget, { readonly k: 'lobby' | 'dm' | 'mchat' }>;
 
 /** The kind of report that a target and a reason make: "Offensive name" reports the name. */
 export function reportKind(target: ReportTarget, why: ReportWhy): ReportKind {
@@ -597,6 +604,7 @@ export function reportMissing(kind: ReportKind, missing: Missing | null): Missin
 /** The reasons offered for a target, in the order shown. `canName`: the reporter may report a name, and the target has one. */
 export function reasonsFor(target: ReportTarget, canName: boolean): ReportWhy[] {
   const named: ReportWhy[] = canName && isUsername(target.name) ? ['name'] : [];
+  if (target.k === 'name') return named;
   return target.k === 'player' ? ['cheat', 'abuse', 'spam', ...named, 'other'] : ['spam', 'abuse', ...named, 'other'];
 }
 
@@ -616,7 +624,7 @@ export interface ReportOptions {
 }
 
 /** The stored message a report quotes: its text; null when it is gone; undefined when it can't be read. */
-async function storedText(ctx: ModContext, target: Exclude<ReportTarget, { k: 'player' }>, rings: Rings): Promise<string | null | undefined> {
+async function storedText(ctx: ModContext, target: QuotedTarget, rings: Rings): Promise<string | null | undefined> {
   const { client } = ctx;
   const { equalTo, get, limitToLast, orderByChild, query, ref } = client.sdk.database;
   try {
@@ -662,7 +670,7 @@ export async function fileReport(ctx: ModContext, target: ReportTarget, why: Rep
   if (!ctx.presence.isConnected()) return { ok: false, text: MOD_TEXT.offline };
 
   let evidence: { k: 'lobby' | 'dm'; s: number; q: string } | { k: 'mchat'; mid: MatchId; s: number; q: string } | { k: 'name'; q: string } | { k: 'player'; mid: MatchId };
-  if (why === 'name') {
+  if (why === 'name' || target.k === 'name') {
     const stored = await storedName(ctx.client, target.by);
     const n = stored === undefined && isUsername(target.name) ? target.name : stored; // unreadable now: the name as shown
     if (!n) return { ok: false, text: MOD_TEXT.noName };
@@ -686,7 +694,7 @@ export async function fileReport(ctx: ModContext, target: ReportTarget, why: Rep
     build: ({ rates, day }, ts) => reportUpdate({ by: ctx.uid, rates, day, id, tgt: target.by, why, ...(words === '' ? {} : { note: words }), ...evidence } as ReportInput, ts, rings),
   });
   if (result.ok) return { ok: true, text: MOD_TEXT.reported };
-  if (result.why === 'refused' && target.k !== 'player' && why !== 'name' && (await storedText(ctx, target, rings)) === null) {
+  if (result.why === 'refused' && evidence.k !== 'player' && evidence.k !== 'name' && (await storedText(ctx, target as QuotedTarget, rings)) === null) {
     return { ok: false, text: MOD_TEXT.tooLate };
   }
   return { ok: false, text: result.text };

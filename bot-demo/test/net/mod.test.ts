@@ -434,6 +434,15 @@ describe('a report', () => {
     expect(await done(fileReport(ann, message('lobby', 4, 'gus', 'Guest-1234', 'hi'), 'name', ''))).toEqual({ ok: false, text: MOD_TEXT.noName });
   });
 
+  it('of a name where it is shown, without a message: the stored username; only "Offensive name" is offered', async () => {
+    poster(server, 'bob', 'Bob');
+    const ann = ctxOf(poster(server, 'ann', 'Ann'));
+    const name: ReportTarget = { k: 'name', by: 'bob', name: 'Bob' };
+    expect([reasonsFor(name, true), reasonsFor(name, false), reportKind(name, 'name')]).toEqual([['name'], [], 'name']);
+    expect(await done(fileReport(ann, name, 'name', 'see the profile'))).toEqual({ ok: true, text: MOD_TEXT.reported });
+    expect(reports().map(({ k, why, tgt, q, note }) => ({ k, why, tgt, q, note }))).toEqual([{ k: 'name', why: 'name', tgt: 'bob', q: 'Bob', note: 'see the profile' }]);
+  });
+
   it('of a private message', async () => {
     poster(server, 'bob', 'Bob');
     server.put({ 'dm/ann/bob/m/k2': { s: 2, by: 'bob', t: 'pay me', at: 1 }, 'dm/ann/bob/h': { s: 2, by: 'bob', at: 1 } });

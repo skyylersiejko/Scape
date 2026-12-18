@@ -213,6 +213,20 @@ describe('a report', () => {
     expect(reports()).toEqual([expect.objectContaining({ k: 'name', why: 'name', tgt: 'bob', q: 'Bob' })]);
   });
 
+  it('of a name, from a profile or a list: "Offensive name" is chosen already', async () => {
+    poster(server, 'bob', 'Bob');
+    const ctx = ctxOf(poster(server, 'ann', 'Ann'));
+    const ended = openReportDialog(ctx, { k: 'name', by: 'bob', name: 'Bob' });
+    await settle();
+    expect(reasons()).toEqual(['Offensive name']);
+    expect(find<HTMLInputElement>('input[name="mod-report-why"][value="name"]').checked).toBe(true);
+    expect(seen('#mod-report-dialog')).toContain(DIALOG_TEXT.reportName);
+    expect(find<HTMLButtonElement>('#btn-mod-report-dialog-send').disabled).toBe(false);
+    submit('mod-report-dialog');
+    expect((await done(ended))?.ok).toBe(true);
+    expect(reports()).toEqual([expect.objectContaining({ k: 'name', why: 'name', tgt: 'bob', q: 'Bob' })]);
+  });
+
   it('says "too late" in the dialog when newer messages have taken its place, and a note that is too long', async () => {
     poster(server, 'bob', 'Bob');
     server.put(stored(503, 'cat', 'Cat', 'newer'));

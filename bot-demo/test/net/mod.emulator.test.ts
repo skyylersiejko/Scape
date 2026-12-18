@@ -238,6 +238,9 @@ describe.skipIf(!DB_HOST)(`moderation on the emulator (${PROJECT_ID})`, { timeou
       const of11 = (q: string) => reportUpdate({ by: 'bob1', rates: null, day: utcDay(Date.now()), id: rid(1), k: 'lobby', tgt: 'cat1', why: 'spam', s: 11, q }, database.serverTimestamp(), TEST_RINGS);
       expect(await write(bob, of11('not this'))).toBe('refused');
       expect(await write(bob, of11('newer'))).toBe('allowed');
+      // A name where it is shown, without a message: a profile, a list of players.
+      expect(await fileReport(cat, { k: 'name', by: 'boss1', name: 'Boss1' }, 'name', '', { rings: TEST_RINGS })).toEqual({ ok: true, text: MOD_TEXT.reported });
+      expect((await reports()).filter(({ by }) => by === 'cat1').map(({ k, tgt, q }) => ({ k, tgt, q }))).toEqual([{ k: 'name', tgt: 'boss1', q: 'Boss1' }]);
     });
 
     it('of a private message, by the other player of the thread', async () => {

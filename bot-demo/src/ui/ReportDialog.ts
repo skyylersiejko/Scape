@@ -52,6 +52,7 @@ export const DIALOG_TEXT = {
   reportWhy: 'What is wrong?',
   reportNote: `A note for the moderators (optional, at most ${NOTE_MAX_LEN} characters)`,
   reportPlayer: 'What happened in your match?',
+  reportName: 'A username that should not be one. The moderators see it as it is stored.',
   reportPrivate: "The moderators read your report. The player isn't told who sent it.",
   send: 'Send report',
   muteFor: 'For how long?',
@@ -206,7 +207,7 @@ export function openReportDialog(ctx: OnlineContext, target: ReportTarget, optio
     const gate = el('div', { class: 'mod-gate' });
     const reasons = el('div');
     const form = el('form', { class: 'mod-form', on: { submit: (event) => { event.preventDefault(); void go(); } } },
-      target.k === 'player' ? el('p', { class: 'mod-dim' }, DIALOG_TEXT.reportPlayer) : quote(target.text),
+      target.k === 'player' || target.k === 'name' ? el('p', { class: 'mod-dim' }, target.k === 'player' ? DIALOG_TEXT.reportPlayer : DIALOG_TEXT.reportName) : quote(target.text),
       reasons, note.row, el('p', { class: 'mod-dim' }, DIALOG_TEXT.reportPrivate), buttons(dialog, id, send));
     dialog.fill(gate, form);
 
@@ -225,6 +226,7 @@ export function openReportDialog(ctx: OnlineContext, target: ReportTarget, optio
       form.hidden = blocked !== null && blocked.what !== 'loading';
       const offered = reasonsFor(target, canName());
       if (why !== null && !offered.includes(why)) why = null;
+      if (why === null && offered.length === 1) why = offered[0]; // a name: "Offensive name" is all there is
       reasons.replaceChildren(radios('mod-report-why', DIALOG_TEXT.reportWhy, offered.map((value) => [value, REASON_WORDS[value]] as const), why, (value) => {
         why = value;
         update();
