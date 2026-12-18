@@ -16,6 +16,7 @@ import type { ActResult } from '../net/rate';
 import { dmPair, type Rings } from '../net/social-contract';
 import type { MountedItem } from '../screens/match/chrome';
 import { watchAttention } from './ChatPanel';
+import { dmReportAction } from './ReportDialog';
 import { ChatInput, ChatLog, setText, type LogMessage } from './chat-parts';
 import { el } from './dom';
 import type { MessageAction } from './message-actions';
@@ -54,6 +55,7 @@ export interface DmActions {
 /** Every feature's actions at a private message, in the order of their buttons. One line each, under its feature's comment. */
 export const DM_ACTIONS: readonly DmActions[] = [
   // Reports
+  dmReportAction,
 ];
 
 // ── The thread ────────────────────────────────────────────────────────────────

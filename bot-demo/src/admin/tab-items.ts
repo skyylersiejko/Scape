@@ -5,6 +5,10 @@
 // Export nothing else here. Position comes from each tab's order, not from this list.
 
 // Moderation: reports, mutes, log, switches
+export { reportsTab } from './tabs/ReportsTab';
+export { mutesTab } from './tabs/MutesTab';
+export { logTab } from './tabs/LogTab';
+export { switchesTab } from './tabs/SwitchesTab';
 
 // Disputes
 
