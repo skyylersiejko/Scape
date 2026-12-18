@@ -145,6 +145,11 @@ function openDialog(id: string, title: Child, onClose: () => void): Dialog {
   };
 }
 
+/** Closes every dialog of this file that is open: the staff tab that opened it went, or the role did. */
+export function closeDialogs(): void {
+  for (const close of [...opened.values()]) close();
+}
+
 /** A row of buttons: Cancel, then the one that goes ahead. */
 function buttons(dialog: Dialog, id: string, go: HTMLButtonElement | null): HTMLElement {
   const cancel = el('button', { attrs: { id: `btn-${id}-cancel`, type: 'button' }, on: { click: () => dialog.close() } }, go ? DIALOG_TEXT.cancel : DIALOG_TEXT.close);

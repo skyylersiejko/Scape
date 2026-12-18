@@ -188,13 +188,15 @@ export interface ListSource<T> {
  */
 export class StaffList<T> {
   private readonly listeners = new Set<() => void>();
-  private readonly role: RoleWatch;
+  /** Null until watchRole() has returned: its first answer may come before that. */
+  private readonly role: RoleWatch | null = null;
   private endQuery: (() => void) | null = null;
   private state: ListView<T> = { reading: 'loading', rows: [] };
   private disposed = false;
 
   constructor(private readonly ctx: ModContext, private readonly source: ListSource<T>) {
     this.role = watchRole(ctx, () => this.restart());
+    this.restart();
   }
 
   get view(): ListView<T> {
@@ -203,7 +205,7 @@ export class StaffList<T> {
 
   /** The role as last heard: undefined while unknown. */
   get staffRole(): StaffRole | null | undefined {
-    return this.role.role;
+    return this.role?.role;
   }
 
   /** Calls `listener` after every change of the view. Returns the function that stops it. */
@@ -222,14 +224,15 @@ export class StaffList<T> {
     this.disposed = true;
     this.listeners.clear();
     this.end();
-    this.role.stop();
+    this.role?.stop();
   }
 
   private restart(): void {
     if (this.disposed) return;
     this.end();
-    if (!roleAllows(this.role.role, this.source.minRole)) {
-      this.set({ reading: this.role.role === undefined ? 'loading' : 'gone', rows: [] });
+    const role = this.staffRole;
+    if (!roleAllows(role, this.source.minRole)) {
+      this.set({ reading: role === undefined ? 'loading' : 'gone', rows: [] });
       return;
     }
     this.set({ reading: 'loading', rows: [] });

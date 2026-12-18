@@ -91,3 +91,50 @@
 @media (pointer: coarse) {
   .mod-report-opponent, .mod-choice { min-height: 44px; }
 }
+
+/* ── The staff screen's tabs: Reports, Mutes, Log, Switches (admin/tabs/) ── */
+
+.mod-tab { display: flex; flex-direction: column; gap: 12px; max-width: 960px; font-size: 14px; line-height: 1.5; color: var(--text); }
+.mod-tab h2 { font-size: 13px; line-height: 1.6; }
+.mod-tab h3 { font-size: 11px; line-height: 1.6; color: var(--purple-bright); }
+.mod-tab button { min-height: 44px; font-size: 12px; letter-spacing: 0; text-transform: none; }
+.mod-tab :is(button, a, input):focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.mod-tab-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; }
+.mod-summary { font-size: 13px; color: var(--text-dim); }
+.mod-summary:empty { display: none; }
+.mod-intro { max-width: 70ch; font-size: 13px; color: var(--text-dim); }
+.mod-tab-status { font-size: 14px; overflow-wrap: anywhere; }
+/* Empty, the status lines take no room; they stay in the page, or a screen reader would not announce them. */
+.mod-tab-status:empty { margin-top: -12px; }
+.mod-tab > button { align-self: flex-start; }
+
+.mod-list { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.mod-row {
+  display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px;
+  overflow-wrap: anywhere; background: var(--bg3); border: 1px solid var(--border);
+}
+.mod-row.is-open { border-left: 3px solid var(--gold); }
+.mod-row.is-closed { opacity: 0.8; }
+.mod-row-head { font-size: 12px; color: var(--text-dim); }
+.mod-kind { color: var(--text); }
+.mod-why { color: var(--gold); }
+.mod-who { font-size: 13px; }
+.mod-name { color: var(--purple-bright); }
+.mod-uid { font-size: 11px; color: var(--text-dim); }
+.mod-note { font-size: 13px; }
+.mod-closed { font-size: 13px; color: var(--green); }
+.mod-row-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.mod-row-status { font-size: 13px; color: var(--gold); }
+.mod-row-status:empty { margin-top: -6px; }
+
+.mod-switches { display: flex; flex-direction: column; gap: 12px; }
+.mod-switch { display: flex; flex-direction: column; gap: 6px; padding: 12px; background: var(--bg3); border: 1px solid var(--border); }
+.mod-switch-now { font-size: 13px; color: var(--text-dim); }
+.mod-switch-now strong { font-weight: normal; color: var(--text); }
+.mod-switch-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.mod-switch-buttons button[aria-pressed='true'] { border-color: var(--green); color: var(--green); background: var(--green-dark); cursor: default; }
+.mod-switch-note { max-width: 70ch; padding: 8px 10px; font-size: 13px; color: var(--text); background: #3d2a0066; border-left: 3px solid var(--gold); }
+
+@media (max-width: 720px) {
+  .mod-row, .mod-switch { padding: 10px; }
+}
