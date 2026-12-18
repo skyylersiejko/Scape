@@ -244,9 +244,10 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`accounts in the browser (
       const one = ann.page;
       const two = await reopen(ann);
       const email = newAddress();
-      // A tab that asks ("elsewhere") tries the lock again every 2 s, so it could win it while the
-      // online tab loads again. While that one signs in or out, the other has stepped back ("left"),
-      // which it stays through its own loads, or plays Willow, which needs no lock.
+      // A tab that asks ("elsewhere") tries the lock again every 2 s, so it may have it for a moment
+      // while the online tab loads again, which then takes it back (B5 in test/e2e/p1). Here, while
+      // one tab signs in or out, the other has stepped back ("left"), which it stays through its own
+      // loads, or plays Willow, which needs no lock: so each tab's loads are known.
 
       // One online tab per browser: the second one asks first, and "Use here" takes over.
       await two.goto(`${url}#/lobby`);
