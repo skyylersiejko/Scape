@@ -1,4 +1,5 @@
-/* Online lobby (screens/LobbyScreen.ts) and the match-found banner (screens/MatchFoundBanner.ts).
+/* Online lobby (screens/LobbyScreen.ts), its tabs (ui/BottomTabs.ts) and the match-found banner
+   (screens/MatchFoundBanner.ts).
    Builds on the lobby classes of style.css (.lobby-screen, .lobby-flex-body, .lobby-panel*,
    .lobby-player-row, .lobby-empty, .lobby-matchmaking-*, .lobby-play-btn, .online-dot) and the
    legacy lobby's panel layout. Every rule is scoped to .lobby-online or to the banner's own
@@ -31,9 +32,13 @@
 
 .lobby-online .lobby-flex-body { height: auto; flex: 1; min-height: 0; }
 .lobby-online .lobby-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
-.lobby-online .lobby-panel-header { font-size: 9px; padding: 8px 10px; line-height: 1.4; }
+.lobby-online .lobby-panel-header { font-size: 11px; padding: 8px 10px; line-height: 1.4; }
 .lobby-online .lobby-players-panel { order: -1; width: 280px; }
 .lobby-online .lobby-play-panel { flex: 1; min-height: 0; }
+/* The other tabs' panels, in a column on the right. */
+.lobby-online .lobby-sidebar { flex: 0 0 320px; }
+/* A tab's part of the column lays its panels out as if it were not there. */
+.lobby-online .lobby-tab-section { display: contents; }
 
 /* ── Who is online ──────────────────────────────────────────────────────────── */
 
@@ -73,18 +78,64 @@
 .lobby-online .lobby-opponent-name { display: inline-block; max-width: 100%; color: var(--gold); text-shadow: var(--glow-gold); text-transform: none; }
 .lobby-online .lobby-error-message { max-width: 460px; padding: 10px 14px; font-size: 13px; line-height: 1.5; color: var(--red); background: #1a0008; border: 1px solid var(--red); overflow-wrap: anywhere; }
 
-/* ── Narrow screens: one column that scrolls, Play Online first ─────────────── */
+/* ── Below 900 px: tabs, one section at a time, Play first (retention §6.4) ──── */
+
+.lobby-online .lobby-tabs { display: none; }
+.lobby-online .lobby-off-tab { display: none !important; }
+
+.lobby-online[data-layout='tabs'] .lobby-tabs { display: flex; flex-shrink: 0; background: var(--bg2); border-bottom: 2px solid var(--border); }
+.lobby-tabs-list { display: flex; flex: 1; min-width: 0; }
+.lobby-online .lobby-tab {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 6px;
+  font-size: 13px;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text-dim);
+  background: none;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  box-shadow: none;
+}
+.lobby-online .lobby-tab:hover { transform: none; box-shadow: none; color: var(--text); background: var(--bg3); }
+.lobby-online .lobby-tab:focus-visible { outline: 2px solid var(--cyan); outline-offset: -2px; }
+.lobby-online .lobby-tab[aria-selected='true'] { color: var(--green); background: var(--bg3); border-bottom-color: var(--green); }
+.lobby-online .lobby-tab-extra { display: none; flex: 0 0 auto; padding: 8px 14px; }
+
+.lobby-online[data-layout='tabs'] .lobby-flex-body { flex-direction: column; gap: 10px; padding: 10px; overflow-y: auto; }
+.lobby-online[data-layout='tabs'] .lobby-sidebar { display: contents; }
+.lobby-online[data-layout='tabs'] .lobby-main,
+.lobby-online[data-layout='tabs'] .lobby-play-panel,
+.lobby-online[data-layout='tabs'] .lobby-players-panel { flex: none; }
+.lobby-online[data-layout='tabs'] .lobby-players-panel { order: 0; width: auto; }
+.lobby-online[data-layout='tabs'] .lobby-player-list,
+.lobby-online[data-layout='tabs'] .lobby-matchmaking-area { overflow: visible; }
+
+/* Below 600 px: a bar along the bottom edge, clear of the home indicator, with Me. */
+@media (max-width: 599.98px) {
+  .lobby-online[data-layout='tabs'] .lobby-tabs {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 60;
+    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    border-top: 2px solid var(--border);
+    border-bottom: 0;
+  }
+  .lobby-online .lobby-tab { border-top: 3px solid transparent; border-bottom: 0; }
+  .lobby-online .lobby-tab[aria-selected='true'] { border-top-color: var(--green); }
+  .lobby-online .lobby-tab-extra { display: block; }
+  .lobby-online[data-layout='tabs'] .lobby-flex-body { padding-bottom: calc(60px + env(safe-area-inset-bottom)); }
+}
+
+/* ── Narrow screens: the navbar on two lines, Play Online's buttons one under the other ── */
 
 @media (max-width: 720px) {
   .lobby-online .lobby-navbar { gap: 8px; padding: 8px 10px; }
   .lobby-online .lobby-status { flex-basis: 100%; margin-left: 0; justify-content: flex-start; }
-  .lobby-online .lobby-flex-body { flex-direction: column; gap: 10px; padding: 10px; overflow-y: auto; }
-  .lobby-online .lobby-main,
-  .lobby-online .lobby-play-panel,
-  .lobby-online .lobby-players-panel { flex: none; }
-  .lobby-online .lobby-players-panel { order: 0; width: auto; }
-  .lobby-online .lobby-player-list,
-  .lobby-online .lobby-matchmaking-area { overflow: visible; }
   .lobby-online .lobby-matchmaking-area { padding: 20px 12px; }
   .lobby-online .lobby-matchmaking-title { font-size: 13px; }
   .lobby-online .lobby-matchmaking-elapsed { font-size: 18px; }

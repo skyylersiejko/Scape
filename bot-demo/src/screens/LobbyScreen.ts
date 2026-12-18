@@ -19,21 +19,34 @@
 // rendered as text nodes (ui/dom.ts), never as markup.
 //
 // Every other feature of the lobby (ranked, chat, friends, ...) is a panel of lobby/panels.ts.
+//
+// Layout (retention §6.4): from 900 px wide every section shows at once (who is online on the left,
+// Play in the middle, the other tabs' panels in a column on the right). Below 900 px the sections
+// are tabs, Play | Players | Chat | Friends, Play first (ui/BottomTabs.ts); below 600 px the tabs
+// are a bar along the bottom edge, with Me, which opens the player's own profile. A tab change
+// leaves the queue alone; only leaving the lobby ends a search.
+//
+// Who is online is one of the biggest parts of the monthly download, so the list asks for at most
+// LOBBY_LIST_LIMIT players and listens only while it is on screen: always on a wide screen, and
+// on a narrow one while its tab is open. Each row with a username has the friends' "Add friend"
+// button (ui/friend-actions.ts), disposed with its row.
 
 import '../styles/lobby.css';
 import type { AppScreen, OnlineContext } from '../main';
+import { isUsername } from '../net/contract';
 import type { FirebaseClient } from '../net/firebase';
 import type { Matchmaker, MatchmakingState } from '../net/matchmaking';
 import {
-  ONLINE_QUERY_LIMIT,
   subscribeOnline,
   type OnlineSnapshot,
   type OnlineUser,
   type PresenceStatus,
   type SubscribeOnlineOptions,
 } from '../net/presence';
+import { BottomTabs } from '../ui/BottomTabs';
 import { el } from '../ui/dom';
-import { LobbyPanels, type LobbyPanel } from './lobby/panels';
+import { mountFriendButton } from '../ui/friend-actions';
+import { LOBBY_TABS, LobbyPanels, type LobbyPanel, type LobbyTab } from './lobby/panels';
 
 /** subscribeOnline of net/presence, or a stand-in (tests, the visual harness). */
 export type SubscribeOnline = (
@@ -42,11 +55,16 @@ export type SubscribeOnline = (
   options?: SubscribeOnlineOptions,
 ) => () => void;
 
+/** What the lobby asks of a media query: window.matchMedia's answer, or a stand-in (tests). */
+export type MediaWatch = Pick<MediaQueryList, 'matches' | 'addEventListener' | 'removeEventListener'>;
+
 export interface LobbyScreenOptions {
   /** The live online list. Default: subscribeOnline from net/presence. */
   readonly subscribeOnline?: SubscribeOnline;
-  /** Most players the online list asks for, 1-200. Default ONLINE_QUERY_LIMIT (200). */
+  /** Most players the online list asks for, 1-200. Default LOBBY_LIST_LIMIT (50). */
   readonly onlineLimit?: number;
+  /** Media queries (the narrow layout). Default: window.matchMedia. */
+  readonly matchMedia?: (query: string) => MediaWatch | null;
   /** How long "Opponent found" shows before the match opens. Default PAIRED_DELAY_MS. */
   readonly pairedDelayMs?: number;
   /** With no connection this long after opening, say the servers are unreachable (D2 §5.8). Default 15000 ms. */
@@ -64,6 +82,11 @@ export interface LobbyScreenOptions {
 
 /** How long "Opponent found: <name>" shows in the lobby before the match opens. */
 export const PAIRED_DELAY_MS = 1500;
+/** Most rows the list of who is online shows, and (by default) asks the server for. */
+export const LOBBY_LIST_LIMIT = 50;
+/** Below this width the lobby's sections are tabs (lobby.css has the same width). */
+export const LOBBY_TABS_QUERY = '(max-width: 899.98px)';
+const TAB_LABELS: Readonly<Record<LobbyTab, string>> = { play: 'Play', players: 'Players', chat: 'Chat', friends: 'Friends' };
 const UNREACHABLE_AFTER_MS = 15000;
 const UNREACHABLE_TEXT = 'Servers are full or unreachable; play Willow offline';
 /** Refresh rate of the searching clock; the shown value changes once a second. */
@@ -78,6 +101,12 @@ const STATUS_TEXT: Readonly<Record<PresenceStatus, string>> = {
 
 type PlayView = 'idle' | 'joining' | 'searching' | 'paired' | 'error' | 'active';
 type Connection = 'connecting' | 'connected' | 'unreachable';
+/** Every section at once (wide), or one at a time (tabs, below 900 px). */
+type Layout = 'wide' | 'tabs';
+
+function windowMatchMedia(query: string): MediaWatch | null {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(query) : null;
+}
 
 /** m:ss (h:mm:ss past an hour); negative or invalid input counts as 0. */
 export function formatElapsed(ms: number): string {
@@ -107,6 +136,19 @@ export class LobbyScreen implements AppScreen {
   private readonly cappedEl: HTMLElement;
   private readonly playEl: HTMLElement;
   private readonly panels: LobbyPanels;
+  private readonly tabsBar: BottomTabs<LobbyTab>;
+  /** What each tab shows, as elements of the page (several for a tab with panels in the column). */
+  private readonly sections = new Map<LobbyTab, HTMLElement[]>();
+  private layout: Layout = 'wide';
+  private tab: LobbyTab = 'play';
+  private readonly subscribe: SubscribeOnline;
+  private readonly listLimit: number;
+  /** Stops the online list while it listens; null while it is off screen. */
+  private offOnline: (() => void) | null = null;
+  /** Counts the list's subscriptions, so that a late answer of a stopped one is dropped. */
+  private listToken = 0;
+  /** The "Add friend" buttons of the list's rows, by uid. */
+  private readonly friendButtons = new Map<string, ReturnType<typeof mountFriendButton>>();
   private readonly pairedDelayMs: number;
   private readonly cleanups: Array<() => void> = [];
   private destroyed = false;
@@ -133,6 +175,8 @@ export class LobbyScreen implements AppScreen {
     options: LobbyScreenOptions = {},
   ) {
     this.pairedDelayMs = options.pairedDelayMs ?? PAIRED_DELAY_MS;
+    this.subscribe = options.subscribeOnline ?? subscribeOnline;
+    this.listLimit = options.onlineLimit ?? LOBBY_LIST_LIMIT;
 
     this.dotEl = el('span', { class: 'online-dot is-offline', attrs: { 'aria-hidden': 'true' } });
     this.connectionEl = el('span', { class: 'lobby-connection', attrs: { id: 'lobby-connection' } }, 'Connecting…');
@@ -158,13 +202,13 @@ export class LobbyScreen implements AppScreen {
         ),
       ),
       el('div', { class: 'lobby-flex-body' },
-        el('main', { class: 'lobby-main' },
+        el('main', { class: 'lobby-main', attrs: { id: 'lobby-section-play' } },
           el('section', { class: 'lobby-panel lobby-play-panel', attrs: { 'aria-labelledby': 'lobby-play-heading' } },
             el('h2', { class: 'lobby-panel-header', attrs: { id: 'lobby-play-heading' } }, 'Play Online'),
             this.playEl,
           ),
         ),
-        el('aside', { class: 'lobby-panel lobby-players-panel', attrs: { 'aria-labelledby': 'lobby-players-heading' } },
+        el('aside', { class: 'lobby-panel lobby-players-panel', attrs: { id: 'lobby-section-players', 'aria-labelledby': 'lobby-players-heading' } },
           el('h2', { class: 'lobby-panel-header', attrs: { id: 'lobby-players-heading' } },
             el('span', { class: 'online-dot', attrs: { 'aria-hidden': 'true' } }),
             'Online Players',
@@ -195,21 +239,45 @@ export class LobbyScreen implements AppScreen {
       }));
     }
 
-    // Feature panels: the Play tab's under Play Online, the others in a column on the right.
+    // Feature panels: the Play tab's under Play Online, the others in a column on the right,
+    // one part per tab. A tab without panels (chat, friends) has no tab either.
     this.panels = new LobbyPanels(options.panels ?? [], { ...ctx, mm });
     this.cleanups.push(() => this.panels.dispose());
-    this.root.querySelector('.lobby-main')!.append(...this.panels.mount('play'));
-    const side = this.panels.mount('players', 'chat', 'friends');
-    if (side.length > 0) {
-      this.root.querySelector('.lobby-flex-body')!.append(
-        el('div', { class: 'lobby-sidebar', attrs: { style: 'flex:0 0 320px' } }, side));
+    const main = this.root.querySelector<HTMLElement>('.lobby-main')!;
+    main.append(...this.panels.mount('play'));
+    this.sections.set('play', [main]);
+    this.sections.set('players', [this.root.querySelector<HTMLElement>('.lobby-players-panel')!]);
+    const sidebar = el('div', { class: 'lobby-sidebar' });
+    for (const tab of ['players', 'chat', 'friends'] as const) {
+      const holders = this.panels.mount(tab);
+      if (holders.length === 0) continue;
+      const part = el('div', {
+        class: 'lobby-tab-section',
+        attrs: { id: tab === 'players' ? null : `lobby-section-${tab}`, 'data-lobby-tab': tab },
+      }, holders);
+      sidebar.append(part);
+      this.sections.set(tab, [...(this.sections.get(tab) ?? []), part]);
     }
+    if (sidebar.childElementCount > 0) this.root.querySelector('.lobby-flex-body')!.append(sidebar);
 
-    const subscribe = options.subscribeOnline ?? subscribeOnline;
-    this.cleanups.push(subscribe(ctx.client, (snapshot) => this.renderOnline(snapshot), {
-      limit: options.onlineLimit ?? ONLINE_QUERY_LIMIT,
-      onError: (error) => this.onlineFailed(error),
-    }));
+    this.tabsBar = new BottomTabs<LobbyTab>({
+      tabs: LOBBY_TABS.filter((tab) => this.sections.has(tab))
+        .map((tab) => ({ id: tab, label: TAB_LABELS[tab], controls: `lobby-section-${tab}` })),
+      selected: this.tab,
+      onSelect: (tab) => this.showTab(tab),
+      extra: { id: 'btn-lobby-me', label: 'Me', onClick: () => this.ctx.navigate({ name: 'profile' }) },
+      label: 'Lobby',
+    });
+    this.root.querySelector('.lobby-navbar')!.after(this.tabsBar.el);
+    this.root.dataset.tab = this.tab;
+
+    // The list of who is online listens while it is on screen (syncOnline), and stops with the lobby.
+    this.cleanups.push(() => this.detachOnline());
+    const narrow = (options.matchMedia ?? windowMatchMedia)(LOBBY_TABS_QUERY);
+    const onLayout = () => this.setLayout(narrow?.matches ? 'tabs' : 'wide');
+    narrow?.addEventListener('change', onLayout);
+    this.cleanups.push(() => narrow?.removeEventListener('change', onLayout));
+    onLayout();
 
     const unreachable = setTimeout(() => {
       if (!ctx.presence.isConnected()) this.showConnection('unreachable');
@@ -526,7 +594,84 @@ export class LobbyScreen implements AppScreen {
     this.pairedTimer = null;
   }
 
+  // ── Layout: every section, or tabs ──────────────────────────────────────────
+
+  private setLayout(layout: Layout): void {
+    if (this.destroyed) return;
+    this.layout = layout;
+    this.root.dataset.layout = layout;
+    this.applySections();
+  }
+
+  /** Open a tab (narrow screens). The queue is left alone: a search goes on. */
+  private showTab(tab: LobbyTab): void {
+    if (this.destroyed || !this.sections.has(tab)) return;
+    this.tab = tab;
+    this.tabsBar.select(tab);
+    this.root.dataset.tab = tab;
+    this.applySections();
+  }
+
+  /** Shows what the layout and the open tab say, tells the panels, and starts or stops the list. */
+  private applySections(): void {
+    const tabs = this.layout === 'tabs';
+    for (const [tab, parts] of this.sections) {
+      for (const part of parts) {
+        part.classList.toggle('lobby-off-tab', tabs && tab !== this.tab);
+        if (tabs && part.id === `lobby-section-${tab}`) {
+          part.setAttribute('role', 'tabpanel');
+          if (!part.hasAttribute('aria-labelledby')) part.setAttribute('aria-labelledby', `lobby-tab-${tab}`);
+        } else if (part.getAttribute('role') === 'tabpanel') {
+          part.removeAttribute('role');
+          if (part.getAttribute('aria-labelledby') === `lobby-tab-${tab}`) part.removeAttribute('aria-labelledby');
+        }
+      }
+    }
+    this.panels.show(tabs ? this.tab : null);
+    this.syncOnline();
+  }
+
   // ── Who is online ───────────────────────────────────────────────────────────
+
+  /** The list is on screen: on a wide screen always, on a narrow one while its tab is open. */
+  private listShown(): boolean {
+    return this.layout === 'wide' || this.tab === 'players';
+  }
+
+  private syncOnline(): void {
+    if (this.destroyed) return;
+    if (!this.listShown()) this.detachOnline();
+    else if (this.offOnline === null) this.attachOnline();
+  }
+
+  private attachOnline(): void {
+    const token = ++this.listToken;
+    this.countEl.hidden = false;
+    this.countEl.textContent = '…';
+    this.listEl.replaceChildren(el('div', { class: 'lobby-empty' }, 'Loading players…'));
+    this.offOnline = this.subscribe(this.ctx.client, (snapshot) => {
+      if (token === this.listToken) this.renderOnline(snapshot);
+    }, {
+      limit: this.listLimit,
+      onError: (error) => {
+        if (token === this.listToken) this.onlineFailed(error);
+      },
+    });
+  }
+
+  /** Stops the list (off screen, or the lobby is going): no rows, no buttons, nothing for the panels. */
+  private detachOnline(): void {
+    if (this.offOnline === null) return;
+    const off = this.offOnline;
+    this.offOnline = null;
+    this.listToken += 1;
+    off();
+    this.dropFriendButtons(new Set());
+    this.listEl.replaceChildren();
+    this.countEl.hidden = true;
+    this.cappedEl.hidden = true;
+    if (!this.destroyed) this.panels.setOnline(null);
+  }
 
   private renderOnline(snapshot: OnlineSnapshot): void {
     if (this.destroyed) return;
@@ -534,15 +679,19 @@ export class LobbyScreen implements AppScreen {
     this.countEl.textContent = onlineCountText(snapshot);
     const me = snapshot.users.find((user) => user.uid === this.ctx.uid);
     const others = snapshot.users.filter((user) => user.uid !== this.ctx.uid);
-    const rows = (me ? [me, ...others] : others).map((user) => this.playerRow(user, user === me));
+    const everyone = me ? [me, ...others] : others;
+    const shown = everyone.slice(0, LOBBY_LIST_LIMIT);
+    this.dropFriendButtons(new Set(shown.map((user) => user.uid)));
+    const rows = shown.map((user) => this.playerRow(user, user === me));
     let empty: HTMLElement | null = null;
     if (others.length === 0) {
       empty = el('div', { class: 'lobby-empty', attrs: { id: 'lobby-players-empty' } },
         me ? 'No one else is online right now.' : 'No players online.');
     }
     this.listEl.replaceChildren(...rows, ...(empty ? [empty] : []));
-    this.cappedEl.hidden = !snapshot.capped;
-    this.cappedEl.textContent = snapshot.capped ? `Showing the first ${snapshot.limit} players online.` : '';
+    const cut = snapshot.capped || shown.length < everyone.length;
+    this.cappedEl.hidden = !cut;
+    this.cappedEl.textContent = cut ? `Showing the first ${Math.min(snapshot.limit, LOBBY_LIST_LIMIT)} players online.` : '';
     this.panels.setOnline(snapshot);
   }
 
@@ -556,7 +705,32 @@ export class LobbyScreen implements AppScreen {
           isMe ? el('span', { class: 'lobby-player-you' }, ' (you)') : null),
         el('div', { class: 'lobby-player-status' }, status ? STATUS_TEXT[status] : 'online'),
       ),
+      isMe || !isUsername(user.name) ? null : this.friendButton(user),
     );
+  }
+
+  /** The row's "Add friend" (friends' change 4), kept while the player is in the list. */
+  private friendButton(user: OnlineUser): HTMLElement | null {
+    let button = this.friendButtons.get(user.uid);
+    if (!button) {
+      try {
+        button = mountFriendButton(this.ctx, { uid: user.uid, name: user.name }, { compact: true });
+      } catch (error) {
+        console.warn('[scape] lobby: the friend button could not be made:', error);
+        return null;
+      }
+      this.friendButtons.set(user.uid, button);
+    }
+    return button.el;
+  }
+
+  /** Disposes the friend buttons of everyone not in `keep`. */
+  private dropFriendButtons(keep: ReadonlySet<string>): void {
+    for (const [uid, button] of this.friendButtons) {
+      if (keep.has(uid)) continue;
+      this.friendButtons.delete(uid);
+      button.dispose();
+    }
   }
 
   private onlineFailed(error: Error): void {
@@ -564,6 +738,7 @@ export class LobbyScreen implements AppScreen {
     if (this.destroyed) return;
     this.countEl.hidden = true;
     this.cappedEl.hidden = true;
+    this.dropFriendButtons(new Set());
     this.listEl.replaceChildren(
       el('div', { class: 'lobby-empty lobby-online-error', attrs: { id: 'lobby-players-error' } }, "Couldn't load who is online."));
     this.panels.setOnline(null);

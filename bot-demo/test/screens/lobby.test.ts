@@ -106,11 +106,11 @@ describe('LobbyScreen: idle', () => {
 });
 
 describe('LobbyScreen: who is online', () => {
-  it('subscribes to the online query of this client with the default limit', () => {
+  it('subscribes to the online query of this client with the default limit (50: the list is a big part of the download)', () => {
     const { online, ctx } = setup();
     expect(online.subscriptions).toHaveLength(1);
     expect(online.subscriptions[0].client).toBe(ctx.client);
-    expect(online.subscriptions[0].options?.limit).toBe(200);
+    expect(online.subscriptions[0].options?.limit).toBe(50);
     expect(text('#lobby-players')).toBe('Loading players…');
   });
 
