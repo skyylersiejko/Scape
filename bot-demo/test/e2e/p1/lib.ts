@@ -707,19 +707,6 @@ export function quiet(captures: readonly ConsoleCapture[], allowed: readonly All
   assertNoUnexpectedConsole([...captures], rules);
 }
 
-/**
- * The known finding LOADED_TWICE (reports/integrate.md): a tab that another one took over from, and
- * whose player changed since, loads again for two reasons at once when it opens an online route;
- * the second load ends the first one. Allowed only where a test makes that happen.
- */
-export const LOADED_TWICE: AllowRule = {
-  id: 'loaded-twice',
-  why: 'a tab that was taken over from, and whose player changed since, loads again for both reasons at once (reports/integrate.md)',
-  kind: 'requestfailed',
-  text: /^net::ERR_ABORTED$/,
-  url: /^http:\/\/[^/]+\/bot-demo\/$/,
-};
-
 /** test-results/p1/ for this run. */
 export const RESULTS = join(TEST_RESULTS_DIR, 'p1');
 

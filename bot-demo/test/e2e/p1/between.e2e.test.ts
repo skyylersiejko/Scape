@@ -22,8 +22,8 @@ import { changePlayer, lockFree, type PlayerChange } from './tabs.ts';
  *
  * B1 a search while a ranked result is still open; B2 a reload at every step of a ranked game;
  * B3 a block in the middle of a ranked match; B4 two tabs; B5 signing out in another tab; B6 the
- * lobby chat switched off while people write; B7 a username longer than the space for it (and one
- * called "You"); B8 the clock of one computer an hour ahead.
+ * lobby chat switched off while people write; B7 a username longer than the space for it (and the
+ * name "You", which can't be claimed); B8 the clock of one computer an hour ahead.
  *
  * No console may show a warning or an error. A write the rules refuse is allowed only where the
  * test makes it on purpose, and counted.
