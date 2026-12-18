@@ -52,6 +52,21 @@ export function getGuestName(store: NameStore | null = defaultStore()): string {
   return name;
 }
 
+/**
+ * Gives this browser a new guest name, never the one it had, for its next guest, and returns it.
+ * For Sign out (account.ts): everybody in the lobby saw the old guest name turn into the account's
+ * username, so the guests after it must not show under it. A draw that gives the old name back is
+ * drawn again (at most 100 times, so a source that always gives the same number can't hang the page).
+ */
+export function renewGuestName(store: NameStore | null = defaultStore(), random: () => number = secureRandom): string {
+  const old = readName(store) ?? pageName;
+  let name = generateGuestName(random);
+  for (let draws = 1; name === old && draws < 100; draws += 1) name = generateGuestName(random);
+  pageName = name;
+  writeName(store, name);
+  return name;
+}
+
 function readName(store: NameStore | null): string | null {
   if (!store) return null;
   try {

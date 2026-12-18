@@ -15,7 +15,7 @@ import {
   type AccountProblem,
   type PageAccount,
 } from '../../src/net/account';
-import { GUEST_NAME_STORAGE_KEY } from '../../src/net/auth';
+import { GUEST_NAME_STORAGE_KEY, isGuestName } from '../../src/net/auth';
 import { startPresence } from '../../src/net/presence';
 import { FakeWorld, authError, denied } from './account-fakes';
 import { SERVER_TS, deferred } from './fakes';
@@ -489,6 +489,18 @@ describe('signing in', () => {
       'offline', 'user a1', 'page loads again',
     ]);
     expect(world.value('presence/u1')).toMatchObject({ on: false });
+    expect(store.get(GUEST_NAME_STORAGE_KEY)).toBe('Guest-1234');
+  });
+
+  it('from one account straight to another keeps the guest name: no guest shows in between', async () => {
+    const world = new FakeWorld(verified);
+    world.records.set('owl@test.invalid', { uid: 'a2', password: PASSWORD, verified: true });
+    const { me, log, mm } = await page(world, { ...FOX, ...INBOX });
+    const done = me.signIn('owl@test.invalid', PASSWORD, mm);
+    await settle();
+    await expect(done).resolves.toBeUndefined();
+    expect(log.slice(-2)).toEqual(['user a2', 'page loads again']);
+    expect(store.get(GUEST_NAME_STORAGE_KEY)).toBe('Guest-1234');
   });
 
   it('a wrong password touches nothing: the player stays online and goes on', async () => {
@@ -575,6 +587,15 @@ describe('signing out', () => {
     expect(store.has(ACCOUNT_MARK_KEY)).toBe(false);
   });
 
+  it('gives the browser a new guest name: the lobby saw the old one turn into the username', async () => {
+    const { me, mm } = await page(new FakeWorld(verified), { ...FOX, ...INBOX });
+    const done = me.signOut(mm);
+    await settle();
+    await done;
+    const next = store.get(GUEST_NAME_STORAGE_KEY);
+    expect([isGuestName(next), next === 'Guest-1234']).toEqual([true, false]);
+  });
+
   it('is refused while a match is running, and the account is not forgotten', async () => {
     const { me, log, mm } = await page(new FakeWorld(account), {
       ...FOX, 'active/u1': MID, [`matches/${MID}/meta`]: { a: 'u1', b: 'u2', at: 1 },
@@ -584,6 +605,23 @@ describe('signing out', () => {
     expect(await refused).toBe('match-running');
     expect(log).toEqual([]);
     expect(store.get(ACCOUNT_MARK_KEY)).toBe('1');
+    expect(store.get(GUEST_NAME_STORAGE_KEY)).toBe('Guest-1234');
+  });
+
+  it('refused when the search ends in a match at the last moment keeps the account; the new guest name stays', async () => {
+    const world = new FakeWorld(account);
+    const { me, presence, reload } = await page(world, FOX);
+    const mm = {
+      cancel: async () => {
+        world.put({ 'active/u1': MID, [`matches/${MID}/meta`]: { a: 'u2', b: 'u1', at: 1 } });
+      },
+    };
+    const refused = problem(me.signOut(mm));
+    await settle();
+    expect(await refused).toBe('match-running');
+    expect([world.user?.uid, presence.isConnected(), reload.mock.calls.length, store.get(ACCOUNT_MARK_KEY)]).toEqual(['u1', true, 0, '1']);
+    const next = store.get(GUEST_NAME_STORAGE_KEY);
+    expect([isGuestName(next), next === 'Guest-1234']).toEqual([true, false]);
   });
 
   it('is not for a guest, who could never come back', async () => {
