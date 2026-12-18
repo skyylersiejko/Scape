@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Route } from '../../src/main';
 import { PROTOCOL_VERSION, configPath, presencePath } from '../../src/net/contract';
-import { USE_HERE_KEY, type TabGuard } from '../../src/net/tabLock';
+import { KEEP_KEY, USE_HERE_KEY, type TabGuard } from '../../src/net/tabLock';
 import { FakeChannels, FakeLocks, FakeServer, LAG_MS, tabStorage, type FakeClient } from './tabLock-fakes';
 
 const ME = 'u1';
@@ -636,7 +636,7 @@ describe('a page that another tab took over from loads afresh once, also when it
   }
 
   it('the lobby opened from Willow after the other tab signed out: once, by auth.ts', async () => {
-    const { shell, loads } = await leftBehind();
+    const { shell, pageStorage, loads } = await leftBehind();
     await shell.willow();
     location.hash = '#/willow';
     await wait(0);
@@ -649,6 +649,7 @@ describe('a page that another tab took over from loads afresh once, also when it
     await shell.open();
     await wait(5_000);
     expect(loads()).toEqual([0, 1]);
+    expect(pageStorage.getItem(KEEP_KEY)).toBeNull(); // it was not the online tab
   });
 
   it.each([
@@ -672,5 +673,43 @@ describe('a page that another tab took over from loads afresh once, also when it
     await wait(1_000);
     expect(loads()).toEqual([1, 0]);
     expect(pageStorage.getItem(USE_HERE_KEY)).toBe('1');
+  });
+});
+
+// ── The player signs in or out ────────────────────────────────────────────────
+
+describe('the player signs in or out', () => {
+  /** The page has signed in; auth.ts's loads for a new player go here. */
+  async function signedIn() {
+    const all = await browser();
+    const byAuth = vi.spyOn(window.location, 'reload').mockImplementation(() => {});
+    await all.shell.open();
+    return { ...all, byAuth };
+  }
+
+  it('in this page, the online one: it marks its tab as it loads again, so that its next page stays online', async () => {
+    const { pageStorage, byAuth } = await signedIn();
+    expect(cover()).toBeNull();
+    sdk.userChanged({ uid: 'u9' }); // account.ts has changed the player here
+    expect(byAuth).toHaveBeenCalledTimes(1);
+    expect(Number(pageStorage.getItem(KEEP_KEY))).toBe(Date.now());
+  });
+
+  it('in another tab, while this page asks: it loads again, and marks nothing', async () => {
+    const { shell, tab, pageStorage, byAuth } = await signedIn();
+    await shell.willow(); // the lobby goes, and the connection and the lock after a moment
+    location.hash = '#/willow';
+    await wait(5_000);
+    const other = tab();
+    void other.ask();
+    await wait(LAG_MS);
+    expect(other.state).toBe('here');
+    location.hash = '#/lobby';
+    await shell.open();
+    await wait(1_000);
+    expect(cover()).toBe('elsewhere');
+    sdk.userChanged({ uid: 'u9' }); // the other tab has signed in
+    expect(byAuth).toHaveBeenCalledTimes(1);
+    expect(pageStorage.getItem(KEEP_KEY)).toBeNull();
   });
 });

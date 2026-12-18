@@ -157,6 +157,16 @@ const NEXT_GUEST_WAIT_MS = 1500;
 
 const changed = new WeakSet<FirebaseClient>();
 const endings = new WeakMap<FirebaseClient, () => void>();
+const beforeLoads = new WeakMap<FirebaseClient, () => void>();
+
+/**
+ * Calls `listener` just before this page loads again for a new player (followSignIn, endPlayer),
+ * once. For budget.ts: the online tab, the one the player signs in or out with, marks itself so
+ * that it stays the online one (tabLock.ts keep()).
+ */
+export function beforePlayerReload(client: FirebaseClient, listener: () => void): void {
+  beforeLoads.set(client, listener);
+}
 
 /**
  * True once somebody else is signed in than the player this page was opened for. The page is
@@ -202,6 +212,11 @@ function followSignIn(client: FirebaseClient, uid: string, page: PlayerPage | nu
     if (loading || !page || LOCAL_HASH_RE.test(page.hash()) || !page.visible()) return;
     loading = true;
     database.goOffline(client.db); // the router may have asked for the connection again
+    try {
+      beforeLoads.get(client)?.();
+    } catch (error) {
+      console.warn('[scape] before loading again for the new player:', error); // and it loads all the same
+    }
     page.reload(page.hash().startsWith('#/match/') ? '#/lobby' : page.hash());
   };
   const end = () => {

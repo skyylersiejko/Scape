@@ -16,7 +16,7 @@
 import type { Navigate } from '../main';
 import '../styles/match-status.css';
 import { el } from '../ui/dom';
-import { endPlayer, playerChanged } from './auth';
+import { beforePlayerReload, endPlayer, playerChanged } from './auth';
 import { configOf } from './config';
 import { isConnectionReleased, onlineHolds, retainOnline, type FirebaseClient } from './firebase';
 import { ownPresence } from './presence';
@@ -346,6 +346,8 @@ export function createOnlinePage(options: OnlinePageOptions): OnlinePage {
     async opened(signedIn) {
       session = signedIn;
       const { client, uid, leave } = signedIn;
+      // The tab the player signs in or out with stays the online one through the load that follows.
+      beforePlayerReload(client, () => guard?.keep());
       ownPresence(client)?.onConnectionChange((on) => {
         if (connected && !on) missingSince = Date.now();
         connected = on;

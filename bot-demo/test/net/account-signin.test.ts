@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   GUEST_NAME_STORAGE_KEY,
   USERNAME_WAIT_MS,
+  beforePlayerReload,
   endPlayer,
   ensureGuest,
   playerChanged,
@@ -213,5 +214,25 @@ describe('when the player changes under a page', () => {
     t.emit(ACCOUNT);
     t.show();
     expect(t.reloads).toEqual(['#/lobby']);
+  });
+
+  it('just before it loads again, and only then, it tells budget.ts, once (so the online tab stays so)', async () => {
+    const t = await open('#/willow');
+    const told: number[] = [];
+    beforePlayerReload(t.client, () => told.push(t.reloads.length));
+    t.emit(GUEST);
+    expect(told).toEqual([]); // the game against Willow goes on
+    t.go('#/lobby');
+    t.go('#/friends');
+    expect([told, t.reloads]).toEqual([[0], ['#/lobby']]);
+  });
+
+  it('a listener that fails does not keep the page from loading again', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const t = await open('#/account');
+    beforePlayerReload(t.client, () => { throw new Error('no storage'); });
+    endPlayer(t.client);
+    expect(t.reloads).toEqual(['#/account']);
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 });

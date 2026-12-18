@@ -7,6 +7,8 @@ import { activePath, matchPresencePath, metaPath, presencePath } from '../../src
 import { ownPresence, startPresence } from '../../src/net/presence';
 import {
   ARRIVAL_WAIT_MS,
+  KEEP_KEY,
+  KEEP_MS,
   LEFT_KEY,
   LETTING_GO_MS,
   TAKE_WAIT_MS,
@@ -512,5 +514,142 @@ describe('a tab that was taken over from, loaded again', () => {
     await wait(LAG_MS);
     expect([a2.guard.state, locks.held]).toEqual(['here', true]);
     expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+// ── Signed in or out, loaded again ────────────────────────────────────────────
+
+describe('the tab the player signs in or out with, loaded again', () => {
+  /** Tab A is online, signed in; B has asked meanwhile and was told that another tab is online. */
+  async function withAsking() {
+    const all = browser();
+    const a = all.tab();
+    void a.guard.ask();
+    await wait(LAG_MS);
+    await a.open();
+    const b = all.tab();
+    void b.guard.ask();
+    await wait(TAKE_WAIT_MS + LAG_MS);
+    expect([a.guard.state, b.guard.state]).toEqual(['here', 'elsewhere']);
+    return { ...all, a, b };
+  }
+
+  /** A page is gone: its lock, its connection and its channel with it. */
+  function gone(page: { guard: TabGuard; fake: FakeClient; channel: { close(): void } }): void {
+    page.guard.giveBack();
+    page.fake.client.sdk.database.goOffline(page.fake.client.db);
+    page.channel.close();
+  }
+
+  it("a tab that asks gets the lock while A loads again: A's new page takes it back, and the player's match opens there", async () => {
+    const { tab, server, a, b } = await withAsking();
+    server.rows.set(activePath(ME), MID); // the player of now has a match running
+    server.rows.set(metaPath(MID), { a: ME, b: 'u2' });
+    // The player signs in in A, which loads again (auth.ts) and marks itself as it goes. B asks
+    // again (every 2 s, budget.ts) just before A's old page lets go of the lock, and gets it.
+    a.guard.keep();
+    void b.guard.ask();
+    await wait(LAG_MS);
+    gone(a);
+    await wait(LAG_MS * 2);
+    expect(b.guard.state).toBe('here');
+    await b.open();
+
+    // A's new page asks as any page that is loaded again, and, the lock being B's, takes it back.
+    const a2 = tab(a.storage);
+    void a2.guard.ask();
+    await wait(TAKE_WAIT_MS + LAG_MS * 2);
+    expect([a2.guard.state, b.guard.state]).toEqual(['here', 'left']);
+    await a2.open();
+    await wait(1_000);
+    expect([a2.fake.online, b.fake.online, b.leave.mock.calls.length]).toEqual([true, false, 1]);
+    expect(a2.openMatch).toHaveBeenCalledWith(MID);
+    expect(b.openMatch).not.toHaveBeenCalled();
+    expect(a.storage.getItem(KEEP_KEY)).toBeNull(); // for that load only
+
+    // "Use here" in B still takes over.
+    b.guard.useHere();
+    const b2 = tab(b.storage);
+    void b2.guard.ask();
+    await wait(LAG_MS * 2);
+    expect([a2.guard.state, b2.guard.state]).toEqual(['left', 'here']);
+  });
+
+  it('the other tab loads again as well, and its new page asks first: the same', async () => {
+    const { tab, a, b } = await withAsking();
+    a.guard.keep();
+    b.guard.keep(); // B loads again for the new player too, but it was not the online tab
+    expect([a.storage.getItem(KEEP_KEY) === null, b.storage.getItem(KEEP_KEY)]).toEqual([false, null]);
+    const b2 = tab(b.storage);
+    void b2.guard.ask();
+    await wait(LAG_MS);
+    gone(a);
+    await wait(LAG_MS * 2);
+    expect(b2.guard.state).toBe('here');
+    const a2 = tab(a.storage);
+    void a2.guard.ask();
+    await wait(TAKE_WAIT_MS + LAG_MS * 2);
+    expect([a2.guard.state, b2.guard.state]).toEqual(['here', 'left']);
+  });
+
+  it('alone it takes the lock as any page that is loaded again: nothing is taken over, and nothing waits', async () => {
+    const { tab, server, channels } = browser();
+    const a = tab();
+    void a.guard.ask();
+    await wait(LAG_MS);
+    await a.open();
+    server.rows.set(activePath(ME), MID);
+    server.rows.set(metaPath(MID), { a: ME, b: 'u2' });
+    a.guard.keep();
+    const a2 = tab(a.storage);
+    void a2.guard.ask();
+    await wait(TAKE_WAIT_MS - 100);
+    gone(a); // late, as a page that is loaded again may find its old one
+    await wait(LAG_MS * 2);
+    expect(a2.guard.state).toBe('here');
+    await a2.open();
+    expect(a2.opened).toHaveBeenCalledTimes(1); // at once: there is no other tab to hear from
+    await wait(1_000);
+    expect(a2.openMatch).not.toHaveBeenCalled(); // the lobby offers the match, as before (main.ts)
+    expect(channels.said).toEqual([]); // nobody was told of a takeover
+  });
+
+  it('a mark from a load that never asked is not kept', async () => {
+    const { tab, a, b } = await withAsking();
+    a.guard.keep();
+    gone(a);
+    void b.guard.ask();
+    await wait(LAG_MS * 2);
+    expect(b.guard.state).toBe('here');
+    await wait(KEEP_MS);
+    const a2 = tab(a.storage);
+    void a2.guard.ask();
+    await wait(TAKE_WAIT_MS + LAG_MS * 2);
+    expect([a2.guard.state, b.guard.state]).toEqual(['elsewhere', 'here']);
+  });
+
+  it('without Web Locks, over the channel between the tabs: the same', async () => {
+    const channels = new FakeChannels();
+    const page = (storage: TabStorage) => {
+      const port = channels.port();
+      return createTabGuard({ lock: (onLost) => channelLock(port, onLost), channel: port, reload: () => {}, storage });
+    };
+    const [aStorage, bStorage] = [tabStorage(), tabStorage()];
+    const a = page(aStorage);
+    void a.ask();
+    await wait(TAKE_WAIT_MS + LAG_MS);
+    const b = page(bStorage);
+    void b.ask();
+    await wait(TAKE_WAIT_MS + LAG_MS);
+    expect([a.state, b.state]).toEqual(['here', 'elsewhere']);
+    a.keep();
+    a.giveBack(); // its old page is gone, and answers nobody any more
+    void b.ask();
+    await wait(TAKE_WAIT_MS + LAG_MS);
+    expect(b.state).toBe('here');
+    const a2 = page(aStorage);
+    void a2.ask();
+    await wait(TAKE_WAIT_MS + LAG_MS);
+    expect([a2.state, b.state]).toEqual(['here', 'left']);
   });
 });
