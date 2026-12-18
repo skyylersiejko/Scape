@@ -13,6 +13,7 @@ import { GameClock } from '../match/local/clock';
 import { BOT_UID, EARLY_PHASE_AUTO_MS } from '../match/local/WillowDriver';
 import type { ApplyMode, PlayerWaitKind, WillowDriver, WillowUi } from '../match/local/WillowDriver';
 import { esc } from '../ui/escape';
+import { attachQuestion, questionHtml, type GameQuestion } from '../ui/CardActionSheet';
 const BOT_SP_REWARD = 10;
 const BOT_WIN_LIMIT = 3;
 
@@ -40,6 +41,11 @@ const BOT_USER: User = {
 };
 
 type NavCallback = (screen: string, data?: Record<string, unknown>) => void;
+
+/** The player's main pointer is a finger (a phone or a tablet): no hover, no double-click. */
+function coarsePointer(): boolean {
+  return typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+}
 
 /** The optional third constructor argument. */
 export interface GameScreenOptions {
@@ -146,6 +152,8 @@ export class GameScreen {
   private showBreakpointPicker = false;
   private breakpointHitPhase: string | null = null;
   private gamePaused = false;
+  /** The in-app question on screen (ui/CardActionSheet.ts), or null. */
+  private question: GameQuestion | null = null;
 
   // Ritual popup dismiss timer
   private ritualPopupTimerId: ReturnType<typeof setTimeout> | null = null;
@@ -350,7 +358,8 @@ export class GameScreen {
       || this.showBreakpointPicker
       || this.breakpointHitPhase !== null
       || this.showRitualModal
-      || this.showSettings;
+      || this.showSettings
+      || this.question !== null;
   }
 
   private showRitualPopupToast(msg: string): void {
@@ -640,6 +649,7 @@ export class GameScreen {
     this.showBreakpointPicker = false;
     this.breakpointHitPhase = null;
     this.gamePaused = false;
+    this.question = null;
   }
 
   /**
@@ -800,19 +810,27 @@ export class GameScreen {
       `;
     }).join('');
 
+    // A finger has no double-click: there the Ancient is used from its sheet (touch and hold).
+    const howToUse = coarsePointer()
+      ? 'Touch and hold your Ancient during the game to use its ability. Choose wisely.'
+      : 'Double-click your Ancient during the game to use its ability. Choose wisely.';
     this.container.innerHTML = `
-      <div class="ancient-selection-screen">
+      <div class="ancient-selection-screen${this.online ? ' is-online' : ''}">
         <div class="ancient-selection-header">
           <h1 class="ancient-selection-title">⭐ CHOOSE YOUR ANCIENT ⭐</h1>
           <p class="ancient-selection-subtitle">${this.online && getPlayerState(this.gameState, this.viewerUid).ancient
             ? `Waiting for ${esc(this.opponentName)} to choose…`
-            : 'Double-click your Ancient during the game to use its ability. Choose wisely.'}</p>
+            : howToUse}</p>
+          <button type="button" id="btn-picker-back" class="ancient-selection-back">${this.online ? '← Leave match' : '← Back'}</button>
         </div>
         <div class="ancient-selection-grid">
           ${ancientCards}
         </div>
       </div>
+      ${this.question?.picker ? questionHtml(this.question) : ''}
     `;
+    this.container.querySelector('#btn-picker-back')?.addEventListener('click', () => this.leavePicker());
+    this.attachQuestionListeners();
 
     this.container.querySelectorAll<HTMLElement>('.ancient-select-card').forEach(el => {
       el.addEventListener('click', () => {
@@ -840,7 +858,99 @@ export class GameScreen {
     });
   }
 
+  /**
+   * The picker's way back. Against Willow nothing is lost: straight back to where the game was
+   * started from. Online it leaves a match that goes on without the player, so it asks first.
+   */
+  private leavePicker(): void {
+    if (!this.online) {
+      this.onNav('lobby');
+      return;
+    }
+    const picked = !!getPlayerState(this.gameState, this.viewerUid).ancient;
+    this.ask({
+      title: 'Leave this match?',
+      body: (picked
+        ? 'Once both Ancients are in, staying away loses it.'
+        : 'Without your Ancient it ends as no contest when the time to choose runs out.')
+        + ' Return to match, in the lobby, brings you back.',
+      confirm: 'Leave',
+      cancel: 'Stay',
+      picker: true,
+      onConfirm: () => this.onNav('lobby'),
+    });
+  }
+
+  // ── The in-app question (ui/CardActionSheet.ts) ────────────────────────────
+
+  /** Ask before a move that cannot be undone; the move runs on yes. */
+  private ask(question: GameQuestion): void {
+    this.question = question;
+    this.render();
+  }
+
+  /**
+   * The question's answer. Yes runs its move inside this click, as a click on the board would;
+   * a move that draws the board again has removed the question, any other answer redraws.
+   */
+  private answerQuestion(yes: boolean): void {
+    const question = this.question;
+    this.question = null;
+    if (yes && question) question.onConfirm();
+    if (!this.destroyed && this.container.querySelector('#game-question')) this.render();
+  }
+
+  private attachQuestionListeners(): void {
+    if (!this.question) return;
+    attachQuestion(this.container, () => this.answerQuestion(true), () => this.answerQuestion(false));
+  }
+
+  /** Concede: the settings close and the game ends as the player's loss. */
+  private askConcede(): void {
+    this.ask({
+      title: '🏳 Concede this game?',
+      body: 'This will count as a loss.',
+      confirm: 'Concede',
+      onConfirm: () => {
+        if (this.matchOver(this.gameState)) return;
+        this.showSettings = false;
+        this.driver?.willow.onGameEnd(BOT_UID, BOT_UID);
+        // Master set the winner and rendered, without re-scheduling anything.
+        if (!this.act({ t: 'concede' }, 'commit')) this.render();
+      },
+    });
+  }
+
+  /** Sacrifice the Ancient (any time; the reducer decides). */
+  private askSacrificeAncient(): void {
+    this.ask({
+      title: 'Sacrifice your Ancient?',
+      body: 'This cannot be undone.',
+      confirm: 'Sacrifice',
+      onConfirm: () => { this.act({ t: 'sacrificeAncient' }); },
+    });
+  }
+
+  /** Last Breath may be asked for on the player's own turn, while Willow isn't moving. */
+  private lastBreathOpen(): boolean {
+    return this.gameState.currentTurn === this.viewerUid && !(this.botRunning && !this.waitingOnPlayer);
+  }
+
+  private askLastBreath(): void {
+    if (!this.lastBreathOpen()) return;
+    this.ask({
+      title: '💀 Last Breath',
+      body: 'Exile your entire yard and set WP to 1?',
+      confirm: 'Last Breath',
+      onConfirm: () => {
+        if (this.lastBreathOpen()) this.act({ t: 'lastBreath' });
+      },
+    });
+  }
+
   private renderGame(): void {
+    // A question asked on the picker is about the picker: the board has replaced it.
+    if (this.question?.picker) this.question = null;
     const gs = this.gameState;
     const myUid = this.viewerUid;
     const ps = getPlayerState(gs, myUid);
@@ -1098,6 +1208,7 @@ export class GameScreen {
       ${prompts && this.showBreakpointPicker ? this.buildBreakpointPickerPopup() : ''}
       ${prompts && this.breakpointHitPhase ? this.buildBreakpointHitPopup() : ''}
       ${prompts && this.gamePaused ? this.buildPauseOverlay() : ''}
+      ${prompts && this.question ? questionHtml(this.question) : ''}
 
       <!-- Player WP circle floating over field bottom-center -->
       <div class="my-wp-circle" style="--wp-color:${myWpColor}">
@@ -1109,6 +1220,7 @@ export class GameScreen {
     if (log) log.scrollTop = log.scrollHeight;
 
     this.attachGameListeners();
+    this.attachQuestionListeners();
     this.updateBlockLinesSVG();
     // Repaint the clock into the freshly-built DOM.
     this.updateTimerDisplay();
@@ -1976,14 +2088,7 @@ export class GameScreen {
       this.showSettings = false;
       this.onNav('lobby');
     });
-    this.container.querySelector('#btn-settings-concede')?.addEventListener('click', () => {
-      if (confirm('🏳 Concede this game? This will count as a loss.')) {
-        this.showSettings = false;
-        this.driver?.willow.onGameEnd(BOT_UID, BOT_UID);
-        // Master set the winner and rendered, without re-scheduling anything.
-        if (!this.act({ t: 'concede' }, 'commit')) this.render();
-      }
-    });
+    this.container.querySelector('#btn-settings-concede')?.addEventListener('click', () => this.askConcede());
     this.container.querySelector('#btn-settings-pause')?.addEventListener('click', () => {
       this.gamePaused = !this.gamePaused;
       this.showSettings = false;
@@ -2311,9 +2416,7 @@ export class GameScreen {
       if (def?.isAncient && ps.ancient?.id === cardId) {
         el.addEventListener('contextmenu', (e) => {
           e.preventDefault();
-          if (confirm('Sacrifice your Ancient? This cannot be undone.')) {
-            this.act({ t: 'sacrificeAncient' });
-          }
+          this.askSacrificeAncient();
         });
       }
     });
@@ -2387,12 +2490,7 @@ export class GameScreen {
     });
 
     // Last Breath
-    this.container.querySelector('#btn-last-breath')?.addEventListener('click', () => {
-      if (!isMyTurn || (this.botRunning && !this.waitingOnPlayer)) return;
-      if (confirm('💀 LAST BREATH: Exile your entire yard and set WP to 1?')) {
-        this.act({ t: 'lastBreath' });
-      }
-    });
+    this.container.querySelector('#btn-last-breath')?.addEventListener('click', () => this.askLastBreath());
 
     // Cultivate ritual button
     this.container.querySelector('#btn-ritual-cultivate')?.addEventListener('click', () => {

@@ -1,0 +1,27 @@
+/* The game screen on touch and small screens (p1-mobile; retention §6.3-6.6), and the parts it
+   added for every screen size: the in-app question and the Ancient picker's way back. The lobby's
+   tabs are in lobby.css; the breakpoints of the board itself stay in style.css. */
+
+/* ── The in-app question (ui/CardActionSheet.ts) ─────────────────────────────────────────────── */
+
+.game-question { max-width: 380px; text-align: center; }
+.game-question-title { line-height: 1.6; overflow-wrap: anywhere; }
+.game-question-body { margin: 0 0 16px; font-size: 12px; line-height: 1.5; color: var(--text-dim); }
+.game-question-actions { display: flex; gap: 8px; }
+.game-question-actions button { flex: 1 1 0; min-width: 0; padding: 10px; }
+
+/* ── The Ancient picker's way back ───────────────────────────────────────────────────────────── */
+
+.ancient-selection-back { margin-top: 12px; padding: 6px 14px; font-size: 12px; }
+
+/* Online, on a phone, the match chat's button sits over the top left of the picker (chat.css, slot
+   `result`, 4 px from the top): the picker begins below it. */
+@media (max-width: 720px) {
+  .ancient-selection-screen.is-online { padding-top: calc(56px + env(safe-area-inset-top)); }
+}
+
+/* ── Touch: the size of a fingertip ─────────────────────────────────────────────────────────── */
+
+@media (pointer: coarse) {
+  .ancient-selection-back, .game-question-actions button { min-height: 44px; }
+}
