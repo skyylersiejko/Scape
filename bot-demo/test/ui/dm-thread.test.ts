@@ -7,7 +7,7 @@ import { accountOf } from '../../src/net/account';
 import { DmHeads, READ_STORE_PREFIX } from '../../src/net/dm';
 import { createFriends, type PageFriends } from '../../src/net/friends';
 import { SANCTION_FOREVER } from '../../src/net/social-contract';
-import { HIDDEN_MS } from '../../src/ui/ChatPanel';
+import { HIDDEN_MS, STAFF_NOTICE } from '../../src/ui/ChatPanel';
 import { mountDmThread, type DmActions, type DmThreadOptions, type MountedThread } from '../../src/ui/DmThread';
 import { settle, type FakePage, type FakeServer } from '../net/chat-fakes';
 import { befriend } from '../net/friends-fakes';
@@ -114,6 +114,20 @@ describe('reading and writing', () => {
     ann.press('#btn-dm-log-older');
     await settle();
     expect([ann.texts()!.length, ann.texts()![0], ann.seen('#btn-dm-log-older')]).toEqual([40, 'm1', null]);
+  });
+
+  it('says once, under the friend\'s name, that staff never ask for a password, and it stays where it is', async () => {
+    const ann = await opened(friendsPair());
+    const line = ann.find('#dm-notice');
+    expect(ann.all('.chatbox-notice')).toEqual(['Staff never ask for your password']);
+    expect(ann.find('.dm-bar').nextElementSibling).toBe(line);
+    await ann.send('hello Bob');
+    writes(server, 'bob', 'ann', 2, 'hi Ann');
+    server.put({ 'config/flags/dm': false });
+    await settle();
+    expect([ann.texts(), ann.seen('#dm-gate'), ann.all('.chatbox-notice')])
+      .toEqual([['hello Bob', 'hi Ann'], 'Messages between friends are closed right now', [STAFF_NOTICE]]);
+    expect(ann.find('#dm-notice')).toBe(line);
   });
 
   it('what was typed stays for each friend, also when the thread closes', async () => {
