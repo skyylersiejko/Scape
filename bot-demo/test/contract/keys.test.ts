@@ -48,11 +48,20 @@ describe('usernameKey', () => {
 
   it('reserves the approved names, each with a key of its own', () => {
     expect([...RESERVED_USERNAMES].sort()).toEqual([
-      'admin', 'administrator', 'dev', 'everyone', 'help', 'here', 'mod', 'moderator', 'null', 'official', 'owner', 'player', 'root',
-      'scape', 'scapebot', 'server', 'staff', 'support', 'system', 'undefined', 'willow',
+      'admin', 'administrator', 'bot', 'dev', 'everyone', 'friend', 'help', 'here', 'me', 'mod', 'moderator', 'null', 'official', 'opponent',
+      'owner', 'player', 'root', 'scape', 'scapebot', 'server', 'staff', 'support', 'system', 'undefined', 'willow', 'you',
     ]);
     expect(new Set(RESERVED_USERNAMES.map(usernameKey)).size).toBe(RESERVED_USERNAMES.length);
     for (const name of RESERVED_USERNAMES) expect(usernamePath(usernameKey(name)), name).toMatch(/^usernames\/[a-z]+$/);
+  });
+
+  it("reserves the words the game shows in place of a player's name, and the names that look like them", () => {
+    const reserved = new Set(RESERVED_USERNAMES.map(usernameKey));
+    // "You" (the board, the match chat, the leaderboard), the lobby's "Me", the fallbacks "Opponent"
+    // and "Friend", Willow's "BOT"; a name can't be "Me" (two letters), but "rne" looks like it.
+    for (const name of ['You', 'YOU', 'Y0U', 'rne', 'RNE', 'Opponent', '0pp0nent', 'Friend', 'Frlend', 'FR1END', 'Bot', 'B0T']) {
+      expect(isUsername(name) && reserved.has(usernameKey(name)), name).toBe(true);
+    }
   });
 
   it('isUsername: 3 to 16 letters, digits or _, and nothing that looks like a guest', () => {
