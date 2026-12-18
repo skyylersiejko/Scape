@@ -176,7 +176,8 @@ async function sizeOf(mid: string): Promise<number> {
 // ── The suite ───────────────────────────────────────────────────────────────
 
 describe.skipIf(!DB_HOST)(`the prune command on the emulator (${PROJECT_ID}, real rules)`, { timeout: 60_000 }, () => {
-  const db = emulatorDatabase({ host: DB_HOST, project: PROJECT_ID });
+  // Vitest reads a skipped describe's body too: without an emulator there is no database to build.
+  const db = DB_HOST ? emulatorDatabase({ host: DB_HOST, project: PROJECT_ID }) : (undefined as never);
   const apps: FirebaseApp[] = [];
 
   beforeAll(async () => {
