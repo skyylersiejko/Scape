@@ -48,6 +48,7 @@ import {
   type MuteValue,
   type RankedBanValue,
 } from './social-contract';
+import { EMPTY_TEXT, displayText } from '../ui/sanitize';
 
 // ── The account ───────────────────────────────────────────────────────────────
 
@@ -303,7 +304,15 @@ export function watchMissing(
   };
 }
 
-const reason = (why: string): string => (why.trim() === '' ? '' : ` (${why.trim()})`);
+/**
+ * A sanction's reason in the player's sentence. Staff wrote it, and the rules take any string there,
+ * so it is shown as every other stored text is (SOCIAL.md §6.5): through displayText(), which takes
+ * out what could turn the sentence around. A reason with nothing left to see is no reason.
+ */
+const reason = (why: string): string => {
+  const shown = displayText(why).trim();
+  return shown === EMPTY_TEXT ? '' : ` (${shown})`;
+};
 
 /** A time in the player's own zone: "14:30" today, "18 Dec, 14:30" on another day. */
 function clock(ms: number, now: number): string {

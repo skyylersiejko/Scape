@@ -347,6 +347,20 @@ describe('the ranked ban', () => {
     expect(text(root, '#t100-ban-state')).toBe(T100_TEXT.bannedUntil(timeText(NOON + 86_400_000, Date.now()), 'farming'));
     expect([$(root, '#btn-t100-lift') !== null, $(root, '#btn-t100-ban')]).toEqual([true, null]);
   });
+
+  // Review social, S3: the rules take any string as a ban's reason, so it is shown through displayText().
+  it.each([
+    ['for good, an override (U+202E) at its start', { until: SANCTION_FOREVER, why: '‮farming with alts' }, () => T100_TEXT.bannedForGood('farming with alts')],
+    ['until a date, an isolate (U+2067 … U+2069)', { until: NOON + 86_400_000, why: '⁧farming‏ with alts⁩' },
+      () => T100_TEXT.bannedUntil(timeText(NOON + 86_400_000, Date.now()), 'farming with alts')],
+    ['ended, a reason with nothing to see in it', { until: NOON - 60_000, why: '‮​' }, () => `An earlier ranked ban ended ${timeText(NOON - 60_000, Date.now())}.`],
+    ['for good, no reason at all', { until: SANCTION_FOREVER, why: '' }, () => 'Banned from ranked for good.'],
+  ])('a stored reason is shown as stored text: %s', async (_, row, expected) => {
+    server.put({ 'mod/rb/ann': { ...row, at: NOON - 120_000, log: '-Nlog000000000000999' } });
+    const { root } = await opened();
+    expect(text(root, '#t100-ban-state')).toBe(expected());
+    expect(text(root, '#t100-ban-state')).not.toMatch(/[​-‏‪-‮⁦-⁩]/);
+  });
 });
 
 describe('the role', () => {

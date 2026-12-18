@@ -34,7 +34,7 @@ import { timeText } from '../../net/rate';
 import { NOTE_MAX_LEN, SANCTION_FOREVER, adminPath } from '../../net/social-contract';
 import type { MountedItem } from '../../screens/match/chrome';
 import { el } from '../../ui/dom';
-import { displayText, sendableText } from '../../ui/sanitize';
+import { EMPTY_TEXT, displayText, sendableText } from '../../ui/sanitize';
 import { titleOf } from '../../ui/titles';
 import type { AdminTab, AdminTabContext } from '../registry';
 
@@ -81,8 +81,9 @@ export const T100_TEXT = {
   few: (s: FarmingSigns) => `More than half of the wins come from ${FEW_OPPONENTS} or fewer opponents: ${s.fromFew} of ${s.wins}.`,
   fresh: (s: FarmingSigns) => `More than half of the wins come from opponents with fewer than ${NEW_PLAYER_GAMES} ranked games: ${s.fromNew} of ${s.wins}.`,
   notBanned: 'Not banned from ranked.',
-  bannedUntil: (until: string, why: string) => `Banned from ranked until ${until}. Reason: ${why}`,
-  bannedForGood: (why: string) => `Banned from ranked for good. Reason: ${why}`,
+  // `why` as shownReason() gives it: '' for none.
+  bannedUntil: (until: string, why: string) => `Banned from ranked until ${until}.${why === '' ? '' : ` Reason: ${why}`}`,
+  bannedForGood: (why: string) => `Banned from ranked for good.${why === '' ? '' : ` Reason: ${why}`}`,
   banEnded: (at: string, why: string) => `An earlier ranked ban ended ${at}${why === '' ? '.' : `. Reason: ${why}`}`,
   self: "You can't ban yourself from ranked.",
   boardStays: 'A ban keeps the player out of ranked. Their row stays on the board: no client can delete it, only the console.',
@@ -91,6 +92,15 @@ export const T100_TEXT = {
 } as const;
 
 const minus = (n: number): string => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
+
+/**
+ * A ban's stored reason as it may be shown: through displayText(), as every stored text (SOCIAL.md
+ * §6.5), since the rules take any string there. '' when nothing is left to see.
+ */
+export function shownReason(why: string): string {
+  const shown = displayText(why).trim();
+  return shown === EMPTY_TEXT ? '' : shown;
+}
 
 /** A datetime-local value for `ms`, in the admin's own zone. */
 export function localInput(ms: number): string {
@@ -313,9 +323,10 @@ class Top100View {
   private showBan(row: BoardRow, part: HTMLElement, ban: RankedBan | null, current: () => boolean, said = ''): void {
     const now = this.ctx.serverNow();
     const runs = banRuns(ban, now);
+    const reason = ban === null ? '' : shownReason(ban.why);
     const state = ban === null ? T100_TEXT.notBanned
-      : runs ? (ban.until >= SANCTION_FOREVER ? T100_TEXT.bannedForGood(ban.why) : T100_TEXT.bannedUntil(whenText(ban.until, Date.now()), ban.why))
-      : T100_TEXT.banEnded(whenText(ban.until, Date.now()), ban.why);
+      : runs ? (ban.until >= SANCTION_FOREVER ? T100_TEXT.bannedForGood(reason) : T100_TEXT.bannedUntil(whenText(ban.until, Date.now()), reason))
+      : T100_TEXT.banEnded(whenText(ban.until, Date.now()), reason);
     const result = el('p', { class: 't100-result', attrs: { id: 't100-ban-result', role: 'status' } }, said);
     const why = el('input', {
       class: 't100-input',
