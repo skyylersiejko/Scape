@@ -55,9 +55,9 @@ measured; the TLS handshake of a new connection (about 5 KB) is an estimate.
 
 | Hosting (the web page itself) | Size |
 |---|---|
-| A first visit to the lobby | 251 KB compressed (838 KB unpacked; the game's code is 219 KB of it) |
-| Card pictures in a player's first match | about 320 KB; later matches about 80 KB of new cards; all 39 cards 1.5 MB |
-| First visits a day that fit in the free 360 MB | about 600 (page plus a first match). The desktop app uses none |
+| A first visit to the lobby | 441 KB compressed (1.1 MB unpacked), measured again on 18 Dec 2026: the game's two fonts are 161 KB of it and come compressed already. Before the fonts shipped with the game it was 251 KB (838 KB unpacked) |
+| Card pictures in a player's first match | about 360 KB; later matches about 87 KB of new cards; all 39 cards 1.5 MB |
+| First visits a day that fit in the free 360 MB | about 450 (page plus a first match; about 600 before the fonts shipped with the game). The desktop app uses none |
 
 ## The month, at 20, 50 and 100 players online
 
@@ -346,9 +346,7 @@ Once, before players come, in this order:
 - The 100-connection limit, the "servers full" cover and the real Hosting traffic were not tried.
 - The prune's `--live` option has never been run, and whether the database accepts the token of
   `gcloud auth print-access-token` is not tested.
-- The page was measured without its web fonts, which then came from Google's font service. The
-  game now ships its two fonts itself (about 160 KB together before compression), so a visit
-  downloads up to that much more from Hosting than measured.
+- The page's first visit was measured again on 18 Dec 2026 with the game's own fonts (the Hosting table above); the database figures were not measured again for them, as fonts come from Hosting only.
 - The matches were played by the game's own scripted player on both sides, quickly. People may
   play longer matches; the bytes depend on the number of actions, not on the minutes.
 
