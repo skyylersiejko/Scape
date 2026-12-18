@@ -110,6 +110,18 @@ describe('nextSetupDeadline', () => {
     expect(nextSetupDeadline(META, setup, B, L, false)).toBeNull();
   });
 
+  it('noancient in a ranked match: a forfeit claim that I win, at the same time', () => {
+    const setup: MatchSetup = {
+      c: { [A]: c(META.at + 100), [B]: c(META.at + 200) },
+      r: { [A]: r(META.at + 700), [B]: r(META.at + 300) },
+      anc: { [A]: { d: 'misty_isle', at: META.at + 800 } },
+    };
+    const ranked = { ...META, mode: 'ranked' as const };
+    expect(nextSetupDeadline(ranked, setup, A, L, false)).toEqual({ deadline: { kind: 'claim', why: 'noancient' }, at: META.at + 700 + L.ancientMs });
+    expect(nextSetupDeadline(ranked, setup, B, L, false)).toBeNull();
+    expect(nextSetupDeadline({ ...META, mode: 'casual' }, setup, A, L, false)?.deadline).toEqual({ kind: 'void', why: 'noancient' });
+  });
+
   it('nothing once the start marker exists, before my own step, or with both picks', () => {
     const picked: MatchSetup = {
       c: { [A]: c(1), [B]: c(2) },

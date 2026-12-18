@@ -26,6 +26,7 @@ test/e2e/
   social/chat/              online, two browsers: the lobby chat and the chat in a match
   social/friends/          online, two browsers: friends, requests, private messages and a block; what 20 friends cost to download
   ranked-queue/             ranked from the lobby: two accounts, one match, the stakes on both screens
+  ranked-result/           ranked results in two browsers: a concede with the ok and the apply, a cheat disputed with its counters, a sore loser outwaited
   reconnect/                online, two browsers: offline in a match, a second tab, a restart, the lobby's covers
   leaderboard/              the board and the staff's Top 100 tab: three placed players, one in placement, a ban and its lifting
   profile/                  the SP pill and the profiles after ranked games: your own, an opponent's from a game row, one from the board, nobody, no connection
@@ -47,6 +48,7 @@ Run from `bot-demo/`. On the shared Mac, put `nice -n 19` in front of each.
 | `npm run test:e2e:window` | Online, two browsers: a player who acts just before every deadline loses the rest of the turn (needs the emulators) |
 | `npm run test:e2e:chat` | Online, two browsers: the lobby chat and the chat in a match (needs the emulators) |
 | `npm run test:e2e:ranked` | Ranked from the lobby: two accounts made in the app get one match, each screen with its own stakes; the panel checked and photographed at 1280x800 and 390x844 (needs the emulators) |
+| `npm run test:e2e:ranked-result` | Online, two browsers on the short e2e limits: a ranked concede confirmed with the apply, a cheat disputed with its record and counters, a sore loser outwaited until the apply (needs the emulators) |
 | `npm run test:e2e:reconnect` | Online, two browsers: 10 s offline in a match, a second tab that takes the match over, the waiting match after a restart, the lobby's covers; screenshots at 1280x800 and 390x844 (needs the emulators) |
 | `npm run test:e2e:leaderboard` | The leaderboard and the Top 100 tab in one browser: places and the own row, a full board, the warnings, a ranked ban and its lifting; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
 | `npm run test:e2e:friends` | Online, two browsers: a request, accepted; online status; private messages; a block; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
@@ -79,7 +81,7 @@ plain `node test/e2e/sp/golden.ts`.
 | `E2E_HEADED` | unset | `1` shows the browser window (debugging only). |
 | `E2E_SEED` | unset | Seed for `golden.ts record` / `play` when `--seed` is not given. |
 | `GOLDEN_FILE` | `test/e2e/sp/golden/willow.json` | Golden file for `golden.ts` (absolute, or relative to `bot-demo/`). Same as `--file`. |
-| `E2E_MP_PROJECT`, `E2E_MP_SHORT_PROJECT`, `E2E_INTEGRATE_PROJECT`, `E2E_ACCOUNTS_PROJECT`, `E2E_AUTOPASS_PROJECT`, `E2E_WINDOW_PROJECT`, `E2E_CHAT_PROJECT`, `E2E_RANKED_PROJECT`, `E2E_RECONNECT_PROJECT`, `E2E_LEADERBOARD_PROJECT`, `E2E_FRIENDS_PROJECT`, `E2E_PROFILE_PROJECT` | see [Online (two browsers)](#online-two-browsers) | The project, and so the database namespace, of each online script. |
+| `E2E_MP_PROJECT`, `E2E_MP_SHORT_PROJECT`, `E2E_INTEGRATE_PROJECT`, `E2E_ACCOUNTS_PROJECT`, `E2E_AUTOPASS_PROJECT`, `E2E_WINDOW_PROJECT`, `E2E_CHAT_PROJECT`, `E2E_RANKED_PROJECT`, `E2E_RECONNECT_PROJECT`, `E2E_LEADERBOARD_PROJECT`, `E2E_FRIENDS_PROJECT`, `E2E_PROFILE_PROJECT`, `E2E_RANKED_RESULT_PROJECT` | see [Online (two browsers)](#online-two-browsers) | The project, and so the database namespace, of each online script. |
 
 Example: `E2E_PORT=5224 E2E_SERVER=dist E2E_DIST_NAME=check nice -n 19 npm run golden:check`.
 
@@ -111,6 +113,7 @@ own script:
 | `npm run test:e2e:window` | `window/` | `E2E_WINDOW_PROJECT` (`demo-scape-e2e-window`) | `VITE_FB_LIMITS=e2e`: `E2E_LIMITS`, rules built from them | 5670 |
 | `npm run test:e2e:chat` | `social/chat/` | `E2E_CHAT_PROJECT` (`demo-scape-chat-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5610 |
 | `npm run test:e2e:ranked` | `ranked-queue/` | `E2E_RANKED_PROJECT` (`demo-scape-ranked-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5650 |
+| `npm run test:e2e:ranked-result` | `ranked-result/` | `E2E_RANKED_RESULT_PROJECT` (`demo-scape-ranked-result-e2e`) | `e2e` (short limits) | 5660 |
 | `npm run test:e2e:reconnect` | `reconnect/` | `E2E_RECONNECT_PROJECT` (`demo-scape-reconnect-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5620 (and 5621 for its own server while `main.ts` lacks the lines) |
 | `npm run test:e2e:leaderboard` | `leaderboard/` | `E2E_LEADERBOARD_PROJECT` (`demo-scape-leaderboard-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5680 |
 | `npm run test:e2e:friends` | `social/friends/` | `E2E_FRIENDS_PROJECT` (`demo-scape-friends-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5690 |
