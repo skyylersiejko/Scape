@@ -17,6 +17,7 @@
 import type { Uid } from '../game/actions/types';
 import type { OnlineContext } from '../main';
 import type { MatchId } from '../net/contract';
+import { addFriendAction, blockAction } from './friend-actions';
 
 interface StoredMessage {
   /** The message's number in its chat. */
@@ -102,6 +103,8 @@ export const MESSAGE_ACTIONS: readonly MessageActions[] = [
   // Reports
 
   // Friends: add, block
+  addFriendAction,
+  blockAction,
 
   // Staff: delete, mute
 ];
