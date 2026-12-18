@@ -126,6 +126,35 @@ describe('who wins', () => {
     }
   });
 
+  it('a game played to its end says how it was won, unless it was by life', () => {
+    const cases: Array<[string, string | null, string | null]> = [
+      ['imagination', 'You won by Imagination.', 'Your opponent won by Imagination.'],
+      ['finalBlow', 'You won by a final blow.', 'Your opponent won by a final blow.'],
+      ['landscapes', 'You won with 10 landscapes.', 'Your opponent won with 10 landscapes.'],
+      ['life', null, null],
+      ['win', null, null],
+    ];
+    for (const [endReason, won, lost] of cases) {
+      for (const [winner, says] of [[ME, won], [OPP, lost]] as const) {
+        const { session, close } = mount();
+        session.tip({ ...session.state()!, winner, endReason }, 7, session.head()!);
+        session.end({ ...claim(winner, 'game'), ok: { [winner === ME ? OPP : ME]: T0 } });
+        expect([words(TITLE), words(WHY)], `${endReason}, ${winner}`).toEqual([`${winner === ME ? 'You win' : 'Your opponent wins'}: confirmed`, says]);
+        close();
+      }
+    }
+  });
+
+  it('says nothing of how until this page has the same winner (its game may still be catching up)', () => {
+    const { session } = mount();
+    session.end(claim(ME, 'game'));
+    expect(words(WHY)).toBe("You don't have to wait here.");
+    session.tip({ ...session.state()!, winner: OPP, endReason: 'imagination' }, 7, session.head()!);
+    expect(words(WHY)).toBe("You don't have to wait here.");
+    session.tip({ ...session.state()!, winner: ME, endReason: 'imagination' }, 7, session.head()!);
+    expect(words(WHY)).toBe("You won by Imagination. You don't have to wait here.");
+  });
+
   it('a lost turn clock is said as well, while the result can be disputed', () => {
     const { session } = mount();
     session.end(claim(ME, 'afk'));
@@ -218,11 +247,12 @@ describe('the rating and the SP of a ranked match', () => {
     expect(words(SP)).toBe('SP 30 (+30, first win of the day)');
   });
 
-  it('a placement match moves no rating but counts for SP; at the lowest rating a loss changes nothing', async () => {
+  it('a placement game moves no rating but counts for SP; at the lowest rating a loss changes nothing', async () => {
     const placement = await played(true, { pl: true, change: 0, rating: 1200 });
-    expect(words(RATING)).toBe('Placement match: your rating stays as it is.');
+    // "game", as the stakes line and the lobby say.
+    expect(words(RATING)).toBe('Placement game: your rating stays as it is.');
     await placement.apply();
-    expect(words(RATING)).toBe('Placement match: your rating stays at 1200.');
+    expect(words(RATING)).toBe('Placement game: your rating stays at 1200.');
     expect(words(SP)).toBe('SP 130 (+30, first win of the day)');
     placement.close();
     const floor = await played(false, { change: 0, rating: 100 });

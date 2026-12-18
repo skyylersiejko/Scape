@@ -173,7 +173,7 @@ describe.skipIf(!ENABLED)(`the long story (${PROJECT})`, () => {
       for (const p of [one.winner, one.loser]) {
         const won = p === one.winner;
         expect(await world.ns.rest<RatingRow>(`ratings/${p.uid}`), `${p.name}'s rating`).toMatchObject({ r: 1200, g: 1, w: won ? 1 : 0, l: won ? 0 : 1 });
-        await until(`${p.name}'s result on the match screen`, () => read(p.page, '#match-result-rating'), (now) => now === 'Placement match: your rating stays at 1200.');
+        await until(`${p.name}'s result on the match screen`, () => read(p.page, '#match-result-rating'), (now) => now === 'Placement game: your rating stays at 1200.');
       }
       shots.result1 = await shot(one.winner.page, 'story-06-ranked-result');
 

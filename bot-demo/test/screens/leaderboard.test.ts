@@ -151,6 +151,11 @@ describe('below the board', () => {
     expect(text(root, '#lb-foot')).toBe('Players appear here once they have played 10 ranked games.');
   });
 
+  it('one ranked game is said in the singular', () => {
+    expect(LB_TEXT.joinAfter(1)).toBe('Players appear here once they have played 1 ranked game.');
+    expect(LB_TEXT.joinAfter(2)).toBe('Players appear here once they have played 2 ranked games.');
+  });
+
   it('nobody yet', async () => {
     const { root } = await open();
     expect(text(root, '#lb-status')).toBe('Nobody is on the board yet.');

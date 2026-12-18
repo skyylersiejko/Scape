@@ -28,7 +28,7 @@ export const LB_TEXT = {
   retry: 'Try again',
   once: 'The board can be refreshed once a minute.',
   startsAt: (rating: number) => `Top 100 starts at ${rating}.`,
-  joinAfter: (games: number) => `Players appear here once they have played ${games} ranked games.`,
+  joinAfter: (games: number) => `Players appear here once they have played ${games} ranked ${games === 1 ? 'game' : 'games'}.`,
   join: 'Players appear here once their placement games are over.',
   you: 'You',
   back: 'Back to Lobby',
