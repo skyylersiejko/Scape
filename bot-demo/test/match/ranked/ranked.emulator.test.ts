@@ -254,23 +254,36 @@ describe.skipIf(!DB_HOST)(`ranked results on the emulators (${PROJECT})`, { time
     expect(await rest('rk/pend')).toBeNull();
   });
 
-  it('both apply a concede at once: one apply counts, the other finds it applied', async () => {
+  it("a concede: the winner's ok and the apply in one update; the conceder has nothing left to send", async () => {
     const { mid } = await worked();
-    const { sA, sB, W } = await playing(mid);
+    const { sA, sB, W, P } = await playing(mid);
     // The player who is not to act concedes: the pending one wins.
     const conceder = W;
+    const winner = P;
     expect((await conceder.concede()).ok).toBe(true);
     await until('both applied', () => [sA.rankedResult.kind, sB.rankedResult.kind], (k) => k.every((x) => x === 'applied'), 15_000);
     const m = await readMatch(mid);
-    expect([alice.uid, bob.uid]).toContain(m.result!.applied!.by);
-    expect(m.result!.ok).toBeUndefined(); // final at once: no ok
+    expect(m.result!.claim).toMatchObject({ w: winner.viewerUid, why: 'concede', by: conceder.viewerUid });
+    expect(m.result!.applied).toMatchObject({ w: winner.viewerUid, by: winner.viewerUid, at: m.result!.ok![winner.viewerUid] });
     expect(await rest(`ratings/${alice.uid}`)).toMatchObject({ g: 15, m: mid });
     expect(await rest(`ratings/${bob.uid}`)).toMatchObject({ g: 31, m: mid });
     expect(Object.keys((await rest(`history/${alice.uid}`)) ?? {})).toEqual([mid]);
     expect(await rest('rk/pend')).toBeNull();
-    // The slower one was refused, read again and found it applied.
-    const answers = () => [alice, bob].map((p) => rankedActivity(p.client, mid)).map((a) => (a.applying ? 'running' : a.last)).sort();
-    expect(await until('both answered', answers, (a) => !a.includes('running'))).toEqual(['already', 'applied']);
+    // The conceder never tried: it waits for the ok (or the window), and the ok came with the apply.
+    expect(rankedActivity(player(conceder.viewerUid).client, mid).last).toBeNull();
+  });
+
+  it('both apply at once: one apply counts, the other is refused, reads again and finds it applied', async () => {
+    const { mid } = await worked();
+    await rest(`matches/${mid}/result/claim`, 'PUT', { w: bob.uid, why: 'concede', by: alice.uid, at: TS });
+    const answers = await Promise.all([applyRanked(alice.client, mid, optionsOf(alice)), applyRanked(bob.client, mid, optionsOf(bob))]);
+    expect([...answers].sort()).toEqual(['already', 'applied']);
+    const m = await readMatch(mid);
+    expect([alice.uid, bob.uid]).toContain(m.result!.applied!.by);
+    expect(await rest(`ratings/${alice.uid}`)).toMatchObject({ g: 15, m: mid });
+    expect(await rest(`ratings/${bob.uid}`)).toMatchObject({ g: 31, m: mid });
+    expect(Object.keys((await rest(`history/${bob.uid}`)) ?? {})).toEqual([mid]);
+    expect(await rest('rk/pend')).toBeNull();
   });
 
   it('the rules accept the floor, placement, streaks, the first win of the day and a day that has turned', async () => {
@@ -485,7 +498,8 @@ describe.skipIf(!DB_HOST)(`ranked results on the emulators (${PROJECT})`, { time
     const m = await readMatch(mid);
     expect(m.result!.claim).toMatchObject({ w: alice.uid, why: 'noancient', by: alice.uid });
     expect(m.result!.void).toBeUndefined();
-    expect(m.result!.applied).toMatchObject({ w: alice.uid, da: meta.sa, db: -meta.sa });
+    // A forfeit: its claimer applies at once; the other player would only at the end of the window.
+    expect(m.result!.applied).toMatchObject({ w: alice.uid, da: meta.sa, db: -meta.sa, by: alice.uid });
     expect(sB.outcome).toEqual({ kind: 'final', w: alice.uid, why: 'noancient' });
     expect(await sB.pick('misty_isle')).toMatchObject({ ok: false });
   });

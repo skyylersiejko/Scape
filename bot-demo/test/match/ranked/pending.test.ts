@@ -154,6 +154,26 @@ describe('resolvePending()', () => {
     expect(bob.checks[0].disposed).toBe(true);
   });
 
+  it('a final claim with a match screen open on it: the screen applies it; the resolver once the screen has closed', async () => {
+    const db = fakeDatabase();
+    seed(db, concede(NOON - 9_000));
+    const bob = bobs(db);
+    // A screen that does not apply (autoApply off), so only the resolver could.
+    const screen = new OnlineMatchSession({
+      client: bob.client, mid: MID, uid: B, presence: null, serverNow: () => Date.now(), limits: LIMITS, store: memoryStore(),
+      retain: () => () => {}, digestProvider: null, autoConfirm: false, autoApply: false, logger: quiet,
+    });
+    await screen.start();
+    await after(5_000);
+    expect(bob.resolver.state).toEqual({ kind: 'applying', mid: MID });
+    expect(db.read(`matches/${MID}/result/applied`)).toBeNull();
+    await screen.dispose();
+    await after();
+    expect(db.read(`matches/${MID}/result/applied`)).toMatchObject({ w: B, by: B });
+    expect(bob.resolver.state).toEqual({ kind: 'idle' });
+    bob.resolver.stop();
+  });
+
   it('no claim: playing, for the screen to resume', async () => {
     const db = fakeDatabase();
     seed(db, null);

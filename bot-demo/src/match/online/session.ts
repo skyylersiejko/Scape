@@ -36,7 +36,7 @@ import { retainOnline, type FirebaseClient } from '../../net/firebase';
 import { serverNow as pageServerNow } from '../../net/serverTime';
 import type { PresenceStatus } from '../../net/presence';
 import {
-  ANCIENT_IDS, BUDGET_FREE_ACTIONS, FINAL_AT_ONCE_WHYS, LIMITS, actionKey, actionsPath, activePath, claimPath, headPath,
+  ANCIENT_IDS, BUDGET_FREE_ACTIONS, FORFEIT_WHYS, LIMITS, actionKey, actionsPath, activePath, claimPath, headPath,
   isRankedMeta, isUid, matchPath, matchPresencePath, moveUpdate, okPath, otherPlayer, parseActionKey, pickUpdate,
   presencePath, resultPath, setupPath, startUpdate, voidPath,
   type ClaimWhy, type Limits, type MatchHead, type MatchId, type MatchMeta, type MatchPresenceValue,
@@ -300,6 +300,8 @@ export class OnlineMatchSession {
   private applyAnswer: ApplyAnswer | null = null;
   /** After a 'not-final' answer: not before this server time again. */
   private applyAgainAt = 0;
+  /** A final result this session applies later (server time, see applyDueAt()); 0 when none. */
+  private applyWaitUntil = 0;
   /** onRankedResult() listeners, each with the value it was last called with (as JSON). */
   private readonly rankedListeners = new Set<{ readonly listener: (result: RankedResult) => void; key: string }>();
 
@@ -1252,7 +1254,7 @@ export class OnlineMatchSession {
         if (bad) {
           this.raiseDispute(bad);
         } else if (this.autoConfirm && !result!.ok?.[me] && !this.busy.has('ok') && !this.done.has('ok')) {
-          this.confirm(ranked, claim.why, !!result!.applied);
+          this.confirm(ranked, !!result!.applied);
         }
       } else {
         unchecked = true;
@@ -1279,13 +1281,12 @@ export class OnlineMatchSession {
 
   /**
    * The claimer's opponent agrees with a claim that checked out (CONTRACT.md §6.7 step 2). A
-   * casual match writes ok. A ranked one sends its ok with the whole apply (§6.12 step 2;
-   * confirmRanked() falls back to the ok alone), or the ok alone with autoApply off; a ranked
-   * forfeit or concede needs no ok: it is final at once and each client applies it.
+   * casual match writes ok. A ranked one sends its ok with the whole apply (§6.12 step 2; a
+   * concede too, so that the conceder has nothing left to send; confirmRanked() falls back to
+   * the ok alone), or the ok alone with autoApply off.
    */
-  private confirm(ranked: boolean, why: ClaimWhy, applied: boolean): void {
+  private confirm(ranked: boolean, applied: boolean): void {
     const me = this.viewerUid;
-    if (ranked && (FINAL_AT_ONCE_WHYS as readonly ClaimWhy[]).includes(why)) return;
     if (ranked && this.autoApply) {
       if (applied) return;
       void this.task('ok', async () => {
@@ -1309,7 +1310,12 @@ export class OnlineMatchSession {
    */
   private settleRanked(outcome: Outcome): void {
     const result = this.confirmedResult;
-    if (this.autoApply && outcome.kind === 'final' && !result?.applied && !this.busy.has('ok')) this.applyFinal();
+    this.applyWaitUntil = 0;
+    if (this.autoApply && outcome.kind === 'final' && !result?.applied && !this.busy.has('ok')) {
+      const at = Math.max(this.applyDueAt(result), this.applyAgainAt);
+      if (this.clock() >= at) this.applyFinal();
+      else if (!this.done.has('apply')) this.applyWaitUntil = at;
+    }
     const over = !!result?.applied || !!result?.void || (!!result?.dispute && Object.keys(result.dispute).length > 0);
     if (over && !this.done.has('pend') && !this.busy.has('pend')) {
       void this.task('pend', async () => {
@@ -1318,6 +1324,27 @@ export class OnlineMatchSession {
         await clearPending(this.client, this.mid, { uid: this.viewerUid, logger: this.log });
       });
     }
+  }
+
+  /**
+   * When this client applies a final claim, so that the two pages of a match do not send the
+   * same apply at once (the slower one would be refused): the claimer at once for a forfeit
+   * (its opponent is away, or missed a setup step), else as soon as its opponent's ok is in;
+   * the claimer's opponent once its own ok is written, which normally carries the apply (a
+   * concede's winner included); either of them at claim.at + disputeWindowMs, when the other
+   * one may be gone.
+   */
+  private applyDueAt(result: MatchResult | null): number {
+    const claim = result?.claim;
+    if (!claim || !this._meta) return 0;
+    const me = this.viewerUid;
+    if (claim.by === me) {
+      if ((FORFEIT_WHYS as readonly ClaimWhy[]).includes(claim.why)) return 0;
+      if (result!.ok?.[otherPlayer(this._meta, me)] !== undefined) return 0;
+    } else if (this.done.has('ok')) {
+      return 0;
+    }
+    return (typeof claim.at === 'number' ? claim.at : this.clock()) + this.limits.disputeWindowMs;
   }
 
   /** applyRanked() for this match, once (again after a 'not-final' answer, NOT_FINAL_AGAIN_MS later). */
@@ -1348,8 +1375,8 @@ export class OnlineMatchSession {
   private schedule(): void {
     const now = this.clock();
     if (this.finished) {
-      // A decided match: only a ranked apply that was 'not-final' (this clock ahead of the server's) waits.
-      if (this.applyAgainAt > now && !this.done.has('apply')) this.setWake(this.applyAgainAt);
+      // A decided match: only a ranked apply waits (its time, or a 'not-final' answer: this clock ahead of the server's).
+      if (this.applyWaitUntil > now && !this.done.has('apply')) this.setWake(this.applyWaitUntil);
       return;
     }
     let wake = Number.POSITIVE_INFINITY;
@@ -1383,7 +1410,7 @@ export class OnlineMatchSession {
       const at = nextFinalityAt(meta, this._result, this._presence, now, this.limits);
       if (at !== null) wake = Math.min(wake, at + DEADLINE_MARGIN_MS);
     }
-    if (this.applyAgainAt > now && !this.done.has('apply')) wake = Math.min(wake, this.applyAgainAt);
+    if (this.applyWaitUntil > now && !this.done.has('apply')) wake = Math.min(wake, this.applyWaitUntil);
 
     // A head ahead of the applied log: catch up if the entries do not arrive.
     if (this.current && this._head && this._head.seq > this.applied && this.inFlightSeq === null) {

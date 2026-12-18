@@ -740,6 +740,9 @@ export interface PendingResolver {
  * | the opponent's claim, not final            | replays it in a session, which confirms or disputes; even when active/{me} is gone |
  * | our own claim, not final                   | waits for the ok or claim.at + disputeWindowMs, then applies |
  * | no claim                                   | nothing: the screen resumes it (§6.10)       |
+ *
+ * While a match screen of this page has the match open, that screen's session checks and
+ * applies it, and the resolver waits for it to close.
  */
 export function resolvePending(client: FirebaseClient, options: PendingOptions = {}): PendingResolver {
   const resolved = resolve(client, options);
@@ -907,6 +910,9 @@ export function resolvePending(client: FirebaseClient, options: PendingOptions =
         return;
       }
       setState({ kind: 'applying', mid });
+      // A match screen of this page applies it, when its turn comes (the session knows who
+      // sends first); the resolver does once that screen has closed.
+      if (isMatchOpen(client, mid)) return;
       if (asking.has(mid) || rankedActivity(client, mid).applying || (mine && mine.answer !== 'not-final')) return;
       asking.add(mid);
       void applyRanked(client, mid, options).then((answer) => {
