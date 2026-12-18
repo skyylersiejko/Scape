@@ -18,7 +18,7 @@ import {
   type TabGuard,
   type TabStorage,
 } from '../../src/net/tabLock';
-import { FakeChannels, FakeLocks, FakeServer, LAG_MS, type FakeClient } from './tabLock-fakes';
+import { FakeChannels, FakeLocks, FakeServer, LAG_MS, tabStorage, type FakeClient } from './tabLock-fakes';
 
 const ME = 'u1';
 const MID = '-Nx_9abcdefghijklmno';
@@ -128,17 +128,6 @@ it('a page that is loaded again gets its lock back although the old page lets go
 });
 
 // ── The handover ──────────────────────────────────────────────────────────────
-
-/** A tab's sessionStorage: its own, and still there when that tab is loaded again. */
-function tabStorage(): TabStorage & { readonly kept: Map<string, string> } {
-  const kept = new Map<string, string>();
-  return {
-    kept,
-    getItem: (key) => kept.get(key) ?? null,
-    setItem: (key, value) => void kept.set(key, value),
-    removeItem: (key) => void kept.delete(key),
-  };
-}
 
 /** A browser, its tabs, and the database that the opponent watches. */
 function browser() {

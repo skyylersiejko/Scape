@@ -96,8 +96,8 @@ export interface OnlinePage {
 
 export interface OnlinePageOptions {
   readonly navigate: Navigate;
-  /** Stand-ins for tests. */
-  readonly guard?: () => TabGuard;
+  /** Stand-ins for tests. `guard` is given the page's way of loading itself afresh, for "Use here" in a tab that has left. */
+  readonly guard?: (afresh: () => void) => TabGuard;
   readonly reload?: () => void;
   readonly canReload?: () => Promise<boolean>;
 }
@@ -132,6 +132,8 @@ export function createOnlinePage(options: OnlinePageOptions): OnlinePage {
   let leftRouteAt = 0;
   let askedAt = 0;
   let ticker: ReturnType<typeof setInterval> | null = null;
+  /** afresh() has loaded the page again. */
+  let reloading = false;
 
   const cover = createCover({
     willow: () => navigate({ name: 'willow' }),
@@ -159,6 +161,21 @@ export function createOnlinePage(options: OnlinePageOptions): OnlinePage {
       for (const admit of waiting.splice(0)) admit();
     }
     look();
+  }
+
+  /**
+   * Loads a page that another tab has taken over from afresh, once, however often it is asked: "Use
+   * here" and the next online route may come together. When the player has changed since (another
+   * tab signed in or out), auth.ts loads the page for the new one (endPlayer) and this gives way: a
+   * second load at the same moment would cut the first one off.
+   */
+  function afresh(): void {
+    if (session && playerChanged(session.client)) {
+      endPlayer(session.client);
+    } else if (!reloading) {
+      reloading = true;
+      reload();
+    }
   }
 
   function rest(): void {
@@ -282,7 +299,7 @@ export function createOnlinePage(options: OnlinePageOptions): OnlinePage {
   }
 
   function firstGuard(): TabGuard {
-    const made = (options.guard ?? createTabGuard)();
+    const made = (options.guard ?? ((again) => createTabGuard({ reload: again })))(afresh);
     made.subscribe(() => {
       // Once another tab has taken over, this page keeps its hold for good: firebase.ts opens the
       // connection again for the first hold after the last one, and this one must stay closed.
@@ -297,7 +314,7 @@ export function createOnlinePage(options: OnlinePageOptions): OnlinePage {
     hold() {
       guard ??= firstGuard();
       routes += 1;
-      if (guard.state === 'left') reload(); // a page that another tab has taken over from starts afresh
+      if (guard.state === 'left') afresh(); // a page that another tab has taken over from starts afresh
       if (routes === 1) {
         lastPress = missingSince = Date.now();
         hiddenSince = document.hidden ? Date.now() : null;

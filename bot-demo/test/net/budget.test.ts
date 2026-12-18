@@ -6,8 +6,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Route } from '../../src/main';
 import { PROTOCOL_VERSION, configPath, presencePath } from '../../src/net/contract';
-import type { TabGuard } from '../../src/net/tabLock';
-import { FakeChannels, FakeLocks, FakeServer, LAG_MS, type FakeClient } from './tabLock-fakes';
+import { USE_HERE_KEY, type TabGuard } from '../../src/net/tabLock';
+import { FakeChannels, FakeLocks, FakeServer, LAG_MS, tabStorage, type FakeClient } from './tabLock-fakes';
 
 const ME = 'u1';
 const MID = '-Nx_9abcdefghijklmno';
@@ -113,15 +113,18 @@ async function browser() {
   const cancelSearch = vi.fn();
   const went: Route[] = [];
 
-  const tab = (reloadTab: () => void = () => {}): TabGuard =>
-    createTabGuard({ lock: (onLost) => webLock(locks, onLost), channel: channels.port(), reload: reloadTab });
+  /** Another tab of this browser; each has its own sessionStorage. */
+  const tab = (reloadTab: () => void = () => {}, storage = tabStorage()): TabGuard =>
+    createTabGuard({ lock: (onLost) => webLock(locks, onLost), channel: channels.port(), reload: reloadTab, storage });
+  /** The sessionStorage of the page's own tab. */
+  const pageStorage = tabStorage();
 
   const online = budget.createOnlinePage({
     navigate: (route) => {
       went.push(route);
       if (route.name === 'willow') void shell.willow();
     },
-    guard: () => tab(reload),
+    guard: (afresh) => tab(afresh, pageStorage),
     reload,
     canReload,
   });
@@ -152,7 +155,7 @@ async function browser() {
   };
   cleanup.push(() => shell.release?.());
 
-  return { budget, firebase, shell, server, fake, locks, reload, canReload, cancelSearch, leave, went, tab };
+  return { budget, firebase, shell, server, fake, locks, reload, canReload, cancelSearch, leave, went, tab, pageStorage };
 }
 
 const isOn = (server: FakeServer) => (server.rows.get(ROW) as { on: boolean } | undefined)?.on ?? null;
@@ -608,4 +611,66 @@ it('somebody else has signed in meanwhile: the page loads again instead of going
   await wait(5_000);
   expect(fake.online).toBe(false);
   expect(loadAgain).toHaveBeenCalled();
+});
+
+// ── Loaded afresh, once ───────────────────────────────────────────────────────
+
+describe('a page that another tab took over from loads afresh once, also when its player has changed since', () => {
+  /** The page was online; another tab took over, and this one has handed over and is offline. */
+  async function leftBehind() {
+    const all = await browser();
+    const byAuth = vi.spyOn(window.location, 'reload').mockImplementation(() => {});
+    await all.shell.open();
+    const other = all.tab();
+    void other.ask();
+    await wait(1_000);
+    other.useHere();
+    await wait(LAG_MS);
+    void other.opened({ client: all.server.client('other').client, uid: ME, openMatch: () => {}, leave: () => {} });
+    all.server.clients[1].connect();
+    await wait(1_000);
+    expect([cover(), all.fake.online]).toEqual(['left', false]);
+    /** The page's loads so far: [budget.ts's own, auth.ts's for a new player]. */
+    const loads = () => [all.reload.mock.calls.length, byAuth.mock.calls.length];
+    return { ...all, loads };
+  }
+
+  it('the lobby opened from Willow after the other tab signed out: once, by auth.ts', async () => {
+    const { shell, loads } = await leftBehind();
+    await shell.willow();
+    location.hash = '#/willow';
+    await wait(0);
+    sdk.userChanged(null); // the other tab signs out,
+    await wait(2_000);
+    sdk.userChanged({ uid: 'u9' }); // and is a new guest there
+    await wait(1_000);
+    expect(loads()).toEqual([0, 0]); // the game against Willow goes on
+    location.hash = '#/lobby';
+    await shell.open();
+    await wait(5_000);
+    expect(loads()).toEqual([0, 1]);
+  });
+
+  it.each([
+    ['before', false],
+    ['after', true],
+  ])('"Use here" %s auth.ts has heard of the new player: once, and the page that comes next takes over', async (_when, heard) => {
+    const { pageStorage, loads } = await leftBehind();
+    sdk.userChanged(null); // the other tab signs out
+    if (heard) sdk.userChanged({ uid: 'u9' });
+    $('#btn-online-cover')!.click();
+    if (!heard) sdk.userChanged({ uid: 'u9' });
+    await wait(5_000);
+    expect(loads()).toEqual([0, 1]);
+    expect(pageStorage.getItem(USE_HERE_KEY)).toBe('1');
+  });
+
+  it('with the same player, "Use here" pressed as the next online route opens: once', async () => {
+    const { shell, pageStorage, loads } = await leftBehind();
+    await shell.open();
+    $('#btn-online-cover')!.click();
+    await wait(1_000);
+    expect(loads()).toEqual([1, 0]);
+    expect(pageStorage.getItem(USE_HERE_KEY)).toBe('1');
+  });
 });
