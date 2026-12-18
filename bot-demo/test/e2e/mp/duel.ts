@@ -114,11 +114,18 @@ export function newSeat(name: string, page: () => Page): Seat {
   };
 }
 
+/**
+ * How long a click may wait for its element. Not longer: a click that waits lands on whatever the
+ * board shows next (an automatic pass, the opponent's move), and so answers a decision it never
+ * saw (reports/autopass.md, "Failures on the way"). Given up, the board is looked at again.
+ */
+export const CLICK_MS = 300;
+
 async function perform(page: Page, action: Action): Promise<boolean> {
   try {
     await page.mouse.move(0, 0);
     await clickVisible(page.locator(action.selector), {
-      timeout: 5_000,
+      timeout: CLICK_MS,
       button: action.how === 'rightclick' ? 'right' : 'left',
       clickCount: action.how === 'dblclick' ? 2 : 1,
     });
@@ -189,6 +196,8 @@ export async function playToTheEnd(seats: [Seat, Seat], opts: DuelOptions = {}):
       if (!action) continue;
       seat.tried.add(action.key);
       if (!(await perform(page, action))) {
+        // Nothing was clicked: look at the board again, where the same action may be offered again.
+        seat.tried.delete(action.key);
         seat.missed++;
         continue;
       }
