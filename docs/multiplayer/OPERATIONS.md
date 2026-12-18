@@ -284,8 +284,8 @@ chosen its username.
 2. **Check that it never verified the address.** The game marks a verified address with an entry
    under `em` (Realtime Database, Data) whose value is the account's User UID. The entry's name is
    the address in small letters with every `.` written as `,`; for Gmail also without the dots
-   before the `@` (googlemail.com counts as gmail.com): `Jane.Doe@gmail.com` is
-   `janedoe@gmail,com`. If there is an entry, stop: the address was verified from the player's own
+   before the `@` (googlemail.com counts as gmail.com): `A.Lice@gmail.com` is
+   `alice@gmail,com`. If there is an entry, stop: the address was verified from the player's own
    inbox, so the account may be theirs after all.
 3. Delete that user in Authentication, Users.
 4. Delete or block its username with the four deletes of "Deleting a profile": set
