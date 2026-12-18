@@ -23,7 +23,7 @@ import type { Device } from '../mobile/devices.ts';
 import { devicePlayer } from '../mobile/players.ts';
 import { PROBE_SCRIPT, decideOnline, finalBlowShown, snapshot, stateKey } from '../mp/duel.ts';
 import {
-  AUTH_USER_KEY, Namespace, lobbyPhase, matchRoute, matchView, press, projectFromEnv, sleep, suiteEnabled, text, until,
+  AUTH_USER_KEY, Namespace, lobbyPhase, matchRoute, matchView, press, projectFromEnv, reopen, sleep, suiteEnabled, text, until,
   type Player,
 } from '../mp/harness.ts';
 import { rebuild } from '../mp/replay.ts';
@@ -291,6 +291,26 @@ export async function pairRanked(one: Player, two: Player): Promise<string> {
   await pressAs(one, '#btn-lobby-ranked');
   await until(`${one.name} searching`, () => lobbyPhase(one.page), (phase) => phase === 'searching');
   await pressAs(two, '#btn-lobby-ranked');
+  const mid = (await until(`${one.name} in the match`, () => matchRoute(one.page), (m) => m !== null, 30_000))!;
+  expect(await until(`${two.name} in the match`, () => matchRoute(two.page), (m) => m !== null, 30_000)).toBe(mid);
+  return mid;
+}
+
+/** Back to the match from the start screen ("A match is waiting for you"), in a new tab of the same browser. */
+export async function comeBack(url: string, player: Player): Promise<Page> {
+  const page = await reopen(player);
+  await page.goto(url);
+  await until(`${player.name}: the waiting match`, () => visible(page, '#btn-return-match'), Boolean, 15_000);
+  await pressAs(player, '#btn-return-match');
+  return page;
+}
+
+/** Both in the lobby (guests or not): one presses Play Online, then the other; both on the same match. */
+export async function pairCasual(one: Player, two: Player): Promise<string> {
+  for (const p of [one, two]) await lobbyTab(p, 'play');
+  await pressAs(one, '#btn-lobby-play');
+  await until(`${one.name} searching`, () => lobbyPhase(one.page), (phase) => phase === 'searching');
+  await pressAs(two, '#btn-lobby-play');
   const mid = (await until(`${one.name} in the match`, () => matchRoute(one.page), (m) => m !== null, 30_000))!;
   expect(await until(`${two.name} in the match`, () => matchRoute(two.page), (m) => m !== null, 30_000)).toBe(mid);
   return mid;
