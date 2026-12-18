@@ -1,6 +1,6 @@
 {
   "source": {
-    "when": "2026-12-18T03:23:11.468Z",
+    "when": "2026-12-18T03:33:35.095Z",
     "where": "the emulators, production rules and limits, headless Chrome",
     "matches": 6
   },
@@ -71,5 +71,27 @@
     "buildJsGzip": 238900,
     "cardImages": 1493300
   },
-  "ranked": null
+  "ranked": {
+    "perPlayer": 2509,
+    "okWithApply": {
+      "winner": 3156,
+      "loser": 1861,
+      "winnerPayload": 2460,
+      "loserPayload": 1479
+    },
+    "afterWindow": {
+      "claimer": 3525,
+      "claimerPayload": 2763,
+      "waitedSeconds": 180.016,
+      "duringWait": 0
+    },
+    "start": 8703,
+    "stored": {
+      "history": 115,
+      "ratings": 120,
+      "wallet": 47,
+      "lb": 29,
+      "pair": 44
+    }
+  }
 }

@@ -9,7 +9,10 @@
 //   2. A whole casual match between two guests, both sides played through the UI by the Willow
 //      suite's scripted player to a natural end: each player's bytes by phase, and what the match
 //      leaves in the database.
-//   3. The page itself: a first visit to the lobby on a production build (vite build), per type,
+//   3. A ranked result between two verified accounts: the winner's ok with the whole apply after
+//      a concede, and a claimer's apply after the dispute window when no ok came (the winner's
+//      page muted, as reports/ranked-result.md's E5 does it); the start of a ranked match too.
+//   4. The page itself: a first visit to the lobby on a production build (vite build), per type,
 //      as served and compressed.
 // Not here, measured by their own suites: the leaderboard (reports/leaderboard.md), profiles and
 // the SP panel (reports/profile-sp.md), friends and private messages (reports/friends.md).
@@ -32,8 +35,8 @@ import { E2E_DIST_DIR } from '../e2e/lib/paths';
 import { startServer } from '../e2e/lib/server';
 import { newSeat, playToTheEnd, PROBE_SCRIPT, snapshot, type Seat } from '../e2e/mp/duel';
 import {
-  Namespace, backToLobby, lobbyPhase, matchRoute, openLobby, pickAncients, press, projectFromEnv, sleep, suiteEnabled, text,
-  until, views, type Player,
+  DB_HOST, Namespace, backToLobby, lobbyPhase, matchRoute, matchView, openLobby, pickAncients, press, projectFromEnv, sleep,
+  suiteEnabled, text, until, views, type Player,
 } from '../e2e/mp/harness';
 
 declare module 'vitest' {
@@ -111,7 +114,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the byte probe (${PROJECT
   });
 
   /** A player in a context of its own, its socket recorded; the users it signs up are remembered. */
-  async function newPlayer(name: string, script = false): Promise<{ player: Player; rec: Recorder }> {
+  async function newPlayer(name: string, script = false, routed = false): Promise<{ player: Player; rec: Recorder }> {
     const ctx: E2EContext = await newE2EContext(browser, { determinism: { seed: `budget-${name}` }, clock: false, viewport: { width: 1280, height: 800 } });
     ctx.context.on('response', (res) => {
       if (res.url().includes('accounts:signUp')) void res.json().then(({ localId }: { localId: string }) => uids.add(localId), () => {});
@@ -119,7 +122,8 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the byte probe (${PROJECT
     if (script) await ctx.context.addInitScript(PROBE_SCRIPT);
     const opened = await ctx.newPage(name);
     const rec: Recorder = { frames: [], http: [] };
-    record(opened.page, rec);
+    if (routed) await routeAndRecord(opened.page, name, rec);
+    else record(opened.page, rec);
     opened.page.on('response', (res) => {
       void res.body().then((body) => rec.http.push({ url: res.url(), type: res.request().resourceType(), status: res.status(), bytes: body.length, t: Date.now() }), () => {});
     });
@@ -340,6 +344,152 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the byte probe (${PROJECT
       result: seats.map((x) => x.result),
     };
   }
+
+  /**
+   * The database socket of a ranked player goes through the probe (as in the ranked-result suite):
+   * every frame is recorded here, and while the player is muted its writes (set, update, the
+   * onDisconnect ones) are dropped on the way, so it stays connected and reads but sends nothing.
+   */
+  const muted = new Set<string>();
+  const WRITES = new Set(['p', 'm', 'o', 'om', 'oc', 'on']);
+  const isWrite = (message: string) => {
+    try {
+      const frame = JSON.parse(message) as { t?: string; d?: { a?: string } } | number;
+      return typeof frame === 'object' && frame !== null && frame.t === 'd' && WRITES.has(frame.d?.a ?? '');
+    } catch {
+      return false;
+    }
+  };
+  async function routeAndRecord(page: Page, name: string, rec: Recorder): Promise<void> {
+    let sockets = 0;
+    await page.routeWebSocket((address) => address.host === DB_HOST, (ws) => {
+      const n = sockets++;
+      const server = ws.connectToServer();
+      ws.onMessage((message) => {
+        const body = String(message);
+        if (muted.has(name) && isWrite(body)) return;
+        rec.frames.push({ ws: n, dir: 'out', t: Date.now(), text: body });
+        server.send(message);
+      });
+      server.onMessage((message) => {
+        rec.frames.push({ ws: n, dir: 'in', t: Date.now(), text: String(message) });
+        ws.send(message);
+      });
+    });
+  }
+
+  /** Runs `body` in the page as an async function, with the app's own modules (the URLs the app imports them by). */
+  function inPage<T>(page: Page, body: string): Promise<T> {
+    const base = new URL(url).pathname;
+    const mod = (path: string) => JSON.stringify(`${base}${path}`);
+    return page.evaluate(`(async () => {
+      const ranked = await import(${mod('src/match/online/ranked.ts')});
+      const limits = await import(${mod('src/net/limits.ts')});
+      const time = await import(${mod('src/net/serverTime.ts')});
+      const client = await (await import(${mod('src/net/firebase.ts')})).getFirebase();
+      ${body}
+    })()`) as Promise<T>;
+  }
+
+  /** Settings, Concede, and yes to the confirm dialog (the turn popup closed first: it covers the board). */
+  async function concede(page: Page): Promise<void> {
+    if (await page.$('#btn-turn-popup-okay')) await press(page, '#btn-turn-popup-okay').catch(() => {});
+    await page.waitForSelector('#turn-popup-overlay', { state: 'detached', timeout: 10_000 });
+    await press(page, '#btn-settings');
+    page.once('dialog', (dialog) => void dialog.accept());
+    await press(page, '#btn-settings-concede');
+  }
+
+  it('a ranked result: the ok with the apply, and an apply after the dispute window', async () => {
+    const { player: x, rec: rx } = await newPlayer('rankx', false, true);
+    const { player: y, rec: ry } = await newPlayer('ranky', false, true);
+    const ranked: Record<string, unknown> = {};
+    out.ranked = ranked;
+    const settle = async () => {
+      await sleep(1_000);
+      await quiet(rx);
+      await quiet(ry);
+    };
+    const playRanked = async () => {
+      for (const p of [x, y]) {
+        await until(`${p.name}'s Play Ranked`, () => text(p.page, '#btn-lobby-ranked').catch(() => ''), (t) => t === 'Play Ranked', 30_000);
+      }
+      await settle();
+      const from = Date.now();
+      await press(x.page, '#btn-lobby-ranked');
+      await until(`${x.name} searching`, () => lobbyPhase(x.page), (phase) => phase === 'searching');
+      await press(y.page, '#btn-lobby-ranked');
+      const mid = (await until(`${x.name} in the match`, () => matchRoute(x.page), (m) => m !== null, 30_000))!;
+      await until(`${y.name} in the match`, () => matchRoute(y.page), (m) => m === mid, 30_000);
+      for (const p of [x, y]) await until(`${p.name} at the Ancient picker`, () => matchView(p.page), (v) => v.session === 'picking', 30_000);
+      await pickAncients(x, y, ['nest_of_swarm', 'misty_isle']);
+      await until('both playing', views(x.page, y.page), ([p, q]) => p.session === 'playing' && q.session === 'playing' && !!p.turn, 30_000);
+      await settle();
+      return { mid, from };
+    };
+    try {
+      for (const [p, name] of [[x, 'OpsRankX'], [y, 'OpsRankY']] as const) {
+        await openLobby(p, url);
+        await becomeAccount(p, `${name}${run.slice(-4)}`);
+        // The pending-lock resolver, started the way main.ts is to start it (reports/ranked-result.md).
+        await inPage(p.page, `const me = client.auth.currentUser;
+          window.__pending = ranked.resolvePending(client, { uid: me.uid, serverNow: time.serverNow, limits: limits.onlineLimits() });
+          return window.__pending.state.kind;`);
+      }
+      // CONTRACT §6.12's worked example: both past placement, 70 points apart.
+      await ns.rest('', 'PATCH', JSON.stringify({
+        [`ratings/${x.uid}`]: { r: 1250, g: 14, w: 9, l: 5, st: 2, bs: 4, best: 1262, dd: 0, dn: 0, at: 1 },
+        [`ratings/${y.uid}`]: { r: 1180, g: 30, w: 14, l: 16, st: -1, bs: 3, best: 1240, dd: 0, dn: 0, at: 1 },
+      }));
+
+      // 1. A concede: the winner's page sends its ok with the whole apply.
+      const a = await playRanked();
+      ranked.start = { x: sums(rx, a.from).total, xWire: wire(rx, a.from).total, y: sums(ry, a.from).total, yWire: wire(ry, a.from).total };
+      const fromA = Date.now();
+      await concede(y.page);
+      await until('the apply', () => ns.rest(`matches/${a.mid}/result/applied`), (v) => v !== null, 30_000);
+      for (const p of [x, y]) await until(`${p.name}'s pending lock gone`, () => ns.rest(`rk/pend/${p.uid}`), (v) => v === null, 30_000);
+      await settle();
+      const mA = await ns.match(a.mid);
+      expect(mA.result?.applied).toMatchObject({ w: x.uid, by: x.uid });
+      expect(Object.keys(mA.result?.ok ?? {})).toEqual([x.uid]);
+      ranked.okWithApply = { winner: sums(rx, fromA), winnerWire: wire(rx, fromA).total, loser: sums(ry, fromA), loserWire: wire(ry, fromA).total };
+      const size = async (path: string) => Buffer.byteLength(JSON.stringify(await ns.rest(path)));
+      ranked.stored = {
+        history: await size(`history/${x.uid}/${a.mid}`), ratings: await size(`ratings/${x.uid}`), wallet: await size(`wallet/${x.uid}`),
+        lb: await size(`lb/S1/${x.uid}`), pair: await size(`rk/pair/${x.uid}/${y.uid}`),
+      };
+
+      // 2. The winner's page is muted before the loser concedes: no ok comes, and the claimer
+      //    applies once claim.at + disputeWindowMs has passed.
+      for (const p of [x, y]) await press(p.page, '#btn-back-lobby');
+      const b = await playRanked();
+      muted.add(x.name);
+      const fromB = Date.now();
+      await concede(y.page);
+      const claim = (await until('the claim', () => ns.rest<{ at: number } | null>(`matches/${b.mid}/result/claim`), (v) => !!v, 30_000))!;
+      await sleep(Math.max(0, claim.at + LIMITS.disputeWindowMs - Date.now() - 5_000));
+      const applied = (await until('the apply after the window', () => ns.rest<{ at: number; by: string } | null>(`matches/${b.mid}/result/applied`),
+        (v) => !!v, 60_000))!;
+      expect(applied.by).toBe(y.uid);
+      expect(applied.at - claim.at).toBeGreaterThanOrEqual(LIMITS.disputeWindowMs);
+      expect((await ns.match(b.mid)).result?.ok).toBeUndefined();
+      await until(`${y.name}'s pending lock gone`, () => ns.rest(`rk/pend/${y.uid}`), (v) => v === null, 30_000);
+      await sleep(1_000);
+      await quiet(ry);
+      ranked.afterWindow = {
+        claimer: sums(ry, fromB), claimerWire: wire(ry, fromB).total, waitedSeconds: (applied.at - claim.at) / 1000,
+        duringWait: sums(ry, claim.at + 5_000, applied.at - 1_000).total,
+      };
+    } catch (error) {
+      for (const p of [x, y]) await saveFailureArtifacts(p.page, `budget-${p.name}`, { console: p.captures, error });
+      throw error;
+    } finally {
+      muted.clear();
+      await x.ctx.close();
+      await y.ctx.close();
+    }
+  });
 
   it('the page itself: a first visit to the lobby, built for production', async () => {
     const server = await startServer({ mode: 'dist', port: PORT + 1, distName: 'ops-budget', viteMode: 'emulator' });

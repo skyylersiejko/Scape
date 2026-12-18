@@ -179,7 +179,30 @@ export function distill(b) {
     },
     idlePerHour: r(((b.idle?.in ?? 0) / Math.max(1, b.idle?.seconds ?? 1)) * 3600),
     page: b.page ? pageSummary(b.page) : null,
-    ranked: b.ranked ?? null,
+    ranked: b.ranked ? rankedSummary(b.ranked) : null,
+  };
+}
+
+/**
+ * A ranked result from the probe: what each player downloads from the concede until the apply
+ * has settled (the winner's ok carries the apply), and the claimer's download when no ok came
+ * and it applied after the dispute window.
+ * @param {any} k
+ */
+function rankedSummary(k) {
+  const ok = k.okWithApply ?? {};
+  return {
+    perPlayer: Math.round(avg([ok.winnerWire?.in ?? 0, ok.loserWire?.in ?? 0])),
+    okWithApply: { winner: ok.winnerWire?.in ?? 0, loser: ok.loserWire?.in ?? 0, winnerPayload: ok.winner?.total?.in ?? 0, loserPayload: ok.loser?.total?.in ?? 0 },
+    afterWindow: {
+      claimer: k.afterWindow?.claimerWire?.in ?? 0,
+      claimerPayload: k.afterWindow?.claimer?.total?.in ?? 0,
+      waitedSeconds: k.afterWindow?.waitedSeconds ?? 0,
+      duringWait: k.afterWindow?.duringWait?.in ?? 0,
+    },
+    /** From Play Ranked to both playing, per player (queue, pairing, setup, picks). */
+    start: Math.round(avg([k.start?.xWire?.in ?? 0, k.start?.yWire?.in ?? 0])),
+    stored: k.stored ?? null,
   };
 }
 

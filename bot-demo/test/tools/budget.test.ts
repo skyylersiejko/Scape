@@ -83,6 +83,24 @@ describe('distill: the numbers the model needs from a probe run', () => {
     });
   });
 
+  it('a ranked result: both players after the ok with the apply, the claimer after the window', () => {
+    const ranked = distill({
+      ranked: {
+        start: { xWire: { in: 4_000 }, yWire: { in: 5_000 } },
+        okWithApply: { winner: { total: { in: 2_500 } }, winnerWire: { in: 2_800 }, loser: { total: { in: 1_800 } }, loserWire: { in: 2_000 } },
+        afterWindow: { claimer: { total: { in: 1_500 } }, claimerWire: { in: 1_700 }, waitedSeconds: 180.2, duringWait: { in: 0 } },
+        stored: { history: 150 },
+      },
+    }).ranked;
+    expect(ranked).toEqual({
+      perPlayer: 2_400,
+      okWithApply: { winner: 2_800, loser: 2_000, winnerPayload: 2_500, loserPayload: 1_800 },
+      afterWindow: { claimer: 1_700, claimerPayload: 1_500, waitedSeconds: 180.2, duringWait: 0 },
+      start: 4_500,
+      stored: { history: 150 },
+    });
+  });
+
   it('a run without a part gives zeros, not an exception', () => {
     const empty = distill({});
     expect(empty.match.perPlayer).toBe(0);
@@ -124,7 +142,8 @@ describe('the month', () => {
   });
 
   it('a measured ranked result replaces the estimate', () => {
-    const measured = { ...m, ranked: { perPlayer: 5_000 } };
+    const measured = distill({ ...probeRun, ranked: { okWithApply: { winnerWire: { in: 6_000 }, loserWire: { in: 4_000 } } } });
+    expect(measured.ranked?.perPlayer).toBe(5_000);
     expect(perPlayerHour(measured, 10).rows.base - perPlayerHour(m, 10).rows.base)
       .toBeCloseTo(1.5 * ASSUMPTIONS.rankedShare * (5_000 - wireOf(RANKED_ESTIMATE)), 9);
   });
