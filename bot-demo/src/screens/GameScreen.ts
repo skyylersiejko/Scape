@@ -1319,13 +1319,15 @@ export class GameScreen {
       } else {
         // Pass Priority is always active when shown — every phase change gives each player
         // the opportunity to respond before the phase advances.
+        // End Turn first on the left: never where Pass Priority stands while a window is open
+        // (alone, at the right end), so a second quick press on Pass Priority can't end the turn.
+        leftBtns.push(`<button id="btn-end-turn">⏩ End Turn</button>`);
         leftBtns.push(`<button id="btn-rituals" class="btn-gold">🔮 Rituals</button>`);
         if (ps.yard.length >= 10) {
           leftBtns.push(`<button id="btn-last-breath" class="btn-danger">💀 Last Breath</button>`);
         }
         rightBtns.push(`<button id="btn-pass-priority" class="btn-gold">⚡ Pass Priority</button>`);
         rightBtns.push(`<button id="btn-next-phase" class="btn-green">▶ Next Phase</button>`);
-        rightBtns.push(`<button id="btn-end-turn">⏩ End Turn</button>`);
       }
     }
 
