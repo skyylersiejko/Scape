@@ -1,15 +1,26 @@
-// The game screen's in-app question (p1-mobile; retention §6.5).
+// The game screen's card action sheet and its in-app question (p1-mobile; retention §6.5-6.6).
 //
-// The screen asks before what cannot be undone (conceding, sacrificing the Ancient, Last Breath,
-// leaving a match from the Ancient picker) in its own dialog instead of the browser's confirm():
-// confirm() stops every clock of the page while it is open, looks like the browser rather than the
-// game, and some phones' browsers show it badly or not at all.
+// The sheet: a finger has no right-click, double-click or hover, so touching and holding a card
+// (or tapping one that has no tap action) opens a sheet with what the player may do with that
+// card right now, from legal.ts (legalActionsForCard), plus "Card details". Each item runs the
+// same code of the game screen as the mouse's way to the same move. The mouse keeps its ways and
+// never opens the sheet.
 //
-// Every render replaces the whole board, so the screen keeps what it asks in a field and draws the
-// question with each render, like its other dialogs; this module builds the markup. The move runs
-// in the confirm button's click handler, synchronously, as a move from the board does.
+// The question: the screen asks before what cannot be undone (conceding, sacrificing the Ancient,
+// Last Breath, leaving a match from the Ancient picker) in its own dialog instead of the browser's
+// confirm(): confirm() stops every clock of the page while it is open, looks like the browser
+// rather than the game, and some phones' browsers show it badly.
+//
+// Every render replaces the whole board, so the screen keeps the open sheet and question in its
+// fields and draws them with each render, like its other dialogs; this module builds the markup
+// and reads the gestures. Moves run in the click handlers, synchronously, as clicks on the board do.
+import type { CardInstance } from '../types';
+import type { GameAction } from '../game/actions/types';
+import { CARD_DEFS } from '../game/constants';
 import { esc } from './escape';
 import '../styles/mobile.css';
+
+// ── The question ─────────────────────────────────────────────────────────────────────────────
 
 /** What the screen asks, and what it does on yes. */
 export interface GameQuestion {
@@ -53,8 +64,8 @@ export function questionHtml(q: GameQuestion): string {
 
 /**
  * Wires a drawn question: the confirm button calls `yes`, the cancel button, Escape and a press
- * on the dimmed board around it call `no`. The cancel button takes the focus, so Enter or Space
- * from the keyboard never gives up a game by accident.
+ * on the dimmed board around it call `no`. The cancel button takes the focus, so Enter from the
+ * keyboard never gives up a game by accident.
  */
 export function attachQuestion(root: ParentNode, yes: () => void, no: () => void): void {
   const overlay = root.querySelector<HTMLElement>(`#${QUESTION_IDS.overlay}`);
@@ -70,4 +81,271 @@ export function attachQuestion(root: ParentNode, yes: () => void, no: () => void
     no();
   });
   overlay.querySelector<HTMLElement>(`#${QUESTION_IDS.cancel}`)?.focus();
+}
+
+// ── The sheet ────────────────────────────────────────────────────────────────────────────────
+
+/** The sheet's items (retention §6.6), each the same move as the mouse's way to it. */
+export type SheetItemId =
+  | 'use-ancient' | 'sacrifice-landscape' | 'ritual-add' | 'ritual-remove'
+  | 'attack' | 'no-attack' | 'sacrifice-ancient' | 'details';
+
+export interface SheetItem {
+  readonly id: SheetItemId;
+  readonly label: string;
+}
+
+/**
+ * The items for one of the player's own cards, from its legal actions (legalActionsForCard) in
+ * the order of retention §6.6, then "Card details". Several actions of one kind (Use Ancient
+ * at each target) are one item: the item opens the screen's own way to choose, as a double-click
+ * does. Legal actions without an item of §6.6 (playing, blocking, discarding, the rituals menu)
+ * keep their ways on the board.
+ */
+export function sheetItems(actions: readonly GameAction[]): SheetItem[] {
+  const has = (t: GameAction['t'], on?: boolean) =>
+    actions.some(a => a.t === t && (on === undefined || (a.t === 'declareAttackers' && a.on === on)));
+  const items: SheetItem[] = [];
+  if (has('useAncient')) items.push({ id: 'use-ancient', label: '⭐ Use Ancient' });
+  if (has('sacrificeLandscape')) items.push({ id: 'sacrifice-landscape', label: '🔥 Sacrifice (+1 WP)' });
+  if (has('ritualAdd')) items.push({ id: 'ritual-add', label: '🔮 Add to ritual' });
+  if (has('ritualRemove')) items.push({ id: 'ritual-remove', label: '↩ Return from ritual' });
+  if (has('declareAttackers', true)) items.push({ id: 'attack', label: '⚔ Attack' });
+  if (has('declareAttackers', false)) items.push({ id: 'no-attack', label: "✋ Don't attack" });
+  if (has('sacrificeAncient')) items.push({ id: 'sacrifice-ancient', label: '💀 Sacrifice Ancient' });
+  items.push({ id: 'details', label: 'ℹ Card details' });
+  return items;
+}
+
+/** What the sheet shows: a card, whose it is, its items, and whether its details are open. */
+export interface SheetView {
+  readonly card: CardInstance;
+  readonly mine: boolean;
+  readonly items: readonly SheetItem[];
+  readonly details: boolean;
+}
+
+/** Ids of the sheet's parts, for the screen's listeners and for tests. */
+export const SHEET_IDS = {
+  overlay: 'card-sheet',
+  close: 'btn-sheet-close',
+} as const;
+
+/** The card's kind and numbers in one line: "Being · 3/3 · 🌿2", "Spell · 2 WP". */
+export function cardLine(card: CardInstance): string {
+  const def = CARD_DEFS[card.defId];
+  if (!def) return '';
+  const parts: string[] = [];
+  if (def.isAncient || def.type === 'ancient') parts.push('Ancient');
+  else if (def.type === 'being') parts.push('Being', `${def.power}/${def.toughness}`, `🌿${def.cost}`);
+  else if (def.type === 'spell') parts.push('Spell', `${def.cost} WP`);
+  else parts.push('Landscape');
+  if (def.isFlyer) parts.push('Flyer');
+  if (card.exhausted) parts.push('Exhausted');
+  if (card.counters > 0) parts.push(`Damage ${card.counters}`);
+  return parts.join(' · ');
+}
+
+/**
+ * The sheet as an overlay of the board: at the bottom of a phone's screen, in the middle of a
+ * larger one. Its body scrolls when the screen is low; Close stays in sight.
+ */
+export function sheetHtml(view: SheetView): string {
+  const def = CARD_DEFS[view.card.defId];
+  const name = def?.name ?? view.card.defId;
+  const image = def?.imageUrl
+    ? `<img class="card-sheet-image" src="${esc(def.imageUrl)}" alt="" onerror="this.style.display='none'" />`
+    : '';
+  const details = view.details ? `
+      <div class="card-sheet-details">
+        ${image}
+        <p class="card-sheet-desc">${esc(def?.description ?? '')}</p>
+      </div>` : '';
+  const items = view.items
+    .filter(item => !(view.details && item.id === 'details'))
+    .map(item => `<button type="button" class="card-sheet-item" data-item="${item.id}">${esc(item.label)}</button>`)
+    .join('');
+  return `
+    <div class="overlay card-sheet-overlay" id="${SHEET_IDS.overlay}" data-card="${esc(view.card.id)}">
+      <div class="card-sheet" role="dialog" aria-modal="true" aria-labelledby="card-sheet-title" tabindex="-1">
+        <div class="card-sheet-head">
+          <div class="card-sheet-title" id="card-sheet-title">${esc(name)}${view.mine ? '' : ' <span class="card-sheet-whose">(opponent)</span>'}</div>
+          <div class="card-sheet-line">${esc(cardLine(view.card))}</div>
+        </div>
+        <div class="card-sheet-body">
+          ${details}
+          ${items ? `<div class="card-sheet-items">${items}</div>` : ''}
+        </div>
+        <button type="button" id="${SHEET_IDS.close}" class="card-sheet-close">Close</button>
+      </div>
+    </div>
+  `;
+}
+
+/** A press this soon after the sheet opened is the end of the gesture that opened it, not a choice. */
+export const SHEET_GUARD_MS = 350;
+
+/**
+ * Wires a drawn sheet: an item calls `choose`, Close, Escape and a press beside the sheet call
+ * `close`. Presses within SHEET_GUARD_MS of `openedAt` (on `now`'s clock) are ignored: the second
+ * tap of a double tap lands where the sheet now is.
+ */
+export function attachSheet(
+  root: ParentNode, now: () => number, openedAt: number,
+  choose: (item: SheetItemId) => void, close: () => void,
+): void {
+  const overlay = root.querySelector<HTMLElement>(`#${SHEET_IDS.overlay}`);
+  if (!overlay) return;
+  const settled = () => now() - openedAt >= SHEET_GUARD_MS;
+  overlay.querySelectorAll<HTMLElement>('.card-sheet-item').forEach(button => {
+    button.addEventListener('click', () => {
+      if (settled()) choose(button.dataset.item as SheetItemId);
+    });
+  });
+  overlay.querySelector(`#${SHEET_IDS.close}`)?.addEventListener('click', () => {
+    if (settled()) close();
+  });
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay && settled()) close();
+  });
+  overlay.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    close();
+  });
+}
+
+// ── The gestures ─────────────────────────────────────────────────────────────────────────────
+
+/** Touch and hold this long to open a card's sheet (retention §6.6). */
+export const LONG_PRESS_MS = 450;
+/** A finger that moves farther than this is scrolling, not holding. */
+export const LONG_PRESS_SLOP_PX = 10;
+
+/** The clock gestures are timed with: the screen's GameClock, so they end with its timers. */
+export interface GestureClock {
+  later(fn: () => void, ms: number): ReturnType<typeof setTimeout>;
+  clearLater(id: ReturnType<typeof setTimeout> | null): void;
+}
+
+export interface GestureHandlers {
+  /** A finger held a card still for LONG_PRESS_MS. */
+  longPress(cardId: string): void;
+  /** A finger tapped a card. True when the tap was taken: the click goes no further. */
+  tap(cardId: string): boolean;
+}
+
+/** A card of the board under `target`: not in a dialog, and with an id. */
+function boardCard(target: EventTarget | null): HTMLElement | null {
+  if (!(target instanceof Element)) return null;
+  const card = target.closest<HTMLElement>('.card[data-id]');
+  if (!card || card.closest('.overlay')) return null;
+  return card;
+}
+
+/**
+ * Touch and hold, and a finger's taps, on the cards of a board that is drawn whole at every
+ * render: the listeners sit on the screen's root element, which stays, and look for the card
+ * under the finger when it comes down. Only a finger or a pen starts a long press; a mouse's
+ * clicks, double-clicks, right-clicks and drags pass untouched.
+ *
+ * On a finger the browser's own long-press reactions are taken out: its context menu (Android
+ * fires contextmenu, which the board would take as a right-click: sacrifice) and a drag of a
+ * draggable card (the hand's order and the drops stay the mouse's).
+ */
+export class CardGestures {
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private held: { pointerId: number; x: number; y: number; cardId: string } | null = null;
+  /** The last pointer that came down was a finger or a pen. */
+  private finger = false;
+  /** A long press opened a sheet: the click that may follow its lift is not a tap. */
+  private swallowClick = false;
+  private readonly listeners: Array<[string, EventListener, boolean]>;
+
+  constructor(
+    private readonly root: HTMLElement,
+    private readonly clock: GestureClock,
+    private readonly on: GestureHandlers,
+  ) {
+    this.listeners = [
+      ['pointerdown', (e) => this.down(e as PointerEvent), true],
+      ['pointermove', (e) => this.move(e as PointerEvent), true],
+      ['pointerup', (e) => this.lift(e as PointerEvent), true],
+      ['pointercancel', (e) => this.lift(e as PointerEvent), true],
+      ['click', (e) => this.click(e as MouseEvent), true],
+      ['contextmenu', (e) => this.contextMenu(e as MouseEvent), true],
+      ['dragstart', (e) => this.dragStart(e), true],
+    ];
+    for (const [type, fn, capture] of this.listeners) root.addEventListener(type, fn, capture);
+  }
+
+  /** Stop a long press that is under way (the match ended, or the screen is going). */
+  cancel(): void {
+    this.clock.clearLater(this.timer);
+    this.timer = null;
+    this.held = null;
+  }
+
+  dispose(): void {
+    this.cancel();
+    for (const [type, fn, capture] of this.listeners) this.root.removeEventListener(type, fn, capture);
+  }
+
+  private down(e: PointerEvent): void {
+    this.cancel();
+    this.swallowClick = false;
+    this.finger = e.pointerType === 'touch' || e.pointerType === 'pen';
+    if (!this.finger || !e.isPrimary) return;
+    const card = boardCard(e.target);
+    if (!card) return;
+    this.held = { pointerId: e.pointerId, x: e.clientX, y: e.clientY, cardId: card.dataset.id! };
+    this.timer = this.clock.later(() => {
+      this.timer = null;
+      const held = this.held;
+      this.held = null;
+      if (!held) return;
+      this.swallowClick = true;
+      this.on.longPress(held.cardId);
+    }, LONG_PRESS_MS);
+  }
+
+  private move(e: PointerEvent): void {
+    const held = this.held;
+    if (!held || e.pointerId !== held.pointerId) return;
+    if (Math.hypot(e.clientX - held.x, e.clientY - held.y) > LONG_PRESS_SLOP_PX) this.cancel();
+  }
+
+  private lift(e: PointerEvent): void {
+    if (this.held && e.pointerId === this.held.pointerId) this.cancel();
+  }
+
+  private click(e: MouseEvent): void {
+    if (this.swallowClick) {
+      this.swallowClick = false;
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (!this.finger) return;
+    const card = boardCard(e.target);
+    if (card && this.on.tap(card.dataset.id!)) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }
+
+  private contextMenu(e: MouseEvent): void {
+    // Where the browser says which pointer it was, that decides; elsewhere the last one down.
+    const type = (e as Partial<PointerEvent>).pointerType;
+    const finger = type ? type === 'touch' || type === 'pen' : this.finger;
+    if (!finger) return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
+  private dragStart(e: Event): void {
+    if (!this.finger) return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
 }

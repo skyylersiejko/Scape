@@ -6,6 +6,7 @@ import {
 } from '../game/engine';
 import type { GameAction } from '../game/actions/types';
 import { finalBlowPlan, type FinalBlowPlan } from '../game/finalBlow';
+import { legalActionsForCard } from '../game/legal';
 import { finalBlowStriker, isStarted } from '../game/pending';
 import { LocalBotController } from '../match/LocalBotController';
 import type { ActResult, MatchController, MatchUpdate } from '../match/MatchController';
@@ -13,7 +14,10 @@ import { GameClock } from '../match/local/clock';
 import { BOT_UID, EARLY_PHASE_AUTO_MS } from '../match/local/WillowDriver';
 import type { ApplyMode, PlayerWaitKind, WillowDriver, WillowUi } from '../match/local/WillowDriver';
 import { esc } from '../ui/escape';
-import { attachQuestion, questionHtml, type GameQuestion } from '../ui/CardActionSheet';
+import {
+  CardGestures, attachQuestion, attachSheet, questionHtml, sheetHtml, sheetItems,
+  type GameQuestion, type SheetItemId, type SheetView,
+} from '../ui/CardActionSheet';
 const BOT_SP_REWARD = 10;
 const BOT_WIN_LIMIT = 3;
 
@@ -154,6 +158,10 @@ export class GameScreen {
   private gamePaused = false;
   /** The in-app question on screen (ui/CardActionSheet.ts), or null. */
   private question: GameQuestion | null = null;
+  /** The card action sheet on screen: its card, whether its details are open, when it opened. */
+  private sheet: { cardId: string; details: boolean; openedAt: number } | null = null;
+  /** Touch and hold, and a finger's taps on the cards (ui/CardActionSheet.ts). */
+  private readonly gestures: CardGestures;
 
   // Ritual popup dismiss timer
   private ritualPopupTimerId: ReturnType<typeof setTimeout> | null = null;
@@ -171,6 +179,11 @@ export class GameScreen {
     this.onNav = onNav;
     this.container = document.createElement('div');
     this.container.className = 'game-screen';
+    // A finger's way to the card actions: the listeners stay on the root through every render.
+    this.gestures = new CardGestures(this.container, this.clock, {
+      longPress: (cardId) => this.openSheet(cardId),
+      tap: (cardId) => this.tapCard(cardId),
+    });
 
     const injected = opts.controller;
     this.online = opts.online ?? injected?.kind === 'online';
@@ -359,7 +372,8 @@ export class GameScreen {
       || this.breakpointHitPhase !== null
       || this.showRitualModal
       || this.showSettings
-      || this.question !== null;
+      || this.question !== null
+      || this.sheet !== null;
   }
 
   private showRitualPopupToast(msg: string): void {
@@ -650,6 +664,8 @@ export class GameScreen {
     this.breakpointHitPhase = null;
     this.gamePaused = false;
     this.question = null;
+    this.sheet = null;
+    this.gestures.cancel();
   }
 
   /**
@@ -890,14 +906,14 @@ export class GameScreen {
   }
 
   /**
-   * The question's answer. Yes runs its move inside this click, as a click on the board would;
-   * a move that draws the board again has removed the question, any other answer redraws.
+   * The question's answer. It closes first, without a render (the board under it is as it was
+   * drawn); yes then runs its move inside this click, as a click on the board would.
    */
   private answerQuestion(yes: boolean): void {
     const question = this.question;
     this.question = null;
+    this.container.querySelector('#game-question')?.remove();
     if (yes && question) question.onConfirm();
-    if (!this.destroyed && this.container.querySelector('#game-question')) this.render();
   }
 
   private attachQuestionListeners(): void {
@@ -946,6 +962,139 @@ export class GameScreen {
         if (this.lastBreathOpen()) this.act({ t: 'lastBreath' });
       },
     });
+  }
+
+  // ── The card action sheet (ui/CardActionSheet.ts) ──────────────────────────
+
+  /**
+   * A card the player sees on the board: their own in the hand, in play, in the ritual zone or as
+   * the Ancient; the opponent's in play, in the ritual zone or as the Ancient. Null otherwise.
+   */
+  private boardCard(gs: GameState, cardId: string): { card: CardInstance; mine: boolean; zone: 'hand' | 'battlefield' | 'ritual' | 'ancient' } | null {
+    const mine = getPlayerState(gs, this.viewerUid);
+    const theirs = getOpponentState(gs, this.viewerUid);
+    for (const [ps, isMine] of [[mine, true], [theirs, false]] as const) {
+      if (ps.ancient?.id === cardId) return { card: ps.ancient, mine: isMine, zone: 'ancient' };
+      const inPlay = ps.battlefield.find(c => c.id === cardId);
+      if (inPlay) return { card: inPlay, mine: isMine, zone: 'battlefield' };
+      const inRitual = ps.ritualZone.find(c => c.id === cardId);
+      if (inRitual) return { card: inRitual, mine: isMine, zone: 'ritual' };
+    }
+    const inHand = mine.hand.find(c => c.id === cardId);
+    return inHand ? { card: inHand, mine: true, zone: 'hand' } : null;
+  }
+
+  /** Open a card's sheet (a long press, or a tap on a card without a tap action). */
+  private openSheet(cardId: string): void {
+    const gs = this.gameState;
+    if (this.destroyed || this.gamePhase !== 'playing' || this.matchOver(gs) || this.question) return;
+    if (!this.boardCard(gs, cardId)) return;
+    this.sheet = { cardId, details: false, openedAt: this.clock.now() };
+    this.render();
+  }
+
+  /**
+   * A finger's tap on a card. The player's own Ancient, landscapes and cards in the ritual zone
+   * have no tap action (the mouse uses them with a double- or right-click): the tap opens their
+   * sheet. Every other card keeps its tap.
+   */
+  private tapCard(cardId: string): boolean {
+    const where = this.boardCard(this.gameState, cardId);
+    if (!where?.mine) return false;
+    const landscape = CARD_DEFS[where.card.defId]?.type === 'landscape';
+    if (where.zone !== 'ancient' && where.zone !== 'ritual' && !(where.zone === 'battlefield' && landscape)) return false;
+    this.openSheet(cardId);
+    return true;
+  }
+
+  /** The open sheet as it is now, or null (and closed) when its card has left the board. */
+  private sheetView(gs: GameState): SheetView | null {
+    if (!this.sheet) return null;
+    const where = this.boardCard(gs, this.sheet.cardId);
+    if (!where) {
+      this.sheet = null;
+      return null;
+    }
+    const actions = where.mine
+      ? legalActionsForCard(gs, this.viewerUid, where.card.id, { now: this.ctl.now(), online: this.online }).map(e => e.action)
+      : [];
+    const items = sheetItems(actions);
+    // With nothing to do but read it (the opponent's card, or no move open), the details at once.
+    return { card: where.card, mine: where.mine, items, details: this.sheet.details || items.length === 1 };
+  }
+
+  private attachSheetListeners(): void {
+    const sheet = this.sheet;
+    if (!sheet) return;
+    attachSheet(this.container, () => this.clock.now(), sheet.openedAt,
+      (item) => this.chooseSheetItem(item), () => this.closeSheet());
+    this.container.querySelector<HTMLElement>('#card-sheet .card-sheet')?.focus();
+  }
+
+  private closeSheet(): void {
+    this.sheet = null;
+    this.container.querySelector('#card-sheet')?.remove();
+  }
+
+  /**
+   * An item of the sheet runs the same code as the mouse's way to the same move: the double-click
+   * on the Ancient, the right-clicks, the drop on the ritual zone, the click on a being. The sheet
+   * closes first, without a render, so that a picker the move opens (Smoldering Volcano's targets,
+   * Cavern of the See's modal) stays.
+   */
+  private chooseSheetItem(item: SheetItemId): void {
+    const sheet = this.sheet;
+    if (!sheet) return;
+    if (item === 'details') {
+      this.sheet = { ...sheet, details: true };
+      this.render();
+      return;
+    }
+    this.closeSheet();
+    const gs = this.gameState;
+    const ps = getPlayerState(gs, this.viewerUid);
+    switch (item) {
+      case 'use-ancient': this.useAncientFlow(gs); break;
+      case 'sacrifice-landscape': this.sacrificeLandscapeFlow(ps, sheet.cardId); break;
+      case 'ritual-add': this.handleCardDropToZone(sheet.cardId, 'ritual'); break;
+      case 'ritual-remove': this.returnFromRitual(sheet.cardId); break;
+      case 'attack':
+      case 'no-attack': this.handleBattlefieldBeingClick(gs, ps, sheet.cardId, this.viewerUid, true); break;
+      case 'sacrifice-ancient': this.askSacrificeAncient(); break;
+    }
+  }
+
+  /**
+   * Use the Ancient (the double-click's and the sheet's way): Smoldering Volcano opens its target
+   * picker, Cavern of the See its modal of the opponent's hand; the fifth Field of Imagination below
+   * 1 WP says why not; any other is used at once.
+   */
+  private useAncientFlow(gs: GameState): void {
+    const myUid = this.viewerUid;
+    const ancDef = CARD_DEFS[getPlayerState(gs, myUid).ancient?.defId ?? ''];
+    if (ancDef?.id === 'smoldering_volcano') {
+      this.showAncientTargetPicker(gs, myUid);
+    } else if (ancDef?.id === 'cavern_of_the_see') {
+      this.showCavernOfSeaModal(gs, myUid);
+    } else if (ancDef?.id === 'field_of_imagination' && this.fifthImaginationBelow1()) {
+      // U5: the fifth use (the win) needs at least 1 WP; the engine refuses it too.
+      this.showNoticeToast(FIFTH_IMAGINATION_NEEDS_WP);
+    } else {
+      this.act({ t: 'useAncient' });
+    }
+  }
+
+  /** Sacrifice a landscape for 1 WP (the right-click's and the sheet's way). */
+  private sacrificeLandscapeFlow(ps: PlayerGameState, cardId: string): void {
+    const card = ps.battlefield.find(c => c.id === cardId);
+    if (card && CARD_DEFS[card.defId]?.type === 'landscape') {
+      this.act({ t: 'sacrificeLandscape', cardId });
+    }
+  }
+
+  /** Take a card back from the ritual zone (the right-click's and the sheet's way). */
+  private returnFromRitual(cardId: string): void {
+    this.act({ t: 'ritualRemove', cardId });
   }
 
   private renderGame(): void {
@@ -1023,6 +1172,8 @@ export class GameScreen {
     // choice, Grow's new Ancient, a final blow), no panel the player had open, no
     // pause or breakpoint popup.
     const prompts = !this.matchOver(gs);
+    // The card action sheet, with what its card allows now (it is drawn afresh with the board).
+    const sheetView = prompts ? this.sheetView(gs) : null;
     // Grow's new Ancient waits while a final-blow window is open: the engine refuses
     // the pick there (R1), and its chooser, which has no Close, would cover the
     // striker's Pass and a racing player's hand. The window ends the game.
@@ -1208,6 +1359,7 @@ export class GameScreen {
       ${prompts && this.showBreakpointPicker ? this.buildBreakpointPickerPopup() : ''}
       ${prompts && this.breakpointHitPhase ? this.buildBreakpointHitPopup() : ''}
       ${prompts && this.gamePaused ? this.buildPauseOverlay() : ''}
+      ${sheetView ? sheetHtml(sheetView) : ''}
       ${prompts && this.question ? questionHtml(this.question) : ''}
 
       <!-- Player WP circle floating over field bottom-center -->
@@ -1220,6 +1372,7 @@ export class GameScreen {
     if (log) log.scrollTop = log.scrollHeight;
 
     this.attachGameListeners();
+    this.attachSheetListeners();
     this.attachQuestionListeners();
     this.updateBlockLinesSVG();
     // Repaint the clock into the freshly-built DOM.
@@ -2373,11 +2526,7 @@ export class GameScreen {
     this.container.querySelector('#my-landscapes')?.querySelectorAll<HTMLElement>('.card').forEach(el => {
       el.addEventListener('contextmenu', (e) => {
         e.preventDefault();
-        const cardId = el.dataset.id!;
-        const card = ps.battlefield.find(c => c.id === cardId);
-        if (card && CARD_DEFS[card.defId]?.type === 'landscape') {
-          this.act({ t: 'sacrificeLandscape', cardId });
-        }
+        this.sacrificeLandscapeFlow(ps, el.dataset.id!);
       });
       el.addEventListener('dragstart', (e) => {
         this.dragCardId = el.dataset.id!;
@@ -2400,19 +2549,7 @@ export class GameScreen {
       const def = CARD_DEFS[defId];
       // Allow using the ancient whenever the player has priority (not just on their turn)
       if (def?.isAncient && myHasP && ps.ancient?.id === cardId && !ps.ancient?.exhausted) {
-        el.addEventListener('dblclick', () => {
-          const ancDef = CARD_DEFS[ps.ancient?.defId ?? ''];
-          if (ancDef?.id === 'smoldering_volcano') {
-            this.showAncientTargetPicker(gs, myUid);
-          } else if (ancDef?.id === 'cavern_of_the_see') {
-            this.showCavernOfSeaModal(gs, myUid);
-          } else if (ancDef?.id === 'field_of_imagination' && this.fifthImaginationBelow1()) {
-            // U5: the fifth use (the win) needs at least 1 WP; the engine refuses it too.
-            this.showNoticeToast(FIFTH_IMAGINATION_NEEDS_WP);
-          } else {
-            this.act({ t: 'useAncient' });
-          }
-        });
+        el.addEventListener('dblclick', () => this.useAncientFlow(gs));
       }
       // Right-click any ancient to sacrifice it (at any time)
       if (def?.isAncient && ps.ancient?.id === cardId) {
@@ -2430,8 +2567,7 @@ export class GameScreen {
     this.container.querySelector('#ritual-zone')?.querySelectorAll<HTMLElement>('.card').forEach(el => {
       el.addEventListener('contextmenu', (e) => {
         e.preventDefault();
-        const cardId = el.dataset.id!;
-        this.act({ t: 'ritualRemove', cardId });
+        this.returnFromRitual(el.dataset.id!);
       });
     });
 
@@ -3389,6 +3525,7 @@ export class GameScreen {
       document.removeEventListener('keydown', this.spacebarHandler);
       this.spacebarHandler = null;
     }
+    this.gestures.dispose();
     this.unsubscribe();
     // A local controller disposes Willow's driver with it: every loop stops, and a wait
     // for the player is released.
