@@ -34,12 +34,6 @@ CONFIG.elo.place = 1;
 
 const LONG = 'WWWWWWWWWWWWWWWW';
 
-/**
- * Bug E2E-3 (reports/e2e.md): in a desktop window 390 px wide the opponent's 16-letter name pushes the
- * priority line past the right edge and the clock wholly off the screen. Allowed there only, and recorded.
- */
-const BUG_E2E_3 = { at: 'board-desktop-390x844', misfit: /^(span\.priority-bot|#priority-timer) sticks out/ };
-
 describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
   const world = new World(inject('e2eBaseURL'));
   let rules: RulesTestEnvironment | undefined;
@@ -487,8 +481,27 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
 
   // ── B7 ───────────────────────────────────────────────────────────────────
 
-  it('B7: a username longer than the space for it, and one called "You" (bugs E2E-1, E2E-2, E2E-3)', () => scene(world, 'b7', async (cast) => {
-    const { players: [wil, you] } = await accounts(cast, [LONG, 'You']);
+  it('B7: a username longer than the space for it, and "You", which nobody may take (bugs E2E-1, E2E-2, E2E-3)', () => scene(world, 'b7', async (cast) => {
+    const { players: [wil] } = await accounts(cast, [LONG]);
+    // Bug E2E-2: "You" is the game's own word for the player, and as a username it made both players
+    // "You" in a match. It is reserved now: the account page says so under the name, and again on
+    // Create account, and makes no account. The player takes another name.
+    const yann = await cast.desktop('yann');
+    await openLobby(yann, world.url);
+    const guest = await uidOf(yann.page);
+    await pressAs(yann, '#btn-lobby-account');
+    await until('the account page', () => accountView(yann.page), (view) => view === 'create', 30_000);
+    await yann.page.fill('#account-username', 'You');
+    const hint = await until('what the page says of "You"', () => read(yann.page, '#account-username-hint'), (now) => /(Try another|is free)\.$/.test(now));
+    await yann.page.fill('#account-email', 'e2e-you@test.invalid'); // can't exist (RFC 2606)
+    await yann.page.fill('#account-password', PASSWORD);
+    await pressAs(yann, '#btn-account-create-go');
+    const refusal = await until('the answer', () => read(yann.page, '#account-message'), (now) => now !== '');
+    expect({ hint, refusal }).toEqual({ hint: 'That name is reserved. Try another.', refusal: 'That name is reserved. Try another.' });
+    expect([await accountView(yann.page), await uidOf(yann.page)], 'no account: the form, and the guest').toEqual(['create', guest]);
+    await pressAs(yann, '#btn-account-back');
+    await inLobby(yann.page);
+    await account(yann, 'Yann');
     const found: Record<string, string[]> = {};
     const shots: Record<string, string> = {};
     const look = async (name: string, page: Page, root = 'body') => {
@@ -513,58 +526,69 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
       }
       await lobbyTab(p, 'play');
     };
-    await until("You's list", () => lobbyNames(you.page), (names) => names.includes(LONG));
+    await until("Yann's list", () => lobbyNames(yann.page), (names) => names.includes(LONG));
     await post(wil, 'hello from the longest name');
-    await chatSays(you.page, ['hello from the longest name']);
-    await befriend(you, wil, LONG.toLowerCase());
-    await look('lobby-1280', you.page, '#lobby-screen');
+    await chatSays(yann.page, ['hello from the longest name']);
+    await befriend(yann, wil, LONG.toLowerCase());
+    await look('lobby-1280', yann.page, '#lobby-screen');
 
-    // A ranked match: the long name across the board, and the opponent called You.
-    const mid = await pairRanked(wil, you);
-    const { first } = await pick(wil, you, ['smoldering_volcano', 'nest_of_swarm']);
+    // A ranked match: the long name across the board, and each player called by his own name.
+    const mid = await pairRanked(wil, yann);
+    const { first } = await pick(wil, yann, ['smoldering_volcano', 'nest_of_swarm']);
     await sayInMatch(wil, 'hello');
-    await until("You's bubble", () => read(you.page, '#match-chat-bubble'), (now) => now === `${LONG}: hello`);
-    // The match chat calls the reader's own lines "You": here the opponent's are called that too.
-    await sayInMatch(you, 'it was me');
+    await until("Yann's bubble", () => read(yann.page, '#match-chat-bubble'), (now) => now === `${LONG}: hello`);
+    // The match chat calls the reader's own lines "You", and the opponent's by his name.
+    await sayInMatch(yann, 'it was me');
     const bubble = await until("Wil's bubble", () => read(wil.page, '#match-chat-bubble'), (now) => now.endsWith('it was me'));
+    expect(bubble).toBe('Yann: it was me');
     await pressAs(wil, '#btn-match-chat');
     const chatRows = await wil.page.$$eval('#match-chat-log .chatlog-row', (rows) => rows.map((r) => ({
       name: r.querySelector('.chatlog-name')?.textContent ?? '',
       mine: r.classList.contains('is-mine'),
       text: r.querySelector('.chatlog-text')?.textContent ?? '',
     })));
-    shots.chat = await shot(wil.page, 'between-b7-match-chat-two-yous');
+    expect(chatRows).toEqual([{ name: 'You', mine: true, text: 'hello' }, { name: 'Yann', mine: false, text: 'it was me' }]);
+    shots.chat = await shot(wil.page, 'between-b7-match-chat');
     await pressAs(wil, '#btn-match-chat');
-    await look('board-1280', you.page);
+    await look('board-1280', yann.page);
+    // The opponent's WP label, turn and priority lines carry his name; "You" is Wil's own word.
     const labels = await boardLabels(wil.page);
-    shots.youOpponent = await shot(wil.page, 'between-b7-opponent-called-you');
-    // Wil's Volcano asks whom to hit: the opponent's button says "You".
-    if (first !== wil) await playBoth([person(wil), person(you)], { enough: async () => (await matchView(wil.page)).turn === wil.uid && (await matchView(wil.page)).phase === 'play1', limitMs: 120_000 });
+    expect(labels.wp).toEqual(['Yann']);
+    for (const line of [...labels.turn, ...labels.priority]) expect(line, 'a turn or priority line').not.toMatch(/\bYou\b/);
+    shots.opponent = await shot(wil.page, 'between-b7-opponent-named');
+    // Wil's Volcano asks whom to hit: the opponent's button says his name.
+    if (first !== wil) await playBoth([person(wil), person(yann)], { enough: async () => (await matchView(wil.page)).turn === wil.uid && (await matchView(wil.page)).phase === 'play1', limitMs: 120_000 });
     await until('Wil may act', async () => (await matchView(wil.page)).phase === 'play1' && !(await visible(wil.page, '#turn-popup-overlay')), Boolean, 30_000);
     const ancient = await wil.page.$eval('.player-area .ancient-col .card', (c) => (c as HTMLElement).dataset.id ?? '');
     await wil.page.dblclick(`.player-area .ancient-col .card[data-id="${ancient}"]`);
     const picker = await until('the Volcano picker', () => wil.page.$$eval('.overlay .btn-target', (b) => b.map((x) => x.textContent?.trim() ?? '')), (t) => t.length > 0, 10_000);
-    shots.picker = await shot(wil.page, 'between-b7-volcano-picker-you');
+    expect(picker).toEqual(['🎯 Yann']);
+    shots.picker = await shot(wil.page, 'between-b7-volcano-picker');
     await wil.page.click('#btn-cancel-anc');
-    // A desktop window as narrow as a phone, or as low. The board's rules for an upright phone are for
-    // touch screens only, so there only what carries the name is judged; everything is recorded.
+    // A desktop window as narrow as a phone, or as low. Bug E2E-3: at 390 px the long name pushed the
+    // priority line past the edge and the clock off the screen; the info bar wraps there now, finger or
+    // mouse, and nothing in it may leave the screen. Elsewhere only what carries the name is judged (the
+    // board's other rules for an upright phone are for touch screens); everything is recorded.
     const narrow: Record<string, string[]> = {};
+    const bars: Record<string, string[]> = {};
     for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
-      await you.page.setViewportSize(size);
+      await yann.page.setViewportSize(size);
       await sleep(500);
       const at = `board-desktop-${size.width}x${size.height}`;
-      await look(at, you.page);
+      bars[at] = await misfits(yann.page, '.game-info-bar', [LONG]);
+      await look(at, yann.page);
       narrow[at] = found[at];
       found[at] = found[at].filter((m) => m.includes(LONG));
     }
-    await you.page.setViewportSize(DESKTOP);
-    await concede(you);
-    expect(await ended(you, wil)).toEqual(['💀 DEFEAT!', '🏆 VICTORY!']);
-    const results: Record<string, string> = { loser: await read(you.page, '#win-overlay p'), winner: await read(wil.page, '#win-overlay p') };
-    expect(results.loser).toBe(`${LONG} won this time!`);
-    await look('result-1280', you.page);
-    await applied(mid, wil, you);
-    await looksAround(you, '1280x800');
+    expect(bars, 'the info bar').toEqual({ 'board-desktop-390x844': [], 'board-desktop-844x390': [] });
+    await yann.page.setViewportSize(DESKTOP);
+    await concede(yann);
+    expect(await ended(yann, wil)).toEqual(['💀 DEFEAT!', '🏆 VICTORY!']);
+    const results: Record<string, string> = { loser: await read(yann.page, '#win-overlay p'), winner: await read(wil.page, '#win-overlay p') };
+    expect(results).toEqual({ loser: `${LONG} won this time!`, winner: 'You defeated Yann!' });
+    await look('result-1280', yann.page);
+    await applied(mid, wil, yann);
+    await looksAround(yann, '1280x800');
     await pressAs(wil, '#btn-back-lobby');
     await inLobby(wil.page);
 
@@ -575,6 +599,11 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
     await account(pia, 'Pia');
     const mid2 = await pairRanked(wil, pia);
     await pick(wil, pia, ['nest_of_swarm', 'nest_of_swarm']);
+    // Bug E2E-1: on a touch screen the stakes line shows whole for the first seconds of play only, then
+    // folds into a chip in the strip at the left.
+    await until('the stakes chip', () => visible(pia.page, '#btn-match-stakes'), Boolean, 20_000);
+    const chip = await pia.page.$$eval('#btn-match-stakes > span', (lines) => lines.map((line) => line.textContent ?? ''));
+    expect(chip.length, 'what the chip says').toBeGreaterThan(0);
     // Wil's own main phase, his clock running in Pia's bar (a phone on its side shows no priority label).
     const wilsPriority = async () => {
       const v = await viewOf(pia.page);
@@ -591,30 +620,40 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
       await sleep(500);
       if (await visible(pia.page, '#btn-rotate-anyway')) await pressAs(pia, '#btn-rotate-anyway');
       expect(await wilsPriority(), "still Wil's priority").toBe(true);
-      bar[`${size.width}x${size.height}`] = `${await read(pia.page, 'span.priority-bot')} | ${await read(pia.page, '#priority-timer')}`;
-      // Bug E2E-1: what the match's own lines lie over on a phone.
-      under[`${size.width}x${size.height}`] = await overlaps(pia.page, ['#match-stakes', '#auto-pass-hint', '#btn-match-chat', '#match-chat-bubble'],
-        ['#priority-timer', '.opp-wp-circle', '.opp-hand-cards', '#auto-pass-hint', '#btn-auto-pass']);
-      await look(`phone-board-${size.width}x${size.height}`, pia.page);
+      const at = `${size.width}x${size.height}`;
+      bar[at] = `${await read(pia.page, 'span.priority-bot')} | ${await read(pia.page, '#priority-timer')}`;
+      // What the match's own lines lie over on a phone (per cent of each): the stakes, folded, on nothing.
+      under[at] = await overlaps(pia.page, ['#match-stakes', '#btn-match-stakes', '#auto-pass-hint', '#btn-match-chat', '#match-chat-bubble'],
+        ['#priority-timer', '.opp-wp-circle', '.opp-hand-row', '.opp-hand-cards', '#auto-pass-hint', '#btn-auto-pass']);
+      expect(await visible(pia.page, '#btn-match-stakes'), `the stakes chip at ${at}`).toBe(true);
+      expect([under[at]['#match-stakes'], under[at]['#btn-match-stakes']], `what the stakes lie on at ${at}`).toEqual([undefined, undefined]);
+      await look(`phone-board-${at}`, pia.page);
     }
     await concede(wil);
     expect(await ended(pia, wil)).toEqual(['🏆 VICTORY!', '💀 DEFEAT!']);
     results.phone = await read(pia.page, '#win-overlay p');
     await look('phone-result-844x390', pia.page);
+    // Upright at the end (reports/e2e.md, smaller things, 7): the result starts beside the chat button, not
+    // under it, and "Report <name>" stands at the foot of the screen, off the info bar and the game's own box.
+    await pia.page.setViewportSize({ width: 390, height: 844 });
+    await sleep(500);
+    if (await visible(pia.page, '#btn-rotate-anyway')) await pressAs(pia, '#btn-rotate-anyway');
+    await until('the result and Report', async () => await visible(pia.page, '#match-result') && await visible(pia.page, '#btn-report-opponent'), Boolean, 30_000);
+    const upright = await overlaps(pia.page, ['#match-result', '#btn-report-opponent'], ['#btn-match-chat', '.game-info-bar', '#win-overlay .modal', '#btn-back-lobby']);
+    expect(upright['#match-result']?.['#btn-match-chat'], 'the result under the chat button').toBeUndefined();
+    expect(upright['#match-result']?.['#btn-back-lobby'], 'the result on Return to Lobby').toBeUndefined();
+    expect(upright['#btn-report-opponent'], "Report on the chat button, the info bar or the game's box").toBeUndefined();
+    await look('phone-result-390x844', pia.page);
     await applied(mid2, wil, pia);
     for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
       await pia.page.setViewportSize(size);
       await looksAround(pia, `phone-${size.width}x${size.height}`);
     }
 
-    const known = (found[BUG_E2E_3.at] ?? []).filter((m) => BUG_E2E_3.misfit.test(m));
-    // Bug E2E-2: the opponent called "You" is "You" in the chat, the bubble, the picker and the result.
-    notes.b7 = { found, narrow, known: { 'E2E-3': known }, labels, picker, bubble, chatRows, bar, under, results, shots };
-    const bad = Object.entries(found)
-      .map(([at, list]) => [at, list.filter((m) => !(at === BUG_E2E_3.at && BUG_E2E_3.misfit.test(m)))] as const)
-      .filter(([, list]) => list.length > 0);
+    notes.b7 = { refused: { hint, refusal }, found, narrow, bars, labels, picker, bubble, chatRows, chip, bar, under, upright, results, shots };
+    const bad = Object.entries(found).filter(([, list]) => list.length > 0);
     expect(bad, 'what does not fit').toEqual([]);
-    quiet([...wil.captures, ...you.captures, ...pia.captures]);
+    quiet([...wil.captures, ...yann.captures, ...pia.captures]);
   }));
 
   // ── B8 ───────────────────────────────────────────────────────────────────
