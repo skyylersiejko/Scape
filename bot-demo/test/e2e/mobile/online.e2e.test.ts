@@ -1,0 +1,291 @@
+import { readFileSync } from 'node:fs';
+import type { Browser, Page } from 'playwright-core';
+import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vitest';
+import { deleteUsers } from '../../net/account-emulator.ts';
+import { launchChrome } from '../lib/browser.ts';
+import { KNOWN_PREEXISTING, assertNoUnexpectedConsole, type AllowRule } from '../lib/console.ts';
+import {
+  Namespace, matchView, meetInLobby, openLobby, pageModule, pickAncients, press, projectFromEnv, sleep, suiteEnabled, text,
+  until, views, type Player,
+} from '../mp/harness.ts';
+import { DEVICES, look as lookAt, type Device, type Exception } from './devices.ts';
+import { becomeAccount, devicePlayer } from './players.ts';
+
+/**
+ * Phones and tablets, online (scenario E12 of PLAN §7.4; retention §6.1): the lobby with its tabs,
+ * its bottom bar and Me, and the screens it opens (profile, leaderboard, account, friends, admin);
+ * an account's lobby with a friend and a private thread; and a match between a phone and a tablet:
+ * the connecting panel, the picker and its chat, the board with the match's own items (auto-pass,
+ * the opponent's status, the turn window's notice, the connection, the result) and its chat. Each
+ * screen is checked as in mobile.e2e.test.ts (devices.ts) and photographed to test-results/mobile/.
+ *
+ * Production rules and limits. Needs the emulators; runs only against its own project,
+ * E2E_MOBILE_PROJECT (default demo-scape-mobile-e2e), which it clears, and deletes the Auth users
+ * it made, by uid. From bot-demo/:
+ *   E2E_MOBILE_PROJECT=demo-scape-mobile-e2e VITE_FB_PROJECT_ID=demo-scape-mobile-e2e VITE_FB_LIMITS= \
+ *     E2E_VITE_MODE=emulator E2E_PORT=5730 nice -n 19 npx vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/mobile/online.e2e.test.ts
+ */
+
+const PROJECT = projectFromEnv('E2E_MOBILE_PROJECT', 'demo-scape-mobile-e2e');
+const tool = (file: string) => JSON.parse(readFileSync(new URL(`../../../tools/config/${file}`, import.meta.url), 'utf8'));
+const CONFIG = tool('config.test.json');
+/** Before every page of a match: auto-pass off, so that nothing moves by itself (test/e2e/README.md). */
+const NO_AUTOPASS = `localStorage.setItem('scape.autopass.v1', '{"on":false,"explained":true}')`;
+/** What Chrome reports while the test has cut a player's network (as test/e2e/reconnect does). */
+const NO_NETWORK: AllowRule[] = [
+  { id: 'no-network', why: 'the test takes the network away; the browser reports the connections that fail meanwhile', text: /ERR_INTERNET_DISCONNECTED/ },
+  {
+    id: 'long-poll-frame', why: 'without a WebSocket the SDK tries long polling; its frame asks for an unload handler, which Chrome refuses',
+    kind: 'console', type: 'error', text: /^Permissions policy violation: unload is not allowed in this document\.$/, url: /\/\.lp\?/,
+  },
+  { id: 'long-poll-ended', why: 'the SDK ends the long poll it tried once the WebSocket is back', kind: 'requestfailed', text: /^net::ERR_ABORTED$/, url: /\/\.lp\?/ },
+];
+
+/**
+ * Sizes in other agents' files (reports/mobile.md lists the change each needs): the match's notices
+ * (reconnect: src/styles/match-status.css, `.match-notice strong` at 10 px) say "Reconnecting…",
+ * "Back online", "Opponent disconnected" or the result in a 10 px headline; the friends screen's
+ * bar keeps its buttons at 40 px (friends.css: `.friends-screen-bar button`, which outranks the
+ * touch rule of style.css). And the opponent's page in a match it is not in.
+ */
+const OTHERS: Exception[] = [
+  {
+    match: /^text \S+ in #match-(offline|online-again|result|opponent-back|opponent-away)\b.*: 10px /,
+    why: 'reconnect\'s match notices (match-status.css: .match-notice strong, 10 px); reported, 11 px asked for',
+  },
+  {
+    match: /^text strong in #online-match: 10px "(Opponent disconnected|.* is back\.)"/,
+    why: 'reconnect\'s opponent status (match-status.css: .match-notice strong, 10 px); reported, 11 px asked for',
+  },
+  {
+    match: /^target button#btn-friends-back: \d+x40 /,
+    why: 'the friends screen\'s bar (friends.css: .friends-screen-bar button, min-height 40px); reported, 44 px asked for',
+  },
+];
+const NOT_A_PLAYER: AllowRule = {
+  id: 'not-a-player',
+  why: 'the suite opens a match the guest is not in, to see the match screen\'s panel',
+  kind: 'console',
+  type: 'warning',
+  text: /^\[scape\] online match: you are not a player in this match/,
+};
+
+const byName = (name: string) => DEVICES.find((d) => d.name === name)!;
+const PHONES = ['phone-390x844', 'phone-844x390', 'phone-360x800'].map(byName);
+const TABLETS = ['tablet-768x1024', 'tablet-1024x768', 'tablet-1180x820'].map(byName);
+const narrow = (d: Device) => d.width < 900;
+const bar = (d: Device) => d.width < 600;
+
+describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`mobile online (E12, ${PROJECT})`, () => {
+  const url = inject('e2eBaseURL');
+  const ns = new Namespace(PROJECT);
+  const uids = new Set<string>();
+  let browser: Browser;
+
+  beforeAll(async () => {
+    await ns.prepare('production');
+    browser = await launchChrome();
+  });
+  beforeEach(async () => {
+    await ns.rest('', 'DELETE');
+    await ns.rest('', 'PATCH', JSON.stringify({ ...tool('seed.json'), config: CONFIG }));
+  });
+  afterAll(async () => {
+    await browser?.close();
+    await ns.restore();
+    await deleteUsers(uids);
+  });
+
+  const look = (page: Page, screen: string, device: Device, extra: Exception[] = [], opts?: { overflowOnly?: boolean }) =>
+    lookAt(page, screen, device, [...OTHERS, ...extra], opts);
+  const visible = (page: Page, selector: string) => page.locator(selector).first().isVisible();
+  const go = async (page: Page, hash: string, ready: string) => {
+    await page.goto(`${url}${hash}`);
+    await page.waitForSelector(ready, { state: 'attached', timeout: 30_000 });
+  };
+  /** The lobby's tab as a finger takes it, and what is on screen then. */
+  async function tab(player: Player, which: string): Promise<void> {
+    await player.page.tap(`#lobby-tab-${which}`);
+    await until(`${player.name} on the ${which} tab`, () => player.page.evaluate(() => document.getElementById('lobby-screen')?.dataset.tab), (t) => t === which);
+  }
+  /** One player at several sizes of the same kind of device (phones, or tablets), a look at each. */
+  async function looks(player: Player, screen: string, devices: readonly Device[], prepare?: (d: Device) => Promise<void>): Promise<void> {
+    for (const device of devices) {
+      await player.page.setViewportSize({ width: device.width, height: device.height });
+      await prepare?.(device);
+      await look(player.page, screen, device);
+    }
+  }
+  async function closeAll(players: Player[], run: (...p: Player[]) => Promise<void>, rules: AllowRule[] = []): Promise<void> {
+    try {
+      await run(...players);
+      assertNoUnexpectedConsole(players.flatMap((p) => p.captures), [...KNOWN_PREEXISTING, ...rules]);
+    } finally {
+      for (const p of players) await p.ctx.close();
+    }
+  }
+
+  it('the lobby as a guest on six devices: tabs, the bottom bar and Me, and the screens it opens', async () => {
+    for (const device of DEVICES) {
+      const player = await devicePlayer(browser, device, `guest-${device.name}`, uids);
+      await closeAll([player], async () => {
+        const { page } = player;
+        await openLobby(player, url);
+        const layout = await page.evaluate(() => document.getElementById('lobby-screen')?.dataset.layout);
+        expect(layout, device.name).toBe(narrow(device) ? 'tabs' : 'wide');
+        expect(await visible(page, '.lobby-tabs'), 'the tabs').toBe(narrow(device));
+        expect(await visible(page, '#btn-lobby-me'), 'Me in the bottom bar').toBe(bar(device));
+        if (bar(device)) {
+          const tabs = (await page.locator('.lobby-tabs').boundingBox())!;
+          expect(tabs.y + tabs.height, 'the bar at the foot of the screen').toBeGreaterThan(device.height - 2);
+        }
+        // Play comes first: the account, Ranked and its leaderboard link, Play Online.
+        for (const id of ['#btn-lobby-play', '#lobby-ranked-card', '#lobby-ranked-board', '#btn-lobby-account']) {
+          expect(await visible(page, id), `${id} on Play`).toBe(true);
+        }
+        await look(page, 'lobby-play', device);
+        if (narrow(device)) {
+          for (const which of ['players', 'chat', 'friends']) {
+            await tab(player, which);
+            expect(await visible(page, '#btn-lobby-play'), `Play Online off the ${which} tab`).toBe(false);
+            await look(page, `lobby-${which}`, device);
+          }
+          await tab(player, 'play');
+        } else {
+          for (const id of ['#lobby-players', '#lobby-chat', '#lobby-friends']) expect(await visible(page, id), id).toBe(true);
+        }
+        if (bar(device)) {
+          await page.tap('#btn-lobby-me');
+          await until('my profile', () => page.evaluate(() => location.hash), (h) => h === '#/profile');
+          await page.waitForSelector('#profile-screen');
+          await look(page, 'profile', device);
+        }
+        await go(page, '#/lobby', '#lobby-ranked-board');
+        await until('connected', () => text(page, '#lobby-connection'), (t) => t === 'Connected', 30_000);
+        await page.tap('#lobby-ranked-board');
+        await page.waitForSelector('#leaderboard-screen');
+        await look(page, 'leaderboard', device);
+        await go(page, '#/account', '#account-screen');
+        await look(page, 'account', device);
+        await go(page, '#/friends', '#friends-screen');
+        await look(page, 'friends', device);
+        // The match screen's panel (connecting, or why a match can't be opened: the same panel),
+        // here for a match that doesn't exist.
+        await go(page, '#/match/AAAAAAAAAAAAAAAAAAAA', '#match-title');
+        await until('the panel', () => text(page, '#match-message'), (t) => t !== '' && !t.startsWith('Connecting'), 30_000);
+        await look(page, 'match-panel', device);
+        await go(page, '#/admin', '#admin-screen');
+        await sleep(500);
+        await look(page, 'admin', device, [], { overflowOnly: true });
+      }, [NOT_A_PLAYER]);
+    }
+  });
+
+  it('an account on a phone and on a tablet: the lobby\'s chat and friends, a request, a private thread', async () => {
+    const wren = await devicePlayer(browser, byName('phone-390x844'), 'wren', uids);
+    const juno = await devicePlayer(browser, byName('tablet-768x1024'), 'juno', uids);
+    await closeAll([wren, juno], async () => {
+      await openLobby(wren, url);
+      await openLobby(juno, url);
+      await becomeAccount(wren, 'Wren');
+      await becomeAccount(juno, 'Juno');
+      for (const p of [wren, juno]) await tab(p, 'chat');
+      await looks(wren, 'lobby-chat-account', PHONES);
+      await looks(juno, 'lobby-chat-account', TABLETS, async (d) => { if (narrow(d)) await tab(juno, 'chat'); });
+
+      await wren.page.setViewportSize({ width: 390, height: 844 });
+      await tab(wren, 'friends');
+      await wren.page.fill('#lobby-friends-add-input', 'juno');
+      await wren.page.press('#lobby-friends-add-input', 'Enter');
+      await until('the request sent', () => text(wren.page, '#lobby-friends-add-note'), (t) => t === 'Friend request sent to Juno');
+      await juno.page.setViewportSize({ width: 768, height: 1024 });
+      await tab(juno, 'friends');
+      await juno.page.waitForSelector('#lobby-friends-requests [data-action="accept"]');
+      await looks(juno, 'lobby-friends-request', TABLETS, async (d) => { if (narrow(d)) await tab(juno, 'friends'); });
+      await press(juno.page, '#lobby-friends-requests [data-action="accept"]');
+      await until('friends', () => text(wren.page, '#lobby-friends-list .friends-name'), (t) => t === 'Juno');
+      await looks(wren, 'lobby-friends-account', PHONES);
+
+      await wren.page.setViewportSize({ width: 390, height: 844 });
+      await press(wren.page, `#lobby-friends-list [data-uid="${juno.uid}"] .friends-open`);
+      await until('the thread', () => visible(wren.page, '#dm-input'), Boolean);
+      await wren.page.fill('#dm-input', 'hello from a phone');
+      await wren.page.press('#dm-input', 'Enter');
+      await until('the line', () => wren.page.$$eval('#dm-log .chatlog-text', (n) => n.map((x) => x.textContent)), (l) => l.includes('hello from a phone'));
+      await looks(wren, 'dm-thread', PHONES);
+      await go(juno.page, '#/friends', '#friends-screen');
+      await looks(juno, 'friends-account', TABLETS);
+    });
+  });
+
+  it('a match between a phone and a tablet: connecting, the picker and its chat, the board, its items, the result', async () => {
+    const ann = await devicePlayer(browser, byName('phone-390x844'), 'ann', uids, [NO_AUTOPASS]);
+    const bo = await devicePlayer(browser, byName('tablet-768x1024'), 'bo', uids, [NO_AUTOPASS]);
+    await closeAll([ann, bo], async () => {
+      const mid = await meetInLobby(ann, bo, url);
+      expect(mid).toMatch(/^[-0-9A-Za-z_]{20}$/);
+      for (const p of [ann, bo]) await until(`${p.name} at the picker`, () => matchView(p.page), (m) => m.session === 'picking', 30_000);
+      await ann.page.waitForSelector('.ancient-select-card');
+      await looks(ann, 'match-picker', PHONES);
+      await looks(bo, 'match-picker', TABLETS);
+      // The match chat on the picker, from the phone.
+      await ann.page.setViewportSize({ width: 390, height: 844 });
+      await ann.page.tap('#btn-match-chat');
+      await ann.page.waitForSelector('#match-chat-panel:not([hidden])');
+      await looks(ann, 'match-picker-chat', PHONES);
+      await ann.page.tap('#btn-match-chat');
+
+      await ann.page.setViewportSize({ width: 390, height: 844 });
+      await pickAncients(ann, bo, ['nest_of_swarm', 'misty_isle']);
+      await until('both playing', views(ann.page, bo.page), ([p, q]) => p.session === 'playing' && q.session === 'playing', 30_000);
+      // The phone held upright: the hint first, then Play anyway.
+      await ann.page.waitForSelector('.rotate-hint');
+      expect(await visible(ann.page, '.rotate-hint')).toBe(true);
+      await look(ann.page, 'match-board-hint', byName('phone-390x844'));
+      await ann.page.tap('#btn-rotate-anyway');
+      await looks(ann, 'match-board', PHONES);
+      await looks(bo, 'match-board', TABLETS);
+      await ann.page.setViewportSize({ width: 390, height: 844 });
+      await ann.page.tap('#btn-match-chat');
+      await ann.page.waitForSelector('#match-chat-panel:not([hidden])');
+      await looks(ann, 'match-board-chat', PHONES);
+      await ann.page.setViewportSize({ width: 390, height: 844 });
+      await ann.page.tap('#btn-match-chat');
+
+      // The turn window's notice where it stands (in a match it comes after 2:15 in one turn, so,
+      // as test/e2e/reconnect does, it is the item itself, told that the window is ending).
+      await pageModule(ann.page, new URL(url).pathname, 'src/ui/match/TurnWindowNotice.ts', `(() => {
+        const item = m.mountTurnWindowNotice({ session: { limits: { windowMs: 180000 } }, resilience: { view: () => ({ turn: { mine: true, byWindow: true } }) } });
+        item.el.id = 'staged-turn-window-notice';
+        document.querySelector('.match-chrome-top').append(item.el);
+        item.update();
+      })()`);
+      await looks(ann, 'match-board-turn-window', PHONES);
+      await ann.page.evaluate(() => document.getElementById('staged-turn-window-notice')?.remove());
+
+      // The phone's network goes: its board says so; the tablet reads that the opponent is away.
+      await ann.page.setViewportSize({ width: 390, height: 844 });
+      await ann.ctx.context.setOffline(true);
+      await until('the board covered', () => visible(ann.page, '#match-offline'), Boolean, 15_000);
+      await looks(ann, 'match-offline', PHONES);
+      await until('the opponent away', () => visible(bo.page, '#match-opponent-away'), Boolean, 30_000);
+      await looks(bo, 'match-opponent-away', TABLETS);
+      await ann.ctx.context.setOffline(false);
+      await until('back online', () => visible(ann.page, '#match-offline'), (shown) => !shown, 30_000);
+      await until('the opponent back', () => visible(bo.page, '#match-opponent-away'), (shown) => !shown, 30_000);
+
+      // The tablet concedes, through the in-app question; both read the result.
+      await bo.page.setViewportSize({ width: 768, height: 1024 });
+      await bo.page.tap('#btn-settings');
+      await bo.page.tap('#btn-settings-concede');
+      await bo.page.waitForSelector('#game-question');
+      await look(bo.page, 'match-concede-question', byName('tablet-768x1024'));
+      await bo.page.tap('#btn-question-confirm');
+      await ann.page.waitForSelector('#win-overlay', { timeout: 30_000 });
+      await until('the result', () => visible(ann.page, '#match-result'), Boolean, 30_000);
+      await looks(ann, 'match-result', PHONES);
+      await bo.page.waitForSelector('#win-overlay', { timeout: 30_000 });
+      await looks(bo, 'match-result', TABLETS);
+    }, NO_NETWORK);
+  });
+});

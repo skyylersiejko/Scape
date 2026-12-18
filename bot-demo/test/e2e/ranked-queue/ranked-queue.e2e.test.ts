@@ -18,8 +18,8 @@ import {
  * result is not settled, and when ranked is switched off.
  *
  * Alice's window is 1280x800 and Bob's 390x844. At both sizes every state is checked for what can
- * be pressed (44 px at least), the panel's own text (11 px at least; its heading is styled like
- * every lobby heading) and nothing cut off at the sides, and, when RANKED_QUEUE_SHOTS names a
+ * be pressed (44 px at least), the panel's own text (11 px at least, its heading too) and nothing
+ * cut off at the sides, and, when RANKED_QUEUE_SHOTS names a
  * folder, photographed as <n>-<state>-<width>x<height>.png.
  *
  * It clears the database namespace of its project, demo-scape-ranked-e2e unless
@@ -101,9 +101,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`ranked from the lobby (${
         if (node.scrollWidth > node.clientWidth + 1 && getComputedStyle(node).overflowX !== 'visible') out.push(`${name} is cut`);
         if (rect.left < box.left - 0.5 || rect.right > box.right + 0.5) out.push(`${name} is outside the panel`);
         const own = [...node.childNodes].some((child) => child.nodeType === Node.TEXT_NODE && child.textContent!.trim() !== '');
-        // The heading has the lobby's style for every panel heading (lobby.css: 9 px of the pixel font).
-        const lobbys = node.classList.contains('lobby-panel-header');
-        if (own && !lobbys && parseFloat(getComputedStyle(node).fontSize) < 11) out.push(`${name}: text of ${getComputedStyle(node).fontSize}`);
+        if (own && parseFloat(getComputedStyle(node).fontSize) < 11) out.push(`${name}: text of ${getComputedStyle(node).fontSize}`);
         if (node.tagName === 'BUTTON' && rect.height < 44) out.push(`${name}: a button ${rect.height} px high`);
       }
       return out;

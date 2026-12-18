@@ -1,4 +1,20 @@
-@import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Share+Tech+Mono&display=swap');
+/* The game's two typefaces ship with it (public/fonts/, SIL Open Font License, the text beside each
+   file): nothing is fetched from another site, so a network that doesn't answer can't hold the first
+   paint, and the desktop app shows them offline. */
+@font-face {
+  font-family: 'Press Start 2P';
+  src: url('/fonts/press-start-2p/PressStart2P-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Share Tech Mono';
+  src: url('/fonts/share-tech-mono/ShareTechMono-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
 
 :root {
   --bg: #0a0015;
@@ -842,4 +858,186 @@ button.btn-gold:hover { background:#5a3f00; box-shadow:1px 1px 0 #1a1000, var(--
   .my-wp-circle { width: 36px; height: 36px; bottom: 35px; }
   .opp-wp-circle { width: 32px; height: 32px; }
 }
+/* ── Touch screens: phones and tablets (retention §6.2-§6.3) ─────────
+   Everything here is under (pointer: coarse) or a phone's height, so a desktop with a mouse looks
+   as it did. Card faces keep their small names and numbers (§6.2: they shrink no further, and the
+   action sheet's Card details shows the card at full size); every other text is 11 px at least,
+   and every control 44x44 at least. */
+@media (pointer: coarse) {
+  /* Every button of the app, the size of a fingertip (§6.2: every control on a coarse pointer). */
+  button, [role="button"], [role="tab"] { min-height: 44px; min-width: 44px; }
+  .zone-label, .ritual-zone-label, .hand-label, .area-label, .phase-step, .priority-mine, .priority-bot,
+  .priority-field-label, .priority-timer, .center-phase-desc, .turn-yours, .turn-bot, .ritual-pos,
+  .ritual-hint, .ritual-hint-active, .game-log, .stack-title, .stack-entry, .stack-badge, .opp-hand-count,
+  .drop-hint, .combatStep-label, .btn-target, .turn-popup-hint, .turn-popup-timer, .bot-thinking,
+  .ritual-popup-title, .ritual-popup-entry, .priority-banner-player, .priority-banner-bot,
+  .ancient-select-name, .ancient-select-desc, .text-xs { font-size: 11px !important; }
+  /* The board's own small print, written into its markup (card faces excepted). */
+  .game-screen [style*="font-size:7px"]:not(.card *),
+  .game-screen [style*="font-size:8px"]:not(.card *),
+  .game-screen [style*="font-size:9px"]:not(.card *),
+  .game-screen [style*="font-size:10px"]:not(.card *) { font-size: 11px !important; }
+  .game-screen button, .game-screen [role="button"] { min-height: 44px; min-width: 44px; }
+  /* A dialog's list of choices scrolls; its buttons never squeeze their text to fit. */
+  .game-screen .overlay button { flex-shrink: 0; }
+  /* The board leans back a few degrees (rotateX), which takes a pixel or two off what is on it. */
+  .action-bar button, .action-bar button#btn-pass-priority, .action-bar button#btn-next-phase,
+  .action-bar button#btn-end-turn, .game-screen .yard-btn { min-height: 46px; }
+  .btn-settings { font-size: 20px; }
+  /* The mouse's and keyboard's hints (double-click, right-click, drag, SPACE) say nothing to a
+     finger: the action sheet does it all (§6.6). The ritual popup goes as at ≤ 767 px (§6.2): over a
+     tablet's board it hides your Ancient, and the sheet and Rituals carry rituals. */
+  .ancient-col > span[style], .ritual-zone .ritual-hint, .zone-label > span[style], .hand-label,
+  .ritual-zone-popup { display: none; }
+  .zone-label { overflow: hidden; text-overflow: ellipsis; }
+  .ritual-hint-active { font-family: 'Share Tech Mono', monospace; }
+  /* The start screen's Willow panel. */
+  #btn-w-import, #btn-w-export, #btn-w-reset { min-height: 44px; }
+  #lr-slider { height: 44px !important; padding: 19px 0; border: 0; background-clip: content-box !important; box-sizing: border-box; }
+  #lr-slider + div > span { font-size: 11px !important; }
+}
+/* An online match's own buttons float over the board at fixed places (screens/match/chrome.ts):
+   the chat's (slot side, 12 px from the left, 88 px down) and auto-pass's (slot corner, at the
+   right, 52 px down on these screens). The opponent's side leaves the chat button its room. */
+@media (pointer: coarse) {
+  #online-match .opponent-area { padding-left: 64px; }
+}
+/* What the narrower blocks above shrink below 11 px. */
+@media (pointer: coarse) and (max-width: 900px) {
+  .center-phase-text, .center-turn-label, .wp-label-player, .wp-label-opp, .ancient-selection-title,
+  .game-info-bar, .action-bar button, .action-bar button#btn-pass-priority,
+  .action-bar button#btn-next-phase, .action-bar button#btn-end-turn { font-size: 11px; }
+  .card-back { width: 26px; height: 38px; }
+  .hand-card { min-width: 44px; }
+  .landscape-zone .card { width: 46px; height: 64px; }
+}
+/* A phone held upright (Play anyway): the board is taller than the screen, so the field scrolls
+   (its first render shows your side) and the action bar stays at its foot, as on a phone on its
+   side; each side as tall as it needs; the Ancients as big as the other cards (not 112x158); the
+   forming ritual's names left to Rituals; landscapes a fingertip wide; the picker two Ancients to
+   a row, so that a name has the room of its longest word. */
+@media (pointer: coarse) and (max-width: 480px) {
+  .game-area { overflow-x: hidden; overflow-y: auto; }
+  .opponent-area, .player-area { flex: 0 0 auto; }
+  .action-bar { position: sticky; bottom: 0; }
+  .ancient-col .card, .ancient-col > div[style*="width:112px"] { width: 60px !important; height: 84px !important; }
+  .ritual-col > .ritual-hint-active { display: none; }
+  .landscape-zone .card, .my-landscape-zone .card { width: 44px; height: 62px; }
+  /* Online, the info bar leaves the chat button and auto-pass their room (see above), and says
+     the turn, priority and the clock in the narrower typeface, so that they keep to a line each. */
+  #online-match .game-info-bar { padding-left: 64px; padding-right: 124px; }
+  #online-match .turn-info { flex-wrap: wrap; }
+  #online-match .turn-info > span { font-family: 'Share Tech Mono', monospace !important; letter-spacing: 0 !important; }
+  .ancient-selection-grid { width: 100%; }
+  .ancient-select-card { width: calc(50% - 5px); }
+}
+/* The start screen on a phone or a tablet held upright: the Willow panel no longer covers the logo
+   or the buttons (it stands at the top right, absolutely): it comes after them, and the screen
+   scrolls if it must. */
+@media (pointer: coarse) and (max-width: 900px), (pointer: coarse) and (max-height: 500px) {
+  div:has(> #willow-widget) {
+    height: 100dvh !important; overflow-y: auto; justify-content: flex-start !important;
+    padding: 16px; box-sizing: border-box;
+  }
+  div:has(> #willow-widget) > img { margin-top: auto; max-height: 30vh; width: auto; }
+  #willow-widget {
+    position: static !important; order: 9; margin-bottom: auto; min-width: 0 !important;
+    width: min(380px, 100%); box-sizing: border-box; flex-shrink: 0;
+  }
+}
 
+/* ── A phone on its side (retention §6.5): each side of the board in one row ─
+   390 px of height (less the browser's bars) holds the info bar, the opponent's row, yours, the
+   action bar and the hand. What the info bar already says (phase, turn, priority) leaves the field,
+   with the deck widget (D: in the info bar), the hand's mouse hints and the ritual popup (as at
+   ≤ 767 px: the sheet and Rituals show rituals). A zone with more cards than room scrolls sideways;
+   should a side still need more height (combat's attack zone), the field scrolls and the action
+   bar stays at its foot. */
+@media (max-height: 500px) and (orientation: landscape) {
+  .game-area { perspective: none; overflow-x: hidden; overflow-y: auto; }
+  .opponent-area, .player-area { transform: none; flex: 0 0 auto; padding: 2px 8px; gap: 2px; }
+  /* Room to spare goes between the two sides, so your row and the action bar sit on the hand. */
+  .player-area { margin-top: auto; }
+  .center-phase-banner, .priority-field-label, .hand-label, .deck-widget, .ritual-zone-popup { display: none; }
+  /* Cards a fingertip wide; their print keeps its size (§6.2), cut short where the card ends. */
+  .card { width: 44px; height: 62px; }
+  .card-name, .card-stats { padding-left: 2px; padding-right: 2px; }
+  .card-dots { display: none; }
+  .card.exhausted { margin: 0 9px; }
+  .ancient-col .card, .ancient-col > div[style*="width:112px"] { width: 44px !important; height: 62px !important; }
+  .my-being-zone .card, .opp-being-zone .card, .my-landscape-zone .card, .landscape-zone .card,
+  .ritual-zone .card { width: 44px; height: 62px; }
+  .battlefield-zone, .my-being-zone, .opp-being-zone, .landscape-zone, .my-landscape-zone {
+    flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; min-height: 72px !important; padding: 4px; gap: 3px;
+    scrollbar-width: none;
+  }
+  .ancient-col > .zone-label, .yard-col > div, .opp-hand-row > .zone-label { display: none; }
+
+  /* The info bar, one row: the phase it is (not all six), the turn, whose priority it is, then
+     you; while the clock runs it names whose window it is, so it stands in for the priority
+     label. The turn and the clock in the narrower typeface, and a long name cut short rather
+     than taking a second row. */
+  .game-info-bar { flex-wrap: nowrap; justify-content: space-between; padding: 0 8px; }
+  .turn-info:has(> #priority-timer:not([style*="none"])) > :is(.priority-mine, .priority-bot) { display: none; }
+  .turn-info > span { font-family: 'Share Tech Mono', monospace !important; font-size: 12px !important; letter-spacing: 0 !important; }
+  .game-info-bar > *, .phase-col, .turn-info { min-width: 0; }
+  .player-stats { flex-shrink: 1; overflow: hidden; }
+  .player-stats > *, .turn-info > * { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .player-stats > button, .turn-info > button { flex-shrink: 0; }
+  .phase-col { flex-direction: row; gap: 6px; }
+  .phase-step:not(.active) { display: none; }
+  /* Online: the chat button (left) and auto-pass (right) float over the ends of the opponent's
+     row (screens/match/chrome.ts), which keeps them free; your row starts below the chat button. */
+  #online-match .opponent-area { padding-left: 64px; padding-right: 124px; }
+  #online-match .player-area { padding-top: 10px; }
+
+  /* The opponent: hand, Ancient, landscapes beside beings, yard. */
+  .opponent-area { flex-direction: row; align-items: center; gap: 6px; }
+  .opp-hand-row { flex-shrink: 0; flex-wrap: nowrap; }
+  .opp-hand-cards { flex-wrap: nowrap; transform: none; }
+  .opponent-area .area-row { flex: 1; min-width: 0; align-items: center; }
+  .opponent-area .area-row > div[style] { flex-direction: row !important; }
+  .opponent-area .landscape-col { flex: 0 1 auto; max-width: 40%; }
+  .opponent-area .landscape-col > .zone-label, .opp-being-col > .zone-label { display: none; }
+
+  /* You: Ancient, beings beside landscapes, ritual, yard; the action bar under them. */
+  .player-main-row { align-items: flex-start; }
+  .player-zones-col { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-auto-flow: row dense; gap: 1px 6px; }
+  .player-zones-col > .zone-label[style], .player-zones-col > .attack-zone { grid-column: 1 / -1; }
+  .player-zones-col > .zone-label:has(+ #my-being-zone), #my-being-zone { grid-column: 1; }
+  .player-zones-col > .zone-label:has(+ #my-landscapes), #my-landscapes { grid-column: 2; }
+  /* Combat's attack zone: a third column, so the row keeps its height. */
+  .player-zones-col:has(> .attack-zone) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .player-zones-col:has(> .attack-zone) > .zone-label[style], .player-zones-col > .attack-zone { grid-column: 1; }
+  .player-zones-col:has(> .attack-zone) > .zone-label:has(+ #my-being-zone),
+  .player-zones-col:has(> .attack-zone) > #my-being-zone { grid-column: 2; }
+  .player-zones-col:has(> .attack-zone) > .zone-label:has(+ #my-landscapes),
+  .player-zones-col:has(> .attack-zone) > #my-landscapes { grid-column: 3; }
+  .attack-zone { flex-wrap: nowrap; overflow-x: auto; min-height: 72px; max-height: none; padding: 4px; }
+  .player-side-col { flex-direction: row; align-items: flex-start; }
+  .ritual-col > .ritual-hint-active, .ritual-col > div[style] { display: none; }
+  .ritual-zone { flex-direction: row; min-width: 52px; min-height: 72px; max-height: none; padding: 4px; overflow: visible; }
+  .action-bar { position: sticky; bottom: 0; padding: 2px 0 calc(2px + env(safe-area-inset-bottom, 0px)); }
+
+  /* The hand: one row that scrolls sideways; your WP at its left end, over no card. */
+  .hand-area { height: auto; padding: 4px 8px 4px 56px; transform: none; }
+  .hand-cards { height: auto; justify-content: flex-start; }
+  .hand-card { width: 44px; height: 62px; min-width: 44px; flex-shrink: 0; }
+  .my-wp-circle { left: calc(8px + env(safe-area-inset-left, 0px)); bottom: calc(14px + env(safe-area-inset-bottom, 0px)); transform: none; }
+
+  /* Dialogs fit: their bodies scroll and their last button (Close, Cancel, Return to Lobby) stays
+     in view (§6.5); a list inside a dialog no longer scrolls on its own. */
+  .modal { max-height: calc(100dvh - 16px); overflow-y: auto; padding-bottom: 0; }
+  .modal > button:last-child { position: sticky; bottom: 0; z-index: 1; margin-bottom: 14px; }
+  .modal div[style*="max-height"] { max-height: none !important; }
+  .win-overlay-image { max-height: 30vh; width: auto; }
+  .stack-popup { top: 50%; max-height: calc(100dvh - 16px); overflow-y: auto; }
+  .stack-list { max-height: none; }
+}
+/* A phone on its side is a touch screen: a fingertip's action bar (§6.2). */
+@media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
+  .action-bar button,
+  .action-bar button#btn-pass-priority,
+  .action-bar button#btn-next-phase,
+  .action-bar button#btn-end-turn { min-height: 44px; padding: 6px 10px; font-size: 11px; letter-spacing: 0; }
+}
