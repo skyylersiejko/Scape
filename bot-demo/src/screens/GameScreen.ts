@@ -58,6 +58,11 @@ export interface GameScreenOptions {
   online?: boolean;
   /** The opponent's display name online (their presence name). Shown as text only. */
   opponentName?: string;
+  /**
+   * The viewer's own display name online (their presence name), for the log, which names
+   * both players. Default: "You".
+   */
+  viewerName?: string;
 }
 
 /**
@@ -83,6 +88,8 @@ export class GameScreen {
   private readonly viewerUid: string;
   /** The opponent's display name online. */
   private readonly opponentName: string;
+  /** The viewer's own name in the online log. */
+  private readonly viewerName: string;
   private readonly unsubscribe: () => void;
   /** Online: repaints the countdown and claims the viewer's own timeouts. */
   private onlineTickId: ReturnType<typeof setInterval> | null = null;
@@ -175,6 +182,7 @@ export class GameScreen {
     }
     this.viewerUid = this.ctl.viewerUid;
     this.opponentName = opts.opponentName ?? 'Opponent';
+    this.viewerName = opts.viewerName ?? 'You';
     this.gameState = this.ctl.state;
     // A game handed over with both Ancients chosen (online: a rejoin) skips the picker.
     if (isStarted(this.gameState) || this.gameState.winner || this.gameState.aborted || this.noContest !== null) this.gamePhase = 'playing';
@@ -423,6 +431,24 @@ export class GameScreen {
    */
   private oppLabel(local: string, online: (nameHtml: string) => string): string {
     return this.online ? online(esc(this.opponentName)) : local;
+  }
+
+  /**
+   * A line of the game log as it is drawn. The engine writes players by their ids ("<uid> WINS!",
+   * "--- Turn 3: <uid> ---"), and the log is part of the game's state, so it stays as written.
+   * Online the line is drawn with the players' names in their place: the opponent's, and the
+   * viewer's own (viewerName, else "You"). A local game's line is drawn as written: there the
+   * ids are the guest's and Willow's, and the Willow golden reads them.
+   */
+  private logLine(gs: GameState, line: string): string {
+    if (!this.online) return line;
+    const names = new Map<string, string>([[this.viewerUid, this.viewerName]]);
+    const opponent = gs.player1 === this.viewerUid ? gs.player2 : gs.player1;
+    if (opponent && opponent !== this.viewerUid) names.set(opponent, this.opponentName);
+    // Longest first, so an id that begins another id never cuts that one short.
+    const ids = [...names.keys()].filter(id => id !== '').sort((a, b) => b.length - a.length)
+      .map(id => id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    return ids.length === 0 ? line : line.replace(new RegExp(ids.join('|'), 'g'), id => names.get(id) ?? id);
   }
 
   /** The viewer is the defender in a blocks step. */
@@ -1051,7 +1077,7 @@ export class GameScreen {
       <!-- Log bar -->
       <div class="log-bar">
         <div class="game-log" id="game-log">
-          ${(gs.log || []).slice(-6).map(l => `<div class="game-log-entry">&gt; ${esc(l)}</div>`).join('')}
+          ${(gs.log || []).slice(-6).map(l => `<div class="game-log-entry">&gt; ${esc(this.logLine(gs, l))}</div>`).join('')}
         </div>
       </div>
 
@@ -2090,9 +2116,10 @@ export class GameScreen {
       this.render();
     });
 
-    // Pause overlay — resume game
+    // Pause overlay — resume game, as the settings' Resume does: the player's clock runs again
     this.container.querySelector('#btn-pause-resume')?.addEventListener('click', () => {
       this.gamePaused = false;
+      this.driver?.resumeAfterHalt();
       this.render();
     });
 
