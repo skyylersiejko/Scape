@@ -2,8 +2,8 @@
 // ranked games went (retention draft §2.4). net/profileData.ts reads it once, and the page keeps it
 // for a minute; nothing here listens to the database.
 //
-//   header   name and colour, member since, online now or last seen; #pf-actions is the place
-//            for what can be done with the player (a friend button, by the friends feature)
+//   header   name and colour, member since, online now or last seen; #pf-actions holds what can
+//            be done with the player: the friends' button, on another player's profile with a username
 //   ranked   rating, title ("Expert", "Provisional 4/10"), best rating; won, lost, win rate,
 //            games; the streak now and the best one. Ranked games only, and it says so
 //   SP       the own profile only: SP, and today's first-win bonus or when it comes back
@@ -22,6 +22,7 @@ import type { HistoryWhy, PresenceStatus } from '../net/contract';
 import type { Game } from '../net/leaderboard';
 import { profilesOf, type ProfileData, type Profiles, type Seen } from '../net/profileData';
 import { el } from '../ui/dom';
+import { mountFriendButton } from '../ui/friend-actions';
 import { displayText } from '../ui/sanitize';
 import { SP_TEXT, bonusOf, bonusText, routeClick } from '../ui/SpPill';
 import { titleOf } from '../ui/titles';
@@ -138,8 +139,9 @@ export class ProfileScreen implements AppScreen {
   private readonly name = el('h1', { class: 'pf-name', attrs: { id: 'pf-name' } }, PROFILE_TEXT.title);
   private readonly since = el('p', { class: 'pf-since', attrs: { id: 'pf-since' } });
   private readonly seen = el('p', { class: 'pf-seen', attrs: { id: 'pf-seen' } });
-  /** The place for what can be done with this player: a friend button (friends feature). Empty here. */
+  /** What can be done with this player: the friends' button (ui/friend-actions.ts), once the name is known. */
   private readonly actions = el('div', { class: 'pf-actions', attrs: { id: 'pf-actions' } });
+  private friend: ReturnType<typeof mountFriendButton> | null = null;
   private readonly status = el('p', { class: 'pf-status', attrs: { id: 'pf-status', role: 'status' } });
   private readonly retry = el('button', {
     class: 'pf-retry',
@@ -209,6 +211,8 @@ export class ProfileScreen implements AppScreen {
     this.destroyed = true;
     clearInterval(this.ticker);
     for (const off of this.offs.splice(0)) off();
+    this.friend?.dispose();
+    this.friend = null;
   }
 
   /** The own profile waits until it is clear whether the player has an account with a username. */
@@ -291,6 +295,11 @@ export class ProfileScreen implements AppScreen {
     this.seen.textContent = shown ? seenText(shown.seen, now) : '';
     this.seen.classList.toggle('is-online', shown?.seen?.online === true);
     for (const line of [this.since, this.seen]) line.hidden = line.textContent === '';
+    // Another player with a username can be asked to be a friend; the button follows the relation by itself.
+    if (!this.own && profile !== null && this.friend === null) {
+      this.friend = mountFriendButton(this.ctx, { uid: this.uid, name: profile.name });
+      this.actions.append(this.friend.el);
+    }
 
     this.drawRanked(shown);
     this.drawSp(shown, now);

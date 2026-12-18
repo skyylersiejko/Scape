@@ -159,11 +159,20 @@ describe('another player\'s profile', () => {
     expect(page.navigate).not.toHaveBeenCalled();
   });
 
-  it('the header keeps a place for what can be done with the player (a friend button); empty here', async () => {
+  it("the header holds the friends' button on another player's profile, hidden while the viewer can't add friends", async () => {
     seedAnn();
     const root = await open(guest(server, 'me1'), 'ann1');
     const actions = $(root, '.pf-head #pf-actions')!;
-    expect(actions.children).toHaveLength(0);
+    expect(actions.children).toHaveLength(1);
+    const button = actions.querySelector<HTMLButtonElement>('button.friends-player-button')!;
+    expect(button.dataset.uid).toBe('ann1');
+    expect(button.hidden).toBe(true); // a guest can't add friends
+  });
+
+  it("no friends' button for a player without a username", async () => {
+    seedAnn({ 'profiles/ann1': null });
+    const root = await open(guest(server, 'me1'), 'ann1');
+    expect($(root, '.pf-head #pf-actions')!.children).toHaveLength(0);
   });
 
   it('Back to Lobby', async () => {
@@ -390,7 +399,9 @@ describe('reads', () => {
     seedAnn();
     const page = guest(server, 'me1');
     const root = await open(page, 'ann1');
-    expect(page.log.filter((entry) => /^listen (profiles|ratings|history|presence|wallet)\//.test(entry))).toEqual([]);
+    // The profile never follows the player it shows. The one listener is the page's own account
+    // (profiles/me1), held here by the friends' button; in the app account.ts follows it anyway.
+    expect(page.log.filter((entry) => /^listen (profiles|ratings|history|presence|wallet)\//.test(entry))).toEqual(['listen profiles/me1']);
     screens[0].screen.destroy();
     page.setConnected(false);
     page.setConnected(true);
