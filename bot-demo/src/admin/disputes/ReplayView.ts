@@ -510,7 +510,7 @@ export class ReplayView {
       const dz = read.dz[uid];
       const pz = read.pz[uid];
       return el('li', { attrs: { 'data-uid': uid } }, el('bdi', null, this.names(uid)), ': ',
-        dz ? `${dz.n} ranked ${dz.n === 1 ? 'game waits' : 'games wait'} for a ruling` : 'no ranked game waits for a ruling',
+        dz && dz.n > 0 ? `${dz.n} ranked ${dz.n === 1 ? 'game waits' : 'games wait'} for a ruling` : 'no ranked game waits for a ruling',
         pz ? (pz === this.opts.mid ? '; kept apart from the opponent until this ruling' : `; kept apart from the opponent until the ruling of ${pz}`) : '');
     }));
     if (result.ruling) {

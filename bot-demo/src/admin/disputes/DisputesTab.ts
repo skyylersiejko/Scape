@@ -2,10 +2,11 @@
 // replay of any match among them (ReplayView.ts), where an admin reviews a casual dispute or rules
 // on a ranked no contest.
 //
-// Open ranked disputes keep both players out of the ranked queue (maxOpenDisputes of them stop a
-// player) until a ruling, and the list is looked at daily: so it shows first whom open disputes
-// keep out of ranked, and how long each dispute has been waiting. Then the open disputes, the
-// longest waiting first; the reviewed ones; and who disputes often.
+// Until a ruling, an open ranked dispute keeps its two players from being paired with each other,
+// and counts against both: maxOpenDisputes of them keep a player out of the ranked queue. The list
+// is looked at daily, so it shows first who waits for a ruling, those kept out of ranked first,
+// and how long each dispute has been waiting. Then the open disputes, the longest waiting first;
+// the reviewed ones; and who disputes often.
 //
 // The list is a query that the server ends without a word when the admin role goes (VERDICT-P1 B4):
 // the tab follows the role through StaffList (net/mod.ts) and closes, with a sentence, when it
@@ -26,10 +27,10 @@ import { REVIEW_WORDS, ReplayView, WHY_WORDS, waitText } from './ReplayView';
 
 export const DZ_TEXT = {
   title: 'Disputes',
-  intro: 'The newest 100 disputes, open ones first. A dispute says what a player\'s game saw: open the replay of the whole match to judge it. An open ranked dispute keeps both players out of ranked until you rule.',
+  intro: 'The newest 100 disputes, open ones first. A dispute says what a player\'s game saw: open the replay of the whole match to judge it. Until you rule on a ranked one, its two players are never paired with each other, and a player with as many waiting as the limit can\'t join ranked at all.',
   empty: 'No disputes.',
   summary: (open: number, all: number) => `${open} open, ${all} in all`,
-  waiting: 'Kept out of ranked',
+  waiting: 'Who waits for a ruling',
   noRanked: 'No ranked dispute is open: nobody waits for a ruling.',
   readingWaiting: 'Reading who waits for a ruling…',
   paused: (n: number, max: number) => ` can't join ranked: ${n} of ${max} ranked games wait for a ruling`,
