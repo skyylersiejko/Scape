@@ -138,6 +138,18 @@ const ACTION_WORDS: Readonly<Record<GameAction['t'], string>> = {
 
 type Names = (uid: string) => string;
 
+/**
+ * `text` with the players' names in place of their ids. The game's log lines and popups and the
+ * replay's own words name players by id ("--- Turn 2: <uid> ---", "playCard by <uid>: …"); the
+ * view names them, as GameScreen's logLine() does for the match log. Longest id first, so that an
+ * id that begins another never cuts it short. Any other text, another writer's id included, stays.
+ */
+export function namedText(text: string, ids: readonly string[], names: Names): string {
+  const found = [...new Set(ids)].filter((id) => id !== '').sort((x, y) => y.length - x.length)
+    .map((id) => id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return found.length === 0 ? text : text.replace(new RegExp(found.join('|'), 'g'), (id) => names(id));
+}
+
 /** A card's name; the id stays beside it, to follow it through the moves. */
 function cardName(state: GameState | null, id: string): string {
   if (state) {
@@ -191,8 +203,9 @@ export function waitText(ms: number): string {
 /** The verdict in plain words: a headline, and the replay's own words when there are any. */
 export function verdictText(model: ReplayModel, names: Names): { readonly headline: string; readonly detail: string | null } {
   const v = model.verdict;
-  if (v.kind === 'refused') return { headline: v.reason, detail: null };
-  if (v.kind === 'incomplete') return { headline: `The replay can't decide. ${v.reason}`, detail: null };
+  const named = (text: string) => namedText(text, model.meta ? [model.meta.a, model.meta.b] : [], names);
+  if (v.kind === 'refused') return { headline: named(v.reason), detail: null };
+  if (v.kind === 'incomplete') return { headline: `The replay can't decide. ${named(v.reason)}`, detail: null };
   if (v.kind === 'clean') {
     const end = v.claim === 'checked' ? ', the claim of the result included' : '';
     return { headline: `Every check passes, through move ${v.seq}${end}: the replay finds nothing wrong.`, detail: null };
@@ -206,7 +219,7 @@ export function verdictText(model: ReplayModel, names: Names): { readonly headli
     reveal: `The handshake fails: ${f.by === null ? 'a' : `${names(f.by)}'s`} revealed secret does not match its commit.`,
     start: `The start marker is not the start state. ${who}`,
   }[f.what];
-  return { headline, detail: f.detail };
+  return { headline, detail: named(f.detail) };
 }
 
 /** The review a dispute gets by default: what the replay says about it. */
@@ -263,11 +276,11 @@ function playerNode(state: GameState, uid: Uid, seat: 'a' | 'b', names: Names): 
     el('p', { class: 'mod-dim' }, `Deck: ${p.deck.length} cards`));
 }
 
-function eventLines(events: readonly GameEvent[], names: Names): string[] {
+function eventLines(events: readonly GameEvent[], ids: readonly Uid[], names: Names): string[] {
   const lines: string[] = [];
   for (const e of events) {
-    if (e.k === 'log') lines.push(...e.lines);
-    if (e.k === 'popup') lines.push(e.message);
+    if (e.k === 'log') lines.push(...e.lines.map((line) => namedText(line, ids, names)));
+    if (e.k === 'popup') lines.push(namedText(e.message, ids, names));
     if (e.k === 'timeout') lines.push(`${names(e.uid)} ran out of time (${e.kind}).`);
     if (e.k === 'gameOver') lines.push(e.winner === null ? `The game ends without a winner (${e.why}).` : `The game ends: ${names(e.winner)} wins (${e.why}).`);
   }
@@ -278,7 +291,7 @@ function eventLines(events: readonly GameEvent[], names: Names): string[] {
 export function stateView(state: GameState, a: Uid, b: Uid, names: Names, events: readonly GameEvent[] = []): HTMLElement {
   const toAct = toActOf(state);
   const phase = `${state.phase}${state.combatStep !== 'none' ? ` (${state.combatStep})` : ''}`;
-  const lines = eventLines(events, names);
+  const lines = eventLines(events, [a, b], names);
   return el('div', { class: 'dz-game' },
     el('p', { class: 'dz-facts', attrs: { id: 'dz-facts' } },
       `Turn ${state.turnNumber}, `, el('bdi', null, names(state.currentTurn)), `'s, phase ${phase}. To act: `,
