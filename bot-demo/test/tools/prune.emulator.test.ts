@@ -1,0 +1,410 @@
+// The prune command (tools/prune) against the database emulator with the real rules loaded
+// (database.rules.json, production limits): matches in every state, made old by seeding old
+// stamps, each "never" a case of its own; a dry run that writes nothing; runs stopped in the
+// middle and started again; the command line itself; and, under the rules, players who find
+// their history where it was and a lock on a deleted match that they can clear.
+//
+// Skipped unless FIREBASE_DATABASE_EMULATOR_HOST is set, e.g. from bot-demo/:
+//   PRUNE_PROJECT_ID=demo-scape-<you>-prune FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9100 \
+//     nice -n 19 npx vitest run --maxWorkers=1 test/tools/prune.emulator.test.ts
+// PRUNE_PROJECT_ID picks the project (and namespace), demo-scape-prune by default. It clears that
+// namespace before and after, and leaves open rules behind. It makes no Auth users: its clients
+// carry mock tokens.
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { deleteApp, initializeApp, type FirebaseApp } from 'firebase/app';
+import * as database from 'firebase/database';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { actionKey } from '../../src/net/contract';
+import { jsonBytes } from '../../tools/prune/lib/decide.mjs';
+import { emulatorDatabase } from '../../tools/prune/lib/db.mjs';
+import { prune } from '../../tools/prune/lib/run.mjs';
+
+const DB_HOST = process.env.FIREBASE_DATABASE_EMULATOR_HOST ?? '';
+const PROJECT_ID = process.env.PRUNE_PROJECT_ID || 'demo-scape-prune';
+if (!/^demo-scape-[a-z0-9-]{1,40}$/.test(PROJECT_ID)) throw new Error(`PRUNE_PROJECT_ID must be a demo-scape- project, not ${PROJECT_ID}`);
+const NS = `${PROJECT_ID}-default-rtdb`;
+const BOT_DEMO = fileURLToPath(new URL('../../', import.meta.url));
+const RULES = readFileSync(new URL('../../../database.rules.json', import.meta.url), 'utf8');
+const OPEN_RULES = JSON.stringify({ rules: { '.read': true, '.write': true } });
+const DAY = 86_400_000;
+const OLD = 20;
+
+/** Owner access to this suite's namespace (rules bypassed): seeding and checks. */
+async function rest(path: string, method = 'GET', body?: unknown): Promise<any> {
+  const res = await fetch(`http://${DB_HOST}/${path}.json?ns=${NS}`, {
+    method, headers: { Authorization: 'Bearer owner' }, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`owner ${method} ${path}: HTTP ${res.status} ${await res.text()}`);
+  return res.json();
+}
+
+// ── A world of matches ──────────────────────────────────────────────────────
+
+let mids = 0;
+const newMid = (tag: string) => `-Nops${tag.replace(/[^A-Za-z0-9]/g, '').slice(0, 8)}${String(++mids).padStart(15 - Math.min(8, tag.length), '0')}`.slice(0, 20);
+const A = 'opsAlice01';
+const B = 'opsBobby02';
+const hex = (c: string) => c.repeat(64).slice(0, 64);
+
+function setupOf(t: number, upTo: 'c' | 'r' | 'anc' = 'anc'): Record<string, unknown> {
+  const s: Record<string, unknown> = { c: { [A]: { h: hex('a'), at: t }, [B]: { h: hex('b'), at: t } } };
+  if (upTo !== 'c') s.r = { [A]: { s: hex('c'), at: t }, [B]: { s: hex('d'), at: t } };
+  if (upTo === 'anc') s.anc = { [A]: { d: 'nest_of_swarm', at: t }, [B]: { d: 'misty_isle', at: t } };
+  return s;
+}
+
+/** n moves, alternating, as the client encodes them. */
+function actionsOf(n: number, t: number): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (let i = 1; i <= n; i += 1) {
+    const type = i % 3 === 0 ? 'endTurn' : 'passPriority';
+    out[actionKey(i)] = { n: i, by: i % 2 ? A : B, t: type, a: `{"t":"${type}","p":"${i % 2 ? A : B}"}`, at: t, h: `h${i}` };
+  }
+  return out;
+}
+
+function matchOf(mode: 'casual' | 'ranked', t: number, moves: number, result: Record<string, unknown> | null, upTo: 'c' | 'r' | 'anc' = 'anc') {
+  const meta: Record<string, unknown> = { a: A, b: B, mode, v: 2, at: t };
+  if (mode === 'ranked') Object.assign(meta, { ra: 1200, rb: 1210, ga: 12, gb: 15, qa: 'r16', qb: 'r16', sa: 16, sb: 16, pl: false });
+  const node: Record<string, unknown> = { meta, setup: setupOf(t, upTo), presence: { [A]: { on: false, at: t }, [B]: { on: false, at: t } } };
+  if (moves > 0) {
+    node.head = { seq: moves, by: A, at: t, toAct: result ? '' : A, h: `h${moves}`, na: Math.ceil(moves / 2), nb: Math.floor(moves / 2), ws: t };
+    node.actions = actionsOf(moves, t);
+  }
+  if (result) node.result = result;
+  return node;
+}
+
+const claim = (t: number, why = 'game') => ({ w: A, why, by: A, at: t, seq: 30, h: 'h30' });
+const ok = (t: number) => ({ [B]: t });
+const chatOf = (t: number, n = 3) => ({
+  h: { s: n, by: A, at: t },
+  m: Object.fromEntries(Array.from({ length: n }, (_, i) => [`k${i + 1}`, { s: i + 1, by: i % 2 ? B : A, t: i % 2 ? 'gg' : 'good luck', at: t }])),
+});
+const dispute = (t: number) => ({ [B]: { seq: 30, why: 'illegal', at: t } });
+const record = (mid: string, mode: string, t: number, reviewed: boolean) => ({
+  m: mid, u: B, k: mode, why: 'illegal', seq: 30, at: t, ...(reviewed ? { rv: { by: 'opsAdmin01', r: 'rejected', at: t, log: '-Nopslog000000000001' } } : {}),
+});
+
+interface Case {
+  readonly mid: string;
+  /** What the prune must do: delete it, or keep it for this reason ('young' for its age). */
+  readonly expect: 'go' | 'young' | 'pend' | 'running' | 'unreviewed' | 'unapplied' | 'broken';
+  readonly what: string;
+}
+
+/** Seeds every state; returns the cases and what else was written beside them. */
+async function seedWorld(t0: number): Promise<{ cases: Record<string, Case>; chats: Record<string, string> }> {
+  const old = t0 - OLD * DAY;
+  const cases: Record<string, Case> = {};
+  const updates: Record<string, unknown> = {};
+  const add = (name: string, expect: Case['expect'], what: string, node: unknown, extra: Record<string, unknown> = {}) => {
+    const mid = newMid(name);
+    cases[name] = { mid, expect, what };
+    if (node !== undefined) updates[`matches/${mid}`] = node;
+    for (const [path, value] of Object.entries(extra)) updates[path.replaceAll('$mid', mid)] = typeof value === 'function' ? value(mid) : value;
+  };
+  const ranked = (result: Record<string, unknown> | null, moves = 30) => matchOf('ranked', old, moves, result);
+  const casual = (result: Record<string, unknown> | null, moves = 30) => matchOf('casual', old, moves, result);
+
+  // What goes.
+  add('casualGame', 'go', 'a casual game, confirmed, with a chat', casual({ claim: claim(old), ok: ok(old) }), {
+    'mchat/$mid': chatOf(old), [`active/${A}`]: (mid: string) => mid,
+  });
+  add('casualTime', 'go', 'a casual claim final by time', casual({ claim: claim(old) }));
+  add('casualVoid', 'go', 'a casual noshow void', matchOf('casual', old, 0, { void: { why: 'noshow', by: A, at: old } }, 'c'));
+  add('rankedApplied', 'go', 'a ranked game, applied', ranked({ claim: claim(old), ok: ok(old), applied: { w: A, da: 16, db: -16, by: B, at: old } }), {
+    [`history/${A}/$mid`]: { o: B, n: 'Bobby', w: true, d: 16, r: 1216, why: 'game', at: old },
+    [`history/${B}/$mid`]: { o: A, n: 'Alice', w: false, d: -16, r: 1194, why: 'game', at: old },
+  });
+  add('rankedRuled', 'go', 'a ranked dispute, reviewed and ruled a no contest', ranked({
+    claim: claim(old), dispute: dispute(old), ruling: { w: '', by: 'opsAdmin01', at: old, log: '-Nopslog000000000002' },
+  }), { [`mod/disputes/$mid_${B}`]: (mid: string) => record(mid, 'ranked', old, true) });
+  add('casualReviewed', 'go', 'a casual dispute, reviewed', casual({ claim: claim(old), dispute: dispute(old) }), {
+    [`mod/disputes/$mid_${B}`]: (mid: string) => record(mid, 'casual', old, true),
+  });
+
+  // What never goes.
+  add('pend', 'pend', "a ranked void that a player's rk/pend still names", matchOf('ranked', old, 0, { void: { why: 'noshow', by: A, at: old } }, 'c'), {
+    [`rk/pend/${A}`]: (mid: string) => mid,
+  });
+  add('unreviewed', 'unreviewed', 'a casual dispute whose record waits for its review', casual({ claim: claim(old), dispute: dispute(old) }), {
+    [`mod/disputes/$mid_${B}`]: (mid: string) => record(mid, 'casual', old, false),
+  });
+  add('noRecord', 'unreviewed', 'a casual dispute without a record (guests only)', casual({ claim: claim(old), dispute: dispute(old) }));
+  add('noRuling', 'unreviewed', 'a ranked dispute, reviewed but not ruled', ranked({ claim: claim(old), dispute: dispute(old) }), {
+    [`mod/disputes/$mid_${B}`]: (mid: string) => record(mid, 'ranked', old, true),
+  });
+  add('unapplied', 'unapplied', 'a ranked game, final, not applied', ranked({ claim: claim(old), ok: ok(old) }));
+  add('ruledUnapplied', 'unapplied', 'a ranked dispute ruled for a player, not applied', ranked({
+    claim: claim(old), dispute: dispute(old), ruling: { w: A, by: 'opsAdmin01', at: old, log: '-Nopslog000000000003' },
+  }), { [`mod/disputes/$mid_${B}`]: (mid: string) => record(mid, 'ranked', old, true) });
+  add('running', 'running', 'a game nobody finished', casual(null));
+  add('setupOnly', 'running', 'a handshake nobody finished', matchOf('casual', old, 0, null, 'c'));
+  add('young', 'young', 'a casual game 13 days old', matchOf('casual', t0 - 13 * DAY, 30, { claim: claim(t0 - 13 * DAY), ok: ok(t0 - 13 * DAY) }));
+  add('youngRuling', 'young', 'a month-old ranked void that an admin ruled two days ago', matchOf('ranked', t0 - 30 * DAY, 30, {
+    void: { why: 'stale', by: A, at: t0 - 29 * DAY }, ruling: { w: '', by: 'opsAdmin01', at: t0 - 2 * DAY, log: '-Nopslog000000000004' },
+  }));
+  add('broken', 'broken', 'a match without its meta', { head: { seq: 3, by: A, at: old, toAct: A, h: 'h3', na: 2, nb: 1, ws: old } });
+
+  // Chats whose match is gone.
+  const chats = { oldOrphan: newMid('orphan'), youngOrphan: newMid('orphanY') };
+  updates[`mchat/${chats.oldOrphan}`] = chatOf(old, 2);
+  updates[`mchat/${chats.youngOrphan}`] = chatOf(t0 - DAY, 2);
+  // Beside them, rows the prune must never touch.
+  updates[`profiles/${A}`] = { n: 'Alice', k: 'allce', at: old };
+  updates[`profiles/${B}`] = { n: 'Bobby', k: 'bobby', at: old };
+  updates['config/elo/place'] = 10;
+  await rest('', 'PATCH', updates);
+  return { cases, chats };
+}
+
+/** Everything in the namespace but matches and mchat, to show that the prune wrote nothing else. */
+async function besides(): Promise<Record<string, unknown>> {
+  const all = (await rest('')) ?? {};
+  delete all.matches;
+  delete all.mchat;
+  return all;
+}
+
+async function sizeOf(mid: string): Promise<number> {
+  return jsonBytes(await rest(`matches/${mid}`)) + jsonBytes(await rest(`mchat/${mid}`));
+}
+
+// ── The suite ───────────────────────────────────────────────────────────────
+
+describe.skipIf(!DB_HOST)(`the prune command on the emulator (${PROJECT_ID}, real rules)`, { timeout: 60_000 }, () => {
+  const db = emulatorDatabase({ host: DB_HOST, project: PROJECT_ID });
+  const apps: FirebaseApp[] = [];
+
+  beforeAll(async () => {
+    await rest('', 'DELETE');
+    await rest('.settings/rules', 'PUT', RULES);
+    expect(await rest('.settings/rules')).toEqual(JSON.parse(RULES));
+  });
+  afterAll(async () => {
+    for (const app of apps) await deleteApp(app);
+    await rest('', 'DELETE');
+    await rest('.settings/rules', 'PUT', OPEN_RULES);
+  });
+
+  /** A player's client under the rules: a guest's mock token, no Auth user. */
+  function player(uid: string): database.Database {
+    const app = initializeApp({ projectId: PROJECT_ID, databaseURL: `http://${DB_HOST}?ns=${NS}` }, `prune-${uid}-${apps.length}`);
+    apps.push(app);
+    const d = database.getDatabase(app);
+    const [host, port] = DB_HOST.split(':');
+    database.connectDatabaseEmulator(d, host, Number(port), { mockUserToken: { sub: uid, firebase: { sign_in_provider: 'anonymous' } } as never });
+    return d;
+  }
+
+  describe('matches in every state', () => {
+    let world: Awaited<ReturnType<typeof seedWorld>>;
+    let before: Record<string, unknown>;
+    let sizes: Record<string, number>;
+
+    beforeAll(async () => {
+      await rest('', 'DELETE');
+      world = await seedWorld(Date.now());
+      before = (await rest('')) ?? {};
+      sizes = {};
+      for (const [name, c] of Object.entries(world.cases)) sizes[name] = await sizeOf(c.mid);
+    });
+
+    it('a dry run writes nothing and counts each state', async () => {
+      const seen: Array<{ kind: string; mid: string; hold?: string }> = [];
+      const s = await prune(db, { report: (e: { kind: string; mid: string; hold?: string }) => void seen.push(e) });
+      expect(await rest('')).toEqual(before);
+      const cases = Object.values(world.cases);
+      const count = (want: Case['expect']) => cases.filter((c) => c.expect === want).length;
+      expect(s).toMatchObject({
+        listed: cases.length, go: count('go'), deleted: 0, young: count('young'),
+        held: {
+          broken: { n: count('broken') }, pend: { n: count('pend') }, running: { n: count('running') },
+          unreviewed: { n: count('unreviewed') }, unapplied: { n: count('unapplied') },
+        },
+        orphans: { found: 1, deleted: 0 },
+        stoppedBy: null,
+      });
+      for (const c of cases.filter((x) => x.expect !== 'young')) {
+        const e = seen.find((x) => x.mid === c.mid);
+        expect(e, c.what).toMatchObject(c.expect === 'go' ? { kind: 'would' } : { kind: 'held', hold: c.expect });
+      }
+      // The estimate is near what the matches really hold (these moves are short ones).
+      const real = Object.entries(world.cases).filter(([, c]) => c.expect === 'go').reduce((sum, [name]) => sum + sizes[name], 0);
+      expect(s.goBytes).toBeGreaterThan(real * 0.8);
+      expect(s.goBytes).toBeLessThan(real * 2);
+    });
+
+    describe('with --apply', () => {
+      let summary: Awaited<ReturnType<typeof prune>>;
+      let rest_: Record<string, unknown>;
+      beforeAll(async () => {
+        summary = await prune(db, { apply: true, exact: true });
+        rest_ = await besides();
+      });
+      const gone = async (mid: string) => (await rest(`matches/${mid}`, 'GET')) === null && (await rest(`mchat/${mid}`)) === null;
+      const whole = async (name: string) => {
+        const c = world.cases[name];
+        return (await sizeOf(c.mid)) === sizes[name];
+      };
+
+      it('deletes exactly the settled old matches, with their chats, and counts the bytes it freed', async () => {
+        const go = Object.entries(world.cases).filter(([, c]) => c.expect === 'go');
+        for (const [name, c] of go) expect(await gone(c.mid), `${name}: ${c.what}`).toBe(true);
+        expect(summary.deleted).toBe(go.length);
+        expect(summary.chats).toBe(1);
+        expect(summary.freed).toBe(go.reduce((sum, [name]) => sum + sizes[name], 0));
+        expect(summary.orphans).toMatchObject({ found: 1, deleted: 1 });
+      });
+
+      it('writes nothing beside matches and in-match chats: history, records, locks and profiles stay', async () => {
+        const kept = { ...before } as Record<string, unknown>;
+        delete kept.matches;
+        delete kept.mchat;
+        expect(rest_).toEqual(kept);
+        const applied = world.cases.rankedApplied.mid;
+        expect(await rest(`history/${A}/${applied}`)).toMatchObject({ o: B, w: true, r: 1216 });
+        expect(await rest(`mod/disputes/${world.cases.rankedRuled.mid}_${B}`)).toMatchObject({ rv: { r: 'rejected' } });
+      });
+
+      it('never a match that a player\'s rk/pend names', async () => expect(await whole('pend')).toBe(true));
+      it('never a dispute whose record waits for its review', async () => expect(await whole('unreviewed')).toBe(true));
+      it('never a dispute without a record: nobody could review it', async () => expect(await whole('noRecord')).toBe(true));
+      it('never a ranked dispute without the admin\'s ruling, even with its records reviewed', async () => expect(await whole('noRuling')).toBe(true));
+      it('never a final ranked result that is not applied', async () => expect(await whole('unapplied')).toBe(true));
+      it('never a ranked dispute ruled for a player while the apply is missing', async () => expect(await whole('ruledUnapplied')).toBe(true));
+      it('never a match still running, in play or in its handshake', async () => {
+        expect(await whole('running')).toBe(true);
+        expect(await whole('setupOnly')).toBe(true);
+      });
+      it('never a match younger than 14 days, counted from its newest stamp', async () => {
+        expect(await whole('young')).toBe(true);
+        expect(await whole('youngRuling')).toBe(true);
+      });
+      it('never a match it cannot read the meta of', async () => expect(await whole('broken')).toBe(true));
+      it('a chat whose match is gone goes when it is old, and stays while it is young', async () => {
+        expect(await rest(`mchat/${world.chats.oldOrphan}`)).toBeNull();
+        expect(await rest(`mchat/${world.chats.youngOrphan}/h`)).toMatchObject({ s: 2 });
+      });
+
+      it('under the rules, players still read their history, and clear a lock on a deleted match', async () => {
+        const alice = player(A);
+        const row = await database.get(database.ref(alice, `history/${A}/${world.cases.rankedApplied.mid}`));
+        expect(row.val()).toMatchObject({ o: B, n: 'Bobby', w: true });
+        // The match is gone, so its lock may go (CONTRACT §4.3), and nothing brings the match back.
+        expect(await rest(`active/${A}`)).toBe(world.cases.casualGame.mid);
+        await database.remove(database.ref(alice, `active/${A}`));
+        expect(await rest(`active/${A}`)).toBeNull();
+        await expect(database.set(database.ref(alice, `matches/${world.cases.casualGame.mid}/presence/${A}`), { on: false, at: database.serverTimestamp() }))
+          .rejects.toThrow(/permission/i);
+        expect(await rest(`matches/${world.cases.casualGame.mid}`)).toBeNull();
+      });
+
+      it('a second run finds nothing more to delete', async () => {
+        const again = await prune(db, { apply: true });
+        expect(again).toMatchObject({ deleted: 0, orphans: { found: 0 } });
+      });
+    });
+  });
+
+  describe('a run stopped in the middle', () => {
+    let mids_: string[];
+    let sizes: number[];
+    beforeAll(async () => {
+      await rest('', 'DELETE');
+      const old = Date.now() - OLD * DAY;
+      const updates: Record<string, unknown> = {};
+      mids_ = Array.from({ length: 7 }, (_, i) => newMid(`stop${i}`)).sort();
+      mids_.forEach((mid, i) => {
+        updates[`matches/${mid}`] = matchOf('casual', old, 10 + i, { claim: claim(old), ok: ok(old) });
+        if (i % 2 === 0) updates[`mchat/${mid}`] = chatOf(old, 1 + i);
+      });
+      await rest('', 'PATCH', updates);
+      sizes = [];
+      for (const mid of mids_) sizes.push(await sizeOf(mid));
+    });
+
+    /** Each match whole (as seeded) or gone with its chat; never a part of one. */
+    async function states(): Promise<Array<'whole' | 'gone'>> {
+      const out: Array<'whole' | 'gone'> = [];
+      for (const [i, mid] of mids_.entries()) {
+        const size = await sizeOf(mid);
+        if (size === 0) out.push('gone');
+        else if (size === sizes[i]) out.push('whole');
+        else throw new Error(`${mid} is neither whole nor gone (${size} of ${sizes[i]} bytes)`);
+      }
+      return out;
+    }
+
+    it('stops at --max, then by a stop signal, and the next run finishes: each match whole or gone, the bytes add up', async () => {
+      const first = await prune(db, { apply: true, exact: true, max: 3 });
+      expect(first).toMatchObject({ deleted: 3, stoppedBy: 'max' });
+      expect(await states()).toEqual(['gone', 'gone', 'gone', 'whole', 'whole', 'whole', 'whole']);
+
+      let asked = 0;
+      const second = await prune(db, { apply: true, exact: true, shouldStop: () => ++asked > 2 });
+      expect(second).toMatchObject({ deleted: 2, stoppedBy: 'stopped' });
+      expect(await states()).toEqual(['gone', 'gone', 'gone', 'gone', 'gone', 'whole', 'whole']);
+
+      const third = await prune(db, { apply: true, exact: true });
+      expect(third).toMatchObject({ deleted: 2, stoppedBy: null });
+      expect(await states()).toEqual(Array(7).fill('gone'));
+      expect(first.freed + second.freed + third.freed).toBe(sizes.reduce((x, y) => x + y, 0));
+      expect(first.chats + second.chats + third.chats).toBe(4);
+    });
+  });
+
+  describe('the command line', () => {
+    const cli = (...args: string[]) => {
+      const r = spawnSync(process.execPath, ['tools/prune/prune.mjs', '--project', PROJECT_ID, '--emulator', DB_HOST, ...args], {
+        cwd: BOT_DEMO, encoding: 'utf8', timeout: 60_000, env: { ...process.env, FIREBASE_DATABASE_EMULATOR_HOST: '' },
+      });
+      return { code: r.status, out: r.stdout.trim().split('\n'), err: r.stderr };
+    };
+    let mids2: string[];
+    beforeAll(async () => {
+      await rest('', 'DELETE');
+      const old = Date.now() - OLD * DAY;
+      mids2 = [newMid('cliA'), newMid('cliB'), newMid('cliRun')].sort();
+      await rest('', 'PATCH', {
+        [`matches/${mids2[0]}`]: matchOf('casual', old, 5, { claim: claim(old), ok: ok(old) }),
+        [`matches/${mids2[1]}`]: matchOf('casual', old, 5, { claim: claim(old), ok: ok(old) }),
+        [`matches/${mids2[2]}`]: matchOf('casual', old, 5, null),
+      });
+    });
+
+    it('says what it would delete and deletes nothing; then deletes in steps', async () => {
+      const dry = cli('--list');
+      expect(dry.code, dry.err).toBe(0);
+      expect(dry.out[0]).toBe(`Scape prune: the emulator at ${DB_HOST}, namespace ${NS}. Dry run: nothing is deleted.`);
+      expect(dry.out).toContain(`keep ${mids2[2]}: still running (no final result), 20 days`);
+      expect(dry.out.filter((line) => /^would delete -Nopscli[AB]0+\d+: 20 days, about \d+ bytes$/.test(line))).toHaveLength(2);
+      expect(dry.out).toContain('Kept although old: 1 still running (no final result) (oldest 20 days).');
+      expect(dry.out.at(-1)).toBe('Nothing was deleted. Add --apply to delete.');
+      expect(dry.out.some((line) => /^Would delete 2 matches older than 14 days: about 0\.0\d\d MB\.$/.test(line))).toBe(true);
+      expect(Object.keys(await rest('matches', 'GET'))).toHaveLength(3);
+
+      const step = cli('--apply', '--max', '1', '--list');
+      expect(step.code, step.err).toBe(0);
+      expect(step.out.filter((line) => line.startsWith('deleted '))).toEqual([expect.stringMatching(new RegExp(`^deleted ${mids2[0]}: \\d+ bytes$`))]);
+      expect(step.out).toContain('Stopped at --max. Run the same command again to go on.');
+
+      const rest2 = cli('--apply');
+      expect(rest2.code, rest2.err).toBe(0);
+      expect(rest2.out.some((line) => /^Deleted 1 match \(0 with a chat\): 0\.0\d\d MB freed \(estimated from their move counts\)\.$/.test(line))).toBe(true);
+      expect(Object.keys(await rest('matches', 'GET'))).toEqual([mids2[2]]);
+    });
+
+    it('refuses a project that is not an emulator one, and a host that is not this machine', () => {
+      const real = spawnSync(process.execPath, ['tools/prune/prune.mjs', '--project', 'scape-123', '--emulator', DB_HOST], { cwd: BOT_DEMO, encoding: 'utf8' });
+      expect(real.status).toBe(2);
+      expect(real.stderr).toMatch(/an emulator project starts with demo-/);
+      const far = spawnSync(process.execPath, ['tools/prune/prune.mjs', '--emulator', '192.0.2.1:9100'], { cwd: BOT_DEMO, encoding: 'utf8' });
+      expect(far.status).toBe(2);
+      expect(far.stderr).toMatch(/on this machine/);
+    });
+  });
+});
