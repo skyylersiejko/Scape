@@ -39,6 +39,15 @@ If `CI` is set (for example in GitHub Actions), run `env -u CI npm run build:all
     ./release.sh 1.3.2 --notes ~/scape-release-notes-1.3.2.md
 Keep the notes file outside the checkout: an untracked file inside it fails the script's clean-tree check. If a step fails, the script prints the commands that undo or finish the release. See the header of `release.sh`. New installers are published at https://github.com/skyylersiejko/Scape/releases. Installers up to v1.3.1 stay at https://github.com/skyylersiejko/scape_simple/releases, and the site links there until the first release from this repository.
 
+## Multiplayer operations (owner)
+The owner's manual is `docs/multiplayer/OPERATIONS.md`: the weekly check, pruning, the switches, the disputes. From `bot-demo/`:
+
+| Command | What it does |
+|---|---|
+| `npm run prune` | Says which old matches the prune would delete on the emulator; `--apply` deletes (OPERATIONS.md, "Pruning old matches") |
+| `npm run budget` | The month's download and storage at 20, 50 and 100 players online, from `tools/budget/measured.json` |
+| `npm run budget:probe` | The byte probe: real Chrome on the emulators with the production rules counts what the lobby, chat, matches, a ranked result and the page cost (about 10 minutes; needs the emulators; writes `test-results/budget/bytes.json`) |
+
 ## History
 This repository continues https://github.com/skyylersiejko/scape_simple (archived December 2026) with its full history and tags.
 - `master` is v1.3.1 and the default branch.
