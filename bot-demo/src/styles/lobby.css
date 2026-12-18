@@ -131,6 +131,17 @@
   .lobby-online[data-layout='tabs'] .lobby-flex-body { padding-bottom: calc(60px + env(safe-area-inset-bottom)); }
 }
 
+/* ── Touch screens: a fingertip's controls, 11 px text (retention §6.3) ── */
+
+@media (pointer: coarse) {
+  .lobby-online .navbar-btn, .lobby-online .lobby-willow-btn, .lobby-online .lobby-tab-extra { min-height: 44px; min-width: 44px; }
+  .lobby-online .lobby-title { font-size: 11px; }
+  /* A link in a panel (Ranked's Leaderboard) is pressed like a button. */
+  .lobby-online .lobby-panel a[href] { display: inline-flex; align-items: center; min-height: 44px; }
+  /* The Add friend of a player's row (friends' compact button, in the lobby's own list). */
+  .lobby-online .lobby-player-list .friends-player-button { min-height: 44px; font-size: 11px; }
+}
+
 /* ── Narrow screens: the navbar on two lines, Play Online's buttons one under the other ── */
 
 @media (max-width: 720px) {

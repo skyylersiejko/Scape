@@ -161,6 +161,8 @@ export class GameScreen {
   private question: GameQuestion | null = null;
   /** The card action sheet on screen: its card, whether its details are open, when it opened. */
   private sheet: { cardId: string; details: boolean; openedAt: number } | null = null;
+  /** Whether the scrolling field (a phone's board) has been shown at its foot once. */
+  private fieldPlaced = false;
   /** Touch and hold, and a finger's taps on the cards (ui/CardActionSheet.ts). */
   private readonly gestures: CardGestures;
   /** "Turn your phone sideways" over the board of a phone held upright (ui/RotateHint.ts). */
@@ -1185,6 +1187,9 @@ export class GameScreen {
     // the pick there (R1), and its chooser, which has no Close, would cover the
     // striker's Pass and a racing player's hand. The window ends the game.
     const ancientChoice = prompts && this.showNewAncient && finalBlowStriker(gs) === null;
+    // On a phone the field may scroll (style.css): it keeps its place across renders, and the first
+    // render that can scroll it shows its foot (your side and the action bar).
+    const fieldTop = this.container.querySelector('.game-area')?.scrollTop ?? null;
 
     this.container.innerHTML = `
       ${this.buildInfoBar(gs, ps, opp, isMyTurn, myHasP, timerHtml)}
@@ -1377,6 +1382,11 @@ export class GameScreen {
 
     const log = this.container.querySelector('#game-log');
     if (log) log.scrollTop = log.scrollHeight;
+    const field = this.container.querySelector<HTMLElement>('.game-area');
+    if (field && field.scrollHeight > field.clientHeight && getComputedStyle(field).overflowY === 'auto') {
+      field.scrollTop = this.fieldPlaced && fieldTop !== null ? fieldTop : field.scrollHeight;
+      this.fieldPlaced = true;
+    }
 
     this.attachGameListeners();
     this.attachSheetListeners();
