@@ -12,6 +12,7 @@
     "electron:build": "tsc && vite build --config vite.electron.config.ts && electron-builder",
     "electron:preview": "vite build --config vite.electron.config.ts && electron .",
     "test": "vitest run",
+    "test:fuzz:long": "node tools/fuzz/long.mjs",
     "test:watch": "vitest",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json && tsc -p test/e2e/lib/tsconfig.json && tsc -p test/rules",
     "test:rules": "FIREBASE_DATABASE_EMULATOR_HOST=${FIREBASE_DATABASE_EMULATOR_HOST:-127.0.0.1:9100} FIREBASE_AUTH_EMULATOR_HOST=${FIREBASE_AUTH_EMULATOR_HOST:-127.0.0.1:9199} vitest run test/rules",
