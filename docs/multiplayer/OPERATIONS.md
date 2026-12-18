@@ -2,9 +2,10 @@
 
 Scape's online play runs on Firebase's free plan (Spark), with no server of its own: the
 database's security rules decide what each player may write. This page says what the free plan
-carries, what to look at each week and each day, and what to do when something goes wrong.
-Everything here is done in the Firebase console (the Scape project) or, for the prune, with a
-command in `bot-demo/`.
+carries, what to look at each week and each day, and what to do when something goes wrong. Its
+last two sections are the staff's guides: how to handle a report and how to judge a disputed game.
+Everything here is done in the Firebase console (the Scape project), on the game's staff page
+(`#/admin`) or, for the prune, with a command in `bot-demo/`.
 
 ## The short answer
 
@@ -122,7 +123,9 @@ Once a week, in the Firebase console of the Scape project:
    month.
 3. **Authentication:** the free plan sends 150 password-reset mails and 1,000 verification mails
    a day. When players say a mail didn't come, look there first.
-4. **The admin page `#/admin`:** the open reports and, every day, the disputes (below).
+4. **The admin page `#/admin`:** the open reports and, every day, the disputes (below). Staff
+   reach it from the lobby: its **Staff** panel (under Play on a phone), which only moderators and
+   admins see, has a **Staff page** button.
 
 ## When to think about the paid plan
 
@@ -194,16 +197,16 @@ one evening. So look at the list every day.
 
 - **Where:** `#/admin`, the Disputes tab (admins only). It shows first who waits for a ruling,
   with the players the open disputes keep out of ranked at the top, then the open disputes, the
-  longest waiting first, and replays each match move by move. The disputes step's guide, "how to
-  judge a disputed game", says how to decide.
+  longest waiting first, and replays each match move by move. The last section of this page, "For
+  the owner: how to judge a disputed game", says how to decide.
 - **Never by hand:** don't write rulings or counters in the console. A ruling needs its log
   entry, both counters and both pair markers in one update, which the tab writes.
 
 ## Reports
 
 Players report messages, names and players after a match. Staff see them in `#/admin`, the
-Reports tab. The moderation step's guide, "For the owner: how to handle a report", has the steps.
-Two things to know:
+Reports tab. The section "For the owner: how to handle a report", near the end of this page, has
+the steps. Two things to know:
 
 - **The lists are bounded.** Reports shows the newest 100 reports, the Log the newest 200 staff
   actions. An open report older than the newest 100 drops out of view until newer ones are
@@ -235,7 +238,8 @@ staff log.
 2. In the console, Authentication, Users: copy their **User UID** (their player id).
 3. Realtime Database, Data: under `admins` (or `mods` for a moderator) add a child with that id
    as its name and the value `true`, typed without quotes. A text "true" doesn't count.
-4. They sign in again or reload, and `#/admin` shows them the staff tabs.
+4. They sign in again or reload: the lobby shows them its Staff panel, and `#/admin` the staff
+   tabs.
 
 Deleting the entry takes the role away at once. No player, admin or not, can write these entries;
 only the console can.
@@ -342,7 +346,131 @@ Once, before players come, in this order:
 - The 100-connection limit, the "servers full" cover and the real Hosting traffic were not tried.
 - The prune's `--live` option has never been run, and whether the database accepts the token of
   `gcloud auth print-access-token` is not tested.
-- The page was measured without its web fonts (they come from Google's font service, not from
-  Hosting).
+- The page was measured without its web fonts, which then came from Google's font service. The
+  game now ships its two fonts itself (about 160 KB together before compression), so a visit
+  downloads up to that much more from Hosting than measured.
 - The matches were played by the game's own scripted player on both sides, quickly. People may
   play longer matches; the bytes depend on the number of actions, not on the minutes.
+
+## For the owner: how to handle a report
+
+1. **Open the staff page.** Sign in and open the lobby: moderators and admins find a **Staff**
+   panel there (under Play on a phone) with a **Staff page** button, which opens `#/admin`. Only
+   staff see the panel and the moderation tabs: Reports, Mutes and Log, and for admins Switches.
+   (To make somebody staff, see "Making somebody admin or moderator".)
+2. **Read the report.** Reports shows the newest 100 reports, open ones at the top. Each one says:
+   - what was reported: a lobby message, a private message, a message in a match, a name, or a
+     player after a match;
+   - who sent the report and who it is about, each with their name and player id;
+   - the reason the reporter picked, and the reported words as the game stored them;
+   - the reporter's own note.
+
+   The game checked the quoted words against the stored message before it took the report. It did
+   not check the note. Everything is shown as plain text, never as links or formatting.
+3. **Decide what to do.**
+   - **Nothing wrong:** press **Close: dismissed**.
+   - **A bad lobby message:** press **Delete the message**. It is gone for everybody, and the Log
+     keeps its words and its author. Private messages and match messages can't be deleted, so for
+     those, mute the player.
+   - **The player should be quiet for a while:** press **Mute**, pick 1 hour, 24 hours, 7 days or
+     For good, and write a reason. The player sees the reason and when the mute ends, never who did
+     it. A muted player can't post in the lobby chat, send private messages or type in a match.
+     Emotes, friend requests, reports and blocks still work for them.
+   - **Cheating in ranked:** an admin bans the player from ranked in the Top 100 tab (the
+     leaderboard's tab). The Log shows the ban.
+   - **Afterwards, press Close: acted on.** A report never punishes anyone by itself: closing it only
+     marks it as handled. If someone else closed it first, the game says so.
+4. **Quick actions in the lobby chat.** Each message's ⋯ menu offers staff **Delete** and **Mute**
+   directly, without a report.
+5. **Later.**
+   - **Mutes** lists every mute that still runs. **Change** sets a new length and reason in place of
+     the old one, and **Lift** ends the mute now.
+   - **Log** shows the last 200 things staff did, with who and when. Nobody can change or delete an
+     entry.
+6. **What staff can't do.** Moderators can't mute or lift other moderators or admins. Nobody can act
+   against an admin or against themselves. Where the screen can't tell that a player is staff, it
+   offers the button anyway, and then says "That was refused. This player may be staff, or your
+   staff role has been taken away."
+7. **Emergencies (admins only):** the Switches tab, as "Switching something off quickly" describes.
+
+## For the owner: how to judge a disputed game
+
+**Where.** Open the staff page (the **Staff page** button in the lobby's Staff panel, or `#/admin`)
+and press **Disputes**. Only admins see this tab. It is the only place where you can see both
+players' hands.
+
+**What a dispute is.** In a match, each player's game checks every move the other one sends. When
+a move doesn't check out, the game stops the match as a **no contest** and files a dispute: "move 7:
+a move the rules do not allow". That is what the player's game *saw*. It is not proof. The proof is
+the replay: the tab replays the whole match from its start with the game's own code and shows where
+it really fails.
+
+**Every day, first: who waits for a ruling.**
+- At the top is the list of players with ranked games waiting for your ruling.
+- Players with a red bar and "**can't join ranked: 3 of 3 …**" are locked out of ranked until you
+  rule on one of their games. That can be an honest player who met three sore losers. Handle those
+  first.
+- Then work through "Open disputes", which shows the longest waiting first ("waiting 2 h 10 min").
+
+**Open a match** with **Open the replay**. Read it from the top.
+
+1. **The replay** box (the verdict):
+   - **Red: "The replay fails at move 7: a move the rules do not allow. Juno wrote it."** Juno's
+     side wrote something the game doesn't allow, or a state the game doesn't reach. It may be a
+     modified game, or a broken one. The other player is in the clear.
+   - **Red: "The handshake fails: Juno's revealed secret does not match its commit."** Juno's
+     side cheated at the shuffle, before any move.
+   - **Green: "Every check passes … the replay finds nothing wrong."** The moves are all fine.
+     The player who disputed had a problem of its own: a broken game, or a false dispute.
+   - **Gold: "The replay can't decide …" or "… can't judge it."** Something is missing (a move,
+     a reveal), or the match was played with another version or other timers. You judge from what
+     the screen shows.
+2. **The disputes** box: each player's dispute, and whether the replay supports it. "What its game
+   saw" shows that game's own numbers next to the replay's.
+3. **Moves:** every move in words, who made it, when, and "passes" or "**FAILS**". Press **Show**
+   at any move, or use Start / Previous / Next / **Last good move**. You see both hands, both
+   boards, the ritual zones, the Ancients and the stack after that move, and what the move did, in
+   the game's own words. "Last good move" is the game just before the bad one: you can see, for
+   example, that the card the cheater "played" was in the other player's hand.
+
+**Decide.** The tab picks what the replay suggests for each dispute already. A yellow line says
+which ruling fits the replay ("The replay names Juno as the writer of what failed: ruling Rowan the
+winner fits it.").
+
+- **A casual match** gets only a review: *Upheld* (the replay supports it), *Rejected* (it doesn't),
+  *The game's own error* (neither player is at fault), or *Unclear*. Add a note if you like and
+  press **Save the review**. The players never see it, and nothing else changes.
+- **A ranked match** gets a ruling:
+  - **The no contest stands:** nobody's rating moves.
+  - **Rowan wins** / **Juno wins:** the screen shows what each choice does to the ratings
+    ("Rowan +13, Juno −13"). The change is made in the same moment as the ruling.
+  - Set the review of each dispute (picked already), add a note for the log if you like (at most
+    200 characters), press **Save the ruling** and confirm.
+  - **A ruling can't be changed afterwards.**
+  - Both players' waiting counts go down by one, and the two may be paired again.
+
+**What fits, as a rule of thumb.**
+
+| The replay says | Ranked ruling | Review |
+|---|---|---|
+| Red, it names player X | The other player wins | Upheld for the other player's dispute; Rejected for X's, if X disputed too |
+| Green, nothing wrong | The no contest stands (or the winner of a finished game, if one had won) | Rejected; or *The game's own error* when the tab picks it (that player's game computed a different state from the same moves: a bug, not a lie) |
+| Gold, can't decide | The no contest stands | Unclear |
+
+**Afterwards.**
+- The screen says "Ruled …: Rowan wins." and "The ratings changed: …".
+- The winner's screen says "You win: decided by review".
+- If it ever says "**The ratings have not changed yet**", press **Apply the rating change**. Only
+  your page can make that change now, because the players' games no longer will.
+
+**Also good to know.**
+- **"Who disputes often"** lists players with more than one dispute in the list. Many *Rejected*
+  next to one name is a player who files false disputes. Ranked bans are in the Top 100 tab.
+- **"Open a match by its id"** opens a ranked match that ended void after it started (too many
+  moves, or left stale), so that you can rule on that one too.
+- **Ask the player for the "Export debug log" file** when the replay can't decide. After a no
+  contest each player can save a file with what *their* device saw of that match, and nothing
+  else.
+- The list shows the newest 100 disputes, so handle them as they come.
+- If the tab says "This tab is for admins, and your admin role has been taken away.", your role was
+  removed.
