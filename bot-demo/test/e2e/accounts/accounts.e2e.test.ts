@@ -48,17 +48,6 @@ const REFUSED_INBOX: AllowRule = {
   type: 'warning',
   text: /FIREBASE WARNING: update at \/ failed: permission_denied/,
 };
-/**
- * A tab that another one took over from, and whose player changed meanwhile, loads again for both
- * reasons when it opens the lobby (net/budget.ts, net/auth.ts): the second load ends the first one.
- */
-const LOADED_TWICE: AllowRule = {
-  id: 'loaded-twice',
-  why: 'a tab that was taken over from, and whose player changed since, loads again for both reasons at once',
-  kind: 'requestfailed',
-  text: /^net::ERR_ABORTED$/,
-  url: /^http:\/\/[^/]+\/bot-demo\/$/,
-};
 
 describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`accounts in the browser (${PROJECT})`, () => {
   const url = inject('e2eBaseURL');
@@ -109,6 +98,14 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`accounts in the browser (
   /** Marks this load of the page: gone after a reload. */
   const mark = (page: Page) => page.evaluate(() => { (window as unknown as { stays?: boolean }).stays = true; });
   const stays = (page: Page) => page.evaluate(() => (window as unknown as { stays?: boolean }).stays === true).catch(() => false);
+  /** How often `page` loads from now on; a load that the next one cuts off counts as well. */
+  function loadsOf(page: Page): () => number {
+    let loads = 0;
+    page.on('request', (request) => {
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) loads += 1;
+    });
+    return () => loads;
+  }
 
   /** Everybody the lobby's list shows beside the player, as "<uid> <name>", in every state it had since. */
   async function watchList(page: Page): Promise<() => Promise<string[][]>> {
@@ -249,7 +246,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`accounts in the browser (
       const email = newAddress();
       // A tab that asks ("elsewhere") tries the lock again every 2 s, so it could win it while the
       // online tab loads again. While that one signs in or out, the other has stepped back ("left"),
-      // or plays Willow, which needs no lock.
+      // which it stays through its own loads, or plays Willow, which needs no lock.
 
       // One online tab per browser: the second one asks first, and "Use here" takes over.
       await two.goto(`${url}#/lobby`);
@@ -291,7 +288,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`accounts in the browser (
       await until('the queue', () => ns.rest('mm/q'), (queue) => queue === null, 15_000);
 
       // The online tab signs out while the other one plays Willow: that game goes on. The other tab
-      // loads again when it opens the lobby, as the new guest, and asks first.
+      // loads again when it opens the lobby, once, as the new guest, and stays stepped back.
       await one.evaluate(() => { location.hash = '#/willow'; });
       await one.waitForSelector('.ancient-select-card');
       await mark(one);
@@ -302,9 +299,11 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`accounts in the browser (
       await onlyOnline(guest, bob.uid);
       await sleep(2500);
       expect([await stays(one), await hash(one)]).toEqual([true, '#/willow']);
-      await one.evaluate(() => { location.hash = '#/lobby'; }); // loads it twice at once (LOADED_TWICE)
-      await covered(one, 'elsewhere');
-      expect([await stays(one), await uidOf(one)]).toEqual([false, guest]);
+      let loads = loadsOf(one);
+      await one.evaluate(() => { location.hash = '#/lobby'; });
+      await covered(one, 'left');
+      await sleep(1_000); // a second load would have begun by now
+      expect([await stays(one), await uidOf(one), loads()]).toEqual([false, guest, 1]);
 
       // In again in the online tab, while the other one is back at Willow; then the other one takes over as Owl.
       await one.evaluate(() => { location.hash = '#/willow'; });
@@ -318,8 +317,11 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`accounts in the browser (
       await shows(list, [`${ann.uid} Owl`]);
       await sleep(2500);
       expect([await stays(one), await hash(one)]).toEqual([true, '#/willow']);
+      loads = loadsOf(one);
       await one.evaluate(() => { location.hash = '#/lobby'; });
-      await covered(one, 'elsewhere');
+      await covered(one, 'left');
+      await sleep(1_000);
+      expect(loads()).toBe(1);
       await steady(list, async () => {
         await press(one, '#btn-online-cover');
         await inLobby(one, 'Owl');
@@ -335,7 +337,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`accounts in the browser (
       await onlyOnline(bob.uid);
       const seen = await list();
       expect(seen.filter((rows) => rows.length > 1), 'two rows at once').toEqual([]);
-      assertQuiet([ann, bob], [LOADED_TWICE]);
+      assertQuiet([ann, bob]);
     }));
 
   it('a new password by email, and inboxes that can\'t be used say why', () =>
