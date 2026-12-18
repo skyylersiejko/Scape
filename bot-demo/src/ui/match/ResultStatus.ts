@@ -6,8 +6,10 @@
 // disputeWindowMs after it was claimed. Nobody has to stay for it, and the words say so.
 //
 // Rating and SP are read once the result has been counted (result/applied): the change and the new
-// rating from history/{me}/{mid}, the SP from the wallet as it was before and as it is then.
-import { nextFinalityAt } from '../../match/online/result';
+// rating from history/{me}/{mid}, the SP from the wallet as it was before and as it is then. A
+// ranked match goes by the session's rankedResult (CONTRACT.md §6.12): it knows a ruling that names
+// a winner, and an apply this page gave up on for now ('later').
+import { nextFinalityAt, type RankedResult } from '../../match/online/result';
 import {
   historyRowPath,
   isRankedMeta,
@@ -93,14 +95,17 @@ export function mountResultStatus({ session, client, viewerUid }: Pick<MatchChro
     const outcome = session.outcome;
     box.hidden = outcome.kind === 'open';
     if (outcome.kind === 'open') return;
-    const won = outcome.kind !== 'nocontest' && outcome.w === viewerUid;
+    const ranked = isRankedMeta(session.meta());
+    const rr = session.rankedResult;
+    // An admin's ruling that names a winner: the outcome stays a no contest (matchOutcome() knows no rulings).
+    const ruled = (rr.kind === 'counting' || rr.kind === 'applied') && rr.why === 'ruled' ? rr.w : null;
+    const won = ruled !== null ? ruled === viewerUid : outcome.kind !== 'nocontest' && outcome.w === viewerUid;
     box.classList.toggle('is-good', won);
     box.classList.toggle('is-info', !won);
-    const ranked = isRankedMeta(session.meta());
-    say(headline, headlineOf(outcome, won, ranked));
+    say(headline, ruled !== null ? `${won ? 'You win' : 'Your opponent wins'}: decided by review` : headlineOf(outcome, won, ranked));
     say(countdown, outcome.kind === 'claimed' ? ` (can be disputed for ${clockText(untilFinal())})` : '');
-    tell(why, whyOf(outcome, won, session.limits));
-    tell(rating, ranked ? ratingOf(outcome, gains) : '');
+    tell(why, ruled !== null ? 'An admin reviewed the game and named the winner.' : whyOf(outcome, won, session.limits));
+    tell(rating, ranked ? ratingOf(rr, gains) : '');
     tell(sp, gains ? spOf(gains) : '');
 
     if (outcome.kind === 'claimed') tickTimer ??= setInterval(draw, 1000);
@@ -112,20 +117,29 @@ export function mountResultStatus({ session, client, viewerUid }: Pick<MatchChro
     return (nextFinalityAt(session.meta()!, session.result(), session.presence(), now, session.limits) ?? now) - now;
   }
 
-  function ratingOf(outcome: Outcome, counted: Gains | null): string {
-    if (outcome.kind === 'nocontest') {
-      return outcome.why === 'dispute'
-        ? 'Your rating stays as it is, unless the review names a winner.'
-        : 'Your rating stays as it is.';
-    }
+  function ratingOf(rr: RankedResult, counted: Gains | null): string {
     const meta = session.meta();
     const placement = isRankedMeta(meta) && meta.pl;
-    if (counted) {
-      if (placement) return `Placement match: your rating stays at ${counted.rating}.`;
-      return `Rating ${counted.rating} (${counted.change === 0 ? 'no change' : signed(counted.change)})`;
+    switch (rr.kind) {
+      case 'unranked':
+      case 'open':
+        return '';
+      case 'review':
+        return 'Your rating stays as it is, unless the review names a winner.';
+      case 'nocontest':
+        return 'Your rating stays as it is.';
+      case 'confirming':
+        return placement ? 'Placement match: your rating stays as it is.' : 'Your rating changes once the result is confirmed.';
+      case 'counting':
+        if (placement) return 'Placement match: your rating stays as it is.';
+        return rr.later ? 'Your rating could not be saved just now: it changes the next time you open the game.' : 'Your rating changes in a moment.';
+      case 'applied':
+        if (counted) {
+          if (placement) return `Placement match: your rating stays at ${counted.rating}.`;
+          return `Rating ${counted.rating} (${counted.change === 0 ? 'no change' : signed(counted.change)})`;
+        }
+        return placement ? 'Placement match: your rating stays as it is.' : 'Your rating changes in a moment.';
     }
-    if (placement) return 'Placement match: your rating stays as it is.';
-    return outcome.kind === 'final' ? 'Your rating changes in a moment.' : 'Your rating changes once the result is confirmed.';
   }
 
   function stopTicking(): void {
@@ -133,15 +147,22 @@ export function mountResultStatus({ session, client, viewerUid }: Pick<MatchChro
     tickTimer = null;
   }
 
+  function update(): void {
+    draw();
+    const rr = session.rankedResult;
+    if (rr.kind === 'applied' && !gains && !reading && !failed) void readGains(rr.at);
+  }
+  // A ranked result also changes without a new snapshot: the window ends, this page's apply gives up.
+  const offRanked = session.onRankedResult(() => {
+    if (!disposed) update();
+  });
+
   return {
     el: el('div', { class: 'match-notices', attrs: { role: 'status' } }, box),
-    update() {
-      draw();
-      const applied = isRankedMeta(session.meta()) ? session.result()?.applied : undefined;
-      if (applied && !gains && !reading && !failed) void readGains(applied.at);
-    },
+    update,
     dispose() {
       disposed = true;
+      offRanked();
       stopTicking();
     },
   };

@@ -24,6 +24,7 @@
     "../window/**/*.ts",
     "../social/**/*.ts",
     "../ranked-queue/**/*.ts",
+    "../ranked-result/**/*.ts",
     "../reconnect/**/*.ts",
     "../leaderboard/**/*.ts",
     "../profile/**/*.ts",

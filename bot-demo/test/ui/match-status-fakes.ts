@@ -2,7 +2,7 @@
 // session with the other members these items read. Its outcome is the real one, on the fake clock.
 import type { AncientId } from '../../src/game/actions/types';
 import { LIMITS, PROTOCOL_VERSION, type MatchMeta, type MatchResult, type RankedMeta } from '../../src/net/contract';
-import { outcomeAt } from '../../src/match/online/result';
+import { outcomeAt, rankedResultOf, type RankedResult } from '../../src/match/online/result';
 import type { PickView } from '../../src/match/online/types';
 import type { MountedItem } from '../../src/screens/match/chrome';
 import { A, B, FakeSession, MID, T0, deferred, headOf, startState, type Deferred } from '../match/resilience/fixtures';
@@ -31,6 +31,17 @@ export class StatusSession extends FakeSession {
 
   get outcome() {
     return outcomeAt(this.metaValue, this.result(), null, this.serverNow(), this.limits);
+  }
+  /** How this page's last apply of the match ended (rankedActivity().last): 'retry-later' when it gave up for now. */
+  lastApply: string | null = null;
+  /** The session's ranked state value (src/match/online/result.ts rankedResultOf), on the fake clock. */
+  get rankedResult(): RankedResult {
+    return rankedResultOf({ meta: this.metaValue, result: this.result(), viewer: ME, now: this.serverNow(), limits: this.limits, last: this.lastApply });
+  }
+  /** Called at once and on every change, as OnlineMatchSession.onRankedResult(). */
+  onRankedResult(listener: (result: RankedResult) => void): () => void {
+    listener(this.rankedResult);
+    return this.onChange(() => listener(this.rankedResult));
   }
   meta(): MatchMeta {
     return this.metaValue;

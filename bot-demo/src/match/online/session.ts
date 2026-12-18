@@ -127,10 +127,10 @@ export interface OnlineMatchSessionOptions {
 
 /**
  * What submit() answers when the viewer has written all maxActsPerPlayer moves of the match:
- * only concede and the timeouts are left (BUDGET_FREE_ACTIONS). Its own reason; the code is
- * 'illegal' until SubmitFailure (types.ts) has one of its own, because nothing is written.
+ * only concede and the timeouts are left (BUDGET_FREE_ACTIONS). Its own code and reason; nothing is
+ * written.
  */
-export const BUDGET_SPENT_CODE: SubmitFailure = 'illegal';
+export const BUDGET_SPENT_CODE: SubmitFailure = 'budget';
 
 /** The words of that answer. */
 export function budgetSpentReason(limits: Pick<Limits, 'maxActsPerPlayer'>): string {

@@ -514,7 +514,7 @@ describe.skipIf(!DB_HOST)(`ranked results on the emulators (${PROJECT})`, { time
     const counted = legalActions(P.state()!, P.viewerUid, P.serverNow()).find(({ action }) => !isBudgetFree(action.t));
     if (!counted) throw new Error('no legal action that the budget counts');
     const r = await P.submit(counted.action);
-    expect(r).toEqual({ ok: false, code: 'illegal', reason: budgetSpentReason(L) });
+    expect(r).toEqual({ ok: false, code: 'budget', reason: budgetSpentReason(L) });
     expect((await readMatch(mid)).head!.seq).toBe(seq);
     expect((await P.concede()).ok).toBe(true);
     await until('applied', () => W.rankedResult.kind === 'applied', Boolean, 15_000);
