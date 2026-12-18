@@ -45,7 +45,8 @@
     "rules:build": "node tools/rules/build.mjs",
     "rules:check": "node tools/rules/build.mjs --check",
     "config:build": "node tools/config/build.mjs",
-    "config:check": "node tools/config/build.mjs --check"
+    "config:check": "node tools/config/build.mjs --check",
+    "check:electron": "node tools/electron/check-packaged.mjs"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "6.0.0",

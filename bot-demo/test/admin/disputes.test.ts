@@ -291,6 +291,41 @@ describe('a casual dispute', () => {
   });
 });
 
+describe('the players by name', () => {
+  it("the replay's own words and the game's log name the players, never by their ids", async () => {
+    const { log, setup } = await game(CASUAL, 30);
+    // The last move that only the player to act may make, written by the other player instead.
+    let n = log.head.seq;
+    while (['concede', 'claimAbandon', 'claimTimeout'].includes(log.actions[actionKey(n)].t)) n -= 1;
+    const entry = log.actions[actionKey(n)];
+    const other = entry.by === A ? B : A;
+    const named = (uid: string) => (uid === A ? 'Alice' : 'Bob');
+    server.put({
+      [`matches/${CASUAL}`]: {
+        meta: { a: A, b: B, mode: 'casual', v: 2, at: AT }, setup, head: log.head,
+        actions: { ...log.actions, [actionKey(n)]: { ...entry, by: other } },
+      },
+    });
+    const { ctx } = adminCtx();
+    await mount(disputesTab, ctx);
+    $<HTMLInputElement>('#dz-find-mid')!.value = CASUAL;
+    press('#btn-dz-find');
+    await until('the verdict', () => $('#dz-verdict') !== null);
+    expect(text('#dz-verdict-text')).toBe(`The replay fails at move ${n}: ${WHY_WORDS.toAct}. ${named(other)} wrote it.`);
+    expect(text('#dz-verdict .dz-detail')).toBe(`The replay's own words: ${entry.t} by ${named(other)}, but ${named(entry.by)} is to act`);
+
+    // What each move did, as the game wrote it, with the names in place of the ids.
+    const said: string[] = [];
+    press('#btn-dz-first');
+    for (let seq = 1; seq < n; seq++) {
+      press('#btn-dz-next');
+      said.push(...[...document.querySelectorAll('#dz-events li')].map((li) => li.textContent!));
+    }
+    expect(said.some((line) => /^--- Turn \d+: (Alice|Bob) ---$/.test(line)), said.join('\n')).toBe(true);
+    expect(said.filter((line) => line.includes(A) || line.includes(B))).toEqual([]);
+  });
+});
+
 describe('opening a match by its id', () => {
   it('refuses what is not a match id, and opens one that is: another protocol version is refused with a sentence', async () => {
     const { log, setup } = await game(MID, 4);

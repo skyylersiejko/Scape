@@ -53,7 +53,7 @@ import { watchTriggers } from './resilience/triggers';
 import { ViewHub, serial, type WatchOptions, type Watcher } from './resilience/watch';
 import type { SessionPhase } from './types';
 
-/** The early auto-advance delay: BotGameScreen's EARLY_PHASE_AUTO_MS, mirrored (not imported). */
+/** The early auto-advance delay: EARLY_PHASE_AUTO_MS of Willow's driver (match/local/WillowDriver.ts), mirrored (not imported). */
 export const EARLY_AUTO_CLAIM_MS = 1000;
 
 /** The OnlineMatchSession members this watcher uses. */

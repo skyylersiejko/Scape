@@ -51,7 +51,7 @@ export const PENDING_RULES: Readonly<Record<PendingKind, PendingRule>> = {
   main: { timer: 'priority', countsTowardAfk: true },
 };
 
-/** Today's local timings (BotGameScreen.ts:20-28), plus the online-only limits. */
+/** The local game's timings (match/local/WillowDriver.ts, "Timing"), plus the online-only limits. */
 export const DEFAULT_TIMERS: Readonly<GameConfig['timers']> = {
   priority: 30_000,
   blocks: 30_000,

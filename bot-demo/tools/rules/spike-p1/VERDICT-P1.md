@@ -1,5 +1,7 @@
 # Phase 1 rules spike: verdict (Thu 17 Dec 2026)
 
+**Since the integration (18 Dec 2026)** the spike's rules (`lib/`) and suites (`test/spike-p1/`) are gone; they are in the history up to commit cd89852a. This verdict stays, because the contracts cite it. Every case is tested on the generated rules now: see "Where each case is tested now" at the end.
+
 **Two of the 18 items are partly "no". Both have a fix that was tested and works.**
 
 - **A10, a security hole in the planned chat rules.** A hostile client can put its own words under another player's name, in the lobby, in a match and in DMs, and then report that player with evidence the rules accept. The plan's fallback covers only the staff badge. The fix: check the author, time and name on the row itself ("Ring slots can be written field by field").
@@ -152,3 +154,30 @@ The emulator can't prove these. They belong in the launch smoke test:
 3. Flipping `flags/chatRead` to `none` stops a running chat, with or without an error (B4).
 4. An onDisconnect after a change of user (B2). The cleanup order is right either way.
 5. The apply is accepted under the production rules (A2), and how long it takes from a real network.
+
+## Where each case is tested now
+
+Files under `test/rules/` unless a path is given. Cases that only asked for information, and experiments on rules other than the generated ones, are named as such.
+
+| Spike suite | Now |
+|---|---|
+| `a1-finality` | `final-v2` (inside and after the window, server time, final at once, the ok, a dispute first, nothing reopens a final claim, no second dispute after a ruling); the ok with the apply in `apply` ("denied before the claim is final", "allowed at once after a forfeit or a concede"). The random walk is not repeated: "once final, no write by either player reopens it" tries every kind of write of both players. |
+| `a2-apply` | `apply`: the worked example, every case, rows and fields, who may apply, once, the race, two matches in one update, the locks, after a ruling, missing `/config`, the window. The time of 40 applies was a measurement. |
+| `a2-locks` | The delete of a lock that is gone: `apply` and `ranked-dispute` ("a lock that is gone"), `pairing` and `ranked-pair` (anybody signed in may delete one, which sets nothing; a lock is set and cleared only as the contract says); accepting a friend and blocking a stranger in `social-friends`; armed for a disconnect and checked again when it fires: `cross-spike`. That a refusal tells a stranger that a lock exists is information. |
+| `a3-config-lookup` | `ranked-pair` ("both ends of all 33 rows", "a row key that is none, and a table that is missing or damaged"). The rules without the key's format check were an experiment. |
+| `a4-limit-to-last` | `social-reads` (the newest rows, the page before them, the index, every other query refused), `default-deny` ("lists: only by their own query"), `presence`, `leaderboard`; live windows through the clients in `test/net/chat.emulator.test.ts`; an `.indexOn` for every query in `generator`. Paging through equal values by key is information: no client pages that way. |
+| `a5-email-key` | `accounts` (the inbox: verified only, every spelling of an address, addresses that are no plain key, private), `ranked-pair` (a Gmail account), the key macro against `emailKey()` in `generator`; real tokens in `test/net/account.emulator.test.ts`. |
+| `a6-replace-fold` | `accounts` (a name taken in any spelling, a guest's, a reserved one, a second one, a bad one), the fold macro against `usernameKey()` in `generator`, its size in "stays under the size caps". |
+| `a7-presence-name` | `presence` (the name rules, arming and firing, offline fragments, a name taken away, the client's way to another name); linking and a removed profile in `test/net/account.emulator.test.ts`. The check on the row instead of the child was an experiment. |
+| `a8-expressions` | Ring slots in `social-rings` and the slot macro in `generator`; the `g` and `k` keys in `social-modlog` and `social-rings`; equality of booleans and negation in `apply` (the history's `w`, the changes of both seats) and `ranked-pair` (placement); the season in `leaderboard`; `$lo < $hi` in `social-dm`. |
+| `a9-head-v2` | `head-v2` (the start marker, the counters, the window, both timeouts, the budget, the race) and `moves` (`claimAbandon`). |
+| `a10-rings-mod` | `social-rings` (every attack, the badge, the stamps, the newest message), `social-modlog` (a deletion with its exact entry), `social-reports` (closing a report after its message is gone); the row checks in `generator`. The plan's fallback and the check in the report's `.validate` were experiments. |
+| `a11-wallet` | `wallet`; missing `/config` and the rows of a third player in `apply`; a meta damaged by hand in `cross-spike`. |
+| `a12-dispute-records` | `disputes` (records, diagnostics, reviews, reads), `ranked-dispute` (both disputes, the counts), `final-v2` (no dispute after a ruling); a forged review also in `cross-journey`. |
+| `a13-text` | `social-text` (every UTF-16 unit, the edges of every range, several lines, the length in UTF-16 units); no backslash in a rule's regex in `generator` and `test/contract/social-contract.test.ts`. What a half emoji does was information. |
+| `a14-size` | `generator` ("stays under the size caps", "writes plain ASCII that says the same") and `npm run rules:check`. |
+| `b1-verify-email` | `test/net/account.emulator.test.ts` ("opening the link verifies the email, and the account takes its inbox"). The two other ways were information. |
+| `b2-auth-switch` | `test/net/account.emulator.test.ts` (signing in and out take the player offline first; "what a player armed on the server fires as that player"). |
+| `b3-auth-project` | Information about the Auth emulator, which the test helpers rely on: they delete their users by uid. |
+| `b4-live-reads` | `social-reads` ("changing it cuts the listeners that are already running, at once"), `test/net/chat.emulator.test.ts` (the switch while three people read), `test/net/mod.emulator.test.ts` (a role taken away while a list is open). Why the cut is silent, and what does not cut, were information. |
+| `sweep` | `generator` (the row, nested and bare checks, on every build). |

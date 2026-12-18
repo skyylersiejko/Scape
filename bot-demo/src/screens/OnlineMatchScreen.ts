@@ -2,8 +2,9 @@
 //
 // Opens the match session (match/online/session.ts) and shows "Connecting to
 // <opponent>…" while it joins and the handshake runs. Once the session has a state
-// to show (the joint seed is known), BotGameScreen takes over in online mode, over
-// an OnlineMatchController: the Ancient picker first, or the board when the match
+// to show (the joint seed is known), the game screen takes over in online mode
+// (GameScreen, imported here under its old name BotGameScreen), over an
+// OnlineMatchController: the Ancient picker first, or the board when the match
 // is resumed after a reload (or a result, when the match ended meanwhile). A match
 // that ends before it has a state (nobody showed up, a forfeit in the handshake, a
 // dispute) or that this player cannot join (no such match, not a player in it)

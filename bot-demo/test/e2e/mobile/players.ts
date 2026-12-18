@@ -1,6 +1,6 @@
 // Players on phones and tablets for the mobile browser suite's online part (online.e2e.test.ts).
 // Not a test file. A player is the two-browser suites' Player (../mp/harness.ts) in a context of
-// one of the six devices (devices.ts), and can become an account as ../social/friends/players.ts
+// one of the six devices (devices.ts), and can become an account as ../social/chat/players.ts
 // does it, with addresses of this suite's own (mobile-<n>@test.invalid).
 import type { Browser } from 'playwright-core';
 import { verifyByMail } from '../../net/account-emulator.ts';

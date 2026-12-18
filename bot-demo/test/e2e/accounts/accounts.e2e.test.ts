@@ -16,8 +16,9 @@ import {
  * 1. Scenario E1 (PLAN §7.4): a guest makes an account, verifies the email and chooses a username
  *    while a friend watches the lobby; then signs out and in again. The friend sees one player all
  *    the time, never two rows, and nobody stays online who is not there.
- * 2. Two tabs of one player. The sign-in belongs to the browser, so what one tab does happens to the
- *    other one too (net/auth.ts followSignIn).
+ * 2. Two tabs of one player. Only one of them is online at a time (net/budget.ts): the second one
+ *    asks first, and "Use here" takes over. The sign-in belongs to the browser, so what one tab does
+ *    happens to the other one too (net/auth.ts followSignIn).
  * 3. A forgotten password, and the two reasons why an inbox is refused.
  *
  * It clears the database namespace of its project, demo-scape-accounts-e2e unless
@@ -46,6 +47,17 @@ const REFUSED_INBOX: AllowRule = {
   kind: 'console',
   type: 'warning',
   text: /FIREBASE WARNING: update at \/ failed: permission_denied/,
+};
+/**
+ * A tab that another one took over from, and whose player changed meanwhile, loads again for both
+ * reasons when it opens the lobby (net/budget.ts, net/auth.ts): the second load ends the first one.
+ */
+const LOADED_TWICE: AllowRule = {
+  id: 'loaded-twice',
+  why: 'a tab that was taken over from, and whose player changed since, loads again for both reasons at once',
+  kind: 'requestfailed',
+  text: /^net::ERR_ABORTED$/,
+  url: /^http:\/\/[^/]+\/bot-demo\/$/,
 };
 
 describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`accounts in the browser (${PROJECT})`, () => {
@@ -91,6 +103,9 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`accounts in the browser (
     await press(page, '#btn-account-back');
     await inLobby(page, name);
   };
+  /** The cover over the page's online screens (net/budget.ts): 'elsewhere', 'left', …; null for none, '?' while it loads. */
+  const coverOf = (page: Page) => page.evaluate(() => document.getElementById('online-cover')?.dataset.cover || null).catch(() => '?');
+  const covered = (page: Page, kind: string) => until(`the cover "${kind}"`, () => coverOf(page), (now) => now === kind, 30_000);
   /** Marks this load of the page: gone after a reload. */
   const mark = (page: Page) => page.evaluate(() => { (window as unknown as { stays?: boolean }).stays = true; });
   const stays = (page: Page) => page.evaluate(() => (window as unknown as { stays?: boolean }).stays === true).catch(() => false);
@@ -112,6 +127,13 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`accounts in the browser (
   }
   const shows = (list: () => Promise<string[][]>, rows: string[]) =>
     until(`the friend's list: ${rows.join(', ') || 'nobody'}`, list, (seen) => JSON.stringify(seen.at(-1)) === JSON.stringify(rows), 20_000);
+  /** Another tab takes over in `during`: for the friend the player never goes, not even for a moment. */
+  async function steady(list: () => Promise<string[][]>, during: () => Promise<void>): Promise<void> {
+    const before = await list();
+    await during();
+    await sleep(3_000); // whatever the tab that stepped back still does, the server has heard it by now
+    expect(await list(), 'the friend saw the player go').toEqual(before);
+  }
 
   /** Who is online for the server. */
   const online = async () => {
@@ -219,45 +241,72 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`accounts in the browser (
       assertQuiet([ann, bob], [WRONG_PASSWORD]);
     }));
 
-  it('two tabs are one player, whatever either of them does with the account', () =>
+  it('two tabs are one player, online in one of them at a time, whatever either does with the account', () =>
     withPlayers(browser, 'accounts-tabs', ['ann', 'bob'], async (ann, bob) => {
       const list = await meet(ann, bob);
       const one = ann.page;
       const two = await reopen(ann);
-      await two.goto(`${url}#/lobby`);
-      await inLobby(two, ann.guest);
       const email = newAddress();
+      // A tab that asks ("elsewhere") tries the lock again every 2 s, so it could win it while the
+      // online tab loads again. While that one signs in or out, the other has stepped back ("left"),
+      // or plays Willow, which needs no lock.
 
-      // An account in one tab is an account in the other, with no new page: it is the same player.
-      await mark(two);
+      // One online tab per browser: the second one asks first, and "Use here" takes over.
+      await two.goto(`${url}#/lobby`);
+      await covered(two, 'elsewhere');
+      expect(await coverOf(one)).toBeNull();
+      await steady(list, async () => {
+        await press(two, '#btn-online-cover');
+        await covered(one, 'left');
+        await inLobby(two, ann.guest);
+      });
+      await onlyOnline(ann.uid, bob.uid);
+
+      // An account in the online tab, with no new page: the other one comes back as the same player.
       await makeAccount(ann, 'x', email); // (ann.page is the second tab now)
       await message(two, 'A username has 3 to 16');
       await fill(two, { username: 'Owl' });
-      await mark(one);
       await press(two, '#btn-account-create-go');
       await account(two, 'verify');
-      await inLobby(one, 'Owl');
-      await until('the panel', () => read(one, '#btn-lobby-account'), (now) => now === 'Verify your email');
-      expect(await stays(one)).toBe(true);
       await shows(list, [`${ann.uid} Owl`]);
+      expect(await coverOf(one)).toBe('left'); // offline all the while
+      await mark(one);
+      await steady(list, async () => {
+        await press(one, '#btn-online-cover'); // loads it again, and it takes over
+        await inLobby(one, 'Owl');
+        await covered(two, 'left');
+      });
+      expect([await stays(one), await uidOf(one)]).toEqual([false, ann.uid]);
+      await until('the panel', () => read(one, '#btn-lobby-account'), (now) => now === 'Verify your email');
 
-      // One tab signs out: the other one is somebody else now, so it loads again, as the same new guest.
-      // It was searching for an opponent, and nobody may be paired with a player who is gone.
+      // A tab that another one takes over from stops its search: nobody may be paired with it.
       await press(one, '#btn-lobby-play');
       await until('the search', () => lobbyPhase(one), (phase) => phase === 'searching');
       expect(Object.keys((await ns.rest<object | null>('mm/q')) ?? {})).toEqual([ann.uid]);
+      await steady(list, async () => {
+        await press(two, '#btn-online-cover');
+        await covered(one, 'left');
+        await account(two, 'verify');
+      });
+      await until('the queue', () => ns.rest('mm/q'), (queue) => queue === null, 15_000);
+
+      // The online tab signs out while the other one plays Willow: that game goes on. The other tab
+      // loads again when it opens the lobby, as the new guest, and asks first.
+      await one.evaluate(() => { location.hash = '#/willow'; });
+      await one.waitForSelector('.ancient-select-card');
+      await mark(one);
       await press(two, '#btn-account-sign-out');
       await account(two, 'create');
-      await until('the first tab to load again', () => stays(one), (now) => !now);
-      await inLobby(one, ann.guest);
-      const guest = (await uidOf(one))!;
-      expect(guest).not.toBe(ann.uid);
-      expect(await uidOf(two)).toBe(guest);
-      expect(await ns.rest('mm/q')).toBeNull();
+      const guest = (await until('a new guest', () => uidOf(two), (uid) => uid !== null && uid !== ann.uid))!;
       await shows(list, [`${guest} ${ann.guest}`]);
       await onlyOnline(guest, bob.uid);
+      await sleep(2500);
+      expect([await stays(one), await hash(one)]).toEqual([true, '#/willow']);
+      await one.evaluate(() => { location.hash = '#/lobby'; }); // loads it twice at once (LOADED_TWICE)
+      await covered(one, 'elsewhere');
+      expect([await stays(one), await uidOf(one)]).toEqual([false, guest]);
 
-      // A game against Willow in the other tab goes on. The page loads again when the lobby opens.
+      // In again in the online tab, while the other one is back at Willow; then the other one takes over as Owl.
       await one.evaluate(() => { location.hash = '#/willow'; });
       await one.waitForSelector('.ancient-select-card');
       await mark(one);
@@ -266,22 +315,27 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`accounts in the browser (
       await press(two, '#btn-account-sign-in-go');
       await account(two, 'verify');
       expect(await uidOf(two)).toBe(ann.uid);
+      await shows(list, [`${ann.uid} Owl`]);
       await sleep(2500);
       expect([await stays(one), await hash(one)]).toEqual([true, '#/willow']);
       await one.evaluate(() => { location.hash = '#/lobby'; });
-      await inLobby(one, 'Owl');
-      expect(await stays(one)).toBe(false);
-      await shows(list, [`${ann.uid} Owl`]);
+      await covered(one, 'elsewhere');
+      await steady(list, async () => {
+        await press(one, '#btn-online-cover');
+        await inLobby(one, 'Owl');
+        await covered(two, 'left');
+      });
+      await onlyOnline(ann.uid, bob.uid);
 
       // Nobody stays behind.
-      await one.close();
-      await shows(list, [`${ann.uid} Owl`]);
       await two.close();
+      await shows(list, [`${ann.uid} Owl`]);
+      await one.close();
       await shows(list, []);
       await onlyOnline(bob.uid);
       const seen = await list();
       expect(seen.filter((rows) => rows.length > 1), 'two rows at once').toEqual([]);
-      assertQuiet([ann, bob]);
+      assertQuiet([ann, bob], [LOADED_TWICE]);
     }));
 
   it('a new password by email, and inboxes that can\'t be used say why', () =>

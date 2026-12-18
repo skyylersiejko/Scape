@@ -33,7 +33,8 @@ afterAll(() => {
 });
 
 describe('routes', () => {
-  it('parses the four routes and nothing else', () => {
+  // The on-demand routes (#/account, #/profile[/uid], #/leaderboard, #/friends, #/admin): test/shell/routes.test.ts.
+  it('parses the start, Willow, lobby and match routes, and nothing that only looks like them', () => {
     expect(main.parseRoute('')).toEqual({ name: 'start' });
     expect(main.parseRoute('#')).toEqual({ name: 'start' });
     expect(main.parseRoute('#/')).toEqual({ name: 'start' });

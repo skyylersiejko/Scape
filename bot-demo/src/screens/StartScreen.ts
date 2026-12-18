@@ -2,7 +2,9 @@
 //
 // Moved out of main.ts for the router. The markup, ids and texts of the existing
 // elements are unchanged (the single-player E2E tests select them); the only addition
-// is the Play Online button (#btn-play-online) after Start.
+// is the Play Online button (#btn-play-online) after Start. The Willow widget asks
+// before a reset, and says a file is not a model, in the game's own dialog
+// (ui/CardActionSheet.ts) rather than with confirm() and alert().
 //
 // Before all of that, when there is one: the online match this browser has left and not seen the
 // result of (#match-waiting). The page and the desktop app open here after a restart, while that
@@ -14,6 +16,7 @@ import { LIMITS, SECRET_STORAGE_PREFIX, isMatchId, type MatchId } from '../net/c
 import { onlineAvailable } from '../net/firebase';
 import { onlineLimits } from '../net/limits';
 import '../styles/match-status.css';
+import { QUESTION_IDS, attachQuestion, questionHtml, type GameQuestion } from '../ui/CardActionSheet';
 import { el } from '../ui/dom';
 import { clockText } from '../ui/match/ConnectionBanner';
 
@@ -266,7 +269,13 @@ export class StartScreen {
           if (ok) {
             this.refresh();
           } else {
-            alert('Invalid or incompatible Willow model file.');
+            this.ask({
+              title: 'Invalid or incompatible Willow model file.',
+              body: 'Willow keeps the model she had.',
+              confirm: 'OK',
+              cancel: null,
+              onConfirm: () => {},
+            });
           }
         };
         reader.readAsText(file);
@@ -275,11 +284,28 @@ export class StartScreen {
     });
 
     root.querySelector('#btn-w-reset')?.addEventListener('click', () => {
-      if (confirm('Reset all Willow learning data? This cannot be undone.')) {
-        const w = new WillowAI();
-        w.resetModel();
-        this.refresh();
-      }
+      this.ask({
+        title: 'Reset all Willow learning data?',
+        body: 'This cannot be undone.',
+        confirm: 'Reset',
+        onConfirm: () => {
+          const w = new WillowAI();
+          w.resetModel();
+          this.refresh();
+        },
+      });
     });
+  }
+
+  /**
+   * The game's in-app question (ui/CardActionSheet.ts) over this screen, in place of the browser's
+   * confirm() and alert(), which stop the page's clocks (retention §6.5). It goes with a yes, a no
+   * or a rebuild of the screen; yes then runs the question's move.
+   */
+  private ask(question: GameQuestion): void {
+    this.root.querySelector(`#${QUESTION_IDS.overlay}`)?.remove();
+    this.root.insertAdjacentHTML('beforeend', questionHtml(question));
+    const close = () => this.root.querySelector(`#${QUESTION_IDS.overlay}`)?.remove();
+    attachQuestion(this.root, () => { close(); question.onConfirm(); }, close);
   }
 }

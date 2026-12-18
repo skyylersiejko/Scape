@@ -10,14 +10,16 @@ import { StartScreen } from './screens/StartScreen';
 import {
   getFirebase,
   onlineAvailable,
-  retainOnline,
   ONLINE_UNAVAILABLE_MESSAGE,
   type FirebaseClient,
 } from './net/firebase';
+import { accountOf } from './net/account';
 import { ensureGuest } from './net/auth';
+import { createOnlinePage } from './net/budget';
 import { MATCH_ID_RE, isUid } from './net/contract';
 import { createMatchmaker, type Matchmaker } from './net/matchmaking';
 import { onlineLimits } from './net/limits';
+import { resolvePending, type PendingResolver } from './match/online/ranked';
 import { resumeActiveMatch, watchActiveMatch } from './match/online/resilience';
 import { startPresence, type PresenceHandle } from './net/presence';
 import { serverNow, watchServerTime } from './net/serverTime';
@@ -35,13 +37,20 @@ import { serverNow, watchServerTime } from './net/serverTime';
 //                  in online mode); mid is a 20-character RTDB push id (contract.ts MATCH_ID_RE)
 //   #/account, #/profile, #/profile/<uid>, #/leaderboard, #/friends, #/admin
 //                  online screens whose code is fetched when the route opens (loadScreen), so a
-//                  Willow game never downloads it. Placeholders until their features exist, and
-//                  nothing links to them yet. #/profile is the player's own
+//                  Willow game never downloads it. #/profile is the player's own; #/admin shows
+//                  staff their tabs and everybody else nothing
 //
 // Hash routes work under /bot-demo/ on the web, in Electron dev (http) and from file://.
 // The router owns #app: it destroys the current screen, creates the next one and puts its
-// element into #app. Online routes hold the database connection (retainOnline) while
+// element into #app. Online routes hold the database connection (net/budget.ts) while
 // mounted; without emulator config they only show ONLINE_UNAVAILABLE_MESSAGE.
+//
+// The page's one online session (openOnlineSession) signs the player in, then starts presence,
+// the page's account (net/account.ts), the matchmaker and the match-found banner. Once the running
+// match has been looked for, it also starts the resolver of a ranked result that is still open
+// (rk/pend/{me}, CONTRACT.md §6.12). Before any of that, the page's guard (net/budget.ts) lets only
+// one tab of the browser be online, gives an idle page's connection back, and covers a page that
+// is too old for the servers.
 
 /** A mounted screen. The router puts getElement() into #app and calls destroy() on leaving. */
 export interface AppScreen {
@@ -131,6 +140,8 @@ interface Mounted {
 let root: HTMLElement | null = null;
 let mounted: Mounted | null = null;
 let generation = 0;
+/** The page's place on the servers: another tab, an old version, nobody here, no connection (net/budget.ts). */
+const online = createOnlinePage({ navigate: navigateTo });
 
 function resolveLocation(): void {
   const route = parseRoute(location.hash);
@@ -264,17 +275,16 @@ function mountOnline(key: string, gen: number, mid: string | null): void {
   // Only the lobby mount that signs the guest in resumes an unfinished match: later lobby
   // mounts (e.g. after leaving a match that goes on) offer Return to match instead.
   const resume = mid === null && sessionPromise === null;
-  const release = retainOnline();
+  const release = online.hold();
   mount(key, release, () => new MessageScreen('Play Online', 'Connecting…', goStart));
-  openOnlineSession().then(
+  online.admitted().then(openOnlineSession).then(
     async (session) => {
-      if (resume) {
-        // Never rejects: when active/{me} cannot be read, the lobby it is.
-        const active = await resumeActiveMatch({ client: session.client, uid: session.uid });
-        if (active && gen === generation) {
-          navigateTo({ name: 'match', mid: active.mid }, { replace: true });
-          return;
-        }
+      // Never rejects: when active/{me} cannot be read, the lobby it is.
+      const active = resume ? await resumeActiveMatch({ client: session.client, uid: session.uid }) : null;
+      settlePending(session);
+      if (active && gen === generation) {
+        navigateTo({ name: 'match', mid: active.mid }, { replace: true });
+        return;
       }
       swap(gen, () => createOnlineScreen(session, mid));
     },
@@ -359,14 +369,15 @@ function mountOnDemand(key: string, gen: number, route: OnDemandRoute): void {
     mount(key, null, () => new MessageScreen(title, ONLINE_UNAVAILABLE_MESSAGE, goStart));
     return;
   }
-  const release = retainOnline();
+  const release = online.hold();
   mount(key, release, () => new MessageScreen(title, 'Connecting…', goStart));
   const loading = loadScreen(route).catch((error: unknown) => {
     console.warn(`[scape] the code of ${key} could not be loaded:`, error);
     return () => new MessageScreen(title, "This page couldn't be loaded. Reload the app and try again.", goStart);
   });
-  openOnlineSession().then(
+  online.admitted().then(openOnlineSession).then(
     async (session) => {
+      settlePending(session);
       const create = await loading;
       swap(gen, () => create(shellContext(session)));
     },
@@ -382,7 +393,7 @@ function mountOnDemand(key: string, gen: number, route: OnDemandRoute): void {
 interface OnlineSession {
   readonly client: FirebaseClient;
   readonly uid: string;
-  readonly name: string;
+  /** Its `name` is the player's name of now: a guest who makes an account gets a username meanwhile. */
   readonly presence: PresenceHandle;
   /**
    * The page's one matchmaker; two for one uid would fight over mm/q/{uid}. It outlives
@@ -393,13 +404,21 @@ interface OnlineSession {
   readonly mm: Matchmaker;
   /** "Opponent found" for a pairing away from the lobby, on document.body. */
   readonly banner: MatchFoundBanner;
+  /**
+   * Brings home a ranked result left unsettled (rk/pend/{me}, CONTRACT.md §6.12) while the page
+   * lives. Null until the running match has been looked for (settlePending).
+   */
+  pending: PendingResolver | null;
+  /** endOnlineSession() has run: another tab plays on as this player, or the page is going. */
+  ended: boolean;
 }
 
 let sessionPromise: Promise<OnlineSession> | null = null;
 
 /**
- * Loads Firebase, signs the guest in and starts server time, presence and matchmaking,
- * once. The session lasts as long as the page (see endOnlineSession).
+ * Loads Firebase, signs the guest in and starts server time, presence, the account and
+ * matchmaking, once. The session lasts as long as the page (see endOnlineSession). The page's
+ * guard has admitted it: no other tab of this browser is online.
  */
 function openOnlineSession(): Promise<OnlineSession> {
   if (!sessionPromise) {
@@ -408,16 +427,21 @@ function openOnlineSession(): Promise<OnlineSession> {
       const me = await ensureGuest(client);
       watchServerTime(client);
       const presence = startPresence(client, { uid: me.uid, name: me.name, status: 'lobby' });
+      // The page's account follows the profile from now on, so presence carries a username that
+      // is chosen in any screen or tab (net/account.ts), not only once the lobby has opened.
+      accountOf({ client, uid: me.uid });
       const mm = createMatchmaker({ client, uid: me.uid, presence, serverNow }, { limits: onlineLimits() });
       const banner = mountMatchFoundBanner(mm, {
         navigate: navigateTo,
         currentRoute: () => parseRoute(location.hash) ?? { name: 'start' },
       });
       document.body.append(banner.element);
-      const session: OnlineSession = { client, uid: me.uid, name: me.name, presence, mm, banner };
+      const session: OnlineSession = { client, uid: me.uid, presence, mm, banner, pending: null, ended: false };
       window.addEventListener('pagehide', (event) => {
         if (!event.persisted) endOnlineSession(session);
       });
+      // A tab that took over from another one opens that tab's running match before it goes on.
+      await online.opened({ client, uid: me.uid, cancelSearch: () => void mm.cancel(), leave: () => endOnlineSession(session) });
       return session;
     })();
     sessionPromise = pending;
@@ -429,12 +453,28 @@ function openOnlineSession(): Promise<OnlineSession> {
 }
 
 /**
- * The page is going away (not into the back/forward cache): stop the banner and the
- * matchmaker. A queue entry left behind goes with its onDisconnect.
+ * Starts the page's one resolver of the ranked lock, on the first online start after the running
+ * match was looked for (CONTRACT.md §6.10 step 1, §6.12): the lobby mount that signs the player in
+ * reads active/{me} first; a match or another screen as the first route needs no such look. The
+ * player of a page never changes without a reload (net/auth.ts), so one resolver lasts as long as
+ * the page.
+ */
+function settlePending(session: OnlineSession): void {
+  if (session.ended) return;
+  session.pending ??= resolvePending(session.client, { uid: session.uid, serverNow, limits: onlineLimits() });
+}
+
+/**
+ * The page is going away (not into the back/forward cache), or another tab plays on as this
+ * player: stop the banner, the matchmaker and the resolver. A queue entry left behind goes with
+ * its onDisconnect.
  */
 function endOnlineSession(session: OnlineSession): void {
+  if (session.ended) return;
+  session.ended = true;
   session.banner.destroy();
   session.mm.dispose();
+  session.pending?.stop();
 }
 
 function connectErrorText(error: unknown): string {
