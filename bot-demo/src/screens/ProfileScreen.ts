@@ -194,6 +194,7 @@ export class ProfileScreen implements AppScreen {
     this.offs.push(ctx.presence.onConnectionChange((connected) => {
       this.connected = connected;
       if (connected && (this.view === 'offline' || this.view === 'failed')) this.load();
+      else if (!connected && this.view === 'loading' && this.loading) this.show('offline'); // the read waits for it
     }));
     if (this.own) this.offs.push(accountOf(ctx).subscribe((account) => this.onAccount(account)));
     else this.load();

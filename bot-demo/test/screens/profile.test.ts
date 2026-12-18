@@ -334,6 +334,20 @@ describe('when there is nothing to show', () => {
     expect([root.dataset.view, shown(root, '#pf-name')]).toEqual(['shown', 'Ann']);
   });
 
+  it('the connection goes while it loads: says so, and shows the profile once the answers are in', async () => {
+    seedAnn();
+    const page = guest(server, 'me1');
+    const screen = new ProfileScreen({ ...page.ctx, mm: new FakeMatchmaker() }, 'ann1');
+    screens.push({ screen, page });
+    const root = screen.getElement();
+    expect(root.dataset.view).toBe('loading');
+    page.setConnected(false);
+    expect([root.dataset.view, shown(root, '#pf-status')]).toEqual(['offline', PROFILE_TEXT.offline]);
+    page.setConnected(true);
+    await settle();
+    expect([root.dataset.view, shown(root, '#pf-name'), reads(page).length]).toEqual(['shown', 'Ann', 4]);
+  });
+
   it('a read that fails: says so, with Try again', async () => {
     seedAnn();
     const page = guest(server, 'me1');
