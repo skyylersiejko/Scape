@@ -59,6 +59,36 @@
   .card-sheet { width: min(360px, 50vw); max-height: none; padding-right: calc(14px + env(safe-area-inset-right)); padding-bottom: calc(14px + env(safe-area-inset-bottom)); border-width: 0 0 0 2px; box-shadow: none; }
 }
 
+/* ── The rotate hint (ui/RotateHint.ts) ──────────────────────────────────────────────────────── */
+
+/* Only a phone held upright sees it: turning the phone takes it away, with no code. */
+.rotate-hint { display: none; }
+@media (orientation: portrait) and (max-width: 600px) {
+  .rotate-hint:not([hidden]) {
+    position: fixed;
+    inset: 0;
+    z-index: 1200;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right))
+      calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
+    background: rgba(5, 5, 16, 0.94);
+  }
+}
+.rotate-hint-box { max-width: 320px; text-align: center; }
+.rotate-hint-phone { width: 36px; height: 60px; margin: 0 auto 20px; border: 3px solid var(--gold); border-radius: 6px; animation: rotate-hint-turn 2.4s ease-in-out infinite; }
+@keyframes rotate-hint-turn {
+  0%, 30% { transform: rotate(0deg); }
+  60%, 100% { transform: rotate(-90deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rotate-hint-phone { animation: none; transform: rotate(-90deg); }
+}
+.rotate-hint-title { margin-bottom: 12px; font-family: 'Press Start 2P', monospace; font-size: 13px; line-height: 1.6; color: var(--gold); }
+.rotate-hint-text { margin: 0 0 20px; font-size: 14px; line-height: 1.5; color: var(--text); }
+.rotate-hint button { min-width: 44px; min-height: 44px; padding: 10px 20px; font-size: 13px; }
+
 /* ── Touch: the size of a fingertip ─────────────────────────────────────────────────────────── */
 
 @media (pointer: coarse) {

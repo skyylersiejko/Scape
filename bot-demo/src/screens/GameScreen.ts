@@ -18,6 +18,7 @@ import {
   CardGestures, attachQuestion, attachSheet, questionHtml, sheetHtml, sheetItems,
   type GameQuestion, type SheetItemId, type SheetView,
 } from '../ui/CardActionSheet';
+import { RotateHint, lockZoom } from '../ui/RotateHint';
 const BOT_SP_REWARD = 10;
 const BOT_WIN_LIMIT = 3;
 
@@ -162,6 +163,10 @@ export class GameScreen {
   private sheet: { cardId: string; details: boolean; openedAt: number } | null = null;
   /** Touch and hold, and a finger's taps on the cards (ui/CardActionSheet.ts). */
   private readonly gestures: CardGestures;
+  /** "Turn your phone sideways" over the board of a phone held upright (ui/RotateHint.ts). */
+  private readonly rotateHint = new RotateHint();
+  /** Gives the page its zoom back (taken while the board is on screen). */
+  private readonly releaseZoom: () => void;
 
   // Ritual popup dismiss timer
   private ritualPopupTimerId: ReturnType<typeof setTimeout> | null = null;
@@ -184,6 +189,8 @@ export class GameScreen {
       longPress: (cardId) => this.openSheet(cardId),
       tap: (cardId) => this.tapCard(cardId),
     });
+    // A pinch fights the long press and the board's own gestures (retention §6.3).
+    this.releaseZoom = lockZoom();
 
     const injected = opts.controller;
     this.online = opts.online ?? injected?.kind === 'online';
@@ -1374,6 +1381,8 @@ export class GameScreen {
     this.attachGameListeners();
     this.attachSheetListeners();
     this.attachQuestionListeners();
+    // Over the board, never over the picker (which a phone held upright shows well).
+    this.rotateHint.attachTo(this.container);
     this.updateBlockLinesSVG();
     // Repaint the clock into the freshly-built DOM.
     this.updateTimerDisplay();
@@ -3526,6 +3535,8 @@ export class GameScreen {
       this.spacebarHandler = null;
     }
     this.gestures.dispose();
+    this.rotateHint.remove();
+    this.releaseZoom();
     this.unsubscribe();
     // A local controller disposes Willow's driver with it: every loop stops, and a wait
     // for the player is released.

@@ -858,4 +858,11 @@ button.btn-gold:hover { background:#5a3f00; box-shadow:1px 1px 0 #1a1000, var(--
   .my-wp-circle { width: 36px; height: 36px; bottom: 35px; }
   .opp-wp-circle { width: 32px; height: 32px; }
 }
+/* A phone on its side is a touch screen: a fingertip's action bar (retention §6.2). */
+@media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
+  .action-bar button,
+  .action-bar button#btn-pass-priority,
+  .action-bar button#btn-next-phase,
+  .action-bar button#btn-end-turn { min-height: 44px; padding: 6px 10px; font-size: 11px; }
+}
 
