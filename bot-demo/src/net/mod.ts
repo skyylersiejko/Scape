@@ -53,7 +53,6 @@ import {
   modPath,
   muteUpdate,
   reportDoneUpdate,
-  reportDonePath,
   reportUpdate,
   ringHolds,
   ringMessages,
@@ -544,16 +543,21 @@ export async function deleteMessage(ctx: ModContext, msg: Pick<StoredLobbyMessag
   return (await readLobbyMessage(ctx.client, msg.s)) === null ? { ok: false, text: MOD_TEXT.deleteGone } : result;
 }
 
-/** Closes report `id` as acted on or dismissed. Once, by staff. Never rejects. */
-export async function closeReport(ctx: ModContext, id: string, r: ReportResult): Promise<ModResult> {
-  const { get, ref } = ctx.client.sdk.database;
-  const result = await write(ctx, () => reportDoneUpdate(id, ctx.uid, r, ctx.client.sdk.database.serverTimestamp()), MOD_TEXT.closed(r), MOD_TEXT.closeRefused);
+/**
+ * Closes `report` as acted on or dismissed. Once, by staff. Never rejects. When it is refused, the
+ * report is read again to tell why: by its `at`, as the only query the rules allow there.
+ */
+export async function closeReport(ctx: ModContext, report: Pick<Report, 'id' | 'at'>, r: ReportResult): Promise<ModResult> {
+  const { equalTo, get, limitToLast, orderByChild, query, ref } = ctx.client.sdk.database;
+  const result = await write(ctx, () => reportDoneUpdate(report.id, ctx.uid, r, ctx.client.sdk.database.serverTimestamp()), MOD_TEXT.closed(r), MOD_TEXT.closeRefused);
   if (result.ok || result.text !== MOD_TEXT.closeRefused) return result;
   try {
-    const done: unknown = (await within(get(ref(ctx.client.db, reportDonePath(id))), READ_TIMEOUT_MS)).val();
-    if (done !== null) return { ok: false, text: MOD_TEXT.closedAlready };
+    const same = query(ref(ctx.client.db, REPORTS_ROOT), orderByChild('at'), equalTo(report.at), limitToLast(REPORTS_QUERY_MAX));
+    const rows: unknown = (await within(get(same), READ_TIMEOUT_MS)).val();
+    const done = isObject(rows) && isObject(rows[report.id]) ? (rows[report.id] as Raw).done : undefined;
+    if (done !== undefined && done !== null) return { ok: false, text: MOD_TEXT.closedAlready };
   } catch {
-    // Then nothing tells why.
+    // A player may not read reports at all; then nothing tells why.
   }
   return { ok: false, text: MOD_TEXT.closeRefused };
 }

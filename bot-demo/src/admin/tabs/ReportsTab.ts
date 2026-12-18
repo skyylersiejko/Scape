@@ -225,7 +225,7 @@ function drawReport(ctx: AdminTabContext, report: Report, role: StaffRole): HTML
     }
     for (const r of ['acted', 'dismissed'] as const) {
       buttons.push(rowButton(r === 'acted' ? REPORTS_TEXT.acted : REPORTS_TEXT.dismissed, act(async () => {
-        const result = await closeReport(ctx, report.id, r);
+        const result = await closeReport(ctx, report, r);
         if (result.ok) showNotice(result.text);
         else status.textContent = result.text; // the list redraws the row once it is closed
       })));

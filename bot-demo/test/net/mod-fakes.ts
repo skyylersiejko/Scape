@@ -86,11 +86,17 @@ export function modRules(server: FakeServer, rings: Rings = RINGS) {
   };
 }
 
-/** Who may read what: staff the moderation lists; the lobby as its switch says; the rest anybody. */
+/**
+ * Who may read what: staff the moderation lists, reports and the log only as their queries (not
+ * one of them by its path), a player its own mute; the lobby as its switch says; the rest anybody.
+ */
 export function modReads(server: FakeServer) {
   const lobby = chatReads(server);
+  const staff = (uid: string) => server.value(`admins/${uid}`) === true || server.value(`mods/${uid}`) === true;
   return (path: string, uid: string): boolean => {
-    if (['mod/reports', 'mod/log', 'mod/s'].includes(path)) return server.value(`admins/${uid}`) === true || server.value(`mods/${uid}`) === true;
+    if (['mod/reports', 'mod/log', 'mod/s'].includes(path)) return staff(uid);
+    if (path.startsWith('mod/reports/') || path.startsWith('mod/log/')) return false;
+    if (path.startsWith('mod/s/')) return staff(uid) || path === `mod/s/${uid}`;
     return lobby(path, uid);
   };
 }

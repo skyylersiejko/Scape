@@ -319,12 +319,12 @@ describe('closing a report', () => {
     server.put({ 'mod/reports/-Nrep000000000000001': { by: 'ann', k: 'player', tgt: 'bob', why: 'cheat', mid: MID, at: 1 } });
     const mod = ctxOf(staffPage('mod1'));
     const other = ctxOf(staffPage('mod2'));
-    expect(await done(closeReport(mod, '-Nrep000000000000001', 'dismissed'))).toEqual({ ok: true, text: MOD_TEXT.closed('dismissed') });
+    expect(await done(closeReport(mod, { id: '-Nrep000000000000001', at: 1 }, 'dismissed'))).toEqual({ ok: true, text: MOD_TEXT.closed('dismissed') });
     expect(server.value('mod/reports/-Nrep000000000000001/done')).toMatchObject({ by: 'mod1', r: 'dismissed' });
-    expect(await done(closeReport(other, '-Nrep000000000000001', 'acted'))).toEqual({ ok: false, text: MOD_TEXT.closedAlready });
+    expect(await done(closeReport(other, { id: '-Nrep000000000000001', at: 1 }, 'acted'))).toEqual({ ok: false, text: MOD_TEXT.closedAlready });
     server.put({ 'mod/reports/-Nrep000000000000002': { by: 'ann', k: 'player', tgt: 'bob', why: 'cheat', mid: MID, at: 1 } });
     const ann = ctxOf(poster(server, 'ann', 'Ann'));
-    expect(await done(closeReport(ann, '-Nrep000000000000002', 'acted'))).toEqual({ ok: false, text: MOD_TEXT.closeRefused });
+    expect(await done(closeReport(ann, { id: '-Nrep000000000000002', at: 1 }, 'acted'))).toEqual({ ok: false, text: MOD_TEXT.closeRefused });
   });
 });
 
