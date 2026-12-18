@@ -562,7 +562,8 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
     const ancient = await wil.page.$eval('.player-area .ancient-col .card', (c) => (c as HTMLElement).dataset.id ?? '');
     await wil.page.dblclick(`.player-area .ancient-col .card[data-id="${ancient}"]`);
     const picker = await until('the Volcano picker', () => wil.page.$$eval('.overlay .btn-target', (b) => b.map((x) => x.textContent?.trim() ?? '')), (t) => t.length > 0, 10_000);
-    expect(picker).toEqual(['🎯 Yann']);
+    // The player to hit (the opponent's beings, Insects of his Nest, may be there too).
+    expect(picker.filter((target) => target.startsWith('🎯')), `the targets: ${picker.join(' | ')}`).toEqual(['🎯 Yann']);
     shots.picker = await shot(wil.page, 'between-b7-volcano-picker');
     await wil.page.click('#btn-cancel-anc');
     // A desktop window as narrow as a phone, or as low. Bug E2E-3: at 390 px the long name pushed the
