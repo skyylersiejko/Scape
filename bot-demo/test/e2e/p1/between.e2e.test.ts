@@ -14,7 +14,7 @@ import {
 import type { Action, TurnMemory } from '../sp/willow/policy.ts';
 import type { GameView } from '../sp/willow/probe.ts';
 import { planWin, writeSteps } from './steer.ts';
-import { changePlayer, type PlayerChange } from './tabs.ts';
+import { changePlayer, lockFree, type PlayerChange } from './tabs.ts';
 
 /**
  * What falls between the features (brief item 2), in real browsers on the production rules and
@@ -347,7 +347,7 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
 
   // ── B5 ───────────────────────────────────────────────────────────────────
 
-  it('B5: signing out and in with two tabs, during a ranked match and after it: the tab the player is in stays online (E2E-4)', () => scene(world, 'b5', async (cast) => {
+  it('B5: signing out and in with two tabs, during a ranked match and after it, the other tab stepped back or asking: the tab the player is in stays online (E2E-4)', () => scene(world, 'b5', async (cast) => {
     // A username has 3 to 16 letters.
     const { players: [jo, kai], mails: [joMail] } = await accounts(cast, ['Joy', 'Kai']);
     const mid = await pairRanked(jo, kai);
@@ -421,9 +421,48 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
     await inLobby(tab1, 'Joy');
     expect([await coverOf(tab1), await coverOf(two)]).toEqual([null, 'left']);
     expect(await uidOf(tab1)).toBe((await world.ns.rest<Record<string, string>>('usernames'))['joy']);
+
+    // Then three rounds in which the other tab asks ("Scape is open in another tab") as the player
+    // changes. Jo signs out with tab 1 while tab 2, whose page has never signed in, only tries the
+    // place every 2 s: that may come just as tab 1 loads again. Then tab 2 is online once more and
+    // goes to Willow, which gives the place back after a moment; tab 1 takes it, and tab 2, back in
+    // the lobby, asks. Jo signs in with tab 1, and tab 2, signed in now, loads again at the same
+    // moment: either new page may ask first. Whichever gets the place in between, tab 1's new page
+    // takes it back (src/net/tabLock.ts KEEP_KEY), and tab 2 steps back; else tab 2 goes on asking.
+    const asking: Array<{ out: PlayerChange; in: PlayerChange }> = [];
+    while (asking.length < 3) {
+      // Tab 2 loads again with the sign-out only if its page has signed in: if it had the place for a moment.
+      const twoLoads = asking.at(-1)?.in.other.after === 'left' ? 1 : 0;
+      await lobbyTab(jo, 'play');
+      await pressAs(jo, '#btn-lobby-account');
+      await until('the account page', () => accountView(tab1), (v) => v === 'ready', 30_000);
+      const out = await changePlayer(tab1, two, () => tab1.click('#btn-account-sign-out'),
+        async () => (await accountView(tab1)) === 'create' && ![null, jo.uid].includes(await uidOf(tab1)), twoLoads);
+
+      await two.click('#btn-online-cover');
+      await covered(tab1, 'left');
+      await two.evaluate(() => { location.hash = '#/lobby'; });
+      await inLobby(two);
+      await two.evaluate(() => { location.hash = '#/willow'; });
+      await until('the place given back', () => lockFree(two), (free) => free, 30_000);
+      await tab1.click('#btn-online-cover');
+      await until('tab 1 online again', () => accountView(tab1), (v) => v === 'create', 30_000);
+      await two.evaluate(() => { location.hash = '#/lobby'; });
+      await covered(two, 'elsewhere');
+
+      await pressAs(jo, '#btn-account-sign-in');
+      await tab1.fill('#account-email', joMail);
+      await tab1.fill('#account-password', PASSWORD);
+      const into = await changePlayer(tab1, two, () => pressAs(jo, '#btn-account-sign-in-go'),
+        async () => (await accountView(tab1)) === 'ready' && (await uidOf(tab1)) === jo.uid);
+      asking.push({ out, in: into });
+      await pressAs(jo, '#btn-account-back');
+      await inLobby(tab1, 'Joy');
+    }
+    expect([await coverOf(tab1), ['elsewhere', 'left'].includes((await coverOf(two)) ?? '')]).toEqual([null, true]);
     // What Kai saw of Jo while Jo's match tab was on the account page: recorded, not judged.
     notes.b5 = {
-      movedTo: movedTo.replace(mid, '<mid>'), refusal, away: away.seen, rounds,
+      movedTo: movedTo.replace(mid, '<mid>'), refusal, away: away.seen, rounds, asking,
       shots: { refusal: refusalShot },
     };
     quiet([...jo.captures, ...kai.captures]);

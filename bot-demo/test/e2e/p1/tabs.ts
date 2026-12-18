@@ -1,18 +1,23 @@
 // Two tabs of one browser while the player signs in or out in one of them (agent fix-tabs, for B5
 // in between.e2e.test.ts). Not a test file.
 //
-// The sign-in belongs to the whole browser. When the player signs in or out in one tab, a tab that
-// another one took over from ("Opened in another tab") loads again for the new player at the same
-// moment (src/net/auth.ts followSignIn). Bug E2E-4: the two new pages raced for the one online place
-// (src/net/tabLock.ts), and now and then the tab the player was in came up covered by "Scape is open
-// in another tab".
+// The sign-in belongs to the whole browser. When the player signs in or out in one tab, that tab
+// loads again, and so does, at the same moment, another tab that has signed in before (src/net/
+// auth.ts followSignIn). Bug E2E-4: the two new pages raced for the one online place (src/net/
+// tabLock.ts), and now and then the tab the player was in came up covered by "Scape is open in
+// another tab". A tab that asks for the place ("Scape is open in another tab") tries it again every
+// 2 s, and may get it while the tab the player is in loads again; that tab's new page takes it back.
 import type { Page } from 'playwright-core';
 import { expect } from 'vitest';
 import { sleep, until } from '../mp/harness.ts';
 
+/** src/net/tabLock.ts ONLINE_LOCK (that module would bring the match code along into this process). */
+const ONLINE_LOCK = 'scape-online';
+
 /**
  * What a tab shows: its cover ('elsewhere', 'left', …), '-' for none, '?' while it loads. A page is
- * loaded once the router has put a screen into #app; an online route has drawn its cover by then.
+ * loaded once the router has put a screen into #app. A tab that has stepped back has drawn its
+ * cover by then; one that asks shows none until it is answered, half a second at most.
  */
 async function shown(page: Page): Promise<string> {
   return page.evaluate(() => {
@@ -34,22 +39,36 @@ function loadsOf(page: Page): () => number {
 const mark = (page: Page) => page.evaluate(() => { (window as unknown as { tabsMark?: boolean }).tabsMark = true; });
 const marked = (page: Page) => page.evaluate(() => (window as unknown as { tabsMark?: boolean }).tabsMark === true).catch(() => true);
 
+/** True while no tab of the page's browser holds the online place (navigator.locks). */
+export const lockFree = (page: Page): Promise<boolean> => page.evaluate(async (name) =>
+  !(await navigator.locks.query()).held?.some((lock) => lock.name === name), ONLINE_LOCK).catch(() => false);
+
 export interface PlayerChange {
   /** What each tab showed, every change, from the press on: "<s> s <here> | <away>". */
   readonly seen: string[];
   /** How often each tab loaded meanwhile. */
   readonly loads: { readonly here: number; readonly away: number };
+  /** The other tab's cover before and after. 'elsewhere' then 'left': it got the place in between, and gave it back. */
+  readonly other: { readonly before: string; readonly after: string };
 }
 
 /**
- * The player signs in or out in `here` (`press`), the online tab, while `away` has stepped back.
- * `done` says when `here` has the new player. Then, and for 3 s more:
+ * The player signs in or out in `here` (`press`), the online tab. `done` says when `here` has the new
+ * player. The other tab, `away`, has stepped back ("Opened in another tab") or asks ("Scape is open
+ * in another tab"); it loads again `awayLoads` times: once if it has signed in before, else never.
+ * Then, and for 3 s more:
  * - `here` is the online one: it never showed a cover, "Scape is open in another tab" least of all;
- * - `away` showed nothing but "Opened in another tab", also after it had loaded again;
- * - each loaded exactly once.
+ * - `away`, stepped back, showed nothing but that, also after it had loaded again; asking, it may
+ *   have got the place for a moment, and ends asking or stepped back;
+ * - `here` loaded exactly once, `away` `awayLoads` times.
  */
-export async function changePlayer(here: Page, away: Page, press: () => Promise<void>, done: () => Promise<boolean>): Promise<PlayerChange> {
-  expect([await shown(here), await shown(away)], 'before the change').toEqual(['-', 'left']);
+export async function changePlayer(
+  here: Page, away: Page, press: () => Promise<void>, done: () => Promise<boolean>, awayLoads = 1,
+): Promise<PlayerChange> {
+  const before = await shown(away);
+  expect([await shown(here), before], 'before the change').toEqual(['-', expect.stringMatching(/^(left|elsewhere)$/)]);
+  const allowed = before === 'left' ? ['left'] : ['elsewhere', 'left', '-'];
+  const ends = before === 'left' ? ['left'] : ['elsewhere', 'left'];
   await mark(away);
   const loads = { here: loadsOf(here), away: loadsOf(away) };
   const seen: string[] = [];
@@ -71,9 +90,12 @@ export async function changePlayer(here: Page, away: Page, press: () => Promise<
 
   try {
     await press();
-    await until('the new player in the tab the player is in, and the other tab loaded again',
+    await until('the new player in the tab the player is in, and the other tab loaded again if it does',
       async () => [await done(), await marked(away), await shown(away)] as const,
-      ([ready, sameLoad, other]) => ready && !sameLoad && other !== '?', 30_000);
+      ([ready, sameLoad, other]) => ready && (awayLoads === 0 || !sameLoad) && other !== '?', 30_000,
+    ).catch((error: unknown) => {
+      throw new Error(`${error instanceof Error ? error.message : String(error)}; the tabs showed: ${seen.join('; ')}`);
+    });
     await sleep(3_000); // whatever follows
   } finally {
     watching = false;
@@ -81,9 +103,10 @@ export async function changePlayer(here: Page, away: Page, press: () => Promise<
   }
 
   expect([...covers.here].filter((cover) => cover !== '-' && cover !== '?'), `the tab the player is in showed: ${seen.join('; ')}`).toEqual([]);
-  expect([...covers.away].filter((cover) => cover !== 'left' && cover !== '?'), `the other tab showed: ${seen.join('; ')}`).toEqual([]);
-  expect([await shown(here), await shown(away)], 'at the end').toEqual(['-', 'left']);
+  expect([...covers.away].filter((cover) => !allowed.includes(cover) && cover !== '?'), `the other tab showed: ${seen.join('; ')}`).toEqual([]);
+  const after = await shown(away);
+  expect([await shown(here), ends.includes(after)], `at the end: ${after}`).toEqual(['-', true]);
   const counted = { here: loads.here(), away: loads.away() };
-  expect(counted, 'loads of each tab').toEqual({ here: 1, away: 1 });
-  return { seen, loads: counted };
+  expect(counted, 'loads of each tab').toEqual({ here: 1, away: awayLoads });
+  return { seen, loads: counted, other: { before, after } };
 }
