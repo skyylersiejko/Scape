@@ -20,5 +20,6 @@ export { lobbyChatPanel } from '../../ui/ChatPanel';
 export { friendsPanel } from '../../ui/FriendsPanel';
 
 // Staff
+export { staffPanel } from './StaffPanel';
 
 export {};

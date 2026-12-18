@@ -3,7 +3,8 @@
 // for a minute; nothing here listens to the database.
 //
 //   header   name and colour, member since, online now or last seen; #pf-actions holds what can
-//            be done with the player: the friends' button, on another player's profile with a username
+//            be done with the player: the friends' button, on another player's profile with a username,
+//            and "Report name" there while the viewer may report one (ui/ReportDialog.ts)
 //   ranked   rating, title ("Expert", "Provisional 4/10"), best rating; won, lost, win rate,
 //            games; the streak now and the best one. Ranked games only, and it says so
 //   SP       the own profile only: SP, and today's first-win bonus or when it comes back
@@ -16,13 +17,15 @@
 
 import '../styles/profile.css';
 import type { AppScreen, ShellContext } from '../main';
-import { accountOf, type Account } from '../net/account';
+import { accountOf, watchMissing, type Account } from '../net/account';
 import { configOf } from '../net/config';
+import { reportMissing } from '../net/mod';
 import type { HistoryWhy, PresenceStatus } from '../net/contract';
 import type { Game } from '../net/leaderboard';
 import { profilesOf, type ProfileData, type Profiles, type Seen } from '../net/profileData';
 import { el } from '../ui/dom';
 import { mountFriendButton } from '../ui/friend-actions';
+import { openReportDialog } from '../ui/ReportDialog';
 import { displayText } from '../ui/sanitize';
 import { SP_TEXT, bonusOf, bonusText, routeClick } from '../ui/SpPill';
 import { titleOf } from '../ui/titles';
@@ -81,6 +84,7 @@ export const PROFILE_TEXT = {
   retry: 'Try again',
   missing: "There's no profile here. Guests don't have one, and the link may be wrong.",
   noName: 'No username',
+  reportName: 'Report name',
   guest: "You're playing as a guest. Create an account to keep a rating, a title and your match history.",
   guestButton: 'Create account or sign in',
   signedOut: 'You were signed out. Sign in again to see your rating, title and match history.',
@@ -142,6 +146,8 @@ export class ProfileScreen implements AppScreen {
   /** What can be done with this player: the friends' button (ui/friend-actions.ts), once the name is known. */
   private readonly actions = el('div', { class: 'pf-actions', attrs: { id: 'pf-actions' } });
   private friend: ReturnType<typeof mountFriendButton> | null = null;
+  /** Follows whether the viewer may report a name; null until the name is known. */
+  private reportName: (() => void) | null = null;
   private readonly status = el('p', { class: 'pf-status', attrs: { id: 'pf-status', role: 'status' } });
   private readonly retry = el('button', {
     class: 'pf-retry',
@@ -213,6 +219,8 @@ export class ProfileScreen implements AppScreen {
     for (const off of this.offs.splice(0)) off();
     this.friend?.dispose();
     this.friend = null;
+    this.reportName?.();
+    this.reportName = null;
   }
 
   /** The own profile waits until it is clear whether the player has an account with a username. */
@@ -275,6 +283,20 @@ export class ProfileScreen implements AppScreen {
     this.redraw();
   }
 
+  /** "Report name" (ui/ReportDialog.ts) for `name`: in the row once the viewer may report a name, hidden while it may not. */
+  private mountReportName(name: string): () => void {
+    const button = el('button', {
+      class: 'pf-report-name',
+      attrs: { id: 'btn-pf-report-name', type: 'button' },
+      on: { click: () => void openReportDialog(this.ctx, { k: 'name', by: this.uid, name }) },
+    }, PROFILE_TEXT.reportName);
+    return watchMissing(this.ctx, 'report', (missing) => {
+      const may = reportMissing('name', missing) === null;
+      if (may && !button.isConnected) this.actions.append(button);
+      button.hidden = !may;
+    });
+  }
+
   /** Draws the header and the parts from what is known now: the data, /config, the clock. */
   private redraw(): void {
     if (this.destroyed) return;
@@ -300,6 +322,8 @@ export class ProfileScreen implements AppScreen {
       this.friend = mountFriendButton(this.ctx, { uid: this.uid, name: profile.name });
       this.actions.append(this.friend.el);
     }
+    // Its name can be reported too, by a viewer who may report one: the button joins the row only then.
+    if (!this.own && profile !== null && this.reportName === null) this.reportName = this.mountReportName(profile.name);
 
     this.drawRanked(shown);
     this.drawSp(shown, now);

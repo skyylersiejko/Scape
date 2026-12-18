@@ -77,6 +77,13 @@
 .pf-since[hidden], .pf-seen[hidden] { display: none; }
 .pf-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .pf-actions:empty { display: none; }
+/* "Report name": as small as the friends' button beside it (friends.css). */
+.pf-report-name { min-height: 36px; padding: 4px 10px; font-size: 11px; letter-spacing: 0; box-shadow: none; }
+.pf-report-name:hover { transform: none; }
+.pf-report-name[hidden] { display: none; }
+@media (pointer: coarse) {
+  .pf-report-name { min-height: 44px; min-width: 44px; }
+}
 
 /* ── What there is to say instead: loading, no connection, nobody, a guest ──────── */
 
