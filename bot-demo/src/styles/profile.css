@@ -116,7 +116,8 @@
 .pf-game-cell { width: 100%; max-width: 0; } /* takes what the other columns leave, and no more */
 .pf-opponent {
   display: block;
-  padding: 12px 0; /* a target a finger can hit */
+  padding: 12px 0; /* with the line, 44 px: a target a finger can hit */
+  line-height: 20px;
   overflow: hidden;
   color: var(--text);
   text-decoration: none;
