@@ -3,6 +3,7 @@ import type { Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { LIMITS, activePath, rankedQueueEntryPath, type MatchNode, type RatingRow } from '../../../src/net/contract.ts';
 import { adminPath } from '../../../src/net/social-contract.ts';
+import { decideOnline } from '../mp/duel.ts';
 import { DB_HOST, lobbyPhase, matchRoute, matchView, openLobby, sleep, until, type Player } from '../mp/harness.ts';
 import { rebuild } from '../mp/replay.ts';
 import {
@@ -10,6 +11,8 @@ import {
   misfits, newTab, note, pairCasual, pairRanked, person, pick, playBoth, pressAs, quiet, rankedButton, read, refusedWrites, replayed,
   scene, shot, testConfig, uidOf, visible, winTitle, type Cast, type PlayerOptions,
 } from './lib.ts';
+import type { Action, TurnMemory } from '../sp/willow/policy.ts';
+import type { GameView } from '../sp/willow/probe.ts';
 import { planWin, writeSteps } from './steer.ts';
 
 /**
@@ -543,11 +546,16 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
     const picker = await until('the Volcano picker', () => wil.page.$$eval('.overlay .btn-target', (b) => b.map((x) => x.textContent?.trim() ?? '')), (t) => t.length > 0, 10_000);
     shots.picker = await shot(wil.page, 'between-b7-volcano-picker-you');
     await wil.page.click('#btn-cancel-anc');
-    // A desktop window as narrow as a phone, or as low: the board's rules for an upright phone are for touch screens only.
+    // A desktop window as narrow as a phone, or as low. The board's rules for an upright phone are for
+    // touch screens only, so there only what carries the name is judged; everything is recorded.
+    const narrow: Record<string, string[]> = {};
     for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
       await you.page.setViewportSize(size);
       await sleep(500);
-      await look(`board-desktop-${size.width}x${size.height}`, you.page);
+      const at = `board-desktop-${size.width}x${size.height}`;
+      await look(at, you.page);
+      narrow[at] = found[at];
+      found[at] = found[at].filter((m) => m.includes(LONG));
     }
     await you.page.setViewportSize(DESKTOP);
     await concede(you);
@@ -572,7 +580,10 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
       const v = await viewOf(pia.page);
       return v.session === 'playing' && v.turn === wil.uid && v.phase === 'play1' && (await read(pia.page, '#priority-timer')).includes(LONG);
     };
-    if (!(await wilsPriority())) await playBoth([person(wil), person(pia, { touch: true })], { enough: wilsPriority, limitMs: 120_000 });
+    // Pia ends her turns at once; Wil only answers in hers and does nothing in his own, so nothing moves under the looks.
+    if (!(await wilsPriority())) {
+      await playBoth([person(wil, { decide: waitsInHisTurn }), person(pia, { touch: true, decide: endsHerTurn })], { enough: wilsPriority, limitMs: 120_000 });
+    }
     const bar: Record<string, string> = {};
     const under: Record<string, Record<string, Record<string, number>>> = {};
     for (const size of [{ width: 390, height: 844 }, { width: PHONE_SIDE.width, height: PHONE_SIDE.height }]) {
@@ -598,7 +609,7 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
 
     const known = (found[BUG_E2E_3.at] ?? []).filter((m) => BUG_E2E_3.misfit.test(m));
     // Bug E2E-2: the opponent called "You" is "You" in the chat, the bubble, the picker and the result.
-    notes.b7 = { found, known: { 'E2E-3': known }, labels, picker, bubble, chatRows, bar, under, results, shots };
+    notes.b7 = { found, narrow, known: { 'E2E-3': known }, labels, picker, bubble, chatRows, bar, under, results, shots };
     const bad = Object.entries(found)
       .map(([at, list]) => [at, list.filter((m) => !(at === BUG_E2E_3.at && BUG_E2E_3.misfit.test(m)))] as const)
       .filter(([, list]) => list.length > 0);
@@ -743,6 +754,19 @@ const overlaps = (page: Page, over: string[], under: string[]) => page.evaluate(
   }
   return out;
 }, { over, under });
+
+/** What a calm player leaves out (as in rare.e2e.test.ts): landscapes, spells, beings, attacks, sacrifices. */
+const NOT_CALM = /^(play Landscape|cast |summon |attack with|sacrifice )/;
+const calm = (g: GameView, mem: TurnMemory): Action[] => decideOnline(g, mem).filter((a) => !NOT_CALM.test(a.label));
+/** Calm in the opponent's turn; in its own it does nothing at all (past the turn's popup), so its clock runs. */
+const waitsInHisTurn = (g: GameView, mem: TurnMemory): Action[] =>
+  g.turn !== 'you' || g.overlays.turnPopup ? calm(g, mem) : [];
+/** Ends its own turn as soon as it can; calm otherwise. */
+function endsHerTurn(g: GameView, mem: TurnMemory): Action[] {
+  const end = g.buttons['btn-end-turn'];
+  if (g.turn === 'you' && !g.overlays.turnPopup && end && !end.disabled) return [{ key: 'click #btn-end-turn', label: 'end turn', selector: '#btn-end-turn', how: 'click' }];
+  return calm(g, mem);
+}
 
 /** The match screen's progress; {} while the page loads. */
 const viewOf = (page: Page) => matchView(page).catch(() => ({} as Awaited<ReturnType<typeof matchView>>));
