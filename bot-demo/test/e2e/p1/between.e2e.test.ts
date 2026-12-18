@@ -7,13 +7,14 @@ import { decideOnline } from '../mp/duel.ts';
 import { DB_HOST, lobbyPhase, matchRoute, matchView, openLobby, sleep, until, type Player } from '../mp/harness.ts';
 import { rebuild } from '../mp/replay.ts';
 import {
-  DESKTOP, ENABLED, LOADED_TWICE, PASSWORD, PHONE_SIDE, PROJECT, World, account, accountView, comeBack, concede, coverOf, covered, hashOf, inLobby, lobbyNames, lobbyTab,
+  DESKTOP, ENABLED, PASSWORD, PHONE_SIDE, PROJECT, World, account, accountView, comeBack, concede, coverOf, covered, hashOf, inLobby, lobbyNames, lobbyTab,
   misfits, newTab, note, pairCasual, pairRanked, person, pick, playBoth, pressAs, quiet, rankedButton, read, refusedWrites, replayed,
   scene, shot, testConfig, uidOf, visible, winTitle, type Cast, type PlayerOptions,
 } from './lib.ts';
 import type { Action, TurnMemory } from '../sp/willow/policy.ts';
 import type { GameView } from '../sp/willow/probe.ts';
 import { planWin, writeSteps } from './steer.ts';
+import { changePlayer, lockFree, type PlayerChange } from './tabs.ts';
 
 /**
  * What falls between the features (brief item 2), in real browsers on the production rules and
@@ -340,7 +341,7 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
 
   // ── B5 ───────────────────────────────────────────────────────────────────
 
-  it('B5: signing out in another tab, during a ranked match and after it (bug E2E-4)', () => scene(world, 'b5', async (cast) => {
+  it('B5: signing out and in with two tabs, during a ranked match and after it, the other tab stepped back or asking: the tab the player is in stays online (E2E-4)', () => scene(world, 'b5', async (cast) => {
     // A username has 3 to 16 letters.
     const { players: [jo, kai], mails: [joMail] } = await accounts(cast, ['Joy', 'Kai']);
     const mid = await pairRanked(jo, kai);
@@ -375,54 +376,90 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
     await applied(mid, jo, kai);
     away.stop();
 
-    // Now tab 2 may: Jo is a guest there.
-    await two.click('#btn-online-cover');
-    await covered(tab1, 'left');
-    await until('the account page again', () => accountView(two), (v) => v === 'ready', 30_000);
-    await two.click('#btn-account-sign-out');
-    const guest = await until('a guest', () => uidOf(two), (uid) => uid !== null && uid !== jo.uid, 30_000);
-    // Tab 1 had Jo; going on there, it loads afresh as the guest of now.
-    await tab1.click('#btn-online-cover');
-    await covered(two, 'left');
-    await until('tab 1 as the guest', () => uidOf(tab1), (uid) => uid === guest, 30_000);
-    jo.page = tab1;
-    await tab1.goto(`${world.url}#/lobby`);
-    await inLobby(tab1);
-    expect(await read(tab1, '#lobby-you')).toMatch(/^You are Guest/);
-    // Jo signs in again there. Tab 2 sits on the account page, offline ('left'); the sign-in is the
-    // whole browser's, so it loads again for the new player as well (auth.ts followSignIn), at once
-    // because a test's pages are all visible. Both tabs, every 100 ms, from the press on:
-    const before = { tab2: await coverOf(two), hash2: await hashOf(two) };
-    await lobbyTab(jo, 'play');
-    await pressAs(jo, '#btn-lobby-account');
-    await until('the account page', () => accountView(tab1), (v) => v === 'create', 30_000);
-    await pressAs(jo, '#btn-account-sign-in');
-    await tab1.fill('#account-email', joMail);
-    await tab1.fill('#account-password', PASSWORD);
-    const tabs = timeline([['tab 1', tab1], ['tab 2', two]]);
-    await pressAs(jo, '#btn-account-sign-in-go');
-    const landed = await until('tab 1 signed in, or covered', async () => [await accountView(tab1), await coverOf(tab1)] as const,
-      ([view, cover]) => view === 'ready' || cover === 'elsewhere', 30_000);
-    await sleep(3_000); // whatever follows
-    tabs.stop();
-    const after = { tab1: await coverOf(tab1), tab2: await coverOf(two), uid1: await uidOf(tab1), uid2: await uidOf(two) };
-    if (await coverOf(tab1) === 'elsewhere') {
-      // Bug E2E-4 (a race): the tab that signed in says "Scape is open in another tab"; Use here once.
+    // Now Jo may sign out, and in again: three times over, tab 2 takes over and signs out, then tab 1
+    // takes over and signs in. The sign-in is the whole browser's, so each time the tab that stepped
+    // back ("left") loads again for the new player at the same moment (auth.ts followSignIn), at once
+    // because a test's pages are all visible. The tab the player is in must stay the online one (bug
+    // E2E-4: in one run of five the tab Jo signed in with came up under "Scape is open in another
+    // tab"); the other one stays stepped back. changePlayer() (tabs.ts) watches both, every 50 ms.
+    const rounds: Array<{ guest: string; out: PlayerChange; in: PlayerChange; timeline: string[] }> = [];
+    while (rounds.length < 3) {
+      await two.click('#btn-online-cover');
+      await covered(tab1, 'left');
+      await until('the account page again', () => accountView(two), (v) => v === 'ready', 30_000);
+      const out = await changePlayer(two, tab1, () => two.click('#btn-account-sign-out'),
+        async () => (await accountView(two)) === 'create' && ![null, jo.uid].includes(await uidOf(two)));
+      const guest = (await uidOf(two))!;
+
+      // Tab 1 had Jo; going on there, it is the guest of now.
       await tab1.click('#btn-online-cover');
       await covered(two, 'left');
+      await until('tab 1 as the guest', () => uidOf(tab1), (uid) => uid === guest, 30_000);
+      jo.page = tab1;
+      await tab1.evaluate(() => { location.hash = '#/lobby'; });
+      await inLobby(tab1);
+      expect(await read(tab1, '#lobby-you')).toMatch(/^You are Guest/);
+      await lobbyTab(jo, 'play');
+      await pressAs(jo, '#btn-lobby-account');
+      await until('the account page', () => accountView(tab1), (v) => v === 'create', 30_000);
+      await pressAs(jo, '#btn-account-sign-in');
+      await tab1.fill('#account-email', joMail);
+      await tab1.fill('#account-password', PASSWORD);
+      const tabs = timeline([['tab 1', tab1], ['tab 2', two]]);
+      const into = await changePlayer(tab1, two, () => pressAs(jo, '#btn-account-sign-in-go'),
+        async () => (await accountView(tab1)) === 'ready' && (await uidOf(tab1)) === jo.uid);
+      tabs.stop();
+      rounds.push({ guest, out, in: into, timeline: tabs.seen });
     }
-    await until('the account page', () => accountView(tab1), (v) => v === 'ready', 30_000);
     await pressAs(jo, '#btn-account-back');
     await inLobby(tab1, 'Joy');
-    jo.uid = (await uidOf(tab1))!;
-    expect(jo.uid).toBe((await world.ns.rest<Record<string, string>>('usernames'))['joy']);
+    expect([await coverOf(tab1), await coverOf(two)]).toEqual([null, 'left']);
+    expect(await uidOf(tab1)).toBe((await world.ns.rest<Record<string, string>>('usernames'))['joy']);
+
+    // Then three rounds in which the other tab asks ("Scape is open in another tab") as the player
+    // changes. Jo signs out with tab 1 while tab 2, whose page has never signed in, only tries the
+    // place every 2 s: that may come just as tab 1 loads again. Then tab 2 is online once more and
+    // goes to Willow, which gives the place back after a moment; tab 1 takes it, and tab 2, back in
+    // the lobby, asks. Jo signs in with tab 1, and tab 2, signed in now, loads again at the same
+    // moment: either new page may ask first. Whichever gets the place in between, tab 1's new page
+    // takes it back (src/net/tabLock.ts KEEP_KEY), and tab 2 steps back; else tab 2 goes on asking.
+    const asking: Array<{ out: PlayerChange; in: PlayerChange }> = [];
+    while (asking.length < 3) {
+      // Tab 2 loads again with the sign-out only if its page has signed in: if it had the place for a moment.
+      const twoLoads = asking.at(-1)?.in.other.after === 'left' ? 1 : 0;
+      await lobbyTab(jo, 'play');
+      await pressAs(jo, '#btn-lobby-account');
+      await until('the account page', () => accountView(tab1), (v) => v === 'ready', 30_000);
+      const out = await changePlayer(tab1, two, () => tab1.click('#btn-account-sign-out'),
+        async () => (await accountView(tab1)) === 'create' && ![null, jo.uid].includes(await uidOf(tab1)), twoLoads);
+
+      await two.click('#btn-online-cover');
+      await covered(tab1, 'left');
+      await two.evaluate(() => { location.hash = '#/lobby'; });
+      await inLobby(two);
+      await two.evaluate(() => { location.hash = '#/willow'; });
+      await until('the place given back', () => lockFree(two), (free) => free, 30_000);
+      await tab1.click('#btn-online-cover');
+      await until('tab 1 online again', () => accountView(tab1), (v) => v === 'create', 30_000);
+      await two.evaluate(() => { location.hash = '#/lobby'; });
+      await covered(two, 'elsewhere');
+
+      await pressAs(jo, '#btn-account-sign-in');
+      await tab1.fill('#account-email', joMail);
+      await tab1.fill('#account-password', PASSWORD);
+      const into = await changePlayer(tab1, two, () => pressAs(jo, '#btn-account-sign-in-go'),
+        async () => (await accountView(tab1)) === 'ready' && (await uidOf(tab1)) === jo.uid);
+      asking.push({ out, in: into });
+      await pressAs(jo, '#btn-account-back');
+      await inLobby(tab1, 'Joy');
+    }
+    expect([await coverOf(tab1), ['elsewhere', 'left'].includes((await coverOf(two)) ?? '')]).toEqual([null, true]);
     // What Kai saw of Jo while Jo's match tab was on the account page: recorded, not judged.
     notes.b5 = {
-      movedTo: movedTo.replace(mid, '<mid>'), refusal, away: away.seen, guest,
-      signIn: { lostTheRace: landed[1] === 'elsewhere', before, landed, after, timeline: tabs.seen.map((line) => line.replaceAll(mid, '<mid>')) },
+      movedTo: movedTo.replace(mid, '<mid>'), refusal, away: away.seen, rounds, asking,
       shots: { refusal: refusalShot },
     };
-    quiet([...jo.captures, ...kai.captures], [LOADED_TWICE]);
+    quiet([...jo.captures, ...kai.captures]);
   }));
 
   // ── B6 ───────────────────────────────────────────────────────────────────

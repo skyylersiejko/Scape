@@ -2,16 +2,29 @@
 // budget.test.ts. Not a test file. It keeps what a handover depends on:
 // - the lock goes to one tab at a time, in the order of asking, and a stolen one is heard of;
 // - a message reaches every other tab, but not at once;
+// - each tab has a sessionStorage of its own, which a reload of that tab keeps;
 // - the database answers after a moment, applies one connection's requests in order, runs what was
 //   armed when a connection closes, and the SDK keeps what a page writes while it is offline and
 //   sends it when that client goes online again.
 import type { FirebaseClient } from '../../src/net/firebase';
-import type { TabChannel } from '../../src/net/tabLock';
+import type { TabChannel, TabStorage } from '../../src/net/tabLock';
 import { SERVER_TS, snapshot } from './fakes';
 
 /** How long the fake browser and the fake server take to answer. */
 export const LAG_MS = 20;
 const lag = () => new Promise<void>((resolve) => setTimeout(resolve, LAG_MS));
+
+// ── sessionStorage ────────────────────────────────────────────────────────────
+
+/** One tab's sessionStorage: its own, and still there when that tab is loaded again. */
+export function tabStorage(): TabStorage {
+  const kept = new Map<string, string>();
+  return {
+    getItem: (key) => kept.get(key) ?? null,
+    setItem: (key, value) => void kept.set(key, value),
+    removeItem: (key) => void kept.delete(key),
+  };
+}
 
 // ── navigator.locks ───────────────────────────────────────────────────────────
 

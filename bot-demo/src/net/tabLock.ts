@@ -15,6 +15,14 @@
 //      afresh before it goes online once more.
 // If the new tab doesn't arrive, the old one leaves like any other, and the player is marked
 // offline: then nobody is there.
+//
+// A tab that was taken over from stays offline until the player wants it back ("Use here"), also
+// when it is loaded again (LEFT_KEY). When the player signs in or out, the tab they do it in loads
+// again, and so do the others that had signed in (auth.ts followSignIn). The lock must not go to
+// whichever asks first: the tab the player is in must stay the online one. So that tab marks itself
+// as it goes (keep(), KEEP_KEY), and its next page takes the lock back, as "Use here" would, from a
+// tab that got it in between: one that asks every 2 s ("elsewhere", budget.ts), or one that was
+// loaded again as well. Alone, it takes the lock as any page that is loaded again.
 
 import type { Uid } from '../game/actions/types';
 import { readActiveMatch } from '../match/online/rejoin';
@@ -149,7 +157,8 @@ const newId = (): string => Math.random().toString(36).slice(2);
  * - `idle`: this tab has not asked for the lock, or has given it back: it is not online
  * - `elsewhere`: another tab has it
  * - `here`: this tab has it and may go online
- * - `left`: another tab has taken over from this one, which stays offline until it is loaded again
+ * - `left`: another tab has taken over from this one, which stays offline until "Use here" loads
+ *   it again; a reload for any other reason keeps it so (LEFT_KEY)
  */
 export type TabState = 'idle' | 'elsewhere' | 'here' | 'left';
 
@@ -174,6 +183,11 @@ export interface TabGuard {
   /** This tab is offline and doesn't need the lock any more. */
   giveBack(): void;
   /**
+   * The page is about to load again for a new player (auth.ts). If this is the online tab, the one
+   * the player signed in or out with, its next page stays the online one (KEEP_KEY).
+   */
+  keep(): void;
+  /**
    * The page has signed in and announced itself. After a takeover: announces the player in the
    * running match, tells the other tab to go, and opens that match. Resolves when that is done,
    * which is at once without a takeover, and never in a tab that has left.
@@ -181,12 +195,17 @@ export interface TabGuard {
   opened(tab: OnlineTab): Promise<void>;
 }
 
+/** What a tab keeps through a reload of its own, and no other tab sees: sessionStorage in the browser. */
+export type TabStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+
 export interface TabGuardOptions {
   /** Makes the lock; by default the browser's, or the channel's where there is none. */
   readonly lock?: (onLost: () => void) => LockPort;
   /** null where the browser has none. */
   readonly channel?: TabChannel | null;
   readonly reload?: () => void;
+  /** Where this tab keeps USE_HERE_KEY, LEFT_KEY and KEEP_KEY; sessionStorage when omitted, null for nowhere. */
+  readonly storage?: TabStorage | null;
 }
 
 /** A page that is loaded again may find its own lock not yet released, so a free lock is waited for this long. */
@@ -197,10 +216,23 @@ export const ARRIVAL_WAIT_MS = 10_000;
 export const LETTING_GO_MS = 2_000;
 /** In sessionStorage: this tab is loaded again because the player pressed "Use here". */
 export const USE_HERE_KEY = 'scape.use-here';
+/**
+ * In sessionStorage: another tab has taken over from this one. Once loaded again the tab is `left`
+ * at once, and asks for the lock only when the player presses "Use here".
+ */
+export const LEFT_KEY = 'scape.left';
+/**
+ * In sessionStorage: when this tab, the online one, began to load again for a new player. Its next
+ * page asks for the lock as any other, and if another tab has got it in between, takes it back.
+ */
+export const KEEP_KEY = 'scape.keep';
+/** A page that is loaded again asks at once; a KEEP_KEY older than this is from a load that never asked. */
+export const KEEP_MS = 10_000;
 
 export function createTabGuard(options: TabGuardOptions = {}): TabGuard {
   const reload = options.reload ?? (() => location.reload());
   const channel = options.channel === undefined ? browserChannel() : options.channel;
+  const marks = tabMarks(options.storage === undefined ? browserStorage : () => options.storage ?? null);
   const lock = (options.lock ?? browserLock(channel))(lost);
   const listeners = new Set<() => void>();
 
@@ -219,6 +251,7 @@ export function createTabGuard(options: TabGuardOptions = {}): TabGuard {
   // ── Taking over ──
 
   async function steal(): Promise<void> {
+    marks.forget(LEFT_KEY); // the player goes on here
     await lock.steal();
     takeover = true;
     set('here');
@@ -256,6 +289,7 @@ export function createTabGuard(options: TabGuardOptions = {}): TabGuard {
   let gone = false;
 
   function lost(): void {
+    marks.set(LEFT_KEY); // and so it stays when this tab is loaded again
     overdue = setTimeout(() => letGo(null), ARRIVAL_WAIT_MS);
     set('left');
   }
@@ -300,8 +334,14 @@ export function createTabGuard(options: TabGuardOptions = {}): TabGuard {
       if (state === 'here' || state === 'left') return Promise.resolve();
       asking ??= (async () => {
         try {
-          if (takeMark()) await steal();
-          else set((await lock.take(TAKE_WAIT_MS)) ? 'here' : 'elsewhere');
+          const keep = isFresh(marks.take(KEEP_KEY)); // for this load only
+          if (marks.take(USE_HERE_KEY) !== null) await steal();
+          // Taken over from before this load: whichever tab asks first must not get the lock.
+          else if (marks.has(LEFT_KEY)) set('left');
+          else if (await lock.take(TAKE_WAIT_MS)) set('here');
+          // The player signed in or out here, and another tab got the lock while this one loaded again.
+          else if (keep) await steal();
+          else set('elsewhere');
         } catch (error) {
           // A browser that can't keep its tabs apart must not keep the player from playing.
           console.warn('[scape] no lock for the one online tab:', error);
@@ -312,7 +352,7 @@ export function createTabGuard(options: TabGuardOptions = {}): TabGuard {
     },
     useHere() {
       if (state === 'left') {
-        setMark();
+        marks.set(USE_HERE_KEY);
         reload();
       } else if (state === 'elsewhere') {
         steal().catch((error: unknown) => console.warn('[scape] taking over from the other tab:', error));
@@ -323,6 +363,9 @@ export function createTabGuard(options: TabGuardOptions = {}): TabGuard {
       takeover = false;
       lock.release();
       set('idle');
+    },
+    keep() {
+      if (state === 'here') marks.set(KEEP_KEY, String(Date.now()));
     },
     async opened(session) {
       tab = session;
@@ -349,21 +392,55 @@ function browserLock(channel: TabChannel | null): (onLost: () => void) => LockPo
   return () => ({ take: async () => true, steal: async () => {}, release: () => {} }); // no way to know of other tabs
 }
 
-function setMark(): void {
+function browserStorage(): TabStorage | null {
   try {
-    sessionStorage.setItem(USE_HERE_KEY, '1');
+    return typeof sessionStorage === 'undefined' ? null : sessionStorage;
   } catch {
-    // Not remembered: the question comes once more.
+    return null; // storage switched off: even looking at it throws
   }
 }
 
-/** True once after setMark(): a tab that the browser copies must not take over as well. */
-function takeMark(): boolean {
-  try {
-    const set = sessionStorage.getItem(USE_HERE_KEY) !== null;
-    if (set) sessionStorage.removeItem(USE_HERE_KEY);
-    return set;
-  } catch {
-    return false;
-  }
+/**
+ * This tab's marks. Where none can be kept, a tab loaded after "Use here" asks once more, and one
+ * loaded after it was taken over from, or after the player signed in or out in it, asks for the
+ * lock as any other.
+ */
+function tabMarks(storage: () => TabStorage | null) {
+  const get = (key: string): string | null => {
+    try {
+      return storage()?.getItem(key) ?? null;
+    } catch {
+      return null;
+    }
+  };
+  const forget = (key: string): void => {
+    try {
+      storage()?.removeItem(key);
+    } catch {
+      // Nothing was kept.
+    }
+  };
+  return {
+    has: (key: string): boolean => get(key) !== null,
+    forget,
+    set(key: string, value = '1'): void {
+      try {
+        storage()?.setItem(key, value);
+      } catch {
+        // Not kept.
+      }
+    },
+    /** What set(key) kept, once, else null: a tab that the browser copies must not take over as well. */
+    take(key: string): string | null {
+      const kept = get(key);
+      if (kept !== null) forget(key);
+      return kept;
+    },
+  };
+}
+
+/** A KEEP_KEY that was set less than KEEP_MS ago. */
+function isFresh(kept: string | null): boolean {
+  const age = Date.now() - Number(kept);
+  return kept !== null && age >= 0 && age < KEEP_MS;
 }
