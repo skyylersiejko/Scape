@@ -7,8 +7,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CardInstance, GameState } from '../../src/types';
 import {
-  addToRitualZone, createInitialGameState, getPlayerState, lastBreath, removeFromRitualZone, sacrificeAncient,
-  sacrificeLandscape,
+  addToRitualZone, createInitialGameState, getPlayerState, lastBreath, removeFromRitualZone, sacAncientAndLandscapes,
+  sacrificeAncient, sacrificeLandscape,
 } from '../../src/game/engine';
 import { applyAction } from '../../src/game/reducer';
 import { LocalBotController } from '../../src/match/LocalBotController';
@@ -84,12 +84,14 @@ const yes = (el: HTMLElement) => click(q(el, '#btn-question-confirm'));
 const no = (el: HTMLElement) => click(q(el, '#btn-question-cancel'));
 /** The browser's own dialogs: none of them may open. */
 const nativeConfirm = vi.fn(() => true);
+const nativeAlert = vi.fn();
 
 beforeEach(() => {
   vi.useFakeTimers({ now: T });
   nativeConfirm.mockClear();
+  nativeAlert.mockClear();
   vi.stubGlobal('confirm', nativeConfirm);
-  vi.stubGlobal('alert', () => {});
+  vi.stubGlobal('alert', nativeAlert);
   localStorage.clear();
   navs = [];
 });
@@ -238,6 +240,30 @@ describe('the in-app questions', () => {
     space();
     await vi.advanceTimersByTimeAsync(0);
     expect(ctl.acts).toEqual([{ t: 'passPriority' }]);
+  });
+
+  it('the Ancient and two landscapes: a wrong count is said in the dialog, not with the browser\'s alert', () => {
+    let s = humanMainPhase();
+    let l1: CardInstance;
+    let l2: CardInstance;
+    [s, l1] = take(s, HUMAN, 'landscape', 'battlefield');
+    [s, l2] = take(s, HUMAN, 'landscape', 'battlefield');
+    const { ctl, el } = openLocal(s);
+    const before = ctl.state;
+    click(q(el, '#btn-rituals'));
+    click(q(el, '#btn-ritual-sac-ancient'));
+    const check = (id: string) => { (q(el, `.sac-land-cb[value="${id}"]`) as unknown as HTMLInputElement).checked = true; };
+    check(l1.id);
+    click(q(el, '#btn-sac-ancient-confirm'));
+    expect(nativeAlert).not.toHaveBeenCalled();
+    expect(q(el, '#sac-ancient-overlay [role="alert"]')?.textContent).toBe('Select exactly 2 landscapes.');
+    expect(ctl.state).toBe(before);
+
+    // The dialog stays open: the second landscape, and the sacrifice goes through.
+    check(l2.id);
+    click(q(el, '#btn-sac-ancient-confirm'));
+    expect(q(el, '#sac-ancient-overlay')).toBeNull();
+    expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(sacAncientAndLandscapes(before, HUMAN, [l1.id, l2.id])));
   });
 
   it('online, concede on yes sends the concede', async () => {

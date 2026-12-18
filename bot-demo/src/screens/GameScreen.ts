@@ -3445,7 +3445,7 @@ export class GameScreen {
         <div class="modal-title" style="color:var(--gold)">⭐ SAC ANCIENT + 2 LANDSCAPES</div>
         <p style="font-size:9px;color:var(--text-dim);margin-bottom:10px">Sacrifice your Ancient and 2 Landscapes → draw 3 cards, discard 1.</p>
         <div style="margin-bottom:10px">
-          <div style="font-size:9px;color:var(--text-dim);margin-bottom:4px">Check exactly 2 landscapes to sacrifice:</div>
+          <div class="sac-land-hint" style="font-size:9px;color:var(--text-dim);margin-bottom:4px">Check exactly 2 landscapes to sacrifice:</div>
           <div>${landOptions}</div>
         </div>
         <div style="display:flex;gap:8px">
@@ -3458,7 +3458,16 @@ export class GameScreen {
 
     overlay.querySelector('#btn-sac-ancient-confirm')?.addEventListener('click', () => {
       const landIds = Array.from(overlay.querySelectorAll<HTMLInputElement>('.sac-land-cb:checked')).map(cb => cb.value);
-      if (landIds.length !== 2) { alert('Select exactly 2 landscapes.'); return; }
+      if (landIds.length !== 2) {
+        // Said in the dialog, not with alert(): the browser's dialogs stop the page's clocks (retention §6.5).
+        const hint = overlay.querySelector<HTMLElement>('.sac-land-hint');
+        if (hint) {
+          hint.textContent = 'Select exactly 2 landscapes.';
+          hint.style.color = 'var(--red)';
+          hint.setAttribute('role', 'alert');
+        }
+        return;
+      }
       overlay.remove();
       // The discard it owes shows from the state (scheduleDiscardModal).
       this.act({ t: 'sacAncientAndLandscapes', landscapeIds: [landIds[0], landIds[1]] });
