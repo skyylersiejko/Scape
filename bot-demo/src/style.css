@@ -1,4 +1,20 @@
-@import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Share+Tech+Mono&display=swap');
+/* The game's two typefaces ship with it (public/fonts/, SIL Open Font License, the text beside each
+   file): nothing is fetched from another site, so a network that doesn't answer can't hold the first
+   paint, and the desktop app shows them offline. */
+@font-face {
+  font-family: 'Press Start 2P';
+  src: url('/fonts/press-start-2p/PressStart2P-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Share Tech Mono';
+  src: url('/fonts/share-tech-mono/ShareTechMono-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
 
 :root {
   --bg: #0a0015;
