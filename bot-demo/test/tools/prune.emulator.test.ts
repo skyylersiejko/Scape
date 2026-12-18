@@ -357,6 +357,18 @@ describe.skipIf(!DB_HOST)(`the prune command on the emulator (${PROJECT_ID}, rea
     });
   });
 
+  it('a chat whose match came after the list of matches was read stays, though it looks like an orphan', async () => {
+    await rest('', 'DELETE');
+    const old = Date.now() - OLD * DAY;
+    const mid = newMid('late');
+    await rest('', 'PATCH', { [`matches/${mid}`]: matchOf('casual', old, 4, { claim: claim(old), ok: ok(old) }), [`mchat/${mid}`]: chatOf(old) });
+    // The list of matches is read before the match exists; the list of chats after.
+    const late = { ...db, get: async (path: string, o?: { shallow?: boolean }) => (path === 'matches' ? null : db.get(path, o)) };
+    const s = await prune(late, { apply: true });
+    expect(s).toMatchObject({ listed: 0, deleted: 0, orphans: { found: 0, deleted: 0 } });
+    expect(await rest(`mchat/${mid}/h`)).toMatchObject({ s: 3 });
+  });
+
   describe('the command line', () => {
     const cli = (...args: string[]) => {
       const r = spawnSync(process.execPath, ['tools/prune/prune.mjs', '--project', PROJECT_ID, '--emulator', DB_HOST, ...args], {

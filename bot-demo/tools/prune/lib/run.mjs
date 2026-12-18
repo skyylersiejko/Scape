@@ -20,7 +20,18 @@ const PARALLEL = 4;
  * @property {number} [now] The time to judge ages by (ms); default Date.now().
  * @property {{ disputeWindowMs: number }} [limits] Default the production LIMITS.
  * @property {() => boolean} [shouldStop] Asked before every deletion: true stops the run there.
- * @property {(event: object) => void} [report] Hears each deletion and each old match that stays.
+ * @property {(event: PruneEvent) => void} [report] Hears each deletion and each old match that stays.
+ */
+
+/**
+ * @typedef {object} PruneEvent One match decided.
+ * @property {'held' | 'would' | 'deleted' | 'orphan'} kind held: old but kept; would: goes with --apply;
+ *   deleted: gone with its chat; orphan: a chat whose match was gone, deleted.
+ * @property {string} mid
+ * @property {string} [hold] Why it stays (HOLDS), for held.
+ * @property {number | null} [age] Ms since its newest stamp.
+ * @property {number} [bytes] Freed, or that would be.
+ * @property {number} [deleted] Matches deleted so far in this run.
  */
 
 /**
