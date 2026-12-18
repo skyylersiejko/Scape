@@ -192,12 +192,11 @@ for an admin. A ranked game with a dispute counts for nobody until an admin rule
 open disputes keep a player out of ranked**, even an honest player who met three sore losers in
 one evening. So look at the list every day.
 
-- **Where:** `#/admin`, the Disputes tab (from the `disputes` step; it shows first whom the open
-  disputes keep out of ranked and how long each has waited, and replays the match move by move).
-  The disputes step's guide, "how to judge a disputed game", says how to decide.
-- **Until that tab is in:** the console, `mod/disputes` (one entry per player who disputed:
-  match, player, mode, reason, when). `rk/dz/<player id>/n` is how many disputed ranked games
-  that player is waiting for. Don't write rulings or counters by hand: a ruling needs its log
+- **Where:** `#/admin`, the Disputes tab (admins only). It shows first who waits for a ruling,
+  with the players the open disputes keep out of ranked at the top, then the open disputes, the
+  longest waiting first, and replays each match move by move. The disputes step's guide, "how to
+  judge a disputed game", says how to decide.
+- **Never by hand:** don't write rulings or counters in the console. A ruling needs its log
   entry, both counters and both pair markers in one update, which the tab writes.
 
 ## Reports

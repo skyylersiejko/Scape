@@ -38,6 +38,7 @@
     "test:e2e:profile": "VITE_FB_PROJECT_ID=${E2E_PROFILE_PROJECT:-demo-scape-profile-e2e} VITE_FB_LIMITS= E2E_VITE_MODE=emulator E2E_PORT=${E2E_PORT:-5720} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/profile",
     "test:e2e:mobile": "E2E_PORT=${E2E_PORT:-5730} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/mobile/mobile.e2e.test.ts",
     "test:e2e:mobile:online": "VITE_FB_PROJECT_ID=${E2E_MOBILE_PROJECT:-demo-scape-mobile-e2e} VITE_FB_LIMITS= E2E_VITE_MODE=emulator E2E_PORT=${E2E_PORT:-5731} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/mobile/online.e2e.test.ts",
+    "test:e2e:disputes": "VITE_FB_PROJECT_ID=${E2E_DISPUTES_PROJECT:-demo-scape-disputes-e2e} VITE_FB_LIMITS=e2e E2E_VITE_MODE=emulator E2E_PORT=${E2E_PORT:-5710} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/disputes",
     "test:e2e:typecheck": "tsc -p test/e2e/lib/tsconfig.json",
     "golden:record": "E2E_PORT=${E2E_PORT:-5220} node test/e2e/sp/golden.ts record",
     "golden:check": "E2E_PORT=${E2E_PORT:-5220} node test/e2e/sp/golden.ts check",

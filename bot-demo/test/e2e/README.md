@@ -32,6 +32,7 @@ test/e2e/
   leaderboard/              the board and the staff's Top 100 tab: three placed players, one in placement, a ban and its lifting
   profile/                  the SP pill and the profiles after ranked games: your own, an opponent's from a game row, one from the board, nobody, no connection
   mobile/                   phones and tablets (E12): every screen on six emulated devices and the touch flows; online, the lobby's tabs and a phone against a tablet
+  disputes/                 a ranked cheat judged in the browser (E3 to its end): the dispute, Export debug log, the Disputes tab's replay, the ruling with its rating change
 ```
 
 ## Running
@@ -58,6 +59,7 @@ Run from `bot-demo/`. On the shared Mac, put `nice -n 19` in front of each.
 | `npm run test:e2e:profile` | The SP pill and the profiles in one browser: the pill and its bonus, your own profile, an opponent's, the leaderboard's names, nobody, no connection; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
 | `npm run test:e2e:mobile` | Phones and tablets without a server: every screen on six emulated devices (no sideways scrolling, 44 px targets, 16 px inputs, 11 px labels, no console error, a picture each in test-results/mobile/), the action sheet's flows, the rotate hint, End Turn's place |
 | `npm run test:e2e:mobile:online` | Phones and tablets online: the lobby's tabs, bottom bar and Me as a guest and the screens they open; an account's chat, friend and private thread; a match between a phone and a tablet with its chat, notices and result (needs the emulators) |
+| `npm run test:e2e:disputes` | Online, two browsers and a staff one on the short e2e limits: a ranked cheat disputed at once, Export debug log after the no contest, the admin's Disputes tab (who waits for a ruling, the replay, the ruling with its rating change), the role taken away; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
 | `npm run golden:check` | Replay the golden's setup once and compare byte for byte; prints the first differences |
 | `npm run golden:record` | Play twice, require identical transcripts, then write `sp/golden/willow.json` |
 | `node test/e2e/sp/golden.ts play --seed A --seed B` | Play one game per seed and print what each covers (for choosing a seed) |
@@ -86,7 +88,7 @@ plain `node test/e2e/sp/golden.ts`.
 | `E2E_HEADED` | unset | `1` shows the browser window (debugging only). |
 | `E2E_SEED` | unset | Seed for `golden.ts record` / `play` when `--seed` is not given. |
 | `GOLDEN_FILE` | `test/e2e/sp/golden/willow.json` | Golden file for `golden.ts` (absolute, or relative to `bot-demo/`). Same as `--file`. |
-| `E2E_MP_PROJECT`, `E2E_MP_SHORT_PROJECT`, `E2E_INTEGRATE_PROJECT`, `E2E_ACCOUNTS_PROJECT`, `E2E_AUTOPASS_PROJECT`, `E2E_WINDOW_PROJECT`, `E2E_CHAT_PROJECT`, `E2E_RANKED_PROJECT`, `E2E_RECONNECT_PROJECT`, `E2E_LEADERBOARD_PROJECT`, `E2E_FRIENDS_PROJECT`, `E2E_PROFILE_PROJECT`, `E2E_RANKED_RESULT_PROJECT`, `E2E_MOD_PROJECT`, `E2E_MOBILE_PROJECT` | see [Online (two browsers)](#online-two-browsers) | The project, and so the database namespace, of each online script. |
+| `E2E_MP_PROJECT`, `E2E_MP_SHORT_PROJECT`, `E2E_INTEGRATE_PROJECT`, `E2E_ACCOUNTS_PROJECT`, `E2E_AUTOPASS_PROJECT`, `E2E_WINDOW_PROJECT`, `E2E_CHAT_PROJECT`, `E2E_RANKED_PROJECT`, `E2E_RECONNECT_PROJECT`, `E2E_LEADERBOARD_PROJECT`, `E2E_FRIENDS_PROJECT`, `E2E_PROFILE_PROJECT`, `E2E_RANKED_RESULT_PROJECT`, `E2E_MOD_PROJECT`, `E2E_MOBILE_PROJECT`, `E2E_DISPUTES_PROJECT` | see [Online (two browsers)](#online-two-browsers) | The project, and so the database namespace, of each online script. |
 
 Example: `E2E_PORT=5224 E2E_SERVER=dist E2E_DIST_NAME=check nice -n 19 npm run golden:check`.
 
@@ -125,6 +127,7 @@ own script:
 | `npm run test:e2e:mod` | `social/mod/` | `E2E_MOD_PROJECT` (`demo-scape-mod-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5700 |
 | `npm run test:e2e:profile` | `profile/` | `E2E_PROFILE_PROJECT` (`demo-scape-profile-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5720 |
 | `npm run test:e2e:mobile:online` | `mobile/online.e2e.test.ts` | `E2E_MOBILE_PROJECT` (`demo-scape-mobile-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5731 |
+| `npm run test:e2e:disputes` | `disputes/` | `E2E_DISPUTES_PROJECT` (`demo-scape-disputes-e2e`) | `e2e` (short limits) | 5710 |
 
 `E2E_PORT` picks another port. The project variables pick another project, and so
 another namespace: the script passes the project to the app as `VITE_FB_PROJECT_ID`,
