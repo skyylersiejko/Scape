@@ -441,7 +441,8 @@ describe('actions on a message', () => {
     const row = gus.find('.chatlog-row[data-s="26"]');
     row.querySelector<HTMLButtonElement>('.chatlog-more')!.click();
     row.querySelector<HTMLButtonElement>('[data-action="delete"]')!.click();
-    expect(asked).toHaveBeenCalledExactlyOnceWith({ chat: 'lobby', s: 26, by: 'eve', name: 'Eve', text: MARKUP, at: NOON - 60_000 + 26 });
+    // `staff` is the stored badge (`st`) as the chat shows it: Eve's message has none.
+    expect(asked).toHaveBeenCalledExactlyOnceWith({ chat: 'lobby', s: 26, by: 'eve', name: 'Eve', text: MARKUP, at: NOON - 60_000 + 26, staff: false });
 
     expect(gus.texts()).toContain('m10');
     chat!.removed(10);

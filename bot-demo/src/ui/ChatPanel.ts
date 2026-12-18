@@ -60,7 +60,7 @@ export function mountLobbyChat(ctx: LobbyPanelContext, options: LobbyChatOptions
     empty: 'No messages yet. Say hello!',
     now: ctx.serverNow,
     onOlder: () => void chat.loadMore(),
-    actionsFor: ({ s, by, name, text, at }) => actions?.actionsFor({ chat: 'lobby', s, by, name, text, at }) ?? [],
+    actionsFor: ({ s, by, name, text, at, staff }) => actions?.actionsFor({ chat: 'lobby', s, by, name, text, at, staff }) ?? [],
   });
   const input = new ChatInput({
     id: 'lobby-chat',

@@ -25,6 +25,7 @@ test/e2e/
   window/                   online, two browsers: a player who stalls, and the turn window
   social/chat/              online, two browsers: the lobby chat and the chat in a match
   social/friends/          online, two browsers: friends, requests, private messages and a block; what 20 friends cost to download
+  social/mod/               online, two browsers and a staff one: E8 (a guest reports, a moderator mutes), staff in the lobby chat, the staff tabs
   ranked-queue/             ranked from the lobby: two accounts, one match, the stakes on both screens
   ranked-result/           ranked results in two browsers: a concede with the ok and the apply, a cheat disputed with its counters, a sore loser outwaited
   reconnect/                online, two browsers: offline in a match, a second tab, a restart, the lobby's covers
@@ -52,6 +53,7 @@ Run from `bot-demo/`. On the shared Mac, put `nice -n 19` in front of each.
 | `npm run test:e2e:reconnect` | Online, two browsers: 10 s offline in a match, a second tab that takes the match over, the waiting match after a restart, the lobby's covers; screenshots at 1280x800 and 390x844 (needs the emulators) |
 | `npm run test:e2e:leaderboard` | The leaderboard and the Top 100 tab in one browser: places and the own row, a full board, the warnings, a ranked ban and its lifting; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
 | `npm run test:e2e:friends` | Online, two browsers: a request, accepted; online status; private messages; a block; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
+| `npm run test:e2e:mod` | Online: a guest reports an account's text in a match and the account after it; a moderator mutes it from Reports; its lobby chat says "muted until …"; an admin deletes and mutes in the lobby chat, sets a switch, reads the Log; the role taken away; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
 | `npm run test:e2e:profile` | The SP pill and the profiles in one browser: the pill and its bonus, your own profile, an opponent's, the leaderboard's names, nobody, no connection; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
 | `npm run golden:check` | Replay the golden's setup once and compare byte for byte; prints the first differences |
 | `npm run golden:record` | Play twice, require identical transcripts, then write `sp/golden/willow.json` |
@@ -81,7 +83,7 @@ plain `node test/e2e/sp/golden.ts`.
 | `E2E_HEADED` | unset | `1` shows the browser window (debugging only). |
 | `E2E_SEED` | unset | Seed for `golden.ts record` / `play` when `--seed` is not given. |
 | `GOLDEN_FILE` | `test/e2e/sp/golden/willow.json` | Golden file for `golden.ts` (absolute, or relative to `bot-demo/`). Same as `--file`. |
-| `E2E_MP_PROJECT`, `E2E_MP_SHORT_PROJECT`, `E2E_INTEGRATE_PROJECT`, `E2E_ACCOUNTS_PROJECT`, `E2E_AUTOPASS_PROJECT`, `E2E_WINDOW_PROJECT`, `E2E_CHAT_PROJECT`, `E2E_RANKED_PROJECT`, `E2E_RECONNECT_PROJECT`, `E2E_LEADERBOARD_PROJECT`, `E2E_FRIENDS_PROJECT`, `E2E_PROFILE_PROJECT`, `E2E_RANKED_RESULT_PROJECT` | see [Online (two browsers)](#online-two-browsers) | The project, and so the database namespace, of each online script. |
+| `E2E_MP_PROJECT`, `E2E_MP_SHORT_PROJECT`, `E2E_INTEGRATE_PROJECT`, `E2E_ACCOUNTS_PROJECT`, `E2E_AUTOPASS_PROJECT`, `E2E_WINDOW_PROJECT`, `E2E_CHAT_PROJECT`, `E2E_RANKED_PROJECT`, `E2E_RECONNECT_PROJECT`, `E2E_LEADERBOARD_PROJECT`, `E2E_FRIENDS_PROJECT`, `E2E_PROFILE_PROJECT`, `E2E_RANKED_RESULT_PROJECT`, `E2E_MOD_PROJECT` | see [Online (two browsers)](#online-two-browsers) | The project, and so the database namespace, of each online script. |
 
 Example: `E2E_PORT=5224 E2E_SERVER=dist E2E_DIST_NAME=check nice -n 19 npm run golden:check`.
 
@@ -117,6 +119,7 @@ own script:
 | `npm run test:e2e:reconnect` | `reconnect/` | `E2E_RECONNECT_PROJECT` (`demo-scape-reconnect-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5620 (and 5621 for its own server while `main.ts` lacks the lines) |
 | `npm run test:e2e:leaderboard` | `leaderboard/` | `E2E_LEADERBOARD_PROJECT` (`demo-scape-leaderboard-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5680 |
 | `npm run test:e2e:friends` | `social/friends/` | `E2E_FRIENDS_PROJECT` (`demo-scape-friends-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5690 |
+| `npm run test:e2e:mod` | `social/mod/` | `E2E_MOD_PROJECT` (`demo-scape-mod-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5700 |
 | `npm run test:e2e:profile` | `profile/` | `E2E_PROFILE_PROJECT` (`demo-scape-profile-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5720 |
 
 `E2E_PORT` picks another port. The project variables pick another project, and so

@@ -32,7 +32,8 @@ interface StoredMessage {
 }
 /** A message in the lobby, or in the chat of the match `mid`. */
 export type ChatMessage =
-  | (StoredMessage & { readonly chat: 'lobby' })
+  /** `staff`: the stored message wears the staff badge (`st`), as the chat shows it. */
+  | (StoredMessage & { readonly chat: 'lobby'; readonly staff?: boolean })
   | (StoredMessage & { readonly chat: 'match'; readonly mid: MatchId });
 
 export interface MessageAction {

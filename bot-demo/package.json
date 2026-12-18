@@ -30,6 +30,7 @@
     "test:e2e:reconnect": "VITE_FB_PROJECT_ID=${E2E_RECONNECT_PROJECT:-demo-scape-reconnect-e2e} VITE_FB_LIMITS= E2E_VITE_MODE=emulator E2E_PORT=${E2E_PORT:-5620} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/reconnect",
     "test:e2e:leaderboard": "VITE_FB_PROJECT_ID=${E2E_LEADERBOARD_PROJECT:-demo-scape-leaderboard-e2e} VITE_FB_LIMITS= E2E_VITE_MODE=emulator E2E_PORT=${E2E_PORT:-5680} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/leaderboard",
     "test:e2e:friends": "VITE_FB_PROJECT_ID=${E2E_FRIENDS_PROJECT:-demo-scape-friends-e2e} VITE_FB_LIMITS= E2E_VITE_MODE=emulator E2E_PORT=${E2E_PORT:-5690} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/social/friends",
+    "test:e2e:mod": "VITE_FB_PROJECT_ID=${E2E_MOD_PROJECT:-demo-scape-mod-e2e} VITE_FB_LIMITS= E2E_VITE_MODE=emulator E2E_PORT=${E2E_PORT:-5700} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/social/mod",
     "test:e2e:profile": "VITE_FB_PROJECT_ID=${E2E_PROFILE_PROJECT:-demo-scape-profile-e2e} VITE_FB_LIMITS= E2E_VITE_MODE=emulator E2E_PORT=${E2E_PORT:-5720} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/profile",
     "test:e2e:typecheck": "tsc -p test/e2e/lib/tsconfig.json",
     "golden:record": "E2E_PORT=${E2E_PORT:-5220} node test/e2e/sp/golden.ts record",

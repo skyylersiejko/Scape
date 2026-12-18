@@ -241,7 +241,7 @@ describe('what others do with a message', () => {
   it('without features, a message has no "⋯"', async () => {
     const page = friendsPair();
     writes(server, 'bob', 'ann', 1);
-    const ann = await opened(page);
+    const ann = await opened(page, { actions: [] });
     expect(ann.thread.el.querySelectorAll('.chatlog-more')).toHaveLength(0);
   });
 });
