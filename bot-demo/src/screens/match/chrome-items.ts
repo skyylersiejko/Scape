@@ -18,6 +18,7 @@ export { autoPassChip } from '../../ui/match/AutoPassChip';
 export { matchChat, matchChatOver } from '../../ui/MatchChat';
 
 // Ranked: the stakes line
+export { stakesLine } from '../../ui/match/StakesLine';
 
 // Disputes: export the debug log
 

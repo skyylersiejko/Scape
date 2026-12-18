@@ -1431,7 +1431,7 @@ function sameState(a: MatchmakingState, b: MatchmakingState): boolean {
 }
 
 /** §6.12: `a` wins sa or loses sb, `b` wins sb or loses sa, and nothing moves when pl is true. Null for a casual meta. */
-function termsOf(meta: Record<string, unknown>, isA: boolean, floor: number | undefined): RankedTerms | null {
+export function termsOf(meta: Record<string, unknown>, isA: boolean, floor: number | undefined): RankedTerms | null {
   const { sa, sb, pl } = meta;
   if (meta.mode !== 'ranked' || typeof sa !== 'number' || typeof sb !== 'number') return null;
   const lose = isA ? sb : sa;
