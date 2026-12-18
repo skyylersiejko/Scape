@@ -435,13 +435,14 @@ async function applyAttempts(client: FirebaseClient, mid: MatchId, o: Resolved, 
         continue;
       }
       const key = fingerprint(read, day);
-      // A first try deletes both rk/pend locks; a retry never does. When nothing
-      // that can be read changed since a refusal without those deletes, the one
-      // thing left is a ban of the opponent's that this client can't read.
-      const clearPend = attempt === 0 && !slot.refused;
+      // A player's first try deletes both rk/pend locks; a retry never does, nor does an
+      // admin, who holds neither. When nothing that can be read changed since a refusal
+      // without those deletes, the one thing left is a ban of the opponent's that this
+      // client can't read.
+      const seat = seatOf(read.meta!, o.uid);
+      const clearPend = attempt === 0 && !slot.refused && seat !== null;
       if (previous && previous.key === key && !previous.clearPend) bannedOpponent = !bannedOpponent;
       previous = { key, clearPend };
-      const seat = seatOf(read.meta!, o.uid);
       const theirs = seat === 'a' ? 'b' : seat === 'b' ? 'a' : null;
       const banned = { ...read.banned, ...(bannedOpponent && theirs ? { [theirs]: true } : {}) };
       const db = client.sdk.database;
@@ -768,7 +769,8 @@ export function resolvePending(client: FirebaseClient, options: PendingOptions =
   let pend: MatchId | null | undefined;
   /** Its match: undefined until read, null when gone. */
   let meta: MatchMeta | null | undefined;
-  let result: MatchResult | null = null;
+  /** Its result: undefined until the listener's first value. */
+  let result: MatchResult | null | undefined;
   let offResult: (() => void) | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let check: { readonly mid: MatchId; readonly handle: { dispose(): unknown } } | null = null;
@@ -832,7 +834,7 @@ export function resolvePending(client: FirebaseClient, options: PendingOptions =
     offResult = null;
     closeCheck();
     meta = undefined;
-    result = null;
+    result = undefined;
     if (mid === null) return;
     db.get(db.ref(client.db, metaPath(mid))).then(
       (snap) => {
@@ -855,6 +857,7 @@ export function resolvePending(client: FirebaseClient, options: PendingOptions =
     }, (e: Error) => {
       if (pend !== mid) return;
       if (isPermissionDenied(e)) meta = null;
+      result = null;
       decide();
     });
   }
@@ -872,11 +875,11 @@ export function resolvePending(client: FirebaseClient, options: PendingOptions =
       return;
     }
     const mid = pend;
-    if (meta === undefined) {
+    if (meta === undefined || (meta !== null && result === undefined)) {
       setState({ kind: 'reading', mid });
       return;
     }
-    const r = result;
+    const r = result ?? null;
     if (meta === null || !isRankedMeta(meta) || r?.applied || r?.void || (r?.dispute && Object.keys(r.dispute).length > 0)) {
       closeCheck();
       clear(mid);
