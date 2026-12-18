@@ -523,7 +523,7 @@ A dispute (§4.9) stops the match. Its **record** puts it on the admins' list.
 
 **`admins/{uid}`** and **`mods/{uid}`** = `true`. **No rule lets any client write them**, admins included: only the owner does, in the console.
 
-**Before the launch, once:** `/config` (`config.prod.json`); the owner's uid in `/admins`; and `seed.json`, one multi-path update from the root with the reserved usernames and the lobby chat's first head. Never apply `seed.json` again: `chat/g/h` counts every post there ever was and must not go back. Setting all of `/config` again also resets the switches.
+**Before the launch, once, in this order** (OPERATIONS.md, "The first start"): the rules; `/config` (`config.prod.json`); `seed.json`, one multi-path update from the root with the reserved usernames and the lobby chat's first head; only then the Email/Password provider, which stays off until here, because only an account can claim a username and every reserved name must be in place first; the owner's account; the owner's uid in `/admins`. Never apply `seed.json` again: `chat/g/h` counts every post there ever was and must not go back. Setting all of `/config` again also resets the switches.
 
 ## 5. Action vocabulary and encoding
 
