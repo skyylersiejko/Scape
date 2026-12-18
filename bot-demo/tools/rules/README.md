@@ -166,6 +166,7 @@ Two more files are shared: `ranked-world.ts` (players with ratings, ranked match
 | `ranked-queue`, `ranked-pair` | who may queue for ranked, and the pairing with its frozen ratings, stakes and limits |
 | `apply`, `wallet`, `leaderboard` | the rating change of a match, once and whole, with a property test; SP; the season's board |
 | `ranked-dispute`, `disputes`, `ruling` | disputes, their records and reviews, an admin's ruling, and the whole way by the players themselves |
+| `reused-id` | a match id is never used twice: no new match on an id under which either player has a history row, a dispute record or a count naming it, also after the real prune |
 | `social-rings`, `social-lobby`, `social-mchat`, `social-dm` | the three chats: numbers, slots, field-by-field writes, two writers at once, and what each chat asks for besides |
 | `social-friends`, `social-limits`, `social-reports`, `social-modlog` | friends and blocks; gaps, daily limits and slow mode; reports with their evidence; mutes, bans, deletions and the log |
 | `social-reads`, `social-who`, `social-text` | who reads what by which query; 22 acts by 13 kinds of people; every character of a message against `TEXT_RE` |

@@ -460,6 +460,15 @@ describe('rulingUpdate', () => {
     });
   });
 
+  it("the admin's own count names the match it rules on, which the rules ask of its own row", () => {
+    // bob, an admin, lets the no contest stand on alice's dispute of their match.
+    const u = rulingUpdate({ ...ruling, by: 'bob', w: '', note: undefined }, TS);
+    expect(u['rk/dz/bob']).toEqual({ n: 2, m: M, log: LOG[2] });
+    // Another player's row keeps the match it named.
+    expect(u['rk/dz/alice']).toEqual({ n: 0, m: M, log: LOG[1] });
+    expect(rulingUpdate(ruling, TS)['rk/dz/bob']).toEqual({ n: 2, m: OLD, log: LOG[2] });
+  });
+
   it('a count never goes below 0', () => {
     const u = rulingUpdate({ ...ruling, disputed: { dz: { a: { n: 0, m: M }, b: { n: 1, m: M } }, logs: { a: LOG[1], b: LOG[2] } } }, TS);
     expect([u['rk/dz/alice'], u['rk/dz/bob']]).toMatchObject([{ n: 0 }, { n: 0 }]);
