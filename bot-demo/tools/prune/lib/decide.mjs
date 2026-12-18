@@ -36,17 +36,17 @@ export const HOLD_TEXT = Object.freeze({
 });
 
 /**
- * Sizes used when a match is not read whole: bytes as stored, per part. The action and the
- * setup are measured from a whole casual match in the browser (tools/budget, OPERATIONS.md);
- * --exact reads each match instead.
+ * Sizes used when a match is not read whole: bytes as stored, per part. The action, the setup
+ * and the presence rows are the byte probe's (three whole casual matches in the browser,
+ * tools/budget/measured.json); the chat's are estimates. --exact reads each match instead.
  */
 export const ESTIMATE = Object.freeze({
-  /** One entry of actions/, key included. */
-  actionBytes: 190,
-  /** setup/ of a started match: two commits, two reveals, two picks. */
-  setupBytes: 820,
-  /** presence/ of a match: two rows. */
-  presenceBytes: 150,
+  /** One entry of actions/, key included (measured: 155 on average). */
+  actionBytes: 155,
+  /** setup/ of a started match: two commits, two reveals, two picks (measured: 657). */
+  setupBytes: 660,
+  /** presence/ of a match: two rows (measured: 127). */
+  presenceBytes: 130,
   /** One in-match chat message, slot key included. */
   chatMessageBytes: 120,
   /** The chat's head. */
