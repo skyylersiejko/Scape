@@ -48,6 +48,23 @@ interface Player {
   readonly tried: string[];
 }
 
+/**
+ * Where the race test holds pairing updates: each player's first one waits until the other's has
+ * come too, and then both go out together. Under load one update could otherwise reach the server
+ * before the other player had even looked, and the two would never meet.
+ */
+interface Gate {
+  /** The players whose first pairing update has come. */
+  readonly from: Set<string>;
+  /** The updates that wait, as the calls that send them. */
+  readonly waiting: Array<() => void>;
+  /** Both waited here at once, so they went out together. */
+  met: boolean;
+  timer?: ReturnType<typeof setTimeout>;
+}
+/** How long an update waits at most for the other: longer than a ranked pairing's reads may take (5 s). */
+const GATE_MS = 8_000;
+
 describe.skipIf(!DB_HOST)(`ranked matchmaking on the emulators (${PROJECT_ID})`, { timeout: 30_000 }, () => {
   let config: OnlineConfig;
   let alice: Player;
@@ -58,6 +75,13 @@ describe.skipIf(!DB_HOST)(`ranked matchmaking on the emulators (${PROJECT_ID})`,
   const reported: string[] = [];
   const uids = new Set<string>();
   const run = `${Date.now() % 100_000_000}`;
+  /** Set by the race test only. */
+  let gate: Gate | null = null;
+
+  function openGate(held: Gate): void {
+    clearTimeout(held.timer);
+    for (const send of held.waiting.splice(0)) send();
+  }
 
   /** Owner access to this namespace (bypasses rules), for setup and for checking stored data. */
   async function rest(path: string, method = 'GET', body?: unknown): Promise<any> {
@@ -86,8 +110,17 @@ describe.skipIf(!DB_HOST)(`ranked matchmaking on the emulators (${PROJECT_ID})`,
     const real = made.sdk.database;
     const update = ((target: DatabaseReference, values: object) => {
       const meta = Object.entries(values).find(([path]) => /^matches\/[^/]+\/meta$/.test(path));
-      if (meta) tried.push((meta[1] as { b: string }).b);
-      return real.update(target, values);
+      if (!meta) return real.update(target, values);
+      tried.push((meta[1] as { b: string }).b);
+      const held = gate;
+      if (held === null || held.from.has(name)) return real.update(target, values);
+      held.from.add(name);
+      return new Promise<void>((resolve, reject) => {
+        held.waiting.push(() => void real.update(target, values).then(resolve, reject));
+        if (held.waiting.length === 2) held.met = true;
+        if (held.from.size === 2) openGate(held);
+        else held.timer ??= setTimeout(() => openGate(held), GATE_MS);
+      });
     }) as typeof real.update;
     const client: FirebaseClient = { ...made, sdk: { ...made.sdk, database: { ...real, update } } };
     const me = await ensureGuest(client, { store: memoryStore({ [GUEST_NAME_STORAGE_KEY]: `Guest-${3001 + players.length}` }), page: null });
@@ -232,17 +265,23 @@ describe.skipIf(!DB_HOST)(`ranked matchmaking on the emulators (${PROJECT_ID})`,
   });
 
   it('both initiate at the same moment: exactly one match', async () => {
-    let met = 0;
+    // Every round races: the gate holds each pairing update until the other player's has been sent
+    // as well, and both reach the server together. One is applied, the rules refuse the other.
     for (let round = 1; round <= 3; round += 1) {
       await reset();
-      const [a, b] = await search('ranked', 0);
-      const [seenByA, seenByB] = [await paired(a), await paired(b)];
-      expect(seenByA.mid).toBe(seenByB.mid);
-      expect(Object.keys(await rest('matches'))).toEqual([seenByA.mid]);
-      expect((await rest(`rk/pp/${alice.uid}/${bob.uid}`)).n).toBe(1);
-      if (alice.tried.length + bob.tried.length === 2) met += 1;
+      const held: Gate = (gate = { from: new Set(), waiting: [], met: false });
+      try {
+        const [a, b] = await search('ranked', 0);
+        const [seenByA, seenByB] = [await paired(a), await paired(b)];
+        expect([held.met, alice.tried, bob.tried], `round ${round}: both updates sent together, one each`).toEqual([true, [bob.uid], [alice.uid]]);
+        expect(seenByA.mid).toBe(seenByB.mid);
+        expect(Object.keys(await rest('matches'))).toEqual([seenByA.mid]);
+        expect((await rest(`rk/pp/${alice.uid}/${bob.uid}`)).n).toBe(1);
+      } finally {
+        gate = null;
+        openGate(held); // nothing stays held
+      }
     }
-    expect(met, 'rounds in which both updates were sent').toBeGreaterThan(0);
   });
 
   it('too far apart: nobody is tried, and whoever fits is found past the one who does not', async () => {
