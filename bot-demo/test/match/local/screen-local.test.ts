@@ -258,13 +258,23 @@ describe('the local screen', () => {
     expect(q(el, '#notice-toast')!.textContent).toBe('⚠That play is no longer legal — priority moved on.');
   });
 
-  it('the settings reach Willow\'s model: export, reset and import', async () => {
+  it('the settings reach Willow\'s model: export, reset and import, asked and told in the game\'s own dialog', async () => {
     const exported: Blob[] = [];
     vi.spyOn(URL, 'createObjectURL').mockImplementation((b) => { exported.push(b as Blob); return 'blob:model'; });
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-    const said: string[] = [];
-    vi.stubGlobal('alert', (m: string) => { said.push(m); });
+    // The browser's dialogs stop the page's clocks (retention §6.5): none may open.
+    const native = vi.fn();
+    vi.stubGlobal('alert', native);
+    vi.stubGlobal('confirm', native);
+    /** The in-app dialog on screen: its title and buttons, or null. */
+    const dialog = (el: HTMLElement) => {
+      const box = q(el, '#game-question');
+      return box && {
+        title: q(box, '.game-question-title')!.textContent,
+        buttons: [...box.querySelectorAll('button')].map((b) => b.textContent),
+      };
+    };
     // The file the player picks when the import button opens the file dialog.
     let picked = '';
     vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (this: HTMLInputElement) {
@@ -289,11 +299,34 @@ describe('the local screen', () => {
     expect(games(el)).toBe('1');
     click(q(el, '#btn-willow-export'));
     picked = await exported[0].text();
+
+    // The reset asks first, over the settings; no keeps the model and the settings.
     click(q(el, '#btn-willow-reset'));
+    expect(dialog(el)).toEqual({ title: 'Reset all Willow learning data?', buttons: ['Cancel', 'Reset'] });
+    click(q(el, '#btn-question-cancel'));
+    expect(dialog(el)).toBeNull();
+    expect(q(el, '#settings-overlay')!.textContent).toContain('Games: 1');
+    click(q(el, '#btn-willow-reset'));
+    click(q(el, '#btn-question-confirm'));
+    expect(q(el, '#settings-overlay')).toBeNull();
     expect(games(el)).toBe('0');
+
+    // The import tells how it went, with one button.
     click(q(el, '#btn-willow-import'));
-    await vi.waitFor(() => expect(said).toEqual(['Willow model imported successfully!']));
+    await vi.waitFor(() => expect(dialog(el)).toEqual({ title: 'Willow model imported successfully!', buttons: ['OK'] }));
+    expect(q(el, '#settings-overlay')).toBeNull();
+    expect(document.activeElement?.id).toBe('btn-question-confirm');
+    click(q(el, '#btn-question-confirm'));
+    expect(dialog(el)).toBeNull();
     expect(games(el)).toBe('1');
+
+    // A file that is not a model changes nothing.
+    picked = '{"v":0}';
+    click(q(el, '#btn-willow-import'));
+    await vi.waitFor(() => expect(dialog(el)).toEqual({ title: 'Failed to import model.', buttons: ['OK'] }));
+    click(q(el, '#btn-question-confirm'));
+    expect(games(el)).toBe('1');
+    expect(native).not.toHaveBeenCalled();
   });
 
   it('a hostile log line renders as text', () => {

@@ -2322,13 +2322,16 @@ export class GameScreen {
         reader.onload = () => {
           const text = reader.result as string;
           const success = this.driver!.willow.importModel(text);
-          if (success) {
-            alert('Willow model imported successfully!');
-          } else {
-            alert('Failed to import model. Invalid or incompatible file.');
-          }
           this.showSettings = false;
-          this.render();
+          // The news in the in-app dialog with one button, not alert(): that stops the clocks.
+          this.ask({
+            ...(success
+              ? { title: 'Willow model imported successfully!', body: 'Willow now plays with the model in the file.' }
+              : { title: 'Failed to import model.', body: 'Invalid or incompatible file. Willow keeps the model she had.' }),
+            confirm: 'OK',
+            cancel: null,
+            onConfirm: () => {},
+          });
         };
         reader.readAsText(file);
       };
@@ -2337,11 +2340,16 @@ export class GameScreen {
 
     // Willow AI reset
     this.container.querySelector('#btn-willow-reset')?.addEventListener('click', () => {
-      if (confirm('Reset all Willow learning data? This cannot be undone.')) {
-        this.driver!.willow.resetModel();
-        this.showSettings = false;
-        this.render();
-      }
+      this.ask({
+        title: 'Reset all Willow learning data?',
+        body: 'This cannot be undone.',
+        confirm: 'Reset',
+        onConfirm: () => {
+          this.driver!.willow.resetModel();
+          this.showSettings = false;
+          this.render();
+        },
+      });
     });
 
     // Stop/auto button — open breakpoint picker popup
