@@ -1,0 +1,97 @@
+{
+  "source": {
+    "when": "2026-12-18T03:33:35.095Z",
+    "where": "the emulators, production rules and limits, headless Chrome",
+    "matches": 6
+  },
+  "match": {
+    "perPlayer": 120315,
+    "perPlayerPayload": 102648,
+    "wire": {
+      "fixed": 5873,
+      "perAction": 582.9
+    },
+    "payload": {
+      "fixed": 4215,
+      "perAction": 501.4
+    },
+    "actions": 196,
+    "actionsEach": [
+      164,
+      174,
+      147,
+      201,
+      338,
+      154
+    ],
+    "turns": 12,
+    "perActionPerPlayer": 615,
+    "stored": 31774,
+    "storedFit": {
+      "fixed": 1020,
+      "perAction": 156.6
+    },
+    "storedPerAction": 155,
+    "setup": 657,
+    "imagesFirstMatch": 322192,
+    "imagesLater": 79024
+  },
+  "list": {
+    "perChange": 156,
+    "perChangePayload": 125,
+    "perRow": 106,
+    "perRowPayload": 101
+  },
+  "chat": {
+    "post": 242,
+    "postPayload": 209,
+    "post280": 462,
+    "post280Payload": 429,
+    "window": 3346,
+    "windowPayload": 3251,
+    "window280": 7764,
+    "window280Payload": 7669
+  },
+  "entry": {
+    "guest": 9170,
+    "guestPayload": 8540,
+    "account": 10430,
+    "accountPayload": 9428,
+    "perConnection": 2889,
+    "rest": 1866
+  },
+  "idlePerHour": 0,
+  "page": {
+    "firstVisit": 838498,
+    "firstVisitGzip": 250610,
+    "firstVisitBrotli": 216982,
+    "scripts": 731154,
+    "scriptsGzip": 218486,
+    "buildJs": 785319,
+    "buildJsGzip": 238900,
+    "cardImages": 1493300
+  },
+  "ranked": {
+    "perPlayer": 2509,
+    "okWithApply": {
+      "winner": 3156,
+      "loser": 1861,
+      "winnerPayload": 2460,
+      "loserPayload": 1479
+    },
+    "afterWindow": {
+      "claimer": 3525,
+      "claimerPayload": 2763,
+      "waitedSeconds": 180.016,
+      "duringWait": 0
+    },
+    "start": 8703,
+    "stored": {
+      "history": 115,
+      "ratings": 120,
+      "wallet": 47,
+      "lb": 29,
+      "pair": 44
+    }
+  }
+}

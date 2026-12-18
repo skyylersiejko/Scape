@@ -1,0 +1,349 @@
+# Running Scape online: the owner's manual
+
+Scape's online play runs on Firebase's free plan (Spark), with no server of its own: the
+database's security rules decide what each player may write. This page says what the free plan
+carries, what to look at each week and each day, and what to do when something goes wrong.
+Everything here is done in the Firebase console (the Scape project) or, for the prune, with a
+command in `bot-demo/`.
+
+## The short answer
+
+**The free plan carries about 40 to 50 players online at the same time, on average, around the
+clock.** Measured: one player online for an hour downloads about 260 KB from the database, and
+the month's 10 GB of downloads runs out at about 50 players online on average (98 % at 50).
+The 100 connections that may be open at once run out first when the evening peak is more than
+twice the average: at 2.5 times the average, that is 40 on average and 100 at the peak.
+Storage is not the limit while old matches are pruned (about 430 MB at 50 players).
+
+As a rough picture: 40 players online on average is about 1,000 players a day who each play for
+an hour.
+
+- **Each week:** the four numbers of "The weekly check".
+- **Each day:** the disputes ("Every day: the disputes").
+- **Every week or two, from about 20 players online:** the prune ("Pruning old matches").
+- **When a number in the weekly check passes its mark:** read "When to think about the paid plan".
+
+## What things cost, measured
+
+The byte probe (`bot-demo/test/tools/budget.probe.ts`) played the game in Chrome on the
+emulators with the production rules, limits and `/config`, and counted every frame of each
+page's database connection. The numbers are what the database sends to a player (downloads are
+billed, uploads are free), with the WebSocket header and the TLS record of each frame counted as
+the real service would bill them. The emulator has no TLS, so that part is calculated, not
+measured; the TLS handshake of a new connection (about 5 KB) is an estimate.
+
+| What | Each player downloads |
+|---|---|
+| A whole casual match | 5.9 KB, plus 583 bytes per action. A match of 200 actions: **122 KB**. The six matches played had 147 to 338 actions and cost 92 to 203 KB |
+| One move | about 530 bytes reach each player (470 of data): the move itself and the match's head (who is to act), about the same size. The head comes with every move, so it is half of a match's download |
+| A ranked result | 3.2 KB for the winner and 1.9 KB for the loser when the winner's ok carries the rating change (2.5 KB each on average); 3.5 KB for the player who applies it alone after the 3-minute window, and nothing while it waits. The start of a ranked match (queue, pairing, picks) is 8.7 KB, about 2 KB more than a casual one |
+| Entering the lobby (21 players online, 20 chat messages) | 9.2 KB as a guest, 10.4 KB as an account; 2.9 KB of it (the settings in `/config` and the sign-in) only once per connection |
+| The list of who is online | 106 bytes per player on entering the lobby, then 146 to 177 bytes per change (somebody comes, goes, searches or plays) |
+| A lobby chat message | 242 bytes for 60 characters, 462 for 280, to each player who has the chat open |
+| Opening the lobby chat (its newest 20 messages) | 3.3 KB with short messages, 7.8 KB with 280-character ones |
+| A connection doing nothing | nothing (the page's keep-alive goes up, not down) |
+| Leaderboard (100 rows), another player's profile (20 games) | 3.6 KB and about 3 KB (measured by those features' own tests) |
+| Friends panel with 20 friends online; a friend's message | 8.6 KB when the lobby opens; 165 bytes |
+| A message in a match | 252 bytes to the opponent |
+
+| Stored in the database | Size |
+|---|---|
+| A finished match | 1.0 KB plus 157 bytes per action: about **33 KB** for 200 actions, with its chat |
+| A ranked game, besides its match | two history rows of 115 bytes, never deleted: about 25 MB a year at 50 players online. Ratings, SP, board rows are overwritten, not added |
+| The lobby chat, private messages, match chat | bounded by design: the lobby keeps its last 500 messages, a pair of friends their last 100, a match its last 32 |
+
+| Hosting (the web page itself) | Size |
+|---|---|
+| A first visit to the lobby | 251 KB compressed (838 KB unpacked; the game's code is 219 KB of it) |
+| Card pictures in a player's first match | about 320 KB; later matches about 80 KB of new cards; all 39 cards 1.5 MB |
+| First visits a day that fit in the free 360 MB | about 600 (page plus a first match). The desktop app uses none |
+
+## The month, at 20, 50 and 100 players online
+
+PLAN §8.4's table again, with the measured numbers. N players online on average, all month.
+How players use the game is the plan's assumption, not measured: 1.5 matches per player-hour,
+half the players watching the list of who is online, 8 presence changes per player-hour, 2 lobby
+posts per player-hour (60 characters) with half of the players reading, 6 private messages
+received an hour, 5 friends, 6 match messages from the opponent per match, one leaderboard and
+one profile view an hour, a third of the matches ranked, one new connection an hour, and 200
+actions a match. `node tools/budget/budget.mjs` prints this table from `tools/budget/measured.json`;
+change the assumptions at the top of `budget.mjs` to see another month.
+
+<!-- budget:begin -->
+| Monthly download | N = 20 | N = 50 | N = 100 |
+|---|---|---|---|
+| Matches | 2.64 GB | 6.61 GB | 13.22 GB |
+| Presence list (cap 200) | 0.24 GB | 1.50 GB | 6.02 GB |
+| Lobby chat (slow mode bounds it) | 0.17 GB | 0.57 GB | 1.26 GB |
+| DMs, in-match chat, friends | 0.14 GB | 0.36 GB | 0.72 GB |
+| Leaderboard and profile views | 0.10 GB | 0.24 GB | 0.48 GB |
+| Connections, /config, lobby entries, ranked results | 0.19 GB | 0.46 GB | 0.93 GB |
+| **Total (of 10 GB)** | **3.48 GB (35 %)** | **9.75 GB (98 %)** | **22.63 GB (226 %)** |
+| Per online player-hour | 241.4 KB | 271.0 KB | 314.3 KB |
+
+| Storage, 14 days kept | N = 20 | N = 50 | N = 100 |
+|---|---|---|---|
+| Matches a day | 360 | 900 | 1800 |
+| Matches kept by the prune | 170 MB | 426 MB | 851 MB |
+| Without pruning, 1 GB after | 82 days | 33 days | 16 days |
+<!-- budget:end -->
+
+**Compared with the plan's estimate** (PLAN §8.4): 3.5 GB at 20 players (the plan said 3.4),
+9.8 GB at 50 (9.2), 22.6 GB at 100 (18 to 20). A match costs a player 122 KB, inside the
+0.1 to 0.15 MB the plan assumed, and is stored in 33 KB (the plan's 30 KB; D2's 120 KB was too
+high). The list of who is online costs more than planned at 100 players because entering the
+lobby reads the whole list again (after every match).
+
+**How sure is this?** The bytes per event are measured; how often players do each thing is a
+guess. A match of 150 actions instead of 200 carries 59 players, one of 300 carries 39; one
+match an hour instead of 1.5 carries 63, two carry 42. The weekly check measures the real month.
+
+### Which savings matter at which size
+
+| Players online on average | What helps |
+|---|---|
+| Up to 30 | Nothing is needed: 3.5 GB at 20, 5.4 GB at 30. |
+| 30 to 50 | The 6 GB mark is reached at about 32. Matches are two thirds of the month. The biggest saving there is in the match itself: the head that comes with every move is half of a match's download. Sending it less often would carry about 67 players instead of 51 (a change to the match code, for Phase 2). The two savings the friends feature left out are small: one list of message heads for the whole page (about 7 KB each time a player goes from the lobby to `#/friends`) and names taken from the lobby's list (about 3 KB per page) save about 0.4 GB a month at 50. |
+| 50 to 100 | The list of who is online grows with the square of the players. Showing at most 50 rows saves 3 GB a month at 100 players (22.6 to 19.6 GB) and nothing below 50. Even with every saving, 100 players online on average need the paid plan, and the 100 open connections are reached at every peak. |
+| Any size, in an emergency | Switch the lobby chat's readers to Nobody (see "Switching something off quickly"): its download stops at once. |
+| Hosting | Not a limit at these sizes. Telling browsers to keep the game's files (they have a content hash in their names) for a long time would save the repeat visits; that is a line in `firebase.json`. |
+
+## The weekly check
+
+Once a week, in the Firebase console of the Scape project:
+
+1. **Realtime Database, the Usage tab.**
+   - **Connections** (the most open at once): too much when the peak is **70 or more on three
+     days of the week**. At 100 new players get "servers full".
+   - **Downloads** this month: too much at **6 GB in a month**, or when the pace would pass 8 GB
+     (more than 2 GB after the first week, 4 GB by the 15th).
+   - **Storage:** too much at **600 MB right after a prune**.
+2. **Hosting, the Usage tab:** too much at **250 MB a day on three days of the week**, or 6 GB in a
+   month.
+3. **Authentication:** the free plan sends 150 password-reset mails and 1,000 verification mails
+   a day. When players say a mail didn't come, look there first.
+4. **The admin page `#/admin`:** the open reports and, every day, the disputes (below).
+
+## When to think about the paid plan
+
+Think about the Blaze plan (pay as you go) when **any one** of these happens (D2 §10):
+
+- the peak of connections is 70 or more on three days of a week;
+- downloads reach 6 GB in a month, or the pace would pass 8 GB;
+- storage is 600 MB or more right after a prune;
+- Hosting serves 250 MB a day on three days of a week, or 6 GB in a month;
+- password resets come near 150 a day;
+- three or more confirmed cheating cases in a month (a server could then check the moves).
+
+What Blaze costs, as the plan's research found it in December 2026 (check Firebase's pricing
+page before deciding): the same free amounts, then about $1 per GB downloaded beyond them, $5 per
+GB stored beyond 1 GB, and 200,000 connections instead of 100. At 100 players online on average
+that is about 13 GB a month over the free amount, so about $13 a month. A budget alert only
+warns; it doesn't stop spending.
+
+## Pruning old matches
+
+Finished matches stay in the database until something deletes them: at 50 players online, 1 GB
+is full after about a month. The prune command deletes old matches with their chat, in small
+steps, and says how much it freed. Run it every week or two from about 20 players online.
+
+What it never deletes:
+
+- a match younger than 14 days (by its last activity: a move, a claim, a dispute, a review, a
+  chat message);
+- a match that is still running, or has no final result;
+- a ranked match whose result is final but not yet applied to the ratings, or ruled but not applied;
+- a match with a dispute that no admin has reviewed (a ranked one also needs its ruling);
+- a match that a player's pending lock (`rk/pend`) still names;
+- a match it can't read (it is listed, so you can look at it in the console).
+
+It keeps the players' histories (`history`), the dispute records and the locks; it deletes a
+match's chat (`mchat`) with it, and the chats of matches that are gone.
+
+**On your own computer, against the emulator** (to practise; this is what it does by default),
+from `bot-demo/`:
+
+```
+node tools/prune/prune.mjs            # says what it would delete; deletes nothing
+node tools/prune/prune.mjs --list     # the same, match by match, with why each kept one stays
+node tools/prune/prune.mjs --apply    # deletes
+```
+
+**Against the real database.** Only you run this, with your own Google login. Copy the
+database's address from the top of the Realtime Database page in the console. The access token
+goes in through a pipe, never on the command line:
+
+```
+gcloud auth print-access-token | node tools/prune/prune.mjs --live --database-url <the database address>
+gcloud auth print-access-token | node tools/prune/prune.mjs --live --database-url <the database address> --apply
+```
+
+The first line only says what it would delete. The second waits 10 seconds before it starts
+(Ctrl-C stops it), then deletes one match at a time. Ctrl-C stops it between two matches; the same
+command goes on later. `--max 200` stops after 200 matches. `--days 30` keeps 30 days instead of
+14 (14 is the least it accepts). If the database refuses the token, your login lacks access to
+the database: sign in again with an account that owns the project. This command was never run
+against the real database while it was built (see "Not checked yet").
+
+## Every day: the disputes
+
+When a player's game says the other player broke the rules, the match stops and a dispute waits
+for an admin. A ranked game with a dispute counts for nobody until an admin rules, and **three
+open disputes keep a player out of ranked**, even an honest player who met three sore losers in
+one evening. So look at the list every day.
+
+- **Where:** `#/admin`, the Disputes tab (from the `disputes` step; it shows first whom the open
+  disputes keep out of ranked and how long each has waited, and replays the match move by move).
+  The disputes step's guide, "how to judge a disputed game", says how to decide.
+- **Until that tab is in:** the console, `mod/disputes` (one entry per player who disputed:
+  match, player, mode, reason, when). `rk/dz/<player id>/n` is how many disputed ranked games
+  that player is waiting for. Don't write rulings or counters by hand: a ruling needs its log
+  entry, both counters and both pair markers in one update, which the tab writes.
+
+## Reports
+
+Players report messages, names and players after a match. Staff see them in `#/admin`, the
+Reports tab. The moderation step's guide, "For the owner: how to handle a report", has the steps.
+Two things to know:
+
+- **The lists are bounded.** Reports shows the newest 100 reports, the Log the newest 200 staff
+  actions. An open report older than the newest 100 drops out of view until newer ones are
+  closed. So close each report as soon as it is handled ("Close: dismissed" or "Close: acted on").
+- **A flood of reports from guests.** Guests cost nothing to make, so somebody can fill the list
+  with reports between guests of their own (up to 20 a day each). Set `config/limits/repDay` to
+  `0` in the console: that closes reports for everybody until you set it back to `20`.
+
+## Switching something off quickly
+
+In `#/admin`, the Switches tab (admins only; each switch asks before it changes and works at once
+for everybody):
+
+- **Ranked matches Off:** nobody can join the ranked queue; matches under way go on.
+- **Lobby chat, posting Off:** nobody can post.
+- **Lobby chat, who may read it:** Everybody, Accounts only, or Nobody. **When the month's
+  download quota runs out, set it to Nobody:** the chat's download stops at once, also for players
+  who have it open.
+- **Private messages Off:** nobody can send them.
+
+The same switches are `config/flags/ranked`, `config/flags/chat`, `config/flags/dm` (true or false)
+and `config/flags/chatRead` (`all`, `accounts` or `none`) in the console. Change only that one
+value there, never all of `/config`, and note that a change in the console leaves no entry in the
+staff log.
+
+## Making somebody admin or moderator
+
+1. The player signs up in the game with an account.
+2. In the console, Authentication, Users: copy their **User UID** (their player id).
+3. Realtime Database, Data: under `admins` (or `mods` for a moderator) add a child with that id
+   as its name and the value `true`, typed without quotes. A text "true" doesn't count.
+4. They sign in again or reload, and `#/admin` shows them the staff tabs.
+
+Deleting the entry takes the role away at once. No player, admin or not, can write these entries;
+only the console can.
+
+## Deleting a profile (freeing a username)
+
+In Phase 1 a username can only be taken back in the console, for example from somebody who took a
+name to keep it from its owner.
+
+**First check** that `rk/pend/<player id>` doesn't exist. If it does, that player has a ranked
+game whose result isn't applied yet, and the result needs the player's name: wait until it is
+gone (the game applies it within minutes, or the next time the player opens the game).
+
+**Then delete, all four:**
+
+1. `profiles/<player id>`;
+2. `presence/<player id>`, the player's row in the lobby's list. Otherwise they stay in the list
+   under the old name: the rules can't remove a row;
+3. `lb/<season>/<player id>` (now `lb/S1/…`), their leaderboard row, which would keep the old name;
+4. `usernames/<the name's key>`: delete it to free the name for somebody else, or set it to `-`
+   (a text with a minus) to keep it from everybody.
+
+**What happens then:** the account still exists and can sign in. It has no username and may
+claim a new one. Its ratings, SP and games stay; its own profile shows its games under "No
+username". Other players' histories keep the old name, because each game copied it when it was
+applied. Until it has a new username, the game asks for one before ranked play (a rating change
+needs the player's name).
+
+To remove a person completely, also delete their user in Authentication, Users. Their other rows
+(ratings, history, wallet, friends, messages) stay under the player id; the full list of top-level
+names is in `CONTRACT.md` §3.
+
+## A wallet row damaged by hand
+
+`wallet/<player id>` holds a player's SP: exactly `{sp, fw, m}`, where `sp` is a whole number of
+SP, `fw` the day of their last ranked win (whole days since 1 January 1970, UTC) and `m` the id of
+their last applied match. If somebody edits it by hand and gets it wrong (another field, a
+negative number, text instead of a number), **every ranked result of that player is refused, and
+so are their opponents' results**, because one update writes both wallets.
+
+To repair it, put back a correct row:
+
+- `sp` = 10 × their applied ranked games (`ratings/<player id>/g`) + 30 × the days with at least
+  one ranked win (count the days of their wins in `history/<player id>`);
+- `fw` = the day of their newest win in `history` (its `at` divided by 86,400,000, rounded down),
+  or `0` without a win;
+- `m` = `ratings/<player id>/m`.
+
+The waiting results apply by themselves the next time a player of each game opens the game.
+
+## Never do this
+
+- **Never change `elo/place` or `elo/floor` during a season.** Ratings and the board would no
+  longer agree with the games played.
+- **Never reset or lower the lobby chat's counter `chat/g/h`.** It counts every post there ever
+  was; messages would overwrite each other and the staff log would point at the wrong ones.
+- **Never apply `seed.json` a second time.** It writes that counter's first value.
+- **Never write all of `/config` again.** It resets the switches (and anything else changed since).
+  Change single values.
+- **Never delete a profile while `rk/pend/<player id>` exists** ("Deleting a profile").
+- **Never edit a wallet, a rating or a history row by hand** ("A wallet row damaged by hand").
+- **Never delete entries of the staff log (`mod/log`).** It is the only record of what staff did.
+
+## The first start
+
+Once, before players come, in this order:
+
+1. **The rules:** deploy `database.rules.json` (`firebase deploy --only database` from the
+   repository's top folder).
+2. **`/config`:** the values of `bot-demo/tools/config/config.prod.json`, written once at
+   `/config` (for example `firebase database:set /config bot-demo/tools/config/config.prod.json`).
+   This is the only time all of `/config` is written.
+3. **You as admin:** sign up in the game, then add yourself under `admins` ("Making somebody admin").
+4. **`seed.json`, once:** the reserved usernames and the lobby chat's first counter, as one update
+   from the root (`firebase database:update / bot-demo/tools/config/seed.json`). Never again.
+5. **The five checks the emulator can't do** (`bot-demo/tools/rules/spike-p1/VERDICT-P1.md`,
+   "Check once in production"), with two test accounts:
+   1. The rules deploy, and a lobby message with a line break in it is refused.
+   2. After verifying its email, an account's next post is accepted: the sign-in now says
+      "password" and "email verified", and the game uses that at once.
+   3. Switching the lobby chat's readers to Nobody stops an open chat (with or without an error
+      on screen).
+   4. A player who signs out (or another player signs in on the same browser) leaves the lobby
+      list and the queue correctly.
+   5. A ranked game between the two accounts ends with its rating change applied under the real
+      rules; note how long it took.
+6. **Then the weekly check begins.** Look at the numbers after the first evening with players.
+
+## How the numbers were measured, and measuring again
+
+- `bot-demo/test/tools/budget.probe.ts` is the probe; `bot-demo/tools/budget/vitest.probe.config.ts`
+  says how to run it (Chrome, the emulators, about 6 minutes, and 4 more for the ranked result). It
+  writes `test-results/budget/bytes.json`.
+- `node tools/budget/budget.mjs --distill <bytes.json> …` turns probe runs into `measured.json`
+  (the matches of every run together), and `node tools/budget/budget.mjs` prints the month.
+- `tools/budget/frames.mjs` reads the recorded frames; `test/tools/frames.test.ts` checks it on
+  recorded ones.
+
+**Not checked yet:**
+
+- Everything was measured on the emulators. The real service adds TLS (calculated here, about 31
+  bytes per frame) and a handshake per new connection (estimated at 5 KB); the first weekly check
+  shows the real numbers.
+- The 100-connection limit, the "servers full" cover and the real Hosting traffic were not tried.
+- The prune's `--live` option has never been run, and whether the database accepts the token of
+  `gcloud auth print-access-token` is not tested.
+- The page was measured without its web fonts (they come from Google's font service, not from
+  Hosting).
+- The matches were played by the game's own scripted player on both sides, quickly. People may
+  play longer matches; the bytes depend on the number of actions, not on the minutes.
