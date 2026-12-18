@@ -30,6 +30,7 @@
     "../profile/**/*.ts",
     "../mobile/**/*.ts",
     "../disputes/**/*.ts",
+    "../p1/**/*.ts",
     "../../../src/vite-env.d.ts"
   ]
 }
