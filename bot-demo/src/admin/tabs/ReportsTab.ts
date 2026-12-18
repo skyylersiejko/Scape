@@ -87,9 +87,9 @@ export async function dialogName(client: FirebaseClient, uid: Uid): Promise<stri
   return (await nameOf(client, uid)) ?? 'this player';
 }
 
-/** A button of a row. */
-export function rowButton(label: string, run: () => void, kind?: 'btn-danger' | 'btn-green'): HTMLButtonElement {
-  return el('button', { class: kind, attrs: { type: 'button' }, on: { click: run } }, label);
+/** A button of a row; `act` names it for the browser suite, as data-act. */
+export function rowButton(label: string, act: string, run: () => void, kind?: 'btn-danger' | 'btn-green'): HTMLButtonElement {
+  return el('button', { class: kind, attrs: { type: 'button', 'data-act': act }, on: { click: run } }, label);
 }
 
 /** A stored text as staff read it: a quote, as text, in its own direction. */
@@ -209,7 +209,7 @@ function drawReport(ctx: AdminTabContext, report: Report, role: StaffRole): HTML
   };
   if (report.done === null) {
     if (report.tgt !== ctx.uid) {
-      buttons.push(rowButton(REPORTS_TEXT.mute, act(async () => {
+      buttons.push(rowButton(REPORTS_TEXT.mute, 'mute', act(async () => {
         const { k, s, tgt } = report;
         const badge = k === 'lobby' && s !== null
           ? async () => { const stored = await readLobbyMessage(ctx.client, s); return stored?.by === tgt && stored.st === true; }
@@ -219,12 +219,12 @@ function drawReport(ctx: AdminTabContext, report: Report, role: StaffRole): HTML
     }
     if (report.k === 'lobby' && report.s !== null && report.q !== null) {
       const { s, q, tgt } = report;
-      buttons.push(rowButton(REPORTS_TEXT.delete, act(async () => {
+      buttons.push(rowButton(REPORTS_TEXT.delete, 'delete', act(async () => {
         await openDeleteDialog(ctx, { s, by: tgt, name: await dialogName(ctx.client, tgt), text: q });
       }), 'btn-danger'));
     }
     for (const r of ['acted', 'dismissed'] as const) {
-      buttons.push(rowButton(r === 'acted' ? REPORTS_TEXT.acted : REPORTS_TEXT.dismissed, act(async () => {
+      buttons.push(rowButton(r === 'acted' ? REPORTS_TEXT.acted : REPORTS_TEXT.dismissed, r, act(async () => {
         const result = await closeReport(ctx, report, r);
         if (result.ok) showNotice(result.text);
         else status.textContent = result.text; // the list redraws the row once it is closed

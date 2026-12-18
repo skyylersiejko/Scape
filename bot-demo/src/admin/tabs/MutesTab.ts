@@ -30,8 +30,8 @@ function drawMute(ctx: AdminTabContext, mute: Mute, role: StaffRole): HTMLElemen
   const mine = mute.uid === ctx.uid;
   const player = async () => ({ uid: mute.uid, name: await dialogName(ctx.client, mute.uid) });
   const buttons = mine ? [] : [
-    rowButton(MUTES_TEXT.change, () => void player().then((who) => openMuteDialog(ctx, who, { role, change: true }))),
-    rowButton(MUTES_TEXT.lift, () => void player().then((who) => openLiftDialog(ctx, who)), 'btn-green'),
+    rowButton(MUTES_TEXT.change, 'change', () => void player().then((who) => openMuteDialog(ctx, who, { role, change: true }))),
+    rowButton(MUTES_TEXT.lift, 'lift', () => void player().then((who) => openLiftDialog(ctx, who)), 'btn-green'),
   ];
   return el('li', { class: 'mod-row mod-mute', attrs: { 'data-uid': mute.uid } },
     el('p', { class: 'mod-who' }, playerNode(ctx.client, mute.uid)),
