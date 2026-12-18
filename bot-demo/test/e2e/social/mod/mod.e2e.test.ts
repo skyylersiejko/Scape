@@ -177,9 +177,9 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`moderation in the browser
       await press(gus.page, '#btn-match-chat');
 
       // After the match, the account itself.
-      ann.page.once('dialog', (dialog) => void dialog.accept());
       await press(ann.page, '#btn-settings');
       await press(ann.page, '#btn-settings-concede');
+      await press(ann.page, '#btn-question-confirm');
       for (const { page } of [ann, gus]) await until('the end', () => matchView(page), (now) => now.session === 'ended', 30_000);
       await gus.page.waitForSelector('#win-overlay');
       await until('"Report Wren"', () => text(gus.page, '#btn-report-opponent'), (now) => now === 'Report Wren');

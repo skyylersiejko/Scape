@@ -153,5 +153,5 @@
 
 /* Touch: the size of a fingertip. */
 @media (pointer: coarse) {
-  .friends-buttons button, .friends-foot button, .friends-add button, .dm-bar .dm-back, .friends-player-button { min-height: 44px; min-width: 44px; }
+  .friends-buttons button, .friends-foot button, .friends-add button, .dm-bar .dm-back, .friends-player-button, .friends-screen-bar button { min-height: 44px; min-width: 44px; }
 }

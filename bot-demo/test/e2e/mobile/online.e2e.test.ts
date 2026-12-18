@@ -42,26 +42,12 @@ const NO_NETWORK: AllowRule[] = [
 ];
 
 /**
- * Sizes in other agents' files (reports/mobile.md lists the change each needs): the match's notices
- * (reconnect: src/styles/match-status.css, `.match-notice strong` at 10 px) say "Reconnecting…",
- * "Back online", "Opponent disconnected" or the result in a 10 px headline; the friends screen's
- * bar keeps its buttons at 40 px (friends.css: `.friends-screen-bar button`, which outranks the
- * touch rule of style.css). And the opponent's page in a match it is not in.
+ * Sizes in other agents' files: none left. Reconnect's match notices (match-status.css,
+ * `.match-notice strong`) and the friends screen's bar (friends.css, `.friends-screen-bar button`)
+ * were raised to 11 px and 44 px on touch screens at the merge of p1-mobile. The opponent's page in
+ * a match it is not in has its own rule, NOT_A_PLAYER.
  */
-const OTHERS: Exception[] = [
-  {
-    match: /^text \S+ in #match-(offline|online-again|result|opponent-back|opponent-away)\b.*: 10px /,
-    why: 'reconnect\'s match notices (match-status.css: .match-notice strong, 10 px); reported, 11 px asked for',
-  },
-  {
-    match: /^text strong in #online-match: 10px "(Opponent disconnected|.* is back\.)"/,
-    why: 'reconnect\'s opponent status (match-status.css: .match-notice strong, 10 px); reported, 11 px asked for',
-  },
-  {
-    match: /^target button#btn-friends-back: \d+x40 /,
-    why: 'the friends screen\'s bar (friends.css: .friends-screen-bar button, min-height 40px); reported, 44 px asked for',
-  },
-];
+const OTHERS: Exception[] = [];
 const NOT_A_PLAYER: AllowRule = {
   id: 'not-a-player',
   why: 'the suite opens a match the guest is not in, to see the match screen\'s panel',

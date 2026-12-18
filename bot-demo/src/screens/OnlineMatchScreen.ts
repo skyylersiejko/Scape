@@ -166,7 +166,7 @@ export class OnlineMatchScreen implements AppScreen {
     try {
       this.game = new BotGameScreen(this.user, (nav) => {
         if (nav === 'lobby') this.toLobby();
-      }, { controller, opponentName: session.opponent.name ?? 'Opponent' });
+      }, { controller, opponentName: session.opponent.name ?? 'Opponent', viewerName: this.ctx.presence.name });
     } catch (error) {
       console.error('[scape] the match screen failed to open:', error);
       controller.dispose();

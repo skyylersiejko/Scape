@@ -234,7 +234,7 @@ describe('OnlineMatchScreen', () => {
     expect(fakes.state.games).toHaveLength(1);
     const game = fakes.state.games[0];
     expect(game.user).toBe(USER);
-    expect(game.opts).toEqual({ controller, opponentName: 'Guest-2042' });
+    expect(game.opts).toEqual({ controller, opponentName: 'Guest-2042', viewerName: 'Guest-1314' });
     expect($('#fake-game')).not.toBeNull();
     expect($('#match-message')).toBeNull();
 

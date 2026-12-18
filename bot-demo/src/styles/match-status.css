@@ -151,4 +151,6 @@
   .match-notice button,
   .match-waiting button,
   .online-cover-actions button { min-height: 44px; }
+  /* A label on a touch screen is 11 px at least (p1-mobile, retention §6.2). */
+  .match-notice strong { font-size: 11px; }
 }

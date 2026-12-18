@@ -128,6 +128,7 @@ describe('the local screen', () => {
     const { ctl, el } = open(s);
     const before = ctl.state;
     click(q(el, '#btn-last-breath'));
+    click(q(el, '#btn-question-confirm')); // the in-app question (p1-mobile)
     expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(lastBreath(before, HUMAN)));
     expect(getPlayerState(ctl.state, HUMAN).willPower).toBe(1);
   });
@@ -281,6 +282,7 @@ describe('the local screen', () => {
     const first = open(humanMainPhase()).el;
     expect(games(first)).toBe('0');
     click(q(first, '#btn-settings-concede'));
+    click(q(first, '#btn-question-confirm')); // the in-app question (p1-mobile)
     screen!.destroy();
 
     const { el } = open(humanMainPhase());

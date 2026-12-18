@@ -276,9 +276,9 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the chats in the browser 
       // The end: the open chat moves over the dialog, with its newest message in sight.
       for (const line of ['so', 'this is it', 'I have to go', 'and I concede']) await say(ann.page, line);
       await toggle(ann.page);
-      ann.page.once('dialog', (dialog) => void dialog.accept());
       await press(ann.page, '#btn-settings');
       await press(ann.page, '#btn-settings-concede');
+      await press(ann.page, '#btn-question-confirm');
       await toggle(gus.page);
       for (const { page } of [ann, gus]) await until('the end', () => matchView(page), (now) => now.session === 'ended', 30_000);
       await gus.page.waitForSelector('#win-overlay');

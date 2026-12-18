@@ -170,13 +170,13 @@ describe.skipIf(!suiteEnabled(PROJECT, 'e2e'))(`ranked results in two browsers (
     });
   });
 
-  /** Settings, Concede, and yes to the confirm dialog (the turn popup closed first: it covers the board). */
+  /** Settings, Concede, and yes to the game's question (the turn popup closed first: it covers the board). */
   async function concede(page: Page): Promise<void> {
     if (await page.$('#btn-turn-popup-okay')) await press(page, '#btn-turn-popup-okay').catch(() => {});
     await page.waitForSelector('#turn-popup-overlay', { state: 'detached', timeout: 10_000 });
     await press(page, '#btn-settings');
-    page.once('dialog', (dialog) => void dialog.accept());
     await press(page, '#btn-settings-concede');
+    await press(page, '#btn-question-confirm');
   }
 
   // ── Players and the match ─────────────────────────────────────────────────

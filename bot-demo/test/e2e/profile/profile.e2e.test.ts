@@ -191,7 +191,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
   }
   /**
    * In `root`: what sticks out of the window sideways, buttons and links under 44 px high, text under
-   * 11 px. The lobby's panel headings are 9 px, as in every panel (lobby.css, p1-mobile's).
+   * 11 px (the lobby's panel headings too: 11 px since p1-mobile).
    */
   const layout = (page: Page, root: string) => page.evaluate((selector) => {
     const all = [...document.querySelector(selector)!.querySelectorAll<HTMLElement>('*')].filter((node) => node.getClientRects().length > 0);
@@ -203,7 +203,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
       }).map(label)].filter(Boolean),
       small: all.filter((node) => (node.tagName === 'BUTTON' || node.tagName === 'A') && node.getBoundingClientRect().height < 43.5).map(label),
       tiny: all.filter((node) => [...node.childNodes].some((child) => child.nodeType === Node.TEXT_NODE && child.textContent!.trim() !== '')
-        && parseFloat(getComputedStyle(node).fontSize) < 11 && !node.closest('.lobby-panel-header')).map(label),
+        && parseFloat(getComputedStyle(node).fontSize) < 11).map(label),
     };
   }, root);
 

@@ -195,12 +195,12 @@ async function clearTurnPopup(page: Page): Promise<void> {
   await page.waitForSelector('#turn-popup-overlay', { state: 'detached', timeout: 10_000 });
 }
 
-/** Settings, Concede, and yes to the confirm dialog. */
+/** Settings, Concede, and yes to the game's question. */
 async function concede(page: Page): Promise<void> {
   await clearTurnPopup(page);
   await press(page, '#btn-settings');
-  page.once('dialog', (dialog) => void dialog.accept());
   await press(page, '#btn-settings-concede');
+  await press(page, '#btn-question-confirm');
 }
 
 /** The SDK's warning for a write the rules refused: "FIREBASE WARNING: <op> at <path> failed: permission_denied". */

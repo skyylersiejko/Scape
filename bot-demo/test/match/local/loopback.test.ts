@@ -23,7 +23,7 @@ function openPair(): LoopbackPair {
   document.body.innerHTML = '';
   for (const uid of [A, B]) {
     screens[uid] = new BotGameScreen(user(uid), () => {}, {
-      controller: pair.controllers[uid], opponentName: NAMES[other(uid)],
+      controller: pair.controllers[uid], opponentName: NAMES[other(uid)], viewerName: NAMES[uid],
     });
     els[uid] = screens[uid].getElement();
     document.body.appendChild(els[uid]);

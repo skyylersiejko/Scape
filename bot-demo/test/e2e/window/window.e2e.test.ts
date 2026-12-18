@@ -290,8 +290,8 @@ describe.skipIf(!ENABLED)(`Stalling in two browsers (${PROJECT}, E2E_LIMITS rule
       await onTurn(other);
       await clearTurnPopup(staller.page);
       await press(staller.page, '#btn-settings');
-      staller.page.once('dialog', (dialog) => void dialog.accept());
       await press(staller.page, '#btn-settings-concede');
+      await press(staller.page, '#btn-question-confirm');
       await until('defeat for the one who concedes', () => winTitle(staller.page), (t) => t.includes('DEFEAT'));
       await until('victory for the other', () => winTitle(other.page), (t) => t.includes('VICTORY'));
       await until('the claim final', () => ns.outcome(mid, L), (o) => o.kind === 'final', 10_000);

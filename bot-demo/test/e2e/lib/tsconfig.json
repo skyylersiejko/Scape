@@ -28,6 +28,7 @@
     "../reconnect/**/*.ts",
     "../leaderboard/**/*.ts",
     "../profile/**/*.ts",
+    "../mobile/**/*.ts",
     "../../../src/vite-env.d.ts"
   ]
 }
