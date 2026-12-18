@@ -290,6 +290,31 @@ To repair it, put back a correct row:
 
 The waiting results apply by themselves the next time a player of each game opens the game.
 
+## A ranked lock that doesn't go away
+
+`rk/pend/<player id>` names a player's ranked match until its result is applied to the ratings,
+and keeps the player out of the ranked queue until then. The game clears it by itself, within
+minutes or at the player's next visit. If one stays for days:
+
+- Look at `matches/<the match id it names>/result`. With `applied`, a `void` or a `dispute` there,
+  the lock goes the next time the player opens the game.
+- If the result is final but never applies, and the wallets ("A wallet row damaged by hand") and
+  both profiles are fine, look for `history/<player id>/<match id>` of either player with an `at`
+  older than the match's `meta/at`: a row left by an older match under the same id, which the
+  apply can't write over. (The rules refuse a new match under such an id, so this should never
+  happen.)
+
+Then, in the console, one of:
+
+- delete those old history rows. The waiting result applies at the next visit of either player,
+  and both locks go with it. This is the one exception to "never edit a history row by hand"; or
+- delete both players' `rk/pend` rows and the match, `matches/<match id>` together with its chat
+  `mchat/<match id>`. That game then changes nobody's rating.
+
+**A dispute of your own.** A dispute you raised yourself on a game you played can only be ruled by
+another admin: until then it counts against both players and keeps the two apart in ranked. If you
+are the only admin, make another account admin for it ("Making somebody admin or moderator").
+
 ## Never do this
 
 - **Never change `elo/place` or `elo/floor` during a season.** Ratings and the board would no

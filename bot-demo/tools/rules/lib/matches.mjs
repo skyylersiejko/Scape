@@ -87,6 +87,19 @@ function metaRules(p) {
     );
   /** x is free, and this same update locks it to this match. */
   const locks = (lock) => (x) => and(`!root.child('${lock}/' + ${x}).exists()`, `${nr}.child('${lock}/' + ${x}).val() === $m`);
+  /**
+   * x has kept nothing under this id: an id is never used twice. The prune deletes old
+   * matches but keeps these rows, and a new match on an old id would meet them: its apply
+   * could never write the history row, its dispute never the record, and its first
+   * dispute could leave x's count alone. The pairing client picks the id, so only the
+   * rules can refuse it; an honest client's push id is always new.
+   */
+  const unused = (x) =>
+    and(
+      `!root.child('history/' + ${x} + '/' + $m).exists()`,
+      `!root.child('mod/disputes/' + $m + '_' + ${x}).exists()`,
+      `root.child('rk/dz/' + ${x} + '/m').val() !== $m`,
+    );
 
   const CASUAL = and(`${NEW('mode')} === 'casual'`, both(consents('mm/q')));
 
@@ -133,6 +146,7 @@ function metaRules(p) {
       "newData.child('b').isString()",
       `${B}.matches(${UID})`,
       `${B} !== auth.uid`,
+      both(unused),
       `root.child('presence/' + ${B} + '/on').val() === true`,
       both(locks('active')),
       // No block, whoever of the two set it.
@@ -568,7 +582,11 @@ function appliedRules(p) {
 /**
  * ruling = {w, by, at, note?, log}: an admin decides a ranked no contest, once: a
  * disputed match, or one that had started and is void as maxseq or stale. w is the
- * winner, or '' if the no contest stands.
+ * winner, or '' if the no contest stands. On a match of its own an admin names no
+ * winner and rules on no dispute it raised itself: with either it could undo its own loss.
+ * It may let the no contest stand on the other player's dispute or on a void, since
+ * the owner may be the only admin, and a dispute nobody can close keeps both counts
+ * and the pair's marker for good. A dispute of its own waits for another admin.
  */
 function rulingRules(p) {
   const W = NEW('w');
@@ -584,6 +602,7 @@ function rulingRules(p) {
       `${NEW('by')} === auth.uid`,
       `${NEW('at')} === now`,
       or(`${W} === ''`, `${W} === ${MA}`, `${W} === ${MB}`),
+      or(and(`${MA} !== auth.uid`, `${MB} !== auth.uid`), and(`${W} === ''`, `!${Mx('result/dispute/', 'auth.uid')}.exists()`)),
       LOGGED(4, "'ruling'", '$m', 'w'),
     ),
     '.validate': "newData.hasChildren(['w', 'by', 'at', 'log'])",
