@@ -1,0 +1,34 @@
+/* SP in the lobby (ui/SpPill.ts) and the profile (screens/ProfileScreen.ts). Every class starts with
+   .sp- or .pf-, so no other screen changes. What can be pressed is at least 44px high, text at
+   least 11px. */
+
+/* ── SP in the lobby: the pill, the bonus, the way to the profile ───────────────── */
+
+.sp-panel { flex: none; }
+.sp-panel[hidden] { display: none; }
+.sp-panel .sp-content { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 20px; padding: 8px 14px; overflow: visible; }
+.sp-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; min-width: 0; }
+.sp-pill {
+  padding: 6px 12px;
+  border: 2px solid var(--gold);
+  background: #ffd70014;
+  color: var(--gold);
+  font-family: 'Press Start 2P', monospace;
+  font-size: 12px;
+  line-height: 1.4;
+  text-shadow: var(--pixel-shadow);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.sp-bonus { font-size: 13px; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
+.sp-pill[hidden], .sp-bonus[hidden], .sp-note[hidden] { display: none; }
+.sp-go { display: flex; flex-direction: column; align-items: flex-end; }
+.sp-profile-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; color: var(--purple-bright); font-size: 13px; }
+.sp-profile-link:hover, .sp-profile-link:focus-visible { color: var(--text); }
+.sp-profile-link:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.sp-note { font-size: 12px; line-height: 1.4; color: var(--text-dim); }
+
+@media (max-width: 480px) {
+  .sp-panel .sp-content { padding: 8px 10px; }
+  .sp-go { align-items: flex-start; }
+}
