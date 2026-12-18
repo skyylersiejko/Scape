@@ -86,7 +86,7 @@ export const MOD_TEXT = {
   staffMute: 'Only an admin can mute a moderator, and nobody can mute an admin.',
   adminMute: 'Nobody can mute an admin.',
   muteRefused: 'That was refused. This player may be staff, or your staff role has been taken away.',
-  liftRefused: 'That was refused. Your staff role may have been taken away.',
+  liftRefused: 'That was refused. This player may be staff, or your staff role has been taken away.',
   muted: (name: string, end: string) => `${name} is muted ${end}.`,
   lifted: (name: string) => `${name} is no longer muted.`,
   deleted: 'The message is deleted.',
