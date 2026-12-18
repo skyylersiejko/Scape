@@ -41,6 +41,17 @@ import type { AdminTab, AdminTabContext } from '../registry';
 /** A new ban lasts this long unless the admin picks another end. */
 export const DEFAULT_BAN_MS = 7 * 86_400_000;
 
+/**
+ * timeText() of net/rate.ts with the year when it isn't the current one: a ban until next December
+ * must not read like one until this December, nor a game of last year like one of this year. The
+ * chats keep timeText(), which never needs a year.
+ */
+export function whenText(ms: number, now: number): string {
+  if (new Date(ms).getFullYear() === new Date(now).getFullYear()) return timeText(ms, now);
+  const text = new Date(ms).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return text.replaceAll('\u202f', ' '); // as timeText(): browsers put one before PM
+}
+
 /** How each way a game can end reads in the list of games. */
 export const HOW: Readonly<Record<HistoryWhy, string>> = {
   game: 'played out',
@@ -273,7 +284,7 @@ class Top100View {
       el('tbody', null, games.map((game) => {
         const count = played.get(game.opponent);
         return el('tr', { class: game.won ? 't100-won' : 't100-lost', attrs: { 'data-mid': game.mid } },
-          el('td', { class: 't100-when' }, timeText(game.at, now)),
+          el('td', { class: 't100-when' }, whenText(game.at, now)),
           el('td', { class: 't100-player' }, el('bdi', null, displayText(game.name)), count === undefined ? null : el('span', { class: 't100-dim' }, ` (${count})`)),
           el('td', null, game.won ? 'Won' : 'Lost'),
           el('td', { class: 't100-num' }, minus(game.change)),
@@ -303,8 +314,8 @@ class Top100View {
     const now = this.ctx.serverNow();
     const runs = banRuns(ban, now);
     const state = ban === null ? T100_TEXT.notBanned
-      : runs ? (ban.until >= SANCTION_FOREVER ? T100_TEXT.bannedForGood(ban.why) : T100_TEXT.bannedUntil(timeText(ban.until, Date.now()), ban.why))
-      : T100_TEXT.banEnded(timeText(ban.until, Date.now()), ban.why);
+      : runs ? (ban.until >= SANCTION_FOREVER ? T100_TEXT.bannedForGood(ban.why) : T100_TEXT.bannedUntil(whenText(ban.until, Date.now()), ban.why))
+      : T100_TEXT.banEnded(whenText(ban.until, Date.now()), ban.why);
     const result = el('p', { class: 't100-result', attrs: { id: 't100-ban-result', role: 'status' } }, said);
     const why = el('input', {
       class: 't100-input',
