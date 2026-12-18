@@ -11,6 +11,7 @@ export { logTab } from './tabs/LogTab';
 export { switchesTab } from './tabs/SwitchesTab';
 
 // Disputes
+export { disputesTab } from './disputes/DisputesTab';
 
 // Top 100
 export { top100Tab } from './top100/Top100Tab';

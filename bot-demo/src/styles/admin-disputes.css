@@ -1,0 +1,74 @@
+/* The admins' Disputes tab (admin/disputes): the list, the replay's verdict, the decision, the
+   moves and the game at any move. On top of admin.css. Text stays at 11px or more, buttons at
+   44px, and wide tables scroll inside their own box. */
+
+.dz-tab [hidden], .dz-case [hidden] { display: none !important; }
+.dz-tab, .dz-case { min-width: 0; }
+.dz-case { display: flex; flex-direction: column; gap: 12px; }
+.dz-part { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.dz-back { align-self: flex-start; }
+.dz-mid, .dz-digest, .dz-id { font-family: 'Share Tech Mono', monospace; overflow-wrap: anywhere; }
+.dz-line { font-size: 13px; color: var(--text-dim); overflow-wrap: anywhere; }
+.dz-line bdi, .dz-support bdi, .dz-facts bdi { color: var(--text); }
+
+/* The verdict, on top. */
+.dz-verdict { display: flex; flex-direction: column; gap: 6px; padding: 12px; background: var(--bg3); border: 1px solid var(--border); border-left: 4px solid var(--text-dim); }
+.dz-verdict.is-fault { border-left-color: var(--red); }
+.dz-verdict.is-clean { border-left-color: var(--green); }
+.dz-verdict.is-incomplete, .dz-verdict.is-refused { border-left-color: var(--gold); }
+.dz-headline { font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; color: var(--text); }
+.dz-detail { font-size: 12px; }
+.dz-support { font-size: 13px; }
+.dz-diag { font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
+.dz-diag summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--text); }
+.dz-diag ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
+
+/* The decision. */
+.dz-form { padding: 12px; background: var(--bg3); border: 1px solid var(--border); }
+.dz-form > button { align-self: flex-start; }
+.dz-suggest { font-size: 13px; color: var(--gold); overflow-wrap: anywhere; }
+.dz-warn { font-size: 13px; color: var(--gold); }
+.dz-counts { margin: 0; padding-left: 18px; font-size: 13px; color: var(--text-dim); overflow-wrap: anywhere; }
+.dz-counts bdi { color: var(--text); }
+.mod-choice .mod-dim { font-size: 12px; }
+
+/* The moves. */
+.dz-scroll { max-width: 100%; overflow-x: auto; border: 1px solid var(--border); }
+.dz-table { width: 100%; border-collapse: collapse; font-size: 12px; line-height: 1.4; }
+.dz-table th { position: sticky; top: 0; padding: 6px 8px; text-align: left; font-weight: normal; color: var(--purple-bright); background: var(--bg3); white-space: nowrap; }
+.dz-table td { padding: 4px 8px; border-top: 1px solid var(--border); vertical-align: top; }
+.dz-table td button { min-height: 44px; padding: 4px 10px; }
+.dz-num { text-align: right; white-space: nowrap; }
+.dz-when { white-space: nowrap; color: var(--text-dim); }
+.dz-digest { font-size: 11px; color: var(--text-dim); }
+.dz-check.is-ok { color: var(--green); }
+.dz-check.is-fail { color: var(--red); }
+.dz-check.is-after { color: var(--text-dim); }
+.dz-table tr.is-fail td { background: #ff2d5522; }
+.dz-table tr.is-after td { opacity: 0.6; }
+.dz-table tr.is-shown td { background: #a855f733; }
+
+/* The game at one move. */
+.dz-stepper { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.dz-stepper .dz-seq { width: 96px; }
+.dz-stepper button[aria-pressed='true'] { border-color: var(--red); color: var(--red); }
+.dz-game { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.dz-facts { font-size: 13px; overflow-wrap: anywhere; color: var(--text-dim); }
+.dz-players { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.dz-player, .dz-stack, .dz-events { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px; background: var(--bg3); border: 1px solid var(--border); overflow-wrap: anywhere; }
+.dz-player h4, .dz-stack h4, .dz-events h4 { font-size: 13px; font-weight: normal; color: var(--text); }
+.dz-zone h5 { font-size: 12px; font-weight: normal; color: var(--purple-bright); }
+.dz-cards { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.5; }
+.dz-events ul { margin: 0; padding-left: 18px; font-size: 12px; color: var(--text-dim); }
+.dz-id { font-size: 11px; color: var(--text-dim); }
+.dz-flags { font-size: 12px; color: var(--gold); }
+
+/* The list. */
+.dz-paused { border-left: 3px solid var(--red) !important; }
+.dz-find-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.dz-find-row .mod-input { flex: 1 1 220px; width: auto; min-width: 0; }
+
+@media (max-width: 640px) {
+  .dz-players { grid-template-columns: minmax(0, 1fr); }
+  .dz-headline { font-size: 14px; }
+}
