@@ -167,9 +167,22 @@ function gamesRules() {
   };
 }
 
-/** rk/dz/{uid} = {n, m, log?}: disputed games of uid that wait for a ruling. One more with a first dispute; an admin sets it. */
+/**
+ * rk/dz/{uid} = {n, m, log?}: disputed games of uid that wait for a ruling. One more with a
+ * first dispute. An admin sets another player's; its own only in the ruling on a disputed
+ * match of its own, one lower.
+ */
 function openDisputesRules() {
   const m = NEW('m');
+  /** This same update rules on the disputed match m, which $uid played: the count goes one lower, and 0 stays 0. */
+  const OWN_RULING = and(
+    HAS_MID,
+    playerOf(m, '$uid'),
+    `${RM(m, 'result/dispute')}.exists()`,
+    `!${RM(m, 'result/ruling')}.exists()`,
+    `${NM(3, m, 'result/ruling')}.exists()`,
+    `${NEW('n')} === ${tern(and("data.child('n').isNumber()", `${OLD('n')} >= 1`), `${OLD('n')} - 1`, '0')}`,
+  );
   return {
     $uid: {
       '.read': and(AUTH, or('auth.uid === $uid', ADMIN)),
@@ -178,7 +191,7 @@ function openDisputesRules() {
         'newData.exists()',
         or(
           and("!newData.hasChild('log')", HAS_MID, playerOf(m, '$uid'), firstDispute(3, m), `${NEW('n')} === ${tern("data.child('n').exists()", `${OLD('n')} + 1`, '1')}`),
-          and(ADMIN, "newData.child('n').isNumber()", `${NEW('n')} >= 0`, LOGGED(3, "'dz'", '$uid', 'n')),
+          and(ADMIN, "newData.child('n').isNumber()", `${NEW('n')} >= 0`, LOGGED(3, "'dz'", '$uid', 'n'), or('$uid !== auth.uid', OWN_RULING)),
         ),
       ),
       '.validate': "newData.hasChildren(['n', 'm'])",

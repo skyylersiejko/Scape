@@ -582,7 +582,9 @@ function appliedRules(p) {
 /**
  * ruling = {w, by, at, note?, log}: an admin decides a ranked no contest, once: a
  * disputed match, or one that had started and is void as maxseq or stale. w is the
- * winner, or '' if the no contest stands.
+ * winner, or '' if the no contest stands. On a match of its own an admin names no
+ * winner, but may let the no contest stand: the owner may be the only admin, and a
+ * dispute nobody can close keeps both counts and the pair's marker for good.
  */
 function rulingRules(p) {
   const W = NEW('w');
@@ -598,6 +600,7 @@ function rulingRules(p) {
       `${NEW('by')} === auth.uid`,
       `${NEW('at')} === now`,
       or(`${W} === ''`, `${W} === ${MA}`, `${W} === ${MB}`),
+      or(`${W} === ''`, and(`${MA} !== auth.uid`, `${MB} !== auth.uid`)),
       LOGGED(4, "'ruling'", '$m', 'w'),
     ),
     '.validate': "newData.hasChildren(['w', 'by', 'at', 'log'])",

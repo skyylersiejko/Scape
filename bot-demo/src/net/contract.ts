@@ -1604,7 +1604,7 @@ export interface RulingInput {
   meta: RankedMeta;
   /** The admin. */
   by: Uid;
-  /** The winner, or '' to uphold the no contest. */
+  /** The winner, or '' to uphold the no contest. On a match the admin played itself the rules take only ''. */
   w: Uid | '';
   note?: string;
   /** A fresh push id for the ruling's mod/log entry. */
@@ -1647,7 +1647,8 @@ export function rulingUpdate(r: RulingInput, ts: ServerStamp): Record<string, un
       const uid = meta[seat];
       const old = r.disputed.dz[seat];
       const log = r.disputed.logs[seat];
-      const row: DzRow = { n: Math.max(0, old.n - 1), m: old.m, log };
+      // The admin's own count names this match: the rules let it go one lower only in the ruling of the match it names.
+      const row: DzRow = { n: Math.max(0, old.n - 1), m: uid === by ? mid : old.m, log };
       out[rkDzPath(uid)] = row;
       out[modLogPath(log)] = { by, act: 'dz', tgt: uid, n: row.n, at: ts };
     }
