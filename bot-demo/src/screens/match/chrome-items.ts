@@ -21,4 +21,7 @@ export { matchChat, matchChatOver } from '../../ui/MatchChat';
 
 // Disputes: export the debug log
 
+// Moderation: report the opponent after the match
+export { reportOpponent } from '../../ui/ReportDialog';
+
 export {};
