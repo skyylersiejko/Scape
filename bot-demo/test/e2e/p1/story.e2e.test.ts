@@ -55,7 +55,7 @@ describe.skipIf(!ENABLED)(`the long story (${PROJECT})`, () => {
     return { m, meta, winner, loser };
   }
 
-  it('guests become accounts, chat, make friends, play ranked twice (once on a phone), report, mute and move to a phone', () =>
+  it('guests become accounts, chat, make friends, play ranked twice (once on a phone), report, mute and move to a phone (bug E2E-1)', () =>
     scene(world, 'story', async (cast) => {
       const shots: Record<string, string> = {};
       const ann = await cast.desktop('ann');
@@ -163,6 +163,7 @@ describe.skipIf(!ENABLED)(`the long story (${PROJECT})`, () => {
       const game1: [Person, Person] = [person(ann), person(bob)];
       await playBoth(game1);
       const one = await settled(mid1, ann, bob);
+      const oneWinnerUid = one.winner.uid; // signOut() below gives Bob's Player the guest's uid
       const replay1 = await replayed(world, mid1);
       const end1 = replay1.state.endReason;
       expect(['life', 'landscapes', 'imagination', 'finalBlow']).toContain(end1);
@@ -284,6 +285,24 @@ describe.skipIf(!ENABLED)(`the long story (${PROJECT})`, () => {
       await sayInMatch(ann, 'rematch! good luck');
       await until("the phone's bubble", () => read(bobOnPhone.page, '#match-chat-bubble'), (now) => now === 'Ann: rematch! good luck');
       shots.phoneBubble = await shot(bobOnPhone.page, 'story-13-phone-board-bubble-844x390');
+      // What the match's top lines lie over on the phone: how much of the opponent's WP, Ancient and hand (per cent).
+      // Bug E2E-1 (reports/e2e.md): the stakes line lies over the opponent's WP circle and hand, the whole match long.
+      const phoneTop = await bobOnPhone.page.evaluate(() => {
+        const box = (s: string) => document.querySelector(s)?.getBoundingClientRect() ?? null;
+        const over = (a: DOMRect | null, b: DOMRect | null) => {
+          if (!a || !b || b.width * b.height === 0) return 0;
+          const w = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
+          const h = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+          return Math.round((w * h) / (b.width * b.height) * 100);
+        };
+        const targets = { wp: '.opp-wp-circle', ancient: '.opponent-area .ancient-col .card', hand: '.opponent-area .opp-hand-row, .opponent-area [class*="hand"]' };
+        const out: Record<string, Record<string, number>> = {};
+        for (const [name, sel] of Object.entries({ stakes: '#match-stakes', chat: '#btn-match-chat', bubble: '#match-chat-bubble' })) {
+          out[name] = Object.fromEntries(Object.entries(targets).map(([t, ts]) => [t, over(box(sel), box(ts))]));
+        }
+        return out;
+      });
+      note('story-phone-top', phoneTop); // at once: the story's own note comes only at its end
 
       const game2: [Person, Person] = [person(ann), person(bobOnPhone, { touch: true })];
       await playBoth(game2, { patienceMs: 2_000 });
@@ -298,7 +317,7 @@ describe.skipIf(!ENABLED)(`the long story (${PROJECT})`, () => {
       expect(two.m.result!.applied).toMatchObject({ w: two.winner.uid, [two.winner.uid === meta2.a ? 'da' : 'db']: stake2 });
       const rating2 = (uid: string) => (uid === two.winner.uid ? 1200 + stake2 : 1200 - loss2);
       const winsToday = new Map<string, number>();
-      for (const s of [one, two]) winsToday.set(s.winner.uid, (winsToday.get(s.winner.uid) ?? 0) + 1);
+      for (const uid of [oneWinnerUid, two.winner.uid]) winsToday.set(uid, (winsToday.get(uid) ?? 0) + 1);
       const expectedSp = (uid: string) => 20 + ((winsToday.get(uid) ?? 0) > 0 ? 30 : 0);
       for (const p of [ann, bobOnPhone]) {
         await pressAs(p, '#btn-back-lobby');
@@ -329,7 +348,7 @@ describe.skipIf(!ENABLED)(`the long story (${PROJECT})`, () => {
       note('story', {
         story: {
           shots, endReasons: [end1, replay2.state.endReason], blocks: [blocksIn(replay1.moves).length, blocksIn(replay2.moves).length],
-          moves: [replay1.moves.length, replay2.moves.length], stakes: [meta2.sa, meta2.sb], mutedHint, foot1,
+          moves: [replay1.moves.length, replay2.moves.length], stakes: [meta2.sa, meta2.sb], mutedHint, foot1, phoneTop,
           phone: { inputs: phonePerson.inputs, hint: phonePerson.hint, bubble: phonePerson.bubble, covers: phonePerson.covers },
           desktop: { inputs: game2[0].inputs, hint: game2[0].hint, covers: game2[0].covers, game1: game1.map((g) => ({ hint: g.hint, covers: g.covers })) },
           winners: [one.winner.name, two.winner.name], uids: { ann: ann.uid, bob: bobUid, guest },

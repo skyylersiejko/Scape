@@ -1,0 +1,701 @@
+import { initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
+import type { Page } from 'playwright-core';
+import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
+import { LIMITS, activePath, rankedQueueEntryPath, type MatchNode, type RatingRow } from '../../../src/net/contract.ts';
+import { adminPath } from '../../../src/net/social-contract.ts';
+import { DB_HOST, lobbyPhase, matchRoute, matchView, openLobby, sleep, until, type Player } from '../mp/harness.ts';
+import { rebuild } from '../mp/replay.ts';
+import {
+  ENABLED, LOADED_TWICE, PASSWORD, PROJECT, World, account, accountView, comeBack, concede, coverOf, covered, hashOf, inLobby, lobbyNames, lobbyTab,
+  misfits, newTab, note, pairCasual, pairRanked, person, pick, playBoth, pressAs, quiet, rankedButton, read, refusedWrites, replayed,
+  scene, shot, testConfig, uidOf, visible, winTitle, type Cast, type PlayerOptions,
+} from './lib.ts';
+import { planWin, writeSteps } from './steer.ts';
+
+/**
+ * What falls between the features (brief item 2), in real browsers on the production rules and
+ * limits, auto-pass on, every player an account (verified, with a username) unless said otherwise:
+ *
+ * B1 a search while a ranked result is still open; B2 a reload at every step of a ranked game;
+ * B3 a block in the middle of a ranked match; B4 two tabs; B5 signing out in another tab; B6 the
+ * lobby chat switched off while people write; B7 a username longer than the space for it (and one
+ * called "You"); B8 the clock of one computer an hour ahead.
+ *
+ * No console may show a warning or an error. A write the rules refuse is allowed only where the
+ * test makes it on purpose, and counted.
+ */
+
+/** The day's caps out of the way (each case makes its own players), and one placement game. */
+const CONFIG = testConfig({ rankedPerDay: 50, pairPerDay: 50, pairingsPerDay: 50 });
+CONFIG.elo.place = 1;
+
+const LONG = 'WWWWWWWWWWWWWWWW';
+
+/**
+ * Bug E2E-3 (reports/e2e.md): on an upright phone (390 px) the opponent's 16-letter name pushes the
+ * priority line past the right edge and the clock wholly off the screen. Allowed there only, and recorded.
+ */
+const BUG_E2E_3 = { at: 'board-390x844', misfit: /^(span\.priority-bot|#priority-timer) sticks out/ };
+
+describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
+  const world = new World(inject('e2eBaseURL'));
+  let rules: RulesTestEnvironment | undefined;
+  const notes: Record<string, unknown> = {};
+
+  beforeAll(async () => {
+    await world.open(CONFIG);
+    const [host, port] = DB_HOST.split(':');
+    rules = await initializeTestEnvironment({ projectId: world.ns.name, database: { host, port: Number(port) } });
+  });
+  afterAll(async () => {
+    note('between', notes);
+    await rules?.cleanup();
+    await world.close();
+  });
+
+  /** Players in the lobby, one after the other, then each made an account. Returns them and their addresses. */
+  async function accounts(cast: Cast, names: string[], opts: Array<PlayerOptions | undefined> = []): Promise<{ players: Player[]; mails: string[] }> {
+    const players: Player[] = [];
+    for (const [i, name] of names.entries()) {
+      const p = await cast.desktop(name === LONG ? 'long' : name.toLowerCase(), opts[i]);
+      await openLobby(p, world.url);
+      players.push(p);
+    }
+    const mails: string[] = [];
+    for (const [i, p] of players.entries()) mails.push(await account(p, names[i]));
+    return { players, mails };
+  }
+
+  /** The ranked match applied (once: the rules take one apply), and both locks cleared. */
+  async function applied(mid: string, a: Player, b: Player): Promise<MatchNode> {
+    const m = await until('the apply', () => world.ns.match(mid), (now) => !!now.result?.applied, 90_000);
+    for (const uid of [a.uid, b.uid]) await until('the lock cleared', () => world.ns.rest(activePath(uid)), (lock) => lock === null, 30_000);
+    return m;
+  }
+
+  const ended = (a: Player, b: Player) => until('both at the end', async () => [await winTitle(a.page), await winTitle(b.page)],
+    ([x, y]) => x !== '' && y !== '', 60_000);
+
+  // ── B1 ───────────────────────────────────────────────────────────────────
+
+  it('B1: a search while a ranked result is still open', () => scene(world, 'b1', async (cast) => {
+    const { players: [ada, bram] } = await accounts(cast, ['Ada', 'Bram']);
+    const mid = await pairRanked(ada, bram);
+    await pick(ada, bram, ['smoldering_volcano', 'smoldering_volcano']);
+    // Both leave; Ada's win is written for them (steer.ts), up to the move that ends the game and claims it.
+    for (const p of [ada, bram]) await p.page.close();
+    await sleep(1_500);
+    const m0 = await world.ns.match(mid);
+    const at0 = await rebuild(mid, m0, LIMITS);
+    const plan = planWin(at0.state, ada.uid, { now: Date.now() });
+    expect(plan, 'a rollout that Ada wins').not.toBeNull();
+    await writeSteps(rules!, world.ns, mid, m0.meta, at0.state, plan!.steps);
+    const m1 = await world.ns.match(mid);
+    expect(m1.result?.claim).toMatchObject({ w: ada.uid, why: 'game' });
+    expect(m1.result?.applied).toBeUndefined();
+
+    // Ada comes back to her win. Bram has not said yes, so it waits for him or the dispute window.
+    await comeBack(world.url, ada);
+    await until("Ada's victory", () => winTitle(ada.page), (t) => t === '🏆 VICTORY!', 30_000);
+    const waiting = await until('the result line', () => read(ada.page, '#match-result'), (now) => now !== '', 15_000);
+    await pressAs(ada, '#btn-back-lobby');
+    await inLobby(ada.page, 'Ada');
+    await until('the ranked gate', () => rankedButton(ada.page), (now) => now === 'Your last ranked match is still being settled', 30_000);
+    const gateDisabled = await ada.page.$eval('#btn-lobby-ranked', (b) => (b as HTMLButtonElement).disabled);
+    const gateShot = await shot(ada.page, 'between-b1-ranked-gate');
+
+    // Meanwhile a casual search, with a guest: it plays, and the open result stays as it was.
+    const cass = await cast.desktop('cass');
+    await openLobby(cass, world.url);
+    const casualMid = await pairCasual(ada, cass);
+    await pick(ada, cass, ['nest_of_swarm', 'nest_of_swarm']);
+    await concede(cass);
+    expect(await ended(ada, cass)).toEqual(['🏆 VICTORY!', '💀 DEFEAT!']);
+    expect((await world.ns.match(mid)).result?.applied, 'the ranked result is still open').toBeUndefined();
+    await pressAs(ada, '#btn-back-lobby');
+    await inLobby(ada.page, 'Ada');
+    await until('the ranked gate again', () => rankedButton(ada.page), (now) => now === 'Your last ranked match is still being settled', 30_000);
+
+    // Bram comes back: his defeat, his yes, and the apply. Ada's gate opens.
+    await comeBack(world.url, bram);
+    await until("Bram's defeat", () => winTitle(bram.page), (t) => t === '💀 DEFEAT!', 30_000);
+    const m2 = await applied(mid, ada, bram);
+    expect(m2.result!.applied).toMatchObject({ w: ada.uid, da: 0, db: 0 });
+    await until("Ada's gate opens", () => rankedButton(ada.page), (now) => now === 'Play Ranked', 30_000);
+    for (const [p, won] of [[ada, true], [bram, false]] as const) {
+      expect(await world.ns.rest<RatingRow>(`ratings/${p.uid}`), `${p.name}'s rating`).toMatchObject({ r: 1200, g: 1, w: won ? 1 : 0, l: won ? 0 : 1 });
+      expect(Object.keys((await world.ns.rest<Record<string, unknown>>(`history/${p.uid}`)) ?? {})).toEqual([mid]);
+    }
+    notes.b1 = { steps: plan!.steps.length, waiting, gateDisabled, casualMid, shots: { gate: gateShot } };
+    quiet([...ada.captures, ...bram.captures, ...cass.captures]);
+  }));
+
+  // ── B2 ───────────────────────────────────────────────────────────────────
+
+  it('B2: a reload at every step of a ranked game', () => scene(world, 'b2', async (cast) => {
+    const { players: [dee, eli] } = await accounts(cast, ['Dee', 'Eli']);
+    const steps: Array<{ step: string; caught: boolean; then: string }> = [];
+    const phase = () => lobbyPhase(dee.page).catch(() => null);
+    const view = () => matchView(dee.page).catch(() => ({} as Awaited<ReturnType<typeof matchView>>));
+    /** Reloads Dee's page the moment `on()` says the step has come; `back()` says what the page shows afterwards. */
+    async function reloadAt(step: string, on: () => Promise<boolean>, back: () => Promise<string>, ms = 30_000): Promise<string> {
+      const stopAt = Date.now() + ms;
+      let caught = false;
+      while (!caught && Date.now() < stopAt) {
+        caught = await on();
+        if (!caught) await sleep(15);
+      }
+      if (caught) await dee.page.reload();
+      const then = await back();
+      steps.push({ step, caught, then });
+      return then;
+    }
+    const lobbyBack = async () => {
+      await inLobby(dee.page, 'Dee');
+      return `lobby ${await until('the play panel', phase, (p) => p !== null && p !== 'joining', 15_000)}`;
+    };
+    const matchBack = (wanted: (v: Awaited<ReturnType<typeof matchView>>) => boolean) => async () => {
+      const v = await until("Dee's match again", view, wanted, 30_000);
+      return `match ${v.session} ${v.phase ?? ''}`.trim();
+    };
+
+    // Searching.
+    await lobbyTab(dee, 'play');
+    await pressAs(dee, '#btn-lobby-ranked');
+    const afterSearch = await reloadAt('searching', async () => (await phase()) === 'searching', lobbyBack);
+    const entry = await world.ns.rest(rankedQueueEntryPath(dee.uid));
+    if (!afterSearch.endsWith('searching')) {
+      await pressAs(dee, '#btn-lobby-ranked');
+      await until('Dee searching again', phase, (p) => p === 'searching');
+    }
+    // Found: the banner, then the way into the match.
+    await pressAs(eli, '#btn-lobby-ranked');
+    await reloadAt('found', async () => (await phase()) === 'paired' || (await visible(dee.page, '#match-found-banner')),
+      async () => `route ${await until('a route', () => matchRoute(dee.page).catch(() => null), (m) => m !== null, 30_000)}`);
+    const mid = (await until('Eli in the match', () => matchRoute(eli.page), (m) => m !== null, 30_000))!;
+    await reloadAt('handshake', async () => ['joining', 'handshake'].includes((await view()).session ?? ''), matchBack((v) => v.session === 'picking'), 10_000);
+    await reloadAt('picking', async () => (await view()).session === 'picking', matchBack((v) => v.session === 'picking'));
+    // Dee's pick is in, Eli's is not.
+    await dee.page.waitForSelector('.ancient-select-card[data-id="nest_of_swarm"]');
+    await pressAs(dee, '.ancient-select-card[data-id="nest_of_swarm"]');
+    await until("Dee's pick written", () => world.ns.rest(`matches/${mid}/setup/anc/${dee.uid}`), (p) => p !== null, 15_000);
+    await reloadAt('picked', async () => true, matchBack((v) => v.session === 'picking' || v.session === 'playing'));
+    const picker = await read(dee.page, '#online-match');
+    await eli.page.waitForSelector('.ancient-select-card[data-id="nest_of_swarm"]');
+    await pressAs(eli, '.ancient-select-card[data-id="nest_of_swarm"]');
+    await until('both playing', async () => [await view(), await matchView(eli.page)], ([x, y]) => x.session === 'playing' && y.session === 'playing', 30_000);
+
+    // Each player's turn, played by the scripted players until the turn is there.
+    const turnOf = async (uid: string) => {
+      const v = await view();
+      return v.session === 'playing' && v.turn === uid && v.phase === 'play1';
+    };
+    for (const [step, uid] of [['own turn', dee.uid], ["opponent's turn", eli.uid]] as const) {
+      if (!(await turnOf(uid))) await playBoth([person(dee), person(eli)], { enough: () => turnOf(uid), limitMs: 180_000 });
+      await reloadAt(step, () => turnOf(uid), matchBack((v) => v.session === 'playing' && v.turn === uid));
+    }
+    // The end, before and after the apply.
+    await concede(eli);
+    await reloadAt('result', async () => (await winTitle(dee.page)) !== '', async () => `the end: ${await until('the end again', () => winTitle(dee.page), (t) => t !== '', 30_000)}`);
+    await applied(mid, dee, eli);
+    await reloadAt('applied', async () => true, async () => {
+      await until('a screen', async () => (await winTitle(dee.page)) !== '' || (await lobbyPhase(dee.page).catch(() => null)) !== null, Boolean, 30_000);
+      return (await winTitle(dee.page)) || `lobby ${await phase()}`;
+    });
+    const m = await world.ns.match(mid);
+    expect(m.result!.applied).toMatchObject({ w: dee.uid, da: 0, db: 0 });
+    expect(m.result!.claim).toMatchObject({ w: dee.uid, why: 'concede' });
+    for (const p of [dee, eli]) {
+      expect(Object.keys((await world.ns.rest<Record<string, unknown>>(`history/${p.uid}`)) ?? {})).toEqual([mid]);
+      expect(await world.ns.rest<RatingRow>(`ratings/${p.uid}`)).toMatchObject({ g: 1 });
+    }
+    expect(steps.filter((s) => s.caught).map((s) => s.step)).toEqual(expect.arrayContaining(['searching', 'picking', 'picked', 'own turn', "opponent's turn", 'result', 'applied']));
+    notes.b2 = { steps, queueEntryAfterReload: entry !== null, picker };
+    quiet([...dee.captures, ...eli.captures]);
+  }));
+
+  // ── B3 ───────────────────────────────────────────────────────────────────
+
+  it('B3: a block in the middle of a ranked match', () => scene(world, 'b3', async (cast) => {
+    const { players: [fay, gus] } = await accounts(cast, ['Fay', 'Gus']);
+    await befriend(fay, gus, 'gus');
+    const mid = await pairRanked(fay, gus);
+    await pick(fay, gus, ['nest_of_swarm', 'nest_of_swarm']);
+    await sayInMatch(gus, 'gg already');
+    await until("Fay's bubble", () => read(fay.page, '#match-chat-bubble'), (now) => now === 'Gus: gg already');
+
+    // Fay blocks Gus from his line in the match chat.
+    await pressAs(fay, '#btn-match-chat');
+    const line = '#match-chat-log .chatlog-row:has-text("gg already")';
+    await pressAs(fay, `${line} .chatlog-more`);
+    await pressAs(fay, `${line} [data-action="friends-block"]`);
+    await fay.page.waitForSelector('#friends-block-dialog');
+    const question = await read(fay.page, '#friends-block-dialog-text');
+    await pressAs(fay, '#btn-friends-block-dialog-confirm');
+    const notice = await until('the notice', () => read(fay.page, '#friends-notice'), (now) => now !== '', 15_000);
+    await pressAs(fay, '#btn-match-chat');
+    await until('the block written', () => world.ns.rest(`blocks/${fay.uid}/${gus.uid}`), (b) => b !== null, 15_000);
+
+    // Gus doesn't know. His typed line goes nowhere. (When each of his acts began, to tell his refused writes apart.)
+    const at: Record<string, string> = {};
+    await pressAs(gus, '#btn-match-chat');
+    await gus.page.click('#match-chat-input');
+    await gus.page.keyboard.type('are you still there?');
+    at.chat = new Date().toISOString();
+    await gus.page.keyboard.press('Enter');
+    await sleep(3_000);
+    const gusSays = {
+      box: await gus.page.inputValue('#match-chat-input').catch(() => ''),
+      hint: await read(gus.page, '#match-chat-hint'),
+      status: await read(gus.page, '#match-chat-status'),
+    };
+    const gusShot = await shot(gus.page, 'between-b3-blocked-player-chat');
+    await pressAs(gus, '#btn-match-chat');
+    expect(await read(fay.page, '#match-chat-bubble')).not.toContain('still there');
+
+    // The match goes on; Gus concedes it after a few moves.
+    const seq0 = (await world.ns.match(mid)).head!.seq;
+    await playBoth([person(fay), person(gus)], { enough: async () => ((await world.ns.match(mid)).head?.seq ?? 0) >= seq0 + 12, limitMs: 180_000 });
+    await concede(gus);
+    expect(await ended(fay, gus)).toEqual(['🏆 VICTORY!', '💀 DEFEAT!']);
+    await applied(mid, fay, gus);
+    const fayLog = (await world.ns.rest<Record<string, { by: string; t?: string }>>(`mchat/${mid}/m`)) ?? {};
+
+    // After the match: no friendship; a new request from Gus goes nowhere.
+    for (const p of [fay, gus]) {
+      await pressAs(p, '#btn-back-lobby');
+      await inLobby(p.page);
+    }
+    expect(await world.ns.rest(`friends/${fay.uid}/${gus.uid}`)).toBeNull();
+    expect(await world.ns.rest(`friends/${gus.uid}/${fay.uid}`)).toBeNull();
+    await lobbyTab(gus, 'friends');
+    await gus.page.fill('#lobby-friends-add-input', 'fay');
+    at.request = new Date().toISOString();
+    await gus.page.press('#lobby-friends-add-input', 'Enter');
+    const request = await until('the answer', () => read(gus.page, '#lobby-friends-add-note'), (now) => now !== '', 15_000);
+    expect(await world.ns.rest(`freq/${fay.uid}/${gus.uid}`)).toBeNull();
+
+    // Ranked: both search, and they are never paired.
+    at.search = new Date().toISOString();
+    for (const p of [fay, gus]) {
+      await lobbyTab(p, 'play');
+      await pressAs(p, '#btn-lobby-ranked');
+    }
+    await sleep(20_000);
+    const phases = [await lobbyPhase(fay.page), await lobbyPhase(gus.page)];
+    expect(phases).toEqual(['searching', 'searching']);
+    for (const p of [fay, gus]) await pressAs(p, '#btn-lobby-cancel');
+
+    // Every refused write is Gus's: the match chat after the block, the request, the pairings.
+    const refused = refusedWrites(gus.captures);
+    expect(refusedWrites(fay.captures)).toEqual([]);
+    at.searchEnd = new Date().toISOString();
+    notes.b3 = { question, notice, gusSays, request, refused, at, chat: Object.values(fayLog).map((c) => c.by === gus.uid ? 'gus' : 'fay'), shots: { gus: gusShot } };
+    quiet([...fay.captures, ...gus.captures], [], refused.length);
+  }));
+
+  // ── B4 ───────────────────────────────────────────────────────────────────
+
+  it('B4: two tabs: the search stops, and the match moves with the player', () => scene(world, 'b4', async (cast) => {
+    const { players: [hal, ivy] } = await accounts(cast, ['Hal', 'Ivy']);
+    const tab1 = hal.page;
+    await lobbyTab(hal, 'play');
+    await pressAs(hal, '#btn-lobby-ranked');
+    await until('Hal searching', () => lobbyPhase(tab1), (p) => p === 'searching');
+
+    // A second tab asks first; "Use here" stops the search in the first.
+    const two = (await newTab(hal)).page;
+    await two.goto(`${world.url}#/lobby`);
+    await covered(two, 'elsewhere');
+    const asked = [await read(two, '#online-cover-title'), await read(two, '#btn-online-cover')];
+    await two.click('#btn-online-cover');
+    await covered(tab1, 'left');
+    await covered(two, null);
+    hal.page = two;
+    await inLobby(two, 'Hal');
+    await until('the search gone', () => world.ns.rest(rankedQueueEntryPath(hal.uid)), (e) => e === null, 15_000);
+    expect(await lobbyPhase(two)).toBe('idle');
+
+    // A ranked match in tab 2; Ivy watches for Hal going away through every handover.
+    const mid = await pairRanked(hal, ivy);
+    await pick(hal, ivy, ['nest_of_swarm', 'nest_of_swarm']);
+    const away = watchAway(ivy.page);
+    // Tab 1 takes the match back: it loads afresh and resumes.
+    await tab1.click('#btn-online-cover');
+    await covered(two, 'left');
+    await until('tab 1 in the match', () => viewOf(tab1), (v) => v.session === 'playing', 30_000);
+    hal.page = tab1;
+    // And tab 2 once more.
+    await two.click('#btn-online-cover');
+    await covered(tab1, 'left');
+    await until('tab 2 in the match', () => viewOf(two), (v) => v.session === 'playing', 30_000);
+    hal.page = two;
+    const seq0 = (await world.ns.match(mid)).head!.seq;
+    await playBoth([person(hal), person(ivy)], { enough: async () => ((await world.ns.match(mid)).head?.seq ?? 0) >= seq0 + 6, limitMs: 180_000 });
+    await concede(ivy);
+    expect(await ended(hal, ivy)).toEqual(['🏆 VICTORY!', '💀 DEFEAT!']);
+    await applied(mid, hal, ivy);
+    away.stop();
+    expect(away.seen, 'Ivy saw Hal go away').toEqual([]);
+    notes.b4 = { asked, away: away.seen };
+    quiet([...hal.captures, ...ivy.captures]);
+  }));
+
+  // ── B5 ───────────────────────────────────────────────────────────────────
+
+  it('B5: signing out in another tab, during a ranked match and after it (bug E2E-4)', () => scene(world, 'b5', async (cast) => {
+    // A username has 3 to 16 letters.
+    const { players: [jo, kai], mails: [joMail] } = await accounts(cast, ['Joy', 'Kai']);
+    const mid = await pairRanked(jo, kai);
+    await pick(jo, kai, ['nest_of_swarm', 'nest_of_swarm']);
+    const tab1 = jo.page;
+    const away = watchAway(kai.page);
+
+    // Tab 2 opens the account page and takes over: the match moves there (the guard opens it).
+    const two = (await newTab(jo)).page;
+    await two.goto(`${world.url}#/account`);
+    await covered(two, 'elsewhere');
+    await two.click('#btn-online-cover');
+    await covered(tab1, 'left');
+    await until('the match in tab 2', () => viewOf(two), (v) => v.session === 'playing', 30_000);
+    const movedTo = await hashOf(two);
+    // From the match to the account page there, and a try at signing out: not during a match.
+    await two.evaluate(() => { location.hash = '#/account'; });
+    await until('the account page', () => accountView(two), (v) => v === 'ready', 30_000);
+    await two.click('#btn-account-sign-out');
+    const refusal = await until('the refusal', () => read(two, '#account-message'), (now) => now !== '', 15_000);
+    expect(refusal).toBe('You are in a match. Finish or concede it first.');
+    expect(await uidOf(two)).toBe(jo.uid);
+    const refusalShot = await shot(two, 'between-b5-sign-out-refused');
+
+    // Back to the match in tab 1; Kai concedes.
+    await tab1.click('#btn-online-cover');
+    await covered(two, 'left');
+    await until('tab 1 in the match', () => viewOf(tab1), (v) => v.session === 'playing', 30_000);
+    jo.page = tab1;
+    await concede(kai);
+    expect(await ended(jo, kai)).toEqual(['🏆 VICTORY!', '💀 DEFEAT!']);
+    await applied(mid, jo, kai);
+    away.stop();
+
+    // Now tab 2 may: Jo is a guest there.
+    await two.click('#btn-online-cover');
+    await covered(tab1, 'left');
+    await until('the account page again', () => accountView(two), (v) => v === 'ready', 30_000);
+    await two.click('#btn-account-sign-out');
+    const guest = await until('a guest', () => uidOf(two), (uid) => uid !== null && uid !== jo.uid, 30_000);
+    // Tab 1 had Jo; going on there, it loads afresh as the guest of now.
+    await tab1.click('#btn-online-cover');
+    await covered(two, 'left');
+    await until('tab 1 as the guest', () => uidOf(tab1), (uid) => uid === guest, 30_000);
+    jo.page = tab1;
+    await tab1.goto(`${world.url}#/lobby`);
+    await inLobby(tab1);
+    expect(await read(tab1, '#lobby-you')).toMatch(/^You are Guest/);
+    // Jo signs in again there. Tab 2 sits on the account page, offline ('left'); the sign-in is the
+    // whole browser's, so it loads again for the new player as well (auth.ts followSignIn), at once
+    // because a test's pages are all visible. Both tabs, every 100 ms, from the press on:
+    const before = { tab2: await coverOf(two), hash2: await hashOf(two) };
+    await lobbyTab(jo, 'play');
+    await pressAs(jo, '#btn-lobby-account');
+    await until('the account page', () => accountView(tab1), (v) => v === 'create', 30_000);
+    await pressAs(jo, '#btn-account-sign-in');
+    await tab1.fill('#account-email', joMail);
+    await tab1.fill('#account-password', PASSWORD);
+    const tabs = timeline([['tab 1', tab1], ['tab 2', two]]);
+    await pressAs(jo, '#btn-account-sign-in-go');
+    const landed = await until('tab 1 signed in, or covered', async () => [await accountView(tab1), await coverOf(tab1)] as const,
+      ([view, cover]) => view === 'ready' || cover === 'elsewhere', 30_000);
+    await sleep(3_000); // whatever follows
+    tabs.stop();
+    const after = { tab1: await coverOf(tab1), tab2: await coverOf(two), uid1: await uidOf(tab1), uid2: await uidOf(two) };
+    if (await coverOf(tab1) === 'elsewhere') {
+      // Bug E2E-4 (a race): the tab that signed in says "Scape is open in another tab"; Use here once.
+      await tab1.click('#btn-online-cover');
+      await covered(two, 'left');
+    }
+    await until('the account page', () => accountView(tab1), (v) => v === 'ready', 30_000);
+    await pressAs(jo, '#btn-account-back');
+    await inLobby(tab1, 'Joy');
+    jo.uid = (await uidOf(tab1))!;
+    expect(jo.uid).toBe((await world.ns.rest<Record<string, string>>('usernames'))['joy']);
+    // What Kai saw of Jo while Jo's match tab was on the account page: recorded, not judged.
+    notes.b5 = {
+      movedTo: movedTo.replace(mid, '<mid>'), refusal, away: away.seen, guest,
+      signIn: { lostTheRace: landed[1] === 'elsewhere', before, landed, after, timeline: tabs.seen.map((line) => line.replaceAll(mid, '<mid>')) },
+      shots: { refusal: refusalShot },
+    };
+    quiet([...jo.captures, ...kai.captures], [LOADED_TWICE]);
+  }));
+
+  // ── B6 ───────────────────────────────────────────────────────────────────
+
+  it('B6: the lobby chat switched off while people write', () => scene(world, 'b6', async (cast) => {
+    const { players: [lu, max, ned] } = await accounts(cast, ['Liv', 'Max', 'Ned']);
+    await world.ns.rest(adminPath(ned.uid), 'PUT', 'true');
+    await ned.page.evaluate(() => { location.hash = '#/admin'; });
+    await until('the Switches tab', () => ned.page.locator('button[data-tab="mod-switches"]').count(), (n) => n === 1, 30_000);
+    await pressAs(ned, 'button[data-tab="mod-switches"]');
+    await ned.page.waitForSelector('#btn-mod-switch-chat-false');
+
+    // Max writes, Liv is in the middle of her answer.
+    await post(max, 'anyone up for a game?');
+    await chatSays(lu.page, ['anyone up for a game?']);
+    await lu.page.click('#lobby-chat-input');
+    await lu.page.keyboard.type('yes, me');
+
+    // The admin switches posting off.
+    await pressAs(ned, '#btn-mod-switch-chat-false');
+    await pressAs(ned, '#btn-mod-switch-question-confirm');
+    await until('the switch', () => world.ns.rest('config/flags/chat'), (v) => v === false, 15_000);
+    const status = await until('the admin told', () => read(ned.page, '#mod-switches-status'), (now) => now !== '', 15_000);
+    for (const p of [lu, max]) {
+      await until(`${p.name}: closed`, () => read(p.page, '#lobby-chat-gate'), (now) => now === 'The chat is closed right now', 15_000);
+      expect(await visible(p.page, '#lobby-chat-input'), `${p.name} has no box`).toBe(false);
+      await chatSays(p.page, ['anyone up for a game?']);
+    }
+    const closedShot = await shot(lu.page, 'between-b6-chat-closed');
+
+    // The match chat is not the lobby's: in a match they still talk.
+    const mid = await pairCasual(lu, max);
+    await pick(lu, max, ['nest_of_swarm', 'nest_of_swarm']);
+    await sayInMatch(max, 'still here');
+    await until("Liv's bubble", () => read(lu.page, '#match-chat-bubble'), (now) => now === 'Max: still here');
+    await concede(max);
+    await ended(lu, max);
+    for (const p of [lu, max]) {
+      await pressAs(p, '#btn-back-lobby');
+      await inLobby(p.page);
+    }
+
+    // On again: Liv's line waited in her box.
+    await pressAs(ned, '#btn-mod-switch-chat-true');
+    await pressAs(ned, '#btn-mod-switch-question-confirm');
+    await until("Liv's box again", () => visible(lu.page, '#lobby-chat-input'), Boolean, 15_000);
+    const kept = await lu.page.inputValue('#lobby-chat-input');
+    if (kept === '') await lu.page.fill('#lobby-chat-input', 'yes, me');
+    await lu.page.click('#lobby-chat-input');
+    await lu.page.keyboard.press('Enter');
+    await chatSays(max.page, ['anyone up for a game?', 'yes, me']);
+    const log = await world.ns.rest<Record<string, { t: string; mod?: string }>>('mod/log');
+    notes.b6 = { status, kept, casualMid: mid, log: Object.values(log ?? {}).map((e) => (e as Record<string, unknown>).act), shots: { closed: closedShot } };
+    quiet([...lu.captures, ...max.captures, ...ned.captures]);
+  }));
+
+  // ── B7 ───────────────────────────────────────────────────────────────────
+
+  it('B7: a username longer than the space for it, and one called "You" (bugs E2E-2, E2E-3)', () => scene(world, 'b7', async (cast) => {
+    const { players: [wil, you] } = await accounts(cast, [LONG, 'You']);
+    const found: Record<string, string[]> = {};
+    const shots: Record<string, string> = {};
+    const look = async (name: string, page: Page, root = 'body') => {
+      found[name] = await misfits(page, root, [LONG]);
+      shots[name] = await shot(page, `between-b7-${name}`);
+    };
+    await until("You's list", () => lobbyNames(you.page), (names) => names.includes(LONG));
+    await post(wil, 'hello from the longest name');
+    await chatSays(you.page, ['hello from the longest name']);
+    await befriend(you, wil, LONG.toLowerCase());
+    await look('lobby-1280', you.page, '#lobby-screen');
+
+    // A ranked match: the long name across the board, and the opponent called You.
+    const mid = await pairRanked(wil, you);
+    const { first } = await pick(wil, you, ['smoldering_volcano', 'nest_of_swarm']);
+    await sayInMatch(wil, 'hello');
+    await until("You's bubble", () => read(you.page, '#match-chat-bubble'), (now) => now === `${LONG}: hello`);
+    // The match chat calls the reader's own lines "You": here the opponent's are called that too.
+    await sayInMatch(you, 'it was me');
+    const bubble = await until("Wil's bubble", () => read(wil.page, '#match-chat-bubble'), (now) => now.endsWith('it was me'));
+    await pressAs(wil, '#btn-match-chat');
+    const chatRows = await wil.page.$$eval('#match-chat-log .chatlog-row', (rows) => rows.map((r) => ({
+      name: r.querySelector('.chatlog-name')?.textContent ?? '',
+      mine: r.classList.contains('is-mine'),
+      text: r.querySelector('.chatlog-text')?.textContent ?? '',
+    })));
+    shots.chat = await shot(wil.page, 'between-b7-match-chat-two-yous');
+    await pressAs(wil, '#btn-match-chat');
+    await look('board-1280', you.page);
+    const labels = await boardLabels(wil.page);
+    shots.youOpponent = await shot(wil.page, 'between-b7-opponent-called-you');
+    // Wil's Volcano asks whom to hit: the opponent's button says "You".
+    if (first !== wil) await playBoth([person(wil), person(you)], { enough: async () => (await matchView(wil.page)).turn === wil.uid && (await matchView(wil.page)).phase === 'play1', limitMs: 120_000 });
+    await until('Wil may act', async () => (await matchView(wil.page)).phase === 'play1' && !(await visible(wil.page, '#turn-popup-overlay')), Boolean, 30_000);
+    const ancient = await wil.page.$eval('.player-area .ancient-col .card', (c) => (c as HTMLElement).dataset.id ?? '');
+    await wil.page.dblclick(`.player-area .ancient-col .card[data-id="${ancient}"]`);
+    const picker = await until('the Volcano picker', () => wil.page.$$eval('.overlay .btn-target', (b) => b.map((x) => x.textContent?.trim() ?? '')), (t) => t.length > 0, 10_000);
+    shots.picker = await shot(wil.page, 'between-b7-volcano-picker-you');
+    await wil.page.click('#btn-cancel-anc');
+    for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
+      await you.page.setViewportSize(size);
+      await sleep(500);
+      await look(`board-${size.width}x${size.height}`, you.page);
+    }
+    await you.page.setViewportSize({ width: 1280, height: 800 });
+    await concede(you);
+    expect(await ended(you, wil)).toEqual(['💀 DEFEAT!', '🏆 VICTORY!']);
+    const results = { loser: await read(you.page, '#win-overlay p'), winner: await read(wil.page, '#win-overlay p') };
+    expect(results.loser).toBe(`${LONG} won this time!`);
+    await look('result-1280', you.page);
+    await applied(mid, wil, you);
+
+    // The leaderboard and the profiles, at three sizes.
+    for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844 }, { width: 844, height: 390 }]) {
+      await you.page.setViewportSize(size);
+      await you.page.evaluate(() => { location.hash = '#/leaderboard'; });
+      // The board has the other cases' players too: wait for these two.
+      await until('the board', () => you.page.locator(`#lb-rows tr[data-uid="${wil.uid}"], #lb-rows tr[data-uid="${you.uid}"]`).count(), (n) => n === 2, 30_000);
+      await look(`leaderboard-${size.width}x${size.height}`, you.page, '#leaderboard-screen');
+      await you.page.evaluate(() => { location.hash = '#/profile'; });
+      await until('the game row', () => you.page.locator('#pf-games tbody tr').count(), (n) => n === 1, 30_000);
+      await look(`profile-${size.width}x${size.height}`, you.page);
+      await you.page.evaluate(() => { location.hash = '#/lobby'; });
+      await inLobby(you.page);
+      await look(`lobby-${size.width}x${size.height}`, you.page, '#lobby-screen');
+    }
+    const known = (found[BUG_E2E_3.at] ?? []).filter((m) => BUG_E2E_3.misfit.test(m));
+    // Bug E2E-2: the opponent called "You" is "You" in the chat, the bubble, the picker and the result.
+    notes.b7 = { found, known: { 'E2E-3': known }, labels, picker, bubble, chatRows, results, shots };
+    const bad = Object.entries(found)
+      .map(([at, list]) => [at, list.filter((m) => !(at === BUG_E2E_3.at && BUG_E2E_3.misfit.test(m)))] as const)
+      .filter(([, list]) => list.length > 0);
+    expect(bad, 'what does not fit').toEqual([]);
+    quiet([...wil.captures, ...you.captures]);
+  }));
+
+  // ── B8 ───────────────────────────────────────────────────────────────────
+
+  it("B8: one computer's clock an hour ahead", () => scene(world, 'b8', async (cast) => {
+    const refreshes: number[] = [];
+    const { players: [ora, pim] } = await accounts(cast, ['Ora', 'Pim'], [{ clockOffsetMs: 3_600_000 }]);
+    ora.ctx.context.on('request', (req) => { if (req.url().includes('securetoken')) refreshes.push(Date.now()); });
+    const began = Date.now();
+    expect(await ora.page.evaluate(() => Date.now()) - Date.now()).toBeGreaterThan(3_500_000);
+
+    await post(ora, 'my clock is an hour fast');
+    await chatSays(pim.page, ['my clock is an hour fast']);
+    const times = { ora: await chatTimes(ora.page), pim: await chatTimes(pim.page) };
+
+    const mid = await pairRanked(ora, pim);
+    await pick(ora, pim, ['nest_of_swarm', 'nest_of_swarm']);
+    const clocks: string[] = [];
+    await playBoth([person(ora), person(pim)], {
+      enough: async () => {
+        const t = await read(ora.page, '#priority-timer');
+        if (t && clocks.at(-1) !== t) clocks.push(t);
+        return false;
+      },
+    });
+    const m = await applied(mid, ora, pim);
+    const end = await replayed(world, mid);
+    const claims = end.moves.filter((mv) => mv.action.t === 'claimTimeout').map((mv) => mv.by === ora.uid ? 'ora' : 'pim');
+    const seconds = clocks.map((t) => Number(/(\d+)s/.exec(t)?.[1] ?? NaN)).filter(Number.isFinite);
+    expect(Math.max(...seconds), 'the countdown never shows more than the turn').toBeLessThanOrEqual(30);
+    expect(Math.min(...seconds)).toBeGreaterThanOrEqual(0);
+    for (const p of [ora, pim]) {
+      await pressAs(p, '#btn-back-lobby');
+      await inLobby(p.page);
+      await p.page.evaluate(() => { location.hash = '#/profile'; });
+      await until(`${p.name}'s game row`, () => p.page.locator('#pf-games tbody tr').count(), (n) => n === 1, 30_000);
+    }
+    const when = { ora: await read(ora.page, '#pf-games tbody tr time'), pim: await read(pim.page, '#pf-games tbody tr time') };
+    const minutes = (Date.now() - began) / 60_000;
+    notes.b8 = { endReason: end.state.endReason, why: m.result?.claim?.why, claims, clocks: clocks.slice(0, 40), times, when, refreshes: refreshes.length, minutes };
+    expect(when).toEqual({ ora: 'just now', pim: 'just now' });
+    quiet([...ora.captures, ...pim.captures]);
+  }));
+});
+
+// ── Helpers ──────────────────────────────────────────────────────────────────
+
+/** `one` asks `two` to be friends from the lobby (by `key`, the name as typed), and `two` accepts. */
+async function befriend(one: Player, two: Player, key: string): Promise<void> {
+  await lobbyTab(one, 'friends');
+  await one.page.fill('#lobby-friends-add-input', key);
+  await one.page.press('#lobby-friends-add-input', 'Enter');
+  await until('the request sent', () => read(one.page, '#lobby-friends-add-note'), (now) => now.startsWith('Friend request sent to'), 15_000);
+  await lobbyTab(two, 'friends');
+  await pressAs(two, '#lobby-friends-requests [data-action="accept"]');
+  await until('friends', () => one.page.locator(`#lobby-friends-list [data-uid="${two.uid}"]`).count(), (n) => n === 1, 15_000);
+  for (const p of [one, two]) await lobbyTab(p, 'play');
+}
+
+/** Writes `line` in the lobby chat. */
+async function post(player: Player, line: string): Promise<void> {
+  await lobbyTab(player, 'chat');
+  await player.page.click('#lobby-chat-input');
+  await player.page.keyboard.type(line);
+  await player.page.keyboard.press('Enter');
+  await until('an empty box', () => player.page.inputValue('#lobby-chat-input'), (now) => now === '', 15_000);
+}
+
+const chatLines = (page: Page) => page.$$eval('#lobby-chat-log .chatlog-text', (nodes) => nodes.map((n) => n.textContent ?? '')).catch(() => [] as string[]);
+/** The lobby chat ends with `lines` (it keeps what the cases before said). */
+const chatSays = (page: Page, lines: string[]) =>
+  until(`the lobby chat: ${lines.join(' | ')}`, () => chatLines(page), (now) => JSON.stringify(now.slice(-lines.length)) === JSON.stringify(lines), 15_000);
+/** What the lobby chat shows as each line's time (its text and its title). */
+const chatTimes = (page: Page) => page.$$eval('#lobby-chat-log .chatlog-row', (rows) => rows.map((r) => {
+  const t = r.querySelector('time, .chatlog-time');
+  return t ? `${t.textContent ?? ''} | ${t.getAttribute('title') ?? t.getAttribute('datetime') ?? ''}` : '';
+})).catch(() => [] as string[]);
+
+/** Opens the match chat, says `line`, closes it. */
+async function sayInMatch(player: Player, line: string): Promise<void> {
+  await pressAs(player, '#btn-match-chat');
+  await player.page.click('#match-chat-input');
+  await player.page.keyboard.type(line);
+  await player.page.keyboard.press('Enter');
+  await until('an empty box', () => player.page.inputValue('#match-chat-input'), (now) => now === '');
+  await pressAs(player, '#btn-match-chat');
+}
+
+/** Every change of what `pages` show (cover, hash, account view), with the seconds since it started, until stopped. */
+function timeline(pages: Array<[string, Page]>): { seen: string[]; stop(): void } {
+  const seen: string[] = [];
+  const started = Date.now();
+  let last = '';
+  let on = true;
+  void (async () => {
+    while (on) {
+      const parts: string[] = [];
+      for (const [name, page] of pages) {
+        const now = await page.evaluate(() => [
+          document.getElementById('online-cover')?.dataset.cover || '-',
+          location.hash || '#',
+          document.getElementById('account-screen')?.dataset.view ?? '',
+        ].join(' ')).catch(() => 'loading');
+        parts.push(`${name}: ${now.trim()}`);
+      }
+      const line = parts.join(' | ');
+      if (line !== last) seen.push(`${((Date.now() - started) / 1000).toFixed(1)} s ${line}`);
+      last = line;
+      await sleep(100);
+    }
+  })();
+  return { seen, stop: () => { on = false; } };
+}
+
+/** The match screen's progress; {} while the page loads. */
+const viewOf = (page: Page) => matchView(page).catch(() => ({} as Awaited<ReturnType<typeof matchView>>));
+
+/** Samples the opponent's "away" line on `page` until stopped: when it showed, and what it said. */
+function watchAway(page: Page): { seen: string[]; stop(): void } {
+  const seen: string[] = [];
+  let on = true;
+  void (async () => {
+    while (on) {
+      const shown = await page.evaluate(() => {
+        const el = document.getElementById('match-opponent-away');
+        return el && !el.hidden ? el.textContent ?? '' : null;
+      }).catch(() => null);
+      if (shown !== null && seen.at(-1) !== shown) seen.push(shown);
+      await sleep(100);
+    }
+  })();
+  return { seen, stop: () => { on = false; } };
+}
+
+/** The opponent's name where the board shows it: the WP label, the turn and priority lines. */
+const boardLabels = (page: Page) => page.evaluate(() => {
+  const text = (sel: string) => [...document.querySelectorAll(sel)].map((n) => (n.textContent ?? '').trim()).filter(Boolean);
+  return { wp: text('.wp-label-opp'), turn: text('.center-turn-label, .turn-bot'), priority: text('.priority-bot, .priority-banner-bot, .priority-field-bot') };
+});
