@@ -170,11 +170,15 @@ function gamesRules() {
 /**
  * rk/dz/{uid} = {n, m, log?}: disputed games of uid that wait for a ruling. One more with a
  * first dispute. An admin sets another player's; its own only in the ruling on a disputed
- * match of its own, one lower.
+ * match of its own, one lower: never for a dispute it raised itself, which it can't rule.
  */
 function openDisputesRules() {
   const m = NEW('m');
-  /** This same update rules on the disputed match m, which $uid played: the count goes one lower, and 0 stays 0. */
+  /**
+   * This same update rules on the disputed match m, which $uid played: the count goes one
+   * lower, and 0 stays 0. The ruling's own rule refuses a dispute that $uid raised itself,
+   * and with it this whole update.
+   */
   const OWN_RULING = and(
     HAS_MID,
     playerOf(m, '$uid'),

@@ -1604,7 +1604,7 @@ export interface RulingInput {
   meta: RankedMeta;
   /** The admin. */
   by: Uid;
-  /** The winner, or '' to uphold the no contest. On a match the admin played itself the rules take only ''. */
+  /** The winner, or '' to uphold the no contest. On a match the admin played itself the rules take only '', and not on a dispute it raised itself. */
   w: Uid | '';
   note?: string;
   /** A fresh push id for the ruling's mod/log entry. */

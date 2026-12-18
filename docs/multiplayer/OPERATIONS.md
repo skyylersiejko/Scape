@@ -311,6 +311,10 @@ Then, in the console, one of:
 - delete both players' `rk/pend` rows and the match, `matches/<match id>` together with its chat
   `mchat/<match id>`. That game then changes nobody's rating.
 
+**A dispute of your own.** A dispute you raised yourself on a game you played can only be ruled by
+another admin: until then it counts against both players and keeps the two apart in ranked. If you
+are the only admin, make another account admin for it ("Making somebody admin or moderator").
+
 ## Never do this
 
 - **Never change `elo/place` or `elo/floor` during a season.** Ratings and the board would no

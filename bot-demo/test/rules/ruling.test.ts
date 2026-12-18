@@ -316,11 +316,18 @@ describe.skipIf(!DB_EMU)('rulings', () => {
       const log = newMid();
       return { [rkDzPath(admin.uid)]: { n, m, log }, [modLogPath(log)]: { by: admin.uid, act: 'dz', tgt: admin.uid, n, at: TS } };
     };
+    /** A ranked match that the other player won by its own claim, and that `who` has disputed. */
+    const disputedBy = async (who: 'a' | 'b', o: Parameters<typeof endedMatch>[1] = {}): Promise<RankedMatch> => {
+      const winner = who === 'a' ? 'b' : 'a';
+      const g = await endedMatch(s, { ...o, by: winner, w: winner });
+      expect(await send(g[who], disputeOf(g, who))).toBe('accepted');
+      return g;
+    };
 
-    it('on its own match it names no winner, in either seat, with the apply or without; it may let the no contest stand, both counts one lower', async () => {
+    it("on its own match it names no winner, in either seat, with the apply or without; on the other player's dispute it may let the no contest stand, both counts one lower", async () => {
       for (const seat of ['a', 'b'] as const) {
         const admin = await playingAdmin();
-        const g = await disputed(seat === 'a' ? { a: admin } : { b: admin }); // b disputed: in seat b the admin did
+        const g = seat === 'a' ? await disputedBy('b', { a: admin }) : await disputedBy('a', { b: admin }); // the other player disputed
         const opponent = seat === 'a' ? g.b : g.a;
         const what = await input(g, { by: admin.uid, w: '' });
         const good = rulingUpdate(what, TS);
@@ -337,6 +344,21 @@ describe.skipIf(!DB_EMU)('rulings', () => {
         expect([await s.get(rkDzPath(g.a.uid)), await s.get(rkDzPath(g.b.uid))]).toEqual([{ n: 0, m: g.mid, log: logs.a }, { n: 0, m: g.mid, log: logs.b }]);
         expect(await marks(g)).toEqual([null, null]);
         expect(await s.get(appliedPath(g.mid))).toBeNull();
+      }
+    });
+
+    it('a dispute it raised itself on a match of its own: no ruling of its own, not even the no contest, and its count stays', async () => {
+      for (const seat of ['a', 'b'] as const) {
+        const admin = await playingAdmin();
+        const g = await disputedBy(seat, seat === 'a' ? { a: admin } : { b: admin }); // the admin disputed
+        expect(await s.get(rkDzPath(admin.uid))).toEqual({ n: 1, m: g.mid });
+        const what = await input(g, { by: admin.uid, w: '' });
+        expect([seat, 'with both counts one lower', await send(admin, rulingUpdate(what, TS))]).toEqual([seat, 'with both counts one lower', 'denied']);
+        expect([seat, 'alone', await send(admin, await rule(g, { by: admin.uid, w: '', disputed: null }))]).toEqual([seat, 'alone', 'denied']);
+        expect([seat, 'its count alone', await send(admin, ownCount(admin, 0, g.mid))]).toEqual([seat, 'its count alone', 'denied']);
+        expect(await s.get(rkDzPath(admin.uid))).toEqual({ n: 1, m: g.mid });
+        expect(await s.get(rulingPath(g.mid))).toBeNull();
+        expect((await marks(g)).every((mark) => mark === g.mid)).toBe(true);
       }
     });
 
@@ -395,14 +417,16 @@ describe.skipIf(!DB_EMU)('rulings', () => {
       expect(await s.get(rkDzPath(admin.uid))).toEqual({ n: 0, m: three.mid, log: gone.disputed!.logs.a });
     });
 
-    it('a void of its own match that it rules lowers no count of its own; in the ruling of a match it did not play, its own count stays', async () => {
+    it('a maxseq or stale void of its own match it may rule, which lowers no count of its own; in the ruling of a match it did not play, its own count stays', async () => {
       const admin = await playingAdmin();
       const counted = await disputed({ a: admin }); // its count is 1
-      const voided = await rankedMatch(s, { a: admin });
-      await s.put(`${resultPath(voided.mid)}/void`, { why: 'stale', by: voided.b.uid, at: Date.now() });
-      const own = await rule(voided, { by: admin.uid, w: '', disputed: null });
-      expect(await send(admin, { ...own, ...ownCount(admin, 0, voided.mid) })).toBe('denied');
-      expect(await send(admin, own)).toBe('accepted');
+      for (const why of ['maxseq', 'stale']) {
+        const voided = await rankedMatch(s, { a: admin });
+        await s.put(`${resultPath(voided.mid)}/void`, { why, by: voided.b.uid, at: Date.now() });
+        const own = await rule(voided, { by: admin.uid, w: '', disputed: null });
+        expect([why, await send(admin, { ...own, ...ownCount(admin, 0, voided.mid) })]).toEqual([why, 'denied']);
+        expect([why, await send(admin, own)]).toEqual([why, 'accepted']);
+      }
       const theirs = await disputed();
       const ruling = await rule(theirs, { by: admin.uid, w: theirs.b.uid });
       for (const m of [theirs.mid, counted.mid]) expect([m, await send(admin, { ...ruling, ...ownCount(admin, 0, m) })]).toEqual([m, 'denied']);
@@ -410,14 +434,18 @@ describe.skipIf(!DB_EMU)('rulings', () => {
       expect(await s.get(rkDzPath(admin.uid))).toEqual({ n: 1, m: counted.mid });
     });
 
-    it("another admin rules on the playing admin's match as on anybody's: for either player, with the apply", async () => {
-      for (const w of ['a', 'b'] as const) {
-        const admin = await playingAdmin();
-        const g = await disputed({ a: admin });
-        const what = await input(g, { w: g[w].uid, apply: await applyPart(g) });
-        expect([w, await send(boss, rulingUpdate(what, TS))]).toEqual([w, 'accepted']);
-        expect(await s.get(appliedPath(g.mid))).toMatchObject({ w: g[w].uid, by: boss.uid });
-        expect(await s.get(rkDzPath(admin.uid))).toEqual({ n: 0, m: g.mid, log: what.disputed!.logs.a });
+    it("another admin rules on the playing admin's match as on anybody's, whoever disputed: for either player with the apply, or the no contest", async () => {
+      for (const who of ['a', 'b'] as const) { // the admin plays a: a is its own dispute, b the other player's
+        for (const w of ['a', 'b', ''] as const) {
+          const admin = await playingAdmin();
+          const g = await disputedBy(who, { a: admin });
+          const what = await input(g, { w: w && g[w].uid, ...(w ? { apply: await applyPart(g) } : {}) });
+          expect([who, w, await send(boss, rulingUpdate(what, TS))]).toEqual([who, w, 'accepted']);
+          const applied = await s.get(appliedPath(g.mid));
+          if (w) expect(applied).toMatchObject({ w: g[w].uid, by: boss.uid });
+          else expect(applied).toBeNull();
+          expect(await s.get(rkDzPath(admin.uid))).toEqual({ n: 0, m: g.mid, log: what.disputed!.logs.a });
+        }
       }
     });
   });
