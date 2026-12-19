@@ -20,8 +20,8 @@
 //   B. Default production build: the SDK chunks exist but are never requested on the
 //      start screen, in a Willow game or on #/lobby.
 //   C. Emulator mode: two players see "2 online"; a reload keeps the uid; a second tab
-//      of the same player does not double count and closing it keeps the player online;
-//      closing a browser drops the count (onDisconnect); #/match/<mid> of a match that
+//      of the same player asks first, opens no connection until it is answered, and
+//      closing it keeps the player online; closing a browser drops the count (onDisconnect); #/match/<mid> of a match that
 //      does not exist says so, and its Back to Lobby sets st 'lobby' again; leaving for a
 //      Willow game closes the database connection and the row goes on:false, with no
 //      Firebase traffic during that game.
@@ -385,17 +385,19 @@ async function checkEmulator(): Promise<void> {
   rows = await presenceRows();
   check('reload leaves exactly two rows, both online', Object.keys(rows).length === 2 && rows[uidA!]?.on === true && rows[uidB!]?.on === true, JSON.stringify(rows));
 
-  // A second tab of player A shares the uid: it must not double count, and closing it
-  // must not mark A offline while the first tab is still open.
-  const a2 = await newPage(newTraffic(), a.context);
+  // One tab of a browser plays online at a time (net/tabLock.ts). A second one asks first; until it
+  // is answered it opens no connection, and closing it changes nothing.
+  const trafficA2 = newTraffic();
+  const a2 = await newPage(trafficA2, a.context);
   await a2.page.goto(`${url}#/lobby`);
-  await waitFor('A2 connected', async () => (await a2.page.textContent('#lobby-connection'))?.trim() === 'Connected', 20000);
+  const asks = await waitFor('the question in the second tab', async () => (await a2.page.textContent('#online-cover-title'))?.trim(), 20000).catch(() => '');
+  check('a second tab of the same player asks first', asks === 'Scape is open in another tab', asks);
   await sleep(1000);
-  check('a second tab of the same player is not counted twice', (await countText(a2.page)) === '2 online' && (await authUid(a2.page)) === uidA, await countText(a2.page));
+  const opened = trafficA2.sockets.filter((s) => isFirebaseTraffic(s.url)).map((s) => s.url);
+  check('the second tab opens no connection while it asks', opened.length === 0 && (await countText(a.page)) === '2 online', opened.join(', '));
   await a2.page.close();
   await sleep(2000);
-  const healed = await waitFor('A online again after closing its second tab', async () => (await presenceRows())[uidA!]?.on === true, 10000).catch(() => false);
-  check('closing the second tab keeps the player online', healed === true && (await countText(a.page)) === '2 online', await countText(a.page));
+  check('closing the second tab keeps the player online', (await presenceRows())[uidA!]?.on === true && (await countText(a.page)) === '2 online', await countText(a.page));
 
   // A match that does not exist: the match route says why and offers the lobby.
   await a.page.evaluate(() => { location.hash = '#/match/test-match-000000001'; });
