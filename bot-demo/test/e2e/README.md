@@ -19,7 +19,7 @@ test/e2e/
   fb/fb.e2e.ts              Firebase client and app shell checks (a Node script, not a vitest suite)
   mp/                       online, two browsers: natural-end, cheat, abandon, afk, stale-lock
   mp/harness.ts             their shared plumbing; duel.ts plays both sides, replay.ts rebuilds a match
-  integrate/                online, two browsers: lobby to match through the app
+  integrate/                online, two browsers: lobby to match through the app, with the card back that one of them made
   accounts/                 accounts in real browsers, with a second tab
   autopass/                 online, two browsers: auto-pass in whole matches
   window/                   online, two browsers: a player who stalls, and the turn window
@@ -30,7 +30,7 @@ test/e2e/
   ranked-result/           ranked results in two browsers: a concede with the ok, the apply and the achievements it unlocks, a cheat disputed with its counters, a sore loser outwaited
   reconnect/                online, two browsers: offline in a match, a second tab, a restart, the lobby's covers
   leaderboard/              the board and the staff's Top 100 tab: three placed players, one in placement, a ban and its lifting
-  profile/                  the lobby's Profile and Achievements tabs as a guest and as an account, with the choice of a picture; the SP pill; the profiles after ranked games: an opponent's from a game row, one from the board, nobody, no connection
+  profile/                  the lobby's Profile, Achievements and Skins tabs as a guest and as an account, with the choice of a picture, a card back and a color bought for it; the SP pill; the profiles after ranked games: an opponent's from a game row, one from the board, nobody, no connection
   board/                    the board of a window with room for it, in set positions: six window sizes and two tablets, the dialogs, the pointer, a window that changes its size
   mobile/                   phones and tablets (E12): every screen on six emulated devices and the touch flows; online, the lobby's tabs and a phone against a tablet
   disputes/                 a ranked cheat judged in the browser (E3 to its end): the dispute, Export debug log, the Disputes tab's replay, the ruling with its rating change
@@ -47,7 +47,7 @@ Run from `bot-demo/`. On the shared Mac, put `nice -n 19` in front of each.
 | `npm run test:e2e` | Every e2e suite that needs no emulators (the online ones skip themselves): Willow, the board, the phones and tablets, the lobby and the seam pages, the harness's own two-player test. No script runs the last three alone, so run this one before a merge |
 | `npm run test:e2e:mp` | Online, two browsers: the natural-end and cheat suites on production limits (needs the emulators; see [Online (two browsers)](#online-two-browsers)) |
 | `npm run test:e2e:mp:short` | Online, two browsers: the abandon, AFK and stale-lock suites on a `VITE_FB_LIMITS=e2e` build (needs the emulators) |
-| `npm run test:e2e:integrate` | Online, two browsers: lobby, matchmaking and the match route through the app (needs the emulators) |
+| `npm run test:e2e:integrate` | Online, two browsers: lobby, matchmaking and the match route through the app, a card back that the other player sees (needs the emulators) |
 | `npm run test:e2e:accounts` | Accounts: making one, signing out and in, a second tab, a forgotten password (needs the emulators) |
 | `npm run test:e2e:autopass` | Online, two browsers: auto-pass in whole matches, its switch, the clicks it saves (needs the emulators) |
 | `npm run test:e2e:window` | Online, two browsers: a player who acts just before every deadline loses the rest of the turn (needs the emulators) |
@@ -58,7 +58,7 @@ Run from `bot-demo/`. On the shared Mac, put `nice -n 19` in front of each.
 | `npm run test:e2e:leaderboard` | The leaderboard and the Top 100 tab in one browser: places and the own row, a full board, the warnings, a ranked ban and its lifting; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
 | `npm run test:e2e:friends` | Online, two browsers: a request, accepted; online status; private messages; a block; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
 | `npm run test:e2e:mod` | Online: a guest reports an account's text in a match and the account after it; a moderator mutes it from Reports; its lobby chat says "muted until …"; an admin deletes and mutes in the lobby chat, sets a switch, writes a piece of news that the lobby shows, reads the Log; the role taken away; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
-| `npm run test:e2e:profile` | The Profile and Achievements tabs and the profiles in one browser: a guest's picture, which the others online get and the new account keeps, a guest's achievement, which goes into the account, too, the SP pill and its bonus, your own card, all achievements and the next one in seven window sizes, an opponent's, the leaderboard's names, nobody, no connection; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
+| `npm run test:e2e:profile` | The Profile, Achievements and Skins tabs and the profiles in one browser: a guest's picture, which the others online get and the new account keeps, a guest's achievement and the card back it opens, which go into the account, too, the SP pill and its bonus, your own card, all achievements and the next one, a color bought with the last SP, in seven window sizes, an opponent's, the leaderboard's names, nobody, no connection; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
 | `npm run test:e2e:board` | The board of windows from 901x501 px without a server, in set positions (`board/harness.ts`): in six sizes from 1920x1080 down and on two tablets every card is in view, nothing covers it, text has 12 px and buttons can be pressed (`board/look.ts`); the dialogs; every card of a full row under the pointer; no card moves when combat comes; a picture each in test-results/board/ |
 | `npm run test:e2e:mobile` | Phones and tablets without a server: every screen on six emulated devices (no sideways scrolling, 44 px targets, 16 px inputs, 11 px labels, no console error, a picture each in test-results/mobile/), the action sheet's flows, the rotate hint, End Turn's place |
 | `npm run test:e2e:mobile:online` | Phones and tablets online: every part of the lobby as a guest and the screens it opens; an account's chat, friend and private thread; a match between a phone and a tablet with its chat, notices and result (needs the emulators) |

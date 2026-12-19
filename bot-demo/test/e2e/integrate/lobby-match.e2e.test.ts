@@ -7,7 +7,7 @@ import { saveFailureArtifacts } from '../lib/artifacts.ts';
 import { launchChrome, newE2EContext, type E2EContext, type E2EPage } from '../lib/browser.ts';
 import { assertNoUnexpectedConsole, formatEntry, type ConsoleCapture } from '../lib/console.ts';
 import { clickVisible } from '../lib/input.ts';
-import { projectFromEnv } from '../mp/harness.ts';
+import { atRest, projectFromEnv } from '../mp/harness.ts';
 
 /**
  * The online lobby and match wired into the app (Phase 0, `integrate`): two real browsers, the
@@ -19,9 +19,10 @@ import { projectFromEnv } from '../mp/harness.ts';
  * 1. Two guests open the lobby and see each other online. Play Online then Cancel leaves the
  *    queue. Play Online by both pairs them: each sees "Opponent found" and both land on
  *    #/match/<the same mid>. Then they play: the handshake, both Ancient picks, both boards in
- *    step (the turn player's screen claims replenish and draw by itself), an end of turn the
- *    other browser sees, a reload that resumes the match from the log, and a concede: Victory
- *    and Defeat, both active locks cleared, both back in the lobby.
+ *    step (the turn player's screen claims replenish and draw by itself), the card back that one
+ *    of them made in the lobby, an end of turn the other browser sees, a reload that resumes the
+ *    match from the log, and a concede: Victory and Defeat, both active locks cleared, both back
+ *    in the lobby.
  * 2. Willow while you wait (this replaces mm's bridge-driven check and keeps its assertions on
  *    the connection holds): the queue keeps the page's connection while the player is in a
  *    Willow game; a pairing shows the banner there, and Join now opens the match. Leaving the
@@ -55,6 +56,8 @@ const OPEN_RULES = JSON.stringify({
 /** Where the Auth SDK keeps the signed-in user (firebase.ts uses the emulator's demo-key). */
 const AUTH_USER_KEY = 'firebase:authUser:demo-key:[DEFAULT]';
 const MATCH_HASH = /^#\/match\/([-0-9A-Za-z_]{20})$/;
+/** One of the maker's ready card backs (screens/lobby/SkinsPanel.ts). */
+const EMBER = '2cbe6';
 
 type Identity = { uid: string; name: string };
 type PresenceRow = { on?: boolean; st?: string; n?: string; at?: number } | null;
@@ -189,6 +192,13 @@ async function turnLabel(page: Page): Promise<'yours' | 'theirs' | null> {
   return null;
 }
 
+/** The card backs on the own deck and on the opponent's hand, as their codes; null is the game's own. */
+const cardBacks = (page: Page, base: string, skins: ReadonlyArray<string | null>) =>
+  page.evaluate(`import(${JSON.stringify(`${base}src/ui/skin.ts`)}).then(({ skinUrl }) => {
+    const skinOf = (img) => [...${JSON.stringify(skins)}, 'another one'].find((skin) => skin === 'another one' || skinUrl(skin) === img.getAttribute('src'));
+    return ['.deck-widget-img', '.opp-hand-cards .card-back img'].map((place) => [...new Set([...document.querySelectorAll(place)].map(skinOf))]);
+  })`);
+
 /** The log's lines as the game wrote them, the same for both players (each reads them in words of their own). */
 const logLines = (page: Page) =>
   page.$$eval('#game-log [data-line]', (lines) => lines.map((line) => line.getAttribute('data-line')));
@@ -201,6 +211,7 @@ async function clearTurnPopup(page: Page): Promise<void> {
 
 /** Settings, Concede, and yes to the game's question. */
 async function concede(page: Page): Promise<void> {
+  await atRest(page);
   await clearTurnPopup(page);
   await press(page, '#btn-settings');
   await press(page, '#btn-settings-concede');
@@ -287,6 +298,13 @@ describe.skipIf(!ENABLED)(`lobby to match in two browsers (${PROJECT}, productio
       expect(await text(b.page, `#lobby-players [data-uid="${alice.uid}"] .lobby-player-name-text`)).toBe(alice.name);
       expect(await presence(alice.uid)).toMatchObject({ on: true, n: alice.name, st: 'lobby' });
 
+      // Alice makes a card back of parts that are free for everybody; Bob keeps the game's own.
+      await press(a.page, '#lobby-tab-skins');
+      await press(a.page, '.skins-choice[title="Ember"]');
+      await press(a.page, '#btn-skin-use');
+      expect(await text(a.page, '#skins-note')).toBe('This is your card back now.');
+      await press(a.page, '#lobby-tab-play');
+
       // Play Online, then Cancel: the entry, the queue's connection hold and 'queue' go again.
       await press(a.page, '#btn-lobby-play');
       await until('alice searching', () => phase(a.page), (p) => p === 'searching');
@@ -359,6 +377,11 @@ describe.skipIf(!ENABLED)(`lobby to match in two browsers (${PROJECT}, productio
       expect(await text(b.page, '.wp-label-opp')).toBe(alice.name);
       expect(await logLines(a.page)).toEqual(await logLines(b.page));
 
+      // Alice's card back is on her deck, and Bob sees it on her hand.
+      const bothBacks = async () => [await cardBacks(a.page, base, [EMBER, null]), await cardBacks(b.page, base, [EMBER, null])];
+      expect([await rest(`matches/${mid}/setup/c/${alice.uid}/k`), await rest(`matches/${mid}/setup/c/${bob.uid}/k`)]).toEqual([EMBER, null]);
+      expect(await bothBacks()).toEqual([[[EMBER], [null]], [[null], [EMBER]]]);
+
       // The turn player ends the turn; the other browser sees it and claims its own replenish
       // and draw.
       await clearTurnPopup(firstPage);
@@ -382,6 +405,7 @@ describe.skipIf(!ENABLED)(`lobby to match in two browsers (${PROJECT}, productio
       await until('the reloaded board', () => turnLabel(firstPage), (label) => label === 'theirs');
       expect(await text(firstPage, '.wp-label-opp')).toBe(second === alice.uid ? alice.name : bob.name);
       expect(await logLines(a.page)).toEqual(await logLines(b.page));
+      expect(await bothBacks()).toEqual([[[EMBER], [null]], [[null], [EMBER]]]);
       expect(await holds(firstPage, base)).toBe(2);
 
       // The first player concedes: Defeat for them, Victory for the other. The winner confirms

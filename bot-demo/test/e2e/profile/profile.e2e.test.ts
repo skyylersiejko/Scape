@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vitest';
 import { GUEST_PICTURE_STORAGE_KEY } from '../../../src/net/auth.ts';
-import { achievementsPath, historyPath, isPicture, leaderboardPath, presencePath, profilePath, ratingPath, walletPath, winDaysPath } from '../../../src/net/contract.ts';
+import { achievementsPath, historyPath, isPicture, leaderboardPath, presencePath, profilePath, ratingPath, shopPath, walletPath, winDaysPath } from '../../../src/net/contract.ts';
 import { deleteUsers, verifyByMail } from '../../net/account-emulator.ts';
 import { resultsDir, saveFailureArtifacts } from '../lib/artifacts.ts';
 import { launchChrome, newE2EContext } from '../lib/browser.ts';
@@ -19,18 +19,20 @@ import { Namespace, assertConsole, hash, openLobby, pageModule, press, projectFr
  *    to an account, and lets the guest choose a picture: a being and the color of its frame. The
  *    others who are online get it, and it goes into the account that the guest makes in the app.
  *    The Achievements tab: all of them, with the one win against Willow that this browser knows of,
- *    and again the way to an account. That win goes into the account, too.
+ *    and again the way to an account. The Skins tab: a card back with the bug, which that win has
+ *    opened. The win goes into the account, and after it the card back.
  *    Then the pill: its SP, the first-win bonus, and how it follows a new wallet row at once. The
  *    tab again: the numbers, "ranked games only", the SP, the last 20 games by the server's time (a
  *    chosen match id pins nothing); another picture; opened again within the minute it reads
  *    nothing. What the ranked games have unlocked: the rows in the database, the three best on the
- *    card, the Achievements tab and its filter, the next one on the Play tab. An opponent's name in a game row opens that player's profile, a page; a name on the
- *    leaderboard does too, and going back to a profile within the minute reads nothing. A player
- *    that doesn't exist; no connection, then back.
+ *    card, the Achievements tab and its filter, the next one on the Play tab. A color for the card
+ *    back, bought with all the SP there are. An opponent's name in a game row opens that player's
+ *    profile, a page; a name on the leaderboard does too, and going back to a profile within the
+ *    minute reads nothing. A player that doesn't exist; no connection, then back.
  *
- * It measures what each view reads and what the pill's listener costs (the payload of the
+ * It measures what each view reads and what the listeners on the SP cost (the payload of the
  * database's frames), writes bytes.json, and takes screenshots into test-results/profile/, at
- * 1280x800 and 390x844 and for the own card at five more sizes, each after a check that nothing
+ * 1280x800 and 390x844 and for the lobby's tabs at five more sizes, each after a check that nothing
  * sticks out sideways, that buttons and links are at least 36 px high (44 on a touch screen: the
  * mobile suite) and that no text is under 12 px.
  *
@@ -55,7 +57,9 @@ const FIRST_KEY = '-'.repeat(20);
 /** Every window the own card is looked at in: a wide one, the smallest of the app, a phone on its side, small phones. */
 const ALL_SIZES: ReadonlyArray<readonly [number, number]> = [[1440, 900], [1280, 800], [960, 600], [844, 390], [390, 844], [360, 740], [320, 568]];
 /** The rows a profile is made of. */
-const PROFILE_ROWS = /^\/?(profiles|ratings|history|presence|wallet|ach)\//;
+const PROFILE_ROWS = /^\/?(profiles|ratings|history|presence|wallet|shop|ach)\//;
+/** Those that the player's SP are worked out from. */
+const SP_ROWS = /^\/?(wallet|shop)\//;
 
 /** What Chrome reports while the test has cut the network, and while the SDK finds its way back. */
 const NO_NETWORK: AllowRule[] = [
@@ -248,6 +252,9 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
   /** Each game as "result | opponent | how | change | rating | when". */
   const games = (page: Page) => page.$$eval('#pf-games tbody tr', (rows) => rows.map((row) =>
     ['.pf-result', '.pf-opponent', '.pf-why', '.pf-change', '.pf-after', 'time'].map((selector) => row.querySelector(selector)?.textContent ?? '').join(' | ')));
+  /** The card back in `place`, as its code; '' is the game's own. */
+  const cardBack = (page: Page, place: string) => page.locator(`${place} .skin`).first().getAttribute('data-skin');
+  const choose = async (page: Page, ...names: string[]) => { for (const name of names) await press(page, `.skins-choice[title="${name}"]`); };
   /** The achievements on the card. */
   const best = (page: Page) => page.locator('#pf-best .ach-best li').allTextContents();
   /** Each box of numbers as "its name: the number / the smaller one". */
@@ -289,11 +296,26 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
       await pageModule(page, new URL(url).pathname, 'src/net/achievements.ts', 'm.achievementsOfPage().beatWillow()');
       expect(await text(page, '#ach-sum')).toBe('1 of 20 unlocked');
       await shots(page, 'guest-achievements', '#lobby-achievements', { sizes: ALL_SIZES });
-      await press(page, '#lobby-tab-profile');
 
-      // The account keeps it, and the browser forgets the guest's.
+      // A card back with the bug, which that win has opened. Nobody else sees it before there is an account.
+      await press(page, '#lobby-tab-skins');
+      expect([await cardBack(page, '.skins-picture'), await page.locator('.skins .is-locked').count()]).toEqual(['', 19]); // 17 parts, and two that use one
+      await choose(page, 'Checks', 'Blue', 'Bug');
+      expect([await cardBack(page, '.skins-picture'), await cardBack(page, '.skins-hand'), await text(page, '.skins-hand-note')]).toEqual([
+        '241f3', '', 'Opponents see the original until you have an account.',
+      ]);
+      await choose(page, 'Dots');
+      expect([await text(page, '#skins-note'), await cardBack(page, '.skins-picture')]).toEqual(['Complete a ritual to unlock this.', '241f3']);
+      await shots(page, 'guest-skins', '#lobby-skins', { sizes: ALL_SIZES });
+      await press(page, '#btn-skin-use');
+      expect(await text(page, '#skins-note')).toBe('This is your card back now.');
+      await press(page, '#lobby-tab-profile');
+      expect([await cardBack(page, '#pf-skin'), await text(page, '#pf-skin .lobby-tile-title')]).toEqual(['241f3', 'Checks and Bug']);
+
+      // The account keeps them all, and the browser forgets the guest's picture.
       await becomeAccount(me, 'Rowan', '#btn-profile-account');
       expect([(await ns.rest<{ i?: string }>(profilePath(me.uid))).i, await kept()]).toEqual(['e5', '']); // '' is none
+      await until('the card back in the profile', () => ns.rest<{ s?: string }>(profilePath(me.uid)), (row) => row.s === '241f3', 15_000);
       expect(await page.locator('#lobby-account').isHidden(), 'a complete account needs no box').toBe(true);
 
       // Ranked games as the apply leaves them. Rowan's 25, newest first: won but every fourth, against
@@ -331,11 +353,11 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
         [`${leaderboardPath(SEASON)}/${me.uid}`]: { r: 1312, n: 'Rowan' },
       }));
 
-      // The pill: the account's SP, with one listener on its own wallet; then a ranked win, at once.
+      // The pill: the account's SP, with one listener on the wallet and one on what was bought; then a ranked win, at once.
       await until('the pill', () => text(page, '#lobby-sp-pill'), (now2) => now2 === '160 SP', 30_000);
       expect([await text(page, '#lobby-sp-bonus'), await page.locator('#lobby-first-win').isVisible()]).toEqual(['First win today: +30 SP', true]);
-      expect(listens(frames, 0, /^\/?wallet\//).paths).toEqual([`/${walletPath(me.uid)}`]);
-      bytes['the pill: its listener and the first answer'] = listens(frames, 0, /^\/?wallet\//);
+      expect(listens(frames, 0, SP_ROWS).paths).toEqual([`/${walletPath(me.uid)}`, `/${shopPath(me.uid)}`]);
+      bytes['the SP: the listeners and their first answers'] = listens(frames, 0, SP_ROWS);
       await shots(page, 'first-win', '#lobby-first-win');
       const days = () => ns.rest<{ n: number; d: number } | null>(winDaysPath(me.uid));
       expect(await until('the first day with a win', days, (row) => row !== null)).toEqual({ n: 1, d: today - 1 });
@@ -343,7 +365,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
       await ns.rest(walletPath(me.uid), 'PUT', JSON.stringify({ sp: 200, fw: today, m: FIRST_KEY }));
       await until('the pill after a win', () => text(page, '#lobby-sp-pill'), (now2) => now2 === '200 SP');
       expect(await text(page, '#lobby-sp-bonus')).toBe('Bonus collected, back at 12:00 AM tomorrow'); // the browser runs in UTC
-      bytes['the pill: a ranked win'] = listens(frames, win, /^\/?wallet\//);
+      bytes['the SP: a ranked win'] = listens(frames, win, SP_ROWS);
       await shots(page, 'first-win-collected', '#lobby-first-win');
 
       // The own card: read once with single gets, and nothing to listen to.
@@ -388,8 +410,10 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
       await press(page, '#btn-pf-achievements');
       expect([await page.locator('#lobby-tab-achievements').getAttribute('aria-selected'), await text(page, '#ach-sum')]).toEqual(['true', '6 of 20 unlocked']);
       expect(await page.locator('.ach-guest').isVisible(), 'an account needs no box').toBe(false);
-      const badge = (id: string) => page.locator(`.ach-badge[data-achievement="${id}"] .ach-state`).textContent();
-      expect([await badge('win10'), await badge('win50'), await badge('run5'), await badge('roads')]).toEqual([expect.stringMatching(/^Unlocked /), '19 of 50', '3 of 5', '0 of 5']);
+      const badge = (id: string) => page.locator(`.ach-badge[data-achievement="${id}"] .ach-state`).allTextContents(); // the state, and the part of a card back that it opens
+      expect([await badge('win10'), await badge('win50'), await badge('run5'), await badge('roads')]).toEqual([
+        [expect.stringMatching(/^Unlocked /)], ['19 of 50'], ['3 of 5', 'Pattern: Zigzag'], ['0 of 5', 'Emblem: Eye'],
+      ]);
       await shots(page, 'achievements', '#lobby-achievements', { sizes: ALL_SIZES });
       await press(page, '#btn-ach-unlocked');
       expect(await badges()).toEqual(['First steps', 'First blood', 'Ten wins', 'On a roll', 'Settled', 'Willow bows']);
@@ -412,6 +436,22 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
       await press(page, '#btn-pf-picture');
       expect(await page.locator('#pf-picker').isHidden(), 'Done closes the choice').toBe(true);
 
+      // A color for 200 SP, which is all there is: the first press says so, the second one buys it.
+      await press(page, '#lobby-tab-skins');
+      await choose(page, 'Bone');
+      expect(await text(page, '#skins-note')).toBe('This color costs 200 SP. You have 200. Click it again to buy it.');
+      await sleep(700); // sooner it would count as a double click
+      await choose(page, 'Bone');
+      await until('the purchase', () => text(page, '#skins-note'), (now2) => now2 === 'Bone is yours.');
+      expect([await ns.rest(shopPath(me.uid)), await text(page, '#lobby-sp-pill'), await cardBack(page, '.skins-picture')]).toEqual([{ bone: 200 }, '0 SP', '2g1f3']);
+      await press(page, '#btn-skin-use');
+      await until('the card back in the profile', () => ns.rest<{ s?: string }>(profilePath(me.uid)), (row) => row.s === '2g1f3');
+      await choose(page, 'Ink');
+      expect(await text(page, '#skins-note')).toBe('This color costs 200 SP. You have 0.');
+      await shots(page, 'skins', '#lobby-skins', { sizes: ALL_SIZES });
+      await press(page, '#lobby-tab-profile');
+      expect([await cardBack(page, '#pf-skin'), await text(page, '#pf-sp-total')]).toEqual(['2g1f3', '0 SP']);
+
       // Away to Play and back within the minute: what the page has, with no read.
       const back = frames.length;
       await press(page, '#lobby-tab-play');
@@ -430,7 +470,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
         'Rating: 1480 / Best: 1502', 'Won and lost: 20 and 11 / 31 ranked games', 'Win rate: 65%', 'Best streak: 6 wins / Now: lost the last game',
       ]);
       expect(await best(page)).toEqual(['Expert', 'Unstoppable', 'Ten wins']);
-      for (const part of ['#pf-sp', '#btn-pf-picture', '#btn-pf-account', '#btn-pf-achievements']) expect(await page.locator(part).count(), part).toBe(0); // the own card only
+      for (const part of ['#pf-sp', '#pf-skin', '#btn-pf-picture', '#btn-pf-account', '#btn-pf-achievements']) expect(await page.locator(part).count(), part).toBe(0); // the own card only
       expect(await games(page)).toEqual([expect.stringMatching(/^Lost \| Rowan \| Conceded \| −16 \| 1480 \| 3\d min ago$/)]);
       expect((await pictures(page))[0]).toBe('b3');
       const annReads = reads(frames, other, PROFILE_ROWS);

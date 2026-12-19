@@ -16,7 +16,7 @@ import { deleteUsers, verifyByMail } from '../../net/account-emulator.ts';
 import { resultsDir } from '../lib/artifacts.ts';
 import { launchChrome } from '../lib/browser.ts';
 import {
-  DB_HOST, NO_CONTEST_WARNING, Namespace, assertConsole, lobbyPhase, matchRoute, matchView, noContestShown, openLobby,
+  DB_HOST, NO_CONTEST_WARNING, Namespace, assertConsole, atRest, lobbyPhase, matchRoute, matchView, noContestShown, openLobby,
   pageLimits, pickAncients, press, projectFromEnv, reopen, suiteEnabled, text, until, views, winTitle, withPlayers,
   type Player,
 } from '../mp/harness.ts';
@@ -175,6 +175,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'e2e'))(`ranked results in two browsers (
 
   /** Settings, Concede, and yes to the game's question (the turn popup closed first: it covers the board). */
   async function concede(page: Page): Promise<void> {
+    await atRest(page);
     if (await page.$('#btn-turn-popup-okay')) await press(page, '#btn-turn-popup-okay').catch(() => {});
     await page.waitForSelector('#turn-popup-overlay', { state: 'detached', timeout: 10_000 });
     await press(page, '#btn-settings');

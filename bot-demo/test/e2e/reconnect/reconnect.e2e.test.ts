@@ -9,8 +9,8 @@ import type { AllowRule } from '../lib/console.ts';
 import { BOT_DEMO_DIR, E2E_DIST_DIR, VITE_CONFIG_FILE } from '../lib/paths.ts';
 import { waitForHttpOk } from '../lib/server.ts';
 import {
-  DB_HOST, Namespace, assertConsole, lobbyPhase, matchRoute, matchView, openLobby, pageModule, press, projectFromEnv, reopen, sleep,
-  startMatch, suiteEnabled, text, until, views, withPlayers, type Player,
+  DB_HOST, Namespace, assertConsole, atRest, lobbyPhase, matchRoute, matchView, openLobby, pageModule, press, projectFromEnv, reopen,
+  sleep, startMatch, suiteEnabled, text, until, views, withPlayers, type Player,
 } from '../mp/harness.ts';
 import { isPatched, patchMainPlugin } from './main-patch.ts';
 
@@ -189,6 +189,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`reconnecting in real brow
 
   /** Settings, Concede, and yes to the question. */
   async function concede(page: Page): Promise<void> {
+    await atRest(page);
     if (await page.$('#btn-turn-popup-okay')) await press(page, '#btn-turn-popup-okay').catch(() => {});
     await page.waitForSelector('#turn-popup-overlay', { state: 'detached', timeout: 10_000 });
     await press(page, '#btn-settings');

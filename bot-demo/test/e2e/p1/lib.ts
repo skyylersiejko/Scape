@@ -23,7 +23,7 @@ import type { Device } from '../mobile/devices.ts';
 import { devicePlayer } from '../mobile/players.ts';
 import { PROBE_SCRIPT, decideOnline, finalBlowShown, snapshot, stateKey } from '../mp/duel.ts';
 import {
-  AUTH_USER_KEY, Namespace, lobbyPhase, matchRoute, matchView, openLobbyPart, openOwnAccount, press, projectFromEnv, reopen, sleep, suiteEnabled,
+  AUTH_USER_KEY, Namespace, atRest, lobbyPhase, matchRoute, matchView, openLobbyPart, openOwnAccount, press, projectFromEnv, reopen, sleep, suiteEnabled,
   text, until, type Player,
 } from '../mp/harness.ts';
 import { rebuild } from '../mp/replay.ts';
@@ -329,6 +329,7 @@ export async function pick(one: Player, two: Player, picks: [string, string]): P
 /** Settings, Concede, and yes to the game's question (the turn popup closed first: it covers the board). */
 export async function concede(player: Player): Promise<void> {
   const { page } = player;
+  await atRest(page);
   if (await page.$('#btn-turn-popup-okay')) await pressAs(player, '#btn-turn-popup-okay').catch(() => {});
   await page.waitForSelector('#turn-popup-overlay', { state: 'detached', timeout: 10_000 });
   await pressAs(player, '#btn-settings');
