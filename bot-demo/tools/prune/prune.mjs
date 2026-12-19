@@ -26,10 +26,10 @@
 // login, so no test and no other tool can reach it by accident:
 //   <access token of your own Google login> | node tools/prune/prune.mjs --live --database-url https://… [--apply]
 // The token is read from stdin, never from the command line (OPERATIONS.md, "Pruning").
-import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { DAY_MS, HOLDS, HOLD_TEXT, KEEP_DAYS } from './lib/decide.mjs';
-import { emulatorDatabase, liveDatabase } from './lib/db.mjs';
+import { emulatorDatabase } from './lib/db.mjs';
+import { liveOptions } from './lib/live.mjs';
 import { prune } from './lib/run.mjs';
 
 export const USAGE = 'usage: node tools/prune/prune.mjs [--apply] [--days <n>=14] [--max <n>] [--exact] [--list] '
@@ -101,40 +101,11 @@ export function describe(s, o) {
   return lines.join('\n');
 }
 
-function readStdin() {
-  if (process.stdin.isTTY) return '';
-  try {
-    return readFileSync(0, 'utf8').trim();
-  } catch {
-    return '';
-  }
-}
-
-/** The owner's run on the real project: --live, --database-url and a token on stdin. */
-function liveOptions(args) {
-  const rest = [];
-  let url = '';
-  for (let i = 0; i < args.length; i += 1) {
-    if (args[i] === '--live') continue;
-    if (args[i] === '--database-url') {
-      url = args[++i] ?? '';
-      continue;
-    }
-    if (args[i] === '--project' || args[i] === '--emulator') throw new Error(`${args[i]} is for the emulator; --live takes --database-url`);
-    rest.push(args[i]);
-  }
-  if (!url) throw new Error('--live needs --database-url https://… (the address of your database)');
-  const o = parseArgs(rest);
-  const token = readStdin();
-  if (!token) throw new Error('--live reads an access token of your own login from stdin, and none came (OPERATIONS.md, "Pruning")');
-  return { o, db: liveDatabase({ url, token }) };
-}
-
 export async function main(args, env = process.env) {
   let o;
   let db;
   try {
-    if (args.includes('--live')) ({ o, db } = liveOptions(args));
+    if (args.includes('--live')) ({ o, db } = liveOptions(args, (rest) => parseArgs(rest)));
     else {
       o = parseArgs(args, env);
       db = emulatorDatabase({ host: o.emulator, project: o.project });

@@ -3,7 +3,10 @@
 // stamps, each "never" a case of its own; a dry run that writes nothing; runs stopped in the
 // middle and started again; the command line itself; and, under the rules, players who find
 // their history where it was and a lock on a deleted match that they can clear, and a report
-// about a player that keeps its match until it is closed (review quota Q5).
+// about a player that keeps its match until it is closed (review quota Q5). Beside it, the sweep
+// of lobby presence rows (tools/prune/sweep.mjs, review quota Q3): a row left online by a client
+// that never armed its handler goes offline, and a player who is really online turns its own
+// row back on at once.
 //
 // Skipped unless FIREBASE_DATABASE_EMULATOR_HOST is set, e.g. from bot-demo/:
 //   PRUNE_PROJECT_ID=demo-scape-<you>-prune FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9100 \
@@ -18,10 +21,13 @@ import { deleteApp, initializeApp, type FirebaseApp } from 'firebase/app';
 import * as database from 'firebase/database';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { actionKey, utcDay } from '../../src/net/contract';
+import type { FirebaseClient } from '../../src/net/firebase';
+import { ONLINE_QUERY_LIMIT, startPresence } from '../../src/net/presence';
 import { reportUpdate } from '../../src/net/social-contract';
 import { jsonBytes } from '../../tools/prune/lib/decide.mjs';
 import { emulatorDatabase } from '../../tools/prune/lib/db.mjs';
 import { prune } from '../../tools/prune/lib/run.mjs';
+import { sweep } from '../../tools/prune/lib/sweep.mjs';
 
 const DB_HOST = process.env.FIREBASE_DATABASE_EMULATOR_HOST ?? '';
 const PROJECT_ID = process.env.PRUNE_PROJECT_ID || 'demo-scape-prune';
@@ -33,6 +39,7 @@ const RULES = readFileSync(new URL('../../../database.rules.json', import.meta.u
 const TEST_CONFIG = JSON.parse(readFileSync(new URL('../../tools/config/config.test.json', import.meta.url), 'utf8'));
 const OPEN_RULES = JSON.stringify({ rules: { '.read': true, '.write': true } });
 const DAY = 86_400_000;
+const HOUR = 3_600_000;
 const OLD = 20;
 
 /** Owner access to this suite's namespace (rules bypassed): seeding and checks. */
@@ -199,6 +206,15 @@ async function besides(): Promise<Record<string, unknown>> {
 
 async function sizeOf(mid: string): Promise<number> {
   return jsonBytes(await rest(`matches/${mid}`)) + jsonBytes(await rest(`mchat/${mid}`));
+}
+
+/** Waits until `check` holds, asking every 50 ms. */
+async function until(what: string, check: () => Promise<boolean> | boolean, ms = 10_000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!(await check())) {
+    if (Date.now() > end) throw new Error(`timed out waiting until ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
 }
 
 // ── The suite ───────────────────────────────────────────────────────────────
@@ -446,6 +462,143 @@ describe.skipIf(!DB_HOST)(`the prune command on the emulator (${PROJECT_ID}, rea
       // Only now is there nothing left to check a new report against.
       await new Promise((resolve) => setTimeout(resolve, TEST_CONFIG.limits.repMs + 200));
       await expect(fileReport(alice, A, B)).rejects.toThrow(/permission/i);
+    });
+  });
+
+  describe('the presence sweep beside the prune (review quota Q3)', () => {
+    /** Who is online, as a player's lobby list reads it through the rules. */
+    async function lobby(d: database.Database): Promise<string[]> {
+      const q = database.query(database.ref(d, 'presence'), database.orderByChild('on'), database.equalTo(true), database.limitToFirst(ONLINE_QUERY_LIMIT));
+      return Object.keys((await database.get(q)).val() ?? {}).sort();
+    }
+
+    it('sets offline only the rows that have said online for 12 hours or more, and writes only on and at', async () => {
+      await rest('', 'DELETE');
+      const now = Date.now();
+      const rows = {
+        ghostGuest: { on: true, at: now - 3 * DAY, n: 'Guest-1234', st: 'lobby' },
+        ghostUser: { on: true, at: now - 12 * HOUR - 60_000, n: 'Bobby', st: 'queue' },
+        fresh: { on: true, at: now - 11 * HOUR, n: 'Guest-5678', st: 'match' },
+        offline: { on: false, at: now - 3 * DAY, n: 'Guest-9999', st: 'lobby' },
+        fragment: { on: false, at: now - 3 * DAY },
+      };
+      await rest('', 'PATCH', { presence: rows, [`profiles/${B}`]: { n: 'Bobby', k: 'bobby', at: now - 3 * DAY } });
+      const before = await rest('');
+
+      const dry = await sweep(db);
+      expect(dry).toMatchObject({ online: 3, stale: 2, oldest: expect.any(Number), swept: 0, stoppedBy: null });
+      expect(dry.oldest).toBeGreaterThanOrEqual(3 * DAY);
+      expect(await rest('')).toEqual(before);
+
+      const t = Date.now();
+      const s = await sweep(db, { apply: true });
+      expect(s).toMatchObject({ online: 3, stale: 2, swept: 2, stoppedBy: null });
+      const after = await rest('presence');
+      for (const uid of ['ghostGuest', 'ghostUser'] as const) {
+        // The name and the status stay; `at` is the server's time of the sweep.
+        expect(after[uid], uid).toEqual({ ...rows[uid], on: false, at: expect.any(Number) });
+        expect(after[uid].at, uid).toBeGreaterThanOrEqual(t - 1000);
+      }
+      for (const uid of ['fresh', 'offline', 'fragment'] as const) expect(after[uid], uid).toEqual(rows[uid]);
+      expect(await rest(`profiles/${B}`)).toEqual(before.profiles[B]);
+      expect(await sweep(db, { apply: true })).toMatchObject({ online: 1, stale: 0, swept: 0 });
+    });
+
+    it('a row a script left online without its handler goes offline for good; a player who is really online turns its own row back on', async () => {
+      await rest('', 'DELETE');
+      // The ghost: a guest writes its row online through the rules without arming onDisconnect, and leaves.
+      const G = 'opsGhost03';
+      const ghost = player(G);
+      await database.set(database.ref(ghost, `presence/${G}`), { on: true, at: database.serverTimestamp(), n: 'Guest-4321', st: 'lobby' });
+      database.goOffline(ghost);
+      expect(await rest(`presence/${G}`)).toMatchObject({ on: true, n: 'Guest-4321' });
+
+      // The honest player: the app's own presence, connected, its handler armed.
+      const H = 'opsHonest04';
+      const honest = player(H);
+      const errors: unknown[] = [];
+      const presence = startPresence({ db: honest, sdk: { database } } as unknown as FirebaseClient, { uid: H, name: 'Guest-1234', onError: (e) => errors.push(e) });
+      await until('the player is connected', () => presence.isConnected());
+      await presence.setStatus('lobby'); // resolves once its row is written
+      expect(await rest(`presence/${H}`)).toMatchObject({ on: true, n: 'Guest-1234', st: 'lobby' });
+      expect(await lobby(honest)).toEqual([G, H]);
+      const seen: unknown[] = [];
+      const off = database.onValue(database.ref(honest, `presence/${H}/on`), (snap) => void seen.push(snap.val()));
+      await until('the listener has the row', () => seen.length > 0);
+
+      // Neither row is 12 hours old yet: judge them as the sweep would 13 hours from now.
+      const t = Date.now();
+      const s = await sweep(db, { apply: true, now: t + 13 * HOUR });
+      expect(s).toMatchObject({ online: 2, stale: 2, swept: 2 });
+      await until('the player turns its row back on', async () => (await rest(`presence/${H}`))?.on === true);
+      const healed = await rest(`presence/${H}`);
+      expect(healed).toEqual({ on: true, at: expect.any(Number), n: 'Guest-1234', st: 'lobby' });
+      expect(healed.at).toBeGreaterThanOrEqual(t - 1000);
+      // It was offline in between, as the player's own client saw it.
+      expect(seen[0]).toBe(true);
+      expect(seen).toContain(false);
+      expect(seen.at(-1)).toBe(true);
+      expect(await rest(`presence/${G}`)).toEqual({ on: false, at: expect.any(Number), n: 'Guest-4321', st: 'lobby' });
+      expect(await lobby(honest)).toEqual([H]);
+      expect(errors).toEqual([]);
+
+      off();
+      await presence.stop();
+      expect(await rest(`presence/${H}`)).toMatchObject({ on: false, n: 'Guest-1234' });
+    });
+
+    describe('its command line', () => {
+      const cli = (...args: string[]) => {
+        const r = spawnSync(process.execPath, ['tools/prune/sweep.mjs', '--project', PROJECT_ID, '--emulator', DB_HOST, ...args], {
+          cwd: BOT_DEMO, encoding: 'utf8', timeout: 60_000, env: { ...process.env, FIREBASE_DATABASE_EMULATOR_HOST: '' },
+        });
+        return { code: r.status, out: r.stdout.trim().split('\n'), err: r.stderr };
+      };
+
+      it('says what it would set offline and writes nothing; then sets it offline', async () => {
+        await rest('', 'DELETE');
+        const now = Date.now();
+        await rest('presence', 'PUT', {
+          ghostCli: { on: true, at: now - 2 * DAY, n: 'Guest-1111', st: 'lobby' },
+          freshCli: { on: true, at: now - HOUR, n: 'Guest-2222', st: 'lobby' },
+        });
+        const dry = cli('--list');
+        expect(dry.code, dry.err).toBe(0);
+        expect(dry.out).toEqual([
+          `Scape sweep: the emulator at ${DB_HOST}, namespace ${NS}. Dry run: nothing is written.`,
+          'would set offline ghostCli: 48 hours',
+          'Would set 1 row offline that says online for 12 hours or more (the oldest 48 hours).',
+          'Found 2 rows that say online.',
+          'Nothing was written. Add --apply to set them offline.',
+        ]);
+        expect(await rest('presence/ghostCli/on')).toBe(true);
+
+        const apply = cli('--apply', '--list');
+        expect(apply.code, apply.err).toBe(0);
+        expect(apply.out).toEqual([
+          `Scape sweep: the emulator at ${DB_HOST}, namespace ${NS}. Writing.`,
+          'set offline ghostCli: 48 hours',
+          'Set 1 of 1 row offline that said online for 12 hours or more (the oldest 48 hours).',
+          'Found 2 rows that say online.',
+        ]);
+        expect(await rest('presence')).toEqual({
+          ghostCli: { on: false, at: expect.any(Number), n: 'Guest-1111', st: 'lobby' },
+          freshCli: { on: true, at: now - HOUR, n: 'Guest-2222', st: 'lobby' },
+        });
+      });
+
+      it('refuses a project that is not an emulator one, a host that is not this machine, and an unknown option', () => {
+        const run = (...args: string[]) => spawnSync(process.execPath, ['tools/prune/sweep.mjs', ...args], { cwd: BOT_DEMO, encoding: 'utf8' });
+        const real = run('--project', 'scape-123', '--emulator', DB_HOST);
+        expect(real.status).toBe(2);
+        expect(real.stderr).toMatch(/an emulator project starts with demo-/);
+        const far = run('--emulator', '192.0.2.1:9100');
+        expect(far.status).toBe(2);
+        expect(far.stderr).toMatch(/on this machine/);
+        const odd = run('--hours', '1', '--emulator', DB_HOST);
+        expect(odd.status).toBe(2);
+        expect(odd.stderr).toMatch(/unknown option --hours\nusage: node tools\/prune\/sweep\.mjs/);
+      });
     });
   });
 

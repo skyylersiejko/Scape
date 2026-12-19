@@ -1,13 +1,15 @@
-// The prune command's way to the database: the REST API with owner rights, so the security
-// rules don't apply. Two kinds, and nothing else:
+// The way of the prune, and of the sweep beside it, to the database: the REST API with owner
+// rights, so the security rules don't apply. Two kinds, and nothing else:
 //
 //   emulatorDatabase()  the local emulator (the default). Only a loopback host and only a
 //                       demo- project: it can never reach a real database.
-//   liveDatabase()      the real project, for its owner. Only prune.mjs --live builds it, with
-//                       a database URL and an access token from the owner's own login, both
-//                       given on the command line's terms (prune.mjs). No test uses it.
+//   liveDatabase()      the real project, for its owner. Only --live builds it (lib/live.mjs, for
+//                       prune.mjs and sweep.mjs), with a database URL and an access token from
+//                       the owner's own login, both given on the command line's terms. No test
+//                       uses it.
 //
-// Both answer get(path, {shallow}) and remove(paths). Plain Node 24, no dependencies.
+// Both answer get(path, {shallow, query}), remove(paths) and update(values). Plain Node 24, no
+// dependencies.
 
 const LOOPBACK_HOST_RE = /^(127\.0\.0\.1|localhost|\[::1\]):[0-9]{1,5}$/;
 /** An emulator project: demo- ids can't name a real project. */
@@ -18,8 +20,11 @@ const ATTEMPTS = 3;
  * @typedef {object} Database
  * @property {string} label Where it points, for the output.
  * @property {boolean} live Whether it is the real project.
- * @property {(path: string, opts?: { shallow?: boolean }) => Promise<any>} get
+ * @property {(path: string, opts?: { shallow?: boolean, query?: Record<string, string> }) => Promise<any>} get
+ *   query: REST query parameters, values as the REST API wants them (orderBy: '"on"', equalTo: 'true').
  * @property {(paths: string[]) => Promise<void>} remove Deletes every path in one update: all or nothing.
+ * @property {(values: Record<string, unknown>) => Promise<void>} update Writes every path in one update: all
+ *   or nothing. A value { '.sv': 'timestamp' } becomes the server's time.
  */
 
 /**
@@ -41,7 +46,7 @@ export function emulatorDatabase({ host, project }) {
 }
 
 /**
- * The real database, with the owner's access token. Only prune.mjs --live calls this.
+ * The real database, with the owner's access token. Only --live calls this (lib/live.mjs).
  * @param {{ url: string, token: string }} where
  * @returns {Database}
  */
@@ -61,7 +66,8 @@ export function liveDatabase({ url, token }) {
 function restDatabase({ base, params, auth, label, live }) {
   async function call(method, path, query, body) {
     const url = new URL(`${base}/${path}.json`);
-    for (const [k, v] of Object.entries({ ...params, ...query })) url.searchParams.set(k, v);
+    // The database's own parameters (the emulator's namespace) come last: no query replaces them.
+    for (const [k, v] of Object.entries({ ...query, ...params })) url.searchParams.set(k, v);
     for (let attempt = 1; ; attempt += 1) {
       let res;
       try {
@@ -85,10 +91,13 @@ function restDatabase({ base, params, auth, label, live }) {
   return {
     label,
     live,
-    get: (path, { shallow = false } = {}) => call('GET', path, shallow ? { shallow: 'true' } : {}),
+    get: (path, { shallow = false, query = {} } = {}) => call('GET', path, { ...query, ...(shallow ? { shallow: 'true' } : {}) }),
     remove: async (paths) => {
       const body = JSON.stringify(Object.fromEntries(paths.map((p) => [p, null])));
       await call('PATCH', '', { print: 'silent' }, body);
+    },
+    update: async (values) => {
+      await call('PATCH', '', { print: 'silent' }, JSON.stringify(values));
     },
   };
 }
