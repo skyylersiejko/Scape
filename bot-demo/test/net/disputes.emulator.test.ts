@@ -308,6 +308,28 @@ describe.skipIf(!DB_HOST)(`disputes, reviews and rulings on the emulators (${PRO
     expect(await ruleMatch(ctxOf(carol), { mid, w: alice.uid })).toMatchObject({ ok: false, text: DISPUTES_TEXT.ruledAlready });
   });
 
+  it("an admin's own ranked match: the no contest on the other player's dispute goes through; a winner, or a dispute of its own, waits for another admin (review ranked R3)", async () => {
+    await rest(`admins/${bob.uid}`, 'PUT', true);
+    try {
+      const first = await rankedMatch();
+      expect(await disputeMatch(alice.client, { mid: first.mid, meta: first.meta, seq: 0, why: 'reveal' }, optionsOf(alice))).toBe('disputed');
+      expect(await ruleMatch(ctxOf(bob), { mid: first.mid, w: bob.uid, names: names() })).toMatchObject({ ok: false, text: DISPUTES_TEXT.own });
+      expect(await ruleMatch(ctxOf(bob), { mid: first.mid, w: '' })).toEqual({ ok: true, text: DISPUTES_TEXT.upheld, applied: false });
+      expect((await readMatch(first.mid)).result!.ruling).toMatchObject({ w: '', by: bob.uid });
+      // Its own count names the match it ruled on, as the rules ask of an admin's own row.
+      expect(await rest(`rk/dz/${bob.uid}`)).toMatchObject({ n: 0, m: first.mid });
+      expect(await rest(`rk/dz/${alice.uid}`)).toMatchObject({ n: 0 });
+
+      const second = await rankedMatch();
+      expect(await disputeMatch(bob.client, { mid: second.mid, meta: second.meta, seq: 0, why: 'reveal' }, optionsOf(bob))).toBe('disputed');
+      expect(await ruleMatch(ctxOf(bob), { mid: second.mid, w: '' })).toMatchObject({ ok: false, text: DISPUTES_TEXT.ownDisputed });
+      expect((await readMatch(second.mid)).result!.ruling).toBeUndefined();
+      expect(await ruleMatch(ctxOf(carol), { mid: second.mid, w: '' })).toEqual({ ok: true, text: DISPUTES_TEXT.upheld, applied: false });
+    } finally {
+      await rest(`admins/${bob.uid}`, 'DELETE');
+    }
+  });
+
   it('a pair marker that names another match stays: the ruling of this one goes through', async () => {
     const { mid, meta } = await rankedMatch();
     expect(await disputeMatch(alice.client, { mid, meta, seq: 0, why: 'reveal' }, optionsOf(alice))).toBe('disputed');

@@ -364,7 +364,7 @@ Signed in means any user, guests included. A single read is one key, never the l
 - `history/{uid}`: signed in, as `orderByChild('at').limitToLast(n)`, `n ≤ HISTORY_QUERY_MAX` (50) (`.indexOn: ["at"]`), and single rows.
 - `lb/{season}`: signed in, as `orderByChild('r').limitToLast(n)`, `n ≤ LB_QUERY_MAX` (100) (`.indexOn: ["r"]`). The highest rating comes last.
 - `rk/pp/{x}/{y}`: the two players. `rk/pair/{x}/{y}` and `rk/pz/{x}/{y}`: the two players and admins (who need the pair counts to apply a game they ruled). `rk/dz/{uid}`: the owner and admins.
-- `mod/disputes`: admins, as `orderByChild('at').limitToLast(n)`, `n ≤ DISPUTES_QUERY_MAX` (100) (`.indexOn: ["at"]`); a single record also by the player who wrote it.
+- `mod/disputes`: admins, as `orderByChild('at').limitToLast(n)`, `n ≤ DISPUTES_QUERY_MAX` (100), with or without `endAt` (the Disputes tab pages back with `endAt(at, key)`) (`.indexOn: ["at"]`); a single record also by the player who wrote it.
 - `config`: everyone, signed in or not. `admins/{uid}` and `mods/{uid}`: that user; admins also read `mods`.
 - Chat, friends and moderation: SOCIAL.md.
 - Everything else: denied.
