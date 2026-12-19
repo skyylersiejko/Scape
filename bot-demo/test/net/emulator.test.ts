@@ -18,7 +18,7 @@ import {
 } from '../../src/net/firebase';
 import { ensureGuest, isGuestName, type OnlineIdentity } from '../../src/net/auth';
 import { isServerTimeKnown, serverNow, serverTimeOffset, watchServerTime } from '../../src/net/serverTime';
-import { startPresence, subscribeOnline, type OnlineSnapshot, type PresenceHandle } from '../../src/net/presence';
+import { PRESENCE_GAP_MS, startPresence, subscribeOnline, type OnlineSnapshot, type OwnPresence } from '../../src/net/presence';
 import { memoryStore } from './fakes';
 
 const DB_HOST = process.env.FIREBASE_DATABASE_EMULATOR_HOST;
@@ -58,8 +58,8 @@ describe.skipIf(!DB_HOST)(`net layer on the emulators (${PROJECT_ID})`, () => {
   let b: FirebaseClient;
   let me: OnlineIdentity;
   let other: OnlineIdentity;
-  let presenceA: PresenceHandle;
-  let presenceB: PresenceHandle;
+  let presenceA: OwnPresence;
+  let presenceB: OwnPresence;
   let latest: OnlineSnapshot | null = null;
   let snapshots = 0;
   let unsubscribe: () => void = () => {};
@@ -199,4 +199,20 @@ describe.skipIf(!DB_HOST)(`net layer on the emulators (${PROJECT_ID})`, () => {
     await new Promise((r) => setTimeout(r, 500));
     expect(snapshots).toBe(seen);
   });
+
+  it('quiet() writes no online row any more, and the end of the connection still marks the player offline', async () => {
+    const stored = await until('B in a match', () => row(other.uid), (r) => r?.st === 'match');
+    await new Promise((r) => setTimeout(r, PRESENCE_GAP_MS + 200)); // the next change would go out at once
+    presenceB.quiet();
+    await presenceB.setStatus('lobby');
+    await new Promise((r) => setTimeout(r, 500));
+    expect(await row(other.uid)).toEqual(stored);
+
+    b.sdk.database.goOffline(b.db);
+    await until('B offline', () => row(other.uid), (r) => r?.on === false);
+    b.sdk.database.goOnline(b.db);
+    await until('B connected again', () => presenceB.isConnected(), Boolean);
+    await new Promise((r) => setTimeout(r, PRESENCE_GAP_MS + 500));
+    expect(await row(other.uid)).toMatchObject({ on: false, st: 'match' });
+  }, 20_000); // it waits out the gap twice
 });

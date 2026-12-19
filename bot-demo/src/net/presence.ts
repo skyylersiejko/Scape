@@ -16,7 +16,8 @@
 //
 // Tabs of one browser share a uid. When one tab disconnects, its onDisconnect marks the
 // shared row offline; any tab that is still connected sees that on its own row and
-// writes it back online.
+// writes it back online. A tab that another one has taken over from writes it no more
+// (quiet), and leaves without a word once that one has arrived (handOver; tabLock.ts).
 //
 // The lobby reads who is online with the bounded query D2 allows:
 // orderByChild('on').equalTo(true).limitToFirst(<= 200).
@@ -101,6 +102,14 @@ export interface OwnPresence extends PresenceHandle {
    */
   setName(name: string): Promise<void>;
   /**
+   * Another tab of this browser goes on as the same player (tabLock.ts): this page writes no more
+   * online rows. Not for a status or a name, which resolve at once from now on, not after a
+   * reconnect, and not when the row is marked offline. Its onDisconnect handler stays armed, so if
+   * the other tab never arrives, the end of this connection still marks the player offline.
+   * handOver() and stop() work as before.
+   */
+  quiet(): void;
+  /**
    * Stops like stop(), but leaves the row as it is: another tab of this browser goes on as the
    * same player and has announced them already (tabLock.ts). Resolves once the server has dropped
    * this connection's onDisconnect handler. Only then may the connection close, or the server
@@ -154,6 +163,8 @@ function createPresence(client: FirebaseClient, options: PresenceOptions): OwnPr
   let status: PresenceStatus = options.status ?? 'lobby';
   let connected = false;
   let stopped = false;
+  /** Another tab goes on as this player: no more online rows from here (quiet). */
+  let quieted = false;
   let announced = false;
   // Bumped on every connect. A request that was in flight when the connection dropped
   // may never be answered (the SDK drops its callback), so each connection gets a fresh
@@ -174,7 +185,7 @@ function createPresence(client: FirebaseClient, options: PresenceOptions): OwnPr
     nextWriteAt = Math.max(nextWriteAt, Date.now() + PRESENCE_GAP_MS + GAP_MARGIN_MS);
   };
   const mustWait = (): boolean => Date.now() < nextWriteAt;
-  const over = (myEpoch: number): boolean => stopped || !connected || myEpoch !== epoch;
+  const over = (myEpoch: number): boolean => stopped || quieted || !connected || myEpoch !== epoch;
 
   /** Waits until the next online write may go; ends early when the run is over. */
   async function waitForGap(myEpoch: number): Promise<void> {
@@ -240,7 +251,7 @@ function createPresence(client: FirebaseClient, options: PresenceOptions): OwnPr
   };
 
   function announce(): Promise<void> {
-    if (stopped || !connected) return Promise.resolve();
+    if (stopped || quieted || !connected) return Promise.resolve();
     if (run && run.epoch === epoch) {
       rerun = true; // the run writes it: with its first write, or else a gap after its last
       return run.sent ? Promise.resolve() : run.done;
@@ -311,14 +322,19 @@ function createPresence(client: FirebaseClient, options: PresenceOptions): OwnPr
     (error) => report(error),
   );
 
+  /** Drops the run under way: nothing it has not sent yet is written, and nobody waits for it. */
+  function dropRun(): void {
+    endWait?.();
+    run?.settle();
+    run = null;
+  }
+
   /** What stop() and handOver() share: no more writes, listeners or waits. */
   function halt(): void {
     stopped = true;
-    endWait?.();
+    dropRun();
     offConnected();
     offOwnRow();
-    run?.settle();
-    run = null;
     connectionListeners.clear();
     if (handles.get(client) === handle) handles.delete(client);
   }
@@ -352,6 +368,10 @@ function createPresence(client: FirebaseClient, options: PresenceOptions): OwnPr
       } catch (error) {
         report(error);
       }
+    },
+    quiet(): void {
+      quieted = true;
+      dropRun();
     },
     async handOver(): Promise<void> {
       if (stopped || !connected) return handle.stop(); // nothing is armed, and stop() writes nothing
