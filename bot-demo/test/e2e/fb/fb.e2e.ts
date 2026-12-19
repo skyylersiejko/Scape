@@ -223,8 +223,8 @@ async function playWillowRound(page: Page, timeoutMs = 150000): Promise<{ titles
         }
       }
     }
-    const bot = titles.findIndex((t) => t.includes("BOT'S TURN"));
-    if (bot >= 0 && titles.slice(bot + 1).some((t) => t.includes('YOUR TURN'))) return { titles, ok: true };
+    const willow = titles.findIndex((t) => t.includes("Willow's turn"));
+    if (willow >= 0 && titles.slice(willow + 1).some((t) => t.includes('YOUR TURN'))) return { titles, ok: true };
     if (await page.$('#btn-back-lobby')) return { titles: [...titles, 'game over'], ok: true };
     await sleep(250);
   }

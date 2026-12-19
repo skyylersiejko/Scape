@@ -515,7 +515,8 @@ async function clickAction(page: Page, action: Action): Promise<boolean> {
 
 /**
  * Where on the element a press lands on the element itself (its middle first, then towards the
- * edges), relative to its box; or what covers every such point. Runs in the page.
+ * edges), from inside its border as Playwright counts, and in the window; or what covers every such
+ * point. Runs in the page.
  */
 function spotOf(el: Element): { x: number; y: number; vx: number; vy: number } | { by: string } | null {
   const grid = [0.5, 0.3, 0.7, 0.15, 0.85, 0.05, 0.95];
@@ -529,7 +530,7 @@ function spotOf(el: Element): { x: number; y: number; vx: number; vy: number } |
       const y = r.top + r.height * fy;
       if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
       const hit = document.elementFromPoint(x, y);
-      if (hit && (hit === el || el.contains(hit))) return { x: x - r.left, y: y - r.top, vx: x, vy: y };
+      if (hit && (hit === el || el.contains(hit))) return { x: x - r.left - el.clientLeft, y: y - r.top - el.clientTop, vx: x, vy: y };
       top ??= hit;
     }
   }

@@ -73,7 +73,7 @@ describe('the scripted player', () => {
     expect(cast.label).toBe("cast Spike at Willow's Cephalodon");
     cast.remember?.(mem);
     expect(mem.pendingTarget).toEqual({ target: mid.id, label: "Willow's Cephalodon" });
-    const picker = view({ overlays: { ...noOverlays, target: [{ target: 'opponent', text: 'ScapeBot' }, { target: mid.id, text: 'Cephalodon' }] } });
+    const picker = view({ overlays: { ...noOverlays, target: [{ target: 'opponent', text: 'Willow' }, { target: mid.id, text: 'Cephalodon' }] } });
     expect(decide(picker, mem)[0].selector).toBe(`#target-overlay .btn-target[data-target="${mid.id}"]`);
   });
 

@@ -588,10 +588,12 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
     shots.chat = await shot(wil.page, 'between-b7-match-chat');
     await pressAs(wil, '#btn-match-chat');
     await look('board-1280', yann.page);
-    // The opponent's WP label, turn and priority lines carry his name; "You" is Wil's own word.
+    // The opponent's WP, his turn, his priority and the clock on it carry his name; "you" is Wil's own word.
     const labels = await boardLabels(wil.page);
-    expect(labels.wp).toEqual(['Yann']);
-    for (const line of [...labels.turn, ...labels.priority]) expect(line, 'a turn or priority line').not.toMatch(/\bYou\b/);
+    expect(labels.wp).toBe('Yann');
+    expect(labels.label).toBe(labels.turn === 'you' ? 'Your turn' : "Yann's turn");
+    expect(labels.clock).toMatch(labels.priority === 'you' ? /^⏱ \d+s · you$/ : /^⏱ \d+s · Yann$/);
+    if (labels.priority === 'them') expect(labels.now, 'what goes on').toMatch(/^Yann\b/);
     shots.opponent = await shot(wil.page, 'between-b7-opponent-named');
     // Wil's Volcano asks whom to hit: the opponent's button says his name.
     if (first !== wil) await playBoth([person(wil), person(yann)], { enough: async () => (await matchView(wil.page)).turn === wil.uid && (await matchView(wil.page)).phase === 'play1', limitMs: 120_000 });
@@ -865,8 +867,9 @@ function watchAway(page: Page): { seen: string[]; stop(): void } {
   return { seen, stop: () => { on = false; } };
 }
 
-/** The opponent's name where the board shows it: the WP label, the turn and priority lines. */
+/** Where a desktop's board shows a player's name: beside the WP, the turn, what goes on, the clock; and whose turn and priority it is. */
 const boardLabels = (page: Page) => page.evaluate(() => {
-  const text = (sel: string) => [...document.querySelectorAll(sel)].map((n) => (n.textContent ?? '').trim()).filter(Boolean);
-  return { wp: text('.wp-label-opp'), turn: text('.center-turn-label, .turn-bot'), priority: text('.priority-bot, .priority-banner-bot, .priority-field-bot') };
+  const text = (sel: string) => (document.querySelector(sel)?.textContent ?? '').trim();
+  const { turn, priority } = document.querySelector<HTMLElement>('.game-screen')!.dataset;
+  return { wp: text('.wp-label-opp'), label: text('.center-turn-label'), now: text('.center-phase-desc'), clock: text('#priority-timer'), turn, priority };
 });

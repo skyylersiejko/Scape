@@ -98,7 +98,7 @@ function local(state: GameState): void {
 function online(state: GameState, noContest?: string): void {
   const ctl = new FakeOnlineController(state, ANN);
   harness.acts = () => ctl.acts.map(a => a.t);
-  show(new BotGameScreen(user(ANN), () => {}, { controller: ctl, opponentName: 'Bo', viewerName: 'Ann' }), () => ctl.state, ANN);
+  show(new BotGameScreen(user(ANN), () => {}, { controller: ctl, opponentName: 'Bo' }), () => ctl.state, ANN);
   if (noContest) ctl.snapshot(state, { why: noContest });
 }
 

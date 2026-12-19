@@ -31,6 +31,7 @@ test/e2e/
   reconnect/                online, two browsers: offline in a match, a second tab, a restart, the lobby's covers
   leaderboard/              the board and the staff's Top 100 tab: three placed players, one in placement, a ban and its lifting
   profile/                  the SP pill and the profiles after ranked games: your own, an opponent's from a game row, one from the board, nobody, no connection
+  board/                    the board of a window with room for it, in set positions: six window sizes and two tablets, the dialogs, the pointer, a window that changes its size
   mobile/                   phones and tablets (E12): every screen on six emulated devices and the touch flows; online, the lobby's tabs and a phone against a tablet
   disputes/                 a ranked cheat judged in the browser (E3 to its end): the dispute, Export debug log, the Disputes tab's replay, the ruling with its rating change
   p1/                       Phase 1 as people play it (E1-E14): the long story in two browsers, what falls between the features (B1-B8), the rare states, Willow's model buttons, Disputes on a tablet
@@ -43,7 +44,7 @@ Run from `bot-demo/`. On the shared Mac, put `nice -n 19` in front of each.
 | Command | What it does |
 | --- | --- |
 | `npm run test:e2e:sp` | Play vs Willow end to end in headless Chrome (about 15 s) and compare with the golden |
-| `npm run test:e2e` | Every e2e suite that needs no emulators (the online ones skip themselves): Willow, the phones and tablets, the lobby and the seam pages, the harness's own two-player test. No script runs the last three alone, so run this one before a merge |
+| `npm run test:e2e` | Every e2e suite that needs no emulators (the online ones skip themselves): Willow, the board, the phones and tablets, the lobby and the seam pages, the harness's own two-player test. No script runs the last three alone, so run this one before a merge |
 | `npm run test:e2e:mp` | Online, two browsers: the natural-end and cheat suites on production limits (needs the emulators; see [Online (two browsers)](#online-two-browsers)) |
 | `npm run test:e2e:mp:short` | Online, two browsers: the abandon, AFK and stale-lock suites on a `VITE_FB_LIMITS=e2e` build (needs the emulators) |
 | `npm run test:e2e:integrate` | Online, two browsers: lobby, matchmaking and the match route through the app (needs the emulators) |
@@ -58,6 +59,7 @@ Run from `bot-demo/`. On the shared Mac, put `nice -n 19` in front of each.
 | `npm run test:e2e:friends` | Online, two browsers: a request, accepted; online status; private messages; a block; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
 | `npm run test:e2e:mod` | Online: a guest reports an account's text in a match and the account after it; a moderator mutes it from Reports; its lobby chat says "muted until …"; an admin deletes and mutes in the lobby chat, sets a switch, reads the Log; the role taken away; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
 | `npm run test:e2e:profile` | The SP pill and the profiles in one browser: the pill and its bonus, your own profile, an opponent's, the leaderboard's names, nobody, no connection; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
+| `npm run test:e2e:board` | The board of windows from 901x501 px without a server, in set positions (`board/harness.ts`): in six sizes from 1920x1080 down and on two tablets every card is in view, nothing covers it, text has 12 px and buttons can be pressed (`board/look.ts`); the dialogs; every card of a full row under the pointer; no card moves when combat comes; a picture each in test-results/board/ |
 | `npm run test:e2e:mobile` | Phones and tablets without a server: every screen on six emulated devices (no sideways scrolling, 44 px targets, 16 px inputs, 11 px labels, no console error, a picture each in test-results/mobile/), the action sheet's flows, the rotate hint, End Turn's place |
 | `npm run test:e2e:mobile:online` | Phones and tablets online: the lobby's tabs, bottom bar and Me as a guest and the screens they open; an account's chat, friend and private thread; a match between a phone and a tablet with its chat, notices and result (needs the emulators) |
 | `npm run test:e2e:disputes` | Online, two browsers and a staff one on the short e2e limits: a ranked cheat disputed at once, Export debug log after the no contest, the admin's Disputes tab (who waits for a ruling, the replay, the ruling with its rating change), the role taken away; checked and photographed at 1280x800 and 390x844 (needs the emulators) |

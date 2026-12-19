@@ -1,10 +1,11 @@
 /**
- * The game shows only the last six lines of its log (GameScreen renders
- * `log.slice(-6)` into #game-log on every render). To get the whole log from the
- * DOM, an observer installed before the app starts records the #game-log window
- * of every render, including renders that are replaced again within the same
- * task (their detached nodes still hold the text). LogMerger then stitches the
- * windows back into one append-only list.
+ * The game shows only the last lines of its log (GameScreen's buildLog puts them
+ * into #game-log on every render), each as the game wrote it in `data-line` and
+ * in the screen's words as its text. To get the whole log from the DOM, an
+ * observer installed before the app starts records the #game-log window of every
+ * render, including renders that are replaced again within the same task (their
+ * detached nodes still hold the lines). LogMerger then stitches the windows back
+ * into one append-only list.
  */
 
 export interface LogRecorderState {
@@ -19,8 +20,7 @@ export function installLogRecorder(): void {
   const state: LogRecorderState = { windows: [], last: '' };
   w.__willowLog = state;
   const read = (list: Element): string[] =>
-    Array.from(list.querySelectorAll('.game-log-entry'), (e) =>
-      (e.textContent ?? '').replace(/\s+/g, ' ').trim().replace(/^>\s?/, ''));
+    Array.from(list.querySelectorAll('.game-log-entry'), (e) => e.getAttribute('data-line') ?? '');
   const push = (lines: string[]): void => {
     const key = JSON.stringify(lines);
     if (key === state.last) return;

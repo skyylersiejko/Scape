@@ -129,21 +129,23 @@ describe.skipIf(!ENABLED)(`the long story (${PROJECT})`, () => {
         expect(await until(`${p.name}'s stakes`, () => read(p.page, '#match-stakes'), (now) => now !== '')).toBe('Ranked · Placement game: no rating change');
       }
 
-      // The desktop chat button: above the opponent's Ancient, the stakes line beside it (integrate's request).
+      // The desktop board's own places for the match's items: the chat button between the opponent's beings and his
+      // yard, the stakes under his name in the bar at the top (board.e2e.test.ts looks at them in every size).
       const corner = await chatCorner(ann.page);
-      expect(corner.button.bottom, 'the chat button ends above the opponent\'s Ancient').toBeLessThanOrEqual(corner.ancient.top);
-      expect(corner.stakes.left, 'the stakes line stands right of the button').toBeGreaterThanOrEqual(corner.button.right);
-      expect(corner.stakes.top < corner.button.bottom && corner.stakes.bottom > corner.button.top, 'in the same row').toBe(true);
-      // Bob's words float beside it, over the stakes line, and push nothing.
+      expect(corner.button.left, "the chat button stands right of the opponent's beings").toBeGreaterThanOrEqual(corner.beings.right);
+      expect(corner.button.right, 'and left of his yard').toBeLessThanOrEqual(corner.yard.left);
+      expect(corner.stakes.bottom, 'the stakes line is in the bar at the top').toBeLessThanOrEqual(corner.bar.bottom);
+      expect(corner.stakes.right, "left of the opponent's WP").toBeLessThanOrEqual(corner.wp.left);
+      // Bob's words show where his name is, and push nothing.
       await sayInMatch(bob, 'good luck, Ann');
       await until("Ann's bubble", () => read(ann.page, '#match-chat-bubble'), (now) => now === 'Bob: good luck, Ann');
       const floating = await chatCorner(ann.page);
-      // The button grows by its unread count ("Chat1"), and stays where it was.
-      const where = ({ left, top, bottom }: Box) => ({ left, top, bottom });
+      // The button grows by its unread count ("Chat1"), away from the yard, and lies on no being even then.
+      const where = ({ right, top, bottom }: Box) => ({ right, top, bottom });
       expect(where(floating.button), 'the button stays where it was').toEqual(where(corner.button));
-      expect(floating.button.bottom, 'still above the opponent\'s Ancient').toBeLessThanOrEqual(floating.ancient.top);
-      expect(floating.bubble!.left, 'the words float right of the button').toBeGreaterThanOrEqual(floating.button.right - 1);
-      expect(floating.bubble!.top, 'in its row').toBeLessThan(floating.button.bottom);
+      expect(floating.button.left, "still right of the opponent's beings").toBeGreaterThanOrEqual(floating.beings.right);
+      expect(floating.bubble!.bottom, 'the words are in the bar at the top').toBeLessThanOrEqual(floating.bar.bottom);
+      expect(floating.bubble!.right, "left of the opponent's WP").toBeLessThanOrEqual(floating.wp.left);
       shots.chatCorner = await shot(ann.page, 'story-05-ranked-chat-corner-1280x800');
       expect(await misfits(ann.page, '.match-chrome-top')).toEqual([]);
 
@@ -404,9 +406,12 @@ describe.skipIf(!ENABLED)(`the long story (${PROJECT})`, () => {
     const bubble = document.getElementById('match-chat-bubble');
     return {
       button: box('#btn-match-chat')!,
-      ancient: box('.opponent-area .ancient-col .card')!,
+      beings: box('#opp-being-zone')!,
+      yard: box('#btn-opp-yard')!,
+      bar: box('.game-info-bar')!,
+      wp: box('.opp-wp-circle')!,
       stakes: box('#match-stakes')!,
       bubble: bubble && bubble.textContent ? box('#match-chat-bubble .matchchat-says') ?? box('#match-chat-bubble') : null,
     };
-  }) as Promise<{ button: Box; ancient: Box; stakes: Box; bubble: Box | null }>;
+  }) as Promise<Record<'button' | 'beings' | 'yard' | 'bar' | 'wp' | 'stakes', Box> & { bubble: Box | null }>;
 });

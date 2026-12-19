@@ -189,6 +189,10 @@ async function turnLabel(page: Page): Promise<'yours' | 'theirs' | null> {
   return null;
 }
 
+/** The log's lines as the game wrote them, the same for both players (each reads them in words of their own). */
+const logLines = (page: Page) =>
+  page.$$eval('#game-log [data-line]', (lines) => lines.map((line) => line.getAttribute('data-line')));
+
 /** Closes the turn popup if it shows: it covers the board's buttons (it closes itself after 3 s). */
 async function clearTurnPopup(page: Page): Promise<void> {
   if (await page.$('#btn-turn-popup-okay')) await press(page, '#btn-turn-popup-okay').catch(() => {});
@@ -353,7 +357,7 @@ describe.skipIf(!ENABLED)(`lobby to match in two browsers (${PROJECT}, productio
       expect(await turnLabel(secondPage)).toBe('theirs');
       expect(await text(a.page, '.wp-label-opp')).toBe(bob.name);
       expect(await text(b.page, '.wp-label-opp')).toBe(alice.name);
-      expect(await text(a.page, '#game-log')).toBe(await text(b.page, '#game-log'));
+      expect(await logLines(a.page)).toEqual(await logLines(b.page));
 
       // The turn player ends the turn; the other browser sees it and claims its own replenish
       // and draw.
@@ -377,7 +381,7 @@ describe.skipIf(!ENABLED)(`lobby to match in two browsers (${PROJECT}, productio
       expect(againB.turn).toBe(second);
       await until('the reloaded board', () => turnLabel(firstPage), (label) => label === 'theirs');
       expect(await text(firstPage, '.wp-label-opp')).toBe(second === alice.uid ? alice.name : bob.name);
-      expect(await text(a.page, '#game-log')).toBe(await text(b.page, '#game-log'));
+      expect(await logLines(a.page)).toEqual(await logLines(b.page));
       expect(await holds(firstPage, base)).toBe(2);
 
       // The first player concedes: Defeat for them, Victory for the other. The winner confirms
