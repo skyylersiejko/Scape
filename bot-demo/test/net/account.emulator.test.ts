@@ -98,6 +98,9 @@ describe.skipIf(!DB_HOST)(`accounts on the emulators (${PROJECT_ID})`, { timeout
     return Object.assign(player, { email });
   }
 
+  /** Presence takes a new name a gap after its last write (review quota Q1), so a moment after the claim. */
+  const listedAs = (player: Player, name: string) => until(`the row to say ${name}`, () => rest(`presence/${player.uid}/n`), (n) => n === name);
+
   const problem = (asked: Promise<unknown>) => asked.then(() => 'none', (error: unknown) => (error instanceof AccountError ? error.problem : String(error)));
 
   beforeAll(async () => {
@@ -201,7 +204,7 @@ describe.skipIf(!DB_HOST)(`accounts on the emulators (${PROJECT_ID})`, { timeout
     expect(await rest(`presence/${loser.uid}/n`)).toMatch(/^Guest-/);
     expect(await problem(loser.me.claimUsername('first_l'))).toBe('username-taken'); // looks like First_1
     await loser.me.claimUsername('Other');
-    expect(await rest(`presence/${loser.uid}/n`)).toBe('Other');
+    await listedAs(loser, 'Other');
     expect(await problem(loser.me.claimUsername('Third'))).toBe('username-kept');
     expect(loser.me.state.username).toBe('Other');
     expect(one.me.state.username).toBe('First_1');
@@ -246,6 +249,7 @@ describe.skipIf(!DB_HOST)(`accounts on the emulators (${PROJECT_ID})`, { timeout
 
   it('signing out takes the account offline, and is refused in a match and while a ranked result is open', async () => {
     const fox = await account('Fox');
+    await listedAs(fox, 'Fox');
     const meta = { a: fox.uid, b: 'someoneElse1', v: PROTOCOL_VERSION, at: Date.now() };
     await rest('', 'PATCH', { [`active/${fox.uid}`]: MID, [`matches/${MID}/meta`]: meta });
     expect(await problem(fox.me.signOut(fox.mm))).toBe('match-running');
@@ -287,6 +291,7 @@ describe.skipIf(!DB_HOST)(`accounts on the emulators (${PROJECT_ID})`, { timeout
 
   it('a profile that the owner of the game removes gives the guest name back, and the row stays online', async () => {
     const fox = await account('Fox');
+    await listedAs(fox, 'Fox'); // or the row would still have the name it started with
     await rest('', 'PATCH', { [`profiles/${fox.uid}`]: null, 'usernames/fox': '-' });
     await until('the guest name', () => rest(`presence/${fox.uid}/n`), (n) => /^Guest-/.test(n));
     await until('the step', () => fox.me.state.step, (step) => step === 'username');
