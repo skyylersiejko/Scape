@@ -1,9 +1,15 @@
 import { initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import type { Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
+import type { CardInstance, GameState } from '../../../src/types';
+import type { GameAction, Uid } from '../../../src/game/actions/types';
 import { CARD_DEFS } from '../../../src/game/constants';
+import { getPlayerState } from '../../../src/game/engine';
 import { finalBlowPlan } from '../../../src/game/finalBlow';
-import { finalBlowStriker } from '../../../src/game/pending';
+import { enumerateActions } from '../../../src/game/legal';
+import { finalBlowStriker, getPending } from '../../../src/game/pending';
+import { applyAction } from '../../../src/game/reducer';
+import { toActOf } from '../../../src/match/online/moves';
 import { LIMITS, type ActionEntry } from '../../../src/net/contract.ts';
 import { DB_HOST, openLobby, sleep, until, type Player } from '../mp/harness.ts';
 import { decideOnline, snapshot } from '../mp/duel.ts';
@@ -26,7 +32,10 @@ import { planFinalBlow, writeSteps } from './steer.ts';
  *   Ignites and landscapes can still finish the other. Those moves are written as the players,
  *   through the rules. Both come back to the match; the striker's popup offers the strike, and the
  *   rest is played in the browsers: the strike, the passes, the end.
- * - A game won by Imagination: Field of Imagination used five times, nobody attacking.
+ * - A game won by Imagination: Field of Imagination used five times, nobody attacking. Only Grow
+ *   brings a fresh Field, and only while the deck holds a landscape, so a planner in Node picks
+ *   from the start state the deck sizes at which a use leaves a Grow to cast (planImagination);
+ *   the dreamer's browser uses the Field at those.
  * - Blocks: two Nests of Swarm, the scripted players attack and block; once a block has been
  *   fought out, a concede ends it.
  *
@@ -132,7 +141,19 @@ describe.skipIf(!ENABLED)(`rare states in the browsers (${PROJECT})`, () => {
     const [ann, bob] = await guests(cast, ['ann', 'bob']);
     const mid = await pairCasual(ann, bob);
     await pick(ann, bob, ['field_of_imagination', 'misty_isle']);
-    const dreamer = person(ann, { decide: imagine });
+    // The plan, from the start the server holds: the deck sizes at which the five uses come.
+    const planned = Date.now();
+    const at0 = await until('the start state', async () => {
+      try {
+        return await rebuild(mid, await world.ns.match(mid), LIMITS);
+      } catch {
+        return null; // the reveals are on their way
+      }
+    }, (r) => r !== null, 20_000);
+    const plan = planImagination(at0!.state, ann.uid);
+    const planMs = Date.now() - planned;
+    const usedAt: Array<number | null> = [];
+    const dreamer = person(ann, { decide: imagine(plan && new Set(plan.usedAt), usedAt) });
     const other = person(bob, { decide: calm });
     let seenFour = '';
     let lookedAt = 0;
@@ -173,6 +194,7 @@ describe.skipIf(!ENABLED)(`rare states in the browsers (${PROJECT})`, () => {
     expect(texts.loser).toEqual(['💀 DEFEAT!', `${ann.guest} won this time!`]);
     notes.imagination = {
       moves: end.moves.length, turns: end.state.turnNumber, uses: counter, texts,
+      plan: plan && { usedAt: plan.usedAt, turns: plan.turns, planMs }, usedAt,
       shots: { four: seenFour, won: await shot(ann.page, 'rare-05-imagination-won'), lost: await shot(bob.page, 'rare-06-imagination-lost') },
     };
     quiet([...ann.captures, ...bob.captures]);
@@ -251,30 +273,97 @@ function calm(g: GameView, mem: TurnMemory): Action[] {
 }
 
 /**
- * Calm, and on its way to Imagination: in its main phases it uses its Field of Imagination
- * whenever the Field is fresh (a double click, as on the board), and otherwise casts Grow when it
- * can, choosing the Field again as its new Ancient. An Ancient is used once; only Grow brings a
- * fresh one, so five uses take the deck's four Grows.
+ * Calm, and on its way to Imagination: in its main phases it uses its Field of Imagination when
+ * the Field is fresh and its deck has a size the plan names (a double click, as on the board), and
+ * otherwise casts Grow when it can, choosing the Field again as its new Ancient. An Ancient is used
+ * once; only Grow brings a fresh one, so five uses take four Grows. Without a plan, or once the
+ * deck is smaller than every size the plan names, it uses a fresh Field at once. `usedAt` gets the
+ * deck size of each use.
  */
-function imagine(g: GameView, mem: TurnMemory): Action[] {
-  if (g.overlays.ancientChoice && g.overlays.ancientChoice.length > 0) {
-    const sel = '#ancient-choice-overlay .btn-ancient-choice[data-defid="field_of_imagination"]';
-    return [{ key: `click ${sel}`, label: 'choose Field of Imagination again', selector: sel, how: 'click' }];
+function imagine(plan: ReadonlySet<number> | null, usedAt: Array<number | null>): (g: GameView, mem: TurnMemory) => Action[] {
+  const last = plan && plan.size > 0 ? Math.min(...plan) : null;
+  return (g, mem) => {
+    if (g.overlays.ancientChoice && g.overlays.ancientChoice.length > 0) {
+      const sel = '#ancient-choice-overlay .btn-ancient-choice[data-defid="field_of_imagination"]';
+      return [{ key: `click ${sel}`, label: 'choose Field of Imagination again', selector: sel, how: 'click' }];
+    }
+    const rest = calm(g, mem);
+    const a = g.you.ancient;
+    const main = (g.phase === 'PLAY 1' || g.phase === 'PLAY 2') && g.turn === 'you' && g.priority === 'you' && g.stack.length === 0
+      && !g.overlays.turnPopup && !g.overlays.win && g.overlays.other.length === 0;
+    if (!main) return rest;
+    if (a && !a.exhausted && a.def === 'field_of_imagination') {
+      const deck = g.you.deck;
+      const now = plan === null || last === null || deck === null || plan.has(deck) || deck < last;
+      if (!now) return rest; // a fresh Field waits for its deck size: no Grow meanwhile
+      return [{
+        key: `ancient ${a.id}`, label: 'use Field of Imagination', selector: `.player-area .ancient-col .card[data-id="${a.id}"]`,
+        how: 'dblclick', remember: (m) => { m.usedAncient = true; usedAt.push(deck); },
+      }, ...rest];
+    }
+    const grow = g.hand.find((c) => c.def === 'grow');
+    if (grow && (g.you.wp ?? 0) >= 4) {
+      return [{ key: `hand ${grow.id}`, label: 'cast Grow', selector: `#hand-cards .hand-card[data-id="${grow.id}"]`, how: 'click' }, ...rest];
+    }
+    return rest;
+  };
+}
+
+/**
+ * The deck sizes at which `dreamer` uses Field of Imagination on its way to winning by it, played
+ * out in Node from `start` with the game's own reducer, as the browsers play: the dreamer as
+ * imagine() does, the other player only passing, as calm() does; nothing else draws on the
+ * shuffle. A use shuffles the hand into the deck and draws as many; Grow brings a fresh Field only
+ * while the deck holds a landscape. So the first four uses are made only when the hand they leave
+ * holds a Grow, the deck a landscape and the Will Power the Grow's cost; otherwise the dreamer
+ * waits for its next draw. The fifth wins at once. With the test's old rule (use a fresh Field at
+ * once) about one game in 25 could never end, and the rest took up to 106 turns (scratch runs of
+ * 500 seeds); planned, 500 of 500 won, in at most 42. Null when no plan wins within `maxTurns`.
+ */
+function planImagination(start: GameState, dreamer: Uid, maxTurns = 120): { usedAt: number[]; turns: number } | null {
+  const t0 = Date.now();
+  const isLand = (c: CardInstance) => CARD_DEFS[c.defId]?.type === 'landscape';
+  const uses = (state: GameState) => (state.player1 === dreamer ? state.p1FieldOfImaginationSacCount : state.p2FieldOfImaginationSacCount);
+  const usedAt: number[] = [];
+  let s = start;
+  for (let i = 0; i < 40_000 && !s.winner && s.turnNumber <= maxTurns; i++) {
+    const actor = toActOf(s);
+    if (!actor) return null;
+    const now = t0 + i * 50;
+    const me = getPlayerState(s, actor);
+    const all = enumerateActions(s, actor);
+    let wish: GameAction[] = [];
+    if (actor === dreamer && me.needsNewAncient) {
+      wish = all.filter((a) => a.t === 'reselectAncient' && a.defId === 'field_of_imagination');
+    } else if (actor === dreamer && getPending(s)?.kind === 'main' && s.stack.length === 0 && s.currentTurn === dreamer) {
+      const grow = me.hand.find((c) => c.defId === 'grow');
+      if (me.ancient && !me.ancient.exhausted && me.ancient.defId === 'field_of_imagination') {
+        const use = all.filter((a) => a.t === 'useAncient');
+        let go = uses(s) >= 4;
+        if (!go && use.length > 0) {
+          const r = applyAction(s, dreamer, use[0], { now, online: true });
+          const after = r.ok ? getPlayerState(r.state, dreamer) : null;
+          go = after !== null && after.hand.some((c) => c.defId === 'grow') && after.deck.some(isLand) && after.willPower >= 4;
+        }
+        if (go) {
+          wish = use;
+          usedAt.push(me.deck.length);
+        }
+      } else if (grow && me.willPower >= 4 && me.deck.some(isLand)) {
+        wish = all.filter((a) => a.t === 'playCard' && a.cardId === grow.id);
+      }
+    }
+    const of = (t: GameAction['t']) => all.filter((a) => a.t === t);
+    let next: GameState | null = null;
+    for (const action of [...wish, ...of('passPriority'), ...of('finishBlocks'), ...of('advancePhase'), ...of('endTurn')]) {
+      const r = applyAction(s, actor, action, { now, online: true });
+      if (r.ok) {
+        next = r.state;
+        break;
+      }
+    }
+    if (next === null) return null;
+    s = next;
   }
-  const rest = calm(g, mem);
-  const a = g.you.ancient;
-  const main = (g.phase === 'PLAY 1' || g.phase === 'PLAY 2') && g.turn === 'you' && g.priority === 'you' && g.stack.length === 0
-    && !g.overlays.turnPopup && !g.overlays.win && g.overlays.other.length === 0;
-  if (!main) return rest;
-  if (a && !a.exhausted && a.def === 'field_of_imagination') {
-    return [{
-      key: `ancient ${a.id}`, label: 'use Field of Imagination', selector: `.player-area .ancient-col .card[data-id="${a.id}"]`,
-      how: 'dblclick', remember: (m) => { m.usedAncient = true; },
-    }, ...rest];
-  }
-  const grow = g.hand.find((c) => c.def === 'grow');
-  if (grow && (g.you.wp ?? 0) >= 4) {
-    return [{ key: `hand ${grow.id}`, label: 'cast Grow', selector: `#hand-cards .hand-card[data-id="${grow.id}"]`, how: 'click' }, ...rest];
-  }
-  return rest;
+  return s.winner === dreamer && s.endReason === 'imagination' ? { usedAt, turns: s.turnNumber } : null;
 }
