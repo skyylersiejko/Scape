@@ -155,6 +155,9 @@ export function roleAllows(role: StaffRole | null | undefined, minRole: StaffRol
 
 // ── Staff lists ───────────────────────────────────────────────────────────────
 
+type Raw = Record<string, unknown>;
+const isObject = (v: unknown): v is Raw => v !== null && typeof v === 'object' && !Array.isArray(v);
+
 /**
  * - `loading`: the role or the list has not answered yet
  * - `open`: here are the rows
@@ -169,6 +172,21 @@ export interface ListView<T> {
   readonly rows: readonly T[];
 }
 
+/**
+ * Whether loadOlder() has something to load, as the chat's "Load more" says it:
+ * - `none`: the list is here to its end, or it does not page
+ * - `some`: older rows may be there
+ * - `loading`: a page of them is on its way
+ * - `failed`: they could not be read; loadOlder() tries again
+ */
+export type OlderReading = 'none' | 'some' | 'loading' | 'failed';
+
+/** A row's place in a list ordered by one child: that child's value, then the key. */
+export interface ListCursor {
+  readonly at: number;
+  readonly key: string;
+}
+
 type Database = FirebaseClient['sdk']['database'];
 type Query = ReturnType<Database['query']>;
 
@@ -179,17 +197,48 @@ export interface ListSource<T> {
   query(database: Database, ctx: ModContext): Query;
   /** The rows in the order to show, from the query's val(). Never throws. */
   rows(raw: unknown, ctx: ModContext): T[];
+  /**
+   * A list that query() reads only the newest `page` rows of, ordered by child `by`, pages back:
+   * `query` gives the `size` rows that end at `cursor`, the row at the cursor included. Without
+   * it the list does not page.
+   */
+  readonly older?: {
+    readonly by: string;
+    readonly page: number;
+    query(database: Database, ctx: ModContext, cursor: ListCursor, size: number): Query;
+  };
 }
+
+/** One query of a list, followed until end(): its rows as last heard, null before the first answer. */
+interface Part {
+  raw: Raw | null;
+  end: () => void;
+}
+
+/** `x` comes after `y` in a list's order. */
+const after = (x: ListCursor, y: ListCursor): boolean => x.at > y.at || (x.at === y.at && x.key > y.key);
 
 /**
  * One staff list, live while it is open: the rows of a query that only staff may read. It ends
  * the query at every change of the role, and starts it again while the role allows it.
+ *
+ * A list that pages (ListSource.older) reads its newest page first, and one page more at each
+ * loadOlder(): every page is followed like the newest one, so a row that changes there (a report
+ * closed, a dispute reviewed) changes on screen too. A row that newer ones push out of the newest
+ * page while older pages are here is followed alone, so no row goes between the pages. A change of
+ * the role starts again from the newest page.
  */
 export class StaffList<T> {
   private readonly listeners = new Set<() => void>();
   /** Null until watchRole() has returned: its first answer may come before that. */
   private readonly role: RoleWatch | null = null;
-  private endQuery: (() => void) | null = null;
+  /** The query of source.query(): its val() as last heard (`heard` once it has answered). */
+  private newest: { val: unknown; heard: boolean; end: () => void } | null = null;
+  /** The pages of loadOlder(), the newest first, each with the place it ends at. */
+  private pages: Array<Part & { readonly cursor: ListCursor }> = [];
+  /** Rows pushed out of the newest page while older pages are here, each followed alone, by key. */
+  private readonly kept = new Map<string, Part>();
+  private olderFailed = false;
   private state: ListView<T> = { reading: 'loading', rows: [] };
   private disposed = false;
 
@@ -207,7 +256,19 @@ export class StaffList<T> {
     return this.role?.role;
   }
 
-  /** Calls `listener` after every change of the view. Returns the function that stops it. */
+  /** Whether loadOlder() has something to load: 'none' unless the list is open and pages. */
+  get older(): OlderReading {
+    const older = this.source.older;
+    if (!older || this.state.reading !== 'open') return 'none';
+    if (this.olderFailed) return 'failed';
+    const last = this.pages[this.pages.length - 1];
+    if (last && last.raw === null) return 'loading';
+    const raw = last ? last.raw : this.newest?.val;
+    // A page that came back short holds the first row of the list.
+    return isObject(raw) && Object.keys(raw).length >= older.page && this.oldest() !== null ? 'some' : 'none';
+  }
+
+  /** Calls `listener` after every change of the view, or of `older`. Returns the function that stops it. */
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => void this.listeners.delete(listener);
@@ -216,6 +277,25 @@ export class StaffList<T> {
   /** Starts the query again after `failed`. */
   retry(): void {
     if (this.state.reading === 'failed') this.restart();
+  }
+
+  /**
+   * Reads the page that ends at the oldest row here, by its place (that row comes again), and
+   * follows it. One page at a time: only while `older` is 'some' or 'failed'.
+   */
+  loadOlder(): void {
+    const older = this.source.older;
+    const now = this.older;
+    const cursor = this.oldest();
+    if (!older || (now !== 'some' && now !== 'failed') || cursor === null) return;
+    this.olderFailed = false;
+    const page: Part & { readonly cursor: ListCursor } = { cursor, raw: null, end: () => {} };
+    this.pages.push(page);
+    this.set(this.state); // loading
+    page.end = this.follow(older.query(this.ctx.client.sdk.database, this.ctx, cursor, older.page), (val) => {
+      page.raw = isObject(val) ? val : {};
+      this.show();
+    }, (error) => this.lostOlder(error));
   }
 
   dispose(): void {
@@ -235,25 +315,103 @@ export class StaffList<T> {
       return;
     }
     this.set({ reading: 'loading', rows: [] });
-    const { onValue } = this.ctx.client.sdk.database;
+    const newest: { val: unknown; heard: boolean; end: () => void } = { val: null, heard: false, end: () => {} };
+    this.newest = newest;
+    newest.end = this.follow(this.source.query(this.ctx.client.sdk.database, this.ctx), (val) => {
+      const before = newest.heard ? newest.val : null;
+      newest.val = val;
+      newest.heard = true;
+      this.keep(before, val);
+      this.show();
+    }, (error) => {
+      console.warn('[scape] a staff list could not be read:', error);
+      this.end();
+      this.set({ reading: 'failed', rows: [] });
+    });
+  }
+
+  /** Listens to `query` until the function it returns is called. `failed` once, when the SDK drops it. */
+  private follow(query: Query, heard: (val: unknown) => void, failed: (error: Error) => void): () => void {
     let on = true;
-    const off = onValue(this.source.query(this.ctx.client.sdk.database, this.ctx), (snap) => {
-      if (on) this.set({ reading: 'open', rows: this.source.rows(snap.val(), this.ctx) });
+    const off = this.ctx.client.sdk.database.onValue(query, (snap) => {
+      if (on) heard(snap.val());
     }, (error) => {
       if (!on) return;
       on = false; // the SDK has dropped the listener
-      console.warn('[scape] a staff list could not be read:', error);
-      this.set({ reading: 'failed', rows: [] });
+      failed(error);
     });
-    this.endQuery = () => {
+    return () => {
       on = false;
       off();
     };
   }
 
+  /** While older pages are here, every row that has left the newest page above them is followed alone. */
+  private keep(before: unknown, now: unknown): void {
+    const older = this.source.older;
+    const floor = this.pages[0]?.cursor; // the first older page holds its cursor row and all below it
+    if (!older || !floor || !isObject(before)) return;
+    const still = isObject(now) ? now : {};
+    for (const [key, row] of Object.entries(before)) {
+      const at = isObject(row) ? row[older.by] : undefined;
+      if (Object.hasOwn(still, key) || this.kept.has(key) || typeof at !== 'number' || !after({ at, key }, floor)) continue;
+      const part: Part = { raw: { [key]: row }, end: () => {} }; // its last copy, until it answers
+      this.kept.set(key, part);
+      part.end = this.follow(older.query(this.ctx.client.sdk.database, this.ctx, { at, key }, 1), (val) => {
+        part.raw = isObject(val) ? val : {};
+        this.show();
+      }, (error) => this.lostOlder(error));
+    }
+  }
+
+  /** An older page or a kept row can't be read: the newest page stays, and loadOlder() tries again. */
+  private lostOlder(error: Error): void {
+    console.warn('[scape] older rows of a staff list could not be read:', error);
+    this.endOlder();
+    this.olderFailed = true;
+    this.show();
+  }
+
+  /** The place of the oldest row here; null when no row has one. */
+  private oldest(): ListCursor | null {
+    const by = this.source.older?.by;
+    if (by === undefined) return null;
+    let found: ListCursor | null = null;
+    for (const raw of [this.newest?.val, ...[...this.kept.values()].map(({ raw }) => raw), ...this.pages.map(({ raw }) => raw)]) {
+      if (!isObject(raw)) continue;
+      for (const [key, row] of Object.entries(raw)) {
+        const at = isObject(row) ? row[by] : undefined;
+        if (typeof at === 'number' && Number.isFinite(at) && (found === null || after(found, { at, key }))) found = { at, key };
+      }
+    }
+    return found;
+  }
+
+  /** The rows of every part, as the newest page has them where they meet. */
+  private show(): void {
+    const newest = this.newest;
+    if (!newest?.heard) return;
+    let raw: unknown = newest.val;
+    if (this.pages.length > 0 || this.kept.size > 0) {
+      const all: Raw = {};
+      for (const page of [...this.pages].reverse()) Object.assign(all, page.raw);
+      for (const part of this.kept.values()) Object.assign(all, part.raw);
+      raw = Object.assign(all, isObject(newest.val) ? newest.val : {});
+    }
+    this.set({ reading: 'open', rows: this.source.rows(raw, this.ctx) });
+  }
+
+  private endOlder(): void {
+    for (const part of [...this.pages, ...this.kept.values()]) part.end();
+    this.pages = [];
+    this.kept.clear();
+  }
+
   private end(): void {
-    this.endQuery?.();
-    this.endQuery = null;
+    this.newest?.end();
+    this.newest = null;
+    this.endOlder();
+    this.olderFailed = false;
   }
 
   private set(view: ListView<T>): void {
@@ -270,8 +428,6 @@ export class StaffList<T> {
 
 // ── What the lists hold ───────────────────────────────────────────────────────
 
-type Raw = Record<string, unknown>;
-const isObject = (v: unknown): v is Raw => v !== null && typeof v === 'object' && !Array.isArray(v);
 const str = (row: Raw, key: string): string | null => (typeof row[key] === 'string' ? row[key] as string : null);
 const num = (row: Raw, key: string): number | null => (typeof row[key] === 'number' && Number.isFinite(row[key]) ? row[key] as number : null);
 
@@ -360,11 +516,20 @@ export function logOf(raw: unknown): LogEntry[] {
   return out.sort((x, y) => y.at - x.at || (x.id < y.id ? 1 : -1));
 }
 
-/** The newest REPORTS_QUERY_MAX reports, the only read the rules allow there. */
+/**
+ * The newest REPORTS_QUERY_MAX reports, and older ones a page at a time: by `at`, at most
+ * REPORTS_QUERY_MAX at once, the only reads the rules allow there (SOCIAL.md §4.9).
+ */
 export const REPORTS_LIST: ListSource<Report> = {
   minRole: 'mod',
   query: ({ limitToLast, orderByChild, query, ref }, { client }) => query(ref(client.db, REPORTS_ROOT), orderByChild('at'), limitToLast(REPORTS_QUERY_MAX)),
   rows: (raw) => reportsOf(raw),
+  older: {
+    by: 'at',
+    page: REPORTS_QUERY_MAX,
+    query: ({ endAt, limitToLast, orderByChild, query, ref }, { client }, { at, key }, size) =>
+      query(ref(client.db, REPORTS_ROOT), orderByChild('at'), endAt(at, key), limitToLast(size)),
+  },
 };
 
 /** The mutes that run: by `mu`, from the server's now on (SOCIAL.md §6.7). */

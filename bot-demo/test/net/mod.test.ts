@@ -185,6 +185,109 @@ describe('a staff list', () => {
   });
 });
 
+describe('a staff list that pages back (review social, S1 and S4)', () => {
+  const rid = (i: number) => `-Nrep${String(i).padStart(15, '0')}`;
+  /** Reports 0 … n-1, a second apart, report n-1 the newest; `at` is fixed when it is put. */
+  const reports = (n: number, from = 0, at = (i: number) => NOON - (n - i) * 1_000) => Object.fromEntries(Array.from({ length: n - from }, (_, j) => {
+    const i = from + j;
+    return [`mod/reports/${rid(i)}`, { by: 'ann', k: 'player', tgt: 'bob', why: 'cheat', mid: MID, at: at(i) }];
+  }));
+  const listens = (page: FakePage) => page.log.filter((entry) => entry.startsWith('listen mod/reports'));
+
+  it('reads the newest page, then one page more at each loadOlder(), each ending at the oldest row read, until a page comes back short', async () => {
+    server.put({ 'mods/mod1': true, ...reports(230) });
+    const page = guest(server, 'mod1');
+    const list = new StaffList(page.ctx, REPORTS_LIST);
+    ends.push(() => list.dispose());
+    expect(list.older).toBe('none'); // nothing is open yet
+    await settle();
+    expect([list.view.rows.length, list.older]).toEqual([100, 'some']);
+    list.loadOlder();
+    expect(list.older).toBe('loading');
+    list.loadOlder(); // one page at a time
+    await settle();
+    // The oldest row read comes again with its page: 99 more.
+    expect([list.view.rows.length, list.older]).toEqual([199, 'some']);
+    list.loadOlder();
+    await settle();
+    expect([list.view.rows.length, list.older]).toEqual([230, 'none']);
+    expect(list.view.rows.map(({ id }) => id)).toEqual(Array.from({ length: 230 }, (_, i) => rid(229 - i)));
+    list.loadOlder(); // read to the end: nothing is asked
+    await settle();
+    expect(listens(page)).toEqual([
+      'listen mod/reports?orderByChild=at&limitToLast=100',
+      `listen mod/reports?orderByChild=at&endAt=${NOON - 100_000}&limitToLast=100`,
+      `listen mod/reports?orderByChild=at&endAt=${NOON - 199_000}&limitToLast=100`,
+    ]);
+  });
+
+  it('follows every page read: a report closed there changes, and one that newer reports push out of the newest page stays, followed alone', async () => {
+    server.put({ 'mods/mod1': true, ...reports(150) });
+    const page = guest(server, 'mod1');
+    const list = new StaffList(page.ctx, REPORTS_LIST);
+    ends.push(() => list.dispose());
+    await settle();
+    list.loadOlder();
+    await settle();
+    expect([list.view.rows.length, list.older]).toEqual([150, 'none']);
+
+    server.put({ [`mod/reports/${rid(3)}/done`]: { by: 'mod2', r: 'acted', at: server.now() } });
+    await settle();
+    expect(list.view.rows.at(-1)).toMatchObject({ id: rid(3), done: { by: 'mod2', r: 'acted' } });
+
+    // Three new reports push 50, 51 and 52 out of the newest page. The older page holds 50, the
+    // report it ends at; 51 and 52 are followed one by one.
+    server.put(reports(153, 150, (i) => NOON + i));
+    await settle();
+    expect(list.view.rows).toHaveLength(153);
+    expect(listens(page).filter((entry) => entry.endsWith('&limitToLast=1'))).toEqual([
+      `listen mod/reports?orderByChild=at&endAt=${NOON - 99_000}&limitToLast=1`,
+      `listen mod/reports?orderByChild=at&endAt=${NOON - 98_000}&limitToLast=1`,
+    ]);
+    server.put({ [`mod/reports/${rid(51)}/done`]: { by: 'mod2', r: 'dismissed', at: server.now() } });
+    await settle();
+    expect(list.view.rows.find(({ id }) => id === rid(51))?.done).toMatchObject({ r: 'dismissed' });
+    expect(list.view.rows.filter(({ done }) => done === null)).toHaveLength(151);
+
+    list.dispose();
+    expect(page.listening('mod/reports')).toBe(0);
+  });
+
+  it('says failed when an older page is refused and keeps the newest page; loadOlder() tries again; a change of the role starts again from the newest page', async () => {
+    server.put({ 'mods/mod1': true, ...reports(150) });
+    const page = guest(server, 'mod1');
+    const list = new StaffList(page.ctx, REPORTS_LIST);
+    ends.push(() => list.dispose());
+    await settle();
+    const mayRead = server.mayRead;
+    server.mayRead = (path, uid) => path !== 'mod/reports' && mayRead(path, uid);
+    list.loadOlder();
+    await settle();
+    expect([list.view.reading, list.view.rows.length, list.older]).toEqual(['open', 100, 'failed']);
+    expect(console.warn).toHaveBeenCalledWith('[scape] older rows of a staff list could not be read:', expect.any(Error));
+    server.mayRead = mayRead;
+    list.loadOlder();
+    await settle();
+    expect([list.view.rows.length, list.older]).toEqual([150, 'none']);
+
+    server.put({ 'admins/mod1': true });
+    await settle();
+    expect([list.view.reading, list.view.rows.length, list.older]).toEqual(['open', 100, 'some']);
+    expect(page.listening('mod/reports')).toBe(1);
+  });
+
+  it('of mutes and of the log does not page', async () => {
+    server.put({ 'mods/mod1': true });
+    const page = guest(server, 'mod1');
+    for (const source of [MUTES_LIST, LOG_LIST]) {
+      const list = new StaffList(page.ctx, source);
+      ends.push(() => list.dispose());
+      await settle();
+      expect([list.view.reading, list.older]).toEqual(['open', 'none']);
+    }
+  });
+});
+
 describe('what the lists hold', () => {
   it('reports: open ones first, then closed ones, each newest first; malformed rows left out', () => {
     const base = { by: 'ann', tgt: 'bob', k: 'lobby', why: 'spam', slot: 'k3', s: 3, q: 'hi' };

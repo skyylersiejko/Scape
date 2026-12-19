@@ -1,12 +1,14 @@
-// The staff screen's Disputes tab (#/admin, admins only): the newest 100 dispute records, and the
-// replay of any match among them (ReplayView.ts), where an admin reviews a casual dispute or rules
-// on a ranked no contest.
+// The staff screen's Disputes tab (#/admin, admins only): the newest 100 dispute records, older
+// ones a page at a time ("Load older"), and the replay of any match among them (ReplayView.ts),
+// where an admin reviews a casual dispute or rules on a ranked no contest.
 //
 // Until a ruling, an open ranked dispute keeps its two players from being paired with each other,
 // and counts against both: maxOpenDisputes of them keep a player out of the ranked queue. The list
-// is looked at daily, so it shows first who waits for a ruling, those kept out of ranked first,
-// and how long each dispute has been waiting. Then the open disputes, the longest waiting first;
-// the reviewed ones; and who disputes often.
+// is looked at daily, so it shows first who waits for a ruling among the records read, those kept
+// out of ranked first, and how long each dispute has been waiting. Then the open disputes, the
+// longest waiting first; the reviewed ones; and who disputes often. Until the list has been read
+// to its end, no sentence speaks of more than the records read ("among the newest 100"), and Load
+// older stands beside it; who waits is worked out again from every page read.
 //
 // The list is a query that the server ends without a word when the admin role goes (VERDICT-P1 B4):
 // the tab follows the role through StaffList (net/mod.ts) and closes, with a sentence, when it
@@ -18,20 +20,24 @@ import '../../styles/admin-disputes.css';
 import type { Uid } from '../../game/actions/types';
 import { isMatchId, type MatchId } from '../../net/contract';
 import { DISPUTES_LIST, disputersOf, readWaiting, type DisputeRow, type WaitingRead } from '../../net/disputes';
-import { StaffList } from '../../net/mod';
+import { StaffList, type OlderReading } from '../../net/mod';
 import type { MountedItem } from '../../screens/match/chrome';
 import { append, el } from '../../ui/dom';
 import type { AdminTab, AdminTabContext } from '../registry';
-import { TAB_TEXT, playerNode, rowButton, timeNode } from '../tabs/ReportsTab';
+import { TAB_TEXT, olderWords, playerNode, rowButton, timeNode } from '../tabs/ReportsTab';
 import { REVIEW_WORDS, ReplayView, WHY_WORDS, waitText } from './ReplayView';
 
 export const DZ_TEXT = {
   title: 'Disputes',
-  intro: 'The newest 100 disputes, open ones first. A dispute says what a player\'s game saw: open the replay of the whole match to judge it. Until you rule on a ranked one, its two players are never paired with each other, and a player with as many waiting as the limit can\'t join ranked at all.',
+  intro: 'The newest 100 disputes, open ones first; Load older brings the ones before them. A dispute says what a player\'s game saw: open the replay of the whole match to judge it. Until you rule on a ranked one, its two players are never paired with each other, and a player with as many waiting as the limit can\'t join ranked at all.',
   empty: 'No disputes.',
   summary: (open: number, all: number) => `${open} open, ${all} in all`,
+  /** Before the list has been read to its end: of the `read` newest records. */
+  summaryAmong: (open: number, read: number) => `${open} open among the newest ${read}`,
   waiting: 'Who waits for a ruling',
   noRanked: 'No ranked dispute is open: nobody waits for a ruling.',
+  noRankedAmong: (read: number) => `No ranked dispute is open among the newest ${read}. Older ones may still keep players waiting for a ruling.`,
+  waitingAmong: (read: number) => `From the newest ${read} disputes. Older ones may keep more players waiting.`,
   readingWaiting: 'Reading who waits for a ruling…',
   paused: (n: number, max: number) => ` can't join ranked: ${n} of ${max} ranked games wait for a ruling`,
   counted: (n: number | null, max: number | null) =>
@@ -39,6 +45,7 @@ export const DZ_TEXT = {
   oldest: (wait: string) => `, the oldest for ${wait}.`,
   open: 'Open disputes',
   noOpen: 'No open disputes.',
+  noOpenAmong: (read: number) => `No open disputes among the newest ${read}.`,
   done: 'Reviewed',
   noDone: 'None reviewed in this list.',
   often: 'Who disputes often',
@@ -53,6 +60,8 @@ export const DZ_TEXT = {
 
 /** How often the waiting times are drawn again. */
 const REDRAW_MS = 60_000;
+/** The tab's "Load older" buttons: one beside the summary, one beside who waits. */
+const OLDER_IDS = ['btn-dz-older', 'btn-dz-waiting-older'];
 
 class DisputesView {
   readonly root = el('div', { class: 'mod-tab dz-tab', attrs: { id: 'disputes' } });
@@ -109,31 +118,52 @@ class DisputesView {
     this.clearTimer();
     const status = { loading: TAB_TEXT.loading, failed: TAB_TEXT.failed, open: rows.length === 0 ? DZ_TEXT.empty : '', gone: '' }[reading];
     const open = rows.filter((r) => !r.rv);
+    const more = this.list.older;
+    const all = more === 'none';
+    const active = document.activeElement;
+    const focused = active instanceof HTMLElement && OLDER_IDS.includes(active.id) && this.root.contains(active) ? active.id : null;
     this.root.replaceChildren();
     append(this.root, [
       el('div', { class: 'mod-tab-head' },
         el('h2', { attrs: { id: 'dz-title' } }, DZ_TEXT.title),
-        reading === 'open' && el('p', { class: 'mod-summary', attrs: { id: 'dz-summary' } }, DZ_TEXT.summary(open.length, rows.length))),
+        reading === 'open' && el('p', { class: 'mod-summary', attrs: { id: 'dz-summary' } }, (all ? DZ_TEXT.summary : DZ_TEXT.summaryAmong)(open.length, rows.length)),
+        reading === 'open' && this.olderButton('btn-dz-older', more)),
       el('p', { class: 'mod-intro' }, DZ_TEXT.intro),
       el('p', { class: 'mod-tab-status', attrs: { id: 'dz-status', role: 'status' } }, status),
       reading === 'failed' && el('button', { attrs: { id: 'btn-dz-retry', type: 'button' }, on: { click: () => this.list.retry() } }, TAB_TEXT.retry),
-      reading === 'open' && this.waitingPart(rows),
-      reading === 'open' && this.rowsPart('dz-open', DZ_TEXT.open, open, DZ_TEXT.noOpen),
+      reading === 'open' && this.waitingPart(rows, more),
+      reading === 'open' && this.rowsPart('dz-open', DZ_TEXT.open, open, all ? DZ_TEXT.noOpen : DZ_TEXT.noOpenAmong(rows.length)),
       reading === 'open' && this.rowsPart('dz-done', DZ_TEXT.done, rows.filter((r) => r.rv), DZ_TEXT.noDone),
       reading === 'open' && this.oftenPart(rows),
       this.findPart(),
     ]);
+    // The page that was asked for redraws the tab: the button that asked keeps the focus.
+    if (focused !== null) this.root.querySelector<HTMLElement>(`#${focused}`)?.focus();
     if (reading === 'open') this.timer = setTimeout(() => { this.timer = null; this.render(); }, REDRAW_MS);
   }
 
-  /** Whom open ranked disputes keep out of ranked, read again whenever the open ranked records change. */
-  private waitingPart(rows: readonly DisputeRow[]): HTMLElement {
+  /** "Load older", while the list has not been read to its end. */
+  private olderButton(id: string, more: OlderReading): HTMLElement | false {
+    return more !== 'none'
+      && el('button', { class: 'mod-older', attrs: { id, type: 'button', disabled: more === 'loading' }, on: { click: () => this.list.loadOlder() } }, olderWords(more));
+  }
+
+  /**
+   * Whom open ranked disputes keep out of ranked, among every record read so far; read again
+   * whenever the open ranked records change, a page more included.
+   */
+  private waitingPart(rows: readonly DisputeRow[], more: OlderReading): HTMLElement {
     const part = el('section', { class: 'dz-part dz-waiting', attrs: { id: 'dz-waiting', 'aria-labelledby': 'dz-waiting-title' } },
       el('h3', { attrs: { id: 'dz-waiting-title' } }, DZ_TEXT.waiting));
     const ranked = rows.filter((r) => r.mode === 'ranked' && !r.rv);
     const key = ranked.map((r) => r.key).sort().join(' ');
+    if (more !== 'none') {
+      part.append(el('p', { class: 'mod-dim dz-among' },
+        ranked.length === 0 ? DZ_TEXT.noRankedAmong(rows.length) : DZ_TEXT.waitingAmong(rows.length), ' ',
+        this.olderButton('btn-dz-waiting-older', more)));
+    }
     if (ranked.length === 0) {
-      part.append(el('p', { class: 'mod-dim' }, DZ_TEXT.noRanked));
+      if (more === 'none') part.append(el('p', { class: 'mod-dim' }, DZ_TEXT.noRanked));
       return part;
     }
     if (this.waiting.key !== key) {

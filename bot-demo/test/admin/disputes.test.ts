@@ -172,6 +172,47 @@ describe('the tab', () => {
     expect(text('#dz-often')).toContain(DZ_TEXT.noOften);
   });
 
+  it('a ranked dispute under 100 newer records: no sentence speaks of more than the records read, and Load older finds who waits (review social, S4)', async () => {
+    const { honest } = await rankedCheat();
+    // 100 newer records, of casual disputes reviewed already.
+    server.put(Object.fromEntries(Array.from({ length: 100 }, (_, i) => {
+      const m = `-Ncasual${String(i).padStart(12, '0')}`;
+      return [`mod/disputes/${m}_${B}`, { m, u: B, k: 'casual', why: 'illegal', seq: 4, at: NOON - 60_000 + i, rv: { r: 'rejected', by: 'adm2', at: NOON - 1_000, log: '-Nlog' } }];
+    })));
+    const { ctx } = adminCtx();
+    await mount(disputesTab, ctx);
+    expect(text('#dz-summary')).toBe(DZ_TEXT.summaryAmong(0, 100));
+    expect(text('#btn-dz-older')).toBe(TAB_TEXT.older);
+    expect(text('#dz-waiting')).toBe(`${DZ_TEXT.waiting}${DZ_TEXT.noRankedAmong(100)} ${TAB_TEXT.older}`);
+    expect(text('#dz-open')).toContain(DZ_TEXT.noOpenAmong(100));
+    press('#btn-dz-waiting-older');
+    await until('who waits', () => $('#dz-waiting-list') !== null);
+    // The oldest record shown comes again with its page: one more, and that is all there are.
+    expect(text('#dz-summary')).toBe(DZ_TEXT.summary(1, 101));
+    expect($('#btn-dz-older')).toBeNull();
+    expect($('#btn-dz-waiting-older')).toBeNull();
+    expect([...document.querySelectorAll<HTMLElement>('#dz-waiting-list > li')].map((li) => [li.dataset.uid, li.dataset.paused])).toEqual([[A, 'true'], [B, 'false']]);
+    expect([...document.querySelectorAll<HTMLElement>('#dz-open-list > li')].map((li) => li.dataset.key)).toEqual([`${MID}_${honest}`]);
+  });
+
+  it('who waits, while the list has not been read to its end, says it speaks of the records read', async () => {
+    await rankedCheat();
+    // 99 newer records of reviewed casual disputes: with the ranked one, a full page.
+    server.put(Object.fromEntries(Array.from({ length: 99 }, (_, i) => {
+      const m = `-Ncasual${String(i).padStart(12, '0')}`;
+      return [`mod/disputes/${m}_${B}`, { m, u: B, k: 'casual', why: 'illegal', seq: 4, at: NOON - 60_000 + i, rv: { r: 'rejected', by: 'adm2', at: NOON - 1_000, log: '-Nlog' } }];
+    })));
+    const { ctx } = adminCtx();
+    await mount(disputesTab, ctx);
+    await until('who waits', () => $('#dz-waiting-list') !== null);
+    expect(text('#dz-summary')).toBe(DZ_TEXT.summaryAmong(1, 100));
+    expect(text('#dz-waiting .dz-among')).toBe(`${DZ_TEXT.waitingAmong(100)} ${TAB_TEXT.older}`);
+    press('#btn-dz-older');
+    await until('the end of the list', () => text('#dz-summary') === DZ_TEXT.summary(1, 100));
+    expect($('#dz-waiting .dz-among')).toBeNull();
+    expect($('#dz-waiting-list')).not.toBeNull();
+  });
+
   it('closes, with a sentence, when the admin role goes: the replay too', async () => {
     const { honest } = await rankedCheat();
     const { ctx } = adminCtx();

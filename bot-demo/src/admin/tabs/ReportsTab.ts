@@ -5,7 +5,9 @@
 // Also the frame of every staff list tab (Mutes and Log use it too): a staff list is a query
 // that the server ends without a word when the role goes (VERDICT-P1 B4), so the tab follows the
 // role through StaffList (net/mod.ts) and closes, with a sentence, when the role no longer allows
-// it. The rules decide what is allowed; the role only chooses what is offered.
+// it. The rules decide what is allowed; the role only chooses what is offered. A list that is read
+// a page at a time (Reports) has "Load older" beside its summary, and until it has been read to
+// its end the summary says how many rows it speaks of: "0 open among the newest 100".
 //
 // Every quote, note and name here was written by a player: text only, names inside <bdi>.
 
@@ -20,6 +22,7 @@ import {
   nameOf,
   readLobbyMessage,
   type ListSource,
+  type OlderReading,
   type Report,
 } from '../../net/mod';
 import { timeText } from '../../net/rate';
@@ -39,13 +42,22 @@ export const TAB_TEXT = {
   failed: "The list couldn't be read. Try again.",
   retry: 'Try again',
   noName: 'a player without a name',
+  older: 'Load older',
+  olderFailed: "Couldn't load older ones. Try again",
 } as const;
+
+/** The words of a list's "Load older" button: empty when there is nothing to load. */
+export function olderWords(older: OlderReading): string {
+  return { none: '', some: TAB_TEXT.older, loading: TAB_TEXT.loading, failed: TAB_TEXT.olderFailed }[older];
+}
 
 export const REPORTS_TEXT = {
   title: 'Reports',
-  intro: 'The newest 100 reports, open ones first. A report never sanctions anyone by itself: mute the player or delete the message here, then close the report.',
+  intro: 'The newest 100 reports, open ones first; Load older brings the ones before them. A report never sanctions anyone by itself: mute the player or delete the message here, then close the report.',
   empty: 'No reports.',
   summary: (open: number, all: number) => `${open} open, ${all} in all`,
+  /** Before the list has been read to its end: of the `read` newest. */
+  summaryAmong: (open: number, read: number) => `${open} open among the newest ${read}`,
   reported: 'Reported: ',
   by: 'By: ',
   note: 'Note: ',
@@ -110,8 +122,11 @@ export interface ListTab<T> {
   key(row: T): string;
   /** One row; called again only when its key changes, or the role. */
   draw(row: T, role: StaffRole): HTMLElement;
-  /** Beside the title, from the rows on screen. */
-  summary?(rows: readonly T[]): string;
+  /**
+   * Beside the title, from the rows on screen. `all`: the list has been read to its end; until
+   * then Load older stands beside it, and the summary must not speak of the whole list.
+   */
+  summary?(rows: readonly T[], all: boolean): string;
   /** The rows to show now, and in how many ms to look again (a mute ends): the list's own rows by default. */
   visible?(rows: readonly T[]): { readonly rows: readonly T[]; readonly againInMs: number | null };
 }
@@ -137,9 +152,10 @@ export function mountListTab<T>(ctx: AdminTabContext, tab: ListTab<T>): MountedI
   const intro = el('p', { class: 'mod-intro' }, tab.intro);
   const status = el('p', { class: 'mod-tab-status', attrs: { id: `${id}-status`, role: 'status' } });
   const retry = el('button', { attrs: { id: `btn-${id}-retry`, type: 'button', hidden: true }, on: { click: () => list.retry() } }, TAB_TEXT.retry);
+  const older = el('button', { class: 'mod-older', attrs: { id: `btn-${id}-older`, type: 'button', hidden: true }, on: { click: () => list.loadOlder() } });
   const rows = el('ul', { class: 'mod-list', attrs: { id: `${id}-list`, 'aria-labelledby': `${id}-title` } });
   const root = el('section', { class: 'mod-tab', attrs: { id, 'aria-labelledby': `${id}-title` } },
-    el('div', { class: 'mod-tab-head' }, el('h2', { attrs: { id: `${id}-title` } }, tab.title), summary),
+    el('div', { class: 'mod-tab-head' }, el('h2', { attrs: { id: `${id}-title` } }, tab.title), summary, older),
     intro, status, retry, rows);
   const drawn = new Map<string, HTMLElement>();
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -153,6 +169,10 @@ export function mountListTab<T>(ctx: AdminTabContext, tab: ListTab<T>): MountedI
     intro.hidden = reading === 'gone';
     retry.hidden = reading !== 'failed';
     rows.hidden = summary.hidden = open === null;
+    const more = open === null ? 'none' : list.older;
+    older.hidden = more === 'none';
+    older.disabled = more === 'loading';
+    older.textContent = olderWords(more);
     status.textContent = { loading: TAB_TEXT.loading, failed: TAB_TEXT.failed, gone: TAB_TEXT.gone, open: '' }[reading];
     if (reading === 'gone') {
       closeDialogs();
@@ -162,7 +182,7 @@ export function mountListTab<T>(ctx: AdminTabContext, tab: ListTab<T>): MountedI
     if (open === null) return;
     const shown = tab.visible?.(list.view.rows) ?? { rows: list.view.rows, againInMs: null };
     if (shown.rows.length === 0) status.textContent = tab.empty;
-    summary.textContent = tab.summary?.(shown.rows) ?? '';
+    summary.textContent = tab.summary?.(shown.rows, more === 'none') ?? '';
     const nodes = shown.rows.map((row) => {
       const key = `${open} ${tab.key(row)}`;
       let node = drawn.get(key);
@@ -259,6 +279,6 @@ export const reportsTab: AdminTab = {
     source: REPORTS_LIST,
     key: (report) => `${report.id} ${report.done ? 'closed' : 'open'}`,
     draw: (report, role) => drawReport(ctx, report, role),
-    summary: (reports) => REPORTS_TEXT.summary(reports.filter((report) => report.done === null).length, reports.length),
+    summary: (reports, all) => (all ? REPORTS_TEXT.summary : REPORTS_TEXT.summaryAmong)(reports.filter((report) => report.done === null).length, reports.length),
   }),
 };

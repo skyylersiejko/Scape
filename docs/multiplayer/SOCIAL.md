@@ -462,6 +462,7 @@ The rules see only the sign-in token. After the player has verified, refresh it 
 - Running mutes: `orderByChild('mu').startAt(serverNow())` on `MUTES_ROOT`. Ranked bans: the same with `until` on `RANKED_BANS_ROOT`.
 - A message can be deleted or reported only while it is in its ring: `ringHolds(s, head.s, size)`. To find one lobby message, query `orderByChild('s').equalTo(s).limitToLast(1)`.
 - A mute doesn't delete anything, and a deletion doesn't mute.
+- Reports (and dispute records, CONTRACT §4.13) are read a page at a time: the newest with `orderByChild('at').limitToLast(REPORTS_QUERY_MAX)`, each older page with `endAt(at, key)` of the oldest row read, which comes again. `endAt(at - 1)` would skip the rows that share that `at`. Until a page comes back short, say how many rows a sentence speaks of, not what the whole list holds.
 
 ## 7. What this guarantees
 
@@ -484,7 +485,7 @@ The rules see only the sign-in token. After the player has verified, refresh it 
 - **Text is visible until someone acts.** There is no filter. A deleted message disappears from honest screens; a modified client may have kept it.
 - **Nothing expires by age.** A quiet lobby or thread keeps its old messages until new ones overwrite them.
 - **Evidence has a limit.** Once a message has been overwritten (`LOBBY_RING` posts later in the lobby, `DM_RING` in a thread, `MCHAT_RING` in a match) it can't be reported or deleted. The author can cause that by writing on: in a match, half a minute of emotes is enough. Report at once; a `player` report needs no quote. Screenshots prove nothing.
-- **Reports can be many.** Each player can file up to `repDay` a day, guests too for matches they played, and the same match can be reported again. Staff page back by `at`.
+- **Reports can be many.** Each player can file up to `repDay` a day, guests too for matches they played, and the same match can be reported again. The Reports tab reads the newest `REPORTS_QUERY_MAX` and pages back by `at` with Load older. Until it has read to the end, its summary speaks only of the reports read ("0 open among the newest 100"), and an open report under many newer ones is seen only after loading.
 - **A block can be guessed** from refused writes, and a declined request from its absence. The blocked player still sees the blocker's lobby posts and presence.
 - **DMs are private, not secret.** They are not end-to-end encrypted: the owner of the Firebase project can read everything in the console.
 - **Staff are trusted.** A mod can mute anyone who isn't staff, delete any lobby message, and read and close reports about itself. The log and the report show who did it, and an admin can undo a mute, but a deleted message doesn't come back. An admin's switch flips are logged by the honest client only (§4.10).

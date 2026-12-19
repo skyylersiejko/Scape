@@ -133,11 +133,20 @@ export function disputesOf(raw: unknown): DisputeRow[] {
   return [...open, ...done];
 }
 
-/** The newest DISPUTES_QUERY_MAX records, the only read of the list the rules allow (admins only). */
+/**
+ * The newest DISPUTES_QUERY_MAX records, and older ones a page at a time: by `at`, at most
+ * DISPUTES_QUERY_MAX at once, the only reads of the list the rules allow (admins only).
+ */
 export const DISPUTES_LIST: ListSource<DisputeRow> = {
   minRole: 'admin',
   query: ({ limitToLast, orderByChild, query, ref }, { client }) => query(ref(client.db, DISPUTES_ROOT), orderByChild('at'), limitToLast(DISPUTES_QUERY_MAX)),
   rows: (raw) => disputesOf(raw),
+  older: {
+    by: 'at',
+    page: DISPUTES_QUERY_MAX,
+    query: ({ endAt, limitToLast, orderByChild, query, ref }, { client }, { at, key }, size) =>
+      query(ref(client.db, DISPUTES_ROOT), orderByChild('at'), endAt(at, key), limitToLast(size)),
+  },
 };
 
 /** One player's disputes in the list. */
