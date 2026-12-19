@@ -57,11 +57,11 @@ function safely<T>(fn: () => T, fallback: T): T {
 }
 
 /**
- * + mid: the meta/at of the match the secret under SECRET_STORAGE_PREFIX + mid was made for. A match
- * id can come back: once the prune has deleted a match, its old opponent may pair the player on the
- * same id again, and the secret of the first match was revealed there. So a stored secret is
- * committed only for the match it was made for. Not under SECRET_STORAGE_PREFIX, which the start
- * screen reads as the list of waiting matches.
+ * Under this prefix + mid: the meta/at of the match that the secret under SECRET_STORAGE_PREFIX + mid
+ * was made for. A match id can come back: once the prune has deleted a match, its old opponent may
+ * pair the player on the same id again, and the secret of the first match was revealed there. So a
+ * stored secret is committed only for the match it was made for. Not under SECRET_STORAGE_PREFIX,
+ * which the start screen reads as the list of waiting matches.
  */
 export const SECRET_AT_STORAGE_PREFIX = 'scape.mp.secret-at.';
 
