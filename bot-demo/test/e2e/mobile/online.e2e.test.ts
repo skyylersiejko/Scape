@@ -142,6 +142,9 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`mobile online (E12, ${PRO
         await page.tap('#btn-pf-picture');
         await page.waitForSelector('#pf-picker');
         await look(page, 'lobby-profile-picker', device);
+        await page.tap('#lobby-tab-achievements');
+        await page.waitForSelector('#lobby-section-achievements .ach-badge');
+        await look(page, 'lobby-achievements', device);
         await go(page, '#/profile', '#profile-screen #profile-card[data-view="guest"]');
         await look(page, 'profile', device);
         await go(page, '#/lobby', '#btn-lobby-board');

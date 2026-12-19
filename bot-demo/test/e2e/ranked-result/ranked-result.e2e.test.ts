@@ -1,5 +1,6 @@
 import { initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import type { GameAction } from '../../../src/game/actions/types.ts';
@@ -7,11 +8,12 @@ import { encodeAction } from '../../../src/game/actions/parse.ts';
 import { getPlayerState } from '../../../src/game/engine.ts';
 import { stateDigest, toActOf } from '../../../src/match/online/moves.ts';
 import {
-  actionKey, moveUpdate, utcDay,
-  type ActionEntry, type MatchHead, type MatchNode, type MatchResult, type MoveWrite, type RankedMeta, type RatingRow,
+  achievementsPath, actionKey, moveUpdate, utcDay,
+  type AchievementRows, type ActionEntry, type MatchHead, type MatchNode, type MatchResult, type MoveWrite, type RankedMeta, type RatingRow,
 } from '../../../src/net/contract.ts';
 import { E2E_LIMITS } from '../../../src/net/limits.ts';
 import { deleteUsers, verifyByMail } from '../../net/account-emulator.ts';
+import { resultsDir } from '../lib/artifacts.ts';
 import { launchChrome } from '../lib/browser.ts';
 import {
   DB_HOST, NO_CONTEST_WARNING, Namespace, assertConsole, lobbyPhase, matchRoute, matchView, noContestShown, openLobby,
@@ -29,7 +31,8 @@ import { rebuild } from '../mp/replay.ts';
  *   player's own stakes; one concedes. The winner's page sends its ok with the whole apply in one
  *   update (the conceder has nothing left to send): both ratings, both histories, both board rows
  *   and both wallets (10 SP, and 30 more for the first win of the day) change once, and the lobby
- *   shows the new rating.
+ *   shows the new rating. What the game unlocks for each of them is in the database, with the match
+ *   that proves it, and the winner's screen says so over the result.
  * - E3: a ranked cheat. The cheater's tab is muted (it stays connected, so its presence stays on,
  *   but nothing it writes arrives) and a forged move goes in with its credentials, through
  *   @firebase/rules-unit-testing on the same rules. The honest page finds it and disputes at once: in one update its dispute, its record,
@@ -253,6 +256,26 @@ describe.skipIf(!suiteEnabled(PROJECT, 'e2e'))(`ranked results in two browsers (
     await db.ref().update(moveUpdate(move, SERVER_TIMESTAMP, { meta: m.meta, head: m.head! }));
   }
 
+  /** The notice of one achievement on the result's screen: it lies neither on the result nor on its dialog, and takes no clicks. */
+  async function noticed({ name, page }: Player, words: string): Promise<void> {
+    await until(`${name}'s notice`, () => read(page, '#achievement-notice'), (t) => t === `Achievement unlocked${words}`);
+    await page.screenshot({ path: join(resultsDir('ranked-result'), `notice-${name}.png`), animations: 'disabled' });
+    const notice = await page.locator('.ach-notice-box').evaluate((box) => {
+      const { left, top, right, bottom } = box.getBoundingClientRect();
+      return {
+        covers: ['#match-result', '#win-overlay .modal'].filter((selector) => {
+          const other = document.querySelector(selector)!.getBoundingClientRect();
+          return left < other.right && other.left < right && top < other.bottom && other.top < bottom;
+        }),
+        takesClicks: box.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2)),
+      };
+    });
+    expect(notice).toEqual({ covers: [], takesClicks: false });
+  }
+
+  /** What an account has in ach/{uid}, as the server has it. */
+  const achievements = async ({ uid }: Player) => (await ns.rest<AchievementRows | null>(achievementsPath(uid))) ?? {};
+
   const lobbyCard = (page: Page) => page.$$eval('#lobby-ranked-card .ranked-card-top > *, #lobby-ranked-card .ranked-line:not([hidden])',
     (nodes) => nodes.map((node) => node.textContent ?? ''));
 
@@ -302,6 +325,15 @@ describe.skipIf(!suiteEnabled(PROJECT, 'e2e'))(`ranked results in two browsers (
         const states = await resolverIdle(p);
         expect(states.map((s) => s.kind), `${p.name}'s resolver`).not.toContain('later');
       }
+
+      // Achievements: what the seeded rows proved was there before the game; the game adds these. The
+      // Ancient and the day are for the winner only.
+      const before = ['first', 'win1', 'run3', 'settled'];
+      const won = await until('Alice\'s achievements', () => achievements(alice), (rows) => 'win10' in rows && 'nest_of_swarm' in rows);
+      expect(Object.keys(won).sort()).toEqual([...before, 'win10', 'nest_of_swarm', 'days'].sort());
+      expect(won).toMatchObject({ nest_of_swarm: mid, days: { n: 1, d: day } });
+      expect(Object.keys(await achievements(bob)).sort()).toEqual([...before, 'win10'].sort());
+      await noticed(alice, 'Ten wins: Win 10 ranked games.');
 
       // Back in the lobby, each card shows the new rating.
       for (const [p, rating, games] of [[alice, '1263', '15 games: 10 won, 5 lost'], [bob, '1167', '31 games: 14 won, 17 lost']] as const) {
