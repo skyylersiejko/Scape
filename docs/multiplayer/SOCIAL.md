@@ -441,6 +441,7 @@ Pass an error callback too: it runs when a listener starts without permission, a
 - Names and text go into text nodes, never into HTML. `displayText()` (`src/ui/sanitize.ts`) first strips control, bidi and zero-width characters, line and paragraph separators, and more than 2 combining marks in a row. If nothing is left, show "(empty)". Use `dir="auto"` and `unicode-bidi: isolate`.
 - No links: a URL stays plain text.
 - The staff badge comes only from `st`, which the rules check. Words like "[MOD]" in a message mean nothing.
+- The lobby chat and every private thread say once, under their heading, "Staff never ask for your password" (`staffNotice()` in `src/ui/ChatPanel.ts`).
 - `parseEmote(t)` gives an emote to draw from a fixed table, or `null` for text.
 - In a report only the evidence fields were checked. Show `note` as the reporter's words.
 
@@ -483,7 +484,7 @@ The rules see only the sign-in token. After the player has verified, refresh it 
 - **One person can have several accounts.** An inbox costs little, and alias services make more of them. Mutes, bans and blocks hold for one uid, so a determined player can come back with another inbox.
 - **Slow mode can be forced.** With the launch limits, about a dozen verified accounts can use up the day's `lobbySoftDay` posts in minutes and then take most of the one post a minute that is left until 00:00 UTC. Staff can mute them; the rules can't tell them from a busy day.
 - **Text is visible until someone acts.** There is no filter. A deleted message disappears from honest screens; a modified client may have kept it.
-- **Nothing expires by age.** A quiet lobby or thread keeps its old messages until new ones overwrite them.
+- **Nothing expires by age.** A quiet lobby or thread keeps its old messages until new ones overwrite them. The rules give a friend request no age either: the 30 days of `REQUEST_MAX_AGE_MS` are the pages', and a modified page can accept an older request.
 - **Evidence has a limit.** Once a message has been overwritten (`LOBBY_RING` posts later in the lobby, `DM_RING` in a thread, `MCHAT_RING` in a match) it can't be reported or deleted. The author can cause that by writing on: in a match, half a minute of emotes is enough. Report at once; a `player` report needs no quote. Screenshots prove nothing.
 - **Reports can be many.** Each player can file up to `repDay` a day, guests too for matches they played, and the same match can be reported again. The Reports tab reads the newest `REPORTS_QUERY_MAX` and pages back by `at` with Load older. Until it has read to the end, its summary speaks only of the reports read ("0 open among the newest 100"), and an open report under many newer ones is seen only after loading.
 - **A block can be guessed** from refused writes, and a declined request from its absence. The blocked player still sees the blocker's lobby posts and presence.
@@ -530,3 +531,4 @@ Together they cost about 8 KB of rules. The permanent tests are the rules agent'
 ## 11. Changelog
 
 - **Thu 17 Dec 2026** (`social-contract` agent): first version, from the approved Phase 1 plan (§2.4, §3.2, §3.9, §4.2–4.3) and its social draft.
+- **Fri 18 Dec 2026** (`fix-social`, after the review `social`): §6.5 the chats' staff notice; §6.7 reports and dispute records are read a page at a time, by `endAt(at, key)`; §8 the Reports tab pages back and says what it has read (S1), and a friend request has no age in the rules (S2).

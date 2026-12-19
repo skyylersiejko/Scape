@@ -386,6 +386,9 @@ Once, before players come, in this order:
      Emotes, friend requests, reports and blocks still work for them.
    - **Cheating in ranked:** an admin bans the player from ranked in the Top 100 tab (the
      leaderboard's tab). The Log shows the ban.
+   - **An offensive name:** staff can't change a name. They may mute the player meanwhile: a mute
+     still works on that account. The owner then removes the name, or blocks it for everybody, as
+     "Deleting a profile (freeing a username)" says. Then close the report as acted on.
    - **Afterwards, press Close: acted on.** A report never punishes anyone by itself: closing it only
      marks it as handled. If someone else closed it first, the game says so.
 4. **Quick actions in the lobby chat.** Each message's ⋯ menu offers staff **Delete** and **Mute**
