@@ -260,8 +260,8 @@ function damageTo(state: GameState, stack: readonly StackEntry[], victim: string
     p1State: { ...state.p1State, willPower: PROBE_WP },
     p2State: { ...state.p2State, willPower: PROBE_WP },
   };
-  // One entry at a time (a Cancel takes the entry under it too), until the stack is empty
-  // or the engine stops resolving.
+  // One entry at a time (a Cancel takes the entry it was aimed at too), until the stack is
+  // empty or the engine stops resolving.
   for (let left = probe.stack.length; left > 0; left = probe.stack.length) {
     probe = resolveTopOfStack({ ...probe, winner: undefined });
     if (probe.stack.length >= left) break;

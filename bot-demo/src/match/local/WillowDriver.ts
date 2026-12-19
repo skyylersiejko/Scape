@@ -223,8 +223,8 @@ export class WillowDriver {
       return;
     }
 
-    // Bot briefly holds priority during the player's turn (e.g. after ancient use)
-    // with nothing on the stack — hand it back after a beat.
+    // The bot holds priority during the player's turn with nothing on the stack (it
+    // answers the player's pass before damage) — it passes after a beat.
     if (!this.botRunning && !this.waitingOnPlayer && !this.stackLoopRunning &&
         newState.currentTurn === myUid &&
         newState.priorityPlayer !== myUid &&
@@ -482,6 +482,29 @@ export class WillowDriver {
   }
 
   /**
+   * Run the player's blocks step, until they are done or their clock runs out. Blocking is
+   * the defender's step and `advancePhase` already handed them priority, so the banner and
+   * the action bar agree while we wait. A spell they cast meanwhile is played out first,
+   * also one cast before this wait began; then they go on blocking with a new clock, as
+   * online. Returns the state where it left off: at pre-damage, or where the spell ended
+   * the game or opened a final-blow window.
+   */
+  private async runPlayerBlocks(): Promise<GameState> {
+    for (let guard = 0; guard < 64; guard++) {
+      await this.awaitUnhalted();
+      const gs = this.ui.gameState;
+      if (this.destroyed || gs.winner || finalBlowStriker(gs) !== null || gs.combatStep !== 'blocks') return gs;
+      if (gs.stack.length > 0) {
+        await this.driveStackPriority();
+        this.ui.commit();
+        continue;
+      }
+      if (await this.awaitPlayerWait('blocks', PLAYER_BLOCK_MS) !== 'acted') break;
+    }
+    return this.botAct({ t: 'finishBlocks' });
+  }
+
+  /**
    * Run the pre-damage priority window: the active player passes, then the defender,
    * and only then does combat damage resolve. A spell cast during the window opens a
    * stack window first and the gate restarts, because the board may have changed.
@@ -617,9 +640,9 @@ export class WillowDriver {
   // ── Bot auto-pass on an empty stack ────────────────────────────────────────
 
   /**
-   * The bot briefly holds priority during the player's turn (after the player used
-   * an ancient, say) and then hands it back. Pre-damage is excluded: that window is
-   * owned by `runPreDamageGate` / `handlePassPriority`.
+   * The bot holds priority on an empty stack during the player's turn and passes after a
+   * beat: at pre-damage, where its pass resolves the damage. Nothing else gives it priority
+   * there (an Ancient's player keeps it); if it had it all the same, it would hand it back.
    */
   botAutoPassPriority(): void {
     if (this.botAutoPassScheduled) return;
@@ -925,10 +948,8 @@ export class WillowDriver {
         await this.clock.delay(400);
 
         if (gs.combatStep === 'blocks') {
-          // Blocking is the defender's step and `advancePhase` already handed them
-          // priority, so the banner and the action bar agree while we wait.
-          await this.awaitPlayerWait('blocks', PLAYER_BLOCK_MS);
-          gs = this.botAct({ t: 'finishBlocks' }); // blocks → pre-damage
+          gs = await this.runPlayerBlocks(); // blocks → pre-damage
+          if (windowOpen()) return;
           this.ui.commit();
           await this.clock.delay(400);
         }
@@ -1128,7 +1149,7 @@ export class WillowDriver {
     if (action === 'respond_cancel' && topDef?.type !== 'being') {
       const cancelCard = botPs.hand.find(c => CARD_DEFS[c.defId]?.spellType === 'cancel');
       if (cancelCard && botPs.willPower >= (CARD_DEFS[cancelCard.defId]?.cost ?? 0)) {
-        if (this.ui.actAs(BOT_UID, { t: 'playCard', cardId: cancelCard.id }, 'quiet')) {
+        if (this.ui.actAs(BOT_UID, { t: 'playCard', cardId: cancelCard.id, target: topEntry.id }, 'quiet')) {
           this.willow.recordBotAction(gs, BOT_UID, 'respond_cancel', 0.2);
           // The bot's response opened a fresh window (playCard resets the pass order)
           // and `playCard` already handed priority to the player, so the stack loop

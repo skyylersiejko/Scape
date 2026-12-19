@@ -6,7 +6,6 @@
 // (test/match/online/window-db.ts). Not a test file.
 import type { GameState } from '../../../src/types';
 import type { GameAction, Uid } from '../../../src/game/actions/types';
-import { CARD_DEFS } from '../../../src/game/constants';
 import { getPlayerState } from '../../../src/game/engine';
 import { getPending } from '../../../src/game/pending';
 import type { Limits } from '../../../src/net/contract';
@@ -104,6 +103,11 @@ export class Table {
   }
 }
 
+/** The cards in `uid`'s hand that it can play at any time of its turn, and that the other player has to answer. */
+export function askingCards(s: GameState, uid: Uid): string[] {
+  return getPlayerState(s, uid).hand.filter((c) => c.defId === 'ignite' || c.defId === 'spike').map((c) => c.id);
+}
+
 /**
  * A present and quick player: `think` ms after the game starts to wait for `uid` it
  * answers, plays up to `cards` cards a turn that the other player has to answer, and
@@ -120,17 +124,8 @@ export function quickPlayer(table: Table, uid: Uid, { think = 2_000, cards = 0 }
     if (kind === 'damageChoice') return [{ t: 'chooseDamageMode', mode: 'additive' }];
     if (kind !== 'main') return [{ t: 'passPriority' }];
     if (played.turn !== s.turnNumber) played = { turn: s.turnNumber, n: 0 };
-    const ask: GameAction[] = [];
-    if (played.n < cards && (s.phase === 'play1' || s.phase === 'play2')) {
-      for (const c of getPlayerState(s, uid).hand) {
-        const def = CARD_DEFS[c.defId];
-        if (def?.type !== 'spell') continue;
-        const targeted = def.spellType === 'ignite' || def.spellType === 'spike';
-        ask.push({ t: 'playCard', cardId: c.id, ...(targeted ? { target: 'opponent' } : {}) });
-      }
-      if (!getPlayerState(s, uid).ancient?.exhausted) ask.push({ t: 'useAncient' });
-    }
-    return [...ask, { t: 'endTurn' }, { t: 'advancePhase' }];
+    const asks = played.n < cards && (s.phase === 'play1' || s.phase === 'play2') ? askingCards(s, uid) : [];
+    return [...asks.map((cardId): GameAction => ({ t: 'playCard', cardId, target: 'opponent' })), { t: 'endTurn' }, { t: 'advancePhase' }];
   };
   const act = async (): Promise<void> => {
     const seq = table.match.seq;
@@ -139,7 +134,7 @@ export function quickPlayer(table: Table, uid: Uid, { think = 2_000, cards = 0 }
       const turn = table.match.state.turnNumber;
       const r = await table.seats[uid].submit(action, { ifSeq: seq });
       if (r.ok) {
-        if (action.t === 'playCard' || action.t === 'useAncient') played = { turn, n: played.n + 1 };
+        if (action.t === 'playCard') played = { turn, n: played.n + 1 };
         return;
       }
     }

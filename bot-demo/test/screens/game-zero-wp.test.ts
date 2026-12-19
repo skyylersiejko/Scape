@@ -517,19 +517,19 @@ describe('U1, U2 online', () => {
   for (const striker of [A, B]) {
     for (const attacker of [striker, other(striker)]) {
       const defender = other(attacker);
-      it(`at blocks, ${striker === A ? 'player 1' : 'player 2'} strikes as the ${attacker === striker ? 'attacker' : 'defender'}, its blow on the stack: no Done Blocking (no action bar) for the defender, ${defender === striker ? 'the striker' : 'the other player'}, whoever holds priority; the stack popup's Pass goes to the priority holder`, () => {
+      it(`at blocks, ${striker === A ? 'player 1' : 'player 2'} strikes as the ${attacker === striker ? 'attacker' : 'defender'}, its blow on the stack: no Done Blocking for the defender, ${defender === striker ? 'the striker' : 'the other player'}, whoever holds priority; the action bar's Pass Priority and the stack popup's Pass go to the priority holder`, () => {
         const struck = blowAtBlocks(striker, attacker);
         const holding = openOnline(struck, defender);
         expect(holding.ctl.state.priorityPlayer).toBe(striker);
         expect(q(holding.el, '#btn-done-blocks')).toBeNull();
-        expect(q(holding.el, '.action-bar')).toBeNull();
+        expect(!!q(holding.el, '#btn-pass-priority')).toBe(defender === striker);
         expect(!!q(holding.el, '#btn-pass-in-stack')).toBe(defender === striker);
 
         screen!.destroy();
         const passed = openOnline(moved(struck, striker, [{ t: 'passPriority' }]), defender);
         expect(passed.ctl.state.priorityPlayer).toBe(other(striker));
         expect(q(passed.el, '#btn-done-blocks')).toBeNull();
-        expect(q(passed.el, '.action-bar')).toBeNull();
+        expect(!!q(passed.el, '#btn-pass-priority')).toBe(defender !== striker);
         expect(!!q(passed.el, '#btn-pass-in-stack')).toBe(defender !== striker);
       });
     }
@@ -1393,7 +1393,7 @@ describe('with the real engine and Willow', () => {
       expect(refused(sent)).toEqual([]);
     });
 
-    it('a last-WP Ignite cast while blocking Willow\'s attack: blocks end, the stack resolves into the player\'s window before damage; the turn stops; the player strikes and wins, with no combat damage', async () => {
+    it('a last-WP Ignite cast while blocking Willow\'s attack: the stack resolves into the player\'s window, still at blocks; the turn stops; the player strikes and wins, with no combat damage', async () => {
       // Willow at 3 WP with a Merfolk to attack, an empty hand and deck; the player at
       // 1 WP with an Insect that could block, a landscape and two Ignites.
       let s = setSide(localGame(HUMAN), HUMAN, {
@@ -1412,7 +1412,7 @@ describe('with the real engine and Willow', () => {
       click(q(el, '#btn-pass-in-stack'));
       await settle();
       expect(lc.state.finalBlow).toEqual({ uid: HUMAN, both: false });
-      expect([lc.state.currentTurn, lc.state.phase, lc.state.combatStep]).toEqual([BOT, 'combat', 'pre-damage']);
+      expect([lc.state.currentTurn, lc.state.phase, lc.state.combatStep]).toEqual([BOT, 'combat', 'blocks']);
       expect(overlays(el)).toEqual(['final-blow-overlay']);
       expect(q(el, '.action-bar')).toBeNull();
 
@@ -1669,7 +1669,7 @@ describe('with the real engine and Willow', () => {
       expect(refused(sent)).toEqual([]);
     });
 
-    it('opened at pre-damage on its own turn (the player\'s Ignite cast while blocking): its turn loop stays stopped; Willow strikes; the player passes: Willow wins by FINAL BLOW, with no combat damage', async () => {
+    it('opened at blocks on its own turn (the player\'s Ignite cast while blocking): its turn loop stays stopped; Willow strikes; the player passes: Willow wins by FINAL BLOW, with no combat damage', async () => {
       // Test setup: Willow at 0 WP, so it casts nothing on its turn (none of its moves
       // there runs the win check: it is judged when the player's Ignite hits it), with
       // three landscapes, a Merfolk to attack, an Ignite and an empty deck; the player
@@ -1689,10 +1689,10 @@ describe('with the real engine and Willow', () => {
       castAtWillow(el, 'c9100'); // instead of blocking
       await until(() => lc.state.stack.length > 0 && lc.state.priorityPlayer === HUMAN && !!q(el, '#btn-pass-in-stack'),
         10_000, 'the player to pass over its Ignite');
-      click(q(el, '#btn-pass-in-stack')); // it resolves at pre-damage: Willow is damaged below 1
+      click(q(el, '#btn-pass-in-stack')); // it resolves at blocks: Willow is damaged below 1
       await settle();
       expect(lc.state.finalBlow).toEqual({ uid: BOT, both: false });
-      expect([lc.state.currentTurn, lc.state.phase, lc.state.combatStep]).toEqual([BOT, 'combat', 'pre-damage']);
+      expect([lc.state.currentTurn, lc.state.phase, lc.state.combatStep]).toEqual([BOT, 'combat', 'blocks']);
       await vi.advanceTimersByTimeAsync(2_400); // Willow strikes, then passes over its blow
       expect(lc.state.priorityPlayer).toBe(HUMAN);
       expect(lc.state.stack.map((e) => e.cardInstanceId)).toEqual(['c9300']);

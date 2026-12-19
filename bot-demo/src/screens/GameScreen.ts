@@ -2,7 +2,7 @@ import type { User, GameState, CardInstance, PlayerGameState, GamePhase } from '
 import { CARD_DEFS, ANCIENTS, WIN_CONDITION_FOI_SAC } from '../game/constants';
 import {
   createInitialGameState, getPlayerState, getOpponentState,
-  getPartialRitualMatches, isCardValidForRitualZone
+  getPartialRitualMatches, isCardValidForRitualZone, priorityWindowMatches
 } from '../game/engine';
 import type { GameAction } from '../game/actions/types';
 import { finalBlowPlan, type FinalBlowPlan } from '../game/finalBlow';
@@ -27,6 +27,9 @@ const BOT_WIN_LIMIT = 3;
 const ONLINE_TICK_MS = 250;
 /** Online: a timeout claim that changed nothing (lost, or refused) is sent again after this. */
 const CLAIM_RETRY_MS = 5000;
+
+/** A second click this near the first one is in the same spot (guardDoubleClick). */
+const SAME_SPOT_PX = 24;
 
 /** The striker's line in the final-blow popup, and over its blows in the stack popup. */
 const FINAL_BLOW_LINE = 'You are at 0 WP. Nobody can respond until you pass.';
@@ -118,6 +121,8 @@ export class GameScreen {
   private unshownPopup: string | null = null;
   private gameState: GameState;
   private selectedCard: string | null = null;
+  /** The last click that counted: the button it pressed (null: none) and where (guardDoubleClick). */
+  private lastClick: { button: string | null; x: number; y: number } = { button: null, x: 0, y: 0 };
   private blockDragPos: { x: number; y: number } | null = null;
   private mouseMoveHandler: ((e: MouseEvent) => void) | null = null;
 
@@ -191,6 +196,7 @@ export class GameScreen {
       longPress: (cardId) => this.openSheet(cardId),
       tap: (cardId) => this.tapCard(cardId),
     });
+    this.container.addEventListener('click', (e) => this.guardDoubleClick(e), true);
     // A pinch fights the long press and the board's own gestures (retention §6.3).
     this.releaseZoom = lockZoom();
 
@@ -316,9 +322,8 @@ export class GameScreen {
     this.driver?.clearPlayerInactivityTimer();
 
     // If a priority window was open for the player and their action handed priority
-    // away (they responded on the stack, or used their ancient), the window is over:
-    // report it as 'acted' so the driving loop gives the *bot* its response window
-    // rather than resolving immediately.
+    // away (they responded on the stack), the window is over: report it as 'acted' so the
+    // driving loop gives the *bot* its response window rather than resolving immediately.
     const playerReleasedPriority = this.waitingOnPlayer
       && this.gameState.priorityPlayer === myUid
       && newState.priorityPlayer !== myUid;
@@ -483,9 +488,9 @@ export class GameScreen {
     return ids.length === 0 ? line : line.replace(new RegExp(ids.join('|'), 'g'), id => names.get(id) ?? id);
   }
 
-  /** The viewer is the defender in a blocks step. */
+  /** The viewer is the defender in a blocks step. Cards on the stack are played out first. */
   private isDefendingBlocks(gs: GameState): boolean {
-    return gs.phase === 'combat' && gs.combatStep === 'blocks' && gs.currentTurn !== this.viewerUid;
+    return gs.phase === 'combat' && gs.combatStep === 'blocks' && gs.currentTurn !== this.viewerUid && gs.stack.length === 0;
   }
 
   /**
@@ -1509,11 +1514,9 @@ export class GameScreen {
       }
     }
 
-    // Never in a final-blow window (its empty stack returned above). With blows on
-    // the stack R1 refuses finishBlocks, with a toast: the defender holding priority
-    // passes from the stack popup, or casts a blow from the board (a race, or the
-    // striker's next blow).
-    if (!isMyTurn && gs.phase === 'combat' && gs.combatStep === 'blocks' && finalBlowStriker(gs) === null) {
+    // Not while cards are on the stack, a final blow's included: those are passed on, or
+    // answered, first.
+    if (this.isDefendingBlocks(gs)) {
       const cls = waitKind === 'blocks' ? 'btn-green pulse-anim' : 'btn-green';
       rightBtns.push(`<button id="btn-done-blocks" class="${cls}">🛡 Done Blocking</button>`);
     }
@@ -1541,30 +1544,34 @@ export class GameScreen {
     return isMyTurn ? undefined : 'stack';
   }
 
+  /** Whose card, and which: "your Ignite", "bot's Ignite", online "Bo's Ignite" (HTML, the name escaped). */
+  private ownedCard(uid: string, defId: string): string {
+    const name = CARD_DEFS[defId]?.name ?? 'card';
+    return `${uid === this.viewerUid ? 'your' : this.oppLabel("bot's", n => `${n}'s`)} ${name}`;
+  }
+
+  /**
+   * What a card on the stack is aimed at, as HTML: a player ('opponent' is read from the
+   * caster's side), a card in play or in a hand, or a card on the stack, with its number there.
+   */
+  private targetLabel(gs: GameState, target: string, caster: string): string {
+    const player = target === 'opponent' ? (gs.player1 === caster ? gs.player2 : gs.player1) : target;
+    if (player === this.viewerUid) return 'You';
+    if (player === gs.player1 || player === gs.player2) return this.oppLabel('ScapeBot', n => n);
+    for (const ps of [gs.p1State, gs.p2State]) {
+      const card = ps.battlefield.find(c => c.id === target)
+        ?? ps.hand.find(c => c.id === target);
+      if (card) return this.ownedCard(ps.uid, card.defId);
+    }
+    const at = gs.stack.findIndex(e => e.id === target);
+    return at === -1 ? 'target' : `${this.ownedCard(gs.stack[at].playerId, gs.stack[at].cardDefId)} (${at + 1})`;
+  }
+
   private buildStackPopup(gs: GameState, myUid: string): string {
     // Only show the stack when there is one. It used to also appear whenever the bot
     // was waiting on the player, which during the blocking step rendered an "Empty"
     // stack with a Pass Priority button attached to it.
     if (gs.stack.length === 0) return '';
-
-    // Locally exactly master's labels; online the opponent's escaped name, and
-    // 'opponent' read from the caster's side.
-    const opp = esc(this.opponentName);
-    const targetLabel = (target: string, caster: string): string => {
-      if (target === 'opponent') return this.online ? (caster === myUid ? opp : 'You') : 'ScapeBot';
-      if (target === gs.player1 || target === gs.player2) {
-        return target === myUid ? 'You' : this.online ? opp : 'ScapeBot';
-      }
-      for (const ps of [gs.p1State, gs.p2State]) {
-        const card = ps.battlefield.find(c => c.id === target)
-          ?? ps.hand.find(c => c.id === target);
-        if (card) {
-          const name = CARD_DEFS[card.defId]?.name ?? 'card';
-          return ps.uid === myUid ? `your ${name}` : this.online ? `${opp}'s ${name}` : `bot's ${name}`;
-        }
-      }
-      return 'target';
-    };
 
     const stackItems = [...gs.stack].reverse().map((entry, i) => {
       const def = CARD_DEFS[entry.cardDefId];
@@ -1580,7 +1587,7 @@ export class GameScreen {
             <div class="stack-entry-info">
               <span class="stack-badge">${gs.stack.length - i}</span>
               <span>${def?.name ?? '?'} (${entry.playerId === myUid ? 'YOU' : this.oppLabel('BOT', n => n)})</span>
-              ${entry.target ? `<span style="color:var(--text-dim);font-size:9px">→ ${targetLabel(entry.target, entry.playerId)}</span>` : ''}
+              ${entry.target ? `<span style="color:var(--text-dim);font-size:9px">→ ${this.targetLabel(gs, entry.target, entry.playerId)}</span>` : ''}
             </div>
           </div>
         </div>
@@ -1590,10 +1597,15 @@ export class GameScreen {
     // FINAL BLOW: the striker holding priority over its blows (U1): more may be added
     // from the board, and nothing answers until it passes.
     const strikerHolds = finalBlowStriker(gs) === myUid && gs.priorityPlayer === myUid;
+    // Once the other player has passed over this stack, a pass here resolves it.
+    const opponent = gs.player1 === myUid ? gs.player2 : gs.player1;
+    const opponentPassed = priorityWindowMatches(gs) && gs.stackPassPriority?.passOrder[opponent] !== undefined;
     const priorityInfo = strikerHolds
       ? `<div class="priority-banner-player" id="final-blow-stack-line">${FINAL_BLOW_LINE}</div>`
       : gs.priorityPlayer === myUid
-      ? `<div class="priority-banner-player">⚡ You have priority — respond or pass</div>`
+      ? `<div class="priority-banner-player">⚡ ${opponentPassed
+        ? `${this.oppLabel('The bot', n => n)} passed. If you pass too, the stack resolves.`
+        : `Answer, or pass to ${this.oppLabel('the bot', n => n)}.`}</div>`
       : `<div class="priority-banner-bot">${this.oppLabel('⚡ Bot has priority', n => `⚡ ${n} has priority`)}</div>`;
 
     return `
@@ -2540,10 +2552,7 @@ export class GameScreen {
 
     // My beings' clicks (for attacking / blocking), in their row and in the attack zone
     this.container.querySelectorAll<HTMLElement>('#my-being-zone .card, #attack-zone .card').forEach(el => {
-      el.addEventListener('click', (e) => {
-        // A double click in the attack zone takes back one attacker, not also the next, which has
-        // moved into its place by the second click. (Two quick taps on two cards count as one, too.)
-        if (e.detail > 1 && (e as PointerEvent).pointerType !== 'touch' && el.closest('#attack-zone')) return;
+      el.addEventListener('click', () => {
         const cardId = el.dataset.id!;
         this.handleBattlefieldBeingClick(gs, ps, cardId, myUid, true);
       });
@@ -2716,6 +2725,27 @@ export class GameScreen {
     }
   }
 
+  /**
+   * The second click of a double click counts only on the button that was pressed first, and
+   * never on a card in the hand or in the attack zone. The first click has changed the board
+   * by then, and something else may lie under the pointer: Next Phase where Pass Priority was,
+   * the next card in the place of the one that was played. A finger's two quick taps count as
+   * a double click wherever they land, so the spot decides too.
+   */
+  private guardDoubleClick(e: MouseEvent): void {
+    const on = e.target as Element;
+    const pressed = on.closest('button');
+    const button = pressed && (pressed.id || pressed.outerHTML);
+    const last = this.lastClick;
+    const second = e.detail > 1 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < SAME_SPOT_PX;
+    if (second && (button !== last.button || on.closest('#hand-cards, #attack-zone'))) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    this.lastClick = { button, x: e.clientX, y: e.clientY };
+  }
+
   private isSpellInstant(defId: string): boolean {
     const def = CARD_DEFS[defId];
     return def?.type === 'spell';
@@ -2875,6 +2905,8 @@ export class GameScreen {
       // Cast spell — show target picker if needed
       if (def.spellType === 'ignite' || def.spellType === 'spike') {
         this.showTargetPicker(gs, myUid, cardId);
+      } else if (def.spellType === 'cancel') {
+        this.castCancel(cardId);
       } else {
         this.act({ t: 'playCard', cardId });
       }
@@ -2960,6 +2992,11 @@ export class GameScreen {
       return;
     }
 
+    if (def.spellType === 'cancel') {
+      this.castCancel(cardId);
+      return;
+    }
+
     // Wasp requires special payment popup
     if (def.type === 'being' && def.id === 'wasp') {
       this.selectedCard = null;
@@ -3000,27 +3037,60 @@ export class GameScreen {
     }
   }
 
+  /**
+   * Cast a Cancel, by a click or a drop. With one card of the opponent's on the stack it takes
+   * that one at once. Otherwise the player picks from the stack, their own cards included. With
+   * nothing on the stack it stays in the hand, and a note says why.
+   */
+  private castCancel(cardId: string): void {
+    const gs = this.gameState;
+    const theirs = gs.stack.filter(e => e.playerId !== this.viewerUid);
+    this.selectedCard = null;
+    if (theirs.length === 1) {
+      this.act({ t: 'playCard', cardId, target: theirs[0].id });
+      return;
+    }
+    if (gs.stack.length > 0) this.selectedCard = cardId;
+    this.render();
+    if (gs.stack.length === 0) {
+      this.showNoticeToast('There is no card on the stack to cancel.');
+      return;
+    }
+    const cards = gs.stack.map((e, i) => {
+      const aim = e.target ? ` → ${this.targetLabel(gs, e.target, e.playerId)}` : '';
+      return `<button class="btn-target" data-target="${e.id}">${i + 1} · ${this.ownedCard(e.playerId, e.cardDefId)}${aim}</button>`;
+    });
+    this.openTargetPicker(cardId, {
+      title: '🚫 Cancel which card?', hint: 'From the top of the stack down.', close: 'Back',
+    }, cards.reverse().join(''));
+  }
+
   private showTargetPicker(gs: GameState, uid: string, cardId: string): void {
     const opState = uid === gs.player1 ? gs.p2State : gs.p1State;
-
-    const overlay = document.createElement('div');
-    overlay.className = 'overlay';
-    overlay.id = 'target-overlay';
 
     const opBeings = opState.battlefield
       .filter(c => CARD_DEFS[c.defId]?.type === 'being')
       .map(c => `<button class="btn-target" data-target="${c.id}">${CARD_DEFS[c.defId]?.name ?? c.defId} (${CARD_DEFS[c.defId]?.power}/${CARD_DEFS[c.defId]?.toughness})</button>`)
       .join('');
 
+    this.openTargetPicker(cardId, { title: '⚡ Choose a Target', hint: 'Click a target or cancel.', close: 'Cancel' }, `
+          <button class="btn-target" data-target="opponent" style="background:var(--red);border-color:var(--red);width:100%;margin-bottom:4px">🎯 ${this.oppLabel('ScapeBot', n => n)}</button>
+          ${opBeings}`);
+  }
+
+  /** The picker of a card's target: `targets` is a button for each. A pick casts the card; `close` puts it back. */
+  private openTargetPicker(cardId: string, words: { title: string; hint: string; close: string }, targets: string): void {
+    const overlay = document.createElement('div');
+    overlay.className = 'overlay';
+    overlay.id = 'target-overlay';
+
     overlay.innerHTML = `
       <div class="modal" style="text-align:center;max-width:320px">
-        <div class="modal-title" style="color:var(--green)">⚡ Choose a Target</div>
-        <p style="font-size:10px;color:var(--text-dim);margin-bottom:12px">Click a target or cancel.</p>
-        <div style="margin-bottom:8px">
-          <button class="btn-target" data-target="opponent" style="background:var(--red);border-color:var(--red);width:100%;margin-bottom:4px">🎯 ${this.oppLabel('ScapeBot', n => n)}</button>
-          ${opBeings}
+        <div class="modal-title" style="color:var(--green)">${words.title}</div>
+        <p style="font-size:10px;color:var(--text-dim);margin-bottom:12px">${words.hint}</p>
+        <div style="margin-bottom:8px">${targets}
         </div>
-        <button id="btn-cancel-target" class="btn-danger" style="width:100%;margin-top:8px">Cancel</button>
+        <button id="btn-cancel-target" class="btn-danger" style="width:100%;margin-top:8px">${words.close}</button>
       </div>
     `;
 

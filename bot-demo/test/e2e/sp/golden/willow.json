@@ -162,7 +162,7 @@
     {
       "turn": 3,
       "who": "bot",
-      "at": 18500,
+      "at": 17100,
       "phase": "REPLENISH",
       "you": {
         "wp": 20,
@@ -218,7 +218,7 @@
     {
       "turn": 4,
       "who": "you",
-      "at": 27500,
+      "at": 26100,
       "phase": "REPLENISH",
       "you": {
         "wp": 16,
@@ -281,7 +281,7 @@
     {
       "turn": 5,
       "who": "bot",
-      "at": 34700,
+      "at": 31900,
       "phase": "REPLENISH",
       "you": {
         "wp": 13,
@@ -327,7 +327,7 @@
     {
       "turn": 6,
       "who": "you",
-      "at": 38300,
+      "at": 35500,
       "phase": "REPLENISH",
       "you": {
         "wp": 13,
@@ -388,7 +388,7 @@
     {
       "turn": 7,
       "who": "bot",
-      "at": 45400,
+      "at": 42600,
       "phase": "REPLENISH",
       "you": {
         "wp": 13,
@@ -438,7 +438,7 @@
     {
       "turn": 8,
       "who": "you",
-      "at": 51400,
+      "at": 48600,
       "phase": "REPLENISH",
       "you": {
         "wp": 11,
@@ -497,7 +497,7 @@
     {
       "turn": 9,
       "who": "bot",
-      "at": 58400,
+      "at": 55600,
       "phase": "REPLENISH",
       "you": {
         "wp": 11,
@@ -556,7 +556,7 @@
     {
       "turn": 10,
       "who": "you",
-      "at": 67000,
+      "at": 64200,
       "phase": "REPLENISH",
       "you": {
         "wp": 6,
@@ -616,7 +616,7 @@
     {
       "turn": 11,
       "who": "bot",
-      "at": 74200,
+      "at": 71400,
       "phase": "REPLENISH",
       "you": {
         "wp": 6,
@@ -664,7 +664,7 @@
     {
       "turn": 12,
       "who": "you",
-      "at": 81100,
+      "at": 78300,
       "phase": "REPLENISH",
       "you": {
         "wp": 1,
@@ -718,7 +718,7 @@
     "result": "victory",
     "title": "🏆 VICTORY!",
     "text": "You defeated the bot!",
-    "at": 85200,
+    "at": 82400,
     "you": {
       "wp": 1,
       "hand": 1,

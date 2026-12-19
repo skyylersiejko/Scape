@@ -34,8 +34,12 @@ class FakeScreen implements WillowUi {
     this.gameState = ctl.state;
     ctl.subscribe(() => {
       if (this.mode === 'quiet') return;
+      const held = this.gameState.priorityPlayer === HUMAN;
       this.gameState = ctl.state;
-      if (this.mode === 'set') this.driver.schedule(this.gameState);
+      if (this.mode !== 'set') return;
+      // A player who answers gives up the wait that was open for them (GameScreen.setState).
+      if (held && this.gameState.priorityPlayer !== HUMAN) this.driver.settlePlayerWait('acted');
+      this.driver.schedule(this.gameState);
     });
     this.driver = ctl.startWillow(this, this.clock);
   }
@@ -90,6 +94,21 @@ function table(turn: string, phase: GameState['phase']): GameState {
 
 function open(state: GameState): FakeScreen {
   return new FakeScreen(new LocalBotController(state, HUMAN, { now: () => Date.now() }));
+}
+
+/** Willow's turn with a Merfolk to attack with; the player has a Merfolk to block with, and an Ignite. */
+function blockingTable(): GameState {
+  let s = withPlayer(table(BOT, 'replenish'), BOT, (ps) => ({
+    ...ps, battlefield: cards('merfolk', BOT, 1, 9200), deck: cards('landscape', BOT, 5, 9400),
+  }));
+  s = withPlayer(s, HUMAN, (ps) => ({ ...ps, hand: cards('ignite', HUMAN, 1, 9000), battlefield: cards('merfolk', HUMAN, 1, 9010) }));
+  return { ...s, p2TurnCount: 2, turnNumber: 4 };
+}
+
+/** Runs the clock in steps of 50 ms until `there` is so, 20 s at most. */
+async function until(there: () => boolean): Promise<void> {
+  for (let i = 0; i < 400 && !there(); i++) await vi.advanceTimersByTimeAsync(50);
+  expect(there()).toBe(true);
 }
 
 /** The player's turn, an Ignite on Willow just cast, and Willow's think time and pass behind it: their own wait is open. */
@@ -154,6 +173,27 @@ describe('WillowDriver: Willow plays', () => {
     expect(ui.gameState).toBe(shown);
   });
 
+  it('answers with a Cancel on the card it is meant for, and nothing else is stopped', async () => {
+    let s = withPlayer(table(HUMAN, 'play1'), HUMAN, (ps) => ({ ...ps, hand: cards('ignite', HUMAN, 2, 9000) }));
+    s = withPlayer(s, BOT, (ps) => ({ ...ps, hand: cards('cancel', BOT, 1, 9100) }));
+    const ui = open(s);
+    vi.spyOn(ui.driver.willow, 'shouldCounter').mockReturnValue({ action: 'respond_cancel', confidence: 1 });
+    const wp = getPlayerState(s, BOT).willPower;
+    ui.act({ t: 'playCard', cardId: 'c9000', target: 'opponent' });
+    const spell = ui.ctl.state.stack[0].id;
+    await until(() => ui.driver.isWaitingFor('stack'));
+    expect(ui.ctl.state.stack.map((e) => [e.cardDefId, e.target])).toEqual([['ignite', 'opponent'], ['cancel', spell]]);
+
+    // The player puts a second Ignite on top: the Cancel still takes the first one.
+    ui.act({ t: 'playCard', cardId: 'c9001', target: 'opponent' });
+    await until(() => ui.driver.isWaitingFor('stack'));
+    ui.handlePassPriority();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ui.ctl.state.stack).toEqual([]);
+    expect(getPlayerState(ui.ctl.state, BOT).willPower).toBe(wp - 3 - 2);
+    expect(ui.ctl.state.log).toContain('Cancel countered Ignite.');
+  });
+
   it('strikes her final blow after her think time, and the blow decides the game', async () => {
     let s = withPlayer(table(BOT, 'play1'), BOT, (ps) => ({
       ...ps, willPower: 0, hand: cards('ignite', BOT, 1, 9300), battlefield: cards('landscape', BOT, 1, 9200),
@@ -207,6 +247,50 @@ describe('WillowDriver: waiting for the player', () => {
     expect(ui.ctl.state.stack).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(1);
     expect(ui.by(HUMAN)).toEqual(['playCard', 'claimTimeout']);
+  });
+
+  it.each([
+    ['in the middle of it', 'waiting', 12_000],
+    ['at once, before the driver waits for them', 'at once', 0],
+  ] as const)('a spell cast while blocking, %s: it is played out, and the blocks go on with a new clock', async (_name, when, later) => {
+    const ui = open(blockingTable());
+    ui.driver.schedule(ui.gameState);
+    await until(() => ui.gameState.combatStep === 'blocks' && (when === 'at once' || ui.driver.isWaitingFor('blocks')));
+    expect(ui.driver.isWaitingFor('blocks')).toBe(when === 'waiting');
+    await vi.advanceTimersByTimeAsync(later);
+    const wp = getPlayerState(ui.ctl.state, BOT).willPower;
+    expect(ui.act({ t: 'playCard', cardId: 'c9000', target: 'opponent' })).toBe(true);
+
+    // Willow passes after her think time, then the player does: the Ignite resolves.
+    await until(() => ui.driver.isWaitingFor('stack'));
+    expect(ui.by(BOT).at(-1)).toBe('passPriority');
+    ui.handlePassPriority();
+    await vi.advanceTimersByTimeAsync(0);
+    expect([ui.ctl.state.stack.length, getPlayerState(ui.ctl.state, BOT).willPower]).toEqual([0, wp - 2]);
+    expect([ui.ctl.state.combatStep, ui.ctl.state.priorityPlayer]).toEqual(['blocks', HUMAN]);
+    expect(ui.driver.isWaitingFor('blocks')).toBe(true);
+    expect(ui.driver.priorityTimerOwner).toBe('blocks');
+    expect(ui.driver.priorityTimerEndMs).toBe(Date.now() + 30_000);
+
+    // They block and are done: on to the window before damage.
+    expect(ui.act({ t: 'declareBlockers', pairs: [['c9010', 'c9200']] })).toBe(true);
+    expect(ui.driver.isWaitingFor('blocks')).toBe(true);
+    ui.handlePassPriority();
+    await until(() => ui.driver.isWaitingFor('predamage'));
+    expect(ui.ctl.state.combatStep).toBe('pre-damage');
+    expect(getPlayerState(ui.ctl.state, HUMAN).blockers).toEqual({ c9010: 'c9200' });
+    expect(ui.moves.filter((m) => m.t === 'finishBlocks')).toHaveLength(1);
+  });
+
+  it('a player who only watches is done blocking after 30 s', async () => {
+    const ui = open(blockingTable());
+    ui.driver.schedule(ui.gameState);
+    await until(() => ui.driver.isWaitingFor('blocks'));
+    const end = ui.driver.priorityTimerEndMs!;
+    await vi.advanceTimersByTimeAsync(end - Date.now() - 1);
+    expect(ui.ctl.state.combatStep).toBe('blocks');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(ui.ctl.state.combatStep).toBe('pre-damage');
   });
 
   it.each([

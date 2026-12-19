@@ -43,7 +43,7 @@ export interface Spec {
   holder?: Who;
   /**
    * The cards on the stack, bottom first: who cast what, and the being it is aimed at. An
-   * Ignite or Spike without one is aimed at its caster's opponent.
+   * Ignite or Spike without one is aimed at its caster's opponent, a Cancel at the card under it.
    */
   stack?: ReadonlyArray<readonly [Who, string, string?]>;
   /** The turn player's attacking beings. */
@@ -104,6 +104,7 @@ export function position(spec: Spec, me: Uid): GameState {
       playerId: caster,
       ...(target !== undefined ? { target: idOf(s, other(caster), target) } : {}),
       ...(target === undefined && ['ignite', 'spike'].includes(defId) ? { target: 'opponent' } : {}),
+      ...(target === undefined && defId === 'cancel' && i > 0 ? { target: `c${899 + i}` } : {}),
     };
   });
   return deepFreeze({

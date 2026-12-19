@@ -51,12 +51,14 @@ const noTarget: Aims = () => [undefined];
 const toDamage: Aims = ({ me, opp }) =>
   ['opponent', ...ids(opp.battlefield.filter(isBeing)), ...ids(me.battlefield.filter(isBeing)), undefined];
 const everyTarget: Aims = b => [...toDamage(b), ...ids(b.opp.hand)];
+/** A card on the stack, the top one first. None named is the top one, in local play only, or a Cancel studied from the yard. */
+const onTheStack: Aims = ({ state }) => [...state.stack.map(e => e.id).reverse(), undefined];
 
 /** What each spell and Ancient is aimed at. One that is missing here is tried with every target. */
 const AIMS: Readonly<Partial<Record<string, Aims>>> = {
   ignite: toDamage,
   spike: toDamage,
-  cancel: noTarget,
+  cancel: onTheStack,
   grow: noTarget,
   smoldering_volcano: toDamage,
   cavern_of_the_see: ({ opp }) => [...ids(opp.hand), undefined],

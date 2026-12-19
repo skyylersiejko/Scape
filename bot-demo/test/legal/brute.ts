@@ -30,7 +30,7 @@ export function everyAction(s: GameState, uid: Uid): GameAction[] {
   const theirs = cardsOf(getOpponentState(s, uid)).map(c => c.id);
   const ids = [...mine, ...theirs];
   const field = me.battlefield.map(c => c.id);
-  const targets = ['opponent', s.player1, s.player2, ...ids];
+  const targets = ['opponent', s.player1, s.player2, ...ids, ...s.stack.map(e => e.id)];
   const aimed = <A extends GameAction>(a: A): GameAction[] => [a, ...targets.map(target => ({ ...a, target }))];
   const out: GameAction[] = [
     { t: 'passPriority' }, { t: 'finishBlocks' }, { t: 'advancePhase' }, { t: 'endTurn' }, { t: 'sacrificeAncient' },
@@ -75,7 +75,7 @@ export function everyAction(s: GameState, uid: Uid): GameAction[] {
  * cards it costs) and of a nourish (the being, the landscape) don't depend on each other.
  *
  * In local play the reducer also takes targets and Wasp payments that no screen offers:
- * those count as none.
+ * those count as none. A Cancel that names no card takes the top one.
  */
 export function meanings(a: GameAction, s: GameState, uid: Uid, online: boolean): string[] {
   const me = getPlayerState(s, uid);
@@ -98,7 +98,7 @@ export function meanings(a: GameAction, s: GameState, uid: Uid, online: boolean)
   switch (a.t) {
     case 'playCard': {
       const defId = me.hand.find(c => c.id === a.cardId)?.defId;
-      const target = noAim(defId) ? undefined : aim(defId, a.target);
+      const target = defId === 'cancel' ? a.target ?? s.stack.at(-1)?.id : noAim(defId) ? undefined : aim(defId, a.target);
       const pay = a.pay?.k === 'discard' && !online && !me.hand.some(c => c.id === (a.pay as { cardId: string }).cardId) ? undefined : a.pay;
       return [encodeAction({ t: 'playCard', cardId: a.cardId, target, pay })];
     }

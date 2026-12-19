@@ -35,10 +35,13 @@ const ROWS: Record<ResponseReason, Row[]> = {
       ],
     },
     {
-      when: 'any spell counts, also a Cancel with nothing to cancel',
-      spec: { at: 'pre-damage', me: { hand: ['cancel'] } },
+      when: 'any spell counts, also a Cancel over my own card alone',
+      spec: { turn: 'me', me: { hand: ['cancel'] }, stack: [['me', 'pondus']] },
       stop: ['spell'],
-      but: [['2 WP', { me: { wp: 2 } }, []]],
+      but: [
+        ['2 WP', { me: { wp: 2 } }, []],
+        ['nothing is on the stack: it has no card to take', { turn: 'opp', at: 'pre-damage', stack: [] }, []],
+      ],
     },
     {
       when: 'the tenth landscape, which wins at once',
@@ -232,11 +235,11 @@ const ROWS: Record<ResponseReason, Row[]> = {
     },
     {
       when: "with one more card in my yard, my Cancel would exile the opponent's",
-      spec: { turn: 'me', me: { field: ['landscape'], yard: times(3, 'insect') }, opp: { yard: ['insect'] }, stack: [['opp', 'ignite'], ['me', 'cancel']] },
+      spec: { turn: 'me', me: { field: ['landscape'], yard: times(4, 'insect') }, opp: { yard: ['insect'] }, stack: [['opp', 'ignite'], ['me', 'cancel']] },
       stop: ['danger'],
       but: [
         ['an Ancient will do as well', { me: { field: [], ancient: 'misty_isle*' } }, ['danger']],
-        ['two cards more are missing', { me: { yard: times(2, 'insect') } }, []],
+        ['two cards more are missing', { me: { yard: times(3, 'insect') } }, []],
         ['the opponent has none to exile', { opp: { yard: [] } }, []],
       ],
     },

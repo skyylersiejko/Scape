@@ -21,15 +21,20 @@ import { runScript } from './script';
 // the same order at the same places, the same ids are made, and every state is the
 // same. Math.random, crypto.randomUUID, crypto.getRandomValues and Date.now throw here,
 // so the engine provably does not read them.
+//
+// Two rules changed on 19 Dec 2026, and the fixture stays as it was recorded: a Cancel on the
+// stack names the card it takes (left out of the digest here; in the script it is the one the
+// old engine took), and an Ancient's player keeps priority (the script hands it over).
 
 const RUNS = [
   { seed: '00000000000000000000000000000000', now: 1764745200000 }, // first draw < 2^31: p1 starts
   { seed: '0123456789abcdeffedcba9876543210', now: 1764748800000 }, // first draw >= 2^31: p2 starts
 ];
 
-/** Digest of a state with ci_N ids spelled cN and the Phase 0 rng/nextId fields left out. */
+/** Digest of a state with ci_N ids spelled cN, and the Phase 0 rng/nextId fields and what a Cancel takes left out. */
 function normalizedDigest(state: GameState): string {
-  const rest: Record<string, unknown> = { ...state };
+  const stack = state.stack.map(e => (e.cardDefId === 'cancel' ? { ...e, target: undefined } : e));
+  const rest: Record<string, unknown> = { ...state, stack };
   delete rest.rng;
   delete rest.nextId;
   const text = canonicalJson(rest).replace(/\bci_(\d+)\b/g, 'c$1');

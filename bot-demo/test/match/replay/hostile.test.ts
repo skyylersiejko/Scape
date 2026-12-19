@@ -150,13 +150,13 @@ function checkFault(g: FuzzGame, c: HostileCase, m: ReplayModel, label: string):
 }
 
 describe('a game whose state plays on differently after a JSON round trip (fuzz note roundtrip-order)', () => {
-  // Fuzz game 592 with these secrets: at its last move, two blockers of one attacker die
+  // Fuzz game 335 with these secrets: at its last move, two blockers of one attacker die
   // together, and from the state of the move before, decoded from its JSON (keys sorted, as the
   // database returns them), they reach the yard in another order than in the game.
   const secret = (tag: string) => bytesToHex(sha256Sync(utf8Bytes(tag)));
   let s: Stored;
   beforeAll(async () => {
-    s = await fuzzMatch(592, { a: secret('dz-a-592'), b: secret('dz-b-592') });
+    s = await fuzzMatch(335, { a: secret('dz-a-335'), b: secret('dz-b-335') });
   });
 
   it('is such a game: from the decoded state, the last move gives another digest than the one signed', () => {
