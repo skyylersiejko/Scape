@@ -137,8 +137,12 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`mobile online (E12, ${PRO
         }
         await part(player, 'play');
         await page.tap('#btn-lobby-me');
-        await until('my profile', () => page.evaluate(() => location.hash), (h) => h === '#/profile');
-        await page.waitForSelector('#profile-screen');
+        await page.waitForSelector('#lobby-section-profile #profile-card[data-view="guest"]');
+        await look(page, 'lobby-profile', device);
+        await page.tap('#btn-pf-picture');
+        await page.waitForSelector('#pf-picker');
+        await look(page, 'lobby-profile-picker', device);
+        await go(page, '#/profile', '#profile-screen #profile-card[data-view="guest"]');
         await look(page, 'profile', device);
         await go(page, '#/lobby', '#btn-lobby-board');
         await until('connected', () => text(page, '#lobby-connection'), (t) => t === 'Connected', 30_000);

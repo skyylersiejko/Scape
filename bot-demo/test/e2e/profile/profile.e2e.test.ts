@@ -2,7 +2,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vitest';
-import { historyPath, leaderboardPath, presencePath, profilePath, ratingPath, walletPath } from '../../../src/net/contract.ts';
+import { GUEST_PICTURE_STORAGE_KEY } from '../../../src/net/auth.ts';
+import { historyPath, isPicture, leaderboardPath, presencePath, profilePath, ratingPath, walletPath } from '../../../src/net/contract.ts';
 import { deleteUsers, verifyByMail } from '../../net/account-emulator.ts';
 import { resultsDir, saveFailureArtifacts } from '../lib/artifacts.ts';
 import { launchChrome, newE2EContext } from '../lib/browser.ts';
@@ -14,17 +15,21 @@ import { Namespace, assertConsole, hash, openLobby, press, projectFromEnv, sleep
  * pill and the profiles after ranked games, the own and another player's. The ranked games are rows
  * the test's owner connection writes, as an applied game leaves them (ratings, history, wallet, lb).
  *
- * 1. A guest: no pill, and the own profile shows the way to an account. The guest makes an account
- *    in the app. Then the pill: its SP, the first-win bonus, and how it follows a new wallet row at
- *    once. Its link opens the own profile: the numbers, "ranked games only", the SP, the last 20
- *    games by the server's time (a chosen match id pins nothing). An opponent's name in a game row
- *    opens that player's profile; a name on the leaderboard does too, and going back to a profile
- *    within the minute reads nothing. A player that doesn't exist; no connection, then back.
+ * 1. A guest: no pill. The name in the lobby's bar opens the lobby's Profile tab, which shows the way
+ *    to an account, and lets the guest choose a picture: a being and the color of its frame. The
+ *    others who are online get it, and it goes into the account that the guest makes in the app.
+ *    Then the pill: its SP, the first-win bonus, and how it follows a new wallet row at once. The
+ *    tab again: the numbers, "ranked games only", the SP, the last 20 games by the server's time (a
+ *    chosen match id pins nothing); another picture; opened again within the minute it reads
+ *    nothing. An opponent's name in a game row opens that player's profile, a page; a name on the
+ *    leaderboard does too, and going back to a profile within the minute reads nothing. A player
+ *    that doesn't exist; no connection, then back.
  *
  * It measures what each view reads and what the pill's listener costs (the payload of the
- * database's frames), writes bytes.json, and takes screenshots at 1280x800 and 390x844 into
- * test-results/profile/, each after a check that nothing sticks out sideways, that buttons and
- * links are at least 44 px high and that no text is under 11 px.
+ * database's frames), writes bytes.json, and takes screenshots into test-results/profile/, at
+ * 1280x800 and 390x844 and for the own card at five more sizes, each after a check that nothing
+ * sticks out sideways, that buttons and links are at least 36 px high (44 on a touch screen: the
+ * mobile suite) and that no text is under 12 px.
  *
  * It clears the database namespace of its project, demo-scape-profile-e2e unless
  * E2E_PROFILE_PROJECT names another one, and deletes the Auth users it made, by uid. From bot-demo/:
@@ -44,6 +49,8 @@ const MID = (i: number) => `-Nmatch${String(i).padStart(13, '0')}`;
 /** A match id that sorts after every push id, and one that sorts before them all. */
 const LAST_KEY = 'z'.repeat(20);
 const FIRST_KEY = '-'.repeat(20);
+/** Every window the own card is looked at in: a wide one, the smallest of the app, a phone on its side, small phones. */
+const ALL_SIZES: ReadonlyArray<readonly [number, number]> = [[1440, 900], [1280, 800], [960, 600], [844, 390], [390, 844], [360, 740], [320, 568]];
 /** The rows a profile is made of. */
 const PROFILE_ROWS = /^\/?(profiles|ratings|history|presence|wallet)\//;
 
@@ -177,22 +184,21 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
     return seen;
   }
 
-  /** Two screenshots, at 1280x800 and at 390x844, each after a check of the layout of `root`. */
-  async function shots(page: Page, name: string, root: string, scrollTo?: string): Promise<void> {
+  /** Screenshots, at 1280x800 and at 390x844 or at `sizes`, each after a check of the layout of `root`. */
+  async function shots(page: Page, name: string, root: string, { scrollTo, sizes = [[1280, 800], [390, 844]] }: {
+    scrollTo?: string; sizes?: ReadonlyArray<readonly [number, number]>;
+  } = {}): Promise<void> {
     const before = page.viewportSize()!;
-    for (const [width, height] of [[1280, 800], [390, 844]]) {
+    for (const [width, height] of sizes) {
       await page.setViewportSize({ width, height });
-      await sleep(150);
+      await sleep(400);
       if (scrollTo) await page.locator(scrollTo).scrollIntoViewIfNeeded();
       expect(await layout(page, root), `${name} at ${width}x${height}`).toEqual({ sticksOut: [], small: [], tiny: [] });
       await page.screenshot({ path: join(resultsDir('profile'), `${name}-${width}x${height}.png`), animations: 'disabled' });
     }
     await page.setViewportSize(before);
   }
-  /**
-   * In `root`: what sticks out of the window sideways, buttons and links under 44 px high, text under
-   * 11 px (the lobby's panel headings too: 11 px since p1-mobile).
-   */
+  /** In `root`: what sticks out of the window sideways, buttons and links under 36 px high, text under 12 px. */
   const layout = (page: Page, root: string) => page.evaluate((selector) => {
     const all = [...document.querySelector(selector)!.querySelectorAll<HTMLElement>('*')].filter((node) => node.getClientRects().length > 0);
     const label = (node: HTMLElement) => node.id || `${node.tagName.toLowerCase()}.${node.className}`;
@@ -201,20 +207,20 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
         const box = node.getBoundingClientRect();
         return box.width > 0 && (box.left < -0.5 || box.right > innerWidth + 0.5);
       }).map(label)].filter(Boolean),
-      small: all.filter((node) => (node.tagName === 'BUTTON' || node.tagName === 'A') && node.getBoundingClientRect().height < 43.5).map(label),
+      small: all.filter((node) => (node.tagName === 'BUTTON' || node.tagName === 'A') && node.getBoundingClientRect().height < 35.5).map(label),
       tiny: all.filter((node) => [...node.childNodes].some((child) => child.nodeType === Node.TEXT_NODE && child.textContent!.trim() !== '')
-        && parseFloat(getComputedStyle(node).fontSize) < 11).map(label),
+        && parseFloat(getComputedStyle(node).fontSize) < 12).map(label),
     };
   }, root);
 
-  /** Makes the guest in the lobby an account, the way a player does; ends in the lobby. */
-  async function becomeAccount(player: Player, username: string): Promise<void> {
+  /** Makes the guest an account, the way a player does, from the page that `open` leads to; ends in the lobby. */
+  async function becomeAccount(player: Player, username: string, open: string): Promise<void> {
     const { page } = player;
     made += 1;
     const email = `profile-sp-${run}${made}@test.invalid`; // can't exist (RFC 2606)
     const view = (wanted: string) => until(`the account page: ${wanted}`,
       () => page.evaluate(() => document.getElementById('account-screen')?.dataset.view ?? ''), (now) => now === wanted, 30_000);
-    await press(page, '#btn-lobby-account');
+    await press(page, open);
     await view('create');
     for (const [id, value] of Object.entries({ username, email, password: PASSWORD })) await page.fill(`#account-${id}`, value);
     await press(page, '#btn-account-create-go');
@@ -227,33 +233,54 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
     player.guest = username;
   }
 
-  const view = (page: Page) => page.evaluate(() => document.getElementById('profile-screen')?.dataset.view ?? '');
+  const view = (page: Page) => page.evaluate(() => document.getElementById('profile-card')?.dataset.view ?? '');
   const shownView = (page: Page, uid: string) =>
     until(`the profile of ${uid}`, () => page.evaluate(() => {
-      const root = document.getElementById('profile-screen');
-      return root ? `${root.dataset.uid} ${root.dataset.view}` : '';
+      const card = document.getElementById('profile-card');
+      return card ? `${card.dataset.uid} ${card.dataset.view}` : '';
     }), (now) => now === `${uid} shown`, 30_000);
+  /** The picture on the card, and the one in the lobby's bar. */
+  const pictures = (page: Page) => page.evaluate(() => ['#profile-card .pf-face', '#btn-lobby-me']
+    .map((place) => document.querySelector<HTMLElement>(`${place} .picture`)?.dataset.picture ?? ''));
   /** Each game as "result | opponent | how | change | rating | when". */
   const games = (page: Page) => page.$$eval('#pf-games tbody tr', (rows) => rows.map((row) =>
     ['.pf-result', '.pf-opponent', '.pf-why', '.pf-change', '.pf-after', 'time'].map((selector) => row.querySelector(selector)?.textContent ?? '').join(' | ')));
-  const stats = (page: Page) => page.$$eval('#pf-ranked .pf-stat', (cells) => cells.map((cell) => `${cell.querySelector('dt')?.textContent}: ${cell.querySelector('dd')?.textContent}`));
+  /** Each box of numbers as "its name: the number / the smaller one". */
+  const stats = (page: Page) => page.$$eval('#pf-ranked .pf-stat', (boxes) => boxes.map((box) =>
+    `${box.querySelector('dt')?.textContent}: ${[...box.querySelectorAll('dd')].map((dd) => dd.textContent).join(' / ')}`));
 
   it('E9: the SP pill after ranked games, the own profile, an opponent from a game row and players from the leaderboard', () =>
     withViewer('e9', async (me, frames) => {
       const { page } = me;
       await openLobby(me, url);
 
-      // A guest: no pill, and the own profile is the way to an account.
+      // A guest: no pill. The name in the bar opens the Profile tab, and that is the way to an account.
       for (const part of ['#lobby-sp-pill', '#lobby-first-win']) expect(await page.locator(part).isHidden(), part).toBe(true);
-      await page.evaluate(() => { location.hash = '#/profile'; });
+      await press(page, '#btn-lobby-me');
       await until('the guest\'s profile', () => view(page), (now) => now === 'guest', 30_000);
-      expect([await text(page, '#pf-label'), await text(page, '#pf-name'), await text(page, '#pf-nudge-text'), await text(page, '#btn-profile-account')]).toEqual([
-        'Your profile', me.guest, "You're playing as a guest. Create an account to keep a rating, a title and your match history.", 'Create account or sign in',
+      expect([await hash(page), await page.locator('#lobby-tab-profile').getAttribute('aria-selected')]).toEqual(['#/lobby', 'true']);
+      expect([await text(page, '#pf-name'), await text(page, '#pf-nudge-text'), await text(page, '#btn-profile-account')]).toEqual([
+        me.guest, "You're playing as a guest. Create an account to keep a rating, a title and your match history.", 'Create account or sign in',
       ]);
-      await shots(page, 'guest', '#profile-screen');
-      await press(page, '#btn-profile-back');
-      await until('the lobby', () => text(page, '#lobby-connection'), (now) => now === 'Connected', 30_000);
-      await becomeAccount(me, 'Rowan');
+
+      // Everybody has a picture from the start. The guest takes another one, and the others online get it.
+      const [first, inBar] = await pictures(page);
+      expect([isPicture(first), inBar]).toEqual([true, first]);
+      const ownRow = () => ns.rest<{ i?: string }>(presencePath(me.uid));
+      expect((await ownRow()).i, 'a picture nobody chose is not stored').toBeUndefined();
+      await press(page, '#btn-pf-picture');
+      await press(page, '#pf-picker [data-face-id="e"]');
+      await press(page, '#pf-picker [data-frame-id="5"]');
+      await until('the chosen picture', () => pictures(page), ([card, bar]) => card === 'e5' && bar === 'e5');
+      await until('the picture for the others', ownRow, (row) => row.i === 'e5', 15_000);
+      await shots(page, 'guest', '#profile-card', { sizes: ALL_SIZES });
+      const kept = () => page.evaluate((key) => localStorage.getItem(key), GUEST_PICTURE_STORAGE_KEY);
+      expect(await kept()).toBe('e5');
+
+      // The account keeps it, and the browser forgets the guest's.
+      await becomeAccount(me, 'Rowan', '#btn-profile-account');
+      expect([(await ns.rest<{ i?: string }>(profilePath(me.uid))).i, await kept()]).toEqual(['e5', '']); // '' is none
+      expect(await page.locator('#lobby-account').isHidden(), 'a complete account needs no box').toBe(true);
 
       // Ranked games as the apply leaves them. Rowan's 25, newest first: won but every fourth, against
       // Ann and Bob in turn, the rating walking back from 1312; the newest 20 are shown. The newest
@@ -272,7 +299,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
         rating -= won ? 16 : -16;
       }
       await ns.rest('', 'PATCH', JSON.stringify({
-        [profilePath('ann1')]: { n: 'Ann', k: 'ann', at: now - 40 * DAY, c: '#33aa77' },
+        [profilePath('ann1')]: { n: 'Ann', k: 'ann', at: now - 40 * DAY, i: 'b3' },
         [profilePath('bob1')]: { n: 'Bob', k: 'bob', at: now - 12 * DAY },
         [profilePath('cat1')]: { n: 'Cat', k: 'cat', at: now - 2 * DAY },
         [ratingPath(me.uid)]: { r: 1312, g: 25, w: 19, l: 6, st: 3, bs: 3, best: 1312, dd: today, dn: 1, at: now - HOUR / 2 },
@@ -302,16 +329,14 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
       bytes['the pill: a ranked win'] = listens(frames, win, /^\/?wallet\//);
       await shots(page, 'first-win-collected', '#lobby-first-win');
 
-      // The name in the bar: the own profile, read once with single gets, and nothing to listen to.
+      // The own card: read once with single gets, and nothing to listen to.
       const own = frames.length;
       await press(page, '#btn-lobby-me');
-      await until('the own profile route', () => hash(page), (now2) => now2 === '#/profile');
       await shownView(page, me.uid);
-      expect([await text(page, '#pf-label'), await text(page, '#pf-name'), await text(page, '#pf-seen')]).toEqual(['Your profile', 'Rowan', 'Online now, in the lobby']);
+      expect([await text(page, '#pf-name'), await text(page, '#pf-title'), await text(page, '#pf-seen')]).toEqual(['Rowan', 'Adept', 'Online now, in the lobby']);
       expect(await text(page, '#pf-since')).toMatch(/^Member since /);
       expect(await stats(page)).toEqual([
-        'Rating: 1312', 'Title: Adept', 'Best rating: 1312', 'Won and lost: 19 won, 6 lost', 'Win rate: 76%', 'Ranked games: 25',
-        'Streak: 3 wins in a row', 'Best streak: 3 wins in a row',
+        'Rating: 1312 / Best: 1312', 'Won and lost: 19 and 6 / 25 ranked games', 'Win rate: 76%', 'Best streak: 3 wins / Now: 3 wins in a row',
       ]);
       expect(await text(page, '#pf-scope')).toBe('Ranked games only: casual games and games against Willow are not counted.');
       expect([await text(page, '#pf-sp-total'), await text(page, '#pf-sp-bonus'), await text(page, '#pf-sp-about')]).toEqual([
@@ -334,22 +359,39 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
       const ownReads = reads(frames, own, PROFILE_ROWS);
       expect(ownReads.map((read) => read.path).filter((path) => path.startsWith('/history'))).toEqual([`/${historyPath(me.uid)}`]);
       bytes['the own profile'] = { reads: ownReads, total: total(ownReads) };
-      await shots(page, 'own', '#profile-screen');
-      await shots(page, 'own-games', '#profile-screen', '#pf-history');
+      await shots(page, 'own', '#profile-card', { sizes: ALL_SIZES });
+      await shots(page, 'own-games', '#profile-card', { scrollTo: '#pf-history' });
+
+      // Another picture for the account: at once on the page, then in the profile and for the others.
+      await press(page, '#btn-pf-picture');
+      await press(page, '#pf-picker [data-face-id="c"]');
+      await until('the account\'s picture', () => pictures(page), ([card, bar]) => card === 'c5' && bar === 'c5');
+      await until('the picture in the profile', () => ns.rest<{ i?: string }>(profilePath(me.uid)), (row) => row.i === 'c5');
+      await until('the picture for the others', ownRow, (row) => row.i === 'c5', 15_000);
+      await shots(page, 'own-picker', '#profile-card', { sizes: ALL_SIZES });
+      await press(page, '#btn-pf-picture');
+      expect(await page.locator('#pf-picker').isHidden(), 'Done closes the choice').toBe(true);
+
+      // Away to Play and back within the minute: what the page has, with no read.
+      const back = frames.length;
+      await press(page, '#lobby-tab-play');
+      await press(page, '#lobby-tab-profile');
+      await shownView(page, me.uid);
+      await sleep(500);
+      expect([reads(frames, back, PROFILE_ROWS), listens(frames, back, PROFILE_ROWS).paths]).toEqual([[], []]);
 
       // An opponent in a game row opens their profile.
       const other = frames.length;
       await press(page, `#pf-games tr[data-mid="${FIRST_KEY}"] .pf-opponent`);
       await until('Ann\'s route', () => hash(page), (now2) => now2 === '#/profile/ann1');
       await shownView(page, 'ann1');
-      expect([await text(page, '#pf-label'), await text(page, '#pf-name'), await text(page, '#pf-seen')]).toEqual(['Player', 'Ann', 'Last seen 3 h ago']);
+      expect([await text(page, '#pf-name'), await text(page, '#pf-title'), await text(page, '#pf-seen')]).toEqual(['Ann', 'Expert', 'Last seen 3 h ago']);
       expect(await stats(page)).toEqual([
-        'Rating: 1480', 'Title: Expert', 'Best rating: 1502', 'Won and lost: 20 won, 11 lost', 'Win rate: 65%', 'Ranked games: 31',
-        'Streak: Lost the last game', 'Best streak: 6 wins in a row',
+        'Rating: 1480 / Best: 1502', 'Won and lost: 20 and 11 / 31 ranked games', 'Win rate: 65%', 'Best streak: 6 wins / Now: lost the last game',
       ]);
-      expect(await page.locator('#pf-sp').isHidden()).toBe(true);
+      for (const part of ['#pf-sp', '#btn-pf-picture', '#btn-pf-account']) expect(await page.locator(part).count(), part).toBe(0); // the own card only
       expect(await games(page)).toEqual([expect.stringMatching(/^Lost \| Rowan \| Conceded \| −16 \| 1480 \| 3\d min ago$/)]);
-      expect(await page.$eval('#pf-swatch', (node) => getComputedStyle(node).backgroundColor)).toBe('rgb(51, 170, 119)');
+      expect((await pictures(page))[0]).toBe('b3');
       const annReads = reads(frames, other, PROFILE_ROWS);
       expect(annReads.map((read) => read.path).sort()).toEqual(['/history/ann1', '/presence/ann1', '/profiles/ann1', '/ratings/ann1']);
       expect(listens(frames, other, PROFILE_ROWS).paths).toEqual([]);
@@ -362,7 +404,8 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
       await press(page, 'a.lb-name[href="#/profile/bob1"]');
       await until('Bob\'s route', () => hash(page), (now2) => now2 === '#/profile/bob1');
       await shownView(page, 'bob1');
-      expect([await text(page, '#pf-name'), await text(page, '#pf-seen'), (await stats(page))[1]]).toEqual(['Bob', '', 'Title: Expert']);
+      expect([await text(page, '#pf-name'), await text(page, '#pf-seen'), await text(page, '#pf-title')]).toEqual(['Bob', '', 'Expert']);
+      expect(isPicture((await pictures(page))[0]), 'a picture for a player who chose none').toBe(true);
       expect(await games(page)).toEqual(['Lost | Rowan | Left the match | −16 | 1450 | 1 h ago']);
       await page.goBack();
       await until('the board again', () => hash(page), (now2) => now2 === '#/leaderboard');

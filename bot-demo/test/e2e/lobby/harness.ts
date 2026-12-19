@@ -109,14 +109,14 @@ function initialState(): MatchmakingState {
 const mm = new HarnessMatchmaker(initialState());
 const myStatus: PresenceStatus = view === 'searching' || view === 'paired' ? 'queue' : 'lobby';
 const players: OnlineUser[] = [
-  { uid: 'harnessA1', name: 'Guest-0007', st: 'match', at: 1 },
-  { uid: OPPONENT.uid, name: OPPONENT.name, st: view === 'paired' ? 'queue' : 'lobby', at: 1 },
-  { uid: 'harnessB3', name: 'Guest-5150', st: 'willow', at: 1 },
-  { uid: ME.uid, name: ME.name, st: myStatus, at: 1 },
-  { uid: 'harnessC4', name: HOSTILE, st: 'lobby', at: 1 },
-  { uid: 'harnessD5', name: 'Guest-31337', st: 'queue', at: 1 },
-  { uid: 'harnessE6', name: 'Guest-8', st: 'match', at: 1 },
-  { uid: 'harnessF7', name: 'Guest-123456', st: null, at: 1 },
+  { uid: 'harnessA1', name: 'Guest-0007', st: 'match', picture: 'a1', at: 1 },
+  { uid: OPPONENT.uid, name: OPPONENT.name, st: view === 'paired' ? 'queue' : 'lobby', picture: null, at: 1 },
+  { uid: 'harnessB3', name: 'Guest-5150', st: 'willow', picture: 'd3', at: 1 },
+  { uid: ME.uid, name: ME.name, st: myStatus, picture: null, at: 1 },
+  { uid: 'harnessC4', name: HOSTILE, st: 'lobby', picture: 'f6', at: 1 },
+  { uid: 'harnessD5', name: 'Guest-31337', st: 'queue', picture: null, at: 1 },
+  { uid: 'harnessE6', name: 'Guest-8', st: 'match', picture: 'e4', at: 1 },
+  { uid: 'harnessF7', name: 'Guest-123456', st: null, picture: null, at: 1 },
 ];
 
 const subscribeOnline: SubscribeOnline = (_client, listener, options) => {
@@ -132,6 +132,7 @@ const subscribeOnline: SubscribeOnline = (_client, listener, options) => {
 const presence: PresenceHandle = {
   uid: ME.uid,
   name: ME.name,
+  picture: 'b2',
   isConnected: () => true,
   getStatus: () => myStatus,
   setStatus: async () => {},

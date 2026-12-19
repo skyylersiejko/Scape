@@ -234,15 +234,16 @@ async function cutWords(page: Page): Promise<string[]> {
     buttons.filter((b) => b.scrollWidth > b.clientWidth + 1).map((b) => `${b.id || b.textContent}: ${b.scrollWidth} > ${b.clientWidth}`));
 }
 
-/** Boxes of visible elements matching `parts` that stick out of the viewport sideways. */
+/** Boxes of visible elements matching `parts` that stick out of the viewport sideways. What is clipped away is there for a screen reader only. */
 async function sidewaysOverflow(page: Page, parts: string): Promise<string[]> {
   return page.evaluate((selector) => {
     const width = window.innerWidth;
+    const clipped = (node: Element | null): boolean => node !== null && (getComputedStyle(node).clipPath === 'inset(50%)' || clipped(node.parentElement));
     const found: string[] = [];
     if (document.documentElement.scrollWidth > width) found.push(`page is ${document.documentElement.scrollWidth}px wide`);
     for (const node of document.querySelectorAll<HTMLElement>(selector)) {
       const r = node.getBoundingClientRect();
-      if (r.width === 0 || r.height === 0 || getComputedStyle(node).visibility === 'hidden') continue;
+      if (r.width === 0 || r.height === 0 || getComputedStyle(node).visibility === 'hidden' || clipped(node)) continue;
       if (r.left < -0.5 || r.right > width + 0.5) {
         const name = `${node.tagName.toLowerCase()}${node.id ? `#${node.id}` : ''}${[...node.classList].map((c) => `.${c}`).join('')}`;
         found.push(`${name} spans x ${Math.round(r.left)}..${Math.round(r.right)}`);

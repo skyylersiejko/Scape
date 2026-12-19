@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { LIMITS, activePath, rankedQueueEntryPath, type MatchNode, type RatingRow } from '../../../src/net/contract.ts';
 import { adminPath } from '../../../src/net/social-contract.ts';
 import { decideOnline } from '../mp/duel.ts';
-import { DB_HOST, lobbyPhase, matchRoute, matchView, openLobby, sleep, until, type Player } from '../mp/harness.ts';
+import { DB_HOST, lobbyPhase, matchRoute, matchView, openLobby, openOwnAccount, sleep, until, type Player } from '../mp/harness.ts';
 import { rebuild } from '../mp/replay.ts';
 import {
   DESKTOP, ENABLED, PASSWORD, PHONE_SIDE, PROJECT, World, account, accountView, comeBack, concede, coverOf, covered, hashOf, inLobby, lobbyNames, lobbyTab,
@@ -427,8 +427,7 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
     while (asking.length < 3) {
       // Tab 2 loads again with the sign-out only if its page has signed in: if it had the place for a moment.
       const twoLoads = asking.at(-1)?.in.other.after === 'left' ? 1 : 0;
-      await lobbyTab(jo, 'play');
-      await pressAs(jo, '#btn-lobby-account');
+      await openOwnAccount(tab1, (selector) => pressAs(jo, selector));
       await until('the account page', () => accountView(tab1), (v) => v === 'ready', 30_000);
       const out = await changePlayer(tab1, two, () => tab1.click('#btn-account-sign-out'),
         async () => (await accountView(tab1)) === 'create' && ![null, jo.uid].includes(await uidOf(tab1)), twoLoads);
@@ -556,6 +555,10 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
       await look(`profile-${tag}`, p.page);
       await p.page.evaluate(() => { location.hash = '#/lobby'; });
       await inLobby(p.page);
+      await pressAs(p, '#btn-lobby-me');
+      await until('the game row in the tab', () => p.page.locator('#lobby-section-profile #pf-games tbody tr').count(), (n) => n === 1, 30_000);
+      await look(`lobby-profile-${tag}`, p.page, '#lobby-screen');
+      await lobbyTab(p, 'play');
       if (await visible(p.page, '#lobby-section-players') && await visible(p.page, '#lobby-section-chat')) return look(`lobby-${tag}`, p.page, '#lobby-screen');
       for (const tab of ['players', 'chat'] as const) {
         await lobbyTab(p, tab);

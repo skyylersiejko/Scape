@@ -254,6 +254,16 @@ export async function openLobbyPart(page: Page, part: 'play' | 'chat' | 'friends
   }
 }
 
+/**
+ * From the lobby to the account page of a player who has an account: the name in the bar, then Account
+ * on the profile. (A guest, and an account that still lacks something, has a box for it on Play too.)
+ */
+export async function openOwnAccount(page: Page, go: (selector: string) => Promise<void> = (selector) => press(page, selector)): Promise<void> {
+  await go('#btn-lobby-me');
+  await page.waitForSelector('#btn-pf-account');
+  await go('#btn-pf-account');
+}
+
 /** A module of the page itself, imported by the URL the app uses (so the same instance). */
 export function pageModule<T>(page: Page, base: string, path: string, expression: string): Promise<T> {
   // A string, not a function: vitest rewrites import() inside functions of this file.
