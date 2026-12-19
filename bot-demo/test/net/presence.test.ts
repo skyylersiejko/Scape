@@ -15,6 +15,7 @@ import { SERVER_TS, deferred, fakeDatabase } from './fakes';
 const CONNECTED = '.info/connected';
 const ROW = 'presence/u1';
 const ON = 'presence/u1/on';
+const AT = 'presence/u1/at';
 
 const offlineMerge = { on: false, at: SERVER_TS };
 const onlineRow = (st = 'lobby', n = 'Guest-1234') => ({ on: true, at: SERVER_TS, n, st });
@@ -115,12 +116,8 @@ describe('startPresence', () => {
     fake.emit(CONNECTED, false); // the server marks the row offline: `at` may be now
     await tick();
     fake.emit(CONNECTED, true);
-    await tick();
-    expect(writes(fake.calls)).toEqual([
-      ['onDisconnect.update', ROW, offlineMerge],
-      ['set', ROW, onlineRow()],
-      ['onDisconnect.update', ROW, offlineMerge],
-    ]);
+    await tick(PRESENCE_GAP_MS - 1);
+    expect(writes(fake.calls)).toHaveLength(2); // nothing the rules would refuse
     await tick(GAP);
     expect(writes(fake.calls)).toEqual([
       ['onDisconnect.update', ROW, offlineMerge],
@@ -211,6 +208,32 @@ describe('startPresence', () => {
     fake.emit(CONNECTED, true);
     await tick();
     expect(writes(fake.calls)).toContainEqual(['set', ROW, onlineRow('queue')]);
+  });
+
+  it('a reload: the row the last page just left is written again once its gap has passed, not before', async () => {
+    const fake = fakeDatabase();
+    fake.stored.set(AT, Date.now() - 500); // the old page's onDisconnect fired half a second ago
+    const presence = startPresence(fake.client, { uid: 'u1', name: 'Guest-1234' });
+    fake.emit(CONNECTED, true);
+    await expect(presence.setStatus('queue')).resolves.toBeUndefined();
+    await tick(PRESENCE_GAP_MS - 500);
+    expect(writes(fake.calls)).toEqual([]); // an arm or a write would be refused now
+    await tick(200);
+    expect(writes(fake.calls)).toEqual([
+      ['onDisconnect.update', ROW, offlineMerge],
+      ['set', ROW, onlineRow('queue')],
+    ]);
+  });
+
+  it('a row older than the gap, or one stamped in the future, never holds the page up for longer than a gap', async () => {
+    for (const [at, wait] of [[Date.now() - PRESENCE_GAP_MS, 0], [Date.now() + 3_600_000, GAP]] as const) {
+      const fake = fakeDatabase();
+      fake.stored.set(AT, at);
+      startPresence(fake.client, { uid: 'u1', name: 'Guest-1234' });
+      fake.emit(CONNECTED, true);
+      await tick(wait);
+      expect(writes(fake.calls), `at ${at}`).toHaveLength(2);
+    }
   });
 
   it('writes its row back online a gap after another tab marked it offline', async () => {

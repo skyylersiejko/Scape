@@ -16,7 +16,7 @@ import {
   type PageAccount,
 } from '../../src/net/account';
 import { GUEST_NAME_STORAGE_KEY } from '../../src/net/auth';
-import { startPresence } from '../../src/net/presence';
+import { PRESENCE_GAP_MS, startPresence } from '../../src/net/presence';
 import { FakeWorld, authError, denied } from './account-fakes';
 import { SERVER_TS, deferred } from './fakes';
 
@@ -39,6 +39,8 @@ let opened: PageAccount[] = [];
 
 /** Lets everything that waits only for promises happen. */
 const settle = () => vi.advanceTimersByTimeAsync(0);
+/** Lets the row's next write go: the page has just announced the player, and keeps a gap between two. */
+const gap = () => vi.advanceTimersByTimeAsync(PRESENCE_GAP_MS + 200);
 const problemOf = (error: unknown) => (error instanceof AccountError ? error.problem : error);
 const problem = (asked: Promise<unknown>): Promise<AccountProblem | unknown> => asked.then(() => 'none', problemOf);
 
@@ -151,10 +153,11 @@ describe('a guest makes an account', () => {
     const created = me.create(input);
     await settle();
     await expect(created).resolves.toEqual({ mail: null, username: null });
+    await gap();
     expect(log).toEqual([
       'link', 'new token', 'mail verify',
       'update usernames/fox profiles/u1',
-      'arm presence/u1', 'set presence/u1',
+      'set presence/u1',
     ]);
     expect(world.value('profiles/u1')).toEqual({ n: 'Fox', k: 'fox', at: SERVER_TS });
     expect(world.value('presence/u1')).toMatchObject({ on: true, n: 'Fox' });
@@ -255,9 +258,10 @@ describe('the username', () => {
     const claimed = me.claimUsername('Fox');
     await settle();
     await expect(claimed).resolves.toBeUndefined();
+    await gap();
     expect(log).toEqual([
       'update usernames/fox profiles/u1', 'new token', 'update usernames/fox profiles/u1',
-      'arm presence/u1', 'set presence/u1',
+      'set presence/u1',
     ]);
     expect(me.state).toMatchObject({ step: 'verify', username: 'Fox' });
   });
@@ -304,6 +308,7 @@ describe('the username', () => {
     await settle();
     expect(me.state.username).toBe('Fox');
     expect(presence.name).toBe('Fox');
+    await gap();
     expect(world.value('presence/u1')).toMatchObject({ on: true, n: 'Fox' });
   });
 

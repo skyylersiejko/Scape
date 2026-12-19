@@ -9,9 +9,10 @@
 // The rules refuse a write that leaves the row online sooner than PRESENCE_GAP_MS after
 // the row's last `at` (review quota Q1): each such write reaches everybody who has the
 // list on screen. So the page writes at most once a gap: status and name changes made
-// meanwhile go out together, in one write, once it has passed. A write or an arm that is
-// refused all the same (another tab, device or connection wrote the row just before) is
-// tried again a gap later.
+// meanwhile go out together, in one write, once it has passed. The row may be younger than a
+// gap when a connection starts (the page before a reload just left it), so each connection
+// reads its `at` first. A write or an arm that is refused all the same (another tab, device
+// or connection wrote the row in the meantime) is tried again a gap later.
 //
 // Tabs of one browser share a uid. When one tab disconnects, its onDisconnect marks the
 // shared row offline; any tab that is still connected sees that on its own row and
@@ -30,6 +31,7 @@ import {
   type PresenceStatus,
 } from './contract';
 import type { FirebaseClient } from './firebase';
+import { serverNow } from './serverTime';
 
 /** contract.ts PRESENCE_ROOT. */
 export const PRESENCE_PATH = PRESENCE_ROOT;
@@ -144,6 +146,7 @@ function createPresence(client: FirebaseClient, options: PresenceOptions): OwnPr
   const report = options.onError ?? ((error: unknown) => console.warn('[scape] presence:', error));
   const rowRef = db.ref(client.db, presencePath(uid));
   const onRef = db.ref(client.db, `${presencePath(uid)}/on`);
+  const atRef = db.ref(client.db, `${presencePath(uid)}/at`);
 
   let name = options.name;
   let status: PresenceStatus = options.status ?? 'lobby';
@@ -200,15 +203,32 @@ function createPresence(client: FirebaseClient, options: PresenceOptions): OwnPr
         if (over(myEpoch)) return false;
         if (tries >= PRESENCE_REFUSED_TRIES || !isPermissionDenied(error)) throw error;
       }
-      if (run?.epoch === myEpoch) run.settle(); // whoever waits on it is not held up by the gap
+      if (run?.epoch === myEpoch) run.settle(); // nobody is held up by the gap
       gapFromNow();
       await waitForGap(myEpoch);
       if (over(myEpoch)) return false;
     }
   }
 
+  /**
+   * A new connection doesn't know when the row was last written: the page before a reload, or
+   * the tab that handed over, may have done it a moment ago. Reads `at`, so the first write waits
+   * for the rest of that gap instead of being refused. Never longer than a gap, whatever the clocks say.
+   */
+  async function learnGap(): Promise<void> {
+    let at: unknown;
+    try {
+      at = (await db.get(atRef)).val();
+    } catch {
+      return; // the write finds out
+    }
+    if (typeof at !== 'number') return; // no row yet
+    const left = Math.min(at + PRESENCE_GAP_MS - serverNow(), PRESENCE_GAP_MS);
+    if (left > 0) nextWriteAt = Math.max(nextWriteAt, Date.now() + left + GAP_MARGIN_MS);
+  }
+
   // Checked child by child, the armed update's `at` leaves an online row online, so the gap
-  // applies to it too: armed while the row is offline (the usual case) it always passes.
+  // applies to it too.
   const arm = (): Promise<void> => db.onDisconnect(rowRef).update({ on: false, at: db.serverTimestamp() });
   const sendRow = async (): Promise<void> => {
     rerun = false; // this write carries every change made so far
@@ -224,7 +244,6 @@ function createPresence(client: FirebaseClient, options: PresenceOptions): OwnPr
       return Promise.resolve();
     }
     const myEpoch = epoch;
-    const waits = mustWait();
     let settle: () => void = () => {};
     const done = new Promise<void>((resolve) => { settle = resolve; });
     const current: Run = { epoch: myEpoch, done, settle };
@@ -232,14 +251,17 @@ function createPresence(client: FirebaseClient, options: PresenceOptions): OwnPr
     void (async () => {
       try {
         do {
+          if (armed !== myEpoch) await learnGap();
+          if (mustWait()) current.settle(); // nobody is held up by the gap
+          await waitForGap(myEpoch);
+          if (over(myEpoch)) return;
           // Arm first, once per connection: should the connection drop between the two
           // writes, the server still marks the row offline.
           if (armed !== myEpoch) {
             if (!(await write(myEpoch, arm))) return;
             armed = myEpoch;
           }
-          await waitForGap(myEpoch);
-          if (over(myEpoch) || !(await write(myEpoch, sendRow))) return;
+          if (!(await write(myEpoch, sendRow))) return;
         } while (rerun && !over(myEpoch));
       } catch (error) {
         if (!stopped) report(error);
@@ -248,7 +270,7 @@ function createPresence(client: FirebaseClient, options: PresenceOptions): OwnPr
         if (run === current) run = null;
       }
     })();
-    return waits ? Promise.resolve() : done;
+    return done;
   }
 
   const offConnected = db.onValue(

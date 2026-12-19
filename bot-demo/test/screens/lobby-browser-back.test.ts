@@ -90,7 +90,8 @@ async function searchFromStart(): Promise<void> {
   $('#btn-play-online')!.click();
   await vi.waitFor(() => expect($('#lobby-screen')).not.toBeNull());
   $('#btn-lobby-play')!.click();
-  await vi.waitFor(() => expect($('#lobby-matchmaking')?.dataset.phase).toBe('searching'));
+  // Up to QUEUE_JOIN_GAP_MS (2 s) later than the click: the test before this one has just searched.
+  await vi.waitFor(() => expect($('#lobby-matchmaking')?.dataset.phase).toBe('searching'), { timeout: 4_000 });
   expect(h.holds).toBe(2); // the lobby route's and the matchmaker's
   expect(presence().getStatus()).toBe('queue');
 }

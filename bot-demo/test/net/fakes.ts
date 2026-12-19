@@ -56,6 +56,8 @@ export interface FakeDatabase {
   holdNextArm(d: Deferred): void;
   /** Makes the next set() wait for (or fail with) the given deferred. */
   holdNextSet(d: Deferred): void;
+  /** What get() finds at a path; null where nothing is set. Reads are not in `calls`. */
+  stored: Map<string, unknown>;
 }
 
 export function fakeDatabase(): FakeDatabase {
@@ -64,6 +66,7 @@ export function fakeDatabase(): FakeDatabase {
   const queries: Array<{ path: string; constraints: unknown[] }> = [];
   const armHolds: Deferred[] = [];
   const setHolds: Deferred[] = [];
+  const stored = new Map<string, unknown>();
 
   const database = {
     ref: (_db: unknown, path: string) => ({ path }),
@@ -101,6 +104,7 @@ export function fakeDatabase(): FakeDatabase {
         return Promise.resolve();
       },
     }),
+    get: (r: { path: string }) => Promise.resolve(snapshot(stored.get(r.path) ?? null)),
     set: (r: { path: string }, value: unknown) => {
       calls.push(['set', r.path, value]);
       return setHolds.shift()?.promise ?? Promise.resolve();
@@ -126,6 +130,7 @@ export function fakeDatabase(): FakeDatabase {
     listenerCount: (path) => listeners.get(path)?.size ?? 0,
     holdNextArm: (d) => { armHolds.push(d); },
     holdNextSet: (d) => { setHolds.push(d); },
+    stored,
   };
 }
 

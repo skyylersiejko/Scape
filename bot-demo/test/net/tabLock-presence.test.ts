@@ -50,6 +50,7 @@ describe('OwnPresence.handOver', () => {
     fake.holdNextArm(arm);
     const presence = startPresence(fake.client, { uid: 'u1', name: 'Guest-1234' });
     fake.emit(CONNECTED, true);
+    await flush(); // the row's age read, the arm on its way
     const handed = presence.handOver();
     arm.resolve();
     await handed;
