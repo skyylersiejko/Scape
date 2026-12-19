@@ -5,7 +5,7 @@ database's security rules decide what each player may write. This page says what
 carries, what to look at each week and each day, and what to do when something goes wrong. Its
 last two sections are the staff's guides: how to handle a report and how to judge a disputed game.
 Everything here is done in the Firebase console (the Scape project), on the game's staff page
-(`#/admin`) or, for the prune, with a command in `bot-demo/`.
+(`#/admin`) or, for the prune and the sweep, with a command in `bot-demo/`.
 
 ## The short answer
 
@@ -21,7 +21,8 @@ an hour.
 
 - **Each week:** the four numbers of "The weekly check".
 - **Each day:** the disputes ("Every day: the disputes").
-- **Every week or two, from about 20 players online:** the prune ("Pruning old matches").
+- **Every week or two, from about 20 players online:** the prune and the presence sweep ("Pruning
+  old matches").
 - **When a number in the weekly check passes its mark:** read "When to think about the paid plan".
 
 ## What things cost, measured
@@ -461,7 +462,7 @@ it), switch it off until step 4.
   bytes per frame) and a handshake per new connection (estimated at 5 KB); the first weekly check
   shows the real numbers.
 - The 100-connection limit, the "servers full" cover and the real Hosting traffic were not tried.
-- The prune's `--live` option has never been run, and whether the database accepts the token of
+- The `--live` option of the prune and of the sweep has never been run, and whether the database accepts the token of
   `gcloud auth print-access-token` is not tested.
 - The page's first visit was measured again on 18 Dec 2026 with the game's own fonts (the Hosting table above); the database figures were not measured again for them, as fonts come from Hosting only.
 - The matches were played by the game's own scripted player on both sides, quickly. People may

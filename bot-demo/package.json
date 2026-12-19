@@ -15,6 +15,7 @@
     "test:fuzz:long": "node tools/fuzz/long.mjs",
     "test:tools:emulator": "vitest run test/tools/prune.emulator.test.ts",
     "prune": "node tools/prune/prune.mjs",
+    "sweep": "node tools/prune/sweep.mjs",
     "budget": "node tools/budget/budget.mjs",
     "budget:probe": "VITE_FB_PROJECT_ID=${E2E_BUDGET_PROJECT:-demo-scape-budget} VITE_FB_LIMITS= E2E_VITE_MODE=emulator E2E_PORT=${E2E_PORT:-5740} vitest run --config tools/budget/vitest.probe.config.ts",
     "test:watch": "vitest",

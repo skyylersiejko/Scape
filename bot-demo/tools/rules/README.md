@@ -162,6 +162,7 @@ Two more files are shared: `ranked-world.ts` (players with ratings, ranked match
 | `partial-writes` | rows of a match, the lobby and the queue, written field by field |
 | `presence`, `queue`, `pairing`, `setup`, `moves`, `match-presence`, `result` | the lobby, the casual queue and the match, path by path |
 | `head-v2`, `final-v2`, `noancient` | the action budget and the turn window; when a result is final; the ranked forfeit for not picking an Ancient |
+| `action-text` | an action's payload: the characters every canonical action can hold (no emulator), then only printable ASCII and at most `actionMaxLen` characters under the rules, the longest list actions accepted |
 | `accounts` | usernames, profiles and inboxes |
 | `ranked-queue`, `ranked-pair` | who may queue for ranked, and the pairing with its frozen ratings, stakes and limits |
 | `apply`, `wallet`, `leaderboard` | the rating change of a match, once and whole, with a property test; SP; the season's board |
