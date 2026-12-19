@@ -124,26 +124,26 @@ describe('the pause overlay', () => {
   });
 });
 
-describe('the online log', () => {
+describe('the game log', () => {
   const lines = (s: GameState) => ({
     ...s,
     log: [...s.log, `${ANN} drew 1 card(s).`, `--- Turn 2: ${BO} ---`, `${BO} played a Landscape.`],
   });
 
-  it('names the players: the opponent by name, the viewer by their own name', () => {
+  it('names the opponent and calls the viewer "You"', () => {
     const ctl = new FakeOnlineController(startedOnline(), ANN);
-    const el = openOnline(ctl, { opponentName: 'Bo', viewerName: 'Ann' });
+    const el = openOnline(ctl, { opponentName: 'Bo' });
     ctl.snapshot(lines(ctl.state));
-    expect(logLines(el).slice(-3)).toEqual(['> Ann drew 1 card(s).', '> --- Turn 2: Bo ---', '> Bo played a Landscape.']);
+    expect(logLines(el).slice(-3)).toEqual(['> You drew 1 card.', "> Turn 2: Bo's turn", '> Bo played a Landscape.']);
     // The game's own log keeps the ids: only the drawing changes.
     expect(ctl.state.log.slice(-3)).toEqual([`${ANN} drew 1 card(s).`, `--- Turn 2: ${BO} ---`, `${BO} played a Landscape.`]);
   });
 
-  it('calls the viewer "You" without a name, from either seat', () => {
+  it('does so from the other seat too', () => {
     const ctl = new FakeOnlineController(startedOnline(), BO);
     const el = openOnline(ctl, { opponentName: 'Ann' });
     ctl.snapshot(lines(ctl.state));
-    expect(logLines(el).slice(-3)).toEqual(['> Ann drew 1 card(s).', '> --- Turn 2: You ---', '> You played a Landscape.']);
+    expect(logLines(el).slice(-3)).toEqual(['> Ann drew 1 card.', '> Turn 2: your turn', '> You played a Landscape.']);
   });
 
   it('draws a name as text', () => {
@@ -154,10 +154,9 @@ describe('the online log', () => {
     expect(q(el, '#game-log img')).toBeNull();
   });
 
-  it('a local game\'s log is drawn as written', () => {
-    const { el } = openLocal(humanMainPhase());
-    const state = humanMainPhase();
-    expect(logLines(el)).toEqual(state.log.slice(-6).map(l => `> ${l}`));
+  it('a local game\'s log names Willow the same way', () => {
+    const { el } = openLocal({ ...humanMainPhase(), log: [`--- Turn 1: ${HUMAN} ---`, `${BOT} played a Landscape.`] });
+    expect(logLines(el)).toEqual(['> Turn 1: your turn', '> Willow played a Landscape.']);
   });
 });
 
@@ -323,7 +322,9 @@ describe('the Ancient picker', () => {
   });
 
   it('on a touch screen the subtitle says touch and hold', () => {
-    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(pointer: coarse)', media: query }));
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(pointer: coarse)', media: query, addEventListener() {}, removeEventListener() {},
+    }));
     screen = new BotGameScreen(user(), () => {});
     const el = mount(screen.getElement());
     expect(q(el, '.ancient-selection-subtitle')!.textContent).toBe(

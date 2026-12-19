@@ -14,7 +14,7 @@ import { applyAction } from '../../../src/game/reducer';
 import { toActOf } from '../../../src/match/online/moves';
 import type { OnlineMatchSession } from '../../../src/match/online/session';
 import type { SessionPhase, SessionUpdate, SimpleResult, SubmitOptions, SubmitResult } from '../../../src/match/online/types';
-import { MATCH_MOVED_ON, OnlineMatchController } from '../../../src/match/online/OnlineMatchController';
+import { OnlineMatchController } from '../../../src/match/online/OnlineMatchController';
 import { BotGameScreen } from '../../../src/screens/BotGameScreen';
 import { FakeOnlineController, SEED, T, mount, user } from '../local/fakes';
 
@@ -150,7 +150,7 @@ describe('overlapping act() online', () => {
     expect(session.written.map((a) => a.t)).toEqual(['declareAttackers', 'declareAttackers']);
     expect(codes(session)).toEqual(['ok', 'ok', 'stale']);
     expect(ctl.state.combatStep).toBe('attackers');
-    expect(q(el, '#notice-toast')?.textContent).toBe(`⚠That move was not accepted: ${MATCH_MOVED_ON}`);
+    expect(q(el, '#notice-toast')?.textContent).toBe('⚠Too late: the game had already moved on.');
     // With both attackers on the board, Done goes through.
     q(el, '#btn-done-attackers')!.click();
     await vi.advanceTimersByTimeAsync(RTT * 2);

@@ -9,7 +9,7 @@ import type { GameAction } from '../../../src/game/actions/types';
 import { createInitialGameState, getPlayerState } from '../../../src/game/engine';
 import { applyAction } from '../../../src/game/reducer';
 import { BotGameScreen } from '../../../src/screens/BotGameScreen';
-import { FakeOnlineController, HOSTILE, SEED, T, mount, user } from './fakes';
+import { DESKTOP, FakeOnlineController, HOSTILE, PHONE, SEED, T, mount, user, windowSize } from './fakes';
 
 const A = 'alice';
 const B = 'bob';
@@ -44,6 +44,7 @@ const kinds = (acts: GameAction[]) => acts.map(a => a.t);
 
 beforeEach(() => {
   vi.useFakeTimers({ now: T });
+  windowSize(DESKTOP);
   vi.stubGlobal('confirm', () => true);
   vi.stubGlobal('alert', () => {});
   localStorage.clear();
@@ -167,19 +168,23 @@ describe('online mode', () => {
     expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 10s · Bob');
   });
 
-  it("keeps the opponent's name as written in the turn and priority lines, and the rest in plain words", () => {
+  it.each([
+    ['the wide board', DESKTOP, { '.center-turn-label': "Ann's turn", '.center-phase-desc': 'Ann plays cards.' }],
+    ["a phone's board", PHONE, {
+      '.center-turn-label': "👤 Ann's turn", '.turn-info > span': "👤 Ann's turn",
+      '.priority-bot': "⚡ Ann's priority", '.priority-field-bot': '⚡ Ann has priority',
+    }],
+  ] as const)("keeps the opponent's name as written in the lines about the turn and the priority, and the rest in plain words: %s", (_, size, lines) => {
+    windowSize(size);
     const s = startedOnline();
     const them = s.currentTurn;
     const me = other(s, them);
     const ctl = new FakeOnlineController({ ...s, currentTurn: me, priorityPlayer: me }, me);
     const el = open(ctl, 'Ann');
-    // Their turn comes, with their priority: the popup, the banner over the field, the info bar.
+    // Their turn comes, with their priority: the popup, and what the board says about it.
     ctl.snapshot({ ...s, phase: 'play1', priorityPlayer: them });
     expect(q(el, '.turn-popup-title')!.textContent).toBe("👤 Ann's turn");
-    expect(q(el, '.center-turn-label')!.textContent).toBe("👤 Ann's turn");
-    expect(q(el, '.turn-info > span')!.textContent).toBe("👤 Ann's turn");
-    expect(q(el, '.priority-bot')!.textContent).toBe("⚡ Ann's priority");
-    expect(q(el, '.priority-field-bot')!.textContent).toBe('⚡ Ann has priority');
+    for (const [sel, text] of Object.entries(lines)) expect(q(el, sel)!.textContent, sel).toBe(text);
   });
 
   it('a refused move is a toast for this player and changes nothing', async () => {
@@ -191,12 +196,12 @@ describe('online mode', () => {
     ctl.mode = { refuse: 'the server said no' };
     q(el, '#btn-next-phase')!.click();
     await settle();
-    expect(q(el, '#notice-toast')!.textContent).toContain('That move was not accepted: the server said no');
+    expect(q(el, '#notice-toast')!.textContent).toBe('⚠That did not work: the server said no.');
     expect(ctl.state).toBe(before);
     ctl.mode = 'throw';
     q(el, '#btn-next-phase')!.click();
     await settle();
-    expect(q(el, '#notice-toast')!.textContent).toContain('network down');
+    expect(q(el, '#notice-toast')!.textContent).toBe('⚠That did not work: network down.');
     expect(ctl.state).toBe(before);
   });
 

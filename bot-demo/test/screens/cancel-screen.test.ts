@@ -12,7 +12,7 @@ import { createInitialGameState, getPlayerState } from '../../src/game/engine';
 import { applyAction } from '../../src/game/reducer';
 import { LocalBotController } from '../../src/match/LocalBotController';
 import { BotGameScreen } from '../../src/screens/BotGameScreen';
-import { BOT, FakeOnlineController, HUMAN, SEED, T, genesis, mount, user, withPlayer } from '../match/local/fakes';
+import { BOT, DESKTOP, FakeOnlineController, HUMAN, PASS_BUTTON, PHONE, SEED, T, genesis, mount, user, windowSize, withPlayer } from '../match/local/fakes';
 
 const ANN = 'uid-ann-7f3';
 const BO = 'uid-bo-21c';
@@ -30,7 +30,8 @@ function table(s: GameState, turn: Uid, hands: Record<Uid, string[]>): GameState
       ...p, hand: cards(uid, hands[uid] ?? [], first ? 9101 : 9201), battlefield: cards(uid, ['merfolk'], first ? 9300 : 9400),
     }));
   }
-  return { ...s, currentTurn: turn, priorityPlayer: turn, phase: 'play1', combatStep: 'none', stack: [] };
+  // As after a first turn of each: a landscape may be played.
+  return { ...s, currentTurn: turn, priorityPlayer: turn, phase: 'play1', combatStep: 'none', stack: [], p1TurnCount: 1, p2TurnCount: 1 };
 }
 
 function online(turn: Uid, ann: string[], bo: string[]): GameState {
@@ -89,8 +90,9 @@ const toast = (el: HTMLElement): string | undefined => q(el, '#notice-toast')?.t
 /** The stack from the top down, as it reads: the card, whose it is, and what it is aimed at. */
 const stackLines = (el: HTMLElement): string[] =>
   [...el.querySelectorAll('.stack-entry-info')].map(e => (e.textContent ?? '').replace(/\s+/g, ' ').trim());
+/** What the board says about it: a phone in the stack's popup, the wide board in the line between the two sides. */
 const stackHint = (el: HTMLElement): string | undefined =>
-  (q(el, '.priority-banner-player') ?? q(el, '.priority-banner-bot'))?.textContent?.trim();
+  (q(el, '.priority-banner-player') ?? q(el, '.priority-banner-bot') ?? q(el, '.center-phase-desc'))?.textContent?.trim();
 /** The open list of targets: its title, then its buttons. */
 const list = (el: HTMLElement): string[] | null => {
   const o = q(el, '#target-overlay');
@@ -99,6 +101,7 @@ const list = (el: HTMLElement): string[] | null => {
 
 beforeEach(() => {
   vi.useFakeTimers({ now: T });
+  windowSize(DESKTOP);
   localStorage.clear();
 });
 
@@ -131,7 +134,7 @@ describe('casting Cancel', () => {
     expect(ctl.acts.at(-1)).toEqual({ t: 'playCard', cardId: inHand(ANN, 2), target: spike });
     expect(stackLines(el)).toEqual(['3 Cancel (YOU) → Bo\'s Spike (1)', '2 Ignite (YOU) → Bo', '1 Spike (Bo) → You']);
     bo(pass);
-    await click(el, '#btn-pass-in-stack');
+    await click(el, PASS_BUTTON);
     expect(getPlayerState(ctl.state, ANN).willPower).toBe(25 - 1 - 3);
     expect(getPlayerState(ctl.state, BO).willPower).toBe(25 - 3 - 2);
   });
@@ -139,7 +142,7 @@ describe('casting Cancel', () => {
   it('two cards of theirs: a list of the stack, from the top down, and the pick is what it takes', async () => {
     const { ctl, el, bo } = open(online(BO, ['cancel'], ['spike', 'ignite']));
     bo(cast(BO, 1));
-    await click(el, '#btn-pass-in-stack');
+    await click(el, PASS_BUTTON);
     bo(cast(BO, 2));
     const sent = ctl.acts.length;
     await click(el, card(inHand(ANN, 1)));
@@ -193,7 +196,7 @@ describe('casting Cancel', () => {
     screen = new BotGameScreen(user(ANN), () => {}, { controller: ctl, opponentName: '<img src=x>' });
     const el = mount(screen.getElement());
     ctl.arrive(BO, cast(BO, 1));
-    await click(el, '#btn-pass-in-stack');
+    await click(el, PASS_BUTTON);
     ctl.arrive(BO, cast(BO, 2));
     await click(el, card(inHand(ANN, 1)));
     expect(list(el)![1]).toBe('2 · <img src=x>\'s Ignite → You');
@@ -201,16 +204,29 @@ describe('casting Cancel', () => {
   });
 });
 
-describe('the line over the stack', () => {
+describe.each([
+  {
+    board: 'the wide board', size: DESKTOP,
+    mine: (theirs: string) => `Answer ${theirs}, or pass.`, theirs: (mine: string) => `Bo may answer ${mine}.`,
+    passed: 'Bo passed. If you pass too, the stack resolves.',
+  },
+  {
+    board: "a phone's board", size: PHONE,
+    mine: () => '⚡ Answer, or pass to Bo.', theirs: () => '⚡ Bo has priority',
+    passed: '⚡ Bo passed. If you pass too, the stack resolves.',
+  },
+])('what $board says about the stack', ({ size, mine, theirs, passed }) => {
+  beforeEach(() => windowSize(size));
+
   it('says what my pass does: it hands over, or it resolves the stack', async () => {
     const { el, bo } = open(online(BO, ['ignite'], ['spike', 'ignite']));
     bo(cast(BO, 1));
-    expect(stackHint(el)).toBe('⚡ Answer, or pass to Bo.');
+    expect(stackHint(el)).toBe(mine("Bo's Spike"));
     await click(el, card(inHand(ANN, 1)));
     await click(el, '#target-overlay .btn-target[data-target="opponent"]');
-    expect(stackHint(el)).toBe('⚡ Bo has priority');
+    expect(stackHint(el)).toBe(theirs('your Ignite'));
     bo(pass);
-    expect(stackHint(el)).toBe('⚡ Bo passed. If you pass too, the stack resolves.');
+    expect(stackHint(el)).toBe(passed);
   });
 
   it('an answer of theirs opens a new round: their earlier pass is gone', async () => {
@@ -218,14 +234,14 @@ describe('the line over the stack', () => {
     await click(el, card(inHand(ANN, 1)));
     await click(el, '#target-overlay .btn-target[data-target="opponent"]');
     bo(pass);
-    expect(stackHint(el)).toBe('⚡ Bo passed. If you pass too, the stack resolves.');
+    expect(stackHint(el)).toBe(passed);
     await click(el, card(inHand(ANN, 2)));
     await click(el, '#target-overlay .btn-target[data-target="opponent"]');
     bo(cast(BO, 1));
-    expect(stackHint(el)).toBe('⚡ Answer, or pass to Bo.');
+    expect(stackHint(el)).toBe(mine("Bo's Ignite"));
   });
 
-  it('against Willow: the bot\'s name, and "You" for what she aims at me', () => {
+  it('against Willow: her name, and "You" for what she aims at me', () => {
     const ctl = new LocalBotController(genesis(), HUMAN, { now: () => Date.now() });
     ctl.actNow({ t: 'selectAncient', defId: 'nest_of_swarm' });
     ctl.actNow({ t: 'selectAncient', defId: 'misty_isle' }, BOT);
@@ -234,8 +250,8 @@ describe('the line over the stack', () => {
     if (!cast1.ok) throw new Error(cast1.reason);
     screen = new BotGameScreen(user(), () => {}, { controller: new LocalBotController(cast1.state, HUMAN, { now: () => Date.now() }) });
     const el = mount(screen.getElement());
-    expect(stackLines(el)).toEqual(['1 Spike (BOT) → You']);
-    expect(stackHint(el)).toBe('⚡ Answer, or pass to the bot.');
+    expect(stackLines(el)).toEqual(['1 Spike (Willow) → You']);
+    expect(stackHint(el)).toBe(mine("Willow's Spike").replace('to Bo', 'to Willow'));
   });
 });
 
