@@ -22,6 +22,7 @@ import { ensureGuest } from './net/auth';
 import { createOnlinePage } from './net/budget';
 import { configOf } from './net/config';
 import { MATCH_ID_RE, isUid } from './net/contract';
+import { cupOf } from './net/cup';
 import { createMatchmaker, type Matchmaker } from './net/matchmaking';
 import { onlineLimits } from './net/limits';
 import { resolvePending, type PendingResolver } from './match/online/ranked';
@@ -30,6 +31,7 @@ import { startPresence, type PresenceHandle } from './net/presence';
 import { serverNow, watchServerTime } from './net/serverTime';
 import { keptSkin } from './net/skins';
 import { mountAchievementNotice } from './ui/AchievementNotice';
+import { showCrown } from './ui/crown';
 
 // ── App shell: hash router ────────────────────────────────────────────────────
 //
@@ -318,6 +320,7 @@ function createOnlineScreen(session: OnlineSession, mid: string | null): AppScre
     }),
     panels: Object.values(lobbyPanels),
     news: configOf(session.client),
+    cup: cupOf(me),
     account: accountOf(me),
   });
 }
@@ -444,6 +447,7 @@ function openOnlineSession(): Promise<OnlineSession> {
       // is chosen in any screen or tab (net/account.ts), not only once the lobby has opened.
       accountOf({ client, uid: me.uid });
       accountAchievementsOf({ client, uid: me.uid });
+      showCrown(cupOf({ client, uid: me.uid }));
       const mm = createMatchmaker({ client, uid: me.uid, presence, serverNow }, { limits: onlineLimits() });
       const banner = mountMatchFoundBanner(mm, {
         navigate: navigateTo,

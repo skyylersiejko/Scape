@@ -20,6 +20,9 @@ export { achievementsPanel, nextAchievementTile } from './AchievementsPanel';
 // Card backs
 export { skinsPanel } from './SkinsPanel';
 
+// Saturday Cup
+export { cupPanel, cupTile } from './CupPanel';
+
 // Lobby chat
 export { lobbyChatPanel } from '../../ui/ChatPanel';
 

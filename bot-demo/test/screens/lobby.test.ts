@@ -167,8 +167,8 @@ describe('LobbyScreen: who is online', () => {
     const { online } = setup();
     online.emit(snapshotOf([user('me1', 'Guest-1314'), user('x1', HOSTILE, 'queue')]));
     expect(strangePictures()).toBe(0);
-    const names = [...document.querySelectorAll('.lobby-player-name-text')].map((n) => n.textContent);
-    expect(names).toEqual(['Guest-1314', HOSTILE]);
+    const names = [...document.querySelectorAll<HTMLElement>('.lobby-player-name-text')].map((n) => [n.dataset.nameOf, n.textContent]);
+    expect(names).toEqual([['me1', 'Guest-1314'], ['x1', HOSTILE]]);
     expect($('#lobby-players')?.innerHTML).toContain('&lt;img');
   });
 

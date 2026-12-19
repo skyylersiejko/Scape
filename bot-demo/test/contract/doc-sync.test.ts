@@ -14,7 +14,7 @@ const EXPORTS = C as unknown as Record<string, unknown>;
 const MID = '-NtestMatch000000001';
 /** The arguments the path table may name, and the values its placeholders stand for. */
 const SAMPLE: Record<string, unknown> = {
-  uid: 'p1', mid: MID, n: 7, x: 'p1', y: 'p2', key: 'wlllow', ekey: 'ann@gmail,com', season: 'S1', flag: 'ranked', slot: 'n0', id: 'win1', item: 'bone',
+  uid: 'p1', mid: MID, n: 7, x: 'p1', y: 'p2', key: 'wlllow', ekey: 'ann@gmail,com', season: 'S1', flag: 'ranked', slot: 'n0', id: 'win1', item: 'bone', k: '2026-12-26',
 };
 
 /** The rows of the markdown table between <!-- name:begin --> and <!-- name:end -->. */

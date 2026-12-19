@@ -94,8 +94,6 @@ export interface MountedThread extends MountedItem {
   update(): void;
 }
 
-type Row = LogMessage & { readonly by: Uid };
-
 /** The thread with `friend`. Element ids begin with `dm-`: one thread on screen at a time. */
 export function mountDmThread(ctx: ShellContext, friend: { readonly uid: Uid; readonly name: string | null }, options: DmThreadOptions): MountedThread {
   const { friends, heads = null } = options;
@@ -114,10 +112,10 @@ export function mountDmThread(ctx: ShellContext, friend: { readonly uid: Uid; re
     const actions = guarded(id, () => open(ctx));
     return actions ? [{ id, actions }] : [];
   });
-  const actionsFor = ({ s, by, name, text, at }: Row): MessageAction[] =>
+  const actionsFor = ({ s, by, name, text, at }: LogMessage): MessageAction[] =>
     opened.flatMap(({ id, actions }) => guarded(id, () => [...actions.actionsFor({ chat: 'dm', lo, hi, s, by, name, text, at })]) ?? []);
 
-  const log = new ChatLog<Row>({
+  const log = new ChatLog<LogMessage>({
     id: 'dm-log',
     label: `Messages with ${displayText(theirName())}`,
     empty: 'No messages yet. Say hello!',

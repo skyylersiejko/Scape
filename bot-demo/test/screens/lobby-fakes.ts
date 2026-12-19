@@ -1,9 +1,10 @@
 // Stand-ins for the lobby and banner tests: a Matchmaker the test drives, an online feed,
-// a presence handle and an OnlineContext. Calls are recorded in order, in one shared log
+// a presence handle, a page without a Saturday Cup and an OnlineContext. Calls are recorded in order, in one shared log
 // when the test passes one, so a test can check e.g. that cancel() came before navigate().
 
 import { vi, type Mock } from 'vitest';
 import type { Navigate, OnlineContext } from '../../src/main';
+import type { PageCup } from '../../src/net/cup';
 import type { FirebaseClient } from '../../src/net/firebase';
 import type { Matchmaker, MatchmakingState } from '../../src/net/matchmaking';
 import type {
@@ -221,6 +222,15 @@ export function fakePresence(uid = 'me1', name = 'Guest-1314'): FakePresence {
     listenerCount: () => listeners.size,
   };
 }
+
+/** A page that knows of no Saturday Cup. */
+export const noCup = (): PageCup => ({
+  now: { begun: null, next: null, over: null, until: null },
+  mine: undefined,
+  winner: null,
+  subscribe: () => () => {},
+  stop: () => {},
+});
 
 export interface FakeContext {
   readonly ctx: OnlineContext;

@@ -37,7 +37,7 @@ describe('a card back', () => {
   it('no two patterns, colors or emblems look the same, on whole pixels of the card', () => {
     const looks = (codes: string[]) => new Set(codes.map((code) => card(code).join())).size;
     expect(looks(SKIN_PATTERNS.map(([code]) => `${code}01f0`))).toBe(10);
-    expect(looks(SKIN_EMBLEMS.map(([code]) => `001f${code}`))).toBe(14);
+    expect(looks(SKIN_EMBLEMS.map(([code]) => `001f${code}`))).toBe(15);
     for (const place of [1, 2, 3]) expect(looks(SKIN_COLORS.map(([code]) => [...'20000'].map((c, i) => (i === place ? code : c)).join('')))).toBe(18);
     expect(new Set(SKIN_COLORS.map(([, , color]) => color)).size).toBe(18);
     expect(card('13469')).toEqual(card('13469'));

@@ -1,9 +1,10 @@
 // What a player has unlocked: ach/{uid}/{id}. CONTRACT.md §4.15.
 //
-// Every row is written once, by the account itself, and its value is the proof: the id of a match
-// that shows it, or the server's time where ratings/{uid} or the count of days shows it. Seven ids
-// are the player's own word about a game that the database never sees. They are good for looks only.
-import { ACCOUNT, AUTH, CFG, IS_NUMBER, KEY, MID, NEW, OLD, OTHER_FALSE, and, oneOf, or, tern } from './expr.mjs';
+// Every row is written once, by the account itself, and its value is the proof: the id of a match or
+// the key of a cup that shows it, or the server's time where ratings/{uid} or the count of days shows
+// it. Seven ids are the player's own word about a game that the database never sees. They are good for
+// looks only.
+import { ACCOUNT, AUTH, CFG, CFG_AT, IS_NUMBER, KEY, MID, NEW, OLD, OTHER_FALSE, and, oneOf, or, re, tern } from './expr.mjs';
 
 const VALUE = 'newData.val()';
 const NOW = `${VALUE} === now`;
@@ -13,9 +14,9 @@ const IS_MATCH = and('newData.isString()', `${VALUE}.matches(${MID})`);
 const M = (path) => `root.child('matches/' + ${VALUE} + '/${path}')`;
 const H = (field) => `root.child('history/' + $uid + '/' + ${VALUE} + '/${field}').val()`;
 
-/** ach/{uid} = {[id]: time or match id, days?: {n, d}}. */
+/** ach/{uid} = {[id]: time, match id or cup key, days?: {n, d}}. */
 export function achievementRules(p) {
-  const { rated, nights, giant, reported } = p.achievements;
+  const { rated, nights, badges, crown, giant, reported } = p.achievements;
   const rating = (f) => `root.child('ratings/' + $uid + '/${f}').val()`;
   const RATED = or(...Object.entries(rated).map(([id, { f, min }]) => and(`$id === '${id}'`, `${rating(f)} >= ${min === 'place' ? CFG('elo/place') : min}`)));
   const NIGHTS = and("$id === 'nights'", `root.child('ach/' + $uid + '/days/n').val() >= ${nights}`);
@@ -39,6 +40,14 @@ export function achievementRules(p) {
       ),
     ),
   );
+  /** The value is a cup's key. First, like IS_MATCH. */
+  const IS_CUP = and('newData.isString()', `${VALUE}.matches(${re(p.re.cupKey)})`);
+  const cup = (path) => `root.child('cup/' + ${VALUE} + '/${path}').val()`;
+  const points = `root.child('cup/' + ${VALUE} + '/s/' + $uid + '/p').val()`;
+  const PLACED = or(
+    ...Object.entries(badges).map(([id, min]) => and(`$id === '${id}'`, `${points} >= ${min}`)),
+    and("$id === 'champion'", `${cup('top/u')} === $uid`, `${cup('top/p')} >= ${crown}`, `now > ${CFG_AT('cups/', VALUE, '/end')}.val()`),
+  );
   return {
     $uid: {
       '.read': AUTH,
@@ -61,7 +70,7 @@ export function achievementRules(p) {
           'auth.uid === $uid',
           ACCOUNT,
           '!data.exists()',
-          or(and(NOW, or(RATED, NIGHTS, `$id.matches(${oneOf(reported)})`)), and(IS_MATCH, or(FIRST, WON))),
+          or(and(NOW, or(RATED, NIGHTS, `$id.matches(${oneOf(reported)})`)), and(IS_MATCH, or(FIRST, WON)), and(IS_CUP, PLACED)),
         ),
       },
     },

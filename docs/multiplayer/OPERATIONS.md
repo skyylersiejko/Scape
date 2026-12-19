@@ -142,6 +142,8 @@ Once a week, in the Firebase console of the Scape project:
    - the sweep's **rows that say online**: many more than the connections the Usage tab shows
      means rows left online by scripts. Run the sweep with `--apply`. A few rows of tabs left open
      all night are normal; they turn themselves back on.
+6. **The Saturday Cup:** the clock in the lobby counts down to the coming Saturday. When `config/cups`
+   has fewer than four Saturdays left, renew the calendar ("The Saturday Cup").
 
 ## When to think about the paid plan
 
@@ -338,6 +340,57 @@ With several pieces each one stands for 8 seconds; the dots go to any of them. O
 who made it. A piece is about a quarter of a KB for everybody who has the game open, and nothing more
 is read for it: the news come with the settings.
 
+## The Saturday Cup
+
+Every Saturday from noon to 3 PM in Los Angeles every ranked game counts, and the best player wears
+the crown for a week. It runs by itself: nobody starts it, ends it or counts points. What it needs
+is a calendar with the next Saturdays, and that one you renew.
+
+**Every three months, the calendar.** From `bot-demo/`:
+
+```
+node tools/config/cups.mjs > cups.json
+firebase database:set /config/cups cups.json
+```
+
+The first command only writes the file: the last Saturday, whose winner has the crown, and the next
+13, each with the right hour in summer and winter. The second one replaces the old calendar, and you
+can do it at any time, also while a cup is on. (Without the command: in the console, Realtime
+Database, Data, go to `config/cups` and choose "Import JSON" there. Never import at `config`
+itself.) When the calendar runs out, the lobby's clock is gone and the Cup tab says "No Saturday Cup
+is planned right now."; nothing else breaks.
+
+**Calling one off, or moving it.** Each cup is one row of `config/cups`, named after its day:
+
+- **Off:** delete the row. If the cup is on, it stops at once and has no winner.
+- **Another time:** change `from` (the first moment), `to` (the last) and `end` (an hour after `to`:
+  until then a game that began in time may still bring its points). They are times in milliseconds;
+  `node -p "Date.parse('2026-12-26T14:00-08:00')"` prints 2 PM Pacific on that day. Keep `from` and
+  `to` on one UTC day, so both before 4 PM Pacific (5 PM in summer), because the limits of 20 ranked
+  games a day, and 3 against the same player, count by that day.
+- **One more:** a new row with another day as its name, `2026-12-31` for example.
+
+**The points** are in `config/cup`: `win`, `run` (from the third win in a row on) and `loss` (a loss
+that was played to its end). Change them only between two cups. What the badges (6, 12 and 20
+points) and the crown (12) ask for is part of the game and its rules, and needs a release.
+
+**Taking a cheater out**, in this order:
+
+1. A ranked ban in `#/admin`, in the Top 100 tab, so that nothing more is counted. For a player who
+   isn't in that list, in the console: `mod/rb/<player id>/until`, the time in milliseconds at which
+   it ends.
+2. In the console, delete `cup/<day>/s/<player id>`, their row in the table.
+3. If `cup/<day>/top` names them: set its `u`, `n` and `p` to the player id, the name and the points
+   of the best row that is left; of several with as many points, the one with the smallest `at`. If
+   nobody is left, delete `top`.
+4. What the points had unlocked: `bronze`, `silver`, `gold` and `champion` under `ach/<player id>`,
+   if their value is that day.
+
+Players who have the game open see a new champion when they open it the next time.
+
+The points of past cups stay in the database, about 0.1 KB for each player and cup, and nothing
+shows them. You may delete `cup/<day>` of a cup that is more than a month old.
+
 ## Making somebody admin or moderator
 
 1. The player signs up in the game with an account.
@@ -373,11 +426,12 @@ gone (the game applies it within minutes, or the next time the player opens the 
 claim a new one. Its ratings, SP and games stay; its own profile shows its games under "No
 username". Other players' histories keep the old name, because each game copied it when it was
 applied. Until it has a new username, the game asks for one before ranked play (a rating change
-needs the player's name).
+needs the player's name). The table of the last Saturday Cup shows the old name for a week; if that
+matters, change `n` in `cup/<day>/s/<player id>`, and in `cup/<day>/top` if they won.
 
 To remove a person completely, also delete their user in Authentication, Users. Their other rows
-(ratings, history, wallet, purchases, achievements, friends, messages) stay under the player id; the full list
-of top-level names is in `CONTRACT.md` §3.
+(ratings, history, wallet, purchases, achievements, points in the cups, friends, messages) stay under
+the player id; the full list of top-level names is in `CONTRACT.md` §3.
 
 ## An account made with somebody else's address
 
@@ -472,7 +526,8 @@ it), switch it off until step 4.
    repository's top folder).
 2. **`/config`:** the values of `bot-demo/tools/config/config.prod.json`, written once at
    `/config` (for example `firebase database:set /config bot-demo/tools/config/config.prod.json`).
-   This is the only time all of `/config` is written.
+   This is the only time all of `/config` is written. Right after it the calendar of the Saturday Cup
+   ("The Saturday Cup"), which that file doesn't hold.
 3. **`seed.json`, once:** the reserved usernames and the lobby chat's first counter, as one update
    from the root (`firebase database:update / bot-demo/tools/config/seed.json`). Never again.
 4. **Email/Password on:** Authentication, Sign-in method, Email/Password. Switch on Anonymous there

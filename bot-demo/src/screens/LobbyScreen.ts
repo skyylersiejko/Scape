@@ -49,7 +49,7 @@ import { picture, pictureOf, portrait } from '../ui/portrait';
 import { TabBar } from '../ui/TabBar';
 import { playCard } from './lobby/boxes';
 import { LOW_QUERY, NARROW_QUERY, WIDE_QUERY, onScreen, type LobbyLayout, type LobbyTabOrPeople } from './lobby/layout';
-import { LobbyBanner, type NewsSource } from './lobby/LobbyBanner';
+import { LobbyBanner, type LobbyBannerOptions, type NewsSource } from './lobby/LobbyBanner';
 import { LOBBY_SIDES, LOBBY_TABS, LobbyPanels, type LobbyPanel, type LobbySection, type LobbySide, type LobbyTab } from './lobby/panels';
 
 /** subscribeOnline of net/presence, or a stand-in (tests, the visual harness). */
@@ -84,6 +84,8 @@ export interface LobbyScreenOptions {
   readonly panels?: readonly LobbyPanel[];
   /** The banner's news. Default: none (the router passes the page's /config, net/config.ts). */
   readonly news?: NewsSource;
+  /** The banner's clock. Default: none (the router passes net/cup.ts). */
+  readonly cup?: LobbyBannerOptions['cup'];
   /**
    * The player's account, for the name and the picture in the bar: both can change while the lobby is
    * open. Default: none, the bar then shows what the page started with (the router passes net/account.ts).
@@ -233,6 +235,7 @@ export class LobbyScreen implements AppScreen {
     const lessMotion = media(LESS_MOTION_QUERY);
     this.banner = new LobbyBanner({
       news: options.news ?? null,
+      cup: options.cup ?? null,
       serverNow: ctx.serverNow,
       canGo: (place) => this.canGo(place),
       go: (place) => this.go(place),
@@ -787,7 +790,7 @@ export class LobbyScreen implements AppScreen {
       picture(pictureOf(user.uid, user.picture), ROW_PICTURE_SIZE),
       el('div', { class: 'lobby-player-info' },
         el('div', { class: 'lobby-player-name' },
-          el('span', { class: 'lobby-player-name-text' }, user.name),
+          el('span', { class: 'lobby-player-name-text', attrs: { 'data-name-of': user.uid } }, user.name),
           isMe ? el('span', { class: 'lobby-player-you' }, ' (you)') : null),
         el('div', { class: 'lobby-player-status' },
           el('span', { class: ['lobby-player-dot', status && `st-${status}`], attrs: { 'aria-hidden': 'true' } }), status ? STATUS_TEXT[status] : 'online'),

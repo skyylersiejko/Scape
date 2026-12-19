@@ -41,9 +41,9 @@ vi.mock('../../src/net/budget', async (importOriginal) => {
     createOnlinePage: () => ({ hold: () => retainOnline(), admitted: async () => {}, opened: async () => {} }),
   };
 });
-// The page's account, its achievements and the resolver of an open ranked result, which the session
-// starts: stand-ins that say when. Their own tests: test/net/account*, test/net/achievementRows*,
-// test/match/ranked/pending*.
+// The page's account, its achievements, its Saturday Cup and the resolver of an open ranked result, which
+// the session starts: stand-ins that say when. Their own tests: test/net/account*, test/net/achievementRows*,
+// test/net/cup*, test/match/ranked/pending*.
 vi.mock('../../src/net/account', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/net/account')>()),
   accountOf: (ctx: { uid: string }) => {
@@ -58,6 +58,16 @@ vi.mock('../../src/net/achievementRows', async (importOriginal) => ({
     return { counts: { rating: null, nights: 0 }, subscribe: () => () => {} };
   },
 }));
+vi.mock('../../src/net/cup', async (importOriginal) => {
+  const { noCup } = await import('../screens/lobby-fakes');
+  return {
+    ...(await importOriginal<typeof import('../../src/net/cup')>()),
+    cupOf: (ctx: { uid: string }) => {
+      fakes.steps.push(`cup ${ctx.uid}`);
+      return noCup();
+    },
+  };
+});
 vi.mock('../../src/match/online/ranked', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/match/online/ranked')>()),
   resolvePending: (client: unknown, options: Record<string, unknown>) => {
@@ -137,8 +147,8 @@ describe('rejoin (main.ts)', () => {
     expect($('#lobby-screen')).toBeNull();
   });
 
-  it('the session starts the account and its achievements, and the resolver of an open ranked result after the look for the running match', () => {
-    expect(fakes.steps).toEqual(['account me1', 'achievements me1', 'look for the running match', 'resolver', 'account me1']); // the last for the match: the card back
+  it('the session starts the account, its achievements and its cup, and the resolver of an open ranked result after the look for the running match', () => {
+    expect(fakes.steps).toEqual(['account me1', 'achievements me1', 'cup me1', 'look for the running match', 'resolver', 'account me1']); // the last for the match: the card back
     expect(fakes.resolvers).toHaveLength(1);
     const [{ client, options }] = fakes.resolvers;
     expect(client).toEqual({});

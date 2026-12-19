@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 // The result of the match as the player reads it (src/ui/match/ResultStatus.ts): who wins and
 // why, the countdown while the result can still be disputed, and for a ranked match the rating
-// and the SP from the rows the apply writes (src/net/contract.ts applyUpdate).
+// and the SP from the rows the apply writes (src/net/contract.ts applyUpdate), and its points in the
+// Saturday Cup, from a stand-in of src/net/cup.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CLAIM_WHYS,
@@ -13,6 +14,7 @@ import {
   utcDay,
   walletPath,
   type ClaimWhy,
+  type CupRow,
   type HistoryRow,
   type MatchResult,
   type RankedMeta,
@@ -22,6 +24,24 @@ import * as chromeItems from '../../src/screens/match/chrome-items';
 import { claimReason, mountResultStatus, noContestReason, resultStatus } from '../../src/ui/match/ResultStatus';
 import { MID, T0 } from '../match/resilience/fixtures';
 import { ME, OPP, RANKED, StatusSession, show, visible, words } from './match-status-fakes';
+
+/** The page's cup: the player's row in it, and who hears of a change. */
+const cup = vi.hoisted(() => {
+  const listeners = new Set<() => void>();
+  return {
+    mine: undefined as CupRow | null | undefined,
+    listeners,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    set(mine: CupRow | null) {
+      cup.mine = mine;
+      for (const listener of [...listeners]) listener();
+    },
+  };
+});
+vi.mock('../../src/net/cup', () => ({ cupOf: () => cup }));
 
 const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 const open: Array<() => void> = [];
@@ -82,13 +102,16 @@ const TITLE = '#match-result strong';
 const WHY = '#match-result-why';
 const RATING = '#match-result-rating';
 const SP = '#match-result-sp';
+const CUP = '#match-result-cup';
 
 beforeEach(() => {
   vi.useFakeTimers({ now: T0 });
   warn.mockReset().mockImplementation(() => {});
+  cup.mine = undefined;
 });
 afterEach(() => {
   for (const close of open.splice(0)) close();
+  expect(cup.listeners.size).toBe(0);
   document.body.replaceChildren();
   vi.useRealTimers();
 });
@@ -340,8 +363,49 @@ describe('the rating and the SP of a ranked match', () => {
     const { session, asked } = mount();
     session.end(claim(ME, 'concede'));
     await wait(0);
-    expect(asked).toEqual([]);
+    expect([asked, cup.listeners.size]).toEqual([[], 0]);
     expect([visible(RATING), visible(SP)]).toEqual([null, null]);
+  });
+
+  describe('its points in the Saturday Cup', () => {
+    /** The player's row after its `g`th ranked game, handed in `ms` after the apply at T0. */
+    const row = (p: number, g: number, ms: number): CupRow => ({ n: 'Ann', p, w: 1, l: 0, g, at: T0 + ms });
+
+    it('what this match gave and what they are now, once the page has handed it in', async () => {
+      cup.mine = row(6, 13, -60_000);
+      const { apply } = await played(true);
+      await apply();
+      expect(visible(CUP)).toBeNull();
+      cup.set(row(10, 14, 300));
+      expect(words(CUP)).toBe('Saturday Cup: +4 points, 10 so far.');
+      cup.set(row(10, 14, 305)); // the server's own time for what the page wrote
+      expect(words(CUP)).toBe('Saturday Cup: +4 points, 10 so far.');
+    });
+
+    it('the first ones, and a single one', async () => {
+      cup.mine = null;
+      const { apply } = await played(false);
+      await apply();
+      cup.set(row(1, 14, 0)); // in the same millisecond
+      expect(words(CUP)).toBe('Saturday Cup: +1 point, 1 so far.');
+    });
+
+    it('not those of the game before it, whose row came after this match had begun', async () => {
+      cup.mine = row(3, 12, -90_000);
+      const { apply } = await played(true);
+      cup.set(row(6, 13, -60_000));
+      await apply();
+      expect(visible(CUP)).toBeNull();
+      cup.set(row(9, 14, 300));
+      expect(words(CUP)).toBe('Saturday Cup: +3 points, 9 so far.');
+    });
+
+    it('nothing when the points before it are not known', async () => {
+      const { apply } = await played(true);
+      await apply();
+      cup.set(row(9, 14, 300)); // the first answer: it may be all of them
+      expect(visible(CUP)).toBeNull();
+    });
   });
 });
 

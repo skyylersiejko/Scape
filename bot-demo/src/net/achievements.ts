@@ -9,13 +9,16 @@ import type { Uid } from '../game/actions/types';
 import type { MatchController } from '../match/MatchController';
 import { watchGame } from '../match/observe';
 import { browserStore, memoryStore, type KeyValueStore } from '../match/online/storage';
-import { ACHIEVEMENT_IDS, MATCH_ID_RE, type AchievementId, type MatchId } from './contract';
+import { ACHIEVEMENT_IDS, isCupKey, isMatchId, type AchievementId } from './contract';
 
 /** Beating Willow this often is `teacher`. */
 export const WILLOW_LESSONS = 25;
 
-/** What proves an achievement: the time it was unlocked, or the match that shows it. */
-export type Proof = number | MatchId;
+/** What proves an achievement: the time it was unlocked, or the match or the cup that shows it, by its key. */
+export type Proof = number | string;
+export function isProof(v: unknown): v is Proof {
+  return isCount(v) || isMatchId(v) || isCupKey(v);
+}
 
 /** In localStorage, as JSON. */
 export const DEVICE_ACHIEVEMENTS_KEY = 'scape_achievements_v1';
@@ -126,7 +129,7 @@ function readRecord(store: KeyValueStore): AchievementRecord {
   const rows = typeof got === 'object' && got !== null ? (got as Record<string, unknown>) : {};
   const proofs = ACHIEVEMENT_IDS.flatMap((id) => {
     const proof = rows[id];
-    return isCount(proof) || (typeof proof === 'string' && MATCH_ID_RE.test(proof)) ? [[id, proof] as const] : [];
+    return isProof(proof) ? [[id, proof] as const] : [];
   });
   return {
     of: typeof of === 'string' ? of : null,

@@ -99,7 +99,7 @@ describe('another player\'s profile', () => {
     expect([shown(root, '#pf-name'), shown(root, '#pf-title'), shown(root, '#pf-since'), shown(root, '#pf-seen')])
       .toEqual(['Ann', 'Expert', `Member since ${dateText(NOON - 40 * DAY)}`, 'Last seen 3 h ago']);
     expect(shown(root, '#pf-since')).toContain('2026');
-    expect($(root, '#pf-name')!.firstElementChild?.tagName).toBe('BDI');
+    expect([$(root, '#pf-name')!.firstElementChild?.tagName, $(root, '#pf-name')!.dataset.nameOf]).toEqual(['BDI', 'ann1']);
     expect(pictured(root)).toBe('c5');
     expect([$(root, '#btn-pf-picture'), $(root, '#pf-picker')]).toEqual([null, null]); // nobody changes another player's
     expect(shown(root, '#pf-scope')).toBe('Ranked games only: casual games and games against Willow are not counted.');

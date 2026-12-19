@@ -1,6 +1,6 @@
 // The result of the match, over the Victory, Defeat and No Contest dialogs: who wins and why (how
 // a game played to its end was won, when it wasn't by life), how long the result can still be
-// disputed, and what a ranked match did to the rating and the SP.
+// disputed, and what a ranked match did to the rating, the SP and the points in the Saturday Cup.
 //
 // The session settles all of that by itself (CONTRACT.md §4.9 FINAL): a concede or a forfeit is
 // final at once, and so is a result that the opponent's game agrees with; any other is final
@@ -10,7 +10,8 @@
 // rating from history/{me}/{mid}, the SP from the wallet as it was before and as it is then, less
 // what the player has spent (shop/{me}). A ranked match goes by the session's rankedResult
 // (CONTRACT.md §6.12): it knows a ruling that names a winner, and an apply this page gave up on for
-// now ('later').
+// now ('later'). A moment later the page has handed the game in to the cup (net/cup.ts), if it belongs
+// to one, and the player's row there has the points.
 import { WIN_CONDITION_LANDSCAPES } from '../../game/constants';
 import { nextFinalityAt, type RankedResult } from '../../match/online/result';
 import {
@@ -25,6 +26,7 @@ import {
   type Outcome,
   type WalletRow,
 } from '../../net/contract';
+import { cupOf } from '../../net/cup';
 import { leftOf, shopRowsOf } from '../../net/shop';
 import type { MatchChromeContext, MatchChromeItem, MountedItem } from '../../screens/match/chrome';
 import '../../styles/match-status.css';
@@ -59,10 +61,22 @@ export function mountResultStatus({ session, client, viewerUid }: Pick<MatchChro
   const why = el('p', { attrs: { id: 'match-result-why' } });
   const rating = el('p', { attrs: { id: 'match-result-rating' } });
   const sp = el('p', { attrs: { id: 'match-result-sp' } });
+  const cupLine = el('p', { attrs: { id: 'match-result-cup' } });
   const box = el('div', { class: 'match-notice', attrs: { id: 'match-result', hidden: true } },
-    el('strong', null, headline, countdown), why, rating, sp);
+    el('strong', null, headline, countdown), why, rating, sp, cupLine);
 
-  if (isRankedMeta(session.meta())) {
+  const isRanked = isRankedMeta(session.meta());
+  const cup = isRanked ? cupOf({ client, uid: viewerUid }) : null;
+  /** The player's row in the cup now, and the one before its last game. */
+  let cupRow = cup?.mine;
+  let cupBefore = cupRow;
+  const offCup = cup?.subscribe(() => {
+    if (cup.mine?.g !== cupRow?.g) cupBefore = cupRow;
+    cupRow = cup.mine;
+    draw();
+  });
+
+  if (isRanked) {
     read<WalletRow>(walletPath(viewerUid)).then(
       (row) => {
         if (row?.m !== session.mid) before = row;
@@ -119,6 +133,7 @@ export function mountResultStatus({ session, client, viewerUid }: Pick<MatchChro
     tell(why, ruled !== null ? 'An admin reviewed the game and named the winner.' : whyOf(outcome, won, session.limits, endReasonOf(outcome)));
     tell(rating, ranked ? ratingOf(rr, gains) : '');
     tell(sp, gains ? spOf(gains) : '');
+    tell(cupLine, rr.kind === 'applied' ? cupText(rr.at) : '');
 
     if (outcome.kind === 'claimed') tickTimer ??= setInterval(draw, 1000);
     else stopTicking();
@@ -160,6 +175,13 @@ export function mountResultStatus({ session, client, viewerUid }: Pick<MatchChro
     }
   }
 
+  /** The points of this match: its row comes after the apply `at`. A row that came before is another game's. */
+  function cupText(at: number): string {
+    if (!cupRow || cupBefore === undefined || cupRow.at < at) return '';
+    const points = cupRow.p - (cupBefore?.p ?? 0);
+    return `Saturday Cup: +${points} ${points === 1 ? 'point' : 'points'}, ${cupRow.p} so far.`;
+  }
+
   function stopTicking(): void {
     if (tickTimer !== null) clearInterval(tickTimer);
     tickTimer = null;
@@ -182,6 +204,7 @@ export function mountResultStatus({ session, client, viewerUid }: Pick<MatchChro
       disposed = true;
       offRanked();
       offWallet?.();
+      offCup?.();
       stopTicking();
     },
   };

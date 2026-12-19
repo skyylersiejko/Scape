@@ -8,6 +8,7 @@ import { achievementRules } from './achievements.mjs';
 import { chatRules, dmRules, mchatRules } from './chat.mjs';
 import { checkRules } from './checks.mjs';
 import { adminsRules, configRules, modsRules } from './config.mjs';
+import { cupRules } from './cup.mjs';
 import { disputesRules } from './disputes.mjs';
 import { NOOP_DELETE, and, or } from './expr.mjs';
 import { activeRules, presenceRules, queueRules } from './lobby.mjs';
@@ -42,6 +43,7 @@ const MODULES = {
   rk: rkRules,
   ach: achievementRules,
   shop: shopRules,
+  cup: cupRules,
   rate: rateRules,
   chat: chatRules,
   mchat: mchatRules,

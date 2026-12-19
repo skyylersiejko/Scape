@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AchievementCounts } from '../../src/net/achievementRows';
 import type { AchievementRecord } from '../../src/net/achievements';
-import { ACHIEVEMENT_IDS, ANCIENT_IDS, RATED_ACHIEVEMENTS, REPORTED_ACHIEVEMENTS, SKIN_LOCKS, locksOf, type ConfigElo } from '../../src/net/contract';
+import { ACHIEVEMENT_IDS, ANCIENT_IDS, CUP_ACHIEVEMENTS, RATED_ACHIEVEMENTS, REPORTED_ACHIEVEMENTS, SKIN_LOCKS, locksOf, type ConfigElo } from '../../src/net/contract';
 import { pushIdTime } from '../../src/net/pushId';
 import { ACHIEVEMENTS, bestOf, howToUnlock, isUnlocked, nextOf, partOf, progressOf, unlockedAt, unlockedBy, type Standing } from '../../src/ui/achievements';
 
@@ -12,7 +12,7 @@ import { ACHIEVEMENTS, bestOf, howToUnlock, isUnlocked, nextOf, partOf, progress
 const MIDS = ['-OdAz---aaaaaaaaaaaa', '-OdB9---aaaaaaaaaaaa'];
 const elo = { start: 1200, place: 10 } as ConfigElo;
 const standing = (record: Partial<AchievementRecord> = {}, counts: Partial<AchievementCounts> = {}, known: ConfigElo | null = elo): Standing => ({
-  record: { of: null, got: {}, willow: 0, combat: 0, ...record }, counts: { rating: null, nights: 0, ...counts }, elo: known,
+  record: { of: null, got: {}, willow: 0, combat: 0, ...record }, counts: { rating: null, nights: 0, cup: 0, ...counts }, elo: known,
 });
 const named = (name: string) => ACHIEVEMENTS.find((achievement) => achievement.name === name)!;
 const progress = (name: string, of: Standing) => {
@@ -31,7 +31,7 @@ describe('the list', () => {
     const where = (is: string) => ACHIEVEMENTS.filter((achievement) => achievement.where === is).flatMap(({ rows }) => rows).sort();
     expect(where('any')).toEqual([...REPORTED_ACHIEVEMENTS].sort());
     expect(where('online')).toEqual(['first']); // a casual game is enough
-    expect(where('ranked')).toEqual([...Object.keys(RATED_ACHIEVEMENTS), 'nights', 'giant', 'imagine', ...ANCIENT_IDS].filter((id) => id !== 'first').sort());
+    expect(where('ranked')).toEqual([...Object.keys(RATED_ACHIEVEMENTS), 'nights', 'giant', 'imagine', ...ANCIENT_IDS, ...CUP_ACHIEVEMENTS].filter((id) => id !== 'first').sort());
   });
 });
 
@@ -48,6 +48,10 @@ describe('unlocked', () => {
     expect(unlockedAt(named('Giant slayer'), { giant: MIDS[0] })).toBe(pushIdTime(MIDS[0]));
     const roads = Object.fromEntries(ANCIENT_IDS.map((id, i) => [id, i === 2 ? MIDS[1] : MIDS[0]]));
     expect(unlockedAt(named('Five roads'), roads)).toBe(pushIdTime(MIDS[1]));
+  });
+
+  it('since the day of the cup that proves it', () => {
+    expect(unlockedAt(named('Cup silver'), { silver: '2026-12-19' })).toBe(Date.UTC(2026, 11, 19, 20));
   });
 
   it('by new rows: what they complete, and not what they only bring closer', () => {
@@ -81,6 +85,12 @@ describe('progress', () => {
     expect(progress('Five roads', now)).toEqual([3, 5, 0.6]);
     expect(progress("Willow's teacher", now)).toEqual([5, 25, 0.2]);
     expect(progress('Multiplied', now)).toEqual([12, 20, 0.6]);
+  });
+
+  it('the points of the cup that is on, for each of its three badges; Champion has none to show', () => {
+    const now = standing({}, { cup: 9 });
+    expect([progress('Cup player', now), progress('Cup silver', now), progress('Cup gold', now)]).toEqual([[6, 6, 1], [9, 12, 0.75], [9, 20, 0.45]]);
+    expect(progressOf(named('Champion'), now)).toBeNull();
   });
 
   it('a rating from where everybody starts', () => {

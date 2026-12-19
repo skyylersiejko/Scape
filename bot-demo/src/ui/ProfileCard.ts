@@ -224,7 +224,7 @@ export class ProfileCard {
   constructor(private readonly ctx: ShellContext, private readonly uid: string, heading: 'h1' | 'h2', openTab?: (tab: 'achievements' | 'skins') => void) {
     this.own = uid === ctx.uid;
     this.profiles = profilesOf(ctx);
-    this.name = el(heading, { class: 'pf-name', attrs: { id: 'pf-name' } }, PROFILE_TEXT.title);
+    this.name = el(heading, { class: 'pf-name', attrs: { id: 'pf-name', 'data-name-of': uid } }, PROFILE_TEXT.title);
     this.part = heading === 'h1' ? 'h2' : 'h3';
     if (this.own) this.actions.append(this.pickButton, this.accountButton);
     append(this.best, [

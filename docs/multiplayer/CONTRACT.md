@@ -64,7 +64,7 @@ Both spikes ran on the emulator only; production behaviour is an open risk (§12
 | Email for an inbox | Lowercased, ASCII letters, digits, `.`, `_` and `-`, then `@` and a domain (`PLAIN_EMAIL_RE`, `isPlainEmail(email)`). Everything else is refused: a `+`, but also an apostrophe or a letter outside a–z. Tell the player that the address has a character we can't use. | rules on `em/$ekey` |
 | Inbox key | `emailKey(email)`: lowercase; `googlemail.com` becomes `gmail.com`, where the dots of the name are dropped; every `.` that is left becomes `,`, because a key can't hold a dot (`EMAIL_KEY_RE`). `A.Lice@googlemail.com` gives `alice@gmail,com`. The same operations as the rules' `EKEY` (§4.11). | rules on `em/$ekey` |
 | Picture | Two characters (`PICTURE_RE`, `isPicture(v)`): which being, `a` … `f`, then which frame, `0` … `6` (`src/ui/portrait.ts`). Every picture is everybody's. A player without one is shown the picture that follows from the uid (`pictureOf`). | rules on `profiles/{uid}/i` and `presence/{uid}/i` |
-| Card back | Five characters (`SKIN_RE`, `isSkin(v)`; `src/ui/skin.ts`): the pattern, `0` … `9`; the colors of the ground, of the pattern and of the frame, each `0` … `9` or `a` … `h`; the emblem, `0` (none) … `9` or `a` … `d`. Most parts are everybody's, the others have to be earned or bought (§4.16). No card back means the game's own. | rules on `profiles/{uid}/s` and `setup/c/{uid}/k` |
+| Card back | Five characters (`SKIN_RE`, `isSkin(v)`; `src/ui/skin.ts`): the pattern, `0` … `9`; the colors of the ground, of the pattern and of the frame, each `0` … `9` or `a` … `h`; the emblem, `0` (none) … `9` or `a` … `e`. Most parts are everybody's, the others have to be earned or bought (§4.16). No card back means the game's own. | rules on `profiles/{uid}/s` and `setup/c/{uid}/k` |
 | Season key | `S` and 1–4 digits (`SEASON_KEY_RE`), never a bare number (fact 5). | rules on `lb/$s` |
 | Elo row key | `r00` … `r32` (`ELO_ROW_RE`). | rules on `meta/qa` and `meta/qb`, before any lookup (fact 13) |
 | Dispute record key | `{mid}_{uid}` (`DISPUTE_RECORD_KEY_RE`, `disputeRecordKey(mid, uid)`). One flat list, so one query finds the newest. | rules on `mod/disputes/$k` |
@@ -115,10 +115,13 @@ Tests use the **test values** (`TEST_LIMITS`): the emulator's `now` is real time
 | `LB_QUERY_MAX` | 100 | 100 | rows | rules, clients | Largest `limitToLast(n)` of the leaderboard query on `lb/{season}` (§4.12). |
 | `HISTORY_QUERY_MAX` | 50 | 50 | rows | rules, clients | Largest `limitToLast(n)` on `history/{uid}` (§4.12). |
 | `DISPUTES_QUERY_MAX` | 100 | 100 | records | rules, clients | Largest `limitToLast(n)` on `mod/disputes` (§4.13). |
+| `CUP_QUERY_MAX` | 50 | 50 | rows | rules, clients | Largest `limitToLast(n)` of a cup's table, on `cup/{k}/s` (§4.17). |
 | `NEWS_TITLE_MAX` | 40 | 40 | characters | rules, clients | Longest title of a piece of news (§4.14). |
 | `NEWS_TEXT_MAX` | 100 | 100 | characters | rules, clients | Longest text of one. |
 | `NIGHTS_NEEDED` | 7 | 7 | days | rules, clients | UTC days with a ranked win that the achievement `nights` asks for (§4.15). |
 | `GIANT_GAIN` | 20 | 20 | points | rules, clients | Rating points of one win that `giant` asks for. |
+| `CUP_CROWN_MIN` | 12 | 12 | points | rules, clients | Points of a cup's first place that `champion` and the crown ask for (§4.17). |
+| `CUP_RUN` | 3 | 3 | wins | rules, clients | From this win in a row on, all of them in the cup, a win brings `config/cup/run`. |
 | `DEBUG_LOGS_KEPT` | 5 | 5 | logs | clients | Debug logs a client keeps on the device (§9). |
 <!-- contract-constants:end -->
 
@@ -145,11 +148,12 @@ Invariants (tested for the production, test and two-browser values): `turnMs = t
 | `NEWS_SLOTS` | `n0`, `n1`, `n2`, `n3`, `n4` |
 | `NEWS_PLACES` | `play`, `cup`, `profile`, `achievements`, `skins`, `leaderboard`, `friends` |
 | `RESERVED_USERNAMES` | `admin`, `administrator`, `mod`, `moderator`, `staff`, `system`, `support`, `help`, `official`, `owner`, `root`, `server`, `scape`, `scapebot`, `willow`, `player`, `null`, `undefined`, `everyone`, `here`, `dev`, `you`, `me`, `opponent`, `friend`, `bot` |
+| `CUP_ACHIEVEMENTS` | `bronze`, `silver`, `gold`, `champion` |
 | `MATCH_ACHIEVEMENTS` | `first`, `giant`, `imagine`, `nest_of_swarm`, `misty_isle`, `smoldering_volcano`, `cavern_of_the_see`, `field_of_imagination` |
 | `REPORTED_ACHIEVEMENTS` | `willow`, `teacher`, `ritual`, `above`, `times`, `thread`, `untouched` |
-| `ACHIEVEMENT_IDS` | `first`, `win1`, `win10`, `win50`, `run3`, `run5`, `settled`, `expert`, `master`, `nights`, `giant`, `imagine`, `nest_of_swarm`, `misty_isle`, `smoldering_volcano`, `cavern_of_the_see`, `field_of_imagination`, `willow`, `teacher`, `ritual`, `above`, `times`, `thread`, `untouched` |
+| `ACHIEVEMENT_IDS` | `first`, `win1`, `win10`, `win50`, `run3`, `run5`, `settled`, `expert`, `master`, `nights`, `bronze`, `silver`, `gold`, `champion`, `giant`, `imagine`, `nest_of_swarm`, `misty_isle`, `smoldering_volcano`, `cavern_of_the_see`, `field_of_imagination`, `willow`, `teacher`, `ritual`, `above`, `times`, `thread`, `untouched` |
 | `SHOP_ITEMS` | `bone`, `ink` |
-| `TOP_LEVEL_NAMES` | `presence`, `mm`, `matches`, `active`, `usernames`, `profiles`, `em`, `ratings`, `history`, `lb`, `wallet`, `rk`, `ach`, `shop`, `rate`, `chat`, `mchat`, `dm`, `friends`, `freq`, `blocks`, `prefs`, `mod`, `admins`, `mods`, `config` |
+| `TOP_LEVEL_NAMES` | `presence`, `mm`, `matches`, `active`, `usernames`, `profiles`, `em`, `ratings`, `history`, `lb`, `wallet`, `rk`, `ach`, `shop`, `cup`, `rate`, `chat`, `mchat`, `dm`, `friends`, `freq`, `blocks`, `prefs`, `mod`, `admins`, `mods`, `config` |
 <!-- contract-vocab:end -->
 
 The vocabularies of chat, friends and moderation (`RATE_KINDS`, `EMOTES`, `REPORT_KINDS`, `MOD_ACTS`, …) are in `docs/multiplayer/SOCIAL.md`.
@@ -199,10 +203,13 @@ All paths are from the database root. **NR** means the database as it will be af
 | `rk/dz/{uid}` | `rkDzPath(uid)` | `{n, m, log?}` | a match's first ranked dispute, for both players; admins |
 | `rk/pz/{x}/{y}` | `rkPzPath(x, y)` | mid | a match's first ranked dispute, both directions; deleted with the ruling |
 | `ach/{uid}` | `achievementsPath(uid)` | what the player has unlocked | (container) |
-| `ach/{uid}/{id}` | `achievementPath(uid, id)` | number, or mid | the account, once each (§4.15) |
+| `ach/{uid}/{id}` | `achievementPath(uid, id)` | number, mid, or a cup's key | the account, once each (§4.15) |
 | `ach/{uid}/days` | `winDaysPath(uid)` | `{n, d}` | the account, once for each day with a ranked win |
 | `shop/{uid}` | `shopPath(uid)` | what the player has bought with SP | (container) |
 | `shop/{uid}/{item}` | `shopItemPath(uid, item)` | number | the account, once each (§4.16) |
+| `cup/{k}/s` | `cupRowsPath(k)` | everybody's points in that cup | (container) |
+| `cup/{k}/s/{uid}` | `cupRowPath(k, uid)` | `{n, p, w, l, g, at}` | the account, once for each game of the cup (§4.17) |
+| `cup/{k}/top` | `cupTopPath(k)` | `{u, n, p}` | who takes the first place |
 | `mod/disputes/{mid}_{uid}` | `disputeRecordPath(mid, uid)` | `{m, u, k, why, seq, at}` | the disputer, once (§4.13) |
 | `mod/disputes/{mid}_{uid}/x` | `disputeDiagnosticsPath(mid, uid)` | `{v, hp?, hx?, d?, ua?, cv?}` | the disputer, once, after the record |
 | `mod/disputes/{mid}_{uid}/rv` | `disputeReviewPath(mid, uid)` | `{by, r, at, note?, log}` | an admin, once |
@@ -382,6 +389,7 @@ Signed in means any user, guests included. A single read is one key, never the l
 - `matches/{mid}` and everything under it: the two participants, and admins, who replay disputed games.
 - `usernames/{key}`, `profiles/{uid}`, `ratings/{uid}`, `wallet/{uid}`: signed in, single reads. Either player needs both players' rows to build an apply.
 - `ach/{uid}`: signed in, the whole node of one player. `shop/{uid}`: the owner.
+- `cup/{k}/s`: signed in, as `orderByChild('p').limitToLast(n)`, `n ≤ CUP_QUERY_MAX` (50) (`.indexOn: ["p"]`), and single rows. `cup/{k}/top`: signed in.
 - `em/{ekey}`: only the account that claimed it, so nobody can probe for addresses.
 - `history/{uid}`: signed in, as `orderByChild('at').limitToLast(n)`, `n ≤ HISTORY_QUERY_MAX` (50) (`.indexOn: ["at"]`), and single rows.
 - `lb/{season}`: signed in, as `orderByChild('r').limitToLast(n)`, `n ≤ LB_QUERY_MAX` (100) (`.indexOn: ["r"]`). The highest rating comes last.
@@ -536,10 +544,14 @@ A dispute (§4.9) stops the match. Its **record** puts it on the admins' list.
 | `sp/firstWin` | 30 | 30 | rules, clients | SP on top for the first ranked win of the UTC day. |
 | `shop/bone` | 200 | 200 | rules, clients | What the card back color "bone" costs, in SP (§4.16). |
 | `shop/ink` | 200 | 200 | rules, clients | What the card back color "ink" costs, in SP. |
+| `cup/win` | 3 | 3 | rules, clients | Points for a win in the Saturday Cup (§4.17). |
+| `cup/run` | 4 | 4 | rules, clients | Points for a win from the third in a row on. |
+| `cup/loss` | 1 | 1 | rules, clients | Points for a loss that was played to its end. |
 <!-- contract-config:end -->
 
 - **`elo/rows`**, the Elo table: 33 rows `r00` … `r32`, each `{lo, hi, g}`. With `k` from -16 to 16, row `r{k + 16}` holds every difference `D` (the winner's rating minus the loser's) with `25k - 12 <= D < 25k + 13`; the first and last row are open to ±1,000,000,000. The winner gains `g = round(32 × (1 - 1 / (1 + 10^(-25k / 400))))`: 16 between equals, 29 for the greatest upset, 3 for the surest win. What one side gains by winning and the other by winning always add up to 32. `eloRows(K)` of `elo.ts` makes the table; `stakeFor(rows, d)` and `rankedStakes(rows, ra, rb)` look it up. It is read at pairing only (§4.4), so it can change at any time.
 - **`titles`**, rating bands for clients; no rule reads them: Novice 0, Apprentice 1100, Adept 1250, Expert 1400, Master 1600, Grand Master 1800. A player in placement is "Provisional" instead. `RANK_TITLES` is the copy a client falls back on.
+- **`cups/{k}`**, the calendar of the Saturday Cup: `{from, to, end}`, server times. `k` is the UTC day on which its hours begin (`CUP_KEY_RE`, `isCupKey(v)`), for example `2026-12-26`. `from` and `to` bound when a game has to be paired, `end`, an hour later, when its points can be handed in (§4.17). `from` to `to` must lie inside one UTC day, because the daily caps count per UTC day. `tools/config/cups.mjs` writes the next weeks; a week can be moved or left out there. The files of `tools/config` have none: without a calendar there is no cup.
 - **Lengths** (`chatMaxLen`, `dmMaxLen`, `mchatMaxLen`, and the fixed ones of §3) count UTF-16 units in the rules exactly as JavaScript's `text.length` does, so a client can count with that.
 - **What is missing closes its feature.** A rule that compares with a missing value denies (fact 4). Clients check first and say "unavailable", never an error.
 - **Write:** an admin may write `flags/ranked`, `flags/chat` and `flags/dm` (booleans) and `flags/chatRead` (one of `CHAT_READ_MODES`), never delete them. `configFlagUpdate()` adds the log entry (`act` `flag`); the rules check that the entry tells the truth but can't demand it, because a flag has no room for its id. An admin also writes `news/{slot}` (below). Everything else is written from the console or a tool.
@@ -552,12 +564,13 @@ A dispute (§4.9) stops the match. Its **record** puts it on the admins' list.
 
 ### 4.15 Achievements: `ach/{uid}`
 
-**`ach/{uid}/{id}`** = its proof: a match id where one match shows it, else the server's time. One row for each thing the player has unlocked (`ACHIEVEMENT_IDS`), written once by the account itself, never changed, never deleted by a client.
+**`ach/{uid}/{id}`** = its proof: a match id where one match shows it, a cup's key where that cup does, else the server's time. One row for each thing the player has unlocked (`ACHIEVEMENT_IDS`), written once by the account itself, never changed, never deleted by a client.
 
 - **Write:** `auth.uid === $uid`; `ACCOUNT` (the email need not be verified); `!data.exists()`; and one of these:
   - **By the ratings,** value `now`: root `ratings/{uid}` has what `RATED_ACHIEVEMENTS` asks for: `first` `g >= 1`; `win1`, `win10` and `win50` `w >= 1`, `10` and `50`; `run3` and `run5` `bs >= 3` and `5`; `settled` `g >= config/elo/place`; `expert` and `master` `best >= 1400` and `1600`.
   - **By the days,** value `now`: `nights`, with root `ach/{uid}/days/n >= NIGHTS_NEEDED`.
   - **By a match,** the value is its id (§2, checked before it becomes a part of a path). `first`: `$uid` is one of its players and it has a `result/claim`. The others ask for root `history/{uid}/{mid}/w === true`, so for a ranked win that has been applied, and: `giant` for `d >= GIANT_GAIN`; an Ancient's id for `setup/anc/{uid}/d === $id`, the Ancient the game began with; `imagine` for `why === 'game'`, a game begun with Field of Imagination, and an own `useAncient` as the action at `claim/seq`, because the fifth use ends the game in that move. An Ancient taken later, after a Grow, doesn't count.
+  - **By a cup,** the value is its key (`CUP_KEY_RE`, also checked first). `bronze`, `silver` and `gold`: root `cup/{k}/s/{uid}/p` is at least 6, 12 and 20 (`CUP_BADGES`). `champion`: root `cup/{k}/top/u === $uid` with `p >= CUP_CROWN_MIN`, and `now > config/cups/{k}/end`.
   - **By the player's word,** value `now`: `REPORTED_ACHIEVEMENTS`. They are about any game, also against Willow, and the database never sees the board. A script can write all seven at once, so they may unlock looks and nothing else.
 - The match must still be in the database, which it is for at least 14 days (OPERATIONS.md, "Pruning").
 - The rows repeat what `ratings` shows for three reasons: the date, one simple place to look for what is unlocked, and a season that starts the counters again.
@@ -566,7 +579,7 @@ A dispute (§4.9) stops the match. Its **record** puts it on the admins' list.
 
 Guests have no rows. Their client keeps what they unlock on the device (§9) and hands it in once there is an account.
 
-**The client** (`src/net/achievementRows.ts`, one for each page) reads `ach/{me}` once, then listens to `ratings/{me}` and `wallet/{me}` and, one second after a change, writes the rows that are proven and not there. One `set()` each, so that one refusal holds up nothing else, and one try each until the page is loaded again. The proofs of a match are looked up for the last applied one only (`ratings/{me}/m`), and only while one of those rows is missing. What happens in a game is watched by `src/match/observe.ts`, against Willow and online alike.
+**The client** (`src/net/achievementRows.ts`, one for each page) reads `ach/{me}` once, then listens to `ratings/{me}` and `wallet/{me}`, hears of the cup from `src/net/cup.ts` (§4.17) and, one second after a change, writes the rows that are proven and not there. One `set()` each, so that one refusal holds up nothing else, and one try each until the page is loaded again. The proofs of a match are looked up for the last applied one only (`ratings/{me}/m`), and only while one of those rows is missing. What happens in a game is watched by `src/match/observe.ts`, against Willow and online alike.
 
 ### 4.16 Card backs and the shop: `profiles/{uid}/s`, `setup/c/{uid}/k`, `shop/{uid}`
 
@@ -593,6 +606,7 @@ A player can make a card back of its own (§2). `SKIN_LOCKS` lists the parts tha
 | emblem `b` | Drop | `thread` |
 | emblem `c` | Moon | `nights` |
 | emblem `d` | Gem | `master` |
+| emblem `e` | Crown | `champion` |
 <!-- contract-skins:end -->
 
 - **The check** is the same in the profile and in a match: the format, and every row that `locksOf()` of this card back asks for, in root `ach/{$uid}` or root `shop/{$uid}`, so a row that comes in the same update is too late. Those rows never go away, so a card back that was allowed stays allowed. A guest has no rows: free parts only.
@@ -605,6 +619,27 @@ A player can make a card back of its own (§2). `SKIN_LOCKS` lists the parts tha
 - **The wallet stays as it is:** its `sp` is everything the player ever earned, and what is left to spend is that minus the sum of `shop/{uid}`. So a purchase can't get in the way of an apply (§4.12), and a price that changes later changes no purchase.
 
 **The client.** `src/net/account.ts` has the player's card back: the profile's `s`, or this browser's copy (§9) for a guest and wherever the database doesn't answer. What it sends into a match leaves out one that asks for rows while there is no account with them, and the lobby's maker says so. A card back that a guest made goes into the profile of the account they make, once `ach/{me}` has the rows it asks for (`handInSkin()`, called by the writer of those rows, §4.15); it never takes the place of one that the account has. `src/net/shop.ts`, one for each page, listens to `wallet/{me}` and `shop/{me}` as soon as there is an account, and gives every screen the SP that are left.
+
+### 4.17 The Saturday Cup: `cup/{k}`
+
+Every ranked game that is paired in a cup's hours (`config/cups/{k}`, §4.14) brings points. Nothing runs on a server: after a game was applied (§4.12), each player's own page hands it in, and the rules prove every part of it.
+
+**`cup/{k}/s/{uid}`** = `{n, p, w, l, g, at}`: the username, the points, games won and lost, the player's count of ranked games with the last one that was handed in, and when.
+
+- **Write:** `auth.uid === $uid`, and all of these:
+  - **The game:** `m = root ratings/{uid}/m`, the last match that was applied to the player's rating, which only an apply writes. `root matches/{m}/meta/at` is at least `from` and less than `to` of `config/cups/{k}`, and `now <= end`.
+  - **Once:** `g === root ratings/{uid}/g`, and more than `data.g` (or than 0).
+  - **A win** (`root ratings/{uid}/st > 0`): `w` one more, `l` the same, `p` more by `config/cup/win`, or by `config/cup/run` when `st >= CUP_RUN` and `data.w >= CUP_RUN - 1`: the third win in a row and every further one, all of them in this cup.
+  - **A loss** (`st < 0`): only with `root history/{uid}/{m}/why === 'game'`, so one that was played to its end; `l` one more, `w` the same, `p` more by `config/cup/loss`. A conceded game, a timeout, a game that was left and a ruling bring the loser nothing.
+  - `n === root profiles/{uid}/n`; `at === now`; no ranked ban (`RBAN`, §4.11).
+  - **The first place keeps up:** NR `cup/{k}/top/p >= p`.
+- A game has to be handed in before the player's next one is applied, because `ratings/{uid}/m` names only the last. A result that comes in after `end` doesn't count.
+
+**`cup/{k}/top`** = `{u, n, p}`: the first place. It is written by `u` itself, with `n` and `p` as they are in its own row NR, and only with more points than before. So it is always the true best, and of several players with the same points the one who got there first. Once `now > end`, whoever stands there has won the cup. Never deleted by a client: taking a cheater out is a correction in the console (OPERATIONS.md).
+
+`newCupRow(old, rating, points)` computes the row, `cupScoreUpdate(input, ts)` the update: the row, and the first place when that has fewer points.
+
+**The client** (`src/net/cup.ts`, one for each page). `cupsAt(calendar, now)` says which cup is on, which one comes and which was the last, and when that changes. The page listens to the own row of the cup that began last and reads the first place of the last one that is over: the champion, when it has at least `CUP_CROWN_MIN` points, wears a crown beside the name until the next cup is over (`src/ui/crown.ts`). It looks at the own rating, which the page follows anyway, and hands in what belongs to the cup that is on, also a game that another page applied while this one was closed. When the update is refused because another player took the first place in between, it reads both rows again and tries again, up to five times. A result of the page's own that the server takes back is let go, and handed in once it is there for good. The table (`src/screens/lobby/CupPanel.ts`) is followed while its tab is on screen.
 
 ## 5. Action vocabulary and encoding
 
@@ -968,4 +1003,5 @@ Chat, friends, direct messages, blocks, reports, mutes, ranked bans and the mode
   - **Pictures instead of the profile colour** (Sat 19 Dec 2026; §2, §4.1, §4.11): `profiles/{uid}/i` and `presence/{uid}/i`; `profiles/{uid}/c` is gone before anybody has used it. Nothing about matches changes, so the protocol version stays.
   - **Achievements** (Sat 19 Dec 2026; §4.15, §9): `ach/{uid}`, a new top-level name. Nothing about matches changes, so the protocol version stays.
   - **Card backs and the shop** (Sat 19 Dec 2026; §2, §4.5, §4.11, §4.14, §4.16): `profiles/{uid}/s`, `setup/c/{uid}/k`, `config/shop` and `shop/{uid}`, a new top-level name. The `k` changes nothing about how a match runs or replays, so the protocol version stays.
+  - **The Saturday Cup** (Sat 19 Dec 2026; §4.14, §4.15, §4.17): `config/cup`, `config/cups`, `cup/{k}`, a new top-level name, the achievements `bronze`, `silver`, `gold` and `champion`, and the emblem `e`. Matches and the apply stay as they are, so the protocol version stays.
   - **Unchanged:** the handshake, the action vocabulary and its encoding (§5), the log, replay and the digest apart from the turn window, and every rule of §8 about winning.

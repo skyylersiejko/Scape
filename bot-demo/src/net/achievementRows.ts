@@ -3,22 +3,23 @@
 //
 // It reads the rows once, when the player turns out to have an account, and copies them into this
 // browser's record (achievements.ts), which every screen shows. From then on it follows the player's
-// own rating and wallet and writes the rows that these prove. What a single ranked win proves it looks
-// up in that match, and only while one of those is left to unlock. What the record has and the database
-// lacks, from games against Willow or as a guest, it hands in, and after it the guest's card back, whose
-// parts ask for these rows. One set() per row, so that a refusal holds up nothing else, and one try per
-// row and page.
+// own rating, wallet and points in the Saturday Cup (cup.ts) and writes the rows that these prove. What
+// a single ranked win proves it looks up in that match, and only while one of those is left to unlock.
+// What the record has and the database lacks, from games against Willow or as a guest, it hands in, and
+// after it the guest's card back, whose parts ask for these rows. One set() per row, so that a refusal
+// holds up nothing else, and one try per row and page.
 
 import type { OnlineContext } from '../main';
 import type { Uid } from '../game/actions/types';
 import { accountOf, type PageAccount } from './account';
-import { achievementsOfPage, type Achievements } from './achievements';
+import { achievementsOfPage, isProof, type Achievements } from './achievements';
 import { configOf } from './config';
 import {
   ACHIEVEMENT_IDS,
   ANCIENT_IDS,
+  CUP_BADGES,
+  CUP_CROWN_MIN,
   GIANT_GAIN,
-  MATCH_ID_RE,
   NIGHTS_NEEDED,
   RATED_ACHIEVEMENTS,
   REPORTED_ACHIEVEMENTS,
@@ -27,6 +28,7 @@ import {
   actionPath,
   claimPath,
   historyRowPath,
+  isMatchId,
   pickPath,
   ratingPath,
   walletPath,
@@ -37,6 +39,7 @@ import {
   type RatedAchievement,
   type RatingRow,
 } from './contract';
+import { cupOf, type PageCup } from './cup';
 import type { FirebaseClient } from './firebase';
 import { gamesOf } from './leaderboard';
 import { serverNow } from './serverTime';
@@ -47,6 +50,8 @@ export interface AchievementCounts {
   readonly rating: Pick<RatingRow, 'r' | 'g' | 'w' | 'st'> | null;
   /** UTC days with a ranked win. */
   readonly nights: number;
+  /** Points in the Saturday Cup, until it is over: the next one begins at 0. */
+  readonly cup: number;
 }
 
 /**
@@ -64,7 +69,7 @@ export function achievementRowsOf(raw: unknown): AchievementRows {
   const rows: AchievementRows = {};
   for (const id of ACHIEVEMENT_IDS) {
     const proof = field(raw, id);
-    if (isNumber(proof) || (typeof proof === 'string' && MATCH_ID_RE.test(proof))) rows[id] = proof;
+    if (isProof(proof)) rows[id] = proof;
   }
   const days = field(raw, 'days');
   const [n, d] = [field(days, 'n'), field(days, 'd')];
@@ -78,7 +83,7 @@ function ownRating(raw: unknown): OwnRating | null {
   if (!numbers.every(isNumber)) return null;
   const [r, g, w, st, bs, best] = numbers;
   const m = field(raw, 'm');
-  return { r, g, w, st, bs, best, ...(typeof m === 'string' && MATCH_ID_RE.test(m) ? { m } : {}) };
+  return { r, g, w, st, bs, best, ...(isMatchId(m) ? { m } : {}) };
 }
 
 export class AccountAchievements {
@@ -101,9 +106,11 @@ export class AccountAchievements {
   private stopped = false;
 
   private readonly account: PageAccount;
+  private readonly cup: PageCup;
 
   constructor(private readonly client: FirebaseClient, private readonly uid: Uid, private readonly record: Achievements) {
     this.account = accountOf({ client, uid });
+    this.cup = cupOf({ client, uid });
     this.offs.push(this.account.subscribe(({ step }) => {
       if (step === 'loading' || step === 'guest') return;
       this.follow();
@@ -112,7 +119,8 @@ export class AccountAchievements {
   }
 
   get counts(): AchievementCounts {
-    return { rating: this.rating, nights: this.rows?.days?.n ?? 0 };
+    const { now, mine } = this.cup;
+    return { rating: this.rating, nights: this.rows?.days?.n ?? 0, cup: mine && now.begun !== now.over ? mine.p : 0 };
   }
 
   /** Calls `listener` whenever the counts change. */
@@ -146,6 +154,10 @@ export class AccountAchievements {
       }),
       configOf(this.client).subscribe(() => this.soon()),
       this.record.subscribe(() => this.soon()),
+      this.cup.subscribe(() => {
+        this.changed();
+        this.soon();
+      }),
     );
     void this.settle(); // the rows are wanted at once
   }
@@ -180,7 +192,7 @@ export class AccountAchievements {
         this.changed();
       }
     }
-    for (const [id, match] of this.proven(rows)) await this.add(rows, id, match);
+    for (const [id, proof] of this.proven(rows)) await this.add(rows, id, proof);
     const { m } = this.rating ?? {};
     if (m !== undefined && m !== this.looked) {
       for (const id of await this.provenBy(m, rows)) await this.add(rows, id, m);
@@ -189,14 +201,14 @@ export class AccountAchievements {
     await this.account.handInSkin(rows);
   }
 
-  /** Adds one row, unless it is there or was tried. `match` proves it, or else the server's time. */
-  private async add(rows: AchievementRows, id: AchievementId, match: MatchId | null): Promise<void> {
+  /** Adds one row, unless it is there or was tried. `proof` is a match or a cup; null: the server's time. */
+  private async add(rows: AchievementRows, id: AchievementId, proof: string | null): Promise<void> {
     if (!this.isOpen(rows, id)) return;
     const { serverTimestamp } = this.client.sdk.database;
-    if (await this.put(id, achievementPath(this.uid, id), match ?? serverTimestamp())) {
-      rows[id] = match ?? Math.round(serverNow());
+    if (await this.put(id, achievementPath(this.uid, id), proof ?? serverTimestamp())) {
+      rows[id] = proof ?? Math.round(serverNow());
       this.record.unlock(id, rows[id]);
-    } else if (match !== null && REPORTED.has(id)) {
+    } else if (proof !== null && REPORTED.has(id)) {
       this.record.drop(id); // the database doesn't know this match
     }
   }
@@ -215,9 +227,9 @@ export class AccountAchievements {
     return rows[id] === undefined && !this.tried.has(id);
   }
 
-  /** What the rating, the count of days and this browser's record prove, with the match where one does. */
-  private proven(rows: AchievementRows): Array<[AchievementId, MatchId | null]> {
-    const proven: Array<[AchievementId, MatchId | null]> = [];
+  /** What the rating, the count of days, the cup and this browser's record prove, with the match or the cup where one does. */
+  private proven(rows: AchievementRows): Array<[AchievementId, string | null]> {
+    const proven: Array<[AchievementId, string | null]> = [];
     const place = configOf(this.client).value.elo?.place;
     for (const id of Object.keys(RATED_ACHIEVEMENTS) as RatedAchievement[]) {
       const { f, min } = RATED_ACHIEVEMENTS[id];
@@ -225,6 +237,11 @@ export class AccountAchievements {
       if (this.rating && needed !== undefined && this.rating[f] >= needed) proven.push([id, null]);
     }
     if ((rows.days?.n ?? 0) >= NIGHTS_NEEDED) proven.push(['nights', null]);
+    const { now, mine, winner } = this.cup;
+    for (const id of Object.keys(CUP_BADGES) as Array<keyof typeof CUP_BADGES>) {
+      if (now.begun && mine && mine.p >= CUP_BADGES[id]) proven.push([id, now.begun.k]);
+    }
+    if (now.over && winner?.u === this.uid && winner.p >= CUP_CROWN_MIN) proven.push(['champion', now.over.k]);
     const { got } = this.record.record;
     for (const id of REPORTED) {
       const proof = got[id];

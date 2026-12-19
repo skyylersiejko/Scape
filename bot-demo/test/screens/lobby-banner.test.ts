@@ -1,10 +1,13 @@
 // @vitest-environment happy-dom
-// The lobby's banner (screens/lobby/LobbyBanner.ts): the logo, and the news with their turns, dots
-// and buttons. What counts as news at which time is in test/net/news.test.ts.
+// The lobby's banner (screens/lobby/LobbyBanner.ts): the logo, the news with their turns, dots and
+// buttons, and the clock of the Saturday Cup. What counts as news at which time is in
+// test/net/news.test.ts, what the clock says in test/ui/cup.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NewsPlace } from '../../src/net/contract';
+import { cupsAt } from '../../src/net/cup';
 import type { NewsItem } from '../../src/net/news';
-import { LobbyBanner, NEWS_TURN_MS } from '../../src/screens/lobby/LobbyBanner';
+import { LobbyBanner, NEWS_TURN_MS, type LobbyBannerOptions } from '../../src/screens/lobby/LobbyBanner';
+import { cupHours } from '../../src/ui/cup';
 import { HOSTILE } from './lobby-fakes';
 
 const NOW = Date.UTC(2026, 11, 19, 12, 0);
@@ -32,9 +35,10 @@ const source = {
   },
 };
 
+let cup: LobbyBannerOptions['cup'];
 function mount(...news: NewsItem[]): void {
   source.value = { news };
-  banner = new LobbyBanner({ news: source, serverNow: () => Date.now() + AHEAD, canGo: (place) => open.includes(place), go, lessMotion: () => lessMotion });
+  banner = new LobbyBanner({ news: source, cup, serverNow: () => Date.now() + AHEAD, canGo: (place) => open.includes(place), go, lessMotion: () => lessMotion });
   document.body.replaceChildren(banner.el);
 }
 const $ = (selector: string) => document.querySelector<HTMLElement>(selector);
@@ -50,6 +54,7 @@ beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
   open = ['profile', 'leaderboard'];
   lessMotion = false;
+  cup = null;
   go.mockClear();
   source.listeners.clear();
 });
@@ -58,6 +63,49 @@ afterEach(() => {
   expect([vi.getTimerCount(), source.listeners.size]).toEqual([0, 0]); // nothing is left behind
   document.body.replaceChildren();
   vi.useRealTimers();
+});
+
+describe('the clock of the Saturday Cup', () => {
+  const next = { k: '2026-12-19', from: NOW + AHEAD + 2 * HOUR, to: NOW + AHEAD + 5 * HOUR, end: NOW + AHEAD + 6 * HOUR };
+  const button = () => $('#btn-banner-cup')!;
+  const lines = () => [...button().children].map((line) => line.textContent);
+
+  it('counts every second, says when it is, and leads to its tab', async () => {
+    cup = { now: cupsAt([next], NOW), subscribe: () => () => {} };
+    mount();
+    expect([button().hidden, ...lines()]).toEqual([false, 'The Saturday Cup starts in', '02:00:00', cupHours(next)]);
+    const [title, , hours] = button().children;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect([lines()[1], button().children[0] === title, button().children[2] === hours]).toEqual(['01:59:59', true, true]);
+    expect(button().getAttribute('aria-label')).toBe(`Saturday Cup: ${cupHours(next)}`); // not a new name every second
+    button().click();
+    expect(go).toHaveBeenCalledWith('cup');
+  });
+
+  it('follows the cup: another one, and none', () => {
+    const listeners = new Set<() => void>();
+    const page = { now: cupsAt([next], next.from), subscribe: (listener: () => void) => { listeners.add(listener); return () => void listeners.delete(listener); } };
+    const change = (now: typeof page.now) => {
+      page.now = now;
+      for (const listener of [...listeners]) listener();
+    };
+    cup = page;
+    mount();
+    expect([lines()[0], lines()[2]]).toEqual(['The Saturday Cup ends in', cupHours(next)]);
+    const longer = { ...next, to: next.to + HOUR, end: next.end + HOUR };
+    change(cupsAt([longer], next.from)); // the same words for other hours
+    expect([lines()[0], lines()[2]]).toEqual(['The Saturday Cup ends in', cupHours(longer)]);
+    vi.setSystemTime(longer.to - AHEAD);
+    change(page.now); // the same cup, with other words
+    expect([lines()[0], lines()[2]]).toEqual(['The last results count for', cupHours(longer)]);
+    change(cupsAt([], NOW));
+    expect(button().hidden).toBe(true);
+  });
+
+  it('is not there without a cup', () => {
+    mount();
+    expect(button().hidden).toBe(true);
+  });
 });
 
 describe("the lobby's banner", () => {

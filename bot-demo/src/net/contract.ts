@@ -173,6 +173,8 @@ export const LB_QUERY_MAX = 100;
 export const HISTORY_QUERY_MAX = 50;
 /** The admins' dispute list, on mod/disputes: orderByChild('at').limitToLast(n). */
 export const DISPUTES_QUERY_MAX = 100;
+/** A cup's table, on cup/{k}/s: orderByChild('p').limitToLast(n). */
+export const CUP_QUERY_MAX = 50;
 
 // ---------------------------------------------------------------------------
 // Identifier and value formats. The rules use the same formats.
@@ -284,6 +286,8 @@ export const SEASON_KEY_RE = /^S[0-9]{1,4}$/;
  * with a slash would walk to another node.
  */
 export const ELO_ROW_RE = /^r[0-9]{2}$/;
+/** Keys of config/cups and cup: the UTC day on which the cup's hours begin, 2026-12-26. */
+export const CUP_KEY_RE = /^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/;
 /** Keys of mod/disputes: the match id, '_', the disputer's uid. */
 export const DISPUTE_RECORD_KEY_RE = /^[-0-9A-Za-z_]{20}_[A-Za-z0-9]{1,128}$/;
 
@@ -309,6 +313,9 @@ export function isSkin(v: unknown): v is string {
   return typeof v === 'string' && SKIN_RE.test(v);
 }
 /** A name an account may claim. Whether it is free (or reserved) only the database knows. */
+export function isCupKey(v: unknown): v is string {
+  return typeof v === 'string' && CUP_KEY_RE.test(v);
+}
 export function isUsername(v: unknown): v is string {
   return typeof v === 'string' && USERNAME_RE.test(v) && !usernameKey(v).startsWith(USERNAME_GUEST_PREFIX);
 }
@@ -859,6 +866,18 @@ export interface ConfigSp {
   game: number;
   firstWin: number;
 }
+/** config/cup: points for a win in the Saturday Cup, for one that continues a run (CUP_RUN), and for a loss that was played to its end. */
+export interface ConfigCup {
+  win: number;
+  run: number;
+  loss: number;
+}
+/** config/cups/{k}: a ranked game counts if it was paired from `from` until `to`; its points can be handed in until `end`. */
+export interface CupTimes {
+  from: number;
+  to: number;
+  end: number;
+}
 /** config/news/{slot}: what the lobby's banner says. Five slots, written over again and again. */
 export const NEWS_SLOTS = ['n0', 'n1', 'n2', 'n3', 'n4'] as const;
 export type NewsSlot = (typeof NEWS_SLOTS)[number];
@@ -888,6 +907,9 @@ export interface ScapeConfig {
   titles: Readonly<Record<string, ConfigTitle>>;
   sp: ConfigSp;
   shop: ConfigShop;
+  cup: ConfigCup;
+  /** The cups' calendar, which tools/config/cups.mjs writes for the next weeks. */
+  cups?: Readonly<Record<string, CupTimes>>;
   /** Nothing at first: the admins' News tab fills it. */
   news?: Readonly<Partial<Record<NewsSlot, NewsRow>>>;
 }
@@ -904,7 +926,7 @@ export const RANK_TITLES: Readonly<Record<string, ConfigTitle>> = Object.freeze(
 
 // ---------------------------------------------------------------------------
 // Achievements: ach/{uid}/{id} (§4.15). The value of a row is what proves it: a match id where
-// one match does, else the server's time of the moment it was unlocked.
+// one match does, a cup's key where that cup does, else the server's time of the moment it was unlocked.
 
 /** Proven by ratings/{uid}: its field `f` is at least `min`; 'place' stands for config/elo/place. */
 export const RATED_ACHIEVEMENTS = {
@@ -922,6 +944,14 @@ export const RATED_ACHIEVEMENTS = {
 export const NIGHTS_NEEDED = 7;
 /** `giant`: this many rating points for one win. */
 export const GIANT_GAIN = 20;
+/** Proven by the cup that the row names: so many points in it. */
+export const CUP_BADGES = { bronze: 6, silver: 12, gold: 20 } as const;
+/**
+ * `champion`, also proven by its cup: first place with at least this many points, which is more than
+ * two friends can arrange between them. Whoever has it wears the crown until the next cup is over.
+ */
+export const CUP_CROWN_MIN = 12;
+export const CUP_ACHIEVEMENTS = ['bronze', 'silver', 'gold', 'champion'] as const;
 /**
  * Proven by the match that the row names: `first` by any match that was played to a claim, the
  * others by a ranked win. An Ancient's id stands for a win that began with it.
@@ -932,10 +962,12 @@ export const REPORTED_ACHIEVEMENTS = ['willow', 'teacher', 'ritual', 'above', 't
 export type RatedAchievement = keyof typeof RATED_ACHIEVEMENTS;
 export type MatchAchievement = (typeof MATCH_ACHIEVEMENTS)[number];
 export type ReportedAchievement = (typeof REPORTED_ACHIEVEMENTS)[number];
-export type AchievementId = RatedAchievement | 'nights' | MatchAchievement | ReportedAchievement;
+export type CupAchievement = (typeof CUP_ACHIEVEMENTS)[number];
+export type AchievementId = RatedAchievement | 'nights' | CupAchievement | MatchAchievement | ReportedAchievement;
 export const ACHIEVEMENT_IDS: readonly AchievementId[] = [
   ...(Object.keys(RATED_ACHIEVEMENTS) as RatedAchievement[]),
   'nights',
+  ...CUP_ACHIEVEMENTS,
   ...MATCH_ACHIEVEMENTS.filter((id) => id !== 'first'),
   ...REPORTED_ACHIEVEMENTS,
 ];
@@ -944,8 +976,8 @@ export interface WinDays {
   n: number;
   d: number;
 }
-/** ach/{uid}: what the player has unlocked, each row written once. */
-export type AchievementRows = Partial<Record<AchievementId, number | MatchId>> & { days?: WinDays };
+/** ach/{uid}: what the player has unlocked, each row written once: a time, a match id or a cup's key. */
+export type AchievementRows = Partial<Record<AchievementId, number | string>> & { days?: WinDays };
 
 // ---------------------------------------------------------------------------
 // Card backs, and what SP buy
@@ -954,7 +986,7 @@ export type AchievementRows = Partial<Record<AchievementId, number | MatchId>> &
  * A card back (profiles/{uid}/s, setup/c/{uid}/k) in five characters: the pattern, the colors of the
  * ground, of the pattern and of the frame, the emblem (ui/skin.ts). No card back means the game's own.
  */
-export const SKIN_RE = /^[0-9][0-9a-h]{3}[0-9a-d]$/;
+export const SKIN_RE = /^[0-9][0-9a-h]{3}[0-9a-e]$/;
 /** Where each part stands in the five characters. */
 export const SKIN_PLACES = { pattern: [0], color: [1, 2, 3], emblem: [4] } as const;
 export type SkinPart = keyof typeof SKIN_PLACES;
@@ -989,10 +1021,35 @@ export const SKIN_LOCKS: readonly SkinLock[] = [
   { part: 'emblem', code: 'b', rows: ['thread'] },
   { part: 'emblem', code: 'c', rows: ['nights'] },
   { part: 'emblem', code: 'd', rows: ['master'] },
+  { part: 'emblem', code: 'e', rows: ['champion'] },
 ];
 /** The locks on the parts of a card back (SKIN_RE). */
 export function locksOf(skin: string): SkinLock[] {
   return SKIN_LOCKS.filter(({ part, code }) => SKIN_PLACES[part].some((place) => skin[place] === code));
+}
+
+// ---------------------------------------------------------------------------
+// The Saturday Cup: cup/{k} (§4.17). Its hours and points are in /config.
+
+/** From this win in a row on, all of them in the cup, a win brings config/cup/run instead of config/cup/win. */
+export const CUP_RUN = 3;
+/**
+ * cup/{k}/s/{uid}: n username, p points, w won, l lost. g is the player's count of ranked games
+ * (ratings/{uid}/g) with the last one that was handed in, so that none counts twice.
+ */
+export interface CupRow {
+  n: string;
+  p: number;
+  w: number;
+  l: number;
+  g: number;
+  at: number;
+}
+/** cup/{k}/top: the first place, who got there first. */
+export interface CupTop {
+  u: Uid;
+  n: string;
+  p: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -1029,6 +1086,7 @@ export const WALLET_ROOT = 'wallet';
 export const RK_ROOT = 'rk';
 export const ACHIEVEMENTS_ROOT = 'ach';
 export const SHOP_ROOT = 'shop';
+export const CUP_ROOT = 'cup';
 export const DISPUTES_ROOT = 'mod/disputes';
 export const CONFIG_ROOT = 'config';
 
@@ -1052,6 +1110,7 @@ export const TOP_LEVEL_NAMES = [
   'rk',
   'ach',
   'shop',
+  'cup',
   'rate',
   'chat',
   'mchat',
@@ -1250,6 +1309,18 @@ export function shopPath(uid: Uid): string {
 export function shopItemPath(uid: Uid, item: ShopItem): string {
   if (!(SHOP_ITEMS as readonly string[]).includes(item)) throw new Error(`contract: bad shop item ${shown(item)}`);
   return `${shopPath(uid)}/${item}`;
+}
+
+/** Everybody's points in cup k. The table is the query orderByChild('p').limitToLast(n), n <= CUP_QUERY_MAX. */
+export function cupRowsPath(k: string): string {
+  return `${CUP_ROOT}/${seg('cup key', CUP_KEY_RE, k)}/s`;
+}
+export function cupRowPath(k: string, uid: Uid): string {
+  return `${cupRowsPath(k)}/${uidSeg(uid)}`;
+}
+/** Its first place. */
+export function cupTopPath(k: string): string {
+  return `${CUP_ROOT}/${seg('cup key', CUP_KEY_RE, k)}/top`;
 }
 
 /** The key of uid's dispute record in match mid. */
@@ -1646,6 +1717,39 @@ export function okAndApplyUpdate(i: ApplyInputs, ts: ServerStamp): Record<string
     throw new Error("contract: only the claimer's opponent may write ok");
   }
   return { [okPath(i.mid, i.by)]: ts, ...applyUpdate(i, ts) };
+}
+
+// The Saturday Cup.
+
+/** A cup row after one more game. `rating` is the player's after that game: its run says who won, and how many in a row. */
+export function newCupRow(old: CupRow | null, rating: Pick<RatingRow, 'g' | 'st'>, points: ConfigCup): Omit<CupRow, 'n' | 'at'> {
+  const { p, w, l } = old ?? { p: 0, w: 0, l: 0 };
+  const { g, st } = rating;
+  if (st < 0) return { p: p + points.loss, w, l: l + 1, g };
+  return { p: p + (st >= CUP_RUN && w >= CUP_RUN - 1 ? points.run : points.win), w: w + 1, l, g };
+}
+
+/** What handing in a game needs, all read just before it. */
+export interface CupScoreInput {
+  k: string;
+  uid: Uid;
+  name: string;
+  /** The player's row and the first place of the cup so far. */
+  row: CupRow | null;
+  top: CupTop | null;
+  rating: Pick<RatingRow, 'g' | 'st'>;
+  points: ConfigCup;
+}
+
+/** Hands in the player's last ranked game, and takes the first place when that makes more points than it has. */
+export function cupScoreUpdate(i: CupScoreInput, ts: ServerStamp): Record<string, unknown> {
+  const row: Stamped<CupRow> = { n: i.name, ...newCupRow(i.row, i.rating, i.points), at: ts };
+  const out: Record<string, unknown> = { [cupRowPath(i.k, i.uid)]: row };
+  if (i.top === null || row.p > i.top.p) {
+    const top: CupTop = { u: i.uid, n: i.name, p: row.p };
+    out[cupTopPath(i.k)] = top;
+  }
+  return out;
 }
 
 // Disputes.

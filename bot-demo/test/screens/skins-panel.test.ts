@@ -105,9 +105,9 @@ describe('the parts', () => {
     }
     press('Night hive');
     expect([note(), made()]).toEqual(['Complete a ritual and beat Willow to unlock this.', '']);
-    expect(scrolls.mock.contexts).toEqual(Array.from({ length: 17 }, () => $('#skins-note')));
+    expect(scrolls.mock.contexts).toEqual(Array.from({ length: 18 }, () => $('#skins-note')));
     press('Checks'); // an open one takes the words away again, and nothing moves
-    expect([note(), choice('Checks').getAttribute('aria-label'), scrolls.mock.calls.length]).toEqual(['', 'Checks', 17]);
+    expect([note(), choice('Checks').getAttribute('aria-label'), scrolls.mock.calls.length]).toEqual(['', 'Checks', 18]);
   });
 
   it('opens at once when the player unlocks it', async () => {
@@ -162,7 +162,7 @@ describe('Surprise me', () => {
     await maker(page);
     for (const id of ACHIEVEMENT_IDS) achievementsOfPage().unlock(id);
     const all = surprises();
-    expect([new Set(all.map((skin) => skin[0])).size, new Set(all.map((skin) => skin[1])).size, new Set(all.map((skin) => skin[4])).size]).toEqual([10, 18, 13]);
+    expect([new Set(all.map((skin) => skin[0])).size, new Set(all.map((skin) => skin[1])).size, new Set(all.map((skin) => skin[4])).size]).toEqual([10, 18, 14]);
   });
 });
 

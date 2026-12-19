@@ -43,6 +43,7 @@ describe('/config', () => {
       },
       sp: { game: 10, firstWin: 30 },
       shop: { bone: 200, ink: 200 },
+      cup: { win: 3, run: 4, loss: 1 },
     });
     expect(rows).toEqual(eloRows());
     expect(prod.version.engine).toBe(PROTOCOL_VERSION);

@@ -54,15 +54,13 @@ export interface LobbyChatOptions {
   readonly actions?: readonly MessageActions[];
 }
 
-type Row = LogMessage & { readonly by: string };
-
 export function mountLobbyChat(ctx: LobbyPanelContext, options: LobbyChatOptions = {}): MountedItem {
   const chat = new LobbyChat(ctx, options.rings);
   const draft = drafts.get(ctx.client) ?? { text: '', box: null };
   drafts.set(ctx.client, draft);
   let actions: OpenMessageActions | null = null;
 
-  const log = new ChatLog<Row>({
+  const log = new ChatLog<LogMessage>({
     id: 'lobby-chat-log',
     label: 'Lobby chat',
     empty: 'No messages yet. Say hello!',

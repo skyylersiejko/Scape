@@ -139,6 +139,7 @@ describe('in one look', () => {
     server.put({ 'profiles/bob/n': MARKUP, 'freq/ann/cat': { at: server.now() - 1_000, n: MARKUP } });
     const lobby = await enter(ann);
     expect(lobby.all('.friends-name')).toEqual([MARKUP, MARKUP]);
+    expect([...lobby.place.querySelectorAll<HTMLElement>('.friends-name')].map((name) => name.dataset.nameOf)).toEqual(['cat', 'bob']);
     nothingRan(document);
   });
 });

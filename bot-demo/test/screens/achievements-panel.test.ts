@@ -76,12 +76,12 @@ describe('the tab', () => {
     await lobby(poster(server, 'me1', 'Fox'));
     achievementsOfPage().dealt(12);
     openTab();
-    expect($('#ach-sum')!.textContent).toBe('3 of 20 unlocked');
-    expect($('.ach-bar i')!.style.width).toBe('15%');
+    expect($('#ach-sum')!.textContent).toBe('3 of 24 unlocked');
+    expect($('.ach-bar i')!.style.width).toBe('12.5%');
     expect(badges()).toEqual([
       `First steps | Unlocked ${dateText(NOON - 9 * DAY)}`, `First blood | Unlocked ${dateText(NOON - 8 * DAY)}`, 'Ten wins | 3 of 10', 'On a roll | 2 of 3',
-      'Settled | 4 of 10', 'Unstoppable | 2 of 5', 'Five roads | 1 of 5', 'Night shift | 2 of 7', 'Giant slayer | Locked', 'Imagination | Locked',
-      'Expert | 1250 of 1400', 'Master | 1250 of 1600', 'Fifty wins | 3 of 50',
+      'Settled | 4 of 10', 'Unstoppable | 2 of 5', 'Cup player | 0 of 6', 'Cup silver | 0 of 12', 'Five roads | 1 of 5', 'Night shift | 2 of 7', 'Giant slayer | Locked', 'Imagination | Locked',
+      'Expert | 1250 of 1400', 'Master | 1250 of 1600', 'Fifty wins | 3 of 50', 'Cup gold | 0 of 20', 'Champion | Locked',
       `Willow bows | Unlocked ${dateText(NOON - 10 * DAY)}`, 'Ritualist | Locked', 'From above | Locked', 'Multiplied | 12 of 20',
       "Willow's teacher | 0 of 25", 'By a thread | Locked', 'Untouched | Locked',
     ]);
@@ -133,7 +133,7 @@ describe('the tab', () => {
     const sum = $('#ach-sum')!;
     close();
     achievementsOfPage().unlock('ritual');
-    expect(sum.textContent).toBe('0 of 20 unlocked');
+    expect(sum.textContent).toBe('0 of 24 unlocked');
   });
 
   it('all of them, the unlocked or the locked ones; a group without any is not shown', async () => {
@@ -142,17 +142,17 @@ describe('the tab', () => {
     openTab();
     const pressed = () => [...document.querySelectorAll('.lobby-chip')].map((chip) => chip.getAttribute('aria-pressed')).join(' ');
     const groups = () => [...document.querySelectorAll<HTMLElement>('.ach-part')].map((part) => !part.hidden);
-    expect([pressed(), badges().length, groups()]).toEqual(['true false false', 20, [true, true]]);
+    expect([pressed(), badges().length, groups()]).toEqual(['true false false', 24, [true, true]]);
     $('#btn-ach-unlocked')!.click();
     expect([pressed(), badges().length, groups(), $('#ach-none')!.textContent]).toEqual(['false true false', 2, [true, false], '']);
     achievementsOfPage().unlock('ritual'); // it stays with what was chosen
     expect([badges().length, groups()]).toEqual([3, [true, true]]);
     $('#btn-ach-locked')!.click();
-    expect([pressed(), badges().length]).toEqual(['false false true', 17]);
+    expect([pressed(), badges().length]).toEqual(['false false true', 21]);
     for (const id of ACHIEVEMENT_IDS) achievementsOfPage().unlock(id);
     expect([badges().length, groups(), $('#ach-none')!.textContent]).toEqual([0, [false, false], 'Nothing left to unlock.']);
     $('#btn-ach-all')!.click();
-    expect([badges().length, $('#ach-none')!.textContent]).toEqual([20, '']);
+    expect([badges().length, $('#ach-none')!.textContent]).toEqual([24, '']);
     await settle(SETTLE_MS * 2);
   });
 
@@ -160,9 +160,9 @@ describe('the tab', () => {
     const page = await lobby(guest(server, 'me1'));
     openTab();
     $('#btn-ach-unlocked')!.click();
-    expect([$('#ach-sum')!.textContent, badges(), $('#ach-none')!.textContent]).toEqual(['0 of 20 unlocked', [], 'Nothing unlocked yet.']);
+    expect([$('#ach-sum')!.textContent, badges(), $('#ach-none')!.textContent]).toEqual(['0 of 24 unlocked', [], 'Nothing unlocked yet.']);
     achievementsOfPage().beatWillow();
-    expect([$('#ach-sum')!.textContent, badges()]).toEqual(['1 of 20 unlocked', [`Willow bows | Unlocked ${dateText(NOON)}`]]);
+    expect([$('#ach-sum')!.textContent, badges()]).toEqual(['1 of 24 unlocked', [`Willow bows | Unlocked ${dateText(NOON)}`]]);
     $('#btn-ach-all')!.click();
     expect([$('.ach-guest')!.hidden, $('#btn-ach-account')!.textContent]).toEqual([false, 'Create account or sign in']);
     $('#btn-ach-account')!.click();
@@ -187,9 +187,9 @@ describe('the tab', () => {
     $('#lobby-tab-play')!.click();
     const left = $('.ach-badge');
     achievementsOfPage().unlock('ritual');
-    expect([$('.ach-badge') === left, $('#ach-sum')!.textContent]).toEqual([true, '0 of 20 unlocked']);
+    expect([$('.ach-badge') === left, $('#ach-sum')!.textContent]).toEqual([true, '0 of 24 unlocked']);
     openTab();
-    expect([$('.ach-badge') === left, $('#ach-sum')!.textContent]).toEqual([false, '1 of 20 unlocked']);
+    expect([$('.ach-badge') === left, $('#ach-sum')!.textContent]).toEqual([false, '1 of 24 unlocked']);
     const now = $('.ach-badge');
     $('#lobby-tab-play')!.click();
     openTab();

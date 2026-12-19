@@ -7,6 +7,7 @@ import { memoryStore } from '../../src/match/online/storage';
 import { Achievements } from '../../src/net/achievements';
 import { AccountAchievements, SETTLE_MS, achievementRowsOf } from '../../src/net/achievementRows';
 import { ANCIENT_IDS, GIANT_GAIN, NIGHTS_NEEDED, type AchievementId } from '../../src/net/contract';
+import { cupOf } from '../../src/net/cup';
 import { NO_SKIN, keepSkin, keptSkin } from '../../src/net/skins';
 import { FakeWorld } from './account-fakes';
 import { SERVER_TS } from './fakes';
@@ -47,7 +48,8 @@ afterEach(() => {
 
 describe('the rows as they are read', () => {
   it('takes what is a row, and nothing else', () => {
-    expect(achievementRowsOf({ win1: 5, giant: MID(1), days: { n: 2, d: 9 }, run3: 'soon', cup: 4, ritual: null })).toEqual({ win1: 5, giant: MID(1), days: { n: 2, d: 9 } });
+    const rows = { win1: 5, giant: MID(1), silver: '2026-12-19', days: { n: 2, d: 9 } };
+    expect(achievementRowsOf({ ...rows, run3: 'soon', gold: '2026-12', cup: 4, ritual: null })).toEqual(rows);
     for (const none of [null, 'x', [], { days: { n: 'two', d: 9 } }, { toString: 5 }]) expect(achievementRowsOf(none)).toEqual({});
   });
 });
@@ -59,7 +61,7 @@ describe('when the page knows the player', () => {
     p.record.unlock('ritual');
     await later();
     expect([p.reads, p.written(), p.world.listenerCount('ratings/me1')]).toEqual([[], [], 0]);
-    expect(keeper.counts).toEqual({ rating: null, nights: 0 });
+    expect(keeper.counts).toEqual({ rating: null, nights: 0, cup: 0 });
   });
 
   it('nothing either while nobody knows yet who the player is', async () => {
@@ -338,6 +340,51 @@ describe('what one ranked win proves', () => {
   });
 });
 
+describe('what the Saturday Cup proves', () => {
+  const HOUR = 3_600_000;
+  const times = (from: number) => ({ from, to: from + 3 * HOUR, end: from + 4 * HOUR });
+  const [LAST, TODAY] = [Date.UTC(2026, 11, 12, 20), Date.UTC(2026, 11, 19, 20)];
+  const CUPS = { 'config/cups': { '2026-12-12': times(LAST), '2026-12-19': times(TODAY), '2026-12-26': times(TODAY + 168 * HOUR) } };
+  const row = (p: number) => ({ 'cup/2026-12-19/s/me1': { n: 'Fox', p, w: 1, l: 0, g: 3, at: 5 } });
+  const proofs = (p: Awaited<ReturnType<typeof page>>) => p.written().map((path) => [path, p.world.value(path)]);
+  beforeEach(() => { vi.setSystemTime(TODAY + HOUR); });
+
+  it('each badge with the points it asks for, and the cup as its proof', async () => {
+    const p = await page({ ...CUPS, ...row(5) });
+    const keeper = await p.open();
+    expect([p.written(), keeper.counts.cup]).toEqual([[], 5]);
+    const told = vi.fn();
+    keeper.subscribe(told);
+    p.world.put(row(6));
+    expect([told.mock.calls.length, keeper.counts.cup]).toEqual([1, 6]);
+    await later();
+    expect([proofs(p), p.unlocked]).toEqual([[['ach/me1/bronze', '2026-12-19']], ['bronze']]);
+    p.world.put(row(20));
+    await later();
+    expect([proofs(p).slice(1), p.unlocked.slice(1)]).toEqual([[['ach/me1/silver', '2026-12-19'], ['ach/me1/gold', '2026-12-19']], ['silver', 'gold']]);
+  });
+
+  it('also when the page is opened again after the cup; the points count until it is over', async () => {
+    vi.setSystemTime(TODAY + 3.5 * HOUR);
+    const p = await page({ ...CUPS, ...row(12), 'ach/me1': { bronze: '2026-12-12' } });
+    const keeper = await p.open();
+    expect([proofs(p), keeper.counts.cup]).toEqual([[['ach/me1/silver', '2026-12-19']], 12]);
+    await later(HOUR);
+    expect(keeper.counts.cup).toBe(0);
+    const next = await page({ ...CUPS, ...row(12) });
+    expect([(await next.open()).counts.cup, next.written()]).toEqual([0, ['ach/me1/bronze', 'ach/me1/silver']]);
+  });
+
+  it('Champion: the first place of the cup that is over, with enough points, and nobody else\'s', async () => {
+    const top = (u: string, points: number) => ({ 'cup/2026-12-12/top': { u, n: 'Fox', p: points } });
+    for (const [u, points, written] of [['me1', 12, [['ach/me1/champion', '2026-12-12']]], ['me1', 11, []], ['you2', 30, []]] as const) {
+      const p = await page({ ...CUPS, ...top(u, points) });
+      await p.open();
+      expect([u, points, proofs(p)]).toEqual([u, points, written]);
+    }
+  });
+});
+
 describe('what the record hands in', () => {
   it('the own word with the time of the server, and the first online game with its match', async () => {
     const p = await page();
@@ -400,6 +447,7 @@ it('stops: no listener is left, nothing is written any more', async () => {
   keeper.subscribe(told);
   const before = p.written().length;
   keeper.stop();
+  cupOf({ client: p.world.client, uid: 'me1' }).stop(); // the page's, which follows the rating too
   p.record.unlock('ritual');
   p.world.put({ 'ratings/me1': rating({ g: 4, w: 4 }) });
   await later();

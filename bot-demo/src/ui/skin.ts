@@ -68,6 +68,7 @@ export const SKIN_EMBLEMS: ReadonlyArray<readonly [code: string, name: string, e
   ['b', 'Drop', 'drop'],
   ['c', 'Moon', 'moon'],
   ['d', 'Gem', 'gem'],
+  ['e', 'Crown', 'crown'],
 ];
 
 const row = <T extends readonly [string, ...unknown[]]>(list: readonly T[], code: string): T => list.find(([id]) => id === code)!;

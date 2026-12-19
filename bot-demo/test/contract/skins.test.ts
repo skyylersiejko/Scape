@@ -9,7 +9,7 @@ const names = (skin: string) => locksOf(skin).map(({ part, code }) => `${part} $
 describe('card backs', () => {
   it('a code is five characters, each from its own list', () => {
     for (const good of ['00000', '9hhhd', '13469', '5bdb6']) expect([good, isSkin(good)]).toEqual([good, true]);
-    for (const bad of ['', '0000', '000000', 'a0000', '0i000', '00i00', '000i0', '0000e', '0000E', ' 00000', '00000\n', 0, null, undefined, ['00000']]) expect([bad, isSkin(bad)]).toEqual([bad, false]);
+    for (const bad of ['', '0000', '000000', 'a0000', '0i000', '00i00', '000i0', '0000f', '0000E', ' 00000', '00000\n', 0, null, undefined, ['00000']]) expect([bad, isSkin(bad)]).toEqual([bad, false]);
   });
 
   it('every lock is on a part that exists, once, and opens with something a player can get', () => {

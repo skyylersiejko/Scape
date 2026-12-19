@@ -135,7 +135,7 @@ export class LeaderboardScreen implements AppScreen {
           this.ctx.navigate({ name: 'profile', uid: row.uid });
         },
       },
-    }, el('bdi', null, displayText(row.name)));
+    }, el('bdi', { attrs: { 'data-name-of': row.uid } }, displayText(row.name)));
     return el('tr', { class: ['lb-row', me && 'is-me'], attrs: { 'data-uid': row.uid, 'aria-current': me ? 'true' : null } },
       el('td', { class: 'lb-place' }, row.place),
       el('td', { class: 'lb-player' }, el('span', { class: 'lb-player-in' }, name, me && el('span', { class: 'lb-you' }, LB_TEXT.you))),

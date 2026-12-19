@@ -1,10 +1,12 @@
 // ach/{uid}/{id}: what a player has unlocked (CONTRACT.md §4.15). Each row is written once, by the
-// account itself, and its value proves it: a match id, or the server's time where ratings/{uid} or
-// the count of days shows it. Seven are the player's own word.
+// account itself, and its value proves it: a match id, a cup's key, or the server's time where
+// ratings/{uid} or the count of days shows it. Seven are the player's own word.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   ACHIEVEMENT_IDS,
   ANCIENT_IDS,
+  CUP_BADGES,
+  CUP_CROWN_MIN,
   GIANT_GAIN,
   NIGHTS_NEEDED,
   RATED_ACHIEVEMENTS,
@@ -14,6 +16,8 @@ import {
   actionPath,
   applyUpdate,
   claimPath,
+  cupRowPath,
+  cupTopPath,
   historyRowPath,
   ratingPath,
   walletPath,
@@ -132,6 +136,39 @@ describe.skipIf(!DB_EMU)('achievements', () => {
     expect(await put(carol, 'first', mid)).toBe('denied');
     for (const value of [newMid(), `${mid}/`, `../${mid}`, mid.slice(1), TS]) expect([value, await put(alice, 'first', value)]).toEqual([value, 'denied']);
     for (const p of [alice, bob]) expect(await put(p, 'first', mid)).toBe('accepted');
+  });
+
+  it('the cup\'s badges: the points in my row of the cup that the value names', async () => {
+    for (const [id, min] of Object.entries(CUP_BADGES) as Array<[keyof typeof CUP_BADGES, number]>) {
+      const [p, other] = [await s.seedPlayer(uid('cup')), await s.seedPlayer(uid('cup'))];
+      const row = (points: number) => ({ n: p.n, p: points, w: 1, l: 0, g: 13, at: 1 });
+      await s.put(cupRowPath('2030-01-05', p.uid), row(min));
+      await s.put(cupRowPath('2030-01-12', p.uid), row(min - 1));
+      await s.put(cupRowPath('2030-01-19', other.uid), row(min));
+      for (const k of ['2030-01-12', '2030-01-19', '2030-01-26', '30-01-05', `2030-01-05/`, `x/../2030-01-05`]) expect([id, k, await put(p, id, k)]).toEqual([id, k, 'denied']);
+      expect([id, await taken(p, id, { ...notTimes, now: TS, match: newMid() })]).toEqual([id, []]);
+      expect([id, await put(p, id, '2030-01-05')]).toEqual([id, 'accepted']);
+      for (const value of ['2030-01-05', null]) expect([id, 'again', await put(p, id, value)]).toEqual([id, 'again', 'denied']);
+    }
+  });
+
+  it('Champion: first place with enough points, once the cup is over', async () => {
+    const [p, second] = [await s.seedPlayer(uid('cup')), await s.seedPlayer(uid('cup'))];
+    const k = '2030-02-02';
+    const calendar = (end: unknown) => s.put(`config/cups/${k}`, { from: 1, to: 2, end });
+    await calendar(Date.now() - SKEW);
+    expect(await put(p, 'champion', k)).toBe('denied'); // nobody played
+    await s.put(cupTopPath(k), { u: p.uid, n: p.n, p: CUP_CROWN_MIN - 1 });
+    expect(await put(p, 'champion', k)).toBe('denied');
+    await s.put(cupTopPath(k), { u: p.uid, n: p.n, p: CUP_CROWN_MIN });
+    for (const end of [Date.now() + 3_600_000, null, 'x']) {
+      await calendar(end);
+      expect([end, await put(p, 'champion', k)]).toEqual([end, 'denied']);
+    }
+    await calendar(Date.now() - SKEW);
+    expect(await put(second, 'champion', k)).toBe('denied');
+    expect(await taken(p, 'champion', { ...notTimes, now: TS, match: newMid(), 'another cup': '2030-01-05' })).toEqual([]);
+    expect(await put(p, 'champion', k)).toBe('accepted');
   });
 
   it('Giant slayer: a won game of mine that gave 20 points', async () => {

@@ -1,6 +1,7 @@
-// The banner over the lobby: the game's logo in the middle of a dusk landscape (ui/landscape.ts) and,
-// beside it, the news that the admins wrote (net/news.ts). They come with /config, which the page
-// follows anyway, so the banner reads nothing of its own.
+// The banner over the lobby: the game's logo in the middle of a dusk landscape (ui/landscape.ts), on
+// its left the clock of the Saturday Cup (ui/cup.ts), the way to the cup's tab, and on its right the
+// news that the admins wrote (net/news.ts). Both come with /config, which the page follows anyway, so
+// the banner reads nothing of its own.
 //
 // Several pieces take turns, 8 seconds each. They stand still while the pointer or the keyboard is in
 // them, and for a player who asked the system for less motion; the dots go to any of them. A piece
@@ -9,7 +10,9 @@
 // high as the longest one needs and nothing moves when the next one comes.
 
 import type { NewsPlace, NewsSlot } from '../../net/contract';
+import type { PageCup } from '../../net/cup';
 import { NEWS_GO, newsAt, nextNewsChange, type NewsItem } from '../../net/news';
+import { CUP_CLOCK_TEXT, cupHours, followCupClock, leftText, type CupClock } from '../../ui/cup';
 import { el } from '../../ui/dom';
 import { landscape } from '../../ui/landscape';
 import { displayText } from '../../ui/sanitize';
@@ -29,6 +32,8 @@ export interface NewsSource {
 export interface LobbyBannerOptions {
   /** Null: no news, only the logo. */
   readonly news: NewsSource | null;
+  /** Null: no clock. */
+  readonly cup: Pick<PageCup, 'now' | 'subscribe'> | null;
   readonly serverNow: () => number;
   /** Whether the lobby can open this place now; asked again by update(). */
   readonly canGo: (place: NewsPlace) => boolean;
@@ -38,6 +43,10 @@ export interface LobbyBannerOptions {
 
 export class LobbyBanner {
   readonly el: HTMLElement;
+  private readonly cup: HTMLElement;
+  private readonly cupLeft = el('span', { class: 'lobby-cup-left' });
+  /** What the rest of the clock was drawn for. */
+  private cupShown: Pick<CupClock, 'cup' | 'state'> | null = null;
   private readonly plate: HTMLElement;
   private readonly stack = el('div', { class: 'lobby-news-stack' });
   private readonly dots: HTMLButtonElement;
@@ -48,9 +57,14 @@ export class LobbyBanner {
   private focusIn = false;
   private turn: ReturnType<typeof setTimeout> | null = null;
   private change: ReturnType<typeof setTimeout> | null = null;
-  private readonly off: () => void;
+  private readonly offs: Array<() => void> = [];
 
   constructor(private readonly options: LobbyBannerOptions) {
+    this.cup = el('button', {
+      class: 'lobby-cup',
+      attrs: { id: 'btn-banner-cup', type: 'button', hidden: true },
+      on: { click: () => options.go('cup') },
+    });
     this.dots = el('button', {
       class: 'lobby-news-dots',
       attrs: { id: 'btn-lobby-news-next', type: 'button' },
@@ -69,10 +83,12 @@ export class LobbyBanner {
     this.el = el('header', { class: 'lobby-banner', attrs: { id: 'lobby-banner' } },
       landscape(),
       el('div', { class: 'lobby-banner-inner' },
+        this.cup,
         el('img', { class: 'lobby-logo', attrs: { src: LOGO_URL, alt: 'Scape', width: 148, height: 148 } }),
         this.plate));
     this.refresh();
-    this.off = options.news?.subscribe(() => this.refresh()) ?? (() => {});
+    if (options.news) this.offs.push(options.news.subscribe(() => this.refresh()));
+    if (options.cup) this.offs.push(followCupClock(options.cup, options.serverNow, (clock) => this.showCup(clock)));
   }
 
   /** The lobby may be able to open other places than a moment ago. */
@@ -83,9 +99,21 @@ export class LobbyBanner {
   }
 
   dispose(): void {
-    this.off();
+    for (const off of this.offs) off();
     for (const timer of [this.turn, this.change]) if (timer !== null) clearTimeout(timer);
     this.turn = this.change = null;
+  }
+
+  /** Called every second: only the time is written each time. */
+  private showCup(clock: CupClock | null): void {
+    this.cup.hidden = clock === null;
+    if (!clock) return;
+    this.cupLeft.textContent = leftText(clock.left);
+    if (clock.cup === this.cupShown?.cup && clock.state === this.cupShown.state) return;
+    this.cupShown = clock;
+    const hours = cupHours(clock.cup);
+    this.cup.setAttribute('aria-label', `Saturday Cup: ${hours}`);
+    this.cup.replaceChildren(el('span', null, CUP_CLOCK_TEXT[clock.state]), this.cupLeft, el('span', null, hours));
   }
 
   /** New settings, or a piece has begun or ended: what counts now. The piece on screen stays if it still counts. */

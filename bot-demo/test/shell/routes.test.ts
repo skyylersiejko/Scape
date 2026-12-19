@@ -80,12 +80,17 @@ vi.mock('../../src/net/budget', async (importOriginal) => {
     createOnlinePage: () => ({ hold: () => retainOnline(), admitted: async () => {}, opened: async () => {} }),
   };
 });
-// So do the page's account and the resolver of an open ranked result, which the session starts
-// (main.ts): the fake client has no SDK. Their own tests: test/net/account*, test/match/ranked/pending*.
+// So do the page's account, its Saturday Cup and the resolver of an open ranked result, which the session
+// starts (main.ts): the fake client has no SDK. Their own tests: test/net/account*, test/net/cup*,
+// test/match/ranked/pending*.
 vi.mock('../../src/net/account', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/net/account')>()),
   accountOf: () => ({ state: { step: 'loading' }, subscribe: () => () => {} }),
 }));
+vi.mock('../../src/net/cup', async (importOriginal) => {
+  const { noCup } = await import('../screens/lobby-fakes');
+  return { ...(await importOriginal<typeof import('../../src/net/cup')>()), cupOf: noCup };
+});
 vi.mock('../../src/net/achievementRows', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/net/achievementRows')>()),
   accountAchievementsOf: ({ uid }: { uid: string }) => { state.achievementsOf.push(uid); },

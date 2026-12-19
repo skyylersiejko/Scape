@@ -56,7 +56,7 @@
 .lobby-online .online-dot { flex: none; }
 .lobby-online .online-dot.is-offline { background: var(--text-dim); box-shadow: none; animation: none; }
 
-/* ── The banner: the logo in the middle, the news beside it ──────────────────── */
+/* ── The banner: the logo in the middle, the cup's clock and the news beside it ── */
 
 .lobby-banner { position: relative; flex: none; display: flex; justify-content: center; overflow: hidden; background: #24104a; border-bottom: 2px solid var(--border); }
 .lobby-banner-inner {
@@ -64,6 +64,12 @@
   width: 100%; max-width: 1240px; min-height: 156px; padding: 5px 20px;
 }
 .lobby-logo { grid-column: 2; width: 144px; height: 144px; }
+.lobby-online .lobby-cup {
+  display: grid; gap: 2px; justify-self: end; width: min(100%, 420px); padding: 10px 14px; font-size: 14px; line-height: 1.4; text-align: right;
+  letter-spacing: 0; text-transform: none; color: #d9c9ff; background: #0d0420d9; border: 2px solid #0008; box-shadow: none;
+}
+.lobby-online .lobby-cup:hover { transform: none; border-color: var(--purple-light); }
+.lobby-cup-left { font: 400 17px/1.6 'Press Start 2P', monospace; color: var(--gold); }
 .lobby-news { --dot: 24px; position: relative; grid-column: 3; width: min(100%, 420px); background: #0d0420d9; border: 2px solid #0008; }
 /* Every piece lies in the same place, so the plate is as high as the longest one needs. */
 .lobby-news-stack { display: grid; }
@@ -222,11 +228,14 @@
 [data-low='true'] .lobby-banner-inner { min-height: 106px; padding-block: 4px; }
 [data-low='true'] .lobby-logo { width: 96px; height: 96px; }
 [data-low='true'] .lobby-news-item { gap: 2px; padding: 6px 12px; }
+[data-low='true'] .lobby-cup { gap: 0; padding: 6px 12px; font-size: 13px; line-height: 1.3; }
+[data-low='true'] .lobby-cup-left { font-size: 15px; }
 [data-low='true'] .lobby-news-title { font-size: 12px; }
 [data-low='true'] .lobby-news-text { font-size: 13px; line-height: 1.3; }
 [data-low='true'] .lobby-news-dots { bottom: 6px; }
 
-/* One column: the logo beside the news, or alone in the middle. */
+/* One column: the logo beside the news, or alone in the middle. The cup's clock is on its tab. */
+[data-layout='narrow'] .lobby-cup { display: none; }
 [data-layout='narrow'] .lobby-banner-inner { grid-template-columns: auto minmax(0, 1fr); gap: 12px; padding-inline: 12px; }
 [data-layout='narrow'] .lobby-logo { grid-column: 1; width: 96px; height: 96px; }
 [data-layout='narrow'] .lobby-logo:has(+ [hidden]) { grid-column: 1 / -1; justify-self: center; }
@@ -282,6 +291,7 @@
   [data-low='true'] .lobby-banner-inner { grid-template-columns: auto minmax(0, 1fr); gap: 12px; min-height: 56px; padding-block: 2px; }
   [data-low='true'] .lobby-logo { grid-column: 1; width: 52px; height: 52px; }
   [data-low='true'] .lobby-logo:has(+ [hidden]) { grid-column: 1 / -1; justify-self: center; }
+  .lobby-online .lobby-cup { display: none; }
   .lobby-news { grid-column: 2; justify-self: end; width: auto; }
   .lobby-news-text { display: none; }
   [data-low='true'] .lobby-news-item { flex-direction: row; align-items: center; gap: 14px; padding: 2px calc(var(--dots, 0) * var(--dot) + 14px) 2px 12px; }

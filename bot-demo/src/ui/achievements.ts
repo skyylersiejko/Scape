@@ -8,10 +8,13 @@ import type { AchievementCounts } from '../net/achievementRows';
 import { WILLOW_LESSONS, type AchievementRecord, type Proof } from '../net/achievements';
 import {
   ANCIENT_IDS,
+  CUP_BADGES,
+  CUP_CROWN_MIN,
   GIANT_GAIN,
   NIGHTS_NEEDED,
   RATED_ACHIEVEMENTS,
   SKIN_LOCKS,
+  isCupKey,
   type AchievementId,
   type ConfigElo,
   type SkinLock,
@@ -48,6 +51,7 @@ export interface Achievement {
 const { win10, win50, run3, run5, expert, master } = RATED_ACHIEVEMENTS;
 const wins = (of: number): Count => ({ counts }) => ({ have: counts.rating?.w ?? 0, of });
 const inARow = (of: number): Count => ({ counts }) => ({ have: Math.max(0, counts.rating?.st ?? 0), of });
+const inTheCup = (of: number): Count => ({ counts }) => ({ have: counts.cup, of });
 /** From the rating that everybody starts with. */
 const rating = (of: number): Count => ({ counts, elo }) => elo && { have: counts.rating?.r ?? elo.start, of, from: elo.start };
 
@@ -58,21 +62,25 @@ export const ACHIEVEMENTS: readonly Achievement[] = [
   { rows: ['win10'], name: 'Ten wins', how: `Win ${win10.min} ranked games.`, emblem: 'sword', where: 'ranked', rank: 7, count: wins(win10.min) },
   { rows: ['run3'], name: 'On a roll', how: `Win ${run3.min} ranked games in a row.`, emblem: 'star', where: 'ranked', rank: 6, count: inARow(run3.min) },
   { rows: ['settled'], name: 'Settled', how: 'Finish your placement games.', emblem: 'tree', where: 'ranked', rank: 5, count: ({ counts, elo }) => elo && { have: counts.rating?.g ?? 0, of: elo.place } },
-  { rows: ['run5'], name: 'Unstoppable', how: `Win ${run5.min} ranked games in a row.`, emblem: 'star', where: 'ranked', rank: 16, count: inARow(run5.min) },
-  { rows: ANCIENT_IDS, name: 'Five roads', how: 'Win a ranked game with each of the five Ancients.', emblem: 'eye', where: 'ranked', rank: 12, count: ({ record }) => ({ have: ANCIENT_IDS.filter((id) => record.got[id] !== undefined).length, of: ANCIENT_IDS.length }) },
-  { rows: ['nights'], name: 'Night shift', how: `Win a ranked game on ${NIGHTS_NEEDED} different days.`, emblem: 'moon', where: 'ranked', rank: 13, count: ({ counts }) => ({ have: counts.nights, of: NIGHTS_NEEDED }) },
-  { rows: ['giant'], name: 'Giant slayer', how: `Win ${GIANT_GAIN} rating points in one game.`, emblem: 'flame', where: 'ranked', rank: 14 },
-  { rows: ['imagine'], name: 'Imagination', how: 'Win a ranked game by Field of Imagination.', emblem: 'eye', where: 'ranked', rank: 15 },
-  { rows: ['expert'], name: 'Expert', how: `Reach a rating of ${expert.min}.`, emblem: 'tree', where: 'ranked', rank: 18, count: rating(expert.min) },
-  { rows: ['master'], name: 'Master', how: `Reach a rating of ${master.min}.`, emblem: 'gem', where: 'ranked', rank: 20, count: rating(master.min) },
-  { rows: ['win50'], name: 'Fifty wins', how: `Win ${win50.min} ranked games.`, emblem: 'sword', where: 'ranked', rank: 19, count: wins(win50.min) },
+  { rows: ['run5'], name: 'Unstoppable', how: `Win ${run5.min} ranked games in a row.`, emblem: 'star', where: 'ranked', rank: 18, count: inARow(run5.min) },
+  { rows: ['bronze'], name: 'Cup player', how: `Score ${CUP_BADGES.bronze} points in a Saturday Cup.`, emblem: 'crown', where: 'ranked', rank: 8, count: inTheCup(CUP_BADGES.bronze) },
+  { rows: ['silver'], name: 'Cup silver', how: `Score ${CUP_BADGES.silver} points in a Saturday Cup.`, emblem: 'crown', where: 'ranked', rank: 13, count: inTheCup(CUP_BADGES.silver) },
+  { rows: ANCIENT_IDS, name: 'Five roads', how: 'Win a ranked game with each of the five Ancients.', emblem: 'eye', where: 'ranked', rank: 14, count: ({ record }) => ({ have: ANCIENT_IDS.filter((id) => record.got[id] !== undefined).length, of: ANCIENT_IDS.length }) },
+  { rows: ['nights'], name: 'Night shift', how: `Win a ranked game on ${NIGHTS_NEEDED} different days.`, emblem: 'moon', where: 'ranked', rank: 15, count: ({ counts }) => ({ have: counts.nights, of: NIGHTS_NEEDED }) },
+  { rows: ['giant'], name: 'Giant slayer', how: `Win ${GIANT_GAIN} rating points in one game.`, emblem: 'flame', where: 'ranked', rank: 16 },
+  { rows: ['imagine'], name: 'Imagination', how: 'Win a ranked game by Field of Imagination.', emblem: 'eye', where: 'ranked', rank: 17 },
+  { rows: ['expert'], name: 'Expert', how: `Reach a rating of ${expert.min}.`, emblem: 'tree', where: 'ranked', rank: 21, count: rating(expert.min) },
+  { rows: ['master'], name: 'Master', how: `Reach a rating of ${master.min}.`, emblem: 'gem', where: 'ranked', rank: 24, count: rating(master.min) },
+  { rows: ['win50'], name: 'Fifty wins', how: `Win ${win50.min} ranked games.`, emblem: 'sword', where: 'ranked', rank: 22, count: wins(win50.min) },
+  { rows: ['gold'], name: 'Cup gold', how: `Score ${CUP_BADGES.gold} points in a Saturday Cup.`, emblem: 'crown', where: 'ranked', rank: 20, count: inTheCup(CUP_BADGES.gold) },
+  { rows: ['champion'], name: 'Champion', how: `Win a Saturday Cup with at least ${CUP_CROWN_MIN} points.`, emblem: 'crown', where: 'ranked', rank: 23 },
   { rows: ['willow'], name: 'Willow bows', how: 'Beat Willow.', emblem: 'bug', where: 'any', rank: 2 },
   { rows: ['ritual'], name: 'Ritualist', how: 'Complete a ritual.', emblem: 'shroom', where: 'any', rank: 3 },
-  { rows: ['above'], name: 'From above', how: 'Win with damage from flyers only.', emblem: 'wing', where: 'any', rank: 8 },
-  { rows: ['times'], name: 'Multiplied', how: `Deal ${BIG_COMBAT} damage in one combat.`, emblem: 'gem', where: 'any', rank: 9, count: ({ record }) => ({ have: record.combat, of: BIG_COMBAT }) },
-  { rows: ['teacher'], name: "Willow's teacher", how: `Beat Willow ${WILLOW_LESSONS} times.`, emblem: 'bug', where: 'any', rank: 17, count: ({ record }) => ({ have: record.willow, of: WILLOW_LESSONS }) },
-  { rows: ['thread'], name: 'By a thread', how: 'Win with 1 WP left.', emblem: 'drop', where: 'any', rank: 10 },
-  { rows: ['untouched'], name: 'Untouched', how: 'Win without losing a being.', emblem: 'leaf', where: 'any', rank: 11 },
+  { rows: ['above'], name: 'From above', how: 'Win with damage from flyers only.', emblem: 'wing', where: 'any', rank: 9 },
+  { rows: ['times'], name: 'Multiplied', how: `Deal ${BIG_COMBAT} damage in one combat.`, emblem: 'gem', where: 'any', rank: 10, count: ({ record }) => ({ have: record.combat, of: BIG_COMBAT }) },
+  { rows: ['teacher'], name: "Willow's teacher", how: `Beat Willow ${WILLOW_LESSONS} times.`, emblem: 'bug', where: 'any', rank: 19, count: ({ record }) => ({ have: record.willow, of: WILLOW_LESSONS }) },
+  { rows: ['thread'], name: 'By a thread', how: 'Win with 1 WP left.', emblem: 'drop', where: 'any', rank: 11 },
+  { rows: ['untouched'], name: 'Untouched', how: 'Win without losing a being.', emblem: 'leaf', where: 'any', rank: 12 },
 ];
 
 type Got = AchievementRecord['got'];
@@ -81,7 +89,8 @@ export function isUnlocked({ rows }: Achievement, got: Got): boolean {
   return rows.every((id) => got[id] !== undefined);
 }
 
-const timeOf = (proof: Proof): number => (typeof proof === 'number' ? proof : pushIdTime(proof));
+/** A cup's key is its day, and its first hour is 20:00 UTC, or 19:00 in summer. */
+const timeOf = (proof: Proof): number => (typeof proof === 'number' ? proof : isCupKey(proof) ? Date.parse(`${proof}T20:00Z`) : pushIdTime(proof));
 
 /** The part of a card back that it opens, "Pattern: Waves"; null for none. */
 export function partOf({ rows }: Achievement): string | null {
@@ -123,7 +132,7 @@ export function progressOf({ count }: Achievement, standing: Standing): Progress
   const counted = count?.(standing);
   if (!counted) return null;
   const { have, of, from = 0 } = counted;
-  return { have, of, share: Math.min(1, Math.max(0, (have - from) / (of - from))) };
+  return { have: Math.min(have, of), of, share: Math.min(1, Math.max(0, (have - from) / (of - from))) };
 }
 
 /** The one that the player has come closest to, of those open to them; null when there is none left. */

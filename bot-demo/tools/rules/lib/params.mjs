@@ -27,6 +27,7 @@ const RULED_WORDS = [
   ['HISTORY_WHYS', C.HISTORY_WHYS, [...LOG_WHYS, ...SETUP_WHYS, 'ruled'], 'lib/ranked.mjs'],
   ['CONFIG_FLAGS', C.CONFIG_FLAGS, ['ranked', 'chat', 'dm', 'chatRead'], 'lib/config.mjs'],
   ['CHAT_READ_MODES', C.CHAT_READ_MODES, ['all', 'accounts', 'none'], 'lib/chat.mjs'],
+  ['CUP_ACHIEVEMENTS', C.CUP_ACHIEVEMENTS, [...Object.keys(C.CUP_BADGES), 'champion'], 'lib/achievements.mjs'],
   ['MATCH_ACHIEVEMENTS', C.MATCH_ACHIEVEMENTS, ['first', 'giant', 'imagine', ...C.ANCIENT_IDS], 'lib/achievements.mjs'],
   ['REPORT_KINDS', S.REPORT_KINDS, ['lobby', 'dm', 'mchat', 'name', 'player'], 'lib/mod.mjs'],
   ['MOD_ACTS', S.MOD_ACTS, ['mute', 'unmute', 'del', 'ruling', 'review', 'dz', 'rban', 'flag', 'news'], 'lib/mod.mjs'],
@@ -88,6 +89,7 @@ export function rulesParams(limits = C.LIMITS, rings = S.RINGS) {
       skin: C.SKIN_RE,
       season: C.SEASON_KEY_RE,
       eloRow: C.ELO_ROW_RE,
+      cupKey: C.CUP_KEY_RE,
       disputeKey: C.DISPUTE_RECORD_KEY_RE,
       slot: S.SLOT_RE,
       emote: S.EMOTE_RE,
@@ -117,7 +119,14 @@ export function rulesParams(limits = C.LIMITS, rings = S.RINGS) {
       modActs: [...S.MOD_ACTS],
     }),
     /** What proves which achievement (achievements.mjs). */
-    achievements: Object.freeze({ rated: C.RATED_ACHIEVEMENTS, nights: C.NIGHTS_NEEDED, giant: C.GIANT_GAIN, reported: [...C.REPORTED_ACHIEVEMENTS] }),
+    achievements: Object.freeze({
+      rated: C.RATED_ACHIEVEMENTS,
+      nights: C.NIGHTS_NEEDED,
+      badges: C.CUP_BADGES,
+      crown: C.CUP_CROWN_MIN,
+      giant: C.GIANT_GAIN,
+      reported: [...C.REPORTED_ACHIEVEMENTS],
+    }),
     /** The parts of a card back that are not free: which codes use one, and what opens it; and what the shop sells (skins.mjs). */
     skins: Object.freeze({
       locks: C.SKIN_LOCKS.map((lock) => ({
@@ -126,6 +135,8 @@ export function rulesParams(limits = C.LIMITS, rings = S.RINGS) {
       })),
       items: [...C.SHOP_ITEMS],
     }),
+    /** The Saturday Cup: from which win in a row on a win brings more (cup.mjs). */
+    cup: Object.freeze({ run: C.CUP_RUN }),
     /** No username key begins with this: it would look like a guest's name. */
     guestPrefix: C.USERNAME_GUEST_PREFIX,
     /** The fields a report of each kind, and a log entry of each act, carries beside the common ones. */
@@ -139,6 +150,7 @@ export function rulesParams(limits = C.LIMITS, rings = S.RINGS) {
       lb: C.LB_QUERY_MAX,
       history: C.HISTORY_QUERY_MAX,
       disputes: C.DISPUTES_QUERY_MAX,
+      cup: C.CUP_QUERY_MAX,
       lobbyWindow: S.LOBBY_WINDOW_MAX,
       dmWindow: S.DM_WINDOW_MAX,
       freq: S.FREQ_QUERY_MAX,
