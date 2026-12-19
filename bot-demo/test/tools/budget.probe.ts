@@ -3,9 +3,10 @@
 // of each page's database socket is recorded (tools/budget/frames.mjs reads them):
 //
 //   1. The lobby: entering it as a guest and as an account (21 players online, 20 chat messages),
-//      one presence change as each viewer of the list receives it, an idle connection, entering
-//      the chat with short and with long messages, and one lobby message of 60 and of 280
-//      characters, for its readers and its author.
+//      one presence change as each viewer of the list receives it, an idle connection, a search
+//      (it reads the list of who is online again, beside the lobby's, and gets each change twice),
+//      entering the chat with short and with long messages, and one lobby message of 60 and of
+//      280 characters, for its readers and its author.
 //   2. A whole casual match between two guests, both sides played through the UI by the Willow
 //      suite's scripted player to a natural end: each player's bytes by phase, and what the match
 //      leaves in the database.
@@ -205,6 +206,28 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the byte probe (${PROJECT
       const idleFrom = Date.now();
       await sleep(100_000);
       out.idle = { seconds: (Date.now() - idleFrom) / 1000, ...sums(gr, idleFrom).total };
+
+      // A search with nobody else in the queue: the matchmaker attaches the list a second time.
+      const onlineRows = await rows(g.page);
+      const searchFrom = Date.now();
+      await press(g.page, '#btn-lobby-play');
+      await until('the reader searching', () => lobbyPhase(g.page), (p) => p === 'searching');
+      await quiet(gr);
+      const searchTo = Date.now();
+      // The read itself, its answer included; not the reader's own new status, which both lists get.
+      const wholeList = (m: { area: string; path?: string }) => m.area === 'lobby list' && m.path === 'presence';
+      const read = messagesOf(gr.frames).filter((m) => wholeList(m) && m.kind === 'push' && m.t >= searchFrom && m.t < searchTo);
+      expect(read, 'the search reads the list once').toHaveLength(1);
+      out.search = {
+        rows: onlineRows,
+        list: tally(messagesOf(gr.frames), { from: searchFrom, to: searchTo, filter: wholeList }).total,
+        listWire: tally(messagesOf(gr.frames), { from: searchFrom, to: searchTo, filter: wholeList, wire: true }).total,
+        whole: sums(gr, searchFrom, searchTo),
+        change: await change('status while searching', () => [`presence/${others[0].uid}`, 'PATCH', { st: 'willow', at: Date.now() }]),
+      };
+      await press(g.page, '#btn-lobby-cancel');
+      await until('the reader idle again', () => lobbyPhase(g.page), (p) => p === 'idle');
+      await quiet(gr);
 
       // An account enters (after signing up as a player does).
       await openLobby(a, url);

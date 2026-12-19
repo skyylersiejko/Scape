@@ -43,6 +43,12 @@ export const ASSUMPTIONS = Object.freeze({
   presenceChangesPerHour: 8,
   /** Rows the lobby's list holds at most: 200 today (LOBBY_QUERY_MAX), 50 with the mobile lever (PLAN §6.2). */
   listCap: 200,
+  /**
+   * Rows the matchmaker's own read of that list holds at most (src/net/presence.ts ONLINE_QUERY_LIMIT).
+   * Each match has one search, and each search reads the list again beside the lobby's. What the
+   * lobby's list then gets twice while the search lasts is not counted: nobody knows how long people wait.
+   */
+  searchListCap: 200,
   /** Lobby entries an hour: the first, and the return after each match (both read the list and the chat again). */
   lobbyEntriesPerHour: 2,
   /** New connections an hour: the first visit, and the return after the page guard let the connection go. */
@@ -157,6 +163,7 @@ export function distill(b) {
       perRow: r(areaIn(guestWire, 'lobby list') / rows),
       perRowPayload: r(areaIn(guest, 'lobby list') / rows),
     },
+    search: b.search ? searchSummary(b.search) : null,
     chat: {
       post: b.post60?.reader?.wire?.in ?? 0,
       postPayload: b.post60?.reader?.in ?? 0,
@@ -180,6 +187,23 @@ export function distill(b) {
     idlePerHour: r(((b.idle?.in ?? 0) / Math.max(1, b.idle?.seconds ?? 1)) * 3600),
     page: b.page ? pageSummary(b.page) : null,
     ranked: b.ranked ? rankedSummary(b.ranked) : null,
+  };
+}
+
+/**
+ * A search from the probe: the matchmaker's own read of the list of who is online, beside the
+ * lobby's, and one presence change while both are attached.
+ * @param {any} s
+ */
+function searchSummary(s) {
+  const rows = Math.max(1, s.rows ?? 1);
+  return {
+    rows: s.rows ?? 0,
+    list: s.listWire?.in ?? 0,
+    listPayload: s.list?.in ?? 0,
+    perRow: Math.round((s.listWire?.in ?? 0) / rows),
+    perRowPayload: Math.round((s.list?.in ?? 0) / rows),
+    changeWhileSearching: s.change?.wireIn ?? 0,
   };
 }
 
@@ -242,9 +266,11 @@ export function perPlayerHour(m, n, a = ASSUMPTIONS) {
   const shown = Math.min(n, a.listCap);
   const entries = a.lobbyEntriesPerHour;
   const ranked = m.ranked?.perPlayer ?? wireOf(RANKED_ESTIMATE);
+  const searchRow = m.search?.perRow ?? m.list.perRow;
   const rows = {
     matches: a.matchesPerHour * matchPerPlayer(m, a),
     list: a.listWatchers * a.presenceChangesPerHour * shown * m.list.perChange + entries * shown * m.list.perRow,
+    search: a.matchesPerHour * Math.min(n, a.searchListCap) * searchRow,
     chat: a.chatWatchers * chatPostsPerHour(n, a) * m.chat.post + entries * m.chat.window,
     social: a.dmsPerHour * 2 * wireOf(CITED.dmHead)
       + a.matchesPerHour * a.matchChatPerMatch * wireOf(CITED.matchChatMessage)
@@ -367,6 +393,7 @@ export function tables(m, a = ASSUMPTIONS, ns = [20, 50, 100]) {
   const labels = {
     matches: 'Matches',
     list: `Presence list (cap ${a.listCap})`,
+    search: `The list again at every search (cap ${a.searchListCap})`,
     chat: 'Lobby chat (slow mode bounds it)',
     social: 'DMs, in-match chat, friends',
     views: 'Leaderboard and profile views',

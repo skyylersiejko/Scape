@@ -1,6 +1,6 @@
 {
   "source": {
-    "when": "2026-12-18T03:33:35.095Z",
+    "when": "2026-12-19T07:24:05.274Z",
     "where": "the emulators, production rules and limits, headless Chrome",
     "matches": 6
   },
@@ -42,6 +42,14 @@
     "perRow": 106,
     "perRowPayload": 101
   },
+  "search": {
+    "rows": 21,
+    "list": 2132,
+    "listPayload": 2068,
+    "perRow": 102,
+    "perRowPayload": 98,
+    "changeWhileSearching": 298
+  },
   "chat": {
     "post": 242,
     "postPayload": 209,
@@ -53,12 +61,12 @@
     "window280Payload": 7669
   },
   "entry": {
-    "guest": 9170,
-    "guestPayload": 8540,
-    "account": 10430,
-    "accountPayload": 9428,
+    "guest": 9472,
+    "guestPayload": 8718,
+    "account": 10752,
+    "accountPayload": 9624,
     "perConnection": 2889,
-    "rest": 1866
+    "rest": 2102
   },
   "idlePerHour": 0,
   "page": {
