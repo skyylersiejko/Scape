@@ -285,7 +285,7 @@ export function probePage(): Snapshot {
       priority: priorityEl?.classList.contains('priority-mine') ? 'you' : priorityEl ? 'bot' : null,
       landsPlayed: landsMatch ? Number(landsMatch[1]) : null,
       landsMax: landsMatch ? Number(landsMatch[2]) : null,
-      you: side(me, '#my-being-zone', '#my-landscapes', '#btn-my-yard', '.my-wp-circle .wp-value', myHand, myDeck,
+      you: side(me, ':is(#my-being-zone, #attack-zone)', '#my-landscapes', '#btn-my-yard', '.my-wp-circle .wp-value', myHand, myDeck,
         exileMatch ? Number(exileMatch[1]) : null),
       bot: side(opp, '#opp-being-zone', '#opp-landscapes', '#btn-opp-yard', '.opp-wp-circle .wp-value', botHand, botDeck, null),
       hand: qa('#hand-cards .hand-card', gameRoot).map((el) => {

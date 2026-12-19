@@ -541,7 +541,7 @@ describe('the card action sheet', () => {
     expect(items(el)).toContain('⚔ Attack');
     choose(el, 'attack');
     expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(viaMouse));
-    hold(el, q(el, `#my-being-zone .card[data-id="${being.id}"]`));
+    hold(el, q(el, `#attack-zone .card[data-id="${being.id}"]`));
     expect(items(el)).toContain("✋ Don't attack");
     expect(items(el)).not.toContain('⚔ Attack');
     choose(el, 'no-attack');

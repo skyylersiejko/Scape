@@ -1122,6 +1122,14 @@ export class GameScreen {
     const myLandscapes = ps.battlefield.filter(c => CARD_DEFS[c.defId]?.type === 'landscape');
     const myBeings = ps.battlefield.filter(c => CARD_DEFS[c.defId]?.type === 'being');
 
+    // The player's attackers lie in the attack zone from the pick until combat damage, in the order
+    // they were picked; their places in the row stay empty, so the other beings don't move under
+    // the pointer. The zone itself is there from the attackers step on.
+    const myAttackers = gs.phase === 'combat' && isMyTurn
+      ? ps.attackers.map(id => myBeings.find(c => c.id === id)).filter((c): c is CardInstance => c !== undefined)
+      : [];
+    const pickingAttackers = gs.phase === 'combat' && gs.combatStep === 'attackers' && isMyTurn;
+
     // max landscapes this turn info
     const isP1 = gs.player1 === myUid;
     const playerTurnCount = isP1 ? gs.p1TurnCount : gs.p2TurnCount;
@@ -1268,14 +1276,11 @@ export class GameScreen {
 
             <!-- Center: Beings + Landscape stacked -->
             <div class="player-zones-col">
-              ${gs.phase === 'combat' && gs.combatStep === 'attackers' && isMyTurn ? `
+              ${pickingAttackers || myAttackers.length > 0 ? `
               <div class="zone-label" style="color:var(--red)">⚔ ATTACK ZONE</div>
               <div class="attack-zone" id="attack-zone" data-drop="attack">
-                ${ps.attackers.map(id => {
-                  const c = ps.battlefield.find(b => b.id === id);
-                  return c ? this.buildCardEl(c, true, false, true) : '';
-                }).join('')}
-                ${ps.attackers.length === 0 ? '<div class="drop-hint">Drag beings here</div>' : ''}
+                ${myAttackers.map(c => this.buildCardEl(c, pickingAttackers, false, true)).join('')}
+                ${myAttackers.length === 0 ? '<div class="drop-hint">Pick your attackers</div>' : ''}
               </div>` : ''}
               ${isBlockStep ? `
               <div class="zone-label" style="color:var(--cyan)">🛡 Click your being → click attacker to block (multiple beings can block the same attacker)</div>` : ''}
@@ -1285,6 +1290,7 @@ export class GameScreen {
                    data-drop="being"
                    ondragover="event.preventDefault()" ondragleave="" ondrop="">
                 ${myBeings.map(c => {
+                  if (myAttackers.includes(c)) return '<div class="being-slot"></div>';
                   const isBlockerSelected = this.selectedCard === c.id && isBlockStep;
                   const assignedAttackerId = ps.blockers[c.id];
                   const isDraggableForRitual = isMyTurn && (gs.phase === 'play1' || gs.phase === 'play2');
@@ -1682,7 +1688,9 @@ export class GameScreen {
     const typeClass = `card-${def.type}`;
     const exhaustedClass = card.exhausted ? 'exhausted' : '';
     const selectedClass = (this.selectedCard === card.id || isBlockerSelected) ? 'selected' : '';
-    const attackerClass = isAttacker ? 'attacker' : '';
+    // Attacking taps a being (at combat damage), but never a flyer. One that will tap lies on its
+    // side from the moment it is picked.
+    const attackerClass = isAttacker ? (def.isFlyer ? 'attacker' : 'attacker turned') : '';
     const stackClass = isOnStack ? 'on-stack' : '';
     // Only Wasp has summoning sickness (cannot attack the turn it enters)
     const sickClass = (card.summonedThisTurn && def.id === 'wasp') ? 'summoning-sick' : '';
@@ -2530,9 +2538,12 @@ export class GameScreen {
     // Landscape zone drop (play landscape)
     this.attachDropZone('#my-landscapes', 'landscape');
 
-    // My being zone clicks (for attacking / blocking)
-    this.container.querySelector('#my-being-zone')?.querySelectorAll<HTMLElement>('.card').forEach(el => {
-      el.addEventListener('click', () => {
+    // My beings' clicks (for attacking / blocking), in their row and in the attack zone
+    this.container.querySelectorAll<HTMLElement>('#my-being-zone .card, #attack-zone .card').forEach(el => {
+      el.addEventListener('click', (e) => {
+        // A double click in the attack zone takes back one attacker, not also the next, which has
+        // moved into its place by the second click. (Two quick taps on two cards count as one, too.)
+        if (e.detail > 1 && (e as PointerEvent).pointerType !== 'touch' && el.closest('#attack-zone')) return;
         const cardId = el.dataset.id!;
         this.handleBattlefieldBeingClick(gs, ps, cardId, myUid, true);
       });

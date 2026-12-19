@@ -579,7 +579,7 @@ async function notice(p: Person, at: number, sinceLast: number): Promise<void> {
   const seen = await page.evaluate(() => {
     const shown = (el: HTMLElement | null) => !!el && !el.hidden && getComputedStyle(el).display !== 'none'
       && getComputedStyle(el).visibility !== 'hidden' && el.getClientRects().length > 0 && el.textContent!.trim() !== '';
-    const mine = [...document.querySelectorAll<HTMLElement>('#hand-cards .hand-card, #my-being-zone .card, #my-landscapes .card, .player-area .ancient-col .card')];
+    const mine = [...document.querySelectorAll<HTMLElement>('#hand-cards .hand-card, #my-being-zone .card, #attack-zone .card, #my-landscapes .card, .player-area .ancient-col .card')];
     const over = (cover: HTMLElement) => mine.filter((card) => {
       const r = card.getBoundingClientRect();
       if (r.width === 0) return false;
