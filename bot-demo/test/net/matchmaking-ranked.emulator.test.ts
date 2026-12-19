@@ -136,6 +136,8 @@ describe.skipIf(!DB_HOST)(`ranked matchmaking on the emulators (${PROJECT_ID})`,
     await verifyByMail(email);
     expect(await account.checkVerified()).toBe(true);
     await until(`${name}'s account`, () => account.state.step, (step) => step === 'ready');
+    // Presence takes the username a gap after its last write (review quota Q1): the opponent reads it there.
+    await until(`${name} listed under the username`, () => rest(`presence/${me.uid}/n`), (n) => n === name);
     return player;
   }
 

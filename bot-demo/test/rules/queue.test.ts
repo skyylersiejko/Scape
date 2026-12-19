@@ -1,7 +1,9 @@
 // mm/q/{uid}: the casual quick-match queue (CONTRACT.md §4.2): join, leave,
-// stale and too-old deletes, the claim slot on its own, onDisconnect cleanup and reads.
+// stale and too-old deletes, the claim slot on its own, onDisconnect cleanup and reads,
+// and the gap between two joins kept by the stamp rate/{uid}/q (review quota Q1).
 // Pairing (the claim slot inside the pairing update) is in pairing.test.ts.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { QUEUE_JOIN_GAP_MS } from '../../tools/rules/lib/lobby.mjs';
 import {
   DB_EMU,
   L,
@@ -15,6 +17,7 @@ import {
   uid,
   waitFor,
   waitPast,
+  type Db,
   type Suite,
 } from './helpers';
 
@@ -26,24 +29,36 @@ describe.skipIf(!DB_EMU)('mm/q/{uid} (casual queue)', () => {
   afterAll(() => s?.close());
 
   const q = (u: string) => `mm/q/${u}`;
+  const stamp = (u: string) => `rate/${u}/q`;
   const entry = () => ({ at: TS, v: V });
   const online = (u: string, on = true) => s.put(`presence/${u}`, { on, at: Date.now(), n: 'Guest-1' });
+  /** The client's join (matchmaking.ts casualJoinUpdate): the entry and its stamp in one update. */
+  const join = (db: Db, u: string, value: unknown = entry()) => db.ref().update({ [q(u)]: value, [stamp(u)]: { at: TS } });
+  /** A new `at` for the own entry, stamped too. */
+  const restamp = (db: Db, u: string, more: Record<string, unknown> = {}) =>
+    db.ref().update({ [`${q(u)}/at`]: TS, ...more, [stamp(u)]: { at: TS } });
+  /** The gap has passed, as far as the rules can tell: the stamp goes back by more than QUEUE_JOIN_GAP_MS. */
+  const aged = (u: string) => s.put(`${stamp(u)}/at`, Date.now() - QUEUE_JOIN_GAP_MS - 500);
 
   describe('join', () => {
     it('allowed: the owner joins, re-joins (replaces) and re-stamps an unclaimed entry', async () => {
       const u = uid('q');
       const db = s.as(u);
-      await assertSucceeds(db.ref(q(u)).set(entry()));
-      await assertSucceeds(db.ref(q(u)).set(entry()));
-      await assertSucceeds(db.ref(q(u)).update({ at: TS }));
+      await assertSucceeds(join(db, u));
+      await aged(u);
+      await assertSucceeds(join(db, u));
+      await aged(u);
+      await assertSucceeds(restamp(db, u));
       const v = await s.get(q(u));
       expect(v.v).toBe(V);
       expect(typeof v.at).toBe('number');
+      expect(await s.get(stamp(u))).toEqual({ at: v.at });
     });
 
     it('denied: another user, an unauthenticated client', async () => {
-      const u = uid('q');
-      await assertFails(s.as(uid('x')).ref(q(u)).set(entry()));
+      const [u, x] = [uid('q'), uid('q')];
+      await assertFails(s.as(x).ref().update({ [q(u)]: entry(), [stamp(x)]: { at: TS } }));
+      await assertFails(join(s.as(x), u));
       await assertFails(s.anon().ref(q(u)).set(entry()));
       expect(await s.get(q(u))).toBeNull();
     });
@@ -51,14 +66,15 @@ describe.skipIf(!DB_EMU)('mm/q/{uid} (casual queue)', () => {
     it('denied: a wrong version, a client-clock `at` (±1000 ms), missing or unknown fields', async () => {
       const u = uid('q');
       const db = s.as(u);
-      for (const v of [0, V + 1, String(V), null]) await assertFails(db.ref(q(u)).set({ at: TS, v }));
-      await assertFails(db.ref(q(u)).set({ at: Date.now() - SKEW, v: V }));
-      await assertFails(db.ref(q(u)).set({ at: Date.now() + SKEW, v: V }));
-      await assertFails(db.ref(q(u)).set({ v: V }));
-      await assertFails(db.ref(q(u)).set({ at: TS }));
-      await assertFails(db.ref(q(u)).set({ ...entry(), r: 1200 }));
-      await assertFails(db.ref(q(u)).set({ ...entry(), hb: TS }));
+      for (const v of [0, V + 1, String(V), null]) await assertFails(join(db, u, { at: TS, v }));
+      await assertFails(join(db, u, { at: Date.now() - SKEW, v: V }));
+      await assertFails(join(db, u, { at: Date.now() + SKEW, v: V }));
+      await assertFails(join(db, u, { v: V }));
+      await assertFails(join(db, u, { at: TS }));
+      await assertFails(join(db, u, { ...entry(), r: 1200 }));
+      await assertFails(join(db, u, { ...entry(), hb: TS }));
       expect(await s.get(q(u))).toBeNull();
+      expect(await s.get(stamp(u))).toBeNull(); // all or nothing
     });
 
     it('denied: a write that does not re-stamp `at` (the owner must write at: serverTimestamp())', async () => {
@@ -66,26 +82,74 @@ describe.skipIf(!DB_EMU)('mm/q/{uid} (casual queue)', () => {
       const db = s.as(u);
       // Seeded at an older server time: right after a set() the old `at` can still equal `now`.
       await s.put(q(u), { at: Date.now() - SKEW, v: V });
-      await assertFails(db.ref(q(u)).update({ v: V }));
-      await assertSucceeds(db.ref(q(u)).update({ v: V, at: TS }));
+      await assertFails(db.ref().update({ [`${q(u)}/v`]: V, [stamp(u)]: { at: TS } }));
+      await assertSucceeds(restamp(db, u, { [`${q(u)}/v`]: V }));
     });
 
     it('denied: a claim in the new value, or re-joining over a claimed entry', async () => {
       const u = uid('q');
       const db = s.as(u);
-      await assertFails(db.ref(q(u)).set({ ...entry(), claim: { by: u, m: newMid() } }));
+      await assertFails(join(db, u, { ...entry(), claim: { by: u, m: newMid() } }));
       await s.put(q(u), { at: Date.now(), v: V, claim: { by: uid('x'), m: newMid() } });
-      await assertFails(db.ref(q(u)).set(entry()));
-      await assertFails(db.ref(q(u)).update({ at: TS }));
+      await assertFails(join(db, u));
+      await assertFails(restamp(db, u));
     });
 
     it('denied: joining while in a match (active/{uid} exists); allowed again once it is cleared', async () => {
       const u = uid('q');
       const db = s.as(u);
       await s.put(`active/${u}`, newMid());
-      await assertFails(db.ref(q(u)).set(entry()));
+      await assertFails(join(db, u));
       await s.put(`active/${u}`, null);
-      await assertSucceeds(db.ref(q(u)).set(entry()));
+      await assertSucceeds(join(db, u));
+    });
+  });
+
+  describe('the gap between two joins (review quota Q1)', () => {
+    it('denied: a join without its stamp, or with a stamp that is not this update\'s', async () => {
+      const u = uid('q');
+      const db = s.as(u);
+      await assertFails(db.ref(q(u)).set(entry()));
+      await assertFails(db.ref(q(u)).update({ at: TS, v: V }));
+      await assertFails(db.ref().update({ [q(u)]: entry(), [stamp(u)]: { at: Date.now() - QUEUE_JOIN_GAP_MS - SKEW } }));
+      await assertFails(db.ref().update({ [q(u)]: entry(), [stamp(uid('x'))]: { at: TS } }));
+      await assertSucceeds(db.ref(stamp(u)).set({ at: TS })); // a stamp of its own, and then the entry alone
+      await assertFails(db.ref(q(u)).set(entry()));
+      expect(await s.get(q(u))).toBeNull();
+    });
+
+    it(`denied: a join sooner than ${QUEUE_JOIN_GAP_MS} ms after the last, also after a leave; allowed once that has passed`, async () => {
+      const u = uid('q');
+      const db = s.as(u);
+      await assertSucceeds(join(db, u)); // the first join needs no gap
+      const first = (await s.get(stamp(u))).at as number;
+      await assertFails(join(db, u));
+      await assertFails(restamp(db, u));
+      await assertSucceeds(db.ref(q(u)).remove()); // a leave is never held up
+      await assertFails(join(db, u));
+      expect(await s.get(q(u))).toBeNull();
+      await waitPast(first, QUEUE_JOIN_GAP_MS); // really waits: the server's clock decides
+      await assertSucceeds(join(db, u));
+      await assertFails(join(db, u)); // and the gap starts again
+    }, 20_000);
+
+    it('the stamp: only its owner writes it, at server time, never deletes it, and nobody else reads it', async () => {
+      const [u, x] = [uid('q'), uid('q')];
+      const db = s.as(u).ref(stamp(u));
+      await assertFails(db.set({ at: Date.now() - QUEUE_JOIN_GAP_MS - SKEW }));
+      await assertFails(db.set({ at: TS, x: 1 }));
+      await assertFails(db.set(TS));
+      await assertFails(s.as(x).ref(stamp(u)).set({ at: TS }));
+      await assertFails(s.anon().ref(stamp(u)).set({ at: TS }));
+      await assertSucceeds(db.set({ at: TS })); // alone it only spends its owner's own gap
+      await assertFails(db.set({ at: TS }));
+      await assertFails(db.remove());
+      await assertFails(db.child('at').remove());
+      await aged(u);
+      await assertFails(db.remove());
+      await assertSucceeds(db.set({ at: TS }));
+      await assertSucceeds(db.once('value'));
+      await assertFails(s.as(x).ref(stamp(u)).once('value'));
     });
   });
 
@@ -93,7 +157,7 @@ describe.skipIf(!DB_EMU)('mm/q/{uid} (casual queue)', () => {
     it('allowed: the owner removes its entry, claimed or not', async () => {
       const u = uid('q');
       const db = s.as(u);
-      await assertSucceeds(db.ref(q(u)).set(entry()));
+      await assertSucceeds(join(db, u));
       await assertSucceeds(db.ref(q(u)).remove());
       await s.put(q(u), { at: Date.now(), v: V, claim: { by: uid('x'), m: newMid() } });
       await assertSucceeds(db.ref(q(u)).remove());
@@ -103,7 +167,7 @@ describe.skipIf(!DB_EMU)('mm/q/{uid} (casual queue)', () => {
     it('allowed: onDisconnect().remove() is accepted when armed and removes the entry on disconnect', async () => {
       const u = uid('q');
       const db = s.as(u);
-      await assertSucceeds(db.ref(q(u)).set(entry()));
+      await assertSucceeds(join(db, u));
       await assertSucceeds(db.ref(q(u)).onDisconnect().remove());
       db.goOffline();
       await waitFor(async () => ((await s.get(q(u))) === null ? true : undefined));
@@ -112,7 +176,7 @@ describe.skipIf(!DB_EMU)('mm/q/{uid} (casual queue)', () => {
     it('denied: another user or an unauthenticated client removing a fresh entry whose owner is online', async () => {
       const u = uid('q');
       await online(u);
-      await assertSucceeds(s.as(u).ref(q(u)).set(entry()));
+      await assertSucceeds(join(s.as(u), u));
       await assertFails(s.as(uid('x')).ref(q(u)).remove());
       await assertFails(s.anon().ref(q(u)).remove());
       await assertFails(s.as(uid('x')).ref(`${q(u)}/at`).remove());
@@ -158,7 +222,7 @@ describe.skipIf(!DB_EMU)('mm/q/{uid} (casual queue)', () => {
     it('server time: denied right after the owner went offline, allowed queueStaleMs after the join', async () => {
       const u = uid('q');
       const owner = s.as(u);
-      await assertSucceeds(owner.ref(q(u)).set(entry()));
+      await assertSucceeds(join(owner, u));
       const at = (await s.get(`${q(u)}/at`)) as number;
       await online(u, false);
       const other = s.as(uid('x'));
@@ -205,7 +269,7 @@ describe.skipIf(!DB_EMU)('mm/q/{uid} (casual queue)', () => {
       const u = uid('q');
       await online(u, true);
       await s.put(q(u), { at: Date.now() - (L.queueMaxAgeMs + SKEW), v: V });
-      await assertSucceeds(s.as(u).ref(q(u)).update({ at: TS }));
+      await assertSucceeds(restamp(s.as(u), u));
       expect((await s.get(`${q(u)}/at`)) as number).toBeGreaterThan(Date.now() - L.queueMaxAgeMs);
     });
   });
@@ -213,7 +277,7 @@ describe.skipIf(!DB_EMU)('mm/q/{uid} (casual queue)', () => {
   describe('claim slot (outside a pairing update)', () => {
     it('denied: a claim without its match, by anyone, on any entry', async () => {
       const [u, x] = [uid('q'), uid('q')];
-      await assertSucceeds(s.as(u).ref(q(u)).set(entry()));
+      await assertSucceeds(join(s.as(u), u));
       const m = newMid();
       await assertFails(s.as(x).ref(`${q(u)}/claim`).set({ by: x, m }));
       await assertFails(s.as(u).ref(`${q(u)}/claim`).set({ by: u, m }));
@@ -236,8 +300,8 @@ describe.skipIf(!DB_EMU)('mm/q/{uid} (casual queue)', () => {
       const [u, x] = [uid('q'), uid('q')];
       const m = newMid();
       await s.put(`matches/${m}/meta`, { a: x, b: u, mode: 'casual', v: V, at: Date.now() });
-      await assertSucceeds(s.as(u).ref(q(u)).set(entry()));
-      await assertSucceeds(s.as(x).ref(q(x)).set(entry()));
+      await assertSucceeds(join(s.as(u), u));
+      await assertSucceeds(join(s.as(x), x));
       await assertFails(s.as(x).ref(`${q(u)}/claim`).set({ by: x, m }));
       await assertFails(s.as(x).ref(`${q(x)}/claim`).set({ by: x, m }));
       expect(await s.get(`${q(u)}/claim`)).toBeNull();
@@ -248,7 +312,7 @@ describe.skipIf(!DB_EMU)('mm/q/{uid} (casual queue)', () => {
   describe('read', () => {
     it('allowed: the owner reads its entry; denied: another user, unauthenticated', async () => {
       const u = uid('q');
-      await assertSucceeds(s.as(u).ref(q(u)).set(entry()));
+      await assertSucceeds(join(s.as(u), u));
       await assertSucceeds(s.as(u).ref(q(u)).once('value'));
       await assertFails(s.as(uid('x')).ref(q(u)).once('value'));
       await assertFails(s.anon().ref(q(u)).once('value'));
@@ -256,7 +320,7 @@ describe.skipIf(!DB_EMU)('mm/q/{uid} (casual queue)', () => {
 
     it("allowed: the matching query orderByChild('at').limitToFirst(<= 100)", async () => {
       const u = uid('q');
-      await assertSucceeds(s.as(u).ref(q(u)).set(entry()));
+      await assertSucceeds(join(s.as(u), u));
       const db = s.as(uid('x'));
       const snap = await assertSucceeds(db.ref('mm/q').orderByChild('at').limitToFirst(100).once('value'));
       expect(Object.keys(snap.val() ?? {})).toContain(u);
@@ -265,8 +329,8 @@ describe.skipIf(!DB_EMU)('mm/q/{uid} (casual queue)', () => {
 
     it("allowed: the read from a player's own position, orderByChild('at').startAt(at, uid).limitToFirst(<= 100)", async () => {
       const [u, w] = [uid('q'), uid('q')];
-      await assertSucceeds(s.as(u).ref(q(u)).set(entry()));
-      await assertSucceeds(s.as(w).ref(q(w)).set(entry()));
+      await assertSucceeds(join(s.as(u), u));
+      await assertSucceeds(join(s.as(w), w));
       const at = (await s.get(`${q(u)}/at`)) as number;
       const snap = await assertSucceeds(s.as(u).ref('mm/q').orderByChild('at').startAt(at, u).limitToFirst(100).once('value'));
       expect(Object.keys(snap.val() ?? {})).toContain(u);

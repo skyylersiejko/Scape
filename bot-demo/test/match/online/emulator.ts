@@ -16,10 +16,11 @@ import {
   createFirebaseClient, deleteFirebaseClient, resolveOnlineConfig, type FirebaseClient, type OnlineConfig,
 } from '../../../src/net/firebase';
 import { ensureGuest } from '../../../src/net/auth';
+import { casualJoinUpdate, queueStampPath } from '../../../src/net/matchmaking';
 import { startPresence, type PresenceHandle } from '../../../src/net/presence';
 import type { PresenceStatus } from '../../../src/net/presence';
 import {
-  PROTOCOL_VERSION, activePath, pairUpdate, queueEntryPath, type Limits, type MatchNode,
+  activePath, pairUpdate, presencePath, queueEntryPath, type Limits, type MatchNode,
 } from '../../../src/net/contract';
 import { OnlineMatchSession, type OnlineMatchSessionOptions } from '../../../src/match/online/session';
 import { memoryStore } from '../../../src/match/online/storage';
@@ -177,15 +178,25 @@ export function sessionFor(p: Player, mid: string, limits: Limits, over: Partial
 /**
  * Pairs `a` with `b` as matchmaking would (CONTRACT.md §6.2): both queue, `a`
  * writes pairUpdate in one update, then both leave the queue. Clears both
- * active locks first, as the owner, in case an earlier test left a match open.
+ * active locks first, as the owner, in case an earlier test left a match open,
+ * and both join stamps: an earlier test may have queued them less than
+ * QUEUE_JOIN_GAP_MS ago, and the gap is the queue suites' business.
  */
 export async function pair(a: Player, b: Player): Promise<string> {
-  await rest(activePath(a.uid), 'DELETE');
-  await rest(activePath(b.uid), 'DELETE');
+  for (const p of [a, b]) {
+    await rest(activePath(p.uid), 'DELETE');
+    await rest(queueStampPath(p.uid), 'DELETE');
+  }
+  // The pairing rule needs b's lobby presence on, and after a drop it is back a presence gap later.
+  const stopAt = Date.now() + 10_000;
+  while ((await rest(`${presencePath(b.uid)}/on`)) !== true) {
+    if (Date.now() > stopAt) throw new Error(`${b.label}'s lobby presence is not on`);
+    await sleep(50);
+  }
   const ts = () => a.client.sdk.database.serverTimestamp();
   for (const p of [a, b]) {
     const db = p.client.sdk.database;
-    await db.set(db.ref(p.client.db, queueEntryPath(p.uid)), { at: db.serverTimestamp(), v: PROTOCOL_VERSION });
+    await db.update(db.ref(p.client.db), casualJoinUpdate(p.uid, db.serverTimestamp()));
   }
   const db = a.client.sdk.database;
   const mid = db.push(db.ref(a.client.db, 'matches')).key!;

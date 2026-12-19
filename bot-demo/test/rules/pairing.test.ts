@@ -71,7 +71,7 @@ describe.skipIf(!DB_EMU)('pairing: matches/{mid}/meta + mm/q claims + active loc
       await assertSucceeds(s.as(b).ref(`active/${b}`).once('value'));
       // After pairing, b sees its claim and may leave the queue; it cannot re-join over the claim.
       await assertSucceeds(s.as(b).ref(`mm/q/${b}`).once('value'));
-      await assertFails(s.as(b).ref(`mm/q/${b}`).set({ at: TS, v: V }));
+      await assertFails(upd(s.as(b), { [`mm/q/${b}`]: { at: TS, v: V }, [`rate/${b}/q`]: { at: TS } }));
       await assertSucceeds(s.as(b).ref(`mm/q/${b}`).remove());
       await assertSucceeds(s.as(a).ref(`mm/q/${a}`).remove());
     });
@@ -298,6 +298,26 @@ describe.skipIf(!DB_EMU)('pairing: matches/{mid}/meta + mm/q claims + active loc
       const u = uid('dangling');
       await s.put(`active/${u}`, newMid()); // a lock whose match does not exist
       await assertSucceeds(s.as(u).ref(`active/${u}`).remove());
+    });
+
+    it('allowed: clear a lock naming a match in which its owner has no seat (an id used again after the prune)', async () => {
+      // fix-ranked's new finding 1: c left match m before its end and never came back; m was
+      // pruned, and a and b paired on its id. c's lock now names their running match.
+      const { a, b, c } = cast();
+      const d = uid('d');
+      const m = newMid();
+      await seedMatch(s, m, { a, b, stage: 'started' });
+      await s.put(`active/${c}`, m);
+      await assertFails(s.as(d).ref(`active/${c}`).remove()); // an outsider, still
+      await assertFails(s.anon().ref(`active/${c}`).remove());
+      await assertFails(s.as(c).ref(`active/${c}`).set(newMid())); // a clear, never an edit
+      await assertSucceeds(s.as(c).ref(`active/${c}`).remove()); // the owner
+      await s.put(`active/${c}`, m);
+      await assertSucceeds(s.as(a).ref(`active/${c}`).remove()); // a player of the match it names
+      // The players' own locks still hold while the match runs.
+      await assertFails(s.as(a).ref(`active/${a}`).remove());
+      await assertFails(s.as(a).ref(`active/${b}`).remove());
+      expect([await s.get(`active/${a}`), await s.get(`active/${b}`), await s.get(`active/${c}`)]).toEqual([m, m, null]);
     });
 
     it('allowed: clear in the same update that ends the match (a void)', async () => {

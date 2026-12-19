@@ -4,7 +4,7 @@
 // tabLock.emulator.test.ts; in real browsers: test/e2e/reconnect.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { activePath, matchPresencePath, metaPath, presencePath, queueEntryPath } from '../../src/net/contract';
-import { ownPresence, startPresence } from '../../src/net/presence';
+import { PRESENCE_GAP_MS, ownPresence, startPresence } from '../../src/net/presence';
 import {
   ARRIVAL_WAIT_MS,
   KEEP_KEY,
@@ -233,6 +233,8 @@ function dispose(fake: FakeClient): void {
 }
 
 const isOn = (value: unknown) => (value as { on: boolean }).on;
+/** Whose writes (or lost connections) changed a row, in order. */
+const writersOf = (server: FakeServer, path: string) => server.changes.filter((c) => c.path === path).map((c) => c.by);
 
 /** Asks, is told that another tab is online, and goes on here. */
 async function useHere(tab: { guard: TabGuard }): Promise<void> {
@@ -354,6 +356,22 @@ describe('taking over from another tab', () => {
     expect(server.history(LOBBY_ROW).map(isOn)).not.toContain(false);
   });
 
+  it('a tab that was still signing in, and the new one has not arrived yet: it never shows the player', async () => {
+    const { server, tab } = browser();
+    const a = tab();
+    void a.guard.ask();
+    await wait(LAG_MS);
+    const b = tab();
+    await useHere(b);
+    await a.open();
+    await wait(1_000);
+    expect(server.history(LOBBY_ROW)).toEqual([]);
+    await b.open();
+    await wait(1_000);
+    expect([a.fake.online, b.fake.online]).toEqual([false, true]);
+    expect(writersOf(server, LOBBY_ROW)).toEqual([b.name]);
+  });
+
   it('a third tab that takes over before the second has arrived: both others go', async () => {
     const { server, tab, inMatch } = browser();
     const a = await inMatch();
@@ -412,6 +430,21 @@ describe('taking over from a tab that is searching (review client C1)', () => {
     expect(said(channels).slice(-1)).toEqual(['gone']);
     expect(a.cancelSearch).toHaveBeenCalledTimes(1);
     expect(b.openMatch).not.toHaveBeenCalled();
+  });
+
+  it("the end of the search writes nothing in the player's row: the new tab's first write would meet the gap", async () => {
+    const { server, tab, searching } = browser();
+    const a = await searching();
+    // As the matchmaker's cancel() does. The gap since A's own last write is over, so it would go out at once.
+    a.cancelSearch.mockImplementation(() => void ownPresence(a.fake.client)!.setStatus('lobby'));
+    await wait(PRESENCE_GAP_MS + 200);
+    const b = tab();
+    await useHere(b);
+    await b.open();
+    await wait(PRESENCE_GAP_MS * 2);
+    expect(a.cancelSearch).toHaveBeenCalledTimes(1);
+    expect([a.fake.online, b.fake.online]).toEqual([false, true]);
+    expect(writersOf(server, LOBBY_ROW)).toEqual([b.name]);
   });
 
   it('a match made with the search before it ended opens in the new tab once the old one has gone', async () => {

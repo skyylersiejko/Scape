@@ -8,7 +8,10 @@
 // How it works. The ranked queue is the same thing on mm/r; what differs is at the end.
 // - join(): arm onDisconnect(mm/q/{me}).remove(), then set(mm/q/{me}, {at: TS, v}); presence
 //   'queue'; a retainOnline() hold of its own, so the entry survives when the player leaves the
-//   lobby route (into Willow, say); a watch on active/{me}.
+//   lobby route (into Willow, say); a watch on active/{me}. In casual the entry goes out with its
+//   stamp rate/{me}/q = {at: TS} in one update, at least QUEUE_JOIN_GAP_MS after this page's last
+//   join (review quota Q1). A join refused for no visible reason may be another tab's or page's
+//   gap, so it is tried once more a gap later.
 // - Pairing (§6.2): every queued client reads the queue query orderByChild('at').limitToFirst(100)
 //   and the lobby's online query, so they all see the same candidates: unclaimed entries of this
 //   protocol version, younger than queueMaxAgeMs, whose owner's presence is on. Sorted by (at, uid)
@@ -46,6 +49,10 @@
 //   rules refuse the pairing, and a refusal carries no reason. So a player whose pairing was refused
 //   while both entries still looked free is left alone for REFUSED_FOR_MS. In casual that only puts
 //   the others first: a lost race is the usual reason there, so with nobody else it tries again.
+// - No-shows (review quota Q7): when the last casual match ended as 'noshow' by this player's own
+//   void, its opponent never came. The next casual search reads that void first, and leaves the
+//   opponent out for NOSHOW_SHUN_MS, even with nobody else: a ghost that keeps an entry in the queue
+//   would otherwise cost noShowMs at every search. Ranked bounds no-shows its own way (PLAN §8.3).
 // - Every protocol time decision uses ctx.serverNow(), never the local clock.
 //
 // What ranked does differently (§6.12)
@@ -89,6 +96,7 @@ import {
   ratingPath,
   rkPpPath,
   utcDay,
+  voidPath,
   type Limits,
   type MatchId,
   type MatchMode,
@@ -100,7 +108,7 @@ import {
 import { rankedStakes } from './elo';
 import { retainOnline as retainPageConnection, type FirebaseClient } from './firebase';
 import { ONLINE_QUERY_LIMIT, subscribeOnline, type OnlineSnapshot } from './presence';
-import { blocksPath } from './social-contract';
+import { blocksPath, ratesPath } from './social-contract';
 
 /** What a ranked match is about for this player, as its meta froze it at the pairing. */
 export interface RankedTerms {
@@ -206,6 +214,27 @@ export const QUEUE_QUERY_LIMIT = QUEUE_QUERY_MAX;
 export const NEWER_INITIATES_AFTER_MS = 5_000;
 /** join() gives up (phase 'error') when the entry write has not been answered within this time. */
 export const JOIN_TIMEOUT_MS = 10_000;
+/**
+ * The shortest time between two writes of a casual entry by one player: the rules' QUEUE_JOIN_GAP_MS
+ * (tools/rules/lib/lobby.mjs; a test keeps the two equal). Each one changes what every searcher
+ * reads. Counted in server time from the answer to this page's last join.
+ */
+export const QUEUE_JOIN_GAP_MS = 2_000;
+/** Added to every wait for that gap, against timers that fire a little early. */
+const JOIN_GAP_MARGIN_MS = 100;
+
+/** rate/{uid}/q = {at}: when the player last wrote a casual entry. Only the owner reads it. */
+export function queueStampPath(uid: Uid): string {
+  return `${ratesPath(uid)}/q`;
+}
+
+/** A casual join: the entry and its stamp in one update, both at server time `ts`. */
+export function casualJoinUpdate(uid: Uid, ts: ServerStamp): Record<string, unknown> {
+  return {
+    [queueEntryPath(uid)]: { at: ts, v: PROTOCOL_VERSION },
+    [queueStampPath(uid)]: { at: ts },
+  };
+}
 
 /** What the player is told. Short and plain. */
 export const MATCHMAKING_ERRORS = Object.freeze({
@@ -224,6 +253,8 @@ const PAIR_RETRY_LIMIT = 6;
 const PAIR_COOLDOWN_MS = 5_000;
 /** §6.2, §6.12: how long a player is left alone after a refusal that nothing explains (server ms). */
 export const REFUSED_FOR_MS = 60_000;
+/** How long the opponent of a casual no-show is left out of this page's casual searches (server ms). */
+export const NOSHOW_SHUN_MS = 30 * 60_000;
 /** A ranked pairing gives up on the rows it needs after this long, and looks again. */
 const RANKED_READ_TIMEOUT_MS = 5_000;
 /** Stale entries deleted per look at the queue, and how soon the same one is tried again. */
@@ -452,6 +483,10 @@ interface Session {
   establishing: number | null;
   establishAgain: boolean;
   establishFailures: number;
+  /** A casual entry write refused for no visible reason was tried again a gap later. */
+  joinRetried: boolean;
+  /** The end of the last casual match is being read: nobody is paired until it is in. */
+  checking: boolean;
   /** A leftover claimed entry was removed once in this session. */
   healed: boolean;
   /** An entry write (set) was sent: the server may hold the entry even if no answer came. */
@@ -525,6 +560,12 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
   let pairingsInFlight = 0;
   /** Players whose pairing with us was refused for no visible reason, until which server time. */
   const refused = new Map<Uid, number>();
+  /** When this page last wrote a casual entry (or was refused one), in server time. */
+  let joinedAt = Number.NEGATIVE_INFINITY;
+  /** The last casual match this page was paired in, until the next casual search has read its end. */
+  let lastCasual: { readonly mid: MatchId; readonly opponent: Uid } | null = null;
+  /** Opponents who never came to a casual match of ours, until which server time. */
+  const shunned = new Map<Uid, number>();
   let disposed = false;
 
   function setState(next: MatchmakingState): void {
@@ -605,6 +646,8 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
       establishing: null,
       establishAgain: false,
       establishFailures: 0,
+      joinRetried: false,
+      checking: false,
       healed: false,
       entrySent: false,
       entry: undefined,
@@ -776,6 +819,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
       stopActive(s);
     }
     setState({ phase: 'joining', ...modeOf(s) }); // subscribers may call back into the matchmaker
+    if (mode === 'casual' && queued(s)) checkLastMatch(s);
     if (mode === 'ranked' && queued(s)) {
       const stop = watchRanked((missing) => onMissing(s, missing)); // answers at once when it can
       if (queued(s)) s.stopScan.push(stop);
@@ -797,6 +841,30 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
       s.admitted = true;
       establish(s);
     }
+  }
+
+  /**
+   * Q7: did the last casual match end as 'noshow' by our own void? Then its opponent never came:
+   * left out for NOSHOW_SHUN_MS. Read once, as the next casual search starts.
+   */
+  function checkLastMatch(s: Session): void {
+    const last = lastCasual;
+    if (last === null) return;
+    lastCasual = null;
+    s.checking = true;
+    void (async () => {
+      let ended: unknown;
+      try {
+        ended = (await db.get(db.ref(client.db, voidPath(last.mid)))).val();
+      } catch {
+        ended = null; // pruned and its id used again, or no connection: nothing to learn
+      }
+      if (isRecord(ended) && ended.why === 'noshow' && ended.by === me) {
+        shunned.set(last.opponent, ctx.serverNow() + NOSHOW_SHUN_MS);
+      }
+      s.checking = false;
+      evaluate(s);
+    })();
   }
 
   function onConnection(s: Session, connected: boolean): void {
@@ -830,15 +898,26 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
             await db.onDisconnect(s.in.entry).remove();
             if (!current()) return;
             if (!(s.stage === 'searching' && isRecord(s.entry))) {
-              const entry: Record<string, unknown> = { at: db.serverTimestamp(), v: PROTOCOL_VERSION };
               if (s.mode === 'ranked') {
-                entry.r = await ownRating();
+                const entry = { at: db.serverTimestamp(), v: PROTOCOL_VERSION, r: await ownRating() };
                 if (!current()) return;
+                s.entrySent = true;
+                await db.set(s.in.entry, entry);
+              } else {
+                const wait = joinedAt + QUEUE_JOIN_GAP_MS + JOIN_GAP_MARGIN_MS - ctx.serverNow();
+                if (wait > 0) {
+                  await new Promise<void>((resolve) => later(s, wait, resolve));
+                  if (!current()) return;
+                }
+                if (!(s.stage === 'searching' && isRecord(s.entry))) { // it may be back by now
+                  s.entrySent = true;
+                  await db.update(db.ref(client.db), casualJoinUpdate(me, db.serverTimestamp()));
+                  joinedAt = ctx.serverNow();
+                }
               }
-              s.entrySent = true;
-              await db.set(s.in.entry, entry);
               if (!current()) return;
               s.establishFailures = 0;
+              s.joinRetried = false;
               if (s.stage === 'joining') enterSearching(s);
             }
           } catch (error) {
@@ -885,12 +964,20 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
           enterPaired(s, mid);
           return 'stop';
         }
-        if (!s.healed) {
+        if (!s.healed || s.mode === 'casual') {
           const entry = await readValue(s.in.entry);
           if (!queued(s)) return 'stop';
           if (isClaimed(entry)) {
-            s.healed = true;
-            await db.remove(s.in.entry);
+            if (!s.healed) {
+              s.healed = true;
+              await db.remove(s.in.entry);
+              return 'retry';
+            }
+          } else if (s.mode === 'casual' && !s.joinRetried) {
+            // Nothing explains it: another tab or page of this player may have joined less than
+            // QUEUE_JOIN_GAP_MS ago. The next try waits a gap from now.
+            s.joinRetried = true;
+            joinedAt = ctx.serverNow();
             return 'retry';
           }
         }
@@ -997,7 +1084,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
   }
 
   function scan(s: Session): void {
-    if (s.queue === undefined || s.online === null) return; // wait for both first reads
+    if (s.queue === undefined || s.online === null || s.checking) return; // wait for the first reads
     cancelTimer(s, s.evalTimer);
     s.evalTimer = null;
     const now = ctx.serverNow();
@@ -1015,8 +1102,9 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
       return;
     }
     const looks = plan.kind === 'wait' ? [plan.until] : [];
-    // In ranked nothing else would say that a refused player may be tried again.
-    if (s.mode === 'ranked') looks.push(...refused.values());
+    // In ranked nothing else would say that a refused player may be tried again, nor in casual
+    // that a no-show may be met again.
+    looks.push(...(s.mode === 'ranked' ? refused : shunned).values());
     if (looks.length > 0) scheduleScan(s, Math.min(...looks) - now);
   }
 
@@ -1032,9 +1120,10 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
   /** Whom to pair with now, by the latest values. */
   function planFor(s: Session, now: number): PairingPlan {
     for (const [uid, until] of refused) if (until <= now) refused.delete(uid);
+    for (const [uid, until] of shunned) if (until <= now) shunned.delete(uid);
     const blocked = isRecord(s.blocks) ? s.blocks : {};
     const all = eligibleEntries(queueRead(s), { online: onlineUids(s), me, now, maxAgeMs: limits.queueMaxAgeMs })
-      .filter(({ uid }) => !Object.hasOwn(blocked, uid));
+      .filter(({ uid }) => !Object.hasOwn(blocked, uid) && !(s.mode === 'casual' && shunned.has(uid)));
     const others = all.filter(({ uid }) => !refused.has(uid));
     if (s.mode === 'ranked') {
       const { maxGap } = configOf(client).value.limits;
@@ -1258,6 +1347,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
         return;
       }
       const { opponent, ranked } = match;
+      if (ranked === null) lastCasual = { mid: found, opponent };
       const name = await readName(s, opponent);
       if (!live(s) || session !== s) return;
       s.stage = 'paired';

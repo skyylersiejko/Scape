@@ -5,11 +5,13 @@
 //
 // Taking over in the middle of a match must not look like leaving it: the opponent would see the
 // player go, and their countdown to a win would start. So the two tabs overlap for a moment:
-//   1. The new tab steals the lock. The browser tells the old one, which is covered at once and
-//      ends its search, while its connection is still open (cancelSearch): a pairing after the new
-//      tab has looked at active/{me} would never be opened, and the opponent would wait for nothing.
+//   1. The new tab steals the lock. The browser tells the old one, which is covered at once. It
+//      writes presence/{me} no more (presence.ts quiet): the rules want a gap between two writes
+//      there, and the new tab's first one comes next. And it ends its search, while its connection
+//      is still open (cancelSearch): a pairing after the new tab has looked at active/{me} would
+//      never be opened, and the opponent would wait for nothing.
 //   2. The new tab goes online and announces the player: in the match that active/{me} names, and
-//      in presence/{me}. Both tabs write the same rows, so nobody sees a difference.
+//      in presence/{me}. The old tab had the same rows online, so nobody sees a difference.
 //   3. It tells the old one that it has arrived.
 //   4. The old one waits until the server has its search out of the queue, has the server forget
 //      what it would do when this connection closes (mark the player offline), waits for the
@@ -330,8 +332,14 @@ export function createTabGuard(options: TabGuardOptions = {}): TabGuard {
   function lost(): void {
     marks.set(LEFT_KEY); // and so it stays when this tab is loaded again
     overdue = setTimeout(() => letGo(null), ARRIVAL_WAIT_MS);
+    quiet(tab);
     set('left');
     searchEnded = endSearch(tab);
+  }
+
+  /** The other tab writes the player's row from now on. The end of the search would set the status in it. */
+  function quiet(page: OnlineTab | null): void {
+    if (page) ownPresence(page.client)?.quiet();
   }
 
   /** Ends the page's search now, while its connection is open. A server that doesn't answer holds nothing up for long. */
@@ -424,6 +432,7 @@ export function createTabGuard(options: TabGuardOptions = {}): TabGuard {
       tab = session;
       if (state === 'left') {
         // It was taken over while it was still signing in.
+        quiet(session);
         searchEnded = endSearch(session);
         if (takenOver !== undefined) letGo(takenOver);
         await new Promise<never>(() => {});

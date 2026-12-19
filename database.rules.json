@@ -10,7 +10,7 @@
       "$uid": {
         ".read": "auth != null",
         ".write": "auth != null && auth.uid === $uid && newData.exists()",
-        ".validate": "newData.getPriority() === root.getPriority() && ((newData.hasChildren(['on', 'at', 'n']) && (newData.child('on').val() !== true || (newData.child('n').isString() && (newData.child('n').val().matches(/^Guest-[0-9]{1,6}$/) || newData.child('n').val() === root.child('profiles/' + $uid + '/n').val())) || (data.child('on').val() === true && newData.child('st').val() === data.child('st').val()))) || (newData.hasChildren() && !newData.hasChild('n') && !newData.hasChild('st') && newData.child('on').val() !== true))",
+        ".validate": "newData.getPriority() === root.getPriority() && ((newData.hasChildren(['on', 'at', 'n']) && (newData.child('on').val() !== true || (((newData.child('n').isString() && (newData.child('n').val().matches(/^Guest-[0-9]{1,6}$/) || newData.child('n').val() === root.child('profiles/' + $uid + '/n').val())) || (data.child('on').val() === true && newData.child('st').val() === data.child('st').val())) && newData.child('at').val() === now && (!data.exists() || (data.child('at').isNumber() && now - data.child('at').val() >= 2000))))) || (newData.hasChildren() && !newData.hasChild('n') && !newData.hasChild('st') && newData.child('on').val() !== true))",
         "on": {
           ".validate": "newData.getPriority() === root.getPriority() && newData.isBoolean()"
         },
@@ -36,7 +36,7 @@
         ],
         "$uid": {
           ".read": "auth != null && auth.uid === $uid",
-          ".write": "((auth != null && auth.uid === $uid && newData.exists() && !newData.hasChild('claim') && !data.hasChild('claim') && !root.child('active/' + $uid).exists() && newData.child('at').val() === now) || (auth != null && auth.uid === $uid && !newData.exists()) || (auth != null && !newData.exists() && root.child('presence/' + $uid + '/on').val() !== true && data.child('at').isNumber() && now - data.child('at').val() >= 120000) || (auth != null && !newData.exists() && data.child('at').isNumber() && now - data.child('at').val() >= 600000))",
+          ".write": "((auth != null && auth.uid === $uid && newData.exists() && !newData.hasChild('claim') && !data.hasChild('claim') && !root.child('active/' + $uid).exists() && newData.child('at').val() === now && newData.parent().parent().parent().child('rate/' + $uid + '/q/at').val() === now && root.child('rate/' + $uid + '/q/at').val() !== now) || (auth != null && auth.uid === $uid && !newData.exists()) || (auth != null && !newData.exists() && root.child('presence/' + $uid + '/on').val() !== true && data.child('at').isNumber() && now - data.child('at').val() >= 120000) || (auth != null && !newData.exists() && data.child('at').isNumber() && now - data.child('at').val() >= 600000))",
           ".validate": "newData.getPriority() === root.getPriority() && newData.hasChildren(['at', 'v'])",
           "at": {
             ".validate": "newData.getPriority() === root.getPriority() && newData.isNumber()"
@@ -387,7 +387,7 @@
     "active": {
       "$uid": {
         ".read": "auth != null && auth.uid === $uid",
-        ".write": "(((auth != null && !data.exists() && newData.isString() && newData.val().matches(/^[-0-9A-Za-z_]{20}$/) && !root.child('matches/' + newData.val() + '/meta').exists() && newData.parent().parent().child('matches/' + newData.val() + '/meta/a').val() === auth.uid && (newData.parent().parent().child('matches/' + newData.val() + '/meta/a').val() === $uid || newData.parent().parent().child('matches/' + newData.val() + '/meta/b').val() === $uid)) || (auth != null && data.exists() && !newData.exists() && data.isString() && data.val().matches(/^[-0-9A-Za-z_]{20}$/) && (auth.uid === $uid || root.child('matches/' + data.val() + '/meta/a').val() === auth.uid || root.child('matches/' + data.val() + '/meta/b').val() === auth.uid) && (!root.child('matches/' + data.val() + '/meta').exists() || newData.parent().parent().child('matches/' + data.val() + '/result/claim').exists() || newData.parent().parent().child('matches/' + data.val() + '/result/void').exists() || newData.parent().parent().child('matches/' + data.val() + '/result/dispute').exists()))) || (auth != null && !data.exists() && !newData.exists()))",
+        ".write": "(((auth != null && !data.exists() && newData.isString() && newData.val().matches(/^[-0-9A-Za-z_]{20}$/) && !root.child('matches/' + newData.val() + '/meta').exists() && newData.parent().parent().child('matches/' + newData.val() + '/meta/a').val() === auth.uid && (newData.parent().parent().child('matches/' + newData.val() + '/meta/a').val() === $uid || newData.parent().parent().child('matches/' + newData.val() + '/meta/b').val() === $uid)) || (auth != null && data.exists() && !newData.exists() && data.isString() && data.val().matches(/^[-0-9A-Za-z_]{20}$/) && (auth.uid === $uid || root.child('matches/' + data.val() + '/meta/a').val() === auth.uid || root.child('matches/' + data.val() + '/meta/b').val() === auth.uid) && ((root.child('matches/' + data.val() + '/meta/a').val() !== $uid && root.child('matches/' + data.val() + '/meta/b').val() !== $uid) || newData.parent().parent().child('matches/' + data.val() + '/result/claim').exists() || newData.parent().parent().child('matches/' + data.val() + '/result/void').exists() || newData.parent().parent().child('matches/' + data.val() + '/result/dispute').exists()))) || (auth != null && !data.exists() && !newData.exists()))",
         ".validate": "newData.getPriority() === root.getPriority() && newData.isString() && newData.val().matches(/^[-0-9A-Za-z_]{20}$/)"
       }
     },
@@ -629,6 +629,16 @@
     "rate": {
       "$uid": {
         ".read": "auth != null && auth.uid === $uid",
+        "q": {
+          ".write": "auth != null && auth.uid === $uid && newData.exists()",
+          ".validate": "newData.getPriority() === root.getPriority() && newData.hasChildren(['at']) && newData.child('at').val() === now && (!data.exists() || (data.child('at').isNumber() && now - data.child('at').val() >= 2000))",
+          "at": {
+            ".validate": "newData.getPriority() === root.getPriority() && newData.val() === now"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
         "$kind": {
           ".write": "auth != null && auth.uid === $uid && newData.exists() && $kind.matches(/^(chat|mchat|dm|fr|rep|blk|disp)$/)",
           ".validate": "newData.getPriority() === root.getPriority() && newData.hasChildren(['at', 'd', 'n']) && newData.child('at').val() === now && root.child('config/limits/' + $kind + 'Ms').isNumber() && root.child('config/limits/' + $kind + 'Day').isNumber() && newData.child('d').val() === ((now - now % 86400000) / 86400000) && newData.child('n').val() === ((data.child('d').val() === ((now - now % 86400000) / 86400000)) ? (data.child('n').val() + 1) : 1) && newData.child('n').val() <= root.child('config/limits/' + $kind + 'Day').val() && (!data.exists() || now - data.child('at').val() >= root.child('config/limits/' + $kind + 'Ms').val())",
