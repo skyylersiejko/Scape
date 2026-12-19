@@ -45,6 +45,30 @@ export interface LobbyPanel {
   mount(ctx: LobbyPanelContext): MountedItem;
 }
 
+/**
+ * A panel's item that is drawn from several things: by `draw` now, and again after a change of one of
+ * `sources`. Off screen that waits until it is on screen again.
+ */
+export function drawnFrom(
+  ctx: LobbyPanelContext,
+  el: HTMLElement,
+  sources: ReadonlyArray<{ subscribe(listener: () => void): () => void }>,
+  draw: () => void,
+): MountedItem {
+  let changed = true;
+  const update = () => {
+    if (!changed || !ctx.visible) return;
+    changed = false;
+    draw();
+  };
+  const offs = sources.map((source) => source.subscribe(() => {
+    changed = true;
+    update();
+  }));
+  update();
+  return { el, update, dispose: () => { for (const off of offs) off(); } };
+}
+
 /** The lobby's panels. With an empty list it does nothing and adds nothing to the page. */
 export class LobbyPanels {
   private readonly group = new ItemGroup('lobby panel');

@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ShellContext } from '../../src/main';
 import { LobbyScreen, type LobbyScreenOptions } from '../../src/screens/LobbyScreen';
-import { LobbyPanels, type LobbyPanel, type LobbyPanelContext, type LobbyPlace, type LobbySection } from '../../src/screens/lobby/panels';
+import { LobbyPanels, drawnFrom, type LobbyPanel, type LobbyPanelContext, type LobbyPlace, type LobbySection } from '../../src/screens/lobby/panels';
 import { FakeMatchmaker, fakeContext, fakeOnline, searching, snapshotOf, user } from '../screens/lobby-fakes';
 import { boom, count, probe, type ProbeHooks } from './probes';
 
@@ -167,5 +167,34 @@ describe('LobbyPanels.show', () => {
     panels.show(sections('chat', 'play'));
     expect(log).toEqual([]);
     panels.dispose();
+  });
+});
+
+describe('drawnFrom', () => {
+  it('draws now and after every change of a source; off screen not before it is on screen again; then no more', () => {
+    const listeners: Array<() => void> = [];
+    const source = { subscribe: (listener: () => void) => { listeners.push(listener); return () => void listeners.splice(listeners.indexOf(listener), 1); } };
+    /** Tells at once what it has, as the page's account does. */
+    const eager = { subscribe: (listener: () => void) => { listener(); return source.subscribe(listener); } };
+    const ctx = { visible: true };
+    let draws = 0;
+    const item = drawnFrom(ctx as LobbyPanelContext, document.createElement('p'), [source, eager], () => { draws += 1; });
+    expect([draws, listeners.length]).toEqual([1, 2]);
+    listeners[0]();
+    listeners[1]();
+    expect(draws).toBe(3);
+    item.update!(); // nothing has changed
+    expect(draws).toBe(3);
+    ctx.visible = false;
+    listeners[0]();
+    listeners[1]();
+    expect(draws).toBe(3);
+    ctx.visible = true;
+    item.update!();
+    expect(draws).toBe(4);
+    item.dispose();
+    expect(listeners).toEqual([]);
+    drawnFrom(ctx as LobbyPanelContext, document.createElement('p'), [source], () => { draws += 1; }); // one that says nothing yet
+    expect(draws).toBe(5);
   });
 });

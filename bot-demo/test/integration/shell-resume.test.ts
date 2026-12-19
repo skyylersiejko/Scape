@@ -138,7 +138,7 @@ describe('rejoin (main.ts)', () => {
   });
 
   it('the session starts the account and its achievements, and the resolver of an open ranked result after the look for the running match', () => {
-    expect(fakes.steps).toEqual(['account me1', 'achievements me1', 'look for the running match', 'resolver']);
+    expect(fakes.steps).toEqual(['account me1', 'achievements me1', 'look for the running match', 'resolver', 'account me1']); // the last for the match: the card back
     expect(fakes.resolvers).toHaveLength(1);
     const [{ client, options }] = fakes.resolvers;
     expect(client).toEqual({});

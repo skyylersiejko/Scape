@@ -90,15 +90,14 @@ describe.skipIf(!DB_HOST)(`the profile on the emulator (${PROJECT_ID})`, { timeo
       expect(data.games).toHaveLength(PROFILE_GAMES);
       expect(data.games.map(({ rating }) => rating)).toEqual(Array.from({ length: PROFILE_GAMES }, (_, i) => 1224 - i));
       expect([data.games[0].mid, data.games.some(({ mid }) => mid === LAST_KEY)]).toEqual([FIRST_KEY, false]);
-      expect('wallet' in data).toBe(false);
     }
     // The rules carry the index the query needs: no "Using an unspecified index" from the SDK.
     expect(warn.mock.calls.flat().join(' ')).not.toMatch(/unspecified index/i);
     warn.mockRestore();
   });
 
-  it('the own profile has the wallet; a player without rows is nobody; a removed username leaves the games', async () => {
-    expect((await readProfile(client('ann1'), 'ann1', true)).wallet).toEqual({ sp: 340, fw: 0 });
+  it('the own profile; a player without rows is nobody; a removed username leaves the games', async () => {
+    expect((await readProfile(client('ann1'), 'ann1', true)).profile?.name).toBe('Ann');
     expect(await readProfile(client('bob1'), 'zed9', false)).toMatchObject({ profile: null, rating: null, games: [], seen: null });
     await rest('profiles/ann1', 'DELETE');
     const unnamed = await readProfile(client('bob1'), 'ann1', false);

@@ -20,7 +20,7 @@ import { FakeMatchmaker, fakeContext } from './lobby-fakes';
 const EMAIL = 'fox@test.invalid';
 const PASSWORD = 'the right one';
 
-const GUEST: Account = { step: 'guest', username: null, picture: null, email: null, verified: false, inbox: 'checking', signedOut: false };
+const GUEST: Account = { step: 'guest', username: null, picture: null, skin: null, shownSkin: null, email: null, verified: false, inbox: 'checking', signedOut: false };
 const SIGNED_OUT: Account = { ...GUEST, signedOut: true };
 const NO_NAME: Account = { ...GUEST, step: 'username', email: EMAIL };
 const UNVERIFIED: Account = { ...GUEST, step: 'verify', email: EMAIL, username: 'Fox' };
@@ -64,6 +64,8 @@ class FakeAccount implements PageAccount {
   sendVerification = vi.fn<PageAccount['sendVerification']>(async () => {});
   checkVerified = vi.fn<PageAccount['checkVerified']>(async () => false);
   setPicture = vi.fn<PageAccount['setPicture']>(async () => {});
+  setSkin = vi.fn<PageAccount['setSkin']>(async () => {});
+  handInSkin = vi.fn<PageAccount['handInSkin']>(async () => {});
   signIn = vi.fn<PageAccount['signIn']>(async () => {});
   signOut = vi.fn<PageAccount['signOut']>(async () => {});
   forgotPassword = vi.fn<PageAccount['forgotPassword']>(async () => {});

@@ -22,6 +22,7 @@ export const HARMLESS = [
   ['row', '/presence/$uid: n', 'the row asks for it while it is online; offline, or when only `at` moves, it would refuse an armed onDisconnect (VERDICT-P1 A7)'],
   ['row', '/matches/$m/head: toAct', 'the two players of a match never change'],
   ['nested', '/mod/disputes/$k/x', 'the same player may write it right afterwards anyway'],
+  ['row', '/profiles/$uid: s', 'what was earned or bought stays so: no row of ach or shop is ever taken back'],
 ];
 
 /** Throws with every problem that is not on the list, and with every line of the list that is not needed. */
@@ -131,6 +132,7 @@ const withoutComments = (source) => source.replace(/\/\*[^]*?\*\//g, (c) => c.re
 
 /** The /config values that open a rule by being missing: [kind, value]. */
 function missingConfig(node) {
+  if (!['.read', '.write', '.validate'].some((kind) => typeof node[kind] === 'string' && find(parse(node[kind]), isConfig).length)) return [];
   const validate = parse(node['.validate'] ?? 'true');
   // A delete passes .write alone; a new value .validate too, by one of the ways that it allows.
   const ways = terms(validate).reduce((all, t) => all.flatMap((way) => either(t).map((o) => [...way, o.text])), [['newData.exists()']]);

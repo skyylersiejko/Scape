@@ -69,7 +69,7 @@ const pictured = (root: ParentNode) => $(root, '.pf-face .picture')?.dataset.pic
 /** Each game as "result | opponent | how | change | rating | when". */
 const rows = (root: ParentNode) => [...root.querySelectorAll('#pf-games tbody tr')].map((tr) =>
   ['.pf-result', '.pf-opponent', '.pf-why', '.pf-change', '.pf-after', 'time'].map((selector) => $(tr, selector)?.textContent).join(' | '));
-const reads = (page: FakePage) => page.log.filter((entry) => /^get (profiles|ratings|history|presence|wallet)\//.test(entry));
+const reads = (page: FakePage) => page.log.filter((entry) => /^get (profiles|ratings|history|presence)\//.test(entry));
 
 beforeEach(() => {
   vi.useFakeTimers({ now: NOON });
@@ -273,12 +273,36 @@ describe('the own profile', () => {
     const root = await open(page, 'me1');
     expect([shown(root, '#pf-name'), shown(root, '#pf-seen')]).toEqual(['Fox', 'Online now, in the lobby']);
     expect(stat(root, 'pf-rating')).toEqual(['Rating', '1480', 'Best: 1502']);
+    expect($(root, '#pf-skin')).toBeNull(); // on a page of its own there is no way to the maker
     $(root, '#btn-pf-account')!.click();
     expect(page.navigate).toHaveBeenCalledExactlyOnceWith({ name: 'account' });
     expect([shown(root, '#pf-sp-title'), shown(root, '#pf-sp-total'), shown(root, '#pf-sp-bonus'), shown(root, '#pf-sp-about')]).toEqual([
       'SP', '340 SP', 'First win today: +30 SP', 'Each ranked game gives 10 SP, and the first ranked win of the day 30 more.',
     ]);
-    expect(reads(page)).toContain('get wallet/me1');
+  });
+
+  it('the SP are those that are left, also right after a purchase', async () => {
+    const page = poster(server, 'me1', 'Fox');
+    server.put({ 'ratings/me1': RATING, 'wallet/me1': { sp: 340, fw: TODAY, m: MID(1) }, 'shop/me1': { bone: 200 } });
+    const root = await open(page, 'me1');
+    expect(shown(root, '#pf-sp-total')).toBe('140 SP');
+    const before = reads(page).length;
+    server.put({ 'shop/me1/ink': 120 });
+    await settle();
+    expect(shown(root, '#pf-sp-total')).toBe('20 SP');
+    server.put({ 'wallet/me1': { sp: 380, fw: TODAY, m: MID(2) } }); // a ranked game, just now
+    await settle();
+    expect(shown(root, '#pf-sp-total')).toBe('60 SP');
+    expect(reads(page)).toHaveLength(before);
+  });
+
+  it('a wallet that can\'t be read: no number, and nothing about the bonus', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const page = poster(server, 'me1', 'Fox');
+    server.put({ 'ratings/me1': RATING });
+    server.mayRead = (path) => !path.startsWith('wallet/');
+    const root = await open(page, 'me1');
+    expect([shown(root, '#pf-sp-total'), shown(root, '#pf-sp-bonus'), warn.mock.calls.length]).toEqual(['… SP', null, 1]);
   });
 
   it('the bonus collected: when it comes back; at that time it is there again by itself', async () => {

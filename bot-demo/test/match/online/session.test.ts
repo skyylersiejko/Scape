@@ -43,7 +43,8 @@ describe('opponentNameRead()', () => {
  * handshake; listeners never fire except .info/connected; writes resolve.
  * Counts connection holds and attached listeners.
  */
-function fakeDatabase(getDelayMs = 0) {
+function fakeDatabase(getDelayMs = 0, rule: (path: string, value: Record<string, unknown>) => boolean = () => true) {
+  const written: Array<[path: string, value: Record<string, unknown>]> = [];
   let holds = 0;
   let listening = 0;
   const listen = () => {
@@ -76,7 +77,10 @@ function fakeDatabase(getDelayMs = 0) {
     onChildAdded: () => listen(),
     onChildChanged: () => listen(),
     onChildRemoved: () => listen(),
-    set: async () => {},
+    set: async (ref: { path: string }, value: Record<string, unknown>) => {
+      written.push([ref.path, value]);
+      if (!rule(ref.path, value)) throw new Error('PERMISSION_DENIED: Permission denied');
+    },
     update: async () => {},
     remove: async () => {},
     onDisconnect: () => ({ set: async () => {}, cancel: async () => {} }),
@@ -94,12 +98,15 @@ function fakeDatabase(getDelayMs = 0) {
   return {
     client: { sdk: { database }, db: {} } as unknown as FirebaseClient,
     retain,
+    /** Every set(), also the refused ones. */
+    commits: () => written.filter(([path]) => path === `matches/${MID}/setup/c/${A}`).map(([, value]) => value),
     holds: () => holds,
     listening: () => listening,
   };
 }
 
-const joinable = (f: ReturnType<typeof fakeDatabase>) => new OnlineMatchSession({
+const joinable = (f: ReturnType<typeof fakeDatabase>, options: { skin?: string | null } = {}) => new OnlineMatchSession({
+  ...options,
   client: f.client,
   mid: MID,
   uid: A,
@@ -115,6 +122,40 @@ const joinable = (f: ReturnType<typeof fakeDatabase>) => new OnlineMatchSession(
 /** The promise's value, or 'pending' if it has not settled within `ms`. */
 const within = <T>(p: Promise<T>, ms: number): Promise<T | 'pending'> =>
   Promise.race([p, sleep(ms).then(() => 'pending' as const)]);
+
+describe('the card back', () => {
+  const ROW = { h: expect.stringMatching(/^[0-9a-f]{64}$/), at: { '.sv': 'timestamp' } };
+
+  it('goes into the commit; without one there is none', async () => {
+    for (const [skin, looks] of [['13469', { k: '13469' }], [null, {}], [undefined, {}]] as const) {
+      const f = fakeDatabase();
+      const s = joinable(f, { skin });
+      await s.start();
+      await sleep(20);
+      expect(f.commits()).toEqual([{ ...ROW, ...looks }]);
+      await s.dispose();
+    }
+  });
+
+  it('that the database refuses does not cost the match: the same commit goes again without it', async () => {
+    const f = fakeDatabase(0, (_path, value) => !('k' in value));
+    const s = joinable(f, { skin: '13463' });
+    await s.start();
+    await sleep(20);
+    const [first, second, ...more] = f.commits();
+    expect([first, second, more]).toEqual([{ ...ROW, k: '13463' }, ROW, []]);
+    expect(second.h).toBe(first.h);
+    await s.dispose();
+  });
+
+  it('of a player is the one in their commit; anything else there is the game\'s own', () => {
+    const s = unjoined();
+    const setup = s.setup() as { c?: Record<string, object> };
+    expect(s.skinOf(B)).toBeNull();
+    setup.c = { [A]: { h: 'x', at: 1, k: '13469' }, [B]: { h: 'x', at: 1, k: '<img src=x>' } };
+    expect([s.skinOf(A), s.skinOf(B), s.skinOf('')]).toEqual(['13469', null, null]);
+  });
+});
 
 describe('dispose() ends the session for whoever waits on it', () => {
   it('during the handshake: whenReady() resolves null, onChange fires once more, the hold and listeners are released', async () => {

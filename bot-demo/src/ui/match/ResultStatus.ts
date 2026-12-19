@@ -7,14 +7,16 @@
 // disputeWindowMs after it was claimed. Nobody has to stay for it, and the words say so.
 //
 // Rating and SP come once the result has been counted (result/applied): the change and the new
-// rating from history/{me}/{mid}, the SP from the wallet as it was before and as it is then. A
-// ranked match goes by the session's rankedResult (CONTRACT.md §6.12): it knows a ruling that names
-// a winner, and an apply this page gave up on for now ('later').
+// rating from history/{me}/{mid}, the SP from the wallet as it was before and as it is then, less
+// what the player has spent (shop/{me}). A ranked match goes by the session's rankedResult
+// (CONTRACT.md §6.12): it knows a ruling that names a winner, and an apply this page gave up on for
+// now ('later').
 import { WIN_CONDITION_LANDSCAPES } from '../../game/constants';
 import { nextFinalityAt, type RankedResult } from '../../match/online/result';
 import {
   historyRowPath,
   isRankedMeta,
+  shopPath,
   utcDay,
   walletPath,
   type ClaimWhy,
@@ -23,6 +25,7 @@ import {
   type Outcome,
   type WalletRow,
 } from '../../net/contract';
+import { leftOf, shopRowsOf } from '../../net/shop';
 import type { MatchChromeContext, MatchChromeItem, MountedItem } from '../../screens/match/chrome';
 import '../../styles/match-status.css';
 import { el } from '../dom';
@@ -85,12 +88,12 @@ export function mountResultStatus({ session, client, viewerUid }: Pick<MatchChro
 
   async function readGains(at: number, wallet: WalletRow): Promise<void> {
     try {
-      const game = await read<HistoryRow>(historyRowPath(viewerUid, session.mid));
+      const [game, bought] = await Promise.all([read<HistoryRow>(historyRowPath(viewerUid, session.mid)), read<unknown>(shopPath(viewerUid))]);
       if (!game || disposed) return;
       gains = {
         rating: game.r,
         change: game.d,
-        total: wallet.sp,
+        total: leftOf(wallet, shopRowsOf(bought)),
         sp: before === undefined ? null : wallet.sp - (before?.sp ?? 0),
         firstWin: before !== undefined && game.w && before?.fw !== utcDay(at),
       };

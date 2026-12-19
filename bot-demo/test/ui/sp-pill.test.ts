@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-// SP in the lobby (ui/SpPill.ts), with the real account.ts and config.ts on the fake database of
-// chat-fakes.ts: accounts only, "340 SP" in the bar, and on the Play tab the first-win bonus and
-// when it comes back, each from a listener on the same row, which the database sends once.
+// SP in the lobby (ui/SpPill.ts), with the real account.ts, shop.ts and config.ts on the fake database
+// of chat-fakes.ts: accounts only, "340 SP" in the bar, and on the Play tab the first-win bonus and
+// when it comes back, both from the page's one listener on the wallet.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { accountOf } from '../../src/net/account';
 import { DAY_MS, utcDay } from '../../src/net/contract';
@@ -70,7 +70,7 @@ describe('who sees it', () => {
     await settle();
     const { root } = await pill(page);
     expect(says(root)).toEqual(['340 SP', 'First win today: +30 SP']);
-    expect(listens(page)).toHaveLength(3);
+    expect(listens(page)).toHaveLength(2);
   });
 
   it('a guest: nothing, and nothing is read', async () => {
@@ -85,14 +85,38 @@ describe('who sees it', () => {
     server.put({ 'wallet/me1': { sp: 340, fw: TODAY - 1, m: MID } });
     const { root, update, dispose } = await pill(page);
     expect(says(root)).toEqual(['340 SP', 'First win today: +30 SP']);
-    const listening = ['listen wallet/me1', 'listen wallet/me1'];
-    expect(listens(page)).toEqual(listening);
+    expect(listens(page)).toEqual(['listen wallet/me1']);
     update(); // the lobby calls it on every change of the matchmaker, the connection, the list
     update();
-    expect(listens(page)).toEqual(listening);
-    expect(page.log.filter((entry) => entry.startsWith('get wallet'))).toEqual([]); // and no single read either
-    dispose();
-    expect(listens(page)).toEqual([...listening, 'off wallet/me1', 'off wallet/me1']);
+    expect(listens(page)).toEqual(['listen wallet/me1']);
+    dispose(); // the page goes on following its wallet, but what is gone is not drawn any more
+    server.put({ 'wallet/me1': { sp: 380, fw: TODAY, m: MID } });
+    await settle();
+    expect(says(root)).toEqual(['340 SP', 'First win today: +30 SP']);
+  });
+
+  it('what was spent is not there any more; until it is known how much, no number is shown', async () => {
+    const page = poster(server, 'me1', 'Fox');
+    server.put({ 'wallet/me1': { sp: 340, fw: TODAY, m: MID }, 'shop/me1': { bone: 200 } });
+    const shown: Array<string | null> = [];
+    const watch = new MutationObserver(() => shown.push(document.querySelector('#lobby-sp-pill')!.textContent));
+    watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+    const { root } = await pill(page);
+    expect(says(root)[0]).toBe('140 SP');
+    server.put({ 'shop/me1/ink': 100 });
+    await settle();
+    expect(says(root)[0]).toBe('40 SP');
+    watch.disconnect();
+    expect(shown).not.toContain('340 SP');
+  });
+
+  it('a guest who makes an account', async () => {
+    const page = guest(server, 'me1');
+    const { root } = await pill(page);
+    const { auth } = page.client.sdk;
+    await auth.linkWithCredential(page.client.auth.currentUser!, auth.EmailAuthProvider.credential('me1@test.invalid', 'a good one'));
+    await settle();
+    expect(says(root)).toEqual(['0 SP', 'First win today: +30 SP']);
   });
 
   it('an account without a wallet yet has 0 SP and the bonus ahead', async () => {
@@ -160,14 +184,17 @@ describe('the bonus', () => {
     server.put({ 'wallet/me1': { sp: 340, fw: TODAY, m: MID } });
     const { root } = await pill(page);
     expect(says(root)).toEqual(['340 SP', null]);
+    server.put({ 'config/sp': { game: 10, firstWin: 30 } });
+    await settle();
+    expect(says(root)[1]).toMatch(/^Bonus collected, back at /);
   });
 
-  it('a wallet that can\'t be read shows nothing, rather than a number that may be wrong', async () => {
+  it('a wallet that can\'t be read shows no number, rather than one that may be wrong', async () => {
     const page = poster(server, 'me1', 'Fox');
     server.mayRead = (path) => !path.startsWith('wallet/');
     const { root } = await pill(page);
-    expect(says(root)).toEqual([null, null]);
-    expect(console.warn).toHaveBeenCalledWith('[scape] SP: your wallet could not be read:', expect.anything());
+    expect(says(root)).toEqual(['… SP', null]);
+    expect(console.warn).toHaveBeenCalledWith('[scape] SP: wallet/me1 could not be read:', expect.anything());
   });
 
   it('a row that is not a wallet counts as none', async () => {

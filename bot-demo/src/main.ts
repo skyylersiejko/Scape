@@ -28,6 +28,7 @@ import { resolvePending, type PendingResolver } from './match/online/ranked';
 import { resumeActiveMatch, watchActiveMatch } from './match/online/resilience';
 import { startPresence, type PresenceHandle } from './net/presence';
 import { serverNow, watchServerTime } from './net/serverTime';
+import { keptSkin } from './net/skins';
 import { mountAchievementNotice } from './ui/AchievementNotice';
 
 // ── App shell: hash router ────────────────────────────────────────────────────
@@ -273,7 +274,7 @@ function createWillowScreen(): AppScreen {
   recordFeats(controller);
   return new BotGameScreen(user, (nav: string) => {
     if (nav === 'lobby') goStart();
-  }, { controller });
+  }, { controller, cardBacks: { mine: keptSkin().skin, theirs: null } });
 }
 
 /** `mid` null mounts the lobby, otherwise that match. */
@@ -309,8 +310,8 @@ function createOnlineScreen(session: OnlineSession, mid: string | null): AppScre
   const status = mid === null ? 'lobby' : 'match';
   if (session.presence.getStatus() !== status) void session.presence.setStatus(status);
   const { mm, ...ctx } = shellContext(session);
-  if (mid !== null) return new OnlineMatchScreen(ctx, mid, guestUser(), Object.values(matchChromeItems));
   const me = { client: session.client, uid: session.uid };
+  if (mid !== null) return new OnlineMatchScreen(ctx, mid, guestUser(), Object.values(matchChromeItems), accountOf(me).state);
   return new LobbyScreen(ctx, mm, {
     watchActiveMatch: (listener) => watchActiveMatch(me, listener, {
       onError: (error) => console.warn('[scape] lobby: could not read your active match:', error),

@@ -16,7 +16,6 @@ import {
   seenOf,
   type ProfileData,
 } from '../../src/net/profileData';
-import { walletOf } from '../../src/ui/SpPill';
 import { productionConfig } from '../../tools/config/lib/config.mjs';
 import { FakeServer, guest, settle, type FakePage } from './chat-fakes';
 
@@ -47,7 +46,7 @@ async function after<T>(promise: Promise<T>, ms = 1_000): Promise<T> {
   return value as T;
 }
 
-/** ann1 with a username, a rating, two games and a presence row; and me1's wallet. */
+/** ann1 with a username, a rating, two games, a presence row and a wallet. */
 function seedAnn(): void {
   server.put({
     'profiles/ann1': { n: 'Ann', k: 'ann', at: NOON - 30 * 24 * HOUR, i: 'c2' },
@@ -102,14 +101,6 @@ describe('rows as the profile reads them', () => {
     expect(seenOf({ on: 'true', at: '9', st: 'dancing', i: 'z9' })).toEqual({ online: false, at: null, status: null, picture: null });
     expect([seenOf(null), seenOf(true), seenOf([])]).toEqual([null, null, null]);
   });
-
-  it('a wallet: SP and the day of the last bonus, whole numbers from 0; anything else is none', () => {
-    expect(walletOf({ sp: 340, fw: 20_439, m: MID(1) })).toEqual({ sp: 340, fw: 20_439 });
-    expect(walletOf({ sp: 0, fw: 0 })).toEqual({ sp: 0, fw: 0 });
-    for (const raw of [null, 340, { sp: 340 }, { fw: 1 }, { sp: -10, fw: 0 }, { sp: 1.5, fw: 0 }, { sp: '340', fw: 0 }, { sp: 340, fw: -1 }]) {
-      expect([raw, walletOf(raw)]).toEqual([raw, null]);
-    }
-  });
 });
 
 describe('readProfile', () => {
@@ -133,18 +124,14 @@ describe('readProfile', () => {
       achievements: { win1: 5, giant: MID(1), days: { n: 2, d: 9 } },
       at: expect.any(Number), // when the answers came
     });
-    expect('wallet' in data).toBe(false); // another player's SP are not read
   });
 
-  it('the own profile has the wallet instead of the achievements, which the page has', async () => {
+  it('the own profile is read without the achievements, which the page has', async () => {
     seedAnn();
     const page = guest(server, 'ann1');
     const data = await after(readProfile(page.client, 'ann1', true));
-    expect(gets(page)).toContain('get wallet/ann1');
-    expect(data.wallet).toEqual({ sp: 340, fw: 20_439 });
-    expect([gets(page).length, 'achievements' in data]).toEqual([5, false]);
-    server.put({ 'wallet/ann1': null });
-    expect((await after(readProfile(page.client, 'ann1', true))).wallet).toBeNull();
+    expect(gets(page).filter((entry) => /ach|wallet/.test(entry))).toEqual([]);
+    expect([gets(page).length, 'achievements' in data, data.profile?.name]).toEqual([4, false, 'Ann']);
   });
 
   it('nobody: no profile, no rating, no games, never seen', async () => {
@@ -231,13 +218,12 @@ describe('the page\'s copy', () => {
     expect(profiles.peek('cat1')).toBeNull();
   });
 
-  it('only the page\'s own player has a wallet read', async () => {
+  it('knows which one is the page\'s own player', async () => {
     seedAnn();
     const page = guest(server, 'ann1');
-    const mine = await after(profilesOf(page.ctx).load('ann1'));
-    expect(mine.ok && mine.data.wallet).toEqual({ sp: 340, fw: 20_439 });
+    await after(profilesOf(page.ctx).load('ann1'));
     await after(profilesOf(page.ctx).load('bob1'));
-    expect(gets(page).filter((entry) => entry.startsWith('get wallet/'))).toEqual(['get wallet/ann1']);
+    expect(gets(page).filter((entry) => entry.startsWith('get ach/'))).toEqual(['get ach/bob1']);
   });
 
   it('a failed read keeps no copy: the next one reads again', async () => {

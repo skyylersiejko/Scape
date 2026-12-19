@@ -21,6 +21,7 @@ import {
   type GameQuestion, type SheetItemId, type SheetView,
 } from '../ui/CardActionSheet';
 import { RotateHint, lockZoom } from '../ui/RotateHint';
+import { skinUrl } from '../ui/skin';
 import '../styles/board.css';
 const BOT_SP_REWARD = 10;
 const BOT_WIN_LIMIT = 3;
@@ -97,6 +98,8 @@ export interface GameScreenOptions {
   online?: boolean;
   /** The opponent's display name online (their presence name). Shown as text only. */
   opponentName?: string;
+  /** The card backs (contract.ts SKIN_RE) of the viewer's deck and of the opponent's hand. None: the game's own. */
+  cardBacks?: { readonly mine: string | null; readonly theirs: string | null };
 }
 
 /**
@@ -122,6 +125,8 @@ export class GameScreen {
   private readonly viewerUid: string;
   /** What the other player is called: Willow, or online their display name. Not escaped. */
   private readonly opponentName: string;
+  /** The pictures for the viewer's deck and for the opponent's hand. */
+  private readonly cardBacks: { readonly mine: string; readonly theirs: string };
   private readonly unsubscribe: () => void;
   /** Online: repaints the countdown and claims the viewer's own timeouts. */
   private onlineTickId: ReturnType<typeof setInterval> | null = null;
@@ -243,6 +248,7 @@ export class GameScreen {
       this.ctl = local;
     }
     this.viewerUid = this.ctl.viewerUid;
+    this.cardBacks = { mine: skinUrl(opts.cardBacks?.mine ?? null), theirs: skinUrl(opts.cardBacks?.theirs ?? null) };
     this.opponentName = this.online ? opts.opponentName ?? 'Opponent' : BOT_USER.username;
     this.gameState = this.ctl.state;
     // A game handed over with both Ancients chosen (online: a rejoin) skips the picker.
@@ -1176,10 +1182,8 @@ export class GameScreen {
       .filter(id => ps.hand.some(c => c.id === id))
       .map(id => ps.hand.find(c => c.id === id)!);
 
-    // Opponent hand card backs — centered, using card-back logo
-    const cardBackUrl = `${import.meta.env.BASE_URL}cards/scape_back_logo.png`;
     const oppHandBacks = Array(opp.hand.length).fill(0).map(() =>
-      `<div class="card-back"><div class="card-back-inner"><img src="${cardBackUrl}" alt="?" onerror="this.outerHTML='?'" /></div></div>`
+      `<div class="card-back"><div class="card-back-inner"><img src="${this.cardBacks.theirs}" alt="?" onerror="this.outerHTML='?'" /></div></div>`
     ).join('');
 
     // Ritual zone partial match hints
@@ -1235,7 +1239,7 @@ export class GameScreen {
     };
     return {
       gs, ps, opp, isMyTurn, myHasP, oppLandscapes, oppBeings, myLandscapes, myBeings, myAttackers, pickingAttackers, isBlockStep,
-      maxLand, landThisTurn, orderedHand, cardBackUrl, oppHandBacks, partialRitualNames, ritualHintHtml, ritualZoneActive,
+      maxLand, landThisTurn, orderedHand, oppHandBacks, partialRitualNames, ritualHintHtml, ritualZoneActive,
       timerHtml, wpColor, myWpColor, cards, actionBar: this.buildActionBar(gs, isMyTurn, myHasP),
     };
   }
@@ -1244,7 +1248,7 @@ export class GameScreen {
   private phoneFrame(v: BoardView): string {
     const {
       gs, ps, opp, isMyTurn, myHasP, oppLandscapes, myLandscapes, myAttackers, pickingAttackers, isBlockStep, maxLand, landThisTurn,
-      orderedHand, cardBackUrl, oppHandBacks, partialRitualNames, ritualHintHtml, ritualZoneActive, timerHtml, wpColor, cards,
+      orderedHand, oppHandBacks, partialRitualNames, ritualHintHtml, ritualZoneActive, timerHtml, wpColor, cards,
     } = v;
     const ritualMaxLen = partialRitualNames.length > 0 ? '?' : '2';
 
@@ -1386,7 +1390,7 @@ export class GameScreen {
       <!-- Hand area -->
       <div class="hand-area" id="hand-area" data-drop="hand">
         <div class="deck-widget">
-          <img class="deck-widget-img" src="${cardBackUrl}" alt="Deck" />
+          <img class="deck-widget-img" src="${this.cardBacks.mine}" alt="Deck" />
           <span class="deck-widget-count">${ps.deck.length}</span>
         </div>
         <div class="hand-label">HAND (${orderedHand.length}) — drag to reorder · drag to zone to play · SPACE = pass priority</div>
@@ -1516,7 +1520,7 @@ export class GameScreen {
       <div class="hand-area" id="hand-area" data-drop="hand">
         <div class="deck-widget">
           <div class="deck-pile" title="Your deck">
-            <img class="deck-widget-img" src="${v.cardBackUrl}" alt="Deck" />
+            <img class="deck-widget-img" src="${this.cardBacks.mine}" alt="Deck" />
             <span class="deck-widget-count">${ps.deck.length}</span>
           </div>
           <div class="my-wp-circle" style="--wp-color:${v.myWpColor}" title="Your WP">

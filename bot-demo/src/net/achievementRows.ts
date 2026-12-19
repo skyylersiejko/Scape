@@ -5,12 +5,13 @@
 // browser's record (achievements.ts), which every screen shows. From then on it follows the player's
 // own rating and wallet and writes the rows that these prove. What a single ranked win proves it looks
 // up in that match, and only while one of those is left to unlock. What the record has and the database
-// lacks, from games against Willow or as a guest, it hands in. One set() per row, so that a refusal
-// holds up nothing else, and one try per row and page.
+// lacks, from games against Willow or as a guest, it hands in, and after it the guest's card back, whose
+// parts ask for these rows. One set() per row, so that a refusal holds up nothing else, and one try per
+// row and page.
 
 import type { OnlineContext } from '../main';
 import type { Uid } from '../game/actions/types';
-import { accountOf } from './account';
+import { accountOf, type PageAccount } from './account';
 import { achievementsOfPage, type Achievements } from './achievements';
 import { configOf } from './config';
 import {
@@ -99,9 +100,14 @@ export class AccountAchievements {
   private following = false;
   private stopped = false;
 
+  private readonly account: PageAccount;
+
   constructor(private readonly client: FirebaseClient, private readonly uid: Uid, private readonly record: Achievements) {
-    this.offs.push(accountOf({ client, uid }).subscribe(({ step }) => {
-      if (step !== 'loading' && step !== 'guest') this.follow();
+    this.account = accountOf({ client, uid });
+    this.offs.push(this.account.subscribe(({ step }) => {
+      if (step === 'loading' || step === 'guest') return;
+      this.follow();
+      this.soon();
     }));
   }
 
@@ -157,7 +163,7 @@ export class AccountAchievements {
     try {
       await this.work();
     } catch (error) {
-      console.warn('[scape] achievements: your rows could not be read:', error);
+      console.warn('[scape] achievements:', error);
     }
     this.working = false;
     if (this.again) this.soon();
@@ -176,9 +182,11 @@ export class AccountAchievements {
     }
     for (const [id, match] of this.proven(rows)) await this.add(rows, id, match);
     const { m } = this.rating ?? {};
-    if (m === undefined || m === this.looked) return;
-    for (const id of await this.provenBy(m, rows)) await this.add(rows, id, m);
-    this.looked = m;
+    if (m !== undefined && m !== this.looked) {
+      for (const id of await this.provenBy(m, rows)) await this.add(rows, id, m);
+      this.looked = m;
+    }
+    await this.account.handInSkin(rows);
   }
 
   /** Adds one row, unless it is there or was tried. `match` proves it, or else the server's time. */

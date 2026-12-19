@@ -1,6 +1,7 @@
-// The achievements as the player sees them: names, what to do for them, how far the player is, and
-// which one comes next. What proves each row is in docs/multiplayer/CONTRACT.md §4.15; what the
-// player has comes from net/achievements.ts (the record) and net/achievementRows.ts (the counts).
+// The achievements as the player sees them: names, what to do for them, how far the player is, which
+// one comes next, and which part of a card back each of them opens. What proves each row is in
+// docs/multiplayer/CONTRACT.md §4.15; what the player has comes from net/achievements.ts (the record)
+// and net/achievementRows.ts (the counts).
 
 import { BIG_COMBAT } from '../match/observe';
 import type { AchievementCounts } from '../net/achievementRows';
@@ -10,11 +11,14 @@ import {
   GIANT_GAIN,
   NIGHTS_NEEDED,
   RATED_ACHIEVEMENTS,
+  SKIN_LOCKS,
   type AchievementId,
   type ConfigElo,
+  type SkinLock,
 } from '../net/contract';
 import { pushIdTime } from '../net/pushId';
 import type { EmblemName } from './emblem';
+import { partName } from './skin';
 
 /** What progress is counted from. */
 export interface Standing {
@@ -78,6 +82,19 @@ export function isUnlocked({ rows }: Achievement, got: Got): boolean {
 }
 
 const timeOf = (proof: Proof): number => (typeof proof === 'number' ? proof : pushIdTime(proof));
+
+/** The part of a card back that it opens, "Pattern: Waves"; null for none. */
+export function partOf({ rows }: Achievement): string | null {
+  const lock = SKIN_LOCKS.find((lock) => 'rows' in lock && lock.rows[0] === rows[0]);
+  return lock ? partName(lock.part, lock.code) : null;
+}
+
+/** What opens these parts: "Complete a ritual and beat Willow to unlock this." Parts that are bought say nothing. */
+export function howToUnlock(locks: readonly SkinLock[]): string {
+  const hows = locks.flatMap((lock) => ('rows' in lock ? ACHIEVEMENTS.filter(({ rows }) => rows.includes(lock.rows[0])) : []))
+    .map(({ how }, i) => (i === 0 ? how[0] : how[0].toLowerCase()) + how.slice(1, -1));
+  return `${hows.join(' and ')} to unlock this.`;
+}
 
 /** When it was unlocked, with the last of its rows; null while it isn't. */
 export function unlockedAt(achievement: Achievement, got: Got): number | null {

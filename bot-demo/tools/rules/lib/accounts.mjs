@@ -1,6 +1,7 @@
 // Who a player is: usernames/{key}, profiles/{uid} and em/{ekey}.
-// CONTRACT.md §4.11. The name in presence/{uid} is in lobby.mjs.
+// CONTRACT.md §4.11. The name in presence/{uid} is in lobby.mjs, the check of a card back in skins.mjs.
 import { ACCOUNT, AUTH, EKEY, EMAIL_PLAIN, FOLD, NR, OTHER_FALSE, VERIFIED, and, formatCheck, re, tern } from './expr.mjs';
+import { skinCheck } from './skins.mjs';
 
 /** usernames/{key} = uid, or '-' for a reserved name. Claimed once, together with the profile; never given back. */
 export function usernamesRules(p) {
@@ -21,7 +22,7 @@ export function usernamesRules(p) {
   };
 }
 
-/** profiles/{uid} = {n, k, at, i?}. The owner may change the picture i; the name n, its key k and at keep their first value. */
+/** profiles/{uid} = {n, k, at, i?, s?}. The owner may change the picture i and the card back s; the name n, its key k and at keep their first value. */
 export function profilesRules(p) {
   const ROW = 'newData.parent()'; // the profile, seen from one of its fields
   const kept = (check) => ({ '.validate': tern('data.exists()', 'newData.val() === data.val()', check) });
@@ -34,6 +35,7 @@ export function profilesRules(p) {
       k: kept(and('newData.isString()', `${NR(3)}.child('usernames/' + newData.val()).val() === $uid`)),
       at: kept('newData.val() === now'),
       i: { '.validate': formatCheck(p.re.picture) },
+      s: { '.validate': skinCheck(p) },
       $other: OTHER_FALSE,
     },
   };

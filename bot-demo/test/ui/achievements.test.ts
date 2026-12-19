@@ -1,11 +1,12 @@
 // The list of achievements (ui/achievements.ts): that it has every row of the contract once, what is
-// unlocked and since when, how far the player is, which three are the hardest, and what comes next.
+// unlocked and since when, how far the player is, which three are the hardest, what comes next, and
+// which part of a card back each opens.
 import { describe, expect, it } from 'vitest';
 import type { AchievementCounts } from '../../src/net/achievementRows';
 import type { AchievementRecord } from '../../src/net/achievements';
-import { ACHIEVEMENT_IDS, ANCIENT_IDS, RATED_ACHIEVEMENTS, REPORTED_ACHIEVEMENTS, type ConfigElo } from '../../src/net/contract';
+import { ACHIEVEMENT_IDS, ANCIENT_IDS, RATED_ACHIEVEMENTS, REPORTED_ACHIEVEMENTS, SKIN_LOCKS, locksOf, type ConfigElo } from '../../src/net/contract';
 import { pushIdTime } from '../../src/net/pushId';
-import { ACHIEVEMENTS, bestOf, isUnlocked, nextOf, progressOf, unlockedAt, unlockedBy, type Standing } from '../../src/ui/achievements';
+import { ACHIEVEMENTS, bestOf, howToUnlock, isUnlocked, nextOf, partOf, progressOf, unlockedAt, unlockedBy, type Standing } from '../../src/ui/achievements';
 
 /** Two match ids, the second from a later match. */
 const MIDS = ['-OdAz---aaaaaaaaaaaa', '-OdB9---aaaaaaaaaaaa'];
@@ -117,5 +118,20 @@ describe('what comes next', () => {
 
   it('nothing once everything is unlocked', () => {
     expect(nextOf(standing({ got: Object.fromEntries(ACHIEVEMENT_IDS.map((id) => [id, 5])) }), true)).toBeNull();
+  });
+});
+
+describe('what they open of a card back', () => {
+  it('every part that is earned opens with exactly one achievement, the one that names it', () => {
+    const opening = ACHIEVEMENTS.filter((achievement) => partOf(achievement) !== null);
+    const earned = SKIN_LOCKS.flatMap((lock) => ('rows' in lock ? [[...lock.rows]] : []));
+    expect(opening.map(({ rows }) => [...rows]).sort()).toEqual(earned.sort());
+    expect([partOf(named("Willow's teacher")), partOf(named('Imagination')), partOf(named('Five roads')), partOf(named('First blood'))])
+      .toEqual(['Pattern: Waves', 'Color: Violet', 'Emblem: Eye', null]);
+  });
+
+  it('one sentence says how to open one or more of them', () => {
+    expect(howToUnlock(locksOf('001f7'))).toBe('Win a ranked game with each of the five Ancients to unlock this.');
+    expect(howToUnlock(locksOf('381fb'))).toBe('Complete a ritual and finish your placement games and win with 1 WP left to unlock this.');
   });
 });

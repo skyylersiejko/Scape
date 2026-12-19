@@ -6,7 +6,7 @@ Protocol version 2. Version 1 is of Thu 3 Dec 2026 (the `contract` agent, Phase 
 |---|---|
 | Code | `bot-demo/src/net/contract.ts` (paths, keys, shapes, limits, update builders), `bot-demo/src/net/elo.ts` (the Elo table, a pairing's stakes), `bot-demo/src/game/actions/parse.ts` (action validation and encoding), `bot-demo/tools/config/` (the values of `/config`) |
 | Chat, friends, moderation | `docs/multiplayer/SOCIAL.md` and `bot-demo/src/net/social-contract.ts`: rate stamps, the three chats, friends, blocks, reports, mutes, ranked bans and the moderation log |
-| Tests | `bot-demo/test/contract/` (the doc-sync test keeps the four machine-readable tables below equal to the code) |
+| Tests | `bot-demo/test/contract/` (the doc-sync test keeps the five machine-readable tables below equal to the code) |
 | Rules evidence | The two rules spikes, run on the RTDB emulator: `bot-demo/tools/rules/spike/VERDICT.md` (Phase 0: GO, every check passed) and `bot-demo/tools/rules/spike-p1/VERDICT-P1.md` (Phase 1) |
 | Rules | `database.rules.json`, generated from `contract.ts` by `bot-demo/tools/rules/`, tested in `bot-demo/test/rules/`. What each rule must do stands in §4 here and in §4 of `SOCIAL.md`; the README (`bot-demo/tools/rules/README.md`) says how the file is built, checked and tested. |
 | State of version 2 | `contract.ts`, `elo.ts` and `tools/config` have all of it. All of its rules are in use and tested: the head (§4.7), accounts (§4.11), ranked play (§4.12), disputes and rulings (§4.13), chat, friends and moderation (`SOCIAL.md`). The engine, the replay and both clients follow the turn window (§6.8). The clients of accounts, chat, friends, ranked play (queue, pairing, apply, ok, disputes, the pending lock), moderation and the admins' desk for disputes and rulings (`src/admin/disputes`, `src/net/disputes.ts`) are built. |
@@ -64,6 +64,7 @@ Both spikes ran on the emulator only; production behaviour is an open risk (§12
 | Email for an inbox | Lowercased, ASCII letters, digits, `.`, `_` and `-`, then `@` and a domain (`PLAIN_EMAIL_RE`, `isPlainEmail(email)`). Everything else is refused: a `+`, but also an apostrophe or a letter outside a–z. Tell the player that the address has a character we can't use. | rules on `em/$ekey` |
 | Inbox key | `emailKey(email)`: lowercase; `googlemail.com` becomes `gmail.com`, where the dots of the name are dropped; every `.` that is left becomes `,`, because a key can't hold a dot (`EMAIL_KEY_RE`). `A.Lice@googlemail.com` gives `alice@gmail,com`. The same operations as the rules' `EKEY` (§4.11). | rules on `em/$ekey` |
 | Picture | Two characters (`PICTURE_RE`, `isPicture(v)`): which being, `a` … `f`, then which frame, `0` … `6` (`src/ui/portrait.ts`). Every picture is everybody's. A player without one is shown the picture that follows from the uid (`pictureOf`). | rules on `profiles/{uid}/i` and `presence/{uid}/i` |
+| Card back | Five characters (`SKIN_RE`, `isSkin(v)`; `src/ui/skin.ts`): the pattern, `0` … `9`; the colors of the ground, of the pattern and of the frame, each `0` … `9` or `a` … `h`; the emblem, `0` (none) … `9` or `a` … `d`. Most parts are everybody's, the others have to be earned or bought (§4.16). No card back means the game's own. | rules on `profiles/{uid}/s` and `setup/c/{uid}/k` |
 | Season key | `S` and 1–4 digits (`SEASON_KEY_RE`), never a bare number (fact 5). | rules on `lb/$s` |
 | Elo row key | `r00` … `r32` (`ELO_ROW_RE`). | rules on `meta/qa` and `meta/qb`, before any lookup (fact 13) |
 | Dispute record key | `{mid}_{uid}` (`DISPUTE_RECORD_KEY_RE`, `disputeRecordKey(mid, uid)`). One flat list, so one query finds the newest. | rules on `mod/disputes/$k` |
@@ -147,7 +148,8 @@ Invariants (tested for the production, test and two-browser values): `turnMs = t
 | `MATCH_ACHIEVEMENTS` | `first`, `giant`, `imagine`, `nest_of_swarm`, `misty_isle`, `smoldering_volcano`, `cavern_of_the_see`, `field_of_imagination` |
 | `REPORTED_ACHIEVEMENTS` | `willow`, `teacher`, `ritual`, `above`, `times`, `thread`, `untouched` |
 | `ACHIEVEMENT_IDS` | `first`, `win1`, `win10`, `win50`, `run3`, `run5`, `settled`, `expert`, `master`, `nights`, `giant`, `imagine`, `nest_of_swarm`, `misty_isle`, `smoldering_volcano`, `cavern_of_the_see`, `field_of_imagination`, `willow`, `teacher`, `ritual`, `above`, `times`, `thread`, `untouched` |
-| `TOP_LEVEL_NAMES` | `presence`, `mm`, `matches`, `active`, `usernames`, `profiles`, `em`, `ratings`, `history`, `lb`, `wallet`, `rk`, `ach`, `rate`, `chat`, `mchat`, `dm`, `friends`, `freq`, `blocks`, `prefs`, `mod`, `admins`, `mods`, `config` |
+| `SHOP_ITEMS` | `bone`, `ink` |
+| `TOP_LEVEL_NAMES` | `presence`, `mm`, `matches`, `active`, `usernames`, `profiles`, `em`, `ratings`, `history`, `lb`, `wallet`, `rk`, `ach`, `shop`, `rate`, `chat`, `mchat`, `dm`, `friends`, `freq`, `blocks`, `prefs`, `mod`, `admins`, `mods`, `config` |
 <!-- contract-vocab:end -->
 
 The vocabularies of chat, friends and moderation (`RATE_KINDS`, `EMOTES`, `REPORT_KINDS`, `MOD_ACTS`, …) are in `docs/multiplayer/SOCIAL.md`.
@@ -168,7 +170,7 @@ All paths are from the database root. **NR** means the database as it will be af
 | `matches/{mid}` | `matchPath(mid)` | the match | (read root for participants and admins) |
 | `matches/{mid}/meta` | `metaPath(mid)` | `{a, b, mode, v, at}`; ranked: also `{ra, rb, ga, gb, qa, qb, sa, sb, pl}` | `a`, once, in the pairing update |
 | `matches/{mid}/setup` | `setupPath(mid)` | `{c, r, anc}` | (container) |
-| `matches/{mid}/setup/c/{uid}` | `commitPath(mid, uid)` | `{h, at}` | the owner, once |
+| `matches/{mid}/setup/c/{uid}` | `commitPath(mid, uid)` | `{h, at, k?}` | the owner, once |
 | `matches/{mid}/setup/r/{uid}` | `revealPath(mid, uid)` | `{s, at}` | the owner, once, after both commits |
 | `matches/{mid}/setup/anc/{uid}` | `pickPath(mid, uid)` | `{d, at}` | the owner, once, after both reveals |
 | `matches/{mid}/head` | `headPath(mid)` | `{seq, by, at, toAct, h, na, nb, ws}` | the start marker, then every move (§4.7) |
@@ -183,7 +185,7 @@ All paths are from the database root. **NR** means the database as it will be af
 | `matches/{mid}/result/applied` | `appliedPath(mid)` | `{w, da, db, by, at}` | ranked: a participant or an admin, once, in the apply (§6.12) |
 | `matches/{mid}/result/ruling` | `rulingPath(mid)` | `{w, by, at, note?, log}` | ranked: an admin, once, after a no contest |
 | `usernames/{key}` | `usernamePath(key)` | uid, or `-` for a reserved name | an account, once, with its profile; `key = usernameKey(name)` |
-| `profiles/{uid}` | `profilePath(uid)` | `{n, k, at, i?}` | the account, once, with its username; later only `i` |
+| `profiles/{uid}` | `profilePath(uid)` | `{n, k, at, i?, s?}` | the account, once, with its username; later only `i` and `s` |
 | `em/{ekey}` | `inboxPath(ekey)` | uid | a verified account, once; `ekey = emailKey(its email)` |
 | `ratings/{uid}` | `ratingPath(uid)` | `{r, g, w, l, st, bs, best, dd, dn, at, m?}` | the owner, once, with the first values; then only the apply |
 | `history/{uid}` | `historyPath(uid)` | the player's ranked games | (container) |
@@ -199,6 +201,8 @@ All paths are from the database root. **NR** means the database as it will be af
 | `ach/{uid}` | `achievementsPath(uid)` | what the player has unlocked | (container) |
 | `ach/{uid}/{id}` | `achievementPath(uid, id)` | number, or mid | the account, once each (§4.15) |
 | `ach/{uid}/days` | `winDaysPath(uid)` | `{n, d}` | the account, once for each day with a ranked win |
+| `shop/{uid}` | `shopPath(uid)` | what the player has bought with SP | (container) |
+| `shop/{uid}/{item}` | `shopItemPath(uid, item)` | number | the account, once each (§4.16) |
 | `mod/disputes/{mid}_{uid}` | `disputeRecordPath(mid, uid)` | `{m, u, k, why, seq, at}` | the disputer, once (§4.13) |
 | `mod/disputes/{mid}_{uid}/x` | `disputeDiagnosticsPath(mid, uid)` | `{v, hp?, hx?, d?, ua?, cv?}` | the disputer, once, after the record |
 | `mod/disputes/{mid}_{uid}/rv` | `disputeReviewPath(mid, uid)` | `{by, r, at, note?, log}` | an admin, once |
@@ -286,7 +290,7 @@ A mid string, for casual and ranked matches alike.
 
 All three are written by the owner (`auth.uid === $uid`), who must be a participant, exactly once, while root `matches/{mid}/result` does not exist; `at === now`; no other children; never deleted.
 
-- `c/{uid}` = `{h, at}`: `h` matches `/^[0-9a-f]{64}$/`.
+- `c/{uid}` = `{h, at, k?}`: `h` matches `/^[0-9a-f]{64}$/`; `k` is the player's card back in this match, checked as §4.16 says, or left out for the game's own.
 - `r/{uid}` = `{s, at}`: allowed only once root `c/{a}` and `c/{b}` both exist; `s` matches `/^[0-9a-f]{64}$/`. The rules cannot hash; peers check `sha256(s) === h` (§6.4).
 - `anc/{uid}` = `{d, at}`: allowed only once root `r/{a}` and `r/{b}` both exist; `d` is one of `ANCIENT_IDS` (an `===` chain or a whitelist regex).
 
@@ -377,7 +381,7 @@ Signed in means any user, guests included. A single read is one key, never the l
 - `active/{uid}`, `rk/pend/{uid}`: the owner.
 - `matches/{mid}` and everything under it: the two participants, and admins, who replay disputed games.
 - `usernames/{key}`, `profiles/{uid}`, `ratings/{uid}`, `wallet/{uid}`: signed in, single reads. Either player needs both players' rows to build an apply.
-- `ach/{uid}`: signed in, the whole node of one player.
+- `ach/{uid}`: signed in, the whole node of one player. `shop/{uid}`: the owner.
 - `em/{ekey}`: only the account that claimed it, so nobody can probe for addresses.
 - `history/{uid}`: signed in, as `orderByChild('at').limitToLast(n)`, `n ≤ HISTORY_QUERY_MAX` (50) (`.indexOn: ["at"]`), and single rows.
 - `lb/{season}`: signed in, as `orderByChild('r').limitToLast(n)`, `n ≤ LB_QUERY_MAX` (100) (`.indexOn: ["r"]`). The highest rating comes last.
@@ -406,10 +410,10 @@ The rules know who is asking from the token and a few nodes. They use these name
 - **Claim, once:** `ACCOUNT`; `!data.exists()`; the value is `auth.uid`; `$key` has the username key format and does not begin with `guest`; NR `profiles/{auth.uid}/k === $key`; root `profiles/{auth.uid}` does not exist, so an account has one username and keeps it.
 - Never edited or deleted by a client. The reserved names are written before the launch (§4.14); releasing a name is console work.
 
-**`profiles/{uid}`** = `{n, k, at, i?}`: the username as typed, its key, when it was claimed, and the picture. A guest's picture is in its presence row only; `claimUsernameUpdate()` takes it into the profile.
+**`profiles/{uid}`** = `{n, k, at, i?, s?}`: the username as typed, its key, when it was claimed, the picture and the card back. A guest's picture is in its presence row only; `claimUsernameUpdate()` takes it into the profile.
 
 - **Create:** `auth.uid === $uid`; `ACCOUNT`; `n` has the username format and folds to `k`; NR `usernames/{k} === $uid`; `at === now`. Both nodes come in one update, `claimUsernameUpdate()`.
-- **Afterwards** `n`, `k` and `at` never change. The owner may write `i`, then shows it in presence too (§4.1).
+- **Afterwards** `n`, `k` and `at` never change. The owner may write `i`, then shows it in presence too (§4.1), and `s`, the card back (§4.16).
 - **Write presence with the new name only after the claim has succeeded** (§4.1).
 - An account may choose its username before it verifies its email.
 - **The sign-in belongs to the browser.** When one tab signs in or out, the player of every other tab changes with it, and so does the user of their open connections. A page whose player was changed goes offline before the database uses the new token, so that everything it has armed fires as the old player, and loads again (`src/net/auth.ts`, `playerChanged`). For that, `ensureGuest()` comes before anything that uses the database.
@@ -530,6 +534,8 @@ A dispute (§4.9) stops the match. Its **record** puts it on the admins' list.
 | `limits/dispDay` | 20 | 3 | rules, clients | Records of casual disputes per UTC day. |
 | `sp/game` | 10 | 10 | rules, clients | SP for an applied ranked game, won or lost. |
 | `sp/firstWin` | 30 | 30 | rules, clients | SP on top for the first ranked win of the UTC day. |
+| `shop/bone` | 200 | 200 | rules, clients | What the card back color "bone" costs, in SP (§4.16). |
+| `shop/ink` | 200 | 200 | rules, clients | What the card back color "ink" costs, in SP. |
 <!-- contract-config:end -->
 
 - **`elo/rows`**, the Elo table: 33 rows `r00` … `r32`, each `{lo, hi, g}`. With `k` from -16 to 16, row `r{k + 16}` holds every difference `D` (the winner's rating minus the loser's) with `25k - 12 <= D < 25k + 13`; the first and last row are open to ±1,000,000,000. The winner gains `g = round(32 × (1 - 1 / (1 + 10^(-25k / 400))))`: 16 between equals, 29 for the greatest upset, 3 for the surest win. What one side gains by winning and the other by winning always add up to 32. `eloRows(K)` of `elo.ts` makes the table; `stakeFor(rows, d)` and `rankedStakes(rows, ra, rb)` look it up. It is read at pairing only (§4.4), so it can change at any time.
@@ -561,6 +567,44 @@ A dispute (§4.9) stops the match. Its **record** puts it on the admins' list.
 Guests have no rows. Their client keeps what they unlock on the device (§9) and hands it in once there is an account.
 
 **The client** (`src/net/achievementRows.ts`, one for each page) reads `ach/{me}` once, then listens to `ratings/{me}` and `wallet/{me}` and, one second after a change, writes the rows that are proven and not there. One `set()` each, so that one refusal holds up nothing else, and one try each until the page is loaded again. The proofs of a match are looked up for the last applied one only (`ratings/{me}/m`), and only while one of those rows is missing. What happens in a game is watched by `src/match/observe.ts`, against Willow and online alike.
+
+### 4.16 Card backs and the shop: `profiles/{uid}/s`, `setup/c/{uid}/k`, `shop/{uid}`
+
+A player can make a card back of its own (§2). `SKIN_LOCKS` lists the parts that are not everybody's, each with what opens it: all of these rows of `ach/{uid}` (§4.15), or one item of the shop. `locksOf(skin)` gives the locks on the parts that a card back uses; a color counts as ground, as pattern and as frame (`SKIN_PLACES`).
+
+<!-- contract-skins:begin -->
+| Part | What it is | Opens with |
+|---|---|---|
+| pattern `3` | Dots | `ritual` |
+| pattern `4` | Waves | `teacher` |
+| pattern `6` | Zigzag | `run5` |
+| pattern `7` | Rings | `times` |
+| pattern `9` | Stars | `run3` |
+| color `2` | Violet | `imagine` |
+| color `8` | Moss | `settled` |
+| color `a` | Gold | `expert` |
+| color `g` | Bone | `shop/{uid}/bone` |
+| color `h` | Ink | `shop/{uid}/ink` |
+| emblem `1` | Leaf | `first` |
+| emblem `3` | Bug | `willow` |
+| emblem `5` | Wing | `above` |
+| emblem `7` | Eye | `nest_of_swarm`, `misty_isle`, `smoldering_volcano`, `cavern_of_the_see`, `field_of_imagination` |
+| emblem `a` | Flame | `giant` |
+| emblem `b` | Drop | `thread` |
+| emblem `c` | Moon | `nights` |
+| emblem `d` | Gem | `master` |
+<!-- contract-skins:end -->
+
+- **The check** is the same in the profile and in a match: the format, and every row that `locksOf()` of this card back asks for, in root `ach/{$uid}` or root `shop/{$uid}`, so a row that comes in the same update is too late. Those rows never go away, so a card back that was allowed stays allowed. A guest has no rows: free parts only.
+- **In the profile,** `s`: the owner writes, changes and deletes it at will.
+- **In a match,** `k` comes with the commit (§4.5) or not at all, so it can't change under way, and it need not equal the profile's `s`. The opponent's client draws it on that player's hand. It is looks only: no part of the start state, of the log or of any digest. A client draws the game's own back for one that is missing or that it doesn't know, and sends a commit that was refused with a `k` once more without it, because looks must never cost a match.
+
+**`shop/{uid}/{item}`** = the price paid: what SP buy (`SHOP_ITEMS`), once each.
+
+- **Write:** `auth.uid === $uid`; `ACCOUNT`; `!data.exists()`; `$item` is one of `SHOP_ITEMS`; the value is a number and equals `config/shop/{item}`; and all items together, NR, cost at most root `wallet/{uid}/sp`. Never changed or deleted by a client. An item without a price is not for sale.
+- **The wallet stays as it is:** its `sp` is everything the player ever earned, and what is left to spend is that minus the sum of `shop/{uid}`. So a purchase can't get in the way of an apply (§4.12), and a price that changes later changes no purchase.
+
+**The client.** `src/net/account.ts` has the player's card back: the profile's `s`, or this browser's copy (§9) for a guest and wherever the database doesn't answer. What it sends into a match leaves out one that asks for rows while there is no account with them, and the lobby's maker says so. A card back that a guest made goes into the profile of the account they make, once `ach/{me}` has the rows it asks for (`handInSkin()`, called by the writer of those rows, §4.15); it never takes the place of one that the account has. `src/net/shop.ts`, one for each page, listens to `wallet/{me}` and `shop/{me}` as soon as there is an account, and gives every screen the SP that are left.
 
 ## 5. Action vocabulary and encoding
 
@@ -856,12 +900,13 @@ All of these belong to protocol version 1: every v1 client decides winners this 
 - `SECRET_AT_STORAGE_PREFIX + mid` (`storage.ts`): the `meta/at` of the match that secret was made for, written and deleted with it. A secret without it, or with another match's, is never committed (§6.4 step 1); once committed, the secret is checked against the commit alone.
 - `DEBUG_STORAGE_PREFIX + mid`: a JSON debug log saved when a match ends as no contest; the newest `DEBUG_LOGS_KEPT` (5) are kept. Fields: `v` (PROTOCOL_VERSION), `mid`, `me`, `savedAt` (local ms), `why`, `seq`, `meta`, `setup`, `head`, `actions` (raw, as read), `presence`, `result`, `digests` (this client's digest per seq), `userAgent`. Also logged with `console.warn('[scape] no contest', …)`. The log stays on the device. What an admin sees of a dispute is its record and the match itself (§4.13); a record that could not be written is written at the next start, from this log.
 - `DEVICE_ACHIEVEMENTS_KEY` (`src/net/achievements.ts`): the player's achievements as every screen shows them, `{of, got, willow, combat}`. `got` holds the id of each unlocked one with its proof, as in `ach/{uid}` (§4.15); `willow` counts the games won against Willow, and `combat` is the most damage in one combat. `of` is the account it belongs to, null for a guest: the rows of an account are copied in when it is opened here, what the record has and the database lacks is handed in, and what another account left here goes. Emptied by Sign out and by going on as a guest.
+- `DEVICE_SKIN_KEY` (`src/net/skins.ts`): the card back (§4.16) of whoever plays in this browser, `{of, skin}`, so that every game has it, also one against Willow without a connection. `of` is the account whose profile this is a copy of, null for what a guest has made; `skin` is null for the game's own. Emptied as the achievements are.
 
 ## 10. What this guarantees, honestly
 
 **The rules guarantee, in every match:** who wrote each record (`by === auth.uid`, participants only); consent to pairing (both queued, unclaimed, online, neither blocking the other; one active match each); that no match takes an id under which either of its players has a history row or a dispute record; write-once move order (seq + 1, action and head in one update, frozen once any result exists); turn ownership (only `toAct`, except concede, timeouts after `turnMs` or `windowMs` and abandon after `abandonMs`); at most `maxActsPerPlayer` actions each; server-time stamps and every deadline; that a game-over claim arrives only with its ending move, and that a forfeit claim really timed out; that a result becomes final only through a forfeit they checked, a concede, the opponent's consent or `disputeWindowMs` without a dispute, and then stays final; sizes and shapes of every write.
 
-**And in ranked play:** that only an account with a verified inbox of its own plays; that the ratings and stakes of a pairing are the true ones, and the caps hold; that ratings, history, SP, pair counts and the board change exactly once for each final match, by exactly the table's amounts, with placement and the floor applied; that every disputed game is recorded and counted; that every ruling, review and changed count leaves a log entry nobody can edit; that an admin who plays names no winner of its own match, rules on no dispute it raised itself, and lowers its own count only by ruling on such a match; that an achievement shown by ratings, days or a match was earned; and that no client can make anyone an admin.
+**And in ranked play:** that only an account with a verified inbox of its own plays; that the ratings and stakes of a pairing are the true ones, and the caps hold; that ratings, history, SP, pair counts and the board change exactly once for each final match, by exactly the table's amounts, with placement and the floor applied; that every disputed game is recorded and counted; that every ruling, review and changed count leaves a log entry nobody can edit; that an admin who plays names no winner of its own match, rules on no dispute it raised itself, and lowers its own count only by ruling on such a match; that an achievement shown by ratings, days or a match was earned; that nobody spends more SP than it has earned; and that no client can make anyone an admin.
 
 **The peers guarantee** (an honest opponent who is online): every move is legal, both states agree (digest), `toAct` and the claimed winner are right, the reveal matches its commit, and the start state is right. A violation ends the match as no contest with a debug log, and in a ranked match waits for an admin's ruling.
 
@@ -871,7 +916,7 @@ All of these belong to protocol version 1: every v1 client decides winners this 
 - **A false `game` claim while the opponent is away** for longer than `disputeWindowMs` becomes final. The claimer could have claimed `abandon` by then.
 - **Farming and win trading.** Placement, the rating gap, the caps and one account per inbox make it slow, not impossible: addresses from alias services count as separate inboxes. The top of the board needs an admin's eye.
 - **Wasting a player's time.** A determined staller can still take `windowMs` (3 minutes) for each time it gets the turn: once or twice in a turn without cards, and once more for every card it plays, because each card hands the turn over and starts a new window (§6.8). Pausing a chosen player's ranked play costs a griefer three accounts, each with its own inbox.
-- **Seven of the achievements** (`REPORTED_ACHIEVEMENTS`, §4.15) are the player's own word. They unlock looks only.
+- **Seven of the achievements** (`REPORTED_ACHIEVEMENTS`, §4.15) are the player's own word. They unlock looks only: parts of a card back (§4.16).
 - **Floods.** The rules can't limit reads: a script can burn the Spark download quota. 100 connections is Spark's cap. What one player sends to everybody is limited: one write that leaves its lobby row online and one casual join every 2 s (§4.1, §4.2). That counts per player, and guests are free.
 
 ## 11. Changing this contract
@@ -922,4 +967,5 @@ Chat, friends, direct messages, blocks, reports, mutes, ranked bans and the mode
   - **The stack** (Sat 19 Dec 2026; §5, §6.8, §8): a Cancel takes the stack entry it names instead of whatever lies under it, needs one to take, and counts five cards besides itself for its ritual; an Ancient's player keeps priority, so no move leads to a `respond` wait any more; blocks continue after the stack resolves in local games too. A stack entry's id has the form of a card id, so the encoding and the database rules are the same. These rules change how a log replays; `PROTOCOL_VERSION` stays 2, because nothing is deployed (§11).
   - **Pictures instead of the profile colour** (Sat 19 Dec 2026; §2, §4.1, §4.11): `profiles/{uid}/i` and `presence/{uid}/i`; `profiles/{uid}/c` is gone before anybody has used it. Nothing about matches changes, so the protocol version stays.
   - **Achievements** (Sat 19 Dec 2026; §4.15, §9): `ach/{uid}`, a new top-level name. Nothing about matches changes, so the protocol version stays.
+  - **Card backs and the shop** (Sat 19 Dec 2026; §2, §4.5, §4.11, §4.14, §4.16): `profiles/{uid}/s`, `setup/c/{uid}/k`, `config/shop` and `shop/{uid}`, a new top-level name. The `k` changes nothing about how a match runs or replays, so the protocol version stays.
   - **Unchanged:** the handshake, the action vocabulary and its encoding (§5), the log, replay and the digest apart from the turn window, and every rule of §8 about winning.

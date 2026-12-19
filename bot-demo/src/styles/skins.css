@@ -1,0 +1,89 @@
+/* Card backs (ui/skin.ts), and the lobby's Skins tab, where the player makes one (screens/lobby/
+   SkinsPanel.ts). Every class starts with .skins- but .skin, the picture. */
+
+.skin { display: block; flex: none; image-rendering: pixelated; }
+
+.skins { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 22px; align-items: start; }
+.skins p { font-size: 13px; line-height: 1.4; }
+
+/* ── The card back as it is now ─────────────────────────────────────────────────
+   It stays in view with its buttons and what they say, while the parts beside or under it scroll. It is
+   drawn at 5 px for each of its pixels; zoom makes that 3, or 4, where there is less room. */
+
+.skins-preview { position: sticky; top: 0; display: grid; grid-template: auto 1fr / 123px minmax(0, 1fr); gap: 8px 12px; }
+.skins-picture { grid-row: 1 / span 2; zoom: 0.6; }
+/* Six cards, each over the one before it; they move closer where there is less room. */
+.skins-hand { display: grid; grid-template-columns: repeat(5, minmax(0, 29px)) 41px; }
+.skins-hand-note { color: var(--text-dim); }
+.skins-buttons { grid-column: 1 / -1; display: grid; gap: 8px; }
+.skins-buttons button { padding-inline: 8px; }
+.skins-note { grid-column: 1 / -1; min-height: 2.8em; color: var(--gold); text-wrap: balance; }
+
+@media (min-height: 792px) {
+  @container (min-width: 561px) {
+    .skins-preview { grid-template: none / minmax(0, 1fr); text-align: center; }
+    .skins-picture { grid-row: auto; justify-self: center; zoom: 0.8; }
+    .skins-hand { justify-content: center; }
+    .lobby-search:not(:empty) ~ .lobby-columns .skins-picture { zoom: 0.6; } /* the line of a search takes room */
+  }
+}
+@media (min-height: 850px) {
+  @container (min-width: 561px) {
+    .skins-picture { zoom: 1; }
+  }
+}
+@media (max-height: 660px) {
+  @container (min-width: 561px) {
+    .skins-buttons { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+}
+/* A narrow page: it stands over the parts, which scroll away under it. */
+@container (max-width: 560px) {
+  .skins { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .skins-preview {
+    z-index: 1; top: calc(-1 * var(--pad)); grid-template-rows: auto auto 1fr; margin: calc(-1 * var(--pad)) calc(-1 * var(--pad)) 0; padding: var(--pad) var(--pad) 8px;
+    background: var(--bg2); border-bottom: 2px solid var(--line);
+  }
+  .skins-picture { grid-row: 1 / span 3; }
+  .skins-hand-note { font-size: 12px; }
+  .skins-buttons { grid-column: 2; align-self: end; }
+  .skins-choice { scroll-margin-top: 260px; }
+}
+/* Not enough of the window would be left: it scrolls with the rest. */
+@media (max-height: 640px) {
+  @container (max-width: 560px) {
+    .skins-preview { position: static; }
+  }
+}
+@media (max-height: 612px) {
+  .lobby-search:not(:empty) ~ .lobby-columns .skins-preview { position: static; }
+}
+@media (max-height: 535px) {
+  .skins-preview { position: static; }
+}
+
+/* ── Its parts ────────────────────────────────────────────────────────────────── */
+
+.skins-parts { display: grid; gap: 18px; min-width: 0; }
+.skins-part { display: grid; gap: 8px; min-width: 0; }
+.skins-part h2 { font-size: 12px; line-height: 1.5; color: var(--soft); text-shadow: none; }
+.skins-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.skins button.skins-choice {
+  position: relative; display: grid; place-items: center; width: 54px; height: 54px; padding: 0;
+  font-size: 13px; line-height: 1.3; letter-spacing: 0; text-transform: none; color: var(--text-dim);
+  background: #12052a; border: 3px solid var(--line); box-shadow: none;
+}
+.skins button.skins-choice:hover { transform: none; color: var(--text); border-color: var(--purple-light); }
+.skins button.skins-choice[aria-pressed='true'] { border-color: var(--green); }
+.skins .is-colors button.skins-choice { width: 36px; height: 36px; }
+.skins-lock { display: none; position: absolute; inset: 0; place-items: center; }
+.is-locked > .skins-lock { display: grid; }
+.is-locked > :is(.skin, .emblem) { opacity: 0.3; }
+.skins .is-ready button.skins-choice { grid-template-rows: auto auto; gap: 6px; width: 102px; height: auto; padding: 6px 4px; background: none; border-color: transparent; }
+.skins .is-ready button.skins-choice:hover { border-color: var(--purple-light); }
+.is-ready .skins-lock { bottom: 24px; }
+
+@media (pointer: coarse) {
+  .skins .is-colors button.skins-choice { width: 44px; height: 44px; }
+  .skins-buttons button { min-height: 44px; }
+}

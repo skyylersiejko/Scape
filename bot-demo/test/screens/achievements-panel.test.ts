@@ -38,9 +38,11 @@ async function lobby(page: FakePage): Promise<FakePage> {
   return page;
 }
 const openTab = () => $('#lobby-tab-achievements')!.click();
-/** The tab's badges that are on screen: "name | what is said about it". */
+/** What a badge says under the name and what to do for it: how far the player is, and what it opens. */
+const lines = (badge: HTMLElement) => [...badge.querySelectorAll('.ach-text > p')].slice(1).map((line) => line.textContent);
+/** The tab's badges that are on screen: "name | how far the player is". */
 const badges = () => [...document.querySelectorAll<HTMLElement>('.ach-badge')].filter((badge) => !badge.closest('[hidden]'))
-  .map((badge) => `${badge.querySelector('.ach-name')!.textContent} | ${badge.querySelector('.ach-text > :last-child')!.textContent}`);
+  .map((badge) => `${badge.querySelector('.ach-name')!.textContent} | ${lines(badge)[0]}`);
 /** The box on Play: heading, line, and how far its bar is. */
 const tile = () => [$('.lobby-tile-title')?.textContent, $('.lobby-tile-note')?.textContent, $('#btn-next-achievement .meter i')?.style.width];
 
@@ -89,6 +91,15 @@ describe('the tab', () => {
     expect($('#ach-any + p')!.textContent).toBe("Reported by your own game: the server can't check these.");
   });
 
+  it('each says which part of a card back it opens, locked or not; some open none', async () => {
+    server.put({ 'ach/me1': { first: NOON - DAY } });
+    await lobby(poster(server, 'me1', 'Fox'));
+    openTab();
+    const said = (id: string) => lines($(`[data-achievement="${id}"]`)!);
+    expect([said('first'), said('run5'), said('giant'), said('roads'), said('win1')])
+      .toEqual([[`Unlocked ${dateText(NOON - DAY)}`, 'Emblem: Leaf'], ['0 of 5', 'Pattern: Zigzag'], ['Locked', 'Emblem: Flame'], ['0 of 5', 'Emblem: Eye'], ['Locked']]);
+  });
+
   it('what is locked is grey, what is unlocked has its colors and no bar', async () => {
     server.put({ 'ratings/me1': RATING, 'ach/me1': { first: 5, win1: 6, win10: 7 } });
     await lobby(poster(server, 'me1', 'Fox'));
@@ -129,7 +140,7 @@ describe('the tab', () => {
     server.put({ 'ach/me1': { first: 5, win1: 6 } });
     await lobby(poster(server, 'me1', 'Fox'));
     openTab();
-    const pressed = () => [...document.querySelectorAll('.ach-chip')].map((chip) => chip.getAttribute('aria-pressed')).join(' ');
+    const pressed = () => [...document.querySelectorAll('.lobby-chip')].map((chip) => chip.getAttribute('aria-pressed')).join(' ');
     const groups = () => [...document.querySelectorAll<HTMLElement>('.ach-part')].map((part) => !part.hidden);
     expect([pressed(), badges().length, groups()]).toEqual(['true false false', 20, [true, true]]);
     $('#btn-ach-unlocked')!.click();

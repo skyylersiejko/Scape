@@ -17,6 +17,7 @@ import {
   ELO_ROW_RE,
   RANK_TITLES,
   SEASON_KEY_RE,
+  SHOP_ITEMS,
   configPath,
   type ApplyInputs,
   type ChatReadMode,
@@ -24,6 +25,7 @@ import {
   type ConfigFlags,
   type ConfigLimits,
   type ConfigSeason,
+  type ConfigShop,
   type ConfigSp,
   type ConfigTitle,
   type EloRow,
@@ -45,6 +47,8 @@ export interface ClientConfig {
   /** Never empty: RANK_TITLES when the database has none. */
   readonly titles: Readonly<Record<string, ConfigTitle>>;
   readonly sp: ConfigSp | null;
+  /** The price of everything that SP buy; null when one is missing: then nothing is for sale. */
+  readonly shop: ConfigShop | null;
   /** The banner's news, also what is not shown yet or not any more (news.ts, newsAt). */
   readonly news: readonly NewsItem[];
 }
@@ -58,6 +62,7 @@ export const CLOSED_CONFIG: ClientConfig = Object.freeze({
   limits: Object.freeze({}),
   titles: RANK_TITLES,
   sp: null,
+  shop: null,
   news: Object.freeze([]),
 });
 
@@ -128,6 +133,11 @@ function readSp(raw: unknown): ConfigSp | null {
   return isCount(game) && isCount(firstWin) ? { game, firstWin } : null;
 }
 
+function readShop(raw: unknown): ConfigShop | null {
+  const prices = SHOP_ITEMS.map((item) => [item, at(raw, item)] as const);
+  return prices.every(([, price]) => isCount(price)) ? (Object.fromEntries(prices) as Record<(typeof SHOP_ITEMS)[number], number>) : null;
+}
+
 /** Checks a raw /config value part by part. Pure; anything at all may be passed in. */
 export function readConfig(raw: unknown): ClientConfig {
   const engine = at(at(raw, 'version'), 'engine');
@@ -139,6 +149,7 @@ export function readConfig(raw: unknown): ClientConfig {
     limits: readLimits(at(raw, 'limits')),
     titles: readTitles(at(raw, 'titles')),
     sp: readSp(at(raw, 'sp')),
+    shop: readShop(at(raw, 'shop')),
     news: readNews(at(raw, 'news')),
   };
 }

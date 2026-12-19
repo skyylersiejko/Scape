@@ -38,7 +38,7 @@ const fakes = vi.hoisted(() => {
     readonly started = deferred<void>();
     private readonly listeners = new Set<() => void>();
 
-    constructor(readonly options: { client: unknown; mid: string; uid: string; presence: unknown; serverNow: unknown }) {
+    constructor(readonly options: { client: unknown; mid: string; uid: string; skin: unknown; presence: unknown; serverNow: unknown }) {
       if (options.mid === 'not-a-mid') throw new Error('matchPath: bad match id');
       this.viewerUid = options.uid;
       state.sessions.push(this);
@@ -72,6 +72,10 @@ const fakes = vi.hoisted(() => {
     }
     opponentPresence(): null {
       return null;
+    }
+    skins: Record<string, string> = {};
+    skinOf(uid: string): string | null {
+      return this.skins[uid] ?? null;
     }
   }
 
@@ -191,7 +195,7 @@ describe('OnlineMatchScreen', () => {
   it('connecting: the panel follows the opponent\'s name, as text; the root follows the session', async () => {
     const { ctx, session } = open();
     expect(session.options).toEqual({
-      client: ctx.client, mid: MID, uid: ctx.uid, presence: ctx.presence, serverNow: ctx.serverNow,
+      client: ctx.client, mid: MID, uid: ctx.uid, skin: null, presence: ctx.presence, serverNow: ctx.serverNow,
       limits: onlineLimits(), // the build's limits (net/limits.ts): LIMITS unless an emulator build asks for TEST_LIMITS or E2E_LIMITS
     });
     expect(message()).toBe('Connecting to your opponent…');
@@ -216,6 +220,23 @@ describe('OnlineMatchScreen', () => {
     expect(root.dataset).toMatchObject({ session: 'picking', seq: '-1', turn: 'opp1', phase: 'replenish' });
   });
 
+  it('the card backs: the opponent gets the one they may see, the board has the player\'s own and the opponent\'s', async () => {
+    const context = fakeContext();
+    screen = new OnlineMatchScreen(context.ctx, MID, USER, [], { skin: '13463', shownSkin: null });
+    const session = fakes.state.sessions.at(-1)!;
+    expect(session.options).toMatchObject({ skin: null });
+    session.opponent = { uid: 'opp1', name: 'Guest-2042' };
+    session.skins = { opp1: '2cbe6', me1: '00000' };
+    session.started.resolve();
+    await flush();
+    fakes.state.ready.resolve(new fakes.FakeController());
+    await flush();
+    expect(fakes.state.games[0].opts).toMatchObject({ cardBacks: { mine: '13463', theirs: '2cbe6' } });
+    screen.destroy();
+    screen = new OnlineMatchScreen(context.ctx, MID, USER, [], { skin: '13469', shownSkin: '13469' });
+    expect(fakes.state.sessions.at(-1)!.options).toMatchObject({ skin: '13469' });
+  });
+
   it('ready: the game screen takes over with the controller and the name; its lobby button replaces the route', async () => {
     const { ctx, navigate, session } = open();
     session.opponent = { uid: 'opp1', name: 'Guest-2042' };
@@ -234,7 +255,7 @@ describe('OnlineMatchScreen', () => {
     expect(fakes.state.games).toHaveLength(1);
     const game = fakes.state.games[0];
     expect(game.user).toBe(USER);
-    expect(game.opts).toEqual({ controller, opponentName: 'Guest-2042' });
+    expect(game.opts).toEqual({ controller, opponentName: 'Guest-2042', cardBacks: { mine: null, theirs: null } });
     expect($('#fake-game')).not.toBeNull();
     expect($('#match-message')).toBeNull();
 

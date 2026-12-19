@@ -22,8 +22,10 @@ import {
 import { achievementsOfPage } from '../../src/net/achievements';
 import { GUEST_NAME_STORAGE_KEY, GUEST_PICTURE_STORAGE_KEY, isGuestName, keepGuestPicture } from '../../src/net/auth';
 import { readConfig } from '../../src/net/config';
+import { ANCIENT_IDS } from '../../src/net/contract';
 import { SANCTION_FOREVER } from '../../src/net/social-contract';
 import { PRESENCE_GAP_MS, startPresence } from '../../src/net/presence';
+import { NO_SKIN, keepSkin, keptSkin } from '../../src/net/skins';
 import { FakeWorld, authError, denied } from './account-fakes';
 import { SERVER_TS, deferred } from './fakes';
 
@@ -69,6 +71,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal('localStorage', memory); // the guest name
   keepGuestPicture(null, null); // what an earlier test's page remembers
+  keepSkin(NO_SKIN, null);
   store.clear();
   store.set(GUEST_NAME_STORAGE_KEY, 'Guest-1234');
   opened = [];
@@ -83,7 +86,7 @@ afterEach(() => {
 describe('the steps', () => {
   it('a guest', async () => {
     const { me } = await page(new FakeWorld(guest));
-    expect(me.state).toEqual({ step: 'guest', username: null, picture: null, email: null, verified: false, inbox: 'checking', signedOut: false });
+    expect(me.state).toEqual({ step: 'guest', username: null, picture: null, skin: null, shownSkin: null, email: null, verified: false, inbox: 'checking', signedOut: false });
   });
 
   it('a guest is known to be one before the server has answered; an account is not', () => {
@@ -609,15 +612,17 @@ describe('signing out', () => {
     expect([isGuestName(next), next === 'Guest-1234']).toEqual([true, false]);
   });
 
-  it('leaves the next guest none of the account\'s achievements', async () => {
+  it('leaves the next guest none of the account\'s achievements, nor its card back', async () => {
     const { me, mm } = await page(new FakeWorld(verified), { ...FOX, ...INBOX });
     const achievements = achievementsOfPage();
     achievements.belongTo('u1', { win1: 5 });
     achievements.beatWillow();
+    keepSkin({ of: 'u1', skin: '13469' }, memory);
     const done = me.signOut(mm);
     await settle();
     await done;
     expect(achievements.record).toEqual({ of: null, got: {}, willow: 0, combat: 0 });
+    expect(keptSkin(memory)).toEqual(NO_SKIN);
   });
 
   it('is refused while a match is running, and the account is not forgotten', async () => {
@@ -661,8 +666,9 @@ describe('signing out', () => {
     const { me } = await page(new FakeWorld(guest));
     expect(me.state).toMatchObject({ step: 'guest', signedOut: true });
     achievementsOfPage().belongTo('u9', { win1: 5 });
+    keepSkin({ of: 'u9', skin: '13469' }, memory);
     me.stayGuest();
-    expect(me.state).toMatchObject({ step: 'guest', signedOut: false });
+    expect(me.state).toMatchObject({ step: 'guest', signedOut: false, skin: null });
     expect(store.has(ACCOUNT_MARK_KEY)).toBe(false);
     expect(achievementsOfPage().record.got).toEqual({});
   });
@@ -732,6 +738,129 @@ describe('the picture', () => {
   });
 });
 
+describe('the card back', () => {
+  const FREE = '13469';
+  /** With the bug, which opens once Willow is beaten. */
+  const EARNED = '13463';
+  const kept = () => keptSkin(memory);
+
+  it('of an account is in its profile, with a copy on the device; null takes it off', async () => {
+    const { me, log, world } = await page(new FakeWorld(account), { ...FOX, 'profiles/u1/s': EARNED });
+    expect([me.state.skin, me.state.shownSkin, kept()]).toEqual([EARNED, EARNED, { of: 'u1', skin: EARNED }]);
+    await me.setSkin(FREE);
+    expect([me.state.skin, world.value('profiles/u1/s'), kept()]).toEqual([FREE, FREE, { of: 'u1', skin: FREE }]);
+    await me.setSkin(null);
+    expect([me.state.skin, world.value('profiles/u1'), kept()]).toEqual([null, { n: 'Fox', k: 'fox', at: 1 }, { of: 'u1', skin: null }]);
+    expect(log).toEqual(['set profiles/u1/s', 'set profiles/u1/s']); // nobody else has to hear of it
+  });
+
+  it('that is refused goes back to what it was, the copy too', async () => {
+    const { me, world } = await page(new FakeWorld(account), { ...FOX, 'profiles/u1/s': FREE });
+    const heard: Array<string | null> = [];
+    me.subscribe(({ skin }) => heard.push(skin));
+    world.rule = () => false;
+    expect(await problem(me.setSkin(EARNED))).toBe('unknown');
+    expect([me.state.skin, kept(), heard]).toEqual([FREE, { of: 'u1', skin: FREE }, [FREE, EARNED, FREE]]);
+    expect(await problem(me.setSkin(null))).toBe('unknown'); // off at once, too, and on again
+    expect([me.state.skin, kept(), heard.slice(3)]).toEqual([FREE, { of: 'u1', skin: FREE }, [null, FREE]]);
+    world.rule = () => true;
+    for (const none of ['', '1346', 'zzzzz']) expect(await problem(me.setSkin(none)), none).toBe('unknown');
+    world.put({ '.info/connected': false });
+    expect(await problem(me.setSkin(EARNED))).toBe('offline');
+    expect(world.value('profiles/u1/s')).toBe(FREE);
+  });
+
+  it('changed on another device changes here', async () => {
+    const { me, world } = await page(new FakeWorld(account), FOX);
+    await me.setSkin(FREE);
+    world.put({ 'profiles/u1/s': '2cbe6' });
+    expect([me.state.skin, kept()]).toEqual(['2cbe6', { of: 'u1', skin: '2cbe6' }]);
+    world.put({ 'profiles/u1/s': null });
+    expect([me.state.skin, kept()]).toEqual([null, { of: 'u1', skin: null }]);
+    world.put({ 'profiles/u1/s': 'what' }); // of a newer version, say
+    expect(me.state.skin).toBeNull();
+  });
+
+  it('of a guest stays on the device; opponents see one of free parts only', async () => {
+    const { me, log } = await page(new FakeWorld(guest));
+    await me.setSkin(EARNED);
+    expect([me.state.skin, me.state.shownSkin, kept()]).toEqual([EARNED, null, { of: null, skin: EARNED }]);
+    await me.setSkin(FREE);
+    expect([me.state.skin, me.state.shownSkin]).toEqual([FREE, FREE]);
+    expect(log).toEqual([]);
+  });
+
+  it('of a guest goes into the account, once it has the rows that its parts ask for', async () => {
+    const { me, world } = await page(new FakeWorld(account));
+    await me.setSkin(EARNED);
+    await me.handInSkin({ willow: 5 }); // no username yet, so no profile either
+    expect(world.value('profiles/u1')).toBeNull();
+    const claimed = me.claimUsername('Fox');
+    await settle();
+    await claimed;
+    await me.handInSkin({ ritual: 5 });
+    expect([world.value('profiles/u1/s'), me.state.skin, me.state.shownSkin, kept().of]).toEqual([null, EARNED, null, null]);
+    const chosen = me.setSkin(FREE); // the player is faster
+    await me.handInSkin({ willow: 5 });
+    await chosen;
+    expect(world.value('profiles/u1/s')).toBe(FREE);
+    world.put({ 'profiles/u1/s': null });
+    store.set('scape_card_back_v1', JSON.stringify({ of: null, skin: '13467' })); // the eye asks for five rows
+    await me.handInSkin(Object.fromEntries(ANCIENT_IDS.slice(1).map((id) => [id, 5])));
+    expect(world.value('profiles/u1/s')).toBeNull();
+    store.set('scape_card_back_v1', JSON.stringify({ of: null, skin: EARNED }));
+    world.rule = () => false;
+    expect(await problem(me.handInSkin({ willow: 5 }))).toBe('unknown');
+    expect([me.state.skin, kept()]).toEqual([EARNED, { of: null, skin: EARNED }]); // still there for the next try
+    world.rule = () => true;
+    await me.handInSkin({ ritual: 5, willow: 5 });
+    expect([world.value('profiles/u1/s'), me.state.skin, me.state.shownSkin, kept().of]).toEqual([EARNED, EARNED, EARNED, 'u1']);
+  });
+
+  it('of a guest with bought parts, which no guest can have, is not handed in', async () => {
+    store.set('scape_card_back_v1', JSON.stringify({ of: null, skin: '0g000' }));
+    const { me, log } = await page(new FakeWorld(account), FOX);
+    await me.handInSkin({});
+    expect([log, me.state.skin, me.state.shownSkin]).toEqual([[], '0g000', null]);
+  });
+
+  it('is handed in only where the account has none of its own, and only a guest\'s', async () => {
+    store.set('scape_card_back_v1', JSON.stringify({ of: null, skin: FREE }));
+    const own = await page(new FakeWorld(account), { ...FOX, 'profiles/u1/s': '2cbe6' });
+    await own.me.handInSkin({});
+    expect([own.log, own.me.state.skin, kept()]).toEqual([[], '2cbe6', { of: 'u1', skin: '2cbe6' }]);
+    store.set('scape_card_back_v1', JSON.stringify({ of: 'u9', skin: FREE })); // left by another account
+    const other = await page(new FakeWorld(account), FOX);
+    await other.me.handInSkin({});
+    expect([other.log, other.me.state.skin, kept()]).toEqual([[], null, { of: 'u1', skin: null }]);
+    store.set('scape_card_back_v1', JSON.stringify({ of: 'u9', skin: FREE }));
+    const nameless = await page(new FakeWorld(account));
+    await nameless.me.handInSkin({});
+    expect(kept()).toEqual({ of: 'u9', skin: FREE });
+    keepSkin(NO_SKIN, memory);
+    await nameless.me.handInSkin({});
+    expect([nameless.log, kept()]).toEqual([[], NO_SKIN]);
+  });
+
+  it('the game\'s own, chosen before the guest\'s was handed in, stays', async () => {
+    store.set('scape_card_back_v1', JSON.stringify({ of: null, skin: EARNED }));
+    const { me, world } = await page(new FakeWorld(account), FOX);
+    expect(me.state.skin).toBe(EARNED);
+    await me.setSkin(null);
+    await me.handInSkin({ willow: 5 });
+    expect([me.state.skin, world.value('profiles/u1/s')]).toEqual([null, null]);
+  });
+
+  it('until the server has answered it is the copy, which opponents may see; another account\'s is not theirs to see', () => {
+    for (const [of, shown] of [['u1', EARNED], ['u9', null]] as const) {
+      store.set('scape_card_back_v1', JSON.stringify({ of, skin: EARNED }));
+      const me = createAccount({ client: new FakeWorld(account).client, uid: 'u1' }, { store: memory });
+      opened.push(me);
+      expect(me.state).toMatchObject({ step: 'loading', skin: EARNED, shownSkin: shown });
+    }
+  });
+});
+
 describe('what went wrong', () => {
   it('an answer that never comes counts as no connection', async () => {
     const { me, world } = await page(new FakeWorld(account));
@@ -783,7 +912,7 @@ describe("a sanction's reason in the player's sentence (review social, S3)", () 
   // The gate's sentence quotes the reason that staff stored, which the rules take as any string.
   // It goes through displayText(), as every other stored text does (SOCIAL.md §6.5).
   const config = readConfig(JSON.parse(readFileSync(new URL('../../tools/config/config.prod.json', import.meta.url), 'utf8')));
-  const ready: Account = { step: 'ready', username: 'Fox', picture: null, email: EMAIL, verified: true, inbox: 'mine', signedOut: false };
+  const ready: Account = { step: 'ready', username: 'Fox', picture: null, skin: null, shownSkin: null, email: EMAIL, verified: true, inbox: 'mine', signedOut: false };
   const said = (feature: 'chat' | 'dm' | 'ranked', change: Partial<GateFacts>) =>
     firstMissing(feature, { account: ready, config, now: Date.UTC(2026, 11, 17, 12, 0), mute: null, ban: null, disputes: null, pending: null, rating: null, ...change })?.text;
 

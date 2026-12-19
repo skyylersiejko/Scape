@@ -9,6 +9,7 @@ import type { GameAction } from '../../../src/game/actions/types';
 import { createInitialGameState, getPlayerState } from '../../../src/game/engine';
 import { applyAction } from '../../../src/game/reducer';
 import { BotGameScreen } from '../../../src/screens/BotGameScreen';
+import { skinUrl } from '../../../src/ui/skin';
 import { DESKTOP, FakeOnlineController, HOSTILE, PHONE, SEED, T, mount, user, windowSize } from './fakes';
 
 const A = 'alice';
@@ -104,6 +105,28 @@ describe('online mode', () => {
     screen = new BotGameScreen(user(A), () => {});
     expect(driver()).not.toBeNull();
     expect(keys()).toContain('willow_ai_model_v1');
+  });
+
+  it('has the player\'s card back on their deck and the opponent\'s on that hand, in a large window and on a phone', () => {
+    const drawn = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ fillRect() {}, setTransform() {} } as never);
+    let n = 0;
+    const url = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockImplementation(() => `data:image/png;base64,${n++}`);
+    onTestFinished(() => { drawn.mockRestore(); url.mockRestore(); });
+    const backs = (cardBacks?: { mine: string | null; theirs: string | null }) => {
+      screen = new BotGameScreen(user(A), () => {}, { controller: new FakeOnlineController(startedOnline(), A), cardBacks });
+      const el = mount(screen.getElement());
+      const hand = [...el.querySelectorAll('.opp-hand-cards .card-back img')].map((img) => img.getAttribute('src'));
+      const deck = q(el, '.deck-widget-img')!.getAttribute('src');
+      screen.destroy();
+      return [deck, hand.length, ...new Set(hand)];
+    };
+    for (const size of [DESKTOP, PHONE]) {
+      windowSize(size);
+      expect(backs({ mine: '13469', theirs: '2cbe6' })).toEqual([skinUrl('13469'), 7, skinUrl('2cbe6')]);
+      expect(backs({ mine: null, theirs: null })).toEqual([skinUrl(null), 7, skinUrl(null)]);
+      expect(backs()).toEqual([skinUrl(null), 7, skinUrl(null)]);
+    }
+    expect(new Set([skinUrl('13469'), skinUrl('2cbe6'), skinUrl(null)]).size).toBe(3);
   });
 
   it('renders the opponent\'s moves as they arrive', () => {

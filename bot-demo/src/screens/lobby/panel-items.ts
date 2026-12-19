@@ -17,6 +17,9 @@ export { firstWinTile, spPill } from '../../ui/SpPill';
 // Achievements
 export { achievementsPanel, nextAchievementTile } from './AchievementsPanel';
 
+// Card backs
+export { skinsPanel } from './SkinsPanel';
+
 // Lobby chat
 export { lobbyChatPanel } from '../../ui/ChatPanel';
 

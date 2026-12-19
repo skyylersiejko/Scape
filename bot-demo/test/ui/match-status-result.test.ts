@@ -9,6 +9,7 @@ import {
   VOID_WHYS,
   historyRowPath,
   newWalletRow,
+  shopPath,
   utcDay,
   walletPath,
   type ClaimWhy,
@@ -251,6 +252,13 @@ describe('the rating and the SP of a ranked match', () => {
     expect(words(SP)).toBe('SP 130 (+30, first win of the day)');
   });
 
+  it('what was spent is not there any more; what the game gave is the same', async () => {
+    const { put, apply } = await played(true);
+    put(shopPath(ME), { bone: 90 });
+    await apply();
+    expect(words(SP)).toBe('SP 40 (+30, first win of the day)');
+  });
+
   it('a second win on the same day has no bonus, and neither has a loss', async () => {
     const second = await played(true, { wallet: { ...OLD_WALLET, fw: TODAY } });
     await second.apply();
@@ -320,7 +328,7 @@ describe('the rating and the SP of a ranked match', () => {
       await tell();
       session.emit();
       await wait(0);
-      expect(asked).toEqual([walletPath(ME), historyRowPath(ME, MID)].slice(0, refused === walletPath(ME) ? 1 : 2));
+      expect(asked).toEqual(refused === walletPath(ME) ? [refused] : [walletPath(ME), refused, shopPath(ME)]);
       expect(words(TITLE)).toBe('You win: confirmed');
       expect(visible(SP)).toBeNull();
       expect(warn).toHaveBeenCalledTimes(1);

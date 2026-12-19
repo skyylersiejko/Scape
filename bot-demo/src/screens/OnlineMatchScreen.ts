@@ -34,6 +34,7 @@ import { OnlineMatchController } from '../match/online/OnlineMatchController';
 import { attachResilience, type Resilience } from '../match/online/resilience';
 import { OnlineMatchSession } from '../match/online/session';
 import { browserStore, forgetSecret } from '../match/online/storage';
+import type { Account } from '../net/account';
 import { showingMatch } from '../net/budget';
 import { onlineLimits } from '../net/limits';
 import { el } from '../ui/dom';
@@ -97,8 +98,12 @@ export class OnlineMatchScreen implements AppScreen {
   /**
    * `user` is the guest the game screen is given (online it plays as the session's uid).
    * `chromeItems` go around the board; the router passes the listed ones (chrome-items.ts).
+   * `skins`: the player's card back, as they and as their opponent see it (net/account.ts).
    */
-  constructor(ctx: OnlineContext, mid: string, user: User, chromeItems: readonly MatchChromeItem[] = []) {
+  constructor(
+    ctx: OnlineContext, mid: string, user: User, chromeItems: readonly MatchChromeItem[] = [],
+    private readonly skins: Pick<Account, 'skin' | 'shownSkin'> = { skin: null, shownSkin: null },
+  ) {
     this.ctx = ctx;
     this.mid = mid;
     this.user = user;
@@ -133,6 +138,7 @@ export class OnlineMatchScreen implements AppScreen {
         client: this.ctx.client,
         mid: this.mid,
         uid: this.ctx.uid,
+        skin: this.skins.shownSkin,
         presence: this.ctx.presence,
         serverNow: this.ctx.serverNow,
         limits: onlineLimits(),
@@ -167,7 +173,11 @@ export class OnlineMatchScreen implements AppScreen {
     try {
       this.game = new BotGameScreen(this.user, (nav) => {
         if (nav === 'lobby') this.toLobby();
-      }, { controller, opponentName: session.opponent.name ?? 'Opponent' });
+      }, {
+        controller,
+        opponentName: session.opponent.name ?? 'Opponent',
+        cardBacks: { mine: this.skins.skin, theirs: session.skinOf(session.opponent.uid) },
+      });
     } catch (error) {
       console.error('[scape] the match screen failed to open:', error);
       controller.dispose();

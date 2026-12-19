@@ -20,7 +20,7 @@ export const profilePanel: LobbyPanel = {
       if (card) {
         card.refresh();
       } else {
-        card = new ProfileCard(ctx, ctx.uid, 'h2', () => ctx.openTab('achievements'));
+        card = new ProfileCard(ctx, ctx.uid, 'h2', (tab) => ctx.openTab(tab));
         panel.append(card.el);
       }
     };

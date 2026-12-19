@@ -8,7 +8,8 @@
 //            the viewer may report one), with the own card Change picture and Account
 //   ranked   rating, won and lost, win rate, streak. Ranked games only, and it says so
 //   best     the three hardest achievements; in the lobby, the own card has the way to all of them
-//   SP       the own card only: SP, and today's first-win bonus or when it comes back
+//   skin     the own card in the lobby only: the card back, and the way to the maker
+//   SP       the own card only: the SP that are left, and today's first-win bonus or when it comes back
 //   games    the last 20 ranked games, the newest first: won or lost, the opponent (a link to
 //            their profile), the change and the new rating, how it ended, how long ago
 //
@@ -18,6 +19,7 @@
 
 import '../styles/achievements.css';
 import '../styles/profile.css';
+import '../styles/skins.css';
 import type { ShellContext } from '../main';
 import { accountOf, watchMissing, type Account } from '../net/account';
 import { achievementsOfPage } from '../net/achievements';
@@ -26,6 +28,7 @@ import type { HistoryWhy, PresenceStatus } from '../net/contract';
 import type { Game } from '../net/leaderboard';
 import { reportMissing } from '../net/mod';
 import { profilesOf, type ProfileData, type ProfileRating, type Profiles, type Seen } from '../net/profileData';
+import { shopOf } from '../net/shop';
 import { streakText } from '../screens/lobby/RankedPanel';
 import { bestOf } from './achievements';
 import { append, el } from './dom';
@@ -35,6 +38,7 @@ import { picturePicker } from './PicturePicker';
 import { picture, pictureOf } from './portrait';
 import { openReportDialog } from './ReportDialog';
 import { displayText } from './sanitize';
+import { skinName, skinPicture, unseenText } from './skin';
 import { SP_TEXT, bonusOf, bonusText } from './SpPill';
 import { titleOf } from './titles';
 
@@ -126,6 +130,9 @@ export const PROFILE_TEXT = {
   achievements: 'Best achievements',
   noAchievements: 'Nothing unlocked yet.',
   allAchievements: 'All achievements',
+  skin: 'My card back',
+  skinSeen: 'This is what your opponents see.',
+  skinChange: 'Click to change it.',
   sp: 'SP',
   spAbout: (game: number, firstWin: number) => `Each ranked game gives ${game} SP, and the first ranked win of the day ${firstWin} more.`,
   history: 'Last ranked games',
@@ -197,6 +204,9 @@ export class ProfileCard {
   private readonly best = el('section', { class: 'pf-part', attrs: { id: 'pf-best', 'aria-labelledby': 'pf-best-title', hidden: true } });
   private readonly bestList = el('ul', { class: 'ach-best' });
   private readonly bestNone = el('p', { class: 'pf-dim' }, PROFILE_TEXT.noAchievements);
+  private readonly skin = el('section', { class: 'pf-part', attrs: { id: 'pf-skin', 'aria-labelledby': 'pf-skin-title', hidden: true } });
+  /** null where there is no way to the maker. */
+  private readonly skinButton: HTMLButtonElement | null;
   private readonly sp = el('section', { class: 'pf-part', attrs: { id: 'pf-sp', 'aria-labelledby': 'pf-sp-title', hidden: true } });
   private readonly history = el('section', { class: 'pf-part', attrs: { id: 'pf-history', 'aria-labelledby': 'pf-history-title', hidden: true } });
   private view: View = 'loading';
@@ -209,9 +219,9 @@ export class ProfileCard {
 
   /**
    * `uid` is the player to show, the viewer's own (ctx.uid) included. `heading`: the name is the page's
-   * heading, or a tab's. `openAchievements` opens the tab with all of them, where there is one.
+   * heading, or a tab's. `openTab` opens the lobby's other tabs about the player, where there are any.
    */
-  constructor(private readonly ctx: ShellContext, private readonly uid: string, heading: 'h1' | 'h2', openAchievements?: () => void) {
+  constructor(private readonly ctx: ShellContext, private readonly uid: string, heading: 'h1' | 'h2', openTab?: (tab: 'achievements' | 'skins') => void) {
     this.own = uid === ctx.uid;
     this.profiles = profilesOf(ctx);
     this.name = el(heading, { class: 'pf-name', attrs: { id: 'pf-name' } }, PROFILE_TEXT.title);
@@ -221,8 +231,10 @@ export class ProfileCard {
       el(this.part, { class: 'pf-part-title', attrs: { id: 'pf-best-title' } }, PROFILE_TEXT.achievements),
       this.bestList,
       this.bestNone,
-      openAchievements && el('button', { class: 'btn-flat', attrs: { id: 'btn-pf-achievements', type: 'button' }, on: { click: openAchievements } }, PROFILE_TEXT.allAchievements),
+      openTab && el('button', { class: 'btn-flat', attrs: { id: 'btn-pf-achievements', type: 'button' }, on: { click: () => openTab('achievements') } }, PROFILE_TEXT.allAchievements),
     ]);
+    this.skinButton = openTab ? el('button', { class: 'lobby-tile is-button', attrs: { id: 'btn-pf-skin', type: 'button' }, on: { click: () => openTab('skins') } }) : null;
+    append(this.skin, [el(this.part, { class: 'pf-part-title', attrs: { id: 'pf-skin-title' } }, PROFILE_TEXT.skin), this.skinButton]);
     this.picker.el.hidden = true;
     this.el = el('div', { class: 'pf-card', attrs: { id: 'profile-card', 'data-uid': uid, 'data-view': 'loading' } },
       el('header', { class: 'pf-head' },
@@ -233,7 +245,7 @@ export class ProfileCard {
       el('div', { class: 'pf-state' }, this.status, this.retry),
       this.nudge,
       this.ranked,
-      el('div', { class: 'pf-parts' }, el('div', { class: 'pf-side' }, this.best, this.own && this.sp), this.history),
+      el('div', { class: 'pf-parts' }, el('div', { class: 'pf-side' }, this.best, this.skinButton && this.skin, this.own && this.sp), this.history),
     );
     this.show('loading');
 
@@ -244,7 +256,7 @@ export class ProfileCard {
       if (connected && (this.view === 'offline' || this.view === 'failed')) this.load();
       else if (!connected && this.view === 'loading' && this.loading) this.show('offline'); // the read waits for it
     }));
-    if (this.own) this.offs.push(accountOf(ctx).subscribe((account) => this.onAccount(account)), achievementsOfPage().subscribe(() => this.drawBest(this.shownData)));
+    if (this.own) this.offs.push(accountOf(ctx).subscribe((account) => this.onAccount(account)), achievementsOfPage().subscribe(() => this.drawBest(this.shownData)), shopOf(ctx).subscribe(() => this.redraw()));
     else this.load();
     this.ticker = setInterval(() => this.tick(), TICK_MS);
   }
@@ -269,6 +281,7 @@ export class ProfileCard {
     if (this.disposed) return;
     this.accountButton.hidden = account.email === null || account.username === null; // else the box below has the way there
     this.drawPicture();
+    this.drawSkin();
     if (account.step === 'loading') return;
     if (account.step === 'guest') {
       this.showNudge('guest', account.signedOut ? PROFILE_TEXT.signedOut : PROFILE_TEXT.guest,
@@ -395,6 +408,7 @@ export class ProfileCard {
 
     this.drawRanked(shown, rating);
     this.drawBest(shown);
+    this.drawSkin();
     this.drawSp(shown, now);
     this.drawGames(shown, now);
   }
@@ -443,17 +457,28 @@ export class ProfileCard {
     this.bestList.replaceChildren(...best.map((achievement) => el('li', { class: 'pf-box' }, emblem(achievement.emblem, 5), achievement.name)));
   }
 
+  /** The own card back of now: a guest has one, too. */
+  private drawSkin(): void {
+    const { skin, shownSkin, step } = accountOf(this.ctx).state;
+    this.skin.hidden = this.view !== 'shown' && this.view !== 'guest' && this.view !== 'username';
+    this.skinButton?.replaceChildren(
+      skinPicture(skin, 2),
+      el('span', { class: 'lobby-tile-text' },
+        el('span', { class: 'lobby-tile-title' }, skinName(skin)),
+        el('span', { class: 'lobby-tile-note' }, `${skin === shownSkin ? PROFILE_TEXT.skinSeen : unseenText(step)} ${PROFILE_TEXT.skinChange}`)));
+  }
+
   private drawSp(data: ProfileData | null, now: number): void {
     this.sp.hidden = data === null || !this.own;
     if (this.sp.hidden || data === null) return;
-    const wallet = data.wallet ?? null;
+    const { wallet, left } = shopOf(this.ctx);
     const amounts = configOf(this.ctx.client).value.sp;
-    const bonus = bonusOf(wallet, amounts, now);
+    const bonus = wallet === undefined ? null : bonusOf(wallet, amounts, now);
     const about = amounts && el('p', { class: 'pf-dim', attrs: { id: 'pf-sp-about' } }, PROFILE_TEXT.spAbout(amounts.game, amounts.firstWin));
     this.sp.replaceChildren(
       el(this.part, { class: 'pf-part-title', attrs: { id: 'pf-sp-title' } }, PROFILE_TEXT.sp),
       el('p', { class: 'pf-box pf-sp-line' },
-        el('span', { class: 'sp-pill', attrs: { id: 'pf-sp-total' } }, SP_TEXT.total(wallet?.sp ?? 0)),
+        el('span', { class: 'sp-pill', attrs: { id: 'pf-sp-total' } }, SP_TEXT.left(left)),
         bonus && el('span', { class: 'pf-sp-bonus', attrs: { id: 'pf-sp-bonus' } }, bonusText(bonus, now))),
       ...(about ? [about] : []));
   }

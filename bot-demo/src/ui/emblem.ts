@@ -1,5 +1,5 @@
-// The game's small pictures, those of the achievements above all: drawn pixel by pixel from the rows
-// below, so there is nothing to download and they stay sharp at every size. In a row, 1 is the
+// The game's small pictures, those of the achievements and the card backs: drawn pixel by pixel from
+// the rows below, so there is nothing to download and they stay sharp at every size. In a row, 1 is the
 // outline, 2 the main color, 3 the light one, 4 the second color, and everything else is left open.
 
 import { el } from './dom';
@@ -33,23 +33,31 @@ const EMBLEMS = {
   sword: { colors: BONE, rows: ['.........11', '........131', '.......1321', '......1321.', '.....1321..', '....1321...', '1..1321....', '11.121.....', '.1121......', '..141......', '.14111.....', '141..1.....', '11.........'] },
   tree: { colors: GREEN, rows: ['...11111...', '.112232211.', '12223322221', '12333222321', '12232223321', '12222332221', '.122222221.', '..1114111..', '....141....', '....141....', '...14441...', '...11111...'] },
   bug: { colors: RED, rows: ['...1...1...', '....1.1....', '...11111...', '.1.12221.1.', '..1233321..', '11123132.11', '..1231321..', '1.1233321.1', '.11221221.1', '..1222221..', '.1.11111.1.'] },
+  lock: { colors: GOLD, rows: ['...11111...', '..1122211..', '..12...21..', '..12...21..', '.111111111.', '.122222221.', '.122111221.', '.122212221.', '.122222221.', '.111111111.'] },
 } as const;
 export type EmblemName = keyof typeof EMBLEMS;
 
 /** The emblem with every pixel `scale` px wide, in its colors or in grey. Only decoration: hidden from screen readers. */
 export function emblem(name: EmblemName, scale: number, inGrey = false): HTMLCanvasElement {
-  const { colors, rows } = EMBLEMS[name];
+  const { rows } = EMBLEMS[name];
   const canvas = el('canvas', {
     class: 'emblem',
     attrs: { width: WIDTH, height: rows.length, 'aria-hidden': 'true', 'data-emblem': name, style: `width:${WIDTH * scale}px;height:${rows.length * scale}px` },
   });
   const g = canvas.getContext('2d');
-  if (!g) return canvas;
+  if (g) drawEmblem(g, name, 0, 0, inGrey);
+  return canvas;
+}
+
+/** Draws the emblem on a canvas, its upper left pixel at (left, top). */
+export function drawEmblem(g: CanvasRenderingContext2D, name: EmblemName, left: number, top: number, inGrey = false): void {
+  const { colors, rows } = EMBLEMS[name];
   rows.forEach((row, y) => [...row].forEach((pixel, x) => {
     const color = (inGrey ? GREY : colors)[Number(pixel) - 1];
     if (color === undefined) return;
     g.fillStyle = color;
-    g.fillRect(x, y, 1, 1);
+    g.fillRect(left + x, top + y, 1, 1);
   }));
-  return canvas;
 }
+
+export const emblemHeight = (name: EmblemName): number => EMBLEMS[name].rows.length;

@@ -305,6 +305,9 @@ export function isGuestName(v: unknown): v is string {
 export function isPicture(v: unknown): v is string {
   return typeof v === 'string' && PICTURE_RE.test(v);
 }
+export function isSkin(v: unknown): v is string {
+  return typeof v === 'string' && SKIN_RE.test(v);
+}
 /** A name an account may claim. Whether it is free (or reserved) only the database knows. */
 export function isUsername(v: unknown): v is string {
   return typeof v === 'string' && USERNAME_RE.test(v) && !usernameKey(v).startsWith(USERNAME_GUEST_PREFIX);
@@ -542,10 +545,11 @@ export interface RankedMeta extends MatchMeta, RankedStakes {
   pl: boolean;
 }
 
-/** matches/{mid}/setup/c/{uid}: h = sha256 hex of the 32 secret bytes. */
+/** matches/{mid}/setup/c/{uid}: h = sha256 hex of the 32 secret bytes; k the player's card back, when it isn't the game's own. */
 export interface SetupCommit {
   h: string;
   at: number;
+  k?: string;
 }
 /** matches/{mid}/setup/r/{uid}: s = the 32 secret bytes as 64 lowercase hex. */
 export interface SetupReveal {
@@ -667,12 +671,13 @@ export function isRankedMeta(meta: MatchMeta | null | undefined): meta is Ranked
 
 // Accounts.
 
-/** profiles/{uid}: n the username, k its key in usernames/, at when it was claimed, i the picture, when one was chosen. */
+/** profiles/{uid}: n the username, k its key in usernames/, at when it was claimed, i the picture and s the card back, when one was chosen. */
 export interface Profile {
   n: string;
   k: string;
   at: number;
   i?: string;
+  s?: string;
 }
 
 // Ranked play. Only an apply (applyUpdate) changes these after they are created.
@@ -882,6 +887,7 @@ export interface ScapeConfig {
   limits: ConfigLimits;
   titles: Readonly<Record<string, ConfigTitle>>;
   sp: ConfigSp;
+  shop: ConfigShop;
   /** Nothing at first: the admins' News tab fills it. */
   news?: Readonly<Partial<Record<NewsSlot, NewsRow>>>;
 }
@@ -942,6 +948,54 @@ export interface WinDays {
 export type AchievementRows = Partial<Record<AchievementId, number | MatchId>> & { days?: WinDays };
 
 // ---------------------------------------------------------------------------
+// Card backs, and what SP buy
+
+/**
+ * A card back (profiles/{uid}/s, setup/c/{uid}/k) in five characters: the pattern, the colors of the
+ * ground, of the pattern and of the frame, the emblem (ui/skin.ts). No card back means the game's own.
+ */
+export const SKIN_RE = /^[0-9][0-9a-h]{3}[0-9a-d]$/;
+/** Where each part stands in the five characters. */
+export const SKIN_PLACES = { pattern: [0], color: [1, 2, 3], emblem: [4] } as const;
+export type SkinPart = keyof typeof SKIN_PLACES;
+
+/** What SP buy, once each: shop/{uid}/{item}. */
+export const SHOP_ITEMS = ['bone', 'ink'] as const;
+export type ShopItem = (typeof SHOP_ITEMS)[number];
+/** config/shop: the price of each, in SP. */
+export type ConfigShop = Readonly<Record<ShopItem, number>>;
+/** shop/{uid}: what the player paid for each. */
+export type ShopRows = Partial<Record<ShopItem, number>>;
+
+/** A part that is not free. Its character opens with all these rows of ach/{uid}, or with what the shop sells. */
+export type SkinLock = { readonly part: SkinPart; readonly code: string } & ({ readonly rows: readonly AchievementId[] } | { readonly item: ShopItem });
+/** Every part that has to be earned or bought; all the others are free for everybody. */
+export const SKIN_LOCKS: readonly SkinLock[] = [
+  { part: 'pattern', code: '3', rows: ['ritual'] },
+  { part: 'pattern', code: '4', rows: ['teacher'] },
+  { part: 'pattern', code: '6', rows: ['run5'] },
+  { part: 'pattern', code: '7', rows: ['times'] },
+  { part: 'pattern', code: '9', rows: ['run3'] },
+  { part: 'color', code: '2', rows: ['imagine'] },
+  { part: 'color', code: '8', rows: ['settled'] },
+  { part: 'color', code: 'a', rows: ['expert'] },
+  { part: 'color', code: 'g', item: 'bone' },
+  { part: 'color', code: 'h', item: 'ink' },
+  { part: 'emblem', code: '1', rows: ['first'] },
+  { part: 'emblem', code: '3', rows: ['willow'] },
+  { part: 'emblem', code: '5', rows: ['above'] },
+  { part: 'emblem', code: '7', rows: ANCIENT_IDS },
+  { part: 'emblem', code: 'a', rows: ['giant'] },
+  { part: 'emblem', code: 'b', rows: ['thread'] },
+  { part: 'emblem', code: 'c', rows: ['nights'] },
+  { part: 'emblem', code: 'd', rows: ['master'] },
+];
+/** The locks on the parts of a card back (SKIN_RE). */
+export function locksOf(skin: string): SkinLock[] {
+  return SKIN_LOCKS.filter(({ part, code }) => SKIN_PLACES[part].some((place) => skin[place] === code));
+}
+
+// ---------------------------------------------------------------------------
 // Client storage (localStorage). The handshake and rejoin code share these.
 
 /** + mid: this player's commit secret (64 hex), written before the commit. */
@@ -974,6 +1028,7 @@ export const LB_ROOT = 'lb';
 export const WALLET_ROOT = 'wallet';
 export const RK_ROOT = 'rk';
 export const ACHIEVEMENTS_ROOT = 'ach';
+export const SHOP_ROOT = 'shop';
 export const DISPUTES_ROOT = 'mod/disputes';
 export const CONFIG_ROOT = 'config';
 
@@ -996,6 +1051,7 @@ export const TOP_LEVEL_NAMES = [
   'wallet',
   'rk',
   'ach',
+  'shop',
   'rate',
   'chat',
   'mchat',
@@ -1186,6 +1242,14 @@ export function achievementPath(uid: Uid, id: AchievementId): string {
 /** The player's count of days with a ranked win (WinDays). */
 export function winDaysPath(uid: Uid): string {
   return `${achievementsPath(uid)}/days`;
+}
+
+export function shopPath(uid: Uid): string {
+  return `${SHOP_ROOT}/${uidSeg(uid)}`;
+}
+export function shopItemPath(uid: Uid, item: ShopItem): string {
+  if (!(SHOP_ITEMS as readonly string[]).includes(item)) throw new Error(`contract: bad shop item ${shown(item)}`);
+  return `${shopPath(uid)}/${item}`;
 }
 
 /** The key of uid's dispute record in match mid. */

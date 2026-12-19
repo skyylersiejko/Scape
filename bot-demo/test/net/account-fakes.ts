@@ -138,7 +138,7 @@ export class FakeWorld {
       let node: Tree = this.tree;
       for (const key of keys) node = (node[key] ??= {}) as Tree;
       if (value === null) delete node[last];
-      else node[last] = value;
+      else node[last] = structuredClone(value); // the caller's own object stays as it is
     }
     for (const { path, cb } of [...this.listeners]) {
       if (Object.keys(writes).some((at) => at === path || at.startsWith(`${path}/`) || path.startsWith(`${at}/`))) cb(snapshot(this.value(path)));

@@ -12,10 +12,6 @@
 .ach-head h2 { font-size: 13px; line-height: 1.5; color: var(--soft); text-shadow: none; }
 .ach-bar { flex: 1 1 180px; }
 .ach-bar .meter { height: 14px; margin: 0; }
-.ach-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.lobby-online .ach-chip { min-height: 36px; padding: 2px 14px; font-size: 14px; letter-spacing: 0; text-transform: none; color: var(--text-dim); background: none; border-color: var(--line); box-shadow: none; }
-.lobby-online .ach-chip:hover { transform: none; color: var(--text); }
-.lobby-online .ach-chip[aria-pressed='true'] { color: var(--green); border-color: var(--green); }
 
 .ach-part { display: flex; flex-direction: column; gap: 10px; }
 .ach-part h3 { font-size: 12px; line-height: 1.5; color: var(--soft); text-shadow: none; }
@@ -35,7 +31,7 @@
 .ach-badge .ach-state { color: var(--gold); }
 
 @media (pointer: coarse) {
-  .lobby-online :is(.ach-chip, .ach-guest button) { min-height: 44px; }
+  .lobby-online .ach-guest button { min-height: 44px; }
 }
 
 /* ── The best three on a player's card ─────────────────────────────────────────── */

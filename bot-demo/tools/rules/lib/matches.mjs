@@ -8,6 +8,7 @@
 // node is used instead of NR to keep the expressions short.
 import { ADMIN, AUTH, CFG, CFGN, CFG_AT, DAY, IS_NOW, IS_NUMBER, KEY, LOGGED, MID, NEW, NR, OLD, OTHER_FALSE, POSTER, RBAN, STRING, UID, and, elapsed, enumCheck, formatCheck, max2, not, oneOf, or, re, tern } from './expr.mjs';
 import { capOk } from './ranked.mjs';
+import { skinCheck } from './skins.mjs';
 
 /** root.child('matches/' + $m + '/<sub>'), sub fixed. */
 const M = (sub) => `root.child('matches/' + $m + '/${sub}')`;
@@ -173,7 +174,7 @@ function metaRules(p) {
 }
 
 /**
- * setup/c/{uid} = {h, at}, setup/r/{uid} = {s, at}, setup/anc/{uid} = {d, at}:
+ * setup/c/{uid} = {h, at, k?}, setup/r/{uid} = {s, at}, setup/anc/{uid} = {d, at}:
  * the owner, a participant, once each, strictly in order (both commits, then
  * reveals, then picks), while the match has no result.
  */
@@ -188,7 +189,7 @@ function setupRules(p) {
     $other: OTHER_FALSE,
   });
   return {
-    c: { $uid: entry(base, 'h', formatCheck(p.re.hex64)) },
+    c: { $uid: { ...entry(base, 'h', formatCheck(p.re.hex64)), k: { '.validate': skinCheck(p) } } },
     r: { $uid: entry(and(base, both('c')), 's', formatCheck(p.re.hex64)) },
     anc: { $uid: entry(and(base, both('r')), 'd', enumCheck(p.vocab.ancients)) },
   };

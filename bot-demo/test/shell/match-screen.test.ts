@@ -39,6 +39,7 @@ const fakes = vi.hoisted(() => {
     state() { return null; }
     seq() { return -1; }
     serverNow() { return 0; }
+    skinOf() { return null; }
     async dispose() { state.log.push('dispose session'); }
   }
 

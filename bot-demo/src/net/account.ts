@@ -27,7 +27,9 @@ import {
   inboxPath,
   isPicture,
   isPlainEmail,
+  isSkin,
   isUsername,
+  locksOf,
   profilePath,
   ratingPath,
   rkDzPath,
@@ -35,6 +37,7 @@ import {
   usernameKey,
   usernamePath,
   utcDay,
+  type AchievementRows,
   type DzRow,
   type MatchId,
   type RatingRow,
@@ -42,6 +45,7 @@ import {
 import type { FirebaseClient } from './firebase';
 import { isPermissionDenied, type Matchmaker } from './matchmaking';
 import { ownPresence } from './presence';
+import { NO_SKIN, keepSkin, keptSkin } from './skins';
 import {
   SANCTION_FOREVER,
   mutePath,
@@ -76,6 +80,10 @@ export interface Account {
   readonly username: string | null;
   /** The picture that the player chose, as a guest too (contract.ts PICTURE_RE); null when none was chosen. */
   readonly picture: string | null;
+  /** The card back that the player chose, as a guest too (contract.ts SKIN_RE); null for the game's own. */
+  readonly skin: string | null;
+  /** The same as opponents see it. Parts that had to be earned need an account, which can prove that they were. */
+  readonly shownSkin: string | null;
   /** The account's address, null for a guest. Only for its owner's own account page. */
   readonly email: string | null;
   /** What the sign-in token says, as the rules see it. */
@@ -390,6 +398,38 @@ export function accountErrorOf(error: unknown): AccountError {
   return new AccountError('unknown', /^[\w/-]{1,60}$/.test(code) ? ` (${code})` : '');
 }
 
+// ── Asking the servers ────────────────────────────────────────────────────────
+
+/** An answer that takes longer counts as no connection. */
+export const ANSWER_WAIT_MS = 15_000;
+
+/** Waits for an answer, but not for ever: without a connection the SDKs never give one. */
+async function answer<T>(asked: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new AccountError('offline')), ANSWER_WAIT_MS);
+  });
+  try {
+    return await Promise.race([asked, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** A call to the server, with its error in the player's words. */
+export async function ask<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return await answer(call());
+  } catch (error) {
+    throw accountErrorOf(error);
+  }
+}
+
+/** The database keeps a write made offline and sends it later, when nobody expects it any more. */
+export function needConnection(client: FirebaseClient): void {
+  if (ownPresence(client)?.isConnected() === false) throw new AccountError('offline');
+}
+
 // ── The page's account ────────────────────────────────────────────────────────
 
 export interface NewAccount {
@@ -434,6 +474,13 @@ export interface PageAccount {
   followVerification(): () => void;
   /** Chooses the player's picture: in the profile, or on this device while there is none. The others see it too. */
   setPicture(picture: string): Promise<void>;
+  /** Chooses the player's card back, or with null the game's own: in the profile, or on this device while there is none. */
+  setSkin(skin: string | null): Promise<void>;
+  /**
+   * Puts the card back that this browser's guest had made into the new account's profile, once `rows`
+   * (ach/{me}) has what its parts ask for. Does nothing when there is none, or when the account has its own.
+   */
+  handInSkin(rows: AchievementRows): Promise<void>;
 
   /**
    * Both refuse while a match is running or a ranked result is open. Only when nothing stands in
@@ -464,8 +511,6 @@ export interface AccountOptions {
 export const MAIL_WAIT_MS = 60_000;
 export const VERIFY_LOOK_MS = 15_000;
 export const VERIFY_LOOK_FOR_MS = 600_000;
-/** An answer that takes longer counts as no connection. */
-export const ANSWER_WAIT_MS = 15_000;
 /** How long taking the player offline may hold up a sign-in or sign-out. Closing the connection does the same. */
 const OFFLINE_WAIT_MS = 5_000;
 /** The claim of the inbox is tried again this long after it got no answer. */
@@ -475,7 +520,7 @@ export const ACCOUNT_MARK_KEY = 'scape_account_v1';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-interface OwnProfile { readonly n: string; readonly i: string | null }
+interface OwnProfile { readonly n: string; readonly i: string | null; readonly s: string | null }
 
 const accounts = new WeakMap<FirebaseClient, PageAccount>();
 
@@ -519,11 +564,16 @@ export function createAccount(
             : profile === null ? 'username'
               : !verified ? 'verify'
                 : inbox === 'mine' ? 'ready' : 'inbox';
+    const kept = keptSkin(store);
+    // An account without a card back has the one that this browser's guest had made, until it is handed in.
+    const skin = profile?.s ?? (profile && kept.of !== null ? null : kept.skin);
     return {
       step,
       username: profile?.n ?? null,
       // Until the server has answered, the one that the page started with (auth.ts).
       picture: profile ? profile.i : isAccount && profile === undefined ? ownPresence(client)?.picture ?? null : getGuestPicture(store),
+      skin,
+      shownSkin: skin !== null && (kept.of === uid || locksOf(skin).length === 0) ? skin : null,
       email,
       verified,
       inbox,
@@ -562,40 +612,11 @@ export function createAccount(
     }
   }
 
-  // ── Asking the servers ──
-
   /** The signed-in user, if it is still this page's player. */
   function me(): User {
     const user = client.auth.currentUser;
     if (!user || user.uid !== uid) throw new AccountError('changed');
     return user;
-  }
-
-  /** Waits for an answer, but not for ever: without a connection the SDKs never give one. */
-  async function answer<T>(asked: Promise<T>): Promise<T> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new AccountError('offline')), ANSWER_WAIT_MS);
-    });
-    try {
-      return await Promise.race([asked, late]);
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  /** An Auth call, with its error in the player's words. */
-  async function ask<T>(call: () => Promise<T>): Promise<T> {
-    try {
-      return await answer(call());
-    } catch (error) {
-      throw accountErrorOf(error);
-    }
-  }
-
-  /** The database keeps a write made offline and sends it later, when nobody expects it any more. */
-  function needConnection(): void {
-    if (ownPresence(client)?.isConnected() === false) throw new AccountError('offline');
   }
 
   // ── The token: an account or not, verified or not ──
@@ -641,17 +662,19 @@ export function createAccount(
   const onVisible = () => { if (document.visibilityState !== 'hidden') look(); };
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible);
 
-  // ── The profile: username and picture ──
+  // ── The profile: username, picture and card back ──
 
   /** While a claim is under way the SDK already shows our own write, so what it says waits here. */
   let held: { profile: OwnProfile | null | undefined } | null = null;
+  /** The same for the card back: the device's copy waits for the answer, or a refusal would cost a guest's. */
+  let savingSkin = false;
 
   const offProfile = db.onValue(
     db.ref(client.db, profilePath(uid)),
     (snap) => {
       const value: unknown = snap.val();
-      const { n, i } = (value ?? {}) as { n?: unknown; i?: unknown };
-      const next = typeof n === 'string' && USERNAME_RE.test(n) ? { n, i: isPicture(i) ? i : null } : null;
+      const { n, i, s } = (value ?? {}) as { n?: unknown; i?: unknown; s?: unknown };
+      const next = typeof n === 'string' && USERNAME_RE.test(n) ? { n, i: isPicture(i) ? i : null, s: isSkin(s) ? s : null } : null;
       if (held) held.profile = next;
       else void setProfile(next);
     },
@@ -660,6 +683,7 @@ export function createAccount(
 
   async function setProfile(next: OwnProfile | null): Promise<void> {
     profile = next;
+    if (next && !savingSkin && (next.s !== null || keptSkin(store).of !== null)) keepSkin({ of: uid, skin: next.s }, store);
     publish();
     await tellOthers();
   }
@@ -687,7 +711,7 @@ export function createAccount(
   async function claimUsername(name: string): Promise<void> {
     const wanted = name.trim();
     const user = me();
-    needConnection();
+    needConnection(client);
     const hold = (held = { profile });
     try {
       for (let attempt = 1; ; attempt++) {
@@ -713,10 +737,31 @@ export function createAccount(
     }
   }
 
+  async function setSkin(skin: string | null): Promise<void> {
+    if (skin !== null && !isSkin(skin)) throw new AccountError('unknown');
+    if (profile) {
+      needConnection(client);
+      savingSkin = true;
+      try {
+        await ask(() => db.set(db.ref(client.db, `${profilePath(uid)}/s`), skin)); // offProfile hears it at once
+      } finally {
+        savingSkin = false;
+      }
+    }
+    keepSkin({ of: profile ? uid : null, skin }, store);
+    publish();
+  }
+
+  async function handInSkin(rows: AchievementRows): Promise<void> {
+    const { of, skin } = keptSkin(store);
+    if (of !== null || skin === null || profile?.s) return; // not a guest's, or the player was faster
+    if (locksOf(skin).every((lock) => 'rows' in lock && lock.rows.every((id) => rows[id] !== undefined))) await setSkin(skin);
+  }
+
   async function setPicture(picture: string): Promise<void> {
     if (!isPicture(picture)) throw new AccountError('unknown');
     if (profile) {
-      needConnection();
+      needConnection(client);
       await ask(() => db.set(db.ref(client.db, `${profilePath(uid)}/i`), picture)); // offProfile hears it at once
     } else {
       keepGuestPicture(picture, store);
@@ -795,7 +840,7 @@ export function createAccount(
     if (!EMAIL_RE.test(address)) throw new AccountError('email');
     if (input.password.length < PASSWORD_MIN) throw new AccountError('password-short');
     const user = me();
-    needConnection();
+    needConnection(client);
     // Before the account is made, while the player can still change anything in the form.
     const problem = await checkUsername(input.username);
     if (problem) throw new AccountError(problem);
@@ -887,6 +932,8 @@ export function createAccount(
       return () => clearInterval(timer);
     },
     setPicture,
+    setSkin,
+    handInSkin,
     signIn(address, password, mm) {
       const to = address.trim();
       if (!EMAIL_RE.test(to)) return Promise.reject(new AccountError('email'));
@@ -902,6 +949,7 @@ export function createAccount(
         renewGuestName(store);
         await authSdk.signOut(client.auth);
         achievementsOfPage().clear(); // the next guest has none yet
+        keepSkin(NO_SKIN, store);
       }).catch((error: unknown) => {
         setMark(true);
         throw error;
@@ -912,6 +960,7 @@ export function createAccount(
     stayGuest() {
       setMark(false);
       achievementsOfPage().clear(); // they were the account's
+      keepSkin(NO_SKIN, store);
       publish();
     },
     stop() {

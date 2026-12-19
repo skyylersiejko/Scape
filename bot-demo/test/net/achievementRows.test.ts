@@ -7,6 +7,7 @@ import { memoryStore } from '../../src/match/online/storage';
 import { Achievements } from '../../src/net/achievements';
 import { AccountAchievements, SETTLE_MS, achievementRowsOf } from '../../src/net/achievementRows';
 import { ANCIENT_IDS, GIANT_GAIN, NIGHTS_NEEDED, type AchievementId } from '../../src/net/contract';
+import { NO_SKIN, keepSkin, keptSkin } from '../../src/net/skins';
 import { FakeWorld } from './account-fakes';
 import { SERVER_TS } from './fakes';
 
@@ -39,6 +40,8 @@ const later = (ms = SETTLE_MS + 50) => vi.advanceTimersByTimeAsync(ms);
 beforeEach(() => { vi.useFakeTimers({ now: NOW }); });
 afterEach(() => {
   for (const keeper of opened.splice(0)) keeper.stop();
+  keepSkin(NO_SKIN);
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -96,6 +99,31 @@ describe('when the page knows the player', () => {
     expect(p.written()).toEqual(['ach/me1/ritual']);
     expect(p.record.record).toMatchObject({ of: 'me1', got: { ritual: expect.any(Number) } });
     expect(p.unlocked).toEqual(['ritual']); // by the guest, once
+  });
+
+  it('the guest\'s card back goes in too: after the row that its emblem asks for, and once there is a username', async () => {
+    keepSkin({ of: null, skin: '13463' });
+    const p = await page();
+    p.record.unlock('willow');
+    await p.open();
+    expect(p.written()).toEqual(['ach/me1/willow']);
+    p.world.put({ 'profiles/me1': { n: 'Fox', k: 'fox', at: 1 } });
+    await later();
+    expect([p.written(), keptSkin()]).toEqual([['ach/me1/willow', 'profiles/me1/s'], { of: 'me1', skin: '13463' }]);
+    await later(60_000);
+    expect(p.written()).toHaveLength(2);
+  });
+
+  it('a card back that is refused holds up nothing, and stays the guest\'s', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    keepSkin({ of: null, skin: '13469' });
+    const p = await page({ 'profiles/me1': { n: 'Fox', k: 'fox', at: 1 } });
+    p.world.rule = (writes) => !('profiles/me1/s' in writes);
+    await p.open();
+    expect([keptSkin(), warn.mock.calls.length]).toEqual([{ of: null, skin: '13469' }, 2]); // when the rows are read, and when the page looks again
+    p.record.unlock('ritual');
+    await later();
+    expect(p.written().filter((path) => path.startsWith('ach/'))).toEqual(['ach/me1/ritual']);
   });
 });
 

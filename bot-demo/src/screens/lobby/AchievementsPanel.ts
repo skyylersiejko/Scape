@@ -7,12 +7,12 @@ import { accountOf } from '../../net/account';
 import { accountAchievementsOf } from '../../net/achievementRows';
 import { achievementsOfPage } from '../../net/achievements';
 import { configOf } from '../../net/config';
-import { ACHIEVEMENTS, isUnlocked, nextOf, progressOf, unlockedAt, type Achievement, type Standing } from '../../ui/achievements';
+import { ACHIEVEMENTS, isUnlocked, nextOf, partOf, progressOf, unlockedAt, type Achievement, type Standing } from '../../ui/achievements';
 import { el } from '../../ui/dom';
 import { emblem } from '../../ui/emblem';
 import { PROFILE_TEXT, dateText } from '../../ui/ProfileCard';
 import type { MountedItem } from '../match/chrome';
-import type { LobbyPanel, LobbyPanelContext } from './panels';
+import { drawnFrom, type LobbyPanel, type LobbyPanelContext } from './panels';
 
 const SHOWS = { all: 'All', unlocked: 'Unlocked', locked: 'Locked' } as const;
 type Show = keyof typeof SHOWS;
@@ -36,32 +36,19 @@ function meter(share: number): HTMLElement {
   return el('span', { class: 'meter', attrs: { 'aria-hidden': 'true' } }, el('i', { attrs: { style: `width:${Math.round(share * 1_000) / 10}%` } }));
 }
 
-/**
- * Draws with `draw` now, and again after a change of the record, the counts or /config; off screen,
- * once it is on screen again. A guest's new account is heard of through its counts.
- */
+/** An item that `draw` draws from the record, the counts and /config. A guest's new account is heard of through its counts. */
 function following(ctx: LobbyPanelContext, el: HTMLElement, draw: (standing: Standing, hasAccount: boolean) => void): MountedItem {
   const record = achievementsOfPage();
   const rows = accountAchievementsOf(ctx);
   const config = configOf(ctx.client);
-  let changed = true;
-  const update = () => {
-    if (!changed || !ctx.visible) return;
-    changed = false;
-    draw({ record: record.record, counts: rows.counts, elo: config.value.elo }, accountOf(ctx).state.step !== 'guest');
-  };
-  const onChange = () => {
-    changed = true;
-    update();
-  };
-  const offs = [record.subscribe(onChange), rows.subscribe(onChange), config.subscribe(onChange)];
-  update();
-  return { el, update, dispose: () => { for (const off of offs) off(); } };
+  return drawnFrom(ctx, el, [record, rows, config], () =>
+    draw({ record: record.record, counts: rows.counts, elo: config.value.elo }, accountOf(ctx).state.step !== 'guest'));
 }
 
 function badge(achievement: Achievement, standing: Standing): HTMLElement {
   const at = unlockedAt(achievement, standing.record.got);
   const progress = at === null ? progressOf(achievement, standing) : null;
+  const part = partOf(achievement);
   return el('li', { class: ['ach-badge', at === null && 'is-locked'], attrs: { 'data-achievement': achievement.rows.length === 1 ? achievement.rows[0] : 'roads' } },
     emblem(achievement.emblem, 4, at === null),
     el('div', { class: 'ach-text' },
@@ -70,7 +57,8 @@ function badge(achievement: Achievement, standing: Standing): HTMLElement {
       progress && meter(progress.share),
       at !== null ? el('p', { class: 'ach-state' }, ACHIEVEMENTS_TEXT.unlocked(dateText(at)))
         : progress ? el('p', { class: 'ach-state' }, ACHIEVEMENTS_TEXT.progress(progress.have, progress.of))
-          : el('p', { class: 'lobby-unseen' }, ACHIEVEMENTS_TEXT.locked)));
+          : el('p', { class: 'lobby-unseen' }, ACHIEVEMENTS_TEXT.locked),
+      part !== null && el('p', { class: 'ach-state' }, part)));
 }
 
 export const achievementsPanel: LobbyPanel = {
@@ -82,7 +70,7 @@ export const achievementsPanel: LobbyPanel = {
     const sum = el('h2', { attrs: { id: 'ach-sum' } });
     const bar = el('span', { class: 'ach-bar' });
     const chips = (Object.keys(SHOWS) as Show[]).map((id) => el('button', {
-      class: 'ach-chip',
+      class: 'lobby-chip',
       attrs: { id: `btn-ach-${id}`, type: 'button' },
       on: {
         click: () => {
@@ -117,7 +105,7 @@ export const achievementsPanel: LobbyPanel = {
     };
 
     const panel = el('div', { class: 'ach', attrs: { id: 'lobby-achievements' } },
-      el('header', { class: 'ach-head' }, sum, bar, el('div', { class: 'ach-chips', attrs: { role: 'group', 'aria-label': 'Show' } }, chips)),
+      el('header', { class: 'ach-head' }, sum, bar, el('div', { class: 'lobby-chips', attrs: { role: 'group', 'aria-label': 'Show' } }, chips)),
       parts.online, parts.any, none);
     return following(ctx, panel, (standing, hasAccount) => {
       const have = ACHIEVEMENTS.filter((achievement) => isUnlocked(achievement, standing.record.got)).length;

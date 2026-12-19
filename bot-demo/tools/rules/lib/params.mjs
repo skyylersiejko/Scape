@@ -85,6 +85,7 @@ export function rulesParams(limits = C.LIMITS, rings = S.RINGS) {
       username: C.USERNAME_RE,
       usernameKey: C.USERNAME_KEY_RE,
       picture: C.PICTURE_RE,
+      skin: C.SKIN_RE,
       season: C.SEASON_KEY_RE,
       eloRow: C.ELO_ROW_RE,
       disputeKey: C.DISPUTE_RECORD_KEY_RE,
@@ -117,6 +118,14 @@ export function rulesParams(limits = C.LIMITS, rings = S.RINGS) {
     }),
     /** What proves which achievement (achievements.mjs). */
     achievements: Object.freeze({ rated: C.RATED_ACHIEVEMENTS, nights: C.NIGHTS_NEEDED, giant: C.GIANT_GAIN, reported: [...C.REPORTED_ACHIEVEMENTS] }),
+    /** The parts of a card back that are not free: which codes use one, and what opens it; and what the shop sells (skins.mjs). */
+    skins: Object.freeze({
+      locks: C.SKIN_LOCKS.map((lock) => ({
+        uses: { pattern: new RegExp(`^${lock.code}.{4}$`), color: new RegExp(`^.(${lock.code}..|.${lock.code}.|..${lock.code}).$`), emblem: new RegExp(`^.{4}${lock.code}$`) }[lock.part],
+        needs: 'item' in lock ? [`shop/' + $uid + '/${lock.item}`] : lock.rows.map((row) => `ach/' + $uid + '/${row}`),
+      })),
+      items: [...C.SHOP_ITEMS],
+    }),
     /** No username key begins with this: it would look like a guest's name. */
     guestPrefix: C.USERNAME_GUEST_PREFIX,
     /** The fields a report of each kind, and a log entry of each act, carries beside the common ones. */

@@ -15,6 +15,7 @@ import { matchesRules } from './matches.mjs';
 import { modRules } from './mod.mjs';
 import { PRODUCTION_LIMITS, PRODUCTION_RINGS, TOP_LEVEL_NAMES, rulesParams } from './params.mjs';
 import { historyRules, lbRules, rankedQueueRules, ratingsRules, rkRules, walletRules } from './ranked.mjs';
+import { shopRules } from './skins.mjs';
 import { blocksRules, freqRules, friendsRules, prefsRules, rateRules } from './social.mjs';
 
 /** Firebase's documented cap on a serialized rules file (UTF-8). */
@@ -40,6 +41,7 @@ const MODULES = {
   wallet: walletRules,
   rk: rkRules,
   ach: achievementRules,
+  shop: shopRules,
   rate: rateRules,
   chat: chatRules,
   mchat: mchatRules,

@@ -56,12 +56,13 @@ describe('readConfig', () => {
       ['no placement games', (c) => delete c.elo.place, ['elo']],
       ['a rating floor with a fraction', (c) => { c.elo.floor = 0.5; }, ['elo']],
       ['half of sp', (c) => delete c.sp.firstWin, ['sp']],
-      ['a negative price', (c) => { c.sp.game = -10; }, ['sp']],
+      ['less than no SP for a game', (c) => { c.sp.game = -10; }, ['sp']],
       ['no version', (c) => delete c.version, ['engine']],
       ['a piece of news that is none', (c) => { c.news = { n0: { t: 5 } }; }, []],
       ['one limit missing', (c) => delete c.limits.chatMs, ['limits']],
     ];
     for (const [name, edit, parts] of cases) expect(closedParts(readConfig(rawConfig(edit))), name).toEqual(parts);
+    expect(readConfig(rawConfig((c) => delete c.shop.ink)).shop, 'without one price nothing is for sale').toBeNull();
   });
 
   it('a switch is on only when it is exactly true, and an unknown chatRead lets nobody read', () => {

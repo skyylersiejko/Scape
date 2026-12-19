@@ -147,7 +147,7 @@
 
 /* ── The Play tab: big cards, small boxes under them ─────────────────────────── */
 
-.lobby-pages { min-width: 0; min-height: 0; overflow-y: auto; padding: 16px; background: var(--bg2); border: 2px solid var(--line); container-type: inline-size; }
+.lobby-pages { --pad: 16px; min-width: 0; min-height: 0; overflow-y: auto; padding: var(--pad); background: var(--bg2); border: 2px solid var(--line); container-type: inline-size; }
 .lobby-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .lobby-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 250px; padding: 16px; background: var(--box); border: 2px solid var(--line); }
 .lobby-card-title { font: 400 14px/1.5 'Press Start 2P', monospace; color: var(--green); text-shadow: none; }
@@ -168,6 +168,13 @@
 .lobby-tile-text { flex: 1 1 160px; min-width: 0; }
 .lobby-tile-title { display: block; font: 400 15px/1.3 'Share Tech Mono', monospace; color: var(--text); text-shadow: none; overflow-wrap: anywhere; }
 .lobby-tile :is(p, .lobby-tile-note) { display: block; font-size: 13px; line-height: 1.4; color: var(--text-dim); overflow-wrap: anywhere; }
+
+/* ── Small buttons in a row, one of them pressed: what a tab shows ───────────── */
+
+.lobby-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.lobby-online .lobby-chip { min-height: 36px; padding: 2px 14px; font-size: 14px; letter-spacing: 0; text-transform: none; color: var(--text-dim); background: none; border-color: var(--line); box-shadow: none; }
+.lobby-online .lobby-chip:hover { transform: none; color: var(--text); }
+.lobby-online .lobby-chip[aria-pressed='true'] { color: var(--green); border-color: var(--green); }
 
 /* Too little room for three cards beside each other: one under another, the picture beside the words. */
 @container (max-width: 560px) {
@@ -250,7 +257,7 @@
   .lobby-search-buttons button { flex: 1 1 auto; }
   [data-layout='narrow'] .lobby-columns { grid-template: 'pages' minmax(0, 1fr) 'tabs' auto / minmax(0, 1fr); padding: 0; }
   [data-layout='narrow'][data-tab='people'] .lobby-columns { grid-template: 'switch' auto 'side' minmax(0, 1fr) 'tabs' auto / minmax(0, 1fr); }
-  .lobby-pages { padding: 10px; background: none; border: 0; }
+  .lobby-pages { --pad: 10px; background: none; border: 0; }
   .lobby-side .lobby-panel { border-width: 0; }
   .lobby-tabs { gap: 0; background: var(--bg2); border-top: 2px solid var(--border); }
   .lobby-online .lobby-tabs .lobby-tab { flex-basis: 0; min-height: 50px; padding: 4px 2px; font-size: 13px; background: none; border: 0; }
@@ -287,7 +294,7 @@
 
 /* Touch screens: the size of a fingertip. */
 @media (pointer: coarse) {
-  .lobby-online :is(.navbar-btn, .lobby-me, .lobby-card-button, .lobby-tile button, .lobby-search-buttons button, .lobby-news-row button, .lobby-switch .lobby-tab) { min-width: 44px; min-height: 44px; }
+  .lobby-online :is(.navbar-btn, .lobby-me, .lobby-card-button, .lobby-tile button, .lobby-search-buttons button, .lobby-news-row button, .lobby-chip, .lobby-switch .lobby-tab) { min-width: 44px; min-height: 44px; }
   .lobby-online .lobby-news-dots { height: 44px; bottom: 4px; }
   .lobby-news-row { min-height: 44px; }
   /* The Add friend of a player's row (friends' compact button, in the lobby's own list). */
