@@ -1,13 +1,13 @@
 // @vitest-environment happy-dom
-// The lobby on a narrow screen (p1-mobile; retention §6.4): tabs Play | Players | Chat | Friends
-// below 900 px, Play first, Me at the bottom bar; the list of who is online at most 50 rows and
-// listening only while it is on screen; the "Add friend" button of each row, disposed with it.
-// Where the tabs sit (top or bottom) is the stylesheet's: the browser suite (test/e2e/mobile) looks.
+// The lobby in the window's three shapes (screens/lobby/layout.ts, whose table is in
+// lobby-layout.test.ts): its tabs, the switch beside them, and what listens only while it is on
+// screen, the list of who is online above all; that list's 50 rows and the "Add friend" button of
+// each, disposed with it. Where everything sits is the stylesheet's: the browser suites look.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MatchmakingState } from '../../src/net/matchmaking';
 import type { OnlineSnapshot } from '../../src/net/presence';
-import { LOBBY_LIST_LIMIT, LOBBY_TABS_QUERY, LobbyScreen, type LobbyScreenOptions, type MediaWatch } from '../../src/screens/LobbyScreen';
-import type { LobbyPanel, LobbyPanelContext, LobbyTab } from '../../src/screens/lobby/panels';
+import { LOBBY_LIST_LIMIT, LobbyScreen, type LobbyScreenOptions, type MediaWatch } from '../../src/screens/LobbyScreen';
+import { LOBBY_SIDES, LOBBY_TABS, type LobbyPanel, type LobbyPanelContext, type LobbySection } from '../../src/screens/lobby/panels';
 import { FakeMatchmaker, fakeContext, fakeOnline, searching, snapshotOf, user } from './lobby-fakes';
 
 // The friends' button reads the page's friends from the database: here a stand-in that counts.
@@ -24,71 +24,76 @@ vi.mock('../../src/ui/friend-actions', () => ({
   },
 }));
 
-/** A media query the test turns on and off. */
-function fakeMedia(narrow: boolean) {
+/** A window of this size, as the lobby's media queries see it. */
+function fakeWindow(size: [width: number, height: number]) {
   const listeners = new Set<() => void>();
-  const asked: string[] = [];
-  const watch: MediaWatch = {
-    get matches() { return narrow; },
-    addEventListener: ((_type: string, fn: () => void) => { listeners.add(fn); }) as MediaWatch['addEventListener'],
-    removeEventListener: ((_type: string, fn: () => void) => { listeners.delete(fn); }) as MediaWatch['removeEventListener'],
-  };
+  const says = (query: string): boolean => [...query.matchAll(/\((min|max)-(width|height): ([\d.]+)px\)/g)]
+    .every(([, end, side, px]) => (end === 'min' ? size[side === 'width' ? 0 : 1] >= Number(px) : size[side === 'width' ? 0 : 1] <= Number(px)));
   return {
-    asked,
-    matchMedia: (query: string) => { asked.push(query); return watch; },
-    set(next: boolean) { narrow = next; for (const fn of [...listeners]) fn(); },
+    matchMedia: (query: string): MediaWatch => ({
+      get matches() { return query.includes('reduced-motion') ? false : says(query); },
+      addEventListener: ((_type: string, fn: () => void) => { listeners.add(fn); }) as MediaWatch['addEventListener'],
+      removeEventListener: ((_type: string, fn: () => void) => { listeners.delete(fn); }) as MediaWatch['removeEventListener'],
+    }),
+    resize(width: number, height: number) { size = [width, height]; for (const fn of [...listeners]) fn(); },
     listeners: () => listeners.size,
   };
 }
+const DESKTOP: [number, number] = [1440, 900];
+const PHONE: [number, number] = [390, 844];
 
-/** A panel that shows its tab's name and records what it was told. */
-function panel(tab: LobbyTab, seen: Array<{ tab: LobbyTab; visible: boolean; online: OnlineSnapshot | null }>): LobbyPanel {
+type Seen = Array<{ place: LobbySection; visible: boolean; online: OnlineSnapshot | null }>;
+
+/** A panel that shows its section's name and records what it was told. */
+function panel(place: LobbySection, seen: Seen): LobbyPanel {
   return {
-    id: `test-${tab}`,
-    tab,
+    id: `test-${place}`,
+    place,
     order: 10,
     mount(ctx: LobbyPanelContext) {
       const el = document.createElement('section');
-      el.className = `lobby-panel test-panel-${tab}`;
-      el.textContent = `${tab} panel`;
-      return { el, update: () => { seen.push({ tab, visible: ctx.visible, online: ctx.online }); }, dispose() {} };
+      el.className = `lobby-panel test-panel-${place}`;
+      el.textContent = `${place} panel`;
+      return { el, update: () => { seen.push({ place, visible: ctx.visible, online: ctx.online }); }, dispose() {} };
     },
   };
 }
 
-function setup(narrow: boolean, options: LobbyScreenOptions = {}, initial: MatchmakingState = { phase: 'idle' }) {
+function setup(size: [number, number], options: LobbyScreenOptions = {}, initial: MatchmakingState = { phase: 'idle' }) {
   const fake = fakeContext();
   const mm = new FakeMatchmaker(initial);
   const online = fakeOnline();
-  const media = fakeMedia(narrow);
-  const seen: Array<{ tab: LobbyTab; visible: boolean; online: OnlineSnapshot | null }> = [];
+  const view = fakeWindow(size);
+  const seen: Seen = [];
   const screen = new LobbyScreen(fake.ctx, mm, {
     subscribeOnline: online.subscribe,
-    matchMedia: media.matchMedia,
-    panels: [panel('play', seen), panel('chat', seen), panel('friends', seen)],
+    matchMedia: view.matchMedia,
+    panels: [panel('play', seen), panel('profile', seen), panel('chat', seen), panel('friends', seen)],
     ...options,
   });
   document.body.replaceChildren(screen.getElement());
-  return { ...fake, mm, online, media, seen, screen };
+  return { ...fake, mm, online, view, seen, screen };
 }
 
 const $ = (selector: string) => document.querySelector<HTMLElement>(selector);
 const root = () => $('#lobby-screen')!;
-/** The tabs' labels, and which one is open. */
-const tabs = () => [...document.querySelectorAll<HTMLElement>('.lobby-tab[role="tab"]')]
-  .map((t) => `${t.textContent}${t.getAttribute('aria-selected') === 'true' ? '*' : ''}`);
-/** What is on screen: the sections not taken away by the open tab. */
-const shown = () => [
-  ['play', $('#lobby-section-play')],
-  ['players', $('#lobby-section-players')],
-  ['chat', $('#lobby-section-chat')],
-  ['friends', $('#lobby-section-friends')],
-].filter(([, node]) => node && !(node as HTMLElement).classList.contains('lobby-off-tab')).map(([tab]) => tab);
-const press = (selector: string) => $(selector)!.click();
+/** The labels of a bar's tabs, * the open one; null while there is no bar. */
+const labels = (bar: string) => {
+  const list = $(bar)!;
+  return list.hidden ? null : [...list.querySelectorAll<HTMLElement>('[role="tab"]')].filter((tab) => !tab.hidden)
+    .map((tab) => `${(tab.querySelector('.lobby-tab-long') ?? tab).textContent}${tab.getAttribute('aria-selected') === 'true' ? '*' : ''}`).join(' ');
+};
+const tabs = () => labels('.lobby-tabs');
+const choice = () => labels('.lobby-switch');
+/** The sections on screen. */
+const shown = () => [...LOBBY_TABS, ...LOBBY_SIDES].filter((section) => {
+  const node = $(`#lobby-section-${section}`);
+  return node !== null && !node.classList.contains('lobby-off');
+}).join(' ');
+const press = (id: string) => $(`#lobby-tab-${id}`)!.click();
 const many = (n: number) => Array.from({ length: n }, (_, i) => user(`u${i}`, `Guest-${1000 + i}`));
-/** The latest visibility each panel was told. */
-const visibility = (seen: Array<{ tab: LobbyTab; visible: boolean }>) =>
-  Object.fromEntries((['play', 'chat', 'friends'] as const).map((tab) => [tab, seen.filter((s) => s.tab === tab).at(-1)?.visible]));
+/** The panels that were last told they are on screen. */
+const watching = (seen: Seen) => (['play', 'profile', 'chat', 'friends'] as const).filter((place) => seen.filter((s) => s.place === place).at(-1)?.visible).join(' ');
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -102,101 +107,124 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('the lobby\'s layout', () => {
-  it('from 900 px: every section at once, the list listening, every panel visible', () => {
-    const { online, media, seen } = setup(false);
-    expect(media.asked).toEqual([LOBBY_TABS_QUERY]);
-    expect(root().dataset.layout).toBe('wide');
-    expect(shown()).toEqual(['play', 'players', 'chat', 'friends']);
+describe("the lobby's layout", () => {
+  it('wide: the tabs, and everything beside them at once', () => {
+    const { online, seen } = setup(DESKTOP);
+    expect([root().dataset.layout, root().dataset.chat]).toEqual(['wide', 'own']);
+    expect([tabs(), choice()]).toEqual(['Play* Profile', null]);
+    expect(shown()).toBe('play chat friends players');
     expect(online.activeCount()).toBe(1);
-    expect(visibility(seen)).toEqual({ play: true, chat: true, friends: true });
+    expect(watching(seen)).toBe('play chat friends');
+
+    press('profile');
+    expect([tabs(), shown(), watching(seen)]).toEqual(['Play Profile*', 'profile chat friends players', 'profile chat friends']);
+    expect($('#lobby-section-profile')!.getAttribute('aria-labelledby')).toBe('lobby-tab-profile');
+    expect(online.subscriptions).toHaveLength(1); // the list went on
   });
 
-  it('below 900 px: tabs, Play first and alone; the list does not listen while Play is open', () => {
-    const { online, seen } = setup(true);
-    expect(root().dataset.layout).toBe('tabs');
-    expect(tabs()).toEqual(['Play*', 'Players', 'Chat', 'Friends']);
-    expect(shown()).toEqual(['play']);
-    expect(online.activeCount()).toBe(0);
-    expect(visibility(seen)).toEqual({ play: true, chat: false, friends: false });
-    expect($('#lobby-section-play')!.getAttribute('role')).toBe('tabpanel');
+  it('wide and low: the chat and friends take turns behind a switch', () => {
+    const { seen } = setup([1280, 720]);
+    expect([root().dataset.low, root().dataset.chat]).toEqual(['true', 'shared']);
+    expect([choice(), shown()]).toEqual(['Chat* Friends', 'play chat players']);
+    press('friends');
+    expect([choice(), shown(), watching(seen)]).toEqual(['Chat Friends*', 'play friends players', 'play friends']);
+    expect($('#lobby-section-friends')!.getAttribute('role')).toBe('tabpanel');
   });
 
-  it('Players opens the list and starts it; another tab stops it and tells the panels', () => {
-    const { online, seen } = setup(true);
-    press('#lobby-tab-players');
-    expect(tabs()).toEqual(['Play', 'Players*', 'Chat', 'Friends']);
-    expect(shown()).toEqual(['players']);
-    expect(online.activeCount()).toBe(1);
+  it('medium: friends and who is online take turns under the chat; the list listens only while it is there', () => {
+    const { online, seen } = setup([1000, 900]);
+    expect(root().dataset.layout).toBe('medium');
+    expect([choice(), shown(), online.activeCount()]).toEqual(['Friends* Online', 'play chat friends', 0]);
+    press('players');
+    expect([choice(), shown(), online.activeCount()]).toEqual(['Friends Online*', 'play chat players', 1]);
     expect($('#lobby-players')!.textContent).toBe('Loading players…');
     online.emit(snapshotOf([user('me1', 'Guest-1314'), user('a1', 'Guest-1111')]));
     expect(document.querySelectorAll('#lobby-players .lobby-player-row')).toHaveLength(2);
     expect(seen.at(-1)?.online?.count).toBe(2);
 
-    press('#lobby-tab-chat');
-    expect(shown()).toEqual(['chat']);
-    expect(online.activeCount()).toBe(0);
+    press('friends');
+    expect([shown(), online.activeCount()]).toEqual(['play chat friends', 0]);
     expect(document.querySelectorAll('#lobby-players .lobby-player-row')).toHaveLength(0);
     expect(seen.at(-1)?.online).toBeNull();
-    expect(visibility(seen)).toEqual({ play: false, chat: true, friends: false });
   });
 
-  it('a tab change leaves a search alone', () => {
-    const { mm } = setup(true, {}, searching(Date.now()));
-    press('#lobby-tab-players');
-    press('#lobby-tab-friends');
-    press('#lobby-tab-play');
+  it('narrow: one tab at a time, with People for the three parts beside them', () => {
+    const { online, seen } = setup(PHONE);
+    expect(root().dataset.layout).toBe('narrow');
+    expect([tabs(), choice(), shown()]).toEqual(['Play* Profile People', null, 'play']);
+    expect([online.activeCount(), watching(seen)]).toEqual([0, 'play']);
+    press('people');
+    expect([tabs(), choice(), shown()]).toEqual(['Play Profile People*', 'Chat* Friends Online', 'chat']);
+    press('players');
+    expect([choice(), shown(), online.activeCount()]).toEqual(['Chat Friends Online*', 'players', 1]);
+    press('profile');
+    expect([tabs(), choice(), shown(), online.activeCount()]).toEqual(['Play Profile* People', null, 'profile', 0]);
+    press('people'); // where the player was
+    expect(shown()).toBe('players');
+  });
+
+  it('a change of tabs leaves a search alone, and its line stays over every tab', () => {
+    const { mm } = setup(PHONE, {}, searching(Date.now()));
+    for (const tab of ['people', 'friends', 'profile', 'play']) press(tab);
     // Only the lobby's own setWillow(false) on opening (back from "Willow while you wait"): no cancel.
     expect(mm.calls).toEqual(['setWillow:false']);
+    press('profile');
     expect($('#lobby-matchmaking')!.dataset.phase).toBe('searching');
+    expect($('#lobby-matchmaking')!.closest('.lobby-columns')).toBeNull();
+    $('#btn-lobby-cancel')!.click();
+    expect(mm.calls.at(-1)).toBe('cancel');
   });
 
-  it('follows the screen: narrower shows tabs, wider every section again', () => {
-    const { online, media } = setup(false);
-    media.set(true);
-    expect(root().dataset.layout).toBe('tabs');
-    expect(shown()).toEqual(['play']);
-    expect(online.activeCount()).toBe(0);
-    media.set(false);
-    expect(shown()).toEqual(['play', 'players', 'chat', 'friends']);
-    expect(online.activeCount()).toBe(1);
-    expect($('#lobby-section-play')!.hasAttribute('role')).toBe(false);
+  it('follows the window, and keeps what the player opened', () => {
+    const { online, view } = setup(DESKTOP);
+    press('profile');
+    view.resize(...PHONE);
+    expect([shown(), online.activeCount()]).toEqual(['profile', 0]);
+    press('people');
+    view.resize(1280, 720);
+    expect([tabs(), shown(), online.activeCount()]).toEqual(['Play* Profile', 'play chat players', 1]);
+    view.resize(...DESKTOP);
+    expect([choice(), shown()]).toEqual([null, 'play chat friends players']);
+    expect($('#lobby-section-chat')!.hasAttribute('role')).toBe(false);
   });
 
-  it('has no tab for a section without panels', () => {
-    setup(true, { panels: [] });
-    expect(tabs()).toEqual(['Play*', 'Players']);
+  it('without panels there is nothing to choose: no tabs, no switch', () => {
+    setup(DESKTOP, { panels: [] });
+    expect([tabs(), choice(), shown()]).toEqual([null, null, 'play players']);
+    setup(PHONE, { panels: [] });
+    expect([tabs(), shown()]).toEqual(['Play* People', 'play']);
   });
 
-  it('the arrow keys move along the tabs', () => {
-    setup(true);
-    const play = $('#lobby-tab-play')!;
-    play.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-    expect(tabs()).toEqual(['Play', 'Players*', 'Chat', 'Friends']);
-    expect(document.activeElement?.id).toBe('lobby-tab-players');
-    $('#lobby-tab-players')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
-    expect(tabs()).toEqual(['Play', 'Players', 'Chat', 'Friends*']);
-    $('#lobby-tab-friends')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-    expect(tabs()).toEqual(['Play*', 'Players', 'Chat', 'Friends']);
+  it('a news button opens a tab here, or another screen; not while that would end a search', () => {
+    const news = { slot: 'n0', title: 'Look', text: '', from: 0, end: Number.MAX_SAFE_INTEGER } as const;
+    const source = (go: 'profile' | 'leaderboard' | 'cup') => ({ value: { news: [{ ...news, go }] }, subscribe: () => () => {} });
+    const button = () => $('.lobby-news-item.is-on button')!;
+    setup(DESKTOP, { news: source('profile') });
+    button().click();
+    expect(shown()).toBe('profile chat friends players');
+    expect(button().hidden).toBe(true); // it is open already
+
+    const { mm, navigate } = setup(DESKTOP, { news: source('leaderboard') });
+    button().click();
+    expect(navigate).toHaveBeenCalledWith({ name: 'leaderboard' });
+    mm.set(searching(Date.now()));
+    expect(button().hidden).toBe(true);
+
+    setup(DESKTOP, { news: source('cup') }); // no such tab in this lobby
+    expect(button().hidden).toBe(true);
   });
 
-  it('Me opens the player\'s own profile', () => {
-    const { navigate } = setup(true);
-    press('#btn-lobby-me');
-    expect(navigate).toHaveBeenCalledWith({ name: 'profile' });
-  });
-
-  it('stops listening to the screen with the lobby', () => {
-    const { media, screen, online } = setup(false);
+  it('stops listening to the window with the lobby', () => {
+    const { view, screen, online } = setup(DESKTOP);
     screen.destroy();
-    expect(media.listeners()).toBe(0);
+    expect(view.listeners()).toBe(0);
     expect(online.activeCount()).toBe(0);
   });
 });
 
 describe('the list of who is online', () => {
   it('asks for at most 50 players and shows at most 50 rows', () => {
-    const { online } = setup(false, { onlineLimit: 200 });
+    const { online } = setup(DESKTOP, { onlineLimit: 200 });
     expect(LOBBY_LIST_LIMIT).toBe(50);
     online.emit(snapshotOf([user('me1', 'Guest-1314'), ...many(79)], { limit: 200 }));
     const rows = document.querySelectorAll<HTMLElement>('#lobby-players .lobby-player-row');
@@ -208,7 +236,7 @@ describe('the list of who is online', () => {
   });
 
   it('by default asks the server for 50', () => {
-    const { online } = setup(false);
+    const { online } = setup(DESKTOP);
     expect(online.subscriptions[0].options?.limit).toBe(50);
   });
 });
@@ -218,7 +246,7 @@ describe('"Add friend" in the list', () => {
     .map((row) => `${row.dataset.uid}${row.querySelector('.friends-player-button') ? '+' : ''}`);
 
   it('on rows with a username, not on the player\'s own nor on guests; one button per player, kept', () => {
-    const { online } = setup(false);
+    const { online } = setup(DESKTOP);
     online.emit(snapshotOf([user('me1', 'Guest-1314'), user('a1', 'Ann'), user('g1', 'Guest-2222'), user('b2', 'Bo_7')]));
     expect(names()).toEqual(['me1', 'a1+', 'g1', 'b2+']);
     const before = $('#lobby-players [data-uid="a1"] .friends-player-button');
@@ -228,8 +256,9 @@ describe('"Add friend" in the list', () => {
   });
 
   it('disposes the buttons of players who leave the list, of rows past the 50, and all when the list is off screen', () => {
-    const { online, screen } = setup(true);
-    press('#lobby-tab-players');
+    const { online, screen } = setup(PHONE);
+    press('people');
+    press('players');
     const users = [user('me1', 'Guest-1314'), ...Array.from({ length: 60 }, (_, i) => user(`p${i}`, `Player_${i}`))];
     online.emit(snapshotOf(users, { limit: 200 }));
     expect(buttons.mounted).toHaveLength(49);
@@ -240,10 +269,10 @@ describe('"Add friend" in the list', () => {
     expect(buttons.mounted.filter((b) => b.disposed).map((b) => b.uid)).toEqual(['p0']);
     expect(buttons.mounted.filter((b) => !b.disposed)).toHaveLength(49);
 
-    press('#lobby-tab-play');
+    press('play');
     expect(buttons.mounted.every((b) => b.disposed)).toBe(true);
 
-    press('#lobby-tab-players');
+    press('people');
     online.emit(snapshotOf(users.slice(0, 3)));
     screen.destroy();
     expect(buttons.mounted.every((b) => b.disposed)).toBe(true);

@@ -16,6 +16,7 @@ import {
 import { accountOf } from './net/account';
 import { ensureGuest } from './net/auth';
 import { createOnlinePage } from './net/budget';
+import { configOf } from './net/config';
 import { MATCH_ID_RE, isUid } from './net/contract';
 import { createMatchmaker, type Matchmaker } from './net/matchmaking';
 import { onlineLimits } from './net/limits';
@@ -306,6 +307,7 @@ function createOnlineScreen(session: OnlineSession, mid: string | null): AppScre
       onError: (error) => console.warn('[scape] lobby: could not read your active match:', error),
     }),
     panels: Object.values(lobbyPanels),
+    news: configOf(session.client),
   });
 }
 

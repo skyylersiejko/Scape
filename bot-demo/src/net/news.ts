@@ -17,6 +17,17 @@ export interface NewsItem {
   readonly end: number;
 }
 
+/** What the button of a piece says, by the place it leads to. */
+export const NEWS_GO: Readonly<Record<NewsPlace, string>> = {
+  play: 'Play',
+  cup: 'See the cup',
+  profile: 'Open your profile',
+  achievements: 'See the achievements',
+  skins: 'Open the skin maker',
+  leaderboard: 'See the leaderboard',
+  friends: 'See your friends',
+};
+
 const field = (row: object, key: string): unknown => (Object.hasOwn(row, key) ? (row as Record<string, unknown>)[key] : undefined);
 const isText = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max;
 const isTime = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);

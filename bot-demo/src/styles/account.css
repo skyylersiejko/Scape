@@ -1,5 +1,5 @@
-/* The account page (screens/AccountScreen.ts) and the account's panel in the lobby
-   (screens/lobby/AccountPanel.ts). Every class starts with .account-, so no other screen changes. */
+/* The account page (screens/AccountScreen.ts). Every class starts with .account-, so no other screen
+   changes. */
 
 /* ── Page: one card that scrolls, because the app around it never does ───────── */
 
@@ -75,16 +75,7 @@
 .account-address { min-width: 0; overflow-wrap: anywhere; }
 .account-screen .account-color { width: 64px; height: 44px; padding: 4px; cursor: pointer; }
 
-/* ── Lobby panel ─────────────────────────────────────────────────────────────── */
-
-.account-panel { flex: none; }
-.account-panel[hidden] { display: none; }
-.account-panel .lobby-panel-content { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 10px 14px; }
-.account-panel-text { flex: 1 1 240px; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
-.account-panel button { flex: none; min-height: 44px; }
-
 @media (max-width: 480px) {
   .account-screen { padding: calc(10px + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) calc(10px + env(safe-area-inset-left)); }
   .account-card { padding: 16px; box-shadow: 4px 4px 0 var(--purple-dark); }
-  .account-panel button { flex: 1 1 100%; }
 }

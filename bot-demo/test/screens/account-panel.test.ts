@@ -86,9 +86,9 @@ describe('what it says', () => {
 
   it('nothing before the server has answered', async () => {
     await lobby({ email: EMAIL, verified: true }, FOX);
-    expect($('.account-panel')!.hidden).toBe(true);
+    expect($('#lobby-account')!.hidden).toBe(true);
     await settle();
-    expect($('.account-panel')!.hidden).toBe(false);
+    expect($('#lobby-account')!.hidden).toBe(false);
   });
 
   it('that opening the account ends a search, while there is one', async () => {

@@ -88,6 +88,11 @@ vi.mock('../../src/match/online/ranked', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/match/online/ranked')>()),
   resolvePending: () => ({ state: { kind: 'idle' }, subscribe: () => () => {}, stop: () => {} }),
 }));
+// The settings, which the lobby's banner takes its news from: none.
+vi.mock('../../src/net/config', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/net/config')>()),
+  configOf: () => ({ value: { news: [] }, settled: true, subscribe: () => () => {} }),
+}));
 vi.mock('../../src/net/auth', () => ({ ensureGuest: async () => ({ uid: 'me1', name: 'Guest-1314' }) }));
 vi.mock('../../src/net/serverTime', () => ({ serverNow: () => Date.now(), watchServerTime: () => {} }));
 vi.mock('../../src/net/presence', async (importOriginal) => {
@@ -139,7 +144,7 @@ vi.mock('../../src/screens/FriendsScreen', async () => {
   return { FriendsScreen: fakes.screen('friends') };
 });
 vi.mock('../../src/screens/lobby/panel-items', () => ({
-  listed: { id: 'listed', tab: 'chat', order: 1, mount: () => ({ el: document.createElement('section'), dispose() {} }) },
+  listed: { id: 'listed', place: 'chat', order: 1, mount: () => ({ el: document.createElement('section'), dispose() {} }) },
 }));
 vi.mock('../../src/screens/match/chrome-items', () => ({ listed: { id: 'a chrome item' } }));
 

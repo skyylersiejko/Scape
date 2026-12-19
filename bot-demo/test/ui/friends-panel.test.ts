@@ -78,6 +78,21 @@ describe('in one look', () => {
     expect(lobby.rows()).toEqual(['Dan Playing Willow', 'Bob Offline', 'Cat Offline', 'Eve Offline']);
   });
 
+  it('where the list of who is online is not on screen, each friend\'s own row says it, at once', async () => {
+    const ann = player(server, 'ann', 'Ann');
+    for (const [uid, name] of [['bob', 'Bob'], ['cat', 'Cat']]) {
+      player(server, uid, name);
+      befriend(server, 'ann', uid);
+    }
+    server.put({ 'presence/bob': { on: true, at: 9, n: 'Bob', st: 'willow' } });
+    const lobby = await enter(ann);
+    expect(lobby.rows()).toEqual(['Bob', 'Cat']);
+    lobby.panels.show(new Set(['play', 'friends']));
+    await settle();
+    expect(lobby.rows()).toEqual(['Bob Playing Willow', 'Cat Offline']);
+    expect(lobby.seen('#lobby-friends-summary')).toBe('1 online');
+  });
+
   it('requests that wait, three of them here, with Accept and Decline', async () => {
     const ann = player(server, 'ann', 'Ann');
     for (const [i, [uid, name]] of [['bob', 'Bob'], ['cat', 'Cat'], ['dan', 'Dan'], ['eve', 'Eve'], ['fay', 'Fay']].entries()) {
@@ -211,9 +226,9 @@ describe('a thread right here', () => {
     lobby.openThread('bob');
     await settle();
     expect(ann.listening('dm/ann/bob/m')).toBe(1);
-    lobby.panels.show('chat');
+    lobby.panels.show(new Set(['play', 'chat']));
     expect(ann.listening('dm/ann/bob/m')).toBe(0);
-    lobby.panels.show(null);
+    lobby.panels.show(new Set(['play', 'friends']));
     expect(ann.listening('dm/ann/bob/m')).toBe(1);
     lobby.leave();
     expect(ann.listening('dm/ann/bob/m')).toBe(0);

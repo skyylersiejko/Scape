@@ -18,7 +18,7 @@ import { sendableText } from './sanitize';
 
 export const lobbyChatPanel: LobbyPanel = {
   id: 'lobby-chat',
-  tab: 'chat',
+  place: 'chat',
   order: 10,
   mount: (ctx) => mountLobbyChat(ctx),
 };

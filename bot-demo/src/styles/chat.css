@@ -19,8 +19,8 @@
 .chatlog-head { display: flex; align-items: center; gap: 6px; min-height: 20px; font-size: 12px; }
 .chatlog-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--purple-bright); }
 .is-mine .chatlog-name { color: var(--green); }
-.chatlog-staff { flex: none; padding: 0 5px; font-size: 11px; line-height: 1.5; color: var(--bg); background: var(--gold); }
-.chatlog-time { flex: none; font-size: 11px; color: var(--text-dim); }
+.chatlog-staff { flex: none; padding: 0 5px; font-size: 12px; line-height: 1.5; color: var(--bg); background: var(--gold); }
+.chatlog-time { flex: none; font-size: 12px; color: var(--text-dim); }
 /* A word without a space breaks anywhere, and a glyph wider than the log ends at its edge. */
 .chatlog-text { overflow: hidden; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; unicode-bidi: isolate; }
 
@@ -56,7 +56,7 @@
 
 /* ── The lobby's panel ──────────────────────────────────────────────────────── */
 
-.chatbox { flex: 1 1 0; min-height: 260px; }
+.chatbox { flex: 1 1 0; min-height: 0; }
 /* "Staff never ask for your password" under the heading, here and in a private thread (ChatPanel.ts
    staffNotice): quiet, always there, never changing, so nothing moves for it. */
 .chatbox-notice { flex: none; padding: 6px 10px; font-size: 12px; line-height: 1.5; color: var(--text-dim); border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
@@ -71,10 +71,6 @@
 .chatbox-gate[hidden], .chatbox-gate button[hidden], .chatbox-gate-text[hidden] { display: none; }
 .chatbox-gate button { min-height: 44px; text-transform: none; letter-spacing: 0; font-size: 13px; }
 .chatbox-gate-text { font-size: 13px; line-height: 1.5; color: var(--text-dim); overflow-wrap: anywhere; }
-
-@media (max-width: 720px) {
-  .chatbox { flex: none; height: min(70vh, 460px); }
-}
 
 /* ── In a match ─────────────────────────────────────────────────────────────── */
 

@@ -1,12 +1,12 @@
 // The account in the lobby: one line about who the player is and what is still missing, and the
 // button to #/account, which nothing else links to.
 //
-// It also keeps the lobby's "You are …" true. LobbyScreen writes it once, with the name the page
-// signed in with, and a guest who makes an account gets a username while the page is open.
+// It also keeps the player's name in the lobby's bar true. LobbyScreen writes it once, with the name
+// the page signed in with, and a guest who makes an account gets a username while the page is open.
 
-import '../../styles/account.css';
 import { accountOf, type Account } from '../../net/account';
 import { el } from '../../ui/dom';
+import { tile } from './boxes';
 import type { LobbyPanel, LobbyPanelContext } from './panels';
 
 const NEEDS = 'to play ranked, chat and add friends.';
@@ -29,18 +29,16 @@ function wordsFor(account: Account): { readonly text: string; readonly button: s
 
 export const accountPanel: LobbyPanel = {
   id: 'account',
-  tab: 'play',
+  place: 'play',
   order: 50,
   mount(ctx: LobbyPanelContext) {
     const account = accountOf(ctx);
-    const text = el('p', { class: 'account-panel-text', attrs: { id: 'lobby-account-text' } });
+    const text = el('p', { attrs: { id: 'lobby-account-text' } });
     const open = el('button', {
       attrs: { id: 'btn-lobby-account', type: 'button' },
       on: { click: () => ctx.navigate({ name: 'account' }) },
     });
-    const panel = el('section', { class: 'lobby-panel account-panel', attrs: { 'aria-labelledby': 'lobby-account-heading' } },
-      el('h2', { class: 'lobby-panel-header', attrs: { id: 'lobby-account-heading' } }, 'Account'),
-      el('div', { class: 'lobby-panel-content' }, text, open));
+    const panel = tile({ id: 'lobby-account', emblem: 'leaf', heading: 'Account', text, button: open });
 
     const update = () => {
       const words = wordsFor(account.state);
@@ -51,8 +49,8 @@ export const accountPanel: LobbyPanel = {
         text.textContent = searching ? `${words.text} Going there ends your search.` : words.text;
         open.textContent = words.button;
       }
-      const you = panel.closest('#lobby-screen')?.querySelector('#lobby-you');
-      if (you) you.textContent = `You are ${account.state.username ?? ctx.presence.name}`;
+      const you = panel.closest('#lobby-screen')?.querySelector('#lobby-you-name');
+      if (you) you.textContent = account.state.username ?? ctx.presence.name;
     };
     queueMicrotask(update); // the lobby has placed the panel by then, and its own line is in reach
     return { el: panel, update, dispose: account.subscribe(update) };

@@ -32,12 +32,12 @@
 
 .friends-who { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
 .friends-name { min-width: 0; overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
-.friends-activity, .friends-when { font-size: 11px; color: var(--text-dim); }
-.friends-unread { flex: none; min-width: 20px; padding: 0 5px; font-size: 11px; line-height: 18px; text-align: center; color: var(--bg); background: var(--gold); }
+.friends-activity, .friends-when { font-size: 12px; color: var(--text-dim); }
+.friends-unread { flex: none; min-width: 20px; padding: 0 5px; font-size: 12px; line-height: 18px; text-align: center; color: var(--bg); background: var(--gold); }
 
 .friends-buttons { display: flex; flex: none; gap: 6px; }
 .friends-buttons button, .friends-foot button, .friends-add button, .friends-state button, .friends-gate button {
-  min-height: 36px; padding: 4px 10px; font-size: 11px; letter-spacing: 0; box-shadow: none;
+  min-height: 36px; padding: 4px 10px; font-size: 12px; letter-spacing: 0; box-shadow: none;
 }
 .friends-buttons button:hover, .friends-foot button:hover, .friends-add button:hover { transform: none; }
 .friends-panel button:focus-visible, .friends-screen button:focus-visible, .friends-screen input:focus-visible,
@@ -54,7 +54,7 @@
 .friends-gate button { min-height: 44px; text-transform: none; font-size: 13px; }
 .friends-gate-text { font-size: 13px; line-height: 1.5; color: var(--text-dim); overflow-wrap: anywhere; }
 .friends-subheading, .friends-section-heading {
-  padding: 6px 6px 2px; font-size: 11px; letter-spacing: 1px; text-transform: uppercase; color: var(--purple-bright);
+  padding: 6px 6px 2px; font-size: 12px; letter-spacing: 1px; text-transform: uppercase; color: var(--purple-bright);
 }
 .friends-more { padding: 0 6px 6px; }
 
@@ -71,21 +71,21 @@
 
 .friends-panel { min-height: 0; }
 .friends-panel .lobby-panel-header { justify-content: space-between; }
-.friends-summary { font-family: 'Share Tech Mono', monospace; font-size: 11px; letter-spacing: 0; text-transform: none; color: var(--text); white-space: nowrap; }
-.friends-panel-list { display: flex; flex-direction: column; max-height: 420px; }
+.friends-summary { font-family: 'Share Tech Mono', monospace; font-size: 12px; letter-spacing: 0; text-transform: none; color: var(--text); white-space: nowrap; }
+.friends-panel-list { display: flex; flex-direction: column; min-height: 0; }
 .friends-panel-list .friends-list { flex: none; }
-.friends-panel-thread { display: flex; flex-direction: column; height: 420px; min-height: 0; }
+.friends-panel-thread { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .friends-requests { border-bottom: 1px solid var(--border); }
 
 /* ── One thread ────────────────────────────────────────────────────────────── */
 
 .dm-thread { display: flex; flex: 1 1 0; flex-direction: column; min-height: 0; background: var(--bg2); }
 .dm-bar { display: flex; flex: none; align-items: center; gap: 8px; padding: 6px; border-bottom: 1px solid var(--border); }
-.dm-bar .dm-back { flex: none; min-height: 36px; padding: 4px 10px; font-size: 11px; letter-spacing: 0; box-shadow: none; }
+.dm-bar .dm-back { flex: none; min-height: 36px; padding: 4px 10px; font-size: 12px; letter-spacing: 0; box-shadow: none; }
 .dm-bar .dm-back:hover { transform: none; }
 .dm-who { display: flex; flex-direction: column; min-width: 0; }
 .dm-name { overflow: hidden; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; color: var(--purple-bright); }
-.dm-status { font-size: 11px; color: var(--text-dim); }
+.dm-status { font-size: 12px; color: var(--text-dim); }
 .dm-thread .chatline { padding: 8px; border-top: 1px solid var(--border); }
 
 /* ── #/friends ─────────────────────────────────────────────────────────────── */
@@ -99,7 +99,7 @@
     var(--bg);
 }
 .friends-screen-bar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 16px; border-bottom: 2px solid var(--border); background: var(--bg2); }
-.friends-screen-bar button { min-height: 40px; font-size: 11px; }
+.friends-screen-bar button { min-height: 40px; font-size: 12px; }
 .friends-screen-title { font-family: 'Press Start 2P', monospace; font-size: 12px; color: var(--text); text-shadow: var(--pixel-shadow); }
 .friends-screen-summary { margin-left: auto; font-size: 12px; color: var(--text-dim); }
 .friends-screen-body { display: flex; flex: 1; gap: 16px; min-height: 0; padding: 16px; }
@@ -121,14 +121,13 @@
   .friends-screen-lists { flex: 1; }
   .friends-screen:not(.is-thread) .friends-screen-thread { display: none; }
   .friends-screen.is-thread .friends-screen-lists { display: none; }
-  .friends-panel-thread { height: min(70vh, 460px); }
 }
 
 /* ── For one player, anywhere ──────────────────────────────────────────────── */
 
-.friends-player-button { min-height: 36px; padding: 4px 10px; font-size: 11px; letter-spacing: 0; box-shadow: none; }
+.friends-player-button { min-height: 36px; padding: 4px 10px; font-size: 12px; letter-spacing: 0; box-shadow: none; }
 .friends-player-button:hover { transform: none; }
-.friends-player-button.is-compact { min-height: 28px; padding: 2px 8px; font-size: 10px; }
+.friends-player-button.is-compact { min-height: 28px; padding: 2px 8px; font-size: 12px; }
 .friends-player-button.is-idle { color: var(--text-dim); background: none; border-color: var(--border); cursor: default; }
 
 /* ── The question, and the notice ──────────────────────────────────────────── */

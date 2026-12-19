@@ -435,6 +435,28 @@ describe('who is online', () => {
     expect(screen.following.toSorted()).toEqual(['cat', 'dan']);
   });
 
+  it('a list that the lobby does not read is not waited for: rows at once, and what the list said counts until they come', async () => {
+    const { page, friends } = await withFriends();
+    server.put({ 'presence/bob': { on: true, at: 9, n: 'BOB', st: 'match' } });
+    const one = new FriendStatuses(page.ctx, friends, 'list');
+    statuses.push(one);
+    const texts = () => ['bob', 'cat'].map((uid) => statusText(one.statusOf(uid), server.now()));
+    one.setOnline(null, false);
+    expect(one.following.toSorted()).toEqual(['bob', 'cat', 'dan']);
+    await settle();
+    expect(texts()).toEqual(['In a match', 'Offline']);
+    // The list comes on screen: the rows go on until it has come, and stop then.
+    one.setOnline(null, true);
+    expect(one.following).toHaveLength(3);
+    one.setOnline(snapshotOf([user('cat', 'CAT', 'queue')]), true);
+    expect([one.following, texts()]).toEqual([[], ['Offline', 'Searching']]);
+    // It goes: for the moment that the rows need, what it said stays.
+    one.setOnline(null, false);
+    expect([one.following.length, texts()]).toEqual([3, ['Offline', 'Searching']]);
+    await settle();
+    expect(texts()).toEqual(['In a match', 'Offline']);
+  });
+
   it('reads a row as the rules keep it, and anything else as offline', () => {
     expect([
       statusOfRow({ on: true, at: 1, n: 'X', st: 'lobby' }), statusOfRow({ on: true, at: 1, n: 'X', st: 'dancing' }),

@@ -245,7 +245,7 @@ describe('the own profile', () => {
     expect([shown(root, '#pf-label'), shown(root, '#pf-name'), shown(root, '#pf-seen')]).toEqual(['Your profile', 'Fox', 'Online now, in the lobby']);
     expect(stat(root, 'pf-rating')).toEqual(['Rating', '1480']);
     expect([shown(root, '#pf-sp-title'), shown(root, '#pf-sp-total'), shown(root, '#pf-sp-bonus'), shown(root, '#pf-sp-about')]).toEqual([
-      'SP', '340 SP', 'First win today: +30', 'Each ranked game gives 10 SP, and the first ranked win of the day 30 more.',
+      'SP', '340 SP', 'First win today: +30 SP', 'Each ranked game gives 10 SP, and the first ranked win of the day 30 more.',
     ]);
     expect(reads(page)).toContain('get wallet/me1');
   });
@@ -257,7 +257,7 @@ describe('the own profile', () => {
     expect(shown(root, '#pf-sp-bonus')).toMatch(/^Bonus collected, back at .+/);
     const before = reads(page).length;
     await vi.advanceTimersByTimeAsync((TODAY + 1) * DAY - page.ctx.serverNow() + MINUTE);
-    expect(shown(root, '#pf-sp-bonus')).toBe('First win today: +30');
+    expect(shown(root, '#pf-sp-bonus')).toBe('First win today: +30 SP');
     expect(reads(page)).toHaveLength(before);
   });
 
@@ -266,7 +266,7 @@ describe('the own profile', () => {
     const root = await open(page, 'me1');
     expect(shown(root, '#pf-no-games')).toBe(PROFILE_TEXT.noGamesOwn);
     expect(shown(root, '#pf-history')).toBeNull();
-    expect([shown(root, '#pf-sp-total'), shown(root, '#pf-sp-bonus')]).toEqual(['0 SP', 'First win today: +30']);
+    expect([shown(root, '#pf-sp-total'), shown(root, '#pf-sp-bonus')]).toEqual(['0 SP', 'First win today: +30 SP']);
   });
 
   it('a guest: the way to an account, and nothing is read', async () => {

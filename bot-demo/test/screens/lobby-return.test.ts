@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // Return to match in the lobby (Phase 0, `integrate`): while the router's watchActiveMatch
-// reports the player's unfinished match, Return to match replaces Play Online (the queue
-// refuses a player with an active match). The lobby's other views stay as they were.
+// reports the player's unfinished match, the line over the columns offers the way back, and Play
+// Online waits (the queue refuses a player with an active match). The other views stay as they were.
 import { afterEach, describe, expect, it } from 'vitest';
 import type { MatchmakingState } from '../../src/net/matchmaking';
 import { LobbyScreen } from '../../src/screens/LobbyScreen';
@@ -28,6 +28,7 @@ function setup(initial: MatchmakingState = { phase: 'idle' }) {
 
 const $ = (selector: string) => document.querySelector<HTMLElement>(selector);
 const view = () => $('#lobby-matchmaking')?.dataset.phase;
+const off = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!.disabled;
 
 afterEach(() => {
   screen?.destroy();
@@ -36,22 +37,23 @@ afterEach(() => {
 });
 
 describe('Return to match', () => {
-  it('replaces Play Online while active/{me} names a match, and opens it', () => {
+  it('stands over the page while active/{me} names a match, and opens it; Play Online waits', () => {
     const { navigate, report } = setup();
     expect(view()).toBe('idle'); // nothing reported yet
-    expect($('#btn-lobby-play')?.textContent).toBe('Play Online');
+    expect(off('#btn-lobby-play')).toBe(false);
 
     report(MID);
     expect(view()).toBe('active');
-    expect($('#btn-lobby-play')).toBeNull();
+    expect(off('#btn-lobby-play')).toBe(true);
     expect($('#btn-lobby-return')?.textContent).toBe('Return to match');
-    expect($('#btn-lobby-willow')).not.toBeNull();
+    expect(off('#btn-lobby-willow')).toBe(false);
     $('#btn-lobby-return')!.click();
     expect(navigate).toHaveBeenCalledWith({ name: 'match', mid: MID });
 
     report(null); // the match ended: the lock is gone
     expect(view()).toBe('idle');
-    expect($('#btn-lobby-play')?.textContent).toBe('Play Online');
+    expect($('#btn-lobby-return')).toBeNull();
+    expect(off('#btn-lobby-play')).toBe(false);
   });
 
   it('leaves the queue views alone', () => {

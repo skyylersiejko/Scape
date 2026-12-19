@@ -1,0 +1,165 @@
+// @vitest-environment happy-dom
+// The lobby's banner (screens/lobby/LobbyBanner.ts): the logo, and the news with their turns, dots
+// and buttons. What counts as news at which time is in test/net/news.test.ts.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { NewsPlace } from '../../src/net/contract';
+import type { NewsItem } from '../../src/net/news';
+import { LobbyBanner, NEWS_TURN_MS } from '../../src/screens/lobby/LobbyBanner';
+import { HOSTILE } from './lobby-fakes';
+
+const NOW = Date.UTC(2026, 11, 19, 12, 0);
+/** The server's clock is this far ahead of the player's. */
+const AHEAD = 5_000;
+const HOUR = 3_600_000;
+const item = (n: number, more: Partial<NewsItem> = {}): NewsItem =>
+  ({ slot: `n${n}` as NewsItem['slot'], title: `Title ${n}`, text: `Text ${n}`, go: null, from: NOW - HOUR, end: NOW + HOUR, ...more });
+
+let banner: LobbyBanner;
+const go = vi.fn<(place: NewsPlace) => void>();
+/** The places that the lobby can open. */
+let open: NewsPlace[];
+let lessMotion: boolean;
+const source = {
+  value: { news: [] as readonly NewsItem[] },
+  listeners: new Set<() => void>(),
+  subscribe(listener: () => void) {
+    source.listeners.add(listener);
+    return () => { source.listeners.delete(listener); };
+  },
+  set(...news: NewsItem[]) {
+    source.value = { news };
+    for (const listener of [...source.listeners]) listener();
+  },
+};
+
+function mount(...news: NewsItem[]): void {
+  source.value = { news };
+  banner = new LobbyBanner({ news: source, serverNow: () => Date.now() + AHEAD, canGo: (place) => open.includes(place), go, lessMotion: () => lessMotion });
+  document.body.replaceChildren(banner.el);
+}
+const $ = (selector: string) => document.querySelector<HTMLElement>(selector);
+const plate = () => $('#lobby-news')!;
+/** The title on screen, or null without news. */
+const title = () => (plate().hidden ? null : $('.lobby-news-item.is-on .lobby-news-title')?.textContent);
+const dots = () => [...$('#btn-lobby-news-next')!.children].map((dot) => (dot.classList.contains('is-on') ? 'o' : '.')).join('');
+const shownButton = () => [...document.querySelectorAll<HTMLElement>('.lobby-news-item.is-on button')].find((button) => !button.hidden);
+const live = () => $('.lobby-news-stack')!.getAttribute('aria-live');
+const on = (type: string) => plate().dispatchEvent(new Event(type));
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: NOW });
+  open = ['profile', 'leaderboard'];
+  lessMotion = false;
+  go.mockClear();
+  source.listeners.clear();
+});
+afterEach(() => {
+  banner.dispose();
+  expect([vi.getTimerCount(), source.listeners.size]).toEqual([0, 0]); // nothing is left behind
+  document.body.replaceChildren();
+  vi.useRealTimers();
+});
+
+describe("the lobby's banner", () => {
+  it('without news: the logo alone', () => {
+    mount();
+    expect($('.lobby-logo')!.getAttribute('alt')).toBe('Scape');
+    expect(title()).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('one piece: title, text and its button; no dots, and nothing moves', () => {
+    mount(item(0, { go: 'leaderboard' }));
+    expect([title(), $('.lobby-news-text')!.textContent, shownButton()!.textContent]).toEqual(['Title 0', 'Text 0', 'See the leaderboard']);
+    expect($('#btn-lobby-news-next')!.hidden).toBe(true);
+    shownButton()!.click();
+    expect(go.mock.calls).toEqual([['leaderboard']]);
+    vi.advanceTimersByTime(NEWS_TURN_MS * 3);
+    expect(title()).toBe('Title 0');
+  });
+
+  it("what an admin wrote is text, never markup; an empty text has no line", () => {
+    mount(item(0, { title: HOSTILE, text: '' }));
+    expect(title()).toBe(HOSTILE);
+    expect(document.querySelectorAll('img:not(.lobby-logo)')).toHaveLength(0);
+    expect($('.lobby-news-text')).toBeNull();
+  });
+
+  it('several take turns of 8 seconds, around and around', () => {
+    mount(item(0), item(1), item(2));
+    expect([title(), dots()]).toEqual(['Title 0', 'o..']);
+    vi.advanceTimersByTime(NEWS_TURN_MS - 1);
+    expect(title()).toBe('Title 0');
+    vi.advanceTimersByTime(1);
+    expect([title(), dots()]).toEqual(['Title 1', '.o.']);
+    vi.advanceTimersByTime(NEWS_TURN_MS * 2);
+    expect(title()).toBe('Title 0');
+    expect(live()).toBe('off'); // a screen reader is not interrupted every 8 seconds
+  });
+
+  it('stand still while the pointer or the keyboard is in them', () => {
+    mount(item(0), item(1));
+    on('pointerenter');
+    expect(live()).toBe('polite');
+    vi.advanceTimersByTime(NEWS_TURN_MS * 5);
+    expect(title()).toBe('Title 0');
+    on('focusin');
+    on('pointerleave');
+    vi.advanceTimersByTime(NEWS_TURN_MS * 5);
+    expect(title()).toBe('Title 0');
+    on('focusout');
+    vi.advanceTimersByTime(NEWS_TURN_MS);
+    expect(title()).toBe('Title 1');
+  });
+
+  it('and for a player who asked for less motion; the dots still go to each', () => {
+    lessMotion = true;
+    mount(item(0), item(1), item(2));
+    vi.advanceTimersByTime(NEWS_TURN_MS * 5);
+    expect(title()).toBe('Title 0');
+    const next = $('#btn-lobby-news-next')!;
+    (next.children[2] as HTMLElement).click();
+    expect([title(), dots(), next.getAttribute('aria-label')]).toEqual(['Title 2', '..o', 'Next news, 3 of 3']);
+    next.click(); // beside the dots, and with the keyboard: the next one
+    expect(title()).toBe('Title 0');
+  });
+
+  it('a button is there only while the lobby can open its place', () => {
+    mount(item(0, { go: 'cup' }));
+    expect(shownButton()).toBeUndefined();
+    open.push('cup');
+    banner.update();
+    expect(shownButton()!.textContent).toBe('See the cup');
+  });
+
+  it("a piece comes at its start and goes at its end, by the server's clock and without a new write", () => {
+    mount(item(0, { from: NOW + AHEAD + 60_000, end: NOW + AHEAD + 120_000 }));
+    expect(title()).toBeNull();
+    vi.advanceTimersByTime(59_999);
+    expect(title()).toBeNull();
+    vi.advanceTimersByTime(1);
+    expect(title()).toBe('Title 0');
+    vi.advanceTimersByTime(60_000);
+    expect(title()).toBeNull();
+  });
+
+  it('one that starts in months is waited for without a timer that overflows', () => {
+    mount(item(0, { from: NOW + AHEAD + 60 * 24 * HOUR, end: NOW + AHEAD + 61 * 24 * HOUR }));
+    vi.advanceTimersByTime(59 * 24 * HOUR);
+    expect(title()).toBeNull();
+    vi.advanceTimersByTime(24 * HOUR);
+    expect(title()).toBe('Title 0');
+  });
+
+  it('new settings leave the piece on screen where it is, unless it has gone', () => {
+    mount(item(0), item(1));
+    vi.advanceTimersByTime(NEWS_TURN_MS);
+    expect(title()).toBe('Title 1');
+    source.set(item(1, { title: 'Title 1, better' }), item(3));
+    expect([title(), dots()]).toEqual(['Title 1, better', 'o.']);
+    source.set(item(3));
+    expect(title()).toBe('Title 3');
+    source.set();
+    expect(title()).toBeNull();
+  });
+});

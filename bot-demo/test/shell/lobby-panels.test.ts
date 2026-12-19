@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
 // The lobby's feature panels (screens/lobby/panels.ts) on the real LobbyScreen, with the lobby
-// tests' fakes: where each tab's panels go, what they get, when they are told to redraw, and
+// tests' fakes: where each place's panels go, what they get, when they are told to redraw, and
 // that a failing panel or an empty list changes nothing about the lobby. Isolation itself:
 // item-group.test.ts. The lobby: test/screens/lobby.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ShellContext } from '../../src/main';
 import { LobbyScreen, type LobbyScreenOptions } from '../../src/screens/LobbyScreen';
-import { LobbyPanels, type LobbyPanel, type LobbyPanelContext, type LobbyTab } from '../../src/screens/lobby/panels';
+import { LobbyPanels, type LobbyPanel, type LobbyPanelContext, type LobbyPlace, type LobbySection } from '../../src/screens/lobby/panels';
 import { FakeMatchmaker, fakeContext, fakeOnline, searching, snapshotOf, user } from '../screens/lobby-fakes';
 import { boom, count, probe, type ProbeHooks } from './probes';
 
@@ -24,8 +24,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function panel(id: string, tab: LobbyTab, order = 10, hooks: ProbeHooks<LobbyPanelContext> = {}): LobbyPanel {
-  return { id, tab, order, mount: probe(log, id, hooks) };
+function panel(id: string, place: LobbyPlace, order = 10, hooks: ProbeHooks<LobbyPanelContext> = {}): LobbyPanel {
+  return { id, place, order, mount: probe(log, id, hooks) };
 }
 
 function open(options: LobbyScreenOptions = {}) {
@@ -41,17 +41,20 @@ const $ = (selector: string) => document.querySelector<HTMLElement>(selector);
 const idsIn = (selector: string) => [...document.querySelectorAll(`${selector} [data-item] > *`)].map((node) => node.id);
 
 describe('panels in the lobby', () => {
-  it('go under Play Online or into a column beside it, by tab and order', () => {
+  it('go to their place, in their order', () => {
     open({
       panels: [
-        panel('friends', 'friends'), panel('chat', 'chat'), panel('sp', 'play', 20), panel('ranked', 'play', 10),
-        panel('search', 'players'),
+        panel('friends', 'friends'), panel('chat', 'chat'), panel('staff', 'play', 20), panel('account', 'play', 10),
+        panel('ranked', 'card'), panel('sp', 'bar'), panel('search', 'players'), panel('picture', 'profile', 20), panel('record', 'profile', 10),
       ],
     });
-    expect(idsIn('.lobby-main')).toEqual(['ranked', 'sp']);
-    expect(idsIn('.lobby-sidebar')).toEqual(['search', 'chat', 'friends']);
-    // After what the lobby itself shows there.
-    expect($('.lobby-main')!.firstElementChild).toBe($('.lobby-play-panel'));
+    expect(idsIn('.lobby-bar-end')).toEqual(['sp']);
+    expect(idsIn('.lobby-tiles')).toEqual(['account', 'staff']);
+    expect(idsIn('#lobby-section-profile')).toEqual(['record', 'picture']);
+    expect(['players', 'chat', 'friends'].map((side) => idsIn(`#lobby-section-${side}`))).toEqual([['search'], ['chat'], ['friends']]);
+    // Among the lobby's own: the card between its two, the search after the list.
+    expect([...$('.lobby-cards')!.children].map((card) => card.id || card.firstElementChild!.id)).toEqual(['lobby-quick', 'ranked', 'lobby-willow']);
+    expect($('#lobby-section-players')!.firstElementChild).toBe($('.lobby-players-panel'));
   });
 
   it('get the online context with the matchmaker', () => {
@@ -106,7 +109,7 @@ describe('panels in the lobby', () => {
     });
     online.emit(snapshotOf([user('opp1', 'Guest-2042')]));
     expect($('#lobby-players')!.textContent).toContain('Guest-2042');
-    expect(idsIn('.lobby-main')).toEqual(['good']);
+    expect(idsIn('.lobby-tiles')).toEqual(['good']);
     $('#btn-lobby-play')!.click();
     expect(mm.calls).toEqual(['join']);
     lobby!.destroy();
@@ -115,44 +118,53 @@ describe('panels in the lobby', () => {
   });
 });
 
-it('a lobby with no panels is the same page with the same listeners as before panels existed', () => {
+it('a lobby with no panels has only its own parts and its own listeners', () => {
   const { mm, presence } = open({ panels: [] });
-  expect([...$('.lobby-flex-body')!.children].map((child) => child.className)).toEqual([
-    'lobby-main', 'lobby-panel lobby-players-panel',
-  ]);
-  expect($('.lobby-main')!.childElementCount).toBe(1);
-  expect([mm.listenerCount, presence.listenerCount()]).toEqual([1, 1]); // the lobby's own
+  expect([...document.querySelectorAll('[id^="lobby-section-"]')].map((section) => section.id)).toEqual(['lobby-section-play', 'lobby-section-players']);
+  expect([...$('.lobby-cards')!.children].map((card) => card.id)).toEqual(['lobby-quick', 'lobby-willow']);
+  expect($('.lobby-tiles')!.childElementCount).toBe(0);
+  expect([mm.listenerCount, presence.listenerCount()]).toEqual([1, 1]);
 });
 
-// For the mobile lobby, which shows one tab at a time.
 describe('LobbyPanels.show', () => {
+  const sections = (...names: LobbySection[]) => new Set(names);
+
   function mounted(...panels: LobbyPanel[]): LobbyPanels {
     const { ctx } = fakeContext();
     const shell: ShellContext = { ...ctx, mm: new FakeMatchmaker() };
     const all = new LobbyPanels(panels, shell);
-    all.mount('play', 'players', 'chat', 'friends');
+    for (const place of ['bar', 'card', 'play', 'chat'] as const) all.mount(place);
     return all;
   }
 
-  it('tells each panel whether its tab is on screen; null means all of them', () => {
+  it('tells each panel whether it is on screen: a card with the Play tab, the bar always; before the first call all are', () => {
     const visible: Record<string, boolean> = {};
     const note = (id: string) => ({ update: (ctx: LobbyPanelContext) => { visible[id] = ctx.visible; } });
-    const panels = mounted(panel('ranked', 'play', 10, note('ranked')), panel('chat', 'chat', 10, note('chat')));
-    expect(visible).toEqual({ ranked: true, chat: true });
-    panels.show('chat');
-    expect(visible).toEqual({ ranked: false, chat: true });
-    panels.show('play');
-    expect(visible).toEqual({ ranked: true, chat: false });
-    panels.show(null);
-    expect(visible).toEqual({ ranked: true, chat: true });
+    const panels = mounted(panel('sp', 'bar', 10, note('sp')), panel('ranked', 'card', 10, note('ranked')), panel('staff', 'play', 10, note('staff')), panel('chat', 'chat', 10, note('chat')));
+    expect(visible).toEqual({ sp: true, ranked: true, staff: true, chat: true });
+    panels.show(sections('chat'));
+    expect(visible).toEqual({ sp: true, ranked: false, staff: false, chat: true });
+    panels.show(sections('play', 'players'));
+    expect(visible).toEqual({ sp: true, ranked: true, staff: true, chat: false });
     panels.dispose();
   });
 
-  it('redraws only when the tab changes', () => {
+  it('tells them whether the lobby reads who is online: it does while its list is on screen', () => {
+    let reads = false;
+    const panels = mounted(panel('chat', 'chat', 10, { update: (ctx) => { reads = ctx.readsOnline; } }));
+    expect(reads).toBe(true);
+    panels.show(sections('play', 'chat'));
+    expect(reads).toBe(false);
+    panels.show(sections('play', 'chat', 'players'));
+    expect(reads).toBe(true);
+    panels.dispose();
+  });
+
+  it('redraws only when that changes', () => {
     const panels = mounted(panel('chat', 'chat'));
-    panels.show('chat');
+    panels.show(sections('play', 'chat'));
     log.length = 0;
-    panels.show('chat');
+    panels.show(sections('chat', 'play'));
     expect(log).toEqual([]);
     panels.dispose();
   });

@@ -21,6 +21,11 @@ const fakes = vi.hoisted(() => ({
   resolvers: [] as Array<{ client: unknown; options: Record<string, unknown> }>,
 }));
 
+// The settings, which the lobby's banner takes its news from: none.
+vi.mock('../../src/net/config', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/net/config')>()),
+  configOf: () => ({ value: { news: [] }, settled: true, subscribe: () => () => {} }),
+}));
 vi.mock('../../src/net/firebase', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/net/firebase')>()),
   onlineAvailable: () => true,

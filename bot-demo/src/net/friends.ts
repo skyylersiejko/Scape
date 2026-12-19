@@ -735,6 +735,13 @@ export function statusOfRow(row: unknown): FriendStatus {
 /** How long a lobby list that hasn't come yet is waited for before single rows are read instead. */
 export const LIST_WAIT_MS = 5_000;
 
+/** What the lobby's list says of a player; one it leaves out is offline, unless the list is full. */
+function statusInList(list: OnlineSnapshot | null, uid: Uid): FriendStatus {
+  const user = list?.users.find((one) => one.uid === uid);
+  if (user) return { activity: user.st === null ? 'online' : ACTIVITY[user.st], since: null };
+  return !list || list.capped ? UNKNOWN : { activity: 'offline', since: null };
+}
+
 /**
  * The status of each friend. `rows` (#/friends): every friend's presence row. `list` (the lobby):
  * the lobby's list of who is online, setOnline(); single rows only for the friends that it can't
@@ -755,23 +762,19 @@ export class FriendStatuses {
     this.sync();
   }
 
-  /** The lobby's list as it is now; null while it has none. */
-  setOnline(snapshot: OnlineSnapshot | null): void {
-    if (snapshot === this.snapshot) return;
-    if (snapshot === null && this.snapshot !== null) this.startWaiting();
+  /** The lobby's list as it is now; null while it has none. One that the lobby doesn't read (`reads`) isn't waited for. */
+  setOnline(snapshot: OnlineSnapshot | null, reads = true): void {
+    const before = this.snapshot;
+    if (snapshot === before && (reads || this.waitedFor)) return;
+    if (!reads) this.stopWaiting();
+    else if (snapshot === null) this.startWaiting();
     this.snapshot = snapshot;
-    this.sync();
+    this.sync(before);
     this.changed();
   }
 
   statusOf(uid: Uid): FriendStatus {
-    const row = this.rows.get(uid);
-    if (row) return row.status;
-    const { snapshot } = this;
-    if (!snapshot) return UNKNOWN;
-    const user = snapshot.users.find((one) => one.uid === uid);
-    if (user) return { activity: user.st === null ? 'online' : ACTIVITY[user.st], since: null };
-    return snapshot.capped ? UNKNOWN : { activity: 'offline', since: null };
+    return this.rows.get(uid)?.status ?? statusInList(this.snapshot, uid);
   }
 
   /** The uids whose presence rows are read one by one now. */
@@ -803,6 +806,11 @@ export class FriendStatuses {
     }, LIST_WAIT_MS);
   }
 
+  private stopWaiting(): void {
+    this.waitedFor = true;
+    clearTimeout(this.waitTimer);
+  }
+
   private wanted(): Set<Uid> {
     const uids = this.friends.view.friends.map(({ uid }) => uid);
     const { snapshot } = this;
@@ -813,7 +821,8 @@ export class FriendStatuses {
     return new Set(uids.filter((uid) => !listed.has(uid)));
   }
 
-  private sync(): void {
+  /** Reads the rows that are wanted now, and no others. Until a row comes, what `before` said of the friend counts. */
+  private sync(before: OnlineSnapshot | null = null): void {
     if (this.disposed) return;
     const wanted = this.wanted();
     let moved = false;
@@ -826,7 +835,7 @@ export class FriendStatuses {
     const { onValue, ref } = this.ctx.client.sdk.database;
     for (const uid of wanted) {
       if (this.rows.has(uid)) continue;
-      const entry = { off: () => {}, status: UNKNOWN };
+      const entry = { off: () => {}, status: statusInList(before, uid) };
       this.rows.set(uid, entry);
       entry.off = onValue(ref(this.ctx.client.db, presencePath(uid)), (snap) => {
         entry.status = statusOfRow(snap.val());

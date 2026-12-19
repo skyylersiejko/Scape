@@ -27,9 +27,16 @@ import { el } from '../ui/dom';
 import { mountFriendButton } from '../ui/friend-actions';
 import { openReportDialog } from '../ui/ReportDialog';
 import { displayText } from '../ui/sanitize';
-import { SP_TEXT, bonusOf, bonusText, routeClick } from '../ui/SpPill';
+import { SP_TEXT, bonusOf, bonusText } from '../ui/SpPill';
 import { titleOf } from '../ui/titles';
 import { streakText } from './lobby/RankedPanel';
+
+/** A plain click goes through the router; with a modifier key or another button, the browser opens the link. */
+function routeClick(event: MouseEvent, go: () => void): void {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  go();
+}
 
 /** How a game ended, for the player whose profile it is (`won`: they won it). Every reason has one. */
 export function reasonText(why: HistoryWhy, won: boolean): string {

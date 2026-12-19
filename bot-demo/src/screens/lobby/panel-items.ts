@@ -2,7 +2,7 @@
 // its feature's comment, e.g.
 //   export { rankedPanel } from './RankedPanel';
 // The comments keep lines added by different people apart, so they merge without conflicts.
-// Export nothing else here. Position comes from each panel's tab and order, not from this list.
+// Export nothing else here. Position comes from each panel's place and order, not from this list.
 
 // Account
 export { accountPanel } from './AccountPanel';
@@ -11,7 +11,7 @@ export { accountPanel } from './AccountPanel';
 export { rankedPanel } from './RankedPanel';
 
 // Profile and SP
-export { spPanel } from '../../ui/SpPill';
+export { firstWinTile, spPill } from '../../ui/SpPill';
 
 // Lobby chat
 export { lobbyChatPanel } from '../../ui/ChatPanel';

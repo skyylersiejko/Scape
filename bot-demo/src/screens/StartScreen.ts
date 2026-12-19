@@ -1,10 +1,10 @@
 // Start screen: logo, Start (Play vs Willow), Play Online and the Willow widget.
 //
 // Moved out of main.ts for the router. The markup, ids and texts of the existing
-// elements are unchanged (the single-player E2E tests select them); the only addition
-// is the Play Online button (#btn-play-online) after Start. The Willow widget asks
-// before a reset, and says a file is not a model, in the game's own dialog
-// (ui/CardActionSheet.ts) rather than with confirm() and alert().
+// elements are unchanged (the single-player E2E tests select them); the additions are the
+// Play Online button (#btn-play-online) after Start, and the lobby's dusk landscape behind
+// everything. The Willow widget asks before a reset, and says a file is not a model, in the
+// game's own dialog (ui/CardActionSheet.ts) rather than with confirm() and alert().
 //
 // Before all of that, when there is one: the online match this browser has left and not seen the
 // result of (#match-waiting). The page and the desktop app open here after a restart, while that
@@ -18,6 +18,7 @@ import { onlineLimits } from '../net/limits';
 import '../styles/match-status.css';
 import { QUESTION_IDS, attachQuestion, questionHtml, type GameQuestion } from '../ui/CardActionSheet';
 import { el } from '../ui/dom';
+import { landscape } from '../ui/landscape';
 import { clockText } from '../ui/match/ConnectionBanner';
 
 const LOGO_URL = `${import.meta.env.BASE_URL}cards/Scape_logo.png`;
@@ -130,7 +131,7 @@ function buildStartMarkup(): string {
         font-family:'Press Start 2P',monospace;
         font-size:14px;
         padding:16px 48px;
-        background:transparent;
+        background:#120830cc;
         color:var(--gold,#ffd700);
         border:2px solid var(--gold,#ffd700);
         cursor:pointer;
@@ -214,6 +215,8 @@ export class StartScreen {
     const holder = document.createElement('div');
     holder.innerHTML = buildStartMarkup();
     const root = holder.firstElementChild as HTMLElement;
+    root.classList.add('start-screen');
+    root.prepend(landscape(225, 190));
     root.querySelector('#btn-play')!.addEventListener('click', () => this.actions.onStart());
     root.querySelector('#btn-play-online')!.addEventListener('click', () => this.actions.onPlayOnline());
     this.attachWillowWidgetListeners(root);

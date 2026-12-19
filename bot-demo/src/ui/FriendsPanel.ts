@@ -23,7 +23,7 @@ import { displayText } from './sanitize';
 
 export const friendsPanel: LobbyPanel = {
   id: 'friends',
-  tab: 'friends',
+  place: 'friends',
   order: 10,
   mount: (ctx) => mountFriendsPanel(ctx),
 };
@@ -141,7 +141,7 @@ export function mountFriendsPanel(ctx: LobbyPanelContext, options: FriendsPanelO
   return {
     el: root,
     update() {
-      statuses.setOnline(ctx.online);
+      statuses.setOnline(ctx.online, ctx.readsOnline);
       render();
     },
     dispose() {

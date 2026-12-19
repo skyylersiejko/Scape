@@ -2,15 +2,15 @@
 // else links to. Only moderators and admins see it: it follows the player's own role as the staff
 // tabs do (watchRole, net/mod.ts), so it comes and goes with the role. Nobody else ever sees it.
 
-import '../../styles/staff-panel.css';
 import type { StaffRole } from '../../admin/registry';
 import { watchRole } from '../../net/mod';
 import { el } from '../../ui/dom';
+import { tile } from './boxes';
 import type { LobbyPanel, LobbyPanelContext } from './panels';
 
 export const STAFF_TEXT = {
   heading: 'Staff',
-  admin: "You're an admin: reports, disputes and the switches wait on the staff page.",
+  admin: "You're an admin: reports, disputes, the news and the switches wait on the staff page.",
   mod: "You're a moderator: reports and mutes wait on the staff page.",
   searching: 'Going there ends your search.',
   button: 'Staff page',
@@ -18,17 +18,15 @@ export const STAFF_TEXT = {
 
 export const staffPanel: LobbyPanel = {
   id: 'staff',
-  tab: 'play',
+  place: 'play',
   order: 60,
   mount(ctx: LobbyPanelContext) {
-    const text = el('p', { class: 'staff-panel-text', attrs: { id: 'lobby-staff-text' } });
+    const text = el('p', { attrs: { id: 'lobby-staff-text' } });
     const open = el('button', {
       attrs: { id: 'btn-lobby-staff', type: 'button' },
       on: { click: () => ctx.navigate({ name: 'admin' }) },
     }, STAFF_TEXT.button);
-    const panel = el('section', { class: 'lobby-panel staff-panel', attrs: { 'aria-labelledby': 'lobby-staff-heading', hidden: true } },
-      el('h2', { class: 'lobby-panel-header', attrs: { id: 'lobby-staff-heading' } }, STAFF_TEXT.heading),
-      el('div', { class: 'lobby-panel-content' }, text, open));
+    const panel = tile({ id: 'lobby-staff', emblem: 'eye', heading: STAFF_TEXT.heading, text, button: open });
 
     let role: StaffRole | null = null;
     const update = () => {

@@ -1,39 +1,38 @@
-// Online lobby (Phase 0): who is online, and Play Online through the Matchmaker.
+// Online lobby: the ways to play, through the Matchmaker, and what stands around them.
 //
 // The router mounts it on #/lobby once the guest is signed in, after setting presence to
-// 'lobby'. It shows the guest's name, the connection, the online list from the presence
-// query (CONTRACT.md §6.1) and quick-match, driven by `mm` (§6.2):
+// 'lobby'. From the top:
+//
+//   the bar      Back, Leaderboard; the player's name with the connection, which opens the profile
+//   the banner   the logo and the news (lobby/LobbyBanner.ts)
+//   the search   only while there is something to say: one line over everything, whatever is open
+//   the columns  who is online | the tabs, Play first | the chat and friends
+//
+// Quick play goes through `mm` (CONTRACT.md §6.2), and so does Ranked (its own panel):
 //
 //   idle --Play Online--> joining --> searching --paired--> "Opponent found" --1.5 s--> #/match/<mid>
 //                                         |-- Cancel --> idle
 //                                         '-- Play Willow while you wait --> #/willow, still queued
 //
-// While the player has an unfinished match (active/{me}, from the router's
-// watchActiveMatch), Return to match replaces Play Online: the queue refuses a player
-// with an active match.
+// While the player has an unfinished match (active/{me}, from the router's watchActiveMatch) that
+// line offers the way back, and Quick play waits: the queue refuses a player with an active match.
 //
-// The queue belongs to mm. Leaving the lobby while queued leaves the queue, whichever way the
-// player goes (Back, browser Back or Forward, an edited URL): destroy() cancels a search,
-// except "Play Willow while you wait", which marks mm willow before it goes, and the match,
-// which resets mm first. Names come from other players' presence rows: untrusted text,
-// rendered as text nodes (ui/dom.ts), never as markup.
+// The queue belongs to mm. Another tab of the lobby leaves a search alone. Leaving the lobby while
+// queued leaves the queue, whichever way the player goes (Back, browser Back or Forward, an edited
+// URL): destroy() cancels a search, except "Play Willow while you wait", which marks mm willow
+// before it goes, and the match, which resets mm first. Names come from other players' presence
+// rows: untrusted text, rendered as text nodes (ui/dom.ts), never as markup.
 //
-// Every other feature of the lobby (ranked, chat, friends, ...) is a panel of lobby/panels.ts.
-//
-// Layout (retention §6.4): from 900 px wide every section shows at once (who is online on the left,
-// Play in the middle, the other tabs' panels in a column on the right). Below 900 px the sections
-// are tabs, Play | Players | Chat | Friends, Play first (ui/BottomTabs.ts); below 600 px the tabs
-// are a bar along the bottom edge, with Me, which opens the player's own profile. A tab change
-// leaves the queue alone; only leaving the lobby ends a search.
+// Every other feature of the lobby (ranked, chat, friends, ...) is a panel of lobby/panels.ts, and
+// which parts are on screen at which window size is lobby/layout.ts.
 //
 // Who is online is one of the biggest parts of the monthly download, so the list asks for at most
-// LOBBY_LIST_LIMIT players and listens only while it is on screen: always on a wide screen, and
-// on a narrow one while its tab is open. Each row with a username has the friends' "Add friend"
-// button (ui/friend-actions.ts), disposed with its row.
+// LOBBY_LIST_LIMIT players and listens only while it is on screen. Each row with a username has the
+// friends' "Add friend" button (ui/friend-actions.ts), disposed with its row.
 
 import '../styles/lobby.css';
 import type { AppScreen, OnlineContext } from '../main';
-import { isUsername } from '../net/contract';
+import { isUsername, type NewsPlace } from '../net/contract';
 import type { FirebaseClient } from '../net/firebase';
 import type { Matchmaker, MatchmakingState } from '../net/matchmaking';
 import {
@@ -43,10 +42,14 @@ import {
   type PresenceStatus,
   type SubscribeOnlineOptions,
 } from '../net/presence';
-import { BottomTabs } from '../ui/BottomTabs';
 import { el } from '../ui/dom';
 import { mountFriendButton } from '../ui/friend-actions';
-import { LOBBY_TABS, LobbyPanels, type LobbyPanel, type LobbyTab } from './lobby/panels';
+import { portrait } from '../ui/portrait';
+import { TabBar } from '../ui/TabBar';
+import { playCard } from './lobby/boxes';
+import { LOW_QUERY, NARROW_QUERY, WIDE_QUERY, onScreen, type LobbyLayout, type LobbyTabOrPeople } from './lobby/layout';
+import { LobbyBanner, type NewsSource } from './lobby/LobbyBanner';
+import { LOBBY_SIDES, LOBBY_TABS, LobbyPanels, type LobbyPanel, type LobbySection, type LobbySide, type LobbyTab } from './lobby/panels';
 
 /** subscribeOnline of net/presence, or a stand-in (tests, the visual harness). */
 export type SubscribeOnline = (
@@ -63,7 +66,7 @@ export interface LobbyScreenOptions {
   readonly subscribeOnline?: SubscribeOnline;
   /** Most players the online list asks for, 1-200. Default LOBBY_LIST_LIMIT (50). */
   readonly onlineLimit?: number;
-  /** Media queries (the narrow layout). Default: window.matchMedia. */
+  /** Media queries (the window's shape, less motion). Default: window.matchMedia. */
   readonly matchMedia?: (query: string) => MediaWatch | null;
   /** How long "Opponent found" shows before the match opens. Default PAIRED_DELAY_MS. */
   readonly pairedDelayMs?: number;
@@ -72,23 +75,29 @@ export interface LobbyScreenOptions {
   /**
    * The player's unfinished match (active/{me}, CONTRACT.md §6.10): calls the listener with
    * its mid, or null, once read and on every change, and returns the unsubscribe function.
-   * While it reports a mid, Return to match replaces Play Online. Default: none (the router
+   * While it reports a mid, the lobby offers the way back to it. Default: none (the router
    * passes match-resilience's watchActiveMatch).
    */
   readonly watchActiveMatch?: (listener: (mid: string | null) => void) => () => void;
   /** The feature panels. Default: none (the router passes the listed ones, lobby/panel-items.ts). */
   readonly panels?: readonly LobbyPanel[];
+  /** The banner's news. Default: none (the router passes the page's /config, net/config.ts). */
+  readonly news?: NewsSource;
 }
 
 /** How long "Opponent found: <name>" shows in the lobby before the match opens. */
 export const PAIRED_DELAY_MS = 1500;
 /** Most rows the list of who is online shows, and (by default) asks the server for. */
 export const LOBBY_LIST_LIMIT = 50;
-/** Below this width the lobby's sections are tabs (lobby.css has the same width). */
-export const LOBBY_TABS_QUERY = '(max-width: 899.98px)';
-const TAB_LABELS: Readonly<Record<LobbyTab, string>> = { play: 'Play', players: 'Players', chat: 'Chat', friends: 'Friends' };
+const LESS_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
+const TAB_LABELS: Readonly<Record<LobbyTabOrPeople, string>> = {
+  play: 'Play', cup: 'Cup', profile: 'Profile', achievements: 'Achievements', skins: 'Skins', people: 'People',
+};
+/** On a phone, where six tabs share the width. */
+const SHORT_TAB_LABELS: Partial<Record<LobbyTabOrPeople, string>> = { achievements: 'Badges' };
+const SIDE_LABELS: Readonly<Record<LobbySide, string>> = { chat: 'Chat', friends: 'Friends', players: 'Online' };
 const UNREACHABLE_AFTER_MS = 15000;
-const UNREACHABLE_TEXT = 'Servers are full or unreachable; play Willow offline';
+const UNREACHABLE_TEXT = 'Servers are full or unreachable. You can play Willow offline.';
 /** Refresh rate of the searching clock; the shown value changes once a second. */
 const ELAPSED_TICK_MS = 250;
 
@@ -101,8 +110,10 @@ const STATUS_TEXT: Readonly<Record<PresenceStatus, string>> = {
 
 type PlayView = 'idle' | 'joining' | 'searching' | 'paired' | 'error' | 'active';
 type Connection = 'connecting' | 'connected' | 'unreachable';
-/** Every section at once (wide), or one at a time (tabs, below 900 px). */
-type Layout = 'wide' | 'tabs';
+
+const isTab = (section: LobbySection | NewsPlace): section is LobbyTab => (LOBBY_TABS as readonly string[]).includes(section);
+/** The places of the news that have a screen of their own. */
+const isScreen = (place: NewsPlace): place is 'profile' | 'leaderboard' | 'friends' => place === 'profile' || place === 'leaderboard' || place === 'friends';
 
 function windowMatchMedia(query: string): MediaWatch | null {
   return typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(query) : null;
@@ -129,18 +140,36 @@ function errorText(error: unknown): string {
 
 export class LobbyScreen implements AppScreen {
   private readonly root: HTMLElement;
-  private readonly dotEl: HTMLElement;
-  private readonly connectionEl: HTMLElement;
-  private readonly countEl: HTMLElement;
-  private readonly listEl: HTMLElement;
-  private readonly cappedEl: HTMLElement;
-  private readonly playEl: HTMLElement;
+  private readonly dotEl = el('span', { class: 'online-dot is-offline', attrs: { 'aria-hidden': 'true' } });
+  private readonly connectionEl = el('span', { class: 'lobby-connection', attrs: { id: 'lobby-connection' } }, 'Connecting…');
+  private readonly unreachableEl = el('p', { class: 'lobby-unreachable', attrs: { id: 'lobby-unreachable', role: 'status' } });
+  private readonly countEl = el('span', { class: 'lobby-online-count', attrs: { id: 'lobby-online-count' } }, '…');
+  private readonly listEl = el('div', { class: 'lobby-panel-content lobby-player-list', attrs: { id: 'lobby-players' } });
+  private readonly cappedEl = el('div', { class: 'lobby-capped-note', attrs: { id: 'lobby-capped-note', hidden: true } });
+  private readonly searchEl = el('div', { class: 'lobby-search', attrs: { id: 'lobby-matchmaking', 'aria-live': 'polite' } });
+  private readonly playButton = el('button', {
+    class: 'btn-green lobby-card-button',
+    attrs: { id: 'btn-lobby-play', type: 'button' },
+    on: { click: () => this.playOnline() },
+  }, 'Play Online');
+  private readonly willowButton = el('button', {
+    class: 'lobby-card-button',
+    attrs: { id: 'btn-lobby-willow', type: 'button' },
+    on: { click: () => this.playWillow() },
+  }, 'Play Willow');
+  private readonly banner: LobbyBanner;
   private readonly panels: LobbyPanels;
-  private readonly tabsBar: BottomTabs<LobbyTab>;
-  /** What each tab shows, as elements of the page (several for a tab with panels in the column). */
-  private readonly sections = new Map<LobbyTab, HTMLElement[]>();
-  private layout: Layout = 'wide';
-  private tab: LobbyTab = 'play';
+  private readonly tabs: TabBar<LobbyTabOrPeople>;
+  private readonly sideTabs: TabBar<LobbySide>;
+  /** The element of each section that this lobby has. */
+  private readonly sections = new Map<LobbySection, HTMLElement>();
+  private layout: LobbyLayout = 'wide';
+  private low = false;
+  /** What the player opened last, with the tabs and with the switch. */
+  private tab: LobbyTabOrPeople = 'play';
+  private side: LobbySide = 'chat';
+  /** The tab on screen (layout.ts). */
+  private openTab: LobbyTabOrPeople = 'play';
   private readonly subscribe: SubscribeOnline;
   private readonly listLimit: number;
   /** Stops the online list while it listens; null while it is off screen. */
@@ -177,47 +206,7 @@ export class LobbyScreen implements AppScreen {
     this.pairedDelayMs = options.pairedDelayMs ?? PAIRED_DELAY_MS;
     this.subscribe = options.subscribeOnline ?? subscribeOnline;
     this.listLimit = options.onlineLimit ?? LOBBY_LIST_LIMIT;
-
-    this.dotEl = el('span', { class: 'online-dot is-offline', attrs: { 'aria-hidden': 'true' } });
-    this.connectionEl = el('span', { class: 'lobby-connection', attrs: { id: 'lobby-connection' } }, 'Connecting…');
-    this.countEl = el('span', { class: 'lobby-online-count', attrs: { id: 'lobby-online-count' } }, '…');
-    this.listEl = el('div', { class: 'lobby-panel-content lobby-player-list', attrs: { id: 'lobby-players' } },
-      el('div', { class: 'lobby-empty' }, 'Loading players…'));
-    this.cappedEl = el('div', { class: 'lobby-capped-note', attrs: { id: 'lobby-capped-note', hidden: true } });
-    this.playEl = el('div', { class: 'lobby-matchmaking-area', attrs: { id: 'lobby-matchmaking', 'aria-live': 'polite' } });
-
-    this.root = el('div', { class: 'lobby-screen lobby-online', attrs: { id: 'lobby-screen' } },
-      el('nav', { class: 'navbar lobby-navbar' },
-        el('button', {
-          class: 'navbar-btn',
-          attrs: { id: 'btn-lobby-back', type: 'button' },
-          on: { click: () => this.back() },
-        }, 'Back'),
-        el('span', { class: 'navbar-brand' }, 'SCAPE'),
-        el('h1', { class: 'lobby-title', attrs: { id: 'lobby-title' } }, 'Online Lobby'),
-        el('div', { class: 'navbar-status lobby-status' },
-          this.dotEl,
-          el('span', { class: 'lobby-you', attrs: { id: 'lobby-you' } }, `You are ${ctx.name}`),
-          this.connectionEl,
-        ),
-      ),
-      el('div', { class: 'lobby-flex-body' },
-        el('main', { class: 'lobby-main', attrs: { id: 'lobby-section-play' } },
-          el('section', { class: 'lobby-panel lobby-play-panel', attrs: { 'aria-labelledby': 'lobby-play-heading' } },
-            el('h2', { class: 'lobby-panel-header', attrs: { id: 'lobby-play-heading' } }, 'Play Online'),
-            this.playEl,
-          ),
-        ),
-        el('aside', { class: 'lobby-panel lobby-players-panel', attrs: { id: 'lobby-section-players', 'aria-labelledby': 'lobby-players-heading' } },
-          el('h2', { class: 'lobby-panel-header', attrs: { id: 'lobby-players-heading' } },
-            el('span', { class: 'online-dot', attrs: { 'aria-hidden': 'true' } }),
-            'Online Players',
-            this.countEl),
-          this.listEl,
-          this.cappedEl,
-        ),
-      ),
-    );
+    const media = options.matchMedia ?? windowMatchMedia;
 
     // Back from "Willow while you wait": the router has just set presence to 'lobby' and
     // the player is still queued, so mm puts them back to 'queue'.
@@ -229,6 +218,79 @@ export class LobbyScreen implements AppScreen {
       }
     }
     this.state = mm.state();
+
+    const lessMotion = media(LESS_MOTION_QUERY);
+    this.banner = new LobbyBanner({
+      news: options.news ?? null,
+      serverNow: ctx.serverNow,
+      canGo: (place) => this.canGo(place),
+      go: (place) => this.go(place),
+      lessMotion: () => lessMotion?.matches === true,
+    });
+    this.cleanups.push(() => this.banner.dispose());
+    this.tabs = new TabBar<LobbyTabOrPeople>({
+      tabs: [...LOBBY_TABS, 'people' as const].map((id) => ({ id, label: TAB_LABELS[id], short: SHORT_TAB_LABELS[id], controls: id === 'people' ? undefined : `lobby-section-${id}` })),
+      selected: this.tab,
+      onSelect: (tab) => this.showTab(tab),
+      label: 'Lobby',
+      class: 'lobby-tabs',
+    });
+    this.sideTabs = new TabBar<LobbySide>({
+      tabs: LOBBY_SIDES.map((id) => ({ id, label: SIDE_LABELS[id], controls: `lobby-section-${id}` })),
+      selected: this.side,
+      onSelect: (side) => this.showSide(side),
+      label: 'People',
+      class: 'lobby-switch',
+    });
+
+    // The panels hear what is on screen before they are mounted: one that is not must not start reading.
+    const listed = options.panels ?? [];
+    this.panels = new LobbyPanels(listed, { ...ctx, mm });
+    this.cleanups.push(() => this.panels.dispose());
+    const [wide, narrow, low] = [WIDE_QUERY, NARROW_QUERY, LOW_QUERY].map((query) => media(query));
+    const measure = () => {
+      this.layout = narrow?.matches ? 'narrow' : wide === null || wide.matches ? 'wide' : 'medium';
+      this.low = low?.matches === true;
+    };
+    measure();
+    this.panels.show(this.onScreen(new Set(LOBBY_SIDES.filter((side) => side === 'players' || listed.some(({ place }) => place === side)))).sections);
+
+    const pages = el('main', { class: 'lobby-pages' });
+    for (const tab of LOBBY_TABS) {
+      const content = tab === 'play' ? this.playPage() : this.panels.mount(tab);
+      if (content.length > 0) pages.append(this.section(tab, 'lobby-page', content));
+    }
+    const sides = LOBBY_SIDES.flatMap((side) => {
+      const content = [...(side === 'players' ? [this.playersPanel()] : []), ...this.panels.mount(side)];
+      return content.length > 0 ? [this.section(side, 'lobby-side', content)] : [];
+    });
+
+    this.root = el('div', { class: 'lobby-screen lobby-online', attrs: { id: 'lobby-screen' } },
+      el('nav', { class: 'navbar lobby-navbar' },
+        el('button', { class: 'navbar-btn', attrs: { id: 'btn-lobby-back', type: 'button' }, on: { click: () => this.back() } }, 'Back'),
+        el('button', {
+          class: 'navbar-btn',
+          attrs: { id: 'btn-lobby-board', type: 'button' },
+          on: { click: () => ctx.navigate({ name: 'leaderboard' }) },
+        }, 'Leaderboard'),
+        el('h1', { class: 'lobby-unseen', attrs: { id: 'lobby-title' } }, 'Online Lobby'),
+        el('div', { class: 'lobby-bar-end' },
+          this.panels.mount('bar'),
+          el('button', {
+            class: 'lobby-me',
+            attrs: { id: 'btn-lobby-me', type: 'button', title: 'Your profile' },
+            on: { click: () => ctx.navigate({ name: 'profile' }) },
+          },
+          el('span', { class: 'lobby-you', attrs: { id: 'lobby-you' } },
+            el('span', { class: 'lobby-unseen' }, 'You are '), el('bdi', { attrs: { id: 'lobby-you-name' } }, ctx.name)),
+          el('span', { class: 'lobby-link-line' }, this.dotEl, this.connectionEl))),
+      ),
+      this.banner.el,
+      this.unreachableEl,
+      this.searchEl,
+      el('div', { class: 'lobby-columns' }, this.tabs.el, pages, this.sideTabs.el, sides),
+    );
+
     this.render();
     this.cleanups.push(mm.subscribe((state) => this.onState(state)));
     if (options.watchActiveMatch) {
@@ -239,45 +301,17 @@ export class LobbyScreen implements AppScreen {
       }));
     }
 
-    // Feature panels: the Play tab's under Play Online, the others in a column on the right,
-    // one part per tab. A tab without panels (chat, friends) has no tab either.
-    this.panels = new LobbyPanels(options.panels ?? [], { ...ctx, mm });
-    this.cleanups.push(() => this.panels.dispose());
-    const main = this.root.querySelector<HTMLElement>('.lobby-main')!;
-    main.append(...this.panels.mount('play'));
-    this.sections.set('play', [main]);
-    this.sections.set('players', [this.root.querySelector<HTMLElement>('.lobby-players-panel')!]);
-    const sidebar = el('div', { class: 'lobby-sidebar' });
-    for (const tab of ['players', 'chat', 'friends'] as const) {
-      const holders = this.panels.mount(tab);
-      if (holders.length === 0) continue;
-      const part = el('div', {
-        class: 'lobby-tab-section',
-        attrs: { id: tab === 'players' ? null : `lobby-section-${tab}`, 'data-lobby-tab': tab },
-      }, holders);
-      sidebar.append(part);
-      this.sections.set(tab, [...(this.sections.get(tab) ?? []), part]);
-    }
-    if (sidebar.childElementCount > 0) this.root.querySelector('.lobby-flex-body')!.append(sidebar);
-
-    this.tabsBar = new BottomTabs<LobbyTab>({
-      tabs: LOBBY_TABS.filter((tab) => this.sections.has(tab))
-        .map((tab) => ({ id: tab, label: TAB_LABELS[tab], controls: `lobby-section-${tab}` })),
-      selected: this.tab,
-      onSelect: (tab) => this.showTab(tab),
-      extra: { id: 'btn-lobby-me', label: 'Me', onClick: () => this.ctx.navigate({ name: 'profile' }) },
-      label: 'Lobby',
-    });
-    this.root.querySelector('.lobby-navbar')!.after(this.tabsBar.el);
-    this.root.dataset.tab = this.tab;
-
     // The list of who is online listens while it is on screen (syncOnline), and stops with the lobby.
     this.cleanups.push(() => this.detachOnline());
-    const narrow = (options.matchMedia ?? windowMatchMedia)(LOBBY_TABS_QUERY);
-    const onLayout = () => this.setLayout(narrow?.matches ? 'tabs' : 'wide');
-    narrow?.addEventListener('change', onLayout);
-    this.cleanups.push(() => narrow?.removeEventListener('change', onLayout));
-    onLayout();
+    const onShape = () => {
+      measure();
+      this.applySections();
+    };
+    for (const watch of [wide, narrow, low]) {
+      watch?.addEventListener('change', onShape);
+      this.cleanups.push(() => watch?.removeEventListener('change', onShape));
+    }
+    this.applySections();
 
     const unreachable = setTimeout(() => {
       if (!ctx.presence.isConnected()) this.showConnection('unreachable');
@@ -287,6 +321,39 @@ export class LobbyScreen implements AppScreen {
       if (connected) this.showConnection('connected');
       else if (this.connection !== 'unreachable') this.showConnection('connecting');
     }));
+  }
+
+  /** A section's element, which the tabs and the switch show and hide. */
+  private section(section: LobbySection, className: string, content: readonly HTMLElement[]): HTMLElement {
+    const node = el('div', { class: className, attrs: { id: `lobby-section-${section}` } }, content);
+    this.sections.set(section, node);
+    return node;
+  }
+
+  private playersPanel(): HTMLElement {
+    return el('section', { class: 'lobby-panel lobby-players-panel', attrs: { 'aria-labelledby': 'lobby-players-heading' } },
+      el('h2', { class: 'lobby-panel-header', attrs: { id: 'lobby-players-heading' } }, 'Online', this.countEl),
+      this.listEl, this.cappedEl);
+  }
+
+  /** The Play tab: the ways to play, as big cards, and the panels' small boxes under them. */
+  private playPage(): HTMLElement[] {
+    const quick = playCard({
+      id: 'lobby-quick', heading: 'Quick play', color: 'green',
+      art: [portrait('pondus', 72), portrait('merfolk', 72)],
+      text: el('p', null, 'You get the next player who is looking for a game.'),
+      button: this.playButton,
+    });
+    const willow = playCard({
+      id: 'lobby-willow', heading: 'Willow', color: 'cyan',
+      art: portrait('shroon', 72),
+      text: el('p', null, 'Practice against Willow. Works without a connection.'),
+      button: this.willowButton,
+    });
+    return [
+      el('div', { class: 'lobby-cards' }, quick, this.panels.mount('card'), willow),
+      el('div', { class: 'lobby-tiles' }, this.panels.mount('play')),
+    ];
   }
 
   getElement(): HTMLElement {
@@ -379,8 +446,10 @@ export class LobbyScreen implements AppScreen {
     this.ctx.navigate({ name: 'willow' });
   }
 
+  /** A search goes on meanwhile. */
   private playWillow(): void {
-    this.ctx.navigate({ name: 'willow' });
+    if (this.mm.state().phase === 'searching') this.willowWhileWaiting();
+    else this.ctx.navigate({ name: 'willow' });
   }
 
   private back(): void {
@@ -441,120 +510,100 @@ export class LobbyScreen implements AppScreen {
   private render(): void {
     if (this.destroyed) return;
     this.syncTimers();
-    const [view, node] = this.buildView();
-    this.playEl.dataset.phase = view;
-    this.playEl.replaceChildren(node);
+    const [view, line] = this.buildSearch();
+    this.searchEl.dataset.phase = view;
+    this.searchEl.replaceChildren(...(line ? [line] : []));
     this.updateElapsed();
+
+    const ranked = 'mode' in this.state && this.state.mode === 'ranked';
+    this.playButton.disabled = view !== 'idle' && view !== 'error';
+    this.playButton.textContent = view === 'joining' && !ranked ? 'Joining…' : view === 'searching' && !ranked ? 'Searching…' : 'Play Online';
+    this.willowButton.disabled = view === 'joining' || view === 'paired' || this.cancelling;
+    this.banner.update();
   }
 
-  private buildView(): [PlayView, HTMLElement] {
+  /** What the line over the columns says: nothing while idle. */
+  private buildSearch(): [PlayView, HTMLElement | null] {
     const state = this.state;
-    if ((state.phase === 'idle' || state.phase === 'error') && this.joinInFlight) return ['joining', this.joiningView()];
+    if ((state.phase === 'idle' || state.phase === 'error') && this.joinInFlight) return ['joining', this.joiningLine()];
     if ((state.phase === 'idle' || state.phase === 'error') && this.activeMid !== null) {
-      return ['active', this.activeView(this.activeMid)];
+      return ['active', this.activeLine(this.activeMid)];
     }
     switch (state.phase) {
       case 'idle':
-        return this.joinError === null ? ['idle', this.idleView()] : ['error', this.errorView(this.joinError)];
+        return this.joinError === null ? ['idle', null] : ['error', this.errorLine(this.joinError)];
       case 'joining':
-        return ['joining', this.joiningView()];
+        return ['joining', this.joiningLine()];
       case 'searching':
-        return ['searching', this.searchingView()];
+        return ['searching', this.searchingLine()];
       case 'paired':
-        return ['paired', this.pairedView(state.opponent.name)];
+        return ['paired', this.pairedLine(state.opponent.name)];
       case 'error':
-        return ['error', this.errorView(state.message)];
+        return ['error', this.errorLine(state.message)];
     }
   }
 
-  private idleView(): HTMLElement {
-    return el('div', { class: 'lobby-matchmaking-idle' },
-      el('div', { class: 'lobby-matchmaking-title' }, 'Quick Play'),
-      el('p', { class: 'lobby-matchmaking-subtitle' }, 'Get paired with the next player who presses Play Online.'),
-      el('button', {
-        class: 'btn-green lobby-play-btn',
-        attrs: { id: 'btn-lobby-play', type: 'button' },
-        on: { click: () => this.playOnline() },
-      }, 'Play Online'),
-      this.willowButton(),
-    );
+  /** The line: what is going on, a smaller sentence about it, and what can be done. */
+  private line(title: HTMLElement | readonly HTMLElement[], about: HTMLElement | null, ...buttons: HTMLElement[]): HTMLElement {
+    return el('div', { class: 'lobby-search-line' },
+      el('div', { class: 'lobby-search-text' }, el('div', { class: 'lobby-search-title' }, title), about),
+      buttons.length > 0 ? el('div', { class: 'lobby-search-buttons' }, buttons) : null);
   }
 
-  private activeView(mid: string): HTMLElement {
-    return el('div', { class: 'lobby-matchmaking-idle' },
-      el('div', { class: 'lobby-matchmaking-title' }, 'Match in progress'),
-      el('p', { class: 'lobby-matchmaking-subtitle' }, 'Your online match is still on.'),
+  private activeLine(mid: string): HTMLElement {
+    return this.line(el('span', null, 'Match in progress'), el('p', null, 'Your online match is still on.'),
       el('button', {
-        class: 'btn-green lobby-play-btn',
+        class: 'btn-green',
         attrs: { id: 'btn-lobby-return', type: 'button' },
         on: { click: () => this.ctx.navigate({ name: 'match', mid }) },
-      }, 'Return to match'),
-      this.willowButton(),
-    );
+      }, 'Return to match'));
   }
 
-  private joiningView(): HTMLElement {
-    return el('div', { class: 'lobby-matchmaking-searching' },
-      el('div', { class: 'lobby-matchmaking-spinner', attrs: { 'aria-hidden': 'true' } }, '⚔'),
-      el('div', { class: 'lobby-matchmaking-status', attrs: { id: 'lobby-mm-status' } }, 'Joining the queue…'),
-    );
+  private joiningLine(): HTMLElement {
+    return this.line([this.sword(), el('span', { attrs: { id: 'lobby-mm-status' } }, 'Joining the queue…')], null);
   }
 
-  private searchingView(): HTMLElement {
-    this.elapsedEl = el('div', { class: 'lobby-matchmaking-elapsed', attrs: { id: 'lobby-search-elapsed', role: 'timer' } });
-    return el('div', { class: 'lobby-matchmaking-searching' },
-      el('div', { class: 'lobby-matchmaking-spinner', attrs: { 'aria-hidden': 'true' } }, '⚔'),
-      el('div', { class: 'lobby-matchmaking-status', attrs: { id: 'lobby-mm-status' } },
-        this.cancelling ? 'Leaving the queue…' : 'Searching for an opponent…'),
-      this.elapsedEl,
-      el('p', { class: 'lobby-matchmaking-subtitle' }, this.state.phase === 'searching' && this.state.mode === 'ranked'
-        ? 'You will be paired with a ranked player near your rating.'
-        : 'You will be paired with the next player who presses Play Online.'),
-      el('div', { class: 'lobby-matchmaking-actions' },
-        el('button', {
-          class: 'btn-danger',
-          attrs: { id: 'btn-lobby-cancel', type: 'button', disabled: this.cancelling },
-          on: { click: () => this.cancelSearch() },
-        }, 'Cancel'),
-        el('button', {
-          class: 'btn-gold',
-          attrs: { id: 'btn-lobby-willow-wait', type: 'button', disabled: this.cancelling },
-          on: { click: () => this.willowWhileWaiting() },
-        }, 'Play Willow while you wait'),
-      ),
+  private searchingLine(): HTMLElement {
+    this.elapsedEl = el('span', { class: 'lobby-search-elapsed', attrs: { id: 'lobby-search-elapsed', role: 'timer' } });
+    const ranked = this.state.phase === 'searching' && this.state.mode === 'ranked';
+    return this.line(
+      [this.sword(),
+        el('span', { attrs: { id: 'lobby-mm-status' } }, this.cancelling ? 'Leaving the queue…' : 'Searching for an opponent…'),
+        this.elapsedEl],
       this.cancelError === null
-        ? null
-        : el('p', { class: 'lobby-error-message', attrs: { id: 'lobby-cancel-error', role: 'alert' } }, this.cancelError),
-    );
-  }
-
-  private pairedView(name: string | null): HTMLElement {
-    return el('div', { class: 'lobby-matchmaking-searching lobby-matchmaking-paired' },
-      el('div', { class: 'lobby-matchmaking-title', attrs: { id: 'lobby-opponent' } },
-        'Opponent found: ',
-        el('span', { class: 'lobby-opponent-name' }, name ?? 'another player')),
-      el('div', { class: 'lobby-matchmaking-status', attrs: { id: 'lobby-mm-status' } }, 'Starting the match…'),
-    );
-  }
-
-  private errorView(message: string): HTMLElement {
-    return el('div', { class: 'lobby-matchmaking-idle lobby-matchmaking-error' },
-      el('p', { class: 'lobby-error-message', attrs: { id: 'lobby-error', role: 'alert' } }, message),
+        ? el('p', { attrs: { id: 'lobby-search-about' } },
+          ranked ? 'You will be paired with a ranked player near your rating.' : 'You will be paired with the next player who presses Play Online.',
+          ' Leaving the lobby ends the search.')
+        : el('p', { class: 'is-bad', attrs: { id: 'lobby-cancel-error', role: 'alert' } }, this.cancelError),
       el('button', {
-        class: 'btn-green lobby-play-btn',
+        attrs: { id: 'btn-lobby-willow-wait', type: 'button', disabled: this.cancelling },
+        on: { click: () => this.willowWhileWaiting() },
+      }, 'Play Willow while you wait'),
+      el('button', {
+        class: 'btn-danger',
+        attrs: { id: 'btn-lobby-cancel', type: 'button', disabled: this.cancelling },
+        on: { click: () => this.cancelSearch() },
+      }, 'Cancel'),
+    );
+  }
+
+  private pairedLine(name: string | null): HTMLElement {
+    return this.line(
+      el('span', { attrs: { id: 'lobby-opponent' } }, 'Opponent found: ', el('bdi', { class: 'lobby-opponent-name' }, name ?? 'another player')),
+      el('p', { attrs: { id: 'lobby-mm-status' } }, 'Starting the match…'));
+  }
+
+  private errorLine(message: string): HTMLElement {
+    return this.line(el('span', { class: 'is-bad', attrs: { id: 'lobby-error', role: 'alert' } }, message), null,
+      el('button', {
+        class: 'btn-green',
         attrs: { id: 'btn-lobby-retry', type: 'button' },
         on: { click: () => this.playOnline() },
-      }, 'Try again'),
-      this.willowButton(),
-    );
+      }, 'Try again'));
   }
 
-  private willowButton(): HTMLElement {
-    return el('button', {
-      class: 'btn-gold lobby-willow-btn',
-      attrs: { id: 'btn-lobby-willow', type: 'button' },
-      on: { click: () => this.playWillow() },
-    }, 'Play vs Willow');
+  private sword(): HTMLElement {
+    return el('span', { class: 'lobby-search-sword', attrs: { 'aria-hidden': 'true' } }, '⚔');
   }
 
   private updateElapsed(): void {
@@ -594,53 +643,68 @@ export class LobbyScreen implements AppScreen {
     this.pairedTimer = null;
   }
 
-  // ── Layout: every section, or tabs ──────────────────────────────────────────
+  // ── What is on screen ───────────────────────────────────────────────────────
 
-  private setLayout(layout: Layout): void {
-    if (this.destroyed) return;
-    this.layout = layout;
-    this.root.dataset.layout = layout;
-    this.applySections();
+  private onScreen(sides: ReadonlySet<LobbySide>): ReturnType<typeof onScreen> {
+    return onScreen({ layout: this.layout, low: this.low, tab: this.tab, side: this.side }, sides);
   }
 
-  /** Open a tab (narrow screens). The queue is left alone: a search goes on. */
-  private showTab(tab: LobbyTab): void {
-    if (this.destroyed || !this.sections.has(tab)) return;
+  /** Open a tab. A search goes on. */
+  private showTab(tab: LobbyTabOrPeople): void {
     this.tab = tab;
-    this.tabsBar.select(tab);
-    this.root.dataset.tab = tab;
+    this.applySections();
+    const pages = tab === 'people' ? null : this.sections.get(tab)?.parentElement;
+    if (pages) pages.scrollTop = 0;
+  }
+
+  private showSide(side: LobbySide): void {
+    this.side = side;
     this.applySections();
   }
 
-  /** Shows what the layout and the open tab say, tells the panels, and starts or stops the list. */
+  /** Shows what layout.ts says, tells the panels, and starts or stops the list of who is online. */
   private applySections(): void {
-    const tabs = this.layout === 'tabs';
-    for (const [tab, parts] of this.sections) {
-      for (const part of parts) {
-        part.classList.toggle('lobby-off-tab', tabs && tab !== this.tab);
-        if (tabs && part.id === `lobby-section-${tab}`) {
-          part.setAttribute('role', 'tabpanel');
-          if (!part.hasAttribute('aria-labelledby')) part.setAttribute('aria-labelledby', `lobby-tab-${tab}`);
-        } else if (part.getAttribute('role') === 'tabpanel') {
-          part.removeAttribute('role');
-          if (part.getAttribute('aria-labelledby') === `lobby-tab-${tab}`) part.removeAttribute('aria-labelledby');
-        }
+    if (this.destroyed) return;
+    const { tab, shared, side, sections } = this.onScreen(new Set(LOBBY_SIDES.filter((part) => this.sections.has(part))));
+    this.openTab = tab;
+    Object.assign(this.root.dataset, { layout: this.layout, tab, low: String(this.low), chat: shared.includes('chat') ? 'shared' : 'own' });
+    const narrow = this.layout === 'narrow';
+    this.tabs.show([...LOBBY_TABS.filter((id) => this.sections.has(id)), ...(narrow && shared.length > 0 ? ['people' as const] : [])]);
+    this.tabs.select(tab);
+    this.sideTabs.show(narrow && tab !== 'people' ? [] : shared);
+    if (side !== null) this.sideTabs.select(side);
+    for (const [section, node] of this.sections) {
+      node.classList.toggle('lobby-off', !sections.has(section));
+      // What a bar on screen shows and hides is that tab's panel.
+      const chosen = isTab(section) ? !this.tabs.el.hidden : !this.sideTabs.el.hidden && shared.includes(section);
+      if (chosen) {
+        node.setAttribute('role', 'tabpanel');
+        node.setAttribute('aria-labelledby', `lobby-tab-${section}`);
+      } else {
+        node.removeAttribute('role');
+        node.removeAttribute('aria-labelledby');
       }
     }
-    this.panels.show(tabs ? this.tab : null);
-    this.syncOnline();
+    this.panels.show(sections);
+    this.syncOnline(sections.has('players'));
+    this.banner.update();
+  }
+
+  /** A piece of news may lead there now: a tab that this lobby has, or another screen, which would end a search. */
+  private canGo(place: NewsPlace): boolean {
+    if (isTab(place) && this.sections.has(place)) return place !== this.openTab;
+    return isScreen(place) && !this.queuedHere();
+  }
+
+  private go(place: NewsPlace): void {
+    if (isTab(place) && this.sections.has(place)) this.showTab(place);
+    else if (isScreen(place)) this.ctx.navigate({ name: place });
   }
 
   // ── Who is online ───────────────────────────────────────────────────────────
 
-  /** The list is on screen: on a wide screen always, on a narrow one while its tab is open. */
-  private listShown(): boolean {
-    return this.layout === 'wide' || this.tab === 'players';
-  }
-
-  private syncOnline(): void {
-    if (this.destroyed) return;
-    if (!this.listShown()) this.detachOnline();
+  private syncOnline(shown: boolean): void {
+    if (!shown) this.detachOnline();
     else if (this.offOnline === null) this.attachOnline();
   }
 
@@ -747,9 +811,10 @@ export class LobbyScreen implements AppScreen {
   private showConnection(next: Connection): void {
     if (this.destroyed) return;
     this.connection = next;
-    this.connectionEl.textContent = next === 'connected' ? 'Connected' : next === 'unreachable' ? UNREACHABLE_TEXT : 'Connecting…';
+    this.connectionEl.textContent = next === 'connected' ? 'Connected' : next === 'unreachable' ? 'No connection' : 'Connecting…';
     this.connectionEl.classList.toggle('is-connected', next === 'connected');
     this.connectionEl.classList.toggle('is-unreachable', next === 'unreachable');
     this.dotEl.classList.toggle('is-offline', next !== 'connected');
+    this.unreachableEl.textContent = next === 'unreachable' ? UNREACHABLE_TEXT : '';
   }
 }

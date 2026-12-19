@@ -1,4 +1,4 @@
-// Lobby panels: the lobby's features besides Play Online and the list of who is online
+// Lobby panels: the lobby's features besides Quick play, Willow and the list of who is online
 // (ranked, chat, friends, ...). Each feature is a panel in its own module, listed on one line
 // of panel-items.ts; LobbyScreen mounts the list and disposes it when the player leaves.
 //
@@ -11,15 +11,24 @@ import type { ShellContext } from '../../main';
 import type { OnlineSnapshot } from '../../net/presence';
 import { ItemGroup, inOrder, type MountedItem } from '../match/chrome';
 
-/** The lobby's sections. A wide screen shows them together, a narrow one as tabs. */
-export const LOBBY_TABS = ['play', 'players', 'chat', 'friends'] as const;
+/** The tabs in the middle of the lobby. Play is always there, the others when a panel fills them. */
+export const LOBBY_TABS = ['play', 'cup', 'profile', 'achievements', 'skins'] as const;
 export type LobbyTab = (typeof LOBBY_TABS)[number];
+/** What stands beside them: the lobby chat, friends and who is online (layout.ts says when). */
+export const LOBBY_SIDES = ['chat', 'friends', 'players'] as const;
+export type LobbySide = (typeof LOBBY_SIDES)[number];
+/** What is on screen, or not. */
+export type LobbySection = LobbyTab | LobbySide;
+/** Where a panel stands: in a section, among the Play tab's big cards, or in the bar at the top, which is always on screen. */
+export type LobbyPlace = LobbySection | 'card' | 'bar';
 
 /** What a panel gets: the page's online context with the matchmaker, and the lobby's own state. */
 export interface LobbyPanelContext extends ShellContext {
   /** Who is online, as the lobby last read it; null while it has not or could not. Live. */
   readonly online: OnlineSnapshot | null;
-  /** False while the lobby shows another tab. Live. */
+  /** Whether the lobby reads that now: it does while its list is on screen. Live. */
+  readonly readsOnline: boolean;
+  /** False while the panel's section is not on screen. Live. */
   readonly visible: boolean;
 }
 
@@ -27,10 +36,10 @@ export interface LobbyPanelContext extends ShellContext {
 export interface LobbyPanel {
   /** Unique among the panels, kebab-case. */
   readonly id: string;
-  readonly tab: LobbyTab;
-  /** Position within the tab, lowest first, after what the lobby itself shows there. */
+  readonly place: LobbyPlace;
+  /** Position within the place, lowest first, after what the lobby itself shows there. */
   readonly order: number;
-  /** update() follows the matchmaker, the connection, ctx.online and ctx.visible. */
+  /** update() follows the matchmaker, the connection, ctx.online, ctx.readsOnline and ctx.visible. */
   mount(ctx: LobbyPanelContext): MountedItem;
 }
 
@@ -39,7 +48,8 @@ export class LobbyPanels {
   private readonly group = new ItemGroup('lobby panel');
   private readonly offs: Array<() => void> = [];
   private online: OnlineSnapshot | null = null;
-  private shown: LobbyTab | null = null;
+  /** Null until show() has been called: then everything counts as visible. */
+  private shown: ReadonlySet<LobbySection> | null = null;
 
   constructor(private readonly panels: readonly LobbyPanel[], private readonly ctx: ShellContext) {
     if (panels.length === 0) return;
@@ -47,14 +57,12 @@ export class LobbyPanels {
     this.offs.push(ctx.mm.subscribe(update), ctx.presence.onConnectionChange(update));
   }
 
-  /** Mounts the panels of `tabs`; returns their elements, tab by tab, for the lobby to place. */
-  mount(...tabs: LobbyTab[]): HTMLElement[] {
-    return tabs.flatMap((tab) => {
-      const ctx = this.contextFor(tab);
-      return inOrder(this.panels.filter((panel) => panel.tab === tab))
-        .map((panel) => this.group.mount(panel.id, () => panel.mount(ctx)))
-        .filter((holder) => holder !== null);
-    });
+  /** Mounts the panels of `place`; returns their elements for the lobby to place. */
+  mount(place: LobbyPlace): HTMLElement[] {
+    const ctx = this.contextFor(place);
+    return inOrder(this.panels.filter((panel) => panel.place === place))
+      .map((panel) => this.group.mount(panel.id, () => panel.mount(ctx)))
+      .filter((holder) => holder !== null);
   }
 
   /** The lobby read who is online, or (null) stopped or failed to. */
@@ -63,10 +71,11 @@ export class LobbyPanels {
     this.group.update();
   }
 
-  /** The lobby shows only this tab, or (null, the default) every section. */
-  show(tab: LobbyTab | null): void {
-    if (this.shown === tab) return;
-    this.shown = tab;
+  /** The sections that are on screen now. */
+  show(sections: ReadonlySet<LobbySection>): void {
+    const before = this.shown;
+    if (before?.size === sections.size && [...sections].every((section) => before.has(section))) return;
+    this.shown = sections;
     this.group.update();
   }
 
@@ -75,13 +84,17 @@ export class LobbyPanels {
     this.group.dispose();
   }
 
-  private contextFor(tab: LobbyTab): LobbyPanelContext {
+  private contextFor(place: LobbyPlace): LobbyPanelContext {
     const online = () => this.online;
-    const visible = () => this.shown === null || this.shown === tab;
+    const isShown = (section: LobbySection) => this.shown === null || this.shown.has(section);
+    const visible = () => place === 'bar' || isShown(place === 'card' ? 'play' : place);
     return {
       ...this.ctx,
       get online() {
         return online();
+      },
+      get readsOnline() {
+        return isShown('players');
       },
       get visible() {
         return visible();

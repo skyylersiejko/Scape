@@ -8,7 +8,7 @@
 // whose Try again would start a casual search.
 //
 // The card follows ratings/{me}: rating, title, games, streak and placement. It reads nothing
-// else, not the leaderboard. Reasons that staff gave for a ban are text, never markup (ui/dom.ts).
+// else. Reasons that staff gave for a ban are text, never markup (ui/dom.ts).
 
 import '../../styles/ranked.css';
 import type { Route } from '../../main';
@@ -19,6 +19,7 @@ import { ratingPath, type RatingRow } from '../../net/contract';
 import type { RankedTerms } from '../../net/matchmaking';
 import { el } from '../../ui/dom';
 import { titleOf } from '../../ui/titles';
+import { playCard } from './boxes';
 import type { LobbyPanel, LobbyPanelContext } from './panels';
 
 /** What the card shows of ratings/{me}. */
@@ -56,7 +57,7 @@ function isRating(value: unknown): value is Rating {
 
 export const rankedPanel: LobbyPanel = {
   id: 'ranked',
-  tab: 'play',
+  place: 'card',
   order: 10,
   mount(ctx: LobbyPanelContext) {
     const db = ctx.client.sdk.database;
@@ -76,29 +77,18 @@ export const rankedPanel: LobbyPanel = {
     const streak = el('p', { class: 'ranked-line', attrs: { id: 'lobby-ranked-streak' } });
     const placement = el('p', { class: 'ranked-line ranked-placement', attrs: { id: 'lobby-ranked-placement' } });
     const button = el('button', {
-      class: 'btn-gold ranked-play-btn',
+      class: 'btn-gold lobby-card-button',
       attrs: { id: 'btn-lobby-ranked', type: 'button' },
       on: { click: () => press() },
     }, PLAY);
     const note = el('p', { class: 'ranked-note', attrs: { id: 'lobby-ranked-note', 'aria-live': 'polite' } });
     const error = el('p', { class: 'ranked-error', attrs: { id: 'lobby-ranked-error', role: 'alert' } });
-    const board = el('a', {
-      class: 'ranked-board-link',
-      attrs: { id: 'lobby-ranked-board', href: '#/leaderboard' },
-      on: { click: (event) => {
-        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; // a new tab: the browser's
-        event.preventDefault();
-        ctx.navigate({ name: 'leaderboard' });
-      } },
-    }, 'Leaderboard');
-    const panel = el('section', { class: 'lobby-panel ranked-panel', attrs: { id: 'lobby-ranked', 'aria-labelledby': 'lobby-ranked-heading' } },
-      el('h2', { class: 'lobby-panel-header', attrs: { id: 'lobby-ranked-heading' } }, 'Ranked'),
-      el('div', { class: 'lobby-panel-content ranked-content' },
-        el('div', { class: 'ranked-card', attrs: { id: 'lobby-ranked-card' } },
-          el('p', { class: 'ranked-card-label' }, 'Your rating'),
-          el('p', { class: 'ranked-card-top' }, rating, title),
-          games, streak, placement, board),
-        el('div', { class: 'ranked-action' }, button, note, error)));
+    const panel = playCard({
+      id: 'lobby-ranked', heading: 'Ranked', color: 'gold',
+      art: el('div', { class: 'ranked-card', attrs: { id: 'lobby-ranked-card' } },
+        el('p', { class: 'ranked-card-top' }, rating, title), games, streak, placement),
+      text: note, button, after: error,
+    });
 
     /** Where the button goes instead of searching; null: it searches. */
     let route: Route | null = null;
@@ -116,6 +106,7 @@ export const rankedPanel: LobbyPanel = {
 
     function show(text: string, enabled: boolean, to: Route | null = null): void {
       button.textContent = text;
+      button.classList.toggle('is-sentence', text.length > PLAY.length);
       button.disabled = !enabled;
       route = to;
     }

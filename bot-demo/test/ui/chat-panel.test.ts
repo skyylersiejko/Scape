@@ -303,13 +303,13 @@ describe('downloads', () => {
     const page = guest(server, 'gus');
     const gus = await enter(page);
     expect(page.listening('chat/g/m')).toBe(1);
-    gus.panels.show('players');
+    gus.panels.show(new Set(['play', 'players']));
     expect(page.listening('chat/g/m')).toBe(0);
     posts(1);
-    gus.panels.show('chat');
+    gus.panels.show(new Set(['chat']));
     await settle();
     expect(gus.texts()).toEqual(['m1']);
-    gus.panels.show(null); // a wide screen: everything at once
+    gus.panels.show(new Set(['play', 'players', 'chat', 'friends'])); // a wide screen: everything at once
     expect(page.listening('chat/g/m')).toBe(1);
   });
 

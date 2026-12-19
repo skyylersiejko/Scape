@@ -133,8 +133,8 @@ Once a week, in the Firebase console of the Scape project:
 3. **Authentication:** the free plan sends 150 password-reset mails and 1,000 verification mails
    a day. When players say a mail didn't come, look there first.
 4. **The admin page `#/admin`:** the open reports and, every day, the disputes (below). Staff
-   reach it from the lobby: its **Staff** panel (under Play on a phone), which only moderators and
-   admins see, has a **Staff page** button.
+   reach it from the lobby: the **Staff** box on its Play tab, which only moderators and admins
+   see, has a **Staff page** button.
 5. **The dry runs of the prune and of the sweep** (the first command of each against the real
    database in "Pruning old matches"; they write nothing):
    - the prune's lines **"Kept although old"**: the old matches it keeps, by reason. Look closer
@@ -319,13 +319,32 @@ and `config/flags/chatRead` (`all`, `accounts` or `none`) in the console. Change
 value there, never all of `/config`, and note that a change in the console leaves no entry in the
 staff log.
 
+## The news in the lobby
+
+The banner at the top of the lobby shows the logo and, beside it, up to five pieces of news. In
+`#/admin`, the **News** tab (admins only) has a form for each:
+
+- **Title** (at most 40 characters) and **Text** (at most 100, may stay empty). Plain text: a web
+  address is only text, nobody can press it.
+- **Button:** where it leads inside the game, or none. The lobby shows the button only while it can
+  open that place.
+- **From** and **Until**, in your own time zone. The piece comes and goes by itself, so you can write
+  an event's news days before it.
+- **Save** puts it in everybody's lobby at once, or at its start. **Take down** ends it now. The old
+  text stays in the form until you write over it.
+
+With several pieces each one stands for 8 seconds; the dots go to any of them. On a phone the
+**People** tab leaves the banner out, so that the chat has room. Every change is in the Log tab, with
+who made it. A piece is about a quarter of a KB for everybody who has the game open, and nothing more
+is read for it: the news come with the settings.
+
 ## Making somebody admin or moderator
 
 1. The player signs up in the game with an account.
 2. In the console, Authentication, Users: copy their **User UID** (their player id).
 3. Realtime Database, Data: under `admins` (or `mods` for a moderator) add a child with that id
    as its name and the value `true`, typed without quotes. A text "true" doesn't count.
-4. They sign in again or reload: the lobby shows them its Staff panel, and `#/admin` the staff
+4. They sign in again or reload: the lobby shows them the Staff box, and `#/admin` the staff
    tabs.
 
 Deleting the entry takes the role away at once. No player, admin or not, can write these entries;
@@ -545,7 +564,7 @@ it), switch it off until step 4.
 
 ## For the owner: how to judge a disputed game
 
-**Where.** Open the staff page (the **Staff page** button in the lobby's Staff panel, or `#/admin`)
+**Where.** Open the staff page (the **Staff page** button in the lobby's Staff box, or `#/admin`)
 and press **Disputes**. Only admins see this tab. It is the only place where you can see both
 players' hands.
 

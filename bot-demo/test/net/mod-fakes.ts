@@ -1,5 +1,5 @@
-// The rules of mutes, reports, the moderation log, lobby deletions and the switches as SOCIAL.md
-// §4.8-§4.11 state them, for the fake database of chat-fakes.ts, and pages that can make push ids.
+// The rules of mutes, reports, the moderation log, lobby deletions, the switches and the news as
+// SOCIAL.md §4.8-§4.11 and CONTRACT.md §4.14 state them, for the fake database of chat-fakes.ts, and pages that can make push ids.
 // Not a test file. The real rules are tested by test/rules and by mod.emulator.test.ts.
 import type { OnlineContext } from '../../src/main';
 import { emailKey, utcDay } from '../../src/net/contract';
@@ -52,6 +52,9 @@ export function modRules(server: FakeServer, rings: Rings = RINGS) {
           if (b !== `g${value.s}` || value.slot !== `k${value.s % rings.lobby}` || next(slot) !== null || !quoted(slot, value)) return false;
         } else if (value.act === 'flag') {
           if (next(`config/flags/${value.tgt}`) !== value.v) return false;
+        } else if (value.act === 'news') {
+          const row = next(`config/news/${value.tgt}`);
+          if (!row || row.log !== b || row.t !== value.t || row.end !== value.end) return false;
         } else {
           return false; // the acts of other parts are not faked here
         }
@@ -61,6 +64,7 @@ export function modRules(server: FakeServer, rings: Rings = RINGS) {
         if (!staff || stored === null || next(`mod/log/g${stored.s}`)?.by !== uid) return false;
       }
       if (top === 'config' && a === 'flags' && (!admin || value === null)) return false;
+      if (top === 'config' && a === 'news' && (!admin || value === null || value.from > value.end || next(`mod/log/${value.log}`)?.act !== 'news')) return false;
       if (top === 'mod' && a === 'reports') {
         if (c === 'done') {
           if (!staff || root(path) !== null || root(`mod/reports/${b}`) === null || value?.by !== uid || value.at !== now || !['acted', 'dismissed'].includes(value.r)) return false;
