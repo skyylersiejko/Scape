@@ -3,11 +3,12 @@ import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vitest';
 import { GUEST_PICTURE_STORAGE_KEY } from '../../../src/net/auth.ts';
-import { achievementsPath, historyPath, isPicture, leaderboardPath, presencePath, profilePath, ratingPath, shopPath, walletPath, winDaysPath } from '../../../src/net/contract.ts';
+import { achievementsPath, cupRowPath, historyPath, isPicture, leaderboardPath, presencePath, profilePath, ratingPath, shopPath, walletPath, winDaysPath } from '../../../src/net/contract.ts';
 import { deleteUsers, verifyByMail } from '../../net/account-emulator.ts';
 import { resultsDir, saveFailureArtifacts } from '../lib/artifacts.ts';
 import { launchChrome, newE2EContext } from '../lib/browser.ts';
 import type { AllowRule } from '../lib/console.ts';
+import { DAY, HOUR, cupFrom, cupTable } from '../lib/cups.ts';
 import { Namespace, assertConsole, hash, openLobby, pageModule, press, projectFromEnv, sleep, suiteEnabled, text, until, type Player } from '../mp/harness.ts';
 
 /**
@@ -21,12 +22,15 @@ import { Namespace, assertConsole, hash, openLobby, pageModule, press, projectFr
  *    The Achievements tab: all of them, with the one win against Willow that this browser knows of,
  *    and again the way to an account. The Skins tab: a card back with the bug, which that win has
  *    opened. The win goes into the account, and after it the card back.
+ *    The Cup tab, from the clock on the banner: the next Saturday Cup, its file for the calendar, the
+ *    last one's table, and its winner with the crown.
  *    Then the pill: its SP, the first-win bonus, and how it follows a new wallet row at once. The
  *    tab again: the numbers, "ranked games only", the SP, the last 20 games by the server's time (a
  *    chosen match id pins nothing); another picture; opened again within the minute it reads
  *    nothing. What the ranked games have unlocked: the rows in the database, the three best on the
  *    card, the Achievements tab and its filter, the next one on the Play tab. A color for the card
- *    back, bought with all the SP there are. An opponent's name in a game row opens that player's
+ *    back, bought with all the SP there are. A cup that is on, with the player in its table and the
+ *    badge that the points have earned. An opponent's name in a game row opens that player's
  *    profile, a page; a name on the leaderboard does too, and going back to a profile within the
  *    minute reads nothing. A player that doesn't exist; no connection, then back.
  *
@@ -46,8 +50,6 @@ const PROJECT = projectFromEnv('E2E_PROFILE_PROJECT', 'demo-scape-profile-e2e');
 const tool = (file: string) => JSON.parse(readFileSync(new URL(`../../../tools/config/${file}`, import.meta.url), 'utf8'));
 const CONFIG = tool('config.prod.json');
 const SEASON: string = CONFIG.season.k;
-const HOUR = 3_600_000;
-const DAY = 86_400_000;
 const PASSWORD = 'not-a-real-password';
 const run = `${Date.now() % 100_000_000}`;
 const MID = (i: number) => `-Nmatch${String(i).padStart(13, '0')}`;
@@ -60,6 +62,10 @@ const ALL_SIZES: ReadonlyArray<readonly [number, number]> = [[1440, 900], [1280,
 const PROFILE_ROWS = /^\/?(profiles|ratings|history|presence|wallet|shop|ach)\//;
 /** Those that the player's SP are worked out from. */
 const SP_ROWS = /^\/?(wallet|shop)\//;
+const CUP_ROWS = /^\/?cup\//;
+/** The last cup, six days ago, and the next one, in a day and 23 hours. */
+const LAST_CUP = cupFrom(Date.now() - 6 * DAY);
+const NEXT_CUP = cupFrom(Date.now() + DAY + 23 * HOUR);
 
 /** What Chrome reports while the test has cut the network, and while the SDK finds its way back. */
 const NO_NETWORK: AllowRule[] = [
@@ -93,7 +99,10 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
   });
   beforeEach(async () => {
     await ns.rest('', 'DELETE');
-    await ns.rest('', 'PATCH', JSON.stringify({ ...tool('seed.json'), config: CONFIG }));
+    await ns.rest('', 'PATCH', JSON.stringify({
+      ...tool('seed.json'), config: { ...CONFIG, cups: { [LAST_CUP.k]: LAST_CUP.times, [NEXT_CUP.k]: NEXT_CUP.times } },
+    }));
+    await ns.rest('', 'PATCH', JSON.stringify(cupTable(LAST_CUP.k, LAST_CUP.times.from)));
   });
   afterAll(async () => {
     await browser?.close();
@@ -255,6 +264,11 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
   /** The card back in `place`, as its code; '' is the game's own. */
   const cardBack = (page: Page, place: string) => page.locator(`${place} .skin`).first().getAttribute('data-skin');
   const choose = async (page: Page, ...names: string[]) => { for (const name of names) await press(page, `.skins-choice[title="${name}"]`); };
+  /** Each place of the cup's table as "place name won points". */
+  const places = (page: Page) => page.$$eval('#cup-table tbody tr', (rows) => rows.map((row) => [...row.children].map((cell) => cell.textContent).join(' ')));
+  /** The names on screen that wear the champion's crown. */
+  const crowned = (page: Page) => page.$$eval('[data-name-of]', (names) => names.flatMap((name) =>
+    name.getClientRects().length > 0 && getComputedStyle(name, '::before').backgroundImage.startsWith('url(') ? [name.textContent] : []));
   /** The achievements on the card. */
   const best = (page: Page) => page.locator('#pf-best .ach-best li').allTextContents();
   /** Each box of numbers as "its name: the number / the smaller one". */
@@ -292,14 +306,14 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
       // A guest's achievements: what this browser knows of, and an account for the ranked ones.
       const badges = () => page.locator('.ach-badge:visible .ach-name').allTextContents();
       await press(page, '#lobby-tab-achievements');
-      expect([await text(page, '#ach-sum'), (await badges()).length, await page.locator('#btn-ach-account').isVisible()]).toEqual(['0 of 20 unlocked', 20, true]);
+      expect([await text(page, '#ach-sum'), (await badges()).length, await page.locator('#btn-ach-account').isVisible()]).toEqual(['0 of 24 unlocked', 24, true]);
       await pageModule(page, new URL(url).pathname, 'src/net/achievements.ts', 'm.achievementsOfPage().beatWillow()');
-      expect(await text(page, '#ach-sum')).toBe('1 of 20 unlocked');
+      expect(await text(page, '#ach-sum')).toBe('1 of 24 unlocked');
       await shots(page, 'guest-achievements', '#lobby-achievements', { sizes: ALL_SIZES });
 
       // A card back with the bug, which that win has opened. Nobody else sees it before there is an account.
       await press(page, '#lobby-tab-skins');
-      expect([await cardBack(page, '.skins-picture'), await page.locator('.skins .is-locked').count()]).toEqual(['', 19]); // 17 parts, and two that use one
+      expect([await cardBack(page, '.skins-picture'), await page.locator('.skins .is-locked').count()]).toEqual(['', 20]); // 18 parts, and two ready-made ones that use one
       await choose(page, 'Checks', 'Blue', 'Bug');
       expect([await cardBack(page, '.skins-picture'), await cardBack(page, '.skins-hand'), await text(page, '.skins-hand-note')]).toEqual([
         '241f3', '', 'Opponents see the original until you have an account.',
@@ -309,6 +323,19 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
       await shots(page, 'guest-skins', '#lobby-skins', { sizes: ALL_SIZES });
       await press(page, '#btn-skin-use');
       expect(await text(page, '#skins-note')).toBe('This is your card back now.');
+
+      // The Cup tab, from the banner's clock: when the next one starts, and how the last one ended.
+      await press(page, '#btn-banner-cup');
+      await until('the last cup\'s table', () => places(page), (rows) => rows.length === 12, 15_000);
+      expect([await text(page, '#cup-heading'), await text(page, '#cup-left'), await text(page, '#cup-winner'), await text(page, '#btn-cup-play')]).toEqual([
+        'The Saturday Cup starts in', expect.stringMatching(/^1d 22:\d\d:\d\d$/), 'Last winner: Thistle, 31 points', 'Create an account to play ranked',
+      ]);
+      expect(await text(page, '#btn-banner-cup')).toContain(await text(page, '#cup-left'));
+      expect((await places(page)).slice(0, 2)).toEqual(['1 Thistle 8 31', '2 Moss 8 30']);
+      expect([await page.locator('#cup-mine').isVisible(), await crowned(page)]).toEqual([false, ['Thistle', 'Thistle']]); // the last winner, and first in the table
+      await shots(page, 'guest-cup', '#lobby-cup', { sizes: ALL_SIZES });
+      const [file] = await Promise.all([page.waitForEvent('download'), press(page, '#btn-cup-calendar')]);
+      expect([file.suggestedFilename(), await text(page, '#cup-saved')]).toEqual(['saturday-cup.ics', 'Saved as saturday-cup.ics. Open it, and your calendar has the next cup.']);
       await press(page, '#lobby-tab-profile');
       expect([await cardBack(page, '#pf-skin'), await text(page, '#pf-skin .lobby-tile-title')]).toEqual(['241f3', 'Checks and Bug']);
 
@@ -408,7 +435,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
       expect(Object.keys(await ns.rest<object>(achievementsPath(me.uid))).sort()).toEqual([...rowan, 'days'].sort());
       expect(await best(page)).toEqual(['Ten wins', 'On a roll', 'Settled']);
       await press(page, '#btn-pf-achievements');
-      expect([await page.locator('#lobby-tab-achievements').getAttribute('aria-selected'), await text(page, '#ach-sum')]).toEqual(['true', '6 of 20 unlocked']);
+      expect([await page.locator('#lobby-tab-achievements').getAttribute('aria-selected'), await text(page, '#ach-sum')]).toEqual(['true', '6 of 24 unlocked']);
       expect(await page.locator('.ach-guest').isVisible(), 'an account needs no box').toBe(false);
       const badge = (id: string) => page.locator(`.ach-badge[data-achievement="${id}"] .ach-state`).allTextContents(); // the state, and the part of a card back that it opens
       expect([await badge('win10'), await badge('win50'), await badge('run5'), await badge('roads')]).toEqual([
@@ -418,12 +445,12 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
       await press(page, '#btn-ach-unlocked');
       expect(await badges()).toEqual(['First steps', 'First blood', 'Ten wins', 'On a roll', 'Settled', 'Willow bows']);
       await press(page, '#btn-ach-locked');
-      expect((await badges()).length).toBe(14);
+      expect((await badges()).length).toBe(18);
       await press(page, '#lobby-tab-play');
       expect(await text(page, '#btn-next-achievement')).toBe('Unstoppable: 3 of 5Your next achievement');
       await shots(page, 'next-achievement', '#btn-next-achievement', { scrollTo: '#btn-next-achievement', sizes: ALL_SIZES });
       await press(page, '#btn-next-achievement');
-      expect((await badges()).length, 'the tab as it was left').toBe(14);
+      expect((await badges()).length, 'the tab as it was left').toBe(18);
       await press(page, '#lobby-tab-profile');
 
       // Another picture for the account: at once on the page, then in the profile and for the others.
@@ -451,6 +478,36 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
       await shots(page, 'skins', '#lobby-skins', { sizes: ALL_SIZES });
       await press(page, '#lobby-tab-profile');
       expect([await cardBack(page, '#pf-skin'), await text(page, '#pf-sp-total')]).toEqual(['2g1f3', '0 SP']);
+
+      // A cup that is on: the box on Play, the player's points and place, the badge that they have earned.
+      const cup = cupFrom(Date.now() - HOUR);
+      await ns.rest('', 'PATCH', JSON.stringify(cupTable(cup.k, cup.times.from, { [me.uid]: { n: 'Rowan', p: 8, w: 2, l: 2, g: 25, at: cup.times.from } })));
+      await ns.rest(`config/cups/${cup.k}`, 'PUT', JSON.stringify(cup.times));
+      await press(page, '#lobby-tab-play');
+      await until('the box', () => text(page, '#btn-lobby-cup .lobby-tile-title'), (now2) => now2 === 'The Saturday Cup is on');
+      await shots(page, 'cup-on-play', '#btn-lobby-cup', { scrollTo: '#btn-lobby-cup', sizes: ALL_SIZES });
+      const table = frames.length;
+      await press(page, '#btn-lobby-cup');
+      await until('its table', () => places(page), (rows) => rows.length === 13, 15_000);
+      expect([await text(page, '#cup-heading'), await text(page, '#cup-left'), await text(page, '#cup-mine'), await text(page, '#btn-cup-play')]).toEqual([
+        'The Saturday Cup ends in', expect.stringMatching(/^01:5\d:\d\d$/), 'You have 8 points: 2 won, 2 lost. The silver badge comes at 12.', 'Play ranked',
+      ]);
+      expect(await page.locator('#cup-table .is-me').allTextContents()).toEqual(['7Rowan28']); // before Sorrel, who had 8 points later
+      expect(listens(frames, table, CUP_ROWS).paths).toEqual([`/cup/${cup.k}/s`]);
+      bytes['the cup: its table with 13 players, opened'] = listens(frames, table, CUP_ROWS);
+      await shots(page, 'cup', '#lobby-cup', { sizes: ALL_SIZES });
+      const another = frames.length;
+      await ns.rest(`${cupRowPath(cup.k, 'sample1')}/p`, 'PUT', '34');
+      await until('the first place', () => places(page), (rows) => rows[0] === '1 Moss 8 34');
+      bytes['the cup: one more game in the open table'] = listens(frames, another, CUP_ROWS);
+      expect((await until('the badge', () => ns.rest<Record<string, unknown>>(achievementsPath(me.uid)), (row) => 'bronze' in row)).bronze).toBe(cup.k);
+      const left = frames.length;
+      await press(page, '#btn-cup-play');
+      expect(await page.locator('#lobby-tab-play').getAttribute('aria-selected')).toBe('true');
+      await ns.rest(`${cupRowPath(cup.k, 'sample1')}/p`, 'PUT', '35');
+      await sleep(500);
+      expect(listens(frames, left, CUP_ROWS).in, 'a tab that is closed costs nothing').toBeLessThan(120); // the answer to the end of the listen
+      await press(page, '#lobby-tab-profile');
 
       // Away to Play and back within the minute: what the page has, with no read.
       const back = frames.length;

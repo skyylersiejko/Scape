@@ -6,6 +6,7 @@
 // one of idle, joining, searching, paired, error, active, banner, and:
 //   &capped=1   the list of who is online is cut
 //   &news=<n>   so many pieces of news (0-5), the second as long as the rules allow
+//   &cup=1      the clock of the next Saturday Cup on the banner
 //   &full=1     stand-ins in every place that the lobby's features fill: all tabs, chat, friends
 // Times come from the page clock, which the test pauses. window.__lobbyHarness records what the
 // screen asked for: the matchmaker's calls and the routes it navigated to.
@@ -152,6 +153,11 @@ const news: NewsItem[] = [
   { title: HOSTILE, text: HOSTILE, go: 'friends' as const },
 ].slice(0, Number(params.get('news') ?? 0)).map((item, i) => ({ ...item, slot: NEWS_SLOTS[i], from: 0, end: Number.MAX_SAFE_INTEGER }));
 
+const HOUR = 3_600_000;
+/** In about six days, from 10 PM to 1 AM: as long as a cup's hours can be in words. */
+const from = new Date().setHours(22, 0, 0, 0) + 6 * 24 * HOUR;
+const nextCup = { k: '2026-12-26', from, to: from + 3 * HOUR, end: from + 4 * HOUR };
+
 /** Stand-ins for what the features put into the lobby: made of the same boxes. */
 function standIns(): LobbyPanel[] {
   const put = (place: LobbyPlace, make: () => HTMLElement): LobbyPanel => ({ id: `stand-in-${place}`, place, order: 10, mount: () => ({ el: make(), dispose() {} }) });
@@ -199,6 +205,7 @@ if (view === 'banner') {
     subscribeOnline,
     panels: full ? standIns() : [],
     news: { value: { news }, subscribe: () => () => {} },
+    cup: params.get('cup') === '1' ? { now: { begun: null, next: nextCup, over: null, until: null }, subscribe: () => () => {} } : null,
     ...(view === 'active' ? { watchActiveMatch: (listener: (mid: string | null) => void) => { listener(HARNESS_MID); return () => {}; } } : {}),
   });
   app.replaceChildren(screen.getElement());

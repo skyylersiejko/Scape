@@ -105,7 +105,7 @@ async function checkPlayers(page: Page, capped: boolean): Promise<void> {
 const CASES: Case[] = [
   {
     state: 'idle',
-    query: '&capped=1&news=5',
+    query: '&capped=1&news=5&cup=1',
     primary: '#btn-lobby-play',
     async check(page) {
       expect(await page.locator('#lobby-matchmaking').textContent()).toBe('');
@@ -191,20 +191,25 @@ async function smallLetters(page: Page): Promise<string[]> {
   });
 }
 
-/** The banner: the logo in the middle of a wide window, and the piece of news on screen inside its plate. */
-async function checkBanner(page: Page, news: boolean): Promise<void> {
+/**
+ * The banner: the logo in the middle of a wide window, the piece of news on screen inside its plate, and
+ * the cup's clock on the other side of the logo, where there is room for it.
+ */
+async function checkBanner(page: Page, news: boolean, cup: boolean): Promise<void> {
   const seen = await page.evaluate(() => {
     const box = (selector: string) => {
       const r = document.querySelector(selector)?.getBoundingClientRect();
       return r && r.width > 0 ? { left: r.left, right: r.right, top: r.top, bottom: r.bottom } : null;
     };
-    return { banner: box('#lobby-banner'), logo: box('.lobby-logo'), plate: box('#lobby-news'), title: box('.lobby-news-item.is-on .lobby-news-title'), button: box('.lobby-news-item.is-on button'), dots: box('#btn-lobby-news-next'), layout: document.getElementById('lobby-screen')!.dataset.layout, width: innerWidth, height: innerHeight };
+    return { banner: box('#lobby-banner'), logo: box('.lobby-logo'), clock: box('#btn-banner-cup'), plate: box('#lobby-news'), title: box('.lobby-news-item.is-on .lobby-news-title'), button: box('.lobby-news-item.is-on button'), dots: box('#btn-lobby-news-next'), layout: document.getElementById('lobby-screen')!.dataset.layout, width: innerWidth, height: innerHeight };
   });
-  const { banner, logo, plate, title, button, dots } = seen;
+  const { banner, logo, clock, plate, title, button, dots } = seen;
   if (!banner || !logo) throw new Error('there is no banner');
-  if (!plate || (seen.layout !== 'narrow' && seen.height > 500)) expect(Math.abs((logo.left + logo.right) / 2 - seen.width / 2), 'the logo in the middle').toBeLessThan(2);
-  expect(plate !== null).toBe(news);
-  for (const [name, part, inside] of [['logo', logo, banner], ['plate', plate, banner], ['title', title, plate], ['button', button, plate], ['dots', dots, plate]] as const) {
+  const hasRoom = seen.layout !== 'narrow' && seen.height > 500;
+  if (!plate || hasRoom) expect(Math.abs((logo.left + logo.right) / 2 - seen.width / 2), 'the logo in the middle').toBeLessThan(2);
+  expect([plate !== null, clock !== null]).toEqual([news, cup && hasRoom]);
+  if (clock) expect(clock.right <= logo.left, 'the clock beside the logo').toBe(true);
+  for (const [name, part, inside] of [['logo', logo, banner], ['clock', clock, banner], ['plate', plate, banner], ['title', title, plate], ['button', button, plate], ['dots', dots, plate]] as const) {
     if (!part || !inside) continue;
     expect(part.left >= inside.left - 1 && part.right <= inside.right + 1 && part.top >= inside.top - 1 && part.bottom <= inside.bottom + 1, `the ${name} is inside`).toBe(true);
   }
@@ -217,7 +222,7 @@ async function checkEveryPiece(page: Page): Promise<void> {
   const next = page.locator('#btn-lobby-news-next');
   for (let left = await next.locator('i').count(); left > 0; left -= 1) {
     await next.press('Enter');
-    await checkBanner(page, true);
+    await checkBanner(page, true, true);
     const tall = await page.locator('.lobby-news-item.is-on button').evaluateAll((buttons) => buttons.flatMap((button) => {
       const { paddingTop, paddingBottom, lineHeight } = getComputedStyle(button);
       const lines = Math.round((button.clientHeight - Number.parseFloat(paddingTop) - Number.parseFloat(paddingBottom)) / Number.parseFloat(lineHeight));
@@ -342,7 +347,7 @@ describe('online lobby harness', () => {
           expect(columnsOf(await partsOnScreen(page))).toEqual(columns);
           if (columns.join(' ').includes('players')) await checkPlayers(page, c.query?.includes('capped=1') === true);
           else expect(await page.locator('.lobby-player-row').count()).toBe(0); // not on screen: not read
-          await checkBanner(page, c.query?.includes('news=') === true);
+          await checkBanner(page, c.query?.includes('news=') === true, c.query?.includes('cup=1') === true);
           expect(await sidewaysOverflow(page, LOBBY_PARTS)).toEqual([]);
           expect(await overflowingHeaders(page)).toEqual([]);
           expect(await cutWords(page)).toEqual([]);

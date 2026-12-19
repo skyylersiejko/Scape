@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'v
 import { deleteUsers } from '../../net/account-emulator.ts';
 import { launchChrome } from '../lib/browser.ts';
 import { KNOWN_PREEXISTING, assertNoUnexpectedConsole, type AllowRule } from '../lib/console.ts';
+import { DAY, cupFrom, cupTable } from '../lib/cups.ts';
 import {
   Namespace, matchView, meetInLobby, openLobby, openLobbyPart, pageModule, pickAncients, press, projectFromEnv, sleep, suiteEnabled, text,
   until, views, type Player,
@@ -29,6 +30,8 @@ import { becomeAccount, devicePlayer } from './players.ts';
 const PROJECT = projectFromEnv('E2E_MOBILE_PROJECT', 'demo-scape-mobile-e2e');
 const tool = (file: string) => JSON.parse(readFileSync(new URL(`../../../tools/config/${file}`, import.meta.url), 'utf8'));
 const CONFIG = tool('config.test.json');
+/** The last Saturday Cup and the next one. */
+const [LAST_CUP, NEXT_CUP] = [cupFrom(Date.now() - 6 * DAY), cupFrom(Date.now() + DAY)];
 /** Before every page of a match: auto-pass off, so that nothing moves by itself (test/e2e/README.md). */
 const NO_AUTOPASS = `localStorage.setItem('scape.autopass.v1', '{"on":false,"explained":true}')`;
 /** What Chrome reports while the test has cut a player's network (as test/e2e/reconnect does). */
@@ -75,7 +78,10 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`mobile online (E12, ${PRO
   });
   beforeEach(async () => {
     await ns.rest('', 'DELETE');
-    await ns.rest('', 'PATCH', JSON.stringify({ ...tool('seed.json'), config: CONFIG }));
+    await ns.rest('', 'PATCH', JSON.stringify({
+      ...tool('seed.json'), config: { ...CONFIG, cups: { [LAST_CUP.k]: LAST_CUP.times, [NEXT_CUP.k]: NEXT_CUP.times } },
+    }));
+    await ns.rest('', 'PATCH', JSON.stringify(cupTable(LAST_CUP.k, LAST_CUP.times.from)));
   });
   afterAll(async () => {
     await browser?.close();
@@ -148,6 +154,9 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`mobile online (E12, ${PRO
         await page.tap('#lobby-tab-skins');
         await page.waitForSelector('#lobby-section-skins .skins-choice');
         await look(page, 'lobby-skins', device);
+        await page.tap('#lobby-tab-cup');
+        await page.waitForSelector('#lobby-section-cup #cup-table tbody tr');
+        await look(page, 'lobby-cup', device);
         await go(page, '#/profile', '#profile-screen #profile-card[data-view="guest"]');
         await look(page, 'profile', device);
         await go(page, '#/lobby', '#btn-lobby-board');
