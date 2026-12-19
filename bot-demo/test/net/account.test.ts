@@ -19,7 +19,7 @@ import {
   type GateFacts,
   type PageAccount,
 } from '../../src/net/account';
-import { GUEST_NAME_STORAGE_KEY, isGuestName } from '../../src/net/auth';
+import { GUEST_NAME_STORAGE_KEY, GUEST_PICTURE_STORAGE_KEY, isGuestName, keepGuestPicture } from '../../src/net/auth';
 import { readConfig } from '../../src/net/config';
 import { SANCTION_FOREVER } from '../../src/net/social-contract';
 import { PRESENCE_GAP_MS, startPresence } from '../../src/net/presence';
@@ -67,6 +67,7 @@ async function page(world: FakeWorld, data: Record<string, unknown> = {}) {
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal('localStorage', memory); // the guest name
+  keepGuestPicture(null, null); // what an earlier test's page remembers
   store.clear();
   store.set(GUEST_NAME_STORAGE_KEY, 'Guest-1234');
   opened = [];
@@ -81,7 +82,7 @@ afterEach(() => {
 describe('the steps', () => {
   it('a guest', async () => {
     const { me } = await page(new FakeWorld(guest));
-    expect(me.state).toEqual({ step: 'guest', username: null, color: null, email: null, verified: false, inbox: 'checking', signedOut: false });
+    expect(me.state).toEqual({ step: 'guest', username: null, picture: null, email: null, verified: false, inbox: 'checking', signedOut: false });
   });
 
   it('a guest is known to be one before the server has answered; an account is not', () => {
@@ -98,8 +99,8 @@ describe('the steps', () => {
   });
 
   it('a username, but the email is not verified', async () => {
-    const { me } = await page(new FakeWorld(account), { ...FOX, 'profiles/u1/c': '#12ab34' });
-    expect(me.state).toMatchObject({ step: 'verify', username: 'Fox', color: '#12ab34', verified: false });
+    const { me } = await page(new FakeWorld(account), { ...FOX, 'profiles/u1/i': 'b3' });
+    expect(me.state).toMatchObject({ step: 'verify', username: 'Fox', picture: 'b3', verified: false });
   });
 
   it('a verified email whose inbox is this account\'s', async () => {
@@ -146,7 +147,7 @@ describe('the steps', () => {
     await settle();
     world.put(FOX);
     off();
-    world.put({ 'profiles/u1/c': '#000000' });
+    world.put({ 'profiles/u1/i': 'a0' });
     expect(seen).toEqual(['loading', 'username', 'verify']);
   });
 });
@@ -651,20 +652,67 @@ describe('signing out', () => {
   });
 });
 
-describe('the colour', () => {
-  it('is written to the profile', async () => {
-    const { me, log } = await page(new FakeWorld(account), FOX);
-    await me.setColor('#00ff88');
-    expect(log).toEqual(['set profiles/u1/c']);
-    expect(me.state.color).toBe('#00ff88');
+describe('the picture', () => {
+  it('of an account is in its profile, and in the row that the others see', async () => {
+    const { me, log, world, presence } = await page(new FakeWorld(account), { ...FOX, 'profiles/u1/i': 'a1' });
+    expect([me.state.picture, presence.picture]).toEqual(['a1', 'a1']);
+    await me.setPicture('b2');
+    expect([me.state.picture, presence.picture]).toEqual(['b2', 'b2']);
+    await gap();
+    expect(log).toEqual(['set profiles/u1/i', 'set presence/u1']);
+    expect(world.value('presence/u1')).toMatchObject({ n: 'Fox', i: 'b2' });
+    expect(store.has(GUEST_PICTURE_STORAGE_KEY)).toBe(false);
   });
 
   it('that is refused goes back to what it was', async () => {
-    const { me, world } = await page(new FakeWorld(account), { ...FOX, 'profiles/u1/c': '#111111' });
+    const { me, presence, world } = await page(new FakeWorld(account), { ...FOX, 'profiles/u1/i': 'a1' });
     world.rule = () => false;
-    expect(await problem(me.setColor('#00ff88'))).toBe('unknown');
-    expect(me.state.color).toBe('#111111');
-    expect(await problem(me.setColor('red'))).toBe('unknown');
+    expect(await problem(me.setPicture('b2'))).toBe('unknown');
+    expect([me.state.picture, presence.picture]).toEqual(['a1', 'a1']);
+    world.rule = () => true;
+    for (const picture of ['', 'b', 'g0', 'b7']) expect(await problem(me.setPicture(picture)), picture).toBe('unknown');
+    world.put({ '.info/connected': false });
+    expect(await problem(me.setPicture('b2'))).toBe('offline');
+  });
+
+  it('of a guest stays on the device, and the others see it', async () => {
+    const { me, log, presence, world } = await page(new FakeWorld(guest));
+    await me.setPicture('e6');
+    expect([me.state.picture, presence.picture, store.get(GUEST_PICTURE_STORAGE_KEY)]).toEqual(['e6', 'e6', 'e6']);
+    await gap();
+    expect(log).toEqual(['set presence/u1']);
+    expect(world.value('presence/u1')).toMatchObject({ n: 'Guest-1234', i: 'e6' });
+  });
+
+  it('of a guest goes into the account that the guest makes; the next guest has none', async () => {
+    store.set(GUEST_PICTURE_STORAGE_KEY, 'e6');
+    const { me, mm, presence, world } = await page(new FakeWorld(guest));
+    const created = me.create({ email: EMAIL, password: 'eight chars', username: 'Fox' });
+    await settle();
+    expect(await created).toEqual({ mail: null, username: null });
+    expect(world.value('profiles/u1')).toEqual({ n: 'Fox', k: 'fox', at: SERVER_TS, i: 'e6' });
+    expect([me.state.picture, presence.picture, store.get(GUEST_PICTURE_STORAGE_KEY)]).toEqual(['e6', 'e6', '']);
+    const done = me.signOut(mm);
+    await settle();
+    await done;
+    expect(store.get(GUEST_PICTURE_STORAGE_KEY)).toBe('');
+  });
+
+  it('chosen between the account and its username goes into the profile too', async () => {
+    const { me, world } = await page(new FakeWorld(account));
+    await me.setPicture('d0');
+    const claimed = me.claimUsername('Fox');
+    await settle();
+    await claimed;
+    expect(world.value('profiles/u1/i')).toBe('d0');
+  });
+
+  it('until the server has answered it is the one that the page started with', () => {
+    const { client } = new FakeWorld(account);
+    startPresence(client, { uid: 'u1', name: 'Fox', picture: 'f3' });
+    const me = createAccount({ client, uid: 'u1' }, { store: memory });
+    opened.push(me);
+    expect(me.state).toMatchObject({ step: 'loading', picture: 'f3' });
   });
 });
 
@@ -719,7 +767,7 @@ describe("a sanction's reason in the player's sentence (review social, S3)", () 
   // The gate's sentence quotes the reason that staff stored, which the rules take as any string.
   // It goes through displayText(), as every other stored text does (SOCIAL.md §6.5).
   const config = readConfig(JSON.parse(readFileSync(new URL('../../tools/config/config.prod.json', import.meta.url), 'utf8')));
-  const ready: Account = { step: 'ready', username: 'Fox', color: null, email: EMAIL, verified: true, inbox: 'mine', signedOut: false };
+  const ready: Account = { step: 'ready', username: 'Fox', picture: null, email: EMAIL, verified: true, inbox: 'mine', signedOut: false };
   const said = (feature: 'chat' | 'dm' | 'ranked', change: Partial<GateFacts>) =>
     firstMissing(feature, { account: ready, config, now: Date.UTC(2026, 11, 17, 12, 0), mute: null, ban: null, disputes: null, pending: null, rating: null, ...change })?.text;
 

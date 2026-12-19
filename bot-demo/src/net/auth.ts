@@ -1,26 +1,30 @@
-// Who this page plays as: the Firebase user and the name the others see.
+// Who this page plays as: the Firebase user, and the name and picture the others see.
 //
 // Without an account that is a guest: an anonymous user plus a display name ("Guest-4821",
-// contract.ts GUEST_NAME_RE) kept in localStorage. With one it is the account's user and
-// its username (profiles/{uid}/n). Making, changing and leaving an account is account.ts.
+// contract.ts GUEST_NAME_RE) and perhaps a picture, kept in localStorage. With one it is the
+// account's user and its profile (profiles/{uid}). Making, changing and leaving an account is
+// account.ts.
 //
 // The user is persisted with browserLocalPersistence (see firebase.ts), so a reload keeps
 // the same uid; rejoining a match depends on that. Tabs of one browser share the user and
 // the name, so they are the same player, and a tab that signs in or out changes the player
 // of all the others: see followSignIn().
 
-import { USERNAME_RE, isGuestName, profilePath } from './contract';
+import { USERNAME_RE, isGuestName, isPicture, profilePath } from './contract';
 import type { FirebaseClient } from './firebase';
 
 export interface OnlineIdentity {
   readonly uid: string;
   readonly name: string;
+  /** The picture that the player chose (contract.ts PICTURE_RE), or null. */
+  readonly picture: string | null;
 }
 
-/** The storage calls the guest name needs; localStorage in the browser. */
+/** The storage calls the guest's name and picture need; localStorage in the browser. */
 export type NameStore = Pick<Storage, 'getItem' | 'setItem'>;
 
 export const GUEST_NAME_STORAGE_KEY = 'scape_guest_name_v1';
+export const GUEST_PICTURE_STORAGE_KEY = 'scape_guest_picture_v1';
 
 /** "Guest-NNNN" with NNNN in 1000-9999. `random` returns a number in [0, 1). */
 export function generateGuestName(random: () => number = secureRandom): string {
@@ -32,8 +36,9 @@ export function generateGuestName(random: () => number = secureRandom): string {
 /** contract.ts isGuestName: GUEST_NAME_RE. */
 export { isGuestName };
 
-// This page's name, used when storage is missing, broken or holds no valid name.
+// This page's name and picture, used when storage is missing, broken or holds nothing valid.
 let pageName: string | null = null;
+let pagePicture: string | null = null;
 
 /**
  * This browser's guest name: the stored one if valid; otherwise this page's name
@@ -41,67 +46,80 @@ let pageName: string | null = null;
  * the name stays stable for the page even without storage.
  */
 export function getGuestName(store: NameStore | null = defaultStore()): string {
-  const stored = readName(store);
+  const stored = read(store, GUEST_NAME_STORAGE_KEY, isGuestName);
   if (stored) {
     pageName = stored;
     return stored;
   }
   const name = pageName ?? generateGuestName();
   pageName = name;
-  writeName(store, name);
+  write(store, GUEST_NAME_STORAGE_KEY, name);
   return name;
 }
 
+/** The picture that this browser's guest chose, or null. */
+export function getGuestPicture(store: NameStore | null = defaultStore()): string | null {
+  return read(store, GUEST_PICTURE_STORAGE_KEY, isPicture) ?? pagePicture;
+}
+
+/** Keeps the guest's picture, for this page and the next ones. Null: there is none, or it is an account's from now on. */
+export function keepGuestPicture(picture: string | null, store: NameStore | null = defaultStore()): void {
+  pagePicture = picture;
+  write(store, GUEST_PICTURE_STORAGE_KEY, picture ?? '');
+}
+
 /**
- * Gives this browser a new guest name, never the one it had, for its next guest, and returns it.
+ * Gives this browser a new guest name, never the one it had, for its next guest, and returns it. That
+ * guest has no picture yet.
  * For Sign out (account.ts): everybody in the lobby saw the old guest name turn into the account's
  * username, so the guests after it must not show under it. A draw that gives the old name back is
  * drawn again (at most 100 times, so a source that always gives the same number can't hang the page).
  */
 export function renewGuestName(store: NameStore | null = defaultStore(), random: () => number = secureRandom): string {
-  const old = readName(store) ?? pageName;
+  const old = read(store, GUEST_NAME_STORAGE_KEY, isGuestName) ?? pageName;
   let name = generateGuestName(random);
   for (let draws = 1; name === old && draws < 100; draws += 1) name = generateGuestName(random);
   pageName = name;
-  writeName(store, name);
+  write(store, GUEST_NAME_STORAGE_KEY, name);
+  keepGuestPicture(null, store);
   return name;
 }
 
-function readName(store: NameStore | null): string | null {
+function read(store: NameStore | null, key: string, valid: (value: unknown) => value is string): string | null {
   if (!store) return null;
   try {
-    const value = store.getItem(GUEST_NAME_STORAGE_KEY);
-    return isGuestName(value) ? value : null;
+    const value = store.getItem(key);
+    return valid(value) ? value : null;
   } catch {
     return null; // Storage can throw (disabled, private mode).
   }
 }
 
-function writeName(store: NameStore | null, name: string): void {
+function write(store: NameStore | null, key: string, value: string): void {
   if (!store) return;
   try {
-    store.setItem(GUEST_NAME_STORAGE_KEY, name);
+    store.setItem(key, value);
   } catch {
-    // Not persisted; the name still works for this page.
+    // Not persisted; it still works for this page.
   }
 }
 
 export interface EnsureGuestOptions {
-  /** Where the guest name lives; localStorage when omitted, null for none. */
+  /** Where the guest's name and picture live; localStorage when omitted, null for none. */
   readonly store?: NameStore | null;
   /** The page to load again when the player changes under it; this one when omitted, null for none. */
   readonly page?: PlayerPage | null;
 }
 
-/** How long a page waits for an account's username before it goes on under the guest name. */
-export const USERNAME_WAIT_MS = 5000;
+/** How long a page waits for an account's profile before it goes on under the guest name. */
+export const PROFILE_WAIT_MS = 5000;
 
 const identities = new WeakMap<FirebaseClient, Promise<OnlineIdentity>>();
 
 /**
  * Who plays on this page: the user restored from persistence, else a new guest (anonymous
- * sign-in), so a browser never gets a second user. The name is an account's username, if it
- * has one, and otherwise the guest name. Concurrent calls share one sign-in.
+ * sign-in), so a browser never gets a second user. Name and picture are those of an account's
+ * profile, if it has one, and otherwise the guest's. Concurrent calls share one sign-in.
  */
 export function ensureGuest(client: FirebaseClient, options: EnsureGuestOptions = {}): Promise<OnlineIdentity> {
   let pending = identities.get(client);
@@ -126,24 +144,26 @@ async function signInGuest(client: FirebaseClient, options: EnsureGuestOptions):
   const { uid } = user;
   // Before anything uses the database: see followSignIn.
   followSignIn(client, uid, options.page === undefined ? browserPage() : options.page);
-  const guestName = getGuestName(options.store === undefined ? defaultStore() : options.store);
-  const username = user.isAnonymous === false ? await readUsername(client, uid) : null;
-  return { uid, name: username ?? guestName };
+  const store = options.store === undefined ? defaultStore() : options.store;
+  const guest = { name: getGuestName(store), picture: getGuestPicture(store) };
+  const own = user.isAnonymous === false ? await readOwnProfile(client, uid) : null;
+  return { uid, ...(own ?? guest) };
 }
 
-/** The account's username; null when it has none, or when no answer came in time (account.ts then sets it later). */
-async function readUsername(client: FirebaseClient, uid: string): Promise<string | null> {
+/** The account's name and picture; null when it has no username, or when no answer came in time (account.ts then sets them later). */
+async function readOwnProfile(client: FirebaseClient, uid: string): Promise<Omit<OnlineIdentity, 'uid'> | null> {
   const db = client.sdk.database;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), USERNAME_WAIT_MS); });
+  const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), PROFILE_WAIT_MS); });
   try {
-    const name = await Promise.race([
-      db.get(db.ref(client.db, `${profilePath(uid)}/n`)).then((snap): unknown => snap.val()),
+    const row = await Promise.race([
+      db.get(db.ref(client.db, profilePath(uid))).then((snap) => snap.val() as { n?: unknown; i?: unknown } | null),
       late,
     ]);
-    return typeof name === 'string' && USERNAME_RE.test(name) ? name : null;
+    const name = row?.n;
+    return typeof name === 'string' && USERNAME_RE.test(name) ? { name, picture: isPicture(row?.i) ? row.i : null } : null;
   } catch (error) {
-    console.warn('[scape] your username could not be read:', error);
+    console.warn('[scape] your profile could not be read:', error);
     return null;
   } finally {
     clearTimeout(timer);

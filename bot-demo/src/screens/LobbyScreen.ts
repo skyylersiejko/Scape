@@ -3,7 +3,7 @@
 // The router mounts it on #/lobby once the guest is signed in, after setting presence to
 // 'lobby'. From the top:
 //
-//   the bar      Back, Leaderboard; the player's name with the connection, which opens the profile
+//   the bar      Back, Leaderboard; the player's picture and name with the connection, which open the profile
 //   the banner   the logo and the news (lobby/LobbyBanner.ts)
 //   the search   only while there is something to say: one line over everything, whatever is open
 //   the columns  who is online | the tabs, Play first | the chat and friends
@@ -32,6 +32,7 @@
 
 import '../styles/lobby.css';
 import type { AppScreen, OnlineContext } from '../main';
+import type { Account } from '../net/account';
 import { isUsername, type NewsPlace } from '../net/contract';
 import type { FirebaseClient } from '../net/firebase';
 import type { Matchmaker, MatchmakingState } from '../net/matchmaking';
@@ -44,7 +45,7 @@ import {
 } from '../net/presence';
 import { el } from '../ui/dom';
 import { mountFriendButton } from '../ui/friend-actions';
-import { portrait } from '../ui/portrait';
+import { picture, pictureOf, portrait } from '../ui/portrait';
 import { TabBar } from '../ui/TabBar';
 import { playCard } from './lobby/boxes';
 import { LOW_QUERY, NARROW_QUERY, WIDE_QUERY, onScreen, type LobbyLayout, type LobbyTabOrPeople } from './lobby/layout';
@@ -83,6 +84,11 @@ export interface LobbyScreenOptions {
   readonly panels?: readonly LobbyPanel[];
   /** The banner's news. Default: none (the router passes the page's /config, net/config.ts). */
   readonly news?: NewsSource;
+  /**
+   * The player's account, for the name and the picture in the bar: both can change while the lobby is
+   * open. Default: none, the bar then shows what the page started with (the router passes net/account.ts).
+   */
+  readonly account?: { subscribe(listener: (account: Pick<Account, 'username' | 'picture'>) => void): () => void };
 }
 
 /** How long "Opponent found: <name>" shows in the lobby before the match opens. */
@@ -97,6 +103,9 @@ const TAB_LABELS: Readonly<Record<LobbyTabOrPeople, string>> = {
 const SHORT_TAB_LABELS: Partial<Record<LobbyTabOrPeople, string>> = { achievements: 'Badges' };
 const SIDE_LABELS: Readonly<Record<LobbySide, string>> = { chat: 'Chat', friends: 'Friends', players: 'Online' };
 const UNREACHABLE_AFTER_MS = 15000;
+/** The faces in the bar and in the list, px wide: whole pixels of the painting (ui/portrait.ts). */
+const ME_PICTURE_SIZE = 36;
+const ROW_PICTURE_SIZE = 24;
 const UNREACHABLE_TEXT = 'Servers are full or unreachable. You can play Willow offline.';
 /** Refresh rate of the searching clock; the shown value changes once a second. */
 const ELAPSED_TICK_MS = 250;
@@ -140,6 +149,8 @@ function errorText(error: unknown): string {
 
 export class LobbyScreen implements AppScreen {
   private readonly root: HTMLElement;
+  private readonly faceEl = el('span', { class: 'lobby-me-face' });
+  private readonly nameEl = el('bdi', { attrs: { id: 'lobby-you-name' } });
   private readonly dotEl = el('span', { class: 'online-dot is-offline', attrs: { 'aria-hidden': 'true' } });
   private readonly connectionEl = el('span', { class: 'lobby-connection', attrs: { id: 'lobby-connection' } }, 'Connecting…');
   private readonly unreachableEl = el('p', { class: 'lobby-unreachable', attrs: { id: 'lobby-unreachable', role: 'status' } });
@@ -279,11 +290,12 @@ export class LobbyScreen implements AppScreen {
           el('button', {
             class: 'lobby-me',
             attrs: { id: 'btn-lobby-me', type: 'button', title: 'Your profile' },
-            on: { click: () => ctx.navigate({ name: 'profile' }) },
+            on: { click: () => this.go('profile') },
           },
-          el('span', { class: 'lobby-you', attrs: { id: 'lobby-you' } },
-            el('span', { class: 'lobby-unseen' }, 'You are '), el('bdi', { attrs: { id: 'lobby-you-name' } }, ctx.name)),
-          el('span', { class: 'lobby-link-line' }, this.dotEl, this.connectionEl))),
+          this.faceEl,
+          el('span', { class: 'lobby-me-text' },
+            el('span', { class: 'lobby-you', attrs: { id: 'lobby-you' } }, el('span', { class: 'lobby-unseen' }, 'You are '), this.nameEl),
+            el('span', { class: 'lobby-link-line' }, this.dotEl, this.connectionEl)))),
       ),
       this.banner.el,
       this.unreachableEl,
@@ -291,6 +303,8 @@ export class LobbyScreen implements AppScreen {
       el('div', { class: 'lobby-columns' }, this.tabs.el, pages, this.sideTabs.el, sides),
     );
 
+    this.showMe(ctx.name, ctx.presence.picture);
+    if (options.account) this.cleanups.push(options.account.subscribe(({ username, picture: chosen }) => this.showMe(username ?? ctx.presence.name, chosen)));
     this.render();
     this.cleanups.push(mm.subscribe((state) => this.onState(state)));
     if (options.watchActiveMatch) {
@@ -321,6 +335,11 @@ export class LobbyScreen implements AppScreen {
       if (connected) this.showConnection('connected');
       else if (this.connection !== 'unreachable') this.showConnection('connecting');
     }));
+  }
+
+  private showMe(name: string, chosen: string | null): void {
+    this.nameEl.textContent = name;
+    this.faceEl.replaceChildren(picture(pictureOf(this.ctx.uid, chosen), ME_PICTURE_SIZE));
   }
 
   /** A section's element, which the tabs and the switch show and hide. */
@@ -762,12 +781,13 @@ export class LobbyScreen implements AppScreen {
   private playerRow(user: OnlineUser, isMe: boolean): HTMLElement {
     const status = user.st;
     return el('div', { class: ['lobby-player-row', isMe && 'is-me'], attrs: { 'data-uid': user.uid } },
-      el('span', { class: ['lobby-player-dot', status && `st-${status}`], attrs: { 'aria-hidden': 'true' } }),
+      picture(pictureOf(user.uid, user.picture), ROW_PICTURE_SIZE),
       el('div', { class: 'lobby-player-info' },
         el('div', { class: 'lobby-player-name' },
           el('span', { class: 'lobby-player-name-text' }, user.name),
           isMe ? el('span', { class: 'lobby-player-you' }, ' (you)') : null),
-        el('div', { class: 'lobby-player-status' }, status ? STATUS_TEXT[status] : 'online'),
+        el('div', { class: 'lobby-player-status' },
+          el('span', { class: ['lobby-player-dot', status && `st-${status}`], attrs: { 'aria-hidden': 'true' } }), status ? STATUS_TEXT[status] : 'online'),
       ),
       isMe || !isUsername(user.name) ? null : this.friendButton(user),
     );
@@ -811,6 +831,7 @@ export class LobbyScreen implements AppScreen {
   private showConnection(next: Connection): void {
     if (this.destroyed) return;
     this.connection = next;
+    this.root.dataset.connection = next;
     this.connectionEl.textContent = next === 'connected' ? 'Connected' : next === 'unreachable' ? 'No connection' : 'Connecting…';
     this.connectionEl.classList.toggle('is-connected', next === 'connected');
     this.connectionEl.classList.toggle('is-unreachable', next === 'unreachable');

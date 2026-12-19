@@ -22,7 +22,7 @@ const FEATURES: Feature[] = ['ranked', 'chat', 'dm', 'matchText', 'friends', 're
 const NOW = Date.UTC(2026, 11, 17, 12, 0);
 const HOUR = 3_600_000;
 
-const guest: Account = { step: 'guest', username: null, color: null, email: null, verified: false, inbox: 'checking', signedOut: false };
+const guest: Account = { step: 'guest', username: null, picture: null, email: null, verified: false, inbox: 'checking', signedOut: false };
 const noName: Account = { ...guest, step: 'username', email: 'fox@test.invalid' };
 const notVerified: Account = { ...noName, step: 'verify', username: 'Fox' };
 const refused: Account = { ...notVerified, step: 'inbox', verified: true, inbox: 'taken' };

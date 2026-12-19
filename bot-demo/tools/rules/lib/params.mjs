@@ -83,7 +83,7 @@ export function rulesParams(limits = C.LIMITS, rings = S.RINGS) {
       guestName: C.GUEST_NAME_RE,
       username: C.USERNAME_RE,
       usernameKey: C.USERNAME_KEY_RE,
-      color: C.PROFILE_COLOR_RE,
+      picture: C.PICTURE_RE,
       season: C.SEASON_KEY_RE,
       eloRow: C.ELO_ROW_RE,
       disputeKey: C.DISPUTE_RECORD_KEY_RE,

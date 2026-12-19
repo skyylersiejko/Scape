@@ -73,7 +73,6 @@
 .account-row .account-label { flex: 0 0 84px; }
 .account-name { color: var(--gold); font-size: 16px; font-weight: normal; }
 .account-address { min-width: 0; overflow-wrap: anywhere; }
-.account-screen .account-color { width: 64px; height: 44px; padding: 4px; cursor: pointer; }
 
 @media (max-width: 480px) {
   .account-screen { padding: calc(10px + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) calc(10px + env(safe-area-inset-left)); }

@@ -20,7 +20,7 @@ import { FakeMatchmaker, fakeContext } from './lobby-fakes';
 const EMAIL = 'fox@test.invalid';
 const PASSWORD = 'the right one';
 
-const GUEST: Account = { step: 'guest', username: null, color: null, email: null, verified: false, inbox: 'checking', signedOut: false };
+const GUEST: Account = { step: 'guest', username: null, picture: null, email: null, verified: false, inbox: 'checking', signedOut: false };
 const SIGNED_OUT: Account = { ...GUEST, signedOut: true };
 const NO_NAME: Account = { ...GUEST, step: 'username', email: EMAIL };
 const UNVERIFIED: Account = { ...GUEST, step: 'verify', email: EMAIL, username: 'Fox' };
@@ -63,7 +63,7 @@ class FakeAccount implements PageAccount {
   claimUsername = vi.fn<PageAccount['claimUsername']>(async () => {});
   sendVerification = vi.fn<PageAccount['sendVerification']>(async () => {});
   checkVerified = vi.fn<PageAccount['checkVerified']>(async () => false);
-  setColor = vi.fn<PageAccount['setColor']>(async () => {});
+  setPicture = vi.fn<PageAccount['setPicture']>(async () => {});
   signIn = vi.fn<PageAccount['signIn']>(async () => {});
   signOut = vi.fn<PageAccount['signOut']>(async () => {});
   forgotPassword = vi.fn<PageAccount['forgotPassword']>(async () => {});
@@ -434,27 +434,11 @@ describe('the inbox', () => {
 });
 
 describe('a complete account', () => {
-  it('shows the name, the address and the colour', () => {
-    const { account } = open({ ...READY, color: '#12ab34' });
+  it('shows the name and the address', () => {
+    open(READY);
     expect(need('#account-name').textContent).toBe('Fox');
     expect(all()).toContain(`${EMAIL} (verified)`);
-    expect(field('color').value).toBe('#12ab34');
-    account.set({ ...READY, color: '#ffffff' });
-    expect(field('color').value).toBe('#ffffff');
     expect(view()).toBe('ready');
-  });
-
-  it('changes the colour', async () => {
-    const { account } = open(READY);
-    field('color').value = '#00ff00';
-    field('color').dispatchEvent(new Event('change'));
-    await settle();
-    expect(account.setColor).toHaveBeenCalledExactlyOnceWith('#00ff00');
-    expect(message()).toEqual({ tone: 'good', text: 'Your color is saved.' });
-    account.setColor.mockRejectedValueOnce(new AccountError('offline'));
-    field('color').dispatchEvent(new Event('change'));
-    await settle();
-    expect(message()).toEqual({ tone: 'error', text: sentence('offline') });
   });
 });
 

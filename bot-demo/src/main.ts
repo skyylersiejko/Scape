@@ -308,6 +308,7 @@ function createOnlineScreen(session: OnlineSession, mid: string | null): AppScre
     }),
     panels: Object.values(lobbyPanels),
     news: configOf(session.client),
+    account: accountOf(me),
   });
 }
 
@@ -428,7 +429,7 @@ function openOnlineSession(): Promise<OnlineSession> {
       const client = await getFirebase();
       const me = await ensureGuest(client);
       watchServerTime(client);
-      const presence = startPresence(client, { uid: me.uid, name: me.name, status: 'lobby' });
+      const presence = startPresence(client, { ...me, status: 'lobby' });
       // The page's account follows the profile from now on, so presence carries a username that
       // is chosen in any screen or tab (net/account.ts), not only once the lobby has opened.
       accountOf({ client, uid: me.uid });

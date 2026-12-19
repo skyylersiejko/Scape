@@ -1,13 +1,17 @@
 // @vitest-environment happy-dom
-// The profile screen (screens/ProfileScreen.ts) on the fake database of chat-fakes.ts, with the real
-// account.ts and config.ts: what a player sees of their own profile and of another's, every way a
-// game can end, names as text, the links to other profiles, and every state in plain words.
+// A player's card (ui/ProfileCard.ts) on its page (screens/ProfileScreen.ts), on the fake database of
+// chat-fakes.ts, with the real account.ts and config.ts: what a player sees of their own profile and of
+// another's, the picture and its choice, every way a game can end, names as text, the links to other
+// profiles, and every state in plain words. The same card in the lobby: profile-tab.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ShellContext } from '../../src/main';
 import { accountOf, ACCOUNT_MARK_KEY } from '../../src/net/account';
+import { GUEST_PICTURE_STORAGE_KEY, keepGuestPicture } from '../../src/net/auth';
 import { HISTORY_WHYS, utcDay, type HistoryWhy } from '../../src/net/contract';
 import { PROFILE_KEEP_MS } from '../../src/net/profileData';
-import { PROFILE_TEXT, ProfileScreen, agoText, changeText, dateText, reasonText } from '../../src/screens/ProfileScreen';
+import { ProfileScreen } from '../../src/screens/ProfileScreen';
+import { PROFILE_TEXT, agoText, changeText, dateText, reasonText } from '../../src/ui/ProfileCard';
+import { pictureOf } from '../../src/ui/portrait';
 import { displayText } from '../../src/ui/sanitize';
 import { productionConfig } from '../../tools/config/lib/config.mjs';
 import { FakePage, FakeServer, guest, poster, settle } from '../net/chat-fakes';
@@ -30,7 +34,7 @@ const game = (at: number, more: object = {}) => ({ o: 'bob1', n: 'Bob', w: true,
 /** ann1: a full profile, two games and last seen three hours ago. */
 function seedAnn(more: Record<string, unknown> = {}): void {
   server.put({
-    'profiles/ann1': { n: 'Ann', k: 'ann', at: NOON - 40 * DAY, c: '#33aa77' },
+    'profiles/ann1': { n: 'Ann', k: 'ann', at: NOON - 40 * DAY, i: 'c5' },
     'ratings/ann1': RATING,
     'history/ann1': {
       [MID(1)]: game(NOON - 2 * HOUR),
@@ -48,15 +52,19 @@ async function open(page: FakePage, uid: string): Promise<HTMLElement> {
   screens.push({ screen, page });
   document.body.replaceChildren(screen.getElement());
   await settle();
-  return screen.getElement();
+  return card(screen);
 }
+/** The card on its page: `data-view` says what it shows. */
+const card = (screen: ProfileScreen) => screen.getElement().querySelector<HTMLElement>('#profile-card')!;
 const $ = (root: ParentNode, selector: string) => root.querySelector<HTMLElement>(selector);
 /** The text of what is on screen; null when it is not (hidden itself, or inside something hidden). */
 const shown = (root: ParentNode, selector: string): string | null => {
   const node = $(root, selector);
   return node && !node.closest('[hidden]') ? node.textContent : null;
 };
-const stat = (root: ParentNode, id: string) => [$(root, `#${id} dt`)?.textContent, $(root, `#${id} dd`)?.textContent];
+/** A box of the numbers: its name, the number, and the smaller one under it. */
+const stat = (root: ParentNode, id: string) => [...root.querySelectorAll(`#${id} :is(dt, dd)`)].map((node) => node.textContent);
+const pictured = (root: ParentNode) => $(root, '.pf-face .picture')?.dataset.picture;
 /** Each game as "result | opponent | how | change | rating | when". */
 const rows = (root: ParentNode) => [...root.querySelectorAll('#pf-games tbody tr')].map((tr) =>
   ['.pf-result', '.pf-opponent', '.pf-why', '.pf-change', '.pf-after', 'time'].map((selector) => $(tr, selector)?.textContent).join(' | '));
@@ -65,6 +73,7 @@ const reads = (page: FakePage) => page.log.filter((entry) => /^get (profiles|rat
 beforeEach(() => {
   vi.useFakeTimers({ now: NOON });
   localStorage.clear();
+  keepGuestPicture(null);
   vi.spyOn(console, 'error');
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   server = new FakeServer();
@@ -82,21 +91,22 @@ afterEach(() => {
 });
 
 describe('another player\'s profile', () => {
-  it('name and colour, member since, last seen; rating, title, best; won, lost, rate, games; the streaks', async () => {
+  it('picture, name and title, member since, last seen; rating, won and lost, win rate, the streaks', async () => {
     seedAnn();
     const root = await open(guest(server, 'me1'), 'ann1');
     expect(root.dataset.view).toBe('shown');
-    expect([shown(root, '#pf-label'), shown(root, '#pf-name'), shown(root, '#pf-since'), shown(root, '#pf-seen')])
-      .toEqual(['Player', 'Ann', `Member since ${dateText(NOON - 40 * DAY)}`, 'Last seen 3 h ago']);
+    expect([shown(root, '#pf-name'), shown(root, '#pf-title'), shown(root, '#pf-since'), shown(root, '#pf-seen')])
+      .toEqual(['Ann', 'Expert', `Member since ${dateText(NOON - 40 * DAY)}`, 'Last seen 3 h ago']);
     expect(shown(root, '#pf-since')).toContain('2026');
     expect($(root, '#pf-name')!.firstElementChild?.tagName).toBe('BDI');
-    expect($(root, '#pf-swatch')!.style.getPropertyValue('--pf-color')).toBe('#33aa77');
+    expect(pictured(root)).toBe('c5');
+    expect([$(root, '#btn-pf-picture'), $(root, '#pf-picker')]).toEqual([null, null]); // nobody changes another player's
     expect(shown(root, '#pf-scope')).toBe('Ranked games only: casual games and games against Willow are not counted.');
-    expect(['pf-rating', 'pf-title', 'pf-best', 'pf-record', 'pf-rate', 'pf-played', 'pf-streak', 'pf-best-streak'].map((id) => stat(root, id))).toEqual([
-      ['Rating', '1480'], ['Title', 'Expert'], ['Best rating', '1502'], ['Won and lost', '9 won, 5 lost'],
-      ['Win rate', '64%'], ['Ranked games', '14'], ['Streak', '3 wins in a row'], ['Best streak', '5 wins in a row'],
+    expect(['pf-rating', 'pf-record', 'pf-rate', 'pf-streak'].map((id) => stat(root, id))).toEqual([
+      ['Rating', '1480', 'Best: 1502'], ['Won and lost', '9 and 5', '14 ranked games'],
+      ['Win rate', '64%'], ['Best streak', '5 wins', 'Now: 3 wins in a row'],
     ]);
-    expect(shown(root, '#pf-sp')).toBeNull(); // another player's SP are not shown, and not read
+    expect($(root, '#pf-sp')).toBeNull(); // another player's SP are not shown, and not read
     expect(shown(root, '#pf-history-title')).toBe('Last ranked games');
     expect(rows(root)).toEqual([
       'Lost | Cat | Conceded | −14 | 1464 | just now',
@@ -116,7 +126,7 @@ describe('another player\'s profile', () => {
   it('the title during placement, a streak of losses, the best streak of one win; never seen online', async () => {
     seedAnn({ 'ratings/ann1': { ...RATING, r: 1200, g: 4, w: 1, l: 3, st: -2, bs: 1, best: 1216 }, 'presence/ann1': null });
     const root = await open(guest(server, 'me1'), 'ann1');
-    expect(['pf-title', 'pf-rate', 'pf-streak', 'pf-best-streak'].map((id) => stat(root, id)[1])).toEqual(['Provisional 4/10', '25%', '2 losses in a row', '1 win']);
+    expect([shown(root, '#pf-title'), stat(root, 'pf-rate')[1], stat(root, 'pf-streak')]).toEqual(['Provisional 4/10', '25%', ['Best streak', '1 win', 'Now: 2 losses in a row']]);
     expect(shown(root, '#pf-seen')).toBeNull();
   });
 
@@ -133,11 +143,16 @@ describe('another player\'s profile', () => {
     expect((window as unknown as { alerted?: boolean }).alerted).toBeUndefined();
   });
 
-  it('a colour that is not one is not used', async () => {
-    seedAnn({ 'profiles/ann1': { n: 'Ann', k: 'ann', at: 1, c: 'red;background:url(x)' } });
-    const root = await open(guest(server, 'me1'), 'ann1');
-    expect($(root, '#pf-swatch')!.style.getPropertyValue('--pf-color')).toBe('');
-    expect($(root, '#pf-swatch')!.classList.contains('has-color')).toBe(false);
+  it('a picture: the profile\'s, else the row\'s of the list, else the one of the uid; never anything that is not one', async () => {
+    const seen = { on: false, at: NOON, n: 'Ann', st: 'lobby', i: 'e1' };
+    const read = async (more: Record<string, unknown>) => {
+      seedAnn(more);
+      const page = guest(server, 'me1');
+      return pictured(await open(page, 'ann1'));
+    };
+    expect(await read({ 'presence/ann1': seen })).toBe('c5');
+    expect(await read({ 'presence/ann1': seen, 'profiles/ann1': { n: 'Ann', k: 'ann', at: 1 } })).toBe('e1');
+    expect(await read({ 'profiles/ann1': { n: 'Ann', k: 'ann', at: 1, i: 'c5;background:url(x)' } })).toBe(pictureOf('ann1', null));
   });
 
   it('an opponent opens their profile, #/profile/<uid>; with a modifier key the browser opens it elsewhere', async () => {
@@ -178,8 +193,8 @@ describe('another player\'s profile', () => {
   it('Back to Lobby', async () => {
     seedAnn();
     const page = guest(server, 'me1');
-    const root = await open(page, 'ann1');
-    $(root, '#btn-profile-back')!.click();
+    await open(page, 'ann1');
+    $(document, '#btn-profile-back')!.click();
     expect(page.navigate).toHaveBeenCalledExactlyOnceWith({ name: 'lobby' }, { replace: true });
   });
 });
@@ -242,8 +257,10 @@ describe('the own profile', () => {
       'wallet/me1': { sp: 340, fw: TODAY - 1, m: MID(1) },
     });
     const root = await open(page, 'me1');
-    expect([shown(root, '#pf-label'), shown(root, '#pf-name'), shown(root, '#pf-seen')]).toEqual(['Your profile', 'Fox', 'Online now, in the lobby']);
-    expect(stat(root, 'pf-rating')).toEqual(['Rating', '1480']);
+    expect([shown(root, '#pf-name'), shown(root, '#pf-seen')]).toEqual(['Fox', 'Online now, in the lobby']);
+    expect(stat(root, 'pf-rating')).toEqual(['Rating', '1480', 'Best: 1502']);
+    $(root, '#btn-pf-account')!.click();
+    expect(page.navigate).toHaveBeenCalledExactlyOnceWith({ name: 'account' });
     expect([shown(root, '#pf-sp-title'), shown(root, '#pf-sp-total'), shown(root, '#pf-sp-bonus'), shown(root, '#pf-sp-about')]).toEqual([
       'SP', '340 SP', 'First win today: +30 SP', 'Each ranked game gives 10 SP, and the first ranked win of the day 30 more.',
     ]);
@@ -273,8 +290,8 @@ describe('the own profile', () => {
     const page = guest(server, 'me1');
     const root = await open(page, 'me1');
     expect(root.dataset.view).toBe('guest');
-    expect([shown(root, '#pf-label'), shown(root, '#pf-name'), shown(root, '#pf-nudge-text'), shown(root, '#btn-profile-account')])
-      .toEqual(['Your profile', 'Guest-1314', PROFILE_TEXT.guest, 'Create account or sign in']);
+    expect([shown(root, '#pf-name'), shown(root, '#pf-nudge-text'), shown(root, '#btn-profile-account'), shown(root, '#btn-pf-account')])
+      .toEqual(['Guest-1314', PROFILE_TEXT.guest, 'Create account or sign in', null]);
     expect(PROFILE_TEXT.guest).toBe("You're playing as a guest. Create an account to keep a rating, a title and your match history.");
     $(root, '#btn-profile-account')!.click();
     expect(page.navigate).toHaveBeenCalledExactlyOnceWith({ name: 'account' });
@@ -300,6 +317,32 @@ describe('the own profile', () => {
     await settle();
     expect([root.dataset.view, shown(root, '#pf-name'), shown(root, '#pf-nudge')]).toEqual(['shown', 'Fox', null]);
   });
+
+  it('the picture: Change picture opens the choice, each press is saved and shown, Done closes it', async () => {
+    const page = poster(server, 'me1', 'Fox');
+    const root = await open(page, 'me1');
+    expect([pictured(root), shown(root, '#pf-picker')]).toEqual([pictureOf('me1', null), null]);
+    const button = $(root, '#btn-pf-picture')!;
+    button.click();
+    expect([button.textContent, button.getAttribute('aria-expanded'), $(root, '#pf-picker')!.hidden]).toEqual(['Done', 'true', false]);
+    $(root, '[data-face-id="b"]')!.click();
+    await settle();
+    $(root, '[data-frame-id="2"]')!.click();
+    await settle();
+    expect([pictured(root), server.value('profiles/me1/i')]).toEqual(['b2', 'b2']);
+    button.click();
+    expect([button.textContent, $(root, '#pf-picker')!.hidden]).toEqual(['Change picture', true]);
+  });
+
+  it('a guest chooses a picture too: it stays on the device until there is an account', async () => {
+    const root = await open(guest(server, 'me1'), 'me1');
+    $(root, '#btn-pf-picture')!.click();
+    $(root, '[data-face-id="d"]')!.click();
+    await settle();
+    expect(pictured(root)![0]).toBe('d');
+    expect(localStorage.getItem(GUEST_PICTURE_STORAGE_KEY)).toBe(pictured(root));
+    expect(server.value('profiles/me1')).toBeNull();
+  });
 });
 
 describe('when there is nothing to show', () => {
@@ -314,7 +357,7 @@ describe('when there is nothing to show', () => {
     const root = await open(guest(server, 'me1'), 'zed9');
     expect(root.dataset.view).toBe('missing');
     expect([shown(root, '#pf-status'), shown(root, '#pf-name')]).toEqual(["There's no profile here. Guests don't have one, and the link may be wrong.", 'Profile']);
-    for (const part of ['#pf-ranked', '#pf-sp', '#pf-history', '#pf-nudge', '#btn-profile-retry']) expect([part, shown(root, part)]).toEqual([part, null]);
+    for (const part of ['.pf-face', '#pf-ranked', '#pf-sp', '#pf-history', '#pf-nudge', '#btn-profile-retry']) expect([part, shown(root, part)]).toEqual([part, null]);
   });
 
   it('a username an admin removed: a neutral name, and the games are still there', async () => {
@@ -348,7 +391,7 @@ describe('when there is nothing to show', () => {
     const page = guest(server, 'me1');
     const screen = new ProfileScreen({ ...page.ctx, mm: new FakeMatchmaker() }, 'ann1');
     screens.push({ screen, page });
-    const root = screen.getElement();
+    const root = card(screen);
     expect(root.dataset.view).toBe('loading');
     page.setConnected(false);
     expect([root.dataset.view, shown(root, '#pf-status')]).toEqual(['offline', PROFILE_TEXT.offline]);
@@ -374,7 +417,7 @@ describe('when there is nothing to show', () => {
     const page = guest(server, 'me1');
     const screen = new ProfileScreen({ ...page.ctx, mm: new FakeMatchmaker() }, 'ann1');
     screens.push({ screen, page });
-    const root = screen.getElement();
+    const root = card(screen);
     expect([root.dataset.view, shown(root, '#pf-status'), shown(root, '#pf-name')]).toEqual(['loading', 'Loading the profile…', 'Profile']);
     await settle();
     expect(root.dataset.view).toBe('shown');
@@ -407,6 +450,6 @@ describe('reads', () => {
     page.setConnected(true);
     server.put({ 'config/titles': { a: { min: 0, name: 'Seedling' } } });
     await vi.advanceTimersByTimeAsync(PROFILE_KEEP_MS + MINUTE);
-    expect([reads(page).length, stat(root, 'pf-title')[1], rows(root)[0]]).toEqual([4, 'Expert', 'Lost | Cat | Conceded | −14 | 1464 | just now']);
+    expect([reads(page).length, shown(root, '#pf-title'), rows(root)[0]]).toEqual([4, 'Expert', 'Lost | Cat | Conceded | −14 | 1464 | just now']);
   });
 });

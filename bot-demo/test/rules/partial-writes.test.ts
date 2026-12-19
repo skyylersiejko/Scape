@@ -148,7 +148,7 @@ describe.skipIf(!DB_EMU)('rows written field by field', () => {
     await seedMatch(s, m, { a, b, stage: 'started', presence: { a: [true, old], b: [true, old] } });
     await s.patch({ [`presence/${a}`]: { on: true, at: old, n: 'Guest-11' }, [`mm/q/${c}`]: { at: old, v: V } });
     for (const who of [b, c]) {
-      for (const f of ['on', 'at', 'n', 'st']) for (const v of [true, false, TS, 'Guest-99', 'lobby', null]) await attempt(who, `presence/${a}/${f}`, v, `presence/${f} of another player`);
+      for (const f of ['on', 'at', 'n', 'st', 'i']) for (const v of [true, false, TS, 'Guest-99', 'lobby', 'a0', null]) await attempt(who, `presence/${a}/${f}`, v, `presence/${f} of another player`);
       for (const f of ['on', 'at']) for (const v of [false, TS]) await attempt(who, `matches/${m}/presence/${a}/${f}`, v, `match presence/${f} of another player`);
     }
     for (const v of [true, false]) await attempt(a, `matches/${m}/presence/${a}/on`, v, 'match presence without a new time: on');

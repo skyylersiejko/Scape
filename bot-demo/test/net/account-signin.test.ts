@@ -1,10 +1,11 @@
-// auth.ts for accounts: the name a page starts with, and what a page does when the player
+// auth.ts for accounts: the name and the picture a page starts with, and what a page does when the player
 // changes under it (another tab signed in or out). Guests are covered by auth.test.ts; the
 // same in real Chrome by test/e2e/accounts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   GUEST_NAME_STORAGE_KEY,
-  USERNAME_WAIT_MS,
+  GUEST_PICTURE_STORAGE_KEY,
+  PROFILE_WAIT_MS,
   beforePlayerReload,
   endPlayer,
   ensureGuest,
@@ -19,8 +20,8 @@ const GUEST: FakeUser = { uid: 'g1', isAnonymous: true };
 const ACCOUNT: FakeUser = { uid: 'a1', isAnonymous: false };
 const MATCH = `#/match/${'m'.repeat(20)}`;
 
-/** A client whose user and username the test sets. `log` has the order of the calls that matter. */
-function fakeClient(user: FakeUser, readName: () => Promise<unknown> = () => Promise.resolve(null)) {
+/** A client whose user and profile the test sets. `log` has the order of the calls that matter. */
+function fakeClient(user: FakeUser, readProfile: () => Promise<unknown> = () => Promise.resolve(null)) {
   const log: string[] = [];
   let listener: ((user: FakeUser | null) => void) | null = null;
   const client = {
@@ -38,7 +39,7 @@ function fakeClient(user: FakeUser, readName: () => Promise<unknown> = () => Pro
         ref: (_db: unknown, path: string) => path,
         get: (path: string) => {
           log.push(`get ${path}`);
-          return readName().then((name) => snapshot(name));
+          return readProfile().then((row) => snapshot(row));
         },
         goOffline: () => { log.push('offline'); },
       },
@@ -72,39 +73,44 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('the name a page starts with', () => {
-  it('is the username of an account', async () => {
-    const fake = fakeClient(ACCOUNT, () => Promise.resolve('Fox_01'));
-    await expect(ensureGuest(fake.client, { store: store(), page: null })).resolves.toEqual({ uid: 'a1', name: 'Fox_01' });
-    expect(fake.log).toEqual(['listen', 'get profiles/a1/n']);
+describe('the name and the picture a page starts with', () => {
+  it('are those of the account\'s profile', async () => {
+    const fake = fakeClient(ACCOUNT, () => Promise.resolve({ n: 'Fox_01', k: 'fox_ol', at: 1, i: 'c4' }));
+    await expect(ensureGuest(fake.client, { store: store(), page: null })).resolves.toEqual({ uid: 'a1', name: 'Fox_01', picture: 'c4' });
+    expect(fake.log).toEqual(['listen', 'get profiles/a1']);
+    for (const i of [undefined, 'z9', 7]) {
+      const none = fakeClient(ACCOUNT, () => Promise.resolve({ n: 'Fox_01', i }));
+      await expect(ensureGuest(none.client, { store: store(), page: null })).resolves.toEqual({ uid: 'a1', name: 'Fox_01', picture: null });
+    }
   });
 
-  it('is the guest name while the account has no username', async () => {
+  it('are the guest\'s while the account has no username', async () => {
     const fake = fakeClient(ACCOUNT);
-    await expect(ensureGuest(fake.client, { store: store(), page: null })).resolves.toEqual({ uid: 'a1', name: 'Guest-1234' });
+    const kept = memoryStore({ [GUEST_NAME_STORAGE_KEY]: 'Guest-1234', [GUEST_PICTURE_STORAGE_KEY]: 'e2' });
+    await expect(ensureGuest(fake.client, { store: kept, page: null })).resolves.toEqual({ uid: 'a1', name: 'Guest-1234', picture: 'e2' });
   });
 
   it('of a guest takes no read', async () => {
     const fake = fakeClient(GUEST);
-    await expect(ensureGuest(fake.client, { store: store(), page: null })).resolves.toEqual({ uid: 'g1', name: 'Guest-1234' });
+    await expect(ensureGuest(fake.client, { store: store(), page: null })).resolves.toEqual({ uid: 'g1', name: 'Guest-1234', picture: null });
     expect(fake.log).toEqual(['listen']);
   });
 
-  it('is the guest name when the username cannot be read, or is not one', async () => {
+  it('are the guest\'s when the profile cannot be read, or has no username', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const refused = fakeClient(ACCOUNT, () => Promise.reject(new Error('Permission denied')));
-    await expect(ensureGuest(refused.client, { store: store(), page: null })).resolves.toEqual({ uid: 'a1', name: 'Guest-1234' });
+    await expect(ensureGuest(refused.client, { store: store(), page: null })).resolves.toEqual({ uid: 'a1', name: 'Guest-1234', picture: null });
     expect(warn).toHaveBeenCalledTimes(1);
-    const odd = fakeClient(ACCOUNT, () => Promise.resolve('<b>Fox</b>'));
-    await expect(ensureGuest(odd.client, { store: store(), page: null })).resolves.toEqual({ uid: 'a1', name: 'Guest-1234' });
+    const odd = fakeClient(ACCOUNT, () => Promise.resolve({ n: '<b>Fox</b>', i: 'c4' }));
+    await expect(ensureGuest(odd.client, { store: store(), page: null })).resolves.toEqual({ uid: 'a1', name: 'Guest-1234', picture: null });
   });
 
-  it('is the guest name when no answer comes in time', async () => {
+  it('are the guest\'s when no answer comes in time', async () => {
     vi.useFakeTimers();
     const fake = fakeClient(ACCOUNT, () => new Promise(() => {}));
     const me = ensureGuest(fake.client, { store: store(), page: null });
-    await vi.advanceTimersByTimeAsync(USERNAME_WAIT_MS);
-    await expect(me).resolves.toEqual({ uid: 'a1', name: 'Guest-1234' });
+    await vi.advanceTimersByTimeAsync(PROFILE_WAIT_MS);
+    await expect(me).resolves.toEqual({ uid: 'a1', name: 'Guest-1234', picture: null });
   });
 });
 
@@ -112,7 +118,7 @@ describe('when the player changes under a page', () => {
   beforeEach(() => { vi.useFakeTimers(); });
 
   async function open(hash: string, visible = true) {
-    const fake = fakeClient(ACCOUNT, () => Promise.resolve('Fox'));
+    const fake = fakeClient(ACCOUNT, () => Promise.resolve({ n: 'Fox' }));
     const page = fakePage(hash, visible);
     await ensureGuest(fake.client, { store: store(), page: page.page });
     fake.log.length = 0;

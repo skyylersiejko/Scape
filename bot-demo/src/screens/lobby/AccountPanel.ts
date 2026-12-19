@@ -1,8 +1,5 @@
-// The account in the lobby: one line about who the player is and what is still missing, and the
-// button to #/account, which nothing else links to.
-//
-// It also keeps the player's name in the lobby's bar true. LobbyScreen writes it once, with the name
-// the page signed in with, and a guest who makes an account gets a username while the page is open.
+// What the player's account still needs: one line about it, and the button to #/account. A complete
+// account needs nothing, and its page opens from the profile (ui/ProfileCard.ts).
 
 import { accountOf, type Account } from '../../net/account';
 import { el } from '../../ui/dom';
@@ -11,19 +8,18 @@ import type { LobbyPanel, LobbyPanelContext } from './panels';
 
 const NEEDS = 'to play ranked, chat and add friends.';
 
-/** null while the server has not answered: then there is nothing to say yet. */
+/** null while the server has not answered, and when nothing is missing. */
 function wordsFor(account: Account): { readonly text: string; readonly button: string } | null {
-  // Claiming the inbox takes a moment after every start. Only a refusal is worth telling.
-  const step = account.step === 'inbox' && account.inbox === 'checking' ? 'ready' : account.step;
-  switch (step) {
-    case 'loading': return null;
+  switch (account.step) {
+    case 'loading': case 'ready': return null;
     case 'guest': return account.signedOut
       ? { text: 'You were signed out. Sign in again to play with your account.', button: 'Sign in' }
       : { text: `You're a guest. Make an account to have a name of your own, and ${NEEDS}`, button: 'Create account or sign in' };
     case 'username': return { text: `Your account has no username yet. Choose one ${NEEDS}`, button: 'Choose a username' };
     case 'verify': return { text: `Open the link in our email ${NEEDS}`, button: 'Verify your email' };
-    case 'inbox': return { text: "Your email address can't be used for ranked, the chat and friends.", button: 'See why' };
-    case 'ready': return { text: `You're signed in as ${account.username}.`, button: 'Account' };
+    // Claiming the inbox takes a moment after every start. Only a refusal is worth telling.
+    case 'inbox': return account.inbox === 'checking' ? null
+      : { text: "Your email address can't be used for ranked, the chat and friends.", button: 'See why' };
   }
 }
 
@@ -49,10 +45,7 @@ export const accountPanel: LobbyPanel = {
         text.textContent = searching ? `${words.text} Going there ends your search.` : words.text;
         open.textContent = words.button;
       }
-      const you = panel.closest('#lobby-screen')?.querySelector('#lobby-you-name');
-      if (you) you.textContent = account.state.username ?? ctx.presence.name;
     };
-    queueMicrotask(update); // the lobby has placed the panel by then, and its own line is in reach
     return { el: panel, update, dispose: account.subscribe(update) };
   },
 };

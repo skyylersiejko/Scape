@@ -102,6 +102,7 @@ export function fakePresence(uid = 'u1', name = 'Guest-1111', connected = true):
   return {
     uid,
     name,
+    picture: null,
     statuses,
     isConnected: () => online,
     getStatus: () => status,

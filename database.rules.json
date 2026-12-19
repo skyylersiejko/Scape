@@ -10,7 +10,7 @@
       "$uid": {
         ".read": "auth != null",
         ".write": "auth != null && auth.uid === $uid && newData.exists()",
-        ".validate": "newData.getPriority() === root.getPriority() && ((newData.hasChildren(['on', 'at', 'n']) && (newData.child('on').val() !== true || (((newData.child('n').isString() && (newData.child('n').val().matches(/^Guest-[0-9]{1,6}$/) || newData.child('n').val() === root.child('profiles/' + $uid + '/n').val())) || (data.child('on').val() === true && newData.child('st').val() === data.child('st').val())) && newData.child('at').val() === now && (!data.exists() || (data.child('at').isNumber() && now - data.child('at').val() >= 2000))))) || (newData.hasChildren() && !newData.hasChild('n') && !newData.hasChild('st') && newData.child('on').val() !== true))",
+        ".validate": "newData.getPriority() === root.getPriority() && ((newData.hasChildren(['on', 'at', 'n']) && (newData.child('on').val() !== true || (((newData.child('n').isString() && (newData.child('n').val().matches(/^Guest-[0-9]{1,6}$/) || newData.child('n').val() === root.child('profiles/' + $uid + '/n').val())) || (data.child('on').val() === true && newData.child('st').val() === data.child('st').val())) && newData.child('at').val() === now && (!data.exists() || (data.child('at').isNumber() && now - data.child('at').val() >= 2000))))) || (newData.hasChildren() && !newData.hasChild('n') && !newData.hasChild('st') && !newData.hasChild('i') && newData.child('on').val() !== true))",
         "on": {
           ".validate": "newData.getPriority() === root.getPriority() && newData.isBoolean()"
         },
@@ -22,6 +22,9 @@
         },
         "st": {
           ".validate": "newData.getPriority() === root.getPriority() && newData.isString() && newData.val().matches(/^(lobby|queue|match|willow)$/)"
+        },
+        "i": {
+          ".validate": "newData.getPriority() === root.getPriority() && newData.isString() && newData.val().matches(/^[a-f][0-6]$/)"
         },
         "$other": {
           ".validate": false
@@ -412,8 +415,8 @@
         "at": {
           ".validate": "newData.getPriority() === root.getPriority() && (data.exists() ? (newData.val() === data.val()) : (newData.val() === now))"
         },
-        "c": {
-          ".validate": "newData.getPriority() === root.getPriority() && newData.isString() && newData.val().matches(/^#[0-9a-f]{6}$/)"
+        "i": {
+          ".validate": "newData.getPriority() === root.getPriority() && newData.isString() && newData.val().matches(/^[a-f][0-6]$/)"
         },
         "$other": {
           ".validate": false

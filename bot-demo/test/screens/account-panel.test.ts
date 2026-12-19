@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
-// The account's panel in the real lobby screen, with the real account.ts on its stand-in servers.
+// The account's box and the player's name and picture in the real lobby screen, with the real
+// account.ts on its stand-in servers.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ACCOUNT_MARK_KEY, accountOf } from '../../src/net/account';
 import { LobbyScreen } from '../../src/screens/LobbyScreen';
 import * as panelItems from '../../src/screens/lobby/panel-items';
 import { accountPanel } from '../../src/screens/lobby/AccountPanel';
+import { pictureOf } from '../../src/ui/portrait';
 import { FakeWorld } from '../net/account-fakes';
 import { FakeMatchmaker, fakeContext, fakeOnline, searching } from './lobby-fakes';
 
@@ -21,7 +23,7 @@ async function lobby(user: { email?: string; verified?: boolean } = {}, data: Re
   const { ctx, navigate, presence } = fakeContext();
   const mine = { ...ctx, name, client: world.client };
   const mm = new FakeMatchmaker();
-  const screen = new LobbyScreen(mine, mm, { subscribeOnline: fakeOnline().subscribe, panels: [accountPanel] });
+  const screen = new LobbyScreen(mine, mm, { subscribeOnline: fakeOnline().subscribe, panels: [accountPanel], account: accountOf(mine) });
   document.body.replaceChildren(screen.getElement());
   opened.push(() => {
     screen.destroy();
@@ -33,6 +35,7 @@ async function lobby(user: { email?: string; verified?: boolean } = {}, data: Re
 const $ = (selector: string) => document.querySelector<HTMLElement>(selector);
 const says = () => [$('#lobby-account-text')?.textContent, $('#btn-lobby-account')?.textContent];
 const you = () => $('#lobby-you')?.textContent;
+const face = () => $('#btn-lobby-me .picture')?.dataset.picture;
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -72,7 +75,7 @@ describe('what it says', () => {
     world.records.get(EMAIL)!.verified = true;
     await world.user!.getIdToken(true);
     await settle();
-    expect(says()).toEqual(["You're signed in as Fox.", 'Account']);
+    expect($('#lobby-account')!.hidden).toBe(true); // complete: its page opens from the profile
   });
 
   it('about an inbox that another account holds', async () => {
@@ -84,11 +87,16 @@ describe('what it says', () => {
     expect(says()).toEqual(["Your email address can't be used for ranked, the chat and friends.", 'See why']);
   });
 
-  it('nothing before the server has answered', async () => {
-    await lobby({ email: EMAIL, verified: true }, FOX);
+  it('nothing before the server has answered, nor while the inbox is being claimed', async () => {
+    const { world } = await lobby({ email: EMAIL }, FOX);
     expect($('#lobby-account')!.hidden).toBe(true);
     await settle();
     expect($('#lobby-account')!.hidden).toBe(false);
+    world.records.get(EMAIL)!.verified = true;
+    world.holdWrite = new Promise(() => {}); // the claim: no answer yet
+    await world.user!.getIdToken(true);
+    await settle();
+    expect([accountOf({ client: world.client, uid: 'me1' }).state.step, $('#lobby-account')!.hidden]).toEqual(['inbox', true]);
   });
 
   it('that opening the account ends a search, while there is one', async () => {
@@ -104,25 +112,28 @@ describe('what it says', () => {
   });
 });
 
-describe('"You are …" in the lobby', () => {
-  it('follows the username, with no reload', async () => {
+describe('the name and the picture in the bar', () => {
+  it('follow the profile, with no reload', async () => {
     const { world } = await lobby({ email: EMAIL });
     expect(you()).toBe('You are Guest-1314');
     await settle();
     expect(you()).toBe('You are Guest-1314');
+    expect(face()).toBe(pictureOf('me1', null));
     world.put(FOX);
     expect(you()).toBe('You are Fox');
+    world.put({ 'profiles/me1/i': 'b2' });
+    expect([you(), face()]).toEqual(['You are Fox', 'b2']);
   });
 
-  it('is right at once when the lobby opens again on a page that signed in as a guest', async () => {
-    const { world } = await lobby({ email: EMAIL }, FOX);
+  it('are right at once when the lobby opens again on a page that signed in as a guest', async () => {
+    const { world } = await lobby({ email: EMAIL }, { ...FOX, 'profiles/me1/i': 'b2' });
     await settle();
     opened.pop(); // the same page: its account stays
     const { ctx } = fakeContext();
-    const again = new LobbyScreen({ ...ctx, client: world.client }, new FakeMatchmaker(), { subscribeOnline: fakeOnline().subscribe, panels: [accountPanel] });
+    const mine = { ...ctx, client: world.client };
+    const again = new LobbyScreen(mine, new FakeMatchmaker(), { subscribeOnline: fakeOnline().subscribe, account: accountOf(mine) });
     document.body.replaceChildren(again.getElement());
-    await Promise.resolve();
-    expect(you()).toBe('You are Fox');
+    expect([you(), face()]).toEqual(['You are Fox', 'b2']);
     again.destroy();
   });
 });

@@ -1,6 +1,6 @@
 // Who a player is: usernames/{key}, profiles/{uid} and em/{ekey}.
 // CONTRACT.md §4.11. The name in presence/{uid} is in lobby.mjs.
-import { ACCOUNT, AUTH, EKEY, EMAIL_PLAIN, FOLD, NR, OTHER_FALSE, VERIFIED, and, re, tern } from './expr.mjs';
+import { ACCOUNT, AUTH, EKEY, EMAIL_PLAIN, FOLD, NR, OTHER_FALSE, VERIFIED, and, formatCheck, re, tern } from './expr.mjs';
 
 /** usernames/{key} = uid, or '-' for a reserved name. Claimed once, together with the profile; never given back. */
 export function usernamesRules(p) {
@@ -21,7 +21,7 @@ export function usernamesRules(p) {
   };
 }
 
-/** profiles/{uid} = {n, k, at, c?}. The owner may change the colour c; the name n, its key k and at keep their first value. */
+/** profiles/{uid} = {n, k, at, i?}. The owner may change the picture i; the name n, its key k and at keep their first value. */
 export function profilesRules(p) {
   const ROW = 'newData.parent()'; // the profile, seen from one of its fields
   const kept = (check) => ({ '.validate': tern('data.exists()', 'newData.val() === data.val()', check) });
@@ -33,7 +33,7 @@ export function profilesRules(p) {
       n: kept(and('newData.isString()', `newData.val().matches(${re(p.re.username)})`, `${FOLD('newData.val()')} === ${ROW}.child('k').val()`)),
       k: kept(and('newData.isString()', `${NR(3)}.child('usernames/' + newData.val()).val() === $uid`)),
       at: kept('newData.val() === now'),
-      c: { '.validate': `newData.isString() && newData.val().matches(${re(p.re.color)})` },
+      i: { '.validate': formatCheck(p.re.picture) },
       $other: OTHER_FALSE,
     },
   };

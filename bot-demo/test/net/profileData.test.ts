@@ -50,7 +50,7 @@ async function after<T>(promise: Promise<T>, ms = 1_000): Promise<T> {
 /** ann1 with a username, a rating, two games and a presence row; and me1's wallet. */
 function seedAnn(): void {
   server.put({
-    'profiles/ann1': { n: 'Ann', k: 'ann', at: NOON - 30 * 24 * HOUR, c: '#33aa77' },
+    'profiles/ann1': { n: 'Ann', k: 'ann', at: NOON - 30 * 24 * HOUR, i: 'c2' },
     'ratings/ann1': RATING,
     'history/ann1': { [MID(1)]: game(NOON - 2 * HOUR), [MID(2)]: game(NOON - HOUR, { o: 'cat1', n: 'Cat', w: false, d: -14, r: 1464, why: 'concede' }) },
     'presence/ann1': { on: false, at: NOON - 3 * HOUR, n: 'Ann', st: 'lobby' },
@@ -72,10 +72,10 @@ afterEach(() => {
 });
 
 describe('rows as the profile reads them', () => {
-  it('a profile: the name as stored, the colour only when it is one, member since', () => {
-    expect(profileOf({ n: 'Ann', k: 'ann', at: 5, c: '#33aa77' })).toEqual({ name: 'Ann', color: '#33aa77', since: 5 });
-    expect(profileOf({ n: 'Ann', k: 'ann', at: 5 })).toEqual({ name: 'Ann', color: null, since: 5 });
-    for (const c of ['#33AA77', 'red', '#33aa7', 'url(x)', '#33aa77;color:red', 7]) expect([c, profileOf({ n: 'Ann', at: 5, c })?.color]).toEqual([c, null]);
+  it('a profile: the name as stored, the picture only when it is one, member since', () => {
+    expect(profileOf({ n: 'Ann', k: 'ann', at: 5, i: 'c2' })).toEqual({ name: 'Ann', picture: 'c2', since: 5 });
+    expect(profileOf({ n: 'Ann', k: 'ann', at: 5 })).toEqual({ name: 'Ann', picture: null, since: 5 });
+    for (const i of ['', 'C2', 'c', 'c7', 'g0', 'c22', 'url(x)', 7]) expect([i, profileOf({ n: 'Ann', at: 5, i })?.picture]).toEqual([i, null]);
     expect(profileOf({ n: '<b>x</b>', at: 5 })?.name).toBe('<b>x</b>'); // shown as text by the screen
   });
 
@@ -96,10 +96,10 @@ describe('rows as the profile reads them', () => {
     expect([ratingOf(null), ratingOf(1480), ratingOf([])]).toEqual([null, null, null]);
   });
 
-  it('a presence row: online only when on is true; the time of its last write; a status it knows', () => {
-    expect(seenOf({ on: true, at: 9, n: 'Ann', st: 'match' })).toEqual({ online: true, at: 9, status: 'match' });
-    expect(seenOf({ on: false, at: 9 })).toEqual({ online: false, at: 9, status: null }); // the onDisconnect fragment
-    expect(seenOf({ on: 'true', at: '9', st: 'dancing' })).toEqual({ online: false, at: null, status: null });
+  it('a presence row: online only when on is true; the time of its last write; a status and a picture it knows', () => {
+    expect(seenOf({ on: true, at: 9, n: 'Ann', st: 'match', i: 'a5' })).toEqual({ online: true, at: 9, status: 'match', picture: 'a5' });
+    expect(seenOf({ on: false, at: 9 })).toEqual({ online: false, at: 9, status: null, picture: null }); // the onDisconnect fragment
+    expect(seenOf({ on: 'true', at: '9', st: 'dancing', i: 'z9' })).toEqual({ online: false, at: null, status: null, picture: null });
     expect([seenOf(null), seenOf(true), seenOf([])]).toEqual([null, null, null]);
   });
 
@@ -122,13 +122,13 @@ describe('readProfile', () => {
     ]);
     expect(data).toEqual({
       uid: 'ann1',
-      profile: { name: 'Ann', color: '#33aa77', since: NOON - 30 * 24 * HOUR },
+      profile: { name: 'Ann', picture: 'c2', since: NOON - 30 * 24 * HOUR },
       rating: { r: 1480, g: 14, w: 9, l: 5, st: 3, bs: 5, best: 1502 },
       games: [
         { mid: MID(2), opponent: 'cat1', name: 'Cat', won: false, change: -14, rating: 1464, why: 'concede', at: NOON - HOUR },
         { mid: MID(1), opponent: 'bob1', name: 'Bob', won: true, change: 16, rating: 1480, why: 'game', at: NOON - 2 * HOUR },
       ],
-      seen: { online: false, at: NOON - 3 * HOUR, status: 'lobby' },
+      seen: { online: false, at: NOON - 3 * HOUR, status: 'lobby', picture: null },
       at: expect.any(Number), // when the answers came
     });
     expect('wallet' in data).toBe(false); // another player's SP are not read

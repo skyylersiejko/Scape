@@ -1,6 +1,6 @@
 // #/account: a guest makes an account or signs in to one; an account chooses its username, verifies
-// its email, picks a colour and signs out. Everything it does is net/account.ts; this file is only
-// what the player sees. The router (main.ts) loads it when the route opens.
+// its email and signs out. Everything it does is net/account.ts; this file is only what the player
+// sees. The router (main.ts) loads it when the route opens.
 //
 // One view at a time, after the account's next step (AccountStep). A view is built once and stays
 // while it applies, so what the player has typed survives everything that happens meanwhile. Signing
@@ -37,8 +37,6 @@ const NEEDS_EMAIL = 'You can play casual games right away. Ranked, the chat and 
 const TITLES: Readonly<Partial<Record<View, string>>> = {
   username: 'Choose a username', verify: 'Verify your email', forgot: 'New password',
 };
-/** Shown in the colour field while no colour was chosen. */
-const NO_COLOR = '#a855f7';
 
 interface Field {
   readonly group: HTMLElement;
@@ -283,30 +281,17 @@ export class AccountScreen implements AppScreen {
     return el('section', { class: 'account-part' }, this.message, text);
   }
 
-  /** The name, the address and the colour. */
+  /** The name and the address. */
   private profilePart(): HTMLElement {
     const name = el('strong', { class: 'account-name', attrs: { id: 'account-name' } });
     const address = el('span', { class: 'account-address' });
-    const color = el('input', {
-      class: 'account-color',
-      attrs: { id: 'account-color', type: 'color', 'aria-label': 'Your color' },
-      on: {
-        change: () => void this.account.setColor(color.value).then(
-          () => this.say('good', 'Your color is saved.'),
-          (error: unknown) => this.say('error', accountErrorOf(error).message),
-        ),
-      },
-    });
     this.refreshing.push(() => {
       name.textContent = this.state.username;
       address.textContent = `${this.state.email} (${this.state.verified ? 'verified' : 'not verified yet'})`;
-      // Not while the player is choosing one.
-      if (document.activeElement !== color) color.value = this.state.color ?? NO_COLOR;
     });
     return el('section', { class: 'account-part account-profile' },
       el('div', { class: 'account-row' }, el('span', { class: 'account-label' }, 'Username'), name),
-      el('div', { class: 'account-row' }, el('span', { class: 'account-label' }, 'Email'), address),
-      el('div', { class: 'account-row' }, el('label', { class: 'account-label', attrs: { for: 'account-color' } }, 'Color'), color));
+      el('div', { class: 'account-row' }, el('span', { class: 'account-label' }, 'Email'), address));
   }
 
   private signOutPart(): HTMLElement {

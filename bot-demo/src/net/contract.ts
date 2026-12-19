@@ -260,8 +260,11 @@ export const RESERVED_USERNAMES = [
   'friend',
   'bot',
 ] as const;
-/** Profile colours (profiles/{uid}/c). */
-export const PROFILE_COLOR_RE = /^#[0-9a-f]{6}$/;
+/**
+ * Pictures (profiles/{uid}/i, presence/{uid}/i): which being, then which frame (ui/portrait.ts).
+ * Everybody may use every one, so the rules look at the form alone.
+ */
+export const PICTURE_RE = /^[a-f][0-6]$/;
 
 /**
  * The only addresses that can claim an inbox, after lowercasing: ASCII letters,
@@ -298,6 +301,9 @@ export function isDigest(v: unknown): v is string {
 }
 export function isGuestName(v: unknown): v is string {
   return typeof v === 'string' && GUEST_NAME_RE.test(v);
+}
+export function isPicture(v: unknown): v is string {
+  return typeof v === 'string' && PICTURE_RE.test(v);
 }
 /** A name an account may claim. Whether it is free (or reserved) only the database knows. */
 export function isUsername(v: unknown): v is string {
@@ -472,13 +478,15 @@ export interface Seats<T> {
 
 /**
  * presence/{uid}: lobby presence. n is a guest name, or the account's own
- * username. onDisconnect().update({on:false, at}) keeps n and st.
+ * username; i the player's picture, when one was chosen.
+ * onDisconnect().update({on:false, at}) keeps n, st and i.
  */
 export interface PresenceValue {
   on: boolean;
   at: number;
   n: string;
   st?: PresenceStatus;
+  i?: string;
 }
 
 /** mm/q/{uid}/claim: written once, by the player who creates the match. */
@@ -659,12 +667,12 @@ export function isRankedMeta(meta: MatchMeta | null | undefined): meta is Ranked
 
 // Accounts.
 
-/** profiles/{uid}: n the username, k its key in usernames/, at when it was claimed, c the profile colour. */
+/** profiles/{uid}: n the username, k its key in usernames/, at when it was claimed, i the picture, when one was chosen. */
 export interface Profile {
   n: string;
   k: string;
   at: number;
-  c?: string;
+  i?: string;
 }
 
 // Ranked play. Only an apply (applyUpdate) changes these after they are created.
@@ -1275,11 +1283,11 @@ export function moveUpdate(m: MoveWrite, ts: ServerStamp, before: HeadBefore): R
  * rule reads the profile as it was before the write, so one update for both is
  * refused.
  */
-export function claimUsernameUpdate(uid: Uid, name: string, ts: ServerStamp, color?: string): Record<string, unknown> {
+export function claimUsernameUpdate(uid: Uid, name: string, ts: ServerStamp, picture?: string): Record<string, unknown> {
   if (!isUsername(name)) throw new Error(`contract: bad username ${shown(name)}`);
   const k = usernameKey(name);
   const profile: Stamped<Profile> = { n: name, k, at: ts };
-  if (color !== undefined) profile.c = seg('profile colour', PROFILE_COLOR_RE, color);
+  if (picture !== undefined) profile.i = seg('picture', PICTURE_RE, picture);
   return { [usernamePath(k)]: uid, [profilePath(uid)]: profile };
 }
 

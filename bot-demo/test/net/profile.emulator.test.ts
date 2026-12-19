@@ -67,10 +67,10 @@ describe.skipIf(!DB_HOST)(`the profile on the emulator (${PROJECT_ID})`, { timeo
       { o: i % 2 === 0 ? 'bob1' : 'cat1', n: i % 2 === 0 ? 'Bob' : 'Cat', w: i % 3 !== 0, d: i % 3 !== 0 ? 16 : -16, r: 1200 + i, why: 'game', at: now - (25 - i) * HOUR },
     ]));
     await rest('', 'PUT', {
-      profiles: { ann1: { n: 'Ann', k: 'ann', at: now - 40 * 24 * HOUR, c: '#33aa77' } },
+      profiles: { ann1: { n: 'Ann', k: 'ann', at: now - 40 * 24 * HOUR, i: 'c2' } },
       ratings: { ann1: { r: 1224, g: 25, w: 16, l: 9, st: 2, bs: 4, best: 1240, dd: 0, dn: 0, at: now - HOUR } },
       history: { ann1: games },
-      presence: { ann1: { on: false, at: now - 3 * HOUR, n: 'Ann', st: 'lobby' } },
+      presence: { ann1: { on: false, at: now - 3 * HOUR, n: 'Ann', st: 'lobby', i: 'c2' } },
       wallet: { ann1: { sp: 340, fw: 0, m: MID(1) } },
     });
   });
@@ -84,9 +84,9 @@ describe.skipIf(!DB_HOST)(`the profile on the emulator (${PROJECT_ID})`, { timeo
     const warn = vi.spyOn(console, 'warn');
     for (const reader of [client('bob1'), client('gus1', 'guest')]) {
       const data = await readProfile(reader, 'ann1', false);
-      expect(data.profile).toEqual({ name: 'Ann', color: '#33aa77', since: now - 40 * 24 * HOUR });
+      expect(data.profile).toEqual({ name: 'Ann', picture: 'c2', since: now - 40 * 24 * HOUR });
       expect(data.rating).toEqual({ r: 1224, g: 25, w: 16, l: 9, st: 2, bs: 4, best: 1240 });
-      expect(data.seen).toEqual({ online: false, at: now - 3 * HOUR, status: 'lobby' });
+      expect(data.seen).toEqual({ online: false, at: now - 3 * HOUR, status: 'lobby', picture: 'c2' });
       expect(data.games).toHaveLength(PROFILE_GAMES);
       expect(data.games.map(({ rating }) => rating)).toEqual(Array.from({ length: PROFILE_GAMES }, (_, i) => 1224 - i));
       expect([data.games[0].mid, data.games.some(({ mid }) => mid === LAST_KEY)]).toEqual([FIRST_KEY, false]);

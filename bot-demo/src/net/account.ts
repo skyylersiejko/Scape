@@ -14,17 +14,17 @@
 import type { User } from 'firebase/auth';
 import type { OnlineContext, Route } from '../main';
 import { readActiveMatch } from '../match/online/rejoin';
-import { endPlayer, getGuestName, renewGuestName } from './auth';
+import { endPlayer, getGuestName, getGuestPicture, keepGuestPicture, renewGuestName } from './auth';
 import { applyConfigOf, configOf, limitsOf, type ClientConfig } from './config';
 import {
   DAY_MS,
-  PROFILE_COLOR_RE,
   USERNAME_RE,
   USERNAME_RESERVED,
   claimUsernameUpdate,
   emailKey,
   inboxClaimUpdate,
   inboxPath,
+  isPicture,
   isPlainEmail,
   isUsername,
   profilePath,
@@ -73,8 +73,8 @@ export interface Account {
   readonly step: AccountStep;
   /** null for a guest and for an account that has not chosen one. */
   readonly username: string | null;
-  /** The profile colour, #rrggbb; null when none was chosen. */
-  readonly color: string | null;
+  /** The picture that the player chose, as a guest too (contract.ts PICTURE_RE); null when none was chosen. */
+  readonly picture: string | null;
   /** The account's address, null for a guest. Only for its owner's own account page. */
   readonly email: string | null;
   /** What the sign-in token says, as the rules see it. */
@@ -431,7 +431,8 @@ export interface PageAccount {
    * (Coming back to the tab asks too, always.) Returns the function that stops it.
    */
   followVerification(): () => void;
-  setColor(color: string): Promise<void>;
+  /** Chooses the player's picture: in the profile, or on this device while there is none. The others see it too. */
+  setPicture(picture: string): Promise<void>;
 
   /**
    * Both refuse while a match is running or a ranked result is open. Only when nothing stands in
@@ -473,7 +474,7 @@ export const ACCOUNT_MARK_KEY = 'scape_account_v1';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-interface OwnProfile { readonly n: string; readonly c: string | null }
+interface OwnProfile { readonly n: string; readonly i: string | null }
 
 const accounts = new WeakMap<FirebaseClient, PageAccount>();
 
@@ -520,7 +521,8 @@ export function createAccount(
     return {
       step,
       username: profile?.n ?? null,
-      color: profile?.c ?? null,
+      // Until the server has answered, the one that the page started with (auth.ts).
+      picture: profile ? profile.i : isAccount && profile === undefined ? ownPresence(client)?.picture ?? null : getGuestPicture(store),
       email,
       verified,
       inbox,
@@ -638,7 +640,7 @@ export function createAccount(
   const onVisible = () => { if (document.visibilityState !== 'hidden') look(); };
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible);
 
-  // ── The profile: username and colour ──
+  // ── The profile: username and picture ──
 
   /** While a claim is under way the SDK already shows our own write, so what it says waits here. */
   let held: { profile: OwnProfile | null | undefined } | null = null;
@@ -647,23 +649,30 @@ export function createAccount(
     db.ref(client.db, profilePath(uid)),
     (snap) => {
       const value: unknown = snap.val();
-      const { n, c } = (value ?? {}) as { n?: unknown; c?: unknown };
-      const next = typeof n === 'string' && USERNAME_RE.test(n)
-        ? { n, c: typeof c === 'string' && PROFILE_COLOR_RE.test(c) ? c : null }
-        : null;
+      const { n, i } = (value ?? {}) as { n?: unknown; i?: unknown };
+      const next = typeof n === 'string' && USERNAME_RE.test(n) ? { n, i: isPicture(i) ? i : null } : null;
       if (held) held.profile = next;
       else void setProfile(next);
     },
     (error) => console.warn('[scape] account: your profile could not be read:', error),
   );
 
-  /** Presence carries the username too, and the guest name again should the profile ever go. */
   async function setProfile(next: OwnProfile | null): Promise<void> {
     profile = next;
     publish();
+    await tellOthers();
+  }
+
+  /** Presence carries the name and the picture too, and those of the guest again should the profile ever go. */
+  async function tellOthers(): Promise<void> {
     const presence = ownPresence(client);
-    const name = next?.n ?? getGuestName();
-    if (presence && presence.uid === uid && presence.name !== name) await presence.setName(name);
+    if (presence?.uid !== uid) return;
+    const name = profile?.n ?? getGuestName();
+    const { picture } = read();
+    await Promise.all([ // in one write
+      presence.name === name ? null : presence.setName(name),
+      presence.picture === picture ? null : presence.setPicture(picture),
+    ]);
   }
 
   async function checkUsername(name: string): Promise<AccountProblem | null> {
@@ -684,7 +693,8 @@ export function createAccount(
         const problem = await checkUsername(wanted);
         if (problem) throw new AccountError(problem);
         try {
-          await answer(db.update(root(), claimUsernameUpdate(uid, wanted, db.serverTimestamp())));
+          await answer(db.update(root(), claimUsernameUpdate(uid, wanted, db.serverTimestamp(), getGuestPicture(store) ?? undefined)));
+          keepGuestPicture(null, store); // the account has it now
           return;
         } catch (error) {
           if (!isPermissionDenied(error)) throw accountErrorOf(error);
@@ -702,10 +712,16 @@ export function createAccount(
     }
   }
 
-  async function setColor(color: string): Promise<void> {
-    if (!PROFILE_COLOR_RE.test(color)) throw new AccountError('unknown');
-    needConnection();
-    await ask(() => db.set(db.ref(client.db, `${profilePath(uid)}/c`), color));
+  async function setPicture(picture: string): Promise<void> {
+    if (!isPicture(picture)) throw new AccountError('unknown');
+    if (profile) {
+      needConnection();
+      await ask(() => db.set(db.ref(client.db, `${profilePath(uid)}/i`), picture)); // offProfile hears it at once
+    } else {
+      keepGuestPicture(picture, store);
+      publish();
+      await tellOthers();
+    }
   }
 
   // ── The inbox ──
@@ -869,7 +885,7 @@ export function createAccount(
       }, VERIFY_LOOK_MS);
       return () => clearInterval(timer);
     },
-    setColor,
+    setPicture,
     signIn(address, password, mm) {
       const to = address.trim();
       if (!EMAIL_RE.test(to)) return Promise.reject(new AccountError('email'));

@@ -1,10 +1,10 @@
 // A player's profile (retention draft §2; CONTRACT.md §4.1, §4.11 and §4.12): what the profile
 // screen shows, from rows that already exist. Nothing here is stored for the profile itself.
 //
-//   profiles/{uid}   the username, its colour, when it was claimed
+//   profiles/{uid}   the username, the picture, when the name was claimed
 //   ratings/{uid}    rating, games, wins, losses, streaks, best rating (only the ranked apply writes it)
 //   history/{uid}    the last PROFILE_GAMES ranked games, by the server's time
-//   presence/{uid}   online now, or when last seen
+//   presence/{uid}   online now, or when last seen; a guest's picture
 //   wallet/{me}      SP, and the day of the last first-win bonus: the page's own player only
 //
 // Every value is read with one get() and never followed: a listener would send every applied
@@ -20,8 +20,8 @@ import type { Uid } from '../game/actions/types';
 import { walletOf, type Wallet } from '../ui/SpPill';
 import {
   PRESENCE_STATUSES,
-  PROFILE_COLOR_RE,
   historyPath,
+  isPicture,
   presencePath,
   profilePath,
   ratingPath,
@@ -44,8 +44,8 @@ export const PROFILES_KEPT = 50;
 export interface ProfileName {
   /** The username as stored. Show it with displayText(), as text. */
   readonly name: string;
-  /** The profile colour, #rrggbb; null when none was chosen (or it isn't one). */
-  readonly color: string | null;
+  /** The picture that was chosen (contract.ts PICTURE_RE), or null. */
+  readonly picture: string | null;
   /** When the username was claimed: member since. */
   readonly since: number;
 }
@@ -71,6 +71,8 @@ export interface Seen {
   /** The server's time of the row's last write: when last seen, for a player who is offline. */
   readonly at: number | null;
   readonly status: PresenceStatus | null;
+  /** The picture in the row: the only one that a guest has. */
+  readonly picture: string | null;
 }
 
 export interface ProfileData {
@@ -96,9 +98,9 @@ const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.is
 
 /** profiles/{uid} as the profile shows it; null for anything that is not a profile row. */
 export function profileOf(raw: unknown): ProfileName | null {
-  const [n, at, c] = [field(raw, 'n'), field(raw, 'at'), field(raw, 'c')];
+  const [n, at, i] = [field(raw, 'n'), field(raw, 'at'), field(raw, 'i')];
   if (typeof n !== 'string' || n === '' || !isNumber(at)) return null;
-  return { name: n, color: typeof c === 'string' && PROFILE_COLOR_RE.test(c) ? c : null, since: at };
+  return { name: n, picture: isPicture(i) ? i : null, since: at };
 }
 
 const RATING_KEYS = ['r', 'g', 'w', 'l', 'st', 'bs', 'best'] as const;
@@ -114,11 +116,12 @@ export function ratingOf(raw: unknown): ProfileRating | null {
 /** presence/{uid}; null for anything that is not a presence row. */
 export function seenOf(raw: unknown): Seen | null {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const [on, at, st] = [field(raw, 'on'), field(raw, 'at'), field(raw, 'st')];
+  const [on, at, st, i] = [field(raw, 'on'), field(raw, 'at'), field(raw, 'st'), field(raw, 'i')];
   return {
     online: on === true,
     at: isNumber(at) ? at : null,
     status: (PRESENCE_STATUSES as readonly unknown[]).includes(st) ? (st as PresenceStatus) : null,
+    picture: isPicture(i) ? i : null,
   };
 }
 

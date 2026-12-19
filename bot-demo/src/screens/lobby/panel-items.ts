@@ -11,6 +11,7 @@ export { accountPanel } from './AccountPanel';
 export { rankedPanel } from './RankedPanel';
 
 // Profile and SP
+export { profilePanel } from './ProfilePanel';
 export { firstWinTile, spPill } from '../../ui/SpPill';
 
 // Lobby chat

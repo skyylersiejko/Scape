@@ -1,5 +1,5 @@
-// presence.ts setName: the row follows the username a guest has just claimed. The rest of
-// the presence handle is covered by presence.test.ts.
+// presence.ts setName and setPicture: the row follows the username a guest has just claimed, and the
+// picture the player has just chosen. The rest of the presence handle is covered by presence.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PRESENCE_GAP_MS, PRESENCE_REFUSED_TRIES, ownPresence, startPresence } from '../../src/net/presence';
 import { SERVER_TS, deferred, fakeDatabase } from './fakes';
@@ -115,6 +115,40 @@ describe('OwnPresence.setName', () => {
     await presence.setName('Fox');
     await tick(GAP);
     expect(writes(fake.calls)).toEqual([]);
+  });
+});
+
+describe('OwnPresence.setPicture', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('the row has the picture it starts with, then the new one; with none the field is left out', async () => {
+    const fake = fakeDatabase();
+    const presence = startPresence(fake.client, { uid: 'u1', name: 'Guest-1234', picture: 'a1' });
+    fake.emit(CONNECTED, true);
+    await tick();
+    expect(writes(fake.calls)).toContainEqual(['set', ROW, { ...onlineRow('Guest-1234'), i: 'a1' }]);
+    fake.calls.length = 0;
+    await presence.setPicture('b2');
+    expect(presence.picture).toBe('b2');
+    await tick(GAP);
+    await presence.setPicture(null);
+    await tick(GAP);
+    expect(writes(fake.calls)).toEqual([['set', ROW, { ...onlineRow('Guest-1234'), i: 'b2' }], ['set', ROW, onlineRow('Guest-1234')]]);
+  });
+
+  it('a name and a picture set together go out in one write; so do several pictures within a gap', async () => {
+    const fake = fakeDatabase();
+    const presence = startPresence(fake.client, { uid: 'u1', name: 'Guest-1234' });
+    fake.emit(CONNECTED, true);
+    await tick(GAP);
+    fake.calls.length = 0;
+    await Promise.all([presence.setName('Fox'), presence.setPicture('b2')]);
+    await tick();
+    expect(writes(fake.calls)).toEqual([['set', ROW, { ...onlineRow('Fox'), i: 'b2' }]]);
+    for (const picture of ['b3', 'b4', 'b5']) await presence.setPicture(picture);
+    await tick(GAP);
+    expect(writes(fake.calls).slice(1)).toEqual([['set', ROW, { ...onlineRow('Fox'), i: 'b5' }]]);
   });
 });
 

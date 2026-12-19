@@ -22,6 +22,7 @@ import {
   snapshotOf,
   user,
 } from './lobby-fakes';
+import { pictureOf } from '../../src/ui/portrait';
 
 const UNREACHABLE = 'Servers are full or unreachable. You can play Willow offline.';
 
@@ -105,7 +106,7 @@ describe('LobbyScreen: idle', () => {
     expect(mm.calls).toEqual([]);
   });
 
-  it('the name at the top opens the profile, and Leaderboard the board', () => {
+  it('the name at the top opens the profile (its page, in a lobby without the tab), and Leaderboard the board', () => {
     const { navigate } = setup();
     click('#btn-lobby-me');
     click('#btn-lobby-board');
@@ -129,10 +130,10 @@ describe('LobbyScreen: who is online', () => {
     expect(text('#lobby-players')).toBe('Loading players…');
   });
 
-  it('lists everyone, you first with "(you)", each with a status', () => {
+  it('lists everyone, you first with "(you)", each with a picture and a status', () => {
     const { online } = setup();
     online.emit(snapshotOf([
-      user('a1', 'Guest-1111', 'lobby'),
+      user('a1', 'Guest-1111', 'lobby', 'c4'),
       user('me1', 'Guest-1314', 'lobby'),
       user('b2', 'Guest-2222', 'queue'),
       user('c3', 'Guest-3333', 'match'),
@@ -152,6 +153,10 @@ describe('LobbyScreen: who is online', () => {
       ['Guest-4444', 'playing Willow'],
       ['Guest-5555', 'online'],
     ]);
+    const pictures = [...document.querySelectorAll<HTMLElement>('#lobby-players .picture')].map((node) => node.dataset.picture);
+    expect(pictures).toEqual([pictureOf('me1', null), 'c4', ...['b2', 'c3', 'd4', 'e5'].map((uid) => pictureOf(uid, null))]);
+    expect([...document.querySelectorAll('#lobby-players .lobby-player-dot')].map((dot) => dot.className.replace(/lobby-player-dot ?/, '')))
+      .toEqual(['st-lobby', 'st-lobby', 'st-queue', 'st-match', 'st-willow', '']);
     expect(document.querySelectorAll('.lobby-player-you')).toHaveLength(1);
     expect($('#lobby-players .is-me')?.dataset.uid).toBe('me1');
     expect($('#lobby-capped-note')?.hidden).toBe(true);
