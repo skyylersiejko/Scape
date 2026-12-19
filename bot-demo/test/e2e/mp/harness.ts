@@ -239,6 +239,21 @@ export async function lobbyPhase(page: Page): Promise<string | null> {
   return area ? area.getAttribute('data-phase') : null;
 }
 
+/**
+ * Brings a part of the lobby on screen as a player does: in a narrow window what isn't Play is behind
+ * the People tab, and parts that share one place have a switch (src/screens/lobby/layout.ts). Presses
+ * nothing when the part is there already. `go` presses as the player does (default: a click).
+ */
+export async function openLobbyPart(page: Page, part: 'play' | 'chat' | 'friends' | 'players', go: (selector: string) => Promise<void> = (selector) => press(page, selector)): Promise<void> {
+  const shown = (selector: string) => page.locator(selector).isVisible();
+  // A window that has just got another size: the lobby follows with the next frame.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  for (const tab of part === 'play' ? ['play'] : ['people', part]) {
+    if (await shown(`#lobby-section-${part}`)) return;
+    if (await shown(`#lobby-tab-${tab}`)) await go(`#lobby-tab-${tab}`);
+  }
+}
+
 /** A module of the page itself, imported by the URL the app uses (so the same instance). */
 export function pageModule<T>(page: Page, base: string, path: string, expression: string): Promise<T> {
   // A string, not a function: vitest rewrites import() inside functions of this file.

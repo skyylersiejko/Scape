@@ -22,7 +22,8 @@ import { becomeAccount } from './players.ts';
  *    from the Reports tab and closes the report. The account's lobby chat then says
  *    "You're muted until … (reason)" where its box was. The role taken away closes the tab.
  * 2. Staff in the lobby chat: Delete and Mute at each message, for an admin; the Switches, which
- *    ask first and leave their log entry; the Log; the admin role taken away.
+ *    ask first and leave their log entry; a piece of news, from the News tab to the lobby's banner
+ *    and away again; the Log; the admin role taken away.
  *
  * It takes screenshots of the tabs and the dialogs at 1280x800 and 390x844 into
  * test-results/mod/, each after a check of the layout.
@@ -40,6 +41,9 @@ Object.assign(CONFIG.limits, { chatDay: 50, mchatDay: 50, mchatOpenMs: 3_600_000
 /** Runs in every browser that takes it for markup. */
 const MARKUP = '<img src=x onerror="window.hit = 1"> <b>bold</b>';
 const INSULT = 'you play like a bot';
+/** What the News tab answers (net/mod.ts, MOD_TEXT). */
+const NEWS_SAVED = 'Saved. It is in the lobby of every player from its start on.';
+const NEWS_TAKEN = 'Taken down.';
 /** In the player's own zone; the browser may put a narrow space before AM. */
 const MUTED = /^You're muted until \d{2}:\d{2}\s[AP]M \(insults in a match\)$/;
 const SIZES = [{ width: 1280, height: 800 }, { width: 390, height: 844 }] as const;
@@ -123,7 +127,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`moderation in the browser
     await sleep(300); // an image that can't be loaded says so a little later
     expect(await page.evaluate(() => ({
       hit: (window as unknown as { hit?: number }).hit ?? null,
-      made: document.querySelectorAll('.mod-tab img, .mod-tab b, .mod-dialog img, .mod-dialog b, .chatlog img, .chatlog b').length,
+      made: document.querySelectorAll(['.mod-tab', '.mod-dialog', '.chatlog', '.lobby-news'].map((part) => `${part} img, ${part} b`).join()).length,
     }))).toEqual({ hit: null, made: 0 });
   }
   const rows = (page: Page, list: string) => page.locator(`#${list} > li`).count();
@@ -282,9 +286,36 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`moderation in the browser
       expect(await text(page, '#mod-switch-ranked .mod-switch-now')).toBe('Now: Off');
       await shots(page, 'switches', '#mod-switches');
 
+      // A piece of news: written here, it is in the lobby at once, leads where it says, and can be taken down.
+      await openTab(page, 'mod-news');
+      const piece = '#mod-news-n0';
+      await page.fill(`${piece}-title`, 'Season 1 has begun');
+      await page.fill(`${piece}-text`, MARKUP);
+      await page.selectOption(`${piece}-go`, 'leaderboard');
+      await shots(page, 'news', '#mod-news');
+      await press(page, '#btn-mod-news-n0-save');
+      await until('the piece saved', () => text(page, `${piece}-note`), (now) => now === NEWS_SAVED);
+      expect(await ns.rest('config/news/n0')).toMatchObject({ t: 'Season 1 has begun', b: MARKUP, go: 'leaderboard' });
+      await page.evaluate(() => { location.hash = '#/lobby'; });
+      const onBanner = (part: string) => text(page, `.lobby-news-item.is-on ${part}`).catch(() => '');
+      await until('the piece in the lobby', () => onBanner('.lobby-news-title'), (now) => now === 'Season 1 has begun', 30_000);
+      expect(await onBanner('.lobby-news-text')).toBe(MARKUP);
+      await onlyText(page);
+      await page.screenshot({ path: join(resultsDir('mod'), 'lobby-news-1280x800.png'), animations: 'disabled' });
+      await press(page, '.lobby-news-item.is-on button');
+      await page.waitForSelector('#leaderboard-screen');
+      await page.evaluate(() => { location.hash = '#/admin'; });
+      await openTab(page, 'mod-news');
+      await press(page, '#btn-mod-news-n0-take');
+      await until('the piece taken down', () => text(page, `${piece}-note`), (now) => now === NEWS_TAKEN);
+      await page.evaluate(() => { location.hash = '#/lobby'; });
+      await until('the lobby', () => text(page, '#lobby-connection').catch(() => ''), (now) => now === 'Connected', 30_000);
+      expect(await page.locator('#lobby-news').isVisible()).toBe(false);
+      await page.evaluate(() => { location.hash = '#/admin'; });
+
       await openTab(page, 'mod-log');
-      await until('three entries', () => rows(page, 'mod-log-list'), (n) => n === 3);
-      expect(await page.$$eval('#mod-log-list > li', (items) => items.map((item) => item.getAttribute('data-act')))).toEqual(['flag', 'mute', 'del']);
+      await until('five entries', () => rows(page, 'mod-log-list'), (n) => n === 5);
+      expect(await page.$$eval('#mod-log-list > li', (items) => items.map((item) => item.getAttribute('data-act')))).toEqual(['news', 'news', 'flag', 'mute', 'del']);
       await shots(page, 'log', '#mod-log');
       await onlyText(page);
 

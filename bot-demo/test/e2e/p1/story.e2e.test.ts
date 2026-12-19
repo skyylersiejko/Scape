@@ -74,7 +74,7 @@ describe.skipIf(!ENABLED)(`the long story (${PROJECT})`, () => {
       for (const p of [ann, bob]) {
         expect(await rankedButton(p.page)).toBe('Create an account to play ranked');
         expect(await read(p.page, '#btn-lobby-chat-gate')).toBe('Create an account to chat');
-        expect(await visible(p.page, '#lobby-sp')).toBe(false);
+        expect(await visible(p.page, '#lobby-sp-pill')).toBe(false);
         expect(await staffPanelShown(p.page), `${p.name} is not staff`).toBe(false);
       }
       shots.lobbyGuest = await shot(ann.page, 'story-02-lobby-guest');
@@ -191,7 +191,7 @@ describe.skipIf(!ENABLED)(`the long story (${PROJECT})`, () => {
         expect(await staffPanelShown(p.page), `${p.name} is not staff`).toBe(false);
       }
       for (const p of [ann, bob]) {
-        await pressAs(p, '#lobby-profile-link');
+        await pressAs(p, '#btn-lobby-me');
         const won = p === one.winner;
         const other = p === ann ? 'Bob' : 'Ann';
         const rows = await until(`${p.name}'s history`, () => games(p.page), (now) => now.length === 1);
@@ -224,7 +224,7 @@ describe.skipIf(!ENABLED)(`the long story (${PROJECT})`, () => {
       const guest = await signOut(bob);
       expect(guest).not.toBe(bobUid);
       expect(await rankedButton(bob.page)).toBe('Create an account to play ranked');
-      expect(await visible(bob.page, '#lobby-sp')).toBe(false);
+      expect(await visible(bob.page, '#lobby-sp-pill')).toBe(false);
       await bob.page.close();
       await ann.page.evaluate(() => { location.hash = '#/lobby'; });
       await inLobby(ann.page, 'Ann');

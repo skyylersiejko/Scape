@@ -23,7 +23,7 @@ import type { Device } from '../mobile/devices.ts';
 import { devicePlayer } from '../mobile/players.ts';
 import { PROBE_SCRIPT, decideOnline, finalBlowShown, snapshot, stateKey } from '../mp/duel.ts';
 import {
-  AUTH_USER_KEY, Namespace, lobbyPhase, matchRoute, matchView, press, projectFromEnv, reopen, sleep, suiteEnabled, text, until,
+  AUTH_USER_KEY, Namespace, lobbyPhase, matchRoute, matchView, openLobbyPart, press, projectFromEnv, reopen, sleep, suiteEnabled, text, until,
   type Player,
 } from '../mp/harness.ts';
 import { rebuild } from '../mp/replay.ts';
@@ -169,10 +169,9 @@ export async function pressAs(player: Player, selector: string): Promise<void> {
   else await press(player.page, selector);
 }
 
-/** On a narrow lobby (tabs below 900 px), the tab that holds `tab`'s panels; nothing on a wide one. */
-export async function lobbyTab(player: Player, tab: 'play' | 'players' | 'chat' | 'friends'): Promise<void> {
-  if (await visible(player.page, `#lobby-tab-${tab}`)) await pressAs(player, `#lobby-tab-${tab}`);
-}
+/** Brings a part of the lobby on screen, where the window is too small for all of them. */
+export const lobbyTab = (player: Player, part: 'play' | 'players' | 'chat' | 'friends'): Promise<void> =>
+  openLobbyPart(player.page, part, (selector) => pressAs(player, selector));
 
 /** Opens the app again in a new tab of the same browser (same storage, so the same player). */
 export async function newTab(player: Player, label = `${player.name}#${player.captures.length + 1}`): Promise<{ page: Page; console: ConsoleCapture }> {
@@ -215,10 +214,10 @@ export const rankedCard = (page: Page): Promise<string[]> => page.$$eval(
 export const panelSays = (page: Page, button: string, ms = 30_000) =>
   until(`the Ranked button "${button}"`, () => rankedButton(page), (now) => now === button, ms);
 
-/** Whether the lobby's Staff panel is on screen. */
+/** Whether the lobby's box for the staff is on screen. */
 export const staffPanelShown = (page: Page): Promise<boolean> =>
   page.evaluate(() => {
-    const panel = document.querySelector<HTMLElement>('.staff-panel');
+    const panel = document.getElementById('lobby-staff');
     return panel !== null && !panel.hidden && panel.getClientRects().length > 0;
   }).catch(() => false);
 

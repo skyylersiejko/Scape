@@ -244,7 +244,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
       await openLobby(me, url);
 
       // A guest: no pill, and the own profile is the way to an account.
-      expect(await page.locator('#lobby-sp').isHidden()).toBe(true);
+      for (const part of ['#lobby-sp-pill', '#lobby-first-win']) expect(await page.locator(part).isHidden(), part).toBe(true);
       await page.evaluate(() => { location.hash = '#/profile'; });
       await until('the guest\'s profile', () => view(page), (now) => now === 'guest', 30_000);
       expect([await text(page, '#pf-label'), await text(page, '#pf-name'), await text(page, '#pf-nudge-text'), await text(page, '#btn-profile-account')]).toEqual([
@@ -291,20 +291,20 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
 
       // The pill: the account's SP, with one listener on its own wallet; then a ranked win, at once.
       await until('the pill', () => text(page, '#lobby-sp-pill'), (now2) => now2 === '160 SP', 30_000);
-      expect([await text(page, '#lobby-sp-bonus'), await text(page, '#lobby-profile-link')]).toEqual(['First win today: +30', 'Your profile']);
+      expect([await text(page, '#lobby-sp-bonus'), await page.locator('#lobby-first-win').isVisible()]).toEqual(['First win today: +30 SP', true]);
       expect(listens(frames, 0, /^\/?wallet\//).paths).toEqual([`/${walletPath(me.uid)}`]);
       bytes['the pill: its listener and the first answer'] = listens(frames, 0, /^\/?wallet\//);
-      await shots(page, 'pill', '#lobby-sp');
+      await shots(page, 'first-win', '#lobby-first-win');
       const win = frames.length;
       await ns.rest(walletPath(me.uid), 'PUT', JSON.stringify({ sp: 200, fw: today, m: FIRST_KEY }));
       await until('the pill after a win', () => text(page, '#lobby-sp-pill'), (now2) => now2 === '200 SP');
       expect(await text(page, '#lobby-sp-bonus')).toBe('Bonus collected, back at 12:00 AM tomorrow'); // the browser runs in UTC
       bytes['the pill: a ranked win'] = listens(frames, win, /^\/?wallet\//);
-      await shots(page, 'pill-collected', '#lobby-sp');
+      await shots(page, 'first-win-collected', '#lobby-first-win');
 
-      // Its link: the own profile, read once with single gets, and nothing to listen to.
+      // The name in the bar: the own profile, read once with single gets, and nothing to listen to.
       const own = frames.length;
-      await press(page, '#lobby-profile-link');
+      await press(page, '#btn-lobby-me');
       await until('the own profile route', () => hash(page), (now2) => now2 === '#/profile');
       await shownView(page, me.uid);
       expect([await text(page, '#pf-label'), await text(page, '#pf-name'), await text(page, '#pf-seen')]).toEqual(['Your profile', 'Rowan', 'Online now, in the lobby']);

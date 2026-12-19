@@ -5,7 +5,7 @@ import { deleteUsers } from '../../net/account-emulator.ts';
 import { launchChrome } from '../lib/browser.ts';
 import { KNOWN_PREEXISTING, assertNoUnexpectedConsole, type AllowRule } from '../lib/console.ts';
 import {
-  Namespace, matchView, meetInLobby, openLobby, pageModule, pickAncients, press, projectFromEnv, sleep, suiteEnabled, text,
+  Namespace, matchView, meetInLobby, openLobby, openLobbyPart, pageModule, pickAncients, press, projectFromEnv, sleep, suiteEnabled, text,
   until, views, type Player,
 } from '../mp/harness.ts';
 import { DEVICES, look as lookAt, type Device, type Exception } from './devices.ts';
@@ -13,7 +13,7 @@ import { becomeAccount, devicePlayer } from './players.ts';
 
 /**
  * Phones and tablets, online (scenario E12 of PLAN §7.4; retention §6.1): the lobby with its tabs,
- * its bottom bar and Me, and the screens it opens (profile, leaderboard, account, friends, admin);
+ * at the foot of the screen on a phone, and the screens it opens (profile, leaderboard, account, friends, admin);
  * an account's lobby with a friend and a private thread; and a match between a phone and a tablet:
  * the connecting panel, the picker and its chat, the board with the match's own items (auto-pass,
  * the opponent's status, the turn window's notice, the connection, the result) and its chat. Each
@@ -59,8 +59,9 @@ const NOT_A_PLAYER: AllowRule = {
 const byName = (name: string) => DEVICES.find((d) => d.name === name)!;
 const PHONES = ['phone-390x844', 'phone-844x390', 'phone-360x800'].map(byName);
 const TABLETS = ['tablet-768x1024', 'tablet-1024x768', 'tablet-1180x820'].map(byName);
-const narrow = (d: Device) => d.width < 900;
-const bar = (d: Device) => d.width < 600;
+/** The lobby's shape there (src/screens/lobby/layout.ts), and whether its tabs are at the foot of the screen. */
+const layoutOn = (d: Device) => (d.width > 1080 ? 'wide' : d.width > 820 ? 'medium' : 'narrow');
+const tabsAtFoot = (d: Device) => d.width < 600;
 
 describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`mobile online (E12, ${PROJECT})`, () => {
   const url = inject('e2eBaseURL');
@@ -89,16 +90,16 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`mobile online (E12, ${PRO
     await page.goto(`${url}${hash}`);
     await page.waitForSelector(ready, { state: 'attached', timeout: 30_000 });
   };
-  /** The lobby's tab as a finger takes it, and what is on screen then. */
-  async function tab(player: Player, which: string): Promise<void> {
-    await player.page.tap(`#lobby-tab-${which}`);
-    await until(`${player.name} on the ${which} tab`, () => player.page.evaluate(() => document.getElementById('lobby-screen')?.dataset.tab), (t) => t === which);
+  /** A part of the lobby on screen, with a finger where it takes one. */
+  async function part(player: Player, which: 'play' | 'players' | 'chat' | 'friends'): Promise<void> {
+    await openLobbyPart(player.page, which, (selector) => player.page.tap(selector));
+    expect(await visible(player.page, `#lobby-section-${which}`), `${which} on ${player.name}'s screen`).toBe(true);
   }
   /** One player at several sizes of the same kind of device (phones, or tablets), a look at each. */
-  async function looks(player: Player, screen: string, devices: readonly Device[], prepare?: (d: Device) => Promise<void>): Promise<void> {
+  async function looks(player: Player, screen: string, devices: readonly Device[], prepare?: () => Promise<void>): Promise<void> {
     for (const device of devices) {
       await player.page.setViewportSize({ width: device.width, height: device.height });
-      await prepare?.(device);
+      await prepare?.();
       await look(player.page, screen, device);
     }
   }
@@ -111,44 +112,37 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`mobile online (E12, ${PRO
     }
   }
 
-  it('the lobby as a guest on six devices: tabs, the bottom bar and Me, and the screens it opens', async () => {
+  it('the lobby as a guest on six devices: every part of it, and the screens it opens', async () => {
     for (const device of DEVICES) {
       const player = await devicePlayer(browser, device, `guest-${device.name}`, uids);
       await closeAll([player], async () => {
         const { page } = player;
         await openLobby(player, url);
-        const layout = await page.evaluate(() => document.getElementById('lobby-screen')?.dataset.layout);
-        expect(layout, device.name).toBe(narrow(device) ? 'tabs' : 'wide');
-        expect(await visible(page, '.lobby-tabs'), 'the tabs').toBe(narrow(device));
-        expect(await visible(page, '#btn-lobby-me'), 'Me in the bottom bar').toBe(bar(device));
-        if (bar(device)) {
+        const layout = layoutOn(device);
+        expect(await page.evaluate(() => document.getElementById('lobby-screen')?.dataset.layout), device.name).toBe(layout);
+        expect(await visible(page, '#lobby-tab-people'), 'the People tab').toBe(layout === 'narrow');
+        if (tabsAtFoot(device)) {
           const tabs = (await page.locator('.lobby-tabs').boundingBox())!;
-          expect(tabs.y + tabs.height, 'the bar at the foot of the screen').toBeGreaterThan(device.height - 2);
+          expect(tabs.y + tabs.height, 'the tabs at the foot of the screen').toBeGreaterThan(device.height - 2);
         }
-        // Play comes first: the account, Ranked and its leaderboard link, Play Online.
-        for (const id of ['#btn-lobby-play', '#lobby-ranked-card', '#lobby-ranked-board', '#btn-lobby-account']) {
+        // Play comes first: the ways to play, the player's rating and account; the leaderboard and the profile in the bar.
+        for (const id of ['#btn-lobby-play', '#lobby-ranked-card', '#btn-lobby-account', '#btn-lobby-board', '#btn-lobby-me']) {
           expect(await visible(page, id), `${id} on Play`).toBe(true);
         }
         await look(page, 'lobby-play', device);
-        if (narrow(device)) {
-          for (const which of ['players', 'chat', 'friends']) {
-            await tab(player, which);
-            expect(await visible(page, '#btn-lobby-play'), `Play Online off the ${which} tab`).toBe(false);
-            await look(page, `lobby-${which}`, device);
-          }
-          await tab(player, 'play');
-        } else {
-          for (const id of ['#lobby-players', '#lobby-chat', '#lobby-friends']) expect(await visible(page, id), id).toBe(true);
+        for (const which of ['players', 'chat', 'friends'] as const) {
+          await part(player, which);
+          expect(await visible(page, '#btn-lobby-play'), `Play Online beside ${which}`).toBe(layout !== 'narrow');
+          await look(page, `lobby-${which}`, device);
         }
-        if (bar(device)) {
-          await page.tap('#btn-lobby-me');
-          await until('my profile', () => page.evaluate(() => location.hash), (h) => h === '#/profile');
-          await page.waitForSelector('#profile-screen');
-          await look(page, 'profile', device);
-        }
-        await go(page, '#/lobby', '#lobby-ranked-board');
+        await part(player, 'play');
+        await page.tap('#btn-lobby-me');
+        await until('my profile', () => page.evaluate(() => location.hash), (h) => h === '#/profile');
+        await page.waitForSelector('#profile-screen');
+        await look(page, 'profile', device);
+        await go(page, '#/lobby', '#btn-lobby-board');
         await until('connected', () => text(page, '#lobby-connection'), (t) => t === 'Connected', 30_000);
-        await page.tap('#lobby-ranked-board');
+        await page.tap('#btn-lobby-board');
         await page.waitForSelector('#leaderboard-screen');
         await look(page, 'leaderboard', device);
         await go(page, '#/account', '#account-screen');
@@ -175,19 +169,18 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`mobile online (E12, ${PRO
       await openLobby(juno, url);
       await becomeAccount(wren, 'Wren');
       await becomeAccount(juno, 'Juno');
-      for (const p of [wren, juno]) await tab(p, 'chat');
-      await looks(wren, 'lobby-chat-account', PHONES);
-      await looks(juno, 'lobby-chat-account', TABLETS, async (d) => { if (narrow(d)) await tab(juno, 'chat'); });
+      await looks(wren, 'lobby-chat-account', PHONES, () => part(wren, 'chat'));
+      await looks(juno, 'lobby-chat-account', TABLETS, () => part(juno, 'chat'));
 
       await wren.page.setViewportSize({ width: 390, height: 844 });
-      await tab(wren, 'friends');
+      await part(wren, 'friends');
       await wren.page.fill('#lobby-friends-add-input', 'juno');
       await wren.page.press('#lobby-friends-add-input', 'Enter');
       await until('the request sent', () => text(wren.page, '#lobby-friends-add-note'), (t) => t === 'Friend request sent to Juno');
       await juno.page.setViewportSize({ width: 768, height: 1024 });
-      await tab(juno, 'friends');
+      await part(juno, 'friends');
       await juno.page.waitForSelector('#lobby-friends-requests [data-action="accept"]');
-      await looks(juno, 'lobby-friends-request', TABLETS, async (d) => { if (narrow(d)) await tab(juno, 'friends'); });
+      await looks(juno, 'lobby-friends-request', TABLETS, () => part(juno, 'friends'));
       await press(juno.page, '#lobby-friends-requests [data-action="accept"]');
       await until('friends', () => text(wren.page, '#lobby-friends-list .friends-name'), (t) => t === 'Juno');
       await looks(wren, 'lobby-friends-account', PHONES);

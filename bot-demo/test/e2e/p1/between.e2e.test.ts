@@ -545,7 +545,7 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
       found[name] = await misfits(page, root, [LONG]);
       shots[name] = await shot(page, `between-b7-${name}`);
     };
-    /** The leaderboard, the profile and the lobby (its Players and Chat tabs where it has tabs) of `p`, who played Wil. */
+    /** The leaderboard, the profile and the lobby (who is online and the chat, one after the other where they share a place) of `p`, who played Wil. */
     const looksAround = async (p: Player, tag: string) => {
       await p.page.evaluate(() => { location.hash = '#/leaderboard'; });
       // The board has the other cases' players too: wait for these two.
@@ -556,7 +556,7 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
       await look(`profile-${tag}`, p.page);
       await p.page.evaluate(() => { location.hash = '#/lobby'; });
       await inLobby(p.page);
-      if (!(await visible(p.page, '#lobby-tab-players'))) return look(`lobby-${tag}`, p.page, '#lobby-screen');
+      if (await visible(p.page, '#lobby-section-players') && await visible(p.page, '#lobby-section-chat')) return look(`lobby-${tag}`, p.page, '#lobby-screen');
       for (const tab of ['players', 'chat'] as const) {
         await lobbyTab(p, tab);
         await look(`lobby-${tab}-${tag}`, p.page, '#lobby-screen');

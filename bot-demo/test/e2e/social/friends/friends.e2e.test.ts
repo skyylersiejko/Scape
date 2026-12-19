@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'v
 import { deleteUsers } from '../../../net/account-emulator.ts';
 import { launchChrome } from '../../lib/browser.ts';
 import { KNOWN_PREEXISTING, assertNoUnexpectedConsole, type AllowRule, type ConsoleCapture } from '../../lib/console.ts';
-import { Namespace, openLobby, press, projectFromEnv, sleep, suiteEnabled, text, until, withPlayers, type Player } from '../../mp/harness.ts';
+import { Namespace, openLobby, openLobbyPart, press, projectFromEnv, sleep, suiteEnabled, text, until, withPlayers, type Player } from '../../mp/harness.ts';
 import { becomeAccount } from '../chat/players.ts';
 
 /**
@@ -89,8 +89,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`friends in the browser ($
   async function look(page: Page, name: string, inSight: string): Promise<void> {
     for (const size of SIZES) {
       await page.setViewportSize(size);
-      // Below 900 px the lobby shows one tab at a time: its Friends tab, as a player takes it.
-      if (size.width < 900 && await page.locator('#lobby-tab-friends').count() > 0) await page.click('#lobby-tab-friends');
+      if (await page.locator('#lobby-screen').count() > 0) await openLobbyPart(page, 'friends');
       await page.locator(inSight).scrollIntoViewIfNeeded();
       await sleep(250);
       const box = await page.locator(inSight).boundingBox();
