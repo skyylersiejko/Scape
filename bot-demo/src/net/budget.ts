@@ -76,8 +76,11 @@ export function onResting(listener: (resting: boolean) => void): () => void {
 export interface SignedIn {
   readonly client: FirebaseClient;
   readonly uid: string;
-  /** This page can't play any more: take the player out of the queue. */
-  readonly cancelSearch: () => void;
+  /**
+   * This page can't play any more (too old), or another tab has taken over: take the player out of
+   * the queue. Resolves once the server has removed the entry.
+   */
+  readonly cancelSearch: () => Promise<void> | void;
   /** Another tab goes on as this player: stop the search here and take its banner down. */
   readonly leave: () => void;
 }
@@ -249,7 +252,7 @@ export function createOnlinePage(options: OnlinePageOptions): OnlinePage {
 
   function draw(now: number): void {
     const kind = routes === 0 ? null : kindAt(now);
-    if (kind === 'outdated' && cover.kind !== kind) session?.cancelSearch(); // it must not open a match under this
+    if (kind === 'outdated' && cover.kind !== kind) void session?.cancelSearch(); // it must not open a match under this
     cover.show(kind, kind === null ? null : wordsOf(kind, engine, retrying));
   }
 
@@ -345,7 +348,7 @@ export function createOnlinePage(options: OnlinePageOptions): OnlinePage {
     },
     async opened(signedIn) {
       session = signedIn;
-      const { client, uid, leave } = signedIn;
+      const { client, uid, leave, cancelSearch } = signedIn;
       // The tab the player signs in or out with stays the online one through the load that follows.
       beforePlayerReload(client, () => guard?.keep());
       ownPresence(client)?.onConnectionChange((on) => {
@@ -357,7 +360,9 @@ export function createOnlinePage(options: OnlinePageOptions): OnlinePage {
         engine = config.engine;
         look();
       });
-      await guard?.opened({ client, uid, leave, openMatch: (mid) => navigate({ name: 'match', mid }, { replace: true }) });
+      // A takeover ends the search here at once (tabLock.ts lost()), and the tab that took over
+      // opens a match it made just before.
+      await guard?.opened({ client, uid, leave, cancelSearch, openMatch: (mid) => navigate({ name: 'match', mid }, { replace: true }) });
     },
   };
 }

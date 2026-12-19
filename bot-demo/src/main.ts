@@ -441,7 +441,7 @@ function openOnlineSession(): Promise<OnlineSession> {
         if (!event.persisted) endOnlineSession(session);
       });
       // A tab that took over from another one opens that tab's running match before it goes on.
-      await online.opened({ client, uid: me.uid, cancelSearch: () => void mm.cancel(), leave: () => endOnlineSession(session) });
+      await online.opened({ client, uid: me.uid, cancelSearch: () => mm.cancel(), leave: () => endOnlineSession(session) });
       return session;
     })();
     sessionPromise = pending;
