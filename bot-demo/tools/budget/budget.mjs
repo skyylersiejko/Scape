@@ -41,8 +41,8 @@ export const ASSUMPTIONS = Object.freeze({
   listWatchers: 0.5,
   /** Presence changes each player makes in an hour (lobby, queue, match, back). */
   presenceChangesPerHour: 8,
-  /** Rows the lobby's list holds at most: 200 today (LOBBY_QUERY_MAX), 50 with the mobile lever (PLAN §6.2). */
-  listCap: 200,
+  /** Rows the lobby's list asks for at most (src/screens/LobbyScreen.ts LOBBY_LIST_LIMIT). */
+  listCap: 50,
   /**
    * Rows the matchmaker's own read of that list holds at most (src/net/presence.ts ONLINE_QUERY_LIMIT).
    * Each match has one search, and each search reads the list again beside the lobby's. What the
@@ -71,23 +71,24 @@ export const ASSUMPTIONS = Object.freeze({
   peakOverAverage: 2.5,
 });
 
-/** Payload bytes other reports measured the same way (Chrome, the emulator's WebSocket frames), and their frames. */
+/**
+ * Payload bytes that the features' own browser suites count the same way (Chrome, the emulator's WebSocket
+ * frames), and their frames: only what comes in, uploads are free. Counted again on 19 Dec 2026.
+ */
 export const CITED = Object.freeze({
-  /** reports/leaderboard.md, "Bytes per view": the board with 100 rows, 3,518 in (3,597 with the request); 16-letter names: about 4.4 KB. */
-  leaderboardView: Object.freeze({ bytes: 3_518, frames: 1 }),
-  /** reports/profile-sp.md, "Bytes per view": another player's profile with 20 games, about 3 KB (own: 2,813; within a minute: 0). */
-  profileView: Object.freeze({ bytes: 3_000, frames: 3 }),
-  /** reports/friends.md, "Bytes, with 20 friends online": the friends panel's share of a lobby entry. */
-  friendsEntry20: Object.freeze({ bytes: 8_624, frames: 44 }),
-  /** reports/friends.md: a friend's message while the thread is closed (the head). */
+  /** The leaderboard suite (test-results/leaderboard/bytes.json): the board with 100 rows; with 16-letter names about 4.4 KB. */
+  leaderboardView: Object.freeze({ bytes: 3_519, frames: 1 }),
+  /** The profile suite (test-results/profile/bytes.json): another player's profile, with 20 games as in the own one (which is 2,119). */
+  profileView: Object.freeze({ bytes: 2_644, frames: 5 }),
+  /** The friends suite (friends-bytes.json, "entry"): the friends panel's share of a lobby entry with 20 friends online. */
+  friendsEntry20: Object.freeze({ bytes: 4_049, frames: 50 }),
+  /** The same suite: a friend's message while the thread is closed (the head). */
   dmHead: Object.freeze({ bytes: 165, frames: 1 }),
-  /** reports/chat.md, "Bytes": a match message for the opponent. */
+  /** The chat suite: a match message for the opponent. */
   matchChatMessage: Object.freeze({ bytes: 252, frames: 1 }),
-  /** reports/profile-sp.md: the SP panel after a ranked win. */
-  spWin: Object.freeze({ bytes: 124, frames: 1 }),
 });
 
-/** Until the probe measures it: a ranked result for one player (the SP panel, the rating and the result's rows). */
+/** For a run of the probe without its ranked part: a ranked result for one player (the SP, the rating and the result's rows). */
 export const RANKED_ESTIMATE = Object.freeze({ bytes: 124 + 2 * 300, frames: 3, status: 'to measure' });
 /** Stored bytes of one in-match chat message (prune's estimate), for the storage table. */
 export const STORED_MATCH_CHAT_MESSAGE = 120;
@@ -209,15 +210,17 @@ function searchSummary(s) {
 
 /**
  * A ranked result from the probe: what each player downloads from the concede until the apply
- * has settled (the winner's ok carries the apply), and the claimer's download when no ok came
- * and it applied after the dispute window.
+ * has settled (the winner's ok carries the apply), also while a Saturday Cup is on, and the
+ * claimer's download when no ok came and it applied after the dispute window.
  * @param {any} k
  */
 function rankedSummary(k) {
   const ok = k.okWithApply ?? {};
+  const cup = k.inACup ?? {};
   return {
     perPlayer: Math.round(avg([ok.winnerWire?.in ?? 0, ok.loserWire?.in ?? 0])),
     okWithApply: { winner: ok.winnerWire?.in ?? 0, loser: ok.loserWire?.in ?? 0, winnerPayload: ok.winner?.total?.in ?? 0, loserPayload: ok.loser?.total?.in ?? 0 },
+    inACup: { winner: cup.winnerWire?.in ?? 0, loser: cup.loserWire?.in ?? 0 },
     afterWindow: {
       claimer: k.afterWindow?.claimerWire?.in ?? 0,
       claimerPayload: k.afterWindow?.claimer?.total?.in ?? 0,

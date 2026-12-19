@@ -220,11 +220,12 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`friends in the browser ($
         ['presence rows', /^presence\/[^/]+(\/|$)/],
       ];
       const sum = (from: number) => {
-        const out: Record<string, { in: number; out: number }> = {};
+        const out: Record<string, { in: number; out: number; framesIn: number }> = {};
         for (const frame of frames.slice(from)) {
           const kind = KINDS.find(([, re]) => re.test(frame.path))?.[0] ?? 'the rest of the page';
-          out[kind] ??= { in: 0, out: 0 };
+          out[kind] ??= { in: 0, out: 0, framesIn: 0 };
           out[kind][frame.dir] += frame.bytes;
+          if (frame.dir === 'in') out[kind].framesIn += 1; // only downloads are billed (tools/budget/budget.mjs)
         }
         return out;
       };
