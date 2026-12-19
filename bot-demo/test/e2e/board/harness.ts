@@ -14,6 +14,8 @@
 //   charge   the attackers step with eight attackers picked
 //   block    the opponent attacks with three; one is blocked, a second blocker is selected
 //   answer   the opponent's turn: their card and the player's answer on the stack, the player's priority
+//   cancel   the same with three cards: their Ignite, the player's Cancel for it, their Cancel for that one; the
+//            player holds a second Cancel, which now has two cards to choose from
 //   bare     the first turn: nothing in play, no Ancient left
 //
 // window.__board: ready, and the screen's state.
@@ -123,8 +125,9 @@ function state(): GameState {
       return { ...withPlayer(withPlayer(s, them, (p) => ({ ...p, attackers })), me, (p) => ({ ...p, blockers: { [blocker]: attackers[0] } })),
         currentTurn: them, priorityPlayer: me, phase: 'combat', combatStep: 'blocks' };
     }
-    case 'answer': {
-      let s: GameState = { ...game(PLAY, THEIRS), currentTurn: them, priorityPlayer: them };
+    case 'answer': case 'cancel': {
+      const cancels = scene === 'cancel';
+      let s: GameState = { ...game(cancels ? { ...PLAY, hand: ['cancel', 'cancel', ...HAND] } : PLAY, THEIRS), currentTurn: them, priorityPlayer: them };
       const play = (by: string, defId: string, target: string) => {
         const card = getPlayerState(s, by).hand.find((c) => c.defId === defId)!;
         const r = applyAction(s, by, { t: 'playCard', cardId: card.id, target }, { now: Date.now(), online: !local });
@@ -132,6 +135,11 @@ function state(): GameState {
         s = r.state;
       };
       play(them, 'ignite', ids(s, me, ['merfolk'])[0]);
+      if (cancels) {
+        play(me, 'cancel', s.stack.at(-1)!.id);
+        play(them, 'cancel', s.stack.at(-1)!.id);
+        return s;
+      }
       play(me, 'ignite', 'opponent');
       const pass = applyAction(s, them, { t: 'passPriority' }, { now: Date.now(), online: !local });
       if (!pass.ok) throw new Error(`board harness: ${pass.reason}`);

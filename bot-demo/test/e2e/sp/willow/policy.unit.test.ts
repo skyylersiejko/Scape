@@ -77,6 +77,11 @@ describe('the scripted player', () => {
     expect(decide(picker, mem)[0].selector).toBe(`#target-overlay .btn-target[data-target="${mid.id}"]`);
   });
 
+  it('asked which card its Cancel takes, it takes the top one', () => {
+    const picker = view({ overlays: { ...noOverlays, target: [{ target: 's3', text: "3 · Willow's Cancel" }, { target: 's2', text: '2 · your Cancel' }, { target: 's1', text: "1 · Willow's Spike" }] } });
+    expect(decide(picker, newTurnMemory())[0].selector).toBe('#target-overlay .btn-target[data-target="s3"]');
+  });
+
   it("does not answer Willow's stack before the game asks (no action-bar Pass button yet)", () => {
     const stack = [{ card: 'Spike', owner: 'bot' as const, target: 'your Pondus', top: true }];
     const early = view({ turn: 'bot', stack, buttons: btn('btn-pass-in-stack'), hand: [inHand('Cancel', 'spell', 3)] });

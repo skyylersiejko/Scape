@@ -76,7 +76,7 @@ export interface OverlayViews {
   turnPopup: { title: string } | null;
   win: { result: 'victory' | 'defeat' | 'unknown'; title: string; text: string } | null;
   damageChoice: { additive: number | null; multiplicative: number | null } | null;
-  /** Ignite/Spike target picker (#target-overlay). */
+  /** The target picker (#target-overlay): of Ignite and Spike, and of a Cancel with several cards to take, the top one first. */
   target: Array<{ target: string; text: string }> | null;
   /** Grow's "Choose New Ancient" (#ancient-choice-overlay). */
   ancientChoice: Array<{ def: string; name: string }> | null;
