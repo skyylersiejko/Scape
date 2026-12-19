@@ -2,15 +2,15 @@ import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { createServer } from 'vite';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
-import { LIMITS, PROTOCOL_VERSION } from '../../../src/net/contract.ts';
+import { LIMITS, PROTOCOL_VERSION, activePath, queueEntryPath } from '../../../src/net/contract.ts';
 import { resultsDir } from '../lib/artifacts.ts';
 import { launchChrome } from '../lib/browser.ts';
 import type { AllowRule } from '../lib/console.ts';
 import { BOT_DEMO_DIR, E2E_DIST_DIR, VITE_CONFIG_FILE } from '../lib/paths.ts';
 import { waitForHttpOk } from '../lib/server.ts';
 import {
-  DB_HOST, Namespace, assertConsole, matchRoute, matchView, openLobby, pageModule, press, projectFromEnv, reopen, sleep, startMatch,
-  suiteEnabled, text, until, views, withPlayers, type Player,
+  DB_HOST, Namespace, assertConsole, lobbyPhase, matchRoute, matchView, openLobby, pageModule, press, projectFromEnv, reopen, sleep,
+  startMatch, suiteEnabled, text, until, views, withPlayers, type Player,
 } from '../mp/harness.ts';
 import { isPatched, patchMainPlugin } from './main-patch.ts';
 
@@ -28,6 +28,9 @@ import { isPatched, patchMainPlugin } from './main-patch.ts';
  *    notice in its place.)
  * 4. The lobby says when the servers are out of reach, when its place on them was given back
  *    because nobody was there, and when the page is too old for them.
+ * 5. A player who searches in one tab takes over in another, on the lobby or on the leaderboard:
+ *    the first tab ends its search at once, while it is still online (it hears of the new tab's
+ *    arrival 6 s late here), so nobody is paired with a search that no tab would open.
  * Each state is photographed at 1280x800 and 390x844 into test-results/reconnect/.
  *
  * main.ts gets the page's guard (src/net/budget.ts) from the integrator. Until then this suite
@@ -73,6 +76,28 @@ const CLOCK_AHEAD = `(() => {
   let ahead = 0;
   Date.now = () => now() + ahead;
   window.__ahead = (ms) => { ahead += ms; };
+})()`;
+/**
+ * tabLock.ts's "arrived" reaches this page HOLD_MS late, so that it stays online that long after the
+ * new tab has arrived: the window in which its search used to pair (review client C1). The times it
+ * was heard at are in window.__heldArrived.
+ */
+const HOLD_MS = 6_000;
+const HOLD_ARRIVED = `(() => {
+  const Original = window.BroadcastChannel;
+  if (!Original) return;
+  window.__heldArrived = [];
+  window.BroadcastChannel = class extends Original {
+    addEventListener(type, listener, options) {
+      if (type !== 'message' || typeof listener !== 'function') return super.addEventListener(type, listener, options);
+      return super.addEventListener(type, (event) => {
+        if (event.data && event.data.t === 'arrived') {
+          window.__heldArrived.push(Date.now());
+          setTimeout(() => listener.call(this, event), ${HOLD_MS});
+        } else listener.call(this, event);
+      }, options);
+    }
+  };
 })()`;
 /** The page thinks that it runs on an iPhone. */
 const IPHONE = `Object.defineProperty(Navigator.prototype, 'userAgent', {
@@ -364,4 +389,52 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`reconnecting in real brow
       await until('the lobby again', () => cover(page), (c) => c === null, 10_000);
       assertConsole(alice.captures, NO_NETWORK);
     }));
+
+  // ── 5 ──
+
+  for (const where of ['lobby', 'leaderboard'] as const) {
+    it(`a search in the tab taken over from ends at once, while that tab is still online (the new tab on the ${where})`, () =>
+      withPlayers(browser!, `reconnect-search-${where}`, ['hal', 'ivy'], async (hal, ivy) => {
+        await prepare(hal, ivy);
+        const one = hal.page;
+        await one.addInitScript(HOLD_ARRIVED);
+        await openLobby(hal, url);
+        await openLobby(ivy, url);
+        await press(one, '#btn-lobby-play');
+        await until('Hal searching', () => lobbyPhase(one), (phase) => phase === 'searching', 15_000);
+        expect(await ns.rest(queueEntryPath(hal.uid))).not.toBeNull();
+
+        const two = await reopen(hal);
+        await two.goto(`${url}#/${where}`);
+        await until('the question', () => cover(two), (c) => c === 'elsewhere', 15_000);
+        await press(two, '#btn-online-cover');
+        await until('the first tab to step back', () => cover(one), (c) => c === 'left', 10_000);
+        await until('the search to end', () => ns.rest(queueEntryPath(hal.uid)), (entry) => entry === null, 10_000);
+        const endedAt = Date.now();
+        await until('the new tab', () => cover(two), (c) => c === null, 15_000);
+        if (where === 'lobby') await until('the lobby, connected', () => text(two, '#lobby-connection'), (t) => t === 'Connected', 30_000);
+        else await until('the leaderboard', () => shown(two, '#leaderboard-screen'), Boolean, 30_000);
+        const [heard] = await until('the first tab to hear of the new one', () => one.evaluate(() => (window as unknown as { __heldArrived: number[] }).__heldArrived), (at) => at.length === 1, 15_000);
+        expect(endedAt, 'the search ended before the first tab went offline').toBeLessThan(heard + HOLD_MS);
+
+        // Somebody presses Play Online: no search of Hal's is left to pair with, nor will be.
+        await press(ivy.page, '#btn-lobby-play');
+        await until('Ivy searching', () => lobbyPhase(ivy.page), (phase) => phase === 'searching', 15_000);
+        await sleep(Math.max(3_000, heard + HOLD_MS + 3_000 - Date.now())); // the first tab has gone
+        expect(await lobbyPhase(ivy.page)).toBe('searching');
+        expect([await ns.rest(activePath(hal.uid)), await ns.rest(activePath(ivy.uid))]).toEqual([null, null]);
+        expect([await cover(one), await cover(two)]).toEqual(['left', null]);
+        expect(await ns.rest(`presence/${hal.uid}/on`)).toBe(true);
+        if (where === 'lobby') {
+          // Nothing to go back to: Hal plays from here, and meets Ivy.
+          expect([await lobbyPhase(two), await shown(two, '#btn-lobby-return')]).toEqual(['idle', false]);
+          await press(two, '#btn-lobby-play');
+          const mid = await until('the match in the new tab', () => matchRoute(two), (m) => m !== null, 30_000);
+          await until('the match for Ivy', () => matchRoute(ivy.page), (m) => m === mid, 30_000);
+        } else {
+          expect([await two.evaluate(() => location.hash), await shown(two, '#leaderboard-screen')]).toEqual(['#/leaderboard', true]);
+        }
+        assertConsole([...hal.captures, ...ivy.captures]);
+      }));
+  }
 });

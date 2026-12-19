@@ -1,7 +1,8 @@
 // Taking over from another tab (src/net/tabLock.ts) with the real SDK, the real rules and the real
 // server: two clients that are the same player, and an opponent who watches. What counts is what
-// the opponent gets to see: never that the player has gone. The browser's part, the lock, is a
-// stand-in (tabLock-fakes.ts); in real browsers: test/e2e/reconnect.
+// the opponent gets to see: never that the player has gone; and that nobody is paired with a search
+// that nobody will open: the first tab ends it before it goes, and the new one opens what it made.
+// The browser's part, the lock, is a stand-in (tabLock-fakes.ts); in real browsers: test/e2e/reconnect.
 //
 // Skipped unless FIREBASE_DATABASE_EMULATOR_HOST is set. Run by path, from bot-demo/:
 //   FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9100 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9199 \
@@ -13,11 +14,13 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, t
 import { toActOf } from '../../src/match/online/moves';
 import type { OnlineMatchSession } from '../../src/match/online/session';
 import { ensureGuest } from '../../src/net/auth';
-import { TEST_LIMITS, matchPresencePath, presencePath, queueEntryPath, type Limits } from '../../src/net/contract';
+import {
+  PROTOCOL_VERSION, TEST_LIMITS, activePath, matchPresencePath, pairUpdate, presencePath, queueEntryPath, type Limits,
+} from '../../src/net/contract';
 import { createFirebaseClient, deleteFirebaseClient } from '../../src/net/firebase';
-import { createMatchmaker } from '../../src/net/matchmaking';
+import { createMatchmaker, type Matchmaker } from '../../src/net/matchmaking';
 import { startPresence } from '../../src/net/presence';
-import { createTabGuard, webLock, type TabGuard } from '../../src/net/tabLock';
+import { LETTING_GO_MS, createTabGuard, webLock, type TabGuard } from '../../src/net/tabLock';
 import {
   DB_HOST, PROJECT_ID, createPlayer, emulatorConfig, loadRules, pair, rest, sessionFor, until, type Player,
 } from '../match/resilience/emulator';
@@ -47,6 +50,8 @@ interface Tab extends Player {
   readonly guard: TabGuard;
   readonly openMatch: Mock<(mid: string) => void>;
   readonly leave: Mock<() => void>;
+  /** The page's mm.cancel() (main.ts); nothing until a test gives it a matchmaker. */
+  readonly cancelSearch: Mock<() => Promise<void> | void>;
 }
 
 describe.skipIf(!DB_HOST)(`taking over from another tab, on the emulators (${PROJECT_ID})`, { timeout: 40_000 }, () => {
@@ -88,7 +93,9 @@ describe.skipIf(!DB_HOST)(`taking over from another tab, on the emulators (${PRO
     const guard = guardOf();
     await guard.ask();
     const player = await createPlayer(emulatorConfig(), `tabs-${++count}`);
-    const tab: Tab = Object.assign(player, { guard, openMatch: vi.fn<(mid: string) => void>(), leave: vi.fn<() => void>() });
+    const tab: Tab = Object.assign(player, {
+      guard, openMatch: vi.fn<(mid: string) => void>(), leave: vi.fn<() => void>(), cancelSearch: vi.fn<() => Promise<void> | void>(),
+    });
     tabs.push(tab);
     await guard.opened(tab);
     return tab;
@@ -102,7 +109,13 @@ describe.skipIf(!DB_HOST)(`taking over from another tab, on the emulators (${PRO
     guard.useHere();
     await until('the lock', () => guard.state === 'here');
     expect(first.guard.state).toBe('left');
+    const tab = await signIn(first, guard);
+    await guard.opened(tab);
+    return tab;
+  }
 
+  /** The browser's sign-in on a page of another tab, which has `guard`. */
+  async function signIn(first: Tab, guard: TabGuard): Promise<Tab> {
     const client = await createFirebaseClient(emulatorConfig(), { name: `tabs-${++count}`, persistence: 'memory' });
     await client.auth.authStateReady();
     await client.auth.updateCurrentUser(first.client.auth.currentUser); // the browser keeps one sign-in for all its tabs
@@ -112,6 +125,7 @@ describe.skipIf(!DB_HOST)(`taking over from another tab, on the emulators (${PRO
     const db = client.sdk.database;
     const tab: Tab = {
       ...first, client, presence, guard, openMatch: vi.fn<(mid: string) => void>(), leave: vi.fn<() => void>(),
+      cancelSearch: vi.fn<() => Promise<void> | void>(),
       goOffline: () => db.goOffline(client.db),
       close: async () => {
         await Promise.race([presence.stop(), sleep(1_000)]);
@@ -119,8 +133,28 @@ describe.skipIf(!DB_HOST)(`taking over from another tab, on the emulators (${PRO
       },
     };
     tabs.push(tab);
-    await guard.opened(tab);
     return tab;
+  }
+
+  /** The page's matchmaker (main.ts): searches in the casual queue; the tab's search is this one. */
+  function searchIn(tab: Tab): Matchmaker {
+    const mm = createMatchmaker({ client: tab.client, uid: tab.uid, presence: tab.presence, serverNow: tab.serverNow }, { limits, retainOnline: () => () => {} });
+    offs.push(() => mm.dispose());
+    tab.cancelSearch.mockImplementation(() => mm.cancel());
+    tab.leave.mockImplementation(() => mm.dispose()); // endOnlineSession
+    return mm;
+  }
+
+  /** The opponent pairs with the player's search, as their matchmaker does: their entry, the pairing, their entry gone. */
+  async function pairWith(uid: string): Promise<string> {
+    await rest(activePath(opponent.uid), 'DELETE'); // the match of an earlier test
+    const db = opponent.client.sdk.database;
+    const entry = db.ref(opponent.client.db, queueEntryPath(opponent.uid));
+    await db.set(entry, { at: db.serverTimestamp(), v: PROTOCOL_VERSION });
+    const mid = db.push(db.ref(opponent.client.db, 'matches')).key!;
+    await db.update(db.ref(opponent.client.db), pairUpdate(mid, opponent.uid, uid, db.serverTimestamp()));
+    await db.remove(entry);
+    return mid;
   }
 
   /** Everything the opponent's client is told about a row. */
@@ -180,20 +214,76 @@ describe.skipIf(!DB_HOST)(`taking over from another tab, on the emulators (${PRO
     await until('the opponent to hear of it', () => [inMatch.at(-1), inLobby.at(-1)], ([a, b]) => a === false && b === false);
   });
 
-  it('in the queue: the player stays online, and the search ends with the first tab', async () => {
+  it('in the queue: the player stays online, and the search ends at once, before the first tab goes', async () => {
     const first = await firstTab();
-    const mm = createMatchmaker({ client: first.client, uid: first.uid, presence: first.presence, serverNow: first.serverNow }, { limits, retainOnline: () => () => {} });
-    first.leave.mockImplementation(() => mm.dispose());
+    const mm = searchIn(first);
+    let ended = false;
+    first.cancelSearch.mockImplementation(() => mm.cancel().then(() => void (ended = true)));
+    let endedBeforeLeaving: boolean | null = null;
+    first.leave.mockImplementation(() => {
+      endedBeforeLeaving = ended;
+      mm.dispose();
+    });
     await mm.join();
     expect(await rest(queueEntryPath(first.uid))).not.toBeNull();
     const inLobby = seen(`${presencePath(first.uid)}/on`);
 
     const second = await takeOver(first);
+    expect(first.cancelSearch).toHaveBeenCalledTimes(1);
     expect(second.openMatch).not.toHaveBeenCalled();
     await until('the first tab to leave', () => first.leave.mock.calls.length === 1);
+    expect(endedBeforeLeaving).toBe(true); // the server had the entry out before the connection closed
     await sleep(SEEN_MS);
     expect(await rest(queueEntryPath(first.uid))).toBeNull();
     expect([...new Set(inLobby)]).toEqual([true]);
     expect(await rest(presencePath(first.uid))).toMatchObject({ on: true, st: 'lobby' });
+
+    // Somebody who presses Play Online now finds no search of this player to pair with.
+    await rest(activePath(opponent.uid), 'DELETE'); // the match of an earlier test
+    const theirs = createMatchmaker({ client: opponent.client, uid: opponent.uid, presence: opponent.presence, serverNow: opponent.serverNow }, { limits, retainOnline: () => () => {} });
+    try {
+      await theirs.join();
+      await sleep(SEEN_MS);
+      expect(theirs.state().phase).toBe('searching');
+      expect(await rest(activePath(first.uid))).toBeNull();
+      expect(second.openMatch).not.toHaveBeenCalled();
+    } finally {
+      await theirs.cancel();
+      theirs.dispose();
+    }
+  });
+
+  it('a match made with the search before it has ended opens in the new tab (review client C1)', async () => {
+    const first = await firstTab();
+    const mm = searchIn(first);
+    let endSearch!: () => void;
+    const ending = new Promise<void>((resolve) => { endSearch = resolve; });
+    first.cancelSearch.mockImplementation(async () => {
+      await ending; // the server is slow to take the entry out: the opponent pairs with it meanwhile
+      await mm.cancel();
+    });
+    await mm.join();
+    await until('the search', () => mm.state().phase === 'searching');
+    // The other tab was signed in before, and takes over with the session it has: it looks at once.
+    const guard = guardOf();
+    await guard.ask();
+    expect(guard.state).toBe('elsewhere');
+    const second = await signIn(first, guard);
+    await guard.opened(second);
+    const takenAt = Date.now();
+    guard.useHere();
+    await until('the new tab to arrive', () => channels.said.some((m) => (m as { t: string }).t === 'arrived'));
+    expect(channels.said).toContainEqual({ t: 'arrived', mid: null }); // it looked before the pairing
+    expect(first.leave).not.toHaveBeenCalled(); // still online: its search has not ended
+
+    const mid = await pairWith(first.uid);
+    // Within LETTING_GO_MS of the takeover, else the first tab has gone without waiting for its search.
+    expect(Date.now() - takenAt).toBeLessThan(LETTING_GO_MS);
+    endSearch();
+    await until('the match in the new tab', () => second.openMatch.mock.calls.length > 0);
+    expect(second.openMatch.mock.calls).toEqual([[mid]]);
+    expect(first.leave).toHaveBeenCalledTimes(1);
+    expect(channels.said.map((m) => (m as { t: string }).t).filter((t) => t === 'arrived' || t === 'gone')).toEqual(['arrived', 'gone']);
+    expect(await rest(activePath(first.uid))).toBe(mid);
   });
 });
