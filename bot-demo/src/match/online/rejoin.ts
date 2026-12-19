@@ -104,8 +104,8 @@ export interface WatchActiveOptions {
  *
  * A void match has nothing left to play or to confirm, and only the player's
  * own pages delete their lock (the opponent's session deletes its own). So it
- * also follows the void of the match it reports: once there is one, it forgets
- * that match's secret and deletes the lock, as the match screen would have,
+ * also follows the void of the match it reports: once there is one, it deletes
+ * the lock and then forgets that match's secret, as the match screen would have,
  * and reports null. A match that is void when it is read is not reported.
  */
 export function watchActiveMatch(
@@ -145,10 +145,12 @@ export function watchActiveMatch(
           report(mid);
           return;
         }
-        forgetSecret(store, mid);
-        // The lock's listener then reports null. A refused delete leaves the match to its screen.
+        // The lock's listener then reports null. The secret goes only once the server has let the lock
+        // go: a void that this page wrote itself is heard before it is accepted, and can still be
+        // refused (session.ts settle()). A refused delete leaves the match and its secret to its screen.
         clearLock(ctx).then((cleared) => {
-          if (!cleared && current()) report(mid);
+          if (cleared) forgetSecret(store, mid);
+          else if (current()) report(mid);
         }, failed);
       },
       failed,

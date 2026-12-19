@@ -224,7 +224,7 @@ describe('watchActiveMatch', () => {
       [SECRET_STORAGE_PREFIX + OTHER_MID]: 'b'.repeat(64),
     });
 
-    it('once the opponent voids it: its secret is forgotten, the lock deleted, and null reported', async () => {
+    it('once the opponent voids it: the lock is deleted, null reported, and its secret forgotten', async () => {
       const db = fakeDb({ lock: MID, matches: { [MID]: {} } });
       const store = browser();
       const seen: Array<string | null> = [];
@@ -256,20 +256,49 @@ describe('watchActiveMatch', () => {
       off();
     });
 
-    it('a delete that is refused leaves the match reported, for its screen to settle', async () => {
+    it('a delete that is refused leaves the match reported and its secret kept, for its screen to settle', async () => {
+      // As when this page's own void is refused (the opponent joined just then): it is heard here before the
+      // server has answered, and the match goes on. Without its secret the player would lose it by noreveal.
       const db = fakeDb({ lock: MID, matches: { [MID]: {} } });
       const database = db.ctx.client.sdk.database as unknown as { remove: unknown };
       database.remove = async () => {
         throw denied();
       };
+      const store = browser();
+      const kept = store.keys();
       const seen: Array<string | null> = [];
-      const off = watchActiveMatch(db.ctx, (mid) => seen.push(mid), { store: null });
+      const off = watchActiveMatch(db.ctx, (mid) => seen.push(mid), { store });
       await tick();
       db.setVoid(MID);
       await tick();
       expect(seen).toEqual([MID]);
       expect(db.lock()).toBe(MID);
+      expect(store.keys()).toEqual(kept);
       off();
+    });
+
+    it('the secret goes only once the server has let the lock go', async () => {
+      const db = fakeDb({ lock: MID, matches: { [MID]: {} } });
+      const database = db.ctx.client.sdk.database as unknown as { remove: (r: { path: string }) => Promise<void> };
+      const remove = database.remove;
+      let answer!: () => void;
+      const answered = new Promise<void>((resolve) => { answer = resolve; });
+      database.remove = async (r) => {
+        await remove(r); // heard here at once, as the SDK's own writes are
+        await answered;
+      };
+      const store = browser();
+      const seen: Array<string | null> = [];
+      const off = watchActiveMatch(db.ctx, (mid) => seen.push(mid), { store });
+      await tick();
+      db.setVoid(MID);
+      await tick();
+      expect(seen).toEqual([MID, null]);
+      expect(store.keys()).toContain(SECRET_STORAGE_PREFIX + MID);
+      off(); // the player has left the lobby meanwhile
+      answer();
+      await tick();
+      expect(store.keys()).toEqual([SECRET_STORAGE_PREFIX + OTHER_MID]);
     });
 
     it('a delete that fails tells onError, and leaves the match reported', async () => {

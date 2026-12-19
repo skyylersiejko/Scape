@@ -300,8 +300,8 @@ describe.skipIf(!DB_HOST)(`taking over from another tab, on the emulators (${PRO
     await rest(voidPath(mid), 'PUT', { why: 'noshow', by: opponent.uid, at: Date.now() }); // as the opponent's session, after noShowMs
     await until('the lobby without it', () => seen.at(-1) === null);
     expect(seen).toEqual([mid, null]);
+    await until('the secret to go', () => store.keys().length === 0); // once the server has answered
     expect(await rest(activePath(first.uid))).toBeNull(); // the rules let the player delete it
-    expect(store.keys()).toEqual([]);
     expect(await rest(activePath(opponent.uid))).toBe(mid); // the opponent's own lock is theirs
   });
 });
