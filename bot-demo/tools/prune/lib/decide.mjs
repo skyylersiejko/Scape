@@ -5,11 +5,15 @@
 //
 //   A match goes only when its newest stamp is at least 14 days old and nothing holds it:
 //   - a player's rk/pend names it (the apply or the lock still needs it);
-//   - it is still running (no result yet, or a claim that is not final);
+//   - it is still running (no result yet, or a claim that is not final). A casual match
+//     with no result is not held once its meta is older than staleMatchMs: by then its own
+//     players could only void it as stale, and nothing else waits for it;
 //   - it has a dispute nobody reviewed: a dispute whose record has no review (rv), or has
 //     no record at all, and, in a ranked match, any dispute while no ruling exists;
 //   - it is ranked, decided (FINAL, or ruled for a player), and not applied;
-//   - its meta is missing or malformed, so nobody can say what it is.
+//   - its meta is missing or malformed, so nobody can say what it is;
+//   - an open report about a player (kind player, no `done`) names it: the match is that
+//     report's only evidence, and the rules take no report about a match that is gone.
 //
 // Plain Node 24 loads the two TypeScript files through type stripping.
 import { LIMITS, isMatchId, isRankedMeta, matchOutcome } from '../../../src/net/contract.ts';
@@ -23,8 +27,9 @@ export const KEEP_DAYS = 14;
  * Why an old match stays, in the order the summary lists them.
  * broken: no usable meta. pend: a player's rk/pend names it. running: no final result yet.
  * unreviewed: a dispute nobody reviewed. unapplied: a decided ranked result without its apply.
+ * reported: nothing but an open report about a player holds it.
  */
-export const HOLDS = /** @type {const} */ (['broken', 'pend', 'running', 'unreviewed', 'unapplied']);
+export const HOLDS = /** @type {const} */ (['broken', 'pend', 'running', 'unreviewed', 'unapplied', 'reported']);
 
 /** Words for the summary. */
 export const HOLD_TEXT = Object.freeze({
@@ -33,7 +38,11 @@ export const HOLD_TEXT = Object.freeze({
   running: 'still running (no final result)',
   unreviewed: 'a dispute nobody reviewed',
   unapplied: 'ranked, decided, not applied',
+  reported: 'named by an open report about a player',
 });
+
+/** No match is reported. */
+const NONE = Object.freeze(new Set());
 
 /**
  * Sizes used when a match is not read whole: bytes as stored, per part. The action, the setup
@@ -107,16 +116,38 @@ export function lastActivity(f) {
 }
 
 /**
+ * The matches that open reports about a player name: mod/reports read whole, as stored.
+ * Open means without `done`. Other kinds carry their evidence in the report itself.
+ * @param {unknown} reports
+ * @returns {Set<string>}
+ */
+export function reportedMatches(reports) {
+  const out = new Set();
+  for (const report of Object.values(obj(reports) ?? {})) {
+    const r = obj(report);
+    if (r && r.k === 'player' && (r.done === undefined || r.done === null) && isMatchId(r.mid)) out.add(r.mid);
+  }
+  return out;
+}
+
+/**
  * Why this match must stay whatever its age, or null.
  * @param {MatchFacts} f
  * @param {ReadonlySet<string>} pend every mid that some rk/pend/{uid} names
  * @param {number} now ms
- * @param {{ disputeWindowMs: number }} limits
+ * @param {{ disputeWindowMs: number, staleMatchMs: number }} limits
+ * @param {ReadonlySet<string>} reported every mid that an open report about a player names
  * @returns {(typeof HOLDS)[number] | null}
  */
-export function holdOf(f, pend, now, limits = LIMITS) {
+export function holdOf(f, pend, now, limits = LIMITS, reported = NONE) {
   if (!isMatchId(f.mid) || !usableMeta(f.meta)) return 'broken';
   if (pend.has(f.mid)) return 'pend';
+  // Last, so that it counts the matches that nothing else holds: those go once their reports are closed.
+  return stateHold(f, now, limits) ?? (reported.has(f.mid) ? 'reported' : null);
+}
+
+/** What the match's own state holds it for: running, unreviewed, unapplied, or null. */
+function stateHold(f, now, limits) {
   const r = obj(f.result);
   const ranked = isRankedMeta(f.meta);
   // A ruling that names a player is a result the ratings must follow (CONTRACT §4.13).
@@ -130,6 +161,9 @@ export function holdOf(f, pend, now, limits = LIMITS) {
     return null;
   }
   const outcome = matchOutcome(f.meta, r, null, now, limits);
+  // An abandoned casual match: no result, and its own players could only void it as stale by now.
+  // A ranked one stays: its players' locks and ratings wait for it.
+  if (outcome.kind === 'open' && f.meta.mode === 'casual' && now - f.meta.at >= limits.staleMatchMs) return null;
   if (outcome.kind === 'open' || outcome.kind === 'claimed') return 'running';
   if (ranked && outcome.kind === 'final' && !r.applied) return 'unapplied';
   return null;
@@ -138,13 +172,13 @@ export function holdOf(f, pend, now, limits = LIMITS) {
 /**
  * The prune's decision on one match.
  * @param {MatchFacts} f
- * @param {{ pend: ReadonlySet<string>, now: number, keepMs: number, limits?: { disputeWindowMs: number } }} ctx
+ * @param {{ pend: ReadonlySet<string>, now: number, keepMs: number, limits?: { disputeWindowMs: number, staleMatchMs: number }, reported?: ReadonlySet<string> }} ctx
  * @returns {Verdict}
  */
 export function verdict(f, ctx) {
   const last = lastActivity(f);
   const old = last > 0 && ctx.now - last >= ctx.keepMs;
-  const hold = holdOf(f, ctx.pend, ctx.now, ctx.limits ?? LIMITS);
+  const hold = holdOf(f, ctx.pend, ctx.now, ctx.limits ?? LIMITS, ctx.reported ?? NONE);
   return { old, hold, go: old && hold === null, last };
 }
 

@@ -290,6 +290,13 @@ function headRules(p, ABANDON_OK) {
   };
 }
 
+/**
+ * The characters of an action's payload. encodeAction() writes only letters, digits and
+ * _ - { } [ ] " : , (CONTRACT §4.8), so anything outside printable ASCII is no canonical
+ * action, and a stored one takes one byte a character.
+ */
+const PRINTABLE_ASCII = /^[ -~]+$/;
+
 /** actions/{KEY(n)} = {n, by, t, a, at, h}: write-once, only together with head seq n. */
 function actionsRules(p) {
   const N = "newData.child('n').val()";
@@ -318,7 +325,9 @@ function actionsRules(p) {
       by: { '.validate': 'newData.isString()' },
       t: { '.validate': enumCheck(p.vocab.actionTypes) },
       a: {
-        '.validate': `newData.isString() && newData.val().length >= 1 && newData.val().length <= ${p.limits.actionMaxLen}`,
+        '.validate':
+          `newData.isString() && newData.val().length >= 1 && newData.val().length <= ${p.limits.actionMaxLen}` +
+          ` && newData.val().matches(${re(PRINTABLE_ASCII)})`,
       },
       at: { '.validate': 'newData.isNumber()' },
       h: { '.validate': formatCheck(p.re.digest) },

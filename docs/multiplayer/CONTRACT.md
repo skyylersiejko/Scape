@@ -304,7 +304,7 @@ Every head write: participant; `by === auth.uid`; `at === now`; `seq` is a numbe
 
 `{n: number, by: uid, t: ActionType, a: string, at: number, h: string}`, exactly these children. The key is `actionKey(n)`.
 
-- **Write once** (`!data.exists()`, never deleted), by a participant: `n` is a number and `$key === KEY(n)`, where `KEY(x)` = `'s' + (x < 10 ? '00000' : x < 100 ? '0000' : x < 1000 ? '000' : x < 10000 ? '00' : x < 100000 ? '0' : '') + x` (the spike's verified ternary; the generator emits it as a macro and the head rule uses it too); `n >= 1` and `n === NR head/seq`; `by === auth.uid`; `at === now` (so `at === NR head/at`); `t` is one of `ACTION_TYPES`; `a` is a string of 1–`actionMaxLen` characters; `h === NR head/h`.
+- **Write once** (`!data.exists()`, never deleted), by a participant: `n` is a number and `$key === KEY(n)`, where `KEY(x)` = `'s' + (x < 10 ? '00000' : x < 100 ? '0000' : x < 1000 ? '000' : x < 10000 ? '00' : x < 100000 ? '0' : '') + x` (the spike's verified ternary; the generator emits it as a macro and the head rule uses it too); `n >= 1` and `n === NR head/seq`; `by === auth.uid`; `at === now` (so `at === NR head/at`); `t` is one of `ACTION_TYPES`; `a` is a string of 1–`actionMaxLen` characters, each printable ASCII (space to `~`, the rule's class `[ -~]`): every canonical action is (§5), and a stored action then takes one byte a character; `h === NR head/h`.
 - **`a` begins with `{"t":"<t>"`:** `a.beginsWith('{"t":"' + t + '"')`, which ties `t` to the payload (`encodeAction` writes `t` first). The computed argument works on the emulator. Peers check `t` against the decoded action too (§6.6).
 - The head rule makes the action and the head inseparable: either one without the other is rejected. Before the start marker no head exists, so `n === NR head/seq` is simply false.
 - The log reads as an object keyed `s000001 …`; `actionEntries()` turns it into sorted `[n, entry]` pairs. Catch-up ranges use `orderByKey().startAt(actionKey(n))`.
@@ -561,7 +561,7 @@ The 27 actions are `GameAction` in `bot-demo/src/game/actions/types.ts`. `parseA
 
 Duplicate ids in a list are rejected because no legal action has them and today's engine would count a duplicated sacrifice twice (`cultivate`, `study` and `sacAncientAndLandscapes` copy the card into the yard twice).
 
-**Encoding** (`encodeAction`): canonical JSON with no whitespace; `t` first, then the other keys sorted by UTF-16 code units; nested objects sorted the same way; arrays in their given order; `undefined` dropped. Equal actions always give equal strings. Example: `{"t":"playCard","cardId":"c3","pay":{"cardId":"c9","k":"discard"},"target":"opponent"}`.
+**Encoding** (`encodeAction`): canonical JSON with no whitespace; `t` first, then the other keys sorted by UTF-16 code units; nested objects sorted the same way; arrays in their given order; `undefined` dropped. Equal actions always give equal strings. Every value an action takes is ASCII letters, digits, `_` or `-` (ids, uids, words, numbers), so the text holds only those and `{ } [ ] " : ,`: the rules refuse any character outside printable ASCII (§4.8). Example: `{"t":"playCard","cardId":"c3","pay":{"cardId":"c9","k":"discard"},"target":"opponent"}`.
 
 **Size:** the canonical JSON is at most `actionMaxLen` (512) characters; longer actions are rejected. With `c<n>` ids of up to four digits (a game creates a few hundred ids), 52 attackers take at most 463 characters and 26 blocker pairs take 501, far beyond any real board. With legacy uuid ids, a dozen ids already exceed the cap.
 

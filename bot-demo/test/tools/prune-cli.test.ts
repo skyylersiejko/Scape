@@ -6,7 +6,10 @@ import { describe as summarize, parseArgs } from '../../tools/prune/prune.mjs';
 
 const empty = () => ({
   listed: 0, go: 0, goBytes: 0, deleted: 0, chats: 0, freed: 0, young: 0,
-  held: { broken: { n: 0, oldest: 0 }, pend: { n: 0, oldest: 0 }, running: { n: 0, oldest: 0 }, unreviewed: { n: 0, oldest: 0 }, unapplied: { n: 0, oldest: 0 } },
+  held: {
+    broken: { n: 0, oldest: 0 }, pend: { n: 0, oldest: 0 }, running: { n: 0, oldest: 0 }, unreviewed: { n: 0, oldest: 0 }, unapplied: { n: 0, oldest: 0 },
+    reported: { n: 0, oldest: 0 },
+  },
   orphans: { found: 0, deleted: 0, freed: 0 },
   stoppedBy: null as null | 'max' | 'stopped',
 });
@@ -60,6 +63,18 @@ describe('the summary', () => {
       'Kept although old: 1 a dispute nobody reviewed (oldest 15 days).',
       'Chats whose match is gone: 1 would go too.',
       'Nothing was deleted. Add --apply to delete.',
+    ]);
+  });
+
+  it('counts the old matches it keeps by reason, an open report about a player among them', () => {
+    const s = { ...empty(), listed: 5, go: 1, goBytes: 30_000 };
+    s.held.unreviewed = { n: 2, oldest: 60 * 86_400_000 };
+    s.held.reported = { n: 1, oldest: 20 * 86_400_000 };
+    expect(summarize(s, { apply: true, exact: false, keepDays: 14 }).split('\n')).toEqual([
+      'Deleted 0 matches (0 with a chat): 0.000 MB freed (estimated from their move counts).',
+      'Found 5 matches. Kept: 0 younger than 14 days.',
+      'Kept although old: 2 a dispute nobody reviewed (oldest 60 days).',
+      'Kept although old: 1 named by an open report about a player (oldest 20 days).',
     ]);
   });
 

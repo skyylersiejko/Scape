@@ -126,6 +126,13 @@ Once a week, in the Firebase console of the Scape project:
 4. **The admin page `#/admin`:** the open reports and, every day, the disputes (below). Staff
    reach it from the lobby: its **Staff** panel (under Play on a phone), which only moderators and
    admins see, has a **Staff page** button.
+5. **The dry runs of the prune and of the sweep** (the first command of each against the real
+   database in "Pruning old matches"; they write nothing):
+   - the prune's lines **"Kept although old"**: the old matches it keeps, by reason. Look closer
+     when a count passes **50**, or grows three weeks running ("When the kept matches grow");
+   - the sweep's **rows that say online**: many more than the connections the Usage tab shows
+     means rows left online by scripts. Run the sweep with `--apply`. A few rows of tabs left open
+     all night are normal; they turn themselves back on.
 
 ## When to think about the paid plan
 
@@ -148,16 +155,20 @@ warns; it doesn't stop spending.
 
 Finished matches stay in the database until something deletes them: at 50 players online, 1 GB
 is full after about a month. The prune command deletes old matches with their chat, in small
-steps, and says how much it freed. Run it every week or two from about 20 players online.
+steps, and says how much it freed. Run it every week or two from about 20 players online, and
+the presence sweep with it (below).
 
 What it never deletes:
 
 - a match younger than 14 days (by its last activity: a move, a claim, a dispute, a review, a
   chat message);
-- a match that is still running, or has no final result;
+- a ranked match that is still running, or has no final result. A casual match without a result
+  goes once it started more than a day ago (and is 14 days quiet): its players left it;
 - a ranked match whose result is final but not yet applied to the ratings, or ruled but not applied;
 - a match with a dispute that no admin has reviewed (a ranked one also needs its ruling);
 - a match that a player's pending lock (`rk/pend`) still names;
+- a match that an open report about a player names (the Reports tab): close the report, and the
+  next run deletes the match;
 - a match it can't read (it is listed, so you can look at it in the console).
 
 It keeps the players' histories (`history`), the dispute records and the locks; it deletes a
@@ -187,6 +198,46 @@ command goes on later. `--max 200` stops after 200 matches. `--days 30` keeps 30
 14 (14 is the least it accepts). If the database refuses the token, your login lacks access to
 the database: sign in again with an account that owns the project. This command was never run
 against the real database while it was built (see "Not checked yet").
+
+**The presence sweep.** The list of who is online shows every player whose row says online. The
+game sets its row offline when the player leaves, but a script can leave a row online for good,
+and enough of them fill everybody's list. The sweep sets offline each row that has said online
+for 12 hours or more. It changes only `on` and `at`, never the name or the status, and a player
+who is really online turns the row back on at once. Run it with the prune, from `bot-demo/`:
+
+```
+node tools/prune/sweep.mjs            # says how many rows it would set offline; writes nothing
+node tools/prune/sweep.mjs --list     # the same, row by row, with how long each said online
+node tools/prune/sweep.mjs --apply    # sets them offline
+```
+
+Against the real database, as for the prune:
+
+```
+gcloud auth print-access-token | node tools/prune/sweep.mjs --live --database-url <the database address>
+gcloud auth print-access-token | node tools/prune/sweep.mjs --live --database-url <the database address> --apply
+```
+
+The second waits 10 seconds before it writes (Ctrl-C stops it). The sweep was never run against
+the real database either.
+
+**When the kept matches grow.** The prune's summary counts the old matches it keeps, by reason
+(the lines "Kept although old"), and the weekly check looks at them. Each costs what its moves
+cost: about 33 KB for an ordinary match, at most about 3.4 MB for one filled to its move budget
+on purpose. Look closer when a count passes 50 (at most about 170 MB) or grows three weeks
+running:
+
+- *a dispute nobody reviewed*: review the disputes in the Disputes tab ("Every day: the
+  disputes"). Each goes 14 days after its review (a ranked one after its ruling). A casual
+  dispute between two guests has no record, so it never shows in the tab and the prune keeps it
+  for good: whether to delete those is still your decision.
+- *named by an open report about a player*: close the reports ("For the owner: how to handle a
+  report").
+- *still running (no final result)*: ranked matches that both players left unfinished. One whose
+  two players are gone for good can be deleted by hand, with its chat, as the last step of "A
+  ranked lock that doesn't go away" says; that game then changes nobody's rating.
+- *named by a player's rk/pend* or *ranked, decided, not applied*: see "A ranked lock that doesn't
+  go away".
 
 ## Every day: the disputes
 
