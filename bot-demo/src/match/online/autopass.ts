@@ -11,7 +11,8 @@
 // It never plays for someone who has left. Any move of a player's resets their count of
 // missed deadlines (state.timeouts), and the match ends when that count reaches afkLimit:
 // passing for an absent player would set it back, and the opponent would wait longer for the
-// end. So it stops at the first missed deadline, until the player acts by hand.
+// end. So it stops at the first missed deadline, until the player acts by hand. The switch
+// says so meanwhile (onHold).
 import type { GameState, PendingKind } from '../../types';
 import type { GameAction, Uid } from '../../game/actions/types';
 import { responseReasons, type ResponseReason } from '../../game/legal';
@@ -74,6 +75,14 @@ export type AutoPassPlan =
 
 const none = (why: AutoPassHold): AutoPassPlan => ({ kind: 'none', why });
 
+/**
+ * The viewer has missed a deadline and has not acted since (state.timeouts): auto-pass passes
+ * none of their windows ('away') until they act by hand.
+ */
+export function missedDeadline(state: GameState | null, viewer: Uid): boolean {
+  return (state?.timeouts?.[viewer] ?? 0) !== 0;
+}
+
 /** Whether this client should pass for the viewer, and when. Pure. */
 export function planAutoPass(input: AutoPassInput): AutoPassPlan {
   const { state, head, seq, viewer } = input;
@@ -88,7 +97,7 @@ export function planAutoPass(input: AutoPassInput): AutoPassPlan {
   // While it is open, a pass decides who wins: never made for the player, whatever is on the stack.
   if (state.finalBlow) return none('not my window');
 
-  if ((state.timeouts?.[viewer] ?? 0) !== 0) return none('away');
+  if (missedDeadline(state, viewer)) return none('away');
   if (input.triedSeq === seq) return none('tried');
 
   const reasons = responseReasons(state, viewer, { now: input.now, online: true });
@@ -120,6 +129,12 @@ export interface AutoPassOptions {
   readonly onSend?: (seq: number) => void;
   /** What became of it, after every onSend: `ok` once it was applied, `stale` when the match had moved on by itself. */
   readonly onResult?: (seq: number, result: SubmitResult) => void;
+  /**
+   * Auto-pass is held, or no longer is: the setting is on and the match is being played, but the
+   * viewer has missed a deadline and not acted since, so every window of theirs gets 'away' until
+   * they act by hand. Called on each change, the first time only when it is held.
+   */
+  readonly onHold?: (held: boolean) => void;
   readonly logger?: Pick<Console, 'warn'>;
 }
 
@@ -145,16 +160,24 @@ export function attachAutoPass(session: AutoPassSession, options: AutoPassOption
   let triedSeq: number | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
+  let held = false;
 
   const look = serial(() => {
     clearTimeout(timer);
     if (disposed) return;
+    const enabled = options.enabled();
+    const holding = enabled && session.phase === 'playing' && !hasResult(session.result())
+      && missedDeadline(session.state(), session.viewerUid);
+    if (holding !== held) {
+      held = holding;
+      options.onHold?.(held);
+    }
     const seq = session.seq();
     const head = session.head();
     if (!session.isConnected || head?.seq !== seq) seen = null;
     else if (seen?.seq !== seq) seen = { seq, at: Date.now() };
     plan = planAutoPass({
-      enabled: options.enabled(),
+      enabled,
       viewer: session.viewerUid,
       limits: session.limits,
       phase: session.phase,
