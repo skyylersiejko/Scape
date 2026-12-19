@@ -163,6 +163,26 @@ describe('startPresence', () => {
     await changed;
   });
 
+  it('a change made before the first write goes out with it, and resolves once the row is written', async () => {
+    const fake = fakeDatabase();
+    const presence = startPresence(fake.client, { uid: 'u1', name: 'Guest-1234' });
+    const set = deferred();
+    fake.holdNextSet(set);
+    fake.emit(CONNECTED, true);
+    let written = false;
+    const changed = presence.setStatus('match').then(() => { written = true; });
+    await tick();
+    expect(writes(fake.calls)).toEqual([
+      ['onDisconnect.update', ROW, offlineMerge],
+      ['set', ROW, onlineRow('match')],
+    ]);
+    expect(written).toBe(false); // a tab that takes over says it has arrived only then (tabLock.ts)
+    set.resolve();
+    await changed;
+    await tick(GAP * 2);
+    expect(writes(fake.calls)).toHaveLength(2);
+  });
+
   it('keeps a gap between two online writes and sends only the latest of the changes made meanwhile', async () => {
     const fake = fakeDatabase();
     const presence = startPresence(fake.client, { uid: 'u1', name: 'Guest-1234' });

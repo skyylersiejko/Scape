@@ -138,6 +138,8 @@ interface Run {
   readonly epoch: number;
   readonly done: Promise<void>;
   readonly settle: () => void;
+  /** Its first online write went out: a change made from now on needs another one. */
+  sent: boolean;
 }
 
 function createPresence(client: FirebaseClient, options: PresenceOptions): OwnPresence {
@@ -240,13 +242,13 @@ function createPresence(client: FirebaseClient, options: PresenceOptions): OwnPr
   function announce(): Promise<void> {
     if (stopped || !connected) return Promise.resolve();
     if (run && run.epoch === epoch) {
-      rerun = true; // the run writes it, a gap after its last write at the latest
-      return Promise.resolve();
+      rerun = true; // the run writes it: with its first write, or else a gap after its last
+      return run.sent ? Promise.resolve() : run.done;
     }
     const myEpoch = epoch;
     let settle: () => void = () => {};
     const done = new Promise<void>((resolve) => { settle = resolve; });
-    const current: Run = { epoch: myEpoch, done, settle };
+    const current: Run = { epoch: myEpoch, done, settle, sent: false };
     run = current;
     void (async () => {
       try {
@@ -261,6 +263,7 @@ function createPresence(client: FirebaseClient, options: PresenceOptions): OwnPr
             if (!(await write(myEpoch, arm))) return;
             armed = myEpoch;
           }
+          current.sent = true;
           if (!(await write(myEpoch, sendRow))) return;
         } while (rerun && !over(myEpoch));
       } catch (error) {
