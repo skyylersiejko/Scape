@@ -12,10 +12,13 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { toActOf } from '../../src/match/online/moves';
+import { watchActiveMatch } from '../../src/match/online/rejoin';
 import type { OnlineMatchSession } from '../../src/match/online/session';
+import { memoryStore } from '../../src/match/online/storage';
 import { ensureGuest } from '../../src/net/auth';
 import {
-  PROTOCOL_VERSION, TEST_LIMITS, activePath, matchPresencePath, pairUpdate, presencePath, queueEntryPath, type Limits,
+  PROTOCOL_VERSION, SECRET_STORAGE_PREFIX, TEST_LIMITS, activePath, matchPresencePath, pairUpdate, presencePath, queueEntryPath,
+  voidPath, type Limits,
 } from '../../src/net/contract';
 import { createFirebaseClient, deleteFirebaseClient } from '../../src/net/firebase';
 import { createMatchmaker, type Matchmaker } from '../../src/net/matchmaking';
@@ -285,5 +288,20 @@ describe.skipIf(!DB_HOST)(`taking over from another tab, on the emulators (${PRO
     expect(first.leave).toHaveBeenCalledTimes(1);
     expect(channels.said.map((m) => (m as { t: string }).t).filter((t) => t === 'arrived' || t === 'gone')).toEqual(['arrived', 'gone']);
     expect(await rest(activePath(first.uid))).toBe(mid);
+  });
+
+  it("a match that no tab opens: the lobby's Match in progress goes once the opponent voids it (review client C1)", async () => {
+    const first = await firstTab();
+    const mid = await pair(first, opponent);
+    const store = memoryStore({ [SECRET_STORAGE_PREFIX + mid]: 'a'.repeat(64) });
+    const seen: Array<string | null> = [];
+    offs.push(watchActiveMatch(first, (reported) => void seen.push(reported), { store }));
+    await until('Match in progress', () => seen.at(-1) === mid);
+    await rest(voidPath(mid), 'PUT', { why: 'noshow', by: opponent.uid, at: Date.now() }); // as the opponent's session, after noShowMs
+    await until('the lobby without it', () => seen.at(-1) === null);
+    expect(seen).toEqual([mid, null]);
+    expect(await rest(activePath(first.uid))).toBeNull(); // the rules let the player delete it
+    expect(store.keys()).toEqual([]);
+    expect(await rest(activePath(opponent.uid))).toBe(mid); // the opponent's own lock is theirs
   });
 });
