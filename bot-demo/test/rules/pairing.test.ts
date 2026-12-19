@@ -71,7 +71,7 @@ describe.skipIf(!DB_EMU)('pairing: matches/{mid}/meta + mm/q claims + active loc
       await assertSucceeds(s.as(b).ref(`active/${b}`).once('value'));
       // After pairing, b sees its claim and may leave the queue; it cannot re-join over the claim.
       await assertSucceeds(s.as(b).ref(`mm/q/${b}`).once('value'));
-      await assertFails(s.as(b).ref(`mm/q/${b}`).set({ at: TS, v: V }));
+      await assertFails(upd(s.as(b), { [`mm/q/${b}`]: { at: TS, v: V }, [`rate/${b}/q`]: { at: TS } }));
       await assertSucceeds(s.as(b).ref(`mm/q/${b}`).remove());
       await assertSucceeds(s.as(a).ref(`mm/q/${a}`).remove());
     });

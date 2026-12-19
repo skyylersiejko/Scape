@@ -25,9 +25,9 @@ describe.skipIf(!DB_EMU)("the spike's last cases, on the generated rules", () =>
       const id = uid('mallory');
       const stranger = s.asGuest(id);
       await assertSucceeds(stranger.ref(path).onDisconnect().remove()); // nothing to delete yet
-      // Its own row shows when the disconnect has fired; armed after the delete.
-      await assertSucceeds(stranger.ref(presencePath(id)).set(presenceValue(true)));
+      // Its own row shows when the disconnect has fired; armed after the delete, and before the row is online, as the client does it.
       await assertSucceeds(stranger.ref(presencePath(id)).onDisconnect().update({ on: false, at: TS }));
+      await assertSucceeds(stranger.ref(presencePath(id)).set(presenceValue(true)));
       const mid = newMid();
       await s.put(path, mid); // the next match of its player
       stranger.goOffline();

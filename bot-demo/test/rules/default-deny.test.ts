@@ -37,6 +37,7 @@ import {
   reportUpdate,
   requestUpdate,
 } from '../../src/net/social-contract';
+import { PRESENCE_GAP_MS } from '../../tools/rules/lib/lobby.mjs';
 import { DB_EMU, RINGS, TS, V, addressOf, assertFails, assertSucceeds, cast, newMid, openSuite, seedMatch, uid, upd, type Db, type Suite } from './helpers';
 
 /** 'accepted' or 'denied'; any other error is the test's own. */
@@ -227,13 +228,20 @@ describe.skipIf(!DB_EMU)('denied by default', () => {
     const me = await player('alice');
     const you = await player('bob');
     const appear = (db: Db, who: string, n: unknown) => says(db.ref(`presence/${who}`).set({ on: true, at: TS, n }));
-    expect([await appear(me.db, me.uid, me.n), await appear(me.db, me.uid, 'Guest-1234')]).toEqual(['accepted', 'accepted']);
+    /** The gap since the row's last write has passed, so a refusal is about the name. */
+    const paced = () => s.put(`presence/${me.uid}/at`, Date.now() - PRESENCE_GAP_MS - 500);
+    expect(await appear(me.db, me.uid, me.n)).toBe('accepted');
+    await paced();
+    expect(await appear(me.db, me.uid, 'Guest-1234')).toBe('accepted');
+    await paced();
     for (const n of [you.n, me.n.toUpperCase(), `${me.n}x`, 'Nobody_1', '', 7, null]) expect([n, await appear(me.db, me.uid, n)]).toEqual([n, 'denied']);
     const guest = uid('guy');
     expect([await appear(s.asGuest(guest), guest, me.n), await appear(s.asGuest(guest), guest, guest)]).toEqual(['denied', 'denied']);
     // One field at a time, as a client can write it.
     expect(await says(me.db.ref(`presence/${me.uid}/n`).set(you.n))).toBe('denied');
+    expect(await says(me.db.ref(`presence/${me.uid}`).update({ n: you.n, at: TS }))).toBe('denied');
     expect(await s.get(`presence/${me.uid}/n`)).toBe('Guest-1234');
+    expect(await says(me.db.ref(`presence/${me.uid}`).update({ n: me.n, at: TS }))).toBe('accepted'); // nothing else was in the way
   });
 
   it('what only a pairing, an apply or a dispute writes is refused alone, even to a player of the match', async () => {
