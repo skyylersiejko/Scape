@@ -187,7 +187,9 @@ export function activeRules(p) {
         ),
         // Clear (delete only): by the owner or a player of that match, once
         // the match has a claim, a void or a dispute (also one written in this
-        // same update), or when the match does not exist.
+        // same update), or when $uid has no seat in it: the match does not
+        // exist, or its id was used again after the prune by two others
+        // (fix-ranked's new finding 1), and the lock would stay for good.
         and(
           AUTH,
           'data.exists()',
@@ -200,7 +202,10 @@ export function activeRules(p) {
             `root.child('matches/' + ${OLD} + '/meta/b').val() === auth.uid`,
           ),
           or(
-            `!root.child('matches/' + ${OLD} + '/meta').exists()`,
+            and(
+              `root.child('matches/' + ${OLD} + '/meta/a').val() !== $uid`,
+              `root.child('matches/' + ${OLD} + '/meta/b').val() !== $uid`,
+            ),
             `${nr}.child('matches/' + ${OLD} + '/result/claim').exists()`,
             `${nr}.child('matches/' + ${OLD} + '/result/void').exists()`,
             `${nr}.child('matches/' + ${OLD} + '/result/dispute').exists()`,
