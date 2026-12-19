@@ -4,6 +4,7 @@
 // hits that are no holes, is at the top of that file: whoever changes a rule that
 // it names changes the list too.
 import { emRules, profilesRules, usernamesRules } from './accounts.mjs';
+import { achievementRules } from './achievements.mjs';
 import { chatRules, dmRules, mchatRules } from './chat.mjs';
 import { checkRules } from './checks.mjs';
 import { adminsRules, configRules, modsRules } from './config.mjs';
@@ -38,6 +39,7 @@ const MODULES = {
   lb: lbRules,
   wallet: walletRules,
   rk: rkRules,
+  ach: achievementRules,
   rate: rateRules,
   chat: chatRules,
   mchat: mchatRules,

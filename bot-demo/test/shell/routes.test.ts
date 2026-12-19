@@ -33,6 +33,8 @@ const fakes = vi.hoisted(() => {
     onDestroy: null as (() => void) | null,
     /** What the match screen was given after (ctx, mid, user). */
     chromeItems: undefined as unknown,
+    /** Whose achievements the session follows. */
+    achievementsOf: [] as string[],
   };
 
   function screen(name: string) {
@@ -83,6 +85,10 @@ vi.mock('../../src/net/budget', async (importOriginal) => {
 vi.mock('../../src/net/account', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/net/account')>()),
   accountOf: () => ({ state: { step: 'loading' }, subscribe: () => () => {} }),
+}));
+vi.mock('../../src/net/achievementRows', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/net/achievementRows')>()),
+  accountAchievementsOf: ({ uid }: { uid: string }) => { state.achievementsOf.push(uid); },
 }));
 vi.mock('../../src/match/online/ranked', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/match/online/ranked')>()),
@@ -230,6 +236,7 @@ describe('while the page connects', () => {
     expect(state.holds).toBe(0);
     connection.resolve({});
     await vi.waitFor(() => expect(state.mm).not.toBeNull()); // the session is open
+    expect(state.achievementsOf).toEqual(['me1']); // whatever screen opens next
     await flush();
     expect(state.built).toEqual([]);
     expect(onStart()).toBe(true);

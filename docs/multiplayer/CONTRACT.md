@@ -116,6 +116,8 @@ Tests use the **test values** (`TEST_LIMITS`): the emulator's `now` is real time
 | `DISPUTES_QUERY_MAX` | 100 | 100 | records | rules, clients | Largest `limitToLast(n)` on `mod/disputes` (§4.13). |
 | `NEWS_TITLE_MAX` | 40 | 40 | characters | rules, clients | Longest title of a piece of news (§4.14). |
 | `NEWS_TEXT_MAX` | 100 | 100 | characters | rules, clients | Longest text of one. |
+| `NIGHTS_NEEDED` | 7 | 7 | days | rules, clients | UTC days with a ranked win that the achievement `nights` asks for (§4.15). |
+| `GIANT_GAIN` | 20 | 20 | points | rules, clients | Rating points of one win that `giant` asks for. |
 | `DEBUG_LOGS_KEPT` | 5 | 5 | logs | clients | Debug logs a client keeps on the device (§9). |
 <!-- contract-constants:end -->
 
@@ -142,7 +144,10 @@ Invariants (tested for the production, test and two-browser values): `turnMs = t
 | `NEWS_SLOTS` | `n0`, `n1`, `n2`, `n3`, `n4` |
 | `NEWS_PLACES` | `play`, `cup`, `profile`, `achievements`, `skins`, `leaderboard`, `friends` |
 | `RESERVED_USERNAMES` | `admin`, `administrator`, `mod`, `moderator`, `staff`, `system`, `support`, `help`, `official`, `owner`, `root`, `server`, `scape`, `scapebot`, `willow`, `player`, `null`, `undefined`, `everyone`, `here`, `dev`, `you`, `me`, `opponent`, `friend`, `bot` |
-| `TOP_LEVEL_NAMES` | `presence`, `mm`, `matches`, `active`, `usernames`, `profiles`, `em`, `ratings`, `history`, `lb`, `wallet`, `rk`, `rate`, `chat`, `mchat`, `dm`, `friends`, `freq`, `blocks`, `prefs`, `mod`, `admins`, `mods`, `config` |
+| `MATCH_ACHIEVEMENTS` | `first`, `giant`, `imagine`, `nest_of_swarm`, `misty_isle`, `smoldering_volcano`, `cavern_of_the_see`, `field_of_imagination` |
+| `REPORTED_ACHIEVEMENTS` | `willow`, `teacher`, `ritual`, `above`, `times`, `thread`, `untouched` |
+| `ACHIEVEMENT_IDS` | `first`, `win1`, `win10`, `win50`, `run3`, `run5`, `settled`, `expert`, `master`, `nights`, `giant`, `imagine`, `nest_of_swarm`, `misty_isle`, `smoldering_volcano`, `cavern_of_the_see`, `field_of_imagination`, `willow`, `teacher`, `ritual`, `above`, `times`, `thread`, `untouched` |
+| `TOP_LEVEL_NAMES` | `presence`, `mm`, `matches`, `active`, `usernames`, `profiles`, `em`, `ratings`, `history`, `lb`, `wallet`, `rk`, `ach`, `rate`, `chat`, `mchat`, `dm`, `friends`, `freq`, `blocks`, `prefs`, `mod`, `admins`, `mods`, `config` |
 <!-- contract-vocab:end -->
 
 The vocabularies of chat, friends and moderation (`RATE_KINDS`, `EMOTES`, `REPORT_KINDS`, `MOD_ACTS`, …) are in `docs/multiplayer/SOCIAL.md`.
@@ -191,6 +196,9 @@ All paths are from the database root. **NR** means the database as it will be af
 | `rk/pair/{x}/{y}` | `rkPairPath(x, y)` | `{d, n, m}` | the apply, both directions |
 | `rk/dz/{uid}` | `rkDzPath(uid)` | `{n, m, log?}` | a match's first ranked dispute, for both players; admins |
 | `rk/pz/{x}/{y}` | `rkPzPath(x, y)` | mid | a match's first ranked dispute, both directions; deleted with the ruling |
+| `ach/{uid}` | `achievementsPath(uid)` | what the player has unlocked | (container) |
+| `ach/{uid}/{id}` | `achievementPath(uid, id)` | number, or mid | the account, once each (§4.15) |
+| `ach/{uid}/days` | `winDaysPath(uid)` | `{n, d}` | the account, once for each day with a ranked win |
 | `mod/disputes/{mid}_{uid}` | `disputeRecordPath(mid, uid)` | `{m, u, k, why, seq, at}` | the disputer, once (§4.13) |
 | `mod/disputes/{mid}_{uid}/x` | `disputeDiagnosticsPath(mid, uid)` | `{v, hp?, hx?, d?, ua?, cv?}` | the disputer, once, after the record |
 | `mod/disputes/{mid}_{uid}/rv` | `disputeReviewPath(mid, uid)` | `{by, r, at, note?, log}` | an admin, once |
@@ -369,6 +377,7 @@ Signed in means any user, guests included. A single read is one key, never the l
 - `active/{uid}`, `rk/pend/{uid}`: the owner.
 - `matches/{mid}` and everything under it: the two participants, and admins, who replay disputed games.
 - `usernames/{key}`, `profiles/{uid}`, `ratings/{uid}`, `wallet/{uid}`: signed in, single reads. Either player needs both players' rows to build an apply.
+- `ach/{uid}`: signed in, the whole node of one player.
 - `em/{ekey}`: only the account that claimed it, so nobody can probe for addresses.
 - `history/{uid}`: signed in, as `orderByChild('at').limitToLast(n)`, `n ≤ HISTORY_QUERY_MAX` (50) (`.indexOn: ["at"]`), and single rows.
 - `lb/{season}`: signed in, as `orderByChild('r').limitToLast(n)`, `n ≤ LB_QUERY_MAX` (100) (`.indexOn: ["r"]`). The highest rating comes last.
@@ -534,6 +543,24 @@ A dispute (§4.9) stops the match. Its **record** puts it on the admins' list.
 **`admins/{uid}`** and **`mods/{uid}`** = `true`. **No rule lets any client write them**, admins included: only the owner does, in the console.
 
 **Before the launch, once, in this order** (OPERATIONS.md, "The first start"): the rules; `/config` (`config.prod.json`); `seed.json`, one multi-path update from the root with the reserved usernames and the lobby chat's first head; only then the Email/Password provider, which stays off until here, because only an account can claim a username and every reserved name must be in place first; the owner's account; the owner's uid in `/admins`. Never apply `seed.json` again: `chat/g/h` counts every post there ever was and must not go back. Setting all of `/config` again also resets the switches.
+
+### 4.15 Achievements: `ach/{uid}`
+
+**`ach/{uid}/{id}`** = its proof: a match id where one match shows it, else the server's time. One row for each thing the player has unlocked (`ACHIEVEMENT_IDS`), written once by the account itself, never changed, never deleted by a client.
+
+- **Write:** `auth.uid === $uid`; `ACCOUNT` (the email need not be verified); `!data.exists()`; and one of these:
+  - **By the ratings,** value `now`: root `ratings/{uid}` has what `RATED_ACHIEVEMENTS` asks for: `first` `g >= 1`; `win1`, `win10` and `win50` `w >= 1`, `10` and `50`; `run3` and `run5` `bs >= 3` and `5`; `settled` `g >= config/elo/place`; `expert` and `master` `best >= 1400` and `1600`.
+  - **By the days,** value `now`: `nights`, with root `ach/{uid}/days/n >= NIGHTS_NEEDED`.
+  - **By a match,** the value is its id (§2, checked before it becomes a part of a path). `first`: `$uid` is one of its players and it has a `result/claim`. The others ask for root `history/{uid}/{mid}/w === true`, so for a ranked win that has been applied, and: `giant` for `d >= GIANT_GAIN`; an Ancient's id for `setup/anc/{uid}/d === $id`, the Ancient the game began with; `imagine` for `why === 'game'`, a game begun with Field of Imagination, and an own `useAncient` as the action at `claim/seq`, because the fifth use ends the game in that move. An Ancient taken later, after a Grow, doesn't count.
+  - **By the player's word,** value `now`: `REPORTED_ACHIEVEMENTS`. They are about any game, also against Willow, and the database never sees the board. A script can write all seven at once, so they may unlock looks and nothing else.
+- The match must still be in the database, which it is for at least 14 days (OPERATIONS.md, "Pruning").
+- The rows repeat what `ratings` shows for three reasons: the date, one simple place to look for what is unlocked, and a season that starts the counters again.
+
+**`ach/{uid}/days`** = `{n, d}`: UTC days with a ranked win so far, and the last of them. The account adds one for each new day: `d === root wallet/{uid}/fw`, later than the stored `d` (or than 0), and `n === data.n + 1` (or `1`). Never deleted.
+
+Guests have no rows. Their client keeps what they unlock on the device (§9) and hands it in once there is an account.
+
+**The client** (`src/net/achievementRows.ts`, one for each page) reads `ach/{me}` once, then listens to `ratings/{me}` and `wallet/{me}` and, one second after a change, writes the rows that are proven and not there. One `set()` each, so that one refusal holds up nothing else, and one try each until the page is loaded again. The proofs of a match are looked up for the last applied one only (`ratings/{me}/m`), and only while one of those rows is missing. What happens in a game is watched by `src/match/observe.ts`, against Willow and online alike.
 
 ## 5. Action vocabulary and encoding
 
@@ -828,12 +855,13 @@ All of these belong to protocol version 1: every v1 client decides winners this 
 - `SECRET_STORAGE_PREFIX + mid`: the commit secret (64 hex). Written before the commit; deleted once the match has a result.
 - `SECRET_AT_STORAGE_PREFIX + mid` (`storage.ts`): the `meta/at` of the match that secret was made for, written and deleted with it. A secret without it, or with another match's, is never committed (§6.4 step 1); once committed, the secret is checked against the commit alone.
 - `DEBUG_STORAGE_PREFIX + mid`: a JSON debug log saved when a match ends as no contest; the newest `DEBUG_LOGS_KEPT` (5) are kept. Fields: `v` (PROTOCOL_VERSION), `mid`, `me`, `savedAt` (local ms), `why`, `seq`, `meta`, `setup`, `head`, `actions` (raw, as read), `presence`, `result`, `digests` (this client's digest per seq), `userAgent`. Also logged with `console.warn('[scape] no contest', …)`. The log stays on the device. What an admin sees of a dispute is its record and the match itself (§4.13); a record that could not be written is written at the next start, from this log.
+- `DEVICE_ACHIEVEMENTS_KEY` (`src/net/achievements.ts`): the player's achievements as every screen shows them, `{of, got, willow, combat}`. `got` holds the id of each unlocked one with its proof, as in `ach/{uid}` (§4.15); `willow` counts the games won against Willow, and `combat` is the most damage in one combat. `of` is the account it belongs to, null for a guest: the rows of an account are copied in when it is opened here, what the record has and the database lacks is handed in, and what another account left here goes. Emptied by Sign out and by going on as a guest.
 
 ## 10. What this guarantees, honestly
 
 **The rules guarantee, in every match:** who wrote each record (`by === auth.uid`, participants only); consent to pairing (both queued, unclaimed, online, neither blocking the other; one active match each); that no match takes an id under which either of its players has a history row or a dispute record; write-once move order (seq + 1, action and head in one update, frozen once any result exists); turn ownership (only `toAct`, except concede, timeouts after `turnMs` or `windowMs` and abandon after `abandonMs`); at most `maxActsPerPlayer` actions each; server-time stamps and every deadline; that a game-over claim arrives only with its ending move, and that a forfeit claim really timed out; that a result becomes final only through a forfeit they checked, a concede, the opponent's consent or `disputeWindowMs` without a dispute, and then stays final; sizes and shapes of every write.
 
-**And in ranked play:** that only an account with a verified inbox of its own plays; that the ratings and stakes of a pairing are the true ones, and the caps hold; that ratings, history, SP, pair counts and the board change exactly once for each final match, by exactly the table's amounts, with placement and the floor applied; that every disputed game is recorded and counted; that every ruling, review and changed count leaves a log entry nobody can edit; that an admin who plays names no winner of its own match, rules on no dispute it raised itself, and lowers its own count only by ruling on such a match; and that no client can make anyone an admin.
+**And in ranked play:** that only an account with a verified inbox of its own plays; that the ratings and stakes of a pairing are the true ones, and the caps hold; that ratings, history, SP, pair counts and the board change exactly once for each final match, by exactly the table's amounts, with placement and the floor applied; that every disputed game is recorded and counted; that every ruling, review and changed count leaves a log entry nobody can edit; that an admin who plays names no winner of its own match, rules on no dispute it raised itself, and lowers its own count only by ruling on such a match; that an achievement shown by ratings, days or a match was earned; and that no client can make anyone an admin.
 
 **The peers guarantee** (an honest opponent who is online): every move is legal, both states agree (digest), `toAct` and the claimed winner are right, the reveal matches its commit, and the start state is right. A violation ends the match as no contest with a debug log, and in a ranked match waits for an admin's ruling.
 
@@ -843,6 +871,7 @@ All of these belong to protocol version 1: every v1 client decides winners this 
 - **A false `game` claim while the opponent is away** for longer than `disputeWindowMs` becomes final. The claimer could have claimed `abandon` by then.
 - **Farming and win trading.** Placement, the rating gap, the caps and one account per inbox make it slow, not impossible: addresses from alias services count as separate inboxes. The top of the board needs an admin's eye.
 - **Wasting a player's time.** A determined staller can still take `windowMs` (3 minutes) for each time it gets the turn: once or twice in a turn without cards, and once more for every card it plays, because each card hands the turn over and starts a new window (§6.8). Pausing a chosen player's ranked play costs a griefer three accounts, each with its own inbox.
+- **Seven of the achievements** (`REPORTED_ACHIEVEMENTS`, §4.15) are the player's own word. They unlock looks only.
 - **Floods.** The rules can't limit reads: a script can burn the Spark download quota. 100 connections is Spark's cap. What one player sends to everybody is limited: one write that leaves its lobby row online and one casual join every 2 s (§4.1, §4.2). That counts per player, and guests are free.
 
 ## 11. Changing this contract
@@ -892,4 +921,5 @@ Chat, friends, direct messages, blocks, reports, mutes, ranked bans and the mode
   - **The lobby's writes have a gap** (`fix-lobby`, Fri 18 Dec 2026; §4.1, §4.2, §6.2, §10): a write that leaves a presence row online comes at least 2 s after the row's `at`, and a casual join at least 2 s after the player's last one, through the stamp `rate/{uid}/q` in the same update. Going offline and leaving the queue stay free. Clients send their own changes together, a gap apart, and leave the opponent of a casual `noshow` out of their search for 30 minutes. A lock that names a match in which its player has no seat can be cleared (§4.3). A client without the stamp can't join the casual queue; `PROTOCOL_VERSION` stays 2, because nothing is deployed (§11).
   - **The stack** (Sat 19 Dec 2026; §5, §6.8, §8): a Cancel takes the stack entry it names instead of whatever lies under it, needs one to take, and counts five cards besides itself for its ritual; an Ancient's player keeps priority, so no move leads to a `respond` wait any more; blocks continue after the stack resolves in local games too. A stack entry's id has the form of a card id, so the encoding and the database rules are the same. These rules change how a log replays; `PROTOCOL_VERSION` stays 2, because nothing is deployed (§11).
   - **Pictures instead of the profile colour** (Sat 19 Dec 2026; §2, §4.1, §4.11): `profiles/{uid}/i` and `presence/{uid}/i`; `profiles/{uid}/c` is gone before anybody has used it. Nothing about matches changes, so the protocol version stays.
+  - **Achievements** (Sat 19 Dec 2026; §4.15, §9): `ach/{uid}`, a new top-level name. Nothing about matches changes, so the protocol version stays.
   - **Unchanged:** the handshake, the action vocabulary and its encoding (§5), the log, replay and the digest apart from the turn window, and every rule of §8 about winning.

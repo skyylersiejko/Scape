@@ -161,10 +161,13 @@
 
 .lobby-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 14px; margin-top: 14px; }
 .lobby-tile { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; min-width: 0; padding: 12px 14px; background: var(--box); border: 2px solid var(--line); }
+/* One that is a button itself: it leads to where the rest is. */
+.lobby-online .lobby-tile.is-button { text-align: left; text-transform: none; letter-spacing: 0; box-shadow: none; }
+.lobby-online .lobby-tile.is-button:hover { transform: none; background: var(--box); border-color: var(--purple-light); }
 .emblem { display: block; flex: none; image-rendering: pixelated; }
 .lobby-tile-text { flex: 1 1 160px; min-width: 0; }
-.lobby-tile h2 { font: 400 15px/1.3 'Share Tech Mono', monospace; color: var(--text); text-shadow: none; overflow-wrap: anywhere; }
-.lobby-tile p { font-size: 13px; line-height: 1.4; color: var(--text-dim); overflow-wrap: anywhere; }
+.lobby-tile-title { display: block; font: 400 15px/1.3 'Share Tech Mono', monospace; color: var(--text); text-shadow: none; overflow-wrap: anywhere; }
+.lobby-tile :is(p, .lobby-tile-note) { display: block; font-size: 13px; line-height: 1.4; color: var(--text-dim); overflow-wrap: anywhere; }
 
 /* Too little room for three cards beside each other: one under another, the picture beside the words. */
 @container (max-width: 560px) {

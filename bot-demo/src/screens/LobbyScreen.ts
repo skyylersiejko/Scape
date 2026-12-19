@@ -256,7 +256,10 @@ export class LobbyScreen implements AppScreen {
 
     // The panels hear what is on screen before they are mounted: one that is not must not start reading.
     const listed = options.panels ?? [];
-    this.panels = new LobbyPanels(listed, { ...ctx, mm });
+    this.panels = new LobbyPanels(listed, { ...ctx, mm }, (tab) => {
+      this.showTab(tab);
+      this.tabs.focus(); // what was pressed is off screen now
+    });
     this.cleanups.push(() => this.panels.dispose());
     const [wide, narrow, low] = [WIDE_QUERY, NARROW_QUERY, LOW_QUERY].map((query) => media(query));
     const measure = () => {

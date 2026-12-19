@@ -59,6 +59,11 @@ export class TabBar<T extends string> {
     this.paint();
   }
 
+  /** Puts the keyboard on the open tab. */
+  focus(): void {
+    this.buttons.get(this.selected)?.focus();
+  }
+
   private ids(): T[] {
     return [...this.buttons].filter(([, button]) => !button.hidden).map(([id]) => id);
   }

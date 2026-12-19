@@ -19,6 +19,7 @@ import {
   type GateFacts,
   type PageAccount,
 } from '../../src/net/account';
+import { achievementsOfPage } from '../../src/net/achievements';
 import { GUEST_NAME_STORAGE_KEY, GUEST_PICTURE_STORAGE_KEY, isGuestName, keepGuestPicture } from '../../src/net/auth';
 import { readConfig } from '../../src/net/config';
 import { SANCTION_FOREVER } from '../../src/net/social-contract';
@@ -608,6 +609,17 @@ describe('signing out', () => {
     expect([isGuestName(next), next === 'Guest-1234']).toEqual([true, false]);
   });
 
+  it('leaves the next guest none of the account\'s achievements', async () => {
+    const { me, mm } = await page(new FakeWorld(verified), { ...FOX, ...INBOX });
+    const achievements = achievementsOfPage();
+    achievements.belongTo('u1', { win1: 5 });
+    achievements.beatWillow();
+    const done = me.signOut(mm);
+    await settle();
+    await done;
+    expect(achievements.record).toEqual({ of: null, got: {}, willow: 0, combat: 0 });
+  });
+
   it('is refused while a match is running, and the account is not forgotten', async () => {
     const { me, log, mm } = await page(new FakeWorld(account), {
       ...FOX, 'active/u1': MID, [`matches/${MID}/meta`]: { a: 'u1', b: 'u2', at: 1 },
@@ -623,6 +635,7 @@ describe('signing out', () => {
   it('refused when the search ends in a match at the last moment keeps the account; the new guest name stays', async () => {
     const world = new FakeWorld(account);
     const { me, presence, reload } = await page(world, FOX);
+    achievementsOfPage().belongTo('u1', { win1: 5 });
     const mm = {
       cancel: async () => {
         world.put({ 'active/u1': MID, [`matches/${MID}/meta`]: { a: 'u2', b: 'u1', at: 1 } });
@@ -631,6 +644,7 @@ describe('signing out', () => {
     const refused = problem(me.signOut(mm));
     await settle();
     expect(await refused).toBe('match-running');
+    expect(achievementsOfPage().record).toMatchObject({ of: 'u1', got: { win1: 5 } });
     expect([world.user?.uid, presence.isConnected(), reload.mock.calls.length, store.get(ACCOUNT_MARK_KEY)]).toEqual(['u1', true, 0, '1']);
     const next = store.get(GUEST_NAME_STORAGE_KEY);
     expect([isGuestName(next), next === 'Guest-1234']).toEqual([true, false]);
@@ -646,9 +660,11 @@ describe('signing out', () => {
     store.set(ACCOUNT_MARK_KEY, '1');
     const { me } = await page(new FakeWorld(guest));
     expect(me.state).toMatchObject({ step: 'guest', signedOut: true });
+    achievementsOfPage().belongTo('u9', { win1: 5 });
     me.stayGuest();
     expect(me.state).toMatchObject({ step: 'guest', signedOut: false });
     expect(store.has(ACCOUNT_MARK_KEY)).toBe(false);
+    expect(achievementsOfPage().record.got).toEqual({});
   });
 });
 

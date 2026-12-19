@@ -84,8 +84,9 @@ function aboutSp(ctx: LobbyPanelContext, el: HTMLElement, show: (wallet: Read) =
   const update = () => {
     const { step } = account.state;
     const isAccount = step !== 'loading' && step !== 'guest';
-    if (isAccount) {
-      offWallet ??= db.onValue(
+    if (isAccount && offWallet === null) {
+      offWallet = () => {}; // what the page knows already comes before onValue() returns
+      offWallet = db.onValue(
         db.ref(ctx.client.db, walletPath(ctx.uid)),
         (snap) => {
           wallet = walletOf(snap.val());

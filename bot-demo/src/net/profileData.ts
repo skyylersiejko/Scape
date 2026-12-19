@@ -4,6 +4,7 @@
 //   profiles/{uid}   the username, the picture, when the name was claimed
 //   ratings/{uid}    rating, games, wins, losses, streaks, best rating (only the ranked apply writes it)
 //   history/{uid}    the last PROFILE_GAMES ranked games, by the server's time
+//   ach/{uid}        the achievements; the page's own player has them in its record already
 //   presence/{uid}   online now, or when last seen; a guest's picture
 //   wallet/{me}      SP, and the day of the last first-win bonus: the page's own player only
 //
@@ -18,14 +19,17 @@
 import type { OnlineContext } from '../main';
 import type { Uid } from '../game/actions/types';
 import { walletOf, type Wallet } from '../ui/SpPill';
+import { achievementRowsOf } from './achievementRows';
 import {
   PRESENCE_STATUSES,
+  achievementsPath,
   historyPath,
   isPicture,
   presencePath,
   profilePath,
   ratingPath,
   walletPath,
+  type AchievementRows,
   type PresenceStatus,
 } from './contract';
 import type { FirebaseClient } from './firebase';
@@ -85,6 +89,8 @@ export interface ProfileData {
   readonly games: readonly Game[];
   /** null when the player has never been online (or the row is not one). */
   readonly seen: Seen | null;
+  /** ach/{uid}, for another player. The page's own: undefined (net/achievements.ts has them). */
+  readonly achievements?: AchievementRows;
   /** The page's own player only: wallet/{me}, null before the first applied ranked game. Others: undefined. */
   readonly wallet?: Wallet | null;
   /** Date.now() when the answers came. */
@@ -144,20 +150,20 @@ function within<T>(promise: Promise<T>, ms: number): Promise<T> {
 }
 
 /**
- * One player's profile, read now: the four single reads (five with `own`, which adds the wallet),
- * all at once. The games are the query the rules allow, orderByChild('at').limitToLast(n), and
+ * One player's profile, read now: five single reads, all at once; the fifth is the wallet with `own`,
+ * and the achievements without. The games are the query the rules allow, orderByChild('at').limitToLast(n), and
  * come back the newest first. Rejects when a read fails, and after PROFILE_READ_MS without every
  * answer. A get() waits for the connection while there is none, so check it first.
  */
 export async function readProfile(client: FirebaseClient, uid: Uid, own: boolean): Promise<ProfileData> {
   const { get, limitToLast, orderByChild, query, ref } = client.sdk.database;
   const one = async (path: string): Promise<unknown> => (await get(ref(client.db, path))).val();
-  const [profile, rating, history, seen, wallet] = await within(Promise.all([
+  const [profile, rating, history, seen, fifth] = await within(Promise.all([
     one(profilePath(uid)),
     one(ratingPath(uid)),
     get(query(ref(client.db, historyPath(uid)), orderByChild('at'), limitToLast(PROFILE_GAMES))),
     one(presencePath(uid)),
-    own ? one(walletPath(uid)) : Promise.resolve(undefined),
+    one(own ? walletPath(uid) : achievementsPath(uid)),
   ]), PROFILE_READ_MS);
   return {
     uid,
@@ -165,7 +171,7 @@ export async function readProfile(client: FirebaseClient, uid: Uid, own: boolean
     rating: ratingOf(rating),
     games: gamesOf(childrenOf(history)).slice(0, PROFILE_GAMES),
     seen: seenOf(seen),
-    ...(own ? { wallet: walletOf(wallet) } : {}),
+    ...(own ? { wallet: walletOf(fifth) } : { achievements: achievementRowsOf(fifth) }),
     at: Date.now(),
   };
 }

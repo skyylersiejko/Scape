@@ -39,6 +39,7 @@ The generator is plain Node 24 with no dependencies. It imports the two contract
 | `lib/lobby.mjs` | `presence`, `mm/q` with its stamp `rate/{uid}/q`, `active` |
 | `lib/matches.mjs` | `matches` |
 | `lib/ranked.mjs` | `mm/r`, `ratings`, `history`, `lb`, `wallet`, `rk` |
+| `lib/achievements.mjs` | `ach` |
 | `lib/disputes.mjs` | `mod/disputes` |
 | `lib/social.mjs` | `rate`, `friends`, `freq`, `blocks`, `prefs` |
 | `lib/chat.mjs` | `chat`, `mchat`, `dm` |
@@ -166,6 +167,7 @@ Two more files are shared: `ranked-world.ts` (players with ratings, ranked match
 | `accounts` | usernames, profiles and inboxes |
 | `ranked-queue`, `ranked-pair` | who may queue for ranked, and the pairing with its frozen ratings, stakes and limits |
 | `apply`, `wallet`, `leaderboard` | the rating change of a match, once and whole, with a property test; SP; the season's board |
+| `achievements` | `ach`: what ratings, days and matches prove, the seven of the player's own word, who writes and reads |
 | `ranked-dispute`, `disputes`, `ruling` | disputes, their records and reviews, an admin's ruling, and the whole way by the players themselves |
 | `reused-id` | a match id is never used twice: no new match on an id under which either player has a history row, a dispute record or a count naming it, also after the real prune |
 | `social-rings`, `social-lobby`, `social-mchat`, `social-dm` | the three chats: numbers, slots, field-by-field writes, two writers at once, and what each chat asks for besides |

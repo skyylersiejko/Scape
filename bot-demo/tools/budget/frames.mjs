@@ -168,7 +168,7 @@ export const AREAS = Object.freeze([
   ['locks', /^(active|rk\/pend)(\/|$)/],
   ['config', /^config(\/|$)/],
   ['accounts', /^(profiles|usernames|em)(\/|$)/],
-  ['ranked', /^(ratings|history|lb|wallet|rk)(\/|$)/],
+  ['ranked', /^(ratings|history|lb|wallet|rk|ach)(\/|$)/],
   ['friends', /^(friends|freq|dm|blocks|prefs)(\/|$)/],
   ['rate', /^rate(\/|$)/],
   ['staff', /^(mod|admins|mods)(\/|$)/],

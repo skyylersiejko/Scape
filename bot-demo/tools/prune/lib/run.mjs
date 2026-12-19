@@ -2,7 +2,7 @@
 // steps. Every step deletes one match and its chat in one update, so a run that stops (Ctrl-C,
 // --max, an error) leaves every match whole or gone, and the next run simply goes on: what is
 // gone is not listed any more. Nothing outside matches/{mid} and mchat/{mid} is written;
-// history, ratings, the board, wallets, dispute records, reports and the moderation log stay.
+// history, ratings, the board, wallets, achievements, dispute records, reports and the moderation log stay.
 // Besides the matches it reads rk/pend and mod/reports once a run: what they name stays.
 import { LIMITS, isMatchId } from '../../../src/net/contract.ts';
 import { DAY_MS, HOLDS, KEEP_DAYS, estimateBytes, jsonBytes, lastActivity, reportedMatches, verdict } from './decide.mjs';

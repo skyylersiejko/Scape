@@ -1,6 +1,8 @@
 import './style.css';
 import type { User } from './types';
-import { BotGameScreen } from './screens/BotGameScreen';
+import { createInitialGameState } from './game/engine';
+import { LocalBotController } from './match/LocalBotController';
+import { BOT_USER, BotGameScreen } from './screens/BotGameScreen';
 import { LobbyScreen } from './screens/LobbyScreen';
 import * as lobbyPanels from './screens/lobby/panel-items';
 import { mountMatchFoundBanner, type MatchFoundBanner } from './screens/MatchFoundBanner';
@@ -14,6 +16,8 @@ import {
   type FirebaseClient,
 } from './net/firebase';
 import { accountOf } from './net/account';
+import { accountAchievementsOf } from './net/achievementRows';
+import { achievementsOfPage, recordFeats } from './net/achievements';
 import { ensureGuest } from './net/auth';
 import { createOnlinePage } from './net/budget';
 import { configOf } from './net/config';
@@ -24,6 +28,7 @@ import { resolvePending, type PendingResolver } from './match/online/ranked';
 import { resumeActiveMatch, watchActiveMatch } from './match/online/resilience';
 import { startPresence, type PresenceHandle } from './net/presence';
 import { serverNow, watchServerTime } from './net/serverTime';
+import { mountAchievementNotice } from './ui/AchievementNotice';
 
 // ── App shell: hash router ────────────────────────────────────────────────────
 //
@@ -47,11 +52,11 @@ import { serverNow, watchServerTime } from './net/serverTime';
 // mounted; without emulator config they only show ONLINE_UNAVAILABLE_MESSAGE.
 //
 // The page's one online session (openOnlineSession) signs the player in, then starts presence,
-// the page's account (net/account.ts), the matchmaker and the match-found banner. Once the running
-// match has been looked for, it also starts the resolver of a ranked result that is still open
-// (rk/pend/{me}, CONTRACT.md §6.12). Before any of that, the page's guard (net/budget.ts) lets only
-// one tab of the browser be online, gives an idle page's connection back, and covers a page that
-// is too old for the servers.
+// the page's account (net/account.ts) with its achievements, the matchmaker and the match-found
+// banner. Once the running match has been looked for, it also starts the resolver of a ranked result
+// that is still open (rk/pend/{me}, CONTRACT.md §6.12). Before any of that, the page's guard
+// (net/budget.ts) lets only one tab of the browser be online, gives an idle page's connection back,
+// and covers a page that is too old for the servers.
 
 /** A mounted screen. The router puts getElement() into #app and calls destroy() on leaving. */
 export interface AppScreen {
@@ -261,10 +266,14 @@ function guestUser(): User {
   };
 }
 
+/** A game against Willow. The page's achievements follow it, as they do an online match (screens/match/feats.ts). */
 function createWillowScreen(): AppScreen {
-  return new BotGameScreen(guestUser(), (nav: string) => {
+  const user = guestUser();
+  const controller = new LocalBotController(createInitialGameState('local_bot_game', user.uid, BOT_USER.uid), user.uid);
+  recordFeats(controller);
+  return new BotGameScreen(user, (nav: string) => {
     if (nav === 'lobby') goStart();
-  });
+  }, { controller });
 }
 
 /** `mid` null mounts the lobby, otherwise that match. */
@@ -433,6 +442,7 @@ function openOnlineSession(): Promise<OnlineSession> {
       // The page's account follows the profile from now on, so presence carries a username that
       // is chosen in any screen or tab (net/account.ts), not only once the lobby has opened.
       accountOf({ client, uid: me.uid });
+      accountAchievementsOf({ client, uid: me.uid });
       const mm = createMatchmaker({ client, uid: me.uid, presence, serverNow }, { limits: onlineLimits() });
       const banner = mountMatchFoundBanner(mm, {
         navigate: navigateTo,
@@ -547,6 +557,7 @@ class MessageScreen implements AppScreen {
 const appRoot = typeof document === 'undefined' ? null : document.getElementById('app');
 if (appRoot) {
   root = appRoot;
+  mountAchievementNotice(achievementsOfPage());
   window.addEventListener('hashchange', resolveLocation);
   resolveLocation();
 }

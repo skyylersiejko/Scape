@@ -7,6 +7,7 @@
 //            holds what can be done: with another player the friends' button and "Report name" (while
 //            the viewer may report one), with the own card Change picture and Account
 //   ranked   rating, won and lost, win rate, streak. Ranked games only, and it says so
+//   best     the three hardest achievements; in the lobby, the own card has the way to all of them
 //   SP       the own card only: SP, and today's first-win bonus or when it comes back
 //   games    the last 20 ranked games, the newest first: won or lost, the opponent (a link to
 //            their profile), the change and the new rating, how it ended, how long ago
@@ -15,16 +16,20 @@
 // the way to an account), a player that doesn't exist, no connection. Names are other players'
 // text: text nodes only, inside <bdi>. Times are the player's own.
 
+import '../styles/achievements.css';
 import '../styles/profile.css';
 import type { ShellContext } from '../main';
 import { accountOf, watchMissing, type Account } from '../net/account';
+import { achievementsOfPage } from '../net/achievements';
 import { configOf } from '../net/config';
 import type { HistoryWhy, PresenceStatus } from '../net/contract';
 import type { Game } from '../net/leaderboard';
 import { reportMissing } from '../net/mod';
 import { profilesOf, type ProfileData, type ProfileRating, type Profiles, type Seen } from '../net/profileData';
 import { streakText } from '../screens/lobby/RankedPanel';
-import { el } from './dom';
+import { bestOf } from './achievements';
+import { append, el } from './dom';
+import { emblem } from './emblem';
 import { mountFriendButton } from './friend-actions';
 import { picturePicker } from './PicturePicker';
 import { picture, pictureOf } from './portrait';
@@ -118,6 +123,9 @@ export const PROFILE_TEXT = {
   streak: 'Best streak',
   streakValue: (bs: number) => (bs === 0 ? 'No win yet' : `${bs} ${bs === 1 ? 'win' : 'wins'}`),
   streakNow: (now: string) => `Now: ${now[0].toLowerCase()}${now.slice(1)}`,
+  achievements: 'Best achievements',
+  noAchievements: 'Nothing unlocked yet.',
+  allAchievements: 'All achievements',
   sp: 'SP',
   spAbout: (game: number, firstWin: number) => `Each ranked game gives ${game} SP, and the first ranked win of the day ${firstWin} more.`,
   history: 'Last ranked games',
@@ -186,6 +194,9 @@ export class ProfileCard {
   });
   private readonly nudge = el('section', { class: 'pf-box pf-nudge', attrs: { id: 'pf-nudge', hidden: true } }, this.nudgeText, this.nudgeButton);
   private readonly ranked = el('section', { class: 'pf-part', attrs: { id: 'pf-ranked', 'aria-label': PROFILE_TEXT.ranked, hidden: true } });
+  private readonly best = el('section', { class: 'pf-part', attrs: { id: 'pf-best', 'aria-labelledby': 'pf-best-title', hidden: true } });
+  private readonly bestList = el('ul', { class: 'ach-best' });
+  private readonly bestNone = el('p', { class: 'pf-dim' }, PROFILE_TEXT.noAchievements);
   private readonly sp = el('section', { class: 'pf-part', attrs: { id: 'pf-sp', 'aria-labelledby': 'pf-sp-title', hidden: true } });
   private readonly history = el('section', { class: 'pf-part', attrs: { id: 'pf-history', 'aria-labelledby': 'pf-history-title', hidden: true } });
   private view: View = 'loading';
@@ -196,13 +207,22 @@ export class ProfileCard {
   private readonly offs: Array<() => void> = [];
   private readonly ticker: ReturnType<typeof setInterval>;
 
-  /** `uid` is the player to show, the viewer's own (ctx.uid) included. `heading`: the name is the page's heading, or a tab's. */
-  constructor(private readonly ctx: ShellContext, private readonly uid: string, heading: 'h1' | 'h2') {
+  /**
+   * `uid` is the player to show, the viewer's own (ctx.uid) included. `heading`: the name is the page's
+   * heading, or a tab's. `openAchievements` opens the tab with all of them, where there is one.
+   */
+  constructor(private readonly ctx: ShellContext, private readonly uid: string, heading: 'h1' | 'h2', openAchievements?: () => void) {
     this.own = uid === ctx.uid;
     this.profiles = profilesOf(ctx);
     this.name = el(heading, { class: 'pf-name', attrs: { id: 'pf-name' } }, PROFILE_TEXT.title);
     this.part = heading === 'h1' ? 'h2' : 'h3';
     if (this.own) this.actions.append(this.pickButton, this.accountButton);
+    append(this.best, [
+      el(this.part, { class: 'pf-part-title', attrs: { id: 'pf-best-title' } }, PROFILE_TEXT.achievements),
+      this.bestList,
+      this.bestNone,
+      openAchievements && el('button', { class: 'btn-flat', attrs: { id: 'btn-pf-achievements', type: 'button' }, on: { click: openAchievements } }, PROFILE_TEXT.allAchievements),
+    ]);
     this.picker.el.hidden = true;
     this.el = el('div', { class: 'pf-card', attrs: { id: 'profile-card', 'data-uid': uid, 'data-view': 'loading' } },
       el('header', { class: 'pf-head' },
@@ -213,7 +233,7 @@ export class ProfileCard {
       el('div', { class: 'pf-state' }, this.status, this.retry),
       this.nudge,
       this.ranked,
-      el('div', { class: 'pf-parts' }, this.own && this.sp, this.history),
+      el('div', { class: 'pf-parts' }, el('div', { class: 'pf-side' }, this.best, this.own && this.sp), this.history),
     );
     this.show('loading');
 
@@ -224,7 +244,7 @@ export class ProfileCard {
       if (connected && (this.view === 'offline' || this.view === 'failed')) this.load();
       else if (!connected && this.view === 'loading' && this.loading) this.show('offline'); // the read waits for it
     }));
-    if (this.own) this.offs.push(accountOf(ctx).subscribe((account) => this.onAccount(account)));
+    if (this.own) this.offs.push(accountOf(ctx).subscribe((account) => this.onAccount(account)), achievementsOfPage().subscribe(() => this.drawBest(this.shownData)));
     else this.load();
     this.ticker = setInterval(() => this.tick(), TICK_MS);
   }
@@ -340,10 +360,15 @@ export class ProfileCard {
     this.picker.show(code);
   }
 
+  /** The data, while it is on screen. */
+  private get shownData(): ProfileData | null {
+    return this.view === 'shown' ? this.data : null;
+  }
+
   /** Draws the head and the parts from what is known now: the data, /config, the clock. */
   private redraw(): void {
     if (this.disposed) return;
-    const shown = this.view === 'shown' ? this.data : null;
+    const shown = this.shownData;
     const now = this.ctx.serverNow();
     const profile = shown?.profile ?? null;
     const rating = shown?.rating && shown.rating.g > 0 ? shown.rating : null;
@@ -369,13 +394,14 @@ export class ProfileCard {
     if (!this.own && profile !== null && this.reportName === null) this.reportName = this.mountReportName(profile.name);
 
     this.drawRanked(shown, rating);
+    this.drawBest(shown);
     this.drawSp(shown, now);
     this.drawGames(shown, now);
   }
 
   /** Says the times again: how long ago, last seen, the bonus. Nothing else is drawn again, so focus stays. */
   private tick(): void {
-    const shown = this.view === 'shown' ? this.data : null;
+    const shown = this.shownData;
     if (this.disposed || shown === null) return;
     const now = this.ctx.serverNow();
     this.seen.textContent = seenText(shown.seen, now);
@@ -407,6 +433,14 @@ export class ProfileCard {
       stat('pf-record', PROFILE_TEXT.record, PROFILE_TEXT.recordValue(w, l), PROFILE_TEXT.games(g)),
       stat('pf-rate', PROFILE_TEXT.rate, `${Math.round((100 * w) / g)}%`, ''),
       stat('pf-streak', PROFILE_TEXT.streak, PROFILE_TEXT.streakValue(bs), now === '' ? '' : PROFILE_TEXT.streakNow(now))), scope);
+  }
+
+  /** The own ones are in the page's record; another player's are in what was read. */
+  private drawBest(data: ProfileData | null): void {
+    const best = data === null ? [] : bestOf(this.own ? achievementsOfPage().record.got : data.achievements ?? {});
+    this.best.hidden = data === null || (best.length === 0 && !this.own);
+    this.bestNone.hidden = best.length > 0;
+    this.bestList.replaceChildren(...best.map((achievement) => el('li', { class: 'pf-box' }, emblem(achievement.emblem, 5), achievement.name)));
   }
 
   private drawSp(data: ProfileData | null, now: number): void {

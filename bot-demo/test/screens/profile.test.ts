@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ShellContext } from '../../src/main';
 import { accountOf, ACCOUNT_MARK_KEY } from '../../src/net/account';
+import { achievementsOfPage } from '../../src/net/achievements';
 import { GUEST_PICTURE_STORAGE_KEY, keepGuestPicture } from '../../src/net/auth';
 import { HISTORY_WHYS, utcDay, type HistoryWhy } from '../../src/net/contract';
 import { PROFILE_KEEP_MS } from '../../src/net/profileData';
@@ -114,6 +115,19 @@ describe('another player\'s profile', () => {
     ]);
     expect([...root.querySelectorAll('#pf-games th')].map((th) => th.textContent)).toEqual(['Result', 'Opponent', 'Rating', 'When']);
     expect(shown(root, '#pf-status')).toBeNull();
+  });
+
+  it('the three hardest achievements; none, and nothing is said about them', async () => {
+    achievementsOfPage().unlock('master'); // the viewer's own, which have no place here
+    seedAnn({ 'ach/ann1': { first: MID(1), win1: 5, win10: 6, run3: 7, willow: 8, misty_isle: MID(1), days: { n: 3, d: 9 } } });
+    const viewer = guest(server, 'me1');
+    const root = await open(viewer, 'ann1');
+    expect(shown(root, '#pf-best-title')).toBe('Best achievements');
+    expect([...root.querySelectorAll('.ach-best li')].map((item) => item.textContent)).toEqual(['Ten wins', 'On a roll', 'First blood']);
+    expect([...root.querySelectorAll<HTMLElement>('.ach-best .emblem')].map((picture) => picture.dataset.emblem)).toEqual(['sword', 'star', 'sword']);
+    expect($(root, '#btn-pf-achievements')).toBeNull();
+    server.put({ 'ach/ann1': null });
+    expect(shown(await open(guest(server, 'me2'), 'ann1'), '#pf-best-title')).toBeNull();
   });
 
   it('online now, and where', async () => {

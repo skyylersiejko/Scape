@@ -37,6 +37,6 @@ export interface TileParts {
 export function tile({ id, emblem: picture, heading, text, button }: TileParts): HTMLElement {
   return el('section', { class: 'lobby-tile', attrs: { id, 'aria-labelledby': `${id}-heading` } },
     emblem(picture, 3),
-    el('div', { class: 'lobby-tile-text' }, el('h2', { attrs: { id: `${id}-heading` } }, heading), text),
+    el('div', { class: 'lobby-tile-text' }, el('h2', { class: 'lobby-tile-title', attrs: { id: `${id}-heading` } }, heading), text),
     button);
 }

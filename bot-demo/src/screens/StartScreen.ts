@@ -15,6 +15,7 @@ import { browserStore, type KeyValueStore } from '../match/online/storage';
 import { LIMITS, SECRET_STORAGE_PREFIX, isMatchId, type MatchId } from '../net/contract';
 import { onlineAvailable } from '../net/firebase';
 import { onlineLimits } from '../net/limits';
+import { pushIdTime } from '../net/pushId';
 import '../styles/match-status.css';
 import { QUESTION_IDS, attachQuestion, questionHtml, type GameQuestion } from '../ui/CardActionSheet';
 import { el } from '../ui/dom';
@@ -142,14 +143,6 @@ function buildStartMarkup(): string {
 
 // ── A match that is waiting ───────────────────────────────────────────────────
 
-/** The characters of an RTDB push id, in the order of their value. */
-const PUSH_CHARS = '-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz';
-
-/** When a match was paired: its id is a push id, whose first eight characters are the time. */
-function pairedAt(mid: MatchId): number {
-  return [...mid.slice(0, 8)].reduce((ms, char) => ms * 64 + PUSH_CHARS.indexOf(char), 0);
-}
-
 /**
  * The match that this browser has started and not yet seen the result of, or null. Its secret is
  * stored at the start and deleted with the result (match/online/storage.ts), so this is known
@@ -159,7 +152,7 @@ export function waitingMatch(store: Pick<KeyValueStore, 'keys'> | null = browser
   const mids = (store?.keys() ?? [])
     .filter((key) => key.startsWith(SECRET_STORAGE_PREFIX))
     .map((key) => key.slice(SECRET_STORAGE_PREFIX.length))
-    .filter((mid) => isMatchId(mid) && now - pairedAt(mid) < LIMITS.staleMatchMs);
+    .filter((mid) => isMatchId(mid) && now - pushIdTime(mid) < LIMITS.staleMatchMs);
   return mids.sort().at(-1) ?? null;
 }
 

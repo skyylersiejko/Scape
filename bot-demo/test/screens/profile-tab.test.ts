@@ -3,9 +3,11 @@
 // database of chat-fakes.ts: what opens it, and when it reads. What the card says: profile.test.ts.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { accountOf } from '../../src/net/account';
+import { achievementsOfPage } from '../../src/net/achievements';
 import { PROFILE_KEEP_MS } from '../../src/net/profileData';
 import { LobbyScreen } from '../../src/screens/LobbyScreen';
 import * as panelItems from '../../src/screens/lobby/panel-items';
+import type { LobbyPanel } from '../../src/screens/lobby/panels';
 import { profilePanel } from '../../src/screens/lobby/ProfilePanel';
 import { productionConfig } from '../../tools/config/lib/config.mjs';
 import { FakeServer, poster, settle } from '../net/chat-fakes';
@@ -16,10 +18,10 @@ const $ = (selector: string) => document.querySelector<HTMLElement>(selector);
 let server: FakeServer;
 let close: () => void = () => {};
 
-async function lobby() {
+async function lobby(...more: LobbyPanel[]) {
   const page = poster(server, 'me1', 'Fox');
   server.put({ 'ratings/me1': RATING });
-  const screen = new LobbyScreen(page.ctx, new FakeMatchmaker(), { subscribeOnline: fakeOnline().subscribe, panels: [profilePanel], account: accountOf(page.ctx) });
+  const screen = new LobbyScreen(page.ctx, new FakeMatchmaker(), { subscribeOnline: fakeOnline().subscribe, panels: [profilePanel, ...more], account: accountOf(page.ctx) });
   document.body.replaceChildren(screen.getElement());
   close = () => {
     screen.destroy();
@@ -82,6 +84,23 @@ it('opened again it shows what it had, and reads it anew once that is older than
   expect(rating()).toBe('1216'); // until the answer is in
   await settle();
   expect([rating(), reads()]).toEqual(['1230', 2]);
+});
+
+it('the own best achievements follow the page\'s record; the button opens their tab', async () => {
+  const opens = { id: 'test', place: 'achievements', order: 1, mount: () => ({ el: document.createElement('p'), dispose() {} }) } as const;
+  await lobby(opens);
+  $('#btn-lobby-me')!.click();
+  await settle();
+  const best = () => [$('#pf-best .pf-dim:not([hidden])')?.textContent, ...[...document.querySelectorAll('.ach-best li')].map((item) => item.textContent)];
+  expect([$('#pf-best')!.hidden, best()]).toEqual([false, ['Nothing unlocked yet.']]);
+  const button = $('#btn-pf-achievements')!;
+  button.focus();
+  for (const id of ['willow', 'ritual', 'giant', 'teacher'] as const) achievementsOfPage().unlock(id);
+  expect(best()).toEqual([undefined, "Willow's teacher", 'Giant slayer', 'Ritualist']);
+  expect(document.activeElement).toBe(button);
+  button.click();
+  expect($('#lobby-tab-achievements')!.getAttribute('aria-selected')).toBe('true');
+  expect(document.activeElement).toBe($('#lobby-tab-achievements'));
 });
 
 it('a picture chosen there is in the bar at once', async () => {

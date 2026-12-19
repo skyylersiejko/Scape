@@ -60,4 +60,11 @@ describe('portraits and emblems', () => {
     expect(Number.parseFloat(size(4))).toBeCloseTo(Number.parseFloat(size(2)) * 2);
     expect(painting(() => emblem('sun', 3)).painted).not.toEqual(painting(() => emblem('eye', 3)).painted);
   });
+
+  it('an emblem in grey is the same picture without its colors', () => {
+    const colors = (inGrey: boolean) => new Set(painting(() => emblem('moon', 3, inGrey)).painted.map(([color]) => color));
+    const pixels = (inGrey: boolean) => painting(() => emblem('moon', 3, inGrey)).painted.map(([, x, y]) => [x, y]);
+    expect(pixels(true)).toEqual(pixels(false));
+    expect([...colors(true)].filter((color) => colors(false).has(color))).toEqual([]);
+  });
 });

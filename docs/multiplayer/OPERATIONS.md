@@ -376,8 +376,8 @@ applied. Until it has a new username, the game asks for one before ranked play (
 needs the player's name).
 
 To remove a person completely, also delete their user in Authentication, Users. Their other rows
-(ratings, history, wallet, friends, messages) stay under the player id; the full list of top-level
-names is in `CONTRACT.md` §3.
+(ratings, history, wallet, achievements, friends, messages) stay under the player id; the full list
+of top-level names is in `CONTRACT.md` §3.
 
 ## An account made with somebody else's address
 

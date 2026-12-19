@@ -897,6 +897,51 @@ export const RANK_TITLES: Readonly<Record<string, ConfigTitle>> = Object.freeze(
 });
 
 // ---------------------------------------------------------------------------
+// Achievements: ach/{uid}/{id} (§4.15). The value of a row is what proves it: a match id where
+// one match does, else the server's time of the moment it was unlocked.
+
+/** Proven by ratings/{uid}: its field `f` is at least `min`; 'place' stands for config/elo/place. */
+export const RATED_ACHIEVEMENTS = {
+  first: { f: 'g', min: 1 },
+  win1: { f: 'w', min: 1 },
+  win10: { f: 'w', min: 10 },
+  win50: { f: 'w', min: 50 },
+  run3: { f: 'bs', min: 3 },
+  run5: { f: 'bs', min: 5 },
+  settled: { f: 'g', min: 'place' },
+  expert: { f: 'best', min: 1400 },
+  master: { f: 'best', min: 1600 },
+} as const satisfies Readonly<Record<string, { readonly f: 'g' | 'w' | 'bs' | 'best'; readonly min: number | 'place' }>>;
+/** `nights`: this many UTC days with a ranked win, counted in ach/{uid}/days. */
+export const NIGHTS_NEEDED = 7;
+/** `giant`: this many rating points for one win. */
+export const GIANT_GAIN = 20;
+/**
+ * Proven by the match that the row names: `first` by any match that was played to a claim, the
+ * others by a ranked win. An Ancient's id stands for a win that began with it.
+ */
+export const MATCH_ACHIEVEMENTS = ['first', 'giant', 'imagine', ...ANCIENT_IDS] as const;
+/** The word of the player's own page, about any game, also against Willow. Nothing proves them, so they are good for looks only. */
+export const REPORTED_ACHIEVEMENTS = ['willow', 'teacher', 'ritual', 'above', 'times', 'thread', 'untouched'] as const;
+export type RatedAchievement = keyof typeof RATED_ACHIEVEMENTS;
+export type MatchAchievement = (typeof MATCH_ACHIEVEMENTS)[number];
+export type ReportedAchievement = (typeof REPORTED_ACHIEVEMENTS)[number];
+export type AchievementId = RatedAchievement | 'nights' | MatchAchievement | ReportedAchievement;
+export const ACHIEVEMENT_IDS: readonly AchievementId[] = [
+  ...(Object.keys(RATED_ACHIEVEMENTS) as RatedAchievement[]),
+  'nights',
+  ...MATCH_ACHIEVEMENTS.filter((id) => id !== 'first'),
+  ...REPORTED_ACHIEVEMENTS,
+];
+/** ach/{uid}/days: n UTC days with a ranked win so far, the last of them d. */
+export interface WinDays {
+  n: number;
+  d: number;
+}
+/** ach/{uid}: what the player has unlocked, each row written once. */
+export type AchievementRows = Partial<Record<AchievementId, number | MatchId>> & { days?: WinDays };
+
+// ---------------------------------------------------------------------------
 // Client storage (localStorage). The handshake and rejoin code share these.
 
 /** + mid: this player's commit secret (64 hex), written before the commit. */
@@ -928,6 +973,7 @@ export const HISTORY_ROOT = 'history';
 export const LB_ROOT = 'lb';
 export const WALLET_ROOT = 'wallet';
 export const RK_ROOT = 'rk';
+export const ACHIEVEMENTS_ROOT = 'ach';
 export const DISPUTES_ROOT = 'mod/disputes';
 export const CONFIG_ROOT = 'config';
 
@@ -949,6 +995,7 @@ export const TOP_LEVEL_NAMES = [
   'lb',
   'wallet',
   'rk',
+  'ach',
   'rate',
   'chat',
   'mchat',
@@ -1127,6 +1174,18 @@ export function rkDzPath(uid: Uid): string {
 /** The pair marker: x and y can't meet in ranked until this match's dispute is ruled. */
 export function rkPzPath(x: Uid, y: Uid): string {
   return `${RK_ROOT}/pz/${pairSeg(x, y)}`;
+}
+
+export function achievementsPath(uid: Uid): string {
+  return `${ACHIEVEMENTS_ROOT}/${uidSeg(uid)}`;
+}
+export function achievementPath(uid: Uid, id: AchievementId): string {
+  if (!(ACHIEVEMENT_IDS as readonly string[]).includes(id)) throw new Error(`contract: bad achievement ${shown(id)}`);
+  return `${achievementsPath(uid)}/${id}`;
+}
+/** The player's count of days with a ranked win (WinDays). */
+export function winDaysPath(uid: Uid): string {
+  return `${achievementsPath(uid)}/days`;
 }
 
 /** The key of uid's dispute record in match mid. */

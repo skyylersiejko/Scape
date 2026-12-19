@@ -11,6 +11,9 @@ export { resultStatus } from '../../ui/match/ResultStatus';
 export { turnWindowItem } from '../../ui/match/TurnWindowNotice';
 export { tabTitle } from '../../ui/tabTitle';
 
+// Achievements
+export { matchFeats } from './feats';
+
 // Auto-pass
 export { autoPassChip } from '../../ui/match/AutoPassChip';
 

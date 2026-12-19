@@ -115,10 +115,11 @@ describe('rows as the profile reads them', () => {
 describe('readProfile', () => {
   it('another player: four single reads and the games, newest first', async () => {
     seedAnn();
+    server.put({ 'ach/ann1': { win1: 5, giant: MID(1), days: { n: 2, d: 9 }, other: 'x' } });
     const page = guest(server, 'me1');
     const data = await after(readProfile(page.client, 'ann1', false));
     expect(gets(page).sort()).toEqual([
-      `get history/ann1?orderByChild=at&limitToLast=${PROFILE_GAMES}`, 'get presence/ann1', 'get profiles/ann1', 'get ratings/ann1',
+      'get ach/ann1', `get history/ann1?orderByChild=at&limitToLast=${PROFILE_GAMES}`, 'get presence/ann1', 'get profiles/ann1', 'get ratings/ann1',
     ]);
     expect(data).toEqual({
       uid: 'ann1',
@@ -129,24 +130,26 @@ describe('readProfile', () => {
         { mid: MID(1), opponent: 'bob1', name: 'Bob', won: true, change: 16, rating: 1480, why: 'game', at: NOON - 2 * HOUR },
       ],
       seen: { online: false, at: NOON - 3 * HOUR, status: 'lobby', picture: null },
+      achievements: { win1: 5, giant: MID(1), days: { n: 2, d: 9 } },
       at: expect.any(Number), // when the answers came
     });
     expect('wallet' in data).toBe(false); // another player's SP are not read
   });
 
-  it('the own profile adds the wallet', async () => {
+  it('the own profile has the wallet instead of the achievements, which the page has', async () => {
     seedAnn();
     const page = guest(server, 'ann1');
     const data = await after(readProfile(page.client, 'ann1', true));
     expect(gets(page)).toContain('get wallet/ann1');
     expect(data.wallet).toEqual({ sp: 340, fw: 20_439 });
+    expect([gets(page).length, 'achievements' in data]).toEqual([5, false]);
     server.put({ 'wallet/ann1': null });
     expect((await after(readProfile(page.client, 'ann1', true))).wallet).toBeNull();
   });
 
   it('nobody: no profile, no rating, no games, never seen', async () => {
     const page = guest(server, 'me1');
-    expect(await after(readProfile(page.client, 'zed9', false))).toEqual({ uid: 'zed9', profile: null, rating: null, games: [], seen: null, at: expect.any(Number) });
+    expect(await after(readProfile(page.client, 'zed9', false))).toEqual({ uid: 'zed9', profile: null, rating: null, games: [], seen: null, achievements: {}, at: expect.any(Number) });
   });
 
   it('the games by the time the server stamped, not by key: a chosen match id pins nothing and hides nothing', async () => {
@@ -201,7 +204,7 @@ describe('the page\'s copy', () => {
     const first = await after(profilesOf(page.ctx).load('ann1'));
     expect(first.ok).toBe(true);
     const reads = gets(page).length;
-    expect(reads).toBe(4);
+    expect(reads).toBe(5);
 
     await vi.advanceTimersByTimeAsync(PROFILE_KEEP_MS - 1_100); // the read took a few latencies
     const again = await after(profilesOf(page.ctx).load('ann1'), 0);
@@ -222,9 +225,9 @@ describe('the page\'s copy', () => {
     const profiles = profilesOf(page.ctx);
     const [one, two] = await after(Promise.all([profiles.load('ann1'), profiles.load('ann1')]));
     expect(one).toBe(two);
-    expect(gets(page)).toHaveLength(4);
+    expect(gets(page)).toHaveLength(5);
     await after(profiles.load('bob1'));
-    expect(gets(page)).toHaveLength(8);
+    expect(gets(page)).toHaveLength(10);
     expect(profiles.peek('cat1')).toBeNull();
   });
 

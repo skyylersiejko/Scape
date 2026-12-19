@@ -14,6 +14,7 @@
 import type { User } from 'firebase/auth';
 import type { OnlineContext, Route } from '../main';
 import { readActiveMatch } from '../match/online/rejoin';
+import { achievementsOfPage } from './achievements';
 import { endPlayer, getGuestName, getGuestPicture, keepGuestPicture, renewGuestName } from './auth';
 import { applyConfigOf, configOf, limitsOf, type ClientConfig } from './config';
 import {
@@ -894,12 +895,13 @@ export function createAccount(
     },
     async signOut(mm) {
       if (!isAccount) throw new AccountError('unknown'); // a guest could never come back
-      await changePlayer(mm, () => {
+      await changePlayer(mm, async () => {
         setMark(false);
         // The lobby saw the guest name turn into the username: the next guest gets another one.
         // Kept should the sign-out fail after all: a new guest name is never wrong.
         renewGuestName(store);
-        return authSdk.signOut(client.auth);
+        await authSdk.signOut(client.auth);
+        achievementsOfPage().clear(); // the next guest has none yet
       }).catch((error: unknown) => {
         setMark(true);
         throw error;
@@ -909,6 +911,7 @@ export function createAccount(
     mailWait,
     stayGuest() {
       setMark(false);
+      achievementsOfPage().clear(); // they were the account's
       publish();
     },
     stop() {

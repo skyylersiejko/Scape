@@ -24,7 +24,7 @@ const zone = process.env.TZ;
 
 /** Both parts of `page`'s player, mounted and on the page, as the lobby does it. */
 async function pill(page: FakePage): Promise<{ root: HTMLElement; update(): void; dispose(): void }> {
-  const items: MountedItem[] = [spPill, firstWinTile].map((panel) => panel.mount({ ...page.ctx, mm: new FakeMatchmaker(), online: null, readsOnline: false, visible: true }));
+  const items: MountedItem[] = [spPill, firstWinTile].map((panel) => panel.mount({ ...page.ctx, mm: new FakeMatchmaker(), online: null, readsOnline: false, visible: true, openTab: () => {} }));
   document.body.replaceChildren(...items.map((item) => item.el!));
   const update = () => { for (const item of items) item.update?.(); };
   const dispose = () => { for (const item of items) item.dispose(); };
@@ -62,6 +62,17 @@ afterEach(() => {
 });
 
 describe('who sees it', () => {
+  it('an account whose wallet another part of the page follows already: the answer comes at once, and one listener is enough', async () => {
+    const page = poster(server, 'me1', 'Fox');
+    server.put({ 'wallet/me1': { sp: 340, fw: TODAY - 1, m: MID } });
+    const { onValue, ref } = page.client.sdk.database;
+    onValue(ref(page.client.db, 'wallet/me1'), () => {});
+    await settle();
+    const { root } = await pill(page);
+    expect(says(root)).toEqual(['340 SP', 'First win today: +30 SP']);
+    expect(listens(page)).toHaveLength(3);
+  });
+
   it('a guest: nothing, and nothing is read', async () => {
     const page = guest(server, 'me1');
     const { root } = await pill(page);

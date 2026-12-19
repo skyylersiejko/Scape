@@ -14,6 +14,9 @@ export { rankedPanel } from './RankedPanel';
 export { profilePanel } from './ProfilePanel';
 export { firstWinTile, spPill } from '../../ui/SpPill';
 
+// Achievements
+export { achievementsPanel, nextAchievementTile } from './AchievementsPanel';
+
 // Lobby chat
 export { lobbyChatPanel } from '../../ui/ChatPanel';
 

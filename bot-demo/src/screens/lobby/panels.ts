@@ -30,6 +30,8 @@ export interface LobbyPanelContext extends ShellContext {
   readonly readsOnline: boolean;
   /** False while the panel's section is not on screen. Live. */
   readonly visible: boolean;
+  /** Opens another tab. */
+  openTab(tab: LobbyTab): void;
 }
 
 /** One feature in the lobby, listed in panel-items.ts. */
@@ -51,7 +53,11 @@ export class LobbyPanels {
   /** Null until show() has been called: then everything counts as visible. */
   private shown: ReadonlySet<LobbySection> | null = null;
 
-  constructor(private readonly panels: readonly LobbyPanel[], private readonly ctx: ShellContext) {
+  constructor(
+    private readonly panels: readonly LobbyPanel[],
+    private readonly ctx: ShellContext,
+    private readonly openTab: (tab: LobbyTab) => void = () => {},
+  ) {
     if (panels.length === 0) return;
     const update = () => this.group.update();
     this.offs.push(ctx.mm.subscribe(update), ctx.presence.onConnectionChange(update));
@@ -90,6 +96,7 @@ export class LobbyPanels {
     const visible = () => place === 'bar' || isShown(place === 'card' ? 'play' : place);
     return {
       ...this.ctx,
+      openTab: this.openTab,
       get online() {
         return online();
       },

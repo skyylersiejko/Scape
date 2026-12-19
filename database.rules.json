@@ -629,6 +629,28 @@
         }
       }
     },
+    "ach": {
+      "$uid": {
+        ".read": "auth != null",
+        "days": {
+          ".write": "auth != null && auth.uid === $uid && auth.token.firebase.sign_in_provider === 'password' && newData.exists()",
+          ".validate": "newData.getPriority() === root.getPriority() && newData.hasChildren(['n', 'd']) && newData.child('d').val() === root.child('wallet/' + $uid + '/fw').val() && newData.child('d').val() > (data.exists() ? data.child('d').val() : 0) && newData.child('n').val() === (data.exists() ? (data.child('n').val() + 1) : 1)",
+          "n": {
+            ".validate": "newData.getPriority() === root.getPriority() && newData.isNumber()"
+          },
+          "d": {
+            ".validate": "newData.getPriority() === root.getPriority() && newData.isNumber()"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "$id": {
+          ".write": "auth != null && auth.uid === $uid && auth.token.firebase.sign_in_provider === 'password' && !data.exists() && ((newData.val() === now && ((($id === 'first' && root.child('ratings/' + $uid + '/g').val() >= 1) || ($id === 'win1' && root.child('ratings/' + $uid + '/w').val() >= 1) || ($id === 'win10' && root.child('ratings/' + $uid + '/w').val() >= 10) || ($id === 'win50' && root.child('ratings/' + $uid + '/w').val() >= 50) || ($id === 'run3' && root.child('ratings/' + $uid + '/bs').val() >= 3) || ($id === 'run5' && root.child('ratings/' + $uid + '/bs').val() >= 5) || ($id === 'settled' && root.child('ratings/' + $uid + '/g').val() >= root.child('config/elo/place').val()) || ($id === 'expert' && root.child('ratings/' + $uid + '/best').val() >= 1400) || ($id === 'master' && root.child('ratings/' + $uid + '/best').val() >= 1600)) || ($id === 'nights' && root.child('ach/' + $uid + '/days/n').val() >= 7) || $id.matches(/^(willow|teacher|ritual|above|times|thread|untouched)$/))) || (newData.isString() && newData.val().matches(/^[-0-9A-Za-z_]{20}$/) && (($id === 'first' && (root.child('matches/' + newData.val() + '/meta/a').val() === $uid || root.child('matches/' + newData.val() + '/meta/b').val() === $uid) && root.child('matches/' + newData.val() + '/result/claim').exists()) || (root.child('history/' + $uid + '/' + newData.val() + '/w').val() === true && (($id === 'giant' && root.child('history/' + $uid + '/' + newData.val() + '/d').val() >= 20) || root.child('matches/' + newData.val() + '/setup/anc/' + $uid + '/d').val() === $id || ($id === 'imagine' && root.child('history/' + $uid + '/' + newData.val() + '/why').val() === 'game' && root.child('matches/' + newData.val() + '/setup/anc/' + $uid + '/d').val() === 'field_of_imagination' && root.child('matches/' + newData.val() + '/actions/' + ('s' + (root.child('matches/' + newData.val() + '/result/claim/seq').val() < 10 ? '00000' : root.child('matches/' + newData.val() + '/result/claim/seq').val() < 100 ? '0000' : root.child('matches/' + newData.val() + '/result/claim/seq').val() < 1000 ? '000' : root.child('matches/' + newData.val() + '/result/claim/seq').val() < 10000 ? '00' : root.child('matches/' + newData.val() + '/result/claim/seq').val() < 100000 ? '0' : '') + root.child('matches/' + newData.val() + '/result/claim/seq').val()) + '/t').val() === 'useAncient' && root.child('matches/' + newData.val() + '/actions/' + ('s' + (root.child('matches/' + newData.val() + '/result/claim/seq').val() < 10 ? '00000' : root.child('matches/' + newData.val() + '/result/claim/seq').val() < 100 ? '0000' : root.child('matches/' + newData.val() + '/result/claim/seq').val() < 1000 ? '000' : root.child('matches/' + newData.val() + '/result/claim/seq').val() < 10000 ? '00' : root.child('matches/' + newData.val() + '/result/claim/seq').val() < 100000 ? '0' : '') + root.child('matches/' + newData.val() + '/result/claim/seq').val()) + '/by').val() === $uid))))))",
+          ".validate": "newData.getPriority() === root.getPriority()"
+        }
+      }
+    },
     "rate": {
       "$uid": {
         ".read": "auth != null && auth.uid === $uid",

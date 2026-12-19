@@ -27,6 +27,7 @@ const RULED_WORDS = [
   ['HISTORY_WHYS', C.HISTORY_WHYS, [...LOG_WHYS, ...SETUP_WHYS, 'ruled'], 'lib/ranked.mjs'],
   ['CONFIG_FLAGS', C.CONFIG_FLAGS, ['ranked', 'chat', 'dm', 'chatRead'], 'lib/config.mjs'],
   ['CHAT_READ_MODES', C.CHAT_READ_MODES, ['all', 'accounts', 'none'], 'lib/chat.mjs'],
+  ['MATCH_ACHIEVEMENTS', C.MATCH_ACHIEVEMENTS, ['first', 'giant', 'imagine', ...C.ANCIENT_IDS], 'lib/achievements.mjs'],
   ['REPORT_KINDS', S.REPORT_KINDS, ['lobby', 'dm', 'mchat', 'name', 'player'], 'lib/mod.mjs'],
   ['MOD_ACTS', S.MOD_ACTS, ['mute', 'unmute', 'del', 'ruling', 'review', 'dz', 'rban', 'flag', 'news'], 'lib/mod.mjs'],
 ];
@@ -114,6 +115,8 @@ export function rulesParams(limits = C.LIMITS, rings = S.RINGS) {
       reportResults: [...S.REPORT_RESULTS],
       modActs: [...S.MOD_ACTS],
     }),
+    /** What proves which achievement (achievements.mjs). */
+    achievements: Object.freeze({ rated: C.RATED_ACHIEVEMENTS, nights: C.NIGHTS_NEEDED, giant: C.GIANT_GAIN, reported: [...C.REPORTED_ACHIEVEMENTS] }),
     /** No username key begins with this: it would look like a guest's name. */
     guestPrefix: C.USERNAME_GUEST_PREFIX,
     /** The fields a report of each kind, and a log entry of each act, carries beside the common ones. */

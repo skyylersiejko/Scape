@@ -1123,6 +1123,13 @@ export function declareBlocker(state: GameState, uid: string, blockerId: string,
   return setPlayerState(state, uid, { ...ps, blockers });
 }
 
+/** The turn player's attackers that nobody blocks, in the order of the attack: the damage choice is about them. */
+export function unblockedAttackers(state: GameState): CardInstance[] {
+  const { attackers, battlefield } = getPlayerState(state, state.currentTurn);
+  const blocked = new Set(Object.values(getPlayerState(state, opponentOf(state, state.currentTurn)).blockers));
+  return attackers.flatMap(id => (blocked.has(id) ? [] : battlefield.filter(c => c.id === id)));
+}
+
 function resolveCombat(state: GameState, mode: 'additive' | 'multiplicative' = 'additive'): GameState {
   const attackerUid = state.currentTurn;
   const defenderUid = state.player1 === attackerUid ? state.player2 : state.player1;
@@ -1898,9 +1905,10 @@ const STACK_RITUAL_DEFS: StackRitualDef[] = [
   },
 ];
 
-function findStackRitual(
-  history: Array<{ defId: string; playerId: string }>
-): StackRitualDef | null {
+/** The stack ritual that a history of plays completes: its name, and who played its last card. */
+export function findStackRitual(
+  history: ReadonlyArray<{ defId: string; playerId: string }>
+): { name: string; by: string } | null {
   if (history.length < 2) return null;
 
   for (const ritual of STACK_RITUAL_DEFS) {
@@ -1917,7 +1925,7 @@ function findStackRitual(
         const players = new Set(window.map(e => e.playerId));
         if (players.size < 2) continue;
       }
-      return ritual;
+      return { name: ritual.name, by: window[seqLen - 1].playerId };
     }
   }
   return null;

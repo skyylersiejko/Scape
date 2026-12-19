@@ -26,9 +26,16 @@ const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 const open: Array<() => void> = [];
 const warn = vi.spyOn(console, 'warn');
 
-/** The database as these items read it: rows by path, and every path that was asked for. */
+type Take = (snap: { val(): unknown }) => void;
+
+/**
+ * The database as these items read it: rows by path, every path that was asked for, and the listeners.
+ * put() is the server's: the listeners of that row hear it.
+ */
 function database(rows: Record<string, unknown> = {}) {
   const asked: string[] = [];
+  const listeners = new Map<string, Set<Take>>();
+  const at = (path: string) => ({ val: () => rows[path] ?? null });
   const client = {
     db: {},
     sdk: {
@@ -38,12 +45,26 @@ function database(rows: Record<string, unknown> = {}) {
           asked.push(path);
           const value = rows[path];
           if (value instanceof Error) throw value;
-          return { val: () => value ?? null };
+          return at(path);
+        },
+        onValue: (path: string, take: Take, fail: (error: unknown) => void) => {
+          asked.push(path);
+          if (rows[path] instanceof Error) {
+            fail(rows[path]);
+            return () => {};
+          }
+          listeners.set(path, (listeners.get(path) ?? new Set()).add(take));
+          take(at(path)); // as for a row that the page follows already
+          return () => void listeners.get(path)?.delete(take);
         },
       },
     },
   };
-  return { rows, asked, client };
+  const put = (path: string, value: unknown) => {
+    rows[path] = value;
+    for (const take of [...(listeners.get(path) ?? [])]) take(at(path));
+  };
+  return { rows, asked, client, put, following: (path: string) => listeners.get(path)?.size ?? 0 };
 }
 
 function mount({ meta, rows }: { meta?: RankedMeta; rows?: Record<string, unknown> } = {}) {
@@ -204,8 +225,8 @@ describe('the rating and the SP of a ranked match', () => {
     const w = won ? ME : OPP;
     m.session.end(claim(w, 'concede'));
     const write = () => {
-      m.rows[historyRowPath(ME, MID)] = history(change, rating, won);
-      m.rows[walletPath(ME)] = newWalletRow(wallet, won, TODAY, SP_VALUES, MID);
+      m.put(historyRowPath(ME, MID), history(change, rating, won));
+      m.put(walletPath(ME), newWalletRow(wallet, won, TODAY, SP_VALUES, MID));
     };
     const tell = async () => {
       m.session.setResult({ ...claim(w, 'concede'), applied: applied(w) });
@@ -270,27 +291,41 @@ describe('the rating and the SP of a ranked match', () => {
     expect(words(SP)).toBe('SP 130');
   });
 
-  it('rows that are not there yet are read again at the next change', async () => {
-    const { session, write, tell } = await played(true);
+  it('the page hears of the result before its own wallet: both show as soon as that comes, and nothing else has to change', async () => {
+    const { asked, write, tell, following } = await played(true);
     await tell();
-    expect(words(RATING)).toBe('Your rating changes in a moment.');
+    expect([words(RATING), visible(SP)]).toEqual(['Your rating changes in a moment.', null]);
     write();
-    session.emit();
     await wait(0);
-    expect(words(RATING)).toBe('Rating 1263 (+13)');
+    expect([words(RATING), words(SP)]).toEqual(['Rating 1263 (+13)', 'SP 130 (+30, first win of the day)']);
+    expect([following(walletPath(ME)), asked.filter((path) => path === historyRowPath(ME, MID)).length]).toEqual([1, 1]);
+  });
+
+  it('the wallet is not followed before the result is counted, nor after the player has left', async () => {
+    const { apply, close, following } = await played(true);
+    expect(following(walletPath(ME))).toBe(0);
+    await apply();
+    expect(following(walletPath(ME))).toBe(1);
+    close();
+    expect(following(walletPath(ME))).toBe(0);
   });
 
   it('rows that cannot be read are asked for once, and the result stays', async () => {
-    const { session, rows, asked, tell } = await played(true);
-    rows[historyRowPath(ME, MID)] = new Error('permission_denied');
-    asked.length = 0;
-    await tell();
-    session.emit();
-    await wait(0);
-    expect(asked).toHaveLength(2);
-    expect(words(TITLE)).toBe('You win: confirmed');
-    expect(visible(SP)).toBeNull();
-    expect(warn).toHaveBeenCalledTimes(1);
+    for (const refused of [walletPath(ME), historyRowPath(ME, MID)]) {
+      const { session, rows, asked, write, tell, close } = await played(true);
+      write();
+      rows[refused] = new Error('permission_denied');
+      asked.length = 0;
+      warn.mockClear();
+      await tell();
+      session.emit();
+      await wait(0);
+      expect(asked).toEqual([walletPath(ME), historyRowPath(ME, MID)].slice(0, refused === walletPath(ME) ? 1 : 2));
+      expect(words(TITLE)).toBe('You win: confirmed');
+      expect(visible(SP)).toBeNull();
+      expect(warn).toHaveBeenCalledTimes(1);
+      close();
+    }
   });
 
   it('a casual match reads nothing', async () => {
