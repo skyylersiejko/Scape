@@ -10,6 +10,7 @@ import {
   JOIN_TIMEOUT_MS,
   MATCHMAKING_ERRORS,
   NEWER_INITIATES_AFTER_MS,
+  NOSHOW_SHUN_MS,
   QUEUE_JOIN_GAP_MS,
   QUEUE_QUERY_LIMIT,
   casualJoinUpdate,
@@ -562,6 +563,84 @@ describe('pairing', () => {
     expect(r.mm.state()).toEqual({ phase: 'error', message: MATCHMAKING_ERRORS.match });
     expect(r.db.calls.filter((c) => c[0] === 'get' && c[1] === `matches/${MID}/meta`)).toHaveLength(3);
     expect(r.holds.count()).toBe(0);
+  });
+});
+
+describe('a casual no-show (review quota Q7)', () => {
+  const VOID = `matches/${MID}/result/void`;
+
+  /** Paired by u2 in a casual match, then back in the lobby once it has ended: `ended` is its void. */
+  async function afterMatch(r: Rig, ended: unknown): Promise<void> {
+    await searching(r);
+    matchReads(r, MID, 'u2', ME);
+    r.db.emit(ACTIVE, MID);
+    await tick();
+    expect(r.mm.state()).toMatchObject({ phase: 'paired', mid: MID, opponent: { uid: 'u2' } });
+    r.mm.reset();
+    r.db.reads.set(VOID, ended);
+  }
+
+  /** The next search, a gap after the first join; `ready` answers the read of the void when it is a promise. */
+  async function searchAgain(r: Rig): Promise<number> {
+    const joined = r.mm.join();
+    await tick(GAP);
+    r.db.emit(ACTIVE, null);
+    await joined;
+    return r.now();
+  }
+
+  it('the next casual search reads the void first, then leaves the opponent out, even with nobody else', async () => {
+    const r = rig();
+    let answer: (value: unknown) => void = () => {};
+    await afterMatch(r, new Promise((resolve) => { answer = resolve; }));
+    const t = await searchAgain(r);
+    expect(r.db.calls.filter((c) => c[0] === 'get' && c[1] === VOID)).toHaveLength(1);
+    r.db.emit(PRESENCE, online(ME, 'u2'));
+    r.db.emit(QUEUE, { u1: entry(t), u2: entry(t + 10) }); // older: would initiate at once
+    await tick();
+    expect(updates(r)).toEqual([]); // not before the void is read
+    answer({ why: 'noshow', by: ME, at: 5 }); // our own void: u2 never came
+    await tick(NEWER_INITIATES_AFTER_MS + 100);
+    expect(updates(r)).toEqual([]);
+    expect(r.mm.state()).toMatchObject({ phase: 'searching' });
+    r.db.emit(PRESENCE, online(ME, 'u2', 'u3'));
+    r.db.emit(QUEUE, { u1: entry(t), u2: entry(t + 10), u3: entry(t + 20) });
+    expect(updates(r)).toEqual([['update', '', pairUpdate(r.db.pushed[0], ME, 'u3', SERVER_TS)]]);
+    expect(r.errors).toEqual([]);
+  });
+
+  it(`meets that opponent again once NOSHOW_SHUN_MS (${NOSHOW_SHUN_MS / 60_000} min) have passed`, async () => {
+    const r = rig({ mm: { limits: { ...TEST_LIMITS, queueMaxAgeMs: 2 * NOSHOW_SHUN_MS } } }); // entries that stay young
+    await afterMatch(r, { why: 'noshow', by: ME, at: 5 });
+    const t = await searchAgain(r);
+    r.db.emit(PRESENCE, online(ME, 'u2'));
+    r.db.emit(QUEUE, { u1: entry(t), u2: entry(t + 10) });
+    await tick(NOSHOW_SHUN_MS - GAP - 1_000);
+    expect(updates(r)).toEqual([]);
+    await tick(2_000);
+    expect(updates(r)).toEqual([['update', '', pairUpdate(r.db.pushed[0], ME, 'u2', SERVER_TS)]]);
+  });
+
+  it('any other end leaves the opponent in: our own no-show, another void, a claim, a read that fails', async () => {
+    for (const ended of [{ why: 'noshow', by: 'u2', at: 5 }, { why: 'stale', by: ME, at: 5 }, null, new Error('permission_denied')]) {
+      const r = rig();
+      await afterMatch(r, ended);
+      const t = await searchAgain(r);
+      r.db.emit(PRESENCE, online(ME, 'u2'));
+      r.db.emit(QUEUE, { u1: entry(t), u2: entry(t + 10) });
+      expect(updates(r)).toEqual([['update', '', pairUpdate(r.db.pushed[0], ME, 'u2', SERVER_TS)]]);
+      expect(r.errors).toEqual([]);
+      r.mm.dispose();
+    }
+  });
+
+  it('reads the end of a match only once', async () => {
+    const r = rig();
+    await afterMatch(r, null);
+    await searchAgain(r);
+    await r.mm.cancel();
+    await searchAgain(r);
+    expect(r.db.calls.filter((c) => c[0] === 'get' && c[1] === VOID)).toHaveLength(1);
   });
 });
 
