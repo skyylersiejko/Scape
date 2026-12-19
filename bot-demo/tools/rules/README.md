@@ -36,7 +36,7 @@ The generator is plain Node 24 with no dependencies. It imports the two contract
 | `lib/expr.mjs` | Expression helpers and the shared macros. |
 | `lib/config.mjs` | `config`, `admins`, `mods` |
 | `lib/accounts.mjs` | `usernames`, `profiles`, `em` |
-| `lib/lobby.mjs` | `presence`, `mm/q`, `active` |
+| `lib/lobby.mjs` | `presence`, `mm/q` with its stamp `rate/{uid}/q`, `active` |
 | `lib/matches.mjs` | `matches` |
 | `lib/ranked.mjs` | `mm/r`, `ratings`, `history`, `lb`, `wallet`, `rk` |
 | `lib/disputes.mjs` | `mod/disputes` |
@@ -188,10 +188,10 @@ A **new top-level name** also goes into `TOP_LEVEL_NAMES` of `contract.ts` and i
 
 On the emulator, an armed `onDisconnect().update(…)` is checked child by child when it is armed: first `{on: false}`, then `{at}`, each merged with the stored row.
 
-- **update().** A row rule that reads a sibling (`newData.child('at').val() === now`, or `hasChildren([...])` on a row that doesn't exist yet) denies the armed update. The presence client arms `update({on: false, at})` before its first `set()`. Lobby presence therefore accepts the fragment `{on: false, at}`, and on a row that is online a write that moves only `at`, whatever its name. When the update fires, it merges with the stored row and keeps `n` and `st`.
+- **update().** A row rule that reads a sibling (`newData.child('at').val() === now`, or `hasChildren([...])` on a row that doesn't exist yet) denies the armed update. The presence client arms `update({on: false, at})` before its first `set()`. Lobby presence therefore accepts the fragment `{on: false, at}`, and on a row that is online a write that moves only `at`, whatever its name, once the row's gap has passed (2 s after its stored `at`): so the client arms the update once per connection, after that gap. When the update fires, it merges with the stored row and keeps `n` and `st`.
 - **set().** An armed `onDisconnect().set(…)` is checked as one value. Match presence keeps `at === now` on the row, because the abandon clock depends on it, so its client must arm `set()`.
 
-A fired onDisconnect write that fails its rules is dropped silently. That is why nothing that the fired write needs can change during a session.
+A fired onDisconnect write that fails its rules is dropped silently, and an `update()` child by child: inside the presence gap the fired `at` is dropped and `on: false` lands. That is why nothing that a player's going offline needs can change during a session.
 
 ## Checks that back each other up
 

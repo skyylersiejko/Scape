@@ -14,7 +14,7 @@
 //   --emulator <host>    the database emulator (default FIREBASE_DATABASE_EMULATOR_HOST or 127.0.0.1:9100)
 //
 // It writes `on: false` and the server's time as `at`, nothing else: the name and the status stay.
-// A player who is really online turns its own row back on at once. Ctrl-C stops it after the
+// A player who is really online turns its own row back on about 2 s later. Ctrl-C stops it after the
 // update under way; run the same command again to go on.
 //
 // The real project is the owner's alone, as for the prune:

@@ -9,9 +9,9 @@
 //
 // An honest client writes `at` whenever it goes online or changes its status, so its row is that
 // old only after 12 hours connected without a change, and a client that is connected turns its own
-// row back on as soon as it reads it offline (src/net/presence.ts, the self-heal). The sweep
-// therefore doesn't read a row again before it writes: a player who wrote in between blinks
-// offline for one round trip.
+// row back on a gap after it reads it offline (src/net/presence.ts, the self-heal). The sweep
+// therefore doesn't read a row again before it writes: a player who wrote in between shows as
+// offline for about 2 seconds.
 import { isUid } from '../../../src/net/contract.ts';
 
 export const HOUR_MS = 3_600_000;

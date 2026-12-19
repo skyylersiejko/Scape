@@ -195,7 +195,7 @@ The top of each area is a constant: `RATE_ROOT` = `rate`, `LOBBY_CHAT_ROOT` = `c
 `{at: number, d: number, n: number, x?: string}`: the player's last act of one kind, that act's UTC day, how many there were on that day, and the act's one target.
 
 - **Write:** `auth.uid === $uid`; `$kind` is one of `RATE_KINDS`; never deleted; `at === now`; `d` is today; `n === data.n + 1` when `data.d` is today, otherwise `n === 1`; `n <= limits/{kind}Day`; when a row exists, `now - data.at >= limits/{kind}Ms`; `x` is absent or a string of at most `RATE_TARGET_MAX_LEN` characters. All of this on the row (§4), except the type and length of `x`: a stamp that leaves `x` out keeps the old target, which fits only an act on that same target. Both limits must be numbers in `/config`; if one is missing, the kind is closed.
-- **Read:** the owner, the whole of `rate/{uid}`.
+- **Read:** the owner, the whole of `rate/{uid}`. It also holds `q` = `{at}`, the casual queue's join stamp, which is no kind (CONTRACT.md §4.2): no kind may be called `q`.
 - The rate rule does not ask for the act itself. A stamp alone only uses up its owner's allowance. The acts ask for the stamp (**stamped**, §1), and one update can hold only one row per kind, so one stamp always covers one act for one target.
 - `rateStamp(prev, day, ts, x)` builds the row from the stored one. The update builders of §5 call it.
 

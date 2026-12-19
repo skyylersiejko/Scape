@@ -6,7 +6,7 @@
 // about a player that keeps its match until it is closed (review quota Q5). Beside it, the sweep
 // of lobby presence rows (tools/prune/sweep.mjs, review quota Q3): a row left online by a client
 // that never armed its handler goes offline, and a player who is really online turns its own
-// row back on at once.
+// row back on about 2 s later.
 //
 // Skipped unless FIREBASE_DATABASE_EMULATOR_HOST is set, e.g. from bot-demo/:
 //   PRUNE_PROJECT_ID=demo-scape-<you>-prune FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9100 \

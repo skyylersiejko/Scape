@@ -10,8 +10,8 @@ Everything here is done in the Firebase console (the Scape project), on the game
 ## The short answer
 
 **The free plan carries about 40 to 50 players online at the same time, on average, around the
-clock.** Measured: one player online for an hour downloads about 260 KB from the database, and
-the month's 10 GB of downloads runs out at about 50 players online on average (98 % at 50).
+clock.** Measured: one player online for an hour downloads about 270 KB from the database, and
+the month's 10 GB of downloads runs out at 49 players online on average (100 % at 50).
 The 100 connections that may be open at once run out first when the evening peak is more than
 twice the average: at 2.5 times the average, that is 40 on average and 100 at the peak.
 Storage is not the limit while old matches are pruned (about 430 MB at 50 players).
@@ -211,8 +211,9 @@ against the real database while it was built (see "Not checked yet").
 **The presence sweep.** The list of who is online shows every player whose row says online. The
 game sets its row offline when the player leaves, but a script can leave a row online for good,
 and enough of them fill everybody's list. The sweep sets offline each row that has said online
-for 12 hours or more. It changes only `on` and `at`, never the name or the status, and a player
-who is really online turns the row back on at once. Run it with the prune, from `bot-demo/`:
+for 12 hours or more. It changes only `on` and `at`, never the name or the status, and the
+game of a player who is really online turns the row back on by itself about 2 seconds later (until
+then the player shows as offline). Run it with the prune, from `bot-demo/`:
 
 ```
 node tools/prune/sweep.mjs            # says how many rows it would set offline; writes nothing
@@ -459,7 +460,7 @@ it), switch it off until step 4.
    too if it isn't on yet: every player starts as a guest, you as well.
 5. **You sign up** in the game. The reserved names are taken now, for you too.
 6. **You as admin:** add yourself under `admins` ("Making somebody admin or moderator").
-7. **The five checks the emulator can't do** (`bot-demo/tools/rules/spike-p1/VERDICT-P1.md`,
+7. **The six checks the emulator can't do** (`bot-demo/tools/rules/spike-p1/VERDICT-P1.md`,
    "Check once in production"), with two test accounts:
    1. The rules deploy, and a lobby message with a line break in it is refused.
    2. After verifying its email, an account's next post is accepted: the sign-in now says
@@ -470,6 +471,8 @@ it), switch it off until step 4.
       list and the queue correctly.
    5. A ranked game between the two accounts ends with its rating change applied under the real
       rules; note how long it took.
+   6. A player who starts a search and closes the tab within 2 seconds disappears from the other
+      player's list of who is online.
 8. **Then the weekly check begins.** Look at the numbers after the first evening with players.
 
 ## How the numbers were measured, and measuring again

@@ -154,6 +154,7 @@ The emulator can't prove these. They belong in the launch smoke test:
 3. Flipping `flags/chatRead` to `none` stops a running chat, with or without an error (B4).
 4. An onDisconnect after a change of user (B2). The cleanup order is right either way.
 5. The apply is accepted under the production rules (A2), and how long it takes from a real network.
+6. An armed `onDisconnect().update({on: false, at})` on a lobby row that fires within the presence gap sets `on: false` (CONTRACT §4.1, since 18 Dec 2026). On the emulator only its `at` is dropped. If production refuses the whole write, arm `update({on: false})` without `at`: the rules accept that at any time.
 
 ## Where each case is tested now
 
