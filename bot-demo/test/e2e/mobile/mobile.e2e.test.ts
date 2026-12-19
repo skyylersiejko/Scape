@@ -68,10 +68,15 @@ describe('mobile (E12): the screens without a server', () => {
     await advance(context, 400);
   }
 
+  // Chrome counts two taps on one spot within about 0.4 s as a double tap, and the board takes the
+  // second of those for a slip (GameScreen.guardDoubleClick). A player looks before the next tap.
+  let lastTap = 0;
   async function tap(page: Page, selector: string): Promise<void> {
+    await page.waitForTimeout(Math.max(0, lastTap + 500 - Date.now()));
     const box = await page.locator(selector).first().boundingBox();
     expect(box, `${selector} to tap`).not.toBeNull();
     await page.touchscreen.tap(box!.x + box!.width / 2, box!.y + box!.height / 2);
+    lastTap = Date.now();
   }
 
   /**
