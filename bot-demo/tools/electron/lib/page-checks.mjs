@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { brokenPictures, goTo, settled } from './screens.mjs';
 import { silentServer } from './servers.mjs';
 import { APP, pictures } from './stage.mjs';
-import { hash, newSeat, playToTheEnd, press, sleep, text, until } from './suite.mjs';
+import { hash, newSeat, playToTheEnd, press, text, until } from './suite.mjs';
 import { addScreen } from './ways-back.mjs';
 
 const WILLOW_MODEL_KEY = 'willow_ai_model_v1';
@@ -49,7 +49,7 @@ export async function checkSha256(check, page) {
   check.expect(inputs.every((value, i) => digests[i] === sha256(value)), 'A SHA-256 differs from Node\'s.');
 }
 
-/** C3: every picture the code can name loads, and what happens to the two typefaces. */
+/** C3: every picture the code can name loads, and so do the two typefaces, which ship with the game. */
 export async function checkPictures(check, desktop) {
   const { named, missing, folders } = pictures(DIST);
   const wanted = named.flatMap((name) => folders[name].map((folder) => `./${folder}/${name}`));
@@ -83,39 +83,36 @@ export async function checkPictures(check, desktop) {
   const outside = [...new Set(desktop.seen.requests.filter((r) => !r.ok).map((r) => new URL(r.url).host))];
   check.fact('asksTheInternetFor', outside);
   check.fact('typefacesWithoutNetwork', typefaces);
-  if (outside.includes('fonts.googleapis.com')) {
-    check.note('Both typefaces (Press Start 2P, Share Tech Mono) come from fonts.googleapis.com (src/style.css line 1). The check lets nothing out, '
-      + 'so it saw what a player without internet sees: the plain monospace font. The real fonts were not loaded here.');
+  check.expect(outside.length === 0, `The app asks the internet for something before anybody plays online: ${outside.join(', ')}.`);
+  for (const [family, how] of Object.entries(typefaces)) {
+    check.expect(how === 'loaded by the page', `The typeface "${family}" does not come with the app: ${how}.`);
   }
 }
 
 /**
- * C3: does the app open while a font server takes the connection and never answers? A server of
- * our own stands in for fonts.googleapis.com. The window stays hidden. C4: without any other
- * network, the first Play Online ends on a message, which needs a way back too.
+ * C3: does the app open at once on a network that takes every connection and never answers (a hotel
+ * or train login page, a firewall)? While the two typefaces came from fonts.googleapis.com, such a
+ * network kept the window empty for half a minute. So a silent server of our own stands in for that
+ * address, and nothing may ask it. The window stays hidden. C4: without any other network, the first
+ * Play Online ends on a message, which needs a way back too.
  */
 export async function checkBadNetwork({ C3, C4 }, desktops, port, beforeClosing) {
   const fonts = await silentServer(port);
   try {
-    const waited = 5_000;
     const desktop = await desktops.start('bad network', desktops.profile('bad-network'), {
       allow: [], redirect: { 'fonts.googleapis.com:443': fonts.address }, hidden: true, waitForStart: false,
     });
-    await until('the app to ask for the fonts', async () => fonts.connections(), (n) => n > 0, 15_000);
-    await sleep(waited);
-    const shownWhileWaiting = (await desktop.page.$('#btn-play')) !== null;
-    const from = performance.now();
-    fonts.close();
-    await desktop.page.waitForSelector('#btn-play', { timeout: 15_000 });
-    C3.fact('opensWhileTheFontServerIsSilent', shownWhileWaiting);
-    C3.measure('silentFontServer', { emptyForMs: waited, shownAfterHangingUpMs: Math.round(performance.now() - from) });
-    C3.expect(shownWhileWaiting, 'The window stays empty while Google\'s font server takes the connection and does not answer.', {
-      cause: 'src/style.css line 1 imports both typefaces from fonts.googleapis.com, and neither the first paint nor the app\'s script runs before that '
-        + 'request ends. Without internet it fails at once and the app opens as usual; on a network that swallows the request (a hotel or train login page, '
-        + 'a firewall) Chromium gives up after about 30 s. Nothing here depends on file://.',
-      fix: 'Ship the two fonts with the app (both are under the SIL Open Font License) and drop the @import.',
+    const opens = await desktop.page.waitForSelector('#btn-play', { timeout: 5_000 }).then(() => true, () => false);
+    const asked = fonts.connections();
+    fonts.close(); // whoever waits for it goes on from here, so that C4's part runs all the same
+    C3.fact('opensWhileTheFontServerIsSilent', opens);
+    C3.expect(opens && asked === 0, `On a network that takes connections and does not answer, the app ${opens ? 'opens' : 'stays empty'}, `
+      + `with ${asked} connection${asked === 1 ? '' : 's'} open to Google's font server.`, {
+      cause: 'Something in the page comes from fonts.googleapis.com again. The typefaces are in public/fonts/, and src/style.css names them there.',
+      fix: 'Take it from the app\'s own files.',
       when: 'now',
     });
+    await desktop.page.waitForSelector('#btn-play', { timeout: 15_000 });
 
     await press(desktop.page, '#btn-play-online');
     const message = await until('a message', () => text(desktop.page, '#online-message'), (t) => t !== '' && !t.startsWith('Connecting'), 30_000);
@@ -262,10 +259,9 @@ export async function playWillow({ C3, C4 }, desktop, shot) {
   await shot(page, 'willow-board');
   C3.expect((await brokenPictures(page)).length === 0, 'A picture on the board did not load.');
   await openSettings(page);
-  await page.evaluate(() => { window.__check.yes = true; });
   await press(page, '#btn-settings-concede');
+  await press(page, '#btn-question-confirm'); // the game's own question
   await settled(page, '#win-overlay');
-  await page.evaluate(() => { window.__check.yes = false; });
   C3.expect((await brokenPictures(page)).length === 0, 'The picture on the result did not load.');
   await addScreen(C4, page, 'Willow: the result');
   await page.waitForSelector('#btn-play');

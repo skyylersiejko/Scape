@@ -4,12 +4,6 @@ import { formatEntry, isProblem, ruleMatches } from './suite.mjs';
 /** Console output that comes from the check itself, not from Scape. */
 const EXPECTED = [
   {
-    id: 'google-fonts',
-    why: 'the check lets nothing out to the internet, and style.css asks fonts.googleapis.com for two typefaces',
-    text: /ERR_BLOCKED_BY_CLIENT|ERR_NAME_NOT_RESOLVED|ERR_CONNECTION_|ERR_SSL_|ERR_FAILED|ERR_ABORTED/,
-    url: /^https:\/\/fonts\.googleapis\.com\//,
-  },
-  {
     id: 'electron-dev-csp',
     why: 'Electron prints this when it runs as its own development binary; the packaged app (C13) does not',
     kind: 'console',
