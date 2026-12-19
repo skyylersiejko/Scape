@@ -148,15 +148,19 @@ describe.skipIf(!DB_HOST)(`taking over from another tab, on the emulators (${PRO
     return mm;
   }
 
-  /** The opponent pairs with the player's search, as their matchmaker does: their entry, the pairing, their entry gone. */
+  /**
+   * The opponent pairs with the player's search, as their matchmaker does: their entry, the pairing, their
+   * entry gone. Their entry is made the older one (written as the owner), so the pairing is theirs to make
+   * (CONTRACT.md §6.2): the player's own matchmaker, which still searches here, would pair first at times.
+   */
   async function pairWith(uid: string): Promise<string> {
     await rest(activePath(opponent.uid), 'DELETE'); // the match of an earlier test
+    const { at } = await rest(queueEntryPath(uid));
+    await rest(queueEntryPath(opponent.uid), 'PUT', { at: at - 1, v: PROTOCOL_VERSION });
     const db = opponent.client.sdk.database;
-    const entry = db.ref(opponent.client.db, queueEntryPath(opponent.uid));
-    await db.set(entry, { at: db.serverTimestamp(), v: PROTOCOL_VERSION });
     const mid = db.push(db.ref(opponent.client.db, 'matches')).key!;
     await db.update(db.ref(opponent.client.db), pairUpdate(mid, opponent.uid, uid, db.serverTimestamp()));
-    await db.remove(entry);
+    await db.remove(db.ref(opponent.client.db, queueEntryPath(opponent.uid)));
     return mid;
   }
 
