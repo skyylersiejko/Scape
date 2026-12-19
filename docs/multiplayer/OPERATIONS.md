@@ -396,9 +396,9 @@ Once, before players come, in this order:
    - **Log** shows the last 200 things staff did, with who and when. Nobody can change or delete an
      entry.
 6. **What staff can't do.** Moderators can't mute or lift other moderators or admins. Nobody can act
-   against an admin or against themselves. Where the screen can't tell that a player is staff, it
-   offers the button anyway, and then says "That was refused. This player may be staff, or your
-   staff role has been taken away."
+   against an admin or against themselves. An admin can't name the winner of a game it played.
+   Where the screen can't tell that a player is staff, it offers the button anyway, and then says
+   "That was refused. This player may be staff, or your staff role has been taken away."
 7. **Emergencies (admins only):** the Switches tab, as "Switching something off quickly" describes.
 
 ## For the owner: how to judge a disputed game
@@ -459,6 +459,9 @@ winner fits it.").
     200 characters), press **Save the ruling** and confirm.
   - **A ruling can't be changed afterwards.**
   - Both players' waiting counts go down by one, and the two may be paired again.
+  - **A game you played yourself:** you can only let the no contest stand, and another admin can
+    name a winner. A dispute you raised yourself on a game you played can only be ruled by another
+    admin.
 
 **What fits, as a rule of thumb.**
 

@@ -33,6 +33,8 @@ export function disputesRules() {
         if (!admin || root(path) !== null || value === null || meta?.mode !== 'ranked' || value.by !== uid || value.at !== now) return false;
         const rulable = result?.dispute || (root(`matches/${a}/head`) !== null && ['maxseq', 'stale'].includes(result?.void?.why));
         if (!rulable || !['', meta.a, meta.b].includes(value.w) || !logged(value.log, 'ruling', a, { w: value.w })) return false;
+        // On its own match an admin may only let the no contest stand, and not even that once it disputed the match itself.
+        if ((meta.a === uid || meta.b === uid) && (value.w !== '' || result?.dispute?.[uid] !== undefined)) return false;
       }
       if (top === 'matches' && b === 'result' && c === 'applied') {
         // The real rules check every row of the apply; here: once, by its writer, for the ruling's winner.

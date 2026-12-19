@@ -338,6 +338,20 @@ describe('a ruling', () => {
     expect((await done(ruleMatch(ctx, { mid: MID, w: '', note: 'x'.repeat(RULING_NOTE_MAX_LEN + 1) }))).text).toBe(DISPUTES_TEXT.noteLong);
   });
 
+  it('on an admin\'s own match: only the no contest, and nothing once it disputed the match itself; said before anything is sent (review ranked, R3)', async () => {
+    // ann is an admin too, and played the match that bob disputed.
+    const ann = adminPage('ann').ctx;
+    expect(await done(ruleMatch(ann, { mid: MID, w: 'ann' }))).toEqual({ ok: false, text: DISPUTES_TEXT.own, applied: false });
+    expect(await done(ruleMatch(ann, { mid: MID, w: 'bob' }))).toEqual({ ok: false, text: DISPUTES_TEXT.own, applied: false });
+    // bob, an admin as well, disputed it: no ruling of bob's goes.
+    const bob = adminPage('bob').ctx;
+    expect(await done(ruleMatch(bob, { mid: MID, w: '' }))).toEqual({ ok: false, text: DISPUTES_TEXT.ownDisputed, applied: false });
+    expect(server.asked).toHaveLength(0);
+    // The no contest from ann goes, as from any admin.
+    expect(await done(ruleMatch(ann, { mid: MID, w: '', reviews: { bob: 'rejected' } }))).toEqual({ ok: true, text: DISPUTES_TEXT.upheld, applied: false });
+    expect(server.value(`matches/${MID}/result/ruling`)).toMatchObject({ w: '', by: 'ann' });
+  });
+
   it('by a player who is not an admin: refused, nothing written', async () => {
     const eve = withPush(guest(server, 'eve')).ctx;
     server.mayRead = () => true; // even with every read allowed, the rules refuse the write

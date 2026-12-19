@@ -297,6 +297,34 @@ describe('the replay of a ranked cheat', () => {
     expect(server.value('rk/pz')).toBeNull();
   });
 
+  it('on a game it played and did not dispute, an admin may only let the no contest stand, and is told why (review ranked, R3)', async () => {
+    const { honest, cheater } = await rankedCheat();
+    const { ctx } = adminCtx(cheater);
+    await mount(disputesTab, ctx);
+    await openRow(`${MID}_${honest}`);
+    expect(text('#dz-own')).toBe(DISPUTES_TEXT.own);
+    expect([...document.querySelectorAll<HTMLInputElement>('input[name="dz-winner"]')].map((input) => input.value)).toEqual(['']);
+    press('#btn-dz-rule');
+    await until('the question', () => $('#btn-dz-confirm-confirm') !== null);
+    expect(text('#dz-confirm')).toContain('The no contest stands.');
+    press('#btn-dz-confirm-confirm');
+    await until('the ruling', () => $('#dz-ruled') !== null);
+    expect(text('#dz-decide-result')).toBe(DISPUTES_TEXT.upheld);
+    expect(server.value(`matches/${MID}/result/ruling`)).toMatchObject({ w: '', by: cheater });
+  });
+
+  it('on a game it played and disputed itself, an admin gets no ruling, and is told why (review ranked, R3)', async () => {
+    const { honest } = await rankedCheat();
+    const { ctx } = adminCtx(honest);
+    await mount(disputesTab, ctx);
+    await openRow(`${MID}_${honest}`);
+    expect(text('#dz-own')).toBe(DISPUTES_TEXT.ownDisputed);
+    expect($('input[name="dz-winner"]')).toBeNull();
+    expect($('#btn-dz-rule')).toBeNull();
+    expect(text('#dz-counts')).not.toBeNull(); // what waits is still shown
+    expect(server.asked).toHaveLength(0);
+  });
+
   it('asks before it rules, and Cancel sends nothing', async () => {
     const { honest } = await rankedCheat();
     const { ctx } = adminCtx();
