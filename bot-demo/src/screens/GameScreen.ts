@@ -2730,7 +2730,7 @@ export class GameScreen {
    * never on a card in the hand or in the attack zone. The first click has changed the board
    * by then, and something else may lie under the pointer: Next Phase where Pass Priority was,
    * the next card in the place of the one that was played. A finger's two quick taps count as
-   * a double click wherever they land, so the spot decides too.
+   * a double click when they are only near each other, so the spot decides too.
    */
   private guardDoubleClick(e: MouseEvent): void {
     const on = e.target as Element;
