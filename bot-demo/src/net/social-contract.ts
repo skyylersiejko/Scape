@@ -168,7 +168,7 @@ export const REPORT_FIELDS = Object.freeze({
  * ranked ruling, a dispute review, an edited dispute count, a ranked ban (and
  * its early end) and a flipped switch. contract.ts writes ruling, review and dz.
  */
-export const MOD_ACTS = ['mute', 'unmute', 'del', 'ruling', 'review', 'dz', 'rban', 'flag'] as const;
+export const MOD_ACTS = ['mute', 'unmute', 'del', 'ruling', 'review', 'dz', 'rban', 'flag', 'news'] as const;
 export type ModAct = (typeof MOD_ACTS)[number];
 /** What each act's entry carries next to by, act, tgt and at. Exactly these: the rules refuse any other field. */
 export const MOD_ACT_FIELDS = Object.freeze({
@@ -180,6 +180,7 @@ export const MOD_ACT_FIELDS = Object.freeze({
   dz: ['n'],
   rban: ['until', 'why'],
   flag: ['v'],
+  news: ['t', 'end'],
 } as const satisfies Record<ModAct, readonly string[]>);
 
 /**

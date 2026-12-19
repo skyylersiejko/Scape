@@ -114,6 +114,8 @@ Tests use the **test values** (`TEST_LIMITS`): the emulator's `now` is real time
 | `LB_QUERY_MAX` | 100 | 100 | rows | rules, clients | Largest `limitToLast(n)` of the leaderboard query on `lb/{season}` (§4.12). |
 | `HISTORY_QUERY_MAX` | 50 | 50 | rows | rules, clients | Largest `limitToLast(n)` on `history/{uid}` (§4.12). |
 | `DISPUTES_QUERY_MAX` | 100 | 100 | records | rules, clients | Largest `limitToLast(n)` on `mod/disputes` (§4.13). |
+| `NEWS_TITLE_MAX` | 40 | 40 | characters | rules, clients | Longest title of a piece of news (§4.14). |
+| `NEWS_TEXT_MAX` | 100 | 100 | characters | rules, clients | Longest text of one. |
 | `DEBUG_LOGS_KEPT` | 5 | 5 | logs | clients | Debug logs a client keeps on the device (§9). |
 <!-- contract-constants:end -->
 
@@ -137,6 +139,8 @@ Invariants (tested for the production, test and two-browser values): `turnMs = t
 | `END_REASONS` | `life`, `landscapes`, `imagination`, `finalBlow`, `concede`, `afk`, `abandon`, `noancient`, `win` |
 | `CONFIG_FLAGS` | `ranked`, `chat`, `dm`, `chatRead` |
 | `CHAT_READ_MODES` | `all`, `accounts`, `none` |
+| `NEWS_SLOTS` | `n0`, `n1`, `n2`, `n3`, `n4` |
+| `NEWS_PLACES` | `play`, `cup`, `profile`, `achievements`, `skins`, `leaderboard`, `friends` |
 | `RESERVED_USERNAMES` | `admin`, `administrator`, `mod`, `moderator`, `staff`, `system`, `support`, `help`, `official`, `owner`, `root`, `server`, `scape`, `scapebot`, `willow`, `player`, `null`, `undefined`, `everyone`, `here`, `dev`, `you`, `me`, `opponent`, `friend`, `bot` |
 | `TOP_LEVEL_NAMES` | `presence`, `mm`, `matches`, `active`, `usernames`, `profiles`, `em`, `ratings`, `history`, `lb`, `wallet`, `rk`, `rate`, `chat`, `mchat`, `dm`, `friends`, `freq`, `blocks`, `prefs`, `mod`, `admins`, `mods`, `config` |
 <!-- contract-vocab:end -->
@@ -192,6 +196,7 @@ All paths are from the database root. **NR** means the database as it will be af
 | `mod/disputes/{mid}_{uid}/rv` | `disputeReviewPath(mid, uid)` | `{by, r, at, note?, log}` | an admin, once |
 | `config` | `configPath()` | §4.14 | the owner, from the console or a tool |
 | `config/flags/{flag}` | `configFlagPath(flag)` | boolean; for `chatRead` one of `CHAT_READ_MODES` | admins |
+| `config/news/{slot}` | `newsPath(slot)` | `{t, b, go?, from, end, log}` | admins |
 <!-- contract-paths:end -->
 
 The path builders throw on a malformed uid, mid, seq or key, so bad data can never address another node. Value shapes are the TypeScript interfaces in `contract.ts` (`PresenceValue`, `QueueEntry`, `MatchMeta`, `RankedMeta`, `MatchHead`, `ActionEntry`, `RatingRow`, …); `Stamped<T>` is the write-side shape with `at: serverTimestamp()`.
@@ -215,6 +220,7 @@ The path builders throw on a malformed uid, mid, seq or key, so bad data can nev
 | Review of a dispute (§4.13) | `disputeReviewUpdate(input, ts)` | the record's `rv`, its `mod/log` entry |
 | Ruling (§4.13) | `rulingUpdate(input, ts)` | the ruling, and for a disputed match both `rk/dz` counts down and both `rk/pz` markers gone, with their `mod/log` entries; on request the reviews and the whole apply |
 | Switch (§4.14) | `configFlagUpdate(flag, value, by, log, ts)` | `config/flags/{flag}`, its `mod/log` entry |
+| News (§4.14) | `newsUpdate(slot, row, by, log, ts)` | `config/news/{slot}`, its `mod/log` entry |
 
 ### 4.1 `presence/{uid}`: lobby presence
 
@@ -521,7 +527,8 @@ A dispute (§4.9) stops the match. Its **record** puts it on the admins' list.
 - **`titles`**, rating bands for clients; no rule reads them: Novice 0, Apprentice 1100, Adept 1250, Expert 1400, Master 1600, Grand Master 1800. A player in placement is "Provisional" instead. `RANK_TITLES` is the copy a client falls back on.
 - **Lengths** (`chatMaxLen`, `dmMaxLen`, `mchatMaxLen`, and the fixed ones of §3) count UTF-16 units in the rules exactly as JavaScript's `text.length` does, so a client can count with that.
 - **What is missing closes its feature.** A rule that compares with a missing value denies (fact 4). Clients check first and say "unavailable", never an error.
-- **Write:** an admin may write `flags/ranked`, `flags/chat` and `flags/dm` (booleans) and `flags/chatRead` (one of `CHAT_READ_MODES`), never delete them. `configFlagUpdate()` adds the log entry (`act` `flag`); the rules check that the entry tells the truth but can't demand it, because a flag has no room for its id. Everything else is written from the console or a tool.
+- **Write:** an admin may write `flags/ranked`, `flags/chat` and `flags/dm` (booleans) and `flags/chatRead` (one of `CHAT_READ_MODES`), never delete them. `configFlagUpdate()` adds the log entry (`act` `flag`); the rules check that the entry tells the truth but can't demand it, because a flag has no room for its id. An admin also writes `news/{slot}` (below). Everything else is written from the console or a tool.
+- **News (`news/{n0..n4}`, all optional):** what the lobby's banner says: `t` the title (at most `NEWS_TITLE_MAX`), `b` the text (at most `NEWS_TEXT_MAX`), `go?` a place inside the game it leads to (`NEWS_PLACES`; never an address), shown from `from` until `end` by the server's time, and `log`, the id of the write's own `mod/log` entry (`act` `news`, `tgt` the slot, the same `t` and `end`). Admins only, through `newsUpdate()`; here the rules do demand the entry. Nobody deletes a slot: taking a piece down is writing it with an `end` that has passed, and an old one stays until its slot is used again. Clients hide what is outside its time, show at most five, and treat a malformed slot as empty (`src/net/news.ts`). News travels with `/config`, so it costs no read of its own.
 - **Read:** everyone.
 
 **`admins/{uid}`** and **`mods/{uid}`** = `true`. **No rule lets any client write them**, admins included: only the owner does, in the console.

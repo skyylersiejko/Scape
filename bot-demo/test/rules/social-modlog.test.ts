@@ -6,12 +6,14 @@
 // third part open one side and let the other one answer alone: the two sides are
 // in different modules, and one day somebody changes only one of them.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { configFlagUpdate, disputeRecordKey, disputeReviewUpdate, rkDzPath, rulingUpdate } from '../../src/net/contract';
+import { NEWS_TITLE_MAX, configFlagUpdate, disputeRecordKey, disputeReviewUpdate, newsUpdate, rkDzPath, rulingUpdate } from '../../src/net/contract';
 import * as C from '../../src/net/social-contract';
 import { DB_EMU, RINGS, SKEW, TS, type Player } from './helpers';
 import { bentRows, byField, changed, openSocial, pathIn, pushId, without, type Update, type Who, type World } from './social-world';
 
 const HOUR = C.MUTE_MS.h1;
+/** When the piece of news of these tests ends. */
+const NEWS_END = 2_000_000_000_000;
 const entryOf = (update: Update) => pathIn(update, 'mod/log/');
 
 /** Mutes and ranked bans: the same row with another name for its end, and other staff. */
@@ -330,9 +332,10 @@ async function oneOfEach(w: World, by: Record<'mod' | 'admin', Player>, tgt: Pla
     dz: { [rkDzPath(tgt.uid)]: { n: 0, m: mid, log: id }, [`mod/log/${id}`]: { by: by.admin.uid, act: 'dz', tgt: tgt.uid, n: 0, at: TS } },
     rban: SANCTIONS['ranked ban'].put(by.admin.uid, tgt.uid),
     flag: configFlagUpdate('chat', false, by.admin.uid, pushId(), TS),
+    news: newsUpdate('n1', { t: 'A cup', b: 'On Saturday', go: 'cup', from: 0, end: NEWS_END }, by.admin.uid, pushId(), TS),
   };
 }
-const MAY: Record<C.ModAct, 'mod' | 'admin'> = { mute: 'mod', unmute: 'mod', del: 'mod', ruling: 'admin', review: 'admin', dz: 'admin', rban: 'admin', flag: 'admin' };
+const MAY: Record<C.ModAct, 'mod' | 'admin'> = { mute: 'mod', unmute: 'mod', del: 'mod', ruling: 'admin', review: 'admin', dz: 'admin', rban: 'admin', flag: 'admin', news: 'admin' };
 
 describe.skipIf(!DB_EMU)("the entry's own rule, with every act open to anyone", () => {
   let w: World;
@@ -340,7 +343,7 @@ describe.skipIf(!DB_EMU)("the entry's own rule, with every act open to anyone", 
   let ann: Player;
   let acts: Record<C.ModAct, Update>;
   beforeAll(async () => {
-    w = await openSocial('modlog-entry', { open: ['mod/s/$uid', 'mod/rb/$uid', 'chat/g/m/$slot', 'matches/$m/result/ruling', 'mod/disputes/$k/rv', 'rk/dz/$uid', 'config/flags/chat', 'config/flags/zz'] });
+    w = await openSocial('modlog-entry', { open: ['mod/s/$uid', 'mod/rb/$uid', 'chat/g/m/$slot', 'matches/$m/result/ruling', 'mod/disputes/$k/rv', 'rk/dz/$uid', 'config/flags/chat', 'config/flags/zz', 'config/news/$slot'] });
     by = { mod: await w.mod(), admin: await w.admin() };
     ann = await w.player('ann');
     acts = await oneOfEach(w, by, ann);
@@ -359,6 +362,8 @@ describe.skipIf(!DB_EMU)("the entry's own rule, with every act open to anyone", 
     w: ['', 'nobody', 'x'.repeat(129)],
     n: [1, -1, '0'],
     v: [true, 'false', 'all', 'none', 0],
+    t: ['', 'a cup', 'A cup ', 'x'.repeat(NEWS_TITLE_MAX + 1)],
+    end: [0, NEWS_END - 1, NEWS_END + 1, 'soon', TS],
   };
 
   it.each([...C.MOD_ACTS])('%s: exactly its fields, with the values of the act, under an id of its own', async (act) => {
@@ -368,7 +373,7 @@ describe.skipIf(!DB_EMU)("the entry's own rule, with every act open to anyone", 
     const row: Update = good[entry];
     expect(Object.keys(row).sort()).toEqual(['act', 'at', 'by', 'tgt', ...C.MOD_ACT_FIELDS[act]].sort());
     const foreign = [...new Set(Object.values(C.MOD_ACT_FIELDS).flat())].filter((f) => !(f in row));
-    const sample: Update = { mu: Date.now(), until: Date.now(), why: 'x', s: 9, slot: 'k1', q: 'rude', w: ann.uid, n: 0, v: false };
+    const sample: Update = { mu: Date.now(), until: Date.now(), why: 'x', s: 9, slot: 'k1', q: 'rude', w: ann.uid, n: 0, v: false, t: 'A cup', end: NEWS_END };
     const moved = (id: string): Update => ({ ...without(good, entry), ...relinked(good, entry, id), [`mod/log/${id}`]: row });
     await w.refuses(ann, { 'by a player': changed(good, entry, { by: ann.uid }) });
     if (MAY[act] === 'admin') await w.refuses(by.mod, { 'by a mod': changed(good, entry, { by: by.mod.uid }) });
@@ -387,6 +392,7 @@ describe.skipIf(!DB_EMU)("the entry's own rule, with every act open to anyone", 
   const ROWS: Partial<Record<C.ModAct, (tgt: string) => string>> = {
     mute: (u) => `mod/s/${u}`, unmute: (u) => `mod/s/${u}`, rban: (u) => `mod/rb/${u}`, dz: (u) => `rk/dz/${u}`,
     ruling: (m) => `matches/${m}/result/ruling`, review: (k) => `mod/disputes/${k}/rv`, flag: (f) => `config/flags/${f}`,
+    news: (slot) => `config/news/${slot}`,
   };
   /** The act and its entry with these values in both, under new ids; undefined takes a value away. */
   const both = (act: C.ModAct, values: Update, tgt?: string): Update => {
@@ -399,20 +405,20 @@ describe.skipIf(!DB_EMU)("the entry's own rule, with every act open to anyone", 
   };
 
   it.each(C.MOD_ACTS.filter((a) => a !== 'del'))('%s: a value that is missing or no such value stays out, though the act has the same', async (act) => {
-    const bad: Record<string, unknown[]> = { mu: ['soon', true], until: ['soon', true], why: ['x'.repeat(C.NOTE_MAX_LEN + 1), 7], w: ['x'.repeat(129), 7], n: ['0', true], v: ['nobody', 1] };
+    const bad: Record<string, unknown[]> = { mu: ['soon', true], until: ['soon', true], why: ['x'.repeat(C.NOTE_MAX_LEN + 1), 7], w: ['x'.repeat(129), 7], n: ['0', true], v: ['nobody', 1], t: ['x'.repeat(NEWS_TITLE_MAX + 1), 7], end: ['soon', true] };
     const bent: Record<string, Update> = {};
     for (const f of C.MOD_ACT_FIELDS[act]) for (const v of [undefined, ...bad[f]]) bent[`${f} = ${v}`] = both(act, { [f]: v });
     // Nor does the entry tell a good story about an act that did something else.
     const good = both(act, {});
     const row = Object.keys(good).find((p) => !p.startsWith('mod/log/')) as string;
-    const other: Update = { mu: Date.now() + HOUR, until: Date.now() + 2 * HOUR, why: 'another', w: '', n: 5 };
+    const other: Update = { mu: Date.now() + HOUR, until: Date.now() + 2 * HOUR, why: 'another', w: '', n: 5, t: 'Another', end: NEWS_END + 1 };
     for (const f of C.MOD_ACT_FIELDS[act]) bent[`${f} is another one in the act`] = act === 'flag' ? { ...good, [row]: true } : changed(good, row, { [f]: other[f] });
     await w.refusesThenTakes(by[MAY[act]], good, bent);
   });
 
   it.each(C.MOD_ACTS.filter((a) => a !== 'del'))('%s: about something that can not be its target, though the act is there too', async (act) => {
     const uids = ['no-uid', 'x'.repeat(129), 'a b'];
-    const odd: Record<string, string[]> = { mute: uids, unmute: uids, rban: uids, dz: uids, ruling: ['short', `${pushId()}x`], review: [pushId(), `${pushId()}_no-uid`, 'x_y'], flag: ['zz'] };
+    const odd: Record<string, string[]> = { mute: uids, unmute: uids, rban: uids, dz: uids, ruling: ['short', `${pushId()}x`], review: [pushId(), `${pushId()}_no-uid`, 'x_y'], flag: ['zz'], news: ['zz', 'n5', 'n00', 'n'] };
     await w.refusesThenTakes(by[MAY[act]], both(act, {}), Object.fromEntries(odd[act].map((tgt) => [tgt, both(act, {}, tgt)])));
   });
 

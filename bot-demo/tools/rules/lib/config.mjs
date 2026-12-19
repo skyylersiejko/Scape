@@ -1,9 +1,10 @@
 // /config, admins and mods: what the owner decides. CONTRACT.md §4.14.
-import { ADMIN, AUTH, and, enumCheck } from './expr.mjs';
+import { ADMIN, AUTH, IS_NUMBER, LOGGED, NEW, OTHER_FALSE, STRING, and, enumCheck, oneOf } from './expr.mjs';
 
 /**
  * config: read by everyone, signed in or not. An admin flips the switches and
- * never deletes one; everything else is written from the console or a tool.
+ * writes the news, and never deletes either; everything else is written from the
+ * console or a tool.
  */
 export function configRules(p) {
   const flag = (check) => ({ '.write': and(AUTH, ADMIN, 'newData.exists()'), '.validate': check });
@@ -14,6 +15,20 @@ export function configRules(p) {
       chat: flag('newData.isBoolean()'),
       dm: flag('newData.isBoolean()'),
       chatRead: flag(enumCheck(p.vocab.chatReadModes)),
+    },
+    // The banner's news: five slots of plain text with a start and an end, each write with its log entry.
+    news: {
+      $slot: {
+        '.write': and(AUTH, ADMIN, 'newData.exists()', `$slot.matches(${oneOf(p.vocab.newsSlots)})`, LOGGED(3, "'news'", '$slot', 't', 'end')),
+        '.validate': and("newData.hasChildren(['t', 'b', 'from', 'end', 'log'])", "newData.child('from').isNumber()", "newData.child('end').isNumber()", `${NEW('from')} <= ${NEW('end')}`),
+        t: STRING(p.maxLen.newsTitle),
+        b: STRING(p.maxLen.newsText),
+        go: { '.validate': enumCheck(p.vocab.newsPlaces) },
+        from: IS_NUMBER,
+        end: IS_NUMBER,
+        log: { '.validate': 'newData.isString()' },
+        $other: OTHER_FALSE,
+      },
     },
   };
 }

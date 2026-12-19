@@ -846,6 +846,24 @@ export interface ConfigSp {
   game: number;
   firstWin: number;
 }
+/** config/news/{slot}: what the lobby's banner says. Five slots, written over again and again. */
+export const NEWS_SLOTS = ['n0', 'n1', 'n2', 'n3', 'n4'] as const;
+export type NewsSlot = (typeof NEWS_SLOTS)[number];
+/** Where a piece of news leads: a place inside the game. Never an address: the desktop app can't open one, and nobody should be sent away. */
+export const NEWS_PLACES = ['play', 'cup', 'profile', 'achievements', 'skins', 'leaderboard', 'friends'] as const;
+export type NewsPlace = (typeof NEWS_PLACES)[number];
+/** Longest title and text: both fit into the banner of a phone. */
+export const NEWS_TITLE_MAX = 40;
+export const NEWS_TEXT_MAX = 100;
+/** t the title, b the text, shown from `from` until `end` (server time); `log` is the mod/log entry of the admin who wrote it. */
+export interface NewsRow {
+  t: string;
+  b: string;
+  go?: NewsPlace;
+  from: number;
+  end: number;
+  log: string;
+}
 /** /config as a whole. */
 export interface ScapeConfig {
   /** engine: the PROTOCOL_VERSION a client must have; an older page asks for a reload. */
@@ -856,6 +874,8 @@ export interface ScapeConfig {
   limits: ConfigLimits;
   titles: Readonly<Record<string, ConfigTitle>>;
   sp: ConfigSp;
+  /** Nothing at first: the admins' News tab fills it. */
+  news?: Readonly<Partial<Record<NewsSlot, NewsRow>>>;
 }
 
 /** config/titles in production, and the client's fallback when /config can't be read. Rules never read titles. */
@@ -1122,6 +1142,11 @@ export function configPath(): string {
 export function configFlagPath(flag: ConfigFlag): string {
   if (!(CONFIG_FLAGS as readonly string[]).includes(flag)) throw new Error(`contract: bad config flag ${shown(flag)}`);
   return `${CONFIG_ROOT}/flags/${flag}`;
+}
+/** One slot of the banner's news. */
+export function newsPath(slot: NewsSlot): string {
+  if (!(NEWS_SLOTS as readonly string[]).includes(slot)) throw new Error(`contract: bad news slot ${shown(slot)}`);
+  return `${CONFIG_ROOT}/news/${slot}`;
 }
 
 // Written together with the paths above, but owned by SOCIAL.md, so not exported here.
@@ -1675,6 +1700,15 @@ export function configFlagUpdate<F extends ConfigFlag>(
   return {
     [configFlagPath(flag)]: value,
     [modLogPath(log)]: { by: uidSeg(by), act: 'flag', tgt: flag, v: value, at: ts },
+  };
+}
+
+/** An admin writes a slot of the news, with its mod/log entry. Taking one down is writing it with an `end` that has passed. */
+export function newsUpdate(slot: NewsSlot, row: Omit<NewsRow, 'log'>, by: Uid, log: string, ts: ServerStamp): Record<string, unknown> {
+  const { t, b, go, from, end } = row;
+  return {
+    [newsPath(slot)]: { t, b, ...(go === undefined ? {} : { go }), from, end, log } satisfies NewsRow,
+    [modLogPath(log)]: { by: uidSeg(by), act: 'news', tgt: slot, t, end, at: ts },
   };
 }
 

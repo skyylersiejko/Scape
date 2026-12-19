@@ -133,7 +133,7 @@ The tunable limits live in `/config`. Their values, for production and for tests
 | `REPORT_KINDS` | `lobby`, `dm`, `mchat`, `name`, `player` |
 | `REPORT_WHYS` | `spam`, `abuse`, `cheat`, `name`, `other` |
 | `REPORT_RESULTS` | `acted`, `dismissed` |
-| `MOD_ACTS` | `mute`, `unmute`, `del`, `ruling`, `review`, `dz`, `rban`, `flag` |
+| `MOD_ACTS` | `mute`, `unmute`, `del`, `ruling`, `review`, `dz`, `rban`, `flag`, `news` |
 <!-- social-vocab:end -->
 
 ## 4. Data layout and who writes what
@@ -338,12 +338,13 @@ A mute is `{mu, why, at, log}`, a ranked ban `{until, why, at, log}`: the end, t
 | `dz` | admin | the player's uid | `n` | `rk/dz/{tgt}` with this id as `log`, and the same `n` |
 | `rban` | admin | the player's uid | `until`, `why` | `mod/rb/{tgt}` with this id as `log`, and the same `until` and `why` |
 | `flag` | admin | the switch's name | `v` | `config/flags/{tgt} === v` |
+| `news` | admin | the slot, one of `NEWS_SLOTS` (CONTRACT) | `t`, `end` | `config/news/{tgt}` with this id as `log`, and the same `t` and `end` |
 <!-- social-acts:end -->
 
 - **Create:** `data` does not exist; `by === auth.uid`; `at === now`; `act` is one of `MOD_ACTS` and the writer may write it; `tgt` has the format of its column (checked before it becomes part of a path); the entry has every field of its act and no other (`MOD_ACT_FIELDS`); the last column holds.
 - **Ids:** `del` uses `$id === 'g' + s`, and `slot === 'k' + (s % LOBBY_RING)`. Every other act uses a push id that does not begin with `g`, so nobody can take the id of a later deletion.
 - **The link goes both ways.** The acts' own rules demand a fresh entry, and the entry demands the act, so the log holds every act and nothing that did not happen. `flag` is the exception. A switch is a single value with no room for an entry's id, so the rules only check that the entry names the value the switch then has. They can't demand an entry for every flip, and they can't tell a flip from a repeat. `configFlagUpdate()` of `contract.ts` always writes both.
-- `mute`, `unmute`, `del` and `rban` are written by the builders below; `ruling`, `review`, `dz` and `flag` by those of `contract.ts`.
+- `mute`, `unmute`, `del` and `rban` are written by the builders below; `ruling`, `review`, `dz`, `flag` and `news` by those of `contract.ts`.
 - **Read:** staff, only as `orderByChild('at').limitToLast(n)` with `n <= MODLOG_QUERY_MAX`, with or without `endAt`. `.indexOn: ["at"]`.
 
 ### 4.11 `admins/{uid}`, `mods/{uid}` and the switches

@@ -28,7 +28,7 @@ const RULED_WORDS = [
   ['CONFIG_FLAGS', C.CONFIG_FLAGS, ['ranked', 'chat', 'dm', 'chatRead'], 'lib/config.mjs'],
   ['CHAT_READ_MODES', C.CHAT_READ_MODES, ['all', 'accounts', 'none'], 'lib/chat.mjs'],
   ['REPORT_KINDS', S.REPORT_KINDS, ['lobby', 'dm', 'mchat', 'name', 'player'], 'lib/mod.mjs'],
-  ['MOD_ACTS', S.MOD_ACTS, ['mute', 'unmute', 'del', 'ruling', 'review', 'dz', 'rban', 'flag'], 'lib/mod.mjs'],
+  ['MOD_ACTS', S.MOD_ACTS, ['mute', 'unmute', 'del', 'ruling', 'review', 'dz', 'rban', 'flag', 'news'], 'lib/mod.mjs'],
 ];
 
 /** A word the contract adds or drops needs its rule first, so the build fails instead of guessing. */
@@ -106,6 +106,8 @@ export function rulesParams(limits = C.LIMITS, rings = S.RINGS) {
       disputeReviews: [...C.DISPUTE_REVIEWS],
       configFlags: [...C.CONFIG_FLAGS],
       chatReadModes: [...C.CHAT_READ_MODES],
+      newsSlots: [...C.NEWS_SLOTS],
+      newsPlaces: [...C.NEWS_PLACES],
       rateKinds: [...S.RATE_KINDS],
       reportKinds: [...S.REPORT_KINDS],
       reportWhys: [...S.REPORT_WHYS],
@@ -141,6 +143,8 @@ export function rulesParams(limits = C.LIMITS, rings = S.RINGS) {
       disputeDetail: C.DISPUTE_DETAIL_MAX_LEN,
       disputeUa: C.DISPUTE_UA_MAX_LEN,
       disputeBuild: C.DISPUTE_BUILD_MAX_LEN,
+      newsTitle: C.NEWS_TITLE_MAX,
+      newsText: C.NEWS_TEXT_MAX,
     }),
   });
 }

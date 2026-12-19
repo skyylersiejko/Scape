@@ -30,7 +30,7 @@ describe('readConfig', () => {
     'reads every value of the %s config',
     (_name, config) => {
       const { version, ...rest } = config;
-      expect(readConfig(JSON.parse(JSON.stringify(config)))).toEqual({ engine: version.engine, ...rest });
+      expect(readConfig(JSON.parse(JSON.stringify(config)))).toEqual({ engine: version.engine, news: [], ...rest });
     },
   );
 
@@ -58,6 +58,7 @@ describe('readConfig', () => {
       ['half of sp', (c) => delete c.sp.firstWin, ['sp']],
       ['a negative price', (c) => { c.sp.game = -10; }, ['sp']],
       ['no version', (c) => delete c.version, ['engine']],
+      ['a piece of news that is none', (c) => { c.news = { n0: { t: 5 } }; }, []],
       ['one limit missing', (c) => delete c.limits.chatMs, ['limits']],
     ];
     for (const [name, edit, parts] of cases) expect(closedParts(readConfig(rawConfig(edit))), name).toEqual(parts);

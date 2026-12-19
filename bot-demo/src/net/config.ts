@@ -29,6 +29,7 @@ import {
   type EloRow,
   type EloRows,
 } from './contract';
+import { readNews, type NewsItem } from './news';
 
 /** /config as a client may use it: each part is complete, or closed. */
 export interface ClientConfig {
@@ -44,6 +45,8 @@ export interface ClientConfig {
   /** Never empty: RANK_TITLES when the database has none. */
   readonly titles: Readonly<Record<string, ConfigTitle>>;
   readonly sp: ConfigSp | null;
+  /** The banner's news, also what is not shown yet or not any more (news.ts, newsAt). */
+  readonly news: readonly NewsItem[];
 }
 
 /** Everything closed: what a client works with before the values arrive or when they can't be read. */
@@ -55,6 +58,7 @@ export const CLOSED_CONFIG: ClientConfig = Object.freeze({
   limits: Object.freeze({}),
   titles: RANK_TITLES,
   sp: null,
+  news: Object.freeze([]),
 });
 
 // ── Reading the raw value ─────────────────────────────────────────────────────
@@ -135,6 +139,7 @@ export function readConfig(raw: unknown): ClientConfig {
     limits: readLimits(at(raw, 'limits')),
     titles: readTitles(at(raw, 'titles')),
     sp: readSp(at(raw, 'sp')),
+    news: readNews(at(raw, 'news')),
   };
 }
 

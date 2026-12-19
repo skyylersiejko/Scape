@@ -1,10 +1,12 @@
 // /config, admins and mods (CONTRACT.md §4.14): everyone reads /config, an admin
-// flips its four switches and nothing else, and no client appoints staff.
+// flips its four switches and writes the news and nothing else, and no client
+// appoints staff.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { CHAT_READ_MODES, CONFIG_FLAGS } from '../../src/net/contract';
+import { CHAT_READ_MODES, CONFIG_FLAGS, NEWS_PLACES, NEWS_SLOTS, NEWS_TEXT_MAX, NEWS_TITLE_MAX, newsUpdate, type NewsRow } from '../../src/net/contract';
 import { productionConfig, testConfig } from '../../tools/config/lib/config.mjs';
 import { buildRules, expressions } from '../../tools/rules/lib/rules.mjs';
-import { DB_EMU, assertFails, assertSucceeds, openSuite, uid, upd, type Db, type Suite } from './helpers';
+import { DB_EMU, TS, assertFails, assertSucceeds, openSuite, uid, upd, type Db, type Suite } from './helpers';
+import { pushId } from './social-world';
 
 describe('/config and the rules that read it', () => {
   it('every value a rule reads is in both config files', () => {
@@ -111,6 +113,62 @@ describe.skipIf(!DB_EMU)('/config, admins and mods', () => {
       }
     }
     expect(await s.get('config')).toEqual(testConfig());
+  });
+
+  describe('the news', () => {
+    const NOW = Date.now();
+    const PIECE: Omit<NewsRow, 'log'> = { t: 'The Saturday Cup is new', b: 'Three hours, and every ranked game counts.', go: 'cup', from: NOW, end: NOW + 86_400_000 };
+    /** That piece with other values in the row, and in its log entry where they are there too; undefined takes one away. */
+    const piece = (more: Record<string, unknown> = {}, slot = 'n0', by = adminUid): Record<string, unknown> => {
+      const log = pushId();
+      const good = newsUpdate('n0', PIECE, by, log, TS) as Record<string, Record<string, unknown>>;
+      const entry: Record<string, unknown> = { ...good[`mod/log/${log}`], tgt: slot };
+      for (const f of ['t', 'end'] as const) if (f in more) entry[f] = more[f];
+      const tidy = (row: object) => Object.fromEntries(Object.entries(row).filter(([, v]) => v !== undefined));
+      return { [`config/news/${slot}`]: tidy({ ...good['config/news/n0'], ...more }), [`mod/log/${log}`]: tidy(entry) };
+    };
+
+    it('allowed: an admin writes every slot, over again too, with and without a place to go, and takes a piece down', async () => {
+      for (const slot of NEWS_SLOTS) await assertSucceeds(upd(admin, newsUpdate(slot, PIECE, adminUid, pushId(), TS)));
+      for (const go of [...NEWS_PLACES, undefined]) await assertSucceeds(upd(admin, newsUpdate('n0', { ...PIECE, go }, adminUid, pushId(), TS)));
+      await assertSucceeds(upd(admin, piece({ t: 'x'.repeat(NEWS_TITLE_MAX), b: 'x'.repeat(NEWS_TEXT_MAX) })));
+      await assertSucceeds(upd(admin, newsUpdate('n0', { ...PIECE, end: NOW }, adminUid, pushId(), TS)));
+      expect(await s.get('config/news/n0/end')).toBe(NOW);
+      // Everybody reads it with the rest of /config.
+      expect(Object.keys((await s.anon().ref('config/news').once('value')).val())).toEqual([...NEWS_SLOTS]);
+    });
+
+    it('denied: a piece of another shape, in another slot, or without its log entry', async () => {
+      const good = piece();
+      const [row, entry] = Object.keys(good);
+      for (const [what, update] of [
+        ...[['no title', { t: undefined }], ['no text', { b: undefined }], ['no start', { from: undefined }], ['no end', { end: undefined }], ['no log', { log: undefined }],
+          ['a long title', { t: 'x'.repeat(NEWS_TITLE_MAX + 1) }], ['a long text', { b: 'x'.repeat(NEWS_TEXT_MAX + 1) }], ['a title that is none', { t: 5 }], ['a text that is an object', { b: { x: 'y' } }],
+          ['an address to go to', { go: 'https://example.com' }], ['a place that is none', { go: 'admin' }], ['an end before the start', { end: NOW - 1 }], ['a start that is a word', { from: 'soon' }],
+          ['one field more', { x: 1 }], ["another entry's id", { log: pushId() }]].map(([name, more]) => [name, piece(more as Record<string, unknown>)]),
+        ...['n5', 'n00', 'x', 'k0'].map((slot) => [`the slot ${slot}`, piece({}, slot)]),
+        ['no entry', { [row]: good[row] }], ['an entry alone', { [entry]: good[entry] }],
+        ['an entry of another act', { ...good, [entry]: { ...(good[entry] as object), act: 'flag' } }],
+        ['an entry with another title', { ...good, [entry]: { ...(good[entry] as object), t: 'x' } }],
+        ['the title alone', { [`${row}/t`]: 'x' }], ['the end alone', { [`${row}/end`]: NOW }], ['nothing in the slot', { [row]: null }],
+      ] as Array<[string, Record<string, unknown>]>) {
+        await assertFails(upd(admin, update)).catch((error: unknown) => { throw new Error(`${what}: ${String(error)}`); });
+      }
+      await assertFails(admin.ref('config/news').set({ n0: good[row] }));
+      await assertFails(admin.ref('config/news').remove());
+      await assertFails(admin.ref('config/news/n0').remove());
+      expect(await s.get('config')).toEqual(testConfig());
+      // An entry says one thing once: it can't carry a second piece.
+      await assertSucceeds(upd(admin, good));
+      await assertFails(upd(admin, { 'config/news/n1': good[row] }));
+    });
+
+    it('denied: nobody else writes the news, mods included', async () => {
+      for (const [who, db] of others()) {
+        for (const by of [adminUid, who === 'a mod' ? modUid : uid('pat')]) await assertFails(upd(db, piece({}, 'n0', by)));
+      }
+      expect(await s.get('config')).toEqual(testConfig());
+    });
   });
 
   it('staff lists: everyone reads their own entry, admins read all mods, and nobody reads all admins', async () => {
