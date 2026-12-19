@@ -65,6 +65,7 @@ import {
   requestPath,
   requestUpdate,
 } from '../../src/net/social-contract';
+import { PRESENCE_GAP_MS } from '../../tools/rules/lib/lobby.mjs';
 import { ANC_A, ANC_B, DB_EMU, RINGS, TS, V, addressOf, dig, hex64, newMid, openSuite, payload, uid, upd, waitPast, type Db, type Suite } from './helpers';
 import { CONFIG, applyInputs, attempt, awayFromMidnight, today, type RankedMatch, type Rated } from './ranked-world';
 
@@ -103,6 +104,8 @@ describe.skipIf(!DB_EMU)('across the rules modules', () => {
     expect([what, await send(by, update)]).toEqual([what, 'denied']);
   const read = async (by: { db: Db }, path: string) => (await by.db.ref(path).once('value')).val();
   const online = (n: string, st = 'lobby') => ({ on: true, at: TS, n, st });
+  /** The gap between two online writes of a presence row has passed (review quota Q1): its `at` goes back by more. */
+  const paced = (id: string) => s.put(`${presencePath(id)}/at`, Date.now() - PRESENCE_GAP_MS - 500);
 
   /** A post in the lobby as the player builds it from what it reads now. */
   const post = async (by: { uid: string; db: Db }, n: string, t: string) =>
@@ -122,6 +125,7 @@ describe.skipIf(!DB_EMU)('across the rules modules', () => {
     };
     await must({ db: p.asGuest }, 'online as a guest', { [presencePath(id)]: online(guestName) });
     await must({ db: p.linked }, 'the username', claimUsernameUpdate(id, n, TS));
+    await paced(id);
     await must({ db: p.linked }, 'online under the username', { [presencePath(id)]: online(n) });
     await must(p, 'the inbox, once verified', inboxClaimUpdate(id, p.email));
     return p;
@@ -177,6 +181,7 @@ describe.skipIf(!DB_EMU)('across the rules modules', () => {
     await refused({ db: ann.asGuest }, 'a username for a guest', claimUsernameUpdate(id, ann.n, TS));
 
     // The same uid, linked to an address that isn't verified yet: the username, and online under it.
+    await paced(id);
     await refused({ db: ann.linked }, 'online under a name it has not claimed', { [presencePath(id)]: online(ann.n) });
     await must({ db: ann.linked }, 'the username', claimUsernameUpdate(id, ann.n, TS));
     const profile = await read(ann, profilePath(id));
@@ -201,6 +206,7 @@ describe.skipIf(!DB_EMU)('across the rules modules', () => {
     const bob = await becomeAccount('Bob_Barker', 'Guest-1316');
     const claimed = (await read(bob, profilePath(bob.uid))).at as number;
     if (Date.now() < claimed + MIN_AGE_MS - 300) await refused(bob, 'a post right after the claim, with the inbox', await post(bob, bob.n, 'hi'));
+    await paced(id);
     await refused(ann, "online under the other player's name", { [presencePath(id)]: online(bob.n) });
     const ask = async (n: string) => requestUpdate({ by: id, rates: await read(ann, ratesPath(id)), day: today(), to: bob.uid, n }, TS);
     await refused(ann, 'a request under the guest name', await ask(ann.guestName));
@@ -210,7 +216,10 @@ describe.skipIf(!DB_EMU)('across the rules modules', () => {
     expect([await read(ann, friendPath(id, bob.uid)), await read(bob, friendPath(bob.uid, id))]).toEqual([{ at: expect.any(Number) }, { at: expect.any(Number) }]);
 
     // Ranked: paired from the queue, a game that Bob concedes, Ann's ok with the whole apply.
-    for (const p of [ann, bob]) await must(p, 'searching', { [presencePath(p.uid)]: online(p.n, 'queue') });
+    for (const p of [ann, bob]) {
+      await paced(p.uid);
+      await must(p, 'searching', { [presencePath(p.uid)]: online(p.n, 'queue') });
+    }
     const g = await startRanked(ann, bob, bob);
     expect(g.meta).toMatchObject({ pl: true }); // both new: a placement game
     expect([await read(ann, rkPendPath(id)), await read(bob, rkPendPath(bob.uid))]).toEqual([g.mid, g.mid]);
@@ -228,6 +237,7 @@ describe.skipIf(!DB_EMU)('across the rules modules', () => {
     expect(await read(bob, historyRowPath(bob.uid, g.mid))).toMatchObject({ o: id, n: ann.n, w: false, why: 'concede' });
     for (const p of [ann, bob]) {
       expect([p.n, await read(p, rkPendPath(p.uid)), await read(p, activePath(p.uid))]).toEqual([p.n, null, null]);
+      await paced(p.uid);
       await must(p, 'back in the lobby', { [presencePath(p.uid)]: online(p.n) });
     }
   });

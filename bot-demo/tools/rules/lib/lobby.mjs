@@ -1,6 +1,15 @@
 // Lobby-side rules: presence/{uid}, the casual queue mm/q/{uid}, and the
 // one-match lock active/{uid}. CONTRACT.md §4.1–§4.3.
-import { AUTH, NAME, NR, OTHER_FALSE, and, enumCheck, formatCheck, or, queryFirst, re } from './expr.mjs';
+import { AUTH, NAME, NEW, NR, OLD, OTHER_FALSE, and, enumCheck, formatCheck, or, queryFirst, re } from './expr.mjs';
+
+/**
+ * The shortest time between two writes that leave a lobby presence row online
+ * (review quota Q1). Every such write reaches every player who has the list of who
+ * is online on screen, and every searcher. One write every 2 s is far above the 8
+ * status changes an honest player makes in an hour, and src/net/presence.ts waits
+ * for it, so an honest page never meets it.
+ */
+export const PRESENCE_GAP_MS = 2_000;
 
 /** presence/{uid} = {on, at, n, st?}: lobby presence. */
 export function presenceRules(p) {
@@ -9,6 +18,11 @@ export function presenceRules(p) {
   const ONLY_AT = and("data.child('on').val() === true", "newData.child('st').val() === data.child('st').val()");
   /** A guest name, or the account's username as it is now. `n` is the node of the name. */
   const ownName = (n) => and(`${n}.isString()`, or(`${n}.val().matches(${re(p.re.guestName)})`, `${n}.val() === ${NAME('$uid')}.val()`));
+  /**
+   * A write that leaves the row online moves `at` to now, PRESENCE_GAP_MS or more after
+   * the row's last `at`: the first row of a player needs no gap. Offline is exempt.
+   */
+  const PACED = and(`${NEW('at')} === now`, or('!data.exists()', and("data.child('at').isNumber()", `now - ${OLD('at')} >= ${PRESENCE_GAP_MS}`)));
   return {
     // The lobby list: only this bounded query reads the whole node (spike T0-5).
     '.read': and(AUTH, queryFirst('on', p.lobbyQueryMax), 'query.equalTo === true'),
@@ -30,7 +44,7 @@ export function presenceRules(p) {
       // row is still online, and the client arms it before it writes its new name.
       '.write': and(AUTH, 'auth.uid === $uid', 'newData.exists()'),
       '.validate': or(
-        and("newData.hasChildren(['on', 'at', 'n'])", or(OFFLINE, ownName("newData.child('n')"), ONLY_AT)),
+        and("newData.hasChildren(['on', 'at', 'n'])", or(OFFLINE, and(or(ownName("newData.child('n')"), ONLY_AT), PACED))),
         and('newData.hasChildren()', "!newData.hasChild('n')", "!newData.hasChild('st')", OFFLINE),
       ),
       on: { '.validate': 'newData.isBoolean()' },
