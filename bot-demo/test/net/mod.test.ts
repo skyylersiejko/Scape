@@ -279,12 +279,10 @@ describe('a staff list that pages back (review social, S1 and S4)', () => {
   it('of mutes and of the log does not page', async () => {
     server.put({ 'mods/mod1': true });
     const page = guest(server, 'mod1');
-    for (const source of [MUTES_LIST, LOG_LIST]) {
-      const list = new StaffList(page.ctx, source);
-      ends.push(() => list.dispose());
-      await settle();
-      expect([list.view.reading, list.older]).toEqual(['open', 'none']);
-    }
+    const lists = [new StaffList(page.ctx, MUTES_LIST), new StaffList(page.ctx, LOG_LIST)];
+    ends.push(() => lists.forEach((list) => list.dispose()));
+    await settle();
+    expect(lists.map((list) => [list.view.reading, list.older])).toEqual([['open', 'none'], ['open', 'none']]);
   });
 });
 
