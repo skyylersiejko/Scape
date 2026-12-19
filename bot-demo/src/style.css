@@ -444,28 +444,27 @@ h3 { font-size: 10px; color: var(--text); }
 .turn-bot { font-family:'Press Start 2P',monospace; font-size:8px; color:var(--red); }
 
 /* ── Priority field illumination ─────────────────────────────────── */
+/* The glow pulses all match long: two still shadows cross-fade. Chrome only blends an animated opacity,
+   but draws an animated box-shadow anew on every frame, which took a third of a processor core. */
+.opponent-area.priority-active, .player-area.priority-active { position: relative; isolation: isolate; }
+.priority-active::before, .priority-active::after { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none; animation: glowLow 2s ease-in-out infinite; }
+.priority-active::after { opacity: 0; animation-name: glowHigh; }
+@keyframes glowLow { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
+@keyframes glowHigh { 0%, 100% { opacity: 0; } 50% { opacity: 1; } }
 .opponent-area.priority-active {
   background: linear-gradient(180deg, rgba(255,45,85,0.25) 0%, rgba(255,45,85,0.08) 100%);
   border-bottom: 3px solid rgba(255,45,85,0.8);
-  box-shadow: inset 0 0 40px rgba(255,45,85,0.3), 0 0 20px rgba(255,45,85,0.2);
   transition: all 0.3s ease;
-  animation: priorityPulseRed 2s ease-in-out infinite;
 }
 .player-area.priority-active {
   background: linear-gradient(0deg, rgba(0,255,65,0.25) 0%, rgba(0,255,65,0.08) 100%);
   border-top: 3px solid rgba(0,255,65,0.8);
-  box-shadow: inset 0 0 40px rgba(0,255,65,0.3), 0 0 20px rgba(0,255,65,0.2);
   transition: all 0.3s ease;
-  animation: priorityPulseGreen 2s ease-in-out infinite;
 }
-@keyframes priorityPulseRed {
-  0%, 100% { box-shadow: inset 0 0 40px rgba(255,45,85,0.3), 0 0 20px rgba(255,45,85,0.2); }
-  50% { box-shadow: inset 0 0 60px rgba(255,45,85,0.5), 0 0 40px rgba(255,45,85,0.4); }
-}
-@keyframes priorityPulseGreen {
-  0%, 100% { box-shadow: inset 0 0 40px rgba(0,255,65,0.3), 0 0 20px rgba(0,255,65,0.2); }
-  50% { box-shadow: inset 0 0 60px rgba(0,255,65,0.5), 0 0 40px rgba(0,255,65,0.4); }
-}
+.opponent-area.priority-active::before { box-shadow: inset 0 0 40px rgba(255,45,85,0.3), 0 0 20px rgba(255,45,85,0.2); }
+.opponent-area.priority-active::after { box-shadow: inset 0 0 60px rgba(255,45,85,0.5), 0 0 40px rgba(255,45,85,0.4); }
+.player-area.priority-active::before { box-shadow: inset 0 0 40px rgba(0,255,65,0.3), 0 0 20px rgba(0,255,65,0.2); }
+.player-area.priority-active::after { box-shadow: inset 0 0 60px rgba(0,255,65,0.5), 0 0 40px rgba(0,255,65,0.4); }
 .priority-field-label { font-family:'Press Start 2P',monospace; font-size:8px; text-align:center; padding:3px 8px; margin-bottom:3px; letter-spacing:1px; }
 .priority-field-player { color:var(--green); text-shadow:var(--glow-green); background:rgba(0,255,65,0.15); border:1px solid rgba(0,255,65,0.5); }
 .priority-field-bot { color:var(--red); background:rgba(255,45,85,0.15); border:1px solid rgba(255,45,85,0.5); }
@@ -502,8 +501,8 @@ h3 { font-size: 10px; color: var(--text); }
 .btn-ancient-choice { text-align:left; padding:8px 12px; line-height:1.6; }
 
 /* ── Pulse animation ───────────────────────────────────────────────── */
-.pulse-anim { animation:pulseBtn 1s infinite; }
-@keyframes pulseBtn { 0%,100% { box-shadow:3px 3px 0 #1a1000; } 50% { box-shadow:0 0 12px var(--gold), 3px 3px 0 #1a1000; } }
+.pulse-anim { position:relative; box-shadow:3px 3px 0 #1a1000 !important; }
+.pulse-anim::after { content:''; position:absolute; inset:-2px; pointer-events:none; box-shadow:0 0 12px var(--gold); opacity:0; animation:glowHigh 1s infinite; }
 
 /* ── Btn-gold ─────────────────────────────────────────────────────── */
 button.btn-gold { border-color:var(--gold); background:#3d2a00; color:var(--gold); box-shadow:3px 3px 0 #1a1000; }
