@@ -43,7 +43,7 @@ Run from `bot-demo/`. On the shared Mac, put `nice -n 19` in front of each.
 | Command | What it does |
 | --- | --- |
 | `npm run test:e2e:sp` | Play vs Willow end to end in headless Chrome (about 15 s) and compare with the golden |
-| `npm run test:e2e` | Every e2e suite (`test/e2e/**/*.e2e.test.ts`): the Willow suite and the harness's own two-player test |
+| `npm run test:e2e` | Every e2e suite that needs no emulators (the online ones skip themselves): Willow, the phones and tablets, the lobby and the seam pages, the harness's own two-player test. No script runs the last three alone, so run this one before a merge |
 | `npm run test:e2e:mp` | Online, two browsers: the natural-end and cheat suites on production limits (needs the emulators; see [Online (two browsers)](#online-two-browsers)) |
 | `npm run test:e2e:mp:short` | Online, two browsers: the abandon, AFK and stale-lock suites on a `VITE_FB_LIMITS=e2e` build (needs the emulators) |
 | `npm run test:e2e:integrate` | Online, two browsers: lobby, matchmaking and the match route through the app (needs the emulators) |
