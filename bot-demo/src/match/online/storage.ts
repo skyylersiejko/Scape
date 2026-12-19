@@ -56,25 +56,49 @@ function safely<T>(fn: () => T, fallback: T): T {
   }
 }
 
-/** The stored commit secret for `mid`, if it is well formed. */
-export function loadSecret(store: KeyValueStore | null, mid: MatchId): string | null {
+/**
+ * + mid: the meta/at of the match the secret under SECRET_STORAGE_PREFIX + mid was made for. A match
+ * id can come back: once the prune has deleted a match, its old opponent may pair the player on the
+ * same id again, and the secret of the first match was revealed there. So a stored secret is
+ * committed only for the match it was made for. Not under SECRET_STORAGE_PREFIX, which the start
+ * screen reads as the list of waiting matches.
+ */
+export const SECRET_AT_STORAGE_PREFIX = 'scape.mp.secret-at.';
+
+/**
+ * The stored commit secret for `mid`, if it is well formed. With `at`, the match's meta/at: only a
+ * secret stored for that very match, not one kept from an earlier match under the same id, nor one
+ * stored without a time.
+ */
+export function loadSecret(store: KeyValueStore | null, mid: MatchId, at?: number): string | null {
   if (!store) return null;
   const v = safely(() => store.getItem(SECRET_STORAGE_PREFIX + mid), null);
-  return isHex64(v) ? v : null;
+  if (!isHex64(v)) return null;
+  if (at === undefined) return v;
+  return safely(() => store.getItem(SECRET_AT_STORAGE_PREFIX + mid), null) === String(at) ? v : null;
 }
 
-/** Stores the commit secret before the commit is written. False when it could not be stored. */
-export function saveSecret(store: KeyValueStore | null, mid: MatchId, secret: string): boolean {
+/**
+ * Stores the commit secret before the commit is written, with `at`, the match's meta/at. False when
+ * the secret could not be stored. The time is kept only beside a secret that was: an old one never
+ * vouches for a new secret.
+ */
+export function saveSecret(store: KeyValueStore | null, mid: MatchId, secret: string, at?: number): boolean {
   if (!store) return false;
-  return safely(() => {
+  safely(() => store.removeItem(SECRET_AT_STORAGE_PREFIX + mid), undefined);
+  const stored = safely(() => {
     store.setItem(SECRET_STORAGE_PREFIX + mid, secret);
     return store.getItem(SECRET_STORAGE_PREFIX + mid) === secret;
   }, false);
+  if (stored && at !== undefined) safely(() => store.setItem(SECRET_AT_STORAGE_PREFIX + mid, String(at)), undefined);
+  return stored;
 }
 
-/** Deletes the secret once the match has a result. */
+/** Deletes the secret, and its time, once the match has a result. */
 export function forgetSecret(store: KeyValueStore | null, mid: MatchId): void {
-  if (store) safely(() => store.removeItem(SECRET_STORAGE_PREFIX + mid), undefined);
+  if (!store) return;
+  safely(() => store.removeItem(SECRET_STORAGE_PREFIX + mid), undefined);
+  safely(() => store.removeItem(SECRET_AT_STORAGE_PREFIX + mid), undefined);
 }
 
 /**
