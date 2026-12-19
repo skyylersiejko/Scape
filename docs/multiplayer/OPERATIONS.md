@@ -195,10 +195,15 @@ for an admin. A ranked game with a dispute counts for nobody until an admin rule
 open disputes keep a player out of ranked**, even an honest player who met three sore losers in
 one evening. So look at the list every day.
 
-- **Where:** `#/admin`, the Disputes tab (admins only). It shows first who waits for a ruling,
-  with the players the open disputes keep out of ranked at the top, then the open disputes, the
-  longest waiting first, and replays each match move by move. The last section of this page, "For
-  the owner: how to judge a disputed game", says how to decide.
+- **Where:** `#/admin`, the Disputes tab (admins only). It reads the newest 100 disputes and shows
+  first who waits for a ruling among them, with the players the open disputes keep out of ranked
+  at the top, then the open disputes, the longest waiting first, and replays each match move by
+  move. The last section of this page, "For the owner: how to judge a disputed game", says how to
+  decide.
+- **Older disputes:** while the tab hasn't read them all, its sentences say "among the newest 100"
+  and a **Load older** button stands beside them. Each press reads up to 100 more, and who waits is
+  worked out again from every dispute read. Press it until it is gone: only then does the tab
+  speak of every dispute ("… in all", "nobody waits for a ruling").
 - **Never by hand:** don't write rulings or counters in the console. A ruling needs its log
   entry, both counters and both pair markers in one update, which the tab writes.
 
@@ -208,9 +213,12 @@ Players report messages, names and players after a match. Staff see them in `#/a
 Reports tab. The section "For the owner: how to handle a report", near the end of this page, has
 the steps. Two things to know:
 
-- **The lists are bounded.** Reports shows the newest 100 reports, the Log the newest 200 staff
-  actions. An open report older than the newest 100 drops out of view until newer ones are
-  closed. So close each report as soon as it is handled ("Close: dismissed" or "Close: acted on").
+- **The lists are read a page at a time.** Reports opens with the newest 100 reports. When there
+  are more, its summary says "3 open among the newest 100", and **Load older** beside it reads up
+  to 100 before them, as often as you press it. Only when the button is gone does the summary say
+  "… in all". Closing a report doesn't move it, so an open report under 100 newer ones stays out of
+  view until you load it. Close each report as soon as it is handled ("Close: dismissed" or "Close:
+  acted on"). The Log shows the newest 200 staff actions, without Load older.
 - **A flood of reports from guests.** Guests cost nothing to make, so somebody can fill the list
   with reports between guests of their own (up to 20 a day each). Set `config/limits/repDay` to
   `0` in the console: that closes reports for everybody until you set it back to `20`.
@@ -414,7 +422,9 @@ it), switch it off until step 4.
    panel there (under Play on a phone) with a **Staff page** button, which opens `#/admin`. Only
    staff see the panel and the moderation tabs: Reports, Mutes and Log, and for admins Switches.
    (To make somebody staff, see "Making somebody admin or moderator".)
-2. **Read the report.** Reports shows the newest 100 reports, open ones at the top. Each one says:
+2. **Read the report.** Reports shows the newest 100 reports, open ones at the top. If the summary
+   beside the title says "among the newest 100", there are older ones: press **Load older** until
+   the button is gone to see every open report. Each one says:
    - what was reported: a lobby message, a private message, a message in a match, a name, or a
      player after a match;
    - who sent the report and who it is about, each with their name and player id;
@@ -434,6 +444,9 @@ it), switch it off until step 4.
      Emotes, friend requests, reports and blocks still work for them.
    - **Cheating in ranked:** an admin bans the player from ranked in the Top 100 tab (the
      leaderboard's tab). The Log shows the ban.
+   - **An offensive name:** staff can't change a name. They may mute the player meanwhile: a mute
+     still works on that account. The owner then removes the name, or blocks it for everybody, as
+     "Deleting a profile (freeing a username)" says. Then close the report as acted on.
    - **Afterwards, press Close: acted on.** A report never punishes anyone by itself: closing it only
      marks it as handled. If someone else closed it first, the game says so.
 4. **Quick actions in the lobby chat.** Each message's ⋯ menu offers staff **Delete** and **Mute**
@@ -444,9 +457,9 @@ it), switch it off until step 4.
    - **Log** shows the last 200 things staff did, with who and when. Nobody can change or delete an
      entry.
 6. **What staff can't do.** Moderators can't mute or lift other moderators or admins. Nobody can act
-   against an admin or against themselves. Where the screen can't tell that a player is staff, it
-   offers the button anyway, and then says "That was refused. This player may be staff, or your
-   staff role has been taken away."
+   against an admin or against themselves. An admin can't name the winner of a game it played.
+   Where the screen can't tell that a player is staff, it offers the button anyway, and then says
+   "That was refused. This player may be staff, or your staff role has been taken away."
 7. **Emergencies (admins only):** the Switches tab, as "Switching something off quickly" describes.
 
 ## For the owner: how to judge a disputed game
@@ -466,6 +479,9 @@ it really fails.
 - Players with a red bar and "**can't join ranked: 3 of 3 …**" are locked out of ranked until you
   rule on one of their games. That can be an honest player who met three sore losers. Handle those
   first.
+- Who waits is worked out from the disputes the tab has read. While it says "among the newest 100",
+  press **Load older** beside it until the button is gone: a player kept out of ranked by older
+  disputes shows up only then.
 - Then work through "Open disputes", which shows the longest waiting first ("waiting 2 h 10 min").
 
 **Open a match** with **Open the replay**. Read it from the top.
@@ -504,6 +520,9 @@ winner fits it.").
     200 characters), press **Save the ruling** and confirm.
   - **A ruling can't be changed afterwards.**
   - Both players' waiting counts go down by one, and the two may be paired again.
+  - **A game you played yourself:** you can only let the no contest stand, and another admin can
+    name a winner. A dispute you raised yourself on a game you played can only be ruled by another
+    admin.
 
 **What fits, as a rule of thumb.**
 
@@ -527,6 +546,8 @@ winner fits it.").
 - **Ask the player for the "Export debug log" file** when the replay can't decide. After a no
   contest each player can save a file with what *their* device saw of that match, and nothing
   else.
-- The list shows the newest 100 disputes, so handle them as they come.
+- The list opens with the newest 100 disputes, and **Load older** reads up to 100 more at each
+  press. Until the button is gone, every count and sentence speaks only of the disputes read
+  ("among the newest 100").
 - If the tab says "This tab is for admins, and your admin role has been taken away.", your role was
   removed.

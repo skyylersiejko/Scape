@@ -76,6 +76,10 @@ export const DISPUTES_TEXT = {
   appliedAlready: 'The ratings had changed already.',
   applyNothing: 'There is no rating change to make: the ruling does not name a winner.',
   applyFailed: "The ratings could not be changed. Try again later.",
+  /** An admin's own ranked match: the rules give it no winner to name (CONTRACT §4.13). */
+  own: 'This is your own match: another admin can name a winner.',
+  /** …and no ruling at all once it disputed the match itself. */
+  ownDisputed: 'You disputed this game yourself: another admin must rule on it.',
 } as const;
 
 type Raw = Record<string, unknown>;
@@ -133,11 +137,20 @@ export function disputesOf(raw: unknown): DisputeRow[] {
   return [...open, ...done];
 }
 
-/** The newest DISPUTES_QUERY_MAX records, the only read of the list the rules allow (admins only). */
+/**
+ * The newest DISPUTES_QUERY_MAX records, and older ones a page at a time: by `at`, at most
+ * DISPUTES_QUERY_MAX at once, the only reads of the list the rules allow (admins only).
+ */
 export const DISPUTES_LIST: ListSource<DisputeRow> = {
   minRole: 'admin',
   query: ({ limitToLast, orderByChild, query, ref }, { client }) => query(ref(client.db, DISPUTES_ROOT), orderByChild('at'), limitToLast(DISPUTES_QUERY_MAX)),
   rows: (raw) => disputesOf(raw),
+  older: {
+    by: 'at',
+    page: DISPUTES_QUERY_MAX,
+    query: ({ endAt, limitToLast, orderByChild, query, ref }, { client }, { at, key }, size) =>
+      query(ref(client.db, DISPUTES_ROOT), orderByChild('at'), endAt(at, key), limitToLast(size)),
+  },
 };
 
 /** One player's disputes in the list. */
@@ -516,6 +529,12 @@ export async function ruleMatch(ctx: ModContext, choice: RulingChoice): Promise<
       const read = await readRuling(ctx, choice.mid);
       if ('text' in read) return { ...read, applied: false };
       if (choice.w !== '' && choice.w !== read.meta.a && choice.w !== read.meta.b) return no(MOD_TEXT.failed);
+      // An admin's own match: the rules refuse every ruling once it disputed the match itself,
+      // and a winner always. Said here, before a write that would only be refused.
+      if (read.meta.a === ctx.uid || read.meta.b === ctx.uid) {
+        if (read.result.dispute?.[ctx.uid] !== undefined) return no(DISPUTES_TEXT.ownDisputed);
+        if (choice.w !== '') return no(DISPUTES_TEXT.own);
+      }
       const apply = choice.w !== '' && !read.result.applied ? await readApply(ctx, read.meta) : null;
       const missing = typeof apply === 'string' ? apply : null;
       withApply = apply !== null && missing === null;

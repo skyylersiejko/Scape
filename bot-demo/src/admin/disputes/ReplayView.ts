@@ -33,6 +33,7 @@ import {
   type RankedMeta,
 } from '../../net/contract';
 import {
+  DISPUTES_TEXT,
   applyRuling,
   readCase,
   reviewDispute,
@@ -547,6 +548,11 @@ export class ReplayView {
     const disputed = result.dispute && Object.keys(result.dispute).length > 0;
     const voided = result.void && (result.void.why === 'maxseq' || result.void.why === 'stale') && model.head !== null;
     if (!disputed && !voided) return [el('p', { class: 'mod-dim' }, REPLAY_TEXT.notRulable), counts];
+    // The admin's own match (CONTRACT §4.13): the rules give it no ruling once it disputed the
+    // match itself, and never a winner. Another admin rules on it as on any match.
+    const me = this.opts.ctx.uid;
+    const own = meta.a === me || meta.b === me;
+    if (own && result.dispute?.[me] !== undefined) return [el('p', { class: 'dz-warn', attrs: { id: 'dz-own' } }, DISPUTES_TEXT.ownDisputed), counts];
     const fault = model.verdict.kind === 'fault' ? model.verdict.fault : null;
     const suggestion = fault?.by
       ? `The replay names ${this.names(fault.by)} as the writer of what failed: ruling ${this.names(fault.by === meta.a ? meta.b : meta.a)} the winner fits it.`
@@ -559,11 +565,12 @@ export class ReplayView {
     const form = el('div', { class: 'mod-form dz-form' },
       el('p', { class: 'mod-intro' }, REPLAY_TEXT.rankedIntro),
       el('p', { class: 'dz-suggest', attrs: { id: 'dz-suggest' } }, suggestion),
+      own && el('p', { class: 'dz-warn', attrs: { id: 'dz-own' } }, DISPUTES_TEXT.own),
       el('fieldset', { class: 'mod-choices' },
         el('legend', null, 'The ruling'),
         choice('', 'The no contest stands', 'Nobody\'s rating moves.'),
-        choice(meta.a, [el('bdi', null, this.names(meta.a)), ' wins'], stakesText(meta, meta.a, this.names)),
-        choice(meta.b, [el('bdi', null, this.names(meta.b)), ' wins'], stakesText(meta, meta.b, this.names))),
+        !own && choice(meta.a, [el('bdi', null, this.names(meta.a)), ' wins'], stakesText(meta, meta.a, this.names)),
+        !own && choice(meta.b, [el('bdi', null, this.names(meta.b)), ' wins'], stakesText(meta, meta.b, this.names))),
       open.map((record) => this.reviewChoices(record, `dz-review-${record.uid}`)),
       el('div', { class: 'mod-field' }, el('label', { class: 'mod-label', attrs: { for: 'dz-note' } }, REPLAY_TEXT.note), note),
       el('button', {

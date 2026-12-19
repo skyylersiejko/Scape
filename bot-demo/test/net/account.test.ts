@@ -1,6 +1,7 @@
 // account.ts, the page's account: making one, the username, the verified email, its inbox, signing
 // in and out. The servers are a stand-in (account-fakes.ts); account.emulator.test.ts runs the same
 // against the real rules. What a player may do (the gates) is in account-gates.test.ts.
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ACCOUNT_MARK_KEY,
@@ -12,10 +13,15 @@ import {
   accountErrorOf,
   accountOf,
   createAccount,
+  firstMissing,
+  type Account,
   type AccountProblem,
+  type GateFacts,
   type PageAccount,
 } from '../../src/net/account';
 import { GUEST_NAME_STORAGE_KEY, isGuestName } from '../../src/net/auth';
+import { readConfig } from '../../src/net/config';
+import { SANCTION_FOREVER } from '../../src/net/social-contract';
 import { startPresence } from '../../src/net/presence';
 import { FakeWorld, authError, denied } from './account-fakes';
 import { SERVER_TS, deferred } from './fakes';
@@ -701,5 +707,31 @@ describe('what went wrong', () => {
     await settle();
     expect(said.length).toBeGreaterThan(0);
     expect(said.join('\n')).not.toMatch(/fox|test.invalid|the (right|wrong) one/i);
+  });
+});
+
+describe("a sanction's reason in the player's sentence (review social, S3)", () => {
+  // The gate's sentence quotes the reason that staff stored, which the rules take as any string.
+  // It goes through displayText(), as every other stored text does (SOCIAL.md §6.5).
+  const config = readConfig(JSON.parse(readFileSync(new URL('../../tools/config/config.prod.json', import.meta.url), 'utf8')));
+  const ready: Account = { step: 'ready', username: 'Fox', color: null, email: EMAIL, verified: true, inbox: 'mine', signedOut: false };
+  const said = (feature: 'chat' | 'dm' | 'ranked', change: Partial<GateFacts>) =>
+    firstMissing(feature, { account: ready, config, now: Date.UTC(2026, 11, 17, 12, 0), mute: null, ban: null, disputes: null, pending: null, rating: null, ...change })?.text;
+
+  it.each([
+    ['an override (U+202E)', '‮spam 7 days'],
+    ['an isolate (U+2067 … U+2069)', '⁧spam 7 days⁩'],
+    ['an isolate, then a mark and a zero-width space, as the staff dialog lets them through', '⁧‏spam​ 7 days⁩'],
+  ])('one that starts with %s turns nothing around in the mute and ban sentences', (_, why) => {
+    expect(said('chat', { mute: { mu: SANCTION_FOREVER, why } })).toBe("You're muted permanently (spam 7 days)");
+    expect(said('dm', { mute: { mu: SANCTION_FOREVER, why } })).toBe("You're muted permanently (spam 7 days)");
+    expect(said('ranked', { ban: { until: SANCTION_FOREVER, why } })).toBe("You can't play ranked any more (spam 7 days)");
+  });
+
+  it('one with nothing left to see is no reason', () => {
+    for (const why of ['', '   ', '‮', '⁦​⁩']) {
+      expect(said('chat', { mute: { mu: SANCTION_FOREVER, why } })).toBe("You're muted permanently");
+      expect(said('ranked', { ban: { until: SANCTION_FOREVER, why } })).toBe("You can't play ranked any more");
+    }
   });
 });

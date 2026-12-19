@@ -157,6 +157,32 @@ describe('Reports', () => {
     expect(seen('p', closed)).toContain(KIND_WORDS.name);
   });
 
+  it('an open report under 100 newer ones: the summary speaks only of the newest 100, and Load older beside it brings the rest, to be handled there (review social, S1)', async () => {
+    for (const [uid, name] of [['ann', 'Ann'], ['bob', 'Bob']]) poster(server, uid, name);
+    // Three open reports, then 127 newer ones, closed already.
+    const closed = { done: { by: 'mod2', r: 'dismissed', at: NOON - 1_000 } };
+    server.put(Object.assign({}, ...Array.from({ length: 130 }, (_, i) => report(i, { by: 'ann', k: 'player', tgt: 'bob', why: 'cheat', mid: MID, ...(i < 3 ? {} : closed) }))));
+    await mount(reportsTab, tabCtx(staffPage('mod1'), 'mod'));
+    expect(rowsOf('mod-reports-list')).toHaveLength(100);
+    expect(seen('#mod-reports-summary')).toBe(REPORTS_TEXT.summaryAmong(0, 100));
+    expect(seen('#mod-reports .mod-tab-head')).toBe(`${REPORTS_TEXT.title}${REPORTS_TEXT.summaryAmong(0, 100)}${TAB_TEXT.older}`);
+    find('#btn-mod-reports-older').click();
+    expect(seen('#btn-mod-reports-older')).toBe(TAB_TEXT.loading);
+    expect(find<HTMLButtonElement>('#btn-mod-reports-older').disabled).toBe(true);
+    await settle(1_000);
+    // The oldest report shown comes again with its page: 30 more, and that is all there are.
+    expect(seen('#mod-reports-summary')).toBe(REPORTS_TEXT.summary(3, 130));
+    expect(seen('#btn-mod-reports-older')).toBeNull();
+    const open = rowsOf('mod-reports-list').filter((row) => row.classList.contains('is-open'));
+    expect(open.map((row) => row.dataset.id)).toEqual([rid(2), rid(1), rid(0)]);
+    expect(buttonsOf(open[0])).toEqual(['Mute', 'Close: acted on', 'Close: dismissed']);
+    press(open[0], 'Close: acted on');
+    await settle(1_000);
+    expect(server.value(`mod/reports/${rid(2)}/done`)).toMatchObject({ by: 'mod1', r: 'acted' });
+    expect(seen('#mod-reports-summary')).toBe(REPORTS_TEXT.summary(2, 130));
+    expect(rowsOf('mod-reports-list').find((row) => row.dataset.id === rid(2))!.classList.contains('is-closed')).toBe(true);
+  });
+
   it('closes a report once: it moves down, with who closed it', async () => {
     seed();
     const ctx = tabCtx(staffPage('mod1'), 'mod');
