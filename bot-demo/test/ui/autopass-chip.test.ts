@@ -207,6 +207,93 @@ describe('the notice', () => {
   });
 });
 
+describe('after a missed deadline', () => {
+  const PAUSED_TITLE = 'You missed a deadline. Auto-pass starts again after your next move.';
+  const PAUSED_NOTICE = 'Auto-pass paused: you missed a deadline';
+  /** The opponent's Ignite on the stack, nothing to answer it with, and `n` deadlines of mine missed. */
+  const missed = (n: number) => position({ stack: [['opp', 'ignite']], over: { timeouts: { [P2]: n } } }, P2);
+  /** The switch as the player sees it and as a screen reader names it. */
+  const chip = () => {
+    const button = $('#btn-auto-pass');
+    return { text: button.textContent, pressed: button.getAttribute('aria-pressed'), name: button.getAttribute('aria-label'), title: button.title };
+  };
+  const PAUSED = { text: 'Auto-pass: paused', pressed: 'true', name: 'Auto-pass: paused', title: PAUSED_TITLE };
+  const ON = { text: 'Auto-pass: on', pressed: 'true', name: 'Auto-pass', title: 'The game passes for you when you have no response. Click to always stop.' };
+
+  /** Every text the notice has had since the item came up, in order. */
+  function notices(): string[] {
+    const notice = $('#auto-pass-notice');
+    const said = notice.textContent ? [notice.textContent] : [];
+    new MutationObserver(() => {
+      if (notice.textContent) said.push(notice.textContent);
+    }).observe(notice, { childList: true });
+    return said;
+  }
+
+  /** The next window of the kind, after the last move that landed, with my count as the reducer left it. */
+  function nextWindow(session: AutoSession): void {
+    const last = session.landed.at(-1)!;
+    const state = missed(last.timeouts);
+    session.tip(state, last.seq + 1, headOf(state, last.seq + 1, Date.now()));
+  }
+
+  it('nothing is passed, and the switch says paused, to a screen reader too; the notice says it once per hold', async () => {
+    const { session, sent } = mount({ state: missed(1) });
+    const said = notices();
+    await wait(0);
+    expect(chip()).toEqual(PAUSED);
+    expect(said).toEqual([PAUSED_NOTICE]);
+    expect($('#auto-pass-notice').getAttribute('aria-live')).toBe('polite');
+    await wait(5_000);
+    expect(sent()).toEqual([]);
+    expect([chip(), $('#auto-pass-notice').textContent]).toEqual([PAUSED, '']);
+
+    // The window runs out (the player's own client claims it, deadlines.ts): one more missed deadline, the same hold.
+    void session.submit({ t: 'claimTimeout' });
+    await wait(LATENCY);
+    nextWindow(session);
+    await wait(5_000);
+    expect(session.landed.map((l) => [l.t, l.timeouts])).toEqual([['claimTimeout', 2]]);
+    expect(sent()).toEqual([['claimTimeout', undefined, 5_000]]);
+    expect(chip()).toEqual(PAUSED);
+    expect(said).toEqual([PAUSED_NOTICE]);
+  });
+
+  it('a pass by hand ends it: the switch says on again, and the next window is passed', async () => {
+    const { session, sent } = mount({ state: missed(1) });
+    const said = notices();
+    await wait(1_000);
+    void session.submit({ t: 'passPriority' }); // the player's own press
+    await wait(LATENCY);
+    expect(session.landed.map((l) => [l.t, l.timeouts])).toEqual([['passPriority', 0]]);
+    expect(chip()).toEqual(ON);
+    nextWindow(session);
+    await wait(SENT + LATENCY);
+    expect(sent().map(([t]) => t)).toEqual(['passPriority', 'passPriority']);
+    expect(said).toEqual([PAUSED_NOTICE, NOTICE]);
+  });
+
+  it('switched off it says off, as always; switched on again during the hold, paused', async () => {
+    mount({ state: missed(1) });
+    $('#btn-auto-pass').click();
+    expect(chip()).toEqual({
+      text: 'Auto-pass: off', pressed: 'false', name: 'Auto-pass',
+      title: 'The game always waits for you. Click to let it pass when you have no response.',
+    });
+    $('#btn-auto-pass').click();
+    expect(chip()).toEqual(PAUSED);
+  });
+
+  it('a player who has missed nothing never sees it', async () => {
+    const { sent } = mount();
+    const said = notices();
+    expect(chip()).toEqual(ON);
+    await wait(LANDED);
+    expect(sent()).toEqual([['passPriority', 7, SENT]]);
+    expect(said).toEqual([NOTICE]);
+  });
+});
+
 describe('a press that comes just too late', () => {
   /** The board's side of it: a pass button in the action bar, and the Space key. */
   function board() {

@@ -3,7 +3,7 @@
 // which the opponent must never see the player leave. The same with the real SDK and server:
 // tabLock.emulator.test.ts; in real browsers: test/e2e/reconnect.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { activePath, matchPresencePath, metaPath, presencePath } from '../../src/net/contract';
+import { activePath, matchPresencePath, metaPath, presencePath, queueEntryPath } from '../../src/net/contract';
 import { ownPresence, startPresence } from '../../src/net/presence';
 import {
   ARRIVAL_WAIT_MS,
@@ -26,6 +26,7 @@ const ME = 'u1';
 const MID = '-Nx_9abcdefghijklmno';
 const MATCH_ROW = matchPresencePath(MID, ME);
 const LOBBY_ROW = presencePath(ME);
+const QUEUE_ROW = queueEntryPath(ME);
 
 const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 const warn = vi.spyOn(console, 'warn');
@@ -145,16 +146,18 @@ function browser() {
     const reload = vi.fn();
     const openMatch = vi.fn();
     const leave = vi.fn();
+    /** The page's matchmaker: by default no search, which ends at once. */
+    const cancelSearch = vi.fn<() => Promise<void> | void>();
     const channel = channels.port();
     const guard: TabGuard = createTabGuard({ lock: (onLost) => webLock(locks, onLost), channel, reload, storage });
     const opened = vi.fn();
     return {
-      name, fake, guard, reload, openMatch, leave, channel, opened, storage,
+      name, fake, guard, reload, openMatch, leave, cancelSearch, channel, opened, storage,
       /** Signs in and announces the player, as main.ts does once the tab is admitted. */
       async open(status: 'lobby' | 'match' = 'lobby'): Promise<void> {
         fake.connect();
         startPresence(fake.client, { uid: ME, name: 'Guest-1234', status });
-        void guard.opened({ client: fake.client, uid: ME, openMatch, leave }).then(opened);
+        void guard.opened({ client: fake.client, uid: ME, openMatch, leave, cancelSearch }).then(opened);
         await wait(0);
       },
     };
@@ -174,8 +177,43 @@ function browser() {
     return a;
   }
 
-  return { locks, channels, server, tab, inMatch };
+  /** The first tab, in the lobby with a search going: its entry is in the queue. */
+  async function searching(): Promise<Tab> {
+    const a = tab();
+    void a.guard.ask();
+    await wait(LAG_MS);
+    await a.open('lobby');
+    await wait(200);
+    server.rows.set(QUEUE_ROW, { t: 1 });
+    server.changes.length = 0;
+    return a;
+  }
+
+  return { locks, channels, server, tab, inMatch, searching };
 }
+
+/**
+ * A search that ends when the test says so, as the matchmaker's cancel() does once the server has
+ * the entry out of the queue (removed from the tab's own connection).
+ */
+function heldSearch(fake: FakeClient): { cancel: () => Promise<void>; end: () => void } {
+  let ended: (() => void) | null = null;
+  return {
+    cancel: () => new Promise<void>((resolve) => { ended = resolve; }),
+    end() {
+      const { database } = fake.client.sdk;
+      void database.remove(database.ref(fake.client.db, QUEUE_ROW)).then(() => ended?.());
+    },
+  };
+}
+
+/** The opponent's pairing lands: their match, and the player's lock on it. */
+function pairedByOpponent(server: FakeServer): void {
+  server.put(metaPath(MID), { a: 'u2', b: ME }, 'opponent');
+  server.put(activePath(ME), MID, 'opponent');
+}
+
+const said = (channels: FakeChannels) => channels.said.map((m) => (m as { t: string }).t);
 
 /** What the match session does on every connect (session.ts announce). */
 async function announce(fake: FakeClient): Promise<void> {
@@ -349,6 +387,120 @@ describe('taking over from another tab', () => {
     expect(b.openMatch).toHaveBeenCalledWith(MID);
     expect(a.fake.online).toBe(false);
     expect(server.history(MATCH_ROW).map(isOn)).not.toContain(false);
+  });
+});
+
+describe('taking over from a tab that is searching (review client C1)', () => {
+  it('the old tab ends its search at once, while it is still online, and goes only once the search has ended', async () => {
+    const { server, channels, tab, searching } = browser();
+    const a = await searching();
+    const search = heldSearch(a.fake);
+    a.cancelSearch.mockImplementation(search.cancel);
+    const b = tab();
+    await useHere(b);
+    expect(a.cancelSearch).toHaveBeenCalledTimes(1);
+    expect(a.fake.online).toBe(true);
+    await b.open();
+    await wait(500);
+    expect(said(channels)).toContain('arrived');
+    expect(a.fake.online).toBe(true); // the server has not yet answered
+    search.end();
+    await wait(200);
+    expect(server.rows.get(QUEUE_ROW)).toBeNull();
+    expect(server.history(QUEUE_ROW)).toEqual([null]);
+    expect(a.fake.online).toBe(false);
+    expect(said(channels).slice(-1)).toEqual(['gone']);
+    expect(a.cancelSearch).toHaveBeenCalledTimes(1);
+    expect(b.openMatch).not.toHaveBeenCalled();
+  });
+
+  it('a match made with the search before it ended opens in the new tab once the old one has gone', async () => {
+    const { server, channels, tab, searching } = browser();
+    const a = await searching();
+    const search = heldSearch(a.fake);
+    a.cancelSearch.mockImplementation(search.cancel);
+    const b = tab();
+    await useHere(b);
+    await b.open();
+    await wait(500);
+    expect(channels.said).toContainEqual({ t: 'arrived', mid: null }); // it looked before the pairing
+    pairedByOpponent(server); // just before the entry is out of the queue
+    search.end();
+    await wait(500);
+    expect(a.fake.online).toBe(false);
+    expect(b.openMatch).toHaveBeenCalledTimes(1);
+    expect(b.openMatch).toHaveBeenCalledWith(MID);
+    expect(b.guard.state).toBe('here');
+  });
+
+  it('a search that the server never answers for holds the old tab up for two seconds at most', async () => {
+    const { tab, searching } = browser();
+    const a = await searching();
+    a.cancelSearch.mockImplementation(() => new Promise<void>(() => {}));
+    const b = tab();
+    await useHere(b); // the search was asked to end LAG_MS ago
+    await b.open();
+    await wait(LETTING_GO_MS - 200);
+    expect(a.fake.online).toBe(true);
+    await wait(400);
+    expect(a.fake.online).toBe(false);
+  });
+
+  it('a search that fails to end: the old tab still goes, and says why', async () => {
+    const { channels, tab, searching } = browser();
+    const a = await searching();
+    a.cancelSearch.mockRejectedValue(new Error('no answer'));
+    const b = tab();
+    await useHere(b);
+    await b.open();
+    await wait(500);
+    expect(a.fake.online).toBe(false);
+    expect(said(channels).slice(-1)).toEqual(['gone']);
+    expect(warn).toHaveBeenCalledWith('[scape] ending the search in this tab:', expect.any(Error));
+  });
+
+  it('a running match that the new tab has opened is not opened again when the old one has gone', async () => {
+    const { channels, tab, inMatch } = browser();
+    const a = await inMatch();
+    const b = tab();
+    await useHere(b);
+    await b.open();
+    await wait(1_000);
+    expect(said(channels)).toEqual(expect.arrayContaining(['arrived', 'gone']));
+    expect(a.fake.online).toBe(false);
+    expect(b.openMatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('a page that takes over a second time opens the match again', async () => {
+    const { tab, inMatch } = browser();
+    const b = tab();
+    void b.guard.ask();
+    await wait(LAG_MS);
+    await b.open();
+    const toStart = () => {
+      b.fake.close(); // the player went back to the start screen
+      b.guard.giveBack();
+    };
+    toStart();
+    const a = await inMatch();
+    await useHere(b);
+    b.fake.connect();
+    await wait(1_000);
+    expect(b.openMatch).toHaveBeenCalledTimes(1);
+    expect(a.fake.online).toBe(false);
+    toStart();
+    const c = tab(); // the match goes on there
+    void c.guard.ask();
+    await wait(LAG_MS);
+    expect(c.guard.state).toBe('here');
+    await c.open('match');
+    await announce(c.fake);
+    await useHere(b);
+    b.fake.connect();
+    await wait(1_000);
+    expect(b.openMatch).toHaveBeenCalledTimes(2);
+    expect(b.openMatch).toHaveBeenLastCalledWith(MID);
+    expect(c.fake.online).toBe(false);
   });
 });
 

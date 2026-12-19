@@ -566,6 +566,23 @@ describe('another tab is online', () => {
     expect(fake.online).toBe(false);
   });
 
+  it('taken over from: the search here ends at once, while the page is still online, and only once', async () => {
+    const { shell, tab, fake, cancelSearch, server } = await browser();
+    await shell.open();
+    const other = tab();
+    void other.ask();
+    await wait(1_000);
+    expect(cancelSearch).not.toHaveBeenCalled();
+    other.useHere();
+    await wait(LAG_MS);
+    expect(cover()).toBe('left');
+    expect([cancelSearch.mock.calls.length, fake.online]).toEqual([1, true]);
+    void other.opened({ client: server.client('other').client, uid: ME, openMatch: () => {}, leave: () => {} });
+    server.clients[1].connect();
+    await wait(1_000);
+    expect([cancelSearch.mock.calls.length, fake.online]).toEqual([1, false]);
+  });
+
   it('taken over from just after leaving the lobby: whatever asks for the connection later, it stays closed', async () => {
     const { shell, tab, fake, firebase, server } = await browser();
     await shell.open();

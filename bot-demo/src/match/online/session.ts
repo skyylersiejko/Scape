@@ -1013,7 +1013,9 @@ export class OnlineMatchSession {
     const r = this._setup.r ?? {};
     const frozen = hasResult(this._result);
 
-    // My secret: held, or loaded and checked against an existing commit.
+    // My secret: held, or loaded and checked against an existing commit. Before the commit, a
+    // stored secret counts only if it was made for this match (its meta/at): under an id that has
+    // come back, one kept from the earlier match was revealed there (storage.ts).
     if (this._secretStatus === 'unknown' && !this.busy.has('secret')) {
       if (c[me]) {
         const stored = this.secret ?? loadSecret(this.store, this.mid);
@@ -1028,9 +1030,9 @@ export class OnlineMatchSession {
         }
       } else if (!frozen && !this.busy.has('commit')) {
         void this.task('commit', async () => {
-          const secret = this.secret ?? loadSecret(this.store, this.mid) ?? newSecret(this.random);
+          const secret = this.secret ?? loadSecret(this.store, this.mid, meta.at) ?? newSecret(this.random);
           this.secret = secret;
-          if (!saveSecret(this.store, this.mid, secret)) {
+          if (!saveSecret(this.store, this.mid, secret, meta.at)) {
             this.log.warn('[scape] the commit secret could not be stored; a reload before the reveal loses the match');
           }
           const h = await commitFor(secret, this.digestProvider);

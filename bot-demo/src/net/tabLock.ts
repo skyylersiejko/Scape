@@ -5,14 +5,19 @@
 //
 // Taking over in the middle of a match must not look like leaving it: the opponent would see the
 // player go, and their countdown to a win would start. So the two tabs overlap for a moment:
-//   1. The new tab steals the lock. The browser tells the old one, which is covered at once.
+//   1. The new tab steals the lock. The browser tells the old one, which is covered at once and
+//      ends its search, while its connection is still open (cancelSearch): a pairing after the new
+//      tab has looked at active/{me} would never be opened, and the opponent would wait for nothing.
 //   2. The new tab goes online and announces the player: in the match that active/{me} names, and
 //      in presence/{me}. Both tabs write the same rows, so nobody sees a difference.
 //   3. It tells the old one that it has arrived.
-//   4. The old one has the server forget what it would do when this connection closes (mark the
-//      player offline), waits for the answer, and closes it. It writes nothing. Its screens do,
-//      when they are taken down, but into a connection that never opens again: that page is loaded
-//      afresh before it goes online once more.
+//   4. The old one waits until the server has its search out of the queue, has the server forget
+//      what it would do when this connection closes (mark the player offline), waits for the
+//      answer, and closes it. It writes nothing. Its screens do, when they are taken down, but into
+//      a connection that never opens again: that page is loaded afresh before it goes online once
+//      more.
+//   5. It tells the new one that it has gone. A pairing that its search made before it ended is in
+//      active/{me} by then, so the new tab looks once more and opens what it finds.
 // If the new tab doesn't arrive, the old one leaves like any other, and the player is marked
 // offline: then nobody is there.
 //
@@ -95,7 +100,9 @@ type Message =
   | { readonly t: 'ask' | 'steal'; readonly from: string }
   | { readonly t: 'held'; readonly to: string }
   /** The new tab has announced the player, in this match too if there is one. */
-  | { readonly t: 'arrived'; readonly mid: MatchId | null };
+  | { readonly t: 'arrived'; readonly mid: MatchId | null }
+  /** The old tab has ended its search and closed its connection. */
+  | { readonly t: 'gone' };
 
 export type TabChannel = Pick<BroadcastChannel, 'postMessage' | 'addEventListener'>;
 
@@ -166,10 +173,16 @@ export type TabState = 'idle' | 'elsewhere' | 'here' | 'left';
 export interface OnlineTab {
   readonly client: FirebaseClient;
   readonly uid: Uid;
-  /** Opens the match that was running in the other tab. */
+  /** Opens the match that was running in the other tab, or that its search made. */
   readonly openMatch: (mid: MatchId) => void;
   /** Stops what still works for the player here (the search, its banner): this tab has left. */
   readonly leave: () => void;
+  /**
+   * Ends this page's search, if there is one. Called as soon as another tab has taken over, while
+   * the connection is still open, so that nobody is paired with it any more. Resolves once the
+   * server has the entry out of the queue: a match made with it before then is in active/{me}.
+   */
+  readonly cancelSearch?: () => Promise<void> | void;
 }
 
 export interface TabGuard {
@@ -241,6 +254,8 @@ export function createTabGuard(options: TabGuardOptions = {}): TabGuard {
   let tab: OnlineTab | null = null;
   /** The lock came from another tab, which still waits to hear that this one has arrived. */
   let takeover = false;
+  /** The match this tab has opened for the player of the other one: it is opened once. */
+  let shown: MatchId | null = null;
 
   function set(next: TabState): void {
     if (state === next) return;
@@ -254,6 +269,7 @@ export function createTabGuard(options: TabGuardOptions = {}): TabGuard {
     marks.forget(LEFT_KEY); // the player goes on here
     await lock.steal();
     takeover = true;
+    shown = null;
     set('here');
     if (tab) void arrive(tab);
   }
@@ -278,7 +294,28 @@ export function createTabGuard(options: TabGuardOptions = {}): TabGuard {
     }
     if (state !== 'here') return; // a third tab has taken over meanwhile
     channel?.postMessage({ t: 'arrived', mid } satisfies Message);
-    if (mid !== null) openMatch(mid);
+    if (mid !== null) show(mid, openMatch);
+  }
+
+  function show(mid: MatchId, openMatch: OnlineTab['openMatch']): void {
+    if (mid === shown) return;
+    shown = mid;
+    openMatch(mid);
+  }
+
+  /**
+   * The other tab has gone, its search ended: a match that search made after this tab looked is in
+   * active/{me} now. Opened here, wherever the player is: the opponent waits for it.
+   */
+  async function lookAgain({ client, uid, openMatch }: OnlineTab): Promise<void> {
+    let mid: MatchId | null;
+    try {
+      mid = await readActiveMatch({ client, uid });
+    } catch (error) {
+      console.warn('[scape] looking for a match from the other tab:', error);
+      return;
+    }
+    if (mid !== null && state === 'here') show(mid, openMatch);
   }
 
   // ── Letting go ──
@@ -287,15 +324,29 @@ export function createTabGuard(options: TabGuardOptions = {}): TabGuard {
   let takenOver: { readonly mid: MatchId | null } | null | undefined;
   let overdue: ReturnType<typeof setTimeout> | undefined;
   let gone = false;
+  /** This page's search has ended, or LETTING_GO_MS has passed since it was asked to end. */
+  let searchEnded: Promise<void> = Promise.resolve();
 
   function lost(): void {
     marks.set(LEFT_KEY); // and so it stays when this tab is loaded again
     overdue = setTimeout(() => letGo(null), ARRIVAL_WAIT_MS);
     set('left');
+    searchEnded = endSearch(tab);
+  }
+
+  /** Ends the page's search now, while its connection is open. A server that doesn't answer holds nothing up for long. */
+  function endSearch(page: OnlineTab | null): Promise<void> {
+    const cancel = page?.cancelSearch;
+    if (!cancel) return Promise.resolve();
+    const ended = new Promise<void>((resolve) => resolve(cancel())).catch((error: unknown) => {
+      console.warn('[scape] ending the search in this tab:', error);
+    });
+    return Promise.race([ended, new Promise<void>((resolve) => setTimeout(resolve, LETTING_GO_MS))]);
   }
 
   channel?.addEventListener('message', ({ data }: MessageEvent<Message>) => {
     if (data.t === 'arrived' && state === 'left') letGo({ mid: data.mid });
+    else if (data.t === 'gone' && state === 'here' && tab) void lookAgain(tab);
   });
 
   function letGo(there: { readonly mid: MatchId | null } | null): void {
@@ -308,6 +359,7 @@ export function createTabGuard(options: TabGuardOptions = {}): TabGuard {
 
   async function goOffline({ client, uid, leave }: OnlineTab, there: { readonly mid: MatchId | null } | null): Promise<void> {
     const db = client.sdk.database;
+    await searchEnded; // nobody can be paired with it from now on
     if (there) {
       const forgotten = [
         ownPresence(client)?.handOver(),
@@ -320,6 +372,7 @@ export function createTabGuard(options: TabGuardOptions = {}): TabGuard {
     }
     db.goOffline(client.db);
     leave();
+    channel?.postMessage({ t: 'gone' } satisfies Message);
   }
 
   return {
@@ -371,6 +424,7 @@ export function createTabGuard(options: TabGuardOptions = {}): TabGuard {
       tab = session;
       if (state === 'left') {
         // It was taken over while it was still signing in.
+        searchEnded = endSearch(session);
         if (takenOver !== undefined) letGo(takenOver);
         await new Promise<never>(() => {});
       }

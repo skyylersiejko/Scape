@@ -32,7 +32,8 @@ const GO_ON_BUTTONS = ['#btn-next-phase', '#btn-end-turn'];
 
 /**
  * Installed in every page (context.addInitScript): notes each automatic pass as its notice
- * comes up, with the middle of every pass button there was just before.
+ * comes up, with the middle of every pass button there was just before. The notice that a missed
+ * deadline has paused auto-pass is no pass.
  */
 export const WATCH_SCRIPT = `
   window.__autoPassed = [];
@@ -44,7 +45,9 @@ export const WATCH_SCRIPT = `
     if (!notice || notice.dataset.watched) return;
     notice.dataset.watched = 'yes';
     new MutationObserver(() => {
-      if (notice.textContent) window.__autoPassed.push({ at: Date.now(), text: notice.textContent, places });
+      if (notice.textContent && !notice.textContent.startsWith('Auto-pass paused')) {
+        window.__autoPassed.push({ at: Date.now(), text: notice.textContent, places });
+      }
     }).observe(notice, { childList: true });
   }, 50);
 `;
