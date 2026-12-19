@@ -64,7 +64,7 @@ describe.skipIf(!DB_EMU)('priorities', () => {
     await seedMatch(w.s, mid, { a, b, stage: 'meta' });
     const acts: Array<[string, Who, Update]> = [
       ['presence', guest, { [K.presencePath(guest.uid)]: presenceValue(true) }],
-      ['the casual queue', guest, { [K.queueEntryPath(guest.uid)]: { at: TS, v: V } }],
+      ['the casual queue', guest, { [K.queueEntryPath(guest.uid)]: { at: TS, v: V }, [`rate/${guest.uid}/q`]: { at: TS } }],
       ['a username', account, K.claimUsernameUpdate(u, u, TS, '#aabbcc')],
       ['an inbox', account, K.inboxClaimUpdate(u, email)],
       ['presence in a match', { uid: a, db: w.s.as(a) }, { [K.matchPresencePath(mid, a)]: { on: true, at: TS } }],

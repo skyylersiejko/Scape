@@ -1,6 +1,6 @@
-// Lobby-side rules: presence/{uid}, the casual queue mm/q/{uid}, and the
-// one-match lock active/{uid}. CONTRACT.md §4.1–§4.3.
-import { AUTH, NAME, NEW, NR, OLD, OTHER_FALSE, and, enumCheck, formatCheck, or, queryFirst, re } from './expr.mjs';
+// Lobby-side rules: presence/{uid}, the casual queue mm/q/{uid} with its stamp
+// rate/{uid}/q, and the one-match lock active/{uid}. CONTRACT.md §4.1–§4.3.
+import { AUTH, IS_NOW, NAME, NEW, NR, OLD, OTHER_FALSE, and, enumCheck, formatCheck, or, queryFirst, re } from './expr.mjs';
 
 /**
  * The shortest time between two writes that leave a lobby presence row online
@@ -10,6 +10,14 @@ import { AUTH, NAME, NEW, NR, OLD, OTHER_FALSE, and, enumCheck, formatCheck, or,
  * for it, so an honest page never meets it.
  */
 export const PRESENCE_GAP_MS = 2_000;
+
+/**
+ * The shortest time between two writes of a casual queue entry by one player (review
+ * quota Q1): each one changes what every searcher reads. A leave deletes the entry, so
+ * the entry can't keep the time: its stamp rate/{uid}/q does, written in the same update.
+ * src/net/matchmaking.ts waits for it.
+ */
+export const QUEUE_JOIN_GAP_MS = 2_000;
 
 /** presence/{uid} = {on, at, n, st?}: lobby presence. */
 export function presenceRules(p) {
@@ -70,7 +78,8 @@ export function queueRules(p) {
         '.read': and(AUTH, 'auth.uid === $uid'),
         '.write': or(
           // Join or re-join: the owner, not in a match, entry not claimed;
-          // the new value carries no claim and is stamped now.
+          // the new value carries no claim and is stamped now, and so is
+          // rate/{uid}/q in the same update (its own rule keeps the gap).
           and(
             AUTH,
             'auth.uid === $uid',
@@ -79,6 +88,8 @@ export function queueRules(p) {
             "!data.hasChild('claim')",
             "!root.child('active/' + $uid).exists()",
             "newData.child('at').val() === now",
+            `${NR(3)}.child('rate/' + $uid + '/q/at').val() === now`,
+            "root.child('rate/' + $uid + '/q/at').val() !== now",
           ),
           // Leave: the owner, any time (also through onDisconnect().remove()).
           and(AUTH, 'auth.uid === $uid', '!newData.exists()'),
@@ -130,6 +141,24 @@ export function queueRules(p) {
         $other: OTHER_FALSE,
       },
     },
+  };
+}
+
+/**
+ * rate/{uid}/q = {at}: when the player last wrote a casual queue entry (queueRules
+ * asks for it in the same update). Mounted beside the rate kinds (social.mjs
+ * rateRules). The owner only, never deleted: deleting it would skip the gap.
+ */
+export function queueStampRules() {
+  return {
+    '.write': and(AUTH, 'auth.uid === $uid', 'newData.exists()'),
+    '.validate': and(
+      "newData.hasChildren(['at'])",
+      `${NEW('at')} === now`,
+      or('!data.exists()', and("data.child('at').isNumber()", `now - ${OLD('at')} >= ${QUEUE_JOIN_GAP_MS}`)),
+    ),
+    at: IS_NOW,
+    $other: OTHER_FALSE,
   };
 }
 

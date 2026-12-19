@@ -8,7 +8,10 @@
 // How it works. The ranked queue is the same thing on mm/r; what differs is at the end.
 // - join(): arm onDisconnect(mm/q/{me}).remove(), then set(mm/q/{me}, {at: TS, v}); presence
 //   'queue'; a retainOnline() hold of its own, so the entry survives when the player leaves the
-//   lobby route (into Willow, say); a watch on active/{me}.
+//   lobby route (into Willow, say); a watch on active/{me}. In casual the entry goes out with its
+//   stamp rate/{me}/q = {at: TS} in one update, at least QUEUE_JOIN_GAP_MS after this page's last
+//   join (review quota Q1). A join refused for no visible reason may be another tab's or page's
+//   gap, so it is tried once more a gap later.
 // - Pairing (§6.2): every queued client reads the queue query orderByChild('at').limitToFirst(100)
 //   and the lobby's online query, so they all see the same candidates: unclaimed entries of this
 //   protocol version, younger than queueMaxAgeMs, whose owner's presence is on. Sorted by (at, uid)
@@ -100,7 +103,7 @@ import {
 import { rankedStakes } from './elo';
 import { retainOnline as retainPageConnection, type FirebaseClient } from './firebase';
 import { ONLINE_QUERY_LIMIT, subscribeOnline, type OnlineSnapshot } from './presence';
-import { blocksPath } from './social-contract';
+import { blocksPath, ratesPath } from './social-contract';
 
 /** What a ranked match is about for this player, as its meta froze it at the pairing. */
 export interface RankedTerms {
@@ -206,6 +209,27 @@ export const QUEUE_QUERY_LIMIT = QUEUE_QUERY_MAX;
 export const NEWER_INITIATES_AFTER_MS = 5_000;
 /** join() gives up (phase 'error') when the entry write has not been answered within this time. */
 export const JOIN_TIMEOUT_MS = 10_000;
+/**
+ * The shortest time between two writes of a casual entry by one player: the rules' QUEUE_JOIN_GAP_MS
+ * (tools/rules/lib/lobby.mjs; a test keeps the two equal). Each one changes what every searcher
+ * reads. Counted in server time from the answer to this page's last join.
+ */
+export const QUEUE_JOIN_GAP_MS = 2_000;
+/** Added to every wait for that gap, against timers that fire a little early. */
+const JOIN_GAP_MARGIN_MS = 100;
+
+/** rate/{uid}/q = {at}: when the player last wrote a casual entry. Only the owner reads it. */
+export function queueStampPath(uid: Uid): string {
+  return `${ratesPath(uid)}/q`;
+}
+
+/** A casual join: the entry and its stamp in one update, both at server time `ts`. */
+export function casualJoinUpdate(uid: Uid, ts: ServerStamp): Record<string, unknown> {
+  return {
+    [queueEntryPath(uid)]: { at: ts, v: PROTOCOL_VERSION },
+    [queueStampPath(uid)]: { at: ts },
+  };
+}
 
 /** What the player is told. Short and plain. */
 export const MATCHMAKING_ERRORS = Object.freeze({
@@ -452,6 +476,8 @@ interface Session {
   establishing: number | null;
   establishAgain: boolean;
   establishFailures: number;
+  /** A casual entry write refused for no visible reason was tried again a gap later. */
+  joinRetried: boolean;
   /** A leftover claimed entry was removed once in this session. */
   healed: boolean;
   /** An entry write (set) was sent: the server may hold the entry even if no answer came. */
@@ -525,6 +551,8 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
   let pairingsInFlight = 0;
   /** Players whose pairing with us was refused for no visible reason, until which server time. */
   const refused = new Map<Uid, number>();
+  /** When this page last wrote a casual entry (or was refused one), in server time. */
+  let joinedAt = Number.NEGATIVE_INFINITY;
   let disposed = false;
 
   function setState(next: MatchmakingState): void {
@@ -605,6 +633,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
       establishing: null,
       establishAgain: false,
       establishFailures: 0,
+      joinRetried: false,
       healed: false,
       entrySent: false,
       entry: undefined,
@@ -830,15 +859,26 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
             await db.onDisconnect(s.in.entry).remove();
             if (!current()) return;
             if (!(s.stage === 'searching' && isRecord(s.entry))) {
-              const entry: Record<string, unknown> = { at: db.serverTimestamp(), v: PROTOCOL_VERSION };
               if (s.mode === 'ranked') {
-                entry.r = await ownRating();
+                const entry = { at: db.serverTimestamp(), v: PROTOCOL_VERSION, r: await ownRating() };
                 if (!current()) return;
+                s.entrySent = true;
+                await db.set(s.in.entry, entry);
+              } else {
+                const wait = joinedAt + QUEUE_JOIN_GAP_MS + JOIN_GAP_MARGIN_MS - ctx.serverNow();
+                if (wait > 0) {
+                  await new Promise<void>((resolve) => later(s, wait, resolve));
+                  if (!current()) return;
+                }
+                if (!(s.stage === 'searching' && isRecord(s.entry))) { // it may be back by now
+                  s.entrySent = true;
+                  await db.update(db.ref(client.db), casualJoinUpdate(me, db.serverTimestamp()));
+                  joinedAt = ctx.serverNow();
+                }
               }
-              s.entrySent = true;
-              await db.set(s.in.entry, entry);
               if (!current()) return;
               s.establishFailures = 0;
+              s.joinRetried = false;
               if (s.stage === 'joining') enterSearching(s);
             }
           } catch (error) {
@@ -885,12 +925,20 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
           enterPaired(s, mid);
           return 'stop';
         }
-        if (!s.healed) {
+        if (!s.healed || s.mode === 'casual') {
           const entry = await readValue(s.in.entry);
           if (!queued(s)) return 'stop';
           if (isClaimed(entry)) {
-            s.healed = true;
-            await db.remove(s.in.entry);
+            if (!s.healed) {
+              s.healed = true;
+              await db.remove(s.in.entry);
+              return 'retry';
+            }
+          } else if (s.mode === 'casual' && !s.joinRetried) {
+            // Nothing explains it: another tab or page of this player may have joined less than
+            // QUEUE_JOIN_GAP_MS ago. The next try waits a gap from now.
+            s.joinRetried = true;
+            joinedAt = ctx.serverNow();
             return 'retry';
           }
         }

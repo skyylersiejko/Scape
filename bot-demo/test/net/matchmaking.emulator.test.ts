@@ -39,6 +39,7 @@ import { startPresence, type PresenceHandle } from '../../src/net/presence';
 import { isServerTimeKnown, serverNow, watchServerTime } from '../../src/net/serverTime';
 import {
   QUEUE_QUERY_LIMIT,
+  casualJoinUpdate,
   createMatchmaker,
   tryPair,
   type Matchmaker,
@@ -287,9 +288,10 @@ describe.skipIf(!DB_HOST)(`matchmaking on the emulators (${PROJECT_ID}, ${RULES_
     await rest('', 'PATCH', rows); // one owner write, not a burst
   }
 
+  /** A casual join as the client writes it: the entry with its stamp (review quota Q1). */
   async function writeEntry(p: Player): Promise<void> {
     const db = p.client.sdk.database;
-    await db.set(db.ref(p.client.db, `mm/q/${p.uid}`), { at: db.serverTimestamp(), v: PROTOCOL_VERSION });
+    await db.update(db.ref(p.client.db), casualJoinUpdate(p.uid, db.serverTimestamp()));
   }
 
   async function resetWorld(): Promise<void> {
@@ -594,7 +596,7 @@ describe.skipIf(!DB_HOST)(`matchmaking on the emulators (${PROJECT_ID}, ${RULES_
       const root = db.ref(w.client.db);
       const m = db.push(db.ref(w.client.db, 'matches')).key as string;
       const burst = await Promise.allSettled([
-        db.set(db.ref(w.client.db, `mm/q/${w.uid}`), { at: db.serverTimestamp(), v: PROTOCOL_VERSION }),
+        db.update(root, casualJoinUpdate(w.uid, db.serverTimestamp())),
         db.update(root, pairUpdate(m, w.uid, v.uid, db.serverTimestamp())),
         db.update(root, {
           [`matches/${m}/result/dispute/${w.uid}`]: { seq: 0, why: 'start', at: db.serverTimestamp() },

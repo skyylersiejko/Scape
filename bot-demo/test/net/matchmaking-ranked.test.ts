@@ -102,7 +102,8 @@ function rig(gate: Gate = null): Rig {
 }
 
 const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
-const updates = (r: Rig) => r.db.calls.filter((call) => call[0] === 'update');
+/** Pairing updates: every update but a casual join (the entry with its stamp rate/u1/q). */
+const updates = (r: Rig) => r.db.calls.filter((call) => call[0] === 'update' && !Object.hasOwn(call[2] as object, 'rate/u1/q'));
 /** Whom our pairing updates named, in order. */
 const tried = (r: Rig): unknown[] => updates(r).flatMap(([, , update]) =>
   Object.entries(update as Record<string, { b?: string }>).filter(([path]) => path.endsWith('/meta')).map(([, meta]) => meta.b));
