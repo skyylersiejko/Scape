@@ -7,7 +7,7 @@ import { utcDay } from '../../src/net/contract';
 import { timeText } from '../../src/net/rate';
 import { LOBBY_HEAD_SEED } from '../../src/net/social-contract';
 import { LobbyPanels } from '../../src/screens/lobby/panels';
-import { HIDDEN_MS, IDLE_MS, lobbyChatPanel, mountLobbyChat, type LobbyChatOptions } from '../../src/ui/ChatPanel';
+import { HIDDEN_MS, IDLE_MS, STAFF_NOTICE, lobbyChatPanel, mountLobbyChat, type LobbyChatOptions } from '../../src/ui/ChatPanel';
 import type { ChatHandle, ChatMessage, MessageActions } from '../../src/ui/message-actions';
 import { FakeServer, chatConfig, chatReads, chatRules, guest, poster, settle, type FakePage } from '../net/chat-fakes';
 import { FakeMatchmaker, searching } from '../screens/lobby-fakes';
@@ -221,6 +221,27 @@ describe('who may write', () => {
     server.put({ 'chat/g/h': { s: 0, at: 1, d: utcDay(NOON), dn: 2_000 } });
     const gus = await enter(guest(server, 'gus'));
     expect(gus.seen('#lobby-chat-slow')).toBeNull();
+  });
+});
+
+describe('the line against fake staff messages', () => {
+  it('is said once, under the heading, to guests and accounts, and stays where it is whatever the chat shows', async () => {
+    server.put(filled(1, 2));
+    const gus = await enter(guest(server, 'gus')); // first: the two share a browser here, and it would remember Ann's account
+    const ann = await enter(poster(server, 'ann', 'Ann'));
+    for (const { place, find } of [gus, ann]) {
+      expect([...place.querySelectorAll('.chatbox-notice')].map((line) => line.textContent)).toEqual(['Staff never ask for your password']);
+      expect(find('#lobby-chat-heading').nextElementSibling).toBe(find('#lobby-chat-notice'));
+    }
+    const line = ann.find('#lobby-chat-notice');
+    await ann.post('hello');
+    for (const chatRead of ['none', 'accounts', 'all']) {
+      server.put({ 'config/flags/chatRead': chatRead });
+      await settle();
+      expect([ann.seen('#lobby-chat-notice'), gus.seen('#lobby-chat-notice')]).toEqual([STAFF_NOTICE, STAFF_NOTICE]);
+      expect(ann.find('#lobby-chat-notice')).toBe(line);
+    }
+    expect(gus.texts()).toEqual(['m1', 'm2', 'hello']);
   });
 });
 

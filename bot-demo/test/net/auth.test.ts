@@ -5,6 +5,7 @@ import {
   generateGuestName,
   getGuestName,
   isGuestName,
+  renewGuestName,
 } from '../../src/net/auth';
 import type { FirebaseClient } from '../../src/net/firebase';
 import { memoryStore } from './fakes';
@@ -59,6 +60,34 @@ describe('guest names', () => {
     expect(isGuestName(a)).toBe(true);
     expect(fresh.getGuestName(failing)).toBe(a);
     expect(fresh.getGuestName(null)).toBe(a);
+  });
+
+  it('are new for the next guest after a sign-out: never the old one, kept for the next pages', () => {
+    const store = memoryStore({ [GUEST_NAME_STORAGE_KEY]: 'Guest-4821' });
+    const draws = [3821.5 / 9000, 0.5]; // the first draw gives Guest-4821 back
+    expect(renewGuestName(store, () => draws.shift()!)).toBe('Guest-5500');
+    expect(draws).toEqual([]);
+    expect(store.data.get(GUEST_NAME_STORAGE_KEY)).toBe('Guest-5500');
+    expect(getGuestName(store)).toBe('Guest-5500');
+    for (let i = 0; i < 200; i++) {
+      const before = store.data.get(GUEST_NAME_STORAGE_KEY);
+      const after = renewGuestName(store);
+      expect([isGuestName(after), after === before, store.data.get(GUEST_NAME_STORAGE_KEY)]).toEqual([true, false, after]);
+    }
+  });
+
+  it('are new after a sign-out also without storage, for the rest of the page', async () => {
+    vi.resetModules();
+    const fresh = await import('../../src/net/auth');
+    const failing = {
+      getItem: () => { throw new Error('denied'); },
+      setItem: () => { throw new Error('denied'); },
+    };
+    const old = fresh.getGuestName(failing);
+    const next = fresh.renewGuestName(failing);
+    expect([isGuestName(next), next === old]).toEqual([true, false]);
+    expect(fresh.getGuestName(failing)).toBe(next);
+    expect(fresh.getGuestName(null)).toBe(next);
   });
 });
 

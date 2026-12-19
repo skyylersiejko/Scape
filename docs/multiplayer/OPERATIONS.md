@@ -247,7 +247,8 @@ only the console can.
 ## Deleting a profile (freeing a username)
 
 In Phase 1 a username can only be taken back in the console, for example from somebody who took a
-name to keep it from its owner.
+name to keep it from its owner, or who made an account with somebody else's address (the next
+section).
 
 **First check** that `rk/pend/<player id>` doesn't exist. If it does, that player has a ranked
 game whose result isn't applied yet, and the result needs the player's name: wait until it is
@@ -271,6 +272,31 @@ needs the player's name).
 To remove a person completely, also delete their user in Authentication, Users. Their other rows
 (ratings, history, wallet, friends, messages) stay under the player id; the full list of top-level
 names is in `CONTRACT.md` §3.
+
+## An account made with somebody else's address
+
+A player writes: the game says "This email already has a Scape account", but they never made
+one. Anybody can make an account with any address; only opening the verification email proves
+that the address is theirs. So somebody else may have made one with this player's address, and
+chosen its username.
+
+1. In the console, Authentication, Users: find the address and copy that account's **User UID**.
+2. **Check that it never verified the address.** The game marks a verified address with an entry
+   under `em` (Realtime Database, Data) whose value is the account's User UID. The entry's name is
+   the address in small letters with every `.` written as `,`; for Gmail also without the dots
+   before the `@` (googlemail.com counts as gmail.com): `A.Lice@gmail.com` is
+   `alice@gmail,com`. If there is an entry, stop: the address was verified from the player's own
+   inbox, so the account may be theirs after all.
+3. Delete that user in Authentication, Users.
+4. Delete or block its username with the four deletes of "Deleting a profile": set
+   `usernames/<the name's key>` to `-` if nobody should have the name. (An account that never
+   verified can't have played ranked, so there is no `rk/pend` to wait for.)
+
+After that, the address's owner can make their own account with it.
+
+**Don't reset the password for them**, and don't send them to "Forgot your password?". A new
+password lands them in the other person's account, under the other person's username, which
+they can't change.
 
 ## A wallet row damaged by hand
 
@@ -330,17 +356,24 @@ are the only admin, make another account admin for it ("Making somebody admin or
 
 ## The first start
 
-Once, before players come, in this order:
+Once, before players come, in this order. **Email/Password stays off until step 4.** Only an
+account can claim a username, and a guest isn't one, so before step 4 nobody can take a name that
+`seed.json` reserves in step 3 ("Admin", "Moderator", "Scape" and the rest). So look in
+Authentication, Sign-in method first: if Email/Password is on already (legacy Scape's accounts used
+it), switch it off until step 4.
 
 1. **The rules:** deploy `database.rules.json` (`firebase deploy --only database` from the
    repository's top folder).
 2. **`/config`:** the values of `bot-demo/tools/config/config.prod.json`, written once at
    `/config` (for example `firebase database:set /config bot-demo/tools/config/config.prod.json`).
    This is the only time all of `/config` is written.
-3. **You as admin:** sign up in the game, then add yourself under `admins` ("Making somebody admin").
-4. **`seed.json`, once:** the reserved usernames and the lobby chat's first counter, as one update
+3. **`seed.json`, once:** the reserved usernames and the lobby chat's first counter, as one update
    from the root (`firebase database:update / bot-demo/tools/config/seed.json`). Never again.
-5. **The five checks the emulator can't do** (`bot-demo/tools/rules/spike-p1/VERDICT-P1.md`,
+4. **Email/Password on:** Authentication, Sign-in method, Email/Password. Switch on Anonymous there
+   too if it isn't on yet: every player starts as a guest, you as well.
+5. **You sign up** in the game. The reserved names are taken now, for you too.
+6. **You as admin:** add yourself under `admins` ("Making somebody admin or moderator").
+7. **The five checks the emulator can't do** (`bot-demo/tools/rules/spike-p1/VERDICT-P1.md`,
    "Check once in production"), with two test accounts:
    1. The rules deploy, and a lobby message with a line break in it is refused.
    2. After verifying its email, an account's next post is accepted: the sign-in now says
@@ -351,7 +384,7 @@ Once, before players come, in this order:
       list and the queue correctly.
    5. A ranked game between the two accounts ends with its rating change applied under the real
       rules; note how long it took.
-6. **Then the weekly check begins.** Look at the numbers after the first evening with players.
+8. **Then the weekly check begins.** Look at the numbers after the first evening with players.
 
 ## How the numbers were measured, and measuring again
 

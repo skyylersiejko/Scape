@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
-import { emailKey, inboxPath } from '../../../src/net/contract.ts';
+import { GUEST_NAME_STORAGE_KEY } from '../../../src/net/auth.ts';
+import { GUEST_NAME_RE, emailKey, inboxPath } from '../../../src/net/contract.ts';
 import { deleteUsers, newAddress, resetByMail, verifyByMail } from '../../net/account-emulator.ts';
 import { launchChrome } from '../lib/browser.ts';
 import { assertNoUnexpectedConsole, type AllowRule } from '../lib/console.ts';
@@ -15,7 +16,8 @@ import {
  *
  * 1. Scenario E1 (PLAN §7.4): a guest makes an account, verifies the email and chooses a username
  *    while a friend watches the lobby; then signs out and in again. The friend sees one player all
- *    the time, never two rows, and nobody stays online who is not there.
+ *    the time, never two rows, and nobody stays online who is not there. The guest after the
+ *    sign-out has a new guest name: the friend saw the old one become the username.
  * 2. Two tabs of one player. Only one of them is online at a time (net/budget.ts): the second one
  *    asks first, and "Use here" takes over. The sign-in belongs to the browser, so what one tab does
  *    happens to the other one too (net/auth.ts followSignIn).
@@ -91,6 +93,13 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`accounts in the browser (
   const backToLobby = async (page: Page, name: string) => {
     await press(page, '#btn-account-back');
     await inLobby(page, name);
+  };
+  /** The browser's guest name after a sign-out: a new one, never `old`, which the lobby saw become the username. */
+  const newGuestName = async (page: Page, old: string): Promise<string> => {
+    const name = await page.evaluate((key) => localStorage.getItem(key), GUEST_NAME_STORAGE_KEY);
+    expect(name, 'the guest name after the sign-out').toMatch(GUEST_NAME_RE);
+    expect(name, 'the guest name after the sign-out').not.toBe(old);
+    return name!;
   };
   /** The cover over the page's online screens (net/budget.ts): 'elsewhere', 'left', …; null for none, '?' while it loads. */
   const coverOf = (page: Page) => page.evaluate(() => document.getElementById('online-cover')?.dataset.cover || null).catch(() => '?');
@@ -206,13 +215,15 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`accounts in the browser (
       expect([await stays(page), await uidOf(page)]).toEqual([false, ann.uid]);
       await shows(list, [`${ann.uid} Fox`]);
 
-      // Out: the page loads again as a new guest, and Fox is not online any more.
+      // Out: the page loads again as a new guest, under a new guest name (the friend saw the old one
+      // become Fox), and Fox is not online any more.
       await toAccount(page, 'ready');
       await press(page, '#btn-account-sign-out');
       await account(page, 'create');
       const guest = (await until('a new guest', () => uidOf(page), (uid) => uid !== null && uid !== ann.uid))!;
-      await backToLobby(page, ann.guest);
-      await shows(list, [`${guest} ${ann.guest}`]);
+      const name = await newGuestName(page, ann.guest);
+      await backToLobby(page, name);
+      await shows(list, [`${guest} ${name}`]);
       await onlyOnline(guest, bob.uid);
 
       // A wrong password changes nothing.
@@ -235,6 +246,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`accounts in the browser (
 
       const seen = await list();
       expect(seen.filter((rows) => rows.length > 1), 'two rows at once').toEqual([]);
+      expect(seen.flat().filter((row) => row.endsWith(` ${ann.guest}`) && row !== `${ann.uid} ${ann.guest}`), 'the old guest name again').toEqual([]);
       assertQuiet([ann, bob], [WRONG_PASSWORD]);
     }));
 
@@ -296,7 +308,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`accounts in the browser (
       await press(two, '#btn-account-sign-out');
       await account(two, 'create');
       const guest = (await until('a new guest', () => uidOf(two), (uid) => uid !== null && uid !== ann.uid))!;
-      await shows(list, [`${guest} ${ann.guest}`]);
+      await shows(list, [`${guest} ${await newGuestName(two, ann.guest)}`]);
       await onlyOnline(guest, bob.uid);
       await sleep(2500);
       expect([await stays(one), await hash(one)]).toEqual([true, '#/willow']);

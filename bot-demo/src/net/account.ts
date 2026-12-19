@@ -14,7 +14,7 @@
 import type { User } from 'firebase/auth';
 import type { OnlineContext, Route } from '../main';
 import { readActiveMatch } from '../match/online/rejoin';
-import { endPlayer, getGuestName } from './auth';
+import { endPlayer, getGuestName, renewGuestName } from './auth';
 import { applyConfigOf, configOf, limitsOf, type ClientConfig } from './config';
 import {
   DAY_MS,
@@ -427,7 +427,8 @@ export interface PageAccount {
   /**
    * Both refuse while a match is running or a ranked result is open. Only when nothing stands in
    * the way any more (for a sign-in, when the password was right) they end the search, take the
-   * player offline and change the user. Then the page loads again.
+   * player offline and change the user. Then the page loads again. A sign-out also gives the
+   * browser a new guest name (auth.ts renewGuestName); a sign-in keeps it.
    */
   signIn(email: string, password: string, mm: Pick<Matchmaker, 'cancel'>): Promise<void>;
   signOut(mm: Pick<Matchmaker, 'cancel'>): Promise<void>;
@@ -870,6 +871,9 @@ export function createAccount(
       if (!isAccount) throw new AccountError('unknown'); // a guest could never come back
       await changePlayer(mm, () => {
         setMark(false);
+        // The lobby saw the guest name turn into the username: the next guest gets another one.
+        // Kept should the sign-out fail after all: a new guest name is never wrong.
+        renewGuestName(store);
         return authSdk.signOut(client.auth);
       }).catch((error: unknown) => {
         setMark(true);

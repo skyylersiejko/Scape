@@ -31,6 +31,14 @@ const READING_TEXT: Readonly<Record<Reading, string | null>> = {
   failed: 'The messages could not be loaded',
 };
 
+/** Against messages that pretend to come from staff: the lobby chat and every private thread say it once. */
+export const STAFF_NOTICE = 'Staff never ask for your password';
+
+/** That line, quiet, under the chat's heading. It is always there and never changes, so nothing moves for it. */
+export function staffNotice(id: string): HTMLElement {
+  return el('p', { class: 'chatbox-notice', attrs: { id } }, STAFF_NOTICE);
+}
+
 /** What was typed and not sent, so that it is still there when the player comes back to the lobby. */
 interface Draft {
   text: string;
@@ -93,6 +101,7 @@ export function mountLobbyChat(ctx: LobbyPanelContext, options: LobbyChatOptions
   const gate = el('div', { class: 'chatbox-gate' }, gateButton, gateText);
   const root = el('section', { class: 'lobby-panel chatbox', attrs: { id: 'lobby-chat', 'aria-labelledby': 'lobby-chat-heading' } },
     el('h2', { class: 'lobby-panel-header', attrs: { id: 'lobby-chat-heading' } }, 'Lobby Chat'),
+    staffNotice('lobby-chat-notice'),
     el('div', { class: 'chatbox-state' }, status, retry),
     log.el, paused, slow, input.el, gate);
 

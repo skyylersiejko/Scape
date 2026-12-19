@@ -15,7 +15,7 @@ import type { PageFriends } from '../net/friends';
 import type { ActResult } from '../net/rate';
 import { dmPair, type Rings } from '../net/social-contract';
 import type { MountedItem } from '../screens/match/chrome';
-import { watchAttention } from './ChatPanel';
+import { staffNotice, watchAttention } from './ChatPanel';
 import { dmReportAction } from './ReportDialog';
 import { ChatInput, ChatLog, setText, type LogMessage } from './chat-parts';
 import { el } from './dom';
@@ -157,6 +157,7 @@ export function mountDmThread(ctx: ShellContext, friend: { readonly uid: Uid; re
   const gate = el('div', { class: 'chatbox-gate' }, gateButton, gateText);
   const root = el('section', { class: 'dm-thread chatbox', attrs: { id: 'dm-thread', 'aria-labelledby': 'dm-name', 'data-uid': friend.uid } },
     el('div', { class: 'dm-bar' }, back, el('div', { class: 'dm-who' }, name, status)),
+    staffNotice('dm-notice'),
     el('div', { class: 'chatbox-state' }, reading, retry),
     log.el, paused, input.el, gate);
 
