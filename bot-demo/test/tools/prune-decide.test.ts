@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { LIMITS } from '../../src/net/contract';
 import {
-  ESTIMATE, HOLDS, KEEP_DAYS, estimateBytes, holdOf, jsonBytes, lastActivity, verdict,
+  ESTIMATE, HOLDS, KEEP_DAYS, estimateBytes, holdOf, jsonBytes, lastActivity, reportedMatches, verdict,
 } from '../../tools/prune/lib/decide.mjs';
 
 const DAY = 86_400_000;
@@ -88,14 +88,35 @@ describe('what never goes', () => {
     expect(judge(settled, ['-Nother0000000000001']).go).toBe(true);
   });
 
-  it('still running: no result, a setup that never finished, or a claim that is not final yet', () => {
-    expect(judge({ mid: MID, meta: casual(ago(old)), head: head(55, ago(old)), result: null })).toMatchObject({ go: false, hold: 'running' });
-    expect(judge({ mid: MID, meta: casual(ago(old)), result: null }).hold).toBe('running');
-    expect(judge({ mid: MID, meta: casual(ago(old)), result: {} }).hold).toBe('running');
+  it('still running: a ranked match with no result, a casual one less than a day old, or a claim that is not final yet', () => {
+    // Ranked: its players' locks and ratings wait for it, however old it is.
+    expect(judge({ mid: MID, meta: ranked(ago(old)), head: head(55, ago(old)), result: null })).toMatchObject({ go: false, hold: 'running' });
+    expect(judge({ mid: MID, meta: ranked(ago(old)), result: null }).hold).toBe('running');
+    expect(judge({ mid: MID, meta: ranked(ago(400)), result: {} }).hold).toBe('running');
+    // Casual, younger than staleMatchMs by its meta: its players may still finish it.
+    const young = NOW - LIMITS.staleMatchMs + 1;
+    expect(holdOf({ mid: MID, meta: casual(young), head: head(55, young), result: null }, new Set(), NOW, LIMITS)).toBe('running');
+    expect(holdOf({ mid: MID, meta: casual(young), result: {} }, new Set(), NOW, LIMITS)).toBe('running');
     // A claim the opponent hasn't confirmed and that is inside the dispute window (only an
     // impossible clock makes it old; the decision still says running).
     const fresh = { claim: claim(NOW - 1_000) };
     expect(holdOf({ mid: MID, meta: casual(ago(old)), result: fresh }, new Set(), NOW, LIMITS)).toBe('running');
+  });
+
+  it('an abandoned casual match goes: no result, older than a day by its meta and 14 days by its newest stamp', () => {
+    // In play, in its handshake, or with an empty result: nobody finished it.
+    expect(judge({ mid: MID, meta: casual(ago(old)), head: head(55, ago(old)), result: null })).toMatchObject({ go: true, hold: null });
+    expect(judge({ mid: MID, meta: casual(ago(old)), result: null }).go).toBe(true);
+    expect(judge({ mid: MID, meta: casual(ago(old)), result: {} }).go).toBe(true);
+    // The day is counted from the meta, to the millisecond.
+    expect(holdOf({ mid: MID, meta: casual(NOW - LIMITS.staleMatchMs), result: null }, new Set(), NOW, LIMITS)).toBeNull();
+    expect(holdOf({ mid: MID, meta: casual(NOW - LIMITS.staleMatchMs + 1), result: null }, new Set(), NOW, LIMITS)).toBe('running');
+    // The 14 days are counted from its last move, as for every match.
+    expect(judge({ mid: MID, meta: casual(ago(old)), head: head(55, ago(13)), result: null })).toMatchObject({ go: false, old: false, hold: null });
+    // Only a casual meta: a mode the rules never write stays held.
+    expect(judge({ mid: MID, meta: { ...casual(ago(old)), mode: 'other' }, result: null }).hold).toBe('running');
+    // Without staleMatchMs among the limits nothing is let go.
+    expect(holdOf({ mid: MID, meta: casual(ago(old)), result: null }, new Set(), NOW, { disputeWindowMs: LIMITS.disputeWindowMs } as never)).toBe('running');
   });
 
   it('a dispute nobody reviewed: a record without a review, no record at all, or a ranked one without a ruling', () => {
@@ -144,8 +165,30 @@ describe('what never goes', () => {
     expect(judge({ mid: 'not a match id', meta: casual(ago(old)), result: { void: { why: 'noshow', by: A, at: ago(old) } } }).hold).toBe('broken');
   });
 
+  it('named by an open report about a player: held only for that, and only while the report is open', () => {
+    const settled = { mid: MID, meta: casual(ago(old)), head: head(40, ago(old)), result: { claim: claim(ago(old)), ok: { [B]: ago(old) } } };
+    const reported = (reports: unknown) => verdict(settled, { pend: new Set(), now: NOW, keepMs: KEEP, limits: LIMITS, reported: reportedMatches(reports) });
+    const report = (more: Record<string, unknown>) => ({ by: A, k: 'player', tgt: B, why: 'cheat', at: ago(old), mid: MID, ...more });
+    expect(reported({ '-Nrep1': report({}) })).toMatchObject({ go: false, old: true, hold: 'reported' });
+    // Closed, about another match, of another kind (their evidence is in the report), or malformed: no hold.
+    expect(reported({ '-Nrep1': report({ done: { by: 'mod1', r: 'dismissed', at: ago(1) } }) }).go).toBe(true);
+    expect(reported({ '-Nrep1': report({ mid: '-Nother0000000000001' }) }).go).toBe(true);
+    expect(reported({ '-Nrep1': report({ k: 'mchat', slot: 'k1', s: 1, q: 'hi' }) }).go).toBe(true);
+    expect(reported({ '-Nrep1': report({ mid: 'not a match id' }), '-Nrep2': 'text', '-Nrep3': null })).toMatchObject({ go: true });
+    expect(reported(null).go).toBe(true);
+    // One open report among closed ones is enough.
+    expect(reported({ a: report({ done: { by: 'mod1', r: 'acted', at: ago(1) } }), b: report({}) }).hold).toBe('reported');
+    // An abandoned casual match is evidence too.
+    const abandoned = { mid: MID, meta: casual(ago(old)), result: null };
+    expect(holdOf(abandoned, new Set(), NOW, LIMITS, new Set([MID]))).toBe('reported');
+    // Any other reason comes first: the count of 'reported' is what goes once the reports are closed.
+    const unreviewed = { mid: MID, meta: casual(ago(old)), result: { claim: claim(ago(old)), dispute: { [B]: { seq: 40, why: 'illegal', at: ago(old) } } } };
+    expect(holdOf(unreviewed, new Set(), NOW, LIMITS, new Set([MID]))).toBe('unreviewed');
+    expect(holdOf(settled, new Set([MID]), NOW, LIMITS, new Set([MID]))).toBe('pend');
+  });
+
   it('every reason a match is held is one of the summary\'s', () => {
-    expect([...HOLDS].sort()).toEqual(['broken', 'pend', 'running', 'unapplied', 'unreviewed']);
+    expect([...HOLDS].sort()).toEqual(['broken', 'pend', 'reported', 'running', 'unapplied', 'unreviewed']);
   });
 });
 

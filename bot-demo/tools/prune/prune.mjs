@@ -16,7 +16,10 @@
 //   --emulator <host>    the database emulator (default FIREBASE_DATABASE_EMULATOR_HOST or 127.0.0.1:9100)
 //
 // It never deletes a match that a player's rk/pend names, one with a dispute nobody reviewed,
-// a decided ranked result that is not applied, one still running, or one younger than 14 days.
+// a decided ranked result that is not applied, one still running, one that an open report
+// about a player names, or one younger than 14 days. A casual match with no result is no
+// longer running once it is older than a day (staleMatchMs): it goes like a finished one.
+// Its summary counts the old matches it keeps, by reason ("Kept although old: …").
 // Ctrl-C stops it after the step under way; run the same command again to go on.
 //
 // The real project is the owner's alone and needs both an explicit option and the owner's own

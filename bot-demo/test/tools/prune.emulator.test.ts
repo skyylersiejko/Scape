@@ -2,7 +2,8 @@
 // (database.rules.json, production limits): matches in every state, made old by seeding old
 // stamps, each "never" a case of its own; a dry run that writes nothing; runs stopped in the
 // middle and started again; the command line itself; and, under the rules, players who find
-// their history where it was and a lock on a deleted match that they can clear.
+// their history where it was and a lock on a deleted match that they can clear, and a report
+// about a player that keeps its match until it is closed (review quota Q5).
 //
 // Skipped unless FIREBASE_DATABASE_EMULATOR_HOST is set, e.g. from bot-demo/:
 //   PRUNE_PROJECT_ID=demo-scape-<you>-prune FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9100 \
@@ -16,7 +17,8 @@ import { fileURLToPath } from 'node:url';
 import { deleteApp, initializeApp, type FirebaseApp } from 'firebase/app';
 import * as database from 'firebase/database';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { actionKey } from '../../src/net/contract';
+import { actionKey, utcDay } from '../../src/net/contract';
+import { reportUpdate } from '../../src/net/social-contract';
 import { jsonBytes } from '../../tools/prune/lib/decide.mjs';
 import { emulatorDatabase } from '../../tools/prune/lib/db.mjs';
 import { prune } from '../../tools/prune/lib/run.mjs';
@@ -27,6 +29,8 @@ if (!/^demo-scape-[a-z0-9-]{1,40}$/.test(PROJECT_ID)) throw new Error(`PRUNE_PRO
 const NS = `${PROJECT_ID}-default-rtdb`;
 const BOT_DEMO = fileURLToPath(new URL('../../', import.meta.url));
 const RULES = readFileSync(new URL('../../../database.rules.json', import.meta.url), 'utf8');
+/** The test values of /config: a report needs its limits, and repMs is 300 ms there. */
+const TEST_CONFIG = JSON.parse(readFileSync(new URL('../../tools/config/config.test.json', import.meta.url), 'utf8'));
 const OPEN_RULES = JSON.stringify({ rules: { '.read': true, '.write': true } });
 const DAY = 86_400_000;
 const OLD = 20;
@@ -88,10 +92,16 @@ const record = (mid: string, mode: string, t: number, reviewed: boolean) => ({
   m: mid, u: B, k: mode, why: 'illegal', seq: 30, at: t, ...(reviewed ? { rv: { by: 'opsAdmin01', r: 'rejected', at: t, log: '-Nopslog000000000001' } } : {}),
 });
 
+/** A report about B, of a player in the match (k player) or of a message in its chat (k mchat), open or closed. */
+const report = (mid: string, k: 'player' | 'mchat', t: number, closed: boolean) => ({
+  by: A, k, tgt: B, why: 'cheat', at: t, mid, ...(k === 'mchat' ? { slot: 'k1', s: 1, q: 'good luck' } : {}),
+  ...(closed ? { done: { by: 'opsAdmin01', r: 'dismissed', at: t } } : {}),
+});
+
 interface Case {
   readonly mid: string;
   /** What the prune must do: delete it, or keep it for this reason ('young' for its age). */
-  readonly expect: 'go' | 'young' | 'pend' | 'running' | 'unreviewed' | 'unapplied' | 'broken';
+  readonly expect: 'go' | 'young' | 'pend' | 'running' | 'unreviewed' | 'unapplied' | 'broken' | 'reported';
   readonly what: string;
 }
 
@@ -141,8 +151,26 @@ async function seedWorld(t0: number): Promise<{ cases: Record<string, Case>; cha
   add('ruledUnapplied', 'unapplied', 'a ranked dispute ruled for a player, not applied', ranked({
     claim: claim(old), dispute: dispute(old), ruling: { w: A, by: 'opsAdmin01', at: old, log: '-Nopslog000000000003' },
   }), { [`mod/disputes/$mid_${B}`]: (mid: string) => record(mid, 'ranked', old, true) });
-  add('running', 'running', 'a game nobody finished', casual(null));
-  add('setupOnly', 'running', 'a handshake nobody finished', matchOf('casual', old, 0, null, 'c'));
+  add('running', 'running', 'a ranked game nobody finished', ranked(null));
+  add('setupOnly', 'running', 'a ranked handshake nobody finished', matchOf('ranked', old, 0, null, 'c'));
+  // A casual match with no result goes once it is older than a day by its meta (staleMatchMs)
+  // and 14 days by its newest stamp; younger, it stays.
+  add('abandoned', 'go', 'a casual game nobody finished', casual(null));
+  add('abandonedSetup', 'go', 'a casual handshake nobody finished', matchOf('casual', old, 0, null, 'c'));
+  add('abandonedYoung', 'young', 'a casual game nobody finished, 13 days old', matchOf('casual', t0 - 13 * DAY, 30, null));
+  // Open reports about a player keep their match; a closed one, or one of another kind, doesn't.
+  add('reported', 'reported', 'a casual game that an open report about a player names', casual({ claim: claim(old), ok: ok(old) }), {
+    'mod/reports/-Nopsreport0000000001': (mid: string) => report(mid, 'player', old, false),
+  });
+  add('reportedAbandoned', 'reported', 'a casual game nobody finished, named by an open report about a player', casual(null), {
+    'mod/reports/-Nopsreport0000000002': (mid: string) => report(mid, 'player', old, false),
+  });
+  add('reportClosed', 'go', 'a casual game whose report about a player is closed', casual({ claim: claim(old), ok: ok(old) }), {
+    'mod/reports/-Nopsreport0000000003': (mid: string) => report(mid, 'player', old, true),
+  });
+  add('reportOfChat', 'go', 'a casual game named by an open report about a message in it', casual({ claim: claim(old), ok: ok(old) }), {
+    'mod/reports/-Nopsreport0000000004': (mid: string) => report(mid, 'mchat', old, false),
+  });
   add('young', 'young', 'a casual game 13 days old', matchOf('casual', t0 - 13 * DAY, 30, { claim: claim(t0 - 13 * DAY), ok: ok(t0 - 13 * DAY) }));
   add('youngRuling', 'young', 'a month-old ranked void that an admin ruled two days ago', matchOf('ranked', t0 - 30 * DAY, 30, {
     void: { why: 'stale', by: A, at: t0 - 29 * DAY }, ruling: { w: '', by: 'opsAdmin01', at: t0 - 2 * DAY, log: '-Nopslog000000000004' },
@@ -224,7 +252,7 @@ describe.skipIf(!DB_HOST)(`the prune command on the emulator (${PROJECT_ID}, rea
         listed: cases.length, go: count('go'), deleted: 0, young: count('young'),
         held: {
           broken: { n: count('broken') }, pend: { n: count('pend') }, running: { n: count('running') },
-          unreviewed: { n: count('unreviewed') }, unapplied: { n: count('unapplied') },
+          unreviewed: { n: count('unreviewed') }, unapplied: { n: count('unapplied') }, reported: { n: count('reported') },
         },
         orphans: { found: 1, deleted: 0 },
         stoppedBy: null,
@@ -277,9 +305,21 @@ describe.skipIf(!DB_HOST)(`the prune command on the emulator (${PROJECT_ID}, rea
       it('never a ranked dispute without the admin\'s ruling, even with its records reviewed', async () => expect(await whole('noRuling')).toBe(true));
       it('never a final ranked result that is not applied', async () => expect(await whole('unapplied')).toBe(true));
       it('never a ranked dispute ruled for a player while the apply is missing', async () => expect(await whole('ruledUnapplied')).toBe(true));
-      it('never a match still running, in play or in its handshake', async () => {
+      it('never a ranked match still running, in play or in its handshake', async () => {
         expect(await whole('running')).toBe(true);
         expect(await whole('setupOnly')).toBe(true);
+      });
+      it('a casual match nobody finished goes, in play or in its handshake, once 14 days old', async () => {
+        expect(await gone(world.cases.abandoned.mid)).toBe(true);
+        expect(await gone(world.cases.abandonedSetup.mid)).toBe(true);
+        expect(await whole('abandonedYoung')).toBe(true);
+      });
+      it('never a match that an open report about a player names; a closed report or one about a message holds nothing', async () => {
+        expect(await whole('reported')).toBe(true);
+        expect(await whole('reportedAbandoned')).toBe(true);
+        expect(await gone(world.cases.reportClosed.mid)).toBe(true);
+        expect(await gone(world.cases.reportOfChat.mid)).toBe(true);
+        expect(await rest('mod/reports/-Nopsreport0000000003')).toMatchObject({ k: 'player', done: { r: 'dismissed' } });
       });
       it('never a match younger than 14 days, counted from its newest stamp', async () => {
         expect(await whole('young')).toBe(true);
@@ -370,6 +410,45 @@ describe.skipIf(!DB_HOST)(`the prune command on the emulator (${PROJECT_ID}, rea
     expect(await rest(`mchat/${mid}/h`)).toMatchObject({ s: 3 });
   });
 
+  describe('an open report about a player, under the rules (review quota Q5)', () => {
+    let mid: string;
+    beforeAll(async () => {
+      await rest('', 'DELETE');
+      await rest('config', 'PUT', TEST_CONFIG);
+      const old = Date.now() - OLD * DAY;
+      mid = newMid('report');
+      // A casual game that B conceded 20 days ago; both players have gone.
+      await rest('', 'PATCH', { [`matches/${mid}`]: matchOf('casual', old, 4, { claim: { w: A, why: 'concede', by: B, at: old, seq: 4, h: 'h4' } }) });
+    });
+
+    /** A report about a player, filed by a player of the match through the rules. */
+    async function fileReport(who: database.Database, by: string, tgt: string): Promise<string> {
+      const id = database.push(database.ref(who, 'mod/reports')).key!;
+      const rates = await rest(`rate/${by}`);
+      await database.update(database.ref(who), reportUpdate({ id, by, tgt, rates, day: utcDay(Date.now()), why: 'cheat', k: 'player', mid }, database.serverTimestamp()));
+      return id;
+    }
+
+    it('keeps the match while the report is open, where its players can report it again, and deletes it once it is closed', async () => {
+      const alice = player(A);
+      const first = await fileReport(alice, A, B);
+      const kept = await prune(db, { apply: true });
+      expect(kept).toMatchObject({ deleted: 0, held: { reported: { n: 1 } } });
+      expect(await rest(`matches/${mid}/meta`)).toMatchObject({ a: A, b: B });
+      // The other player reports the same match: the rules still find its players in it.
+      const second = await fileReport(player(B), B, A);
+      // Staff close both; the next run deletes the match, and the reports stay.
+      for (const id of [first, second]) await rest(`mod/reports/${id}/done`, 'PUT', { by: 'opsAdmin01', r: 'dismissed', at: Date.now() });
+      const after = await prune(db, { apply: true });
+      expect(after).toMatchObject({ deleted: 1, held: { reported: { n: 0 } } });
+      expect(await rest(`matches/${mid}`)).toBeNull();
+      expect(await rest(`mod/reports/${first}`)).toMatchObject({ k: 'player', mid, done: { r: 'dismissed' } });
+      // Only now is there nothing left to check a new report against.
+      await new Promise((resolve) => setTimeout(resolve, TEST_CONFIG.limits.repMs + 200));
+      await expect(fileReport(alice, A, B)).rejects.toThrow(/permission/i);
+    });
+  });
+
   describe('the command line', () => {
     const cli = (...args: string[]) => {
       const r = spawnSync(process.execPath, ['tools/prune/prune.mjs', '--project', PROJECT_ID, '--emulator', DB_HOST, ...args], {
@@ -385,7 +464,7 @@ describe.skipIf(!DB_HOST)(`the prune command on the emulator (${PROJECT_ID}, rea
       await rest('', 'PATCH', {
         [`matches/${mids2[0]}`]: matchOf('casual', old, 5, { claim: claim(old), ok: ok(old) }),
         [`matches/${mids2[1]}`]: matchOf('casual', old, 5, { claim: claim(old), ok: ok(old) }),
-        [`matches/${mids2[2]}`]: matchOf('casual', old, 5, null),
+        [`matches/${mids2[2]}`]: matchOf('ranked', old, 5, null), // a casual one would go after a day
       });
     });
 

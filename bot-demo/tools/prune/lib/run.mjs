@@ -2,9 +2,10 @@
 // steps. Every step deletes one match and its chat in one update, so a run that stops (Ctrl-C,
 // --max, an error) leaves every match whole or gone, and the next run simply goes on: what is
 // gone is not listed any more. Nothing outside matches/{mid} and mchat/{mid} is written;
-// history, ratings, the board, wallets, dispute records and the moderation log stay.
+// history, ratings, the board, wallets, dispute records, reports and the moderation log stay.
+// Besides the matches it reads rk/pend and mod/reports once a run: what they name stays.
 import { LIMITS, isMatchId } from '../../../src/net/contract.ts';
-import { DAY_MS, HOLDS, KEEP_DAYS, estimateBytes, jsonBytes, lastActivity, verdict } from './decide.mjs';
+import { DAY_MS, HOLDS, KEEP_DAYS, estimateBytes, jsonBytes, lastActivity, reportedMatches, verdict } from './decide.mjs';
 
 /** Matches read at a time. */
 const PAGE = 25;
@@ -18,7 +19,7 @@ const PARALLEL = 4;
  * @property {number} [max] Delete at most this many matches, then stop.
  * @property {boolean} [exact] Read each match whole before deleting it, to count its bytes exactly.
  * @property {number} [now] The time to judge ages by (ms); default Date.now().
- * @property {{ disputeWindowMs: number }} [limits] Default the production LIMITS.
+ * @property {{ disputeWindowMs: number, staleMatchMs: number }} [limits] Default the production LIMITS.
  * @property {() => boolean} [shouldStop] Asked before every deletion: true stops the run there.
  * @property {(event: PruneEvent) => void} [report] Hears each deletion and each old match that stays.
  */
@@ -75,11 +76,13 @@ export async function prune(db, options = {}) {
   const listed = Object.keys((await db.get('matches', { shallow: true })) ?? {}).sort();
   s.listed = listed.length;
   const pend = new Set(Object.values((await db.get('rk/pend')) ?? {}).filter((v) => typeof v === 'string'));
+  // Every report, open or closed, in one read: no index tells the open ones apart.
+  const reported = reportedMatches(await db.get('mod/reports'));
 
   pages: for (let i = 0; i < listed.length; i += PAGE) {
     const facts = await inParallel(listed.slice(i, i + PAGE), (mid) => readFacts(db, mid, cutoff));
     for (const f of facts) {
-      const v = verdict(f, { pend, now, keepMs, limits });
+      const v = verdict(f, { pend, reported, now, keepMs, limits });
       if (!v.old && v.hold !== 'broken') {
         s.young += 1;
         continue;
