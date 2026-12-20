@@ -3,7 +3,7 @@ import { CARD_DEFS, ANCIENTS } from '../game/constants';
 import { getPlayerState, getOpponentState } from '../game/engine';
 import type { ActionType, GameAction } from '../game/actions/types';
 import { finalBlowPlan } from '../game/finalBlow';
-import { attempt, canDo, legalActionsForCard, whyIllegal, type LegalCtx } from '../game/legal';
+import { attempt, canDo, legalActionsForCard, legalOf, whyIllegal, type LegalCtx } from '../game/legal';
 import { finalBlowStriker, isStarted } from '../game/pending';
 import { inPlay, isBeing, isLandscape, priceOf } from '../game/rules';
 import { LocalBotController } from '../match/LocalBotController';
@@ -15,7 +15,7 @@ import { esc } from '../ui/escape';
 import { giveBack, keepsSpace } from '../ui/keyboard';
 import { refusalText, whyNotPlay } from '../ui/refusals';
 import {
-  CardGestures, attachQuestion, attachSheet, questionHtml, sheetHtml, sheetItems,
+  CardGestures, SHEET_GUARD_MS, attachQuestion, attachSheet, questionHtml, sheetHtml, sheetItems,
   type GameQuestion, type SheetItemId, type SheetView,
 } from '../ui/CardActionSheet';
 import { RotateHint, lockZoom } from '../ui/RotateHint';
@@ -39,7 +39,7 @@ import '../styles/board.css';
 const TICK_MS = 250;
 
 /** A window with room for the whole board at once (styles/board.css). Any other has the phones' board. */
-const WIDE = '(min-width: 901px) and (min-height: 501px)';
+const WIDE = '(min-width: 901px) and (min-height: 600px)';
 /** A second click this near the first one is in the same spot (guardDoubleClick). */
 const SAME_SPOT_PX = 24;
 
@@ -140,6 +140,8 @@ export class GameScreen {
   private question: GameQuestion | null = null;
   /** The card action sheet on screen: its card, whether its details are open, when it opened. */
   private sheet: { cardId: string; details: boolean; openedAt: number } | null = null;
+  /** The wide board's log is open: all of its lines, not only the last. */
+  private logOpen = false;
   /** The board as it was drawn last, and of how many parts (boardParts). */
   private drawn = { html: '', parts: 0 };
   /** Whether the scrolling field (a phone's board) has been shown at its foot once. */
@@ -727,12 +729,16 @@ export class GameScreen {
     return inHand ? { card: inHand, mine: true, zone: 'hand' } : null;
   }
 
-  /** Open a card's sheet (a long press, or a tap on a card without a tap action). */
-  private openSheet(cardId: string): void {
+  /**
+   * Open a card's sheet: a long press, or a tap on a card without a tap action; or the mouse's right-click,
+   * which opens it with the card's details, and whose button leaves no press behind that the sheet must
+   * ignore (SHEET_GUARD_MS is for the second tap of a finger's double tap).
+   */
+  private openSheet(cardId: string, mouse = false): void {
     const gs = this.gameState;
     if (this.destroyed || this.matchOver(gs) || this.question) return;
     if (!this.boardCard(gs, cardId)) return;
-    this.sheet = { cardId, details: false, openedAt: this.clock.now() };
+    this.sheet = { cardId, details: mouse, openedAt: this.clock.now() - (mouse ? SHEET_GUARD_MS : 0) };
     this.render();
   }
 
@@ -784,9 +790,9 @@ export class GameScreen {
 
   /**
    * An item of the sheet runs the same code as the mouse's way to the same move: the double-click
-   * on the Ancient, the right-clicks, the drop on the ritual zone, the click on a being, the button
-   * at the hand. The sheet closes first, without a render, so that a dialog the item opens
-   * (Smoldering Volcano's targets, the three cards to discard) stays.
+   * on the Ancient, the drop on the ritual zone, the click on a being, the button at the hand. The
+   * sheet closes first, without a render, so that a dialog the item opens (Smoldering Volcano's
+   * targets, the three cards to discard) stays.
    */
   private chooseSheetItem(item: SheetItemId): void {
     const sheet = this.sheet;
@@ -844,7 +850,7 @@ export class GameScreen {
     });
   }
 
-  /** Sacrifice a landscape for 1 WP (the right-click's and the sheet's way). The last one in play only after a question, but not in a final blow, which ends the game. */
+  /** Sacrifice a landscape for 1 WP (an item of the card's box). The last one in play only after a question, but not in a final blow, which ends the game. */
   private sacrificeLandscapeFlow(cardId: string): void {
     const card = getPlayerState(this.gameState, this.seat.uid).battlefield.find(c => c.id === cardId);
     if (!card || !isLandscape(card)) return;
@@ -857,7 +863,7 @@ export class GameScreen {
     this.ask({ title: 'Give up your last landscape?', body: NO_LANDSCAPE, confirm: 'Give it up', onConfirm: () => this.tryMove(action) });
   }
 
-  /** Take a card back from the ritual zone (the right-click's and the sheet's way). */
+  /** Take a card back from the ritual zone (an item of the card's box). */
   private returnFromRitual(cardId: string): void {
     this.tryMove({ t: 'ritualRemove', cardId });
   }
@@ -874,11 +880,12 @@ export class GameScreen {
     Object.assign(this.container.dataset, boardData(gs, this.seat.uid));
     const view = boardView(gs, {
       seat: this.seat, wide, over, handOrder: this.handOrder, selected: this.selectedCard, cardBacks: this.cardBacks,
-      stop: this.phaseBreakpoint, can: t => this.can(t), needsLandscape: () => this.needsLandscape(),
+      stop: this.phaseBreakpoint, logOpen: this.logOpen, can: t => this.can(t), needsLandscape: () => this.needsLandscape(),
+      plays: () => legalOf(gs, this.seat.uid, 'playCard', this.rules()).map(a => a.cardId),
     });
     const html = `
       ${wide ? wideBoard(view) : phoneBoard(view)}
-      ${over ? this.ending(gs) : this.windows(gs, wide, view.actionBar.includes('btn-pass-priority'))}
+      ${over ? this.ending(gs) : this.windows(gs, wide)}
       ${sheetView ? sheetHtml(sheetView) : ''}
       ${!over && this.question ? questionHtml(this.question) : ''}
     `;
@@ -929,12 +936,12 @@ export class GameScreen {
     return gs.winner && this.noContest === null ? resultPopup(gs, this.seat) : noContestPopup(this.noContest ?? 'The game ended before it started.');
   }
 
-  /** The windows over the board: what goes on, what the state asks of the player, and what they have opened. The later one lies over the earlier. */
-  private windows(gs: GameState, wide: boolean, hasPass: boolean): string {
+  /** The windows over the board: what goes on, what the state asks of the player, and what they have opened. The later one lies over the earlier. The wide board has the stack in a column of its own. */
+  private windows(gs: GameState, wide: boolean): string {
     const { seat } = this;
     const ps = getPlayerState(gs, seat.uid);
     return [
-      stackPopup(gs, seat, wide, hasPass),
+      !wide && stackPopup(gs, seat),
       !wide && ritualPopup(gs, seat),
       this.opened === 'yard' && yardPopup(gs, seat, 'mine'),
       this.opened === 'their-yard' && yardPopup(gs, seat, 'opp'),
@@ -998,6 +1005,10 @@ export class GameScreen {
     'btn-end-turn': () => this.goOn({ t: 'endTurn' }),
     'btn-pass-priority': () => this.handlePassPriority(),
     'btn-pass-in-stack': () => this.handlePassPriority(),
+    'btn-log': () => {
+      this.logOpen = !this.logOpen;
+      this.render();
+    },
     'btn-attack-all': () => {
       const cardIds = moreAttackers(getPlayerState(this.gameState, this.seat.uid)).map(c => c.id);
       if (cardIds.length > 0) this.act({ t: 'declareAttackers', cardIds, on: true });
@@ -1055,13 +1066,18 @@ export class GameScreen {
     if (ancient && card?.dataset.id === ancient.id && !this.matchOver(this.gameState)) this.useAncientFlow();
   }
 
-  /** A right click gives up a landscape, or takes a card back from the ritual zone. */
+  /**
+   * A right click on a card of the board opens its box: the card large, what it is, and what the player can do
+   * with it now (giving up a landscape, taking a card back from the ritual zone, ...). The browser's own menu
+   * stays away from the board; a field to type in keeps it.
+   */
   private rightClick(e: Event): void {
-    const card = (e.target as Element).closest<HTMLElement>('#my-landscapes .card, #ritual-zone .card');
-    if (!card || this.matchOver(this.gameState)) return;
+    const on = e.target as Element;
+    if (on.closest('input, textarea, [contenteditable="true"]')) return;
     e.preventDefault();
-    if (card.closest('#ritual-zone')) this.returnFromRitual(card.dataset.id!);
-    else this.sacrificeLandscapeFlow(card.dataset.id!);
+    const card = on.closest<HTMLElement>('.card[data-id]');
+    if (!card || card.closest('.overlay') || this.matchOver(this.gameState)) return;
+    this.openSheet(card.dataset.id!, true);
   }
 
   /** Opens one of the player's own windows over the board, or closes the one that is open. */

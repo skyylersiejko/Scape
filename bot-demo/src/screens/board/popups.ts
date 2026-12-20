@@ -58,13 +58,10 @@ export const turnPopup = (mine: boolean, seat: Seat): string => `
     </div>
   </div>`;
 
-/** The cards on the stack. On the wide board the line in the middle says what to do and has the Pass button (`hasPass`). */
-export function stackPopup(gs: GameState, seat: Seat, wide: boolean, hasPass: boolean): string {
-  if (gs.stack.length === 0) return '';
+/** The cards on the stack, the newest first, each with its picture, its number, whose it is and what it is aimed at. */
+function stackEntries(gs: GameState, seat: Seat): string {
   const them = esc(seat.opponent);
-  const mine = gs.priorityPlayer === seat.uid;
-
-  const entries = [...gs.stack].reverse().map((entry, i) => {
+  return [...gs.stack].reverse().map((entry, i) => {
     const def = CARD_DEFS[entry.cardDefId];
     const picture = def?.imageUrl
       ? `<img src="${def.imageUrl}" alt="${def.name}" class="stack-card-img" onerror="this.style.display='none'" />`
@@ -81,13 +78,19 @@ export function stackPopup(gs: GameState, seat: Seat, wide: boolean, hasPass: bo
           </div>
         </div>`;
   }).join('');
+}
+
+/** The cards on the stack over a phone's board, with whose move it is, and a Pass of its own while the player has priority. */
+export function stackPopup(gs: GameState, seat: Seat): string {
+  if (gs.stack.length === 0) return '';
+  const them = esc(seat.opponent);
+  const mine = gs.priorityPlayer === seat.uid;
 
   // In a final blow the striker holds priority over its blows: more may be added from the board, and
   // nothing answers until it passes.
   const strikes = mine && finalBlowStriker(gs) === seat.uid;
   const answer = hasPassed(gs, getOpponentState(gs, seat.uid).uid) ? `${them} passed. If you pass too, the stack resolves.` : `Answer, or pass to ${them}.`;
-  const priority = wide ? ''
-    : strikes ? `<div class="priority-banner-player" id="final-blow-stack-line">${FINAL_BLOW_LINE}</div>`
+  const priority = strikes ? `<div class="priority-banner-player" id="final-blow-stack-line">${FINAL_BLOW_LINE}</div>`
     : mine ? `<div class="priority-banner-player">⚡ ${answer}</div>`
     : `<div class="priority-banner-bot">⚡ ${them} has priority</div>`;
 
@@ -95,8 +98,28 @@ export function stackPopup(gs: GameState, seat: Seat, wide: boolean, hasPass: bo
       <div class="stack-popup">
         <div class="stack-title">📚 STACK</div>
         ${priority}
-        <div class="stack-list">${entries}</div>
-        ${mine && !(wide && hasPass) ? button('btn-pass-in-stack', 'btn-gold w-full mt-8', '⚡ Pass Priority') : ''}
+        <div class="stack-list">${stackEntries(gs, seat)}</div>
+        ${mine ? button('btn-pass-in-stack', 'btn-gold w-full mt-8', '⚡ Pass Priority') : ''}
+      </div>`;
+}
+
+/**
+ * The wide board's stack, in a column of its own at the right, so that it lies on no card: its cards pile up
+ * from Pass Priority at its foot, the newest on top, and the button stays in its place however many there
+ * are. Pass Priority is there whenever the game waits for it (`pass`), also with nothing on the stack. The
+ * line in the middle of the board says what to do. While a card of the other player's is put onto the stack,
+ * the player has priority before the game waits for them: then the stack's own Pass, as on a phone.
+ */
+export function stackColumn(gs: GameState, seat: Seat, pass: string): string {
+  const early = !pass && gs.stack.length > 0 && gs.priorityPlayer === seat.uid;
+  const foot = pass || (early ? button('btn-pass-in-stack', 'btn-gold', '⚡ Pass Priority') : '');
+  if (gs.stack.length === 0 && !foot) return '';
+  return `
+      <div class="stack-popup stack-col${gs.stack.length > 0 ? ' has-cards' : ''}">
+        ${gs.stack.length > 0 ? `
+        <div class="stack-title">📚 STACK · ${gs.stack.length}</div>
+        <div class="stack-list">${stackEntries(gs, seat)}</div>` : ''}
+        ${foot && `<div class="stack-foot">${foot}</div>`}
       </div>`;
 }
 
@@ -114,7 +137,7 @@ export function ritualPopup(gs: GameState, seat: Seat): string {
             <span>${emojiOf(c.defId)} ${CARD_DEFS[c.defId]?.name ?? '?'}</span>
           </div>`).join('')}</div>
         ${forms.length > 0 ? `<div class="ritual-popup-forms">${forms.map(name => `✨ ${name}`).join('<br>')}</div>` : ''}
-        <div class="ritual-popup-how">Right-click card to remove</div>
+        <div class="ritual-popup-how">Right-click or touch and hold a card, then Return</div>
       </div>`;
 }
 

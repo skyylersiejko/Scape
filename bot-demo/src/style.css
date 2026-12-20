@@ -123,30 +123,47 @@ h3 { font-size: 10px; color: var(--text); }
 .lobby-empty { padding: 10px 6px; font-size: 10px; color: var(--text-dim); }
 @keyframes spin-sword { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
 
-.card { width: 112px; height: 158px; border: 2px solid var(--card-border); background: var(--card-bg); display: flex; flex-direction: column; cursor: pointer; position: relative; transition: all 0.1s; flex-shrink: 0; image-rendering: pixelated; }
-.card:hover { border-color: var(--purple-bright); box-shadow: 0 0 8px var(--purple-light); transform: translateY(-2px); z-index: 10; }
-.card.exhausted { transform: rotate(90deg) !important; opacity: 0.7; margin: 0 20px; }
+/* A card is its own picture, which prints its frame, its art, its type and its power and toughness: no box
+   around it. Every picture is 512 x 512 px with the card's frame at x 88-415, y 24-487, so the picture is cut
+   to the frame and the card's box is the frame. Over the art its name; as badges what the picture can't say
+   (the price in the hand, the damage taken); its state as a glow round it (::after; the wide board's rows
+   use ::before for where the pointer finds a card). */
+.card { width: 112px; height: 158px; display: block; cursor: pointer; position: relative; flex-shrink: 0; image-rendering: pixelated; }
+.card:hover { z-index: 10; }
+.card:hover > .card-image { filter: brightness(1.15); }
+.card.exhausted { transform: rotate(90deg) !important; margin: 0 20px; }
+/* Tapped: darker, not see-through, or overlapping cards show two in one place. */
+.card.exhausted > .card-image { filter: brightness(.55) saturate(.7); }
 /* An attacker lies on its side; the margins give the layout its turned size. */
 .card.turned { transform: rotate(90deg) !important; margin: calc((var(--being-w) - var(--being-h)) / 2) calc((var(--being-h) - var(--being-w)) / 2); }
-.card.selected { border-color: var(--green); box-shadow: var(--glow-green); }
-.card.attacker { border-color: var(--red); box-shadow: 0 0 8px var(--red); }
-.card-image { flex: 1; overflow: hidden; background: #0f0030; }
-.card-image img { width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
-.card-image-placeholder { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 35px; }
-.card-name { font-size: 9px; font-family: 'Press Start 2P', monospace; color: var(--text); padding: 2px 4px; background: #0a001566; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.card-stats { display: flex; justify-content: space-between; align-items: center; padding: 2px 4px; background: var(--purple-dark); font-size: 11px; }
-.card-power { color: var(--red); font-weight: bold; }
-.card-toughness { color: var(--green); font-weight: bold; }
-.card-cost { color: var(--gold); }
-/* The damage it carries, and in the hand the landscapes it costs. */
-.card-counters { font-size: 8px; color: var(--red); }
-.card-price { font-size: 7px; color: var(--green-dim); }
-.card-being { border-color: #7c3aed; }
-.card-spell { border-color: #0099ff; }
-.card-landscape { border-color: var(--green-dark); }
-.card-ancient { border-color: var(--gold); box-shadow: 0 0 8px var(--gold); }
-.card-dots { position: absolute; top: 3px; right: 3px; display: flex; gap: 2px; flex-wrap: wrap; max-width: 20px; }
-.dot { width: 4px; height: 4px; background: var(--gold); border-radius: 50%; }
+.card-image { position: absolute; inset: 0; overflow: hidden; }
+.card-image img { position: absolute; left: calc(-100% * 88 / 328); top: calc(-100% * 24 / 464); width: calc(100% * 512 / 328); height: calc(100% * 512 / 464); max-width: none; image-rendering: pixelated; }
+.card-image-placeholder { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 35px; background: var(--card-bg); border: 2px solid var(--card-border); }
+.card-name { position: absolute; top: 2%; left: 4%; right: 4%; z-index: 1; padding: 0 3px; font: 12px/1.35 'Share Tech Mono', monospace; color: #fff; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: #000000a6; text-shadow: 1px 1px 0 #000; pointer-events: none; }
+/* Its numbers and badges lie over the picture. Power and toughness are printed on it: their words are for a screen reader. */
+.card-stats { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.card-power, .card-toughness { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.card-counters, .card-price, .card-cost { position: absolute; padding: 1px 4px; font: 12px/1.25 'Share Tech Mono', monospace; white-space: nowrap; border: 1px solid; box-shadow: 1px 1px 0 #000; }
+/* The damage it has taken this turn: at the left, over the power. */
+.card-counters { left: -3px; bottom: 20%; color: #fff; background: #b3123a; border-color: #ff5a7a; }
+/* In the hand: what it costs now, at the top right. */
+.card-price, .card-cost { top: -5px; right: -5px; color: var(--gold); background: #1f1500; border-color: var(--gold); }
+.card-price { color: var(--green); background: #002b0c; border-color: var(--green); }
+.card-dots { position: absolute; top: 10%; right: 12%; z-index: 1; display: flex; gap: 2px; flex-wrap: wrap; max-width: 20px; pointer-events: none; }
+.hand-card .card-dots { display: none; }
+.dot { width: 4px; height: 4px; background: var(--gold); border-radius: 50%; box-shadow: 0 0 0 1px #000; }
+/* What a card is about now. A glow that pulses fades between still shadows: Chrome blends an animated
+   opacity, where an animated box-shadow is drawn anew on every frame. */
+.card::after { content: ''; position: absolute; inset: 0; border-radius: 5%/3.5%; pointer-events: none; opacity: 0; }
+.card:is(.selected, .attacker, .blocker, .on-stack, .can-play, .fits-ritual, .card-ancient)::after { opacity: 1; }
+.card-ancient::after { box-shadow: 0 0 0 1px #ffd70099, 0 0 8px #ffd70066; }
+.card.can-play::after { box-shadow: 0 0 0 2px #00ff41b3, 0 0 10px #00ff4166; }
+.card.on-stack { opacity: .75; }
+.card.on-stack::after { box-shadow: 0 0 0 2px var(--purple-bright), 0 0 10px var(--purple-bright); }
+.card.fits-ritual::after { box-shadow: 0 0 0 2px var(--gold), 0 0 16px var(--gold); animation: glowHigh 1.6s ease-in-out infinite; }
+.card.attacker::after { box-shadow: 0 0 0 2px var(--red), 0 0 12px var(--red); animation: none; }
+.card.blocker::after { box-shadow: 0 0 0 2px var(--cyan), 0 0 12px var(--cyan); animation: none; }
+.card.selected::after { box-shadow: 0 0 0 3px var(--green), 0 0 16px var(--green); animation: none; }
 .game-screen { height:100vh; height:100dvh; width:100vw; max-width:1920px; max-height:1200px; margin:0 auto; display:flex; flex-direction:column; background:linear-gradient(180deg, var(--bg) 0%, var(--bg2) 100%); padding:0; overflow:hidden; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 .game-info-bar { display: flex; align-items: center; justify-content: space-between; padding: 4px 12px; background: var(--bg2); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); flex-wrap: nowrap; gap: 8px; flex-shrink:0; }
 .player-stats { display: flex; align-items: center; gap: 12px; font-size: 11px; }
@@ -233,7 +250,10 @@ h3 { font-size: 10px; color: var(--text); }
 /* Beings' cards — fit without scrolling; their size on each screen is in --being-w and --being-h */
 .game-screen { --being-w:100px; --being-h:140px; }
 .my-being-zone .card, .opp-being-zone .card, .attack-zone .card, .being-slot { width:var(--being-w); height:var(--being-h); }
-.my-being-zone .card .card-name, .opp-being-zone .card .card-name, .attack-zone .card .card-name { font-size:7px; }
+/* A phone's rows: too small for a name, which the card's box (touch and hold) shows. All landscapes are the same card.
+   The hand's cards say it in the smallest print a phone has, where they are wide enough for it (not on a phone on its side). */
+.game-screen:not(.wide) :is(.opponent-area, .player-area, .center-phase-banner, .ritual-zone) .card-name, .landscape-zone .card-name { display:none; }
+.game-screen:not(.wide) .hand-area .card-name { font-size:11px; }
 /* The place in the row an attacker left, and comes back to */
 .being-slot { border:1px dashed var(--border); flex-shrink:0; }
 .battlefield-zone { display:flex; flex-wrap:wrap; gap:6px; min-height:80px; padding:6px; background:transparent; border:1px solid var(--border); overflow:visible; }
@@ -258,8 +278,6 @@ h3 { font-size: 10px; color: var(--text); }
 /* Landscape card in zone (player gets larger cards) */
 .landscape-zone .card { width: 55px; height: 77px; }
 .my-landscape-zone .card { width: 72px; height: 100px; }
-.landscape-zone .card .card-name { font-size: 6px; }
-.my-landscape-zone .card .card-name { font-size: 7px; }
 .landscape-zone .card .card-dots { display: none; }
 
 /* ── Hand area ─────────────────────────────────────────────────────── */
@@ -358,7 +376,6 @@ h3 { font-size: 10px; color: var(--text); }
 .stack-target { color:var(--text-dim); }
 .stack-badge { display:inline-block; font-family:'Press Start 2P',monospace; font-size:8px; color:var(--gold); margin-right:4px; }
 .stack-badge-small { position:absolute; bottom:2px; right:2px; font-size:7px; color:var(--purple-bright); background:var(--bg2); padding:1px 2px; }
-.card.on-stack { opacity:0.7; border-color:var(--purple-bright); box-shadow:0 0 8px var(--purple-bright); }
 
 .yard-btn { font-family:'Share Tech Mono',monospace; font-size:18px; background:var(--bg3); border:1px solid var(--border); color:var(--text-dim); padding:4px 8px; cursor:pointer; transition:all 0.1s; box-shadow:none; }
 .yard-btn:hover { border-color:var(--purple-bright); color:var(--text); transform:none; }
@@ -391,10 +408,9 @@ button.btn-target.is-player:hover { background:#cc1644; }
 .card-back::after { content:''; position:absolute; inset:2px; border:1px solid var(--border); pointer-events:none; }
 
 /* ── Block assignment UI ───────────────────────────────────────────── */
-.block-targets-active .card.attacker { border-color:var(--cyan) !important; box-shadow:0 0 14px var(--cyan), 0 0 6px var(--cyan) !important; cursor:crosshair !important; animation:blockTargetPulse 1s ease-in-out infinite; }
-@keyframes blockTargetPulse { 0%,100% { box-shadow:0 0 8px var(--cyan); } 50% { box-shadow:0 0 20px var(--cyan), 0 0 40px rgba(0,255,255,0.3); } }
+.block-targets-active .card.attacker { cursor:crosshair !important; }
+.block-targets-active .card.attacker::after { box-shadow:0 0 0 2px var(--cyan), 0 0 18px var(--cyan); animation:glowHigh 1s ease-in-out infinite; }
 .block-select-indicator { position:absolute; top:2px; left:2px; font-size:10px; background:rgba(0,0,0,0.8); padding:1px 3px; color:var(--cyan); pointer-events:none; }
-.card.blocker { border-color:var(--cyan) !important; box-shadow:0 0 10px var(--cyan) !important; }
 /* The lines between blockers and attackers (screens/board/blockLines.ts), in the window's own coordinates. */
 #block-svg { position:fixed; top:0; left:0; width:100vw; height:100vh; pointer-events:none; z-index:150; }
 
@@ -414,8 +430,9 @@ button.btn-target.is-player:hover { background:#cc1644; }
 .ritual-col { display:flex; flex-direction:column; align-items:center; gap:2px; flex-shrink:0; }
 .ritual-zone { display:flex; flex-direction:column; gap:4px; min-height:140px; max-height:200px; min-width:110px; padding:8px; background:#0a001a; border:2px dashed #7c3aed88; position:relative; overflow-y:auto; }
 .ritual-zone.drag-over { border-color:var(--purple-bright) !important; box-shadow:0 0 12px var(--purple-bright) !important; background:rgba(124,58,237,0.1) !important; }
-.ritual-zone.ritual-zone-forming { border-color:var(--gold) !important; box-shadow:0 0 14px var(--gold), 0 0 28px rgba(255,215,0,0.3) !important; animation:ritualForming 1.5s ease-in-out infinite; }
-@keyframes ritualForming { 0%,100% { box-shadow:0 0 8px var(--gold); } 50% { box-shadow:0 0 20px var(--gold), 0 0 40px rgba(255,215,0,0.5); } }
+/* Gold while a ritual is begun there, or can be formed now (screens/board/view.ts): a still glow, and one that fades in and out over it. */
+.ritual-zone.ritual-zone-forming, .ritual-zone.ritual-lit { border-color:var(--gold) !important; box-shadow:0 0 10px #ffd70080; }
+.ritual-zone.ritual-lit::after { content:''; position:absolute; inset:-2px; pointer-events:none; box-shadow:0 0 18px var(--gold), 0 0 36px #ffd70073; opacity:0; animation:glowHigh 1.5s ease-in-out infinite; }
 .ritual-zone-label { color:var(--purple-bright) !important; font-size:7px !important; }
 .ritual-card-slot { position:relative; display:flex; align-items:center; gap:2px; }
 .ritual-pos { font-family:'Press Start 2P',monospace; font-size:7px; color:var(--purple-bright); min-width:10px; text-align:center; }
@@ -423,7 +440,6 @@ button.btn-target.is-player:hover { background:#cc1644; }
 .ritual-hint-active { font-size:7px; color:var(--gold); text-align:center; padding:2px 4px; line-height:1.5; font-family:'Press Start 2P',monospace; animation:ritualNamePulse 2s infinite; max-width:90px; word-break:break-word; }
 @keyframes ritualNamePulse { 0%,100% { opacity:1; } 50% { opacity:0.6; } }
 .ritual-zone .card { width: 80px; height: 112px; }
-.ritual-zone .card .card-name { font-size:6px; }
 
 /* ── Ritual popup ────────────────────────────────────────────────────── */
 .ritual-toast { position:fixed; top:50%; left:50%; transform:translate(-50%, -50%); background:rgba(0,0,0,0.96); border:3px solid var(--gold); color:var(--gold); font-family:'Press Start 2P',monospace; padding:28px 36px; z-index:700; text-align:center; max-width:460px; min-width:260px; word-break:break-word; box-shadow:0 0 40px var(--gold), 0 0 80px rgba(255,215,0,0.3), 8px 8px 0 var(--purple-dark); animation:ritualPopupIn 0.35s cubic-bezier(0.2,0.9,0.4,1.2); pointer-events:none; }
@@ -442,7 +458,8 @@ button.btn-target.is-player:hover { background:#cc1644; }
 
 /* ── Ritual zone floating popup (bottom-right when forming) ──────────── */
 .ritual-zone-popup { position:fixed; bottom:240px; left:8px; width:200px; background:var(--bg2); border:2px solid var(--purple-bright); padding:8px; z-index:190; box-shadow:4px 4px 0 var(--purple-dark), var(--glow-purple); pointer-events:none; }
-.ritual-zone-popup-forming { border-color:var(--gold) !important; box-shadow:4px 4px 0 var(--purple-dark), var(--glow-gold) !important; animation:ritualForming 1.5s ease-in-out infinite; }
+.ritual-zone-popup-forming { border-color:var(--gold) !important; box-shadow:4px 4px 0 var(--purple-dark), var(--glow-gold) !important; }
+.ritual-zone-popup-forming::after { content:''; position:absolute; inset:-2px; pointer-events:none; box-shadow:0 0 20px var(--gold), 0 0 40px #ffd70080; opacity:0; animation:glowHigh 1.5s ease-in-out infinite; }
 .ritual-popup-title { font-family:'Press Start 2P',monospace; font-size:9px; color:var(--purple-bright); margin-bottom:6px; }
 .ritual-popup-list { display:flex; flex-direction:column; gap:3px; max-height:120px; overflow-y:auto; }
 .ritual-popup-entry { display:flex; gap:4px; align-items:center; padding:3px 5px; background:var(--bg3); border:1px solid var(--border); font-size:10px; color:var(--text); }
@@ -673,7 +690,7 @@ button.btn-target.is-player:hover { background:#cc1644; }
    In a ranked match the stakes line then stands beside the button, not above it, so neither comes
    down over the opponent's Ancient (about 120 px down). The opponent's words float beside the
    button, over the stakes line, rather than pushing it along. */
-@media (pointer: fine) and (min-width: 901px) and (min-height: 501px) {
+@media (pointer: fine) and (min-width: 901px) and (min-height: 600px) {
   .match-chrome-side { --match-side-flow: row; }
   .match-chrome-side .matchchat-place { order: -1; }
   .match-chrome-side .matchchat-bubble { position: absolute; top: 0; left: calc(100% + 8px); width: max-content; }
@@ -701,6 +718,15 @@ button.btn-target.is-player:hover { background:#cc1644; }
   .landscape-zone .card, .my-landscape-zone .card { width: 44px; height: 62px; }
   .ancient-select-card { width: calc(50% - 5px); }
 }
+/* The board of a phone, a tablet held upright or a window under 901 px, with a finger or a mouse: each side is
+   at least as tall as its cards, and when both don't fit the field scrolls, with the action bar at its foot.
+   So the bar lies on nothing once the field is at its foot, where it is first shown. A phone on its side
+   has rules of its own (below). */
+@media (min-height: 600px), (orientation: portrait) {
+  .game-screen:not(.wide) .game-area { overflow-x: hidden; overflow-y: auto; }
+  .game-screen:not(.wide) :is(.opponent-area, .player-area, .player-main-row) { flex: 1 0 auto; }
+  .game-screen:not(.wide) .action-bar { position: sticky; bottom: 0; }
+}
 /* A window as narrow as a phone held upright, with a finger or a mouse: online, the info bar leaves
    the chat button and auto-pass their room (at the same places there, see above), and says the
    turn, priority and the clock in the narrower typeface, each on a line of its own when they don't
@@ -722,8 +748,9 @@ button.btn-target.is-player:hover { background:#cc1644; }
    with the deck widget (D: in the info bar), the hand's mouse hints and the ritual popup (as at
    ≤ 767 px: the sheet and Rituals show rituals). A zone with more cards than room scrolls sideways;
    should a side still need more height (combat's attack zone), the field scrolls and the action
-   bar stays at its foot. */
-@media (max-height: 500px) and (orientation: landscape) {
+   bar stays at its foot. A wider window less than 600 px high has this board too: the wide board's
+   two rows a side need 600 px (styles/board.css). */
+@media (max-height: 599px) and (orientation: landscape) {
   .game-area { perspective: none; overflow-x: hidden; overflow-y: auto; }
   .opponent-area, .player-area { transform: none; flex: 0 0 auto; padding: 2px 8px; gap: 2px; }
   /* Room to spare goes between the two sides, so your row and the action bar sit on the hand. */
@@ -731,8 +758,7 @@ button.btn-target.is-player:hover { background:#cc1644; }
   .center-phase-banner, .priority-field-label, .hand-label, .deck-widget, .ritual-zone-popup, .log-bar { display: none; }
   /* Cards a fingertip wide; their print keeps its size (§6.2), cut short where the card ends. */
   .card { width: 44px; height: 62px; }
-  .card-name, .card-stats { padding-left: 2px; padding-right: 2px; }
-  .card-dots { display: none; }
+  .hand-area .card-name, .card-dots { display: none; }
   .card.exhausted { margin: 0 9px; }
   .ancient-col :is(.card, .no-ancient) { width: 44px; height: 62px; }
   .game-screen, .attack-zone { --being-w: 44px; --being-h: 62px; }
@@ -801,11 +827,11 @@ button.btn-target.is-player:hover { background:#cc1644; }
   .stack-list { max-height: none; }
 }
 /* One that is wider than 900 px has room for more of the stack. */
-@media (min-width: 901px) and (max-height: 500px) and (pointer: coarse) {
+@media (min-width: 901px) and (max-height: 599px) and (pointer: coarse) {
   .stack-popup { right: 80px; width: 240px; }
 }
 /* A phone on its side is a touch screen: a fingertip's action bar (§6.2). */
-@media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
+@media (max-height: 599px) and (orientation: landscape) and (pointer: coarse) {
   .action-bar button,
   .action-bar button#btn-pass-priority,
   .action-bar button#btn-next-phase,

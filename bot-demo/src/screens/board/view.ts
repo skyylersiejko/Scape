@@ -3,7 +3,7 @@
 // frames. Everything here follows from the state and from what the player has picked: markup, no listeners.
 import type { ActionType } from '../../game/actions/types';
 import { CARD_DEFS } from '../../game/constants';
-import { getOpponentState, getPartialRitualMatches, getPlayerState } from '../../game/engine';
+import { getOpponentState, getPartialRitualMatches, getPlayerState, ritualChances } from '../../game/engine';
 import { getPending } from '../../game/pending';
 import { canAttack, canBlock, isBeing, isLandscape, landscapesOf, priceOf } from '../../game/rules';
 import { esc } from '../../ui/escape';
@@ -26,8 +26,12 @@ export interface Table {
   readonly cardBacks: { readonly mine: string; readonly theirs: string };
   /** The phase at which a local game stops. */
   readonly stop: GamePhase | null;
+  /** The wide board's log shows all of its lines, not only the last. */
+  readonly logOpen: boolean;
   /** Whether the rules let the player make a move of this kind now. */
   can(t: ActionType): boolean;
+  /** The ids of the cards in the player's hand that the rules let them play now. */
+  plays(): readonly string[];
   /** Whether the player's turn can't end now without losing them the game: they have no landscape in play. */
   needsLandscape(): boolean;
 }
@@ -55,8 +59,11 @@ export function boardView(gs: GameState, table: Table) {
   const opp = getOpponentState(gs, seat.uid);
   const myTurn = gs.currentTurn === seat.uid;
   const myPriority = gs.priorityPlayer === seat.uid;
+  // A ritual that the player can form now: the cards that go into the zone next glow gold.
+  const chances = new Set(table.can('ritualAdd') ? ritualChances(gs, seat.uid).map(c => c.id) : []);
+  const plays = new Set(myPriority ? table.plays() : []);
   const card = (c: CardInstance, look: CardLook = {}): string =>
-    cardHtml(c, { selected: c.id === selected, hint: table.wide ? mouseHint(c, ps) : '', ...look });
+    cardHtml(c, { selected: c.id === selected, hint: table.wide ? mouseHint(c, ps) : '', fits: chances.has(c.id), ...look });
 
   // The other player's ritual zone has no place of its own: its cards, which stay in play until the
   // ritual happens, stand in their rows with a mark, a spell of it with the beings.
@@ -78,6 +85,9 @@ export function boardView(gs: GameState, table: Table) {
   const blocker = blocking ? ps.battlefield.find(c => c.id === selected) : undefined;
   const inRitual = (c: CardInstance): boolean => opp.ritualZone.includes(c);
 
+  const forming = getPartialRitualMatches(gs, seat.uid);
+  const buttons = actionBar(gs, table, chances.size > 0);
+
   return {
     gs, seat, table, ps, opp, myTurn, myPriority, oppLandscapes, oppBeings, myLandscapes, myBeings, hand, myAttackers, attacking, blocking,
     /** The other player's name, for markup. */
@@ -89,7 +99,9 @@ export function boardView(gs: GameState, table: Table) {
     picksAttacker: blocking && selected !== null,
     lands: landscapesOf(gs, seat.uid),
     /** The rituals that the cards in the player's ritual zone can still form. */
-    forming: getPartialRitualMatches(gs, seat.uid),
+    forming,
+    /** The ritual zone glows: a ritual is begun there, or one can be formed now. */
+    ritualLit: forming.length > 0 || chances.size > 0,
     cards: {
       oppAncient: opp.ancient ? card(opp.ancient) : NO_ANCIENT,
       oppLandscapes: oppLandscapes.map(c => card(c, { inRitual: inRitual(c) })).join(''),
@@ -114,14 +126,16 @@ export function boardView(gs: GameState, table: Table) {
       hand: hand.map(c => {
         // A spell can be cast whenever one has priority, not only in one's own turn.
         const playable = myTurn || (myPriority && CARD_DEFS[c.defId]?.type === 'spell');
-        return card(c, { handPrice: priceOf(ps, c).cost, interactive: playable, draggable: playable });
+        return card(c, { handPrice: priceOf(ps, c).cost, interactive: playable, draggable: playable, canPlay: plays.has(c.id) });
       }).join(''),
     },
     theirHand: opp.hand.map(() =>
       `<div class="card-back"><div class="card-back-inner"><img src="${table.cardBacks.theirs}" alt="?" onerror="this.outerHTML='?'" /></div></div>`).join(''),
     /** GameScreen.updateTimerDisplay alone writes into it: a clock may start after the board was drawn. */
     clock: '<span id="priority-timer" class="priority-timer" hidden></span>',
-    actionBar: actionBar(gs, table),
+    actionBar: buttons.bar,
+    /** Pass Priority, while the game waits for it: the wide board has it at the foot of the stack, a phone's in the bar. Empty: there is none. */
+    pass: buttons.pass,
   };
 }
 
@@ -156,27 +170,32 @@ export function boardData(gs: GameState, uid: string): Record<string, string | n
   };
 }
 
-/** The buttons for what the game waits for from the player. A final blow, and the choice of a card or of the damage, have theirs in a window of their own. */
-function actionBar(gs: GameState, { seat, wide, can }: Table): string {
+/**
+ * The buttons for what the game waits for from the player, and Pass Priority among them. A final blow, and the choice
+ * of a card or of the damage, have theirs in a window of their own. `ritual`: a ritual can be formed, the Rituals button glows.
+ */
+function actionBar(gs: GameState, { seat, wide, can }: Table, ritual: boolean): { bar: string; pass: string } {
   const wait = askedOf(gs, seat.uid);
-  if (wait === null || wait === 'finalBlow' || wait === 'discard' || wait === 'recycle' || wait === 'damageChoice') return '';
+  if (wait === null || wait === 'finalBlow' || wait === 'discard' || wait === 'recycle' || wait === 'damageChoice') return { bar: '', pass: '' };
 
   const left: string[] = [];
   const right: string[] = [];
+  let pass = '';
   const button = (id: string, look: string, label: string, more = ''): string => `<button id="${id}" class="${look}"${more}>${label}</button>`;
-  const pass = (look: string, label = '⚡ Pass Priority'): string => button('btn-pass-priority', look, label, wide ? ' title="Or press Space"' : '');
+  const passing = (look: string, label = '⚡ Pass Priority'): string => button('btn-pass-priority', look, label, wide ? ' title="Or press Space"' : '');
   const playing = (wait === 'main' || wait === 'early') && gs.phase !== 'combat';
 
   if (wait === 'blocks') {
     right.push(button('btn-done-blocks', 'btn-green pulse-anim', '🛡 Done Blocking'));
   } else if (wait !== 'main' && wait !== 'early') {
     // Label the window the player is actually in, so "pass" is not ambiguous.
-    right.push(pass('btn-gold pulse-anim', wait === 'predamage' ? '⚡ Pass Priority (before damage)' : undefined));
+    pass = passing('btn-gold pulse-anim', wait === 'predamage' ? '⚡ Pass Priority (before damage)' : undefined);
   } else if (playing) {
-    // End Turn first on the left: never where Pass Priority stands while a window is open
-    // (alone, at the right end), so a second quick press on Pass Priority can't end the turn.
+    // End Turn first on the left: never where Pass Priority stands (at the right end, or on the wide
+    // board at the foot of the stack), so a second quick press on Pass Priority can't end the turn.
     left.push(button('btn-end-turn', '', '⏩ End Turn'));
-    right.push(pass('btn-gold'), button('btn-next-phase', 'btn-green', '▶ Next Phase'));
+    pass = passing('btn-gold');
+    right.push(button('btn-next-phase', 'btn-green', '▶ Next Phase'));
   } else if (gs.combatStep === 'attackers') {
     const more = moreAttackers(getPlayerState(gs, seat.uid)).length;
     if (more > 0) left.push(button('btn-attack-all', 'btn-danger', `⚔ Attack with All (${more})`));
@@ -185,13 +204,19 @@ function actionBar(gs: GameState, { seat, wide, can }: Table): string {
     right.push(button('btn-next-phase', 'btn-green', gs.combatStep === 'pre' ? '▶ Enter Attackers Phase' : '▶ Enter Combat'));
   }
   // Study and Last Breath need only priority, as a spell does, and two cards of one name are a card at any time.
-  if (playing || can('study')) left.push(button('btn-rituals', 'btn-gold', '🔮 Rituals'));
+  if (playing || can('study')) left.push(button('btn-rituals', ritual ? 'btn-gold pulse-anim' : 'btn-gold', '🔮 Rituals'));
   if (can('lastBreath')) left.push(button('btn-last-breath', 'btn-danger', '💀 Last Breath'));
   if (can('ritualDraw')) left.push(button('btn-ritual-draw', 'btn-green', '🃏 Draw a card'));
+  // On a phone Pass Priority stands first at the right end of the bar.
+  if (pass && !wide) right.unshift(pass);
+  if (left.length + right.length === 0) return { bar: '', pass };
 
-  return `
+  return {
+    bar: `
       <div class="action-bar">
         <div class="action-bar-left">${left.join('')}</div>
         <div class="action-bar-right">${right.join('')}</div>
-      </div>`;
+      </div>`,
+    pass,
+  };
 }

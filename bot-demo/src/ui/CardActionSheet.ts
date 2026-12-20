@@ -1,10 +1,9 @@
 // The game screen's card action sheet and its in-app question.
 //
-// The sheet: a finger has no right-click, double-click or hover, so touching and holding a card
-// (or tapping one that has no tap action) opens a sheet with what the player may do with that
-// card right now, from legal.ts (legalActionsForCard), plus "Card details". Each item runs the
-// same code of the game screen as the mouse's way to the same move. The mouse keeps its ways and
-// never opens the sheet.
+// The sheet, the card's box: touching and holding a card (or tapping one that has no tap action),
+// or a right-click, opens it with what the player may do with that card right now, from legal.ts
+// (legalActionsForCard), plus "Card details" (a right-click opens those at once). Each item runs the
+// same code of the game screen as the mouse's way to the same move.
 //
 // The question: the screen asks before what cannot be undone (conceding, the last landscape, Last
 // Breath, leaving a match from the Ancient picker) in its own dialog instead of the browser's
@@ -157,7 +156,7 @@ export function sheetHtml(view: SheetView): string {
   const def = CARD_DEFS[view.card.defId];
   const name = def?.name ?? view.card.defId;
   const image = def?.imageUrl
-    ? `<img class="card-sheet-image" src="${esc(def.imageUrl)}" alt="" onerror="this.style.display='none'" />`
+    ? `<div class="card-sheet-picture"><img class="card-sheet-image" src="${esc(def.imageUrl)}" alt="" onerror="this.style.display='none'" /></div>`
     : '';
   const details = view.details ? `
       <div class="card-sheet-details">
@@ -253,8 +252,9 @@ function boardCard(target: EventTarget | null): HTMLElement | null {
  * clicks, double-clicks, right-clicks and drags pass untouched.
  *
  * On a finger the browser's own long-press reactions are taken out: its context menu (Android
- * fires contextmenu, which the board would take as a right-click: sacrifice) and a drag of a
- * draggable card (the hand's order and the drops stay the mouse's).
+ * fires contextmenu, which the board would take as a mouse's right-click: the box at once, without
+ * the guard that the hold's lift needs) and a drag of a draggable card (the hand's order and the
+ * drops stay the mouse's).
  */
 export class CardGestures {
   private timer: ReturnType<typeof setTimeout> | null = null;

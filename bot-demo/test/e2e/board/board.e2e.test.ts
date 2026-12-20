@@ -9,16 +9,18 @@ import { problems, type Asked } from './look.ts';
 
 /**
  * The board of a window with room for it (src/styles/board.css, GameScreen's wideFrame), in set positions
- * from the harness page (harness.ts: a local game, or an online one on a stand-in controller), in six
+ * from the harness page (harness.ts: a local game, or an online one on a stand-in controller), in eight
  * window sizes from the largest to the smallest that has it, and on two tablets. In every one: all cards
  * of both sides in view, nothing over them, text of 12 px at least, buttons that can be pressed (look.ts).
- * Then what moves: the card under the pointer, the rows from phase to phase, the window's size, the chat, the keyboard.
+ * Then what moves: the card under the pointer, the rows from phase to phase, the window's size, the chat, the keyboard,
+ * and where Pass Priority stands.
  * Each picture goes to test-results/board/.
  *
  * No network but the dev server. From bot-demo/: nice -n 19 npm run test:e2e:board
  */
 
-const SIZES = [[1920, 1080], [1440, 900], [1280, 720], [1366, 640], [1024, 768], [901, 501]] as const;
+const SIZES = [[1920, 1080], [1440, 900], [1280, 800], [1280, 720], [1366, 640], [1024, 768], [960, 600], [901, 600]] as const;
+const [, LAPTOP, , LOW, , SQUARE, , SMALLEST] = SIZES;
 const TABLETS = [[1180, 820], [1024, 690]] as const;
 /** The harness's positions, and an online match's own items around some of them. */
 const SCENES = [
@@ -96,7 +98,7 @@ describe('the board of a wide window', () => {
     }, true));
   }
 
-  for (const size of [SIZES[1], SIZES[5]]) {
+  for (const size of [LAPTOP, SMALLEST]) {
     it(`${size.join(' x ')}: the dialogs are readable, and every button of theirs can be reached`, () => inWindow(size, async (page) => {
       const dialogs: Array<[name: string, scene: string, open: (page: Page) => Promise<void>]> = [
         ['settings', 'play&local', (p) => p.click('#btn-settings')],
@@ -117,6 +119,10 @@ describe('the board of a wide window', () => {
           await p.dblclick('.player-area .ancient-col .card');
           await p.click('#btn-question-confirm');
         }],
+        ['card-box', 'crowd', async (p) => {
+          const at = await strip(p.locator('#my-landscapes .card').first());
+          await p.mouse.click(at.x, at.y, { button: 'right' });
+        }],
       ];
       for (const [name, scene, open] of dialogs) {
         await show(page, scene);
@@ -128,7 +134,7 @@ describe('the board of a wide window', () => {
   }
 
   it('along a full row the pointer brings up one card after the other, and what explains it is in the window', async () => {
-    for (const size of [SIZES[2], SIZES[5]]) {
+    for (const size of [LOW, SMALLEST]) {
       await inWindow(size, async (page) => {
         for (const scene of ['crowd', 'tapped', 'charge']) {
           await show(page, scene);
@@ -154,7 +160,7 @@ describe('the board of a wide window', () => {
     }
   });
 
-  it('a card half covered in a full hand is played with a click, and by dragging it onto the board', () => inWindow(SIZES[2], async (page) => {
+  it('a card half covered in a full hand is played with a click, and by dragging it onto the board', () => inWindow(LOW, async (page) => {
     const onStack = () => page.locator('.stack-entry').allInnerTexts();
     await show(page, 'crowd');
     const click = await strip(page.locator('#hand-cards .card[data-def="pondus"]'));
@@ -190,7 +196,7 @@ describe('the board of a wide window', () => {
 
   it('a smaller window has the board of a phone, and one that changes its size gets the other board at once', () => inWindow([1440, 900], async (page) => {
     const wide = () => page.locator('.game-screen.wide').count();
-    for (const [width, height, is] of [[901, 501, 1], [900, 501, 0], [901, 500, 0]] as const) {
+    for (const [width, height, is] of [[901, 600, 1], [900, 600, 0], [901, 599, 0]] as const) {
       await page.setViewportSize({ width, height });
       await show(page, 'play');
       expect(await wide(), `${width}x${height}`).toBe(is);
@@ -210,6 +216,28 @@ describe('the board of a wide window', () => {
     await page.click('#btn-settings-close');
     await expect.poll(wide).toBe(0);
   }));
+
+  it("Pass Priority stands at the foot of the stack's column, in one place with the stack or without it, away from End Turn", async () => {
+    const box = async (page: Page, sel: string) => {
+      const { x, y, width, height } = (await page.locator(sel).boundingBox())!;
+      return { left: Math.round(x), top: Math.round(y), right: Math.round(x + width), bottom: Math.round(y + height) };
+    };
+    for (const size of SIZES) {
+      await inWindow(size, async (page) => {
+        const at = size.join('x');
+        await show(page, 'play');
+        const alone = await box(page, '.stack-col .stack-foot #btn-pass-priority');
+        const end = await box(page, '#btn-end-turn');
+        expect(await page.locator('.action-bar #btn-pass-priority').count(), at).toBe(0);
+        expect(alone.right, at).toBeGreaterThan(size[0] * 0.75);
+        expect(Math.max(alone.left - end.right, end.left - alone.right, alone.top - end.bottom, end.top - alone.bottom), at).toBeGreaterThanOrEqual(24);
+        await show(page, 'answer');
+        const list = await box(page, '.stack-col .stack-list');
+        expect(await box(page, '.stack-col .stack-foot #btn-pass-priority'), at).toEqual(alone);
+        expect(list.bottom, at).toBeLessThanOrEqual(alone.top);
+      });
+    }
+  });
 
   it('the keyboard: a line shows where it is, the space bar presses what is there, and after a click it passes priority again', () => inWindow([1440, 900], async (page) => {
     const moves = () => page.evaluate(() => (window as unknown as { __board: { moves(): string[] } }).__board.moves());
@@ -245,7 +273,7 @@ describe('the board of a wide window', () => {
   }));
 
   it("the open chat leaves the player's own side and the buttons free", async () => {
-    for (const size of [SIZES[1], SIZES[4], SIZES[5]]) {
+    for (const size of [LAPTOP, SQUARE, SMALLEST]) {
       await inWindow(size, async (page) => {
         await show(page, 'play&around=casual');
         await page.click('#btn-match-chat');
@@ -270,7 +298,7 @@ describe('the board of a wide window', () => {
       const { left, top, right, bottom } = el.getBoundingClientRect();
       return { left, top, right, bottom };
     });
-    for (const size of [SIZES[1], SIZES[4], SIZES[5]]) {
+    for (const size of [LAPTOP, SQUARE, SMALLEST]) {
       await inWindow(size, async (page) => {
         await show(page, 'play&around=casual');
         const during = await rect(page, '#btn-match-chat');

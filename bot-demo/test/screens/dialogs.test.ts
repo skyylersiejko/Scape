@@ -533,9 +533,10 @@ describe.each(KINDS)('a turn that would end without a landscape in play %s', (_,
 
   it('the last landscape is given up only after a question, any other at once', async () => {
     const t = open({ me: { field: ['landscape', 'landscape'] }, opp: { field: ['landscape'] } });
-    const giveUp = (name: string) => {
+    // A right-click opens the landscape's box; its Sacrifice gives it up.
+    const giveUp = async (name: string) => {
       q(t.el, `#my-landscapes .card[data-id="${t.mine(name)}"]`)!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
-      return vi.advanceTimersByTimeAsync(0);
+      await click(t.el, '#card-sheet .card-sheet-item[data-item="sacrifice-landscape"]');
     };
     await giveUp('landscape');
     expect([overlays(t.el), getPlayerState(t.state(), t.me).willPower]).toEqual([[], 11]);
@@ -601,15 +602,17 @@ describe('a move that the game refuses says why', () => {
     expect(note(t.el)).toBe('Too late: the game had already moved on.');
   });
 
+  // A right-click opens the card's box, which offers only what the rules allow now: out of turn neither of these.
   it.each<[string, string, string]>([
-    ['a landscape given up', '#my-landscapes .card', 'contextmenu'],
-    ['a card taken back from the ritual zone', '#ritual-zone .card', 'contextmenu'],
-  ])('online, out of turn: %s', async (_, sel, event) => {
+    ['a landscape given up', '#my-landscapes .card', 'sacrifice-landscape'],
+    ['a card taken back from the ritual zone', '#ritual-zone .card', 'ritual-remove'],
+  ])('online, out of turn: %s is not offered', async (_, sel, item) => {
     const t = online({ turn: 'opp', holder: 'opp', me: { field: ['landscape'], zone: ['landscape'] } });
     const before = t.state();
-    q(t.el, sel)!.dispatchEvent(new MouseEvent(event, { bubbles: true, cancelable: true }));
+    q(t.el, sel)!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
     await vi.advanceTimersByTimeAsync(0);
-    expect(note(t.el)).toBe('It is not your turn.');
+    expect(q(t.el, '#card-sheet .card-sheet-desc')).not.toBeNull();
+    expect(q(t.el, `#card-sheet [data-item="${item}"]`)).toBeNull();
     expect(t.state()).toBe(before);
   });
 });
