@@ -8,7 +8,7 @@
 // displayText(), and names inside <bdi>. A dialog lies over everything, the match's chrome too, and
 // keeps every key to itself: on the board, Space passes priority.
 
-import '../styles/admin.css';
+import '../styles/report.css';
 import type { StaffRole } from '../admin/registry';
 import type { Uid } from '../game/actions/types';
 import type { OnlineContext } from '../main';

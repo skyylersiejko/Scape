@@ -1,6 +1,6 @@
 // #/account: a guest makes an account or signs in to one; an account chooses its username, verifies
 // its email and signs out. Everything it does is net/account.ts; this file is only what the player
-// sees. The router (main.ts) loads it when the route opens.
+// sees. It is fetched when its route opens (parts/online.ts).
 //
 // One view at a time, after the account's next step (AccountStep). A view is built once and stays
 // while it applies, so what the player has typed survives everything that happens meanwhile. Signing

@@ -15,20 +15,10 @@ import * as database from 'firebase/database';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { HISTORY_QUERY_MAX, LB_QUERY_MAX, LIMITS, historyPath, leaderboardPath } from '../../src/net/contract';
 import type { FirebaseClient } from '../../src/net/firebase';
-import {
-  BAN_TEXT,
-  banFromRanked,
-  leaderboardOf,
-  liftRankedBan,
-  readBoard,
-  readGames,
-  readGamesPlayed,
-  readRankedBan,
-  topStartsAt,
-  type StaffContext,
-} from '../../src/net/leaderboard';
+import { leaderboardOf, readBoard, topStartsAt } from '../../src/net/leaderboard';
 import { adminPath, modLogPath, rankedBanPath, rbanUpdate } from '../../src/net/social-contract';
 import type { PresenceHandle } from '../../src/net/presence';
+import { BAN_TEXT, banFromRanked, liftRankedBan, readGames, readGamesPlayed, readRankedBan, type StaffContext } from '../../src/net/staff';
 import { testConfig } from '../../tools/config/lib/config.mjs';
 import { buildRulesText } from '../../tools/rules/lib/rules.mjs';
 

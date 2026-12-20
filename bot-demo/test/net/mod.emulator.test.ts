@@ -16,21 +16,7 @@ import * as database from 'firebase/database';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { LIMITS, emailKey, utcDay } from '../../src/net/contract';
 import type { FirebaseClient } from '../../src/net/firebase';
-import {
-  LOG_LIST,
-  MOD_TEXT,
-  MUTES_LIST,
-  REPORTS_LIST,
-  StaffList,
-  closeReport,
-  deleteMessage,
-  fileReport,
-  flipSwitch,
-  mute,
-  unmute,
-  type ModContext,
-  type ReportTarget,
-} from '../../src/net/mod';
+import { MOD_TEXT, deleteMessage, fileReport, mute, unmute, type ModContext, type ReportTarget } from '../../src/net/mod';
 import type { PresenceHandle } from '../../src/net/presence';
 import {
   MUTE_MS,
@@ -42,6 +28,7 @@ import {
   mutePath,
   reportUpdate,
 } from '../../src/net/social-contract';
+import { LOG_LIST, MUTES_LIST, REPORTS_LIST, STAFF_TEXT, StaffList, closeReport, flipSwitch } from '../../src/net/staff';
 import { testConfig } from '../../tools/config/lib/config.mjs';
 import { buildRulesText } from '../../tools/rules/lib/rules.mjs';
 
@@ -270,21 +257,21 @@ describe.skipIf(!DB_HOST)(`moderation on the emulator (${PROJECT_ID})`, { timeou
     it('is closed once, by staff; a player is refused', async () => {
       const filed = { id: rid(1), at: Date.now() - 60_000 };
       await rest(`mod/reports/${filed.id}`, 'PUT', { by: 'ann1', k: 'player', tgt: 'bob1', why: 'cheat', mid: MID, at: filed.at });
-      expect(await closeReport(page('bob1'), filed, 'dismissed')).toEqual({ ok: false, text: MOD_TEXT.closeRefused });
-      expect(await closeReport(page('gus1', 'guest'), filed, 'dismissed')).toEqual({ ok: false, text: MOD_TEXT.closeRefused });
-      expect(await closeReport(page('mod1'), filed, 'acted')).toEqual({ ok: true, text: MOD_TEXT.closed('acted') });
+      expect(await closeReport(page('bob1'), filed, 'dismissed')).toEqual({ ok: false, text: STAFF_TEXT.closeRefused });
+      expect(await closeReport(page('gus1', 'guest'), filed, 'dismissed')).toEqual({ ok: false, text: STAFF_TEXT.closeRefused });
+      expect(await closeReport(page('mod1'), filed, 'acted')).toEqual({ ok: true, text: STAFF_TEXT.closed('acted') });
       expect(await rest(`mod/reports/${filed.id}/done`)).toMatchObject({ by: 'mod1', r: 'acted' });
-      expect(await closeReport(page('boss1'), filed, 'dismissed')).toEqual({ ok: false, text: MOD_TEXT.closedAlready });
+      expect(await closeReport(page('boss1'), filed, 'dismissed')).toEqual({ ok: false, text: STAFF_TEXT.closedAlready });
     });
   });
 
   describe('a switch', () => {
     it('is set by an admin with its log entry; refused for a moderator, a player and a guest', async () => {
       for (const ctx of [page('mod1'), page('ann1'), page('gus1', 'guest')]) {
-        expect([ctx.uid, await flipSwitch(ctx, 'chatRead', 'none')]).toEqual([ctx.uid, { ok: false, text: MOD_TEXT.flipRefused }]);
+        expect([ctx.uid, await flipSwitch(ctx, 'chatRead', 'none')]).toEqual([ctx.uid, { ok: false, text: STAFF_TEXT.flipRefused }]);
       }
       expect(await rest('config/flags/chatRead')).toBe('all');
-      expect(await flipSwitch(page('boss1'), 'chatRead', 'accounts')).toEqual({ ok: true, text: MOD_TEXT.flipped });
+      expect(await flipSwitch(page('boss1'), 'chatRead', 'accounts')).toEqual({ ok: true, text: STAFF_TEXT.flipped });
       expect(await rest('config/flags/chatRead')).toBe('accounts');
       const [entry] = Object.values(await rest('mod/log')) as Array<Record<string, unknown>>;
       expect(entry).toEqual({ by: 'boss1', act: 'flag', tgt: 'chatRead', v: 'accounts', at: entry.at });

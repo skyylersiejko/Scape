@@ -1,16 +1,17 @@
 /* The game's two typefaces ship with it (public/fonts/, SIL Open Font License, the text beside each
    file): nothing is fetched from another site, so a network that doesn't answer can't hold the first
-   paint, and the desktop app shows them offline. */
+   paint, and the desktop app shows them offline. They are the original files, only compressed: their
+   names are reserved, so a file with fewer letters would need a name of its own. */
 @font-face {
   font-family: 'Press Start 2P';
-  src: url('/fonts/press-start-2p/PressStart2P-Regular.ttf') format('truetype');
+  src: url('/fonts/press-start-2p/PressStart2P-Regular.woff2') format('woff2');
   font-weight: 400;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
   font-family: 'Share Tech Mono';
-  src: url('/fonts/share-tech-mono/ShareTechMono-Regular.ttf') format('truetype');
+  src: url('/fonts/share-tech-mono/ShareTechMono-Regular.woff2') format('woff2');
   font-weight: 400;
   font-style: normal;
   font-display: swap;

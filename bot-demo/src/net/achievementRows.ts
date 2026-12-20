@@ -42,7 +42,7 @@ import {
 } from './contract';
 import { cupOf, type PageCup } from './cup';
 import type { FirebaseClient } from './firebase';
-import { gamesOf } from './leaderboard';
+import { gamesOf } from './history';
 import { serverNow } from './serverTime';
 
 /** The player's own numbers that achievements count. */

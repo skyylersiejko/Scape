@@ -3,8 +3,8 @@
 // and the thread with one friend: beside the lists, and on a phone instead of them.
 //
 // Here every friend's presence row is read on its own (FriendStatuses `rows`), and each request
-// this device has sent is followed until it is answered or taken back (freq/{to}/{me}). The router
-// (main.ts) loads this file on demand and needs only the class and its constructor.
+// this device has sent is followed until it is answered or taken back (freq/{to}/{me}). This file is
+// fetched when its route opens (parts/online.ts).
 
 import '../styles/friends.css';
 import type { Uid } from '../game/actions/types';

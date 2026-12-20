@@ -295,8 +295,8 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
       const ownRow = () => ns.rest<{ i?: string }>(presencePath(me.uid));
       expect((await ownRow()).i, 'a picture nobody chose is not stored').toBeUndefined();
       await press(page, '#btn-pf-picture');
-      await press(page, '#pf-picker [data-face-id="e"]');
-      await press(page, '#pf-picker [data-frame-id="5"]');
+      // Another face first: one guest in 42 has e5 from the start, and to choose what one has changes nothing.
+      for (const choice of ['face-id="d"', 'face-id="e"', 'frame-id="5"']) await press(page, `#pf-picker [data-${choice}]`);
       await until('the chosen picture', () => pictures(page), ([card, bar]) => card === 'e5' && bar === 'e5');
       await until('the picture for the others', ownRow, (row) => row.i === 'e5', 15_000);
       await shots(page, 'guest', '#profile-card', { sizes: ALL_SIZES });

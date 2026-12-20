@@ -43,8 +43,8 @@ import {
   type DisputeRow,
 } from '../../net/disputes';
 import { onlineLimits } from '../../net/limits';
-import { nameOf } from '../../net/mod';
 import { timeText } from '../../net/rate';
+import { nameOf } from '../../net/staff';
 import { append, el, type Child } from '../../ui/dom';
 import { askFirst, showNotice } from '../../ui/friend-actions';
 import { displayText, sendableText } from '../../ui/sanitize';

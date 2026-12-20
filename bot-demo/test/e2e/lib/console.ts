@@ -35,17 +35,18 @@ const QUIET_TYPES = new Set(['log', 'debug', 'info', 'dir', 'dirxml', 'table', '
   'startGroup', 'startGroupCollapsed', 'endGroup', 'count', 'timeEnd', 'profile', 'profileEnd']);
 
 /**
- * A card picture that nobody needs any more: its row was drawn again, or the page loaded itself
- * again, before it had come (the one in the tab comes last of all). The browser breaks the request
- * off, and asks again where the picture is needed. One that is missing answers 404, which counts.
+ * A file of the app's own that nobody waits for any more: the page was loaded again while a part of
+ * the app or a card's picture was still on its way, or the picture's row was drawn again. The browser
+ * breaks the request off, and asks again where the file is needed. One that is missing answers 404,
+ * which counts.
  */
-const CARD_PICTURE = /\/cards\/\w+\.png$/;
-const isPictureCutOff = (e: ConsoleEntry): boolean =>
-  e.kind === 'requestfailed' && e.text === 'net::ERR_ABORTED' && CARD_PICTURE.test(e.url ?? '');
+const OWN_FILE = /\/cards\/\w+\.png$|\/bot-demo\/(?:src|assets|node_modules)\//;
+const isCutOff = (e: ConsoleEntry): boolean =>
+  e.kind === 'requestfailed' && e.text === 'net::ERR_ABORTED' && OWN_FILE.test(e.url ?? '');
 
 /** True for entries that fail a test unless an allow rule matches them. */
 export function isProblem(e: ConsoleEntry): boolean {
-  if (isPictureCutOff(e)) return false;
+  if (isCutOff(e)) return false;
   if (e.kind !== 'console') return true;
   return !QUIET_TYPES.has(e.type ?? '');
 }

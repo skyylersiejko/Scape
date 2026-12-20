@@ -17,6 +17,7 @@
 import type { FirebaseApp } from 'firebase/app';
 import type { Auth } from 'firebase/auth';
 import type { Database } from 'firebase/database';
+import { part } from '../parts/part';
 
 export type AppSdk = typeof import('firebase/app');
 export type AuthSdk = typeof import('firebase/auth');
@@ -142,24 +143,19 @@ export function onlineAvailable(): boolean {
 
 // ── Lazy SDK ──────────────────────────────────────────────────────────────────
 
-let sdkPromise: Promise<FirebaseSdk> | null = null;
+const sdk = part(async (): Promise<FirebaseSdk> => {
+  const [app, auth, database] = await Promise.all([import('firebase/app'), import('firebase/auth'), import('firebase/database')]);
+  return { app, auth, database };
+});
 
-function loadSdk(): Promise<FirebaseSdk> {
-  if (!sdkPromise) {
-    sdkPromise = Promise.all([
-      import('firebase/app'),
-      import('firebase/auth'),
-      import('firebase/database'),
-    ]).then(([app, auth, database]) => ({ app, auth, database }));
-    // A failed chunk download must not poison later attempts.
-    sdkPromise.catch(() => { sdkPromise = null; });
-  }
-  return sdkPromise;
+/** Fetches the SDK's files, once. Nothing connects. */
+export function fetchSdk(): Promise<FirebaseSdk> {
+  return sdk.load();
 }
 
-/** True once anything has asked for the SDK in this page. */
+/** True once the SDK is in this page. */
 export function isFirebaseLoaded(): boolean {
-  return sdkPromise !== null;
+  return sdk.here !== null;
 }
 
 export interface CreateClientOptions {
@@ -181,7 +177,7 @@ export async function createFirebaseClient(
   config: OnlineConfig,
   options: CreateClientOptions = {},
 ): Promise<FirebaseClient> {
-  const sdk = await loadSdk();
+  const sdk = await fetchSdk();
   const app = sdk.app.initializeApp(
     { apiKey: config.apiKey, projectId: config.projectId, databaseURL: config.databaseURL },
     options.name,

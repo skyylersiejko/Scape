@@ -8,7 +8,7 @@
 // noShowMs (60 s) or the match is voided, so the countdown starts when the banner first
 // shows for a pairing and moving between screens does not restart it.
 //
-// main.ts mounts it once and puts the element in the page, e.g.
+// parts/online.ts mounts it once and puts the element in the page, e.g.
 //   document.body.append(mountMatchFoundBanner(mm, { navigate, currentRoute }).element);
 // The element carries the `hidden` attribute whenever there is nothing to show.
 

@@ -4,7 +4,7 @@
 // (DEBUG_STORAGE_PREFIX + mid): the match as this device read it, the digests it computed, why it
 // ended, and the browser's name. The file holds that record and nothing else of this device, and
 // nothing is sent anywhere: the button says so.
-import '../../styles/admin-disputes.css';
+import '../../styles/debug-log.css';
 import { DEBUG_STORAGE_PREFIX, type MatchId } from '../../net/contract';
 import { browserStore, type KeyValueStore } from '../../net/store';
 import type { MatchChromeContext, MatchChromeItem, MountedItem } from '../../screens/match/chrome';

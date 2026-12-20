@@ -16,13 +16,16 @@ const ONLINE_LOCK = 'scape-online';
 
 /**
  * What a tab shows: its cover ('elsewhere', 'left', …), '-' for none, '?' while it loads. A page is
- * loaded once the router has put a screen into #app. A tab that has stepped back has drawn its
- * cover by then; one that asks shows none until it is answered, half a second at most.
+ * loaded once the router has put a screen into #app, an online one once it says "Connecting…" no
+ * longer: the online part, which draws the cover, is still on its way until then.
  */
 async function shown(page: Page): Promise<string> {
   return page.evaluate(() => {
-    if (!document.getElementById('app')?.firstElementChild) return '?';
-    return document.getElementById('online-cover')?.dataset.cover || '-';
+    const cover = document.getElementById('online-cover')?.dataset.cover;
+    if (cover) return cover;
+    const loading = !document.getElementById('app')?.firstElementChild
+      || document.getElementById('online-message')?.textContent === 'Connecting…';
+    return loading ? '?' : '-';
   }).catch(() => '?');
 }
 

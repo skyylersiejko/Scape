@@ -17,7 +17,7 @@
 .dz-verdict.is-clean { border-left-color: var(--green); }
 .dz-verdict.is-incomplete, .dz-verdict.is-refused { border-left-color: var(--gold); }
 .dz-headline { font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; color: var(--text); }
-.dz-detail { font-size: 12px; }
+.mod-dim.dz-detail { font-size: 12px; }
 .dz-support { font-size: 13px; }
 .dz-diag { font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
 .dz-diag summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--text); }
@@ -72,10 +72,3 @@
   .dz-players { grid-template-columns: minmax(0, 1fr); }
   .dz-headline { font-size: 14px; }
 }
-
-/* The match screen: "Export debug log" over a no contest (ui/match/ExportDebugLog.ts). */
-.dz-export { max-width: min(480px, calc(100vw - 24px)); }
-.match-notice .dz-export-button { min-height: 44px; font-size: 12px; }
-.dz-export-what { font-size: 11px; color: var(--text-dim); }
-.dz-export-said { font-size: 12px; color: var(--gold); }
-.dz-export-said:empty { display: none; }

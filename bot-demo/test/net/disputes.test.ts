@@ -16,8 +16,9 @@ import {
   reviewDispute,
   ruleMatch,
 } from '../../src/net/disputes';
-import { MOD_TEXT, StaffList, type ModContext } from '../../src/net/mod';
+import { MOD_TEXT, type ModContext } from '../../src/net/mod';
 import { RULING_NOTE_MAX_LEN } from '../../src/net/contract';
+import { StaffList } from '../../src/net/staff';
 import { FakeServer, guest, settle, type FakePage } from './chat-fakes';
 import { DISPUTE_CONFIG, disputesReads, disputesRules, rankedMeta, ratingRow } from './disputes-fakes';
 import { withPush } from './mod-fakes';

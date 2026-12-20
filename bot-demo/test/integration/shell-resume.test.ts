@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// Rejoin in the app shell (main.ts, CONTRACT.md §6.10), with fakes for Firebase, sign-in,
+// Rejoin in the app shell (parts/online.ts, CONTRACT.md §6.10), with fakes for Firebase, sign-in,
 // presence, the matchmaker, the match screen and match-resilience's readers: the lobby mount
 // that signs the guest in goes straight to an unfinished match (resumeActiveMatch); later lobby
 // mounts do not, and offer Return to match while watchActiveMatch reports one. The session starts
@@ -29,6 +29,7 @@ vi.mock('../../src/net/config', async (importOriginal) => ({
 vi.mock('../../src/net/firebase', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/net/firebase')>()),
   onlineAvailable: () => true,
+  fetchSdk: async () => {},
   getFirebase: async () => ({}),
   retainOnline: () => () => {},
 }));
@@ -137,7 +138,7 @@ afterAll(() => {
   setHash('#/');
 });
 
-describe('rejoin (main.ts)', () => {
+describe('rejoin', () => {
   it('the lobby mount that signs the guest in goes to the unfinished match instead', async () => {
     await import('../../src/main');
     await vi.waitFor(() => expect($('#online-match')).not.toBeNull());

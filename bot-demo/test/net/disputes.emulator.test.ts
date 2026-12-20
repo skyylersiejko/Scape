@@ -28,11 +28,12 @@ import {
 } from '../../src/net/disputes';
 import { rankedStakes } from '../../src/net/elo';
 import { resolveOnlineConfig, type OnlineConfig } from '../../src/net/firebase';
-import { MOD_TEXT, StaffList, type ModContext } from '../../src/net/mod';
+import { MOD_TEXT, type ModContext } from '../../src/net/mod';
 import {
   DEBUG_STORAGE_PREFIX, PROTOCOL_VERSION, TEST_LIMITS, actionKey, moveUpdate,
   type MatchNode, type RankedMeta, type RatingRow,
 } from '../../src/net/contract';
+import { StaffList } from '../../src/net/staff';
 import { chooseAction, seededRandom } from '../match/online/driver';
 import { createPlayer, sessionFor, type Player } from '../match/online/emulator';
 import { AUTH_HOST, deleteUsers } from './account-emulator';

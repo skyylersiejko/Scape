@@ -1,7 +1,9 @@
 // A page that is too old for the servers (src/net/version.ts). When it says so: budget.test.ts.
 import { describe, expect, it, vi } from 'vitest';
 import { PROTOCOL_VERSION } from '../../src/net/contract';
-import { UPDATE_TRIED_KEY, isDesktopApp, isOutdated, reloadToUpdate, updateHelp } from '../../src/net/version';
+import {
+  FILES_TRIED_KEY, FILES_TRY_AGAIN_MS, UPDATE_TRIED_KEY, isDesktopApp, isOutdated, reloadForFiles, reloadToUpdate, updateHelp,
+} from '../../src/net/version';
 import { memoryStore } from './fakes';
 
 const NEXT = PROTOCOL_VERSION + 1;
@@ -52,5 +54,34 @@ describe('what the player can do about it', () => {
   it('knows the desktop app by what its preload script sets', () => {
     expect(isDesktopApp({ electronAPI: { platform: 'darwin' } })).toBe(true);
     expect(isDesktopApp({})).toBe(false);
+  });
+});
+
+describe('a file of the app that is gone', () => {
+  const there = async () => true;
+  const gone = async () => false;
+
+  it('loads the page again once: a release has replaced the files', async () => {
+    const [store, reload] = [memoryStore(), vi.fn()];
+    expect(await reloadForFiles(reload, store, there)).toBe(true);
+    expect(await reloadForFiles(reload, store, there)).toBe(false); // it didn't help
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('does so again for a later release', async () => {
+    const [store, reload] = [memoryStore({ [FILES_TRIED_KEY]: String(Date.now() - FILES_TRY_AGAIN_MS - 1) }), vi.fn()];
+    expect(await reloadForFiles(reload, store, there)).toBe(true);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the page without a network, in the desktop app, and where it would forget that it has tried', async () => {
+    const reload = vi.fn();
+    expect(await reloadForFiles(reload, memoryStore(), gone)).toBe(false);
+    expect(await reloadForFiles(reload, null, there)).toBe(false);
+    expect(await reloadForFiles(reload, { getItem: () => null, setItem: () => { throw new Error('full'); } }, there)).toBe(false);
+    vi.stubGlobal('electronAPI', {});
+    expect(await reloadForFiles(reload, memoryStore(), there)).toBe(false);
+    vi.unstubAllGlobals();
+    expect(reload).not.toHaveBeenCalled();
   });
 });

@@ -4,7 +4,7 @@
 //
 // Also the frame of every staff list (Mutes, Log and the Top 100 tab's ranked bans use it too): a
 // staff list is a query that the server ends without a word when the role goes (VERDICT-P1 B4), so
-// the tab follows the role through StaffList (net/mod.ts) and closes, with a sentence, when the role
+// the tab follows the role through StaffList (net/staff.ts) and closes, with a sentence, when the role
 // no longer allows it. The rules decide what is allowed; the role only chooses what is offered. A
 // list that is read a page at a time (Reports, Log) has "Load older" beside its summary, and until
 // it has been read to its end the summary says how many rows it speaks of: "0 open among the newest
@@ -15,19 +15,10 @@
 import '../../styles/admin.css';
 import type { Uid } from '../../game/actions/types';
 import type { FirebaseClient } from '../../net/firebase';
-import {
-  REASON_WORDS,
-  REPORTS_LIST,
-  StaffList,
-  closeReport,
-  nameOf,
-  readLobbyMessage,
-  type ListSource,
-  type OlderReading,
-  type Report,
-} from '../../net/mod';
+import { REASON_WORDS, readLobbyMessage } from '../../net/mod';
 import { timeText } from '../../net/rate';
 import { SANCTION_FOREVER, type ReportKind, type ReportResult } from '../../net/social-contract';
+import { REPORTS_LIST, StaffList, closeReport, nameOf, type ListSource, type OlderReading, type Report } from '../../net/staff';
 import type { MountedItem } from '../../screens/match/chrome';
 import { closeDialogs, openDeleteDialog, openMuteDialog } from '../../ui/ReportDialog';
 import { el, type Child } from '../../ui/dom';

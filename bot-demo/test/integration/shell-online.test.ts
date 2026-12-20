@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
-// The app shell's online wiring (main.ts), with fakes for Firebase, sign-in, presence, the
-// matchmaker and the match screen: one online session per page whose ONE Matchmaker outlives
-// the lobby screen (two for one uid would fight over mm/q/{uid}), the match-found banner
-// mounted once, presence 'lobby' set before the lobby screen and 'match' on the match route,
-// the match route's OnlineMatchScreen built on the session, and the matchmaker disposed only
-// when the page really goes away. OnlineMatchScreen itself: test/screens/online-match.test.ts;
-// resuming an active match after sign-in and Return to match: shell-resume.test.ts.
+// The online part of the app (parts/online.ts) behind the real router, with fakes for Firebase,
+// sign-in, presence, the matchmaker and the match screen: one online session per page whose ONE
+// Matchmaker outlives the lobby screen (two for one uid would fight over mm/q/{uid}), the
+// match-found banner mounted once, presence 'lobby' set before the lobby screen, the match route's
+// OnlineMatchScreen built on the session, and the matchmaker disposed only when the page really
+// goes away. OnlineMatchScreen itself: test/screens/online-match.test.ts; resuming an active match
+// after sign-in and Return to match: shell-resume.test.ts.
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FakeMatchmaker, FakePresence } from '../screens/lobby-fakes';
 import { MID, paired, searching } from '../screens/lobby-fakes';
@@ -29,6 +29,7 @@ vi.mock('../../src/net/config', async (importOriginal) => ({
 vi.mock('../../src/net/firebase', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/net/firebase')>()),
   onlineAvailable: () => true,
+  fetchSdk: async () => {},
   getFirebase: async () => ({}),
   retainOnline: () => {
     fakes.holds += 1;
@@ -50,7 +51,7 @@ vi.mock('../../src/net/budget', async (importOriginal) => {
   };
 });
 // So do the page's account, its Saturday Cup and the resolver of an open ranked result, which the session
-// starts (main.ts): the fake client has no SDK. Their own tests: test/net/account*, test/net/cup*,
+// starts: the fake client has no SDK. Their own tests: test/net/account*, test/net/cup*,
 // test/match/ranked/pending*.
 vi.mock('../../src/net/account', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/net/account')>()),
@@ -138,7 +139,7 @@ afterAll(() => {
   setHash('#/'); // tears down whatever is mounted
 });
 
-describe('the online session (main.ts)', () => {
+describe('the online session', () => {
   it('#/lobby opens one session: LobbyScreen on the matchmaker, the banner on the body', async () => {
     setHash('#/lobby');
     await vi.waitFor(() => expect($('#lobby-screen')).not.toBeNull());

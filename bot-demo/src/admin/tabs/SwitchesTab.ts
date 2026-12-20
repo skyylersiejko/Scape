@@ -1,6 +1,6 @@
 // The staff screen's Switches tab (#/admin, admins only): ranked, posting in the lobby chat, who
 // may read it, and private messages (config/flags, CONTRACT §4.14). Each flip asks first, then
-// writes the switch and its log entry in one update (configFlagUpdate(), through net/mod.ts).
+// writes the switch and its log entry in one update (configFlagUpdate(), through net/staff.ts).
 //
 // chatRead is the emergency lever for the month's download quota: the rules stop every running
 // read of the lobby chat as soon as it changes (SOCIAL.md §6.3, B4). The tab says so beside it.
@@ -11,7 +11,8 @@
 import '../../styles/admin.css';
 import { configOf } from '../../net/config';
 import { CHAT_READ_MODES, type ChatReadMode, type ConfigFlag, type ConfigFlags } from '../../net/contract';
-import { flipSwitch, watchRole, type RoleWatch } from '../../net/mod';
+import { watchRole, type RoleWatch } from '../../net/mod';
+import { flipSwitch } from '../../net/staff';
 import type { MountedItem } from '../../screens/match/chrome';
 import { el } from '../../ui/dom';
 import { askFirst } from '../../ui/friend-actions';

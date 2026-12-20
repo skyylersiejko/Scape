@@ -1,37 +1,37 @@
 {
   "source": {
-    "when": "2026-12-20T14:58:05.283Z",
+    "when": "2026-12-20T16:24:35.326Z",
     "where": "the emulators, production rules and limits, headless Chrome",
     "matches": 3
   },
   "match": {
-    "perPlayer": 54767,
-    "perPlayerPayload": 43984,
+    "perPlayer": 60824,
+    "perPlayerPayload": 48856,
     "wire": {
-      "fixed": 6695,
-      "perAction": 261.7
+      "fixed": 6901,
+      "perAction": 260.1
     },
     "payload": {
-      "fixed": 5231,
-      "perAction": 211
+      "fixed": 4955,
+      "perAction": 211.7
     },
-    "actions": 184,
+    "actions": 207,
     "actionsEach": [
-      174,
-      194,
-      183
+      220,
+      168,
+      234
     ],
-    "turns": 12,
-    "perActionPerPlayer": 298,
-    "stored": 20425,
+    "turns": 14,
+    "perActionPerPlayer": 294,
+    "stored": 22702,
     "storedFit": {
-      "fixed": 2530,
-      "perAction": 97.4
+      "fixed": 1289,
+      "perAction": 103.3
     },
-    "storedPerAction": 104,
+    "storedPerAction": 103,
     "setup": 657,
-    "imagesFirstMatch": 318843,
-    "imagesLater": 17562
+    "imagesFirstMatch": 120067,
+    "imagesLater": 5208
   },
   "list": {
     "perChange": 156,
@@ -63,14 +63,14 @@
   },
   "idlePerHour": 0,
   "page": {
-    "firstVisit": 1248397,
-    "firstVisitGzip": 538755,
-    "firstVisitBrotli": 494695,
-    "scripts": 857876,
-    "scriptsGzip": 271878,
-    "buildJs": 957610,
-    "buildJsGzip": 306573,
-    "cardImages": 1493300
+    "firstVisit": 1029697,
+    "firstVisitGzip": 361821,
+    "firstVisitBrotli": 325158,
+    "scripts": 811969,
+    "scriptsGzip": 258572,
+    "buildJs": 963725,
+    "buildJsGzip": 312169,
+    "cardImages": 1222062
   },
   "ranked": {
     "perPlayer": 2612,
@@ -87,10 +87,10 @@
     "afterWindow": {
       "claimer": 3307,
       "claimerPayload": 2607,
-      "waitedSeconds": 180.028,
+      "waitedSeconds": 180.025,
       "duringWait": 0
     },
-    "start": 7861,
+    "start": 7798,
     "stored": {
       "history": 115,
       "ratings": 120,

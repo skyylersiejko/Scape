@@ -1,6 +1,6 @@
 // The staff screen's Top 100 tab (#/admin, admins only). The board as players see it, and, for one
 // row at a time that an admin opens, what could show farming: the
-// player's last 50 ranked games with two warnings (net/leaderboard.ts), and the ranked ban of SOCIAL.md §4.8
+// player's last 50 ranked games with two warnings (net/staff.ts), and the ranked ban of SOCIAL.md §4.8
 // (until a date with a reason, or lifted again; each with its mod/log entry). The games of a row are
 // read when it is opened, never those of all 100. Above the board stand the bans that run
 // (RankedBans.ts), also those of players who have no row in it.
@@ -12,27 +12,14 @@
 import '../../styles/leaderboard.css';
 import { configOf } from '../../net/config';
 import type { HistoryWhy } from '../../net/contract';
-import {
-  FEW_OPPONENTS,
-  NEW_PLAYER_GAMES,
-  banFromRanked,
-  banRuns,
-  farmingSigns,
-  leaderboardOf,
-  liftRankedBan,
-  readGames,
-  readGamesPlayed,
-  readRankedBan,
-  type Board,
-  type BoardRow,
-  type FarmingSigns,
-  type Game,
-  type Leaderboard,
-  type RankedBan,
-  type StaffResult,
-} from '../../net/leaderboard';
+import type { Game } from '../../net/history';
+import { leaderboardOf, type Board, type BoardRow, type Leaderboard } from '../../net/leaderboard';
 import { timeText } from '../../net/rate';
 import { NOTE_MAX_LEN, SANCTION_FOREVER, adminPath } from '../../net/social-contract';
+import {
+  FEW_OPPONENTS, NEW_PLAYER_GAMES, banFromRanked, banRuns, farmingSigns, liftRankedBan, readGames, readGamesPlayed,
+  readRankedBan, type FarmingSigns, type RankedBan, type StaffResult,
+} from '../../net/staff';
 import type { MountedItem } from '../../screens/match/chrome';
 import { el } from '../../ui/dom';
 import { displayText, sendableText } from '../../ui/sanitize';

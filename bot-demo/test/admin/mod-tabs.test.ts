@@ -14,9 +14,10 @@ import { KIND_WORDS, REPORTS_TEXT, TAB_TEXT, reportsTab } from '../../src/admin/
 import { SWITCHES_TEXT, switchesTab } from '../../src/admin/tabs/SwitchesTab';
 import { accountOf } from '../../src/net/account';
 import { utcDay } from '../../src/net/contract';
-import { MOD_TEXT } from '../../src/net/mod';
+
 import { timeText } from '../../src/net/rate';
 import { LOBBY_HEAD_SEED, MUTE_MS, SANCTION_FOREVER } from '../../src/net/social-contract';
+import { STAFF_TEXT } from '../../src/net/staff';
 import type { MountedItem } from '../../src/screens/match/chrome';
 import { AdminScreen } from '../../src/screens/AdminScreen';
 import { FakeServer, chatConfig, poster, settle, type FakePage } from '../net/chat-fakes';
@@ -191,7 +192,7 @@ describe('Reports', () => {
     press(rowsOf('mod-reports-list')[2], 'Close: acted on');
     await settle(1_000);
     expect(server.value(`mod/reports/${rid(1)}/done`)).toMatchObject({ by: 'mod1', r: 'acted' });
-    expect(seen('#friends-notice')).toBe(MOD_TEXT.closed('acted'));
+    expect(seen('#friends-notice')).toBe(STAFF_TEXT.closed('acted'));
     expect(rowsOf('mod-reports-list').map((row) => row.dataset.id)).toEqual([rid(4), rid(2), rid(3), rid(1)]);
     expect(seen('.mod-closed', rowsOf('mod-reports-list')[3])).toMatch(/^Closed: acted on, by Mod1 mod1, /);
     expect(seen('#mod-reports-summary')).toBe(REPORTS_TEXT.summary(2, 4));
@@ -451,7 +452,7 @@ describe('News', () => {
     expect(server.value('config/news')).toEqual({ n3: { t: 'Double SP this weekend', b: 'Every ranked game gives twice as much.', go: 'leaderboard', from, end, log } });
     expect(entry).toMatchObject({ by: 'boss1', act: 'news', tgt: 'n3', t: 'Double SP this weekend', end });
     expect(server.asked).toHaveLength(1);
-    expect([note(3), state(3), place(3)[0]]).toEqual([MOD_TEXT.newsSaved, NEWS_TAB_TEXT.shown(timeText(end, server.now())), 'Double SP this weekend']);
+    expect([note(3), state(3), place(3)[0]]).toEqual([STAFF_TEXT.newsSaved, NEWS_TAB_TEXT.shown(timeText(end, server.now())), 'Double SP this weekend']);
 
     find<HTMLSelectElement>('#mod-news-n3-go').value = '';
     await save(3);
@@ -484,7 +485,7 @@ describe('News', () => {
     await settle(1_000);
     const { from, end } = server.value('config/news/n1') as Record<string, number>;
     expect([from, end <= server.now()]).toEqual([end, true]);
-    expect([note(1), state(1), seen('#btn-mod-news-n1-take')]).toEqual([MOD_TEXT.newsTaken, NEWS_TAB_TEXT.over(timeText(end, server.now())), null]);
+    expect([note(1), state(1), seen('#btn-mod-news-n1-take')]).toEqual([STAFF_TEXT.newsTaken, NEWS_TAB_TEXT.over(timeText(end, server.now())), null]);
     expect(place(1).slice(0, 3)).toEqual(['The cup begins', 'Three hours, every ranked game counts.', 'cup']);
   });
 
@@ -532,7 +533,7 @@ describe('Switches', () => {
     expect(server.value('config/flags/chatRead')).toBe('none');
     const entries = Object.values(server.value('mod/log')) as Array<Record<string, unknown>>;
     expect(entries).toEqual([expect.objectContaining({ by: 'boss1', act: 'flag', tgt: 'chatRead', v: 'none' })]);
-    expect(seen('#mod-switches-status')).toBe(MOD_TEXT.flipped);
+    expect(seen('#mod-switches-status')).toBe(STAFF_TEXT.flipped);
     expect(seen('#mod-switch-chatRead .mod-switch-now')).toBe('Now: Nobody');
     expect(find('#btn-mod-switch-chatRead-none').getAttribute('aria-pressed')).toBe('true');
 

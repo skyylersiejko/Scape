@@ -1,18 +1,17 @@
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { createServer } from 'vite';
+
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { LIMITS, PROTOCOL_VERSION, activePath, queueEntryPath } from '../../../src/net/contract.ts';
 import { resultsDir } from '../lib/artifacts.ts';
 import { launchChrome } from '../lib/browser.ts';
 import type { AllowRule } from '../lib/console.ts';
-import { BOT_DEMO_DIR, E2E_DIST_DIR, VITE_CONFIG_FILE } from '../lib/paths.ts';
-import { waitForHttpOk } from '../lib/server.ts';
+
 import {
   DB_HOST, Namespace, assertConsole, atRest, lobbyPhase, matchRoute, matchView, openLobby, pageModule, press, projectFromEnv, reopen,
   sleep, startMatch, suiteEnabled, text, until, views, withPlayers, type Player,
 } from '../mp/harness.ts';
-import { isPatched, patchMainPlugin } from './main-patch.ts';
+
 
 /**
  * Reconnecting in real browsers (Phase 1, scenario E10), on the production rules and limits.
@@ -32,9 +31,6 @@ import { isPatched, patchMainPlugin } from './main-patch.ts';
  *    the first tab ends its search at once, while it is still online (it hears of the new tab's
  *    arrival 6 s late here), so nobody is paired with a search that no tab would open.
  * Each state is photographed at 1280x800 and 390x844 into test-results/reconnect/.
- *
- * main.ts gets the page's guard (src/net/budget.ts) from the integrator. Until then this suite
- * serves the app itself, with those lines added (main-patch.ts), one port above E2E_PORT.
  *
  * Needs the emulators. Runs only against its own project, E2E_RECONNECT_PROJECT (default
  * demo-scape-reconnect-e2e), which it clears. From bot-demo/:
@@ -127,40 +123,16 @@ const WATCH_AWAY = `(() => {
 describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`reconnecting in real browsers (${PROJECT}, production rules)`, () => {
   const ns = new Namespace(PROJECT);
   let browser: Browser | undefined;
-  let url = '';
-  let closeServer = async () => {};
+  const url = inject('e2eBaseURL');
 
   beforeAll(async () => {
-    ({ url, close: closeServer } = await appServer(inject('e2eBaseURL')));
     await ns.prepare('production');
     browser = await launchChrome();
   });
   afterAll(async () => {
     await browser?.close();
     await ns.restore();
-    await closeServer();
   });
-
-  /** The app with the page's guard: the run's own server once main.ts has it, else one of ours. */
-  async function appServer(given: string): Promise<{ url: string; close: () => Promise<void> }> {
-    if (isPatched(await (await fetch(`${given}src/main.ts`)).text())) return { url: given, close: async () => {} };
-    const port = Number(process.env.E2E_PORT ?? 5620) + 1;
-    const server = await createServer({
-      root: BOT_DEMO_DIR,
-      configFile: VITE_CONFIG_FILE,
-      mode: 'emulator',
-      cacheDir: join(E2E_DIST_DIR, 'reconnect-vite-cache'),
-      logLevel: 'warn',
-      clearScreen: false,
-      plugins: [patchMainPlugin()],
-      server: { host: '127.0.0.1', port, strictPort: true, hmr: false, watch: null },
-    });
-    await server.listen();
-    const served = `http://127.0.0.1:${port}${server.config.base}`;
-    await waitForHttpOk(served, 60_000);
-    expect(isPatched(await (await fetch(`${served}src/main.ts`)).text())).toBe(true);
-    return { url: served, close: () => server.close() };
-  }
 
   // ── What is on a page ──
 

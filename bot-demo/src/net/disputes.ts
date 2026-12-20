@@ -46,8 +46,9 @@ import {
   type RulingInput,
   type Seats,
 } from './contract';
-import { MOD_TEXT, READ_TIMEOUT_MS, listByTime, type ModContext, type ModResult } from './mod';
+import { MOD_TEXT, READ_TIMEOUT_MS, type ModContext, type ModResult } from './mod';
 import { MODLOG_ROOT } from './social-contract';
+import { listByTime } from './staff';
 
 /** Every sentence of this file that somebody can see. */
 export const DISPUTES_TEXT = {

@@ -9,7 +9,7 @@ import { onlineAvailable } from '../net/firebase';
 import { onlineLimits } from '../net/limits';
 import { pushIdTime } from '../net/pushId';
 import { browserStore, type KeyValueStore } from '../net/store';
-import '../styles/match-status.css';
+import '../styles/match-waiting.css';
 import { clockText } from '../ui/clockText';
 import { el } from '../ui/dom';
 import { landscape } from '../ui/landscape';

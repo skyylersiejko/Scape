@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
-// The routes whose screens are fetched on demand (main.ts: #/account, #/profile, #/leaderboard,
-// #/friends, #/admin), with fakes for Firebase, sign-in, presence, the matchmaker and the
-// screens: each opens its own screen on the page's one session; leaving at any moment, also
+// The online routes whose screens have files of their own (parts/online.ts: #/account, #/profile,
+// #/leaderboard, #/friends, #/admin), with fakes for Firebase, sign-in, presence, the matchmaker and
+// the screens: each opens its own screen on the page's one session; leaving at any moment, also
 // while the connection or the screen's code is on its way, builds nothing and gives the
 // connection hold back; and a screen that fails never takes the router with it. Also what the
-// router hands to the lobby and the match screen: the listed panels and chrome items.
-// Without online config: routes-offline.test.ts.
+// lobby and the match screen are given: the listed panels and chrome items.
+// Without online config: routes-offline.test.ts. A part that can't be fetched: parts.test.ts.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Route, ShellContext } from '../../src/main';
 import { MID, paired, type FakeMatchmaker, type FakePresence } from '../screens/lobby-fakes';
@@ -61,6 +61,7 @@ const { state } = fakes;
 vi.mock('../../src/net/firebase', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/net/firebase')>()),
   onlineAvailable: () => true,
+  fetchSdk: async () => {},
   getFirebase: () => state.connect(),
   retainOnline: () => {
     state.holds += 1;
@@ -70,6 +71,11 @@ vi.mock('../../src/net/firebase', async (importOriginal) => ({
       released = true;
     };
   },
+}));
+// No new version has taken the place of a file that can't be fetched.
+vi.mock('../../src/net/version', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/net/version')>()),
+  reloadForFiles: async () => false,
 }));
 // The page's guard (net/budget.ts) stands aside here: one tab, the right version, nobody idle. Its
 // routes still hold the connection through the mocked retainOnline. Its own tests: test/net/budget*.
@@ -81,8 +87,8 @@ vi.mock('../../src/net/budget', async (importOriginal) => {
   };
 });
 // So do the page's account, its Saturday Cup and the resolver of an open ranked result, which the session
-// starts (main.ts): the fake client has no SDK. Their own tests: test/net/account*, test/net/cup*,
-// test/match/ranked/pending*.
+// starts (parts/online.ts): the fake client has no SDK. Their own tests: test/net/account*,
+// test/net/cup*, test/match/ranked/pending*.
 vi.mock('../../src/net/account', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/net/account')>()),
   accountOf: () => ({ state: { step: 'loading' }, subscribe: () => () => {} }),
@@ -237,6 +243,7 @@ describe('while the page connects', () => {
     state.connect = () => connection.promise;
     setHash('#/account');
     expect(state.holds).toBe(1);
+    await flush();
     setHash('#/');
     expect(state.holds).toBe(0);
     connection.resolve({});

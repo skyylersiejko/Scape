@@ -108,7 +108,7 @@ describe('app shell without emulator config', () => {
     const destroy = vi.spyOn(BotGameScreen.prototype, 'destroy');
     $('#btn-play')!.click();
     expect(location.hash).toBe('#/willow');
-    expect($('.game-screen')).not.toBeNull();
+    await vi.waitFor(() => expect($('.game-screen')).not.toBeNull());
     expect($('.ancient-select-card')).not.toBeNull();
     setHash('#/');
     expect(destroy).toHaveBeenCalledTimes(1);

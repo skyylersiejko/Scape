@@ -5,9 +5,9 @@
 // bans of the Top 100 tab). Nobody can change or delete an entry. The frame, and what happens when
 // the role goes, is ReportsTab.ts's.
 
-import { LOG_LIST, type LogEntry } from '../../net/mod';
 import { timeText } from '../../net/rate';
 import { SANCTION_FOREVER } from '../../net/social-contract';
+import { LOG_LIST, type LogEntry } from '../../net/staff';
 import { el, type Child } from '../../ui/dom';
 import { displayText } from '../../ui/sanitize';
 import type { AdminTab, AdminTabContext } from '../registry';

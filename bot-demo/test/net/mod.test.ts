@@ -1,37 +1,18 @@
-// net/mod.ts on the fake database of chat-fakes.ts, with the rules of mod-fakes.ts: the staff role,
-// staff lists that are cut without a word when the role goes, every staff act with its log entry in
-// the same update, and reports with the stored message as their quote. The real rules are in
-// mod.emulator.test.ts.
+// net/mod.ts and net/staff.ts on the fake database of chat-fakes.ts, with the rules of mod-fakes.ts:
+// the staff role, staff lists that are cut without a word when the role goes, every staff act with
+// its log entry in the same update, and reports with the stored message as their quote. The real
+// rules are in mod.emulator.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { utcDay } from '../../src/net/contract';
 import {
-  LOG_LIST,
-  MOD_TEXT,
-  MUTES_LIST,
-  REPORTS_LIST,
-  StaffList,
-  cantMute,
-  closeReport,
-  deleteMessage,
-  endText,
-  fileReport,
-  flipSwitch,
-  logOf,
-  mute,
-  muteEnd,
-  mutesOf,
-  nameOf,
-  reasonsFor,
-  reportKind,
-  reportMissing,
-  reportsOf,
-  unmute,
-  watchRole,
-  type ModContext,
-  type ReportTarget,
+  MOD_TEXT, cantMute, deleteMessage, endText, fileReport, mute, muteEnd, reasonsFor, reportKind, reportMissing, unmute,
+  watchRole, type ModContext, type ReportTarget,
 } from '../../src/net/mod';
 import { timeText } from '../../src/net/rate';
 import { MUTE_MS, NOTE_MAX_LEN, SANCTION_FOREVER } from '../../src/net/social-contract';
+import {
+  LOG_LIST, MUTES_LIST, REPORTS_LIST, STAFF_TEXT, StaffList, closeReport, flipSwitch, logOf, mutesOf, nameOf, reportsOf,
+} from '../../src/net/staff';
 import { FakeServer, chatConfig, guest, poster, settle, type FakePage } from './chat-fakes';
 import { modReads, modRules, withPush } from './mod-fakes';
 
@@ -452,24 +433,24 @@ describe('closing a report', () => {
     server.put({ 'mod/reports/-Nrep000000000000001': { by: 'ann', k: 'player', tgt: 'bob', why: 'cheat', mid: MID, at: 1 } });
     const mod = ctxOf(staffPage('mod1'));
     const other = ctxOf(staffPage('mod2'));
-    expect(await done(closeReport(mod, { id: '-Nrep000000000000001', at: 1 }, 'dismissed'))).toEqual({ ok: true, text: MOD_TEXT.closed('dismissed') });
+    expect(await done(closeReport(mod, { id: '-Nrep000000000000001', at: 1 }, 'dismissed'))).toEqual({ ok: true, text: STAFF_TEXT.closed('dismissed') });
     expect(server.value('mod/reports/-Nrep000000000000001/done')).toMatchObject({ by: 'mod1', r: 'dismissed' });
-    expect(await done(closeReport(other, { id: '-Nrep000000000000001', at: 1 }, 'acted'))).toEqual({ ok: false, text: MOD_TEXT.closedAlready });
+    expect(await done(closeReport(other, { id: '-Nrep000000000000001', at: 1 }, 'acted'))).toEqual({ ok: false, text: STAFF_TEXT.closedAlready });
     server.put({ 'mod/reports/-Nrep000000000000002': { by: 'ann', k: 'player', tgt: 'bob', why: 'cheat', mid: MID, at: 1 } });
     const ann = ctxOf(poster(server, 'ann', 'Ann'));
-    expect(await done(closeReport(ann, { id: '-Nrep000000000000002', at: 1 }, 'acted'))).toEqual({ ok: false, text: MOD_TEXT.closeRefused });
+    expect(await done(closeReport(ann, { id: '-Nrep000000000000002', at: 1 }, 'acted'))).toEqual({ ok: false, text: STAFF_TEXT.closeRefused });
   });
 });
 
 describe('a switch', () => {
   it('is set by an admin with its log entry, and refused for a mod', async () => {
     const boss = ctxOf(staffPage('boss1', 'admins'));
-    expect(await done(flipSwitch(boss, 'chatRead', 'accounts'))).toEqual({ ok: true, text: MOD_TEXT.flipped });
+    expect(await done(flipSwitch(boss, 'chatRead', 'accounts'))).toEqual({ ok: true, text: STAFF_TEXT.flipped });
     expect(server.value('config/flags/chatRead')).toBe('accounts');
     const [entry] = Object.values(server.value('mod/log')) as Array<Record<string, unknown>>;
     expect(entry).toEqual({ by: 'boss1', act: 'flag', tgt: 'chatRead', v: 'accounts', at: entry.at });
     const mod = ctxOf(staffPage('mod1'));
-    expect(await done(flipSwitch(mod, 'dm', false))).toEqual({ ok: false, text: MOD_TEXT.flipRefused });
+    expect(await done(flipSwitch(mod, 'dm', false))).toEqual({ ok: false, text: STAFF_TEXT.flipRefused });
     expect(server.value('config/flags/dm')).toBe(true);
   });
 });

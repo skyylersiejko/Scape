@@ -1,33 +1,16 @@
-// net/leaderboard.ts without a screen: the board's rows and places, one read a minute per page,
-// a player's games, the two signs of farming, and the ranked ban. On the fake database of
-// chat-fakes.ts; the real rules are in leaderboard.emulator.test.ts.
+// net/leaderboard.ts without a screen: the board's rows and places, one read a minute per page. And what
+// staff see behind a row (net/history.ts, net/staff.ts): a player's games, the two signs of farming, and
+// the ranked ban. On the fake database of chat-fakes.ts; the real rules are in leaderboard.emulator.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HISTORY_QUERY_MAX, LB_QUERY_MAX, type HistoryRow } from '../../src/net/contract';
 import type { FirebaseClient } from '../../src/net/firebase';
+import { gamesOf, type Game } from '../../src/net/history';
+import { BOARD_KEEP_MS, READ_TIMEOUT_MS, leaderboardOf, rankRows, readBoard, topStartsAt, type BoardRow } from '../../src/net/leaderboard';
 import {
-  BANS_LIST,
-  BAN_TEXT,
-  BOARD_KEEP_MS,
-  FEW_OPPONENTS,
-  NEW_PLAYER_GAMES,
-  READ_TIMEOUT_MS,
-  banFromRanked,
-  banRuns,
-  farmingSigns,
-  gamesOf,
-  leaderboardOf,
-  liftRankedBan,
-  rankRows,
-  readBoard,
-  readGames,
-  readGamesPlayed,
-  readRankedBan,
-  topStartsAt,
-  type BoardRow,
-  type Game,
-  type StaffContext,
-} from '../../src/net/leaderboard';
-import { StaffList } from '../../src/net/mod';
+  BANS_LIST, BAN_TEXT, FEW_OPPONENTS, NEW_PLAYER_GAMES, banFromRanked, banRuns, farmingSigns, liftRankedBan, readGames,
+  readGamesPlayed, readRankedBan, type StaffContext,
+} from '../../src/net/staff';
+import { StaffList } from '../../src/net/staff';
 import { NOTE_MAX_LEN, SANCTION_FOREVER } from '../../src/net/social-contract';
 import { productionConfig } from '../../tools/config/lib/config.mjs';
 import { FakeServer, LATENCY_MS, guest, settle, type FakePage } from './chat-fakes';

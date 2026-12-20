@@ -1,0 +1,90 @@
+/* Moderation where players are (net/mod.ts): the dialogs of ui/ReportDialog.ts (a report, a mute,
+   lifting a mute, deleting a lobby message) and the "Report" button after a match. Every class starts
+   with .mod-, so no other screen changes. The staff page's own: admin.css. */
+
+.mod-dialog-layer [hidden], .mod-report-opponent[hidden] { display: none !important; }
+
+/* ── A dialog: over everything, the match's chrome too (its z-index comes from the script) ── */
+
+.mod-dialog-layer {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding:
+    calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right))
+    calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
+  background: #0a0015cc;
+}
+.mod-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(460px, 100%);
+  max-height: 100%;
+  padding: 20px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--bg2);
+  border: 2px solid var(--purple-light);
+  box-shadow: 6px 6px 0 var(--purple-dark), var(--glow-purple);
+}
+.mod-dialog-title { font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; color: var(--text); }
+.mod-dialog-body, .mod-form { display: flex; flex-direction: column; gap: 12px; }
+/* Empty, it takes no room; it stays in the page, or a screen reader would not announce it. */
+.mod-dialog-status { font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; color: var(--gold); }
+.mod-dialog-status:empty { margin-top: -14px; }
+.mod-dialog-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+.mod-dialog button { min-height: 44px; font-size: 12px; }
+
+/* Another player's words, as they were written: as text, in their own direction. */
+.mod-quote {
+  max-height: 9em;
+  padding: 8px 12px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  color: var(--text);
+  background: var(--bg);
+  border-left: 3px solid var(--border-bright);
+}
+.mod-dim { font-size: 13px; line-height: 1.5; color: var(--text-dim); overflow-wrap: anywhere; }
+.mod-gate { display: flex; flex-direction: column; gap: 8px; font-size: 13px; color: var(--text-dim); overflow-wrap: anywhere; }
+.mod-gate button { align-self: flex-start; text-transform: none; letter-spacing: 0; font-size: 13px; }
+
+.mod-choices { display: flex; flex-direction: column; gap: 2px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.mod-choices legend { margin-bottom: 6px; padding: 0; font-size: 13px; color: var(--purple-bright); }
+.mod-choice { display: flex; align-items: center; gap: 10px; min-height: 40px; cursor: pointer; }
+/* style.css makes every input as wide as its box: not a radio. */
+.mod-choice input { flex: none; width: 20px; height: 20px; margin: 0; padding: 0; accent-color: var(--green); }
+.mod-choice input:disabled + span { opacity: 0.5; }
+.mod-field { display: flex; flex-direction: column; gap: 6px; }
+.mod-label { font-size: 13px; line-height: 1.5; color: var(--text-dim); }
+.mod-input { min-height: 44px; font-size: 16px; } /* 16px, or an iPhone zooms in */
+.mod-input:disabled { opacity: 0.5; }
+
+/* ── After a match: "Report <opponent>", under the result's notice (screens/match/chrome.ts, slot result) ── */
+
+.mod-report-opponent {
+  min-height: 36px;
+  padding: 4px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  letter-spacing: 0;
+  text-transform: none;
+  pointer-events: auto;
+  color: var(--text);
+  background: var(--bg2);
+  border: 1px solid var(--border-bright);
+  box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.6);
+}
+.mod-report-opponent:hover { transform: none; }
+
+/* Touch: the size of a fingertip. */
+@media (pointer: coarse) {
+  .mod-report-opponent, .mod-choice { min-height: 44px; }
+}

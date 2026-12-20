@@ -50,6 +50,37 @@ export function reloadToUpdate(engine: number, reload: () => void, store = tabSt
   reload();
 }
 
+/** In sessionStorage: when this tab was loaded again for a file that was gone. */
+export const FILES_TRIED_KEY = 'scape.files-tried';
+/** It isn't loaded again before that: then something else is wrong. */
+export const FILES_TRY_AGAIN_MS = 60_000;
+
+/**
+ * A file of the app couldn't be fetched. If the page itself can, a release has replaced the files that
+ * this tab knows: loads the page again and answers true.
+ */
+export async function reloadForFiles(reload = () => location.reload(), store = tabStore(), canReload = pageIsThere): Promise<boolean> {
+  if (isDesktopApp() || !store || Date.now() - Number(store.getItem(FILES_TRIED_KEY)) < FILES_TRY_AGAIN_MS) return false;
+  if (!(await canReload())) return false;
+  try {
+    store.setItem(FILES_TRIED_KEY, String(Date.now()));
+  } catch {
+    return false; // not remembered, it could go on for ever
+  }
+  reload();
+  return true;
+}
+
+/** Loading the page again without a network would leave the player with nothing, not even Willow. */
+export async function pageIsThere(): Promise<boolean> {
+  if (location.protocol === 'file:') return true; // the desktop app
+  try {
+    return (await fetch(location.href, { method: 'HEAD', cache: 'no-store' })).ok;
+  } catch {
+    return false;
+  }
+}
+
 /** electron/preload.cjs is the only one that sets this. */
 export function isDesktopApp(page: object = globalThis): boolean {
   return 'electronAPI' in page;

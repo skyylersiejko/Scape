@@ -1,7 +1,7 @@
 // #/admin, the staff screen: the tabs of admin/registry.ts that the player's role gets, one
 // open at a time. Everyone else reads that nothing is available here, and so does staff while
-// no tab exists; with no tabs the role is not even read. The router (main.ts) loads this file,
-// and with it the tabs, on demand.
+// no tab exists; with no tabs the role is not even read. This file, and with it the tabs, is fetched
+// when its route opens (parts/online.ts).
 
 import { readStaffRole, tabsFor, type AdminTab, type AdminTabContext, type StaffRole } from '../admin/registry';
 import * as tabItems from '../admin/tab-items';

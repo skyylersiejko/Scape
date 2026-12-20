@@ -15,7 +15,7 @@
 // which the one that had the focus gets it back.
 //
 // The list is a query that the server ends without a word when the admin role goes (VERDICT-P1 B4):
-// the tab follows the role through StaffList (net/mod.ts) and closes, with a sentence, when it
+// the tab follows the role through StaffList (net/staff.ts) and closes, with a sentence, when it
 // goes, the replay of a match included. The rules decide what is allowed; the role only chooses
 // what is offered. Names are players' words: text only, inside <bdi>.
 
@@ -24,7 +24,7 @@ import '../../styles/admin-disputes.css';
 import type { Uid } from '../../game/actions/types';
 import { isMatchId, type MatchId } from '../../net/contract';
 import { DISPUTES_LIST, disputersOf, readWaiting, type DisputeRow, type WaitingRead } from '../../net/disputes';
-import { StaffList, type OlderReading } from '../../net/mod';
+import { StaffList, type OlderReading } from '../../net/staff';
 import type { MountedItem } from '../../screens/match/chrome';
 import { append, el } from '../../ui/dom';
 import type { AdminTab, AdminTabContext } from '../registry';

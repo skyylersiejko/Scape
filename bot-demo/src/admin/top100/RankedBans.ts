@@ -1,11 +1,11 @@
 // The ranked bans that run, above the board of the Top 100 tab (#/admin, admins only), newest
 // first, each with its end, its reason and "Lift". Only this list shows the ban of a player who has
 // no row on the board. A ban that ends while the tab is open leaves the list then. The frame is
-// tabs/ReportsTab.ts's, as for the mutes; what lifting writes is net/leaderboard.ts's.
+// tabs/ReportsTab.ts's, as for the mutes; what lifting writes is net/staff.ts's.
 
-import { BANS_LIST, liftRankedBan, type PlayerBan } from '../../net/leaderboard';
 import { timeText } from '../../net/rate';
 import { NOTE_MAX_LEN, SANCTION_FOREVER } from '../../net/social-contract';
+import { BANS_LIST, liftRankedBan, type PlayerBan } from '../../net/staff';
 import type { MountedItem } from '../../screens/match/chrome';
 import { el } from '../../ui/dom';
 import { showNotice } from '../../ui/friend-actions';

@@ -1,6 +1,6 @@
 // The page's place on the servers. The free plan has room for 100 connections, so a page
 // that nobody uses gives its own back, a browser has one online tab (tabLock.ts), and a page that
-// gets no connection says so. main.ts asks here instead of taking the connection itself:
+// gets no connection says so. parts/online.ts asks here instead of taking the connection itself:
 //
 //   const online = createOnlinePage({ navigate: navigateTo });   // one per page
 //   const release = online.hold();       // an online route opens; release() when it closes
@@ -21,7 +21,7 @@ import { configOf } from './config';
 import { isConnectionReleased, onlineHolds, retainOnline, type FirebaseClient } from './firebase';
 import { ownPresence } from './presence';
 import { createTabGuard, type TabGuard } from './tabLock';
-import { isOutdated, reloadToUpdate, updateHelp } from './version';
+import { isOutdated, pageIsThere, reloadToUpdate, updateHelp } from './version';
 
 /** With nothing pressed for this long, the connection is given back. */
 export const IDLE_MS = 10 * 60_000;
@@ -72,7 +72,7 @@ export function onResting(listener: (resting: boolean) => void): () => void {
 
 // ── The page ──────────────────────────────────────────────────────────────────
 
-/** What main.ts passes once the page has signed in. */
+/** What the page passes once it has signed in. */
 export interface SignedIn {
   readonly client: FirebaseClient;
   readonly uid: string;
@@ -369,15 +369,6 @@ export function createOnlinePage(options: OnlinePageOptions): OnlinePage {
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/** Loading the page again without a network would leave the player with nothing, not even Willow. */
-async function pageIsThere(): Promise<boolean> {
-  if (location.protocol === 'file:') return true; // the desktop app
-  try {
-    return (await fetch(location.href, { method: 'HEAD', cache: 'no-store' })).ok;
-  } catch {
-    return false;
-  }
-}
 
 // ── The cover ─────────────────────────────────────────────────────────────────
 

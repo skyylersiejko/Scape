@@ -1,7 +1,7 @@
 // The staff screen's News tab (#/admin, admins only): what the lobby's banner says (config/news,
 // CONTRACT.md §4.14). There are five places. Each holds one piece of plain text with a start and an
 // end, and may have a button to a place inside the game. A write replaces the place and adds its
-// log entry in one update (net/mod.ts, writeNews); nothing is deleted, so taking a piece down is
+// log entry in one update (net/staff.ts, writeNews); nothing is deleted, so taking a piece down is
 // writing it with an end that has come.
 //
 // A form is filled when its own place changes, and at no other time: what is typed stays when
@@ -10,9 +10,10 @@
 import '../../styles/admin.css';
 import { configOf } from '../../net/config';
 import { NEWS_PLACES, NEWS_SLOTS, NEWS_TEXT_MAX, NEWS_TITLE_MAX, type NewsPlace, type NewsRow, type NewsSlot } from '../../net/contract';
-import { watchRole, writeNews, type RoleWatch } from '../../net/mod';
+import { watchRole, type RoleWatch } from '../../net/mod';
 import { NEWS_GO, type NewsItem } from '../../net/news';
 import { timeText } from '../../net/rate';
+import { writeNews } from '../../net/staff';
 import type { MountedItem } from '../../screens/match/chrome';
 import { el } from '../../ui/dom';
 import { sendableText } from '../../ui/sanitize';

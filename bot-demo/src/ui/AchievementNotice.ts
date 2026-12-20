@@ -1,10 +1,10 @@
-// "Achievement unlocked", over whatever screen is open. One for the whole page, mounted at its start:
-// it hears of everything new in this browser's record (net/achievements.ts). It only tells: it lets
-// clicks through to what lies under it and goes by itself. What comes at the same time is told
-// together, and what comes while one is on screen, together after it.
+// "Achievement unlocked", over whatever screen is open. One for the whole page: it hears of everything
+// new in this browser's record (net/achievements.ts). It only tells: it lets clicks through to what
+// lies under it and goes by itself. What comes at the same time is told together, and what comes
+// while one is on screen, together after it.
 
 import '../styles/achievements.css';
-import type { Achievements } from '../net/achievements';
+import { achievementsOfPage, type Achievements } from '../net/achievements';
 import { unlockedBy, type Achievement } from './achievements';
 import { el } from './dom';
 import { emblem } from './emblem';
@@ -29,6 +29,15 @@ function notice(unlocked: readonly Achievement[]): HTMLElement {
     el('div', { class: 'ach-text' },
       el('p', { class: 'ach-notice-title' }, NOTICE_TEXT.title(unlocked.length)),
       el('p', null, unlocked.length === 1 ? `${names}: ${unlocked[0].how}` : names)));
+}
+
+let shown = false;
+
+/** For the page's own record, from the first time on that a part is here in which something can be unlocked. */
+export function showAchievements(): void {
+  if (shown) return;
+  shown = true;
+  mountAchievementNotice(achievementsOfPage());
 }
 
 /** Puts the notices of `achievements` onto the page. Returns their end. */

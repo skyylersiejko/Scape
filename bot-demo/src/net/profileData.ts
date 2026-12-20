@@ -32,7 +32,8 @@ import {
   type PresenceStatus,
 } from './contract';
 import type { FirebaseClient } from './firebase';
-import { gamesOf, type Game } from './leaderboard';
+import { gamesOf, type Game } from './history';
+import { childrenOf } from './rows';
 
 /** The games a profile shows: the newest ones, by the server's time. */
 export const PROFILE_GAMES = 20;
@@ -126,15 +127,6 @@ export function seenOf(raw: unknown): Seen | null {
     status: (PRESENCE_STATUSES as readonly unknown[]).includes(st) ? (st as PresenceStatus) : null,
     picture: isPicture(i) ? i : null,
   };
-}
-
-/** The children of a snapshot in the server's order, keys included. */
-function childrenOf(snap: { forEach(action: (child: { key: string | null; val(): unknown }) => boolean | void): boolean }): Array<[string, unknown]> {
-  const out: Array<[string, unknown]> = [];
-  snap.forEach((child) => {
-    if (child.key !== null) out.push([child.key, child.val()]);
-  });
-  return out;
 }
 
 /** Rejects after `ms` if `promise` hasn't settled by then. */

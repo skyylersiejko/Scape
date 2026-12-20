@@ -25,7 +25,7 @@ import { accountOf, watchMissing, type Account } from '../net/account';
 import { achievementsOfPage } from '../net/achievements';
 import { configOf } from '../net/config';
 import type { HistoryWhy, PresenceStatus } from '../net/contract';
-import type { Game } from '../net/leaderboard';
+import type { Game } from '../net/history';
 import { reportMissing } from '../net/mod';
 import { profilesOf, type ProfileData, type ProfileRating, type Profiles, type Seen } from '../net/profileData';
 import { shopOf } from '../net/shop';
