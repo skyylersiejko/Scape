@@ -1,5 +1,6 @@
 /* The start screen, when a match is waiting: the note first, the screen below it. */
 .match-waiting-page { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+.match-waiting-page > .start-screen { flex: 1; height: auto; }
 .match-waiting {
   position: relative; /* over the start screen's landscape, which fills the whole window */
   z-index: 1;

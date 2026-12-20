@@ -165,7 +165,7 @@ const overlays = (el: HTMLElement) => [...el.querySelectorAll<HTMLElement>('.ove
 /** The match is over with a winner: its overlay alone, saying who won, with Return to Lobby; no toast either. */
 function expectOnlyWin(el: HTMLElement, won: boolean): void {
   expect(overlays(el)).toEqual(['win-overlay']);
-  expect(q(el, '#win-overlay .modal-title')!.textContent).toContain(won ? 'VICTORY' : 'DEFEAT');
+  expect(q(el, '#win-overlay .dialog-title')!.textContent).toContain(won ? 'VICTORY' : 'DEFEAT');
   expect(q(el, '#win-overlay #btn-back-lobby')).not.toBeNull();
   expect(el.querySelectorAll('.ritual-toast')).toHaveLength(0);
 }

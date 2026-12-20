@@ -408,8 +408,8 @@ describe.skipIf(!ENABLED)(`lobby to match in two browsers (${PROJECT}, productio
       // the claim; each session then clears its active lock, sets st back to 'lobby' and lets go
       // of its connection hold.
       await concede(firstPage);
-      await until('defeat for the conceder', () => text(firstPage, '#win-overlay .modal-title'), (t) => t.includes('DEFEAT'));
-      await until('victory for the other', () => text(secondPage, '#win-overlay .modal-title'), (t) => t.includes('VICTORY'));
+      await until('defeat for the conceder', () => text(firstPage, '#win-overlay .dialog-title'), (t) => t.includes('DEFEAT'));
+      await until('victory for the other', () => text(secondPage, '#win-overlay .dialog-title'), (t) => t.includes('VICTORY'));
       expect(await rest(`matches/${mid}/result/claim`)).toMatchObject({ w: second, why: 'concede', by: first });
       for (const [page, who, player] of players) {
         await until(`${who} lock cleared`, () => rest(`active/${player.uid}`), (lock) => lock === null);

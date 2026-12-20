@@ -7,6 +7,7 @@ import { browserStore } from './net/store';
 import { reloadForFiles } from './net/version';
 import { PartMissing, part } from './parts/part';
 import { StartScreen } from './screens/StartScreen';
+import { el } from './ui/dom';
 
 // ── App shell: hash router ────────────────────────────────────────────────────
 //
@@ -294,60 +295,14 @@ function connectErrorText(error: unknown): string {
 
 // ── Message screen ────────────────────────────────────────────────────────────
 
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  props: { id?: string; className?: string; style?: string; text?: string } = {},
-  ...children: Node[]
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (props.id) node.id = props.id;
-  if (props.className) node.className = props.className;
-  if (props.style) node.setAttribute('style', props.style);
-  if (props.text !== undefined) node.textContent = props.text;
-  node.append(...children);
-  return node;
-}
-
-function button(id: string, label: string, onClick: () => void): HTMLButtonElement {
-  const b = el('button', { id, text: label });
-  b.addEventListener('click', onClick);
-  return b;
-}
-
-function panelPage(...children: Node[]): HTMLElement {
-  return el(
-    'div',
-    { style: 'display:flex;align-items:center;justify-content:center;height:100vh;background:rgba(51, 0, 51);' },
-    el(
-      'div',
-      {
-        className: 'pixel-box',
-        style: 'display:flex;flex-direction:column;align-items:center;gap:16px;padding:32px 40px;min-width:min(420px,90vw);text-align:center;',
-      },
-      ...children,
-    ),
-  );
-}
-
-class MessageScreen implements AppScreen {
-  private readonly root: HTMLElement;
-
-  constructor(title: string, text: string, onBack: () => void) {
-    this.root = panelPage(
-      el('h1', { id: 'online-title', text: title }),
-      el('p', { id: 'online-message', text }),
-      button('btn-online-back', 'Back', onBack),
-    );
-  }
-
-  getElement(): HTMLElement {
-    return this.root;
-  }
-
-  destroy(): void {}
-}
-
-const message = (title: string, text: string) => () => new MessageScreen(title, text, goStart);
+const message = (title: string, text: string) => (): AppScreen => {
+  const root = el('div', { class: 'message-screen' },
+    el('div', { class: 'pixel-box' },
+      el('h1', { attrs: { id: 'online-title' } }, title),
+      el('p', { attrs: { id: 'online-message' } }, text),
+      el('button', { attrs: { id: 'btn-online-back', type: 'button' }, on: { click: goStart } }, 'Back')));
+  return { getElement: () => root, destroy() {} };
+};
 
 // ── Boot ──────────────────────────────────────────────────────────────────────
 

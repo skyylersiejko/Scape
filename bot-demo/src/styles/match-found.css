@@ -1,0 +1,31 @@
+/* "Opponent found" (screens/MatchFoundBanner.ts): fixed, over any screen but the lobby and the match. */
+
+.match-found-banner {
+  position: fixed;
+  top: calc(12px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10000;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px 14px;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  padding: 10px 14px;
+  background: var(--bg2);
+  border: 2px solid var(--green);
+  box-shadow: 3px 3px 0 var(--green-dark), var(--glow-green);
+  color: var(--text);
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 14px;
+  line-height: 1.4;
+  text-align: center;
+}
+.match-found-banner[hidden] { display: none; }
+.match-found-name { color: var(--gold); overflow-wrap: anywhere; }
+.match-found-seconds { color: var(--green); font-variant-numeric: tabular-nums; }
+.match-found-stakes { color: var(--gold); }
+.match-found-stakes[hidden] { display: none; }
+.match-found-banner .match-found-join { flex-shrink: 0; font-size: 12px; padding: 6px 14px; }

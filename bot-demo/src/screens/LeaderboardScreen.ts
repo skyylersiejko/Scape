@@ -6,11 +6,12 @@
 // because nobody can know it. Names are other players' text: text nodes only, inside <bdi>.
 
 import '../styles/leaderboard.css';
+import '../styles/page.css';
 import type { AppScreen, ShellContext } from '../main';
 import { configOf } from '../net/config';
 import { leaderboardOf, topStartsAt, type Board, type BoardRow, type Leaderboard } from '../net/leaderboard';
 import { timeText } from '../net/rate';
-import { el } from '../ui/dom';
+import { el, routeClick } from '../ui/dom';
 import { displayText } from '../ui/sanitize';
 import { titleOf } from '../ui/titles';
 
@@ -62,8 +63,8 @@ export class LeaderboardScreen implements AppScreen {
 
   constructor(private readonly ctx: ShellContext) {
     this.board = leaderboardOf(ctx.client);
-    this.root = el('div', { class: 'lb-screen', attrs: { id: 'leaderboard-screen' } },
-      el('main', { class: 'lb-card', attrs: { 'aria-labelledby': 'lb-title' } },
+    this.root = el('div', { class: 'page lb-screen', attrs: { id: 'leaderboard-screen' } },
+      el('main', { class: 'page-card lb-card', attrs: { 'aria-labelledby': 'lb-title' } },
         el('header', { class: 'lb-head' },
           el('h1', { class: 'lb-title', attrs: { id: 'lb-title' } }, LB_TEXT.title),
           this.season),
@@ -128,13 +129,7 @@ export class LeaderboardScreen implements AppScreen {
     const name = el('a', {
       class: 'lb-name',
       attrs: { href: `#/profile/${row.uid}` },
-      on: {
-        click: (event) => {
-          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; // a new tab or window
-          event.preventDefault();
-          this.ctx.navigate({ name: 'profile', uid: row.uid });
-        },
-      },
+      on: { click: (event) => routeClick(event, () => this.ctx.navigate({ name: 'profile', uid: row.uid })) },
     }, el('bdi', { attrs: { 'data-name-of': row.uid } }, displayText(row.name)));
     return el('tr', { class: ['lb-row', me && 'is-me'], attrs: { 'data-uid': row.uid, 'aria-current': me ? 'true' : null } },
       el('td', { class: 'lb-place' }, row.place),

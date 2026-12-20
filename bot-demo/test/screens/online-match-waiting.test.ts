@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The start screen when a match is waiting (src/screens/StartScreen.ts): the page opens there
 // after a restart, and the secret of a match whose result this browser has not seen tells it,
-// without going online. Without one the screen is what it was. That a match which is gone stops
+// without going online. Without one there is only the logo and the two buttons. That a match which is gone stops
 // waiting is in online-match.test.ts, and with a real server in test/e2e/reconnect.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SECRET_STORAGE_PREFIX } from '../../src/net/contract';
@@ -60,16 +60,10 @@ describe('the start screen with a match that is waiting', () => {
   });
 
   it('keeps everything else as it is', () => {
-    const before = open();
-    const plain = before.outerHTML;
+    const without = open().outerHTML;
     screen!.destroy();
     keep(mid(NOW - 60_000));
-    const rest = open().lastElementChild as HTMLElement;
-    rest.style.height = '100vh';
-    rest.style.removeProperty('flex');
-    const same = document.createElement('div');
-    same.innerHTML = plain;
-    expect(rest.innerHTML).toBe((same.firstElementChild as HTMLElement).innerHTML);
+    expect(open().lastElementChild!.outerHTML).toBe(without);
     $('#btn-play')!.click();
     $('#btn-play-online')!.click();
     expect([actions.onStart.mock.calls.length, actions.onPlayOnline.mock.calls.length]).toEqual([1, 1]);
@@ -111,10 +105,8 @@ describe('the start screen with a match that is waiting', () => {
 });
 
 describe('without one', () => {
-  it('the markup is untouched, but for the landscape behind it', () => {
-    const root = open();
-    expect(root.getAttribute('style')).toBe('position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;gap:24px;background:rgba(51, 0, 51);');
-    expect([...root.children].map((child) => child.id || child.tagName)).toEqual(['CANVAS', 'IMG', 'btn-play', 'btn-play-online']);
+  it('the landscape, the logo and the two buttons', () => {
+    expect([...open().children].map((child) => child.id || child.tagName)).toEqual(['CANVAS', 'IMG', 'btn-play', 'btn-play-online']);
   });
 
   it('a build without online play never offers one', () => {

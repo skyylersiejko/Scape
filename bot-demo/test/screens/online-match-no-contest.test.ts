@@ -94,7 +94,7 @@ function pickedFor(me: string): GameState {
 function view(root: HTMLElement) {
   return {
     picker: root.querySelector('.ancient-selection-screen') !== null,
-    noContest: root.querySelector('#no-contest-overlay .modal-title')?.textContent?.trim() ?? null,
+    noContest: root.querySelector('#no-contest-overlay .dialog-title')?.textContent?.trim() ?? null,
     why: root.querySelector('#no-contest-overlay p')?.textContent?.trim() ?? null,
     lobbyButtons: root.querySelectorAll('#btn-back-lobby').length,
     session: root.dataset.session ?? null,

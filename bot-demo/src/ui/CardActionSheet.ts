@@ -18,6 +18,7 @@ import type { CardInstance } from '../types';
 import type { GameAction } from '../game/actions/types';
 import { CARD_DEFS } from '../game/constants';
 import { esc } from './escape';
+import '../styles/dialogs.css';
 import '../styles/mobile.css';
 
 // ── The question ─────────────────────────────────────────────────────────────────────────────
@@ -48,11 +49,11 @@ const QUESTION_IDS = {
 export function questionHtml(q: GameQuestion): string {
   return `
     <div class="overlay game-question-overlay" id="${QUESTION_IDS.overlay}">
-      <div class="modal game-question" role="alertdialog" aria-modal="true"
+      <div class="dialog is-message" role="alertdialog" aria-modal="true"
         aria-labelledby="game-question-title" aria-describedby="game-question-body">
-        <div class="modal-title game-question-title" id="game-question-title">${esc(q.title)}</div>
-        <p class="game-question-body" id="game-question-body">${esc(q.body)}</p>
-        <div class="game-question-actions">
+        <div class="dialog-title" id="game-question-title">${esc(q.title)}</div>
+        <div class="dialog-body"><p class="dialog-text" id="game-question-body">${esc(q.body)}</p></div>
+        <div class="dialog-foot">
           <button type="button" id="${QUESTION_IDS.cancel}">${esc(q.cancel ?? 'Cancel')}</button>
           <button type="button" id="${QUESTION_IDS.confirm}" class="btn-danger">${esc(q.confirm)}</button>
         </div>

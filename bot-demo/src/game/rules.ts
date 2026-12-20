@@ -4,6 +4,9 @@ import type { CardInstance, GameState, PlayerGameState } from '../types';
 import type { Uid } from './actions/types';
 import { CARD_DEFS, MAX_LANDSCAPES_PER_TURN_HARD_CAP } from './constants';
 
+export const isBeing = (card: CardInstance): boolean => CARD_DEFS[card.defId]?.type === 'being';
+export const isLandscape = (card: CardInstance): boolean => CARD_DEFS[card.defId]?.type === 'landscape';
+
 /** A being's power, as it stands on the card: damage doesn't weaken it. */
 export const powerOf = (card: CardInstance): number => CARD_DEFS[card.defId]?.power ?? 0;
 
@@ -15,20 +18,17 @@ export const inPlay = (ps: PlayerGameState): CardInstance[] =>
   [...ps.battlefield, ...ps.ritualZone.filter(c => CARD_DEFS[c.defId]?.type !== 'spell')];
 
 /** Whether `card`, in play, may attack: a being that stands, also in the turn it came. */
-export const canAttack = (card: CardInstance): boolean => CARD_DEFS[card.defId]?.type === 'being' && !card.exhausted;
+export const canAttack = (card: CardInstance): boolean => isBeing(card) && !card.exhausted;
 
 /** Whether `blocker` may block `attacker`: a being that stands, and only a flyer reaches a flyer. */
 export const canBlock = (blocker: CardInstance, attacker: CardInstance): boolean =>
   canAttack(blocker) && (!!CARD_DEFS[blocker.defId]?.isFlyer || !CARD_DEFS[attacker.defId]?.isFlyer);
 
-const standing = (ps: PlayerGameState, type: 'being' | 'landscape'): CardInstance[] =>
-  ps.battlefield.filter(c => CARD_DEFS[c.defId]?.type === type && !c.exhausted);
-
 /** The beings that can block. Which attacker each may block, `canBlock` says. */
-export const standingBeings = (ps: PlayerGameState): CardInstance[] => standing(ps, 'being');
+export const standingBeings = (ps: PlayerGameState): CardInstance[] => ps.battlefield.filter(c => isBeing(c) && !c.exhausted);
 
 /** The landscapes that can still be exhausted to pay for a being. */
-export const standingLandscapes = (ps: PlayerGameState): CardInstance[] => standing(ps, 'landscape');
+export const standingLandscapes = (ps: PlayerGameState): CardInstance[] => ps.battlefield.filter(c => isLandscape(c) && !c.exhausted);
 
 /**
  * What it costs the player of `ps` to play `card`, and what they have for it: Will-Power for a
@@ -59,7 +59,7 @@ export const damageOf = (defId: string): number => DAMAGE[defId] ?? 0;
 export const damagePrevented = (state: GameState): boolean => state.mistTurn === state.turnNumber;
 
 /** What a card in play is worth when it is given up to study a spell, which has to come to the spell's cost: a being its power, a landscape 1. */
-export const studyWorth = (card: CardInstance): number => (CARD_DEFS[card.defId]?.type === 'landscape' ? 1 : powerOf(card));
+export const studyWorth = (card: CardInstance): number => (isLandscape(card) ? 1 : powerOf(card));
 
 /** The damage that studying `spell` does to its player, at once: twice its cost. */
 export const studyDamage = (state: GameState, spell: CardInstance): number =>

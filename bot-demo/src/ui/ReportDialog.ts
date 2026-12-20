@@ -73,6 +73,11 @@ interface Dialog {
   /** Replaces what the dialog shows under its title. */
   fill(...children: Child[]): void;
   close(): void;
+  /**
+   * What the dialog is for has been tried. Done: it closes, a notice says so, and the answer is true.
+   * Otherwise it says why, and the player can try again.
+   */
+  finish(result: ModResult): boolean;
 }
 
 /** Keys that the game would hear on `document`. */
@@ -81,11 +86,11 @@ const KEY_EVENTS = ['keydown', 'keyup'] as const;
 const opened = new Map<string, () => void>();
 
 /**
- * A dialog over everything. Escape, Cancel or a press beside it closes it, and `onClose` hears of
- * it. While it is open no key reaches anything behind it; Tab goes round its own controls. Focus
- * goes back where it was.
+ * A dialog over everything. Escape, Cancel or a press beside it closes it. `onClose` hears how it
+ * ended: with what finish() was told, or with null when the player went back. While it is open no
+ * key reaches anything behind it; Tab goes round its own controls. Focus goes back where it was.
  */
-function openDialog(id: string, title: Child, onClose: () => void): Dialog {
+function openDialog(id: string, title: Child, onClose: (result: ModResult | null) => void): Dialog {
   opened.get(id)?.(); // one of a kind at a time
   const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const body = el('div', { class: 'mod-dialog-body' });
@@ -98,6 +103,7 @@ function openDialog(id: string, title: Child, onClose: () => void): Dialog {
     on: { click: (event) => { if (event.target === layer) close(); } },
   }, box);
   let open = true;
+  let done: ModResult | null = null;
 
   /** What Tab goes through: every control that can be used, a group of radios once (its chosen one). */
   const stops = (): HTMLElement[] => {
@@ -130,7 +136,7 @@ function openDialog(id: string, title: Child, onClose: () => void): Dialog {
     for (const type of KEY_EVENTS) window.removeEventListener(type, keys, true);
     layer.remove();
     if (before?.isConnected) before.focus();
-    onClose();
+    onClose(done);
   }
   for (const type of KEY_EVENTS) window.addEventListener(type, keys, true);
   document.body.append(layer);
@@ -143,6 +149,16 @@ function openDialog(id: string, title: Child, onClose: () => void): Dialog {
       append(body, children);
     },
     close,
+    finish(result) {
+      if (!result.ok) {
+        status.textContent = result.text;
+        return false;
+      }
+      done = result;
+      close();
+      showNotice(result.text);
+      return true;
+    },
   };
 }
 
@@ -195,12 +211,11 @@ export function openReportDialog(ctx: OnlineContext, target: ReportTarget, optio
     let missing: Missing | null = LOADING;
     let why: ReportWhy | null = null;
     let sending = false;
-    let finished = false;
     let off: (() => void) | null = null;
     const id = 'mod-report-dialog';
-    const dialog = openDialog(id, ['Report ', nameNode(target.name, 'your opponent')], () => {
+    const dialog = openDialog(id, ['Report ', nameNode(target.name, 'your opponent')], (result) => {
       off?.();
-      if (!finished) resolve(null);
+      resolve(result);
     });
     const note = field('mod-report-note', DIALOG_TEXT.reportNote, false);
     const send: HTMLButtonElement = el('button', { class: 'btn-danger', attrs: { id: `btn-${id}-send`, type: 'submit' } }, DIALOG_TEXT.send);
@@ -248,14 +263,7 @@ export function openReportDialog(ctx: OnlineContext, target: ReportTarget, optio
         gate: () => reportMissing(reportKind(target, chosen), missing)?.text ?? null,
       });
       sending = false;
-      if (result.ok) {
-        finished = true;
-        dialog.close();
-        showNotice(result.text);
-        resolve(result);
-        return;
-      }
-      dialog.status.textContent = result.text;
+      if (dialog.finish(result)) return;
       update();
       send.focus();
     }
@@ -297,10 +305,7 @@ export function openMuteDialog(ctx: ModContext, player: Player, options: MuteDia
     const id = 'mod-mute-dialog';
     let length: MuteLength = 'h1';
     let busy = false;
-    let finished = false;
-    const dialog = openDialog(id, [options.change ? 'Change the mute of ' : 'Mute ', nameNode(player.name, 'this player')], () => {
-      if (!finished) resolve(null);
-    });
+    const dialog = openDialog(id, [options.change ? 'Change the mute of ' : 'Mute ', nameNode(player.name, 'this player')], resolve);
     dialog.fill(el('p', { class: 'mod-dim' }, DIALOG_TEXT.wait));
 
     const why = field('mod-mute-why', DIALOG_TEXT.muteWhy, true);
@@ -316,15 +321,8 @@ export function openMuteDialog(ctx: ModContext, player: Player, options: MuteDia
       dialog.status.textContent = DIALOG_TEXT.wait;
       const result = await mute(ctx, player, length, sendableText(why.input.value));
       busy = false;
-      if (result.ok) {
-        finished = true;
-        dialog.close();
-        showNotice(result.text);
-        resolve(result);
-        return;
-      }
+      if (dialog.finish(result)) return;
       for (const control of form.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input, button')) control.disabled = false;
-      dialog.status.textContent = result.text;
       why.input.focus();
     }
 
@@ -347,10 +345,7 @@ export function openMuteDialog(ctx: ModContext, player: Player, options: MuteDia
 export function openLiftDialog(ctx: ModContext, player: Player): Promise<ModResult | null> {
   return new Promise((resolve) => {
     const id = 'mod-lift-dialog';
-    let finished = false;
-    const dialog = openDialog(id, ['Lift the mute of ', nameNode(player.name, 'this player'), '?'], () => {
-      if (!finished) resolve(null);
-    });
+    const dialog = openDialog(id, ['Lift the mute of ', nameNode(player.name, 'this player'), '?'], resolve);
     const why = field('mod-lift-why', DIALOG_TEXT.liftWhy, false);
     const go: HTMLButtonElement = el('button', { class: 'btn-green', attrs: { id: `btn-${id}-go`, type: 'submit' } }, 'Lift the mute');
     const form = el('form', { class: 'mod-form', on: { submit: (event) => {
@@ -359,15 +354,7 @@ export function openLiftDialog(ctx: ModContext, player: Player): Promise<ModResu
       go.disabled = why.input.disabled = true;
       dialog.status.textContent = DIALOG_TEXT.wait;
       void unmute(ctx, player, sendableText(why.input.value)).then((result) => {
-        if (result.ok) {
-          finished = true;
-          dialog.close();
-          showNotice(result.text);
-          resolve(result);
-          return;
-        }
-        go.disabled = why.input.disabled = false;
-        dialog.status.textContent = result.text;
+        if (!dialog.finish(result)) go.disabled = why.input.disabled = false;
       });
     } } }, why.row, buttons(dialog, id, go));
     dialog.fill(form);
@@ -390,24 +377,13 @@ export interface LobbyMessageRef {
 export function openDeleteDialog(ctx: ModContext, message: LobbyMessageRef, options: { readonly chat?: ChatHandle; readonly rings?: Rings } = {}): Promise<ModResult | null> {
   return new Promise((resolve) => {
     const id = 'mod-delete-dialog';
-    let finished = false;
-    const dialog = openDialog(id, ['Delete the message of ', nameNode(message.name, 'this player'), '?'], () => {
-      if (!finished) resolve(null);
-    });
+    const dialog = openDialog(id, ['Delete the message of ', nameNode(message.name, 'this player'), '?'], resolve);
     const go: HTMLButtonElement = el('button', { class: 'btn-danger', attrs: { id: `btn-${id}-go`, type: 'button' }, on: { click: () => {
       go.disabled = true;
       dialog.status.textContent = DIALOG_TEXT.wait;
       void deleteMessage(ctx, { s: message.s, by: message.by, t: message.text }, options.rings).then((result) => {
-        if (result.ok) {
-          finished = true;
-          options.chat?.removed(message.s);
-          dialog.close();
-          showNotice(result.text);
-          resolve(result);
-          return;
-        }
-        go.disabled = false;
-        dialog.status.textContent = result.text;
+        if (result.ok) options.chat?.removed(message.s);
+        if (!dialog.finish(result)) go.disabled = false;
       });
     } } }, 'Delete');
     dialog.fill(quote(message.text), el('p', { class: 'mod-dim' }, DIALOG_TEXT.deleteNote), buttons(dialog, id, go));

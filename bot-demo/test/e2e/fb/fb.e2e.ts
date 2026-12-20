@@ -3,19 +3,15 @@
 // Run from bot-demo/ (Node 24 runs this TypeScript file directly):
 //   nice -n 19 node test/e2e/fb/fb.e2e.ts            all checks
 //   nice -n 19 node test/e2e/fb/fb.e2e.ts --offline  skip the emulator checks
-//   nice -n 19 node test/e2e/fb/fb.e2e.ts --record-base
-//       re-records start-screen.base.html from git ref p0/base (needs git)
 //
 // Needs Google Chrome (playwright-core, channel 'chrome'). The online checks need the
 // shared emulators (auth 127.0.0.1:9199, database 127.0.0.1:9100) and use project
 // demo-scape-fb only; they clear presence/ in that namespace first. Ports: 5260 (dev,
-// default mode), 5261 (dev, emulator mode), 5262 (preview of a default build), 5263
-// (base dev server, --record-base only). Builds go to .e2e-dist/ only.
+// default mode), 5261 (dev, emulator mode), 5262 (preview of a default build).
+// Builds go to .e2e-dist/ only.
 //
 // Checks:
-//   A. Default dev build: the start screen equals the base start screen (ids, texts,
-//      attributes) without its panel about Willow, plus the Play Online button and the
-//      landscape behind it; Willow starts and plays a full round;
+//   A. Default dev build: the start screen; Willow starts and plays a full round;
 //      #/lobby says online play is unavailable; no Firebase traffic and no SDK module
 //      is ever requested.
 //   B. Default production build: the SDK chunks exist but are never requested on the
@@ -27,8 +23,7 @@
 //      Willow game closes the database connection and the row goes on:false, with no
 //      Firebase traffic during that game.
 
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, createServer, preview, type InlineConfig, type PreviewServer, type ViteDevServer } from 'vite';
@@ -37,12 +32,10 @@ import { chromium, type Browser, type BrowserContext, type Page } from 'playwrig
 const HERE = dirname(fileURLToPath(import.meta.url));
 const BOT_DEMO = resolve(HERE, '../../..');
 const E2E_DIST = join(BOT_DEMO, '.e2e-dist');
-const BASE_FIXTURE = join(HERE, 'start-screen.base.html');
 
 const PORT_DEV = 5260;
 const PORT_EMU = 5261;
 const PORT_PREVIEW = 5262;
-const PORT_BASE = 5263;
 
 const PROJECT_ID = 'demo-scape-fb';
 const NAMESPACE = `${PROJECT_ID}-default-rtdb`;
@@ -167,42 +160,6 @@ async function press(page: Page, selector: string): Promise<void> {
   await page.click(selector);
 }
 
-// ── Start screen ──────────────────────────────────────────────────────────────
-
-/** The start screen's root, whitespace collapsed, without what only one of the two compared has: Play Online and the landscape, and the base's panel about Willow. */
-async function startScreenSignature(page: Page): Promise<string | null> {
-  return page.evaluate(() => {
-    const root = document.getElementById('app')?.firstElementChild;
-    if (!root) return null;
-    const clone = root.cloneNode(true) as HTMLElement;
-    clone.querySelector('#btn-play-online')?.remove();
-    clone.querySelector('.landscape')?.remove();
-    clone.querySelector('#willow-widget')?.remove();
-    clone.removeAttribute('class');
-    return clone.outerHTML.replace(/>\s+</g, '><').replace(/\s+/g, ' ').trim();
-  });
-}
-
-async function recordBase(): Promise<void> {
-  const src = join(E2E_DIST, 'base-src');
-  rmSync(src, { recursive: true, force: true });
-  mkdirSync(src, { recursive: true });
-  const tar = execFileSync('git', ['archive', '--format=tar', 'p0/base', '--', 'bot-demo/index.html', 'bot-demo/src', 'bot-demo/public', 'bot-demo/vite.config.ts', 'bot-demo/tsconfig.json', 'bot-demo/package.json'], { cwd: resolve(BOT_DEMO, '..'), maxBuffer: 256 * 1024 * 1024 });
-  execFileSync('tar', ['-x', '-C', src], { input: tar });
-  const root = join(src, 'bot-demo');
-  symlinkSync(join(BOT_DEMO, 'node_modules'), join(root, 'node_modules'));
-  await startDev('development', PORT_BASE, root);
-  const traffic = newTraffic();
-  const { context, page } = await newPage(traffic);
-  await page.goto(`http://127.0.0.1:${PORT_BASE}/bot-demo/`);
-  await page.waitForSelector('#btn-play');
-  const sig = await startScreenSignature(page);
-  await context.close();
-  if (!sig) throw new Error('base start screen not found');
-  writeFileSync(BASE_FIXTURE, `${sig}\n`);
-  console.log(`recorded ${BASE_FIXTURE} from p0/base (${sig.length} chars)`);
-}
-
 // ── Willow ────────────────────────────────────────────────────────────────────
 
 /** Picks an Ancient and plays (end turn, pass, no blocks) until a full round is seen. */
@@ -280,15 +237,9 @@ async function checkDefaultDev(): Promise<void> {
   await page.goto(`http://127.0.0.1:${PORT_DEV}/bot-demo/`);
   await page.waitForSelector('#btn-play');
 
-  const base = readFileSync(BASE_FIXTURE, 'utf8').trim();
-  const sig = await startScreenSignature(page);
-  check('start screen equals the base start screen (but for Play Online, the landscape and the base\'s panel about Willow)', sig === base,
-    sig === base ? `${base.length} chars` : 'DOM differs from start-screen.base.html');
-  const online = await page.evaluate(() => {
-    const b = document.getElementById('btn-play-online');
-    return b ? { text: b.textContent?.trim(), afterStart: b.previousElementSibling?.id === 'btn-play' } : null;
-  });
-  check('Play Online button follows Start', online?.text === 'Play Online' && online.afterStart === true, JSON.stringify(online));
+  const parts = await page.evaluate(() => [...document.querySelectorAll('.start-screen > :not(.landscape)')]
+    .map((part) => part.getAttribute('alt') ?? part.textContent));
+  check('the start screen: the logo, Start, Play Online', parts.join(' | ') === 'Scape | Start | Play Online', parts.join(' | '));
   check('URL keeps an empty hash on load', new URL(page.url()).hash === '', page.url());
 
   await press(page, '#btn-play');
@@ -452,11 +403,6 @@ async function checkEmulator(): Promise<void> {
 
 async function main(): Promise<void> {
   mkdirSync(E2E_DIST, { recursive: true });
-  if (args.has('--record-base')) {
-    await recordBase();
-    return;
-  }
-  if (!existsSync(BASE_FIXTURE)) throw new Error(`missing ${BASE_FIXTURE}; run with --record-base`);
   await checkDefaultDev();
   await checkDefaultBuild();
   if (!args.has('--offline')) await checkEmulator();

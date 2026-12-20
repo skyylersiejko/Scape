@@ -56,48 +56,44 @@ export interface ChatHandle {
   removed(s: number): void;
 }
 
+/** Actions at the messages of one chat on screen. */
+export interface OpenActions<M> {
+  /** The actions for this message, in the order of their buttons. Called often, so it answers from what is at hand. */
+  actionsFor(message: M): readonly MessageAction[];
+  dispose(): void;
+}
+
 /** One feature's actions. */
 export interface MessageActions {
   /** Unique in MESSAGE_ACTIONS, kebab-case. */
   readonly id: string;
   /** Called once for each chat that comes on screen. Disposed with it. */
-  open(ctx: OnlineContext, chat: ChatHandle): {
-    /** The actions for this message, in the order of their buttons. Called often, so it answers from what is at hand. */
-    actionsFor(message: ChatMessage): readonly MessageAction[];
-    dispose(): void;
-  };
+  open(ctx: OnlineContext, chat: ChatHandle): OpenActions<ChatMessage>;
 }
 
 /**
- * All features' actions for one chat on screen. A feature that throws is logged and left out, and
- * the chat goes on.
+ * All `features`' actions for one chat on screen, each opened with `open`. A feature that throws is
+ * logged and left out, and the chat goes on.
  */
-export class OpenMessageActions {
-  private readonly open: Array<{ readonly id: string; readonly actions: ReturnType<MessageActions['open']> }> = [];
-
-  constructor(ctx: OnlineContext, chat: ChatHandle, features: readonly MessageActions[] = MESSAGE_ACTIONS) {
-    for (const feature of features) {
-      const { id } = feature;
-      this.guarded(id, () => void this.open.push({ id, actions: feature.open(ctx, chat) }));
-    }
-  }
-
-  actionsFor(message: ChatMessage): MessageAction[] {
-    return this.open.flatMap(({ id, actions }) => this.guarded(id, () => [...actions.actionsFor(message)]) ?? []);
-  }
-
-  dispose(): void {
-    for (const { id, actions } of this.open.splice(0)) this.guarded(id, () => actions.dispose());
-  }
-
-  private guarded<T>(id: string, call: () => T): T | undefined {
+export function openActions<M, F extends { readonly id: string }>(features: readonly F[], open: (feature: F) => OpenActions<M>): OpenActions<M> {
+  const guarded = <T>(id: string, call: () => T): T | undefined => {
     try {
       return call();
     } catch (error) {
       console.error(`[scape] message action ${id} failed:`, error);
       return undefined;
     }
-  }
+  };
+  const opened = features.flatMap((feature) => {
+    const actions = guarded(feature.id, () => open(feature));
+    return actions ? [{ id: feature.id, actions }] : [];
+  });
+  return {
+    actionsFor: (message) => opened.flatMap(({ id, actions }) => guarded(id, () => [...actions.actionsFor(message)]) ?? []),
+    dispose() {
+      for (const { id, actions } of opened.splice(0)) guarded(id, () => actions.dispose());
+    },
+  };
 }
 
 /** Every feature's actions, in the order of their buttons. One line each, under its feature's comment. */

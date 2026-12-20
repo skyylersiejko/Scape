@@ -138,6 +138,18 @@ describe('reading and writing', () => {
     const again = await opened(page);
     expect(again.find<HTMLInputElement>('#dm-input').value).toBe('half a tho');
   });
+
+  it('a message that arrives once the thread is closed is not offered again when it opens', async () => {
+    const page = friendsPair();
+    const first = await opened(page);
+    page.loseAnswers = 1; // it lands, and the connection goes before anybody hears of it
+    await first.send('hello', 100);
+    first.leave();
+    page.setConnected(true);
+    await settle(1_000);
+    const again = await opened(page);
+    expect([again.texts(), again.find<HTMLInputElement>('#dm-input').value]).toEqual([['hello'], '']);
+  });
 });
 
 describe('what stands in the way', () => {
@@ -168,7 +180,7 @@ describe('what stands in the way', () => {
     page.world.user!.token.verified = page.world.user!.emailVerified = false;
     const mm = new FakeMatchmaker(searching(NOON));
     const ann = await opened(page, {}, mm);
-    expect([ann.seen('#btn-dm-gate'), ann.seen('#dm-gate')]).toEqual(['Verify your email to message friends', 'Going there ends your search']);
+    expect([ann.seen('#btn-dm-gate'), ann.seen('#dm-gate')]).toEqual(['Verify your email to message friends', 'Going there ends your search.']);
     ann.press('#btn-dm-gate');
     expect(page.navigate).toHaveBeenCalledWith({ name: 'account' });
   });

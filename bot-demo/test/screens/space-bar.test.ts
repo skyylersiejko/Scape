@@ -115,7 +115,7 @@ describe('the space bar', () => {
     $('#btn-settings').click();
     await vi.advanceTimersByTimeAsync(0);
     const button = document.createElement('button');
-    $('.overlay .modal').append(button);
+    $('.overlay .dialog').append(button);
     tap(button);
     expect(document.activeElement).toBe(button);
   });

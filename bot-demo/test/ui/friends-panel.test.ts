@@ -151,7 +151,7 @@ describe('what a player still needs', () => {
     expect([lobby.seen('#lobby-friends-add-form'), lobby.seen('#lobby-friends-list'), lobby.seen('#lobby-friends-all-hint')]).toEqual([null, '', null]);
     lobby.mm.set(searching(NOON));
     await settle();
-    expect([lobby.seen('#lobby-friends-gate'), lobby.seen('#lobby-friends-all-hint')]).toEqual(['Going there ends your search', 'Going there ends your search']);
+    expect([lobby.seen('#lobby-friends-gate'), lobby.seen('#lobby-friends-all-hint')]).toEqual(['Going there ends your search.', 'Going there ends your search.']);
     lobby.press('#btn-lobby-friends-gate');
     expect(server.pages[0].navigate).toHaveBeenCalledWith({ name: 'account' });
     lobby.press('#btn-lobby-friends-all');

@@ -401,7 +401,7 @@ export async function startMatch(
 }
 
 /** The game-over overlay's title ('' while there is none). */
-export const winTitle = (page: Page) => text(page, '#win-overlay .modal-title');
+export const winTitle = (page: Page) => text(page, '#win-overlay .dialog-title');
 export const noContestShown = (page: Page) => page.evaluate(() => document.getElementById('no-contest-overlay') !== null);
 export const awayShown = (page: Page) =>
   page.evaluate(() => document.getElementById('match-opponent-away')?.hidden === false);

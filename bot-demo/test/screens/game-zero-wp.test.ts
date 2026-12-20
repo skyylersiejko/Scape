@@ -157,7 +157,7 @@ describe('the striker\'s final-blow popup (local)', () => {
     arrive(humanWindow());
     expect(overlays(el)).toEqual(['final-blow-overlay']);
     expect(q(el, '#final-blow-overlay')!.classList.contains('overlay')).toBe(true);
-    expect(q(el, '#final-blow-overlay .final-blow-line')!.textContent).toBe(FINAL_BLOW_LINE);
+    expect(q(el, '#final-blow-overlay .dialog-text')!.textContent).toBe(FINAL_BLOW_LINE);
     const buttons = [...el.querySelectorAll<HTMLElement>('#final-blow-overlay button')].map((b) => [b.id, b.textContent!.trim()]);
     expect(buttons).toEqual([
       ['final-blow-strike', 'Final blow: harvest 1, cast Ignite'],
@@ -206,7 +206,7 @@ describe('the striker\'s final-blow popup (local)', () => {
       expect([lc.state.winner, lc.state.endReason]).toEqual([BOT, 'finalBlow']);
       expect(lc.state.log).not.toContain('Combat resolved.');
       expect(overlays(el)).toEqual(['win-overlay']);
-      expect(q(el, '#win-overlay .modal-title')!.textContent).toContain('DEFEAT');
+      expect(q(el, '#win-overlay .dialog-title')!.textContent).toContain('DEFEAT');
     });
   }
 
@@ -766,7 +766,7 @@ describe('with the real engine and Willow', () => {
       expect(lc.state.finalBlow).toBeUndefined();
       expect(lastLog(lc.state)).toBe('bot_opponent WINS!');
       expect(overlays(el)).toEqual(['win-overlay']);
-      expect(q(el, '#win-overlay .modal-title')!.textContent).toContain('DEFEAT');
+      expect(q(el, '#win-overlay .dialog-title')!.textContent).toContain('DEFEAT');
       expect(q(el, '#priority-timer')!.textContent).toBe('');
 
       // Nothing runs on after the end.
@@ -807,7 +807,7 @@ describe('with the real engine and Willow', () => {
       expect(result(lc.state)).toEqual([HUMAN, 'finalBlow']);
       expect(lastLog(lc.state)).toBe('⚡ FINAL BLOW: guest_1 put the last card on the stack and wins!');
       expect(overlays(el)).toEqual(['win-overlay']);
-      expect(q(el, '#win-overlay .modal-title')!.textContent).toContain('VICTORY');
+      expect(q(el, '#win-overlay .dialog-title')!.textContent).toContain('VICTORY');
       expect(refused(sent)).toEqual([]);
     });
 
@@ -1258,7 +1258,7 @@ describe('with the real engine and Willow', () => {
     expect(result(lc.state)).toEqual([HUMAN, 'finalBlow']);
     expect(lastLog(lc.state)).toBe('⚡ FINAL BLOW: guest_1 put the last card on the stack and wins!');
     expect(overlays(el)).toEqual(['win-overlay']);
-    expect(q(el, '#win-overlay .modal-title')!.textContent).toContain('VICTORY');
+    expect(q(el, '#win-overlay .dialog-title')!.textContent).toContain('VICTORY');
     expect(refused(sent)).toEqual([]);
     click(q(el, '#win-overlay #btn-back-lobby'));
     expect(navs).toEqual(['lobby']);

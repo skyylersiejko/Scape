@@ -13,9 +13,9 @@ import '../styles/chat.css';
 import { MatchRoom, chatMutes, type ChatMutes } from '../net/mchat';
 import { EMOTES, emoteText, parseEmote, type Emote, type Rings, type ThreadMessage } from '../net/social-contract';
 import type { MatchChromeContext, MatchChromeItem, MountedItem } from '../screens/match/chrome';
-import { ChatInput, ChatLog, setText, type LogMessage } from './chat-parts';
-import { el } from './dom';
-import { OpenMessageActions, type MessageActions } from './message-actions';
+import { ChatInput, ChatLog, type LogMessage } from './chat-parts';
+import { el, setText } from './dom';
+import { MESSAGE_ACTIONS, openActions, type ChatMessage, type MessageActions, type OpenActions } from './message-actions';
 import { displayText } from './sanitize';
 
 export const matchChat: MatchChromeItem = { id: 'match-chat', slot: 'side', order: 20, mount: (ctx) => placeChat(ctx, 'side') };
@@ -69,14 +69,14 @@ export function placeChat(ctx: MatchChromeContext, slot: Slot, options?: MatchCh
   };
 }
 
-function openChat(ctx: MatchChromeContext, { rings, mutes = chatMutes(), actions: features }: MatchChatOptions = {}): OpenChat {
+function openChat(ctx: MatchChromeContext, { rings, mutes = chatMutes(), actions: features = MESSAGE_ACTIONS }: MatchChatOptions = {}): OpenChat {
   const { session, viewerUid } = ctx;
   const places = new Map<Slot, HTMLElement>();
   const room = new MatchRoom(ctx, session, mutes, rings);
   const opponentName = () => session.opponent.name ?? 'Opponent';
   let unread = 0;
   let bubbleTimer: ReturnType<typeof setTimeout> | undefined;
-  let actions: OpenMessageActions | null = null;
+  let actions: OpenActions<ChatMessage> | null = null;
 
   const count = el('span', { class: 'matchchat-count', attrs: { hidden: true } });
   const toggle = el('button', {
@@ -124,7 +124,8 @@ function openChat(ctx: MatchChromeContext, { rings, mutes = chatMutes(), actions
     },
   }, el('div', { class: 'matchchat-bar' }, toggle, bubble), panel);
 
-  actions = new OpenMessageActions(ctx, { changed: () => log.refreshActions(), removed: () => {} }, features);
+  const handle = { changed: () => log.refreshActions(), removed: () => {} };
+  actions = openActions(features, (feature) => feature.open(ctx, handle));
 
   function open(byKeyboard: boolean): void {
     panel.hidden = false;

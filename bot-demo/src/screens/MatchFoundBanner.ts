@@ -12,11 +12,11 @@
 //   document.body.append(mountMatchFoundBanner(mm, { navigate, currentRoute }).element);
 // The element carries the `hidden` attribute whenever there is nothing to show.
 
-import '../styles/lobby.css';
+import '../styles/match-found.css';
 import type { Navigate, Route } from '../main';
+import { stakesOf } from '../net/elo';
 import type { Matchmaker, MatchmakingState } from '../net/matchmaking';
 import { el } from '../ui/dom';
-import { stakesOf } from './lobby/RankedPanel';
 
 /** Seconds the banner counts down before it opens the match. */
 export const BANNER_COUNTDOWN_S = 10;

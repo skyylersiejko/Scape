@@ -1,0 +1,334 @@
+// The windows over the board that are drawn from the state, as markup: the stack, a yard, the new turn,
+// the result, what a ritual or the damage asks for, the rituals and rules, the settings, the phase stop
+// and the pause. What a press on their buttons does stands in the screen, under the buttons' ids
+// (GameScreen.ts). The dialogs that put a move together are dialogs.ts.
+import type { ActionType, Target } from '../../game/actions/types';
+import { ANCIENTS, CARD_DEFS } from '../../game/constants';
+import { getOpponentState, getPartialRitualMatches, getPlayerState, unblockedAttackers } from '../../game/engine';
+import { finalBlowPlan } from '../../game/finalBlow';
+import { finalBlowStriker } from '../../game/pending';
+import { damageOf, inPlay, powerOf } from '../../game/rules';
+import { esc } from '../../ui/escape';
+import { wonHow } from '../../ui/won';
+import type { GamePhase, GameState, PlayerGameState } from '../../types';
+import { cardHtml, emojiOf } from './cards';
+import { FINAL_BLOW_LINE, PHASES, hasPassed, phaseOf, targetOf, type Seat } from './words';
+import '../../styles/dialogs.css';
+
+interface Parts {
+  readonly id: string;
+  /** Over the title: a sign or a picture. */
+  readonly top?: string;
+  readonly title: string;
+  readonly tone: 'green' | 'red' | 'gold' | 'cyan' | 'dim';
+  /** Scrolls when the screen is low; the buttons under it stay in sight. */
+  readonly body: string;
+  readonly foot?: string;
+  /** More classes of the window: its width, its frame. */
+  readonly look?: string;
+}
+
+const popup = ({ id, top = '', title, tone, body, foot, look = '' }: Parts): string => `
+  <div class="overlay" id="${id}">
+    <div class="dialog ${look}">
+      ${top}
+      <div class="dialog-title is-${tone}">${title}</div>
+      <div class="dialog-body">${body}</div>
+      ${foot ? `<div class="dialog-foot">${foot}</div>` : ''}
+    </div>
+  </div>`;
+
+const text = (words: string): string => `<p class="dialog-text">${words}</p>`;
+/** Under a button's name: what it does. */
+const small = (words: string): string => `<span class="dialog-small">${words}</span>`;
+const button = (id: string, look: string, label: string): string => `<button id="${id}" class="${look}">${label}</button>`;
+
+// ── What goes on ─────────────────────────────────────────────────────────────
+
+/** "YOUR TURN", for a moment. Only a local game can stop at a phase. */
+export const turnPopup = (mine: boolean, seat: Seat): string => `
+  <div class="turn-popup-overlay" id="turn-popup-overlay">
+    <div class="turn-popup">
+      <div class="turn-popup-title ${mine ? 'yours' : 'bots'}">${mine ? '⚔ YOUR TURN' : `${seat.online ? '👤' : '🤖'} ${esc(seat.opponent)}'s turn`}</div>
+      <div class="turn-popup-hint">SPACE or click Okay to continue</div>
+      <div class="turn-popup-buttons">
+        ${button('btn-turn-popup-okay', 'btn-green', 'Okay')}
+        ${mine && !seat.online ? button('btn-turn-popup-yield', 'btn-gold', '🔴 Stop at Play 1') : ''}
+      </div>
+    </div>
+  </div>`;
+
+/** The cards on the stack. On the wide board the line in the middle says what to do and has the Pass button (`hasPass`). */
+export function stackPopup(gs: GameState, seat: Seat, wide: boolean, hasPass: boolean): string {
+  if (gs.stack.length === 0) return '';
+  const them = esc(seat.opponent);
+  const mine = gs.priorityPlayer === seat.uid;
+
+  const entries = [...gs.stack].reverse().map((entry, i) => {
+    const def = CARD_DEFS[entry.cardDefId];
+    const picture = def?.imageUrl
+      ? `<img src="${def.imageUrl}" alt="${def.name}" class="stack-card-img" onerror="this.style.display='none'" />`
+      : `<div class="stack-card-img-placeholder">${emojiOf(entry.cardDefId)}</div>`;
+    return `
+        <div class="stack-entry ${i === 0 ? 'stack-top' : ''}">
+          <div class="stack-entry-row">
+            <div class="stack-card-preview">${picture}</div>
+            <div class="stack-entry-info">
+              <span class="stack-badge">${gs.stack.length - i}</span>
+              <span>${def?.name ?? '?'} (${entry.playerId === seat.uid ? 'YOU' : them})</span>
+              ${entry.target ? `<span class="stack-target">→ ${esc(targetOf(gs, seat, entry.target, entry.playerId))}</span>` : ''}
+            </div>
+          </div>
+        </div>`;
+  }).join('');
+
+  // In a final blow the striker holds priority over its blows: more may be added from the board, and
+  // nothing answers until it passes.
+  const strikes = mine && finalBlowStriker(gs) === seat.uid;
+  const answer = hasPassed(gs, getOpponentState(gs, seat.uid).uid) ? `${them} passed. If you pass too, the stack resolves.` : `Answer, or pass to ${them}.`;
+  const priority = wide ? ''
+    : strikes ? `<div class="priority-banner-player" id="final-blow-stack-line">${FINAL_BLOW_LINE}</div>`
+    : mine ? `<div class="priority-banner-player">⚡ ${answer}</div>`
+    : `<div class="priority-banner-bot">⚡ ${them} has priority</div>`;
+
+  return `
+      <div class="stack-popup">
+        <div class="stack-title">📚 STACK</div>
+        ${priority}
+        <div class="stack-list">${entries}</div>
+        ${mine && !(wide && hasPass) ? button('btn-pass-in-stack', 'btn-gold w-full mt-8', '⚡ Pass Priority') : ''}
+      </div>`;
+}
+
+/** The cards in the player's ritual zone, beside a small board: which they are, and what they can form. */
+export function ritualPopup(gs: GameState, seat: Seat): string {
+  const { ritualZone } = getPlayerState(gs, seat.uid);
+  if (ritualZone.length === 0) return '';
+  const forms = getPartialRitualMatches(gs, seat.uid);
+  return `
+      <div class="ritual-zone-popup ${forms.length > 0 ? 'ritual-zone-popup-forming' : ''}">
+        <div class="ritual-popup-title">🔮 RITUAL (${ritualZone.length})</div>
+        <div class="ritual-popup-list">${ritualZone.map((c, i) => `
+          <div class="ritual-popup-entry">
+            <span class="ritual-pos">${i + 1}</span>
+            <span>${emojiOf(c.defId)} ${CARD_DEFS[c.defId]?.name ?? '?'}</span>
+          </div>`).join('')}</div>
+        ${forms.length > 0 ? `<div class="ritual-popup-forms">${forms.map(name => `✨ ${name}`).join('<br>')}</div>` : ''}
+        <div class="ritual-popup-how">Right-click card to remove</div>
+      </div>`;
+}
+
+export function yardPopup(gs: GameState, seat: Seat, whose: 'mine' | 'opp'): string {
+  const { yard } = whose === 'opp' ? getOpponentState(gs, seat.uid) : getPlayerState(gs, seat.uid);
+  return popup({
+    id: 'graveyard-overlay', look: 'dialog-yard', tone: 'green',
+    title: `🪦 ${whose === 'opp' ? `${esc(seat.opponent)}'s graveyard` : 'Your graveyard'} (${yard.length} cards)`,
+    body: yard.length > 0 ? `<div class="graveyard-grid">${yard.map(c => cardHtml(c)).join('')}</div>` : text('Empty graveyard'),
+    foot: button('btn-close-yard', 'btn-green', 'Close'),
+  });
+}
+
+// ── The result ───────────────────────────────────────────────────────────────
+
+/** How the game was won stands here against Willow. Online the match's own box over this one says it (ui/match/ResultStatus.ts). */
+export function resultPopup(gs: GameState, seat: Seat): string {
+  const won = gs.winner === seat.uid;
+  const how = seat.online ? '' : wonHow(gs.endReason, won, seat.opponent);
+  const them = esc(seat.opponent);
+  return popup({
+    id: 'win-overlay', look: 'is-message', tone: won ? 'gold' : 'red',
+    top: `<img src="${import.meta.env.BASE_URL}arena/${won ? 'Winner' : 'Defeat'}.png" alt="${won ? 'Victory' : 'Defeat'}" class="win-overlay-image" />`,
+    title: won ? '🏆 VICTORY!' : '💀 DEFEAT!',
+    body: text(won ? `You defeated ${seat.online ? them : 'the bot'}!` : `${seat.online ? them : 'The bot'} won this time!`)
+      + (how && `<p id="win-how">${esc(how[0].toUpperCase() + how.slice(1))}.</p>`),
+    foot: button('btn-back-lobby', 'btn-green', seat.online ? 'Return to Lobby' : 'Back to the start page'),
+  });
+}
+
+
+/**
+ * Online the match ended with no result (a void or dispute, CONTRACT.md §6.6, or a game called off before
+ * both Ancients were chosen). Nothing is accepted afterwards; the only way on is back to the lobby. One
+ * that comes after the ending move takes the place of the result.
+ */
+export const noContestPopup = (why: string): string => popup({
+  id: 'no-contest-overlay', look: 'is-message', tone: 'dim', title: 'NO CONTEST',
+  body: text(esc(why)), foot: button('btn-back-lobby', 'btn-green', 'Return to Lobby'),
+});
+
+// ── What the state asks of the player ────────────────────────────────────────
+
+/** The new Ancient of a Grow or of an exiled Cancel. */
+export const newAncientPopup = ({ ancient }: PlayerGameState): string => popup({
+  id: 'ancient-choice-overlay', tone: 'gold', title: '⭐ Choose a New Ancient',
+  body: text(ancient
+    ? `It takes the place of ${CARD_DEFS[ancient.defId]?.name}, which goes back to the pile outside the game.`
+    : 'Yours has left the game. Any of the five can be the new one.')
+    + `<div class="dialog-choices">${ANCIENTS.map(defId =>
+      `<button class="btn-ancient-choice" data-defid="${defId}">${CARD_DEFS[defId].name}${small(CARD_DEFS[defId].description)}</button>`).join('')}</div>`,
+});
+
+/** What a ritual from the zone is aimed at. `aims`: everything that can be dealt damage. */
+export function ritualTargetPopup(gs: GameState, seat: Seat, aims: ReadonlyArray<{ readonly target: Target; readonly label: string }>): string {
+  const { ritualName, igniteBoost = 1 } = gs.pendingRitualTarget!;
+  const takes = ritualName === 'Flock Control';
+  const choices = takes
+    ? inPlay(getOpponentState(gs, seat.uid)).map(c => ({ target: c.id, def: CARD_DEFS[c.defId] })).filter(({ def }) => def?.type === 'being')
+      .map(({ target, def }) => ({ target, label: `${def.name} (${def.power}/${def.toughness})` }))
+    : aims;
+  const buttons = choices.map(({ target, label }) =>
+    `<button class="btn-flat btn-target ${target === 'opponent' ? 'is-player' : ''}" data-target="${target}">${esc(label)}</button>`).join('');
+  return popup({
+    id: 'ritual-target-overlay', look: 'is-message', tone: takes ? 'cyan' : 'red', title: `${takes ? '🦅' : '🔥'} ${esc(ritualName)}`,
+    body: text(takes ? 'Choose an opponent being to gain control of. You also draw a card.'
+      : `Ritual Ignite deals ${damageOf('ignite') + igniteBoost} damage and costs ${CARD_DEFS.ignite.cost} WP. Choose a target.`)
+      + `<div>${buttons || text('No opponent beings')}</div>`,
+    foot: button('btn-cancel-ritual-target', 'btn-danger', 'Cancel'),
+  });
+}
+
+/** How the damage of two or more attackers counts that nobody blocks. */
+export function damageChoicePopup(gs: GameState): string {
+  const powers = unblockedAttackers(gs).map(powerOf);
+  const choice = (id: string, look: string, name: string, sign: string, damage: number): string =>
+    `<button id="${id}" class="${look}">${name}<b>${damage} dmg</b>${small(`${powers.join(` ${sign} `)} = ${damage}`)}</button>`;
+  return popup({
+    id: 'damage-choice-overlay', look: 'is-message', tone: 'red', title: '⚔ UNBLOCKED DAMAGE',
+    body: `${text(`${powers.length} unblocked attacker(s). Choose how their damage is calculated:`)}
+      ${text(`Powers: [${powers.join(', ')}]`)}
+      <div class="damage-choice">
+        ${choice('btn-damage-additive', 'btn-green', '➕ ADDITIVE', '+', powers.reduce((a, b) => a + b, 0))}
+        ${choice('btn-damage-multiplicative', 'btn-danger', '✖ MULTIPLICATIVE', '×', powers.reduce((a, b) => a * b, 1))}
+      </div>
+      ${text("Timer will auto-select additive if you don't choose.")}`,
+  });
+}
+
+/**
+ * The striker's window, while its stack is empty. The first button plays finalBlowPlan (the cheapest
+ * lethal blow: harvests, then casts at the opponent); the second passes, which declines.
+ */
+export function finalBlowPopup(gs: GameState, seat: Seat): string {
+  const plan = finalBlowPlan(gs, seat.uid);
+  const blows = plan?.castDefIds.map(defId => CARD_DEFS[defId]?.name ?? defId).join(' + ');
+  return popup({
+    id: 'final-blow-overlay', look: 'is-message glows-red', tone: 'red', title: '⚡ FINAL BLOW',
+    body: `${text(FINAL_BLOW_LINE)}
+      ${plan ? button('final-blow-strike', 'btn-danger w-full', esc(`Final blow: harvest ${plan.harvest.length}, cast ${blows}`)) : ''}`,
+    foot: button('final-blow-decline', 'btn-green', 'Accept defeat'),
+  });
+}
+
+// ── What the player opens ────────────────────────────────────────────────────
+
+/** The rituals of the Rituals window, each with the dialog of its name (dialogs.ts). */
+export const RITUALS = [
+  { t: 'cultivate', id: 'btn-ritual-cultivate', name: 'CULTIVATE', desc: 'Sacrifice beings (equal total power) → summon a being from yard (exhausted)' },
+  { t: 'study', id: 'btn-ritual-study', name: 'STUDY', desc: 'Sacrifice beings (their power) and landscapes (1 each) worth exactly its cost → cast a spell from your yard. You take twice its cost as damage' },
+  { t: 'evolve', id: 'btn-ritual-evolve', name: 'EVOLVE', desc: 'Spend WP ≤ landscape count → transform a landscape into a WP/WP-2 being' },
+  { t: 'nourish', id: 'btn-ritual-nourish', name: 'NOURISH', desc: 'Sacrifice a being → return a landscape from yard to hand' },
+  { t: 'sacAncientAndLandscapes', id: 'btn-ritual-sac-ancient', name: 'SAC ANCIENT + 2 LANDS', desc: 'Sacrifice ancient + 2 landscapes → draw 3 cards, discard 1' },
+] as const;
+
+/** What else the Rituals window tells, in groups of a title and rows of a name and what it does. */
+const RULES: ReadonlyArray<readonly [title: string, rows: ReadonlyArray<readonly [name: string, what: string]>]> = [
+  ['On the stack: one after the other, by either player', [
+    ['Cancel, Cancel, Spike', 'the Spike deals 2 more, and both Cancels are free'],
+    ['Ignite, Ignite, Grow', 'a landscape of the other player is destroyed'],
+    ['Flyer, Cancel, Ignite', 'a 3/1 flyer'],
+    ['Shroon, Spike, Grow', 'a Merfolk'],
+    ['Grow, Cancel', 'each player draws a card'],
+    ['Grow, Grow', 'one from each player: neither chooses a new Ancient'],
+    ['Five cards or more', 'whoever played the last one draws a card (Stack War)'],
+  ]],
+  ['In the ritual zone: on your turn, in this order', [
+    ['2 landscapes, Ignite, Merfolk', 'an Ignite that deals 3'],
+    ['2 landscapes, 2 Insects, Ignite', 'the same'],
+    ['2 flyers', 'you take a being of the other player and draw a card'],
+    ['Cancel', "with 5 cards in your yard: the other player's yard is exiled"],
+    ['A spell in it', 'costs its WP there too'],
+  ]],
+  ['Whenever you like', [
+    ['2 landscapes or 2 beings of one name', 'in the ritual zone: a card for both'],
+    ['3 cards of your hand', 'a new one for them'],
+    ['A landscape', '1 WP for it'],
+  ]],
+  ['Whenever you have priority', [
+    ['Your Ancient', 'its ability, and it leaves the game'],
+    ['A Cancel of your hand', 'exiled for its cost: a new Ancient'],
+    ['Last Breath', 'with 10 cards in your yard: the yard is exiled, and your WP become 1'],
+  ]],
+  ['Prices and damage', [
+    ['Grow', 'costs 3 more for each one you have cast this turn'],
+    ['Ignite', 'deals 1 more for each other Ignite on the stack'],
+    ['Spike or Ignite', 'at one of 3 beings of one name, on your turn: hits all of them but that one'],
+  ]],
+  ['Three turns of yours in a row', [
+    ['without a landscape played', 'one comes from your deck, exhausted'],
+    ['without a card cast', 'you draw one card more'],
+  ]],
+  ['The game is won', [
+    ['at 0 WP of the other player', 'who may have a last strike first (Final Blow). With both at 0 the last card on the stack decides'],
+    ['with 10 landscapes', 'or the 5th Field of Imagination'],
+    ['with one of each', 'when your turn begins: a landscape and all six beings in play, all four spells in your yard'],
+    ['with an empty deck', 'when your turn ends'],
+    ['without a landscape', 'by the other player: when their turn ends and they have none in play'],
+  ]],
+];
+
+/** The rituals of the menu, each offered when the rules allow a choice in its dialog (`can`), and all that has no button of its own. */
+export const ritualsPopup = (can: (t: ActionType) => boolean): string => popup({
+  id: 'ritual-modal-overlay', look: 'dialog-rituals', tone: 'gold', title: '🔮 RITUALS',
+  body: `<div class="rituals">
+      <div class="rituals-menu">
+        ${text('Study works whenever you have priority, the others in your own play phase:')}
+        ${RITUALS.map(({ t, id, name, desc }) => `<button id="${id}" class="btn-gold" ${can(t) ? '' : 'disabled'}>${name}${small(desc)}</button>`).join('')}
+      </div>
+      ${RULES.map(([title, rows]) => `
+      <section class="rules-group">
+        <h3>${title}</h3>
+        <dl>${rows.map(([name, what]) => `<div><dt>${name}</dt> <dd>${what}</dd></div>`).join('')}</dl>
+      </section>`).join('')}
+    </div>`,
+  foot: button('btn-close-ritual-modal', 'btn-flat btn-green', 'Close'),
+});
+
+/** A game against Willow can stand still, and ends when the player leaves. A match online goes on without them. */
+export const settingsPopup = (online: boolean, paused: boolean): string => popup({
+  id: 'settings-overlay', look: 'is-message', tone: 'cyan', title: '⚙ SETTINGS',
+  body: `<div class="dialog-choices">
+      ${online ? '' : button('btn-settings-pause', paused ? 'btn-green' : 'btn-gold', paused ? '▶ Resume Game' : '⏸ Pause Game')}
+      ${button('btn-settings-lobby', 'btn-green', online ? `🏠 Exit to Lobby${small('(game stays active)')}` : `🏠 Leave this game${small('(it ends)')}`)}
+      ${button('btn-settings-concede', 'btn-danger', '🏳 Concede')}
+      ${button('btn-settings-bug', 'btn-gold', '🐛 Report a Bug')}
+    </div>`,
+  foot: button('btn-settings-close', 'btn-green', '✕ Close'),
+});
+
+export const pausePopup = (): string => popup({
+  id: 'pause-overlay', look: 'is-message glows-cyan', top: '<div class="dialog-sign">⏸</div>', tone: 'cyan', title: 'GAME PAUSED',
+  body: `${text('Resume the game or open settings.')}
+    <div class="dialog-choices">
+      ${button('btn-pause-resume', 'btn-green', '▶ Resume Game')}
+      ${button('btn-pause-settings', 'btn-gold', '⚙ Open Settings')}
+    </div>`,
+});
+
+/** Where the game stops in the player's turn. `stop`: the phase chosen so far. */
+export const stopPopup = (stop: GamePhase | null): string => popup({
+  id: 'breakpoint-picker-overlay', look: 'is-message', tone: 'gold', title: '🔴 SET PHASE BREAKPOINT',
+  body: `${text('Choose a phase. When you reach it on your turn, the game will pause and notify you.')}
+    <div class="dialog-choices">
+      ${PHASES.map(({ id, name, what }) =>
+        `<button class="bp-phase-btn ${stop === id ? 'btn-danger' : 'btn-gold'}" data-phase="${id}">${name}${stop === id ? ' ✓ ACTIVE' : ''}${small(what)}</button>`).join('')}
+      ${stop ? button('btn-bp-clear', 'btn-danger', '✕ Clear Breakpoint') : ''}
+    </div>`,
+  foot: button('btn-bp-close', 'btn-green', 'Close'),
+});
+
+/** The player's turn has come to the phase stop. */
+export const stoppedPopup = (at: GamePhase): string => popup({
+  id: 'breakpoint-hit-overlay', look: 'is-message glows-gold', top: '<div class="dialog-sign">🔴</div>', tone: 'gold', title: 'PHASE BREAKPOINT',
+  body: `<p class="dialog-phase">${phaseOf(at).name.toUpperCase()}</p>${text('The game has paused at your breakpoint. Take your time.')}`,
+  foot: button('btn-bp-hit-continue', 'btn-green', '▶ Continue') + button('btn-bp-hit-clear', 'btn-gold', '✕ Clear & Continue'),
+});

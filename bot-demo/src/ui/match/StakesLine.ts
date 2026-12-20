@@ -14,8 +14,7 @@ import type { Uid } from '../../game/actions/types';
 import type { OnlineMatchSession } from '../../match/online/session';
 import { configOf, type ConfigWatch } from '../../net/config';
 import { isRankedMeta, type MatchMeta } from '../../net/contract';
-import { termsOf, type RankedTerms } from '../../net/elo';
-import { stakesOf } from '../../screens/lobby/RankedPanel';
+import { stakesOf, termsOf, type RankedTerms } from '../../net/elo';
 import type { MatchChromeContext, MatchChromeItem, MountedItem } from '../../screens/match/chrome';
 import { el } from '../dom';
 

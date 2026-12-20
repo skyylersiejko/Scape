@@ -7,6 +7,7 @@
 // in and out load the page again.
 
 import '../styles/account.css';
+import '../styles/page.css';
 import type { AppScreen, ShellContext } from '../main';
 import {
   AccountError,
@@ -69,8 +70,8 @@ export class AccountScreen implements AppScreen {
     this.account = account ?? accountOf(ctx);
     this.state = this.account.state;
     this.wanted = this.state.signedOut ? 'sign-in' : 'create';
-    this.root = el('div', { class: 'account-screen', attrs: { id: 'account-screen' } },
-      el('main', { class: 'account-card', attrs: { 'aria-labelledby': 'account-title' } },
+    this.root = el('div', { class: 'page account-screen', attrs: { id: 'account-screen' } },
+      el('main', { class: 'page-card account-card', attrs: { 'aria-labelledby': 'account-title' } },
         this.title,
         this.body,
         el('button', {

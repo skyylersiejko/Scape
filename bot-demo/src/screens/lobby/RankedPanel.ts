@@ -16,7 +16,8 @@ import { watchActiveMatch } from '../../match/online/rejoin';
 import { watchMissing, type Missing } from '../../net/account';
 import { configOf } from '../../net/config';
 import { ratingPath, type RatingRow } from '../../net/contract';
-import type { RankedTerms } from '../../net/elo';
+import { stakesOf, type RankedTerms } from '../../net/elo';
+import { ENDS_SEARCH, isSearching } from '../../net/matchmaking';
 import { el } from '../../ui/dom';
 import { titleOf } from '../../ui/titles';
 import { playCard } from './boxes';
@@ -27,10 +28,6 @@ type Rating = Pick<RatingRow, 'r' | 'g' | 'w' | 'l' | 'st'>;
 
 const PLAY = 'Play Ranked';
 
-/** The stakes alone, "win +13 / lose −19" or "Placement game: no rating change", for any screen. */
-export function stakesOf(terms: RankedTerms): string {
-  return terms.placement ? 'Placement game: no rating change' : `win +${terms.win} / lose ${terms.lose === 0 ? '0' : `−${terms.lose}`}`;
-}
 
 /** What the lobby says the moment a ranked opponent is found. */
 export function stakesText(terms: RankedTerms): string {
@@ -146,7 +143,7 @@ export const rankedPanel: LobbyPanel = {
       } else if (state.phase !== 'idle' && state.phase !== 'error') {
         failure = null;
       }
-      const searching = state.phase === 'joining' || state.phase === 'searching';
+      const searching = isSearching(state);
       let say = '';
       if (searching && state.mode === 'ranked') {
         show(state.phase === 'joining' ? 'Joining…' : 'Searching…', false);
@@ -155,7 +152,7 @@ export const rankedPanel: LobbyPanel = {
       } else if (searching) {
         if (missing?.route) {
           show(missing.text, true, missing.route);
-          say = 'Going there ends your search.';
+          say = ENDS_SEARCH;
         } else {
           show(PLAY, false);
           say = "You're searching for a casual game. Cancel it to play ranked.";

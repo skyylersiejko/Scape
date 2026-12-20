@@ -97,3 +97,8 @@ export function termsOf(meta: RankedMeta, me: Uid, floor: number | undefined): R
   const room = floor === undefined ? lose : Math.max(0, (isA ? meta.ra : meta.rb) - floor);
   return { win: isA ? meta.sa : meta.sb, lose: Math.min(lose, room), placement: meta.pl };
 }
+
+/** The terms in words, the same on every screen: "win +13 / lose −19" or "Placement game: no rating change". */
+export function stakesOf(terms: RankedTerms): string {
+  return terms.placement ? 'Placement game: no rating change' : `win +${terms.win} / lose ${terms.lose === 0 ? '0' : `−${terms.lose}`}`;
+}

@@ -1,5 +1,5 @@
 /* Online lobby (screens/LobbyScreen.ts), its banner (screens/lobby/LobbyBanner.ts), tabs (ui/TabBar.ts)
-   and boxes (screens/lobby/boxes.ts), and the match-found banner (screens/MatchFoundBanner.ts).
+   and boxes (screens/lobby/boxes.ts). What a player is doing, as a dot: friends.css.
    Builds on style.css: .lobby-screen, .lobby-panel*, .lobby-player-row, .lobby-empty, .online-dot.
    Every rule is scoped to .lobby-online or to classes that only the lobby has, so no other screen
    changes. The screen says its shape in data attributes (lobby/layout.ts): data-layout is wide, medium
@@ -12,7 +12,7 @@
 .lobby-screen.lobby-online {
   height: 100%;
   min-height: 0;
-  background: radial-gradient(ellipse at 50% 100%, #00340f55, transparent 60%), var(--bg);
+  background: var(--lobby-ground);
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
 
@@ -22,11 +22,11 @@
 
 .lobby-screen.lobby-online :where(.navbar-btn, .lobby-card-button, .lobby-tile button, .lobby-search-buttons button, .lobby-news-row button) { min-height: 40px; padding: 4px 16px; font-size: 14px; line-height: 1.3; }
 .lobby-screen.lobby-online :where(.navbar-btn, .lobby-card-button, .lobby-tile button, .lobby-search-buttons button, .lobby-news-row button,
-  .lobby-side :is(.chatbox-state, .chatbox-gate, .chatline, .friends-state, .friends-gate, .friends-buttons, .friends-add, .friends-foot, .dm-bar) button, .friends-player-button:not(.is-idle)) {
+  .lobby-side :is(.gate, .chatbox-state, .chatline, .friends-state, .friends-buttons, .friends-add, .friends-foot, .dm-bar) button, .friends-player-button:not(.is-idle)) {
   letter-spacing: 0; text-transform: none; color: var(--text); background: var(--flat); box-shadow: none;
 }
 .lobby-screen.lobby-online :where(.navbar-btn, .lobby-card-button, .lobby-tile button, .lobby-search-buttons button, .lobby-news-row button,
-  .lobby-side :is(.chatbox-state, .chatbox-gate, .chatline, .friends-state, .friends-gate, .friends-buttons, .friends-add, .friends-foot, .dm-bar) button, .friends-player-button:not(.is-idle)):hover {
+  .lobby-side :is(.gate, .chatbox-state, .chatline, .friends-state, .friends-buttons, .friends-add, .friends-foot, .dm-bar) button, .friends-player-button:not(.is-idle)):hover {
   transform: none; background: #351a68;
 }
 .lobby-screen.lobby-online .btn-green { color: #eafff0; background: #00601a; }
@@ -210,11 +210,6 @@
 .lobby-online .lobby-player-row.is-me { background: #2d1b6966; }
 .lobby-online .lobby-empty { font-size: 13px; line-height: 1.5; }
 .lobby-online .lobby-online-error { color: #ff8099; }
-.lobby-player-dot { width: 8px; height: 8px; flex-shrink: 0; background: var(--text-dim); }
-.lobby-player-dot.st-lobby { background: var(--green); }
-.lobby-player-dot.st-queue { background: var(--gold); }
-.lobby-player-dot.st-match { background: var(--red); }
-.lobby-player-dot.st-willow { background: var(--cyan); }
 .lobby-player-info { flex: 1; min-width: 0; }
 .lobby-player-name { font-size: 14px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lobby-player-you { color: var(--green); }
@@ -313,35 +308,3 @@
 @media (prefers-reduced-motion: reduce) {
   .lobby-search-sword, .lobby-online .online-dot { animation: none; }
 }
-
-/* ── Match-found banner (fixed, over any screen but the lobby and the match) ─── */
-
-.match-found-banner {
-  position: fixed;
-  top: calc(12px + env(safe-area-inset-top));
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 10000;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 10px 14px;
-  width: max-content;
-  max-width: calc(100vw - 24px);
-  padding: 10px 14px;
-  background: var(--bg2);
-  border: 2px solid var(--green);
-  box-shadow: 3px 3px 0 var(--green-dark), var(--glow-green);
-  color: var(--text);
-  font-family: 'Share Tech Mono', monospace;
-  font-size: 14px;
-  line-height: 1.4;
-  text-align: center;
-}
-.match-found-banner[hidden] { display: none; }
-.match-found-name { color: var(--gold); overflow-wrap: anywhere; }
-.match-found-seconds { color: var(--green); font-variant-numeric: tabular-nums; }
-.match-found-stakes { color: var(--gold); }
-.match-found-stakes[hidden] { display: none; }
-.match-found-banner .match-found-join { flex-shrink: 0; font-size: 12px; padding: 6px 14px; }

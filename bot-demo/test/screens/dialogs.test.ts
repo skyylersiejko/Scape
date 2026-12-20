@@ -59,7 +59,10 @@ async function useAncient(t: Table): Promise<void> {
 }
 const press = (on: HTMLElement, key: string): boolean => on.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
 /** Draws the board again, as anything that changes it does. */
-const redraw = (el: HTMLElement): Promise<void> => click(el, '#btn-settings');
+async function redraw(): Promise<void> {
+  (screen as unknown as { render(): void }).render();
+  await vi.advanceTimersByTimeAsync(0);
+}
 const note = (el: HTMLElement): string | undefined => q(el, '#notice-toast .ritual-toast-msg')?.textContent ?? undefined;
 const buttons = (el: HTMLElement, dialog: string): string[] => [...el.querySelectorAll(`${dialog} button`)].map(b => b.textContent!);
 const overlays = (el: HTMLElement): string[] => [...el.querySelectorAll('.overlay')].map(o => o.id);
@@ -122,7 +125,7 @@ describe.each(KINDS)('the Cavern of the See %s', (_, open, them) => {
     press(q(t.el, '#cavern-overlay .dialog')!, 'Escape');
     await click(t.el, '#cavern-overlay');
     expect(hand()).toHaveLength(2);
-    await redraw(t.el);
+    await redraw();
     expect(hand()).toHaveLength(2);
     expect(t.el.querySelectorAll('#cavern-overlay')).toHaveLength(1);
 
@@ -131,7 +134,7 @@ describe.each(KINDS)('the Cavern of the See %s', (_, open, them) => {
     const theirs = getPlayerState(t.state(), t.them);
     expect([theirs.hand.map(c => c.defId), theirs.deck.map(c => c.defId)]).toEqual([['spike', 'insect'], ['pondus']]);
     expect(q(t.el, '#cavern-overlay')).toBeNull();
-    await redraw(t.el);
+    await redraw();
     expect(q(t.el, '#cavern-overlay')).toBeNull();
   });
 
@@ -250,12 +253,11 @@ describe.each(KINDS)('"Discard 3, draw 1" %s', (_, open) => {
       await click(t.el, '#btn-discard-three');
       expect(ticked(t.el)).toEqual([]);
       await tick(t, 'pondus', 'landscape');
-      await redraw(t.el);
+      await redraw();
       expect(t.el.querySelectorAll('#discard-three-overlay')).toHaveLength(1);
       expect(ticked(t.el)).toEqual([t.mine('pondus'), t.mine('landscape')]);
       expect(line(t.el).text).toBe('Ticked: 2 of 3 cards.');
       await close();
-      await click(t.el, '#btn-settings-close');
       expect(form(t.el)).toBeNull();
     }
   });
@@ -417,10 +419,9 @@ describe.each(KINDS)('the forms of the rituals %s', (_, open) => {
       expect(document.activeElement).toBe(q(t.el, '#study-overlay .dialog'));
       await leave();
       expect(overlays(t.el)).toEqual(['ritual-modal-overlay']);
-      await redraw(t.el);
-      expect(overlays(t.el)).toContain('ritual-modal-overlay');
+      await redraw();
+      expect(overlays(t.el)).toEqual(['ritual-modal-overlay']);
       await click(t.el, '#btn-close-ritual-modal');
-      await click(t.el, '#btn-settings-close');
     }
     expect(t.state()).toBe(before);
   });
@@ -572,11 +573,11 @@ describe('what happens by itself is said over the board, with the players\' name
 
     // It stays for its time while the board is drawn again, and is gone then.
     await vi.advanceTimersByTimeAsync(2000);
-    await redraw(t.el);
+    await redraw();
     expect(popup(t.el)).toEqual(said);
     await vi.advanceTimersByTimeAsync(2200);
     expect(popup(t.el)).toEqual([]);
-    await redraw(t.el);
+    await redraw();
     expect(popup(t.el)).toEqual([]);
   });
 
@@ -643,10 +644,9 @@ describe.each(KINDS)('"Report a Bug" %s', (_, open) => {
     const t = open({});
     for (const close of [() => click(t.el, '#btn-bug-close'), () => press(q(t.el, '#bug-report-overlay .dialog')!, 'Escape')]) {
       await report(t);
-      await redraw(t.el); // it opens the settings as well
-      expect(overlays(t.el)).toEqual(['settings-overlay', 'bug-report-overlay']);
+      await redraw();
+      expect(overlays(t.el)).toEqual(['bug-report-overlay']);
       await close();
-      await click(t.el, '#btn-settings-close');
       expect(overlays(t.el)).toEqual([]);
     }
     await report(t);

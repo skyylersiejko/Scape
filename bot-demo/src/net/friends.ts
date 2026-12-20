@@ -712,6 +712,11 @@ export interface FriendStatus {
 const ACTIVITY: Readonly<Record<PresenceStatus, Activity>> = { lobby: 'online', queue: 'searching', match: 'match', willow: 'willow' };
 const UNKNOWN: FriendStatus = { activity: null, since: null };
 
+/** What somebody who is online is doing, from the status in their row (null: one this version doesn't know). */
+export function activityOf(st: PresenceStatus | null): Activity {
+  return st === null ? 'online' : ACTIVITY[st];
+}
+
 /** "Online", "Searching", "In a match", "Playing Willow", "Offline since 14:30", "Offline"; '' while unknown. */
 export function statusText(status: FriendStatus, now: number): string {
   switch (status.activity) {
@@ -729,7 +734,7 @@ export function statusOfRow(row: unknown): FriendStatus {
   if (row === null || typeof row !== 'object') return { activity: 'offline', since: null };
   const { on, at, st } = row as { on?: unknown; at?: unknown; st?: unknown };
   if (on !== true) return { activity: 'offline', since: typeof at === 'number' ? at : null };
-  return { activity: isPresenceStatus(st) ? ACTIVITY[st] : 'online', since: null };
+  return { activity: activityOf(isPresenceStatus(st) ? st : null), since: null };
 }
 
 /** How long a lobby list that hasn't come yet is waited for before single rows are read instead. */
@@ -738,7 +743,7 @@ export const LIST_WAIT_MS = 5_000;
 /** What the lobby's list says of a player; one it leaves out is offline, unless the list is full. */
 function statusInList(list: OnlineSnapshot | null, uid: Uid): FriendStatus {
   const user = list?.users.find((one) => one.uid === uid);
-  if (user) return { activity: user.st === null ? 'online' : ACTIVITY[user.st], since: null };
+  if (user) return { activity: activityOf(user.st), since: null };
   return !list || list.capped ? UNKNOWN : { activity: 'offline', since: null };
 }
 

@@ -35,7 +35,8 @@ import type { AppScreen, OnlineContext } from '../main';
 import type { Account } from '../net/account';
 import { isUsername, type NewsPlace } from '../net/contract';
 import type { FirebaseClient } from '../net/firebase';
-import type { Matchmaker, MatchmakingState } from '../net/matchmaking';
+import { activityOf } from '../net/friends';
+import { isSearching, type Matchmaker, type MatchmakingState } from '../net/matchmaking';
 import {
   subscribeOnline,
   type OnlineSnapshot,
@@ -471,8 +472,7 @@ export class LobbyScreen implements AppScreen {
   }
 
   private back(): void {
-    const { phase } = this.mm.state();
-    if (phase === 'searching' || phase === 'joining' || this.joinInFlight) this.leaveQueue();
+    if (isSearching(this.mm.state()) || this.joinInFlight) this.leaveQueue();
     this.ctx.navigate({ name: 'start' }, { replace: true });
   }
 
@@ -786,7 +786,7 @@ export class LobbyScreen implements AppScreen {
           el('span', { class: 'lobby-player-name-text', attrs: { 'data-name-of': user.uid } }, user.name),
           isMe ? el('span', { class: 'lobby-player-you' }, ' (you)') : null),
         el('div', { class: 'lobby-player-status' },
-          el('span', { class: ['lobby-player-dot', status && `st-${status}`], attrs: { 'aria-hidden': 'true' } }), status ? STATUS_TEXT[status] : 'online'),
+          el('span', { class: `activity-dot is-${activityOf(status)}`, attrs: { 'aria-hidden': 'true' } }), status ? STATUS_TEXT[status] : 'online'),
       ),
       isMe || !isUsername(user.name) ? null : this.friendButton(user),
     );

@@ -133,6 +133,14 @@ export type MatchmakingState =
     }
   | { readonly phase: 'error'; readonly message: string; readonly mode?: 'ranked' };
 
+/** Looking for an opponent, and none found yet. The lobby ends that when the player leaves it, unless for Willow. */
+export function isSearching(state: MatchmakingState): state is Extract<MatchmakingState, { readonly phase: 'joining' | 'searching' }> {
+  return state.phase === 'joining' || state.phase === 'searching';
+}
+
+/** What stands beside a button that leads out of the lobby meanwhile. */
+export const ENDS_SEARCH = 'Going there ends your search.';
+
 export interface Matchmaker {
   /** The current state. */
   state(): MatchmakingState;

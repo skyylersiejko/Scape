@@ -154,8 +154,8 @@ describe('LobbyScreen: who is online', () => {
     ]);
     const pictures = [...document.querySelectorAll<HTMLElement>('#lobby-players .picture')].map((node) => node.dataset.picture);
     expect(pictures).toEqual([pictureOf('me1', null), 'c4', ...['b2', 'c3', 'd4', 'e5'].map((uid) => pictureOf(uid, null))]);
-    expect([...document.querySelectorAll('#lobby-players .lobby-player-dot')].map((dot) => dot.className.replace(/lobby-player-dot ?/, '')))
-      .toEqual(['st-lobby', 'st-lobby', 'st-queue', 'st-match', 'st-willow', '']);
+    expect([...document.querySelectorAll('#lobby-players .activity-dot')].map((dot) => dot.className.replace('activity-dot ', '')))
+      .toEqual(['is-online', 'is-online', 'is-searching', 'is-match', 'is-willow', 'is-online']);
     expect(document.querySelectorAll('.lobby-player-you')).toHaveLength(1);
     expect($('#lobby-players .is-me')?.dataset.uid).toBe('me1');
     expect($('#lobby-capped-note')?.hidden).toBe(true);

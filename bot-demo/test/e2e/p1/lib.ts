@@ -337,7 +337,7 @@ export async function concede(player: Player): Promise<void> {
   await pressAs(player, '#btn-question-confirm');
 }
 
-export const winTitle = (page: Page) => read(page, '#win-overlay .modal-title');
+export const winTitle = (page: Page) => read(page, '#win-overlay .dialog-title');
 
 /** The match as the server holds it, played again with the app's own modules (every check). */
 export async function replayed(world: World, mid: string, limits: Limits = LIMITS): Promise<{ m: MatchNode; state: GameState; moves: ReturnType<typeof movesOf> }> {

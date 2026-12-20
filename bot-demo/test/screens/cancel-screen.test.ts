@@ -96,7 +96,7 @@ const stackHint = (el: HTMLElement): string | undefined =>
 /** The open list of targets: its title, then its buttons. */
 const list = (el: HTMLElement): string[] | null => {
   const o = q(el, '#target-overlay');
-  return o && [o.querySelector('.modal-title')!.textContent!,
+  return o && [o.querySelector('.dialog-title')!.textContent!,
     ...[...o.querySelectorAll('button')].map(b => (b.querySelector('.dialog-option') ?? b).textContent!)];
 };
 /** What else a Cancel can do, over the way back. */

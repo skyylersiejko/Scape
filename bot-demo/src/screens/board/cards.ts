@@ -37,8 +37,7 @@ export interface CardLook {
   readonly selected?: boolean;
   /** In the player's hand, where it costs this much now. */
   readonly handPrice?: number;
-  /** In the Ancient's place, which has a size of its own. */
-  readonly ancient?: boolean;
+
   readonly attacking?: boolean;
   readonly onStack?: boolean;
   /** In the other player's ritual zone, which has no place of its own on the board. */
@@ -63,9 +62,9 @@ export function cardHtml(card: CardInstance, look: CardLook = {}): string {
     look.blocking && 'blocker',
     look.onStack && 'on-stack',
     inHand && 'hand-card',
+    !look.interactive && !look.draggable && 'is-idle',
     'tooltip-container',
   ].filter(Boolean).join(' ');
-  const style = `${!look.interactive && !look.draggable ? 'cursor:default;' : ''}${look.ancient ? 'width:112px;height:158px' : ''}`;
 
   const picture = def.imageUrl
     ? `<img src="${def.imageUrl}" alt="${def.name}" onerror="this.style.display='none'" />`
@@ -73,20 +72,20 @@ export function cardHtml(card: CardInstance, look: CardLook = {}): string {
 
   const numbers = def.type === 'being'
     ? `<span class="card-power">${def.power}</span><span class="card-toughness">${def.toughness}</span>${
-      card.counters > 0 ? `<span style="color:var(--red);font-size:8px">-${card.counters}</span>` : ''}${
-      inHand ? `<span style="color:var(--green-dim);font-size:7px">🌿${look.handPrice}</span>` : ''}`
+      card.counters > 0 ? `<span class="card-counters">-${card.counters}</span>` : ''}${
+      inHand ? `<span class="card-price">🌿${look.handPrice}</span>` : ''}`
     : def.type === 'spell' ? `<span class="card-cost">${look.handPrice ?? def.cost}WP</span>`
     : '';
 
   return `
-      <div class="${classes}" data-id="${card.id}" data-def="${card.defId}" draggable="${look.draggable ? 'true' : 'false'}" style="${style}">
+      <div class="${classes}" data-id="${card.id}" data-def="${card.defId}" draggable="${look.draggable ? 'true' : 'false'}">
         <div class="card-dots">${'<span class="dot"></span>'.repeat(def.dots ?? 0)}</div>
         <div class="card-image">${picture}</div>
         <div class="card-name">${def.name}</div>
         ${numbers && `<div class="card-stats">${numbers}</div>`}
         ${look.onStack || look.inRitual ? `<div class="stack-badge-small">${look.onStack ? 'STACK' : 'RITUAL'}</div>` : ''}
         ${look.picksAttacker ? '<div class="block-select-indicator">🛡→</div>' : ''}
-        <div class="tooltip">${def.name}<br><span style="color:var(--text-dim)">${def.description}</span>${look.hint ?? ''}</div>
+        <div class="tooltip">${def.name}<br><span class="text-dim">${def.description}</span>${look.hint ?? ''}</div>
       </div>
     `;
 }

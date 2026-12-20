@@ -15,29 +15,10 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* ── The card as a page: it scrolls, because the app around it never does ──────── */
+/* ── The card as a page, in the frame of page.css and on the lobby's ground ────── */
 
-.pf-screen {
-  display: flex;
-  height: 100%;
-  max-height: 100dvh;
-  overflow-y: auto;
-  padding:
-    calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right))
-    calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
-  background: radial-gradient(ellipse at 50% 100%, #00340f55, transparent 60%), var(--bg);
-}
-.pf-page {
-  container-type: inline-size;
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  width: min(820px, 100%);
-  margin: 0 auto auto; /* at the top: a long list of games starts where the eye does */
-  padding: 20px;
-  background: var(--bg2);
-  border: 2px solid var(--line);
-}
+.page.pf-screen { background: var(--lobby-ground); }
+.page-card.pf-page { container-type: inline-size; gap: 20px; width: min(820px, 100%); border-color: var(--line); box-shadow: none; }
 .pf-back { align-self: flex-start; }
 
 /* ── The card ──────────────────────────────────────────────────────────────────── */
@@ -133,8 +114,8 @@ button.pf-small { min-height: 36px; padding: 4px 10px; font-size: 12px; }
 }
 
 @media (max-width: 480px) {
-  .pf-screen { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
-  .pf-page { padding: 14px 10px; border-inline: 0; }
+  .page.pf-screen { --side: 0px; }
+  .page-card.pf-page { border-inline: 0; }
   .pf-games th, .pf-games td { padding-inline: 4px; }
 }
 

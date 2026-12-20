@@ -278,7 +278,7 @@ describe('the board of a wide window', () => {
         expect(await rect(page, '#btn-match-chat'), size.join('x')).toEqual(during);
         await page.click('#btn-match-chat');
         await page.screenshot({ path: join(SHOTS_DIR, `${size.join('x')}-chat-over.png`) });
-        const [panel, result] = [await rect(page, '#match-chat-panel'), await rect(page, '#win-overlay .modal')];
+        const [panel, result] = [await rect(page, '#match-chat-panel'), await rect(page, '#win-overlay .dialog')];
         expect(panel.left, size.join('x')).toBeGreaterThan(result.right);
         expect([panel.right <= size[0], panel.bottom <= size[1], panel.right - panel.left > 200], size.join('x')).toEqual([true, true, true]);
       });

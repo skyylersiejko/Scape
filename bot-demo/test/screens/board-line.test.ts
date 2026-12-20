@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// The wide board's line between the two sides (GameScreen.buildNow): the phase, whose turn it is, and one
+// The wide board's line between the two sides (board/wideBoard.ts whatNow): the phase, whose turn it is, and one
 // sentence of what goes on or what the player can do now. Ann's screen of a match against Bo. Nothing on that
 // board says it a second time; the styles and the browser tests read it from the screen's data attributes.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

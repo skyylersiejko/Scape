@@ -101,7 +101,7 @@ describe.skipIf(!ENABLED)(`a cheating client against an honest browser (${PROJEC
     expect(m.result?.void).toBeUndefined();
     expect(await ns.outcome(mid, LIMITS)).toEqual({ kind: 'nocontest', why: 'dispute' });
     await until('No contest on the honest screen', () => noContestShown(honest.page), Boolean, 15_000);
-    expect(await text(honest.page, '#no-contest-overlay .modal-title')).toBe('NO CONTEST');
+    expect(await text(honest.page, '#no-contest-overlay .dialog-title')).toBe('NO CONTEST');
     expect(await honest.page.$('#win-overlay'), 'nobody is shown a win').toBeNull();
     expect(await awayShown(honest.page), 'no abandon countdown after the result').toBe(false);
     const debug = await honest.page.evaluate((key) => localStorage.getItem(key), `${DEBUG_STORAGE_PREFIX}${mid}`);

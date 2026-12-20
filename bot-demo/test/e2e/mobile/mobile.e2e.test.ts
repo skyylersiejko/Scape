@@ -136,7 +136,7 @@ describe('mobile (E12): the screens without a server', () => {
         await playAnyway(device, page);
         await hold(context, page, '.player-area .ancient-col .card');
         await tap(page, '#card-sheet .card-sheet-item[data-item="use-ancient"]');
-        await page.waitForSelector('.overlay .modal-title >> text=Smoldering Volcano');
+        await page.waitForSelector('.overlay .dialog-title >> text=Smoldering Volcano');
         await look(page, 'board-volcano', device);
 
         await harness(d, 'board', '&ancient=cavern_of_the_see');

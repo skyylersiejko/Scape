@@ -2,6 +2,7 @@
 // as a page. Links lead here, from the leaderboard and from game to game; in the lobby the own card
 // is a tab.
 
+import '../styles/page.css';
 import type { AppScreen, ShellContext } from '../main';
 import { el } from '../ui/dom';
 import { ProfileCard } from '../ui/ProfileCard';
@@ -13,8 +14,8 @@ export class ProfileScreen implements AppScreen {
   /** `uid` is the player to show; the viewer's own (ctx.uid) on #/profile. */
   constructor(ctx: ShellContext, uid: string) {
     this.card = new ProfileCard(ctx, uid, 'h1');
-    this.root = el('div', { class: 'pf-screen', attrs: { id: 'profile-screen' } },
-      el('main', { class: 'pf-page', attrs: { 'aria-labelledby': 'pf-name' } },
+    this.root = el('div', { class: 'page pf-screen', attrs: { id: 'profile-screen' } },
+      el('main', { class: 'page-card pf-page', attrs: { 'aria-labelledby': 'pf-name' } },
         this.card.el,
         el('button', {
           class: 'btn-flat pf-back',

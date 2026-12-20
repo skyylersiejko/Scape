@@ -34,7 +34,7 @@ export function linksOut(page) {
 
 /** The first heading or title on the page, to name a screen. */
 export const heading = (page) => page.evaluate(() =>
-  (document.querySelector('#app h1, #app .modal-title, #app .lobby-title')?.textContent ?? '').replace(/\s+/g, ' ').trim());
+  (document.querySelector('#app h1, #app .dialog-title, #app .lobby-title')?.textContent ?? '').replace(/\s+/g, ' ').trim());
 
 /** The signed-in player's uid, from where the Auth SDK keeps it; '' when there is none. */
 export const storedUid = (page) => page.evaluate((key) => {

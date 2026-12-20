@@ -76,7 +76,7 @@ const space = () => document.dispatchEvent(new KeyboardEvent('keydown', { code: 
 const question = (el: HTMLElement) => {
   const box = q(el, '#game-question');
   return box && {
-    title: q(box, '.game-question-title')!.textContent,
+    title: q(box, '.dialog-title')!.textContent,
     yes: q(box, '#btn-question-confirm')!.textContent,
     no: q(box, '#btn-question-cancel')!.textContent,
   };
@@ -105,6 +105,17 @@ afterEach(() => {
 });
 
 describe('the pause overlay', () => {
+  it('"Open Settings" shows them over the pause, and closing them leads back to it', () => {
+    const { el } = openLocal(humanMainPhase());
+    click(q(el, '#btn-settings'));
+    click(q(el, '#btn-settings-pause'));
+    click(q(el, '#btn-pause-settings'));
+    expect([...el.querySelectorAll('.overlay')].at(-1)!.id).toBe('settings-overlay');
+    expect(q(el, '#btn-settings-pause')!.textContent).toBe('▶ Resume Game');
+    click(q(el, '#btn-settings-close'));
+    expect([...el.querySelectorAll('.overlay')].map((o) => o.id)).toEqual(['pause-overlay']);
+  });
+
   it('"Resume Game" starts the player\'s clock again, as the settings\' Resume does', () => {
     const { ctl, el } = openLocal(humanMainPhase());
     click(q(el, '#btn-settings'));
@@ -114,7 +125,7 @@ describe('the pause overlay', () => {
     // Paused: no clock runs, the phase stays.
     vi.advanceTimersByTime(60_000);
     expect(ctl.state.phase).toBe('play1');
-    expect(q(el, '#priority-timer')!.style.display).toBe('none');
+    expect(q(el, '#priority-timer')!.hidden).toBe(true);
 
     click(q(el, '#btn-pause-resume'));
     expect(q(el, '#btn-pause-resume')).toBeNull();
@@ -288,7 +299,7 @@ describe('the Ancient picker', () => {
     const el = openOnline(ctl, { opponentName: 'Bo' });
     click(q(el, '#btn-picker-back'));
     expect(question(el)).toEqual({ title: 'Leave this match?', yes: 'Leave', no: 'Stay' });
-    expect(q(el, '#game-question-body')!.textContent).toMatch(/ends as no contest/);
+    expect(q(el, '.dialog-text')!.textContent).toMatch(/ends as no contest/);
     no(el);
     expect(question(el)).toBeNull();
     expect(q(el, '.ancient-selection-screen')).not.toBeNull();
@@ -305,7 +316,7 @@ describe('the Ancient picker', () => {
     click(q(el, '.ancient-select-card[data-id="misty_isle"]'));
     await vi.advanceTimersByTimeAsync(0);
     click(q(el, '#btn-picker-back'));
-    expect(q(el, '#game-question-body')!.textContent).toMatch(/staying away loses it/);
+    expect(q(el, '.dialog-text')!.textContent).toMatch(/staying away loses it/);
     ctl.arrive(BO, { t: 'selectAncient', defId: 'nest_of_swarm' });
     expect(q(el, '.ancient-selection-screen')).toBeNull();
     expect(q(el, '#game-question')).toBeNull();
@@ -529,7 +540,7 @@ describe('the card action sheet', () => {
     let opened = openLocal(humanMainPhase('smoldering_volcano'));
     hold(opened.el, ancientEl(opened.el, opened.ctl.state));
     choose(opened.el, 'use-ancient');
-    expect([...opened.el.querySelectorAll('.overlay .modal-title')].map(t => t.textContent)).toEqual(['🌋 Smoldering Volcano']);
+    expect([...opened.el.querySelectorAll('.overlay .dialog-title')].map(t => t.textContent)).toEqual(['🌋 Smoldering Volcano']);
     screen!.destroy();
 
     opened = openLocal(humanMainPhase('cavern_of_the_see'));

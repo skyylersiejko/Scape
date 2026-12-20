@@ -682,7 +682,7 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
     await sleep(500);
     if (await visible(pia.page, '#btn-rotate-anyway')) await pressAs(pia, '#btn-rotate-anyway');
     await until('the result and Report', async () => await visible(pia.page, '#match-result') && await visible(pia.page, '#btn-report-opponent'), Boolean, 30_000);
-    const upright = await overlaps(pia.page, ['#match-result', '#btn-report-opponent'], ['#btn-match-chat', '.game-info-bar', '#win-overlay .modal', '#btn-back-lobby']);
+    const upright = await overlaps(pia.page, ['#match-result', '#btn-report-opponent'], ['#btn-match-chat', '.game-info-bar', '#win-overlay .dialog', '#btn-back-lobby']);
     expect(upright['#match-result']?.['#btn-match-chat'], 'the result under the chat button').toBeUndefined();
     expect(upright['#match-result']?.['#btn-back-lobby'], 'the result on Return to Lobby').toBeUndefined();
     expect(upright['#btn-report-opponent'], "Report on the chat button, the info bar or the game's box").toBeUndefined();

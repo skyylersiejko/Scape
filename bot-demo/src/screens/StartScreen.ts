@@ -16,32 +16,6 @@ import { landscape } from '../ui/landscape';
 
 const LOGO_URL = `${import.meta.env.BASE_URL}cards/Scape_logo.png`;
 
-function buildStartMarkup(): string {
-  return `
-    <div style="position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;gap:24px;background:rgba(51, 0, 51);">
-      <img src="${LOGO_URL}" alt="Scape" style="max-width:min(420px,80vw);height:auto;" />
-      <button id="btn-play" style="
-        font-family:'Press Start 2P',monospace;
-        font-size:14px;
-        padding:16px 48px;
-        background:var(--gold,#ffd700);
-        color:#000;
-        border:2px solid var(--gold,#ffd700);
-        cursor:pointer;
-      ">Start</button>
-      <button id="btn-play-online" style="
-        font-family:'Press Start 2P',monospace;
-        font-size:14px;
-        padding:16px 48px;
-        background:#120830cc;
-        color:var(--gold,#ffd700);
-        border:2px solid var(--gold,#ffd700);
-        cursor:pointer;
-      ">Play Online</button>
-    </div>
-  `;
-}
-
 // ── A match that is waiting ───────────────────────────────────────────────────
 
 /**
@@ -106,20 +80,14 @@ export class StartScreen {
   }
 
   private build(): HTMLElement {
-    const holder = document.createElement('div');
-    holder.innerHTML = buildStartMarkup();
-    const root = holder.firstElementChild as HTMLElement;
-    root.classList.add('start-screen');
-    root.prepend(landscape(225, 190));
-    root.querySelector('#btn-play')!.addEventListener('click', () => this.actions.onStart());
-    root.querySelector('#btn-play-online')!.addEventListener('click', () => this.actions.onPlayOnline());
-
+    const root = el('div', { class: 'start-screen' },
+      landscape(225, 190),
+      el('img', { attrs: { src: LOGO_URL, alt: 'Scape' } }),
+      el('button', { attrs: { id: 'btn-play' }, on: { click: () => this.actions.onStart() } }, 'Start'),
+      el('button', { attrs: { id: 'btn-play-online' }, on: { click: () => this.actions.onPlayOnline() } }, 'Play Online'));
     this.waiting = this.waitingNow();
-    if (this.waiting === null) return root;
     // The note takes the top of the page, and the screen the rest of it.
-    root.style.height = 'auto';
-    root.style.flex = '1';
-    return el('div', { class: 'match-waiting-page' }, buildWaitingNote(this.waiting), root);
+    return this.waiting === null ? root : el('div', { class: 'match-waiting-page' }, buildWaitingNote(this.waiting), root);
   }
 
   private refresh(): void {

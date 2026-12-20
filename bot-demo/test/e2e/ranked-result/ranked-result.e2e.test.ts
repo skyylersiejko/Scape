@@ -270,7 +270,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'e2e'))(`ranked results in two browsers (
     const notice = await page.locator('.ach-notice-box').evaluate((box) => {
       const { left, top, right, bottom } = box.getBoundingClientRect();
       return {
-        covers: ['#match-result', '#win-overlay .modal'].filter((selector) => {
+        covers: ['#match-result', '#win-overlay .dialog'].filter((selector) => {
           const other = document.querySelector(selector)!.getBoundingClientRect();
           return left < other.right && other.left < right && top < other.bottom && other.top < bottom;
         }),

@@ -1,0 +1,8 @@
+/* What a player still needs, and the way there (ui/gate.ts). */
+
+.gate { display: flex; flex: none; flex-direction: column; gap: 6px; padding: 6px; }
+.gate[hidden], .gate [hidden] { display: none; }
+.gate button { min-height: 44px; padding: 4px 10px; font-size: 13px; letter-spacing: 0; text-transform: none; box-shadow: none; }
+.gate-text { font-size: 13px; line-height: 1.5; color: var(--text-dim); overflow-wrap: anywhere; }
+/* At the foot of a chat, in the place of the box to write in. */
+.chatbox > .gate { margin-top: auto; padding: 8px; border-top: 1px solid var(--border); }

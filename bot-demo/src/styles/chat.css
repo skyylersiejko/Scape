@@ -65,10 +65,6 @@
 .chatbox-hint { flex: none; padding: 6px 10px; font-size: 12px; line-height: 1.5; color: var(--gold); border-top: 1px solid var(--border); }
 .chatbox-hint[hidden] { display: none; }
 .chatbox .chatline { padding: 8px; border-top: 1px solid var(--border); }
-.chatbox-gate { flex: none; display: flex; flex-direction: column; gap: 6px; margin-top: auto; padding: 8px; border-top: 1px solid var(--border); }
-.chatbox-gate[hidden], .chatbox-gate button[hidden], .chatbox-gate-text[hidden] { display: none; }
-.chatbox-gate button { min-height: 44px; text-transform: none; letter-spacing: 0; font-size: 13px; }
-.chatbox-gate-text { font-size: 13px; line-height: 1.5; color: var(--text-dim); overflow-wrap: anywhere; }
 
 /* ── In a match ─────────────────────────────────────────────────────────────── */
 

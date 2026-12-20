@@ -1,5 +1,12 @@
-/* The staff page's tabs: Reports, Mutes, Log, News and Switches (admin/tabs/), and the ranked bans of its
-   Top 100 tab. Fields, choices and quotes look as in the dialogs: report.css. */
+/* The staff page (screens/AdminScreen.ts) and its tabs: Reports, Mutes, Log, News and Switches (admin/tabs/),
+   and the ranked bans of its Top 100 tab. Fields, choices and quotes look as in the dialogs: report.css. */
+
+.admin-screen { display: contents; } /* what stands in it is laid out as a child of the app */
+/* What it says instead of the tabs. */
+.page-card.admin-word { gap: 12px; width: min(400px, 100%); margin: auto; padding: 32px; text-align: center; }
+.admin-tab { flex: none; padding: 10px; font-size: 11px; color: var(--text-dim); background: none; border: none; box-shadow: none; }
+.admin-tab.active { color: var(--green); border-bottom: 2px solid var(--green); text-shadow: var(--glow-green); transform: none; }
+.admin-pane { flex: 1; min-height: 0; padding: 12px 16px; overflow: auto; }
 
 .mod-tab [hidden] { display: none !important; }
 

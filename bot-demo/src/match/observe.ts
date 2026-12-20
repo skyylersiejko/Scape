@@ -10,7 +10,7 @@ import type { ActionType, Uid } from '../game/actions/types';
 import { CARD_DEFS } from '../game/constants';
 import { findStackRitual, getPlayerState, unblockedAttackers } from '../game/engine';
 import { opponentOf } from '../game/pending';
-import { damagePrevented, inPlay } from '../game/rules';
+import { damagePrevented, inPlay, isBeing } from '../game/rules';
 import type { MatchUpdate } from './MatchController';
 
 /**
@@ -42,7 +42,6 @@ const CUT_SHORT: ReadonlySet<string> = new Set(['concede', 'afk', 'abandon']);
 /** The moves before the first turn: each player chooses an Ancient. */
 const STARTING_MOVES = 2;
 
-const isBeing = (c: CardInstance) => CARD_DEFS[c.defId]?.type === 'being';
 
 export interface GameWatch {
   /** Takes the next update of the match and says what it achieved. */

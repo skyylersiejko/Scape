@@ -222,7 +222,7 @@ export function probePage(): Snapshot {
     const waspPay = overlayEl('#wasp-payment-overlay');
     const waspDiscard = overlayEl('#wasp-discard-overlay');
     const ritualTarget = overlayEl('#ritual-target-overlay');
-    const winTitle = win ? text(q('.modal-title', win)) : '';
+    const winTitle = win ? text(q('.dialog-title', win)) : '';
     const targets = (root: HTMLElement | null) => (root ? qa('.btn-target', root).map((b) => ({ target: b.dataset.target ?? '', text: text(b) })) : null);
 
     const overlays: OverlayViews = {
@@ -230,7 +230,7 @@ export function probePage(): Snapshot {
       win: win ? {
         result: /VICTORY/i.test(winTitle) ? 'victory' : /DEFEAT/i.test(winTitle) ? 'defeat' : 'unknown',
         title: winTitle,
-        text: text(q('.modal p', win)),
+        text: text(q('p', win)),
       } : null,
       damageChoice: dmg ? {
         additive: num(/(\d+)\s*dmg/.exec(text(q('#btn-damage-additive', dmg)))?.[1]),
@@ -252,7 +252,7 @@ export function probePage(): Snapshot {
       ritualTarget: targets(ritualTarget),
       other: qa('.overlay', gameRoot)
         .filter((el) => visible(el) && !known.has(el.id))
-        .map((el) => ({ id: el.id || el.className, title: text(q('.modal-title', el)) })),
+        .map((el) => ({ id: el.id || el.className, title: text(q('.dialog-title', el)) })),
     };
 
     const timerEl = q('#priority-timer', gameRoot);

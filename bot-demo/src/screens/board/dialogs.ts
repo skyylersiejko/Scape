@@ -14,7 +14,7 @@ import { CARD_DEFS } from '../../game/constants';
 import { getOpponentState, getPlayerState } from '../../game/engine';
 import { legalOf, whyIllegal, type LegalCtx } from '../../game/legal';
 import { owedChoice } from '../../game/pending';
-import { damageOf, inPlay, powerOf, priceOf, studyDamage, studyWorth } from '../../game/rules';
+import { damageOf, inPlay, isBeing, isLandscape, powerOf, priceOf, studyDamage, studyWorth } from '../../game/rules';
 import { el, type Child } from '../../ui/dom';
 import { refusalText } from '../../ui/refusals';
 import { emojiOf } from './cards';
@@ -117,8 +117,6 @@ const BUG_LINKS = [
   ['mailto:scapedcg@gmail.com?subject=A%20bug%20in%20Scape', 'By e-mail to scapedcg@gmail.com'],
 ] as const;
 
-const isBeing = (c: CardInstance): boolean => CARD_DEFS[c.defId]?.type === 'being';
-const isLandscape = (c: CardInstance): boolean => CARD_DEFS[c.defId]?.type === 'landscape';
 const costOf = (c: CardInstance): number => CARD_DEFS[c.defId]?.cost ?? 0;
 
 /** A card and its numbers: "Merfolk (2/2)", "Ignite (1WP)", "Landscape". */
@@ -448,7 +446,7 @@ export class BoardDialogs {
 
   private open({ id, title, tone, text, body, hint, foot, escape }: DialogParts): HTMLElement {
     const box = el('div', { class: 'dialog', attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': `${id}-title`, tabindex: -1 } },
-      el('div', { class: `modal-title dialog-title is-${tone}`, attrs: { id: `${id}-title` } }, title),
+      el('div', { class: `dialog-title is-${tone}`, attrs: { id: `${id}-title` } }, title),
       el('div', { class: 'dialog-body' }, el('p', { class: 'dialog-text' }, text), body),
       hint,
       foot && el('div', { class: 'dialog-foot' }, foot));

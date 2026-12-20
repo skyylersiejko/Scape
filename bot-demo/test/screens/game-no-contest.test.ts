@@ -103,8 +103,8 @@ const text = (el: HTMLElement, sel: string) => q(el, sel)?.textContent?.trim() ?
 function shown(el: HTMLElement) {
   return {
     picker: q(el, '.ancient-selection-screen') !== null,
-    win: text(el, '#win-overlay .modal-title'),
-    noContest: text(el, '#no-contest-overlay .modal-title'),
+    win: text(el, '#win-overlay .dialog-title'),
+    noContest: text(el, '#no-contest-overlay .dialog-title'),
     why: text(el, '#no-contest-overlay p'),
     lobbyButtons: el.querySelectorAll('#btn-back-lobby').length,
   };

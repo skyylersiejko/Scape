@@ -11,7 +11,8 @@ import { nextInt, seedFrom128, shuffleWith } from './rng';
 import { canFinalBlow } from './finalBlow';
 import { finalBlowStriker, opponentOf } from './pending';
 import {
-  canAttack, canBlock, damageOf, damagePrevented, inPlay, landscapesOf, powerOf, priceOf, standingLandscapes, studyDamage, studyWorth, toughnessLeft,
+  canAttack, canBlock, damageOf, damagePrevented, inPlay, isLandscape, landscapesOf, powerOf, priceOf, standingLandscapes, studyDamage, studyWorth,
+  toughnessLeft,
 } from './rules';
 
 // ─── Randomness, ids and the clock ──────────────────────────────────────────
@@ -31,7 +32,6 @@ export function makeInstance(defId: string, id: string): CardInstance {
   return { id, defId, exhausted: false, counters: 0 };
 }
 
-const isLandscape = (c: CardInstance): boolean => CARD_DEFS[c.defId]?.type === 'landscape';
 
 /** Takes the next `n` ids (`c${nextId}`, `c${nextId + 1}`, …) and advances `nextId`. */
 export function takeIds(state: GameState, n: number): [string[], GameState] {
