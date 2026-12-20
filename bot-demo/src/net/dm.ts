@@ -16,7 +16,7 @@ import type { Uid } from '../game/actions/types';
 import type { OnlineContext } from '../main';
 import { LOADING, accountOf, watchMissing, type Missing } from './account';
 import { configOf } from './config';
-import { isUid, profilePath } from './contract';
+import { isUid, isUsername, profilePath, usernameKey, usernamePath } from './contract';
 import type { FirebaseClient } from './firebase';
 import type { PageFriends } from './friends';
 import { Listeners } from './listeners';
@@ -429,6 +429,27 @@ export function chatRows(raw: unknown): DmChat[] {
     if (isCount(s) && typeof by === 'string' && typeof n === 'string' && isCount(at)) out.push({ uid, s, by, n, at });
   }
   return out.sort((x, y) => y.at - x.at);
+}
+
+// ── Somebody to write to ──────────────────────────────────────────────────────
+
+export type FoundPlayer = { readonly ok: true; readonly uid: Uid; readonly name: string } | { readonly ok: false; readonly text: string };
+
+/** The player with this username, as typed, with the name as the profile has it; or why there is none. */
+export async function findPlayer(ctx: OnlineContext, typed: string): Promise<FoundPlayer> {
+  const name = typed.trim();
+  if (!isUsername(name)) return { ok: false, text: 'A username has 3 to 16 letters, digits or _' };
+  const { get, ref } = ctx.client.sdk.database;
+  try {
+    // A reserved name is claimed by '-', which is not a uid.
+    const owner: unknown = (await get(ref(ctx.client.db, usernamePath(usernameKey(name))))).val();
+    if (typeof owner !== 'string' || !isUid(owner)) return { ok: false, text: `Nobody is called ${name}` };
+    if (owner === ctx.uid) return { ok: false, text: "That's you" };
+    const real: unknown = (await get(ref(ctx.client.db, `${profilePath(owner)}/n`))).val();
+    return { ok: true, uid: owner, name: typeof real === 'string' ? real : name };
+  } catch {
+    return { ok: false, text: ctx.presence.isConnected() ? "Couldn't look for that name. Try again" : 'No connection. Try again when it is back' };
+  }
 }
 
 // ── One for the page ──────────────────────────────────────────────────────────

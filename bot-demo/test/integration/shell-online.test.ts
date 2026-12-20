@@ -66,6 +66,10 @@ vi.mock('../../src/match/online/resolver', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/match/online/resolver')>()),
   resolvePending: () => ({ state: { kind: 'idle' }, subscribe: () => () => {}, stop: () => {} }),
 }));
+// And the chat dock. Its own tests: test/ui/chat-dock.test.ts.
+vi.mock('../../src/ui/ChatDock', () => ({
+  mountChatDock: () => ({ element: document.createElement('div'), open() {}, sync() {}, destroy() {} }),
+}));
 vi.mock('../../src/net/auth', () => ({ ensureGuest: async () => ({ uid: 'me1', name: 'Guest-1314' }) }));
 vi.mock('../../src/net/serverTime', () => ({ serverNow: () => Date.now(), watchServerTime: () => {} }));
 vi.mock('../../src/net/presence', async (importOriginal) => {

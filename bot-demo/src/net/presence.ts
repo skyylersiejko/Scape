@@ -44,6 +44,11 @@ export const PRESENCE_PATH = PRESENCE_ROOT;
 /** Upper bound for the online query: contract.ts LOBBY_QUERY_MAX, 200 (the rules allow no more). */
 export const ONLINE_QUERY_LIMIT = LOBBY_QUERY_MAX;
 /**
+ * Most rows the lobby's list of who is online shows, and (by default) asks the server for. The chat
+ * dock's list asks for as many, so that in the lobby both are one query, downloaded once.
+ */
+export const LOBBY_LIST_LIMIT = 50;
+/**
  * Added to every wait for PRESENCE_GAP_MS, against timers that fire a little early. The gap counts
  * on this page's clock from the answer to its last write, which the server sent after it had
  * stamped `at`.

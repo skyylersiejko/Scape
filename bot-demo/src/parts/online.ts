@@ -3,7 +3,8 @@
 // Willow never download it. The match and the screens that few visits need have files of their own.
 //
 // The session (openSession) signs the player in, then starts presence, the page's account
-// (net/account.ts) with its achievements, the matchmaker and the match-found banner. Once the running
+// (net/account.ts) with its achievements, the matchmaker, the match-found banner and the chat dock
+// (ui/ChatDock.ts). Once the running
 // match has been looked for, it also starts the resolver of a ranked result that is still open
 // (rk/pend/{me}, CONTRACT.md §6.12). Before any of that, the page's guard (net/budget.ts) lets only
 // one tab of the browser be online, gives an idle page's connection back, and covers a page that is too
@@ -27,6 +28,7 @@ import { LobbyScreen } from '../screens/LobbyScreen';
 import * as lobbyPanels from '../screens/lobby/panel-items';
 import { mountMatchFoundBanner, type MatchFoundBanner } from '../screens/MatchFoundBanner';
 import { showAchievements } from '../ui/AchievementNotice';
+import { mountChatDock, type ChatDock } from '../ui/ChatDock';
 import { showCrown } from '../ui/crown';
 import { part } from './part';
 
@@ -54,6 +56,8 @@ interface OnlineSession {
   readonly mm: Matchmaker;
   /** "Opponent found" for a pairing away from the lobby, on document.body. */
   readonly banner: MatchFoundBanner;
+  /** The private chats at the foot of every page outside a match, on document.body. */
+  readonly dock: ChatDock;
   /**
    * Brings home a ranked result left unsettled (rk/pend/{me}, CONTRACT.md §6.12) while the page
    * lives. Null until the running match has been looked for (settlePending).
@@ -109,7 +113,9 @@ export function createOnline(app: { readonly navigate: Navigate; readonly curren
     });
     const banner = mountMatchFoundBanner(mm, app);
     document.body.append(banner.element);
-    const session: OnlineSession = { client, uid: me.uid, presence, mm, banner, pending: null, ended: false };
+    const dock = mountChatDock({ client, uid: me.uid, name: presence.name, presence, serverNow, navigate: app.navigate, mm }, app);
+    document.body.append(dock.element);
+    const session: OnlineSession = { client, uid: me.uid, presence, mm, banner, dock, pending: null, ended: false };
     window.addEventListener('pagehide', (event) => {
       if (!event.persisted) endSession(session);
     });
@@ -216,13 +222,14 @@ function settlePending(session: OnlineSession): void {
 
 /**
  * The page is going away (not into the back/forward cache), or another tab plays on as this
- * player: stop the banner, the matchmaker and the resolver. A queue entry left behind goes with
- * its onDisconnect.
+ * player: stop the banner, the dock, the matchmaker and the resolver. A queue entry left behind
+ * goes with its onDisconnect.
  */
 function endSession(session: OnlineSession): void {
   if (session.ended) return;
   session.ended = true;
   session.banner.destroy();
+  session.dock.destroy();
   session.mm.dispose();
   session.pending?.stop();
 }

@@ -7,9 +7,9 @@ import { decideOnline } from '../mp/duel.ts';
 import { DB_HOST, lobbyPhase, matchRoute, matchView, openLobby, openOwnAccount, sleep, until, type Player } from '../mp/harness.ts';
 import { rebuild } from '../mp/replay.ts';
 import {
-  DESKTOP, ENABLED, PASSWORD, PHONE_SIDE, PROJECT, World, account, accountView, comeBack, concede, coverOf, covered, hashOf, inLobby, lobbyNames, lobbyTab,
-  misfits, newTab, note, pairCasual, pairRanked, person, pick, playBoth, pressAs, quiet, rankedButton, read, refusedWrites, replayed,
-  scene, shot, testConfig, uidOf, visible, winTitle, type Cast, type PlayerOptions,
+  DESKTOP, ENABLED, PASSWORD, PHONE_SIDE, PROJECT, World, acceptFriend, account, accountView, askFriend, comeBack, concede, coverOf, covered, hashOf, inLobby,
+  lobbyNames, lobbyTab, misfits, newTab, note, pairCasual, pairRanked, person, pick, playBoth, pressAs, quiet, rankedButton, read, refusedWrites, replayed,
+  scene, shot, showsFriend, testConfig, uidOf, visible, winTitle, type Cast, type PlayerOptions,
 } from './lib.ts';
 import type { Action, TurnMemory } from '../sp/willow/policy.ts';
 import type { GameView } from '../sp/willow/probe.ts';
@@ -266,11 +266,8 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
     }
     expect(await world.ns.rest(`friends/${fay.uid}/${gus.uid}`)).toBeNull();
     expect(await world.ns.rest(`friends/${gus.uid}/${fay.uid}`)).toBeNull();
-    await lobbyTab(gus, 'friends');
-    await gus.page.fill('#lobby-friends-add-input', 'fay');
     at.request = new Date().toISOString();
-    await gus.page.press('#lobby-friends-add-input', 'Enter');
-    const request = await until('the answer', () => read(gus.page, '#lobby-friends-add-note'), (now) => now !== '', 15_000);
+    const request = await askFriend(gus, 'fay');
     expect(await world.ns.rest(`freq/${fay.uid}/${gus.uid}`)).toBeNull();
 
     // Ranked: both search, and they are never paired.
@@ -744,15 +741,12 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-/** `one` asks `two` to be friends from the lobby (by `key`, the name as typed), and `two` accepts. */
+/** `one` asks `two` to be friends (by `key`, the name as typed), and `two` accepts. */
 async function befriend(one: Player, two: Player, key: string): Promise<void> {
-  await lobbyTab(one, 'friends');
-  await one.page.fill('#lobby-friends-add-input', key);
-  await one.page.press('#lobby-friends-add-input', 'Enter');
-  await until('the request sent', () => read(one.page, '#lobby-friends-add-note'), (now) => now.startsWith('Friend request sent to'), 15_000);
-  await lobbyTab(two, 'friends');
-  await pressAs(two, '#lobby-friends-requests [data-action="accept"]');
-  await until('friends', () => one.page.locator(`#lobby-friends-list [data-uid="${two.uid}"]`).count(), (n) => n === 1, 15_000);
+  expect(await askFriend(one, key)).toMatch(/^Friend request sent to /);
+  await acceptFriend(two, one);
+  await until('friends', () => showsFriend(one, two), Boolean, 15_000);
+  if (await visible(one.page, '#chat-dock-list')) await pressAs(one, '#btn-chat-dock');
   for (const p of [one, two]) await lobbyTab(p, 'play');
 }
 

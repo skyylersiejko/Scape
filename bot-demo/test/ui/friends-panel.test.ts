@@ -131,6 +131,25 @@ describe('in one look', () => {
     expect(document.activeElement).toBe(lobby.find('#lobby-friends-list [data-uid="bob"] .friends-open'));
   });
 
+  it('the chats with players who are no friends, with their unread messages; a thread opens from them too', async () => {
+    const ann = player(server, 'ann', 'Ann');
+    player(server, 'cat', 'Cat');
+    writes(server, 'cat', 'ann', 1, 'hello stranger');
+    server.put({ 'dml/ann/cat': { s: 1, by: 'cat', n: 'Cat', at: NOON - 1_000 }, 'dml/cat/ann': { s: 1, by: 'cat', n: 'Ann', at: NOON - 1_000 } });
+    const lobby = await enter(ann);
+    expect([lobby.all('#lobby-friends-chats .friends-name'), lobby.seen('#lobby-friends-chats .friends-unread'), lobby.seen('#lobby-friends-summary')])
+      .toEqual([['Cat'], '1', '1 unread']);
+    lobby.press('#lobby-friends-chats [data-uid="cat"] .friends-open');
+    await settle(1_000);
+    expect([lobby.seen('#dm-name'), lobby.all('.chatlog-text')]).toEqual(['Cat', ['hello stranger']]);
+    lobby.type('#dm-input', 'hi Cat');
+    lobby.find('#btn-dm-send').click();
+    await settle(1_000);
+    expect(server.value('dml/cat/ann')).toMatchObject({ s: 2, by: 'ann', n: 'Ann' });
+    lobby.press('#btn-dm-back');
+    expect(document.activeElement).toBe(lobby.find('#lobby-friends-chats [data-uid="cat"] .friends-open'));
+  });
+
   it('names stay text', async () => {
     const ann = player(server, 'ann', 'Ann');
     player(server, 'bob', 'Bob');

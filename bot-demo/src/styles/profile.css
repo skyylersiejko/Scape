@@ -38,6 +38,9 @@
 .pf-seen.is-online { color: var(--green); }
 .pf-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .pf-actions:empty { display: none; }
+.pf-switch { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: 14px; cursor: pointer; }
+.pf-switch[hidden] { display: none; }
+.pf-switch input { flex: none; width: 18px; height: 18px; accent-color: var(--green); }
 /* "Report name": as small as the friends' button beside it (friends.css). */
 button.pf-small { min-height: 36px; padding: 4px 10px; font-size: 12px; }
 

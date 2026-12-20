@@ -40,6 +40,7 @@ import type { FirebaseClient } from '../net/firebase';
 import { activityOf } from '../net/friends';
 import { isSearching, type Matchmaker, type MatchmakingState } from '../net/matchmaking';
 import {
+  LOBBY_LIST_LIMIT,
   subscribeOnline,
   type OnlineSnapshot,
   type OnlineUser,
@@ -99,8 +100,7 @@ export interface LobbyScreenOptions {
 
 /** How long "Opponent found: <name>" shows in the lobby before the match opens. */
 export const PAIRED_DELAY_MS = 1500;
-/** Most rows the list of who is online shows, and (by default) asks the server for. */
-export const LOBBY_LIST_LIMIT = 50;
+export { LOBBY_LIST_LIMIT };
 const LESS_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
 const TAB_LABELS: Readonly<Record<LobbyTabOrPeople, string>> = {
   play: 'Play', cup: 'Cup', profile: 'Profile', achievements: 'Achievements', skins: 'Skins', people: 'People',

@@ -1,6 +1,8 @@
-// The lobby's tab `friends`: in one look which friends are online and what they do, the requests
-// that wait, and unread messages; a box to add somebody by username; and a thread with one friend,
-// right here. #/friends has everything else (sent requests, removing, blocking, the opt-out).
+// The lobby's part `friends`, in People of a narrow window (a wider one has the chat dock instead,
+// ui/ChatDock.ts): in one look which friends are online and what they do, the requests that wait,
+// the chats with other players, and unread messages; a box to add somebody by username; and a thread
+// with one of them, right here, on a phone over the whole screen. #/friends has everything else
+// (sent requests, removing, blocking, the opt-out).
 //
 // Who is online comes from the lobby's own list (ctx.online), so the panel reads nothing more for
 // it, except single rows when that list is full or missing (net/friends.ts, FriendStatuses).
@@ -8,7 +10,7 @@
 
 import '../styles/friends.css';
 import type { Uid } from '../game/actions/types';
-import { DmHeads } from '../net/dm';
+import { DmHeads, holdDmHeads } from '../net/dm';
 import { FriendStatuses, friendsOf, statusText, type Friend, type FriendStatus, type PageFriends } from '../net/friends';
 import { ENDS_SEARCH, isSearching } from '../net/matchmaking';
 import type { Rings } from '../net/social-contract';
@@ -36,7 +38,7 @@ export interface FriendsPanelOptions {
   readonly friends?: PageFriends;
   /** The ring sizes that the rules were built with. */
   readonly rings?: Rings;
-  /** Where the unread marks are kept. Default: localStorage. */
+  /** Where the unread marks are kept. Default: the page's, which the chat dock shares (localStorage). */
   readonly store?: KeyValueStore | null;
 }
 
@@ -44,7 +46,8 @@ export function mountFriendsPanel(ctx: LobbyPanelContext, options: FriendsPanelO
   const friends = options.friends ?? friendsOf(ctx);
   const release = friends.hold();
   const statuses = new FriendStatuses(ctx, friends, 'list');
-  const heads = options.store === undefined ? new DmHeads(ctx, friends) : new DmHeads(ctx, friends, options.store);
+  const held = options.store === undefined ? holdDmHeads(ctx, friends) : null;
+  const heads = held?.heads ?? new DmHeads(ctx, friends, options.store);
   let thread: MountedThread | null = null;
 
   const summary = el('span', { class: 'friends-summary', attrs: { id: 'lobby-friends-summary' } });
@@ -59,19 +62,22 @@ export function mountFriendsPanel(ctx: LobbyPanelContext, options: FriendsPanelO
     requestsList, requestsMore);
 
   const list = el('ul', { class: 'friends-list', attrs: { id: 'lobby-friends-list', 'aria-label': 'Friends' } });
+  const chatList = el('ul', { class: 'friends-list', attrs: { id: 'lobby-friends-chats-list', 'aria-labelledby': 'lobby-friends-chats-heading' } });
+  const chats = el('section', { class: 'friends-chats', attrs: { id: 'lobby-friends-chats' } },
+    el('h3', { class: 'friends-subheading', attrs: { id: 'lobby-friends-chats-heading' } }, 'Chats with other players'), chatList);
   const empty = el('p', { class: 'friends-empty', attrs: { id: 'lobby-friends-empty' } }, 'No friends yet. Add somebody by their username.');
   const add = addForm('lobby-friends-add', friends);
   const all = el('button', { class: 'friends-all', attrs: { id: 'btn-lobby-friends-all', type: 'button' }, on: { click: () => ctx.navigate({ name: 'friends' }) } }, 'All friends');
   const allHint = el('p', { class: 'friends-hint', attrs: { id: 'lobby-friends-all-hint' } }, ENDS_SEARCH);
 
   const listView = el('div', { class: 'friends-panel-list lobby-panel-content', attrs: { id: 'lobby-friends-list-view' } },
-    el('div', { class: 'friends-state' }, reading, retry), gate.el, requests, list, empty, add.el, el('div', { class: 'friends-foot' }, all, allHint));
+    el('div', { class: 'friends-state' }, reading, retry), gate.el, requests, list, empty, chats, add.el, el('div', { class: 'friends-foot' }, all, allHint));
   const threadView = el('div', { class: 'friends-panel-thread', attrs: { id: 'lobby-friends-thread', hidden: true } });
   const root = el('section', { class: 'lobby-panel friends-panel', attrs: { id: 'lobby-friends', 'aria-labelledby': 'lobby-friends-heading' } },
     el('h2', { class: 'lobby-panel-header', attrs: { id: 'lobby-friends-heading' } }, 'Friends', summary),
     listView, threadView);
 
-  function openThread(friend: Friend): void {
+  function openThread(friend: Pick<Friend, 'uid' | 'name'>): void {
     closeThread();
     thread = mountDmThread(ctx, friend, {
       friends,
@@ -79,7 +85,7 @@ export function mountFriendsPanel(ctx: LobbyPanelContext, options: FriendsPanelO
       rings: options.rings,
       onBack: () => {
         closeThread();
-        list.querySelector<HTMLElement>(`[data-uid="${friend.uid}"] .friends-open`)?.focus();
+        listView.querySelector<HTMLElement>(`[data-uid="${friend.uid}"] .friends-open`)?.focus();
       },
       visible: () => ctx.visible,
       status: () => statusText(statuses.statusOf(friend.uid), ctx.serverNow()),
@@ -119,11 +125,16 @@ export function mountFriendsPanel(ctx: LobbyPanelContext, options: FriendsPanelO
       fillFriendRow(row, friend, statuses.statusOf(friend.uid), heads.unread(friend.uid), now);
     });
     empty.hidden = !open || rows.length > 0 || view.missing !== null;
+    const others = heads.chats().map(({ uid, n }) => ({ uid, name: n, since: 0 }));
+    chats.hidden = others.length === 0;
+    syncList(chatList, others, ({ uid }) => uid, (chat) => friendRow(chat, () => openThread(chat)), (row, chat) => {
+      fillFriendRow(row, chat, { activity: null, since: null }, heads.unread(chat.uid), now);
+    });
     add.el.hidden = view.missing !== null;
     allHint.hidden = !isSearching(ctx.mm.state());
     setText(summary, summaryText((online) => `${online} online`, rows, statuses, incoming.length, heads.total()));
 
-    // The friend may have gone: the thread stays, and says that messages are for friends.
+    // The friend may have gone: the thread stays, as a chat of players who are no friends.
     thread?.update();
   }
 
@@ -141,7 +152,8 @@ export function mountFriendsPanel(ctx: LobbyPanelContext, options: FriendsPanelO
       closeThread();
       add.dispose();
       statuses.dispose();
-      heads.dispose();
+      if (held) held.release();
+      else heads.dispose();
       release();
     },
   };
