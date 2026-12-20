@@ -246,7 +246,7 @@
               ".validate": "newData.getPriority() === root.getPriority() && newData.isString()"
             },
             "t": {
-              ".validate": "newData.getPriority() === root.getPriority() && newData.isString() && newData.val().matches(/^(selectAncient|reselectAncient|advancePhase|endTurn|passPriority|playCard|declareAttackers|declareBlockers|finishBlocks|chooseDamageMode|useAncient|sacrificeAncient|sacrificeLandscape|ritualAdd|ritualRemove|resolveRitualTarget|cancelRitualTarget|cultivate|study|evolve|nourish|lastBreath|sacAncientAndLandscapes|discard|concede|claimTimeout|claimAbandon)$/)"
+              ".validate": "newData.getPriority() === root.getPriority() && newData.isString() && newData.val().matches(/^(selectAncient|reselectAncient|advancePhase|endTurn|passPriority|playCard|declareAttackers|declareBlockers|finishBlocks|chooseDamageMode|useAncient|sacrificeAncient|sacrificeLandscape|ritualAdd|ritualRemove|ritualDraw|resolveRitualTarget|cancelRitualTarget|cultivate|study|evolve|nourish|lastBreath|sacAncientAndLandscapes|discard|concede|claimTimeout|claimAbandon)$/)"
             },
             "a": {
               ".validate": "newData.getPriority() === root.getPriority() && newData.isString() && newData.val().length >= 1 && newData.val().length <= 512 && newData.val().matches(/^[ -~]+$/)"

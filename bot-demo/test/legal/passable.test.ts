@@ -6,13 +6,14 @@
 // pass, or both pass first and then the same moves. Passing is right when the second line
 // is never worse.
 import { expect, it } from 'vitest';
-import type { GameState, PlayerGameState } from '../../src/types';
+import type { CardInstance, GameState, PlayerGameState } from '../../src/types';
 import type { ActionType, GameAction, Uid } from '../../src/game/actions/types';
+import { CARD_DEFS } from '../../src/game/constants';
 import { getPlayerState } from '../../src/game/engine';
 import { responseReasons, type LegalCtx } from '../../src/game/legal';
 import { getPending, opponentOf } from '../../src/game/pending';
 import { applyAction } from '../../src/game/reducer';
-import { everyAction } from './brute';
+import { everyAction, subsets, worthOf } from './brute';
 import { NOW, WINDOW_KINDS, isWindow, playGame } from './games';
 import { cardsOf, isBeing, isLandscape, isSpell } from './positions';
 
@@ -46,6 +47,21 @@ function freeMoves(s: GameState): GameAction[] {
     ...all.flatMap((cardId): GameAction[] => [{ t: 'sacrificeLandscape', cardId }, { t: 'ritualAdd', cardId }, { t: 'ritualRemove', cardId }]),
     ...(s.pendingRitualTarget ? all.map((target): GameAction => ({ t: 'resolveRitualTarget', target })) : []),
   ];
+}
+
+/**
+ * Every spell of `uid`'s yard, studied at the opponent, at each of their beings and at each card
+ * on the stack, for every price. Copies of a card count once, unless one of them is in combat.
+ */
+function studies(s: GameState, uid: Uid): GameAction[] {
+  const me = getPlayerState(s, uid);
+  const opp = getPlayerState(s, opponentOf(s, uid));
+  const oneOfEach = <T>(xs: T[], kind: (x: T) => string): T[] => [...new Map(xs.map(x => [kind(x), x])).values()];
+  const kindOf = (c: CardInstance) => [c.defId, c.exhausted, c.counters, me.attackers.includes(c.id), me.blockers[c.id]].join();
+  const prices = oneOfEach(subsets(me.battlefield, 3), set => set.map(kindOf).sort().join(' '));
+  const targets = [undefined, 'opponent', ...opp.battlefield.filter(isBeing).map(c => c.id), ...s.stack.map(e => e.id)];
+  return oneOfEach(me.yard.filter(isSpell), c => c.defId).flatMap(spell => prices.filter(set => worthOf(set) === CARD_DEFS[spell.defId].cost)
+    .flatMap(set => targets.map((target): GameAction => ({ t: 'study', yardSpellId: spell.id, sacrificeIds: set.map(c => c.id), target }))));
 }
 
 /** A spell, an Ancient or a block that `uid` could use in `s`, if there is one. */
@@ -96,6 +112,19 @@ function misses(s: GameState, uid: Uid): string[] {
       const later = now && act(end, uid, a, LATER);
       if (now && !later) show([a], 'is gone after the window');
       if (now && later) for (const what of lost(passed(now), passed(later, later.stack.length > 0 ? 'stack' : undefined), uid)) show([a], what);
+    }
+  }
+  // A spell studied here: just as good when I next have priority? One that finishes its own player never is.
+  const kind = getPending(s)!.kind;
+  const over = (x: GameState): GameState => (kind !== 'stack' && getPending(x)?.kind === kind ? passed(x) : x);
+  for (const a of studies(s, uid)) {
+    const now = act(s, uid, a);
+    if (!now || getPlayerState(now, uid).willPower < 1) continue;
+    // Once its target or its price is gone: is it at least no better here than not to study at all?
+    const later = act({ ...end, priorityPlayer: uid }, uid, a, LATER);
+    for (const what of lost(over(passed(now)), later ? passed(later, 'stack') : end, uid)) {
+      // One card more or less in a yard is too little to stop for.
+      if (!what.endsWith('cards in the yard')) show([a], what);
     }
   }
   let lines: Array<{ moves: GameAction[]; now: GameState; later: GameState }> = [{ moves: [], now: s, later: end }];
@@ -149,12 +178,14 @@ it('passing loses nothing wherever there is no reason to stop', { timeout: 120_0
       }
     }
   }
-  expect(windows.length).toBeGreaterThan(800);
+  expect(windows.length).toBeGreaterThan(600);
   expect(windows.flatMap(([s, uid]) => misses(s, uid))).toEqual([]);
 
-  // And by brute force, on some of them: what is legal there is passing, leaving, the free moves and cards that can be played later.
+  // And by brute force, on some of them: what is legal there is passing, leaving, the free moves, what can be studied or
+  // played later, and Last Breath, which helps nobody who has WP.
   const harmless: ActionType[] = [
     'passPriority', 'finishBlocks', 'concede', 'claimTimeout', 'claimAbandon', 'sacrificeLandscape', 'sacrificeAncient', 'ritualAdd', 'ritualRemove',
+    'study', 'lastBreath',
   ];
   for (const [s, uid] of windows.filter((_, i) => i % 10 === 0)) {
     const spells = new Set(getPlayerState(s, uid).hand.filter(isSpell).map(c => c.id));

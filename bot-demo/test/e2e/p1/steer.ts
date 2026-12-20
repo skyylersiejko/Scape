@@ -55,7 +55,7 @@ const BLOWS: ReadonlySet<string> = new Set(['ignite', 'spike']);
 /** Actions the policy never takes: leaving, claims, and what would turn the game in other directions. */
 const NEVER: ReadonlySet<GameAction['t']> = new Set<GameAction['t']>([
   'concede', 'claimTimeout', 'claimAbandon', 'sacrificeAncient', 'sacAncientAndLandscapes', 'sacrificeLandscape',
-  'ritualAdd', 'ritualRemove', 'cultivate', 'study', 'evolve', 'nourish', 'lastBreath', 'reselectAncient', 'selectAncient',
+  'ritualAdd', 'ritualRemove', 'ritualDraw', 'cultivate', 'study', 'evolve', 'nourish', 'lastBreath', 'reselectAncient', 'selectAncient',
 ]);
 
 const typeOf = (c: CardInstance | undefined): string | undefined => (c ? CARD_DEFS[c.defId]?.type : undefined);

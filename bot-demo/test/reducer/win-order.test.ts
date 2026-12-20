@@ -79,20 +79,14 @@ function growOnStack(me: string, ctx: ApplyCtx): GameState {
   return step(s, other(me), { t: 'passPriority' }, ctx).state;
 }
 
-/** `me` at 6 WP with nine landscapes, three Merfolk and Grow in the yard (study costs 2 × 3 WP). */
-function studyPosition(me: string): GameState {
-  return patchPlayer(turnState(me), me, {
-    willPower: 6,
-    battlefield: [
-      ...landscapes(me, 9),
-      card(id(me, 80), 'merfolk', me), card(id(me, 81), 'merfolk', me), card(id(me, 82), 'merfolk', me),
-    ],
-    yard: [card(id(me, 51), 'grow', me)],
+/** `me` at `wp` WP with nine landscapes, three Insects and Grow in the yard studies it: three power, and 2 × 3 WP of damage. */
+function studyGrow(me: string, wp: number, ctx: ApplyCtx): GameState {
+  const insects = [80, 81, 82].map(n => card(id(me, n), 'insect', me));
+  const s = patchPlayer(turnState(me), me, {
+    willPower: wp, battlefield: [...landscapes(me, 9), ...insects], yard: [card(id(me, 51), 'grow', me)],
   });
+  return step(s, me, { t: 'study', yardSpellId: id(me, 51), sacrificeIds: insects.map(c => c.id) }, ctx).state;
 }
-
-const studyGrow = (me: string) =>
-  ({ t: 'study', yardSpellId: id(me, 51), sacrificeIds: [id(me, 80), id(me, 81), id(me, 82)] });
 
 /** `me` at `wp` WP after four Field of Imagination uses casts Ignite (1 WP; by default its last); the opponent passes. */
 function imaginationPosition(me: string, ctx: ApplyCtx, wp = 1): GameState {
@@ -126,14 +120,17 @@ describe.each(MODES)('C3, %s: a completed win beats being at 0 WP, in either sea
     expect(events.filter(e => e.k === 'gameOver')).toEqual([{ k: 'gameOver', winner: P2, why: 'landscapes' }]);
   });
 
-  it('studying Grow at 6 WP lands the tenth landscape at 0 WP: the student wins by landscapes', () => {
-    const { seatA, seatB } = inBothSeats(me => step(studyPosition(me), me, studyGrow(me), ctx()).state);
+  it('studying Grow at 6 WP has lost: its damage counts before the tenth landscape; at 7 WP the Grow lands it and wins', () => {
+    const lost = inBothSeats(me => studyGrow(me, 6, ctx()));
+    expect(lost.seatB).toEqual(lost.seatA);
+    expect(lost.seatA).toEqual({ winner: 'opponent', why: 'life' });
+
+    const { seatA, seatB } = inBothSeats(me => {
+      const passed = step(studyGrow(me, 7, ctx()), other(me), { t: 'passPriority' }, ctx()).state;
+      return step(passed, me, { t: 'passPriority' }, ctx()).state;
+    });
     expect(seatB).toEqual(seatA);
     expect(seatA).toEqual({ winner: 'me', why: 'landscapes' });
-
-    const { state, events } = step(studyPosition(P2), P2, studyGrow(P2), ctx());
-    expect([landsOf(state, P2), getPlayerState(state, P2).willPower]).toEqual([10, 0]);
-    expect(events.filter(e => e.k === 'gameOver')).toEqual([{ k: 'gameOver', winner: P2, why: 'landscapes' }]);
   });
 
   it('the fifth Field of Imagination use is refused at 0 WP (E8), and wins by imagination at 1 WP', () => {

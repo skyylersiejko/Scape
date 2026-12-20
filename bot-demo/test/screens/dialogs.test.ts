@@ -123,9 +123,10 @@ describe.each(KINDS)('the Cavern of the See %s', (_, open, them) => {
     expect(hand()).toHaveLength(2);
     expect(t.el.querySelectorAll('#cavern-overlay')).toHaveLength(1);
 
+    // The card goes into their deck, and they draw one for it.
     await click(t.el, '#cavern-overlay .cavern-card-btn');
     const theirs = getPlayerState(t.state(), t.them);
-    expect([theirs.hand.map(c => c.defId), theirs.deck.map(c => c.defId).sort()]).toEqual([['spike'], ['insect', 'pondus']]);
+    expect([theirs.hand.map(c => c.defId), theirs.deck.map(c => c.defId)]).toEqual([['spike', 'insect'], ['pondus']]);
     expect(getPlayerState(t.state(), t.me).ancient!.exhausted).toBe(true);
     await redraw(t.el);
     expect(q(t.el, '#cavern-overlay')).toBeNull();
@@ -164,15 +165,22 @@ it('the Cavern of the See: once the time to use it is over the hand is closed, a
 });
 
 describe.each(KINDS)('Smoldering Volcano %s', (_, open, them) => {
-  const VOLCANO: Spec = { me: { ancient: 'smoldering_volcano' }, opp: { field: ['landscape', 'pondus', 'insect'] } };
+  const VOLCANO: Spec = { me: { ancient: 'smoldering_volcano', field: ['landscape', 'wasp'] }, opp: { field: ['landscape', 'pondus', 'insect'] } };
 
-  it('offers the other player and their beings', async () => {
+  it('offers the other player, their beings and then one\'s own', async () => {
     const t = open(VOLCANO);
     await useAncient(t);
-    expect(buttons(t.el, '#volcano-overlay')).toEqual([`🎯 ${them}`, 'Pondus (3/3)', 'Insect (1/1)', 'Cancel']);
+    expect(buttons(t.el, '#volcano-overlay')).toEqual([`🎯 ${them}`, 'Pondus (3/3)', 'Insect (1/1)', 'Your Wasp (2/3)', 'Cancel']);
     await click(t.el, '#volcano-overlay [data-target="opponent"]');
     expect(getPlayerState(t.state(), t.them).willPower).toBe(10 - 3);
     expect(overlays(t.el)).toEqual([]);
+  });
+
+  it('deals its damage to a being of one\'s own too', async () => {
+    const t = open(VOLCANO);
+    await useAncient(t);
+    await click(t.el, `#volcano-overlay [data-target="${t.mine('wasp')}"]`);
+    expect(getPlayerState(t.state(), t.me).yard.map(c => c.defId)).toEqual(['wasp']);
   });
 
   it('while attackers are picked it says why not, instead of a list whose choice does nothing', async () => {
@@ -183,13 +191,25 @@ describe.each(KINDS)('Smoldering Volcano %s', (_, open, them) => {
   });
 });
 
+describe.each(KINDS)('an Ignite from the hand %s', (_, open, them) => {
+  it('can be aimed at one\'s own being as well', async () => {
+    const t = open({ me: { hand: ['ignite'], field: ['merfolk', 'landscape'] }, opp: { field: ['insect'] } });
+    await click(t.el, `#hand-cards [data-id="${t.mine('ignite')}"]`);
+    expect(buttons(t.el, '#target-overlay')).toEqual([`🎯 ${them}`, 'Insect (1/1)', 'Your Merfolk (2/2)', 'Cancel']);
+    await click(t.el, `#target-overlay [data-target="${t.mine('merfolk')}"]`);
+    expect(t.state().stack).toMatchObject([{ cardDefId: 'ignite', target: t.mine('merfolk') }]);
+  });
+});
+
 describe.each(KINDS)('the Rituals window %s', (_, open) => {
   it.each<[ritual: string, offered: boolean, when: string, Spec]>([
     ['cultivate', false, 'one Insect can\'t pay for a Merfolk', { me: { yard: ['merfolk'], field: ['insect'] } }],
     ['cultivate', false, 'a Merfolk is too much for an Insect', { me: { yard: ['insect'], field: ['merfolk'] } }],
     ['cultivate', true, 'two Insects pay for a Merfolk', { me: { yard: ['merfolk'], field: ['insect', 'insect'] } }],
-    ['study', false, 'two cards can\'t pay for a Spike', { me: { yard: ['spike'], field: ['landscape', 'insect'] } }],
-    ['study', true, 'three cards pay for a Spike', { me: { yard: ['spike'], field: ['landscape', 'insect', 'landscape'] } }],
+    ['study', false, 'a landscape and an Insect can\'t pay for a Spike', { me: { yard: ['spike'], field: ['landscape', 'insect'] } }],
+    ['study', true, 'a landscape and a Merfolk pay for a Spike', { me: { yard: ['spike'], field: ['landscape', 'merfolk'] } }],
+    ['study', false, 'a Shroon is too much for a Spike', { me: { yard: ['spike'], field: ['shroon'] } }],
+    ['study', false, 'there is nothing that a Cancel could take back', { me: { yard: ['cancel'], field: ['pondus'] } }],
     ['evolve', false, 'there is no landscape', { me: { field: ['insect'] } }],
     ['evolve', true, 'there is a landscape', { me: { field: ['landscape'] } }],
     ['nourish', false, 'no landscape lies in the yard', { me: { yard: ['spike'], field: ['insect'] } }],
@@ -242,28 +262,45 @@ describe.each(KINDS)('the forms of the rituals %s', (_, open) => {
     expect(me.yard.some(c => c.id === paid)).toBe(true);
   });
 
-  it('Study: as many cards as the spell costs, not fewer and not more', async () => {
-    const t = open({ me: { yard: ['spike', 'ignite'], field: ['landscape*', 'insect', 'landscape', 'landscape'], wp: 10 } });
+  it('Study: cards worth what the spell costs, not less and not more, and it goes onto the stack', async () => {
+    const t = open({ me: { yard: ['spike', 'ignite'], field: ['landscape*', 'merfolk', 'landscape', 'insect'], wp: 10 }, opp: { field: ['pondus'] } });
     const before = t.state();
     await ritual(t, 'btn-ritual-study');
-    expect(options(t.el, '#study-spell-select')).toEqual(['Spike: 3 cards, and you lose 6 WP', 'Ignite: 1 card, and you lose 2 WP']);
+    expect(options(t.el, '#study-spell-select')).toEqual(['Spike: costs 3', 'Ignite: costs 1']);
     expect([...t.el.querySelectorAll('.dialog-box')].map(b => b.textContent)).toEqual(
-      ['Landscape, exhausted', 'Insect (1/1)', 'Landscape', 'Landscape']);
-    const boxes = [...t.el.querySelectorAll<HTMLInputElement>('.sac-card-cb')];
-    boxes[0].click();
+      ['Landscape, exhausted', 'Merfolk (2/2)', 'Landscape', 'Insect (1/1)']);
+    expect(line(t.el)).toEqual({ text: 'Ticked: 0 of 3. You take 6 damage.', alert: false });
+    const [tapped, merfolk, , insect] = t.el.querySelectorAll<HTMLInputElement>('.sac-card-cb');
+    merfolk.click();
     await click(t.el, '#btn-study-confirm');
-    expect(line(t.el)).toEqual({ text: 'It costs 3 cards, and you have ticked 1.', alert: true });
-    boxes[1].click();
+    expect(line(t.el)).toEqual({ text: 'It costs 3, and you have ticked 2.', alert: true });
+    tapped.click();
+    insect.click();
+    await click(t.el, '#btn-study-confirm');
+    expect(line(t.el)).toEqual({ text: 'It costs 3, and you have ticked 4.', alert: true });
+
+    // Another spell: what is worth too much for it can't be ticked, and is no longer.
     await choose(t.el, '#study-spell-select', before.p1State.yard[1].id);
-    await click(t.el, '#btn-study-confirm');
-    expect(line(t.el)).toEqual({ text: 'It costs 1 card, and you have ticked 2.', alert: true });
+    expect([merfolk.disabled, ticked(t.el)]).toEqual([true, [t.mine('landscape'), t.mine('insect')]]);
+    expect(line(t.el)).toEqual({ text: 'Ticked: 2 of 1. You take 2 damage.', alert: false });
     expect(t.state()).toBe(before);
 
-    boxes[1].click();
+    tapped.click();
+    await choose(t.el, '#study-target-select', idOf(before, t.them, 'pondus'));
     await click(t.el, '#btn-study-confirm');
     expect(overlays(t.el)).toEqual([]);
-    expect(getPlayerState(t.state(), t.me).exile.map(c => c.defId)).toEqual(['ignite']);
-    expect(getPlayerState(t.state(), t.me).willPower).toBe(10 - 2);
+    expect(t.state().stack).toMatchObject([{ cardDefId: 'ignite', playerId: t.me, target: idOf(before, t.them, 'pondus'), studied: true }]);
+    expect(getPlayerState(t.state(), t.me)).toMatchObject({ willPower: 10 - 2, yard: [{ defId: 'spike' }, { defId: 'insect' }] });
+  });
+
+  it.each<[string, string, Spec]>([
+    ['with more WP than that', 'You take 6 damage.', { me: { wp: 7 } }],
+    ['with just as many WP', 'You take 6 damage, all the WP you have.', { me: { wp: 6 } }],
+    ['while Misty Isle prevents all damage', 'You take no damage this turn.', { me: { wp: 6 }, over: { turnNumber: 5, mistTurn: 5 } }],
+  ])('Study says what it does to the caster, %s', async (_when, says, spec) => {
+    const t = open({ ...spec, me: { ...spec.me, yard: ['spike'], field: ['pondus'] } });
+    await ritual(t, 'btn-ritual-study');
+    expect(line(t.el).text).toBe(`Ticked: 0 of 3. ${says}`);
   });
 
   it('Evolve: only what can be paid, and an exhausted landscape can be told from the other', async () => {
@@ -305,6 +342,30 @@ describe.each(KINDS)('the forms of the rituals %s', (_, open) => {
     }
     expect(t.state()).toBe(before);
   });
+});
+
+it('Study in an answer: each spell has the targets that it has from the hand, and a Grow none', async () => {
+  const t = online({
+    turn: 'opp', stack: [['opp', 'ignite', 'wasp']],
+    me: { yard: ['cancel', 'spike', 'grow'], field: ['wasp', 'landscape', 'landscape', 'landscape'] }, opp: { field: ['pondus'] },
+  });
+  const [cancel, spike, grow] = getPlayerState(t.state(), t.me).yard;
+  const aims = () => {
+    const list = q<HTMLSelectElement>(t.el, '#study-target-select')!;
+    return list.closest<HTMLElement>('.dialog-field')!.hidden ? null : options(t.el, '#study-target-select');
+  };
+  await ritual(t, 'btn-ritual-study');
+  expect(aims()).toEqual(['1 · Bo\'s Ignite → your Wasp']);
+  await choose(t.el, '#study-spell-select', spike.id);
+  expect(aims()).toEqual(['🎯 Bo', 'Pondus (3/3)', 'Your Wasp (2/3)']);
+  await choose(t.el, '#study-spell-select', grow.id);
+  expect(aims()).toBeNull();
+
+  await choose(t.el, '#study-spell-select', cancel.id);
+  for (const box of [...t.el.querySelectorAll<HTMLInputElement>('.sac-card-cb')].slice(1)) box.click();
+  await click(t.el, '#btn-study-confirm');
+  const [theirs, mine] = t.state().stack;
+  expect(mine).toMatchObject({ cardDefId: 'cancel', playerId: t.me, target: theirs.id, studied: true });
 });
 
 describe('a Wasp', () => {

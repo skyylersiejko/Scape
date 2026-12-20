@@ -43,7 +43,7 @@ const LINES: ReadonlyArray<readonly [line: string, mine: string, theirs?: string
   ['$ placed Grow in the Ritual Zone (2 card(s)).', 'You placed Grow in the Ritual Zone (2 cards).', 'Juno placed Grow in the Ritual Zone (2 cards).'],
   ['$ completed Void Cancel — exiled opponent\'s yard.', "You completed Void Cancel: Juno's yard is exiled.", 'Juno completed Void Cancel: your yard is exiled.'],
   ['$ Ritual Ignite deals 4 damage to target!', 'Your Ritual Ignite deals 4 damage!', "Juno's Ritual Ignite deals 4 damage!"],
-  ['📚 STUDY: Spike cast from yard! $ takes 6 WP damage (spell exiled).', '📚 STUDY: Spike cast from yard! You take 6 WP damage (spell exiled).', '📚 STUDY: Spike cast from yard! Juno takes 6 WP damage (spell exiled).'],
+  ['📚 STUDY: Spike cast from yard! $ takes 6 WP damage (the spell will be exiled).', '📚 STUDY: Spike cast from yard! You take 6 WP damage (the spell will be exiled).', '📚 STUDY: Spike cast from yard! Juno takes 6 WP damage (the spell will be exiled).'],
   ['⚡ $ hit 0 WP: the stack is emptied (1 card to the yard).', '⚡ You hit 0 WP: the stack is emptied (1 card to the yard).', '⚡ Juno hit 0 WP: the stack is emptied (1 card to the yard).'],
   ['⚡ $ is at 0 WP and may strike a final blow.', '⚡ You are at 0 WP and may strike a final blow.', '⚡ Juno is at 0 WP and may strike a final blow.'],
   ['⚡ FINAL BLOW: Both players at 0 WP! $ wins!', '⚡ FINAL BLOW: Both players at 0 WP! You win!', '⚡ FINAL BLOW: Both players at 0 WP! Juno wins!'],

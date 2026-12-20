@@ -45,7 +45,7 @@ function attackerLike(id: string): string {
 }
 const pairsOf = (ids: string[]) => ids.map((id) => [id, attackerLike(id)]);
 
-/** For each of the 27 types, raw actions with every kind of value it takes, the longest included. */
+/** For each of the 28 types, raw actions with every kind of value it takes, the longest included. */
 const EXTREMES: Record<ActionType, unknown[]> = {
   selectAncient: ANCIENT_IDS.map((defId) => ({ t: 'selectAncient', defId })),
   reselectAncient: ANCIENT_IDS.map((defId) => ({ t: 'reselectAncient', defId })),
@@ -69,6 +69,7 @@ const EXTREMES: Record<ActionType, unknown[]> = {
   sacrificeLandscape: IDS.map((cardId) => ({ t: 'sacrificeLandscape', cardId })),
   ritualAdd: IDS.map((cardId) => ({ t: 'ritualAdd', cardId })),
   ritualRemove: IDS.map((cardId) => ({ t: 'ritualRemove', cardId })),
+  ritualDraw: [{ t: 'ritualDraw' }],
   resolveRitualTarget: TARGETS.map((target) => ({ t: 'resolveRitualTarget', target })),
   cancelRitualTarget: [{ t: 'cancelRitualTarget' }],
   cultivate: IDS.flatMap((id) => [1, ACTION_MAX_IDS].map((n) => ({ t: 'cultivate', yardBeingId: 'c888888', sacrificeIds: idsLike(id, n) }))),
@@ -105,7 +106,7 @@ function longest(build: (ids: string[]) => unknown, like: string): { action: Gam
 }
 
 describe('which characters a canonical action can hold (no emulator)', () => {
-  it('every action of the 27 types, with the longest ids, uids and targets, is printable ASCII', () => {
+  it('every action of the 28 types, with the longest ids, uids and targets, is printable ASCII', () => {
     let tooLong = 0;
     for (const [t, actions] of Object.entries(EXTREMES)) {
       let ok = 0;

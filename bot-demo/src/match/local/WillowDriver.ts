@@ -17,7 +17,7 @@ import { WillowAI, answerFinalBlow, chooseFinalBlow, waspPay, willPay } from '..
 import type { GameAction } from '../../game/actions/types';
 import type { FinalBlowPlan } from '../../game/finalBlow';
 import { EARLY_AUTO_MS, WILLOW_TIMERS, finalBlowStriker } from '../../game/pending';
-import { canAttack, landscapesOf, powerOf, priceOf } from '../../game/rules';
+import { canAttack, damagePrevented, landscapesOf, powerOf, priceOf } from '../../game/rules';
 import type { LocalBotController } from '../LocalBotController';
 import type { GameClock } from './clock';
 
@@ -879,8 +879,8 @@ export class WillowDriver {
         gs = this.botAct({ t: 'advancePhase' }); // none → pre
         gs = this.botAct({ t: 'advancePhase' }); // pre → attackers
 
-        // Ask Willow for attack strategy
-        const strategy = this.willow.recommendAttackStrategy(gs, BOT_UID);
+        // Ask Willow for attack strategy. While Misty Isle prevents all damage an attack would only tap her beings.
+        const strategy = damagePrevented(gs) ? 'none' : this.willow.recommendAttackStrategy(gs, BOT_UID);
         const eligible = getPlayerState(gs, BOT_UID).battlefield.filter(canAttack);
 
         if (strategy === 'all') {
@@ -1032,6 +1032,7 @@ export class WillowDriver {
       let target: string | undefined;
       let actionLabel: string = 'skip';
       if (def.spellType === 'ignite' || def.spellType === 'spike') {
+        if (damagePrevented(gs)) continue;
         const recommendation = this.willow.recommendSpellTarget(gs, BOT_UID, def.spellType);
         const playerPs = getPlayerState(gs, this.ctl.viewerUid);
         const playerBeings = playerPs.battlefield.filter(b => CARD_DEFS[b.defId]?.type === 'being');

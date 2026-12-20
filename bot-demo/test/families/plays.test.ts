@@ -81,7 +81,7 @@ describe('playCard targets', () => {
     p2: { battlefield: [oppMerfolk(), card('p2-land', 'landscape', P2)] },
   });
 
-  it.each(MODES.flatMap(([m, ctx]) => ['opponent', P2, 'p2-merfolk'].map(t => [m, t, ctx] as const)))(
+  it.each(MODES.flatMap(([m, ctx]) => ['opponent', P2, 'p2-merfolk', 'p1-merfolk'].map(t => [m, t, ctx] as const)))(
     '%s: Ignite at %s is legal',
     (_m, target, ctx) => {
       const next = ok(act(targetGame(), P1, { t: 'playCard', cardId: 'p1-h-ignite', target }, ctx));
@@ -93,12 +93,18 @@ describe('playCard targets', () => {
     expectIllegal(act(targetGame(), P1, { t: 'playCard', cardId: 'p1-h-ignite' }, ctx), /choose a target/);
   });
 
-  it.each(MODES)("%s: rejects an Ignite or a Spike at your own being, an opponent's landscape or yourself", (_m, ctx) => {
+  it.each(MODES)('%s: rejects an Ignite or a Spike at a landscape or yourself', (_m, ctx) => {
     for (const cardId of ['p1-h-ignite', 'p1-h-spike']) {
-      for (const target of ['p1-merfolk', 'p2-land', P1]) {
-        expectIllegal(act(targetGame(), P1, { t: 'playCard', cardId, target }, ctx), /target the opponent/);
+      for (const target of ['p2-land', P1]) {
+        expectIllegal(act(targetGame(), P1, { t: 'playCard', cardId, target }, ctx), /target the opponent or a being/);
       }
     }
+  });
+
+  it.each(MODES)('%s: a spell at your own being hits that one', (_m, ctx) => {
+    const cast = ok(act(targetGame(), P1, { t: 'playCard', cardId: 'p1-h-ignite', target: 'p1-merfolk' }, ctx));
+    const done = [P2, P1].reduce((s, uid) => ok(act(s, uid, { t: 'passPriority' }, ctx)), cast);
+    expect([ids(player(done, P1).yard), ids(player(done, P2).battlefield)]).toEqual([['p1-h-ignite', 'p1-merfolk'], ['p2-merfolk', 'p2-land']]);
   });
 
   it.each(MODES)('%s: Grow and a landscape take no target', (_m, ctx) => {

@@ -22,7 +22,7 @@ const SIZES = [[1920, 1080], [1440, 900], [1280, 720], [1366, 640], [1024, 768],
 const TABLETS = [[1180, 820], [1024, 690]] as const;
 /** The harness's positions, and an online match's own items around some of them. */
 const SCENES = [
-  'play', 'crowd', 'tapped', 'attack', 'charge', 'block', 'answer', 'cancel', 'bare', 'play&local', 'crowd&local',
+  'play', 'crowd', 'tapped', 'attack', 'buttons', 'charge', 'block', 'answer', 'cancel', 'waiting', 'bare', 'play&local', 'crowd&local',
   'crowd&around=casual&notices', 'block&around=ranked&notices', 'attack&around=casual&notices', 'answer&around=ranked', 'charge&around=casual',
 ];
 /** Twenty letters, the longest name there is. */
@@ -104,6 +104,7 @@ describe('the board of a wide window', () => {
         ['pause', 'play&local', async (p) => { await p.click('#btn-settings'); await p.click('#btn-settings-pause'); }],
         ['concede', 'play', async (p) => { await p.click('#btn-settings'); await p.click('#btn-settings-concede'); }],
         ['rituals', 'crowd', (p) => p.click('#btn-rituals')],
+        ['study', 'studying', async (p) => { await p.click('#btn-rituals'); await p.click('#btn-ritual-study'); }],
         ['yard', 'crowd', (p) => p.click('#btn-my-yard')],
         ['last-breath', 'crowd', (p) => p.click('#btn-last-breath')],
         ['target', 'play', (p) => p.click('#hand-cards .card[data-def="ignite"]')],

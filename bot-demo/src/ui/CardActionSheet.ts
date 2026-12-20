@@ -92,7 +92,7 @@ export function attachQuestion(root: ParentNode, yes: () => void, no: () => void
 
 /** The sheet's items, each the same move as the mouse's way to it. */
 export type SheetItemId =
-  | 'use-ancient' | 'sacrifice-landscape' | 'ritual-add' | 'ritual-remove'
+  | 'use-ancient' | 'sacrifice-landscape' | 'ritual-add' | 'ritual-draw' | 'ritual-remove'
   | 'attack' | 'no-attack' | 'sacrifice-ancient' | 'details';
 
 export interface SheetItem {
@@ -114,6 +114,7 @@ export function sheetItems(actions: readonly GameAction[]): SheetItem[] {
   if (has('useAncient')) items.push({ id: 'use-ancient', label: '⭐ Use Ancient' });
   if (has('sacrificeLandscape')) items.push({ id: 'sacrifice-landscape', label: '🔥 Sacrifice (+1 WP)' });
   if (has('ritualAdd')) items.push({ id: 'ritual-add', label: '🔮 Add to ritual' });
+  if (has('ritualDraw')) items.push({ id: 'ritual-draw', label: '🃏 Draw a card for both landscapes' });
   if (has('ritualRemove')) items.push({ id: 'ritual-remove', label: '↩ Return from ritual' });
   if (has('declareAttackers', true)) items.push({ id: 'attack', label: '⚔ Attack' });
   if (has('declareAttackers', false)) items.push({ id: 'no-attack', label: "✋ Don't attack" });

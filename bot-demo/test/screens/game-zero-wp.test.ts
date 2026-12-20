@@ -1235,7 +1235,7 @@ describe('with the real engine and Willow', () => {
       sacrifice!.checked = true;
       click(q(el, '#btn-study-confirm')); // the yard's Ignite, for one landscape: 2 damage to the player
       await settle();
-      expect(moves(sent, HUMAN)).toEqual([{ t: 'study', yardSpellId: 'c9150', sacrificeIds: ['c9000'] }]);
+      expect(moves(sent, HUMAN)).toEqual([{ t: 'study', yardSpellId: 'c9150', sacrificeIds: ['c9000'], target: 'opponent' }]);
       expect(lc.state.p1State.willPower).toBe(0);
       expect(lc.state.finalBlow).toEqual({ uid: HUMAN, both: false });
       expect(overlays(el)).toEqual(['final-blow-overlay']);

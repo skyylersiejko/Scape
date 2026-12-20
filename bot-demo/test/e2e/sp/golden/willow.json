@@ -547,7 +547,7 @@
         "Pondus entered the battlefield.",
         "WILLOW cast Ignite → #4 — on stack.",
         "YOU cast Cancel — on stack.",
-        "🚫 5-YARD RITUAL: Exiled opponent's graveyard & countered Ignite!",
+        "Cancel countered Ignite.",
         "Cancel resolved.",
         "WILLOW chose additive unblocked damage.",
         "Combat resolved."
@@ -585,7 +585,7 @@
         "beings": [
           "Wasp"
         ],
-        "yard": 2,
+        "yard": 7,
         "ancient": "Misty Isle"
       },
       "actions": [
@@ -642,7 +642,7 @@
         "landscapes": 4,
         "landscapesExhausted": 0,
         "beings": [],
-        "yard": 3,
+        "yard": 8,
         "ancient": "Misty Isle"
       },
       "actions": [
@@ -692,7 +692,7 @@
         "beings": [
           "Shroon (exhausted)"
         ],
-        "yard": 3,
+        "yard": 8,
         "ancient": "Misty Isle"
       },
       "actions": [
@@ -747,7 +747,7 @@
       "beings": [
         "Shroon (exhausted)"
       ],
-      "yard": 3,
+      "yard": 8,
       "ancient": "Misty Isle"
     }
   },

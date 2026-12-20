@@ -123,6 +123,7 @@ const ACTION_WORDS: Readonly<Record<GameAction['t'], string>> = {
   sacrificeLandscape: 'sacrifices',
   ritualAdd: 'adds to its ritual',
   ritualRemove: 'takes from its ritual',
+  ritualDraw: 'draws for the two landscapes of its ritual',
   resolveRitualTarget: 'aims its ritual at',
   cancelRitualTarget: 'drops its ritual target',
   cultivate: 'cultivates',

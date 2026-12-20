@@ -63,6 +63,8 @@ const KEEPS: readonly Row[] = [
   ['a card into the ritual zone', me => turnState(me), me => ({ t: 'ritualAdd', cardId: cid(me, 'l1') })],
   ['a card out of the ritual zone', me => patchPlayer(turnState(me), me, { ritualZone: [card('c801', 'landscape', me)] }),
     () => ({ t: 'ritualRemove', cardId: 'c801' })],
+  ['two landscapes for a card', me => patchPlayer(turnState(me), me, { ritualZone: [card('c806', 'landscape', me), card('c807', 'landscape', me)] }),
+    () => ({ t: 'ritualDraw' })],
   ['the target of a ritual', me => turnState(me, me, { pendingRitualTarget: { ritualName: 'Ignite Surge', uid: me } }),
     () => ({ t: 'resolveRitualTarget', target: 'opponent' })],
   ['a ritual without its target', me => turnState(me, me, { pendingRitualTarget: { ritualName: 'Ignite Surge', uid: me } }),
@@ -72,8 +74,7 @@ const KEEPS: readonly Row[] = [
     me => ({ t: 'cultivate', yardBeingId: 'c802', sacrificeIds: [cid(me, 'mer')] })],
   ['Nourish', me => patchPlayer(turnState(me), me, { yard: [card('c803', 'landscape', me)] }),
     me => ({ t: 'nourish', beingId: cid(me, 'mer'), yardLandscapeId: 'c803' })],
-  ['Study, which needs no answer', me => patchPlayer(turnState(me), me, { yard: [card('c804', 'ignite', me)] }),
-    me => ({ t: 'study', yardSpellId: 'c804', sacrificeIds: [cid(me, 'l1')], target: 'opponent' })],
+
   ['Last Breath', me => patchPlayer(turnState(me), me, { yard: Array.from({ length: 10 }, (_, i) => card(`c81${i}`, 'landscape', me)) }),
     () => ({ t: 'lastBreath' })],
   ['the Ancient and two landscapes for three cards', me => turnState(me),
@@ -103,6 +104,8 @@ const KEEPS: readonly Row[] = [
 const ENDS: readonly Row[] = [
   ['playing a creature', me => turnState(me), me => ({ t: 'playCard', cardId: cid(me, 'ins') })],
   ['casting a spell', me => turnState(me), me => ({ t: 'playCard', cardId: cid(me, 'ign1'), target: 'opponent' })],
+  ['studying a spell', me => patchPlayer(turnState(me), me, { yard: [card('c804', 'ignite', me)] }),
+    me => ({ t: 'study', yardSpellId: 'c804', sacrificeIds: [cid(me, 'l1')], target: 'opponent' })],
   ['an attack the other player can block', me => patchPlayer(combatState(me, 'attackers'), me, { attackers: [cid(me, 'mer')] }), () => advance],
   ['done blocking', me => combatState(other(me), 'blocks', me), () => ({ t: 'finishBlocks' })],
   ['the pass before damage', me => combatState(me, 'pre-damage'), () => ({ t: 'passPriority' })],

@@ -50,7 +50,7 @@ const DECKS = { p1: { deck: draws(P1, 80) }, p2: { deck: draws(P2, 90) } };
 
 describe('a ritual', () => {
   const OWN: ReadonlyArray<[string, Side, GameAction[]]> = [
-    ['two landscapes in the ritual zone', { battlefield: mine('landscape', 'landscape') }, [{ t: 'ritualAdd', cardId: 'c1' }, { t: 'ritualAdd', cardId: 'c2' }]],
+    ['two landscapes for a card', { battlefield: mine('landscape', 'landscape') }, [{ t: 'ritualAdd', cardId: 'c1' }, { t: 'ritualAdd', cardId: 'c2' }, { t: 'ritualDraw' }]],
     ['Cultivate', { battlefield: mine('merfolk'), yard: [card('c9', 'merfolk', P1)] }, [{ t: 'cultivate', yardBeingId: 'c9', sacrificeIds: ['c1'] }]],
     ['Study', { battlefield: mine('landscape'), yard: [card('c9', 'ignite', P1)] }, [{ t: 'study', yardSpellId: 'c9', sacrificeIds: ['c1'], target: 'opponent' }]],
     ['Evolve', { battlefield: mine('landscape') }, [{ t: 'evolve', wp: 1, landscapeId: 'c1' }]],
@@ -84,6 +84,7 @@ describe('a ritual', () => {
   it("is a Cancel that exiles the other player's yard, and belongs to the Cancel's player", () => {
     const yard = (owner: string, from: number) => Array.from({ length: 5 }, (_, i) => card(`c${from + i}`, 'insect', owner));
     const setup: Setup = {
+      turn: P2, priority: P1, // that ritual is for one's own turn
       p1: { ...DECKS.p1, hand: mine('ignite'), yard: yard(P1, 20) },
       p2: { ...DECKS.p2, hand: theirs('cancel'), yard: yard(P2, 30) },
     };
@@ -103,6 +104,19 @@ describe('a ritual', () => {
     const moves: Move[] = [cast(P1, 'c1'), cast(P2, 'c51'), cast(P1, 'c2'), cast(P2, 'c52'), cast(P1, 'c3'), [P2, PASS], [P1, PASS]];
     expect(played(game(setup), moves).updates.at(-1)!.events.filter((e) => e.k === 'popup')).toMatchObject([{ message: expect.stringContaining('STACK WAR') }]);
     expect(both(setup, moves)).toEqual({ p1: [], p2: [] });
+  });
+
+  it('is not a spell that the other player studied, which goes into exile too', () => {
+    const setup: Setup = {
+      p1: { ...DECKS.p1, hand: mine('ignite', 'ignite', 'ignite') },
+      p2: { ...DECKS.p2, hand: theirs('ignite'), battlefield: [card('c52', 'landscape', P2)], yard: [card('c59', 'ignite', P2)] },
+    };
+    const cast = (by: string, cardId: string): Move => [by, { t: 'playCard', cardId, target: 'opponent' }];
+    const study: Move = [P2, { t: 'study', yardSpellId: 'c59', sacrificeIds: ['c52'], target: 'opponent' }];
+    // Five cards: STACK WAR gives its notice while the studied Ignite leaves the game.
+    const moves: Move[] = [cast(P1, 'c1'), study, cast(P1, 'c2'), cast(P2, 'c51'), cast(P1, 'c3'), [P2, PASS], [P1, PASS]];
+    expect(getPlayerState(played(game(setup), moves).end, P2).exile.map((c) => c.id)).toEqual(['c59']);
+    expect(both(setup, moves)).toEqual({ p1: [], p2: ['ritual'] }); // the Study itself
   });
 
   it('is told once a game', () => {
@@ -214,7 +228,7 @@ describe('won with damage from flyers only', () => {
       ['their pass', { hand: [card('c8', 'ignite', P1)] }, { willPower: 5, hand: theirs('ignite') },
         [[P1, { t: 'playCard', cardId: 'c8', target: 'opponent' }], [P2, { t: 'playCard', cardId: 'c51', target: 'opponent' }], [P1, PASS], [P2, PASS]]],
       ['Study', { yard: [card('c8', 'ignite', P1)], battlefield: [...wasp, card('c9', 'landscape', P1)] }, {},
-        [[P1, { t: 'study', yardSpellId: 'c8', sacrificeIds: ['c9'], target: 'opponent' }]]],
+        [[P1, { t: 'study', yardSpellId: 'c8', sacrificeIds: ['c9'], target: 'opponent' }], [P2, PASS], [P1, PASS]]],
     ];
     for (const [what, p1, p2, spell] of ignites) {
       const start = game({ p1: { ...DECKS.p1, battlefield: wasp, ...p1 }, p2: { ...DECKS.p2, willPower: 4, ...p2 } });

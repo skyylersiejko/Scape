@@ -34,6 +34,7 @@ const SAMPLES: Record<string, { setup: Setup; action: GameAction }> = {
   useAncient: { setup: {}, action: { t: 'useAncient' } },
   ritualAdd: { setup: { p1: { battlefield: [land('c1')] } }, action: { t: 'ritualAdd', cardId: 'c1' } },
   ritualRemove: { setup: { p1: { ritualZone: [land('c1')] } }, action: { t: 'ritualRemove', cardId: 'c1' } },
+  ritualDraw: { setup: { p1: { ritualZone: [land('c1'), land('c2')] } }, action: { t: 'ritualDraw' } },
   resolveRitualTarget: {
     setup: { patch: { pendingRitualTarget: { ritualName: 'Ignite Surge', uid: P1, igniteBoost: 1 } } },
     action: { t: 'resolveRitualTarget', target: 'opponent' },
@@ -80,8 +81,8 @@ describe('the table of moves', () => {
     for (const fn of Object.values(table)) expect(fn).toBeTypeOf('function');
   });
 
-  it('holds these 18 handlers, and the samples cover them', () => {
-    expect(MY_ACTIONS).toHaveLength(18);
+  it('holds these 19 handlers, and the samples cover them', () => {
+    expect(MY_ACTIONS).toHaveLength(19);
     for (const t of MY_ACTIONS) expect(HANDLERS[t], t).toBe(MINE[familyOf(t)][t]);
     expect(Object.keys(SAMPLES).sort()).toEqual([...MY_ACTIONS].sort());
   });

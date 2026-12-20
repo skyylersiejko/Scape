@@ -141,21 +141,24 @@ describe('engine review F1: the player who is not toAct cannot act out of turn o
     const attacks: unknown[] = [
       { t: 'sacrificeLandscape', cardId: 'c901' },
       { t: 'ritualAdd', cardId: 'c901' },
-      { t: 'ritualAdd', cardId: 'c902' },
       { t: 'sacrificeAncient' },
       { t: 'reselectAncient', defId: 'field_of_imagination' },
     ];
     expect(attacks.filter(a => applyAction(s, C, a, online(NOW)).ok)).toEqual([]);
-    // Locally (master's any-time actions) every one of them is still taken.
+    // Against Willow every one of them is taken: there nobody needs priority for these.
     expect(attacks.filter(a => !applyAction(s, C, a, local(NOW)).ok)).toEqual([]);
+    // A being in the ritual zone is for C's own turn, in both kinds of game.
+    for (const ctx of [online(NOW), local(NOW)]) {
+      expect(rejected(applyAction(s, C, { t: 'ritualAdd', cardId: 'c902' }, ctx))).toBe('this ritual is only for your own turn');
+    }
   });
 
-  it('once C\'s pass hands priority back, C\'s Flock Control on H\'s Shroon is refused step by step', () => {
+  it('in C\'s own turn, while the game waits for H\'s answer, C\'s Flock Control on H\'s Shroon is refused step by step', () => {
     const { s: base, H, C } = midTurn();
-    const s0 = patch(base, H, { hand: [...getPlayerState(base, H).hand, card('c905', 'ignite', H)] });
-    let s = accepted(applyAction(s0, H, { t: 'playCard', cardId: 'c905', target: 'opponent' }, online(NOW)));
-    expect(getPending(s)?.actors).toEqual([C]);
-    s = accepted(applyAction(s, C, { t: 'passPriority' }, online(NOW + 1000)));
+    const s0: GameState = {
+      ...patch(base, C, { hand: [...getPlayerState(base, C).hand, card('c905', 'ignite', C)] }), currentTurn: C, priorityPlayer: C,
+    };
+    const s = accepted(applyAction(s0, C, { t: 'playCard', cardId: 'c905', target: 'opponent' }, online(NOW)));
     expect(getPending(s)?.actors).toEqual([H]);
     expect(rejected(applyAction(s, C, { t: 'ritualAdd', cardId: 'c902' }, online(NOW + 2000)))).toBe(NOT_YOUR_TURN);
     // Had the first step been taken, the second and the target would be refused too.

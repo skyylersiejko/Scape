@@ -27,6 +27,7 @@ export type GameAction =
   | { t: 'sacrificeLandscape'; cardId: CardId }
   | { t: 'ritualAdd'; cardId: CardId }
   | { t: 'ritualRemove'; cardId: CardId }
+  | { t: 'ritualDraw' } // the two landscapes of the ritual zone for a card
   | { t: 'resolveRitualTarget'; target: Target }
   | { t: 'cancelRitualTarget' }
   | { t: 'cultivate'; yardBeingId: CardId; sacrificeIds: CardId[] }
@@ -85,7 +86,7 @@ export const ACTION_FAMILIES = {
   combat: ['declareAttackers', 'declareBlockers', 'finishBlocks', 'chooseDamageMode'],
   plays: ['playCard'],
   ancients: ['selectAncient', 'reselectAncient', 'useAncient'],
-  rituals: ['ritualAdd', 'ritualRemove', 'resolveRitualTarget', 'cancelRitualTarget'],
+  rituals: ['ritualAdd', 'ritualRemove', 'ritualDraw', 'resolveRitualTarget', 'cancelRitualTarget'],
   abilities: ['cultivate', 'study', 'evolve', 'nourish', 'lastBreath'],
   sacrifice: ['sacrificeAncient', 'sacrificeLandscape', 'sacAncientAndLandscapes'],
   discard: ['discard'],

@@ -7,7 +7,7 @@ import { encodeAction } from '../../src/game/actions/parse';
 import { ACTION_FAMILIES, type ActionType, type GameAction, type Uid } from '../../src/game/actions/types';
 import { CARD_DEFS } from '../../src/game/constants';
 import { getPlayerState } from '../../src/game/engine';
-import { enumerateActions, hasNonPassAction, legalActions, legalActionsForCard, legalOf, whyIllegal, type LegalCtx } from '../../src/game/legal';
+import { canDo, enumerateActions, hasNonPassAction, legalActions, legalActionsForCard, legalOf, whyIllegal, type LegalCtx } from '../../src/game/legal';
 import { getPending, opponentOf } from '../../src/game/pending';
 import { applyAction } from '../../src/game/reducer';
 import { P1, STRANGER, accepted, deepFreeze, other } from '../reducer/fixtures';
@@ -36,8 +36,9 @@ const EXAMPLES: Record<ActionType, Spec> = {
   sacrificeAncient: { me: { ancient: 'misty_isle*' } },
   ritualAdd: { me: { field: ['landscape'], hand: ['cancel'] } },
   ritualRemove: { me: { zone: ['landscape'] } },
-  resolveRitualTarget: { ritualOf: 'me', opp: { field: ['pondus', 'landscape'] } },
-  cancelRitualTarget: { ritualOf: 'me' },
+  ritualDraw: { me: { zone: ['landscape', 'landscape'] } },
+  resolveRitualTarget: { turn: 'me', ritualOf: 'me', opp: { field: ['pondus', 'landscape'] } },
+  cancelRitualTarget: { turn: 'me', ritualOf: 'me' },
   cultivate: { turn: 'me', me: { field: ['insect', 'insect', 'insect', 'merfolk'], yard: ['merfolk', 'pondus'] } },
   study: { turn: 'me', me: { field: ['landscape', 'landscape', 'merfolk', 'landscape*'], yard: ['ignite', 'spike', 'grow'] }, opp: { field: ['pondus'] } },
   evolve: { turn: 'me', me: { wp: 5, field: ['landscape'] } },
@@ -55,12 +56,14 @@ const EXAMPLES: Record<ActionType, Spec> = {
 /**
  * Real states from the mid-game on, at most `n` for every kind of wait; those inside a
  * final-blow window count as kinds of their own. From each game the middle state of a kind
- * and the last one, then `n` of them all, evenly spread over the games.
+ * and the last one, then `n` of them all, evenly spread over the games. Forty games of each
+ * style, or as many as it takes to see both waits of a final blow, which are rare.
  */
 function realStates(n: number): Map<string, GameState[]> {
   const kindOf = (s: GameState) => `${getPending(s)!.kind}${s.finalBlow ? ' in a final blow' : ''}`;
   const found = new Map<string, GameState[]>();
-  for (let seed = 1; seed <= 40; seed++) {
+  const rare = ['finalBlow in a final blow', 'stack in a final blow'];
+  for (let seed = 1; seed <= 40 || (seed <= 400 && !rare.every(kind => found.has(kind))); seed++) {
     for (const style of ['natural', 'wild'] as const) {
       const states = playGame(seed, style).filter(s => s.turnNumber >= 8 && !s.winner);
       for (const kind of new Set(states.map(kindOf))) {
@@ -176,10 +179,14 @@ describe('in real games', () => {
       const uid = toAct(s);
       const tried = enumerateActions(s, uid);
       const all = legal(s, uid, NOW);
-      for (const t of new Set(tried.map(a => a.t))) expect(legalOf(s, uid, t, NOW)).toEqual(all.filter(a => a.t === t));
+      for (const t of new Set(tried.map(a => a.t))) {
+        const those = all.filter(a => a.t === t);
+        expect(legalOf(s, uid, t, NOW)).toEqual(those);
+        expect(canDo(s, uid, t, NOW)).toBe(those.length > 0);
+      }
       expect(tried.filter(a => whyIllegal(s, uid, a, NOW) === null)).toEqual(all);
     }
-    expect(legalOf(states[0], STRANGER, 'concede', NOW)).toEqual([]);
+    expect([legalOf(states[0], STRANGER, 'concede', NOW), canDo(states[0], STRANGER, 'concede', NOW)]).toEqual([[], false]);
   });
 
   it('nothing is tried twice', () => {
@@ -215,7 +222,8 @@ function cardsIn(a: GameAction, me: PlayerGameState): string[] {
   if (a.t === 'declareAttackers' && a.cardIds.length > 1) return [];
   const named = JSON.stringify({ ...a, target: undefined, pay: undefined });
   const ancient = a.t === 'useAncient' || a.t === 'sacrificeAncient' || a.t === 'sacAncientAndLandscapes' ? [me.ancient!.id] : [];
-  return [...ancient, ...cardsOf(me).map(c => c.id).filter(id => named.includes(`"${id}"`))];
+  const zone = a.t === 'ritualDraw' ? me.ritualZone.map(c => c.id) : [];
+  return [...ancient, ...zone, ...cardsOf(me).map(c => c.id).filter(id => named.includes(`"${id}"`))];
 }
 
 describe.each(SEATS)('the action sheet of %s', (_, me) => {
@@ -234,11 +242,11 @@ describe.each(SEATS)('the action sheet of %s', (_, me) => {
     expect(sheet(position({ turn: 'me', at: 'attackers', me: { field }, attackers: ['merfolk'] }, me), me, id)).toEqual([{ t: 'declareAttackers', cardIds: [id], on: false }]);
   });
 
-  it('a blocker: each attacker it can block, and a Wasp the ritual zone too', () => {
+  it('a blocker: each attacker it can block', () => {
     const s = position({ at: 'blocks', me: { field }, opp: { field: ['pondus', 'wasp'] }, attackers: ['pondus', 'wasp'] }, me);
     const block = (by: string, at: string): GameAction => ({ t: 'declareBlockers', pairs: [[idOf(s, me, by), idOf(s, other(me), at)]] });
     expect(sheet(s, me, idOf(s, me, 'merfolk'))).toEqual([block('merfolk', 'pondus')]);
-    expect(sheet(s, me, idOf(s, me, 'wasp'))).toEqual([block('wasp', 'pondus'), block('wasp', 'wasp'), { t: 'ritualAdd', cardId: idOf(s, me, 'wasp') }]);
+    expect(sheet(s, me, idOf(s, me, 'wasp'))).toEqual([block('wasp', 'pondus'), block('wasp', 'wasp')]);
   });
 
   it('the Ancient: use it on each target, or sacrifice it', () => {
@@ -250,10 +258,12 @@ describe.each(SEATS)('the action sheet of %s', (_, me) => {
     expect(sheet(used, me, idOf(used, me, 'smoldering_volcano'))).toEqual([{ t: 'sacrificeAncient' }]);
   });
 
-  it('a card in the ritual zone: take it back', () => {
+  it('a card in the ritual zone: take it back, or give two landscapes up for a card', () => {
     const s = position({ me: { zone: ['landscape'] } }, me);
     const cardId = idOf(s, me, 'landscape');
     expect(sheet(s, me, cardId)).toEqual([{ t: 'ritualRemove', cardId }]);
+    const two = position({ me: { zone: ['landscape', 'landscape'] } }, me);
+    expect(sheet(two, me, idOf(two, me, 'landscape#2'))).toEqual([{ t: 'ritualRemove', cardId: idOf(two, me, 'landscape#2') }, { t: 'ritualDraw' }]);
   });
 
   it('a card in the hand: each target it can be cast at; nothing for one I cannot play', () => {

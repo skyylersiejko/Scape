@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { FIFTH_IMAGINATION_NEEDS_WP } from '../../src/game/actions/ancients';
 import { ANCIENTS } from '../../src/game/constants';
-import type { CardInstance } from '../../src/types';
+import type { CardInstance, GameState } from '../../src/types';
+import type { ApplyCtx, GameAction } from '../../src/game/actions/types';
 import {
   LOCAL_ONLY, MODES, P1, P2,
-  act, card, expectIllegal, game, ids, ok, player, viaReducer,
+  act, card, expectIllegal, game, ids, lands, ok, player, viaReducer,
 } from './fixtures';
 
 const pregame = () => game({ started: false, phase: 'replenish', p1: { ancient: null }, p2: { ancient: null } });
@@ -96,7 +97,7 @@ describe('useAncient', () => {
   });
 
   it.each(MODES)('%s: over a stack its player goes on too, and a pass from before it no longer counts', (_m, ctx) => {
-    const cast = ok(act(withAncient('misty_isle', { p1: { hand: [card('p1-ignite', 'ignite', P1)] } }), P1,
+    const cast = ok(act(withAncient('nest_of_swarm', { p1: { hand: [card('p1-ignite', 'ignite', P1)] } }), P1,
       { t: 'playCard', cardId: 'p1-ignite', target: 'opponent' }, ctx));
     const passed = ok(act(cast, P2, { t: 'passPriority' }, ctx));
     const used = ok(act(passed, P1, { t: 'useAncient' }, ctx));
@@ -123,18 +124,89 @@ describe('useAncient', () => {
       p2: { battlefield: [card('p2-merfolk', 'merfolk', P2), card('p2-land', 'landscape', P2)] },
     });
 
-    it.each(MODES)('%s: hits the opponent or one of their beings', (_m, ctx) => {
+    it.each(MODES)('%s: hits the opponent or a being of either player', (_m, ctx) => {
       const face = ok(act(volcano(), P1, { t: 'useAncient', target: 'opponent' }, ctx));
       expect(player(face, P2).willPower).toBe(22);
-      const being = ok(act(volcano(), P1, { t: 'useAncient', target: 'p2-merfolk' }, ctx));
-      expect(ids(player(being, P2).yard)).toEqual(['p2-merfolk']);
+      const theirs = ok(act(volcano(), P1, { t: 'useAncient', target: 'p2-merfolk' }, ctx));
+      expect(ids(player(theirs, P2).yard)).toEqual(['p2-merfolk']);
+      const mine = ok(act(volcano(), P1, { t: 'useAncient', target: 'p1-merfolk' }, ctx));
+      expect(ids(player(mine, P1).yard)).toEqual(['p1-merfolk']);
     });
 
-    it.each(MODES)('%s: rejects your own being, a landscape and no target', (_m, ctx) => {
-      for (const target of ['p1-merfolk', 'p2-land']) {
-        expectIllegal(act(volcano(), P1, { t: 'useAncient', target }, ctx), /target the opponent/);
+    it.each(MODES)('%s: rejects yourself, a landscape and no target', (_m, ctx) => {
+      for (const target of [P1, 'p2-land']) {
+        expectIllegal(act(volcano(), P1, { t: 'useAncient', target }, ctx), /target the opponent or a being/);
       }
       expectIllegal(act(volcano(), P1, { t: 'useAncient' }, ctx), /needs a target/);
+    });
+  });
+
+  describe('Misty Isle: nothing deals damage until the end of the turn', () => {
+    const misty = (setup: Parameters<typeof game>[0] = {}) => withAncient('misty_isle', setup);
+    /** Makes these moves one after the other, each by its player. */
+    const play = (s: GameState, moves: ReadonlyArray<readonly [string, GameAction]>, ctx: ApplyCtx): GameState =>
+      moves.reduce((x, [uid, action]) => ok(act(x, uid, action, ctx)), s);
+    const wp = (s: GameState) => [player(s, P1).willPower, player(s, P2).willPower];
+
+    it.each(MODES)("%s: spells resolve and hit nobody, whoever cast them, and cost what they cost", (_m, ctx) => {
+      const s = misty({
+        p1: { hand: [card('p1-spike', 'spike', P1)] },
+        p2: { hand: [card('p2-ignite', 'ignite', P2)], battlefield: [card('p2-insect', 'insect', P2)] },
+      });
+      const done = play(s, [
+        [P1, { t: 'useAncient' }],
+        [P1, { t: 'playCard', cardId: 'p1-spike', target: 'p2-insect' }],
+        [P2, { t: 'playCard', cardId: 'p2-ignite', target: 'opponent' }],
+        [P1, { t: 'passPriority' }],
+        [P2, { t: 'passPriority' }],
+      ], ctx);
+      expect([wp(done), done.stack.length]).toEqual([[22, 24], 0]);
+      expect(player(done, P2).battlefield).toEqual([card('p2-insect', 'insect', P2)]);
+      expect([ids(player(done, P1).yard), ids(player(done, P2).yard)]).toEqual([['p1-spike'], ['p2-ignite']]);
+    });
+
+    it.each(MODES)('%s: a Volcano, a ritual Ignite and a studied spell', (_m, ctx) => {
+      const used = play(misty({
+        p1: { yard: [card('p1-y-ignite', 'ignite', P1)], battlefield: lands(P1, 1) },
+        p2: { ancient: card('p2-ancient', 'smoldering_volcano', P2) },
+      }), [[P1, { t: 'useAncient' }]], ctx);
+      const held = { ...used, pendingRitualTarget: { ritualName: 'Ignite Surge', uid: P1, igniteBoost: 1 } };
+      expect(wp(play(held, [[P1, { t: 'resolveRitualTarget', target: 'opponent' }]], ctx))).toEqual([24, 25]); // the Ignite's price
+      const answer = { ...used, priorityPlayer: P2 };
+      expect(wp(play(answer, [[P2, { t: 'useAncient', target: 'opponent' }]], ctx))).toEqual([25, 25]);
+      const studied = play(used, [[P1, { t: 'study', yardSpellId: 'p1-y-ignite', sacrificeIds: ['p1-land-1'], target: 'opponent' }]], ctx);
+      expect(wp(studied)).toEqual([25, 25]); // nor does its caster take any
+      expect(wp(play(studied, [[P2, { t: 'passPriority' }], [P1, { t: 'passPriority' }]], ctx))).toEqual([25, 25]);
+    });
+
+    it.each(MODES)('%s: combat ends with everybody as they were, and asks no question about the damage', (_m, ctx) => {
+      const s = misty({
+        p1: { battlefield: [card('p1-pondus', 'pondus', P1), card('p1-merfolk', 'merfolk', P1)] },
+        p2: { battlefield: [card('p2-insect', 'insect', P2)] },
+      });
+      const done = play(s, [
+        [P1, { t: 'useAncient' }],
+        [P1, { t: 'advancePhase' }], [P1, { t: 'advancePhase' }], [P1, { t: 'advancePhase' }],
+        [P1, { t: 'declareAttackers', cardIds: ['p1-pondus', 'p1-merfolk'], on: true }],
+        [P1, { t: 'advancePhase' }],
+        [P2, { t: 'declareBlockers', pairs: [['p2-insect', 'p1-merfolk']] }],
+        [P2, { t: 'finishBlocks' }],
+        [P1, { t: 'passPriority' }], [P2, { t: 'passPriority' }],
+      ], ctx);
+      expect([done.phase, done.pendingDamageChoice, wp(done)]).toEqual(['play2', undefined, [25, 25]]);
+      expect(player(done, P1).battlefield.map(c => [c.id, c.counters, c.exhausted])).toEqual([['p1-pondus', 0, true], ['p1-merfolk', 0, true]]);
+      expect(player(done, P2).battlefield.map(c => [c.id, c.counters])).toEqual([['p2-insect', 0]]);
+    });
+
+    it.each(MODES)('%s: in the next turn damage counts again', (_m, ctx) => {
+      const s = misty({ p2: { hand: [card('p2-ignite', 'ignite', P2)], deck: [card('p2-d-a', 'insect', P2)] } });
+      const done = play(s, [
+        [P1, { t: 'useAncient' }],
+        [P1, { t: 'endTurn' }],
+        [P2, { t: 'playCard', cardId: 'p2-ignite', target: 'opponent' }],
+        [P1, { t: 'passPriority' }], [P2, { t: 'passPriority' }],
+      ], ctx);
+      expect(wp(done)).toEqual([23, 24]);
     });
   });
 
@@ -144,10 +216,11 @@ describe('useAncient', () => {
       p2: { hand: oppHand, deck: [card('p2-d-a', 'landscape', P2)] },
     });
 
-    it.each(MODES)("%s: recycles a card from the opponent's hand into their deck", (_m, ctx) => {
+    it.each(MODES)("%s: recycles a card of the opponent's hand: it goes into their deck, and they draw one", (_m, ctx) => {
       const next = ok(act(cavern(), P1, { t: 'useAncient', target: 'p2-h-a' }, ctx));
-      expect(ids(player(next, P2).hand)).toEqual(['p2-h-b']);
-      expect(ids(player(next, P2).deck).sort()).toEqual(['p2-d-a', 'p2-h-a']);
+      const { hand, deck } = player(next, P2);
+      expect([hand[0].id, hand.length, deck.length]).toEqual(['p2-h-b', 2, 1]);
+      expect([hand[1].id, deck[0].id].sort()).toEqual(['p2-d-a', 'p2-h-a']);
     });
 
     it.each(MODES)("%s: with the opponent's hand empty it is used with no target", (_m, ctx) => {

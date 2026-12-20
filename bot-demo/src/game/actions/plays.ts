@@ -1,5 +1,5 @@
 // Playing a card from the hand, and the questions about cards and targets that the other families ask too.
-import type { GameState } from '../../types';
+import type { GameState, PlayerGameState } from '../../types';
 import { CARD_DEFS } from '../constants';
 import { getOpponentState, getPlayerState, playCard, setPlayerState } from '../engine';
 import { opponentOf } from '../pending';
@@ -13,15 +13,20 @@ export function discardFromHand(state: GameState, uid: Uid, cardId: string): Gam
   return setPlayerState(state, uid, { ...ps, hand: ps.hand.filter(c => c !== card), yard: [...ps.yard, card] });
 }
 
+const hasBeing = (ps: PlayerGameState, cardId: Target | undefined): boolean =>
+  ps.battlefield.some(c => c.id === cardId && CARD_DEFS[c.defId]?.type === 'being');
+
 export function isOpponentBeing(state: GameState, actor: Uid, cardId: Target | undefined): boolean {
-  return getOpponentState(state, actor).battlefield
-    .some(c => c.id === cardId && CARD_DEFS[c.defId]?.type === 'being');
+  return hasBeing(getOpponentState(state, actor), cardId);
 }
 
-/** What damage can be aimed at: the opponent, or one of their beings. */
+/** What damage can be aimed at: the opponent, or a being of either player. */
 export function isDamageTarget(state: GameState, actor: Uid, target: Target | undefined): boolean {
-  return target === 'opponent' || target === opponentOf(state, actor) || isOpponentBeing(state, actor, target);
+  return target === 'opponent' || target === opponentOf(state, actor)
+    || isOpponentBeing(state, actor, target) || hasBeing(getPlayerState(state, actor), target);
 }
+/** The refusal of any other target. */
+export const NO_DAMAGE_TARGET = 'target the opponent or a being';
 
 /** Why a Cancel can't be cast: there is nothing on the stack for it to take. */
 export const CANCEL_NEEDS_A_CARD = 'there is no card on the stack to cancel';
@@ -39,7 +44,7 @@ export function spellTargetError(state: GameState, actor: Uid, defId: string, ta
   }
   if (spellType !== 'ignite' && spellType !== 'spike') return target === undefined ? null : 'this card takes no target';
   if (target === undefined) return 'choose a target';
-  return isDamageTarget(state, actor, target) ? null : 'target the opponent or one of their beings';
+  return isDamageTarget(state, actor, target) ? null : NO_DAMAGE_TARGET;
 }
 
 /** A Wasp's second price and the play are one move: both happen, or neither does. */

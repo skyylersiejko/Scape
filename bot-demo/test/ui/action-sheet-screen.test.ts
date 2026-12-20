@@ -7,9 +7,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CardInstance, GameState } from '../../src/types';
 import {
-  addToRitualZone, createInitialGameState, getPlayerState, lastBreath, removeFromRitualZone, sacAncientAndLandscapes,
-  sacrificeAncient, sacrificeLandscape,
+  addToRitualZone, createInitialGameState, getPlayerState, lastBreath, removeFromRitualZone, ritualDraw,
+  sacAncientAndLandscapes, sacrificeAncient, sacrificeLandscape,
 } from '../../src/game/engine';
+import { CARD_DEFS } from '../../src/game/constants';
 import { applyAction } from '../../src/game/reducer';
 import { LocalBotController } from '../../src/match/LocalBotController';
 import { BotGameScreen } from '../../src/screens/BotGameScreen';
@@ -328,6 +329,30 @@ describe('the Ancient picker', () => {
     expect(q(el, '.ancient-selection-subtitle')!.textContent).toBe(
       'Touch and hold your Ancient during the game to use its ability. Choose wisely.');
   });
+
+  it.each(['against Willow', 'online'])('%s the hand stands under the Ancients, and nothing of the other one', (kind) => {
+    const online = kind === 'online';
+    const s = online ? picker() : genesis();
+    const el = online ? openOnline(new FakeOnlineController(s, ANN), { opponentName: 'Bo' }) : openLocal(s).el;
+    const shown = [...el.querySelectorAll<HTMLElement>('.ancient-selection-screen .card')].map(c => c.dataset.id);
+    expect(shown).toHaveLength(7);
+    expect(shown).toEqual(getPlayerState(s, online ? ANN : HUMAN).hand.map(c => c.id));
+    expect(q(el, '.ancient-selection-grid')!.nextElementSibling).toBe(q(el, '.ancient-selection-hand'));
+  });
+
+  it('a finger\'s tap on a card of the hand says what it does, and then the Ancient can be chosen', () => {
+    const { ctl, el } = openLocal(genesis());
+    const [first] = getPlayerState(ctl.state, HUMAN).hand;
+    tap(q(el, `.ancient-selection-hand .card[data-id="${first.id}"]`));
+    vi.advanceTimersByTime(SHEET_GUARD_MS);
+    expect(q(el, '#card-sheet-title')!.textContent).toBe(CARD_DEFS[first.defId].name);
+    expect(q(el, '.card-sheet-desc')!.textContent).toBe(CARD_DEFS[first.defId].description);
+    expect(items(el)).toEqual([]);
+    click(q(el, '#btn-sheet-close'));
+    expect(q(el, '#card-sheet')).toBeNull();
+    click(q(el, '.ancient-select-card[data-id="misty_isle"]'));
+    expect(q(el, '.ancient-selection-screen')).toBeNull();
+  });
 });
 
 // ── The card action sheet ────────────────────────────────────────────────────────────────────
@@ -472,12 +497,25 @@ describe('the card action sheet', () => {
     expect(q(el, '#card-sheet')).toBeNull();
   });
 
+  it('two landscapes in the ritual zone: the sheet of either takes the card for both', () => {
+    let s = humanMainPhase();
+    let first: CardInstance;
+    [s, first] = take(s, HUMAN, 'landscape', 'ritualZone');
+    [s] = take(s, HUMAN, 'landscape', 'ritualZone');
+    const { ctl, el } = openLocal(s);
+    tap(q(el, `#ritual-zone .card[data-id="${first.id}"]`));
+    vi.advanceTimersByTime(SHEET_GUARD_MS);
+    expect(items(el)).toEqual(['🃏 Draw a card for both landscapes', '↩ Return from ritual', 'ℹ Card details']);
+    choose(el, 'ritual-draw');
+    expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(ritualDraw(s, HUMAN)));
+  });
+
   it('Add to ritual gives what the drop on the ritual zone gives', () => {
     const { s, land } = withLandscapes();
     const { ctl, el } = openLocal(s);
     hold(el, landscapeEl(el, land.id));
     choose(el, 'ritual-add');
-    expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(addToRitualZone(s, HUMAN, land, 'battlefield')));
+    expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(addToRitualZone(s, HUMAN, land)));
   });
 
   it('Use Ancient gives what the double-click gives', () => {

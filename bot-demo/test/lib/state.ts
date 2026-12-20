@@ -164,6 +164,7 @@ function check(state: unknown): void {
     cardDef(e.cardDefId, `${path}.cardDefId`);
     isPlayer(e.playerId, `${path}.playerId`);
     if (!absent(e.target)) str(e.target, `${path}.target`, true);
+    if (!absent(e.studied) && e.studied !== true) fail(`${path}.studied`, 'neither absent nor true');
   });
   list(s.log, 'log').forEach((line, i) => str(line, `log[${i}]`));
   list(s.stackHistoryPlays, 'stackHistoryPlays').forEach((v, i) => {
@@ -174,6 +175,7 @@ function check(state: unknown): void {
 
   if (!absent(s.winner)) isPlayer(s.winner, 'winner');
   if (!absent(s.stackWarPlayer)) isPlayer(s.stackWarPlayer, 'stackWarPlayer');
+  if (!absent(s.mistTurn)) int(s.mistTurn, 'mistTurn', 1);
   if (!absent(s.pendingRitualPopup)) str(s.pendingRitualPopup, 'pendingRitualPopup');
   if (!absent(s.pendingRitualTarget)) {
     const t = obj(s.pendingRitualTarget, 'pendingRitualTarget');

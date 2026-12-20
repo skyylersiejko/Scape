@@ -22,6 +22,7 @@ export const SENTENCES: Readonly<Record<string, string>> = {
 
   'that card is not in your hand': 'That card is no longer in your hand.',
   'that card cannot be played now': "That card can't be played now.",
+  'target the opponent or a being': 'Aim it at the other player or a being.',
   'there is no card on the stack to cancel': 'There is no card on the stack to cancel.',
   'Wasp needs its alternate cost: discard a card or exhaust a third landscape':
     'The Wasp needs a third landscape, or a card to discard.',
@@ -42,14 +43,19 @@ export const SENTENCES: Readonly<Record<string, string>> = {
   'a discard is still pending': 'First choose the card to discard.',
 
   'those beings cannot cultivate that yard being': 'The beings you give up need exactly the power of the one in your yard.',
-  'that spell cannot be studied with those sacrifices': 'Give up as many beings and landscapes as the spell costs.',
+  'that spell cannot be studied with those sacrifices': 'Give up exactly what the spell costs: a being counts its power, a landscape 1.',
   'WP to spend must be a whole number from 1': 'Choose how much WP you spend.',
   'that landscape cannot evolve for that WP': 'You can spend as many WP as you have landscapes, and no more than you have.',
   'that being cannot nourish that landscape': 'Choose one of your beings, and a landscape in your yard.',
 
   'you need your Ancient and two of your landscapes': 'You need your Ancient and two landscapes.',
 
+  'only your battlefield landscapes and beings, or spells in your hand, go to the ritual zone':
+    'Into the ritual zone go landscapes and beings in play, and spells from your hand.',
   'that card fits no ritual here': 'That card fits no ritual with the cards in the ritual zone.',
+  'this ritual is only for your own turn': 'This ritual works only on your own turn.',
+  'you cannot pay for the spell of this ritual': "You don't have the WP for the spell of this ritual.",
+  'your ritual zone does not hold two landscapes': 'A card costs two landscapes in the ritual zone.',
 
   'Last Breath needs ten cards in your yard': 'Last Breath needs ten cards in your yard.',
 };

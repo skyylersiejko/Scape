@@ -38,6 +38,7 @@ const VALID: Record<ActionType, GameAction[]> = {
   sacrificeLandscape: [{ t: 'sacrificeLandscape', cardId: 'c8' }],
   ritualAdd: [{ t: 'ritualAdd', cardId: 'c8' }],
   ritualRemove: [{ t: 'ritualRemove', cardId: 'c8' }],
+  ritualDraw: [{ t: 'ritualDraw' }],
   resolveRitualTarget: [
     { t: 'resolveRitualTarget', target: 'opponent' },
     { t: 'resolveRitualTarget', target: 'c19' },
@@ -100,10 +101,10 @@ const WRONG: Record<string, unknown[]> = {
 };
 
 describe('parseAction: valid actions', () => {
-  it('covers all 27 action types', () => {
+  it('covers all 28 action types', () => {
     const covered = Object.keys(VALID).sort();
     expect(covered).toEqual(Object.values(ACTION_FAMILIES).flat().slice().sort());
-    expect(covered).toHaveLength(27);
+    expect(covered).toHaveLength(28);
   });
 
   it.each(ALL_VALID.map((a) => [a.t, a] as const))('accepts %s %#', (_t, a) => {

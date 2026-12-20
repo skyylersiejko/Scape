@@ -315,12 +315,16 @@
 
 /* ── Narrower windows ───────────────────────────────────────────────────────────────────────── */
 
-/* The attackers step's two buttons over each other: their room goes to the attack zone. */
-@media (max-width: 1300px) {
+/* The attackers step's buttons in two lines: their room goes to the attack zone. */
+@media (max-width: 1700px) {
   .wide .center-phase-banner:has(.attack-zone) .action-bar { flex-direction: column; align-items: stretch; gap: 5px; }
-  .wide .center-phase-banner:has(.attack-zone) :is(.action-bar-left, .action-bar-right) { display: grid; }
+  .wide .center-phase-banner:has(.attack-zone) :is(.action-bar-left, .action-bar-right) { display: grid; grid-auto-flow: column; }
   .wide .center-phase-banner:has(.attack-zone) .action-bar button { height: 34px; }
+}
+@media (max-width: 1300px) {
   .wide .phase-step { padding: 5px 4px; }
+  /* With six buttons there is no room left for the words that tell what to do. */
+  .wide .center-phase-banner:has(#btn-last-breath):has(#btn-ritual-draw) .center-phase-desc { display: none; }
 }
 @media (max-width: 1200px) {
   :is(.wide, #online-match:has(> .wide)) .if-room { display: none; }
@@ -333,11 +337,14 @@
   .wide .priority-timer { max-width: 150px; }
   .wide .action-bar button { padding: 0 8px !important; font-size: 13px !important; }
   .wide .action-bar, .wide .action-bar-left, .wide .action-bar-right { gap: 6px; }
+  /* With six there is none for whose turn it is either, and the attack zone gives way. */
+  .wide .center-phase-banner:has(#btn-last-breath):has(#btn-ritual-draw) .center-turn-label { display: none; }
+  .wide .center-phase-banner:has(#btn-last-breath):has(#btn-ritual-draw) .attack-zone { min-width: 200px; }
 }
-/* With five buttons there is no room left for the words that tell what to do. */
+/* Here five buttons already leave no room for the words. */
 @media (max-width: 1020px) {
   .wide .zone-label { font-size: 12px; }
-  .wide .center-phase-banner:has(#btn-last-breath) .center-phase-desc { display: none; }
+  .wide .center-phase-banner:has(#btn-last-breath, #btn-ritual-draw) .center-phase-desc { display: none; }
 }
 
 /* A low window: the stack's cards closer together, so that two of them still fit beside the hand. */

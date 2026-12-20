@@ -79,6 +79,8 @@ export interface GameState {
   // Ritual tracking
   stackHistoryPlays: Array<{ defId: string; playerId: string }>;
   stackWarPlayer?: string;
+  /** The turn (turnNumber) in which Misty Isle was used: nothing deals damage until it ends. */
+  mistTurn?: number;
   pendingRitualPopup?: string;
   pendingRitualTarget?: { ritualName: string; uid: string; igniteBoost?: number };
   // True once at least one player has passed in the current priority window. This is
@@ -185,4 +187,6 @@ export interface StackEntry {
   cardDefId: string;
   playerId: string;
   target?: string;
+  /** Cast from the yard (STUDY): it leaves the game when it leaves the stack. */
+  studied?: boolean;
 }

@@ -6,10 +6,8 @@
 // Imagination and Cavern of the See (shuffles), the Power Summon and Storm Flyer
 // stack rituals (tokens) and Evolve. It then plays a combat and hands the turn over.
 //
-// It uses only engine functions that exist both before and after the Phase 0 change,
-// so the characterization test can run it on either engine. The `arrange` steps edit
-// the state directly (test setup) to put known cards in place; they depend only on the
-// state, never on how ids are spelled.
+// The `arrange` steps edit the state directly (test setup) to put known cards in place;
+// they depend only on the state, never on how ids are spelled.
 import type { CardInstance, GameState, PlayerGameState } from '../../src/types';
 import {
   advancePhase, chooseCombatDamageMode, declareAttacker, evolve, getPlayerState, playCard,
@@ -54,15 +52,6 @@ function arrange(s: GameState, uid: string, to: 'hand' | 'battlefield', defId: s
     : { ...ps, deck, battlefield: [...ps.battlefield, card] });
 }
 
-/**
- * Uses the Ancient and gives priority to the other player, as the engine itself did until
- * 19 Dec 2026. Its player keeps priority now; with the hand-over made here, every state of
- * the script stays the one that the fixture was recorded with.
- */
-function ancientThenHandOver(s: GameState, uid: string, target?: string): GameState {
-  const next = useAncient(s, uid, target);
-  return next === s ? s : { ...next, priorityPlayer: other(next, uid) };
-}
 
 /** Both players pass, starting with the priority holder, then the stack resolves. */
 function passBothAndResolve(s: GameState): GameState {
@@ -122,8 +111,8 @@ export function runScript(
   play('a casts Grow', x => playCard(x, a, idOf(x, a, 'hand', 'grow')));
   play('both pass; stack resolves (Power Summon)', passBothAndResolve);
 
-  play('a uses Nest of Swarm', x => ancientThenHandOver(x, a));
-  play('b uses Field of Imagination', x => ancientThenHandOver(x, b));
+  play('a uses Nest of Swarm', x => useAncient(x, a));
+  play('b uses Field of Imagination', x => useAncient(x, b));
   // Field of Imagination redrew b's hand, so b's Cancel is arranged only now.
   play('arrange a cancel for b', x => arrange(x, b, 'hand', 'cancel'), true);
 
@@ -135,7 +124,7 @@ export function runScript(
 
   play('a evolves a landscape for 2 WP', x => evolve(x, a, 2, idOf(x, a, 'battlefield', 'landscape')));
   play('a selects Cavern of the See', x => selectAncient(x, a, 'cavern_of_the_see'));
-  play('a uses Cavern of the See on b\'s hand', x => ancientThenHandOver(x, a, getPlayerState(x, b).hand[0].id));
+  play('a uses Cavern of the See on b\'s hand', x => useAncient(x, a, getPlayerState(x, b).hand[0].id));
 
   play('a: play1 to combat', x => advancePhase(x, a));
   play('a: combat none to pre', x => advancePhase(x, a));

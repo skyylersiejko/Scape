@@ -43,6 +43,7 @@ const NOTHING_TO_DO: Record<string, Spec> = {
   'respond: an empty stack on their turn': {},
   'blocks: no being of mine': { ...MERFOLK_ATTACKS, at: 'blocks' },
   'predamage: nothing to save': { ...MERFOLK_ATTACKS, at: 'pre-damage' },
+  'predamage: a blocker that will die': { ...MERFOLK_ATTACKS, at: 'pre-damage', me: { field: ['wasp'] }, blocks: [['wasp', 'merfolk']] },
   'predamage: my own attack': { ...I_ATTACK, at: 'pre-damage' },
 };
 
@@ -145,8 +146,8 @@ describe.each(SEATS)('the plan, as %s', (_seat, me) => {
     ['a Cancel a landscape can pay for', { ...IGNITE, me: { hand: ['cancel'], wp: 4, field: ['landscape'] } }, ['spell'],
       { me: { hand: ['landscape'] } }],
     ['a being that can block', { ...MERFOLK_ATTACKS, at: 'blocks', me: { field: ['insect'] } }, ['block'], { me: { field: ['insect*'] } }],
-    ['a blocker I can still save', { ...MERFOLK_ATTACKS, at: 'pre-damage', me: { field: ['wasp'] }, blocks: [['wasp', 'merfolk']] },
-      ['combatSave', 'danger'], { me: { field: [] }, blocks: [] }],
+    ['an attacker I can still save', { turn: 'me', at: 'pre-damage', me: { field: ['wasp'] }, attackers: ['wasp'] },
+      ['combatSave', 'danger'], { attackers: [] }],
     ['damage that would finish me', { ...IGNITE, me: { wp: 2 } }, ['danger'], { me: { wp: 3 } }],
   ];
   it.each(answers)('%s: the player decides', (_what, spec, reasons, but) => {
@@ -183,7 +184,7 @@ describe.each(SEATS)('the plan, as %s', (_seat, me) => {
 it('in whole games the pass is always legal, and at blocks it is exactly what Done Blocking does', () => {
   let windows = 0;
   let blocks = 0;
-  for (let seed = 1; seed <= 40; seed++) {
+  for (let seed = 1; seed <= 50; seed++) {
     for (const s of playGame(seed, 'natural')) {
       if (!isWindow(s)) continue;
       const me = getPending(s)!.actors[0];

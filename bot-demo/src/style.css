@@ -346,11 +346,29 @@ h3 { font-size: 10px; color: var(--text); }
 .mt-16 { margin-top: 16px; }
 
 /* ── Ancient Selection ───────────────────────────────────────────── */
-.ancient-selection-screen { min-height:100vh; display:flex; flex-direction:column; align-items:center; padding:24px 20px; background:radial-gradient(ellipse at 50% 0%, #3d2a0044 0%, transparent 70%), var(--bg); }
+.ancient-selection-screen { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; align-items:center; padding:24px 20px; background:radial-gradient(ellipse at 50% 0%, #3d2a0044 0%, transparent 70%), var(--bg); }
 .ancient-selection-header { text-align:center; margin-bottom:24px; }
 .ancient-selection-title { font-family:'Press Start 2P',monospace; font-size:16px; color:var(--gold); text-shadow:var(--glow-gold); margin-bottom:8px; }
 .ancient-selection-subtitle { font-size:11px; color:var(--text-dim); max-width:500px; }
 .ancient-selection-grid { display:flex; flex-wrap:wrap; gap:16px; justify-content:center; max-width:900px; }
+.ancient-selection-hand { margin-top:20px; }
+.ancient-selection-hand h2 { font-size:11px; font-weight:normal; text-align:center; color:var(--text-dim); margin-bottom:8px; }
+.ancient-selection-cards { display:flex; gap:8px; justify-content:center; }
+.ancient-selection-cards .card { width:104px; height:147px; cursor:default; }
+/* In a small window the Ancients scroll, and the hand stays in sight at its foot: all of it in one row. */
+@media (max-width: 900px), (max-height: 620px) {
+  .ancient-selection-screen { padding:24px 16px 0; }
+  .ancient-selection-grid { margin-bottom:16px; }
+  .ancient-selection-hand { position:sticky; bottom:0; align-self:stretch; margin:auto -16px 0; padding:8px; background:var(--bg2); border-top:2px solid var(--border); }
+  .ancient-selection-hand h2 { margin-bottom:6px; }
+  .ancient-selection-cards { gap:4px; }
+  .ancient-selection-cards .card { flex:0 1 72px; min-width:0; height:auto; aspect-ratio:112 / 158; }
+}
+@media (max-height: 500px) {
+  .ancient-selection-hand { display:flex; align-items:center; justify-content:center; gap:12px; }
+  .ancient-selection-hand h2 { margin:0; }
+  .ancient-selection-cards .card { flex-basis:48px; width:48px; }
+}
 .ancient-select-card { width:160px; border:2px solid var(--gold); background:var(--bg2); padding:12px; cursor:pointer; transition:all 0.15s; box-shadow:0 0 8px #ffd70044; }
 .ancient-select-card:hover { border-color:#fff; box-shadow:0 0 20px var(--gold); transform:translateY(-4px) scale(1.03); background:var(--bg3); }
 .ancient-select-card--chosen { border-color:var(--green) !important; box-shadow:0 0 20px var(--green) !important; }

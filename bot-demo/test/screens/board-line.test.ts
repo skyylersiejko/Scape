@@ -28,6 +28,15 @@ function at(turn: string, phase: GamePhase, combatStep: CombatStep = 'none', pri
   return { ...s, currentTurn: turn, phase, combatStep, priorityPlayer: priority, stack: [], p1TurnCount: 1, p2TurnCount: 1 };
 }
 
+/** `state` with these cards as all that Ann has there, and nothing else of hers in play. */
+const having = (state: GameState, zones: Partial<Record<'battlefield' | 'ritualZone' | 'yard', string[]>>): GameState =>
+  withPlayer(state, ANN, (p) => ({
+    ...p, battlefield: [],
+    ...Object.fromEntries(Object.entries(zones).map(([zone, defIds], z) => [zone, defIds.map((defId, i): CardInstance =>
+      ({ id: `c${9300 + 100 * z + i}`, defId, exhausted: false, counters: 0, owner: ANN }))])),
+  }));
+const LANDS = (n: number) => Array<string>(n).fill('landscape');
+
 let screen: BotGameScreen | null = null;
 function open(state: GameState, opponentName = 'Bo'): { el: HTMLElement; bo(action: GameAction): void; ann(action: GameAction): void } {
   const ctl = new FakeOnlineController(state, ANN);
@@ -93,6 +102,27 @@ describe("the wide board's line between the two sides", () => {
     const { el } = open(state);
     expect(line(el)[2]).toMatch(/^These cards can form: \S.*\.$/);
     expect(el.querySelector('.center-phase-desc')!.getAttribute('title')).toBe(line(el)[2]);
+  });
+
+  it('two landscapes in the ritual zone: the card for both, or what else they can form', () => {
+    const { el } = open(having(at(ANN, 'play1'), { ritualZone: LANDS(2) }));
+    expect(line(el)[2]).toBe('Draw a card for both, or go on: Ignite Surge, Primal Ignite.');
+  });
+
+  it.each<[string, GameState, string[]]>([
+    ['Ann\'s play phase', at(ANN, 'play1'), ['⏩ End Turn', '🔮 Rituals', '⚡ Pass Priority', '▶ Next Phase']],
+    ['ten cards in her yard', having(at(ANN, 'play1'), { yard: LANDS(10) }), ['⏩ End Turn', '🔮 Rituals', '💀 Last Breath', '⚡ Pass Priority', '▶ Next Phase']],
+    ['two landscapes in her ritual zone', having(at(ANN, 'play1'), { ritualZone: LANDS(2) }), ['⏩ End Turn', '🔮 Rituals', '🃏 Draw a card', '⚡ Pass Priority', '▶ Next Phase']],
+    ['her attackers', at(ANN, 'combat', 'attackers'), ['⚔ Attack with All (1)', '✅ Done Declaring Attackers']],
+    ['her attackers, and a spell to study', having(at(ANN, 'combat', 'attackers'), { yard: ['ignite'], battlefield: ['landscape'] }), ['🔮 Rituals', '✅ Done Declaring Attackers']],
+    ['her answer in Bo\'s turn', at(BO, 'play2', 'none', ANN), ['⚡ Pass Priority']],
+    ['the same, and a spell to study', having(at(BO, 'play2', 'none', ANN), { yard: ['ignite'], battlefield: ['landscape'] }), ['🔮 Rituals', '⚡ Pass Priority']],
+    ['the same, and a spell that she can\'t pay for', having(at(BO, 'play2', 'none', ANN), { yard: ['spike'], battlefield: ['landscape'] }), ['⚡ Pass Priority']],
+    ['the same, and ten cards in her yard', having(at(BO, 'play2', 'none', ANN), { yard: LANDS(10) }), ['💀 Last Breath', '⚡ Pass Priority']],
+    ['the same, and two landscapes in her ritual zone', having(at(BO, 'play2', 'none', ANN), { ritualZone: LANDS(2) }), ['🃏 Draw a card', '⚡ Pass Priority']],
+    ['Bo has priority', having(at(BO, 'play2'), { yard: [...LANDS(10), 'ignite'], battlefield: ['landscape'], ritualZone: LANDS(2) }), []],
+  ])('the buttons beside it are what the rules allow now: %s', (_when, state, expected) => {
+    expect([...open(state).el.querySelectorAll('.action-bar button')].map((b) => b.textContent!.trim())).toEqual(expected);
   });
 
   it('whose turn and whose priority it is stands there once, and as data for the styles and the tests', () => {

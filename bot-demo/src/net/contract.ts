@@ -363,7 +363,7 @@ export const ANCIENT_IDS = [
   'field_of_imagination',
 ] as const satisfies readonly AncientId[];
 
-/** The 27 action types of actions/types.ts, in its order. */
+/** The 28 action types of actions/types.ts, in its order. */
 export const ACTION_TYPES = [
   'selectAncient',
   'reselectAncient',
@@ -380,6 +380,7 @@ export const ACTION_TYPES = [
   'sacrificeLandscape',
   'ritualAdd',
   'ritualRemove',
+  'ritualDraw',
   'resolveRitualTarget',
   'cancelRitualTarget',
   'cultivate',

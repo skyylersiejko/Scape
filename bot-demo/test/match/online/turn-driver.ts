@@ -123,13 +123,6 @@ export class Match {
 
 const typeOf = (defId: string) => CARD_DEFS[defId]?.type;
 
-export function flyersOnField(s: GameState, uid: Uid): string[] {
-  return getPlayerState(s, uid).battlefield.filter(c => typeOf(c.defId) === 'being' && CARD_DEFS[c.defId]?.isFlyer).map(c => c.id);
-}
-
-export function beingsOnField(s: GameState, uid: Uid): string[] {
-  return getPlayerState(s, uid).battlefield.filter(c => typeOf(c.defId) === 'being').map(c => c.id);
-}
 
 /**
  * One honest move by the pending player (head.toAct): one landscape a turn, then

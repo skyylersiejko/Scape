@@ -164,6 +164,26 @@ describe('WillowDriver: Willow plays', () => {
     expect(ui.gameState).toBe(ui.ctl.state);
   });
 
+  it('while Misty Isle prevents all damage she keeps her attack and her Ignite, and plays the rest', async () => {
+    const s = withPlayer(table(BOT, 'play1'), BOT, (ps) => ({
+      ...ps, hand: [...cards('ignite', BOT, 1, 9100), ...cards('insect', BOT, 1, 9110)],
+      battlefield: [...cards('merfolk', BOT, 1, 9200), ...cards('landscape', BOT, 1, 9210)], deck: cards('cancel', BOT, 5, 9400),
+    }));
+    const herTurn = async (state: GameState): Promise<{ cards: number; attacks: boolean }> => {
+      const ui = open(state);
+      ui.driver.schedule(ui.gameState);
+      while (ui.ctl.state.currentTurn === BOT_UID) {
+        await vi.advanceTimersByTimeAsync(500);
+        if (ui.driver.playerWait) ui.handlePassPriority();
+      }
+      ui.driver.dispose();
+      return { cards: ui.by(BOT).filter((t) => t === 'playCard').length, attacks: ui.by(BOT).includes('declareAttackers') };
+    };
+    expect(await herTurn({ ...s, turnNumber: 4, p2TurnCount: 2, mistTurn: 4 })).toEqual({ cards: 1, attacks: false });
+    // In any other turn she does both.
+    expect(await herTurn({ ...s, turnNumber: 4, p2TurnCount: 2 })).toEqual({ cards: 2, attacks: true });
+  });
+
   it('picks her Ancient at random, as a quiet move: live at once, not yet what the screen took in', () => {
     vi.mocked(Math.random).mockReturnValue(0.999);
     const ui = open(genesis());
@@ -332,6 +352,45 @@ describe('WillowDriver: her turn after its end, and after an error', () => {
 });
 
 describe('WillowDriver: waiting for the player', () => {
+  it('Study is an answer like a card from the hand: it ends the wait, and both pass again before it happens', async () => {
+    const ui = await playerWaitingOnStack();
+    // Test setup: an Ignite in the yard, and a landscape to pay for it.
+    const s = withPlayer(ui.ctl.state, HUMAN, (ps) => ({ ...ps, yard: cards('ignite', HUMAN, 1, 9020), battlefield: cards('landscape', HUMAN, 1, 9030) }));
+    const again = open(s);
+    again.driver.schedule(again.gameState);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(again.driver.playerWait?.kind).toBe('stack');
+    expect(again.act({ t: 'study', yardSpellId: 'c9020', sacrificeIds: ['c9030'], target: 'opponent' })).toBe(true);
+    expect(again.driver.playerWait).toBeNull();
+    const wp = getPlayerState(s, BOT).willPower;
+
+    // She thinks and passes, and the player has a new wait; with their pass both Ignites happen.
+    await vi.advanceTimersByTimeAsync(1200);
+    expect(again.by(BOT)).toEqual(['passPriority']);
+    expect([again.driver.playerWait?.kind, again.ctl.state.stack.length]).toEqual(['stack', 2]);
+    again.handlePassPriority();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect([again.ctl.state.stack.length, getPlayerState(again.ctl.state, BOT).willPower]).toEqual([0, wp - 4]);
+    expect(getPlayerState(again.ctl.state, HUMAN).exile.map((c) => c.id)).toEqual(['c9020']);
+  });
+
+  it('what costs no priority leaves the wait open: the card for two landscapes, and Last Breath', async () => {
+    const ui = await playerWaitingOnStack();
+    const s = withPlayer(ui.ctl.state, HUMAN, (ps) => ({
+      ...ps, ritualZone: cards('landscape', HUMAN, 2, 9040), yard: cards('landscape', HUMAN, 10, 9050),
+    }));
+    const again = open(s);
+    again.driver.schedule(again.gameState);
+    await vi.advanceTimersByTimeAsync(0);
+    for (const t of ['ritualDraw', 'lastBreath'] as const) {
+      expect(again.act({ t })).toBe(true);
+      expect([again.driver.playerWait?.kind, again.ctl.state.priorityPlayer]).toEqual(['stack', HUMAN]);
+    }
+    again.handlePassPriority();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(again.ctl.state.stack).toEqual([]);
+  });
+
   it('gives the player 30 s over a stack, then claims their timeout', async () => {
     const ui = await playerWaitingOnStack();
     expect(ui.driver.waitingOnPlayer).toBe(true);

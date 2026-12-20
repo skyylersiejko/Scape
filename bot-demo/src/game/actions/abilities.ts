@@ -1,10 +1,11 @@
-// The abilities of the Rituals window, and Last Breath.
+// The abilities of the Rituals window, and Last Breath. Study and Last Breath need only priority,
+// as a spell does; the others one's own play phase.
 import type { GameState } from '../../types';
 import { cultivate, evolve, getPlayerState, lastBreath, nourish, study } from '../engine';
 import { spellTargetError } from './plays';
 import { illegal, type ActionHandler, type HandlerTable, type Uid } from './types';
 
-/** Why none of them can be used now, nor the Ancient and two landscapes given up (sacrifice.ts): only in one's own play phase, with nothing on the stack. */
+/** Why those of the play phase can't be used now, nor the Ancient and two landscapes given up (sacrifice.ts): only in one's own, with nothing on the stack. */
 export function mainActionError(state: GameState, actor: Uid): string | null {
   if (state.currentTurn !== actor) return 'only on your own turn';
   if (state.priorityPlayer !== actor) return 'you do not hold priority';
@@ -20,12 +21,11 @@ const cultivateHandler: ActionHandler<'cultivate'> = (state, actor, { yardBeingI
   return next === state ? illegal('those beings cannot cultivate that yard being') : next;
 };
 
-/** A spell of the yard is cast. It may go without a target, and then hits nobody; one that is named has to fit. */
+/** A spell of the yard is cast, with the target that it needs from the hand too. */
 const studyHandler: ActionHandler<'study'> = (state, actor, { yardSpellId, sacrificeIds, target }) => {
-  const err = mainActionError(state, actor);
-  if (err) return illegal(err);
+  if (state.priorityPlayer !== actor) return illegal('you do not hold priority');
   const spell = getPlayerState(state, actor).yard.find(c => c.id === yardSpellId);
-  const wrongTarget = spell && target !== undefined ? spellTargetError(state, actor, spell.defId, target) : null;
+  const wrongTarget = spell ? spellTargetError(state, actor, spell.defId, target) : null;
   if (wrongTarget) return illegal(wrongTarget);
   const next = study(state, actor, yardSpellId, sacrificeIds, target);
   return next === state ? illegal('that spell cannot be studied with those sacrifices') : next;
@@ -48,10 +48,9 @@ const nourishHandler: ActionHandler<'nourish'> = (state, actor, { beingId, yardL
   return next === state ? illegal('that being cannot nourish that landscape') : next;
 };
 
-/** With ten cards or more in the yard: the yard is exiled, and WP becomes 1. */
+/** With ten cards or more in the yard: the yard is exiled, and WP becomes 1. It helps whoever has paid their last WP for a card on the stack. */
 const lastBreathHandler: ActionHandler<'lastBreath'> = (state, actor) => {
-  const err = mainActionError(state, actor);
-  if (err) return illegal(err);
+  if (state.priorityPlayer !== actor) return illegal('you do not hold priority');
   const next = lastBreath(state, actor);
   return next === state ? illegal('Last Breath needs ten cards in your yard') : next;
 };

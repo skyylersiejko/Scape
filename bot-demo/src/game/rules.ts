@@ -56,3 +56,13 @@ const DAMAGE: Readonly<Record<string, number>> = { ignite: 2, spike: 4, smolderi
 
 /** What a spell or an Ancient deals to what it is aimed at; 0 for one that deals no damage. */
 export const damageOf = (defId: string): number => DAMAGE[defId] ?? 0;
+
+/** Whether nothing deals damage now: Misty Isle was used this turn. What somebody pays is no damage. */
+export const damagePrevented = (state: GameState): boolean => state.mistTurn === state.turnNumber;
+
+/** What a card in play is worth when it is given up to study a spell, which has to come to the spell's cost: a being its power, a landscape 1. */
+export const studyWorth = (card: CardInstance): number => (CARD_DEFS[card.defId]?.type === 'landscape' ? 1 : powerOf(card));
+
+/** The damage that studying `spell` does to its player, at once: twice its cost. */
+export const studyDamage = (state: GameState, spell: CardInstance): number =>
+  (damagePrevented(state) ? 0 : 2 * (CARD_DEFS[spell.defId]?.cost ?? 0));

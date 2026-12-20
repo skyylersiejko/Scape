@@ -1,7 +1,7 @@
 // The Ancients: chosen before the game, chosen anew after a Grow, and used.
 import type { GameState } from '../../types';
 import { getOpponentState, getPlayerState, mayUseFifthImagination, selectAncient, setPlayerState, useAncient } from '../engine';
-import { isDamageTarget } from './plays';
+import { NO_DAMAGE_TARGET, isDamageTarget } from './plays';
 import { illegal, type ActionHandler, type HandlerTable, type Target, type Uid } from './types';
 
 /** The refusal of the fifth Field of Imagination use below 1 WP. */
@@ -31,7 +31,7 @@ const reselectAncientHandler: ActionHandler<'reselectAncient'> = (state, actor, 
 function ancientTargetError(state: GameState, actor: Uid, defId: string, target: Target | undefined): string | null {
   if (defId === 'smoldering_volcano') {
     if (target === undefined) return 'Smoldering Volcano needs a target';
-    return isDamageTarget(state, actor, target) ? null : 'target the opponent or one of their beings';
+    return isDamageTarget(state, actor, target) ? null : NO_DAMAGE_TARGET;
   }
   if (defId === 'cavern_of_the_see') {
     const oppHand = getOpponentState(state, actor).hand;

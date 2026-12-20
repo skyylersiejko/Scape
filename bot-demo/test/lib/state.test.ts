@@ -25,7 +25,8 @@ describe('validateGameState', () => {
   it('passes the fields that a game sets later on, and the same ones as null', () => {
     const full = {
       ...s, started: true, deadline, cfg, v: 1, finalBlow: { uid: 'bob', both: true }, pendingDiscard: { uid: 'bob', n: 1 },
-      timeouts: { alice: 0, bob: 2 }, endReason: 'concede', aborted: { why: 'desync' },
+      timeouts: { alice: 0, bob: 2 }, endReason: 'concede', aborted: { why: 'desync' }, mistTurn: 3,
+      stack: [{ id: 'c998', cardInstanceId: 'c997', cardDefId: 'spike', playerId: 'alice', target: 'bob', studied: true }], nextId: 999,
     } as GameState;
     expect(validateGameState(full)).toBeNull();
     expect(validateGameState({ ...full, deadline: { actors: ['bob'], kind: 'finalBlow', at: 1 } })).toBeNull();
@@ -54,6 +55,8 @@ describe('validateGameState', () => {
       [{ turnNumber: '3' }, /^turnNumber: not a finite number/],
       [{ log: 'Game started!' }, /^log: not a list/],
       [{ stack: [{ id: 'c999', cardInstanceId: 'c1', cardDefId: 'spike', playerId: 'mallory' }] }, /^stack\[0\]\.playerId: not a player/],
+      [{ stack: [{ id: 'c999', cardInstanceId: 'c1', cardDefId: 'spike', playerId: 'bob', studied: false }] }, /^stack\[0\]\.studied: neither absent nor true/],
+      [{ mistTurn: 0 }, /^mistTurn: not a whole number >= 1/],
       [{ p1State: { ...p1, hand: [{ ...p1.hand[0], defId: 'dragon' }] } }, /^p1State\.hand\[0\]\.defId: unknown card "dragon"/],
       [{ p1State: { ...p1, hand: [p1.hand[0], p1.hand[0]] } }, /^p1State\.hand\[1\]\.id: duplicate id/],
       [{ p1State: { ...p1, uid: 'bob' } }, /^p1State\.uid: not "alice"/],

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import type { CardInstance, GameState } from '../../../src/types';
 import {
   addToRitualZone, cultivate, evolve, getPlayerState, lastBreath, nourish, removeFromRitualZone,
-  sacAncientAndLandscapes, sacrificeLandscape, study,
+  ritualDraw, sacAncientAndLandscapes, sacrificeLandscape, study,
 } from '../../../src/game/engine';
 import { LocalBotController } from '../../../src/match/LocalBotController';
 import { BotGameScreen } from '../../../src/screens/BotGameScreen';
@@ -101,7 +101,7 @@ describe('the local screen', () => {
 
     let before = ctl.state;
     drop(a.id);
-    expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(addToRitualZone(before, HUMAN, a, 'battlefield')));
+    expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(addToRitualZone(before, HUMAN, a)));
     expect(getPlayerState(ctl.state, HUMAN).ritualZone.map(c => c.id)).toEqual([a.id]);
 
     before = ctl.state;
@@ -109,9 +109,18 @@ describe('the local screen', () => {
     expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(removeFromRitualZone(before, HUMAN, a.id)));
     expect(getPlayerState(ctl.state, HUMAN).ritualZone).toEqual([]);
 
-    // Two landscapes complete Landscape Draw: its popup shows once, as a toast.
+    // Two landscapes wait for what else may join them, until the button takes the card for both:
+    // Landscape Draw, whose popup shows once, as a toast.
     drop(a.id);
+    expect(q(el, '#btn-ritual-draw')).toBeNull();
     drop(b.id);
+    expect(getPlayerState(ctl.state, HUMAN).ritualZone.map(c => c.id)).toEqual([a.id, b.id]);
+    expect(q(el, '#ritual-toast')).toBeNull();
+    before = ctl.state;
+    click(q(el, '#btn-ritual-draw'));
+    expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(ritualDraw(before, HUMAN)));
+    expect(getPlayerState(ctl.state, HUMAN).hand).toHaveLength(getPlayerState(before, HUMAN).hand.length + 1);
+    expect(q(el, '#btn-ritual-draw')).toBeNull();
     const toast = q(el, '#ritual-toast .ritual-toast-msg');
     expect(toast?.textContent).toBe(ctl.state.pendingRitualPopup);
     toast!.closest('#ritual-toast')!.remove();
@@ -165,22 +174,13 @@ describe('the local screen', () => {
     expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(cultivate(before, HUMAN, yardMerfolk.id, [insect1.id, insect2.id])));
     expect(q(el, '#cultivate-overlay')).toBeNull();
 
-    // Study: Ignite (cost 1) from the yard for one landscape.
+    // Evolve: 1 WP turns a landscape into a 1/1.
     before = ctl.state;
-    menu('btn-ritual-study');
-    pick('#study-spell-select', yardIgnite.id);
-    check('sac-card-cb', [land1.id]);
-    click(q(el, '#btn-study-confirm'));
-    expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(study(before, HUMAN, yardIgnite.id, [land1.id])));
-
-    // Evolve: 1 WP turns the remaining landscape into a 1/1.
-    before = ctl.state;
-    const land2 = getPlayerState(before, HUMAN).battlefield.find(c => c.defId === 'landscape')!;
     menu('btn-ritual-evolve');
     (q(el, '#evolve-wp-input') as unknown as HTMLInputElement).value = '1';
-    pick('#evolve-land-select', land2.id);
+    pick('#evolve-land-select', land1.id);
     click(q(el, '#btn-evolve-confirm'));
-    expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(evolve(before, HUMAN, 1, land2.id)));
+    expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(evolve(before, HUMAN, 1, land1.id)));
 
     // Nourish: Pondus brings a landscape back from the yard.
     before = ctl.state;
@@ -191,12 +191,22 @@ describe('the local screen', () => {
     expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(nourish(before, HUMAN, pondus.id, yardLand.id)));
     expect(getPlayerState(ctl.state, HUMAN).hand.some(c => c.id === yardLand.id)).toBe(true);
 
-    // A bad number is refused and changes nothing (master's engine let NaN through).
+    // A bad number is refused and changes nothing.
     before = ctl.state;
     menu('btn-ritual-evolve');
     (q(el, '#evolve-wp-input') as unknown as HTMLInputElement).value = 'x';
     click(q(el, '#btn-evolve-confirm'));
     expect(ctl.state).toBe(before);
+    click(q(el, '#btn-evolve-cancel'));
+    click(q(el, '#btn-close-ritual-modal'));
+
+    // Study: Ignite (cost 1) from the yard for one landscape, onto the stack.
+    const land2 = getPlayerState(before, HUMAN).battlefield.find(c => c.defId === 'landscape')!;
+    menu('btn-ritual-study');
+    pick('#study-spell-select', yardIgnite.id);
+    check('sac-card-cb', [land2.id]);
+    click(q(el, '#btn-study-confirm'));
+    expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(study(before, HUMAN, yardIgnite.id, [land2.id], 'opponent')));
   });
 
   it('sacrificing the Ancient and two landscapes owes a discard; the modal shows from the state until it is made', () => {

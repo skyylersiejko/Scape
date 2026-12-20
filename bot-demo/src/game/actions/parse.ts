@@ -144,7 +144,7 @@ const waspPay: Check = (v, k) => {
 const EMPTY: Shape = { req: {}, opt: {} };
 const ids = idList(1, ACTION_MAX_IDS);
 
-/** Exact shapes, one per action type (the mapped type forces all 27). */
+/** Exact shapes, one per action type (the mapped type forces all 28). */
 const SHAPES: { readonly [K in ActionType]: Shape } = {
   selectAncient: { req: { defId: ancientId }, opt: {} },
   reselectAncient: { req: { defId: ancientId }, opt: {} },
@@ -161,6 +161,7 @@ const SHAPES: { readonly [K in ActionType]: Shape } = {
   sacrificeLandscape: { req: { cardId }, opt: {} },
   ritualAdd: { req: { cardId }, opt: {} },
   ritualRemove: { req: { cardId }, opt: {} },
+  ritualDraw: EMPTY,
   resolveRitualTarget: { req: { target }, opt: {} },
   cancelRitualTarget: EMPTY,
   cultivate: { req: { yardBeingId: cardId, sacrificeIds: ids }, opt: {} },

@@ -30,10 +30,12 @@ export const BIG_COMBAT = 20;
 
 /** The moves of a ritual. Each raises the ritual's notice once the ritual is complete. */
 const RITUAL_MOVES: ReadonlySet<ActionType> = new Set<ActionType>([
-  'ritualAdd', 'cultivate', 'study', 'evolve', 'nourish', 'lastBreath', 'sacAncientAndLandscapes',
+  'ritualAdd', 'ritualDraw', 'cultivate', 'study', 'evolve', 'nourish', 'lastBreath', 'sacAncientAndLandscapes',
 ]);
-/** The moves that cost their player WP. */
-const PAID_MOVES: ReadonlySet<ActionType> = new Set<ActionType>(['playCard', 'evolve', 'study', 'lastBreath']);
+/** The moves that cost their player WP: what they cast, in a ritual too, and what an ability takes. */
+const PAID_MOVES: ReadonlySet<ActionType> = new Set<ActionType>([
+  'playCard', 'ritualAdd', 'resolveRitualTarget', 'evolve', 'study', 'lastBreath',
+]);
 /** The ends of a game that was not played to its end. */
 const CUT_SHORT: ReadonlySet<string> = new Set(['concede', 'afk', 'abandon']);
 /** The moves before the first turn: each player chooses an Ancient. */
@@ -118,9 +120,11 @@ function board(state: GameState, uid: Uid): CardInstance[] {
 /** Whether the ritual that `update` gave notice of was completed by `me`. */
 function completedRitual(me: Uid, before: GameState, { state, move }: MatchUpdate): boolean {
   if (move && RITUAL_MOVES.has(move.action.t)) return move.by === me;
-  // Any other move that gives the notice resolved the stack.
+  // Any other move that gives the notice resolved the stack. A spell that the opponent studied
+  // goes into exile by itself; what is there besides, a Cancel's ritual has brought.
   const foe = opponentOf(state, me);
-  const exiled = getPlayerState(state, foe).exile.length > getPlayerState(before, foe).exile.length;
+  const studied = before.stack.filter((e) => e.studied && e.playerId === foe).length;
+  const exiled = getPlayerState(state, foe).exile.length - getPlayerState(before, foe).exile.length > studied;
   return exiled || findStackRitual(before.stackHistoryPlays)?.by === me;
 }
 

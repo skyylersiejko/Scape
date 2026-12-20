@@ -1,7 +1,7 @@
 // Cancel, through the game's own reducer: it takes the card on the stack it was aimed at,
-// wherever that lies by then, and nothing once that card is gone. It needs a card to take, or
-// it stays in the hand. Its ritual wants five cards in the yard besides itself. In local play
-// a Cancel may name no card: it takes the top one, as Willow's games always did.
+// wherever that lies by then, and nothing once that card is gone. It names a card to take, or
+// it stays in the hand. Its ritual wants its player's own turn, and five cards in their yard
+// besides itself.
 import { describe, expect, it } from 'vitest';
 import type { GameState } from '../../src/types';
 import type { ApplyCtx } from '../../src/game/actions/types';
@@ -21,6 +21,8 @@ const withHand = (s: GameState, uid: string, ...defs: string[]): GameState =>
 
 /** P1's turn, nothing on the stack; each player starts at 25 WP with these cards. */
 const table = (p1: string[], p2: string[]): GameState => withHand(withHand(baseState(), P1, ...p1), P2, ...p2);
+/** The same in P2's turn, and P1 has priority. */
+const inP2sTurn = (s: GameState): GameState => ({ ...s, currentTurn: P2, priorityPlayer: P1 });
 
 /** The id of the stack entry of the card `cardId`. */
 function entry(s: GameState, cardId: string): string {
@@ -94,7 +96,7 @@ describe.each([['local', local()], ['online', online()]] as const)('Cancel (%s)'
   });
 
   it('does nothing once its card has left the stack', () => {
-    let s = step(table(['ignite', 'ignite'], ['cancel', 'cancel']), P1, at(P1, 2), ctx);
+    let s = step(inP2sTurn(table(['ignite', 'ignite'], ['cancel', 'cancel'])), P1, at(P1, 2), ctx);
     s = step(s, P2, pass, ctx);
     s = step(s, P1, at(P1, 1), ctx);
     s = cancel(s, P2, 1, x(P1, 1), ctx);
@@ -149,8 +151,11 @@ describe.each([['local', local()], ['online', online()]] as const)('Cancel (%s)'
     expect(aimed.priorityPlayer).toBe(P1);
   });
 
-  it.each([[4, false], [5, true], [6, true]] as const)('with %i cards in the yard besides itself its ritual fires: %s', (n, fires) => {
+  it.each([
+    ['its player\'s', 4, false], ['its player\'s', 5, true], ['its player\'s', 6, true], ['the other player\'s', 6, false],
+  ] as const)('in %s turn, with %i cards in the yard besides itself, its ritual fires: %s', (turn, n, fires) => {
     let s = table(['ignite'], ['cancel']);
+    if (turn === 'its player\'s') s = inP2sTurn(s);
     s = patchPlayer(s, P2, { yard: Array.from({ length: n }, (_, i) => card(`c${500 + i}`, 'insect', P2)) });
     s = patchPlayer(s, P1, { yard: [card('c510', 'merfolk', P1)] });
     s = step(s, P1, at(P1, 1), ctx);
@@ -172,13 +177,16 @@ it.each([['local', local()], ['online', online()]] as const)('a Cancel that name
   expect(rejected(run(applyAction, s, P2, { t: 'playCard', cardId: x(P2, 1) }, ctx))).toBe('choose a card on the stack');
 });
 
-it.each([['local', local()], ['online', online()]] as const)('a Cancel studied from the yard has nothing to take (%s)', (_mode, ctx) => {
-  // Study needs an empty stack: it costs what it costs, and no card is stopped.
-  let s = table([], ['ignite']);
+it.each([['local', local()], ['online', online()]] as const)('a Cancel studied from the yard names its card too, and takes it (%s)', (_mode, ctx) => {
+  let s: GameState = { ...table([], ['ignite']), priorityPlayer: P2 };
   s = patchPlayer(s, P1, { yard: [card('c520', 'cancel', P1)] });
   const study = { t: 'study', yardSpellId: 'c520', sacrificeIds: [cid(P1, 'l1'), cid(P1, 'l2'), cid(P1, 'l3')] };
-  const after = step(s, P1, study, ctx);
-  expect(wp(after)).toEqual([25 - 6, 25]);
-  expect(getPlayerState(after, P1).exile.map(c => c.id)).toEqual(['c520']);
-  expect(after.log.some(line => line.includes('countered'))).toBe(false);
+  expect(rejected(run(applyAction, { ...s, priorityPlayer: P1 }, P1, { ...study, target: 'opponent' }, ctx))).toBe('there is no card on the stack to cancel');
+  s = step(s, P2, at(P2, 1), ctx);
+  expect(rejected(run(applyAction, s, P1, study, ctx))).toBe('choose a card on the stack');
+  s = resolve(step(s, P1, { ...study, target: entry(s, x(P2, 1)) }, ctx), ctx);
+  // Twice its cost, and no damage from the Ignite, which lies in its player's yard.
+  expect(wp(s)).toEqual([25 - 6, 25 - 1]);
+  expect(yard(s, P2)).toEqual(['ignite']);
+  expect(getPlayerState(s, P1).exile.map(c => c.id)).toEqual(['c520']);
 });

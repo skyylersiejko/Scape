@@ -57,8 +57,8 @@ describe('Play vs Willow (seeded, scripted player)', () => {
     expect(run.transcript.after?.willow?.Games).toBe('1');
   });
 
-  it('unlocks what the player did: a Cancel that exiled Willow\'s yard, 32 damage in the last combat, the win, with 1 WP left', () => {
-    expect(run.flow.unlocked).toEqual(['ritual', 'thread', 'times', 'willow']);
+  it('unlocks what the player did: 32 damage in the last combat, the win, with 1 WP left', () => {
+    expect(run.flow.unlocked).toEqual(['thread', 'times', 'willow']);
     expect(run.flow.notice).toContain('3 achievements unlocked');
     expect(run.flow.notice).toContain('Multiplied, By a thread, Willow bows');
   });

@@ -1,12 +1,9 @@
 import type { GameState, CardInstance, PlayerGameState, GamePhase } from '../types';
 import { CARD_DEFS, ANCIENTS } from '../game/constants';
-import {
-  getPlayerState, getOpponentState,
-  getPartialRitualMatches, isCardValidForRitualZone, priorityWindowMatches
-} from '../game/engine';
-import type { GameAction } from '../game/actions/types';
+import { getPlayerState, getOpponentState, getPartialRitualMatches, priorityWindowMatches } from '../game/engine';
+import type { ActionType, GameAction } from '../game/actions/types';
 import { finalBlowPlan, type FinalBlowPlan } from '../game/finalBlow';
-import { legalActionsForCard, legalOf, whyIllegal, type LegalCtx } from '../game/legal';
+import { canDo, legalActionsForCard, whyIllegal, type LegalCtx } from '../game/legal';
 import { finalBlowStriker, isStarted, opponentOf } from '../game/pending';
 import { canAttack, canBlock, damageOf, landscapesOf, priceOf, standingLandscapes } from '../game/rules';
 import { LocalBotController } from '../match/LocalBotController';
@@ -26,7 +23,7 @@ import { RotateHint, lockZoom } from '../ui/RotateHint';
 import { skinUrl } from '../ui/skin';
 import { loadModel, resetQuestion, saveModel } from '../ui/willow-model';
 import { cardHtml, emojiOf, fan, lies, mouseHint, stacked, upright, type CardLook } from './board/cards';
-import { BoardDialogs } from './board/dialogs';
+import { BoardDialogs, type Aim } from './board/dialogs';
 import '../styles/board.css';
 
 // ── Timing ───────────────────────────────────────────────────────────────────
@@ -54,7 +51,7 @@ export const BOT_USER = { uid: BOT_UID, name: 'Willow' } as const;
 /** The rituals of the Rituals window, each with the dialog of its name (screens/board/dialogs.ts). */
 const RITUALS = [
   { t: 'cultivate', id: 'btn-ritual-cultivate', name: 'CULTIVATE', desc: 'Sacrifice beings (equal total power) → summon a being from yard (exhausted)' },
-  { t: 'study', id: 'btn-ritual-study', name: 'STUDY', desc: 'Sacrifice beings/landscapes (= spell cost) → cast spell from yard (you take 2x damage)' },
+  { t: 'study', id: 'btn-ritual-study', name: 'STUDY', desc: 'Sacrifice beings (their power) and landscapes (1 each) worth exactly its cost → cast a spell from your yard. You take twice its cost as damage' },
   { t: 'evolve', id: 'btn-ritual-evolve', name: 'EVOLVE', desc: 'Spend WP ≤ landscape count → transform a landscape into a WP/WP-2 being' },
   { t: 'nourish', id: 'btn-ritual-nourish', name: 'NOURISH', desc: 'Sacrifice a being → return a landscape from yard to hand' },
   { t: 'sacAncientAndLandscapes', id: 'btn-ritual-sac-ancient', name: 'SAC ANCIENT + 2 LANDS', desc: 'Sacrifice ancient + 2 landscapes → draw 3 cards, discard 1' },
@@ -224,6 +221,7 @@ export class GameScreen {
       opponent: this.opponentName,
       state: () => this.ctl.state,
       rules: () => this.rules(),
+      onTheStack: () => this.onTheStack(),
       move: (action) => {
         this.selectedCard = null;
         this.showRitualModal = false;
@@ -714,6 +712,11 @@ export class GameScreen {
     return { now: this.ctl.now(), online: this.online };
   }
 
+  /** Whether the rules let the player make any move of this kind now. */
+  private can(t: ActionType): boolean {
+    return canDo(this.ctl.state, this.viewerUid, t, this.rules());
+  }
+
   /** The player chose in a dialog what the game doesn't allow any more. Drawn first: a drawing takes the message away. */
   private tooLate(): void {
     this.render();
@@ -843,11 +846,15 @@ export class GameScreen {
     const howToUse = coarsePointer()
       ? 'Touch and hold your Ancient during the game to use its ability. Choose wisely.'
       : 'Double-click your Ancient during the game to use its ability. Choose wisely.';
+    const ps = getPlayerState(this.gameState, this.viewerUid);
+    const sheetView = this.sheetView(this.gameState);
+    // In a small window the picker scrolls: it keeps its place when it is drawn again.
+    const top = this.container.querySelector('.ancient-selection-screen')?.scrollTop ?? 0;
     this.container.innerHTML = `
       <div class="ancient-selection-screen${this.online ? ' is-online' : ''}">
         <div class="ancient-selection-header">
           <h1 class="ancient-selection-title">⭐ CHOOSE YOUR ANCIENT ⭐</h1>
-          <p class="ancient-selection-subtitle">${this.online && getPlayerState(this.gameState, this.viewerUid).ancient
+          <p class="ancient-selection-subtitle">${this.online && ps.ancient
             ? `Waiting for ${esc(this.opponentName)} to choose…`
             : howToUse}</p>
           <button type="button" id="btn-picker-back" class="ancient-selection-back">${this.online ? '← Leave match' : '← Back'}</button>
@@ -855,10 +862,17 @@ export class GameScreen {
         <div class="ancient-selection-grid">
           ${ancientCards}
         </div>
+        <section class="ancient-selection-hand" aria-label="Your hand">
+          <h2>Your hand</h2>
+          <div class="ancient-selection-cards">${ps.hand.map(c => cardHtml(c, { handPrice: priceOf(ps, c).cost })).join('')}</div>
+        </section>
       </div>
+      ${sheetView ? sheetHtml(sheetView) : ''}
       ${this.question?.picker ? questionHtml(this.question) : ''}
     `;
+    this.container.querySelector('.ancient-selection-screen')!.scrollTop = top;
     this.container.querySelector('#btn-picker-back')?.addEventListener('click', () => this.leavePicker());
+    this.attachSheetListeners();
     this.attachQuestionListeners();
 
     this.container.querySelectorAll<HTMLElement>('.ancient-select-card').forEach(el => {
@@ -958,20 +972,12 @@ export class GameScreen {
     });
   }
 
-  /** Last Breath may be asked for on the player's own turn, while Willow isn't moving. */
-  private lastBreathOpen(): boolean {
-    return this.gameState.currentTurn === this.viewerUid && !(this.botRunning && !this.waitingOnPlayer);
-  }
-
   private askLastBreath(): void {
-    if (!this.lastBreathOpen()) return;
     this.ask({
       title: '💀 Last Breath',
       body: 'Exile your entire yard and set WP to 1?',
       confirm: 'Last Breath',
-      onConfirm: () => {
-        if (this.lastBreathOpen()) this.tryMove({ t: 'lastBreath' });
-      },
+      onConfirm: () => this.tryMove({ t: 'lastBreath' }),
     });
   }
 
@@ -998,7 +1004,7 @@ export class GameScreen {
   /** Open a card's sheet (a long press, or a tap on a card without a tap action). */
   private openSheet(cardId: string): void {
     const gs = this.gameState;
-    if (this.destroyed || this.gamePhase !== 'playing' || this.matchOver(gs) || this.question) return;
+    if (this.destroyed || this.matchOver(gs) || this.question) return;
     if (!this.boardCard(gs, cardId)) return;
     this.sheet = { cardId, details: false, openedAt: this.clock.now() };
     this.render();
@@ -1006,14 +1012,15 @@ export class GameScreen {
 
   /**
    * A finger's tap on a card. The player's own Ancient, landscapes and cards in the ritual zone
-   * have no tap action (the mouse uses them with a double- or right-click): the tap opens their
-   * sheet. Every other card keeps its tap.
+   * have no tap action (the mouse uses them with a double- or right-click), and neither has the
+   * hand while the Ancient is chosen: the tap opens their sheet. Every other card keeps its tap.
    */
   private tapCard(cardId: string): boolean {
     const where = this.boardCard(this.gameState, cardId);
     if (!where?.mine) return false;
     const landscape = CARD_DEFS[where.card.defId]?.type === 'landscape';
-    if (where.zone !== 'ancient' && where.zone !== 'ritual' && !(where.zone === 'battlefield' && landscape)) return false;
+    if (this.gamePhase === 'playing' && where.zone !== 'ancient' && where.zone !== 'ritual'
+        && !(where.zone === 'battlefield' && landscape)) return false;
     this.openSheet(cardId);
     return true;
   }
@@ -1069,6 +1076,7 @@ export class GameScreen {
       case 'sacrifice-landscape': this.sacrificeLandscapeFlow(ps, sheet.cardId); break;
       case 'ritual-add': this.handleCardDropToZone(sheet.cardId, 'ritual'); break;
       case 'ritual-remove': this.returnFromRitual(sheet.cardId); break;
+      case 'ritual-draw': this.tryMove({ t: 'ritualDraw' }); break;
       case 'attack':
       case 'no-attack': this.handleBattlefieldBeingClick(gs, ps, sheet.cardId, this.viewerUid, true); break;
       case 'sacrifice-ancient': this.askSacrificeAncient(); break;
@@ -1083,7 +1091,7 @@ export class GameScreen {
   private useAncientFlow(): void {
     const gs = this.ctl.state;
     const use: GameAction = { t: 'useAncient' };
-    if (legalOf(gs, this.viewerUid, 'useAncient', this.rules()).length === 0) {
+    if (!this.can('useAncient')) {
       const why = whyIllegal(gs, this.viewerUid, use, this.rules());
       if (why !== null) this.showNoticeToast(refusalText(why, this.opponentName));
       return;
@@ -1521,7 +1529,8 @@ export class GameScreen {
     }
     if (!myHasP) return line(`${them} has priority.`);
     if (v.partialRitualNames.length > 0) {
-      const rituals = esc(`These cards can form: ${v.partialRitualNames.join(', ')}.`);
+      const names = v.partialRitualNames.join(', ');
+      const rituals = esc(this.can('ritualDraw') ? `Draw a card for both, or go on: ${names}.` : `These cards can form: ${names}.`);
       return line(rituals, ` title="${rituals}"`); // there may be more of them than fit
     }
     return line(gs.phase === 'replenish' ? 'Your cards stand up again.'
@@ -1591,7 +1600,7 @@ export class GameScreen {
       ${prompts && gs.pendingRitualTarget && gs.pendingRitualTarget.uid === myUid ? this.buildRitualTargetPopup(gs, myUid) : ''}
       ${prompts && gs.pendingDamageChoice && gs.currentTurn === myUid ? this.buildDamageChoiceModal(gs) : ''}
       ${prompts && this.isOwnWindowOnEmptyStack(gs) ? this.buildFinalBlowPopup(gs) : ''}
-      ${prompts && this.showRitualModal ? this.buildRitualModal(gs, myUid) : ''}
+      ${prompts && this.showRitualModal ? this.buildRitualModal() : ''}
       ${prompts && this.turnPopupVisible ? this.buildTurnPopup() : ''}
       ${prompts && this.showSettings ? this.buildSettingsModal() : ''}
       ${prompts && this.showBreakpointPicker ? this.buildBreakpointPickerPopup() : ''}
@@ -1683,10 +1692,10 @@ export class GameScreen {
     // While bot is processing (and not waiting on the player), hide action buttons
     if (this.botRunning && !waiting) return '';
 
-    const myUid = this.viewerUid;
-    const ps = getPlayerState(gs, myUid);
+    const ps = getPlayerState(gs, this.viewerUid);
     const leftBtns: string[] = [];
     const rightBtns: string[] = [];
+    let playPhase = false;
     const bySpace = this.wide?.matches ? ' title="Or press Space"' : '';
 
     if (waiting && waitKind !== 'blocks') {
@@ -1718,14 +1727,15 @@ export class GameScreen {
         // End Turn first on the left: never where Pass Priority stands while a window is open
         // (alone, at the right end), so a second quick press on Pass Priority can't end the turn.
         leftBtns.push(`<button id="btn-end-turn">⏩ End Turn</button>`);
-        leftBtns.push(`<button id="btn-rituals" class="btn-gold">🔮 Rituals</button>`);
-        if (ps.yard.length >= 10) {
-          leftBtns.push(`<button id="btn-last-breath" class="btn-danger">💀 Last Breath</button>`);
-        }
+        playPhase = true;
         rightBtns.push(`<button id="btn-pass-priority" class="btn-gold"${bySpace}>⚡ Pass Priority</button>`);
         rightBtns.push(`<button id="btn-next-phase" class="btn-green">▶ Next Phase</button>`);
       }
     }
+    // Study and Last Breath need only priority, as a spell does, and two landscapes are a card at any time.
+    if (playPhase || this.can('study')) leftBtns.push(`<button id="btn-rituals" class="btn-gold">🔮 Rituals</button>`);
+    if (this.can('lastBreath')) leftBtns.push(`<button id="btn-last-breath" class="btn-danger">💀 Last Breath</button>`);
+    if (this.can('ritualDraw')) leftBtns.push(`<button id="btn-ritual-draw" class="btn-green">🃏 Draw a card</button>`);
 
     // Not while cards are on the stack, a final blow's included: those are passed on, or
     // answered, first.
@@ -1965,21 +1975,18 @@ export class GameScreen {
 
   private buildRitualTargetPopup(gs: GameState, myUid: string): string {
     const ritual = gs.pendingRitualTarget!;
-    const opBeings = getOpponentState(gs, myUid).battlefield
-      .filter(c => CARD_DEFS[c.defId]?.type === 'being')
-      .map(c => `<button class="btn-flat btn-target" data-target="${c.id}">${CARD_DEFS[c.defId]?.name} (${CARD_DEFS[c.defId]?.power}/${CARD_DEFS[c.defId]?.toughness})</button>`)
-      .join('');
 
     if (ritual.ritualName === 'Ignite Surge' || ritual.ritualName === 'Primal Ignite') {
       const boost = ritual.igniteBoost ?? 1;
       const dmg = damageOf('ignite') + boost;
+      const targets = this.dialogs.toDamage().map(({ target, label }) =>
+        `<button class="btn-flat btn-target ${target === 'opponent' ? 'is-player' : ''}" data-target="${target}">${esc(label)}</button>`);
       return `
         <div class="overlay" id="ritual-target-overlay">
           <div class="modal" style="text-align:center;max-width:320px">
             <div class="modal-title" style="color:var(--red)">🔥 ${esc(ritual.ritualName)}</div>
-            <p style="font-size:10px;color:var(--text-dim);margin-bottom:12px">Ritual Ignite deals ${dmg} damage. Choose a target.</p>
-            <button class="btn-flat btn-target is-player" data-target="opponent">🎯 ${this.them}</button>
-            ${opBeings}
+            <p style="font-size:10px;color:var(--text-dim);margin-bottom:12px">Ritual Ignite deals ${dmg} damage and costs ${CARD_DEFS.ignite.cost} WP. Choose a target.</p>
+            ${targets.join('')}
             <button id="btn-cancel-ritual-target" class="btn-danger" style="width:100%;margin-top:8px">Cancel</button>
           </div>
         </div>
@@ -1987,6 +1994,10 @@ export class GameScreen {
     }
 
     if (ritual.ritualName === 'Flock Control') {
+      const opBeings = getOpponentState(gs, myUid).battlefield
+        .filter(c => CARD_DEFS[c.defId]?.type === 'being')
+        .map(c => `<button class="btn-flat btn-target" data-target="${c.id}">${CARD_DEFS[c.defId]?.name} (${CARD_DEFS[c.defId]?.power}/${CARD_DEFS[c.defId]?.toughness})</button>`)
+        .join('');
       return `
         <div class="overlay" id="ritual-target-overlay">
           <div class="modal" style="text-align:center;max-width:320px">
@@ -2076,10 +2087,10 @@ export class GameScreen {
   }
 
 
-  private buildRitualModal(gs: GameState, myUid: string): string {
+  private buildRitualModal(): string {
     // A ritual is offered when a choice in its dialog works, which the rules know.
     const ritualButtons = RITUALS.map(({ t, id, name, desc }) => `
-      <button id="${id}" class="btn-gold" style="text-align:left;padding:6px 8px" ${legalOf(gs, myUid, t, this.rules()).length > 0 ? '' : 'disabled'}>
+      <button id="${id}" class="btn-gold" style="text-align:left;padding:6px 8px" ${this.can(t) ? '' : 'disabled'}>
         <div style="font-size:9px;font-family:'Press Start 2P',monospace;color:var(--gold)">${name}</div>
         <div style="font-size:8px;color:var(--text-dim);margin-top:2px">${desc}</div>
       </button>
@@ -2091,23 +2102,26 @@ export class GameScreen {
         <div style="font-size:8px;color:var(--text-dim);line-height:1.6">
           <b style="color:var(--text)">FINAL BLOW</b>: at 0 WP, one last strike if you can; both below 1 → last card on the stack wins<br>
           <b style="color:var(--text)">STACK WAR</b>: 5+ cards on stack → last player draws a card<br>
-          <b style="color:var(--text)">LAST BREATH</b>: 10+ yard cards → exile yard, set WP to 1<br>
+          <b style="color:var(--text)">LAST BREATH</b>: 10+ yard cards → exile yard, set WP to 1, whenever you have priority<br>
           <b style="color:var(--text)">STACK RITUALS</b>: cancel/cancel/spike, grow/cancel, ignite/ignite/grow, flyer/cancel/ignite, grow+grow (diff players), being5/spike/grow<br>
-          <b style="color:var(--text)">ACTION RITUALS</b> (drag to ritual zone): 2 lands, 2 lands+merfolk+ignite, 2 lands+2 insect+ignite, 2 flyers, cancel (5+ yard)
+          <b style="color:var(--text)">ACTION RITUALS</b> (drag to ritual zone, in this order, on your turn): 2 lands/ignite/merfolk, 2 lands/2 insects/ignite, 2 flyers, cancel (5+ yard). Spells cost their WP<br>
+          <b style="color:var(--text)">A CARD</b> for 2 lands in the ritual zone, at any time
         </div>
       </div>
     `;
 
     return `
       <div class="overlay" id="ritual-modal-overlay">
-        <div class="modal" style="max-width:480px;width:90vw;overflow-y:auto;max-height:90vh">
-          <div class="modal-title" style="color:var(--gold)">🔮 RITUALS</div>
-          <p style="font-size:9px;color:var(--text-dim);margin-bottom:12px">Global rituals available during your play phase:</p>
-          <div style="display:flex;flex-direction:column;gap:6px">
-            ${ritualButtons}
+        <div class="dialog" style="width:min(480px, calc(100vw - 24px))">
+          <div class="modal-title dialog-title is-gold">🔮 RITUALS</div>
+          <div class="dialog-body">
+            <p style="font-size:9px;color:var(--text-dim)">Study works whenever you have priority, the others in your own play phase:</p>
+            <div style="display:flex;flex-direction:column;gap:6px">
+              ${ritualButtons}
+            </div>
+            ${passiveRulesHtml}
           </div>
-          ${passiveRulesHtml}
-          <button id="btn-close-ritual-modal" class="btn-green w-full mt-8">Close</button>
+          <div class="dialog-foot"><button id="btn-close-ritual-modal" class="btn-flat btn-green">Close</button></div>
         </div>
       </div>
     `;
@@ -2674,6 +2688,8 @@ export class GameScreen {
     this.container.querySelector('#final-blow-strike')?.addEventListener('click', () => this.strikeFinalBlow());
     this.container.querySelector('#final-blow-decline')?.addEventListener('click', () => this.declineFinalBlow());
 
+    this.container.querySelector('#btn-ritual-draw')?.addEventListener('click', () => this.tryMove({ t: 'ritualDraw' }));
+
     // Ritual modal open
     this.container.querySelector('#btn-rituals')?.addEventListener('click', () => {
       this.showRitualModal = true;
@@ -2820,28 +2836,9 @@ export class GameScreen {
     const myUid = this.viewerUid;
     const ps = getPlayerState(gs, myUid);
     const isMyTurn = gs.currentTurn === myUid;
-    const addToRitual = (c: CardInstance): void => {
-      if (isCardValidForRitualZone(gs, myUid, c)) this.tryMove({ t: 'ritualAdd', cardId });
-      else this.showNoticeToast(refusalText('that card fits no ritual here', this.opponentName));
-    };
-
-    // Ritual zone: accept landscapes/beings from battlefield AND spells from hand
-    // Only accept cards that are valid for at least one ritual sequence
     if (zone === 'ritual') {
-      const bfCard = ps.battlefield.find(c => c.id === cardId);
-      if (bfCard) {
-        const cardType = CARD_DEFS[bfCard.defId]?.type;
-        if (cardType === 'landscape' || cardType === 'being') {
-          addToRitual(bfCard);
-          return;
-        }
-      }
-      // Spell from hand → add spell to ritual zone (if valid)
-      const handCard = ps.hand.find(c => c.id === cardId);
-      if (handCard && CARD_DEFS[handCard.defId]?.type === 'spell') {
-        addToRitual(handCard);
-        return;
-      }
+      this.tryMove({ t: 'ritualAdd', cardId });
+      return;
     }
 
     // Attack zone: if a battlefield being is dragged here, declare it as attacker
@@ -3034,11 +3031,16 @@ export class GameScreen {
       this.showNoticeToast('There is no card on the stack to cancel.');
       return;
     }
-    const cards = gs.stack.map((e, i) => ({
+    this.dialogs.cancelWhich(cardId);
+  }
+
+  /** The cards on the stack as something to aim at, the top one first: "2 · Willow's Ignite → You". */
+  private onTheStack(): Aim[] {
+    const gs = this.ctl.state;
+    return gs.stack.map((e, i) => ({
       target: e.id,
       label: `${i + 1} · ${this.ownedCard(e.playerId, e.cardDefId)}${e.target ? ` → ${this.targetLabel(gs, e.target, e.playerId)}` : ''}`,
-    }));
-    this.dialogs.target(cardId, { title: '🚫 Cancel which card?', text: 'From the top of the stack down.', close: 'Back' }, cards.reverse());
+    })).reverse();
   }
 
   /**

@@ -11,12 +11,15 @@
 //   crowd    more than fits: ten beings, nine landscapes and ten cards in the hand, four in the ritual zone
 //   tapped   what lies on its side: the Ancients, landscapes and beings of both sides
 //   attack   the player's attackers step: two picked, one of them a flyer
+//   buttons  the same with every button there is
 //   charge   the attackers step with eight attackers picked
 //   block    the opponent attacks with three; one is blocked, a second blocker is selected
 //   answer   the opponent's turn: their card and the player's answer on the stack, the player's priority
 //   cancel   the same with three cards: their Ignite, the player's Cancel for it, their Cancel for that one; the
 //            player holds a second Cancel, which now has two cards to choose from
 //   bare     the first turn: nothing in play, no Ancient left
+//   waiting  as play, with every button there is: two landscapes wait in the ritual zone, ten cards lie in the yard
+//   studying the opponent's Ignite on the stack, and what Study costs in the player's yard: spells and a being
 //   over     as play, and the player has won
 //
 // window.__board: ready, the screen's state, and the moves that the screen has asked for (online only).
@@ -103,6 +106,8 @@ const FIVE = many('landscape', 5);
 const CROWD = ['pondus', 'pondus', 'shroon', 'shroon', 'merfolk', 'merfolk', 'wasp', 'wasp', 'insect', 'insect'];
 const HAND = ['ignite', 'landscape', 'pondus', 'merfolk', 'grow'];
 const PLAY: Side = { hand: HAND, battlefield: [...FIVE, 'pondus', 'shroon', 'merfolk', 'wasp'], yard: ['spike'], exile: ['ignite'] };
+/** Two landscapes wait in the ritual zone, ten cards lie in the yard: enough for a Last Breath, and spells to study. */
+const EVERY_BUTTON: Side = { ritualZone: many('landscape', 2), yard: [...many('landscape', 5), 'spike', 'ignite', 'cancel', 'grow', 'insect'] };
 const THEIRS: Side = { hand: ['landscape', 'ignite', 'insect', 'cancel'], battlefield: [...FIVE, 'cephalodon', 'cephalodon', 'merfolk', 'insect'], yard: ['ignite'] };
 
 function state(): GameState {
@@ -113,9 +118,9 @@ function state(): GameState {
       { hand: ['landscape', 'ignite', 'insect', 'cancel', 'landscape', 'grow', 'spike', 'spike', 'spike', 'landscape'], battlefield: [...many('landscape', 9), ...CROWD], yard: ['ignite', 'ignite'], tapped: [...many('landscape', 4), 'shroon'] });
     case 'tapped': return game(
       { ...PLAY, tapped: [...many('landscape', 5), 'pondus', 'shroon', 'ancient'] }, { ...THEIRS, tapped: [...many('landscape', 5), 'cephalodon', 'insect', 'ancient'] });
-    case 'attack': case 'charge': {
+    case 'attack': case 'buttons': case 'charge': {
       const crowd = scene === 'charge';
-      const s = game(crowd ? { ...PLAY, battlefield: [...FIVE, ...CROWD] } : PLAY, THEIRS);
+      const s = game(crowd ? { ...PLAY, battlefield: [...FIVE, ...CROWD] } : scene === 'buttons' ? { ...PLAY, ...EVERY_BUTTON } : PLAY, THEIRS);
       const picked = ids(s, me, crowd ? CROWD.slice(0, 8) : ['pondus', 'wasp']);
       return { ...withPlayer(s, me, (p) => ({ ...p, attackers: picked })), phase: 'combat', combatStep: 'attackers' };
     }
@@ -145,6 +150,14 @@ function state(): GameState {
       const pass = applyAction(s, them, { t: 'passPriority' }, { now: Date.now(), online: !local });
       if (!pass.ok) throw new Error(`board harness: ${pass.reason}`);
       return pass.state;
+    }
+    case 'waiting': return game({ ...PLAY, ...EVERY_BUTTON }, THEIRS);
+    case 'studying': {
+      const s: GameState = { ...game({ ...PLAY, yard: ['ignite', 'spike', 'cancel', 'grow', 'pondus', 'landscape', 'landscape'] }, THEIRS), currentTurn: them, priorityPlayer: them };
+      const ignite = getPlayerState(s, them).hand.find((c) => c.defId === 'ignite')!;
+      const r = applyAction(s, them, { t: 'playCard', cardId: ignite.id, target: ids(s, me, ['merfolk'])[0] }, { now: Date.now(), online: !local });
+      if (!r.ok) throw new Error(`board harness: ${r.reason}`);
+      return r.state;
     }
     case 'over': return { ...game(PLAY, THEIRS), winner: me, endReason: 'concede' };
     case 'bare': return game({ hand: [...HAND, 'spike', 'insect'], noAncient: true }, { hand: many('landscape', 7), noAncient: true });

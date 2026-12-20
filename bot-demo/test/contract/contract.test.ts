@@ -147,8 +147,8 @@ describe('vocabularies', () => {
     expect([...ANCIENT_IDS]).toEqual(ANCIENTS);
   });
 
-  it('ACTION_TYPES lists the 27 GameAction types in the order of types.ts', () => {
-    expect(new Set(ACTION_TYPES).size).toBe(27);
+  it('ACTION_TYPES lists the 28 GameAction types in the order of types.ts', () => {
+    expect(new Set(ACTION_TYPES).size).toBe(28);
     expect([...ACTION_TYPES].sort()).toEqual(Object.values(ACTION_FAMILIES).flat().slice().sort());
     const src = readFileSync(TYPES_TS, 'utf8');
     const union = src.slice(src.indexOf('export type GameAction ='), src.indexOf('export type ActionType'));

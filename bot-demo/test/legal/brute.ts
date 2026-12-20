@@ -2,7 +2,7 @@
 // shapes an action can have on the wire (src/game/actions/types.ts) and nothing about
 // which of them could be legal: it fills every shape with every id in play. legal.ts must
 // not miss anything the reducer accepts from it.
-import type { GameState } from '../../src/types';
+import type { CardInstance, GameState } from '../../src/types';
 import type { GameAction, Uid } from '../../src/game/actions/types';
 import { ANCIENTS, CARD_DEFS } from '../../src/game/constants';
 import { getOpponentState, getPlayerState } from '../../src/game/engine';
@@ -11,18 +11,22 @@ import { encodeAction } from '../../src/game/actions/parse';
 import { cardsOf, isBeing } from './positions';
 
 /** Every set of 1 to `max` of `xs`. */
-function subsets<T>(xs: readonly T[], max: number): T[][] {
+export function subsets<T>(xs: readonly T[], max: number): T[][] {
   let out: T[][] = [[]];
   for (const x of xs) out = [...out, ...out.filter(set => set.length < max).map(set => [...set, x])];
   return out.filter(set => set.length > 0);
 }
 
+/** What these cards count towards a study: a landscape 1, a being its power. */
+export const worthOf = (cards: readonly CardInstance[]): number =>
+  cards.reduce((n, c) => n + (isBeing(c) ? CARD_DEFS[c.defId].power ?? 0 : 1), 0);
+
 /**
  * Every action `uid` could send. Three lists are cut short, each where the reducer looks
  * at the parts one by one: a cultivate gives up beings only, at most five; a study gives
- * up at most three cards, and goes through all its targets with one of those sets; and
- * attackers and blockers come one at a time (a longer list is the same as its parts, see
- * actions.test.ts).
+ * up at most three cards, as no spell costs more, and goes through all its targets with one
+ * set for each price; and attackers and blockers come one at a time (a longer list is the
+ * same as its parts, see actions.test.ts).
  */
 export function everyAction(s: GameState, uid: Uid): GameAction[] {
   const me = getPlayerState(s, uid);
@@ -34,7 +38,7 @@ export function everyAction(s: GameState, uid: Uid): GameAction[] {
   const aimed = <A extends GameAction>(a: A): GameAction[] => [a, ...targets.map(target => ({ ...a, target }))];
   const out: GameAction[] = [
     { t: 'passPriority' }, { t: 'finishBlocks' }, { t: 'advancePhase' }, { t: 'endTurn' }, { t: 'sacrificeAncient' },
-    { t: 'cancelRitualTarget' }, { t: 'lastBreath' }, { t: 'concede' }, { t: 'claimTimeout' }, { t: 'claimAbandon' },
+    { t: 'ritualDraw' }, { t: 'cancelRitualTarget' }, { t: 'lastBreath' }, { t: 'concede' }, { t: 'claimTimeout' }, { t: 'claimAbandon' },
     { t: 'chooseDamageMode', mode: 'additive' }, { t: 'chooseDamageMode', mode: 'multiplicative' },
     ...aimed({ t: 'useAncient' }),
     ...targets.map((target): GameAction => ({ t: 'resolveRitualTarget', target })),
@@ -57,11 +61,14 @@ export function everyAction(s: GameState, uid: Uid): GameAction[] {
   }
   for (const set of subsets(field, 2)) if (set.length === 2) out.push({ t: 'sacAncientAndLandscapes', landscapeIds: [set[0], set[1]] });
   const beings = subsets(me.battlefield.filter(isBeing).map(c => c.id), 5);
-  const studyCosts = subsets(field, 3);
+  const prices = subsets(me.battlefield, 3).map(set => ({ sacrificeIds: set.map(c => c.id), worth: worthOf(set) }));
   for (const y of me.yard) {
     for (const sacrificeIds of beings) out.push({ t: 'cultivate', yardBeingId: y.id, sacrificeIds });
-    for (const sacrificeIds of studyCosts) out.push({ t: 'study', yardSpellId: y.id, sacrificeIds });
-    for (let n = 1; n <= Math.min(3, field.length); n++) out.push(...aimed({ t: 'study', yardSpellId: y.id, sacrificeIds: field.slice(0, n) }));
+    for (const { sacrificeIds } of prices) out.push({ t: 'study', yardSpellId: y.id, sacrificeIds }, { t: 'study', yardSpellId: y.id, sacrificeIds, target: 'opponent' });
+    for (const worth of [1, 2, 3]) {
+      const price = prices.find(p => p.worth === worth);
+      if (price) out.push(...aimed({ t: 'study', yardSpellId: y.id, sacrificeIds: price.sacrificeIds }));
+    }
   }
   return out;
 }
@@ -70,9 +77,9 @@ export function everyAction(s: GameState, uid: Uid): GameAction[] {
  * What an accepted action comes to, as one or more texts. legalActions() covers the action
  * when its own actions give every one of them. The differences they leave out, and nothing
  * else, are the ones legal.ts documents: the opponent's uid is 'opponent'; copies of a card
- * in the same condition are interchangeable in what an action costs; a study may give up
- * more cards than it costs, for nothing; and the two choices of a study (its target, the
- * cards it costs) and of a nourish (the being, the landscape) don't depend on each other.
+ * in the same condition are interchangeable in what an action costs; and the two choices of
+ * a study (its target, the cards it costs) and of a nourish (the being, the landscape) don't
+ * depend on each other.
  */
 export function meanings(a: GameAction, s: GameState, uid: Uid): string[] {
   const me = getPlayerState(s, uid);
@@ -94,8 +101,7 @@ export function meanings(a: GameAction, s: GameState, uid: Uid): string[] {
       return [`cultivate ${me.yard.find(c => c.id === a.yardBeingId)!.defId} for ${likes(a.sacrificeIds)}`];
     case 'study': {
       const defId = me.yard.find(c => c.id === a.yardSpellId)!.defId;
-      const costsMore = a.sacrificeIds.length > (CARD_DEFS[defId].cost ?? 0);
-      return [`study ${defId} at ${aim(a.target)}`, ...(costsMore ? [] : [`study ${defId} for ${likes(a.sacrificeIds)}`])];
+      return [`study ${defId} at ${aim(a.target)}`, `study ${defId} for ${likes(a.sacrificeIds)}`];
     }
     case 'nourish':
       return [`nourish with ${a.beingId}`, `nourish ${a.yardLandscapeId}`];

@@ -16,7 +16,7 @@ import { applyEntry, checkTip, checkTurn, replay } from '../../../src/match/onli
 import { prepareMove, stateDigest, toActOf } from '../../../src/match/online/moves';
 import type { AppliedMove } from '../../../src/match/online/types';
 import { P1, P2, T0 as RT0, baseState, cid } from '../../reducer/fixtures';
-import { Match, beingsOnField, flyersOnField, honestStep } from './turn-driver';
+import { Match, honestStep } from './turn-driver';
 
 const SEED = '00000000000000000000000000000000';
 const TURN = LIMITS.turnMs;
@@ -200,15 +200,16 @@ describe('engine review: a false intermediate toAct (verify-determinism-1)', () 
       .toEqual({ ok: false, reason: 'it is not your turn' });
   });
 
-  it('a modified client\'s ritualAdds in P2\'s window (Landscape Draw) are found at move 2', () => {
+  it('a modified client\'s two landscapes for a card in P2\'s window are found at move 2', () => {
     const cheat = build([
       [P1, ignite, RT0],
       [P1, { t: 'ritualAdd', cardId: cid(P1, 'l1') }, RT0 + 200, 'forged'],
       [P1, { t: 'ritualAdd', cardId: cid(P1, 'l2') }, RT0 + 400, 'forged'],
+      [P1, { t: 'ritualDraw' }, RT0 + 600, 'forged'],
     ]);
-    expect(cheat.states[3].log.some(l => l.includes('completed Landscape Draw'))).toBe(true);
+    expect(cheat.states[4].log.some(l => l.includes('completed Landscape Draw'))).toBe(true);
     // The rejoining peer sees only the tip head, which tells the truth.
-    const head = { seq: 3, by: P1, at: RT0 + 400, toAct: toActOf(cheat.states[3]), h: stateDigest(cheat.states[3]), na: 3, nb: 0, ws: RT0 };
+    const head = { seq: 4, by: P1, at: RT0 + 600, toAct: toActOf(cheat.states[4]), h: stateDigest(cheat.states[4]), na: 4, nb: 0, ws: RT0 };
     const r = replay(start, cheat.log, { startAt, head });
     expect(r).toMatchObject({ ok: false, seq: 1, finding: { seq: 2, why: 'toAct' } });
   });
@@ -229,23 +230,18 @@ describe('engine review: a false intermediate toAct (verify-determinism-1)', () 
 // Adapted from the engine review of 3 Dec 2026 (verify-authz-1): real play from
 // a real online start, written move by move as clients write it.
 describe('engine review: out-of-turn actions under a lying head.toAct (verify-authz-1)', () => {
-  interface Scenario { m: Match; C: Uid; H: Uid; flyers: string[]; victim: string; atSeq: number }
+  interface Scenario { m: Match; C: Uid; H: Uid; lands: string[] }
 
-  /**
-   * Honest play until the player to act (C), in its own play1 with priority and
-   * an empty stack, has two flyers and the opponent (H) a being. With SEED this
-   * is seq 42: C = b with Wasps c72 and c74, H = a with being c10.
-   */
+  /** Honest play until the player to act (C), in its own play1 with priority and an empty stack, has two landscapes; H is the opponent. */
   function reachScenario(): Scenario {
     const m = new Match(SEED);
     for (let k = 0; k < 400; k++) {
       const s = m.state;
       const p = getPending(s)!;
       const x = p.actors[0];
-      const o = other(s, x);
-      if (p.kind === 'main' && s.phase === 'play1' && s.currentTurn === x && s.stack.length === 0
-        && flyersOnField(s, x).length >= 2 && beingsOnField(s, o).length >= 1) {
-        return { m, C: x, H: o, flyers: flyersOnField(s, x).slice(0, 2), victim: beingsOnField(s, o)[0], atSeq: m.seq };
+      const lands = getPlayerState(s, x).battlefield.filter(c => c.defId === 'landscape').map(c => c.id);
+      if (p.kind === 'main' && s.phase === 'play1' && s.currentTurn === x && s.stack.length === 0 && lands.length >= 2) {
+        return { m, C: x, H: other(s, x), lands: lands.slice(0, 2) };
       }
       honestStep(m);
     }
@@ -260,13 +256,6 @@ describe('engine review: out-of-turn actions under a lying head.toAct (verify-au
     return sc.m.seq;
   }
 
-  it('the scenario is real play: seq 42, C = b in its play1 with two Wasps, H = a with a being', () => {
-    const sc = reachScenario();
-    expect(sc.atSeq).toBe(42);
-    expect(toActOf(sc.m.state)).toBe(sc.C);
-    expect(sc.m.state.cfg?.strictWasp).toBe(true);
-    expect(sc.flyers.map(id => getPlayerState(sc.m.state, sc.C).battlefield.find(c => c.id === id)?.defId)).toEqual(['wasp', 'wasp']);
-  });
 
   it('CONTRACT §7/§8.1: once H is pending, the online reducer refuses C\'s ritual and sacrifice actions', () => {
     const sc = reachScenario();
@@ -275,12 +264,10 @@ describe('engine review: out-of-turn actions under a lying head.toAct (verify-au
     expect(getPending(s)).toMatchObject({ kind: 'early', actors: [sc.H] });
     const ctx = { now: sc.m.now + 1_000, online: true };
     const tries: unknown[] = [
-      { t: 'ritualAdd', cardId: sc.flyers[0] },
+      { t: 'ritualAdd', cardId: sc.lands[0] },
       { t: 'sacrificeAncient' },
-      ...getPlayerState(s, sc.C).battlefield.filter(c => c.defId === 'landscape').slice(0, 1)
-        .map(c => ({ t: 'sacrificeLandscape', cardId: c.id })),
+      { t: 'sacrificeLandscape', cardId: sc.lands[0] },
     ];
-    expect(tries).toHaveLength(3);
     expect(tries.filter(a => applyAction(s, sc.C, a, ctx).ok)).toEqual([]);
     // An honest client therefore cannot write them, whatever the head says.
     expect(sc.m.tryWrite(sc.C, tries[0], sc.C)).toBe('reducer: it is not your turn');
@@ -289,18 +276,19 @@ describe('engine review: out-of-turn actions under a lying head.toAct (verify-au
   it('CONTRACT §6.6: replay finds C\'s first out-of-turn entry, which the rules took only under the lying head', () => {
     const sc = reachScenario();
     const lyingSeq = handOverLying(sc);
-    const { m, C, H, flyers, victim } = sc;
-    // A modified client steals H's being with Flock Control while H is pending.
+    const { m, C, H, lands } = sc;
+    const held = getPlayerState(m.state, C).hand.length;
+    // A modified client gives up two landscapes for a card while H is pending.
     const steps: Array<[unknown, Uid]> = [
-      [{ t: 'ritualAdd', cardId: flyers[0] }, C],
-      [{ t: 'ritualAdd', cardId: flyers[1] }, C],
-      [{ t: 'resolveRitualTarget', target: victim }, H], // the last head tells the truth
+      [{ t: 'ritualAdd', cardId: lands[0] }, C],
+      [{ t: 'ritualAdd', cardId: lands[1] }, C],
+      [{ t: 'ritualDraw' }, H], // the last head tells the truth
     ];
     for (const [a, toAct] of steps) {
       expect(toActOf(m.state)).toBe(H);
       expect(m.tryForge(C, a, toAct)).toBeNull();
     }
-    expect(getPlayerState(m.state, C).battlefield.some(c => c.id === victim)).toBe(true);
+    expect(getPlayerState(m.state, C).hand).toHaveLength(held + 1);
     expect(m.head.toAct).toBe(toActOf(m.state));
     // A peer that reloads or reconnects (resume and catch-up read the latest head only):
     expect(replayOf(m)).toMatchObject({ ok: false, seq: lyingSeq, finding: { seq: lyingSeq + 1, why: 'toAct' } });
