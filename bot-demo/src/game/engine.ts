@@ -1,101 +1,196 @@
-import type { GameState, PlayerGameState, CardInstance, GamePhase, StackEntry, StackPassPriorityState } from '../types';
+import type {
+  GameState, PlayerGameState, CardInstance, GamePhase, StackEntry, StackPassPriorityState, GameConfig, GameDeadline,
+} from '../types';
 import {
   CARD_DEFS, STARTING_HAND_SIZE, STARTING_WILL_POWER,
   buildStandardDeck, WIN_CONDITION_LANDSCAPES, WIN_CONDITION_FOI_SAC,
   MAX_LANDSCAPES_PER_TURN_HARD_CAP
 } from './constants';
+import { isRngState, nextInt, seedFrom128, shuffleWith, type RngState } from './rng';
+// finalBlow.ts imports this module too. The cycle is safe because neither module calls
+// the other while it loads: canFinalBlow runs only inside the win check.
+import { canFinalBlow } from './finalBlow';
+import { finalBlowStriker, opponentOf } from './pending';
+
+// ─── RTDB normalisation ──────────────────────────────────────────────────────
+//
+// Firebase Realtime Database changes data on the way through:
+// - a write that contains `undefined` anywhere is rejected (stripUndefined removes it);
+// - `null`, empty arrays and empty objects are not stored, so they come back missing;
+// - an object whose keys are all small integers comes back as an array, and an array
+//   with holes can come back as an object keyed "0", "1", …
+// sanitizeGameState undoes the read side. Lockstep play sends actions, not states, so
+// this is for saves, fixtures, debug snapshots and states from before Phase 0. Keyed
+// fields use card ids (`c<n>`, `ci_<uuid>`) and uids as keys, never bare integers.
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
 
 /**
- * Firebase Realtime Database stores empty JavaScript arrays as `null` (it removes
- * the node entirely). When game state is read back from Firebase, any arrays that
- * were empty at write-time come back as `null`, which causes TypeErrors wherever
- * the code calls `.filter()`, `.length`, spread (`[...arr]`), etc.
- *
- * This function normalises a Firebase-sourced PlayerGameState by replacing every
- * null array/object field with its proper empty equivalent before the state is
- * used by the game engine or UI.
+ * A list field as an array: missing or null → []; an object keyed "0", "1", … (RTDB's
+ * form of an array with holes) → its values in index order. Anything else is returned
+ * as it is, for validation to reject.
  */
+function asList<T>(v: unknown): T[] {
+  if (v === null || v === undefined) return [];
+  if (isObject(v)) {
+    const keys = Object.keys(v);
+    if (keys.every(k => /^\d+$/.test(k))) return keys.sort((a, b) => Number(a) - Number(b)).map(k => v[k] as T);
+  }
+  return v as T[];
+}
+
+/**
+ * A keyed field as an object: missing or null → {}; an array (RTDB's form of an object
+ * whose keys are all small integers) → an object keyed by index, holes left out.
+ * Anything else is returned as it is, for validation to reject.
+ */
+function asRecord<T>(v: unknown): Record<string, T> {
+  if (v === null || v === undefined) return {};
+  if (Array.isArray(v)) {
+    const out: Record<string, T> = {};
+    v.forEach((item, i) => {
+      if (item !== null && item !== undefined) out[String(i)] = item as T;
+    });
+    return out;
+  }
+  return v as Record<string, T>;
+}
+
+/**
+ * A deep copy of `value` that RTDB accepts: object properties whose value is
+ * `undefined` are removed, and `undefined` inside an array, or as the whole value,
+ * becomes `null`, as in JSON. The engine leaves `undefined` fields behind (for example
+ * `stackPassPriority` after a window closes), so strip anything it built before writing
+ * it. Plain data only; does not change `value`.
+ */
+export function stripUndefined<T>(value: T): T {
+  if (value === undefined) return null as unknown as T;
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    return Array.from(value, item => (item === undefined ? null : stripUndefined(item))) as unknown as T;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (item !== undefined) out[key] = stripUndefined(item);
+  }
+  return out as T;
+}
+
 function sanitizePlayerState(ps: PlayerGameState): PlayerGameState {
-  // Cast through unknown so TypeScript doesn't complain about the null checks
-  // on fields that are declared as non-nullable in the type definition.
-  type NullablePS = {
-    hand: CardInstance[] | null;
-    deck: CardInstance[] | null;
-    battlefield: CardInstance[] | null;
-    limbo: CardInstance[] | null;
-    yard: CardInstance[] | null;
-    exile: CardInstance[] | null;
-    attackers: string[] | null;
-    ritualZone: CardInstance[] | null;
-    blockers: Record<string, string> | null;
-  };
-  const p = ps as unknown as NullablePS;
+  const p: Record<string, unknown> = isObject(ps) ? ps : {};
   return {
-    ...ps,
-    hand: p.hand ?? [],
-    deck: p.deck ?? [],
-    battlefield: p.battlefield ?? [],
-    limbo: p.limbo ?? [],
-    yard: p.yard ?? [],
-    exile: p.exile ?? [],
-    attackers: p.attackers ?? [],
-    ritualZone: p.ritualZone ?? [],
-    blockers: p.blockers ?? {},
+    ...(p as unknown as PlayerGameState),
+    hand: asList(p.hand),
+    deck: asList(p.deck),
+    battlefield: asList(p.battlefield),
+    limbo: asList(p.limbo),
+    yard: asList(p.yard),
+    exile: asList(p.exile),
+    attackers: asList(p.attackers),
+    ritualZone: asList(p.ritualZone),
+    blockers: asRecord(p.blockers),
+    // RTDB does not store null, so "no Ancient" comes back as a missing field.
+    ancient: (p.ancient ?? null) as CardInstance | null,
   };
 }
 
 /**
- * Normalise a GameState that was round-tripped through Firebase.
- * Call this on every state object received from Firebase before passing it to
- * the game engine or the render functions.
+ * Normalises a GameState read back from RTDB or JSON, or made before Phase 0, so the
+ * engine and the renderers can use it. Pure: returns a new object and never changes
+ * `state`. A state the engine made comes out with the same digest.
+ *
+ * - Restores what RTDB drops or reshapes: missing lists become [], missing keyed
+ *   objects {}, a missing Ancient null, a missing `deadline.actors` []; array/object
+ *   swaps are undone.
+ * - Repairs as before Phase 0: currentTurn and priorityPlayer must be players (else
+ *   player1, then the turn player), and a non-finite seq becomes 0. A missing
+ *   stackPassedOnce stays missing (it means false, and a fresh game has none), so
+ *   sanitizing does not change a fresh game's digest; a null one is removed.
+ * - `rng`: when missing, derived from the room id, players and start time, the same
+ *   generator the engine would use for the state. `nextId`: when missing, or too low to
+ *   keep ids unique, one past the highest `c<n>` id in the state (0 if there is none).
+ * - The other Phase 0 fields mean "none" or "the default" when missing (no deadline,
+ *   no timeouts, not started, default rules), so they stay missing; only their RTDB
+ *   shape is restored.
+ * - Anything else malformed is left as it is: decodeState's validation rejects it.
  */
 export function sanitizeGameState(state: GameState): GameState {
-  type NullableGS = {
-    stack: StackEntry[] | null;
-    log: string[] | null;
-    stackHistoryPlays: Array<{ defId: string; playerId: string }> | null;
-    priorityPlayer: string | null;
-    stackPassPriority: {
-      stackOrder: Record<string, number> | null;
-      passOrder: Record<string, number> | null;
-    } | null;
-  };
-  const s = state as unknown as NullableGS;
+  const s = state as unknown as Record<string, unknown>;
   const p1Uid = state.player1;
   const p2Uid = state.player2;
   const validCurrentTurn = state.currentTurn === p1Uid || state.currentTurn === p2Uid
     ? state.currentTurn
     : p1Uid;
-  const validPriority = ((): string => {
-    if (s.priorityPlayer === p1Uid || s.priorityPlayer === p2Uid) return s.priorityPlayer;
-    return validCurrentTurn;
-  })();
+  // Backwards compat: older Firebase states written before priority tracking was added
+  // have no priorityPlayer; default to the current turn player.
+  const validPriority = s.priorityPlayer === p1Uid || s.priorityPlayer === p2Uid
+    ? s.priorityPlayer as string
+    : validCurrentTurn;
   const validSeq = typeof state.seq === 'number' && Number.isFinite(state.seq)
     ? state.seq
     : 0;
-  return {
+  const win = s.stackPassPriority;
+  const out: GameState = {
     ...state,
     currentTurn: validCurrentTurn,
-    stack: s.stack ?? [],
-    log: s.log ?? [],
-    stackHistoryPlays: s.stackHistoryPlays ?? [],
-    // Backwards compat: older Firebase states written before priority tracking was added
-    // will have priorityPlayer as null/undefined — default to the current turn player.
+    stack: asList(s.stack),
+    log: asList(s.log),
+    stackHistoryPlays: asList(s.stackHistoryPlays),
     priorityPlayer: validPriority,
-    // Backwards compat: default to false (no one has passed yet)
-    stackPassedOnce: state.stackPassedOnce ?? false,
     seq: validSeq,
-    stackPassPriority: s.stackPassPriority
-      ? {
-        stackOrder: s.stackPassPriority.stackOrder ?? {},
-        passOrder: s.stackPassPriority.passOrder ?? {},
-      }
-      : undefined,
+    // A window keeps its keyed maps even when RTDB dropped them for being empty. (A
+    // window over an empty stack with no passes is dropped whole: it cannot be told
+    // apart from no window.)
+    stackPassPriority: isObject(win)
+      ? { stackOrder: asRecord(win.stackOrder), passOrder: asRecord(win.passOrder) }
+      : win === null || win === undefined ? undefined : win as unknown as StackPassPriorityState,
     p1State: sanitizePlayerState(state.p1State),
     p2State: sanitizePlayerState(state.p2State),
   };
+
+  if (s.stackPassedOnce === null) delete out.stackPassedOnce;
+
+  // Phase 0 fields owned by the reducer: restore the RTDB shape only.
+  if (isObject(s.deadline)) out.deadline = { ...(s.deadline as unknown as GameDeadline), actors: asList(s.deadline.actors) };
+  if (s.timeouts === null) delete out.timeouts;
+  else if (s.timeouts !== undefined) out.timeouts = asRecord(s.timeouts);
+
+  // Phase 0 fields owned by this module.
+  if (s.rng === null || s.rng === undefined) {
+    out.rng = legacyRng(state);
+  } else if (!isRngState(s.rng) && isRngState(asList(s.rng))) {
+    out.rng = asList(s.rng) as RngState;
+  }
+  const floor = idFloor(out);
+  const n = s.nextId;
+  if (n === null || n === undefined) out.nextId = floor;
+  else if (typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && n < floor) out.nextId = floor;
+  return out;
 }
 
+// ─── Randomness, ids and the clock (Phase 0) ────────────────────────────────
+//
+// Everything random lives in the state, so the same state and the same calls always
+// give the same result (lockstep play replays a match from its seed and action log):
+// - `state.rng` is an sfc32 generator (rng.ts). Engine code draws through takeInt and
+//   takeShuffle.
+// - `state.nextId` counts the ids handed out; new ids are `c${n}`. Card instances and
+//   stack entries both take theirs from takeIds.
+// - The engine never reads the clock. createInitialGameState takes `opts.now` and falls
+//   back to Date.now() only when it is missing.
+// Each take* helper returns [value, nextState]; carry nextState forward.
+//
+// States made before Phase 0 have neither field, and ids `ci_<uuid>`. takeIds then
+// starts after the highest `c<n>` id in the state (0 if there is none), and the
+// generator is derived from the game's identity, so engine calls on them stay pure.
+// sanitizeGameState writes both fields in.
+
+/**
+ * @deprecated Makes a random legacy id (`ci_<uuid>`), which lockstep replay cannot
+ * reproduce. The engine takes ids from `takeIds`; kept for outside callers.
+ */
 export function makeId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return `ci_${crypto.randomUUID()}`;
@@ -103,17 +198,92 @@ export function makeId(): string {
   return `ci_${Date.now()}_${Math.random().toString(36).slice(2)}`;
 }
 
-export function makeInstance(defId: string, owner: string): CardInstance {
-  return { id: makeId(), defId, exhausted: false, counters: 0, owner };
+/**
+ * A new card instance. Pass an `id` from `takeIds`; leaving it out falls back to the
+ * deprecated random `makeId`.
+ */
+export function makeInstance(defId: string, owner: string, id: string = makeId()): CardInstance {
+  return { id, defId, exhausted: false, counters: 0, owner };
 }
 
-function shuffle<T>(arr: T[]): T[] {
-  const a = [...arr];
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [a[i], a[j]] = [a[j], a[i]];
+// `c` and up to 15 digits: every such number is a safe integer. Legacy `ci_…` ids never match.
+const COUNTER_ID = /^c(\d{1,15})$/;
+
+/** One past the highest `c<n>` id among the state's cards and stack entries; 0 if there is none. */
+function idFloor(state: GameState): number {
+  let floor = 0;
+  const see = (id: unknown): void => {
+    const m = typeof id === 'string' ? COUNTER_ID.exec(id) : null;
+    if (m) floor = Math.max(floor, Number(m[1]) + 1);
+  };
+  for (const ps of [state.p1State, state.p2State]) {
+    if (!ps) continue;
+    for (const zone of [ps.hand, ps.deck, ps.battlefield, ps.limbo, ps.yard, ps.exile, ps.ritualZone]) {
+      if (Array.isArray(zone)) for (const card of zone) see(card?.id);
+    }
+    see(ps.ancient?.id);
   }
-  return a;
+  if (Array.isArray(state.stack)) for (const entry of state.stack) see(entry?.id);
+  return floor;
+}
+
+function idCounter(state: GameState): number {
+  const n = state.nextId;
+  return typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 ? n : idFloor(state);
+}
+
+/** FNV-1a (32-bit) over UTF-16 code units with a salted offset basis. Only seeds legacy states. */
+function hash32(text: string, salt: number): number {
+  let h = (0x811c9dc5 ^ salt) >>> 0;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h;
+}
+
+/** The generator for a state that has none: derived from the room id, players and start time. */
+function legacyRng(state: GameState): RngState {
+  const identity = [state.id, state.player1, state.player2, state.startedAt].join('\u0000');
+  const hex = [0, 1, 2, 3].map(k => hash32(identity, k).toString(16).padStart(8, '0')).join('');
+  return seedFrom128(hex);
+}
+
+function rngOf(state: GameState): RngState {
+  return isRngState(state.rng) ? state.rng : legacyRng(state);
+}
+
+/** Takes the next `n` ids (`c${nextId}`, `c${nextId + 1}`, …) and advances `nextId`. */
+export function takeIds(state: GameState, n: number): [string[], GameState] {
+  if (!Number.isInteger(n) || n < 0) throw new RangeError(`takeIds: n must be a whole number, got ${n}`);
+  const first = idCounter(state);
+  const ids: string[] = [];
+  for (let i = 0; i < n; i++) ids.push(`c${first + i}`);
+  return [ids, { ...state, nextId: first + n }];
+}
+
+/** A uniform integer in [0, n) from the state's generator (rng.ts nextInt; RangeError for a bad n). */
+export function takeInt(state: GameState, n: number): [number, GameState] {
+  const [value, rng] = nextInt(rngOf(state), n);
+  return [value, { ...state, rng }];
+}
+
+/** A shuffled copy of `items` from the state's generator (rng.ts shuffleWith). */
+export function takeShuffle<T>(state: GameState, items: readonly T[]): [T[], GameState] {
+  const [shuffled, rng] = shuffleWith(rngOf(state), items);
+  return [shuffled, { ...state, rng }];
+}
+
+/** 16 random bytes from Web Crypto; Math.random only where Web Crypto is missing. */
+function randomSeed(): Uint8Array {
+  const bytes = new Uint8Array(16);
+  const webCrypto = (globalThis as { crypto?: Crypto }).crypto;
+  if (webCrypto && typeof webCrypto.getRandomValues === 'function') {
+    webCrypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return bytes;
 }
 
 function makeStackPassPriority(stack: StackEntry[]): StackPassPriorityState {
@@ -215,10 +385,46 @@ export function recordPriorityPass(
   };
 }
 
-export function createInitialGameState(roomId: string, p1Uid: string, p2Uid: string, p1Rank = 100, p2Rank = 100): GameState {
+/** Options for createInitialGameState. */
+export interface CreateGameOptions {
+  /**
+   * 128-bit seed: 16 bytes or 32 hex characters (rng.ts seedFrom128; RangeError
+   * otherwise). Both clients of an online match pass the same joint seed. Without one
+   * the seed comes from crypto.getRandomValues, so local games are as random as before.
+   */
+  seed?: Uint8Array | string;
+  /**
+   * Start time in ms, stored as `startedAt` (RangeError if not finite). Without it the
+   * engine reads Date.now(): its only clock read.
+   */
+  now?: number;
+  /** Rules configuration both clients share, stored (copied) as `cfg`. Not set when absent. */
+  cfg?: GameConfig;
+}
+
+/**
+ * A new game: shuffled 64-card decks, 7-card hands, 25 WP each, a random first player.
+ * Random draws happen in the same order as before Phase 0: the first player, then
+ * p1's deck, then p2's deck. Ids run c0…c63 for p1's cards and c64…c127 for p2's, and
+ * the state carries `rng` and `nextId` (128) forward.
+ */
+export function createInitialGameState(
+  roomId: string, p1Uid: string, p2Uid: string, p1Rank = 100, p2Rank = 100, opts: CreateGameOptions = {},
+): GameState {
+  const startedAt = opts.now ?? Date.now();
+  if (!Number.isFinite(startedAt)) throw new RangeError('createInitialGameState: opts.now must be a finite number');
+  let rng = seedFrom128(opts.seed ?? randomSeed());
+  let nextId = 0;
+
+  // Randomly determine who goes first
+  let coin: number;
+  [coin, rng] = nextInt(rng, 2);
+  const firstPlayer = coin === 0 ? p1Uid : p2Uid;
+
   const makePlayerState = (uid: string): PlayerGameState => {
-    const deckDefs = shuffle(buildStandardDeck());
-    const deck = deckDefs.map(defId => makeInstance(defId, uid));
+    let deckDefs: string[];
+    [deckDefs, rng] = shuffleWith(rng, buildStandardDeck());
+    const deck = deckDefs.map(defId => makeInstance(defId, uid, `c${nextId++}`));
     const hand = deck.splice(0, STARTING_HAND_SIZE);
     // ancient starts as null — each player must choose their own before the game begins
     return {
@@ -240,21 +446,21 @@ export function createInitialGameState(roomId: string, p1Uid: string, p2Uid: str
     };
   };
 
-  // Randomly determine who goes first
-  const firstPlayer = Math.random() < 0.5 ? p1Uid : p2Uid;
+  const p1State = makePlayerState(p1Uid);
+  const p2State = makePlayerState(p2Uid);
 
-  return {
+  const state: GameState = {
     id: roomId,
     player1: p1Uid,
     player2: p2Uid,
     currentTurn: firstPlayer,
     phase: 'replenish',
     combatStep: 'none',
-    p1State: makePlayerState(p1Uid),
-    p2State: makePlayerState(p2Uid),
+    p1State,
+    p2State,
     stack: [],
     log: ['Game started!'],
-    startedAt: Date.now(),
+    startedAt,
     turnNumber: 1,
     p1LandscapesThisTurn: 0,
     p2LandscapesThisTurn: 0,
@@ -271,7 +477,11 @@ export function createInitialGameState(roomId: string, p1Uid: string, p2Uid: str
     p2Rank,
     stackHistoryPlays: [],
     seq: 0,
+    rng,
+    nextId,
   };
+  if (!opts.cfg) return state;
+  return { ...state, cfg: { ...opts.cfg, timers: { ...opts.cfg.timers } } };
 }
 
 export function getPlayerState(state: GameState, uid: string): PlayerGameState {
@@ -294,8 +504,9 @@ function addLog(state: GameState, msg: string): GameState {
 export function selectAncient(state: GameState, uid: string, ancientDefId: string): GameState {
   const ps = getPlayerState(state, uid);
   // Always create a fresh ancient instance (exhausted: false) so players can use it
-  const ancient = makeInstance(ancientDefId, uid);
-  return setPlayerState(state, uid, { ...ps, ancient });
+  const [[id], next] = takeIds(state, 1);
+  const ancient = makeInstance(ancientDefId, uid, id);
+  return setPlayerState(next, uid, { ...ps, ancient });
 }
 
 export function advancePhase(state: GameState, uid: string): GameState {
@@ -356,8 +567,7 @@ export function advancePhase(state: GameState, uid: string): GameState {
         return { ...state, pendingDamageChoice: true };
       }
 
-      const afterDmg = resolveCombat(state);
-      return resetPriority({ ...afterDmg, combatStep: 'none', phase: 'play2' }, uid);
+      return afterCombatDamage(resolveCombat(state), uid);
     }
   }
 
@@ -371,7 +581,11 @@ export function advancePhase(state: GameState, uid: string): GameState {
       // incorrectly skipping combat when beings were just played but haven't yet resolved
       // from the stack. Returning early from this block is safe because the code below
       // only initialises non-combat phase transitions (replenish / draw).
-      const resolved = state.stack.length > 0 ? resolveEntireStack(state) : state;
+      const resolution = state.stack.length > 0 ? resolveStack(state) : { state, stopped: false };
+      // A zero or a completed win during the resolution stops it, and the phase stays
+      // where it is (E3).
+      if (resolution.stopped) return resolution.state;
+      const resolved = resolution.state;
       const ps = getPlayerState(resolved, uid);
       const eligibleAttackers = ps.battlefield.filter(c => {
         const def = CARD_DEFS[c.defId];
@@ -495,8 +709,10 @@ export function playCard(state: GameState, uid: string, cardInstanceId: string, 
     ps = { ...ps, hand, battlefield, limbo };
     next = setPlayerState(next, uid, ps);
 
+    const [[entryId], withId] = takeIds(next, 1);
+    next = withId;
     const entry: StackEntry = {
-      id: makeId(),
+      id: entryId,
       cardInstanceId: card.id,
       cardDefId: card.defId,
       playerId: uid
@@ -530,8 +746,10 @@ export function playCard(state: GameState, uid: string, cardInstanceId: string, 
     ps = { ...ps, hand, willPower: ps.willPower - cost, limbo };
     next = setPlayerState(next, uid, ps);
 
+    const [[entryId], withId] = takeIds(next, 1);
+    next = withId;
     const entry: StackEntry = {
-      id: makeId(),
+      id: entryId,
       cardInstanceId: card.id,
       cardDefId: card.defId,
       playerId: uid,
@@ -541,7 +759,9 @@ export function playCard(state: GameState, uid: string, cardInstanceId: string, 
     next = {
       ...next,
       stack: nextStack,
-      priorityPlayer: oppUid,
+      // In a final-blow window nobody responds to a blow: priority comes back to the
+      // striker after every card, its own and the opponent's answer (zero-WP plan E6).
+      priorityPlayer: finalBlowStriker(state) ?? oppUid,
       stackPassedOnce: false,
       stackPassPriority: makeStackPassPriority(nextStack),
     };
@@ -559,16 +779,28 @@ export function playCard(state: GameState, uid: string, cardInstanceId: string, 
   return state;
 }
 
-export function resolveTopOfStack(state: GameState): GameState {
-  if (state.stack.length === 0) return state;
+/**
+ * A state, and the players the step that made it dealt damage to (zero-WP plan E1):
+ * more than 0 damage to their WP, even if they were already at 0. The win check needs
+ * it; it is passed along as a value and never stored, so nothing new reaches the state.
+ */
+interface Struck {
+  state: GameState;
+  hit: string[];
+}
+
+/** Resolves the top entry of the stack, with no win check. */
+function resolveTop(state: GameState): Struck {
+  if (state.stack.length === 0) return { state, hit: [] };
 
   const stack = [...state.stack];
   const top = stack.pop()!;
   let next = { ...state, stack };
+  let hit: string[] = [];
 
   const def = CARD_DEFS[top.cardDefId];
   if (!def) {
-    return { ...next, priorityPlayer: next.currentTurn };
+    return { state: { ...next, priorityPlayer: next.currentTurn }, hit };
   }
 
   const ownerPs = getPlayerState(next, top.playerId);
@@ -589,25 +821,91 @@ export function resolveTopOfStack(state: GameState): GameState {
       const yard = [...ownerPs.yard, card];
       next = setPlayerState(next, top.playerId, { ...getPlayerState(next, top.playerId), limbo, yard });
     }
-    next = resolveSpellEffect(next, top.playerId, top.cardDefId, top.target);
+    ({ state: next, hit } = resolveSpellEffect(next, top.playerId, top.cardDefId, top.target));
     next = addLog(next, `${def.name} resolved.`);
   }
 
-  next = { ...next, priorityPlayer: next.currentTurn };
-  return checkWinConditions(next);
+  return { state: { ...next, priorityPlayer: next.currentTurn }, hit };
 }
 
-export function resolveEntireStack(state: GameState): GameState {
+/** Resolves the top entry of the stack, then runs the win check. */
+export function resolveTopOfStack(state: GameState): GameState {
+  if (state.stack.length === 0) return state;
+  const { state: next, hit } = resolveTop(state);
+  return checkWinConditions(next, hit);
+}
+
+/** A resolved stack; `stopped` when the game must stay where the resolution left it (zero-WP plan E3). */
+interface Resolution {
+  state: GameState;
+  /**
+   * The caller must not move the phase or the turn on. Either the resolution stopped
+   * where it was, because the zero rule acted (a final-blow window opened, or a player at
+   * zero lost) or a win was completed (C3) and the game is over; or a window's stack
+   * resolved and the window was decided.
+   */
+  stopped: boolean;
+}
+
+/**
+ * Resolves the whole stack, last in first out, then the stack rituals of its history
+ * and STACK WAR.
+ *
+ * Stop at the first zero, or at a completed win (zero-WP plan E3: "a window opens or a
+ * winner is set"). The win check runs after every entry, the last one included, as
+ * before the 0 WP rules. Damage counts at once. Once the last entry has left the stack
+ * empty, a player who paid its last WP and is still below 1 hits zero too (Q1 = A),
+ * before any stack ritual. When a player hits zero, the win check empties the rest of
+ * the stack into the yards and opens that player's final-blow window or ends the game.
+ * Everything after it is skipped: the remaining entries (none are left), the stack
+ * rituals, STACK WAR, the history clear (the last-card rule needs the history) and the
+ * priority reset (a window keeps the striker's priority). After the entries, only the
+ * Double Cancel Spike ritual's +2 can still bring a player to zero: one that was at 1 or
+ * more until then. That zero is checked after the rituals and skips STACK WAR, the
+ * history clear and the priority reset in the same way.
+ *
+ * A completed win (C3: Grow's tenth landscape) skips the same steps: the entries under
+ * the Grow, the stack rituals, STACK WAR, the history clear and the priority reset.
+ * Nothing is emptied: the cards under the win stay on the stack, and in limbo,
+ * unresolved, as a win completed off the stack (a landscape play, the fifth Field of
+ * Imagination use) leaves them. No stack ritual can complete a win (none puts a
+ * landscape on the battlefield or uses Field of Imagination); the check after the
+ * rituals stops on one all the same.
+ *
+ * Either way the resolution reports `stopped`, and endTurn and advancePhase into combat
+ * leave the turn and the phase where they are.
+ *
+ * Inside an open window the stack resolves in full with no zero checks (4.0 step 1), and
+ * then the window is decided (decideFinalBlow), with no stack rituals and no STACK WAR.
+ */
+function resolveStack(state: GameState): Resolution {
+  if (finalBlowStriker(state)) {
+    let next = state;
+    while (next.stack.length > 0) next = resolveTop(next).state;
+    return { state: decideFinalBlow(next), stopped: true };
+  }
+
   const historySnapshot = [...state.stackHistoryPlays];
   const stackWarPlayer = state.stackWarPlayer;
+  // The zero rule acted, or the check set a winner this resolution had not started with.
+  const stops = (judged: Judged) => judged.zero || (!!judged.state.winner && !state.winner);
 
   let next = state;
   while (next.stack.length > 0) {
-    next = resolveTopOfStack(next);
+    const top = resolveTop(next);
+    // The hits count at once; the stack's being empty counts once the last entry is gone.
+    const judged = judge(top.state, top.hit, true);
+    next = judged.state;
+    if (stops(judged)) return { state: next, stopped: true };
   }
 
   // Check stack rituals using the history from before resolution
-  next = checkStackRituals(next, historySnapshot);
+  const rituals = stackRituals(next, historySnapshot);
+  // Nobody was below 1 after the last entry and nobody had won, or the resolution would
+  // have stopped there: only the Double Cancel Spike's hit can make a zero now.
+  const judged = judge(rituals.state, rituals.hit, true);
+  next = judged.state;
+  if (stops(judged)) return { state: next, stopped: true };
 
   // STACK WAR: if stack had >4 cards, last player who played draws a card
   if (stackWarPlayer) {
@@ -621,21 +919,31 @@ export function resolveEntireStack(state: GameState): GameState {
   // The stack is gone, so the window that was open over it is gone too and
   // priority returns to the turn player.
   next = { ...next, stackHistoryPlays: [], stackWarPlayer: undefined };
-  return resetPriority(next, next.currentTurn);
+  return { state: resetPriority(next, next.currentTurn), stopped: false };
 }
 
-function resolveSpellEffect(state: GameState, uid: string, spellDefId: string, target?: string): GameState {
+export function resolveEntireStack(state: GameState): GameState {
+  return resolveStack(state).state;
+}
+
+function resolveSpellEffect(state: GameState, uid: string, spellDefId: string, target?: string): Struck {
   const def = CARD_DEFS[spellDefId];
-  if (!def) return state;
+  if (!def) return { state, hit: [] };
 
   let next = state;
+  const hit: string[] = [];
   const ps = getPlayerState(state, uid);
+  const damageTo = (targetId: string | undefined, damage: number): void => {
+    const struck = dealDamageToTarget(next, uid, targetId, damage);
+    next = struck.state;
+    hit.push(...struck.hit);
+  };
 
   if (def.spellType === 'ignite') {
     // Apply any ignite boost from rituals
     const boost = ps.igniteBoost ?? 0;
     const damage = 2 + boost;
-    next = dealDamageToTarget(next, uid, target, damage);
+    damageTo(target, damage);
     // Reset the boost after use
     if (boost > 0) {
       const psAfter = getPlayerState(next, uid);
@@ -657,14 +965,14 @@ function resolveSpellEffect(state: GameState, uid: string, spellDefId: string, t
       // AoE: deal spike damage to all beings in the group except the target being
       for (const c of tripleGroup) {
         if (c.id !== target) {
-          next = dealDamageToTarget(next, uid, c.id, 4);
+          damageTo(c.id, 4);
         }
       }
       next = addLog(next, `Spike AoE ritual: hit all ${CARD_DEFS[tripleGroup[0].defId]?.name ?? 'beings'} except one!`);
     } else {
-      next = dealDamageToTarget(next, uid, target, 4);
+      damageTo(target, 4);
     }
-    // Apply boost (from cancel/cancel/spike stack ritual) if flagged in log (handled in checkStackRituals)
+    // Apply boost (from cancel/cancel/spike stack ritual) if flagged in log (handled in stackRituals)
   } else if (def.spellType === 'cancel') {
     // Check 5+ yard ritual: exile opponent's yard instead of countering
     if (ps.yard.length >= 5 && next.stack.length > 0) {
@@ -713,13 +1021,29 @@ function resolveSpellEffect(state: GameState, uid: string, spellDefId: string, t
       const lscape = { ...deck.splice(landscapeIdx, 1)[0], exhausted: true };
       const battlefield = [...psGrow.battlefield, lscape];
       next = setPlayerState(next, uid, { ...psGrow, deck, battlefield, needsNewAncient: true });
-      next = checkWinConditions(next);
+      // A completed win (C3) is decided here, before "Grow resolved." is logged. Zeros
+      // wait for the caller's check: the stack, or the Study, has not finished yet.
+      next = judge(next, [], false).state;
     }
   }
-  return next;
+  return { state: next, hit };
 }
 
-function dealDamageToTarget(state: GameState, uid: string, target: string | undefined, damage: number): GameState {
+/**
+ * Damage to `target` from `uid`'s spell or Ancient: the opponent, or a being on either
+ * battlefield. `hit` names the opponent when it took more than 0 damage (E1).
+ */
+function dealDamageToTarget(state: GameState, uid: string, target: string | undefined, damage: number): Struck {
+  return { state: applyDamage(state, uid, target, damage), hit: playerHit(state, uid, target, damage) };
+}
+
+/** The players dealDamageToTarget damages: the opponent, when aimed at and dealt more than 0. */
+function playerHit(state: GameState, uid: string, target: string | undefined, damage: number): string[] {
+  const oppUid = opponentOf(state, uid);
+  return damage > 0 && (target === 'opponent' || target === oppUid) ? [oppUid] : [];
+}
+
+function applyDamage(state: GameState, uid: string, target: string | undefined, damage: number): GameState {
   if (!target) return state;
   const oppUid = state.player1 === uid ? state.player2 : state.player1;
   if (target === 'opponent' || target === oppUid) {
@@ -867,8 +1191,8 @@ function resolveCombat(state: GameState, mode: 'additive' | 'multiplicative' = '
   }
 
   // Apply unblocked damage using the chosen mode
+  let unblockedDamage = 0;
   if (unblockedPowers.length > 0) {
-    let unblockedDamage: number;
     if (mode === 'multiplicative') {
       unblockedDamage = unblockedPowers.reduce((acc, p) => acc * p, 1);
     } else {
@@ -899,7 +1223,16 @@ function resolveCombat(state: GameState, mode: 'additive' | 'multiplicative' = '
     willPower: defWP,
     blockers: {}
   });
-  return checkWinConditions(addLog(next, 'Combat resolved.'));
+  return checkWinConditions(addLog(next, 'Combat resolved.'), unblockedDamage > 0 ? [defenderUid] : []);
+}
+
+/**
+ * After combat damage, combat is over: play2, with priority back to the attacker. A
+ * final-blow window that the damage opened keeps its striker's priority (zero-WP plan E4).
+ */
+function afterCombatDamage(afterDmg: GameState, uid: string): GameState {
+  const moved: GameState = { ...afterDmg, combatStep: 'none', phase: 'play2' };
+  return finalBlowStriker(afterDmg) ? moved : resetPriority(moved, uid);
 }
 
 // Resolve the pending damage mode choice made by the attacking player at the start of damage
@@ -909,10 +1242,7 @@ export function chooseCombatDamageMode(state: GameState, uid: string, mode: 'add
 
   const withLog = addLog(state, `${uid} chose ${mode} unblocked damage.`);
   const afterDmg = resolveCombat(withLog, mode);
-  return resetPriority(
-    { ...afterDmg, combatStep: 'none', phase: 'play2', pendingDamageChoice: undefined },
-    uid
-  );
+  return afterCombatDamage({ ...afterDmg, pendingDamageChoice: undefined }, uid);
 }
 
 export function sacrificeLandscape(state: GameState, uid: string, cardId: string): GameState {
@@ -939,6 +1269,7 @@ export function useAncient(state: GameState, uid: string, target?: string): Game
 
   const ancientDef = CARD_DEFS[ps.ancient.defId];
   if (!ancientDef) return state;
+  if (ancientDef.id === 'field_of_imagination' && !mayUseFifthImagination(state, uid)) return state;
 
   const oppUid = state.player1 === uid ? state.player2 : state.player1;
 
@@ -946,11 +1277,14 @@ export function useAncient(state: GameState, uid: string, target?: string): Game
     ...ps,
     ancient: { ...ps.ancient, exhausted: true }
   });
+  let hit: string[] = [];
 
   switch (ancientDef.id) {
     case 'nest_of_swarm': {
-      const t1 = makeInstance('insect', uid);
-      const t2 = makeInstance('insect', uid);
+      const [[id1, id2], withIds] = takeIds(next, 2);
+      next = withIds;
+      const t1 = makeInstance('insect', uid, id1);
+      const t2 = makeInstance('insect', uid, id2);
       const psCur = getPlayerState(next, uid);
       next = setPlayerState(next, uid, {
         ...psCur,
@@ -963,7 +1297,7 @@ export function useAncient(state: GameState, uid: string, target?: string): Game
       break;
     }
     case 'smoldering_volcano': {
-      next = dealDamageToTarget(next, uid, target, 3);
+      ({ state: next, hit } = dealDamageToTarget(next, uid, target, 3));
       break;
     }
     case 'cavern_of_the_see': {
@@ -973,8 +1307,8 @@ export function useAncient(state: GameState, uid: string, target?: string): Game
         if (idx !== -1) {
           const newHand = [...oppPs.hand];
           const recycled = newHand.splice(idx, 1)[0];
-          const newDeck = shuffle([...oppPs.deck, recycled]);
-          next = setPlayerState(next, oppUid, { ...oppPs, hand: newHand, deck: newDeck });
+          const [newDeck, shuffled] = takeShuffle(next, [...oppPs.deck, recycled]);
+          next = setPlayerState(shuffled, oppUid, { ...oppPs, hand: newHand, deck: newDeck });
           next = addLog(next, `${uid} used Cavern of the See — opponent recycled a card.`);
         }
       } else {
@@ -985,8 +1319,8 @@ export function useAncient(state: GameState, uid: string, target?: string): Game
     case 'field_of_imagination': {
       const psCur = getPlayerState(next, uid);
       const handSize = psCur.hand.length;
-      const newDeck = shuffle([...psCur.deck, ...psCur.hand]);
-      next = setPlayerState(next, uid, { ...psCur, hand: [], deck: newDeck });
+      const [newDeck, shuffled] = takeShuffle(next, [...psCur.deck, ...psCur.hand]);
+      next = setPlayerState(shuffled, uid, { ...psCur, hand: [], deck: newDeck });
       next = drawCards(next, uid, handSize);
       const isP1 = state.player1 === uid;
       next = isP1
@@ -998,7 +1332,16 @@ export function useAncient(state: GameState, uid: string, target?: string): Game
 
   next = addLog(next, `${uid} used Ancient: ${ancientDef.name}.`);
   next = { ...next, priorityPlayer: oppUid };
-  return checkWinConditions(next);
+  return checkWinConditions(next, hit);
+}
+
+/**
+ * The use of Field of Imagination that would complete Imagination (the fifth) needs at
+ * least 1 WP (owner, 3 Dec 2026; zero-WP plan E8). The other uses need none.
+ */
+export function mayUseFifthImagination(state: GameState, uid: string): boolean {
+  const uses = state.player1 === uid ? state.p1FieldOfImaginationSacCount : state.p2FieldOfImaginationSacCount;
+  return uses + 1 < WIN_CONDITION_FOI_SAC || getPlayerState(state, uid).willPower >= 1;
 }
 
 function endTurn(state: GameState): GameState {
@@ -1006,9 +1349,12 @@ function endTurn(state: GameState): GameState {
   const nextUid = state.player1 === uid ? state.player2 : state.player1;
 
   // Resolve any pending stack items before ending the turn so beings enter the battlefield
-  let working = state.stack.length > 0 ? resolveEntireStack(state) : state;
+  const resolution = state.stack.length > 0 ? resolveStack(state) : { state, stopped: false };
+  // A zero or a completed win during the resolution stops it, and the turn stays with
+  // this player (E3).
+  if (resolution.stopped) return resolution.state;
 
-  let next = working;
+  let next = resolution.state;
 
   const isP1Next = state.player1 === nextUid;
   const newTurnCount = isP1Next
@@ -1062,37 +1408,181 @@ function endTurn(state: GameState): GameState {
   return next;
 }
 
-function checkWinConditions(state: GameState): GameState {
-  // FINAL BLOW: both players at 0 WP simultaneously — last stack card player wins
-  if (state.p1State.willPower <= 0 && state.p2State.willPower <= 0) {
-    const lastPlayer = state.stackHistoryPlays.length > 0
-      ? state.stackHistoryPlays[state.stackHistoryPlays.length - 1].playerId
-      : state.currentTurn;
-    const msg = `⚡ FINAL BLOW: Both players at 0 WP! ${lastPlayer} wins!`;
-    return addLog({ ...state, winner: lastPlayer }, msg);
+/** The player who put the last card on the stack in this round of plays, else the turn player. */
+function lastStackPlayer(state: GameState): string {
+  return state.stackHistoryPlays.length > 0
+    ? state.stackHistoryPlays[state.stackHistoryPlays.length - 1].playerId
+    : state.currentTurn;
+}
+
+/**
+ * The win check after a step of play (zero-WP plan 4.0). `hit` names the players the
+ * step dealt damage to (E1). See judge.
+ */
+function checkWinConditions(state: GameState, hit: readonly string[] = []): GameState {
+  return judge(state, hit, true).state;
+}
+
+/** A checked state; `zero` when the zero rule acted: it emptied the stack and opened a window or ended the game. */
+interface Judged {
+  state: GameState;
+  zero: boolean;
+}
+
+/**
+ * The win check (the owner's 0 WP rules, Thu 3 Dec 2026; zero-WP plan 4.0, Q1 = A).
+ *
+ * A player hits zero now when they are below 1 WP and either this step damaged them
+ * (`hit`; even if they were already at 0), or the stack is empty. Paying your last WP
+ * is not hitting zero: the payer is judged once the stack has resolved, when its last
+ * entry leaves it empty (before any stack ritual), or at once for a payment that does
+ * not use the stack (Evolve). `settled` is false only inside a step that has not
+ * finished (Grow's own check, which decides a completed win at once): the empty stack
+ * then does not count yet, and zeros wait for the check that ends the step, which
+ * knows whom the step hit.
+ *
+ * In order:
+ * 1. A winner exists, or a final-blow window is open: nothing changes (a window is
+ *    decided at its end, by decideFinalBlow).
+ * 2. Both players below 1 (completed wins do not count): if nobody hit zero now, wait.
+ *    Otherwise FINAL BLOW: the stack is emptied and priority switches to the player who
+ *    did not put the last card on the stack (lastStackPlayer). That player gets a window
+ *    if it can strike; otherwise the last card's player wins.
+ * 3. Completed wins, unchanged (rule C3): ten landscapes, then Imagination, checked for
+ *    both players; a tie goes to the last card.
+ * 4. One player hit zero now: the stack is emptied, and that player gets a window if it
+ *    can strike (canFinalBlow); otherwise the other player wins.
+ *
+ * A decision sets `winner` and `endReason` together, as decideFinalBlow does: 'finalBlow'
+ * (step 2), 'landscapes' or 'imagination' (step 3), 'life' (step 4). Every decision stops
+ * the resolution it happens in (see resolveStack), and a completed win leaves the cards
+ * under it on the stack. With the reason recorded here, a payer left at 0 WP over those
+ * cards cannot turn the win into another reason, as the reducer's engineEndReason, which
+ * reads the final WP, would.
+ */
+function judge(state: GameState, hit: readonly string[], settled: boolean): Judged {
+  if (state.winner || finalBlowStriker(state)) return { state, zero: false };
+  const below = (uid: string) => getPlayerState(state, uid).willPower < 1;
+  const stackEmpty = settled && state.stack.length === 0;
+  const hitZero = (uid: string) => below(uid) && (stackEmpty || hit.includes(uid));
+  const players = [state.player1, state.player2];
+
+  if (players.every(below)) {
+    if (!players.some(hitZero)) return { state, zero: false };
+    const last = lastStackPlayer(state);
+    const holder = opponentOf(state, last);
+    const emptied = emptyStack(state, 'Both players');
+    if (canFinalBlow(emptied, holder)) return { state: openFinalBlow(emptied, holder, true), zero: true };
+    const ended: GameState = { ...emptied, winner: last, endReason: 'finalBlow' };
+    return { state: addLog(ended, `⚡ FINAL BLOW: Both players at 0 WP! ${last} wins!`), zero: true };
   }
 
-  const checkPlayer = (uid: string, ps: PlayerGameState): string | undefined => {
-    const landscapes = ps.battlefield.filter(c => CARD_DEFS[c.defId]?.type === 'landscape').length;
-    if (landscapes >= WIN_CONDITION_LANDSCAPES) return uid;
+  const completed = completedWin(state);
+  if (completed) {
+    const ended: GameState = { ...state, winner: completed.winner, endReason: completed.why };
+    return { state: addLog(ended, `${completed.winner} WINS!`), zero: false };
+  }
 
-    const opp = getOpponentState(state, uid);
-    if (opp.willPower <= 0) return uid;
+  const zeroUid = players.find(hitZero);
+  if (zeroUid === undefined) return { state, zero: false };
+  const emptied = emptyStack(state, zeroUid);
+  if (canFinalBlow(emptied, zeroUid)) return { state: openFinalBlow(emptied, zeroUid, false), zero: true };
+  const winner = opponentOf(state, zeroUid);
+  return { state: addLog({ ...emptied, winner, endReason: 'life' }, `${winner} WINS!`), zero: true };
+}
 
-    const isP1 = state.player1 === uid;
-    const foiCount = isP1 ? state.p1FieldOfImaginationSacCount : state.p2FieldOfImaginationSacCount;
-    if (foiCount >= WIN_CONDITION_FOI_SAC) return uid;
+/**
+ * The seat never decides (rule C3, owner, 3 Dec 2026): a completed win beats being at
+ * 0 WP. Ten landscapes, then Imagination, each checked for both players; two players who
+ * complete the same one at once are split by FINAL BLOW's rule. Returns the winner and the
+ * win it completed (its end reason).
+ */
+function completedWin(state: GameState): { winner: string; why: 'landscapes' | 'imagination' } | undefined {
+  const landscapeWin = (ps: PlayerGameState) =>
+    ps.battlefield.filter(c => CARD_DEFS[c.defId]?.type === 'landscape').length >= WIN_CONDITION_LANDSCAPES;
+  const completedWins: Array<[boolean, boolean, 'landscapes' | 'imagination']> = [
+    [landscapeWin(state.p1State), landscapeWin(state.p2State), 'landscapes'],
+    [state.p1FieldOfImaginationSacCount >= WIN_CONDITION_FOI_SAC, state.p2FieldOfImaginationSacCount >= WIN_CONDITION_FOI_SAC, 'imagination'],
+  ];
+  for (const [byP1, byP2, why] of completedWins) {
+    if (byP1 && byP2) return { winner: lastStackPlayer(state), why };
+    if (byP1) return { winner: state.player1, why };
+    if (byP2) return { winner: state.player2, why };
+  }
+  return undefined;
+}
 
-    return undefined;
+/**
+ * "The stack is emptied" (zero-WP plan E2): every card still on it goes from limbo to
+ * its owner's yard without resolving, top first, as Cancel moves a countered card. WP
+ * already paid is not refunded. STACK WAR, the pass window and any held ritual target go
+ * with it. The history stays: the last-card rule reads it. `who` hit zero, for the log
+ * line, which is written only when there were cards to empty.
+ */
+function emptyStack(state: GameState, who: string): GameState {
+  const entries = state.stack;
+  let next = state;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i];
+    const ps = getPlayerState(next, entry.playerId);
+    const idx = ps.limbo.findIndex(c => c.id === entry.cardInstanceId);
+    if (idx === -1) continue;
+    const limbo = [...ps.limbo];
+    const card = limbo.splice(idx, 1)[0];
+    next = setPlayerState(next, entry.playerId, { ...ps, limbo, yard: [...ps.yard, card] });
+  }
+  next = {
+    ...next,
+    stack: [],
+    stackWarPlayer: undefined,
+    stackPassedOnce: false,
+    stackPassPriority: undefined,
+    pendingRitualTarget: undefined,
   };
+  const n = entries.length;
+  return n > 0 ? addLog(next, `⚡ ${who} hit 0 WP: the stack is emptied (${n} card${n === 1 ? '' : 's'} to the yard).`) : next;
+}
 
-  const winner = checkPlayer(state.player1, state.p1State)
-    ?? checkPlayer(state.player2, state.p2State);
+/**
+ * Opens `striker`'s final-blow window (zero-WP plan E4): `both` when its opponent is
+ * below 1 too. The striker gets priority with a fresh pass window. A pending combat
+ * damage choice is dropped: the window always ends the game, and passPriority would
+ * otherwise refuse the decline on the empty stack.
+ */
+function openFinalBlow(state: GameState, striker: string, both: boolean): GameState {
+  const opened: GameState = {
+    ...state,
+    finalBlow: { uid: striker, both },
+    ...(state.pendingDamageChoice !== undefined ? { pendingDamageChoice: undefined } : {}),
+  };
+  return beginPriorityWindow(addLog(opened, `⚡ ${striker} is at 0 WP and may strike a final blow.`), striker);
+}
 
-  if (winner) {
-    return addLog({ ...state, winner }, `${winner} WINS!`);
+/**
+ * Decides an open final-blow window (zero-WP plan 4.0, E7): on the striker's decline
+ * (passPriority on the window's empty stack), or once the window's stack has resolved.
+ *
+ * - The striker's opponent is at 1 WP or more, and was not below 1 when the window opened
+ *   (`both` false): the opponent wins ('life', "X WINS!").
+ * - Otherwise the player who put the last card on the stack wins ('finalBlow', a line
+ *   starting "⚡ FINAL BLOW:"), whatever WP that opponent has gained since.
+ *
+ * The striker's own WP never counts. Sets `winner` and `endReason` and closes the
+ * window. Returns `state` unchanged when no window is open or the game is over.
+ */
+export function decideFinalBlow(state: GameState): GameState {
+  const striker = finalBlowStriker(state);
+  if (!striker || state.winner) return state;
+  const opponent = opponentOf(state, striker);
+  const closed: GameState = { ...state, finalBlow: undefined, stackWarPlayer: undefined };
+  if (state.finalBlow?.both !== true && getPlayerState(state, opponent).willPower >= 1) {
+    return addLog({ ...closed, winner: opponent, endReason: 'life' }, `${opponent} WINS!`);
   }
-  return state;
+  const winner = lastStackPlayer(state);
+  const line = state.stackHistoryPlays.length > 0
+    ? `⚡ FINAL BLOW: ${winner} put the last card on the stack and wins!`
+    : `⚡ FINAL BLOW: ${winner} wins!`;
+  return addLog({ ...closed, winner, endReason: 'finalBlow' }, line);
 }
 
 export function sacrificeAncient(state: GameState, uid: string): GameState {
@@ -1150,7 +1640,12 @@ export function removeFromRitualZone(state: GameState, uid: string, cardId: stri
   const battlefield = [...ps.battlefield, { ...card, exhausted: false }];
   let next = setPlayerState(state, uid, { ...ps, battlefield, ritualZone });
   next = addLog(next, `${uid} returned a Landscape from the Ritual Zone to the battlefield.`);
-  return next;
+  // A tenth landscape back on the battlefield wins at once (rule C4, owner, 3 Dec 2026).
+  // Only that return runs the win check (zero-WP plan E9): any other return is not a
+  // "check now" move for a player whose opponent paid their last WP.
+  const isLandscape = (c: CardInstance) => CARD_DEFS[c.defId]?.type === 'landscape';
+  if (!isLandscape(card) || battlefield.filter(isLandscape).length < WIN_CONDITION_LANDSCAPES) return next;
+  return checkWinConditions(next);
 }
 
 // ─── Ritual Sequence Definitions ────────────────────────────────────────────
@@ -1323,11 +1818,12 @@ export function resolveRitualTarget(state: GameState, uid: string, target: strin
   if (!ritual || ritual.uid !== uid) return state;
 
   let next: GameState = { ...state, pendingRitualTarget: undefined };
+  let hit: string[] = [];
 
   if (ritual.ritualName === 'Ignite Surge' || ritual.ritualName === 'Primal Ignite') {
     const boost = ritual.igniteBoost ?? 1;
     const damage = 2 + boost;
-    next = dealDamageToTarget(next, uid, target, damage);
+    ({ state: next, hit } = dealDamageToTarget(next, uid, target, damage));
     next = addLog(next, `${uid} Ritual Ignite deals ${damage} damage to target!`);
   } else if (ritual.ritualName === 'Flock Control') {
     const oppUid = state.player1 === uid ? state.player2 : state.player1;
@@ -1344,7 +1840,7 @@ export function resolveRitualTarget(state: GameState, uid: string, target: strin
       next = addLog(next, `${uid} gained control of ${CARD_DEFS[card.defId]?.name ?? 'being'} and drew a card!`);
     }
   }
-  return checkWinConditions(next);
+  return checkWinConditions(next, hit);
 }
 
 // ─── Stack Ritual Detection ──────────────────────────────────────────────────
@@ -1427,14 +1923,19 @@ function findStackRitual(
   return null;
 }
 
-function checkStackRituals(
+/**
+ * The stack ritual the resolved stack's history completes, if any. Returns the players
+ * its damage hit (the Double Cancel Spike's +2); resolveStack runs the win check.
+ */
+function stackRituals(
   state: GameState,
   history: Array<{ defId: string; playerId: string }>
-): GameState {
+): Struck {
   const ritual = findStackRitual(history);
-  if (!ritual) return state;
+  if (!ritual) return { state, hit: [] };
 
   let next = state;
+  const hit: string[] = [];
   const p1 = state.player1;
   const p2 = state.player2;
 
@@ -1448,6 +1949,7 @@ function checkStackRituals(
         const spikeOpp = spikeCaster === p1 ? p2 : p1;
         const oppPs = getPlayerState(next, spikeOpp);
         next = setPlayerState(next, spikeOpp, { ...oppPs, willPower: Math.max(0, oppPs.willPower - 2) });
+        hit.push(spikeOpp);
         const msg = '⚡ DOUBLE CANCEL SPIKE: Spike deals +2 bonus damage!';
         next = addLog(next, msg);
         next = { ...next, pendingRitualPopup: msg };
@@ -1459,7 +1961,9 @@ function checkStackRituals(
       const growPlays = history.filter(e => CARD_DEFS[e.defId]?.spellType === 'grow');
       if (growPlays.length > 0) {
         const growCaster = growPlays[growPlays.length - 1].playerId;
-        const token = makeInstance('merfolk', growCaster);
+        const [[tokenId], withId] = takeIds(next, 1);
+        next = withId;
+        const token = makeInstance('merfolk', growCaster, tokenId);
         const casterPs = getPlayerState(next, growCaster);
         next = setPlayerState(next, growCaster, { ...casterPs, battlefield: [...casterPs.battlefield, token] });
         const msg = '⭐ POWER SUMMON: A Merfolk token enters the battlefield!';
@@ -1494,7 +1998,9 @@ function checkStackRituals(
       const ignitePlays = history.filter(e => CARD_DEFS[e.defId]?.spellType === 'ignite');
       if (ignitePlays.length > 0) {
         const igniteCaster = ignitePlays[ignitePlays.length - 1].playerId;
-        const token = makeInstance('flyer_token', igniteCaster);
+        const [[tokenId], withId] = takeIds(next, 1);
+        next = withId;
+        const token = makeInstance('flyer_token', igniteCaster, tokenId);
         const casterPs = getPlayerState(next, igniteCaster);
         next = setPlayerState(next, igniteCaster, { ...casterPs, battlefield: [...casterPs.battlefield, token] });
         const msg = '⚡ STORM FLYER: A 3/1 flyer token enters the battlefield!';
@@ -1525,7 +2031,7 @@ function checkStackRituals(
     }
   }
 
-  return checkWinConditions(next);
+  return { state: next, hit };
 }
 
 // ─── Global Ritual Actions ───────────────────────────────────────────────────
@@ -1608,12 +2114,14 @@ export function study(
   });
 
   // Resolve the spell effect
-  next = resolveSpellEffect(next, uid, yardSpell.defId, target);
+  const effect = resolveSpellEffect(next, uid, yardSpell.defId, target);
+  next = effect.state;
 
   const msg = `📚 STUDY: ${spellDef.name} cast from yard! ${uid} takes ${damage} WP damage (spell exiled).`;
   next = addLog(next, msg);
   next = { ...next, pendingRitualPopup: msg };
-  return checkWinConditions(next);
+  // The damage Study deals its own caster counts as a hit, like the spell's (E1).
+  return checkWinConditions(next, [...(damage > 0 ? [uid] : []), ...effect.hit]);
 }
 
 // EVOLVE: spend WP ≤ landscape count, transform one landscape into a WP/WP-2 being
@@ -1633,15 +2141,18 @@ export function evolve(
   if (CARD_DEFS[ps.battlefield[lIdx].defId]?.type !== 'landscape') return state;
 
   const evolvedDefId = `evolved_${wpToSpend}`;
-  const evolvedCard = makeInstance(evolvedDefId, uid);
-  evolvedCard.exhausted = true;
-  evolvedCard.summonedThisTurn = true;
+  const [[evolvedId], withId] = takeIds(state, 1);
+  const evolvedCard: CardInstance = {
+    ...makeInstance(evolvedDefId, uid, evolvedId),
+    exhausted: true,
+    summonedThisTurn: true,
+  };
 
   const battlefield = [...ps.battlefield];
   battlefield.splice(lIdx, 1, evolvedCard);
   const t = Math.max(1, wpToSpend - 2);
 
-  let next = setPlayerState(state, uid, {
+  let next = setPlayerState(withId, uid, {
     ...ps, battlefield, willPower: ps.willPower - wpToSpend
   });
   const msg = `🌀 EVOLVE: Landscape transformed into ${wpToSpend}/${t} being! Spent ${wpToSpend} WP.`;

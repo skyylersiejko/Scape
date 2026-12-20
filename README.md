@@ -32,6 +32,8 @@ If `CI` is set (for example in GitHub Actions), run `env -u CI npm run build:all
 ## Deploy the website (owner only)
 `env -u CI npx --yes firebase-tools@15.38.0 deploy --only hosting --project scape-fc6ca` runs `npm run build:all` first (`predeploy` in `firebase.json`). `./release.sh <x.y.z> --notes <file> --deploy` does the same after a release.
 
+**Never run a bare `firebase deploy`.** `firebase.json` also has a `database` block (`database.rules.json`, the Phase 0 multiplayer rules), so a deploy without `--only hosting` would replace the production database rules. Those rules go live only at launch, as a separate step the owner approves.
+
 ## Release the desktop app
     ./release.sh --check 1.3.2
     ./release.sh 1.3.2 --notes ~/scape-release-notes-1.3.2.md

@@ -1,0 +1,21 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "presence": {
+      "$uid": {
+        ".write": "auth != null && auth.uid === $uid && newData.exists() && root.child('gate/' + $uid).val() === true",
+        ".validate": "newData.hasChildren(['on', 'at']) && newData.child('on').isBoolean() && newData.child('at').val() === now",
+        "on": { ".validate": true },
+        "at": { ".validate": true },
+        "$other": { ".validate": false }
+      }
+    },
+    "canary": {
+      "$uid": {
+        ".write": "auth != null && auth.uid === $uid",
+        ".validate": "newData.val() === now"
+      }
+    }
+  }
+}

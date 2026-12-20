@@ -1,0 +1,4 @@
+# Local test output (vitest cache, e2e builds and failure artefacts; test/e2e/README.md).
+/test-results/
+/.vitest-cache/
+/.e2e-dist/

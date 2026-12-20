@@ -135,10 +135,62 @@ export interface GameState {
   stackPassPriority?: StackPassPriorityState;
   // Combat damage choice
   pendingDamageChoice?: boolean;
+  // An open final-blow window (the owner's 0 WP rules, 3 Dec 2026): `uid` hit zero and
+  // may still strike its opponent (game/finalBlow.ts). `both` is true when the opponent
+  // was below 1 WP too when the window opened. Undefined means no window is open.
+  finalBlow?: { uid: string; both: boolean };
   // Global UI popup for both players (e.g. ritual announcements, game events)
   globalPopup?: { message: string; type?: 'info' | 'warning' | 'success' };
   // Monotonically-increasing sequence number used for Firebase conflict resolution
   seq: number;
+
+  // ---- Phase 0 online play (all optional; local Willow games may leave them unset).
+  // Field ownership during Phase 0: `rng` fills rng/nextId; `reduce-a` fills the rest.
+  // sfc32 generator state, four unsigned 32-bit words. Present once a seed is set.
+  rng?: [number, number, number, number];
+  // Next deterministic id counter for card instances and stack entries (ids become `c${n}`).
+  nextId?: number;
+  // True once both Ancients are chosen.
+  started?: boolean;
+  // Who must act next, and by when (server-offset ms).
+  deadline?: GameDeadline | null;
+  // A forced discard waiting on one player.
+  pendingDiscard?: { uid: string; n: number } | null;
+  // Consecutive timeouts per uid (reset by any voluntary action).
+  timeouts?: Record<string, number>;
+  // Why the game ended (e.g. 'life', 'concede', 'afk', 'abandon').
+  endReason?: string;
+  // Set when a game ends with no result (e.g. pregame timeout, desync).
+  aborted?: { why: string } | null;
+  // Rules configuration that both peers must share.
+  cfg?: GameConfig;
+  // Engine protocol version the state was created under.
+  v?: number;
+}
+
+export type PendingKind =
+  | 'pregame'
+  | 'discard'
+  | 'finalBlow'
+  | 'damageChoice'
+  | 'blocks'
+  | 'stack'
+  | 'predamage'
+  | 'early'
+  | 'respond'
+  | 'main';
+
+export interface GameDeadline {
+  actors: string[];
+  kind: PendingKind;
+  at: number;
+}
+
+export interface GameConfig {
+  afkLimit: number;
+  strictWasp: boolean;
+  timers: { priority: number; blocks: number; early: number; pregame: number };
+  abandonMs: number;
 }
 
 export interface PlayerGameState {

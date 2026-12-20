@@ -1,0 +1,30 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "q": {
+      "$name": {
+        ".write": "auth != null",
+        ".validate": "$name.matches(/^[a-z0-9_]{3,16}$/)"
+      }
+    },
+    "hex": {
+      "$id": {
+        ".write": "auth != null",
+        ".validate": "newData.isString() && newData.val().matches(/^[0-9a-f]{64}$/)"
+      }
+    },
+    "digits": {
+      "$id": {
+        ".write": "auth != null",
+        ".validate": "newData.isString() && newData.val().matches(/^\\d{2,4}$/)"
+      }
+    },
+    "ci": {
+      "$id": {
+        ".write": "auth != null",
+        ".validate": "newData.isString() && newData.val().matches(/^guest-[0-9]+$/i)"
+      }
+    }
+  }
+}

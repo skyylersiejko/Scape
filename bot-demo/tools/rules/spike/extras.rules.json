@@ -1,0 +1,117 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "vdel": {
+      "$k": {
+        ".write": "auth != null",
+        ".validate": false
+      }
+    },
+    "pval": {
+      "$k": {
+        ".write": "auth != null && newData.exists()",
+        ".validate": "newData.hasChildren(['a', 'b'])",
+        "a": {
+          ".validate": "newData.isNumber()"
+        },
+        "b": {
+          ".validate": "newData.isNumber()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "presence": {
+      ".read": "auth != null && query.orderByChild == 'on' && query.equalTo == true && query.limitToFirst <= 200",
+      ".indexOn": [
+        "on"
+      ],
+      "$uid": {
+        ".read": "auth != null",
+        ".write": "auth != null && auth.uid === $uid"
+      }
+    },
+    "day": {
+      "$uid": {
+        ".write": "auth != null && auth.uid === $uid",
+        ".validate": "newData.val() === (now - now % 86400000) / 86400000"
+      }
+    },
+    "tern": {
+      "$uid": {
+        ".write": "auth != null && auth.uid === $uid",
+        ".validate": "newData.val() === (data.exists() ? data.val() + 1 : 1)"
+      }
+    },
+    "nulls": {
+      "lt": {
+        "$k": {
+          ".write": "auth != null",
+          ".validate": "root.child('missing').val() <= 5"
+        }
+      },
+      "notlt": {
+        "$k": {
+          ".write": "auth != null",
+          ".validate": "!(root.child('missing').val() <= 5)"
+        }
+      },
+      "gtnow": {
+        "$k": {
+          ".write": "auth != null",
+          ".validate": "!(now - root.child('missing').val() < 1000)"
+        }
+      },
+      "eqnull": {
+        "$k": {
+          ".write": "auth != null",
+          ".validate": "root.child('missing').val() === null"
+        }
+      },
+      "plus": {
+        "$k": {
+          ".write": "auth != null",
+          ".validate": "newData.val() === root.child('missing').val() + 1"
+        }
+      },
+      "concat": {
+        "$k": {
+          ".write": "auth != null",
+          ".validate": "newData.val() === root.child('missing').val() + ''"
+        }
+      },
+      "neq": {
+        "$k": {
+          ".write": "auth != null",
+          ".validate": "root.child('missing').val() !== 'x'"
+        }
+      },
+      "orFirst": {
+        "$k": {
+          ".write": "auth != null",
+          ".validate": "root.child('missing').val() <= 5 || true"
+        }
+      },
+      "orLast": {
+        "$k": {
+          ".write": "auth != null",
+          ".validate": "true || root.child('missing').val() <= 5"
+        }
+      },
+      "andFirst": {
+        "$k": {
+          ".write": "auth != null",
+          ".validate": "!(false && root.child('missing').val() <= 5)"
+        }
+      },
+      "ternSkip": {
+        "$k": {
+          ".write": "auth != null",
+          ".validate": "newData.val() === (root.child('missing').exists() ? root.child('missing').val() + 1 : 0)"
+        }
+      }
+    }
+  }
+}

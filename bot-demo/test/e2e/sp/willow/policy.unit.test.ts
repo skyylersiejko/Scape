@@ -1,0 +1,150 @@
+import { describe, expect, it } from 'vitest';
+import { decide, newTurnMemory, type TurnMemory } from './policy.ts';
+import type { CardView, GameView, HandCardView, OverlayViews, SideView } from './probe.ts';
+
+let nextId = 0;
+
+function being(name: string, power: number, toughness: number, extra: Partial<CardView> = {}): CardView {
+  return {
+    id: `id${++nextId}`, def: name.toLowerCase(), name, type: 'being', exhausted: false, attacker: false, blocker: false,
+    selected: false, onStack: false, sick: false, power, toughness, damage: 0, ...extra,
+  };
+}
+
+function land(extra: Partial<CardView> = {}): CardView {
+  return { ...being('Landscape', 0, 0), type: 'landscape', power: null, toughness: null, ...extra };
+}
+
+function inHand(name: string, type: HandCardView['type'], cost: number | null, extra: Partial<HandCardView> = {}): HandCardView {
+  return { id: `h${++nextId}`, def: name.toLowerCase(), name, type, interactive: true, cost, power: null, toughness: null, ...extra };
+}
+
+function side(extra: Partial<SideView> = {}): SideView {
+  return { wp: 25, hand: 5, deck: 50, landscapes: [], beings: [], yard: 0, exile: 0, ancient: null, ...extra };
+}
+
+const noOverlays: OverlayViews = {
+  turnPopup: null, win: null, damageChoice: null, target: null, ancientChoice: null,
+  waspPayment: null, waspDiscard: null, ritualTarget: null, other: [],
+};
+
+function view(extra: Partial<GameView> = {}): GameView {
+  return {
+    turn: 'you', phase: 'PLAY 1', priority: 'you', landsPlayed: 0, landsMax: 1,
+    you: side(), bot: side(), hand: [], stack: [], buttons: {}, overlays: noOverlays,
+    timer: null, botThinking: false, log: [], ...extra,
+  };
+}
+
+const btn = (...ids: string[]) => Object.fromEntries(ids.map((id) => [id, { text: id, disabled: false }]));
+const labels = (v: GameView, mem: TurnMemory = newTurnMemory()) => decide(v, mem).map((a) => a.label);
+
+describe('the scripted player', () => {
+  it('dismisses the turn popup before anything else', () => {
+    const v = view({ overlays: { ...noOverlays, turnPopup: { title: 'YOUR TURN' } }, buttons: btn('btn-next-phase') });
+    expect(labels(v)).toEqual(['dismiss the turn popup']);
+  });
+
+  it('waits on the game-over screen', () => {
+    expect(labels(view({ overlays: { ...noOverlays, win: { result: 'victory', title: 'VICTORY', text: '' } } }))).toEqual([]);
+  });
+
+  it('plays a landscape, then moves on, in play 1', () => {
+    const v = view({ hand: [inHand('Pondus', 'being', 3), inHand('Landscape', 'landscape', null)], buttons: btn('btn-next-phase', 'btn-end-turn') });
+    expect(labels(v)).toEqual(['play Landscape', 'next phase']);
+  });
+
+  it('summons the most expensive being it can pay for in play 2', () => {
+    const v = view({
+      phase: 'PLAY 2', landsPlayed: 1,
+      you: side({ landscapes: [land(), land(), land(), land({ exhausted: true })] }),
+      hand: [inHand('Merfolk', 'being', 2), inHand('Cephalodon', 'being', 4), inHand('Pondus', 'being', 3)],
+      buttons: btn('btn-end-turn'),
+    });
+    expect(labels(v)).toEqual(['summon Pondus', 'end turn']);
+  });
+
+  it('aims Spike at the strongest Willow being it kills, and remembers the target', () => {
+    const big = being('Shroon', 5, 5);
+    const mid = being('Cephalodon', 4, 4);
+    const v = view({ bot: side({ beings: [big, mid] }), hand: [inHand('Spike', 'spell', 3)], landsMax: 0, buttons: btn('btn-next-phase') });
+    const mem = newTurnMemory();
+    const [cast] = decide(v, mem);
+    expect(cast.label).toBe("cast Spike at Willow's Cephalodon");
+    cast.remember?.(mem);
+    expect(mem.pendingTarget).toEqual({ target: mid.id, label: "Willow's Cephalodon" });
+    const picker = view({ overlays: { ...noOverlays, target: [{ target: 'opponent', text: 'ScapeBot' }, { target: mid.id, text: 'Cephalodon' }] } });
+    expect(decide(picker, mem)[0].selector).toBe(`#target-overlay .btn-target[data-target="${mid.id}"]`);
+  });
+
+  it("does not answer Willow's stack before the game asks (no action-bar Pass button yet)", () => {
+    const stack = [{ card: 'Spike', owner: 'bot' as const, target: 'your Pondus', top: true }];
+    const early = view({ turn: 'bot', stack, buttons: btn('btn-pass-in-stack'), hand: [inHand('Cancel', 'spell', 3)] });
+    expect(labels(early)).toEqual([]);
+    const asked = view({ turn: 'bot', stack, buttons: btn('btn-pass-in-stack', 'btn-pass-priority'), hand: [inHand('Cancel', 'spell', 3)] });
+    expect(labels(asked)).toEqual(["cast Cancel on Willow's Spike", "pass priority on Willow's Spike"]);
+  });
+
+  it('only passes on its own being', () => {
+    const v = view({ stack: [{ card: 'Pondus', owner: 'you', target: null, top: true }], buttons: btn('btn-pass-priority') });
+    expect(labels(v)).toEqual(['pass priority on my Pondus']);
+  });
+
+  it('takes the larger of additive and multiplicative damage', () => {
+    const v = (additive: number, multiplicative: number) => view({ overlays: { ...noOverlays, damageChoice: { additive, multiplicative } } });
+    expect(labels(v(8, 15))).toEqual(['multiplicative damage (15)']);
+    expect(labels(v(5, 4))).toEqual(['additive damage (5)']);
+    expect(labels(v(4, 4))).toEqual(['additive damage (4)']);
+  });
+
+  describe('blocking', () => {
+    const blocking = (you: CardView[], attackers: CardView[], wp = 25) =>
+      view({ turn: 'bot', phase: 'COMBAT · BLOCKS', you: side({ wp, beings: you }), bot: side({ beings: attackers }), buttons: btn('btn-done-blocks') });
+
+    it('blocks with a being that survives, preferring one that also kills', () => {
+      const wall = being('Cephalodon', 4, 4);
+      const v = blocking([being('Insect', 1, 1), wall], [being('Merfolk', 2, 2, { attacker: true })]);
+      expect(labels(v)).toEqual(['select Cephalodon to block', 'done blocking']);
+    });
+
+    it('trades evenly when nothing survives', () => {
+      const v = blocking([being('Pondus', 3, 3)], [being('Shroon', 5, 5, { attacker: true }), being('Pondus', 3, 3, { attacker: true })]);
+      expect(labels(v)).toEqual(['select Pondus to block', 'done blocking']);
+    });
+
+    it('chump-blocks only when the attack would be lethal', () => {
+      const attackers = [being('Shroon', 5, 5, { attacker: true })];
+      expect(labels(blocking([being('Insect', 1, 1)], attackers, 20))).toEqual(['done blocking']);
+      expect(labels(blocking([being('Insect', 1, 1)], attackers, 5))).toEqual(['select Insect to block', 'done blocking']);
+    });
+
+    it('lets only flyers block a flyer', () => {
+      const wasp = { ...being('Wasp', 2, 3, { attacker: true }), def: 'wasp' };
+      expect(labels(blocking([being('Shroon', 5, 5)], [wasp]))).toEqual(['done blocking']);
+    });
+
+    it('clicks the attacker once its blocker is selected', () => {
+      const wall = being('Cephalodon', 4, 4, { selected: true });
+      const attacker = being('Merfolk', 2, 2, { attacker: true });
+      const mem = newTurnMemory();
+      mem.pendingBlock = { blocker: wall.id, attacker: attacker.id, label: "block Willow's Merfolk with Cephalodon" };
+      const [assign] = decide(blocking([wall], [attacker]), mem);
+      expect(assign.selector).toBe(`#opp-being-zone .card[data-id="${attacker.id}"]`);
+      assign.remember?.(mem);
+      expect(mem.blocks).toEqual({ [wall.id]: attacker.id });
+      expect(mem.pendingBlock).toBeNull();
+    });
+  });
+
+  it('attacks with every eligible being', () => {
+    const ready = being('Pondus', 3, 3);
+    const one = view({ phase: 'COMBAT · ATTACKERS', you: side({ beings: [ready, being('Merfolk', 2, 2, { exhausted: true })] }), buttons: btn('btn-attack-all', 'btn-done-attackers') });
+    expect(labels(one)).toEqual(['attack with Pondus', 'done declaring attackers']);
+    const two = view({ phase: 'COMBAT · ATTACKERS', you: side({ beings: [ready, being('Merfolk', 2, 2)] }), buttons: btn('btn-attack-all', 'btn-done-attackers') });
+    expect(labels(two)).toEqual(['attack with all (2)', 'done declaring attackers']);
+  });
+
+  it('waits through replenish and draw', () => {
+    expect(labels(view({ phase: 'REPLENISH', buttons: btn('btn-next-phase', 'btn-end-turn', 'btn-pass-priority') }))).toEqual([]);
+  });
+});

@@ -1,0 +1,32 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "rate": {
+      "$uid": {
+        "$kind": {
+          ".write": "auth != null && auth.uid === $uid && $kind.matches(/^(chat|mchat|dm|rep|fr|chal)$/)",
+          ".validate": "newData.val() === now"
+        }
+      }
+    },
+    "names": {
+      "$name": {
+        ".write": "auth != null",
+        ".validate": "$name.matches(/^[a-z0-9_]+$/) && $name.length >= 3 && $name.length <= 16"
+      }
+    },
+    "emote": {
+      "$id": {
+        ".write": "auth != null",
+        ".validate": "newData.isString() && newData.val().matches(/^:[a-z_]+:$/)"
+      }
+    },
+    "hex": {
+      "$id": {
+        ".write": "auth != null",
+        ".validate": "newData.isString() && newData.val().length === 64 && newData.val().matches(/^[0-9a-f]+$/)"
+      }
+    }
+  }
+}
