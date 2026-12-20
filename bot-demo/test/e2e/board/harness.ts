@@ -40,7 +40,7 @@ import { stakesLine } from '../../../src/ui/match/StakesLine';
 import { turnWindowItem } from '../../../src/ui/match/TurnWindowNotice';
 import CONFIG from '../../../tools/config/config.test.json';
 import type { CardInstance, GameState, PlayerGameState } from '../../../src/types';
-import { BOT, FakeOnlineController, HUMAN, SEED, user, withPlayer } from '../../match/local/fakes';
+import { BOT, FakeOnlineController, HUMAN, SEED, withPlayer } from '../../match/local/fakes';
 
 type Zone = 'hand' | 'battlefield' | 'yard' | 'ritualZone' | 'exile';
 type Side = Partial<Record<Zone, string[]>> & { ancient?: string; tapped?: string[]; noAncient?: boolean };
@@ -190,7 +190,7 @@ function around(board: HTMLElement): HTMLElement {
 
 const start = state();
 const ctl = local ? new LocalBotController(start, HUMAN, { now: () => Date.now() }) : new FakeOnlineController(start, me);
-const screen = new BotGameScreen(user(me), () => {}, { controller: ctl, ...(local ? {} : { opponentName: name }) });
+const screen = new BotGameScreen(() => {}, { controller: ctl, ...(local ? {} : { opponentName: name }) });
 document.getElementById('app')!.replaceChildren(params.has('around') ? around(screen.getElement()) : screen.getElement());
 // The screen drew itself before it was in the page: draw it again, as the next move would.
 (screen as unknown as { render(): void }).render();

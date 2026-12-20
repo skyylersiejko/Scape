@@ -39,6 +39,7 @@ import { chooseAction, legalActions, seededRandom, type Policy } from './driver'
 import {
   DB_HOST, PROJECT_ID, createPlayer, emulatorConfig, loadRules, pair, readMatch, rest, sessionFor, until, type Player,
 } from './emulator';
+import { NO_CLAIMS } from './fixtures';
 import { instrument, type InstrumentOptions } from './instrument';
 
 const LONG_GAME_LIMITS: Limits = Object.freeze({ ...TEST_LIMITS, maxSeq: LIMITS.maxSeq, maxActsPerPlayer: LIMITS.maxActsPerPlayer });
@@ -669,7 +670,7 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
     expect(sA.outcome).toEqual({ kind: 'nocontest', why: 'noshow' });
     // Ended before it started: no state will come.
     expect(sA.rebuilding).toBe(false);
-    expect(await OnlineMatchController.whenReady(sA)).toBeNull();
+    expect(await OnlineMatchController.whenReady(sA, NO_CLAIMS)).toBeNull();
     let m = await readMatch(mid);
     expect(m.result!.void).toMatchObject({ why: 'noshow', by: alice.uid });
     expect(m.result!.void!.at - m.meta.at).toBeGreaterThanOrEqual(TEST_LIMITS.noShowMs);
@@ -682,7 +683,7 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
     await db.set(db.ref(bob.client.db, commitPath(mid, bob.uid)), { h: sha256Hex(hex64('kept')), at: db.serverTimestamp() });
     await until('noreveal claim', () => sA.outcome.kind === 'final', Boolean, 15_000);
     expect(sA.outcome).toEqual({ kind: 'final', w: alice.uid, why: 'noreveal' });
-    expect(await OnlineMatchController.whenReady(sA)).toBeNull();
+    expect(await OnlineMatchController.whenReady(sA, NO_CLAIMS)).toBeNull();
     m = await readMatch(mid);
     expect(m.result!.claim).toMatchObject({ w: alice.uid, why: 'noreveal', by: alice.uid });
     expect(m.result!.claim!.seq).toBeUndefined();
@@ -818,19 +819,18 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
     const sA = session(alice, mid, { client: wA.client });
     const sB = session(bob, mid, { client: wB.client });
     await Promise.all([sA.start(), sB.start()]);
-    // alice's controller has the timeout claims attached (a stand-in for match-resilience); bob's does not.
+    // alice's controller tells when its timeout claims would start and stop; nothing claims one here.
     const attached: Array<{ session: OnlineMatchSession; phase: string; stopped: boolean }> = [];
     const attach = (s: OnlineMatchSession) => {
       const a = { session: s, phase: s.phase, stopped: false };
       attached.push(a);
       return { dispose: () => void (a.stopped = true) };
     };
-    const [cA, cB] = await Promise.all([OnlineMatchController.whenReady(sA, { attach }), OnlineMatchController.whenReady(sB)]);
+    const [cA, cB] = await Promise.all([OnlineMatchController.whenReady(sA, { attach }), OnlineMatchController.whenReady(sB, NO_CLAIMS)]);
     if (!cA || !cB) throw new Error('no controller');
     expect(cA.kind).toBe('online');
     expect(cA.viewerUid).toBe(alice.uid);
     expect(cA.state.id).toBe(mid);
-    expect([cA.claimsTimeouts, cB.claimsTimeouts]).toEqual([true, false]);
     expect(attached).toHaveLength(0);
     const seenA: OnlineMatchUpdate[] = [];
     const seenB: OnlineMatchUpdate[] = [];
@@ -938,7 +938,7 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
     // alice opens the match again.
     const back = session(alice, mid);
     await back.start();
-    const ctl = await OnlineMatchController.whenReady(back);
+    const ctl = await OnlineMatchController.whenReady(back, NO_CLAIMS);
     expect(ctl).toBeInstanceOf(OnlineMatchController);
     expect(ctl!.state).toEqual(sB.state());
     expect(ctl!.state.winner).toBe(bob.uid);
@@ -957,7 +957,7 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
     expect((await readMatch(mid)).result!.ok).toBeUndefined();
     const back = session(alice, mid);
     await back.start();
-    const ctl = await OnlineMatchController.whenReady(back);
+    const ctl = await OnlineMatchController.whenReady(back, NO_CLAIMS);
     expect(ctl).toBeInstanceOf(OnlineMatchController);
     expect(ctl!.state).toEqual(sB.state());
     expect(ctl!.state.winner).toBe(alice.uid);
@@ -1004,7 +1004,7 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
     const back = session(W, mid);
     await back.start();
     expect(back.outcome.kind).toBe('claimed');
-    const ctl = await OnlineMatchController.whenReady(back);
+    const ctl = await OnlineMatchController.whenReady(back, NO_CLAIMS);
     expect(ctl).toBeInstanceOf(OnlineMatchController);
     const seen: OnlineMatchUpdate[] = [];
     ctl!.subscribe((u) => seen.push(u));
@@ -1031,7 +1031,7 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
     // The lobby offers the match again: the next return checks the claim.
     const back = session(W, mid);
     await back.start();
-    const ctl = await OnlineMatchController.whenReady(back);
+    const ctl = await OnlineMatchController.whenReady(back, NO_CLAIMS);
     expect(ctl).toBeInstanceOf(OnlineMatchController);
     await owner(`${W.label}'s dispute`, `matches/${mid}/result/dispute/${W.uid}`, (v: { why?: string } | null) => v?.why === 'digest');
     await owner(`${W.label}'s lock cleared`, `active/${W.uid}`, (v) => v === null);
@@ -1190,7 +1190,7 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
       const slow = watched(alice, mid, { delayGet: { path: NAME, ms: 600 } });
       const t0 = Date.now();
       await slow.s.start();
-      const c = await OnlineMatchController.whenReady(slow.s);
+      const c = await OnlineMatchController.whenReady(slow.s, NO_CLAIMS);
       expect(c).not.toBeNull();
       expect(slow.s.opponent.name).toBe(shownName(bob));
       expect(Date.now() - t0).toBeGreaterThanOrEqual(500);
@@ -1200,7 +1200,7 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
       const stuck = watched(alice, mid, { delayGet: { path: NAME, ms: 3_000 } });
       const t1 = Date.now();
       await stuck.s.start();
-      const c2 = await OnlineMatchController.whenReady(stuck.s, { nameWaitMs: 300 });
+      const c2 = await OnlineMatchController.whenReady(stuck.s, { ...NO_CLAIMS, nameWaitMs: 300 });
       expect(c2).not.toBeNull();
       expect(Date.now() - t1).toBeLessThan(2_000);
       expect(stuck.s.opponent.name).toBeNull();
@@ -1380,7 +1380,7 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
       const a = watched(alice, mid);
       const sB = session(bob, mid);
       await Promise.all([a.s.start(), sB.start()]);
-      const [cA, cB] = await Promise.all([OnlineMatchController.whenReady(a.s), OnlineMatchController.whenReady(sB)]);
+      const [cA, cB] = await Promise.all([a.s, sB].map((s) => OnlineMatchController.whenReady(s, NO_CLAIMS)));
       if (!cA || !cB) throw new Error('no controller');
       const seenA: OnlineMatchUpdate[] = [];
       cA.subscribe((u) => seenA.push(u));
@@ -1415,7 +1415,7 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
       const a = watched(alice, mid);
       await a.s.start();
       const trail = trailOf(a.s);
-      const ready = OnlineMatchController.whenReady(a.s);
+      const ready = OnlineMatchController.whenReady(a.s, NO_CLAIMS);
       const settled = resolvedOf(ready);
       // bob commits by hand and keeps his secret; alice reveals on her own.
       const bdb = bob.client.sdk.database;
@@ -1450,7 +1450,7 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
       const a = watched(alice, mid, {}, { serverNow: () => alice.now() + SKEW });
       const sB = session(bob, mid);
       await Promise.all([a.s.start(), sB.start()]);
-      const [cA, cB] = await Promise.all([OnlineMatchController.whenReady(a.s), OnlineMatchController.whenReady(sB)]);
+      const [cA, cB] = await Promise.all([a.s, sB].map((s) => OnlineMatchController.whenReady(s, NO_CLAIMS)));
       if (!cA || !cB) throw new Error('no controller');
       const seenA: OnlineMatchUpdate[] = [];
       cA.subscribe((u) => seenA.push(u));
@@ -1475,7 +1475,7 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
       const a = watched(alice, mid, {}, { serverNow: () => alice.now() + SKEW });
       await a.s.start();
       const trail = trailOf(a.s);
-      const ready = OnlineMatchController.whenReady(a.s);
+      const ready = OnlineMatchController.whenReady(a.s, NO_CLAIMS);
       const settled = resolvedOf(ready);
       await until('alice\'s early void refused', () => a.refused.includes(`set /matches/${mid}/result/void`), Boolean, 10_000);
       // bob's client joins late, but inside the server's noShowMs.

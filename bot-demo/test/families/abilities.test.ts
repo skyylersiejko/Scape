@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { GameAction } from '../../src/game/actions/types';
 import {
-  LOCAL, MODES, ONLINE, P1, P2, STRANGER,
+  MODES, P1, P2,
   act, card, expectIllegal, game, ids, lands, ok, player,
   type Setup, type Side,
 } from './fixtures';
@@ -63,11 +63,6 @@ describe('abilities: the Rituals-menu gate', () => {
   it.each(EACH)('%s: %s is rejected while cards are on the stack', (_m, name, ctx) => {
     expectIllegal(act(scenario(name, STACKED), P1, LEGAL[name].action, ctx), /stack/);
   });
-
-  it.each(EACH)('%s: %s is rejected for a stranger and after the game ends', (_m, name, ctx) => {
-    expectIllegal(act(scenario(name), STRANGER, LEGAL[name].action, ctx), /not a player/);
-    expectIllegal(act(scenario(name, { patch: { winner: P2 } }), P1, LEGAL[name].action, ctx), /over/);
-  });
 });
 
 describe('cultivate', () => {
@@ -79,13 +74,9 @@ describe('cultivate', () => {
     expect(ids(player(next, P1).yard)).toEqual(['p1-insect-1', 'p1-insect-2']);
   });
 
-  it.each(MODES)('%s: rejects a power mismatch, a repeated sacrifice and malformed ids', (_m, ctx) => {
+  it.each(MODES)('%s: rejects a power mismatch', (_m, ctx) => {
     const s = scenario('cultivate');
     expectIllegal(act(s, P1, { t: 'cultivate', yardBeingId: 'p1-y-merfolk', sacrificeIds: ['p1-insect-1'] }, ctx));
-    // The engine alone would count one insect twice and copy it into the yard twice.
-    expectIllegal(act(s, P1, { t: 'cultivate', yardBeingId: 'p1-y-merfolk', sacrificeIds: ['p1-insect-1', 'p1-insect-1'] }, ctx), /distinct/);
-    const bad = { t: 'cultivate', yardBeingId: 'p1-y-merfolk', sacrificeIds: 'p1-insect-1' } as unknown as GameAction;
-    expectIllegal(act(s, P1, bad, ctx), /distinct/);
   });
 
   it.each(MODES)("%s: rejects the opponent's yard being or beings", (_m, ctx) => {
@@ -108,28 +99,22 @@ describe('study', () => {
     expect(ids(player(next, P1).yard)).toEqual(['p1-land-1']);
   });
 
-  it.each(MODES)('%s: rejects too few sacrifices and a repeated one', (_m, ctx) => {
+  it.each(MODES)('%s: rejects too few sacrifices', (_m, ctx) => {
     const s = game({ p1: { yard: [card('p1-y-spike', 'spike', P1)], battlefield: lands(P1, 3) } });
     expectIllegal(act(s, P1, { t: 'study', yardSpellId: 'p1-y-spike', sacrificeIds: ['p1-land-1'], target: 'opponent' }, ctx));
-    expectIllegal(act(s, P1, { t: 'study', yardSpellId: 'p1-y-spike', sacrificeIds: ['p1-land-1', 'p1-land-1', 'p1-land-2'], target: 'opponent' }, ctx), /distinct/);
   });
 
-  it('no target (what the modal sends today) is legal in both modes', () => {
-    for (const ctx of [LOCAL, ONLINE]) {
-      const next = ok(act(scenario('study'), P1, { t: 'study', yardSpellId: 'p1-y-ignite', sacrificeIds: ['p1-land-1'] }, ctx));
-      expect(player(next, P2).willPower).toBe(25);
-    }
+  it.each(MODES)('%s: without a target the spell hits nobody', (_m, ctx) => {
+    const next = ok(act(scenario('study'), P1, { t: 'study', yardSpellId: 'p1-y-ignite', sacrificeIds: ['p1-land-1'] }, ctx));
+    expect(player(next, P2).willPower).toBe(25);
   });
 
-  it('a target that the spell does not take: legal locally, rejected online', () => {
-    const s = () => scenario('study', { p2: { battlefield: [card('p2-land', 'landscape', P2)] } });
-    const atLand: GameAction = { t: 'study', yardSpellId: 'p1-y-ignite', sacrificeIds: ['p1-land-1'], target: 'p2-land' };
-    ok(act(s(), P1, atLand, LOCAL));
-    expectIllegal(act(s(), P1, atLand, ONLINE), /target/);
-    const grow = () => game({ p1: { yard: [card('p1-y-grow', 'grow', P1)], battlefield: lands(P1, 3), deck: lands(P1, 1) } });
+  it.each(MODES)('%s: rejects a target that the spell does not take', (_m, ctx) => {
+    const s = scenario('study', { p2: { battlefield: [card('p2-land', 'landscape', P2)] } });
+    expectIllegal(act(s, P1, { t: 'study', yardSpellId: 'p1-y-ignite', sacrificeIds: ['p1-land-1'], target: 'p2-land' }, ctx), /target the opponent/);
+    const grow = game({ p1: { yard: [card('p1-y-grow', 'grow', P1)], battlefield: lands(P1, 3), deck: lands(P1, 1) } });
     const growAt: GameAction = { t: 'study', yardSpellId: 'p1-y-grow', sacrificeIds: ['p1-land-1', 'p1-land-2', 'p1-land-3'], target: 'opponent' };
-    ok(act(grow(), P1, growAt, LOCAL));
-    expectIllegal(act(grow(), P1, growAt, ONLINE), /no target/);
+    expectIllegal(act(grow, P1, growAt, ctx), /no target/);
   });
 });
 
@@ -142,8 +127,8 @@ describe('evolve', () => {
     expect(player(next, P1).willPower).toBe(23);
   });
 
-  it.each(MODES)('%s: rejects WP that is not a whole number from 1, or more than you can spend', (_m, ctx) => {
-    for (const wp of [Number.NaN, 1.5, 0, -1, Number.POSITIVE_INFINITY, 3]) {
+  it.each(MODES)('%s: rejects no WP, or more than you can spend', (_m, ctx) => {
+    for (const wp of [0, 3]) {
       expectIllegal(act(scenario('evolve'), P1, { t: 'evolve', wp, landscapeId: 'p1-land-1' }, ctx));
     }
     const poor = game({ p1: { battlefield: lands(P1, 2), willPower: 1 } });

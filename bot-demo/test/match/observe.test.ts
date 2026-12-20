@@ -38,6 +38,8 @@ const both = (setup: Setup, moves: readonly Move[]) => ({
 });
 
 const PASS: GameAction = { t: 'passPriority' };
+/** A Cancel at the first card on the stack: the new game has made 128 cards, c0 to c127, and its next id is that card's. */
+const cancel = (cardId: string): GameAction => ({ t: 'playCard', cardId, target: 'c128' });
 const NEXT: Move = [P1, { t: 'advancePhase' }];
 /** From the first main phase to the choice of the attackers. */
 const TO_THE_ATTACK: readonly Move[] = [NEXT, NEXT, NEXT];
@@ -69,14 +71,14 @@ describe('a ritual', () => {
       p2: { ...DECKS.p2, hand: theirs('cancel', 'grow') },
     };
     // Grow and Cancel: Knowledge Draw. First the other player's Cancel completes it, then their own.
-    expect(both(setup, [[P1, { t: 'playCard', cardId: 'c1' }], [P2, { t: 'playCard', cardId: 'c51' }], [P1, PASS], [P2, PASS]])).toEqual({ p1: [], p2: ['ritual'] });
+    expect(both(setup, [[P1, { t: 'playCard', cardId: 'c1' }], [P2, cancel('c51')], [P1, PASS], [P2, PASS]])).toEqual({ p1: [], p2: ['ritual'] });
     const onTheirTurn: Setup = { ...setup, turn: P2 };
-    expect(both(onTheirTurn, [[P2, { t: 'playCard', cardId: 'c52' }], [P1, { t: 'playCard', cardId: 'c2' }], [P2, PASS], [P1, PASS]])).toEqual({ p1: ['ritual'], p2: [] });
+    expect(both(onTheirTurn, [[P2, { t: 'playCard', cardId: 'c52' }], [P1, cancel('c2')], [P2, PASS], [P1, PASS]])).toEqual({ p1: ['ritual'], p2: [] });
   });
 
   it('is not there before the stack has resolved', () => {
     const setup: Setup = { p1: { ...DECKS.p1, hand: mine('grow') }, p2: { ...DECKS.p2, hand: theirs('cancel') } };
-    expect(feats(P2, game(setup), [[P1, { t: 'playCard', cardId: 'c1' }], [P2, { t: 'playCard', cardId: 'c51' }], [P1, PASS], [P2, PASS]])).toEqual([[], [], [], ['ritual']]);
+    expect(feats(P2, game(setup), [[P1, { t: 'playCard', cardId: 'c1' }], [P2, cancel('c51')], [P1, PASS], [P2, PASS]])).toEqual([[], [], [], ['ritual']]);
   });
 
   it("is a Cancel that exiles the other player's yard, and belongs to the Cancel's player", () => {
@@ -85,7 +87,7 @@ describe('a ritual', () => {
       p1: { ...DECKS.p1, hand: mine('ignite'), yard: yard(P1, 20) },
       p2: { ...DECKS.p2, hand: theirs('cancel'), yard: yard(P2, 30) },
     };
-    const moves: Move[] = [[P1, { t: 'playCard', cardId: 'c1', target: 'opponent' }], [P2, { t: 'playCard', cardId: 'c51' }], [P1, PASS], [P2, PASS]];
+    const moves: Move[] = [[P1, { t: 'playCard', cardId: 'c1', target: 'opponent' }], [P2, cancel('c51')], [P1, PASS], [P2, PASS]];
     expect(both(setup, moves)).toEqual({ p1: [], p2: ['ritual'] });
     // Four cards in the yard are too few: a Cancel like any other.
     const four: Setup = { ...setup, p2: { ...setup.p2, yard: yard(P2, 30).slice(1) } };

@@ -1,4 +1,4 @@
-// The admins' side of disputes (CONTRACT.md §4.13, §6.12; PLAN §3.6): the list of dispute
+// The admins' side of disputes (CONTRACT.md §4.13, §6.12): the list of dispute
 // records, what a review reads, the review of one dispute, and the ruling on a ranked no contest.
 // The Disputes tab (admin/disputes) shows it; match/replay/ReplayModel judges the match.
 //

@@ -1,4 +1,4 @@
-// Global presence (D2 §2.2; contract.ts PresenceValue): presence/{uid} = { on, at, n, st, i? }.
+// Global presence (contract.ts PresenceValue): presence/{uid} = { on, at, n, st, i? }.
 //
 // While connected the row is { on: true, at: serverTimestamp(), n: name, st, i: picture }. An
 // onDisconnect handler, armed on the server once per connection before its first online

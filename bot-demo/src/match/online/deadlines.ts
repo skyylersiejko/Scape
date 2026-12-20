@@ -1,5 +1,5 @@
 // Turn deadlines and the automatic claimTimeout (CONTRACT.md §6.8; rules §4.7
-// rule 3). Owner during Phase 0: `match-resilience`.
+// rule 3).
 //
 // In play the game waits on one player at a time: head.toAct, the single actor
 // of getPending(state). This watcher sends {t: 'claimTimeout'} through
@@ -8,9 +8,9 @@
 //  - the viewer is pending: at the shown deadline, head.at + turnShownMs, so the
 //    kind's default applies (and counts toward the viewer's AFK where the kind
 //    counts). In the replenish and draw steps (kind 'early') already
-//    EARLY_AUTO_CLAIM_MS after head.at: today's early auto-advance, sent as a
-//    claimTimeout, which leaves the AFK count alone (an advancePhase would reset
-//    it). Without this an online game stalls in every replenish and draw step;
+//    EARLY_AUTO_MS after head.at, as a claimTimeout, which leaves the AFK count
+//    alone (an advancePhase would reset it). Without this an online game stalls
+//    in every replenish and draw step;
 //  - the opponent is pending: once head.at + turnMs has passed (the rules'
 //    window for the waiting player), plus DEADLINE_MARGIN_MS. The idle player
 //    gets the same default, and the claim that brings them to afkLimit ends the
@@ -30,9 +30,8 @@
 // abandon claim ends the match instead. Two claims do that: the one that brings
 // the viewer's count to afkLimit (AFK), and the viewer's own claim in its
 // final-blow window on an empty stack (kind 'finalBlow', at any count), whose
-// default is the decline (the owner's 0 WP rules, 3 Dec 2026). The viewer's
-// other claims still go out, the window's stack claims (kind 'stack') included,
-// and strikes keep counting. If the opponent comes back first, the held claim
+// default is the decline. The viewer's other claims still go out, the window's
+// stack claims (kind 'stack') included, and strikes keep counting. If the opponent comes back first, the held claim
 // goes out on the same head at its deadline, or at once if that has passed: no
 // fresh window.
 //
@@ -43,7 +42,7 @@
 // at maxSeq (no move can follow it).
 import type { GameState, PendingKind } from '../../types';
 import type { Uid } from '../../game/actions/types';
-import { endsByWindow, gameConfig, getPending, timeoutCountsTowardAfk, type Pending } from '../../game/pending';
+import { EARLY_AUTO_MS, endsByWindow, gameConfig, getPending, timeoutCountsTowardAfk, type Pending } from '../../game/pending';
 import type { Limits, MatchHead, MatchPresenceValue, MatchResult } from '../../net/contract';
 import { planAbandon } from './abandon';
 import { hasResult } from './result';
@@ -53,8 +52,6 @@ import { watchTriggers } from './resilience/triggers';
 import { ViewHub, serial, type WatchOptions, type Watcher } from './resilience/watch';
 import type { SessionPhase } from './types';
 
-/** The early auto-advance delay: EARLY_PHASE_AUTO_MS of Willow's driver (match/local/WillowDriver.ts), mirrored (not imported). */
-export const EARLY_AUTO_CLAIM_MS = 1000;
 
 /** The OnlineMatchSession members this watcher uses. */
 export interface TurnDeadlineSession extends ClaimSession {
@@ -156,8 +153,8 @@ export interface TurnDeadlinePlan {
  *    not count for a viewer who has acted in that window, so it is never held by
  *    this test. The test sees only the wait and the count, not the state the
  *    default leaves, so it holds such a claim even where the reducer's afkForfeit
- *    would not forfeit: when the default itself ends the game, or, under plan R4
- *    (CONTRACT §6.8), while a final-blow window is open after the default, one the
+ *    would not forfeit: when the default itself ends the game, or while a
+ *    final-blow window is open after the default (CONTRACT.md §6.8), one the
  *    default just opened included. There the hold can only favour the player who
  *    stayed, with one exception.
  *    A default that ends the game ends it the same way once the opponent is
@@ -172,9 +169,8 @@ export interface TurnDeadlinePlan {
  *    shown deadline, and turnMs later the waiting claim declines that window:
  *    the player who stayed wins, which under LIMITS can be before the abandon
  *    claim falls due. Held, an opponent who comes back after that moment but
- *    before the abandon claim gets its window and may strike. This hold,
- *    wider than R4 needs, is kept on purpose, this exception included
- *    (main-session decision, 3 Dec 2026);
+ *    before the abandon claim gets its window and may strike. The hold is this
+ *    wide on purpose, the exception included;
  *  - in the viewer's final-blow window on an empty stack (kind 'finalBlow'), at
  *    any count: its default is the decline, which ends the game, and there the
  *    opponent is always the one who wins it. Once the viewer has cast a blow,
@@ -186,7 +182,7 @@ export interface TurnDeadlinePlan {
 function ownClaimEndsMatch(state: GameState, pending: Pending, viewer: Uid): boolean {
   if (pending.kind === 'finalBlow') return true;
   if (!timeoutCountsTowardAfk(state, pending, true)) return false;
-  const limit = gameConfig(state, true).afkLimit;
+  const limit = gameConfig(state).afkLimit;
   return limit > 0 && (state.timeouts?.[viewer] ?? 0) + 1 >= limit;
 }
 
@@ -214,7 +210,7 @@ export function planTurnDeadline(input: TurnDeadlineInput): TurnDeadlinePlan {
   const shown = (turn: number): number => Math.min(head.at + turn, windowAt + limits.windowShownMs);
   const claimAt = Math.min(head.at + limits.turnMs, windowAt + limits.windowMs);
   const afkHeld = mine && input.abandonPending === true && ownClaimEndsMatch(state, pending, input.viewer);
-  const autoClaimAt = mine ? shown(early ? EARLY_AUTO_CLAIM_MS : limits.turnShownMs) : claimAt + DEADLINE_MARGIN_MS;
+  const autoClaimAt = mine ? shown(early ? EARLY_AUTO_MS : limits.turnShownMs) : claimAt + DEADLINE_MARGIN_MS;
   return {
     view: {
       seq: head.seq,

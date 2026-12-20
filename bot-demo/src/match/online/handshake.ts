@@ -1,5 +1,4 @@
 // The handshake's cryptography and setup deadlines (CONTRACT.md §6.4, §4.9).
-// Owner during Phase 0: `match-core`.
 //
 // Commit: h = hex(SHA-256(secret)), the 32 secret bytes (not their hex text).
 // Reveal: s = the secret as 64 lowercase hex. Seed: the first 16 bytes of

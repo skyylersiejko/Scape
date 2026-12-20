@@ -26,7 +26,7 @@ import { applyAction } from '../../../src/game/reducer';
 import { LocalBotController } from '../../../src/match/LocalBotController';
 import { BotGameScreen } from '../../../src/screens/BotGameScreen';
 import type { CardInstance, GameState } from '../../../src/types';
-import { BOT, FakeOnlineController, HUMAN, SEED, user, withPlayer } from '../../match/local/fakes';
+import { BOT, FakeOnlineController, HUMAN, SEED, withPlayer } from '../../match/local/fakes';
 
 type Zone = 'hand' | 'battlefield' | 'yard' | 'ritualZone';
 
@@ -94,13 +94,13 @@ function show(screen: BotGameScreen, state: () => GameState, me: string): void {
 
 function local(state: GameState): void {
   const ctl = new LocalBotController(state, HUMAN, { now: () => Date.now() });
-  show(new BotGameScreen(user(HUMAN), () => {}, { controller: ctl }), () => ctl.state, HUMAN);
+  show(new BotGameScreen(() => {}, { controller: ctl }), () => ctl.state, HUMAN);
 }
 
 function online(state: GameState, noContest?: string): void {
   const ctl = new FakeOnlineController(state, ANN);
   harness.acts = () => ctl.acts.map(a => a.t);
-  show(new BotGameScreen(user(ANN), () => {}, { controller: ctl, opponentName: 'Bo' }), () => ctl.state, ANN);
+  show(new BotGameScreen(() => {}, { controller: ctl, opponentName: 'Bo' }), () => ctl.state, ANN);
   if (noContest) ctl.snapshot(state, { why: noContest });
 }
 

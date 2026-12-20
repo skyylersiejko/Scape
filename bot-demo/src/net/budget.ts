@@ -1,4 +1,4 @@
-// The page's place on the servers. The free plan has room for 100 connections (D2 §5.8), so a page
+// The page's place on the servers. The free plan has room for 100 connections, so a page
 // that nobody uses gives its own back, a browser has one online tab (tabLock.ts), and a page that
 // gets no connection says so. main.ts asks here instead of taking the connection itself:
 //

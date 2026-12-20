@@ -1,7 +1,7 @@
-// OnlineMatchController over a fake session: seam's MatchController contract
+// OnlineMatchController over a fake session: the contract of MatchController
 // (act with the ifSeq guard, the selectAncient pick, a concede that is sent again,
-// update mapping, noContest once, attach and claimsTimeouts, dispose). The emulator
-// suite drives two controllers over real sessions.
+// update mapping, noContest once, attach, dispose). The emulator suite drives two
+// controllers over real sessions.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GameState } from '../../../src/types';
 import type { AncientId, GameAction } from '../../../src/game/actions/types';
@@ -17,7 +17,7 @@ import {
 import { OPPONENT_NAME_WAIT_MS } from '../../../src/match/online/session';
 import { buildGenesis } from '../../../src/match/online/replay';
 import { toActOf } from '../../../src/match/online/moves';
-import { A, B, META, MID, SEED, playLog, start } from './fixtures';
+import { A, B, META, MID, NO_CLAIMS, SEED, playLog, start } from './fixtures';
 
 const genesis = buildGenesis({ mid: MID, meta: META, seed: SEED });
 const s0 = start().state;
@@ -121,7 +121,8 @@ class FakeSession {
 }
 
 const asSession = (f: FakeSession) => f as unknown as OnlineMatchSession;
-const control = (f: FakeSession, options = {}) => new OnlineMatchController(asSession(f), options);
+const control = (f: FakeSession, options = NO_CLAIMS) => new OnlineMatchController(asSession(f), options);
+const whenReady = (f: FakeSession, options = NO_CLAIMS) => OnlineMatchController.whenReady(asSession(f), options);
 function recorder(c: OnlineMatchController): OnlineMatchUpdate[] {
   const seen: OnlineMatchUpdate[] = [];
   c.subscribe((u) => seen.push(u));
@@ -139,7 +140,7 @@ describe('construction', () => {
     f.phase = 'handshake';
     expect(() => control(f)).toThrow(/whenReady/);
 
-    const ready = OnlineMatchController.whenReady(asSession(f));
+    const ready = whenReady(f);
     f.change();
     f.current = genesis;
     f.phase = 'picking';
@@ -153,7 +154,7 @@ describe('construction', () => {
     const g = new FakeSession();
     g.current = null;
     g.phase = 'handshake';
-    const never = OnlineMatchController.whenReady(asSession(g));
+    const never = whenReady(g);
     g.phase = 'ended';
     g.change();
     expect(await never).toBeNull();
@@ -167,7 +168,7 @@ describe('construction', () => {
     f.outcome = { kind: 'final', w: B, why: 'abandon' };
     f.rebuilding = true;
     let settled = false;
-    const ready = OnlineMatchController.whenReady(asSession(f));
+    const ready = whenReady(f);
     void ready.then(() => void (settled = true));
     f.change();
     await new Promise((r) => setTimeout(r, 10));
@@ -186,7 +187,7 @@ describe('construction', () => {
     g.current = null;
     g.phase = 'ended';
     g.rebuilding = true;
-    const never = OnlineMatchController.whenReady(asSession(g));
+    const never = whenReady(g);
     g.rebuilding = false;
     g.change();
     expect(await never).toBeNull();
@@ -197,7 +198,6 @@ describe('construction', () => {
     expect(c.kind).toBe('online');
     expect(c.viewerUid).toBe(A);
     expect(c.now()).toBe(1_234_567);
-    expect(c.claimsTimeouts).toBe(false);
   });
 });
 
@@ -211,7 +211,7 @@ describe('whenReady() and the opponent\'s name', () => {
       named = resolve;
     });
     let ready: OnlineMatchController | null | undefined;
-    void OnlineMatchController.whenReady(asSession(f)).then((c) => {
+    void whenReady(f).then((c) => {
       ready = c;
     });
     expect(f.nameWaits).toEqual([OPPONENT_NAME_WAIT_MS]);
@@ -225,7 +225,7 @@ describe('whenReady() and the opponent\'s name', () => {
     expect(ready).toBeInstanceOf(OnlineMatchController);
 
     const g = new FakeSession();
-    await OnlineMatchController.whenReady(asSession(g), { nameWaitMs: 250 });
+    await whenReady(g, { ...NO_CLAIMS, nameWaitMs: 250 });
     expect(g.nameWaits).toEqual([250]);
   });
 
@@ -234,7 +234,7 @@ describe('whenReady() and the opponent\'s name', () => {
     f.current = null;
     f.phase = 'handshake';
     f.nameRead = new Promise(() => {});
-    const ready = OnlineMatchController.whenReady(asSession(f));
+    const ready = whenReady(f);
     f.phase = 'ended';
     f.change();
     expect(await ready).toBeNull();
@@ -443,13 +443,12 @@ describe('subscribe()', () => {
   });
 });
 
-describe('attach and claimsTimeouts', () => {
+describe('attach', () => {
   it('starts the attachment once, when the session is playing, and stops it with the controller', () => {
     const f = new FakeSession();
     const stop = vi.fn();
     const attach = vi.fn(() => ({ dispose: stop }));
     const c = control(f, { attach });
-    expect(c.claimsTimeouts).toBe(true);
     f.change();
     expect(attach).not.toHaveBeenCalled();
     f.playing();

@@ -8,7 +8,7 @@ import { ACTION_FAMILIES } from '../../src/game/actions/types';
 import { appendedLogLines, applyAction } from '../../src/game/reducer';
 import { deadlineMatches, getPending } from '../../src/game/pending';
 import {
-  P1, P2, STRANGER, T0, accepted, baseState, combatState, deepFreeze, fakeReducer, local, online, pregameState, run,
+  P1, P2, STRANGER, T0, accepted, baseState, combatState, deepFreeze, local, online, pregameState, run,
   turnState, withStack,
 } from './fixtures';
 
@@ -120,7 +120,7 @@ describe('fuzz: random actions from random players', () => {
         now += Math.floor(rand() * 40_000);
         const ctx: ApplyCtx = { now, online: seed % 2 === 0 };
         const actor = rand() < 0.05 ? STRANGER : rand() < 0.5 ? P1 : P2;
-        const result = run(fakeReducer, s, actor, randomAction(s, rand), ctx);
+        const result = run(applyAction, s, actor, randomAction(s, rand), ctx);
         if (!result.ok) {
           expect(result.reason, `seed ${seed} step ${i}`).not.toMatch(/^internal error/);
           continue;
@@ -137,22 +137,22 @@ describe('fuzz: random actions from random players', () => {
 
 describe('bookkeeping on every accepted action', () => {
   it('seq goes up by one from the input', () => {
-    expect(accepted(run(fakeReducer, baseState({ seq: 41 }), P1, { t: 'advancePhase' }, local())).seq).toBe(42);
-    expect(accepted(run(fakeReducer, baseState({ seq: NaN }), P1, { t: 'advancePhase' }, local())).seq).toBe(1);
+    expect(accepted(run(applyAction, baseState({ seq: 41 }), P1, { t: 'advancePhase' }, local())).seq).toBe(42);
+    expect(accepted(run(applyAction, baseState({ seq: NaN }), P1, { t: 'advancePhase' }, local())).seq).toBe(1);
   });
 
   it('a voluntary action resets only the actor\'s timeout count; a claim resets nobody', () => {
     const s = baseState({ timeouts: { [P1]: 2, [P2]: 1 } });
-    expect(accepted(run(fakeReducer, s, P1, { t: 'advancePhase' }, online())).timeouts).toEqual({ [P1]: 0, [P2]: 1 });
-    expect(accepted(run(fakeReducer, s, P1, { t: 'claimTimeout' }, online())).timeouts).toEqual({ [P1]: 3, [P2]: 1 });
+    expect(accepted(run(applyAction, s, P1, { t: 'advancePhase' }, online())).timeouts).toEqual({ [P1]: 0, [P2]: 1 });
+    expect(accepted(run(applyAction, s, P1, { t: 'claimTimeout' }, online())).timeouts).toEqual({ [P1]: 3, [P2]: 1 });
   });
 
   it('leaves the timeout counts out of the state until there is one', () => {
-    expect('timeouts' in accepted(run(fakeReducer, baseState(), P1, { t: 'advancePhase' }, online()))).toBe(false);
+    expect('timeouts' in accepted(run(applyAction, baseState(), P1, { t: 'advancePhase' }, online()))).toBe(false);
   });
 
   it('clears the previous popup first, so only a popup raised by this action is reported', () => {
-    const r = run(fakeReducer, baseState({ pendingRitualPopup: 'old news' }), P1, { t: 'advancePhase' }, local());
+    const r = run(applyAction, baseState({ pendingRitualPopup: 'old news' }), P1, { t: 'advancePhase' }, local());
     if (!r.ok) throw new Error(r.reason);
     expect(r.state.pendingRitualPopup).toBeUndefined();
     expect(r.events.some(e => e.k === 'popup')).toBe(false);
@@ -160,13 +160,13 @@ describe('bookkeeping on every accepted action', () => {
 
   it('a rejected action leaves even the popup in place', () => {
     const s = baseState({ pendingRitualPopup: 'old news' });
-    expect(run(fakeReducer, s, P2, { t: 'advancePhase' }, local()).ok).toBe(false);
+    expect(run(applyAction, s, P2, { t: 'advancePhase' }, local()).ok).toBe(false);
     expect(s.pendingRitualPopup).toBe('old news');
   });
 
   it('reports log lines appended at the 50-line cap', () => {
     const log = Array.from({ length: 50 }, (_, i) => `line ${i}`);
-    const r = run(fakeReducer, turnState(P1, P1, { phase: 'replenish', log }), P1, { t: 'advancePhase' }, local());
+    const r = run(applyAction, turnState(P1, P1, { phase: 'replenish', log }), P1, { t: 'advancePhase' }, local());
     if (!r.ok) throw new Error(r.reason);
     expect(r.state.log).toHaveLength(50);
     expect(r.events).toEqual([{ k: 'log', lines: [`${P1} drew 1 card(s).`] }]);

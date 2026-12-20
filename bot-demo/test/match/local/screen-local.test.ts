@@ -1,9 +1,8 @@
 // @vitest-environment happy-dom
-// The local game screen after the seam: the two-argument constructor still
-// starts a Willow game, and the inputs the Willow golden never reaches (the
-// ritual zone, the Rituals menu, Last Breath, the landscape sacrifice and the
-// forced discard) now go through the controller and give exactly the state
-// master's engine calls gave.
+// The local game screen: a new game against Willow, and the inputs the Willow
+// golden never reaches (the ritual zone, the Rituals menu, Last Breath, the
+// landscape sacrifice and the forced discard), which go through the controller
+// and give exactly the state that the engine's own calls give.
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { CardInstance, GameState } from '../../../src/types';
 import {
@@ -12,7 +11,7 @@ import {
 } from '../../../src/game/engine';
 import { LocalBotController } from '../../../src/match/LocalBotController';
 import { BotGameScreen } from '../../../src/screens/BotGameScreen';
-import { BOT, HOSTILE, HUMAN, T, genesis, mount, stripBookkeeping, user, withPlayer } from './fakes';
+import { BOT, HOSTILE, HUMAN, T, genesis, mount, stripBookkeeping, withPlayer } from './fakes';
 
 type Zone = 'hand' | 'battlefield' | 'yard' | 'ritualZone';
 
@@ -37,7 +36,7 @@ let screen: BotGameScreen | null = null;
 
 function open(state: GameState): { ctl: LocalBotController; el: HTMLElement } {
   const ctl = new LocalBotController(state, HUMAN, { now: () => Date.now() });
-  screen = new BotGameScreen(user(), () => {}, { controller: ctl });
+  screen = new BotGameScreen(() => {}, { controller: ctl });
   return { ctl, el: mount(screen.getElement()) };
 }
 
@@ -63,9 +62,8 @@ afterEach(() => {
 });
 
 describe('the local screen', () => {
-  it('new BotGameScreen(guest, nav) still starts a game against Willow', () => {
-    screen = new BotGameScreen(user(), () => {});
-    const el = mount(screen.getElement());
+  it('a new game against Willow: the choice of an Ancient, then the board from the player\'s side', () => {
+    const { el } = open(genesis());
     const picks = el.querySelectorAll<HTMLElement>('.ancient-select-card');
     expect(picks.length).toBe(5);
     picks[1].click();
@@ -103,7 +101,7 @@ describe('the local screen', () => {
 
     let before = ctl.state;
     drop(a.id);
-    expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(addToRitualZone(before, HUMAN, a.id)));
+    expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(addToRitualZone(before, HUMAN, a, 'battlefield')));
     expect(getPlayerState(ctl.state, HUMAN).ritualZone.map(c => c.id)).toEqual([a.id]);
 
     before = ctl.state;

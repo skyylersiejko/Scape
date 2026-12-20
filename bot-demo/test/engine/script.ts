@@ -75,7 +75,7 @@ function passBothAndResolve(s: GameState): GameState {
 /**
  * Runs the scripted game from `genesis()` and returns every intermediate state.
  * `onStep` (optional) sees each step as soon as it is made. `between` (optional) may
- * replace the state between steps, e.g. with an encode/decode round trip; the next
+ * replace the state between steps, e.g. with a trip through JSON; the next
  * step then continues from what it returns. Throws if an engine call is refused
  * (returns its input unchanged), so a broken step cannot pass silently.
  */
@@ -129,7 +129,7 @@ export function runScript(
 
   // Storm Flyer: a flyer, a cancel and an ignite on the stack.
   play('a plays Wasp', x => playCard(x, a, idOf(x, a, 'hand', 'wasp')));
-  play('b casts Cancel', x => playCard(x, b, idOf(x, b, 'hand', 'cancel')));
+  play('b casts Cancel', x => playCard(x, b, idOf(x, b, 'hand', 'cancel'), x.stack[x.stack.length - 1].id));
   play('a casts Ignite at b', x => playCard(x, a, idOf(x, a, 'hand', 'ignite'), 'opponent'));
   play('both pass; stack resolves (Storm Flyer)', passBothAndResolve);
 

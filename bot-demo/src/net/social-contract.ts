@@ -1,11 +1,10 @@
-// Phase 1 social contract: Realtime Database paths, value shapes, ring sizes,
+// The social contract: Realtime Database paths, value shapes, ring sizes,
 // vocabularies and multi-path updates for chat, friends, direct messages,
 // blocks, reports and moderation.
 //
 // The prose spec is docs/multiplayer/SOCIAL.md; a test keeps its tables equal
 // to this file. Accounts, ranked play, matches, disputes (mod/disputes) and
 // /config are in contract.ts.
-// Owner during Phase 1: `social-contract`. Add exports; never rename them.
 //
 // This file has no runtime imports (the imports below are type-only), so plain
 // Node 24 loads it through type stripping, e.g. from tools/rules/. Keep it that

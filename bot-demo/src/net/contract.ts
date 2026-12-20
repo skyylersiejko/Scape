@@ -6,7 +6,6 @@
 //
 // The prose spec is docs/multiplayer/CONTRACT.md. A test keeps its constants,
 // vocabulary, path and /config tables equal to the code.
-// Owner during Phase 1: `p1-contract`. Add exports; never rename them.
 //
 // This file has no runtime imports (the one import is type-only), so plain
 // Node 24 can import it directly through type stripping, e.g. from
@@ -186,9 +185,8 @@ export const MATCH_ID_RE = /^[-0-9A-Za-z_]{20}$/;
 /** Card instance ids made by the deterministic engine: c<n>. */
 export const CARD_ID_RE = /^c[0-9]{1,6}$/;
 /**
- * Ids made by today's makeId (engine.ts): ci_<uuid> or, without
- * crypto.randomUUID (plain-http LAN pages), ci_<ms>_<base36>. Accepted in
- * actions so local games keep working; online games never produce them.
+ * Two other forms of a card id, ci_<uuid> and ci_<ms>_<base36>. Accepted in
+ * actions; no game makes them.
  */
 export const LEGACY_CARD_ID_RE =
   /^ci_(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9]{1,16}_[0-9a-z]{0,32})$/;
@@ -1091,9 +1089,8 @@ export const DISPUTES_ROOT = 'mod/disputes';
 export const CONFIG_ROOT = 'config';
 
 /**
- * Every top-level name of the database (the ones after `active` are new in
- * Phase 1; SOCIAL.md owns those this file has no builder for). None is a name
- * the old Scape used. Anything else is denied.
+ * Every top-level name of the database (SOCIAL.md owns those this file has no
+ * builder for). None is a name the old Scape used. Anything else is denied.
  */
 export const TOP_LEVEL_NAMES = [
   'presence',
@@ -1472,8 +1469,8 @@ export function moveUpdate(m: MoveWrite, ts: ServerStamp, before: HeadBefore): R
 // Accounts.
 
 /**
- * Claims `name` for an account and creates its profile. Once per account in
- * Phase 1. Write presence with the new name only after this has succeeded: its
+ * Claims `name` for an account and creates its profile. Once per account.
+ * Write presence with the new name only after this has succeeded: its
  * rule reads the profile as it was before the write, so one update for both is
  * refused.
  */
@@ -1959,10 +1956,8 @@ export function otherPlayer(meta: Pick<MatchMeta, 'a' | 'b'>, uid: Uid): Uid | '
 
 /**
  * The online GameState.cfg. Both peers must build the genesis with exactly
- * this value, because it is part of the state and of its digest. With LIMITS
- * it equals reduce-a's defaultGameConfig(true) (game/pending.ts); with
- * TEST_LIMITS every timer shrinks with the rules' windows. The turn window is
- * in it, so the engine and the replay know how long a player may keep the turn.
+ * this value, because it is part of the state and of its digest. The turn window
+ * is in it, so the engine and the replay know how long a player may keep the turn.
  */
 export function onlineGameConfig(limits: Limits = LIMITS): GameConfig {
   return {
@@ -2012,7 +2007,7 @@ export type Outcome =
  * concede); the claimer's opponent wrote ok; or disputeWindowMs has passed since
  * the claim. Each of these is write-once or grows with time, and a dispute may
  * only come before them, so a result that is final stays final. Presence, which
- * the loser controls, no longer counts; its parameter stays for the callers.
+ * the loser controls, doesn't count; its parameter is there for the callers.
  */
 export function matchOutcome(
   meta: Pick<MatchMeta, 'a' | 'b'>,

@@ -137,7 +137,7 @@ vi.mock('../../src/match/online/resilience', () => ({
 vi.mock('../../src/screens/OnlineMatchScreen', () => ({
   OnlineMatchScreen: class {
     private readonly root = document.createElement('div');
-    constructor(_ctx: unknown, _mid: string, _user: unknown, chromeItems: unknown) {
+    constructor(_ctx: unknown, _mid: string, chromeItems: unknown) {
       this.root.id = 'online-match';
       state.chromeItems = chromeItems;
     }

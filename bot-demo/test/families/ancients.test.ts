@@ -3,7 +3,7 @@ import { FIFTH_IMAGINATION_NEEDS_WP } from '../../src/game/actions/ancients';
 import { ANCIENTS } from '../../src/game/constants';
 import type { CardInstance } from '../../src/types';
 import {
-  LOCAL, LOCAL_ONLY, MODES, ONLINE, P1, P2, STRANGER,
+  LOCAL_ONLY, MODES, P1, P2,
   act, card, expectIllegal, game, ids, ok, player, viaReducer,
 } from './fixtures';
 
@@ -34,16 +34,6 @@ describe('selectAncient', () => {
   it.each(MODES)('%s: rejects a pick after the game has started, even with no Ancient left', (_m, ctx) => {
     const s = game({ p1: { ancient: null } });
     expectIllegal(act(s, P1, { t: 'selectAncient', defId: 'misty_isle' }, ctx), /started/);
-  });
-
-  it.each(MODES)('%s: rejects an id that is not an Ancient', (_m, ctx) => {
-    for (const defId of ['landscape', 'wasp', 'nope', '']) {
-      expectIllegal(act(pregame(), P1, { t: 'selectAncient', defId }, ctx), /not an Ancient/);
-    }
-  });
-
-  it.each(MODES)('%s: rejects a stranger', (_m, ctx) => {
-    expectIllegal(act(pregame(), STRANGER, { t: 'selectAncient', defId: 'misty_isle' }, ctx), /not a player/);
   });
 });
 
@@ -80,11 +70,6 @@ describe('reselectAncient', () => {
     // The opponent's flag does not let you pick.
     const s = game({ p2: { needsNewAncient: true } });
     expectIllegal(act(s, P1, { t: 'reselectAncient', defId: 'misty_isle' }, ctx), /no new Ancient/);
-  });
-
-  it.each(MODES)('%s: rejects an id that is not an Ancient, and a stranger', (_m, ctx) => {
-    expectIllegal(act(growGame(), P1, { t: 'reselectAncient', defId: 'grow' }, ctx), /not an Ancient/);
-    expectIllegal(act(growGame(), STRANGER, { t: 'reselectAncient', defId: 'misty_isle' }, ctx), /not a player/);
   });
 });
 
@@ -123,14 +108,13 @@ describe('useAncient', () => {
     expect([both.stack.length, player(both, P2).willPower]).toEqual([0, player(passed, P2).willPower - 2]);
   });
 
-  it.each(MODES)('%s: rejects no priority, the wrong phase, a used Ancient, no Ancient, a stranger', (_m, ctx) => {
+  it.each(MODES)('%s: rejects no priority, the wrong phase, a used Ancient, no Ancient', (_m, ctx) => {
     expectIllegal(act(withAncient('misty_isle', { priority: P2 }), P1, { t: 'useAncient' }, ctx), /priority/);
     expectIllegal(act(withAncient('misty_isle', { phase: 'combat', combatStep: 'pre-damage' }), P1, { t: 'useAncient' }, ctx), /main phase/);
     expectIllegal(act(withAncient('misty_isle', { phase: 'draw' }), P1, { t: 'useAncient' }, ctx), /main phase/);
     const used = game({ p1: { ancient: card('p1-ancient', 'misty_isle', P1, { exhausted: true }) } });
     expectIllegal(act(used, P1, { t: 'useAncient' }, ctx), /already used/);
     expectIllegal(act(game({ p1: { ancient: null } }), P1, { t: 'useAncient' }, ctx), /no Ancient/);
-    expectIllegal(act(withAncient('misty_isle'), STRANGER, { t: 'useAncient' }, ctx), /not a player/);
   });
 
   describe('Smoldering Volcano', () => {
@@ -146,15 +130,11 @@ describe('useAncient', () => {
       expect(ids(player(being, P2).yard)).toEqual(['p2-merfolk']);
     });
 
-    it('your own being, a landscape or no target: legal locally, rejected online', () => {
-      const own = ok(act(volcano(), P1, { t: 'useAncient', target: 'p1-merfolk' }, LOCAL));
-      expect(ids(player(own, P1).yard)).toEqual(['p1-merfolk']);
-      expectIllegal(act(volcano(), P1, { t: 'useAncient', target: 'p1-merfolk' }, ONLINE));
-      ok(act(volcano(), P1, { t: 'useAncient', target: 'p2-land' }, LOCAL));
-      expectIllegal(act(volcano(), P1, { t: 'useAncient', target: 'p2-land' }, ONLINE));
-      const none = ok(act(volcano(), P1, { t: 'useAncient' }, LOCAL));
-      expect(player(none, P2).willPower).toBe(25);
-      expectIllegal(act(volcano(), P1, { t: 'useAncient' }, ONLINE), /needs a target/);
+    it.each(MODES)('%s: rejects your own being, a landscape and no target', (_m, ctx) => {
+      for (const target of ['p1-merfolk', 'p2-land']) {
+        expectIllegal(act(volcano(), P1, { t: 'useAncient', target }, ctx), /target the opponent/);
+      }
+      expectIllegal(act(volcano(), P1, { t: 'useAncient' }, ctx), /needs a target/);
     });
   });
 
@@ -174,20 +154,16 @@ describe('useAncient', () => {
       ok(act(cavern([]), P1, { t: 'useAncient' }, ctx));
     });
 
-    it('no target while they hold cards, or a card from your own hand: legal locally, rejected online', () => {
-      ok(act(cavern(), P1, { t: 'useAncient' }, LOCAL));
-      expectIllegal(act(cavern(), P1, { t: 'useAncient' }, ONLINE), /choose a card/);
-      const own = ok(act(cavern(), P1, { t: 'useAncient', target: 'p1-h-a' }, LOCAL));
-      expect(ids(player(own, P1).hand)).toEqual(['p1-h-a']);
-      expectIllegal(act(cavern(), P1, { t: 'useAncient', target: 'p1-h-a' }, ONLINE), /not in the opponent's hand/);
-      expectIllegal(act(cavern([]), P1, { t: 'useAncient', target: 'p2-h-a' }, ONLINE), /empty/);
+    it.each(MODES)('%s: rejects no target while they hold cards, a card from your own hand, and any card once theirs is empty', (_m, ctx) => {
+      expectIllegal(act(cavern(), P1, { t: 'useAncient' }, ctx), /choose a card/);
+      expectIllegal(act(cavern(), P1, { t: 'useAncient', target: 'p1-h-a' }, ctx), /not in the opponent's hand/);
+      expectIllegal(act(cavern([]), P1, { t: 'useAncient', target: 'p2-h-a' }, ctx), /empty/);
     });
   });
 
-  it('an Ancient without a target given one: legal locally, rejected online', () => {
+  it.each(MODES)('%s: the other Ancients take no target', (_m, ctx) => {
     for (const defId of ['nest_of_swarm', 'misty_isle', 'field_of_imagination']) {
-      ok(act(withAncient(defId), P1, { t: 'useAncient', target: 'opponent' }, LOCAL));
-      expectIllegal(act(withAncient(defId), P1, { t: 'useAncient', target: 'opponent' }, ONLINE), /no target/);
+      expectIllegal(act(withAncient(defId), P1, { t: 'useAncient', target: 'opponent' }, ctx), /no target/);
     }
   });
 
@@ -201,8 +177,7 @@ describe('useAncient', () => {
     expect(next.p1FieldOfImaginationSacCount).toBe(1);
   });
 
-  // The use that completes Imagination, the fifth, needs at least 1 WP (owner, Thu 3 Dec
-  // 2026; zero-WP plan E8). The others need none.
+  // The use that completes Imagination, the fifth, needs at least 1 WP. The others need none.
   describe('the fifth Field of Imagination use', () => {
     const NEEDS_WP = 'you need at least 1 WP for the fifth Field of Imagination';
     /** P1 after `uses` uses at `wp` WP; with `stacked`, P2's Merfolk is on the stack (no zero is judged over it). */

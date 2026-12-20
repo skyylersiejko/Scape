@@ -167,23 +167,9 @@ describe.each([['local', local()], ['online', online()]] as const)('Cancel (%s)'
   });
 });
 
-describe('a Cancel that names no card', () => {
-  const onStack = (ctx: ApplyCtx): GameState => {
-    let s = step(table(['spike', 'cancel'], ['ignite', 'cancel']), P1, at(P1, 1), ctx);
-    s = step(s, P2, at(P2, 1), ctx);
-    return step(s, P1, pass, ctx);
-  };
-
-  it('is refused online', () => {
-    expect(rejected(run(applyAction, onStack(online()), P2, { t: 'playCard', cardId: x(P2, 2) }, online()))).toBe('choose a card on the stack');
-  });
-
-  it('takes the top card in local play, and the stack says so', () => {
-    const before = onStack(local());
-    const s = step(before, P2, { t: 'playCard', cardId: x(P2, 2) }, local());
-    expect(s.stack.at(-1)!.target).toBe(entry(before, x(P2, 1)));
-    expect(wp(resolve(s, local()))).toEqual([25 - 3, 25 - 1 - 3 - 4]);
-  });
+it.each([['local', local()], ['online', online()]] as const)('a Cancel that names no card is refused (%s)', (_mode, ctx) => {
+  const s = step(table(['spike'], ['cancel']), P1, at(P1, 1), ctx);
+  expect(rejected(run(applyAction, s, P2, { t: 'playCard', cardId: x(P2, 1) }, ctx))).toBe('choose a card on the stack');
 });
 
 it.each([['local', local()], ['online', online()]] as const)('a Cancel studied from the yard has nothing to take (%s)', (_mode, ctx) => {

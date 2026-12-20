@@ -1,5 +1,4 @@
-// Events the reducer emits alongside the new state (design D3 §2.5 step 5).
-// Owner during Phase 0: `reduce-a` (may add kinds; tell the main session).
+// Events the reducer emits alongside the new state.
 // One accepted action emits them in this order: log, popup, timeout(s), gameOver.
 // Both peers derive the same events from the same action, so each can be shown
 // once per seq.

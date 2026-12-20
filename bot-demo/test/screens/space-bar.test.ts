@@ -9,7 +9,7 @@ import type { Uid } from '../../src/game/actions/types';
 import { GameScreen } from '../../src/screens/GameScreen';
 import { P1, P2 } from '../reducer/fixtures';
 import { position, type Spec } from '../legal/positions';
-import { FakeOnlineController, T, mount, user } from '../match/local/fakes';
+import { FakeOnlineController, T, mount } from '../match/local/fakes';
 import { tap } from '../ui/chat-fixtures';
 
 const ANN = 'uid-ann-7f3';
@@ -22,7 +22,7 @@ let screen: GameScreen | null = null;
 
 function open(spec: Spec = {}) {
   const ctl = new FakeOnlineController(seated(spec, ANN, BO), ANN);
-  screen = new GameScreen(user(ANN), () => {}, { controller: ctl, opponentName: 'Bo' });
+  screen = new GameScreen(() => {}, { controller: ctl, opponentName: 'Bo' });
   const el = mount(screen.getElement());
   const $ = (sel: string) => {
     const found = el.querySelector<HTMLElement>(sel);

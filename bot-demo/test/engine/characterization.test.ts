@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createInitialGameState } from '../../src/game/engine';
 import { nextU32, seedFrom128, type RngState } from '../../src/game/rng';
-import { canonicalJson } from '../../src/game/codec';
-import { fnv1a64 } from '../../src/game/digest';
+import { canonicalJson, fnv1a64 } from '../../src/game/digest';
 import type { GameState } from '../../src/types';
 import { runScript } from './script';
 

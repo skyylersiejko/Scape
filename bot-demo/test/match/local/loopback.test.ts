@@ -8,7 +8,7 @@ import type { GameState } from '../../../src/types';
 import { CARD_DEFS } from '../../../src/game/constants';
 import { createInitialGameState, getPlayerState } from '../../../src/game/engine';
 import { BotGameScreen } from '../../../src/screens/BotGameScreen';
-import { LoopbackPair, SEED, user } from './fakes';
+import { LoopbackPair, SEED } from './fakes';
 
 const A = 'alice';
 const B = 'bob';
@@ -22,7 +22,7 @@ function openPair(): LoopbackPair {
   const pair = new LoopbackPair(createInitialGameState('match1', A, B, 100, 100, { seed: SEED, now: Date.now() }));
   document.body.innerHTML = '';
   for (const uid of [A, B]) {
-    screens[uid] = new BotGameScreen(user(uid), () => {}, {
+    screens[uid] = new BotGameScreen(() => {}, {
       controller: pair.controllers[uid], opponentName: NAMES[other(uid)],
     });
     els[uid] = screens[uid].getElement();
@@ -66,9 +66,11 @@ describe('two seats over one action log', () => {
     expect(q(turn, '.center-turn-label.turn-yours')).not.toBeNull();
     expect(q(idle, '.center-turn-label.turn-bot')!.textContent).toContain(NAMES[turn]);
 
-    // The turn player's screen alone takes replenish and draw (claimTimeout after a beat).
-    await vi.advanceTimersByTimeAsync(1_300);
-    await vi.advanceTimersByTimeAsync(1_300);
+    // Nothing moves by itself. The replenish and the draw step end by the turn player's
+    // timeouts, which are claimed on the controller's side.
+    await vi.advanceTimersByTimeAsync(2_600);
+    expect(pair.log).toHaveLength(2);
+    for (let i = 0; i < 2; i++) await pair.controllers[turn].act({ t: 'claimTimeout' });
     expect(pair.log.map(m => [m.by, m.action.t])).toEqual([
       [A, 'selectAncient'], [B, 'selectAncient'], [turn, 'claimTimeout'], [turn, 'claimTimeout'],
     ]);

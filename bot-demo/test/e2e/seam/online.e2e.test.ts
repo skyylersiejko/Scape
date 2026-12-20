@@ -15,7 +15,7 @@ import { clickVisible } from '../lib/input.ts';
 const HOSTILE = '<img src=x onerror=alert(1)>';
 
 interface SeamWindow {
-  __seam: { log(): Array<[string, string]>; turn(): string; phase(): string; hand(uid: string): string[] };
+  __seam: { log(): Array<[string, string]>; turn(): string; early(): Promise<void>; hand(uid: string): string[] };
 }
 
 describe('online mode in Chrome', () => {
@@ -27,7 +27,7 @@ describe('online mode in Chrome', () => {
     await browser?.close();
   });
 
-  it('two seats over one log: picks, the turn player\'s early claims, a landscape, both boards in step', async () => {
+  it('two seats over one log: picks, the turn player\'s early timeouts, a landscape, both boards in step', async () => {
     const url = inject('e2eBaseURL');
     const ctx = await newE2EContext(browser, { determinism: { seed: 'seam-online' } });
     const { page, console: capture } = await ctx.newPage('seam-online');
@@ -53,7 +53,7 @@ describe('online mode in Chrome', () => {
           // A transform makes the box the containing block of the screen's fixed overlays.
           seat.style.cssText = 'display:inline-block;vertical-align:top;position:relative;transform:translateZ(0);'
             + 'width:720px;height:900px;overflow:hidden';
-          const screen = new BotGameScreen(fakes.user(uid), () => {}, {
+          const screen = new BotGameScreen(() => {}, {
             controller: pair.controllers[uid], opponentName: names[uid],
           });
           seat.appendChild(screen.getElement());
@@ -62,7 +62,10 @@ describe('online mode in Chrome', () => {
         window.__seam = {
           log: () => pair.log.map((m) => [m.by, m.action.t]),
           turn: () => pair.state.currentTurn,
-          phase: () => pair.state.phase,
+          // The turn player's timeouts of the replenish and the draw step: claimed on the controller's side.
+          early: async () => {
+            for (let i = 0; i < 2; i++) await pair.controllers[pair.state.currentTurn].act({ t: 'claimTimeout' });
+          },
           hand: (uid) => engine.getPlayerState(pair.state, uid).hand.map((c) => c.id),
         };
       ` });
@@ -71,7 +74,6 @@ describe('online mode in Chrome', () => {
         await new Promise((r) => setTimeout(r, 50));
       }
       const log = () => page.evaluate(() => (window as unknown as SeamWindow).__seam.log());
-      const phase = () => page.evaluate(() => (window as unknown as SeamWindow).__seam.phase());
       const hand = (uid: string) => page.evaluate((u) => (window as unknown as SeamWindow).__seam.hand(u), uid);
       const seat = (uid: string, sel: string) => page.locator(`#seat-${uid} ${sel}`);
 
@@ -87,8 +89,7 @@ describe('online mode in Chrome', () => {
       expect(await seat(turn, '.center-turn-label.turn-yours').count()).toBe(1);
       expect(await seat(idle, '.center-turn-label.turn-bot').count()).toBe(1);
 
-      // Only the turn player's screen takes replenish and draw, by claimTimeout.
-      for (let i = 0; i < 12 && (await phase()) !== 'play1'; i++) await ctx.advance(500);
+      await page.evaluate(() => (window as unknown as SeamWindow).__seam.early());
       expect(await log()).toEqual([
         ['alice', 'selectAncient'], ['bob', 'selectAncient'], [turn, 'claimTimeout'], [turn, 'claimTimeout'],
       ]);

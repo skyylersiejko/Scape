@@ -13,7 +13,7 @@ const game = vi.hoisted(() => ({ options: {} as GameScreenOptions }));
 vi.mock('../../src/screens/BotGameScreen', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/screens/BotGameScreen')>()),
   BotGameScreen: class {
-    constructor(_user: unknown, _onNav: unknown, options: GameScreenOptions) { game.options = options; }
+    constructor(_onNav: unknown, options: GameScreenOptions) { game.options = options; }
     getElement() { return document.createElement('div'); }
     destroy() {}
   },

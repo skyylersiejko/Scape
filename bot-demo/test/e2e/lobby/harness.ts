@@ -12,18 +12,19 @@
 // screen asked for: the matchmaker's calls and the routes it navigated to.
 
 import '../../../src/style.css';
+import { createInitialGameState } from '../../../src/game/engine';
 import type { Navigate, OnlineContext, Route } from '../../../src/main';
+import { LocalBotController } from '../../../src/match/LocalBotController';
 import { NEWS_SLOTS, NEWS_TEXT_MAX, NEWS_TITLE_MAX } from '../../../src/net/contract';
 import type { FirebaseClient } from '../../../src/net/firebase';
 import type { Matchmaker, MatchmakingState } from '../../../src/net/matchmaking';
 import type { NewsItem } from '../../../src/net/news';
 import type { OnlineUser, PresenceHandle, PresenceStatus } from '../../../src/net/presence';
-import { BotGameScreen } from '../../../src/screens/BotGameScreen';
+import { BOT_USER, BotGameScreen } from '../../../src/screens/BotGameScreen';
 import { LobbyScreen, type SubscribeOnline } from '../../../src/screens/LobbyScreen';
 import { playCard, tile } from '../../../src/screens/lobby/boxes';
 import type { LobbyPanel, LobbyPlace } from '../../../src/screens/lobby/panels';
 import { mountMatchFoundBanner } from '../../../src/screens/MatchFoundBanner';
-import type { User } from '../../../src/types';
 import { el } from '../../../src/ui/dom';
 
 const HARNESS_MID = '-Nx_9harnessmatch001';
@@ -183,11 +184,9 @@ const navigate: Navigate = (route, options) => {
 
 if (view === 'banner') {
   // "Willow while you wait": the real Willow game, with the banner over it.
-  const guest: User = {
-    uid: 'guest_harness', username: 'Player', rank: 100, wins: 0, losses: 0,
-    online: true, lastSeen: Date.now(), friends: [], avatarColor: '#00ff88',
-  };
-  const game = new BotGameScreen(guest, () => {});
+  const me = 'guest_harness';
+  const start = createInitialGameState('local_bot_game', me, BOT_USER.uid);
+  const game = new BotGameScreen(() => {}, { controller: new LocalBotController(start, me) });
   app.replaceChildren(game.getElement());
   const banner = mountMatchFoundBanner(mm, { navigate, currentRoute: () => ({ name: 'willow' }) });
   document.body.append(banner.element);

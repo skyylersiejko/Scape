@@ -12,7 +12,7 @@ import { LocalBotController } from '../../src/match/LocalBotController';
 import { GameScreen } from '../../src/screens/GameScreen';
 import { P1, P2 } from '../reducer/fixtures';
 import { idOf, position, times, type Spec } from '../legal/positions';
-import { BOT, FakeOnlineController, HUMAN, T, mount, user } from '../match/local/fakes';
+import { BOT, FakeOnlineController, HUMAN, T, mount } from '../match/local/fakes';
 
 const ANN = 'uid-ann-7f3';
 const BO = 'uid-bo-21c';
@@ -34,13 +34,13 @@ interface Table {
 
 function againstWillow(spec: Spec): Table {
   const ctl = new LocalBotController(seated(spec, HUMAN, BOT), HUMAN, { now: () => Date.now() });
-  screen = new GameScreen(user(), () => {}, { controller: ctl });
+  screen = new GameScreen(() => {}, { controller: ctl });
   return { el: mount(screen.getElement()), me: HUMAN, them: BOT, state: () => ctl.state, mine: name => idOf(ctl.state, HUMAN, name) };
 }
 
 function online(spec: Spec): Table & { ctl: FakeOnlineController } {
   const ctl = new FakeOnlineController(seated(spec, ANN, BO), ANN);
-  screen = new GameScreen(user(ANN), () => {}, { controller: ctl, opponentName: 'Bo' });
+  screen = new GameScreen(() => {}, { controller: ctl, opponentName: 'Bo' });
   return { ctl, el: mount(screen.getElement()), me: ANN, them: BO, state: () => ctl.state, mine: name => idOf(ctl.state, ANN, name) };
 }
 
@@ -357,7 +357,7 @@ describe('a move that the game refuses says why', () => {
 
 it('a name that looks like markup is text in every dialog', async () => {
   const ctl = new FakeOnlineController(seated({ me: { ancient: 'smoldering_volcano' } }, ANN, BO), ANN);
-  screen = new GameScreen(user(ANN), () => {}, { controller: ctl, opponentName: '<img src=x>' });
+  screen = new GameScreen(() => {}, { controller: ctl, opponentName: '<img src=x>' });
   const el = mount(screen.getElement());
   await useAncient({ el, me: ANN, them: BO, state: () => ctl.state, mine: () => '' });
   expect(buttons(el, '#volcano-overlay')).toEqual(['🎯 <img src=x>', 'Cancel']);

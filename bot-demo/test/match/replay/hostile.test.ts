@@ -2,11 +2,10 @@
 // each stored as the database would hold it, around real commitments: the model finds what the
 // game's replay finds, keeps the same state, and names the writer of what failed. Also the fuzz
 // game whose state plays on differently after a JSON round trip: the model replays it clean,
-// because it never starts from a decoded state.
+// because it never starts from a state read back.
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Uid } from '../../../src/game/actions/types';
 import { applyAction } from '../../../src/game/reducer';
-import { decodeState, encodeState } from '../../../src/game/codec';
 import { decodeAction } from '../../../src/game/actions/parse';
 import { actionKey, type MatchHead, type MatchSetup } from '../../../src/net/contract';
 import { stateDigest } from '../../../src/match/online/moves';
@@ -17,6 +16,7 @@ import { hostileCases, type HostileCase } from '../../fuzz/lib/hostile';
 import type { FuzzGame } from '../../fuzz/lib/game';
 import { T0 } from '../../fuzz/lib/model';
 import { playFuzzGame, specFor } from '../../fuzz/lib/play';
+import { throughJson } from '../../lib/state';
 import { bytesToHex, sha256Sync, utf8Bytes } from '../../../src/match/online/sha256';
 import { secretsFor, seedOf, setupOf, sortedKeys, storedMatch, type Secrets } from './stored';
 
@@ -151,23 +151,21 @@ function checkFault(g: FuzzGame, c: HostileCase, m: ReplayModel, label: string):
 
 describe('a game whose state plays on differently after a JSON round trip (fuzz note roundtrip-order)', () => {
   // Fuzz game 335 with these secrets: at its last move, two blockers of one attacker die
-  // together, and from the state of the move before, decoded from its JSON (keys sorted, as the
-  // database returns them), they reach the yard in another order than in the game.
+  // together, and from the state of the move before, read back from its JSON (keys sorted), they
+  // reach the yard in another order than in the game.
   const secret = (tag: string) => bytesToHex(sha256Sync(utf8Bytes(tag)));
   let s: Stored;
   beforeAll(async () => {
     s = await fuzzMatch(335, { a: secret('dz-a-335'), b: secret('dz-b-335') });
   });
 
-  it('is such a game: from the decoded state, the last move gives another digest than the one signed', () => {
+  it('is such a game: from the state read back, the last move gives another digest than the one signed', () => {
     const { g } = s;
     const n = g.steps.length;
     const e = g.entries[actionKey(n)];
-    const decoded = decodeState(encodeState(g.states[n - 1]));
-    if (!decoded.ok) throw new Error(decoded.reason);
     const action = decodeAction(e.a);
     if (!action.ok) throw new Error(action.reason);
-    const fromJson = applyAction(decoded.state, e.by, action.action, { now: e.at, online: true });
+    const fromJson = applyAction(throughJson(g.states[n - 1]), e.by, action.action, { now: e.at, online: true });
     if (!fromJson.ok) throw new Error(fromJson.reason);
     expect(stateDigest(fromJson.state)).not.toBe(e.h);
     expect(stateDigest(g.states[n])).toBe(e.h);

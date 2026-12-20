@@ -22,7 +22,7 @@ import { attachResilience } from '../../../src/match/online/resilience';
 import { NOW, isWindow, playGame } from '../../legal/games';
 import { ONLINE, SEATS, changed, position, type Spec } from '../../legal/positions';
 import { A, AutoSession, B, FAIL, FakeSession, MID, OK, T0, headOf, play, quietLog } from '../resilience/fixtures';
-import { P1, P2, other } from '../../reducer/fixtures';
+import { ONLINE_CFG, P1, P2, other } from '../../reducer/fixtures';
 import { chooseAction, seededRandom } from './driver';
 
 // ── Positions ─────────────────────────────────────────────────────────────────
@@ -486,7 +486,7 @@ describe('a player who has left, with auto-pass on', () => {
   /** The opponent's main phase with two Ignites in hand: two windows for me, with nothing to do in either. */
   async function twoIgnites(timeouts: GameState['timeouts']) {
     const me = P2;
-    const state = { ...position({ holder: 'opp', opp: { hand: ['ignite', 'ignite'] } }, me), timeouts };
+    const state = { ...position({ holder: 'opp', opp: { hand: ['ignite', 'ignite'] } }, me), timeouts, cfg: ONLINE_CFG };
     const m = leftAlone(state, me);
     for (const { id } of state.p1State.hand) {
       m.theirs({ t: 'playCard', cardId: id, target: 'opponent' });

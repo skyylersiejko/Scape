@@ -1,11 +1,11 @@
-// Firebase client foundation for online play (Phase 0).
+// The Firebase client for online play.
 //
 // The Firebase SDK is never part of the start bundle. It is fetched with dynamic
 // import() only when an online screen opens, so a Willow game neither downloads
 // the SDK nor opens a connection. The Spark plan allows 100 simultaneous Realtime
 // Database connections in total, which is why that matters.
 //
-// Phase 0 runs only against the local emulators. The client is configured from
+// It runs only against the local emulators so far. The client is configured from
 // Vite env (see bot-demo/.env.emulator, used with `vite --mode emulator`). Any
 // other build reports online play as unavailable and never connects anywhere:
 // there is deliberately no production configuration in this file.
@@ -74,7 +74,7 @@ const HOST_NAME = /^[A-Za-z0-9.-]{1,253}$/;
 /**
  * Reads the online configuration from Vite env. Pure: no imports, no network.
  *
- * - `VITE_FB_MODE` must be `emulator` (the only mode Phase 0 supports).
+ * - `VITE_FB_MODE` must be `emulator`, the only mode there is.
  * - `VITE_FB_PROJECT_ID` must start with `demo-`.
  * - `VITE_FB_EMULATOR_HOST` defaults to 127.0.0.1; `VITE_FB_AUTH_PORT` and
  *   `VITE_FB_DATABASE_PORT` default to 9199 and 9100.
@@ -244,8 +244,8 @@ let offlineTimer: ReturnType<typeof setTimeout> | null = null;
  * Keeps the page's database connection open until the returned function is called.
  *
  * The app shell holds it while an online screen (lobby, match) is mounted. When the
- * last hold is released the connection closes after OFFLINE_GRACE_MS (D2 §5.8: no
- * connection during local Willow games); presence onDisconnect then marks the player
+ * last hold is released the connection closes after OFFLINE_GRACE_MS (a game against
+ * Willow needs none); presence onDisconnect then marks the player
  * offline. Taking a hold again reconnects, and presence re-announces itself.
  * Anything that must stay connected outside those screens (for example a queue
  * entry kept while the player waits in a Willow game) takes its own hold.

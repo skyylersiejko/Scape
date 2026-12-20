@@ -13,10 +13,10 @@ import type {
   GameState, PlayerGameState, CardInstance, StackEntry,
 } from '../types';
 import { CARD_DEFS } from './constants';
-import { getPlayerState } from './engine';
+import { getOpponentState, getPlayerState } from './engine';
 import { cheapestBlows, finalBlowPlan, stackDamageTo, type FinalBlowPlan } from './finalBlow';
 import { finalBlowStriker, opponentOf } from './pending';
-import { canBlock, damageOf, powerOf, toughnessLeft } from './rules';
+import { canBlock, damageOf, powerOf, priceOf, standingBeings, standingLandscapes, toughnessLeft } from './rules';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -127,13 +127,6 @@ interface GameRecording {
 
 // ─── Helper Utilities ────────────────────────────────────────────────────────
 
-function getPS(gs: GameState, uid: string): PlayerGameState {
-  return gs.p1State.uid === uid ? gs.p1State : gs.p2State;
-}
-
-function getOppPS(gs: GameState, uid: string): PlayerGameState {
-  return gs.p1State.uid === uid ? gs.p2State : gs.p1State;
-}
 
 function discretizeWP(wp: number): WPBracket {
   if (wp <= 5) return 'critical';
@@ -168,13 +161,6 @@ function bucketPower(p: number): number {
   return 4;
 }
 
-function countAvailableMana(ps: PlayerGameState): number {
-  let m = 0;
-  for (const c of ps.battlefield) {
-    if (CARD_DEFS[c.defId]?.type === 'landscape' && !c.exhausted) m++;
-  }
-  return Math.min(m, 6);
-}
 
 function countLandscapes(ps: PlayerGameState): number {
   let n = 0;
@@ -208,8 +194,8 @@ function hasCardType(hand: CardInstance[], spellType: string): boolean {
 // ─── State Compression & Hashing ─────────────────────────────────────────────
 
 function compressState(gs: GameState, botUid: string): CompressedState {
-  const bps = getPS(gs, botUid);
-  const pps = getOppPS(gs, botUid);
+  const bps = getPlayerState(gs, botUid);
+  const pps = getOpponentState(gs, botUid);
 
   const bp = totalPower(bps.battlefield);
   const pp = totalPower(pps.battlefield);
@@ -224,7 +210,7 @@ function compressState(gs: GameState, botUid: string): CompressedState {
     playerPower: bucketPower(pp),
     botLands: countLandscapes(bps),
     playerLands: countLandscapes(pps),
-    mana: countAvailableMana(bps),
+    mana: Math.min(standingLandscapes(bps).length, 6),
     botHand: discretizeHand(bps.hand.length),
     playerHand: discretizeHand(pps.hand.length),
     stackDepth: Math.min(gs.stack.length, 2),
@@ -302,8 +288,9 @@ function isModel(x: unknown): x is WillowModel {
  * at the opponent and takes them below 1 as well.
  */
 export function willPay(gs: GameState, uid: string, card: CardInstance, target?: string): boolean {
-  const left = getPS(gs, uid).willPower - (CARD_DEFS[card.defId]?.cost ?? 0);
-  return left >= 1 || (left === 0 && target === 'opponent' && getOppPS(gs, uid).willPower <= damageOf(card.defId));
+  const { have, cost } = priceOf(getPlayerState(gs, uid), card);
+  const left = have - cost;
+  return left >= 1 || (left === 0 && target === 'opponent' && getOpponentState(gs, uid).willPower <= damageOf(card.defId));
 }
 
 function createDefaultModel(): WillowModel {
@@ -447,7 +434,7 @@ export class WillowAI {
   shouldCounter(gs: GameState, botUid: string): { action: BotAction; confidence: number } {
     const cs = compressState(gs, botUid);
     const sh = hashState(cs);
-    const bps = getPS(gs, botUid);
+    const bps = getPlayerState(gs, botUid);
 
     // Check if bot even has cancel + mana
     const cancelCard = bps.hand.find(c => CARD_DEFS[c.defId]?.spellType === 'cancel');
@@ -522,7 +509,7 @@ export class WillowAI {
     const qOpp = this.getQValue(sh, actionOpp);
 
     // Heuristic override: if opponent has dangerous beings, prefer targeting them
-    const pps = getOppPS(gs, botUid);
+    const pps = getOpponentState(gs, botUid);
     const threatPower = totalPower(pps.battlefield);
     if (threatPower >= 5 && qBeing >= qOpp - 0.15) return 'best_being';
 
@@ -545,12 +532,11 @@ export class WillowAI {
     }
 
     // Game-theory: evaluate risk vs reward
-    const bps = getPS(gs, botUid);
-    const pps = getOppPS(gs, botUid);
-    const playerBeings = pps.battlefield.filter(c => CARD_DEFS[c.defId]?.type === 'being' && !c.exhausted);
+    const bps = getPlayerState(gs, botUid);
+    const pps = getOpponentState(gs, botUid);
 
     // If player has no blockers, always attack all
-    if (playerBeings.length === 0) return 'all';
+    if (standingBeings(pps).length === 0) return 'all';
 
     // Evaluate via Q-values
     const qAll = this.getQValue(sh, 'attack_all');
@@ -575,11 +561,7 @@ export class WillowAI {
     gs: GameState, botUid: string, eligible: CardInstance[],
   ): string[] {
     if (eligible.length === 0) return [];
-    const pps = getOppPS(gs, botUid);
-    const playerBlockers = pps.battlefield.filter(c => {
-      const def = CARD_DEFS[c.defId];
-      return def?.type === 'being' && !c.exhausted;
-    });
+    const playerBlockers = standingBeings(getOpponentState(gs, botUid));
 
     // If no blockers, attack with everything
     if (playerBlockers.length === 0) return eligible.map(c => c.id);
@@ -621,7 +603,7 @@ export class WillowAI {
   ): Record<string, string> {
     const assignments: Record<string, string> = {};
     const usedBlockers = new Set<string>();
-    const pps = getOppPS(gs, botUid);
+    const pps = getOpponentState(gs, botUid);
 
     // Sort attackers by threat level (highest power first)
     const sortedAttackers = attackerIds
@@ -1015,16 +997,15 @@ export class WillowAI {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-//  Final blow (the owner's rules for 0 WP, 3 Dec 2026; zero-WP plan W2, W3)
+//  Final blow
 // ═══════════════════════════════════════════════════════════════════════════════
 //
-// Fixed rules, not learned: neither decision is a BotAction, neither is recorded,
-// and MODEL_VERSION does not change (W5). Both return a plan from game/finalBlow.ts
-// whose `actions` the screen dispatches as Willow, in order, or null to pass. Both
-// are pure functions of the state, and both are null unless Willow holds priority
-// in an open window of a game still on.
+// Fixed rules, not learned: neither decision is a BotAction and neither is recorded.
+// Both return a plan from game/finalBlow.ts whose `actions` the screen dispatches as
+// Willow, in order, or null to pass. Both are pure functions of the state, and both
+// are null unless Willow holds priority in an open window of a game still on.
 //
-// Both follow the window's decision (plan 4.0), applied to the stack as it stands:
+// Both follow the window's decision (engine.ts, decideFinalBlow), applied to the stack as it stands:
 // if every player passed from here, the striker's opponent would win by `life` when
 // it ends at 1 WP or more and was not below 1 when the window opened; otherwise the
 // player whose card is on top, the last card on the stack, would win (`finalBlow`).
@@ -1041,8 +1022,8 @@ function windowAtPriority(state: GameState, uid: string): { striker: string; bot
 
 /**
  * Who wins the window if every player passes from here, so that `stack` (not empty)
- * resolves as it stands: the window's decision (plan 4.0, E4, E7). The opponent's WP
- * at the end comes from stackDamageTo, the engine's own resolution.
+ * resolves as it stands. The opponent's WP at the end comes from stackDamageTo, the
+ * engine's own resolution.
  */
 function winnerIfAllPass(state: GameState, stack: readonly StackEntry[], striker: string, both: boolean): string {
   const opponent = opponentOf(state, striker);
@@ -1053,14 +1034,14 @@ function winnerIfAllPass(state: GameState, stack: readonly StackEntry[], striker
 
 /**
  * Willow as the striker, holding priority in its own open final-blow window
- * (`state.finalBlow.uid === uid`): the blow(s) to play now, or null to pass (W2).
+ * (`state.finalBlow.uid === uid`): the blow(s) to play now, or null to pass.
  *
  * - On the window's empty stack: finalBlowPlan(state, uid), Willow's cheapest lethal
  *   blow, which the screen's driver plays whole (harvests and casts, quiet moves, one
  *   commit) before the stack loop passes for it. Null passes, and on the empty stack
- *   that declines: the game ends. Willow strikes only when it has a lethal blow
- *   (Settled 12); in a window that opened with both players below 1, any castable
- *   blow is lethal, because the last card decides there.
+ *   that declines: the game ends. Willow strikes only when it has a lethal blow; in
+ *   a window that opened with both players below 1, any castable blow is lethal,
+ *   because the last card decides there.
  * - With blows on the stack, the human's answer on top: finalBlowPlan again, which
  *   counts Willow's blows already there. That is the cheapest blow Willow can pay for
  *   that puts its card last again (more, if the stack would no longer bring the human
@@ -1081,18 +1062,18 @@ export function chooseFinalBlow(state: GameState, uid: string): FinalBlowPlan | 
 
 /**
  * Willow as the striker's opponent, holding priority over the striker's blows in an open
- * final-blow window (`state.finalBlow.uid !== uid`): the answer, or null to pass (W3).
- * botTryRespond asks this before its Cancel logic; Cancel is no answer under Q2 = B.
+ * final-blow window (`state.finalBlow.uid !== uid`): the answer, or null to pass.
+ * botTryRespond asks this before its Cancel logic: a Cancel is no answer to a blow.
  *
  * - Answers only when the blows on the stack aimed at Willow, all of them, would bring
  *   it below 1 (stackDamageTo). Otherwise null: Willow passes and wins by `life`, since
  *   an answer would spend its WP and give the striker priority to add another blow.
  *   In a window that opened with Willow below 1 too (`both`), WP does not save it: the
- *   last card decides, so Willow answers whenever the striker's card is on top. Under
- *   Q2 = B that is the same rule, because Willow harvests to 1 WP at most and every
- *   blow deals at least 2.
+ *   last card decides, so Willow answers whenever the striker's card is on top. That
+ *   is the same rule, because Willow harvests to 1 WP at most and every blow deals at
+ *   least 2.
  * - The answer is one card aimed at the striker: an Ignite if Willow can pay for it,
- *   else a Spike. Q2 = B's paying rule: Willow harvests only while below 1 WP
+ *   else a Spike. Like any player who answers, Willow harvests only while below 1 WP
  *   (cheapestBlows with `harvestOnlyBelow1` and `maxCasts: 1`; the cost breaks the tie
  *   for the Ignite). Null when Willow cannot pay for either.
  * - Each time the striker adds another blow and passes, Willow holds priority again and

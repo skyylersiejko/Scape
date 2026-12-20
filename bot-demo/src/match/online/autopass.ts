@@ -1,4 +1,4 @@
-// Auto-pass (Phase 1, online matches only): when the game waits on the viewer in a window
+// Auto-pass, in online matches only: when the game waits on the viewer in a window
 // that a pass answers, and passing gives nothing up (responseReasons() in game/legal.ts is
 // the whole test), this client passes for them, a moment after the window came on screen.
 //

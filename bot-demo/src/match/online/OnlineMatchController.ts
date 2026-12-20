@@ -1,9 +1,6 @@
-// OnlineMatchController: seam's MatchController (design D3 §3.1) over an
-// OnlineMatchSession, so the game screen (GameScreen) can play online. Owner during Phase 0:
-// `match-core`.
-//
-// It implements seam's src/match/MatchController.ts; the Online* names below
-// are aliases of seam's types, kept for this module's users.
+// OnlineMatchController: the MatchController (match/MatchController.ts) over an
+// OnlineMatchSession, so the game screen (GameScreen) can play online. The Online*
+// names below are aliases of its types.
 //
 // Construction: only once the session has a state to show. whenReady(session,
 // options) resolves the controller then (after the opponent's guest name was
@@ -13,9 +10,9 @@
 // it already has a result (a resume after the opponent's ending move or
 // abandon claim): the board with the outcome. Usage:
 //   const controller = await OnlineMatchController.whenReady(session, { attach });
-//   if (controller) new GameScreen(user, onNav, { controller, opponentName });
+//   if (controller) new GameScreen(onNav, { controller, opponentName });
 //
-// What the screen can rely on (seam's rules 1-4):
+// What the screen can rely on (MatchController's rules 1-4):
 //  - `state` is the latest notified state: the genesis (plus the viewer's own
 //    Ancient pick) while the picks are open, then the replay of the log;
 //  - every change arrives through subscribe(), once per log seq, the viewer's
@@ -40,10 +37,8 @@
 //    nothing changed, and never rejects. `selectAncient` while the picks are open
 //    is the handshake pick (session.pick()), not a log move;
 //  - now() is the server clock: countdowns are `state.deadline.at - now()`;
-//  - claimsTimeouts is true when `attach` was given (match-resilience's
-//    timeout and abandon claims): it runs once the session is playing and is
-//    disposed with the controller. Without it the screen's own fallback claims
-//    run, race-safe through the ifSeq guard.
+//  - what times out is claimed by `attach` (match/online/resilience): it starts
+//    once the session is playing and is disposed with the controller.
 import type { GameState } from '../../types';
 import type { GameAction, Uid } from '../../game/actions/types';
 import type { ActResult, MatchController, MatchListener, MatchUpdate } from '../MatchController';
@@ -51,11 +46,11 @@ import { RETRY_CODES } from './resilience/claimer';
 import { OPPONENT_NAME_WAIT_MS, type OnlineMatchSession } from './session';
 import type { SessionUpdate, SubmitResult } from './types';
 
-/** seam's ActResult. */
+/** MatchController's ActResult. */
 export type OnlineActResult = ActResult;
-/** seam's MatchUpdate. */
+/** MatchController's MatchUpdate. */
 export type OnlineMatchUpdate = MatchUpdate;
-/** seam's MatchListener. */
+/** MatchController's MatchListener. */
 export type OnlineMatchListener = MatchListener;
 
 /** What `attach` returns: stopped when the controller is disposed. */
@@ -66,11 +61,10 @@ export interface OnlineMatchAttachment {
 export interface OnlineMatchControllerOptions {
   /**
    * Online timeout and abandon claims, e.g. `(s) => attachResilience(s, opts)`
-   * (match-resilience). Called once, when the session is playing (never if it
-   * ends first); disposed with the controller. When given, `claimsTimeouts` is
-   * true and the screen leaves timeout claims to it.
+   * (match/online/resilience). Called once, when the session is playing (never if
+   * it ends first); disposed with the controller.
    */
-  readonly attach?: (session: OnlineMatchSession) => OnlineMatchAttachment;
+  readonly attach: (session: OnlineMatchSession) => OnlineMatchAttachment;
   /**
    * The longest whenReady() waits for the opponent's guest name (default
    * OPPONENT_NAME_WAIT_MS, 2 s). The name is cosmetic: past this, the screen
@@ -124,11 +118,10 @@ export class OnlineMatchController implements MatchController {
   readonly kind = 'online' as const;
   readonly viewerUid: Uid;
   readonly session: OnlineMatchSession;
-  /** True when options.attach claims the timeouts; the screen's own claims then stay off. */
-  readonly claimsTimeouts: boolean;
   private last: GameState;
   private readonly listeners = new Set<OnlineMatchListener>();
   private readonly offs: Array<() => void> = [];
+  /** Null once it was called, or when the controller is disposed. */
   private attach: OnlineMatchControllerOptions['attach'] | null;
   private attached: OnlineMatchAttachment | null = null;
   private noContestSent = false;
@@ -138,14 +131,13 @@ export class OnlineMatchController implements MatchController {
    * Wraps a started session that already has a state to show (phase
    * `picking` or later; see whenReady()). Throws otherwise.
    */
-  constructor(session: OnlineMatchSession, options: OnlineMatchControllerOptions = {}) {
+  constructor(session: OnlineMatchSession, options: OnlineMatchControllerOptions) {
     const state = session.state();
     if (!state) throw new Error('OnlineMatchController: the session has no state yet (wait for whenReady)');
     this.session = session;
     this.viewerUid = session.viewerUid;
     this.last = state;
-    this.attach = options.attach ?? null;
-    this.claimsTimeouts = this.attach !== null;
+    this.attach = options.attach;
     this.offs.push(session.subscribe((u) => this.onUpdate(u)));
     this.offs.push(session.onChange(() => this.onChange()));
     this.onChange();
@@ -162,7 +154,7 @@ export class OnlineMatchController implements MatchController {
    * controller even when it already has a result (`session.rebuilding`): its
    * replayed state carries the winner, and a no contest arrives as noContest.
    */
-  static async whenReady(session: OnlineMatchSession, options: OnlineMatchControllerOptions = {}): Promise<OnlineMatchController | null> {
+  static async whenReady(session: OnlineMatchSession, options: OnlineMatchControllerOptions): Promise<OnlineMatchController | null> {
     const named = session.opponentNameRead(options.nameWaitMs ?? OPPONENT_NAME_WAIT_MS);
     if (!(await untilState(session))) return null;
     await named;

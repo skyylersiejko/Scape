@@ -26,7 +26,7 @@ import { T0, other, show, type GameSpec, type IdleKind, type PolicyName, type St
 const CLAIM: GameAction = { t: 'claimTimeout' };
 /** Moves the policies never pick: claims and concessions are events of their own. */
 const EVENTS: ReadonlySet<string> = new Set(['concede', 'claimTimeout', 'claimAbandon']);
-/** The pending player's own client leaves the replenish and draw steps after 1 s (deadlines.ts EARLY_AUTO_CLAIM_MS). */
+/** The pending player's own client leaves the replenish and draw steps after 1 s (game/pending.ts EARLY_AUTO_MS). */
 const EARLY_AUTO_MS = 1_000;
 const CONCEDE_PER_STEP = 0.0015;
 

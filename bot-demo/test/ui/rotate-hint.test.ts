@@ -7,7 +7,7 @@ import type { GameState } from '../../src/types';
 import { LocalBotController } from '../../src/match/LocalBotController';
 import { BotGameScreen } from '../../src/screens/BotGameScreen';
 import { PLAY_ANYWAY_KEY, lockZoom } from '../../src/ui/RotateHint';
-import { BOT, HUMAN, T, genesis, mount, user } from '../match/local/fakes';
+import { BOT, HUMAN, T, genesis, mount } from '../match/local/fakes';
 
 /** Both Ancients chosen through the reducer, then (test setup) the human's play 1 with priority. */
 function humanMainPhase(): GameState {
@@ -20,9 +20,9 @@ function humanMainPhase(): GameState {
 const ZOOMABLE = 'width=device-width, initial-scale=1.0, viewport-fit=cover';
 let screens: BotGameScreen[] = [];
 
-function open(state?: GameState): { ctl: LocalBotController | null; el: HTMLElement } {
-  const ctl = state ? new LocalBotController(state, HUMAN, { now: () => Date.now() }) : null;
-  const screen = new BotGameScreen(user(), () => {}, ctl ? { controller: ctl } : {});
+function open(state: GameState): { ctl: LocalBotController; el: HTMLElement } {
+  const ctl = new LocalBotController(state, HUMAN, { now: () => Date.now() });
+  const screen = new BotGameScreen(() => {}, { controller: ctl });
   screens.push(screen);
   return { ctl, el: mount(screen.getElement()) };
 }
@@ -45,7 +45,7 @@ afterEach(() => {
 
 describe('the rotate hint', () => {
   it('is over the board, not over the Ancient picker, and stays through renders', () => {
-    const { el } = open();
+    const { el } = open(genesis());
     expect(hint(el)).toBeNull();
     el.querySelector<HTMLElement>('.ancient-select-card')!.click();
     expect(el.querySelector('.center-turn-label')).not.toBeNull();
@@ -63,12 +63,12 @@ describe('the rotate hint', () => {
     expect(hint(el)!.hidden).toBe(false);
     expect(el.querySelector('#priority-timer')!.textContent).toBe('');
     vi.advanceTimersByTime(30_000);
-    expect(ctl!.state.phase).toBe('play1');
+    expect(ctl.state.phase).toBe('play1');
     // The clock starts with the player's first window: a move, then the countdown runs out.
     el.querySelector<HTMLElement>('#btn-next-phase')!.click();
-    const phase = ctl!.state.phase;
+    const phase = ctl.state.phase;
     vi.advanceTimersByTime(31_000);
-    expect(ctl!.state.phase).not.toBe(phase);
+    expect(ctl.state.phase).not.toBe(phase);
   });
 
   it('is gone when the game is over: the result is all there is to see', () => {
@@ -94,7 +94,7 @@ describe('the rotate hint', () => {
 
 describe('zoom', () => {
   it('is taken away while a board is on screen and given back when it goes', () => {
-    const { el } = open();
+    const { el } = open(genesis());
     expect(viewport()).toBe('width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no');
     expect(el).toBeTruthy();
     screens[0].destroy();

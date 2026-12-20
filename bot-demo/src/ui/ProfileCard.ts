@@ -1,4 +1,4 @@
-// A player's card: who they are and how their ranked games went (retention draft §2.4). Anybody's
+// A player's card: who they are and how their ranked games went. Anybody's
 // stands on the page #/profile/<uid> (screens/ProfileScreen.ts), the player's own in the lobby's
 // Profile tab too (screens/lobby/ProfilePanel.ts). net/profileData.ts reads it once and keeps it for a
 // minute; nothing here listens to the database.

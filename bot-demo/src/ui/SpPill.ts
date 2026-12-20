@@ -1,4 +1,4 @@
-// SP in the lobby (retention draft §3.6), for accounts: the SP that the player has left ("340 SP") in
+// SP in the lobby, for accounts: the SP that the player has left ("340 SP") in
 // the bar at the top, and on the Play tab whether today's first-win bonus is still to be had ("First
 // win today: +30 SP") or when it comes back ("Bonus collected, back at 01:00").
 //

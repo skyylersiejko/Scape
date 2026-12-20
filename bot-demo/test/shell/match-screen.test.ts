@@ -7,7 +7,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OnlineMatchScreen } from '../../src/screens/OnlineMatchScreen';
 import type { MatchChromeContext, MatchChromeItem } from '../../src/screens/match/chrome';
-import type { User } from '../../src/types';
 import { MID, fakeContext } from '../screens/lobby-fakes';
 import { boom, count, probe, type ProbeHooks } from './probes';
 
@@ -86,7 +85,7 @@ const { state } = fakes;
 let screen: OnlineMatchScreen | null = null;
 
 function open(items?: readonly MatchChromeItem[]): void {
-  screen = new OnlineMatchScreen(fakeContext().ctx, MID, { uid: 'guest_1' } as User, items);
+  screen = new OnlineMatchScreen(fakeContext().ctx, MID, items);
   document.body.replaceChildren(screen.getElement());
 }
 

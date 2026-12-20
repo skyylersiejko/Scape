@@ -17,7 +17,8 @@ import type { OnlineMatchSession } from '../../../src/match/online/session';
 import type { SessionPhase, SessionUpdate, SimpleResult, SubmitOptions, SubmitResult } from '../../../src/match/online/types';
 import { OnlineMatchController } from '../../../src/match/online/OnlineMatchController';
 import { BotGameScreen } from '../../../src/screens/BotGameScreen';
-import { FakeOnlineController, SEED, T, mount, user } from '../local/fakes';
+import { FakeOnlineController, SEED, T, mount } from '../local/fakes';
+import { NO_CLAIMS } from './fixtures';
 
 const A = 'alice';
 const B = 'bob';
@@ -135,8 +136,8 @@ const codes = (s: RoundTripSession) => s.results.map((r) => (r.ok ? 'ok' : r.cod
 
 function online(state: GameState, me: Uid) {
   const session = new RoundTripSession(state, me);
-  const ctl = new OnlineMatchController(session as unknown as OnlineMatchSession);
-  screen = new BotGameScreen(user(me), () => {}, { controller: ctl, opponentName: 'Rival' });
+  const ctl = new OnlineMatchController(session as unknown as OnlineMatchSession, NO_CLAIMS);
+  screen = new BotGameScreen(() => {}, { controller: ctl, opponentName: 'Rival' });
   return { session, ctl, el: mount(screen.getElement()) };
 }
 
@@ -194,7 +195,7 @@ describe('overlapping act() online', () => {
   it('a concede confirmed while the previous move is in flight applies after it', async () => {
     const { state, me } = attackersStep();
     const session = new RoundTripSession(state, me);
-    const ctl = new OnlineMatchController(session as unknown as OnlineMatchSession);
+    const ctl = new OnlineMatchController(session as unknown as OnlineMatchSession, NO_CLAIMS);
     const [first, second] = await Promise.all([
       (async () => ctl.act({ t: 'declareAttackers', cardIds: ['c12'], on: true }))(),
       (async () => { await vi.advanceTimersByTimeAsync(10); return ctl.act({ t: 'concede' }); })(),
@@ -240,7 +241,7 @@ describe('overlapping act() online', () => {
   it('the same two clicks give what seam\'s fake online controller gives', async () => {
     const { state, me } = attackersStep();
     const ctl = new FakeOnlineController(state, me);
-    screen = new BotGameScreen(user(me), () => {}, { controller: ctl, opponentName: 'Rival' });
+    screen = new BotGameScreen(() => {}, { controller: ctl, opponentName: 'Rival' });
     const el = mount(screen.getElement());
     clickBeing(el, 'c12');
     clickBeing(el, 'c15');

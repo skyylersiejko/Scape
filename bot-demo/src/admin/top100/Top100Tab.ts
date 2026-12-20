@@ -1,6 +1,6 @@
 // The staff screen's Top 100 tab (#/admin, admins only). The board as players see it, and, for one
-// row at a time that an admin opens, what could show farming (PLAN §6.2, ranked draft §8): the
-// player's last 50 ranked games with the plan's two warnings, and the ranked ban of SOCIAL.md §4.8
+// row at a time that an admin opens, what could show farming: the
+// player's last 50 ranked games with two warnings (net/leaderboard.ts), and the ranked ban of SOCIAL.md §4.8
 // (until a date with a reason, or lifted again; each with its mod/log entry). The games of a row are
 // read when it is opened, never those of all 100. Above the board stand the bans that run
 // (RankedBans.ts), also those of players who have no row in it.

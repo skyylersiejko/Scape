@@ -25,7 +25,7 @@ import { buildStartState } from '../../../src/match/online/replay';
 import { planAbandon } from '../../../src/match/online/abandon';
 import { planTurnDeadline, type TurnDeadlineInput } from '../../../src/match/online/deadlines';
 import { attachResilience } from '../../../src/match/online/resilience';
-import { P1, P2, combatState, patchPlayer } from '../../reducer/fixtures';
+import { ONLINE_CFG, P1, P2, combatState, patchPlayer } from '../../reducer/fixtures';
 import { A, AutoSession, B, FakeSession, MID, T0, headOf, play, quietLog } from './fixtures';
 
 /** How long after a submit the AutoSession stamps the move. */
@@ -166,7 +166,7 @@ describe("planTurnDeadline in a final-blow window, production LIMITS (pure)", ()
       let s = combatState(viewer, 'pre-damage');
       const away = opponentOf(s, viewer);
       s = patchPlayer(patchPlayer(s, viewer, { willPower: 2 }), away, { willPower: 2 });
-      s = play({ ...s, timeouts: { [viewer]: LIMITS.afkLimit - 2 } }, viewer, { t: 'claimTimeout' }, T0 - 2_000);
+      s = play({ ...s, cfg: ONLINE_CFG, timeouts: { [viewer]: LIMITS.afkLimit - 2 } }, viewer, { t: 'claimTimeout' }, T0 - 2_000);
       s = play(s, away, { t: 'passPriority' }, T0);
       expect([getPending(s), s.timeouts?.[viewer]]).toEqual([{ kind: 'damageChoice', actors: [viewer] }, LIMITS.afkLimit - 1]);
       const head = headOf(s, SEQ, T0, away);

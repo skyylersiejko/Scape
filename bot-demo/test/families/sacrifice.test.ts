@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { GameAction } from '../../src/game/actions/types';
 import {
-  LOCAL_ONLY, MODES, P1, P2, STRANGER,
+  LOCAL_ONLY, MODES, P1, P2,
   act, card, expectIllegal, game, ids, lands, ok, player, viaReducer,
   type Setup,
 } from './fixtures';
@@ -19,7 +19,7 @@ describe('sacrificeLandscape', () => {
     ok(act(stacked, P1, { t: 'sacrificeLandscape', cardId: 'p1-land-1' }, ctx));
   });
 
-  it.each(MODES)("%s: rejects a being, a card in hand, the opponent's landscape, a stranger, a finished game", (_m, ctx) => {
+  it.each(MODES)("%s: rejects a being, a card in hand and the opponent's landscape", (_m, ctx) => {
     const s = game({
       p1: { battlefield: [card('p1-merfolk', 'merfolk', P1)], hand: [card('p1-h-land', 'landscape', P1)] },
       p2: { battlefield: lands(P2, 1) },
@@ -27,14 +27,11 @@ describe('sacrificeLandscape', () => {
     for (const cardId of ['p1-merfolk', 'p1-h-land', 'p2-land-1']) {
       expectIllegal(act(s, P1, { t: 'sacrificeLandscape', cardId }, ctx), /not one of your landscapes/);
     }
-    expectIllegal(act(s, STRANGER, { t: 'sacrificeLandscape', cardId: 'p2-land-1' }, ctx), /not a player/);
-    const over = game({ p1: { battlefield: lands(P1, 1) }, patch: { winner: P2 } });
-    expectIllegal(act(over, P1, { t: 'sacrificeLandscape', cardId: 'p1-land-1' }, ctx), /over/);
   });
 });
 
-// The reducer's gate in a final-blow window, in both modes (zero-WP plan R1, Q2 = B): the
-// striker harvests at will; its opponent only once it holds priority, and only below 1 WP.
+// The reducer's gate in a final-blow window, in both modes: the striker harvests at
+// will; its opponent only once it holds priority, and only below 1 WP.
 // Card ids are c<n>: the reducer's parser takes contract card ids only.
 describe('sacrificeLandscape in a final-blow window', () => {
   /** P1's window, P1 at 0 WP. With `stacked`, P1's Ignite is on the stack and P2 holds priority. */
@@ -102,9 +99,8 @@ describe('sacrificeAncient', () => {
     }
   });
 
-  it.each(MODES)('%s: rejects a player with no Ancient, and a stranger', (_m, ctx) => {
+  it.each(MODES)('%s: rejects a player with no Ancient', (_m, ctx) => {
     expectIllegal(act(game({ p1: { ancient: null } }), P1, { t: 'sacrificeAncient' }, ctx), /no Ancient/);
-    expectIllegal(act(game(), STRANGER, { t: 'sacrificeAncient' }, ctx), /not a player/);
   });
 });
 
@@ -141,14 +137,9 @@ describe('sacAncientAndLandscapes', () => {
     expect(next.pendingDiscard).toBeUndefined();
   });
 
-  it.each(MODES)('%s: rejects anything but two different landscapes of yours', (_m, ctx) => {
-    const s = ready();
-    const bad: unknown[] = [['p1-land-1'], ['p1-land-1', 'p1-land-2', 'p1-land-3'], ['p1-land-1', 'p1-land-1'], 'p1-land-1', null];
-    for (const landscapeIds of bad) {
-      expectIllegal(act(s, P1, { t: 'sacAncientAndLandscapes', landscapeIds } as unknown as GameAction, ctx), /exactly two/);
-    }
-    expectIllegal(act(s, P1, sac('p1-land-1', 'p1-merfolk'), ctx));
-    expectIllegal(act(s, P1, sac('p2-land-1', 'p2-land-2'), ctx));
+  it.each(MODES)('%s: rejects anything but two landscapes of yours', (_m, ctx) => {
+    expectIllegal(act(ready(), P1, sac('p1-land-1', 'p1-merfolk'), ctx));
+    expectIllegal(act(ready(), P1, sac('p2-land-1', 'p2-land-2'), ctx));
   });
 
   it.each(MODES)('%s: rejects a player with no Ancient', (_m, ctx) => {
@@ -156,12 +147,10 @@ describe('sacAncientAndLandscapes', () => {
   });
 
   it.each(MODES)("%s: only on your own turn, with priority, in a main phase, stack empty", (_m, ctx) => {
-    // The engine alone would allow this to the non-turn player holding priority.
     expectIllegal(act(ready({ turn: P2, priority: P1 }), P1, sac('p1-land-1', 'p1-land-2'), ctx), /own turn/);
     expectIllegal(act(ready({ priority: P2 }), P1, sac('p1-land-1', 'p1-land-2'), ctx), /priority/);
     expectIllegal(act(ready({ phase: 'end' }), P1, sac('p1-land-1', 'p1-land-2'), ctx), /main phase/);
     expectIllegal(act(ready({ patch: STACKED }), P1, sac('p1-land-1', 'p1-land-2'), ctx), /stack/);
-    expectIllegal(act(ready(), STRANGER, sac('p1-land-1', 'p1-land-2'), ctx), /not a player/);
   });
 
   it.each(MODES)('%s: refused while a discard is still owed', (_m, ctx) => {

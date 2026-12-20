@@ -1,4 +1,4 @@
-// Seeded random numbers for the deterministic engine (Phase 0, design D3 §2.1).
+// Seeded random numbers for the deterministic engine.
 //
 // The generator is sfc32, Chris Doty-Humphrey's "small fast counting" generator from
 // PractRand. Its whole state is four unsigned 32-bit words [a, b, c, counter], kept in
@@ -33,11 +33,6 @@ function step(s: number[]): number {
 
 function isU32(x: unknown): x is number {
   return typeof x === 'number' && Number.isInteger(x) && x >= 0 && x < TWO_POW_32;
-}
-
-/** True when `x` is a well-formed generator state (four unsigned 32-bit integers). */
-export function isRngState(x: unknown): x is RngState {
-  return Array.isArray(x) && x.length === 4 && x.every(isU32);
 }
 
 function seedBytes(seed: Uint8Array | string): ArrayLike<number> {

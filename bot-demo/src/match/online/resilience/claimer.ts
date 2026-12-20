@@ -4,7 +4,6 @@
 // twice for the same decision (`key`). After a refusal (the server's clock may
 // say "not yet") it retries after DEADLINE_RETRY_MS + DEADLINE_MARGIN_MS, at
 // most DEADLINE_MAX_TRIES times, for as long as the owner still wants that key.
-// Owner during Phase 0: `match-resilience`.
 //
 // The owner calls set() with its current decision (or null) after every
 // change it hears of, and whenever the claimer wakes it (`wake`): when a

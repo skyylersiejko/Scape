@@ -18,7 +18,7 @@ import { applyAction } from '../../src/game/reducer';
 import { LocalBotController } from '../../src/match/LocalBotController';
 import type { MatchController } from '../../src/match/MatchController';
 import { BotGameScreen } from '../../src/screens/BotGameScreen';
-import { BOT, FakeOnlineController, HUMAN, SEED, T, genesis, mount, user, withPlayer } from '../match/local/fakes';
+import { BOT, FakeOnlineController, HUMAN, SEED, T, genesis, mount, withPlayer } from '../match/local/fakes';
 
 const A = 'alice';
 const B = 'bob';
@@ -61,7 +61,7 @@ let screen: BotGameScreen | null = null;
 const navs: string[] = [];
 
 function open(ctl: MatchController): HTMLElement {
-  screen = new BotGameScreen(user(ctl.viewerUid), (nav) => navs.push(nav), { controller: ctl, opponentName: 'Rival' });
+  screen = new BotGameScreen((nav) => navs.push(nav), { controller: ctl, opponentName: 'Rival' });
   return mount(screen.getElement());
 }
 
@@ -101,7 +101,7 @@ afterEach(() => {
 describe('a no contest mid-game: nothing is drawn over its overlay', () => {
   it('the owed discard: no modal at once, 400 ms later, or after the render of a move refused meanwhile', async () => {
     const s = PROMPTS[0].add(mainPhase(), A);
-    const ctl = new FakeOnlineController(s, A, { claimsTimeouts: true });
+    const ctl = new FakeOnlineController(s, A);
     const el = open(ctl);
     await vi.advanceTimersByTimeAsync(400);
     expect(overlays(el)).toEqual(['discard-overlay']);
@@ -122,7 +122,7 @@ describe('a no contest mid-game: nothing is drawn over its overlay', () => {
   for (const p of PROMPTS) {
     it(`${p.name}: not drawn over NO CONTEST, at once, 400 ms later or after another render`, async () => {
       const s = p.add(mainPhase(), A);
-      const ctl = new FakeOnlineController(s, A, { claimsTimeouts: true });
+      const ctl = new FakeOnlineController(s, A);
       const el = open(ctl);
       await vi.advanceTimersByTimeAsync(400);
       expect(overlays(el)).toEqual([p.id]);
@@ -143,7 +143,7 @@ describe('a no contest mid-game: nothing is drawn over its overlay', () => {
   for (const p of PANELS) {
     it(`${p.name}, open when the match ends: closed under NO CONTEST`, async () => {
       const s = mainPhase();
-      const ctl = new FakeOnlineController(s, A, { claimsTimeouts: true });
+      const ctl = new FakeOnlineController(s, A);
       const el = open(ctl);
       q(el, p.button)!.click();
       expect(overlays(el)).toEqual([p.id]);
@@ -158,7 +158,7 @@ describe('a no contest mid-game: nothing is drawn over its overlay', () => {
 
   it('nothing the screen scheduled runs on: the discard check, the turn popup and its timer, the online tick', async () => {
     const s = PROMPTS[0].add(mainPhase(), A);
-    const ctl = new FakeOnlineController(s, A, { claimsTimeouts: true });
+    const ctl = new FakeOnlineController(s, A);
     const el = open(ctl);
     // The turn passes: the turn popup shows for 3 s. The owed discard schedules its check at every render.
     ctl.snapshot({ ...s, currentTurn: B, priorityPlayer: B });

@@ -1,9 +1,7 @@
 // Matchmaking in two modes, casual and ranked: the queue at mm/q/{uid} or mm/r/{uid}, pairing in
 // one atomic update, and "Play Willow while you wait" (docs/multiplayer/CONTRACT.md §4.2–4.4,
 // §4.12, §6.2 and §6.12). One matchmaker per page, and one search at a time, whichever mode.
-// Owner during Phase 0: `mm`; during Phase 1: `p1-ranked-queue`.
-// The types below are shared: the lobby (LobbyScreen, MatchFoundBanner, the panels) is written
-// against them. Keep these names and shapes. You may add members; tell the main session if you do.
+// The lobby (LobbyScreen, MatchFoundBanner, the panels) is written against the types below.
 //
 // How it works. The ranked queue is the same thing on mm/r; what differs is at the end.
 // - join(): arm onDisconnect(mm/q/{me}).remove(), then set(mm/q/{me}, {at: TS, v}); presence
@@ -49,10 +47,10 @@
 //   rules refuse the pairing, and a refusal carries no reason. So a player whose pairing was refused
 //   while both entries still looked free is left alone for REFUSED_FOR_MS. In casual that only puts
 //   the others first: a lost race is the usual reason there, so with nobody else it tries again.
-// - No-shows (review quota Q7): when the last casual match ended as 'noshow' by this player's own
+// - No-shows: when the last casual match ended as 'noshow' by this player's own
 //   void, its opponent never came. The next casual search reads that void first, and leaves the
 //   opponent out for NOSHOW_SHUN_MS, even with nobody else: a ghost that keeps an entry in the queue
-//   would otherwise cost noShowMs at every search. Ranked bounds no-shows its own way (PLAN §8.3).
+//   would otherwise cost noShowMs at every search. Ranked bounds no-shows its own way.
 // - Every protocol time decision uses ctx.serverNow(), never the local clock.
 //
 // What ranked does differently (§6.12)

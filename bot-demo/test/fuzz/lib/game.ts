@@ -18,13 +18,13 @@ import { applyAction } from '../../../src/game/reducer';
 import { createInitialGameState } from '../../../src/game/engine';
 import { getPending } from '../../../src/game/pending';
 import { digest } from '../../../src/game/digest';
-import { decodeState, encodeState } from '../../../src/game/codec';
 import { encodeAction } from '../../../src/game/actions/parse';
 import {
   LIMITS, TEST_LIMITS, actionKey, type ActionEntry, type Limits, type MatchHead, type ResultClaim,
 } from '../../../src/net/contract';
 import { buildStartState, type StartState } from '../../../src/match/online/replay';
 import { stateDigest, toActOf, whyOf } from '../../../src/match/online/moves';
+import { throughJson } from '../../lib/state';
 import { deepFreeze } from '../../reducer/fixtures';
 import { stateFindings, stepFindings, type StateCtx } from './invariants';
 import {
@@ -33,7 +33,7 @@ import {
 
 /**
  * Findings that are recorded without ending the game, because the game itself is fine:
- * `roundtrip-order`, a state decoded from its JSON that plays on with the same cards in
+ * `roundtrip-order`, a state read back from its JSON that plays on with the same cards in
  * another order (combat resolves blockers in the order their keys were added, which the
  * JSON does not keep).
  */
@@ -103,7 +103,8 @@ export class FuzzGame {
   idleSince: number | null = null;
   idleWindowAt: number | null = null;
   readonly probe?: (prev: GameState, step: Step, next: GameState) => string | null;
-  private decoded: GameState | null = null;
+  /** The last state read back from its JSON, until the next step is played on from it too (checkRoundTrip). */
+  private readBack: GameState | null = null;
 
   constructor(spec: GameSpec, opts: GameOptions) {
     this.spec = spec;
@@ -383,31 +384,24 @@ export class FuzzGame {
   }
 
   /**
-   * A JSON round trip keeps the digest, and the decoded state plays on the same: the
-   * step after a decoded state gives the same state as after the original. Every state
-   * at level `full`, every eighth at `ci`.
+   * A JSON round trip keeps the digest, and the state read back plays on the same: the
+   * step after it gives the same state as after the original. Every state at level `full`,
+   * every eighth at `ci`.
    */
   private checkRoundTrip(step: Step, next: GameState, n: number): void {
-    if (this.decoded) {
-      const r = applyAction(this.decoded, step.by, step.action, { now: step.at, online: this.online });
+    if (this.readBack) {
+      const r = applyAction(this.readBack, step.by, step.action, { now: step.at, online: this.online });
       if (!r.ok) this.violate('roundtrip', `${show(step.action)} refused after a round trip: ${r.reason}`, n);
       else if (JSON.stringify(r.state) !== JSON.stringify(next) && digest(r.state) !== digest(next)) {
         const moved = sameCardsPerZone(r.state, next);
         this.violate(moved ? 'roundtrip-order' : 'roundtrip', `${show(step.action)} after a round trip gives another state${moved ? `: the same cards, in another order (${moved})` : ''}`, n);
       }
-      this.decoded = null;
+      this.readBack = null;
     }
     if (this.level !== 'full' && n % 8 !== 0 && !next.winner) return;
-    const decoded = decodeState(encodeState(next));
+    this.readBack = throughJson(next);
     this.stats.roundTrips += 1;
-    if (!decoded.ok) {
-      this.violate('roundtrip', `decodeState refuses its own encoding: ${decoded.reason}`, n);
-      return;
-    }
-    if (digest(decoded.state) !== digest(next)) this.violate('roundtrip', 'the digest changed in a JSON round trip', n);
-    const parsed = decodeState(JSON.parse(encodeState(next)) as unknown);
-    if (!parsed.ok || digest(parsed.state) !== digest(next)) this.violate('roundtrip', 'the digest changed in a JSON.parse round trip', n);
-    this.decoded = decoded.state;
+    if (digest(this.readBack) !== digest(next)) this.violate('roundtrip', 'the digest changed in a JSON round trip', n);
   }
 }
 
@@ -416,7 +410,7 @@ export class FuzzGame {
  * when anything else differs.
  */
 function sameCardsPerZone(x: GameState, y: GameState): string {
-  // A card as text whatever the order of its keys: a decoded state has them sorted.
+  // A card as text whatever the order of its keys: a state read back has them sorted.
   const text = (card: object) => JSON.stringify(Object.fromEntries(Object.entries(card).sort(([a], [b]) => (a < b ? -1 : 1))));
   const zones = (s: GameState) => {
     const out = new Map<string, string[]>();

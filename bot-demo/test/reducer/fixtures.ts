@@ -1,18 +1,12 @@
-// Shared fixtures for the reducer tests: a deterministic hand-built game, fake
-// handlers for the families `reduce-b` owns, and a `run` helper that deep-freezes
-// every input and checks the input is untouched afterwards.
+// Shared fixtures for the reducer tests: a deterministic hand-built game, and a `run`
+// helper that deep-freezes every input and checks the input is untouched afterwards.
 import { expect } from 'vitest';
-import type { CardInstance, GameState, PlayerGameState, StackEntry } from '../../src/types';
-import type { ApplyCtx, ApplyResult, HandlerTable } from '../../src/game/actions/types';
-import { buildRegistry } from '../../src/game/actions/registry';
-import { turnHandlers } from '../../src/game/actions/turn';
-import { priorityHandlers } from '../../src/game/actions/priority';
-import { combatHandlers } from '../../src/game/actions/combat';
-import { createReducer, type Reducer } from '../../src/game/reducer';
-import { isStarted } from '../../src/game/pending';
-import {
-  getPlayerState, playCard, sacrificeLandscape, selectAncient, useAncient,
-} from '../../src/game/engine';
+import type { CardInstance, GameConfig, GameState, PlayerGameState, StackEntry } from '../../src/types';
+import type { ApplyCtx, ApplyResult } from '../../src/game/actions/types';
+import type { Reducer } from '../../src/game/reducer';
+import { WILLOW_TIMERS } from '../../src/game/pending';
+import { getPlayerState } from '../../src/game/engine';
+import { seedFrom128 } from '../../src/game/rng';
 
 export const P1 = 'p1';
 export const P2 = 'p2';
@@ -21,6 +15,9 @@ export const STRANGER = 'zz';
 export const T0 = 1_000_000;
 export const local = (now = T0): ApplyCtx => ({ now, online: false });
 export const online = (now = T0): ApplyCtx => ({ now, online: true });
+
+/** What an online game goes by, but for the turn window (that has window.test.ts): three timeouts in a row lose it. */
+export const ONLINE_CFG: GameConfig = { afkLimit: 3, strictWasp: true, timers: { ...WILLOW_TIMERS }, abandonMs: 90_000 };
 
 export function deepFreeze<T>(value: T): T {
   if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
@@ -114,6 +111,8 @@ export function baseState(over: Partial<GameState> = {}): GameState {
     p2Rank: 100,
     stackHistoryPlays: [],
     seq: 0,
+    rng: seedFrom128('0123456789abcdeffedcba9876543210'),
+    nextId: 10_000, // above every id that a test gives by hand
     started: true,
     ...over,
   };
@@ -167,57 +166,6 @@ export function pregameState(over: Partial<GameState> = {}): GameState {
   return { ...s, p1State: { ...s.p1State, ancient: null }, p2State: { ...s.p2State, ancient: null } };
 }
 
-const refuse = (reason: string) => ({ illegal: reason });
-
-/** Minimal stand-ins for the families `reduce-b` owns, built on the engine. */
-export const fakeFamilies: Record<string, HandlerTable> = {
-  ancients: {
-    selectAncient: (s, a, act) => {
-      if (isStarted(s)) return refuse('already started');
-      if (getPlayerState(s, a).ancient) return refuse('already chosen');
-      return selectAncient(s, a, act.defId);
-    },
-    useAncient: (s, a, act) => {
-      const n = useAncient(s, a, act.target);
-      return n === s ? refuse('useAncient refused') : n;
-    },
-  },
-  plays: {
-    playCard: (s, a, act) => {
-      const n = playCard(s, a, act.cardId, act.target);
-      return n === s ? refuse('playCard refused') : n;
-    },
-  },
-  sacrifice: {
-    sacrificeLandscape: (s, a, act) => {
-      const n = sacrificeLandscape(s, a, act.cardId);
-      return n === s ? refuse('sacrifice refused') : n;
-    },
-  },
-  discard: {
-    // Like reduce-b's: the last discard removes the key.
-    discard: (s, a, act) => {
-      if (s.pendingDiscard?.uid !== a || !(s.pendingDiscard.n > 0)) return refuse('no discard owed');
-      const ps = getPlayerState(s, a);
-      const idx = ps.hand.findIndex(c => c.id === act.cardId);
-      if (idx < 0) return refuse('not in hand');
-      const moved: GameState = patchPlayer(s, a, { hand: ps.hand.filter((_, i) => i !== idx), yard: [...ps.yard, ps.hand[idx]] });
-      delete moved.pendingDiscard;
-      return moved;
-    },
-  },
-  concede: {
-    concede: (s, a) => ({ ...s, winner: other(a) }),
-  },
-};
-
-/** The reducer over this agent's families plus the fakes above. */
-export const fakeReducer: Reducer = createReducer(buildRegistry({
-  turn: turnHandlers,
-  priority: priorityHandlers,
-  combat: combatHandlers,
-  ...fakeFamilies,
-}));
 
 /**
  * Apply one action with every input deep-frozen, and check the input state is

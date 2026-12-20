@@ -1,5 +1,4 @@
 // Reload and rejoin (CONTRACT.md §6.10, §6.11, §4.3).
-// Owner during Phase 0: `match-resilience`.
 //
 // active/{me} names the player's match from the pairing until a result exists
 // (each client deletes its own once it has seen a claim, a void or a dispute).
@@ -24,7 +23,7 @@ import { activePath, isMatchId, metaPath, voidPath, type MatchId } from '../../n
 import { isPermissionDenied } from './session';
 import { browserStore, forgetSecret, type KeyValueStore } from './storage';
 
-/** Who is asking: integrate's OnlineContext has both. */
+/** Who is asking: the page's OnlineContext (main.ts) has both. */
 export interface RejoinContext {
   readonly client: FirebaseClient;
   /** The signed-in player (auth.uid). */

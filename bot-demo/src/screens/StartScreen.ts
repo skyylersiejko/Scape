@@ -21,6 +21,7 @@ import { QUESTION_IDS, attachQuestion, questionHtml, type GameQuestion } from '.
 import { el } from '../ui/dom';
 import { landscape } from '../ui/landscape';
 import { clockText } from '../ui/match/ConnectionBanner';
+import { loadModel, resetQuestion, saveModel } from '../ui/willow-model';
 
 const LOGO_URL = `${import.meta.env.BASE_URL}cards/Scape_logo.png`;
 
@@ -239,63 +240,30 @@ export class StartScreen {
       if (label) label.textContent = lrToLabel(rate);
     });
 
-    root.querySelector('#btn-w-export')?.addEventListener('click', () => {
-      const w = new WillowAI();
-      const json = w.exportModel();
-      const blob = new Blob([json], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `willow-model-${Date.now()}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
-    });
-
+    root.querySelector('#btn-w-export')?.addEventListener('click', () => saveModel(new WillowAI()));
     root.querySelector('#btn-w-import')?.addEventListener('click', () => {
-      const input = document.createElement('input');
-      input.type = 'file';
-      input.accept = '.json';
-      input.onchange = () => {
-        const file = input.files?.[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = () => {
-          const w = new WillowAI();
-          const ok = w.importModel(reader.result as string);
-          if (ok) {
-            this.refresh();
-          } else {
-            this.ask({
-              title: 'Invalid or incompatible Willow model file.',
-              body: 'Willow keeps the model she had.',
-              confirm: 'OK',
-              cancel: null,
-              onConfirm: () => {},
-            });
-          }
-        };
-        reader.readAsText(file);
-      };
-      input.click();
-    });
-
-    root.querySelector('#btn-w-reset')?.addEventListener('click', () => {
-      this.ask({
-        title: 'Reset all Willow learning data?',
-        body: 'This cannot be undone.',
-        confirm: 'Reset',
-        onConfirm: () => {
-          const w = new WillowAI();
-          w.resetModel();
+      loadModel(new WillowAI(), (loaded) => {
+        if (loaded) {
           this.refresh();
-        },
+          return;
+        }
+        this.ask({
+          title: 'Invalid or incompatible Willow model file.',
+          body: 'Willow keeps the model she had.',
+          confirm: 'OK',
+          cancel: null,
+          onConfirm: () => {},
+        });
       });
+    });
+    root.querySelector('#btn-w-reset')?.addEventListener('click', () => {
+      this.ask(resetQuestion(new WillowAI(), () => this.refresh()));
     });
   }
 
   /**
    * The game's in-app question (ui/CardActionSheet.ts) over this screen, in place of the browser's
-   * confirm() and alert(), which stop the page's clocks (retention §6.5). It goes with a yes, a no
+   * confirm() and alert(), which stop the page's clocks. It goes with a yes, a no
    * or a rebuild of the screen; yes then runs the question's move.
    */
   private ask(question: GameQuestion): void {

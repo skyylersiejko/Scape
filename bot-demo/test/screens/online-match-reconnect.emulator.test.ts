@@ -44,7 +44,6 @@ const shown = (selector: string) => {
 };
 const text = (selector: string) => $(selector)?.textContent ?? null;
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-const user = { uid: 'guest', username: 'Player', rank: 100, wins: 0, losses: 0, online: true, lastSeen: 0, friends: [], avatarColor: '#00ff88' };
 
 describe.skipIf(!DB_HOST)(`the match screen when the connection goes, on the emulators (${PROJECT_ID})`, { timeout: 60_000 }, () => {
   let me: Player;
@@ -102,7 +101,7 @@ function spaceReachesBoard(): boolean {
     const ctx: OnlineContext = {
       client: me.client, uid: me.uid, name: 'Guest-1111', presence: me.presence, serverNow: () => me.now(), navigate: () => {},
     };
-    screen = new OnlineMatchScreen(ctx, mid, user, Object.values(chromeItems));
+    screen = new OnlineMatchScreen(ctx, mid, Object.values(chromeItems));
     const app = document.createElement('div');
     app.id = 'app';
     app.append(screen.getElement());

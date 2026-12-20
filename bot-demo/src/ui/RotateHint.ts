@@ -1,4 +1,4 @@
-// The board on a phone (p1-mobile; retention §6.3, §6.5): the hint to turn a phone held upright,
+// The board on a phone: the hint to turn a phone held upright,
 // and the zoom lock of the board routes.
 //
 // Phones play in landscape. A phone held upright (portrait, at most 600 px wide) sees "Turn your

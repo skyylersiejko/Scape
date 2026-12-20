@@ -4,10 +4,11 @@
 // is in the emulator suite; both watchers together are in attach.test.ts,
 // afk-hold.test.ts and attach-order.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { EARLY_AUTO_MS } from '../../../src/game/pending';
 import { TEST_LIMITS as L } from '../../../src/net/contract';
 import { DEADLINE_MARGIN_MS, DEADLINE_MAX_TRIES, DEADLINE_RETRY_MS } from '../../../src/match/online/session';
 import {
-  EARLY_AUTO_CLAIM_MS, NO_TURN_DEADLINE, planTurnDeadline, watchTurnDeadlines, type TurnDeadlineInput,
+  NO_TURN_DEADLINE, planTurnDeadline, watchTurnDeadlines, type TurnDeadlineInput,
   type TurnDeadlineOptions, type TurnDeadlineView,
 } from '../../../src/match/online/deadlines';
 import { MAX_SLEEP_MS } from '../../../src/match/online/resilience/claimer';
@@ -45,12 +46,12 @@ function watch(session: FakeSession, extra: TurnDeadlineOptions = {}) {
 describe('planTurnDeadline (pure)', () => {
   const base = { limits: L, phase: 'playing' as const, result: null };
 
-  it('the viewer in a replenish or draw step claims after EARLY_AUTO_CLAIM_MS', () => {
+  it('the viewer in a replenish or draw step claims after EARLY_AUTO_MS', () => {
     const p = planTurnDeadline({ ...base, viewer: first, state: s0, seq: 0, head: headOf(s0, 0, T0) });
     expect(p.view).toEqual({
       seq: 0, pending: first, kind: 'early', mine: true,
       shownAt: T0 + L.turnShownMs, claimAt: T0 + L.turnMs,
-      autoClaimAt: T0 + EARLY_AUTO_CLAIM_MS, autoClaim: 'early', afkHeld: false,
+      autoClaimAt: T0 + EARLY_AUTO_MS, autoClaim: 'early', afkHeld: false,
     });
     expect(p.key).not.toBeNull();
   });
@@ -128,10 +129,10 @@ describe('watchTurnDeadlines', () => {
     const session = new FakeSession(first);
     session.tip(s0, 0, headOf(s0, 0, T0));
     const { w } = watch(session);
-    await vi.advanceTimersByTimeAsync(EARLY_AUTO_CLAIM_MS - 1);
+    await vi.advanceTimersByTimeAsync(EARLY_AUTO_MS - 1);
     expect(session.calls).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(1);
-    expect(session.calls.map((c) => [c.action.t, c.opts?.ifSeq, c.at])).toEqual([['claimTimeout', 0, T0 + EARLY_AUTO_CLAIM_MS]]);
+    expect(session.calls.map((c) => [c.action.t, c.opts?.ifSeq, c.at])).toEqual([['claimTimeout', 0, T0 + EARLY_AUTO_MS]]);
     w.dispose();
   });
 
@@ -158,7 +159,7 @@ describe('watchTurnDeadlines', () => {
     await vi.advanceTimersByTimeAsync(600);
     // The viewer advanced by hand: a new head, a new deadline from its own at.
     session.tip(s1, 1, headOf(s1, 1, T0 + 600, first));
-    await vi.advanceTimersByTimeAsync(EARLY_AUTO_CLAIM_MS - 1); // T0 + 1599
+    await vi.advanceTimersByTimeAsync(EARLY_AUTO_MS - 1); // T0 + 1599
     expect(session.calls).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(1);
     expect(session.calls.map((c) => c.opts?.ifSeq)).toEqual([1]);
@@ -279,7 +280,7 @@ describe('watchTurnDeadlines', () => {
     expect(session.listeners()).toBe(1);
     expect(vis.count()).toBe(1);
     expect(clock.count()).toBe(1);
-    await vi.advanceTimersByTimeAsync(EARLY_AUTO_CLAIM_MS);
+    await vi.advanceTimersByTimeAsync(EARLY_AUTO_MS);
     expect(session.calls).toHaveLength(1);
     w.dispose();
     w.dispose();

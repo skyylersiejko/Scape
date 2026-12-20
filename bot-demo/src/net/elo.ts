@@ -14,7 +14,6 @@
 //
 // Plain Node loads this file through type stripping (tools/config), so imports
 // need their .ts ending and the rules at the top of contract.ts hold here too.
-// Owner during Phase 1: `p1-contract`.
 import type { EloRow, EloRows, RankedStakes } from './contract.ts';
 
 export { applyDeltas, newPairRow, newRatingRow, newWalletRow } from './contract.ts';

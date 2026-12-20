@@ -1,4 +1,4 @@
-// "Opponent found" banner for a player who is paired away from the lobby (Phase 0).
+// "Opponent found" banner for a player who is paired away from the lobby.
 //
 // A queued player can be paired at any moment, also while playing "Willow while you wait"
 // (CONTRACT.md §6.2). The lobby shows a pairing itself and the match screen needs none, so

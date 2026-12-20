@@ -1,6 +1,5 @@
-// Who must act next, by when, and what a claimed timeout does (design D3 §2.7).
-// Owner during Phase 0: `reduce-a`. Pure functions of the state (and the clock
-// passed in), so both peers compute the same deadlines.
+// Who must act next, by when, and what a claimed timeout does. Pure functions of the
+// state (and the clock passed in), so both peers compute the same deadlines.
 import type { GameConfig, GameDeadline, GameState, PendingKind } from '../types';
 import type { ApplyCtx, Uid } from './actions/types';
 
@@ -20,7 +19,7 @@ export interface PendingRule {
 }
 
 /**
- * Per-kind rules from D3 §2.7. The default each kind applies when its timeout is
+ * The default each kind applies when its timeout is
  * claimed lives in `actions/turn.ts` (claimTimeout). For a kind that counts toward AFK,
  * `timeoutCountsTowardAfk` decides each timeout: the turn window makes one exception.
  *
@@ -51,67 +50,19 @@ export const PENDING_RULES: Readonly<Record<PendingKind, PendingRule>> = {
   main: { timer: 'priority', countsTowardAfk: true },
 };
 
-/** The local game's timings (match/local/WillowDriver.ts, "Timing"), plus the online-only limits. */
-export const DEFAULT_TIMERS: Readonly<GameConfig['timers']> = {
+/** The clocks of a game against Willow. An online game names its own (`state.cfg`, from the limits of the database's rules). */
+export const WILLOW_TIMERS: Readonly<GameConfig['timers']> = {
   priority: 30_000,
   blocks: 30_000,
   early: 10_000,
   pregame: 60_000,
 };
-export const DEFAULT_AFK_LIMIT = 3;
-export const DEFAULT_ABANDON_MS = 90_000;
-/** Online only: how long a player may keep the turn without handing it over (CONTRACT.md §6.8). */
-export const DEFAULT_WINDOW_MS = 180_000;
-/** The same window as the players see it: less the rules' 15 s of grace. */
-export const DEFAULT_WINDOW_SHOWN_MS = 165_000;
+/** How long replenish and draw, in which nobody decides anything, stay on the screen before they go on by themselves. */
+export const EARLY_AUTO_MS = 1_000;
 
-/** The defaults every game has, whatever its config names. */
-function baseConfig(online: boolean): GameConfig {
-  return {
-    afkLimit: online ? DEFAULT_AFK_LIMIT : 0,
-    strictWasp: online,
-    timers: { ...DEFAULT_TIMERS },
-    abandonMs: DEFAULT_ABANDON_MS,
-  };
-}
-
-/**
- * The rules configuration a new game should carry. Online games forfeit after
- * `afkLimit` consecutive timeouts, enforce Wasp's payment and limit how long a
- * player keeps the turn; local Willow games keep master's behaviour (no AFK
- * forfeit, the bot's free Wasp, no turn window).
- */
-export function defaultGameConfig(online: boolean): GameConfig {
-  const base = baseConfig(online);
-  return online ? { ...base, windowMs: DEFAULT_WINDOW_MS, windowShownMs: DEFAULT_WINDOW_SHOWN_MS } : base;
-}
-
-const isDuration = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
-
-/**
- * The state's config, with any missing field filled from the defaults, except the
- * turn window: a game whose config names none has none (see `turnWindow`).
- */
-export function gameConfig(state: GameState, online: boolean): GameConfig {
-  const base = baseConfig(online);
-  const cfg = state.cfg;
-  if (!cfg || typeof cfg !== 'object') return base;
-  const timers = { ...base.timers };
-  if (cfg.timers && typeof cfg.timers === 'object') {
-    for (const name of Object.keys(timers) as TimerName[]) {
-      const ms = cfg.timers[name];
-      if (isDuration(ms)) timers[name] = ms;
-    }
-  }
-  return {
-    afkLimit: typeof cfg.afkLimit === 'number' && Number.isFinite(cfg.afkLimit) ? cfg.afkLimit : base.afkLimit,
-    strictWasp: typeof cfg.strictWasp === 'boolean' ? cfg.strictWasp : base.strictWasp,
-    timers,
-    abandonMs: typeof cfg.abandonMs === 'number' && Number.isFinite(cfg.abandonMs) ? cfg.abandonMs : base.abandonMs,
-    ...(isDuration(cfg.windowMs) && isDuration(cfg.windowShownMs)
-      ? { windowMs: cfg.windowMs, windowShownMs: cfg.windowShownMs }
-      : {}),
-  };
+/** What a game goes by: its config. A game against Willow has none: no limit on timeouts, no turn window. */
+export function gameConfig(state: GameState): Pick<GameConfig, 'afkLimit' | 'timers' | 'windowMs' | 'windowShownMs'> {
+  return state.cfg ?? { afkLimit: 0, timers: WILLOW_TIMERS };
 }
 
 /** The two lengths of the turn window. */
@@ -130,7 +81,7 @@ export interface TurnWindow {
  */
 export function turnWindow(state: GameState, online: boolean): TurnWindow | null {
   if (!online) return null;
-  const { windowMs, windowShownMs } = gameConfig(state, online);
+  const { windowMs, windowShownMs } = gameConfig(state);
   return windowMs === undefined || windowShownMs === undefined ? null : { ms: windowMs, shownMs: windowShownMs };
 }
 
@@ -200,8 +151,8 @@ export function getPending(state: GameState): Pending | null {
 }
 
 /** How long a wait of this kind lasts under the state's config. */
-export function timerFor(state: GameState, kind: PendingKind, online: boolean): number {
-  return gameConfig(state, online).timers[PENDING_RULES[kind].timer];
+export function timerFor(state: GameState, kind: PendingKind): number {
+  return gameConfig(state).timers[PENDING_RULES[kind].timer];
 }
 
 /**
@@ -222,7 +173,7 @@ export function computeDeadline(state: GameState, ctx: Pick<ApplyCtx, 'now' | 'o
   if (!pending) return null;
   const { kind } = pending;
   const actors = [...pending.actors];
-  const turnEnd = ctx.now + timerFor(state, kind, ctx.online);
+  const turnEnd = ctx.now + timerFor(state, kind);
   const window = kind === 'pregame' ? null : turnWindow(state, ctx.online);
   if (!window) return { actors, kind, at: turnEnd };
   const running = runningWindow(state.deadline, actors[0]);
@@ -256,7 +207,7 @@ export function timedOut(state: GameState): GameState {
 export function endsByWindow(state: GameState, online: boolean): boolean {
   const d = state.deadline;
   if (!online || !d || typeof d.since !== 'number') return false;
-  return d.at < d.since + timerFor(state, d.kind, online);
+  return d.at < d.since + timerFor(state, d.kind);
 }
 
 /**

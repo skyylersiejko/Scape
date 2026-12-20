@@ -267,7 +267,7 @@ async function keepSaves(page: Page): Promise<void> {
       if (blob instanceof Blob) last = blob;
       return make(blob);
     };
-    // The page clicks an anchor it never puts in the document: catch the click itself.
+    // The page clicks a link for it: caught here, so that no file is saved.
     const click = HTMLAnchorElement.prototype.click;
     HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
       if (this.download) w.__saved.push({ name: this.download, blob: last });

@@ -8,7 +8,7 @@ import type { GameAction } from '../../src/game/actions/types';
 import { createInitialGameState } from '../../src/game/engine';
 import { applyAction } from '../../src/game/reducer';
 import { BotGameScreen } from '../../src/screens/BotGameScreen';
-import { DESKTOP, FakeOnlineController, HOSTILE, PHONE, SEED, T, mount, user, windowSize, withPlayer } from '../match/local/fakes';
+import { DESKTOP, FakeOnlineController, HOSTILE, PHONE, SEED, T, mount, windowSize, withPlayer } from '../match/local/fakes';
 
 const ANN = 'uid-ann-7f3';
 const BO = 'uid-bo-21c';
@@ -31,7 +31,7 @@ function at(turn: string, phase: GamePhase, combatStep: CombatStep = 'none', pri
 let screen: BotGameScreen | null = null;
 function open(state: GameState, opponentName = 'Bo'): { el: HTMLElement; bo(action: GameAction): void; ann(action: GameAction): void } {
   const ctl = new FakeOnlineController(state, ANN);
-  screen = new BotGameScreen(user(ANN), () => {}, { controller: ctl, opponentName });
+  screen = new BotGameScreen(() => {}, { controller: ctl, opponentName });
   const by = (uid: string) => (action: GameAction) => {
     const r = ctl.arrive(uid, action);
     if (!r.ok) throw new Error(`${uid}'s ${action.t}: ${r.reason}`);

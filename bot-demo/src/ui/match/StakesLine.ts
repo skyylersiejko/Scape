@@ -1,4 +1,4 @@
-// The stakes line on the match screen (PLAN §6.3, CONTRACT.md §6.12): in a ranked match, what
+// The stakes line on the match screen (CONTRACT.md §6.12): in a ranked match, what
 // this player wins or loses, from the meta (the stakes frozen at pairing), in the lobby's words
 // (stakesOf()) and with the cap at the rating floor (termsOf()). It goes once the match has a
 // result: the result's own line (ResultStatus) says what changed. A casual match shows nothing.

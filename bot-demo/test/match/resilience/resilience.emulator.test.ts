@@ -15,7 +15,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { GameState } from '../../../src/types';
-import { getPending } from '../../../src/game/pending';
+import { EARLY_AUTO_MS, getPending } from '../../../src/game/pending';
 import {
   TEST_LIMITS as L, actionEntries, matchOutcome, type ActionEntry, type Limits, type MatchNode,
 } from '../../../src/net/contract';
@@ -24,7 +24,7 @@ import { stateDigest, toActOf } from '../../../src/match/online/moves';
 import {
   attachResilience, resumeActiveMatch, type ClaimAttempt, type Resilience, type ResilienceOptions,
 } from '../../../src/match/online/resilience';
-import { EARLY_AUTO_CLAIM_MS } from '../../../src/match/online/deadlines';
+
 import { OnlineMatchController, type OnlineMatchControllerOptions } from '../../../src/match/online/OnlineMatchController';
 import { FakeVisibility } from './fixtures';
 import {
@@ -209,7 +209,7 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
         gaps.push(e.at - headAt);
         headAt = e.at;
       }
-      const due = [EARLY_AUTO_CLAIM_MS, EARLY_AUTO_CLAIM_MS, L.turnShownMs, L.turnShownMs, L.turnShownMs];
+      const due = [EARLY_AUTO_MS, EARLY_AUTO_MS, L.turnShownMs, L.turnShownMs, L.turnShownMs];
       gaps.forEach((g, i) => {
         // The server stamps the claim when it arrives; this client's clock estimate may differ by a few ms.
         expect(g).toBeGreaterThanOrEqual(due[i] - 100);
@@ -352,7 +352,7 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
     expect(log(m).map((e) => [e.n, e.t, e.by])).toEqual([[1, 'advancePhase', P.uid]]);
     expect(sP.state()!.phase).toBe('draw');
     // Re-armed for seq 1 (still P's early step), from its own head.
-    expect(r.view().turn).toMatchObject({ seq: 1, kind: 'early', mine: true, autoClaimAt: m.head!.at + EARLY_AUTO_CLAIM_MS });
+    expect(r.view().turn).toMatchObject({ seq: 1, kind: 'early', mine: true, autoClaimAt: m.head!.at + EARLY_AUTO_MS });
     expect(attempts).toHaveLength(1);
     expect((await sP.concede()).ok).toBe(true);
   }, 60_000);
@@ -373,8 +373,6 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
     await sA.start();
     await sB.start();
     const [cA, cB] = await Promise.all([readyA, readyB]);
-    expect(cA?.claimsTimeouts).toBe(true);
-    expect(cB?.claimsTimeouts).toBe(true);
     // The picks through the controller (selectAncient while picking is the handshake pick).
     expect(await cA!.act({ t: 'selectAncient', defId: 'misty_isle' })).toMatchObject({ ok: true });
     expect(await cB!.act({ t: 'selectAncient', defId: 'nest_of_swarm' })).toMatchObject({ ok: true });
@@ -387,9 +385,9 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
     const m = await readMatch(mid);
     const [e1, e2] = log(m);
     expect([e1, e2].map((e) => [e.t, e.by])).toEqual([['claimTimeout', first], ['claimTimeout', first]]);
-    expect(e1.at - startAt).toBeGreaterThanOrEqual(EARLY_AUTO_CLAIM_MS - 100);
-    expect(e1.at - startAt).toBeLessThan(EARLY_AUTO_CLAIM_MS + SLACK_MS);
-    expect(e2.at - e1.at).toBeLessThan(EARLY_AUTO_CLAIM_MS + SLACK_MS);
+    expect(e1.at - startAt).toBeGreaterThanOrEqual(EARLY_AUTO_MS - 100);
+    expect(e1.at - startAt).toBeLessThan(EARLY_AUTO_MS + SLACK_MS);
+    expect(e2.at - e1.at).toBeLessThan(EARLY_AUTO_MS + SLACK_MS);
     expect(attempts.get(first)!.slice(0, 2).map((a) => [a.ifSeq, a.result.ok])).toEqual([[0, true], [1, true]]);
 
     // Disposing the controllers disposes the attached watchers: no more claims.

@@ -7,7 +7,7 @@
 import type { CardInstance, GameState, PendingKind, PlayerGameState } from '../../../src/types';
 import type { GameAction, Uid } from '../../../src/game/actions/types';
 import type { Limits } from '../../../src/net/contract';
-import { DEFAULT_TIMERS } from '../../../src/game/pending';
+import { WILLOW_TIMERS } from '../../../src/game/pending';
 
 export type Mode = 'online' | 'local';
 
@@ -89,10 +89,10 @@ export const T0 = 1_764_770_000_000;
 /** The timer each pending kind runs on (CONTRACT.md §6.8, the table's "Timer" column). */
 export function timerMs(kind: PendingKind, limits: Limits | null): number {
   if (!limits) {
-    if (kind === 'early') return DEFAULT_TIMERS.early;
-    if (kind === 'pregame') return DEFAULT_TIMERS.pregame;
-    if (kind === 'blocks') return DEFAULT_TIMERS.blocks;
-    return DEFAULT_TIMERS.priority;
+    if (kind === 'early') return WILLOW_TIMERS.early;
+    if (kind === 'pregame') return WILLOW_TIMERS.pregame;
+    if (kind === 'blocks') return WILLOW_TIMERS.blocks;
+    return WILLOW_TIMERS.priority;
   }
   if (kind === 'early') return limits.earlyMs;
   if (kind === 'pregame') return limits.ancientMs;

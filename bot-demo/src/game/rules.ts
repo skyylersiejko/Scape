@@ -1,7 +1,8 @@
 // The small questions of the rules about a card, each answered in one place: the engine, the
 // screen and Willow all ask here. Pure functions, no state changed.
-import type { CardInstance } from '../types';
-import { CARD_DEFS } from './constants';
+import type { CardInstance, GameState, PlayerGameState } from '../types';
+import type { Uid } from './actions/types';
+import { CARD_DEFS, MAX_LANDSCAPES_PER_TURN_HARD_CAP } from './constants';
 
 /** A being's power, as it stands on the card: damage doesn't weaken it. */
 export const powerOf = (card: CardInstance): number => CARD_DEFS[card.defId]?.power ?? 0;
@@ -9,10 +10,46 @@ export const powerOf = (card: CardInstance): number => CARD_DEFS[card.defId]?.po
 /** The damage a being can still take: at 0 it dies. `counters` is the damage it has taken this turn. */
 export const toughnessLeft = (card: CardInstance): number => (CARD_DEFS[card.defId]?.toughness ?? 0) - card.counters;
 
+/** A Wasp in the turn it came: it can't attack yet. No other being has to wait. */
+export const isAsleep = (card: CardInstance): boolean => card.defId === 'wasp' && card.summonedThisTurn === true;
+
+/** Whether `card`, in play, may attack: a being that stands, or a flyer, which attacking doesn't tap. */
+export function canAttack(card: CardInstance): boolean {
+  const def = CARD_DEFS[card.defId];
+  return def?.type === 'being' && (!card.exhausted || !!def.isFlyer) && !isAsleep(card);
+}
+
 /** Whether `blocker` may block `attacker`: a being that stands, and only a flyer reaches a flyer. */
 export function canBlock(blocker: CardInstance, attacker: CardInstance): boolean {
   const def = CARD_DEFS[blocker.defId];
   return def?.type === 'being' && !blocker.exhausted && (!!def.isFlyer || !CARD_DEFS[attacker.defId]?.isFlyer);
+}
+
+const standing = (ps: PlayerGameState, type: 'being' | 'landscape'): CardInstance[] =>
+  ps.battlefield.filter(c => CARD_DEFS[c.defId]?.type === type && !c.exhausted);
+
+/** The beings that can block. Which attacker each may block, `canBlock` says. */
+export const standingBeings = (ps: PlayerGameState): CardInstance[] => standing(ps, 'being');
+
+/** The landscapes that can still be exhausted to pay for a being. */
+export const standingLandscapes = (ps: PlayerGameState): CardInstance[] => standing(ps, 'landscape');
+
+/**
+ * What it costs the player of `ps` to play `card`, and what they have for it: Will-Power for a
+ * spell, landscapes that stand for a being. A landscape costs nothing. A Wasp has a second price
+ * on top (WaspPay).
+ */
+export function priceOf(ps: PlayerGameState, card: CardInstance): { cost: number; have: number } {
+  const def = CARD_DEFS[card.defId];
+  return { cost: def?.cost ?? 0, have: def?.type === 'spell' ? ps.willPower : standingLandscapes(ps).length };
+}
+
+/** The landscapes of this turn of `uid`: how many they may play (one in the first turn, two in the second, three from then on), have played and have left. */
+export function landscapesOf(state: GameState, uid: Uid): { most: number; played: number; left: number } {
+  const first = state.player1 === uid;
+  const most = Math.min(first ? state.p1TurnCount : state.p2TurnCount, MAX_LANDSCAPES_PER_TURN_HARD_CAP);
+  const played = first ? state.p1LandscapesThisTurn : state.p2LandscapesThisTurn;
+  return { most, played, left: most - played };
 }
 
 const DAMAGE: Readonly<Record<string, number>> = { ignite: 2, spike: 4, smoldering_volcano: 3 };

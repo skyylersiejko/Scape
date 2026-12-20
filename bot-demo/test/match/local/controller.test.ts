@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createInitialGameState, getPlayerState } from '../../../src/game/engine';
 import { LocalBotController } from '../../../src/match/LocalBotController';
 import type { MatchUpdate } from '../../../src/match/MatchController';
-import { DEFAULT_TIMERS } from '../../../src/game/pending';
+import { WILLOW_TIMERS } from '../../../src/game/pending';
 import type { GameState } from '../../../src/types';
 import { deepFreeze } from '../../engine/helpers';
 
@@ -96,7 +96,7 @@ describe('LocalBotController', () => {
     const d = ctl.state.deadline;
     expect(d).toBeTruthy();
     expect(d!.kind).toBe('early');
-    expect(d!.at).toBe(T + 5_000 + DEFAULT_TIMERS.early);
+    expect(d!.at).toBe(T + 5_000 + WILLOW_TIMERS.early);
   });
 
   it('never mutates the states it is given or returns', () => {

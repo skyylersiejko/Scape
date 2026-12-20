@@ -1,6 +1,6 @@
 // Plumbing shared by the resilience watchers: their options and handle, a
 // read model with subscribers, and a driver that folds re-entrant calls into
-// one more pass. Owner during Phase 0: `match-resilience`.
+// one more pass.
 import type { ClaimAttempt } from './claimer';
 import type { TriggerOptions } from './triggers';
 

@@ -139,7 +139,7 @@ describe('parseAction: valid actions', () => {
     expect(r.ok && Object.is((r.action as { wp: number }).wp, 0)).toBe(true);
   });
 
-  it('accepts legacy card ids from today\'s makeId', () => {
+  it('accepts the two other forms of a card id', () => {
     const uuid = 'ci_3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f';
     const fallback = 'ci_1733212345678_k3j9x0q2ab';
     for (const id of [uuid, fallback, 'ci_1733212345678_']) {

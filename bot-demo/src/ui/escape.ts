@@ -1,4 +1,4 @@
-// Escaping for text that reaches the DOM. Owner during Phase 0: `seam`.
+// Escaping for text that reaches the DOM.
 //
 // The game screen still builds most of its DOM from innerHTML templates. Every
 // value in them that is not a constant of the game (player names, log lines,

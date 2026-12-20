@@ -8,7 +8,7 @@
 // Drawing the board takes an open dialog away with everything else on it. One that has to be answered
 // opens again (reopen), and so does the one about a bug. Names and card texts are text nodes, never
 // markup (ui/dom.ts).
-import type { CardInstance, CardType, GameState, PlayerGameState } from '../../types';
+import type { CardInstance, GameState, PlayerGameState } from '../../types';
 import type { ActionOf, ActionType, CardId, GameAction, Target, Uid } from '../../game/actions/types';
 import { CARD_DEFS } from '../../game/constants';
 import { getOpponentState, getPlayerState } from '../../game/engine';
@@ -16,6 +16,7 @@ import { legalOf, whyIllegal, type LegalCtx } from '../../game/legal';
 import { damageOf, powerOf } from '../../game/rules';
 import { el, type Child } from '../../ui/dom';
 import { refusalText } from '../../ui/refusals';
+import { emojiOf } from './cards';
 import '../../styles/dialogs.css';
 
 /** The game's screen, as its dialogs need it. */
@@ -103,12 +104,10 @@ const BUG_LINKS = [
   ['mailto:scapedcg@gmail.com?subject=A%20bug%20in%20Scape', 'By e-mail to scapedcg@gmail.com'],
 ] as const;
 
-const typeOf = (c: CardInstance): CardType | undefined => CARD_DEFS[c.defId]?.type;
-const isBeing = (c: CardInstance): boolean => typeOf(c) === 'being';
-const isLandscape = (c: CardInstance): boolean => typeOf(c) === 'landscape';
+const isBeing = (c: CardInstance): boolean => CARD_DEFS[c.defId]?.type === 'being';
+const isLandscape = (c: CardInstance): boolean => CARD_DEFS[c.defId]?.type === 'landscape';
 const costOf = (c: CardInstance): number => CARD_DEFS[c.defId]?.cost ?? 0;
 
-const EMOJI: Readonly<Record<CardType, string>> = { being: '🐉', landscape: '🌿', ancient: '⭐', spell: '✨' };
 
 /** A card and its numbers: "Merfolk (2/2)", "Ignite (1WP)", "Landscape". */
 function nameOf(c: CardInstance): string {
@@ -416,11 +415,10 @@ export class BoardDialogs {
 
   /** A card to press: its emoji, its name and numbers, and `text` under them. */
   private cardChoice(c: CardInstance, className: string, action: GameAction, text?: string): Choice {
-    const type = typeOf(c);
     return {
       class: className, data: { id: c.id }, pick: () => this.host.move(action),
       label: [
-        el('span', { class: 'dialog-emoji' }, type ? EMOJI[type] : '?'), el('span', null, nameOf(c)),
+        el('span', { class: 'dialog-emoji' }, emojiOf(c.defId)), el('span', null, nameOf(c)),
         text && el('span', { class: 'dialog-small' }, text),
       ],
     };

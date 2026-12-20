@@ -1,6 +1,5 @@
 // Public types of the online match client (CONTRACT.md §6.3–§6.7).
-// Owner during Phase 0: `match-core`. match-resilience, integrate and the
-// e2e suites build on these names: add members, never rename them.
+
 import type { GameState } from '../../types';
 import type { AncientId, GameAction, Uid } from '../../game/actions/types';
 import type { GameEvent } from '../../game/events';

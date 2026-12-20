@@ -16,7 +16,7 @@ import { BotGameScreen } from '../../src/screens/BotGameScreen';
 import type { GameScreenOptions } from '../../src/screens/GameScreen';
 import { LONG_PRESS_MS, SHEET_GUARD_MS } from '../../src/ui/CardActionSheet';
 import {
-  BOT, FakeOnlineController, HOSTILE, HUMAN, SEED, T, genesis, mount, stripBookkeeping, user, withPlayer,
+  BOT, FakeOnlineController, HOSTILE, HUMAN, SEED, T, genesis, mount, stripBookkeeping, withPlayer,
 } from '../match/local/fakes';
 
 /** Test setup: move the first `defId` card from `uid`'s deck into `zone`. */
@@ -54,12 +54,12 @@ let navs: string[] = [];
 
 function openLocal(state: GameState): { ctl: LocalBotController; el: HTMLElement } {
   const ctl = new LocalBotController(state, HUMAN, { now: () => Date.now() });
-  screen = new BotGameScreen(user(), (to) => { navs.push(to); }, { controller: ctl });
+  screen = new BotGameScreen((to) => { navs.push(to); }, { controller: ctl });
   return { ctl, el: mount(screen.getElement()) };
 }
 
 function openOnline(ctl: FakeOnlineController, opts: Omit<GameScreenOptions, 'controller'> = {}): HTMLElement {
-  screen = new BotGameScreen(user(ctl.viewerUid), (to) => { navs.push(to); }, { controller: ctl, ...opts });
+  screen = new BotGameScreen((to) => { navs.push(to); }, { controller: ctl, ...opts });
   return mount(screen.getElement());
 }
 
@@ -284,8 +284,7 @@ describe('the Ancient picker', () => {
   const picker = () => createInitialGameState('match1', ANN, BO, 100, 100, { seed: SEED, now: Date.now() });
 
   it('against Willow, Back goes straight back', () => {
-    screen = new BotGameScreen(user(), (to) => { navs.push(to); });
-    const el = mount(screen.getElement());
+    const { el } = openLocal(genesis());
     expect(q(el, '#btn-picker-back')!.textContent).toBe('← Back');
     click(q(el, '#btn-picker-back'));
     expect(navs).toEqual(['lobby']);
@@ -325,8 +324,7 @@ describe('the Ancient picker', () => {
     vi.stubGlobal('matchMedia', (query: string) => ({
       matches: query === '(pointer: coarse)', media: query, addEventListener() {}, removeEventListener() {},
     }));
-    screen = new BotGameScreen(user(), () => {});
-    const el = mount(screen.getElement());
+    const { el } = openLocal(genesis());
     expect(q(el, '.ancient-selection-subtitle')!.textContent).toBe(
       'Touch and hold your Ancient during the game to use its ability. Choose wisely.');
   });
@@ -479,7 +477,7 @@ describe('the card action sheet', () => {
     const { ctl, el } = openLocal(s);
     hold(el, landscapeEl(el, land.id));
     choose(el, 'ritual-add');
-    expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(addToRitualZone(s, HUMAN, land.id)));
+    expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(addToRitualZone(s, HUMAN, land, 'battlefield')));
   });
 
   it('Use Ancient gives what the double-click gives', () => {

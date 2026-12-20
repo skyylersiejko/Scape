@@ -1,0 +1,108 @@
+// The cards as the board shows them, as markup: what is printed on a card, how it stands there, its
+// tooltip. What a click or a drag does with one is the screen's part (screens/GameScreen.ts).
+import { CARD_DEFS } from '../../game/constants';
+import { isAsleep } from '../../game/rules';
+import type { CardInstance, CardType, PlayerGameState } from '../../types';
+
+const EMOJI: Readonly<Record<CardType, string>> = { being: '🐉', landscape: '🌿', ancient: '⭐', spell: '✨' };
+
+/** The sign of a card's kind, in a line of text or where its picture is missing. */
+export function emojiOf(defId: string): string {
+  const def = CARD_DEFS[defId];
+  return def ? EMOJI[def.type] : '?';
+}
+
+/** Which of a row's cards lie on their side, in their order: board.css overlaps them when they don't all fit. */
+export const fan = (cards: readonly boolean[]): string => {
+  const lying = cards.filter(Boolean).length;
+  return `--up:${cards.length - lying};--tap:${lying};--last:var(--${cards.at(-1) ? 'lying' : 'standing'})`;
+};
+
+/** The same for `n` cards that all stand. */
+export const upright = (n: number): string => fan(Array<boolean>(n).fill(false));
+
+/** How the cards in the ritual zone stand there: one under the other, from three cards on in two columns. */
+export const stacked = (cards: number): string => `--cols:${cards > 2 ? 2 : 1};--rows:${Math.max(2, Math.ceil(cards / (cards > 2 ? 2 : 1)))}`;
+
+/** Attacking taps a being, but never a flyer. It lies on its side from the moment it is picked. */
+const attackTaps = (card: CardInstance): boolean => !CARD_DEFS[card.defId]?.isFlyer;
+
+/** A card lies on its side when it is tapped, and an attacker that will be. */
+export const lies = (card: CardInstance, attacking: boolean): boolean => card.exhausted || (attacking && attackTaps(card));
+
+/** How a card stands on the screen. What is left out isn't so. */
+export interface CardLook {
+  /** The player can do something with it: the pointer over it is a hand. */
+  readonly interactive?: boolean;
+  readonly draggable?: boolean;
+  readonly selected?: boolean;
+  /** In the player's hand, where it costs this much now. */
+  readonly handPrice?: number;
+  /** In the Ancient's place, which has a size of its own. */
+  readonly ancient?: boolean;
+  readonly attacking?: boolean;
+  readonly onStack?: boolean;
+  /** Picked to block, and the attacker comes next. */
+  readonly picksAttacker?: boolean;
+  readonly blocking?: boolean;
+  /** What the mouse can do with it (mouseHint). */
+  readonly hint?: string;
+}
+
+/** One card. Empty for one that this version of the game doesn't know. */
+export function cardHtml(card: CardInstance, look: CardLook = {}): string {
+  const def = CARD_DEFS[card.defId];
+  if (!def) return '';
+  const inHand = look.handPrice !== undefined;
+  const asleep = isAsleep(card);
+  const classes = [
+    'card', `card-${def.type}`,
+    card.exhausted && 'exhausted',
+    (look.selected || look.picksAttacker) && 'selected',
+    look.attacking && (attackTaps(card) ? 'attacker turned' : 'attacker'),
+    look.blocking && 'blocker',
+    look.onStack && 'on-stack',
+    asleep && 'summoning-sick',
+    inHand && 'hand-card',
+    'tooltip-container',
+  ].filter(Boolean).join(' ');
+  const style = `${!look.interactive && !look.draggable ? 'cursor:default;' : ''}${look.ancient ? 'width:112px;height:158px' : ''}`;
+
+  const picture = def.imageUrl
+    ? `<img src="${def.imageUrl}" alt="${def.name}" onerror="this.style.display='none'" />`
+    : `<div class="card-image-placeholder">${emojiOf(card.defId)}</div>`;
+
+  const numbers = def.type === 'being'
+    ? `<span class="card-power">${def.power}</span><span class="card-toughness">${def.toughness}</span>${
+      card.counters > 0 ? `<span style="color:var(--red);font-size:8px">-${card.counters}</span>` : ''}${
+      asleep ? '<span title="Cannot attack this turn" style="font-size:8px">😴</span>' : ''}${
+      inHand ? `<span style="color:var(--green-dim);font-size:7px">🌿${look.handPrice}</span>` : ''}`
+    : def.type === 'spell' ? `<span class="card-cost">${look.handPrice ?? def.cost}WP</span>`
+    : '';
+
+  return `
+      <div class="${classes}" data-id="${card.id}" data-def="${card.defId}" draggable="${look.draggable ? 'true' : 'false'}" style="${style}">
+        <div class="card-dots">${'<span class="dot"></span>'.repeat(def.dots ?? 0)}</div>
+        <div class="card-image">${picture}</div>
+        <div class="card-name">${def.name}</div>
+        ${numbers && `<div class="card-stats">${numbers}</div>`}
+        ${look.onStack ? '<div class="stack-badge-small">STACK</div>' : ''}
+        ${look.picksAttacker ? '<div class="block-select-indicator">🛡→</div>' : ''}
+        <div class="tooltip">${def.name}<br><span style="color:var(--text-dim)">${def.description}</span>${look.hint ?? ''}</div>
+      </div>
+    `;
+}
+
+/**
+ * What the mouse can do with a card of the player `ps` beyond a click, for its tooltip on the wide
+ * board. (The phone's board says it in small print beside the cards, a finger has the action sheet.)
+ */
+export function mouseHint(card: CardInstance, ps: PlayerGameState): string {
+  const isIn = (zone: readonly CardInstance[]) => zone.some(c => c.id === card.id);
+  const how = ps.ancient?.id === card.id ? `${card.exhausted ? '' : 'Double click: use it. '}Right click: sacrifice it.`
+    : isIn(ps.hand) ? 'Click it, or drag it onto the board, to play it.'
+    : isIn(ps.ritualZone) ? 'Right click: take it back.'
+    : isIn(ps.battlefield) && CARD_DEFS[card.defId]?.type === 'landscape' ? 'Right click: sacrifice it.'
+    : '';
+  return how && `<span class="tooltip-how">${how}</span>`;
+}

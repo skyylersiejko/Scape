@@ -1,43 +1,35 @@
-// passPriority, per the D3 §2.6 rules table. Owner during Phase 0: `reduce-a`.
-//
-// | situation                                  | effect                                         | today's code (BotGameScreen.ts) |
-// |--------------------------------------------|------------------------------------------------|---------------------------------|
-// | stack not empty                            | record the pass; once both passed, resolve the | 598, 609, 638, 2894-2895        |
-// |                                            | stack, then at pre-damage open a new window    |                                 |
-// |                                            | for the turn player; at blocks see below       |                                 |
-// | empty stack at pre-damage                  | record the pass; once both passed, advance     | 650, 663, 805, 2909             |
-// | empty stack at blocks, actor is defender   | finishBlocks                                   | 2883-2885 then 989              |
-// | empty stack, actor is the turn player      | advancePhase                                   | 2917-2918                       |
-// | empty stack, actor is not the turn player  | priority back to the turn player               | 813                             |
-//
-// A stack that resolves during the blocks step: blocks continue and the defender gets
-// priority back (D3 R1), online and against Willow. The defender ends the step. When the
-// stack has left nothing that can be blocked (it killed the only attacker, or the only
-// being that could block), the step is over with it.
-//
-// An open final-blow window (zero-WP plan R2) comes before every row above:
+// Passing priority. What a pass does:
 //
 // | situation                                  | effect                                         |
 // |--------------------------------------------|------------------------------------------------|
-// | empty stack, actor is the striker          | decline: decideFinalBlow ends the game         |
-// | stack not empty                            | record the pass; once both passed, resolve the |
-// |                                            | stack in full, then decide the window          |
+// | cards on the stack                         | the pass is written down; once both have       |
+// |                                            | passed, the stack resolves, and the window     |
+// |                                            | before the damage opens again if it was open;  |
+// |                                            | for the blocks step see below                  |
+// | before the damage, no card on the stack    | the same, and once both have passed the damage |
+// |                                            | is dealt                                       |
+// | the blocks step, by the defender           | the blocks are done (finishBlocks)             |
+// | otherwise, by the turn player              | the next phase                                 |
+// | otherwise, by the other player             | priority goes back to the turn player          |
+//
+// A stack that resolves during the blocks step: the blocks go on, and the defender gets priority
+// back and ends the step. When the stack has left nothing that can be blocked (it killed the only
+// attacker, or the only being that could block), the step is over with it.
+//
+// An open final-blow window comes before all of these: on its empty stack the striker's pass
+// declines the blow, and the game ends; with blows on the stack, once both have passed, the stack
+// resolves in full and then the window is decided.
 import type { GameState } from '../../types';
 import {
   advancePhase, anyBlockPossible, beginPriorityWindow, decideFinalBlow, recordPriorityPass, resetPriority, resolveEntireStack,
 } from '../engine';
 import { finalBlowStriker, opponentOf } from '../pending';
-import { finishBlocksOp } from './combat';
-import type { ActionHandler, HandlerResult, HandlerTable, Uid } from './types';
-
-const illegal = (reason: string) => ({ illegal: reason });
-
-const inStep = (state: GameState, step: GameState['combatStep']) =>
-  state.phase === 'combat' && state.combatStep === step;
+import { finishBlocksOp, inStep } from './combat';
+import { illegal, type ActionHandler, type HandlerResult, type HandlerTable, type Uid } from './types';
 
 /**
  * After the stack resolved: reopen the combat window the stack interrupted. A
- * final-blow window the resolution opened keeps its striker's priority (zero-WP plan E4).
+ * final-blow window the resolution opened keeps its striker's priority.
  */
 function afterResolution(state: GameState): GameState {
   if (finalBlowStriker(state)) return state;
@@ -49,11 +41,9 @@ function afterResolution(state: GameState): GameState {
 }
 
 /**
- * passPriority in an open final-blow window, checked before the damage-choice refusal
- * and the pre-damage and blocks branches. On the window's empty stack only the striker
- * may pass, and that pass declines the final blow in any step: it is not a combat pass.
- * With blows on the stack it is an ordinary pass by the priority holder; once both
- * players have passed, the stack resolves in full and the window is decided.
+ * On the window's empty stack only the striker may pass, and that pass declines the final blow in
+ * any step: it is not a combat pass. With blows on the stack it is an ordinary pass by whoever
+ * holds priority.
  */
 function passInFinalBlow(state: GameState, actor: Uid, striker: Uid): HandlerResult {
   if (state.stack.length === 0) {
@@ -64,7 +54,7 @@ function passInFinalBlow(state: GameState, actor: Uid, striker: Uid): HandlerRes
   return bothPassed ? resolveEntireStack(passed) : passed;
 }
 
-const passPriority: ActionHandler<'passPriority'> = (state, actor, _action, ctx) => {
+const passPriority: ActionHandler<'passPriority'> = (state, actor) => {
   const striker = finalBlowStriker(state);
   if (striker) return passInFinalBlow(state, actor, striker);
 
@@ -76,29 +66,15 @@ const passPriority: ActionHandler<'passPriority'> = (state, actor, _action, ctx)
 
   if (!stackEmpty) {
     const { state: passed, bothPassed } = recordPriorityPass(state, actor);
-    if (!bothPassed) return passed;
-    return afterResolution(resolveEntireStack(passed));
+    return bothPassed ? afterResolution(resolveEntireStack(passed)) : passed;
   }
-
   if (inStep(state, 'pre-damage')) {
     const { state: passed, bothPassed } = recordPriorityPass(state, actor);
-    if (!bothPassed) return passed;
-    return advancePhase(passed, passed.currentTurn);
+    return bothPassed ? advancePhase(passed, passed.currentTurn) : passed;
   }
-
-  if (inStep(state, 'blocks')) {
-    if (actor === defender) return finishBlocksOp(state);
-    // The turn player holding priority on an empty stack at blocks (only reachable
-    // from a hand-built state). Online the step stays the defender's.
-    if (ctx.online) return resetPriority(state, defender);
-  }
-
-  if (actor === state.currentTurn) {
-    const next = advancePhase(state, actor);
-    return next === state ? illegal('the phase cannot advance') : next;
-  }
-  return resetPriority(state, state.currentTurn);
+  // The step is the defender's: a turn player who holds priority in it can only hand it over.
+  if (inStep(state, 'blocks')) return actor === defender ? finishBlocksOp(state) : resetPriority(state, defender);
+  return actor === state.currentTurn ? advancePhase(state, actor) : resetPriority(state, state.currentTurn);
 };
 
-// Owner during Phase 0: `reduce-a`. Registers: passPriority.
 export const priorityHandlers: HandlerTable = { passPriority };

@@ -1,8 +1,8 @@
 // Zero WP and FINAL BLOW (the owner's rules for 0 WP, Thu 3 Dec 2026).
 //
 // The API the rest of the work builds on:
-// - The window's state field, `finalBlow: { uid, both }`: validated, encoded and hashed
-//   like every other field. A state without it is unchanged.
+// - The window's state field, `finalBlow: { uid, both }`: hashed like every other field. A
+//   state without it is unchanged.
 // - Test 11 of the plan (§4.6): the canFinalBlow / finalBlowPlan table, in both seats.
 //   A final blow is an Ignite or a Spike from the hand aimed at the opponent, paid with
 //   the striker's WP plus harvested landscapes (+1 WP each); it is lethal when it brings
@@ -18,8 +18,7 @@ import type { GameState, StackEntry } from '../../src/types';
 import type { ApplyCtx, GameAction } from '../../src/game/actions/types';
 import type { GameEvent } from '../../src/game/events';
 import { CARD_DEFS } from '../../src/game/constants';
-import { canonicalJson, decodeState, encodeState, validateGameState } from '../../src/game/codec';
-import { digest } from '../../src/game/digest';
+import { canonicalJson, digest } from '../../src/game/digest';
 import { getPlayerState } from '../../src/game/engine';
 import {
   FINAL_BLOW_HARVEST_BELOW_1, FINAL_BLOW_NO_RESPONSE, FINAL_BLOW_ONLY, FINAL_BLOW_RACE_ONLY,
@@ -120,64 +119,17 @@ function wanted(spec: Spec, me: string, want: Want | null): FinalBlowPlan | null
 // ─── The window in the state ────────────────────────────────────────────────
 
 describe('the final-blow window in the state', () => {
-  /** A fixture state as decodeState gives it back (rng and nextId filled in). */
-  function decoded(): GameState {
-    const r = decodeState(encodeState(turnState(P1, P2)));
-    if (!r.ok) throw new Error(r.reason);
-    return r.state;
-  }
+  const s = turnState(P1, P2);
 
-  it('guard: a state without a window encodes, decodes and hashes as before; null and undefined are no window', () => {
-    const s = decoded();
-    expect(encodeState(s)).not.toContain('finalBlow');
-    for (const none of [undefined, null]) {
-      const t = { ...s, finalBlow: none } as unknown as GameState;
-      expect(encodeState(t)).toBe(encodeState(s));
-      expect(digest(t)).toBe(digest(s));
-      expect(validateGameState(t)).toBeNull();
-    }
-    const back = decodeState(encodeState(s));
-    if (!back.ok) throw new Error(back.reason);
-    expect(digest(back.state)).toBe(digest(s));
+  it('guard: null and undefined are no window: a state with one hashes like a state without the field', () => {
+    expect(canonicalJson(s)).not.toContain('finalBlow');
+    for (const none of [undefined, null]) expect(digest({ ...s, finalBlow: none } as unknown as GameState)).toBe(digest(s));
   });
 
-  it.each([[P1, false], [P2, true]] as const)(
-    'guard: a window of %s (both %s) survives encode and decode, and is part of the digest', (uid, both) => {
-      const s = decoded();
-      const w: GameState = { ...s, finalBlow: { uid, both } };
-      expect(canonicalJson(w)).toContain(`"finalBlow":{"both":${both},"uid":"${uid}"}`);
-      const back = decodeState(encodeState(w));
-      if (!back.ok) throw new Error(back.reason);
-      expect(back.state.finalBlow).toEqual({ uid, both });
-      expect(digest(back.state)).toBe(digest(w));
-      expect(digest(w)).not.toBe(digest(s));
-    });
-
-  it('validateGameState checks its shape: an object, a player, a boolean', () => {
-    const s = decoded();
-    expect(validateGameState({ ...s, finalBlow: { uid: P1, both: false } })).toBeNull();
-    expect(validateGameState({ ...s, finalBlow: { uid: P2, both: true } })).toBeNull();
-    const bad: Array<[unknown, RegExp]> = [
-      ['p1', /^finalBlow: not an object/],
-      [[P1, true], /^finalBlow: not an object/],
-      [{ uid: STRANGER, both: false }, /^finalBlow\.uid: not a player/],
-      [{ both: false }, /^finalBlow\.uid: not a player/],
-      [{ uid: P1 }, /^finalBlow\.both: not a boolean/],
-      [{ uid: P1, both: 'yes' }, /^finalBlow\.both: not a boolean/],
-    ];
-    for (const [finalBlow, reason] of bad) {
-      const t = { ...s, finalBlow } as unknown as GameState;
-      expect(validateGameState(t), JSON.stringify(finalBlow)).toMatch(reason);
-      const r = decodeState(encodeState(t));
-      expect(r.ok, JSON.stringify(finalBlow)).toBe(false);
-    }
-  });
-
-  it('a deadline may name the finalBlow wait', () => {
-    const s = decoded();
-    expect(validateGameState({
-      ...s, finalBlow: { uid: P2, both: false }, deadline: { actors: [P2], kind: 'finalBlow', at: 1 },
-    })).toBeNull();
+  it.each([[P1, false], [P2, true]] as const)('guard: a window of %s (both %s) is part of the digest', (uid, both) => {
+    const w: GameState = { ...s, finalBlow: { uid, both } };
+    expect(canonicalJson(w)).toContain(`"finalBlow":{"both":${both},"uid":"${uid}"}`);
+    expect(digest(w)).not.toBe(digest(s));
   });
 });
 
@@ -811,18 +763,6 @@ describe.each(MODES)('the zero rule and FINAL BLOW (%s)', (_mode, mk) => {
   });
 });
 
-describe('test 10 (local): advancing the phase over a stack that brings a player to zero', () => {
-  it.each(CASES)("%s hits zero when %s, the turn player, advances from play1 or from the end step: the phase and the turn stay", (striker, turn) => {
-    const caster = other(striker);
-    for (const phase of ['play1', 'end'] as const) {
-      let s = patchPlayer(patchPlayer(turnState(turn, caster, { phase }), striker, { willPower: 2 }), caster, { willPower: 3 });
-      s = step(s, caster, cast(cid(caster, 'ign1'), 'opponent'), local());
-      const advanced = step(s, turn, { t: 'advancePhase' }, local());
-      expectWindow(advanced, striker, false);
-      expect([advanced.phase, advanced.currentTurn, advanced.turnNumber], phase).toEqual([phase, turn, s.turnNumber]);
-    }
-  });
-});
 
 describe('test 13 (online): a match log through a window', () => {
   it.each(CASES)("%s's window on %s's turn: a replay gives every digest, toAct follows the window, only the deciding move claims", (striker, turn) => {
@@ -992,42 +932,9 @@ describe.each(MODES)('E1: a zero dealt off the stack while cards are on it (%s)'
   });
 });
 
-describe('E1 (local): combat damage dealt while cards are on the stack', () => {
-  it.each(SEATS)('%s attacks; the defender pays its last 3 WP for a Grow at blocks, the blocks step ends over it, and combat damage hits the defender to zero: the Grow goes to the yard unresolved, and with no blow the attacker wins by life', (attacker) => {
-    const defender = other(attacker);
-    const grow = id(defender, 50);
-    let s = patchPlayer(combatState(attacker, 'blocks', defender), defender, {
-      willPower: 3, battlefield: nineLandscapes(defender), hand: [card(grow, 'grow', defender)],
-    });
-    s = step(s, defender, cast(grow), local());
-    s = step(s, attacker, { t: 'finishBlocks' }, local());
-    s = step(s, attacker, { t: 'advancePhase' }, local());
-    expect([wp(s, defender), s.stack.length, s.pendingDamageChoice]).toEqual([0, 1, true]);
-    const { state, events } = stepWith(s, attacker, { t: 'chooseDamageMode', mode: 'additive' }, local());
-    expect([state.winner, state.endReason, state.finalBlow, state.stack]).toEqual([attacker, 'life', undefined, []]);
-    expect([landsOf(state, defender), getPlayerState(state, defender).limbo, yardOf(state, defender)]).toEqual([9, [], [grow]]);
-    expect(state.log.slice(-3)).toEqual(['Combat resolved.', emptiedLine(defender, 1), `${attacker} WINS!`]);
-    expect(gameOvers(events)).toEqual([{ k: 'gameOver', winner: attacker, why: 'life' }]);
-  });
-
-  it.each(SEATS)("%s attacks; the defender Ignites it at pre-damage, the attacker advances over the Ignite, and combat damage hits the defender to zero: the Ignite goes to the yard unresolved, and the defender's window opens in play2", (attacker) => {
-    const defender = other(attacker);
-    let s = patchPlayer(patchPlayer(combatState(attacker, 'pre-damage', defender), attacker, { willPower: 4 }), defender, { willPower: 2 });
-    s = step(s, defender, cast(cid(defender, 'ign1'), AT_OPPONENT), local());
-    s = step(s, attacker, { t: 'advancePhase' }, local());
-    expect([wp(s, defender), s.stack.length, s.pendingDamageChoice]).toEqual([1, 1, true]);
-    s = step(s, attacker, { t: 'chooseDamageMode', mode: 'additive' }, local());
-    expect([wp(s, attacker), wp(s, defender)]).toEqual([4, 0]);
-    expectWindow(s, defender, false);
-    expect([s.phase, s.combatStep, s.pendingDamageChoice]).toEqual(['play2', 'none', undefined]);
-    expect([getPlayerState(s, defender).limbo, yardOf(s, defender)]).toEqual([[], [cid(defender, 'ign1')]]);
-    expect(s.log.slice(-3)).toEqual(['Combat resolved.', emptiedLine(defender, 1), windowLine(defender)]);
-  });
-});
-
-// Combat damage over a live stack is reached online too (review of fe9901a6): the
-// attacker holds priority during its own damage choice (A3), may cast, and once the
-// defender has passed may choose the damage with its card still on the stack.
+// The one way to combat damage over a live stack: the attacker holds priority during its
+// own damage choice, may cast, and once the defender has passed may choose the damage with
+// its card still on the stack.
 describe.each(MODES)('E1 (%s): combat damage over a live stack, reached through the damage choice', (_mode, mk) => {
   it.each(SEATS)("%s attacks at 1 WP, pays its last WP for an Ignite at the defender during the damage choice, then deals the damage: both are below 1; the defender's window opens with both, and its decline gives the attacker the game by the last card", (attacker) => {
     const defender = other(attacker);

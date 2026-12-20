@@ -1,6 +1,5 @@
 // Strict validation and canonical JSON for GameAction values (protocol v1).
 // Spec: docs/multiplayer/CONTRACT.md, "Action vocabulary and encoding".
-// Owner during Phase 0: `contract`.
 //
 // parseAction accepts exactly the 27 action shapes of ./types: the allowed
 // keys and nothing else, value types, card id and uid formats, Ancient ids,
@@ -39,7 +38,7 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
-/** A card instance id: c<n> (deterministic engine) or a legacy ci_ id. */
+/** A card instance id: c<n>, or one of the two other forms (LEGACY_CARD_ID_RE). */
 export function isCardId(v: unknown): v is string {
   return typeof v === 'string' && v.length <= 64 && (CARD_ID_RE.test(v) || LEGACY_CARD_ID_RE.test(v));
 }

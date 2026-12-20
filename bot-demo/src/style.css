@@ -882,13 +882,13 @@ button.btn-target.is-player:hover { background:#cc1644; }
   .my-wp-circle { width: 36px; height: 36px; bottom: 35px; }
   .opp-wp-circle { width: 32px; height: 32px; }
 }
-/* ── Touch screens: phones and tablets (retention §6.2-§6.3) ─────────
+/* ── Touch screens: phones and tablets ───────────────────────────────
    Everything here is under (pointer: coarse) or a phone's height, so a desktop with a mouse looks
-   as it did. Card faces keep their small names and numbers (§6.2: they shrink no further, and the
-   action sheet's Card details shows the card at full size); every other text is 11 px at least,
+   as it did. Card faces keep their small names and numbers (the action sheet's Card details shows
+   the card at full size); every other text is 11 px at least,
    and every control 44x44 at least. */
 @media (pointer: coarse) {
-  /* Every button of the app, the size of a fingertip (§6.2: every control on a coarse pointer). */
+  /* Every button of the app, the size of a fingertip. */
   button, [role="button"], [role="tab"] { min-height: 44px; min-width: 44px; }
   .zone-label, .ritual-zone-label, .hand-label, .area-label, .phase-step, .priority-mine, .priority-bot,
   .priority-field-label, .priority-timer, .center-phase-desc, .turn-yours, .turn-bot, .ritual-pos,
@@ -968,9 +968,8 @@ button.btn-target.is-player:hover { background:#cc1644; }
   #online-match .turn-info { flex-wrap: wrap; }
   #online-match .turn-info > span { font-family: 'Share Tech Mono', monospace !important; letter-spacing: 0 !important; }
 }
-/* The start screen on a phone or a tablet held upright: the Willow panel no longer covers the logo
-   or the buttons (it stands at the top right, absolutely): it comes after them, and the screen
-   scrolls if it must. */
+/* The start screen on a phone or a tablet held upright: the Willow panel, which else stands
+   over the top right, comes after the logo and the buttons, and the screen scrolls if it must. */
 @media (pointer: coarse) and (max-width: 900px), (pointer: coarse) and (max-height: 500px) {
   div:has(> #willow-widget) {
     height: 100dvh !important; overflow-y: auto; justify-content: flex-start !important;
@@ -983,7 +982,7 @@ button.btn-target.is-player:hover { background:#cc1644; }
   }
 }
 
-/* ── A phone on its side (retention §6.5): each side of the board in one row ─
+/* ── A phone on its side: each side of the board in one row ─────────
    390 px of height (less the browser's bars) holds the info bar, the opponent's row, yours, the
    action bar and the hand. What the info bar already says (phase, turn, priority) leaves the field,
    with the deck widget (D: in the info bar), the hand's mouse hints and the ritual popup (as at
@@ -1064,7 +1063,7 @@ button.btn-target.is-player:hover { background:#cc1644; }
   .my-wp-circle { left: calc(8px + env(safe-area-inset-left, 0px)); bottom: calc(14px + env(safe-area-inset-bottom, 0px)); transform: none; }
 
   /* Dialogs fit: their bodies scroll and their last button (Close, Cancel, Return to Lobby) stays
-     in view (§6.5); a list inside a dialog no longer scrolls on its own. */
+     in view; a list inside a dialog doesn't scroll on its own. */
   .modal { max-height: calc(100dvh - 16px); overflow-y: auto; padding-bottom: 0; }
   .modal > button:last-child { position: sticky; bottom: 0; z-index: 1; margin-bottom: 14px; }
   .modal div[style*="max-height"] { max-height: none !important; }

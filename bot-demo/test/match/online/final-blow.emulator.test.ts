@@ -57,6 +57,7 @@ import { attachResilience } from '../../../src/match/online/resilience';
 import {
   DB_HOST, PROJECT_ID, createPlayer, emulatorConfig, loadRules, pair, readMatch, rest, sessionFor, until, type Player,
 } from './emulator';
+import { NO_CLAIMS } from './fixtures';
 import { instrument } from './instrument';
 import {
   PASS, castersIn, extend, findWindow, raceOf, strikeOutSteps, type SimClock, type Simulated, type Step, type WindowPath,
@@ -184,7 +185,7 @@ describe.skipIf(!DB_HOST)(`FINAL BLOW over the emulators, production rules (${PR
     const sA = sessionFor(alice, mid, limits, { client: wA.client });
     const sB = sessionFor(bob, mid, limits, { client: wB.client });
     await Promise.all([sA.start(), sB.start()]);
-    const [a, b] = await Promise.all([OnlineMatchController.whenReady(sA), OnlineMatchController.whenReady(sB)]);
+    const [a, b] = await Promise.all([sA, sB].map((s) => OnlineMatchController.whenReady(s, NO_CLAIMS)));
     if (!a || !b) throw new Error('no controller');
     open.push(a, b);
     expect(await a.act({ t: 'selectAncient', defId: PICKS[0] })).toMatchObject({ ok: true });

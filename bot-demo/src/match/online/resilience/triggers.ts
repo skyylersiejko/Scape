@@ -2,7 +2,6 @@
 // changes (CONTRACT.md §6.8, §6.9): the page becoming visible (background tabs
 // throttle timers, so an armed claim may be overdue) and a new server-time
 // offset (serverNow() jumps, so a deadline may be due sooner or later).
-// Owner during Phase 0: `match-resilience`.
 //
 // Nothing here disconnects anything: a hidden tab stays connected (the
 // session's connection hold keeps the match online).

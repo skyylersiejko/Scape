@@ -1,5 +1,5 @@
 // Client storage for online matches (CONTRACT.md §9): the commit secret and
-// the no-contest debug logs. Owner during Phase 0: `match-core`.
+// the no-contest debug logs.
 import type { MatchId } from '../../net/contract';
 import { DEBUG_LOGS_KEPT, DEBUG_STORAGE_PREFIX, SECRET_STORAGE_PREFIX, isHex64 } from '../../net/contract';
 

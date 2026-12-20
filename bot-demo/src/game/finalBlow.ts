@@ -1,4 +1,4 @@
-// FINAL BLOW (the owner's rules for 0 WP, Thu 3 Dec 2026; zero-WP plan E5, Q3 = A).
+// FINAL BLOW: what happens when a player hits 0 WP.
 //
 // A player who hits zero may still strike before the game ends, if that can bring the
 // opponent below 1 WP. A final blow is an Ignite or a Spike from the hand, aimed at the
@@ -6,8 +6,8 @@
 // cards may be cast. The window itself is `state.finalBlow`; the engine opens and decides
 // it. This module plans: which landscapes to harvest and which cards to cast, for the
 // striker (finalBlowPlan, canFinalBlow) and for the player answering it (cheapestBlows
-// with the paying rule of Q2 = B). It also holds the window's gate (finalBlowRefusal),
-// which the reducer applies to every action.
+// with harvestOnlyBelow1). It also holds the window's gate (finalBlowRefusal), which the
+// reducer applies to every action.
 //
 // Pure functions of the state: no clock, no randomness, inputs never changed. The
 // numbers are the engine's: a card's cost is its CARD_DEFS cost, paid as playCard pays
@@ -18,6 +18,7 @@ import type { ActionOf, ActionType, GameAction } from './actions/types';
 import { CARD_DEFS } from './constants';
 import { getPlayerState, resolveTopOfStack } from './engine';
 import { finalBlowStriker, opponentOf } from './pending';
+import { priceOf } from './rules';
 
 /** Moves that put blows on the stack: what to harvest, what to cast, and the actions that do it. */
 export interface FinalBlowPlan {
@@ -52,8 +53,8 @@ export interface BlowOptions {
    */
   needed: number;
   /**
-   * The paying rule of Q2 = B, for the player answering a final blow: harvest only while
-   * below 1 WP. Every harvest comes before the first cast, so the caster harvests up to
+   * How the player answering a final blow may pay: they harvest only while below 1 WP.
+   * Every harvest comes before the first cast, so the caster harvests up to
    * 1 WP at most, and none from 1 WP or more. Default false: any of its landscapes.
    */
   harvestOnlyBelow1?: boolean;
@@ -61,7 +62,7 @@ export interface BlowOptions {
   maxCasts?: number;
 }
 
-/** The spells that can be blows: an Ignite or a Spike aimed at a player (Q3 = A). */
+/** The spells that can be blows: an Ignite or a Spike aimed at a player. */
 const BLOW_SPELLS: ReadonlySet<string> = new Set(['ignite', 'spike']);
 
 /** Every player's WP in the damage probe: far above any WP or damage in the game, so no hit reaches 0. */
@@ -69,7 +70,7 @@ const PROBE_WP = 1_000_000;
 
 const isPlayer = (state: GameState, uid: string): boolean => uid === state.player1 || uid === state.player2;
 
-// ─── The window's gate (zero-WP plan R1, Q2 = B) ─────────────────────────────
+// ─── The window's gate ───────────────────────────────────────────────────────
 
 /** The striker tried something other than a final blow. */
 export const FINAL_BLOW_ONLY = 'you are below 1 WP: only a final blow';
@@ -93,7 +94,7 @@ const ANY_TIME_IN_WINDOW: ReadonlySet<ActionType> = new Set<ActionType>(['conced
  * - The striker: sacrificeLandscape, playCard of an Ignite or Spike from its hand aimed
  *   at its opponent ('opponent' or the opponent's uid), and passPriority (on the
  *   window's empty stack, the decline). Anything else: FINAL_BLOW_ONLY.
- * - The opponent races, nothing more (Q2 = B). Nothing until it holds priority, which
+ * - The opponent races, nothing more. Nothing until it holds priority, which
  *   it gets only when the striker passes with blows on the stack
  *   (FINAL_BLOW_NO_RESPONSE). Then: playCard of an Ignite or Spike aimed at the
  *   striker, passPriority, and sacrificeLandscape only while its own WP is below 1
@@ -297,7 +298,7 @@ function blowsInHand(ps: PlayerGameState): Array<{ defId: string; cost: number; 
     if (def?.type !== 'spell' || !BLOW_SPELLS.has(def.spellType ?? '')) continue;
     let group = groups.find(g => g.defId === c.defId);
     if (!group) {
-      group = { defId: c.defId, cost: def.cost ?? 0, ids: [] };
+      group = { defId: c.defId, cost: priceOf(ps, c).cost, ids: [] };
       groups.push(group);
     }
     group.ids.push(c.id);

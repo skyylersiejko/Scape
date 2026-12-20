@@ -12,7 +12,7 @@ import { createInitialGameState, getPlayerState } from '../../src/game/engine';
 import { applyAction } from '../../src/game/reducer';
 import { LocalBotController } from '../../src/match/LocalBotController';
 import { BotGameScreen } from '../../src/screens/BotGameScreen';
-import { BOT, DESKTOP, FakeOnlineController, HUMAN, PASS_BUTTON, PHONE, SEED, T, genesis, mount, user, windowSize, withPlayer } from '../match/local/fakes';
+import { BOT, DESKTOP, FakeOnlineController, HUMAN, PASS_BUTTON, PHONE, SEED, T, genesis, mount, windowSize, withPlayer } from '../match/local/fakes';
 
 const ANN = 'uid-ann-7f3';
 const BO = 'uid-bo-21c';
@@ -55,7 +55,7 @@ let screen: BotGameScreen | null = null;
 /** Ann's screen of the match against Bo. */
 function open(state: GameState): { ctl: FakeOnlineController; el: HTMLElement; bo(action: GameAction): void } {
   const ctl = new FakeOnlineController(state, ANN);
-  screen = new BotGameScreen(user(ANN), () => {}, { controller: ctl, opponentName: 'Bo' });
+  screen = new BotGameScreen(() => {}, { controller: ctl, opponentName: 'Bo' });
   return {
     ctl,
     el: mount(screen.getElement()),
@@ -193,7 +193,7 @@ describe('casting Cancel', () => {
 
   it('a hostile name on the list and in the stack is text', async () => {
     const ctl = new FakeOnlineController(online(BO, ['cancel'], ['spike', 'ignite']), ANN);
-    screen = new BotGameScreen(user(ANN), () => {}, { controller: ctl, opponentName: '<img src=x>' });
+    screen = new BotGameScreen(() => {}, { controller: ctl, opponentName: '<img src=x>' });
     const el = mount(screen.getElement());
     ctl.arrive(BO, cast(BO, 1));
     await click(el, PASS_BUTTON);
@@ -248,7 +248,7 @@ describe.each([
     const s = table(ctl.state, BOT, { [HUMAN]: [], [BOT]: ['spike'] });
     const cast1 = applyAction(s, BOT, { t: 'playCard', cardId: inHand(BOT, 1), target: 'opponent' }, { now: T, online: false });
     if (!cast1.ok) throw new Error(cast1.reason);
-    screen = new BotGameScreen(user(), () => {}, { controller: new LocalBotController(cast1.state, HUMAN, { now: () => Date.now() }) });
+    screen = new BotGameScreen(() => {}, { controller: new LocalBotController(cast1.state, HUMAN, { now: () => Date.now() }) });
     const el = mount(screen.getElement());
     expect(stackLines(el)).toEqual(['1 Spike (Willow) → You']);
     expect(stackHint(el)).toBe(mine("Willow's Spike").replace('to Bo', 'to Willow'));

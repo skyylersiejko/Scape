@@ -1,4 +1,4 @@
-// The game screen's card action sheet and its in-app question (p1-mobile; retention §6.5-6.6).
+// The game screen's card action sheet and its in-app question.
 //
 // The sheet: a finger has no right-click, double-click or hover, so touching and holding a card
 // (or tapping one that has no tap action) opens a sheet with what the player may do with that
@@ -90,7 +90,7 @@ export function attachQuestion(root: ParentNode, yes: () => void, no: () => void
 
 // ── The sheet ────────────────────────────────────────────────────────────────────────────────
 
-/** The sheet's items (retention §6.6), each the same move as the mouse's way to it. */
+/** The sheet's items, each the same move as the mouse's way to it. */
 export type SheetItemId =
   | 'use-ancient' | 'sacrifice-landscape' | 'ritual-add' | 'ritual-remove'
   | 'attack' | 'no-attack' | 'sacrifice-ancient' | 'details';
@@ -101,10 +101,10 @@ export interface SheetItem {
 }
 
 /**
- * The items for one of the player's own cards, from its legal actions (legalActionsForCard) in
- * the order of retention §6.6, then "Card details". Several actions of one kind (Use Ancient
+ * The items for one of the player's own cards, from its legal actions (legalActionsForCard),
+ * then "Card details". Several actions of one kind (Use Ancient
  * at each target) are one item: the item opens the screen's own way to choose, as a double-click
- * does. Legal actions without an item of §6.6 (playing, blocking, discarding, the rituals menu)
+ * does. Legal actions without an item (playing, blocking, discarding, the rituals menu)
  * keep their ways on the board.
  */
 export function sheetItems(actions: readonly GameAction[]): SheetItem[] {
@@ -222,7 +222,7 @@ export function attachSheet(
 
 // ── The gestures ─────────────────────────────────────────────────────────────────────────────
 
-/** Touch and hold this long to open a card's sheet (retention §6.6). */
+/** Touch and hold this long to open a card's sheet. */
 export const LONG_PRESS_MS = 450;
 /** A finger that moves farther than this is scrolling, not holding. */
 export const LONG_PRESS_SLOP_PX = 10;

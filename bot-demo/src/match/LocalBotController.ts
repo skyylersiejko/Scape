@@ -1,14 +1,11 @@
-// A local game on this device: the viewer against Willow. Owner during Phase 0: `seam`.
+// A local game on this device: the viewer against Willow.
 //
 // Every move, the viewer's and Willow's, goes through the reducer
-// (`applyAction(state, actor, action, {now, online: false})`), whose local
-// gates mirror master's screen paths, bot paths included. Moves apply
-// synchronously: `actNow` updates the state and notifies every listener before
-// it returns, which is what keeps Willow's timing and decisions exactly as
-// before the seam. Willow's driver and the local clocks are in
-// local/WillowDriver.ts: this controller starts them when a screen shows the game
-// (startWillow), stops them with the move that ends it, and disposes them with
-// itself (D3 §3.4 S3d).
+// (`applyAction(state, actor, action, {now, online: false})`). Moves apply at
+// once: `actNow` updates the state and notifies every listener before it
+// returns. Willow's driver and the local clocks are in local/WillowDriver.ts:
+// this controller starts them when a screen shows the game (startWillow), stops
+// them with the move that ends it, and disposes them with itself.
 import type { GameState } from '../types';
 import type { GameAction, Uid } from '../game/actions/types';
 import { applyAction } from '../game/reducer';

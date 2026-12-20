@@ -1,46 +1,34 @@
+// The Ancients: chosen before the game, chosen anew after a Grow, and used.
 import type { GameState } from '../../types';
-import { ANCIENTS } from '../constants';
-import { getOpponentState, getPlayerState, mayUseFifthImagination, selectAncient, useAncient } from '../engine';
-import type { ActionHandler, HandlerTable, Uid } from './types';
-import { baseGate, illegal, isDamageTarget, withPlayer } from './plays';
+import { getOpponentState, getPlayerState, mayUseFifthImagination, selectAncient, setPlayerState, useAncient } from '../engine';
+import { isDamageTarget } from './plays';
+import { illegal, type ActionHandler, type HandlerTable, type Target, type Uid } from './types';
 
-// Owner during Phase 0: `reduce-b`. Registers: selectAncient, reselectAncient, useAncient.
-
-/** The refusal of the fifth Field of Imagination use below 1 WP (zero-WP plan E8). */
+/** The refusal of the fifth Field of Imagination use below 1 WP. */
 export const FIFTH_IMAGINATION_NEEDS_WP = 'you need at least 1 WP for the fifth Field of Imagination';
 
-// One player's opening pick. Today one click makes both picks and starts the
-// first turn (BotGameScreen 1185-1194: human pick, random bot pick, then
-// advancePhase twice for the human); that sequence is now the controller's job.
-// Gate: the game has not started, the actor has no Ancient yet, and the id is
-// one of the five Ancients. Relies on the reducer setting `started` once both
-// Ancients are chosen, so a player who later sacrifices theirs cannot pick again.
-const selectAncientHandler: ActionHandler<'selectAncient'> = (state, actor, action) => {
-  const gate = baseGate(state, actor);
-  if (gate) return illegal(gate);
+/**
+ * One player's choice before the game. The reducer sets `started` once both have chosen, so a
+ * player who gives their Ancient up later can't choose again.
+ */
+const selectAncientHandler: ActionHandler<'selectAncient'> = (state, actor, { defId }) => {
   if (state.started) return illegal('the game has already started');
   if (getPlayerState(state, actor).ancient) return illegal('you have already chosen your Ancient');
-  if (!ANCIENTS.includes(action.defId)) return illegal('that is not an Ancient');
-  return selectAncient(state, actor, action.defId);
+  return selectAncient(state, actor, defId);
 };
 
-// The new pick after Grow (BotGameScreen 2469-2481): any time the actor's
-// needsNewAncient is set, with no priority needed. A fresh, untapped Ancient
-// replaces the old one and the flag is cleared.
-const reselectAncientHandler: ActionHandler<'reselectAncient'> = (state, actor, action) => {
-  const gate = baseGate(state, actor);
-  if (gate) return illegal(gate);
+/** The new one after a Grow, at any time: it stands, and takes the place of the old one. */
+const reselectAncientHandler: ActionHandler<'reselectAncient'> = (state, actor, { defId }) => {
   if (!getPlayerState(state, actor).needsNewAncient) return illegal('you have no new Ancient to choose');
-  if (!ANCIENTS.includes(action.defId)) return illegal('that is not an Ancient');
-  const picked = selectAncient(state, actor, action.defId);
-  return withPlayer(picked, actor, { ...getPlayerState(picked, actor), needsNewAncient: false });
+  const picked = selectAncient(state, actor, defId);
+  return setPlayerState(picked, actor, { ...getPlayerState(picked, actor), needsNewAncient: false });
 };
 
-// Online only: the targets today's pickers offer (BotGameScreen 2553-2564,
-// 3071-3162). Smoldering Volcano hits the opponent or one of their beings;
-// Cavern of the See takes a card from the opponent's hand, or nothing when that
-// hand is empty; the other Ancients take no target.
-function ancientTargetError(state: GameState, actor: Uid, defId: string, target: unknown): string | null {
+/**
+ * Smoldering Volcano hits what damage can be aimed at; Cavern of the See takes a card of the
+ * opponent's hand, or nothing when that is empty; the other Ancients take no target.
+ */
+function ancientTargetError(state: GameState, actor: Uid, defId: string, target: Target | undefined): string | null {
   if (defId === 'smoldering_volcano') {
     if (target === undefined) return 'Smoldering Volcano needs a target';
     return isDamageTarget(state, actor, target) ? null : 'target the opponent or one of their beings';
@@ -54,13 +42,8 @@ function ancientTargetError(state: GameState, actor: Uid, defId: string, target:
   return target === undefined ? null : 'this Ancient takes no target';
 }
 
-// Gate: the engine's (an untapped Ancient, priority, a main phase), on either
-// player's turn, as the screen allows "whenever the player has priority"
-// (BotGameScreen 2552-2553). The fifth Field of Imagination use, which completes
-// Imagination, needs at least 1 WP (owner, 3 Dec 2026). Online play also checks the target.
-const useAncientHandler: ActionHandler<'useAncient'> = (state, actor, action, ctx) => {
-  const gate = baseGate(state, actor);
-  if (gate) return illegal(gate);
+/** In either player's play phases, by whoever holds priority. */
+const useAncientHandler: ActionHandler<'useAncient'> = (state, actor, { target }) => {
   const ancient = getPlayerState(state, actor).ancient;
   if (!ancient) return illegal('you have no Ancient');
   if (ancient.exhausted) return illegal('your Ancient is already used');
@@ -69,13 +52,8 @@ const useAncientHandler: ActionHandler<'useAncient'> = (state, actor, action, ct
   if (ancient.defId === 'field_of_imagination' && !mayUseFifthImagination(state, actor)) {
     return illegal(FIFTH_IMAGINATION_NEEDS_WP);
   }
-  const target = action.target ?? undefined;
-  if (ctx.online) {
-    const err = ancientTargetError(state, actor, ancient.defId, target);
-    if (err) return illegal(err);
-  }
-  const next = useAncient(state, actor, target);
-  return next === state ? illegal('the Ancient cannot be used now') : next;
+  const wrongTarget = ancientTargetError(state, actor, ancient.defId, target);
+  return wrongTarget ? illegal(wrongTarget) : useAncient(state, actor, target);
 };
 
 export const ancientsHandlers: HandlerTable = {

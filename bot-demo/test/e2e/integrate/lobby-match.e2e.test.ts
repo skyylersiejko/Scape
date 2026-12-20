@@ -19,7 +19,7 @@ import { atRest, projectFromEnv } from '../mp/harness.ts';
  * 1. Two guests open the lobby and see each other online. Play Online then Cancel leaves the
  *    queue. Play Online by both pairs them: each sees "Opponent found" and both land on
  *    #/match/<the same mid>. Then they play: the handshake, both Ancient picks, both boards in
- *    step (the turn player's screen claims replenish and draw by itself), the card back that one
+ *    step (the turn player's page claims replenish and draw by itself), the card back that one
  *    of them made in the lobby, an end of turn the other browser sees, a reload that resumes the
  *    match from the log, and a concede: Victory and Defeat, both active locks cleared, both back
  *    in the lobby.
@@ -358,7 +358,7 @@ describe.skipIf(!ENABLED)(`lobby to match in two browsers (${PROJECT}, productio
         (t) => t === `Waiting for ${bob.name} to choose…`);
       await press(b.page, '.ancient-select-card[data-id="misty_isle"]');
 
-      // Both boards in step: the turn player's screen claims replenish and draw by itself, and
+      // Both boards in step: the turn player's page claims replenish and draw by itself, and
       // both settle at play1 of the first turn.
       const both = views(a.page, b.page);
       const [atA, atB] = await until('both at play1', both,

@@ -25,8 +25,8 @@ import type { SessionPhase, SessionUpdate, SimpleResult, SubmitResult } from '..
 import { OnlineMatchController } from '../../src/match/online/OnlineMatchController';
 import { buildGenesis } from '../../src/match/online/replay';
 import { BotGameScreen } from '../../src/screens/BotGameScreen';
-import { FakeOnlineController, HUMAN, genesis as localGenesis, mount, user } from '../match/local/fakes';
-import { A, B, META, MID, SEED, start } from '../match/online/fixtures';
+import { FakeOnlineController, HUMAN, genesis as localGenesis, mount } from '../match/local/fakes';
+import { A, B, META, MID, NO_CLAIMS, SEED, start } from '../match/online/fixtures';
 
 /**
  * The parts of OnlineMatchSession the controller reads, driven by hand in the
@@ -83,16 +83,16 @@ class StubSession {
   }
 }
 
-/** The real controller over the stub; `attach` makes it claim the timeouts (as the app's does), so the screen never does. */
+/** The real controller over the stub. */
 function control(session: StubSession): OnlineMatchController {
-  return new OnlineMatchController(session as unknown as OnlineMatchSession, { attach: () => ({ dispose() {} }) });
+  return new OnlineMatchController(session as unknown as OnlineMatchSession, NO_CLAIMS);
 }
 
 let screen: BotGameScreen | null = null;
 const navs: string[] = [];
 
 function open(ctl: MatchController, opponentName = 'Rival'): HTMLElement {
-  screen = new BotGameScreen(user(ctl.viewerUid), (nav) => navs.push(nav), { controller: ctl, opponentName });
+  screen = new BotGameScreen((nav) => navs.push(nav), { controller: ctl, opponentName });
   return mount(screen.getElement());
 }
 
@@ -153,7 +153,7 @@ afterEach(() => {
 describe('a no contest after the ending move overrides the winner the state shows', () => {
   for (const viewer of [A, B]) {
     it(`fake controller: ${result(viewer)} turns into NO CONTEST, and Return to Lobby works (viewer ${viewer})`, async () => {
-      const ctl = new FakeOnlineController(start().state, viewer, { claimsTimeouts: true });
+      const ctl = new FakeOnlineController(start().state, viewer);
       const el = open(ctl);
       expect(ctl.arrive(B, { t: 'concede' }).ok).toBe(true);
       expect(ctl.state.winner).toBe(A);
@@ -231,7 +231,7 @@ describe('a no contest during the Ancient picks closes the picker', () => {
   for (const c of cases) {
     it(`fake controller: ${c.name} (${c.why}): NO CONTEST with Return to Lobby`, async () => {
       const s = c.state();
-      const ctl = new FakeOnlineController(s, A, { claimsTimeouts: true });
+      const ctl = new FakeOnlineController(s, A);
       const el = open(ctl);
       expect(shown(el).picker).toBe(true);
 

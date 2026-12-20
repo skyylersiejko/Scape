@@ -1,6 +1,6 @@
 // Turning a local decision into a move write (CONTRACT.md §6.5) and the two
 // pure functions both peers use to describe a state: who acts next and why the
-// game ended. Owner during Phase 0: `match-core`.
+// game ended.
 import type { GameState } from '../../types';
 import { applyAction } from '../../game/reducer';
 import { getPending } from '../../game/pending';

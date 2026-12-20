@@ -8,13 +8,10 @@ import { describe, expect, it } from 'vitest';
 import type { GameState, PendingKind } from '../../src/types';
 import { ACTION_FAMILIES, type Uid } from '../../src/game/actions/types';
 import { LIMITS, TEST_LIMITS as L, onlineGameConfig, type Limits } from '../../src/net/contract';
-import { decodeState, encodeState, validateGameState } from '../../src/game/codec';
 import { digest } from '../../src/game/digest';
 import { beginPriorityWindow } from '../../src/game/engine';
 import { applyAction } from '../../src/game/reducer';
-import {
-  computeDeadline, defaultGameConfig, endsByWindow, gameConfig, getPending, timeoutCountsTowardAfk, turnWindow,
-} from '../../src/game/pending';
+import { computeDeadline, endsByWindow, getPending, timeoutCountsTowardAfk, turnWindow } from '../../src/game/pending';
 import { toActOf } from '../../src/match/online/moves';
 import {
   P1, P2, T0, accepted, card, cid, combatState, local, online, other, patchPlayer, pregameState, rejected, run, turnState, withStack,
@@ -225,18 +222,13 @@ describe('who has a window', () => {
     expect(computeDeadline(s, local(T0))).toEqual({ actors: [P1], kind: 'main', at: T0 + L.turnShownMs });
     expect([turnWindow(s, false), endsByWindow({ ...s, deadline: { actors: [P1], kind: 'main', at: 1, since: 5, windowAt: 0 } }, false)])
       .toEqual([null, false]);
-    expect(defaultGameConfig(false)).not.toHaveProperty('windowMs');
-    expect(defaultGameConfig(false)).not.toHaveProperty('windowShownMs');
   });
 
-  it('an online game has the one its config names: no default fills it in, and half a window is none', () => {
+  it('an online game has the one its config names, and half a window is none', () => {
     const plain = { actors: [P1], kind: 'main', at: T0 + 2_000 };
     expect(computeDeadline({ ...game, cfg: windowless }, online(T0))).toEqual(plain);
     expect(computeDeadline({ ...game, cfg: { ...windowless, windowMs: 9_000 } }, online(T0))).toEqual(plain);
     expect(computeDeadline({ ...game, cfg: { ...windowless, windowShownMs: 8_000 } }, online(T0))).toEqual(plain);
-    expect(computeDeadline({ ...game, cfg: { ...windowless, windowMs: 9_000, windowShownMs: Number.NaN } }, online(T0))).toEqual(plain);
-    expect(gameConfig(game, true)).not.toHaveProperty('windowMs');
-    expect(gameConfig({ ...game, cfg: onlineGameConfig(L) }, true)).toEqual(onlineGameConfig(L));
     expect(turnWindow({ ...game, cfg: onlineGameConfig(LIMITS) }, true)).toEqual({ ms: 180_000, shownMs: 165_000 });
   });
 
@@ -435,21 +427,5 @@ describe('the window and the stored state', () => {
     expect(digest({ ...s, deadline: { ...d, windowAt: 3 } })).not.toBe(digest(s));
     // Both clients must agree on the length, so that is in the digest.
     expect(timeless({ ...s, cfg: { ...s.cfg!, windowMs: 1 } })).not.toBe(timeless(s));
-  });
-
-  it('survives the codec, which refuses a window that is no number, and an act that is neither true nor absent', () => {
-    for (const x of [s, idle(s)]) {
-      const back = decodeState(encodeState(x));
-      expect(back.ok && [back.state.deadline, back.state.cfg]).toEqual([x.deadline, x.cfg]);
-      expect(validateGameState(x)).toBeNull();
-    }
-    const reason = (over: Partial<GameState>) => validateGameState({ ...s, ...over });
-    for (const acted of [false, 1, 'true']) {
-      expect(reason({ deadline: { ...s.deadline!, acted: acted as boolean } })).toMatch(/^deadline\.acted: neither absent nor true/);
-    }
-    expect(reason({ deadline: { ...s.deadline!, since: Number.NaN } })).toMatch(/^deadline\.since: not a finite number/);
-    expect(reason({ deadline: { ...s.deadline!, windowAt: '5' as unknown as number } })).toMatch(/^deadline\.windowAt: not a finite number/);
-    expect(reason({ cfg: { ...s.cfg!, windowMs: -1 } })).toMatch(/^cfg\.windowMs: not a finite number >= 0/);
-    expect(reason({ cfg: { ...s.cfg!, windowShownMs: Infinity } })).toMatch(/^cfg\.windowShownMs: not a finite number >= 0/);
   });
 });

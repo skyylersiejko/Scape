@@ -1,100 +1,14 @@
-// Serialising game state (Phase 0, design D3 §2.8).
-//
-// canonicalJson is the one byte-exact text form of a value. The digest hashes it, so
-// two clients holding equal states compute equal digests. encodeState/decodeState turn
-// a state into text and back, for local saves, fixtures and debug snapshots; online
-// play sends actions, never states.
-import type { CombatStep, GamePhase, GameState, PendingKind } from '../types';
-import { CARD_DEFS } from './constants';
-import { sanitizeGameState, stripUndefined } from './engine';
-import { isRngState } from './rng';
+// The shape of a game's state, written down a second time: what the types say and what
+// they can't (the players where uids belong, every id once, a counter above them all).
+// The fuzz games check every state with it (test/fuzz/lib/invariants.ts).
+import type { CombatStep, GamePhase, GameState, PendingKind } from '../../src/types';
+import { CARD_DEFS } from '../../src/game/constants';
+import { canonicalJson } from '../../src/game/digest';
 
-export { stripUndefined };
-
-/**
- * Stable JSON text for plain data (objects, arrays, strings, numbers, booleans, null):
- *
- * - object keys are sorted by UTF-16 code unit (the default `Array.prototype.sort`);
- * - object properties whose value is `undefined` or `null` are left out. RTDB stores
- *   neither, and the engine treats a null field like a missing one, so a state and its
- *   RTDB round trip give the same text. Empty arrays and objects are kept: they can
- *   carry meaning (an open priority window over an empty stack);
- * - inside arrays, `undefined`, `null` and holes are written as `null`, as JSON.stringify does;
- * - strings and numbers are written by JSON.stringify, so non-finite numbers become `null`;
- * - functions and symbols count as `undefined`; there is no whitespace.
- *
- * Throws TypeError for a bigint, as JSON.stringify does.
- */
-export function canonicalJson(value: unknown): string {
-  return write(value) ?? 'null';
+/** A state written as canonical JSON and read back: its keys are sorted, its null and undefined fields gone. */
+export function throughJson(state: GameState): GameState {
+  return JSON.parse(canonicalJson(state)) as GameState;
 }
-
-function write(v: unknown): string | undefined {
-  if (v === null) return 'null';
-  switch (typeof v) {
-    case 'string':
-      return JSON.stringify(v);
-    case 'number':
-      return Number.isFinite(v) ? JSON.stringify(v) : 'null';
-    case 'boolean':
-      return v ? 'true' : 'false';
-    case 'bigint':
-      throw new TypeError('canonicalJson: a bigint has no JSON form');
-    case 'object':
-      break;
-    default:
-      return undefined; // undefined, function, symbol
-  }
-  if (Array.isArray(v)) {
-    const items: string[] = [];
-    for (let i = 0; i < v.length; i++) items.push(write(v[i]) ?? 'null');
-    return `[${items.join(',')}]`;
-  }
-  const obj = v as Record<string, unknown>;
-  const parts: string[] = [];
-  for (const key of Object.keys(obj).sort()) {
-    const item = obj[key];
-    if (item === null) continue;
-    const text = write(item);
-    if (text !== undefined) parts.push(`${JSON.stringify(key)}:${text}`);
-  }
-  return `{${parts.join(',')}}`;
-}
-
-/** A state as text: its canonical JSON. decodeState reads it back. */
-export function encodeState(state: GameState): string {
-  return canonicalJson(state);
-}
-
-export type DecodeResult = { ok: true; state: GameState } | { ok: false; reason: string };
-
-/**
- * Reads a state from encodeState's text, a JSON.parse result or an RTDB snapshot value:
- * parse (text only), stripUndefined, sanitizeGameState (restores what RTDB and
- * canonicalJson leave out, adds rng/nextId to states from before Phase 0), then
- * validateGameState. Never throws; `reason` names the first problem found.
- * decodeState(encodeState(s)) has the same digest as s for every state the engine makes.
- */
-export function decodeState(input: unknown): DecodeResult {
-  let raw = input;
-  if (typeof input === 'string') {
-    try {
-      raw = JSON.parse(input);
-    } catch {
-      return { ok: false, reason: 'not valid JSON' };
-    }
-  }
-  if (!isObject(raw)) return { ok: false, reason: 'state: not an object' };
-  try {
-    const state = sanitizeGameState(stripUndefined(raw) as unknown as GameState);
-    const problem = validateGameState(state);
-    return problem === null ? { ok: true, state } : { ok: false, reason: problem };
-  } catch (e) {
-    return { ok: false, reason: `unreadable state (${e instanceof Error ? e.message : String(e)})` };
-  }
-}
-
-// ─── Validation ──────────────────────────────────────────────────────────────
 
 class Invalid extends Error {}
 
@@ -106,7 +20,7 @@ function isObject(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
 }
 
-/** RTDB and canonicalJson treat null like a missing field, and so does validation. */
+/** The game treats a null field like a missing one, and so does this check. */
 function absent(v: unknown): v is null | undefined {
   return v === null || v === undefined;
 }
@@ -165,6 +79,8 @@ function bool(v: unknown, path: string): boolean {
   return v;
 }
 
+const isU32 = (v: unknown): boolean => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < 2 ** 32;
+
 const COUNTER_ID = /^c(\d{1,15})$/;
 
 /** Every card and stack-entry id seen, which must be unique, and one past the highest c<n>. */
@@ -208,11 +124,10 @@ function player(v: unknown, path: string, uid: string, ids: IdBook): void {
 }
 
 /**
- * Checks that `state` has the shape the engine expects: field types, known phases and
- * card definitions, players where uids belong, unique card and stack-entry ids, a
- * well-formed `rng`, and a `nextId` above every `c<n>` id. Optional fields may be
- * missing or null. Unknown extra fields are allowed. Returns null when the state is
- * valid, otherwise the first problem as "path: problem". Never throws.
+ * Null when `state` has the shape the engine expects, otherwise its first problem as
+ * "path: problem": field types, known phases and cards, players where uids belong, no id
+ * twice, a well-formed `rng`, and a `nextId` above every `c<n>` id. Optional fields may be
+ * missing or null; fields it doesn't know are allowed. Never throws.
  */
 export function validateGameState(state: unknown): string | null {
   try {
@@ -285,12 +200,10 @@ function check(state: unknown): void {
     if (!absent(g.type) && !has(POPUP_TYPES, g.type)) fail('globalPopup.type', `unknown type ${JSON.stringify(g.type)}`);
   }
 
-  // Phase 0 fields.
-  if (!absent(s.rng) && !isRngState(s.rng)) fail('rng', 'not four unsigned 32-bit integers');
-  if (!absent(s.nextId)) {
-    const n = int(s.nextId, 'nextId');
-    if (n < ids.floor) fail('nextId', `${n} would reuse an id (the highest is c${ids.floor - 1})`);
-  }
+  const rng = list(s.rng, 'rng');
+  if (rng.length !== 4 || !rng.every(isU32)) fail('rng', 'not four unsigned 32-bit integers');
+  const n = int(s.nextId, 'nextId');
+  if (n < ids.floor) fail('nextId', `${n} would reuse an id (the highest is c${ids.floor - 1})`);
   if (!absent(s.started)) bool(s.started, 'started');
   if (!absent(s.deadline)) {
     const d = obj(s.deadline, 'deadline');

@@ -23,10 +23,11 @@ import type { GameAction } from '../../src/game/actions/types';
 import { createInitialGameState, makeInstance } from '../../src/game/engine';
 import { computeDeadline } from '../../src/game/pending';
 import { applyAction } from '../../src/game/reducer';
+import { onlineGameConfig } from '../../src/net/contract';
 import { LocalBotController } from '../../src/match/LocalBotController';
 import type { MatchController } from '../../src/match/MatchController';
 import { BotGameScreen } from '../../src/screens/BotGameScreen';
-import { BOT, FakeOnlineController, HUMAN, SEED, T, genesis, mount, user, withPlayer } from '../match/local/fakes';
+import { BOT, FakeOnlineController, HUMAN, SEED, T, genesis, mount, withPlayer } from '../match/local/fakes';
 
 const A = 'alice';
 const B = 'bob';
@@ -90,7 +91,7 @@ const ENDINGS: {
     name: 'the viewer idles out (the opponent claims a third timeout in a row)',
     // Two timeouts already counted, and the viewer's 30 s have just run out.
     before: (v) => {
-      const s: GameState = { ...mainPhase(v), timeouts: { [v]: 2 } };
+      const s: GameState = { ...mainPhase(v), cfg: onlineGameConfig(), timeouts: { [v]: 2 } };
       return { ...s, deadline: computeDeadline(s, { now: Date.now() - 30_000, online: true }) };
     },
     end: (ctl, v) => move(ctl, opponentOf(v), { t: 'claimTimeout' }),
@@ -147,7 +148,7 @@ let screen: BotGameScreen | null = null;
 const navs: string[] = [];
 
 function open(ctl: MatchController): HTMLElement {
-  screen = new BotGameScreen(user(ctl.viewerUid), (nav) => navs.push(nav), { controller: ctl, opponentName: 'Rival' });
+  screen = new BotGameScreen((nav) => navs.push(nav), { controller: ctl, opponentName: 'Rival' });
   return mount(screen.getElement());
 }
 
@@ -192,7 +193,7 @@ afterEach(() => {
 describe('an online win: its overlay alone, nothing running on', () => {
   it('a ritual target pending when the opponent concedes: not drawn over the win, whose Return to Lobby is on top and works', async () => {
     const s: GameState = { ...mainPhase(A), pendingRitualTarget: { ritualName: 'Flock Control', uid: A } };
-    const ctl = new FakeOnlineController(s, A, { claimsTimeouts: true });
+    const ctl = new FakeOnlineController(s, A);
     const el = open(ctl);
     expect(overlays(el)).toEqual(['ritual-target-overlay']);
 
@@ -213,7 +214,7 @@ describe('an online win: its overlay alone, nothing running on', () => {
       for (const ending of ENDINGS) {
         it(`${ending.name}, the graveyard open: the win overlay alone, no timer left`, async () => {
           const v = seat.viewer;
-          const ctl = new FakeOnlineController(ending.before(v), v, { claimsTimeouts: true });
+          const ctl = new FakeOnlineController(ending.before(v), v);
           const el = open(ctl);
           q(el, '#btn-my-yard')!.click();
           expect(overlays(el)).toEqual(['graveyard-overlay']);
@@ -232,7 +233,7 @@ describe('an online win: its overlay alone, nothing running on', () => {
       for (const p of PROMPTS) {
         it(`${p.name}: not drawn over the win when the opponent concedes, at once, 400 ms later or after another render`, async () => {
           const v = seat.viewer;
-          const ctl = new FakeOnlineController(p.add(mainPhase(v), v), v, { claimsTimeouts: true });
+          const ctl = new FakeOnlineController(p.add(mainPhase(v), v), v);
           const el = open(ctl);
           await vi.advanceTimersByTimeAsync(400);
           expect(overlays(el)).toEqual([p.id]);
@@ -256,7 +257,7 @@ describe('an online win: its overlay alone, nothing running on', () => {
       for (const p of PANELS) {
         it(`${p.name}, open when the opponent concedes: closed under the win`, async () => {
           const v = seat.viewer;
-          const ctl = new FakeOnlineController(mainPhase(v), v, { claimsTimeouts: true });
+          const ctl = new FakeOnlineController(mainPhase(v), v);
           const el = open(ctl);
           q(el, p.button)!.click();
           expect(overlays(el)).toEqual([p.id]);
@@ -275,7 +276,7 @@ describe('an online win: its overlay alone, nothing running on', () => {
         const s: GameState = { ...mainPhase(v), pendingRitualTarget: { ritualName: 'Flock Control', uid: v } };
         const r = applyAction(s, opponentOf(v), { t: 'concede' }, { now: Date.now(), online: true });
         if (!r.ok) throw new Error(r.reason);
-        const ctl = new FakeOnlineController(r.state, v, { claimsTimeouts: true });
+        const ctl = new FakeOnlineController(r.state, v);
         const el = open(ctl);
         expectOnlyWin(el, true);
         expect(vi.getTimerCount()).toBe(0);
@@ -290,7 +291,7 @@ describe('an online win: its overlay alone, nothing running on', () => {
   it('nothing the screen scheduled runs on: the online tick, the turn popup and its timer, a discard check, a toast\'s fade', async () => {
     // A owes a discard: every render schedules its check.
     const s = PROMPTS[0].add(mainPhase(A), A);
-    const ctl = new FakeOnlineController(s, A, { claimsTimeouts: true });
+    const ctl = new FakeOnlineController(s, A);
     const el = open(ctl);
     // A move refused: its toast shows, to fade 2.5 s later.
     ctl.mode = { refuse: 'the match moved on' };
@@ -312,7 +313,7 @@ describe('an online win: its overlay alone, nothing running on', () => {
   });
 
   it('a move in flight when the opponent concedes comes back refused: no toast, nothing scheduled', async () => {
-    const ctl = new FakeOnlineController(mainPhase(A), A, { claimsTimeouts: true });
+    const ctl = new FakeOnlineController(mainPhase(A), A);
     const el = open(ctl);
     ctl.mode = { refuse: 'the game is over' };
     q(el, '#btn-next-phase')!.click();

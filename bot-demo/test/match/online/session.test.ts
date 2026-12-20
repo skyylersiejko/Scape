@@ -8,7 +8,7 @@ import { PROTOCOL_VERSION, TEST_LIMITS } from '../../../src/net/contract';
 import { OPPONENT_NAME_WAIT_MS, OnlineMatchSession } from '../../../src/match/online/session';
 import { OnlineMatchController } from '../../../src/match/online/OnlineMatchController';
 import { memoryStore } from '../../../src/match/online/storage';
-import { A, B, MID } from './fixtures';
+import { A, B, MID, NO_CLAIMS } from './fixtures';
 
 /** Never started: the constructor only keeps the SDK handle. */
 const unjoined = () => new OnlineMatchSession({
@@ -166,7 +166,7 @@ describe('dispose() ends the session for whoever waits on it', () => {
     expect(f.holds()).toBe(1);
     let changes = 0;
     s.onChange(() => void (changes += 1));
-    const ready = OnlineMatchController.whenReady(s);
+    const ready = OnlineMatchController.whenReady(s, NO_CLAIMS);
     await sleep(20);
     const before = changes;
     await s.dispose();
@@ -185,7 +185,7 @@ describe('dispose() ends the session for whoever waits on it', () => {
   it('during the join read: whenReady(), called before start() settled, resolves null', async () => {
     const f = fakeDatabase(50);
     const s = joinable(f);
-    const ready = OnlineMatchController.whenReady(s);
+    const ready = OnlineMatchController.whenReady(s, NO_CLAIMS);
     const started = s.start();
     await sleep(10);
     expect(s.phase).toBe('joining');
@@ -200,6 +200,6 @@ describe('dispose() ends the session for whoever waits on it', () => {
     const s = joinable(f);
     await s.start();
     await s.dispose();
-    expect(await within(OnlineMatchController.whenReady(s), 100)).toBeNull();
+    expect(await within(OnlineMatchController.whenReady(s, NO_CLAIMS), 100)).toBeNull();
   });
 });

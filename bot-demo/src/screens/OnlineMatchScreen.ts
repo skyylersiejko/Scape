@@ -1,19 +1,19 @@
-// The online match route, #/match/<mid> (Phase 0, `integrate`).
+// The online match route, #/match/<mid>.
 //
 // Opens the match session (match/online/session.ts) and shows "Connecting to
 // <opponent>…" while it joins and the handshake runs. Once the session has a state
 // to show (the joint seed is known), the game screen takes over in online mode
-// (GameScreen, imported here under its old name BotGameScreen), over an
+// (GameScreen, imported here as BotGameScreen), over an
 // OnlineMatchController: the Ancient picker first, or the board when the match
 // is resumed after a reload (or a result, when the match ended meanwhile). A match
 // that ends before it has a state (nobody showed up, a forfeit in the handshake, a
 // dispute) or that this player cannot join (no such match, not a player in it)
 // shows why, with Back to Lobby.
 //
-// The controller carries match-resilience's watchers (attachResilience): they send
+// The controller carries the watchers of match/online/resilience (attachResilience): they send
 // every claimTimeout (the viewer's own, the early replenish and draw steps, and the
-// waiting player's after turnMs) and the abandon claim, so the screen only paints
-// the countdown (claimsTimeouts). They stop with the controller.
+// waiting player's after turnMs) and the abandon claim; the screen only paints
+// the countdown. They stop with the controller.
 //
 // Every feature around the board is an item of match/chrome.ts, mounted with the game screen and
 // disposed before it: what the player reads about the connection, the opponent and the result
@@ -29,7 +29,6 @@
 // (the applied log seq, -1 before the start state), and from the shown state
 // data-turn (whose turn it is) and data-phase (the game phase).
 import type { AppScreen, OnlineContext } from '../main';
-import type { User } from '../types';
 import { OnlineMatchController } from '../match/online/OnlineMatchController';
 import { attachResilience, type Resilience } from '../match/online/resilience';
 import { OnlineMatchSession } from '../match/online/session';
@@ -79,7 +78,6 @@ function errorText(error: unknown): string {
 export class OnlineMatchScreen implements AppScreen {
   private readonly ctx: OnlineContext;
   private readonly mid: string;
-  private readonly user: User;
   private readonly chromeItems: readonly MatchChromeItem[];
   private chrome: MatchChrome | null = null;
   private readonly root: HTMLElement;
@@ -96,17 +94,15 @@ export class OnlineMatchScreen implements AppScreen {
   private readonly offShowing = showingMatch(() => ({ live: this.session?.phase !== 'ended', board: this.game !== null }));
 
   /**
-   * `user` is the guest the game screen is given (online it plays as the session's uid).
    * `chromeItems` go around the board; the router passes the listed ones (chrome-items.ts).
    * `skins`: the player's card back, as they and as their opponent see it (net/account.ts).
    */
   constructor(
-    ctx: OnlineContext, mid: string, user: User, chromeItems: readonly MatchChromeItem[] = [],
+    ctx: OnlineContext, mid: string, chromeItems: readonly MatchChromeItem[] = [],
     private readonly skins: Pick<Account, 'skin' | 'shownSkin'> = { skin: null, shownSkin: null },
   ) {
     this.ctx = ctx;
     this.mid = mid;
-    this.user = user;
     this.chromeItems = chromeItems;
     // display: contents lays the game screen out as a child of #app, as on the Willow route.
     this.root = el('div', {
@@ -171,7 +167,7 @@ export class OnlineMatchScreen implements AppScreen {
       return;
     }
     try {
-      this.game = new BotGameScreen(this.user, (nav) => {
+      this.game = new BotGameScreen((nav) => {
         if (nav === 'lobby') this.toLobby();
       }, {
         controller,

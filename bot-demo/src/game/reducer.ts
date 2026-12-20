@@ -1,27 +1,22 @@
 // The one entry point for changing a game: applyAction(state, actor, raw, ctx).
 // Both peers of an online match run it on every action, so it is pure: it never
 // throws, never mutates its inputs, and reads nothing but its arguments.
-// Design D3 §2.5. Owner during Phase 0: `reduce-a`.
 import type { GameState } from '../types';
-import { CARD_DEFS, WIN_CONDITION_FOI_SAC, WIN_CONDITION_LANDSCAPES } from './constants';
 import type { GameEvent } from './events';
 import { finalBlowRefusal } from './finalBlow';
 import {
   computeDeadline, deadlineMatches, discardOwedBy, finalBlowStriker, gameConfig, getPending, isStarted, opponentOf,
   PENDING_RULES, type Pending,
 } from './pending';
-import { claimTimeoutVia, turnHandlers, type Dispatch } from './actions/turn';
 import { HANDLERS } from './actions/registry';
 import { parseAction } from './actions/parse';
 import {
-  ACTION_FAMILIES,
-  type ActionType, type ApplyCtx, type ApplyResult, type HandlerResult, type HandlerTable, type Uid,
+  illegal, type ActionHandler, type ActionType, type ApplyCtx, type ApplyResult, type Dispatch, type HandlerTable, type Uid,
 } from './actions/types';
 
 export type Reducer = (state: GameState, actor: Uid, raw: unknown, ctx: ApplyCtx) => ApplyResult;
 
-const KNOWN_ACTIONS: ReadonlySet<string> = new Set(Object.values(ACTION_FAMILIES).flat());
-/** Before both Ancients are chosen (D3 §2.5 step 2). */
+/** Before both Ancients are chosen. */
 const BEFORE_START: ReadonlySet<ActionType> = new Set<ActionType>(['selectAncient', 'concede', 'claimTimeout']);
 /**
  * A player who owes a discard may do only these. claimAbandon goes wherever
@@ -45,34 +40,20 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 const isIllegal = (r: unknown): r is { illegal: string } =>
   isObject(r) && typeof r.illegal === 'string';
 
-function handlerFor(table: HandlerTable, t: string): Dispatch | undefined {
-  if (!Object.prototype.hasOwnProperty.call(table, t)) return undefined;
-  const handler = (table as Record<string, unknown>)[t];
-  return typeof handler === 'function' ? (handler as Dispatch) : undefined;
-}
-
-/**
- * claimTimeout applies another action as the idle player's default. When the
- * table carries the standard claimTimeout, bind it to this same table so the
- * default runs through the handlers this reducer runs on (all families in
- * production; the fakes in a test registry).
- */
-function bindTimeoutDispatch(table: HandlerTable): HandlerTable {
-  if (table.claimTimeout !== turnHandlers.claimTimeout) return table;
-  const bound: HandlerTable = { ...table };
-  bound.claimTimeout = claimTimeoutVia((state, actor, action, ctx) => {
-    const handler = handlerFor(bound, action.t);
-    return handler ? handler(state, actor, action, ctx) : { illegal: `no handler for ${action.t}` };
-  });
-  return bound;
+/** Makes moves with the handlers of `table`. */
+function dispatchOver(table: HandlerTable, ctx: ApplyCtx): Dispatch {
+  const dispatch: Dispatch = (state, actor, action) => {
+    const handler = table[action.t] as ActionHandler<ActionType> | undefined;
+    return handler ? handler(state, actor, action, ctx, dispatch) : illegal(`no handler for ${action.t}`);
+  };
+  return dispatch;
 }
 
 /** A reducer over any handler table built with `buildRegistry` (tests use fake families). */
 export function createReducer(table: HandlerTable): Reducer {
-  const bound = bindTimeoutDispatch(table);
   return (state, actor, raw, ctx) => {
     try {
-      return reduce(bound, state, actor, raw, ctx);
+      return reduce(table, state, actor, raw, ctx);
     } catch (e) {
       return fail(`internal error: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -95,7 +76,6 @@ function reduce(table: HandlerTable, state: GameState, actor: Uid, raw: unknown,
   const parsed = parseAction(raw);
   if (!parsed.ok) return fail(parsed.reason);
   const action = parsed.action;
-  if (!KNOWN_ACTIONS.has(action.t)) return fail('unknown action');
 
   // 2. Common gates.
   if (typeof actor !== 'string' || (actor !== state.player1 && actor !== state.player2)) {
@@ -105,20 +85,18 @@ function reduce(table: HandlerTable, state: GameState, actor: Uid, raw: unknown,
   if (state.aborted) return fail('the game was aborted');
   if (!isStarted(state) && !BEFORE_START.has(action.t)) return fail('both Ancients must be chosen first');
   if (discardOwedBy(state) === actor && !WHILE_DISCARDING.has(action.t)) return fail('discard a card first');
-  // A final-blow window, in both modes (zero-WP plan R1): the striker may only strike
-  // or pass, and the opponent only race once the striker has passed it priority.
+  // A final-blow window: the striker may only strike or pass, and the opponent only
+  // race once the striker has passed it priority.
   const windowRefusal = finalBlowRefusal(state, actor, action);
   if (windowRefusal) return fail(windowRefusal);
 
-  // 3 + 4. The family's gate and the engine operation.
-  const handler = handlerFor(table, action.t);
-  if (!handler) return fail(`no handler for ${action.t}`);
+  // 3. The move itself: whether it is allowed now, and what it does.
   const pendingBefore = getPending(state);
   // Clear the old popup first, so a popup present afterwards was raised by this action.
   const input: GameState = state.pendingRitualPopup !== undefined
     ? { ...state, pendingRitualPopup: undefined }
     : state;
-  const out: HandlerResult = handler(input, actor, action, ctx);
+  const out = dispatchOver(table, ctx)(input, actor, action);
   if (isIllegal(out)) return fail(out.illegal);
   if (!isObject(out)) return fail(`${action.t} produced no state`);
   if (out === input || out === state) return fail(`${action.t} changed nothing`);
@@ -130,7 +108,7 @@ function reduce(table: HandlerTable, state: GameState, actor: Uid, raw: unknown,
     return fail('it is not your turn');
   }
 
-  // 5. Post-processing.
+  // 4. What every move brings with it.
   let next: GameState = { ...out, seq: seqOf(state) + 1 };
   if (next.started !== true && isStarted(next)) next = { ...next, started: true };
   if (!NOT_VOLUNTARY.has(action.t) && (next.timeouts?.[actor] ?? 0) !== 0) {
@@ -139,7 +117,6 @@ function reduce(table: HandlerTable, state: GameState, actor: Uid, raw: unknown,
   if (action.t === 'claimTimeout') next = afkForfeit(next, pendingBefore, ctx);
 
   const ended = (!!next.winner && !state.winner) || (!!next.aborted && !state.aborted);
-  if (ended && !next.endReason) next = { ...next, endReason: endReasonFor(next, action.t) };
   // An ended game has no open final-blow window (a concede or an abandon claim in one).
   if (ended && next.finalBlow) next = { ...next, finalBlow: undefined };
 
@@ -158,49 +135,16 @@ const seqOf = (state: GameState) => (typeof state.seq === 'number' && Number.isF
 
 /**
  * Online only: the claim that brings an idle player to `cfg.afkLimit` timeouts makes the
- * other player the winner. Not while a final-blow window is open (zero-WP plan R4): the
- * window decides, also one that the claimed timeout's default just opened.
+ * other player the winner. Not while a final-blow window is open: the window decides,
+ * also one that the claimed timeout's default just opened.
  */
 function afkForfeit(state: GameState, pendingBefore: Pending | null, ctx: ApplyCtx): GameState {
   if (!ctx.online || !pendingBefore || state.winner || state.aborted || finalBlowStriker(state)) return state;
   if (!PENDING_RULES[pendingBefore.kind].countsTowardAfk) return state;
-  const limit = gameConfig(state, true).afkLimit;
+  const limit = gameConfig(state).afkLimit;
   if (!(limit > 0)) return state;
   const idle = pendingBefore.actors.find(uid => (state.timeouts?.[uid] ?? 0) >= limit);
   return idle === undefined ? state : { ...state, winner: opponentOf(state, idle), endReason: 'afk' };
-}
-
-/** Why the game just ended, when the handler did not say. */
-function endReasonFor(state: GameState, t: ActionType): string {
-  if (state.aborted) return state.aborted.why || 'aborted';
-  if (t === 'concede') return 'concede';
-  if (t === 'claimAbandon') return 'abandon';
-  return engineEndReason(state);
-}
-
-/**
- * Which of the engine's win conditions (engine.ts, the win check) the winner met:
- * 'finalBlow' (both at 0 WP), 'landscapes', 'life' (the loser's WP ran out) or
- * 'imagination' (five Field of Imagination uses). 'win' if none matches. The
- * engine's own decisions set their reason with the winner (engine.ts judge and
- * decideFinalBlow), so this guess from the final state is only the fallback for a
- * winner set without one: a completed win may leave a payer at 0 WP over the cards it
- * left on the stack, and the striker of a final-blow window may have harvested back
- * above 0.
- */
-export function engineEndReason(state: GameState): string {
-  const winner = state.winner;
-  if (!winner) return 'win';
-  if (state.p1State.willPower <= 0 && state.p2State.willPower <= 0) return 'finalBlow';
-  const winnerIsP1 = winner === state.player1;
-  const winnerPs = winnerIsP1 ? state.p1State : state.p2State;
-  const loserPs = winnerIsP1 ? state.p2State : state.p1State;
-  const landscapes = winnerPs.battlefield.filter(c => CARD_DEFS[c.defId]?.type === 'landscape').length;
-  if (landscapes >= WIN_CONDITION_LANDSCAPES) return 'landscapes';
-  if (loserPs.willPower <= 0) return 'life';
-  const foiUses = winnerIsP1 ? state.p1FieldOfImaginationSacCount : state.p2FieldOfImaginationSacCount;
-  if (foiUses >= WIN_CONDITION_FOI_SAC) return 'imagination';
-  return 'win';
 }
 
 /**

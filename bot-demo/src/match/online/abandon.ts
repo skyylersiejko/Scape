@@ -1,5 +1,4 @@
 // The abandon claim (CONTRACT.md §6.9; rules §4.7 rule 4).
-// Owner during Phase 0: `match-resilience`.
 //
 // Once the opponent's match presence has been off for abandonMs on the server
 // clock, counted from presence.at (the moment the server noticed the disconnect,

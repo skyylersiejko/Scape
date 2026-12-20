@@ -1,7 +1,6 @@
 // Match resilience in one call (CONTRACT.md §6.8–§6.11): the turn-deadline and
 // abandon watchers on a running OnlineMatchSession, one read model for the UI,
 // and one disposer. Rejoin lives in ../rejoin.ts.
-// Owner during Phase 0: `match-resilience`.
 //
 //   const session = new OnlineMatchSession({ client, mid, uid, presence });
 //   const resilience = attachResilience(session, { client });
@@ -108,7 +107,7 @@ export function attachResilience(session: ResilienceSession, options: Resilience
 }
 
 export {
-  watchTurnDeadlines, planTurnDeadline, EARLY_AUTO_CLAIM_MS, NO_TURN_DEADLINE,
+  watchTurnDeadlines, planTurnDeadline, NO_TURN_DEADLINE,
   type AutoClaim, type TurnDeadlineInput, type TurnDeadlineOptions, type TurnDeadlinePlan, type TurnDeadlineSession,
   type TurnDeadlineView, type TurnDeadlines,
 } from '../deadlines';

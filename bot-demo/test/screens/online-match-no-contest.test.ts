@@ -13,7 +13,7 @@ import { TEST_LIMITS } from '../../src/net/contract';
 import { applyAction } from '../../src/game/reducer';
 import { buildGenesis } from '../../src/match/online/replay';
 import { OnlineMatchScreen } from '../../src/screens/OnlineMatchScreen';
-import { SEED, user } from '../match/local/fakes';
+import { SEED } from '../match/local/fakes';
 import { MID, fakeContext } from './lobby-fakes';
 
 const h = vi.hoisted(() => {
@@ -74,7 +74,7 @@ const flush = () => vi.advanceTimersByTimeAsync(0);
 function setup(initial: (me: string) => GameState) {
   const { ctx, navigate } = fakeContext();
   h.state.initial = initial(ctx.uid);
-  screen = new OnlineMatchScreen(ctx, MID, user(ctx.uid));
+  screen = new OnlineMatchScreen(ctx, MID);
   const root = screen.getElement();
   document.body.replaceChildren(root);
   return { navigate, root };

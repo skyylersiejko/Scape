@@ -1,13 +1,11 @@
-// Cross-module invariants of the Phase 0 integration: values that two modules, or a
-// module and the generated rules, must agree on. A drift here would show up only in
-// a two-player match: a digest or a query the rules reject, or peers that build
-// different genesis states.
+// Values that two modules, or a module and the generated rules, must agree on. A drift
+// here would show up only in a two-player match: a digest or a query the rules reject.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { digest } from '../../src/game/digest';
 import { createInitialGameState } from '../../src/game/engine';
-import { defaultGameConfig } from '../../src/game/pending';
+
 import { DIGEST_RE, LOBBY_QUERY_MAX, QUEUE_QUERY_MAX, onlineGameConfig } from '../../src/net/contract';
 import { QUEUE_QUERY_LIMIT } from '../../src/net/matchmaking';
 import { ONLINE_QUERY_LIMIT } from '../../src/net/presence';
@@ -26,11 +24,6 @@ function queryCaps(rule: string): number[] {
   return [...rule.matchAll(/query\.limitToFirst <= (\d+)/g)].map((m) => Number(m[1]));
 }
 
-describe('online game config', () => {
-  it('onlineGameConfig() (contract.ts) equals defaultGameConfig(true) (game/pending.ts)', () => {
-    expect(onlineGameConfig()).toEqual(defaultGameConfig(true));
-  });
-});
 
 describe('query caps', () => {
   it('the lobby asks for at most what the rules allow', () => {

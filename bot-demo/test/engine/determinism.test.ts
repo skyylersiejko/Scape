@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  createInitialGameState, makeId, makeInstance, selectAncient, takeIds, takeInt, takeShuffle,
+  createInitialGameState, makeInstance, selectAncient, takeIds, takeInt, takeShuffle,
 } from '../../src/game/engine';
 import { nextU32, seedFrom128, shuffleWith } from '../../src/game/rng';
 import { digest } from '../../src/game/digest';
 import { buildStandardDeck } from '../../src/game/constants';
 import type { CardInstance, GameConfig, GameState } from '../../src/types';
+import { throughJson } from '../lib/state';
 import { NOW, SEED, deepFreeze, seeded } from './helpers';
 import { runScript } from './script';
 
@@ -53,7 +54,7 @@ describe('determinism', () => {
         expect(new Set(ids).size, `${k} ${label}: duplicate id`).toBe(ids.length);
         for (const id of ids) {
           expect(id, label).toMatch(/^c\d+$/);
-          expect(Number(id.slice(1)), `${k} ${label}`).toBeLessThan(state.nextId!);
+          expect(Number(id.slice(1)), `${k} ${label}`).toBeLessThan(state.nextId);
         }
       }
     }
@@ -62,6 +63,11 @@ describe('determinism', () => {
   it('does not mutate any state along the way (every state frozen before the next call)', () => {
     const frozen = runScript(seeded(), undefined, s => deepFreeze(s)).map(s => digest(s.state));
     expect(frozen).toEqual(runScript(seeded()).map(s => digest(s.state)));
+  });
+
+  it('plays the same game on from states whose keys are sorted and whose null and undefined fields are gone', () => {
+    const read = runScript(seeded(), undefined, throughJson).map(s => digest(s.state));
+    expect(read).toEqual(runScript(seeded()).map(s => digest(s.state)));
   });
 });
 
@@ -172,42 +178,19 @@ describe('take helpers', () => {
   it('takeInt and takeShuffle draw from state.rng', () => {
     const s = base();
     const [v, afterInt] = takeInt(s, 6);
-    const [expected, rng] = nextU32(s.rng!);
+    const [expected, rng] = nextU32(s.rng);
     expect(v).toBe(Math.floor((expected * 6) / 2 ** 32));
     expect(afterInt.rng).toEqual(rng);
     const items = deepFreeze(['a', 'b', 'c', 'd']);
     const [shuffled, afterShuffle] = takeShuffle(s, items);
-    expect([shuffled, afterShuffle.rng]).toEqual(shuffleWith(s.rng!, items));
+    expect([shuffled, afterShuffle.rng]).toEqual(shuffleWith(s.rng, items));
     expect(items).toEqual(['a', 'b', 'c', 'd']);
     expect(() => takeInt(s, 0)).toThrow(RangeError);
   });
-
-  it('on a state without nextId, ids start after the highest c<n> id (0 when there is none)', () => {
-    const s = seeded()();
-    const { nextId: _n, ...legacy } = s;
-    void _n;
-    expect(takeIds(legacy as GameState, 1)[0]).toEqual(['c128']);
-    const noCounterIds = { ...legacy, p1State: { ...legacy.p1State, hand: [], deck: [] }, p2State: { ...legacy.p2State, hand: [], deck: [] } };
-    expect(takeIds(noCounterIds as GameState, 2)[0]).toEqual(['c0', 'c1']);
-  });
-
-  it('on a state without rng, draws come from a generator derived from the game, deterministically', () => {
-    const s = seeded()();
-    const { rng: _r, ...legacy } = s;
-    void _r;
-    const one = takeShuffle(legacy as GameState, ['a', 'b', 'c', 'd', 'e', 'f']);
-    const two = takeShuffle(legacy as GameState, ['a', 'b', 'c', 'd', 'e', 'f']);
-    expect(one).toEqual(two);
-    expect(one[1].rng).toHaveLength(4);
-    const otherRoom = takeShuffle({ ...legacy, id: 'other-room' } as GameState, ['a', 'b', 'c', 'd', 'e', 'f']);
-    expect(otherRoom[1].rng).not.toEqual(one[1].rng);
-  });
 });
 
-describe('deprecated helpers', () => {
-  it('makeId still makes ci_ ids and makeInstance takes an explicit id', () => {
-    expect(makeId()).toMatch(/^ci_/);
-    expect(makeInstance('insect', 'alice').id).toMatch(/^ci_/);
+describe('card instances', () => {
+  it('makeInstance makes a fresh card under the id it is given', () => {
     expect(makeInstance('insect', 'alice', 'c7')).toEqual({ id: 'c7', defId: 'insect', exhausted: false, counters: 0, owner: 'alice' });
   });
 

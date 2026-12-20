@@ -6,12 +6,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GameState } from '../../../src/types';
 import type { Uid } from '../../../src/game/actions/types';
-import { computeDeadline } from '../../../src/game/pending';
+import { EARLY_AUTO_MS as EARLY, computeDeadline } from '../../../src/game/pending';
 import { LIMITS, TEST_LIMITS as L, type Limits, type MatchHead } from '../../../src/net/contract';
 import { DEADLINE_MARGIN_MS as MARGIN } from '../../../src/match/online/session';
-import {
-  EARLY_AUTO_CLAIM_MS as EARLY, planTurnDeadline, turnWindowNotice, watchTurnDeadlines,
-} from '../../../src/match/online/deadlines';
+import { planTurnDeadline, turnWindowNotice, watchTurnDeadlines } from '../../../src/match/online/deadlines';
 import { attachResilience } from '../../../src/match/online/resilience';
 import { A, B, WindowMatch, seedFor } from '../online/window-db';
 import { AutoSession, FakeSession, T0, headOf, play, quietLog, startState } from './fixtures';

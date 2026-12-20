@@ -1,5 +1,5 @@
-/* The game screen on touch and small screens (p1-mobile; retention §6.3-6.6), and the parts it
-   added for every screen size: the in-app question and the Ancient picker's way back. The lobby's
+/* The game screen on touch and small screens, and two parts of it for
+   every screen size: the in-app question and the Ancient picker's way back. The lobby's
    tabs are in lobby.css; the breakpoints of the board itself stay in style.css. */
 
 /* ── The in-app question (ui/CardActionSheet.ts) ─────────────────────────────────────────────── */

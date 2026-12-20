@@ -71,13 +71,13 @@ export interface LobbyScreenOptions {
   readonly matchMedia?: (query: string) => MediaWatch | null;
   /** How long "Opponent found" shows before the match opens. Default PAIRED_DELAY_MS. */
   readonly pairedDelayMs?: number;
-  /** With no connection this long after opening, say the servers are unreachable (D2 §5.8). Default 15000 ms. */
+  /** With no connection this long after opening, say the servers are unreachable. Default 15000 ms. */
   readonly unreachableAfterMs?: number;
   /**
    * The player's unfinished match (active/{me}, CONTRACT.md §6.10): calls the listener with
    * its mid, or null, once read and on every change, and returns the unsubscribe function.
    * While it reports a mid, the lobby offers the way back to it. Default: none (the router
-   * passes match-resilience's watchActiveMatch).
+   * passes watchActiveMatch of match/online/rejoin.ts).
    */
   readonly watchActiveMatch?: (listener: (mid: string | null) => void) => () => void;
   /** The feature panels. Default: none (the router passes the listed ones, lobby/panel-items.ts). */

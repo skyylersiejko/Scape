@@ -230,7 +230,7 @@ export async function readGamesPlayed(client: FirebaseClient, uids: Iterable<Uid
   return new Map(distinct.map((uid, i) => [uid, counts[i]]));
 }
 
-/** The plan's two signs of farming (PLAN §6.2, ranked draft §8): about this many opponents... */
+/** The two signs of farming: about this many opponents... */
 export const FEW_OPPONENTS = 2;
 /** ...or opponents with fewer ranked games than this. */
 export const NEW_PLAYER_GAMES = 15;

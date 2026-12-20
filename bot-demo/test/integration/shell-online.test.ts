@@ -18,7 +18,7 @@ const fakes = vi.hoisted(() => ({
   mm: null as FakeMatchmaker | null,
   presence: null as FakePresence | null,
   /** What each OnlineMatchScreen was built with. */
-  matchScreens: [] as Array<{ uid: string; mid: string; user: { uid: string; username: string } }>,
+  matchScreens: [] as Array<{ uid: string; mid: string }>,
 }));
 
 // The settings, which the lobby's banner takes its news from: none.
@@ -92,9 +92,9 @@ vi.mock('../../src/match/online/resilience', () => ({
 vi.mock('../../src/screens/OnlineMatchScreen', () => ({
   OnlineMatchScreen: class {
     private readonly root = document.createElement('div');
-    constructor(ctx: { uid: string }, mid: string, user: { uid: string; username: string }) {
+    constructor(ctx: { uid: string }, mid: string) {
       this.root.id = 'online-match';
-      fakes.matchScreens.push({ uid: ctx.uid, mid, user });
+      fakes.matchScreens.push({ uid: ctx.uid, mid });
     }
     getElement(): HTMLElement {
       return this.root;
@@ -179,9 +179,7 @@ describe('the online session (main.ts)', () => {
     expect(fakes.log).toContain('reset');
     expect(location.hash).toBe(`#/match/${MID}`);
     await vi.waitFor(() => expect($('#online-match')).not.toBeNull());
-    expect(fakes.matchScreens).toEqual([
-      { uid: 'me1', mid: MID, user: expect.objectContaining({ uid: expect.stringMatching(/^guest_/), username: 'Player' }) },
-    ]);
+    expect(fakes.matchScreens).toEqual([{ uid: 'me1', mid: MID }]);
     expect(fakes.presence?.getStatus()).toBe('match');
     expect($('#match-found-banner')?.hidden).toBe(true);
     expect(fakes.holds).toBe(1); // the match route's

@@ -14,6 +14,7 @@ import { finalBlowPlan } from '../../../src/game/finalBlow';
 import { applyAction } from '../../../src/game/reducer';
 import { END_REASONS, claimWhyFor, type Limits } from '../../../src/net/contract';
 import { toActOf } from '../../../src/match/online/moves';
+import { validateGameState } from '../../lib/state';
 import { cardsIn, idNumber, other, show, timerMs } from './model';
 
 export type Found = Array<[id: string, detail: string]>;
@@ -35,6 +36,7 @@ const completedBy = (s: GameState): Uid[] => [s.player1, s.player2].filter(uid =
 
 /**
  * What must hold in every state of a game, after any accepted action:
+ * - its shape: every field is what the types say, and more (test/lib/state.ts);
  * - the purity set of test/reducer/purity.test.ts: players, the deadline against who is
  *   pending, the timeout counts, unique card ids;
  * - the stack and limbo name the same cards;
@@ -52,6 +54,9 @@ export function stateFindings(s: GameState, ctx: StateCtx): Found {
   const out: Found = [];
   const players = [s.player1, s.player2];
   const bad = (id: string, detail: string) => out.push([id, detail]);
+
+  const shape = validateGameState(s);
+  if (shape) bad('shape', shape);
 
   if (!players.includes(s.currentTurn)) bad('players', `currentTurn ${s.currentTurn}`);
   if (!players.includes(s.priorityPlayer)) bad('players', `priorityPlayer ${s.priorityPlayer}`);
@@ -202,8 +207,8 @@ export function stepFindings(prev: GameState, by: Uid, action: GameAction, next:
       bad('cards', `${id} was ${c.card.defId} and is ${now.card.defId}`);
     }
   }
-  const lo = typeof prev.nextId === 'number' ? prev.nextId : 0;
-  const hi = typeof next.nextId === 'number' ? next.nextId : Infinity;
+  const lo = prev.nextId;
+  const hi = next.nextId;
   for (const [id, c] of after) {
     if (before.has(id)) continue;
     const n = idNumber(id);

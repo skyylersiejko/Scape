@@ -1,5 +1,4 @@
 // OnlineMatchSession: the per-match protocol client (CONTRACT.md §6.3–§6.7).
-// Owner during Phase 0: `match-core`.
 //
 // One session per mounted match. start() reads matches/{mid}, joins (match
 // presence, lobby status 'match', a connection hold) and then follows the match
@@ -567,7 +566,7 @@ export class OnlineMatchSession {
     return () => void this.changeListeners.delete(listener);
   }
 
-  /** The opponent's match presence, on every change (match-resilience's abandon clock). */
+  /** The opponent's match presence, on every change (the abandon clock of resilience/). */
   onOpponentPresence(listener: (presence: MatchPresenceValue | null) => void): () => void {
     this.presenceListeners.add(listener);
     return () => void this.presenceListeners.delete(listener);

@@ -1,5 +1,4 @@
 import './style.css';
-import type { User } from './types';
 import { createInitialGameState } from './game/engine';
 import { LocalBotController } from './match/LocalBotController';
 import { BOT_USER, BotGameScreen } from './screens/BotGameScreen';
@@ -254,27 +253,12 @@ function createStartScreen(): AppScreen {
   });
 }
 
-/** The guest the game screen is given, on the Willow route and online. */
-function guestUser(): User {
-  return {
-    uid: `guest_${Date.now()}`,
-    username: 'Player',
-    rank: 100,
-    wins: 0,
-    losses: 0,
-    online: true,
-    lastSeen: Date.now(),
-    friends: [],
-    avatarColor: '#00ff88',
-  };
-}
-
 /** A game against Willow. The page's achievements follow it, as they do an online match (screens/match/feats.ts). */
 function createWillowScreen(): AppScreen {
-  const user = guestUser();
-  const controller = new LocalBotController(createInitialGameState('local_bot_game', user.uid, BOT_USER.uid), user.uid);
+  const uid = `guest_${Date.now()}`;
+  const controller = new LocalBotController(createInitialGameState('local_bot_game', uid, BOT_USER.uid), uid);
   recordFeats(controller);
-  return new BotGameScreen(user, (nav: string) => {
+  return new BotGameScreen((nav: string) => {
     if (nav === 'lobby') goStart();
   }, { controller, cardBacks: { mine: keptSkin().skin, theirs: null } });
 }
@@ -313,7 +297,7 @@ function createOnlineScreen(session: OnlineSession, mid: string | null): AppScre
   if (session.presence.getStatus() !== status) void session.presence.setStatus(status);
   const { mm, ...ctx } = shellContext(session);
   const me = { client: session.client, uid: session.uid };
-  if (mid !== null) return new OnlineMatchScreen(ctx, mid, guestUser(), Object.values(matchChromeItems), accountOf(me).state);
+  if (mid !== null) return new OnlineMatchScreen(ctx, mid, Object.values(matchChromeItems), accountOf(me).state);
   return new LobbyScreen(ctx, mm, {
     watchActiveMatch: (listener) => watchActiveMatch(me, listener, {
       onError: (error) => console.warn('[scape] lobby: could not read your active match:', error),

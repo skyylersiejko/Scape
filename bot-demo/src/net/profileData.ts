@@ -1,4 +1,4 @@
-// A player's profile (retention draft §2; CONTRACT.md §4.1, §4.11 and §4.12): what the profile
+// A player's profile (CONTRACT.md §4.1, §4.11 and §4.12): what the profile
 // screen shows, from rows that already exist. Nothing here is stored for the profile itself.
 //
 //   profiles/{uid}   the username, the picture, when the name was claimed
@@ -15,7 +15,7 @@
 //
 // The games are read with orderByChild('at'), the time the server stamped on the row, never by
 // key: the match id comes from a client, and a chosen one could pin a row to the top of the list
-// or hide it (retention draft §2.2). Only ranked games are recorded (P1).
+// or hide it. Only ranked games are recorded.
 
 import type { OnlineContext } from '../main';
 import type { Uid } from '../game/actions/types';

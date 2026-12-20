@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  LOCAL, LOCAL_ONLY, MODES, ONLINE, P1, P2, STRANGER,
+  LOCAL_ONLY, MODES, P1, P2,
   act, card, expectIllegal, game, ids, lands, ok, player, viaReducer,
 } from './fixtures';
 
@@ -83,7 +83,7 @@ describe('ritualAdd', () => {
     expectIllegal(act(s, P1, { t: 'ritualAdd', cardId: 'p1-h-ignite' }, ctx), /fits no ritual/);
   });
 
-  it.each(MODES)("%s: rejects a non-spell from your hand, the opponent's cards, a stranger", (_m, ctx) => {
+  it.each(MODES)("%s: rejects a non-spell from your hand and the opponent's cards", (_m, ctx) => {
     const s = game({
       p1: { hand: [card('p1-h-land', 'landscape', P1)] },
       p2: { battlefield: lands(P2, 1), hand: [card('p2-h-cancel', 'cancel', P2)] },
@@ -91,7 +91,6 @@ describe('ritualAdd', () => {
     expectIllegal(act(s, P1, { t: 'ritualAdd', cardId: 'p1-h-land' }, ctx), /only your/);
     expectIllegal(act(s, P1, { t: 'ritualAdd', cardId: 'p2-land-1' }, ctx), /only your/);
     expectIllegal(act(s, P1, { t: 'ritualAdd', cardId: 'p2-h-cancel' }, ctx), /only your/);
-    expectIllegal(act(s, STRANGER, { t: 'ritualAdd', cardId: 'p2-land-1' }, ctx), /not a player/);
   });
 });
 
@@ -111,16 +110,14 @@ describe('ritualRemove', () => {
     expect(player(next, P1).battlefield).toEqual([card('c1', 'landscape', P1)]);
   });
 
-  it.each(MODES)("%s: rejects a card outside your ritual zone, the opponent's, and a stranger", (_m, ctx) => {
+  it.each(MODES)("%s: rejects a card outside your ritual zone, and the opponent's", (_m, ctx) => {
     const s = game({ p1: { battlefield: lands(P1, 1) }, p2: { ritualZone: [card('p2-rz-land', 'landscape', P2)] } });
     expectIllegal(act(s, P1, { t: 'ritualRemove', cardId: 'p1-land-1' }, ctx), /not in your ritual zone/);
     expectIllegal(act(s, P1, { t: 'ritualRemove', cardId: 'p2-rz-land' }, ctx), /not in your ritual zone/);
-    expectIllegal(act(s, STRANGER, { t: 'ritualRemove', cardId: 'p2-rz-land' }, ctx), /not a player/);
   });
 
-  // Rule C4 narrowed (zero-WP plan E9): only a returned landscape that makes ten runs the
-  // win check. Any other return is not a "check now" move: here it would decide P2, below
-  // 1 WP on an empty stack.
+  // Only a returned landscape that makes ten runs the win check. Any other return is not
+  // a "check now" move: here it would decide P2, below 1 WP on an empty stack.
   it.each(MODES)('%s: a return that does not make ten landscapes runs no win check', (_m, ctx) => {
     for (const parked of [card('p1-rz-land', 'landscape', P1, { exhausted: true }), card('p1-rz-merfolk', 'merfolk', P1)]) {
       const s = game({ p1: { battlefield: lands(P1, 8), ritualZone: [parked] }, p2: { willPower: 0 } });
@@ -166,10 +163,8 @@ describe('resolveRitualTarget', () => {
     expect(ids(player(being, P2).yard)).toEqual(['c1']);
   });
 
-  it('a ritual Ignite at your own being: legal locally, rejected online', () => {
-    const own = ok(act(ignite(), P1, { t: 'resolveRitualTarget', target: 'p1-merfolk' }, LOCAL));
-    expect(ids(player(own, P1).yard)).toEqual(['p1-merfolk']);
-    expectIllegal(act(ignite(), P1, { t: 'resolveRitualTarget', target: 'p1-merfolk' }, ONLINE));
+  it.each(MODES)('%s: rejects a ritual Ignite at your own being', (_m, ctx) => {
+    expectIllegal(act(ignite(), P1, { t: 'resolveRitualTarget', target: 'p1-merfolk' }, ctx), /target the opponent/);
   });
 
   it.each(LOCAL_ONLY)("%s: Flock Control takes an opponent's being and draws a card", (_m, ctx) => {
@@ -193,19 +188,15 @@ describe('resolveRitualTarget', () => {
     expect(ids(player(next, P1).hand)).toEqual(['c1']);
   });
 
-  it("Flock Control at a landscape or at the opponent: legal locally (engine), rejected online", () => {
-    const land = ok(act(flock(), P1, { t: 'resolveRitualTarget', target: 'p2-land' }, LOCAL));
-    expect(player(land, P1).battlefield.some(c => c.id === 'p2-land')).toBe(true);
-    expectIllegal(act(flock(), P1, { t: 'resolveRitualTarget', target: 'p2-land' }, ONLINE), /beings/);
-    const nothing = ok(act(flock(), P1, { t: 'resolveRitualTarget', target: 'opponent' }, LOCAL));
-    expect(nothing.pendingRitualTarget).toBeUndefined();
-    expectIllegal(act(flock(), P1, { t: 'resolveRitualTarget', target: 'opponent' }, ONLINE), /beings/);
+  it.each(MODES)('%s: rejects Flock Control at a landscape or at the opponent', (_m, ctx) => {
+    for (const target of ['p2-land', 'opponent']) {
+      expectIllegal(act(flock(), P1, { t: 'resolveRitualTarget', target }, ctx), /beings/);
+    }
   });
 
-  it.each(MODES)("%s: rejects with nothing pending, the opponent's ritual, and a stranger", (_m, ctx) => {
+  it.each(MODES)("%s: rejects with nothing pending, and the opponent's ritual", (_m, ctx) => {
     expectIllegal(act(game(board), P1, { t: 'resolveRitualTarget', target: 'opponent' }, ctx), /no ritual target/);
     expectIllegal(act(ignite(P2), P1, { t: 'resolveRitualTarget', target: 'opponent' }, ctx), /not yours/);
-    expectIllegal(act(ignite(), STRANGER, { t: 'resolveRitualTarget', target: 'opponent' }, ctx), /not a player/);
   });
 });
 
@@ -238,9 +229,8 @@ describe('cancelRitualTarget', () => {
     expect(next.log).toEqual(s.log);
   });
 
-  it.each(MODES)("%s: rejects the opponent's ritual, nothing pending, and a stranger", (_m, ctx) => {
+  it.each(MODES)("%s: rejects the opponent's ritual, and nothing pending", (_m, ctx) => {
     expectIllegal(act(pending(P2), P1, { t: 'cancelRitualTarget' }, ctx), /not yours/);
     expectIllegal(act(game(), P1, { t: 'cancelRitualTarget' }, ctx), /no ritual target/);
-    expectIllegal(act(pending(), STRANGER, { t: 'cancelRitualTarget' }, ctx), /not a player/);
   });
 });

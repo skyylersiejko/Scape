@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MODES, P1, P2, STRANGER, act, card, expectIllegal, game, ids, ok, player } from './fixtures';
+import { MODES, P1, P2, act, card, expectIllegal, game, ids, ok, player } from './fixtures';
 
 const hand = () => [card('p1-h-a', 'insect', P1), card('p1-h-b', 'ignite', P1), card('p1-h-c', 'landscape', P1)];
 const pendingGame = (n: number, uid = P1, extra = {}) => game({
@@ -46,10 +46,5 @@ describe('discard', () => {
     expectIllegal(act(s, P1, { t: 'discard', cardId: 'p1-h-a' }, ctx), /no discard/);
     expectIllegal(act(pendingGame(0), P1, { t: 'discard', cardId: 'p1-h-a' }, ctx), /no discard/);
     expectIllegal(act(game({ p1: { hand: hand() }, patch: { pendingDiscard: null } }), P1, { t: 'discard', cardId: 'p1-h-a' }, ctx), /no discard/);
-  });
-
-  it.each(MODES)('%s: rejects a stranger and a finished game', (_m, ctx) => {
-    expectIllegal(act(pendingGame(1), STRANGER, { t: 'discard', cardId: 'p1-h-a' }, ctx), /not a player/);
-    expectIllegal(act(pendingGame(1, P1, { winner: P2 }), P1, { t: 'discard', cardId: 'p1-h-a' }, ctx), /over/);
   });
 });

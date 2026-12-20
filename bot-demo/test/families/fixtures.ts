@@ -1,8 +1,8 @@
-// Fixtures for the reduce-b family tests: a deterministic two-player state built
-// on createInitialGameState, cards with readable ids, deepFreeze, and a runner
-// that calls a handler from the merged registry on frozen inputs. The tests were
-// written before the reducer (reduce-a) was merged, so they call the handlers
-// directly; viaReducer() runs the whole reducer where its online turn gate matters.
+// Fixtures for the tests of the single moves: a deterministic two-player state built
+// on createInitialGameState, cards with readable ids, deepFreeze, and two ways to make
+// a move on frozen inputs. act() asks the move's handler alone; viaReducer() goes
+// through the whole reducer, which checks the move's shape, that its maker is a player,
+// that the game goes on, and online whose turn it is. Handlers don't ask these again.
 import { expect } from 'vitest';
 import type { CardInstance, CombatStep, GamePhase, GameState, PlayerGameState } from '../../src/types';
 import { createInitialGameState, getPlayerState } from '../../src/game/engine';
@@ -24,10 +24,10 @@ export function deepFreeze<T>(value: T): T {
 
 export const LOCAL: ApplyCtx = deepFreeze({ now: 1_700_000_000_000, online: false });
 export const ONLINE: ApplyCtx = deepFreeze({ now: 1_700_000_000_000, online: true });
-// For it.each over both modes: [label, ctx].
+// For it.each over both modes: [label, ctx]. The rules are the same in both.
 export const MODES = [['local', LOCAL], ['online', ONLINE]] as const;
-// For cases that hold only locally: master's any-time actions by a player who is
-// not pending. Online the reducer refuses those (CONTRACT.md §8.1; see viaReducer).
+// For what a player may do against Willow while the game waits for her. Online the
+// reducer refuses it: only the player the game waits for moves (CONTRACT.md §8.1).
 export const LOCAL_ONLY = [['local', LOCAL]] as const;
 
 export function card(id: string, defId: string, owner: string, patch: Partial<CardInstance> = {}): CardInstance {
@@ -120,10 +120,9 @@ export function act(state: GameState, actor: string, action: GameAction, ctx: Ap
 }
 
 /**
- * The whole reducer (applyAction) on frozen inputs, as a HandlerResult. Online,
- * once both Ancients are chosen, it takes an action only from the pending player
- * (CONTRACT.md §8.1), a gate the handlers never see. Its parser accepts contract
- * card ids only (c<n>), so card ids in actions sent through it use that form.
+ * The whole reducer (applyAction) on frozen inputs, as a HandlerResult. Its parser
+ * accepts contract card ids only (c<n>), so card ids in actions sent through it use
+ * that form.
  */
 export function viaReducer(state: GameState, actor: string, action: GameAction, ctx: ApplyCtx = ONLINE): HandlerResult {
   deepFreeze(state);

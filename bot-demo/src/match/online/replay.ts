@@ -1,7 +1,6 @@
 // The start state and log replay (CONTRACT.md §6.4 step 6-7, §6.6, §7).
-// Owner during Phase 0: `match-core`. Pure and synchronous: nothing here reads
-// a clock, a random source or the network, so every peer, a reload and a fresh
-// client all rebuild the same states from the same log.
+// Pure and synchronous: nothing here reads a clock, a random source or the network, so
+// every peer, a reload and a fresh client all rebuild the same states from the same log.
 import type { GameState } from '../../types';
 import { createInitialGameState } from '../../game/engine';
 import { applyAction } from '../../game/reducer';
@@ -16,7 +15,7 @@ import {
 import { stateDigest, toActOf, whyOf } from './moves';
 import type { AppliedMove, Finding, GenesisInputs } from './types';
 
-/** Engine ranks of both players at genesis (casual Phase 0: no ratings). */
+/** The rank of both players in the start state. The game doesn't read it: ratings are kept outside (net/elo.ts). */
 export const GENESIS_RANK = 100;
 const SEED_RE = /^[0-9a-f]{32}$/;
 
@@ -244,8 +243,8 @@ export interface ReplayResult {
  * checking every entry (§6.6), its writer included. `log` is the `actions` node
  * as read with val(), or its actionEntries() pairs. Entries are applied for
  * n = 1, 2, … with no gaps; the replay stops at the first gap without a finding
- * (later entries may still be on their way). Pure: match-resilience uses it for
- * reload and rejoin, and a fresh client reaches the same state and digest as
+ * (later entries may still be on their way). Pure: a reload and
+ * a rejoin use it, and a fresh client reaches the same state and digest as
  * the players.
  */
 export function replay(start: GameState, log: unknown, opts: ReplayOptions): ReplayResult {

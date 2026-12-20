@@ -1,18 +1,18 @@
-import type { User, GameState, CardInstance, PlayerGameState, GamePhase } from '../types';
-import { CARD_DEFS, ANCIENTS, MAX_LANDSCAPES_PER_TURN_HARD_CAP } from '../game/constants';
+import type { GameState, CardInstance, PlayerGameState, GamePhase } from '../types';
+import { CARD_DEFS, ANCIENTS } from '../game/constants';
 import {
-  createInitialGameState, getPlayerState, getOpponentState,
+  getPlayerState, getOpponentState,
   getPartialRitualMatches, isCardValidForRitualZone, priorityWindowMatches
 } from '../game/engine';
 import type { GameAction } from '../game/actions/types';
 import { finalBlowPlan, type FinalBlowPlan } from '../game/finalBlow';
 import { legalActionsForCard, legalOf, whyIllegal, type LegalCtx } from '../game/legal';
-import { finalBlowStriker, isStarted } from '../game/pending';
-import { damageOf } from '../game/rules';
+import { finalBlowStriker, isStarted, opponentOf } from '../game/pending';
+import { canAttack, canBlock, damageOf, landscapesOf, priceOf, standingLandscapes } from '../game/rules';
 import { LocalBotController } from '../match/LocalBotController';
 import type { ActResult, MatchController, MatchUpdate } from '../match/MatchController';
 import { GameClock } from '../match/local/clock';
-import { BOT_UID, EARLY_PHASE_AUTO_MS } from '../match/local/WillowDriver';
+import { BOT_UID } from '../match/local/WillowDriver';
 import type { ApplyMode, PlayerWaitKind, WillowDriver, WillowUi } from '../match/local/WillowDriver';
 import { esc } from '../ui/escape';
 import { giveBack, keepsSpace } from '../ui/keyboard';
@@ -24,16 +24,14 @@ import {
 } from '../ui/CardActionSheet';
 import { RotateHint, lockZoom } from '../ui/RotateHint';
 import { skinUrl } from '../ui/skin';
+import { loadModel, resetQuestion, saveModel } from '../ui/willow-model';
+import { cardHtml, emojiOf, fan, lies, mouseHint, stacked, upright, type CardLook } from './board/cards';
 import { BoardDialogs } from './board/dialogs';
 import '../styles/board.css';
-const BOT_SP_REWARD = 10;
-const BOT_WIN_LIMIT = 3;
 
 // ── Timing ───────────────────────────────────────────────────────────────────
-/** Online: how often the countdown repaints and the viewer's own deadline is checked. */
+/** Online: how often the countdown repaints. */
 const ONLINE_TICK_MS = 250;
-/** Online: a timeout claim that changed nothing (lost, or refused) is sent again after this. */
-const CLAIM_RETRY_MS = 5000;
 
 /** A window with room for the whole board at once (styles/board.css). Any other has the phones' board. */
 const WIDE = '(min-width: 901px) and (min-height: 501px)';
@@ -50,17 +48,8 @@ const SAME_SPOT_PX = 24;
 /** The striker's line in the final-blow popup, and over its blows in the stack popup. */
 const FINAL_BLOW_LINE = 'You are at 0 WP. Nobody can respond until you pass.';
 
-const BOT_USER: User = {
-  uid: BOT_UID,
-  username: 'Willow',
-  rank: 100,
-  wins: 0,
-  losses: 0,
-  online: true,
-  lastSeen: Date.now(),
-  friends: [],
-  avatarColor: '#ff2d55'
-};
+/** The other player of a local game. */
+export const BOT_USER = { uid: BOT_UID, name: 'Willow' } as const;
 
 /** The rituals of the Rituals window, each with the dialog of its name (screens/board/dialogs.ts). */
 const RITUALS = [
@@ -79,33 +68,13 @@ function coarsePointer(): boolean {
   return typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 }
 
-/** Which of a row's cards lie on their side, in their order: board.css overlaps them when they don't all fit. */
-const fan = (cards: readonly boolean[]): string => {
-  const lying = cards.filter(Boolean).length;
-  return `--up:${cards.length - lying};--tap:${lying};--last:var(--${cards.at(-1) ? 'lying' : 'standing'})`;
-};
-/** The same for `n` cards that all stand. */
-const upright = (n: number): string => fan(Array<boolean>(n).fill(false));
-/** How the cards in the ritual zone stand there: one under the other, from three cards on in two columns. */
-const stacked = (cards: number): string => `--cols:${cards > 2 ? 2 : 1};--rows:${Math.max(2, Math.ceil(cards / (cards > 2 ? 2 : 1)))}`;
-/** A card lies on its side when it is tapped, and an attacker from the pick on, unless it flies. */
-const lies = (c: CardInstance, attacking: boolean): boolean => c.exhausted || (attacking && !CARD_DEFS[c.defId]?.isFlyer);
+/** What "Attack with All" picks: the beings that can attack and aren't picked yet. */
+const moreAttackers = (ps: PlayerGameState): CardInstance[] => ps.battlefield.filter(c => canAttack(c) && !ps.attackers.includes(c.id));
 
-/** The optional third constructor argument. */
+/** What the screen shows. */
 export interface GameScreenOptions {
-  /**
-   * The match to show. Default: a new local game against Willow. A local game
-   * needs a LocalBotController, through which Willow moves as its own player.
-   */
-  controller?: MatchController;
-  /**
-   * Online mode: the opponent is another client. Willow, the local timers,
-   * pause and phase stops are off; the countdown runs from `state.deadline` on
-   * the controller's clock, and the viewer's own timeouts (the 1 s auto-advance
-   * of replenish and draw included) are sent as claimTimeout. Default: true when
-   * the controller's kind is 'online'.
-   */
-  online?: boolean;
+  /** The match. A local game needs a LocalBotController, through which Willow moves as its own player. */
+  controller: MatchController;
   /** The opponent's display name online (their presence name). Shown as text only. */
   opponentName?: string;
   /** The card backs (contract.ts SKIN_RE) of the viewer's deck and of the opponent's hand. None: the game's own. */
@@ -119,17 +88,18 @@ export interface GameScreenOptions {
  *
  * In a local game Willow's driver (match/local/WillowDriver.ts) moves Willow, waits for
  * the player and runs the clocks. The screen paints what the driver holds and tells it
- * what the player did. Online `driver` is null.
+ * what the player did. Online `driver` is null: there is no pause and no phase stop
+ * either, and the countdown runs from `state.deadline` on the controller's clock.
  */
 export class GameScreen {
   private container: HTMLElement;
-  private currentUser: User;
   private readonly onNav: NavCallback;
   // The controller owns the game state. `gameState` is the state this screen
-  // last took in (rendered and scheduled against), as master's field was.
+  // last took in (rendered and scheduled against).
   private readonly ctl: MatchController;
   /** The local controller (both seats move through it at once); null online. */
   private readonly local: LocalBotController | null;
+  /** The opponent is another client (the controller's kind). */
   private readonly online: boolean;
   /** The player this screen renders for and moves as: the controller's viewer. */
   private readonly viewerUid: string;
@@ -138,12 +108,8 @@ export class GameScreen {
   /** The pictures for the viewer's deck and for the opponent's hand. */
   private readonly cardBacks: { readonly mine: string; readonly theirs: string };
   private readonly unsubscribe: () => void;
-  /** Online: repaints the countdown and claims the viewer's own timeouts. */
+  /** Online: repaints the countdown. */
   private onlineTickId: ReturnType<typeof setInterval> | null = null;
-  /** Online: the last timeout claim, by state seq and match-clock time (one per state, retried). */
-  private lastClaim: { seq: number; at: number } | null = null;
-  /** Online: when this screen first saw the viewer's current replenish/draw step. */
-  private earlySeen: { seq: number; at: number } | null = null;
   /** Online: why the match ended as no contest, once it has. */
   private noContest: string | null = null;
   /** Why the local game refused a move last. */
@@ -162,9 +128,6 @@ export class GameScreen {
   private lastClick: { button: string | null; x: number; y: number } = { button: null, x: 0, y: 0 };
   private blockDragPos: { x: number; y: number } | null = null;
   private mouseMoveHandler: ((e: MouseEvent) => void) | null = null;
-
-  // SP award tracking (bot wins)
-  private spAwarded = false;
 
   /** Willow's side of a local game, with its waits and clocks; null online, where there is neither. */
   private readonly driver: WillowDriver | null;
@@ -230,8 +193,7 @@ export class GameScreen {
   // Spacebar listener
   private spacebarHandler: ((e: KeyboardEvent) => void) | null = null;
 
-  constructor(currentUser: User, onNav: NavCallback, opts: GameScreenOptions = {}) {
-    this.currentUser = currentUser;
+  constructor(onNav: NavCallback, opts: GameScreenOptions) {
     this.onNav = onNav;
     this.container = document.createElement('div');
     this.container.className = 'game-screen';
@@ -244,28 +206,16 @@ export class GameScreen {
     this.container.addEventListener('click', (e) => {
       if (!this.hasOpenModal()) giveBack(e);
     });
-    // A pinch fights the long press and the board's own gestures (retention §6.3).
+    // A pinch fights the long press and the board's own gestures.
     this.releaseZoom = lockZoom();
 
-    const injected = opts.controller;
-    this.online = opts.online ?? injected?.kind === 'online';
-    if (this.online) {
-      if (!injected) throw new Error('GameScreen: an online game needs its controller');
-      this.local = null;
-      this.ctl = injected;
-    } else {
-      const local = injected ?? new LocalBotController(
-        createInitialGameState('local_bot_game', currentUser.uid, BOT_UID), currentUser.uid,
-      );
-      if (!(local instanceof LocalBotController)) {
-        throw new Error('GameScreen: a local game needs a LocalBotController');
-      }
-      this.local = local;
-      this.ctl = local;
-    }
+    this.ctl = opts.controller;
+    this.online = this.ctl.kind === 'online';
+    this.local = this.ctl instanceof LocalBotController ? this.ctl : null;
+    if (!this.online && !this.local) throw new Error('GameScreen: a local game needs a LocalBotController');
     this.viewerUid = this.ctl.viewerUid;
     this.cardBacks = { mine: skinUrl(opts.cardBacks?.mine ?? null), theirs: skinUrl(opts.cardBacks?.theirs ?? null) };
-    this.opponentName = this.online ? opts.opponentName ?? 'Opponent' : BOT_USER.username;
+    this.opponentName = this.online ? opts.opponentName ?? 'Opponent' : BOT_USER.name;
     this.gameState = this.ctl.state;
     this.latest = this.gameState;
     this.dialogs = new BoardDialogs({
@@ -319,7 +269,7 @@ export class GameScreen {
 
     // Not for a match already over (opened after its end, e.g. a reload): nothing runs on.
     if (this.online && !this.matchOver(this.gameState)) {
-      this.onlineTickId = setInterval(() => this.onlineTick(), ONLINE_TICK_MS);
+      this.onlineTickId = setInterval(() => this.updateTimerDisplay(), ONLINE_TICK_MS);
     }
 
     // Willow takes the other seat of a local game. Online there is no Willow.
@@ -350,14 +300,13 @@ export class GameScreen {
       updateTimerDisplay: () => this.updateTimerDisplay(),
       showTurnPopupFor: (gs) => this.showTurnPopupFor(gs),
       showUnshownPopup: () => this.showUnshownPopup(),
-      handlePassPriority: () => this.handlePassPriority(),
     };
   }
 
   /**
-   * Take in the controller's latest state the way master's setState took a new
-   * one: hand order, Willow's notifications, popups, and the bot and priority
-   * scheduling. The screen never makes a state of its own.
+   * Take in the controller's latest state, and what follows from it: hand order,
+   * Willow's notifications, popups, and the bot and priority scheduling. The
+   * screen never makes a state of its own.
    */
   private setState(): void {
     const newState = this.ctl.state;
@@ -469,7 +418,7 @@ export class GameScreen {
   }
 
   /**
-   * A short message for this player only, e.g. a move the game refused (D3 R4).
+   * A short message for this player only, e.g. a move the game refused.
    * Never part of the shared game log. Like the ritual toast it lives until the
    * next render: show it after rendering. On the wide board it stands in the line
    * in the middle, which covers no card; on a phone it looks like the ritual toast.
@@ -496,9 +445,8 @@ export class GameScreen {
 
   /**
    * Show the ritual popup raised since the last one shown, if any. Each popup is
-   * one reducer event (D3: shown once per seq). A popup raised on a quiet or
-   * commit path waits here for the next setState or bot-path check, where
-   * master's state-held popup showed. Not once the match is over (the ending
+   * one reducer event. A popup raised on a quiet or commit path waits here for
+   * the next setState or bot-path check. Not once the match is over (the ending
    * move can raise one), in either mode: nothing shows over the result, no
    * fade runs on.
    */
@@ -528,7 +476,7 @@ export class GameScreen {
   private buildLog(gs: GameState, n: number): string {
     const me = this.viewerUid;
     const reader = {
-      me, them: gs.player1 === me ? gs.player2 : gs.player1, name: this.opponentName, card: (id: string) => this.loggedCard(gs, id),
+      me, them: opponentOf(gs, me), name: this.opponentName, card: (id: string) => this.loggedCard(gs, id),
     };
     return (gs.log || []).slice(-n)
       .map(l => `<div class="game-log-entry" data-line="${esc(l)}">&gt; ${esc(logText(l, reader))}</div>`).join('');
@@ -537,37 +485,6 @@ export class GameScreen {
   /** The viewer is the defender in a blocks step. Cards on the stack are played out first. */
   private isDefendingBlocks(gs: GameState): boolean {
     return gs.phase === 'combat' && gs.combatStep === 'blocks' && gs.currentTurn !== this.viewerUid && gs.stack.length === 0;
-  }
-
-  /**
-   * Online, every 250 ms: repaint the countdown, and when the viewer's own
-   * deadline has passed, claim it (the reducer applies the wait's default, as
-   * master's local timers did). Replenish and draw are claimed after a beat
-   * (master's 1 s auto-advance). Only the viewer's own waits: claiming for an
-   * idle opponent is left to the match layer.
-   *
-   * A controller that claims timeouts itself (`claimsTimeouts`, match-resilience's
-   * deadline watcher) owns all of this: the screen then only paints, so no
-   * timeout is ever claimed twice. The claims here are the fallback for
-   * controllers without one (the test fakes and the loopback pair).
-   */
-  private onlineTick(): void {
-    if (this.destroyed) return;
-    this.updateTimerDisplay();
-    if (this.ctl.claimsTimeouts === true) return;
-    const gs = this.ctl.state;
-    const d = gs.deadline;
-    if (this.noContest !== null || gs.winner || gs.aborted || !d || !d.actors.includes(this.viewerUid)) return;
-    const now = this.ctl.now();
-    if (d.kind === 'early') {
-      if (this.earlySeen?.seq !== gs.seq) this.earlySeen = { seq: gs.seq, at: now };
-      if (now - this.earlySeen.at < EARLY_PHASE_AUTO_MS && now < d.at) return;
-    } else if (now < d.at) {
-      return;
-    }
-    if (this.lastClaim?.seq === gs.seq && now - this.lastClaim.at < CLAIM_RETRY_MS) return;
-    this.lastClaim = { seq: gs.seq, at: now };
-    this.act({ t: 'claimTimeout' });
   }
 
   /** Online: the countdown of whoever the game waits on, from `state.deadline`. */
@@ -662,7 +579,7 @@ export class GameScreen {
   /**
    * Every change of the game arrives here, our own moves included. A move made
    * by this screen is taken as its call site asked (`applyMode`); anything else
-   * is taken like master's setState.
+   * is taken in full (setState).
    */
   private onUpdate(u: MatchUpdate): void {
     if (this.destroyed) return;
@@ -697,7 +614,7 @@ export class GameScreen {
   /**
    * The match is over: the state has a winner or was aborted, or (online) the
    * match ended as no contest. The same in a local game against Willow and
-   * online (the owner's rule, 3 Dec: panels close when a game ends).
+   * online: panels close when a game ends.
    */
   private matchOver(gs: GameState): boolean {
     return !!gs.winner || !!gs.aborted || this.noContest !== null;
@@ -709,14 +626,14 @@ export class GameScreen {
    * closes. The render that follows draws the board and the result's overlay
    * only (the win overlay, or the no-contest overlay).
    *
-   * Online the tick stops (the countdown is hidden and no timeout is claimed
-   * any more), and every pending timer is cancelled: the turn popup's (the
-   * popup closes), a discard check, the toasts' fades. Locally the same timer
-   * set also holds Willow's delay() timers, which its loops await: cancelling
-   * them would leave those loops waiting for ever. So only the screen's own
-   * timers stop here: the turn popup's, the toasts' fades and the discard check.
-   * The controller has stopped the driver's (the inactivity clock, a wait's clock
-   * and the countdown, and the watchdog) with the move that ended the game.
+   * Online the tick stops (the countdown is hidden), and every pending timer is
+   * cancelled: the turn popup's (the popup closes), a discard check, the toasts'
+   * fades. Locally the same timer set also holds Willow's delay() timers, which
+   * its loops await: cancelling them would leave those loops waiting for ever. So
+   * only the screen's own timers stop here: the turn popup's, the toasts' fades
+   * and the discard check. The controller has stopped the driver's (the inactivity
+   * clock, a wait's clock and the countdown, and the watchdog) with the move that
+   * ended the game.
    */
   private stopForMatchEnd(): void {
     if (this.onlineTickId !== null) {
@@ -773,7 +690,7 @@ export class GameScreen {
 
   /**
    * Online: send the viewer's move. The state changes only when the move comes
-   * back (onUpdate); a refusal is a toast for this player only (D3 R4) and a
+   * back (onUpdate); a refusal is a toast for this player only and a
    * redraw of the state as it is. Resolves true when the move was accepted.
    */
   private async submit(action: GameAction): Promise<boolean> {
@@ -785,13 +702,10 @@ export class GameScreen {
     }
     if (result.ok) return true;
     if (this.destroyed) return false;
-    // Redraw first: a render clears whatever is appended to the screen. A timeout
-    // claim can lose a race to the opponent's move; nothing to tell then. Nor
-    // once the match is over: its result is the answer.
+    // Redraw first: a render clears whatever is appended to the screen. Nothing to
+    // tell once the match is over: its result is the answer.
     this.render();
-    if (action.t !== 'claimTimeout' && !this.matchOver(this.gameState)) {
-      this.showNoticeToast(refusalText(result.reason, this.opponentName));
-    }
+    if (!this.matchOver(this.gameState)) this.showNoticeToast(refusalText(result.reason, this.opponentName));
     return false;
   }
 
@@ -818,7 +732,7 @@ export class GameScreen {
     }
   }
 
-  /** The player's move, taken like master's setState unless `mode` says otherwise. */
+  /** The player's move, taken in full (setState) unless `mode` says otherwise. */
   private act(action: GameAction, mode: ApplyMode = 'set'): boolean {
     return this.actAs(this.viewerUid, action, mode);
   }
@@ -852,13 +766,13 @@ export class GameScreen {
     el.style.color = remaining <= 5000 ? 'var(--red)' : 'var(--gold)';
   }
 
-  // ── FINAL BLOW (the owner's 0 WP rules, 3 Dec 2026) ──────────────────────
+  // ── FINAL BLOW ───────────────────────────────────────────────────────────
   //
   // A player who hits zero may get a final-blow window (`state.finalBlow`, see
   // game/finalBlow.ts): on its empty stack only the striker acts, and it keeps
   // priority after each blow until it passes. The engine opens, gates and
-  // decides windows; the screen draws the striker's popup and plays its choice
-  // (U1). Locally Willow's driver runs the clocks (U3) and Willow's part (W1-W3).
+  // decides windows; the screen draws the striker's popup and plays its choice.
+  // Locally Willow's driver runs the clocks and Willow's part.
 
   /** The viewer's own final-blow window is open on its empty stack: the popup's moment. */
   private isOwnWindowOnEmptyStack(gs: GameState): boolean {
@@ -953,15 +867,14 @@ export class GameScreen {
         const myUid = this.viewerUid;
         if (this.online) {
           // Only the viewer's own pick: the opponent picks on their client, and the
-          // replenish and draw steps advance by the early timeout (onlineTick).
+          // replenish and draw steps advance by their own short timeout.
           if (!getPlayerState(this.ctl.state, myUid).ancient) this.act({ t: 'selectAncient', defId });
           return;
         }
-        // One chain of moves, taken in once at the end (as master's local `gs`).
+        // One chain of moves, taken in once at the end.
         this.act({ t: 'selectAncient', defId }, 'quiet');
         this.driver?.pickAncient();
-        // Kick off replenish/draw for player's first turn (only the turn player can
-        // advance: on Willow's turn master's two advances changed nothing)
+        // The player's first turn begins: replenish and draw pass at once.
         if (this.ctl.state.currentTurn === myUid) {
           this.act({ t: 'advancePhase' }, 'quiet'); // replenish → draw
           this.act({ t: 'advancePhase' }, 'quiet'); // draw → play1
@@ -1231,12 +1144,6 @@ export class GameScreen {
       : [];
     const pickingAttackers = gs.phase === 'combat' && gs.combatStep === 'attackers' && isMyTurn;
 
-    // max landscapes this turn info
-    const isP1 = gs.player1 === myUid;
-    const playerTurnCount = isP1 ? gs.p1TurnCount : gs.p2TurnCount;
-    const maxLand = Math.min(playerTurnCount, 3);
-    const landThisTurn = isP1 ? gs.p1LandscapesThisTurn : gs.p2LandscapesThisTurn;
-
     const orderedHand = this.handOrder
       .filter(id => ps.hand.some(c => c.id === id))
       .map(id => ps.hand.find(c => c.id === id)!);
@@ -1255,50 +1162,43 @@ export class GameScreen {
     // Block step instruction
     const isBlockStep = gs.phase === 'combat' && gs.combatStep === 'blocks' && !isMyTurn;
 
-    // Priority timer. The element is always emitted and `updateTimerDisplay()` is
-    // the only thing that sets its text and visibility — previously render() baked
-    // in `display:none`, so any clock started after the last render ran invisibly.
+    // Priority timer. The element is always there, and `updateTimerDisplay()` alone sets
+    // its text and visibility: a clock may start after the board was drawn.
     const timerHtml = '<span id="priority-timer" class="priority-timer" style="display:none"></span>';
 
     // WP colors for circles
     const wpColor = opp.willPower <= 5 ? '#ff4466' : opp.willPower <= 10 ? '#ff7700' : 'var(--red)';
     const myWpColor = ps.willPower <= 5 ? 'var(--red)' : ps.willPower <= 10 ? '#ff7700' : 'var(--gold)';
 
+    /** The being picked to block, while its attacker isn't. */
+    const picked = isBlockStep ? ps.battlefield.find(c => c.id === this.selectedCard) : undefined;
     const cards = {
-      oppLandscapes: oppLandscapes.map(c => this.buildCardEl(c, false, false)).join(''),
+      oppLandscapes: oppLandscapes.map(c => this.card(c)).join(''),
       oppBeings: oppBeings.map(c => {
         const isAtk = gs.p1State.attackers.includes(c.id) || gs.p2State.attackers.includes(c.id);
-        let isValidTarget = isBlockStep && this.selectedCard && isAtk;
-        // Non-flyer cannot block a flyer
-        if (isValidTarget && this.selectedCard) {
-          const selBlocker = ps.battlefield.find(b => b.id === this.selectedCard);
-          const blkDef = selBlocker ? CARD_DEFS[selBlocker.defId] : null;
-          const atkDef = CARD_DEFS[c.defId];
-          if (atkDef?.isFlyer && !blkDef?.isFlyer) isValidTarget = false;
-        }
-        return this.buildCardEl(c, !!isValidTarget, false, isAtk);
+        return this.card(c, { attacking: isAtk, interactive: isAtk && picked !== undefined && canBlock(picked, c) });
       }).join('')
-        + opp.limbo.filter(c => CARD_DEFS[c.defId]?.type === 'being').map(c => this.buildCardEl(c, false, false, false, true)).join(''),
-      attackers: myAttackers.map(c => this.buildCardEl(c, pickingAttackers, false, true)).join(''),
+        + opp.limbo.filter(c => CARD_DEFS[c.defId]?.type === 'being').map(c => this.card(c, { onStack: true })).join(''),
+      attackers: myAttackers.map(c => this.card(c, { attacking: true, interactive: pickingAttackers })).join(''),
       myBeings: myBeings.map(c => {
         if (myAttackers.includes(c)) return '<div class="being-slot"></div>';
-        const isBlockerSelected = this.selectedCard === c.id && isBlockStep;
-        const assignedAttackerId = ps.blockers[c.id];
-        const isDraggableForRitual = isMyTurn && (gs.phase === 'play1' || gs.phase === 'play2');
-        return this.buildCardEl(c, isMyTurn || isBlockStep, false, ps.attackers.includes(c.id), false, isBlockerSelected, !!assignedAttackerId, isDraggableForRitual);
+        return this.card(c, {
+          interactive: isMyTurn || isBlockStep, draggable: isMyTurn && (gs.phase === 'play1' || gs.phase === 'play2'),
+          attacking: ps.attackers.includes(c.id), blocking: !!ps.blockers[c.id], picksAttacker: c === picked,
+        });
       }).join('')
-        + ps.limbo.filter(c => CARD_DEFS[c.defId]?.type === 'being').map(c => this.buildCardEl(c, false, false, false, true)).join(''),
-      myLandscapes: myLandscapes.map(c => this.buildCardEl(c, isMyTurn, false, false, false, false, false, true)).join(''),
-      hand: orderedHand.map((c, i) => {
+        + ps.limbo.filter(c => CARD_DEFS[c.defId]?.type === 'being').map(c => this.card(c, { onStack: true })).join(''),
+      myLandscapes: myLandscapes.map(c => this.card(c, { interactive: isMyTurn, draggable: true })).join(''),
+      hand: orderedHand.map(c => {
         const def = CARD_DEFS[c.defId];
         // Spell cards are instant-speed: interactive for any priority holder, not just the turn player
         const interactive = isMyTurn || (myHasP && def?.type === 'spell');
-        return this.buildHandCardEl(c, interactive, i);
+        return this.card(c, { handPrice: priceOf(ps, c).cost, interactive, draggable: interactive });
       }).join(''),
     };
     return {
       gs, ps, opp, isMyTurn, myHasP, oppLandscapes, oppBeings, myLandscapes, myBeings, myAttackers, pickingAttackers, isBlockStep,
-      maxLand, landThisTurn, orderedHand, oppHandBacks, partialRitualNames, ritualHintHtml, ritualZoneActive,
+      lands: landscapesOf(gs, myUid), orderedHand, oppHandBacks, partialRitualNames, ritualHintHtml, ritualZoneActive,
       timerHtml, wpColor, myWpColor, cards, actionBar: this.buildActionBar(gs, isMyTurn, myHasP),
     };
   }
@@ -1306,8 +1206,8 @@ export class GameScreen {
   /** The board of a phone or a small window: as it was before the wide frame. */
   private phoneFrame(v: BoardView): string {
     const {
-      gs, ps, opp, isMyTurn, myHasP, oppLandscapes, myLandscapes, myAttackers, pickingAttackers, isBlockStep, maxLand, landThisTurn,
-      orderedHand, oppHandBacks, partialRitualNames, ritualHintHtml, ritualZoneActive, timerHtml, wpColor, cards,
+      gs, ps, opp, isMyTurn, myHasP, oppLandscapes, myLandscapes, myAttackers, pickingAttackers, isBlockStep,
+      lands, orderedHand, oppHandBacks, partialRitualNames, ritualHintHtml, ritualZoneActive, timerHtml, wpColor, cards,
     } = v;
     const ritualMaxLen = partialRitualNames.length > 0 ? '?' : '2';
 
@@ -1346,7 +1246,7 @@ export class GameScreen {
           </div>
           <div class="area-row">
             <div class="ancient-col">
-              ${opp.ancient ? this.buildCardEl(opp.ancient, false, true) : this.buildEmptyAncient()}
+              ${opp.ancient ? this.card(opp.ancient, { ancient: true }) : this.buildEmptyAncient()}
               <div class="zone-label">ANCIENT</div>
             </div>
             <div style="display:flex;flex-direction:column;flex:1;gap:3px;min-width:0;">
@@ -1385,7 +1285,7 @@ export class GameScreen {
           <div class="player-main-row">
             <!-- Left: Ancient -->
             <div class="ancient-col">
-              ${ps.ancient ? this.buildCardEl(ps.ancient, isMyTurn, true) : this.buildEmptyAncient()}
+              ${ps.ancient ? this.card(ps.ancient, { ancient: true, interactive: isMyTurn }) : this.buildEmptyAncient()}
               <div class="zone-label">ANCIENT</div>
               ${isMyTurn && ps.ancient && !ps.ancient.exhausted ? '<span style="font-size:7px;color:var(--gold)">(dbl-click · right-click sac)</span>' : ''}
               ${!ps.ancient ? '<div style="font-size:7px;color:var(--text-dim)">SACRIFICED</div>' : ''}
@@ -1402,14 +1302,14 @@ export class GameScreen {
               ${isBlockStep ? `
               <div class="zone-label" style="color:var(--cyan)">🛡 Click your being → click attacker to block (multiple beings can block the same attacker)</div>` : ''}
 
-              <div class="zone-label">🐉 BEINGS ${isMyTurn && (gs.phase === 'play1' || gs.phase === 'play2') ? `<span style="color:var(--green-dim);font-size:7px">(drag from hand · 🌿${myLandscapes.filter(c => !c.exhausted).length} free)</span>` : ''}</div>
+              <div class="zone-label">🐉 BEINGS ${isMyTurn && (gs.phase === 'play1' || gs.phase === 'play2') ? `<span style="color:var(--green-dim);font-size:7px">(drag from hand · 🌿${standingLandscapes(ps).length} free)</span>` : ''}</div>
               <div class="battlefield-zone my-being-zone" id="my-being-zone"
                    data-drop="being"
                    ondragover="event.preventDefault()" ondragleave="" ondrop="">
                 ${cards.myBeings}
               </div>
 
-              <div class="zone-label">🌿 LANDSCAPES (${myLandscapes.length}) · ${landThisTurn}/${maxLand} ${isMyTurn && (gs.phase === 'play1' || gs.phase === 'play2') ? '<span style="color:var(--green-dim);font-size:7px">(drag from hand · right-click sac)</span>' : ''}</div>
+              <div class="zone-label">🌿 LANDSCAPES (${myLandscapes.length}) · ${lands.played}/${lands.most} ${isMyTurn && (gs.phase === 'play1' || gs.phase === 'play2') ? '<span style="color:var(--green-dim);font-size:7px">(drag from hand · right-click sac)</span>' : ''}</div>
               <div class="landscape-zone my-landscape-zone" id="my-landscapes"
                    data-drop="landscape"
                    ondragover="event.preventDefault()" ondrop="">
@@ -1426,7 +1326,7 @@ export class GameScreen {
                   ${ps.ritualZone.map((c, i) => `
                     <div class="ritual-card-slot" data-ritual-idx="${i}">
                       <span class="ritual-pos">${i + 1}</span>
-                      ${this.buildCardEl(c, false, false)}
+                      ${this.card(c)}
                     </div>
                   `).join('')}
                   ${ps.ritualZone.length === 0 ? '<div class="ritual-hint">Drag 🌿/🐉/✨<br>to form rituals</div>' : ''}
@@ -1476,7 +1376,7 @@ export class GameScreen {
    * buttons for it; at the foot the hand, between the deck and the log.
    */
   private wideFrame(v: BoardView): string {
-    const { gs, ps, opp, isMyTurn, myHasP, oppLandscapes, oppBeings, myLandscapes, myBeings, myAttackers, pickingAttackers, cards } = v;
+    const { gs, ps, opp, isMyTurn, myHasP, oppLandscapes, oppBeings, myLandscapes, myBeings, myAttackers, pickingAttackers, lands, cards } = v;
     const fight = gs.phase === 'combat';
     const attacking = (c: CardInstance) => gs.p1State.attackers.includes(c.id) || gs.p2State.attackers.includes(c.id);
     /** A side's beings that are still on the stack: they stand at the end of its row. */
@@ -1516,7 +1416,7 @@ export class GameScreen {
           <div class="area-row">
             <div class="ancient-col">
               <div class="zone-label">Ancient</div>
-              ${opp.ancient ? this.buildCardEl(opp.ancient, false, true) : this.buildEmptyAncient()}
+              ${opp.ancient ? this.card(opp.ancient, { ancient: true }) : this.buildEmptyAncient()}
             </div>
             <div class="landscape-col">
               <div class="zone-label">Landscapes: ${oppLandscapes.length}</div>
@@ -1545,10 +1445,10 @@ export class GameScreen {
           <div class="player-main-row">
             <div class="ancient-col">
               <div class="zone-label">Ancient</div>
-              ${ps.ancient ? this.buildCardEl(ps.ancient, isMyTurn, true) : this.buildEmptyAncient()}
+              ${ps.ancient ? this.card(ps.ancient, { ancient: true, interactive: isMyTurn }) : this.buildEmptyAncient()}
             </div>
             <div class="landscape-col">
-              <div class="zone-label">Landscapes: ${myLandscapes.length}${isMyTurn ? ` (${v.landThisTurn} of ${v.maxLand}<span class="if-room"> played</span>)` : ''}</div>
+              <div class="zone-label">Landscapes: ${myLandscapes.length}${isMyTurn ? ` (${lands.played} of ${lands.most}<span class="if-room"> played</span>)` : ''}</div>
               <div class="landscape-zone my-landscape-zone fan" id="my-landscapes" data-drop="landscape"
                    style="${fan(myLandscapes.map(c => c.exhausted))}">${cards.myLandscapes}</div>
             </div>
@@ -1563,7 +1463,7 @@ export class GameScreen {
                 <div class="ritual-zone ${v.ritualZoneActive ? 'ritual-zone-forming' : ''}" id="ritual-zone" data-drop="ritual" style="${stacked(ps.ritualZone.length)}">
                   ${ps.ritualZone.map((c, i) => `
                     <div class="ritual-card-slot" data-ritual-idx="${i}">
-                      ${this.buildCardEl(c, false, false)}
+                      ${this.card(c)}
                       <span class="ritual-pos">${i + 1}</span>
                     </div>
                   `).join('')}
@@ -1645,11 +1545,11 @@ export class GameScreen {
     const me = this.viewerUid;
     const ps = getPlayerState(gs, me);
     const opp = getOpponentState(gs, me);
+    const lands = landscapesOf(gs, me);
     Object.assign(this.container.dataset, {
       phase: gs.phase, step: gs.combatStep, turn: gs.currentTurn === me ? 'you' : 'them', priority: gs.priorityPlayer === me ? 'you' : 'them',
       hand: ps.hand.length, deck: ps.deck.length, exile: ps.exile.length, theirHand: opp.hand.length, theirDeck: opp.deck.length,
-      lands: gs.player1 === me ? gs.p1LandscapesThisTurn : gs.p2LandscapesThisTurn,
-      maxLands: Math.min(gs.player1 === me ? gs.p1TurnCount : gs.p2TurnCount, MAX_LANDSCAPES_PER_TURN_HARD_CAP),
+      lands: lands.played, maxLands: lands.most,
     });
   }
 
@@ -1667,7 +1567,7 @@ export class GameScreen {
     // The card action sheet, with what its card allows now (it is drawn afresh with the board).
     const sheetView = prompts ? this.sheetView(gs) : null;
     // Grow's new Ancient waits while a final-blow window is open: the engine refuses
-    // the pick there (R1), and its chooser, which has no Close, would cover the
+    // the pick there, and its chooser, which has no Close, would cover the
     // striker's Pass and a racing player's hand. The window ends the game.
     const ancientChoice = prompts && this.showNewAncient && finalBlowStriker(gs) === null;
     // On a phone the field may scroll (style.css): it keeps its place across renders, and the first
@@ -1773,7 +1673,7 @@ export class GameScreen {
 
   private buildActionBar(gs: GameState, isMyTurn: boolean, myHasP: boolean): string {
     // FINAL BLOW: on a window's empty stack the striker's popup holds its choices,
-    // and nobody else may act (U1). A pass offered here would decline the blow.
+    // and nobody else may act. A pass offered here would decline the blow.
     if (finalBlowStriker(gs) !== null && gs.stack.length === 0) return '';
     // Locally the bot driver's open wait says what the player may do; online the
     // state does (onlineWaitKind).
@@ -1798,13 +1698,9 @@ export class GameScreen {
       rightBtns.push(`<button id="btn-pass-priority" class="btn-gold pulse-anim"${bySpace}>${label}</button>`);
     } else if (isMyTurn && myHasP) {
       if (gs.phase === 'combat' && gs.combatStep === 'attackers') {
-        // Attack with All (left) — only if there are eligible attackers not already declared
-        const eligible = ps.battlefield.filter(c => {
-          const def = CARD_DEFS[c.defId];
-          return def?.type === 'being' && (!c.exhausted || def.isFlyer) && !ps.attackers.includes(c.id) && !(def.id === 'wasp' && c.summonedThisTurn);
-        });
-        if (eligible.length > 0) {
-          leftBtns.push(`<button id="btn-attack-all" class="btn-danger" style="font-size:11px;padding:8px 16px">⚔ Attack with All (${eligible.length})</button>`);
+        const more = moreAttackers(ps).length;
+        if (more > 0) {
+          leftBtns.push(`<button id="btn-attack-all" class="btn-danger" style="font-size:11px;padding:8px 16px">⚔ Attack with All (${more})</button>`);
         }
         rightBtns.push(`<button id="btn-done-attackers" class="btn-danger" style="font-size:11px;padding:8px 16px">✅ Done Declaring Attackers</button>`);
       } else if (gs.phase === 'combat' && gs.combatStep === 'blocks') {
@@ -1872,7 +1768,7 @@ export class GameScreen {
    * a card in play or in a hand, or a card on the stack, with its number there. Not escaped.
    */
   private targetLabel(gs: GameState, target: string, caster: string): string {
-    const player = target === 'opponent' ? (gs.player1 === caster ? gs.player2 : gs.player1) : target;
+    const player = target === 'opponent' ? opponentOf(gs, caster) : target;
     if (player === this.viewerUid) return 'You';
     if (player === gs.player1 || player === gs.player2) return this.opponentName;
     for (const ps of [gs.p1State, gs.p2State]) {
@@ -1891,18 +1787,14 @@ export class GameScreen {
 
   /** The cards on the stack. On the wide board the line in the middle says what to do and has the Pass button (`hasPass`). */
   private buildStackPopup(gs: GameState, myUid: string, wide: boolean, hasPass: boolean): string {
-    // Only show the stack when there is one. It used to also appear whenever the bot
-    // was waiting on the player, which during the blocking step rendered an "Empty"
-    // stack with a Pass Priority button attached to it.
     if (gs.stack.length === 0) return '';
 
     const stackItems = [...gs.stack].reverse().map((entry, i) => {
       const def = CARD_DEFS[entry.cardDefId];
       const isTop = i === 0;
-      const emoji = def ? ({being:'🐉',landscape:'🌿',spell:'✨',ancient:'⭐'}[def.type] ?? '?') : '?';
       const imgTag = def?.imageUrl
         ? `<img src="${def.imageUrl}" alt="${def.name}" class="stack-card-img" onerror="this.style.display='none'" />`
-        : `<div class="stack-card-img-placeholder">${emoji}</div>`;
+        : `<div class="stack-card-img-placeholder">${emojiOf(entry.cardDefId)}</div>`;
       return `
         <div class="stack-entry ${isTop ? 'stack-top' : ''}">
           <div class="stack-entry-row">
@@ -1917,7 +1809,7 @@ export class GameScreen {
       `;
     }).join('');
 
-    // FINAL BLOW: the striker holding priority over its blows (U1): more may be added
+    // FINAL BLOW: the striker holding priority over its blows: more may be added
     // from the board, and nothing answers until it passes.
     const strikerHolds = finalBlowStriker(gs) === myUid && gs.priorityPlayer === myUid;
     const priorityInfo = wide ? '' : strikerHolds
@@ -1947,12 +1839,10 @@ export class GameScreen {
     const ritualForming = partialRitualNames.length > 0;
 
     const items = ps.ritualZone.map((c, i) => {
-      const def = CARD_DEFS[c.defId];
-      const emoji = { being: '🐉', landscape: '🌿', ancient: '⭐', spell: '✨' }[def?.type ?? ''] || '?';
       return `
         <div class="ritual-popup-entry">
           <span class="ritual-pos">${i + 1}</span>
-          <span>${emoji} ${def?.name ?? '?'}</span>
+          <span>${emojiOf(c.defId)} ${CARD_DEFS[c.defId]?.name ?? '?'}</span>
         </div>
       `;
     }).join('');
@@ -1983,7 +1873,7 @@ export class GameScreen {
           <div class="graveyard-grid">
             ${ps.yard.length === 0
               ? '<div style="color:var(--text-dim);font-size:11px">Empty graveyard</div>'
-              : ps.yard.map(c => this.buildCardEl(c, false, false)).join('')
+              : ps.yard.map(c => this.card(c)).join('')
             }
           </div>
           <button id="btn-close-yard" class="btn-green w-full mt-8">Close</button>
@@ -2013,100 +1903,10 @@ export class GameScreen {
     return `<div class="no-ancient" style="width:112px;height:158px;border:1px dashed var(--border);display:flex;align-items:center;justify-content:center;font-size:9px;color:var(--text-dim);text-align:center">NO<br>ANCIENT</div>`;
   }
 
-  private buildCardEl(card: CardInstance, interactive: boolean, isAncient: boolean, isAttacker = false, isOnStack = false, isBlockerSelected = false, isAssignedBlocker = false, draggableForRitual = false): string {
-    const def = CARD_DEFS[card.defId];
-    if (!def) return '';
-    const emoji = { being: '🐉', landscape: '🌿', ancient: '⭐', spell: '✨' }[def.type] || '?';
-    const typeClass = `card-${def.type}`;
-    const exhaustedClass = card.exhausted ? 'exhausted' : '';
-    const selectedClass = (this.selectedCard === card.id || isBlockerSelected) ? 'selected' : '';
-    // Attacking taps a being (at combat damage), but never a flyer. One that will tap lies on its
-    // side from the moment it is picked.
-    const attackerClass = isAttacker ? (def.isFlyer ? 'attacker' : 'attacker turned') : '';
-    const stackClass = isOnStack ? 'on-stack' : '';
-    // Only Wasp has summoning sickness (cannot attack the turn it enters)
-    const sickClass = (card.summonedThisTurn && def.id === 'wasp') ? 'summoning-sick' : '';
-    const blockerClass = isAssignedBlocker ? 'blocker' : '';
-    const dots = def.dots ? Array(def.dots).fill('<span class="dot"></span>').join('') : '';
-    const isDraggable = draggableForRitual || (def.type === 'landscape' && interactive);
-
-    const imgTag = def.imageUrl
-      ? `<img src="${def.imageUrl}" alt="${def.name}" onerror="this.style.display='none'" />`
-      : `<div class="card-image-placeholder">${emoji}</div>`;
-
-    const statsRow = def.type === 'being'
-      ? `<div class="card-stats"><span class="card-power">${def.power}</span><span class="card-toughness">${def.toughness}</span>${card.counters > 0 ? `<span style="color:var(--red);font-size:8px">-${card.counters}</span>` : ''}${(card.summonedThisTurn && def.id === 'wasp') ? `<span title="Cannot attack this turn" style="font-size:8px">😴</span>` : ''}</div>`
-      : def.type === 'spell'
-      ? `<div class="card-stats"><span class="card-cost">${def.cost}WP</span></div>`
-      : def.type === 'landscape'
-      ? ''
-      : '';
-
-    const w = isAncient ? 'width:112px;height:158px' : '';
-
-    return `
-      <div class="card ${typeClass} ${exhaustedClass} ${selectedClass} ${attackerClass} ${blockerClass} ${stackClass} ${sickClass} tooltip-container"
-           data-id="${card.id}" data-def="${card.defId}"
-           draggable="${isDraggable ? 'true' : 'false'}"
-           style="${!interactive && !isDraggable ? 'cursor:default;' : ''}${w}"
-           >
-        <div class="card-dots">${dots}</div>
-        <div class="card-image">${imgTag}</div>
-        <div class="card-name">${def.name}</div>
-        ${statsRow}
-        ${isOnStack ? `<div class="stack-badge-small">STACK</div>` : ''}
-        ${isBlockerSelected ? `<div class="block-select-indicator">🛡→</div>` : ''}
-        <div class="tooltip">${def.name}<br><span style="color:var(--text-dim)">${def.description}</span>${this.mouseHint(card)}</div>
-      </div>
-    `;
-  }
-
-  /**
-   * On the wide board, what the mouse can do with a card of the player's beyond a click, for its
-   * tooltip. (The phone's board says it in small print beside the cards, a finger has the action sheet.)
-   */
-  private mouseHint(card: CardInstance): string {
-    if (!this.wide?.matches) return '';
-    const ps = getPlayerState(this.gameState, this.viewerUid);
-    const isIn = (zone: CardInstance[]) => zone.some(c => c.id === card.id);
-    const how = ps.ancient?.id === card.id ? `${card.exhausted ? '' : 'Double click: use it. '}Right click: sacrifice it.`
-      : isIn(ps.hand) ? 'Click it, or drag it onto the board, to play it.'
-      : isIn(ps.ritualZone) ? 'Right click: take it back.'
-      : isIn(ps.battlefield) && CARD_DEFS[card.defId]?.type === 'landscape' ? 'Right click: sacrifice it.'
-      : '';
-    return how && `<span class="tooltip-how">${how}</span>`;
-  }
-
-  private buildHandCardEl(card: CardInstance, interactive: boolean, index: number): string {
-    const def = CARD_DEFS[card.defId];
-    if (!def) return '';
-    const emoji = { being: '🐉', landscape: '🌿', ancient: '⭐', spell: '✨' }[def.type] || '?';
-    const typeClass = `card-${def.type}`;
-    const selectedClass = this.selectedCard === card.id ? 'selected' : '';
-    const dots = def.dots ? Array(def.dots).fill('<span class="dot"></span>').join('') : '';
-
-    const imgTag = def.imageUrl
-      ? `<img src="${def.imageUrl}" alt="${def.name}" onerror="this.style.display='none'" />`
-      : `<div class="card-image-placeholder">${emoji}</div>`;
-
-    const statsRow = def.type === 'being'
-      ? `<div class="card-stats"><span class="card-power">${def.power}</span><span class="card-toughness">${def.toughness}</span><span style="color:var(--green-dim);font-size:7px">🌿${def.cost}</span></div>`
-      : def.type === 'spell'
-      ? `<div class="card-stats"><span class="card-cost">${def.cost}WP</span></div>`
-      : '';
-
-    return `
-      <div class="card ${typeClass} ${selectedClass} hand-card tooltip-container"
-           data-id="${card.id}" data-def="${card.defId}" data-hand-index="${index}"
-           draggable="${interactive ? 'true' : 'false'}"
-           style="${!interactive ? 'cursor:default;' : ''}">
-        <div class="card-dots">${dots}</div>
-        <div class="card-image">${imgTag}</div>
-        <div class="card-name">${def.name}</div>
-        ${statsRow}
-        <div class="tooltip">${def.name}<br><span style="color:var(--text-dim)">${def.description}</span>${this.mouseHint(card)}</div>
-      </div>
-    `;
+  /** A card as it stands on the screen now. */
+  private card(card: CardInstance, look: CardLook = {}): string {
+    const hint = this.wide?.matches ? mouseHint(card, getPlayerState(this.gameState, this.viewerUid)) : '';
+    return cardHtml(card, { selected: card.id === this.selectedCard, hint, ...look });
   }
 
   private getPhaseBackground(phase: GamePhase): string {
@@ -2144,26 +1944,6 @@ export class GameScreen {
 
   private buildWinOverlay(winnerUid: string, myUid: string): string {
     const won = winnerUid === myUid;
-    let spMessage = '';
-
-    // Willow's SP reward is for local games against the bot.
-    if (won && !this.spAwarded && !this.online) {
-      const uid = this.currentUser.uid;
-      const isGuest = uid.startsWith('guest_');
-      const botWins = this.currentUser.botWins ?? 0;
-      if (!isGuest && botWins < BOT_WIN_LIMIT) {
-        this.spAwarded = true;
-        const newBotWins = botWins + 1;
-        // Standalone demo: update local state only (no Firebase)
-        this.currentUser = { ...this.currentUser, botWins: newBotWins, sp: (this.currentUser.sp ?? 0) + BOT_SP_REWARD };
-        const remaining = BOT_WIN_LIMIT - newBotWins;
-        const winsLabel = remaining === 1 ? '1 rewarded win remaining' : `${remaining} rewarded wins remaining`;
-        spMessage = `<div style="margin-bottom:12px;color:var(--gold);font-size:11px">+${BOT_SP_REWARD} SP earned! ${remaining > 0 ? `(${winsLabel})` : '(Bot SP limit reached)'}</div>`;
-      } else if (!isGuest && botWins >= BOT_WIN_LIMIT) {
-        spMessage = `<div style="margin-bottom:12px;font-size:10px;color:var(--text-dim)">No SP reward — bot win limit reached (${BOT_WIN_LIMIT}/${BOT_WIN_LIMIT})</div>`;
-      }
-    }
-
     const arenaBase = `${import.meta.env.BASE_URL}arena/`;
     const resultImg = won ? `${arenaBase}Winner.png` : `${arenaBase}Defeat.png`;
 
@@ -2177,7 +1957,6 @@ export class GameScreen {
           <p style="margin-bottom:8px;font-size:12px;color:var(--text-dim)">${won
             ? `You defeated ${this.online ? this.them : 'the bot'}!`
             : `${this.online ? this.them : 'The bot'} won this time!`}</p>
-          ${spMessage}
           <button id="btn-back-lobby" class="btn-green" style="width:100%">${this.online ? 'Return to Lobby' : 'Back to the start page'}</button>
         </div>
       </div>
@@ -2615,58 +2394,26 @@ export class GameScreen {
       this.dialogs.bug();
     });
 
-    // Willow AI export
-    this.container.querySelector('#btn-willow-export')?.addEventListener('click', () => {
-      const json = this.driver!.willow.exportModel();
-      const blob = new Blob([json], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `willow-model-${Date.now()}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
-    });
-
-    // Willow AI import
+    this.container.querySelector('#btn-willow-export')?.addEventListener('click', () => saveModel(this.driver!.willow));
     this.container.querySelector('#btn-willow-import')?.addEventListener('click', () => {
-      const input = document.createElement('input');
-      input.type = 'file';
-      input.accept = '.json';
-      input.onchange = () => {
-        const file = input.files?.[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = () => {
-          const text = reader.result as string;
-          const success = this.driver!.willow.importModel(text);
-          this.showSettings = false;
-          // The news in the in-app dialog with one button, not alert(): that stops the clocks.
-          this.ask({
-            ...(success
-              ? { title: 'Willow model imported successfully!', body: 'Willow now plays with the model in the file.' }
-              : { title: 'Failed to import model.', body: 'Invalid or incompatible file. Willow keeps the model she had.' }),
-            confirm: 'OK',
-            cancel: null,
-            onConfirm: () => {},
-          });
-        };
-        reader.readAsText(file);
-      };
-      input.click();
-    });
-
-    // Willow AI reset
-    this.container.querySelector('#btn-willow-reset')?.addEventListener('click', () => {
-      this.ask({
-        title: 'Reset all Willow learning data?',
-        body: 'This cannot be undone.',
-        confirm: 'Reset',
-        onConfirm: () => {
-          this.driver!.willow.resetModel();
-          this.showSettings = false;
-          this.render();
-        },
+      loadModel(this.driver!.willow, (loaded) => {
+        this.showSettings = false;
+        // The news in the in-app dialog with one button, not alert(): that stops the clocks.
+        this.ask({
+          ...(loaded
+            ? { title: 'Willow model imported successfully!', body: 'Willow now plays with the model in the file.' }
+            : { title: 'Failed to import model.', body: 'Invalid or incompatible file. Willow keeps the model she had.' }),
+          confirm: 'OK',
+          cancel: null,
+          onConfirm: () => {},
+        });
       });
+    });
+    this.container.querySelector('#btn-willow-reset')?.addEventListener('click', () => {
+      this.ask(resetQuestion(this.driver!.willow, () => {
+        this.showSettings = false;
+        this.render();
+      }));
     });
 
     // Stop/auto button — open breakpoint picker popup
@@ -2731,9 +2478,7 @@ export class GameScreen {
     this.container.querySelector('#btn-next-phase')?.addEventListener('click', () => {
       if (!isMyTurn || (this.botRunning && !this.waitingOnPlayer)) return;
       if (this.isHalted()) return;
-      // With cards on the stack, advancing the phase used to call `advancePhase`,
-      // which quietly resolves the whole stack — skipping the bot's response window.
-      // Route it through the pass-priority flow instead.
+      // With cards on the stack the button passes priority: the phase goes on once the stack is empty.
       if (this.gameState.stack.length > 0) {
         this.handlePassPriority();
         return;
@@ -2772,18 +2517,9 @@ export class GameScreen {
       this.act({ t: 'advancePhase' });
     });
 
-    // Attack with All — declare all eligible beings as attackers
     this.container.querySelector('#btn-attack-all')?.addEventListener('click', () => {
       if (!isMyTurn || (this.botRunning && !this.waitingOnPlayer)) return;
-      const myPs = getPlayerState(gs, myUid);
-      const cardIds = myPs.battlefield
-        .filter(c => {
-          const def = CARD_DEFS[c.defId];
-          return def?.type === 'being' && (!c.exhausted || def.isFlyer) && !myPs.attackers.includes(c.id);
-        })
-        .map(c => c.id);
-      // The reducer skips the beings the engine refuses (a summoning-sick Wasp), as
-      // master's loop did.
+      const cardIds = moreAttackers(getPlayerState(gs, myUid)).map(c => c.id);
       if (cardIds.length > 0) this.act({ t: 'declareAttackers', cardIds, on: true });
     });
 
@@ -2934,7 +2670,7 @@ export class GameScreen {
       this.act({ t: 'chooseDamageMode', mode: 'multiplicative' });
     });
 
-    // Final-blow popup (U1)
+    // Final-blow popup
     this.container.querySelector('#final-blow-strike')?.addEventListener('click', () => this.strikeFinalBlow());
     this.container.querySelector('#final-blow-decline')?.addEventListener('click', () => this.declineFinalBlow());
 
@@ -3137,13 +2873,6 @@ export class GameScreen {
       } else {
         this.tryMove({ t: 'playCard', cardId });
       }
-    } else if (zone === 'attack' && def.type === 'being' && gs.phase === 'combat' && gs.combatStep === 'attackers') {
-      // Play being from hand to attack zone
-      if (card.defId === 'wasp') {
-        this.dialogs.wasp(cardId);
-      } else {
-        this.tryMove({ t: 'playCard', cardId });
-      }
     } else if (def.type === 'spell') {
       // Cast spell — show target picker if needed
       if (def.spellType === 'ignite' || def.spellType === 'spike') {
@@ -3159,8 +2888,7 @@ export class GameScreen {
   /**
    * The player passing priority. There is exactly one rule here: record the pass in
    * the current window and let whoever is driving that window decide what happens
-   * next. This used to hand-roll the pass tracker and, for pre-damage, drive the
-   * combat gate off the overloaded `stackPassedOnce` flag.
+   * next.
    */
   private handlePassPriority(): void {
     const gs = this.gameState;
@@ -3169,18 +2897,18 @@ export class GameScreen {
     if (this.isHalted()) return;
 
     // FINAL BLOW: on a window's empty stack only the striker passes, and its pass
-    // declines (R2). The other player has no pass to make there; the reducer
+    // declines. The other player has no pass to make there; the reducer
     // refuses one, online with a toast. So whatever led here (Space, a Pass
     // button, a wait), nothing is sent for that player and no wait of theirs is
     // settled.
     const striker = finalBlowStriker(gs);
     if (striker !== null && striker !== myUid && gs.stack.length === 0) return;
 
-    // Online the reducer decides what a pass does (D3 §2.6): the priority holder
+    // Online the reducer decides what a pass does: the priority holder
     // passes, and outside a final-blow window the defender passing at blocks ends
     // the step. In a window only the priority holder passes: with blows on the
     // stack the reducer refuses anyone else's pass, with a toast (the defender's
-    // while the striker holds priority over its blow, E6).
+    // while the striker holds priority over its blow).
     if (!this.driver) {
       if (gs.priorityPlayer === myUid || (striker === null && this.isDefendingBlocks(gs))) this.act({ t: 'passPriority' });
       return;
@@ -3316,8 +3044,8 @@ export class GameScreen {
   /**
    * The forced discard after sacAncientAndLandscapes shows while the state says
    * the viewer owes it (`pendingDiscard`), 400 ms after the render that first
-   * finds it owed, as master showed it 400 ms after the sacrifice. A render
-   * destroys the modal; the next one schedules it again, so the discard is
+   * finds it owed. A render destroys the modal; the next one schedules it again,
+   * so the discard is
    * never lost (online it also comes back after a reload). Never once the match
    * is over (a winner, an abort, or online a no contest), in either mode: not
    * even scheduled then.
@@ -3348,7 +3076,7 @@ export class GameScreen {
     }
     // Online the countdown is painted one last time (the driver hides its own as it ends).
     if (this.online) this.updateTimerDisplay();
-    // Every tracked setTimeout, including the ones that used to be fire-and-forget.
+    // Every tracked setTimeout.
     this.clock.clearAllTimeouts();
     if (this.mouseMoveHandler) {
       document.removeEventListener('mousemove', this.mouseMoveHandler);
@@ -3368,5 +3096,3 @@ export class GameScreen {
     this.ctl.dispose();
   }
 }
-
-export { BOT_USER };

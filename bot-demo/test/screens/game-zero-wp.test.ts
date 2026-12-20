@@ -25,7 +25,7 @@ import { computeDeadline } from '../../src/game/pending';
 import { applyAction } from '../../src/game/reducer';
 import { LocalBotController } from '../../src/match/LocalBotController';
 import { BotGameScreen } from '../../src/screens/BotGameScreen';
-import { BOT, DESKTOP, FakeOnlineController, HUMAN, PASS_BUTTON, PHONE, SEED, T, genesis, mount, user, windowSize, withPlayer } from '../match/local/fakes';
+import { BOT, DESKTOP, FakeOnlineController, HUMAN, PASS_BUTTON, PHONE, SEED, T, genesis, mount, windowSize, withPlayer } from '../match/local/fakes';
 
 /**
  * Test setup standing in for the engine's window rules: `next` is the result of
@@ -136,7 +136,7 @@ function openLocal(state: GameState) {
     sent.push({ by, action, ok: r.ok });
     return r;
   };
-  screen = new BotGameScreen(user(), (nav) => navs.push(nav), { controller: lc });
+  screen = new BotGameScreen((nav) => navs.push(nav), { controller: lc });
   const el = mount(screen.getElement());
   const arrive = (next: GameState) => {
     engine.next = next;
@@ -350,8 +350,8 @@ describe('U1, U2 online', () => {
   }
 
   function openOnline(state: GameState, viewer: string) {
-    const ctl = new FakeOnlineController(state, viewer, { claimsTimeouts: true });
-    screen = new BotGameScreen(user(viewer), (nav) => navs.push(nav), { controller: ctl, opponentName: 'Rival' });
+    const ctl = new FakeOnlineController(state, viewer);
+    screen = new BotGameScreen((nav) => navs.push(nav), { controller: ctl, opponentName: 'Rival' });
     return { ctl, el: mount(screen.getElement()) };
   }
 

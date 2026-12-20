@@ -1,5 +1,4 @@
 // A ranked result counts, exactly once (CONTRACT.md §6.12).
-// Owner during Phase 1: `ranked-result`.
 //
 //  - applyRanked() reads what an apply needs, sends applyUpdate() and answers
 //    applied | already | not-final | nocontest | retry-later. It never throws.

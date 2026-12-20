@@ -1,5 +1,5 @@
-// What a player can do right now, and whether any of it is worth stopping for
-// (Phase 1, retention design §4.2-§4.4). Owner: `p1-legal`. Three features use it:
+// What a player can do right now, and whether any of it is worth stopping for.
+// Three features use it:
 // - auto-pass skips a response window only when responseReasons() is empty;
 // - the touch action sheet lists what one card can do: legalActionsForCard();
 // - the board's dialogs offer what is legal (legalOf()) and say why a choice is not (whyIllegal()).
@@ -48,11 +48,11 @@ const ids = (cards: readonly CardInstance[]): CardId[] => cards.map(c => c.id);
 /** Targets to try, the most likely first; undefined is no target. */
 type Aims = (b: Board) => Array<Target | undefined>;
 const noTarget: Aims = () => [undefined];
-/** Damage: the opponent or a being. Your own beings, or no target at all, are legal in local play only. */
+/** Damage: the opponent or a being, and no target for an Ignite or a Spike studied from the yard. */
 const toDamage: Aims = ({ me, opp }) =>
   ['opponent', ...ids(opp.battlefield.filter(isBeing)), ...ids(me.battlefield.filter(isBeing)), undefined];
 const everyTarget: Aims = b => [...toDamage(b), ...ids(b.opp.hand)];
-/** A card on the stack, the top one first. None named is the top one, in local play only, or a Cancel studied from the yard. */
+/** A card on the stack, the top one first, and none for a Cancel studied from the yard. */
 const onTheStack: Aims = ({ state }) => [...state.stack.map(e => e.id).reverse(), undefined];
 
 /** What each spell and Ancient is aimed at. One that is missing here is tried with every target. */
@@ -487,7 +487,7 @@ function canBeFinished(w: Window, s: GameState): boolean {
 }
 
 /**
- * When each reason holds, in the order they are reported (retention design §4.2). Where
+ * When each reason holds, in the order they are reported. Where
  * passing might cost something, it counts as a reason: a needless stop costs a click, a
  * missed one costs the player their move.
  */

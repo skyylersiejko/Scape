@@ -5,6 +5,7 @@ import { applyAction } from '../../../src/game/reducer';
 import { TEST_LIMITS, actionKey, type ActionEntry, type MatchHead, type ResultClaim } from '../../../src/net/contract';
 import { buildStartState, type StartState } from '../../../src/match/online/replay';
 import { prepareMove, toActOf } from '../../../src/match/online/moves';
+import type { OnlineMatchControllerOptions } from '../../../src/match/online/OnlineMatchController';
 import { chooseAction, seededRandom, type Policy } from './driver';
 
 export const MID = '-MmatchCoreFixture01';
@@ -14,6 +15,9 @@ export const META = { a: A, b: B, at: 1_764_770_000_000 } as const;
 export const SEED = '00112233445566778899aabbccddeeff';
 export const PICK_A = { d: 'misty_isle', at: META.at + 5_000 } as const;
 export const PICK_B = { d: 'nest_of_swarm', at: META.at + 6_000 } as const;
+
+/** A controller on whose side nothing claims a timeout: the test decides what happens. */
+export const NO_CLAIMS: OnlineMatchControllerOptions = { attach: () => ({ dispose: () => {} }) };
 
 export function start(over: { seed?: string; pickA?: { d: string; at: number }; pickB?: { d: string; at: number } } = {}): StartState {
   const s = buildStartState({
