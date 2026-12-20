@@ -444,6 +444,50 @@ function canWait(w: Window, moves: readonly GameAction[]): boolean {
     && position(here) === position(later.stack.length > 0 ? projectWindow(later, w.ctx) : later);
 }
 
+/**
+ * What is worth having, for one player: more of each is better for them. Their yard is left out: a card more or
+ * less there is too little to stop for.
+ */
+function worth(p: PlayerGameState): Record<string, number> {
+  const kept = [...p.battlefield, ...p.ritualZone].filter(c => isLandscape(c) || isBeing(c));
+  const out: Record<string, number> = {
+    wp: p.willPower, hand: p.hand.length, ancient: p.ancient ? 1 : 0,
+    untapped: kept.filter(c => !c.exhausted).length, unhurt: -kept.reduce((n, c) => n + c.counters, 0),
+  };
+  for (const c of kept) out[c.defId] = (out[c.defId] ?? 0) + 1;
+  return out;
+}
+
+/**
+ * Whether `a` is better for `uid` than `b` in some way: more of something of `uid`'s, or less of something of the
+ * opponent's. A finished game is worth its winner alone.
+ */
+function betterIn(a: GameState, b: GameState, uid: Uid): boolean {
+  const foe = opponentOf(a, uid);
+  if (a.winner || b.winner) return (a.winner === uid && b.winner !== uid) || (b.winner === foe && a.winner !== foe);
+  const more = (x: Record<string, number>, y: Record<string, number>) => Object.keys({ ...x, ...y }).some(k => (x[k] ?? 0) > (y[k] ?? 0));
+  return more(worth(getPlayerState(a, uid)), worth(getPlayerState(b, uid)))
+    || more(worth(getPlayerState(b, foe)), worth(getPlayerState(a, foe)));
+}
+
+/**
+ * Whether making `moves` now, and then passing, comes to more for me than passing first and then making those of
+ * them that I still can: whether waiting loses me something, not only whether it comes to something else. A plan
+ * that I can't make now, that leaves me below 1 WP or after which I lose, gains nothing; one that wins the game gains it.
+ */
+function gainsNow(w: Window, moves: readonly GameAction[]): boolean {
+  const now = make(w, moves, w.tidied);
+  if (!now || mine(w, now).willPower < 1) return false;
+  const passed = projectWindow(now, w.ctx);
+  // A card cast in combat resolves, and then the window goes on that it was cast in.
+  const here = w.kind !== 'stack' && now.stack.length > 0 && getPending(passed)?.kind === w.kind ? projectWindow(passed, w.ctx) : passed;
+  if (here.winner) return here.winner === w.uid;
+  // Afterwards it may be the opponent's turn: the local rules leave out whose turn it is.
+  const ctx = { ...w.ctx, online: false };
+  const later = moves.reduce((at, a) => attempt(at, w.uid, a, ctx) ?? at, { ...w.end, priorityPlayer: w.uid });
+  return betterIn(here, later.stack.length > 0 ? projectWindow(later, w.ctx) : later, w.uid);
+}
+
 const add = (c: CardInstance): GameAction => ({ t: 'ritualAdd', cardId: c.id });
 
 /**
@@ -467,23 +511,35 @@ function anyTimePlans(w: Window): GameAction[][] {
   return [[...GENERATORS.sacrificeLandscape(board), ...GENERATORS.discardThree(board).slice(0, 1)], ...pairs, ...flock];
 }
 
-/**
- * The uses of my Ancient here, as plans. The fifth Field of Imagination needs 1 WP, which a landscape
- * given up first can give; the Insects of a Nest of Swarm come in time to block. And what a Cancel of
- * my hand could bring, after the landscapes it takes to live on: of all the new Ancients a Misty Isle
- * against damage that is to be dealt, and the two that can win at once.
- */
-function ancientPlans(w: Window): GameAction[][] {
+/** My uses of my Ancient here, as plans. The fifth Field of Imagination needs 1 WP, which a landscape given up first can give. */
+function usePlans(w: Window): GameAction[][] {
   const board = boardOf(w.tidied, w.uid);
-  const { me, opp } = board;
-  const lands = GENERATORS.sacrificeLandscape(board);
-  const uses = GENERATORS.useAncient(board).map((use): GameAction[] => [
-    ...(me.ancient!.defId === 'field_of_imagination' && me.willPower < 1 ? lands.slice(0, 1) : []),
+  const { me } = board;
+  return GENERATORS.useAncient(board).map((use): GameAction[] => [
+    ...(me.ancient!.defId === 'field_of_imagination' && me.willPower < 1 ? GENERATORS.sacrificeLandscape(board).slice(0, 1) : []),
     use,
     ...(me.ancient!.defId === 'cavern_of_the_see' ? GENERATORS.recycle(board).slice(0, 1) : []),
   ]);
-  const swarm = w.kind !== 'blocks' || me.ancient?.defId !== 'nest_of_swarm' ? []
-    : opp.attackers.map((attacker): GameAction[] => [...uses[0], { t: 'declareBlockers', pairs: [[`c${w.tidied.nextId}`, attacker]] }]);
+}
+
+/** At blocks, my Nest of Swarm used, and one of its Insects blocking each attacker: they come in time to block. */
+function swarmBlocks(w: Window): GameAction[][] {
+  const { me, opp } = boardOf(w.tidied, w.uid);
+  if (w.kind !== 'blocks' || me.ancient?.defId !== 'nest_of_swarm') return [];
+  return opp.attackers.map((attacker): GameAction[] =>
+    [...usePlans(w)[0], { t: 'declareBlockers', pairs: [[`c${w.tidied.nextId}`, attacker]] }]);
+}
+
+/**
+ * The uses of my Ancient here, as plans (usePlans). And what a Cancel of my hand could bring, after
+ * the landscapes it takes to live on: of all the new Ancients a Misty Isle against damage that is to
+ * be dealt, and the two that can win at once.
+ */
+function ancientPlans(w: Window): GameAction[][] {
+  const board = boardOf(w.tidied, w.uid);
+  const { me } = board;
+  const lands = GENERATORS.sacrificeLandscape(board);
+  const uses = usePlans(w);
   const cancel = me.hand.find(c => c.defId === 'cancel');
   const short = cancel ? Math.max(0, priceOf(me, cancel).cost + 1 - me.willPower) : 0;
   const brought = !cancel || short > lands.length ? []
@@ -491,29 +547,32 @@ function ancientPlans(w: Window): GameAction[][] {
       ...lands.slice(0, short), { t: 'exileCancel', cardId: cancel.id }, { t: 'reselectAncient', defId },
       aimed({ t: 'useAncient' }, defId === 'smoldering_volcano' ? 'opponent' : undefined),
     ]);
-  return [...uses, ...swarm, ...brought];
+  return [...uses, ...brought];
 }
 
 /**
  * The spells of my yard that I could study here, as plans, each after as many landscapes given
- * up as it takes to survive it. Of every spell only what could come to something else later:
- * the spell itself, at the opponent or the top card of the stack; at their beings in combat;
- * for a card that I am about to lose; and a Grow that brings my tenth landscape, for beings alone.
+ * up as it takes to survive it. Each spell once, at every target but my own cards in play: hurting
+ * those is never worth a stop. With another price only where the price itself can come to something:
+ * it gives up a card that I am about to lose, or it keeps every landscape for a Grow that brings my tenth.
  */
 function studyPlans(w: Window): GameAction[][] {
   const board = boardOf(w.tidied, w.uid);
-  const { me, opp } = board;
-  const fighting = [...opp.attackers, ...Object.keys(opp.blockers)];
+  const { me } = board;
   const kept = new Set(ids(mine(w, w.end).battlefield));
+  const mineInPlay = new Set(ids(inPlay(me)));
   const landscapes = new Set(ids(inPlay(me).filter(isLandscape)));
-  const first = new Map<string, CardId>();
+  // The generator gives a spell's first price at every target, then its other prices.
+  const firstPrice = new Map<CardId, string>();
   return GENERATORS.study(board).flatMap(study => {
     const spell = me.yard.find(c => c.id === study.yardSpellId)!;
+    if (!isFirstCopy(me.yard, spell) || mineInPlay.has(study.target ?? '')) return [];
     const given = study.sacrificeIds;
+    const price = given.join();
+    if (!firstPrice.has(spell.id)) firstPrice.set(spell.id, price);
     const tenth = spell.defId === 'grow' && landscapes.size === WIN_CONDITION_LANDSCAPES - 1 && !given.some(id => landscapes.has(id));
-    if (!first.has(spell.defId)) first.set(spell.defId, spell.id);
-    else if (first.get(spell.defId) !== spell.id || !(tenth || fighting.includes(study.target ?? '') || given.some(id => !kept.has(id)))) return [];
-    const lands = GENERATORS.sacrificeLandscape(board).filter(a => !study.sacrificeIds.includes(a.cardId));
+    if (price !== firstPrice.get(spell.id) && !tenth && given.every(id => kept.has(id))) return [];
+    const lands = GENERATORS.sacrificeLandscape(board).filter(a => !given.includes(a.cardId));
     const short = Math.max(0, studyDamage(w.state, spell) + 1 - me.willPower);
     return lands.length < short ? [] : [[...lands.slice(0, short), study]];
   });
@@ -572,12 +631,15 @@ const REASONS: { readonly [R in ResponseReason]: (w: Window) => boolean } = {
   }),
 
   /**
-   * My Ancient, a new one for a Cancel, or Study, where it can't wait: everybody has an Ancient
-   * until they use it, and nearly everybody a spell in the yard and something to give up for it.
+   * My Ancient, a new one for a Cancel, or Study, where using it now gains me something that waiting
+   * would lose: everybody has an Ancient until they use it, and nearly everybody a spell in the yard
+   * and something to give up for it, so a use that only comes to something else later is no reason.
+   * A block by the Insects of my Nest of Swarm is a reason as any block is (block), whatever it comes to.
    * Not Last Breath: it helps only below 1 WP, and that is a danger. The other abilities are for
    * the play phase, which no pass answers.
    */
-  ability: w => [...ancientPlans(w), ...studyPlans(w)].some(plan => !canWait(w, plan)),
+  ability: w => swarmBlocks(w).some(plan => make(w, plan, w.tidied) !== null)
+    || [...ancientPlans(w), ...studyPlans(w)].some(plan => gainsNow(w, plan)),
 
   /** One move that makes a ritual of what lies in the zone. Every ritual gives notice of itself. */
   ritualFires: w => (['ritualAdd', 'ritualDraw'] as const).some(t => GENERATORS[t](boardOf(w.state, w.uid))

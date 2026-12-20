@@ -261,7 +261,9 @@ function drawReport(ctx: AdminTabContext, report: Report, role: StaffRole): HTML
     for (const r of ['acted', 'dismissed'] as const) {
       button(REPORTS_TEXT[r], r, async () => {
         const result = await runAct(buttons, status, () => closeReport(ctx, report, r));
-        if (result.ok) showNotice(result.text); // the list has drawn the row anew by now, as closed
+        // The list draws a report's row anew whenever the report changes: after a close, as closed; also when
+        // somebody else closed it first, which is why the database refuses this one. Then its line is gone.
+        if (result.ok || !status.isConnected) showNotice(result.text);
       });
     }
   }

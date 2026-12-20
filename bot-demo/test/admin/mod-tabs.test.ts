@@ -200,6 +200,16 @@ describe('Reports', () => {
     expect(seen('#mod-reports-summary')).toBe(REPORTS_TEXT.summary(2, 4));
   });
 
+  it('a close that the database refuses says why, also when another mod closed the report first and its row is new', async () => {
+    seed();
+    await mount(reportsTab, tabCtx(staffPage('mod1'), 'mod'));
+    press(rowsOf('mod-reports-list')[2], 'Close: acted on');
+    server.put({ [`mod/reports/${rid(1)}/done`]: { by: 'mod2', r: 'dismissed', at: NOON } });
+    await settle(1_000);
+    expect(server.value(`mod/reports/${rid(1)}/done`)).toMatchObject({ by: 'mod2', r: 'dismissed' });
+    expect(seen('#friends-notice')).toBe(STAFF_TEXT.closedAlready);
+  });
+
   it('deletes the reported lobby message, and mutes the reported player, from the report', async () => {
     seed();
     const ctx = tabCtx(staffPage('mod1'), 'mod');

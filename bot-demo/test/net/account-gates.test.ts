@@ -135,6 +135,13 @@ describe('firstMissing', () => {
     expect([what('ranked', { ban: { until: NOW } }), what('chat', { mute: { mu: NOW } })]).toEqual([null, null]);
   });
 
+  it('an end typed in the console in quotes is a text, and no sanction, as for the rules: never "until Invalid Date"', () => {
+    for (const end of [String(NOW + HOUR), '2027-01-01', '']) {
+      expect(what('ranked', { ban: { until: end as unknown as number, why: 'cheating' } }), end).toBeNull();
+      expect(what('chat', { mute: { mu: end as unknown as number, why: 'spam' } }), end).toBeNull();
+    }
+  });
+
   it('the day\'s limit counts applied games of this UTC day only', () => {
     expect(what('ranked', { rating: { dd: utcDay(NOW), dn: 19 } })).toBeNull();
     expect(what('ranked', { rating: { dd: utcDay(NOW), dn: 20 } })).toBe('limit');

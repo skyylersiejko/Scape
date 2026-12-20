@@ -42,8 +42,8 @@ describe.each(SEATS)('a final blow, for %s', (_, me) => {
         wp: 5, hand: ['cancel', 'grow'], yard: times(5, 'insect'), zone: ['wasp'], field: ['wasp', 'landscape'], ancient: 'smoldering_volcano', needsNewAncient: true,
       };
       expect(reasons(striking(all))).toEqual(['danger']);
-      // The same cards in an ordinary window.
-      expect(reasons(position({ turn: 'me', me: all, opp: { field: ['insect'] }, stack: [['me', 'ignite']] }, me)))
+      // The same cards in an ordinary window, against an opponent whom the Volcano would finish at once.
+      expect(reasons(position({ turn: 'me', me: all, opp: { wp: 3, field: ['insect'] }, stack: [['me', 'ignite']] }, me)))
         .toEqual(['spell', 'ability', 'ritualFires', 'decision']);
     });
   });

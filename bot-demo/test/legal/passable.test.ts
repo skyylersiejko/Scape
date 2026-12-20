@@ -114,13 +114,16 @@ function worth(p: PlayerGameState): Record<string, number> {
   return out;
 }
 
-/** What `uid` has less of in `later` than in `now`, or its opponent more of. Empty: passing first is no worse. */
+/**
+ * What `uid` has less of in `later` than in `now`, or its opponent more of. Empty: passing first is no worse. A
+ * finished game is worth its winner alone.
+ */
 function lost(now: GameState, later: GameState, uid: Uid): string[] {
   const short = (more: Record<string, number>, less: Record<string, number>, who: string) =>
     Object.keys({ ...more, ...less }).filter(k => (more[k] ?? 0) > (less[k] ?? 0)).map(k => `${who}: ${k}`);
   const foe = opponentOf(now, uid);
+  if (now.winner || later.winner) return (now.winner === uid && later.winner !== uid) || (later.winner === foe && now.winner !== foe) ? ['the game'] : [];
   return [
-    ...(now.winner !== later.winner && (now.winner === uid || later.winner === foe) ? ['the game'] : []),
     ...short(worth(getPlayerState(now, uid)), worth(getPlayerState(later, uid)), 'less of mine'),
     ...short(worth(getPlayerState(later, foe)), worth(getPlayerState(now, foe)), 'more of theirs'),
   ];

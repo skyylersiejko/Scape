@@ -90,6 +90,7 @@ const ROWS: Record<ResponseReason, Row[]> = {
       stop: ['ability'],
       but: [
         ['nobody attacks: it can wait', { attackers: [] }, []],
+        ['the attack is mine: preventing its damage only costs me', { turn: 'me', me: { ancient: 'misty_isle', field: ['pondus'] }, opp: { field: [] } }, []],
         ['over a card that does me nothing', { ...QUIET, at: 'play1', attackers: [] }, []],
         ['over an Ignite', { stack: [['opp', 'ignite']], at: 'play1', attackers: [] }, ['ability']],
         ['a Field of Imagination is as good afterwards', { me: { ancient: 'field_of_imagination', hand: ['insect'] } }, []],
@@ -113,6 +114,7 @@ const ROWS: Record<ResponseReason, Row[]> = {
       but: [
         ['the attacker flies', { opp: { field: ['wasp'] }, attackers: ['wasp'] }, []],
         ['the blocks are over', { at: 'pre-damage' }, []],
+        ['no Nest, but a Spike in the yard at the attacker: it does as much in the window before the damage', { me: { ancient: undefined, yard: ['spike'], field: times(3, 'landscape') } }, []],
       ],
     },
     {
@@ -164,6 +166,18 @@ const ROWS: Record<ResponseReason, Row[]> = {
         ['a Spike that wins now', { me: { yard: ['spike'] }, opp: { wp: 4 } }, ['ability']],
         ['a Spike that would be the fifth card on the stack draws a card', { me: { yard: ['spike'] }, stack: times(4, 'pondus').map(x => ['opp', x] as const) }, ['ability']],
       ],
+    },
+    {
+      when: "a Cancel in the yard that could be studied at the opponent's Shroon, under my own Ignite on the stack",
+      spec: { stack: [['opp', 'shroon'], ['me', 'ignite']], me: { yard: ['cancel'], field: ['pondus'] } },
+      stop: ['ability'],
+      but: [['only my own card is on the stack: taking it gains me nothing', { stack: [['me', 'ignite']] }, []]],
+    },
+    {
+      when: "a Spike in the yard that wins now, in the opponent's turn with nothing on the stack",
+      spec: { at: 'play1', me: { yard: ['spike'], field: times(3, 'landscape') }, opp: { wp: 4 } },
+      stop: ['ability'],
+      but: [['one WP more: it does the same later', { opp: { wp: 5 } }, []]],
     },
     {
       when: 'an Ignite in the yard that could be studied, and kills an attacker before its damage',

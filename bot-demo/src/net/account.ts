@@ -196,6 +196,12 @@ const ACCOUNT_PAGE: Route = { name: 'account' };
 /** What is missing can't be said yet: the servers have not answered. */
 export const LOADING: Missing = { what: 'loading', text: 'One moment…', route: null };
 
+/**
+ * Whether a mute or a ban with this end holds at `now`. As for the rules, only a number does: an end that staff
+ * typed in the console in quotes is a text, which the rules take as no sanction at all.
+ */
+const inForce = (end: unknown, now: number): boolean => typeof end === 'number' && end > now;
+
 const CHECKS: Readonly<Record<Need, (facts: GateFacts, to: string) => Missing | null>> = {
   account: ({ account }, to) =>
     account.step === 'loading' ? LOADING
@@ -211,11 +217,11 @@ const CHECKS: Readonly<Record<Need, (facts: GateFacts, to: string) => Missing | 
         : { what: 'inbox', text: `You can't ${to} with this email address`, route: ACCOUNT_PAGE },
   ban: ({ ban, now }, to) =>
     ban === undefined ? LOADING
-      : ban === null || ban.until <= now ? null
+      : ban === null || !inForce(ban.until, now) ? null
         : { what: 'ban', text: `You can't ${to} ${ban.until >= SANCTION_FOREVER ? 'any more' : `until ${timeText(ban.until, now)}`}${reason(ban.why)}`, route: null },
   mute: ({ mute, now }) =>
     mute === undefined ? LOADING
-      : mute === null || mute.mu <= now ? null
+      : mute === null || !inForce(mute.mu, now) ? null
         : { what: 'mute', text: `You're muted ${mute.mu >= SANCTION_FOREVER ? 'permanently' : `until ${timeText(mute.mu, now)}`}${reason(mute.why)}`, route: null },
   disputes: ({ disputes, config }) => {
     if (disputes === undefined) return LOADING;
