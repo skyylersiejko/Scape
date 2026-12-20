@@ -46,6 +46,11 @@ const rightClick = (el: HTMLElement | null) => {
   expect(el, 'element to right-click').not.toBeNull();
   el!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
 };
+/** A right-click on a card opens its box; `item` of the box is the move. */
+const fromBox = (root: HTMLElement, card: HTMLElement | null, item: string) => {
+  rightClick(card);
+  click(q(root, `#card-sheet .card-sheet-item[data-item="${item}"]`));
+};
 
 beforeEach(() => {
   vi.useFakeTimers({ now: T });
@@ -75,7 +80,7 @@ describe('the local screen', () => {
     expect(q(el, '.wp-label-opp')!.textContent).toBe('Willow');
   });
 
-  it('right-clicking a landscape sacrifices it (sacrificeLandscape)', () => {
+  it('a right-click on a landscape opens its box, where Sacrifice gives it up (sacrificeLandscape)', () => {
     let s = humanMainPhase();
     let land: CardInstance;
     [s, land] = take(s, HUMAN, 'landscape', 'battlefield');
@@ -83,11 +88,15 @@ describe('the local screen', () => {
     const { ctl, el } = open(s);
     const before = ctl.state;
     rightClick(q(el, `#my-landscapes .card[data-id="${land.id}"]`));
+    expect(ctl.state).toBe(before);
+    expect(q(el, '#card-sheet .card-sheet-desc')).not.toBeNull();
+    click(q(el, '#card-sheet .card-sheet-item[data-item="sacrifice-landscape"]'));
     expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(sacrificeLandscape(before, HUMAN, land.id)));
+    expect(q(el, '#card-sheet')).toBeNull();
     expect(el.querySelectorAll('#my-landscapes .card').length).toBe(1);
   });
 
-  it('the ritual zone: a dropped landscape goes in, a right-click takes it back, a completed ritual pops up once', () => {
+  it('the ritual zone: a dropped landscape goes in, its box takes it back, a completed ritual pops up once', () => {
     let s = humanMainPhase();
     let a: CardInstance;
     let b: CardInstance;
@@ -106,7 +115,7 @@ describe('the local screen', () => {
     expect(getPlayerState(ctl.state, HUMAN).ritualZone.map(c => c.id)).toEqual([a.id]);
 
     before = ctl.state;
-    rightClick(q(el, `#ritual-zone .card[data-id="${a.id}"]`));
+    fromBox(el, q(el, `#ritual-zone .card[data-id="${a.id}"]`), 'ritual-remove');
     expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(removeFromRitualZone(before, HUMAN, a.id)));
     expect(getPlayerState(ctl.state, HUMAN).ritualZone).toEqual([]);
 
@@ -126,7 +135,7 @@ describe('the local screen', () => {
     expect(toast?.textContent).toBe(ctl.state.pendingRitualPopup!.replace(HUMAN, 'You'));
     toast!.closest('#ritual-toast')!.remove();
     // The next move does not raise it again.
-    rightClick(q(el, `#my-landscapes .card`));
+    fromBox(el, q(el, `#my-landscapes .card`), 'sacrifice-landscape');
     expect(q(el, '#ritual-toast')).toBeNull();
   });
 

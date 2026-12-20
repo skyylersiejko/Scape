@@ -120,6 +120,11 @@ const rightClick = (el: HTMLElement | null) => {
   expect(el, 'element to right-click').not.toBeNull();
   el!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
 };
+/** A right-click opens the landscape's box; its Sacrifice gives it up. */
+const sacrifice = (root: HTMLElement, land: HTMLElement | null) => {
+  rightClick(land);
+  click(q(root, '#card-sheet .card-sheet-item[data-item="sacrifice-landscape"]'));
+};
 const doubleClick = (el: HTMLElement | null) => {
   expect(el, 'element to double-click').not.toBeNull();
   el!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
@@ -238,7 +243,7 @@ describe('the striker\'s final-blow popup (local)', () => {
     expect(q(el, PASS_BUTTON)).not.toBeNull();
 
     // Another blow from the board: harvest the other landscape, Ignite Willow again.
-    rightClick(q(el, '#my-landscapes .card[data-id="c9001"]'));
+    sacrifice(el, q(el, '#my-landscapes .card[data-id="c9001"]'));
     click(q(el, '#hand-cards .hand-card[data-id="c9101"]'));
     click(q(el, '#target-overlay .btn-target[data-target="opponent"]'));
     expect(sent.slice(-2)).toEqual(accepted(HUMAN, [
@@ -480,7 +485,7 @@ describe('the popup and the lines online', () => {
       const defender = other(attacker);
       it(`at blocks, ${striker === A ? 'player 1' : 'player 2'} strikes as the ${attacker === striker ? 'attacker' : 'defender'}, its blow on the stack: no Done Blocking for the defender, ${defender === striker ? 'the striker' : 'the other player'}, whoever holds priority; the action bar's Pass Priority and the stack popup's Pass go to the priority holder`, () => {
         const struck = blowAtBlocks(striker, attacker);
-        // The wide board has one Pass button, between the two sides; a phone has the stack popup's too.
+        // The wide board has one Pass button, at the foot of the stack's column; a phone has the stack popup's too.
         for (const [size, both] of [[DESKTOP, ['#btn-pass-priority']], [PHONE, ['#btn-pass-priority', '#btn-pass-in-stack']]] as const) {
           windowSize(size);
           const passes = (el: HTMLElement) => ['#btn-pass-priority', '#btn-pass-in-stack'].filter((sel) => q(el, sel));
@@ -859,7 +864,7 @@ describe('with the real engine and Willow', () => {
 
       // The second blow from the board: harvest the other landscape, Ignite Willow again.
       const land = lc.state.p1State.battlefield.find((c) => c.defId === 'landscape')!;
-      rightClick(q(el, `#my-landscapes .card[data-id="${land.id}"]`));
+      sacrifice(el, q(el, `#my-landscapes .card[data-id="${land.id}"]`));
       castAtWillow(el, 'c9101');
       await settle();
       expect(moves(sent, HUMAN).slice(-2)).toEqual([
@@ -1130,7 +1135,7 @@ describe('with the real engine and Willow', () => {
           { t: 'passPriority' },
         ]);
 
-        if (both) rightClick(q(el, '#my-landscapes .card[data-id="c9000"]')); // 0 → 1 WP, to pay with
+        if (both) sacrifice(el, q(el, '#my-landscapes .card[data-id="c9000"]')); // 0 → 1 WP, to pay with
         castAtWillow(el, 'c9101');
         await settle();
         expect(lc.state.stack.map((e) => e.cardInstanceId)).toEqual(['c9300', 'c9101']);

@@ -76,7 +76,7 @@ export function phoneBoard(v: View): string {
               ${v.blocking ? '<div class="zone-label is-blocks">🛡 Click your being → click attacker to block (multiple beings can block the same attacker)</div>' : ''}
               <div class="zone-label">🐉 BEINGS ${tip(`drag from hand · 🌿${standingLandscapes(ps).length} free`)}</div>
               <div class="battlefield-zone my-being-zone" id="my-being-zone" data-drop="being">${cards.myBeings}</div>
-              <div class="zone-label">🌿 LANDSCAPES (${v.myLandscapes.length}) · ${lands.played}/${lands.most} ${tip('drag from hand · right-click sac')}</div>
+              <div class="zone-label">🌿 LANDSCAPES (${v.myLandscapes.length}) · ${lands.played}/${lands.most} ${tip('drag from hand · right-click → Sacrifice')}</div>
               <div class="landscape-zone my-landscape-zone" id="my-landscapes" data-drop="landscape">${cards.myLandscapes}</div>
             </div>
             <div class="player-side-col">

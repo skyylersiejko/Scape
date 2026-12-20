@@ -32,6 +32,8 @@ export interface Action {
   label: string;
   selector: string;
   how: 'click' | 'dblclick' | 'rightclick';
+  /** Clicked at once after `selector`, in what that opened: an item of the card's box, which a right-click opens. */
+  then?: string;
   /** Applied to the turn memory after the action is performed. */
   remember?: (mem: TurnMemory) => void;
 }
@@ -166,6 +168,7 @@ function sacrificeActions(v: GameView, mem: TurnMemory): Action[] {
     label: 'sacrifice a Landscape for 1 Will-Power',
     selector: `#my-landscapes .card[data-id="${land.id}"]`,
     how: 'rightclick',
+    then: '#card-sheet .card-sheet-item[data-item="sacrifice-landscape"]',
     remember: (m) => { m.sacrificed++; },
   }];
 }

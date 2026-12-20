@@ -1,5 +1,7 @@
-// The cards as the board shows them, as markup: what is printed on a card, how it stands there, its
-// tooltip. What a click or a drag does with one is the screen's part (screens/GameScreen.ts).
+// The cards as the board shows them, as markup: the card's own picture, which prints its frame, its art and
+// its power and toughness; over it its name, and as badges what the picture can't say (its price in the hand,
+// the damage it has taken); how it stands there, its tooltip. What a click or a drag does with one is the
+// screen's part (screens/GameScreen.ts).
 import { CARD_DEFS } from '../../game/constants';
 import type { CardInstance, CardType, PlayerGameState } from '../../types';
 
@@ -45,6 +47,10 @@ export interface CardLook {
   /** Picked to block, and the attacker comes next. */
   readonly picksAttacker?: boolean;
   readonly blocking?: boolean;
+  /** In the hand: the rules let the player play it now. */
+  readonly canPlay?: boolean;
+  /** It goes into the ritual zone next, towards a ritual that the player can form now. */
+  readonly fits?: boolean;
   /** What the mouse can do with it (mouseHint). */
   readonly hint?: string;
 }
@@ -62,6 +68,8 @@ export function cardHtml(card: CardInstance, look: CardLook = {}): string {
     look.blocking && 'blocker',
     look.onStack && 'on-stack',
     inHand && 'hand-card',
+    look.canPlay && 'can-play',
+    look.fits && 'fits-ritual',
     !look.interactive && !look.draggable && 'is-idle',
     'tooltip-container',
   ].filter(Boolean).join(' ');
@@ -70,11 +78,12 @@ export function cardHtml(card: CardInstance, look: CardLook = {}): string {
     ? `<img src="${def.imageUrl}" alt="${def.name}" onerror="this.style.display='none'" />`
     : `<div class="card-image-placeholder">${emojiOf(card.defId)}</div>`;
 
+  // The power and the toughness are printed on the picture: their words are for a screen reader.
   const numbers = def.type === 'being'
     ? `<span class="card-power">${def.power}</span><span class="card-toughness">${def.toughness}</span>${
-      card.counters > 0 ? `<span class="card-counters">-${card.counters}</span>` : ''}${
-      inHand ? `<span class="card-price">🌿${look.handPrice}</span>` : ''}`
-    : def.type === 'spell' ? `<span class="card-cost">${look.handPrice ?? def.cost}WP</span>`
+      card.counters > 0 ? `<span class="card-counters" title="Damage this turn">-${card.counters}</span>` : ''}${
+      inHand ? `<span class="card-price" title="Landscapes to tap">🌿${look.handPrice}</span>` : ''}`
+    : def.type === 'spell' && inHand ? `<span class="card-cost" title="Will-Power">${look.handPrice}WP</span>`
     : '';
 
   return `
@@ -98,8 +107,8 @@ export function mouseHint(card: CardInstance, ps: PlayerGameState): string {
   const isIn = (zone: readonly CardInstance[]) => zone.some(c => c.id === card.id);
   const how = ps.ancient?.id === card.id ? 'Double click: use it.'
     : isIn(ps.hand) ? 'Click it, or drag it onto the board, to play it.'
-    : isIn(ps.ritualZone) ? 'Right click: take it back.'
-    : isIn(ps.battlefield) && CARD_DEFS[card.defId]?.type === 'landscape' ? 'Right click: sacrifice it.'
+    : isIn(ps.ritualZone) ? 'Right click, then Return: take it back.'
+    : isIn(ps.battlefield) && CARD_DEFS[card.defId]?.type === 'landscape' ? 'Right click, then Sacrifice: +1 WP.'
     : '';
   return how && `<span class="tooltip-how">${how}</span>`;
 }
