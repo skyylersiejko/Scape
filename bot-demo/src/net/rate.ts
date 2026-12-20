@@ -67,13 +67,17 @@ export function dayUsedText(kind: RateKind, limits: RateLimits, allowance: Allow
   return `You've used up today's ${NOUNS[kind]} (${limits.perDay}). More from ${timeText(allowance.nextAt, now)}`;
 }
 
-/** A time in the player's own zone: "14:30" today, "18 Dec, 14:30" on another day. */
+/**
+ * A time in the player's own zone: "14:30" today, "18 Dec, 14:30" on another day, "18 Dec 2027, 14:30"
+ * in another year, so that a ban until next December doesn't read like one until this December.
+ */
 export function timeText(ms: number, now: number): string {
-  const at = new Date(ms);
+  const [at, today] = [new Date(ms), new Date(now)];
   const time = { hour: '2-digit', minute: '2-digit' } as const;
-  const text = at.toDateString() === new Date(now).toDateString()
+  const year = at.getFullYear() === today.getFullYear() ? {} : ({ year: 'numeric' } as const);
+  const text = at.toDateString() === today.toDateString()
     ? at.toLocaleTimeString(undefined, time)
-    : at.toLocaleString(undefined, { day: 'numeric', month: 'short', ...time });
+    : at.toLocaleString(undefined, { day: 'numeric', month: 'short', ...year, ...time });
   return text.replaceAll('\u202f', ' '); // browsers put one before PM, and no message may hold it
 }
 

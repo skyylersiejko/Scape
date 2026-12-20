@@ -224,6 +224,78 @@ describe('the tab', () => {
   });
 });
 
+describe('drawn again, every minute and at every change of the list, the tab leaves whoever works in it alone', () => {
+  const openIn = (list: string, row: string) => $(`#${list} > li${row} button[data-act="open"]`)!;
+  const type = (value: string): HTMLInputElement => {
+    const input = $<HTMLInputElement>('#dz-find-mid')!;
+    input.focus();
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    return input;
+  };
+  const MINUTE = 60_000;
+
+  it('who types a match id goes on typing', async () => {
+    await casualDispute();
+    const { ctx } = adminCtx();
+    await mount(disputesTab, ctx);
+    const input = type('-Nma');
+    input.setSelectionRange(2, 2);
+    const here = () => [document.activeElement === input, input.isConnected, input.value, input.selectionStart];
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(text('#dz-open-list')).toContain('waiting 11 min'); // drawn again
+    expect(here()).toEqual([true, true, '-Nma', 2]);
+    await rankedCheat(); // a dispute comes in, and then who waits for a ruling
+    await until('who waits', () => $('#dz-waiting-list') !== null);
+    expect(text('#dz-summary')).toBe(DZ_TEXT.summary(2, 2));
+    expect(here()).toEqual([true, true, '-Nma', 2]);
+  });
+
+  it('"Open the replay" keeps the focus, in both lists, and takes it along when somebody reviews the dispute', async () => {
+    const { honest } = await rankedCheat();
+    await casualDispute();
+    const { ctx } = adminCtx();
+    await mount(disputesTab, ctx);
+    await until('who waits', () => $('#dz-waiting-list') !== null);
+    const scrolled = vi.spyOn(HTMLElement.prototype, 'focus');
+
+    openIn('dz-waiting-list', `[data-uid="${A}"]`).focus();
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(text('#dz-open-list')).toContain('waiting 11 min');
+    expect(document.activeElement).toBe(openIn('dz-waiting-list', `[data-uid="${A}"]`));
+    expect(scrolled).toHaveBeenLastCalledWith({ preventScroll: true }); // who has scrolled on is not taken back
+
+    const casual = `[data-key="${CASUAL}_${B}"]`;
+    openIn('dz-open-list', casual).focus();
+    server.put({ [`mod/disputes/${CASUAL}_${A}`]: { m: CASUAL, u: A, k: 'casual', why: 'illegal', seq: 4, at: NOON - 500_000 } });
+    await settle(1_000);
+    expect(text('#dz-summary')).toBe(DZ_TEXT.summary(3, 3));
+    expect(document.activeElement).toBe(openIn('dz-open-list', casual));
+    server.put({ [`mod/disputes/${CASUAL}_${B}/rv`]: { r: 'rejected', by: 'adm2', at: NOON, log: '-Nlog' } });
+    await settle(1_000);
+    expect(document.activeElement).toBe(openIn('dz-done-list', casual));
+    expect($(`#dz-open-list > li[data-key="${MID}_${honest}"]`)).not.toBeNull();
+  });
+
+  it('what was typed is still there after a replay, and after the role was gone', async () => {
+    await casualDispute();
+    const { ctx } = adminCtx();
+    await mount(disputesTab, ctx);
+    type('-Nma');
+    await openRow(`${CASUAL}_${B}`);
+    expect($('#dz-find')).toBeNull();
+    press('#btn-dz-back');
+    expect($<HTMLInputElement>('#dz-find-mid')!.value).toBe('-Nma');
+    server.put({ 'admins/adm1': null });
+    await until('the tab closes', () => text('#disputes') === TAB_TEXT.goneAdmin);
+    server.put({ 'admins/adm1': true });
+    await until('the list again', () => $('#dz-open-list') !== null);
+    expect($<HTMLInputElement>('#dz-find-mid')!.value).toBe('-Nma');
+    expect([...document.querySelectorAll('#disputes h2, #disputes h3')].map((h) => h.textContent)).toEqual(
+      [DZ_TEXT.title, DZ_TEXT.waiting, `${DZ_TEXT.open} (1)`, `${DZ_TEXT.done} (0)`, DZ_TEXT.often, DZ_TEXT.find]);
+  });
+});
+
 describe('the replay of a ranked cheat', () => {
   it('puts the verdict on top: the move that failed, who wrote it, whose account it supports', async () => {
     const { cheater, honest } = await rankedCheat();

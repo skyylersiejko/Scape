@@ -7,7 +7,8 @@
 // query can't produce one, so nothing here makes one up.
 //
 // The staff part reads one player at a time, and only when a row is opened: at most
-// HISTORY_QUERY_MAX games, and the games count of each opponent of a win.
+// HISTORY_QUERY_MAX games, and the games count of each opponent of a win. Only the list of the
+// ranked bans that run is followed while it is open, as every staff list (mod.ts).
 
 import type { OnlineContext } from '../main';
 import { configOf } from './config';
@@ -25,7 +26,8 @@ import {
 } from './contract';
 import type { Uid } from '../game/actions/types';
 import type { FirebaseClient } from './firebase';
-import { MODLOG_ROOT, NOTE_MAX_LEN, SANCTION_FOREVER, rankedBanPath, rbanUpdate, unrbanUpdate } from './social-contract';
+import type { ListSource } from './mod';
+import { MODLOG_ROOT, NOTE_MAX_LEN, RANKED_BANS_ROOT, SANCTION_FOREVER, rankedBanPath, rbanUpdate, unrbanUpdate } from './social-contract';
 
 /** Rows of one read: the most the rules allow. */
 export const BOARD_SIZE = LB_QUERY_MAX;
@@ -297,22 +299,52 @@ export function farmingSigns(games: readonly Game[], played: ReadonlyMap<Uid, nu
 export interface RankedBan {
   /** When it ends; SANCTION_FOREVER for good. A lifted ban ends at the moment it was lifted. */
   readonly until: number;
-  readonly why: string;
-  readonly at: number;
+  /** null for none, as `at`: the console can write a ban with nothing but its end. */
+  readonly why: string | null;
+  readonly at: number | null;
+}
+
+/** A row of mod/rb. A ban counts by its end alone, for the rules too; a row without one is no ban. */
+function banOf(row: unknown): RankedBan | null {
+  const [until, why, at] = [field(row, 'until'), field(row, 'why'), field(row, 'at')];
+  return typeof until === 'number' ? { until, why: typeof why === 'string' ? why : null, at: typeof at === 'number' ? at : null } : null;
 }
 
 /** The player's ranked ban, running or over; null when there was never one. Staff only. Rejects as get() does. */
 export async function readRankedBan(client: FirebaseClient, uid: Uid): Promise<RankedBan | null> {
   const { get, ref } = client.sdk.database;
-  const row: unknown = (await within(get(ref(client.db, rankedBanPath(uid))), READ_TIMEOUT_MS, 'the ban')).val();
-  const [until, why, at] = [field(row, 'until'), field(row, 'why'), field(row, 'at')];
-  return typeof until === 'number' && typeof why === 'string' && typeof at === 'number' ? { until, why, at } : null;
+  return banOf((await within(get(ref(client.db, rankedBanPath(uid))), READ_TIMEOUT_MS, 'the ban')).val());
 }
 
 /** The ban keeps the player out of ranked now: it ends after `now`. */
 export function banRuns(ban: Pick<RankedBan, 'until'> | null, now: number): boolean {
   return ban !== null && ban.until > now;
 }
+
+export interface PlayerBan extends RankedBan {
+  readonly uid: Uid;
+}
+
+/** The bans of a query's val() that run at `now`, the newest first. */
+export function bansOf(raw: unknown, now: number): PlayerBan[] {
+  if (raw === null || typeof raw !== 'object') return [];
+  const out: PlayerBan[] = [];
+  for (const [uid, row] of Object.entries(raw)) {
+    const ban = banOf(row);
+    if (ban !== null && banRuns(ban, now)) out.push({ uid, ...ban });
+  }
+  return out.sort((x, y) => (y.at ?? 0) - (x.at ?? 0) || byUid(x.uid, y.uid));
+}
+
+/**
+ * The bans that run, as MUTES_LIST of mod.ts: by `until`, from the server's now on (SOCIAL.md §6.7).
+ * The rules let moderators read them too, but only an admin can lift one.
+ */
+export const BANS_LIST: ListSource<PlayerBan> = {
+  minRole: 'admin',
+  query: ({ orderByChild, query, ref, startAt }, { client, serverNow }) => query(ref(client.db, RANKED_BANS_ROOT), orderByChild('until'), startAt(serverNow())),
+  rows: (raw, { serverNow }) => bansOf(raw, serverNow()),
+};
 
 export type StaffContext = Pick<OnlineContext, 'client' | 'uid' | 'presence' | 'serverNow'>;
 export type StaffResult = { readonly ok: true } | { readonly ok: false; readonly text: string };

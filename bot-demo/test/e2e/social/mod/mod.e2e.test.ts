@@ -271,7 +271,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`moderation in the browser
       await choose(page, 'mod-mute-length', 'd7');
       await page.fill('#mod-mute-why', 'selling gold');
       await press(page, '#btn-mod-mute-dialog-go');
-      await until('the notice', () => text(page, '#friends-notice'), (now) => /^Bob is muted until \w{3} \d{1,2}, \d{2}:\d{2}\s[AP]M\.$/.test(now)); // 7 days: another day
+      await until('the notice', () => text(page, '#friends-notice'), (now) => /^Bob is muted until \w{3} \d{1,2},( \d{4},)? \d{2}:\d{2}\s[AP]M\.$/.test(now)); // 7 days: another day, at the end of December another year
 
       await page.evaluate(() => { location.hash = '#/admin'; });
       await openTab(page, 'mod-switches');

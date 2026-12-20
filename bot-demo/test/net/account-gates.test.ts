@@ -13,6 +13,7 @@ import {
 } from '../../src/net/account';
 import { CLOSED_CONFIG, readConfig } from '../../src/net/config';
 import { DAY_MS, utcDay } from '../../src/net/contract';
+import { timeText } from '../../src/net/rate';
 import { SANCTION_FOREVER } from '../../src/net/social-contract';
 import { FakeWorld } from './account-fakes';
 
@@ -125,6 +126,16 @@ describe('firstMissing', () => {
     expect(what('ranked', { ban: { until: NOW, why: '' } })).toBeNull();
   });
 
+  it('a ban or a mute with nothing but its end, as the console can write one, is said without a reason', () => {
+    const text = (feature: Feature, change: Partial<GateFacts>) => firstMissing(feature, facts(change))?.text;
+    const end = timeText(NOW + HOUR, NOW);
+    expect(text('ranked', { ban: { until: NOW + HOUR } })).toBe(`You can't play ranked until ${end}`);
+    expect(text('ranked', { ban: { until: SANCTION_FOREVER } })).toBe("You can't play ranked any more");
+    expect(text('chat', { mute: { mu: NOW + HOUR } })).toBe(`You're muted until ${end}`);
+    expect(text('dm', { mute: { mu: SANCTION_FOREVER } })).toBe("You're muted permanently");
+    expect([what('ranked', { ban: { until: NOW } }), what('chat', { mute: { mu: NOW } })]).toEqual([null, null]);
+  });
+
   it('the day\'s limit counts applied games of this UTC day only', () => {
     expect(what('ranked', { rating: { dd: utcDay(NOW), dn: 19 } })).toBeNull();
     expect(what('ranked', { rating: { dd: utcDay(NOW), dn: 20 } })).toBe('limit');
@@ -142,7 +153,7 @@ describe('firstMissing', () => {
   it('says it in the player\'s words', () => {
     const text = (feature: Feature, change: Partial<GateFacts>) => firstMissing(feature, facts(change))?.text;
     const at = (ms: number, options: Intl.DateTimeFormatOptions = {}) =>
-      new Date(ms).toLocaleString(undefined, { hour: '2-digit', minute: '2-digit', ...options });
+      new Date(ms).toLocaleString(undefined, { hour: '2-digit', minute: '2-digit', ...options }).replaceAll('\u202f', ' ');
     expect(text('ranked', { account: guest })).toBe('Create an account to play ranked');
     expect(text('ranked', { account: { ...guest, signedOut: true } })).toBe('Sign in again to play ranked');
     expect(text('chat', { account: noName })).toBe('Choose a username to chat');
@@ -155,6 +166,9 @@ describe('firstMissing', () => {
       .toBe(`You're muted until ${at(NOW + 7 * DAY_MS, { day: 'numeric', month: 'short' })}`);
     expect(text('chat', { mute: { mu: SANCTION_FOREVER, why: 'spam' } })).toBe("You're muted permanently (spam)");
     expect(text('ranked', { ban: { until: SANCTION_FOREVER, why: 'cheating' } })).toBe("You can't play ranked any more (cheating)");
+    const in2028 = Date.UTC(2028, 2, 1, 12);
+    expect(text('ranked', { ban: { until: in2028, why: 'farming' } }))
+      .toBe(`You can't play ranked until ${at(in2028, { day: 'numeric', month: 'short', year: 'numeric' })} (farming)`);
     expect(text('ranked', { disputes: { n: 3 } })).toBe('Ranked is paused while 3 of your games are being reviewed');
     expect(text('ranked', { pending: '-NabcdefghijklmnopqZ' })).toBe('Your last ranked match is still being settled');
     expect(text('ranked', { rating: { dd: utcDay(NOW), dn: 20 } }))
@@ -211,6 +225,17 @@ describe('watchMissing', () => {
     world.put({ 'mod/s/u1': { mu: SANCTION_FOREVER, why: 'spam', at: NOW, log: 'y' } });
     expect(seen.at(-1)).toBeNull();
     expect(world.listenerCount('mod/s/u1')).toBe(0);
+  });
+
+  it('hears of a ban that the owner sets in the console while the page is open, and of its end', async () => {
+    const world = new FakeWorld({ uid: 'u1', email: 'fox@test.invalid', verified: true });
+    world.put({ config: RAW_CONFIG, ...FOX, 'em/fox@test,invalid': 'u1' });
+    const { seen } = await watch(world, 'ranked');
+    expect(seen.at(-1)).toBeNull();
+    world.put({ 'mod/rb/u1/until': NOW + HOUR });
+    expect(seen.at(-1)).toBe('ban');
+    await vi.advanceTimersByTimeAsync(HOUR + 15_000);
+    expect(seen.at(-1)).toBeNull();
   });
 
   it('a row that cannot be read stands in nobody\'s way: the rules have the last word', async () => {

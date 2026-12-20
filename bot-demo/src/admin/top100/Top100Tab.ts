@@ -2,7 +2,8 @@
 // row at a time that an admin opens, what could show farming (PLAN §6.2, ranked draft §8): the
 // player's last 50 ranked games with the plan's two warnings, and the ranked ban of SOCIAL.md §4.8
 // (until a date with a reason, or lifted again; each with its mod/log entry). The games of a row are
-// read when it is opened, never those of all 100.
+// read when it is opened, never those of all 100. Above the board stand the bans that run
+// (RankedBans.ts), also those of players who have no row in it.
 //
 // The role can be taken away while the tab is open, and staff reads then go silent without an
 // error (SOCIAL.md §6.3). So the tab listens to admins/{me} and closes as soon as that is no longer
@@ -34,23 +35,14 @@ import { timeText } from '../../net/rate';
 import { NOTE_MAX_LEN, SANCTION_FOREVER, adminPath } from '../../net/social-contract';
 import type { MountedItem } from '../../screens/match/chrome';
 import { el } from '../../ui/dom';
-import { EMPTY_TEXT, displayText, sendableText } from '../../ui/sanitize';
+import { displayText, sendableText } from '../../ui/sanitize';
 import { titleOf } from '../../ui/titles';
 import type { AdminTab, AdminTabContext } from '../registry';
+import { shownReason } from '../tabs/ReportsTab';
+import { BANS_TEXT, mountRankedBans } from './RankedBans';
 
 /** A new ban lasts this long unless the admin picks another end. */
 export const DEFAULT_BAN_MS = 7 * 86_400_000;
-
-/**
- * timeText() of net/rate.ts with the year when it isn't the current one: a ban until next December
- * must not read like one until this December, nor a game of last year like one of this year. The
- * chats keep timeText(), which never needs a year.
- */
-export function whenText(ms: number, now: number): string {
-  if (new Date(ms).getFullYear() === new Date(now).getFullYear()) return timeText(ms, now);
-  const text = new Date(ms).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-  return text.replaceAll('\u202f', ' '); // as timeText(): browsers put one before PM
-}
 
 /** How each way a game can end reads in the list of games. */
 export const HOW: Readonly<Record<HistoryWhy, string>> = {
@@ -88,19 +80,10 @@ export const T100_TEXT = {
   self: "You can't ban yourself from ranked.",
   boardStays: 'A ban keeps the player out of ranked. Their row stays on the board: no client can delete it, only the console.',
   banned: 'Banned from ranked.',
-  lifted: 'The ban is lifted.',
+  lifted: BANS_TEXT.lifted,
 } as const;
 
 const minus = (n: number): string => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
-
-/**
- * A ban's stored reason as it may be shown: through displayText(), as every stored text (SOCIAL.md
- * §6.5), since the rules take any string there. '' when nothing is left to see.
- */
-export function shownReason(why: string): string {
-  const shown = displayText(why).trim();
-  return shown === EMPTY_TEXT ? '' : shown;
-}
 
 /** A datetime-local value for `ms`, in the admin's own zone. */
 export function localInput(ms: number): string {
@@ -121,6 +104,8 @@ export function fromLocalInput(value: string): number {
 class Top100View {
   readonly root = el('section', { class: 't100', attrs: { id: 't100', 'aria-labelledby': 't100-title' } });
   private readonly board: Leaderboard;
+  /** The bans that run. Kept while a row is open, so that the way back reads nothing; null without the role. */
+  private bans: MountedItem | null;
   private admin = true;
   private disposed = false;
   /** Bumped by every new view: answers for an older one are dropped. */
@@ -131,6 +116,7 @@ class Top100View {
   constructor(private readonly ctx: AdminTabContext) {
     this.board = leaderboardOf(ctx.client);
     const { onValue, ref } = ctx.client.sdk.database;
+    this.bans = mountRankedBans(ctx);
     this.showList();
     this.offRole = onValue(ref(ctx.client.db, adminPath(ctx.uid)), (snap) => this.setAdmin(snap.val() === true), () => this.setAdmin(false));
   }
@@ -140,15 +126,20 @@ class Top100View {
     this.view += 1;
     this.clearTimer();
     this.offRole();
+    this.bans?.dispose();
   }
 
   private setAdmin(admin: boolean): void {
     if (this.disposed || admin === this.admin) return;
     this.admin = admin;
-    if (admin) this.showList();
-    else {
+    if (admin) {
+      this.bans = mountRankedBans(this.ctx);
+      this.showList();
+    } else {
       this.view += 1;
       this.clearTimer();
+      this.bans?.dispose();
+      this.bans = null;
       this.root.replaceChildren(el('p', { class: 't100-status', attrs: { id: 't100-status', role: 'status' } }, T100_TEXT.notAdmin));
     }
   }
@@ -169,6 +160,7 @@ class Top100View {
     const refresh = el('button', { attrs: { id: 'btn-t100-refresh', type: 'button', hidden: true }, on: { click: () => this.showList() } }, 'Refresh');
     const list = el('div', { class: 't100-list', attrs: { id: 't100-list' } });
     this.root.replaceChildren(
+      ...(this.bans?.el ? [this.bans.el] : []),
       el('div', { class: 't100-head' }, el('h2', { attrs: { id: 't100-title' } }, 'Top 100'), asOf, refresh),
       el('p', { class: 't100-intro' }, T100_TEXT.intro),
       status,
@@ -294,7 +286,7 @@ class Top100View {
       el('tbody', null, games.map((game) => {
         const count = played.get(game.opponent);
         return el('tr', { class: game.won ? 't100-won' : 't100-lost', attrs: { 'data-mid': game.mid } },
-          el('td', { class: 't100-when' }, whenText(game.at, now)),
+          el('td', { class: 't100-when' }, timeText(game.at, now)),
           el('td', { class: 't100-player' }, el('bdi', null, displayText(game.name)), count === undefined ? null : el('span', { class: 't100-dim' }, ` (${count})`)),
           el('td', null, game.won ? 'Won' : 'Lost'),
           el('td', { class: 't100-num' }, minus(game.change)),
@@ -325,8 +317,8 @@ class Top100View {
     const runs = banRuns(ban, now);
     const reason = ban === null ? '' : shownReason(ban.why);
     const state = ban === null ? T100_TEXT.notBanned
-      : runs ? (ban.until >= SANCTION_FOREVER ? T100_TEXT.bannedForGood(reason) : T100_TEXT.bannedUntil(whenText(ban.until, Date.now()), reason))
-      : T100_TEXT.banEnded(whenText(ban.until, Date.now()), reason);
+      : runs ? (ban.until >= SANCTION_FOREVER ? T100_TEXT.bannedForGood(reason) : T100_TEXT.bannedUntil(timeText(ban.until, Date.now()), reason))
+      : T100_TEXT.banEnded(timeText(ban.until, Date.now()), reason);
     const result = el('p', { class: 't100-result', attrs: { id: 't100-ban-result', role: 'status' } }, said);
     const why = el('input', {
       class: 't100-input',

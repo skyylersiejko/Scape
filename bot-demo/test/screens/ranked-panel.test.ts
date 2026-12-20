@@ -9,6 +9,7 @@ import { accountOf } from '../../src/net/account';
 import { readConfig } from '../../src/net/config';
 import { RANK_TITLES, utcDay, type MatchMode } from '../../src/net/contract';
 import type { MatchmakingState } from '../../src/net/matchmaking';
+import { timeText } from '../../src/net/rate';
 import { LobbyScreen } from '../../src/screens/LobbyScreen';
 import * as panelItems from '../../src/screens/lobby/panel-items';
 import { rankedPanel, stakesOf, stakesText, streakText } from '../../src/screens/lobby/RankedPanel';
@@ -108,7 +109,8 @@ describe('the button names the first thing that is missing', () => {
     ['ranked is switched off', { 'config/flags/ranked': false }, 'Ranked is unavailable right now'],
     ['a part of /config is missing', { 'config/limits/rankedPerDay': null }, 'Ranked is unavailable right now'],
     ['a ban', { 'mod/rb/me1': { until: NOW + HOUR, why: 'cheating', at: 1, log: 'x' } },
-      `You can't play ranked until ${new Date(NOW + HOUR).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })} (cheating)`],
+      `You can't play ranked until ${timeText(NOW + HOUR, NOW)} (cheating)`],
+    ['a ban that the owner set in the console, without a reason', { 'mod/rb/me1': { until: NOW + HOUR } }, `You can't play ranked until ${timeText(NOW + HOUR, NOW)}`],
     ['games under review', { 'rk/dz/me1': { n: 3, m: MID } }, 'Ranked is paused while 3 of your games are being reviewed'],
     ['a result that is not settled', { 'rk/pend/me1': MID }, 'Your last ranked match is still being settled'],
   ])('that only time or somebody else can change: %s', async (_, rows, expected) => {
@@ -120,7 +122,7 @@ describe('the button names the first thing that is missing', () => {
 
   it("the day's limit, with the time it ends in the player's own zone", async () => {
     await lobby(undefined, { ...FOX, 'ratings/me1': rating(1250, 30, { dd: utcDay(NOW), dn: 20 }) });
-    const reset = new Date((utcDay(NOW) + 1) * 86_400_000).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    const reset = timeText((utcDay(NOW) + 1) * 86_400_000, NOW);
     expect(says()[0]).toBe(`You've played today's 20 ranked games. More from ${reset} (disabled)`);
   });
 

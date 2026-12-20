@@ -45,6 +45,7 @@ import {
 import type { FirebaseClient } from './firebase';
 import { isPermissionDenied, type Matchmaker } from './matchmaking';
 import { ownPresence } from './presence';
+import { timeText } from './rate';
 import { NO_SKIN, keepSkin, keptSkin } from './skins';
 import {
   SANCTION_FOREVER,
@@ -123,9 +124,12 @@ export interface GateFacts {
   readonly config?: ClientConfig;
   /** serverNow() */
   readonly now: number;
-  /** mod/s/{me}, mod/rb/{me}, rk/dz/{me}, rk/pend/{me} and ratings/{me}. */
-  readonly mute?: Pick<MuteValue, 'mu' | 'why'> | null;
-  readonly ban?: Pick<RankedBanValue, 'until' | 'why'> | null;
+  /**
+   * mod/s/{me}, mod/rb/{me}, rk/dz/{me}, rk/pend/{me} and ratings/{me}. A mute and a ban count by
+   * their end alone, for the rules too: one that was written in the console can be without a reason.
+   */
+  readonly mute?: Pick<MuteValue, 'mu'> & Partial<Pick<MuteValue, 'why'>> | null;
+  readonly ban?: Pick<RankedBanValue, 'until'> & Partial<Pick<RankedBanValue, 'why'>> | null;
   readonly disputes?: Pick<DzRow, 'n'> | null;
   readonly pending?: MatchId | null;
   readonly rating?: Pick<RatingRow, 'dd' | 'dn'> | null;
@@ -203,11 +207,11 @@ const CHECKS: Readonly<Record<Need, (facts: GateFacts, to: string) => Missing | 
   ban: ({ ban, now }, to) =>
     ban === undefined ? LOADING
       : ban === null || ban.until <= now ? null
-        : { what: 'ban', text: `You can't ${to} ${ban.until >= SANCTION_FOREVER ? 'any more' : `until ${clock(ban.until, now)}`}${reason(ban.why)}`, route: null },
+        : { what: 'ban', text: `You can't ${to} ${ban.until >= SANCTION_FOREVER ? 'any more' : `until ${timeText(ban.until, now)}`}${reason(ban.why)}`, route: null },
   mute: ({ mute, now }) =>
     mute === undefined ? LOADING
       : mute === null || mute.mu <= now ? null
-        : { what: 'mute', text: `You're muted ${mute.mu >= SANCTION_FOREVER ? 'permanently' : `until ${clock(mute.mu, now)}`}${reason(mute.why)}`, route: null },
+        : { what: 'mute', text: `You're muted ${mute.mu >= SANCTION_FOREVER ? 'permanently' : `until ${timeText(mute.mu, now)}`}${reason(mute.why)}`, route: null },
   disputes: ({ disputes, config }) => {
     if (disputes === undefined) return LOADING;
     const n = disputes?.n ?? 0;
@@ -223,7 +227,7 @@ const CHECKS: Readonly<Record<Need, (facts: GateFacts, to: string) => Missing | 
     const perDay = config?.limits.rankedPerDay ?? 0;
     if (rating === null || rating.dd !== utcDay(now) || rating.dn < perDay) return null;
     const reset = (utcDay(now) + 1) * DAY_MS;
-    return { what: 'limit', text: `You've played today's ${perDay} ranked games. More from ${clock(reset, now)}`, route: null };
+    return { what: 'limit', text: `You've played today's ${perDay} ranked games. More from ${timeText(reset, now)}`, route: null };
   },
 };
 
@@ -294,7 +298,7 @@ export function watchMissing(
   const update = () => {
     followRows();
     const missing = firstMissing(feature, {
-      ...(rows as Partial<GateFacts>), // the rules keep the shape of these rows
+      ...(rows as Partial<GateFacts>), // the rules keep their shape; what the console writes may lack a reason
       account: account.state,
       config: config.settled ? config.value : undefined,
       now: serverNow(),
@@ -318,19 +322,10 @@ export function watchMissing(
  * so it is shown as every other stored text is (SOCIAL.md §6.5): through displayText(), which takes
  * out what could turn the sentence around. A reason with nothing left to see is no reason.
  */
-const reason = (why: string): string => {
-  const shown = displayText(why).trim();
+const reason = (why: string | undefined): string => {
+  const shown = typeof why === 'string' ? displayText(why).trim() : EMPTY_TEXT;
   return shown === EMPTY_TEXT ? '' : ` (${shown})`;
 };
-
-/** A time in the player's own zone: "14:30" today, "18 Dec, 14:30" on another day. */
-function clock(ms: number, now: number): string {
-  const at = new Date(ms);
-  const time = { hour: '2-digit', minute: '2-digit' } as const;
-  return at.toDateString() === new Date(now).toDateString()
-    ? at.toLocaleTimeString(undefined, time)
-    : at.toLocaleString(undefined, { day: 'numeric', month: 'short', ...time });
-}
 
 // ── What can go wrong ─────────────────────────────────────────────────────────
 

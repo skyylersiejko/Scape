@@ -2,12 +2,13 @@
 // first, each with what the reporter saw and wrote. From an open report staff mute the reported
 // player, delete the reported lobby message, and close the report as acted on or dismissed.
 //
-// Also the frame of every staff list tab (Mutes and Log use it too): a staff list is a query
-// that the server ends without a word when the role goes (VERDICT-P1 B4), so the tab follows the
-// role through StaffList (net/mod.ts) and closes, with a sentence, when the role no longer allows
-// it. The rules decide what is allowed; the role only chooses what is offered. A list that is read
-// a page at a time (Reports) has "Load older" beside its summary, and until it has been read to
-// its end the summary says how many rows it speaks of: "0 open among the newest 100".
+// Also the frame of every staff list (Mutes, Log and the Top 100 tab's ranked bans use it too): a
+// staff list is a query that the server ends without a word when the role goes (VERDICT-P1 B4), so
+// the tab follows the role through StaffList (net/mod.ts) and closes, with a sentence, when the role
+// no longer allows it. The rules decide what is allowed; the role only chooses what is offered. A
+// list that is read a page at a time (Reports, Log) has "Load older" beside its summary, and until
+// it has been read to its end the summary says how many rows it speaks of: "0 open among the newest
+// 100".
 //
 // Every quote, note and name here was written by a player: text only, names inside <bdi>.
 
@@ -26,12 +27,12 @@ import {
   type Report,
 } from '../../net/mod';
 import { timeText } from '../../net/rate';
-import type { ReportKind, ReportResult } from '../../net/social-contract';
+import { SANCTION_FOREVER, type ReportKind, type ReportResult } from '../../net/social-contract';
 import type { MountedItem } from '../../screens/match/chrome';
 import { closeDialogs, openDeleteDialog, openMuteDialog } from '../../ui/ReportDialog';
 import { el, type Child } from '../../ui/dom';
 import { showNotice } from '../../ui/friend-actions';
-import { displayText } from '../../ui/sanitize';
+import { EMPTY_TEXT, displayText } from '../../ui/sanitize';
 import type { AdminTab, AdminTabContext, StaffRole } from '../registry';
 
 /** The sentences that every staff list tab shares. */
@@ -44,6 +45,8 @@ export const TAB_TEXT = {
   noName: 'a player without a name',
   older: 'Load older',
   olderFailed: "Couldn't load older ones. Try again",
+  since: ', since ',
+  reason: 'Reason: ',
 } as const;
 
 /** The words of a list's "Load older" button: empty when there is nothing to load. */
@@ -107,9 +110,34 @@ export function rowButton(label: string, act: string, run: () => void, kind?: 'b
 /** A stored text as staff read it: a quote, as text, in its own direction. */
 export const quoteNode = (text: string): HTMLElement => el('blockquote', { class: 'mod-quote', attrs: { dir: 'auto' } }, displayText(text));
 
-/** "12:30", or "18 Dec, 12:30" on another day, in a <time>. */
+/**
+ * A sanction's stored reason as it may be shown: through displayText(), as every stored text (SOCIAL.md
+ * §6.5), since the rules take any string there. '' when there is none, or nothing left to see in it.
+ */
+export function shownReason(why: string | null): string {
+  const shown = why === null ? EMPTY_TEXT : displayText(why).trim();
+  return shown === EMPTY_TEXT ? '' : shown;
+}
+
+/** A time as timeText() writes it, in a <time>. */
 export const timeNode = (ms: number, now: number): HTMLElement =>
   el('time', { class: 'mod-time', attrs: { datetime: new Date(ms).toISOString() } }, timeText(ms, now));
+
+/** What a mute or a ranked ban says in its row: `until` as given, since when and why. One from the console may have neither. */
+export function sanctionLines(until: string, { at, why }: { readonly at: number | null; readonly why: string | null }, now: number): Child[] {
+  const reason = shownReason(why);
+  return [
+    el('p', { class: 'mod-row-head' }, until, at !== null && [TAB_TEXT.since, timeNode(at, now)]),
+    reason !== '' && el('p', { class: 'mod-note', attrs: { dir: 'auto' } }, TAB_TEXT.reason, reason),
+  ];
+}
+
+/** For ListTab.visible(): the mutes or bans that still run, and when the first of them ends. */
+export function runningOf<T>(rows: readonly T[], endOf: (row: T) => number, now: number): { readonly rows: readonly T[]; readonly againInMs: number | null } {
+  const running = rows.filter((row) => endOf(row) > now);
+  const next = Math.min(...running.map(endOf).filter((end) => end < SANCTION_FOREVER));
+  return { rows: running, againInMs: Number.isFinite(next) ? next - now + 1 : null };
+}
 
 export interface ListTab<T> {
   /** The tab's section, its title and parts: `${id}-title`, `${id}-status`, `${id}-list`, `btn-${id}-retry`. */

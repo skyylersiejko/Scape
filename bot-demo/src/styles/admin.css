@@ -1,7 +1,7 @@
 /* Moderation (net/mod.ts): the dialogs of ui/ReportDialog.ts, wherever players are (a report, a
-   mute, lifting a mute, deleting a lobby message), the "Report" button after a match, and the
-   staff screen's tabs Reports, Mutes, Log, News and Switches (admin/tabs/). Every class starts with
-   .mod-, so no other screen changes. */
+   mute, lifting a mute, deleting a lobby message), the "Report" button after a match, the staff
+   screen's tabs Reports, Mutes, Log, News and Switches (admin/tabs/), and the ranked bans of its
+   Top 100 tab. Every class starts with .mod-, so no other screen changes. */
 
 .mod-dialog-layer [hidden], .mod-tab [hidden], .mod-report-opponent[hidden] { display: none !important; }
 
@@ -107,6 +107,8 @@
 /* Empty, the status lines take no room; they stay in the page, or a screen reader would not announce them. */
 .mod-tab-status:empty { margin-top: -12px; }
 .mod-tab > button { align-self: flex-start; }
+/* The ranked bans, above the board of the Top 100 tab. */
+.t100 > .mod-tab { padding-bottom: 14px; border-bottom: 1px solid var(--border); }
 
 .mod-list { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
 .mod-row {

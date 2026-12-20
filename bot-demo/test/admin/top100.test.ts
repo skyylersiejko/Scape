@@ -4,6 +4,7 @@
 // the ranked ban and its lifting, and that the tab closes when the admin role is taken away. The
 // real rules (a ban as admin, refused for a mod) are in test/net/leaderboard.emulator.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BANS_TEXT } from '../../src/admin/top100/RankedBans';
 import { DEFAULT_BAN_MS, HOW, T100_TEXT, fromLocalInput, localInput, top100Tab } from '../../src/admin/top100/Top100Tab';
 import { tabsFor, type AdminTabContext } from '../../src/admin/registry';
 import * as tabItems from '../../src/admin/tab-items';
@@ -348,6 +349,18 @@ describe('the ranked ban', () => {
     expect([$(root, '#btn-t100-lift') !== null, $(root, '#btn-t100-ban')]).toEqual([true, null]);
   });
 
+  it('a ban that the owner set in the console, with nothing but its end, is shown and can be lifted', async () => {
+    server.put({ 'mod/rb/ann': { until: NOON + 86_400_000 } });
+    const { root } = await opened();
+    expect(text(root, '#t100-ban-state')).toBe(`Banned from ranked until ${timeText(NOON + 86_400_000, Date.now())}.`);
+    expect($(root, '#btn-t100-ban')).toBeNull();
+    $(root, '#btn-t100-lift')!.click();
+    await settle();
+    const lifted = server.value('mod/rb/ann');
+    expect(lifted.until).toBe(lifted.at);
+    expect(text(root, '#t100-ban-result')).toBe(T100_TEXT.lifted);
+  });
+
   // Review social, S3: the rules take any string as a ban's reason, so it is shown through displayText().
   it.each([
     ['for good, an override (U+202E) at its start', { until: SANCTION_FOREVER, why: '‮farming with alts' }, () => T100_TEXT.bannedForGood('farming with alts')],
@@ -360,6 +373,157 @@ describe('the ranked ban', () => {
     const { root } = await opened();
     expect(text(root, '#t100-ban-state')).toBe(expected());
     expect(text(root, '#t100-ban-state')).not.toMatch(/[​-‏‪-‮⁦-⁩]/);
+  });
+});
+
+describe('the list of ranked bans, above the board', () => {
+  const HOUR = 3_600_000;
+  const ban = (uid: string, until: number, more: object = {}) => ({ [`mod/rb/${uid}`]: { until, why: 'farming', at: NOON - HOUR, log: '-Nlog000000000000999', ...more } });
+  const named = (uid: string, n: string) => ({ [`profiles/${uid}/n`]: n });
+  const bans = (root: ParentNode) => [...root.querySelectorAll<HTMLElement>('#t100-bans-list > li')];
+  const uids = (root: ParentNode) => bans(root).map((row) => row.dataset.uid);
+  const lines = (row: HTMLElement) => [...row.querySelectorAll(':scope > p')].map((p) => p.textContent).filter((line) => line !== '');
+  const field = (row: HTMLElement) => row.querySelector<HTMLInputElement>('input')!;
+  const shown = (node: HTMLElement | null) => node !== null && node.closest('[hidden]') === null;
+  const press = (row: HTMLElement, label: string) => [...row.querySelectorAll('button')].find((button) => button.textContent === label && shown(button))!.click();
+  const submit = (row: HTMLElement) => row.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  const notice = () => document.querySelector<HTMLElement>('#friends-notice:not([hidden])')?.textContent ?? null;
+
+  it('who is banned now, also players who are not on the board, each with the end and the reason', async () => {
+    board(['ann', 1810]);
+    server.put({ ...named('fox', 'Fox'), ...named('eve', 'Eve'), ...ban('fox', NOON + HOUR), ...ban('gus', NOON - HOUR), 'mod/rb/eve': { until: SANCTION_FOREVER } });
+    const root = await mount(admin().ctx);
+    const sure = server.now();
+    expect(bans(root).map(lines)).toEqual([
+      ['Fox fox', `Banned from ranked until ${timeText(NOON + HOUR, sure)}, since ${timeText(NOON - HOUR, sure)}`, 'Reason: farming'],
+      ['Eve eve', 'Banned from ranked for good'],
+    ]);
+    expect([text(root, '#t100-bans-title'), text(root, '#t100-bans-summary'), text(root, '#t100-bans-status')]).toEqual(['Ranked bans', '2 running', '']);
+    expect($(root, '#t100-bans')!.compareDocumentPosition($(root, '.t100-table')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('nobody is banned: it says so', async () => {
+    board(['ann', 1810]);
+    const root = await mount(admin().ctx);
+    expect([text(root, '#t100-bans-status'), bans(root)]).toEqual([BANS_TEXT.empty, []]);
+  });
+
+  it('Lift asks for a reason in the row, writes it with the log entry, and the row leaves the list', async () => {
+    server.put(ban('fox', NOON + HOUR));
+    const root = await mount(admin().ctx);
+    const [row] = bans(root);
+    expect(shown(field(row))).toBe(false);
+    press(row, 'Lift');
+    expect([shown(field(row)), document.activeElement === field(row)]).toEqual([true, true]);
+    field(row).value = ' wrong player ';
+    submit(row);
+    await settle();
+    const lifted = server.value('mod/rb/fox');
+    expect(lifted).toMatchObject({ until: lifted.at, why: 'wrong player' });
+    expect(server.value(`mod/log/${lifted.log}`)).toEqual({ by: ME, act: 'rban', tgt: 'fox', until: lifted.at, why: 'wrong player', at: lifted.at });
+    expect([notice(), uids(root), text(root, '#t100-bans-status')]).toEqual([BANS_TEXT.lifted, [], BANS_TEXT.empty]);
+  });
+
+  it('Cancel writes nothing; a refusal says so, and the ban is still in the list', async () => {
+    server.put(ban('fox', NOON + HOUR));
+    const root = await mount(admin().ctx);
+    press(bans(root)[0], 'Lift');
+    press(bans(root)[0], 'Cancel');
+    expect([shown(field(bans(root)[0])), document.activeElement?.textContent]).toEqual([false, 'Lift']);
+    expect(server.asked).toEqual([]);
+    server.rule = () => false;
+    press(bans(root)[0], 'Lift');
+    submit(bans(root)[0]);
+    await settle();
+    expect([notice(), uids(root)]).toEqual([BAN_TEXT.refused, ['fox']]);
+    press(bans(root)[0], 'Lift'); // and it can be tried again
+    expect(field(bans(root)[0]).disabled).toBe(false);
+  });
+
+  it('without a connection nothing is written, and what was typed stays', async () => {
+    server.put(ban('fox', NOON + HOUR));
+    const { page, ctx } = admin();
+    const root = await mount(ctx);
+    press(bans(root)[0], 'Lift');
+    field(bans(root)[0]).value = 'appeal';
+    page.setConnected(false);
+    submit(bans(root)[0]);
+    await settle();
+    expect([notice(), field(bans(root)[0]).value, field(bans(root)[0]).disabled]).toEqual([BAN_TEXT.offline, 'appeal', false]);
+    page.setConnected(true);
+    await settle();
+    expect(server.asked).toEqual([]);
+  });
+
+  it('is live: a new ban comes in without touching a reason that is being typed, and one that ends leaves', async () => {
+    server.put(ban('fox', NOON + HOUR));
+    const root = await mount(admin().ctx);
+    press(bans(root)[0], 'Lift');
+    const typing = field(bans(root)[0]);
+    typing.value = 'app';
+    server.put(ban('gus', NOON + 2 * HOUR, { at: NOON }));
+    await settle();
+    expect(uids(root)).toEqual(['gus', 'fox']);
+    expect([document.activeElement === typing, typing.isConnected, typing.value]).toEqual([true, true, 'app']);
+    await vi.advanceTimersByTimeAsync(HOUR);
+    expect(uids(root)).toEqual(['gus']);
+  });
+
+  it('one\'s own ban has no Lift: another admin lifts it', async () => {
+    server.put(ban(ME, NOON + HOUR));
+    const root = await mount(admin().ctx);
+    expect([bans(root)[0].querySelector('button'), lines(bans(root)[0]).at(-1)]).toEqual([null, BANS_TEXT.yours]);
+  });
+
+  it('stands beside the board only, not in a player\'s view; back in the list it is as it was', async () => {
+    board(['ann', 1810]);
+    history('ann');
+    server.put(ban('fox', NOON + HOUR));
+    const { page, ctx } = admin();
+    const root = await mount(ctx);
+    await review(root, 'ann');
+    expect($(root, '#t100-bans')).toBeNull();
+    server.put(ban('gus', NOON + 2 * HOUR, { at: NOON }));
+    $(root, '#btn-t100-back')!.click();
+    await settle();
+    expect(uids(root)).toEqual(['gus', 'fox']);
+    expect(page.log.filter((entry) => entry.startsWith('listen mod/rb'))).toHaveLength(1);
+  });
+
+  it('a ban that a player\'s view gives is in the list, and a lifted one is not', async () => {
+    board(['ann', 1810]);
+    history('ann');
+    const root = await mount(admin().ctx);
+    await review(root, 'ann');
+    input(root, '#t100-why', 'farming with alts');
+    $(root, '#btn-t100-ban')!.click();
+    await settle();
+    $(root, '#btn-t100-back')!.click();
+    await settle();
+    expect(uids(root)).toEqual(['ann']);
+    expect(lines(bans(root)[0]).at(-1)).toBe('Reason: farming with alts');
+    await review(root, 'ann');
+    $(root, '#btn-t100-lift')!.click();
+    await settle();
+    $(root, '#btn-t100-back')!.click();
+    await settle();
+    expect(uids(root)).toEqual([]);
+  });
+
+  it('goes with the role, and comes back with it; leaving the tab ends it', async () => {
+    board(['ann', 1810]);
+    server.put(ban('fox', NOON + HOUR));
+    const { page, ctx } = admin();
+    const root = await mount(ctx);
+    expect(uids(root)).toEqual(['fox']);
+    server.put({ [`admins/${ME}`]: null });
+    await settle();
+    expect([root.textContent, page.listening('mod/rb')]).toEqual([T100_TEXT.notAdmin, 0]);
+    server.put({ [`admins/${ME}`]: true });
+    await settle();
+    expect(uids(root)).toEqual(['fox']);
+    mounted.pop()!.dispose();
+    expect([page.listening('mod/rb'), page.listening(`admins/${ME}`), vi.getTimerCount()]).toEqual([0, 0, 0]);
   });
 });
 

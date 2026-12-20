@@ -1,8 +1,9 @@
-// The staff screen's Log tab (#/admin, moderators and admins): the newest entries of the
-// moderation log, read only. Every staff act is there, written in the same update as the act:
-// mutes and their lifting, deleted lobby messages, the switches, the banner's news, and the admins'
-// acts of other screens (rulings, reviews, dispute counts, ranked bans of the Top 100 tab). Nobody can change
-// or delete an entry. The frame, and what happens when the role goes, is ReportsTab.ts's.
+// The staff screen's Log tab (#/admin, moderators and admins): the moderation log, read only, the
+// newest entries first and older ones a page at a time. Every staff act is there, written in the
+// same update as the act: mutes and their lifting, deleted lobby messages, the switches, the
+// banner's news, and the admins' acts of other screens (rulings, reviews, dispute counts, ranked
+// bans of the Top 100 tab). Nobody can change or delete an entry. The frame, and what happens when
+// the role goes, is ReportsTab.ts's.
 
 import { LOG_LIST, type LogEntry } from '../../net/mod';
 import { timeText } from '../../net/rate';
@@ -15,9 +16,11 @@ import { SWITCH_WORDS, valueWords } from './SwitchesTab';
 
 export const LOG_TEXT = {
   title: 'Log',
-  intro: 'The newest 200 entries of the moderation log, newest first. Every act of staff is here, written together with the act. Nobody can change or delete an entry.',
+  intro: 'The newest 200 entries of the moderation log, newest first; Load older brings the ones before them. Every act of staff is here, written together with the act. Nobody can change or delete an entry.',
   empty: 'The log is empty.',
   summary: (n: number) => `${n} entries`,
+  /** Before the log has been read to its end. */
+  summaryNewest: (n: number) => `the newest ${n} entries`,
   reason: 'Reason: ',
 } as const;
 
@@ -86,6 +89,6 @@ export const logTab: AdminTab = {
     source: LOG_LIST,
     key: (entry) => entry.id,
     draw: (entry) => drawEntry(ctx, entry),
-    summary: (entries) => LOG_TEXT.summary(entries.length),
+    summary: (entries, all) => (all ? LOG_TEXT.summary : LOG_TEXT.summaryNewest)(entries.length),
   }),
 };

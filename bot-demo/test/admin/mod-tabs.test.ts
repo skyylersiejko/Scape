@@ -315,6 +315,37 @@ describe('Mutes', () => {
     expect(rows).toEqual([]);
   });
 
+  it('one that the owner wrote in the console, with nothing but its end: it says no reason and no beginning, and can be lifted', async () => {
+    poster(server, 'ann', 'Ann');
+    const end = server.now() + 3_600_000;
+    server.put({ 'mod/s/ann': { mu: end } });
+    await mount(mutesTab, tabCtx(staffPage('mod1'), 'mod'));
+    const [row] = rowsOf('mod-mutes-list');
+    expect(seen('.mod-row-head', row)).toBe(MUTES_TEXT.until(end, server.now()));
+    expect(row.textContent).not.toContain(TAB_TEXT.reason);
+    press(row, 'Lift');
+    await settle();
+    submit('mod-lift-dialog');
+    await settle(1_000);
+    expect(rowsOf('mod-mutes-list')).toEqual([]);
+    expect(server.value('mod/s/ann/mu')).toBe(server.value('mod/s/ann/at'));
+  });
+
+  it('a name that could not be read when the row was drawn is there when a dialog asks for it', async () => {
+    poster(server, 'bob', 'Bob');
+    const page = staffPage('mod1');
+    server.put({ 'mod/s/bob': { mu: server.now() + 3_600_000, why: 'spam', at: server.now(), log: lid(1) } });
+    page.failReads.set('profiles/bob/n', new Error('Client is offline'));
+    await mount(mutesTab, tabCtx(page, 'mod'));
+    const [row] = rowsOf('mod-mutes-list');
+    expect(seen('.mod-name', row)).toBe(TAB_TEXT.noName);
+    expect(console.warn).toHaveBeenCalledOnce();
+    vi.mocked(console.warn).mockClear();
+    press(row, 'Lift');
+    await settle(1_000);
+    expect(seen('#mod-lift-dialog-title')).toBe('Lift the mute of Bob?');
+  });
+
   it('a staff member\'s own mute is shown without Change and Lift', async () => {
     const page = staffPage('mod1');
     const now = server.now();
@@ -361,8 +392,25 @@ describe('Log', () => {
     expect(seen('.mod-row-head', rows[0])).toBe(`${timeText(at(10), server.now())} · Boss1 boss1`);
     expect(document.querySelectorAll('#mod-log-list button')).toHaveLength(0); // read only
     expect(seen('#mod-log-summary')).toBe('10 entries');
+    expect(seen('#btn-mod-log-older')).toBeNull();
     expect(seen('#mod-log .mod-intro')).toBe(LOG_TEXT.intro);
     nothingRan(document.body);
+  });
+
+  it('an act under 200 newer ones is there after Load older, and only then does the summary speak of the whole log', async () => {
+    poster(server, 'bob', 'Bob');
+    const flip = (i: number) => ({ [`mod/log/${lid(i)}`]: { by: 'boss1', act: 'flag', tgt: 'dm', v: i % 2 === 0, at: NOON - 600_000 + i * 1_000 } });
+    server.put({
+      [`mod/log/${lid(0)}`]: { by: 'boss1', act: 'rban', tgt: 'bob', until: SANCTION_FOREVER, why: 'farming', at: NOON - 600_000 },
+      ...Object.assign({}, ...Array.from({ length: 210 }, (_, i) => flip(i + 1))),
+    });
+    await mount(logTab, tabCtx(staffPage('boss1', 'admins'), 'admin'));
+    expect([rowsOf('mod-log-list').length, seen('#mod-log-summary'), seen('#btn-mod-log-older')]).toEqual([200, 'the newest 200 entries', TAB_TEXT.older]);
+    expect(find('#mod-log-list').textContent).not.toContain('Banned');
+    find('#btn-mod-log-older').click();
+    await settle(1_000);
+    expect([rowsOf('mod-log-list').length, seen('#mod-log-summary'), seen('#btn-mod-log-older')]).toEqual([211, '211 entries', null]);
+    expect(rowsOf('mod-log-list').at(-1)!.textContent).toContain('Banned Bob bob from ranked for good.');
   });
 });
 

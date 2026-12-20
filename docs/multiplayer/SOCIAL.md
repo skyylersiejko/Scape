@@ -301,6 +301,7 @@ A mute is `{mu, why, at, log}`, a ranked ban `{until, why, at, log}`: the end, t
 
 - **Effect of a mute:** lobby posts, DMs and typed in-match messages are refused from the next write on. Emotes, friend requests, reports and blocks still work, and a muted mod can still moderate. **Effect of a ranked ban:** CONTRACT (ranked queue, pairing, leaderboard).
 - **Read:** the player reads its own (end and reason, never who did it: that is only in the log); staff read all of `mod/s` and `mod/rb`. `.indexOn: ["mu"]` and `["until"]`, so that a list of the running ones skips the old ones.
+- **From the console** (OPERATIONS) a row can come with nothing but its end. It counts like any other, because every rule that asks for a mute or a ban reads only the end. So a page says it without a reason, and staff can lift it.
 
 ### 4.9 `mod/reports/{id}`: reports
 
@@ -461,10 +462,10 @@ The rules see only the sign-in token. After the player has verified, refresh it 
 ### 6.7 Staff
 
 - Read `adminPath(me)` and `modPath(me)` to decide what to show, and listen to them while a staff list is open (§6.3). The rules never rely on that reading. Nobody can look up whether another player is staff, except admins in `mods`, so explain a refused mute with "this player may be staff".
-- Running mutes: `orderByChild('mu').startAt(serverNow())` on `MUTES_ROOT`. Ranked bans: the same with `until` on `RANKED_BANS_ROOT`.
+- Running mutes: `orderByChild('mu').startAt(serverNow())` on `MUTES_ROOT`. Ranked bans: the same with `until` on `RANKED_BANS_ROOT`. The game shows them above the board of the Top 100 tab, so to admins only, who alone can lift one.
 - A message can be deleted or reported only while it is in its ring: `ringHolds(s, head.s, size)`. To find one lobby message, query `orderByChild('s').equalTo(s).limitToLast(1)`.
 - A mute doesn't delete anything, and a deletion doesn't mute.
-- Reports (and dispute records, CONTRACT §4.13) are read a page at a time: the newest with `orderByChild('at').limitToLast(REPORTS_QUERY_MAX)`, each older page with `endAt(at, key)` of the oldest row read, which comes again. `endAt(at - 1)` would skip the rows that share that `at`. Until a page comes back short, say how many rows a sentence speaks of, not what the whole list holds.
+- Reports, the log and dispute records (CONTRACT §4.13) are read a page at a time: the newest with `orderByChild('at').limitToLast(n)`, where `n` is at most `REPORTS_QUERY_MAX`, `MODLOG_QUERY_MAX` or `DISPUTES_QUERY_MAX`, each older page with `endAt(at, key)` of the oldest row read, which comes again. `endAt(at - 1)` would skip the rows that share that `at`. Until a page comes back short, say how many rows a sentence speaks of, not what the whole list holds.
 
 ## 7. What this guarantees
 
@@ -533,3 +534,4 @@ Together they cost about 8 KB of rules. The permanent tests are the rules agent'
 
 - **Thu 17 Dec 2026** (`social-contract` agent): first version, from the approved Phase 1 plan (§2.4, §3.2, §3.9, §4.2–4.3) and its social draft.
 - **Fri 18 Dec 2026** (`fix-social`, after the review `social`): §6.5 the chats' staff notice; §6.7 reports and dispute records are read a page at a time, by `endAt(at, key)`; §8 the Reports tab pages back and says what it has read (S1), and a friend request has no age in the rules (S2).
+- **Sat 19 Dec 2026**: §4.8 a mute or a ban from the console can be without a reason; §6.7 the log is read a page at a time too, and admins have a list of the ranked bans that run.

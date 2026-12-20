@@ -481,20 +481,21 @@ export interface Mute {
   readonly uid: Uid;
   /** When it ends; SANCTION_FOREVER for good. */
   readonly mu: number;
-  readonly why: string;
-  readonly at: number;
+  /** null for none, as `at`: the console can write a mute with nothing but its end. */
+  readonly why: string | null;
+  readonly at: number | null;
 }
 
-/** The mutes of a query's val() that still run at `now`, the newest first. */
+/** The mutes of a query's val() that still run at `now`, the newest first. A mute counts by its end alone, for the rules too. */
 export function mutesOf(raw: unknown, now: number): Mute[] {
   if (!isObject(raw)) return [];
   const out: Mute[] = [];
   for (const [uid, row] of Object.entries(raw)) {
     if (!isObject(row)) continue;
-    const [mu, why, at] = [num(row, 'mu'), str(row, 'why'), num(row, 'at')];
-    if (mu !== null && why !== null && at !== null && mu > now) out.push({ uid, mu, why, at });
+    const mu = num(row, 'mu');
+    if (mu !== null && mu > now) out.push({ uid, mu, why: str(row, 'why'), at: num(row, 'at') });
   }
-  return out.sort((x, y) => y.at - x.at || (x.uid < y.uid ? -1 : 1));
+  return out.sort((x, y) => (y.at ?? 0) - (x.at ?? 0) || (x.uid < y.uid ? -1 : 1));
 }
 
 /** One mod/log entry. `tgt` is a uid, a match id, a dispute record's key or a switch's name, by act. */
@@ -523,20 +524,26 @@ export function logOf(raw: unknown): LogEntry[] {
 }
 
 /**
- * The newest REPORTS_QUERY_MAX reports, and older ones a page at a time: by `at`, at most
- * REPORTS_QUERY_MAX at once, the only reads the rules allow there (SOCIAL.md §4.9).
+ * A list by time: the newest `page` rows of `root`, and older ones a page at a time, by `at`. The
+ * rules allow no other read of the reports, the log and the dispute records, and at most `page` rows
+ * at once (SOCIAL.md §4.9 and §4.10, CONTRACT.md §4.13).
  */
-export const REPORTS_LIST: ListSource<Report> = {
-  minRole: 'mod',
-  query: ({ limitToLast, orderByChild, query, ref }, { client }) => query(ref(client.db, REPORTS_ROOT), orderByChild('at'), limitToLast(REPORTS_QUERY_MAX)),
-  rows: (raw) => reportsOf(raw),
-  older: {
-    by: 'at',
-    page: REPORTS_QUERY_MAX,
-    query: ({ endAt, limitToLast, orderByChild, query, ref }, { client }, { at, key }, size) =>
-      query(ref(client.db, REPORTS_ROOT), orderByChild('at'), endAt(at, key), limitToLast(size)),
-  },
-};
+export function listByTime<T>(minRole: StaffRole, root: string, page: number, rows: (raw: unknown) => T[]): ListSource<T> {
+  return {
+    minRole,
+    query: ({ limitToLast, orderByChild, query, ref }, { client }) => query(ref(client.db, root), orderByChild('at'), limitToLast(page)),
+    rows,
+    older: {
+      by: 'at',
+      page,
+      query: ({ endAt, limitToLast, orderByChild, query, ref }, { client }, { at, key }, size) =>
+        query(ref(client.db, root), orderByChild('at'), endAt(at, key), limitToLast(size)),
+    },
+  };
+}
+
+export const REPORTS_LIST = listByTime('mod', REPORTS_ROOT, REPORTS_QUERY_MAX, reportsOf);
+export const LOG_LIST = listByTime('mod', MODLOG_ROOT, MODLOG_QUERY_MAX, logOf);
 
 /** The mutes that run: by `mu`, from the server's now on (SOCIAL.md §6.7). */
 export const MUTES_LIST: ListSource<Mute> = {
@@ -545,41 +552,38 @@ export const MUTES_LIST: ListSource<Mute> = {
   rows: (raw, { serverNow }) => mutesOf(raw, serverNow()),
 };
 
-/** The newest MODLOG_QUERY_MAX entries of the log. */
-export const LOG_LIST: ListSource<LogEntry> = {
-  minRole: 'mod',
-  query: ({ limitToLast, orderByChild, query, ref }, { client }) => query(ref(client.db, MODLOG_ROOT), orderByChild('at'), limitToLast(MODLOG_QUERY_MAX)),
-  rows: (raw) => logOf(raw),
-};
-
 // ── Names ─────────────────────────────────────────────────────────────────────
 
 const names = new WeakMap<FirebaseClient, Map<Uid, Promise<string | null>>>();
 
 /**
- * A player's name as others see it: the username, or for a guest the name in presence. Read once
- * per page. Null when there is none or it can't be read. Other players' words: show it as text.
+ * A player's name as others see it: the username, or for a guest the name in presence. Null when
+ * there is none or it can't be read. The server's answer is kept for the page; after a read that
+ * failed, whoever asks next reads again. Other players' words: show it as text.
  */
 export function nameOf(client: FirebaseClient, uid: Uid): Promise<string | null> {
   const known = names.get(client) ?? new Map<Uid, Promise<string | null>>();
   names.set(client, known);
   let name = known.get(uid);
-  if (!name) known.set(uid, (name = readName(client, uid)));
+  if (!name) {
+    name = readName(client, uid).catch((error: unknown) => {
+      console.warn('[scape] a name could not be read:', error);
+      known.delete(uid);
+      return null;
+    });
+    known.set(uid, name);
+  }
   return name;
 }
 
+/** Rejects when a read fails or gets no answer. */
 async function readName(client: FirebaseClient, uid: Uid): Promise<string | null> {
   const { get, ref } = client.sdk.database;
   const read = async (path: string): Promise<unknown> => (await within(get(ref(client.db, path)), READ_TIMEOUT_MS)).val();
-  try {
-    const username = await read(`${profilePath(uid)}/n`);
-    if (isUsername(username)) return username;
-    const shown = await read(`${presencePath(uid)}/n`);
-    return isGuestName(shown) || isUsername(shown) ? shown : null;
-  } catch (error) {
-    console.warn('[scape] a name could not be read:', error);
-    return null;
-  }
+  const username = await read(`${profilePath(uid)}/n`);
+  if (isUsername(username)) return username;
+  const shown = await read(`${presencePath(uid)}/n`);
+  return isGuestName(shown) || isUsername(shown) ? shown : null;
 }
 
 // ── Staff acts ────────────────────────────────────────────────────────────────

@@ -32,10 +32,13 @@
 //    the next step. The other moves (card-addressed or idempotent:
 //    declareAttackers with its `on`, declareBlockers, ritualAdd, ritualRemove,
 //    playCard, concede, ...) queue unguarded and are checked again when they
-//    reach the front. act() resolves after the move came back from the log and
-//    was applied (subscribers first), or `{ok: false}` when nothing changed,
-//    and never rejects. `selectAncient` while the picks are open is the
-//    handshake pick (session.pick()), not a log move;
+//    reach the front. A move is sent once, except concede: it is right in every
+//    state, so when a move of the opponent's page took its place in the log, the
+//    log is read again and the concede sent again (at most CONCEDE_TRIES times,
+//    and not once the match is over). act() resolves after the move came back
+//    from the log and was applied (subscribers first), or `{ok: false}` when
+//    nothing changed, and never rejects. `selectAncient` while the picks are open
+//    is the handshake pick (session.pick()), not a log move;
 //  - now() is the server clock: countdowns are `state.deadline.at - now()`;
 //  - claimsTimeouts is true when `attach` was given (match-resilience's
 //    timeout and abandon claims): it runs once the session is playing and is
@@ -44,8 +47,9 @@
 import type { GameState } from '../../types';
 import type { GameAction, Uid } from '../../game/actions/types';
 import type { ActResult, MatchController, MatchListener, MatchUpdate } from '../MatchController';
+import { RETRY_CODES } from './resilience/claimer';
 import { OPPONENT_NAME_WAIT_MS, type OnlineMatchSession } from './session';
-import type { SessionUpdate } from './types';
+import type { SessionUpdate, SubmitResult } from './types';
 
 /** seam's ActResult. */
 export type OnlineActResult = ActResult;
@@ -108,6 +112,13 @@ export const MATCH_MOVED_ON = 'the match moved on';
 export const STEP_ACTIONS: ReadonlySet<GameAction['t']> = new Set<GameAction['t']>([
   'passPriority', 'advancePhase', 'endTurn', 'finishBlocks', 'chooseDamageMode', 'claimTimeout',
 ]);
+
+/**
+ * How often act() sends one concede before it says that it didn't go through. The log is
+ * read between two tries, so the next one fails only if the opponent's page has made yet
+ * another move in that moment.
+ */
+export const CONCEDE_TRIES = 5;
 
 export class OnlineMatchController implements MatchController {
   readonly kind = 'online' as const;
@@ -177,12 +188,28 @@ export class OnlineMatchController implements MatchController {
       }
       // session.seq() is the seq of `state`: the session notifies each seq as it
       // applies it. Only a step-advancing move is tied to it; the rest queue.
-      const r = await this.session.submit(action, STEP_ACTIONS.has(action.t) ? { ifSeq: this.session.seq() } : {});
+      const r = action.t === 'concede'
+        ? await this.concede(action)
+        : await this.session.submit(action, STEP_ACTIONS.has(action.t) ? { ifSeq: this.session.seq() } : {});
       if (r.ok) return { ok: true, state: r.state, events: r.events };
       return { ok: false, reason: r.code === 'stale' ? MATCH_MOVED_ON : r.reason };
     } catch (e) {
       return { ok: false, reason: e instanceof Error ? e.message : String(e) };
     }
+  }
+
+  /**
+   * A concede that met a move of the opponent's page goes again once the log was read. The
+   * session answers 'not-playing' when the match is over, which ends it.
+   */
+  private async concede(action: GameAction): Promise<SubmitResult> {
+    let r = await this.session.submit(action);
+    for (let tries = 1; tries < CONCEDE_TRIES && !r.ok && RETRY_CODES.has(r.code); tries += 1) {
+      await this.session.catchUp();
+      if (this.disposed) break;
+      r = await this.session.submit(action);
+    }
+    return r;
   }
 
   subscribe(listener: OnlineMatchListener): () => void {

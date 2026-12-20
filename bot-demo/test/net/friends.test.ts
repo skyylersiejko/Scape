@@ -466,4 +466,10 @@ describe('who is online', () => {
       { activity: 'offline', since: 7 }, { activity: 'offline', since: null }, { activity: 'offline', since: null },
     ]);
   });
+
+  it('says the year of a friend who has not been here since last year', () => {
+    const since = Date.UTC(2025, 11, 20, 12);
+    expect(statusText(statusOfRow({ on: false, at: since, n: 'X' }), NOON)).toContain('2025');
+    expect(statusText(statusOfRow({ on: false, at: NOON - 3 * DAY_MS, n: 'X' }), NOON)).not.toContain('2026');
+  });
 });

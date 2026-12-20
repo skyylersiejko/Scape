@@ -1,7 +1,7 @@
 // OnlineMatchController over a fake session: seam's MatchController contract
-// (act with the ifSeq guard, the selectAncient pick, update mapping, noContest
-// once, attach and claimsTimeouts, dispose). The emulator suite drives two
-// controllers over real sessions.
+// (act with the ifSeq guard, the selectAncient pick, a concede that is sent again,
+// update mapping, noContest once, attach and claimsTimeouts, dispose). The emulator
+// suite drives two controllers over real sessions.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GameState } from '../../../src/types';
 import type { AncientId, GameAction } from '../../../src/game/actions/types';
@@ -12,7 +12,7 @@ import type {
   SessionPhase, SessionUpdate, SimpleResult, SubmitOptions, SubmitResult,
 } from '../../../src/match/online/types';
 import {
-  MATCH_MOVED_ON, OnlineMatchController, STEP_ACTIONS, type OnlineMatchUpdate,
+  CONCEDE_TRIES, MATCH_MOVED_ON, OnlineMatchController, STEP_ACTIONS, type OnlineMatchUpdate,
 } from '../../../src/match/online/OnlineMatchController';
 import { OPPONENT_NAME_WAIT_MS } from '../../../src/match/online/session';
 import { buildGenesis } from '../../../src/match/online/replay';
@@ -35,6 +35,8 @@ class FakeSession {
   applied = -1;
   readonly submits: Array<{ action: GameAction; opts: SubmitOptions }> = [];
   readonly picks: AncientId[] = [];
+  /** Every move sent (its name) and every reading of the log ('catchUp'), in order. */
+  readonly calls: string[] = [];
   disposed = 0;
   /** What submit() does; the default applies the move (notifying first) unless ifSeq is stale, like the session. */
   onSubmit: (action: GameAction, opts: SubmitOptions) => Promise<SubmitResult> = async (action, opts) => {
@@ -46,6 +48,8 @@ class FakeSession {
     return { ok: true, seq, state, events: EVENTS };
   };
   onPick: (defId: AncientId) => Promise<SimpleResult> = async () => ({ ok: true });
+  /** What the log brings when it is read again. */
+  onCatchUp: () => void = () => {};
   /** What opponentNameRead() resolves with; the default has the name already read. */
   nameRead: Promise<string | null> = Promise.resolve('Fern');
   readonly nameWaits: number[] = [];
@@ -73,9 +77,15 @@ class FakeSession {
   /** One at a time, in order, like the session's queue. */
   submit(action: GameAction, opts: SubmitOptions = {}): Promise<SubmitResult> {
     this.submits.push({ action, opts });
+    this.calls.push(action.t);
     const run = this.queue.then(() => this.onSubmit(action, opts));
     this.queue = run.catch(() => undefined);
     return run;
+  }
+  async catchUp(): Promise<void> {
+    this.calls.push('catchUp');
+    await Promise.resolve();
+    this.onCatchUp();
   }
   pick(defId: AncientId): Promise<SimpleResult> {
     this.picks.push(defId);
@@ -306,6 +316,67 @@ describe('act()', () => {
     expect(await c.act({ t: 'selectAncient', defId: 'misty_isle' })).toEqual({ ok: false, reason: 'both Ancients are chosen' });
     expect(f.submits).toEqual([{ action: { t: 'selectAncient', defId: 'misty_isle' }, opts: {} }]);
     expect(f.picks).toHaveLength(2);
+  });
+});
+
+describe('a concede that meets a move of the opponent\'s page', () => {
+  const REFUSED: SubmitResult = { ok: false, code: 'refused', reason: 'the server refused the move' };
+  /** The session gives these answers first, and after them does what it does by default. */
+  const answersFirst = (f: FakeSession, answers: readonly SubmitResult[]): void => {
+    const left = [...answers];
+    const byDefault = f.onSubmit;
+    f.onSubmit = async (action, opts) => left.shift() ?? byDefault(action, opts);
+  };
+
+  it('is sent again, each time after the log was read, until it is in', async () => {
+    const f = new FakeSession().playing();
+    const c = control(f);
+    answersFirst(f, [REFUSED, { ok: false, code: 'behind', reason: 'the log is still arriving; try again' }, { ok: false, code: 'error', reason: 'network down' }]);
+    expect(await c.act({ t: 'concede' })).toEqual({ ok: true, state: game.states[1], events: EVENTS });
+    expect(f.calls).toEqual(['concede', 'catchUp', 'concede', 'catchUp', 'concede', 'catchUp', 'concede']);
+    expect(c.state).toBe(game.states[1]);
+  });
+
+  it('is not sent again once the match is over', async () => {
+    const f = new FakeSession().playing();
+    const c = control(f);
+    answersFirst(f, [REFUSED, { ok: false, code: 'not-playing', reason: 'the match is over' }]);
+    expect(await c.act({ t: 'concede' })).toEqual({ ok: false, reason: 'the match is over' });
+    expect(f.calls).toEqual(['concede', 'catchUp', 'concede']);
+  });
+
+  it('that never gets in ends after a few tries, with the reason', async () => {
+    const f = new FakeSession().playing();
+    const c = control(f);
+    f.onSubmit = async () => REFUSED;
+    expect(await c.act({ t: 'concede' })).toEqual({ ok: false, reason: REFUSED.reason });
+    expect(f.submits).toHaveLength(CONCEDE_TRIES);
+    expect(CONCEDE_TRIES).toBeGreaterThan(1);
+    expect(CONCEDE_TRIES).toBeLessThanOrEqual(10);
+    // The last word came from the server: nothing is read for a try that doesn't follow.
+    expect(f.calls[f.calls.length - 1]).toBe('concede');
+  });
+
+  it('is not sent again once the player has left the match', async () => {
+    const f = new FakeSession().playing();
+    const c = control(f);
+    answersFirst(f, [REFUSED]);
+    f.onCatchUp = () => c.dispose();
+    expect((await c.act({ t: 'concede' })).ok).toBe(false);
+    expect(f.calls).toEqual(['concede', 'catchUp']);
+  });
+
+  it('any other move is sent once: it was meant for the state that the player saw', async () => {
+    const moves: GameAction[] = [
+      { t: 'endTurn' }, { t: 'claimTimeout' }, { t: 'declareAttackers', cardIds: ['c12'], on: true }, { t: 'sacrificeAncient' },
+    ];
+    for (const action of moves) {
+      const f = new FakeSession().playing();
+      const c = control(f);
+      answersFirst(f, [REFUSED]);
+      expect(await c.act(action), action.t).toEqual({ ok: false, reason: REFUSED.reason });
+      expect(f.calls, action.t).toEqual([action.t]);
+    }
   });
 });
 

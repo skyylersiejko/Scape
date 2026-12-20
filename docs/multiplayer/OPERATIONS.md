@@ -283,7 +283,7 @@ the steps. Two things to know:
   to 100 before them, as often as you press it. Only when the button is gone does the summary say
   "… in all". Closing a report doesn't move it, so an open report under 100 newer ones stays out of
   view until you load it. Close each report as soon as it is handled ("Close: dismissed" or "Close:
-  acted on"). The Log shows the newest 200 staff actions, without Load older.
+  acted on"). The Log is read in the same way, 200 entries at a time.
 - **A flood of reports from guests.** Guests cost nothing to make, so somebody can fill the list
   with reports between guests of their own (up to 20 a day each). Set `config/limits/repDay` to
   `0` in the console: that closes reports for everybody until you set it back to `20`.
@@ -379,8 +379,11 @@ points) and the crown (12) ask for is part of the game and its rules, and needs 
 **Taking a cheater out**, in this order:
 
 1. A ranked ban in `#/admin`, in the Top 100 tab, so that nothing more is counted. For a player who
-   isn't in that list, in the console: `mod/rb/<player id>/until`, the time in milliseconds at which
-   it ends.
+   isn't on the board there, in the console: under `mod/rb/<player id>` write `until`, the time in
+   milliseconds at which it ends (a number, without quotes), and `why`, the reason, which the player
+   reads. Without `why` the ban counts all the same, but the player reads only until when. A ban
+   from the console has no entry in the Log, but it stands in the tab's list of ranked bans, where
+   you can lift it.
 2. In the console, delete `cup/<day>/s/<player id>`, their row in the table.
 3. If `cup/<day>/top` names them: set its `u`, `n` and `p` to the player id, the name and the points
    of the best row that is left; of several with as many points, the one with the smallest `at`. If
@@ -612,8 +615,11 @@ it), switch it off until step 4.
 5. **Later.**
    - **Mutes** lists every mute that still runs. **Change** sets a new length and reason in place of
      the old one, and **Lift** ends the mute now.
-   - **Log** shows the last 200 things staff did, with who and when. Nobody can change or delete an
-     entry.
+   - **Ranked bans**, above the board in the Top 100 tab (admins only), lists every ranked ban that
+     still runs, also of players who aren't on the board. **Lift** ends the ban now. The reason you
+     may give for it goes into the Log.
+   - **Log** shows the last 200 things staff did, with who and when, and up to 200 older ones at
+     each press of **Load older**. Nobody can change or delete an entry.
 6. **What staff can't do.** Moderators can't mute or lift other moderators or admins. Nobody can act
    against an admin or against themselves. An admin can't name the winner of a game it played.
    Where the screen can't tell that a player is staff, it offers the button anyway, and then says

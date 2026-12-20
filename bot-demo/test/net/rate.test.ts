@@ -79,6 +79,14 @@ describe('what the limits allow', () => {
     narrow.mockRestore();
     expect(timeText(NOON + 3 * DAY_MS, NOON)).not.toBe(timeText(NOON, NOON)); // another day names the day
   });
+
+  it('names the year of a time in another year, and only then', () => {
+    for (const at of [NOON, NOON - 3 * DAY_MS, Date.UTC(2026, 0, 2, 12)]) expect(timeText(at, NOON)).not.toContain('2026');
+    for (const [at, year] of [[Date.UTC(2028, 2, 1, 12), '2028'], [Date.UTC(2025, 11, 20, 12), '2025']] as const) {
+      expect(timeText(at, NOON)).toContain(year);
+      expect(timeText(at, NOON)).not.toContain('\u202f');
+    }
+  });
 });
 
 // ── On a database ──

@@ -276,13 +276,39 @@ describe('a staff list that pages back (review social, S1 and S4)', () => {
     expect(page.listening('mod/reports')).toBe(1);
   });
 
-  it('of mutes and of the log does not page', async () => {
-    server.put({ 'mods/mod1': true });
+  it('of the log pages back in the same way, 200 entries at a time, to the first entry', async () => {
+    const lid = (i: number) => `-Nlog${String(i).padStart(15, '0')}`;
+    server.put({
+      'mods/mod1': true,
+      ...Object.fromEntries(Array.from({ length: 430 }, (_, i) => {
+        const at = NOON - (430 - i) * 1_000;
+        return [`mod/log/${lid(i)}`, { by: 'mod2', act: 'unmute', tgt: 'bob', mu: at, why: '', at }];
+      })),
+    });
     const page = guest(server, 'mod1');
-    const lists = [new StaffList(page.ctx, MUTES_LIST), new StaffList(page.ctx, LOG_LIST)];
-    ends.push(() => lists.forEach((list) => list.dispose()));
+    const list = new StaffList(page.ctx, LOG_LIST);
+    ends.push(() => list.dispose());
+    const read: Array<[entries: number, older: string]> = [];
+    for (let i = 0; i < 3; i++) {
+      await settle();
+      read.push([list.view.rows.length, list.older]);
+      list.loadOlder();
+    }
+    expect(read).toEqual([[200, 'some'], [399, 'some'], [430, 'none']]);
+    expect(list.view.rows.map(({ id }) => id)).toEqual(Array.from({ length: 430 }, (_, i) => lid(429 - i)));
+    expect(page.log.filter((entry) => entry.startsWith('listen mod/log'))).toEqual([
+      'listen mod/log?orderByChild=at&limitToLast=200',
+      `listen mod/log?orderByChild=at&endAt=${NOON - 200_000}&limitToLast=200`,
+      `listen mod/log?orderByChild=at&endAt=${NOON - 399_000}&limitToLast=200`,
+    ]);
+  });
+
+  it('of mutes does not page: those that run are read whole', async () => {
+    server.put({ 'mods/mod1': true });
+    const list = new StaffList(guest(server, 'mod1').ctx, MUTES_LIST);
+    ends.push(() => list.dispose());
     await settle();
-    expect(lists.map((list) => [list.view.reading, list.older])).toEqual([['open', 'none'], ['open', 'none']]);
+    expect([list.view.reading, list.older]).toEqual(['open', 'none']);
   });
 });
 
@@ -315,6 +341,12 @@ describe('what the lists hold', () => {
 });
 
 describe('a mute', () => {
+  it('that the owner wrote in the console with nothing but its end runs like any other, and comes after those whose beginning is known', () => {
+    expect(mutesOf({ ann: { mu: 10 }, bob: { mu: 10, why: 'x', at: 1 }, cat: { mu: 10, why: 7, at: 'then' }, dan: { mu: 5 } }, 5)).toEqual([
+      { uid: 'bob', mu: 10, why: 'x', at: 1 }, { uid: 'ann', mu: 10, why: null, at: null }, { uid: 'cat', mu: 10, why: null, at: null },
+    ]);
+  });
+
   it('is one update with its log entry: the same end and reason, each naming the other', async () => {
     const mod = staffPage('mod1');
     poster(server, 'bob', 'Bob');
@@ -577,5 +609,19 @@ describe('names', () => {
     expect(await done(nameOf(page.client, 'odd'))).toBeNull();
     expect(await done(nameOf(page.client, 'bob'))).toBe('Bob');
     expect(page.log.filter((entry) => entry.startsWith('get profiles/bob'))).toHaveLength(1);
+  });
+
+  it('one that could not be read is asked for again the next time; "no name" from the server stays', async () => {
+    poster(server, 'bob', 'Bob');
+    const page = guest(server, 'mod1');
+    const reads = (uid: string) => page.log.filter((entry) => entry === `get profiles/${uid}/n`).length;
+    page.failReads.set('profiles/bob/n', new Error('Client is offline'));
+    expect(await done(Promise.all([nameOf(page.client, 'bob'), nameOf(page.client, 'bob')]))).toEqual([null, null]);
+    expect(reads('bob')).toBe(1); // who asks while a read is on its way shares it
+    expect(await done(nameOf(page.client, 'bob'))).toBe('Bob');
+    expect(await done(nameOf(page.client, 'bob'))).toBe('Bob');
+    expect(reads('bob')).toBe(2);
+    for (let i = 0; i < 2; i++) expect(await done(nameOf(page.client, 'odd'))).toBeNull();
+    expect(reads('odd')).toBe(1);
   });
 });

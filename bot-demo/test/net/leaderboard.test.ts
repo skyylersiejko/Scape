@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HISTORY_QUERY_MAX, LB_QUERY_MAX, type HistoryRow } from '../../src/net/contract';
 import type { FirebaseClient } from '../../src/net/firebase';
 import {
+  BANS_LIST,
   BAN_TEXT,
   BOARD_KEEP_MS,
   FEW_OPPONENTS,
@@ -26,6 +27,7 @@ import {
   type Game,
   type StaffContext,
 } from '../../src/net/leaderboard';
+import { StaffList } from '../../src/net/mod';
 import { NOTE_MAX_LEN, SANCTION_FOREVER } from '../../src/net/social-contract';
 import { productionConfig } from '../../tools/config/lib/config.mjs';
 import { FakeServer, LATENCY_MS, guest, settle, type FakePage } from './chat-fakes';
@@ -367,6 +369,8 @@ describe('the ranked ban', () => {
     const { client } = staff();
     expect(await after(readRankedBan(client, 'fox'))).toEqual({ until: NOON + 3_600_000, why: 'farming', at: NOON - 5 });
     expect(await after(readRankedBan(client, 'bob'))).toBeNull();
+    server.put({ 'mod/rb/cat': { until: NOON + 3_600_000 } }); // from the console: a ban counts by its end alone
+    expect(await after(readRankedBan(client, 'cat'))).toEqual({ until: NOON + 3_600_000, why: null, at: null });
     server.put({ 'mod/rb/eve': { until: 'soon', why: 'x', at: 1 } }); // only the console could write it
     expect(await after(readRankedBan(client, 'eve'))).toBeNull();
   });
@@ -447,6 +451,41 @@ describe('the ranked ban', () => {
     fake.presence.setConnected(true);
     await settle();
     expect(server.asked).toEqual([]);
+  });
+
+  it('the list holds every ban that runs, on the board or not: the newest first, one from the console last', async () => {
+    admins(ADMIN);
+    const log = '-Nlog000000000000001';
+    server.put({
+      'mod/rb/ann': { until: NOON + 3_600_000, why: 'farming', at: NOON - 60_000, log },
+      'mod/rb/bob': { until: SANCTION_FOREVER, why: 'cheating', at: NOON - 5_000, log },
+      'mod/rb/cat': { until: NOON - 1, why: 'over', at: NOON - 90_000, log },
+      'mod/rb/dan': { until: NOON + 60_000 },
+      'mod/rb/eve': { until: 'soon', why: 'no ban', at: NOON, log },
+    });
+    const { ctx, page: fake } = staff();
+    const list = new StaffList(ctx, BANS_LIST);
+    await settle();
+    expect(list.view).toEqual({ reading: 'open', rows: [
+      { uid: 'bob', until: SANCTION_FOREVER, why: 'cheating', at: NOON - 5_000 },
+      { uid: 'ann', until: NOON + 3_600_000, why: 'farming', at: NOON - 60_000 },
+      { uid: 'dan', until: NOON + 60_000, why: null, at: null },
+    ] });
+    expect(list.older).toBe('none'); // read whole
+    expect(fake.log.filter((entry) => entry.startsWith('listen mod/rb'))).toEqual([expect.stringMatching(/^listen mod\/rb\?orderByChild=until&startAt=\d+$/)]);
+    expect(await after(liftRankedBan(ctx, 'bob'))).toEqual({ ok: true });
+    expect(list.view.rows.map(({ uid }) => uid)).toEqual(['ann', 'dan']);
+    list.dispose();
+    expect(fake.listening('mod/rb')).toBe(0);
+  });
+
+  it('the list is for admins, who alone can lift a ban: a moderator\'s page does not ask for it', async () => {
+    server.put({ 'mods/mod1': true });
+    const { ctx, page: fake } = staff('mod1');
+    const list = new StaffList(ctx, BANS_LIST);
+    await settle();
+    expect([list.view.reading, fake.listening('mod/rb')]).toEqual(['gone', 0]);
+    list.dispose();
   });
 
   it('a moderator, or anybody else, is refused by the rules, and told so', async () => {
