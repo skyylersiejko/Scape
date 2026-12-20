@@ -2,6 +2,7 @@
 // account needs nothing, and its page opens from the profile (ui/ProfileCard.ts).
 
 import { accountOf, type Account } from '../../net/account';
+import { ENDS_SEARCH, isSearching } from '../../net/matchmaking';
 import { el } from '../../ui/dom';
 import { tile } from './boxes';
 import type { LobbyPanel, LobbyPanelContext } from './panels';
@@ -40,9 +41,7 @@ export const accountPanel: LobbyPanel = {
       const words = wordsFor(account.state);
       panel.hidden = words === null;
       if (words) {
-        const { phase } = ctx.mm.state();
-        const searching = phase === 'joining' || phase === 'searching';
-        text.textContent = searching ? `${words.text} Going there ends your search.` : words.text;
+        text.textContent = isSearching(ctx.mm.state()) ? `${words.text} ${ENDS_SEARCH}` : words.text;
         open.textContent = words.button;
       }
     };

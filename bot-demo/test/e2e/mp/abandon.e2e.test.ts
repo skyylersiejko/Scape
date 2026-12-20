@@ -1,8 +1,9 @@
 import type { Browser } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
-import { DEADLINE_MARGIN_MS } from '../../../src/match/online/session.ts';
-import type { ActionEntry, MatchPresenceValue } from '../../../src/net/contract.ts';
+import { DEADLINE_MARGIN_MS } from '../../../src/match/online/times.ts';
+import type { MatchPresenceValue } from '../../../src/net/contract.ts';
 import { E2E_LIMITS } from '../../../src/net/limits.ts';
+import { movesOf } from '../../lib/log.ts';
 import { launchChrome } from '../lib/browser.ts';
 import {
   Namespace, assertConsole, awayShown, backToLobby, mpProject, startMatch, suiteEnabled, text, until, winTitle,
@@ -10,7 +11,7 @@ import {
 } from './harness.ts';
 
 /**
- * Scenario 2 of the online suite (Phase 0, `e2e`): disconnect → abandon, in two browsers,
+ * Scenario 2 of the online suite: disconnect → abandon, in two browsers,
  * on a build with VITE_FB_LIMITS=e2e and rules generated from E2E_LIMITS (abandonMs 3 s
  * instead of 90 s; src/net/limits.ts).
  *
@@ -68,7 +69,7 @@ describe.skipIf(!ENABLED)(`disconnect → abandon in two browsers (${PROJECT}, E
       await until('victory for the stayer', () => winTitle(stayer.page), (t) => t.includes('VICTORY'), 15_000);
       expect(await awayShown(stayer.page), 'the banner goes with the result').toBe(false);
       const m = await ns.match(mid);
-      const log = Object.keys(m.actions ?? {}).sort().map((k) => m.actions![k] as ActionEntry);
+      const log = movesOf(m.meta, m.actions);
       const last = log.at(-1)!;
       expect(last).toMatchObject({ t: 'claimAbandon', by: stayer.uid });
       expect(last.at - off!.at).toBeGreaterThanOrEqual(L.abandonMs);

@@ -3,9 +3,9 @@
  * page (Playwright serialises it with toString()), so it must stay
  * self-contained: no imports, no helpers from outside its body.
  *
- * Selectors are the game's ids and classes as rendered on p0/base (src/main.ts,
- * and the game screen, src/screens/GameScreen.ts since Phase 1). If a refactor
- * renames one, update it here; the transcript format does not change. What the
+ * Selectors are the game's ids and classes as src/main.ts and
+ * src/screens/GameScreen.ts render them. If a refactor renames one, update it
+ * here; the transcript format does not change. What the
  * board says in its own words (the phase, who has priority, the counts, the log)
  * comes from data attributes instead (GameScreen's sayState and buildLog), so it
  * reads the same on the board of a phone and on the one of a wide window.
@@ -24,7 +24,6 @@ export interface CardView {
   blocker: boolean;
   selected: boolean;
   onStack: boolean;
-  sick: boolean;
   power: number | null;
   toughness: number | null;
   /** Damage marked on a being ("-N" in its stats row). */
@@ -111,8 +110,6 @@ export interface GameView {
 export interface StartView {
   /** Text of the button that starts a game against Willow. */
   playButton: string | null;
-  /** Label → value pairs of the Willow widget (Games, Win rate, ...), plus its footer lines. */
-  willow: Record<string, string> | null;
 }
 
 export interface Snapshot {
@@ -160,7 +157,6 @@ export function probePage(): Snapshot {
       blocker: el.classList.contains('blocker'),
       selected: el.classList.contains('selected'),
       onStack: el.classList.contains('on-stack'),
-      sick: el.classList.contains('summoning-sick'),
       power: num(text(q('.card-power', el)) || null),
       toughness: num(text(q('.card-toughness', el)) || null),
       damage,
@@ -226,7 +222,7 @@ export function probePage(): Snapshot {
     const waspPay = overlayEl('#wasp-payment-overlay');
     const waspDiscard = overlayEl('#wasp-discard-overlay');
     const ritualTarget = overlayEl('#ritual-target-overlay');
-    const winTitle = win ? text(q('.modal-title', win)) : '';
+    const winTitle = win ? text(q('.dialog-title', win)) : '';
     const targets = (root: HTMLElement | null) => (root ? qa('.btn-target', root).map((b) => ({ target: b.dataset.target ?? '', text: text(b) })) : null);
 
     const overlays: OverlayViews = {
@@ -234,7 +230,7 @@ export function probePage(): Snapshot {
       win: win ? {
         result: /VICTORY/i.test(winTitle) ? 'victory' : /DEFEAT/i.test(winTitle) ? 'defeat' : 'unknown',
         title: winTitle,
-        text: text(q('.modal p', win)),
+        text: text(q('p', win)),
       } : null,
       damageChoice: dmg ? {
         additive: num(/(\d+)\s*dmg/.exec(text(q('#btn-damage-additive', dmg)))?.[1]),
@@ -256,7 +252,7 @@ export function probePage(): Snapshot {
       ritualTarget: targets(ritualTarget),
       other: qa('.overlay', gameRoot)
         .filter((el) => visible(el) && !known.has(el.id))
-        .map((el) => ({ id: el.id || el.className, title: text(q('.modal-title', el)) })),
+        .map((el) => ({ id: el.id || el.className, title: text(q('.dialog-title', el)) })),
     };
 
     const timerEl = q('#priority-timer', gameRoot);
@@ -308,24 +304,10 @@ export function probePage(): Snapshot {
     return snap;
   }
 
-  const willowWidget = q('#willow-widget');
   const playButton = q('#btn-play');
-  if (playButton || willowWidget) {
+  if (playButton) {
     snap.screen = 'start';
-    let willow: Record<string, string> | null = null;
-    if (willowWidget) {
-      willow = {};
-      const labels = new Set(['Games', 'Win rate', 'Confidence', 'Size']);
-      for (const row of qa('div', willowWidget)) {
-        const spans = qa(':scope > span', row);
-        if (spans.length === 2 && labels.has(text(spans[0]))) willow[text(spans[0])] = text(spans[1]);
-      }
-      const footer = qa('div', willowWidget).map(text).find((t) => /^\d+ patterns learned$/.test(t));
-      if (footer) willow['Patterns learned'] = footer.replace(/\s*patterns learned$/, '');
-      const lr = q('#lr-label', willowWidget);
-      if (lr) willow['Learning Speed'] = text(lr);
-    }
-    snap.start = { playButton: playButton ? text(playButton) : null, willow };
+    snap.start = { playButton: text(playButton) };
   }
   return snap;
 }

@@ -26,15 +26,15 @@ export const NOW: LegalCtx = { now: AT + 60_000, online: true };
 const WEIGHTS: Record<Style, Partial<Record<ActionType, number>>> = {
   natural: {
     playCard: 30, declareAttackers: 12, declareBlockers: 10, passPriority: 10, finishBlocks: 8, advancePhase: 5, endTurn: 1.5,
-    chooseDamageMode: 10, discard: 10, reselectAncient: 20, resolveRitualTarget: 20, cancelRitualTarget: 1, useAncient: 4,
-    cultivate: 1, ritualRemove: 0.5, ritualAdd: 0.3, study: 0.3, evolve: 0.3, nourish: 0.3,
-    sacrificeLandscape: 0.15, lastBreath: 0.1, sacAncientAndLandscapes: 0.1, sacrificeAncient: 0.02,
+    chooseDamageMode: 10, discard: 10, reselectAncient: 20, resolveRitualTarget: 20, cancelRitualTarget: 1, useAncient: 0.3,
+    cultivate: 1, ritualRemove: 0.5, ritualAdd: 0.3, ritualDraw: 2, study: 0.3, evolve: 0.3, nourish: 0.3,
+    sacrificeLandscape: 0.15, lastBreath: 0.1, sacAncientAndLandscapes: 0.1, recycle: 10, exileCancel: 0.1, discardThree: 0.1,
   },
   wild: {
     playCard: 10, declareAttackers: 10, declareBlockers: 6, passPriority: 8, finishBlocks: 4, advancePhase: 6, endTurn: 1.5,
-    chooseDamageMode: 10, discard: 10, reselectAncient: 8, resolveRitualTarget: 10, cancelRitualTarget: 2, useAncient: 3,
-    cultivate: 4, ritualRemove: 2, ritualAdd: 4, study: 4, evolve: 3, nourish: 3,
-    sacrificeLandscape: 2, lastBreath: 1, sacAncientAndLandscapes: 1, sacrificeAncient: 0.2,
+    chooseDamageMode: 10, discard: 10, reselectAncient: 8, resolveRitualTarget: 10, cancelRitualTarget: 2, useAncient: 0.5,
+    cultivate: 4, ritualRemove: 2, ritualAdd: 4, ritualDraw: 2, study: 4, evolve: 3, nourish: 3,
+    sacrificeLandscape: 2, lastBreath: 1, sacAncientAndLandscapes: 1, recycle: 10, exileCancel: 1, discardThree: 1,
   },
 };
 

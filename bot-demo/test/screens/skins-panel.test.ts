@@ -3,12 +3,13 @@
 // chat-fakes.ts with the real account, record and shop. How a card back looks: test/ui/skin.test.ts;
 // what the rules accept: test/rules/skins.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ANSWER_WAIT_MS, accountOf } from '../../src/net/account';
+import { accountOf } from '../../src/net/account';
 import { SETTLE_MS } from '../../src/net/achievementRows';
 import { achievementsOfPage } from '../../src/net/achievements';
 import { configOf } from '../../src/net/config';
 import { ACHIEVEMENT_IDS, SKIN_LOCKS } from '../../src/net/contract';
 import { NO_SKIN, keepSkin, keptSkin } from '../../src/net/skins';
+import { ANSWER_MS } from '../../src/net/waiting';
 import { LobbyScreen } from '../../src/screens/LobbyScreen';
 import * as panelItems from '../../src/screens/lobby/panel-items';
 import { skinsPanel } from '../../src/screens/lobby/SkinsPanel';
@@ -200,7 +201,7 @@ describe('Use this card back', () => {
     page.setConnected(false);
     press('Ember');
     $('#btn-skin-use')!.click();
-    await wait(ANSWER_WAIT_MS);
+    await wait(ANSWER_MS);
     expect([note(), made()]).toEqual(['No connection. Check your internet and try again.', '2cbe6']);
   });
 

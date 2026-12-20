@@ -25,7 +25,7 @@ import { DESKTOPS, DEVICES, SHOTS_DIR, look, openDevice, type Device, type Devic
  */
 
 /** Board views of the harness (harness.ts), each photographed as `board-<view>`. */
-type View = 'board' | 'discard' | 'win' | 'online-board' | 'online-window' | 'attackers' | 'blocks' | 'online-picker' | 'nocontest';
+type View = 'board' | 'rituals' | 'discard' | 'win' | 'online-board' | 'online-window' | 'attackers' | 'blocks' | 'online-picker' | 'nocontest';
 
 const PHONE_UPRIGHT = (d: Device) => d.width <= 600 && d.height > d.width;
 
@@ -105,6 +105,7 @@ describe('mobile (E12): the screens without a server', () => {
         expect(await page.textContent('.ancient-selection-subtitle')).toMatch(/^Touch and hold your Ancient/);
         await look(page, 'willow-picker', device);
         await tap(page, '.ancient-select-card[data-id="nest_of_swarm"]');
+        await advance(context, 50); // Willow chooses hers with her timer
         await page.waitForSelector('.game-info-bar');
         // A phone held upright: the hint first, and its look; then the board under it.
         expect(await page.locator('.rotate-hint').isVisible(), 'the rotate hint').toBe(PHONE_UPRIGHT(device));
@@ -122,10 +123,7 @@ describe('mobile (E12): the screens without a server', () => {
         await tap(page, '#card-sheet .card-sheet-item[data-item="details"]');
         await page.waitForSelector('.card-sheet-desc');
         await look(page, 'board-sheet-details', device);
-        await tap(page, '#card-sheet .card-sheet-item[data-item="sacrifice-ancient"]');
-        await page.waitForSelector('#game-question');
-        await look(page, 'board-question', device);
-        await tap(page, '#btn-question-cancel');
+        await tap(page, '#btn-sheet-close');
         await tap(page, '#btn-settings');
         await page.waitForSelector('#settings-overlay');
         await look(page, 'board-settings', device);
@@ -138,15 +136,33 @@ describe('mobile (E12): the screens without a server', () => {
         await playAnyway(device, page);
         await hold(context, page, '.player-area .ancient-col .card');
         await tap(page, '#card-sheet .card-sheet-item[data-item="use-ancient"]');
-        await page.waitForSelector('.overlay .modal-title >> text=Smoldering Volcano');
+        await page.waitForSelector('.overlay .dialog-title >> text=Smoldering Volcano');
         await look(page, 'board-volcano', device);
 
         await harness(d, 'board', '&ancient=cavern_of_the_see');
         await playAnyway(device, page);
         await hold(context, page, '.player-area .ancient-col .card');
         await tap(page, '#card-sheet .card-sheet-item[data-item="use-ancient"]');
+        await page.waitForSelector('#game-question');
+        await look(page, 'board-question', device);
+        await tap(page, '#btn-question-confirm');
         await page.waitForSelector('#cavern-overlay');
         await look(page, 'board-cavern', device);
+
+        // The rituals' forms: lists, boxes, and what is said about the price.
+        await harness(d, 'rituals');
+        await playAnyway(device, page);
+        for (const ritual of ['cultivate', 'study', 'evolve']) {
+          await tap(page, '#btn-rituals');
+          await tap(page, `#btn-ritual-${ritual}`);
+          await tap(page, `#btn-${ritual}-confirm`);
+          if (ritual !== 'evolve') {
+            await page.waitForSelector(`#${ritual}-overlay [role="alert"]`);
+            await look(page, `board-${ritual}`, device);
+            await tap(page, `#btn-${ritual}-cancel`);
+            await tap(page, '#btn-close-ritual-modal');
+          }
+        }
 
         await harness(d, 'discard');
         await playAnyway(device, page);
@@ -201,10 +217,10 @@ describe('mobile (E12): the screens without a server', () => {
       expect(await harnessCall<number>(page, 'wp')).toBe(wp + 1);
       expect(await page.locator('#card-sheet').count()).toBe(0);
 
-      expect((await harnessCall<{ exhausted: boolean }>(page, 'ancient')).exhausted).toBe(false);
+      expect(await harnessCall<string | null>(page, 'ancient')).toBe('nest_of_swarm');
       await hold(context, page, '.player-area .ancient-col .card');
       await tap(page, '#card-sheet .card-sheet-item[data-item="use-ancient"]');
-      expect((await harnessCall<{ exhausted: boolean }>(page, 'ancient')).exhausted).toBe(true);
+      expect(await harnessCall<string | null>(page, 'ancient'), 'used, so it is gone').toBeNull();
       // A tap on a landscape (no tap action of its own) opens its sheet too; a hand card plays.
       await tap(page, '#my-landscapes .card');
       await page.waitForSelector('#card-sheet');

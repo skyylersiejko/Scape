@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { isServerTimeKnown, serverNow, serverTimeOffset, watchServerTime } from '../../src/net/serverTime';
+import { isServerTimeKnown, serverNow, watchServerTime } from '../../src/net/serverTime';
 import { fakeDatabase } from './fakes';
 
 const OFFSET = '.info/serverTimeOffset';
@@ -12,7 +12,6 @@ describe('serverTime', () => {
   it('equals Date.now() until the server reports an offset', () => {
     vi.useFakeTimers({ now: 1_000_000 });
     expect(isServerTimeKnown()).toBe(false);
-    expect(serverTimeOffset()).toBe(0);
     expect(serverNow()).toBe(1_000_000);
   });
 
@@ -24,7 +23,6 @@ describe('serverTime', () => {
     expect(isServerTimeKnown()).toBe(false);
     fake.emit(OFFSET, 2_500);
     expect(isServerTimeKnown()).toBe(true);
-    expect(serverTimeOffset()).toBe(2_500);
     expect(serverNow()).toBe(1_002_500);
     vi.advanceTimersByTime(1_000);
     expect(serverNow()).toBe(1_003_500);
@@ -34,16 +32,18 @@ describe('serverTime', () => {
   });
 
   it('ignores values that are not finite numbers', () => {
+    vi.useFakeTimers({ now: 1_000_000 });
     const fake = fakeDatabase();
     const stop = watchServerTime(fake.client);
     fake.emit(OFFSET, 10);
     fake.emit(OFFSET, '99');
     fake.emit(OFFSET, Number.POSITIVE_INFINITY);
-    expect(serverTimeOffset()).toBe(10);
+    expect(serverNow()).toBe(1_000_010);
     stop();
   });
 
   it('stops following the offset after unsubscribe', () => {
+    vi.useFakeTimers({ now: 1_000_000 });
     const fake = fakeDatabase();
     const stop = watchServerTime(fake.client);
     fake.emit(OFFSET, 30);
@@ -51,6 +51,6 @@ describe('serverTime', () => {
     stop();
     expect(fake.listenerCount(OFFSET)).toBe(0);
     fake.emit(OFFSET, 999);
-    expect(serverTimeOffset()).toBe(30);
+    expect(serverNow()).toBe(1_000_030);
   });
 });

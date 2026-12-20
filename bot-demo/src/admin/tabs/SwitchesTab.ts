@@ -1,20 +1,18 @@
 // The staff screen's Switches tab (#/admin, admins only): ranked, posting in the lobby chat, who
 // may read it, and private messages (config/flags, CONTRACT §4.14). Each flip asks first, then
-// writes the switch and its log entry in one update (configFlagUpdate(), through net/mod.ts).
+// writes the switch and its log entry in one update (configFlagUpdate(), through net/staff.ts).
 //
 // chatRead is the emergency lever for the month's download quota: the rules stop every running
 // read of the lobby chat as soon as it changes (SOCIAL.md §6.3, B4). The tab says so beside it.
-//
-// The admin role can be taken away while the tab is open: it follows admins/{me} and mods/{me}
-// and closes, with a sentence, when the player is no longer an admin.
 
 import '../../styles/admin.css';
 import { configOf } from '../../net/config';
 import { CHAT_READ_MODES, type ChatReadMode, type ConfigFlag, type ConfigFlags } from '../../net/contract';
-import { flipSwitch, watchRole, type RoleWatch } from '../../net/mod';
+import { flipSwitch } from '../../net/staff';
 import type { MountedItem } from '../../screens/match/chrome';
 import { el } from '../../ui/dom';
 import { askFirst } from '../../ui/friend-actions';
+import { forAdmins, runAct } from '../acts';
 import type { AdminTab, AdminTabContext } from '../registry';
 import { TAB_TEXT } from './ReportsTab';
 
@@ -69,28 +67,21 @@ const SWITCHES: readonly SwitchRow[] = [
 
 function mountSwitchesTab(ctx: AdminTabContext): MountedItem {
   const config = configOf(ctx.client);
-  const status = el('p', { class: 'mod-tab-status', attrs: { id: 'mod-switches-status', role: 'status' } });
-  const intro = el('p', { class: 'mod-intro' }, SWITCHES_TEXT.intro);
+  const status = el('p', { class: 'mod-tab-status', attrs: { id: 'mod-switches-status', role: 'status' } }, TAB_TEXT.loading);
   const list = el('div', { class: 'mod-switches', attrs: { id: 'mod-switches-list' } });
   const root = el('section', { class: 'mod-tab', attrs: { id: 'mod-switches', 'aria-labelledby': 'mod-switches-title' } },
     el('div', { class: 'mod-tab-head' }, el('h2', { attrs: { id: 'mod-switches-title' } }, SWITCHES_TEXT.title)),
-    intro, status, list);
+    el('p', { class: 'mod-intro' }, SWITCHES_TEXT.intro), status, list);
+  /** A flip is under way: the list stays as it is until its answer. */
   let busy = false;
   let disposed = false;
-  /** Null until watchRole() has returned: it may answer before that. */
-  let watch: RoleWatch | null = null;
 
   const flip = async (row: SwitchRow, value: unknown): Promise<void> => {
-    if (busy) return;
     const yes = await askFirst({ id: 'mod-switch-question', title: SWITCHES_TEXT.question(row.flag, value), text: row.effect(value as never), confirm: SWITCHES_TEXT.confirm });
-    if (!yes || disposed || watch?.role !== 'admin') return;
+    if (!yes || busy || disposed) return;
     busy = true;
-    status.textContent = TAB_TEXT.loading;
-    render();
-    const result = await flipSwitch(ctx, row.flag, value as never);
+    await runAct(list, status, () => flipSwitch(ctx, row.flag, value as never));
     busy = false;
-    if (disposed) return;
-    status.textContent = result.text;
     render();
   };
 
@@ -102,7 +93,7 @@ function mountSwitchesTab(ctx: AdminTabContext): MountedItem {
       el('p', { class: 'mod-switch-now' }, SWITCHES_TEXT.now, el('strong', null, valueWords(now))),
       el('div', { class: 'mod-switch-buttons', attrs: { role: 'group', 'aria-labelledby': `${id}-title` } },
         row.values.map((value) => el('button', {
-          attrs: { id: `btn-${id}-${String(value)}`, type: 'button', 'aria-pressed': String(value === now), disabled: busy },
+          attrs: { id: `btn-${id}-${String(value)}`, type: 'button', 'aria-pressed': String(value === now) },
           on: { click: () => { if (value !== now) void flip(row, value); } },
         }, valueWords(value)))),
       row.note && el('p', { class: 'mod-switch-note' }, row.note));
@@ -110,33 +101,19 @@ function mountSwitchesTab(ctx: AdminTabContext): MountedItem {
 
   /** Draws the switches as they are; the button that had the focus keeps it. */
   function render(): void {
-    if (disposed) return;
-    const focused = root.contains(document.activeElement) ? document.activeElement?.id : undefined;
-    const role = watch?.role;
-    if (role === undefined || !config.settled) {
-      status.textContent = TAB_TEXT.loading;
-      list.replaceChildren();
-      return;
-    }
-    intro.hidden = role !== 'admin';
-    if (role !== 'admin') {
-      status.textContent = TAB_TEXT.goneAdmin;
-      list.replaceChildren();
-      return;
-    }
-    if (status.textContent === TAB_TEXT.loading && !busy) status.textContent = '';
+    if (disposed || busy || !config.settled) return;
+    const focused = list.contains(document.activeElement) ? document.activeElement?.id : undefined;
+    if (status.textContent === TAB_TEXT.loading) status.textContent = '';
     list.replaceChildren(...SWITCHES.map(drawSwitch));
     if (focused) document.getElementById(focused)?.focus();
   }
 
-  watch = watchRole(ctx, () => render());
-  const offConfig = config.subscribe(() => render());
+  const off = config.subscribe(render);
   return {
     el: root,
     dispose() {
       disposed = true;
-      watch?.stop();
-      offConfig();
+      off();
     },
   };
 }
@@ -146,5 +123,5 @@ export const switchesTab: AdminTab = {
   label: 'Switches',
   order: 90,
   minRole: 'admin',
-  mount: mountSwitchesTab,
+  mount: (ctx) => forAdmins(ctx, () => mountSwitchesTab(ctx)),
 };

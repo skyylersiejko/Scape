@@ -159,7 +159,7 @@ export async function runWillowGame(opts: WillowRunOptions): Promise<WillowRunRe
 
   const transcript: Transcript = {
     meta,
-    start: { playButton: null, willow: null, ancients: [] },
+    start: { playButton: null, ancients: [] },
     turns: [],
     end: null,
     after: null,
@@ -212,7 +212,6 @@ export async function runWillowGame(opts: WillowRunOptions): Promise<WillowRunRe
     const start = await until('the start screen', (s) => s.screen === 'start' && !!s.start?.playButton);
     flow.startScreen = true;
     transcript.start.playButton = start.start!.playButton;
-    transcript.start.willow = start.start!.willow;
     const willowButton = p.getByRole('button', { name: /play vs willow/i });
     await ((await willowButton.count()) > 0 ? willowButton.first() : p.locator('#btn-play')).click({ timeout: ACTION_TIMEOUT_MS });
     await tick(meta.actionGapMs);
@@ -307,7 +306,7 @@ export async function runWillowGame(opts: WillowRunOptions): Promise<WillowRunRe
     await tick(meta.actionGapMs);
     const after = await until('the start screen after the game', (s) => s.screen === 'start' && !!s.start?.playButton);
     flow.backToStart = true;
-    transcript.after = { playButton: after.start!.playButton, willow: after.start!.willow };
+    transcript.after = { playButton: after.start!.playButton };
 
     // What the game unlocked. It is not part of the transcript, so it is read once that is complete.
     await tick(NOTICE_MS);

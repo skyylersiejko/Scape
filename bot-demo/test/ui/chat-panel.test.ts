@@ -165,7 +165,7 @@ describe('who may write', () => {
   it('says beforehand that going there ends a search', async () => {
     const gus = await enter(guest(server, 'gus'));
     gus.mm.set(searching(NOON));
-    expect(gus.seen('#lobby-chat-gate')).toBe('Going there ends your search');
+    expect(gus.seen('#lobby-chat-gate')).toBe('Going there ends your search.');
     gus.mm.set({ phase: 'idle' });
     expect(gus.seen('#lobby-chat-gate')).toBeNull();
   });

@@ -24,7 +24,7 @@ describe('/config', () => {
   it('production has the approved values (PLAN Appendix B)', () => {
     const { rows, ...elo } = prod.elo;
     expect({ ...prod, elo }).toEqual({
-      version: { engine: 2 },
+      version: { engine: 3 },
       season: { k: 'S1', name: 'Season 1', start: 0 },
       flags: { ranked: true, chat: true, dm: true, chatRead: 'all' },
       elo: { start: 1200, floor: 100, place: 10, K: 32 },

@@ -1,23 +1,23 @@
 // @vitest-environment happy-dom
 // Online mode: the screen is a view of the controller's state. No Willow and no
 // local timers; the countdown runs from state.deadline on the controller's
-// clock; the viewer's own expired waits go out as claimTimeout; refusals are a
-// toast; the opponent's name is always text.
+// clock, and nothing goes out when it has run down: timeouts are claimed on the
+// controller's side; refusals are a toast; the opponent's name is always text.
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { GameState } from '../../../src/types';
-import type { GameAction } from '../../../src/game/actions/types';
 import { createInitialGameState, getPlayerState } from '../../../src/game/engine';
 import { applyAction } from '../../../src/game/reducer';
-import { BotGameScreen } from '../../../src/screens/BotGameScreen';
+import { LocalBotController } from '../../../src/match/LocalBotController';
+import { GameScreen } from '../../../src/screens/GameScreen';
 import { skinUrl } from '../../../src/ui/skin';
-import { DESKTOP, FakeOnlineController, HOSTILE, PHONE, SEED, T, mount, user, windowSize } from './fakes';
+import { DESKTOP, FakeOnlineController, HOSTILE, HUMAN, PHONE, SEED, T, genesis, mount, windowSize } from './fakes';
 
 const A = 'alice';
 const B = 'bob';
 const other = (s: GameState, uid: string) => (s.player1 === uid ? s.player2 : s.player1);
 
 function onlineGenesis(): GameState {
-  return createInitialGameState('match1', A, B, 100, 100, { seed: SEED, now: Date.now() });
+  return createInitialGameState('match1', A, B, { seed: SEED, now: Date.now() });
 }
 
 /** Both Ancients chosen through the reducer with online rules: the turn player's replenish step. */
@@ -31,17 +31,16 @@ function startedOnline(): GameState {
   return s;
 }
 
-let screen: BotGameScreen | null = null;
+let screen: GameScreen | null = null;
 
 function open(ctl: FakeOnlineController, opponentName = 'Rival'): HTMLElement {
-  screen = new BotGameScreen(user(ctl.viewerUid), () => {}, { controller: ctl, opponentName });
+  screen = new GameScreen(() => {}, { controller: ctl, opponentName });
   return mount(screen.getElement());
 }
 
 const q = (el: HTMLElement, sel: string) => el.querySelector<HTMLElement>(sel);
 /** Let act() promises and their notifications settle. */
 const settle = () => vi.advanceTimersByTimeAsync(0);
-const kinds = (acts: GameAction[]) => acts.map(a => a.t);
 
 beforeEach(() => {
   vi.useFakeTimers({ now: T });
@@ -59,10 +58,6 @@ afterEach(() => {
 });
 
 describe('online mode', () => {
-  it('is the default for an online controller, and needs one', () => {
-    expect(() => new BotGameScreen(user(A), () => {}, { online: true })).toThrow(/needs its controller/);
-  });
-
   it('the picker sends only the viewer\'s own pick and waits for the opponent\'s', async () => {
     const ctl = new FakeOnlineController(onlineGenesis(), A);
     const el = open(ctl, 'Bob');
@@ -86,25 +81,34 @@ describe('online mode', () => {
     const ctl = new FakeOnlineController(s, other(s, s.currentTurn));
     open(ctl);
     await vi.advanceTimersByTimeAsync(120_000);
-    // Their early deadline ran out long ago: claiming it is not this screen's job.
+    // Their deadline ran out long ago: claiming it is not this screen's job.
     expect(ctl.acts).toEqual([]);
     expect(ctl.state).toBe(s);
   });
 
-  it('has no Willow: no driver is made, and her saved model is never read (a local game does both)', () => {
-    const read = vi.spyOn(Object.getPrototypeOf(localStorage) as Storage, 'getItem');
-    const keys = () => read.mock.calls.map(([key]) => key);
-    const driver = () => (screen as unknown as { driver: unknown }).driver;
-    onTestFinished(() => read.mockRestore());
+  it('sends nothing by itself when the viewer\'s own time is over: timeouts are claimed on the controller\'s side', async () => {
+    const picking = applyAction(onlineGenesis(), B, { t: 'selectAncient', defId: 'misty_isle' }, { now: Date.now(), online: true });
+    if (!picking.ok) throw new Error(picking.reason);
+    for (const [kind, state] of Object.entries({ pregame: picking.state, main: startedOnline() })) {
+      const wait = state.deadline!;
+      expect(wait.kind).toBe(kind);
+      const ctl = new FakeOnlineController(state, wait.actors[0]);
+      open(ctl);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(ctl.now(), kind).toBeGreaterThan(wait.at);
+      expect(ctl.acts, kind).toEqual([]);
+      expect(ctl.state, kind).toBe(state);
+      screen!.destroy();
+    }
+  });
 
+  it('has no Willow: no driver is made (a local game has one)', () => {
+    const driver = () => (screen as unknown as { driver: unknown }).driver;
     open(new FakeOnlineController(startedOnline(), A));
     expect(driver()).toBeNull();
-    expect(keys()).not.toContain('willow_ai_model_v1');
     screen!.destroy();
-
-    screen = new BotGameScreen(user(A), () => {});
+    screen = new GameScreen(() => {}, { controller: new LocalBotController(genesis(), HUMAN) });
     expect(driver()).not.toBeNull();
-    expect(keys()).toContain('willow_ai_model_v1');
   });
 
   it('has the player\'s card back on their deck and the opponent\'s on that hand, in a large window and on a phone', () => {
@@ -113,7 +117,7 @@ describe('online mode', () => {
     const url = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockImplementation(() => `data:image/png;base64,${n++}`);
     onTestFinished(() => { drawn.mockRestore(); url.mockRestore(); });
     const backs = (cardBacks?: { mine: string | null; theirs: string | null }) => {
-      screen = new BotGameScreen(user(A), () => {}, { controller: new FakeOnlineController(startedOnline(), A), cardBacks });
+      screen = new GameScreen(() => {}, { controller: new FakeOnlineController(startedOnline(), A), cardBacks });
       const el = mount(screen.getElement());
       const hand = [...el.querySelectorAll('.opp-hand-cards .card-back img')].map((img) => img.getAttribute('src'));
       const deck = q(el, '.deck-widget-img')!.getAttribute('src');
@@ -134,61 +138,45 @@ describe('online mode', () => {
     const them = s.currentTurn;
     const ctl = new FakeOnlineController(s, other(s, them));
     const el = open(ctl);
-    expect(q(el, '.center-phase-text')!.textContent).toBe('REPLENISH');
-    expect(ctl.arrive(them, { t: 'advancePhase' }).ok).toBe(true);
-    expect(q(el, '.center-phase-text')!.textContent).toBe('DRAW');
-  });
-
-  it('replenish and draw advance by claimTimeout after a beat, never by advancePhase', async () => {
-    const s = startedOnline();
-    const ctl = new FakeOnlineController(s, s.currentTurn);
-    const el = open(ctl);
-    await vi.advanceTimersByTimeAsync(900);
-    expect(ctl.acts).toEqual([]);
-    await vi.advanceTimersByTimeAsync(400);
-    expect(kinds(ctl.acts)).toEqual(['claimTimeout']);
-    expect(ctl.state.phase).toBe('draw');
-    await vi.advanceTimersByTimeAsync(1300);
-    expect(kinds(ctl.acts)).toEqual(['claimTimeout', 'claimTimeout']);
-    expect(ctl.state.phase).toBe('play1');
     expect(q(el, '.center-phase-text')!.textContent).toBe('PLAY 1');
-    // The main window is the priority timer's; nothing more until it runs out.
-    await vi.advanceTimersByTimeAsync(20_000);
-    expect(ctl.acts).toHaveLength(2);
+    expect(ctl.arrive(them, { t: 'advancePhase' }).ok).toBe(true);
+    expect(q(el, '.center-phase-text')!.textContent).toBe('PLAY 2'); // nobody who could attack
+    // The turn ends, and the next one is at its play phase in one move.
+    for (const phase of ['END', 'PLAY 1']) {
+      expect(ctl.arrive(them, { t: 'advancePhase' }).ok).toBe(true);
+      expect(q(el, '.center-phase-text')!.textContent).toBe(phase);
+    }
+    expect(ctl.state.currentTurn).not.toBe(them);
   });
 
-  it('counts down from state.deadline on the controller\'s clock and claims the timeout once at expiry', async () => {
+  it('counts down from state.deadline on the controller\'s clock', async () => {
     const s = startedOnline();
     const ctl = new FakeOnlineController(s, s.currentTurn);
     // The server clock runs 4 s ahead of this machine's.
     ctl.offset = 4_000;
     const el = open(ctl);
     const timer = () => q(el, '#priority-timer')!.textContent;
-    expect(s.deadline).toMatchObject({ kind: 'early', at: T + 10_000 });
-    expect(timer()).toBe('⏱ 6s · you');
-
-    // Through the early steps to the main window, then let its deadline run out.
-    await vi.advanceTimersByTimeAsync(3_000);
-    expect(ctl.state.phase).toBe('play1');
-    const main = ctl.state.deadline!;
-    expect(main.kind).toBe('main');
-    const seq = ctl.state.seq;
+    const main = s.deadline!;
+    expect(main).toMatchObject({ kind: 'main', at: T + 30_000 });
+    expect(timer()).toBe('⏱ 26s · you');
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(timer()).toBe('⏱ 24s · you');
     await vi.advanceTimersByTimeAsync(main.at - ctl.now() - 12_300);
     expect(timer()).toBe('⏱ 13s · you');
     await vi.advanceTimersByTimeAsync(12_000);
-    expect(ctl.state.seq).toBe(seq);
+    expect(timer()).toBe('⏱ 1s · you');
     await vi.advanceTimersByTimeAsync(600);
-    // One claim; the reducer applied the main window's default (advance).
-    expect(ctl.state.seq).toBe(seq + 1);
-    expect(kinds(ctl.acts).filter(t => t === 'claimTimeout')).toHaveLength(3);
-    expect(kinds(ctl.acts).every(t => t === 'claimTimeout')).toBe(true);
+    expect(timer()).toBe('⏱ 0s · you');
+    // The timeout arrives: the step moves on, with its own time.
+    expect(ctl.arrive(s.currentTurn, { t: 'claimTimeout' }).ok).toBe(true);
+    expect(timer()).toMatch(/^⏱ [1-9]\d*s · /);
   });
 
   it('shows the opponent\'s countdown under their name', () => {
     const s = startedOnline();
     const ctl = new FakeOnlineController(s, other(s, s.currentTurn));
     const el = open(ctl, 'Bob');
-    expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 10s · Bob');
+    expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 30s · Bob');
   });
 
   it.each([
@@ -214,7 +202,6 @@ describe('online mode', () => {
     const s = startedOnline();
     const ctl = new FakeOnlineController(s, s.currentTurn);
     const el = open(ctl);
-    await vi.advanceTimersByTimeAsync(3_000);
     const before = ctl.state;
     ctl.mode = { refuse: 'the server said no' };
     q(el, '#btn-next-phase')!.click();
@@ -261,68 +248,5 @@ describe('online mode', () => {
     ctl.snapshot(ctl.state, { why: HOSTILE });
     expect(q(el, '#no-contest-overlay')!.textContent).toContain(HOSTILE);
     expect(document.querySelector('img[src="x"]')).toBeNull();
-  });
-});
-
-describe('a controller that claims timeouts itself (claimsTimeouts)', () => {
-  /** The waits the screen's own fallback claims, each with the viewer pending. */
-  function scenarios(): Array<{ name: string; state: GameState; viewer: string }> {
-    const started = startedOnline();
-    // Pregame: the opponent has picked, the viewer has not.
-    const r = applyAction(onlineGenesis(), B, { t: 'selectAncient', defId: 'misty_isle' }, { now: Date.now(), online: true });
-    if (!r.ok) throw new Error(r.reason);
-    return [
-      { name: 'early', state: started, viewer: started.currentTurn },
-      { name: 'pregame', state: r.state, viewer: A },
-    ];
-  }
-  const claims = (ctl: FakeOnlineController) => ctl.acts.filter(a => a.t === 'claimTimeout').length;
-
-  it('the screen never sends claimTimeout: not the early beat, not at expiry, not as a retry', async () => {
-    for (const { name, state, viewer } of scenarios()) {
-      const ctl = new FakeOnlineController(state, viewer, { claimsTimeouts: true });
-      open(ctl);
-      // Well past the 1 s beat, every deadline (pregame 60 s) and the 5 s retry window.
-      await vi.advanceTimersByTimeAsync(120_000);
-      expect(claims(ctl), name).toBe(0);
-      expect(ctl.state, name).toBe(state);
-      screen!.destroy();
-      screen = null;
-    }
-
-    // The main window, reached by the controller's own claims (as the watcher's would arrive).
-    const s = startedOnline();
-    const me = s.currentTurn;
-    const ctl = new FakeOnlineController(s, me, { claimsTimeouts: true });
-    const el = open(ctl);
-    expect(ctl.arrive(me, { t: 'claimTimeout' }).ok).toBe(true);
-    expect(ctl.arrive(me, { t: 'claimTimeout' }).ok).toBe(true);
-    expect(ctl.state.deadline!.kind).toBe('main');
-    await vi.advanceTimersByTimeAsync(ctl.state.deadline!.at - ctl.now() + 30_000);
-    expect(claims(ctl)).toBe(0);
-    expect(ctl.acts).toEqual([]);
-    // The countdown still paints, from the deadline: run out, the viewer's.
-    expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 0s · you');
-  });
-
-  it('paints the countdown from state.deadline as before', async () => {
-    const s = startedOnline();
-    const ctl = new FakeOnlineController(s, s.currentTurn, { claimsTimeouts: true });
-    const el = open(ctl);
-    expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 10s · you');
-    await vi.advanceTimersByTimeAsync(4_000);
-    expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 6s · you');
-    expect(ctl.acts).toEqual([]);
-  });
-
-  it('without it the screen claims, as the fallback (the same waits)', async () => {
-    for (const { name, state, viewer } of scenarios()) {
-      const ctl = new FakeOnlineController(state, viewer);
-      open(ctl);
-      await vi.advanceTimersByTimeAsync(120_000);
-      expect(claims(ctl), name).toBeGreaterThan(0);
-      screen!.destroy();
-      screen = null;
-    }
   });
 });

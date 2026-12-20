@@ -6,14 +6,12 @@
 // Imagination and Cavern of the See (shuffles), the Power Summon and Storm Flyer
 // stack rituals (tokens) and Evolve. It then plays a combat and hands the turn over.
 //
-// It uses only engine functions that exist both before and after the Phase 0 change,
-// so the characterization test can run it on either engine. The `arrange` steps edit
-// the state directly (test setup) to put known cards in place; they depend only on the
-// state, never on how ids are spelled.
+// The `arrange` steps edit the state directly (test setup) to put known cards in place;
+// they depend only on the state, never on how ids are spelled.
 import type { CardInstance, GameState, PlayerGameState } from '../../src/types';
 import {
   advancePhase, chooseCombatDamageMode, declareAttacker, evolve, getPlayerState, playCard,
-  recordPriorityPass, resolveEntireStack, selectAncient, useAncient,
+  recordPriorityPass, recycle, resolveEntireStack, selectAncient, useAncient,
 } from '../../src/game/engine';
 
 export interface ScriptStep {
@@ -54,16 +52,6 @@ function arrange(s: GameState, uid: string, to: 'hand' | 'battlefield', defId: s
     : { ...ps, deck, battlefield: [...ps.battlefield, card] });
 }
 
-/**
- * Uses the Ancient and gives priority to the other player, as the engine itself did until
- * 19 Dec 2026. Its player keeps priority now; with the hand-over made here, every state of
- * the script stays the one that the fixture was recorded with.
- */
-function ancientThenHandOver(s: GameState, uid: string, target?: string): GameState {
-  const next = useAncient(s, uid, target);
-  return next === s ? s : { ...next, priorityPlayer: other(next, uid) };
-}
-
 /** Both players pass, starting with the priority holder, then the stack resolves. */
 function passBothAndResolve(s: GameState): GameState {
   const first = recordPriorityPass(s, s.priorityPlayer);
@@ -75,7 +63,7 @@ function passBothAndResolve(s: GameState): GameState {
 /**
  * Runs the scripted game from `genesis()` and returns every intermediate state.
  * `onStep` (optional) sees each step as soon as it is made. `between` (optional) may
- * replace the state between steps, e.g. with an encode/decode round trip; the next
+ * replace the state between steps, e.g. with a trip through JSON; the next
  * step then continues from what it returns. Throws if an engine call is refused
  * (returns its input unchanged), so a broken step cannot pass silently.
  */
@@ -104,8 +92,6 @@ export function runScript(
 
   play('a selects Nest of Swarm', x => selectAncient(x, a, 'nest_of_swarm'));
   play('b selects Field of Imagination', x => selectAncient(x, b, 'field_of_imagination'));
-  play('a: replenish to draw', x => advancePhase(x, a));
-  play('a: draw to play1', x => advancePhase(x, a));
 
   play('arrange cards', x => {
     let y = x;
@@ -122,20 +108,21 @@ export function runScript(
   play('a casts Grow', x => playCard(x, a, idOf(x, a, 'hand', 'grow')));
   play('both pass; stack resolves (Power Summon)', passBothAndResolve);
 
-  play('a uses Nest of Swarm', x => ancientThenHandOver(x, a));
-  play('b uses Field of Imagination', x => ancientThenHandOver(x, b));
+  play('a uses Nest of Swarm', x => useAncient(x, a));
+  play('b uses Field of Imagination', x => useAncient(x, b));
   // Field of Imagination redrew b's hand, so b's Cancel is arranged only now.
   play('arrange a cancel for b', x => arrange(x, b, 'hand', 'cancel'), true);
 
   // Storm Flyer: a flyer, a cancel and an ignite on the stack.
   play('a plays Wasp', x => playCard(x, a, idOf(x, a, 'hand', 'wasp')));
-  play('b casts Cancel', x => playCard(x, b, idOf(x, b, 'hand', 'cancel')));
+  play('b casts Cancel', x => playCard(x, b, idOf(x, b, 'hand', 'cancel'), x.stack[x.stack.length - 1].id));
   play('a casts Ignite at b', x => playCard(x, a, idOf(x, a, 'hand', 'ignite'), 'opponent'));
   play('both pass; stack resolves (Storm Flyer)', passBothAndResolve);
 
   play('a evolves a landscape for 2 WP', x => evolve(x, a, 2, idOf(x, a, 'battlefield', 'landscape')));
   play('a selects Cavern of the See', x => selectAncient(x, a, 'cavern_of_the_see'));
-  play('a uses Cavern of the See on b\'s hand', x => ancientThenHandOver(x, a, getPlayerState(x, b).hand[0].id));
+  play('a uses Cavern of the See', x => useAncient(x, a));
+  play('a chooses a card of b\'s hand', x => recycle(x, a, getPlayerState(x, b).hand[0].id));
 
   play('a: play1 to combat', x => advancePhase(x, a));
   play('a: combat none to pre', x => advancePhase(x, a));

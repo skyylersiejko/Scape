@@ -16,12 +16,13 @@
 
 import type { Uid } from '../game/actions/types';
 import type { OnlineContext } from '../main';
-import { browserStore, memoryStore, type KeyValueStore } from '../match/online/storage';
-import { accountOf, watchMissing, type Missing, type PageAccount } from './account';
-import { isGuestName, isUid, isUsername, presencePath, profilePath, usernameKey, usernamePath, type PresenceStatus } from './contract';
-import { isPermissionDenied } from './matchmaking';
+import { LOADING, accountOf, watchMissing, type Missing, type PageAccount } from './account';
+import { isPermissionDenied } from './answers';
+import { isPlayerName, isUid, isUsername, presencePath, profilePath, usernameKey, usernamePath, type PresenceStatus } from './contract';
+import { Listeners } from './listeners';
 import { isPresenceStatus, type OnlineSnapshot } from './presence';
 import { limitedAct, timeText } from './rate';
+import { field, numberAt, textAt } from './rows';
 import {
   FREQ_QUERY_MAX,
   REQUEST_MAX_AGE_MS,
@@ -41,6 +42,8 @@ import {
   unblockUpdate,
   type RequestValue,
 } from './social-contract';
+import { browserStore, memoryStore, type KeyValueStore } from './store';
+import { answered } from './waiting';
 
 // ── What there is to show ─────────────────────────────────────────────────────
 
@@ -156,9 +159,6 @@ export interface FriendsOptions {
   readonly store?: KeyValueStore | null;
 }
 
-const LOADING: Missing = { what: 'loading', text: 'One moment…', route: null };
-/** An answer that takes longer counts as none. */
-const ANSWER_MS = 15_000;
 /** ready() gives up waiting after this long. */
 const READY_MS = 10_000;
 /** The listeners stay this long after the last hold, so that going from the lobby to #/friends reads nothing twice. */
@@ -180,7 +180,7 @@ export function friendsOf(ctx: OnlineContext): PageFriends {
 
 /** A name that may go into a sentence: usernames and guest names have only letters, digits, - and _. */
 function said(name: string | null | undefined, first = false): string {
-  if (typeof name === 'string' && (isUsername(name) || isGuestName(name))) return name;
+  if (isPlayerName(name)) return name;
   return first ? 'This player' : 'this player';
 }
 
@@ -197,7 +197,7 @@ export function createFriends(ctx: OnlineContext, options: FriendsOptions = {}):
   const db = client.sdk.database;
   const store = options.store === undefined ? browserStore() ?? pageStore : options.store;
   const account: PageAccount = accountOf(ctx);
-  const listeners = new Set<{ readonly call: () => void }>();
+  const listeners = new Listeners('the friends');
 
   let holds = 0;
   let releaseTimer: ReturnType<typeof setTimeout> | undefined;
@@ -231,12 +231,11 @@ export function createFriends(ctx: OnlineContext, options: FriendsOptions = {}):
       const raw: unknown = JSON.parse(store?.getItem(storeKey()) ?? '{}');
       const sent: Memory['sent'] = {};
       const kept: Memory['names'] = {};
-      const at = (x: unknown, key: string): unknown => (x !== null && typeof x === 'object' ? (x as Record<string, unknown>)[key] : undefined);
-      for (const [uid, row] of Object.entries((at(raw, 'sent') ?? {}) as object)) {
-        const [n, when] = [at(row, 'n'), at(row, 'at')];
-        if (isUid(uid) && typeof n === 'string' && typeof when === 'number') sent[uid] = { n, at: when };
+      for (const [uid, row] of Object.entries(field(raw, 'sent') ?? {})) {
+        const [n, at] = [textAt(row, 'n'), numberAt(row, 'at')];
+        if (isUid(uid) && n !== null && at !== null) sent[uid] = { n, at };
       }
-      for (const [uid, n] of Object.entries((at(raw, 'names') ?? {}) as object)) if (isUid(uid) && typeof n === 'string') kept[uid] = n;
+      for (const [uid, n] of Object.entries(field(raw, 'names') ?? {})) if (isUid(uid) && typeof n === 'string') kept[uid] = n;
       return { sent, names: kept };
     } catch {
       return { sent: {}, names: {} }; // not ours, or storage is blocked
@@ -301,13 +300,7 @@ export function createFriends(ctx: OnlineContext, options: FriendsOptions = {}):
   function changed(): void {
     view = build();
     for (const entry of [...waiting]) if (entry.test() || failed) entry.done();
-    for (const entry of [...listeners]) {
-      try {
-        if (listeners.has(entry)) entry.call();
-      } catch (error) {
-        console.error('[scape] a friends listener failed', error);
-      }
-    }
+    listeners.tell();
   }
 
   // ── Listening ──
@@ -468,8 +461,8 @@ export function createFriends(ctx: OnlineContext, options: FriendsOptions = {}):
     } catch {
       return failure(ctx.presence.isConnected() ? 'error' : 'offline', ctx.presence.isConnected() ? "Couldn't send. Try again" : OFFLINE);
     }
-    const at = (standing as Partial<RequestValue> | null)?.at;
-    if (typeof at === 'number' && ctx.serverNow() - at < REQUEST_MAX_AGE_MS) {
+    const at = numberAt(standing, 'at');
+    if (at !== null && ctx.serverNow() - at < REQUEST_MAX_AGE_MS) {
       rememberSent(uid, player.name);
       changed();
       return { ok: true, text: `You have asked ${name} already` };
@@ -559,7 +552,7 @@ export function createFriends(ctx: OnlineContext, options: FriendsOptions = {}):
     const { uid } = player;
     if (!isUid(uid) || me_(uid)) return failure('nobody', "That's you");
     const name = said(player.name ?? nameOf(uid));
-    if (player.name && (isUsername(player.name) || isGuestName(player.name))) {
+    if (isPlayerName(player.name)) {
       memory.names[uid] = player.name;
       saveMemory();
     }
@@ -644,11 +637,7 @@ export function createFriends(ctx: OnlineContext, options: FriendsOptions = {}):
 
   return {
     get view() { return view; },
-    subscribe(listener) {
-      const entry = { call: listener };
-      listeners.add(entry);
-      return () => void listeners.delete(entry);
-    },
+    subscribe: (listener) => listeners.add(listener),
     hold,
     retry() {
       if (!failed) return;
@@ -673,13 +662,11 @@ export function createFriends(ctx: OnlineContext, options: FriendsOptions = {}):
 }
 
 function rows(raw: unknown): Record<string, unknown> {
-  if (raw === null || typeof raw !== 'object') return {};
-  return Object.fromEntries(Object.entries(raw).filter(([uid, row]) => isUid(uid) && row !== null && typeof row === 'object'
-    && typeof (row as { at?: unknown }).at === 'number'));
+  return Object.fromEntries(Object.entries(raw ?? {}).filter(([uid, row]) => isUid(uid) && numberAt(row, 'at') !== null));
 }
 
 function requestRows(raw: unknown): Record<string, RequestValue> {
-  return Object.fromEntries(Object.entries(rows(raw)).filter(([, row]) => typeof (row as { n?: unknown }).n === 'string')) as Record<string, RequestValue>;
+  return Object.fromEntries(Object.entries(rows(raw)).filter(([, row]) => textAt(row, 'n') !== null)) as Record<string, RequestValue>;
 }
 
 function byName(x: string | null, y: string | null): number {
@@ -687,14 +674,6 @@ function byName(x: string | null, y: string | null): number {
   if (x === null) return 1;
   if (y === null) return -1;
   return x.localeCompare(y, undefined, { sensitivity: 'base' });
-}
-
-/** Rejects when the server has not answered in time: without a connection the SDK never does. */
-function answered<T>(asked: Promise<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('no answer')), ANSWER_MS);
-    asked.finally(() => clearTimeout(timer)).then(resolve, reject);
-  });
 }
 
 // ── Who is online ─────────────────────────────────────────────────────────────
@@ -712,6 +691,11 @@ export interface FriendStatus {
 const ACTIVITY: Readonly<Record<PresenceStatus, Activity>> = { lobby: 'online', queue: 'searching', match: 'match', willow: 'willow' };
 const UNKNOWN: FriendStatus = { activity: null, since: null };
 
+/** What somebody who is online is doing, from the status in their row (null: one this version doesn't know). */
+export function activityOf(st: PresenceStatus | null): Activity {
+  return st === null ? 'online' : ACTIVITY[st];
+}
+
 /** "Online", "Searching", "In a match", "Playing Willow", "Offline since 14:30", "Offline"; '' while unknown. */
 export function statusText(status: FriendStatus, now: number): string {
   switch (status.activity) {
@@ -726,10 +710,9 @@ export function statusText(status: FriendStatus, now: number): string {
 
 /** The status in a presence row, from the lobby's list or from presence/{uid}. */
 export function statusOfRow(row: unknown): FriendStatus {
-  if (row === null || typeof row !== 'object') return { activity: 'offline', since: null };
-  const { on, at, st } = row as { on?: unknown; at?: unknown; st?: unknown };
-  if (on !== true) return { activity: 'offline', since: typeof at === 'number' ? at : null };
-  return { activity: isPresenceStatus(st) ? ACTIVITY[st] : 'online', since: null };
+  if (field(row, 'on') !== true) return { activity: 'offline', since: numberAt(row, 'at') };
+  const st = field(row, 'st');
+  return { activity: activityOf(isPresenceStatus(st) ? st : null), since: null };
 }
 
 /** How long a lobby list that hasn't come yet is waited for before single rows are read instead. */
@@ -738,7 +721,7 @@ export const LIST_WAIT_MS = 5_000;
 /** What the lobby's list says of a player; one it leaves out is offline, unless the list is full. */
 function statusInList(list: OnlineSnapshot | null, uid: Uid): FriendStatus {
   const user = list?.users.find((one) => one.uid === uid);
-  if (user) return { activity: user.st === null ? 'online' : ACTIVITY[user.st], since: null };
+  if (user) return { activity: activityOf(user.st), since: null };
   return !list || list.capped ? UNKNOWN : { activity: 'offline', since: null };
 }
 
@@ -752,7 +735,7 @@ export class FriendStatuses {
   private waitedFor = false;
   private waitTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly rows = new Map<Uid, { readonly off: () => void; status: FriendStatus }>();
-  private readonly listeners = new Set<() => void>();
+  private readonly listeners = new Listeners('what the friends are doing');
   private readonly offFriends: () => void;
   private disposed = false;
 
@@ -770,7 +753,7 @@ export class FriendStatuses {
     else if (snapshot === null) this.startWaiting();
     this.snapshot = snapshot;
     this.sync(before);
-    this.changed();
+    this.listeners.tell();
   }
 
   statusOf(uid: Uid): FriendStatus {
@@ -783,8 +766,7 @@ export class FriendStatuses {
   }
 
   subscribe(listener: () => void): () => void {
-    this.listeners.add(listener);
-    return () => void this.listeners.delete(listener);
+    return this.listeners.add(listener);
   }
 
   dispose(): void {
@@ -839,17 +821,12 @@ export class FriendStatuses {
       this.rows.set(uid, entry);
       entry.off = onValue(ref(this.ctx.client.db, presencePath(uid)), (snap) => {
         entry.status = statusOfRow(snap.val());
-        this.changed();
+        this.listeners.tell();
       }, (error) => {
         console.warn('[scape] friends: a presence row could not be read:', error);
       });
       moved = true;
     }
-    if (moved) this.changed();
-  }
-
-  private changed(): void {
-    if (this.disposed) return;
-    for (const listener of [...this.listeners]) listener();
+    if (moved) this.listeners.tell();
   }
 }

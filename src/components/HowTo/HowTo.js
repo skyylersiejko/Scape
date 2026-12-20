@@ -1,6 +1,6 @@
 // src/components/HowTo/HowTo.js
 import React from "react";
-import rules from "./Rules";
+import rules, { DECK_TO_MTG, PROXY_IMAGES } from "./Rules";
 import "./HowTo.css";
 import Media from "../Media/Media";
 
@@ -18,7 +18,7 @@ class HowTo extends React.Component {
     const headers = Object.keys(rules);
     return headers.map((title, i) => (
       <section key={i}>
-        <h2 className="Sub_Title">{title}</h2>
+        <h2 className="Sub_Title">{title.replace(/_/g, " ")}</h2>
         <ul className="Rules_List">
           {rules[title].map((item, j) => (
             <li key={j}>{item}</li>
@@ -34,7 +34,7 @@ class HowTo extends React.Component {
         <h2>Deck Proxy (MTG-to-Scape)</h2>
         <div className="Deck_Container">
           <ul>
-            {rules.DECK_TO_MTG.map((card, i) => (
+            {DECK_TO_MTG.map((card, i) => (
               <li key={i}>{card}</li>
             ))}
           </ul>
@@ -48,7 +48,7 @@ class HowTo extends React.Component {
           </button>
           {this.state.showCards && (
             <div className="Card_Images">
-              {rules.PROXY_IMAGES.map((src, k) => (
+              {PROXY_IMAGES.map((src, k) => (
                 <img className="Small_Card" key={k} src={src} alt={`card-${k}`} />
               ))}
             </div>
@@ -96,7 +96,7 @@ class HowTo extends React.Component {
     return (
       <div className="HowTo">
         <div className="MiddleText">
-          We are play testing and developing the digital version of the game.
+          The digital version of the game is out, and we keep working on it.
           Email us at scapedcg@gmail.com for a paper copy of Scape.
           <button
             className="VocabBtn"
@@ -112,7 +112,7 @@ class HowTo extends React.Component {
           <p className="Subtitle">(assumes familiarity with other TCGs)</p>
         </div>
 
-        <Media type="youtube" />
+        <Media />
 
         <div className="Term">
           {this.displayVocab()}

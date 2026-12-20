@@ -14,7 +14,6 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, t
 import { toActOf } from '../../src/match/online/moves';
 import { watchActiveMatch } from '../../src/match/online/rejoin';
 import type { OnlineMatchSession } from '../../src/match/online/session';
-import { memoryStore } from '../../src/match/online/storage';
 import { ensureGuest } from '../../src/net/auth';
 import {
   PROTOCOL_VERSION, SECRET_STORAGE_PREFIX, TEST_LIMITS, activePath, matchPresencePath, pairUpdate, presencePath, queueEntryPath,
@@ -23,6 +22,7 @@ import {
 import { createFirebaseClient, deleteFirebaseClient } from '../../src/net/firebase';
 import { createMatchmaker, type Matchmaker } from '../../src/net/matchmaking';
 import { startPresence } from '../../src/net/presence';
+import { memoryStore } from '../../src/net/store';
 import { LETTING_GO_MS, createTabGuard, webLock, type TabGuard } from '../../src/net/tabLock';
 import {
   DB_HOST, PROJECT_ID, createPlayer, emulatorConfig, loadRules, pair, rest, sessionFor, until, type Player,
@@ -260,7 +260,7 @@ describe.skipIf(!DB_HOST)(`taking over from another tab, on the emulators (${PRO
     }
   });
 
-  it('a match made with the search before it has ended opens in the new tab (review client C1)', async () => {
+  it('a match made with the search before it has ended opens in the new tab', async () => {
     const first = await firstTab();
     const mm = searchIn(first);
     let endSearch!: () => void;
@@ -294,7 +294,7 @@ describe.skipIf(!DB_HOST)(`taking over from another tab, on the emulators (${PRO
     expect(await rest(activePath(first.uid))).toBe(mid);
   });
 
-  it("a match that no tab opens: the lobby's Match in progress goes once the opponent voids it (review client C1)", async () => {
+  it("a match that no tab opens: the lobby's Match in progress goes once the opponent voids it", async () => {
     const first = await firstTab();
     const mid = await pair(first, opponent);
     const store = memoryStore({ [SECRET_STORAGE_PREFIX + mid]: 'a'.repeat(64) });

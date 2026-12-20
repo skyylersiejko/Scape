@@ -24,23 +24,22 @@ import { applyAction } from '../../game/reducer';
 import {
   ANCIENT_IDS,
   LIMITS,
-  MATCH_MODES,
   PROTOCOL_VERSION,
   TEST_LIMITS,
   actionEntries,
   onlineGameConfig,
-  isUid,
   otherPlayer,
   type DisputeWhy,
   type Limits,
   type MatchHead,
   type MatchId,
   type MatchMeta,
-  type MatchMode,
   type MatchResult,
   type ResultClaim,
 } from '../../net/contract';
 import { E2E_LIMITS } from '../../net/limits';
+import { headOf, metaOf } from '../../net/matchRows';
+import { isObject, numberAt, textAt } from '../../net/rows';
 import { deriveSeed, revealMatchesCommit } from '../online/handshake';
 import { stateDigest } from '../online/moves';
 import { buildStartState, checkClaim, checkStartMarker, replay, type StartState } from '../online/replay';
@@ -60,20 +59,13 @@ export interface ReplayInput {
 }
 
 /** One player's part of the handshake (§6.4). */
-export type RevealCheck =
+type RevealCheck =
   /** The reveal hashes to the commit. */
   | 'ok'
   /** It does not: this player revealed another secret than the one it committed to. */
   | 'mismatch'
   | 'no-commit'
   | 'no-reveal';
-
-export interface HandshakeCheck {
-  readonly a: RevealCheck;
-  readonly b: RevealCheck;
-  /** The joint seed (32 lowercase hex characters), once both reveals check out. */
-  readonly seed: string | null;
-}
 
 /** The first record that fails a check, and who wrote it. */
 export interface Fault {
@@ -104,9 +96,8 @@ export type Verdict =
 /** One log entry as it is stored, and what the replay made of it. */
 export interface MoveRow {
   readonly seq: number;
-  /** The writer the entry names: any text, since a stored entry proves nothing by itself. */
-  readonly by: string | null;
-  readonly t: string | null;
+  /** The player whose seat the entry names; null when it names none. */
+  readonly by: Uid | null;
   /** The payload, when it decodes. */
   readonly action: GameAction | null;
   /** The server's time of the entry. */
@@ -131,24 +122,18 @@ export type Support =
   /** Nobody's yet: the replay could not run to a decision, or what failed names nobody of the match. */
   | 'unclear';
 
-/** One player's dispute against the replay. */
-export interface DisputeCheck {
+/** One player's dispute as the result holds it. */
+export interface StoredDispute {
   readonly uid: Uid;
   readonly seq: number | null;
   readonly why: string | null;
   readonly at: number | null;
-  readonly supports: Support;
-  /** The replay finds what the dispute says: the same move and the same reason. */
-  readonly agrees: boolean;
 }
 
 export interface ReplayModel {
   readonly mid: MatchId;
   readonly meta: MatchMeta | null;
-  readonly mode: MatchMode | null;
   readonly verdict: Verdict;
-  readonly handshake: HandshakeCheck | null;
-  readonly start: StartState | null;
   readonly head: MatchHead | null;
   readonly result: MatchResult | null;
   /** Every log entry that was read, in seq order, the ones after a failure included. */
@@ -164,16 +149,13 @@ export interface ReplayModel {
    * it, and that state's digest, which differs from the one its writer signed.
    */
   readonly computed: { readonly seq: number; readonly state: GameState; readonly digest: string } | null;
-  /** Each dispute of the result, by uid. */
-  readonly disputes: readonly DisputeCheck[];
+  /** The disputes of the result, player a's first. */
+  readonly disputes: readonly StoredDispute[];
   /** Whose account the replay supports for a dispute by `disputer`. */
   supports(disputer: Uid): Support;
 }
 
 type Raw = Record<string, unknown>;
-const isObject = (v: unknown): v is Raw => typeof v === 'object' && v !== null && !Array.isArray(v);
-const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-const text = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 
 /** The sentence for a match of another protocol version. */
 export function versionRefusal(v: unknown): string {
@@ -192,21 +174,9 @@ export const MODEL_TEXT = {
   timers: "This match was played with other timers than this build's: its start doesn't match this build's start state, and it does match another build's. Judge it in a build with the players' timers.",
 } as const;
 
-function readMeta(v: unknown): MatchMeta | null {
-  if (!isObject(v)) return null;
-  const { a, b, at, mode } = v;
-  if (!isUid(a) || !isUid(b) || a === b || num(at) === null) return null;
-  if (!(MATCH_MODES as readonly unknown[]).includes(mode)) return null;
-  return v as unknown as MatchMeta;
-}
-
-function readHead(v: unknown): MatchHead | null {
-  return isObject(v) && num(v.seq) !== null ? (v as unknown as MatchHead) : null;
-}
-
 function readPick(v: unknown): { readonly d: AncientId; readonly at: number } | null {
-  if (!isObject(v) || !(ANCIENT_IDS as readonly unknown[]).includes(v.d) || num(v.at) === null) return null;
-  return { d: v.d as AncientId, at: v.at as number };
+  const [d, at] = [textAt(v, 'd'), numberAt(v, 'at')];
+  return at !== null && (ANCIENT_IDS as readonly unknown[]).includes(d) ? { d: d as AncientId, at } : null;
 }
 
 async function revealCheck(commit: unknown, reveal: unknown, provider: DigestProvider | null): Promise<RevealCheck> {
@@ -240,7 +210,7 @@ export async function buildReplayModel(input: ReplayInput): Promise<ReplayModel>
     const alt = await judge({ ...input, limits: other });
     if (alt.verdict.kind === 'refused' || (alt.verdict.kind === 'incomplete' && alt.lastGood < 1) || atTheStart(alt)) continue;
     const { mid, meta, head, result } = model;
-    const draft: Draft = { mid, meta, head, result, log: logOf(input.match), handshake: model.handshake, start: null, states: [], digests: [], events: [], computed: null };
+    const draft: Draft = { mid, meta, head, result, log: logOf(input.match), start: null, states: [], digests: [], events: [], computed: null };
     return finish(draft, { kind: 'refused', reason: MODEL_TEXT.timers });
   }
   return model;
@@ -253,14 +223,18 @@ function logOf(match: unknown): unknown {
 async function judge(input: ReplayInput): Promise<ReplayModel> {
   const provider = input.digestProvider === undefined ? webCryptoDigest() : input.digestProvider;
   const node = isObject(input.match) ? input.match : null;
-  const meta = readMeta(node?.meta);
-  const head = readHead(node?.head);
+  const meta = metaOf(node?.meta);
+  const head = headOf(node?.head);
   const result = isObject(node?.result) ? (node.result as MatchResult) : null;
   const log = logOf(node);
-  const draft: Draft = { mid: input.mid, meta, head, result, log, handshake: null, start: null, states: [], digests: [], events: [], computed: null };
+  const draft: Draft = { mid: input.mid, meta, head, result, log, start: null, states: [], digests: [], events: [], computed: null };
 
-  if (!meta) return finish(draft, { kind: 'refused', reason: MODEL_TEXT.noMeta });
-  if (meta.v !== PROTOCOL_VERSION) return finish(draft, { kind: 'refused', reason: versionRefusal(meta.v) });
+  if (!meta || meta.v !== PROTOCOL_VERSION) {
+    // Another version's meta may have other fields: its number is enough to say which one it was.
+    const v = isObject(node?.meta) ? node.meta.v : undefined;
+    const other = meta !== null || (typeof v === 'number' && v !== PROTOCOL_VERSION);
+    return finish(draft, { kind: 'refused', reason: other ? versionRefusal(v) : MODEL_TEXT.noMeta });
+  }
 
   try {
     // The handshake (§6.4): both commitments, then the seed.
@@ -270,7 +244,6 @@ async function judge(input: ReplayInput): Promise<ReplayModel> {
       revealCheck(part('c', meta.a), part('r', meta.a), provider),
       revealCheck(part('c', meta.b), part('r', meta.b), provider),
     ]);
-    draft.handshake = { a, b, seed: null };
     for (const [seat, check] of [['a', a], ['b', b]] as const) {
       if (check !== 'mismatch') continue;
       const fault: Fault = { seq: 0, why: 'reveal', what: 'reveal', detail: MODEL_TEXT.reveal(seat), by: meta[seat] };
@@ -282,7 +255,6 @@ async function judge(input: ReplayInput): Promise<ReplayModel> {
     }
     const reveals = setup.r as Raw;
     const seed = await deriveSeed((reveals[meta.a] as Raw).s as string, (reveals[meta.b] as Raw).s as string, input.mid, provider);
-    draft.handshake = { a, b, seed };
 
     // The start state (§7), built by the game's code.
     const pa = readPick(part('anc', meta.a));
@@ -296,35 +268,26 @@ async function judge(input: ReplayInput): Promise<ReplayModel> {
     const marker = head ? checkStartMarker(start, head) : null;
     if (marker) return finish(draft, { kind: 'fault', fault: { ...marker, what: 'start', by: playerOf(meta, head!.by) } });
 
-    // The log (§6.6), by the game's replay; then each state again, from the reducer, in memory.
+    // The log (§6.6), by the game's replay.
     const claim = logClaim(readClaim(result?.claim));
     const r = replay(start.state, log, { startAt: start.at, limits: input.limits, head, claim });
-    let state = start.state;
-    for (const [i, move] of r.moves.entries()) {
-      const next = applyAction(state, move.by, move.action, { now: move.at, online: true });
-      if (!next.ok) throw new Error(`move ${move.seq} replays differently the second time: ${next.reason}`);
-      state = next.state;
-      draft.states.push(state);
-      draft.events.push(r.events[i] ?? []);
-    }
-    draft.digests = [...r.digests];
-    if (draft.states.length !== r.seq + 1 || stateDigest(state) !== r.digests[r.seq]) {
-      throw new Error('the replay and the reducer disagree about the last state');
-    }
+    draft.states = r.states;
+    draft.digests = r.digests;
+    draft.events = r.events;
 
     const f = r.finding;
     if (f) {
       const entry = entryAt(log, f.seq);
       // A failing head or claim belongs to a move that passed (the replay applied it); every other finding is the entry's own.
       const what: Fault['what'] = f.why === 'claim' ? 'claim' : f.why === 'toAct' && r.seq === f.seq ? 'head' : 'entry';
-      const by = what === 'claim' ? playerOf(meta, claim?.by) : what === 'head' ? playerOf(meta, head?.by) : playerOf(meta, entry?.by);
-      if (f.why === 'digest' && entry) draft.computed = computedAfter(draft.states[f.seq - 1], entry, f.seq);
+      const by = what === 'claim' ? playerOf(meta, claim?.by) : what === 'head' ? playerOf(meta, head?.by) : writerOf(meta, entry?.by);
+      if (f.why === 'digest' && entry) draft.computed = computedAfter(draft.states[f.seq - 1], entry, by, f.seq);
       return finish(draft, { kind: 'fault', fault: { seq: f.seq, why: f.why, detail: f.detail, what, by } });
     }
     if (head && head.seq > r.seq) return finish(draft, { kind: 'incomplete', reason: MODEL_TEXT.gap(r.seq, head.seq) });
     if (claim && claim.seq !== r.seq) {
       // A claim of another move than the last: the game's own claim check, against the state at the claim's move when there is one.
-      const at = draft.states[claim.seq!] ?? state;
+      const at = r.states[claim.seq!] ?? r.state;
       const bad = checkClaim(at, claim, head);
       if (bad) return finish(draft, { kind: 'fault', fault: { ...bad, what: 'claim', by: playerOf(meta, claim.by) } });
     }
@@ -340,13 +303,12 @@ interface Draft {
   readonly head: MatchHead | null;
   readonly result: MatchResult | null;
   readonly log: unknown;
-  handshake: HandshakeCheck | null;
   start: StartState | null;
   /** states[seq], from the start state on. */
-  states: GameState[];
-  digests: string[];
+  states: readonly GameState[];
+  digests: readonly string[];
   /** events[i] are those of move i + 1. */
-  events: Array<readonly GameEvent[]>;
+  events: ReadonlyArray<readonly GameEvent[]>;
   computed: ReplayModel['computed'];
 }
 
@@ -369,6 +331,11 @@ function playerOf(meta: Pick<MatchMeta, 'a' | 'b'>, uid: unknown): Uid | null {
   return typeof uid === 'string' && otherPlayer(meta, uid) !== '' ? uid : null;
 }
 
+/** The player of the seat that an entry names as its writer. */
+function writerOf(meta: Pick<MatchMeta, 'a' | 'b'> | null, seat: unknown): Uid | null {
+  return meta && (seat === 'a' || seat === 'b') ? meta[seat] : null;
+}
+
 /**
  * The log's entries in seq order, read as replay() reads them: the `actions` node keyed by
  * actionKey(n), or [n, entry] pairs, where the first copy of a seq counts.
@@ -389,10 +356,11 @@ function entryAt(log: unknown, seq: number): Raw | null {
 }
 
 /** What a move whose digest failed leads to, as the game computes it. */
-function computedAfter(before: GameState | undefined, entry: Raw, seq: number): ReplayModel['computed'] {
+function computedAfter(before: GameState | undefined, entry: Raw, by: Uid | null, seq: number): ReplayModel['computed'] {
   const decoded = decodeAction(entry.a);
-  if (!before || !decoded.ok || typeof entry.by !== 'string' || num(entry.at) === null) return null;
-  const next = applyAction(before, entry.by, decoded.action, { now: entry.at as number, online: true });
+  const at = numberAt(entry, 'at');
+  if (!before || !decoded.ok || by === null || at === null) return null;
+  const next = applyAction(before, by, decoded.action, { now: at, online: true });
   return next.ok ? { seq, state: next.state, digest: stateDigest(next.state) } : null;
 }
 
@@ -405,17 +373,16 @@ function finish(d: Draft, verdict: Verdict): ReplayModel {
   for (const [n, raw] of logEntries(d.log)) {
     const entry = isObject(raw) ? raw : {};
     const decoded = decodeAction(entry.a);
-    const at = num(entry.at);
+    const at = numberAt(entry, 'at');
     const replayed = n >= 1 && n <= lastGood;
     const failed = fault?.what === 'entry' && fault.seq === n;
     moves.push({
       seq: n,
-      by: text(entry.by),
-      t: text(entry.t),
+      by: writerOf(meta, entry.by),
       action: decoded.ok ? decoded.action : null,
       at,
       dt: at !== null && prevAt !== null ? at - prevAt : null,
-      h: text(entry.h),
+      h: textAt(entry, 'h'),
       ours: replayed ? d.digests[n] ?? null : failed && d.computed ? d.computed.digest : null,
       status: replayed ? 'ok' : failed ? 'fail' : 'after',
       events: replayed ? d.events[n - 1] ?? [] : [],
@@ -428,32 +395,19 @@ function finish(d: Draft, verdict: Verdict): ReplayModel {
     if (verdict.kind !== 'fault' || verdict.fault.by === null) return 'unclear';
     return verdict.fault.by === disputer ? 'opponent' : 'disputer';
   };
-  const disputes: DisputeCheck[] = [];
+  const disputes: StoredDispute[] = [];
   const raw = d.result?.dispute;
   if (meta && isObject(raw)) {
     for (const uid of [meta.a, meta.b]) {
       const one = raw[uid];
-      if (!isObject(one)) continue;
-      const seq = num(one.seq);
-      const why = text(one.why);
-      disputes.push({
-        uid,
-        seq,
-        why,
-        at: num(one.at),
-        supports: supports(uid),
-        agrees: fault !== null && fault.seq === seq && fault.why === why,
-      });
+      if (isObject(one)) disputes.push({ uid, seq: numberAt(one, 'seq'), why: textAt(one, 'why'), at: numberAt(one, 'at') });
     }
   }
   const states = d.states;
   return {
     mid: d.mid,
     meta,
-    mode: meta?.mode ?? null,
     verdict,
-    handshake: d.handshake,
-    start: d.start,
     head: d.head,
     result: d.result,
     moves,

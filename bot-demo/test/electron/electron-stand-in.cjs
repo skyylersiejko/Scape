@@ -18,6 +18,7 @@ class BrowserWindow extends EventEmitter {
     super();
     record('new BrowserWindow')(options);
     Object.assign(this, recorded('loadFile', 'loadURL', 'show', 'showInactive', 'focus', 'setAlwaysOnTop'));
+    this.webContents = { setWindowOpenHandler: (handler) => { this.onLink = handler; } };
     window = this;
   }
 
@@ -37,7 +38,7 @@ const app = Object.assign(new EventEmitter(), {
   requestSingleInstanceLock: () => true,
 });
 const Menu = { ...recorded('setApplicationMenu'), buildFromTemplate: (template) => template };
-const electron = { app, BrowserWindow, Menu, session: { defaultSession: session } };
+const electron = { app, BrowserWindow, Menu, session: { defaultSession: session }, shell: recorded('openExternal') };
 
 const load = Module._load;
 Module._load = function loadStandIn(request, ...rest) {
@@ -67,7 +68,8 @@ setImmediate(() => {
     for (const permission of ['clipboard-sanitized-write', 'clipboard-read', 'fullscreen']) {
       session.onPermission?.(null, permission, (granted) => { result.permissions[permission] = granted; });
     }
-    if (session.listenerCount('will-download') > 0) download('willow-model-1.json');
+    if (session.listenerCount('will-download') > 0) download('scape-check.json');
+    window?.onLink?.({ url: 'https://example.org/issues' });
     result.seen = globalThis.__scapeCheck?.seen ?? null;
     process.stdout.write(JSON.stringify(result));
   });

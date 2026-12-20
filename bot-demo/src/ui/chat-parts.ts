@@ -404,8 +404,37 @@ export class ChatInput {
   }
 }
 
-/** One element or nothing, for a place that shows a short text: hidden while there is none. */
-export function setText(node: HTMLElement, text: string | null): void {
-  node.hidden = text === null;
-  if (text !== null && node.textContent !== text) node.textContent = text;
+/** What was typed and not sent, and the box that has it on screen, or had it last. */
+interface Draft {
+  text: string;
+  box: ChatInput | null;
+}
+const drafts = new WeakMap<object, Map<string, Draft>>();
+
+/**
+ * A box that keeps what was typed and not sent: the next one with the same `key` begins with it, so it is
+ * still there when the player comes back. `owner` is whoever types, for as long as the page is open (its
+ * connection).
+ */
+export function inputWithDraft(owner: object, key: string, options: Omit<ChatInputOptions, 'onType'>): ChatInput {
+  const ofOwner = drafts.get(owner) ?? new Map<string, Draft>();
+  drafts.set(owner, ofOwner);
+  const draft = ofOwner.get(key) ?? { text: '', box: null };
+  ofOwner.set(key, draft);
+
+  const input = new ChatInput({
+    ...options,
+    onType: (text) => {
+      if (draft.box === input) draft.text = text;
+    },
+    send: async (text) => {
+      const result = await options.send(text);
+      // The player may have left and come back meanwhile. The box of now doesn't offer it again.
+      if (result.ok && draft.box && sendableText(draft.text) === text) draft.box.text = '';
+      return result;
+    },
+  });
+  draft.box = input;
+  input.text = draft.text;
+  return input;
 }

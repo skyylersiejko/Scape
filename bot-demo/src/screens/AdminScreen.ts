@@ -1,11 +1,14 @@
 // #/admin, the staff screen: the tabs of admin/registry.ts that the player's role gets, one
 // open at a time. Everyone else reads that nothing is available here, and so does staff while
-// no tab exists; with no tabs the role is not even read. The router (main.ts) loads this file,
-// and with it the tabs, on demand.
+// no tab exists; with no tabs the role is not even read. This file, and with it the tabs, is fetched
+// when its route opens (parts/online.ts).
 
-import { readStaffRole, tabsFor, type AdminTab, type AdminTabContext, type StaffRole } from '../admin/registry';
+import '../styles/admin.css';
+import '../styles/page.css';
+import { tabsFor, type AdminTab, type AdminTabContext } from '../admin/registry';
 import * as tabItems from '../admin/tab-items';
 import type { AppScreen, ShellContext } from '../main';
+import { readStaffRole, type StaffRole } from '../net/mod';
 import { el } from '../ui/dom';
 import { ItemGroup, inOrder } from './match/chrome';
 
@@ -13,7 +16,7 @@ const ADMIN_TABS: readonly AdminTab[] = Object.values(tabItems);
 const NOTHING_TEXT = 'Nothing is available here.';
 
 export class AdminScreen implements AppScreen {
-  private readonly root = el('div', { attrs: { id: 'admin-screen', style: 'display:contents' } });
+  private readonly root = el('div', { class: 'admin-screen', attrs: { id: 'admin-screen' } });
   /** The open tab. */
   private open: ItemGroup | null = null;
   private destroyed = false;
@@ -44,12 +47,10 @@ export class AdminScreen implements AppScreen {
 
   private showMessage(text: string): void {
     this.root.replaceChildren(
-      el('div', { class: 'auth-screen' },
-        el('div', { class: 'auth-card', attrs: { style: 'width:min(400px,90vw);text-align:center' } },
-          el('div', { class: 'auth-form' },
-            el('p', { attrs: { id: 'admin-message', role: 'status' } }, text),
-            this.backButton('Back to Lobby'),
-          ),
+      el('div', { class: 'page' },
+        el('main', { class: 'page-card admin-word' },
+          el('p', { attrs: { id: 'admin-message', role: 'status' } }, text),
+          this.backButton('Back to Lobby'),
         ),
       ),
     );
@@ -57,10 +58,10 @@ export class AdminScreen implements AppScreen {
 
   private showTabs(role: StaffRole, tabs: readonly AdminTab[]): void {
     const ctx: AdminTabContext = { ...this.ctx, role };
-    const content = el('main', { attrs: { id: 'admin-tab', style: 'flex:1;min-height:0;overflow:auto;padding:12px 16px' } });
+    const content = el('main', { class: 'admin-pane', attrs: { id: 'admin-tab' } });
     const buttons = tabs.map((tab) => el('button', {
-      class: 'auth-tab',
-      attrs: { type: 'button', 'data-tab': tab.id, style: 'flex:none' },
+      class: 'admin-tab',
+      attrs: { type: 'button', 'data-tab': tab.id },
       on: { click: () => select(tab) },
     }, tab.label));
     const select = (tab: AdminTab): void => {

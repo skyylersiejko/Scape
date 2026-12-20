@@ -1,8 +1,5 @@
 const { contextBridge } = require('electron');
 
-// Expose a safe API surface to the renderer.
-// Currently empty — add methods here if you later need Node.js features
-// (e.g. file-system model export, native notifications).
-contextBridge.exposeInMainWorld('electronAPI', {
-  platform: process.platform,
-});
+// By this name the page knows that it runs in the desktop app (src/net/version.ts). It needs
+// nothing of Node.js and gets nothing.
+contextBridge.exposeInMainWorld('electronAPI', {});

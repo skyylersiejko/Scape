@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-// ui/escape.ts: text that reaches innerHTML templates stays text (seam, Phase 0).
+// ui/escape.ts: text that reaches innerHTML templates stays text.
 import { describe, expect, it } from 'vitest';
-import { esc, setText } from '../../../src/ui/escape';
+import { esc } from '../../../src/ui/escape';
 
 const HOSTILE = '<img src=x onerror=alert(1)>';
 
@@ -39,11 +39,3 @@ describe('esc', () => {
   });
 });
 
-describe('setText', () => {
-  it('sets text without parsing it', () => {
-    const el = document.createElement('div');
-    setText(el, HOSTILE);
-    expect(el.querySelector('img')).toBeNull();
-    expect(el.textContent).toBe(HOSTILE);
-  });
-});

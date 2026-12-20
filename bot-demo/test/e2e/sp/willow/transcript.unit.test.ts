@@ -82,7 +82,7 @@ describe('the golden projection', () => {
       determinism: { version: 1, seed: 'c1', mathRandom: true, getRandomValues: true, randomUUID: true },
       clockStart: '2026-01-01T00:00:00.000Z', stepMs: 100, actionGapMs: 100, policy: 'p', ancient: 'nest_of_swarm', maxTurns: 80,
     },
-    start: { playButton: 'Play', willow: null, ancients: [] },
+    start: { playButton: 'Play', ancients: [] },
     turns: [],
     end: null,
     after: null,

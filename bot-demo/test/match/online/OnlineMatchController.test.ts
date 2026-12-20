@@ -1,23 +1,24 @@
-// OnlineMatchController over a fake session: seam's MatchController contract
-// (act with the ifSeq guard, the selectAncient pick, update mapping, noContest
-// once, attach and claimsTimeouts, dispose). The emulator suite drives two
+// OnlineMatchController over a fake session: the contract of MatchController
+// (act with the ifSeq guard, the selectAncient pick, a concede that is sent again,
+// update mapping, noContest once, attach, dispose). The emulator suite drives two
 // controllers over real sessions.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GameState } from '../../../src/types';
 import type { AncientId, GameAction } from '../../../src/game/actions/types';
 import type { GameEvent } from '../../../src/game/events';
 import type { Outcome } from '../../../src/net/contract';
+import type { MatchUpdate } from '../../../src/match/MatchController';
 import type { OnlineMatchSession } from '../../../src/match/online/session';
 import type {
   SessionPhase, SessionUpdate, SimpleResult, SubmitOptions, SubmitResult,
 } from '../../../src/match/online/types';
 import {
-  MATCH_MOVED_ON, OnlineMatchController, STEP_ACTIONS, type OnlineMatchUpdate,
+  CONCEDE_TRIES, MATCH_MOVED_ON, OnlineMatchController, STEP_ACTIONS,
 } from '../../../src/match/online/OnlineMatchController';
 import { OPPONENT_NAME_WAIT_MS } from '../../../src/match/online/session';
 import { buildGenesis } from '../../../src/match/online/replay';
 import { toActOf } from '../../../src/match/online/moves';
-import { A, B, META, MID, SEED, playLog, start } from './fixtures';
+import { A, B, META, MID, NO_CLAIMS, SEED, playLog, start } from './fixtures';
 
 const genesis = buildGenesis({ mid: MID, meta: META, seed: SEED });
 const s0 = start().state;
@@ -35,6 +36,8 @@ class FakeSession {
   applied = -1;
   readonly submits: Array<{ action: GameAction; opts: SubmitOptions }> = [];
   readonly picks: AncientId[] = [];
+  /** Every move sent (its name) and every reading of the log ('catchUp'), in order. */
+  readonly calls: string[] = [];
   disposed = 0;
   /** What submit() does; the default applies the move (notifying first) unless ifSeq is stale, like the session. */
   onSubmit: (action: GameAction, opts: SubmitOptions) => Promise<SubmitResult> = async (action, opts) => {
@@ -46,6 +49,8 @@ class FakeSession {
     return { ok: true, seq, state, events: EVENTS };
   };
   onPick: (defId: AncientId) => Promise<SimpleResult> = async () => ({ ok: true });
+  /** What the log brings when it is read again. */
+  onCatchUp: () => void = () => {};
   /** What opponentNameRead() resolves with; the default has the name already read. */
   nameRead: Promise<string | null> = Promise.resolve('Fern');
   readonly nameWaits: number[] = [];
@@ -73,9 +78,15 @@ class FakeSession {
   /** One at a time, in order, like the session's queue. */
   submit(action: GameAction, opts: SubmitOptions = {}): Promise<SubmitResult> {
     this.submits.push({ action, opts });
+    this.calls.push(action.t);
     const run = this.queue.then(() => this.onSubmit(action, opts));
     this.queue = run.catch(() => undefined);
     return run;
+  }
+  async catchUp(): Promise<void> {
+    this.calls.push('catchUp');
+    await Promise.resolve();
+    this.onCatchUp();
   }
   pick(defId: AncientId): Promise<SimpleResult> {
     this.picks.push(defId);
@@ -111,9 +122,10 @@ class FakeSession {
 }
 
 const asSession = (f: FakeSession) => f as unknown as OnlineMatchSession;
-const control = (f: FakeSession, options = {}) => new OnlineMatchController(asSession(f), options);
-function recorder(c: OnlineMatchController): OnlineMatchUpdate[] {
-  const seen: OnlineMatchUpdate[] = [];
+const control = (f: FakeSession, options = NO_CLAIMS) => new OnlineMatchController(asSession(f), options);
+const whenReady = (f: FakeSession, options = NO_CLAIMS) => OnlineMatchController.whenReady(asSession(f), options);
+function recorder(c: OnlineMatchController): MatchUpdate[] {
+  const seen: MatchUpdate[] = [];
   c.subscribe((u) => seen.push(u));
   return seen;
 }
@@ -129,7 +141,7 @@ describe('construction', () => {
     f.phase = 'handshake';
     expect(() => control(f)).toThrow(/whenReady/);
 
-    const ready = OnlineMatchController.whenReady(asSession(f));
+    const ready = whenReady(f);
     f.change();
     f.current = genesis;
     f.phase = 'picking';
@@ -143,7 +155,7 @@ describe('construction', () => {
     const g = new FakeSession();
     g.current = null;
     g.phase = 'handshake';
-    const never = OnlineMatchController.whenReady(asSession(g));
+    const never = whenReady(g);
     g.phase = 'ended';
     g.change();
     expect(await never).toBeNull();
@@ -157,7 +169,7 @@ describe('construction', () => {
     f.outcome = { kind: 'final', w: B, why: 'abandon' };
     f.rebuilding = true;
     let settled = false;
-    const ready = OnlineMatchController.whenReady(asSession(f));
+    const ready = whenReady(f);
     void ready.then(() => void (settled = true));
     f.change();
     await new Promise((r) => setTimeout(r, 10));
@@ -176,7 +188,7 @@ describe('construction', () => {
     g.current = null;
     g.phase = 'ended';
     g.rebuilding = true;
-    const never = OnlineMatchController.whenReady(asSession(g));
+    const never = whenReady(g);
     g.rebuilding = false;
     g.change();
     expect(await never).toBeNull();
@@ -187,7 +199,6 @@ describe('construction', () => {
     expect(c.kind).toBe('online');
     expect(c.viewerUid).toBe(A);
     expect(c.now()).toBe(1_234_567);
-    expect(c.claimsTimeouts).toBe(false);
   });
 });
 
@@ -201,7 +212,7 @@ describe('whenReady() and the opponent\'s name', () => {
       named = resolve;
     });
     let ready: OnlineMatchController | null | undefined;
-    void OnlineMatchController.whenReady(asSession(f)).then((c) => {
+    void whenReady(f).then((c) => {
       ready = c;
     });
     expect(f.nameWaits).toEqual([OPPONENT_NAME_WAIT_MS]);
@@ -215,7 +226,7 @@ describe('whenReady() and the opponent\'s name', () => {
     expect(ready).toBeInstanceOf(OnlineMatchController);
 
     const g = new FakeSession();
-    await OnlineMatchController.whenReady(asSession(g), { nameWaitMs: 250 });
+    await whenReady(g, { ...NO_CLAIMS, nameWaitMs: 250 });
     expect(g.nameWaits).toEqual([250]);
   });
 
@@ -224,7 +235,7 @@ describe('whenReady() and the opponent\'s name', () => {
     f.current = null;
     f.phase = 'handshake';
     f.nameRead = new Promise(() => {});
-    const ready = OnlineMatchController.whenReady(asSession(f));
+    const ready = whenReady(f);
     f.phase = 'ended';
     f.change();
     expect(await ready).toBeNull();
@@ -309,6 +320,67 @@ describe('act()', () => {
   });
 });
 
+describe('a concede that meets a move of the opponent\'s page', () => {
+  const REFUSED: SubmitResult = { ok: false, code: 'refused', reason: 'the server refused the move' };
+  /** The session gives these answers first, and after them does what it does by default. */
+  const answersFirst = (f: FakeSession, answers: readonly SubmitResult[]): void => {
+    const left = [...answers];
+    const byDefault = f.onSubmit;
+    f.onSubmit = async (action, opts) => left.shift() ?? byDefault(action, opts);
+  };
+
+  it('is sent again, each time after the log was read, until it is in', async () => {
+    const f = new FakeSession().playing();
+    const c = control(f);
+    answersFirst(f, [REFUSED, { ok: false, code: 'error', reason: 'network down' }, REFUSED]);
+    expect(await c.act({ t: 'concede' })).toEqual({ ok: true, state: game.states[1], events: EVENTS });
+    expect(f.calls).toEqual(['concede', 'catchUp', 'concede', 'catchUp', 'concede', 'catchUp', 'concede']);
+    expect(c.state).toBe(game.states[1]);
+  });
+
+  it('is not sent again once the match is over', async () => {
+    const f = new FakeSession().playing();
+    const c = control(f);
+    answersFirst(f, [REFUSED, { ok: false, code: 'not-playing', reason: 'the match is over' }]);
+    expect(await c.act({ t: 'concede' })).toEqual({ ok: false, reason: 'the match is over' });
+    expect(f.calls).toEqual(['concede', 'catchUp', 'concede']);
+  });
+
+  it('that never gets in ends after a few tries, with the reason', async () => {
+    const f = new FakeSession().playing();
+    const c = control(f);
+    f.onSubmit = async () => REFUSED;
+    expect(await c.act({ t: 'concede' })).toEqual({ ok: false, reason: REFUSED.reason });
+    expect(f.submits).toHaveLength(CONCEDE_TRIES);
+    expect(CONCEDE_TRIES).toBeGreaterThan(1);
+    expect(CONCEDE_TRIES).toBeLessThanOrEqual(10);
+    // The last word came from the server: nothing is read for a try that doesn't follow.
+    expect(f.calls[f.calls.length - 1]).toBe('concede');
+  });
+
+  it('is not sent again once the player has left the match', async () => {
+    const f = new FakeSession().playing();
+    const c = control(f);
+    answersFirst(f, [REFUSED]);
+    f.onCatchUp = () => c.dispose();
+    expect((await c.act({ t: 'concede' })).ok).toBe(false);
+    expect(f.calls).toEqual(['concede', 'catchUp']);
+  });
+
+  it('any other move is sent once: it was meant for the state that the player saw', async () => {
+    const moves: GameAction[] = [
+      { t: 'endTurn' }, { t: 'claimTimeout' }, { t: 'declareAttackers', cardIds: ['c12'], on: true }, { t: 'useAncient' },
+    ];
+    for (const action of moves) {
+      const f = new FakeSession().playing();
+      const c = control(f);
+      answersFirst(f, [REFUSED]);
+      expect(await c.act(action), action.t).toEqual({ ok: false, reason: REFUSED.reason });
+      expect(f.calls, action.t).toEqual([action.t]);
+    }
+  });
+});
+
 describe('subscribe()', () => {
   it('one MatchUpdate per session update: move {by, action}, or null for a snapshot; no replay of the current state', () => {
     const f = new FakeSession();
@@ -328,9 +400,9 @@ describe('subscribe()', () => {
   it('unsubscribe stops one listener; a listener that throws does not stop the others', () => {
     const f = new FakeSession();
     const c = control(f);
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const a: OnlineMatchUpdate[] = [];
-    const b: OnlineMatchUpdate[] = [];
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const a: MatchUpdate[] = [];
+    const b: MatchUpdate[] = [];
     c.subscribe(() => {
       throw new Error('boom');
     });
@@ -338,7 +410,7 @@ describe('subscribe()', () => {
     c.subscribe((u) => b.push(u));
     f.emit({ state: s0, events: [], move: null }, 0);
     expect([a.length, b.length]).toEqual([1, 1]);
-    expect(warn).toHaveBeenCalled();
+    expect(error).toHaveBeenCalled();
     offA();
     f.emit({ state: game.states[1], events: [], move: null }, 1);
     expect([a.length, b.length]).toEqual([1, 2]);
@@ -372,13 +444,12 @@ describe('subscribe()', () => {
   });
 });
 
-describe('attach and claimsTimeouts', () => {
+describe('attach', () => {
   it('starts the attachment once, when the session is playing, and stops it with the controller', () => {
     const f = new FakeSession();
     const stop = vi.fn();
     const attach = vi.fn(() => ({ dispose: stop }));
     const c = control(f, { attach });
-    expect(c.claimsTimeouts).toBe(true);
     f.change();
     expect(attach).not.toHaveBeenCalled();
     f.playing();

@@ -6,8 +6,8 @@ import { assertNoUnexpectedConsole } from '../lib/console.ts';
 import { clickVisible } from '../lib/input.ts';
 
 /**
- * Online mode in Chrome (seam smoke): main.ts has no route to it yet, so the
- * page builds it itself from the dev server's modules. Two screens, one per
+ * Online mode in Chrome without Firebase: the page builds it itself from the
+ * dev server's modules. Two screens, one per
  * seat, each boxed so its overlays stay inside it, over a loopback pair of
  * online controllers sharing one action log (test/match/local/fakes.ts).
  * Bob's display name on Alice's screen is hostile markup that must stay text.
@@ -15,7 +15,7 @@ import { clickVisible } from '../lib/input.ts';
 const HOSTILE = '<img src=x onerror=alert(1)>';
 
 interface SeamWindow {
-  __seam: { log(): Array<[string, string]>; turn(): string; phase(): string; hand(uid: string): string[] };
+  __seam: { log(): Array<[string, string]>; turn(): string; hand(uid: string): string[] };
 }
 
 describe('online mode in Chrome', () => {
@@ -27,7 +27,7 @@ describe('online mode in Chrome', () => {
     await browser?.close();
   });
 
-  it('two seats over one log: picks, the turn player\'s early claims, a landscape, both boards in step', async () => {
+  it('two seats over one log: picks, a landscape, both boards in step', async () => {
     const url = inject('e2eBaseURL');
     const ctx = await newE2EContext(browser, { determinism: { seed: 'seam-online' } });
     const { page, console: capture } = await ctx.newPage('seam-online');
@@ -39,12 +39,12 @@ describe('online mode in Chrome', () => {
       // A module script, so the page imports the dev server's modules itself (an
       // import() inside page.evaluate would be rewritten by the test runner).
       await page.addScriptTag({ type: 'module', content: `
-        import { BotGameScreen } from '${base}src/screens/BotGameScreen.ts';
+        import { GameScreen } from '${base}src/screens/GameScreen.ts';
         import * as fakes from '${base}test/match/local/fakes.ts';
         import * as engine from '${base}src/game/engine.ts';
         document.body.innerHTML = '';
         const pair = new fakes.LoopbackPair(
-          engine.createInitialGameState('match1', 'alice', 'bob', 100, 100, { seed: fakes.SEED, now: Date.now() }),
+          engine.createInitialGameState('match1', 'alice', 'bob', { seed: fakes.SEED, now: Date.now() }),
         );
         const names = { alice: ${JSON.stringify(HOSTILE)}, bob: 'Alice' };
         for (const uid of ['alice', 'bob']) {
@@ -53,7 +53,7 @@ describe('online mode in Chrome', () => {
           // A transform makes the box the containing block of the screen's fixed overlays.
           seat.style.cssText = 'display:inline-block;vertical-align:top;position:relative;transform:translateZ(0);'
             + 'width:720px;height:900px;overflow:hidden';
-          const screen = new BotGameScreen(fakes.user(uid), () => {}, {
+          const screen = new GameScreen(() => {}, {
             controller: pair.controllers[uid], opponentName: names[uid],
           });
           seat.appendChild(screen.getElement());
@@ -62,7 +62,6 @@ describe('online mode in Chrome', () => {
         window.__seam = {
           log: () => pair.log.map((m) => [m.by, m.action.t]),
           turn: () => pair.state.currentTurn,
-          phase: () => pair.state.phase,
           hand: (uid) => engine.getPlayerState(pair.state, uid).hand.map((c) => c.id),
         };
       ` });
@@ -71,7 +70,6 @@ describe('online mode in Chrome', () => {
         await new Promise((r) => setTimeout(r, 50));
       }
       const log = () => page.evaluate(() => (window as unknown as SeamWindow).__seam.log());
-      const phase = () => page.evaluate(() => (window as unknown as SeamWindow).__seam.phase());
       const hand = (uid: string) => page.evaluate((u) => (window as unknown as SeamWindow).__seam.hand(u), uid);
       const seat = (uid: string, sel: string) => page.locator(`#seat-${uid} ${sel}`);
 
@@ -87,11 +85,7 @@ describe('online mode in Chrome', () => {
       expect(await seat(turn, '.center-turn-label.turn-yours').count()).toBe(1);
       expect(await seat(idle, '.center-turn-label.turn-bot').count()).toBe(1);
 
-      // Only the turn player's screen takes replenish and draw, by claimTimeout.
-      for (let i = 0; i < 12 && (await phase()) !== 'play1'; i++) await ctx.advance(500);
-      expect(await log()).toEqual([
-        ['alice', 'selectAncient'], ['bob', 'selectAncient'], [turn, 'claimTimeout'], [turn, 'claimTimeout'],
-      ]);
+      expect(await log()).toEqual([['alice', 'selectAncient'], ['bob', 'selectAncient']]);
       // The turn popup (it closes itself after 3 s) must not cover the hand.
       await ctx.advance(3_500);
 

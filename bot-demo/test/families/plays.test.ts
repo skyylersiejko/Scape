@@ -1,19 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import type { GameAction } from '../../src/game/actions/types';
 import {
-  LOCAL, MODES, ONLINE, P1, P2, STRANGER,
+  MODES, P1, P2,
   act, card, expectIllegal, game, ids, lands, ok, player, viaReducer,
 } from './fixtures';
 
-const land = () => card('p1-h-land', 'landscape', P1);
-const merfolk = () => card('p1-h-merfolk', 'merfolk', P1);
-const ignite = () => card('p1-h-ignite', 'ignite', P1);
-const spike = () => card('p1-h-spike', 'spike', P1);
-const grow = () => card('p1-h-grow', 'grow', P1);
-const wasp = () => card('p1-h-wasp', 'wasp', P1);
-const insect = () => card('p1-h-insect', 'insect', P1);
-const oppMerfolk = () => card('p2-merfolk', 'merfolk', P2);
-const ownMerfolk = () => card('p1-merfolk', 'merfolk', P1);
+const land = () => card('p1-h-land', 'landscape');
+const merfolk = () => card('p1-h-merfolk', 'merfolk');
+const ignite = () => card('p1-h-ignite', 'ignite');
+const spike = () => card('p1-h-spike', 'spike');
+const grow = () => card('p1-h-grow', 'grow');
+const wasp = () => card('p1-h-wasp', 'wasp');
+const insect = () => card('p1-h-insect', 'insect');
+const oppMerfolk = () => card('p2-merfolk', 'merfolk');
+const ownMerfolk = () => card('p1-merfolk', 'merfolk');
 
 describe('playCard', () => {
   it.each(MODES)('%s: plays a landscape on your own turn in a main phase', (_m, ctx) => {
@@ -43,18 +43,13 @@ describe('playCard', () => {
     expect(next.priorityPlayer).toBe(P2);
   });
 
-  it.each(MODES)('%s: rejects a stranger', (_m, ctx) => {
-    const s = game({ p2: { hand: [card('p2-h-land', 'landscape', P2)] } });
-    expectIllegal(act(s, STRANGER, { t: 'playCard', cardId: 'p2-h-land' }, ctx), /not a player/);
-  });
-
   it.each(MODES)('%s: rejects a player without priority', (_m, ctx) => {
     const s = game({ priority: P2, p1: { hand: [land()] } });
     expectIllegal(act(s, P1, { t: 'playCard', cardId: 'p1-h-land' }, ctx), /priority/);
   });
 
   it.each(MODES)("%s: rejects a card from the opponent's hand", (_m, ctx) => {
-    const s = game({ p2: { hand: [card('p2-h-land', 'landscape', P2)] } });
+    const s = game({ p2: { hand: [card('p2-h-land', 'landscape')] } });
     expectIllegal(act(s, P1, { t: 'playCard', cardId: 'p2-h-land' }, ctx), /not in your hand/);
   });
 
@@ -77,20 +72,15 @@ describe('playCard', () => {
     const s = game({ p1: { hand: [merfolk()], battlefield: lands(P1, 1) } });
     expectIllegal(act(s, P1, { t: 'playCard', cardId: 'p1-h-merfolk' }, ctx), /cannot be played/);
   });
-
-  it.each(MODES)('%s: rejects any play once the game is over', (_m, ctx) => {
-    const s = game({ p1: { hand: [land()] }, patch: { winner: P2 } });
-    expectIllegal(act(s, P1, { t: 'playCard', cardId: 'p1-h-land' }, ctx), /over/);
-  });
 });
 
 describe('playCard targets', () => {
   const targetGame = () => game({
     p1: { hand: [ignite(), spike(), grow(), land()], battlefield: [ownMerfolk()] },
-    p2: { battlefield: [oppMerfolk(), card('p2-land', 'landscape', P2)] },
+    p2: { battlefield: [oppMerfolk(), card('p2-land', 'landscape')] },
   });
 
-  it.each(MODES.flatMap(([m, ctx]) => ['opponent', P2, 'p2-merfolk'].map(t => [m, t, ctx] as const)))(
+  it.each(MODES.flatMap(([m, ctx]) => ['opponent', P2, 'p2-merfolk', 'p1-merfolk'].map(t => [m, t, ctx] as const)))(
     '%s: Ignite at %s is legal',
     (_m, target, ctx) => {
       const next = ok(act(targetGame(), P1, { t: 'playCard', cardId: 'p1-h-ignite', target }, ctx));
@@ -98,33 +88,29 @@ describe('playCard targets', () => {
     },
   );
 
-  it('Ignite with no target: legal locally (it fizzles), rejected online', () => {
-    const local = ok(act(targetGame(), P1, { t: 'playCard', cardId: 'p1-h-ignite' }, LOCAL));
-    expect(local.stack[0].target).toBeUndefined();
-    expectIllegal(act(targetGame(), P1, { t: 'playCard', cardId: 'p1-h-ignite' }, ONLINE), /choose a target/);
+  it.each(MODES)('%s: rejects an Ignite with no target', (_m, ctx) => {
+    expectIllegal(act(targetGame(), P1, { t: 'playCard', cardId: 'p1-h-ignite' }, ctx), /choose a target/);
   });
 
-  it('Ignite at your own being: legal locally, rejected online', () => {
-    ok(act(targetGame(), P1, { t: 'playCard', cardId: 'p1-h-ignite', target: 'p1-merfolk' }, LOCAL));
-    expectIllegal(act(targetGame(), P1, { t: 'playCard', cardId: 'p1-h-ignite', target: 'p1-merfolk' }, ONLINE));
-  });
-
-  it("Spike at an opponent's landscape or at yourself: legal locally, rejected online", () => {
-    for (const target of ['p2-land', P1]) {
-      ok(act(targetGame(), P1, { t: 'playCard', cardId: 'p1-h-spike', target }, LOCAL));
-      expectIllegal(act(targetGame(), P1, { t: 'playCard', cardId: 'p1-h-spike', target }, ONLINE));
+  it.each(MODES)('%s: rejects an Ignite or a Spike at a landscape or yourself', (_m, ctx) => {
+    for (const cardId of ['p1-h-ignite', 'p1-h-spike']) {
+      for (const target of ['p2-land', P1]) {
+        expectIllegal(act(targetGame(), P1, { t: 'playCard', cardId, target }, ctx), /target the opponent or a being/);
+      }
     }
   });
 
-  it('Grow or a landscape with a target: legal locally, rejected online', () => {
+  it.each(MODES)('%s: a spell at your own being hits that one', (_m, ctx) => {
+    const cast = ok(act(targetGame(), P1, { t: 'playCard', cardId: 'p1-h-ignite', target: 'p1-merfolk' }, ctx));
+    const done = [P2, P1].reduce((s, uid) => ok(act(s, uid, { t: 'passPriority' }, ctx)), cast);
+    expect([ids(player(done, P1).yard), ids(player(done, P2).battlefield)]).toEqual([['p1-h-ignite', 'p1-merfolk'], ['p2-merfolk', 'p2-land']]);
+  });
+
+  it.each(MODES)('%s: Grow and a landscape take no target', (_m, ctx) => {
     for (const cardId of ['p1-h-grow', 'p1-h-land']) {
-      ok(act(targetGame(), P1, { t: 'playCard', cardId, target: 'opponent' }, LOCAL));
-      expectIllegal(act(targetGame(), P1, { t: 'playCard', cardId, target: 'opponent' }, ONLINE), /no target/);
+      expectIllegal(act(targetGame(), P1, { t: 'playCard', cardId, target: 'opponent' }, ctx), /no target/);
     }
-  });
-
-  it('Grow without a target is legal online', () => {
-    const next = ok(act(targetGame(), P1, { t: 'playCard', cardId: 'p1-h-grow' }, ONLINE));
+    const next = ok(act(targetGame(), P1, { t: 'playCard', cardId: 'p1-h-grow' }, ctx));
     expect(next.stack[0].cardDefId).toBe('grow');
   });
 });
@@ -132,23 +118,13 @@ describe('playCard targets', () => {
 describe('playCard: Wasp payment', () => {
   const waspGame = (landCount: number, patch = {}) => game({
     p1: { hand: [wasp(), insect()], battlefield: lands(P1, landCount) },
-    p2: { hand: [card('p2-h-land', 'landscape', P2)] },
+    p2: { hand: [card('p2-h-land', 'landscape')] },
     patch,
   });
   const exhausted = (s: ReturnType<typeof game>) => player(s, P1).battlefield.filter(c => c.exhausted).length;
 
-  it('local: Wasp plays for its normal cost with no payment, as the bot does today', () => {
-    const next = ok(act(waspGame(3), P1, { t: 'playCard', cardId: 'p1-h-wasp' }, LOCAL));
-    expect(exhausted(next)).toBe(2);
-    expect(ids(player(next, P1).hand)).toEqual(['p1-h-insect']);
-    expect(player(next, P1).yard).toEqual([]);
-    expect(next.stack.map(e => e.cardDefId)).toEqual(['wasp']);
-  });
-
-  it('strict (online, or cfg.strictWasp locally): Wasp with no payment is rejected', () => {
-    expectIllegal(act(waspGame(3), P1, { t: 'playCard', cardId: 'p1-h-wasp' }, ONLINE), /alternate cost/);
-    const cfg = { afkLimit: 0, strictWasp: true, timers: { priority: 30000, blocks: 30000, early: 10000, pregame: 60000 }, abandonMs: 60000 };
-    expectIllegal(act(waspGame(3, { cfg }), P1, { t: 'playCard', cardId: 'p1-h-wasp' }, LOCAL), /alternate cost/);
+  it.each(MODES)('%s: a Wasp with no payment is rejected', (_m, ctx) => {
+    expectIllegal(act(waspGame(3), P1, { t: 'playCard', cardId: 'p1-h-wasp' }, ctx), /alternate cost/);
   });
 
   it.each(MODES)('%s: extraLandscape exhausts three landscapes', (_m, ctx) => {
@@ -168,7 +144,7 @@ describe('playCard: Wasp payment', () => {
     expect(ids(player(next, P1).yard)).toEqual(['p1-h-insect']);
     expect(ids(player(next, P1).limbo)).toEqual(['p1-h-wasp']);
     expect(exhausted(next)).toBe(2);
-    // Only the Wasp's own log line: the discard is silent, as today.
+    // Only the Wasp's own log line: the discard is silent.
     expect(next.log).toHaveLength(s.log.length + 1);
   });
 
@@ -177,34 +153,19 @@ describe('playCard: Wasp payment', () => {
     expectIllegal(act(waspGame(1), P1, { t: 'playCard', cardId: 'p1-h-wasp', pay: { k: 'discard', cardId: 'p1-h-insect' } }, ctx));
   });
 
-  it('discard naming a card not in hand: local plays the Wasp without a discard (today), strict rejects', () => {
-    const action = { t: 'playCard', cardId: 'p1-h-wasp', pay: { k: 'discard', cardId: 'gone' } } as const;
-    const local = ok(act(waspGame(2), P1, action, LOCAL));
-    expect(ids(player(local, P1).hand)).toEqual(['p1-h-insect']);
-    expect(player(local, P1).yard).toEqual([]);
-    expectIllegal(act(waspGame(2), P1, action, ONLINE), /not in your hand/);
-  });
-
-  it("strict: discarding a card from the opponent's hand is rejected", () => {
-    expectIllegal(act(waspGame(2), P1, { t: 'playCard', cardId: 'p1-h-wasp', pay: { k: 'discard', cardId: 'p2-h-land' } }, ONLINE));
-  });
-
-  it.each(MODES)('%s: the Wasp cannot discard itself', (_m, ctx) => {
-    expectIllegal(act(waspGame(2), P1, { t: 'playCard', cardId: 'p1-h-wasp', pay: { k: 'discard', cardId: 'p1-h-wasp' } }, ctx), /itself/);
+  it.each(MODES)("%s: rejects a card to discard that is not in your hand, or is in the opponent's", (_m, ctx) => {
+    for (const cardId of ['gone', 'p2-h-land']) {
+      expectIllegal(act(waspGame(2), P1, { t: 'playCard', cardId: 'p1-h-wasp', pay: { k: 'discard', cardId } }, ctx), /not in your hand/);
+    }
   });
 
   it.each(MODES)('%s: a payment on any other card is rejected', (_m, ctx) => {
     const s = game({ p1: { hand: [merfolk(), insect()], battlefield: lands(P1, 3) } });
     expectIllegal(act(s, P1, { t: 'playCard', cardId: 'p1-h-merfolk', pay: { k: 'extraLandscape' } }, ctx), /only Wasp/);
   });
-
-  it.each(MODES)('%s: an unknown payment kind is rejected', (_m, ctx) => {
-    const action = { t: 'playCard', cardId: 'p1-h-wasp', pay: { k: 'bogus' } } as unknown as Parameters<typeof act>[2];
-    expectIllegal(act(waspGame(3), P1, action, ctx), /unknown Wasp payment/);
-  });
 });
 
-// The reducer's gate in a final-blow window, in both modes (zero-WP plan R1, E6, Q2 = B):
+// The reducer's gate in a final-blow window, in both modes:
 // the striker casts only an Ignite or a Spike at its opponent and keeps priority; the
 // opponent casts nothing until it holds priority, and then only an Ignite or a Spike at
 // the striker. Card ids are c<n>: the reducer's parser takes contract card ids only.
@@ -216,20 +177,20 @@ describe('playCard in a final-blow window', () => {
     p1: {
       willPower: 3,
       hand: [
-        card('c101', 'ignite', P1), card('c102', 'spike', P1), card('c103', 'cancel', P1),
-        card('c104', 'insect', P1), card('c105', 'landscape', P1),
+        card('c101', 'ignite'), card('c102', 'spike'), card('c103', 'cancel'),
+        card('c104', 'insect'), card('c105', 'landscape'),
       ],
-      battlefield: [...lands(P1, 2), card('c120', 'merfolk', P1)],
-      ...(stacked ? { limbo: [card('c110', 'ignite', P1)] } : {}),
+      battlefield: [...lands(P1, 2), card('c120', 'merfolk')],
+      ...(stacked ? { limbo: [card('c110', 'ignite')] } : {}),
     },
     p2: {
       willPower: 2,
-      hand: [card('c201', 'ignite', P2), card('c202', 'cancel', P2), card('c203', 'landscape', P2)],
-      battlefield: [...lands(P2, 2), card('c220', 'merfolk', P2)],
+      hand: [card('c201', 'ignite'), card('c202', 'cancel'), card('c203', 'landscape')],
+      battlefield: [...lands(P2, 2), card('c220', 'merfolk')],
     },
     patch: {
       finalBlow: { uid: P1, both: false },
-      ...(stacked ? { stack: [{ id: 'c900', cardInstanceId: 'c110', cardDefId: 'ignite', playerId: P1, target: 'opponent' }] } : {}),
+      ...(stacked ? { stack: [{ id: 'c900', cardInstanceId: 'c110', cardDefId: 'ignite', playerId: P1, paid: 0, target: 'opponent' }] } : {}),
     },
   });
   const ONLY_A_BLOW = { illegal: 'you are below 1 WP: only a final blow' };

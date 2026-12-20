@@ -14,7 +14,6 @@ import { readFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { OnlineContext } from '../../src/main';
-import { memoryStore } from '../../src/match/online/storage';
 import { accountOf } from '../../src/net/account';
 import { ensureGuest } from '../../src/net/auth';
 import { DAY_MS, LIMITS } from '../../src/net/contract';
@@ -25,6 +24,7 @@ import { startPresence } from '../../src/net/presence';
 import { limitedAct } from '../../src/net/rate';
 import { serverNow, watchServerTime } from '../../src/net/serverTime';
 import { dmUpdate, type Rings } from '../../src/net/social-contract';
+import { memoryStore } from '../../src/net/store';
 import { buildRulesText } from '../../tools/rules/lib/rules.mjs';
 import { AUTH_HOST, deleteUsers, verifyByMail } from './account-emulator';
 
@@ -165,6 +165,19 @@ describe.skipIf(!DB_HOST)(`friends on the emulators (${PROJECT_ID})`, { timeout:
     await deleteUsers(uids);
   });
 
+  // The first one: a page that has just done something for its player keeps its lists for a while, and one left
+  // over from an earlier test would delete the old request as well, or already the new one.
+  it('a request older than 30 days is not shown, and the page it was sent to deletes it', async () => {
+    const bobName = accountOf(bob.ctx).state.username!;
+    await rest(`freq/${ann.uid}/${bob.uid}`, 'PUT', { at: Date.now() - 31 * DAY_MS, n: bobName });
+    const a = await friendsOn(ann);
+    expect(a.view.incoming).toEqual([]);
+    await until('the old request deleted', () => rest(`freq/${ann.uid}/${bob.uid}`), is(null));
+    const b = await friendsOn(bob);
+    expect(await b.request({ uid: ann.uid, name: accountOf(ann.ctx).state.username! })).toMatchObject({ ok: true });
+    await until('the new one at Ann\'s', () => names(a.view.incoming), is([bobName]));
+  });
+
   it('the whole life of a friendship: asked by name, accepted, messages both ways, unread, removed', async () => {
     const [a, b] = [await friendsOn(ann), await friendsOn(bob)];
     const bobName = accountOf(bob.ctx).state.username!;
@@ -257,17 +270,6 @@ describe.skipIf(!DB_HOST)(`friends on the emulators (${PROJECT_ID})`, { timeout:
     expect(await a.request({ uid: bob.uid, name: bobName })).toEqual({ ok: false, why: 'refused', text: "Couldn't send" });
     expect(await b.setFrOff(false)).toEqual({ ok: true, text: 'Players can send you friend requests again' });
     expect(await a.request({ uid: bob.uid, name: bobName })).toEqual({ ok: true, text: `Friend request sent to ${bobName}` });
-  });
-
-  it('a request older than 30 days is not shown, and the page it was sent to deletes it', async () => {
-    const bobName = accountOf(bob.ctx).state.username!;
-    await rest(`freq/${ann.uid}/${bob.uid}`, 'PUT', { at: Date.now() - 31 * DAY_MS, n: bobName });
-    const a = await friendsOn(ann);
-    expect(a.view.incoming).toEqual([]);
-    await until('the old request deleted', () => rest(`freq/${ann.uid}/${bob.uid}`), is(null));
-    const b = await friendsOn(bob);
-    expect(await b.request({ uid: ann.uid, name: accountOf(ann.ctx).state.username! })).toMatchObject({ ok: true });
-    await until('the new one at Ann\'s', () => names(a.view.incoming), is([bobName]));
   });
 
   it('the day\'s limits: friend requests and messages, with the test values', async () => {

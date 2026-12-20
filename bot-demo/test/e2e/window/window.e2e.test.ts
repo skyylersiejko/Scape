@@ -1,9 +1,10 @@
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
-import type { ActionEntry, MatchHead } from '../../../src/net/contract.ts';
+import type { MatchHead } from '../../../src/net/contract.ts';
 import { E2E_LIMITS } from '../../../src/net/limits.ts';
 import { toActOf } from '../../../src/match/online/moves.ts';
 import { replay, type ReplayResult } from '../../../src/match/online/replay.ts';
+import { movesOf, type StoredMove } from '../../lib/log.ts';
 import { launchChrome } from '../lib/browser.ts';
 import { clickVisible } from '../lib/input.ts';
 import {
@@ -52,7 +53,6 @@ interface Reading {
   readonly page: string;
   readonly now: number;
   readonly seq: number;
-  readonly early: boolean;
   readonly seconds: number;
 }
 
@@ -105,11 +105,10 @@ async function readCountdowns(players: readonly Player[]): Promise<Reading[]> {
     const r = await page.evaluate(() => ({
       now: Date.now(),
       seq: Number(document.getElementById('online-match')?.dataset.seq),
-      early: /REPLENISH|DRAW/.test(document.querySelector('.center-phase-text')?.textContent ?? ''),
       timer: document.getElementById('priority-timer')?.textContent ?? '',
     }));
     const seconds = /(\d+)s · /.exec(r.timer);
-    if (seconds) out.push({ page: name, now: r.now, seq: r.seq, early: r.early, seconds: Number(seconds[1]) });
+    if (seconds) out.push({ page: name, now: r.now, seq: r.seq, seconds: Number(seconds[1]) });
   }
   return out;
 }
@@ -124,7 +123,7 @@ interface StalledTurn {
   /** When each move landed (0: the start of the match). */
   readonly at: ReadonlyMap<number, number>;
   /** What came after it, up to the move that gave the turn to the other player. */
-  readonly run: readonly ActionEntry[];
+  readonly run: readonly StoredMove[];
   readonly readings: readonly Reading[];
   readonly replayed: ReplayResult;
 }
@@ -136,10 +135,10 @@ function expectNoStrikes(turn: StalledTurn, player: Player): void {
 }
 
 /**
- * Both pages counted down to the earlier of the step's own time after the last move (2 s,
- * the early steps 1 s) and the shown end of the window. The text is redrawn every 250 ms,
- * so a reading may be that old, or a little older on a busy machine. Returns how many
- * readings were lower than the turn time alone explains.
+ * Both pages counted down to the earlier of the turn time after the last move (2 s) and the
+ * shown end of the window. The text is redrawn every 250 ms, so a reading may be that old, or
+ * a little older on a busy machine. Returns how many readings were lower than the turn time
+ * alone explains.
  */
 function checkCountdowns(turn: StalledTurn): number {
   const end = turn.start + L.windowShownMs;
@@ -148,7 +147,7 @@ function checkCountdowns(turn: StalledTurn): number {
   for (const r of turn.readings) {
     const landed = turn.at.get(r.seq)!;
     if (r.now - landed < 300) continue; // the page may be drawing this move
-    const usual = landed + (r.early ? L.earlyMs : L.turnShownMs);
+    const usual = landed + L.turnShownMs;
     const what = `${r.page} at seq ${r.seq}, ${r.now - turn.start} ms into the window, ${r.now - landed} ms after the move`;
     expect(r.seconds, what).toBeGreaterThanOrEqual(secondsTo(Math.min(usual, end), r.now + 50));
     expect(r.seconds, what).toBeLessThanOrEqual(secondsTo(Math.min(usual, end), r.now - 600));
@@ -214,7 +213,6 @@ describe.skipIf(!ENABLED)(`Stalling in two browsers (${PROJECT}, E2E_LIMITS rule
             readings.push(...await readCountdowns([p, other]));
             await sleep(Math.max(0, Math.min(120, due - Date.now())));
           }
-          if ((await head()).seq !== h.seq) continue; // the player's own client advanced an early step
           await keepTheTurn(p.page);
           byHand.push((await until(`${p.name}'s move`, head, (x) => x.seq > h.seq, 5_000)).seq);
         }
@@ -230,9 +228,8 @@ describe.skipIf(!ENABLED)(`Stalling in two browsers (${PROJECT}, E2E_LIMITS rule
         const actorAfter = (seq: number) => toActOf(replay(s0.state, m.actions ?? {}, { startAt: s0.at, limits: L, upTo: seq }).state);
         let over = stoppedAt;
         while (actorAfter(over) !== other.uid) over += 1;
-        const at = new Map<number, number>([[0, start]]);
-        for (const [key, e] of Object.entries(m.actions ?? {})) at.set(Number(key.slice(1)), (e as ActionEntry).at);
-        const log = Object.keys(m.actions ?? {}).sort().map((key) => m.actions![key] as ActionEntry);
+        const log = movesOf(m.meta, m.actions);
+        const at = new Map<number, number>([[0, start], ...log.map((e): [number, number] => [e.n, e.at])]);
         return {
           start, byHand, stoppedAt, at, replayed,
           run: log.slice(stoppedAt, over),

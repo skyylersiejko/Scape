@@ -7,22 +7,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GameState } from '../../../src/types';
 import { CARD_DEFS } from '../../../src/game/constants';
 import { createInitialGameState, getPlayerState } from '../../../src/game/engine';
-import { BotGameScreen } from '../../../src/screens/BotGameScreen';
-import { LoopbackPair, SEED, user } from './fakes';
+import { GameScreen } from '../../../src/screens/GameScreen';
+import { LoopbackPair, SEED } from './fakes';
 
 const A = 'alice';
 const B = 'bob';
 const NAMES: Record<string, string> = { [A]: 'Alice', [B]: 'Bob' };
 const other = (uid: string) => (uid === A ? B : A);
 
-let screens: Record<string, BotGameScreen> = {};
+let screens: Record<string, GameScreen> = {};
 let els: Record<string, HTMLElement> = {};
 
 function openPair(): LoopbackPair {
-  const pair = new LoopbackPair(createInitialGameState('match1', A, B, 100, 100, { seed: SEED, now: Date.now() }));
+  const pair = new LoopbackPair(createInitialGameState('match1', A, B, { seed: SEED, now: Date.now() }));
   document.body.innerHTML = '';
   for (const uid of [A, B]) {
-    screens[uid] = new BotGameScreen(user(uid), () => {}, {
+    screens[uid] = new GameScreen(() => {}, {
       controller: pair.controllers[uid], opponentName: NAMES[other(uid)],
     });
     els[uid] = screens[uid].getElement();
@@ -66,12 +66,9 @@ describe('two seats over one action log', () => {
     expect(q(turn, '.center-turn-label.turn-yours')).not.toBeNull();
     expect(q(idle, '.center-turn-label.turn-bot')!.textContent).toContain(NAMES[turn]);
 
-    // The turn player's screen alone takes replenish and draw (claimTimeout after a beat).
-    await vi.advanceTimersByTimeAsync(1_300);
-    await vi.advanceTimersByTimeAsync(1_300);
-    expect(pair.log.map(m => [m.by, m.action.t])).toEqual([
-      [A, 'selectAncient'], [B, 'selectAncient'], [turn, 'claimTimeout'], [turn, 'claimTimeout'],
-    ]);
+    // The game begins in the turn player's first play phase, and nothing moves by itself.
+    await vi.advanceTimersByTimeAsync(2_600);
+    expect(pair.log.map(m => [m.by, m.action.t])).toEqual([[A, 'selectAncient'], [B, 'selectAncient']]);
     for (const uid of [A, B]) expect(q(uid, '.center-phase-text')!.textContent).toBe('PLAY 1');
 
     // The turn player plays a landscape from their hand.

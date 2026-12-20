@@ -59,6 +59,14 @@ function checkNumbers(limits, rings) {
   }
 }
 
+/** The card backs (SKIN_RE) that have `code` in one of `places`, which stand side by side (SKIN_PLACES). */
+function skinsWith(code, places) {
+  const any = (n) => (n > 2 ? `.{${n}}` : '.'.repeat(n));
+  const last = Object.values(C.SKIN_PLACES).flat().length - 1;
+  const ways = places.map((_, i) => any(i) + code + any(places.length - 1 - i));
+  return new RegExp(`^${any(places[0])}${ways.length > 1 ? `(${ways.join('|')})` : ways[0]}${any(last - places.at(-1))}$`);
+}
+
 /**
  * The parameters of one rules build. Both default to production; tests pass
  * TEST_LIMITS, so that deadlines are seconds long, and TEST_RINGS, so that a
@@ -78,7 +86,6 @@ export function rulesParams(limits = C.LIMITS, rings = S.RINGS) {
     rings: Object.freeze({ ...rings }),
     /** Formats, for re(…) and formatCheck(…). UID, MID and TEXT are macros of expr.mjs. */
     re: Object.freeze({
-      uid: C.UID_RE,
       mid: C.MATCH_ID_RE,
       hex64: C.HEX64_RE,
       digest: C.DIGEST_RE,
@@ -87,7 +94,6 @@ export function rulesParams(limits = C.LIMITS, rings = S.RINGS) {
       usernameKey: C.USERNAME_KEY_RE,
       picture: C.PICTURE_RE,
       skin: C.SKIN_RE,
-      season: C.SEASON_KEY_RE,
       eloRow: C.ELO_ROW_RE,
       cupKey: C.CUP_KEY_RE,
       disputeKey: C.DISPUTE_RECORD_KEY_RE,
@@ -103,7 +109,6 @@ export function rulesParams(limits = C.LIMITS, rings = S.RINGS) {
       presenceStatuses: [...C.PRESENCE_STATUSES],
       claimWhys: [...C.CLAIM_WHYS],
       logWhys: LOG_WHYS,
-      forfeitWhys: [...C.FORFEIT_WHYS],
       finalAtOnceWhys: [...C.FINAL_AT_ONCE_WHYS],
       voidWhys: [...C.VOID_WHYS],
       disputeWhys: [...C.DISPUTE_WHYS],
@@ -130,7 +135,7 @@ export function rulesParams(limits = C.LIMITS, rings = S.RINGS) {
     /** The parts of a card back that are not free: which codes use one, and what opens it; and what the shop sells (skins.mjs). */
     skins: Object.freeze({
       locks: C.SKIN_LOCKS.map((lock) => ({
-        uses: { pattern: new RegExp(`^${lock.code}.{4}$`), color: new RegExp(`^.(${lock.code}..|.${lock.code}.|..${lock.code}).$`), emblem: new RegExp(`^.{4}${lock.code}$`) }[lock.part],
+        uses: skinsWith(lock.code, C.SKIN_PLACES[lock.part]),
         needs: 'item' in lock ? [`shop/' + $uid + '/${lock.item}`] : lock.rows.map((row) => `ach/' + $uid + '/${row}`),
       })),
       items: [...C.SHOP_ITEMS],

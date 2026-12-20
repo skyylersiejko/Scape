@@ -1,4 +1,4 @@
-// "Opponent found" banner for a player who is paired away from the lobby (Phase 0).
+// "Opponent found" banner for a player who is paired away from the lobby.
 //
 // A queued player can be paired at any moment, also while playing "Willow while you wait"
 // (CONTRACT.md §6.2). The lobby shows a pairing itself and the match screen needs none, so
@@ -8,15 +8,15 @@
 // noShowMs (60 s) or the match is voided, so the countdown starts when the banner first
 // shows for a pairing and moving between screens does not restart it.
 //
-// main.ts mounts it once and puts the element in the page, e.g.
+// parts/online.ts mounts it once and puts the element in the page, e.g.
 //   document.body.append(mountMatchFoundBanner(mm, { navigate, currentRoute }).element);
 // The element carries the `hidden` attribute whenever there is nothing to show.
 
-import '../styles/lobby.css';
+import '../styles/match-found.css';
 import type { Navigate, Route } from '../main';
+import { stakesOf } from '../net/elo';
 import type { Matchmaker, MatchmakingState } from '../net/matchmaking';
 import { el } from '../ui/dom';
-import { stakesOf } from './lobby/RankedPanel';
 
 /** Seconds the banner counts down before it opens the match. */
 export const BANNER_COUNTDOWN_S = 10;

@@ -1,0 +1,7 @@
+/* The match screen: "Export debug log" over a no contest (ui/match/ExportDebugLog.ts), in a notice
+   of match-status.css. */
+.match-notice.dz-export { max-width: min(480px, calc(100vw - 24px)); }
+.match-notice .dz-export-button { min-height: 44px; font-size: 12px; }
+.dz-export-what { font-size: 11px; color: var(--text-dim); }
+.dz-export-said { font-size: 12px; color: var(--gold); }
+.dz-export-said:empty { display: none; }

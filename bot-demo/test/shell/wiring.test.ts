@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 // What the features' lines in chrome-items.ts, panel-items.ts and tab-items.ts must keep true:
-// every id in a list is its own, and the code behind the on-demand routes stays out of what the
-// start page loads. (TypeScript checks the rest: main.ts and AdminScreen.ts pass the lists on
-// as items.)
+// every id in a list is its own. And what belongs to which part of the app: the start page loads
+// nothing of the game, Willow's part nothing of online play, and the online part neither the
+// board nor the screens with files of their own. (TypeScript checks the rest: parts/ and
+// AdminScreen.ts pass the lists on as items.)
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import ts from 'typescript';
@@ -57,14 +58,25 @@ describe('imports', () => {
     expect(staticImports('x.ts', code)).toEqual(['ui/dom.ts', 'net/limits.ts']);
   });
 
-  it('keep the on-demand screens and the admin tabs out of the start page', () => {
-    const start = loadedBy('main.ts');
-    expect([...start]).toEqual(expect.arrayContaining(['screens/LobbyScreen.ts', 'screens/lobby/panel-items.ts']));
-    for (const screen of ['Account', 'Profile', 'Leaderboard', 'Friends', 'Admin']) {
-      expect(existsSync(join(SRC, `screens/${screen}Screen.ts`))).toBe(true);
-      expect(start.has(`screens/${screen}Screen.ts`), screen).toBe(false);
+  /** The modules of `entry` that match `pattern`. */
+  const of = (entry: string, pattern: RegExp) => [...loadedBy(entry)].filter((file) => pattern.test(file));
+
+  it('keep everything but the start screen out of the first file', () => {
+    expect(of('main.ts', /^(screens|game|match|admin|parts)\//)).toEqual(['parts/part.ts', 'screens/StartScreen.ts']);
+  });
+
+  it('keep online play out of Willow\'s part', () => {
+    expect(of('parts/willow.ts', /^screens\//)).toContain('screens/GameScreen.ts');
+    expect(of('parts/willow.ts', /^match\/online\/|^net\/(firebase|presence|matchmaking|social)|Lobby|Online/)).toEqual([]);
+  });
+
+  it('keep the board, the match screen and the screens with files of their own out of the online part', () => {
+    expect(of('parts/online.ts', /^screens\//)).toEqual(expect.arrayContaining(['screens/LobbyScreen.ts', 'screens/lobby/panel-items.ts']));
+    const apart = ['Game', 'OnlineMatch', 'Account', 'Profile', 'Leaderboard', 'Friends', 'Admin'].map((name) => `screens/${name}Screen.ts`);
+    for (const file of [...apart, 'screens/match/chrome-items.ts', 'admin/tab-items.ts']) {
+      expect(existsSync(join(SRC, file)), file).toBe(true);
+      expect(loadedBy('parts/online.ts').has(file), file).toBe(false);
     }
-    expect(start.has('admin/tab-items.ts')).toBe(false);
   });
 
   it('never load main.ts, which starts the app: everything else takes only its types', () => {

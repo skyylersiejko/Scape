@@ -15,6 +15,7 @@ import type { User } from 'firebase/auth';
 import type { OnlineContext, Route } from '../main';
 import { readActiveMatch } from '../match/online/rejoin';
 import { achievementsOfPage } from './achievements';
+import { isPermissionDenied } from './answers';
 import { endPlayer, getGuestName, getGuestPicture, keepGuestPicture, renewGuestName } from './auth';
 import { applyConfigOf, configOf, limitsOf, type ClientConfig } from './config';
 import {
@@ -43,16 +44,21 @@ import {
   type RatingRow,
 } from './contract';
 import type { FirebaseClient } from './firebase';
-import { isPermissionDenied, type Matchmaker } from './matchmaking';
+import { Listeners } from './listeners';
+import type { Matchmaker } from './matchmaking';
 import { ownPresence } from './presence';
+import { timeText } from './rate';
 import { NO_SKIN, keepSkin, keptSkin } from './skins';
 import {
+  FEATURE_LIMITS,
   SANCTION_FOREVER,
   mutePath,
   rankedBanPath,
   type MuteValue,
   type RankedBanValue,
 } from './social-contract';
+import { browserStore, type KeyValueStore } from './store';
+import { NoAnswer, answered, inTime } from './waiting';
 import { EMPTY_TEXT, displayText } from '../ui/sanitize';
 
 // ── The account ───────────────────────────────────────────────────────────────
@@ -123,9 +129,12 @@ export interface GateFacts {
   readonly config?: ClientConfig;
   /** serverNow() */
   readonly now: number;
-  /** mod/s/{me}, mod/rb/{me}, rk/dz/{me}, rk/pend/{me} and ratings/{me}. */
-  readonly mute?: Pick<MuteValue, 'mu' | 'why'> | null;
-  readonly ban?: Pick<RankedBanValue, 'until' | 'why'> | null;
+  /**
+   * mod/s/{me}, mod/rb/{me}, rk/dz/{me}, rk/pend/{me} and ratings/{me}. A mute and a ban count by
+   * their end alone, for the rules too: one that was written in the console can be without a reason.
+   */
+  readonly mute?: Pick<MuteValue, 'mu'> & Partial<Pick<MuteValue, 'why'>> | null;
+  readonly ban?: Pick<RankedBanValue, 'until'> & Partial<Pick<RankedBanValue, 'why'>> | null;
   readonly disputes?: Pick<DzRow, 'n'> | null;
   readonly pending?: MatchId | null;
   readonly rating?: Pick<RatingRow, 'dd' | 'dn'> | null;
@@ -148,44 +157,44 @@ const FEATURES: Readonly<Record<Feature, FeatureRules>> = {
     to: 'play ranked',
     closed: 'Ranked is unavailable right now',
     open: (c) => c.flags.ranked && applyConfigOf(c) !== null
-      && limitsOf(c, 'maxGap', 'rankedPerDay', 'pairPerDay', 'pairingsPerDay', 'maxOpenDisputes') !== null,
+      && limitsOf(c, ...FEATURE_LIMITS.ranked) !== null,
     needs: ['account', 'username', 'verify', 'inbox', 'ban', 'disputes', 'pending', 'limit'],
   },
   chat: {
     to: 'chat',
     closed: 'The chat is closed right now',
-    open: (c) => c.flags.chat
-      && limitsOf(c, 'chatMs', 'chatDay', 'chatMaxLen', 'chatMinAgeMs', 'lobbyGapMs', 'lobbySoftDay', 'lobbySlowGapMs') !== null,
+    open: (c) => c.flags.chat && limitsOf(c, ...FEATURE_LIMITS.chat) !== null,
     needs: ['account', 'username', 'verify', 'inbox', 'mute'],
   },
   dm: {
     to: 'message friends',
     closed: 'Messages between friends are closed right now',
-    open: (c) => c.flags.dm && limitsOf(c, 'dmMs', 'dmDay', 'dmMaxLen') !== null,
+    open: (c) => c.flags.dm && limitsOf(c, ...FEATURE_LIMITS.dm) !== null,
     needs: ['account', 'username', 'verify', 'inbox', 'mute'],
   },
   matchText: {
     to: 'type messages',
     closed: 'Typed messages are unavailable right now',
-    open: (c) => limitsOf(c, 'mchatMs', 'mchatDay', 'mchatMaxLen', 'mchatOpenMs') !== null,
+    open: (c) => limitsOf(c, ...FEATURE_LIMITS.mchat) !== null,
     needs: ['account', 'verify', 'inbox', 'mute'],
   },
   friends: {
     to: 'add friends',
     closed: 'Friend requests are unavailable right now',
-    open: (c) => limitsOf(c, 'frMs', 'frDay') !== null,
+    open: (c) => limitsOf(c, ...FEATURE_LIMITS.fr) !== null,
     needs: ['account', 'username', 'verify', 'inbox'],
   },
   report: {
     to: 'report players',
     closed: 'Reports are unavailable right now',
-    open: (c) => limitsOf(c, 'repMs', 'repDay') !== null,
+    open: (c) => limitsOf(c, ...FEATURE_LIMITS.rep) !== null,
     needs: ['account', 'verify', 'inbox'],
   },
 };
 
 const ACCOUNT_PAGE: Route = { name: 'account' };
-const LOADING: Missing = { what: 'loading', text: 'One moment…', route: null };
+/** What is missing can't be said yet: the servers have not answered. */
+export const LOADING: Missing = { what: 'loading', text: 'One moment…', route: null };
 
 const CHECKS: Readonly<Record<Need, (facts: GateFacts, to: string) => Missing | null>> = {
   account: ({ account }, to) =>
@@ -203,11 +212,11 @@ const CHECKS: Readonly<Record<Need, (facts: GateFacts, to: string) => Missing | 
   ban: ({ ban, now }, to) =>
     ban === undefined ? LOADING
       : ban === null || ban.until <= now ? null
-        : { what: 'ban', text: `You can't ${to} ${ban.until >= SANCTION_FOREVER ? 'any more' : `until ${clock(ban.until, now)}`}${reason(ban.why)}`, route: null },
+        : { what: 'ban', text: `You can't ${to} ${ban.until >= SANCTION_FOREVER ? 'any more' : `until ${timeText(ban.until, now)}`}${reason(ban.why)}`, route: null },
   mute: ({ mute, now }) =>
     mute === undefined ? LOADING
       : mute === null || mute.mu <= now ? null
-        : { what: 'mute', text: `You're muted ${mute.mu >= SANCTION_FOREVER ? 'permanently' : `until ${clock(mute.mu, now)}`}${reason(mute.why)}`, route: null },
+        : { what: 'mute', text: `You're muted ${mute.mu >= SANCTION_FOREVER ? 'permanently' : `until ${timeText(mute.mu, now)}`}${reason(mute.why)}`, route: null },
   disputes: ({ disputes, config }) => {
     if (disputes === undefined) return LOADING;
     const n = disputes?.n ?? 0;
@@ -223,7 +232,7 @@ const CHECKS: Readonly<Record<Need, (facts: GateFacts, to: string) => Missing | 
     const perDay = config?.limits.rankedPerDay ?? 0;
     if (rating === null || rating.dd !== utcDay(now) || rating.dn < perDay) return null;
     const reset = (utcDay(now) + 1) * DAY_MS;
-    return { what: 'limit', text: `You've played today's ${perDay} ranked games. More from ${clock(reset, now)}`, route: null };
+    return { what: 'limit', text: `You've played today's ${perDay} ranked games. More from ${timeText(reset, now)}`, route: null };
   },
 };
 
@@ -294,7 +303,7 @@ export function watchMissing(
   const update = () => {
     followRows();
     const missing = firstMissing(feature, {
-      ...(rows as Partial<GateFacts>), // the rules keep the shape of these rows
+      ...(rows as Partial<GateFacts>), // the rules keep their shape; what the console writes may lack a reason
       account: account.state,
       config: config.settled ? config.value : undefined,
       now: serverNow(),
@@ -318,19 +327,10 @@ export function watchMissing(
  * so it is shown as every other stored text is (SOCIAL.md §6.5): through displayText(), which takes
  * out what could turn the sentence around. A reason with nothing left to see is no reason.
  */
-const reason = (why: string): string => {
-  const shown = displayText(why).trim();
+const reason = (why: string | undefined): string => {
+  const shown = typeof why === 'string' ? displayText(why).trim() : EMPTY_TEXT;
   return shown === EMPTY_TEXT ? '' : ` (${shown})`;
 };
-
-/** A time in the player's own zone: "14:30" today, "18 Dec, 14:30" on another day. */
-function clock(ms: number, now: number): string {
-  const at = new Date(ms);
-  const time = { hour: '2-digit', minute: '2-digit' } as const;
-  return at.toDateString() === new Date(now).toDateString()
-    ? at.toLocaleTimeString(undefined, time)
-    : at.toLocaleString(undefined, { day: 'numeric', month: 'short', ...time });
-}
 
 // ── What can go wrong ─────────────────────────────────────────────────────────
 
@@ -392,6 +392,7 @@ const AUTH_CODES: Readonly<Record<string, AccountProblem>> = {
 /** Any error as an AccountError. An unknown one keeps its code, and nothing else of it. */
 export function accountErrorOf(error: unknown): AccountError {
   if (error instanceof AccountError) return error;
+  if (error instanceof NoAnswer) return new AccountError('offline');
   const code = typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : '';
   const problem = AUTH_CODES[code];
   if (problem) return new AccountError(problem);
@@ -400,26 +401,10 @@ export function accountErrorOf(error: unknown): AccountError {
 
 // ── Asking the servers ────────────────────────────────────────────────────────
 
-/** An answer that takes longer counts as no connection. */
-export const ANSWER_WAIT_MS = 15_000;
-
-/** Waits for an answer, but not for ever: without a connection the SDKs never give one. */
-async function answer<T>(asked: Promise<T>): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new AccountError('offline')), ANSWER_WAIT_MS);
-  });
-  try {
-    return await Promise.race([asked, late]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 /** A call to the server, with its error in the player's words. */
 export async function ask<T>(call: () => Promise<T>): Promise<T> {
   try {
-    return await answer(call());
+    return await answered(call());
   } catch (error) {
     throw accountErrorOf(error);
   }
@@ -502,7 +487,7 @@ export interface PageAccount {
 
 export interface AccountOptions {
   /** localStorage when omitted, null for none. */
-  readonly store?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null;
+  readonly store?: Pick<KeyValueStore, 'getItem' | 'setItem' | 'removeItem'> | null;
   /** Loads the page again for the next player; auth.ts endPlayer when omitted. */
   readonly reload?: () => void;
 }
@@ -553,7 +538,7 @@ export function createAccount(
   let stopped = false;
   const mailAt: Record<MailKind, number> = { verify: 0, reset: 0 };
 
-  const subscriptions = new Set<{ readonly listener: (account: Account) => void }>();
+  const listeners = new Listeners<[Account]>('the account');
   let state = read();
 
   function read(): Account {
@@ -585,13 +570,7 @@ export function createAccount(
     const next = read();
     if (stopped || JSON.stringify(next) === JSON.stringify(state)) return;
     state = next;
-    for (const entry of [...subscriptions]) {
-      try {
-        if (subscriptions.has(entry)) entry.listener(state);
-      } catch (error) {
-        console.error('[scape] an account listener failed', error);
-      }
-    }
+    listeners.tell(state);
   }
 
   // ── The mark of a signed-in browser ──
@@ -718,7 +697,7 @@ export function createAccount(
         const problem = await checkUsername(wanted);
         if (problem) throw new AccountError(problem);
         try {
-          await answer(db.update(root(), claimUsernameUpdate(uid, wanted, db.serverTimestamp(), getGuestPicture(store) ?? undefined)));
+          await answered(db.update(root(), claimUsernameUpdate(uid, wanted, db.serverTimestamp(), getGuestPicture(store) ?? undefined)));
           keepGuestPicture(null, store); // the account has it now
           return;
         } catch (error) {
@@ -795,7 +774,7 @@ export function createAccount(
     // Only its owner can read it, so a refusal means: free, or somebody else's.
     const isMine = async () => {
       try {
-        return (await answer(db.get(db.ref(client.db, path)))).val() === uid;
+        return (await answered(db.get(db.ref(client.db, path)))).val() === uid;
       } catch (error) {
         if (isPermissionDenied(error)) return false;
         throw error;
@@ -803,7 +782,7 @@ export function createAccount(
     };
     if (await isMine()) return 'mine';
     try {
-      await answer(db.update(root(), inboxClaimUpdate(uid, address)));
+      await answered(db.update(root(), inboxClaimUpdate(uid, address)));
       return 'mine';
     } catch (error) {
       if (!isPermissionDenied(error)) throw error;
@@ -888,10 +867,7 @@ export function createAccount(
         await mm.cancel();
         await mayLeave(); // the search may have ended in a match
         left = true;
-        await Promise.race([
-          ownPresence(client)?.stop(),
-          new Promise((resolve) => { setTimeout(resolve, OFFLINE_WAIT_MS); }),
-        ]);
+        await inTime(Promise.resolve(ownPresence(client)?.stop()), OFFLINE_WAIT_MS);
         db.goOffline(client.db);
       } catch (error) {
         refusal = error;
@@ -912,10 +888,9 @@ export function createAccount(
   return {
     get state() { return state; },
     subscribe(listener) {
-      const entry = { listener };
-      subscriptions.add(entry);
+      const off = listeners.add(listener);
       listener(state);
-      return () => void subscriptions.delete(entry);
+      return off;
     },
     checkUsername,
     create,
@@ -966,19 +941,11 @@ export function createAccount(
     stop() {
       if (stopped) return;
       stopped = true;
-      subscriptions.clear();
+      listeners.clear();
       clearTimeout(inboxTimer);
       offToken();
       offProfile();
       if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible);
     },
   };
-}
-
-function browserStore(): Storage | null {
-  try {
-    return typeof localStorage === 'undefined' ? null : localStorage;
-  } catch {
-    return null;
-  }
 }

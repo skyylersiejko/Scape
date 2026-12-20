@@ -148,9 +148,10 @@ export const cupPanel: LobbyPanel = {
 
     /** The way to a ranked game while the cup is on, or at any time to what this player still lacks for one. */
     function drawPlay(): void {
-      const isSearching = !['idle', 'error'].includes(ctx.mm.state().phase);
+      const { phase } = ctx.mm.state();
+      const free = phase === 'idle' || phase === 'error'; // neither searching nor on the way to a match
       const route = missing?.route ?? null;
-      play.hidden = isSearching || (route === null && cupClock(cup.now, ctx.serverNow())?.state !== 'on');
+      play.hidden = !free || (route === null && cupClock(cup.now, ctx.serverNow())?.state !== 'on');
       play.textContent = route === null ? CUP_TEXT.play : missing!.text;
     }
 

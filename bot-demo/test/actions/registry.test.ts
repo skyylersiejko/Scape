@@ -26,10 +26,10 @@ const TABLES = {
 } as const;
 
 describe('action registry', () => {
-  it('lists each of the 27 action types in exactly one family', () => {
+  it('lists each of the 30 action types in exactly one family', () => {
     const all = Object.values(ACTION_FAMILIES).flat();
-    expect(all).toHaveLength(27);
-    expect(new Set(all).size).toBe(27);
+    expect(all).toHaveLength(30);
+    expect(new Set(all).size).toBe(30);
   });
 
   it('each family registers only its own actions', () => {
@@ -48,8 +48,7 @@ describe('action registry', () => {
     expect(HANDLERS).toBeTypeOf('object');
   });
 
-  // Turned on by the integrate agent once reduce-a and reduce-b are merged.
-  it.skipIf(process.env.PHASE0_ALL_HANDLERS !== '1')('has a handler for every action type', () => {
+  it('has a handler for every action type', () => {
     for (const t of Object.values(ACTION_FAMILIES).flat()) expect(HANDLERS[t], t).toBeTypeOf('function');
   });
 });

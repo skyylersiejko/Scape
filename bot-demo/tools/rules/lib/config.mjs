@@ -1,5 +1,5 @@
 // /config, admins and mods: what the owner decides. CONTRACT.md §4.14.
-import { ADMIN, AUTH, IS_NUMBER, LOGGED, NEW, OTHER_FALSE, STRING, and, enumCheck, oneOf } from './expr.mjs';
+import { ADMIN, AUTH, IS_NUMBER, IS_STRING, LOGGED, NEW, OTHER_FALSE, STRING, and, enumCheck, oneOf } from './expr.mjs';
 
 /**
  * config: read by everyone, signed in or not. An admin flips the switches and
@@ -26,7 +26,7 @@ export function configRules(p) {
         go: { '.validate': enumCheck(p.vocab.newsPlaces) },
         from: IS_NUMBER,
         end: IS_NUMBER,
-        log: { '.validate': 'newData.isString()' },
+        log: IS_STRING,
         $other: OTHER_FALSE,
       },
     },

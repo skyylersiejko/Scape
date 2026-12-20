@@ -150,7 +150,7 @@ export class FakeMatchmaker implements Matchmaker {
 // ── Who is online ─────────────────────────────────────────────────────────────
 
 export function user(uid: string, name: string, st: PresenceStatus | null = 'lobby', picture: string | null = null): OnlineUser {
-  return { uid, name, st, picture, at: 1 };
+  return { uid, name, st, picture };
 }
 
 export function snapshotOf(users: OnlineUser[], { capped = false, limit = 200 } = {}): OnlineSnapshot {

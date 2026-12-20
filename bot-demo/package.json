@@ -74,16 +74,6 @@
       "electron/**/*",
       "build/icons/**/*"
     ],
-    "extraResources": [
-      {
-        "from": "public/arena",
-        "to": "arena"
-      },
-      {
-        "from": "public/cards",
-        "to": "cards"
-      }
-    ],
     "directories": {
       "output": "release"
     },

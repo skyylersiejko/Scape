@@ -6,9 +6,9 @@ import type { GameState } from '../../src/types';
 import type { GameAction } from '../../src/game/actions/types';
 import { LocalBotController } from '../../src/match/LocalBotController';
 import type { MatchController, MatchListener } from '../../src/match/MatchController';
-import { browserStore, memoryStore, type KeyValueStore } from '../../src/match/online/storage';
 import { Achievements, DEVICE_ACHIEVEMENTS_KEY, WILLOW_LESSONS, achievementsOfPage, recordFeats } from '../../src/net/achievements';
 import type { AchievementId } from '../../src/net/contract';
+import { browserStore, memoryStore, type KeyValueStore } from '../../src/net/store';
 import { card, game, P1, P2 } from '../families/fixtures';
 
 const MID = '-Nabcdefghijklmnopqr';
@@ -143,7 +143,7 @@ describe('the record', () => {
 
 describe('what a match puts into it', () => {
   const evolve: GameAction = { t: 'evolve', wp: 1, landscapeId: 'c1' };
-  const start = (): GameState => game({ p1: { battlefield: [card('c1', 'landscape', P1)], hand: [card('c2', 'ignite', P1)] }, p2: { willPower: 2 } });
+  const start = (): GameState => game({ p1: { battlefield: [card('c1', 'landscape')], hand: [card('c2', 'ignite')] }, p2: { willPower: 2 } });
 
   it('against Willow: what they did, and the win', () => {
     const { achievements } = open();
@@ -161,7 +161,7 @@ describe('what a match puts into it', () => {
 
   it("a lost game, and Willow's own rituals, are none", () => {
     const { achievements } = open();
-    const match = new LocalBotController(game({ turn: P2, p2: { battlefield: [card('c1', 'landscape', P2)] } }), P1, { now: () => NOW });
+    const match = new LocalBotController(game({ turn: P2, p2: { battlefield: [card('c1', 'landscape')] } }), P1, { now: () => NOW });
     recordFeats(match, achievements);
     match.actNow(evolve, P2);
     match.actNow({ t: 'concede' });

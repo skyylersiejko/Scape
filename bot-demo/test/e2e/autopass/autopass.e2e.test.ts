@@ -15,7 +15,7 @@ import {
 import { PATIENCE_MS, WATCH_SCRIPT, person, playTogether, readLog, type Answered, type Person } from './play.ts';
 
 /**
- * Auto-pass in two real browsers (Phase 1, scenario E11), on the production rules and limits.
+ * Auto-pass in two real browsers, on the production rules and limits.
  *
  * 1. Whole matches, played from both screens by people in no hurry: one holds on to their
  *    spells, the other casts them at once. In every window where a player can do nothing but

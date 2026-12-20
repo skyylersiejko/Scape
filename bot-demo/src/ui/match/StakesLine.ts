@@ -1,4 +1,4 @@
-// The stakes line on the match screen (PLAN §6.3, CONTRACT.md §6.12): in a ranked match, what
+// The stakes line on the match screen (CONTRACT.md §6.12): in a ranked match, what
 // this player wins or loses, from the meta (the stakes frozen at pairing), in the lobby's words
 // (stakesOf()) and with the cap at the rating floor (termsOf()). It goes once the match has a
 // result: the result's own line (ResultStatus) says what changed. A casual match shows nothing.
@@ -13,9 +13,8 @@
 import type { Uid } from '../../game/actions/types';
 import type { OnlineMatchSession } from '../../match/online/session';
 import { configOf, type ConfigWatch } from '../../net/config';
-import type { MatchMeta } from '../../net/contract';
-import { termsOf, type RankedTerms } from '../../net/matchmaking';
-import { stakesOf } from '../../screens/lobby/RankedPanel';
+import { isRankedMeta, type MatchMeta } from '../../net/contract';
+import { stakesOf, termsOf, type RankedTerms } from '../../net/elo';
 import type { MatchChromeContext, MatchChromeItem, MountedItem } from '../../screens/match/chrome';
 import { el } from '../dom';
 
@@ -44,7 +43,7 @@ const CHIP_STYLE = 'min-width:44px;min-height:44px;max-width:52px;padding:2px 4p
 
 /** This player's stakes in a ranked match; null for a casual match or a meta not read yet. */
 function stakesTerms(meta: MatchMeta | null, viewer: Uid, floor: number | undefined): RankedTerms | null {
-  return meta ? termsOf(meta as unknown as Record<string, unknown>, meta.a === viewer, floor) : null;
+  return isRankedMeta(meta) ? termsOf(meta, viewer, floor) : null;
 }
 
 /**
@@ -96,12 +95,7 @@ export function mountStakesLine(
   const line = el('div', { attrs: { id: 'match-stakes', role: 'note', style: LINE_STYLE } });
   const chip = el('button', {
     attrs: { id: 'btn-match-stakes', type: 'button', style: CHIP_STYLE, 'aria-controls': 'match-stakes', 'aria-expanded': 'false', hidden: true },
-    on: {
-      click: (event) => {
-        showFor(STAKES_SHOWN_MS);
-        if (event.detail > 0) chip.blur(); // a tap leaves the keyboard to the board (Space passes)
-      },
-    },
+    on: { click: () => showFor(STAKES_SHOWN_MS) },
   });
   const box = el('div', { class: 'match-stakes', attrs: { style: 'position:relative;pointer-events:none', hidden: true } }, chip, line);
   let timer: ReturnType<typeof setTimeout> | undefined;

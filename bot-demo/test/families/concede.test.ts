@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MODES, P1, P2, STRANGER, act, expectIllegal, game, ok } from './fixtures';
+import { MODES, P1, P2, act, game, ok } from './fixtures';
 
 describe('concede', () => {
   it.each(MODES)('%s: the opponent wins and the reason is recorded', (_m, ctx) => {
@@ -19,14 +19,5 @@ describe('concede', () => {
 
   it.each(MODES)('%s: allowed while a discard is pending', (_m, ctx) => {
     ok(act(game({ patch: { pendingDiscard: { uid: P1, n: 1 } } }), P1, { t: 'concede' }, ctx));
-  });
-
-  it.each(MODES)('%s: rejected once the game is over or aborted', (_m, ctx) => {
-    expectIllegal(act(game({ patch: { winner: P1 } }), P2, { t: 'concede' }, ctx), /over/);
-    expectIllegal(act(game({ patch: { aborted: { why: 'pregame' } } }), P1, { t: 'concede' }, ctx), /over/);
-  });
-
-  it.each(MODES)('%s: rejects a stranger', (_m, ctx) => {
-    expectIllegal(act(game(), STRANGER, { t: 'concede' }, ctx), /not a player/);
   });
 });

@@ -1,4 +1,4 @@
-/* The board of a window with room for it: from 901 x 501 px on (GameScreen.wideFrame). Every card of
+/* The board of a window with room for it: from 901 x 501 px on (screens/board/wideBoard.ts). Every card of
    both sides is in view at once: nothing scrolls, and nothing lies over a card but what the player
    opens. The sizes come from the window's height and width, so that the bar at the top, the two
    rows, the line between them with the attack zone in it, and the hand add up to the window. No
@@ -32,10 +32,9 @@
   --land-h: min(var(--being-h), max(106px, calc(var(--being-h) * .57)));
   --ancient-h: min(calc(var(--being-h) + 12px), max(158px, calc(var(--being-h) * .85)));
   --ancient-w: calc(var(--ancient-h) * 112 / 158);
-  /* The yard's button, which the chat and auto-pass stand beside; auto-pass's height. */
+  /* The yard's button, which the chat and auto-pass stand beside. */
   --yard-w: 62px;
   --yard-h: 44px;
-  --chip-h: 27px;
   /* The room for the other player's name: up to their WP, which stand in the middle with their hand. */
   --name-w: calc(42.5vw - 49px);
 }
@@ -43,7 +42,7 @@
 /* ── A row of cards ─────────────────────────────────────────────────────────────────────────── */
 
 /* --w and --h: a card that stands, --long: one that lies, along the row. --up and --tap: how many stand
-   and how many lie, --last: how the last one does (GameScreen). When they don't all fit, each gives up
+   and how many lie, --last: how the last one does (board/cards.ts). When they don't all fit, each gives up
    the same share of its own length to the next; the last one is in view whole. --standing and --lying:
    the two lengths as numbers, for that share. (100cqw: the row's width, in the cards and in what is in them.) */
 .wide .fan {
@@ -77,6 +76,7 @@
 /* At the left, where a fan leaves them in view. */
 .wide .card-stats { justify-content: flex-start; gap: 8px; padding: 1px 5px; font-size: 14px; line-height: 1.3; }
 .wide .card-power, .wide .card-toughness { font-weight: normal; }
+.wide :is(.card-counters, .card-price) { font-size: 12px; }
 .wide .card-toughness { margin-left: -8px; }
 .wide .card-toughness::before { content: '/'; color: var(--text-dim); }
 .wide .card-dots { max-width: 26px; }
@@ -163,12 +163,12 @@
 .wide :is(.landscape-col, .opp-being-col, .my-being-col) { display: block; min-width: 0; }
 .wide .ancient-col, .wide .yard-col, .wide .ritual-col { align-items: flex-start; gap: 0; }
 
-.wide .ancient-col .card { width: var(--ancient-w) !important; height: var(--ancient-h) !important; }
+.wide .ancient-col :is(.card, .no-ancient) { width: var(--ancient-w); height: var(--ancient-h); }
 .wide .ancient-col .card-name { white-space: normal; line-height: 1.1; }
 /* A tapped Ancient lies smaller, so that it stays in its place; its name keeps its size. */
 .wide .ancient-col .card.exhausted { margin: 0; transform: rotate(90deg) scale(.7) !important; }
 .wide .ancient-col .card.exhausted .card-name { padding: 2px 5px; font-size: 18px; }
-.game-screen.wide .ancient-col .no-ancient { width: var(--ancient-w) !important; height: var(--ancient-h) !important; font-size: 13px !important; line-height: 1.5; }
+.wide .no-ancient { font-size: 13px !important; line-height: 1.5; }
 
 .wide :is(.landscape-zone, .my-being-zone, .opp-being-zone) { height: calc(var(--being-h) + 12px); min-height: 0 !important; padding: 5px; border: 1px solid #3a1470; background: #0a00158c; box-shadow: none; }
 .wide .landscape-zone { --w: calc(var(--land-h) * 5 / 7); --h: var(--land-h); --gap: 6px; border-color: var(--green-dark); }
@@ -183,13 +183,13 @@
 .wide .yard-btn { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: var(--yard-w); height: var(--yard-h); padding: 4px 8px; font-size: 18px; letter-spacing: 0; }
 .wide .exile-count { padding-top: 4px; font-size: 12px; color: var(--text-dim); white-space: nowrap; }
 .wide .ritual-col { flex: 1 1 0; min-width: 0; }
-/* --cols and --rows: how its cards stand (GameScreen). */
+/* --cols and --rows: how its cards stand (board/cards.ts). */
 .wide .ritual-zone { display: flex; flex-flow: row wrap; place-content: center; align-items: center; gap: 4px; width: 100%; min-width: 0; height: calc(var(--being-h) + 12px); min-height: 0; max-height: none; padding: 4px; overflow: visible; }
 .wide .ritual-card-slot { display: block; width: min(calc((100% - (var(--cols) - 1) * 4px) / var(--cols)), calc((var(--being-h) - (var(--rows) - 1) * 4px) / var(--rows) * 5 / 7)); }
 .wide .ritual-zone .card { width: 100%; height: auto; aspect-ratio: 5 / 7; margin: 0; }
 .wide .ritual-zone .card.exhausted { transform: none !important; }
 .wide .ritual-zone .card :is(.card-name, .card-stats, .card-dots) { display: none; }
-.wide .ritual-pos { position: absolute; top: -3px; left: -3px; min-width: 16px; padding: 1px 3px; font: 12px/1.2 'Share Tech Mono', monospace; color: var(--gold); background: var(--bg); border: 1px solid var(--border); pointer-events: none; }
+.wide .ritual-pos { position: absolute; top: -3px; left: -3px; z-index: 1; min-width: 16px; padding: 1px 3px; font: 12px/1.2 'Share Tech Mono', monospace; color: var(--gold); background: var(--bg); border: 1px solid var(--border); pointer-events: none; }
 .wide .ritual-hint { padding: 0; font-size: 12px; }
 
 /* ── The line between the rows: the phase, whose turn, what to do, the buttons ──────────────── */
@@ -233,6 +233,8 @@
 .wide .deck-widget-count { top: auto; bottom: 6px; padding: 3px 5px; font-size: 13px; background: #0a0015d9; transform: translateX(-50%); }
 .wide .my-wp-circle { --round: min(76px, calc(var(--hand-h) * .5), calc(var(--foot-left) - var(--deck-w) - 14px)); position: static; flex: none; width: var(--round); height: var(--round); box-shadow: 0 0 18px rgba(255, 215, 0, .35); transform: none; pointer-events: auto; }
 .wide .my-wp-circle .wp-value { font-size: clamp(16px, calc(var(--hand-h) * .13), 24px); }
+.wide .my-wp { display: flex; flex: 1 1 0; flex-direction: column; align-items: center; gap: 6px; min-width: 0; max-width: 130px; }
+.wide #btn-discard-three { width: 100%; padding: 4px 6px; font-size: clamp(12px, 1.05vw, 14px); line-height: 1.25; letter-spacing: 0; text-transform: none; box-shadow: 2px 2px 0 #000; }
 .wide .hand-cards { --w: calc(var(--hand-h) * 5 / 7); --h: var(--hand-h); justify-content: center; height: var(--hand-h); padding: 0; overflow: visible; }
 .wide .hand-card:hover { transform: translateY(-6px); }
 .wide .log-bar { height: var(--hand-h); border: 1px solid #3a1470; }
@@ -247,22 +249,10 @@
 .wide .stack-entry { flex: none; padding: 3px 6px; font-size: 13px; }
 /* Its number and name on one line, what it is aimed at on the next. */
 .wide .stack-entry-info { display: block; }
-.game-screen.wide .stack-entry-info > span { font-size: 13px !important; line-height: 1.3; overflow-wrap: anywhere; }
+.wide .stack-entry-info > span { line-height: 1.3; overflow-wrap: anywhere; }
 .wide .stack-entry-info > span:nth-child(3) { display: block; }
-.wide .stack-badge { margin-right: 6px; font-size: 12px !important; }
+.wide .stack-badge { margin-right: 6px; font-size: 13px; }
 .wide .stack-card-preview { width: 30px; height: 42px; }
-
-/* ── The dialogs ────────────────────────────────────────────────────────────────────────────── */
-
-.wide .modal { max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); overflow-y: auto; }
-.wide .overlay [style*='font-size:7px'], .wide .overlay [style*='font-size:8px'] { font-size: 12px !important; }
-.wide .overlay [style*='font-size:9px'], .wide .overlay [style*='font-size:10px'], .wide .overlay [style*='font-size:11px'] { font-size: 13px !important; line-height: 1.4; }
-.wide .overlay [style*='Press Start 2P'] { font-family: 'Share Tech Mono', monospace !important; }
-.wide .overlay .btn-target { font-size: 13px; letter-spacing: 0; text-transform: none; }
-.wide .overlay .btn-target[data-target='opponent'] { color: #fff; }
-.wide .card [style*='font-size:7px'], .wide .card [style*='font-size:8px'] { font-size: 12px !important; }
-.wide .turn-popup-hint, .wide .final-blow-line { font-size: 13px; }
-.wide .turn-popup-overlay button { font-size: 13px !important; }
 
 /* ── Around the board: an online match's own items, each where no card is ───────────────────── */
 
@@ -270,10 +260,12 @@
    their name is known (--name-w); a long name after the clock is cut. */
 #online-match > .wide .game-info-bar { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
 
-/* The chat's button beside the other player's yard. */
-#online-match:has(> .wide) > .match-chrome-side { top: calc(var(--top) + var(--row-top) + 20px) !important; left: auto !important; right: calc(var(--edge) + var(--yard-w) + 8px) !important; }
-#online-match:has(> .wide) .match-chrome-side .matchchat-toggle { font-size: 13px; }
-/* Open, it lies over the end of their row, between the bar and the buttons. */
+/* The chat's button beside the other player's yard, also over the result, where the chat moves into another slot. */
+#online-match:has(> .wide) :is(.match-chrome-side, .matchchat-place.is-result) { top: calc(var(--top) + var(--row-top) + 20px) !important; left: auto !important; right: calc(var(--edge) + var(--yard-w) + 8px) !important; }
+#online-match:has(> .wide) .matchchat-toggle { font-size: 13px; }
+/* Open, it lies beside the result's box (380 px with its shadow), under the button. */
+#online-match:has(> .wide) .is-result .matchchat-panel { left: auto; right: calc(-8px - var(--yard-w)); width: min(340px, calc(50vw - 210px - var(--edge))); }
+/* During play it lies over the end of their row, between the bar and the buttons. */
 #online-match:has(> .wide) .match-chrome-side .matchchat-panel { top: calc(-1 * var(--row-top) - 16px); left: auto; right: calc(100% + 8px); flex-direction: row; width: min(560px, 56vw); max-height: calc(var(--half) - 8px) !important; }
 #online-match:has(> .wide) .match-chrome-side :is(.matchchat-talk, .matchchat-quick) { display: flex; flex: 1 1 0; flex-direction: column; gap: 8px; min-width: 0; }
 #online-match:has(> .wide) .match-chrome-side .matchchat-panel .chatlog { flex-basis: 60px; }
@@ -282,8 +274,8 @@
   #online-match:has(> .wide) .match-chrome-side .matchchat-panel input { font-size: 13px; }
 }
 /* What the other player says, for its few seconds where their name is: it begins with the name. */
-#online-match:has(> .wide) .match-chrome-side .matchchat-bubble { position: fixed; top: 3px; left: var(--edge); width: max-content; max-width: min(520px, var(--name-w)); max-height: calc(var(--top) - 6px); margin: 0; z-index: 1; line-height: 1.3; -webkit-line-clamp: 2; line-clamp: 2; }
-#online-match:has(> .wide) .match-chrome-side .matchchat-bubble:not(:empty) { padding: 2px 10px; }
+#online-match:has(> .wide) .matchchat-bubble { position: fixed; top: 3px; left: var(--edge); width: max-content; max-width: min(520px, var(--name-w)); max-height: calc(var(--top) - 6px); margin: 0; z-index: 1; line-height: 1.3; -webkit-line-clamp: 2; line-clamp: 2; }
+#online-match:has(> .wide) .matchchat-bubble:not(:empty) { padding: 2px 10px; }
 
 /* A ranked match's stakes: a second line under the name. On a touch screen too, so the chip that
    folds them away on a phone isn't needed. */
@@ -315,12 +307,16 @@
 
 /* ── Narrower windows ───────────────────────────────────────────────────────────────────────── */
 
-/* The attackers step's two buttons over each other: their room goes to the attack zone. */
-@media (max-width: 1300px) {
+/* The attackers step's buttons in two lines: their room goes to the attack zone. */
+@media (max-width: 1700px) {
   .wide .center-phase-banner:has(.attack-zone) .action-bar { flex-direction: column; align-items: stretch; gap: 5px; }
-  .wide .center-phase-banner:has(.attack-zone) :is(.action-bar-left, .action-bar-right) { display: grid; }
+  .wide .center-phase-banner:has(.attack-zone) :is(.action-bar-left, .action-bar-right) { display: grid; grid-auto-flow: column; }
   .wide .center-phase-banner:has(.attack-zone) .action-bar button { height: 34px; }
+}
+@media (max-width: 1300px) {
   .wide .phase-step { padding: 5px 4px; }
+  /* With six buttons there is no room left for the words that tell what to do. */
+  .wide .center-phase-banner:has(#btn-last-breath):has(#btn-ritual-draw) .center-phase-desc { display: none; }
 }
 @media (max-width: 1200px) {
   :is(.wide, #online-match:has(> .wide)) .if-room { display: none; }
@@ -333,11 +329,14 @@
   .wide .priority-timer { max-width: 150px; }
   .wide .action-bar button { padding: 0 8px !important; font-size: 13px !important; }
   .wide .action-bar, .wide .action-bar-left, .wide .action-bar-right { gap: 6px; }
+  /* With six there is none for whose turn it is either, and the attack zone gives way. */
+  .wide .center-phase-banner:has(#btn-last-breath):has(#btn-ritual-draw) .center-turn-label { display: none; }
+  .wide .center-phase-banner:has(#btn-last-breath):has(#btn-ritual-draw) .attack-zone { min-width: 200px; }
 }
-/* With five buttons there is no room left for the words that tell what to do. */
+/* Here five buttons already leave no room for the words. */
 @media (max-width: 1020px) {
   .wide .zone-label { font-size: 12px; }
-  .wide .center-phase-banner:has(#btn-last-breath) .center-phase-desc { display: none; }
+  .wide .center-phase-banner:has(#btn-last-breath, #btn-ritual-draw) .center-phase-desc { display: none; }
 }
 
 /* A low window: the stack's cards closer together, so that two of them still fit beside the hand. */
@@ -351,8 +350,8 @@
 /* ── Touch screens: every control the size of a fingertip (style.css has its rules for phones) ─ */
 
 @media (pointer: coarse) {
-  .game-screen.wide, .match-chrome { --top: 56px; --band: 54px; --attacker-w: clamp(66px, 9.4vh, 100px); --yard-h: 46px; --chip-h: 44px; }
-  .wide :is(.zone-label, .phase-step, .priority-timer, .center-phase-desc, .center-turn-label, .ritual-hint, .game-log, .stack-entry, .drop-hint, .turn-popup-hint, .btn-target) { font-size: 13px !important; }
+  .game-screen.wide, .match-chrome { --top: 56px; --band: 54px; --attacker-w: clamp(66px, 9.4vh, 100px); --yard-h: 46px; }
+  .wide :is(.zone-label, .phase-step, .priority-timer, .center-phase-desc, .center-turn-label, .ritual-hint, .game-log, .stack-entry, .stack-badge, .drop-hint) { font-size: 13px !important; }
   .wide :is(.ritual-pos, .stack-title) { font-size: 12px !important; }
   .wide .action-bar button { height: 46px; min-height: 44px; }
   .wide .center-phase-banner:has(.attack-zone) .action-bar { gap: 2px; }

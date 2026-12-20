@@ -9,8 +9,7 @@ import { clickVisible } from '../lib/input.ts';
 import { TEST_RESULTS_DIR } from '../lib/paths.ts';
 
 /**
- * Visual check of the online lobby and the match-found banner (Phase 0, `lobby`; its tabs, banner
- * and columns since N6).
+ * Visual check of the online lobby, with its tabs, banner and columns, and of the match-found banner.
  *
  * Opens harness.ts (LobbyScreen with a fake Matchmaker, a fake online feed and stand-ins for the
  * features, no Firebase) in each state and window size, and checks what is on screen: the parts that

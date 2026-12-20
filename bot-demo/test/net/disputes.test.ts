@@ -16,13 +16,17 @@ import {
   reviewDispute,
   ruleMatch,
 } from '../../src/net/disputes';
-import { MOD_TEXT, StaffList, type ModContext } from '../../src/net/mod';
+import { MOD_TEXT, type ModContext } from '../../src/net/mod';
 import { RULING_NOTE_MAX_LEN } from '../../src/net/contract';
+import { StaffList } from '../../src/net/staff';
 import { FakeServer, guest, settle, type FakePage } from './chat-fakes';
 import { DISPUTE_CONFIG, disputesReads, disputesRules, rankedMeta, ratingRow } from './disputes-fakes';
 import { withPush } from './mod-fakes';
 
-vi.mock('../../src/match/online/ranked', () => ({ applyRanked: vi.fn(async () => 'applied') }));
+vi.mock('../../src/match/online/ranked', async (real) => ({
+  ...(await real<typeof import('../../src/match/online/ranked')>()),
+  applyRanked: vi.fn(async () => 'applied'),
+}));
 
 const NOON = Date.UTC(2026, 11, 17, 12, 0);
 const MID = '-Nmatch0000000000001';
@@ -224,7 +228,7 @@ describe('the review of a dispute', () => {
     const { page, ctx } = adminPage();
     const sent = server.asked.length;
     expect(await done(reviewDispute(ctx, { mid: CASUAL, uid: 'bob' }, 'upheld', 'x'.repeat(RULING_NOTE_MAX_LEN + 1))))
-      .toEqual({ ok: false, text: DISPUTES_TEXT.noteLong });
+      .toEqual({ ok: false, text: MOD_TEXT.noteLong(RULING_NOTE_MAX_LEN) });
     page.setConnected(false);
     expect(await done(reviewDispute(ctx, { mid: CASUAL, uid: 'bob' }, 'upheld'))).toEqual({ ok: false, text: MOD_TEXT.offline });
     expect(server.asked.length).toBe(sent);
@@ -335,10 +339,10 @@ describe('a ruling', () => {
     expect((await done(ruleMatch(ctx, { mid: MID, w: '' }))).ok).toBe(true);
     expect((await done(ruleMatch(ctx, { mid: MID, w: 'bob' }))).text).toBe(DISPUTES_TEXT.ruledAlready);
     expect((await done(ruleMatch(ctx, { mid: MID2, w: 'cat' }))).text).toBe(DISPUTES_TEXT.notRulable);
-    expect((await done(ruleMatch(ctx, { mid: MID, w: '', note: 'x'.repeat(RULING_NOTE_MAX_LEN + 1) }))).text).toBe(DISPUTES_TEXT.noteLong);
+    expect((await done(ruleMatch(ctx, { mid: MID, w: '', note: 'x'.repeat(RULING_NOTE_MAX_LEN + 1) }))).text).toBe(MOD_TEXT.noteLong(RULING_NOTE_MAX_LEN));
   });
 
-  it('on an admin\'s own match: only the no contest, and nothing once it disputed the match itself; said before anything is sent (review ranked, R3)', async () => {
+  it('on an admin\'s own match: only the no contest, and nothing once it disputed the match itself; said before anything is sent', async () => {
     // ann is an admin too, and played the match that bob disputed.
     const ann = adminPage('ann').ctx;
     expect(await done(ruleMatch(ann, { mid: MID, w: 'ann' }))).toEqual({ ok: false, text: DISPUTES_TEXT.own, applied: false });

@@ -1,18 +1,11 @@
-// C4: does every screen offer a way back? The packaged app has no menu, no Back button and no
-// address bar, so the screen itself has to. And does a link on it lead out of the app?
+// C4: does every screen offer a way back? The packaged app has no Back button and no address
+// bar, so the screen itself has to. And does a link on it lead out of the app?
 import { heading, linksOut, waysBack } from './screens.mjs';
 import { hash, press, sleep } from './suite.mjs';
 
-/** The Ancient picker keeps the player, in a Willow game and online. */
-const PICKER = {
-  cause: 'renderAncientSelection() in src/screens/BotGameScreen.ts (GameScreen.ts once p1-willow-driver is in) draws the title and the five cards and nothing else. In a browser the Back button '
-    + 'helps; the app has none (electron/main.cjs removes the menu).',
-  fix: 'A Back button on the picker that calls onNav(\'lobby\'), as Exit to Lobby in the game\'s settings does.',
-  when: 'now',
-};
 const LINK = {
-  cause: 'electron/main.cjs has no setWindowOpenHandler and no will-navigate guard: a link replaces the game, or opens a bare window, both without a way back.',
-  fix: 'Open such links in the system browser (shell.openExternal) and refuse every other navigation; planned with app://.',
+  cause: 'electron/main.cjs hands only links with target="_blank" to the system, and has no will-navigate guard: any other link out replaces the game, without a way back.',
+  fix: 'Give the link target="_blank"; refusing every other navigation is planned with app://.',
   when: 'app://',
 };
 
@@ -30,9 +23,7 @@ export async function addScreen(check, page, name, { through = null, leave = tru
   check.fact('screens', { ...check.facts.screens, [name]: screen });
   for (const link of await linksOut(page)) check.problem(`"${name}" has a link that leaves the app: ${link}.`, LINK);
   if (!way) {
-    const isPicker = (await page.$('.ancient-select-card')) !== null;
-    check.problem(`"${name}" has no way back${isPicker ? ': the player has to pick an Ancient and leave from the game\'s settings, or close the app' : ''}.`,
-      isPicker ? PICKER : {});
+    check.problem(`"${name}" has no way back.`);
     return;
   }
   if (!leave) return;

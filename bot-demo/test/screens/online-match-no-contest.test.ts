@@ -2,7 +2,7 @@
 // The match route when the match ends as no contest during the Ancient picks,
 // e.g. the void noancient that the picking player's own session writes when the
 // opponent never picks. The REAL OnlineMatchScreen, OnlineMatchController
-// (whenReady) and BotGameScreen; only the session is a stand-in, driven the way
+// (whenReady) and GameScreen; only the session is a stand-in, driven the way
 // session.ts drives its listeners: state() stays the pregame, then phase turns
 // 'ended' and outcome 'nocontest' when the result arrives, and emitChange().
 // The player gets the no-contest overlay, and Return to Lobby leaves the route
@@ -13,7 +13,7 @@ import { TEST_LIMITS } from '../../src/net/contract';
 import { applyAction } from '../../src/game/reducer';
 import { buildGenesis } from '../../src/match/online/replay';
 import { OnlineMatchScreen } from '../../src/screens/OnlineMatchScreen';
-import { SEED, user } from '../match/local/fakes';
+import { SEED } from '../match/local/fakes';
 import { MID, fakeContext } from './lobby-fakes';
 
 const h = vi.hoisted(() => {
@@ -74,7 +74,7 @@ const flush = () => vi.advanceTimersByTimeAsync(0);
 function setup(initial: (me: string) => GameState) {
   const { ctx, navigate } = fakeContext();
   h.state.initial = initial(ctx.uid);
-  screen = new OnlineMatchScreen(ctx, MID, user(ctx.uid));
+  screen = new OnlineMatchScreen(ctx, MID);
   const root = screen.getElement();
   document.body.replaceChildren(root);
   return { navigate, root };
@@ -94,7 +94,7 @@ function pickedFor(me: string): GameState {
 function view(root: HTMLElement) {
   return {
     picker: root.querySelector('.ancient-selection-screen') !== null,
-    noContest: root.querySelector('#no-contest-overlay .modal-title')?.textContent?.trim() ?? null,
+    noContest: root.querySelector('#no-contest-overlay .dialog-title')?.textContent?.trim() ?? null,
     why: root.querySelector('#no-contest-overlay p')?.textContent?.trim() ?? null,
     lobbyButtons: root.querySelectorAll('#btn-back-lobby').length,
     session: root.dataset.session ?? null,

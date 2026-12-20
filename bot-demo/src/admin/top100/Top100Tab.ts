@@ -1,56 +1,34 @@
 // The staff screen's Top 100 tab (#/admin, admins only). The board as players see it, and, for one
-// row at a time that an admin opens, what could show farming (PLAN §6.2, ranked draft §8): the
-// player's last 50 ranked games with the plan's two warnings, and the ranked ban of SOCIAL.md §4.8
+// row at a time that an admin opens, what could show farming: the
+// player's last 50 ranked games with two warnings (net/staff.ts), and the ranked ban of SOCIAL.md §4.8
 // (until a date with a reason, or lifted again; each with its mod/log entry). The games of a row are
-// read when it is opened, never those of all 100.
-//
-// The role can be taken away while the tab is open, and staff reads then go silent without an
-// error (SOCIAL.md §6.3). So the tab listens to admins/{me} and closes as soon as that is no longer
-// true. The rules decide what is allowed; this only decides what is offered.
+// read when it is opened, never those of all 100. Above the board stand the bans that run
+// (RankedBans.ts), also those of players who have no row in it.
 
 import '../../styles/leaderboard.css';
 import { configOf } from '../../net/config';
 import type { HistoryWhy } from '../../net/contract';
-import {
-  FEW_OPPONENTS,
-  NEW_PLAYER_GAMES,
-  banFromRanked,
-  banRuns,
-  farmingSigns,
-  leaderboardOf,
-  liftRankedBan,
-  readGames,
-  readGamesPlayed,
-  readRankedBan,
-  type Board,
-  type BoardRow,
-  type FarmingSigns,
-  type Game,
-  type Leaderboard,
-  type RankedBan,
-  type StaffResult,
-} from '../../net/leaderboard';
+import type { Game } from '../../net/history';
+import { leaderboardOf, type Board, type BoardRow, type Leaderboard } from '../../net/leaderboard';
+import type { ModResult } from '../../net/mod';
 import { timeText } from '../../net/rate';
-import { NOTE_MAX_LEN, SANCTION_FOREVER, adminPath } from '../../net/social-contract';
+import { NOTE_MAX_LEN, SANCTION_FOREVER } from '../../net/social-contract';
+import {
+  FEW_OPPONENTS, NEW_PLAYER_GAMES, banFromRanked, banRuns, farmingSigns, liftRankedBan, readGames, readGamesPlayed,
+  readRankedBan, type FarmingSigns, type RankedBan,
+} from '../../net/staff';
 import type { MountedItem } from '../../screens/match/chrome';
 import { el } from '../../ui/dom';
-import { EMPTY_TEXT, displayText, sendableText } from '../../ui/sanitize';
+import { displayText, sendableText } from '../../ui/sanitize';
 import { titleOf } from '../../ui/titles';
+import { ACT_TEXT, forAdmins, runAct } from '../acts';
+import { fieldTime, timeOfField } from '../dateField';
 import type { AdminTab, AdminTabContext } from '../registry';
+import { shownReason } from '../tabs/ReportsTab';
+import { mountRankedBans } from './RankedBans';
 
 /** A new ban lasts this long unless the admin picks another end. */
 export const DEFAULT_BAN_MS = 7 * 86_400_000;
-
-/**
- * timeText() of net/rate.ts with the year when it isn't the current one: a ban until next December
- * must not read like one until this December, nor a game of last year like one of this year. The
- * chats keep timeText(), which never needs a year.
- */
-export function whenText(ms: number, now: number): string {
-  if (new Date(ms).getFullYear() === new Date(now).getFullYear()) return timeText(ms, now);
-  const text = new Date(ms).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-  return text.replaceAll('\u202f', ' '); // as timeText(): browsers put one before PM
-}
 
 /** How each way a game can end reads in the list of games. */
 export const HOW: Readonly<Record<HistoryWhy, string>> = {
@@ -64,7 +42,6 @@ export const HOW: Readonly<Record<HistoryWhy, string>> = {
 };
 
 export const T100_TEXT = {
-  notAdmin: 'This tab is for admins, and your admin role has been taken away.',
   loading: 'Loading the board…',
   closed: 'The leaderboard is unavailable right now.',
   failed: "The board couldn't be loaded. Try again.",
@@ -87,77 +64,36 @@ export const T100_TEXT = {
   banEnded: (at: string, why: string) => `An earlier ranked ban ended ${at}${why === '' ? '.' : `. Reason: ${why}`}`,
   self: "You can't ban yourself from ranked.",
   boardStays: 'A ban keeps the player out of ranked. Their row stays on the board: no client can delete it, only the console.',
-  banned: 'Banned from ranked.',
-  lifted: 'The ban is lifted.',
 } as const;
 
 const minus = (n: number): string => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
 
-/**
- * A ban's stored reason as it may be shown: through displayText(), as every stored text (SOCIAL.md
- * §6.5), since the rules take any string there. '' when nothing is left to see.
- */
-export function shownReason(why: string): string {
-  const shown = displayText(why).trim();
-  return shown === EMPTY_TEXT ? '' : shown;
-}
-
-/** A datetime-local value for `ms`, in the admin's own zone. */
-export function localInput(ms: number): string {
-  const at = new Date(ms);
-  const two = (n: number) => String(n).padStart(2, '0');
-  return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}T${two(at.getHours())}:${two(at.getMinutes())}`;
-}
-
-/** The moment a datetime-local value names, in the admin's own zone; NaN for anything else. */
-export function fromLocalInput(value: string): number {
-  const parts = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value);
-  if (!parts) return Number.NaN;
-  const [y, m, d, h, min] = parts.slice(1).map(Number);
-  const at = new Date(y, m - 1, d, h, min);
-  return at.getMonth() === m - 1 && at.getDate() === d ? at.getTime() : Number.NaN;
-}
-
 class Top100View {
   readonly root = el('section', { class: 't100', attrs: { id: 't100', 'aria-labelledby': 't100-title' } });
   private readonly board: Leaderboard;
-  private admin = true;
-  private disposed = false;
-  /** Bumped by every new view: answers for an older one are dropped. */
+  /** The bans that run. Kept while a row is open, so that the way back reads nothing. */
+  private readonly bans: MountedItem;
+  /** Bumped by every new view, and at the end: answers for an older one are dropped. */
   private view = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
-  private readonly offRole: () => void;
 
   constructor(private readonly ctx: AdminTabContext) {
     this.board = leaderboardOf(ctx.client);
-    const { onValue, ref } = ctx.client.sdk.database;
+    this.bans = mountRankedBans(ctx);
     this.showList();
-    this.offRole = onValue(ref(ctx.client.db, adminPath(ctx.uid)), (snap) => this.setAdmin(snap.val() === true), () => this.setAdmin(false));
   }
 
   dispose(): void {
-    this.disposed = true;
     this.view += 1;
     this.clearTimer();
-    this.offRole();
+    this.bans.dispose();
   }
 
-  private setAdmin(admin: boolean): void {
-    if (this.disposed || admin === this.admin) return;
-    this.admin = admin;
-    if (admin) this.showList();
-    else {
-      this.view += 1;
-      this.clearTimer();
-      this.root.replaceChildren(el('p', { class: 't100-status', attrs: { id: 't100-status', role: 'status' } }, T100_TEXT.notAdmin));
-    }
-  }
-
-  /** Starts a new view; `current()` says whether it is still the one on screen (losing the role ends it too). */
+  /** Starts a new view; `current()` says whether it is still the one on screen. */
   private next(): () => boolean {
     const mine = ++this.view;
     this.clearTimer();
-    return () => !this.disposed && this.view === mine;
+    return () => this.view === mine;
   }
 
   // ── The list ──
@@ -169,6 +105,7 @@ class Top100View {
     const refresh = el('button', { attrs: { id: 'btn-t100-refresh', type: 'button', hidden: true }, on: { click: () => this.showList() } }, 'Refresh');
     const list = el('div', { class: 't100-list', attrs: { id: 't100-list' } });
     this.root.replaceChildren(
+      this.bans.el!,
       el('div', { class: 't100-head' }, el('h2', { attrs: { id: 't100-title' } }, 'Top 100'), asOf, refresh),
       el('p', { class: 't100-intro' }, T100_TEXT.intro),
       status,
@@ -294,7 +231,7 @@ class Top100View {
       el('tbody', null, games.map((game) => {
         const count = played.get(game.opponent);
         return el('tr', { class: game.won ? 't100-won' : 't100-lost', attrs: { 'data-mid': game.mid } },
-          el('td', { class: 't100-when' }, whenText(game.at, now)),
+          el('td', { class: 't100-when' }, timeText(game.at, now)),
           el('td', { class: 't100-player' }, el('bdi', null, displayText(game.name)), count === undefined ? null : el('span', { class: 't100-dim' }, ` (${count})`)),
           el('td', null, game.won ? 'Won' : 'Lost'),
           el('td', { class: 't100-num' }, minus(game.change)),
@@ -306,7 +243,7 @@ class Top100View {
   // ── The ranked ban ──
 
   private async readBan(row: BoardRow, part: HTMLElement, current: () => boolean): Promise<void> {
-    part.replaceChildren(el('h3', null, 'Ranked ban'), el('p', { class: 't100-dim' }, 'One moment…'));
+    part.replaceChildren(el('h3', null, 'Ranked ban'), el('p', { class: 't100-dim' }, ACT_TEXT.sending));
     let ban: RankedBan | null;
     try {
       ban = await readRankedBan(this.ctx.client, row.uid);
@@ -325,45 +262,35 @@ class Top100View {
     const runs = banRuns(ban, now);
     const reason = ban === null ? '' : shownReason(ban.why);
     const state = ban === null ? T100_TEXT.notBanned
-      : runs ? (ban.until >= SANCTION_FOREVER ? T100_TEXT.bannedForGood(reason) : T100_TEXT.bannedUntil(whenText(ban.until, Date.now()), reason))
-      : T100_TEXT.banEnded(whenText(ban.until, Date.now()), reason);
+      : runs ? (ban.until >= SANCTION_FOREVER ? T100_TEXT.bannedForGood(reason) : T100_TEXT.bannedUntil(timeText(ban.until, Date.now()), reason))
+      : T100_TEXT.banEnded(timeText(ban.until, Date.now()), reason);
     const result = el('p', { class: 't100-result', attrs: { id: 't100-ban-result', role: 'status' } }, said);
     const why = el('input', {
       class: 't100-input',
       attrs: { id: 't100-why', type: 'text', maxlength: NOTE_MAX_LEN, autocomplete: 'off', spellcheck: 'true' },
     });
-    /** Writes the act; the form stays as it is while it runs, and shows the answer. */
-    const act = async (button: HTMLButtonElement, run: () => Promise<StaffResult>, done: string): Promise<void> => {
-      for (const control of part.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input, button')) control.disabled = true;
-      result.textContent = 'One moment…';
-      const answer = await run();
-      if (!current()) return;
-      if (!answer.ok) {
-        for (const control of part.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input, button')) control.disabled = false;
-        if (forGood.checked) until.disabled = true;
-        result.textContent = answer.text;
-        button.focus();
-        return;
-      }
-      let fresh: RankedBan | null = ban;
-      try {
-        fresh = await readRankedBan(this.ctx.client, row.uid);
-      } catch {
-        // The write went through; the state shown may be a moment old.
-      }
-      if (current()) this.showBan(row, part, fresh, current, done);
+    /** Writes the act and reads the ban again; the form stays as it is until both have answered. */
+    const act = async (write: () => Promise<ModResult>): Promise<void> => {
+      let fresh = ban;
+      const answer = await runAct(part, result, async () => {
+        const written = await write();
+        // Without an answer to the read, the state shown may be a moment old.
+        if (written.ok) fresh = await readRankedBan(this.ctx.client, row.uid).catch(() => ban);
+        return written;
+      });
+      if (answer.ok && current()) this.showBan(row, part, fresh, current, answer.text);
     };
 
-    const until = el('input', { class: 't100-input', attrs: { id: 't100-until', type: 'datetime-local', value: localInput(now + DEFAULT_BAN_MS), min: localInput(now) } });
+    const until = el('input', { class: 't100-input', attrs: { id: 't100-until', type: 'datetime-local', value: fieldTime(now + DEFAULT_BAN_MS), min: fieldTime(now) } });
     const forGood = el('input', { attrs: { id: 't100-for-good', type: 'checkbox' }, on: { change: () => { until.disabled = forGood.checked; } } });
-    const banButton: HTMLButtonElement = el('button', {
+    const banButton = el('button', {
       class: 'btn-danger',
       attrs: { id: 'btn-t100-ban', type: 'button' },
-      on: { click: () => void act(banButton, () => banFromRanked(this.ctx, row.uid, forGood.checked ? SANCTION_FOREVER : fromLocalInput(until.value), sendableText(why.value)), T100_TEXT.banned) },
+      on: { click: () => void act(() => banFromRanked(this.ctx, row.uid, forGood.checked ? SANCTION_FOREVER : timeOfField(until.value), sendableText(why.value))) },
     }, 'Ban from ranked');
-    const liftButton: HTMLButtonElement = el('button', {
+    const liftButton = el('button', {
       attrs: { id: 'btn-t100-lift', type: 'button' },
-      on: { click: () => void act(liftButton, () => liftRankedBan(this.ctx, row.uid, sendableText(why.value)), T100_TEXT.lifted) },
+      on: { click: () => void act(() => liftRankedBan(this.ctx, row.uid, sendableText(why.value))) },
     }, 'Lift the ban');
 
     const field = (label: string, input: HTMLElement, id: string) =>
@@ -396,8 +323,8 @@ export const top100Tab: AdminTab = {
   label: 'Top 100',
   order: 30,
   minRole: 'admin',
-  mount(ctx): MountedItem {
+  mount: (ctx) => forAdmins(ctx, () => {
     const view = new Top100View(ctx);
     return { el: view.root, dispose: () => view.dispose() };
-  },
+  }),
 };

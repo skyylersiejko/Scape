@@ -2,8 +2,8 @@
 // else links to. Only moderators and admins see it: it follows the player's own role as the staff
 // tabs do (watchRole, net/mod.ts), so it comes and goes with the role. Nobody else ever sees it.
 
-import type { StaffRole } from '../../admin/registry';
-import { watchRole } from '../../net/mod';
+import { ENDS_SEARCH, isSearching } from '../../net/matchmaking';
+import { watchRole, type StaffRole } from '../../net/mod';
 import { el } from '../../ui/dom';
 import { tile } from './boxes';
 import type { LobbyPanel, LobbyPanelContext } from './panels';
@@ -12,7 +12,6 @@ export const STAFF_TEXT = {
   heading: 'Staff',
   admin: "You're an admin: reports, disputes, the news and the switches wait on the staff page.",
   mod: "You're a moderator: reports and mutes wait on the staff page.",
-  searching: 'Going there ends your search.',
   button: 'Staff page',
 } as const;
 
@@ -32,9 +31,7 @@ export const staffPanel: LobbyPanel = {
     const update = () => {
       panel.hidden = role === null;
       if (role === null) return;
-      const { phase } = ctx.mm.state();
-      const searching = phase === 'joining' || phase === 'searching';
-      text.textContent = searching ? `${STAFF_TEXT[role]} ${STAFF_TEXT.searching}` : STAFF_TEXT[role];
+      text.textContent = isSearching(ctx.mm.state()) ? `${STAFF_TEXT[role]} ${ENDS_SEARCH}` : STAFF_TEXT[role];
     };
     const watch = watchRole(ctx, (now) => {
       role = now;

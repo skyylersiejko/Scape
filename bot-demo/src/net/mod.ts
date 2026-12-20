@@ -1,50 +1,27 @@
-// Moderation without a screen (SOCIAL.md §4.8-§4.11, §6.2, §6.3 and §6.7): what a player reports,
-// what staff do about it, and what staff read. ui/ReportDialog.ts and the staff tabs (admin/tabs)
-// show it.
+// Moderation without a screen (SOCIAL.md §4.8-§4.11, §6.2 and §6.3): what a player reports, and what
+// staff do where they meet it, beside a message or on a profile (ui/ReportDialog.ts). What only the
+// staff page has is in staff.ts.
 //
 // Every staff act is one update with its mod/log entry, made by a builder of social-contract.ts,
 // and goes out only while there is a connection: the SDK would keep a write made offline and send
 // it later, when nobody expects it any more. A report is a limited act (rate.ts), and its quote is
 // the stored message, read again just before it goes out.
-//
-// Staff lists are queries. When the role that allows them is taken away, the server ends them and
-// tells nobody (VERDICT-P1 B4), so every list here listens to the player's own admins/{me} and
-// mods/{me}, ends its query at every change, and starts it again only while the role still
-// allows it. The rules decide what is allowed; the role read here only chooses what is offered.
 
 import type { Uid } from '../game/actions/types';
 import type { OnlineContext } from '../main';
-import type { StaffRole } from '../admin/registry';
-import { configOf } from './config';
-import {
-  configFlagUpdate,
-  isGuestName,
-  isUsername,
-  newsUpdate,
-  presencePath,
-  profilePath,
-  type ConfigFlag,
-  type ConfigFlags,
-  type MatchId,
-  type NewsRow,
-  type NewsSlot,
-} from './contract';
-import type { FirebaseClient } from './firebase';
 import type { Missing } from './account';
-import { isPermissionDenied } from './matchmaking';
+import { isPermissionDenied } from './answers';
+import { configOf } from './config';
+import { isUsername, profilePath, type MatchId } from './contract';
+import type { FirebaseClient } from './firebase';
+import { messageAt } from './messages';
 import { limitedAct, timeText } from './rate';
+import { field, textAt } from './rows';
 import {
-  MODLOG_QUERY_MAX,
   MODLOG_ROOT,
-  MOD_ACTS,
-  MUTES_ROOT,
   MUTE_MS,
   NOTE_MAX_LEN,
-  REPORTS_QUERY_MAX,
   REPORTS_ROOT,
-  REPORT_KINDS,
-  REPORT_RESULTS,
-  REPORT_WHYS,
   RINGS,
   SANCTION_FOREVER,
   adminPath,
@@ -55,28 +32,22 @@ import {
   mchatMessagePath,
   modPath,
   muteUpdate,
-  reportDoneUpdate,
   reportUpdate,
   ringHolds,
-  ringMessages,
   unmuteUpdate,
   type LobbyHead,
-  type ModAct,
   type ReportInput,
   type ReportKind,
-  type ReportResult,
   type ReportWhy,
   type Rings,
 } from './social-contract';
+import { answered } from './waiting';
 
 /** What the acts need of the page. */
 export type ModContext = Pick<OnlineContext, 'client' | 'uid' | 'presence' | 'serverNow'>;
 
 /** How an act ended, in the words of the one who made it. */
 export type ModResult = { readonly ok: true; readonly text: string } | { readonly ok: false; readonly text: string };
-
-/** A read without an answer for this long counts as failed. */
-export const READ_TIMEOUT_MS = 10_000;
 
 /** Every sentence of this file that somebody can see. */
 export const MOD_TEXT = {
@@ -85,24 +56,15 @@ export const MOD_TEXT = {
   self: "You can't do that to yourself.",
   reason: 'Write a reason. The player reads it.',
   reasonLong: `A reason has at most ${NOTE_MAX_LEN} characters.`,
-  noteLong: `A note has at most ${NOTE_MAX_LEN} characters.`,
+  noteLong: (max: number) => `A note has at most ${max} characters.`,
   staffMute: 'Only an admin can mute a moderator, and nobody can mute an admin.',
   adminMute: 'Nobody can mute an admin.',
   muteRefused: 'That was refused. This player may be staff, or your staff role has been taken away.',
-  liftRefused: 'That was refused. This player may be staff, or your staff role has been taken away.',
   muted: (name: string, end: string) => `${name} is muted ${end}.`,
   lifted: (name: string) => `${name} is no longer muted.`,
   deleted: 'The message is deleted.',
   deleteGone: 'This message is no longer there: it was deleted, or newer messages have taken its place.',
   deleteRefused: 'That was refused. Your staff role may have been taken away.',
-  closed: (r: ReportResult) => (r === 'acted' ? 'The report is closed: acted on.' : 'The report is closed: dismissed.'),
-  closedAlready: 'Somebody has closed this report already.',
-  closeRefused: 'That was refused. Your staff role may have been taken away.',
-  flipped: 'The switch is set.',
-  flipRefused: 'That was refused. Only admins can set the switches.',
-  newsSaved: 'Saved. It is in the lobby of every player from its start on.',
-  newsTaken: 'Taken down.',
-  newsRefused: 'That was refused. Only admins can write the news.',
   reported: 'Thank you. Your report has been sent to the moderators.',
   tooLate: 'Too late to report this message',
   noName: 'This player has no username to report.',
@@ -116,6 +78,20 @@ export function endText(end: number, now: number): string {
 }
 
 // ── The role ──────────────────────────────────────────────────────────────────
+
+export type StaffRole = 'mod' | 'admin';
+
+/**
+ * The signed-in player's staff role: admins/{uid} or mods/{uid} is true (set from the console
+ * only). Null for everyone else, and when neither can be read. Never rejects.
+ */
+export async function readStaffRole({ client, uid }: Pick<OnlineContext, 'client' | 'uid'>): Promise<StaffRole | null> {
+  const { get, ref } = client.sdk.database;
+  const listed = async (path: string): Promise<boolean> => (await get(ref(client.db, path))).val() === true;
+  const [admin, mod] = await Promise.allSettled([listed(adminPath(uid)), listed(modPath(uid))]);
+  if (admin.status === 'fulfilled' && admin.value) return 'admin';
+  return mod.status === 'fulfilled' && mod.value ? 'mod' : null;
+}
 
 export interface RoleWatch {
   /** The player's staff role; undefined until both entries have answered, null for none. */
@@ -154,471 +130,49 @@ export function watchRole(ctx: Pick<OnlineContext, 'client' | 'uid'>, listener: 
   };
 }
 
-/** The role allows what `minRole` asks for. */
-export function roleAllows(role: StaffRole | null | undefined, minRole: StaffRole): boolean {
-  return role === 'admin' || (role === 'mod' && minRole === 'mod');
-}
-
-// ── Staff lists ───────────────────────────────────────────────────────────────
-
-type Raw = Record<string, unknown>;
-const isObject = (v: unknown): v is Raw => v !== null && typeof v === 'object' && !Array.isArray(v);
-
-/**
- * - `loading`: the role or the list has not answered yet
- * - `open`: here are the rows
- * - `failed`: the list can't be read; retry() tries again
- * - `gone`: the role that the list needs has been taken away
- */
-export type ListReading = 'loading' | 'open' | 'failed' | 'gone';
-
-export interface ListView<T> {
-  readonly reading: ListReading;
-  /** Empty unless `open`. */
-  readonly rows: readonly T[];
-}
-
-/**
- * Whether loadOlder() has something to load, as the chat's "Load more" says it:
- * - `none`: the list is here to its end, or it does not page
- * - `some`: older rows may be there
- * - `loading`: a page of them is on its way
- * - `failed`: they could not be read; loadOlder() tries again
- */
-export type OlderReading = 'none' | 'some' | 'loading' | 'failed';
-
-/** A row's place in a list ordered by one child: that child's value, then the key. */
-export interface ListCursor {
-  readonly at: number;
-  readonly key: string;
-}
-
-type Database = FirebaseClient['sdk']['database'];
-type Query = ReturnType<Database['query']>;
-
-export interface ListSource<T> {
-  /** The least role that may read it. */
-  readonly minRole: StaffRole;
-  /** The query, built when it starts: a list of running mutes starts at the server's now. */
-  query(database: Database, ctx: ModContext): Query;
-  /** The rows in the order to show, from the query's val(). Never throws. */
-  rows(raw: unknown, ctx: ModContext): T[];
-  /**
-   * A list that query() reads only the newest `page` rows of, ordered by child `by`, pages back:
-   * `query` gives the `size` rows that end at `cursor`, the row at the cursor included. Without
-   * it the list does not page.
-   */
-  readonly older?: {
-    readonly by: string;
-    readonly page: number;
-    query(database: Database, ctx: ModContext, cursor: ListCursor, size: number): Query;
-  };
-}
-
-/** One query of a list, followed until end(): its rows as last heard, null before the first answer. */
-interface Part {
-  raw: Raw | null;
-  end: () => void;
-}
-
-/** `x` comes after `y` in a list's order. */
-const after = (x: ListCursor, y: ListCursor): boolean => x.at > y.at || (x.at === y.at && x.key > y.key);
-
-/**
- * One staff list, live while it is open: the rows of a query that only staff may read. It ends
- * the query at every change of the role, and starts it again while the role allows it.
- *
- * A list that pages (ListSource.older) reads its newest page first, and one page more at each
- * loadOlder(): every page is followed like the newest one, so a row that changes there (a report
- * closed, a dispute reviewed) changes on screen too. A row that newer ones push out of the newest
- * page while older pages are here is followed alone, so no row goes between the pages. A change of
- * the role starts again from the newest page.
- */
-export class StaffList<T> {
-  private readonly listeners = new Set<() => void>();
-  /** Null until watchRole() has returned: its first answer may come before that. */
-  private readonly role: RoleWatch | null = null;
-  /** The query of source.query(): its val() as last heard (`heard` once it has answered). */
-  private newest: { val: unknown; heard: boolean; end: () => void } | null = null;
-  /** The pages of loadOlder(), the newest first, each with the place it ends at. */
-  private pages: Array<Part & { readonly cursor: ListCursor }> = [];
-  /** Rows pushed out of the newest page while older pages are here, each followed alone, by key. */
-  private readonly kept = new Map<string, Part>();
-  private olderFailed = false;
-  private state: ListView<T> = { reading: 'loading', rows: [] };
-  private disposed = false;
-
-  constructor(private readonly ctx: ModContext, private readonly source: ListSource<T>) {
-    this.role = watchRole(ctx, () => this.restart());
-    this.restart();
-  }
-
-  get view(): ListView<T> {
-    return this.state;
-  }
-
-  /** The role as last heard: undefined while unknown. */
-  get staffRole(): StaffRole | null | undefined {
-    return this.role?.role;
-  }
-
-  /** Whether loadOlder() has something to load: 'none' unless the list is open and pages. */
-  get older(): OlderReading {
-    const older = this.source.older;
-    if (!older || this.state.reading !== 'open') return 'none';
-    if (this.olderFailed) return 'failed';
-    const last = this.pages[this.pages.length - 1];
-    if (last && last.raw === null) return 'loading';
-    const raw = last ? last.raw : this.newest?.val;
-    // A page that came back short holds the first row of the list.
-    return isObject(raw) && Object.keys(raw).length >= older.page && this.oldest() !== null ? 'some' : 'none';
-  }
-
-  /** Calls `listener` after every change of the view, or of `older`. Returns the function that stops it. */
-  subscribe(listener: () => void): () => void {
-    this.listeners.add(listener);
-    return () => void this.listeners.delete(listener);
-  }
-
-  /** Starts the query again after `failed`. */
-  retry(): void {
-    if (this.state.reading === 'failed') this.restart();
-  }
-
-  /**
-   * Reads the page that ends at the oldest row here, by its place (that row comes again), and
-   * follows it. One page at a time: only while `older` is 'some' or 'failed'.
-   */
-  loadOlder(): void {
-    const older = this.source.older;
-    const now = this.older;
-    const cursor = this.oldest();
-    if (!older || (now !== 'some' && now !== 'failed') || cursor === null) return;
-    this.olderFailed = false;
-    const page: Part & { readonly cursor: ListCursor } = { cursor, raw: null, end: () => {} };
-    this.pages.push(page);
-    this.set(this.state); // loading
-    page.end = this.follow(older.query(this.ctx.client.sdk.database, this.ctx, cursor, older.page), (val) => {
-      page.raw = isObject(val) ? val : {};
-      this.show();
-    }, (error) => this.lostOlder(error));
-  }
-
-  dispose(): void {
-    if (this.disposed) return;
-    this.disposed = true;
-    this.listeners.clear();
-    this.end();
-    this.role?.stop();
-  }
-
-  private restart(): void {
-    if (this.disposed) return;
-    this.end();
-    const role = this.staffRole;
-    if (!roleAllows(role, this.source.minRole)) {
-      this.set({ reading: role === undefined ? 'loading' : 'gone', rows: [] });
-      return;
-    }
-    this.set({ reading: 'loading', rows: [] });
-    const newest: { val: unknown; heard: boolean; end: () => void } = { val: null, heard: false, end: () => {} };
-    this.newest = newest;
-    newest.end = this.follow(this.source.query(this.ctx.client.sdk.database, this.ctx), (val) => {
-      const before = newest.heard ? newest.val : null;
-      newest.val = val;
-      newest.heard = true;
-      this.keep(before, val);
-      this.show();
-    }, (error) => {
-      console.warn('[scape] a staff list could not be read:', error);
-      this.end();
-      this.set({ reading: 'failed', rows: [] });
-    });
-  }
-
-  /** Listens to `query` until the function it returns is called. `failed` once, when the SDK drops it. */
-  private follow(query: Query, heard: (val: unknown) => void, failed: (error: Error) => void): () => void {
-    let on = true;
-    const off = this.ctx.client.sdk.database.onValue(query, (snap) => {
-      if (on) heard(snap.val());
-    }, (error) => {
-      if (!on) return;
-      on = false; // the SDK has dropped the listener
-      failed(error);
-    });
-    return () => {
-      on = false;
-      off();
-    };
-  }
-
-  /** While older pages are here, every row that has left the newest page above them is followed alone. */
-  private keep(before: unknown, now: unknown): void {
-    const older = this.source.older;
-    const floor = this.pages[0]?.cursor; // the first older page holds its cursor row and all below it
-    if (!older || !floor || !isObject(before)) return;
-    const still = isObject(now) ? now : {};
-    for (const [key, row] of Object.entries(before)) {
-      const at = isObject(row) ? row[older.by] : undefined;
-      if (Object.hasOwn(still, key) || this.kept.has(key) || typeof at !== 'number' || !after({ at, key }, floor)) continue;
-      const part: Part = { raw: { [key]: row }, end: () => {} }; // its last copy, until it answers
-      this.kept.set(key, part);
-      part.end = this.follow(older.query(this.ctx.client.sdk.database, this.ctx, { at, key }, 1), (val) => {
-        part.raw = isObject(val) ? val : {};
-        this.show();
-      }, (error) => this.lostOlder(error));
-    }
-  }
-
-  /** An older page or a kept row can't be read: the newest page stays, and loadOlder() tries again. */
-  private lostOlder(error: Error): void {
-    console.warn('[scape] older rows of a staff list could not be read:', error);
-    this.endOlder();
-    this.olderFailed = true;
-    this.show();
-  }
-
-  /** The place of the oldest row here; null when no row has one. */
-  private oldest(): ListCursor | null {
-    const by = this.source.older?.by;
-    if (by === undefined) return null;
-    let found: ListCursor | null = null;
-    for (const raw of [this.newest?.val, ...[...this.kept.values()].map(({ raw }) => raw), ...this.pages.map(({ raw }) => raw)]) {
-      if (!isObject(raw)) continue;
-      for (const [key, row] of Object.entries(raw)) {
-        const at = isObject(row) ? row[by] : undefined;
-        if (typeof at === 'number' && Number.isFinite(at) && (found === null || after(found, { at, key }))) found = { at, key };
-      }
-    }
-    return found;
-  }
-
-  /** The rows of every part, as the newest page has them where they meet. */
-  private show(): void {
-    const newest = this.newest;
-    if (!newest?.heard) return;
-    let raw: unknown = newest.val;
-    if (this.pages.length > 0 || this.kept.size > 0) {
-      const all: Raw = {};
-      for (const page of [...this.pages].reverse()) Object.assign(all, page.raw);
-      for (const part of this.kept.values()) Object.assign(all, part.raw);
-      raw = Object.assign(all, isObject(newest.val) ? newest.val : {});
-    }
-    this.set({ reading: 'open', rows: this.source.rows(raw, this.ctx) });
-  }
-
-  private endOlder(): void {
-    for (const part of [...this.pages, ...this.kept.values()]) part.end();
-    this.pages = [];
-    this.kept.clear();
-  }
-
-  private end(): void {
-    this.newest?.end();
-    this.newest = null;
-    this.endOlder();
-    this.olderFailed = false;
-  }
-
-  private set(view: ListView<T>): void {
-    this.state = view;
-    for (const listener of [...this.listeners]) {
-      try {
-        if (this.listeners.has(listener)) listener();
-      } catch (error) {
-        console.error('[scape] a staff list listener failed:', error);
-      }
-    }
-  }
-}
-
-// ── What the lists hold ───────────────────────────────────────────────────────
-
-const str = (row: Raw, key: string): string | null => (typeof row[key] === 'string' ? row[key] as string : null);
-const num = (row: Raw, key: string): number | null => (typeof row[key] === 'number' && Number.isFinite(row[key]) ? row[key] as number : null);
-
-/** mod/reports/{id}, as staff read it: the evidence of its kind, and how it was closed. */
-export interface Report {
-  readonly id: string;
-  /** The reporter. */
-  readonly by: Uid;
-  readonly k: ReportKind;
-  /** The reported player. */
-  readonly tgt: Uid;
-  readonly why: ReportWhy;
-  /** The reporter's own words: nothing checked them. */
-  readonly note: string | null;
-  readonly at: number;
-  /** The quoted text (the rules compared it with the stored one), or for `name` the username. */
-  readonly q: string | null;
-  readonly s: number | null;
-  readonly mid: MatchId | null;
-  readonly done: { readonly by: Uid; readonly r: ReportResult; readonly at: number } | null;
-}
-
-/** The reports of a query's val(): open ones first, then closed ones, each newest first. Malformed rows are left out. */
-export function reportsOf(raw: unknown): Report[] {
-  if (!isObject(raw)) return [];
-  const out: Report[] = [];
-  for (const [id, row] of Object.entries(raw)) {
-    if (!isObject(row)) continue;
-    const [by, k, tgt, why, at] = [str(row, 'by'), str(row, 'k'), str(row, 'tgt'), str(row, 'why'), num(row, 'at')];
-    if (by === null || tgt === null || at === null || !(REPORT_KINDS as readonly unknown[]).includes(k) || !(REPORT_WHYS as readonly unknown[]).includes(why)) continue;
-    const done = isObject(row.done) ? row.done : null;
-    const [doneBy, r, doneAt] = done ? [str(done, 'by'), str(done, 'r'), num(done, 'at')] : [null, null, null];
-    out.push({
-      id, by, k: k as ReportKind, tgt, why: why as ReportWhy, note: str(row, 'note'), at,
-      q: str(row, 'q'), s: num(row, 's'), mid: str(row, 'mid'),
-      done: doneBy !== null && doneAt !== null && (REPORT_RESULTS as readonly unknown[]).includes(r) ? { by: doneBy, r: r as ReportResult, at: doneAt } : null,
-    });
-  }
-  const newest = (x: Report, y: Report) => y.at - x.at || (x.id < y.id ? 1 : -1);
-  return [...out.filter((report) => !report.done).sort(newest), ...out.filter((report) => report.done).sort(newest)];
-}
-
-/** mod/s/{uid}, as staff read it. */
-export interface Mute {
-  readonly uid: Uid;
-  /** When it ends; SANCTION_FOREVER for good. */
-  readonly mu: number;
-  readonly why: string;
-  readonly at: number;
-}
-
-/** The mutes of a query's val() that still run at `now`, the newest first. */
-export function mutesOf(raw: unknown, now: number): Mute[] {
-  if (!isObject(raw)) return [];
-  const out: Mute[] = [];
-  for (const [uid, row] of Object.entries(raw)) {
-    if (!isObject(row)) continue;
-    const [mu, why, at] = [num(row, 'mu'), str(row, 'why'), num(row, 'at')];
-    if (mu !== null && why !== null && at !== null && mu > now) out.push({ uid, mu, why, at });
-  }
-  return out.sort((x, y) => y.at - x.at || (x.uid < y.uid ? -1 : 1));
-}
-
-/** One mod/log entry. `tgt` is a uid, a match id, a dispute record's key or a switch's name, by act. */
-export interface LogEntry {
-  readonly id: string;
-  readonly by: Uid;
-  readonly act: ModAct;
-  readonly tgt: string;
-  readonly at: number;
-  /** The fields of its act, as stored: mu, why, s, slot, q, w, n, until, v. */
-  readonly fields: Readonly<Raw>;
-}
-
-/** The entries of a query's val(), the newest first. */
-export function logOf(raw: unknown): LogEntry[] {
-  if (!isObject(raw)) return [];
-  const out: LogEntry[] = [];
-  for (const [id, row] of Object.entries(raw)) {
-    if (!isObject(row)) continue;
-    const [by, act, tgt, at] = [str(row, 'by'), str(row, 'act'), str(row, 'tgt'), num(row, 'at')];
-    if (by === null || tgt === null || at === null || !(MOD_ACTS as readonly unknown[]).includes(act)) continue;
-    const { by: _by, act: _act, tgt: _tgt, at: _at, ...fields } = row;
-    out.push({ id, by, act: act as ModAct, tgt, at, fields });
-  }
-  return out.sort((x, y) => y.at - x.at || (x.id < y.id ? 1 : -1));
-}
-
-/**
- * The newest REPORTS_QUERY_MAX reports, and older ones a page at a time: by `at`, at most
- * REPORTS_QUERY_MAX at once, the only reads the rules allow there (SOCIAL.md §4.9).
- */
-export const REPORTS_LIST: ListSource<Report> = {
-  minRole: 'mod',
-  query: ({ limitToLast, orderByChild, query, ref }, { client }) => query(ref(client.db, REPORTS_ROOT), orderByChild('at'), limitToLast(REPORTS_QUERY_MAX)),
-  rows: (raw) => reportsOf(raw),
-  older: {
-    by: 'at',
-    page: REPORTS_QUERY_MAX,
-    query: ({ endAt, limitToLast, orderByChild, query, ref }, { client }, { at, key }, size) =>
-      query(ref(client.db, REPORTS_ROOT), orderByChild('at'), endAt(at, key), limitToLast(size)),
-  },
-};
-
-/** The mutes that run: by `mu`, from the server's now on (SOCIAL.md §6.7). */
-export const MUTES_LIST: ListSource<Mute> = {
-  minRole: 'mod',
-  query: ({ orderByChild, query, ref, startAt }, { client, serverNow }) => query(ref(client.db, MUTES_ROOT), orderByChild('mu'), startAt(serverNow())),
-  rows: (raw, { serverNow }) => mutesOf(raw, serverNow()),
-};
-
-/** The newest MODLOG_QUERY_MAX entries of the log. */
-export const LOG_LIST: ListSource<LogEntry> = {
-  minRole: 'mod',
-  query: ({ limitToLast, orderByChild, query, ref }, { client }) => query(ref(client.db, MODLOG_ROOT), orderByChild('at'), limitToLast(MODLOG_QUERY_MAX)),
-  rows: (raw) => logOf(raw),
-};
-
-// ── Names ─────────────────────────────────────────────────────────────────────
-
-const names = new WeakMap<FirebaseClient, Map<Uid, Promise<string | null>>>();
-
-/**
- * A player's name as others see it: the username, or for a guest the name in presence. Read once
- * per page. Null when there is none or it can't be read. Other players' words: show it as text.
- */
-export function nameOf(client: FirebaseClient, uid: Uid): Promise<string | null> {
-  const known = names.get(client) ?? new Map<Uid, Promise<string | null>>();
-  names.set(client, known);
-  let name = known.get(uid);
-  if (!name) known.set(uid, (name = readName(client, uid)));
-  return name;
-}
-
-async function readName(client: FirebaseClient, uid: Uid): Promise<string | null> {
-  const { get, ref } = client.sdk.database;
-  const read = async (path: string): Promise<unknown> => (await within(get(ref(client.db, path)), READ_TIMEOUT_MS)).val();
-  try {
-    const username = await read(`${profilePath(uid)}/n`);
-    if (isUsername(username)) return username;
-    const shown = await read(`${presencePath(uid)}/n`);
-    return isGuestName(shown) || isUsername(shown) ? shown : null;
-  } catch (error) {
-    console.warn('[scape] a name could not be read:', error);
-    return null;
-  }
-}
-
 // ── Staff acts ────────────────────────────────────────────────────────────────
 
-/** Writes one update, only while connected. A refusal answers `refusedText`. */
-async function write(ctx: ModContext, build: () => Record<string, unknown>, done: string, refusedText: string): Promise<ModResult> {
-  if (!ctx.presence.isConnected()) return { ok: false, text: MOD_TEXT.offline };
-  const { ref, update } = ctx.client.sdk.database;
-  let updates: Record<string, unknown>;
+/** How the sending of an act ended. */
+export type Sent = 'done' | 'offline' | 'refused' | 'failed';
+
+/**
+ * Sends an act as one update, only while connected. `build` makes the update; each call of `log`
+ * gives it the id of a new entry in mod/log. Never rejects.
+ */
+export async function send(ctx: ModContext, build: (log: () => string) => Record<string, unknown>): Promise<Sent> {
+  if (!ctx.presence.isConnected()) return 'offline';
+  const { push, ref, update } = ctx.client.sdk.database;
   try {
-    updates = build(); // the builders throw on what the rules would refuse anyway
+    // The builders throw on what the rules would refuse anyway.
+    await update(ref(ctx.client.db), build(() => push(ref(ctx.client.db, MODLOG_ROOT)).key!));
+    return 'done';
   } catch (error) {
-    console.warn('[scape] a staff act could not be made:', error);
-    return { ok: false, text: MOD_TEXT.failed };
-  }
-  try {
-    await update(ref(ctx.client.db), updates);
-    return { ok: true, text: done };
-  } catch (error) {
-    if (isPermissionDenied(error)) return { ok: false, text: refusedText };
-    console.warn('[scape] a staff act could not be written:', error);
-    return { ok: false, text: MOD_TEXT.failed };
+    if (isPermissionDenied(error)) return 'refused';
+    console.warn('[scape] a staff act failed:', error);
+    return 'failed';
   }
 }
 
-/** write() of an act and its entry: `build` gets a fresh mod/log id (push(ref(db, MODLOG_ROOT)).key, made on this page). */
-function logged(ctx: ModContext, build: (log: string) => Record<string, unknown>, done: string, refusedText: string): Promise<ModResult> {
-  const { push, ref } = ctx.client.sdk.database;
-  const log = push(ref(ctx.client.db, MODLOG_ROOT)).key;
-  if (log === null) return Promise.resolve({ ok: false, text: MOD_TEXT.failed });
-  return write(ctx, () => build(log), done, refusedText);
+/** Sends an act and says how it ended. `refused`: the sentence for a refusal, or what finds out which one it is. */
+export async function write(ctx: ModContext, build: (log: () => string) => Record<string, unknown>, done: string, refused: string | (() => Promise<string>)): Promise<ModResult> {
+  const sent = await send(ctx, build);
+  if (sent === 'done') return { ok: true, text: done };
+  if (sent !== 'refused') return { ok: false, text: MOD_TEXT[sent] };
+  return { ok: false, text: typeof refused === 'string' ? refused : await refused() };
 }
 
-/** A sanction's reason as it will be stored, or the sentence that says what is wrong with it. */
-function reasonOf(why: string, required: boolean): { readonly why: string } | { readonly text: string } {
+/** A note as it will be stored, or the sentence that says what is wrong with it. */
+export function noteOf(note: string, max: number): { readonly ok: true; readonly note: string } | { readonly ok: false; readonly text: string } {
+  const words = note.trim();
+  return words.length > max ? { ok: false, text: MOD_TEXT.noteLong(max) } : { ok: true, note: words };
+}
+
+/** The reason of a sanction against `uid` as it will be stored, or why there can be none. Who lifts one may leave it out. */
+export function reasonFor(ctx: Pick<ModContext, 'uid'>, uid: Uid, why: string, act: 'sanction' | 'lift'): { readonly ok: true; readonly why: string } | { readonly ok: false; readonly text: string } {
   const reason = why.trim();
-  if (required && reason === '') return { text: MOD_TEXT.reason };
-  if (reason.length > NOTE_MAX_LEN) return { text: MOD_TEXT.reasonLong };
-  return { why: reason };
+  if (uid === ctx.uid) return { ok: false, text: MOD_TEXT.self };
+  if (reason === '' && act === 'sanction') return { ok: false, text: MOD_TEXT.reason };
+  return reason.length > NOTE_MAX_LEN ? { ok: false, text: MOD_TEXT.reasonLong } : { ok: true, why: reason };
 }
 
 export type MuteLength = 'h1' | 'h24' | 'd7' | 'ever';
@@ -636,23 +190,21 @@ export function muteEnd(length: MuteLength, now: number): number {
  * the same update. A running mute is replaced: that is how a mute is changed. Staff only; never
  * oneself, never an admin, a mod only by an admin (the rules say no to the rest). Never rejects.
  */
-export function mute(ctx: ModContext, player: { readonly uid: Uid; readonly name: string }, length: MuteLength, why: string): Promise<ModResult> {
-  if (player.uid === ctx.uid) return Promise.resolve({ ok: false, text: MOD_TEXT.self });
-  const reason = reasonOf(why, true);
-  if ('text' in reason) return Promise.resolve({ ok: false, text: reason.text });
+export async function mute(ctx: ModContext, player: { readonly uid: Uid; readonly name: string }, length: MuteLength, why: string): Promise<ModResult> {
+  const reason = reasonFor(ctx, player.uid, why, 'sanction');
+  if (!reason.ok) return reason;
   const mu = muteEnd(length, ctx.serverNow());
   const ts = ctx.client.sdk.database.serverTimestamp();
-  return logged(ctx, (log) => muteUpdate({ by: ctx.uid, uid: player.uid, mu, why: reason.why, log }, ts),
+  return write(ctx, (log) => muteUpdate({ by: ctx.uid, uid: player.uid, mu, why: reason.why, log: log() }, ts),
     MOD_TEXT.muted(player.name, endText(mu, ctx.serverNow())), MOD_TEXT.muteRefused);
 }
 
 /** Ends `uid`'s mute now, with an optional reason and its log entry. Staff only. Never rejects. */
-export function unmute(ctx: ModContext, player: { readonly uid: Uid; readonly name: string }, why = ''): Promise<ModResult> {
-  if (player.uid === ctx.uid) return Promise.resolve({ ok: false, text: MOD_TEXT.self });
-  const reason = reasonOf(why, false);
-  if ('text' in reason) return Promise.resolve({ ok: false, text: reason.text });
+export async function unmute(ctx: ModContext, player: { readonly uid: Uid; readonly name: string }, why = ''): Promise<ModResult> {
+  const reason = reasonFor(ctx, player.uid, why, 'lift');
+  if (!reason.ok) return reason;
   const ts = ctx.client.sdk.database.serverTimestamp();
-  return logged(ctx, (log) => unmuteUpdate({ by: ctx.uid, uid: player.uid, why: reason.why, log }, ts), MOD_TEXT.lifted(player.name), MOD_TEXT.liftRefused);
+  return write(ctx, (log) => unmuteUpdate({ by: ctx.uid, uid: player.uid, why: reason.why, log: log() }, ts), MOD_TEXT.lifted(player.name), MOD_TEXT.muteRefused);
 }
 
 /**
@@ -667,7 +219,7 @@ export async function cantMute(ctx: Pick<ModContext, 'client' | 'uid'>, role: St
   if (role === 'mod') return MOD_TEXT.staffMute;
   const { get, ref } = ctx.client.sdk.database;
   try {
-    return (await within(get(ref(ctx.client.db, modPath(uid))), READ_TIMEOUT_MS)).val() === true ? null : MOD_TEXT.adminMute;
+    return (await answered(get(ref(ctx.client.db, modPath(uid))))).val() === true ? null : MOD_TEXT.adminMute;
   } catch {
     return null; // the rules know better
   }
@@ -684,10 +236,8 @@ export interface StoredLobbyMessage {
 
 /** Lobby message s as stored now; null when it is gone; undefined when it can't be read. Never rejects. */
 export async function readLobbyMessage(client: FirebaseClient, s: number): Promise<StoredLobbyMessage | null | undefined> {
-  const { equalTo, get, limitToLast, orderByChild, query, ref } = client.sdk.database;
   try {
-    const snap = await within(get(query(ref(client.db, lobbyMessagesPath()), orderByChild('s'), equalTo(s), limitToLast(1))), READ_TIMEOUT_MS);
-    return ringMessages<StoredLobbyMessage>(snap.val()).find((message) => message.s === s) ?? null;
+    return await answered(messageAt<StoredLobbyMessage>(client, lobbyMessagesPath(), s));
   } catch (error) {
     console.warn('[scape] a lobby message could not be read:', error);
     return undefined;
@@ -703,46 +253,14 @@ export async function deleteMessage(ctx: ModContext, msg: Pick<StoredLobbyMessag
   if (!ctx.presence.isConnected()) return { ok: false, text: MOD_TEXT.offline };
   const { get, ref } = ctx.client.sdk.database;
   try {
-    const head = (await within(get(ref(ctx.client.db, lobbyHeadPath())), READ_TIMEOUT_MS)).val() as LobbyHead | null;
+    const head = (await answered(get(ref(ctx.client.db, lobbyHeadPath())))).val() as LobbyHead | null;
     if (head && !ringHolds(msg.s, head.s, rings.lobby)) return { ok: false, text: MOD_TEXT.deleteGone };
   } catch {
     // The update can still go: the rules compare it with the message itself.
   }
   const ts = ctx.client.sdk.database.serverTimestamp();
-  const result = await write(ctx, () => deleteUpdate({ by: ctx.uid, msg: { s: msg.s, by: msg.by, t: msg.t } }, ts, rings), MOD_TEXT.deleted, MOD_TEXT.deleteRefused);
-  if (result.ok) return result;
-  return (await readLobbyMessage(ctx.client, msg.s)) === null ? { ok: false, text: MOD_TEXT.deleteGone } : result;
-}
-
-/**
- * Closes `report` as acted on or dismissed. Once, by staff. Never rejects. When it is refused, the
- * report is read again to tell why: by its `at`, as the only query the rules allow there.
- */
-export async function closeReport(ctx: ModContext, report: Pick<Report, 'id' | 'at'>, r: ReportResult): Promise<ModResult> {
-  const { equalTo, get, limitToLast, orderByChild, query, ref } = ctx.client.sdk.database;
-  const result = await write(ctx, () => reportDoneUpdate(report.id, ctx.uid, r, ctx.client.sdk.database.serverTimestamp()), MOD_TEXT.closed(r), MOD_TEXT.closeRefused);
-  if (result.ok || result.text !== MOD_TEXT.closeRefused) return result;
-  try {
-    const same = query(ref(ctx.client.db, REPORTS_ROOT), orderByChild('at'), equalTo(report.at), limitToLast(REPORTS_QUERY_MAX));
-    const rows: unknown = (await within(get(same), READ_TIMEOUT_MS)).val();
-    const done = isObject(rows) && isObject(rows[report.id]) ? (rows[report.id] as Raw).done : undefined;
-    if (done !== undefined && done !== null) return { ok: false, text: MOD_TEXT.closedAlready };
-  } catch {
-    // A player may not read reports at all; then nothing tells why.
-  }
-  return { ok: false, text: MOD_TEXT.closeRefused };
-}
-
-/** Sets switch `flag` (admins only), with its log entry. Never rejects. */
-export function flipSwitch<F extends ConfigFlag>(ctx: ModContext, flag: F, value: ConfigFlags[F]): Promise<ModResult> {
-  const ts = ctx.client.sdk.database.serverTimestamp();
-  return logged(ctx, (log) => configFlagUpdate(flag, value, ctx.uid, log, ts), MOD_TEXT.flipped, MOD_TEXT.flipRefused);
-}
-
-/** Writes a slot of the banner's news (admins only), with its log entry. Never rejects. */
-export function writeNews(ctx: ModContext, slot: NewsSlot, row: Omit<NewsRow, 'log'>): Promise<ModResult> {
-  const ts = ctx.client.sdk.database.serverTimestamp();
-  return logged(ctx, (log) => newsUpdate(slot, row, ctx.uid, log, ts), row.end <= ctx.serverNow() ? MOD_TEXT.newsTaken : MOD_TEXT.newsSaved, MOD_TEXT.newsRefused);
+  return write(ctx, () => deleteUpdate({ by: ctx.uid, msg: { s: msg.s, by: msg.by, t: msg.t } }, ts, rings), MOD_TEXT.deleted,
+    async () => ((await readLobbyMessage(ctx.client, msg.s)) === null ? MOD_TEXT.deleteGone : MOD_TEXT.deleteRefused));
 }
 
 // ── Reports ───────────────────────────────────────────────────────────────────
@@ -803,17 +321,12 @@ export interface ReportOptions {
 /** The stored message a report quotes: its text; null when it is gone; undefined when it can't be read. */
 async function storedText(ctx: ModContext, target: QuotedTarget, rings: Rings): Promise<string | null | undefined> {
   const { client } = ctx;
-  const { equalTo, get, limitToLast, orderByChild, query, ref } = client.sdk.database;
+  const { get, ref } = client.sdk.database;
   try {
-    let found: { s?: unknown; by?: unknown; t?: unknown } | null | undefined;
-    if (target.k === 'mchat') {
-      found = (await within(get(ref(client.db, mchatMessagePath(target.mid, target.s, rings))), READ_TIMEOUT_MS)).val() as typeof found;
-    } else {
-      const path = target.k === 'lobby' ? lobbyMessagesPath() : dmMessagesPath(ctx.uid, target.by);
-      const snap = await within(get(query(ref(client.db, path), orderByChild('s'), equalTo(target.s), limitToLast(1))), READ_TIMEOUT_MS);
-      found = ringMessages<{ s: number; by?: unknown; t?: unknown }>(snap.val()).find(({ s }) => s === target.s);
-    }
-    return found && found.s === target.s && found.by === target.by && typeof found.t === 'string' ? found.t : null;
+    const found: unknown = await answered(target.k === 'mchat'
+      ? get(ref(client.db, mchatMessagePath(target.mid, target.s, rings))).then((snap): unknown => snap.val())
+      : messageAt(client, target.k === 'lobby' ? lobbyMessagesPath() : dmMessagesPath(ctx.uid, target.by), target.s));
+    return field(found, 's') === target.s && field(found, 'by') === target.by ? textAt(found, 't') : null;
   } catch (error) {
     console.warn('[scape] the reported message could not be read:', error);
     return undefined;
@@ -824,7 +337,7 @@ async function storedText(ctx: ModContext, target: QuotedTarget, rings: Rings): 
 async function storedName(client: FirebaseClient, uid: Uid): Promise<string | null | undefined> {
   const { get, ref } = client.sdk.database;
   try {
-    const n: unknown = (await within(get(ref(client.db, `${profilePath(uid)}/n`)), READ_TIMEOUT_MS)).val();
+    const n: unknown = (await answered(get(ref(client.db, `${profilePath(uid)}/n`)))).val();
     return typeof n === 'string' ? n : null;
   } catch {
     return undefined;
@@ -840,8 +353,8 @@ async function storedName(client: FirebaseClient, uid: Uid): Promise<string | nu
 export async function fileReport(ctx: ModContext, target: ReportTarget, why: ReportWhy, note: string, options: ReportOptions = {}): Promise<ModResult> {
   const { rings = RINGS, gate } = options;
   if (target.by === ctx.uid) return { ok: false, text: MOD_TEXT.self };
-  const words = note.trim();
-  if (words.length > NOTE_MAX_LEN) return { ok: false, text: MOD_TEXT.noteLong };
+  const written = noteOf(note, NOTE_MAX_LEN);
+  if (!written.ok) return written;
   const blocked = gate?.();
   if (blocked) return { ok: false, text: blocked };
   if (!ctx.presence.isConnected()) return { ok: false, text: MOD_TEXT.offline };
@@ -868,22 +381,11 @@ export async function fileReport(ctx: ModContext, target: ReportTarget, why: Rep
   const result = await limitedAct(ctx, {
     kind: 'rep',
     gate,
-    build: ({ rates, day }, ts) => reportUpdate({ by: ctx.uid, rates, day, id, tgt: target.by, why, ...(words === '' ? {} : { note: words }), ...evidence } as ReportInput, ts, rings),
+    build: ({ rates, day }, ts) => reportUpdate({ by: ctx.uid, rates, day, id, tgt: target.by, why, ...(written.note === '' ? {} : { note: written.note }), ...evidence } as ReportInput, ts, rings),
   });
   if (result.ok) return { ok: true, text: MOD_TEXT.reported };
   if (result.why === 'refused' && evidence.k !== 'player' && evidence.k !== 'name' && (await storedText(ctx, target as QuotedTarget, rings)) === null) {
     return { ok: false, text: MOD_TEXT.tooLate };
   }
   return { ok: false, text: result.text };
-}
-
-// ── Helpers ───────────────────────────────────────────────────────────────────
-
-/** Rejects after `ms` without an answer, so that nothing waits for ever. */
-function within<T>(promise: Promise<T>, ms: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`no answer in ${ms} ms`)), ms);
-  });
-  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }

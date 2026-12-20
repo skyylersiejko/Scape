@@ -15,7 +15,6 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { LIMITS, PROTOCOL_VERSION, utcDay } from '../../src/net/contract';
 import type { OnlineContext } from '../../src/main';
-import { memoryStore } from '../../src/match/online/storage';
 import { accountOf } from '../../src/net/account';
 import { ensureGuest } from '../../src/net/auth';
 import { LobbyChat } from '../../src/net/chat';
@@ -24,6 +23,7 @@ import { MatchRoom, chatMutes } from '../../src/net/mchat';
 import { startPresence } from '../../src/net/presence';
 import { serverNow, watchServerTime } from '../../src/net/serverTime';
 import { LOBBY_HEAD_SEED, emoteText, lobbyMessagePath, type LobbyMessage, type Rings } from '../../src/net/social-contract';
+import { memoryStore } from '../../src/net/store';
 import { buildRulesText } from '../../tools/rules/lib/rules.mjs';
 import { AUTH_HOST, deleteUsers, verifyByMail } from './account-emulator';
 

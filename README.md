@@ -4,7 +4,7 @@ Scape is a digital card game. This repository holds three parts that ship togeth
 
 | Part | Where | Tech |
 |---|---|---|
-| Website | `src/`, `public/` | Create React App 3 (React 16, Firebase JS v7) |
+| Website | `src/`, `public/` | Create React App 3 (React 16) |
 | Browser game | `bot-demo/` (served at `/bot-demo/`) | Vite 7, TypeScript |
 | Desktop app | `bot-demo/electron/` | Electron 35, electron-builder |
 
@@ -39,6 +39,18 @@ If `CI` is set (for example in GitHub Actions), run `env -u CI npm run build:all
     ./release.sh 1.3.2 --notes ~/scape-release-notes-1.3.2.md
 Keep the notes file outside the checkout: an untracked file inside it fails the script's clean-tree check. If a step fails, the script prints the commands that undo or finish the release. See the header of `release.sh`. New installers are published at https://github.com/skyylersiejko/Scape/releases. Installers up to v1.3.1 stay at https://github.com/skyylersiejko/scape_simple/releases, and the site links there until the first release from this repository.
 
+## Tests
+From `bot-demo/`:
+
+| Command | What it runs |
+|---|---|
+| `npm test` | The rules of the game, the online code and the screens, without a browser and without a server |
+| `npm run typecheck` | The types of the game, its tests and its tools |
+| `npm run golden:check` | A whole game against Willow in Chrome, compared with the recorded one |
+| `npm run rules:check` | Whether `database.rules.json` is what its generator makes |
+
+The suites in real browsers and those on the emulators are described in `bot-demo/test/e2e/README.md` and `bot-demo/tools/rules/README.md`.
+
 ## Multiplayer operations (owner)
 The owner's manual is `docs/multiplayer/OPERATIONS.md`: the weekly check, pruning, the switches, the disputes. From `bot-demo/`:
 
@@ -57,4 +69,3 @@ This repository continues https://github.com/skyylersiejko/scape_simple (archive
 
 ## Known issues
 - The installers are not notarized. The Mac app carries only the build Mac's Apple Development signature (not a Developer ID), so macOS Gatekeeper warns. The Windows installer is unsigned, so Windows SmartScreen warns. The Mac DMG targets the build machine's architecture (Apple silicon).
-- There are no automated tests yet.

@@ -28,6 +28,7 @@ import {
   type LobbyHead,
   type LobbyMessage,
 } from '../../src/net/social-contract';
+import { ANSWER_MS } from '../../src/net/waiting';
 import { CHAT_LIMITS, FakeServer, chatConfig, chatRules, guest, poster, settle, type FakePage } from './chat-fakes';
 
 const NOON = Date.UTC(2026, 11, 17, 12, 0);
@@ -78,6 +79,14 @@ describe('what the limits allow', () => {
     expect(timeText(NOON, NOON)).toBe('3:45 PM');
     narrow.mockRestore();
     expect(timeText(NOON + 3 * DAY_MS, NOON)).not.toBe(timeText(NOON, NOON)); // another day names the day
+  });
+
+  it('names the year of a time in another year, and only then', () => {
+    for (const at of [NOON, NOON - 3 * DAY_MS, Date.UTC(2026, 0, 2, 12)]) expect(timeText(at, NOON)).not.toContain('2026');
+    for (const [at, year] of [[Date.UTC(2028, 2, 1, 12), '2028'], [Date.UTC(2025, 11, 20, 12), '2025']] as const) {
+      expect(timeText(at, NOON)).toContain(year);
+      expect(timeText(at, NOON)).not.toContain('\u202f');
+    }
   });
 });
 
@@ -483,7 +492,7 @@ describe('limitedAct', () => {
     const { database } = page.client.sdk;
     (database as { get: unknown }).get = () => new Promise(() => {});
     const silent = track(say(page, 'hello'));
-    await settle(11_000);
+    await settle(ANSWER_MS + 100);
     expect(silent.result).toMatchObject({ why: 'error' });
     expect(warn).toHaveBeenCalledTimes(2);
     expect(server.asked).toEqual([]);

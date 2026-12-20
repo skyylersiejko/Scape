@@ -1,12 +1,11 @@
-// The seam between the game screen and whoever owns the match (design D3 §3.1).
-// Owner during Phase 0: `seam`.
+// What stands between the game screen and whoever owns the match.
 //
 // The controller owns the GameState; the screen only renders it and submits
 // actions. Two implementations:
 //  - LocalBotController (match/LocalBotController.ts): a local game against
 //    Willow. Both seats are on this device; moves apply at once, through the
 //    same reducer as online play (`applyAction` with `online: false`).
-//  - the online controller (Wave 3, `match-core`, match/online/*): `act()`
+//  - OnlineMatchController (match/online/OnlineMatchController.ts): `act()`
 //    writes the move to the database, and the state advances only when the move
 //    comes back, the same way the opponent's moves arrive.
 //
@@ -21,7 +20,8 @@
 //     stale, lost a race, network error) and nothing changed because of it. It
 //     should not reject; a screen treats a rejected promise as a refusal anyway.
 //  4. Notifications may arrive at any time: the opponent's moves, a catch-up
-//     after a reload, a timeout the opponent claimed.
+//     after a reload, a timeout. Online the controller's side claims the timeouts
+//     (match/online/resilience); a screen only paints the countdown.
 import type { GameState } from '../types';
 import type { GameAction, Uid } from '../game/actions/types';
 import type { GameEvent } from '../game/events';
@@ -67,12 +67,6 @@ export interface MatchController {
    * client, and nothing of Willow runs.
    */
   readonly kind: 'local' | 'online';
-  /**
-   * true: the controller claims every timeout itself (online: match-resilience's
-   * deadline watcher); the screen never sends claimTimeout and only paints the
-   * countdown.
-   */
-  readonly claimsTimeouts?: boolean;
   /** The player this client renders for and moves as. Online it may be player2. */
   readonly viewerUid: Uid;
   /** The current state (see 1 above). */

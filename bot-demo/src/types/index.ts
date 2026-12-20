@@ -1,52 +1,5 @@
-export interface User {
-  uid: string;
-  username: string;
-  rank: number;
-  wins: number;
-  losses: number;
-  online: boolean;
-  lastSeen: number;
-  friends: string[];
-  avatarColor: string;
-  sp?: number;
-  unlockedSkins?: string[];
-  isAdmin?: boolean;
-  botWins?: number;
-  /** Set when the player leaves a multiplayer game mid-match to return later */
-  activeRoomId?: string;
-  /** Timestamp (ms) when the player left the active game */
-  leftGameAt?: number;
-}
-
-export interface Announcement {
-  id: string;
-  fromUid: string;
-  fromUsername: string;
-  text: string;
-  timestamp: number;
-}
-
-export interface FriendRequest {
-  id: string;
-  fromUid: string;
-  fromUsername: string;
-  toUid: string;
-  status: 'pending' | 'accepted' | 'declined';
-  createdAt: number;
-}
-
-export interface GlobalChatMessage {
-  id: string;
-  fromUid: string;
-  fromUsername: string;
-  avatarColor: string;
-  text: string;
-  timestamp: number;
-}
-
 export type CardType = 'being' | 'landscape' | 'ancient' | 'spell';
 export type SpellType = 'ignite' | 'cancel' | 'spike' | 'grow';
-export type BeingSize = 1 | 2 | 3 | 4 | 5;
 
 export interface CardDef {
   id: string;
@@ -67,13 +20,12 @@ export interface CardInstance {
   id: string;
   defId: string;
   exhausted: boolean;
+  /** The damage a being has taken this turn. */
   counters: number;
-  owner: string;
-  summonedThisTurn?: boolean;
 }
 
 export type GamePhase = 'replenish' | 'draw' | 'play1' | 'combat' | 'play2' | 'end';
-export type CombatStep = 'none' | 'pre' | 'attackers' | 'blocks' | 'pre-damage' | 'damage';
+export type CombatStep = 'none' | 'pre' | 'attackers' | 'blocks' | 'pre-damage';
 
 /**
  * One *priority window*: a single round of "each player may act, then pass".
@@ -110,46 +62,36 @@ export interface GameState {
   turnNumber: number;
   p1LandscapesThisTurn: number;
   p2LandscapesThisTurn: number;
-  p1ConsecutiveTurnsNoLandscape: number;
-  p2ConsecutiveTurnsNoLandscape: number;
-  p1ConsecutiveTurnsNoSpell: number;
-  p2ConsecutiveTurnsNoSpell: number;
   p1FieldOfImaginationSacCount: number;
   p2FieldOfImaginationSacCount: number;
   priorityPlayer: string;
   p1TurnCount: number;
   p2TurnCount: number;
-  // Player ranks at game start (used for SP reward calculation)
-  p1Rank: number;
-  p2Rank: number;
   // Ritual tracking
   stackHistoryPlays: Array<{ defId: string; playerId: string }>;
   stackWarPlayer?: string;
+  /** The turn (turnNumber) in which Misty Isle was used: nothing deals damage until it ends. */
+  mistTurn?: number;
   pendingRitualPopup?: string;
   pendingRitualTarget?: { ritualName: string; uid: string; igniteBoost?: number };
-  // True once at least one player has passed in the current priority window. This is
-  // a display/compatibility hint only — whether the window is closed is decided by
-  // `stackPassPriority.passOrder`, never by this flag.
-  stackPassedOnce?: boolean;
+  /** `uid` has used Cavern of the See and still has to choose the card of the opponent's hand. */
+  pendingRecycle?: { uid: string };
   // The current priority window. Undefined means no window is open.
   stackPassPriority?: StackPassPriorityState;
   // Combat damage choice
   pendingDamageChoice?: boolean;
-  // An open final-blow window (the owner's 0 WP rules, 3 Dec 2026): `uid` hit zero and
-  // may still strike its opponent (game/finalBlow.ts). `both` is true when the opponent
-  // was below 1 WP too when the window opened. Undefined means no window is open.
+  // An open final-blow window: `uid` hit zero and may still strike its opponent
+  // (game/finalBlow.ts). `both` is true when the opponent was below 1 WP too when the
+  // window opened. Undefined means no window is open.
   finalBlow?: { uid: string; both: boolean };
-  // Global UI popup for both players (e.g. ritual announcements, game events)
-  globalPopup?: { message: string; type?: 'info' | 'warning' | 'success' };
-  // Monotonically-increasing sequence number used for Firebase conflict resolution
+  // Goes up by one with every accepted move.
   seq: number;
+  // The generator of everything random in the game: sfc32, four unsigned 32-bit words.
+  rng: [number, number, number, number];
+  // The number of the next id for a card instance or a stack entry (`c${n}`).
+  nextId: number;
 
-  // ---- Phase 0 online play (all optional; local Willow games may leave them unset).
-  // Field ownership during Phase 0: `rng` fills rng/nextId; `reduce-a` fills the rest.
-  // sfc32 generator state, four unsigned 32-bit words. Present once a seed is set.
-  rng?: [number, number, number, number];
-  // Next deterministic id counter for card instances and stack entries (ids become `c${n}`).
-  nextId?: number;
+  // ---- Absent until the game sets them; `cfg` is set at the start, and online only.
   // True once both Ancients are chosen.
   started?: boolean;
   // Who must act next, and by when (server-offset ms).
@@ -164,13 +106,12 @@ export interface GameState {
   aborted?: { why: string } | null;
   // Rules configuration that both peers must share.
   cfg?: GameConfig;
-  // Engine protocol version the state was created under.
-  v?: number;
 }
 
 export type PendingKind =
   | 'pregame'
   | 'discard'
+  | 'recycle'
   | 'finalBlow'
   | 'damageChoice'
   | 'blocks'
@@ -198,9 +139,7 @@ export interface GameDeadline {
 
 export interface GameConfig {
   afkLimit: number;
-  strictWasp: boolean;
-  timers: { priority: number; blocks: number; early: number; pregame: number };
-  abandonMs: number;
+  timers: { priority: number; blocks: number; pregame: number };
   /** Online only, both or neither: how long a player may keep the turn (CONTRACT.md §6.8). Absent: no window. */
   windowMs?: number;
   /** The window as the players see it: windowMs less the rules' grace. */
@@ -219,11 +158,17 @@ export interface PlayerGameState {
   ancient: CardInstance | null;
   attackers: string[];
   blockers: Record<string, string>;
-  ready: boolean;
-  landscapeCountThisTurn: number;
   needsNewAncient?: boolean;
+  /** Put together for a ritual. Its landscapes and beings are still in play, its spells have left the hand. */
   ritualZone: CardInstance[];
-  igniteBoost: number;
+  /** What the player has cast in this turn, whoever's it is: the cards' names (defId). */
+  castThisTurn: string[];
+  /** Their own turns in a row, up to the last one that is over, in which they played no landscape. */
+  turnsWithoutLandscape: number;
+  /** ... in which they cast nothing. A card cast in the other player's turn starts the count again. */
+  turnsWithoutCast: number;
+  /** Whether a landscape of theirs has ever come into play. Without one nobody loses for having none. */
+  hadLandscape: boolean;
 }
 
 export interface StackEntry {
@@ -232,75 +177,8 @@ export interface StackEntry {
   cardDefId: string;
   playerId: string;
   target?: string;
-}
-
-export interface Challenge {
-  id: string;
-  fromUid: string;
-  fromUsername: string;
-  toUid: string;
-  status: 'pending' | 'accepted' | 'declined';
-  createdAt: number;
-  /** Set when challenge is accepted — points the challenger to the new game room */
-  gameRoomId?: string;
-}
-
-export interface MatchmakingEntry {
-  uid: string;
-  username: string;
-  rank: number;
-  joinedAt: number;
-  /** Set when a match is found — both players read this to navigate */
-  matchedRoomId?: string;
-  matchedP1?: string;
-  matchedP2?: string;
-}
-
-export interface GameRoom {
-  id: string;
-  player1: string;
-  player2: string;
-  p1Ready: boolean;
-  p2Ready: boolean;
-  gameStarted: boolean;
-  gameState?: GameState;
-  createdAt: number;
-  /**
-   * Tracks absences: maps uid → timestamp (ms) when that player left to the lobby.
-   * Cleared when the player returns.  When a player has been absent for ≥ 3 minutes
-   * the remaining player wins automatically.
-   */
-  playerAbsences?: Record<string, number>;
-}
-
-export interface ChatMessage {
-  id: string;
-  fromUid: string;
-  fromUsername: string;
-  text: string;
-  timestamp: number;
-}
-
-export interface FriendChat {
-  messages: Record<string, ChatMessage>;
-}
-
-export interface Tournament {
-  id: string;
-  name: string;
-  createdBy: string;
-  players: string[];
-  maxPlayers: number;
-  status: 'open' | 'active' | 'complete';
-  bracket: BracketMatch[];
-  createdAt: number;
-}
-
-export interface BracketMatch {
-  id: string;
-  round: number;
-  player1?: string;
-  player2?: string;
-  winner?: string;
-  gameRoomId?: string;
+  /** The Will-Power it took from its player. None for a being, which landscapes pay for. */
+  paid: number;
+  /** Cast from the yard (STUDY): it leaves the game when it leaves the stack. */
+  studied?: boolean;
 }

@@ -116,66 +116,39 @@ const rules = {
     CardInfo.being_four.name + "(4/4)"+ " :: " + CardInfo.being_four.text ,
     CardInfo.being_five.name+ "(5/5)" + " :: " + CardInfo.being_five.text,
     CardInfo.being_flying.name+ "(2/3)" + " :: " + CardInfo.being_flying.text,
-
-
-
-
-
-
-
-
   ],
-
-  DECK_TO_MTG:[
-    "24X Forest *landscape",
-    "4x Willow Elf or Fugitive Wizard (1/1)",
-    "4x Cylian Elf (2/2)",
-    "4x Centaur Courser (3/3)",
-    "4x Rumbling Baloth (4/4)",
-    "4x Hollowhenge Beast (5/5)",
-    "4x Oko's Accomplices (2/3) *flyer",
-    "4x Shock (1) *ignite",
-    "4x Cancel (3)",
-    "4x Natural Connection (3) *grow",
-    "4x Flame Lash (4) *spike",
-    "5X Ancients  *draw your own..."
-
-  ],
-
-  PROXY_IMAGES: [
-    "https://gatherer.wizards.com/Handlers/Image.ashx?multiverseid=524956&type=card",
-    "https://product-images.tcgplayer.com/fit-in/400x558/11041.jpg",
-    "https://gatherer.wizards.com/Handlers/Image.ashx?multiverseid=174935&type=card",
-    "https://gatherer.wizards.com/Handlers/Image.ashx?multiverseid=466922&type=card",
-    "https://gatherer.wizards.com/Handlers/Image.ashx?multiverseid=489409&type=card",
-    "https://gatherer.wizards.com/Handlers/Image.ashx?multiverseid=262868&type=card",
-    "https://gatherer.wizards.com/Handlers/Image.ashx?multiverseid=475928&type=card",
-    "https://gatherer.wizards.com/Handlers/Image.ashx?multiverseid=517594&type=card",
-    "https://gatherer.wizards.com/Handlers/Image.ashx?multiverseid=485369&type=card",
-    "https://gatherer.wizards.com/Handlers/Image.ashx?multiverseid=482812&type=card",
-    "https://gatherer.wizards.com/Handlers/Image.ashx?multiverseid=489506&type=card",
-    Scape_Back,
-  
-
-
-
-
-
-
-
-
-
-
-  ]
-
-
- 
-
 };
 
+/** The cards of Magic that stand in for Scape's: the list behind the "Deck Proxy" button. */
+export const DECK_TO_MTG = [
+  "24X Forest *landscape",
+  "4x Willow Elf or Fugitive Wizard (1/1)",
+  "4x Cylian Elf (2/2)",
+  "4x Centaur Courser (3/3)",
+  "4x Rumbling Baloth (4/4)",
+  "4x Hollowhenge Beast (5/5)",
+  "4x Oko's Accomplices (2/3) *flyer",
+  "4x Shock (1) *ignite",
+  "4x Cancel (3)",
+  "4x Natural Connection (3) *grow",
+  "4x Flame Lash (4) *spike",
+  "5X Ancients  *draw your own..."
+];
 
-
-
-
+/** The pictures of those cards, and the back of Scape's own. */
+export const PROXY_IMAGES = [
+  "https://gatherer.wizards.com/Handlers/Image.ashx?multiverseid=524956&type=card",
+  "https://product-images.tcgplayer.com/fit-in/400x558/11041.jpg",
+  "https://gatherer.wizards.com/Handlers/Image.ashx?multiverseid=174935&type=card",
+  "https://gatherer.wizards.com/Handlers/Image.ashx?multiverseid=466922&type=card",
+  "https://gatherer.wizards.com/Handlers/Image.ashx?multiverseid=489409&type=card",
+  "https://gatherer.wizards.com/Handlers/Image.ashx?multiverseid=262868&type=card",
+  "https://gatherer.wizards.com/Handlers/Image.ashx?multiverseid=475928&type=card",
+  "https://gatherer.wizards.com/Handlers/Image.ashx?multiverseid=517594&type=card",
+  "https://gatherer.wizards.com/Handlers/Image.ashx?multiverseid=485369&type=card",
+  "https://gatherer.wizards.com/Handlers/Image.ashx?multiverseid=482812&type=card",
+  "https://gatherer.wizards.com/Handlers/Image.ashx?multiverseid=489506&type=card",
+  Scape_Back,
+];
 
 export default rules;

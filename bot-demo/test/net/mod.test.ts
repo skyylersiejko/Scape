@@ -1,37 +1,18 @@
-// net/mod.ts on the fake database of chat-fakes.ts, with the rules of mod-fakes.ts: the staff role,
-// staff lists that are cut without a word when the role goes, every staff act with its log entry in
-// the same update, and reports with the stored message as their quote. The real rules are in
-// mod.emulator.test.ts.
+// net/mod.ts and net/staff.ts on the fake database of chat-fakes.ts, with the rules of mod-fakes.ts:
+// the staff role, staff lists that are cut without a word when the role goes, every staff act with
+// its log entry in the same update, and reports with the stored message as their quote. The real
+// rules are in mod.emulator.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { utcDay } from '../../src/net/contract';
 import {
-  LOG_LIST,
-  MOD_TEXT,
-  MUTES_LIST,
-  REPORTS_LIST,
-  StaffList,
-  cantMute,
-  closeReport,
-  deleteMessage,
-  endText,
-  fileReport,
-  flipSwitch,
-  logOf,
-  mute,
-  muteEnd,
-  mutesOf,
-  nameOf,
-  reasonsFor,
-  reportKind,
-  reportMissing,
-  reportsOf,
-  unmute,
-  watchRole,
-  type ModContext,
-  type ReportTarget,
+  MOD_TEXT, cantMute, deleteMessage, endText, fileReport, mute, muteEnd, reasonsFor, reportKind, reportMissing, unmute,
+  watchRole, type ModContext, type ReportTarget,
 } from '../../src/net/mod';
 import { timeText } from '../../src/net/rate';
 import { MUTE_MS, NOTE_MAX_LEN, SANCTION_FOREVER } from '../../src/net/social-contract';
+import {
+  LOG_LIST, MUTES_LIST, REPORTS_LIST, STAFF_TEXT, StaffList, closeReport, flipSwitch, logOf, mutesOf, nameOf, reportsOf,
+} from '../../src/net/staff';
 import { FakeServer, chatConfig, guest, poster, settle, type FakePage } from './chat-fakes';
 import { modReads, modRules, withPush } from './mod-fakes';
 
@@ -276,13 +257,39 @@ describe('a staff list that pages back (review social, S1 and S4)', () => {
     expect(page.listening('mod/reports')).toBe(1);
   });
 
-  it('of mutes and of the log does not page', async () => {
-    server.put({ 'mods/mod1': true });
+  it('of the log pages back in the same way, 200 entries at a time, to the first entry', async () => {
+    const lid = (i: number) => `-Nlog${String(i).padStart(15, '0')}`;
+    server.put({
+      'mods/mod1': true,
+      ...Object.fromEntries(Array.from({ length: 430 }, (_, i) => {
+        const at = NOON - (430 - i) * 1_000;
+        return [`mod/log/${lid(i)}`, { by: 'mod2', act: 'unmute', tgt: 'bob', mu: at, why: '', at }];
+      })),
+    });
     const page = guest(server, 'mod1');
-    const lists = [new StaffList(page.ctx, MUTES_LIST), new StaffList(page.ctx, LOG_LIST)];
-    ends.push(() => lists.forEach((list) => list.dispose()));
+    const list = new StaffList(page.ctx, LOG_LIST);
+    ends.push(() => list.dispose());
+    const read: Array<[entries: number, older: string]> = [];
+    for (let i = 0; i < 3; i++) {
+      await settle();
+      read.push([list.view.rows.length, list.older]);
+      list.loadOlder();
+    }
+    expect(read).toEqual([[200, 'some'], [399, 'some'], [430, 'none']]);
+    expect(list.view.rows.map(({ id }) => id)).toEqual(Array.from({ length: 430 }, (_, i) => lid(429 - i)));
+    expect(page.log.filter((entry) => entry.startsWith('listen mod/log'))).toEqual([
+      'listen mod/log?orderByChild=at&limitToLast=200',
+      `listen mod/log?orderByChild=at&endAt=${NOON - 200_000}&limitToLast=200`,
+      `listen mod/log?orderByChild=at&endAt=${NOON - 399_000}&limitToLast=200`,
+    ]);
+  });
+
+  it('of mutes does not page: those that run are read whole', async () => {
+    server.put({ 'mods/mod1': true });
+    const list = new StaffList(guest(server, 'mod1').ctx, MUTES_LIST);
+    ends.push(() => list.dispose());
     await settle();
-    expect(lists.map((list) => [list.view.reading, list.older])).toEqual([['open', 'none'], ['open', 'none']]);
+    expect([list.view.reading, list.older]).toEqual(['open', 'none']);
   });
 });
 
@@ -315,6 +322,12 @@ describe('what the lists hold', () => {
 });
 
 describe('a mute', () => {
+  it('that the owner wrote in the console with nothing but its end runs like any other, and comes after those whose beginning is known', () => {
+    expect(mutesOf({ ann: { mu: 10 }, bob: { mu: 10, why: 'x', at: 1 }, cat: { mu: 10, why: 7, at: 'then' }, dan: { mu: 5 } }, 5)).toEqual([
+      { uid: 'bob', mu: 10, why: 'x', at: 1 }, { uid: 'ann', mu: 10, why: null, at: null }, { uid: 'cat', mu: 10, why: null, at: null },
+    ]);
+  });
+
   it('is one update with its log entry: the same end and reason, each naming the other', async () => {
     const mod = staffPage('mod1');
     poster(server, 'bob', 'Bob');
@@ -363,7 +376,7 @@ describe('a mute', () => {
     expect((await done(mute(boss, { uid: 'mod2', name: 'Mod2' }, 'h1', 'x'))).ok).toBe(true);
     const player = ctxOf(poster(server, 'ann', 'Ann'));
     expect(await done(mute(player, { uid: 'bob', name: 'Bob' }, 'h1', 'x'))).toEqual({ ok: false, text: MOD_TEXT.muteRefused });
-    expect(await done(unmute(player, { uid: 'mod2', name: 'Mod2' }))).toEqual({ ok: false, text: MOD_TEXT.liftRefused });
+    expect(await done(unmute(player, { uid: 'mod2', name: 'Mod2' }))).toEqual({ ok: false, text: MOD_TEXT.muteRefused });
     expect(server.value('mod/s/mod2').log).toBeDefined();
     expect(server.value('mod/s/boss2')).toBeNull();
   });
@@ -420,24 +433,24 @@ describe('closing a report', () => {
     server.put({ 'mod/reports/-Nrep000000000000001': { by: 'ann', k: 'player', tgt: 'bob', why: 'cheat', mid: MID, at: 1 } });
     const mod = ctxOf(staffPage('mod1'));
     const other = ctxOf(staffPage('mod2'));
-    expect(await done(closeReport(mod, { id: '-Nrep000000000000001', at: 1 }, 'dismissed'))).toEqual({ ok: true, text: MOD_TEXT.closed('dismissed') });
+    expect(await done(closeReport(mod, { id: '-Nrep000000000000001', at: 1 }, 'dismissed'))).toEqual({ ok: true, text: STAFF_TEXT.closed('dismissed') });
     expect(server.value('mod/reports/-Nrep000000000000001/done')).toMatchObject({ by: 'mod1', r: 'dismissed' });
-    expect(await done(closeReport(other, { id: '-Nrep000000000000001', at: 1 }, 'acted'))).toEqual({ ok: false, text: MOD_TEXT.closedAlready });
+    expect(await done(closeReport(other, { id: '-Nrep000000000000001', at: 1 }, 'acted'))).toEqual({ ok: false, text: STAFF_TEXT.closedAlready });
     server.put({ 'mod/reports/-Nrep000000000000002': { by: 'ann', k: 'player', tgt: 'bob', why: 'cheat', mid: MID, at: 1 } });
     const ann = ctxOf(poster(server, 'ann', 'Ann'));
-    expect(await done(closeReport(ann, { id: '-Nrep000000000000002', at: 1 }, 'acted'))).toEqual({ ok: false, text: MOD_TEXT.closeRefused });
+    expect(await done(closeReport(ann, { id: '-Nrep000000000000002', at: 1 }, 'acted'))).toEqual({ ok: false, text: STAFF_TEXT.closeRefused });
   });
 });
 
 describe('a switch', () => {
   it('is set by an admin with its log entry, and refused for a mod', async () => {
     const boss = ctxOf(staffPage('boss1', 'admins'));
-    expect(await done(flipSwitch(boss, 'chatRead', 'accounts'))).toEqual({ ok: true, text: MOD_TEXT.flipped });
+    expect(await done(flipSwitch(boss, 'chatRead', 'accounts'))).toEqual({ ok: true, text: STAFF_TEXT.flipped });
     expect(server.value('config/flags/chatRead')).toBe('accounts');
     const [entry] = Object.values(server.value('mod/log')) as Array<Record<string, unknown>>;
     expect(entry).toEqual({ by: 'boss1', act: 'flag', tgt: 'chatRead', v: 'accounts', at: entry.at });
     const mod = ctxOf(staffPage('mod1'));
-    expect(await done(flipSwitch(mod, 'dm', false))).toEqual({ ok: false, text: MOD_TEXT.flipRefused });
+    expect(await done(flipSwitch(mod, 'dm', false))).toEqual({ ok: false, text: STAFF_TEXT.flipRefused });
     expect(server.value('config/flags/dm')).toBe(true);
   });
 });
@@ -504,7 +517,7 @@ describe('a report', () => {
     expect(used.text).toMatch(/^You've used up today's reports \(3\)\. More from /);
     expect(await done(fileReport(ann, message('lobby', 3, 'bob', 'Bob', 'spam'), 'spam', '', { gate: () => 'Verify your email to report players' })))
       .toEqual({ ok: false, text: 'Verify your email to report players' });
-    expect(await done(fileReport(ann, message('lobby', 3, 'bob', 'Bob', 'spam'), 'spam', 'x'.repeat(NOTE_MAX_LEN + 1)))).toEqual({ ok: false, text: MOD_TEXT.noteLong });
+    expect(await done(fileReport(ann, message('lobby', 3, 'bob', 'Bob', 'spam'), 'spam', 'x'.repeat(NOTE_MAX_LEN + 1)))).toEqual({ ok: false, text: MOD_TEXT.noteLong(NOTE_MAX_LEN) });
     expect(updatesOf('ann')).toEqual([]);
   });
 
@@ -577,5 +590,19 @@ describe('names', () => {
     expect(await done(nameOf(page.client, 'odd'))).toBeNull();
     expect(await done(nameOf(page.client, 'bob'))).toBe('Bob');
     expect(page.log.filter((entry) => entry.startsWith('get profiles/bob'))).toHaveLength(1);
+  });
+
+  it('one that could not be read is asked for again the next time; "no name" from the server stays', async () => {
+    poster(server, 'bob', 'Bob');
+    const page = guest(server, 'mod1');
+    const reads = (uid: string) => page.log.filter((entry) => entry === `get profiles/${uid}/n`).length;
+    page.failReads.set('profiles/bob/n', new Error('Client is offline'));
+    expect(await done(Promise.all([nameOf(page.client, 'bob'), nameOf(page.client, 'bob')]))).toEqual([null, null]);
+    expect(reads('bob')).toBe(1); // who asks while a read is on its way shares it
+    expect(await done(nameOf(page.client, 'bob'))).toBe('Bob');
+    expect(await done(nameOf(page.client, 'bob'))).toBe('Bob');
+    expect(reads('bob')).toBe(2);
+    for (let i = 0; i < 2; i++) expect(await done(nameOf(page.client, 'odd'))).toBeNull();
+    expect(reads('odd')).toBe(1);
   });
 });

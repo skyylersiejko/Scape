@@ -3,8 +3,8 @@
 // stamps, each "never" a case of its own; a dry run that writes nothing; runs stopped in the
 // middle and started again; the command line itself; and, under the rules, players who find
 // their history where it was and a lock on a deleted match that they can clear, and a report
-// about a player that keeps its match until it is closed (review quota Q5). Beside it, the sweep
-// of lobby presence rows (tools/prune/sweep.mjs, review quota Q3): a row left online by a client
+// about a player that keeps its match until it is closed. Beside it, the sweep
+// of lobby presence rows (tools/prune/sweep.mjs): a row left online by a client
 // that never armed its handler goes offline, and a player who is really online turns its own
 // row back on about 2 s later.
 //
@@ -70,8 +70,7 @@ function setupOf(t: number, upTo: 'c' | 'r' | 'anc' = 'anc'): Record<string, unk
 function actionsOf(n: number, t: number): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (let i = 1; i <= n; i += 1) {
-    const type = i % 3 === 0 ? 'endTurn' : 'passPriority';
-    out[actionKey(i)] = { n: i, by: i % 2 ? A : B, t: type, a: `{"t":"${type}","p":"${i % 2 ? A : B}"}`, at: t, h: `h${i}` };
+    out[actionKey(i)] = { by: i % 2 ? 'a' : 'b', a: `{"t":"${i % 3 === 0 ? 'endTurn' : 'passPriority'}"}`, at: t, h: `h${i}` };
   }
   return out;
 }
@@ -426,7 +425,7 @@ describe.skipIf(!DB_HOST)(`the prune command on the emulator (${PROJECT_ID}, rea
     expect(await rest(`mchat/${mid}/h`)).toMatchObject({ s: 3 });
   });
 
-  describe('an open report about a player, under the rules (review quota Q5)', () => {
+  describe('an open report about a player, under the rules', () => {
     let mid: string;
     beforeAll(async () => {
       await rest('', 'DELETE');
@@ -465,7 +464,7 @@ describe.skipIf(!DB_HOST)(`the prune command on the emulator (${PROJECT_ID}, rea
     });
   });
 
-  describe('the presence sweep beside the prune (review quota Q3)', () => {
+  describe('the presence sweep beside the prune', () => {
     /** Who is online, as a player's lobby list reads it through the rules. */
     async function lobby(d: database.Database): Promise<string[]> {
       const q = database.query(database.ref(d, 'presence'), database.orderByChild('on'), database.equalTo(true), database.limitToFirst(ONLINE_QUERY_LIMIT));

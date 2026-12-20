@@ -6,15 +6,16 @@
 // test/match/resilience/window.emulator.test.ts.
 import { buildRulesText } from '../../../tools/rules/lib/rules.mjs';
 import type { GameState } from '../../../src/types';
-import type { Uid } from '../../../src/game/actions/types';
+import type { ActionType, Uid } from '../../../src/game/actions/types';
 import { applyAction } from '../../../src/game/reducer';
 import { encodeAction, parseAction } from '../../../src/game/actions/parse';
 import {
-  moveUpdate, startUpdate, type ActionEntry, type Limits, type MatchHead, type MatchNode, type ServerStamp,
+  PROTOCOL_VERSION, moveUpdate, startUpdate, type ActionEntry, type Limits, type MatchHead, type MatchNode, type ServerStamp,
 } from '../../../src/net/contract';
 import { applyEntry, buildStartState, type StartState } from '../../../src/match/online/replay';
 import { stateDigest, toActOf, whyOf } from '../../../src/match/online/moves';
 import type { Finding } from '../../../src/match/online/types';
+import { seatOf } from '../../lib/log';
 
 export const A = 'uidAAAAAAAAAAAAAAAAAAAAAAAA1';
 export const B = 'uidBBBBBBBBBBBBBBBBBBBBBBBB2';
@@ -71,13 +72,13 @@ type HeadRule = (before: Tree, after: Tree, uid: Uid, now: number) => boolean;
 
 const compiled = new Map<Limits, HeadRule>();
 
-/** matches/$m/head/.write as the generator writes it for `limits`. Its text is also JavaScript. */
+/** matches/$m/head/.write as the generator writes it for `limits`. Its text is also JavaScript, but for one name. */
 function headRule(limits: Limits): HeadRule {
   let rule = compiled.get(limits);
   if (!rule) {
     const text: unknown = JSON.parse(buildRulesText({ limits })).rules.matches.$m.head['.write'];
     if (typeof text !== 'string' || !text.includes(`>= ${limits.windowMs}`)) throw new Error('no head rule with a turn window');
-    const run = new Function('auth', 'now', 'data', 'newData', 'root', '$m', `return (${text});`);
+    const run = new Function('auth', 'now', 'data', 'newData', 'root', '$m', `return (${text.replaceAll('.beginsWith(', '.startsWith(')});`);
     const at = ['matches', MID, 'head'];
     rule = (before, after, uid, now) => run({ uid }, now, new Place(before, at), new Place(after, at), new Place(before), MID) === true;
     compiled.set(limits, rule);
@@ -100,6 +101,9 @@ export interface Attempt {
   readonly signed: GameState;
   readonly replayed: GameState | null;
   readonly db: Tree;
+  /** The seq of the entry, what kind of move it is, and the entry itself. */
+  readonly n: number;
+  readonly t: ActionType;
   readonly entry: ActionEntry;
 }
 
@@ -124,7 +128,7 @@ export class WindowMatch {
 
   constructor(o: WindowMatchOptions) {
     this.limits = o.limits;
-    const meta = { a: A, b: B, at: T0, mode: 'casual', v: 2 } as const;
+    const meta = { a: A, b: B, at: T0, mode: 'casual', v: PROTOCOL_VERSION } as const;
     const anc = { [A]: { d: 'nest_of_swarm', at: T0 + (o.pickA ?? 5_000) }, [B]: { d: 'misty_isle', at: T0 + (o.pickB ?? 6_000) } };
     const start = buildStartState({ mid: MID, meta, seed: o.seed, picks: anc, limits: o.limits });
     if (!start.ok) throw new Error(start.reason);
@@ -170,15 +174,15 @@ export class WindowMatch {
     const signed = r.state;
     const why = whyOf(signed);
     const move = {
-      mid: MID, seq: n, by, t: action.t, a: encodeAction(action), h: stateDigest(signed), toAct: toActOf(signed),
+      mid: MID, seq: n, by, a: encodeAction(action), h: stateDigest(signed), toAct: toActOf(signed),
       ...(signed.winner && why ? { claim: { w: signed.winner, why } } : {}),
     };
     const db = updated(this.db, moveUpdate(move, STAMP, { meta: { a: A, b: B }, head: this.head }), at);
     const rules = headRule(this.limits)(this.db, db, by, at);
-    const entry: ActionEntry = { n, by, t: action.t, a: move.a, at, h: move.h };
+    const entry: ActionEntry = { by: seatOf(A, by), a: move.a, at, h: move.h };
     const e = applyEntry(this.state, n, entry, { prevAt: this.prevAt, turnMs: this.limits.turnMs });
     return {
-      by, at, honest, rules, replay: e.ok, finding: e.ok ? null : e.finding, signed, replayed: e.ok ? e.applied.state : null, db, entry,
+      by, at, honest, rules, replay: e.ok, finding: e.ok ? null : e.finding, signed, replayed: e.ok ? e.applied.state : null, db, n, t: action.t, entry,
     };
   }
 
@@ -187,7 +191,7 @@ export class WindowMatch {
     if (!x.rules || !x.replayed) throw new Error(`not accepted by both: rules ${x.rules}, replay ${JSON.stringify(x.finding)}`);
     this.db = x.db;
     this.state = x.replayed;
-    this.seq = x.entry.n;
+    this.seq = x.n;
     this.prevAt = x.at;
   }
 

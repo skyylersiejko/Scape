@@ -1,31 +1,11 @@
-/* The account page (screens/AccountScreen.ts). Every class starts with .account-, so no other screen
-   changes. */
+/* The account page (screens/AccountScreen.ts), a narrow card in the frame of page.css. Every class starts
+   with .account-, so no other screen changes. */
 
-/* ── Page: one card that scrolls, because the app around it never does ───────── */
-
-.account-screen {
-  display: flex;
-  height: 100%;
-  max-height: 100dvh;
-  overflow-y: auto;
-  padding:
-    calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right))
-    calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
-  background:
-    radial-gradient(ellipse at 50% 0%, #2d1b6933 0%, transparent 70%),
-    radial-gradient(ellipse at 50% 100%, #006b1c22 0%, transparent 70%),
-    var(--bg);
-}
-.account-card {
-  display: flex;
-  flex-direction: column;
+.page-card.account-card {
   gap: 16px;
   width: min(460px, 100%);
   margin: auto; /* centred, and still reachable at the top when it is taller than the screen */
   padding: 24px;
-  background: var(--bg2);
-  border: 2px solid var(--purple-light);
-  box-shadow: 6px 6px 0 var(--purple-dark), var(--glow-purple);
 }
 .account-title { font-size: 15px; line-height: 1.6; outline: none; }
 .account-body, .account-form, .account-part { display: flex; flex-direction: column; gap: 14px; }
@@ -35,7 +15,6 @@
 /* ── Buttons, big enough for a finger ────────────────────────────────────────── */
 
 .account-screen button { min-height: 44px; font-size: 13px; }
-.account-screen :is(button, input):focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 .account-screen button:disabled { opacity: 0.6; } /* the count-down on it is there to be read */
 .account-screen.is-busy { cursor: progress; }
 .account-tabs { display: flex; border-bottom: 2px solid var(--border); }
@@ -75,6 +54,6 @@
 .account-address { min-width: 0; overflow-wrap: anywhere; }
 
 @media (max-width: 480px) {
-  .account-screen { padding: calc(10px + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) calc(10px + env(safe-area-inset-left)); }
-  .account-card { padding: 16px; box-shadow: 4px 4px 0 var(--purple-dark); }
+  .page.account-screen { --edge: 10px; --side: 10px; }
+  .page-card.account-card { padding: 16px; box-shadow: 4px 4px 0 var(--purple-dark); }
 }

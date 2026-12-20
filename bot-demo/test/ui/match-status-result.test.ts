@@ -176,6 +176,10 @@ describe('who wins', () => {
       ['imagination', 'You won by Imagination.', 'Your opponent won by Imagination.'],
       ['finalBlow', 'You won by a final blow.', 'Your opponent won by a final blow.'],
       ['landscapes', 'You won with 10 landscapes.', 'Your opponent won with 10 landscapes.'],
+      ['everyKind', 'You won with one of each permanent in play and one of each spell in your yard.',
+        'Your opponent won with one of each permanent in play and one of each spell in their yard.'],
+      ['deck', 'You won with an empty deck at the end of your turn.', 'Your opponent won with an empty deck at the end of their turn.'],
+      ['noLandscapes', 'Your opponent had no landscape in play at the end of their turn.', 'You had no landscape in play at the end of your turn.'],
       ['life', null, null],
       ['win', null, null],
     ];

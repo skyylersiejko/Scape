@@ -34,7 +34,7 @@ test/e2e/
   board/                    the board of a window with room for it, in set positions: six window sizes and two tablets, the dialogs, the pointer, a window that changes its size
   mobile/                   phones and tablets (E12): every screen on six emulated devices and the touch flows; online, the lobby's tabs and a phone against a tablet
   disputes/                 a ranked cheat judged in the browser (E3 to its end): the dispute, Export debug log, the Disputes tab's replay, the ruling with its rating change
-  p1/                       Phase 1 as people play it (E1-E14): the long story in two browsers, what falls between the features (B1-B8), the rare states, Willow's model buttons, Disputes on a tablet
+  p1/                       Phase 1 as people play it (E1-E14): the long story in two browsers, what falls between the features (B1-B8), the rare states, Disputes on a tablet
 ```
 
 ## Running
@@ -63,7 +63,7 @@ Run from `bot-demo/`. On the shared Mac, put `nice -n 19` in front of each.
 | `npm run test:e2e:mobile` | Phones and tablets without a server: every screen on six emulated devices (no sideways scrolling, 44 px targets, 16 px inputs, 11 px labels, no console error, a picture each in test-results/mobile/), the action sheet's flows, the rotate hint, End Turn's place |
 | `npm run test:e2e:mobile:online` | Phones and tablets online: every part of the lobby as a guest and the screens it opens; an account's chat, friend and private thread; a match between a phone and a tablet with its chat, notices and result (needs the emulators) |
 | `npm run test:e2e:disputes` | Online, two browsers and a staff one on the short e2e limits: a ranked cheat disputed at once, Export debug log after the no contest, the admin's Disputes tab (who waits for a ruling, the replay, the ruling with its rating change), the role taken away; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
-| `npm run test:e2e:p1` | Online, real browsers on the production limits: the long story (guests to accounts to two ranked games, one on a phone on its side, with chat, friends, a report and a mute), what falls between the features (B1–B8), the rare states (a final blow, an Imagination win, a block), Willow's model buttons and the Disputes tab on a tablet; any console warning fails (needs the emulators, about 13 minutes) |
+| `npm run test:e2e:p1` | Online, real browsers on the production limits: the long story (guests to accounts to two ranked games, one on a phone on its side, with chat, friends, a report and a mute), what falls between the features (B1–B8), the rare states (a final blow, an Imagination win, a block) and the Disputes tab on a tablet; any console warning fails (needs the emulators, about 13 minutes) |
 | `npm run golden:check` | Replay the golden's setup once and compare byte for byte; prints the first differences |
 | `npm run golden:record` | Play twice, require identical transcripts, then write `sp/golden/willow.json` |
 | `node test/e2e/sp/golden.ts play --seed A --seed B` | Play one game per seed and print what each covers (for choosing a seed) |
@@ -83,7 +83,7 @@ plain `node test/e2e/sp/golden.ts`.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `E2E_PORT` | `5220` | Port of the server the harness starts (strict: fails if taken). Each agent or suite uses its own range; the harness agent's is 5220-5229. |
+| `E2E_PORT` | `5220` | Port of the server the harness starts (strict: fails if taken). Each suite uses its own range; the harness's is 5220-5229. |
 | `E2E_HOST` | `127.0.0.1` | Interface the server binds. |
 | `E2E_SERVER` | `dev` | `dev`: Vite dev server in-process (no HMR, no watcher). `dist`: `vite build` into `.e2e-dist/<E2E_DIST_NAME>`, served with `vite preview`. Never builds into `dist/`, `public/bot-demo` or `build/`. |
 | `E2E_DIST_NAME` | `e2e` | Folder under `.e2e-dist/` for `dist`. |
@@ -157,8 +157,7 @@ shared emulator can drop a namespace when many connections write at once.
 Every game runs in a new browser context, prepared before any page loads
 (`lib/browser.ts`, `newE2EContext`):
 
-- **Fresh storage.** An empty context, so localStorage is empty and Willow
-  starts from its default model (the start screen shows `Games 0`).
+- **Fresh storage.** An empty context, so localStorage is empty.
 - **Seeded randomness** (`lib/determinism.ts`). An init script replaces
   `Math.random`, `crypto.getRandomValues` and `crypto.randomUUID` before the
   app's code runs. Each API gets its own sfc32 stream, seeded with cyrb128 of
@@ -186,15 +185,14 @@ Every game runs in a new browser context, prepared before any page loads
 `sp/willow.e2e.test.ts` plays one game and checks it five ways: the start
 screen and the five Ancients; a full game to a natural end (`WINS!` or
 `FINAL BLOW` in the log) within the turn limit; Return to Lobby back to the
-start screen, where Willow now counts one game; no unexpected console output;
-and the golden transcript.
+start screen; no unexpected console output; and the golden transcript.
 
 The game is played by `sp/willow/driver.ts` (`runWillowGame`): start screen,
 Start (or a "Play vs Willow" button, if one appears), the Ancient (Nest of Swarm
 by default), then a loop that reads the screen, asks the scripted player for
 its next input, clicks it and advances the clock. The scripted player
 (`sp/willow/policy.ts`, `POLICY_VERSION`) decides only from what the screen
-shows and is written to reach every screen the seam refactor touches: the
+shows and is written to reach every part of the game: the
 Ancient, landscapes, Spike/Ignite with targets, Grow and the new-Ancient choice,
 Cancel on Willow's spells, the Wasp payment, attacks, blocks (survivors, even
 trades, chump blocks when the attack is lethal), the damage choice, and
@@ -212,8 +210,8 @@ game state:
 
 - `meta`: the setup to replay (format, seed and stubs, clock start, step sizes,
   policy version, Ancient, turn limit);
-- `start` / `after`: the start screen before and after the game (button text,
-  Willow's stats card);
+- `start` / `after`: the start screen before and after the game (its button's
+  text);
 - `turns[]`: per turn as shown on screen, who plays, the virtual time it
   started, the phase, both sides (Will-Power, hand, deck, landscapes and how
   many are exhausted, beings by name with their flags, graveyard, Ancient; your
@@ -226,14 +224,14 @@ window of every render with a MutationObserver and stitches the windows back
 into the whole log. Log lines are normalised: the player's uid becomes `YOU`,
 Willow's becomes `WILLOW`, and card or stack ids become `#1`, `#2`, ... in order
 of first appearance (`LineNormalizer`). Ids are recognised by their known
-formats (`ci_<uuid>`, `ci_<ms>_<base36>`, `c<n>` after the rng change) and,
+formats (`c<n>`, and `ci_<uuid>` and `ci_<ms>_<base36>` from before) and,
 whatever their format, when they were seen on screen as a card's `data-id`.
 
 ### Fields the golden ignores
 
-The seam agent will route play through the reducer, and the rng agent moves the
-engine's randomness into the game state. Neither may count as a behaviour
-change, so `IGNORED_STATE_FIELDS` in `sp/willow/transcript.ts` names what the
+The state holds more than the game as a player knows it: the reducer's
+bookkeeping and the engine's randomness. A change there is no change of
+behaviour, so `IGNORED_STATE_FIELDS` in `sp/willow/transcript.ts` names what the
 golden never compares:
 
 | Field | Why |
@@ -251,7 +249,7 @@ card id; the driver throws when a transcript has one, and
 ### The golden
 
 `sp/golden/willow.json` is the transcript of the game played with seed
-`scape-e2e-27`: a victory in 10 turns, 87 player inputs, 83 log lines, 72.2 s
+`scape-e2e-36`: a victory in 9 turns, 87 player inputs, 85 log lines, 63.9 s
 of game time. `golden:check` replays its `meta`, so the check needs no
 arguments. On a difference it prints the first differing JSON paths and writes
 `test-results/golden/willow.actual.json` and `willow.expected.json` for a full
@@ -261,7 +259,7 @@ diff. It refuses a golden written by another `TRANSCRIPT_FORMAT`,
 `sp/willow/coverage.ts` measures what a game exercises (17 features: each
 spell, the new-Ancient choice, Cancel, Wasp, blocks, both damage choices,
 sacrifice, single and all-out attacks, the Ancient, a spell at Willow, Willow's
-spells and Cancels, rituals). Seed `scape-e2e-27` covers 12. The golden's unit
+spells and Cancels, rituals). Seed `scape-e2e-36` covers 12. The golden's unit
 test fails if a golden covers fewer than half.
 
 ### Re-recording
@@ -376,5 +374,4 @@ A failing run writes to `test-results/<name>/`: `screenshot.png` (full page),
 `page.html`, `console.txt`, `transcript.json` (with `partialLog`, the log so far),
 `flow.json` and `error.txt`. `test-results/golden/` holds the actual and
 expected transcripts of a failed check, and `play` outputs. `test-results/`,
-`.e2e-dist/` and `.vitest-cache/` are build and test output; in the Phase 0
-worktrees they are ignored through `.git/info/exclude`.
+`.e2e-dist/` and `.vitest-cache/` are build and test output.

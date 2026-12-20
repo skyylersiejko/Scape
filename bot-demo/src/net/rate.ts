@@ -7,11 +7,13 @@
 // happened when they refuse all the same. Every time is server time.
 
 import type { OnlineContext } from '../main';
+import { isPermissionDenied } from './answers';
 import { configOf, limitsOf, type ClientConfig } from './config';
-import { DAY_MS, utcDay, type ConfigLimits, type ServerStamp } from './contract';
+import { DAY_MS, utcDay, type ServerStamp } from './contract';
 import type { FirebaseClient } from './firebase';
-import { isPermissionDenied } from './matchmaking';
-import { ratePath, ratesPath, type RateKind, type RateRow, type RateRows, type ThreadMessage } from './social-contract';
+import { Listeners } from './listeners';
+import { FEATURE_LIMITS, ratePath, ratesPath, type RateKind, type RateRow, type RateRows, type ThreadMessage } from './social-contract';
+import { answered } from './waiting';
 
 /** What is needed of the page. */
 export type ActContext = Pick<OnlineContext, 'client' | 'uid' | 'presence' | 'serverNow'>;
@@ -25,19 +27,9 @@ export interface RateLimits {
   readonly perDay: number;
 }
 
-const LIMIT_KEYS = {
-  chat: ['chatMs', 'chatDay'],
-  mchat: ['mchatMs', 'mchatDay'],
-  dm: ['dmMs', 'dmDay'],
-  fr: ['frMs', 'frDay'],
-  rep: ['repMs', 'repDay'],
-  blk: ['blkMs', 'blkDay'],
-  disp: ['dispMs', 'dispDay'],
-} as const satisfies Record<RateKind, readonly [gap: keyof ConfigLimits, perDay: keyof ConfigLimits]>;
-
 /** The limits of a kind, or null while /config doesn't hold both: then it is closed, for the rules too. */
 export function rateLimitsOf(config: ClientConfig, kind: RateKind): RateLimits | null {
-  const [gap, perDay] = LIMIT_KEYS[kind];
+  const [gap, perDay] = FEATURE_LIMITS[kind];
   const limits = limitsOf(config, gap, perDay);
   return limits && { gap: limits[gap], perDay: limits[perDay] };
 }
@@ -67,13 +59,17 @@ export function dayUsedText(kind: RateKind, limits: RateLimits, allowance: Allow
   return `You've used up today's ${NOUNS[kind]} (${limits.perDay}). More from ${timeText(allowance.nextAt, now)}`;
 }
 
-/** A time in the player's own zone: "14:30" today, "18 Dec, 14:30" on another day. */
+/**
+ * A time in the player's own zone: "14:30" today, "18 Dec, 14:30" on another day, "18 Dec 2027, 14:30"
+ * in another year, so that a ban until next December doesn't read like one until this December.
+ */
 export function timeText(ms: number, now: number): string {
-  const at = new Date(ms);
+  const [at, today] = [new Date(ms), new Date(now)];
   const time = { hour: '2-digit', minute: '2-digit' } as const;
-  const text = at.toDateString() === new Date(now).toDateString()
+  const year = at.getFullYear() === today.getFullYear() ? {} : ({ year: 'numeric' } as const);
+  const text = at.toDateString() === today.toDateString()
     ? at.toLocaleTimeString(undefined, time)
-    : at.toLocaleString(undefined, { day: 'numeric', month: 'short', ...time });
+    : at.toLocaleString(undefined, { day: 'numeric', month: 'short', ...year, ...time });
   return text.replaceAll('\u202f', ' '); // browsers put one before PM, and no message may hold it
 }
 
@@ -91,17 +87,16 @@ export interface OwnRates {
 class Rates implements OwnRates {
   rows: RateRows | null | undefined;
   private following = false;
-  private readonly listeners = new Set<{ readonly call: () => void }>();
+  private readonly listeners = new Listeners('rate/{uid}');
   private waiting: Array<{ readonly resolve: (rows: RateRows | null) => void; readonly reject: (error: Error) => void }> = [];
   private readonly turns = new Map<RateKind, Promise<unknown>>();
 
   constructor(private readonly client: FirebaseClient, private readonly uid: string) {}
 
   subscribe(listener: () => void): () => void {
-    const entry = { call: listener };
-    this.listeners.add(entry);
+    const off = this.listeners.add(listener);
     this.follow();
-    return () => void this.listeners.delete(entry);
+    return off;
   }
 
   ready(): Promise<RateRows | null> {
@@ -125,7 +120,7 @@ class Rates implements OwnRates {
     const { onValue, ref } = this.client.sdk.database;
     const told = (rows: RateRows | null | undefined) => {
       this.rows = rows;
-      for (const entry of [...this.listeners]) if (this.listeners.has(entry)) entry.call();
+      this.listeners.tell();
     };
     onValue(ref(this.client.db, ratesPath(this.uid)), (snap) => {
       const rows = snap.val() as RateRows | null; // the rules keep their shape
@@ -231,8 +226,6 @@ export type ActResult = { readonly ok: true } | ActFailed;
 export const RETRIES = 3;
 /** An act that has not gone out after this long never will: nobody expects it any more. */
 export const GIVE_UP_MS = 120_000;
-/** Without an answer to a read for this long, the act ends. */
-const ANSWER_MS = 10_000;
 /** The end of a gap is waited for and this much longer, so that the server's clock is past it too. */
 const EDGE_MS = 50;
 /** A refusal this soon after the end of a gap, or this near to midnight, can be a difference between the two clocks. */
@@ -371,14 +364,6 @@ function tooBusy(act: { readonly kind: RateKind; readonly message?: unknown }, w
   if (!act.message) return { ...failed(act, 'error'), why: 'busy' };
   const minutes = Math.ceil(waitMs / 60_000);
   return { ok: false, why: 'busy', text: `Chat is busy, try again${minutes > 1 ? ` in ${minutes} minutes` : ''}` };
-}
-
-/** Rejects when the server has not answered in time, so that nothing stands still for ever. */
-function answered<T>(read: Promise<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('no answer')), ANSWER_MS);
-    read.finally(() => clearTimeout(timer)).then(resolve, reject);
-  });
 }
 
 /** Resolves after `ms`, or as soon as `signal` says stop. */

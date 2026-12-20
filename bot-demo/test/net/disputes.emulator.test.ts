@@ -28,11 +28,12 @@ import {
 } from '../../src/net/disputes';
 import { rankedStakes } from '../../src/net/elo';
 import { resolveOnlineConfig, type OnlineConfig } from '../../src/net/firebase';
-import { MOD_TEXT, StaffList, type ModContext } from '../../src/net/mod';
+import { MOD_TEXT, type ModContext } from '../../src/net/mod';
 import {
   DEBUG_STORAGE_PREFIX, PROTOCOL_VERSION, TEST_LIMITS, actionKey, moveUpdate,
   type MatchNode, type RankedMeta, type RatingRow,
 } from '../../src/net/contract';
+import { StaffList } from '../../src/net/staff';
 import { chooseAction, seededRandom } from '../match/online/driver';
 import { createPlayer, sessionFor, type Player } from '../match/online/emulator';
 import { AUTH_HOST, deleteUsers } from './account-emulator';
@@ -161,7 +162,7 @@ describe.skipIf(!DB_HOST)(`disputes, reviews and rulings on the emulators (${PRO
     const prepared = prepareMove(state, cheater.uid, legal, { mid: P.mid, seq, now: cheater.now() });
     if (!prepared.ok) throw new Error(prepared.reason);
     const write = kind === 'illegal'
-      ? { mid: P.mid, seq, by: cheater.uid, t: 'playCard' as const, a: encodeAction({ t: 'playCard', cardId: 'c999' }), h: '0123456789abcdef', toAct: other(cheater.uid).uid }
+      ? { mid: P.mid, seq, by: cheater.uid, a: encodeAction({ t: 'playCard', cardId: 'c999' }), h: '0123456789abcdef', toAct: other(cheater.uid).uid }
       : { ...prepared.write, h: prepared.write.h === 'deadbeefdeadbeef' ? 'feedfacefeedface' : 'deadbeefdeadbeef' };
     await db.update(db.ref(cheater.client.db), moveUpdate(write, db.serverTimestamp(), { meta: m0.meta, head: m0.head! }));
     return seq;
@@ -237,11 +238,11 @@ describe.skipIf(!DB_HOST)(`disputes, reviews and rulings on the emulators (${PRO
     expect(read.records.map((r) => r.uid)).toEqual([honest.uid]);
     expect(read.dz).toEqual({ [alice.uid]: { n: 1, m: mid }, [bob.uid]: { n: 1, m: mid } });
     const model = await buildReplayModel({ mid, match: read.match, limits: L });
-    expect(model.handshake).toMatchObject({ a: 'ok', b: 'ok' });
     expect(model.verdict).toMatchObject({ kind: 'fault', fault: { seq, why: 'illegal', what: 'entry', by: cheater.uid } });
     expect(model.lastGood).toBe(seq - 1);
     expect(model.supports(honest.uid)).toBe('disputer');
-    expect(model.disputes).toEqual([expect.objectContaining({ uid: honest.uid, supports: 'disputer', agrees: true })]);
+    expect(model.disputes).toEqual([expect.objectContaining({ uid: honest.uid })]);
+    expect(model.supports(honest.uid)).toBe('disputer');
     for (let n = 1; n < seq; n++) expect(model.digestAt(n)).toBe((read.match as MatchNode).actions![actionKey(n)].h);
 
     // The ruling: the honest player wins, with the rating change in the same update.
@@ -308,7 +309,7 @@ describe.skipIf(!DB_HOST)(`disputes, reviews and rulings on the emulators (${PRO
     expect(await ruleMatch(ctxOf(carol), { mid, w: alice.uid })).toMatchObject({ ok: false, text: DISPUTES_TEXT.ruledAlready });
   });
 
-  it("an admin's own ranked match: the no contest on the other player's dispute goes through; a winner, or a dispute of its own, waits for another admin (review ranked R3)", async () => {
+  it("an admin's own ranked match: the no contest on the other player's dispute goes through; a winner, or a dispute of its own, waits for another admin", async () => {
     await rest(`admins/${bob.uid}`, 'PUT', true);
     try {
       const first = await rankedMatch();

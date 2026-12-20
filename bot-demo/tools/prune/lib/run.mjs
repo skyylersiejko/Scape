@@ -4,7 +4,7 @@
 // gone is not listed any more. Nothing outside matches/{mid} and mchat/{mid} is written;
 // history, ratings, the board, wallets, achievements, dispute records, reports and the moderation log stay.
 // Besides the matches it reads rk/pend and mod/reports once a run: what they name stays.
-import { LIMITS, isMatchId } from '../../../src/net/contract.ts';
+import { LIMITS, isMatchId, isUid } from '../../../src/net/contract.ts';
 import { DAY_MS, HOLDS, KEEP_DAYS, estimateBytes, jsonBytes, lastActivity, reportedMatches, verdict } from './decide.mjs';
 
 /** Matches read at a time. */
@@ -163,7 +163,7 @@ export async function readFacts(db, mid, cutoff) {
     db.get(`matches/${mid}/head`),
     db.get(`mchat/${mid}/h`),
   ]);
-  const disputers = Object.keys(result?.dispute ?? {}).filter((uid) => /^[A-Za-z0-9]{1,128}$/.test(uid));
+  const disputers = Object.keys(result?.dispute ?? {}).filter(isUid);
   const reviews = Object.fromEntries(await Promise.all(
     disputers.map(async (uid) => [uid, await db.get(`mod/disputes/${mid}_${uid}/rv`)]),
   ));

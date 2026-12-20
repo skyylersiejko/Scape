@@ -263,13 +263,15 @@ export async function seedMatch(suite: Suite, mid: string, s: MatchSeed): Promis
 }
 
 export interface MoveOpts {
+  /** The action's type, for the shortest payload of it. */
   t?: string;
   a?: string;
   h?: string;
   headH?: string;
   at?: unknown;
   headAt?: unknown;
-  n?: number;
+  /** The writer's seat. Left out, it is the right one: see upd(). */
+  seat?: unknown;
   key?: string;
   headBy?: string;
   claim?: Record<string, unknown>;
@@ -279,11 +281,12 @@ export interface MoveOpts {
   ws?: unknown;
 }
 
-/** A counter of a head: move() doesn't know the head it follows, so upd() works it out. */
-class Counter {
-  constructor(readonly mid: string, readonly by: string, readonly toAct: string, readonly field: 'na' | 'nb' | 'ws') {}
-  /** Counted on from the match as it is stored (CONTRACT.md §4.7). */
-  after({ meta, head }: { meta: { a: string; b: string }; head?: Record<string, any> }): unknown {
+/** The writer's seat, or a counter of the head: move() doesn't know the match it goes into, so upd() works it out. */
+class Open {
+  constructor(readonly mid: string, readonly by: string, readonly toAct: string, readonly field: 'seat' | 'na' | 'nb' | 'ws') {}
+  /** Worked out from the match as it is stored (CONTRACT.md §4.7, §4.8). */
+  from({ meta, head }: { meta: { a: string; b: string }; head?: Record<string, any> }): unknown {
+    if (this.field === 'seat') return this.by === meta.a ? 'a' : 'b';
     const old = head ?? { na: 0, nb: 0 };
     if (this.field === 'ws') return this.toAct === old.toAct ? old.ws : TS;
     return old[this.field] + (this.by === (this.field === 'na' ? meta.a : meta.b) ? 1 : 0);
@@ -298,14 +301,12 @@ export const payload = (t: string): string => `{"t":"${t}"}`;
  * head with seq, and optionally the claim (the contract's moveUpdate shape).
  */
 export function move(mid: string, seq: number, by: string, toAct: string, o: MoveOpts = {}): Record<string, unknown> {
-  const t = o.t ?? 'passPriority';
   const h = o.h ?? dig(`s${seq}`);
+  const open = (field: Open['field']) => new Open(mid, by, toAct, field);
   const out: Record<string, unknown> = {
     [`matches/${mid}/actions/${o.key ?? key(seq)}`]: {
-      n: o.n ?? seq,
-      by,
-      t,
-      a: o.a ?? payload(t),
+      by: o.seat === undefined ? open('seat') : o.seat,
+      a: o.a ?? payload(o.t ?? 'passPriority'),
       at: o.at ?? TS,
       h,
     },
@@ -315,7 +316,7 @@ export function move(mid: string, seq: number, by: string, toAct: string, o: Mov
       at: o.headAt ?? o.at ?? TS,
       toAct,
       h: o.headH ?? h,
-      ...Object.fromEntries((['na', 'nb', 'ws'] as const).map((f) => [f, o[f] === undefined ? new Counter(mid, by, toAct, f) : o[f]])),
+      ...Object.fromEntries((['na', 'nb', 'ws'] as const).map((f) => [f, o[f] === undefined ? open(f) : o[f]])),
     },
   };
   if (o.claim) out[`matches/${mid}/result/claim`] = o.claim;
@@ -327,13 +328,13 @@ export function logClaim(w: string, why: string, by: string, seq: number, h = di
   return { w, why, by, at: TS, seq, h };
 }
 
-/** Root multi-path update. The counters that move() left open are counted on from the stored head, read right before. */
+/** Root multi-path update. What move() left open is worked out from the stored match, read right before. */
 export async function upd(db: Db, updates: Record<string, unknown>): Promise<unknown> {
   const matches = new Map<string, any>();
   const filled = async (v: unknown): Promise<unknown> => {
-    if (v instanceof Counter) {
+    if (v instanceof Open) {
       if (!matches.has(v.mid)) matches.set(v.mid, await ownerRead.get(db)!(`matches/${v.mid}`));
-      return v.after(matches.get(v.mid));
+      return v.from(matches.get(v.mid));
     }
     if (!v || typeof v !== 'object' || '.sv' in v) return v;
     return Object.fromEntries(await Promise.all(Object.entries(v).map(async ([k, x]) => [k, await filled(x)])));

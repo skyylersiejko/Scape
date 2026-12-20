@@ -1,14 +1,5 @@
-/* The game screen on touch and small screens (p1-mobile; retention §6.3-6.6), and the parts it
-   added for every screen size: the in-app question and the Ancient picker's way back. The lobby's
-   tabs are in lobby.css; the breakpoints of the board itself stay in style.css. */
-
-/* ── The in-app question (ui/CardActionSheet.ts) ─────────────────────────────────────────────── */
-
-.game-question { max-width: 380px; text-align: center; }
-.game-question-title { line-height: 1.6; overflow-wrap: anywhere; }
-.game-question-body { margin: 0 0 16px; font-size: 12px; line-height: 1.5; color: var(--text-dim); }
-.game-question-actions { display: flex; gap: 8px; }
-.game-question-actions button { flex: 1 1 0; min-width: 0; padding: 10px; }
+/* The game screen on touch and small screens, and one part of it for every screen size: the Ancient
+   picker's way back. The lobby's tabs are in lobby.css; the breakpoints of the board itself stay in style.css. */
 
 /* ── The Ancient picker's way back ───────────────────────────────────────────────────────────── */
 
@@ -92,7 +83,7 @@
 /* ── Touch: the size of a fingertip ─────────────────────────────────────────────────────────── */
 
 @media (pointer: coarse) {
-  .ancient-selection-back, .game-question-actions button { min-height: 44px; }
+  .ancient-selection-back { min-height: 44px; }
   /* A held card is the sheet's, not a drag (the hand's order and the drops stay the mouse's). */
   .game-screen .card { -webkit-user-drag: none; }
 }

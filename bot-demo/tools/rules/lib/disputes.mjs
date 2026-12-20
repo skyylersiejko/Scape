@@ -1,6 +1,6 @@
 // mod/disputes/{mid}_{uid}: the record of a dispute, for the admins' list, with
 // its diagnostics x and its review rv. CONTRACT.md §4.13.
-import { ACCOUNT, ADMIN, AUTH, BUMPED, IS_ME, IS_NOW, IS_NUMBER, LOGGED, MID, NAME, NEW, NR, OTHER_FALSE, STRING, and, enumCheck, formatCheck, or, queryLast, tern } from './expr.mjs';
+import { ACCOUNT, ADMIN, AUTH, BUMPED, IS_ME, IS_NOW, IS_NUMBER, IS_STRING, LOGGED, MID, NAME, NEW, NR, OTHER_FALSE, STRING, and, enumCheck, formatCheck, or, queryLast, tern } from './expr.mjs';
 
 export function disputesRules(p) {
   const M = NEW('m');
@@ -33,10 +33,10 @@ export function disputesRules(p) {
         or(`${meta('mode')}.val() === 'ranked'`, and(or(ACCOUNT, `${NAME(OTHER)}.isString()`), BUMPED('disp', 3, M))),
       ),
       '.validate': "newData.hasChildren(['m', 'u', 'k', 'why', 'seq', 'at'])",
-      m: { '.validate': 'newData.isString()' },
-      u: { '.validate': 'newData.isString()' },
+      m: IS_STRING,
+      u: IS_STRING,
       k: { '.validate': enumCheck(p.vocab.matchModes) },
-      why: { '.validate': 'newData.isString()' },
+      why: IS_STRING,
       seq: IS_NUMBER,
       at: IS_NOW,
       // Diagnostics: the disputer, once, after the record.
@@ -58,7 +58,7 @@ export function disputesRules(p) {
         by: IS_ME,
         r: { '.validate': enumCheck(p.vocab.disputeReviews) },
         at: IS_NOW,
-        log: { '.validate': 'newData.isString()' },
+        log: IS_STRING,
         note: STRING(p.maxLen.rulingNote),
         $other: OTHER_FALSE,
       },

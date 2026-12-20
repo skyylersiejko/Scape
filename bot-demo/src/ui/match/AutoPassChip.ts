@@ -10,7 +10,7 @@
 // The setting belongs to this device (AUTO_PASS_STORAGE_KEY) and is on until it is switched
 // off. Where nothing can be stored it lasts until the page is closed.
 import { attachAutoPass, type AutoPassSession } from '../../match/online/autopass';
-import { browserStore, memoryStore, type KeyValueStore } from '../../match/online/storage';
+import { browserStore, memoryStore, type KeyValueStore } from '../../net/store';
 import type { MatchChromeItem, MountedItem } from '../../screens/match/chrome';
 import '../../styles/autopass.css';
 import { el } from '../dom';
@@ -54,15 +54,7 @@ export function mountAutoPass(session: AutoPassSession, store: KeyValueStore): M
     el('p', null, 'When you have no response, the game passes for you.', el('span', { class: 'if-room' }, ' Turn this off to always stop.')),
     el('button', { attrs: { id: 'btn-auto-pass-ok', type: 'button' }, on: { click: understood } }, 'OK'));
   const notice = el('div', { class: 'auto-pass-notice', attrs: { id: 'auto-pass-notice', role: 'status', 'aria-live': 'polite' } });
-  // Space is the board's key, also while the switch has the focus from a click. A button is pressed when the key comes up.
-  const root = el('div', {
-    class: 'auto-pass',
-    on: {
-      keyup: (event) => {
-        if (event.code === 'Space') event.preventDefault();
-      },
-    },
-  }, chip, el('div', { class: 'auto-pass-beside' }, hint, notice), late.shields);
+  const root = el('div', { class: 'auto-pass' }, chip, el('div', { class: 'auto-pass-beside' }, hint, notice), late.shields);
 
   function toggle(): void {
     settings.on = !settings.on;

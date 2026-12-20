@@ -1,4 +1,4 @@
-// Online-play contract, protocol version 2: Realtime Database paths, value
+// Online-play contract, protocol version 3: Realtime Database paths, value
 // shapes, limits, multi-path updates and a few pure helpers shared by the game,
 // the net layer, the rules generator and the tests. Matches, accounts, ranked
 // play and /config live here; chat, friends and moderation live in
@@ -6,7 +6,6 @@
 //
 // The prose spec is docs/multiplayer/CONTRACT.md. A test keeps its constants,
 // vocabulary, path and /config tables equal to the code.
-// Owner during Phase 1: `p1-contract`. Add exports; never rename them.
 //
 // This file has no runtime imports (the one import is type-only), so plain
 // Node 24 can import it directly through type stripping, e.g. from
@@ -24,7 +23,7 @@ import type { GameConfig } from '../types';
  * shapes, action encoding, rules, or anything that changes how a log replays
  * (engine rules, RNG consumption order, id scheme, digest).
  */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 // ---------------------------------------------------------------------------
 // Limits: the protocol's timings and bounds. They are built-in constants, never
@@ -39,8 +38,6 @@ export interface Limits {
   readonly turnGraceMs: number;
   /** Rule-enforced claim window: turnShownMs + turnGraceMs after head.at. */
   readonly turnMs: number;
-  /** Deadline of the replenish and draw steps (pending kind 'early'). */
-  readonly earlyMs: number;
   /** Consecutive timeouts that lose the match ('afk'). */
   readonly afkLimit: number;
   /** Offline time (match presence) after which the opponent may claim 'abandon'. */
@@ -51,12 +48,6 @@ export interface Limits {
   readonly revealMs: number;
   /** After the later reveal: Ancient pick window; then 'noancient' (a void in casual, a forfeit in ranked). */
   readonly ancientMs: number;
-  /**
-   * Unused since protocol version 2 (it was the confirmation window while the
-   * opponent is online); disputeWindowMs replaced it. Kept because names are
-   * never removed.
-   */
-  readonly confirmMs: number;
   /** After claim.at: a claim nobody disputed is final, whatever presence says. */
   readonly disputeWindowMs: number;
   /** A queue entry this old whose owner is offline may be deleted by anyone. */
@@ -92,13 +83,11 @@ export const LIMITS: Limits = Object.freeze({
   turnShownMs: 30_000,
   turnGraceMs: 15_000,
   turnMs: 45_000,
-  earlyMs: 10_000,
   afkLimit: 3,
   abandonMs: 90_000,
   noShowMs: 60_000,
   revealMs: 30_000,
   ancientMs: 60_000,
-  confirmMs: 60_000,
   disputeWindowMs: 180_000,
   queueStaleMs: 120_000,
   queueMaxAgeMs: 600_000,
@@ -119,13 +108,11 @@ export const TEST_LIMITS: Limits = Object.freeze({
   turnShownMs: 2_000,
   turnGraceMs: 1_000,
   turnMs: 3_000,
-  earlyMs: 1_000,
   afkLimit: 3,
   abandonMs: 3_000,
   noShowMs: 2_000,
   revealMs: 2_000,
   ancientMs: 2_000,
-  confirmMs: 2_000,
   disputeWindowMs: 2_000,
   queueStaleMs: 3_000,
   queueMaxAgeMs: 10_000,
@@ -136,6 +123,18 @@ export const TEST_LIMITS: Limits = Object.freeze({
   windowMs: 9_000,
   windowShownMs: 8_000,
 });
+
+/**
+ * The shortest time between two writes that leave a lobby presence row online. Each one reaches
+ * everybody who has the list of who is online on screen, and every searcher. An honest player
+ * changes its status some eight times an hour.
+ */
+export const PRESENCE_GAP_MS = 2_000;
+/**
+ * The shortest time between two writes of a casual queue entry by one player: each one changes
+ * what every searcher reads. A leave deletes the entry, so its stamp rate/{uid}/q keeps the time.
+ */
+export const QUEUE_JOIN_GAP_MS = 2_000;
 
 // ---------------------------------------------------------------------------
 // Action schema bounds (fixed by PROTOCOL_VERSION, never in /config).
@@ -186,9 +185,8 @@ export const MATCH_ID_RE = /^[-0-9A-Za-z_]{20}$/;
 /** Card instance ids made by the deterministic engine: c<n>. */
 export const CARD_ID_RE = /^c[0-9]{1,6}$/;
 /**
- * Ids made by today's makeId (engine.ts): ci_<uuid> or, without
- * crypto.randomUUID (plain-http LAN pages), ci_<ms>_<base36>. Accepted in
- * actions so local games keep working; online games never produce them.
+ * Two other forms of a card id, ci_<uuid> and ci_<ms>_<base36>. Accepted in
+ * actions; no game makes them.
  */
 export const LEGACY_CARD_ID_RE =
   /^ci_(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9]{1,16}_[0-9a-z]{0,32})$/;
@@ -312,12 +310,16 @@ export function isPicture(v: unknown): v is string {
 export function isSkin(v: unknown): v is string {
   return typeof v === 'string' && SKIN_RE.test(v);
 }
-/** A name an account may claim. Whether it is free (or reserved) only the database knows. */
 export function isCupKey(v: unknown): v is string {
   return typeof v === 'string' && CUP_KEY_RE.test(v);
 }
+/** A name an account may claim. Whether it is free (or reserved) only the database knows. */
 export function isUsername(v: unknown): v is string {
   return typeof v === 'string' && USERNAME_RE.test(v) && !usernameKey(v).startsWith(USERNAME_GUEST_PREFIX);
+}
+/** What a player can be called: a username, or a guest's name. */
+export function isPlayerName(v: unknown): v is string {
+  return isUsername(v) || isGuestName(v);
 }
 /** An address that can claim an inbox (PLAIN_EMAIL_RE), in any letter case. */
 export function isPlainEmail(v: unknown): v is string {
@@ -365,7 +367,7 @@ export const ANCIENT_IDS = [
   'field_of_imagination',
 ] as const satisfies readonly AncientId[];
 
-/** The 27 action types of actions/types.ts, in its order. */
+/** The action types of actions/types.ts, in its order. */
 export const ACTION_TYPES = [
   'selectAncient',
   'reselectAncient',
@@ -378,10 +380,13 @@ export const ACTION_TYPES = [
   'finishBlocks',
   'chooseDamageMode',
   'useAncient',
-  'sacrificeAncient',
+  'recycle',
+  'exileCancel',
   'sacrificeLandscape',
+  'discardThree',
   'ritualAdd',
   'ritualRemove',
+  'ritualDraw',
   'resolveRitualTarget',
   'cancelRitualTarget',
   'cultivate',
@@ -427,23 +432,23 @@ export const HISTORY_WHYS = [...CLAIM_WHYS, 'ruled'] as const satisfies readonly
 export const BUDGET_FREE_ACTIONS = ['concede', 'claimTimeout', 'claimAbandon'] as const satisfies readonly ActionType[];
 
 /**
- * GameState.endReason (and the gameOver event's why) as the reducer sets them:
- * engine wins (life, landscapes, imagination, finalBlow; 'win' if none
- * matched), concede, afk, abandon, and the pregame abort noancient (with
- * aborted set and no winner).
+ * GameState.endReason (and the gameOver event's why) as the reducer sets them: the
+ * engine's wins, from 'life' to 'finalBlow', concede, afk, abandon, and the pregame
+ * abort noancient (with aborted set and no winner).
  */
 export const END_REASONS = [
   'life',
   'landscapes',
   'imagination',
+  'everyKind',
+  'deck',
+  'noLandscapes',
   'finalBlow',
   'concede',
   'afk',
   'abandon',
   'noancient',
-  'win',
 ] as const;
-export type EndReason = (typeof END_REASONS)[number];
 
 /**
  * The claim reason for a finished state's endReason: concede, afk and abandon
@@ -480,23 +485,12 @@ export const DISPUTE_REVIEWS = ['upheld', 'rejected', 'engine', 'unclear'] as co
 // Value shapes, as read back from the database. Every `at` is written with
 // serverTimestamp() and must equal the server's `now` (rules check it).
 
-/** One value for each seat of a match: `a` is meta.a's, `b` is meta.b's. */
+/** A seat of a match: `a` is meta.a's, `b` is meta.b's. */
+export type Seat = 'a' | 'b';
+/** One value for each seat. */
 export interface Seats<T> {
   readonly a: T;
   readonly b: T;
-}
-
-/**
- * presence/{uid}: lobby presence. n is a guest name, or the account's own
- * username; i the player's picture, when one was chosen.
- * onDisconnect().update({on:false, at}) keeps n, st and i.
- */
-export interface PresenceValue {
-  on: boolean;
-  at: number;
-  n: string;
-  st?: PresenceStatus;
-  i?: string;
 }
 
 /** mm/q/{uid}/claim: written once, by the player who creates the match. */
@@ -504,21 +498,6 @@ export interface QueueClaim {
   by: Uid;
   m: MatchId;
 }
-
-/** mm/q/{uid}: the casual quick-match queue entry. */
-export interface QueueEntry {
-  at: number;
-  v: number;
-  claim?: QueueClaim;
-}
-
-/** mm/r/{uid}: the ranked queue entry. r is its owner's rating (ratings/{uid}/r). */
-export interface RankedQueueEntry extends QueueEntry {
-  r: number;
-}
-
-/** active/{uid}: the player's current match id. */
-export type ActiveValue = MatchId;
 
 /** matches/{mid}/meta: written once, by `a` (the player who created the match). */
 export interface MatchMeta {
@@ -595,12 +574,12 @@ export interface MatchHead {
 /**
  * matches/{mid}/actions/{actionKey(n)}: write-once, in the same update as head
  * seq n. One update resolves every serverTimestamp() to the same now, so
- * at === head.at for the newest action.
+ * at === head.at for the newest action. Every reconnecting player reads the whole
+ * log, so it says nothing twice: the seq is the key, the kind of move is the
+ * beginning of `a`, and `by` is the writer's seat.
  */
 export interface ActionEntry {
-  n: number;
-  by: Uid;
-  t: ActionType;
+  by: Seat;
   a: string;
   at: number;
   h: string;
@@ -781,7 +760,7 @@ export interface DisputeRecord {
 
 // ---------------------------------------------------------------------------
 // /config: the values the owner can change without a release. Public to read;
-// clients write nothing but the admins' flags. Built by tools/config
+// clients write nothing but the admins' flags and news. Built by tools/config
 // (CONTRACT.md §4.14). Whatever is missing closes its feature: a rule that reads
 // a missing value denies, and the client says "unavailable".
 
@@ -1091,9 +1070,8 @@ export const DISPUTES_ROOT = 'mod/disputes';
 export const CONFIG_ROOT = 'config';
 
 /**
- * Every top-level name of the database (the ones after `active` are new in
- * Phase 1; SOCIAL.md owns those this file has no builder for). None is a name
- * the old Scape used. Anything else is denied.
+ * Every top-level name of the database (SOCIAL.md owns those this file has no
+ * builder for). None is a name the old Scape used. Anything else is denied.
  */
 export const TOP_LEVEL_NAMES = [
   'presence',
@@ -1389,42 +1367,46 @@ export function pickUpdate(mid: MatchId, uid: Uid, d: AncientId, ts: ServerStamp
   return { [pickPath(mid, uid)]: pick };
 }
 
-/** What moveUpdate() counts from: the two players, and the head that the move follows. */
+/** What a head counts on from: the two players, and the head that the move follows. */
 export interface HeadBefore {
   meta: Pick<MatchMeta, 'a' | 'b'>;
-  /**
-   * The head as the server confirmed it. Never the SDK's local copy of an
-   * unanswered update: its ws is an estimate, and the rules want the stored one.
-   */
+  /** Its ws to the millisecond as the server has it, never the SDK's guess for an unanswered update. */
   head: Pick<MatchHead, 'seq' | 'toAct' | 'na' | 'nb' | 'ws'>;
 }
 
+/** A head whose move happened `at`: a time, or the server's own stamp while it is being written. */
+export type HeadAt<At> = Omit<MatchHead, 'at' | 'ws'> & { at: At; ws: number | At };
+
 /**
- * The counters of the next head. The mover's count goes up by one. ws stays
- * exactly as stored while toAct stays the same, and is a new server timestamp
- * when the turn changes hands; the rules refuse either mistake, so only this
- * function decides it.
+ * The head that a move leaves behind it. Everything in it follows from the head before and the
+ * move, so its writer stores it, and whoever reads the log works it out with the entry's own time
+ * and need not be sent it.
+ *
+ * The mover's count goes up by one. ws stays exactly as it was while toAct stays the same, and is
+ * the move's own time when the turn changes hands; the rules refuse either mistake.
  */
-function countersAfter(before: HeadBefore, m: Pick<MoveWrite, 'seq' | 'by' | 'toAct'>, ts: ServerStamp) {
+export function headAfter<At>(before: HeadBefore, m: Pick<MoveWrite, 'seq' | 'by' | 'toAct' | 'h'>, at: At): HeadAt<At> {
   const { meta, head } = before;
   if (m.seq !== head.seq + 1) throw new Error(`contract: move ${m.seq} does not follow head ${head.seq}`);
   if (otherPlayer(meta, m.by) === '') throw new Error(`contract: ${shown(m.by)} is not in this match`);
   const { na, nb, ws } = head;
   if (![na, nb, ws].every(Number.isFinite)) throw new Error('contract: the head before this move has no counters');
   return {
+    seq: m.seq,
+    by: m.by,
+    at,
+    toAct: m.toAct,
+    h: m.h,
     na: na + (m.by === meta.a ? 1 : 0),
     nb: nb + (m.by === meta.b ? 1 : 0),
-    ws: m.toAct === head.toAct ? ws : ts,
+    ws: m.toAct === head.toAct ? ws : at,
   };
 }
-
-/** A head as written: its window starts with it, or goes on from the stored time. */
-type HeadWrite = Stamped<Omit<MatchHead, 'ws'>> & { ws: number | ServerStamp };
 
 /** The start marker: head seq 0, written once both picks exist. Nobody has moved yet, and the first window starts with it. */
 export function startUpdate(mid: MatchId, by: Uid, toAct: Uid, h: string, ts: ServerStamp): Record<string, unknown> {
   if (toAct === '') throw new Error('contract: the start marker needs a player to act');
-  const head: HeadWrite = { seq: 0, by, at: ts, toAct, h, na: 0, nb: 0, ws: ts };
+  const head: HeadAt<ServerStamp> = { seq: 0, by, at: ts, toAct, h, na: 0, nb: 0, ws: ts };
   return { [headPath(mid)]: head };
 }
 
@@ -1434,7 +1416,6 @@ export interface MoveWrite {
   /** The new head seq (previous head seq + 1). */
   seq: number;
   by: Uid;
-  t: ActionType;
   /** encodeAction(action): canonical JSON, at most LIMITS.actionMaxLen chars. */
   a: string;
   /** Digest of the state after the action. */
@@ -1449,8 +1430,8 @@ export function moveUpdate(m: MoveWrite, ts: ServerStamp, before: HeadBefore): R
   if ((m.toAct === '') !== (m.claim !== undefined)) {
     throw new Error('contract: a move ends the game (toAct "") exactly when it carries a claim');
   }
-  const entry: Stamped<ActionEntry> = { n: m.seq, by: m.by, t: m.t, a: m.a, at: ts, h: m.h };
-  const head: HeadWrite = { seq: m.seq, by: m.by, at: ts, toAct: m.toAct, h: m.h, ...countersAfter(before, m, ts) };
+  const head = headAfter(before, m, ts);
+  const entry: Stamped<ActionEntry> = { by: m.by === before.meta.a ? 'a' : 'b', a: m.a, at: ts, h: m.h };
   const out: Record<string, unknown> = {
     [actionPath(m.mid, m.seq)]: entry,
     [headPath(m.mid)]: head,
@@ -1472,8 +1453,8 @@ export function moveUpdate(m: MoveWrite, ts: ServerStamp, before: HeadBefore): R
 // Accounts.
 
 /**
- * Claims `name` for an account and creates its profile. Once per account in
- * Phase 1. Write presence with the new name only after this has succeeded: its
+ * Claims `name` for an account and creates its profile. Once per account.
+ * Write presence with the new name only after this has succeeded: its
  * rule reads the profile as it was before the write, so one update for both is
  * refused.
  */
@@ -1618,7 +1599,7 @@ export interface ApplyInputs extends LockClears {
  */
 export function rankedWinner(result: ApplyInputs['result']): { w: Uid; why: HistoryWhy } | null {
   if (result.ruling && result.ruling.w !== '') return { w: result.ruling.w, why: 'ruled' };
-  if (!result.claim || result.void || (result.dispute && Object.keys(result.dispute).length > 0)) return null;
+  if (!result.claim || result.void || isDisputed(result)) return null;
   return { w: result.claim.w, why: result.claim.why };
 }
 
@@ -1959,22 +1940,17 @@ export function otherPlayer(meta: Pick<MatchMeta, 'a' | 'b'>, uid: Uid): Uid | '
 
 /**
  * The online GameState.cfg. Both peers must build the genesis with exactly
- * this value, because it is part of the state and of its digest. With LIMITS
- * it equals reduce-a's defaultGameConfig(true) (game/pending.ts); with
- * TEST_LIMITS every timer shrinks with the rules' windows. The turn window is
- * in it, so the engine and the replay know how long a player may keep the turn.
+ * this value, because it is part of the state and of its digest. The turn window
+ * is in it, so the engine and the replay know how long a player may keep the turn.
  */
 export function onlineGameConfig(limits: Limits = LIMITS): GameConfig {
   return {
     afkLimit: limits.afkLimit,
-    strictWasp: true,
     timers: {
       priority: limits.turnShownMs,
       blocks: limits.turnShownMs,
-      early: limits.earlyMs,
       pregame: limits.ancientMs,
     },
-    abandonMs: limits.abandonMs,
     windowMs: limits.windowMs,
     windowShownMs: limits.windowShownMs,
   };
@@ -2006,23 +1982,36 @@ export type Outcome =
   | { kind: 'final'; w: Uid; why: ClaimWhy }
   | { kind: 'nocontest'; why: VoidWhy | 'dispute' };
 
+/** A player has disputed the match: nothing in it counts unless an admin rules so. */
+export function isDisputed(result: Pick<MatchResult, 'dispute'> | null | undefined): boolean {
+  return !!result?.dispute;
+}
+
+/** Its players have nothing left to do about the ratings: applied, void or disputed. From then on rk/pend lets them go. */
+export function isSettled(result: MatchResult | null | undefined): boolean {
+  return !!result?.applied || !!result?.void || isDisputed(result);
+}
+
+/** The server time from which a claim is final without anybody's ok. Until then it can be disputed. */
+export function finalAt(claim: Pick<ResultClaim, 'at'>, limits: Pick<Limits, 'disputeWindowMs'> = LIMITS): number {
+  return claim.at + limits.disputeWindowMs;
+}
+
 /**
  * Decides the outcome from the result node (FINAL v2). A claim is final when no
  * dispute exists and one of: its reason is final at once (a forfeit, or a
- * concede); the claimer's opponent wrote ok; or disputeWindowMs has passed since
- * the claim. Each of these is write-once or grows with time, and a dispute may
- * only come before them, so a result that is final stays final. Presence, which
- * the loser controls, no longer counts; its parameter stays for the callers.
+ * concede); the claimer's opponent wrote ok; or finalAt() has come. Each of
+ * these is write-once or grows with time, and a dispute may only come before
+ * them, so a result that is final stays final.
  */
 export function matchOutcome(
   meta: Pick<MatchMeta, 'a' | 'b'>,
   result: MatchResult | null | undefined,
-  _presence: Record<Uid, MatchPresenceValue> | null | undefined,
   now: number,
   limits: Pick<Limits, 'disputeWindowMs'> = LIMITS,
 ): Outcome {
   if (!result) return { kind: 'open' };
-  if (result.dispute && Object.keys(result.dispute).length > 0) return { kind: 'nocontest', why: 'dispute' };
+  if (isDisputed(result)) return { kind: 'nocontest', why: 'dispute' };
   if (result.void) return { kind: 'nocontest', why: result.void.why };
   const claim = result.claim;
   if (!claim) return { kind: 'open' };
@@ -2030,6 +2019,6 @@ export function matchOutcome(
   if ((FINAL_AT_ONCE_WHYS as readonly ClaimWhy[]).includes(claim.why)) return { kind: 'final', ...decided };
   const other = otherPlayer(meta, claim.by);
   if (other !== '' && result.ok?.[other] !== undefined) return { kind: 'final', ...decided };
-  if (typeof claim.at === 'number' && now - claim.at >= limits.disputeWindowMs) return { kind: 'final', ...decided };
+  if (now >= finalAt(claim, limits)) return { kind: 'final', ...decided };
   return { kind: 'claimed', ...decided };
 }

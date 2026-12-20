@@ -3,7 +3,7 @@
 // watchers (match/online/resilience) and a fake session: the countdown to this client's claim,
 // and the word when the opponent returns.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEADLINE_MARGIN_MS } from '../../src/match/online/session';
+import { DEADLINE_MARGIN_MS } from '../../src/match/online/times';
 import { attachResilience, type Resilience } from '../../src/match/online/resilience';
 import { LIMITS } from '../../src/net/contract';
 import * as chromeItems from '../../src/screens/match/chrome-items';

@@ -2,7 +2,7 @@
 // field's own .validate runs only when that field is written (VERDICT-P1 A10).
 // These writes leave every possible field out, or change one field afterwards.
 // The rows of matches, the lobby and the casual queue; the chats, the apply and
-// the other rows of Phase 1 have the same attack in their own suites.
+// the other rows have the same attack in their own suites.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { pairUpdate } from '../../src/net/contract';
 import { DB_EMU, TS, V, cast, dig, hex64, key, logClaim, move, newMid, openSuite, seedMatch, upd, type Stage, type Suite } from './helpers';

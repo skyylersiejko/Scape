@@ -7,12 +7,11 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FirebaseClient } from '../../../src/net/firebase';
-import { PROTOCOL_VERSION, SECRET_STORAGE_PREFIX, TEST_LIMITS, commitPath } from '../../../src/net/contract';
+import { PROTOCOL_VERSION, SECRET_STORAGE_PREFIX, TEST_LIMITS, commitPath, revealPath } from '../../../src/net/contract';
+import { memoryStore, type KeyValueStore } from '../../../src/net/store';
 import { commitFor } from '../../../src/match/online/handshake';
 import { OnlineMatchSession } from '../../../src/match/online/session';
-import {
-  SECRET_AT_STORAGE_PREFIX, forgetSecret, loadSecret, memoryStore, saveSecret, type KeyValueStore,
-} from '../../../src/match/online/storage';
+import { SECRET_AT_STORAGE_PREFIX, forgetSecret, loadSecret, saveSecret } from '../../../src/match/online/storage';
 import { A, B, MID } from './fixtures';
 
 /** What the earlier match under MID revealed, for everyone to see. */
@@ -41,7 +40,11 @@ function fakeMatch(at: number, setup: Record<string, unknown> = {}) {
     onChildAdded: () => () => {},
     onChildChanged: () => () => {},
     onChildRemoved: () => () => {},
-    set: async (ref: { path: string }, value: unknown) => void sets.push({ path: ref.path, value }),
+    // No row comes back from here, so a reveal stays on its way: once it were written, the session would send it again.
+    set: (ref: { path: string }, value: unknown) => {
+      sets.push({ path: ref.path, value });
+      return ref.path.includes('/r/') ? new Promise<void>(() => {}) : Promise.resolve();
+    },
     update: async () => {},
     remove: async () => {},
     onDisconnect: () => ({ set: async () => {}, cancel: async () => {} }),
@@ -55,7 +58,7 @@ afterEach(async () => {
 });
 
 /** A's session on that match, with this device's store. Resolves with the commit it wrote, if any. */
-async function commitOf(match: ReturnType<typeof fakeMatch>, store: KeyValueStore): Promise<{ session: OnlineMatchSession; h: string | null }> {
+async function commitOf(match: ReturnType<typeof fakeMatch>, store: KeyValueStore): Promise<string | null> {
   const session = new OnlineMatchSession({
     client: match.client, mid: MID, uid: A, limits: TEST_LIMITS, serverNow: () => Date.now(), store, retain: () => () => {},
     randomBytes: (n) => new Uint8Array(n).fill(7), digestProvider: null, presence: null, logger: { warn: () => {}, info: () => {} },
@@ -64,7 +67,7 @@ async function commitOf(match: ReturnType<typeof fakeMatch>, store: KeyValueStor
   await session.start();
   for (let i = 0; i < 50 && !match.sets.some((s) => s.path === commitPath(MID, A)); i++) await sleep(10);
   const commit = match.sets.find((s) => s.path === commitPath(MID, A))?.value as { h: string } | undefined;
-  return { session, h: commit?.h ?? null };
+  return commit?.h ?? null;
 }
 
 describe('a match id that comes back', () => {
@@ -72,7 +75,7 @@ describe('a match id that comes back', () => {
     const now = Date.now();
     const store = memoryStore();
     expect(saveSecret(store, MID, OLD, now - 30 * DAY)).toBe(true); // the first match, paired a month ago
-    const { h } = await commitOf(fakeMatch(now), store);
+    const h = await commitOf(fakeMatch(now), store);
     expect(h).toBe(await commitFor(FRESH, null));
     expect(h).not.toBe(await commitFor(OLD, null));
     // Kept for the new match from now on, so that a reload before the reveal can still reveal.
@@ -83,7 +86,7 @@ describe('a match id that comes back', () => {
   it('nor one kept without a time, by a version from before', async () => {
     const now = Date.now();
     const store = memoryStore({ [SECRET_STORAGE_PREFIX + MID]: OLD });
-    const { h } = await commitOf(fakeMatch(now), store);
+    const h = await commitOf(fakeMatch(now), store);
     expect(h).toBe(await commitFor(FRESH, null));
   });
 
@@ -91,17 +94,17 @@ describe('a match id that comes back', () => {
     const now = Date.now();
     const store = memoryStore();
     saveSecret(store, MID, OLD, now);
-    const { h } = await commitOf(fakeMatch(now), store);
+    const h = await commitOf(fakeMatch(now), store);
     expect(h).toBe(await commitFor(OLD, null));
   });
 
   it('once committed, the kept secret is checked against the commit alone, as before: also one kept without a time', async () => {
     const now = Date.now();
-    const setup = { c: { [A]: { h: await commitFor(OLD, null), at: now } } };
-    const { session, h } = await commitOf(fakeMatch(now, setup), memoryStore({ [SECRET_STORAGE_PREFIX + MID]: OLD }));
-    expect(h).toBeNull(); // nothing is committed twice
-    for (let i = 0; i < 50 && session.secretStatus === 'unknown'; i++) await sleep(10);
-    expect(session.secretStatus).toBe('ok');
+    const match = fakeMatch(now, { c: { [A]: { h: await commitFor(OLD, null), at: now }, [B]: { h: await commitFor(FRESH, null), at: now } } });
+    expect(await commitOf(match, memoryStore({ [SECRET_STORAGE_PREFIX + MID]: OLD }))).toBeNull(); // nothing is committed twice
+    const reveal = () => match.sets.find((s) => s.path === revealPath(MID, A))?.value;
+    for (let i = 0; i < 50 && !reveal(); i++) await sleep(10);
+    expect(reveal()).toMatchObject({ s: OLD }); // it fits the commit, so it is revealed
   });
 });
 

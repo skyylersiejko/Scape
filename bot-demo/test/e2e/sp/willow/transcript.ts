@@ -1,7 +1,7 @@
 import type { CardView, SideView } from './probe.ts';
 
 /** Bump when the transcript's shape changes (then re-record the golden). */
-export const TRANSCRIPT_FORMAT = 'scape-willow-transcript/1';
+export const TRANSCRIPT_FORMAT = 'scape-willow-transcript/2';
 
 /**
  * GameState fields the golden comparison ignores, so that routing play through
@@ -48,7 +48,7 @@ export interface SideSummary {
   deck: number | null;
   landscapes: number;
   landscapesExhausted: number;
-  /** e.g. "Pondus", "Merfolk (exhausted)", "Wasp (summoning sick)", "Shroon (damage 2)", "Insect (on stack)" */
+  /** e.g. "Pondus", "Merfolk (exhausted)", "Shroon (damage 2)", "Insect (on stack)" */
   beings: string[];
   yard: number | null;
   exile?: number | null;
@@ -75,7 +75,6 @@ export interface Transcript {
   meta: TranscriptMeta;
   start: {
     playButton: string | null;
-    willow: Record<string, string> | null;
     ancients: string[];
   };
   turns: TurnRecord[];
@@ -87,15 +86,14 @@ export interface Transcript {
     you: SideSummary;
     bot: SideSummary;
   } | null;
-  /** The start screen after "Return to Lobby" (Willow has learned from the game). */
-  after: { playButton: string | null; willow: Record<string, string> | null } | null;
+  /** The start screen after "Return to Lobby". */
+  after: { playButton: string | null } | null;
 }
 
 function flags(c: CardView): string[] {
   const out: string[] = [];
   if (c.onStack) out.push('on stack');
   if (c.exhausted) out.push('exhausted');
-  if (c.sick) out.push('summoning sick');
   if (c.attacker) out.push('attacking');
   if (c.blocker) out.push('blocking');
   if (c.damage > 0) out.push(`damage ${c.damage}`);
@@ -125,7 +123,7 @@ export function summarizeSide(side: SideView, handCards?: string[]): SideSummary
   return out;
 }
 
-/** Card-id formats: `ci_<uuid>` (today), `ci_<ms>_<base36>` (no randomUUID), `c<n>` (after the rng change). */
+/** Card-id formats: `c<n>`, and the two that came before it, which the transcript's own tests still use: `ci_<uuid>` and `ci_<ms>_<base36>`. */
 const ID_FORMATS = String.raw`\bci_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\bci_\d+_[0-9a-z]+\b|\bc\d+\b`;
 
 /**

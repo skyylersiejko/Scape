@@ -55,13 +55,11 @@ describe.skipIf(!DB_EMU)('achievements', () => {
     const g = await endedMatch(s, o);
     const { gain = 16, ancient = ANC_A, last = {} } = o;
     const row = { n: 'x', r: 1216, why: o.why ?? 'game', at: 1 };
-    const by = g[last?.by ?? 'a'].uid;
-    const t = last?.t ?? 'useAncient';
     await s.patch({
       [historyRowPath(g.a.uid, g.mid)]: { ...row, o: g.b.uid, w: (o.w ?? 'a') === 'a', d: gain },
       [historyRowPath(g.b.uid, g.mid)]: { ...row, o: g.a.uid, w: o.w === 'b', d: -gain },
       [`matches/${g.mid}/setup/anc/${g.a.uid}/d`]: ancient,
-      ...(last && { [actionPath(g.mid, 4)]: { n: 4, by, t, a: payload(t), at: 1, h: dig('s4') } }),
+      ...(last && { [actionPath(g.mid, 4)]: { by: last.by ?? 'a', a: payload(last.t ?? 'useAncient'), at: 1, h: dig('s4') } }),
     });
     return g;
   };
@@ -227,6 +225,11 @@ describe.skipIf(!DB_EMU)('achievements', () => {
     await s.put(`${claimPath(g.mid)}/seq`, 4);
     expect(await taken(g.a, 'imagine', { ...notTimes, now: TS })).toEqual([]);
     expect(await put(g.a, 'imagine', g.mid)).toBe('accepted');
+    // Won by the player in the other seat.
+    const b = await won({ w: 'b', last: { by: 'b' } });
+    await s.put(`matches/${b.mid}/setup/anc/${b.b.uid}/d`, FIELD);
+    expect(await put(b.a, 'imagine', b.mid)).toBe('denied');
+    expect(await put(b.b, 'imagine', b.mid)).toBe('accepted');
   });
 
   it('the seven of the player\'s own word: with the server\'s time, once, also before the email is verified', async () => {

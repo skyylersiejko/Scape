@@ -1,32 +1,9 @@
 /* The leaderboard (screens/LeaderboardScreen.ts) and the staff's Top 100 tab (admin/top100/Top100Tab.ts).
    Every class starts with .lb- or .t100-, so no other screen changes (style.css has older .leaderboard-*). */
 
-/* ── The board: one card that scrolls, because the app around it never does ──── */
+/* ── The board, in the frame of page.css ───────────────────────────────────────── */
 
-.lb-screen {
-  display: flex;
-  height: 100%;
-  max-height: 100dvh;
-  overflow-y: auto;
-  padding:
-    calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right))
-    calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
-  background:
-    radial-gradient(ellipse at 50% 0%, #2d1b6933 0%, transparent 70%),
-    radial-gradient(ellipse at 50% 100%, #006b1c22 0%, transparent 70%),
-    var(--bg);
-}
-.lb-card {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  width: min(640px, 100%);
-  margin: 0 auto auto; /* at the top: a long board starts where the eye does */
-  padding: 20px;
-  background: var(--bg2);
-  border: 2px solid var(--purple-light);
-  box-shadow: 6px 6px 0 var(--purple-dark), var(--glow-purple);
-}
+.lb-card { width: min(640px, 100%); }
 .lb-head { display: flex; flex-direction: column; gap: 8px; }
 .lb-title { font-size: 18px; line-height: 1.4; }
 .lb-season { font-size: 13px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 1px; }
@@ -34,7 +11,6 @@
 .lb-bar { display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex-wrap: wrap; }
 .lb-as-of { flex: 1; font-size: 13px; color: var(--text-dim); }
 .lb-screen button { min-height: 44px; font-size: 13px; }
-.lb-screen :is(button, a):focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 .lb-status { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
 .lb-status:empty { display: none; }
 .lb-foot { font-size: 13px; line-height: 1.5; color: var(--text-dim); }
@@ -74,8 +50,6 @@
 .lb-you { flex: none; padding: 1px 6px; background: var(--green); color: var(--bg); font-size: 11px; text-transform: uppercase; letter-spacing: 1px; }
 
 @media (max-width: 480px) {
-  .lb-screen { padding-left: calc(8px + env(safe-area-inset-left)); padding-right: calc(8px + env(safe-area-inset-right)); }
-  .lb-card { padding: 14px 10px; }
   .lb-table { font-size: 13px; }
   .lb-table th, .lb-table td { padding-left: 4px; padding-right: 4px; }
 }
@@ -86,7 +60,6 @@
 .t100 h2 { font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
 .t100 h3 { font-size: 11px; line-height: 1.6; margin-bottom: 8px; }
 .t100 button { min-height: 44px; font-size: 12px; }
-.t100 :is(button, a, input):focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 .t100-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .t100-head h2 { flex: 1; }
 .t100-as-of, .t100-intro, .t100-dim { color: var(--text-dim); font-size: 13px; }

@@ -3,8 +3,7 @@
 // they come back, it says so.
 import type { MatchChromeContext, MatchChromeItem, MountedItem } from '../../screens/match/chrome';
 import '../../styles/match-status.css';
-import { el } from '../dom';
-import { say } from './ConnectionBanner';
+import { el, say } from '../dom';
 
 /** How long "… is back." stays. */
 export const OPPONENT_BACK_MS = 3_000;

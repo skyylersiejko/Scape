@@ -4,8 +4,9 @@
 import { describe, expect, it } from 'vitest';
 import type { FirebaseClient } from '../../../src/net/firebase';
 import { PROTOCOL_VERSION, SECRET_STORAGE_PREFIX, activePath, metaPath } from '../../../src/net/contract';
+import { memoryStore } from '../../../src/net/store';
 import { readActiveMatch, resumeActiveMatch, watchActiveMatch } from '../../../src/match/online/rejoin';
-import { SECRET_AT_STORAGE_PREFIX, memoryStore } from '../../../src/match/online/storage';
+import { SECRET_AT_STORAGE_PREFIX } from '../../../src/match/online/storage';
 import { quietLog } from './fixtures';
 
 const ME = 'alice1';
@@ -216,7 +217,7 @@ describe('watchActiveMatch', () => {
     off();
   });
 
-  describe("a match that is void (the lobby's Match in progress goes by itself, review client C1)", () => {
+  describe("a match that is void (the lobby's Match in progress goes by itself)", () => {
     /** This browser's storage, with the secret of MID and of another match. */
     const browser = () => memoryStore({
       [SECRET_STORAGE_PREFIX + MID]: 'a'.repeat(64),

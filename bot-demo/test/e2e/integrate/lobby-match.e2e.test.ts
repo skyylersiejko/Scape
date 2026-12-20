@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
-import { GUEST_NAME_RE, PROTOCOL_VERSION, UID_RE } from '../../../src/net/contract.ts';
+import { GUEST_NAME_RE, PROTOCOL_VERSION, UID_RE, type MatchMeta } from '../../../src/net/contract.ts';
+import { movesOf } from '../../lib/log.ts';
 import { saveFailureArtifacts } from '../lib/artifacts.ts';
 import { launchChrome, newE2EContext, type E2EContext, type E2EPage } from '../lib/browser.ts';
 import { assertNoUnexpectedConsole, formatEntry, type ConsoleCapture } from '../lib/console.ts';
@@ -10,19 +11,18 @@ import { clickVisible } from '../lib/input.ts';
 import { atRest, projectFromEnv } from '../mp/harness.ts';
 
 /**
- * The online lobby and match wired into the app (Phase 0, `integrate`): two real browsers, the
+ * The online lobby and match wired into the app: two real browsers, the
  * Vite dev server in emulator mode, the Firebase emulators and the production rules
  * (database.rules.json). Everything goes through the UI: LobbyScreen, the page's one
  * Matchmaker (main.ts), the match-found banner, the router and the match route
- * (OnlineMatchScreen, then BotGameScreen in online mode).
+ * (OnlineMatchScreen, then GameScreen in online mode).
  *
  * 1. Two guests open the lobby and see each other online. Play Online then Cancel leaves the
  *    queue. Play Online by both pairs them: each sees "Opponent found" and both land on
  *    #/match/<the same mid>. Then they play: the handshake, both Ancient picks, both boards in
- *    step (the turn player's screen claims replenish and draw by itself), the card back that one
- *    of them made in the lobby, an end of turn the other browser sees, a reload that resumes the
- *    match from the log, and a concede: Victory and Defeat, both active locks cleared, both back
- *    in the lobby.
+ *    step, the card back that one of them made in the lobby, an end of turn the other browser
+ *    sees, a reload that resumes the match from the log, and a concede: Victory and Defeat, both
+ *    active locks cleared, both back in the lobby.
  * 2. Willow while you wait (this replaces mm's bridge-driven check and keeps its assertions on
  *    the connection holds): the queue keeps the page's connection while the player is in a
  *    Willow game; a pairing shows the banner there, and Join now opens the match. Leaving the
@@ -228,10 +228,10 @@ function assertConsole(captures: ConsoleCapture[]): void {
   assertNoUnexpectedConsole(captures);
 }
 
-/** The match log as [by, t], in seq order. */
+/** The match log as [who, what], in seq order. */
 async function moves(mid: string): Promise<Array<[string, string]>> {
-  const log = (await rest<Record<string, { by: string; t: string }> | null>(`matches/${mid}/actions`)) ?? {};
-  return Object.keys(log).sort().map((key): [string, string] => [log[key].by, log[key].t]);
+  const { meta, actions } = await rest<{ meta: MatchMeta; actions?: unknown }>(`matches/${mid}`);
+  return movesOf(meta, actions).map((move): [string, string] => [move.by, move.t]);
 }
 
 describe.skipIf(!ENABLED)(`lobby to match in two browsers (${PROJECT}, production rules)`, () => {
@@ -358,19 +358,18 @@ describe.skipIf(!ENABLED)(`lobby to match in two browsers (${PROJECT}, productio
         (t) => t === `Waiting for ${bob.name} to choose…`);
       await press(b.page, '.ancient-select-card[data-id="misty_isle"]');
 
-      // Both boards in step: the turn player's screen claims replenish and draw by itself, and
-      // both settle at play1 of the first turn.
+      // Both boards in step, at play1 of the first turn.
       const both = views(a.page, b.page);
       const [atA, atB] = await until('both at play1', both,
-        ([x, y]) => x.phase === 'play1' && y.phase === 'play1' && x.seq === y.seq, 30_000);
+        ([x, y]) => [x, y].every((v) => v.session === 'playing' && v.phase === 'play1') && x.seq === y.seq, 30_000);
       const first = atA.turn!;
       const second = first === alice.uid ? bob.uid : alice.uid;
       const [firstPage, secondPage] = first === alice.uid ? [a.page, b.page] : [b.page, a.page];
       expect([alice.uid, bob.uid]).toContain(first);
       expect(atB.turn).toBe(first);
-      expect(atA.seq).toBe('2');
-      expect(await moves(mid)).toEqual([[first, 'claimTimeout'], [first, 'claimTimeout']]);
-      expect(await rest(`matches/${mid}/head`)).toMatchObject({ seq: 2, toAct: first });
+      expect(atA.seq).toBe('0');
+      expect(await moves(mid)).toEqual([]);
+      expect(await rest(`matches/${mid}/head`)).toMatchObject({ seq: 0, toAct: first });
       expect(await turnLabel(firstPage)).toBe('yours');
       expect(await turnLabel(secondPage)).toBe('theirs');
       expect(await text(a.page, '.wp-label-opp')).toBe(bob.name);
@@ -382,17 +381,14 @@ describe.skipIf(!ENABLED)(`lobby to match in two browsers (${PROJECT}, productio
       expect([await rest(`matches/${mid}/setup/c/${alice.uid}/k`), await rest(`matches/${mid}/setup/c/${bob.uid}/k`)]).toEqual([EMBER, null]);
       expect(await bothBacks()).toEqual([[[EMBER], [null]], [[null], [EMBER]]]);
 
-      // The turn player ends the turn; the other browser sees it and claims its own replenish
-      // and draw.
+      // The turn player ends the turn; the other browser sees it and has its own.
       await clearTurnPopup(firstPage);
       await press(firstPage, '#btn-end-turn');
       const [nextA, nextB] = await until('both at play1 of the second turn', both,
         ([x, y]) => x.turn === second && y.turn === second && x.phase === 'play1' && y.phase === 'play1' && x.seq === y.seq,
         30_000);
       expect(nextA.seq).toBe(nextB.seq);
-      expect(await moves(mid)).toEqual([
-        [first, 'claimTimeout'], [first, 'claimTimeout'], [first, 'endTurn'], [second, 'claimTimeout'], [second, 'claimTimeout'],
-      ]);
+      expect(await moves(mid)).toEqual([[first, 'endTurn']]);
       expect(await turnLabel(secondPage)).toBe('yours');
       expect(await turnLabel(firstPage)).toBe('theirs');
 
@@ -412,8 +408,8 @@ describe.skipIf(!ENABLED)(`lobby to match in two browsers (${PROJECT}, productio
       // the claim; each session then clears its active lock, sets st back to 'lobby' and lets go
       // of its connection hold.
       await concede(firstPage);
-      await until('defeat for the conceder', () => text(firstPage, '#win-overlay .modal-title'), (t) => t.includes('DEFEAT'));
-      await until('victory for the other', () => text(secondPage, '#win-overlay .modal-title'), (t) => t.includes('VICTORY'));
+      await until('defeat for the conceder', () => text(firstPage, '#win-overlay .dialog-title'), (t) => t.includes('DEFEAT'));
+      await until('victory for the other', () => text(secondPage, '#win-overlay .dialog-title'), (t) => t.includes('VICTORY'));
       expect(await rest(`matches/${mid}/result/claim`)).toMatchObject({ w: second, why: 'concede', by: first });
       for (const [page, who, player] of players) {
         await until(`${who} lock cleared`, () => rest(`active/${player.uid}`), (lock) => lock === null);

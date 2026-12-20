@@ -10,6 +10,8 @@ import {
 import { buildStartState } from '../../../src/match/online/replay';
 import { stateDigest, toActOf, whyOf } from '../../../src/match/online/moves';
 import type { SessionPhase, SubmitOptions, SubmitResult } from '../../../src/match/online/types';
+import { planAbandon } from '../../../src/match/online/abandon';
+import { planTurnDeadline, type TurnDeadlinePlan } from '../../../src/match/online/deadlines';
 import type { ResilienceSession } from '../../../src/match/online/resilience';
 import type { VisibilitySource } from '../../../src/match/online/resilience/triggers';
 
@@ -21,13 +23,13 @@ export const T0 = 1_764_770_000_000;
 const META = { a: A, b: B, at: T0 - 60_000 } as const;
 const SEED = '00112233445566778899aabbccddeeff';
 
-/** S0 of a fixed match (TEST_LIMITS timers): the first player's replenish step, its turn window 1 s old at T0. */
-export function startState(): { s0: GameState; first: Uid; second: Uid } {
+/** S0 of a fixed match (TEST_LIMITS timers): the first player's first play phase, which began with the later pick at `at`. */
+export function startState(at = T0 - 1_000): { s0: GameState; first: Uid; second: Uid } {
   const s = buildStartState({
     mid: MID,
     meta: META,
     seed: SEED,
-    picks: { [A]: { d: 'misty_isle', at: T0 - 2_000 }, [B]: { d: 'nest_of_swarm', at: T0 - 1_000 } },
+    picks: { [A]: { d: 'misty_isle', at: at - 1_000 }, [B]: { d: 'nest_of_swarm', at } },
     limits: TEST_LIMITS,
   });
   if (!s.ok) throw new Error(s.reason);
@@ -44,6 +46,14 @@ export function play(state: GameState, actor: Uid, action: GameAction, now: numb
 /** The head a writer would put on `state` at seq `seq`, server time `at`, as if its turn window started with it. */
 export function headOf(state: GameState, seq: number, at: number, by: Uid = A): MatchHead {
   return { seq, by, at, toAct: toActOf(state), h: stateDigest(state), na: 0, nb: 0, ws: at };
+}
+
+/** What the turn deadline's watcher has worked out for `session`, with the abandon watcher beside it. The screen gets two fields of it. */
+export function turnPlan(session: Omit<ResilienceSession, 'submit' | 'onChange'>): TurnDeadlinePlan | null {
+  const { limits, phase, isConnected: connected } = session;
+  const now = { limits, phase, head: session.head(), result: session.result() };
+  const abandon = planAbandon({ ...now, connected, presence: session.opponentPresence() });
+  return planTurnDeadline({ ...now, viewer: session.viewerUid, state: session.state(), abandonPending: abandon.view.willClaim });
 }
 
 export interface Deferred<T> {
@@ -88,7 +98,6 @@ export class FakeSession implements ResilienceSession {
   private _result: MatchResult | null = null;
   private _presence: MatchPresenceValue | null = null;
   private readonly changes = new Set<() => void>();
-  private readonly presences = new Set<(p: MatchPresenceValue | null) => void>();
 
   constructor(viewer: Uid) {
     this.viewerUid = viewer;
@@ -116,10 +125,6 @@ export class FakeSession implements ResilienceSession {
     this.changes.add(listener);
     return () => void this.changes.delete(listener);
   }
-  onOpponentPresence(listener: (p: MatchPresenceValue | null) => void): () => void {
-    this.presences.add(listener);
-    return () => void this.presences.delete(listener);
-  }
   submit(action: GameAction, opts?: SubmitOptions): Promise<SubmitResult> {
     const reply = deferred<SubmitResult>();
     this.calls.push({ action, opts, at: this.serverNow(), reply });
@@ -128,20 +133,15 @@ export class FakeSession implements ResilienceSession {
 
   /** Listener counts (dispose checks). */
   listeners(): number {
-    return this.changes.size + this.presences.size;
+    return this.changes.size;
   }
 
   // ── Test controls ──
 
-  /** The applied state at `seq` with its head (caught up). */
+  /** The applied state at `seq` with its head. */
   tip(state: GameState, seq: number, head: MatchHead): void {
     this._state = state;
     this._seq = seq;
-    this._head = head;
-    this.emit();
-  }
-  /** A head that runs ahead of the applied state. */
-  setHead(head: MatchHead | null): void {
     this._head = head;
     this.emit();
   }
@@ -159,7 +159,6 @@ export class FakeSession implements ResilienceSession {
   }
   setPresence(p: MatchPresenceValue | null): void {
     this._presence = p;
-    for (const l of [...this.presences]) l(p);
     this.emit();
   }
   emit(): void {
@@ -185,8 +184,8 @@ export interface Landed {
 /**
  * A FakeSession that plays every submit through the real reducer `latency` ms
  * later, stamped with serverNow() then, as the database would: one move at a
- * time in submit order; a submit whose ifSeq is no longer the applied seq and
- * the head writes nothing ('stale'), as does any submit once a result exists
+ * time in submit order; a submit whose ifSeq is no longer the applied seq
+ * writes nothing ('stale'), nor does any submit once a result exists
  * ('not-playing'). A move that ends the game sets the claim the session would
  * attach ({w, why, by: the viewer}).
  */
@@ -208,7 +207,7 @@ export class AutoSession extends FakeSession {
     const now = this.serverNow();
     const state = this.state();
     if (this.result() || !state) return FAIL('not-playing');
-    if (opts?.ifSeq !== undefined && (opts.ifSeq !== this.seq() || opts.ifSeq !== this.head()?.seq)) return FAIL('stale');
+    if (opts?.ifSeq !== undefined && opts.ifSeq !== this.seq()) return FAIL('stale');
     const r = applyAction(state, this.viewerUid, action, { now, online: true });
     if (!r.ok) return FAIL('illegal', r.reason);
     const seq = this.seq() + 1;

@@ -1,11 +1,11 @@
-// Firebase client foundation for online play (Phase 0).
+// The Firebase client for online play.
 //
 // The Firebase SDK is never part of the start bundle. It is fetched with dynamic
 // import() only when an online screen opens, so a Willow game neither downloads
 // the SDK nor opens a connection. The Spark plan allows 100 simultaneous Realtime
 // Database connections in total, which is why that matters.
 //
-// Phase 0 runs only against the local emulators. The client is configured from
+// It runs only against the local emulators so far. The client is configured from
 // Vite env (see bot-demo/.env.emulator, used with `vite --mode emulator`). Any
 // other build reports online play as unavailable and never connects anywhere:
 // there is deliberately no production configuration in this file.
@@ -17,6 +17,7 @@
 import type { FirebaseApp } from 'firebase/app';
 import type { Auth } from 'firebase/auth';
 import type { Database } from 'firebase/database';
+import { part } from '../parts/part';
 
 export type AppSdk = typeof import('firebase/app');
 export type AuthSdk = typeof import('firebase/auth');
@@ -74,7 +75,7 @@ const HOST_NAME = /^[A-Za-z0-9.-]{1,253}$/;
 /**
  * Reads the online configuration from Vite env. Pure: no imports, no network.
  *
- * - `VITE_FB_MODE` must be `emulator` (the only mode Phase 0 supports).
+ * - `VITE_FB_MODE` must be `emulator`, the only mode there is.
  * - `VITE_FB_PROJECT_ID` must start with `demo-`.
  * - `VITE_FB_EMULATOR_HOST` defaults to 127.0.0.1; `VITE_FB_AUTH_PORT` and
  *   `VITE_FB_DATABASE_PORT` default to 9199 and 9100.
@@ -125,16 +126,6 @@ function port(value: unknown, fallback: number): number | null {
   return n >= 1 && n <= 65535 ? n : null;
 }
 
-/** Thrown by getFirebase() when this build has no usable online configuration. */
-export class OnlineUnavailableError extends Error {
-  readonly reason: string;
-  constructor(reason: string) {
-    super(ONLINE_UNAVAILABLE_MESSAGE);
-    this.name = 'OnlineUnavailableError';
-    this.reason = reason;
-  }
-}
-
 /** True when this build can go online. Synchronous; loads nothing. */
 export function onlineAvailable(): boolean {
   return resolveOnlineConfig(import.meta.env).ok;
@@ -142,24 +133,19 @@ export function onlineAvailable(): boolean {
 
 // ── Lazy SDK ──────────────────────────────────────────────────────────────────
 
-let sdkPromise: Promise<FirebaseSdk> | null = null;
+const sdk = part(async (): Promise<FirebaseSdk> => {
+  const [app, auth, database] = await Promise.all([import('firebase/app'), import('firebase/auth'), import('firebase/database')]);
+  return { app, auth, database };
+});
 
-function loadSdk(): Promise<FirebaseSdk> {
-  if (!sdkPromise) {
-    sdkPromise = Promise.all([
-      import('firebase/app'),
-      import('firebase/auth'),
-      import('firebase/database'),
-    ]).then(([app, auth, database]) => ({ app, auth, database }));
-    // A failed chunk download must not poison later attempts.
-    sdkPromise.catch(() => { sdkPromise = null; });
-  }
-  return sdkPromise;
+/** Fetches the SDK's files, once. Nothing connects. */
+export function fetchSdk(): Promise<FirebaseSdk> {
+  return sdk.load();
 }
 
-/** True once anything has asked for the SDK in this page. */
+/** True once the SDK is in this page. */
 export function isFirebaseLoaded(): boolean {
-  return sdkPromise !== null;
+  return sdk.here !== null;
 }
 
 export interface CreateClientOptions {
@@ -181,7 +167,7 @@ export async function createFirebaseClient(
   config: OnlineConfig,
   options: CreateClientOptions = {},
 ): Promise<FirebaseClient> {
-  const sdk = await loadSdk();
+  const sdk = await fetchSdk();
   const app = sdk.app.initializeApp(
     { apiKey: config.apiKey, projectId: config.projectId, databaseURL: config.databaseURL },
     options.name,
@@ -212,14 +198,13 @@ let client: FirebaseClient | null = null;
 let clientPromise: Promise<FirebaseClient> | null = null;
 
 /**
- * The page's Firebase client, created on first call. Rejects with
- * OnlineUnavailableError (without loading anything) when this build has no
- * emulator configuration.
+ * The page's Firebase client, created on first call. Rejects (without loading
+ * anything) when this build has no emulator configuration.
  */
 export function getFirebase(): Promise<FirebaseClient> {
   if (clientPromise) return clientPromise;
   const resolved = resolveOnlineConfig(import.meta.env);
-  if (!resolved.ok) return Promise.reject(new OnlineUnavailableError(resolved.reason));
+  if (!resolved.ok) return Promise.reject(new Error(`${ONLINE_UNAVAILABLE_MESSAGE} (${resolved.reason})`));
   const pending = createFirebaseClient(resolved.config).then((created) => {
     client = created;
     console.info(
@@ -244,8 +229,8 @@ let offlineTimer: ReturnType<typeof setTimeout> | null = null;
  * Keeps the page's database connection open until the returned function is called.
  *
  * The app shell holds it while an online screen (lobby, match) is mounted. When the
- * last hold is released the connection closes after OFFLINE_GRACE_MS (D2 §5.8: no
- * connection during local Willow games); presence onDisconnect then marks the player
+ * last hold is released the connection closes after OFFLINE_GRACE_MS (a game against
+ * Willow needs none); presence onDisconnect then marks the player
  * offline. Taking a hold again reconnects, and presence re-announces itself.
  * Anything that must stay connected outside those screens (for example a queue
  * entry kept while the player waits in a Willow game) takes its own hold.

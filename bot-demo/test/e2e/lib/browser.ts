@@ -22,7 +22,7 @@ export interface NetworkOptions {
   allowHosts?: string[];
   /**
    * Answer fonts.googleapis.com with an empty stylesheet. The game ships its two
-   * fonts in public/fonts since p1-mobile and asks Google for nothing; the stub
+   * fonts in public/fonts and asks Google for nothing; the stub
    * stays so that a stray request there is answered at once. Default true.
    */
   stubGoogleFonts?: boolean;

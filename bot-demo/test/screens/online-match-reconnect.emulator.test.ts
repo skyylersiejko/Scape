@@ -16,8 +16,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import type { OnlineContext } from '../../src/main';
 import { toActOf } from '../../src/match/online/moves';
 import type { OnlineMatchSession } from '../../src/match/online/session';
-import { browserStore } from '../../src/match/online/storage';
 import { LIMITS, SECRET_STORAGE_PREFIX, historyRowPath, utcDay, walletPath } from '../../src/net/contract';
+import { browserStore } from '../../src/net/store';
 import { OnlineMatchScreen } from '../../src/screens/OnlineMatchScreen';
 import { waitingMatch } from '../../src/screens/StartScreen';
 import * as chromeItems from '../../src/screens/match/chrome-items';
@@ -44,7 +44,6 @@ const shown = (selector: string) => {
 };
 const text = (selector: string) => $(selector)?.textContent ?? null;
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-const user = { uid: 'guest', username: 'Player', rank: 100, wins: 0, losses: 0, online: true, lastSeen: 0, friends: [], avatarColor: '#00ff88' };
 
 describe.skipIf(!DB_HOST)(`the match screen when the connection goes, on the emulators (${PROJECT_ID})`, { timeout: 60_000 }, () => {
   let me: Player;
@@ -102,7 +101,7 @@ function spaceReachesBoard(): boolean {
     const ctx: OnlineContext = {
       client: me.client, uid: me.uid, name: 'Guest-1111', presence: me.presence, serverNow: () => me.now(), navigate: () => {},
     };
-    screen = new OnlineMatchScreen(ctx, mid, user, Object.values(chromeItems));
+    screen = new OnlineMatchScreen(ctx, mid, Object.values(chromeItems));
     const app = document.createElement('div');
     app.id = 'app';
     app.append(screen.getElement());

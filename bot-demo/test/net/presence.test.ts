@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PRESENCE_GAP_MS } from '../../src/net/contract';
 import {
   ONLINE_QUERY_LIMIT,
-  PRESENCE_GAP_MS,
   PRESENCE_REFUSED_TRIES,
   clampLimit,
   parseOnlineRows,
@@ -9,7 +9,6 @@ import {
   subscribeOnline,
   type OnlineSnapshot,
 } from '../../src/net/presence';
-import { PRESENCE_GAP_MS as RULES_GAP_MS } from '../../tools/rules/lib/lobby.mjs';
 import { SERVER_TS, deferred, fakeDatabase } from './fakes';
 
 const CONNECTED = '.info/connected';
@@ -344,10 +343,6 @@ describe('startPresence', () => {
     expect(fake.listenerCount(CONNECTED)).toBe(0);
   });
 
-  it('waits the gap the rules ask for (tools/rules/lib/lobby.mjs)', () => {
-    expect(PRESENCE_GAP_MS).toBe(RULES_GAP_MS);
-  });
-
   it('refuses a malformed uid', () => {
     const fake = fakeDatabase();
     expect(() => startPresence(fake.client, { uid: '../admins/x', name: 'Guest-1234' })).toThrow(/bad uid/);
@@ -405,10 +400,11 @@ describe('subscribeOnline', () => {
     expect(seen[0].count).toBe(4);
     expect(seen[0].capped).toBe(false);
     expect(seen[0].users).toEqual([
-      { uid: 'a', name: 'Guest-1111', st: 'lobby', picture: 'd2', at: 5 },
-      { uid: 'b', name: 'Guest', st: null, picture: null, at: null },
-      { uid: 'e', name: 'Guest-9999', st: 'willow', picture: null, at: null },
-      { uid: 'f', name: 'x'.repeat(24), st: null, picture: null, at: null },
+      { uid: 'a', name: 'Guest-1111', st: 'lobby', picture: 'd2' },
+      { uid: 'b', name: 'Guest', st: null, picture: null },
+      // Names that no player can have.
+      { uid: 'e', name: 'Guest', st: 'willow', picture: null },
+      { uid: 'f', name: 'Guest', st: null, picture: null },
     ]);
   });
 

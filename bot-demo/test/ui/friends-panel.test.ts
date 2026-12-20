@@ -2,10 +2,10 @@
 // FriendsPanel.ts, the lobby's tab `friends`, in the lobby's own panel list and on the fake database
 // of chat-fakes.ts: what each player sees and can press there, and what it costs to read.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { memoryStore } from '../../src/match/online/storage';
 import { accountOf } from '../../src/net/account';
 import { createFriends } from '../../src/net/friends';
 import type { OnlineSnapshot } from '../../src/net/presence';
+import { memoryStore } from '../../src/net/store';
 import { LobbyPanels } from '../../src/screens/lobby/panels';
 import { friendsPanel, mountFriendsPanel } from '../../src/ui/FriendsPanel';
 import { guest, settle, type FakePage, type FakeServer } from '../net/chat-fakes';
@@ -151,7 +151,7 @@ describe('what a player still needs', () => {
     expect([lobby.seen('#lobby-friends-add-form'), lobby.seen('#lobby-friends-list'), lobby.seen('#lobby-friends-all-hint')]).toEqual([null, '', null]);
     lobby.mm.set(searching(NOON));
     await settle();
-    expect([lobby.seen('#lobby-friends-gate'), lobby.seen('#lobby-friends-all-hint')]).toEqual(['Going there ends your search', 'Going there ends your search']);
+    expect([lobby.seen('#lobby-friends-gate'), lobby.seen('#lobby-friends-all-hint')]).toEqual(['Going there ends your search.', 'Going there ends your search.']);
     lobby.press('#btn-lobby-friends-gate');
     expect(server.pages[0].navigate).toHaveBeenCalledWith({ name: 'account' });
     lobby.press('#btn-lobby-friends-all');

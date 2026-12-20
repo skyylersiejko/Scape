@@ -38,21 +38,24 @@ const both = (setup: Setup, moves: readonly Move[]) => ({
 });
 
 const PASS: GameAction = { t: 'passPriority' };
+/** A Cancel at the first card on the stack: the new game has made 128 cards, c0 to c127, and its next id is that card's. */
+const cancel = (cardId: string): GameAction => ({ t: 'playCard', cardId, target: 'c128' });
 const NEXT: Move = [P1, { t: 'advancePhase' }];
 /** From the first main phase to the choice of the attackers. */
 const TO_THE_ATTACK: readonly Move[] = [NEXT, NEXT, NEXT];
-const mine = (...defs: string[]): CardInstance[] => defs.map((d, i) => card(`c${i + 1}`, d, P1));
-const theirs = (...defs: string[]): CardInstance[] => defs.map((d, i) => card(`c${i + 51}`, d, P2));
-const draws = (owner: string, from: number) => [0, 1, 2, 3, 4].map((i) => card(`c${from + i}`, 'insect', owner));
-const DECKS = { p1: { deck: draws(P1, 80) }, p2: { deck: draws(P2, 90) } };
+const mine = (...defs: string[]): CardInstance[] => defs.map((d, i) => card(`c${i + 1}`, d));
+const theirs = (...defs: string[]): CardInstance[] => defs.map((d, i) => card(`c${i + 51}`, d));
+const draws = (from: number) => [0, 1, 2, 3, 4].map((i) => card(`c${from + i}`, 'insect'));
+/** P2 has Misty Isle: a Nest of Swarm could still send Insects to block, and the step for that would come. */
+const DECKS = { p1: { deck: draws(80) }, p2: { deck: draws(90), ancient: card('c99', 'misty_isle') } };
 
 describe('a ritual', () => {
   const OWN: ReadonlyArray<[string, Side, GameAction[]]> = [
-    ['two landscapes in the ritual zone', { battlefield: mine('landscape', 'landscape') }, [{ t: 'ritualAdd', cardId: 'c1' }, { t: 'ritualAdd', cardId: 'c2' }]],
-    ['Cultivate', { battlefield: mine('merfolk'), yard: [card('c9', 'merfolk', P1)] }, [{ t: 'cultivate', yardBeingId: 'c9', sacrificeIds: ['c1'] }]],
-    ['Study', { battlefield: mine('landscape'), yard: [card('c9', 'ignite', P1)] }, [{ t: 'study', yardSpellId: 'c9', sacrificeIds: ['c1'], target: 'opponent' }]],
+    ['two landscapes for a card', { battlefield: mine('landscape', 'landscape') }, [{ t: 'ritualAdd', cardId: 'c1' }, { t: 'ritualAdd', cardId: 'c2' }, { t: 'ritualDraw' }]],
+    ['Cultivate', { battlefield: mine('merfolk'), yard: [card('c9', 'merfolk')] }, [{ t: 'cultivate', yardBeingId: 'c9', sacrificeIds: ['c1'] }]],
+    ['Study', { battlefield: mine('landscape'), yard: [card('c9', 'ignite')] }, [{ t: 'study', yardSpellId: 'c9', sacrificeIds: ['c1'], target: 'opponent' }]],
     ['Evolve', { battlefield: mine('landscape') }, [{ t: 'evolve', wp: 1, landscapeId: 'c1' }]],
-    ['Nourish', { battlefield: mine('insect'), yard: [card('c9', 'landscape', P1)] }, [{ t: 'nourish', beingId: 'c1', yardLandscapeId: 'c9' }]],
+    ['Nourish', { battlefield: mine('insect'), yard: [card('c9', 'landscape')] }, [{ t: 'nourish', beingId: 'c1', yardLandscapeId: 'c9' }]],
     ['Last Breath', { yard: mine(...Array<string>(10).fill('insect')) }, [{ t: 'lastBreath' }]],
     ['an Ancient with two landscapes', { battlefield: mine('landscape', 'landscape') }, [{ t: 'sacAncientAndLandscapes', landscapeIds: ['c1', 'c2'] }]],
   ];
@@ -69,26 +72,27 @@ describe('a ritual', () => {
       p2: { ...DECKS.p2, hand: theirs('cancel', 'grow') },
     };
     // Grow and Cancel: Knowledge Draw. First the other player's Cancel completes it, then their own.
-    expect(both(setup, [[P1, { t: 'playCard', cardId: 'c1' }], [P2, { t: 'playCard', cardId: 'c51' }], [P1, PASS], [P2, PASS]])).toEqual({ p1: [], p2: ['ritual'] });
+    expect(both(setup, [[P1, { t: 'playCard', cardId: 'c1' }], [P2, cancel('c51')], [P1, PASS], [P2, PASS]])).toEqual({ p1: [], p2: ['ritual'] });
     const onTheirTurn: Setup = { ...setup, turn: P2 };
-    expect(both(onTheirTurn, [[P2, { t: 'playCard', cardId: 'c52' }], [P1, { t: 'playCard', cardId: 'c2' }], [P2, PASS], [P1, PASS]])).toEqual({ p1: ['ritual'], p2: [] });
+    expect(both(onTheirTurn, [[P2, { t: 'playCard', cardId: 'c52' }], [P1, cancel('c2')], [P2, PASS], [P1, PASS]])).toEqual({ p1: ['ritual'], p2: [] });
   });
 
   it('is not there before the stack has resolved', () => {
     const setup: Setup = { p1: { ...DECKS.p1, hand: mine('grow') }, p2: { ...DECKS.p2, hand: theirs('cancel') } };
-    expect(feats(P2, game(setup), [[P1, { t: 'playCard', cardId: 'c1' }], [P2, { t: 'playCard', cardId: 'c51' }], [P1, PASS], [P2, PASS]])).toEqual([[], [], [], ['ritual']]);
+    expect(feats(P2, game(setup), [[P1, { t: 'playCard', cardId: 'c1' }], [P2, cancel('c51')], [P1, PASS], [P2, PASS]])).toEqual([[], [], [], ['ritual']]);
   });
 
   it("is a Cancel that exiles the other player's yard, and belongs to the Cancel's player", () => {
-    const yard = (owner: string, from: number) => Array.from({ length: 5 }, (_, i) => card(`c${from + i}`, 'insect', owner));
+    const yard = (from: number) => Array.from({ length: 5 }, (_, i) => card(`c${from + i}`, 'insect'));
     const setup: Setup = {
-      p1: { ...DECKS.p1, hand: mine('ignite'), yard: yard(P1, 20) },
-      p2: { ...DECKS.p2, hand: theirs('cancel'), yard: yard(P2, 30) },
+      turn: P2, priority: P1, // that ritual is for one's own turn
+      p1: { ...DECKS.p1, hand: mine('ignite'), yard: yard(20) },
+      p2: { ...DECKS.p2, hand: theirs('cancel'), yard: yard(30) },
     };
-    const moves: Move[] = [[P1, { t: 'playCard', cardId: 'c1', target: 'opponent' }], [P2, { t: 'playCard', cardId: 'c51' }], [P1, PASS], [P2, PASS]];
+    const moves: Move[] = [[P1, { t: 'playCard', cardId: 'c1', target: 'opponent' }], [P2, cancel('c51')], [P1, PASS], [P2, PASS]];
     expect(both(setup, moves)).toEqual({ p1: [], p2: ['ritual'] });
     // Four cards in the yard are too few: a Cancel like any other.
-    const four: Setup = { ...setup, p2: { ...setup.p2, yard: yard(P2, 30).slice(1) } };
+    const four: Setup = { ...setup, p2: { ...setup.p2, yard: yard(30).slice(1) } };
     expect(both(four, moves)).toEqual({ p1: [], p2: [] });
   });
 
@@ -101,6 +105,19 @@ describe('a ritual', () => {
     const moves: Move[] = [cast(P1, 'c1'), cast(P2, 'c51'), cast(P1, 'c2'), cast(P2, 'c52'), cast(P1, 'c3'), [P2, PASS], [P1, PASS]];
     expect(played(game(setup), moves).updates.at(-1)!.events.filter((e) => e.k === 'popup')).toMatchObject([{ message: expect.stringContaining('STACK WAR') }]);
     expect(both(setup, moves)).toEqual({ p1: [], p2: [] });
+  });
+
+  it('is not a spell that the other player studied, which goes into exile too', () => {
+    const setup: Setup = {
+      p1: { ...DECKS.p1, hand: mine('ignite', 'ignite', 'ignite') },
+      p2: { ...DECKS.p2, hand: theirs('ignite'), battlefield: [card('c52', 'landscape')], yard: [card('c59', 'ignite')] },
+    };
+    const cast = (by: string, cardId: string): Move => [by, { t: 'playCard', cardId, target: 'opponent' }];
+    const study: Move = [P2, { t: 'study', yardSpellId: 'c59', sacrificeIds: ['c52'], target: 'opponent' }];
+    // Five cards: STACK WAR gives its notice while the studied Ignite leaves the game.
+    const moves: Move[] = [cast(P1, 'c1'), study, cast(P1, 'c2'), cast(P2, 'c51'), cast(P1, 'c3'), [P2, PASS], [P1, PASS]];
+    expect(getPlayerState(played(game(setup), moves).end, P2).exile.map((c) => c.id)).toEqual(['c59']);
+    expect(both(setup, moves)).toEqual({ p1: [], p2: ['ritual'] }); // the Study itself
   });
 
   it('is told once a game', () => {
@@ -197,7 +214,7 @@ describe('won with damage from flyers only', () => {
   });
 
   it('nor when a being on the ground did the rest, a turn later', () => {
-    const { start, moves } = attack(wasp, SUM, { p1: { battlefield: [...wasp, card('c7', 'merfolk', P1)] }, p2: { willPower: 4 } });
+    const { start, moves } = attack(wasp, SUM, { p1: { battlefield: [...wasp, card('c7', 'merfolk')] }, p2: { willPower: 4 } });
     const nextTurn: Move[] = [
       [P1, { t: 'endTurn' }], [P2, { t: 'endTurn' }], NEXT, NEXT, ...TO_THE_ATTACK,
       [P1, { t: 'declareAttackers', cardIds: ['c7'], on: true }], NEXT, [P1, PASS], [P2, PASS], [P1, SUM],
@@ -208,11 +225,11 @@ describe('won with damage from flyers only', () => {
 
   it('nor when a spell did some of it, whoever passed last, or a Study', () => {
     const ignites: ReadonlyArray<[string, Side, Side, Move[]]> = [
-      ['my pass', { hand: [card('c8', 'ignite', P1)] }, {}, [[P1, { t: 'playCard', cardId: 'c8', target: 'opponent' }], [P2, PASS], [P1, PASS]]],
-      ['their pass', { hand: [card('c8', 'ignite', P1)] }, { willPower: 5, hand: theirs('ignite') },
+      ['my pass', { hand: [card('c8', 'ignite')] }, {}, [[P1, { t: 'playCard', cardId: 'c8', target: 'opponent' }], [P2, PASS], [P1, PASS]]],
+      ['their pass', { hand: [card('c8', 'ignite')] }, { willPower: 5, hand: theirs('ignite') },
         [[P1, { t: 'playCard', cardId: 'c8', target: 'opponent' }], [P2, { t: 'playCard', cardId: 'c51', target: 'opponent' }], [P1, PASS], [P2, PASS]]],
-      ['Study', { yard: [card('c8', 'ignite', P1)], battlefield: [...wasp, card('c9', 'landscape', P1)] }, {},
-        [[P1, { t: 'study', yardSpellId: 'c8', sacrificeIds: ['c9'], target: 'opponent' }]]],
+      ['Study', { yard: [card('c8', 'ignite')], battlefield: [...wasp, card('c9', 'landscape')] }, {},
+        [[P1, { t: 'study', yardSpellId: 'c8', sacrificeIds: ['c9'], target: 'opponent' }], [P2, PASS], [P1, PASS]]],
     ];
     for (const [what, p1, p2, spell] of ignites) {
       const start = game({ p1: { ...DECKS.p1, battlefield: wasp, ...p1 }, p2: { ...DECKS.p2, willPower: 4, ...p2 } });
@@ -223,17 +240,17 @@ describe('won with damage from flyers only', () => {
   });
 
   it('nor when the other player has WP left: ten landscapes won', () => {
-    const lands = Array.from({ length: 9 }, (_, i) => card(`c${i + 11}`, 'landscape', P1));
-    const { start, moves } = attack(wasp, SUM, { p1: { battlefield: [...wasp, ...lands], hand: [card('c8', 'landscape', P1)] } });
+    const lands = Array.from({ length: 9 }, (_, i) => card(`c${i + 11}`, 'landscape'));
+    const { start, moves } = attack(wasp, SUM, { p1: { battlefield: [...wasp, ...lands], hand: [card('c8', 'landscape')] } });
     const all: Move[] = [...moves, [P1, { t: 'playCard', cardId: 'c8' }]];
     expect(played(start, all).end).toMatchObject({ winner: P1, endReason: 'landscapes' });
     expect(feats(P1, start, all).flat()).toEqual(['untouched']);
   });
 
   it('nor when the flyers hit nobody and the other player paid the last WP', () => {
-    // At the choice the only attacker goes to the ritual zone: no damage.
+    // Misty Isle prevents the damage, and both pass again after it.
     const { start, moves } = attack(wasp, null, { p2: { willPower: 1, hand: theirs('ignite') } });
-    const missed: Move[] = [...moves, [P1, { t: 'ritualAdd', cardId: 'c1' }], [P1, SUM]];
+    const missed: Move[] = [...moves.slice(0, -1), [P2, { t: 'useAncient' }], [P2, PASS], [P1, PASS]];
     expect(getPlayerState(played(start, missed).end, P2).willPower).toBe(1);
     const all: Move[] = [...missed, [P1, { t: 'endTurn' }], [P2, NEXT[1]], [P2, NEXT[1]], [P2, { t: 'playCard', cardId: 'c51', target: 'opponent' }], [P1, PASS], [P2, PASS]];
     expect(played(start, all).end).toMatchObject({ winner: P1, endReason: 'life' });
@@ -282,7 +299,7 @@ describe('won with 1 WP left, and won without losing a being', () => {
 
   it('every being still there; a landscape gone is no being', () => {
     expect(end({})).toContain('untouched');
-    const start = game({ phase: 'combat', combatStep: 'attackers', p1: { battlefield: [...mine('shroon'), card('c9', 'landscape', P1)] }, p2: { willPower: 5 } });
+    const start = game({ phase: 'combat', combatStep: 'attackers', p1: { battlefield: [...mine('shroon'), card('c9', 'landscape')] }, p2: { ...DECKS.p2, willPower: 5 } });
     const { moves } = attack(mine('shroon'), SUM);
     expect(feats(P1, start, [[P1, { t: 'sacrificeLandscape', cardId: 'c9' }], ...moves]).flat()).toContain('untouched');
   });
@@ -290,11 +307,11 @@ describe('won with 1 WP left, and won without losing a being', () => {
   it('not once a being has gone, whatever took it', () => {
     const lost: ReadonlyArray<[string, Side, Side, Move[]]> = [
       ['a spell of the other player', {}, { hand: theirs('ignite') }, [[P2, { t: 'playCard', cardId: 'c51', target: 'c7' }], [P1, PASS], [P2, PASS]]],
-      ['a ritual of their own', { yard: [card('c9', 'landscape', P1)] }, {}, [[P1, { t: 'nourish', beingId: 'c7', yardLandscapeId: 'c9' }]]],
+      ['a ritual of their own', { yard: [card('c9', 'landscape')] }, {}, [[P1, { t: 'nourish', beingId: 'c7', yardLandscapeId: 'c9' }]]],
     ];
     for (const [what, p1, p2, first] of lost) {
       const setup: Setup = {
-        priority: first[0][0], p1: { ...DECKS.p1, battlefield: [...mine('shroon'), card('c7', 'insect', P1)], ...p1 }, p2: { ...DECKS.p2, willPower: 6, ...p2 },
+        priority: first[0][0], p1: { ...DECKS.p1, battlefield: [...mine('shroon'), card('c7', 'insect')], ...p1 }, p2: { ...DECKS.p2, willPower: 6, ...p2 },
       };
       const start = game(setup);
       const rest: Move[] = [...TO_THE_ATTACK, [P1, { t: 'declareAttackers', cardIds: ['c1'], on: true }], NEXT, [P1, PASS], [P2, PASS], [P1, SUM]];

@@ -6,7 +6,6 @@ import type { MatchmakingState } from '../../src/net/matchmaking';
 import {
   LobbyScreen,
   PAIRED_DELAY_MS,
-  formatElapsed,
   onlineCountText,
   type LobbyScreenOptions,
 } from '../../src/screens/LobbyScreen';
@@ -155,8 +154,8 @@ describe('LobbyScreen: who is online', () => {
     ]);
     const pictures = [...document.querySelectorAll<HTMLElement>('#lobby-players .picture')].map((node) => node.dataset.picture);
     expect(pictures).toEqual([pictureOf('me1', null), 'c4', ...['b2', 'c3', 'd4', 'e5'].map((uid) => pictureOf(uid, null))]);
-    expect([...document.querySelectorAll('#lobby-players .lobby-player-dot')].map((dot) => dot.className.replace(/lobby-player-dot ?/, '')))
-      .toEqual(['st-lobby', 'st-lobby', 'st-queue', 'st-match', 'st-willow', '']);
+    expect([...document.querySelectorAll('#lobby-players .activity-dot')].map((dot) => dot.className.replace('activity-dot ', '')))
+      .toEqual(['is-online', 'is-online', 'is-searching', 'is-match', 'is-willow', 'is-online']);
     expect(document.querySelectorAll('.lobby-player-you')).toHaveLength(1);
     expect($('#lobby-players .is-me')?.dataset.uid).toBe('me1');
     expect($('#lobby-capped-note')?.hidden).toBe(true);
@@ -488,17 +487,6 @@ describe('LobbyScreen: mount, connection and teardown', () => {
 });
 
 describe('helpers', () => {
-  it('formatElapsed', () => {
-    expect(formatElapsed(0)).toBe('0:00');
-    expect(formatElapsed(999)).toBe('0:00');
-    expect(formatElapsed(1000)).toBe('0:01');
-    expect(formatElapsed(61_000)).toBe('1:01');
-    expect(formatElapsed(3_599_000)).toBe('59:59');
-    expect(formatElapsed(3_600_000)).toBe('1:00:00');
-    expect(formatElapsed(3_661_000)).toBe('1:01:01');
-    expect(formatElapsed(-5000)).toBe('0:00');
-    expect(formatElapsed(Number.NaN)).toBe('0:00');
-  });
 
   it('onlineCountText', () => {
     expect(onlineCountText(snapshotOf([user('a1', 'Guest-1')]))).toBe('1 online');

@@ -36,7 +36,7 @@ describe.skipIf(!DB_EMU)('FINAL: when a claim can no longer be disputed', () => 
   it('allowed inside the window, for either player, whatever the presence of the claimer\'s opponent says', async () => {
     const presences: Array<[boolean, number] | undefined> = [
       undefined,
-      [true, ago(10 * L.confirmMs)],
+      [true, ago(10 * L.disputeWindowMs)],
       [true, Date.now()],
       [false, ago(L.abandonMs + SKEW)],
       [false, Date.now()],

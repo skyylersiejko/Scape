@@ -20,7 +20,7 @@ import type { GameAction, Uid } from '../../../src/game/actions/types';
 import { responseReasons } from '../../../src/game/legal';
 import { getPending, opponentOf } from '../../../src/game/pending';
 import { applyAction } from '../../../src/game/reducer';
-import { LIMITS, TEST_LIMITS, actionKey, type Limits } from '../../../src/net/contract';
+import { LIMITS, TEST_LIMITS, type Limits } from '../../../src/net/contract';
 import { AUTO_PASS_DELAY_MS, attachAutoPass, type AutoPass } from '../../../src/match/online/autopass';
 import { deriveSeed } from '../../../src/match/online/handshake';
 import { toActOf } from '../../../src/match/online/moves';
@@ -28,6 +28,7 @@ import { MATCH_MOVED_ON, OnlineMatchController } from '../../../src/match/online
 import { buildStartState } from '../../../src/match/online/replay';
 import { attachResilience } from '../../../src/match/online/resilience';
 import { WINDOW_KINDS } from '../../legal/games';
+import { movesOf } from '../../lib/log';
 import { chooseAction, seededRandom } from './driver';
 import {
   DB_HOST, PROJECT_ID, createPlayer, emulatorConfig, loadRules, pair, readMatch, rest, sessionFor, until, type Player,
@@ -200,13 +201,11 @@ describe.skipIf(!DB_HOST)(`auto-pass with two clients on the emulators (${PROJEC
     if (!start.ok) throw new Error(start.reason);
     const out: Played[] = [];
     let { state, at } = start as { state: GameState; at: number };
-    for (let seq = 1; actions?.[actionKey(seq)]; seq++) {
-      const entry = actions[actionKey(seq)];
-      const action = JSON.parse(entry.a) as GameAction;
-      out.push({ seq, by: entry.by, t: action.t, after: entry.at - at, before: state });
-      const r = applyAction(state, entry.by, action, { now: entry.at, online: true });
-      if (!r.ok) throw new Error(`seq ${seq}: ${r.reason}`);
-      ({ state, at } = { state: r.state, at: entry.at });
+    for (const move of movesOf(meta, actions)) {
+      out.push({ seq: move.n, by: move.by, t: move.t, after: move.at - at, before: state });
+      const r = applyAction(state, move.by, move.action, { now: move.at, online: true });
+      if (!r.ok) throw new Error(`seq ${move.n}: ${r.reason}`);
+      ({ state, at } = { state: r.state, at: move.at });
     }
     return out;
   }

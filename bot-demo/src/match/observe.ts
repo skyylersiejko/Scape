@@ -10,6 +10,7 @@ import type { ActionType, Uid } from '../game/actions/types';
 import { CARD_DEFS } from '../game/constants';
 import { findStackRitual, getPlayerState, unblockedAttackers } from '../game/engine';
 import { opponentOf } from '../game/pending';
+import { damagePrevented, inPlay, isBeing } from '../game/rules';
 import type { MatchUpdate } from './MatchController';
 
 /**
@@ -30,16 +31,16 @@ export const BIG_COMBAT = 20;
 
 /** The moves of a ritual. Each raises the ritual's notice once the ritual is complete. */
 const RITUAL_MOVES: ReadonlySet<ActionType> = new Set<ActionType>([
-  'ritualAdd', 'cultivate', 'study', 'evolve', 'nourish', 'lastBreath', 'sacAncientAndLandscapes',
+  'ritualAdd', 'ritualDraw', 'cultivate', 'study', 'evolve', 'nourish', 'lastBreath', 'sacAncientAndLandscapes',
 ]);
-/** The moves that cost their player WP. */
-const PAID_MOVES: ReadonlySet<ActionType> = new Set<ActionType>(['playCard', 'evolve', 'study', 'lastBreath']);
+/** The moves that cost their player WP: what they cast, in a ritual too, and what an ability takes. */
+const PAID_MOVES: ReadonlySet<ActionType> = new Set<ActionType>([
+  'playCard', 'ritualAdd', 'resolveRitualTarget', 'evolve', 'study', 'lastBreath', 'exileCancel',
+]);
 /** The ends of a game that was not played to its end. */
 const CUT_SHORT: ReadonlySet<string> = new Set(['concede', 'afk', 'abandon']);
 /** The moves before the first turn: each player chooses an Ancient. */
 const STARTING_MOVES = 2;
-
-const isBeing = (c: CardInstance) => CARD_DEFS[c.defId]?.type === 'being';
 
 export interface GameWatch {
   /** Takes the next update of the match and says what it achieved. */
@@ -87,8 +88,8 @@ export function watchGame(me: Uid, start: GameState): GameWatch {
       hitByOthers = true;
     }
 
-    const there = new Set(board(state, me).map((c) => c.id));
-    if (board(before, me).some((c) => isBeing(c) && !there.has(c.id))) lostBeing = true;
+    const there = new Set(inPlay(getPlayerState(state, me)).map((c) => c.id));
+    if (inPlay(getPlayerState(before, me)).some((c) => isBeing(c) && !there.has(c.id))) lostBeing = true;
 
     const over = events.find((e) => e.k === 'gameOver');
     if (over?.winner === me && !CUT_SHORT.has(over.why)) {
@@ -109,18 +110,14 @@ export function watchGame(me: Uid, start: GameState): GameWatch {
 
 const willPower = (state: GameState, uid: Uid) => getPlayerState(state, uid).willPower;
 
-/** The cards a player has on the board; those in the ritual zone may still come back. */
-function board(state: GameState, uid: Uid): CardInstance[] {
-  const ps = getPlayerState(state, uid);
-  return [...ps.battlefield, ...ps.ritualZone];
-}
-
 /** Whether the ritual that `update` gave notice of was completed by `me`. */
 function completedRitual(me: Uid, before: GameState, { state, move }: MatchUpdate): boolean {
   if (move && RITUAL_MOVES.has(move.action.t)) return move.by === me;
-  // Any other move that gives the notice resolved the stack.
+  // Any other move that gives the notice resolved the stack. A spell that the opponent studied
+  // goes into exile by itself; what is there besides, a Cancel's ritual has brought.
   const foe = opponentOf(state, me);
-  const exiled = getPlayerState(state, foe).exile.length > getPlayerState(before, foe).exile.length;
+  const studied = before.stack.filter((e) => e.studied && e.playerId === foe).length;
+  const exiled = getPlayerState(state, foe).exile.length - getPlayerState(before, foe).exile.length > studied;
   return exiled || findStackRitual(before.stackHistoryPlays)?.by === me;
 }
 
@@ -132,6 +129,6 @@ function combatOf(before: GameState, { events, move }: MatchUpdate): { by: CardI
   if (!mode) return null;
   const by = unblockedAttackers(before);
   const powers = by.map((c) => CARD_DEFS[c.defId]?.power ?? 0);
-  if (powers.length === 0) return { by, damage: 0 };
+  if (powers.length === 0 || damagePrevented(before)) return { by, damage: 0 };
   return { by, damage: mode === 'additive' ? powers.reduce((a, b) => a + b) : powers.reduce((a, b) => a * b) };
 }

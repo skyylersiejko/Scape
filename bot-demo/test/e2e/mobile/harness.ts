@@ -7,6 +7,8 @@
 //
 //   board          local, the player's play 1 with priority: landscapes, beings, a card in the
 //                  ritual zone, ten cards in the yard (Last Breath); the Ancient from &ancient=
+//   rituals        local, the same board with every ritual of the Rituals window possible, and a Wasp
+//                  in the hand
 //   discard        local, the end step with a discard owed (the discard dialog after 400 ms)
 //   win            local, the player has won (the Victory dialog)
 //   online-board   online, the player's play 1 with priority (End Turn on the left)
@@ -22,9 +24,9 @@ import '../../../src/style.css';
 import { createInitialGameState, getPlayerState } from '../../../src/game/engine';
 import { applyAction } from '../../../src/game/reducer';
 import { LocalBotController } from '../../../src/match/LocalBotController';
-import { BotGameScreen } from '../../../src/screens/BotGameScreen';
+import { GameScreen } from '../../../src/screens/GameScreen';
 import type { CardInstance, GameState } from '../../../src/types';
-import { BOT, FakeOnlineController, HUMAN, SEED, user, withPlayer } from '../../match/local/fakes';
+import { BOT, FakeOnlineController, HUMAN, SEED, withPlayer } from '../../match/local/fakes';
 
 type Zone = 'hand' | 'battlefield' | 'yard' | 'ritualZone';
 
@@ -32,7 +34,7 @@ interface Harness {
   ready: boolean;
   view: string;
   wp(): number;
-  ancient(): { id: string; def: string; exhausted: boolean } | null;
+  ancient(): string | null;
   acts(): string[];
 }
 
@@ -56,7 +58,7 @@ function put(s: GameState, uid: string, cards: Array<[string, Zone]>): GameState
 
 /** Both Ancients chosen through the reducer (online or not), from a game made now. */
 function picked(p1: string, p2: string, mine: string, theirs: string, online: boolean): GameState {
-  let s = createInitialGameState(online ? 'harness-match' : 'local_bot_game', p1, p2, 100, 100, { seed: SEED, now: Date.now() });
+  let s = createInitialGameState(online ? 'harness-match' : 'local_bot_game', p1, p2, { seed: SEED, now: Date.now() });
   for (const [by, defId] of [[p1, mine], [p2, theirs]] as const) {
     const r = applyAction(s, by, { t: 'selectAncient', defId }, { now: Date.now(), online });
     if (!r.ok) throw new Error(`harness: ${r.reason}`);
@@ -77,28 +79,25 @@ function mainPhase(s: GameState, me: string, them: string): GameState {
 const harness: Harness = { ready: false, view, wp: () => 0, ancient: () => null, acts: () => [] };
 (window as unknown as { __mobileHarness: Harness }).__mobileHarness = harness;
 
-function show(screen: BotGameScreen, state: () => GameState, me: string): void {
+function show(screen: GameScreen, state: () => GameState, me: string): void {
   document.getElementById('app')!.replaceChildren(screen.getElement());
   // The screen drew itself before it was in the page (in the app the board is drawn after the
   // picker, in the page): draw it again, as the next move would.
   (screen as unknown as { render(): void }).render();
   harness.wp = () => getPlayerState(state(), me).willPower;
-  harness.ancient = () => {
-    const a = getPlayerState(state(), me).ancient;
-    return a ? { id: a.id, def: a.defId, exhausted: a.exhausted } : null;
-  };
+  harness.ancient = () => getPlayerState(state(), me).ancient?.defId ?? null;
   harness.ready = true;
 }
 
 function local(state: GameState): void {
   const ctl = new LocalBotController(state, HUMAN, { now: () => Date.now() });
-  show(new BotGameScreen(user(HUMAN), () => {}, { controller: ctl }), () => ctl.state, HUMAN);
+  show(new GameScreen(() => {}, { controller: ctl }), () => ctl.state, HUMAN);
 }
 
 function online(state: GameState, noContest?: string): void {
   const ctl = new FakeOnlineController(state, ANN);
   harness.acts = () => ctl.acts.map(a => a.t);
-  show(new BotGameScreen(user(ANN), () => {}, { controller: ctl, opponentName: 'Bo' }), () => ctl.state, ANN);
+  show(new GameScreen(() => {}, { controller: ctl, opponentName: 'Bo' }), () => ctl.state, ANN);
   if (noContest) ctl.snapshot(state, { why: noContest });
 }
 
@@ -106,6 +105,15 @@ switch (view) {
   case 'board':
     local(mainPhase(picked(HUMAN, BOT, ancient, 'misty_isle', false), HUMAN, BOT));
     break;
+  case 'rituals': {
+    const s = put(mainPhase(picked(HUMAN, BOT, ancient, 'misty_isle', false), HUMAN, BOT), HUMAN, [
+      ['merfolk', 'yard'], ['spike', 'yard'], ['ignite', 'yard'], ['insect', 'yard'], ['insect', 'battlefield'],
+      ['pondus', 'battlefield'], ['wasp', 'hand'], ['landscape', 'battlefield'],
+    ]);
+    const [first, ...others] = s.p1State.battlefield;
+    local({ ...s, p1State: { ...s.p1State, battlefield: [{ ...first, exhausted: true }, ...others] } });
+    break;
+  }
   case 'discard': {
     let s = picked(HUMAN, BOT, ancient, 'misty_isle', false);
     s = put(s, HUMAN, [['landscape', 'hand'], ['insect', 'hand']]);
@@ -143,7 +151,7 @@ switch (view) {
     break;
   }
   case 'online-picker':
-    online(createInitialGameState('harness-match', ANN, BO, 100, 100, { seed: SEED, now: Date.now() }));
+    online(createInitialGameState('harness-match', ANN, BO, { seed: SEED, now: Date.now() }));
     break;
   case 'nocontest':
     online(mainPhase(picked(ANN, BO, ancient, 'misty_isle', true), ANN, BO), 'An Ancient was not chosen in time.');

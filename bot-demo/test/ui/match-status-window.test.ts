@@ -4,7 +4,7 @@
 // match/online/deadlines.ts and its tests.
 import { describe, expect, it } from 'vitest';
 import { NO_ABANDON } from '../../src/match/online/abandon';
-import { NO_TURN_DEADLINE, type TurnDeadlineView } from '../../src/match/online/deadlines';
+import type { TurnDeadlineView } from '../../src/match/online/deadlines';
 import { LIMITS, TEST_LIMITS } from '../../src/net/contract';
 import type { MatchChromeContext } from '../../src/screens/match/chrome';
 import * as chromeItems from '../../src/screens/match/chrome-items';
@@ -36,20 +36,18 @@ describe("the turn window's notice", () => {
   it('shows while the window cuts the viewer\'s step short, and only then', () => {
     const notice = mounted();
     expect(notice.shown()).toBeNull(); // before the match is played there are no watchers
-    notice.set({ ...NO_TURN_DEADLINE, seq: 7, mine: true, kind: 'main' });
+    notice.set({ mine: true, byWindow: false });
     expect(notice.shown()).toBeNull(); // the step has its whole turn time
-    notice.set({ ...NO_TURN_DEADLINE, seq: 8, mine: true, kind: 'main', byWindow: true });
+    notice.set({ mine: true, byWindow: true });
     expect(notice.shown()).toBe(TEXT);
-    notice.set({ ...NO_TURN_DEADLINE, seq: 9, mine: true, kind: 'main', byWindow: true });
-    expect(notice.shown()).toBe(TEXT); // the next step of the same turn
-    notice.set({ ...NO_TURN_DEADLINE, seq: 10, mine: false, kind: 'main', byWindow: true });
+    notice.set({ mine: false, byWindow: true });
     expect(notice.shown()).toBeNull(); // the other player's time
     notice.item.dispose();
   });
 
   it('says how long the window of this build is', () => {
     const notice = mounted({ ...TEST_LIMITS, windowMs: 15_000 });
-    notice.set({ ...NO_TURN_DEADLINE, seq: 3, mine: true, kind: 'main', byWindow: true });
+    notice.set({ mine: true, byWindow: true });
     expect(notice.shown()).toBe("You've had the turn for almost 15 seconds.");
   });
 

@@ -34,7 +34,9 @@ import {
   type EloRow,
   type EloRows,
 } from './contract';
+import { Listeners } from './listeners';
 import { readNews, type NewsItem } from './news';
+import { field, isCount, isObject } from './rows';
 
 /** A Saturday Cup in the calendar, with its key. */
 export interface Cup extends CupTimes {
@@ -79,25 +81,20 @@ export const CLOSED_CONFIG: ClientConfig = Object.freeze({
 
 // ── Reading the raw value ─────────────────────────────────────────────────────
 
-type Raw = Record<string, unknown>;
-const at = (node: unknown, key: string): unknown =>
-  node !== null && typeof node === 'object' && Object.hasOwn(node, key) ? (node as Raw)[key] : undefined;
-const entries = (node: unknown): Array<[string, unknown]> =>
-  node !== null && typeof node === 'object' && !Array.isArray(node) ? Object.entries(node) : [];
-const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+const entries = (node: unknown): Array<[string, unknown]> => (isObject(node) ? Object.entries(node) : []);
 
 function readSeason(raw: unknown): ConfigSeason | null {
-  const [k, name, start] = [at(raw, 'k'), at(raw, 'name'), at(raw, 'start')];
+  const [k, name, start] = [field(raw, 'k'), field(raw, 'name'), field(raw, 'start')];
   if (typeof k !== 'string' || !SEASON_KEY_RE.test(k) || typeof name !== 'string' || !isCount(start)) return null;
   return { k, name, start };
 }
 
 function readFlags(raw: unknown): ConfigFlags {
-  const mode = at(raw, 'chatRead');
+  const mode = field(raw, 'chatRead');
   return {
-    ranked: at(raw, 'ranked') === true,
-    chat: at(raw, 'chat') === true,
-    dm: at(raw, 'dm') === true,
+    ranked: field(raw, 'ranked') === true,
+    chat: field(raw, 'chat') === true,
+    dm: field(raw, 'dm') === true,
     chatRead: (CHAT_READ_MODES as readonly unknown[]).includes(mode) ? (mode as ChatReadMode) : 'none',
   };
 }
@@ -106,7 +103,7 @@ function readFlags(raw: unknown): ConfigFlags {
 function readRows(raw: unknown): EloRows | null {
   const rows: Record<string, EloRow> = {};
   for (const [key, value] of entries(raw)) {
-    const [lo, hi, g] = [at(value, 'lo'), at(value, 'hi'), at(value, 'g')];
+    const [lo, hi, g] = [field(value, 'lo'), field(value, 'hi'), field(value, 'g')];
     if (!ELO_ROW_RE.test(key) || !Number.isSafeInteger(lo) || !Number.isSafeInteger(hi) || !isCount(g)) return null;
     rows[key] = { lo: lo as number, hi: hi as number, g };
   }
@@ -116,8 +113,8 @@ function readRows(raw: unknown): EloRows | null {
 }
 
 function readElo(raw: unknown): ConfigElo | null {
-  const [start, floor, place, K] = [at(raw, 'start'), at(raw, 'floor'), at(raw, 'place'), at(raw, 'K')];
-  const rows = readRows(at(raw, 'rows'));
+  const [start, floor, place, K] = [field(raw, 'start'), field(raw, 'floor'), field(raw, 'place'), field(raw, 'K')];
+  const rows = readRows(field(raw, 'rows'));
   if (!isCount(start) || !isCount(floor) || !isCount(place) || !rows) return null;
   // K only says how the rows were made. Nothing computes with it, so it closes nothing.
   return { start, floor, place, K: isCount(K) ? K : 0, rows };
@@ -133,27 +130,27 @@ function readLimits(raw: unknown): Partial<ConfigLimits> {
 function readTitles(raw: unknown): Readonly<Record<string, ConfigTitle>> {
   const out: Record<string, ConfigTitle> = {};
   for (const [key, value] of entries(raw)) {
-    const [min, name] = [at(value, 'min'), at(value, 'name')];
+    const [min, name] = [field(value, 'min'), field(value, 'name')];
     if (isCount(min) && typeof name === 'string' && name !== '') out[key] = { min, name };
   }
   return Object.keys(out).length > 0 ? out : RANK_TITLES;
 }
 
 function readSp(raw: unknown): ConfigSp | null {
-  const [game, firstWin] = [at(raw, 'game'), at(raw, 'firstWin')];
+  const [game, firstWin] = [field(raw, 'game'), field(raw, 'firstWin')];
   return isCount(game) && isCount(firstWin) ? { game, firstWin } : null;
 }
 
 function readShop(raw: unknown): ConfigShop | null {
-  const prices = SHOP_ITEMS.map((item) => [item, at(raw, item)] as const);
+  const prices = SHOP_ITEMS.map((item) => [item, field(raw, item)] as const);
   return prices.every(([, price]) => isCount(price)) ? (Object.fromEntries(prices) as Record<(typeof SHOP_ITEMS)[number], number>) : null;
 }
 
 function readCups(points: unknown, calendar: unknown): ClientConfig['cups'] {
-  const [win, run, loss] = [at(points, 'win'), at(points, 'run'), at(points, 'loss')];
+  const [win, run, loss] = [field(points, 'win'), field(points, 'run'), field(points, 'loss')];
   if (!isCount(win) || !isCount(run) || !isCount(loss)) return null;
   const cups = entries(calendar).flatMap(([k, times]) => {
-    const [from, to, end] = [at(times, 'from'), at(times, 'to'), at(times, 'end')];
+    const [from, to, end] = [field(times, 'from'), field(times, 'to'), field(times, 'end')];
     return isCupKey(k) && isCount(from) && isCount(to) && isCount(end) && from < to && to <= end ? [{ k, from, to, end }] : [];
   });
   return { points: { win, run, loss }, calendar: cups.sort((x, y) => x.from - y.from) };
@@ -161,18 +158,18 @@ function readCups(points: unknown, calendar: unknown): ClientConfig['cups'] {
 
 /** Checks a raw /config value part by part. Pure; anything at all may be passed in. */
 export function readConfig(raw: unknown): ClientConfig {
-  const engine = at(at(raw, 'version'), 'engine');
+  const engine = field(field(raw, 'version'), 'engine');
   return {
     engine: isCount(engine) ? engine : null,
-    season: readSeason(at(raw, 'season')),
-    flags: readFlags(at(raw, 'flags')),
-    elo: readElo(at(raw, 'elo')),
-    limits: readLimits(at(raw, 'limits')),
-    titles: readTitles(at(raw, 'titles')),
-    sp: readSp(at(raw, 'sp')),
-    shop: readShop(at(raw, 'shop')),
-    cups: readCups(at(raw, 'cup'), at(raw, 'cups')),
-    news: readNews(at(raw, 'news')),
+    season: readSeason(field(raw, 'season')),
+    flags: readFlags(field(raw, 'flags')),
+    elo: readElo(field(raw, 'elo')),
+    limits: readLimits(field(raw, 'limits')),
+    titles: readTitles(field(raw, 'titles')),
+    sp: readSp(field(raw, 'sp')),
+    shop: readShop(field(raw, 'shop')),
+    cups: readCups(field(raw, 'cup'), field(raw, 'cups')),
+    news: readNews(field(raw, 'news')),
   };
 }
 
@@ -223,8 +220,7 @@ export interface ConfigWatch {
 /** Follows /config on the client's database. Most code wants the shared one, configOf(client). */
 export function watchConfig(client: FirebaseClient): ConfigWatch {
   const { onValue, ref } = client.sdk.database;
-  /** One entry per subscription, so the same function may subscribe twice. */
-  const subscriptions = new Set<{ readonly listener: (value: ClientConfig) => void }>();
+  const listeners = new Listeners<[ClientConfig]>('/config');
   let value = CLOSED_CONFIG;
   let settled = false;
   let stopped = false;
@@ -233,14 +229,7 @@ export function watchConfig(client: FirebaseClient): ConfigWatch {
     if (stopped) return;
     value = next;
     settled = true;
-    for (const entry of [...subscriptions]) {
-      try {
-        // A listener may have stopped another one a moment ago.
-        if (subscriptions.has(entry)) entry.listener(value);
-      } catch (error) {
-        console.error('[scape] a config listener failed', error);
-      }
-    }
+    listeners.tell(value);
   };
 
   const off = onValue(
@@ -253,10 +242,9 @@ export function watchConfig(client: FirebaseClient): ConfigWatch {
   );
 
   const subscribe = (listener: (value: ClientConfig) => void) => {
-    const entry = { listener };
-    subscriptions.add(entry);
+    const off = listeners.add(listener);
     if (settled) listener(value);
-    return () => void subscriptions.delete(entry);
+    return off;
   };
 
   return {
@@ -278,7 +266,7 @@ export function watchConfig(client: FirebaseClient): ConfigWatch {
     stop() {
       if (stopped) return;
       stopped = true;
-      subscriptions.clear();
+      listeners.clear();
       off();
     },
   };

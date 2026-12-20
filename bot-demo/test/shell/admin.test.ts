@@ -4,7 +4,8 @@
 // players who are not staff learn nothing from #/admin. The database rules decide what staff
 // may really do; this only checks what the screen offers.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readStaffRole, type AdminTab, type AdminTabContext, type StaffRole } from '../../src/admin/registry';
+import type { AdminTab, AdminTabContext } from '../../src/admin/registry';
+import { readStaffRole, type StaffRole } from '../../src/net/mod';
 import type { ShellContext } from '../../src/main';
 import type { FirebaseClient } from '../../src/net/firebase';
 import { AdminScreen } from '../../src/screens/AdminScreen';

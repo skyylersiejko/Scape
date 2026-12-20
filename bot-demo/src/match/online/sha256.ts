@@ -1,9 +1,9 @@
 // SHA-256 for the online handshake (CONTRACT.md §6.4): commit hashes and the
-// joint seed. Owner during Phase 0: `match-core`.
+// joint seed.
 //
 // `sha256()` uses Web Crypto when the page has it. `crypto.subtle` exists only
-// in secure contexts, so a plain-http LAN page (the owner's playtest on a LAN
-// IP) has none; there the small pure-JS `sha256Sync()` below gives the same
+// in secure contexts, so a plain-http page (a playtest on the LAN)
+// has none; there the small pure-JS `sha256Sync()` below gives the same
 // bytes. Both are tested against node:crypto.
 
 /** The 64 round constants: the first 32 bits of the fractional parts of the cube roots of the first 64 primes. */

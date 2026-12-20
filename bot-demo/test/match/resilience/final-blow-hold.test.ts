@@ -20,20 +20,20 @@ import type { Uid } from '../../../src/game/actions/types';
 import { beginPriorityWindow } from '../../../src/game/engine';
 import { computeDeadline, getPending, opponentOf } from '../../../src/game/pending';
 import { LIMITS, matchOutcome, type MatchHead } from '../../../src/net/contract';
-import { DEADLINE_MARGIN_MS } from '../../../src/match/online/session';
+import { DEADLINE_MARGIN_MS } from '../../../src/match/online/times';
 import { buildStartState } from '../../../src/match/online/replay';
 import { planAbandon } from '../../../src/match/online/abandon';
-import { planTurnDeadline, type TurnDeadlineInput } from '../../../src/match/online/deadlines';
+import { planTurnDeadline } from '../../../src/match/online/deadlines';
 import { attachResilience } from '../../../src/match/online/resilience';
-import { P1, P2, combatState, patchPlayer } from '../../reducer/fixtures';
-import { A, AutoSession, B, FakeSession, MID, T0, headOf, play, quietLog } from './fixtures';
+import { ONLINE_CFG, P1, P2, combatState, patchPlayer } from '../../reducer/fixtures';
+import { A, AutoSession, B, FakeSession, MID, T0, headOf, play, quietLog, turnPlan } from './fixtures';
 
 /** How long after a submit the AutoSession stamps the move. */
 const LATENCY = 120;
 /** The seq of the head the window opened on (any seq after the start marker). */
 const SEQ = 3;
 
-/** S0 of a fixed match under production LIMITS, and the first player's play1 (main). */
+/** S0 of a fixed match under production LIMITS: the first player's play1. */
 function prodPlay1(): { play1: GameState; first: Uid; second: Uid } {
   const s = buildStartState({
     mid: MID,
@@ -43,9 +43,7 @@ function prodPlay1(): { play1: GameState; first: Uid; second: Uid } {
     limits: LIMITS,
   });
   if (!s.ok) throw new Error(s.reason);
-  const first = s.toAct;
-  const play1 = play(play(s.state, first, { t: 'advancePhase' }, T0), first, { t: 'advancePhase' }, T0);
-  return { play1, first, second: opponentOf(play1, first) };
+  return { play1: s.state, first: s.toAct, second: opponentOf(s.state, s.toAct) };
 }
 
 const seatOf = (state: GameState, uid: Uid) => (state.player1 === uid ? 'p1State' : 'p2State');
@@ -70,11 +68,11 @@ function openWindow(state: GameState, striker: Uid, timeouts = 0): GameState {
 function withBlow(open: GameState, holder: Uid): GameState {
   const striker = open.finalBlow!.uid;
   const seat = seatOf(open, striker);
-  const ignite = { id: 'c900', defId: 'ignite', exhausted: false, counters: 0, owner: striker };
+  const ignite = { id: 'c900', defId: 'ignite', exhausted: false, counters: 0 };
   const s = beginPriorityWindow({
     ...open,
     [seat]: { ...open[seat], limbo: [...open[seat].limbo, ignite] },
-    stack: [{ id: 'c901', cardInstanceId: ignite.id, cardDefId: 'ignite', playerId: striker, target: 'opponent' }],
+    stack: [{ id: 'c901', cardInstanceId: ignite.id, cardDefId: 'ignite', playerId: striker, paid: 0, target: 'opponent' }],
     stackHistoryPlays: [...open.stackHistoryPlays, { defId: 'ignite', playerId: striker }],
   }, holder);
   return { ...s, deadline: computeDeadline(s, { now: T0, online: true }) };
@@ -89,8 +87,8 @@ const CASES = [
 
 describe("planTurnDeadline in a final-blow window, production LIMITS (pure)", () => {
   const plan = (viewer: Uid, state: GameState, abandonPending?: boolean) => planTurnDeadline({
-    viewer, limits: LIMITS, phase: 'playing', result: null, state, seq: SEQ, head: headOf(state, SEQ, T0), abandonPending,
-  } satisfies TurnDeadlineInput);
+    viewer, limits: LIMITS, phase: 'playing', result: null, state, head: headOf(state, SEQ, T0), abandonPending,
+  })!;
 
   for (const { label, striker, other } of CASES) {
     it(`holds the striker's own finalBlow claim while the abandon claim is pending, at any AFK count (${label})`, () => {
@@ -98,10 +96,10 @@ describe("planTurnDeadline in a final-blow window, production LIMITS (pure)", ()
         const w = openWindow(play1, striker, n);
         expect(getPending(w)).toEqual({ kind: 'finalBlow', actors: [striker] });
         const held = plan(striker, w, true);
-        expect(held.view).toEqual({
-          seq: SEQ, pending: striker, kind: 'finalBlow', mine: true,
+        expect(held).toEqual({
+          seq: SEQ, pending: striker, kind: 'finalBlow', mine: true, byWindow: false,
           shownAt: T0 + LIMITS.turnShownMs, claimAt: T0 + LIMITS.turnMs,
-          autoClaimAt: null, autoClaim: null, afkHeld: true,
+          autoClaimAt: null, autoClaim: null, afkHeld: true, key: expect.any(String),
         });
         // The same head's decision: once the hold ends, this claim goes out on this head.
         expect(held.key).toBe(plan(striker, w, false).key);
@@ -111,7 +109,7 @@ describe("planTurnDeadline in a final-blow window, production LIMITS (pure)", ()
     it(`guard: without a pending abandon claim the striker's own finalBlow claim goes out at the shown deadline (${label})`, () => {
       const w = openWindow(play1, striker);
       for (const abandonPending of [false, undefined]) {
-        expect(plan(striker, w, abandonPending).view).toMatchObject({
+        expect(plan(striker, w, abandonPending)).toMatchObject({
           kind: 'finalBlow', mine: true, afkHeld: false, autoClaim: 'own', autoClaimAt: T0 + LIMITS.turnShownMs,
         });
       }
@@ -119,7 +117,7 @@ describe("planTurnDeadline in a final-blow window, production LIMITS (pure)", ()
 
     it(`guard: the waiting player's claim on the striker's window is never held (${label})`, () => {
       // The striker is the one away: its decline would hand the win to the viewer who stayed.
-      expect(plan(other, openWindow(play1, striker), true).view).toMatchObject({
+      expect(plan(other, openWindow(play1, striker), true)).toMatchObject({
         pending: striker, kind: 'finalBlow', mine: false, afkHeld: false,
         autoClaim: 'waiting', autoClaimAt: T0 + LIMITS.turnMs + DEADLINE_MARGIN_MS,
       });
@@ -129,7 +127,7 @@ describe("planTurnDeadline in a final-blow window, production LIMITS (pure)", ()
       // The striker holds priority over its own blow (plan E6).
       const mine = withBlow(openWindow(play1, striker), striker);
       expect(getPending(mine)).toEqual({ kind: 'stack', actors: [striker] });
-      expect(plan(striker, mine, true).view).toMatchObject({ kind: 'stack', afkHeld: false, autoClaim: 'own' });
+      expect(plan(striker, mine, true)).toMatchObject({ kind: 'stack', afkHeld: false, autoClaim: 'own' });
       // At afkLimit - 1 the count test holds the claim, as on any stack. In a window that
       // claim no longer ends the match by AFK (the reducer's afkForfeit leaves a window to
       // decide, plan R4, CONTRACT §6.8), so here the hold is wider than it needs to be.
@@ -137,19 +135,19 @@ describe("planTurnDeadline in a final-blow window, production LIMITS (pure)", ()
       // reaches afkLimit - 1 in a window only over the opponent's race, where the hold can
       // only favour the player who stayed (ownClaimEndsMatch in deadlines.ts).
       const lastStrike = withBlow(openWindow(play1, striker, LIMITS.afkLimit - 1), striker);
-      expect(plan(striker, lastStrike, true).view).toMatchObject({ kind: 'stack', afkHeld: true, autoClaimAt: null });
+      expect(plan(striker, lastStrike, true)).toMatchObject({ kind: 'stack', afkHeld: true, autoClaimAt: null });
       // The opponent holds priority over the striker's blow (after the striker passed).
       const theirs = withBlow(openWindow(play1, striker), other);
       expect(getPending(theirs)).toEqual({ kind: 'stack', actors: [other] });
-      expect(plan(other, theirs, true).view).toMatchObject({ kind: 'stack', mine: true, afkHeld: false, autoClaim: 'own' });
+      expect(plan(other, theirs, true)).toMatchObject({ kind: 'stack', mine: true, afkHeld: false, autoClaim: 'own' });
     });
   }
 
   it("guard: outside a window the viewer's own claims are held only when they would end the match by AFK", () => {
     expect(getPending(play1)).toEqual({ kind: 'main', actors: [first] });
-    expect(plan(first, play1, true).view).toMatchObject({ kind: 'main', afkHeld: false, autoClaim: 'own' });
+    expect(plan(first, play1, true)).toMatchObject({ kind: 'main', afkHeld: false, autoClaim: 'own' });
     const lastStrike = { ...play1, timeouts: { [first]: LIMITS.afkLimit - 1 } };
-    expect(plan(first, lastStrike, true).view).toMatchObject({ kind: 'main', afkHeld: true, autoClaimAt: null });
+    expect(plan(first, lastStrike, true)).toMatchObject({ kind: 'main', afkHeld: true, autoClaimAt: null });
   });
 
   it("coverage: a counted claim at afkLimit - 1 whose default opens the absent opponent's window is held too, though unheld the viewer would win before the abandon claim", () => {
@@ -160,19 +158,19 @@ describe("planTurnDeadline in a final-blow window, production LIMITS (pure)", ()
     // reducer opens the opponent's window and, under R4, does not forfeit. That part is the
     // reducer's: the window is set by hand below, as everywhere in this file.
     const viewOf = (viewer: Uid, state: GameState, head: MatchHead, abandonPending: boolean) => planTurnDeadline({
-      viewer, limits: LIMITS, phase: 'playing', result: null, state, seq: head.seq, head, abandonPending,
-    }).view;
+      viewer, limits: LIMITS, phase: 'playing', result: null, state, head, abandonPending,
+    })!;
     for (const viewer of [P1, P2]) {
       let s = combatState(viewer, 'pre-damage');
       const away = opponentOf(s, viewer);
       s = patchPlayer(patchPlayer(s, viewer, { willPower: 2 }), away, { willPower: 2 });
-      s = play({ ...s, timeouts: { [viewer]: LIMITS.afkLimit - 2 } }, viewer, { t: 'claimTimeout' }, T0 - 2_000);
+      s = play({ ...s, cfg: ONLINE_CFG, timeouts: { [viewer]: LIMITS.afkLimit - 2 } }, viewer, { t: 'claimTimeout' }, T0 - 2_000);
       s = play(s, away, { t: 'passPriority' }, T0);
       expect([getPending(s), s.timeouts?.[viewer]]).toEqual([{ kind: 'damageChoice', actors: [viewer] }, LIMITS.afkLimit - 1]);
       const head = headOf(s, SEQ, T0, away);
       // The opponent leaves a second after its pass.
       const abandonAt = planAbandon({
-        limits: LIMITS, phase: 'playing', connected: true, seq: SEQ, head, result: null, presence: { on: false, at: T0 + 1_000 },
+        limits: LIMITS, phase: 'playing', connected: true, head, result: null, presence: { on: false, at: T0 + 1_000 },
       }).view.claimAt!;
       expect(abandonAt).toBe(T0 + 1_000 + LIMITS.abandonMs + DEADLINE_MARGIN_MS);
       // The AFK test sees only the kind and the count: held.
@@ -212,7 +210,7 @@ describe("the striker's own finalBlow claim while the opponent is away (producti
       session.setPresence({ on: true, at: T0 - 5_000 });
       session.tip(w, SEQ, headOf(w, SEQ, T0, other));
       const r = attachResilience(session, { visibility: null, clockChanges: null, logger: quietLog() });
-      expect(r.view().turn).toMatchObject({ seq: SEQ, kind: 'finalBlow', mine: true, autoClaim: 'own', afkHeld: false });
+      expect(turnPlan(session)).toMatchObject({ seq: SEQ, kind: 'finalBlow', mine: true, autoClaim: 'own', afkHeld: false });
 
       // The opponent leaves two seconds into the striker's decision.
       await vi.advanceTimersByTimeAsync(2_000);
@@ -220,7 +218,7 @@ describe("the striker's own finalBlow claim while the opponent is away (producti
       session.setPresence({ on: false, at: P });
       const banner = r.view().abandon;
       expect(banner).toMatchObject({ opponentOff: true, willClaim: true, claimAt: P + LIMITS.abandonMs + DEADLINE_MARGIN_MS });
-      expect(r.view().turn).toMatchObject({ seq: SEQ, kind: 'finalBlow', afkHeld: true, autoClaimAt: null, autoClaim: null });
+      expect(turnPlan(session)).toMatchObject({ seq: SEQ, kind: 'finalBlow', afkHeld: true, autoClaimAt: null, autoClaim: null });
 
       // Well past the shown deadline: the decline, which would hand the absent opponent the win, is not sent.
       await vi.advanceTimersByTimeAsync(T0 + LIMITS.turnShownMs + 5_000 - Date.now());
@@ -236,8 +234,7 @@ describe("the striker's own finalBlow claim while the opponent is away (producti
       expect(last.at - banner.claimAt!).toBeGreaterThanOrEqual(0);
       expect(last.at - banner.claimAt!).toBeLessThanOrEqual(LATENCY);
       expect(session.calls.map((c) => [c.action.t, c.opts?.ifSeq])).toEqual([['claimAbandon', SEQ]]);
-      const presence = { [other]: { on: false, at: P }, [striker]: { on: true, at: T0 } };
-      expect(matchOutcome({ a: A, b: B }, session.result(), presence, last.at, LIMITS))
+      expect(matchOutcome({ a: A, b: B }, session.result(), last.at, LIMITS))
         .toEqual({ kind: 'final', w: striker, why: 'abandon' });
       r.dispose();
     });
@@ -252,7 +249,7 @@ describe("the striker's own finalBlow claim while the opponent is away (producti
     session.tip(w, SEQ, headOf(w, SEQ, T0, other));
     session.setPresence({ on: false, at: T0 });
     const r = attachResilience(session, { visibility: null, clockChanges: null, logger: quietLog() });
-    expect(r.view().turn).toMatchObject({ seq: SEQ, kind: 'finalBlow', afkHeld: true, autoClaimAt: null });
+    expect(turnPlan(session)).toMatchObject({ seq: SEQ, kind: 'finalBlow', afkHeld: true, autoClaimAt: null });
 
     // Overdue and held for as long as the opponent is away.
     await vi.advanceTimersByTimeAsync(LIMITS.turnShownMs + 10_000);
@@ -261,7 +258,7 @@ describe("the striker's own finalBlow claim while the opponent is away (producti
     // Back in time: the claim was due long ago, so it goes out at once, from head.at (no fresh window).
     const back = Date.now();
     session.setPresence({ on: true, at: back });
-    expect(r.view().turn).toMatchObject({ seq: SEQ, afkHeld: false, autoClaim: 'own', autoClaimAt: T0 + LIMITS.turnShownMs });
+    expect(turnPlan(session)).toMatchObject({ seq: SEQ, afkHeld: false, autoClaim: 'own', autoClaimAt: T0 + LIMITS.turnShownMs });
     expect(session.calls.map((c) => [c.action.t, c.opts?.ifSeq, c.at])).toEqual([['claimTimeout', SEQ, back]]);
     await vi.advanceTimersByTimeAsync(120_000);
     expect(session.callsOf('claimAbandon')).toEqual([]);

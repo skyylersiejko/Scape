@@ -3,8 +3,8 @@
 // which the opponent must never see the player leave. The same with the real SDK and server:
 // tabLock.emulator.test.ts; in real browsers: test/e2e/reconnect.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { activePath, matchPresencePath, metaPath, presencePath, queueEntryPath } from '../../src/net/contract';
-import { PRESENCE_GAP_MS, ownPresence, startPresence } from '../../src/net/presence';
+import { PRESENCE_GAP_MS, activePath, matchPresencePath, metaPath, presencePath, queueEntryPath } from '../../src/net/contract';
+import { ownPresence, startPresence } from '../../src/net/presence';
 import {
   ARRIVAL_WAIT_MS,
   KEEP_KEY,
@@ -408,7 +408,7 @@ describe('taking over from another tab', () => {
   });
 });
 
-describe('taking over from a tab that is searching (review client C1)', () => {
+describe('taking over from a tab that is searching', () => {
   it('the old tab ends its search at once, while it is still online, and goes only once the search has ended', async () => {
     const { server, channels, tab, searching } = browser();
     const a = await searching();

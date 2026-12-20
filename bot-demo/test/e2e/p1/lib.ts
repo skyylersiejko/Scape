@@ -1,4 +1,4 @@
-// The shared parts of the Phase 1 end-to-end suites (agent e2e): the world they run in, players
+// The shared parts of these end-to-end suites: the world they run in, players
 // on desktops and touch screens, accounts, ranked pairing, both boards played by people who
 // read only their own screen (with a mouse or a finger), and looks at a screen. Not a test file.
 //
@@ -337,7 +337,7 @@ export async function concede(player: Player): Promise<void> {
   await pressAs(player, '#btn-question-confirm');
 }
 
-export const winTitle = (page: Page) => read(page, '#win-overlay .modal-title');
+export const winTitle = (page: Page) => read(page, '#win-overlay .dialog-title');
 
 /** The match as the server holds it, played again with the app's own modules (every check). */
 export async function replayed(world: World, mid: string, limits: Limits = LIMITS): Promise<{ m: MatchNode; state: GameState; moves: ReturnType<typeof movesOf> }> {

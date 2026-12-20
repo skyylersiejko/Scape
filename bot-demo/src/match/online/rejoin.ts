@@ -1,5 +1,4 @@
 // Reload and rejoin (CONTRACT.md §6.10, §6.11, §4.3).
-// Owner during Phase 0: `match-resilience`.
 //
 // active/{me} names the player's match from the pairing until a result exists
 // (each client deletes its own once it has seen a claim, a void or a dispute).
@@ -19,12 +18,13 @@
 // of that match, so a refused read of the meta means the meta is gone. The
 // delete's own rule decides in the end: it is refused while the meta exists.
 import type { Uid } from '../../game/actions/types';
+import { errorText, isPermissionDenied } from '../../net/answers';
 import type { FirebaseClient } from '../../net/firebase';
 import { activePath, isMatchId, metaPath, voidPath, type MatchId } from '../../net/contract';
-import { isPermissionDenied } from './session';
-import { browserStore, forgetSecret, type KeyValueStore } from './storage';
+import { browserStore, type KeyValueStore } from '../../net/store';
+import { forgetSecret } from './storage';
 
-/** Who is asking: integrate's OnlineContext has both. */
+/** Who is asking: the page's OnlineContext (main.ts) has both. */
 export interface RejoinContext {
   readonly client: FirebaseClient;
   /** The signed-in player (auth.uid). */
@@ -34,10 +34,6 @@ export interface RejoinContext {
 /** The match to resume. */
 export interface ActiveMatch {
   readonly mid: MatchId;
-}
-
-function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
 }
 
 /** True when matches/{mid}/meta can be read; false when it is gone (or the read is refused). */

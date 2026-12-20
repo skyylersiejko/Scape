@@ -6,28 +6,28 @@
 //
 // DmHeads follows the head of every friend's thread, for the unread marks. They are kept on the
 // device (`lastRead`), so another device knows nothing of them: a thread is unread while its newest
-// message is the friend's and is newer than the last one read here.
-//
-// A message is known by its number s, never by its slot: the slots are used again.
+// message is the friend's and is newer than the last one read here. Nobody else on this device
+// changes them meanwhile: one tab of a browser is online at a time (tabLock.ts).
 
 import type { Uid } from '../game/actions/types';
 import type { OnlineContext } from '../main';
-import { browserStore, memoryStore, type KeyValueStore } from '../match/online/storage';
-import { watchMissing, type Missing } from './account';
+import { LOADING, watchMissing, type Missing } from './account';
 import { configOf } from './config';
 import { isUid } from './contract';
 import type { PageFriends } from './friends';
-import { allowanceOf, dayUsedText, limitedAct, rateLimitsOf, ratesOf, type ActResult, type Wait } from './rate';
+import { Listeners } from './listeners';
+import { MessageWindow, Outgoing, messageAt, type Older, type Sending } from './messages';
+import { allowanceOf, dayUsedText, rateLimitsOf, ratesOf, type ActResult } from './rate';
 import {
   RINGS,
   dmHeadPath,
   dmMessagesPath,
   dmUpdate,
-  ringMessages,
   type Rings,
   type ThreadHead,
   type ThreadMessage,
 } from './social-contract';
+import { browserStore, memoryStore, type KeyValueStore } from './store';
 
 /** So many of the newest messages are kept up to date while a thread is open. */
 export const DM_WINDOW = 30;
@@ -36,7 +36,6 @@ export const DM_PAGE = 30;
 
 /** The day's limit is looked at again this often: a new day may have begun. */
 const LOOK_AGAIN_MS = 15_000;
-const LOADING: Missing = { what: 'loading', text: 'One moment…', route: null };
 const NOT_FRIENDS: Missing = { what: 'closed', text: 'You can only message friends', route: null };
 
 export type DmReading = 'loading' | 'open' | 'failed';
@@ -45,42 +44,24 @@ export interface DmView {
   readonly reading: DmReading;
   /** Oldest first. */
   readonly messages: readonly ThreadMessage[];
-  /** Whether loadMore() has something to load. */
-  readonly older: 'none' | 'some' | 'loading' | 'failed';
+  readonly older: Older;
   /** What stops this player from writing here, in its own words; null when it may. */
   readonly missing: Missing | null;
   /** Longest message, in UTF-16 units. */
   readonly maxLen: number;
-  /** The message that is on its way, and what it waits for. */
-  readonly sending: { readonly text: string; readonly wait: Wait | null } | null;
+  readonly sending: Sending | null;
 }
 
 /** The thread with one friend. */
 export class DmThread {
   private readonly offs: Array<() => void> = [];
-  private readonly listeners = new Set<() => void>();
+  private readonly listeners = new Listeners('a private thread');
   private readonly releaseFriends: () => void;
+  private readonly window: MessageWindow<ThreadMessage>;
+  private readonly outgoing: Outgoing;
+  private gate: Missing | null = LOADING;
   private followingRates = false;
   private disposed = false;
-
-  // Reading
-  private following = false;
-  private endQuery: (() => void) | null = null;
-  /** The query has started and not answered yet. */
-  private fresh = false;
-  private failed = false;
-  private live: ThreadMessage[] | null = null;
-  /** What comes before `live`: loaded on request, or pushed out of the window by newer ones. */
-  private older: ThreadMessage[] = [];
-  private loadingOlder: 'loading' | 'failed' | null = null;
-  private reachedOldest = false;
-
-  // Writing
-  private gate: Missing | null = LOADING;
-  private sending: DmView['sending'] = null;
-  private stopSending: AbortController | null = null;
-  /** The number of the player's own message while the server has not taken it. */
-  private unconfirmed: number | null = null;
 
   constructor(
     private readonly ctx: OnlineContext,
@@ -89,6 +70,10 @@ export class DmThread {
     private readonly rings: Rings = RINGS,
   ) {
     if (!isUid(friend) || friend === ctx.uid) throw new Error('dm: a thread is with another player');
+    this.window = new MessageWindow<ThreadMessage>(ctx.client, {
+      path: dmMessagesPath(ctx.uid, friend), size: rings.dm, window: DM_WINDOW, page: DM_PAGE,
+    }, () => this.changed());
+    this.outgoing = new Outgoing(ctx, () => this.changed());
     this.releaseFriends = friends.hold();
     this.offs.push(
       friends.subscribe(() => this.changed()),
@@ -104,22 +89,18 @@ export class DmThread {
 
   /** Calls `listener` whenever the view may have changed. Returns the function that stops it. */
   subscribe(listener: () => void): () => void {
-    this.listeners.add(listener);
-    return () => void this.listeners.delete(listener);
+    return this.listeners.add(listener);
   }
 
   get view(): DmView {
-    const live = this.live ?? [];
-    const known = [...this.older, ...live];
-    const mayBeMore = live.length === DM_WINDOW && !this.reachedOldest && known[0].s > 1;
-    const me = this.ctx.uid;
+    const { messages, older, failed } = this.window;
     return {
-      reading: this.failed ? 'failed' : this.live === null ? 'loading' : 'open',
-      messages: known.filter(({ s, by }) => !(s === this.unconfirmed && by === me)),
-      older: mayBeMore ? this.loadingOlder ?? 'some' : 'none',
+      reading: failed ? 'failed' : messages === null ? 'loading' : 'open',
+      messages: (messages ?? []).filter((message) => !this.outgoing.holds(message)),
+      older,
       missing: this.missing(),
       maxLen: configOf(this.ctx.client).value.limits.dmMaxLen ?? 0,
-      sending: this.sending,
+      sending: this.outgoing.sending,
     };
   }
 
@@ -129,7 +110,7 @@ export class DmThread {
     this.disposed = true;
     this.listeners.clear();
     this.cancel();
-    this.end();
+    this.window.follow(false);
     for (const off of this.offs.splice(0)) off();
     this.releaseFriends();
   }
@@ -141,7 +122,7 @@ export class DmThread {
       this.followingRates = true;
       this.offs.push(ratesOf(this.ctx).subscribe(() => this.changed()));
     }
-    for (const listener of [...this.listeners]) listener();
+    this.listeners.tell();
   }
 
   private missing(): Missing | null {
@@ -159,83 +140,20 @@ export class DmThread {
 
   /** True while the messages are worth their download: somebody is looking. */
   follow(on: boolean): void {
-    if (this.following === on) return;
-    this.following = on;
-    this.sync();
+    if (this.disposed) return;
+    this.window.follow(on);
+    this.changed();
   }
 
   /** Tries again after `failed`. */
   retry(): void {
-    this.failed = false;
-    this.sync();
-  }
-
-  private sync(): void {
-    if (this.disposed) return;
-    if (!this.following) this.end();
-    else if (!this.endQuery && !this.failed) this.start();
+    this.window.retry();
     this.changed();
-  }
-
-  private start(): void {
-    const { client, uid } = this.ctx;
-    const { limitToLast, onValue, orderByChild, query, ref } = client.sdk.database;
-    this.fresh = true;
-    this.endQuery = onValue(query(ref(client.db, dmMessagesPath(uid, this.friend)), orderByChild('s'), limitToLast(DM_WINDOW)),
-      (snap) => this.heard(ringMessages<ThreadMessage>(snap.val())),
-      (error) => {
-        console.warn('[scape] dm: the messages could not be loaded:', error);
-        this.end();
-        this.failed = true;
-        this.changed();
-      });
-  }
-
-  private end(): void {
-    this.endQuery?.();
-    this.endQuery = null;
-    this.fresh = false;
-  }
-
-  /** The window as it is now. A message that has left it was pushed out by newer ones. */
-  private heard(window: ThreadMessage[]): void {
-    const first = window[0]?.s ?? 0;
-    // After a break nobody knows what has happened above the window, and a window that isn't full holds all there is.
-    const keep = !this.fresh && window.length === DM_WINDOW;
-    this.older = keep ? [...this.older, ...this.live ?? []].filter(({ s }) => s < first).slice(-this.rings.dm) : [];
-    if (this.older.length === 0) this.reachedOldest = false;
-    if (this.fresh) this.loadingOlder = null;
-    this.live = window;
-    this.fresh = false;
-    this.changed();
-  }
-
-  private firstKnown(): number | undefined {
-    return (this.older[0] ?? this.live?.[0])?.s;
   }
 
   /** Loads the messages before the oldest one here. */
-  async loadMore(): Promise<void> {
-    const first = this.firstKnown();
-    if (first === undefined || this.loadingOlder === 'loading') return;
-    this.loadingOlder = 'loading';
-    this.changed();
-    const { client, uid } = this.ctx;
-    const { endAt, get, limitToLast, orderByChild, query, ref } = client.sdk.database;
-    try {
-      const snap = await get(query(ref(client.db, dmMessagesPath(uid, this.friend)), orderByChild('s'), endAt(first - 1), limitToLast(DM_PAGE)));
-      const found = ringMessages<ThreadMessage>(snap.val());
-      const start = this.firstKnown();
-      if (start !== undefined && start <= first) { // otherwise the list has begun anew meanwhile
-        this.older = [...found.filter(({ s }) => s < start), ...this.older];
-        this.reachedOldest = found.length < DM_PAGE;
-      }
-      this.loadingOlder = null;
-    } catch (error) {
-      console.warn('[scape] dm: older messages could not be loaded:', error);
-      this.loadingOlder = 'failed';
-    }
-    this.changed();
+  loadMore(): Promise<void> {
+    return this.window.loadMore();
   }
 
   // ── Writing ──
@@ -247,43 +165,25 @@ export class DmThread {
    * after that the friendship is over, and `missing` says only that messages are for friends.
    */
   async send(text: string): Promise<ActResult> {
-    if (this.sending) return { ok: false, why: 'cancelled', text: '' };
     const missing = this.missing();
     if (missing) return { ok: false, why: 'gate', text: missing.text };
     const { client, uid: me } = this.ctx;
-    const { equalTo, get, limitToLast, orderByChild, query, ref } = client.sdk.database;
-    this.sending = { text, wait: null };
-    this.stopSending = new AbortController();
-    this.changed();
-    const result = await limitedAct<ThreadHead>(this.ctx, {
+    const { get, ref } = client.sdk.database;
+    return this.outgoing.send<ThreadHead>({
       kind: 'dm',
-      signal: this.stopSending.signal,
       gate: () => this.gate?.text ?? null,
-      onWait: (wait) => {
-        this.sending = { text, wait };
-        this.changed();
-      },
       message: {
         text,
         head: async () => (await get(ref(client.db, dmHeadPath(me, this.friend)))).val() as ThreadHead | null,
-        read: async (s) => ringMessages<ThreadMessage>(
-          (await get(query(ref(client.db, dmMessagesPath(me, this.friend)), orderByChild('s'), equalTo(s), limitToLast(1)))).val())[0] ?? null,
+        read: (s) => messageAt<ThreadMessage>(client, dmMessagesPath(me, this.friend), s),
       },
-      build: ({ rates, day, head }, ts) => {
-        this.unconfirmed = (head?.s ?? 0) + 1;
-        return dmUpdate({ by: me, rates, day, to: this.friend, t: text, head }, ts, this.rings);
-      },
+      build: ({ rates, day, head }, ts) => dmUpdate({ by: me, rates, day, to: this.friend, t: text, head }, ts, this.rings),
     });
-    this.sending = null;
-    this.stopSending = null;
-    this.unconfirmed = null;
-    this.changed();
-    return result;
   }
 
   /** Calls off a message that waits. One that is under way can't be taken back. */
   cancel(): void {
-    this.stopSending?.abort();
+    this.outgoing.cancel();
   }
 }
 
@@ -300,7 +200,7 @@ const pageStore = memoryStore();
  */
 export class DmHeads {
   private readonly heads = new Map<Uid, { readonly off: () => void; head: ThreadHead | null | undefined }>();
-  private readonly listeners = new Set<() => void>();
+  private readonly listeners = new Listeners('the unread messages');
   private readonly offs: Array<() => void> = [];
   private readonly releaseFriends: () => void;
   private lastRead: Record<string, number>;
@@ -314,16 +214,6 @@ export class DmHeads {
     this.lastRead = this.readMarks();
     this.releaseFriends = friends.hold();
     this.offs.push(friends.subscribe(() => this.sync()));
-    if (typeof window !== 'undefined') {
-      // Another tab of this browser has read a thread.
-      const heard = (event: StorageEvent) => {
-        if (event.key !== this.key()) return;
-        this.lastRead = this.readMarks();
-        this.changed();
-      };
-      window.addEventListener('storage', heard);
-      this.offs.push(() => window.removeEventListener('storage', heard));
-    }
     this.sync();
   }
 
@@ -341,24 +231,20 @@ export class DmHeads {
 
   /** Everything up to message s of the thread with `friend` has been on screen. */
   markRead(friend: Uid, s: number): void {
-    if (!Number.isSafeInteger(s) || (this.lastRead[friend] ?? 0) >= s) return;
-    const marks = this.readMarks(); // what other tabs marked counts too
-    for (const [uid, at] of Object.entries(this.lastRead)) marks[uid] = Math.max(marks[uid] ?? 0, at);
-    const read = Math.max(marks[friend] ?? 0, s);
-    delete marks[friend];
+    const { [friend]: read = 0, ...others } = this.lastRead;
+    if (!Number.isSafeInteger(s) || read >= s) return;
     // The newest marks last, so that the oldest go first.
-    this.lastRead = { ...Object.fromEntries(Object.entries(marks).slice(-(READ_KEPT - 1))), [friend]: read };
+    this.lastRead = { ...Object.fromEntries(Object.entries(others).slice(-(READ_KEPT - 1))), [friend]: s };
     try {
       this.store?.setItem(this.key(), JSON.stringify(this.lastRead));
     } catch {
       // full or blocked: it holds for this page
     }
-    this.changed();
+    this.listeners.tell();
   }
 
   subscribe(listener: () => void): () => void {
-    this.listeners.add(listener);
-    return () => void this.listeners.delete(listener);
+    return this.listeners.add(listener);
   }
 
   dispose(): void {
@@ -405,17 +291,12 @@ export class DmHeads {
         entry.head = snap.val() as ThreadHead | null;
         // Whoever wrote last has read what came before, on whichever device.
         if (entry.head?.by === this.ctx.uid) this.markRead(uid, entry.head.s);
-        this.changed();
+        this.listeners.tell();
       }, (error) => {
         console.warn('[scape] dm: the newest message of a thread could not be read:', error);
       });
       moved = true;
     }
-    if (moved) this.changed();
-  }
-
-  private changed(): void {
-    if (this.disposed) return;
-    for (const listener of [...this.listeners]) listener();
+    if (moved) this.listeners.tell();
   }
 }

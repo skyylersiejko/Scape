@@ -1,24 +1,29 @@
 // The replay model against every hostile log of the fuzz harness (test/fuzz/lib/hostile.ts),
 // each stored as the database would hold it, around real commitments: the model finds what the
-// game's replay finds, keeps the same state, and names the writer of what failed. Also the fuzz
-// game whose state plays on differently after a JSON round trip: the model replays it clean,
-// because it never starts from a decoded state.
+// game's replay finds, keeps the same state, and names the writer of what failed. Also a game
+// whose state plays on differently after a JSON round trip: the model replays it clean, because
+// it never starts from a state read back.
 import { beforeAll, describe, expect, it } from 'vitest';
-import type { Uid } from '../../../src/game/actions/types';
+import type { CardInstance, GameState, PlayerGameState } from '../../../src/types';
+import type { GameAction, Uid } from '../../../src/game/actions/types';
+import { CARD_DEFS } from '../../../src/game/constants';
+import { getOpponentState, getPlayerState } from '../../../src/game/engine';
+import { legalActions } from '../../../src/game/legal';
+import { opponentOf } from '../../../src/game/pending';
+import { canAttack, canBlock, powerOf, standingBeings, toughnessLeft } from '../../../src/game/rules';
 import { applyAction } from '../../../src/game/reducer';
-import { decodeState, encodeState } from '../../../src/game/codec';
 import { decodeAction } from '../../../src/game/actions/parse';
-import { actionKey, type MatchHead, type MatchSetup } from '../../../src/net/contract';
+import { actionEntries, actionKey, type ActionEntry, type MatchHead, type MatchSetup } from '../../../src/net/contract';
 import { stateDigest } from '../../../src/match/online/moves';
 import { replay } from '../../../src/match/online/replay';
 import { buildReplayModel, type ReplayModel } from '../../../src/match/replay/ReplayModel';
 import { seededRandom } from '../online/driver';
 import { hostileCases, type HostileCase } from '../../fuzz/lib/hostile';
-import type { FuzzGame } from '../../fuzz/lib/game';
+import { FuzzGame } from '../../fuzz/lib/game';
 import { T0 } from '../../fuzz/lib/model';
 import { playFuzzGame, specFor } from '../../fuzz/lib/play';
-import { bytesToHex, sha256Sync, utf8Bytes } from '../../../src/match/online/sha256';
-import { secretsFor, seedOf, setupOf, sortedKeys, storedMatch, type Secrets } from './stored';
+import { throughJson } from '../../lib/state';
+import { secretsFor, seedOf, setupOf, sortedKeys, storedMatch } from './stored';
 
 interface Stored {
   readonly g: FuzzGame;
@@ -26,7 +31,8 @@ interface Stored {
 }
 
 /** Fuzz game `seed`, online, with its seed derived from real secrets as both clients derive it. */
-async function fuzzMatch(seed: number, secrets: Secrets = secretsFor(`fuzz-${seed}`)): Promise<Stored> {
+async function fuzzMatch(seed: number): Promise<Stored> {
+  const secrets = secretsFor(`fuzz-${seed}`);
   const base = specFor(seed, { mode: 'online' });
   const matchSeed = await seedOf(secrets, base.mid);
   const spec = specFor(seed, { mode: 'online', matchSeed });
@@ -51,13 +57,13 @@ function outcome(m: ReplayModel): { why: string | null; seq: number } {
   return { why: null, seq: m.lastGood };
 }
 
-/** The `by` of entry `seq` of a log (the first copy, for pairs), when it is a player. */
+/** Who wrote entry `seq` of a log (the first copy, for pairs), when it names a seat. */
 function writerOf(g: FuzzGame, log: unknown, seq: number): Uid | null {
   const raw = Array.isArray(log)
     ? (log as Array<[number, unknown]>).find(([n]) => n === seq)?.[1]
     : (log as Record<string, unknown>)[actionKey(seq)];
-  const by = (raw as { by?: unknown } | undefined)?.by;
-  return by === g.spec.a || by === g.spec.b ? by : null;
+  const seat = (raw as { by?: unknown } | undefined)?.by;
+  return seat === 'a' || seat === 'b' ? g.spec[seat] : null;
 }
 
 const SEEDS = Array.from({ length: 12 }, (_, i) => i + 1);
@@ -110,9 +116,8 @@ describe('the fuzz harness\'s hostile logs, stored', () => {
     for (const s of games) {
       const gap = hostileCases(s.g, seededRandom(Math.imul(s.g.spec.seed, 7) + 1)).find((c) => c.kind === 'gap');
       if (!gap) continue;
-      const log = gap.log as Record<string, { n: number; by: Uid; at: number; h: string }>;
-      const last = Math.max(...Object.values(log).map((e) => e.n));
-      const head: MatchHead = { seq: last, by: log[actionKey(last)].by, at: log[actionKey(last)].at, toAct: '', h: log[actionKey(last)].h, na: 0, nb: 0, ws: 0 };
+      const [seq, e] = (actionEntries(gap.log) as Array<[number, ActionEntry]>).pop()!;
+      const head: MatchHead = { seq, by: s.g.spec[e.by], at: e.at, toAct: '', h: e.h, na: 0, nb: 0, ws: 0 };
       const m = await judge(s, { head, actions: gap.log });
       expect(m.verdict.kind).toBe('incomplete');
       expect(m.lastGood).toBe(gap.expect.seq);
@@ -149,28 +154,72 @@ function checkFault(g: FuzzGame, c: HostileCase, m: ReplayModel, label: string):
   }
 }
 
-describe('a game whose state plays on differently after a JSON round trip (fuzz note roundtrip-order)', () => {
-  // Fuzz game 335 with these secrets: at its last move, two blockers of one attacker die
-  // together, and from the state of the move before, decoded from its JSON (keys sorted, as the
-  // database returns them), they reach the yard in another order than in the game.
-  const secret = (tag: string) => bytesToHex(sha256Sync(utf8Bytes(tag)));
+/**
+ * What a player does who wants two blockers of one attacker to die together: it plays landscapes
+ * and beings, attacks with a being only when two of the other side can block it and both die of it,
+ * and blocks with such two, the later id first.
+ */
+function towardsTwoDeaths(s: GameState, uid: Uid, now: number): GameAction {
+  const legal = legalActions(s, uid, { now, online: true }).map((x) => x.action);
+  const me = getPlayerState(s, uid);
+  const opp = getOpponentState(s, uid);
+  const twoFor = (attacker: CardInstance, ps: PlayerGameState) => {
+    const dying = standingBeings(ps).filter((b) => canBlock(b, attacker) && toughnessLeft(b) <= powerOf(attacker));
+    return dying.map((b) => b.id).sort().reverse().slice(0, 2);
+  };
+  if (s.combatStep === 'attackers' && me.attackers.length === 0) {
+    const attacker = me.battlefield.find((c) => canAttack(c) && twoFor(c, opp).length === 2);
+    if (attacker) return { t: 'declareAttackers', cardIds: [attacker.id], on: true };
+  }
+  if (s.combatStep === 'blocks' && uid !== s.currentTurn && Object.keys(me.blockers).length === 0) {
+    const attacker = opp.battlefield.find((c) => c.id === opp.attackers[0])!;
+    return { t: 'declareBlockers', pairs: twoFor(attacker, me).map((blocker): [string, string] => [blocker, attacker.id]) };
+  }
+  const plays = legal.filter((a) => a.t === 'playCard')
+    .map((a) => ({ a, type: CARD_DEFS[me.hand.find((c) => c.id === a.cardId)!.defId].type }));
+  return plays.find((x) => x.type === 'landscape')?.a ?? plays.find((x) => x.type === 'being')?.a
+    ?? legal.find((a) => a.t === 'advancePhase' || a.t === 'finishBlocks') ?? { t: 'passPriority' };
+}
+
+describe('a game whose state plays on differently after a JSON round trip', () => {
+  // The engine goes through an attacker's blockers in the order in which they were declared, which
+  // the JSON (its keys sorted) doesn't keep: from a state read back, two that die together reach the
+  // yard the other way round.
   let s: Stored;
+  let deaths = 0; // the move after which they lie there
   beforeAll(async () => {
-    s = await fuzzMatch(335, { a: secret('dz-a-335'), b: secret('dz-b-335') });
+    const secrets = secretsFor('two-deaths');
+    const base = specFor(0, { mode: 'online' });
+    const spec = specFor(0, { mode: 'online', matchSeed: await seedOf(secrets, base.mid) });
+    const g = new FuzzGame(spec, { level: 'ci' });
+    const move = (by: Uid, action: GameAction) => {
+      const at = g.lastAt + 1_000;
+      if (g.submit({ by, action, at, signedAt: at, kind: 'move' }) !== 'landed') throw new Error(`refused: ${JSON.stringify(action)}`);
+    };
+    while (!deaths && g.steps.length < 400) {
+      const by = g.toAct as Uid;
+      const action = towardsTwoDeaths(g.state, by, g.lastAt);
+      const fromJson = applyAction(throughJson(g.state), by, action, { now: g.lastAt + 1_000, online: true });
+      move(by, action);
+      if (fromJson.ok && stateDigest(fromJson.state) !== g.head.h) deaths = g.steps.length;
+    }
+    move(g.toAct as Uid, { t: 'concede' });
+    s = { g, setup: await setupOf(spec.a, spec.b, secrets, spec.picks, T0) };
   });
 
-  it('is such a game: from the decoded state, the last move gives another digest than the one signed', () => {
+  it('is such a game: from the state read back, the two lie in the yard the other way round', () => {
     const { g } = s;
-    const n = g.steps.length;
-    const e = g.entries[actionKey(n)];
-    const decoded = decodeState(encodeState(g.states[n - 1]));
-    if (!decoded.ok) throw new Error(decoded.reason);
+    expect(deaths).toBeGreaterThan(0);
+    expect(g.violations.filter((v) => v.id !== 'roundtrip-order')).toEqual([]);
+    const e = g.entries[actionKey(deaths)];
     const action = decodeAction(e.a);
     if (!action.ok) throw new Error(action.reason);
-    const fromJson = applyAction(decoded.state, e.by, action.action, { now: e.at, online: true });
+    const fromJson = applyAction(throughJson(g.states[deaths - 1]), g.spec[e.by], action.action, { now: e.at, online: true });
     if (!fromJson.ok) throw new Error(fromJson.reason);
-    expect(stateDigest(fromJson.state)).not.toBe(e.h);
-    expect(stateDigest(g.states[n])).toBe(e.h);
+    const defender = opponentOf(g.states[deaths], g.states[deaths].currentTurn);
+    const lastTwo = (state: GameState) => getPlayerState(state, defender).yard.slice(-2).map((c) => c.id);
+    expect(lastTwo(fromJson.state)).toEqual(lastTwo(g.states[deaths]).reverse());
+    expect(stateDigest(g.states[deaths])).toBe(e.h);
   });
 
   it('the model replays it clean to the claim, with every state the game\'s own, its node read in any key order', async () => {

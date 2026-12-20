@@ -873,13 +873,10 @@ describe('vocabularies and /config keys', () => {
     }
   });
 
-  it('every rate kind has its gap and its daily cap among the /config keys', () => {
-    expect(new Set(S.SOCIAL_CONFIG_KEYS).size).toBe(S.SOCIAL_CONFIG_KEYS.length);
-    for (const kind of S.RATE_KINDS) {
-      expect(S.SOCIAL_CONFIG_KEYS).toContain(`limits/${kind}Ms`);
-      expect(S.SOCIAL_CONFIG_KEYS).toContain(`limits/${kind}Day`);
-    }
-    for (const key of S.SOCIAL_CONFIG_KEYS) expect(key).toMatch(/^(flags|limits)\/[a-z][A-Za-z]+$/);
+  it('the limits of a rate kind begin with its gap and its daily cap, and no limit stands twice', () => {
+    for (const kind of S.RATE_KINDS) expect(S.FEATURE_LIMITS[kind].slice(0, 2)).toEqual([`${kind}Ms`, `${kind}Day`]);
+    const all = Object.values(S.FEATURE_LIMITS).flat();
+    expect(new Set(all).size).toBe(all.length);
   });
 });
 

@@ -1,6 +1,6 @@
 // Whatever no rule allows is denied (CONTRACT.md §1 and §4.10, SOCIAL.md §4):
 // unknown and legacy names, whole containers, unknown children of a match, lists
-// without their bounded query, and every part of Phase 1 for strangers, for other
+// without their bounded query, and every part of the social features for strangers, for other
 // players and for tokens that don't qualify. What an allowed write must look like
 // is in the suite of its area.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -9,6 +9,7 @@ import {
   HISTORY_QUERY_MAX,
   LB_QUERY_MAX,
   LOBBY_QUERY_MAX,
+  PRESENCE_GAP_MS,
   QUEUE_QUERY_MAX,
   RANKED_QUEUE_QUERY_MAX,
   TOP_LEVEL_NAMES,
@@ -39,7 +40,6 @@ import {
   reportUpdate,
   requestUpdate,
 } from '../../src/net/social-contract';
-import { PRESENCE_GAP_MS } from '../../tools/rules/lib/lobby.mjs';
 import { DB_EMU, RINGS, TS, V, addressOf, assertFails, assertSucceeds, cast, newMid, openSuite, seedMatch, uid, upd, type Db, type Suite } from './helpers';
 
 /** 'accepted' or 'denied'; any other error is the test's own. */

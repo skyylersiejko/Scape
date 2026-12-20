@@ -27,7 +27,7 @@ class About extends React.Component {
           Instead of the cards telling you what action to take, the player must
           utilize their Will-Power as a resource and cast spells to perform
           rituals that help build towards your victory. Scape is designed for a
-          high competitive ceiling with a low learning floor. With Five ways to
+          high competitive ceiling with a low learning floor. With Six ways to
           achieve victory, it is up to the player to decide their fate. Which
           Ancient will you choose to support?
         </div>
@@ -46,7 +46,7 @@ class About extends React.Component {
              Instead of having a prerelease weekend for new cards; we will have release events for new Rituals.
              we see Ritual based gameplay as the next evolution of competitive card games. 
              The Scape engine is more focused on competition gameplay and is built to support a tournament enviroment.
-             We hope to release a digital version of the game soon.
+             There is a digital version now: play it on a computer, in your browser or with the app for Mac and Windows.
 
 
         </div>

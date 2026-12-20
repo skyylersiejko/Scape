@@ -6,6 +6,8 @@ import type { OnlineContext } from '../main';
 import { accountOf, ask, needConnection, AccountError } from './account';
 import { configOf } from './config';
 import { SHOP_ITEMS, shopItemPath, shopPath, walletPath, type ShopItem, type ShopRows } from './contract';
+import { Listeners } from './listeners';
+import { field, isCount } from './rows';
 
 /** wallet/{uid}, as the page shows it. */
 export interface Wallet {
@@ -14,10 +16,6 @@ export interface Wallet {
   /** The UTC day of the last ranked win, which took the day's bonus; 0: none yet. */
   readonly fw: number;
 }
-
-const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
-const field = (row: unknown, key: string): unknown =>
-  row !== null && typeof row === 'object' && Object.hasOwn(row, key) ? (row as Record<string, unknown>)[key] : undefined;
 
 /** wallet/{uid} as it is read; null for none, and for anything that is not a wallet row. */
 export function walletOf(raw: unknown): Wallet | null {
@@ -67,7 +65,7 @@ function openShop(ctx: Pick<OnlineContext, 'client' | 'uid'>): Shop {
   const { client, uid } = ctx;
   const { onValue, ref, set } = client.sdk.database;
   const config = configOf(client);
-  const listeners = new Set<() => void>();
+  const listeners = new Listeners("the player's SP");
   let wallet: Wallet | null | undefined;
   let bought: ShopRows | null = null;
   let following = false;
@@ -75,7 +73,7 @@ function openShop(ctx: Pick<OnlineContext, 'client' | 'uid'>): Shop {
   const follow = (path: string, take: (raw: unknown) => void) => {
     onValue(ref(client.db, path), (snap) => {
       take(snap.val());
-      for (const listener of [...listeners]) listener();
+      listeners.tell();
     }, (error) => console.warn(`[scape] SP: ${path} could not be read:`, error));
   };
   accountOf(ctx).subscribe(({ step }) => {
@@ -89,10 +87,7 @@ function openShop(ctx: Pick<OnlineContext, 'client' | 'uid'>): Shop {
     get wallet() { return wallet; },
     get bought() { return bought; },
     get left() { return wallet === undefined || bought === null ? null : leftOf(wallet, bought); },
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => void listeners.delete(listener);
-    },
+    subscribe: (listener) => listeners.add(listener),
     async buy(item) {
       const price = config.value.shop?.[item];
       if (price === undefined) throw new AccountError('unknown');

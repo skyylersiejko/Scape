@@ -4,13 +4,12 @@
 // twice for the same decision (`key`). After a refusal (the server's clock may
 // say "not yet") it retries after DEADLINE_RETRY_MS + DEADLINE_MARGIN_MS, at
 // most DEADLINE_MAX_TRIES times, for as long as the owner still wants that key.
-// Owner during Phase 0: `match-resilience`.
 //
 // The owner calls set() with its current decision (or null) after every
 // change it hears of, and whenever the claimer wakes it (`wake`): when a
 // timer is due, and after each submit has settled.
 import type { GameAction } from '../../../game/actions/types';
-import { DEADLINE_MARGIN_MS, DEADLINE_MAX_TRIES, DEADLINE_RETRY_MS } from '../session';
+import { DEADLINE_MARGIN_MS, DEADLINE_MAX_TRIES, DEADLINE_RETRY_MS } from '../times';
 import type { SubmitFailure, SubmitOptions, SubmitResult } from '../types';
 
 /** The session members a claimer uses. */
@@ -34,24 +33,14 @@ export interface ClaimPlan {
   readonly ifSeq: number;
 }
 
-/** What one attempt came to (for logs and tests). */
-export interface ClaimAttempt {
-  readonly key: string;
-  readonly action: GameAction['t'];
-  readonly ifSeq: number;
-  /** 1 for the first attempt at this key. */
-  readonly attempt: number;
-  readonly result: SubmitResult;
-}
-
 /**
  * Failures worth another attempt at the same key: a refusal (the server's
  * clock was behind ours, or a race we lost; the session catches up, and a key
- * whose head moved is dropped by the owner), a write error, and a log that was
- * still arriving. Every other failure ends the key: 'stale' (the match moved
- * on), 'not-playing', 'illegal', 'not-your-turn', 'disposed'.
+ * whose head moved is dropped by the owner) and a write error. Every other
+ * failure ends the key: 'stale' (the match moved on), 'not-playing',
+ * 'illegal', 'not-your-turn', 'disposed'.
  */
-export const RETRY_CODES: ReadonlySet<SubmitFailure> = new Set<SubmitFailure>(['refused', 'error', 'behind']);
+export const RETRY_CODES: ReadonlySet<SubmitFailure> = new Set<SubmitFailure>(['refused', 'error']);
 
 /** The longest a timer sleeps before the owner looks again (a safety net for clock jumps). */
 export const MAX_SLEEP_MS = 10_000;
@@ -66,12 +55,6 @@ interface KeyState {
   retryAt: number;
 }
 
-export interface ClaimerOptions {
-  readonly log: Pick<Console, 'warn' | 'info'>;
-  /** Called after every attempt has settled. */
-  readonly onAttempt?: (attempt: ClaimAttempt) => void;
-}
-
 export class Claimer {
   private readonly keys = new Map<string, KeyState>();
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -80,7 +63,7 @@ export class Claimer {
   constructor(
     private readonly session: ClaimSession,
     private readonly wake: () => void,
-    private readonly options: ClaimerOptions,
+    private readonly log: Pick<Console, 'warn' | 'info'>,
   ) {}
 
   /** The claim wanted now, or null. Submits it when due; otherwise sleeps until it is. */
@@ -118,7 +101,6 @@ export class Claimer {
   private fire(plan: ClaimPlan, k: KeyState): void {
     k.inFlight = true;
     k.tries += 1;
-    const attempt = k.tries;
     let pending: Promise<SubmitResult>;
     try {
       pending = this.session.submit(plan.action, { ifSeq: plan.ifSeq });
@@ -127,10 +109,10 @@ export class Claimer {
     }
     pending
       .catch((e: unknown): SubmitResult => ({ ok: false, code: 'error', reason: e instanceof Error ? e.message : String(e) }))
-      .then((result) => this.settle(plan, k, attempt, result));
+      .then((result) => this.settle(plan, k, result));
   }
 
-  private settle(plan: ClaimPlan, k: KeyState, attempt: number, result: SubmitResult): void {
+  private settle(plan: ClaimPlan, k: KeyState, result: SubmitResult): void {
     k.inFlight = false;
     if (this.stopped) return;
     if (result.ok) {
@@ -138,20 +120,15 @@ export class Claimer {
     } else if (RETRY_CODES.has(result.code)) {
       if (k.tries >= DEADLINE_MAX_TRIES) {
         k.done = true;
-        this.options.log.warn(`[scape] ${plan.action.t}: giving up after ${k.tries} attempts:`, result.reason);
+        this.log.warn(`[scape] ${plan.action.t}: giving up after ${k.tries} attempts:`, result.reason);
       } else {
         k.retryAt = this.session.serverNow() + DEADLINE_RETRY_MS + DEADLINE_MARGIN_MS;
       }
     } else {
       k.done = true;
       if (result.code !== 'stale' && result.code !== 'disposed') {
-        this.options.log.info(`[scape] ${plan.action.t} not sent (${result.code}):`, result.reason);
+        this.log.info(`[scape] ${plan.action.t} not sent (${result.code}):`, result.reason);
       }
-    }
-    try {
-      this.options.onAttempt?.({ key: plan.key, action: plan.action.t, ifSeq: plan.ifSeq, attempt, result });
-    } catch (e) {
-      this.options.log.warn('[scape] claim listener threw:', e instanceof Error ? e.message : String(e));
     }
     this.wake();
   }

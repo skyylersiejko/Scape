@@ -87,7 +87,7 @@ describe('the staff panel', () => {
   it('says that going there ends a search', async () => {
     const { mm } = await lobby({ 'admins/me1': true });
     mm.set(searching(1));
-    expect(says()?.[0]).toBe(`${STAFF_TEXT.admin} ${STAFF_TEXT.searching}`);
+    expect(says()?.[0]).toBe(`${STAFF_TEXT.admin} Going there ends your search.`);
     mm.set({ phase: 'idle' });
     expect(says()?.[0]).toBe(STAFF_TEXT.admin);
   });

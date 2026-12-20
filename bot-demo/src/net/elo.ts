@@ -14,8 +14,8 @@
 //
 // Plain Node loads this file through type stripping (tools/config), so imports
 // need their .ts ending and the rules at the top of contract.ts hold here too.
-// Owner during Phase 1: `p1-contract`.
-import type { EloRow, EloRows, RankedStakes } from './contract.ts';
+import type { Uid } from '../game/actions/types.ts';
+import type { EloRow, EloRows, RankedMeta, RankedStakes } from './contract.ts';
 
 export { applyDeltas, newPairRow, newRatingRow, newWalletRow } from './contract.ts';
 
@@ -74,4 +74,31 @@ export function rankedStakes(rows: EloRows | null | undefined, ra: number, rb: n
   const ifA = stakeFor(rows, ra - rb);
   const ifB = stakeFor(rows, rb - ra);
   return ifA && ifB && { qa: ifA.q, qb: ifB.q, sa: ifA.s, sb: ifB.s };
+}
+
+/** What a ranked match is about for this player, as its meta froze it at the pairing. */
+export interface RankedTerms {
+  /** Rating points gained by a win. */
+  readonly win: number;
+  /** Rating points lost by a loss, as a positive number; less just above config/elo/floor. */
+  readonly lose: number;
+  /** One of the two is in placement: neither rating moves, whatever `win` and `lose` say. */
+  readonly placement: boolean;
+}
+
+/**
+ * The terms of `me`, one of the two players (§6.12): `a` wins sa or loses sb, `b` wins sb or loses
+ * sa. `floor` is config/elo/floor, below which no rating falls (§4.12): just above it, a loss costs
+ * only what is left.
+ */
+export function termsOf(meta: RankedMeta, me: Uid, floor: number | undefined): RankedTerms {
+  const isA = me === meta.a;
+  const lose = isA ? meta.sb : meta.sa;
+  const room = floor === undefined ? lose : Math.max(0, (isA ? meta.ra : meta.rb) - floor);
+  return { win: isA ? meta.sa : meta.sb, lose: Math.min(lose, room), placement: meta.pl };
+}
+
+/** The terms in words, the same on every screen: "win +13 / lose −19" or "Placement game: no rating change". */
+export function stakesOf(terms: RankedTerms): string {
+  return terms.placement ? 'Placement game: no rating change' : `win +${terms.win} / lose ${terms.lose === 0 ? '0' : `−${terms.lose}`}`;
 }

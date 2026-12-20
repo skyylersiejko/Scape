@@ -3,9 +3,7 @@
 // A player's own page hands in each ranked game after it was applied. Nothing of it is taken on trust:
 // ratings/{uid}, which only an apply writes, names the player's last game, says who won it and how many
 // wins in a row that makes, and counts the games, so that none is handed in twice.
-import { AUTH, CFG, CFG_AT, IS_NUMBER, NAME, NEW, NR, OLD, OTHER_FALSE, RBAN, and, or, queryLast, tern } from './expr.mjs';
-
-const IS_STRING = { '.validate': 'newData.isString()' };
+import { AUTH, CFG, CFG_AT, IS_NUMBER, IS_STRING, NAME, NEW, NR, OLD, OTHER_FALSE, RBAN, and, or, queryLast, tern } from './expr.mjs';
 
 /** cup/{k} = {s: {[uid]: {n, p, w, l, g, at}}, top?: {u, n, p}}. */
 export function cupRules(p) {

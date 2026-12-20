@@ -2,10 +2,10 @@
 // FriendsScreen.ts, #/friends, on the fake database of chat-fakes.ts: every list and every act on
 // it, the thread beside them, and what the page reads while it is open.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { memoryStore } from '../../src/match/online/storage';
 import { accountOf } from '../../src/net/account';
 import { createFriends, STORE_PREFIX } from '../../src/net/friends';
 import { timeText } from '../../src/net/rate';
+import { memoryStore } from '../../src/net/store';
 import { FriendsScreen } from '../../src/screens/FriendsScreen';
 import { guest, settle, type FakePage, type FakeServer } from '../net/chat-fakes';
 import { asks, befriend } from '../net/friends-fakes';

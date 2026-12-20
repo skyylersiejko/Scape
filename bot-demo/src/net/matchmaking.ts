@@ -1,20 +1,19 @@
 // Matchmaking in two modes, casual and ranked: the queue at mm/q/{uid} or mm/r/{uid}, pairing in
 // one atomic update, and "Play Willow while you wait" (docs/multiplayer/CONTRACT.md §4.2–4.4,
 // §4.12, §6.2 and §6.12). One matchmaker per page, and one search at a time, whichever mode.
-// Owner during Phase 0: `mm`; during Phase 1: `p1-ranked-queue`.
-// The types below are shared: the lobby (LobbyScreen, MatchFoundBanner, the panels) is written
-// against them. Keep these names and shapes. You may add members; tell the main session if you do.
+// The lobby (LobbyScreen, MatchFoundBanner, the panels) is written against the types below.
 //
 // How it works. The ranked queue is the same thing on mm/r; what differs is at the end.
 // - join(): arm onDisconnect(mm/q/{me}).remove(), then set(mm/q/{me}, {at: TS, v}); presence
 //   'queue'; a retainOnline() hold of its own, so the entry survives when the player leaves the
 //   lobby route (into Willow, say); a watch on active/{me}. In casual the entry goes out with its
 //   stamp rate/{me}/q = {at: TS} in one update, at least QUEUE_JOIN_GAP_MS after this page's last
-//   join (review quota Q1). A join refused for no visible reason may be another tab's or page's
-//   gap, so it is tried once more a gap later.
+//   join. A join refused for no visible reason may be another tab's or page's gap, so it is tried
+//   once more a gap later.
 // - Pairing (§6.2): every queued client reads the queue query orderByChild('at').limitToFirst(100)
-//   and the lobby's online query, so they all see the same candidates: unclaimed entries of this
-//   protocol version, younger than queueMaxAgeMs, whose owner's presence is on. Sorted by (at, uid)
+//   and follows presence/{uid}/on of each entry's owner, so they all see the same candidates:
+//   unclaimed entries of this protocol version, younger than queueMaxAgeMs, whose owner's presence
+//   is on. An entry counts once its owner's presence has been answered. Sorted by (at, uid)
 //   they are paired in order, the 1st with the 2nd, the 3rd with the 4th, and so on. The older entry
 //   of a pair initiates; the newer one initiates too once it has waited NEWER_INITIATES_AFTER_MS
 //   unclaimed. A pairing is ONE root update(pairUpdate(...)), never a transaction; a permission
@@ -26,9 +25,9 @@
 //   is the oldest. Presence rows need no connection, so rows that only claim to be online could
 //   otherwise hide every newer player.
 // - Cleanup (§4.2): each look at the queue deletes a few entries anyone may delete: those at least
-//   queueMaxAgeMs old, whoever owns them, also while the online list is capped, and those at least
-//   queueStaleMs old whose owner is offline, while the online list is complete. An honest player
-//   who waits queueMaxAgeMs is deleted too and writes a new entry, losing its place.
+//   queueMaxAgeMs old, whoever owns them, and those at least queueStaleMs old whose owner is
+//   offline. An honest player who waits queueMaxAgeMs is deleted too and writes a new entry, losing
+//   its place.
 // - active/{me} appearing means paired, whoever paired: read the meta and the opponent's name,
 //   delete the own entry and cancel its onDisconnect, keep the hold until reset().
 // - The SDK applies a write locally before the server answers it, and serves that copy to every
@@ -49,10 +48,10 @@
 //   rules refuse the pairing, and a refusal carries no reason. So a player whose pairing was refused
 //   while both entries still looked free is left alone for REFUSED_FOR_MS. In casual that only puts
 //   the others first: a lost race is the usual reason there, so with nobody else it tries again.
-// - No-shows (review quota Q7): when the last casual match ended as 'noshow' by this player's own
+// - No-shows: when the last casual match ended as 'noshow' by this player's own
 //   void, its opponent never came. The next casual search reads that void first, and leaves the
 //   opponent out for NOSHOW_SHUN_MS, even with nobody else: a ghost that keeps an entry in the queue
-//   would otherwise cost noShowMs at every search. Ranked bounds no-shows its own way (PLAN §8.3).
+//   would otherwise cost noShowMs at every search. Ranked bounds no-shows its own way.
 // - Every protocol time decision uses ctx.serverNow(), never the local clock.
 //
 // What ranked does differently (§6.12)
@@ -71,27 +70,24 @@ import type { DatabaseReference, DataSnapshot, Query } from 'firebase/database';
 import type { OnlineContext } from '../main';
 import type { Uid } from '../game/actions/types';
 import { watchMissing, type Missing } from './account';
+import { isPermissionDenied } from './answers';
 import { configOf } from './config';
 import {
   LIMITS,
-  MATCHES_ROOT,
   PROTOCOL_VERSION,
+  QUEUE_JOIN_GAP_MS,
   QUEUE_QUERY_MAX,
   QUEUE_ROOT,
   RANKED_QUEUE_QUERY_MAX,
   RANKED_QUEUE_ROOT,
   activePath,
   initRatingUpdate,
-  isGuestName,
   isMatchId,
+  isRankedMeta,
   isUid,
-  isUsername,
   metaPath,
   otherPlayer,
-  pairUpdate,
-  presencePath,
   queueEntryPath,
-  rankedPairUpdate,
   rankedQueueEntryPath,
   ratingPath,
   rkPpPath,
@@ -102,23 +98,20 @@ import {
   type MatchMode,
   type PairRow,
   type RankedPairInput,
-  type RatingRow,
   type ServerStamp,
 } from './contract';
-import { rankedStakes } from './elo';
-import { retainOnline as retainPageConnection, type FirebaseClient } from './firebase';
-import { ONLINE_QUERY_LIMIT, subscribeOnline, type OnlineSnapshot } from './presence';
+import { rankedStakes, termsOf, type RankedTerms } from './elo';
+import { retainOnline as retainPageConnection } from './firebase';
+import { Listeners } from './listeners';
+import { metaOf } from './matchRows';
+import {
+  NEWER_INITIATES_AFTER_MS, eligibleEntries, planPairing, planRankedPairing, tryPair, tryRankedPair,
+  type PairingPlan, type PairResult,
+} from './pairing';
+import { presencePath, readName } from './presence';
+import { isObject, numberAt, numbersAt } from './rows';
 import { blocksPath, ratesPath } from './social-contract';
-
-/** What a ranked match is about for this player, as its meta froze it at the pairing. */
-export interface RankedTerms {
-  /** Rating points gained by a win. */
-  readonly win: number;
-  /** Rating points lost by a loss, as a positive number; less just above config/elo/floor. */
-  readonly lose: number;
-  /** One of the two is in placement: neither rating moves, whatever `win` and `lose` say. */
-  readonly placement: boolean;
-}
+import { inTime } from './waiting';
 
 /** `mode` is there for a ranked search only; a casual one looks as it did before there was ranked. */
 export type MatchmakingState =
@@ -141,6 +134,14 @@ export type MatchmakingState =
       readonly ranked?: RankedTerms;
     }
   | { readonly phase: 'error'; readonly message: string; readonly mode?: 'ranked' };
+
+/** Looking for an opponent, and none found yet. The lobby ends that when the player leaves it, unless for Willow. */
+export function isSearching(state: MatchmakingState): state is Extract<MatchmakingState, { readonly phase: 'joining' | 'searching' }> {
+  return state.phase === 'joining' || state.phase === 'searching';
+}
+
+/** What stands beside a button that leads out of the lobby meanwhile. */
+export const ENDS_SEARCH = 'Going there ends your search.';
 
 export interface Matchmaker {
   /** The current state. */
@@ -201,7 +202,8 @@ export interface MatchmakerOptions {
   /**
    * Unexpected write and listener errors, with what was being done ('join', 'pair', 'leave', 'match',
    * 'name', 'read', 'stale delete', 'subscriber', or a listener: 'active', 'entry', 'queue',
-   * 'online', 'blocks'); console.warn when omitted. Lost pairing races and refused joins are not errors.
+   * 'presence', 'blocks'); console.warn when omitted. Lost pairing races and refused joins are not
+   * errors.
    */
   readonly onError?: (error: unknown, what: string) => void;
 }
@@ -210,17 +212,12 @@ export interface MatchmakerOptions {
 
 /** Rows read by the queue query: contract.ts QUEUE_QUERY_MAX, 100 (the rules allow no more). */
 export const QUEUE_QUERY_LIMIT = QUEUE_QUERY_MAX;
-/** §6.2: the newer entry of a pair initiates too once it has waited this long unclaimed (server ms). */
-export const NEWER_INITIATES_AFTER_MS = 5_000;
 /** join() gives up (phase 'error') when the entry write has not been answered within this time. */
 export const JOIN_TIMEOUT_MS = 10_000;
 /**
- * The shortest time between two writes of a casual entry by one player: the rules' QUEUE_JOIN_GAP_MS
- * (tools/rules/lib/lobby.mjs; a test keeps the two equal). Each one changes what every searcher
- * reads. Counted in server time from the answer to this page's last join.
+ * Added to every wait for QUEUE_JOIN_GAP_MS, against timers that fire a little early. The gap counts
+ * in server time from the answer to this page's last join.
  */
-export const QUEUE_JOIN_GAP_MS = 2_000;
-/** Added to every wait for that gap, against timers that fire a little early. */
 const JOIN_GAP_MARGIN_MS = 100;
 
 /** rate/{uid}/q = {at}: when the player last wrote a casual entry. Only the owner reads it. */
@@ -286,164 +283,6 @@ const QUEUES: Readonly<Record<MatchMode, {
   ranked: { root: RANKED_QUEUE_ROOT, limit: RANKED_QUEUE_QUERY_MAX, entryPath: rankedQueueEntryPath },
 };
 
-// ── Pure helpers (exported for tests and tools) ───────────────────────────────
-
-/** A queue entry that may be paired. `r` is its owner's rating, in the ranked queue only. */
-export interface QueueCandidate {
-  readonly uid: Uid;
-  readonly at: number;
-  readonly r?: number;
-}
-
-export interface EligibleOptions {
-  /** Owners whose presence is on. Omitted or null when unknown: nobody is left out for it. */
-  readonly online?: ReadonlySet<Uid> | null;
-  /** This player's uid: kept even when it is missing from `online`. */
-  readonly me?: Uid;
-  /** Server time now, for `maxAgeMs`. */
-  readonly now?: number;
-  /**
-   * Entries at least this old (server ms) are left out, this player's own too: anyone may delete
-   * them (queueMaxAgeMs, §4.2). Omitted: none is too old.
-   */
-  readonly maxAgeMs?: number;
-}
-
-/** Queue order (§6.2): the smaller `at` first, ties by the smaller uid. */
-export function compareEntries(x: QueueCandidate, y: QueueCandidate): number {
-  if (x.at !== y.at) return x.at - y.at;
-  return x.uid < y.uid ? -1 : x.uid > y.uid ? 1 : 0;
-}
-
-/**
- * The entries of a queue read (mm/q or mm/r as val()) that may be paired, in queue order: a valid
- * uid key, a numeric `at`, `v === PROTOCOL_VERSION`, no claim, younger than `maxAgeMs`, and an owner
- * whose presence is on.
- */
-export function eligibleEntries(raw: unknown, options: EligibleOptions = {}): QueueCandidate[] {
-  if (!isRecord(raw)) return [];
-  const { now, maxAgeMs } = options;
-  const out: QueueCandidate[] = [];
-  for (const [uid, value] of Object.entries(raw)) {
-    if (!isUid(uid) || !isRecord(value)) continue;
-    const { at, v, r, claim } = value;
-    if (typeof at !== 'number' || !Number.isFinite(at) || v !== PROTOCOL_VERSION) continue;
-    if (claim !== undefined && claim !== null) continue;
-    if (now !== undefined && maxAgeMs !== undefined && now - at >= maxAgeMs) continue;
-    if (options.online && uid !== options.me && !options.online.has(uid)) continue;
-    out.push(typeof r === 'number' ? { uid, at, r } : { uid, at });
-  }
-  return out.sort(compareEntries);
-}
-
-export type PairingPlan =
-  /** This player is not among the entries (not written yet, claimed, or outside the read). */
-  | { readonly kind: 'absent' }
-  /** Nobody to pair with yet. */
-  | { readonly kind: 'alone' }
-  /** Create the match with `partner` now; `older` is false for the newer entry's fallback. */
-  | { readonly kind: 'initiate'; readonly partner: QueueCandidate; readonly older: boolean }
-  /** The older `partner` initiates; from server time `until` this player initiates too. */
-  | { readonly kind: 'wait'; readonly partner: QueueCandidate; readonly until: number };
-
-/**
- * Who pairs with whom (§6.2's convention; the rules make it safe, not this). `entries` are the
- * eligible entries in queue order. They are paired in order, 1st with 2nd, 3rd with 4th, …, so
- * clients with the same view start disjoint matches in parallel. The older entry of a pair
- * initiates at once, the newer one once it has waited `newerInitiatesAfterMs` (server time).
- */
-export function planPairing(
-  entries: readonly QueueCandidate[],
-  me: Uid,
-  now: number,
-  newerInitiatesAfterMs: number = NEWER_INITIATES_AFTER_MS,
-): PairingPlan {
-  const i = entries.findIndex((entry) => entry.uid === me);
-  if (i < 0) return { kind: 'absent' };
-  const older = i % 2 === 0;
-  const j = older ? i + 1 : i - 1;
-  if (j >= entries.length) return { kind: 'alone' };
-  return turnOf(entries[i], entries[j], older, now, newerInitiatesAfterMs);
-}
-
-/**
- * The same for the ranked queue (§6.12), where neighbours may not fit. From the oldest entry on,
- * each one that is still free gets the oldest later one whose rating is at most `maxGap` away. An
- * entry that says no rating fits nobody. The queue, the ratings and who is online are the same for
- * everybody, so clients again start disjoint matches in parallel.
- */
-export function planRankedPairing(
-  entries: readonly QueueCandidate[],
-  me: Uid,
-  now: number,
-  maxGap: number,
-  newerInitiatesAfterMs: number = NEWER_INITIATES_AFTER_MS,
-): PairingPlan {
-  if (!entries.some((entry) => entry.uid === me)) return { kind: 'absent' };
-  const free = [...entries];
-  while (free.length > 0) {
-    const older = free.shift()!;
-    const j = free.findIndex((entry) => Math.abs((entry.r ?? NaN) - (older.r ?? NaN)) <= maxGap);
-    if (j < 0) {
-      if (older.uid === me) break;
-      continue;
-    }
-    const [newer] = free.splice(j, 1);
-    if (older.uid === me) return turnOf(older, newer, true, now, newerInitiatesAfterMs);
-    if (newer.uid === me) return turnOf(newer, older, false, now, newerInitiatesAfterMs);
-  }
-  return { kind: 'alone' };
-}
-
-/** Within a pair the older entry initiates at once, the newer one once it has waited `afterMs`. */
-function turnOf(mine: QueueCandidate, partner: QueueCandidate, older: boolean, now: number, afterMs: number): PairingPlan {
-  if (older) return { kind: 'initiate', partner, older: true };
-  const until = mine.at + afterMs;
-  return now >= until ? { kind: 'initiate', partner, older: false } : { kind: 'wait', partner, until };
-}
-
-/** True for the SDK's PERMISSION_DENIED rejections (a rule said no). */
-export function isPermissionDenied(error: unknown): boolean {
-  if (typeof error !== 'object' || error === null) return false;
-  const { code, message } = error as { code?: unknown; message?: unknown };
-  if (typeof code === 'string' && code.toUpperCase() === 'PERMISSION_DENIED') return true;
-  return typeof message === 'string' && /permission[_ ]denied/i.test(message);
-}
-
-export type PairResult =
-  | { readonly ok: true; readonly mid: MatchId }
-  /** `denied`: the rules refused it, usually because another client won the race. */
-  | { readonly ok: false; readonly denied: boolean; readonly error: unknown };
-
-/**
- * One pairing attempt (§6.2 step 4): `mid = push(ref(db, 'matches')).key`, then ONE root
- * update(pairUpdate(mid, me, them, serverTimestamp())), all or nothing. Never a transaction.
- * The write is issued before the first await, so the SDK's local events run during the call.
- */
-export function tryPair(client: FirebaseClient, me: Uid, them: Uid): Promise<PairResult> {
-  return sendPairing(client, (mid, ts) => pairUpdate(mid, me, them, ts));
-}
-
-/** The same for a ranked match (§6.12 step 3). Everything in `input` has just been read. */
-export function tryRankedPair(client: FirebaseClient, input: Omit<RankedPairInput, 'mid'>): Promise<PairResult> {
-  return sendPairing(client, (mid, ts) => rankedPairUpdate({ ...input, mid }, ts));
-}
-
-async function sendPairing(
-  client: FirebaseClient,
-  updateFor: (mid: MatchId, ts: ServerStamp) => Record<string, unknown>,
-): Promise<PairResult> {
-  const db = client.sdk.database;
-  try {
-    const mid = db.push(db.ref(client.db, MATCHES_ROOT)).key;
-    if (!isMatchId(mid)) throw new Error(`matchmaking: unexpected push id ${String(mid)}`);
-    await db.update(db.ref(client.db), updateFor(mid, db.serverTimestamp()));
-    return { ok: true, mid };
-  } catch (error) {
-    return { ok: false, denied: isPermissionDenied(error), error };
-  }
-}
-
 // ── The matchmaker ────────────────────────────────────────────────────────────
 
 const IDLE: MatchmakingState = Object.freeze({ phase: 'idle' });
@@ -462,6 +301,13 @@ interface Queue {
   readonly entry: DatabaseReference;
   /** The queue query (§4.2): the oldest entries first. */
   readonly query: Query;
+}
+
+/** Another player with an entry in the queue. */
+interface Owner {
+  /** Whether their presence is on, or undefined until the server has answered. */
+  on: boolean | undefined;
+  stop: () => void;
 }
 
 /** One trip through a queue, from join() to cancel(), reset(), an error or dispose(). */
@@ -500,7 +346,8 @@ interface Session {
   /** The `at` that read starts at, or null when there is none. */
   ownWindowAt: number | null;
   stopOwnWindow: (() => void) | null;
-  online: OnlineSnapshot | null;
+  /** The other players with a row in the queue reads (followOwners). */
+  readonly owners: Map<Uid, Owner>;
   /** blocks/{me}: whom this player has blocked. Unknown holds nobody up: the rules check it too. */
   blocks: unknown;
   /** The rows of a ranked pairing are being read; no other partner is looked for meanwhile. */
@@ -549,7 +396,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
   const activeRef = db.ref(client.db, activePath(me));
 
   let state: MatchmakingState = IDLE;
-  const subscribers = new Set<(state: MatchmakingState) => void>();
+  const listeners = new Listeners<[MatchmakingState]>('the search');
   let session: Session | null = null;
   /** Cancelled sessions waiting for the server to remove their entry. */
   const lingering = new Set<Session>();
@@ -571,13 +418,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
   function setState(next: MatchmakingState): void {
     if (sameState(state, next)) return;
     state = next;
-    for (const cb of [...subscribers]) {
-      try {
-        cb(next);
-      } catch (error) {
-        report(error, 'subscriber');
-      }
-    }
+    listeners.tell(next);
   }
 
   const live = (s: Session): boolean => !s.closed && !disposed;
@@ -656,7 +497,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
       ownQueue: undefined,
       ownWindowAt: null,
       stopOwnWindow: null,
-      online: null,
+      owners: new Map(),
       blocks: undefined,
       preparing: false,
       pairingInFlight: false,
@@ -693,6 +534,8 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
   function stopScanning(s: Session): void {
     for (const stop of s.stopScan.splice(0)) stop();
     stopOwnWindow(s);
+    for (const owner of s.owners.values()) owner.stop();
+    s.owners.clear();
     cancelTimer(s, s.evalTimer);
     s.evalTimer = null;
     cancelTimer(s, s.claimTimer);
@@ -799,18 +642,9 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
       watchValue(s, 'queue', s.in.query, (value) => {
         s.queue = value;
         syncOwnWindow(s);
+        followOwners(s);
         evaluate(s);
       }),
-      keepWatching(s, 'online', (onError) =>
-        subscribeOnline(
-          client,
-          (snapshot) => {
-            s.online = snapshot;
-            evaluate(s);
-          },
-          { limit: ONLINE_QUERY_LIMIT, onError },
-        ),
-      ),
       ctx.presence.onConnectionChange((connected) => onConnection(s, connected)),
     );
     // A cached active/{me} may already have moved the session on.
@@ -818,7 +652,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
       stopScanning(s);
       stopActive(s);
     }
-    setState({ phase: 'joining', ...modeOf(s) }); // subscribers may call back into the matchmaker
+    setState({ phase: 'joining', ...modeOf(s) }); // listeners may call back into the matchmaker
     if (mode === 'casual' && queued(s)) checkLastMatch(s);
     if (mode === 'ranked' && queued(s)) {
       const stop = watchRanked((missing) => onMissing(s, missing)); // answers at once when it can
@@ -844,7 +678,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
   }
 
   /**
-   * Q7: did the last casual match end as 'noshow' by our own void? Then its opponent never came:
+   * Did the last casual match end as 'noshow' by our own void? Then its opponent never came:
    * left out for NOSHOW_SHUN_MS. Read once, as the next casual search starts.
    */
   function checkLastMatch(s: Session): void {
@@ -859,7 +693,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
       } catch {
         ended = null; // pruned and its id used again, or no connection: nothing to learn
       }
-      if (isRecord(ended) && ended.why === 'noshow' && ended.by === me) {
+      if (isObject(ended) && ended.why === 'noshow' && ended.by === me) {
         shunned.set(last.opponent, ctx.serverNow() + NOSHOW_SHUN_MS);
       }
       s.checking = false;
@@ -897,7 +731,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
             // Arm first: if the connection drops between the two writes, the server still removes it.
             await db.onDisconnect(s.in.entry).remove();
             if (!current()) return;
-            if (!(s.stage === 'searching' && isRecord(s.entry))) {
+            if (!(s.stage === 'searching' && isObject(s.entry))) {
               if (s.mode === 'ranked') {
                 const entry = { at: db.serverTimestamp(), v: PROTOCOL_VERSION, r: await ownRating() };
                 if (!current()) return;
@@ -909,7 +743,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
                   await new Promise<void>((resolve) => later(s, wait, resolve));
                   if (!current()) return;
                 }
-                if (!(s.stage === 'searching' && isRecord(s.entry))) { // it may be back by now
+                if (!(s.stage === 'searching' && isObject(s.entry))) { // it may be back by now
                   s.entrySent = true;
                   await db.update(db.ref(client.db), casualJoinUpdate(me, db.serverTimestamp()));
                   joinedAt = ctx.serverNow();
@@ -947,8 +781,9 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
         row = await valueAt(ratingPath(me)); // another tab of this player was faster
       }
     }
-    if (!isRating(row)) throw new Error('matchmaking: this player has no rating');
-    return row.r;
+    const rating = numberAt(row, 'r');
+    if (rating === null) throw new Error('matchmaking: this player has no rating');
+    return rating;
   }
 
   /**
@@ -1014,7 +849,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
     cancelTimer(s, s.joinTimer);
     s.joinTimer = null;
     const entry = s.entry;
-    const since = isRecord(entry) && typeof entry.at === 'number' ? entry.at : ctx.serverNow();
+    const since = numberAt(entry, 'at') ?? ctx.serverNow();
     void ctx.presence.setStatus('queue');
     settleJoin(s);
     setState({ phase: 'searching', since, willow: s.willow, ...modeOf(s) });
@@ -1084,12 +919,12 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
   }
 
   function scan(s: Session): void {
-    if (s.queue === undefined || s.online === null || s.checking) return; // wait for the first reads
+    if (s.queue === undefined || s.checking) return; // wait for the first reads
     cancelTimer(s, s.evalTimer);
     s.evalTimer = null;
     const now = ctx.serverNow();
     const read = queueRead(s);
-    removeStale(s, now, onlineUids(s), read === s.queue ? [s.queue] : [s.queue, read]);
+    removeStale(s, now, read === s.queue ? [s.queue] : [s.queue, read]);
     if (now < s.nextAttemptAt) {
       scheduleScan(s, s.nextAttemptAt - now);
       return;
@@ -1108,11 +943,6 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
     if (looks.length > 0) scheduleScan(s, Math.min(...looks) - now);
   }
 
-  /** Who is online, or null while the list is at its limit: then it isn't known for everyone. */
-  function onlineUids(s: Session): ReadonlySet<Uid> | null {
-    return s.online === null || s.online.capped ? null : new Set(s.online.users.map((user) => user.uid));
-  }
-
   /** What we pair on: the queue query, or the read from our own position while that is full without us (§6.2). */
   const queueRead = (s: Session): unknown =>
     s.ownWindowAt !== null && s.ownQueue !== undefined ? s.ownQueue : s.queue;
@@ -1121,8 +951,9 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
   function planFor(s: Session, now: number): PairingPlan {
     for (const [uid, until] of refused) if (until <= now) refused.delete(uid);
     for (const [uid, until] of shunned) if (until <= now) shunned.delete(uid);
-    const blocked = isRecord(s.blocks) ? s.blocks : {};
-    const all = eligibleEntries(queueRead(s), { online: onlineUids(s), me, now, maxAgeMs: limits.queueMaxAgeMs })
+    const blocked = isObject(s.blocks) ? s.blocks : {};
+    const isOn = (uid: Uid): boolean | undefined => s.owners.get(uid)?.on;
+    const all = eligibleEntries(queueRead(s), { isOn, me, now, maxAgeMs: limits.queueMaxAgeMs })
       .filter(({ uid }) => !Object.hasOwn(blocked, uid) && !(s.mode === 'casual' && shunned.has(uid)));
     const others = all.filter(({ uid }) => !refused.has(uid));
     if (s.mode === 'ranked') {
@@ -1140,16 +971,8 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
    */
   function syncOwnWindow(s: Session): void {
     const { entry, queue } = s;
-    const at =
-      queued(s) &&
-      s.stage === 'searching' &&
-      isRecord(entry) &&
-      typeof entry.at === 'number' &&
-      isRecord(queue) &&
-      !Object.prototype.hasOwnProperty.call(queue, me) &&
-      Object.keys(queue).length >= s.in.limit
-        ? entry.at
-        : null;
+    const fullWithoutUs = isObject(queue) && !Object.hasOwn(queue, me) && Object.keys(queue).length >= s.in.limit;
+    const at = queued(s) && s.stage === 'searching' && fullWithoutUs ? numberAt(entry, 'at') : null;
     if (at === s.ownWindowAt) return;
     stopOwnWindow(s);
     if (at === null) return;
@@ -1162,6 +985,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
     );
     s.stopOwnWindow = watchValue(s, 'queue', window, (value) => {
       s.ownQueue = value;
+      followOwners(s);
       evaluate(s);
     });
   }
@@ -1174,6 +998,32 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
     stop?.();
   }
 
+  /**
+   * Follows presence/{uid}/on of every other player with a row in the queue reads, and of nobody
+   * else. Called when a read has changed, before the look at it.
+   */
+  function followOwners(s: Session): void {
+    const uids = new Set([s.queue, s.ownQueue].flatMap((read) => (isObject(read) ? Object.keys(read) : [])));
+    for (const [uid, owner] of s.owners) {
+      if (uids.has(uid)) continue;
+      s.owners.delete(uid);
+      owner.stop();
+    }
+    // The SDK answers at once with what it knows already (the lobby's list): the caller looks at
+    // the queue then, once everybody is followed.
+    let adding = true;
+    for (const uid of uids) {
+      if (uid === me || !isUid(uid) || s.owners.has(uid)) continue;
+      const owner: Owner = { on: undefined, stop: () => {} };
+      s.owners.set(uid, owner);
+      owner.stop = watchValue(s, 'presence', db.ref(client.db, `${presencePath(uid)}/on`), (value) => {
+        owner.on = value === true;
+        if (!adding) evaluate(s);
+      });
+    }
+    adding = false;
+  }
+
   function scheduleScan(s: Session, ms: number): void {
     cancelTimer(s, s.evalTimer);
     s.evalTimer = later(s, ms + 1, () => {
@@ -1183,20 +1033,19 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
   }
 
   /**
-   * §4.2: anyone may delete an entry at least queueMaxAgeMs old, whoever owns it (also while the
-   * online list is capped: presence plays no part), and one at least queueStaleMs old whose owner's
-   * presence is not on (only while the online list is complete, `online` not null).
+   * §4.2: anyone may delete an entry at least queueMaxAgeMs old, whoever owns it, and one at least
+   * queueStaleMs old whose owner's presence is not on.
    */
-  function removeStale(s: Session, now: number, online: ReadonlySet<Uid> | null, reads: readonly unknown[]): void {
+  function removeStale(s: Session, now: number, reads: readonly unknown[]): void {
     let budget = STALE_DELETES_PER_SCAN;
     for (const read of reads) {
-      if (!isRecord(read)) continue;
+      if (!isObject(read)) continue;
       for (const [uid, value] of Object.entries(read)) {
         if (budget === 0) return;
-        if (uid === me || !isUid(uid) || !isRecord(value) || typeof value.at !== 'number') continue;
+        if (uid === me || !isUid(uid) || !isObject(value) || typeof value.at !== 'number') continue;
         const age = now - value.at;
         const tooOld = age >= limits.queueMaxAgeMs;
-        const stale = online !== null && !online.has(uid) && age >= limits.queueStaleMs;
+        const stale = s.owners.get(uid)?.on === false && age >= limits.queueStaleMs;
         if (!tooOld && !stale) continue;
         const tried = s.staleTried.get(uid);
         if (tried !== undefined && now - tried < STALE_RETRY_MS) continue;
@@ -1216,17 +1065,17 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
    */
   async function prepareRanked(s: Session, them: Uid): Promise<void> {
     s.preparing = true;
-    let rows: unknown[] | null = null;
+    let rows: unknown[] | undefined;
     try {
-      rows = await answerWithin(s, RANKED_READ_TIMEOUT_MS, Promise.all([
+      rows = await inTime(Promise.all([
         valueAt(ratingPath(me)), valueAt(ratingPath(them)), valueAt(rkPpPath(me, them)), valueAt(rkPpPath(them, me)),
-      ]));
+      ]), RANKED_READ_TIMEOUT_MS);
     } catch (error) {
       report(error, 'pair');
     }
     s.preparing = false;
     if (!queued(s) || s.stage !== 'searching') return;
-    if (rows === null) {
+    if (!rows) {
       backoff(s);
       evaluate(s);
       return;
@@ -1243,9 +1092,10 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
   }
 
   function rankedInput(them: Uid, rows: readonly unknown[], now: number): Omit<RankedPairInput, 'mid'> | null {
-    const [mine, theirs, pairingsA, pairingsB] = rows;
+    const [mine, theirs] = [rows[0], rows[1]].map((row) => numbersAt(row, ['r', 'g']));
+    const [, , pairingsA, pairingsB] = rows;
     const { elo } = configOf(client).value;
-    if (!elo || !isRating(mine) || !isRating(theirs)) return null;
+    if (!elo || !mine || !theirs) return null;
     const stakes = rankedStakes(elo.rows, mine.r, theirs.r);
     return stakes && {
       a: me, b: them, ratings: { a: mine, b: theirs }, stakes, place: elo.place, day: utcDay(now),
@@ -1290,7 +1140,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
     }
     // Both entries still look free: the reason is one we can't see, a block say (§6.2).
     const read = queueRead(s);
-    if (result.denied && isFree(s.entry) && isRecord(read) && isFree(read[them])) {
+    if (result.denied && isFree(s.entry) && isObject(read) && isFree(read[them])) {
       refused.set(them, ctx.serverNow() + REFUSED_FOR_MS);
     }
     if (s.stage === 'searching') {
@@ -1348,7 +1198,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
       }
       const { opponent, ranked } = match;
       if (ranked === null) lastCasual = { mid: found, opponent };
-      const name = await readName(s, opponent);
+      const name = await nameOf(opponent);
       if (!live(s) || session !== s) return;
       s.stage = 'paired';
       settleJoin(s);
@@ -1361,11 +1211,10 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
     for (let attempt = 1; attempt <= META_READ_TRIES; attempt += 1) {
       try {
         const value: unknown = (await db.get(db.ref(client.db, metaPath(mid)))).val();
-        if (isRecord(value) && isUid(value.a) && isUid(value.b) && value.a !== value.b) {
-          if (value.a !== me && value.b !== me) return null;
-          // A casual match leaves /config alone, as it did before there was ranked.
-          const ranked = value.mode === 'ranked' ? termsOf(value, value.a === me, configOf(client).value.elo?.floor) : null;
-          return { opponent: otherPlayer({ a: value.a, b: value.b }, me), ranked };
+        const meta = metaOf(value);
+        if (meta) {
+          if (meta.a !== me && meta.b !== me) return null;
+          return { opponent: otherPlayer(meta, me), ranked: isRankedMeta(meta) ? termsOf(meta, me, configOf(client).value.elo?.floor) : null };
         }
         if (value !== null) return null; // malformed: reading again will not help
       } catch (error) {
@@ -1378,34 +1227,14 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
     return null;
   }
 
-  /** presence/{uid}/n, else the name from the online list, else null. */
-  async function readName(s: Session, uid: Uid): Promise<string | null> {
+  /** The name in presence/{uid}, or null when it can't be read in time. */
+  async function nameOf(uid: Uid): Promise<string | null> {
     try {
-      const snap = await answerWithin(s, NAME_READ_TIMEOUT_MS, db.get(db.ref(client.db, `${presencePath(uid)}/n`)));
-      const value: unknown = snap?.val();
-      if (isGuestName(value) || isUsername(value)) return value;
+      return (await inTime(readName(client, uid), NAME_READ_TIMEOUT_MS)) ?? null;
     } catch (error) {
       report(error, 'name');
+      return null;
     }
-    const listed = s.online?.users.find((user) => user.uid === uid)?.name;
-    return isGuestName(listed) || isUsername(listed) ? listed : null;
-  }
-
-  /** The answer to a read, or null when none comes within `ms`: without a connection the SDK waits for ever. */
-  function answerWithin<T>(s: Session, ms: number, read: Promise<T>): Promise<T | null> {
-    return new Promise((resolve, reject) => {
-      const timer = later(s, ms, () => resolve(null));
-      read.then(
-        (value) => {
-          cancelTimer(s, timer);
-          resolve(value);
-        },
-        (error: unknown) => {
-          cancelTimer(s, timer);
-          reject(error);
-        },
-      );
-    });
   }
 
   // ── Leaving ──
@@ -1474,19 +1303,13 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
     session = null;
     if (s) closeSession(s);
     for (const other of [...lingering]) closeSession(other);
-    subscribers.clear();
+    listeners.clear();
   }
 
   function subscribe(cb: (state: MatchmakingState) => void): () => void {
-    if (!disposed) subscribers.add(cb);
-    try {
-      cb(state);
-    } catch (error) {
-      report(error, 'subscriber');
-    }
-    return () => {
-      subscribers.delete(cb);
-    };
+    const off = disposed ? () => {} : listeners.add(cb);
+    cb(state);
+    return off;
   }
 
   return {
@@ -1520,30 +1343,10 @@ function sameState(a: MatchmakingState, b: MatchmakingState): boolean {
   }
 }
 
-/** §6.12: `a` wins sa or loses sb, `b` wins sb or loses sa, and nothing moves when pl is true. Null for a casual meta. */
-export function termsOf(meta: Record<string, unknown>, isA: boolean, floor: number | undefined): RankedTerms | null {
-  const { sa, sb, pl } = meta;
-  if (meta.mode !== 'ranked' || typeof sa !== 'number' || typeof sb !== 'number') return null;
-  const lose = isA ? sb : sa;
-  // No rating falls below config/elo/floor (§4.12): just above it, a loss costs only what is left.
-  const mine = isA ? meta.ra : meta.rb;
-  const room = typeof mine === 'number' && floor !== undefined ? Math.max(0, mine - floor) : lose;
-  return { win: isA ? sa : sb, lose: Math.min(lose, room), placement: pl === true };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 /** A queue entry that carries a claim. */
 function isClaimed(value: unknown): boolean {
-  return isRecord(value) && value.claim !== undefined && value.claim !== null;
+  return isObject(value) && value.claim !== undefined && value.claim !== null;
 }
 
 /** A queue entry that is there and not claimed. */
-const isFree = (value: unknown): boolean => isRecord(value) && !isClaimed(value);
-
-/** A ratings row, as far as a pairing needs it. */
-function isRating(value: unknown): value is Pick<RatingRow, 'r' | 'g'> {
-  return isRecord(value) && typeof value.r === 'number' && typeof value.g === 'number';
-}
+const isFree = (value: unknown): boolean => isObject(value) && !isClaimed(value);

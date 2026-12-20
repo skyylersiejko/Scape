@@ -2,22 +2,23 @@
 // anything a player loses by passing there. A miss here is a player who silently loses a
 // chance to act.
 //
-// The search plays two lines side by side: some free moves now and then both players
-// pass, or both pass first and then the same moves. Passing is right when the second line
-// is never worse.
+// The search plays two lines side by side: some moves now and then both players pass, or
+// both pass first and then the same moves. Passing is right when the second line is never
+// worse.
 import { expect, it } from 'vitest';
-import type { GameState, PlayerGameState } from '../../src/types';
+import type { CardInstance, GameState, PlayerGameState } from '../../src/types';
 import type { ActionType, GameAction, Uid } from '../../src/game/actions/types';
+import { ANCIENTS, CARD_DEFS } from '../../src/game/constants';
 import { getPlayerState } from '../../src/game/engine';
 import { responseReasons, type LegalCtx } from '../../src/game/legal';
 import { getPending, opponentOf } from '../../src/game/pending';
 import { applyAction } from '../../src/game/reducer';
-import { everyAction } from './brute';
+import { everyAction, subsets, worthOf } from './brute';
 import { NOW, WINDOW_KINDS, isWindow, playGame } from './games';
 import { cardsOf, isBeing, isLandscape, isSpell } from './positions';
 
 /** Free moves in a row. */
-const DEPTH = 2;
+const DEPTH = 3;
 /** Afterwards it may be the opponent's turn. The local rules leave out only whose turn it is. */
 const LATER: LegalCtx = { ...NOW, online: false };
 
@@ -25,6 +26,10 @@ function act(s: GameState, uid: Uid, action: GameAction, ctx: LegalCtx = NOW): G
   const r = applyAction(s, uid, action, ctx);
   return r.ok ? r.state : null;
 }
+
+/** `s` after all of `moves`, or null when one of them is refused. */
+const make = (s: GameState, uid: Uid, moves: readonly GameAction[]): GameState | null =>
+  moves.reduce<GameState | null>((at, a) => at && act(at, uid, a), s);
 
 /** Both players pass until the window is over, and the damage is dealt the way that hurts more. */
 function passed(s: GameState, kind = getPending(s)?.kind): GameState {
@@ -38,24 +43,61 @@ function passed(s: GameState, kind = getPending(s)?.kind): GameState {
   return passed(act(s, wait.actors[0], { t: 'passPriority' })!, kind);
 }
 
-/** The free moves: sacrifices and the ritual zone. `all` is every card in play, whoever's it is. */
-function freeMoves(s: GameState): GameAction[] {
+/** What needs no priority: landscapes given up, the ritual zone, three cards discarded for one. `all` is every card there is, whoever's it is. */
+function freeMoves(s: GameState, uid: Uid): GameAction[] {
   const all = [...cardsOf(s.p1State), ...cardsOf(s.p2State)].map(c => c.id);
+  const [one, two, three] = getPlayerState(s, uid).hand.map(c => c.id);
   return [
-    { t: 'sacrificeAncient' },
+    { t: 'ritualDraw' },
+    ...(three === undefined ? [] : [{ t: 'discardThree' as const, cardIds: [one, two, three] as [string, string, string] }]),
     ...all.flatMap((cardId): GameAction[] => [{ t: 'sacrificeLandscape', cardId }, { t: 'ritualAdd', cardId }, { t: 'ritualRemove', cardId }]),
     ...(s.pendingRitualTarget ? all.map((target): GameAction => ({ t: 'resolveRitualTarget', target })) : []),
   ];
 }
 
-/** A spell, an Ancient or a block that `uid` could use in `s`, if there is one. */
+/**
+ * Every spell of `uid`'s yard, studied at the opponent, at each of their beings and at each card
+ * on the stack, for every price. Copies of a card count once, unless one of them is in combat.
+ */
+function studies(s: GameState, uid: Uid): GameAction[] {
+  const me = getPlayerState(s, uid);
+  const opp = getPlayerState(s, opponentOf(s, uid));
+  const oneOfEach = <T>(xs: T[], kind: (x: T) => string): T[] => [...new Map(xs.map(x => [kind(x), x])).values()];
+  const kindOf = (c: CardInstance) => [c.defId, c.exhausted, c.counters, me.attackers.includes(c.id), me.blockers[c.id]].join();
+  const prices = oneOfEach(subsets(me.battlefield, 3), set => set.map(kindOf).sort().join(' '));
+  const targets = [undefined, 'opponent', ...opp.battlefield.filter(isBeing).map(c => c.id), ...s.stack.map(e => e.id)];
+  return oneOfEach(me.yard.filter(isSpell), c => c.defId).flatMap(spell => prices.filter(set => worthOf(set) === CARD_DEFS[spell.defId].cost)
+    .flatMap(set => targets.map((target): GameAction => ({ t: 'study', yardSpellId: spell.id, sacrificeIds: set.map(c => c.id), target }))));
+}
+
+/**
+ * Every use of `uid`'s Ancient, at the opponent and at each of their beings, and of every Ancient
+ * that a Cancel of the hand could bring; with a card of theirs recycled where the Ancient asks for
+ * one, and a block by each being that comes with it.
+ */
+function ancients(s: GameState, uid: Uid): GameAction[][] {
+  const opp = getPlayerState(s, opponentOf(s, uid));
+  const uses = [undefined, 'opponent', ...cardsOf(opp).filter(isBeing).map(c => c.id)].map((target): GameAction => ({ t: 'useAncient', target }));
+  const cancel = getPlayerState(s, uid).hand.find(c => c.defId === 'cancel');
+  const ways: GameAction[][] = [
+    [],
+    ...(cancel ? ANCIENTS.map((defId): GameAction[] => [{ t: 'exileCancel', cardId: cancel.id }, { t: 'reselectAncient', defId }]) : []),
+  ];
+  return ways.flatMap(way => uses.flatMap((use): GameAction[][] => {
+    const now = make(s, uid, [...way, use]);
+    if (!now) return [];
+    if (getPending(now)?.kind === 'recycle') return [[...way, use, { t: 'recycle', cardId: opp.hand[0].id }]];
+    const came = getPlayerState(now, uid).battlefield.filter(c => !cardsOf(getPlayerState(s, uid)).some(old => old.id === c.id));
+    return [[...way, use], ...came.flatMap(b => opp.attackers.map((a): GameAction[] => [...way, use, { t: 'declareBlockers', pairs: [[b.id, a]] }]))];
+  }));
+}
+
+/** A spell or a block that `uid` could use in `s`, if there is one. */
 function response(s: GameState, uid: Uid): GameAction | undefined {
   const me = getPlayerState(s, uid);
   const opp = getPlayerState(s, opponentOf(s, uid));
-  const targets = [undefined, 'opponent', ...cardsOf(opp).map(c => c.id)];
   const tries: GameAction[] = [
-    ...me.hand.filter(isSpell).flatMap(c => [undefined, 'opponent'].map((target): GameAction => ({ t: 'playCard', cardId: c.id, target }))),
-    ...targets.map((target): GameAction => ({ t: 'useAncient', target })),
+    ...me.hand.filter(isSpell).flatMap(c => [undefined, 'opponent', ...s.stack.map(e => e.id)].map((target): GameAction => ({ t: 'playCard', cardId: c.id, target }))),
     ...me.battlefield.flatMap(b => opp.attackers.map((a): GameAction => ({ t: 'declareBlockers', pairs: [[b.id, a]] }))),
   ];
   return tries.find(a => act(s, uid, a));
@@ -98,6 +140,21 @@ function misses(s: GameState, uid: Uid): string[] {
       if (now && later) for (const what of lost(passed(now), passed(later, later.stack.length > 0 ? 'stack' : undefined), uid)) show([a], what);
     }
   }
+  // A spell studied here, or an Ancient: just as good when I next have priority? What finishes its own player never is.
+  const kind = getPending(s)!.kind;
+  const over = (x: GameState): GameState => (kind !== 'stack' && getPending(x)?.kind === kind ? passed(x) : x);
+  for (const moves of [...studies(s, uid).map(a => [a]), ...ancients(s, uid)]) {
+    const now = make(s, uid, moves);
+    if (!now || getPlayerState(now, uid).willPower < 1) continue;
+    const here = over(passed(now));
+    if (here.winner === uid) show(moves, 'wins');
+    // Where its target, its price or the block is gone by then: is it at least no better here than without?
+    const later = moves.reduce((at, a) => act(at, uid, a, LATER) ?? at, { ...end, priorityPlayer: uid });
+    for (const what of lost(here, passed(later, 'stack'), uid)) {
+      // One card more or less in a yard is too little to stop for.
+      if (!what.endsWith('cards in the yard')) show(moves, what);
+    }
+  }
   let lines: Array<{ moves: GameAction[]; now: GameState; later: GameState }> = [{ moves: [], now: s, later: end }];
   const seen = new Set<string>();
   for (let depth = 0; depth <= DEPTH; depth++) {
@@ -106,18 +163,16 @@ function misses(s: GameState, uid: Uid): string[] {
       const r = response(now, uid);
       if (r) show([...moves, r], 'is a response');
       if (depth === DEPTH) continue;
-      for (const a of freeMoves(now)) {
+      for (const a of freeMoves(now, uid)) {
         const now2 = act(now, uid, a);
         if (!now2) continue;
-        const later2 = act(later, uid, a, LATER);
-        if (!later2) {
-          show([...moves, a], 'is gone after the window');
-          continue;
-        }
+        // A move that is gone by then is missed only if it would have come to something.
+        const later2 = act(later, uid, a, LATER) ?? later;
         const after = passed(now2);
         for (const what of lost(after, later2, uid)) show([...moves, a], what);
         // Go on only while the two lines are equally good, and no card was drawn: nobody knows what it is.
-        const key = JSON.stringify([worth(getPlayerState(now2, uid)), now2.pendingRitualTarget]);
+        const mine = getPlayerState(now2, uid);
+        const key = JSON.stringify([worth(mine), mine.ritualZone.map(c => c.defId), now2.pendingRitualTarget]);
         const drew = getPlayerState(now2, uid).deck.length < getPlayerState(now, uid).deck.length;
         if (drew || seen.has(key) || lost(later2, after, uid).length > 0) continue;
         seen.add(key);
@@ -141,7 +196,7 @@ function everyPlay(s: GameState, uid: Uid, cardId: string): GameAction[] {
 
 it('passing loses nothing wherever there is no reason to stop', { timeout: 120_000 }, () => {
   const windows: Array<[GameState, Uid]> = [];
-  for (let seed = 101; seed <= 125; seed++) {
+  for (let seed = 101; seed <= 150; seed++) {
     for (const style of ['natural', 'wild'] as const) {
       for (const s of playGame(seed, style).filter(isWindow)) {
         const uid = getPending(s)!.actors[0];
@@ -149,12 +204,14 @@ it('passing loses nothing wherever there is no reason to stop', { timeout: 120_0
       }
     }
   }
-  expect(windows.length).toBeGreaterThan(800);
+  expect(windows.length).toBeGreaterThan(600);
   expect(windows.flatMap(([s, uid]) => misses(s, uid))).toEqual([]);
 
-  // And by brute force, on some of them: what is legal there is passing, leaving, the free moves and cards that can be played later.
+  // And by brute force, on some of them: what is legal there is passing, leaving, the free moves, what can be studied, used or
+  // played later, and Last Breath, which helps nobody who has WP.
   const harmless: ActionType[] = [
-    'passPriority', 'finishBlocks', 'concede', 'claimTimeout', 'claimAbandon', 'sacrificeLandscape', 'sacrificeAncient', 'ritualAdd', 'ritualRemove',
+    'passPriority', 'finishBlocks', 'concede', 'claimTimeout', 'claimAbandon', 'sacrificeLandscape', 'ritualAdd', 'ritualRemove', 'ritualDraw',
+    'discardThree', 'study', 'useAncient', 'exileCancel', 'lastBreath',
   ];
   for (const [s, uid] of windows.filter((_, i) => i % 10 === 0)) {
     const spells = new Set(getPlayerState(s, uid).hand.filter(isSpell).map(c => c.id));

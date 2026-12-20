@@ -12,7 +12,7 @@ import { problems, type Asked } from './look.ts';
  * from the harness page (harness.ts: a local game, or an online one on a stand-in controller), in six
  * window sizes from the largest to the smallest that has it, and on two tablets. In every one: all cards
  * of both sides in view, nothing over them, text of 12 px at least, buttons that can be pressed (look.ts).
- * Then what moves: the card under the pointer, the rows from phase to phase, the window's size, the chat.
+ * Then what moves: the card under the pointer, the rows from phase to phase, the window's size, the chat, the keyboard.
  * Each picture goes to test-results/board/.
  *
  * No network but the dev server. From bot-demo/: nice -n 19 npm run test:e2e:board
@@ -22,7 +22,7 @@ const SIZES = [[1920, 1080], [1440, 900], [1280, 720], [1366, 640], [1024, 768],
 const TABLETS = [[1180, 820], [1024, 690]] as const;
 /** The harness's positions, and an online match's own items around some of them. */
 const SCENES = [
-  'play', 'crowd', 'tapped', 'attack', 'charge', 'block', 'answer', 'cancel', 'bare', 'play&local', 'crowd&local',
+  'play', 'crowd', 'tapped', 'attack', 'buttons', 'charge', 'block', 'answer', 'cancel', 'waiting', 'bare', 'play&local', 'crowd&local',
   'crowd&around=casual&notices', 'block&around=ranked&notices', 'attack&around=casual&notices', 'answer&around=ranked', 'charge&around=casual',
 ];
 /** Twenty letters, the longest name there is. */
@@ -104,12 +104,19 @@ describe('the board of a wide window', () => {
         ['pause', 'play&local', async (p) => { await p.click('#btn-settings'); await p.click('#btn-settings-pause'); }],
         ['concede', 'play', async (p) => { await p.click('#btn-settings'); await p.click('#btn-settings-concede'); }],
         ['rituals', 'crowd', (p) => p.click('#btn-rituals')],
+        ['study', 'studying', async (p) => { await p.click('#btn-rituals'); await p.click('#btn-ritual-study'); }],
         ['yard', 'crowd', (p) => p.click('#btn-my-yard')],
         ['last-breath', 'crowd', (p) => p.click('#btn-last-breath')],
         ['target', 'play', (p) => p.click('#hand-cards .card[data-def="ignite"]')],
         ['cancel-which', 'cancel', (p) => p.click('#hand-cards .card[data-def="cancel"]')],
+        ['cancel-for-an-ancient', 'crowd', (p) => p.click('#hand-cards .card[data-def="cancel"]')],
+        ['discard-three', 'crowd', (p) => p.click('#btn-discard-three')],
+        ['wasp', 'wasp', (p) => p.click('#hand-cards .card[data-def="wasp"]')],
         ['ancient-target', 'play', (p) => p.dblclick('.player-area .ancient-col .card')],
-        ['sacrifice', 'play', (p) => p.click('.player-area .ancient-col .card', { button: 'right' })],
+        ['cavern', 'play&local&ancient=cavern_of_the_see', async (p) => {
+          await p.dblclick('.player-area .ancient-col .card');
+          await p.click('#btn-question-confirm');
+        }],
       ];
       for (const [name, scene, open] of dialogs) {
         await show(page, scene);
@@ -204,6 +211,39 @@ describe('the board of a wide window', () => {
     await expect.poll(wide).toBe(0);
   }));
 
+  it('the keyboard: a line shows where it is, the space bar presses what is there, and after a click it passes priority again', () => inWindow([1440, 900], async (page) => {
+    const moves = () => page.evaluate(() => (window as unknown as { __board: { moves(): string[] } }).__board.moves());
+    const on = () => page.locator('#btn-auto-pass').getAttribute('aria-pressed');
+    const focused = () => page.evaluate(() => {
+      const { outlineStyle, outlineWidth, outlineColor } = getComputedStyle(document.activeElement!);
+      return [document.activeElement!.id, outlineStyle, outlineWidth, outlineColor].join(' ');
+    });
+    /** Goes there with Tab, and the gold line comes up around it. */
+    const tabTo = async (id: string) => {
+      for (let i = 0; i < 60 && !(await focused()).startsWith(`${id} `); i++) await page.keyboard.press('Tab');
+      await expect.poll(focused).toBe(`${id} solid 2px rgb(255, 215, 0)`);
+    };
+    await show(page, 'play&around=casual');
+
+    await tabTo('btn-settings');
+    await page.keyboard.press('Space');
+    expect(await page.locator('#settings-overlay').count()).toBe(1);
+    await tabTo('btn-settings-close');
+    await page.keyboard.press('Space');
+    expect(await page.locator('#settings-overlay').count()).toBe(0);
+
+    expect(await on()).toBe('true');
+    await tabTo('btn-auto-pass');
+    await page.keyboard.press('Space');
+    expect([await on(), await moves()]).toEqual(['false', []]);
+
+    // With the mouse: the switch is pressed once, and the space bar is the board's.
+    await page.click('#btn-auto-pass');
+    expect([await on(), await page.evaluate(() => document.activeElement === document.body)]).toEqual(['true', true]);
+    await page.keyboard.press('Space');
+    expect([await on(), await moves()]).toEqual(['true', ['passPriority']]);
+  }));
+
   it("the open chat leaves the player's own side and the buttons free", async () => {
     for (const size of [SIZES[1], SIZES[4], SIZES[5]]) {
       await inWindow(size, async (page) => {
@@ -221,6 +261,26 @@ describe('the board of a wide window', () => {
         });
         await page.screenshot({ path: join(SHOTS_DIR, `${size.join('x')}-chat.png`) });
         expect(free, size.join('x')).toEqual({ inWindow: true, under: [] });
+      });
+    }
+  });
+
+  it("over the result the chat's button stands where it was during play, and the open chat leaves the result free", async () => {
+    const rect = (page: Page, sel: string) => page.locator(sel).evaluate((el) => {
+      const { left, top, right, bottom } = el.getBoundingClientRect();
+      return { left, top, right, bottom };
+    });
+    for (const size of [SIZES[1], SIZES[4], SIZES[5]]) {
+      await inWindow(size, async (page) => {
+        await show(page, 'play&around=casual');
+        const during = await rect(page, '#btn-match-chat');
+        await show(page, 'over&around=casual');
+        expect(await rect(page, '#btn-match-chat'), size.join('x')).toEqual(during);
+        await page.click('#btn-match-chat');
+        await page.screenshot({ path: join(SHOTS_DIR, `${size.join('x')}-chat-over.png`) });
+        const [panel, result] = [await rect(page, '#match-chat-panel'), await rect(page, '#win-overlay .dialog')];
+        expect(panel.left, size.join('x')).toBeGreaterThan(result.right);
+        expect([panel.right <= size[0], panel.bottom <= size[1], panel.right - panel.left > 200], size.join('x')).toEqual([true, true, true]);
       });
     }
   });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  MAX_INT_RANGE, SEED_WARMUP_ROUNDS, isRngState, nextInt, nextU32, seedFrom128, shuffleWith,
+  MAX_INT_RANGE, SEED_WARMUP_ROUNDS, nextInt, nextU32, seedFrom128, shuffleWith,
   type RngState,
 } from '../../src/game/rng';
 import { deepFreeze } from './helpers';
@@ -209,18 +209,5 @@ describe('shuffleWith', () => {
     expect(a).toHaveLength(100);
     expect([...a].sort()).toEqual([...items].sort());
     expect(a).not.toEqual(items);
-  });
-});
-
-describe('isRngState', () => {
-  it('accepts four unsigned 32-bit integers only', () => {
-    expect(isRngState([0, 1, 2, 4294967295])).toBe(true);
-    expect(isRngState(seedFrom128(VECTORS[0].seed))).toBe(true);
-    for (const bad of [
-      undefined, null, 'x', {}, [0, 1, 2], [0, 1, 2, 3, 4], [0, 1, 2, -1], [0, 1, 2, 4294967296],
-      [0, 1, 2, 1.5], [0, 1, 2, '3'], [0, 1, 2, Number.NaN], { 0: 0, 1: 1, 2: 2, 3: 3, length: 4 },
-    ]) {
-      expect(isRngState(bad), JSON.stringify(bad)).toBe(false);
-    }
   });
 });

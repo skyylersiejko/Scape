@@ -1,22 +1,22 @@
 // @vitest-environment happy-dom
-// The game screen's touch and small-screen changes (p1-mobile), tested through the screen as a
+// What the game screen does for touch and small screens, tested through the screen as a
 // player meets them: the pause overlay's Resume, the names in the online log, the in-app questions
-// (concede, sacrifice the Ancient, Last Breath), the Ancient picker's way back, and the card action
-// sheet with its gestures (touch and hold, a finger's tap), whose items must give exactly the
-// state the mouse's way to the same move gives.
+// (concede, Last Breath), the Ancient picker's way back, and the card action sheet with its gestures
+// (touch and hold, a finger's tap), whose items must give exactly the state the mouse's way to the
+// same move gives.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CardInstance, GameState } from '../../src/types';
 import {
-  addToRitualZone, createInitialGameState, getPlayerState, lastBreath, removeFromRitualZone, sacAncientAndLandscapes,
-  sacrificeAncient, sacrificeLandscape,
+  addToRitualZone, createInitialGameState, getPlayerState, lastBreath, removeFromRitualZone, ritualDraw,
+  sacAncientAndLandscapes, sacrificeLandscape,
 } from '../../src/game/engine';
+import { CARD_DEFS } from '../../src/game/constants';
 import { applyAction } from '../../src/game/reducer';
 import { LocalBotController } from '../../src/match/LocalBotController';
-import { BotGameScreen } from '../../src/screens/BotGameScreen';
-import type { GameScreenOptions } from '../../src/screens/GameScreen';
+import { GameScreen, type GameScreenOptions } from '../../src/screens/GameScreen';
 import { LONG_PRESS_MS, SHEET_GUARD_MS } from '../../src/ui/CardActionSheet';
 import {
-  BOT, FakeOnlineController, HOSTILE, HUMAN, SEED, T, genesis, mount, stripBookkeeping, user, withPlayer,
+  BOT, FakeOnlineController, HOSTILE, HUMAN, SEED, T, genesis, mount, stripBookkeeping, withPlayer,
 } from '../match/local/fakes';
 
 /** Test setup: move the first `defId` card from `uid`'s deck into `zone`. */
@@ -39,7 +39,7 @@ const BO = 'uid-bo-21c';
 
 /** An online match between ANN and BO with both Ancients chosen (online rules). */
 function startedOnline(): GameState {
-  let s = createInitialGameState('match1', ANN, BO, 100, 100, { seed: SEED, now: Date.now() });
+  let s = createInitialGameState('match1', ANN, BO, { seed: SEED, now: Date.now() });
   for (const [by, defId] of [[ANN, 'nest_of_swarm'], [BO, 'misty_isle']] as const) {
     const r = applyAction(s, by, { t: 'selectAncient', defId }, { now: Date.now(), online: true });
     if (!r.ok) throw new Error(r.reason);
@@ -48,18 +48,18 @@ function startedOnline(): GameState {
   return s;
 }
 
-let screen: BotGameScreen | null = null;
+let screen: GameScreen | null = null;
 /** Where the screen asked to go (its nav callback). */
 let navs: string[] = [];
 
 function openLocal(state: GameState): { ctl: LocalBotController; el: HTMLElement } {
   const ctl = new LocalBotController(state, HUMAN, { now: () => Date.now() });
-  screen = new BotGameScreen(user(), (to) => { navs.push(to); }, { controller: ctl });
+  screen = new GameScreen((to) => { navs.push(to); }, { controller: ctl });
   return { ctl, el: mount(screen.getElement()) };
 }
 
 function openOnline(ctl: FakeOnlineController, opts: Omit<GameScreenOptions, 'controller'> = {}): HTMLElement {
-  screen = new BotGameScreen(user(ctl.viewerUid), (to) => { navs.push(to); }, { controller: ctl, ...opts });
+  screen = new GameScreen((to) => { navs.push(to); }, { controller: ctl, ...opts });
   return mount(screen.getElement());
 }
 
@@ -75,7 +75,7 @@ const space = () => document.dispatchEvent(new KeyboardEvent('keydown', { code: 
 const question = (el: HTMLElement) => {
   const box = q(el, '#game-question');
   return box && {
-    title: q(box, '.game-question-title')!.textContent,
+    title: q(box, '.dialog-title')!.textContent,
     yes: q(box, '#btn-question-confirm')!.textContent,
     no: q(box, '#btn-question-cancel')!.textContent,
   };
@@ -104,6 +104,17 @@ afterEach(() => {
 });
 
 describe('the pause overlay', () => {
+  it('"Open Settings" shows them over the pause, and closing them leads back to it', () => {
+    const { el } = openLocal(humanMainPhase());
+    click(q(el, '#btn-settings'));
+    click(q(el, '#btn-settings-pause'));
+    click(q(el, '#btn-pause-settings'));
+    expect([...el.querySelectorAll('.overlay')].at(-1)!.id).toBe('settings-overlay');
+    expect(q(el, '#btn-settings-pause')!.textContent).toBe('▶ Resume Game');
+    click(q(el, '#btn-settings-close'));
+    expect([...el.querySelectorAll('.overlay')].map((o) => o.id)).toEqual(['pause-overlay']);
+  });
+
   it('"Resume Game" starts the player\'s clock again, as the settings\' Resume does', () => {
     const { ctl, el } = openLocal(humanMainPhase());
     click(q(el, '#btn-settings'));
@@ -113,7 +124,7 @@ describe('the pause overlay', () => {
     // Paused: no clock runs, the phase stays.
     vi.advanceTimersByTime(60_000);
     expect(ctl.state.phase).toBe('play1');
-    expect(q(el, '#priority-timer')!.style.display).toBe('none');
+    expect(q(el, '#priority-timer')!.hidden).toBe(true);
 
     click(q(el, '#btn-pause-resume'));
     expect(q(el, '#btn-pause-resume')).toBeNull();
@@ -195,20 +206,11 @@ describe('the in-app questions', () => {
     expect(ctl.state.winner).toBeFalsy();
   });
 
-  it('a right-click on the Ancient asks before sacrificing it', () => {
+  it('a right-click on the Ancient does nothing: it is given up by using it', () => {
     const { ctl, el } = openLocal(humanMainPhase());
-    const ancient = getPlayerState(ctl.state, HUMAN).ancient!;
     const before = ctl.state;
-    rightClick(q(el, `.player-area .ancient-col .card[data-id="${ancient.id}"]`));
-    expect(question(el)).toEqual({ title: 'Sacrifice your Ancient?', yes: 'Sacrifice', no: 'Cancel' });
-    no(el);
-    expect(ctl.state).toBe(before);
-
-    rightClick(q(el, `.player-area .ancient-col .card[data-id="${ancient.id}"]`));
-    yes(el);
-    expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(sacrificeAncient(before, HUMAN)));
-    expect(getPlayerState(ctl.state, HUMAN).ancient).toBeNull();
-    expect(nativeConfirm).not.toHaveBeenCalled();
+    rightClick(q(el, `.player-area .ancient-col .card[data-id="${getPlayerState(before, HUMAN).ancient!.id}"]`));
+    expect([question(el), ctl.state]).toEqual([null, before]);
   });
 
   it('Last Breath asks, then exiles the yard', () => {
@@ -255,7 +257,7 @@ describe('the in-app questions', () => {
     check(l1.id);
     click(q(el, '#btn-sac-ancient-confirm'));
     expect(nativeAlert).not.toHaveBeenCalled();
-    expect(q(el, '#sac-ancient-overlay [role="alert"]')?.textContent).toBe('Select exactly 2 landscapes.');
+    expect(q(el, '#sac-ancient-overlay [role="alert"]')?.textContent).toBe('It costs 2 landscapes, and you have ticked 1.');
     expect(ctl.state).toBe(before);
 
     // The dialog stays open: the second landscape, and the sacrifice goes through.
@@ -281,11 +283,10 @@ describe('the in-app questions', () => {
 });
 
 describe('the Ancient picker', () => {
-  const picker = () => createInitialGameState('match1', ANN, BO, 100, 100, { seed: SEED, now: Date.now() });
+  const picker = () => createInitialGameState('match1', ANN, BO, { seed: SEED, now: Date.now() });
 
   it('against Willow, Back goes straight back', () => {
-    screen = new BotGameScreen(user(), (to) => { navs.push(to); });
-    const el = mount(screen.getElement());
+    const { el } = openLocal(genesis());
     expect(q(el, '#btn-picker-back')!.textContent).toBe('← Back');
     click(q(el, '#btn-picker-back'));
     expect(navs).toEqual(['lobby']);
@@ -297,7 +298,7 @@ describe('the Ancient picker', () => {
     const el = openOnline(ctl, { opponentName: 'Bo' });
     click(q(el, '#btn-picker-back'));
     expect(question(el)).toEqual({ title: 'Leave this match?', yes: 'Leave', no: 'Stay' });
-    expect(q(el, '#game-question-body')!.textContent).toMatch(/ends as no contest/);
+    expect(q(el, '.dialog-text')!.textContent).toMatch(/ends as no contest/);
     no(el);
     expect(question(el)).toBeNull();
     expect(q(el, '.ancient-selection-screen')).not.toBeNull();
@@ -314,7 +315,7 @@ describe('the Ancient picker', () => {
     click(q(el, '.ancient-select-card[data-id="misty_isle"]'));
     await vi.advanceTimersByTimeAsync(0);
     click(q(el, '#btn-picker-back'));
-    expect(q(el, '#game-question-body')!.textContent).toMatch(/staying away loses it/);
+    expect(q(el, '.dialog-text')!.textContent).toMatch(/staying away loses it/);
     ctl.arrive(BO, { t: 'selectAncient', defId: 'nest_of_swarm' });
     expect(q(el, '.ancient-selection-screen')).toBeNull();
     expect(q(el, '#game-question')).toBeNull();
@@ -325,10 +326,33 @@ describe('the Ancient picker', () => {
     vi.stubGlobal('matchMedia', (query: string) => ({
       matches: query === '(pointer: coarse)', media: query, addEventListener() {}, removeEventListener() {},
     }));
-    screen = new BotGameScreen(user(), () => {});
-    const el = mount(screen.getElement());
+    const { el } = openLocal(genesis());
     expect(q(el, '.ancient-selection-subtitle')!.textContent).toBe(
-      'Touch and hold your Ancient during the game to use its ability. Choose wisely.');
+      'Touch and hold your Ancient during the game to use its ability. It leaves the game with that, so choose wisely.');
+  });
+
+  it.each(['against Willow', 'online'])('%s the hand stands under the Ancients, and nothing of the other one', (kind) => {
+    const online = kind === 'online';
+    const s = online ? picker() : genesis();
+    const el = online ? openOnline(new FakeOnlineController(s, ANN), { opponentName: 'Bo' }) : openLocal(s).el;
+    const shown = [...el.querySelectorAll<HTMLElement>('.ancient-selection-screen .card')].map(c => c.dataset.id);
+    expect(shown).toHaveLength(7);
+    expect(shown).toEqual(getPlayerState(s, online ? ANN : HUMAN).hand.map(c => c.id));
+    expect(q(el, '.ancient-selection-grid')!.nextElementSibling).toBe(q(el, '.ancient-selection-hand'));
+  });
+
+  it('a finger\'s tap on a card of the hand says what it does, and then the Ancient can be chosen', () => {
+    const { ctl, el } = openLocal(genesis());
+    const [first] = getPlayerState(ctl.state, HUMAN).hand;
+    tap(q(el, `.ancient-selection-hand .card[data-id="${first.id}"]`));
+    vi.advanceTimersByTime(SHEET_GUARD_MS);
+    expect(q(el, '#card-sheet-title')!.textContent).toBe(CARD_DEFS[first.defId].name);
+    expect(q(el, '.card-sheet-desc')!.textContent).toBe(CARD_DEFS[first.defId].description);
+    expect(items(el)).toEqual([]);
+    click(q(el, '#btn-sheet-close'));
+    expect(q(el, '#card-sheet')).toBeNull();
+    click(q(el, '.ancient-select-card[data-id="misty_isle"]'));
+    expect(q(el, '.ancient-selection-screen')).toBeNull();
   });
 });
 
@@ -458,7 +482,7 @@ describe('the card action sheet', () => {
     expect(q(el, '#card-sheet')).toBeNull();
 
     tap(ancientEl(el, s));
-    expect(items(el)).toEqual(['⭐ Use Ancient', '💀 Sacrifice Ancient', 'ℹ Card details']);
+    expect(items(el)).toEqual(['⭐ Use Ancient', 'ℹ Card details']);
     vi.advanceTimersByTime(SHEET_GUARD_MS);
     click(q(el, '#btn-sheet-close'));
 
@@ -474,12 +498,25 @@ describe('the card action sheet', () => {
     expect(q(el, '#card-sheet')).toBeNull();
   });
 
+  it.each(['landscape', 'merfolk'])('two of one name in the ritual zone (%s): the sheet of either takes the card for both', (defId) => {
+    let s = humanMainPhase();
+    let first: CardInstance;
+    [s, first] = take(s, HUMAN, defId, 'ritualZone');
+    [s] = take(s, HUMAN, defId, 'ritualZone');
+    const { ctl, el } = openLocal(s);
+    tap(q(el, `#ritual-zone .card[data-id="${first.id}"]`));
+    vi.advanceTimersByTime(SHEET_GUARD_MS);
+    expect(items(el)).toEqual(['🃏 Draw a card for both', '↩ Return from ritual', 'ℹ Card details']);
+    choose(el, 'ritual-draw');
+    expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(ritualDraw(s, HUMAN)));
+  });
+
   it('Add to ritual gives what the drop on the ritual zone gives', () => {
     const { s, land } = withLandscapes();
     const { ctl, el } = openLocal(s);
     hold(el, landscapeEl(el, land.id));
     choose(el, 'ritual-add');
-    expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(addToRitualZone(s, HUMAN, land.id)));
+    expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(addToRitualZone(s, HUMAN, land)));
   });
 
   it('Use Ancient gives what the double-click gives', () => {
@@ -494,34 +531,69 @@ describe('the card action sheet', () => {
     const { ctl, el } = openLocal(humanMainPhase());
     hold(el, ancientEl(el, ctl.state));
     choose(el, 'use-ancient');
-    expect(getPlayerState(ctl.state, HUMAN).ancient!.exhausted).toBe(true);
+    expect(getPlayerState(ctl.state, HUMAN).ancient).toBeNull();
     expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(viaMouse));
   });
 
-  it('Use Ancient opens Smoldering Volcano\'s target picker and Cavern of the See\'s modal, as the double-click does', () => {
+  it('Use Ancient opens Smoldering Volcano\'s target picker, and Cavern of the See\'s question before the hand, as the double-click does', () => {
     let opened = openLocal(humanMainPhase('smoldering_volcano'));
     hold(opened.el, ancientEl(opened.el, opened.ctl.state));
     choose(opened.el, 'use-ancient');
-    expect([...opened.el.querySelectorAll('.overlay .modal-title')].map(t => t.textContent)).toEqual(['🌋 Smoldering Volcano']);
+    expect([...opened.el.querySelectorAll('.overlay .dialog-title')].map(t => t.textContent)).toEqual(['🌋 Smoldering Volcano']);
     screen!.destroy();
 
     opened = openLocal(humanMainPhase('cavern_of_the_see'));
     hold(opened.el, ancientEl(opened.el, opened.ctl.state));
     expect(items(opened.el)!.filter(i => i === '⭐ Use Ancient')).toHaveLength(1);
     choose(opened.el, 'use-ancient');
-    expect(q(opened.el, '#cavern-overlay')).not.toBeNull();
     expect(q(opened.el, '#card-sheet')).toBeNull();
+    expect(question(opened.el)).toEqual({ title: '🔮 Use Cavern of the See?', yes: 'Look', no: 'Cancel' });
+    expect(q(opened.el, '#cavern-overlay')).toBeNull();
+    yes(opened.el);
+    expect(q(opened.el, '#cavern-overlay')).not.toBeNull();
   });
 
-  it('Sacrifice Ancient asks first, then gives what the right-click gives', () => {
-    const { ctl, el } = openLocal(humanMainPhase());
-    const before = ctl.state;
-    hold(el, ancientEl(el, before));
-    choose(el, 'sacrifice-ancient');
-    expect(question(el)).toEqual({ title: 'Sacrifice your Ancient?', yes: 'Sacrifice', no: 'Cancel' });
-    expect(ctl.state).toBe(before);
-    yes(el);
-    expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(sacrificeAncient(before, HUMAN)));
+  /** The human's main phase with these cards as their hand. */
+  function holding(...defIds: string[]): { s: GameState; hand: CardInstance[] } {
+    let s = withPlayer(humanMainPhase(), HUMAN, p => ({ ...p, hand: [] }));
+    for (const defId of defIds) [s] = take(s, HUMAN, defId, 'hand');
+    return { s, hand: getPlayerState(s, HUMAN).hand };
+  }
+
+  it('Discard 3, draw 1 opens the form with the card ticked', () => {
+    const { s, hand: [, pondus] } = holding('merfolk', 'pondus', 'spike');
+    const { el } = openLocal(s);
+    hold(el, q(el, `#hand-cards .card[data-id="${pondus.id}"]`));
+    // Nothing else to do with a being of the hand here: what it says is open at once.
+    expect(items(el)).toEqual(['🗑 Discard 3, draw 1']);
+    expect(q(el, '.card-sheet-desc')).not.toBeNull();
+    choose(el, 'discard-three');
+    expect(q(el, '#card-sheet')).toBeNull();
+    expect([...el.querySelectorAll<HTMLInputElement>('#discard-three-overlay input:checked')].map(b => b.value)).toEqual([pondus.id]);
+  });
+
+  it('a Cancel is exiled for a new Ancient', () => {
+    const { s, hand: [cancel] } = holding('cancel');
+    const { ctl, el } = openLocal(s);
+    hold(el, q(el, `#hand-cards .card[data-id="${cancel.id}"]`));
+    expect(items(el)).toContain('⭐ Exile it for a new Ancient');
+    choose(el, 'exile-cancel');
+    expect(getPlayerState(ctl.state, HUMAN)).toMatchObject({ exile: [{ id: cancel.id }], needsNewAncient: true });
+    expect(q(el, '.btn-ancient-choice')).not.toBeNull();
+  });
+
+  it('it says what a card costs now: a second Grow of a turn twice as much', () => {
+    const { s, hand: [grow] } = holding('grow');
+    const line = (state: GameState) => {
+      const { el } = openLocal(state);
+      hold(el, q(el, `#hand-cards .card[data-id="${grow.id}"]`));
+      const said = [q(el, '.card-sheet-line')!.textContent, q(el, `#hand-cards .card[data-id="${grow.id}"] .card-cost`)!.textContent];
+      screen!.destroy();
+      return said;
+    };
+    expect(line(s)).toEqual(['Spell · 3 WP', '3WP']);
+    expect(line(withPlayer(s, HUMAN, p => ({ ...p, castThisTurn: ['grow'] })))).toEqual(['Spell · 6 WP', '6WP']);
+    screen = null;
   });
 
   it('Attack and Don\'t attack give what a click on the being gives', () => {
@@ -598,6 +670,7 @@ describe('the card action sheet', () => {
     s = { ...s, phase: 'play1', priorityPlayer: me };
     let land: CardInstance;
     [s, land] = take(s, me, 'landscape', 'battlefield');
+    [s] = take(s, me, 'landscape', 'battlefield');
     const ctl = new FakeOnlineController(s, me);
     const el = openOnline(ctl, { opponentName: 'Bo' });
     hold(el, q(el, `#my-landscapes .card[data-id="${land.id}"]`));

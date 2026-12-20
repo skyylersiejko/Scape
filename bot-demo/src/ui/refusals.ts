@@ -3,8 +3,9 @@
 // Every text here is plain text, not HTML.
 import type { CardInstance, GameState } from '../types';
 import type { Uid } from '../game/actions/types';
-import { CARD_DEFS, MAX_LANDSCAPES_PER_TURN_HARD_CAP } from '../game/constants';
+import { CARD_DEFS } from '../game/constants';
 import { getPlayerState } from '../game/engine';
+import { landscapesOf, priceOf } from '../game/rules';
 
 /** The reasons a player can meet, as the code gives them, and what the screen says. */
 export const SENTENCES: Readonly<Record<string, string>> = {
@@ -15,18 +16,20 @@ export const SENTENCES: Readonly<Record<string, string>> = {
   'the game is over': 'The game is over.',
   'the match is over': 'The game is over.',
   'the match moved on': 'Too late: the game had already moved on.',
-  'the log is still arriving; try again': 'The last moves are still arriving. Try again.',
+
   'the server refused the move (the head moved or a result exists); the state was re-read':
     'Too late: the game had already moved on.',
 
   'that card is not in your hand': 'That card is no longer in your hand.',
   'that card cannot be played now': "That card can't be played now.",
+  'target the opponent or a being': 'Aim it at the other player or a being.',
   'there is no card on the stack to cancel': 'There is no card on the stack to cancel.',
-  'Wasp needs its alternate cost: discard a card or exhaust a third landscape':
-    'The Wasp needs a third landscape, or a card to discard.',
+  'Wasp needs its alternate cost: a card to discard, a third landscape to exhaust, or one to give up':
+    'The Wasp needs a third landscape, a card to discard, or a landscape to give up.',
+  'those are not three cards of your hand': 'Choose three cards of your hand.',
+  'that is no Cancel you can pay for': 'You need a Cancel in your hand, and the WP that it costs.',
 
-  'your Ancient is already used': 'Your Ancient has been used already.',
-  'Ancients are used in a main phase': 'An Ancient works only in a play phase.',
+  'you have no Ancient': 'You have no Ancient.',
   'you need at least 1 WP for the fifth Field of Imagination': 'You need at least 1 WP for the fifth Field of Imagination.',
 
   'the stack is not empty': 'Not while cards are on the stack.',
@@ -39,8 +42,21 @@ export const SENTENCES: Readonly<Record<string, string>> = {
   'choose the combat damage mode first': 'First choose how the damage counts.',
   'a discard is still pending': 'First choose the card to discard.',
 
+  'those beings cannot cultivate that yard being': 'The beings you give up need exactly the power of the one in your yard.',
+  'that spell cannot be studied with those sacrifices': 'Give up exactly what the spell costs: a being counts its power, a landscape 1.',
+  'WP to spend must be a whole number from 1': 'Choose how much WP you spend.',
+  'that landscape cannot evolve for that WP': 'You can spend as many WP as you have landscapes, and no more than you have.',
+  'that being cannot nourish that landscape': 'Choose one of your beings, and a landscape in your yard.',
+
+  'you need your Ancient and two of your landscapes': 'You need your Ancient and two landscapes.',
+
+  'only your battlefield landscapes and beings, or spells in your hand, go to the ritual zone':
+    'Into the ritual zone go landscapes and beings in play, and spells from your hand.',
   'that card fits no ritual here': 'That card fits no ritual with the cards in the ritual zone.',
-  'that card cannot go to the ritual zone': "That card can't go to the ritual zone.",
+  'in the other turn only two permanents of one name go there': 'A ritual works only on your own turn. On the other player\'s, only two cards of one name go there.',
+  'you cannot pay for the spell of this ritual': "You don't have the WP for the spell of this ritual.",
+  'your ritual zone does not hold two cards of one name': 'A card costs two landscapes, or two beings of one name, in the ritual zone.',
+
   'Last Breath needs ten cards in your yard': 'Last Breath needs ten cards in your yard.',
 };
 
@@ -60,25 +76,17 @@ const landscapes = (n: number): string => `${n} landscape${n === 1 ? '' : 's'}`;
  */
 export function whyNotPlay(state: GameState, uid: Uid, card: CardInstance, opponent: string): string | null {
   const def = CARD_DEFS[card.defId];
-  const ps = getPlayerState(state, uid);
   if (!def) return null;
   if (state.priorityPlayer !== uid) return notYet(opponent);
 
-  if (def.type === 'spell') {
-    if (def.spellType === 'cancel' && state.stack.length === 0) return 'There is no card on the stack to cancel.';
-    const cost = def.cost ?? 0;
-    return ps.willPower < cost ? `${def.name} costs ${cost} WP, and you have ${Math.max(0, ps.willPower)}.` : null;
-  }
+  const { cost, have } = priceOf(getPlayerState(state, uid), card);
+  if (def.type === 'spell') return have < cost ? `${def.name} costs ${cost} WP, and you have ${Math.max(0, have)}.` : null;
 
   if (state.currentTurn !== uid) return `On ${opponent}'s turn you can only cast spells.`;
   if (state.phase !== 'play1' && state.phase !== 'play2') return 'Landscapes and beings are played in a play phase.';
   if (def.type === 'landscape') {
-    const first = state.player1 === uid;
-    const most = Math.min(first ? state.p1TurnCount : state.p2TurnCount, MAX_LANDSCAPES_PER_TURN_HARD_CAP);
-    const played = first ? state.p1LandscapesThisTurn : state.p2LandscapesThisTurn;
-    return played >= most ? `You can play ${landscapes(most)} this turn, and you have.` : null;
+    const { most, left } = landscapesOf(state, uid);
+    return left <= 0 ? `You can play ${landscapes(most)} this turn, and you have.` : null;
   }
-  const free = ps.battlefield.filter((c) => CARD_DEFS[c.defId]?.type === 'landscape' && !c.exhausted).length;
-  const cost = def.cost ?? 0;
-  return free < cost ? `${def.name} needs ${landscapes(cost)} that can still be used, and you have ${free}.` : null;
+  return have < cost ? `${def.name} needs ${landscapes(cost)} that can still be used, and you have ${have}.` : null;
 }

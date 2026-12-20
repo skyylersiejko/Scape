@@ -69,7 +69,7 @@ export class Check {
     for (const { what, ...more } of other.problems) this.problem(`${name}: ${what}`, more);
   }
 
-  /** Ready, but waiting for something that does not exist yet. */
+  /** Not decided: this script can't play what is there. */
   pending(reason) {
     this.forced = { status: 'pending', reason };
   }
@@ -136,7 +136,7 @@ export const TITLES = {
   C9: 'Presence and the server clock',
   C10: 'A whole match against a browser, with a relaunch in the middle',
   C11: 'Storage, locks, channels, clipboard, download',
-  C12: 'Willow remembers after a relaunch',
+  C12: 'What the page stored is there after a relaunch',
   C13: 'The real package (electron-builder)',
 };
 

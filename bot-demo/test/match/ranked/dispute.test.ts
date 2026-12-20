@@ -3,7 +3,7 @@
 // until it is in; a casual one alone, with its record after it when an account is involved.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ACTIVE_READ_MS, disputeMatch } from '../../../src/match/online/ranked';
-import type { MatchMeta } from '../../../src/net/contract';
+import { PROTOCOL_VERSION, type MatchMeta } from '../../../src/net/contract';
 import { fakeDatabase, type FakeDatabase } from './fake-db';
 import { A, B, CONFIG, DAY, LIMITS, META, MID, NOON, OTHER_MID, paths, seed, won } from './world';
 
@@ -47,7 +47,7 @@ describe('disputeMatch() in a ranked match', () => {
     expect(db.read(`rk/dz/${B}`)).toEqual({ n: 1, m: MID });
     expect(db.read(`rk/pz/${A}/${B}`)).toBe(MID);
     expect(db.read(RECORD)).toMatchObject({ m: MID, u: B, k: 'ranked', why: 'claim', seq: 9, at: NOON });
-    expect(db.read(`${RECORD}/x`)).toMatchObject({ v: 2, hp: 'a1b2', hx: 'c3d4', d: 'claim seq 9: the winner is wrong' });
+    expect(db.read(`${RECORD}/x`)).toMatchObject({ v: PROTOCOL_VERSION, hp: 'a1b2', hx: 'c3d4', d: 'claim seq 9: the winner is wrong' });
     expect(db.read('rk/pend')).toBeNull();
     expect(db.read(`active/${B}`)).toBeNull();
   });
@@ -137,7 +137,7 @@ describe('disputeMatch() in a casual match', () => {
     expect(paths(db.sent[1].values)).toEqual([RECORD, `rate/${B}/disp`]);
     expect(db.read(RECORD)).toMatchObject({ m: MID, u: B, k: 'casual', why: 'claim', seq: 9 });
     expect(db.read(`rate/${B}/disp`)).toEqual({ at: NOON, d: DAY, n: 1, x: MID });
-    expect(db.read(`${RECORD}/x`)).toMatchObject({ v: 2, hp: 'a1b2' });
+    expect(db.read(`${RECORD}/x`)).toMatchObject({ v: PROTOCOL_VERSION, hp: 'a1b2' });
   });
 
   it('two guests: the dispute, and no record', async () => {

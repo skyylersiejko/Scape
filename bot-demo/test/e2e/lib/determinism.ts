@@ -3,9 +3,8 @@
  * `context.addInitScript` so they are in place before any app code runs.
  *
  * Each replaced API gets its own sfc32 stream, derived from the master seed and
- * the API's name with cyrb128. Separate streams mean that, for example, the
- * engine switching its shuffle from Math.random to crypto.getRandomValues (the
- * `rng` agent's change) does not shift the numbers any other caller sees.
+ * the API's name with cyrb128. Separate streams mean that a caller who moves from
+ * one API to another does not shift the numbers any other caller sees.
  *
  * Changing anything in `installDeterminism` changes every recorded golden
  * transcript: bump DETERMINISM_VERSION and re-record (see test/e2e/README.md).

@@ -1,21 +1,17 @@
-// A local game on this device: the viewer against Willow. Owner during Phase 0: `seam`.
+// A local game on this device: the viewer against Willow.
 //
 // Every move, the viewer's and Willow's, goes through the reducer
-// (`applyAction(state, actor, action, {now, online: false})`), whose local
-// gates mirror master's screen paths, bot paths included. Moves apply
-// synchronously: `actNow` updates the state and notifies every listener before
-// it returns, which is what keeps Willow's timing and decisions exactly as
-// before the seam. Willow's driver and the local clocks are in
-// local/WillowDriver.ts: this controller starts them when a screen shows the game
-// (startWillow), stops them with the move that ends it, and disposes them with
-// itself (D3 §3.4 S3d).
+// (`applyAction(state, actor, action, {now, online: false})`). Moves apply at
+// once: `actNow` updates the state and notifies every listener before it
+// returns. Willow and the clock are local/WillowDriver.ts: she sits down when a
+// screen shows the game (startWillow), hears of every move, and leaves with
+// this controller.
 import type { GameState } from '../types';
 import type { GameAction, Uid } from '../game/actions/types';
 import { applyAction } from '../game/reducer';
 import type { ActResult, MatchController, MatchListener, MatchUpdate } from './MatchController';
 import type { GameClock } from './local/clock';
 import { WillowDriver } from './local/WillowDriver';
-import type { WillowUi } from './local/WillowDriver';
 
 export interface LocalBotControllerOptions {
   /** Clock for `ApplyCtx.now` and `now()`. Default: Date.now. */
@@ -28,7 +24,7 @@ export class LocalBotController implements MatchController {
   private current: GameState;
   private readonly clock: () => number;
   private readonly listeners = new Set<MatchListener>();
-  /** Willow's side of the game and its clocks, once a screen shows it (startWillow). */
+  /** Willow's side of the game and its clock, once a screen shows it (startWillow). */
   private driver: WillowDriver | null = null;
   private disposed = false;
 
@@ -68,21 +64,15 @@ export class LocalBotController implements MatchController {
     const result = applyAction(this.current, by, action, { now: this.clock(), online: false });
     if (!result.ok) return result;
     this.current = result.state;
-    if (result.state.winner || result.state.aborted) this.driver?.stop();
+    this.driver?.next(); // before anybody draws: the countdown is hers
     this.notify({ state: result.state, events: result.events, move: { by, action } });
     return result;
   }
 
-  /**
-   * Willow takes the other seat of the game that the screen behind `ui` shows, on that
-   * screen's clock. Her driver starts here, stops with the move that ends the game, and
-   * ends with this controller. A game has one driver: starting again disposes the one
-   * before.
-   */
-  startWillow(ui: WillowUi, clock: GameClock): WillowDriver {
+  /** Willow takes the other seat, on the clock of the screen that shows the game. A game has one driver: the one before leaves. */
+  startWillow(clock: GameClock): WillowDriver {
     this.driver?.dispose();
-    this.driver = new WillowDriver(this, ui, clock);
-    this.driver.start();
+    this.driver = new WillowDriver(this, clock);
     return this.driver;
   }
 

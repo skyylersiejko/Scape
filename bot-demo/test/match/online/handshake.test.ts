@@ -90,14 +90,14 @@ describe('nextSetupDeadline', () => {
 
   it('noshow: I committed, the opponent did not, from meta.at + noShowMs', () => {
     const setup: MatchSetup = { c: { [A]: c(META.at + 100) } };
-    expect(nextSetupDeadline(META, setup, A, L, false)).toEqual({ deadline: { kind: 'void', why: 'noshow' }, at: META.at + L.noShowMs });
-    expect(nextSetupDeadline(META, setup, B, L, false)).toBeNull();
+    expect(nextSetupDeadline(META, setup, A, L)).toEqual({ deadline: { kind: 'void', why: 'noshow' }, at: META.at + L.noShowMs });
+    expect(nextSetupDeadline(META, setup, B, L)).toBeNull();
   });
 
   it('noreveal: both committed, I revealed, from the later commit + revealMs', () => {
     const setup: MatchSetup = { c: { [A]: c(META.at + 100), [B]: c(META.at + 900) }, r: { [B]: r(META.at + 1000) } };
-    expect(nextSetupDeadline(META, setup, B, L, false)).toEqual({ deadline: { kind: 'claim', why: 'noreveal' }, at: META.at + 900 + L.revealMs });
-    expect(nextSetupDeadline(META, setup, A, L, false)).toBeNull();
+    expect(nextSetupDeadline(META, setup, B, L)).toEqual({ deadline: { kind: 'claim', why: 'noreveal' }, at: META.at + 900 + L.revealMs });
+    expect(nextSetupDeadline(META, setup, A, L)).toBeNull();
   });
 
   it('noancient: both revealed, I picked, from the later reveal + ancientMs', () => {
@@ -106,8 +106,8 @@ describe('nextSetupDeadline', () => {
       r: { [A]: r(META.at + 700), [B]: r(META.at + 300) },
       anc: { [A]: { d: 'misty_isle', at: META.at + 800 } },
     };
-    expect(nextSetupDeadline(META, setup, A, L, false)).toEqual({ deadline: { kind: 'void', why: 'noancient' }, at: META.at + 700 + L.ancientMs });
-    expect(nextSetupDeadline(META, setup, B, L, false)).toBeNull();
+    expect(nextSetupDeadline(META, setup, A, L)).toEqual({ deadline: { kind: 'void', why: 'noancient' }, at: META.at + 700 + L.ancientMs });
+    expect(nextSetupDeadline(META, setup, B, L)).toBeNull();
   });
 
   it('noancient in a ranked match: a forfeit claim that I win, at the same time', () => {
@@ -117,20 +117,19 @@ describe('nextSetupDeadline', () => {
       anc: { [A]: { d: 'misty_isle', at: META.at + 800 } },
     };
     const ranked = { ...META, mode: 'ranked' as const };
-    expect(nextSetupDeadline(ranked, setup, A, L, false)).toEqual({ deadline: { kind: 'claim', why: 'noancient' }, at: META.at + 700 + L.ancientMs });
-    expect(nextSetupDeadline(ranked, setup, B, L, false)).toBeNull();
-    expect(nextSetupDeadline({ ...META, mode: 'casual' }, setup, A, L, false)?.deadline).toEqual({ kind: 'void', why: 'noancient' });
+    expect(nextSetupDeadline(ranked, setup, A, L)).toEqual({ deadline: { kind: 'claim', why: 'noancient' }, at: META.at + 700 + L.ancientMs });
+    expect(nextSetupDeadline(ranked, setup, B, L)).toBeNull();
+    expect(nextSetupDeadline({ ...META, mode: 'casual' }, setup, A, L)?.deadline).toEqual({ kind: 'void', why: 'noancient' });
   });
 
-  it('nothing once the start marker exists, before my own step, or with both picks', () => {
+  it('nothing before my own step, or with both picks', () => {
     const picked: MatchSetup = {
       c: { [A]: c(1), [B]: c(2) },
       r: { [A]: r(3), [B]: r(4) },
       anc: { [A]: { d: 'misty_isle', at: 5 }, [B]: { d: 'misty_isle', at: 6 } },
     };
-    expect(nextSetupDeadline(META, picked, A, L, false)).toBeNull();
-    expect(nextSetupDeadline(META, { c: { [A]: c(1) } }, A, L, true)).toBeNull();
-    expect(nextSetupDeadline(META, {}, A, L, false)).toBeNull();
-    expect(nextSetupDeadline(META, null, A, L, false)).toBeNull();
+    expect(nextSetupDeadline(META, picked, A, L)).toBeNull();
+    expect(nextSetupDeadline(META, {}, A, L)).toBeNull();
+    expect(nextSetupDeadline(META, null, A, L)).toBeNull();
   });
 });

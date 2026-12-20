@@ -1,0 +1,32 @@
+/* The frame of a page of its own: the account, the leaderboard, a profile, and what the staff page says
+   instead of its tabs. One card, and the page scrolls, because the app around it never does. A page that
+   wants something else names both classes (.page-card.account-card): then it doesn't matter which of the
+   two stylesheets comes first. */
+
+.page {
+  --edge: 16px; /* above and below the card */
+  --side: 16px;
+  display: flex;
+  height: 100%;
+  max-height: 100dvh;
+  overflow-y: auto;
+  padding:
+    calc(var(--edge) + env(safe-area-inset-top)) calc(var(--side) + env(safe-area-inset-right))
+    calc(var(--edge) + env(safe-area-inset-bottom)) calc(var(--side) + env(safe-area-inset-left));
+  background: var(--page-ground);
+}
+.page-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0 auto auto; /* at the top: a long list starts where the eye does */
+  padding: 20px;
+  background: var(--bg2);
+  border: 2px solid var(--purple-light);
+  box-shadow: 6px 6px 0 var(--purple-dark), var(--glow-purple);
+}
+
+@media (max-width: 480px) {
+  .page { --side: 8px; }
+  .page-card { padding: 14px 10px; }
+}

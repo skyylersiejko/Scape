@@ -9,6 +9,7 @@
 // sequential, from at most two clients (bursts crash a shared namespace).
 import { setTimeout as sleep } from 'node:timers/promises';
 import { setLogLevel } from 'firebase/app';
+import type { GameAction } from '../../../src/game/actions/types';
 import { buildRulesText } from '../../../tools/rules/lib/rules.mjs';
 import {
   createFirebaseClient, deleteFirebaseClient, resolveOnlineConfig, type FirebaseClient, type OnlineConfig,
@@ -19,8 +20,9 @@ import { startPresence, type PresenceHandle } from '../../../src/net/presence';
 import {
   activePath, pairUpdate, presencePath, queueEntryPath, type Limits, type MatchNode,
 } from '../../../src/net/contract';
+import { memoryStore } from '../../../src/net/store';
 import { OnlineMatchSession, type OnlineMatchSessionOptions } from '../../../src/match/online/session';
-import { memoryStore } from '../../../src/match/online/storage';
+import type { SubmitResult } from '../../../src/match/online/types';
 
 // The SDK logs every refused write as a warning; the early claims expect refusals.
 setLogLevel('error');
@@ -100,6 +102,25 @@ function safeJson(v: unknown): string {
   } catch {
     return String(v);
   }
+}
+
+/** One submit that named the seq it was decided on, as the watchers' claims do, and what came of it. */
+export interface Claim {
+  readonly action: GameAction['t'];
+  readonly ifSeq: number;
+  readonly result: SubmitResult;
+}
+
+/** Keeps every such submit of `session` from now on, once it has settled. Before the watchers are attached. */
+export function claimsOf(session: OnlineMatchSession): Claim[] {
+  const claims: Claim[] = [];
+  const submit = session.submit.bind(session);
+  session.submit = async (action, options) => {
+    const result = await submit(action, options);
+    if (options?.ifSeq !== undefined) claims.push({ action: action.t, ifSeq: options.ifSeq, result });
+    return result;
+  };
+  return claims;
 }
 
 export interface Player {

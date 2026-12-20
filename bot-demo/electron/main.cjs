@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu } = require('electron');
+const { app, BrowserWindow, Menu, shell } = require('electron');
 const path = require('path');
 
 const isDev = process.env.ELECTRON_DEV === 'true';
@@ -33,6 +33,13 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: true,
     },
+  });
+
+  // A link out of the game (the issues page, a mail) opens in the browser or the mail program, never
+  // in a window of the app, which would have no way back.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^(https|mailto):/.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
   });
 
   setMenu();

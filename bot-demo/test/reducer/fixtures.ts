@@ -1,18 +1,12 @@
-// Shared fixtures for the reducer tests: a deterministic hand-built game, fake
-// handlers for the families `reduce-b` owns, and a `run` helper that deep-freezes
-// every input and checks the input is untouched afterwards.
+// Shared fixtures for the reducer tests: a deterministic hand-built game, and a `run`
+// helper that deep-freezes every input and checks the input is untouched afterwards.
 import { expect } from 'vitest';
-import type { CardInstance, GameState, PlayerGameState, StackEntry } from '../../src/types';
-import type { ApplyCtx, ApplyResult, HandlerTable } from '../../src/game/actions/types';
-import { buildRegistry } from '../../src/game/actions/registry';
-import { turnHandlers } from '../../src/game/actions/turn';
-import { priorityHandlers } from '../../src/game/actions/priority';
-import { combatHandlers } from '../../src/game/actions/combat';
-import { createReducer, type Reducer } from '../../src/game/reducer';
-import { isStarted } from '../../src/game/pending';
-import {
-  getPlayerState, playCard, sacrificeLandscape, selectAncient, useAncient,
-} from '../../src/game/engine';
+import type { CardInstance, GameConfig, GameState, PlayerGameState, StackEntry } from '../../src/types';
+import type { ApplyCtx, ApplyResult } from '../../src/game/actions/types';
+import type { Reducer } from '../../src/game/reducer';
+import { WILLOW_TIMERS } from '../../src/game/pending';
+import { getPlayerState } from '../../src/game/engine';
+import { seedFrom128 } from '../../src/game/rng';
 
 export const P1 = 'p1';
 export const P2 = 'p2';
@@ -22,6 +16,9 @@ export const T0 = 1_000_000;
 export const local = (now = T0): ApplyCtx => ({ now, online: false });
 export const online = (now = T0): ApplyCtx => ({ now, online: true });
 
+/** What an online game goes by, but for the turn window (that has window.test.ts): three timeouts in a row lose it. */
+export const ONLINE_CFG: GameConfig = { afkLimit: 3, timers: { ...WILLOW_TIMERS } };
+
 export function deepFreeze<T>(value: T): T {
   if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
     Object.freeze(value);
@@ -30,8 +27,8 @@ export function deepFreeze<T>(value: T): T {
   return value;
 }
 
-export function card(id: string, defId: string, owner: string, extra: Partial<CardInstance> = {}): CardInstance {
-  return { id, defId, exhausted: false, counters: 0, owner, ...extra };
+export function card(id: string, defId: string, extra: Partial<CardInstance> = {}): CardInstance {
+  return { id, defId, exhausted: false, counters: 0, ...extra };
 }
 
 /**
@@ -57,7 +54,7 @@ export function cid(uid: string, name: CardName): string {
 export const STACK_ENTRY_ID = 'c900';
 
 function player(uid: string): PlayerGameState {
-  const c = (name: CardName, defId: string) => card(cid(uid, name), defId, uid);
+  const c = (name: CardName, defId: string) => card(cid(uid, name), defId);
   return {
     uid,
     willPower: 25,
@@ -77,10 +74,11 @@ function player(uid: string): PlayerGameState {
     ancient: c('anc', 'misty_isle'),
     attackers: [],
     blockers: {},
-    ready: false,
-    landscapeCountThisTurn: 0,
     ritualZone: [],
-    igniteBoost: 0,
+    castThisTurn: [],
+    turnsWithoutLandscape: 0,
+    turnsWithoutCast: 0,
+    hadLandscape: true,
   };
 }
 
@@ -101,19 +99,15 @@ export function baseState(over: Partial<GameState> = {}): GameState {
     turnNumber: 3,
     p1LandscapesThisTurn: 0,
     p2LandscapesThisTurn: 0,
-    p1ConsecutiveTurnsNoLandscape: 0,
-    p2ConsecutiveTurnsNoLandscape: 0,
-    p1ConsecutiveTurnsNoSpell: 0,
-    p2ConsecutiveTurnsNoSpell: 0,
     p1FieldOfImaginationSacCount: 0,
     p2FieldOfImaginationSacCount: 0,
     priorityPlayer: P1,
     p1TurnCount: 2,
     p2TurnCount: 1,
-    p1Rank: 100,
-    p2Rank: 100,
     stackHistoryPlays: [],
     seq: 0,
+    rng: seedFrom128('0123456789abcdeffedcba9876543210'),
+    nextId: 10_000, // above every id that a test gives by hand
     started: true,
     ...over,
   };
@@ -144,7 +138,7 @@ export function withStack(state: GameState, caster: string, holder: string): Gam
   const ps = getPlayerState(state, caster);
   const ignite = ps.hand.find(c => c.defId === 'ignite')!;
   const entry: StackEntry = {
-    id: STACK_ENTRY_ID, cardInstanceId: ignite.id, cardDefId: 'ignite', playerId: caster, target: 'opponent',
+    id: STACK_ENTRY_ID, cardInstanceId: ignite.id, cardDefId: 'ignite', playerId: caster, target: 'opponent', paid: 1,
   };
   const s = patchPlayer(state, caster, {
     hand: ps.hand.filter(c => c.id !== ignite.id),
@@ -156,68 +150,15 @@ export function withStack(state: GameState, caster: string, holder: string): Gam
     stack: [...s.stack, entry],
     stackHistoryPlays: [...s.stackHistoryPlays, { defId: 'ignite', playerId: caster }],
     priorityPlayer: holder,
-    stackPassedOnce: false,
     stackPassPriority: { stackOrder: { [STACK_ENTRY_ID]: s.stack.length + 1 }, passOrder: {} },
   };
 }
 
 /** A game before the Ancient picks. */
 export function pregameState(over: Partial<GameState> = {}): GameState {
-  const s = baseState({ phase: 'replenish', started: false, ...over });
+  const s = baseState({ started: false, ...over });
   return { ...s, p1State: { ...s.p1State, ancient: null }, p2State: { ...s.p2State, ancient: null } };
 }
-
-const refuse = (reason: string) => ({ illegal: reason });
-
-/** Minimal stand-ins for the families `reduce-b` owns, built on the engine. */
-export const fakeFamilies: Record<string, HandlerTable> = {
-  ancients: {
-    selectAncient: (s, a, act) => {
-      if (isStarted(s)) return refuse('already started');
-      if (getPlayerState(s, a).ancient) return refuse('already chosen');
-      return selectAncient(s, a, act.defId);
-    },
-    useAncient: (s, a, act) => {
-      const n = useAncient(s, a, act.target);
-      return n === s ? refuse('useAncient refused') : n;
-    },
-  },
-  plays: {
-    playCard: (s, a, act) => {
-      const n = playCard(s, a, act.cardId, act.target);
-      return n === s ? refuse('playCard refused') : n;
-    },
-  },
-  sacrifice: {
-    sacrificeLandscape: (s, a, act) => {
-      const n = sacrificeLandscape(s, a, act.cardId);
-      return n === s ? refuse('sacrifice refused') : n;
-    },
-  },
-  discard: {
-    // Like reduce-b's: the last discard removes the key.
-    discard: (s, a, act) => {
-      if (s.pendingDiscard?.uid !== a || !(s.pendingDiscard.n > 0)) return refuse('no discard owed');
-      const ps = getPlayerState(s, a);
-      const idx = ps.hand.findIndex(c => c.id === act.cardId);
-      if (idx < 0) return refuse('not in hand');
-      const moved: GameState = patchPlayer(s, a, { hand: ps.hand.filter((_, i) => i !== idx), yard: [...ps.yard, ps.hand[idx]] });
-      delete moved.pendingDiscard;
-      return moved;
-    },
-  },
-  concede: {
-    concede: (s, a) => ({ ...s, winner: other(a) }),
-  },
-};
-
-/** The reducer over this agent's families plus the fakes above. */
-export const fakeReducer: Reducer = createReducer(buildRegistry({
-  turn: turnHandlers,
-  priority: priorityHandlers,
-  combat: combatHandlers,
-  ...fakeFamilies,
-}));
 
 /**
  * Apply one action with every input deep-frozen, and check the input state is

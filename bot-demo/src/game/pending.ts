@@ -1,6 +1,5 @@
-// Who must act next, by when, and what a claimed timeout does (design D3 §2.7).
-// Owner during Phase 0: `reduce-a`. Pure functions of the state (and the clock
-// passed in), so both peers compute the same deadlines.
+// Who must act next, by when, and what a claimed timeout does. Pure functions of the
+// state (and the clock passed in), so both peers compute the same deadlines.
 import type { GameConfig, GameDeadline, GameState, PendingKind } from '../types';
 import type { ApplyCtx, Uid } from './actions/types';
 
@@ -20,7 +19,7 @@ export interface PendingRule {
 }
 
 /**
- * Per-kind rules from D3 §2.7. The default each kind applies when its timeout is
+ * The default each kind applies when its timeout is
  * claimed lives in `actions/turn.ts` (claimTimeout). For a kind that counts toward AFK,
  * `timeoutCountsTowardAfk` decides each timeout: the turn window makes one exception.
  *
@@ -28,18 +27,20 @@ export interface PendingRule {
  * |--------------|------------------------------|-------------------------------|---------|
  * | pregame      | players without an Ancient   | abort, no contest             | no      |
  * | discard      | the pending-discard owner    | discard the last card in hand | yes     |
+ * | recycle      | the Cavern's player          | the last card of that hand    | yes     |
  * | finalBlow    | the striker (empty stack)    | pass: decline the final blow  | yes     |
  * | stack        | priority holder              | log + pass                    | yes     |
  * | damageChoice | turn player                  | additive                      | yes     |
  * | blocks       | defender                     | finishBlocks                  | yes     |
  * | predamage    | priority holder              | pass                          | yes     |
  * | respond      | non-turn priority holder     | hand priority back            | yes     |
- * | early        | turn player                  | advance                       | neutral |
+ * | early        | turn player (only Willow's)  | advance                       | neutral |
  * | main         | turn player                  | advancePhase                  | yes     |
  */
 export const PENDING_RULES: Readonly<Record<PendingKind, PendingRule>> = {
   pregame: { timer: 'pregame', countsTowardAfk: false },
   discard: { timer: 'priority', countsTowardAfk: true },
+  recycle: { timer: 'priority', countsTowardAfk: true },
   // Its default ends the game, so the AFK count never decides anything.
   finalBlow: { timer: 'priority', countsTowardAfk: true },
   stack: { timer: 'priority', countsTowardAfk: true },
@@ -47,71 +48,22 @@ export const PENDING_RULES: Readonly<Record<PendingKind, PendingRule>> = {
   blocks: { timer: 'blocks', countsTowardAfk: true },
   predamage: { timer: 'priority', countsTowardAfk: true },
   respond: { timer: 'priority', countsTowardAfk: true },
-  early: { timer: 'early', countsTowardAfk: false },
+  early: { timer: 'priority', countsTowardAfk: false },
   main: { timer: 'priority', countsTowardAfk: true },
 };
 
-/** The local game's timings (match/local/WillowDriver.ts, "Timing"), plus the online-only limits. */
-export const DEFAULT_TIMERS: Readonly<GameConfig['timers']> = {
+/** The clocks of a game against Willow. An online game names its own (`state.cfg`, from the limits of the database's rules). */
+export const WILLOW_TIMERS: Readonly<GameConfig['timers']> = {
   priority: 30_000,
   blocks: 30_000,
-  early: 10_000,
   pregame: 60_000,
 };
-export const DEFAULT_AFK_LIMIT = 3;
-export const DEFAULT_ABANDON_MS = 90_000;
-/** Online only: how long a player may keep the turn without handing it over (CONTRACT.md §6.8). */
-export const DEFAULT_WINDOW_MS = 180_000;
-/** The same window as the players see it: less the rules' 15 s of grace. */
-export const DEFAULT_WINDOW_SHOWN_MS = 165_000;
+/** How long replenish and draw, in which nobody decides anything, stay on the screen against Willow before they go on by themselves. Online the turn passes through them in one move. */
+export const EARLY_AUTO_MS = 1_000;
 
-/** The defaults every game has, whatever its config names. */
-function baseConfig(online: boolean): GameConfig {
-  return {
-    afkLimit: online ? DEFAULT_AFK_LIMIT : 0,
-    strictWasp: online,
-    timers: { ...DEFAULT_TIMERS },
-    abandonMs: DEFAULT_ABANDON_MS,
-  };
-}
-
-/**
- * The rules configuration a new game should carry. Online games forfeit after
- * `afkLimit` consecutive timeouts, enforce Wasp's payment and limit how long a
- * player keeps the turn; local Willow games keep master's behaviour (no AFK
- * forfeit, the bot's free Wasp, no turn window).
- */
-export function defaultGameConfig(online: boolean): GameConfig {
-  const base = baseConfig(online);
-  return online ? { ...base, windowMs: DEFAULT_WINDOW_MS, windowShownMs: DEFAULT_WINDOW_SHOWN_MS } : base;
-}
-
-const isDuration = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
-
-/**
- * The state's config, with any missing field filled from the defaults, except the
- * turn window: a game whose config names none has none (see `turnWindow`).
- */
-export function gameConfig(state: GameState, online: boolean): GameConfig {
-  const base = baseConfig(online);
-  const cfg = state.cfg;
-  if (!cfg || typeof cfg !== 'object') return base;
-  const timers = { ...base.timers };
-  if (cfg.timers && typeof cfg.timers === 'object') {
-    for (const name of Object.keys(timers) as TimerName[]) {
-      const ms = cfg.timers[name];
-      if (isDuration(ms)) timers[name] = ms;
-    }
-  }
-  return {
-    afkLimit: typeof cfg.afkLimit === 'number' && Number.isFinite(cfg.afkLimit) ? cfg.afkLimit : base.afkLimit,
-    strictWasp: typeof cfg.strictWasp === 'boolean' ? cfg.strictWasp : base.strictWasp,
-    timers,
-    abandonMs: typeof cfg.abandonMs === 'number' && Number.isFinite(cfg.abandonMs) ? cfg.abandonMs : base.abandonMs,
-    ...(isDuration(cfg.windowMs) && isDuration(cfg.windowShownMs)
-      ? { windowMs: cfg.windowMs, windowShownMs: cfg.windowShownMs }
-      : {}),
-  };
+/** What a game goes by: its config. A game against Willow has none: no limit on timeouts, no turn window. */
+export function gameConfig(state: GameState): Pick<GameConfig, 'afkLimit' | 'timers' | 'windowMs' | 'windowShownMs'> {
+  return state.cfg ?? { afkLimit: 0, timers: WILLOW_TIMERS };
 }
 
 /** The two lengths of the turn window. */
@@ -130,7 +82,7 @@ export interface TurnWindow {
  */
 export function turnWindow(state: GameState, online: boolean): TurnWindow | null {
   if (!online) return null;
-  const { windowMs, windowShownMs } = gameConfig(state, online);
+  const { windowMs, windowShownMs } = gameConfig(state);
   return windowMs === undefined || windowShownMs === undefined ? null : { ms: windowMs, shownMs: windowShownMs };
 }
 
@@ -145,14 +97,15 @@ export function isStarted(state: GameState): boolean {
 }
 
 /**
- * The player who owes a forced discard, if any. The discard family removes
- * `pendingDiscard` once the last card is discarded, so only a positive count
- * owed by one of the players counts.
+ * The choice of a card that a player owes before they may do anything else: one of their hand to
+ * discard (an Ancient and two landscapes were given up for three cards), or one of the opponent's
+ * hand to recycle (Cavern of the See). Only one that names a player counts.
  */
-export function discardOwedBy(state: GameState): Uid | null {
-  const owed = state.pendingDiscard;
-  if (!owed || !(owed.n > 0)) return null;
-  return owed.uid === state.player1 || owed.uid === state.player2 ? owed.uid : null;
+export function owedChoice(state: GameState): { kind: 'discard' | 'recycle'; uid: Uid } | null {
+  const { pendingDiscard, pendingRecycle } = state;
+  const owed = pendingDiscard && pendingDiscard.n > 0 ? { kind: 'discard', uid: pendingDiscard.uid } as const
+    : pendingRecycle ? { kind: 'recycle', uid: pendingRecycle.uid } as const : null;
+  return owed && (owed.uid === state.player1 || owed.uid === state.player2) ? owed : null;
 }
 
 /**
@@ -167,7 +120,7 @@ export function finalBlowStriker(state: GameState): Uid | null {
 /**
  * Who the game is waiting on. Null once the game is over or aborted.
  *
- * Precedence: pregame, then a pending discard, then an open final-blow window on
+ * Precedence: pregame, then a choice that is owed, then an open final-blow window on
  * an empty stack (its striker decides), then the stack (it must resolve before
  * anything else; with a window open it names the priority holder too), then the
  * damage choice, the blocks step, the pre-damage window, a non-turn player holding
@@ -182,8 +135,8 @@ export function getPending(state: GameState): Pending | null {
     );
     return actors.length > 0 ? { kind: 'pregame', actors } : null;
   }
-  const owing = discardOwedBy(state);
-  if (owing) return { kind: 'discard', actors: [owing] };
+  const owed = owedChoice(state);
+  if (owed) return { kind: owed.kind, actors: [owed.uid] };
   const striker = finalBlowStriker(state);
   if (striker && (state.stack?.length ?? 0) === 0) return { kind: 'finalBlow', actors: [striker] };
   if ((state.stack?.length ?? 0) > 0) return { kind: 'stack', actors: [state.priorityPlayer] };
@@ -200,8 +153,8 @@ export function getPending(state: GameState): Pending | null {
 }
 
 /** How long a wait of this kind lasts under the state's config. */
-export function timerFor(state: GameState, kind: PendingKind, online: boolean): number {
-  return gameConfig(state, online).timers[PENDING_RULES[kind].timer];
+export function timerFor(state: GameState, kind: PendingKind): number {
+  return gameConfig(state).timers[PENDING_RULES[kind].timer];
 }
 
 /**
@@ -222,7 +175,7 @@ export function computeDeadline(state: GameState, ctx: Pick<ApplyCtx, 'now' | 'o
   if (!pending) return null;
   const { kind } = pending;
   const actors = [...pending.actors];
-  const turnEnd = ctx.now + timerFor(state, kind, ctx.online);
+  const turnEnd = ctx.now + timerFor(state, kind);
   const window = kind === 'pregame' ? null : turnWindow(state, ctx.online);
   if (!window) return { actors, kind, at: turnEnd };
   const running = runningWindow(state.deadline, actors[0]);
@@ -256,7 +209,7 @@ export function timedOut(state: GameState): GameState {
 export function endsByWindow(state: GameState, online: boolean): boolean {
   const d = state.deadline;
   if (!online || !d || typeof d.since !== 'number') return false;
-  return d.at < d.since + timerFor(state, d.kind, online);
+  return d.at < d.since + timerFor(state, d.kind);
 }
 
 /**

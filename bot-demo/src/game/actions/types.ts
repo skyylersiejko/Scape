@@ -1,6 +1,5 @@
-// Phase 0 action vocabulary and reducer plumbing (design D3 §2.3 and §2.5).
-// FROZEN during Wave 1: change only through the main session. The `contract`
-// agent documents these names in docs/multiplayer/CONTRACT.md.
+// The moves of the game, and what the reducer gives a move's handler. Their names and shapes
+// stand in docs/multiplayer/CONTRACT.md: an online match is a list of them.
 import type { GameState } from '../../types';
 import type { GameEvent } from '../events';
 
@@ -10,7 +9,7 @@ export type AncientId = string;
 // 'opponent', a player uid or a card id; parseAction validates the pattern.
 export type Target = 'opponent' | Uid | CardId;
 // Wasp's alternate cost.
-export type WaspPay = { k: 'discard'; cardId: CardId } | { k: 'extraLandscape' };
+export type WaspPay = { k: 'discard'; cardId: CardId } | { k: 'extraLandscape' } | { k: 'sacrificeLandscape' };
 
 export type GameAction =
   | { t: 'selectAncient'; defId: AncientId }
@@ -24,10 +23,13 @@ export type GameAction =
   | { t: 'finishBlocks' }
   | { t: 'chooseDamageMode'; mode: 'additive' | 'multiplicative' }
   | { t: 'useAncient'; target?: Target }
-  | { t: 'sacrificeAncient' }
+  | { t: 'recycle'; cardId: CardId } // Cavern of the See: the card of the opponent's hand
+  | { t: 'exileCancel'; cardId: CardId } // a Cancel of the hand for a new Ancient
   | { t: 'sacrificeLandscape'; cardId: CardId }
+  | { t: 'discardThree'; cardIds: [CardId, CardId, CardId] } // for a new one
   | { t: 'ritualAdd'; cardId: CardId }
   | { t: 'ritualRemove'; cardId: CardId }
+  | { t: 'ritualDraw' } // the two of one name in the ritual zone for a card
   | { t: 'resolveRitualTarget'; target: Target }
   | { t: 'cancelRitualTarget' }
   | { t: 'cultivate'; yardBeingId: CardId; sacrificeIds: CardId[] }
@@ -44,14 +46,14 @@ export type GameAction =
 export type ActionType = GameAction['t'];
 export type ActionOf<T extends ActionType> = Extract<GameAction, { t: T }>;
 
-// Everything an action may depend on besides state and actor. Must be
-// reproducible from the match log so replays give the same result.
+/** What a move may depend on besides the state and who makes it. A replay gives the same. */
 export interface ApplyCtx {
-  // Milliseconds. Online: the server-offset clock (the action's `at`).
-  // Local: the screen's clock. The engine never reads Date.now itself.
+  /** Milliseconds. Online the move's own time, by the server's clock; against Willow the screen's clock. */
   now: number;
-  // Online-only rules (ownership checks, blocks continue after the stack,
-  // strict Wasp payment). Local Willow games pass false.
+  /**
+   * An online match: only the player it waits for moves, an absent one can be claimed against, and
+   * one who lets their time run out again and again has lost. What the moves do is the same.
+   */
   online: boolean;
 }
 
@@ -59,31 +61,40 @@ export type ApplyResult =
   | { ok: true; state: GameState; events: GameEvent[] }
   | { ok: false; reason: string };
 
-// A family handler runs the per-action gate and the engine operation
-// (D3 §2.5 steps 3 and 4). Pure: never throws, never mutates its input.
 export type HandlerResult = GameState | { illegal: string };
+export const illegal = (reason: string): { illegal: string } => ({ illegal: reason });
+
+/** Makes another move, as its player's own: what happens for a player whose time ran out. */
+export type Dispatch = (state: GameState, actor: Uid, action: GameAction) => HandlerResult;
+
+/**
+ * Decides whether a move is allowed, says why not, and makes it with the engine. The reducer has
+ * asked before: the move has its shape (parse.ts), the actor is a player, and the game goes on.
+ * Pure: never throws, never changes its input.
+ */
 export type ActionHandler<T extends ActionType> = (
   state: GameState,
   actor: Uid,
   action: ActionOf<T>,
   ctx: ApplyCtx,
+  dispatch: Dispatch,
 ) => HandlerResult;
 export type HandlerTable = { [K in ActionType]?: ActionHandler<K> };
 
-// Which family file registers which actions. One owner per family.
+/** Which file registers which moves. */
 export const ACTION_FAMILIES = {
   turn: ['advancePhase', 'endTurn', 'claimTimeout', 'claimAbandon'],
   priority: ['passPriority'],
   combat: ['declareAttackers', 'declareBlockers', 'finishBlocks', 'chooseDamageMode'],
   plays: ['playCard'],
-  ancients: ['selectAncient', 'reselectAncient', 'useAncient'],
-  rituals: ['ritualAdd', 'ritualRemove', 'resolveRitualTarget', 'cancelRitualTarget'],
+  ancients: ['selectAncient', 'reselectAncient', 'useAncient', 'recycle', 'exileCancel'],
+  rituals: ['ritualAdd', 'ritualRemove', 'ritualDraw', 'resolveRitualTarget', 'cancelRitualTarget'],
   abilities: ['cultivate', 'study', 'evolve', 'nourish', 'lastBreath'],
-  sacrifice: ['sacrificeAncient', 'sacrificeLandscape', 'sacAncientAndLandscapes'],
-  discard: ['discard'],
+  sacrifice: ['sacrificeLandscape', 'sacAncientAndLandscapes'],
+  discard: ['discard', 'discardThree'],
   concede: ['concede'],
 } as const satisfies Record<string, readonly ActionType[]>;
 
-// Compile-time check: every action type appears in ACTION_FAMILIES.
+/** The compiler checks with it that every move stands in ACTION_FAMILIES. */
 type ListedAction = (typeof ACTION_FAMILIES)[keyof typeof ACTION_FAMILIES][number];
 export const ALL_ACTIONS_LISTED: [Exclude<ActionType, ListedAction>] extends [never] ? true : never = true;

@@ -80,11 +80,11 @@ const bump = (r: Record<string, number>, k: string, n = 1): void => { r[k] = (r[
 export function describeSpec(spec: GameSpec): string {
   const pol = `${spec.policy[spec.a]} vs ${spec.policy[spec.b]}`;
   const who = (uid: string) => (uid === spec.a ? 'a' : 'b');
-  if (spec.mode === 'local') return `local, ${pol}${spec.keeper ? `, ${who(spec.keeper)} keeps its blows` : ''}`;
   return [
-    `online, ${spec.limits} limits, ${pol}`,
+    spec.mode === 'local' ? `local, ${pol}` : `online, ${spec.limits} limits, ${pol}`,
     spec.staller ? `${who(spec.staller)} stalls` : '',
     spec.keeper ? `${who(spec.keeper)} keeps its blows` : '',
+    spec.careful ? 'both keep a landscape' : '',
     spec.idle ? `${who(spec.idle.who)} ${spec.idle.kind} from step ${spec.idle.fromStep}` : '',
   ].filter(Boolean).join(', ');
 }

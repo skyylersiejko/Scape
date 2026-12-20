@@ -2,9 +2,9 @@
 // "Achievement unlocked" (ui/AchievementNotice.ts): what it says and for how long, several at once,
 // and what it keeps to itself.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { memoryStore } from '../../src/match/online/storage';
 import { Achievements } from '../../src/net/achievements';
 import { ANCIENT_IDS } from '../../src/net/contract';
+import { memoryStore } from '../../src/net/store';
 import { GATHER_MS, NOTICE_MS, mountAchievementNotice } from '../../src/ui/AchievementNotice';
 
 let achievements: Achievements;

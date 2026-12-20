@@ -11,7 +11,7 @@ import {
 import { eventsOf, rebuild } from './replay.ts';
 
 /**
- * Scenario 1 of the online suite (Phase 0, `e2e`): a whole online match to a natural end,
+ * Scenario 1 of the online suite: a whole online match to a natural end,
  * through the UI of two browsers, on the production rules (database.rules.json) and the
  * production limits (maxSeq 3000; each decision inside the 30 s turn window).
  *
@@ -20,10 +20,10 @@ import { eventsOf, rebuild } from './replay.ts';
  * from that side's screen only, until the engine names a winner: no concede, timeout or
  * abandon. At the start of the third turn the player to act reloads, resumes from the log
  * and plays on. Then: one Victory and one Defeat; the result final with why 'game'; the
- * replayed log ends with a natural end reason and every timeout in it is an early step's
- * auto-advance (every real decision was made by the players, in time); both locks cleared;
- * "First steps" unlocked in both browsers; both back in the lobby; nothing on the console, and not one write the rules refused. The
- * opponent's guest name shows on both boards, also after the reload.
+ * replayed log ends with a natural end reason and has no timeout in it (every decision was
+ * made by the players, in time); both locks cleared; "First steps" unlocked in both
+ * browsers; both back in the lobby; nothing on the console, and not one write the rules
+ * refused. The opponent's guest name shows on both boards, also after the reload.
  *
  * Runs only against project demo-scape-e2e, which it clears; the open rules are put back
  * afterwards. From bot-demo/:
@@ -33,7 +33,7 @@ import { eventsOf, rebuild } from './replay.ts';
 
 const PROJECT = mpProject('production');
 const ENABLED = suiteEnabled(PROJECT, 'production');
-const NATURAL_ENDS = ['life', 'landscapes', 'imagination', 'finalBlow', 'win'];
+const NATURAL_ENDS = ['life', 'landscapes', 'imagination', 'everyKind', 'deck', 'noLandscapes', 'finalBlow'];
 
 describe.skipIf(!ENABLED)(`online match to a natural end in two browsers (${PROJECT}, production rules)`, () => {
   const ns = new Namespace(PROJECT);
@@ -118,8 +118,7 @@ describe.skipIf(!ENABLED)(`online match to a natural end in two browsers (${PROJ
       expect(over).toHaveLength(1);
       expect(over[0]).toMatchObject({ winner: winner.uid, seq: m.head!.seq });
       expect(NATURAL_ENDS).toContain(over[0].why);
-      const timeouts = eventsOf(replayed, 'timeout');
-      expect(timeouts.filter((t) => t.kind !== 'early'), 'timeouts other than the early auto-advance').toEqual([]);
+      expect(eventsOf(replayed, 'timeout'), 'timeouts').toEqual([]);
       const moves = replayed.moves;
       expect(moves.length).toBeLessThanOrEqual(LIMITS.maxSeq);
       expect(new Set(moves.map((mv) => mv.action.t)).has('concede')).toBe(false);

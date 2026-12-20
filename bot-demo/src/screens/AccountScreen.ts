@@ -1,12 +1,13 @@
 // #/account: a guest makes an account or signs in to one; an account chooses its username, verifies
 // its email and signs out. Everything it does is net/account.ts; this file is only what the player
-// sees. The router (main.ts) loads it when the route opens.
+// sees. It is fetched when its route opens (parts/online.ts).
 //
 // One view at a time, after the account's next step (AccountStep). A view is built once and stays
 // while it applies, so what the player has typed survives everything that happens meanwhile. Signing
 // in and out load the page again.
 
 import '../styles/account.css';
+import '../styles/page.css';
 import type { AppScreen, ShellContext } from '../main';
 import {
   AccountError,
@@ -69,8 +70,8 @@ export class AccountScreen implements AppScreen {
     this.account = account ?? accountOf(ctx);
     this.state = this.account.state;
     this.wanted = this.state.signedOut ? 'sign-in' : 'create';
-    this.root = el('div', { class: 'account-screen', attrs: { id: 'account-screen' } },
-      el('main', { class: 'account-card', attrs: { 'aria-labelledby': 'account-title' } },
+    this.root = el('div', { class: 'page account-screen', attrs: { id: 'account-screen' } },
+      el('main', { class: 'page-card account-card', attrs: { 'aria-labelledby': 'account-title' } },
         this.title,
         this.body,
         el('button', {

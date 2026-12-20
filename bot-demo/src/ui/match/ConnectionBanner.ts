@@ -6,11 +6,12 @@
 // On an iPhone or iPad it also says, once per device, why Scape has to stay open: iOS stops
 // pages in the background, and after abandonMs away the opponent can claim the win.
 import type { OnlineMatchSession } from '../../match/online/session';
-import { browserStore, memoryStore, type KeyValueStore } from '../../match/online/storage';
 import { isRankedMeta } from '../../net/contract';
+import { browserStore, memoryStore, type KeyValueStore } from '../../net/store';
 import type { MatchChromeItem, MountedItem } from '../../screens/match/chrome';
 import '../../styles/match-status.css';
-import { el } from '../dom';
+import { clockText } from '../clockText';
+import { el, say } from '../dom';
 
 /** A shorter gap is not worth a word. */
 export const OFFLINE_AFTER_MS = 1_000;
@@ -170,17 +171,6 @@ export function iosNote(session: Pick<ConnectionSession, 'limits' | 'meta'>): st
   return 'Keep Scape open during a match. iPhones and iPads pause it in the background: '
     + `after about ${clockText(session.limits.abandonMs)} away your opponent can claim the win, `
     + `and if you miss the choice of your Ancient, ${isRankedMeta(session.meta()) ? 'you lose the match' : 'the match ends with no winner'}.`;
-}
-
-/** 90_000 → "1:30". Rounds up, so that a countdown reaches 0:00 only when it is over. */
-export function clockText(ms: number, round: (seconds: number) => number = Math.ceil): string {
-  const seconds = Math.max(0, round(ms / 1000));
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-}
-
-/** Sets a text only when it changes, so that a screen reader does not hear the same words every second. */
-export function say(node: HTMLElement, text: string): void {
-  if (node.textContent !== text) node.textContent = text;
 }
 
 // ── Keys ──────────────────────────────────────────────────────────────────────

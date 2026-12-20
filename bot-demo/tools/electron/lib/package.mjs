@@ -14,13 +14,12 @@ const LSREGISTER = '/System/Library/Frameworks/CoreServices.framework/Frameworks
 const NO_NETWORK = ['/usr/bin/sandbox-exec', '-p', '(version 1)(allow default)(deny network*)'];
 
 /** The project's build settings, pointed at the stage. `build` is package.json's. Pure. */
-export function builderConfig(build, { out, electronDist, electronVersion, root }) {
+export function builderConfig(build, { out, electronDist, electronVersion }) {
   return {
     ...build,
     appId: APP_ID,
     productName: NAME,
     directories: { output: out },
-    extraResources: (build.extraResources ?? []).map((r) => ({ ...r, from: join(root, r.from) })),
     electronDist,
     electronVersion,
     npmRebuild: false,
@@ -39,7 +38,7 @@ export function buildPackage() {
   const electron = join(BOT_DEMO, 'node_modules', 'electron');
   const read = (file) => JSON.parse(readFileSync(file, 'utf8'));
   const config = builderConfig(read(join(BOT_DEMO, 'package.json')).build, {
-    out: OUT, root: BOT_DEMO, electronDist: join(electron, 'dist'), electronVersion: read(join(electron, 'package.json')).version,
+    out: OUT, electronDist: join(electron, 'dist'), electronVersion: read(join(electron, 'package.json')).version,
   });
   const file = join(STAGE, 'electron-builder.json');
   writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);

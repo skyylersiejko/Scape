@@ -14,7 +14,7 @@
  *   E2E_HEADED=1    show the browser window (debugging only)
  */
 
-/** First port of the harness agent's range (5220-5229). */
+/** First port of the harness's range (5220-5229). */
 export const DEFAULT_E2E_PORT = 5220;
 
 export type ServerMode = 'dev' | 'dist';

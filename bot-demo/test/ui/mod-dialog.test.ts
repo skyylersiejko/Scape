@@ -237,7 +237,7 @@ describe('a report', () => {
     type('#mod-report-note', 'x'.repeat(NOTE_MAX_LEN + 1)); // a pasted text can be longer than maxlength
     submit('mod-report-dialog');
     await settle(1_000);
-    expect(seen('#mod-report-dialog-status')).toBe(MOD_TEXT.noteLong);
+    expect(seen('#mod-report-dialog-status')).toBe(MOD_TEXT.noteLong(NOTE_MAX_LEN));
     type('#mod-report-note', '');
     submit('mod-report-dialog');
     await settle(1_000);

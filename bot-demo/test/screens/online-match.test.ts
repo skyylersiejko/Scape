@@ -10,7 +10,6 @@ import { CLAIM_WHYS, LIMITS, SECRET_STORAGE_PREFIX, type ClaimWhy, type Outcome 
 import { onlineLimits } from '../../src/net/limits';
 import { OnlineMatchScreen, connectingText, endedText } from '../../src/screens/OnlineMatchScreen';
 import type { MatchChromeItem } from '../../src/screens/match/chrome';
-import type { User } from '../../src/types';
 import { opponentStatus } from '../../src/ui/match/OpponentStatus';
 import { HOSTILE, MID, fakeContext } from './lobby-fakes';
 
@@ -79,8 +78,8 @@ const fakes = vi.hoisted(() => {
     }
   }
 
-  type AbandonView = { opponentOff: boolean; offSince: number | null; claimAt: number | null; willClaim: boolean };
-  const PRESENT: AbandonView = { opponentOff: false, offSince: null, claimAt: null, willClaim: false };
+  type AbandonView = { opponentOff: boolean; claimAt: number | null; willClaim: boolean };
+  const PRESENT: AbandonView = { opponentOff: false, claimAt: null, willClaim: false };
 
   /** attachResilience's result: the test sets the abandon view and it notifies. */
   class FakeResilience {
@@ -111,7 +110,6 @@ const fakes = vi.hoisted(() => {
     readonly element = document.createElement('div');
     destroyed = 0;
     constructor(
-      readonly user: unknown,
       readonly onNav: (screen: string) => void,
       readonly opts: { controller: unknown; opponentName?: string },
     ) {
@@ -159,16 +157,15 @@ vi.mock('../../src/match/online/resilience', () => ({
     return resilience;
   },
 }));
-vi.mock('../../src/screens/BotGameScreen', () => ({ BotGameScreen: fakes.FakeGame }));
+vi.mock('../../src/screens/GameScreen', () => ({ GameScreen: fakes.FakeGame }));
 
-const USER = { uid: 'guest_1', username: 'Player' } as User;
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 let screen: OnlineMatchScreen | null = null;
 
 function open(mid = MID, items: readonly MatchChromeItem[] = []) {
   const context = fakeContext();
-  screen = new OnlineMatchScreen(context.ctx, mid, USER, items);
+  screen = new OnlineMatchScreen(context.ctx, mid, items);
   document.body.replaceChildren(screen.getElement());
   return { ...context, screen, session: fakes.state.sessions.at(-1)! };
 }
@@ -222,7 +219,7 @@ describe('OnlineMatchScreen', () => {
 
   it('the card backs: the opponent gets the one they may see, the board has the player\'s own and the opponent\'s', async () => {
     const context = fakeContext();
-    screen = new OnlineMatchScreen(context.ctx, MID, USER, [], { skin: '13463', shownSkin: null });
+    screen = new OnlineMatchScreen(context.ctx, MID, [], { skin: '13463', shownSkin: null });
     const session = fakes.state.sessions.at(-1)!;
     expect(session.options).toMatchObject({ skin: null });
     session.opponent = { uid: 'opp1', name: 'Guest-2042' };
@@ -233,7 +230,7 @@ describe('OnlineMatchScreen', () => {
     await flush();
     expect(fakes.state.games[0].opts).toMatchObject({ cardBacks: { mine: '13463', theirs: '2cbe6' } });
     screen.destroy();
-    screen = new OnlineMatchScreen(context.ctx, MID, USER, [], { skin: '13469', shownSkin: '13469' });
+    screen = new OnlineMatchScreen(context.ctx, MID, [], { skin: '13469', shownSkin: '13469' });
     expect(fakes.state.sessions.at(-1)!.options).toMatchObject({ skin: '13469' });
   });
 
@@ -254,7 +251,6 @@ describe('OnlineMatchScreen', () => {
 
     expect(fakes.state.games).toHaveLength(1);
     const game = fakes.state.games[0];
-    expect(game.user).toBe(USER);
     expect(game.opts).toEqual({ controller, opponentName: 'Guest-2042', cardBacks: { mine: null, theirs: null } });
     expect($('#fake-game')).not.toBeNull();
     expect($('#match-message')).toBeNull();
@@ -291,7 +287,7 @@ describe('OnlineMatchScreen', () => {
     const banner = $('#match-opponent-away')!;
     expect(banner.hidden).toBe(true);
 
-    const away = { opponentOff: true, offSince: fakes.NOW - 1000, claimAt: fakes.NOW + 30_000, willClaim: true };
+    const away = { opponentOff: true, claimAt: fakes.NOW + 30_000, willClaim: true };
     resilience.set(away);
     expect(banner.hidden).toBe(false);
     expect(banner.textContent).toBe('Guest-2042 left the match. You win in 30s unless they come back. Your turn clock still runs.');

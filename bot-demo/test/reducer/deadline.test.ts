@@ -1,15 +1,11 @@
-// getPending, computeDeadline, the default config and when the reducer
+// getPending, computeDeadline, the config they go by, and when the reducer
 // recomputes the deadline.
 import { describe, expect, it } from 'vitest';
 import type { GameConfig, GameState } from '../../src/types';
-import {
-  computeDeadline, deadlineMatches, defaultGameConfig, gameConfig, getPending, PENDING_RULES,
-} from '../../src/game/pending';
-import { claimTimeoutVia } from '../../src/game/actions/turn';
-import type { GameAction } from '../../src/game/actions/types';
+import { WILLOW_TIMERS, computeDeadline, deadlineMatches, gameConfig, getPending, PENDING_RULES } from '../../src/game/pending';
 import { applyAction } from '../../src/game/reducer';
 import {
-  P1, P2, STRANGER, T0, accepted, baseState, cid, combatState, fakeReducer, local, online, pregameState, rejected, run, turnState,
+  ONLINE_CFG, P1, P2, STRANGER, T0, accepted, baseState, cid, combatState, local, online, pregameState, rejected, run, turnState,
   withStack,
 } from './fixtures';
 
@@ -33,7 +29,7 @@ describe('getPending', () => {
     ['end', turnState(P1, P1, { phase: 'end' }), { kind: 'main', actors: [P1] }],
     ['a finished game', turnState(P1, P1, { winner: P1 }), null],
     ['an aborted game', turnState(P1, P1, { aborted: { why: 'desync' } }), null],
-    // A final-blow window (zero-WP plan R3): its striker decides while the stack is empty.
+    // A final-blow window: its striker decides while the stack is empty.
     ['a final-blow window on the opponent\'s turn', turnState(P1, P2, { finalBlow: { uid: P2, both: false } }),
       { kind: 'finalBlow', actors: [P2] }],
     ['a final-blow window while the other player holds priority', turnState(P1, P1, { finalBlow: { uid: P2, both: true } }),
@@ -60,31 +56,21 @@ describe('getPending', () => {
     expect(getPending(state)).toEqual(expected);
   });
 
-  it('a started game whose Ancient was sacrificed is not pregame again', () => {
+  it('a started game whose Ancient was used is not pregame again', () => {
     const s = turnState(P1);
     expect(getPending({ ...s, p1State: { ...s.p1State, ancient: null } })).toEqual({ kind: 'main', actors: [P1] });
   });
 });
 
 describe('config', () => {
-  it('defaults: today\'s timings, AFK, strict Wasp and the turn window online only', () => {
-    const timers = { priority: 30_000, blocks: 30_000, early: 10_000, pregame: 60_000 };
-    expect(defaultGameConfig(true)).toEqual({
-      afkLimit: 3, strictWasp: true, timers, abandonMs: 90_000, windowMs: 180_000, windowShownMs: 165_000,
-    });
-    expect(defaultGameConfig(false)).toEqual({ afkLimit: 0, strictWasp: false, timers, abandonMs: 90_000 });
-  });
-
-  it('fills fields missing from the state\'s config', () => {
-    const partial = { afkLimit: 5, timers: { priority: 1_234 } } as unknown as GameConfig;
-    expect(gameConfig(baseState({ cfg: partial }), true)).toEqual({
-      afkLimit: 5, strictWasp: true, timers: { priority: 1_234, blocks: 30_000, early: 10_000, pregame: 60_000 }, abandonMs: 90_000,
-    });
+  it('is what the state names; a game against Willow names none and has no limit on timeouts', () => {
+    expect(gameConfig(baseState({ cfg: ONLINE_CFG }))).toBe(ONLINE_CFG);
+    expect(gameConfig(baseState())).toEqual({ afkLimit: 0, timers: WILLOW_TIMERS });
   });
 
   it('every pending kind has a timer and an AFK rule', () => {
     expect(Object.keys(PENDING_RULES).sort()).toEqual(
-      ['blocks', 'damageChoice', 'discard', 'early', 'finalBlow', 'main', 'predamage', 'pregame', 'respond', 'stack'],
+      ['blocks', 'damageChoice', 'discard', 'early', 'finalBlow', 'main', 'predamage', 'pregame', 'recycle', 'respond', 'stack'],
     );
     expect(Object.entries(PENDING_RULES).filter(([, r]) => !r.countsTowardAfk).map(([k]) => k).sort())
       .toEqual(['early', 'pregame']);
@@ -92,13 +78,12 @@ describe('config', () => {
 });
 
 describe('computeDeadline', () => {
-  const cfg: GameConfig = {
-    afkLimit: 3, strictWasp: true, abandonMs: 90_000, timers: { priority: 5_000, blocks: 7_000, early: 1_000, pregame: 2_000 },
-  };
+  const cfg: GameConfig = { afkLimit: 3, timers: { priority: 5_000, blocks: 7_000, pregame: 2_000 } };
   it.each([
     ['main', turnState(P1, P1, { cfg }), 5_000],
     ['blocks', { ...combatState(P1, 'blocks', P2), cfg }, 7_000],
-    ['early', turnState(P1, P1, { phase: 'draw', cfg }), 1_000],
+    ['early', turnState(P1, P1, { phase: 'draw', cfg }), 5_000],
+    ['recycle', turnState(P1, P1, { pendingRecycle: { uid: P1 }, cfg }), 5_000],
     ['pregame', pregameState({ cfg }), 2_000],
     ['main, no config', turnState(P1), 30_000],
   ] as const)('%s uses its timer', (_name, state, ms) => {
@@ -129,46 +114,40 @@ describe('computeDeadline', () => {
 describe('the reducer recomputes the deadline', () => {
   it('when the pending actor changes', () => {
     const s = timed(combatState(P1, 'pre-damage'));
-    const next = accepted(run(fakeReducer, s, P1, { t: 'passPriority' }, online(T0 + 100)));
+    const next = accepted(run(applyAction, s, P1, { t: 'passPriority' }, online(T0 + 100)));
     expect(next.deadline).toEqual({ actors: [P2], kind: 'predamage', at: T0 + 100 + 30_000 });
   });
 
   it('when the pending actor acts, even if the wait stays the same', () => {
     const s = timed(turnState(P1));
-    const next = accepted(run(fakeReducer, s, P1, { t: 'sacrificeLandscape', cardId: cid(P1, 'l1') }, online(T0 + 100)));
+    const next = accepted(run(applyAction, s, P1, { t: 'sacrificeLandscape', cardId: cid(P1, 'l1') }, online(T0 + 100)));
     expect(next.deadline).toEqual({ actors: [P1], kind: 'main', at: T0 + 100 + 30_000 });
   });
 
   it('not when the other player acts and the wait stays the same (locally; online only the pending player acts)', () => {
     const s = timed(turnState(P1));
-    const next = accepted(run(fakeReducer, s, P2, { t: 'sacrificeLandscape', cardId: cid(P2, 'l1') }, local(T0 + 100)));
+    const next = accepted(run(applyAction, s, P2, { t: 'sacrificeLandscape', cardId: cid(P2, 'l1') }, local(T0 + 100)));
     expect(next.deadline).toBe(s.deadline);
-    expect(rejected(run(fakeReducer, s, P2, { t: 'sacrificeLandscape', cardId: cid(P2, 'l1') }, online(T0 + 100))))
+    expect(rejected(run(applyAction, s, P2, { t: 'sacrificeLandscape', cardId: cid(P2, 'l1') }, online(T0 + 100))))
       .toBe('it is not your turn');
   });
 
   it('when the state had no deadline yet', () => {
-    const next = accepted(run(fakeReducer, turnState(P1), P2, { t: 'sacrificeLandscape', cardId: cid(P2, 'l1') }, local(T0)));
+    const next = accepted(run(applyAction, turnState(P1), P2, { t: 'sacrificeLandscape', cardId: cid(P2, 'l1') }, local(T0)));
     expect(next.deadline).toEqual({ actors: [P1], kind: 'main', at: T0 + 30_000 });
   });
 
   it('to null when the game ends', () => {
-    const next = accepted(run(fakeReducer, timed(turnState(P1)), P2, { t: 'concede' }, online()));
+    const next = accepted(run(applyAction, timed(turnState(P1)), P2, { t: 'concede' }, online()));
     expect(next.deadline).toBeNull();
   });
 });
 
 describe('a claimed timeout in a final-blow window', () => {
-  it('applies passPriority for the striker, its decline, and counts toward AFK', () => {
+  it('is the striker\'s decline, and counts toward AFK', () => {
     const s = timed(turnState(P1, P1, { finalBlow: { uid: P2, both: false } }));
-    const seen: Array<[string, GameAction]> = [];
-    const claim = claimTimeoutVia((state, actor, action) => {
-      seen.push([actor, action]);
-      return { ...state, log: [...state.log, 'default applied'] };
-    });
-    const out = claim(s, P1, { t: 'claimTimeout' }, online(s.deadline!.at));
-    expect(seen).toEqual([[P2, { t: 'passPriority' }]]);
-    expect((out as GameState).timeouts).toEqual({ [P2]: 1 });
+    const next = accepted(run(applyAction, s, P1, { t: 'claimTimeout' }, online(s.deadline!.at)));
+    expect([next.winner, next.finalBlow, next.timeouts]).toEqual([P1, undefined, { [P2]: 1 }]);
   });
 
   it.each([['online', online], ['local', local]] as const)('%s: the timeout event names the finalBlow wait', (_mode, ctx) => {

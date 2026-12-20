@@ -1,13 +1,12 @@
 // Turning a local decision into a move write (CONTRACT.md §6.5) and the two
 // pure functions both peers use to describe a state: who acts next and why the
-// game ended. Owner during Phase 0: `match-core`.
+// game ended.
 import type { GameState } from '../../types';
 import { applyAction } from '../../game/reducer';
 import { getPending } from '../../game/pending';
 import { digest } from '../../game/digest';
 import { encodeAction, parseAction } from '../../game/actions/parse';
 import type { GameAction, Uid } from '../../game/actions/types';
-import type { GameEvent } from '../../game/events';
 import { claimWhyFor, type MatchId, type MoveWrite } from '../../net/contract';
 
 /** Actions anyone may write whatever head.toAct says (the rules check their own windows). */
@@ -40,7 +39,6 @@ export interface PreparedMove {
   readonly action: GameAction;
   /** The state after the local pre-check; the authoritative state comes from the log. */
   readonly next: GameState;
-  readonly events: readonly GameEvent[];
   /** The write for moveUpdate(). */
   readonly write: MoveWrite;
 }
@@ -80,11 +78,10 @@ export function prepareMove(
     mid: at.mid,
     seq: at.seq,
     by: me,
-    t: action.t,
     a: encodeAction(action),
     h: stateDigest(next),
     toAct,
     ...(claim ? { claim } : {}),
   };
-  return { ok: true, action, next, events: applied.events, write };
+  return { ok: true, action, next, write };
 }

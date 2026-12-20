@@ -4,7 +4,7 @@
 // that come just too late. When it passes at all is autopass.ts's business
 // (test/match/online/autopass.test.ts); the item in real browsers: test/e2e/autopass.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { memoryStore, type KeyValueStore } from '../../src/match/online/storage';
+import { memoryStore, type KeyValueStore } from '../../src/net/store';
 import * as chromeItems from '../../src/screens/match/chrome-items';
 import { AUTO_PASS_STORAGE_KEY, LATE_PRESS_MS, autoPassChip, mountAutoPass } from '../../src/ui/match/AutoPassChip';
 import { position } from '../legal/positions';
@@ -120,11 +120,13 @@ describe('the switch', () => {
     }
   });
 
-  it('is never pressed with Space, which is the board\'s key; with Enter it is', () => {
+  it('can be pressed with the keyboard, with Space as with Enter', () => {
     mount();
-    const pressedBy = (code: string) => $('#btn-auto-pass').dispatchEvent(new KeyboardEvent('keyup', { code, bubbles: true, cancelable: true }));
-    expect(pressedBy('Space')).toBe(false); // the browser presses a button on keyup, unless that is prevented
-    expect(pressedBy('Enter')).toBe(true);
+    for (const code of ['Space', 'Enter']) {
+      for (const type of ['keydown', 'keyup']) {
+        expect($('#btn-auto-pass').dispatchEvent(new KeyboardEvent(type, { code, bubbles: true, cancelable: true })), `${type} ${code}`).toBe(true);
+      }
+    }
   });
 
   it('is an item in the corner of the match screen', () => {
@@ -343,7 +345,7 @@ describe('a press that comes just too late', () => {
     const { session } = mount();
     await wait(SENT);
     expect(space()).toBe(false);
-    session.setHead(headOf(nothing, 8, Date.now())); // the match moved on by itself
+    session.tip(answer, 8, headOf(answer, 8, Date.now())); // the match moved on by itself
     await wait(LATENCY);
     expect(session.landed).toEqual([]);
     expect(space()).toBe(true);

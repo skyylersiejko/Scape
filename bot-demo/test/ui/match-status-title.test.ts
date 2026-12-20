@@ -24,7 +24,8 @@ function mount() {
   return { session, ...shown };
 }
 
-const waitsFor = (session: StatusSession, uid: string) => session.setHead({ ...session.head()!, toAct: uid });
+const waitsFor = (session: StatusSession, uid: string) =>
+  session.tip(session.state()!, session.seq(), { ...session.head()!, toAct: uid });
 
 beforeEach(() => {
   vi.useFakeTimers({ now: T0 });

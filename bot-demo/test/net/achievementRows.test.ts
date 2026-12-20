@@ -3,12 +3,12 @@
 // real rules: achievementRows.emulator.test.ts.
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { memoryStore } from '../../src/match/online/storage';
 import { Achievements } from '../../src/net/achievements';
 import { AccountAchievements, SETTLE_MS, achievementRowsOf } from '../../src/net/achievementRows';
 import { ANCIENT_IDS, GIANT_GAIN, NIGHTS_NEEDED, type AchievementId } from '../../src/net/contract';
 import { cupOf } from '../../src/net/cup';
 import { NO_SKIN, keepSkin, keptSkin } from '../../src/net/skins';
+import { memoryStore } from '../../src/net/store';
 import { FakeWorld } from './account-fakes';
 import { SERVER_TS } from './fakes';
 
@@ -272,11 +272,13 @@ describe('days with a ranked win', () => {
 });
 
 describe('what one ranked win proves', () => {
-  const game = (n: number, over: object = {}, setup: { ancient?: string; last?: { t: string; by: string } } = {}) => ({
+  /** `last`: what the last move was, and the seat it came from. This player has seat b. */
+  const game = (n: number, over: object = {}, setup: { ancient?: string; last?: { t: string; by: 'a' | 'b' } } = {}) => ({
     [`history/me1/${MID(n)}`]: { o: 'bob1', n: 'Bob', w: true, d: 16, r: 1216, why: 'game', at: n, ...over },
+    [`matches/${MID(n)}/meta`]: { a: 'bob1', b: 'me1', mode: 'ranked', v: 3, at: 1 },
     [`matches/${MID(n)}/setup/anc/me1`]: { d: setup.ancient ?? 'misty_isle', at: 1 },
     [`matches/${MID(n)}/result/claim`]: { w: 'me1', why: 'game', by: 'me1', at: 1, seq: 9, h: 'h' },
-    [`matches/${MID(n)}/actions/s000009`]: { n: 9, a: '{}', at: 1, h: 'h', ...(setup.last ?? { t: 'passPriority', by: 'bob1' }) },
+    [`matches/${MID(n)}/actions/s000009`]: { by: setup.last?.by ?? 'a', a: JSON.stringify({ t: setup.last?.t ?? 'passPriority' }), at: 1, h: 'h' },
   });
   const DONE = { first: 1, win1: 1, run3: 1 };
   const applied = (n: number) => ({ 'ratings/me1': rating({ g: n, w: 1, bs: 1, m: MID(n) }) });
@@ -297,13 +299,13 @@ describe('what one ranked win proves', () => {
   });
 
   it('Imagination: begun with it, played to its end, and the last move was its own use of the Ancient', async () => {
-    const field = { ancient: 'field_of_imagination', last: { t: 'useAncient', by: 'me1' } };
+    const field = { ancient: 'field_of_imagination', last: { t: 'useAncient', by: 'b' } } as const;
     const cases: Array<[string, boolean, Record<string, unknown>]> = [
       ['all of it', true, game(1, {}, field)],
       ['another Ancient', false, game(1, {}, { ...field, ancient: 'misty_isle' })],
       ['the opponent gave up', false, game(1, { why: 'concede' }, field)],
-      ["the opponent's move", false, game(1, {}, { ...field, last: { t: 'useAncient', by: 'bob1' } })],
-      ['another move', false, game(1, {}, { ...field, last: { t: 'playCard', by: 'me1' } })],
+      ["the opponent's move", false, game(1, {}, { ...field, last: { t: 'useAncient', by: 'a' } })],
+      ['another move', false, game(1, {}, { ...field, last: { t: 'playCard', by: 'b' } })],
       ['no last move', false, { ...game(1, {}, field), [`matches/${MID(1)}/result/claim/seq`]: null }],
     ];
     const warned = vi.spyOn(console, 'warn');

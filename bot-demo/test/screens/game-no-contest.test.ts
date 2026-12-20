@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// The online game screen (BotGameScreen) when the match ends as no contest
+// The online game screen (GameScreen) when the match ends as no contest
 // (MatchUpdate.noContest; CONTRACT.md §6.6 and §6.7 step 3):
 //  - a no contest that arrives after the ending move (a dispute of the claim
 //    before it is final, or the viewer's own client disputing a false claim)
@@ -24,9 +24,9 @@ import type { OnlineMatchSession } from '../../src/match/online/session';
 import type { SessionPhase, SessionUpdate, SimpleResult, SubmitResult } from '../../src/match/online/types';
 import { OnlineMatchController } from '../../src/match/online/OnlineMatchController';
 import { buildGenesis } from '../../src/match/online/replay';
-import { BotGameScreen } from '../../src/screens/BotGameScreen';
-import { FakeOnlineController, HUMAN, genesis as localGenesis, mount, user } from '../match/local/fakes';
-import { A, B, META, MID, SEED, start } from '../match/online/fixtures';
+import { GameScreen } from '../../src/screens/GameScreen';
+import { FakeOnlineController, HUMAN, genesis as localGenesis, mount } from '../match/local/fakes';
+import { A, B, META, MID, NO_CLAIMS, SEED, start } from '../match/online/fixtures';
 
 /**
  * The parts of OnlineMatchSession the controller reads, driven by hand in the
@@ -83,16 +83,16 @@ class StubSession {
   }
 }
 
-/** The real controller over the stub; `attach` makes it claim the timeouts (as the app's does), so the screen never does. */
+/** The real controller over the stub. */
 function control(session: StubSession): OnlineMatchController {
-  return new OnlineMatchController(session as unknown as OnlineMatchSession, { attach: () => ({ dispose() {} }) });
+  return new OnlineMatchController(session as unknown as OnlineMatchSession, NO_CLAIMS);
 }
 
-let screen: BotGameScreen | null = null;
+let screen: GameScreen | null = null;
 const navs: string[] = [];
 
 function open(ctl: MatchController, opponentName = 'Rival'): HTMLElement {
-  screen = new BotGameScreen(user(ctl.viewerUid), (nav) => navs.push(nav), { controller: ctl, opponentName });
+  screen = new GameScreen((nav) => navs.push(nav), { controller: ctl, opponentName });
   return mount(screen.getElement());
 }
 
@@ -103,8 +103,8 @@ const text = (el: HTMLElement, sel: string) => q(el, sel)?.textContent?.trim() ?
 function shown(el: HTMLElement) {
   return {
     picker: q(el, '.ancient-selection-screen') !== null,
-    win: text(el, '#win-overlay .modal-title'),
-    noContest: text(el, '#no-contest-overlay .modal-title'),
+    win: text(el, '#win-overlay .dialog-title'),
+    noContest: text(el, '#no-contest-overlay .dialog-title'),
     why: text(el, '#no-contest-overlay p'),
     lobbyButtons: el.querySelectorAll('#btn-back-lobby').length,
   };
@@ -153,7 +153,7 @@ afterEach(() => {
 describe('a no contest after the ending move overrides the winner the state shows', () => {
   for (const viewer of [A, B]) {
     it(`fake controller: ${result(viewer)} turns into NO CONTEST, and Return to Lobby works (viewer ${viewer})`, async () => {
-      const ctl = new FakeOnlineController(start().state, viewer, { claimsTimeouts: true });
+      const ctl = new FakeOnlineController(start().state, viewer);
       const el = open(ctl);
       expect(ctl.arrive(B, { t: 'concede' }).ok).toBe(true);
       expect(ctl.state.winner).toBe(A);
@@ -179,8 +179,7 @@ describe('a no contest after the ending move overrides the winner the state show
       const at = Date.now();
       // 'game', because a concede is final at once (FINAL v2) and can't be disputed.
       const claim: ResultClaim = { w: A, why: 'game', by: B, at, seq: 1, h: 'h1' };
-      const presence = { [A]: { on: true, at: at - 10_000 }, [B]: { on: true, at: at - 10_000 } };
-      session.outcome = matchOutcome(META, { claim }, presence, at, TEST_LIMITS);
+      session.outcome = matchOutcome(META, { claim }, at, TEST_LIMITS);
       expect(session.outcome.kind).toBe('claimed');
       session.move(end, events, B, { t: 'concede' });
       await settle();
@@ -188,7 +187,7 @@ describe('a no contest after the ending move overrides the winner the state show
 
       // A dispute before the claim is final (the rules let either player write one until then): no contest.
       const later = Date.now();
-      session.outcome = matchOutcome(META, { claim, dispute: { [B]: { seq: 1, why: 'claim', at: later } } }, presence, later, TEST_LIMITS);
+      session.outcome = matchOutcome(META, { claim, dispute: { [B]: { seq: 1, why: 'claim', at: later } } }, later, TEST_LIMITS);
       expect(session.outcome).toEqual({ kind: 'nocontest', why: 'dispute' });
       session.change();
       await settle();
@@ -231,7 +230,7 @@ describe('a no contest during the Ancient picks closes the picker', () => {
   for (const c of cases) {
     it(`fake controller: ${c.name} (${c.why}): NO CONTEST with Return to Lobby`, async () => {
       const s = c.state();
-      const ctl = new FakeOnlineController(s, A, { claimsTimeouts: true });
+      const ctl = new FakeOnlineController(s, A);
       const el = open(ctl);
       expect(shown(el).picker).toBe(true);
 

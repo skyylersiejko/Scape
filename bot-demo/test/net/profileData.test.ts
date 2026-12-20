@@ -8,7 +8,6 @@ import {
   PROFILES_KEPT,
   PROFILE_GAMES,
   PROFILE_KEEP_MS,
-  PROFILE_READ_MS,
   profileOf,
   profilesOf,
   ratingOf,
@@ -16,6 +15,7 @@ import {
   seenOf,
   type ProfileData,
 } from '../../src/net/profileData';
+import { ANSWER_MS } from '../../src/net/waiting';
 import { productionConfig } from '../../tools/config/lib/config.mjs';
 import { FakeServer, guest, settle, type FakePage } from './chat-fakes';
 
@@ -236,11 +236,11 @@ describe('the page\'s copy', () => {
     expect(await after(profilesOf(page.ctx).load('ann1'))).toMatchObject({ ok: true, data: { uid: 'ann1' } });
   });
 
-  it('a read without an answer fails after PROFILE_READ_MS', async () => {
+  it('a read without an answer fails when it takes too long', async () => {
     seedAnn();
     const page = guest(server, 'me1');
     const load = profilesOf({ client: silent(page, 'presence/ann1'), uid: 'me1' }).load('ann1');
-    await expect(after(load, PROFILE_READ_MS - 100)).rejects.toThrow('still waiting');
+    await expect(after(load, ANSWER_MS - 100)).rejects.toThrow('still waiting');
     expect(await after(load, 200)).toEqual({ ok: false });
   });
 

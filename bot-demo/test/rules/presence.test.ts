@@ -1,9 +1,8 @@
 // presence/{uid}: lobby presence (CONTRACT.md §4.1), including the fb client's
 // exact write sequence (src/net/presence.ts on p0/fb) and its onDisconnect, and the
-// gap between two online writes (review quota Q1).
+// gap between two online writes.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { claimUsernameUpdate } from '../../src/net/contract';
-import { PRESENCE_GAP_MS } from '../../tools/rules/lib/lobby.mjs';
+import { PRESENCE_GAP_MS, claimUsernameUpdate } from '../../src/net/contract';
 import {
   DB_EMU,
   SKEW,
@@ -58,8 +57,7 @@ describe.skipIf(!DB_EMU)('presence/{uid} (lobby presence)', () => {
     });
 
     it('denied: an online write that keeps the old `at` (it would dodge the gap); an offline one may', async () => {
-      // Before review quota Q1 this was allowed, as a known limit: nothing read lobby
-      // presence `at`. The gap reads it now, so an online write has to move it to now.
+      // The gap reads a lobby row's `at`, so an online write has to move it to now.
       const u = uid('p');
       const old = Date.now() - PRESENCE_GAP_MS - SKEW;
       await s.put(row(u), { ...presenceValue(true), st: 'lobby', at: old });
@@ -146,7 +144,7 @@ describe.skipIf(!DB_EMU)('presence/{uid} (lobby presence)', () => {
     });
   });
 
-  describe('the gap between two online writes (review quota Q1)', () => {
+  describe('the gap between two online writes', () => {
     it(`denied: an online write sooner than ${PRESENCE_GAP_MS} ms after the row's \`at\`; allowed: once that has passed`, async () => {
       const u = uid('p');
       const db = s.as(u).ref(row(u));

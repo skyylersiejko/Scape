@@ -2,48 +2,42 @@
 // first, each with what the reporter saw and wrote. From an open report staff mute the reported
 // player, delete the reported lobby message, and close the report as acted on or dismissed.
 //
-// Also the frame of every staff list tab (Mutes and Log use it too): a staff list is a query
-// that the server ends without a word when the role goes (VERDICT-P1 B4), so the tab follows the
-// role through StaffList (net/mod.ts) and closes, with a sentence, when the role no longer allows
-// it. The rules decide what is allowed; the role only chooses what is offered. A list that is read
-// a page at a time (Reports) has "Load older" beside its summary, and until it has been read to
-// its end the summary says how many rows it speaks of: "0 open among the newest 100".
+// Also the frame of every staff list (Mutes, Log and the Top 100 tab's ranked bans use it too): a
+// staff list is a query that the server ends without a word when the role goes (VERDICT-P1 B4), so
+// the tab follows the role through StaffList (net/staff.ts) and closes, with a sentence, when the role
+// no longer allows it. The rules decide what is allowed; the role only chooses what is offered. A
+// list that is read a page at a time (Reports, Log) has "Load older" beside its summary, and until
+// it has been read to its end the summary says how many rows it speaks of: "0 open among the newest
+// 100".
 //
 // Every quote, note and name here was written by a player: text only, names inside <bdi>.
 
 import '../../styles/admin.css';
 import type { Uid } from '../../game/actions/types';
 import type { FirebaseClient } from '../../net/firebase';
-import {
-  REASON_WORDS,
-  REPORTS_LIST,
-  StaffList,
-  closeReport,
-  nameOf,
-  readLobbyMessage,
-  type ListSource,
-  type OlderReading,
-  type Report,
-} from '../../net/mod';
+import { REASON_WORDS, readLobbyMessage, type StaffRole } from '../../net/mod';
 import { timeText } from '../../net/rate';
-import type { ReportKind, ReportResult } from '../../net/social-contract';
+import { SANCTION_FOREVER, type ReportKind, type ReportResult } from '../../net/social-contract';
+import { REPORTS_LIST, StaffList, closeReport, nameOf, type ListSource, type OlderReading, type Report } from '../../net/staff';
 import type { MountedItem } from '../../screens/match/chrome';
 import { closeDialogs, openDeleteDialog, openMuteDialog } from '../../ui/ReportDialog';
 import { el, type Child } from '../../ui/dom';
 import { showNotice } from '../../ui/friend-actions';
-import { displayText } from '../../ui/sanitize';
-import type { AdminTab, AdminTabContext, StaffRole } from '../registry';
+import { EMPTY_TEXT, displayText } from '../../ui/sanitize';
+import { controlsOff, runAct } from '../acts';
+import type { AdminTab, AdminTabContext } from '../registry';
 
 /** The sentences that every staff list tab shares. */
 export const TAB_TEXT = {
   gone: 'This tab is for staff, and your staff role has been taken away.',
-  goneAdmin: 'This tab is for admins, and your admin role has been taken away.',
   loading: 'Loading…',
   failed: "The list couldn't be read. Try again.",
   retry: 'Try again',
   noName: 'a player without a name',
   older: 'Load older',
   olderFailed: "Couldn't load older ones. Try again",
+  since: ', since ',
+  reason: 'Reason: ',
 } as const;
 
 /** The words of a list's "Load older" button: empty when there is nothing to load. */
@@ -107,9 +101,34 @@ export function rowButton(label: string, act: string, run: () => void, kind?: 'b
 /** A stored text as staff read it: a quote, as text, in its own direction. */
 export const quoteNode = (text: string): HTMLElement => el('blockquote', { class: 'mod-quote', attrs: { dir: 'auto' } }, displayText(text));
 
-/** "12:30", or "18 Dec, 12:30" on another day, in a <time>. */
+/**
+ * A sanction's stored reason as it may be shown: through displayText(), as every stored text (SOCIAL.md
+ * §6.5), since the rules take any string there. '' when there is none, or nothing left to see in it.
+ */
+export function shownReason(why: string | null): string {
+  const shown = why === null ? EMPTY_TEXT : displayText(why).trim();
+  return shown === EMPTY_TEXT ? '' : shown;
+}
+
+/** A time as timeText() writes it, in a <time>. */
 export const timeNode = (ms: number, now: number): HTMLElement =>
   el('time', { class: 'mod-time', attrs: { datetime: new Date(ms).toISOString() } }, timeText(ms, now));
+
+/** What a mute or a ranked ban says in its row: `until` as given, since when and why. One from the console may have neither. */
+export function sanctionLines(until: string, { at, why }: { readonly at: number | null; readonly why: string | null }, now: number): Child[] {
+  const reason = shownReason(why);
+  return [
+    el('p', { class: 'mod-row-head' }, until, at !== null && [TAB_TEXT.since, timeNode(at, now)]),
+    reason !== '' && el('p', { class: 'mod-note', attrs: { dir: 'auto' } }, TAB_TEXT.reason, reason),
+  ];
+}
+
+/** For ListTab.visible(): the mutes or bans that still run, and when the first of them ends. */
+export function runningOf<T>(rows: readonly T[], endOf: (row: T) => number, now: number): { readonly rows: readonly T[]; readonly againInMs: number | null } {
+  const running = rows.filter((row) => endOf(row) > now);
+  const next = Math.min(...running.map(endOf).filter((end) => end < SANCTION_FOREVER));
+  return { rows: running, againInMs: Number.isFinite(next) ? next - now + 1 : null };
+}
 
 export interface ListTab<T> {
   /** The tab's section, its title and parts: `${id}-title`, `${id}-status`, `${id}-list`, `btn-${id}-retry`. */
@@ -219,36 +238,31 @@ function drawReport(ctx: AdminTabContext, report: Report, role: StaffRole): HTML
   if (report.mid !== null) evidence.push(el('p', { class: 'mod-dim' }, REPORTS_TEXT.match, report.mid));
   if (report.note !== null) evidence.push(el('p', { class: 'mod-note', attrs: { dir: 'auto' } }, REPORTS_TEXT.note, displayText(report.note)));
 
-  const buttons: HTMLButtonElement[] = [];
-  const act = (run: () => Promise<void>) => () => {
-    for (const button of buttons) button.disabled = true;
+  const buttons = el('div', { class: 'mod-row-buttons' });
+  const button = (label: string, act: string, run: () => Promise<void>, kind?: 'btn-danger') => buttons.append(rowButton(label, act, () => {
     status.textContent = '';
-    void run().finally(() => {
-      for (const button of buttons) button.disabled = false;
-    });
-  };
+    void run();
+  }, kind));
   if (report.done === null) {
-    if (report.tgt !== ctx.uid) {
-      buttons.push(rowButton(REPORTS_TEXT.mute, 'mute', act(async () => {
-        const { k, s, tgt } = report;
+    const { k, s, q, tgt } = report;
+    if (tgt !== ctx.uid) {
+      button(REPORTS_TEXT.mute, 'mute', () => controlsOff(buttons, async () => {
         const badge = k === 'lobby' && s !== null
           ? async () => { const stored = await readLobbyMessage(ctx.client, s); return stored?.by === tgt && stored.st === true; }
           : false;
         await openMuteDialog(ctx, { uid: tgt, name: await dialogName(ctx.client, tgt) }, { role, badge });
-      }), 'btn-danger'));
+      }), 'btn-danger');
     }
-    if (report.k === 'lobby' && report.s !== null && report.q !== null) {
-      const { s, q, tgt } = report;
-      buttons.push(rowButton(REPORTS_TEXT.delete, 'delete', act(async () => {
+    if (k === 'lobby' && s !== null && q !== null) {
+      button(REPORTS_TEXT.delete, 'delete', () => controlsOff(buttons, async () => {
         await openDeleteDialog(ctx, { s, by: tgt, name: await dialogName(ctx.client, tgt), text: q });
-      }), 'btn-danger'));
+      }), 'btn-danger');
     }
     for (const r of ['acted', 'dismissed'] as const) {
-      buttons.push(rowButton(r === 'acted' ? REPORTS_TEXT.acted : REPORTS_TEXT.dismissed, r, act(async () => {
-        const result = await closeReport(ctx, report, r);
-        if (result.ok) showNotice(result.text);
-        else status.textContent = result.text; // the list redraws the row once it is closed
-      })));
+      button(REPORTS_TEXT[r], r, async () => {
+        const result = await runAct(buttons, status, () => closeReport(ctx, report, r));
+        if (result.ok) showNotice(result.text); // the list has drawn the row anew by now, as closed
+      });
     }
   }
 
@@ -262,7 +276,7 @@ function drawReport(ctx: AdminTabContext, report: Report, role: StaffRole): HTML
     evidence,
     report.tgt === ctx.uid && el('p', { class: 'mod-dim' }, REPORTS_TEXT.aboutYou),
     report.done && el('p', { class: 'mod-closed' }, REPORTS_TEXT.closedBy(report.done.r), playerNode(ctx.client, report.done.by), ', ', timeNode(report.done.at, now)),
-    buttons.length > 0 && el('div', { class: 'mod-row-buttons' }, buttons),
+    report.done === null && buttons,
     status);
 }
 

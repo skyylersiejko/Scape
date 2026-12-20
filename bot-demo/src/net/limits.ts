@@ -22,7 +22,7 @@ import { LIMITS, TEST_LIMITS, type Limits } from './contract';
  *   replay the game and dispute it inside this window;
  * - windowMs 15 s, shown 12 s (TEST_LIMITS: 9 s and 8 s): three turnMs, less the
  *   same grace.
- * Everything else is TEST_LIMITS: turnShownMs, earlyMs, afkLimit, abandonMs, …
+ * Everything else is TEST_LIMITS: turnShownMs, afkLimit, abandonMs, …
  */
 export const E2E_LIMITS: Limits = Object.freeze({
   ...TEST_LIMITS,

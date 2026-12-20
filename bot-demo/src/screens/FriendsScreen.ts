@@ -3,23 +3,23 @@
 // and the thread with one friend: beside the lists, and on a phone instead of them.
 //
 // Here every friend's presence row is read on its own (FriendStatuses `rows`), and each request
-// this device has sent is followed until it is answered or taken back (freq/{to}/{me}). The router
-// (main.ts) loads this file on demand and needs only the class and its constructor.
+// this device has sent is followed until it is answered or taken back (freq/{to}/{me}). This file is
+// fetched when its route opens (parts/online.ts).
 
 import '../styles/friends.css';
 import type { Uid } from '../game/actions/types';
 import type { AppScreen, ShellContext } from '../main';
-import type { KeyValueStore } from '../match/online/storage';
 import { accountOf } from '../net/account';
 import { DmHeads } from '../net/dm';
 import { FriendStatuses, friendsOf, statusText, type Friend, type FriendRequest, type PageFriends } from '../net/friends';
 import { timeText } from '../net/rate';
 import { requestPath, type Rings } from '../net/social-contract';
-import { setText } from '../ui/chat-parts';
+import type { KeyValueStore } from '../net/store';
 import { mountDmThread, type MountedThread } from '../ui/DmThread';
-import { el } from '../ui/dom';
+import { el, setText } from '../ui/dom';
 import { blockAsking, removeAsking, showNotice } from '../ui/friend-actions';
-import { addForm, fillFriendRow, friendRow, gateParts, requestRow, searching, sortByActivity, syncList } from '../ui/FriendsPanel';
+import { addForm, fillFriendRow, friendRow, requestRow, sortByActivity, summaryText, syncList } from '../ui/FriendsPanel';
+import { gateLine } from '../ui/gate';
 import { displayText } from '../ui/sanitize';
 
 export interface FriendsScreenOptions {
@@ -45,7 +45,7 @@ export class FriendsScreen implements AppScreen {
   private readonly summary = el('p', { class: 'friends-screen-summary', attrs: { id: 'friends-screen-summary' } });
   private readonly reading = el('p', { class: 'friends-reading', attrs: { id: 'friends-screen-status', role: 'status' } });
   private readonly retry = el('button', { attrs: { id: 'btn-friends-screen-retry', type: 'button' } }, 'Try again');
-  private readonly gate: ReturnType<typeof gateParts>;
+  private readonly gate: ReturnType<typeof gateLine>;
   private readonly add: ReturnType<typeof addForm>;
   private readonly optOut = el('input', { attrs: { id: 'friends-fr-off', type: 'checkbox' } });
   private readonly optOutLine: HTMLElement;
@@ -67,7 +67,7 @@ export class FriendsScreen implements AppScreen {
     this.cleanups.push(() => this.statuses.dispose(), () => this.heads.dispose());
 
     this.retry.addEventListener('click', () => this.friends.retry());
-    this.gate = gateParts(ctx, 'friends-screen', () => this.friends.view.missing?.route ?? null);
+    this.gate = gateLine(ctx, 'friends-screen');
     this.add = addForm('friends-add', this.friends);
     this.cleanups.push(() => this.add.dispose());
     this.optOut.addEventListener('change', () => void this.setOptOut(this.optOut.checked));
@@ -129,7 +129,7 @@ export class FriendsScreen implements AppScreen {
     const open = view.reading === 'open';
     setText(this.reading, view.reading === 'failed' ? "Your friends couldn't be loaded" : view.reading === 'loading' ? 'Loading your friends…' : null);
     this.retry.hidden = view.reading !== 'failed';
-    this.gate.show(view.missing?.what === 'loading' ? null : view.missing, searching(ctx));
+    this.gate.show(view.missing);
     const hasName = accountOf(ctx).state.username !== null;
     this.optOutLine.hidden = !open || !hasName;
     this.add.el.hidden = view.missing !== null;
@@ -146,7 +146,7 @@ export class FriendsScreen implements AppScreen {
       (row, request) => setText(row.querySelector<HTMLElement>('.friends-when')!, `Sent ${timeText(request.at, now)}`));
     this.followSent(open ? view.sent : []);
 
-    const rows = open ? sortByActivity(view.friends, (uid) => statuses.statusOf(uid)) : [];
+    const rows = open ? sortByActivity(view.friends, statuses) : [];
     this.list.el.hidden = rows.length === 0;
     setText(this.list.heading, `Friends (${rows.length})`);
     syncList(this.list.list, rows, ({ uid }) => uid, (friend) => friendRow(friend, () => this.openThread(friend), [
@@ -169,14 +169,7 @@ export class FriendsScreen implements AppScreen {
       setText(row.querySelector<HTMLElement>('.friends-when')!, `Blocked ${timeText(player.at, now)}`);
     });
 
-    const unread = heads.total();
-    const online = rows.filter(({ uid }) => { const { activity } = statuses.statusOf(uid); return activity !== null && activity !== 'offline'; }).length;
-    const parts = [
-      rows.length > 0 && `${online} of ${rows.length} online`,
-      view.incoming.length > 0 && (view.incoming.length === 1 ? '1 request' : `${view.incoming.length} requests`),
-      unread > 0 && `${unread > 99 ? '99+' : unread} unread`,
-    ].filter((part): part is string => typeof part === 'string');
-    setText(this.summary, parts.length > 0 ? parts.join(' · ') : null);
+    setText(this.summary, summaryText((online) => `${online} of ${rows.length} online`, rows, statuses, view.incoming.length, heads.total()));
     this.thread?.update();
   }
 

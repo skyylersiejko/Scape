@@ -4,7 +4,7 @@
 // nothing else of the device; the button says what is in it.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEBUG_STORAGE_PREFIX, SECRET_STORAGE_PREFIX, type Outcome } from '../../src/net/contract';
-import { memoryStore } from '../../src/match/online/storage';
+import { memoryStore } from '../../src/net/store';
 import * as chromeItems from '../../src/screens/match/chrome-items';
 import type { MountedItem } from '../../src/screens/match/chrome';
 import { EXPORT_TEXT, debugFileName, debugLogText, exportDebugLog, mountExportDebugLog } from '../../src/ui/match/ExportDebugLog';

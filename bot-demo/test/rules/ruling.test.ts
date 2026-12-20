@@ -2,6 +2,7 @@
 // the open disputes it settles and the rating change that follows. The last test plays
 // the whole way with the builders, from the usernames to the ruling.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { ActionType } from '../../src/game/actions/types';
 import {
   RULING_NOTE_MAX_LEN,
   activePath,
@@ -480,10 +481,10 @@ describe.skipIf(!DB_EMU)('rulings', () => {
       for (const p of [a, b]) await must(p, 'reveal', { [revealPath(g.mid, p.uid)]: { s: hex64(`r${p.uid}`), at: TS } });
       await must(a, 'the first pick', pickUpdate(g.mid, a.uid, ANC_A, TS));
       await must(b, 'the second pick and the start', { ...pickUpdate(g.mid, b.uid, ANC_B, TS), ...startUpdate(g.mid, b.uid, a.uid, dig('start'), TS) });
-      const move = async (p: Rated, t: MoveWrite['t'], toAct: string, claim?: MoveWrite['claim']) => {
+      const move = async (p: Rated, t: ActionType, toAct: string, claim?: MoveWrite['claim']) => {
         const head = await read(p, headPath(g.mid));
         const seq = head.seq + 1;
-        await must(p, `move ${seq}`, moveUpdate({ mid: g.mid, seq, by: p.uid, t, a: payload(t), h: dig(`s${seq}`), toAct, claim }, TS, { meta: g.meta, head }));
+        await must(p, `move ${seq}`, moveUpdate({ mid: g.mid, seq, by: p.uid, a: payload(t), h: dig(`s${seq}`), toAct, claim }, TS, { meta: g.meta, head }));
       };
       await move(a, 'advancePhase', a.uid);
       await move(a, 'passPriority', b.uid);

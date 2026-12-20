@@ -5,6 +5,7 @@
 // Pure: the raw value in, checked items out. A malformed slot is an empty one.
 
 import { NEWS_PLACES, NEWS_SLOTS, NEWS_TEXT_MAX, NEWS_TITLE_MAX, type NewsPlace, type NewsSlot } from './contract';
+import { field, isNumber } from './rows';
 
 /** One piece of news, shown from `from` until `end` (server time). Title and text are plain text. */
 export interface NewsItem {
@@ -28,18 +29,13 @@ export const NEWS_GO: Readonly<Record<NewsPlace, string>> = {
   friends: 'See your friends',
 };
 
-const field = (row: object, key: string): unknown => (Object.hasOwn(row, key) ? (row as Record<string, unknown>)[key] : undefined);
 const isText = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max;
-const isTime = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
 /** Every slot that holds a well-formed piece, in the order of the slots, whatever its time. */
 export function readNews(raw: unknown): readonly NewsItem[] {
-  if (raw === null || typeof raw !== 'object') return [];
   return NEWS_SLOTS.flatMap((slot) => {
-    const row = field(raw, slot);
-    if (row === null || typeof row !== 'object') return [];
-    const [title, text, go, from, end] = ['t', 'b', 'go', 'from', 'end'].map((key) => field(row, key));
-    if (!isText(title, NEWS_TITLE_MAX) || title.trim() === '' || !isText(text, NEWS_TEXT_MAX) || !isTime(from) || !isTime(end)) return [];
+    const [title, text, go, from, end] = ['t', 'b', 'go', 'from', 'end'].map((key) => field(field(raw, slot), key));
+    if (!isText(title, NEWS_TITLE_MAX) || title.trim() === '' || !isText(text, NEWS_TEXT_MAX) || !isNumber(from) || !isNumber(end)) return [];
     return [{ slot, title, text, go: (NEWS_PLACES as readonly unknown[]).includes(go) ? (go as NewsPlace) : null, from, end }];
   });
 }

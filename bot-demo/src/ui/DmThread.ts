@@ -10,17 +10,16 @@ import type { Uid } from '../game/actions/types';
 import type { ShellContext } from '../main';
 import { accountOf } from '../net/account';
 import { DmThread as Thread, type DmHeads, type DmView } from '../net/dm';
-import type { FirebaseClient } from '../net/firebase';
 import type { PageFriends } from '../net/friends';
-import type { ActResult } from '../net/rate';
 import { dmPair, type Rings } from '../net/social-contract';
 import type { MountedItem } from '../screens/match/chrome';
 import { staffNotice, watchAttention } from './ChatPanel';
 import { dmReportAction } from './ReportDialog';
-import { ChatInput, ChatLog, setText, type LogMessage } from './chat-parts';
-import { el } from './dom';
-import type { MessageAction } from './message-actions';
-import { displayText, sendableText } from './sanitize';
+import { ChatLog, inputWithDraft, type LogMessage } from './chat-parts';
+import { el, setText } from './dom';
+import { gateLine } from './gate';
+import { openActions, type OpenActions } from './message-actions';
+import { displayText } from './sanitize';
 
 // ── What others can do with a message ─────────────────────────────────────────
 
@@ -45,11 +44,7 @@ export interface DmActions {
   /** Unique in DM_ACTIONS, kebab-case. */
   readonly id: string;
   /** Called once for each thread that comes on screen. Disposed with it. */
-  open(ctx: ShellContext): {
-    /** The actions for this message, in the order of their buttons. Called often: answer from what is at hand. */
-    actionsFor(message: DmMessage): readonly MessageAction[];
-    dispose(): void;
-  };
+  open(ctx: ShellContext): OpenActions<DmMessage>;
 }
 
 /** Every feature's actions at a private message, in the order of their buttons. One line each, under its feature's comment. */
@@ -65,9 +60,6 @@ const READING_TEXT: Readonly<Record<DmView['reading'], string | null>> = {
   open: null,
   failed: 'The messages could not be loaded',
 };
-
-/** What was typed to each friend and not sent, so that it is still there when the player comes back. */
-const drafts = new WeakMap<FirebaseClient, Map<Uid, { text: string; box: ChatInput | null }>>();
 
 export interface DmThreadOptions {
   readonly friends: PageFriends;
@@ -103,38 +95,22 @@ export function mountDmThread(ctx: ShellContext, friend: { readonly uid: Uid; re
   const theirName = () => friends.nameOf(friend.uid) ?? friend.name ?? 'Friend';
   const myName = () => account.state.username ?? ctx.presence.name;
 
-  const byFriend = drafts.get(ctx.client) ?? new Map<Uid, { text: string; box: ChatInput | null }>();
-  drafts.set(ctx.client, byFriend);
-  const draft = byFriend.get(friend.uid) ?? { text: '', box: null };
-  byFriend.set(friend.uid, draft);
-
-  const opened = (options.actions ?? DM_ACTIONS).flatMap(({ id, open }) => {
-    const actions = guarded(id, () => open(ctx));
-    return actions ? [{ id, actions }] : [];
-  });
-  const actionsFor = ({ s, by, name, text, at }: LogMessage): MessageAction[] =>
-    opened.flatMap(({ id, actions }) => guarded(id, () => [...actions.actionsFor({ chat: 'dm', lo, hi, s, by, name, text, at })]) ?? []);
-
+  const actions = openActions(options.actions ?? DM_ACTIONS, (feature) => feature.open(ctx));
   const log = new ChatLog<LogMessage>({
     id: 'dm-log',
     label: `Messages with ${displayText(theirName())}`,
     empty: 'No messages yet. Say hello!',
     now: ctx.serverNow,
     onOlder: () => void thread.loadMore(),
-    actionsFor: opened.length > 0 ? actionsFor : undefined,
+    actionsFor: ({ s, by, name, text, at }) => actions.actionsFor({ chat: 'dm', lo, hi, s, by, name, text, at }),
   });
-  const input = new ChatInput({
+  const input = inputWithDraft(ctx.client, `dm ${friend.uid}`, {
     id: 'dm',
     label: `Message to ${displayText(theirName())}`,
     now: ctx.serverNow,
-    send,
+    send: (text) => thread.send(text),
     cancel: () => thread.cancel(),
-    onType: (text) => {
-      if (draft.box === input) draft.text = text;
-    },
   });
-  draft.box = input;
-  input.text = draft.text;
 
   const name = el('bdi', { class: 'dm-name', attrs: { id: 'dm-name' } });
   const status = el('span', { class: 'dm-status', attrs: { id: 'dm-friend-status' } });
@@ -142,32 +118,15 @@ export function mountDmThread(ctx: ShellContext, friend: { readonly uid: Uid; re
   const reading = el('p', { class: 'chatbox-status', attrs: { id: 'dm-status', role: 'status' } });
   const retry = el('button', { attrs: { id: 'btn-dm-retry', type: 'button' }, on: { click: () => thread.retry() } }, 'Try again');
   const paused = el('p', { class: 'chatbox-hint', attrs: { id: 'dm-paused' } }, "Paused while you're away");
-  const gateText = el('p', { class: 'chatbox-gate-text', attrs: { id: 'dm-gate' } });
-  const gateButton = el('button', {
-    attrs: { id: 'btn-dm-gate', type: 'button' },
-    on: {
-      click: () => {
-        const route = thread.view.missing?.route;
-        if (route) ctx.navigate(route);
-      },
-    },
-  });
-  const gate = el('div', { class: 'chatbox-gate' }, gateButton, gateText);
+  const gate = gateLine(ctx, 'dm');
   const root = el('section', { class: 'dm-thread chatbox', attrs: { id: 'dm-thread', 'aria-labelledby': 'dm-name', 'data-uid': friend.uid } },
     el('div', { class: 'dm-bar' }, back, el('div', { class: 'dm-who' }, name, status)),
     staffNotice('dm-notice'),
     el('div', { class: 'chatbox-state' }, reading, retry),
-    log.el, paused, input.el, gate);
+    log.el, paused, input.el, gate.el);
 
   const attention = watchAttention(() => update());
   const looking = () => (options.visible?.() ?? true) && attention.here;
-
-  async function send(text: string): Promise<ActResult> {
-    const result = await thread.send(text);
-    // The player may have gone to another thread and back meanwhile. The box of now doesn't offer it again.
-    if (result.ok && draft.box && sendableText(draft.text) === text) draft.box.text = '';
-    return result;
-  }
 
   function render(): void {
     const view = thread.view;
@@ -188,14 +147,7 @@ export function mountDmThread(ctx: ShellContext, friend: { readonly uid: Uid; re
     const writes = open && (view.missing === null || view.sending !== null);
     input.el.hidden = !writes;
     input.show({ maxLen: view.maxLen, sending: view.sending, connected: ctx.presence.isConnected() });
-    const wanted = writes || view.missing?.what === 'loading' ? null : view.missing;
-    gate.hidden = wanted === null;
-    if (wanted) {
-      const { phase } = ctx.mm.state();
-      const searching = phase === 'joining' || phase === 'searching';
-      setText(gateButton, wanted.route ? wanted.text : null);
-      setText(gateText, !wanted.route ? wanted.text : searching ? 'Going there ends your search' : null);
-    }
+    gate.show(writes ? null : view.missing);
   }
 
   function update(): void {
@@ -214,20 +166,9 @@ export function mountDmThread(ctx: ShellContext, friend: { readonly uid: Uid; re
       off();
       attention.stop();
       thread.dispose();
-      for (const { id, actions } of opened.splice(0)) guarded(id, () => actions.dispose());
+      actions.dispose();
       log.dispose();
       input.dispose();
-      if (draft.box === input) draft.box = null;
     },
   };
-}
-
-/** A feature that throws is logged and left out, and the thread goes on. */
-function guarded<T>(id: string, call: () => T): T | undefined {
-  try {
-    return call();
-  } catch (error) {
-    console.error(`[scape] dm action ${id} failed:`, error);
-    return undefined;
-  }
 }

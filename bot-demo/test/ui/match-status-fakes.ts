@@ -30,7 +30,7 @@ export class StatusSession extends FakeSession {
   }
 
   get outcome() {
-    return outcomeAt(this.metaValue, this.result(), null, this.serverNow(), this.limits);
+    return outcomeAt(this.metaValue, this.result(), this.serverNow(), this.limits);
   }
   /** How this page's last apply of the match ended (rankedActivity().last): 'retry-later' when it gave up for now. */
   lastApply: string | null = null;

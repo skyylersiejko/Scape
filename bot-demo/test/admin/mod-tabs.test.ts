@@ -5,18 +5,21 @@
 // needs is taken away, which the server does not announce. The real rules are in
 // test/net/mod.emulator.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { tabsFor, type AdminTab, type AdminTabContext, type StaffRole } from '../../src/admin/registry';
+import { ACT_TEXT } from '../../src/admin/acts';
+import { fieldTime } from '../../src/admin/dateField';
+import { tabsFor, type AdminTab, type AdminTabContext } from '../../src/admin/registry';
 import * as tabItems from '../../src/admin/tab-items';
 import { LOG_TEXT, logTab } from '../../src/admin/tabs/LogTab';
 import { MUTES_TEXT, mutesTab } from '../../src/admin/tabs/MutesTab';
-import { NEWS_TAB_TEXT, fieldTime, newsTab } from '../../src/admin/tabs/NewsTab';
+import { NEWS_TAB_TEXT, newsTab } from '../../src/admin/tabs/NewsTab';
 import { KIND_WORDS, REPORTS_TEXT, TAB_TEXT, reportsTab } from '../../src/admin/tabs/ReportsTab';
 import { SWITCHES_TEXT, switchesTab } from '../../src/admin/tabs/SwitchesTab';
 import { accountOf } from '../../src/net/account';
 import { utcDay } from '../../src/net/contract';
-import { MOD_TEXT } from '../../src/net/mod';
+import type { StaffRole } from '../../src/net/mod';
 import { timeText } from '../../src/net/rate';
 import { LOBBY_HEAD_SEED, MUTE_MS, SANCTION_FOREVER } from '../../src/net/social-contract';
+import { STAFF_TEXT } from '../../src/net/staff';
 import type { MountedItem } from '../../src/screens/match/chrome';
 import { AdminScreen } from '../../src/screens/AdminScreen';
 import { FakeServer, chatConfig, poster, settle, type FakePage } from '../net/chat-fakes';
@@ -191,7 +194,7 @@ describe('Reports', () => {
     press(rowsOf('mod-reports-list')[2], 'Close: acted on');
     await settle(1_000);
     expect(server.value(`mod/reports/${rid(1)}/done`)).toMatchObject({ by: 'mod1', r: 'acted' });
-    expect(seen('#friends-notice')).toBe(MOD_TEXT.closed('acted'));
+    expect(seen('#friends-notice')).toBe(STAFF_TEXT.closed('acted'));
     expect(rowsOf('mod-reports-list').map((row) => row.dataset.id)).toEqual([rid(4), rid(2), rid(3), rid(1)]);
     expect(seen('.mod-closed', rowsOf('mod-reports-list')[3])).toMatch(/^Closed: acted on, by Mod1 mod1, /);
     expect(seen('#mod-reports-summary')).toBe(REPORTS_TEXT.summary(2, 4));
@@ -273,7 +276,7 @@ describe('when the role is taken away while a tab is open', () => {
     expect($('#mod-switch-chatRead')).not.toBeNull();
     server.put({ 'admins/boss1': null, 'mods/boss1': true });
     await settle(1_000);
-    expect(seen('#mod-switches-status')).toBe(TAB_TEXT.goneAdmin);
+    expect(seen('#admin-gone')).toBe(ACT_TEXT.adminGone);
     expect($('#mod-switch-chatRead')).toBeNull();
   });
 });
@@ -313,6 +316,37 @@ describe('Mutes', () => {
     expect(seen('#mod-mutes-status')).toBe(MUTES_TEXT.empty);
     rows = rowsOf('mod-mutes-list');
     expect(rows).toEqual([]);
+  });
+
+  it('one that the owner wrote in the console, with nothing but its end: it says no reason and no beginning, and can be lifted', async () => {
+    poster(server, 'ann', 'Ann');
+    const end = server.now() + 3_600_000;
+    server.put({ 'mod/s/ann': { mu: end } });
+    await mount(mutesTab, tabCtx(staffPage('mod1'), 'mod'));
+    const [row] = rowsOf('mod-mutes-list');
+    expect(seen('.mod-row-head', row)).toBe(MUTES_TEXT.until(end, server.now()));
+    expect(row.textContent).not.toContain(TAB_TEXT.reason);
+    press(row, 'Lift');
+    await settle();
+    submit('mod-lift-dialog');
+    await settle(1_000);
+    expect(rowsOf('mod-mutes-list')).toEqual([]);
+    expect(server.value('mod/s/ann/mu')).toBe(server.value('mod/s/ann/at'));
+  });
+
+  it('a name that could not be read when the row was drawn is there when a dialog asks for it', async () => {
+    poster(server, 'bob', 'Bob');
+    const page = staffPage('mod1');
+    server.put({ 'mod/s/bob': { mu: server.now() + 3_600_000, why: 'spam', at: server.now(), log: lid(1) } });
+    page.failReads.set('profiles/bob/n', new Error('Client is offline'));
+    await mount(mutesTab, tabCtx(page, 'mod'));
+    const [row] = rowsOf('mod-mutes-list');
+    expect(seen('.mod-name', row)).toBe(TAB_TEXT.noName);
+    expect(console.warn).toHaveBeenCalledOnce();
+    vi.mocked(console.warn).mockClear();
+    press(row, 'Lift');
+    await settle(1_000);
+    expect(seen('#mod-lift-dialog-title')).toBe('Lift the mute of Bob?');
   });
 
   it('a staff member\'s own mute is shown without Change and Lift', async () => {
@@ -361,8 +395,25 @@ describe('Log', () => {
     expect(seen('.mod-row-head', rows[0])).toBe(`${timeText(at(10), server.now())} · Boss1 boss1`);
     expect(document.querySelectorAll('#mod-log-list button')).toHaveLength(0); // read only
     expect(seen('#mod-log-summary')).toBe('10 entries');
+    expect(seen('#btn-mod-log-older')).toBeNull();
     expect(seen('#mod-log .mod-intro')).toBe(LOG_TEXT.intro);
     nothingRan(document.body);
+  });
+
+  it('an act under 200 newer ones is there after Load older, and only then does the summary speak of the whole log', async () => {
+    poster(server, 'bob', 'Bob');
+    const flip = (i: number) => ({ [`mod/log/${lid(i)}`]: { by: 'boss1', act: 'flag', tgt: 'dm', v: i % 2 === 0, at: NOON - 600_000 + i * 1_000 } });
+    server.put({
+      [`mod/log/${lid(0)}`]: { by: 'boss1', act: 'rban', tgt: 'bob', until: SANCTION_FOREVER, why: 'farming', at: NOON - 600_000 },
+      ...Object.assign({}, ...Array.from({ length: 210 }, (_, i) => flip(i + 1))),
+    });
+    await mount(logTab, tabCtx(staffPage('boss1', 'admins'), 'admin'));
+    expect([rowsOf('mod-log-list').length, seen('#mod-log-summary'), seen('#btn-mod-log-older')]).toEqual([200, 'the newest 200 entries', TAB_TEXT.older]);
+    expect(find('#mod-log-list').textContent).not.toContain('Banned');
+    find('#btn-mod-log-older').click();
+    await settle(1_000);
+    expect([rowsOf('mod-log-list').length, seen('#mod-log-summary'), seen('#btn-mod-log-older')]).toEqual([211, '211 entries', null]);
+    expect(rowsOf('mod-log-list').at(-1)!.textContent).toContain('Banned Bob bob from ranked for good.');
   });
 });
 
@@ -403,7 +454,7 @@ describe('News', () => {
     expect(server.value('config/news')).toEqual({ n3: { t: 'Double SP this weekend', b: 'Every ranked game gives twice as much.', go: 'leaderboard', from, end, log } });
     expect(entry).toMatchObject({ by: 'boss1', act: 'news', tgt: 'n3', t: 'Double SP this weekend', end });
     expect(server.asked).toHaveLength(1);
-    expect([note(3), state(3), place(3)[0]]).toEqual([MOD_TEXT.newsSaved, NEWS_TAB_TEXT.shown(timeText(end, server.now())), 'Double SP this weekend']);
+    expect([note(3), state(3), place(3)[0]]).toEqual([STAFF_TEXT.newsSaved, NEWS_TAB_TEXT.shown(timeText(end, server.now())), 'Double SP this weekend']);
 
     find<HTMLSelectElement>('#mod-news-n3-go').value = '';
     await save(3);
@@ -436,7 +487,7 @@ describe('News', () => {
     await settle(1_000);
     const { from, end } = server.value('config/news/n1') as Record<string, number>;
     expect([from, end <= server.now()]).toEqual([end, true]);
-    expect([note(1), state(1), seen('#btn-mod-news-n1-take')]).toEqual([MOD_TEXT.newsTaken, NEWS_TAB_TEXT.over(timeText(end, server.now())), null]);
+    expect([note(1), state(1), seen('#btn-mod-news-n1-take')]).toEqual([STAFF_TEXT.newsTaken, NEWS_TAB_TEXT.over(timeText(end, server.now())), null]);
     expect(place(1).slice(0, 3)).toEqual(['The cup begins', 'Three hours, every ranked game counts.', 'cup']);
   });
 
@@ -457,7 +508,7 @@ describe('News', () => {
     expect(seen('#mod-news-n0-title')).not.toBeNull();
     server.put({ 'admins/boss1': null });
     await settle();
-    expect([seen('#mod-news-status'), seen('#mod-news-n0-title')]).toEqual([TAB_TEXT.goneAdmin, null]);
+    expect([seen('#admin-gone'), seen('#mod-news-n0-title')]).toEqual([ACT_TEXT.adminGone, null]);
   });
 });
 
@@ -484,7 +535,7 @@ describe('Switches', () => {
     expect(server.value('config/flags/chatRead')).toBe('none');
     const entries = Object.values(server.value('mod/log')) as Array<Record<string, unknown>>;
     expect(entries).toEqual([expect.objectContaining({ by: 'boss1', act: 'flag', tgt: 'chatRead', v: 'none' })]);
-    expect(seen('#mod-switches-status')).toBe(MOD_TEXT.flipped);
+    expect(seen('#mod-switches-status')).toBe(STAFF_TEXT.flipped);
     expect(seen('#mod-switch-chatRead .mod-switch-now')).toBe('Now: Nobody');
     expect(find('#btn-mod-switch-chatRead-none').getAttribute('aria-pressed')).toBe('true');
 

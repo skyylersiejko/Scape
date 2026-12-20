@@ -5,15 +5,17 @@
 // The window and strike rules need what the log alone says about the running window
 // (when it began, whether its player has acted in it). game.ts tracks that from the log
 // and checks those rules itself; everything here looks only at the states.
-import type { GameState } from '../../../src/types';
+import type { GameState, PlayerGameState } from '../../../src/types';
 import type { GameAction, Uid } from '../../../src/game/actions/types';
 import type { GameEvent } from '../../../src/game/events';
 import { ANCIENTS, CARD_DEFS } from '../../../src/game/constants';
 import { getPending, deadlineMatches } from '../../../src/game/pending';
 import { finalBlowPlan } from '../../../src/game/finalBlow';
 import { applyAction } from '../../../src/game/reducer';
+import { inPlay } from '../../../src/game/rules';
 import { END_REASONS, claimWhyFor, type Limits } from '../../../src/net/contract';
 import { toActOf } from '../../../src/match/online/moves';
+import { validateGameState } from '../../lib/state';
 import { cardsIn, idNumber, other, show, timerMs } from './model';
 
 export type Found = Array<[id: string, detail: string]>;
@@ -24,17 +26,22 @@ export interface StateCtx {
   readonly limits: Limits | null;
 }
 
-const isLandscape = (defId: string) => CARD_DEFS[defId]?.type === 'landscape';
-const wpOf = (s: GameState, uid: Uid) => (uid === s.player1 ? s.p1State : s.p2State).willPower;
-/** CONTRACT §8's completed wins: ten landscapes on the battlefield, or five uses of Field of Imagination. */
+const playerOf = (s: GameState, uid: Uid): PlayerGameState => (uid === s.player1 ? s.p1State : s.p2State);
+const landscapesInPlay = (ps: PlayerGameState): number => inPlay(ps).filter(c => CARD_DEFS[c.defId]?.type === 'landscape').length;
+const wpOf = (s: GameState, uid: Uid) => playerOf(s, uid).willPower;
+/** CONTRACT §8's completed wins: ten landscapes in play, or five uses of Field of Imagination. */
 const completedBy = (s: GameState): Uid[] => [s.player1, s.player2].filter(uid => {
-  const ps = uid === s.player1 ? s.p1State : s.p2State;
   const uses = uid === s.player1 ? s.p1FieldOfImaginationSacCount : s.p2FieldOfImaginationSacCount;
-  return ps.battlefield.filter(c => isLandscape(c.defId)).length >= 10 || (uses ?? 0) >= 5;
+  return landscapesInPlay(playerOf(s, uid)) >= 10 || (uses ?? 0) >= 5;
 });
+/** Each of the deck's permanents in play and each of its spells in the yard (CONTRACT §8). */
+const hasEveryKind = (ps: PlayerGameState): boolean =>
+  ['landscape', 'insect', 'merfolk', 'pondus', 'cephalodon', 'shroon', 'wasp'].every(d => inPlay(ps).some(c => c.defId === d))
+  && ['ignite', 'cancel', 'grow', 'spike'].every(d => ps.yard.some(c => c.defId === d));
 
 /**
  * What must hold in every state of a game, after any accepted action:
+ * - its shape: every field is what the types say, and more (test/lib/state.ts);
  * - the purity set of test/reducer/purity.test.ts: players, the deadline against who is
  *   pending, the timeout counts, unique card ids;
  * - the stack and limbo name the same cards;
@@ -43,7 +50,8 @@ const completedBy = (s: GameState): Uid[] => [s.player1, s.player2].filter(uid =
  *   at least 1 WP (CONTRACT §8: a player below 1 WP on an empty stack has hit zero, which
  *   opens a window or ends the game);
  * - a finished game names a winner with an end reason that has a claim; online, never
- *   aborted, and while running exactly one player is to act;
+ *   aborted, and while running exactly one player is to act, never in replenish or draw,
+ *   which a turn passes through within one move;
  * - online: the deadline is the earlier of the step's own time and the window's shown
  *   end (CONTRACT §6.8);
  * - the game can always go on: the pending player's own timeout is accepted.
@@ -52,6 +60,9 @@ export function stateFindings(s: GameState, ctx: StateCtx): Found {
   const out: Found = [];
   const players = [s.player1, s.player2];
   const bad = (id: string, detail: string) => out.push([id, detail]);
+
+  const shape = validateGameState(s);
+  if (shape) bad('shape', shape);
 
   if (!players.includes(s.currentTurn)) bad('players', `currentTurn ${s.currentTurn}`);
   if (!players.includes(s.priorityPlayer)) bad('players', `priorityPlayer ${s.priorityPlayer}`);
@@ -99,19 +110,18 @@ export function stateFindings(s: GameState, ctx: StateCtx): Found {
   if (s.winner) {
     if (!(END_REASONS as readonly string[]).includes(s.endReason ?? '') || s.endReason === 'noancient') {
       bad('end', `winner ${s.winner} with endReason ${String(s.endReason)}`);
-    } else if (s.endReason === 'win') {
-      bad('end', 'a winner by none of the engine\'s win conditions (endReason "win")');
     }
     if (claimWhyFor(s.endReason) === null) bad('end', `no claim for endReason ${String(s.endReason)}`);
   }
   if (ctx.online && s.aborted) bad('end', `an online game aborted: ${show(s.aborted)}`);
   if (ctx.online && !s.winner) {
     if (!pending || pending.actors.length !== 1 || toActOf(s) === '') bad('toAct', `online, running, pending ${show(pending)}`);
+    if (s.phase === 'replenish' || s.phase === 'draw') bad('phase', `online, running, and it waits in ${s.phase}`);
   }
 
   if (s.finalBlow) {
     if (!players.includes(s.finalBlow.uid)) bad('finalBlow', `striker ${s.finalBlow.uid}`);
-    if (!s.winner && pending && !['finalBlow', 'stack', 'discard'].includes(pending.kind)) {
+    if (!s.winner && pending && !['finalBlow', 'stack', 'discard', 'recycle'].includes(pending.kind)) {
       bad('finalBlow', `a final-blow window waits on ${pending.kind}`);
     }
   }
@@ -148,10 +158,10 @@ export function stateFindings(s: GameState, ctx: StateCtx): Found {
 
 /** The engine rules that may make a card or take one out of the game, each with its reason. */
 const CREATED_BY: Readonly<Record<string, (a: GameAction, prev: GameState, by: Uid) => boolean>> = {
-  // A fresh Ancient instance: the opening pick, and the new pick after Grow.
+  // A fresh Ancient instance: the opening pick, and the new one after a Grow or for a Cancel.
   ancient: a => a.t === 'selectAncient' || a.t === 'reselectAncient',
   // Nest of Swarm makes two Insects.
-  insect: (a, prev, by) => a.t === 'useAncient' && (by === prev.player1 ? prev.p1State : prev.p2State).ancient?.defId === 'nest_of_swarm',
+  insect: (a, prev, by) => a.t === 'useAncient' && playerOf(prev, by).ancient?.defId === 'nest_of_swarm',
   // Power Summon's Merfolk token and Storm Flyer's token come from a stack ritual: whatever resolves the stack.
   merfolk: () => true,
   flyer_token: () => true,
@@ -165,16 +175,17 @@ const kindOfNew = (defId: string): string =>
  * What must hold from one state to the next for an accepted action:
  * - seq goes up by exactly one;
  * - card conservation: no card id appears or disappears, and none changes its card,
- *   except by an allow-listed rule (CREATED_BY, and the two that remove a card: Evolve
- *   replaces its landscape, a new Ancient after Grow replaces the old one). A new card
- *   always takes a fresh id from the counter;
+ *   except by an allow-listed rule (CREATED_BY, and the three that remove a card: Evolve
+ *   replaces its landscape, a new Ancient replaces the old one, and an Ancient that is
+ *   used is gone). A new card always takes a fresh id from the counter;
  * - a voluntary action resets its actor's strike count, and nobody else's changes
  *   (claims are checked in game.ts);
  * - final blow (CONTRACT §8): a window opens only for a striker who can strike, and it
  *   always ends the game; a player who hits zero and can strike is never denied the
  *   window;
  * - how the game ended agrees with the move and the state: life (the winner has WP),
- *   landscapes, imagination, concede, abandon, afk;
+ *   landscapes, imagination, everyKind, deck, noLandscapes, concede, abandon, afk. And a
+ *   turn that has passed on has ended none of the ways its end can;
  * - the events: a gameOver exactly when the game ends, a timeout per claimed timeout.
  */
 export function stepFindings(prev: GameState, by: Uid, action: GameAction, next: GameState, events: readonly GameEvent[], ctx: StateCtx): Found {
@@ -189,21 +200,22 @@ export function stepFindings(prev: GameState, by: Uid, action: GameAction, next:
   const after = new Map(cardsIn(next).map(c => [c.card.id, c]));
   const mayRemove = new Set<string>();
   if (action.t === 'evolve') mayRemove.add(action.landscapeId);
-  if (action.t === 'reselectAncient') {
-    const old = (by === prev.player1 ? prev.p1State : prev.p2State).ancient;
+  if (action.t === 'reselectAncient' || action.t === 'useAncient') {
+    const old = playerOf(prev, by).ancient;
     if (old) mayRemove.add(old.id);
+    if (action.t === 'useAncient' && playerOf(next, by).ancient) bad('cards', `${old?.defId} was used and is still there`);
   }
   for (const [id, c] of before) {
     const now = after.get(id);
     if (!now) {
       if (!mayRemove.has(id)) bad('cards', `${c.card.defId} ${id} (${c.uid}'s ${c.zone}) left the game on ${action.t}`);
-      else if (action.t === 'evolve' && !(c.zone === 'battlefield' && isLandscape(c.card.defId))) bad('cards', `evolve took ${c.card.defId} ${id} from ${c.zone}`);
+      else if (action.t === 'evolve' && !(c.zone === 'battlefield' && c.card.defId === 'landscape')) bad('cards', `evolve took ${c.card.defId} ${id} from ${c.zone}`);
     } else if (now.card.defId !== c.card.defId) {
       bad('cards', `${id} was ${c.card.defId} and is ${now.card.defId}`);
     }
   }
-  const lo = typeof prev.nextId === 'number' ? prev.nextId : 0;
-  const hi = typeof next.nextId === 'number' ? next.nextId : Infinity;
+  const lo = prev.nextId;
+  const hi = next.nextId;
   for (const [id, c] of after) {
     if (before.has(id)) continue;
     const n = idNumber(id);
@@ -237,6 +249,15 @@ export function stepFindings(prev: GameState, by: Uid, action: GameAction, next:
     if (finalBlowPlan(undecided, loser)) bad('finalBlow', `${loser} lost (${next.endReason}) with a final blow in hand and no window`);
   }
 
+  // A turn that has passed on: its player had cards left to draw, and a landscape in play or never one.
+  const turnPlayer = prev.currentTurn;
+  if (next.currentTurn !== turnPlayer && next.endReason !== 'everyKind') {
+    if (playerOf(prev, turnPlayer).deck.length === 0) bad('end', `the turn of ${turnPlayer} passed on with an empty deck`);
+    const ps = playerOf(next, turnPlayer);
+    if (ps.hadLandscape && landscapesInPlay(ps) === 0) bad('end', `the turn of ${turnPlayer} passed on without a landscape in play`);
+    if (hasEveryKind(playerOf(next, next.currentTurn))) bad('end', `the turn of ${next.currentTurn} began with one of every kind, and the game goes on`);
+  }
+
   // How it ended.
   if (ended) {
     const w = next.winner!;
@@ -248,10 +269,19 @@ export function stepFindings(prev: GameState, by: Uid, action: GameAction, next:
         if (completedBy(next).length > 0) bad('end', `life, though ${completedBy(next).join(' and ')} completed a win`);
         break;
       case 'landscapes': {
-        const n = (w === next.player1 ? next.p1State : next.p2State).battlefield.filter(c => isLandscape(c.defId)).length;
+        const n = landscapesInPlay(playerOf(next, w));
         if (n < 10) bad('end', `landscapes: the winner has ${n}`);
         break;
       }
+      case 'everyKind':
+        if (next.currentTurn !== w || turnPlayer !== loser || !hasEveryKind(playerOf(next, w))) bad('end', `everyKind on ${action.t} for ${w}, in the turn of ${next.currentTurn}`);
+        break;
+      case 'deck':
+        if (turnPlayer !== w || next.currentTurn !== w || playerOf(next, w).deck.length > 0) bad('end', `deck on ${action.t}: the winner ${w} has ${playerOf(next, w).deck.length} cards left, in the turn of ${turnPlayer}`);
+        break;
+      case 'noLandscapes':
+        if (turnPlayer !== loser || next.currentTurn !== loser || landscapesInPlay(playerOf(next, loser)) > 0) bad('end', `noLandscapes on ${action.t}: the loser ${loser} has ${landscapesInPlay(playerOf(next, loser))} in play, in the turn of ${turnPlayer}`);
+        break;
       case 'imagination': {
         const n = w === next.player1 ? next.p1FieldOfImaginationSacCount : next.p2FieldOfImaginationSacCount;
         if (n < 5) bad('end', `imagination: the winner has ${n} uses`);

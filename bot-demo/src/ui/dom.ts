@@ -85,6 +85,24 @@ export function append(parent: Node, children: readonly Child[]): void {
   }
 }
 
+/** Sets a text only when it changes, so that a screen reader does not hear the same words every second. */
+export function say(node: HTMLElement, text: string): void {
+  if (node.textContent !== text) node.textContent = text;
+}
+
+/** The same for a place that shows a text only at times: hidden while there is none. */
+export function setText(node: HTMLElement, text: string | null): void {
+  node.hidden = text === null;
+  if (text !== null) say(node, text);
+}
+
+/** A click on a link to another page of the game: the router takes a plain one; with a modifier key or another button the browser opens the link. */
+export function routeClick(event: MouseEvent, go: () => void): void {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  go();
+}
+
 /** Sets one attribute, refusing names and values that could run script. */
 export function setAttr(node: Element, name: string, value: AttrValue): void {
   if (!ATTR_NAME.test(name)) throw new Error(`el: bad attribute name ${JSON.stringify(name.slice(0, 40))}`);

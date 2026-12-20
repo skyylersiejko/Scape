@@ -12,6 +12,7 @@ import {
   type AchievementRows, type ActionEntry, type MatchHead, type MatchNode, type MatchResult, type MoveWrite, type RankedMeta, type RatingRow,
 } from '../../../src/net/contract.ts';
 import { E2E_LIMITS } from '../../../src/net/limits.ts';
+import { seatOf } from '../../lib/log.ts';
 import { deleteUsers, verifyByMail } from '../../net/account-emulator.ts';
 import { resultsDir } from '../lib/artifacts.ts';
 import { launchChrome } from '../lib/browser.ts';
@@ -109,7 +110,8 @@ describe.skipIf(!suiteEnabled(PROJECT, 'e2e'))(`ranked results in two browsers (
     const mod = (path: string) => JSON.stringify(`${base}${path}`);
     return page.evaluate(`(async () => {
       const ranked = await import(${mod('src/match/online/ranked.ts')});
-      const sessions = await import(${mod('src/match/online/session.ts')});
+      const resolver = await import(${mod('src/match/online/resolver.ts')});
+      const sessions = await import(${mod('src/match/online/openSessions.ts')});
       const limits = await import(${mod('src/net/limits.ts')});
       const time = await import(${mod('src/net/serverTime.ts')});
       const client = await (await import(${mod('src/net/firebase.ts')})).getFirebase();
@@ -123,7 +125,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'e2e'))(`ranked results in two browsers (
    */
   const startResolver = (page: Page) => inPage<Kinded>(page, `
     const me = client.auth.currentUser;
-    const pending = ranked.resolvePending(client, { uid: me.uid, serverNow: time.serverNow, limits: limits.onlineLimits() });
+    const pending = resolver.resolvePending(client, { uid: me.uid, serverNow: time.serverNow, limits: limits.onlineLimits() });
     window.__pending = { resolver: pending, states: [pending.state] };
     pending.subscribe((state) => window.__pending.states.push(state));
     return pending.state;`);
@@ -268,7 +270,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'e2e'))(`ranked results in two browsers (
     const notice = await page.locator('.ach-notice-box').evaluate((box) => {
       const { left, top, right, bottom } = box.getBoundingClientRect();
       return {
-        covers: ['#match-result', '#win-overlay .modal'].filter((selector) => {
+        covers: ['#match-result', '#win-overlay .dialog'].filter((selector) => {
           const other = document.querySelector(selector)!.getBoundingClientRect();
           return left < other.right && other.left < right && top < other.bottom && other.top < bottom;
         }),
@@ -357,7 +359,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'e2e'))(`ranked results in two browsers (
       await enter(carol, 'Carol');
       await enter(dave, 'Dave');
       await seedRatings(carol, dave);
-      const { mid, first: cheater, second: honest } = await rankedMatch(carol, dave);
+      const { mid, meta, first: cheater, second: honest } = await rankedMatch(carol, dave);
 
       // The cheater's own client goes quiet (it would find the forgery too); a modified client
       // writes a card from the honest player's hand, on the head as it is.
@@ -369,7 +371,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'e2e'))(`ranked results in two browsers (
           expect(toActOf(state)).toBe(cheater.uid);
           const action: GameAction = { t: 'playCard', cardId: getPlayerState(state, honest.uid).hand[0].id };
           const move: MoveWrite = {
-            mid, seq: (m.head as MatchHead).seq + 1, by: cheater.uid, t: action.t, a: encodeAction(action), h: stateDigest(state), toAct: cheater.uid,
+            mid, seq: (m.head as MatchHead).seq + 1, by: cheater.uid, a: encodeAction(action), h: stateDigest(state), toAct: cheater.uid,
           };
           try {
             await writeAs(cheater.uid, move, m);
@@ -382,7 +384,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'e2e'))(`ranked results in two browsers (
       };
       const forged = await forge();
       expect(await ns.rest<ActionEntry>(`matches/${mid}/actions/${actionKey(forged.seq)}`), 'the rules took it')
-        .toMatchObject({ by: cheater.uid, t: 'playCard' });
+        .toMatchObject({ by: seatOf(meta.a, cheater.uid), a: forged.a });
 
       await until('the honest player\'s dispute', () => ns.rest(`matches/${mid}/result/dispute/${honest.uid}`), (d) => d !== null, 15_000);
       const m = await ns.match(mid);

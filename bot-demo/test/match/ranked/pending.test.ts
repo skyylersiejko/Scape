@@ -1,10 +1,10 @@
 // resolvePending(): the lock rk/pend/{me} brings a ranked result home, in each state of its
 // match (CONTRACT.md §6.12), over a fake database on a fake clock.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PENDING_CHECK_AFTER_MS, resolvePending, type PendingOptions, type PendingState } from '../../../src/match/online/ranked';
+import { PENDING_CHECK_AFTER_MS, resolvePending, type PendingOptions, type PendingState } from '../../../src/match/online/resolver';
 import { OnlineMatchSession } from '../../../src/match/online/session';
-import { memoryStore } from '../../../src/match/online/storage';
 import { TEST_LIMITS } from '../../../src/net/contract';
+import { memoryStore } from '../../../src/net/store';
 import { fakeDatabase, type FakeDatabase } from './fake-db';
 import { A, B, LIMITS, MID, NOON, concede, seed, won } from './world';
 
@@ -98,6 +98,30 @@ describe('resolvePending()', () => {
     expect(db.read(`matches/${MID}/result/applied`)).toMatchObject({ w: B, db: 19, by: B });
     expect(bob.resolver.state).toEqual({ kind: 'idle' });
     bob.resolver.stop();
+  });
+
+  it("a final claim that the other player applies first (Bob's own concede, a forfeit against him): it waits, and applies only when nothing has come", async () => {
+    for (const claim of [{ w: A, why: 'concede', by: B }, { w: A, why: 'abandon', by: A }] as const) {
+      const until = NOON + LIMITS.disputeWindowMs;
+      for (const comes of [true, false]) {
+        vi.setSystemTime(NOON);
+        const db = fakeDatabase();
+        seed(db, { claim: { ...claim, at: NOON, seq: 9, h: 'abc' } });
+        const bob = bobs(db);
+        await after();
+        expect(bob.resolver.state, claim.why).toEqual({ kind: 'waiting', mid: MID, until });
+        if (comes) {
+          // Alice's page sends it, and both locks go with it.
+          db.write(`matches/${MID}/result/applied`, { w: A, da: 13, db: -13, by: A, at: NOON });
+          db.write('rk/pend', null);
+        }
+        await after(until - NOON + 200);
+        expect(db.read(`matches/${MID}/result/applied`), claim.why).toMatchObject({ w: A, db: -13, by: comes ? A : B });
+        expect(db.sent, `${claim.why}: what Bob sent`).toHaveLength(comes ? 0 : 1);
+        expect(bob.resolver.state, claim.why).toEqual({ kind: 'idle' });
+        bob.resolver.stop();
+      }
+    }
   });
 
   it('our own claim: the opponent\'s ok makes it final at once', async () => {

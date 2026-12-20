@@ -5,7 +5,7 @@
 //   FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9100 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9199 \
 //     nice -n 19 npx vitest run --maxWorkers=4 test/net/matchmaking.emulator.test.ts
 // Rules: open by default. MM_RULES_FILE=<rules JSON built with TEST_LIMITS> loads those rules
-// instead, e.g. the Phase 0 rules: `node tools/rules/build.mjs --print --test > rules.json`.
+// instead: `node tools/rules/build.mjs --print --test > rules.json`.
 // The two race tests run only with rules, because only the rules make a race safe; so do the
 // lobby review's regressions (C1, C6, C7, 3 Dec 2026), whose outcome the rules decide.
 //
@@ -21,7 +21,6 @@
 // concurrent: two initiators fire their pairing update together.
 
 import { readFileSync } from 'node:fs';
-import net from 'node:net';
 import { initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import type { DatabaseReference } from 'firebase/database';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -38,14 +37,10 @@ import { GUEST_NAME_STORAGE_KEY, ensureGuest } from '../../src/net/auth';
 import { startPresence, type PresenceHandle } from '../../src/net/presence';
 import { isServerTimeKnown, serverNow, watchServerTime } from '../../src/net/serverTime';
 import {
-  QUEUE_QUERY_LIMIT,
-  casualJoinUpdate,
-  createMatchmaker,
-  tryPair,
-  type Matchmaker,
-  type MatchmakerOptions,
-  type MatchmakingState,
+  QUEUE_QUERY_LIMIT, casualJoinUpdate, createMatchmaker, type Matchmaker, type MatchmakerOptions, type MatchmakingState,
 } from '../../src/net/matchmaking';
+import { tryPair } from '../../src/net/pairing';
+import { relayTo } from '../lib/relay';
 import { memoryStore } from './fakes';
 
 const DB_HOST = process.env.FIREBASE_DATABASE_EMULATOR_HOST;
@@ -75,32 +70,6 @@ async function until<T>(what: string, read: () => T | Promise<T>, accept: (value
     value = await read();
   }
   return value;
-}
-
-/** A TCP proxy to `target` (host:port) that delays every chunk by `delayMs`, each way, in order. */
-async function delayProxy(target: string, delayMs: number): Promise<{ port: number; close(): void }> {
-  const [host, port] = target.split(':');
-  const sockets = new Set<net.Socket>();
-  const server = net.createServer((down) => {
-    const up = net.connect(Number(port), host);
-    for (const socket of [down, up]) {
-      sockets.add(socket);
-      socket.on('error', () => {});
-      socket.on('close', () => sockets.delete(socket));
-    }
-    down.on('data', (chunk) => setTimeout(() => up.write(chunk), delayMs));
-    up.on('data', (chunk) => setTimeout(() => down.write(chunk), delayMs));
-    down.on('close', () => setTimeout(() => up.destroy(), delayMs));
-    up.on('close', () => setTimeout(() => down.destroy(), delayMs));
-  });
-  await new Promise<void>((resolve) => server.listen(0, host, resolve));
-  return {
-    port: (server.address() as net.AddressInfo).port,
-    close() {
-      for (const socket of sockets) socket.destroy();
-      server.close();
-    },
-  };
 }
 
 function emulatorConfig(): OnlineConfig {
@@ -254,7 +223,7 @@ describe.skipIf(!DB_HOST)(`matchmaking on the emulators (${PROJECT_ID}, ${RULES_
     return meta === undefined ? null : meta.split('/')[1];
   };
 
-  /** A client besides the four, whose database connection goes to `databasePort` (a proxy). */
+  /** A client besides the four, whose database connection goes to `databasePort` (a relay). */
   async function extraPlayer(label: string, databasePort: number): Promise<Player> {
     const via: OnlineConfig = {
       ...config,
@@ -288,7 +257,7 @@ describe.skipIf(!DB_HOST)(`matchmaking on the emulators (${PROJECT_ID}, ${RULES_
     await rest('', 'PATCH', rows); // one owner write, not a burst
   }
 
-  /** A casual join as the client writes it: the entry with its stamp (review quota Q1). */
+  /** A casual join as the client writes it: the entry with its stamp. */
   async function writeEntry(p: Player): Promise<void> {
     const db = p.client.sdk.database;
     await db.update(db.ref(p.client.db), casualJoinUpdate(p.uid, db.serverTimestamp()));
@@ -579,24 +548,29 @@ describe.skipIf(!DB_HOST)(`matchmaking on the emulators (${PROJECT_ID}, ${RULES_
 
   it.skipIf(!RULES_FILE)('C6: a claim on our entry whose lock was cleared at once: the entry is written again, and pairing goes on', async () => {
     const [w, x] = players; // w writes raw, as an attacker could; x is an honest player
-    const proxy = await delayProxy(DB_HOST ?? '', 40);
-    const v = await extraPlayer('V', proxy.port); // 40 ms each way to the server
+    const line = await relayTo(DB_HOST ?? '', 40);
+    const v = await extraPlayer('V', line.port); // 40 ms each way to the server
     try {
       let attempts = 0;
+      let tried = () => {};
+      const firstTry = new Promise<void>((resolve) => (tried = resolve));
       const mv = matchmaker(withUpdateHook(v, (values) => {
-        if (isPairing(values) !== null) attempts += 1;
+        if (isPairing(values) === null) return;
+        attempts += 1;
+        tried();
       }));
       await mv.join();
       await sleep(1_500);
 
-      // W, on one connection with nothing awaited in between: an entry, a pairing with V, a dispute
-      // that clears both locks, and its entry removed. V, older, tries to pair with W's entry, and
-      // its own update's local copy hides W's lock on it while it lasts.
+      // W joins, and V, older, tries to pair with it. While V's update is on its way, W sends on one
+      // connection, with nothing awaited in between: a pairing with V, a dispute that clears both
+      // locks, and its entry removed. The local copy of V's own update hides W's lock on it.
       const db = w.client.sdk.database;
       const root = db.ref(w.client.db);
       const m = db.push(db.ref(w.client.db, 'matches')).key as string;
+      await db.update(root, casualJoinUpdate(w.uid, db.serverTimestamp()));
+      await firstTry;
       const burst = await Promise.allSettled([
-        db.update(root, casualJoinUpdate(w.uid, db.serverTimestamp())),
         db.update(root, pairUpdate(m, w.uid, v.uid, db.serverTimestamp())),
         db.update(root, {
           [`matches/${m}/result/dispute/${w.uid}`]: { seq: 0, why: 'start', at: db.serverTimestamp() },
@@ -605,7 +579,7 @@ describe.skipIf(!DB_HOST)(`matchmaking on the emulators (${PROJECT_ID}, ${RULES_
         }),
         db.remove(db.ref(w.client.db, `mm/q/${w.uid}`)),
       ]);
-      expect(burst.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled', 'fulfilled', 'fulfilled']);
+      expect(burst.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled', 'fulfilled']);
 
       // V's entry carried W's claim with no lock behind it: V deleted it and wrote a new one.
       await until('V\'s entry written again without a claim', () => rest(`mm/q/${v.uid}`), (e) => e !== null && e.claim === undefined, 8_000);
@@ -621,7 +595,7 @@ describe.skipIf(!DB_HOST)(`matchmaking on the emulators (${PROJECT_ID}, ${RULES_
     } finally {
       for (const mm of matchmakers) mm.dispose();
       await dropPlayer(v);
-      proxy.close();
+      line.close();
     }
   });
 

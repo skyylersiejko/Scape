@@ -107,7 +107,7 @@ export const MISSING_MATCH = {
   text: /^\[scape\] online match: you are not a player in this match/,
 };
 
-/** Every online screen that a route opens. Feature agents fill them in; the routes stay. */
+/** Every online screen that a route opens. */
 const ROUTES = [
   ['Account', '#/account'],
   ['Profile', '#/profile'],
@@ -133,7 +133,7 @@ export async function tourOnlineScreens(check, page) {
 }
 
 /**
- * C8: location.reload(), with which signing in and out will end (PLAN §3.8), comes back to the
+ * C8: location.reload(), with which signing in and out end, comes back to the
  * same screen as the same player. Ends in the lobby.
  */
 export async function checkReload(check, page, me) {
@@ -163,7 +163,7 @@ export async function untilOnDisk(check, desktop, me) {
   await until('the player on the disk', async () => onDisk(desktop.profile, me.uid), Boolean, 90_000);
   check.measure('playerOnTheDiskAfterMs', Math.round(performance.now() - me.at));
   check.note('Electron writes what the app stores to the disk after 5 s, later at most once a minute, and always when the app closes normally. After a crash or '
-    + 'a power cut the last minute can be missing: a guest or sign-in that is seconds old, Willow\'s last game. Cure, if wanted: session.flushStorageData() in electron/main.cjs.');
+    + 'a power cut the last minute can be missing: a guest or sign-in that is seconds old. Cure, if wanted: session.flushStorageData() in electron/main.cjs.');
 }
 
 /** C8: the player after a relaunch is the one from before. `how` says what came before it. */

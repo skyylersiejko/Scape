@@ -1,9 +1,9 @@
 // Authorization matrix for the turn, priority and combat actions:
 // actor (turn player / non-turn player / stranger) × who holds priority × situation,
 // local and online. The expected outcome comes from a small oracle written from the
-// D3 §2.5 gate table (online) and master's checks (local), independent of the code,
-// plus CONTRACT.md §8.1 online: only the pending player acts, except claimTimeout and
-// claimAbandon (and concede, which is not in this matrix).
+// rules, independent of the code. It is the same in both, but for an abandon claim,
+// and for CONTRACT.md §8.1: online only the pending player acts, except claimTimeout
+// and claimAbandon (and concede, which is not in this matrix).
 import { describe, expect, it } from 'vitest';
 import type { GameState } from '../../src/types';
 import type { ApplyCtx } from '../../src/game/actions/types';
@@ -45,10 +45,7 @@ function situation(sit: Situation, turn: string, holder: string): GameState {
   return { ...s, deadline: computeDeadline(s, { now: T0, online: true }) };
 }
 
-const hasStack = (sit: Situation) => sit === 'stackPlay1' || sit === 'stackBlocks';
-const isBlocks = (sit: Situation) => sit === 'blocks' || sit === 'stackBlocks';
-
-/** Who the game waits on in each situation (D3 §2.7). */
+/** Who the game waits on in each situation. */
 function pendingRole(sit: Situation, holder: 'T' | 'N'): Role {
   switch (sit) {
     case 'replenish': case 'play1': case 'attackers': return holder === 'T' ? 'T' : 'N'; // early/main vs respond
@@ -64,14 +61,11 @@ interface Case { sit: Situation; role: Role; holder: 'T' | 'N'; mode: Mode }
 const ORACLE: Record<string, { action: (turn: string) => unknown; ok: (c: Case) => boolean }> = {
   advancePhase: {
     action: () => ({ t: 'advancePhase' }),
-    ok: ({ sit, role, holder, mode }) => role === 'T' && (mode === 'local'
-      ? sit !== 'damageChoice' // the engine refuses only a pending damage choice
-      : holder === 'T' && !hasStack(sit) && ['replenish', 'play1', 'attackers'].includes(sit)),
+    ok: ({ sit, role, holder }) => role === 'T' && holder === 'T' && ['replenish', 'play1', 'attackers'].includes(sit),
   },
   endTurn: {
     action: () => ({ t: 'endTurn' }),
-    ok: ({ sit, role, holder, mode }) => role === 'T' && !hasStack(sit)
-      && (mode === 'local' || (holder === 'T' && (sit === 'replenish' || sit === 'play1'))),
+    ok: ({ sit, role, holder }) => role === 'T' && holder === 'T' && ['replenish', 'play1'].includes(sit),
   },
   passPriority: {
     action: () => ({ t: 'passPriority' }),
@@ -80,16 +74,15 @@ const ORACLE: Record<string, { action: (turn: string) => unknown; ok: (c: Case) 
   },
   declareAttackers: {
     action: turn => ({ t: 'declareAttackers', cardIds: [cid(turn, 'mer')], on: true }),
-    ok: ({ sit, role, holder, mode }) => role === 'T' && sit === 'attackers' && (mode === 'local' || holder === 'T'),
+    ok: ({ sit, role, holder }) => role === 'T' && sit === 'attackers' && holder === 'T',
   },
   declareBlockers: {
     action: turn => ({ t: 'declareBlockers', pairs: [[cid(other(turn), 'mer'), cid(turn, 'mer')]] }),
-    ok: ({ sit, role, holder, mode }) => role === 'N' && isBlocks(sit)
-      && (mode === 'local' || (sit === 'blocks' && holder === 'N')),
+    ok: ({ sit, role, holder }) => role === 'N' && sit === 'blocks' && holder === 'N',
   },
   finishBlocks: {
     action: () => ({ t: 'finishBlocks' }),
-    ok: ({ sit, role, mode }) => role !== 'S' && isBlocks(sit) && (mode === 'local' || (role === 'N' && sit === 'blocks')),
+    ok: ({ sit, role }) => role === 'N' && sit === 'blocks',
   },
   chooseDamageMode: {
     action: () => ({ t: 'chooseDamageMode', mode: 'additive' }),
@@ -139,7 +132,7 @@ function check(name: string, mode: Mode, now = T0 + 1): string[] {
 }
 
 describe('authorization matrix', () => {
-  it('registers every action this agent owns', () => {
+  it('finds a handler for every action of the table', () => {
     for (const name of Object.keys(ORACLE)) expect(HANDLERS[name as keyof typeof HANDLERS], name).toBeTypeOf('function');
   });
 

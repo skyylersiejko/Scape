@@ -1,7 +1,8 @@
 // presence.ts setName and setPicture: the row follows the username a guest has just claimed, and the
 // picture the player has just chosen. The rest of the presence handle is covered by presence.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PRESENCE_GAP_MS, PRESENCE_REFUSED_TRIES, ownPresence, startPresence } from '../../src/net/presence';
+import { PRESENCE_GAP_MS } from '../../src/net/contract';
+import { PRESENCE_REFUSED_TRIES, ownPresence, startPresence } from '../../src/net/presence';
 import { SERVER_TS, deferred, fakeDatabase } from './fakes';
 
 const CONNECTED = '.info/connected';

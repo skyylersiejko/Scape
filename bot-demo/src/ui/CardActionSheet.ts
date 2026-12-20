@@ -1,4 +1,4 @@
-// The game screen's card action sheet and its in-app question (p1-mobile; retention §6.5-6.6).
+// The game screen's card action sheet and its in-app question.
 //
 // The sheet: a finger has no right-click, double-click or hover, so touching and holding a card
 // (or tapping one that has no tap action) opens a sheet with what the player may do with that
@@ -6,11 +6,10 @@
 // same code of the game screen as the mouse's way to the same move. The mouse keeps its ways and
 // never opens the sheet.
 //
-// The question: the screen asks before what cannot be undone (conceding, sacrificing the Ancient,
-// Last Breath, leaving a match from the Ancient picker, resetting Willow) in its own dialog instead
-// of the browser's confirm(): confirm() stops every clock of the page while it is open, looks like
-// the browser rather than the game, and some phones' browsers show it badly. With one button it
-// gives news in place of alert(). The start screen shows the same dialog for Willow's model.
+// The question: the screen asks before what cannot be undone (conceding, the last landscape, Last
+// Breath, leaving a match from the Ancient picker) in its own dialog instead of the browser's
+// confirm(): confirm() stops every clock of the page while it is open, looks like the browser
+// rather than the game, and some phones' browsers show it badly.
 //
 // Every render replaces the whole board, so the screen keeps the open sheet and question in its
 // fields and draws them with each render, like its other dialogs; this module builds the markup
@@ -19,31 +18,28 @@ import type { CardInstance } from '../types';
 import type { GameAction } from '../game/actions/types';
 import { CARD_DEFS } from '../game/constants';
 import { esc } from './escape';
+import '../styles/dialogs.css';
 import '../styles/mobile.css';
 
 // ── The question ─────────────────────────────────────────────────────────────────────────────
 
 /** What the screen asks, and what it does on yes. */
 export interface GameQuestion {
-  /** The question: "Sacrifice your Ancient?". */
+  /** The question: "Concede this game?". */
   readonly title: string;
   /** One line under it: what follows from yes. */
   readonly body: string;
-  /** The yes button: what it does ("Sacrifice"). */
+  /** The yes button: what it does ("Concede"). */
   readonly confirm: string;
-  /**
-   * The no button. Default: "Cancel". Null: no such button, for news that asks nothing (a Willow
-   * model that did or did not load); the confirm button ("OK") then only closes it.
-   */
-  readonly cancel?: string | null;
+  /** The no button. Default: "Cancel". */
+  readonly cancel?: string;
   /** Asked on the Ancient picker: the question goes when the board comes. Default: the board's. */
   readonly picker?: boolean;
   /** Yes: runs in the click handler of the confirm button, after the question is closed. */
   readonly onConfirm: () => void;
 }
 
-/** Ids of the question's parts, for the screen's listeners and for tests. */
-export const QUESTION_IDS = {
+const QUESTION_IDS = {
   overlay: 'game-question',
   confirm: 'btn-question-confirm',
   cancel: 'btn-question-cancel',
@@ -53,13 +49,13 @@ export const QUESTION_IDS = {
 export function questionHtml(q: GameQuestion): string {
   return `
     <div class="overlay game-question-overlay" id="${QUESTION_IDS.overlay}">
-      <div class="modal game-question" role="alertdialog" aria-modal="true"
+      <div class="dialog is-message" role="alertdialog" aria-modal="true"
         aria-labelledby="game-question-title" aria-describedby="game-question-body">
-        <div class="modal-title game-question-title" id="game-question-title">${esc(q.title)}</div>
-        <p class="game-question-body" id="game-question-body">${esc(q.body)}</p>
-        <div class="game-question-actions">
-          ${q.cancel === null ? '' : `<button type="button" id="${QUESTION_IDS.cancel}">${esc(q.cancel ?? 'Cancel')}</button>`}
-          <button type="button" id="${QUESTION_IDS.confirm}" class="${q.cancel === null ? 'btn-green' : 'btn-danger'}">${esc(q.confirm)}</button>
+        <div class="dialog-title" id="game-question-title">${esc(q.title)}</div>
+        <div class="dialog-body"><p class="dialog-text" id="game-question-body">${esc(q.body)}</p></div>
+        <div class="dialog-foot">
+          <button type="button" id="${QUESTION_IDS.cancel}">${esc(q.cancel ?? 'Cancel')}</button>
+          <button type="button" id="${QUESTION_IDS.confirm}" class="btn-danger">${esc(q.confirm)}</button>
         </div>
       </div>
     </div>
@@ -69,7 +65,7 @@ export function questionHtml(q: GameQuestion): string {
 /**
  * Wires a drawn question: the confirm button calls `yes`, the cancel button, Escape and a press
  * on the dimmed board around it call `no`. The cancel button takes the focus, so Enter from the
- * keyboard never gives up a game by accident; news without one gives it to its OK.
+ * keyboard never gives up a game by accident.
  */
 export function attachQuestion(root: ParentNode, yes: () => void, no: () => void): void {
   const overlay = root.querySelector<HTMLElement>(`#${QUESTION_IDS.overlay}`);
@@ -84,16 +80,15 @@ export function attachQuestion(root: ParentNode, yes: () => void, no: () => void
     e.preventDefault();
     no();
   });
-  (overlay.querySelector<HTMLElement>(`#${QUESTION_IDS.cancel}`)
-    ?? overlay.querySelector<HTMLElement>(`#${QUESTION_IDS.confirm}`))?.focus();
+  overlay.querySelector<HTMLElement>(`#${QUESTION_IDS.cancel}`)?.focus();
 }
 
 // ── The sheet ────────────────────────────────────────────────────────────────────────────────
 
-/** The sheet's items (retention §6.6), each the same move as the mouse's way to it. */
+/** The sheet's items, each the same move as the mouse's way to it. */
 export type SheetItemId =
-  | 'use-ancient' | 'sacrifice-landscape' | 'ritual-add' | 'ritual-remove'
-  | 'attack' | 'no-attack' | 'sacrifice-ancient' | 'details';
+  | 'use-ancient' | 'exile-cancel' | 'sacrifice-landscape' | 'ritual-add' | 'ritual-draw' | 'ritual-remove'
+  | 'attack' | 'no-attack' | 'discard-three' | 'details';
 
 export interface SheetItem {
   readonly id: SheetItemId;
@@ -101,23 +96,24 @@ export interface SheetItem {
 }
 
 /**
- * The items for one of the player's own cards, from its legal actions (legalActionsForCard) in
- * the order of retention §6.6, then "Card details". Several actions of one kind (Use Ancient
- * at each target) are one item: the item opens the screen's own way to choose, as a double-click
- * does. Legal actions without an item of §6.6 (playing, blocking, discarding, the rituals menu)
- * keep their ways on the board.
+ * The items for one of the player's own cards, from its legal actions (legalActionsForCard),
+ * then "Card details". Several actions of one kind (Use Ancient at each target, the three cards
+ * to discard) are one item: it opens the screen's own way to choose. Legal actions without an
+ * item (playing, blocking, the discard that is owed, the rituals menu) keep their ways on the board.
  */
 export function sheetItems(actions: readonly GameAction[]): SheetItem[] {
   const has = (t: GameAction['t'], on?: boolean) =>
     actions.some(a => a.t === t && (on === undefined || (a.t === 'declareAttackers' && a.on === on)));
   const items: SheetItem[] = [];
   if (has('useAncient')) items.push({ id: 'use-ancient', label: '⭐ Use Ancient' });
+  if (has('exileCancel')) items.push({ id: 'exile-cancel', label: '⭐ Exile it for a new Ancient' });
   if (has('sacrificeLandscape')) items.push({ id: 'sacrifice-landscape', label: '🔥 Sacrifice (+1 WP)' });
   if (has('ritualAdd')) items.push({ id: 'ritual-add', label: '🔮 Add to ritual' });
+  if (has('ritualDraw')) items.push({ id: 'ritual-draw', label: '🃏 Draw a card for both' });
   if (has('ritualRemove')) items.push({ id: 'ritual-remove', label: '↩ Return from ritual' });
   if (has('declareAttackers', true)) items.push({ id: 'attack', label: '⚔ Attack' });
   if (has('declareAttackers', false)) items.push({ id: 'no-attack', label: "✋ Don't attack" });
-  if (has('sacrificeAncient')) items.push({ id: 'sacrifice-ancient', label: '💀 Sacrifice Ancient' });
+  if (has('discardThree')) items.push({ id: 'discard-three', label: '🗑 Discard 3, draw 1' });
   items.push({ id: 'details', label: 'ℹ Card details' });
   return items;
 }
@@ -126,6 +122,8 @@ export function sheetItems(actions: readonly GameAction[]): SheetItem[] {
 export interface SheetView {
   readonly card: CardInstance;
   readonly mine: boolean;
+  /** What it costs its player now. */
+  readonly price: number;
   readonly items: readonly SheetItem[];
   readonly details: boolean;
 }
@@ -137,13 +135,13 @@ export const SHEET_IDS = {
 } as const;
 
 /** The card's kind and numbers in one line: "Being · 3/3 · 🌿2", "Spell · 2 WP". */
-export function cardLine(card: CardInstance): string {
+export function cardLine(card: CardInstance, price: number): string {
   const def = CARD_DEFS[card.defId];
   if (!def) return '';
   const parts: string[] = [];
   if (def.isAncient || def.type === 'ancient') parts.push('Ancient');
-  else if (def.type === 'being') parts.push('Being', `${def.power}/${def.toughness}`, `🌿${def.cost}`);
-  else if (def.type === 'spell') parts.push('Spell', `${def.cost} WP`);
+  else if (def.type === 'being') parts.push('Being', `${def.power}/${def.toughness}`, `🌿${price}`);
+  else if (def.type === 'spell') parts.push('Spell', `${price} WP`);
   else parts.push('Landscape');
   if (def.isFlyer) parts.push('Flyer');
   if (card.exhausted) parts.push('Exhausted');
@@ -175,7 +173,7 @@ export function sheetHtml(view: SheetView): string {
       <div class="card-sheet" role="dialog" aria-modal="true" aria-labelledby="card-sheet-title" tabindex="-1">
         <div class="card-sheet-head">
           <div class="card-sheet-title" id="card-sheet-title">${esc(name)}${view.mine ? '' : ' <span class="card-sheet-whose">(opponent)</span>'}</div>
-          <div class="card-sheet-line">${esc(cardLine(view.card))}</div>
+          <div class="card-sheet-line">${esc(cardLine(view.card, view.price))}</div>
         </div>
         <div class="card-sheet-body">
           ${details}
@@ -222,7 +220,7 @@ export function attachSheet(
 
 // ── The gestures ─────────────────────────────────────────────────────────────────────────────
 
-/** Touch and hold this long to open a card's sheet (retention §6.6). */
+/** Touch and hold this long to open a card's sheet. */
 export const LONG_PRESS_MS = 450;
 /** A finger that moves farther than this is scrolling, not holding. */
 export const LONG_PRESS_SLOP_PX = 10;

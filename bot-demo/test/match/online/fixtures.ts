@@ -2,9 +2,11 @@
 import type { GameState } from '../../../src/types';
 import type { Uid } from '../../../src/game/actions/types';
 import { applyAction } from '../../../src/game/reducer';
-import { TEST_LIMITS, actionKey, type ActionEntry, type MatchHead, type ResultClaim } from '../../../src/net/contract';
+import { TEST_LIMITS, actionKey, headAfter, type ActionEntry, type MatchHead, type ResultClaim } from '../../../src/net/contract';
 import { buildStartState, type StartState } from '../../../src/match/online/replay';
 import { prepareMove, toActOf } from '../../../src/match/online/moves';
+import type { OnlineMatchControllerOptions } from '../../../src/match/online/OnlineMatchController';
+import { seatOf } from '../../lib/log';
 import { chooseAction, seededRandom, type Policy } from './driver';
 
 export const MID = '-MmatchCoreFixture01';
@@ -14,6 +16,9 @@ export const META = { a: A, b: B, at: 1_764_770_000_000 } as const;
 export const SEED = '00112233445566778899aabbccddeeff';
 export const PICK_A = { d: 'misty_isle', at: META.at + 5_000 } as const;
 export const PICK_B = { d: 'nest_of_swarm', at: META.at + 6_000 } as const;
+
+/** A controller on whose side nothing claims a timeout: the test decides what happens. */
+export const NO_CLAIMS: OnlineMatchControllerOptions = { attach: () => ({ dispose: () => {} }) };
 
 export function start(over: { seed?: string; pickA?: { d: string; at: number }; pickB?: { d: string; at: number } } = {}): StartState {
   const s = buildStartState({
@@ -25,11 +30,6 @@ export function start(over: { seed?: string; pickA?: { d: string; at: number }; 
   });
   if (!s.ok) throw new Error(s.reason);
   return s;
-}
-
-/** The counters of the head after `prev`, as moveUpdate() writes them and the server stamps them. `a` is the match's a. */
-export function countedOn(prev: MatchHead, by: Uid, toAct: Uid | '', at: number, a: Uid = A): Pick<MatchHead, 'na' | 'nb' | 'ws'> {
-  return { na: prev.na + (by === a ? 1 : 0), nb: prev.nb + (by === a ? 0 : 1), ws: toAct === prev.toAct ? prev.ws : at };
 }
 
 export interface PlayedLog {
@@ -68,13 +68,13 @@ export function playLog(s0: GameState, moves: number, opts: { seed?: number; pol
     if (!prepared.ok) throw new Error(`fixture: ${prepared.reason}`);
     const at = now + 7; // the server's time differs from the writer's estimate
     const w = prepared.write;
-    actions[actionKey(n)] = { n, by: actor, t: w.t, a: w.a, at, h: w.h };
+    actions[actionKey(n)] = { by: seatOf(A, actor), a: w.a, at, h: w.h };
     const applied = applyAction(state, actor, prepared.action, { now: at, online: true });
     if (!applied.ok) throw new Error(`fixture: replay refused ${applied.reason}`);
     state = applied.state;
     states.push(state);
     digests[n] = w.h;
-    head = { seq: n, by: actor, at, toAct: w.toAct, h: w.h, ...countedOn(head, actor, w.toAct, at) };
+    head = headAfter({ meta: META, head }, w, at);
     if (w.claim) claim = { w: w.claim.w, why: w.claim.why, by: actor, at, seq: n, h: w.h };
     now += 100;
   }

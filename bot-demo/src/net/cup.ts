@@ -21,6 +21,8 @@ import {
   type MatchId,
   type RatingRow,
 } from './contract';
+import { Listeners } from './listeners';
+import { field, numberAt, numbersAt, textAt } from './rows';
 import { serverNow } from './serverTime';
 
 /** What the calendar says at one moment. */
@@ -46,29 +48,22 @@ export function cupsAt(calendar: readonly Cup[], now: number): CupsNow {
   };
 }
 
-const field = (row: unknown, key: string): unknown =>
-  row !== null && typeof row === 'object' && Object.hasOwn(row, key) ? (row as Record<string, unknown>)[key] : undefined;
-const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-
 /** cup/{k}/s/{uid} as it is read; null for anything that is no row of it. */
 export function cupRowOf(raw: unknown): CupRow | null {
-  const n = field(raw, 'n');
-  const numbers = ['p', 'w', 'l', 'g', 'at'].map((key) => field(raw, key));
-  if (typeof n !== 'string' || !numbers.every(isNumber)) return null;
-  const [p, w, l, g, at] = numbers;
-  return { n, p, w, l, g, at };
+  const [n, numbers] = [textAt(raw, 'n'), numbersAt(raw, ['p', 'w', 'l', 'g', 'at'])];
+  return n !== null && numbers ? { n, ...numbers } : null;
 }
 
 function cupTopOf(raw: unknown): CupTop | null {
-  const [u, n, p] = [field(raw, 'u'), field(raw, 'n'), field(raw, 'p')];
-  return typeof u === 'string' && typeof n === 'string' && isNumber(p) ? { u, n, p } : null;
+  const [u, n, p] = [textAt(raw, 'u'), textAt(raw, 'n'), numberAt(raw, 'p')];
+  return u !== null && n !== null && p !== null ? { u, n, p } : null;
 }
 
 /** The player's last ranked game, as the own rating has it. */
 type LastGame = Pick<RatingRow, 'g' | 'st' | 'at'> & { readonly m: MatchId };
 function lastGameOf(raw: unknown): LastGame | null {
-  const [g, st, at, m] = [field(raw, 'g'), field(raw, 'st'), field(raw, 'at'), field(raw, 'm')];
-  return isNumber(g) && isNumber(st) && isNumber(at) && isMatchId(m) ? { g, st, at, m } : null;
+  const [numbers, m] = [numbersAt(raw, ['g', 'st', 'at']), field(raw, 'm')];
+  return numbers && isMatchId(m) ? { ...numbers, m } : null;
 }
 
 /** Hands in a game this often before it gives up: each time another player took the first place in between. */
@@ -103,7 +98,7 @@ function openCup({ client, uid }: Pick<OnlineContext, 'client' | 'uid'>): PageCu
   const { get, onValue, ref, serverTimestamp, update } = client.sdk.database;
   const config = configOf(client);
   const account = accountOf({ client, uid });
-  const listeners = new Set<() => void>();
+  const listeners = new Listeners('the cup');
   const offs: Array<() => void> = [];
   let now = cupsAt([], 0);
   let mine: CupRow | null | undefined;
@@ -118,9 +113,6 @@ function openCup({ client, uid }: Pick<OnlineContext, 'client' | 'uid'>): PageCu
   let again = false;
 
   const warn = (what: string) => (error: unknown) => console.warn(`[scape] cup: ${what}:`, error);
-  const tell = () => {
-    for (const listener of [...listeners]) listener();
-  };
   const one = async (path: string): Promise<unknown> => (await get(ref(client.db, path))).val();
 
   /** The calendar is another one, or a time in it has come. */
@@ -132,7 +124,7 @@ function openCup({ client, uid }: Pick<OnlineContext, 'client' | 'uid'>): PageCu
     if (now.until !== null) timer = setTimeout(look, Math.min(now.until - at, LONGEST_WAIT_MS));
     if (now.begun?.k !== before.begun?.k) followRow();
     if (now.over?.k !== before.over?.k) void readWinner(now.over);
-    tell();
+    listeners.tell();
   }
 
   function followRow(): void {
@@ -143,7 +135,7 @@ function openCup({ client, uid }: Pick<OnlineContext, 'client' | 'uid'>): PageCu
     const path = cupRowPath(now.begun.k, uid);
     offRow = onValue(ref(client.db, path), (snap) => {
       mine = cupRowOf(snap.val());
-      tell();
+      listeners.tell();
       void handIn();
     }, warn(`${path} could not be read`));
   }
@@ -153,7 +145,7 @@ function openCup({ client, uid }: Pick<OnlineContext, 'client' | 'uid'>): PageCu
     if (cup === null) return;
     try {
       winner = cupTopOf(await one(cupTopPath(cup.k)));
-      tell();
+      listeners.tell();
     } catch (error) {
       warn('the last winner could not be read')(error);
     }
@@ -226,10 +218,7 @@ function openCup({ client, uid }: Pick<OnlineContext, 'client' | 'uid'>): PageCu
     get now() { return now; },
     get mine() { return mine; },
     get winner() { return winner; },
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => void listeners.delete(listener);
-    },
+    subscribe: (listener) => listeners.add(listener),
     stop() {
       clearTimeout(timer);
       offRow();

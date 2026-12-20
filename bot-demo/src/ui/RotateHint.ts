@@ -1,11 +1,11 @@
-// The board on a phone (p1-mobile; retention §6.3, §6.5): the hint to turn a phone held upright,
+// The board on a phone: the hint to turn a phone held upright,
 // and the zoom lock of the board routes.
 //
 // Phones play in landscape. A phone held upright (portrait, at most 600 px wide) sees "Turn your
 // phone sideways" over the board, with "Play anyway". The hint never pauses anything: the clocks
-// keep running under it, and it says so. Whether it shows is the stylesheet's (mobile.css), so
-// turning the phone needs no code; "Play anyway" hides it for the rest of the browser tab's
-// session.
+// keep running under it, and it says so. A finished game shows its result without it. Whether it
+// shows is the stylesheet's (mobile.css), so turning the phone needs no code; "Play anyway" hides
+// it for the rest of the browser tab's session.
 //
 // Zoom: index.html lets the player zoom every page (WCAG 1.4.4). The board takes it away while it
 // is on screen, because a pinch fights the long press and the board's own gestures.

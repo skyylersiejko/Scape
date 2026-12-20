@@ -4,11 +4,11 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
 import type { FirebaseClient } from '../../../src/net/firebase';
-import { PROTOCOL_VERSION, TEST_LIMITS } from '../../../src/net/contract';
-import { OPPONENT_NAME_WAIT_MS, OnlineMatchSession } from '../../../src/match/online/session';
+import { PROTOCOL_VERSION, TEST_LIMITS, type MatchResult, type PresenceStatus } from '../../../src/net/contract';
+import { memoryStore } from '../../../src/net/store';
+import { OPPONENT_NAME_WAIT_MS, OnlineMatchSession, type OnlineMatchSessionOptions } from '../../../src/match/online/session';
 import { OnlineMatchController } from '../../../src/match/online/OnlineMatchController';
-import { memoryStore } from '../../../src/match/online/storage';
-import { A, B, MID } from './fixtures';
+import { A, B, MID, NO_CLAIMS } from './fixtures';
 
 /** Never started: the constructor only keeps the SDK handle. */
 const unjoined = () => new OnlineMatchSession({
@@ -43,7 +43,7 @@ describe('opponentNameRead()', () => {
  * handshake; listeners never fire except .info/connected; writes resolve.
  * Counts connection holds and attached listeners.
  */
-function fakeDatabase(getDelayMs = 0, rule: (path: string, value: Record<string, unknown>) => boolean = () => true) {
+function fakeDatabase(getDelayMs = 0, rule: (path: string, value: Record<string, unknown>) => boolean = () => true, result?: MatchResult) {
   const written: Array<[path: string, value: Record<string, unknown>]> = [];
   let holds = 0;
   let listening = 0;
@@ -66,7 +66,7 @@ function fakeDatabase(getDelayMs = 0, rule: (path: string, value: Record<string,
     get: async (ref: { path: string }) => {
       if (getDelayMs) await sleep(getDelayMs);
       return {
-        val: () => (ref.path === `matches/${MID}` ? { meta: { a: A, b: B, mode: 'casual', v: PROTOCOL_VERSION, at: Date.now() } } : null),
+        val: () => (ref.path === `matches/${MID}` ? { meta: { a: A, b: B, mode: 'casual', v: PROTOCOL_VERSION, at: Date.now() }, result } : null),
         forEach: () => false,
       };
     },
@@ -105,7 +105,8 @@ function fakeDatabase(getDelayMs = 0, rule: (path: string, value: Record<string,
   };
 }
 
-const joinable = (f: ReturnType<typeof fakeDatabase>, options: { skin?: string | null } = {}) => new OnlineMatchSession({
+const joinable = (f: ReturnType<typeof fakeDatabase>, options: Pick<OnlineMatchSessionOptions, 'skin' | 'presence'> = {}) => new OnlineMatchSession({
+  presence: null,
   ...options,
   client: f.client,
   mid: MID,
@@ -115,7 +116,6 @@ const joinable = (f: ReturnType<typeof fakeDatabase>, options: { skin?: string |
   store: memoryStore(),
   retain: f.retain,
   digestProvider: null,
-  presence: null,
   logger: { warn: () => {}, info: () => {} },
 });
 
@@ -157,6 +157,37 @@ describe('the card back', () => {
   });
 });
 
+describe("the player's status in the lobby's list", () => {
+  function status() {
+    let now: PresenceStatus = 'queue';
+    const asked: PresenceStatus[] = [];
+    const setStatus = async (next: PresenceStatus) => {
+      asked.push(next);
+      now = next;
+    };
+    return { asked, presence: { getStatus: () => now, setStatus } };
+  }
+
+  it('says "in a match" while it is played, and "in the lobby" after it', async () => {
+    const { asked, presence } = status();
+    const s = joinable(fakeDatabase(), { presence });
+    await s.start();
+    expect(asked).toEqual(['match']);
+    await s.dispose();
+    expect(asked).toEqual(['match', 'lobby']);
+  });
+
+  it('never says "in a match" for one that is over when it is opened', async () => {
+    const { asked, presence } = status();
+    await presence.setStatus('lobby');
+    const s = joinable(fakeDatabase(0, () => true, { void: { why: 'noshow', by: B, at: 1 } }), { presence });
+    await s.start();
+    expect(s.phase).toBe('ended');
+    await s.dispose();
+    expect(asked).toEqual(['lobby']);
+  });
+});
+
 describe('dispose() ends the session for whoever waits on it', () => {
   it('during the handshake: whenReady() resolves null, onChange fires once more, the hold and listeners are released', async () => {
     const f = fakeDatabase();
@@ -166,7 +197,7 @@ describe('dispose() ends the session for whoever waits on it', () => {
     expect(f.holds()).toBe(1);
     let changes = 0;
     s.onChange(() => void (changes += 1));
-    const ready = OnlineMatchController.whenReady(s);
+    const ready = OnlineMatchController.whenReady(s, NO_CLAIMS);
     await sleep(20);
     const before = changes;
     await s.dispose();
@@ -185,7 +216,7 @@ describe('dispose() ends the session for whoever waits on it', () => {
   it('during the join read: whenReady(), called before start() settled, resolves null', async () => {
     const f = fakeDatabase(50);
     const s = joinable(f);
-    const ready = OnlineMatchController.whenReady(s);
+    const ready = OnlineMatchController.whenReady(s, NO_CLAIMS);
     const started = s.start();
     await sleep(10);
     expect(s.phase).toBe('joining');
@@ -200,6 +231,6 @@ describe('dispose() ends the session for whoever waits on it', () => {
     const s = joinable(f);
     await s.start();
     await s.dispose();
-    expect(await within(OnlineMatchController.whenReady(s), 100)).toBeNull();
+    expect(await within(OnlineMatchController.whenReady(s, NO_CLAIMS), 100)).toBeNull();
   });
 });

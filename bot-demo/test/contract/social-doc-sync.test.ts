@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import * as S from '../../src/net/social-contract';
+import { SOCIAL_CONFIG_KEYS } from './social-config-keys';
 
 const DOC = readFileSync(fileURLToPath(new URL('../../../docs/multiplayer/SOCIAL.md', import.meta.url)), 'utf8');
 const exported = S as unknown as Record<string, unknown>;
@@ -159,14 +160,14 @@ describe('SOCIAL.md stays in step with social-contract.ts', () => {
 
   it('/config keys: the same list, in the same order, each with a description', () => {
     const rows = tableRows('social-config');
-    expect(rows.map(([key]) => listOf(key)[0])).toEqual([...S.SOCIAL_CONFIG_KEYS]);
+    expect(rows.map(([key]) => listOf(key)[0])).toEqual(SOCIAL_CONFIG_KEYS);
     for (const [key, what] of rows) expect(what.length, key).toBeGreaterThan(10);
   });
 
   it('vocabularies: every exported word list', () => {
     const doc = Object.fromEntries(tableRows('social-vocab').map(([name, words]) => [listOf(name)[0], listOf(words)]));
     const isWordList = (v: unknown): v is string[] => Array.isArray(v) && v.every((w) => typeof w === 'string');
-    const want = Object.fromEntries(Object.entries(exported).filter(([k, v]) => isWordList(v) && k !== 'SOCIAL_CONFIG_KEYS'));
+    const want = Object.fromEntries(Object.entries(exported).filter(([, v]) => isWordList(v)));
     expect(Object.keys(want).length).toBeGreaterThan(4);
     expect(doc).toEqual(want);
   });

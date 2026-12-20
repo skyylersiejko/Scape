@@ -1,40 +1,37 @@
 {
   "source": {
-    "when": "2026-12-19T19:44:39.837Z",
+    "when": "2026-12-20T20:16:47.643Z",
     "where": "the emulators, production rules and limits, headless Chrome",
-    "matches": 6
+    "matches": 3
   },
   "match": {
-    "perPlayer": 110113,
-    "perPlayerPayload": 93861,
+    "perPlayer": 56829,
+    "perPlayerPayload": 45637,
     "wire": {
-      "fixed": 6032,
-      "perAction": 583.6
+      "fixed": 6360,
+      "perAction": 262.9
     },
     "payload": {
-      "fixed": 4345,
-      "perAction": 502
+      "fixed": 4494,
+      "perAction": 214.3
     },
-    "actions": 178,
+    "actions": 192,
     "actionsEach": [
-      159,
-      123,
-      258,
-      185,
-      192,
-      153
+      179,
+      148,
+      249
     ],
-    "turns": 11,
-    "perActionPerPlayer": 619,
-    "stored": 29009,
+    "turns": 13,
+    "perActionPerPlayer": 298,
+    "stored": 21155,
     "storedFit": {
-      "fixed": 1242,
-      "perAction": 155.7
+      "fixed": 1025,
+      "perAction": 104.8
     },
-    "storedPerAction": 156,
+    "storedPerAction": 103,
     "setup": 657,
-    "imagesFirstMatch": 249302,
-    "imagesLater": 77784
+    "imagesFirstMatch": 112027,
+    "imagesLater": 8050
   },
   "list": {
     "perChange": 156,
@@ -43,12 +40,8 @@
     "perRowPayload": 101
   },
   "search": {
-    "rows": 21,
-    "list": 2132,
-    "listPayload": 2068,
-    "perRow": 102,
-    "perRowPayload": 98,
-    "changeWhileSearching": 298
+    "whole": 975,
+    "perQueued": 191
   },
   "chat": {
     "post": 242,
@@ -61,43 +54,43 @@
     "window280Payload": 7669
   },
   "entry": {
-    "guest": 11151,
-    "guestPayload": 10366,
-    "account": 12700,
-    "accountPayload": 11448,
-    "perConnection": 4491,
+    "guest": 11226,
+    "guestPayload": 10441,
+    "account": 12777,
+    "accountPayload": 11525,
+    "perConnection": 4566,
     "rest": 2451
   },
   "idlePerHour": 0,
   "page": {
-    "firstVisit": 1278160,
-    "firstVisitGzip": 525701,
-    "firstVisitBrotli": 479770,
-    "scripts": 911516,
-    "scriptsGzip": 280295,
-    "buildJs": 1010645,
-    "buildJsGzip": 314892,
-    "cardImages": 1493300
+    "firstVisit": 983094,
+    "firstVisitGzip": 356849,
+    "firstVisitBrotli": 321482,
+    "scripts": 781522,
+    "scriptsGzip": 254213,
+    "buildJs": 926710,
+    "buildJsGzip": 305967,
+    "cardImages": 127804
   },
   "ranked": {
-    "perPlayer": 2897,
+    "perPlayer": 2612,
     "okWithApply": {
-      "winner": 3545,
-      "loser": 2249,
-      "winnerPayload": 2783,
-      "loserPayload": 1832
+      "winner": 3260,
+      "loser": 1964,
+      "winnerPayload": 2531,
+      "loserPayload": 1580
     },
     "inACup": {
-      "winner": 4039,
-      "loser": 2420
+      "winner": 3754,
+      "loser": 2135
     },
     "afterWindow": {
-      "claimer": 3592,
-      "claimerPayload": 2859,
-      "waitedSeconds": 180.03,
+      "claimer": 3307,
+      "claimerPayload": 2607,
+      "waitedSeconds": 180.024,
       "duringWait": 0
     },
-    "start": 9205,
+    "start": 7785,
     "stored": {
       "history": 115,
       "ratings": 120,

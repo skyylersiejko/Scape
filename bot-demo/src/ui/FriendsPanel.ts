@@ -8,17 +8,17 @@
 
 import '../styles/friends.css';
 import type { Uid } from '../game/actions/types';
-import type { Route, ShellContext } from '../main';
-import type { KeyValueStore } from '../match/online/storage';
 import { DmHeads } from '../net/dm';
 import { FriendStatuses, friendsOf, statusText, type Friend, type FriendStatus, type PageFriends } from '../net/friends';
+import { ENDS_SEARCH, isSearching } from '../net/matchmaking';
 import type { Rings } from '../net/social-contract';
+import type { KeyValueStore } from '../net/store';
 import type { LobbyPanel, LobbyPanelContext } from '../screens/lobby/panels';
 import type { MountedItem } from '../screens/match/chrome';
-import { setText } from './chat-parts';
 import { mountDmThread, type MountedThread } from './DmThread';
-import { el } from './dom';
+import { el, setText } from './dom';
 import { showNotice } from './friend-actions';
+import { gateLine } from './gate';
 import { displayText } from './sanitize';
 
 export const friendsPanel: LobbyPanel = {
@@ -50,7 +50,7 @@ export function mountFriendsPanel(ctx: LobbyPanelContext, options: FriendsPanelO
   const summary = el('span', { class: 'friends-summary', attrs: { id: 'lobby-friends-summary' } });
   const reading = el('p', { class: 'friends-reading', attrs: { id: 'lobby-friends-status', role: 'status' } });
   const retry = el('button', { attrs: { id: 'btn-lobby-friends-retry', type: 'button' }, on: { click: () => friends.retry() } }, 'Try again');
-  const gate = gateParts(ctx, 'lobby-friends', () => friends.view.missing?.route ?? null);
+  const gate = gateLine(ctx, 'lobby-friends');
 
   const requestsList = el('ul', { class: 'friends-requests-list', attrs: { id: 'lobby-friends-requests-list' } });
   const requestsMore = el('p', { class: 'friends-more', attrs: { id: 'lobby-friends-requests-more' } });
@@ -62,7 +62,7 @@ export function mountFriendsPanel(ctx: LobbyPanelContext, options: FriendsPanelO
   const empty = el('p', { class: 'friends-empty', attrs: { id: 'lobby-friends-empty' } }, 'No friends yet. Add somebody by their username.');
   const add = addForm('lobby-friends-add', friends);
   const all = el('button', { class: 'friends-all', attrs: { id: 'btn-lobby-friends-all', type: 'button' }, on: { click: () => ctx.navigate({ name: 'friends' }) } }, 'All friends');
-  const allHint = el('p', { class: 'friends-hint', attrs: { id: 'lobby-friends-all-hint' } }, 'Going there ends your search');
+  const allHint = el('p', { class: 'friends-hint', attrs: { id: 'lobby-friends-all-hint' } }, ENDS_SEARCH);
 
   const listView = el('div', { class: 'friends-panel-list lobby-panel-content', attrs: { id: 'lobby-friends-list-view' } },
     el('div', { class: 'friends-state' }, reading, retry), gate.el, requests, list, empty, add.el, el('div', { class: 'friends-foot' }, all, allHint));
@@ -104,8 +104,7 @@ export function mountFriendsPanel(ctx: LobbyPanelContext, options: FriendsPanelO
     const open = view.reading === 'open';
     setText(reading, view.reading === 'failed' ? "Your friends couldn't be loaded" : null);
     retry.hidden = view.reading !== 'failed';
-    const missing = view.missing?.what === 'loading' ? null : view.missing;
-    gate.show(missing, searching(ctx));
+    gate.show(view.missing);
 
     const incoming = open ? view.incoming : [];
     requests.hidden = incoming.length === 0;
@@ -115,22 +114,14 @@ export function mountFriendsPanel(ctx: LobbyPanelContext, options: FriendsPanelO
     const more = incoming.length - REQUESTS_SHOWN;
     setText(requestsMore, more > 0 ? `${more} more on the friends page` : null);
 
-    const rows = open ? sortByActivity(view.friends, (uid) => statuses.statusOf(uid)) : [];
+    const rows = open ? sortByActivity(view.friends, statuses) : [];
     syncList(list, rows, ({ uid }) => uid, (friend) => friendRow(friend, () => openThread(friend)), (row, friend) => {
       fillFriendRow(row, friend, statuses.statusOf(friend.uid), heads.unread(friend.uid), now);
     });
     empty.hidden = !open || rows.length > 0 || view.missing !== null;
     add.el.hidden = view.missing !== null;
-    allHint.hidden = !searching(ctx);
-
-    const online = rows.filter(({ uid }) => isOn(statuses.statusOf(uid))).length;
-    const unread = heads.total();
-    const parts = [
-      rows.length > 0 && `${online} online`,
-      incoming.length > 0 && (incoming.length === 1 ? '1 request' : `${incoming.length} requests`),
-      unread > 0 && `${unread > 99 ? '99+' : unread} unread`,
-    ].filter((part): part is string => typeof part === 'string');
-    setText(summary, parts.length > 0 ? parts.join(' · ') : null);
+    allHint.hidden = !isSearching(ctx.mm.state());
+    setText(summary, summaryText((online) => `${online} online`, rows, statuses, incoming.length, heads.total()));
 
     // The friend may have gone: the thread stays, and says that messages are for friends.
     thread?.update();
@@ -158,24 +149,29 @@ export function mountFriendsPanel(ctx: LobbyPanelContext, options: FriendsPanelO
 
 // ── Parts that #/friends uses too ─────────────────────────────────────────────
 
-/** The player is looking for an opponent: going to another page ends that (but not Willow). */
-export function searching(ctx: ShellContext): boolean {
-  const { phase } = ctx.mm.state();
-  return phase === 'joining' || phase === 'searching';
-}
+/** What each friend is doing (FriendStatuses). */
+type Statuses = Pick<FriendStatuses, 'statusOf'>;
 
-/** A friend counts as online while their presence says so. */
-export function isOn(status: FriendStatus): boolean {
-  return status.activity !== null && status.activity !== 'offline';
+/** The places in the list: 0 online, 1 not known yet, 2 offline. */
+function rankOf({ activity }: FriendStatus): number {
+  return activity === null ? 1 : activity === 'offline' ? 2 : 0;
 }
 
 /** Online first, then unknown, then offline; by name within each. */
-export function sortByActivity(rows: readonly Friend[], statusOf: (uid: Uid) => FriendStatus): Friend[] {
-  const rank = (uid: Uid) => {
-    const { activity } = statusOf(uid);
-    return activity === null ? 1 : activity === 'offline' ? 2 : 0;
-  };
-  return rows.map((row, i) => ({ row, i, rank: rank(row.uid) })).sort((x, y) => x.rank - y.rank || x.i - y.i).map(({ row }) => row);
+export function sortByActivity(rows: readonly Friend[], statuses: Statuses): Friend[] {
+  const rank = ({ uid }: Friend) => rankOf(statuses.statusOf(uid));
+  return [...rows].sort((x, y) => rank(x) - rank(y));
+}
+
+/** Beside the heading: "2 online · 1 request · 3 unread", the first part in the words of `friends`; null while there is nothing to tell. */
+export function summaryText(friends: (online: number) => string, rows: readonly Friend[], statuses: Statuses, requests: number, unread: number): string | null {
+  const online = rows.filter(({ uid }) => rankOf(statuses.statusOf(uid)) === 0).length;
+  const parts = [
+    rows.length > 0 && friends(online),
+    requests > 0 && (requests === 1 ? '1 request' : `${requests} requests`),
+    unread > 0 && `${unread > 99 ? '99+' : unread} unread`,
+  ].filter((part) => part !== false);
+  return parts.length > 0 ? parts.join(' · ') : null;
 }
 
 /** "3", or "9+" for more. */
@@ -210,7 +206,7 @@ export function syncList<T>(list: HTMLElement, items: readonly T[], key: (item: 
 export function friendRow(friend: Friend, open: () => void, extra: readonly HTMLElement[] = []): HTMLElement {
   return el('li', { class: 'friends-row', attrs: { 'data-uid': friend.uid } },
     el('button', { class: 'friends-open', attrs: { type: 'button' }, on: { click: open } },
-      el('span', { class: 'friends-dot', attrs: { 'aria-hidden': 'true' } }),
+      el('span', { class: 'activity-dot', attrs: { 'aria-hidden': 'true' } }),
       el('span', { class: 'friends-who' },
         el('bdi', { class: 'friends-name', attrs: { 'data-name-of': friend.uid } }),
         el('span', { class: 'friends-activity' })),
@@ -223,7 +219,7 @@ export function fillFriendRow(row: HTMLElement, friend: Friend, status: FriendSt
   setText(row.querySelector<HTMLElement>('.friends-name')!, name);
   const words = statusText(status, now);
   setText(row.querySelector<HTMLElement>('.friends-activity')!, words || null);
-  row.querySelector('.friends-dot')!.className = `friends-dot is-${status.activity ?? 'unknown'}`;
+  row.querySelector('.activity-dot')!.className = `activity-dot is-${status.activity ?? 'unknown'}`;
   const mark = row.querySelector<HTMLElement>('.friends-unread')!;
   setText(mark, unread > 0 ? unreadText(unread) : null);
   mark.title = unread === 1 ? '1 unread message' : `${unread} unread messages`;
@@ -245,33 +241,6 @@ export function requestRow(prefix: string, friends: PageFriends, request: { read
       el('button', { class: 'btn-green', attrs: { type: 'button', 'data-action': 'accept' }, on: { click: act(() => friends.accept(request.uid)) } }, 'Accept'),
       el('button', { attrs: { type: 'button', 'data-action': 'decline' }, on: { click: act(() => friends.decline(request.uid)) } }, 'Decline')));
   return row;
-}
-
-/** What the player still needs, and the way there: a button when there is a page for it, else a line. */
-export function gateParts(ctx: ShellContext, prefix: string, route: () => Route | null): {
-  readonly el: HTMLElement;
-  show(missing: { readonly text: string; readonly route: unknown } | null, searching: boolean): void;
-} {
-  const button = el('button', {
-    attrs: { id: `btn-${prefix}-gate`, type: 'button' },
-    on: {
-      click: () => {
-        const to = route();
-        if (to) ctx.navigate(to);
-      },
-    },
-  });
-  const text = el('p', { class: 'friends-gate-text', attrs: { id: `${prefix}-gate` } });
-  const box = el('div', { class: 'friends-gate' }, button, text);
-  return {
-    el: box,
-    show(missing, isSearching) {
-      box.hidden = missing === null;
-      if (!missing) return;
-      setText(button, missing.route ? missing.text : null);
-      setText(text, !missing.route ? missing.text : isSearching ? 'Going there ends your search' : null);
-    },
-  };
 }
 
 /** The box to add somebody by username, and what came of it. */

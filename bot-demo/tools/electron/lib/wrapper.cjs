@@ -5,14 +5,15 @@
 //
 // - Profile: userData is a throwaway folder that the check made and marked. Without one the
 //   process quits before it opens anything, so a stray double-click on the staged app can never
-//   touch a player's own profile (it holds their Willow model).
+//   touch a player's own profile (it holds their account).
 // - Network: only the addresses the check allows (the local emulators) can be reached. Host names
 //   do not resolve, and every other request is cancelled and written down.
 // - Windows: shown without taking the focus, behind the other windows, with no Dock icon. They
 //   keep running at full speed while other windows cover them (backgroundThrottling off; macOS
 //   slows a covered window down otherwise).
-// - Downloads go to a throwaway folder instead of opening a save dialog, and a request to write
-//   the Mac's clipboard is written down and refused: whoever uses this Mac keeps their clipboard.
+// - Downloads go to a throwaway folder instead of opening a save dialog, a request to write the
+//   Mac's clipboard is written down and refused, and an address that the app hands to the system
+//   is only written down: whoever uses this Mac keeps their clipboard and sees no browser open.
 //
 // What it saw is in globalThis.__scapeCheck.seen, for electronApplication.evaluate(). With
 // SCAPE_CHECK_HOLD=1 main.cjs waits for __scapeCheck.start(), so that the check can attach its
@@ -56,6 +57,8 @@ const seen = {
   focused: 0,
   permissions: [],
   downloads: [],
+  /** The addresses that main.cjs gave to the system to open. */
+  opened: [],
   /** Renderer or helper processes that died. */
   gone: [],
 };
@@ -106,8 +109,9 @@ const QuietWindow = new Proxy(electron.BrowserWindow, {
     return window;
   },
 });
+const own = { BrowserWindow: QuietWindow, shell: { openExternal: async (url) => { seen.opened.push(url); } } };
 const facade = new Proxy(electron, {
-  get: (target, key) => (key === 'BrowserWindow' ? QuietWindow : target[key]),
+  get: (target, key) => own[key] ?? target[key],
 });
 const load = Module._load;
 Module._load = function loadForMain(request, ...rest) {

@@ -32,10 +32,13 @@
 // loaded again as well. Alone, it takes the lock as any page that is loaded again.
 
 import type { Uid } from '../game/actions/types';
+import { announceInMatch } from '../match/online/matchPresence';
 import { readActiveMatch } from '../match/online/rejoin';
 import { matchPresencePath, type MatchId } from './contract';
 import type { FirebaseClient } from './firebase';
+import { Listeners } from './listeners';
 import { ownPresence } from './presence';
+import { inTime } from './waiting';
 
 // ── The browser's lock ────────────────────────────────────────────────────────
 
@@ -249,7 +252,7 @@ export function createTabGuard(options: TabGuardOptions = {}): TabGuard {
   const channel = options.channel === undefined ? browserChannel() : options.channel;
   const marks = tabMarks(options.storage === undefined ? browserStorage : () => options.storage ?? null);
   const lock = (options.lock ?? browserLock(channel))(lost);
-  const listeners = new Set<() => void>();
+  const listeners = new Listeners("this tab's turn to be online");
 
   let state: TabState = 'idle';
   let asking: Promise<void> | null = null;
@@ -262,7 +265,7 @@ export function createTabGuard(options: TabGuardOptions = {}): TabGuard {
   function set(next: TabState): void {
     if (state === next) return;
     state = next;
-    for (const listener of [...listeners]) listener();
+    listeners.tell();
   }
 
   // ── Taking over ──
@@ -278,16 +281,10 @@ export function createTabGuard(options: TabGuardOptions = {}): TabGuard {
 
   async function arrive({ client, uid, openMatch }: OnlineTab): Promise<void> {
     takeover = false;
-    const db = client.sdk.database;
     let mid: MatchId | null = null;
     try {
       mid = await readActiveMatch({ client, uid });
-      if (mid !== null) {
-        // As the match session does when it opens, a moment from now (session.ts announce).
-        const row = db.ref(client.db, matchPresencePath(mid, uid));
-        await db.onDisconnect(row).set({ on: false, at: db.serverTimestamp() });
-        await db.set(row, { on: true, at: db.serverTimestamp() });
-      }
+      if (mid !== null) await announceInMatch(client, mid, uid); // as its session does when it opens, a moment from now
       const presence = ownPresence(client);
       await presence?.setStatus(mid === null ? presence.getStatus() : 'match');
     } catch (error) {
@@ -349,7 +346,7 @@ export function createTabGuard(options: TabGuardOptions = {}): TabGuard {
     const ended = new Promise<void>((resolve) => resolve(cancel())).catch((error: unknown) => {
       console.warn('[scape] ending the search in this tab:', error);
     });
-    return Promise.race([ended, new Promise<void>((resolve) => setTimeout(resolve, LETTING_GO_MS))]);
+    return inTime(ended, LETTING_GO_MS);
   }
 
   channel?.addEventListener('message', ({ data }: MessageEvent<Message>) => {
@@ -373,10 +370,9 @@ export function createTabGuard(options: TabGuardOptions = {}): TabGuard {
         ownPresence(client)?.handOver(),
         there.mid === null ? null : db.onDisconnect(db.ref(client.db, matchPresencePath(there.mid, uid))).cancel(),
       ];
-      const answered = Promise.all(forgotten).catch((error: unknown) => {
+      await inTime(Promise.all(forgotten).catch((error: unknown) => {
         console.warn('[scape] handing over to the other tab:', error);
-      });
-      await Promise.race([answered, new Promise((resolve) => setTimeout(resolve, LETTING_GO_MS))]);
+      }), LETTING_GO_MS);
     }
     db.goOffline(client.db);
     leave();
@@ -387,10 +383,7 @@ export function createTabGuard(options: TabGuardOptions = {}): TabGuard {
     get state() {
       return state;
     },
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => void listeners.delete(listener);
-    },
+    subscribe: (listener) => listeners.add(listener),
     ask() {
       if (state === 'here' || state === 'left') return Promise.resolve();
       asking ??= (async () => {

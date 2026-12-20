@@ -5,8 +5,7 @@
 import { turnWindowNotice } from '../../match/online/deadlines';
 import type { MatchChromeContext, MatchChromeItem, MountedItem } from '../../screens/match/chrome';
 import '../../styles/match-status.css';
-import { el } from '../dom';
-import { say } from './ConnectionBanner';
+import { el, say } from '../dom';
 
 export const turnWindowItem: MatchChromeItem = { id: 'turn-window', slot: 'top', order: 20, mount: mountTurnWindowNotice };
 

@@ -13,7 +13,7 @@
 //   - the victim, once the striker's blows could finish it from 0 WP, brings the striker to
 //     0 (Volcano, its own blows, attacks); before that it hurts the striker only down to a
 //     margin. Nobody blocks.
-// Both pick Smoldering Volcano (3 damage, any target, once a turn, free).
+// Both pick Smoldering Volcano (3 damage, any target, free, once).
 import type { RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import type { CardInstance, GameState } from '../../../src/types';
 import type { GameAction, Uid } from '../../../src/game/actions/types';
@@ -54,8 +54,8 @@ interface Knobs {
 const BLOWS: ReadonlySet<string> = new Set(['ignite', 'spike']);
 /** Actions the policy never takes: leaving, claims, and what would turn the game in other directions. */
 const NEVER: ReadonlySet<GameAction['t']> = new Set<GameAction['t']>([
-  'concede', 'claimTimeout', 'claimAbandon', 'sacrificeAncient', 'sacAncientAndLandscapes', 'sacrificeLandscape',
-  'ritualAdd', 'ritualRemove', 'cultivate', 'study', 'evolve', 'nourish', 'lastBreath', 'reselectAncient', 'selectAncient',
+  'concede', 'claimTimeout', 'claimAbandon', 'sacAncientAndLandscapes', 'sacrificeLandscape', 'discardThree', 'exileCancel',
+  'ritualAdd', 'ritualRemove', 'ritualDraw', 'cultivate', 'study', 'evolve', 'nourish', 'lastBreath', 'reselectAncient', 'selectAncient', 'recycle',
 ]);
 
 const typeOf = (c: CardInstance | undefined): string | undefined => (c ? CARD_DEFS[c.defId]?.type : undefined);
@@ -112,7 +112,7 @@ const powerOf = (s: GameState, uid: Uid, ids: readonly string[]): number =>
 function readyBeings(s: GameState, uid: Uid): CardInstance[] {
   const ps = getPlayerState(s, uid);
   return ps.battlefield
-    .filter((c) => typeOf(c) === 'being' && !c.exhausted && !c.summonedThisTurn && !ps.attackers.includes(c.id))
+    .filter((c) => typeOf(c) === 'being' && !c.exhausted && !ps.attackers.includes(c.id))
     .sort((x, y) => (CARD_DEFS[y.defId]?.power ?? 0) - (CARD_DEFS[x.defId]?.power ?? 0));
 }
 
@@ -146,8 +146,7 @@ function wishes(s: GameState, actor: Uid, striker: Uid, knobs: Knobs, rand: () =
       return of('finishBlocks');
     case 'damageChoice':
       return of('chooseDamageMode').filter((a) => a.mode === 'additive');
-    case 'early':
-      return of('advancePhase');
+
     case 'stack': case 'predamage': case 'respond':
       return of('passPriority');
     case 'main':

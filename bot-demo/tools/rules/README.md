@@ -41,12 +41,13 @@ The generator is plain Node 24 with no dependencies. It imports the two contract
 | `lib/ranked.mjs` | `mm/r`, `ratings`, `history`, `lb`, `wallet`, `rk` |
 | `lib/achievements.mjs` | `ach` |
 | `lib/skins.mjs` | `shop`, and the check of a card back |
+| `lib/cup.mjs` | `cup` |
 | `lib/disputes.mjs` | `mod/disputes` |
 | `lib/social.mjs` | `rate`, `friends`, `freq`, `blocks`, `prefs` |
 | `lib/chat.mjs` | `chat`, `mchat`, `dm` |
 | `lib/mod.mjs` | `mod/s`, `mod/rb`, `mod/reports`, `mod/log` |
 
-- **A module** exports one function per name, `xxxRules(p)`, which returns that node's rules as a plain object. It reads no files and knows no other module, with three exceptions: `ranked.mjs` takes the claim slot of `mm/r` from the one of `mm/q`, `matches.mjs` takes `capOk` from `ranked.mjs`, and `accounts.mjs` and `matches.mjs` take the check of a card back from `skins.mjs`.
+- **A module** exports one function per name, `xxxRules(p)`, which returns that node's rules as a plain object. It reads no files and knows no other module, with four exceptions: `ranked.mjs` takes from `lobby.mjs` what both queues and both locks have in common, `social.mjs` takes the casual queue's stamp from `lobby.mjs`, `matches.mjs` takes `capOk` from `ranked.mjs`, and `accounts.mjs` and `matches.mjs` take the check of a card back from `skins.mjs`.
 - **`rules.mjs`** calls them in the order of `TOP_LEVEL_NAMES` (`contract.ts`). A name without a module stops the build, and so does a module without a name. It puts `mm` and `mod` together from two modules each, and adds the delete of a lock that is already gone to `active`.
 - **`p`** has the limits, the ring sizes, formats (`p.re`), word lists (`p.vocab`), query caps and lengths. Some words have a rule of their own, such as each claim reason. When the contract adds or drops one of those, `params.mjs` stops the build and names the module that needs a new branch.
 - **`buildRules({limits, rings})`** uses the production values by default. Tests pass `TEST_LIMITS` and `TEST_RINGS`.
@@ -76,14 +77,15 @@ All are in `lib/expr.mjs`, each defined once. A module that writes one out by it
 | `NR(depth)` | the database after the update, from `depth` levels down |
 | `NEW(f)`, `OLD(f)` | field `f` of the row after and before the write |
 | `KEY(x)`, `SLOT(s, size)` | the action-log key of a number, the ring slot of a message |
+| `IS_MOVE(a, t)` | "the payload `a` of an action is one of type `t`"; an error on null |
 | `elapsed(at, ms)`, `max2(x, y)`, `DAY` | `now - at >= ms`, the larger one, the UTC day number |
 | `re(regexp)`, `oneOf(words)` | a rules regex from a contract format or a word list |
 | `enumCheck(words)`, `formatCheck(regexp)` | the `.validate` text of a word or a format |
-| `IS_NUMBER`, `IS_NOW`, `IS_ME`, `STRING(max)`, `OTHER_FALSE` | whole rules of one field |
+| `IS_NUMBER`, `IS_STRING`, `IS_NOW`, `IS_ME`, `STRING(max)`, `OTHER_FALSE` | whole rules of one field |
 
 | Macro | True when, or value |
 |---|---|
-| `AUTH`, `GUEST`, `ACCOUNT`, `VERIFIED` | signed in; anonymous; an email account; its address is verified |
+| `AUTH`, `ACCOUNT`, `VERIFIED` | signed in; an email account; its address is verified |
 | `EMAIL_PLAIN`, `EKEY`, `EM_OK` | the token's address can claim an inbox; that inbox's key; the inbox is this account's |
 | `POSTER` | `ACCOUNT`, `VERIFIED` and `EM_OK`: may play ranked, post and write to friends |
 | `ADMIN`, `MOD`, `STAFF` | an entry in `admins`, in `mods`, in either |
@@ -164,12 +166,13 @@ Two more files are shared: `ranked-world.ts` (players with ratings, ranked match
 | `partial-writes` | rows of a match, the lobby and the queue, written field by field |
 | `presence`, `queue`, `pairing`, `setup`, `moves`, `match-presence`, `result` | the lobby, the casual queue and the match, path by path |
 | `head-v2`, `final-v2`, `noancient` | the action budget and the turn window; when a result is final; the ranked forfeit for not picking an Ancient |
-| `action-text` | an action's payload: the characters every canonical action can hold (no emulator), then only printable ASCII and at most `actionMaxLen` characters under the rules, the longest list actions accepted |
+| `action-text` | an action's payload: the characters every canonical action can hold (no emulator), then only a type there is, printable ASCII and at most `actionMaxLen` characters under the rules, the longest action of every type accepted |
 | `accounts` | usernames, profiles and inboxes |
 | `ranked-queue`, `ranked-pair` | who may queue for ranked, and the pairing with its frozen ratings, stakes and limits |
 | `apply`, `wallet`, `leaderboard` | the rating change of a match, once and whole, with a property test; SP; the season's board |
 | `achievements` | `ach`: what ratings, days and matches prove, the seven of the player's own word, who writes and reads |
 | `skins` | card backs in the profile and in a commit: the form, each locked part with and without its rows; the shop: the price, what was earned, all purchases together |
+| `cup` | the Saturday Cup: each ranked game handed in once, only what the rating proves, its hours and points, and the first place |
 | `ranked-dispute`, `disputes`, `ruling` | disputes, their records and reviews, an admin's ruling, and the whole way by the players themselves |
 | `reused-id` | a match id is never used twice: no new match on an id under which either player has a history row, a dispute record or a count naming it, also after the real prune |
 | `social-rings`, `social-lobby`, `social-mchat`, `social-dm` | the three chats: numbers, slots, field-by-field writes, two writers at once, and what each chat asks for besides |

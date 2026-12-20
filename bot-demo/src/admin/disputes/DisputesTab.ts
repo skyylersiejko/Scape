@@ -10,8 +10,12 @@
 // to its end, no sentence speaks of more than the records read ("among the newest 100"), and Load
 // older stands beside it; who waits is worked out again from every page read.
 //
+// The list is drawn anew every minute and at each of its changes, also while somebody works in it. So
+// "Open a match by its id" stands beside what is drawn anew, and every button in there has an id, by
+// which the one that had the focus gets it back.
+//
 // The list is a query that the server ends without a word when the admin role goes (VERDICT-P1 B4):
-// the tab follows the role through StaffList (net/mod.ts) and closes, with a sentence, when it
+// the tab follows the role through StaffList (net/staff.ts) and closes, with a sentence, when it
 // goes, the replay of a match included. The rules decide what is allowed; the role only chooses
 // what is offered. Names are players' words: text only, inside <bdi>.
 
@@ -20,9 +24,10 @@ import '../../styles/admin-disputes.css';
 import type { Uid } from '../../game/actions/types';
 import { isMatchId, type MatchId } from '../../net/contract';
 import { DISPUTES_LIST, disputersOf, readWaiting, type DisputeRow, type WaitingRead } from '../../net/disputes';
-import { StaffList, type OlderReading } from '../../net/mod';
+import { StaffList, type OlderReading } from '../../net/staff';
 import type { MountedItem } from '../../screens/match/chrome';
 import { append, el } from '../../ui/dom';
+import { ACT_TEXT } from '../acts';
 import type { AdminTab, AdminTabContext } from '../registry';
 import { TAB_TEXT, olderWords, playerNode, rowButton, timeNode } from '../tabs/ReportsTab';
 import { REVIEW_WORDS, ReplayView, WHY_WORDS, waitText } from './ReplayView';
@@ -60,18 +65,18 @@ export const DZ_TEXT = {
 
 /** How often the waiting times are drawn again. */
 const REDRAW_MS = 60_000;
-/** The tab's "Load older" buttons: one beside the summary, one beside who waits. */
-const OLDER_IDS = ['btn-dz-older', 'btn-dz-waiting-older'];
 
 class DisputesView {
   readonly root = el('div', { class: 'mod-tab dz-tab', attrs: { id: 'disputes' } });
+  /** All that render() draws anew. */
+  private readonly records = el('div', { class: 'mod-tab' });
+  private readonly find = this.findPart();
   private readonly list: StaffList<DisputeRow>;
   private readonly off: () => void;
   private replay: ReplayView | null = null;
   private waiting: { readonly key: string; read: WaitingRead | null } = { key: '', read: null };
   private timer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
-  private findText = '';
 
   constructor(private readonly ctx: AdminTabContext) {
     this.list = new StaffList(ctx, DISPUTES_LIST);
@@ -111,7 +116,7 @@ class DisputesView {
     if (reading === 'gone') {
       this.closeReplay();
       this.clearTimer();
-      this.root.replaceChildren(el('p', { class: 'mod-tab-status', attrs: { id: 'dz-status', role: 'status' } }, TAB_TEXT.goneAdmin));
+      this.root.replaceChildren(el('p', { class: 'mod-tab-status', attrs: { id: 'dz-status', role: 'status' } }, ACT_TEXT.adminGone));
       return;
     }
     if (this.replay) return; // the list waits behind the replay; Back draws it again
@@ -121,9 +126,10 @@ class DisputesView {
     const more = this.list.older;
     const all = more === 'none';
     const active = document.activeElement;
-    const focused = active instanceof HTMLElement && OLDER_IDS.includes(active.id) && this.root.contains(active) ? active.id : null;
-    this.root.replaceChildren();
-    append(this.root, [
+    const focused = this.records.contains(active) ? active!.id : '';
+    if (this.find.parentNode !== this.root) this.root.replaceChildren(this.records, this.find);
+    this.records.replaceChildren();
+    append(this.records, [
       el('div', { class: 'mod-tab-head' },
         el('h2', { attrs: { id: 'dz-title' } }, DZ_TEXT.title),
         reading === 'open' && el('p', { class: 'mod-summary', attrs: { id: 'dz-summary' } }, (all ? DZ_TEXT.summary : DZ_TEXT.summaryAmong)(open.length, rows.length)),
@@ -135,11 +141,17 @@ class DisputesView {
       reading === 'open' && this.rowsPart('dz-open', DZ_TEXT.open, open, all ? DZ_TEXT.noOpen : DZ_TEXT.noOpenAmong(rows.length)),
       reading === 'open' && this.rowsPart('dz-done', DZ_TEXT.done, rows.filter((r) => r.rv), DZ_TEXT.noDone),
       reading === 'open' && this.oftenPart(rows),
-      this.findPart(),
     ]);
-    // The page that was asked for redraws the tab: the button that asked keeps the focus.
-    if (focused !== null) this.root.querySelector<HTMLElement>(`#${focused}`)?.focus();
+    // Without scrolling: whoever has scrolled on since is not taken back to the button every minute.
+    if (focused !== '') document.getElementById(focused)?.focus({ preventScroll: true });
     if (reading === 'open') this.timer = setTimeout(() => { this.timer = null; this.render(); }, REDRAW_MS);
+  }
+
+  /** "Open the replay" in a row; `row` names the row among all those of the tab. */
+  private openButton(row: string, label: string, mid: MatchId, disputers: readonly Uid[]): HTMLButtonElement {
+    const button = rowButton(label, 'open', () => this.open(mid, disputers));
+    button.id = `btn-dz-open-${row}`;
+    return button;
   }
 
   /** "Load older", while the list has not been read to its end. */
@@ -186,7 +198,7 @@ class DisputesView {
           p.paused && read.max !== null && p.open !== null ? DZ_TEXT.paused(p.open, read.max) : DZ_TEXT.counted(p.open, read.max),
           DZ_TEXT.oldest(waitText(now - p.since))),
         el('div', { class: 'mod-row-buttons' }, p.mids.map((mid) =>
-          rowButton(`${DZ_TEXT.openReplay}: ${mid}`, 'open', () => this.open(mid, rows.filter((r) => r.mid === mid).map((r) => r.uid))))),
+          this.openButton(`waiting-${p.uid}-${mid}`, `${DZ_TEXT.openReplay}: ${mid}`, mid, rows.filter((r) => r.mid === mid).map((r) => r.uid)))),
       ))));
     return part;
   }
@@ -204,7 +216,7 @@ class DisputesView {
           el('p', { class: 'mod-who' }, DZ_TEXT.by, playerNode(this.ctx.client, r.uid)),
           el('p', { class: 'mod-dim' }, `Match ${r.mid}`),
           r.rv && el('p', { class: 'mod-closed' }, `${REVIEW_WORDS[r.rv.r]}, by `, playerNode(this.ctx.client, r.rv.by), ', ', timeNode(r.rv.at, now)),
-          el('div', { class: 'mod-row-buttons' }, rowButton(DZ_TEXT.openReplay, 'open', () => this.open(r.mid, [r.uid]))),
+          el('div', { class: 'mod-row-buttons' }, this.openButton(r.key, DZ_TEXT.openReplay, r.mid, [r.uid])),
         ))));
   }
 
@@ -222,20 +234,14 @@ class DisputesView {
           el('td', { class: 'dz-num' }, d.ranked)))))));
   }
 
+  /** "Open a match by its id". It depends on nothing in the list, so one is made for the tab, and it stays. */
   private findPart(): HTMLElement {
     const said = el('p', { class: 'mod-row-status', attrs: { id: 'dz-find-status', role: 'status' } });
-    const input = el('input', {
-      class: 'mod-input',
-      attrs: { id: 'dz-find-mid', type: 'text', maxlength: 20, autocomplete: 'off', spellcheck: 'false', value: this.findText },
-      on: { input: () => { this.findText = input.value; } },
-    });
+    const input = el('input', { class: 'mod-input', attrs: { id: 'dz-find-mid', type: 'text', maxlength: 20, autocomplete: 'off', spellcheck: 'false' } });
     const go = () => {
       const mid = input.value.trim();
-      if (!isMatchId(mid)) {
-        said.textContent = DZ_TEXT.badId;
-        return;
-      }
-      this.open(mid, []);
+      said.textContent = isMatchId(mid) ? '' : DZ_TEXT.badId;
+      if (isMatchId(mid)) this.open(mid, []);
     };
     return el('section', { class: 'dz-part', attrs: { id: 'dz-find', 'aria-labelledby': 'dz-find-title' } },
       el('h3', { attrs: { id: 'dz-find-title' } }, DZ_TEXT.find),

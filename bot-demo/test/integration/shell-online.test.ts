@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
-// The app shell's online wiring (main.ts), with fakes for Firebase, sign-in, presence, the
-// matchmaker and the match screen: one online session per page whose ONE Matchmaker outlives
-// the lobby screen (two for one uid would fight over mm/q/{uid}), the match-found banner
-// mounted once, presence 'lobby' set before the lobby screen and 'match' on the match route,
-// the match route's OnlineMatchScreen built on the session, and the matchmaker disposed only
-// when the page really goes away. OnlineMatchScreen itself: test/screens/online-match.test.ts;
-// resuming an active match after sign-in and Return to match: shell-resume.test.ts.
+// The online part of the app (parts/online.ts) behind the real router, with fakes for Firebase,
+// sign-in, presence, the matchmaker and the match screen: one online session per page whose ONE
+// Matchmaker outlives the lobby screen (two for one uid would fight over mm/q/{uid}), the
+// match-found banner mounted once, presence 'lobby' set before the lobby screen, the match route's
+// OnlineMatchScreen built on the session, and the matchmaker disposed only when the page really
+// goes away. OnlineMatchScreen itself: test/screens/online-match.test.ts; resuming an active match
+// after sign-in and Return to match: shell-resume.test.ts.
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FakeMatchmaker, FakePresence } from '../screens/lobby-fakes';
 import { MID, paired, searching } from '../screens/lobby-fakes';
@@ -18,7 +18,7 @@ const fakes = vi.hoisted(() => ({
   mm: null as FakeMatchmaker | null,
   presence: null as FakePresence | null,
   /** What each OnlineMatchScreen was built with. */
-  matchScreens: [] as Array<{ uid: string; mid: string; user: { uid: string; username: string } }>,
+  matchScreens: [] as Array<{ uid: string; mid: string }>,
 }));
 
 // The settings, which the lobby's banner takes its news from: none.
@@ -29,6 +29,8 @@ vi.mock('../../src/net/config', async (importOriginal) => ({
 vi.mock('../../src/net/firebase', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/net/firebase')>()),
   onlineAvailable: () => true,
+  resolveOnlineConfig: () => ({ ok: true }),
+  fetchSdk: async () => {},
   getFirebase: async () => ({}),
   retainOnline: () => {
     fakes.holds += 1;
@@ -50,7 +52,7 @@ vi.mock('../../src/net/budget', async (importOriginal) => {
   };
 });
 // So do the page's account, its Saturday Cup and the resolver of an open ranked result, which the session
-// starts (main.ts): the fake client has no SDK. Their own tests: test/net/account*, test/net/cup*,
+// starts: the fake client has no SDK. Their own tests: test/net/account*, test/net/cup*,
 // test/match/ranked/pending*.
 vi.mock('../../src/net/account', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/net/account')>()),
@@ -60,8 +62,8 @@ vi.mock('../../src/net/cup', async (importOriginal) => {
   const { noCup } = await import('../screens/lobby-fakes');
   return { ...(await importOriginal<typeof import('../../src/net/cup')>()), cupOf: noCup };
 });
-vi.mock('../../src/match/online/ranked', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../src/match/online/ranked')>()),
+vi.mock('../../src/match/online/resolver', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/match/online/resolver')>()),
   resolvePending: () => ({ state: { kind: 'idle' }, subscribe: () => () => {}, stop: () => {} }),
 }));
 vi.mock('../../src/net/auth', () => ({ ensureGuest: async () => ({ uid: 'me1', name: 'Guest-1314' }) }));
@@ -85,16 +87,16 @@ vi.mock('../../src/net/presence', async (importOriginal) => {
     subscribeOnline: () => () => {},
   };
 });
-vi.mock('../../src/match/online/resilience', () => ({
+vi.mock('../../src/match/online/rejoin', () => ({
   resumeActiveMatch: async () => null, // no unfinished match
   watchActiveMatch: () => () => {},
 }));
 vi.mock('../../src/screens/OnlineMatchScreen', () => ({
   OnlineMatchScreen: class {
     private readonly root = document.createElement('div');
-    constructor(ctx: { uid: string }, mid: string, user: { uid: string; username: string }) {
+    constructor(ctx: { uid: string }, mid: string) {
       this.root.id = 'online-match';
-      fakes.matchScreens.push({ uid: ctx.uid, mid, user });
+      fakes.matchScreens.push({ uid: ctx.uid, mid });
     }
     getElement(): HTMLElement {
       return this.root;
@@ -138,7 +140,7 @@ afterAll(() => {
   setHash('#/'); // tears down whatever is mounted
 });
 
-describe('the online session (main.ts)', () => {
+describe('the online session', () => {
   it('#/lobby opens one session: LobbyScreen on the matchmaker, the banner on the body', async () => {
     setHash('#/lobby');
     await vi.waitFor(() => expect($('#lobby-screen')).not.toBeNull());
@@ -169,9 +171,10 @@ describe('the online session (main.ts)', () => {
     await mm.cancel();
   });
 
-  it('the banner opens a match for a pairing away from the lobby; the match route sets match', async () => {
+  it('the banner opens a match for a pairing away from the lobby; the status is left to its session', async () => {
     setHash('#/willow');
     const mm = fakes.mm!;
+    fakes.log.length = 0;
     mm.set(paired('Guest-2042', MID));
     expect($('#match-found-banner')?.hidden).toBe(false);
     expect($('#match-found-name')?.textContent).toBe('Guest-2042');
@@ -179,10 +182,8 @@ describe('the online session (main.ts)', () => {
     expect(fakes.log).toContain('reset');
     expect(location.hash).toBe(`#/match/${MID}`);
     await vi.waitFor(() => expect($('#online-match')).not.toBeNull());
-    expect(fakes.matchScreens).toEqual([
-      { uid: 'me1', mid: MID, user: expect.objectContaining({ uid: expect.stringMatching(/^guest_/), username: 'Player' }) },
-    ]);
-    expect(fakes.presence?.getStatus()).toBe('match');
+    expect(fakes.matchScreens).toEqual([{ uid: 'me1', mid: MID }]);
+    expect(fakes.log.filter((entry) => entry.startsWith('presence:'))).toEqual([]);
     expect($('#match-found-banner')?.hidden).toBe(true);
     expect(fakes.holds).toBe(1); // the match route's
     expect(fakes.created).toBe(1);

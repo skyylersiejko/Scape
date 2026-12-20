@@ -1,7 +1,7 @@
 // Shared helpers for the seam tests (not a test file itself): seeded games, a
 // state without the reducer's bookkeeping, a fake online controller and a
 // loopback pair of online controllers that share one action log.
-import type { GameState, User } from '../../../src/types';
+import type { GameState } from '../../../src/types';
 import type { GameAction, Uid } from '../../../src/game/actions/types';
 import type { GameEvent } from '../../../src/game/events';
 import { createInitialGameState } from '../../../src/game/engine';
@@ -16,19 +16,15 @@ export const SEED = '00112233445566778899aabbccddeeff';
 export const T = 1_700_000_000_000;
 export const HOSTILE = '<img src=x onerror=alert(1)>';
 
-export function user(uid: string = HUMAN): User {
-  return { uid, username: uid, rank: 100, wins: 0, losses: 0, online: true, lastSeen: 0, friends: [], avatarColor: '#fff' };
-}
-
 /** A seeded local game, the human as player1 and Willow as player2. */
 export function genesis(seed = SEED, now = T, p1 = HUMAN, p2 = BOT): GameState {
-  return createInitialGameState('local_bot_game', p1, p2, 100, 100, { seed, now });
+  return createInitialGameState('local_bot_game', p1, p2, { seed, now });
 }
 
 /**
  * The reducer's bookkeeping (seq, started, timeout counts, end reason, deadline,
- * the owed discard), which master's engine calls never wrote. Everything else is
- * game state and must match.
+ * the owed discard), which the engine's own functions don't write. Everything else
+ * is game state and must match.
  */
 export const BOOKKEEPING = ['seq', 'started', 'timeouts', 'endReason', 'deadline', 'pendingDiscard'] as const;
 
@@ -70,25 +66,23 @@ type Mode = 'apply' | { refuse: string } | 'throw';
 /**
  * An online controller the test drives: the viewer's act() is recorded and (by
  * default) applied through the reducer with online rules, like a move that came
- * back from the database; `arrive` brings in the opponent's moves; `snapshot`
- * a rebuilt state. Its clock is the (fake) system clock plus `offset`, as the
- * server clock is Date.now() plus the server offset.
+ * back from the database; `arrive` brings in what the screen did not send: the
+ * opponent's moves, and the timeouts; `snapshot` a rebuilt state. Its clock is
+ * the (fake) system clock plus `offset`, as the server clock is Date.now() plus
+ * the server offset.
  */
 export class FakeOnlineController implements MatchController {
   readonly kind = 'online' as const;
   readonly viewerUid: Uid;
-  /** Set: this controller claims timeouts itself (as match-resilience's watcher does). */
-  readonly claimsTimeouts?: boolean;
   readonly acts: GameAction[] = [];
   offset = 0;
   mode: Mode = 'apply';
   private current: GameState;
   private readonly listeners = new Set<MatchListener>();
 
-  constructor(state: GameState, viewerUid: Uid, opts: { claimsTimeouts?: boolean } = {}) {
+  constructor(state: GameState, viewerUid: Uid) {
     this.current = state;
     this.viewerUid = viewerUid;
-    if (opts.claimsTimeouts !== undefined) this.claimsTimeouts = opts.claimsTimeouts;
   }
 
   get state(): GameState { return this.current; }
@@ -102,7 +96,7 @@ export class FakeOnlineController implements MatchController {
     return this.apply(this.viewerUid, action);
   }
 
-  /** The opponent's move arrives. */
+  /** A move of `by` arrives that the screen did not send. */
   arrive(by: Uid, action: GameAction): ActResult {
     return this.apply(by, action);
   }

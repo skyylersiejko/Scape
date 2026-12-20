@@ -46,6 +46,9 @@ class Cards extends React.Component {
             <img
               className="Card_Image"
               src={card.image}
+              width={512}
+              height={512}
+              loading="lazy"
               alt={card.name}
               onError={(e) => { e.target.src = error_Image; }}
             />

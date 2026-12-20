@@ -1,7 +1,7 @@
 // What accounts need of the desktop app (electron/main.cjs): pasting into the form on a Mac, and one
-// copy at a time, because a second one would be another guest. Electron never starts here: main.cjs
-// runs with a stand-in that writes down what it asks for. In the real app: C7 and C11 of
-// tools/electron/check-packaged.mjs.
+// copy at a time, because a second one would be another guest. And what becomes of a link out of the
+// game. Electron never starts here: main.cjs runs with a stand-in that writes down what it asks for.
+// In the real app: C4, C7 and C11 of tools/electron/check-packaged.mjs.
 import { EventEmitter } from 'node:events';
 import Module, { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +16,8 @@ async function start({ platform = 'darwin', alone = true, minimized = false } = 
   const calls: string[] = [];
   const menus: unknown[] = [];
   const windows: object[] = [];
+  const opened: string[] = [];
+  let onLink: (details: { url: string }) => { action: string } = () => ({ action: 'nobody asked' });
   const call = (name: string) => () => void calls.push(name);
   class BrowserWindow {
     static getAllWindows = () => windows;
@@ -24,6 +26,7 @@ async function start({ platform = 'darwin', alone = true, minimized = false } = 
     show = call('show');
     focus = call('focus');
     isMinimized = () => minimized;
+    webContents = { setWindowOpenHandler: (handler: typeof onLink) => { onLink = handler; } };
     constructor() {
       calls.push('window');
       windows.push(this);
@@ -38,11 +41,12 @@ async function start({ platform = 'darwin', alone = true, minimized = false } = 
     },
     whenReady: () => Promise.resolve(),
   });
+  const shell = { openExternal: (url: string) => void opened.push(url) };
   const Menu = { buildFromTemplate: (template: unknown) => template, setApplicationMenu: (menu: unknown) => menus.push(menu) };
 
   const loader = Module as unknown as { _load: (request: string, ...rest: unknown[]) => unknown };
   const load = loader._load;
-  loader._load = (request, ...rest) => (request === 'electron' ? { app, BrowserWindow, Menu } : load.call(Module, request, ...rest));
+  loader._load = (request, ...rest) => (request === 'electron' ? { app, BrowserWindow, Menu, shell } : load.call(Module, request, ...rest));
   delete require.cache[MAIN];
   try {
     require(MAIN);
@@ -50,7 +54,7 @@ async function start({ platform = 'darwin', alone = true, minimized = false } = 
     loader._load = load;
   }
   await Promise.resolve();
-  return { app, calls, menus, windows };
+  return { app, calls, menus, windows, opened, link: (url: string) => onLink({ url }) };
 }
 
 afterEach(() => { vi.restoreAllMocks(); });
@@ -65,6 +69,13 @@ describe('the menu', () => {
     const { menus } = await start({ platform });
     expect(menus).toEqual([null]);
   });
+});
+
+it('a link out of the game opens in the browser or the mail program, and never a window of the app', async () => {
+  const { opened, link } = await start();
+  const out = ['https://example.org/issues', 'mailto:ann@example.org?subject=A%20bug'];
+  for (const url of [...out, 'http://example.org/', 'file:///etc/hosts', 'about:blank']) expect(link(url), url).toEqual({ action: 'deny' });
+  expect(opened).toEqual(out);
 });
 
 describe('a second copy', () => {

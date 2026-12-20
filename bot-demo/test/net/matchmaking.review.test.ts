@@ -6,17 +6,12 @@
 // server's values, and the revert of a refused write before its promise rejects.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PROTOCOL_VERSION, TEST_LIMITS } from '../../src/net/contract';
+import { PROTOCOL_VERSION, QUEUE_JOIN_GAP_MS, TEST_LIMITS } from '../../src/net/contract';
 import {
-  JOIN_TIMEOUT_MS,
-  MATCHMAKING_ERRORS,
-  QUEUE_JOIN_GAP_MS,
-  QUEUE_QUERY_LIMIT,
-  createMatchmaker,
-  eligibleEntries,
-  type Matchmaker,
+  JOIN_TIMEOUT_MS, MATCHMAKING_ERRORS, QUEUE_QUERY_LIMIT, createMatchmaker, type Matchmaker,
   type MatchmakingState,
 } from '../../src/net/matchmaking';
+import { eligibleEntries } from '../../src/net/pairing';
 import { SERVER_TS } from './fakes';
 import {
   deferred,
@@ -34,19 +29,17 @@ const ME = 'u1';
 const ENTRY = 'mm/q/u1';
 const ACTIVE = 'active/u1';
 const QUEUE = 'mm/q';
-const PRESENCE = 'presence';
 const OFFSET = 7_000;
 const ENTRY_VALUE = { at: SERVER_TS, v: PROTOCOL_VERSION };
 const STAMP = 'rate/u1/q';
-/** A casual join: the entry and its stamp in one root update (review quota Q1). */
+/** A casual join: the entry and its stamp in one root update. */
 const JOIN = ['update', '', { [ENTRY]: ENTRY_VALUE, [STAMP]: { at: SERVER_TS } }];
 /** A little more than the matchmaker waits between two joins. */
 const GAP = QUEUE_JOIN_GAP_MS + 200;
 const THEIRS = '-NmmMatch00000000777';
 
 const entry = (at: number, extra: Record<string, unknown> = {}) => ({ at, v: PROTOCOL_VERSION, ...extra });
-const online = (...uids: string[]) =>
-  Object.fromEntries(uids.map((uid, i) => [uid, { on: true, at: 1, n: `Guest-${2000 + i}`, st: 'queue' }]));
+
 const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 
 interface Rig {
@@ -114,7 +107,7 @@ describe('C1: Play Online right after Cancel while our pairing update is unanswe
   async function cancelledMidAttempt(r: Rig) {
     const t = r.now();
     await searching(r, t);
-    r.db.emit(PRESENCE, online(ME, 'u2'));
+    r.db.online('u2');
     const update = deferred();
     r.db.holdNextUpdate(update);
     r.db.emit(QUEUE, { u1: entry(t), u2: entry(t + 10) });
@@ -184,7 +177,7 @@ describe('C2: our entry deleted while our own pairing update is in flight', () =
     const r = rig();
     const t = r.now();
     await searching(r, t);
-    r.db.emit(PRESENCE, online(ME, 'u2'));
+    r.db.online('u2');
     const update = deferred();
     r.db.holdNextUpdate(update);
     r.db.emit(QUEUE, { u1: entry(t), u2: entry(t + 10) });
@@ -262,7 +255,7 @@ describe('C6: a claim on our own entry whose match holds no lock on us', () => {
     const r = rig();
     const t = r.now();
     await searching(r, t);
-    r.db.emit(PRESENCE, online(ME, 'u2'));
+    r.db.online('u2');
     const update = deferred();
     r.db.holdNextUpdate(update);
     r.db.emit(QUEUE, { u1: entry(t), u2: entry(t + 10) }); // u2's entry: we initiate at once
@@ -283,7 +276,7 @@ describe('C6: a claim on our own entry whose match holds no lock on us', () => {
     // Another player is waiting; the fresh entry is paired like any other.
     const t2 = r.now();
     r.db.emit(ENTRY, entry(t2 + 10));
-    r.db.emit(PRESENCE, online(ME, 'u2', 'u3'));
+    r.db.online('u2', 'u3');
     r.db.holdNextUpdate(deferred());
     r.db.emit(QUEUE, { u3: entry(t2), u1: entry(t2 + 10) });
     await tick(10_000);
@@ -322,14 +315,12 @@ describe('C6: a claim on our own entry whose match holds no lock on us', () => {
 
 describe('C7: entries whose owners only claim to be online fill the queue query', () => {
   const zombies = Array.from({ length: QUEUE_QUERY_LIMIT }, (_, i) => `z${String(i).padStart(3, '0')}`);
-  /** 200 presence rows: the online list is capped, so presence is not known for everyone. */
-  const crowd = () => online(...zombies, ...Array.from({ length: 98 }, (_, i) => `w${i}`), ME, 'u2');
 
   it('a player outside the first QUEUE_QUERY_LIMIT entries reads from its own position and pairs', async () => {
     const r = rig();
     const t = r.now();
     await searching(r, t);
-    r.db.emit(PRESENCE, crowd());
+    r.db.online(...zombies, 'u2');
     // Younger than queueMaxAgeMs, so nobody may delete them yet.
     r.db.emit(QUEUE, Object.fromEntries(zombies.map((z, i) => [z, entry(t - 2_000 + i)])));
     const own = ownWindowPath(t, ME);
@@ -348,11 +339,11 @@ describe('C7: entries whose owners only claim to be online fill the queue query'
     expect(calls(r, 'remove', 'mm/q/z000')).toEqual([]);
   });
 
-  it('entries at least queueMaxAgeMs old are skipped and deleted, also while the online list is capped', async () => {
+  it('entries at least queueMaxAgeMs old are skipped and deleted, whatever their owners\' presence says', async () => {
     const r = rig();
     const t = r.now();
     await searching(r, t);
-    r.db.emit(PRESENCE, crowd());
+    r.db.online(...zombies, 'u2');
     r.db.emit(QUEUE, Object.fromEntries(zombies.map((z, i) => [z, entry(t - 86_400_000 + i)])));
     await tick();
     const removed = r.db.calls.filter((c) => c[0] === 'remove').map((c) => c[1]);
@@ -367,7 +358,7 @@ describe('C7: entries whose owners only claim to be online fill the queue query'
     const r = rig();
     const t = r.now();
     await searching(r, t);
-    r.db.emit(PRESENCE, crowd());
+    r.db.online(...zombies, 'u2');
     r.db.emit(QUEUE, Object.fromEntries(zombies.map((z, i) => [z, entry(t - 2_000 + i)])));
     expect(r.db.listenerCount(ownWindowPath(t, ME))).toBe(1);
     r.db.emit(QUEUE, { u1: entry(t) });

@@ -15,6 +15,7 @@
 // report that measured it (CITED).
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { ESTIMATE } from '../prune/lib/decide.mjs';
 
 export const HOURS = 720;
 /** The free plan, as the plan (D2 §1.1) checked it on 3 Dec 2026. One GB is 10^9 bytes here (the smaller reading). */
@@ -43,12 +44,6 @@ export const ASSUMPTIONS = Object.freeze({
   presenceChangesPerHour: 8,
   /** Rows the lobby's list asks for at most (src/screens/LobbyScreen.ts LOBBY_LIST_LIMIT). */
   listCap: 50,
-  /**
-   * Rows the matchmaker's own read of that list holds at most (src/net/presence.ts ONLINE_QUERY_LIMIT).
-   * Each match has one search, and each search reads the list again beside the lobby's. What the
-   * lobby's list then gets twice while the search lasts is not counted: nobody knows how long people wait.
-   */
-  searchListCap: 200,
   /** Lobby entries an hour: the first, and the return after each match (both read the list and the chat again). */
   lobbyEntriesPerHour: 2,
   /** New connections an hour: the first visit, and the return after the page guard let the connection go. */
@@ -90,8 +85,6 @@ export const CITED = Object.freeze({
 
 /** For a run of the probe without its ranked part: a ranked result for one player (the SP, the rating and the result's rows). */
 export const RANKED_ESTIMATE = Object.freeze({ bytes: 124 + 2 * 300, frames: 3, status: 'to measure' });
-/** Stored bytes of one in-match chat message (prune's estimate), for the storage table. */
-export const STORED_MATCH_CHAT_MESSAGE = 120;
 
 /** @param {{ bytes: number, frames: number }} c */
 export const wireOf = (c) => c.bytes + c.frames * OVERHEAD.perFrame;
@@ -140,7 +133,7 @@ export function distill(b) {
   return {
     source: { when: b.when ?? null, where: 'the emulators, production rules and limits, headless Chrome', matches: matches.length },
     match: {
-      /** Each player's download, a match of the probe on average, and as fixed + perAction × actions. */
+      /** Each player's download from Play Online on, so with its search: a match of the probe on average, and as fixed + perAction × actions. */
       perPlayer: r(avg(players.map(({ p }) => p.matchOnlyWire.in))),
       perPlayerPayload: r(avg(players.map(({ p }) => p.matchOnly.in))),
       wire: fit(perMatch((p) => p.matchOnlyWire.in)),
@@ -164,7 +157,8 @@ export function distill(b) {
       perRow: r(areaIn(guestWire, 'lobby list') / rows),
       perRowPayload: r(areaIn(guest, 'lobby list') / rows),
     },
-    search: b.search ? searchSummary(b.search) : null,
+    /** A search with one other player in the queue: all it downloads, and of that whether that player is there. */
+    search: b.search ? { whole: b.search.wire?.in ?? 0, perQueued: b.search.thereWire?.in ?? 0 } : null,
     chat: {
       post: b.post60?.reader?.wire?.in ?? 0,
       postPayload: b.post60?.reader?.in ?? 0,
@@ -188,23 +182,6 @@ export function distill(b) {
     idlePerHour: r(((b.idle?.in ?? 0) / Math.max(1, b.idle?.seconds ?? 1)) * 3600),
     page: b.page ? pageSummary(b.page) : null,
     ranked: b.ranked ? rankedSummary(b.ranked) : null,
-  };
-}
-
-/**
- * A search from the probe: the matchmaker's own read of the list of who is online, beside the
- * lobby's, and one presence change while both are attached.
- * @param {any} s
- */
-function searchSummary(s) {
-  const rows = Math.max(1, s.rows ?? 1);
-  return {
-    rows: s.rows ?? 0,
-    list: s.listWire?.in ?? 0,
-    listPayload: s.list?.in ?? 0,
-    perRow: Math.round((s.listWire?.in ?? 0) / rows),
-    perRowPayload: Math.round((s.list?.in ?? 0) / rows),
-    changeWhileSearching: s.change?.wireIn ?? 0,
   };
 }
 
@@ -269,11 +246,11 @@ export function perPlayerHour(m, n, a = ASSUMPTIONS) {
   const shown = Math.min(n, a.listCap);
   const entries = a.lobbyEntriesPerHour;
   const ranked = m.ranked?.perPlayer ?? wireOf(RANKED_ESTIMATE);
-  const searchRow = m.search?.perRow ?? m.list.perRow;
+
   const rows = {
     matches: a.matchesPerHour * matchPerPlayer(m, a),
     list: a.listWatchers * a.presenceChangesPerHour * shown * m.list.perChange + entries * shown * m.list.perRow,
-    search: a.matchesPerHour * Math.min(n, a.searchListCap) * searchRow,
+
     chat: a.chatWatchers * chatPostsPerHour(n, a) * m.chat.post + entries * m.chat.window,
     social: a.dmsPerHour * 2 * wireOf(CITED.dmHead)
       + a.matchesPerHour * a.matchChatPerMatch * wireOf(CITED.matchChatMessage)
@@ -335,7 +312,7 @@ export function carriedByDownload(m, a = ASSUMPTIONS, quota = SPARK.downloadPerM
  * @param {Assumptions} [a]
  */
 export const storedPerMatch = (m, a = ASSUMPTIONS) =>
-  m.match.storedFit.fixed + m.match.storedFit.perAction * a.actionsPerMatch + 2 * a.matchChatPerMatch * STORED_MATCH_CHAT_MESSAGE;
+  m.match.storedFit.fixed + m.match.storedFit.perAction * a.actionsPerMatch + 2 * a.matchChatPerMatch * ESTIMATE.chatMessageBytes;
 
 /**
  * Storage with the prune keeping `keepDays`: matches a day (two players each) times their size.
@@ -396,7 +373,7 @@ export function tables(m, a = ASSUMPTIONS, ns = [20, 50, 100]) {
   const labels = {
     matches: 'Matches',
     list: `Presence list (cap ${a.listCap})`,
-    search: `The list again at every search (cap ${a.searchListCap})`,
+
     chat: 'Lobby chat (slow mode bounds it)',
     social: 'DMs, in-match chat, friends',
     views: 'Leaderboard and profile views',

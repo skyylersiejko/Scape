@@ -16,7 +16,9 @@ import { watchActiveMatch } from '../../match/online/rejoin';
 import { watchMissing, type Missing } from '../../net/account';
 import { configOf } from '../../net/config';
 import { ratingPath, type RatingRow } from '../../net/contract';
-import type { RankedTerms } from '../../net/matchmaking';
+import { stakesOf, type RankedTerms } from '../../net/elo';
+import { ENDS_SEARCH, isSearching } from '../../net/matchmaking';
+import { numbersAt } from '../../net/rows';
 import { el } from '../../ui/dom';
 import { titleOf } from '../../ui/titles';
 import { playCard } from './boxes';
@@ -26,11 +28,6 @@ import type { LobbyPanel, LobbyPanelContext } from './panels';
 type Rating = Pick<RatingRow, 'r' | 'g' | 'w' | 'l' | 'st'>;
 
 const PLAY = 'Play Ranked';
-
-/** The stakes alone, "win +13 / lose −19" or "Placement game: no rating change", for any screen. */
-export function stakesOf(terms: RankedTerms): string {
-  return terms.placement ? 'Placement game: no rating change' : `win +${terms.win} / lose ${terms.lose === 0 ? '0' : `−${terms.lose}`}`;
-}
 
 /** What the lobby says the moment a ranked opponent is found. */
 export function stakesText(terms: RankedTerms): string {
@@ -49,12 +46,6 @@ function gamesText({ g, w, l }: Rating): string {
   return g === 0 ? 'No ranked games yet' : `${g} ${g === 1 ? 'game' : 'games'}: ${w} won, ${l} lost`;
 }
 
-function isRating(value: unknown): value is Rating {
-  if (typeof value !== 'object' || value === null) return false;
-  const { r, g, w, l, st } = value as Record<string, unknown>;
-  return [r, g, w, l, st].every((n) => typeof n === 'number' && Number.isFinite(n));
-}
-
 export const rankedPanel: LobbyPanel = {
   id: 'ranked',
   place: 'card',
@@ -66,6 +57,7 @@ export const rankedPanel: LobbyPanel = {
     let missing: Missing | null | undefined;
     /** ratings/{me}: undefined until read, null when there is none, 'unreadable' after a refusal. */
     let row: Rating | null | undefined | 'unreadable';
+    const own = (): Rating | null => (typeof row === 'object' ? row : null);
     let activeMid: string | null = null;
     /** The message of a ranked search that ended in an error, until the next search. */
     let failure: string | null = null;
@@ -113,7 +105,7 @@ export const rankedPanel: LobbyPanel = {
 
     function renderCard(): void {
       const values = config.value;
-      const known: Rating | null = isRating(row) ? row : row === null && values.elo ? { r: values.elo.start, g: 0, w: 0, l: 0, st: 0 } : null;
+      const known = own() ?? (row === null && values.elo ? { r: values.elo.start, g: 0, w: 0, l: 0, st: 0 } : null);
       rating.textContent = known ? String(known.r) : row === undefined ? '…' : '—';
       const named = known ? titleOf(values, known) : null;
       title.textContent = named?.name ?? '';
@@ -127,7 +119,8 @@ export const rankedPanel: LobbyPanel = {
     function about(): string {
       const values = config.value;
       const { elo } = values;
-      if (elo && (!isRating(row) || row.g < elo.place)) {
+      const mine = own();
+      if (elo && (!mine || mine.g < elo.place)) {
         return "Ratings don't change while you or your opponent are in placement.";
       }
       const gap = values.limits.maxGap;
@@ -146,7 +139,7 @@ export const rankedPanel: LobbyPanel = {
       } else if (state.phase !== 'idle' && state.phase !== 'error') {
         failure = null;
       }
-      const searching = state.phase === 'joining' || state.phase === 'searching';
+      const searching = isSearching(state);
       let say = '';
       if (searching && state.mode === 'ranked') {
         show(state.phase === 'joining' ? 'Joining…' : 'Searching…', false);
@@ -155,7 +148,7 @@ export const rankedPanel: LobbyPanel = {
       } else if (searching) {
         if (missing?.route) {
           show(missing.text, true, missing.route);
-          say = 'Going there ends your search.';
+          say = ENDS_SEARCH;
         } else {
           show(PLAY, false);
           say = "You're searching for a casual game. Cancel it to play ranked.";
@@ -193,7 +186,7 @@ export const rankedPanel: LobbyPanel = {
         db.ref(ctx.client.db, ratingPath(ctx.uid)),
         (snap) => {
           const value: unknown = snap.val();
-          row = value === null ? null : isRating(value) ? value : 'unreadable';
+          row = value === null ? null : numbersAt(value, ['r', 'g', 'w', 'l', 'st']) ?? 'unreadable';
           update();
         },
         (failed) => {

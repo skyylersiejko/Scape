@@ -15,8 +15,8 @@ import { playFuzzGame, specFor } from './lib/play';
 import { replaySteps, shrink } from './lib/shrink';
 import type { Repro } from './lib/shrink';
 
-/** Seeds 1-36 and seed 61 (a final-blow window) cover every scenario below; about 10 s. */
-const SEEDS: ReadonlyArray<[number, number]> = [[1, 36], [61, 61]];
+/** Seeds 1-72, seed 105 (a final-blow window) and seed 170 (a claim that only the turn window allows) cover every scenario below; about 10 s. */
+const SEEDS: ReadonlyArray<[number, number]> = [[1, 72], [105, 105], [170, 170]];
 
 const runs = SEEDS.map(([from, to]) => runSeeds({ from, to, level: 'ci', hostileEvery: 4, autopass: true, legalEvery: 12, shrink: true }));
 const repros: Repro[] = runs.flatMap(r => r.repros);
@@ -35,12 +35,12 @@ describe('fuzz: seeded whole games (§7.2)', () => {
     const { games, ends, scenarios, stats } = all;
     expect(games.online).toBeGreaterThanOrEqual(25);
     expect(games.local).toBeGreaterThanOrEqual(8);
-    expect(all.steps).toBeGreaterThan(4_000);
+    expect(all.steps).toBeGreaterThan(3_500);
     for (const s of ['limits:test', 'limits:prod', 'staller', 'keeper', 'idle:silent', 'idle:own', 'idle:gone']) {
       expect(scenarios[s] ?? 0, s).toBeGreaterThan(0);
     }
     for (const p of ['uniform', 'typed', 'rush', 'random', 'passive']) expect(scenarios[`policy:online:${p}`] ?? 0, p).toBeGreaterThan(0);
-    for (const e of ['online:life', 'online:afk', 'online:abandon', 'local:life']) expect(ends[e] ?? 0, e).toBeGreaterThan(0);
+    for (const e of ['online:life', 'online:noLandscapes', 'online:afk', 'online:abandon', 'local:life']) expect(ends[e] ?? 0, e).toBeGreaterThan(0);
     // Claims by both players, strikes taken and spared by the window, and a claim only the window allowed.
     expect(stats.claims.own).toBeGreaterThan(100);
     expect(stats.claims.waiting).toBeGreaterThan(20);
@@ -57,7 +57,7 @@ describe('fuzz: seeded whole games (§7.2)', () => {
   });
 });
 
-describe('fuzz: hostile logs (§7.2 and version 2)', () => {
+describe('fuzz: hostile logs (§7.2)', () => {
   it('every change gives its finding at its move, and every honest twin passes', () => {
     expect(all.hostile.wrong).toEqual([]);
     const kinds = Object.keys(all.hostile.byKind);

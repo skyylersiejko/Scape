@@ -12,12 +12,12 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { deleteApp, initializeApp, type FirebaseApp } from 'firebase/app';
 import * as database from 'firebase/database';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { memoryStore } from '../../src/match/online/storage';
 import { accountOf } from '../../src/net/account';
 import { Achievements } from '../../src/net/achievements';
 import { AccountAchievements, achievementRowsOf } from '../../src/net/achievementRows';
 import { ANCIENT_IDS, achievementsPath, utcDay, type AchievementId } from '../../src/net/contract';
 import type { FirebaseClient } from '../../src/net/firebase';
+import { memoryStore } from '../../src/net/store';
 import { FakeWorld } from './account-fakes';
 
 const DB_HOST = process.env.FIREBASE_DATABASE_EMULATOR_HOST ?? '';
@@ -98,7 +98,7 @@ describe.skipIf(!DB_HOST)(`achievements on the emulator (${PROJECT_ID})`, { time
       [`matches/${MID(1)}`]: {
         meta: { a: 'bob1', b: 'ann1', mode: 'ranked', v: 2, at },
         setup: { anc: { ann1: { d: 'field_of_imagination', at } } },
-        actions: { s000004: { n: 4, by: 'ann1', t: 'useAncient', a: '{}', at, h: 'h' } },
+        actions: { s000004: { by: 'b', a: '{"t":"useAncient"}', at, h: 'h' } },
         result: { claim: { w: 'ann1', why: 'game', by: 'ann1', at, seq: 4, h: 'h' } },
       },
       [`history/ann1/${MID(1)}`]: { o: 'bob1', n: 'Bob', w: true, d: 22, r: 1622, why: 'game', at },

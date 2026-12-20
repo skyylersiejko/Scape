@@ -35,7 +35,8 @@ import type { AppScreen, OnlineContext } from '../main';
 import type { Account } from '../net/account';
 import { isUsername, type NewsPlace } from '../net/contract';
 import type { FirebaseClient } from '../net/firebase';
-import type { Matchmaker, MatchmakingState } from '../net/matchmaking';
+import { activityOf } from '../net/friends';
+import { isSearching, type Matchmaker, type MatchmakingState } from '../net/matchmaking';
 import {
   subscribeOnline,
   type OnlineSnapshot,
@@ -43,6 +44,7 @@ import {
   type PresenceStatus,
   type SubscribeOnlineOptions,
 } from '../net/presence';
+import { clockText } from '../ui/clockText';
 import { el } from '../ui/dom';
 import { mountFriendButton } from '../ui/friend-actions';
 import { picture, pictureOf, portrait } from '../ui/portrait';
@@ -71,13 +73,13 @@ export interface LobbyScreenOptions {
   readonly matchMedia?: (query: string) => MediaWatch | null;
   /** How long "Opponent found" shows before the match opens. Default PAIRED_DELAY_MS. */
   readonly pairedDelayMs?: number;
-  /** With no connection this long after opening, say the servers are unreachable (D2 §5.8). Default 15000 ms. */
+  /** With no connection this long after opening, say the servers are unreachable. Default 15000 ms. */
   readonly unreachableAfterMs?: number;
   /**
    * The player's unfinished match (active/{me}, CONTRACT.md §6.10): calls the listener with
    * its mid, or null, once read and on every change, and returns the unsubscribe function.
    * While it reports a mid, the lobby offers the way back to it. Default: none (the router
-   * passes match-resilience's watchActiveMatch).
+   * passes watchActiveMatch of match/online/rejoin.ts).
    */
   readonly watchActiveMatch?: (listener: (mid: string | null) => void) => () => void;
   /** The feature panels. Default: none (the router passes the listed ones, lobby/panel-items.ts). */
@@ -128,15 +130,6 @@ const isScreen = (place: NewsPlace): place is 'profile' | 'leaderboard' | 'frien
 
 function windowMatchMedia(query: string): MediaWatch | null {
   return typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(query) : null;
-}
-
-/** m:ss (h:mm:ss past an hour); negative or invalid input counts as 0. */
-export function formatElapsed(ms: number): string {
-  const total = Number.isFinite(ms) ? Math.max(0, Math.floor(ms / 1000)) : 0;
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const seconds = String(total % 60).padStart(2, '0');
-  return hours > 0 ? `${hours}:${String(minutes).padStart(2, '0')}:${seconds}` : `${minutes}:${seconds}`;
 }
 
 /** "N online", or "<limit>+ online" when the query hit its limit. */
@@ -478,8 +471,7 @@ export class LobbyScreen implements AppScreen {
   }
 
   private back(): void {
-    const { phase } = this.mm.state();
-    if (phase === 'searching' || phase === 'joining' || this.joinInFlight) this.leaveQueue();
+    if (isSearching(this.mm.state()) || this.joinInFlight) this.leaveQueue();
     this.ctx.navigate({ name: 'start' }, { replace: true });
   }
 
@@ -634,7 +626,7 @@ export class LobbyScreen implements AppScreen {
   private updateElapsed(): void {
     const state = this.state;
     if (!this.elapsedEl || state.phase !== 'searching') return;
-    this.elapsedEl.textContent = formatElapsed(this.ctx.serverNow() - state.since);
+    this.elapsedEl.textContent = clockText(this.ctx.serverNow() - state.since, Math.floor);
   }
 
   private syncTimers(): void {
@@ -793,7 +785,7 @@ export class LobbyScreen implements AppScreen {
           el('span', { class: 'lobby-player-name-text', attrs: { 'data-name-of': user.uid } }, user.name),
           isMe ? el('span', { class: 'lobby-player-you' }, ' (you)') : null),
         el('div', { class: 'lobby-player-status' },
-          el('span', { class: ['lobby-player-dot', status && `st-${status}`], attrs: { 'aria-hidden': 'true' } }), status ? STATUS_TEXT[status] : 'online'),
+          el('span', { class: `activity-dot is-${activityOf(status)}`, attrs: { 'aria-hidden': 'true' } }), status ? STATUS_TEXT[status] : 'online'),
       ),
       isMe || !isUsername(user.name) ? null : this.friendButton(user),
     );

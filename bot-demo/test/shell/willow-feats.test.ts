@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-// The app's own page (main.ts): a game against Willow has the player's card back and counts for their
-// achievements, and the page tells what was unlocked. Without Firebase, as that game is. What counts in
-// a game: test/match/observe.test.ts; an online match: match-feats.test.ts.
+// The app's own page, opened on a game against Willow (parts/willow.ts): it has the player's card back
+// and counts for their achievements, and the page tells what was unlocked. Without Firebase, as that game
+// is. What counts in a game: test/match/observe.test.ts; an online match: match-feats.test.ts.
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import type { LocalBotController } from '../../src/match/LocalBotController';
 import { achievementsOfPage } from '../../src/net/achievements';
@@ -10,10 +10,10 @@ import { BOT_USER, type GameScreenOptions } from '../../src/screens/GameScreen';
 import { GATHER_MS } from '../../src/ui/AchievementNotice';
 
 const game = vi.hoisted(() => ({ options: {} as GameScreenOptions }));
-vi.mock('../../src/screens/BotGameScreen', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../src/screens/BotGameScreen')>()),
-  BotGameScreen: class {
-    constructor(_user: unknown, _onNav: unknown, options: GameScreenOptions) { game.options = options; }
+vi.mock('../../src/screens/GameScreen', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/screens/GameScreen')>()),
+  GameScreen: class {
+    constructor(_onNav: unknown, options: GameScreenOptions) { game.options = options; }
     getElement() { return document.createElement('div'); }
     destroy() {}
   },
@@ -25,6 +25,7 @@ beforeAll(async () => {
   location.hash = '#/willow';
   keepSkin({ of: null, skin: '13469' });
   await import('../../src/main');
+  await vi.waitFor(() => expect(game.options.controller).toBeDefined());
 });
 afterAll(() => { vi.useRealTimers(); });
 

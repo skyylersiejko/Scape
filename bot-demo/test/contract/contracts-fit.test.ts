@@ -7,6 +7,8 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import * as C from '../../src/net/contract';
 import * as S from '../../src/net/social-contract';
+import { buildRules, expressions } from '../../tools/rules/lib/rules.mjs';
+import { SOCIAL_CONFIG_KEYS } from './social-config-keys';
 
 const TS = { '.sv': 'timestamp' }; // what firebase's serverTimestamp() returns
 const MID = '-NtestMatch000000001';
@@ -83,9 +85,9 @@ describe('/config and the launch seed, for what social-contract.ts reads', () =>
   for (const name of ['config.prod.json', 'config.test.json']) {
     it(`${name} holds every key it reads, and text limits within the hard ceiling`, () => {
       const config = json(name);
-      const missing = S.SOCIAL_CONFIG_KEYS.filter((key) => key.split('/').reduce((node, k) => node?.[k], config) === undefined);
+      const missing = SOCIAL_CONFIG_KEYS.filter((key) => key.split('/').reduce((node, k) => node?.[k], config) === undefined);
       expect(missing).toEqual([]);
-      const texts = S.SOCIAL_CONFIG_KEYS.filter((key) => key.endsWith('MaxLen'));
+      const texts = SOCIAL_CONFIG_KEYS.filter((key) => key.endsWith('MaxLen'));
       expect(texts).toEqual(['limits/chatMaxLen', 'limits/mchatMaxLen', 'limits/dmMaxLen']);
       for (const key of texts) {
         const max = config.limits[key.slice('limits/'.length)];
@@ -95,9 +97,25 @@ describe('/config and the launch seed, for what social-contract.ts reads', () =>
   }
 
   it("every switch it reads is one of contract.ts's", () => {
-    const flags = S.SOCIAL_CONFIG_KEYS.filter((key) => key.startsWith('flags/')).map((key) => key.slice('flags/'.length));
+    const flags = SOCIAL_CONFIG_KEYS.filter((key) => key.startsWith('flags/')).map((key) => key.slice('flags/'.length));
     expect(flags.length).toBeGreaterThan(0);
     expect(flags.filter((f) => !(C.CONFIG_FLAGS as readonly string[]).includes(f))).toEqual([]);
+  });
+
+  it('the limits each feature needs are the ones its rules read, and no rule reads another', () => {
+    /** Whose limits the rules below each top-level name read; a row of rate/ reads the two of its own kind. */
+    const whose: Record<string, keyof typeof S.FEATURE_LIMITS> = { mm: 'ranked', matches: 'ranked', rk: 'ranked', chat: 'chat', mchat: 'mchat', dm: 'dm' };
+    const read = Object.fromEntries(Object.keys(S.FEATURE_LIMITS).map((feature) => [feature, new Set<string>()]));
+    for (const [where, , expression] of expressions(buildRules())) {
+      const limits = [...expression.matchAll(/child\('config\/limits\/(\w*)'(?: \+ \$kind \+ '(\w+)')?\)/g)];
+      expect(limits.length, where).toBe(expression.split('config/limits').length - 1);
+      for (const [, name, ofKind] of limits) {
+        if (ofKind) for (const kind of S.RATE_KINDS) read[kind].add(`${kind}${ofKind}`);
+        else read[whose[where.split('/')[1]]].add(name);
+      }
+    }
+    const sorted = (lists: Record<string, Iterable<string>>) => Object.fromEntries(Object.entries(lists).map(([feature, names]) => [feature, [...names].sort()]));
+    expect(sorted(read)).toEqual(sorted(S.FEATURE_LIMITS));
   });
 
   it('the launch seed opens the lobby with the head it starts from', () => {

@@ -53,13 +53,14 @@ export function candidateActions(state: GameState, actor: Uid): GameAction[] {
     for (const b of oppBeings.slice(0, 2)) out.push({ t: 'playCard', cardId: card.id, target: b });
     if (card.defId === 'wasp') {
       out.push({ t: 'playCard', cardId: card.id, pay: { k: 'extraLandscape' } });
+      out.push({ t: 'playCard', cardId: card.id, pay: { k: 'sacrificeLandscape' } });
       const other = me.hand.find((c) => c.id !== card.id);
       if (other) out.push({ t: 'playCard', cardId: card.id, pay: { k: 'discard', cardId: other.id } });
     }
     out.push({ t: 'discard', cardId: card.id });
   }
   const myBeings = me.battlefield.filter((c) => typeOf(c.defId) === 'being');
-  const ready = myBeings.filter((c) => !c.exhausted && !c.summonedThisTurn).map((c) => c.id);
+  const ready = myBeings.filter((c) => !c.exhausted).map((c) => c.id);
   if (ready.length > 0) out.push({ t: 'declareAttackers', cardIds: ready, on: true });
   for (const id of ready.slice(0, 2)) out.push({ t: 'declareAttackers', cardIds: [id], on: true });
   for (const a of opp.attackers.slice(0, 2)) {
@@ -67,7 +68,7 @@ export function candidateActions(state: GameState, actor: Uid): GameAction[] {
   }
   out.push({ t: 'useAncient' }, { t: 'useAncient', target: 'opponent' });
   for (const b of oppBeings.slice(0, 1)) out.push({ t: 'useAncient', target: b });
-  for (const c of opp.hand.slice(0, 1)) out.push({ t: 'useAncient', target: c.id });
+  for (const c of opp.hand.slice(0, 3)) out.push({ t: 'recycle', cardId: c.id });
   out.push({ t: 'resolveRitualTarget', target: 'opponent' });
   if (me.needsNewAncient) for (const d of ANCIENTS) out.push({ t: 'reselectAncient', defId: d });
   return out;
@@ -86,9 +87,10 @@ export function legalActions(state: GameState, actor: Uid, now: number): Array<{
 /**
  * `rush`: play and attack as much as possible, never block (two rushing players
  * end by life in 60-185 moves). `passive`: end every turn at once and never
- * block. `random`: uniform among legal actions.
+ * block. `slow`: do nothing either, but go through every phase, for more moves
+ * before a deck is empty. `random`: uniform among legal actions.
  */
-export type Policy = 'rush' | 'passive' | 'random';
+export type Policy = 'rush' | 'passive' | 'slow' | 'random';
 
 const wp = (s: GameState, uid: Uid) => getPlayerState(s, uid).willPower;
 
@@ -103,9 +105,9 @@ export function chooseAction(state: GameState, actor: Uid, now: number, rand: ()
   if (legal.length === 0) return null;
   const pickOne = <T>(xs: T[]): T => xs[Math.floor(rand() * xs.length)];
   if (policy === 'random') return pickOne(legal).action;
-  if (policy === 'passive') {
-    // End the turn as soon as possible (endTurn is legal from replenish), never block.
+  if (policy === 'passive' || policy === 'slow') {
     const order: GameAction['t'][] = ['discard', 'endTurn', 'passPriority', 'finishBlocks', 'advancePhase', 'chooseDamageMode'];
+    if (policy === 'slow') order.splice(1, 1);
     for (const t of order) {
       const ok = legal.filter((l) => l.action.t === t);
       if (ok.length > 0) return pickOne(ok).action;

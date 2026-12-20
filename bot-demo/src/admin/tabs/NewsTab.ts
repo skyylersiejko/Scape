@@ -1,21 +1,23 @@
 // The staff screen's News tab (#/admin, admins only): what the lobby's banner says (config/news,
 // CONTRACT.md §4.14). There are five places. Each holds one piece of plain text with a start and an
 // end, and may have a button to a place inside the game. A write replaces the place and adds its
-// log entry in one update (net/mod.ts, writeNews); nothing is deleted, so taking a piece down is
+// log entry in one update (net/staff.ts, writeNews); nothing is deleted, so taking a piece down is
 // writing it with an end that has come.
 //
 // A form is filled when its own place changes, and at no other time: what is typed stays when
-// other settings arrive. The admin role can go while the tab is open, as in the Switches tab.
+// other settings arrive.
 
 import '../../styles/admin.css';
 import { configOf } from '../../net/config';
 import { NEWS_PLACES, NEWS_SLOTS, NEWS_TEXT_MAX, NEWS_TITLE_MAX, type NewsPlace, type NewsRow, type NewsSlot } from '../../net/contract';
-import { watchRole, writeNews, type RoleWatch } from '../../net/mod';
 import { NEWS_GO, type NewsItem } from '../../net/news';
 import { timeText } from '../../net/rate';
+import { writeNews } from '../../net/staff';
 import type { MountedItem } from '../../screens/match/chrome';
 import { el } from '../../ui/dom';
 import { sendableText } from '../../ui/sanitize';
+import { forAdmins, runAct } from '../acts';
+import { fieldTime, timeOfField } from '../dateField';
 import type { AdminTab, AdminTabContext } from '../registry';
 import { TAB_TEXT } from './ReportsTab';
 
@@ -45,11 +47,6 @@ const USUAL_MS = 7 * 86_400_000;
 /** "In the lobby from … on" turns into "until …" by itself. */
 const LOOK_AGAIN_MS = 30_000;
 
-/** A time as a datetime-local field holds it: in the admin's own zone, to the minute. */
-export function fieldTime(ms: number): string {
-  return new Date(ms - new Date(ms).getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
-}
-
 function stateText(item: NewsItem | undefined, now: number): string {
   if (!item) return NEWS_TAB_TEXT.empty;
   if (now >= item.end) return NEWS_TAB_TEXT.over(timeText(item.end, now));
@@ -71,7 +68,8 @@ class PlaceForm {
   private readonly from = time();
   private readonly end = time();
   private readonly state = el('p', { class: 'mod-switch-now' });
-  private readonly note: HTMLElement;
+  /** How the last try to write it ended. */
+  readonly note: HTMLElement;
   private readonly take: HTMLButtonElement;
   private item: NewsItem | undefined;
   /** What the fields were last filled with. */
@@ -95,7 +93,7 @@ class PlaceForm {
         submit: (event) => {
           event.preventDefault();
           const row = this.read();
-          if (typeof row === 'string') this.say(row);
+          if (typeof row === 'string') this.note.textContent = row;
           else write(this, row);
         },
       },
@@ -110,16 +108,11 @@ class PlaceForm {
     this.note);
   }
 
-  say(text: string): void {
-    this.note.textContent = text;
-  }
-
-  show(item: NewsItem | undefined, busy: boolean): void {
+  show(item: NewsItem | undefined): void {
     const now = this.now();
     this.item = item;
     this.state.textContent = stateText(item, now);
     this.take.hidden = !item || now >= item.end;
-    for (const button of this.el.querySelectorAll('button')) button.disabled = busy;
     const next = JSON.stringify(item ?? null);
     if (next === this.filled) return;
     this.filled = next;
@@ -133,7 +126,7 @@ class PlaceForm {
   /** The row to write, or what is wrong with it. */
   private read(): Row | string {
     const [t, b, go] = [sendableText(this.title.value), sendableText(this.text.value), this.go.value as NewsPlace | ''];
-    const [from, end] = [this.from, this.end].map(({ value }) => new Date(value).getTime());
+    const [from, end] = [this.from, this.end].map(({ value }) => timeOfField(value));
     if (t === '') return NEWS_TAB_TEXT.noTitle;
     if (!Number.isFinite(from) || !Number.isFinite(end)) return NEWS_TAB_TEXT.noTimes;
     if (end <= from) return NEWS_TAB_TEXT.wrongOrder;
@@ -150,50 +143,38 @@ class PlaceForm {
 
 function mountNewsTab(ctx: AdminTabContext): MountedItem {
   const config = configOf(ctx.client);
-  const status = el('p', { class: 'mod-tab-status', attrs: { id: 'mod-news-status', role: 'status' } });
-  const intro = el('p', { class: 'mod-intro' }, NEWS_TAB_TEXT.intro);
+  const status = el('p', { class: 'mod-tab-status', attrs: { id: 'mod-news-status', role: 'status' } }, TAB_TEXT.loading);
   const forms = NEWS_SLOTS.map((slot, i) => new PlaceForm(slot, i + 1, (form, row) => void write(form, row), ctx.serverNow));
-  const list = el('div', { class: 'mod-news' }, forms.map((form) => form.el));
+  const list = el('div', { class: 'mod-news', attrs: { hidden: true } }, forms.map((form) => form.el));
   const root = el('section', { class: 'mod-tab', attrs: { id: 'mod-news', 'aria-labelledby': 'mod-news-title' } },
     el('div', { class: 'mod-tab-head' }, el('h2', { attrs: { id: 'mod-news-title' } }, NEWS_TAB_TEXT.title)),
-    intro, status, list);
+    el('p', { class: 'mod-intro' }, NEWS_TAB_TEXT.intro), status, list);
+  /** A piece is being written: the forms stay as they are until the answer. */
   let busy = false;
   let disposed = false;
-  /** Null until watchRole() has returned: it may answer before that. */
-  let watch: RoleWatch | null = null;
 
   async function write(form: PlaceForm, row: Row): Promise<void> {
-    if (busy || watch?.role !== 'admin') return;
+    if (busy) return;
     busy = true;
-    form.say(TAB_TEXT.loading);
-    render();
-    const { text } = await writeNews(ctx, form.slot, row);
+    await runAct(list, form.note, () => writeNews(ctx, form.slot, row));
     busy = false;
-    if (disposed) return;
-    form.say(text);
     render();
   }
 
   function render(): void {
-    if (disposed) return;
-    const role = watch?.role;
-    const reading = role === undefined || !config.settled;
-    status.textContent = reading ? TAB_TEXT.loading : role === 'admin' ? '' : TAB_TEXT.goneAdmin;
-    intro.hidden = list.hidden = status.textContent !== '';
-    if (list.hidden) return;
-    for (const form of forms) form.show(config.value.news.find(({ slot }) => slot === form.slot), busy);
+    if (disposed || busy || !config.settled) return;
+    status.textContent = '';
+    list.hidden = false;
+    for (const form of forms) form.show(config.value.news.find(({ slot }) => slot === form.slot));
   }
 
-  watch = watchRole(ctx, () => render());
-  render();
-  const offConfig = config.subscribe(() => render());
+  const off = config.subscribe(render);
   const timer = setInterval(render, LOOK_AGAIN_MS);
   return {
     el: root,
     dispose() {
       disposed = true;
-      watch?.stop();
-      offConfig();
+      off();
       clearInterval(timer);
     },
   };
@@ -204,5 +185,5 @@ export const newsTab: AdminTab = {
   label: 'News',
   order: 85,
   minRole: 'admin',
-  mount: mountNewsTab,
+  mount: (ctx) => forAdmins(ctx, () => mountNewsTab(ctx)),
 };

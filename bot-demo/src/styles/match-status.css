@@ -1,5 +1,5 @@
 /* What Scape says about the player's connection and the match that depends on it: on the match
-   screen, on the start screen, and in a cover over any online page. */
+   screen, and in a cover over any online page. */
 
 /* The match screen, around the board: ui/match/ConnectionBanner.ts, OpponentStatus.ts and
    ResultStatus.ts. One box for all of them; a colour says what kind of news it is. */
@@ -45,8 +45,6 @@
   text-transform: none;
 }
 .match-notice button[hidden] { display: none; }
-/* The game's buttons show no focus. These can be reached with Tab. */
-.match-notice button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
 
 /* Where the chat button stands at the top left over the result (before and after play, on a screen
    up to 720 px wide: chat.css), the result's column keeps out of its strip, as the info bar does
@@ -116,37 +114,6 @@
   background: rgba(10, 0, 21, 0.7);
 }
 
-/* The start screen, when a match is waiting: the note first, the screen below it. */
-.match-waiting-page { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
-.match-waiting {
-  position: relative; /* over the start screen's landscape, which fills the whole window */
-  z-index: 1;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 10px 18px;
-  padding: calc(12px + env(safe-area-inset-top)) 16px 12px;
-  font-size: 14px;
-  line-height: 1.5;
-  text-align: center;
-  color: var(--text);
-  background: var(--bg2);
-  border-bottom: 2px solid var(--gold);
-}
-.match-waiting strong { color: var(--gold); font-weight: normal; }
-.match-waiting button {
-  padding: 10px 20px;
-  font-size: 13px;
-  letter-spacing: 0;
-  text-transform: none;
-  color: #000;
-  background: var(--gold);
-  border-color: var(--gold);
-  box-shadow: none;
-}
-.match-waiting button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
-
 /* Over everything, the match-found banner included (net/budget.ts). */
 .online-cover {
   position: fixed;
@@ -174,12 +141,10 @@
 .online-cover-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
 .online-cover-actions button { padding: 10px 18px; font-size: 13px; letter-spacing: 0; text-transform: none; }
 .online-cover-actions button[hidden] { display: none; }
-.online-cover-actions button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
 
 @media (pointer: coarse) {
   .match-notice button,
-  .match-waiting button,
   .online-cover-actions button { min-height: 44px; }
-  /* A label on a touch screen is 11 px at least (p1-mobile, retention §6.2). */
+  /* A label on a touch screen is 11 px at least. */
   .match-notice strong { font-size: 11px; }
 }

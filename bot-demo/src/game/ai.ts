@@ -1,1036 +1,237 @@
-/**
- * ╔═══════════════════════════════════════════════════════════════════════════╗
- * ║  WILLOW — Adaptive AI for Scape Bot Demo                                ║
- * ║                                                                          ║
- * ║  Markov-chain learning with Q-value estimation, player pattern           ║
- * ║  recognition, and game-theory heuristics.                                ║
- * ║                                                                          ║
- * ║  Persists learned data in localStorage; exportable / importable.         ║
- * ╚═══════════════════════════════════════════════════════════════════════════╝
- */
-
-import type {
-  GameState, PlayerGameState, CardInstance, StackEntry,
-} from '../types';
-import { CARD_DEFS } from './constants';
-import { getPlayerState } from './engine';
+// Willow: what she does wherever a local game waits for her. Her driver asks after every move
+// (match/local/WillowDriver.ts). Fixed rules: pure functions of the state, but for her first
+// Ancient, which chance chooses.
+//
+// One number says how good a position is for her (worth). Where she may do something she lists what
+// she could do (plans), tries each on the game's own engine, sees where the open window then leads
+// (settled), and makes the one that brings her most, if it brings enough. So no rule stands here a
+// second time, and what a card does she knows from the game.
+//
+// She plays fair: a card of the player's hand, or one that comes from a deck, is an average card to
+// her until she has seen it.
+import type { CardInstance, GameState, PlayerGameState, StackEntry } from '../types';
+import type { ActionType, GameAction } from './actions/types';
+import { ANCIENTS, CARD_DEFS } from './constants';
+import { getOpponentState, getPlayerState } from './engine';
 import { cheapestBlows, finalBlowPlan, stackDamageTo, type FinalBlowPlan } from './finalBlow';
-import { finalBlowStriker, opponentOf } from './pending';
+import { attempt, enumerateActions, projectWindow, type LegalCtx } from './legal';
+import { finalBlowStriker, getPending, opponentOf } from './pending';
+import { canAttack, canBlock, damagePrevented, inPlay, landscapesOf, powerOf, toughnessLeft } from './rules';
 
-// ─── Constants ───────────────────────────────────────────────────────────────
+// ─── What things are worth to her, in Will-Power ─────────────────────────────
 
-const STORAGE_KEY = 'willow_ai_model_v1';
-const LEARNING_RATE_KEY = 'willow_learning_rate';
-const MODEL_VERSION = 1;
-const MAX_MODEL_BYTES = 2 * 1024 * 1024; // 2 MB
-const DEFAULT_LEARNED_THRESHOLD = 5;     // Minimum visits before pattern extraction
-const DEFAULT_LEARNED_REWARD_MIN = 0.15; // Minimum avg reward to become a "learned key"
-const DISCOUNT_FACTOR = 0.9;             // γ for backward reward propagation
-const MAX_LEARNED_PATTERNS = 500;
-const PRUNE_MIN_COUNT = 3;               // Transitions below this are pruned first
-const PRUNE_AGGRESSIVE_COUNT = 8;        // Second-pass prune threshold
+/** Below this each Will-Power counts twice. */
+const LOW_WP = 8;
+/** So many landscapes in play: the first ones are what beings are paid with, the tenth wins. */
+const LANDSCAPES = [0, 5, 9, 13, 16, 19, 21, 23, 25, 29] as const;
+/** A spell, and any card that she hasn't seen. */
+const CARD = 2.5;
+const ANCIENT: Readonly<Record<string, number>> = {
+  nest_of_swarm: 3.5, misty_isle: 3.5, smoldering_volcano: 3.5, cavern_of_the_see: 1.5, field_of_imagination: 1.5,
+};
+/** One that is still to be chosen. */
+const NEW_ANCIENT = 3.5;
+/** What a plan has to bring, or she leaves it. */
+const ENOUGH = 0.5;
 
-// ─── Bot Action Vocabulary ───────────────────────────────────────────────────
+const WON = 1000;
+/** She is at 0 and may still strike: better than lost, worse than anything else. */
+const STRIKES = -300;
 
-export type BotAction =
-  | 'play_landscape'
-  | 'play_being_1' | 'play_being_2' | 'play_being_3' | 'play_being_4' | 'play_being_5'
-  | 'play_flyer'
-  | 'cast_ignite_being' | 'cast_ignite_opponent'
-  | 'cast_spike_being' | 'cast_spike_opponent'
-  | 'cast_cancel'
-  | 'cast_grow'
-  | 'attack_all' | 'attack_selective' | 'no_attack'
-  | 'block_all' | 'block_selective' | 'no_block'
-  | 'damage_additive' | 'damage_multiplicative'
-  | 'respond_cancel' | 'respond_pass'
-  | 'use_ancient'
-  | 'pass_priority'
-  | 'skip';
+const sum = <T>(of: readonly T[], worth: (one: T) => number): number => of.reduce((total, one) => total + worth(one), 0);
+const isA = (type: string) => (c: CardInstance): boolean => CARD_DEFS[c.defId]?.type === type;
+const isLandscape = isA('landscape');
+const isBeing = isA('being');
 
-// ─── Internal Types ──────────────────────────────────────────────────────────
-
-type WPBracket = 'critical' | 'low' | 'mid' | 'high';
-type HandBracket = 'empty' | 'few' | 'normal' | 'many';
-type TempoBracket = 'opening' | 'early' | 'mid' | 'late';
-type BoardAdv = 'losing' | 'even' | 'winning';
-
-interface CompressedState {
-  phase: string;
-  combatStep: string;
-  tempo: TempoBracket;
-  botWP: WPBracket;
-  playerWP: WPBracket;
-  botPower: number;     // total being power on battlefield (bucketed)
-  playerPower: number;
-  botLands: number;     // capped at 6
-  playerLands: number;
-  mana: number;         // available (unexhausted) landscapes, capped
-  botHand: HandBracket;
-  playerHand: HandBracket;
-  stackDepth: number;   // 0, 1, or 2+
-  topStackType: string; // '' | 'being' | 'spell_ignite' | 'spell_cancel' etc.
-  hasCancel: boolean;
-  hasGrow: boolean;
-  boardAdv: BoardAdv;
-}
-
-interface TransitionRecord {
-  n: number;       // visit count
-  r: number;       // total reward accumulated
-  next: Record<string, number>; // next-state hash → count
-}
-
-interface LearnedPattern {
-  sh: string;       // state hash trigger
-  a: BotAction;     // recommended action
-  c: number;        // confidence (0-1)
-  n: number;        // times extracted / validated
-  r: number;        // average reward
-}
-
-interface PlayerNGram {
-  seq: string;        // joined action sequence
-  botResp: BotAction; // what the bot did in response
-  n: number;          // count
-  r: number;          // total reward
-}
-
-interface WillowModel {
-  v: number;                    // version
-  gp: number;                   // games played
-  w: number;                    // wins
-  l: number;                    // losses
-  // Q-table: stateHash → action → TransitionRecord
-  qt: Record<string, Record<string, TransitionRecord>>;
-  // Learned high-confidence patterns (the "learned keys")
-  lp: LearnedPattern[];
-  // Player action n-grams for pattern prediction
-  pg: Record<string, PlayerNGram>;
-  ts: number;                   // last updated timestamp
-  tn: number;                   // total transitions count (for quick size estimate)
-}
-
-interface ActionRecord {
-  sh: string;       // state hash at decision time
-  a: string;        // action taken
-  who: 'bot' | 'player';
-  imm: number;      // immediate reward signal
-}
-
-interface GameRecording {
-  actions: ActionRecord[];
-  botUid: string;
-  playerUid: string;
-}
-
-// ─── Helper Utilities ────────────────────────────────────────────────────────
-
-function getPS(gs: GameState, uid: string): PlayerGameState {
-  return gs.p1State.uid === uid ? gs.p1State : gs.p2State;
-}
-
-function getOppPS(gs: GameState, uid: string): PlayerGameState {
-  return gs.p1State.uid === uid ? gs.p2State : gs.p1State;
-}
-
-function discretizeWP(wp: number): WPBracket {
-  if (wp <= 5) return 'critical';
-  if (wp <= 12) return 'low';
-  if (wp <= 20) return 'mid';
-  return 'high';
-}
-
-function discretizeHand(size: number): HandBracket {
-  if (size === 0) return 'empty';
-  if (size <= 2) return 'few';
-  if (size <= 5) return 'normal';
-  return 'many';
-}
-
-function getTempo(turnNumber: number): TempoBracket {
-  if (turnNumber <= 2) return 'opening';
-  if (turnNumber <= 5) return 'early';
-  if (turnNumber <= 10) return 'mid';
-  return 'late';
-}
-
-function totalPower(bf: CardInstance[]): number {
-  let p = 0;
-  for (const c of bf) {
-    const def = CARD_DEFS[c.defId];
-    if (def?.type === 'being') p += (def.power ?? 0) + c.counters;
-  }
-  return p;
-}
-
-function bucketPower(p: number): number {
-  if (p <= 0) return 0;
-  if (p <= 3) return 1;
-  if (p <= 7) return 2;
-  if (p <= 12) return 3;
-  return 4;
-}
-
-function countAvailableMana(ps: PlayerGameState): number {
-  let m = 0;
-  for (const c of ps.battlefield) {
-    if (CARD_DEFS[c.defId]?.type === 'landscape' && !c.exhausted) m++;
-  }
-  return Math.min(m, 6);
-}
-
-function countLandscapes(ps: PlayerGameState): number {
-  let n = 0;
-  for (const c of ps.battlefield) {
-    if (CARD_DEFS[c.defId]?.type === 'landscape') n++;
-  }
-  return Math.min(n, 6);
-}
-
-function boardAdvantage(botPower: number, playerPower: number): BoardAdv {
-  const diff = botPower - playerPower;
-  if (diff >= 3) return 'winning';
-  if (diff <= -3) return 'losing';
-  return 'even';
-}
-
-function topStackType(gs: GameState): string {
-  if (gs.stack.length === 0) return '';
-  const top = gs.stack[gs.stack.length - 1];
-  const def = CARD_DEFS[top.cardDefId];
-  if (!def) return '';
-  if (def.type === 'being') return 'being';
-  if (def.type === 'spell') return `spell_${def.spellType ?? 'unknown'}`;
-  return def.type;
-}
-
-function hasCardType(hand: CardInstance[], spellType: string): boolean {
-  return hand.some(c => CARD_DEFS[c.defId]?.spellType === spellType);
-}
-
-// ─── State Compression & Hashing ─────────────────────────────────────────────
-
-function compressState(gs: GameState, botUid: string): CompressedState {
-  const bps = getPS(gs, botUid);
-  const pps = getOppPS(gs, botUid);
-
-  const bp = totalPower(bps.battlefield);
-  const pp = totalPower(pps.battlefield);
-
-  return {
-    phase: gs.phase,
-    combatStep: gs.combatStep,
-    tempo: getTempo(gs.turnNumber),
-    botWP: discretizeWP(bps.willPower),
-    playerWP: discretizeWP(pps.willPower),
-    botPower: bucketPower(bp),
-    playerPower: bucketPower(pp),
-    botLands: countLandscapes(bps),
-    playerLands: countLandscapes(pps),
-    mana: countAvailableMana(bps),
-    botHand: discretizeHand(bps.hand.length),
-    playerHand: discretizeHand(pps.hand.length),
-    stackDepth: Math.min(gs.stack.length, 2),
-    topStackType: topStackType(gs),
-    hasCancel: hasCardType(bps.hand, 'cancel'),
-    hasGrow: hasCardType(bps.hand, 'grow'),
-    boardAdv: boardAdvantage(bp, pp),
-  };
-}
-
-function hashState(cs: CompressedState): string {
-  return [
-    cs.phase, cs.combatStep, cs.tempo,
-    cs.botWP, cs.playerWP,
-    cs.botPower, cs.playerPower,
-    cs.botLands, cs.playerLands, cs.mana,
-    cs.botHand, cs.playerHand,
-    cs.stackDepth, cs.topStackType,
-    cs.hasCancel ? 1 : 0, cs.hasGrow ? 1 : 0,
-    cs.boardAdv,
-  ].join('|');
-}
-
-// ─── Heuristic Priors (fallback Q-values when no data) ──────────────────────
-
-const HEURISTIC_PRIORS: Partial<Record<BotAction, number>> = {
-  play_landscape: 0.35,
-  play_being_1: 0.15,
-  play_being_2: 0.25,
-  play_being_3: 0.30,
-  play_being_4: 0.35,
-  play_being_5: 0.40,
-  play_flyer: 0.38,
-  cast_ignite_being: 0.35,
-  cast_ignite_opponent: 0.20,
-  cast_spike_being: 0.32,
-  cast_spike_opponent: 0.18,
-  cast_cancel: 0.10,   // proactive cancel is bad; save for response
-  cast_grow: 0.25,
-  attack_all: 0.25,
-  attack_selective: 0.20,
-  no_attack: 0.05,
-  block_all: 0.30,
-  block_selective: 0.25,
-  no_block: 0.05,
-  damage_additive: 0.20,
-  damage_multiplicative: 0.20,
-  respond_cancel: 0.45,
-  respond_pass: 0.10,
-  use_ancient: 0.30,
-  pass_priority: 0.05,
-  skip: 0.0,
+/** A being in play: what it deals, what it takes to kill it, and that it is there at all. */
+const beingWorth = (c: CardInstance): number => {
+  const { power = 0, toughness = 0, isFlyer } = CARD_DEFS[c.defId];
+  return power + toughness + 1 + (isFlyer ? 2 : 0) - (c.exhausted ? 0.5 : 0);
 };
 
-// ─── Default Model ───────────────────────────────────────────────────────────
-
-function createDefaultModel(): WillowModel {
-  return {
-    v: MODEL_VERSION,
-    gp: 0,
-    w: 0,
-    l: 0,
-    qt: {},
-    lp: [],
-    pg: {},
-    ts: Date.now(),
-    tn: 0,
-  };
+/** A card of the hand, for somebody with so many landscapes in play: less when they can't use it soon. */
+function cardWorth(c: CardInstance, landscapes: number): number {
+  if (isLandscape(c)) return landscapes < 5 ? 3 : 1.5;
+  if (!isBeing(c)) return CARD;
+  const { power = 0, cost = 0 } = CARD_DEFS[c.defId];
+  return (cost <= landscapes + 2 ? 2 : 1) + power / 10;
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-//  WillowAI — Main Class
-// ═══════════════════════════════════════════════════════════════════════════════
-
-export class WillowAI {
-  private model: WillowModel;
-  private recording: GameRecording | null = null;
-
-
-  constructor() {
-    this.model = this.loadFromStorage() ?? createDefaultModel();
-  }
-
-  // ── Learning Rate (static, stored in localStorage) ─────────────────────────
-
-  /** Get learning rate 0..1 (0 = cautious / slow, 1 = aggressive / fast) */
-  static getLearningRate(): number {
-    try {
-      const v = parseFloat(localStorage.getItem(LEARNING_RATE_KEY) ?? '');
-      if (Number.isFinite(v) && v >= 0 && v <= 1) return v;
-    } catch { /* ignore */ }
-    return 0.5; // default mid
-  }
-
-  static setLearningRate(rate: number): void {
-    const clamped = Math.max(0, Math.min(1, rate));
-    try { localStorage.setItem(LEARNING_RATE_KEY, clamped.toFixed(2)); } catch { /* ignore */ }
-  }
-
-  // ── Game Lifecycle ─────────────────────────────────────────────────────────
-
-  /** Call at the start of each new game. */
-  startGame(botUid: string, playerUid: string): void {
-    this.recording = {
-      actions: [],
-      botUid,
-      playerUid,
-    };
-  }
-
-  /** Call at the end of each game. Triggers backward-pass learning. */
-  onGameEnd(winnerUid: string | undefined, botUid: string): void {
-    if (!this.recording) return;
-    const botWon = winnerUid === botUid;
-    const terminalReward = botWon ? 1.0 : -1.0;
-
-    this.learnFromGame(terminalReward);
-
-    this.model.gp++;
-    if (botWon) this.model.w++; else this.model.l++;
-    this.model.ts = Date.now();
-
-    this.extractLearnedPatterns();
-    this.pruneIfNeeded();
-    this.saveToStorage();
-    this.recording = null;
-  }
-
-  // ── Recording ──────────────────────────────────────────────────────────────
-
-  /** Record a bot action at the current state. */
-  recordBotAction(gs: GameState, botUid: string, action: BotAction, immediateReward = 0): void {
-    if (!this.recording) return;
-    const cs = compressState(gs, botUid);
-    const sh = hashState(cs);
-    this.recording.actions.push({
-      sh, a: action, who: 'bot', imm: immediateReward,
-    });
-  }
-
-  /** Record a player action observed from state change. */
-  recordPlayerAction(gs: GameState, botUid: string, action: string, immediateReward = 0): void {
-    if (!this.recording) return;
-    const cs = compressState(gs, botUid);
-    const sh = hashState(cs);
-    this.recording.actions.push({
-      sh, a: action, who: 'player', imm: immediateReward,
-    });
-    // Track player action sequences for pattern recognition
-    this.trackPlayerNGram(action, gs, botUid);
-  }
-
-  // ── Decision Methods ───────────────────────────────────────────────────────
-
-  /**
-   * Given a compressed game state and available actions, return the best
-   * action according to Willow's learned Q-values + heuristics.
-   * Uses ε-greedy exploration.
-   */
-  selectAction(gs: GameState, botUid: string, available: BotAction[]): BotAction {
-    if (available.length === 0) return 'skip';
-    if (available.length === 1) return available[0];
-
-    const cs = compressState(gs, botUid);
-    const sh = hashState(cs);
-
-    // 1) Check learned patterns (fast path)
-    const learned = this.checkLearnedPattern(sh, available);
-    if (learned) return learned;
-
-    // 2) ε-greedy: explore or exploit
-    const eps = this.explorationRate();
-    if (Math.random() < eps) {
-      return available[Math.floor(Math.random() * available.length)];
-    }
-
-    // 3) Exploit: pick action with highest Q-value
-    let bestAction = available[0];
-    let bestQ = -Infinity;
-
-    for (const a of available) {
-      const q = this.getQValue(sh, a);
-      if (q > bestQ) {
-        bestQ = q;
-        bestAction = a;
-      }
-    }
-    return bestAction;
-  }
-
-  /**
-   * Recommend whether the bot should counter the top stack entry.
-   * Returns the action and a confidence score.
-   */
-  shouldCounter(gs: GameState, botUid: string): { action: BotAction; confidence: number } {
-    const cs = compressState(gs, botUid);
-    const sh = hashState(cs);
-    const bps = getPS(gs, botUid);
-
-    // Check if bot even has cancel + mana
-    const cancelCard = bps.hand.find(c => CARD_DEFS[c.defId]?.spellType === 'cancel');
-    if (!cancelCard) return { action: 'respond_pass', confidence: 1.0 };
-
-    const cancelCost = CARD_DEFS[cancelCard.defId]?.cost ?? 0;
-    if (bps.willPower < cancelCost) return { action: 'respond_pass', confidence: 1.0 };
-
-    // Evaluate both options via Q-values
-    const qCancel = this.getQValue(sh, 'respond_cancel');
-    const qPass = this.getQValue(sh, 'respond_pass');
-
-    // Check learned patterns
-    const learned = this.checkLearnedPattern(sh, ['respond_cancel', 'respond_pass']);
-    if (learned) {
-      return {
-        action: learned,
-        confidence: 0.9,
-      };
-    }
-
-    // Game-theory heuristic: always counter high-impact spells
-    const top = gs.stack.length > 0 ? gs.stack[gs.stack.length - 1] : null;
-    if (top) {
-      const topDef = CARD_DEFS[top.cardDefId];
-      // High-priority counters: grow (card advantage), spike/ignite targeting us
-      if (topDef?.spellType === 'grow') {
-        return { action: 'respond_cancel', confidence: Math.max(0.7, qCancel) };
-      }
-      if ((topDef?.spellType === 'ignite' || topDef?.spellType === 'spike') &&
-          (top.target === 'opponent' || top.target === botUid)) {
-        return { action: 'respond_cancel', confidence: Math.max(0.8, qCancel) };
-      }
-    }
-
-    if (qCancel > qPass + 0.1) {
-      return { action: 'respond_cancel', confidence: Math.min(0.95, qCancel) };
-    }
-    return { action: 'respond_pass', confidence: Math.min(0.95, qPass || 0.5) };
-  }
-
-  /**
-   * Recommend play order for the bot's hand during a play phase.
-   * Returns cards sorted by Willow's evaluation (best first).
-   */
-  recommendPlayOrder(gs: GameState, botUid: string, hand: CardInstance[]): CardInstance[] {
-    const cs = compressState(gs, botUid);
-    const sh = hashState(cs);
-
-    return [...hand].sort((a, b) => {
-      const actionA = this.cardToAction(a);
-      const actionB = this.cardToAction(b);
-      const qA = this.getQValue(sh, actionA);
-      const qB = this.getQValue(sh, actionB);
-      return qB - qA; // Higher Q-value first
-    });
-  }
-
-  /**
-   * Recommend spell target selection.
-   * Returns 'best_being' to target the highest-value being, or 'opponent' for direct damage.
-   */
-  recommendSpellTarget(
-    gs: GameState, botUid: string, spellType: 'ignite' | 'spike',
-  ): 'best_being' | 'opponent' {
-    const cs = compressState(gs, botUid);
-    const sh = hashState(cs);
-
-    const actionBeing = spellType === 'ignite' ? 'cast_ignite_being' : 'cast_spike_being';
-    const actionOpp = spellType === 'ignite' ? 'cast_ignite_opponent' : 'cast_spike_opponent';
-
-    const qBeing = this.getQValue(sh, actionBeing);
-    const qOpp = this.getQValue(sh, actionOpp);
-
-    // Heuristic override: if opponent has dangerous beings, prefer targeting them
-    const pps = getOppPS(gs, botUid);
-    const threatPower = totalPower(pps.battlefield);
-    if (threatPower >= 5 && qBeing >= qOpp - 0.15) return 'best_being';
-
-    return qBeing >= qOpp ? 'best_being' : 'opponent';
-  }
-
-  /**
-   * Recommend attack strategy. Considers board state and learned patterns.
-   */
-  recommendAttackStrategy(gs: GameState, botUid: string): 'all' | 'selective' | 'none' {
-    const cs = compressState(gs, botUid);
-    const sh = hashState(cs);
-
-    const available: BotAction[] = ['attack_all', 'attack_selective', 'no_attack'];
-    const learned = this.checkLearnedPattern(sh, available);
-    if (learned) {
-      if (learned === 'attack_all') return 'all';
-      if (learned === 'attack_selective') return 'selective';
-      return 'none';
-    }
-
-    // Game-theory: evaluate risk vs reward
-    const bps = getPS(gs, botUid);
-    const pps = getOppPS(gs, botUid);
-    const playerBeings = pps.battlefield.filter(c => CARD_DEFS[c.defId]?.type === 'being' && !c.exhausted);
-
-    // If player has no blockers, always attack all
-    if (playerBeings.length === 0) return 'all';
-
-    // Evaluate via Q-values
-    const qAll = this.getQValue(sh, 'attack_all');
-    const qSel = this.getQValue(sh, 'attack_selective');
-    const qNone = this.getQValue(sh, 'no_attack');
-
-    // Heuristic: if we have significant board advantage, go aggressive
-    if (totalPower(bps.battlefield) > totalPower(pps.battlefield) + 4) {
-      return qAll >= qSel - 0.1 ? 'all' : 'selective';
-    }
-
-    if (qAll >= qSel && qAll >= qNone) return 'all';
-    if (qSel >= qNone) return 'selective';
-    return 'none';
-  }
-
-  /**
-   * For selective attacks, evaluate which beings should attack.
-   * Returns IDs of beings that should attack.
-   */
-  evaluateAttackers(
-    gs: GameState, botUid: string, eligible: CardInstance[],
-  ): string[] {
-    if (eligible.length === 0) return [];
-    const pps = getOppPS(gs, botUid);
-    const playerBlockers = pps.battlefield.filter(c => {
-      const def = CARD_DEFS[c.defId];
-      return def?.type === 'being' && !c.exhausted;
-    });
-
-    // If no blockers, attack with everything
-    if (playerBlockers.length === 0) return eligible.map(c => c.id);
-
-    const maxBlockerToughness = Math.max(
-      ...playerBlockers.map(c => (CARD_DEFS[c.defId]?.toughness ?? 0) + c.counters), 0,
-    );
-
-    // Attack with beings that either:
-    // 1) Are flyers (harder to block)
-    // 2) Have power > max blocker toughness (will survive trades)
-    // 3) Have low value (expendable)
-    const attackers: string[] = [];
-    for (const c of eligible) {
-      const def = CARD_DEFS[c.defId];
-      if (!def) continue;
-      const power = (def.power ?? 0) + c.counters;
-      const toughness = (def.toughness ?? 0) + c.counters;
-
-      if (def.isFlyer) { attackers.push(c.id); continue; }
-      if (power > maxBlockerToughness) { attackers.push(c.id); continue; }
-      if ((def.cost ?? 0) <= 2 && toughness <= 2) { attackers.push(c.id); continue; }
-    }
-
-    // If we'd attack none, at least send expendable units
-    if (attackers.length === 0 && eligible.length > 0) {
-      const cheapest = [...eligible].sort((a, b) =>
-        (CARD_DEFS[a.defId]?.cost ?? 0) - (CARD_DEFS[b.defId]?.cost ?? 0),
-      );
-      attackers.push(cheapest[0].id);
-    }
-
-    return attackers;
-  }
-
-  /**
-   * Recommend blocking assignments. Returns a map of attackerId → blockerId.
-   */
-  recommendBlockers(
-    gs: GameState, botUid: string,
-    attackerIds: string[], availableBlockers: CardInstance[],
-  ): Record<string, string> {
-    const assignments: Record<string, string> = {};
-    const usedBlockers = new Set<string>();
-    const pps = getOppPS(gs, botUid);
-
-    // Sort attackers by threat level (highest power first)
-    const sortedAttackers = [...attackerIds].sort((a, b) => {
-      const cardA = pps.battlefield.find(c => c.id === a);
-      const cardB = pps.battlefield.find(c => c.id === b);
-      const powA = cardA ? (CARD_DEFS[cardA.defId]?.power ?? 0) + cardA.counters : 0;
-      const powB = cardB ? (CARD_DEFS[cardB.defId]?.power ?? 0) + cardB.counters : 0;
-      return powB - powA;
-    });
-
-    for (const atkId of sortedAttackers) {
-      const atkCard = pps.battlefield.find(c => c.id === atkId);
-      const atkDef = atkCard ? CARD_DEFS[atkCard.defId] : null;
-      if (!atkDef) continue;
-
-      const atkPower = (atkDef.power ?? 0) + (atkCard?.counters ?? 0);
-
-      // Find best blocker: prefers one that can kill the attacker and survive
-      let bestBlocker: CardInstance | null = null;
-      let bestScore = -Infinity;
-
-      for (const blocker of availableBlockers) {
-        if (usedBlockers.has(blocker.id)) continue;
-        const bDef = CARD_DEFS[blocker.defId];
-        if (!bDef) continue;
-
-        // Flying restriction: non-flyer can't block flyer
-        if (atkDef.isFlyer && !bDef.isFlyer) continue;
-
-        const bPower = (bDef.power ?? 0) + blocker.counters;
-        const bTough = (bDef.toughness ?? 0) + blocker.counters;
-        const atkTough = (atkDef.toughness ?? 0) + (atkCard?.counters ?? 0);
-
-        // Scoring:
-        // +3 if blocker kills attacker
-        // +2 if blocker survives
-        // -1 per cost of blocker lost (trade penalty)
-        let score = 0;
-        if (bPower >= atkTough) score += 3;    // kills attacker
-        if (bTough > atkPower) score += 2;     // survives
-        else score -= (bDef.cost ?? 1);         // blocker dies: penalty proportional to cost
-        // Prefer blocking high-power attackers
-        score += atkPower * 0.5;
-
-        if (score > bestScore) {
-          bestScore = score;
-          bestBlocker = blocker;
-        }
-      }
-
-      // Only assign blocker if the trade is favorable (score > 0) or attacker is very threatening
-      if (bestBlocker && (bestScore > 0 || atkPower >= 3)) {
-        assignments[atkId] = bestBlocker.id;
-        usedBlockers.add(bestBlocker.id);
-      }
-    }
-
-    return assignments;
-  }
-
-  /**
-   * Recommend damage mode when the bot has unblocked attackers.
-   * Uses Q-values but with a mathematical verification.
-   */
-  recommendDamageMode(
-    gs: GameState, botUid: string, unblockedPowers: number[],
-  ): 'additive' | 'multiplicative' {
-    if (unblockedPowers.length <= 1) return 'additive';
-
-    const additive = unblockedPowers.reduce((a, b) => a + b, 0);
-    const multiplicative = unblockedPowers.reduce((a, b) => a * b, 1);
-
-    // Mathematical: always pick the higher damage
-    const mathBest = multiplicative >= additive ? 'multiplicative' : 'additive';
-
-    // Check if Q-values suggest otherwise (player might have healing etc.)
-    const cs = compressState(gs, botUid);
-    const sh = hashState(cs);
-    const qAdd = this.getQValue(sh, 'damage_additive');
-    const qMul = this.getQValue(sh, 'damage_multiplicative');
-
-    // Only override math-best if Q-value strongly disagrees
-    if (mathBest === 'multiplicative' && qAdd > qMul + 0.3) return 'additive';
-    if (mathBest === 'additive' && qMul > qAdd + 0.3) return 'multiplicative';
-
-    return mathBest;
-  }
-
-  /**
-   * Predict what the player is likely to do next based on n-gram patterns.
-   * Returns the most likely player action description, or null if no pattern.
-   */
-  predictPlayerAction(recentPlayerActions: string[]): string | null {
-    if (recentPlayerActions.length < 2) return null;
-
-    // Check 3-grams then 2-grams
-    for (let n = Math.min(3, recentPlayerActions.length); n >= 2; n--) {
-      const seq = recentPlayerActions.slice(-n).join('→');
-      const entry = this.model.pg[seq];
-      if (entry && entry.n >= 3) {
-        return `predicted: likely to follow pattern "${seq}"`;
-      }
-    }
-    return null;
-  }
-
-  // ── Model Management ───────────────────────────────────────────────────────
-
-  exportModel(): string {
-    return JSON.stringify(this.model);
-  }
-
-  importModel(json: string): boolean {
-    try {
-      const parsed = JSON.parse(json);
-      if (!parsed || parsed.v !== MODEL_VERSION) return false;
-      if (typeof parsed.gp !== 'number' || typeof parsed.qt !== 'object') return false;
-      this.model = parsed as WillowModel;
-      this.saveToStorage();
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  getStats(): {
-    gamesPlayed: number;
-    wins: number;
-    losses: number;
-    winRate: string;
-    patternsLearned: number;
-    totalTransitions: number;
-    modelSizeKB: number;
-    explorationRate: string;
-  } {
-    const size = new Blob([JSON.stringify(this.model)]).size;
-    return {
-      gamesPlayed: this.model.gp,
-      wins: this.model.w,
-      losses: this.model.l,
-      winRate: this.model.gp > 0
-        ? (this.model.w / this.model.gp * 100).toFixed(1) + '%'
-        : 'N/A',
-      patternsLearned: this.model.lp.length,
-      totalTransitions: this.model.tn,
-      modelSizeKB: Math.round(size / 1024),
-      explorationRate: (this.explorationRate() * 100).toFixed(1) + '%',
-    };
-  }
-
-  resetModel(): void {
-    this.model = createDefaultModel();
-    this.saveToStorage();
-  }
-
-  // ── Q-Value Access ─────────────────────────────────────────────────────────
-
-  private getQValue(stateHash: string, action: BotAction | string): number {
-    const stateEntry = this.model.qt[stateHash];
-    if (stateEntry) {
-      const tr = stateEntry[action];
-      if (tr && tr.n > 0) {
-        return tr.r / tr.n;
-      }
-    }
-    // Fall back to heuristic prior
-    return HEURISTIC_PRIORS[action as BotAction] ?? 0.0;
-  }
-
-  private explorationRate(): number {
-    const lr = WillowAI.getLearningRate();
-    // Higher learning rate → faster decay of exploration (more exploitation)
-    const decayBase = 0.90 + (1 - lr) * 0.09; // lr=1→0.90, lr=0→0.99
-    return Math.max(0.05, 0.5 * Math.pow(decayBase, this.model.gp));
-  }
-
-  // ── Learned Pattern Check ──────────────────────────────────────────────────
-
-  private checkLearnedPattern(stateHash: string, available: BotAction[]): BotAction | null {
-    const avSet = new Set<string>(available);
-    let best: LearnedPattern | null = null;
-
-    for (const lp of this.model.lp) {
-      if (lp.sh === stateHash && avSet.has(lp.a) && lp.c >= 0.7) {
-        if (!best || lp.c > best.c || (lp.c === best.c && lp.r > best.r)) {
-          best = lp;
-        }
-      }
-    }
-    return best?.a ?? null;
-  }
-
-  // ── Learning Engine ────────────────────────────────────────────────────────
-
-  /**
-   * Backward-pass learning: propagate terminal reward back through the game,
-   * discounting by γ per action (Markov chain temporal difference update).
-   */
-  private learnFromGame(terminalReward: number): void {
-    if (!this.recording) return;
-    const botActions = this.recording.actions.filter(a => a.who === 'bot');
-    if (botActions.length === 0) return;
-
-    // Backward pass: assign discounted rewards
-    let reward = terminalReward;
-    for (let i = botActions.length - 1; i >= 0; i--) {
-      const rec = botActions[i];
-      const discounted = reward + rec.imm;
-
-      // Update Q-table
-      if (!this.model.qt[rec.sh]) this.model.qt[rec.sh] = {};
-      const stateEntry = this.model.qt[rec.sh];
-
-      if (!stateEntry[rec.a]) {
-        stateEntry[rec.a] = { n: 0, r: 0, next: {} };
-      }
-      const tr = stateEntry[rec.a];
-      tr.n++;
-      tr.r += discounted;
-      this.model.tn++;
-
-      // Record transition to next state
-      if (i < botActions.length - 1) {
-        const nextSh = botActions[i + 1].sh;
-        tr.next[nextSh] = (tr.next[nextSh] || 0) + 1;
-      }
-
-      // Discount for the next (earlier) action
-      reward *= DISCOUNT_FACTOR;
-    }
-  }
-
-  /**
-   * Extract high-confidence state-action pairs into the "learned keys"
-   * (fast-path patterns that bypass Q-value computation).
-   */
-  private extractLearnedPatterns(): void {
-    const existing = new Map<string, LearnedPattern>();
-    for (const lp of this.model.lp) {
-      existing.set(`${lp.sh}|${lp.a}`, lp);
-    }
-
-    const lr = WillowAI.getLearningRate();
-    // Higher learning rate → lower thresholds (learn faster)
-    const threshold = Math.max(2, Math.round(DEFAULT_LEARNED_THRESHOLD * (1.5 - lr)));
-    const rewardMin = DEFAULT_LEARNED_REWARD_MIN * (1.3 - lr * 0.6);
-
-    for (const [sh, actions] of Object.entries(this.model.qt)) {
-      for (const [a, tr] of Object.entries(actions)) {
-        if (tr.n < threshold) continue;
-        const avgReward = tr.r / tr.n;
-        if (avgReward < rewardMin) continue;
-
-        const confidence = tr.n / (tr.n + threshold); // Bayesian-ish
-        const key = `${sh}|${a}`;
-
-        if (existing.has(key)) {
-          const lp = existing.get(key)!;
-          lp.c = confidence;
-          lp.n = tr.n;
-          lp.r = avgReward;
-        } else if (this.model.lp.length < MAX_LEARNED_PATTERNS) {
-          const newLP: LearnedPattern = {
-            sh, a: a as BotAction, c: confidence, n: tr.n, r: avgReward,
-          };
-          this.model.lp.push(newLP);
-          existing.set(key, newLP);
-        }
-      }
-    }
-
-    // Sort by confidence descending, keep only top N
-    this.model.lp.sort((a, b) => b.c - a.c || b.r - a.r);
-    if (this.model.lp.length > MAX_LEARNED_PATTERNS) {
-      this.model.lp.length = MAX_LEARNED_PATTERNS;
-    }
-  }
-
-  // ── Player Pattern Tracking ────────────────────────────────────────────────
-
-  private recentPlayerActions: string[] = [];
-
-  private trackPlayerNGram(action: string, _gs: GameState, _botUid: string): void {
-    this.recentPlayerActions.push(action);
-    if (this.recentPlayerActions.length > 10) {
-      this.recentPlayerActions.shift();
-    }
-
-    // Build 2-grams and 3-grams
-    for (let n = 2; n <= Math.min(3, this.recentPlayerActions.length); n++) {
-      const seq = this.recentPlayerActions.slice(-n).join('→');
-
-      if (!this.model.pg[seq]) {
-        this.model.pg[seq] = {
-          seq,
-          botResp: 'pass_priority',
-          n: 0,
-          r: 0,
-        };
-      }
-      this.model.pg[seq].n++;
-    }
-
-    // Prune n-grams if too many (keep top 200 by count)
-    const keys = Object.keys(this.model.pg);
-    if (keys.length > 300) {
-      const sorted = keys
-        .map(k => ({ k, n: this.model.pg[k].n }))
-        .sort((a, b) => b.n - a.n);
-      const keep = new Set(sorted.slice(0, 200).map(e => e.k));
-      for (const k of keys) {
-        if (!keep.has(k)) delete this.model.pg[k];
-      }
-    }
-  }
-
-  // ── Pruning & Size Management ──────────────────────────────────────────────
-
-  private pruneIfNeeded(): void {
-    const json = JSON.stringify(this.model);
-    if (json.length <= MAX_MODEL_BYTES) return;
-
-    // Pass 1: remove low-count transitions
-    for (const sh of Object.keys(this.model.qt)) {
-      for (const a of Object.keys(this.model.qt[sh])) {
-        if (this.model.qt[sh][a].n < PRUNE_MIN_COUNT) {
-          delete this.model.qt[sh][a];
-          this.model.tn = Math.max(0, this.model.tn - 1);
-        }
-      }
-      if (Object.keys(this.model.qt[sh]).length === 0) delete this.model.qt[sh];
-    }
-
-    if (JSON.stringify(this.model).length <= MAX_MODEL_BYTES) return;
-
-    // Pass 2: more aggressive prune
-    for (const sh of Object.keys(this.model.qt)) {
-      for (const a of Object.keys(this.model.qt[sh])) {
-        if (this.model.qt[sh][a].n < PRUNE_AGGRESSIVE_COUNT) {
-          delete this.model.qt[sh][a];
-        }
-      }
-      if (Object.keys(this.model.qt[sh]).length === 0) delete this.model.qt[sh];
-    }
-
-    if (JSON.stringify(this.model).length <= MAX_MODEL_BYTES) return;
-
-    // Pass 3: flush all transitions, keep only learned patterns
-    this.model.qt = {};
-    this.model.tn = 0;
-    this.model.pg = {};
-  }
-
-  // ── Card → Action Mapping ──────────────────────────────────────────────────
-
-  private cardToAction(card: CardInstance): BotAction {
-    const def = CARD_DEFS[card.defId];
-    if (!def) return 'skip';
-
-    if (def.type === 'landscape') return 'play_landscape';
-    if (def.type === 'ancient') return 'use_ancient';
-
-    if (def.type === 'being') {
-      if (def.isFlyer) return 'play_flyer';
-      const cost = def.cost ?? 1;
-      const clamped = Math.min(5, Math.max(1, cost)) as 1 | 2 | 3 | 4 | 5;
-      return `play_being_${clamped}` as BotAction;
-    }
-
-    if (def.type === 'spell') {
-      switch (def.spellType) {
-        case 'ignite': return 'cast_ignite_being';
-        case 'cancel': return 'cast_cancel';
-        case 'spike': return 'cast_spike_being';
-        case 'grow': return 'cast_grow';
-        default: return 'skip';
-      }
-    }
-    return 'skip';
-  }
-
-  // ── Persistence ────────────────────────────────────────────────────────────
-
-  private saveToStorage(): void {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.model));
-    } catch {
-      // Storage full — try pruning harder
-      this.model.qt = {};
-      this.model.tn = 0;
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(this.model));
-      } catch {
-        // Give up silently
-      }
-    }
-  }
-
-  private loadFromStorage(): WillowModel | null {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw);
-      if (parsed && parsed.v === MODEL_VERSION) return parsed as WillowModel;
-      return null;
-    } catch {
-      return null;
-    }
-  }
+/** What one side has, with the cards of the hand that she has `seen`. */
+function sideWorth(ps: PlayerGameState, seen: ReadonlySet<string>): number {
+  const table = inPlay(ps);
+  const landscapes = table.filter(isLandscape).length;
+  return ps.willPower - Math.max(0, LOW_WP - ps.willPower)
+    + LANDSCAPES[Math.min(landscapes, LANDSCAPES.length - 1)]
+    + sum(table.filter(isBeing), beingWorth)
+    + sum(ps.hand, c => (seen.has(c.id) ? cardWorth(c, landscapes) : CARD))
+    + (ps.needsNewAncient ? NEW_ANCIENT : ps.ancient ? ANCIENT[ps.ancient.defId] ?? 0 : 0);
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-//  Final blow (the owner's rules for 0 WP, 3 Dec 2026; zero-WP plan W2, W3)
-// ═══════════════════════════════════════════════════════════════════════════════
+/** How good `state` is for `uid`. A player at 0 has lost for her: whether they can still strike, only they know. */
+function worth(state: GameState, uid: string, seen: ReadonlySet<string>): number {
+  if (state.winner) return state.winner === uid ? WON : -WON;
+  const striker = finalBlowStriker(state);
+  if (striker !== null) return striker === uid ? STRIKES : WON;
+  const foe = getOpponentState(state, uid);
+  return sideWorth(getPlayerState(state, uid), seen) - sideWorth(foe, seen)
+    // Cavern of the See: she is about to choose a card of theirs, a good one if there are many.
+    + (state.pendingRecycle?.uid === uid ? Math.min(CARD, foe.hand.length / 2) : 0);
+}
+
+// ─── What she could do ───────────────────────────────────────────────────────
+
+/** Her next moves, and what they lead to if the player only passes in between. */
+interface Plan {
+  readonly moves: readonly GameAction[];
+  readonly after: GameState;
+}
+
+const CTX: LegalCtx = { now: 0, online: false };
+const PASS: GameAction = { t: 'passPriority' };
+const ADVANCE: GameAction = { t: 'advancePhase' };
+
+/** What can be a plan by itself. The other moves are the turn's own, or follow from one of these. */
+const PLAYS: readonly ActionType[] = [
+  'playCard', 'useAncient', 'exileCancel', 'ritualAdd', 'cultivate', 'study', 'evolve', 'nourish', 'lastBreath', 'sacAncientAndLandscapes', 'discardThree',
+];
+
+/** The moves of these kinds that the rules allow her. Of several copies of a card in the same condition one stands for all; a ritual takes an exhausted one before one that stands. */
+function legal(state: GameState, uid: string, types: readonly ActionType[]): Plan[] {
+  const cards = [state.p1State, state.p2State].flatMap(ps => [...ps.hand, ...ps.battlefield, ...ps.yard, ...ps.ritualZone]);
+  const byId = new Map<unknown, CardInstance>(cards.map(c => [c.id, c]));
+  const tired = (move: GameAction) => Number(move.t === 'ritualAdd' && byId.get(move.cardId)?.exhausted);
+  const tried = new Set<string>();
+  return enumerateActions(state, uid, types).sort((a, b) => tired(b) - tired(a)).flatMap(move => {
+    const kind = JSON.stringify(move, (_key, value: unknown) => {
+      const card = byId.get(value);
+      return !card ? value : move.t === 'ritualAdd' ? card.defId : `${card.defId} ${card.exhausted} ${card.counters}`;
+    });
+    if (tried.has(kind)) return [];
+    tried.add(kind);
+    const after = attempt(state, uid, move, CTX);
+    return after ? [{ moves: [move], after }] : [];
+  });
+}
+
+/** `plan`, or each way to finish it where it has only begun something: a ritual, or the choice of a new Ancient. */
+function finished(plan: Plan, uid: string): Plan[] {
+  const { moves, after } = plan;
+  const me = getPlayerState(after, uid);
+  const next: readonly ActionType[] = after.winner ? [] : after.pendingRitualTarget?.uid === uid ? ['resolveRitualTarget']
+    : me.ritualZone.length > 0 ? ['ritualAdd', 'ritualDraw'] : me.needsNewAncient ? ['reselectAncient'] : [];
+  return next.length === 0 ? [plan]
+    : legal(after, uid, next).flatMap(on => finished({ moves: [...moves, ...on.moves], after: on.after }, uid));
+}
+
+/** `state` after these moves of hers, or null when one is not allowed. */
+const made = (state: GameState, uid: string, moves: readonly GameAction[]): GameState | null =>
+  moves.reduce<GameState | null>((at, move) => at && attempt(at, uid, move, CTX), state);
+
+/** Everything she could do now: one move and what it begins, or landscapes given up for Will-Power, the exhausted ones first. */
+function plans(state: GameState, uid: string): Plan[] {
+  const landscapes = getPlayerState(state, uid).battlefield.filter(isLandscape).sort((a, b) => Number(b.exhausted) - Number(a.exhausted));
+  const harvest = landscapes.map((c): GameAction => ({ t: 'sacrificeLandscape', cardId: c.id }));
+  return [
+    ...legal(state, uid, PLAYS).flatMap(plan => finished(plan, uid)),
+    ...harvest.flatMap((_, i) => {
+      const moves = harvest.slice(0, i + 1);
+      const after = made(state, uid, moves);
+      return after ? [{ moves, after }] : [];
+    }),
+  ];
+}
+
+// ─── What she does ───────────────────────────────────────────────────────────
+
+/**
+ * Her blocks: the strongest attacker first, each by the being that does best against it. Stopping the
+ * attacker counts half its power, killing it 3 and living through it 2; dying costs what the being
+ * cost. A bad block only against a power of 3 or more.
+ */
+function blocks(state: GameState, uid: string): GameAction[] {
+  const free = new Set(getPlayerState(state, uid).battlefield);
+  const { attackers, battlefield } = getOpponentState(state, uid);
+  return attackers.flatMap(id => battlefield.filter(c => c.id === id)).sort((a, b) => powerOf(b) - powerOf(a)).flatMap((attacker): GameAction[] => {
+    const score = (c: CardInstance) => powerOf(attacker) / 2 + (powerOf(c) >= toughnessLeft(attacker) ? 3 : 0)
+      + (toughnessLeft(c) > powerOf(attacker) ? 2 : -(CARD_DEFS[c.defId].cost ?? 0));
+    const [blocker] = [...free].filter(c => canBlock(c, attacker)).sort((a, b) => score(b) - score(a));
+    if (!blocker || (score(blocker) <= 0 && powerOf(attacker) < 3)) return [];
+    free.delete(blocker);
+    return [{ t: 'declareBlockers', pairs: [[blocker.id, attacker.id]] }];
+  });
+}
+
+/** Where the open window leads when nobody does anything more, but for her own blocks. */
+function settled(state: GameState, uid: string): GameState {
+  const wait = getPending(state);
+  const next = wait?.kind === 'blocks' && wait.actors[0] === uid
+    ? made(state, uid, [...blocks(state, uid), { t: 'finishBlocks' }]) : projectWindow(state, CTX, 8);
+  return next === null || next === state ? state : settled(next, uid);
+}
+
+/** How good a position is for her once the open window is over. She has seen her own hand, and the player's while the Cavern shows it. */
+function valueFor(state: GameState, uid: string): (at: GameState) => number {
+  const seen = new Set([...getPlayerState(state, uid).hand, ...(state.pendingRecycle?.uid === uid ? getOpponentState(state, uid).hand : [])].map(c => c.id));
+  return at => worth(settled(at, uid), uid, seen);
+}
+
+/** The moves of the plan that leaves her best off; none if no plan brings her more than `enough`. */
+function best(state: GameState, uid: string, from: readonly Plan[], enough = -Infinity): readonly GameAction[] {
+  const value = valueFor(state, uid);
+  let most = value(state) + enough;
+  let choice: readonly GameAction[] = [];
+  for (const { moves, after } of from) {
+    const worth = value(after);
+    if (worth > most) [most, choice] = [worth, moves];
+  }
+  return choice;
+}
+
+/** Her combat: everything attacks that can, unless nothing deals damage this turn. */
+function attack(state: GameState, uid: string): GameAction[] {
+  if (state.combatStep !== 'attackers') return state.combatStep === 'none' ? [ADVANCE, ADVANCE] : [ADVANCE];
+  const cardIds = damagePrevented(state) ? [] : getPlayerState(state, uid).battlefield.filter(canAttack).map(c => c.id);
+  return cardIds.length > 0 ? [{ t: 'declareAttackers', cardIds, on: true }, ADVANCE] : [ADVANCE];
+}
+
+/**
+ * Willow's next moves where the game waits for her, to be made one after the other for as long as it
+ * does: the player may answer a card before she plays the next one, and then she is asked again.
+ */
+export function willowsMoves(state: GameState, uid: string): readonly GameAction[] {
+  const kind = getPending(state)?.kind;
+  const me = getPlayerState(state, uid);
+  switch (kind) {
+    case 'pregame': return [{ t: 'selectAncient', defId: ANCIENTS[Math.floor(Math.random() * ANCIENTS.length)] }];
+    case 'early': return state.phase === 'replenish' ? [ADVANCE, ADVANCE] : [ADVANCE];
+    case 'discard': case 'recycle': return best(state, uid, legal(state, uid, [kind]));
+    case 'damageChoice': return best(state, uid, legal(state, uid, ['chooseDamageMode']));
+  }
+  const striker = finalBlowStriker(state);
+  if (striker !== null) return (striker === uid ? chooseFinalBlow(state, uid) : answerFinalBlow(state, uid))?.actions ?? [PASS];
+  if (me.needsNewAncient) {
+    // Each one for what it is worth, and for what it could do at once.
+    const chosen = legal(state, uid, ['reselectAncient']);
+    return best(state, uid, [...chosen, ...chosen.flatMap(one => legal(one.after, uid, ['useAncient']).map(use => ({ ...use, moves: one.moves })))]);
+  }
+  if (kind === 'main') {
+    if (state.phase === 'combat') return attack(state, uid);
+    const landscape = landscapesOf(state, uid).left > 0 ? me.hand.find(isLandscape) : undefined;
+    if (landscape) return [{ t: 'playCard', cardId: landscape.id }];
+  }
+  const plan = best(state, uid, plans(state, uid), ENOUGH);
+  if (plan.length > 0) return plan;
+  return kind === 'main' ? [ADVANCE] : kind === 'blocks' ? [...blocks(state, uid), { t: 'finishBlocks' }] : [PASS];
+}
+
+// ─── Final blow ──────────────────────────────────────────────────────────────
 //
-// Fixed rules, not learned: neither decision is a BotAction, neither is recorded,
-// and MODEL_VERSION does not change (W5). Both return a plan from game/finalBlow.ts
-// whose `actions` the screen dispatches as Willow, in order, or null to pass. Both
-// are pure functions of the state, and both are null unless Willow holds priority
-// in an open window of a game still on.
-//
-// Both follow the window's decision (plan 4.0), applied to the stack as it stands:
-// if every player passed from here, the striker's opponent would win by `life` when
-// it ends at 1 WP or more and was not below 1 when the window opened; otherwise the
-// player whose card is on top, the last card on the stack, would win (`finalBlow`).
-// The striker's own WP never counts. Willow acts only when passing would lose.
+// Both decisions go by the window's own (engine.ts, decideFinalBlow), applied to the stack as it
+// stands: if everybody passed from here, the striker's opponent would win by `life` when they end
+// at 1 Will-Power or more and were not below 1 when the window opened; otherwise whoever put the
+// last card on the stack. The striker's own Will-Power never counts. She acts only where passing
+// would lose; null is a pass.
 
 /** The open final-blow window, when `uid` holds priority in it and the game is on; null otherwise. */
 function windowAtPriority(state: GameState, uid: string): { striker: string; both: boolean } | null {
@@ -1043,8 +244,8 @@ function windowAtPriority(state: GameState, uid: string): { striker: string; bot
 
 /**
  * Who wins the window if every player passes from here, so that `stack` (not empty)
- * resolves as it stands: the window's decision (plan 4.0, E4, E7). The opponent's WP
- * at the end comes from stackDamageTo, the engine's own resolution.
+ * resolves as it stands. The opponent's WP at the end comes from stackDamageTo, the
+ * engine's own resolution.
  */
 function winnerIfAllPass(state: GameState, stack: readonly StackEntry[], striker: string, both: boolean): string {
   const opponent = opponentOf(state, striker);
@@ -1054,24 +255,14 @@ function winnerIfAllPass(state: GameState, stack: readonly StackEntry[], striker
 }
 
 /**
- * Willow as the striker, holding priority in its own open final-blow window
- * (`state.finalBlow.uid === uid`): the blow(s) to play now, or null to pass (W2).
+ * Her moves as the striker, with priority in her own window.
  *
- * - On the window's empty stack: finalBlowPlan(state, uid), Willow's cheapest lethal
- *   blow, which the screen's driver plays whole (harvests and casts, quiet moves, one
- *   commit) before the stack loop passes for it. Null passes, and on the empty stack
- *   that declines: the game ends. Willow strikes only when it has a lethal blow
- *   (Settled 12); in a window that opened with both players below 1, any castable
- *   blow is lethal, because the last card decides there.
- * - With blows on the stack, the human's answer on top: finalBlowPlan again, which
- *   counts Willow's blows already there. That is the cheapest blow Willow can pay for
- *   that puts its card last again (more, if the stack would no longer bring the human
- *   below 1). Null when Willow cannot pay for one: then the human's card is last.
- * - Willow's own blow on top (priority came back after its cast): null while the stack
- *   as it stands wins for Willow, which it always does once the driver has played a
- *   whole lethal plan. Another card would only be spent. If the stack would leave the
- *   human at 1 WP or more (a plan played in part), finalBlowPlan: the rest of a lethal
- *   blow, or null.
+ * - On the empty stack her cheapest lethal blow (finalBlowPlan). Without one she passes, which
+ *   gives the game up. Where both were below 1 as the window opened every blow is lethal, because
+ *   the last card decides.
+ * - Under an answer of the player's the cheapest blow that puts her card last again: finalBlowPlan
+ *   counts those that she has on the stack already.
+ * - With her own blow on top nothing more, for as long as the stack wins for her as it stands.
  */
 export function chooseFinalBlow(state: GameState, uid: string): FinalBlowPlan | null {
   const open = windowAtPriority(state, uid);
@@ -1082,26 +273,12 @@ export function chooseFinalBlow(state: GameState, uid: string): FinalBlowPlan | 
 }
 
 /**
- * Willow as the striker's opponent, holding priority over the striker's blows in an open
- * final-blow window (`state.finalBlow.uid !== uid`): the answer, or null to pass (W3).
- * botTryRespond asks this before its Cancel logic; Cancel is no answer under Q2 = B.
+ * Her answer to the player's final blow, with priority over it.
  *
- * - Answers only when the blows on the stack aimed at Willow, all of them, would bring
- *   it below 1 (stackDamageTo). Otherwise null: Willow passes and wins by `life`, since
- *   an answer would spend its WP and give the striker priority to add another blow.
- *   In a window that opened with Willow below 1 too (`both`), WP does not save it: the
- *   last card decides, so Willow answers whenever the striker's card is on top. Under
- *   Q2 = B that is the same rule, because Willow harvests to 1 WP at most and every
- *   blow deals at least 2.
- * - The answer is one card aimed at the striker: an Ignite if Willow can pay for it,
- *   else a Spike. Q2 = B's paying rule: Willow harvests only while below 1 WP
- *   (cheapestBlows with `harvestOnlyBelow1` and `maxCasts: 1`; the cost breaks the tie
- *   for the Ignite). Null when Willow cannot pay for either.
- * - Each time the striker adds another blow and passes, Willow holds priority again and
- *   is asked again: it answers again under the same rules.
- * - Willow's own answer on top (the striker passed without adding a blow): null.
- *   Its card is the last, so passing wins.
- * - Null on an empty stack: there is no blow to answer.
+ * - Only if the stack would lose for her as it stands. Otherwise passing wins, and an answer would
+ *   spend Will-Power and give the striker priority for another blow.
+ * - One card aimed at the striker: an Ignite if she can pay for it, else a Spike. Like any player
+ *   who answers she gives up landscapes only while below 1. A Cancel is no answer to a blow.
  */
 export function answerFinalBlow(state: GameState, uid: string): FinalBlowPlan | null {
   const open = windowAtPriority(state, uid);

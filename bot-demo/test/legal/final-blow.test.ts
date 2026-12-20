@@ -43,7 +43,8 @@ describe.each(SEATS)('a final blow, for %s', (_, me) => {
       };
       expect(reasons(striking(all))).toEqual(['danger']);
       // The same cards in an ordinary window.
-      expect(reasons(position({ turn: 'me', me: all, stack: [['me', 'ignite']] }, me))).toEqual(['spell', 'ability', 'ritualFires', 'decision']);
+      expect(reasons(position({ turn: 'me', me: all, opp: { field: ['insect'] }, stack: [['me', 'ignite']] }, me)))
+        .toEqual(['spell', 'ability', 'ritualFires', 'decision']);
     });
   });
 
@@ -122,7 +123,8 @@ describe.each(SEATS)('a final blow, for %s', (_, me) => {
 it('in whole games no window inside a final blow, or one that ends the game, is ever passable', { timeout: 60_000 }, () => {
   let inside = 0;
   let ending = 0;
-  for (let seed = 1; seed <= 60; seed++) {
+  // Few games come to such a window: as many games as it takes.
+  for (let seed = 1; seed <= 400 && (inside <= 3 || ending <= 50); seed++) {
     for (const s of playGame(seed, 'natural')) {
       if (s.winner || !(s.finalBlow || (isWindow(s) && (projectWindow(s, NOW).winner || projectWindow(s, NOW).finalBlow)))) continue;
       if (s.finalBlow) inside++;

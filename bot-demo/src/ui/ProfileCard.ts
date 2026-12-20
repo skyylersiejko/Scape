@@ -1,4 +1,4 @@
-// A player's card: who they are and how their ranked games went (retention draft §2.4). Anybody's
+// A player's card: who they are and how their ranked games went. Anybody's
 // stands on the page #/profile/<uid> (screens/ProfileScreen.ts), the player's own in the lobby's
 // Profile tab too (screens/lobby/ProfilePanel.ts). net/profileData.ts reads it once and keeps it for a
 // minute; nothing here listens to the database.
@@ -25,13 +25,13 @@ import { accountOf, watchMissing, type Account } from '../net/account';
 import { achievementsOfPage } from '../net/achievements';
 import { configOf } from '../net/config';
 import type { HistoryWhy, PresenceStatus } from '../net/contract';
-import type { Game } from '../net/leaderboard';
+import type { Game } from '../net/history';
 import { reportMissing } from '../net/mod';
 import { profilesOf, type ProfileData, type ProfileRating, type Profiles, type Seen } from '../net/profileData';
 import { shopOf } from '../net/shop';
 import { streakText } from '../screens/lobby/RankedPanel';
 import { bestOf } from './achievements';
-import { append, el } from './dom';
+import { append, el, routeClick } from './dom';
 import { emblem } from './emblem';
 import { mountFriendButton } from './friend-actions';
 import { picturePicker } from './PicturePicker';
@@ -41,13 +41,6 @@ import { displayText } from './sanitize';
 import { skinName, skinPicture, unseenText } from './skin';
 import { SP_TEXT, bonusOf, bonusText } from './SpPill';
 import { titleOf } from './titles';
-
-/** A plain click goes through the router; with a modifier key or another button, the browser opens the link. */
-function routeClick(event: MouseEvent, go: () => void): void {
-  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-  event.preventDefault();
-  go();
-}
 
 /** How a game ended, for the player whose profile it is (`won`: they won it). Every reason has one. */
 export function reasonText(why: HistoryWhy, won: boolean): string {

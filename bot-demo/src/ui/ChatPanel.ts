@@ -5,16 +5,14 @@
 // The messages are downloaded only while somebody looks at them: the tab is open, the page is
 // visible or was a minute ago, and the player has done something in the last ten minutes.
 
-import type { FirebaseClient } from '../net/firebase';
-import { LobbyChat, type LobbyChatView, type Reading } from '../net/chat';
-import type { ActResult } from '../net/rate';
+import { LobbyChat, type Reading } from '../net/chat';
 import type { Rings } from '../net/social-contract';
 import type { LobbyPanel, LobbyPanelContext } from '../screens/lobby/panels';
 import type { MountedItem } from '../screens/match/chrome';
-import { ChatInput, ChatLog, setText, type LogMessage } from './chat-parts';
-import { el } from './dom';
-import { OpenMessageActions, type MessageActions } from './message-actions';
-import { sendableText } from './sanitize';
+import { ChatLog, inputWithDraft, type LogMessage } from './chat-parts';
+import { el, setText } from './dom';
+import { gateLine } from './gate';
+import { MESSAGE_ACTIONS, openActions, type ChatMessage, type MessageActions, type OpenActions } from './message-actions';
 
 export const lobbyChatPanel: LobbyPanel = {
   id: 'lobby-chat',
@@ -39,14 +37,6 @@ export function staffNotice(id: string): HTMLElement {
   return el('p', { class: 'chatbox-notice', attrs: { id } }, STAFF_NOTICE);
 }
 
-/** What was typed and not sent, so that it is still there when the player comes back to the lobby. */
-interface Draft {
-  text: string;
-  /** The box on screen. */
-  box: ChatInput | null;
-}
-const drafts = new WeakMap<FirebaseClient, Draft>();
-
 export interface LobbyChatOptions {
   /** The ring sizes that the rules were built with. */
   readonly rings?: Rings;
@@ -56,9 +46,7 @@ export interface LobbyChatOptions {
 
 export function mountLobbyChat(ctx: LobbyPanelContext, options: LobbyChatOptions = {}): MountedItem {
   const chat = new LobbyChat(ctx, options.rings);
-  const draft = drafts.get(ctx.client) ?? { text: '', box: null };
-  drafts.set(ctx.client, draft);
-  let actions: OpenMessageActions | null = null;
+  let actions: OpenActions<ChatMessage> | null = null;
 
   const log = new ChatLog<LogMessage>({
     id: 'lobby-chat-log',
@@ -68,49 +56,28 @@ export function mountLobbyChat(ctx: LobbyPanelContext, options: LobbyChatOptions
     onOlder: () => void chat.loadMore(),
     actionsFor: ({ s, by, name, text, at, staff }) => actions?.actionsFor({ chat: 'lobby', s, by, name, text, at, staff }) ?? [],
   });
-  const input = new ChatInput({
+  const input = inputWithDraft(ctx.client, 'lobby', {
     id: 'lobby-chat',
     label: 'Message to everybody',
     now: ctx.serverNow,
-    send,
+    send: (text) => chat.post(text),
     cancel: () => chat.cancel(),
-    onType: (text) => {
-      if (draft.box === input) draft.text = text;
-    },
   });
-  draft.box = input;
-  input.text = draft.text;
-  actions = new OpenMessageActions(ctx, { changed: () => log.refreshActions(), removed: (s) => chat.forget(s) }, options.actions);
+  const handle = { changed: () => log.refreshActions(), removed: (s: number) => chat.forget(s) };
+  actions = openActions(options.actions ?? MESSAGE_ACTIONS, (feature) => feature.open(ctx, handle));
 
   const status = el('p', { class: 'chatbox-status', attrs: { id: 'lobby-chat-status', role: 'status' } });
   const retry = el('button', { attrs: { id: 'btn-lobby-chat-retry', type: 'button' }, on: { click: () => chat.retry() } }, 'Try again');
   const paused = el('p', { class: 'chatbox-hint', attrs: { id: 'lobby-chat-paused' } }, "Paused while you're away");
   const slow = el('p', { class: 'chatbox-hint', attrs: { id: 'lobby-chat-slow' } });
-  const gateText = el('p', { class: 'chatbox-gate-text', attrs: { id: 'lobby-chat-gate' } });
-  const gateButton = el('button', {
-    attrs: { id: 'btn-lobby-chat-gate', type: 'button' },
-    on: {
-      click: () => {
-        const route = chat.view.missing?.route;
-        if (route) ctx.navigate(route);
-      },
-    },
-  });
-  const gate = el('div', { class: 'chatbox-gate' }, gateButton, gateText);
+  const gate = gateLine(ctx, 'lobby-chat');
   const root = el('section', { class: 'lobby-panel chatbox', attrs: { id: 'lobby-chat', 'aria-labelledby': 'lobby-chat-heading' } },
     el('h2', { class: 'lobby-panel-header', attrs: { id: 'lobby-chat-heading' } }, 'Lobby Chat'),
     staffNotice('lobby-chat-notice'),
     el('div', { class: 'chatbox-state' }, status, retry),
-    log.el, paused, slow, input.el, gate);
+    log.el, paused, slow, input.el, gate.el);
 
   const attention = watchAttention(() => update());
-
-  async function send(text: string): Promise<ActResult> {
-    const result = await chat.post(text);
-    // The player may have left the lobby and come back meanwhile. The box of now doesn't offer it again.
-    if (result.ok && draft.box && sendableText(draft.text) === text) draft.box.text = '';
-    return result;
-  }
 
   function render(): void {
     const view = chat.view;
@@ -126,18 +93,7 @@ export function mountLobbyChat(ctx: LobbyPanelContext, options: LobbyChatOptions
     input.el.hidden = !writes;
     input.show({ maxLen: view.maxLen, sending: view.sending, connected: ctx.presence.isConnected() });
     setText(slow, writes && view.slowGapMs !== null ? `Slow mode: one message every ${Math.ceil(view.slowGapMs / 1_000)} s, for everybody together` : null);
-    renderGate(view, writes);
-  }
-
-  /** What this player needs before it can write, and the way there. */
-  function renderGate({ reading, missing }: LobbyChatView, writes: boolean): void {
-    const wanted = writes || reading === 'closed' || missing?.what === 'loading' ? null : missing;
-    gate.hidden = wanted === null;
-    if (!wanted) return;
-    const { phase } = ctx.mm.state();
-    const searching = phase === 'joining' || phase === 'searching';
-    setText(gateButton, wanted.route ? wanted.text : null);
-    setText(gateText, !wanted.route ? wanted.text : searching ? 'Going there ends your search' : null);
+    gate.show(writes || view.reading === 'closed' ? null : view.missing);
   }
 
   function update(): void {

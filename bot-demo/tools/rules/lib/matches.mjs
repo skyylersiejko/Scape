@@ -6,7 +6,7 @@
 // the database after it, including every other path of the same multi-path
 // update (spike T0-2). Inside the match, `newData.parent()…` up to the match
 // node is used instead of NR to keep the expressions short.
-import { ADMIN, AUTH, CFG, CFGN, CFG_AT, DAY, IS_NOW, IS_NUMBER, KEY, LOGGED, MID, NEW, NR, OLD, OTHER_FALSE, POSTER, RBAN, STRING, UID, and, elapsed, enumCheck, formatCheck, max2, not, oneOf, or, re, tern } from './expr.mjs';
+import { ADMIN, AUTH, CFG, CFGN, CFG_AT, DAY, IS_MOVE, IS_NOW, IS_NUMBER, IS_STRING, KEY, LOGGED, MID, NEW, NR, OLD, OTHER_FALSE, POSTER, RBAN, STRING, UID, and, elapsed, enumCheck, formatCheck, max2, not, oneOf, or, re, tern } from './expr.mjs';
 import { capOk } from './ranked.mjs';
 import { skinCheck } from './skins.mjs';
 
@@ -24,7 +24,6 @@ const PART = or(`${MA} === auth.uid`, `${MB} === auth.uid`);
 /** The participant who is not the writer (use only after PART). */
 const OTHER = tern(`${MA} === auth.uid`, MB, MA);
 const RANKED = `${M('meta/mode')}.val() === 'ranked'`;
-const IS_STRING = { '.validate': 'newData.isString()' };
 
 /**
  * FINAL: nobody can dispute the claim any more. `at(sub)` is the node result/{sub}
@@ -206,7 +205,7 @@ function headRules(p, ABANDON_OK) {
   const S = NEW('seq');
   const NM = 'newData.parent()'; // the match after the write
   const act = (suffix) => `${NM}.child('actions/' + ${KEY(S)}${suffix ? ` + '${suffix}'` : ''})`;
-  const T = `${act('/t')}.val()`; // the type of the action this head points at
+  const isMove = (t) => IS_MOVE(`${act('/a')}.val()`, t); // the action this head points at
   const TO = NEW('toAct');
   const PREV_TO = OLD('toAct');
   const counted = (x, f) => `${NEW(f)} === ${tern(`${x} === auth.uid`, `${OLD(f)} + 1`, OLD(f))}`;
@@ -248,27 +247,27 @@ function headRules(p, ABANDON_OK) {
           // The writer's action budget, which never keeps anyone from leaving or claiming a deadline.
           or(
             `${tern(`${MA} === auth.uid`, NEW('na'), NEW('nb'))} <= ${L.maxActsPerPlayer}`,
-            ...p.vocab.budgetFreeActions.map((t) => `${T} === '${t}'`),
+            ...p.vocab.budgetFreeActions.map(isMove),
           ),
           // The game ends (toAct '') exactly when this update carries the claim for this seq;
           // concede and claimAbandon always end it.
           tern(
             `${TO} === ''`,
             `${NM}.child('result/claim/seq').val() === ${S}`,
-            and(`!${NM}.child('result/claim').exists()`, `${T} !== 'concede'`, `${T} !== 'claimAbandon'`),
+            and(`!${NM}.child('result/claim').exists()`, not(isMove('concede')), not(isMove('claimAbandon'))),
           ),
           // Who may write it.
           tern(
-            `${T} === 'claimAbandon'`,
+            isMove('claimAbandon'),
             // Anyone's claimAbandon needs the opponent's presence off for abandonMs.
             ABANDON_OK,
             or(
               `${PREV_TO} === auth.uid`, // the pending player, any action
-              `${T} === 'concede'`, // either player, any time
+              isMove('concede'), // either player, any time
               and(
                 // the waiting player, turnMs after the last action or windowMs after the
                 // pending player's window started (server clock)
-                `${T} === 'claimTimeout'`,
+                isMove('claimTimeout'),
                 `${PREV_TO} !== ''`,
                 `${PREV_TO} !== auth.uid`,
                 or(elapsed(OLD('at'), L.turnMs), elapsed(OLD('ws'), L.windowMs)),
@@ -280,7 +279,7 @@ function headRules(p, ABANDON_OK) {
     ),
     '.validate': "newData.hasChildren(['seq', 'by', 'at', 'toAct', 'h', 'na', 'nb', 'ws'])",
     seq: IS_NUMBER,
-    by: { '.validate': 'newData.isString()' },
+    by: IS_STRING,
     at: IS_NUMBER,
     toAct: { '.validate': `newData.isString() && (newData.val() === '' || newData.val() === ${MA} || newData.val() === ${MB})` },
     h: { '.validate': formatCheck(p.re.digest) },
@@ -292,16 +291,16 @@ function headRules(p, ABANDON_OK) {
 }
 
 /**
- * The characters of an action's payload. encodeAction() writes only letters, digits and
- * _ - { } [ ] " : , (CONTRACT §4.8), so anything outside printable ASCII is no canonical
- * action, and a stored one takes one byte a character.
+ * An action's payload: it begins with a type there is, {"t":"<t>"… encodeAction() writes
+ * only letters, digits and _ - { } [ ] " : , (CONTRACT §4.8), so anything outside printable
+ * ASCII is no canonical action, and a stored one takes one byte a character.
  */
-const PRINTABLE_ASCII = /^[ -~]+$/;
+const payload = (types) => new RegExp(`^[{]"t":"(${types.join('|')})"[ -~]*$`);
 
-/** actions/{KEY(n)} = {n, by, t, a, at, h}: write-once, only together with head seq n. */
+/** actions/{KEY(n)} = {by, a, at, h}: write-once, only together with head seq n. */
 function actionsRules(p) {
-  const N = "newData.child('n').val()";
   const NM = 'newData.parent().parent()';
+  const SEQ = `${NM}.child('head/seq')`;
   return {
     $k: {
       '.write': and(
@@ -309,28 +308,17 @@ function actionsRules(p) {
         '!data.exists()',
         'newData.exists()',
         PART,
-        "newData.child('n').isNumber()",
-        `${N} >= 1`,
-        `$k === ${KEY(N)}`,
-        `${N} === ${NM}.child('head/seq').val()`,
-        "newData.child('by').val() === auth.uid",
-        "newData.child('at').val() === now",
-        `newData.child('h').val() === ${NM}.child('head/h').val()`,
-        "newData.child('t').isString()",
-        "newData.child('a').isString()",
-        // The canonical payload starts with its own type: {"t":"<t>"…
-        `newData.child('a').val().beginsWith('{"t":"' + newData.child('t').val() + '"')`,
+        `${SEQ}.isNumber()`,
+        `${SEQ}.val() >= 1`,
+        `$k === ${KEY(`${SEQ}.val()`)}`,
+        `${NEW('by')} === ${tern(`${MA} === auth.uid`, "'a'", "'b'")}`,
+        `${NEW('at')} === now`,
+        `${NEW('h')} === ${NM}.child('head/h').val()`,
       ),
-      '.validate': "newData.hasChildren(['n', 'by', 't', 'a', 'at', 'h'])",
-      n: { '.validate': 'newData.isNumber()' },
-      by: { '.validate': 'newData.isString()' },
-      t: { '.validate': enumCheck(p.vocab.actionTypes) },
-      a: {
-        '.validate':
-          `newData.isString() && newData.val().length >= 1 && newData.val().length <= ${p.limits.actionMaxLen}` +
-          ` && newData.val().matches(${re(PRINTABLE_ASCII)})`,
-      },
-      at: { '.validate': 'newData.isNumber()' },
+      '.validate': "newData.hasChildren(['by', 'a', 'at', 'h'])",
+      by: IS_STRING,
+      a: { '.validate': `newData.isString() && newData.val().length <= ${p.limits.actionMaxLen} && newData.val().matches(${re(payload(p.vocab.actionTypes))})` },
+      at: IS_NUMBER,
       h: { '.validate': formatCheck(p.re.digest) },
       $other: OTHER_FALSE,
     },
@@ -345,7 +333,7 @@ function matchPresenceRules() {
       // Every write is stamped now: the abandon clock and FINAL read `at`.
       '.validate': "newData.hasChildren(['on', 'at']) && newData.child('at').val() === now",
       on: { '.validate': 'newData.isBoolean()' },
-      at: { '.validate': 'newData.isNumber()' },
+      at: IS_NUMBER,
       $other: OTHER_FALSE,
     },
   };
@@ -359,7 +347,7 @@ function resultRules(p, ABANDON_OK) {
   const W = "newData.child('w').val()";
   const WHY = "newData.child('why').val()";
   const CS = "newData.child('seq').val()";
-  const CT = `${NM}.child('actions/' + ${KEY(CS)} + '/t').val()`; // the ending action's type
+  const endedBy = (t) => IS_MOVE(`${NM}.child('actions/' + ${KEY(CS)} + '/a').val()`, t);
 
   // A log-based claim rides on the move that ends the game.
   const LOG_CLAIM = and(
@@ -374,16 +362,16 @@ function resultRules(p, ABANDON_OK) {
     tern(
       `${WHY} === 'concede'`,
       // the conceder loses
-      and(`${CT} === 'concede'`, `${W} !== auth.uid`),
+      and(endedBy('concede'), `${W} !== auth.uid`),
       tern(
         `${WHY} === 'abandon'`,
         // the present player wins, and the opponent really is gone
-        and(`${CT} === 'claimAbandon'`, `${W} === auth.uid`, ABANDON_OK),
+        and(endedBy('claimAbandon'), `${W} === auth.uid`, ABANDON_OK),
         and(
-          `${CT} !== 'concede'`,
-          `${CT} !== 'claimAbandon'`,
+          not(endedBy('concede')),
+          not(endedBy('claimAbandon')),
           // afk: a timeout ended it, and the idle (pending) player loses
-          or(`${WHY} === 'game'`, and(`${CT} === 'claimTimeout'`, `${W} !== ${M('head/toAct')}.val()`)),
+          or(`${WHY} === 'game'`, and(endedBy('claimTimeout'), `${W} !== ${M('head/toAct')}.val()`)),
         ),
       ),
     ),
@@ -465,11 +453,11 @@ function resultRules(p, ABANDON_OK) {
         or(LOG_CLAIM, FORFEIT),
       ),
       '.validate': "newData.hasChildren(['w', 'why', 'by', 'at'])",
-      w: { '.validate': 'newData.isString()' },
+      w: IS_STRING,
       why: { '.validate': enumCheck(V.claimWhys) },
-      by: { '.validate': 'newData.isString()' },
-      at: { '.validate': 'newData.isNumber()' },
-      seq: { '.validate': 'newData.isNumber()' },
+      by: IS_STRING,
+      at: IS_NUMBER,
+      seq: IS_NUMBER,
       h: { '.validate': formatCheck(p.re.digest) },
       $other: OTHER_FALSE,
     },
@@ -529,8 +517,8 @@ function resultRules(p, ABANDON_OK) {
       ),
       '.validate': "newData.hasChildren(['why', 'by', 'at'])",
       why: { '.validate': enumCheck(V.voidWhys) },
-      by: { '.validate': 'newData.isString()' },
-      at: { '.validate': 'newData.isNumber()' },
+      by: IS_STRING,
+      at: IS_NUMBER,
       $other: OTHER_FALSE,
     },
     applied: appliedRules(p),

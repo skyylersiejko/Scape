@@ -3,16 +3,10 @@
 // covered and when it is free again, what the words say at each moment, the keys meanwhile, and
 // the note for iPhones and iPads.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { memoryStore, type KeyValueStore } from '../../src/match/online/storage';
+import { memoryStore, type KeyValueStore } from '../../src/net/store';
 import * as chromeItems from '../../src/screens/match/chrome-items';
 import {
-  BACK_ONLINE_MS,
-  EXIT_AFTER_MS,
-  IOS_NOTE_STORAGE_KEY,
-  clockText,
-  connectionBanner,
-  isIos,
-  mountConnection,
+  BACK_ONLINE_MS, EXIT_AFTER_MS, IOS_NOTE_STORAGE_KEY, connectionBanner, isIos, mountConnection,
 } from '../../src/ui/match/ConnectionBanner';
 import { T0 } from '../match/resilience/fixtures';
 import { fakeContext } from '../screens/lobby-fakes';
@@ -294,10 +288,4 @@ it('is an item over the dialogs of the match screen: its way out is the lobby, i
   document.querySelector<HTMLElement>('#btn-ios-note-ok')!.click();
   expect(Object.keys(localStorage)).toEqual([IOS_NOTE_STORAGE_KEY]);
   item.dispose();
-});
-
-it('writes times as minutes and seconds, rounding up unless told otherwise', () => {
-  expect([0, 1, 999, 1_000, 59_001, 90_000, 180_000].map((ms) => clockText(ms))).toEqual(['0:00', '0:01', '0:01', '0:01', '1:00', '1:30', '3:00']);
-  expect([999, 12_999, 61_999].map((ms) => clockText(ms, Math.floor))).toEqual(['0:00', '0:12', '1:01']);
-  expect(clockText(-500)).toBe('0:00');
 });

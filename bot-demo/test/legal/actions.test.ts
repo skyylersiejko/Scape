@@ -7,7 +7,7 @@ import { encodeAction } from '../../src/game/actions/parse';
 import { ACTION_FAMILIES, type ActionType, type GameAction, type Uid } from '../../src/game/actions/types';
 import { CARD_DEFS } from '../../src/game/constants';
 import { getPlayerState } from '../../src/game/engine';
-import { enumerateActions, hasNonPassAction, legalActions, legalActionsForCard, type LegalCtx } from '../../src/game/legal';
+import { canDo, enumerateActions, hasNonPassAction, legalActions, legalActionsForCard, legalOf, whyIllegal, type LegalCtx } from '../../src/game/legal';
 import { getPending, opponentOf } from '../../src/game/pending';
 import { applyAction } from '../../src/game/reducer';
 import { P1, STRANGER, accepted, deepFreeze, other } from '../reducer/fixtures';
@@ -33,20 +33,23 @@ const EXAMPLES: Record<ActionType, Spec> = {
   declareBlockers: { at: 'blocks', me: { field: ['merfolk', 'wasp'] }, opp: { field: ['pondus', 'insect'] }, attackers: ['pondus', 'insect'] },
   chooseDamageMode: { turn: 'me', at: 'pre-damage', me: { field: ['pondus'] }, attackers: ['pondus'], over: { pendingDamageChoice: true } },
   sacrificeLandscape: { me: { field: ['landscape'] } },
-  sacrificeAncient: { me: { ancient: 'misty_isle*' } },
+  recycle: { recycle: 'me', opp: { hand: ['ignite', 'merfolk'] } },
+  exileCancel: { me: { hand: ['cancel'] } },
   ritualAdd: { me: { field: ['landscape'], hand: ['cancel'] } },
   ritualRemove: { me: { zone: ['landscape'] } },
-  resolveRitualTarget: { ritualOf: 'me', opp: { field: ['pondus', 'landscape'] } },
-  cancelRitualTarget: { ritualOf: 'me' },
+  ritualDraw: { me: { zone: ['landscape', 'landscape'] } },
+  resolveRitualTarget: { turn: 'me', ritualOf: 'me', opp: { field: ['pondus', 'landscape'] } },
+  cancelRitualTarget: { turn: 'me', ritualOf: 'me' },
   cultivate: { turn: 'me', me: { field: ['insect', 'insect', 'insect', 'merfolk'], yard: ['merfolk', 'pondus'] } },
   study: { turn: 'me', me: { field: ['landscape', 'landscape', 'merfolk', 'landscape*'], yard: ['ignite', 'spike', 'grow'] }, opp: { field: ['pondus'] } },
   evolve: { turn: 'me', me: { wp: 5, field: ['landscape'] } },
   nourish: { turn: 'me', me: { field: ['merfolk', 'insect'], yard: ['landscape', 'landscape'] } },
   lastBreath: { turn: 'me', me: { yard: times(10, 'insect') } },
-  sacAncientAndLandscapes: { turn: 'me', me: { ancient: 'misty_isle*', field: ['landscape', 'landscape', 'landscape*', 'landscape*'] } },
+  sacAncientAndLandscapes: { turn: 'me', me: { ancient: 'misty_isle', field: ['landscape', 'landscape', 'landscape*', 'landscape*'] } },
   reselectAncient: { me: { needsNewAncient: true } },
   selectAncient: { over: { started: false } },
   discard: { discard: 'me', me: { hand: ['ignite', 'merfolk'] } },
+  discardThree: { me: { hand: ['ignite', 'merfolk', 'insect', 'landscape'] } },
   concede: {},
   claimTimeout: {},
   claimAbandon: {},
@@ -55,12 +58,15 @@ const EXAMPLES: Record<ActionType, Spec> = {
 /**
  * Real states from the mid-game on, at most `n` for every kind of wait; those inside a
  * final-blow window count as kinds of their own. From each game the middle state of a kind
- * and the last one, then `n` of them all, evenly spread over the games.
+ * and the last one, then `n` of them all, evenly spread over the games. Forty games of each
+ * style, or as many as it takes to see the rare ones: both waits of a final blow, and the card
+ * that is owed after an Ancient and two landscapes were given up.
  */
 function realStates(n: number): Map<string, GameState[]> {
   const kindOf = (s: GameState) => `${getPending(s)!.kind}${s.finalBlow ? ' in a final blow' : ''}`;
   const found = new Map<string, GameState[]>();
-  for (let seed = 1; seed <= 40; seed++) {
+  const rare = ['finalBlow in a final blow', 'stack in a final blow', 'discard'];
+  for (let seed = 1; seed <= 40 || (seed <= 400 && !rare.every(kind => found.has(kind))); seed++) {
     for (const style of ['natural', 'wild'] as const) {
       const states = playGame(seed, style).filter(s => s.turnNumber >= 8 && !s.winner);
       for (const kind of new Set(states.map(kindOf))) {
@@ -75,8 +81,8 @@ function realStates(n: number): Map<string, GameState[]> {
 
 /** What `uid` may do, by brute force, that legalActions() does not list (see meanings). */
 function missed(s: GameState, uid: Uid, ctx: LegalCtx): string[] {
-  const listed = new Set(legal(s, uid, ctx).flatMap(a => meanings(a, s, uid, ctx.online)));
-  return everyAction(s, uid).filter(a => applyAction(s, uid, a, ctx).ok).flatMap(a => meanings(a, s, uid, ctx.online)).filter(m => !listed.has(m));
+  const listed = new Set(legal(s, uid, ctx).flatMap(a => meanings(a, s, uid)));
+  return everyAction(s, uid).filter(a => applyAction(s, uid, a, ctx).ok).flatMap(a => meanings(a, s, uid)).filter(m => !listed.has(m));
 }
 
 describe.each(SEATS)('what %s can do', (_, me) => {
@@ -91,9 +97,11 @@ describe.each(SEATS)('what %s can do', (_, me) => {
 
   it('includes what is open at any time: passing, sacrifices, the ritual zone and leaving', () => {
     const s = position({ me: { field: ['landscape', 'merfolk'] } }, me);
-    const cardId = idOf(s, me, 'landscape');
+    const [cardId, being] = [idOf(s, me, 'landscape'), idOf(s, me, 'merfolk')];
     const leaving: GameAction[] = [{ t: 'concede' }, { t: 'claimTimeout' }, { t: 'claimAbandon' }];
-    expect(legal(s, me)).toEqual([{ t: 'passPriority' }, { t: 'sacrificeLandscape', cardId }, { t: 'ritualAdd', cardId }, ...leaving]);
+    expect(legal(s, me)).toEqual([
+      { t: 'passPriority' }, { t: 'sacrificeLandscape', cardId }, { t: 'ritualAdd', cardId }, { t: 'ritualAdd', cardId: being }, ...leaving,
+    ]);
     // Online the player the game does not wait on can only leave (or claim a timeout that is due).
     expect(legal(s, other(me))).toEqual([{ t: 'concede' }, { t: 'claimAbandon' }]);
   });
@@ -103,6 +111,7 @@ describe.each(SEATS)('what %s can do', (_, me) => {
     const wasp: GameAction = { t: 'playCard', cardId: idOf(s, me, 'wasp') };
     expect(legal(s, me).filter(a => a.t === 'playCard' && a.cardId === wasp.cardId)).toEqual([
       { ...wasp, pay: { k: 'extraLandscape' } },
+      { ...wasp, pay: { k: 'sacrificeLandscape' } },
       { ...wasp, pay: { k: 'discard', cardId: idOf(s, me, 'ignite') } },
       { ...wasp, pay: { k: 'discard', cardId: idOf(s, me, 'merfolk') } },
     ]);
@@ -149,14 +158,14 @@ describe.each(SEATS)('what %s can do', (_, me) => {
 });
 
 describe('in real games', () => {
-  const sample = realStates(25);
+  const sample = realStates(40);
   const states = [...sample.values()].flat().map(deepFreeze);
   const toAct = (s: GameState): Uid => getPending(s)!.actors[0];
 
   it('the sample has every wait of a running game, and nearly every move', () => {
     // Not 'respond': no move gives the other player priority on an empty stack (an Ancient's player goes on).
     expect([...sample.keys()].sort()).toEqual([
-      'blocks', 'damageChoice', 'discard', 'early', 'finalBlow in a final blow', 'main', 'predamage', 'stack', 'stack in a final blow',
+      'blocks', 'damageChoice', 'discard', 'finalBlow in a final blow', 'main', 'predamage', 'recycle', 'stack', 'stack in a final blow',
     ]);
     const moves = new Set(states.flatMap(s => legal(s, toAct(s), NOW).map(a => a.t)));
     // The Ancient pick comes before a game, and no game here completes Flock Control: those are in EXAMPLES.
@@ -169,6 +178,21 @@ describe('in real games', () => {
       expect(missed(s, toAct(s), NOW), where).toEqual([]);
       for (const uid of [s.player1, s.player2]) expect(missed(s, uid, { ...NOW, online: false }), `${where}, locally`).toEqual([]);
     }
+  });
+
+  it('asked for one kind of move it lists the same ones, and only a move it leaves out has a reason', () => {
+    for (const s of states) {
+      const uid = toAct(s);
+      const tried = enumerateActions(s, uid);
+      const all = legal(s, uid, NOW);
+      for (const t of new Set(tried.map(a => a.t))) {
+        const those = all.filter(a => a.t === t);
+        expect(legalOf(s, uid, t, NOW)).toEqual(those);
+        expect(canDo(s, uid, t, NOW)).toBe(those.length > 0);
+      }
+      expect(tried.filter(a => whyIllegal(s, uid, a, NOW) === null)).toEqual(all);
+    }
+    expect([legalOf(states[0], STRANGER, 'concede', NOW), canDo(states[0], STRANGER, 'concede', NOW)]).toEqual([[], false]);
   });
 
   it('nothing is tried twice', () => {
@@ -203,8 +227,9 @@ describe('in real games', () => {
 function cardsIn(a: GameAction, me: PlayerGameState): string[] {
   if (a.t === 'declareAttackers' && a.cardIds.length > 1) return [];
   const named = JSON.stringify({ ...a, target: undefined, pay: undefined });
-  const ancient = a.t === 'useAncient' || a.t === 'sacrificeAncient' || a.t === 'sacAncientAndLandscapes' ? [me.ancient!.id] : [];
-  return [...ancient, ...cardsOf(me).map(c => c.id).filter(id => named.includes(`"${id}"`))];
+  const ancient = a.t === 'useAncient' || a.t === 'sacAncientAndLandscapes' ? [me.ancient!.id] : [];
+  const zone = a.t === 'ritualDraw' ? me.ritualZone.map(c => c.id) : [];
+  return [...ancient, ...zone, ...cardsOf(me).map(c => c.id).filter(id => named.includes(`"${id}"`))];
 }
 
 describe.each(SEATS)('the action sheet of %s', (_, me) => {
@@ -216,33 +241,45 @@ describe.each(SEATS)('the action sheet of %s', (_, me) => {
     expect(sheet(s, me, cardId)).toEqual([{ t: 'sacrificeLandscape', cardId }, { t: 'ritualAdd', cardId }]);
   });
 
-  it('a being: attack, and take it back', () => {
+  it('a being: attack, and take it back; or the ritual zone', () => {
     const s = position({ turn: 'me', at: 'attackers', me: { field } }, me);
     const id = idOf(s, me, 'merfolk');
-    expect(sheet(s, me, id)).toEqual([{ t: 'declareAttackers', cardIds: [id], on: true }]);
-    expect(sheet(position({ turn: 'me', at: 'attackers', me: { field }, attackers: ['merfolk'] }, me), me, id)).toEqual([{ t: 'declareAttackers', cardIds: [id], on: false }]);
+    const park: GameAction = { t: 'ritualAdd', cardId: id };
+    expect(sheet(s, me, id)).toEqual([{ t: 'declareAttackers', cardIds: [id], on: true }, park]);
+    expect(sheet(position({ turn: 'me', at: 'attackers', me: { field }, attackers: ['merfolk'] }, me), me, id))
+      .toEqual([{ t: 'declareAttackers', cardIds: [id], on: false }, park]);
   });
 
-  it('a blocker: each attacker it can block, and a Wasp the ritual zone too', () => {
+  it('a blocker: each attacker it can block', () => {
     const s = position({ at: 'blocks', me: { field }, opp: { field: ['pondus', 'wasp'] }, attackers: ['pondus', 'wasp'] }, me);
     const block = (by: string, at: string): GameAction => ({ t: 'declareBlockers', pairs: [[idOf(s, me, by), idOf(s, other(me), at)]] });
-    expect(sheet(s, me, idOf(s, me, 'merfolk'))).toEqual([block('merfolk', 'pondus')]);
-    expect(sheet(s, me, idOf(s, me, 'wasp'))).toEqual([block('wasp', 'pondus'), block('wasp', 'wasp'), { t: 'ritualAdd', cardId: idOf(s, me, 'wasp') }]);
+    const park = (name: string): GameAction => ({ t: 'ritualAdd', cardId: idOf(s, me, name) });
+    expect(sheet(s, me, idOf(s, me, 'merfolk'))).toEqual([block('merfolk', 'pondus'), park('merfolk')]);
+    expect(sheet(s, me, idOf(s, me, 'wasp'))).toEqual([block('wasp', 'pondus'), block('wasp', 'wasp'), park('wasp')]);
   });
 
-  it('the Ancient: use it on each target, or sacrifice it', () => {
+  it('the Ancient: use it on each target', () => {
     const s = position({ me: { ancient: 'smoldering_volcano' }, opp: { field: ['pondus', 'landscape'] } }, me);
     expect(sheet(s, me, idOf(s, me, 'smoldering_volcano'))).toEqual([
-      { t: 'useAncient', target: 'opponent' }, { t: 'useAncient', target: idOf(s, other(me), 'pondus') }, { t: 'sacrificeAncient' },
+      { t: 'useAncient', target: 'opponent' }, { t: 'useAncient', target: idOf(s, other(me), 'pondus') },
     ]);
-    const used = position({ me: { ancient: 'smoldering_volcano*' } }, me);
-    expect(sheet(used, me, idOf(used, me, 'smoldering_volcano'))).toEqual([{ t: 'sacrificeAncient' }]);
   });
 
-  it('a card in the ritual zone: take it back', () => {
+  it('a Cancel: the card it can take, a new Ancient for it, or two more cards with it for a new one', () => {
+    const s = position({ me: { hand: ['cancel', 'insect', 'pondus'] }, stack: [['opp', 'ignite']] }, me);
+    const cardId = idOf(s, me, 'cancel');
+    expect(sheet(s, me, cardId)).toEqual([
+      { t: 'playCard', cardId, target: s.stack[0].id }, { t: 'exileCancel', cardId },
+      { t: 'discardThree', cardIds: [cardId, idOf(s, me, 'insect'), idOf(s, me, 'pondus')] },
+    ]);
+  });
+
+  it('a card in the ritual zone: take it back, or give two landscapes up for a card', () => {
     const s = position({ me: { zone: ['landscape'] } }, me);
     const cardId = idOf(s, me, 'landscape');
     expect(sheet(s, me, cardId)).toEqual([{ t: 'ritualRemove', cardId }]);
+    const two = position({ me: { zone: ['landscape', 'landscape'] } }, me);
+    expect(sheet(two, me, idOf(two, me, 'landscape#2'))).toEqual([{ t: 'ritualRemove', cardId: idOf(two, me, 'landscape#2') }, { t: 'ritualDraw' }]);
   });
 
   it('a card in the hand: each target it can be cast at; nothing for one I cannot play', () => {
@@ -254,8 +291,10 @@ describe.each(SEATS)('the action sheet of %s', (_, me) => {
 
   it('a card that could pay for a Wasp: that is the play of the Wasp, not of this card', () => {
     const s = position({ turn: 'me', me: { field: times(2, 'landscape'), hand: ['wasp', 'shroon'] } }, me);
-    const pay: GameAction = { t: 'playCard', cardId: idOf(s, me, 'wasp'), pay: { k: 'discard', cardId: idOf(s, me, 'shroon') } };
-    expect(sheet(s, me, idOf(s, me, 'wasp'))).toEqual([pay]);
+    const wasp: GameAction = { t: 'playCard', cardId: idOf(s, me, 'wasp') };
+    expect(sheet(s, me, idOf(s, me, 'wasp'))).toEqual([
+      { ...wasp, pay: { k: 'sacrificeLandscape' } }, { ...wasp, pay: { k: 'discard', cardId: idOf(s, me, 'shroon') } },
+    ]);
     expect(sheet(s, me, idOf(s, me, 'shroon'))).toEqual([]);
   });
 
@@ -282,9 +321,10 @@ it('a longer list of attackers or blocks is its parts one after the other, so on
 });
 
 describe('hasNonPassAction', () => {
-  it.each(SEATS)('the literal "has a response": true with one landscape, false with nothing (%s)', (_, me) => {
+  it.each(SEATS)('the literal "has a response": true with one landscape or being, false with nothing (%s)', (_, me) => {
     expect(hasNonPassAction(position({ me: { field: ['landscape'] } }, me), me, ONLINE)).toBe(true);
-    expect(hasNonPassAction(position({ me: { field: ['merfolk'] } }, me), me, ONLINE)).toBe(false);
+    expect(hasNonPassAction(position({ me: { field: ['merfolk'] } }, me), me, ONLINE)).toBe(true);
+    expect(hasNonPassAction(position({}, me), me, ONLINE)).toBe(false);
     // finishBlocks is the defender's pass.
     expect(hasNonPassAction(position(EXAMPLES.finishBlocks, me), me, ONLINE)).toBe(false);
   });

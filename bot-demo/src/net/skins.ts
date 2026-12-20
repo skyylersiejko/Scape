@@ -3,8 +3,8 @@
 // account has it in its profile, and this is a copy of that (account.ts).
 
 import type { Uid } from '../game/actions/types';
-import { browserStore } from '../match/online/storage';
 import { isSkin } from './contract';
+import { browserStore } from './store';
 
 /** In localStorage, as JSON. */
 export const DEVICE_SKIN_KEY = 'scape_card_back_v1';

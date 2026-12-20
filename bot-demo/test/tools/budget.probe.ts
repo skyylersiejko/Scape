@@ -4,9 +4,8 @@
 //
 //   1. The lobby: entering it as a guest and as an account (21 players online, 20 chat messages),
 //      one presence change as each viewer of the list receives it, an idle connection, a search
-//      (it reads the list of who is online again, beside the lobby's, and gets each change twice),
-//      entering the chat with short and with long messages, and one lobby message of 60 and of
-//      280 characters, for its readers and its author.
+//      with one other player in the queue, entering the chat with short and with long messages, and
+//      one lobby message of 60 and of 280 characters, for its readers and its author.
 //   2. A whole casual match between two guests, both sides played through the UI by the Willow
 //      suite's scripted player to a natural end: each player's bytes by phase, and what the match
 //      leaves in the database.
@@ -71,6 +70,8 @@ const OTHERS = 20;
 const MATCHES = Number(process.env.BUDGET_MATCHES || 3);
 /** What a match itself costs a player: the queue, the match, its chat and the locks (not the lobby it returns to). */
 const MATCH_AREAS = ['match', 'queue', 'match chat', 'locks'];
+/** A player's presence alone: a search asks it of everybody in the queue, so it belongs to the match, too. */
+const isThere = (m: { path?: string }) => /^presence\/[^/]+\/on$/.test(m.path ?? '');
 
 /** A uid like the Auth service's: 28 letters and digits. */
 const uid28 = (label: string) => `${label}${'0'.repeat(28)}`.slice(0, 28).replace(/[^A-Za-z0-9]/g, 'x');
@@ -221,26 +222,27 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the byte probe (${PROJECT
       await sleep(100_000);
       out.idle = { seconds: (Date.now() - idleFrom) / 1000, ...sums(gr, idleFrom).total };
 
-      // A search with nobody else in the queue: the matchmaker attaches the list a second time.
-      const onlineRows = await rows(g.page);
+      // A search with one other player in the queue, whom nobody can be paired with (an entry of an older game).
+      const waiting = `mm/q/${others[0].uid}`;
+      await ns.rest(waiting, 'PUT', JSON.stringify({ at: Date.now(), v: 1 }));
       const searchFrom = Date.now();
       await press(g.page, '#btn-lobby-play');
       await until('the reader searching', () => lobbyPhase(g.page), (p) => p === 'searching');
       await quiet(gr);
       const searchTo = Date.now();
-      // The read itself, its answer included; not the reader's own new status, which both lists get.
-      const wholeList = (m: { area: string; path?: string }) => m.area === 'lobby list' && m.path === 'presence';
-      const read = messagesOf(gr.frames).filter((m) => wholeList(m) && m.kind === 'push' && m.t >= searchFrom && m.t < searchTo);
-      expect(read, 'the search reads the list once').toHaveLength(1);
+      const asked = messagesOf(gr.frames).filter((m) => m.kind === 'data' && m.action === 'q' && m.t >= searchFrom && m.t < searchTo);
+      expect(asked.filter(isThere).map((m) => m.path), 'the search asks whether the queued player is there').toEqual([`presence/${others[0].uid}/on`]);
+      expect(asked.filter((m) => m.area === 'lobby list'), 'and nothing about the others').toEqual([]);
+      // Not what the lobby's list gets: the reader's own new status.
+      const ofTheSearch = (m: { area: string }) => m.area !== 'lobby list';
       out.search = {
-        rows: onlineRows,
-        list: tally(messagesOf(gr.frames), { from: searchFrom, to: searchTo, filter: wholeList }).total,
-        listWire: tally(messagesOf(gr.frames), { from: searchFrom, to: searchTo, filter: wholeList, wire: true }).total,
-        whole: sums(gr, searchFrom, searchTo),
-        change: await change('status while searching', () => [`presence/${others[0].uid}`, 'PATCH', { st: 'willow', at: Date.now() }]),
+        payload: tally(messagesOf(gr.frames), { from: searchFrom, to: searchTo, filter: ofTheSearch }).total,
+        wire: tally(messagesOf(gr.frames), { from: searchFrom, to: searchTo, filter: ofTheSearch, wire: true }).total,
+        thereWire: tally(messagesOf(gr.frames), { from: searchFrom, to: searchTo, filter: isThere, wire: true }).total,
       };
       await press(g.page, '#btn-lobby-cancel');
       await until('the reader idle again', () => lobbyPhase(g.page), (p) => p === 'idle');
+      await ns.rest(waiting, 'DELETE');
       await quiet(gr);
 
       // An account enters (after signing up as a player does).
@@ -356,7 +358,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the byte probe (${PROJECT
     const actions = (node.actions ?? {}) as Record<string, unknown>;
     const head = node.head as { seq: number };
     const chat = await ns.rest(`mchat/${mid}`);
-    const matchOnly = (m: { area: string }) => MATCH_AREAS.some((a) => m.area.split('+').includes(a));
+    const matchOnly = (m: { area: string; path?: string }) => isThere(m) || MATCH_AREAS.some((a) => m.area.split('+').includes(a));
     return {
       k,
       seq: head.seq,
@@ -422,7 +424,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the byte probe (${PROJECT
     const base = new URL(url).pathname;
     const mod = (path: string) => JSON.stringify(`${base}${path}`);
     return page.evaluate(`(async () => {
-      const ranked = await import(${mod('src/match/online/ranked.ts')});
+      const resolver = await import(${mod('src/match/online/resolver.ts')});
       const limits = await import(${mod('src/net/limits.ts')});
       const time = await import(${mod('src/net/serverTime.ts')});
       const client = await (await import(${mod('src/net/firebase.ts')})).getFirebase();
@@ -472,7 +474,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the byte probe (${PROJECT
         await becomeAccount(p, `${name}${run.slice(-4)}`);
         // The pending-lock resolver, started the way main.ts is to start it (reports/ranked-result.md).
         await inPage(p.page, `const me = client.auth.currentUser;
-          window.__pending = ranked.resolvePending(client, { uid: me.uid, serverNow: time.serverNow, limits: limits.onlineLimits() });
+          window.__pending = resolver.resolvePending(client, { uid: me.uid, serverNow: time.serverNow, limits: limits.onlineLimits() });
           return window.__pending.state.kind;`);
       }
       // CONTRACT §6.12's worked example: both past placement, 70 points apart.

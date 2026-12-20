@@ -27,51 +27,20 @@
 //   <access token of your own Google login> | node tools/prune/prune.mjs --live --database-url https://… [--apply]
 // The token is read from stdin, never from the command line (OPERATIONS.md, "Pruning").
 import { pathToFileURL } from 'node:url';
+import { parseOptions, run } from './lib/cli.mjs';
 import { DAY_MS, HOLDS, HOLD_TEXT, KEEP_DAYS } from './lib/decide.mjs';
-import { emulatorDatabase } from './lib/db.mjs';
-import { liveOptions } from './lib/live.mjs';
 import { prune } from './lib/run.mjs';
 
-export const USAGE = 'usage: node tools/prune/prune.mjs [--apply] [--days <n>=14] [--max <n>] [--exact] [--list] '
+const USAGE = 'usage: node tools/prune/prune.mjs [--apply] [--days <n>=14] [--max <n>] [--exact] [--list] '
   + '[--project <demo-…>] [--emulator <127.0.0.1:port>]  (OPERATIONS.md, "Pruning")';
-const DEFAULT_PROJECT = 'demo-scape-fb';
-const DEFAULT_EMULATOR = '127.0.0.1:9100';
+const AGAIN = 'Every match is whole or gone; run the same command again to go on.';
 
-/**
- * The options of an emulator run, or an error message. --live is not parsed here: main()
- * takes that branch before and alone, and refuses to mix it with emulator options.
- * @param {string[]} args
- * @param {NodeJS.ProcessEnv} env
- */
-export function parseArgs(args, env = {}) {
-  const o = {
-    apply: false, exact: false, list: false, keepDays: KEEP_DAYS, max: Infinity,
-    project: DEFAULT_PROJECT, emulator: env.FIREBASE_DATABASE_EMULATOR_HOST || DEFAULT_EMULATOR,
-  };
-  for (let i = 0; i < args.length; i += 1) {
-    const arg = args[i];
-    const value = () => {
-      const v = args[++i];
-      if (v === undefined || v.startsWith('--')) throw new Error(`${arg} needs a value`);
-      return v;
-    };
-    const whole = (v, least) => {
-      if (!/^[0-9]+$/.test(v) || Number(v) < least) throw new Error(`${arg} needs a whole number of at least ${least}, not ${v}`);
-      return Number(v);
-    };
-    switch (arg) {
-      case '--apply': o.apply = true; break;
-      case '--exact': o.exact = true; break;
-      case '--list': o.list = true; break;
-      case '--days': o.keepDays = whole(value(), KEEP_DAYS); break;
-      case '--max': o.max = whole(value(), 1); break;
-      case '--project': o.project = value(); break;
-      case '--emulator': o.emulator = value(); break;
-      default: throw new Error(`unknown option ${arg}`);
-    }
-  }
-  return o;
-}
+/** The options of an emulator run, or an error. */
+export const parseArgs = (args, env = {}) => parseOptions(args, env, { exact: false, keepDays: KEEP_DAYS, max: Infinity }, {
+  '--exact': (o) => { o.exact = true; },
+  '--days': (o, value, whole) => { o.keepDays = whole(KEEP_DAYS); },
+  '--max': (o, value, whole) => { o.max = whole(1); },
+});
 
 const mb = (bytes) => `${(bytes / 1e6).toFixed(bytes < 1e5 ? 3 : 1)} MB`;
 const days = (ms) => `${Math.floor(ms / DAY_MS)} days`;
@@ -96,63 +65,27 @@ export function describe(s, o) {
       : `Chats whose match is gone: ${s.orphans.found} would go too.`);
   }
   if (s.stoppedBy === 'max') lines.push('Stopped at --max. Run the same command again to go on.');
-  if (s.stoppedBy === 'stopped') lines.push('Stopped. Every match is whole or gone; run the same command again to go on.');
+  if (s.stoppedBy === 'stopped') lines.push(`Stopped. ${AGAIN}`);
   if (!o.apply && s.go + s.orphans.found > 0) lines.push('Nothing was deleted. Add --apply to delete.');
   return lines.join('\n');
 }
 
-export async function main(args, env = process.env) {
-  let o;
-  let db;
-  try {
-    if (args.includes('--live')) ({ o, db } = liveOptions(args, (rest) => parseArgs(rest)));
-    else {
-      o = parseArgs(args, env);
-      db = emulatorDatabase({ host: o.emulator, project: o.project });
-    }
-  } catch (error) {
-    console.error(`prune: ${error.message}\n${USAGE}`);
-    return 2;
-  }
-  let stop = false;
-  const onSignal = () => {
-    if (stop) process.exit(130);
-    stop = true;
-    console.log('Stopping after this step… (Ctrl-C again to quit at once)');
-  };
-  process.on('SIGINT', onSignal);
-  process.on('SIGTERM', onSignal);
-  console.log(`Scape prune: ${db.label}${db.live ? ' (THE REAL DATABASE)' : ''}. ${o.apply ? 'Deleting.' : 'Dry run: nothing is deleted.'}`);
-  if (db.live && o.apply) {
-    console.log('Deleting in 10 s. Ctrl-C to stop.');
-    for (let i = 0; i < 100 && !stop; i += 1) await new Promise((resolve) => setTimeout(resolve, 100));
-    if (stop) return 130;
-  }
-  try {
-    const summary = await prune(db, {
-      apply: o.apply,
-      keepDays: o.keepDays,
-      max: o.max,
-      exact: o.exact,
-      shouldStop: () => stop,
-      report: (e) => {
-        if (e.kind === 'deleted' && e.deleted % 50 === 0) console.log(`… ${e.deleted} deleted`);
-        if (!o.list) return;
-        if (e.kind === 'held') console.log(`keep ${e.mid}: ${HOLD_TEXT[e.hold]}${e.age === null ? '' : `, ${days(e.age)}`}`);
-        if (e.kind === 'would') console.log(`would delete ${e.mid}: ${days(e.age)}, about ${e.bytes} bytes`);
-        if (e.kind === 'deleted') console.log(`deleted ${e.mid}: ${e.bytes} bytes`);
-        if (e.kind === 'orphan') console.log(`deleted the chat ${e.mid} (its match was gone): ${e.bytes} bytes`);
-      },
-    });
-    console.log(describe(summary, o));
-    return summary.stoppedBy === 'stopped' ? 130 : 0;
-  } catch (error) {
-    console.error(`prune: ${error.message}\nEvery match is whole or gone; run the same command again to go on.`);
-    return 1;
-  } finally {
-    process.off('SIGINT', onSignal);
-    process.off('SIGTERM', onSignal);
-  }
-}
+const work = (db, o, shouldStop) => prune(db, {
+  apply: o.apply,
+  keepDays: o.keepDays,
+  max: o.max,
+  exact: o.exact,
+  shouldStop,
+  report: (e) => {
+    if (e.kind === 'deleted' && e.deleted % 50 === 0) console.log(`… ${e.deleted} deleted`);
+    if (!o.list) return;
+    if (e.kind === 'held') console.log(`keep ${e.mid}: ${HOLD_TEXT[e.hold]}${e.age === null ? '' : `, ${days(e.age)}`}`);
+    if (e.kind === 'would') console.log(`would delete ${e.mid}: ${days(e.age)}, about ${e.bytes} bytes`);
+    if (e.kind === 'deleted') console.log(`deleted ${e.mid}: ${e.bytes} bytes`);
+    if (e.kind === 'orphan') console.log(`deleted the chat ${e.mid} (its match was gone): ${e.bytes} bytes`);
+  },
+});
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = await main(process.argv.slice(2));
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  process.exitCode = await run('prune', { usage: USAGE, parse: parseArgs, doing: ['Deleting', 'deleted'], again: AGAIN, work, describe }, process.argv.slice(2));
+}

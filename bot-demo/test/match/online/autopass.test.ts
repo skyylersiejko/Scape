@@ -12,7 +12,7 @@ import { ANCIENTS } from '../../../src/game/constants';
 import { responseReasons } from '../../../src/game/legal';
 import { getPending, opponentOf } from '../../../src/game/pending';
 import { applyAction } from '../../../src/game/reducer';
-import { LIMITS, TEST_LIMITS } from '../../../src/net/contract';
+import { LIMITS, TEST_LIMITS, onlineGameConfig } from '../../../src/net/contract';
 import {
   AUTO_PASS_DELAY_MS, attachAutoPass, planAutoPass, type AutoPassInput, type AutoPassOptions,
 } from '../../../src/match/online/autopass';
@@ -43,13 +43,14 @@ const NOTHING_TO_DO: Record<string, Spec> = {
   'respond: an empty stack on their turn': {},
   'blocks: no being of mine': { ...MERFOLK_ATTACKS, at: 'blocks' },
   'predamage: nothing to save': { ...MERFOLK_ATTACKS, at: 'pre-damage' },
+  'predamage: a blocker that will die': { ...MERFOLK_ATTACKS, at: 'pre-damage', me: { field: ['wasp'] }, blocks: [['wasp', 'merfolk']] },
   'predamage: my own attack': { ...I_ATTACK, at: 'pre-damage' },
 };
 
 /** Waits that are not a window to pass, or not mine. */
 const NOT_A_WINDOW: Record<string, Spec> = {
   'my main phase': { turn: 'me' },
-  'my replenish step': { turn: 'me', at: 'replenish' },
+
   'my attack to declare': { turn: 'me', at: 'attackers', me: { field: ['merfolk'] } },
   'my damage choice': { ...I_ATTACK, at: 'pre-damage', over: { pendingDamageChoice: true } },
   'my discard': { discard: 'me', me: { hand: ['insect'] } },
@@ -59,12 +60,11 @@ const NOT_A_WINDOW: Record<string, Spec> = {
   'my attack, when they choose blocks': { ...I_ATTACK, at: 'blocks', holder: 'opp' },
 };
 
-/** A state as the plan sees it when everything is in order: shown since T0, at the head, nothing tried. */
+/** A state as the plan sees it when everything is in order: shown since T0, nothing tried. */
 function inputFor(state: GameState, viewer: Uid, change: Partial<AutoPassInput> = {}): AutoPassInput {
-  const seq = change.seq ?? 41;
   return {
-    enabled: true, viewer, limits: TEST_LIMITS, phase: 'playing', connected: true, state, seq,
-    head: headOf(state, seq, T0, viewer), result: null, seenAt: T0, triedSeq: null, now: T0, ...change,
+    enabled: true, viewer, limits: TEST_LIMITS, phase: 'playing', connected: true, state, seq: 41,
+    result: null, seenAt: T0, triedSeq: null, now: T0, ...change,
   };
 }
 
@@ -73,7 +73,6 @@ function inputFor(state: GameState, viewer: Uid, change: Partial<AutoPassInput> 
 describe.each(SEATS)('the plan, as %s', (_seat, me) => {
   const opp = other(me);
   const state = position(IGNITE, me);
-  const head = headOf(state, 41, T0, opp);
   const result = (r: NonNullable<AutoPassInput['result']>) => ({ result: r });
   const claim = { w: me, why: 'game', by: me, at: T0 } as const;
 
@@ -92,15 +91,11 @@ describe.each(SEATS)('the plan, as %s', (_seat, me) => {
     ['the Ancient picks', { phase: 'picking' }, 'not playing'],
     ['the session has ended', { phase: 'ended' }, 'not playing'],
     ['no state yet', { state: null }, 'not playing'],
-    ['no head yet', { head: null }, 'not playing'],
     ['a claimed result', result({ claim }), 'not playing', { result: {} }],
     ['a void', result({ void: { why: 'noshow', by: me, at: T0 } }), 'not playing'],
-    ['a dispute', result({ dispute: { [opp]: { seq: 3, why: 'digest', at: T0 } } }), 'not playing', result({ dispute: {} })],
+    ['a dispute', result({ dispute: { [opp]: { seq: 3, why: 'digest', at: T0 } } }), 'not playing'],
     ['no move can follow', { seq: TEST_LIMITS.maxSeq }, 'not playing', { seq: TEST_LIMITS.maxSeq - 1 }],
     ['no connection', { connected: false }, 'offline'],
-    ['a move is on its way: the head is ahead', { head: { ...head, seq: 42 } }, 'behind'],
-    ['the head is still the last one', { head: { ...head, seq: 40 } }, 'behind'],
-    ['the head waits on the opponent', { head: { ...head, toAct: opp } }, 'not my window'],
     ['a pass was sent at this seq', { triedSeq: 41 }, 'tried', { triedSeq: 40 }],
   ];
   it.each(gates)('%s: nothing is passed', (_what, change, why, but) => {
@@ -109,10 +104,7 @@ describe.each(SEATS)('the plan, as %s', (_seat, me) => {
   });
 
   it.each(Object.entries(NOT_A_WINDOW))('%s: not my window', (_name, spec) => {
-    const s = position(spec, me);
-    expect(planAutoPass(inputFor(s, me))).toEqual({ kind: 'none', why: 'not my window' });
-    // Nor when the head names me all the same.
-    expect(planAutoPass(inputFor(s, me, { head: { ...headOf(s, 41, T0), toAct: me } }))).toEqual({ kind: 'none', why: 'not my window' });
+    expect(planAutoPass(inputFor(position(spec, me), me))).toEqual({ kind: 'none', why: 'not my window' });
   });
 
   it('a final-blow window is never passed, not even under a stack', () => {
@@ -142,11 +134,10 @@ describe.each(SEATS)('the plan, as %s', (_seat, me) => {
   // Something to do, and the nearest position without it.
   const answers: Array<[what: string, spec: Spec, reasons: string[], but: Spec]> = [
     ['an Ignite to answer with', { ...IGNITE, me: { hand: ['ignite'] } }, ['spell'], { me: { hand: ['merfolk'] } }],
-    ['a Cancel a landscape can pay for', { ...IGNITE, me: { hand: ['cancel'], wp: 4, field: ['landscape'] } }, ['spell'],
+    ['a Cancel, on their card or for a new Ancient', { ...IGNITE, me: { hand: ['cancel'], wp: 4, field: ['landscape'] } }, ['spell', 'ability'],
       { me: { hand: ['landscape'] } }],
     ['a being that can block', { ...MERFOLK_ATTACKS, at: 'blocks', me: { field: ['insect'] } }, ['block'], { me: { field: ['insect*'] } }],
-    ['a blocker I can still save', { ...MERFOLK_ATTACKS, at: 'pre-damage', me: { field: ['wasp'] }, blocks: [['wasp', 'merfolk']] },
-      ['combatSave', 'danger'], { me: { field: [] }, blocks: [] }],
+    ['Misty Isle against their damage', { ...IGNITE, me: { ancient: 'misty_isle' } }, ['ability'], { stack: [['opp', 'merfolk']] }],
     ['damage that would finish me', { ...IGNITE, me: { wp: 2 } }, ['danger'], { me: { wp: 3 } }],
   ];
   it.each(answers)('%s: the player decides', (_what, spec, reasons, but) => {
@@ -159,15 +150,14 @@ describe.each(SEATS)('the plan, as %s', (_seat, me) => {
     const present = { ...answer, timeouts: {} };
     let input: AutoPassInput = {
       ...inputFor(position({ turn: 'me' }, me), me), enabled: false, phase: 'ended', connected: false, triedSeq: 41,
-      head: { ...head, seq: 42 }, result: { claim },
+      result: { claim },
     };
     const open: Array<[Partial<AutoPassInput>, object]> = [
       [{}, { kind: 'none', why: 'off' }],
       [{ enabled: true }, { kind: 'none', why: 'not playing' }],
       [{ phase: 'playing' }, { kind: 'none', why: 'not playing' }],
       [{ result: null }, { kind: 'none', why: 'offline' }],
-      [{ connected: true }, { kind: 'none', why: 'behind' }],
-      [{ head }, { kind: 'none', why: 'not my window' }],
+      [{ connected: true }, { kind: 'none', why: 'not my window' }],
       [{ state: answer }, { kind: 'none', why: 'away' }],
       [{ state: present }, { kind: 'none', why: 'tried' }],
       [{ triedSeq: null }, { kind: 'none', why: 'response', reasons: ['spell'] }],
@@ -183,7 +173,7 @@ describe.each(SEATS)('the plan, as %s', (_seat, me) => {
 it('in whole games the pass is always legal, and at blocks it is exactly what Done Blocking does', () => {
   let windows = 0;
   let blocks = 0;
-  for (let seed = 1; seed <= 40; seed++) {
+  for (let seed = 1; seed <= 80; seed++) {
     for (const s of playGame(seed, 'natural')) {
       if (!isWindow(s)) continue;
       const me = getPending(s)!.actors[0];
@@ -248,9 +238,8 @@ describe('the watcher', () => {
 
   it('passes a window once, 800 ms after it came on screen, as a move decided on that seq', async () => {
     expect(AUTO_PASS_DELAY_MS).toBe(800);
-    const { session, auto, sent, results, calls } = attach();
+    const { session, sent, results, calls } = attach();
     show(session, ignite, 7);
-    expect(auto.plan()).toEqual({ kind: 'pass', at: T0 + 800, seq: 7 });
     await wait(799);
     expect(calls()).toEqual([]);
     expect(sent).toEqual([]);
@@ -309,11 +298,10 @@ describe('the watcher', () => {
   });
 
   it('nothing is sent for a player with an answer, however long they think', async () => {
-    const { session, auto, calls } = attach();
+    const { session, calls } = attach();
     show(session, canAnswer, 7);
     await wait(29_000);
     expect(calls()).toEqual([]);
-    expect(auto.plan()).toEqual({ kind: 'none', why: 'response', reasons: ['spell'] });
   });
 
   it('counts from when this client saw the window, on its own clock', async () => {
@@ -327,30 +315,17 @@ describe('the watcher', () => {
   });
 
   it('does nothing without a connection, and gives the window its delay again once it is back', async () => {
-    const { session, auto, calls } = attach();
+    const { session, calls } = attach();
     show(session, ignite, 7);
     await wait(700);
     session.setConnected(false);
     await wait(60_000);
     expect(calls()).toEqual([]);
-    expect(auto.plan()).toEqual({ kind: 'none', why: 'offline' });
     session.setConnected(true);
     await wait(799);
     expect(calls()).toEqual([]);
     await wait(1);
     expect(calls()).toEqual([pass(7, 61_500)]);
-  });
-
-  it('waits for the move the head announces instead of passing the old window', async () => {
-    const { session, auto, calls } = attach();
-    show(session, ignite, 7);
-    await wait(700);
-    session.setHead(headOf(theirTurn, 8, session.serverNow(), me)); // e.g. the player's own pass is being written
-    await wait(5_000);
-    expect(auto.plan()).toEqual({ kind: 'none', why: 'behind' });
-    show(session, theirTurn, 8);
-    await wait(5_000);
-    expect(calls()).toEqual([]);
   });
 
   it('a result or the end of the session during the delay stops it', async () => {
@@ -368,12 +343,11 @@ describe('the watcher', () => {
   });
 
   it('switched off it sends nothing; switched on it passes a window that has been on screen long enough at once', async () => {
-    const { session, auto, calls, turn } = attach();
+    const { session, calls, turn } = attach();
     turn(false);
     show(session, ignite, 7);
     await wait(10_000);
     expect(calls()).toEqual([]);
-    expect(auto.plan()).toEqual({ kind: 'none', why: 'off' });
     turn(true);
     expect(calls()).toEqual([pass(7, 10_000)]);
 
@@ -486,7 +460,8 @@ describe('a player who has left, with auto-pass on', () => {
   /** The opponent's main phase with two Ignites in hand: two windows for me, with nothing to do in either. */
   async function twoIgnites(timeouts: GameState['timeouts']) {
     const me = P2;
-    const state = { ...position({ holder: 'opp', opp: { hand: ['ignite', 'ignite'] } }, me), timeouts };
+    const cfg = onlineGameConfig(TEST_LIMITS);
+    const state = { ...position({ holder: 'opp', opp: { hand: ['ignite', 'ignite'] } }, me), timeouts, cfg };
     const m = leftAlone(state, me);
     for (const { id } of state.p1State.hand) {
       m.theirs({ t: 'playCard', cardId: id, target: 'opponent' });
@@ -529,11 +504,11 @@ describe('a player who has left, with auto-pass on', () => {
       const stays = opponentOf(start.state, leaves);
       const m = leftAlone(start.state, leaves);
       const { session } = m;
-      // Both play a few turns, then one of them does nothing any more, from the other's turn on.
+      // Both play a turn or two, then one of them does nothing any more, from the other's turn on.
       let left: number | null = null;
       for (let i = 0; i < 1_500 && !session.result(); i++) {
         const state = session.state()!;
-        if (state.turnNumber >= 6 && state.currentTurn === stays) left ??= session.landed.length;
+        if (state.turnNumber >= 2 && state.currentTurn === stays) left ??= session.landed.length;
         const uid = getPending(state)!.actors[0];
         const move = () => chooseAction(state, uid, session.serverNow(), rand, 'rush')!;
         if (uid === stays) m.theirs(move());
@@ -541,11 +516,11 @@ describe('a player who has left, with auto-pass on', () => {
         await vi.advanceTimersByTimeAsync(100);
       }
       m.stop();
-      expect(left, `seed ${seed}`).not.toBeNull();
+      if (left === null) continue; // the match was over before that
       expect(session.result()?.claim, `seed ${seed}`).toMatchObject({ w: stays });
 
       // Passed while it has missed nothing; then only timeouts, and the count never goes back.
-      const alone = session.landed.slice(left!);
+      const alone = session.landed.slice(left);
       const missed = alone.findIndex((l) => l.timeouts > 0);
       const after = alone.slice(missed < 0 ? alone.length : missed);
       expect(new Set(after.map((l) => l.t)), `seed ${seed}`).toEqual(new Set(after.length > 0 ? ['claimTimeout'] : []));

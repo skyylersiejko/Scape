@@ -1,0 +1,108 @@
+/* The windows over the board: the dialogs that put a move together (screens/board/dialogs.ts), and those
+   that tell or ask what the game holds (screens/board/popups.ts). A title, a body that scrolls when the
+   screen is low, and under it what is still missing and the buttons, always in sight. */
+
+.dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(400px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+  padding: 18px;
+  font-size: 14px;
+  line-height: 1.45;
+  background: var(--bg2);
+  border: 2px solid var(--purple-light);
+  box-shadow: 8px 8px 0 var(--purple-dark), var(--glow-purple);
+  outline: none;
+  /* The browser's own parts, boxes and lists, in dark. */
+  color-scheme: dark;
+}
+.dialog > * { flex: none; }
+/* The 4 px around it are for the line of the focus (style.css), which the edge of what scrolls would cut off. */
+.dialog > .dialog-body { flex: 0 1 auto; min-height: 0; margin: -4px; padding: 4px; overflow-y: auto; overscroll-behavior: contain; }
+.dialog-body > * + * { margin-top: 12px; }
+
+.dialog-title { font: 12px/1.6 'Press Start 2P', monospace; color: var(--green); overflow-wrap: anywhere; }
+.dialog-title.is-red { color: var(--red); }
+.dialog-title.is-gold { color: var(--gold); }
+.dialog-title.is-cyan { color: var(--cyan); }
+.dialog-title.is-purple { color: var(--purple-bright); }
+.dialog-title.is-dim { color: var(--text-dim); }
+.dialog-text { color: var(--soft); }
+.dialog-small { display: block; font-size: 13px; color: var(--soft); }
+.dialog-option { display: block; color: var(--gold); }
+.dialog-emoji { margin-right: 8px; }
+.dialog-link { display: block; padding: 12px 0; color: var(--cyan); }
+.dialog-body > .dialog-link + .dialog-link { margin-top: 0; }
+
+.dialog-field { display: block; }
+.dialog-field[hidden] { display: none; }
+.dialog-label { display: block; margin-bottom: 4px; color: var(--soft); }
+.dialog select { width: 100%; min-height: 40px; padding: 6px 8px; font: inherit; color: var(--text); background: var(--bg3); border: 2px solid var(--border); }
+.dialog-boxes { min-width: 0; border: 0; }
+.dialog-box { display: flex; align-items: center; gap: 10px; min-height: 30px; cursor: pointer; }
+.dialog-box input { flex: none; width: 18px; height: 18px; accent-color: var(--green); cursor: inherit; }
+.dialog-box:has(input:disabled) { color: var(--text-dim); opacity: .6; cursor: not-allowed; }
+.dialog-hint:empty { display: none; }
+.dialog-hint.is-wrong { color: #ff7d95; }
+
+.dialog-foot { display: flex; gap: 10px; }
+.dialog-foot button { flex: 1 1 0; min-width: 0; }
+
+/* ── The windows of popups.ts ───────────────────────────────────────────────────────────────── */
+
+.dialog.is-message { width: min(380px, calc(100vw - 24px)); text-align: center; }
+/* Over the title: a sign, or the picture of the result. */
+.dialog-sign { font-size: 38px; line-height: 1; }
+.win-overlay-image { display: block; max-width: min(320px, 60vw); height: auto; margin: 0 auto; image-rendering: pixelated; }
+.dialog-phase { font-size: 16px; }
+.dialog button:not(.btn-flat) { font-size: 13px; }
+.dialog-choices { display: flex; flex-direction: column; gap: 8px; }
+.dialog-choices button { padding: 10px; }
+/* Under its name a button says in plain letters what it does. */
+.dialog button .dialog-small { letter-spacing: 0; text-transform: none; }
+.dialog :is(.btn-ancient-choice, .bp-phase-btn, .rituals-menu button) { padding: 7px 12px; text-align: left; line-height: 1.4; }
+.damage-choice { display: flex; gap: 8px; }
+.damage-choice button { flex: 1 1 0; min-width: 0; padding: 10px 6px; }
+.damage-choice b { display: block; margin: 4px 0 2px; font-size: 16px; }
+.dialog.dialog-yard { width: min(560px, calc(100vw - 24px)); }
+.graveyard-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+/* A final blow, a phase stop, a pause. */
+.dialog.glows-red { border-color: var(--red); box-shadow: 0 0 40px rgba(255, 45, 85, .35), 8px 8px 0 #1a0008; }
+.dialog.glows-gold { border-color: var(--gold); box-shadow: 0 0 40px rgba(255, 215, 0, .3); }
+.dialog.glows-cyan { border-color: var(--cyan); box-shadow: 0 0 40px rgba(0, 255, 255, .2); }
+
+/* ── The Rituals window ─────────────────────────────────────────────────────────────────────── */
+
+.dialog-rituals { width: min(480px, calc(100vw - 24px)); }
+.rituals-menu { display: flex; flex-direction: column; gap: 6px; }
+.rules-group { margin-top: 12px; font-size: 13px; line-height: 1.4; }
+.rules-group h3 { margin: 0 0 3px; font: 14px/1.4 'Share Tech Mono', monospace; color: var(--purple-bright); }
+.rules-group dl { margin: 0; }
+.rules-group dl > div { padding-left: 10px; text-indent: -10px; }
+.rules-group :is(dt, dd) { display: inline; margin: 0; }
+.rules-group dt::after { content: ':'; }
+.rules-group dd { color: var(--soft); }
+/* With room for it, the menu and what the rituals do share two columns. */
+@media (min-width: 901px) {
+  .dialog-rituals { width: min(980px, calc(100vw - 24px)); }
+  .rituals { columns: 2; column-gap: 28px; }
+  .rituals > * { break-inside: avoid; }
+}
+
+/* A phone on its side: two fields, and the cards to tick, in two columns. */
+@media (max-height: 500px) {
+  .dialog { gap: 8px; width: min(560px, calc(100vw - 24px)); padding: 12px 16px; }
+  .win-overlay-image { max-height: 30vh; }
+  .dialog-body:has(> .dialog-field), .dialog-boxes { display: grid; grid-template-columns: 1fr 1fr; column-gap: 12px; }
+  .dialog-body > :is(:not(.dialog-field), .dialog-field:only-of-type) { grid-column: 1 / -1; }
+}
+
+@media (pointer: coarse) {
+  .dialog-box { min-height: 44px; }
+  .dialog-box input { width: 22px; height: 22px; }
+  /* 16 px: a smaller list would make an iPhone zoom in. */
+  .dialog select { min-height: 44px; font-size: 16px; }
+}

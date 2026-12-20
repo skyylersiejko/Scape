@@ -1,6 +1,6 @@
-// The page's place on the servers. The free plan has room for 100 connections (D2 §5.8), so a page
+// The page's place on the servers. The free plan has room for 100 connections, so a page
 // that nobody uses gives its own back, a browser has one online tab (tabLock.ts), and a page that
-// gets no connection says so. main.ts asks here instead of taking the connection itself:
+// gets no connection says so. parts/online.ts asks here instead of taking the connection itself:
 //
 //   const online = createOnlinePage({ navigate: navigateTo });   // one per page
 //   const release = online.hold();       // an online route opens; release() when it closes
@@ -21,7 +21,7 @@ import { configOf } from './config';
 import { isConnectionReleased, onlineHolds, retainOnline, type FirebaseClient } from './firebase';
 import { ownPresence } from './presence';
 import { createTabGuard, type TabGuard } from './tabLock';
-import { isOutdated, reloadToUpdate, updateHelp } from './version';
+import { isOutdated, pageIsThere, reloadToUpdate, updateHelp } from './version';
 
 /** With nothing pressed for this long, the connection is given back. */
 export const IDLE_MS = 10 * 60_000;
@@ -58,21 +58,9 @@ export function showingMatch(view: () => MatchOnScreen): () => void {
   };
 }
 
-const restListeners = new Set<(resting: boolean) => void>();
-
-/**
- * Calls `listener` with true when this page gives its connection back because nobody is here, and
- * with false when it takes it again. Listeners of the database come back by themselves; a chat may
- * want to drop its own, so as not to read everything once more. Returns the function that stops it.
- */
-export function onResting(listener: (resting: boolean) => void): () => void {
-  restListeners.add(listener);
-  return () => void restListeners.delete(listener);
-}
-
 // ── The page ──────────────────────────────────────────────────────────────────
 
-/** What main.ts passes once the page has signed in. */
+/** What the page passes once it has signed in. */
 export interface SignedIn {
   readonly client: FirebaseClient;
   readonly uid: string;
@@ -185,21 +173,15 @@ export function createOnlinePage(options: OnlinePageOptions): OnlinePage {
     release?.();
     release = null;
     wokenAt = null;
-    setResting(true);
+    resting = true;
   }
 
   function wake(): void {
     wokenAt = missingSince = Date.now();
     setTimeout(look, PRESS_MS);
-    setResting(false);
+    resting = false;
     draw(Date.now());
     void take();
-  }
-
-  function setResting(next: boolean): void {
-    if (resting === next) return;
-    resting = next;
-    for (const listener of [...restListeners]) listener(next);
   }
 
   /** A search, a match or somebody else's hold: the connection is in use, whoever is looking. */
@@ -321,7 +303,7 @@ export function createOnlinePage(options: OnlinePageOptions): OnlinePage {
       if (routes === 1) {
         lastPress = missingSince = Date.now();
         hiddenSince = document.hidden ? Date.now() : null;
-        setResting(false);
+        resting = false;
         follow(true);
       }
       void take();
@@ -368,16 +350,6 @@ export function createOnlinePage(options: OnlinePageOptions): OnlinePage {
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-/** Loading the page again without a network would leave the player with nothing, not even Willow. */
-async function pageIsThere(): Promise<boolean> {
-  if (location.protocol === 'file:') return true; // the desktop app
-  try {
-    return (await fetch(location.href, { method: 'HEAD', cache: 'no-store' })).ok;
-  } catch {
-    return false;
-  }
-}
 
 // ── The cover ─────────────────────────────────────────────────────────────────
 

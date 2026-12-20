@@ -2,7 +2,7 @@
    .friends-screen), a thread of private messages in either (ui/DmThread.ts, .dm-thread, which also
    takes the lobby chat's .chatbox parts from chat.css), and what other screens show of friends
    (ui/friend-actions.ts: the player button, the question, the notice). Every class starts with
-   .friends- or .dm-, so no other screen changes. */
+   .friends- or .dm-, so no other screen changes; but .activity-dot is in the lobby's list too. */
 
 .friends-panel [hidden], .friends-screen [hidden], .dm-thread [hidden],
 .friends-notice[hidden], .friends-player-button[hidden] { display: none !important; }
@@ -21,14 +21,14 @@
   background: none; border: 1px solid transparent; box-shadow: none;
 }
 .friends-open:hover { transform: none; color: var(--text); background: #2d1b6966; box-shadow: none; }
-.friends-open:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
+.friends-open:focus-visible { outline-offset: -2px; }
 
-.friends-dot { flex: none; width: 8px; height: 8px; background: var(--text-dim); }
-.friends-dot.is-online { background: var(--green); }
-.friends-dot.is-searching { background: var(--gold); }
-.friends-dot.is-match { background: var(--red); }
-.friends-dot.is-willow { background: var(--cyan); }
-.friends-dot.is-offline, .friends-dot.is-unknown { background: none; border: 1px solid var(--text-dim); }
+/* What somebody is doing (net/friends.ts Activity). */
+.activity-dot { flex: none; width: 8px; height: 8px; border: 1px solid var(--dot, var(--text-dim)); background: var(--dot, none); } /* only the outline: offline, or not known */
+.activity-dot.is-online { --dot: var(--green); }
+.activity-dot.is-searching { --dot: var(--gold); }
+.activity-dot.is-match { --dot: var(--red); }
+.activity-dot.is-willow { --dot: var(--cyan); }
 
 .friends-who { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
 .friends-name { min-width: 0; overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
@@ -36,12 +36,10 @@
 .friends-unread { flex: none; min-width: 20px; padding: 0 5px; font-size: 12px; line-height: 18px; text-align: center; color: var(--bg); background: var(--gold); }
 
 .friends-buttons { display: flex; flex: none; gap: 6px; }
-.friends-buttons button, .friends-foot button, .friends-add button, .friends-state button, .friends-gate button {
+.friends-buttons button, .friends-foot button, .friends-add button, .friends-state button {
   min-height: 36px; padding: 4px 10px; font-size: 12px; letter-spacing: 0; box-shadow: none;
 }
 .friends-buttons button:hover, .friends-foot button:hover, .friends-add button:hover { transform: none; }
-.friends-panel button:focus-visible, .friends-screen button:focus-visible, .friends-screen input:focus-visible,
-.friends-panel input:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
 
 /* ── Words around the lists ────────────────────────────────────────────────── */
 
@@ -50,9 +48,6 @@
   font-size: 12px; line-height: 1.5; color: var(--text-dim); overflow-wrap: anywhere;
 }
 .friends-reading:not([hidden]), .friends-empty { padding: 6px; }
-.friends-gate { display: flex; flex-direction: column; gap: 6px; padding: 6px; }
-.friends-gate button { min-height: 44px; text-transform: none; font-size: 13px; }
-.friends-gate-text { font-size: 13px; line-height: 1.5; color: var(--text-dim); overflow-wrap: anywhere; }
 .friends-subheading, .friends-section-heading {
   padding: 6px 6px 2px; font-size: 12px; letter-spacing: 1px; text-transform: uppercase; color: var(--purple-bright);
 }
@@ -93,10 +88,7 @@
 .friends-screen {
   display: flex; flex-direction: column; height: 100%; min-height: 0;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-  background:
-    radial-gradient(ellipse at 50% 0%, #2d1b6933 0%, transparent 70%),
-    radial-gradient(ellipse at 50% 100%, #006b1c22 0%, transparent 70%),
-    var(--bg);
+  background: var(--page-ground);
 }
 .friends-screen-bar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 16px; border-bottom: 2px solid var(--border); background: var(--bg2); }
 .friends-screen-bar button { min-height: 40px; font-size: 12px; }
@@ -142,7 +134,6 @@
 .friends-dialog-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
 .friends-dialog-buttons button { min-height: 44px; font-size: 12px; }
 .friends-dialog .friends-dialog-yes { border-color: var(--red); background: #3d0010; color: var(--red); box-shadow: 3px 3px 0 #1a0008; }
-.friends-dialog button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 
 .friends-notice {
   position: fixed; z-index: 10500; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%);

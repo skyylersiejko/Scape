@@ -1,4 +1,4 @@
-// Shared plumbing of the two-browser online suites (Phase 0, `e2e`). Not a test file.
+// Shared plumbing of the two-browser online suites. Not a test file.
 //
 // Every suite runs the real app (Vite dev server in emulator mode), real Chrome
 // contexts (one per player) and the real rules, loaded into this suite's own RTDB
@@ -145,7 +145,7 @@ export class Namespace {
   /** The match's outcome as the rules see it now (matchOutcome over an owner read; server time ≈ local time here). */
   async outcome(mid: string, limits: Limits): Promise<Outcome> {
     const m = await this.match(mid);
-    return matchOutcome(m.meta, m.result ?? null, m.presence ?? null, Date.now(), limits);
+    return matchOutcome(m.meta, m.result ?? null, Date.now(), limits);
   }
 }
 
@@ -312,10 +312,10 @@ export const matchView = (page: Page): Promise<MatchView> =>
 export const views = (x: Page, y: Page) => async (): Promise<[MatchView, MatchView]> => [await matchView(x), await matchView(y)];
 
 /**
- * Waits until the match rests: no move for 1.5 s, so no page is about to make one by itself (its
- * replenish and draw steps end after 1 s each, auto-pass answers after 0.8 s). Before a concede:
- * that is a move for the next place in the log too, and of two made in the same instant the rules
- * take one and refuse the other. The game copes with it, but its console names a refused write.
+ * Waits until the match rests: no move for 1.5 s, so no page is about to make one by itself
+ * (auto-pass answers after 0.8 s). Before a concede: that is a move for the next place in the log
+ * too, and of two made in the same instant the rules take one and refuse the other. The game copes
+ * with it, but its console names a refused write.
  */
 export async function atRest(page: Page): Promise<void> {
   let seq: string | undefined;
@@ -401,7 +401,7 @@ export async function startMatch(
 }
 
 /** The game-over overlay's title ('' while there is none). */
-export const winTitle = (page: Page) => text(page, '#win-overlay .modal-title');
+export const winTitle = (page: Page) => text(page, '#win-overlay .dialog-title');
 export const noContestShown = (page: Page) => page.evaluate(() => document.getElementById('no-contest-overlay') !== null);
 export const awayShown = (page: Page) =>
   page.evaluate(() => document.getElementById('match-opponent-away')?.hidden === false);

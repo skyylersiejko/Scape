@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // What works when Scape's desktop app runs from its packaged files (file://)? This builds the app
-// for the local emulators, stages it as the package lays it out, runs checks C1-C13 of the
-// Phase 1 plan (retention §7.4) in it, and writes test-results/electron/report.json: for each
-// check pass, fail, pending or skipped, what was found and how long it took.
+// for the local emulators, stages it as the package lays it out, runs checks C1-C13 in it, and
+// writes test-results/electron/report.json: for each check pass, fail, pending or skipped, what
+// was found and how long it took.
 //
 // From bot-demo/, with Scape's emulators up (about two minutes):
 //   nice -n 19 node tools/electron/check-packaged.mjs

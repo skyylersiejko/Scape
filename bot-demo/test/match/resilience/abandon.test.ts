@@ -1,7 +1,7 @@
 // The abandon claim (CONTRACT.md §6.9) on a fake session and fake timers.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TEST_LIMITS as L } from '../../../src/net/contract';
-import { DEADLINE_MARGIN_MS, DEADLINE_MAX_TRIES, DEADLINE_RETRY_MS } from '../../../src/match/online/session';
+import { DEADLINE_MARGIN_MS, DEADLINE_MAX_TRIES, DEADLINE_RETRY_MS } from '../../../src/match/online/times';
 import { NO_ABANDON, planAbandon, watchAbandon, type AbandonView } from '../../../src/match/online/abandon';
 import type { WatchOptions } from '../../../src/match/online/resilience/watch';
 import { FAIL, FakeSession, FakeVisibility, OK, T0, headOf, play, quietLog, startState } from './fixtures';
@@ -28,18 +28,19 @@ function inPlay(viewer = second): FakeSession {
 
 describe('planAbandon (pure)', () => {
   const base = {
-    limits: L, phase: 'playing' as const, connected: true, seq: 2, head: headOf(s2, 2, T0), result: null,
+    limits: L, phase: 'playing' as const, connected: true, head: headOf(s2, 2, T0), result: null,
   };
 
   it('claims abandonMs after presence.at (plus the margin) once the opponent is off', () => {
     const p = planAbandon({ ...base, presence: { on: false, at: T0 } });
-    expect(p.view).toEqual({ opponentOff: true, offSince: T0, claimAt: T0 + L.abandonMs + DEADLINE_MARGIN_MS, willClaim: true });
-    expect(p.key).not.toBeNull();
+    const at = T0 + L.abandonMs + DEADLINE_MARGIN_MS;
+    expect(p.view).toEqual({ opponentOff: true, claimAt: at, willClaim: true });
+    expect(p.claim).toEqual({ key: expect.any(String), at, action: { t: 'claimAbandon' }, ifSeq: 2 });
   });
 
   it('never claims on a missing or present opponent', () => {
-    expect(planAbandon({ ...base, presence: null })).toEqual({ view: NO_ABANDON, key: null });
-    expect(planAbandon({ ...base, presence: { on: true, at: T0 } })).toEqual({ view: NO_ABANDON, key: null });
+    expect(planAbandon({ ...base, presence: null })).toEqual({ view: NO_ABANDON, claim: null });
+    expect(planAbandon({ ...base, presence: { on: true, at: T0 } })).toEqual({ view: NO_ABANDON, claim: null });
   });
 
   it('shows the absence but does not claim before the start marker, offline, after a result or at maxSeq', () => {
@@ -51,13 +52,9 @@ describe('planAbandon (pure)', () => {
       { limits: { ...L, maxSeq: 2 } },
     ]) {
       const p = planAbandon({ ...off, ...over });
-      expect(p.view).toMatchObject({ opponentOff: true, offSince: T0, willClaim: false });
-      expect(p.key).toBeNull();
+      expect(p.view).toMatchObject({ opponentOff: true, willClaim: false });
+      expect(p.claim).toBeNull();
     }
-    // Behind the head: it will claim, just not yet.
-    const behind = planAbandon({ ...off, seq: 1 });
-    expect(behind.view.willClaim).toBe(true);
-    expect(behind.key).toBeNull();
   });
 });
 
@@ -207,7 +204,7 @@ describe('watchAbandon', () => {
     const seen: AbandonView[] = [];
     w.subscribe((v) => seen.push(v));
     session.setPresence({ on: false, at: T0 });
-    expect(seen).toEqual([{ opponentOff: true, offSince: T0, claimAt: T0 + L.abandonMs + DEADLINE_MARGIN_MS, willClaim: true }]);
+    expect(seen).toEqual([{ opponentOff: true, claimAt: T0 + L.abandonMs + DEADLINE_MARGIN_MS, willClaim: true }]);
     session.emit();
     expect(seen).toHaveLength(1);
     session.setConnected(false);
