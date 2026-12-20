@@ -106,13 +106,13 @@ describe('a no contest mid-game: nothing is drawn over its overlay', () => {
     await vi.advanceTimersByTimeAsync(400);
     expect(overlays(el)).toEqual(['discard-overlay']);
 
-    // A move in flight when the match ends; it comes back refused, and the screen renders again.
+    // The discard is under way when the match ends; it comes back refused, and the screen renders again.
     ctl.mode = { refuse: 'the match is over' };
-    q(el, '#btn-next-phase')!.click();
+    q(el, '.discard-card-btn')!.click();
     ctl.snapshot(s, { why: 'dispute' });
     expectOnlyNoContest(el);
     await vi.advanceTimersByTimeAsync(400);
-    expect(ctl.acts).toEqual([{ t: 'advancePhase' }]);
+    expect(ctl.acts.map((move) => move.t)).toEqual(['discard']);
     expectOnlyNoContest(el);
     await vi.advanceTimersByTimeAsync(2_000);
     expectOnlyNoContest(el);

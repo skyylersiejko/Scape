@@ -105,6 +105,7 @@ describe('mobile (E12): the screens without a server', () => {
         expect(await page.textContent('.ancient-selection-subtitle')).toMatch(/^Touch and hold your Ancient/);
         await look(page, 'willow-picker', device);
         await tap(page, '.ancient-select-card[data-id="nest_of_swarm"]');
+        await advance(context, 50); // Willow chooses hers with her timer
         await page.waitForSelector('.game-info-bar');
         // A phone held upright: the hint first, and its look; then the board under it.
         expect(await page.locator('.rotate-hint').isVisible(), 'the rotate hint').toBe(PHONE_UPRIGHT(device));

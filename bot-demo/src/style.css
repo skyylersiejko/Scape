@@ -933,10 +933,6 @@ button.btn-target.is-player:hover { background:#cc1644; }
   .game-screen:not(.wide) #btn-discard-three, .ritual-zone-popup { display: none; }
   .zone-label { overflow: hidden; text-overflow: ellipsis; }
   .ritual-hint-active { font-family: 'Share Tech Mono', monospace; }
-  /* The start screen's Willow panel. */
-  #btn-w-import, #btn-w-export, #btn-w-reset { min-height: 44px; }
-  #lr-slider { height: 44px !important; padding: 19px 0; border: 0; background-clip: content-box !important; box-sizing: border-box; }
-  #lr-slider + div > span { font-size: 11px !important; }
 }
 /* An online match's own buttons float over the board at fixed places (screens/match/chrome.ts):
    the chat's (slot side, 12 px from the left, 88 px down) and auto-pass's (slot corner, at the
@@ -986,18 +982,10 @@ button.btn-target.is-player:hover { background:#cc1644; }
   #online-match .turn-info { flex-wrap: wrap; }
   #online-match .turn-info > span { font-family: 'Share Tech Mono', monospace !important; letter-spacing: 0 !important; }
 }
-/* The start screen on a phone or a tablet held upright: the Willow panel, which else stands
-   over the top right, comes after the logo and the buttons, and the screen scrolls if it must. */
+/* The start screen on a phone or a small tablet: the logo leaves the buttons their room. */
 @media (pointer: coarse) and (max-width: 900px), (pointer: coarse) and (max-height: 500px) {
-  div:has(> #willow-widget) {
-    height: 100dvh !important; overflow-y: auto; justify-content: flex-start !important;
-    padding: 16px; box-sizing: border-box;
-  }
-  div:has(> #willow-widget) > img { margin-top: auto; max-height: 30vh; width: auto; }
-  #willow-widget {
-    position: static !important; order: 9; margin-bottom: auto; min-width: 0 !important;
-    width: min(380px, 100%); box-sizing: border-box; flex-shrink: 0;
-  }
+  #app > .start-screen { height: 100dvh !important; }
+  .start-screen > img { max-height: 30vh; width: auto; }
 }
 
 /* ── A phone on its side: each side of the board in one row ─────────

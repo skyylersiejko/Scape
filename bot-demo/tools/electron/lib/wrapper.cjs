@@ -5,7 +5,7 @@
 //
 // - Profile: userData is a throwaway folder that the check made and marked. Without one the
 //   process quits before it opens anything, so a stray double-click on the staged app can never
-//   touch a player's own profile (it holds their Willow model).
+//   touch a player's own profile (it holds their account).
 // - Network: only the addresses the check allows (the local emulators) can be reached. Host names
 //   do not resolve, and every other request is cancelled and written down.
 // - Windows: shown without taking the focus, behind the other windows, with no Dock icon. They

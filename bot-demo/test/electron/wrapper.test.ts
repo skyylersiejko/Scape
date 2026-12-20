@@ -117,7 +117,7 @@ describe('what the page may do', () => {
   it('leaves the clipboard alone and saves downloads into its own folder', () => {
     const result = run({ SCAPE_CHECK_PROFILE: profile });
     expect(result.permissions).toEqual({ 'clipboard-sanitized-write': false, 'clipboard-read': false, fullscreen: true });
-    const path = join(profile, 'downloads', 'willow-model-1.json');
+    const path = join(profile, 'downloads', 'scape-check.json');
     expect(named(result, 'setSavePath')).toEqual([[path]]);
     expect(result.seen?.downloads).toMatchObject([{ state: 'completed', path, bytes: 7 }]);
   });

@@ -281,7 +281,7 @@ describe('the box on Play', () => {
     $('#lobby-tab-play')!.click();
     await vi.advanceTimersByTimeAsync(HOUR);
     expect(tile()).toBeNull();
-  });
+  }, 30_000); // five hours of the lobby's clock, second by second
 
   it('the banner\'s clock leads there too', async () => {
     await lobby(poster(server, 'me1', 'Fox'));

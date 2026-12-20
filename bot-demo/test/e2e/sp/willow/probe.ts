@@ -110,8 +110,6 @@ export interface GameView {
 export interface StartView {
   /** Text of the button that starts a game against Willow. */
   playButton: string | null;
-  /** Label → value pairs of the Willow widget (Games, Win rate, ...), plus its footer lines. */
-  willow: Record<string, string> | null;
 }
 
 export interface Snapshot {
@@ -306,24 +304,10 @@ export function probePage(): Snapshot {
     return snap;
   }
 
-  const willowWidget = q('#willow-widget');
   const playButton = q('#btn-play');
-  if (playButton || willowWidget) {
+  if (playButton) {
     snap.screen = 'start';
-    let willow: Record<string, string> | null = null;
-    if (willowWidget) {
-      willow = {};
-      const labels = new Set(['Games', 'Win rate', 'Confidence', 'Size']);
-      for (const row of qa('div', willowWidget)) {
-        const spans = qa(':scope > span', row);
-        if (spans.length === 2 && labels.has(text(spans[0]))) willow[text(spans[0])] = text(spans[1]);
-      }
-      const footer = qa('div', willowWidget).map(text).find((t) => /^\d+ patterns learned$/.test(t));
-      if (footer) willow['Patterns learned'] = footer.replace(/\s*patterns learned$/, '');
-      const lr = q('#lr-label', willowWidget);
-      if (lr) willow['Learning Speed'] = text(lr);
-    }
-    snap.start = { playButton: playButton ? text(playButton) : null, willow };
+    snap.start = { playButton: text(playButton) };
   }
   return snap;
 }

@@ -1,6 +1,6 @@
 // The checks that need no server: C1 origin, C2 SHA-256, C3 pictures and fonts, C11 storage and
-// friends, C12 Willow's memory, and C4's offline screens. One visit to the app, then a second one
-// on the same profile to see what it kept.
+// friends, C12 what a relaunch leaves of it, and C4's offline screens. One visit to the app, then a
+// second one on the same profile to see what it kept.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -11,7 +11,6 @@ import { APP, pictures } from './stage.mjs';
 import { hash, newSeat, playToTheEnd, press, text, until } from './suite.mjs';
 import { addScreen } from './ways-back.mjs';
 
-const WILLOW_MODEL_KEY = 'willow_ai_model_v1';
 const DIST = join(APP, 'dist');
 
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
@@ -207,28 +206,25 @@ export async function checkFeatures(check, desktop) {
     + 'stayed as it was. The app itself has no permission handler, and Electron then allows it. The last step, the text on the Mac\'s clipboard, was not done.');
 }
 
-/** C11: the Save button of the Willow widget downloads the model as a file. */
+/** C11: the page gives a file to save, as "Export debug log" does (src/ui/download.ts). */
 export async function checkDownload(check, desktop) {
-  const stored = await desktop.page.evaluate((key) => localStorage.getItem(key), WILLOW_MODEL_KEY);
-  await press(desktop.page, '#btn-w-export');
+  const given = '{"scape":"check"}\n';
+  await desktop.page.evaluate((content) => {
+    const href = URL.createObjectURL(new Blob([content], { type: 'application/json' }));
+    Object.assign(document.createElement('a'), { href, download: 'scape-check.json' }).click();
+  }, given);
   const [file] = await until('the download', async () => (await desktop.look()).downloads, (list) => list[0]?.state === 'completed', 10_000)
     .catch(async () => (await desktop.look()).downloads);
-  if (!check.expect(file?.state === 'completed', `Saving Willow's model did not finish: ${JSON.stringify(file ?? null)}.`)) return;
+  if (!check.expect(file?.state === 'completed', `Saving a file did not finish: ${JSON.stringify(file ?? null)}.`)) return;
   const saved = readFileSync(file.path, 'utf8');
-  check.fact('download', {
-    name: file.name.replace(/\d+/, '<time>'),
-    mime: file.mime,
-    sameModel: JSON.stringify(JSON.parse(saved)) === JSON.stringify(JSON.parse(stored)),
-  });
-  check.measure('downloadBytes', file.bytes);
-  check.expect(JSON.stringify(JSON.parse(saved)) === JSON.stringify(JSON.parse(stored)), 'The saved file does not hold Willow\'s model.');
+  check.fact('download', { name: file.name, mime: file.mime, sameContent: saved === given });
+  check.expect(saved === given, 'The saved file does not hold what the page gave.');
   check.note('The check saved the file straight into its own folder. In the app, Electron asks where to save with the Mac\'s own dialog; that dialog was not opened here.');
 }
 
 /**
- * Plays against Willow from the start screen until Willow has had a turn, then concedes: the model
- * learns and is stored, as after any finished game. C4 looks at each screen on the way, C3 at the
- * pictures.
+ * Plays against Willow from the start screen until she has had a turn, then concedes. C4 looks at
+ * each screen on the way, C3 at the pictures.
  */
 export async function playWillow({ C3, C4 }, desktop, shot) {
   const { page } = desktop;
@@ -307,23 +303,8 @@ async function playUntilWillowMoved(page) {
   });
 }
 
-/** What the start screen says about Willow, and the stored model itself. */
-export async function willowMemory(page) {
-  const stored = await page.evaluate((key) => localStorage.getItem(key), WILLOW_MODEL_KEY);
-  const widget = await page.evaluate(() => window.__mpProbe().start?.willow ?? null);
-  return { widget, hash: stored === null ? null : sha256(stored), bytes: stored?.length ?? 0 };
-}
-
-/** C12 and C11 on the second visit: the same model, the same widget, the same stored values. */
-export async function checkKept({ C11, C12 }, desktop, before) {
-  const after = await willowMemory(desktop.page);
-  C12.fact('gamesAfterARelaunch', after.widget?.Games ?? null);
-  C12.fact('sameModel', after.hash === before.hash);
-  C12.measure('modelBytes', after.bytes);
-  C12.measure('widget', after.widget);
-  C12.expect(before.hash !== null && before.widget?.Games === '1', `Willow did not store the game: ${JSON.stringify(before.widget)}.`);
-  C12.expect(after.hash === before.hash, 'Willow\'s model is not the same after a relaunch.');
-  C12.expect(JSON.stringify(after.widget) === JSON.stringify(before.widget), 'The Willow panel shows something else after a relaunch.');
+/** C12: what checkFeatures stored on the first visit is there on the second. */
+export async function checkKept(check, desktop) {
   const kept = await desktop.page.evaluate(() => new Promise((resolve) => {
     const request = indexedDB.open('scape-check', 1);
     request.onupgradeneeded = () => request.result.createObjectStore('kept'); // it was gone
@@ -334,8 +315,8 @@ export async function checkKept({ C11, C12 }, desktop, before) {
       read.onerror = () => resolve(false);
     };
   }));
-  C11.fact('keptAfterARelaunch', kept);
-  C11.expect(kept, 'localStorage or IndexedDB lost a value in a relaunch.');
+  check.fact('keptAfterARelaunch', kept);
+  check.expect(kept, 'localStorage or IndexedDB lost a value in a relaunch.');
 }
 
 /**

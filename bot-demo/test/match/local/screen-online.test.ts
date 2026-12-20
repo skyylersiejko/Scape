@@ -102,20 +102,13 @@ describe('online mode', () => {
     }
   });
 
-  it('has no Willow: no driver is made, and her saved model is never read (a local game does both)', () => {
-    const read = vi.spyOn(Object.getPrototypeOf(localStorage) as Storage, 'getItem');
-    const keys = () => read.mock.calls.map(([key]) => key);
+  it('has no Willow: no driver is made (a local game has one)', () => {
     const driver = () => (screen as unknown as { driver: unknown }).driver;
-    onTestFinished(() => read.mockRestore());
-
     open(new FakeOnlineController(startedOnline(), A));
     expect(driver()).toBeNull();
-    expect(keys()).not.toContain('willow_ai_model_v1');
     screen!.destroy();
-
     screen = new BotGameScreen(() => {}, { controller: new LocalBotController(genesis(), HUMAN) });
     expect(driver()).not.toBeNull();
-    expect(keys()).toContain('willow_ai_model_v1');
   });
 
   it('has the player\'s card back on their deck and the opponent\'s on that hand, in a large window and on a phone', () => {

@@ -136,7 +136,7 @@ export const TITLES = {
   C9: 'Presence and the server clock',
   C10: 'A whole match against a browser, with a relaunch in the middle',
   C11: 'Storage, locks, channels, clipboard, download',
-  C12: 'Willow remembers after a relaunch',
+  C12: 'What the page stored is there after a relaunch',
   C13: 'The real package (electron-builder)',
 };
 

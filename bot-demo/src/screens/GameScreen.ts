@@ -1,16 +1,15 @@
-import type { GameState, CardInstance, PlayerGameState, GamePhase } from '../types';
+import type { GameState, CardInstance, PlayerGameState, GamePhase, PendingKind } from '../types';
 import { CARD_DEFS, ANCIENTS } from '../game/constants';
 import { getPlayerState, getOpponentState, getPartialRitualMatches, priorityWindowMatches } from '../game/engine';
 import type { ActionType, GameAction } from '../game/actions/types';
 import { finalBlowPlan, type FinalBlowPlan } from '../game/finalBlow';
 import { attempt, canDo, legalActionsForCard, whyIllegal, type LegalCtx } from '../game/legal';
-import { finalBlowStriker, isStarted, opponentOf, owedChoice } from '../game/pending';
+import { finalBlowStriker, getPending, isStarted, opponentOf, owedChoice } from '../game/pending';
 import { canAttack, canBlock, damageOf, inPlay, landscapesOf, priceOf, standingLandscapes } from '../game/rules';
 import { LocalBotController } from '../match/LocalBotController';
 import type { ActResult, MatchController, MatchUpdate } from '../match/MatchController';
 import { GameClock } from '../match/local/clock';
-import { BOT_UID } from '../match/local/WillowDriver';
-import type { ApplyMode, PlayerWaitKind, WillowDriver, WillowUi } from '../match/local/WillowDriver';
+import { BOT_UID, type WillowDriver } from '../match/local/WillowDriver';
 import { esc } from '../ui/escape';
 import { giveBack, keepsSpace } from '../ui/keyboard';
 import { logText } from '../ui/logText';
@@ -21,15 +20,14 @@ import {
 } from '../ui/CardActionSheet';
 import { RotateHint, lockZoom } from '../ui/RotateHint';
 import { skinUrl } from '../ui/skin';
-import { loadModel, resetQuestion, saveModel } from '../ui/willow-model';
 import { wonHow } from '../ui/won';
 import { cardHtml, emojiOf, fan, lies, mouseHint, stacked, upright, type CardLook } from './board/cards';
 import { BoardDialogs, type Aim } from './board/dialogs';
 import '../styles/board.css';
 
 // ── Timing ───────────────────────────────────────────────────────────────────
-/** Online: how often the countdown repaints. */
-const ONLINE_TICK_MS = 250;
+/** How often the countdown repaints. */
+const TICK_MS = 250;
 
 /** A window with room for the whole board at once (styles/board.css). Any other has the phones' board. */
 const WIDE = '(min-width: 901px) and (min-height: 501px)';
@@ -123,7 +121,7 @@ const NO_LANDSCAPE = 'Whoever has no landscape in play when their turn ends lose
 
 /** What the screen shows. */
 export interface GameScreenOptions {
-  /** The match. A local game needs a LocalBotController, through which Willow moves as its own player. */
+  /** The match. A local game needs a LocalBotController, at which Willow takes the other seat. */
   controller: MatchController;
   /** The opponent's display name online (their presence name). Shown as text only. */
   opponentName?: string;
@@ -136,18 +134,18 @@ export interface GameScreenOptions {
  * the input, the popups and panels, the countdown. It decides nothing: every move goes
  * to the controller (`act`), and every state comes back from it.
  *
- * In a local game Willow's driver (match/local/WillowDriver.ts) moves Willow, waits for
- * the player and runs the clocks. The screen paints what the driver holds and tells it
- * what the player did. Online `driver` is null: there is no pause and no phase stop
- * either, and the countdown runs from `state.deadline` on the controller's clock.
+ * Whom the game waits for, and for what, the state says in both (game/pending.ts). In a local
+ * game Willow's driver (match/local/WillowDriver.ts) moves her and runs the clock; the screen
+ * paints its countdown and tells it when the game stands still. Online `driver` is null: there
+ * is no pause and no phase stop, and the countdown is the state's own deadline.
  */
 export class GameScreen {
   private container: HTMLElement;
   private readonly onNav: NavCallback;
   // The controller owns the game state. `gameState` is the state this screen
-  // last took in (rendered and scheduled against).
+  // last took in, what the player sees.
   private readonly ctl: MatchController;
-  /** The local controller (both seats move through it at once); null online. */
+  /** The local controller, where a move is made at once; null online. */
   private readonly local: LocalBotController | null;
   /** The opponent is another client (the controller's kind). */
   private readonly online: boolean;
@@ -158,43 +156,31 @@ export class GameScreen {
   /** The pictures for the viewer's deck and for the opponent's hand. */
   private readonly cardBacks: { readonly mine: string; readonly theirs: string };
   private readonly unsubscribe: () => void;
-  /** Online: repaints the countdown. */
-  private onlineTickId: ReturnType<typeof setInterval> | null = null;
+  /** Repaints the countdown. */
+  private tickId: ReturnType<typeof setInterval> | null = null;
   /** Online: why the match ended as no contest, once it has. */
   private noContest: string | null = null;
   /** Why the local game refused a move last. */
   private refusal = '';
-  /** How the notification of the move in flight is taken; null: not our move ('set'). */
-  private applyMode: ApplyMode | null = null;
   /** A discard modal is scheduled (scheduleDiscardModal). */
   private discardModalScheduled = false;
   /** The newest ritual popup not shown yet (showUnshownPopup). */
   private unshownPopup: string | null = null;
   private gameState: GameState;
-  /** The newest state that has arrived, taken in by the screen yet or not (arrived). */
-  private latest: GameState;
   private selectedCard: string | null = null;
   /** The last click that counted: the button it pressed (null: none) and where (guardDoubleClick). */
   private lastClick: { button: string | null; x: number; y: number } = { button: null, x: 0, y: 0 };
   private blockDragPos: { x: number; y: number } | null = null;
   private mouseMoveHandler: ((e: MouseEvent) => void) | null = null;
 
-  /** Willow's side of a local game, with its waits and clocks; null online, where there is neither. */
+  /** Willow's side of a local game, and its clock; null online, where there is neither. */
   private readonly driver: WillowDriver | null;
-  /** Willow's turn or her blocks are running. */
-  private get botRunning(): boolean { return this.driver?.botRunning ?? false; }
-  /** The driver waits for the player, who may act although Willow's turn or a stack is running. */
-  private get waitingOnPlayer(): boolean { return this.driver?.waitingOnPlayer ?? false; }
 
-  // Set by destroy(); halts every loop so an abandoned screen stops acting.
+  /** The screen was left: nothing acts or draws any more. */
   private destroyed = false;
 
   /** Online: the viewer's final blow is being sent, one move after another. */
   private strikeInFlight = false;
-  /** The toasts' fade timers: stopped when a local game ends (the online end stops every timer). */
-  private toastTimers = new Set<ReturnType<typeof setTimeout>>();
-  /** The scheduled discard check (scheduleDiscardModal), stopped when a local game ends. */
-  private discardCheckId: ReturnType<typeof setTimeout> | null = null;
 
   // Every setTimeout this screen schedules is registered with its clock so `destroy()`
   // can cancel all of them.
@@ -267,7 +253,6 @@ export class GameScreen {
     this.cardBacks = { mine: skinUrl(opts.cardBacks?.mine ?? null), theirs: skinUrl(opts.cardBacks?.theirs ?? null) };
     this.opponentName = this.online ? opts.opponentName ?? 'Opponent' : BOT_USER.name;
     this.gameState = this.ctl.state;
-    this.latest = this.gameState;
     this.dialogs = new BoardDialogs({
       root: this.container,
       uid: this.viewerUid,
@@ -310,21 +295,16 @@ export class GameScreen {
       // A paused game and an open modal both mean the player is not looking at the
       // board; passing priority from under them was how the target picker ended up
       // confirming into a state that had already moved on.
-      if (this.isHalted()) return;
       if (this.hasOpenModal()) return;
-      if (!this.botRunning || this.waitingOnPlayer) {
-        this.handlePassPriority();
-      }
+      this.handlePassPriority();
     };
     document.addEventListener('keydown', this.spacebarHandler);
 
     // Not for a match already over (opened after its end, e.g. a reload): nothing runs on.
-    if (this.online && !this.matchOver(this.gameState)) {
-      this.onlineTickId = setInterval(() => this.updateTimerDisplay(), ONLINE_TICK_MS);
-    }
+    if (!this.matchOver(this.gameState)) this.tickId = setInterval(() => this.updateTimerDisplay(), TICK_MS);
 
     // Willow takes the other seat of a local game. Online there is no Willow.
-    this.driver = this.local ? this.local.startWillow(this.willowUi(), this.clock) : null;
+    this.driver = this.local?.startWillow(this.clock) ?? null;
 
     this.wide?.addEventListener('change', this.onWide);
     this.render();
@@ -334,38 +314,17 @@ export class GameScreen {
     return this.container;
   }
 
-  /** What Willow's driver may see and ask of this screen. */
-  private willowUi(): WillowUi {
-    const screen = this;
-    return {
-      get gameState() { return screen.gameState; },
-      get gamePhase() { return screen.gamePhase; },
-      get gamePaused() { return screen.gamePaused; },
-      get breakpointHitPhase() { return screen.breakpointHitPhase; },
-      matchOver: (gs) => this.matchOver(gs),
-      isOwnWindowOnEmptyStack: (gs) => this.isOwnWindowOnEmptyStack(gs),
-      actAs: (uid, action, mode) => this.actAs(uid, action, mode),
-      act: (action, mode) => this.act(action, mode),
-      commit: () => this.commit(),
-      render: () => this.render(),
-      updateTimerDisplay: () => this.updateTimerDisplay(),
-      showTurnPopupFor: (gs) => this.showTurnPopupFor(gs),
-      showUnshownPopup: () => this.showUnshownPopup(),
-    };
-  }
-
   /**
-   * Take in the controller's latest state, and what follows from it: hand order,
-   * Willow's notifications, popups, and the bot and priority scheduling. The
-   * screen never makes a state of its own.
+   * Take in the controller's latest state, and what follows from it: the hand's order and the
+   * popups. The screen never makes a state of its own.
    */
   private setState(): void {
     const newState = this.ctl.state;
     const myUid = this.viewerUid;
-    // Online the picker closes once both Ancients are in, or the match ended (a
+    // The picker closes once both Ancients are in, or the match ended (a
     // no contest included, e.g. a void because an Ancient was never picked), so
     // renderGame draws the result with its Return to Lobby.
-    if (this.online && this.gamePhase === 'ancient-selection'
+    if (this.gamePhase === 'ancient-selection'
         && (isStarted(newState) || newState.winner || newState.aborted || this.noContest !== null)) {
       this.gamePhase = 'playing';
     }
@@ -384,33 +343,12 @@ export class GameScreen {
     const newCards = this.handOrder.filter(id => !preserved.includes(id));
     this.handOrder = [...preserved, ...newCards];
 
-    // Clear player inactivity timer on every state change (action resets it)
-    this.driver?.clearPlayerInactivityTimer();
-
-    // If a priority window was open for the player and their action handed priority
-    // away (they responded on the stack), the window is over: report it as 'acted' so the
-    // driving loop gives the *bot* its response window rather than resolving immediately.
-    const playerReleasedPriority = this.waitingOnPlayer
-      && this.gameState.priorityPlayer === myUid
-      && newState.priorityPlayer !== myUid;
-    // The player's final-blow wait is over once their window's empty stack is behind
-    // them: a blow is on the stack (the striker keeps priority, so the check above
-    // does not see it), or the window was decided.
-    const finalBlowMovedOn = this.driver?.isWaitingFor('finalBlow') && !this.isOwnWindowOnEmptyStack(newState);
-
     // Detect turn change — show popup
     const turnChanged = this.gameState.currentTurn !== newState.currentTurn;
 
     this.gameState = newState;
-    // Settle BEFORE rendering: settling clears `waitingOnPlayer`, and rendering first
-    // would paint the player's "Pass Priority" button for a window they have already
-    // given up. The awaiting loop resumes on a microtask, i.e. after this render.
-    if (playerReleasedPriority || finalBlowMovedOn) this.driver?.settlePlayerWait('acted');
     this.render();
     this.updateTimerDisplay();
-
-    // Notify Willow of player actions (detect cards leaving player's hand)
-    this.driver?.willowDetectPlayerActions(myUid, newState);
 
     // Show turn popup on turn switch
     if (turnChanged && !newState.winner) {
@@ -419,10 +357,6 @@ export class GameScreen {
 
     // Show the ritual popup raised since the last one shown, once.
     this.showUnshownPopup();
-
-    // Locally, start whatever the game waits on now. Online there is no bot to schedule
-    // and no local clock to start.
-    this.driver?.schedule(newState);
   }
 
   /** True when any blocking modal/overlay is currently on screen. */
@@ -452,21 +386,11 @@ export class GameScreen {
     `;
     this.container.appendChild(popup);
 
-    this.ritualPopupTimerId = this.toastLater(() => {
+    this.ritualPopupTimerId = this.clock.later(() => {
       popup.classList.add('ritual-toast-fade');
-      this.toastLater(() => popup.remove(), 600);
+      this.clock.later(() => popup.remove(), 600);
       this.ritualPopupTimerId = null;
     }, 3500);
-  }
-
-  /** `later` for a toast's fade: tracked so the end of a local game can stop it (stopForMatchEnd). */
-  private toastLater(fn: () => void, ms: number): ReturnType<typeof setTimeout> {
-    const id = this.clock.later(() => {
-      this.toastTimers.delete(id);
-      fn();
-    }, ms);
-    this.toastTimers.add(id);
-    return id;
   }
 
   /**
@@ -489,18 +413,17 @@ export class GameScreen {
     toast.append(icon, text);
     const band = this.container.classList.contains('wide') ? this.container.querySelector('.center-phase-banner') : null;
     (band ?? this.container).appendChild(toast);
-    this.toastLater(() => {
+    this.clock.later(() => {
       toast.classList.add('ritual-toast-fade');
-      this.toastLater(() => toast.remove(), 600);
+      this.clock.later(() => toast.remove(), 600);
     }, 2500);
   }
 
   /**
    * Show the ritual popup raised since the last one shown, if any. Each popup is
-   * one reducer event. A popup raised on a quiet or commit path waits here for
-   * the next setState or bot-path check, and for the turn popup to close. Not
-   * once the match is over (the ending move can raise one), in either mode:
-   * nothing shows over the result, no fade runs on.
+   * one reducer event. One raised under the turn popup waits for that to close. Not
+   * once the match is over (the ending move can raise one): nothing shows over the
+   * result, no fade runs on.
    */
   private showUnshownPopup(): void {
     const msg = this.unshownPopup;
@@ -536,29 +459,16 @@ export class GameScreen {
       .map(l => `<div class="game-log-entry" data-line="${esc(l)}">&gt; ${esc(this.inWords(gs, l))}</div>`).join('');
   }
 
-  /** The viewer is the defender in a blocks step. Cards on the stack are played out first. */
-  private isDefendingBlocks(gs: GameState): boolean {
-    return gs.phase === 'combat' && gs.combatStep === 'blocks' && gs.currentTurn !== this.viewerUid && gs.stack.length === 0;
+  /** What the game waits for from the viewer. Null: it is the other player's move, or the match is over. */
+  private myWait(gs: GameState): PendingKind | null {
+    const wait = getPending(gs);
+    return wait?.actors.includes(this.viewerUid) ? wait.kind : null;
   }
 
-  /** Online: the countdown of whoever the game waits on, from `state.deadline`. */
-  private paintOnlineTimer(el: HTMLElement): void {
-    const gs = this.gameState;
-    const d = gs.deadline;
-    if (!d || gs.winner || gs.aborted || this.noContest !== null) {
-      el.style.display = 'none';
-      el.textContent = '';
-      return;
-    }
-    const remaining = Math.max(0, d.at - this.ctl.now());
-    const secs = Math.ceil(remaining / 1000);
-    const mine = d.actors.includes(this.viewerUid);
-    // A final-blow window on its empty stack: the striker's clock, whose timeout declines.
-    const label = d.kind === 'finalBlow' ? (mine ? 'your final blow' : `${this.opponentName}'s final blow`)
-      : !mine ? this.opponentName : d.kind === 'blocks' ? 'blocks' : 'you';
-    el.style.display = '';
-    el.textContent = `⏱ ${secs}s · ${label}`;
-    el.style.color = remaining <= 5000 ? 'var(--red)' : 'var(--gold)';
+  /** Willow decides in her own turn, or how she blocks. Where she could only answer, the line says what. */
+  private willowThinks(gs: GameState): boolean {
+    const wait = this.driver && getPending(gs);
+    return !!wait && this.myWait(gs) === null && !(['stack', 'predamage', 'respond', 'finalBlow'] as PendingKind[]).includes(wait.kind);
   }
 
   private showTurnPopupFor(gs: GameState): void {
@@ -604,66 +514,32 @@ export class GameScreen {
     `;
   }
 
-  /**
-   * True while the game is deliberately stopped and nothing should act: the driver's
-   * word. Online there is no pause and no phase stop, only a screen that was left.
-   */
+  /** The game stands still: a pause, or a phase stop. Nothing acts then. Online there is neither. */
   private isHalted(): boolean {
-    return this.driver ? this.driver.isHalted() : this.destroyed;
+    return this.gamePaused || this.breakpointHitPhase !== null;
   }
 
-  // ── State commit ───────────────────────────────────────────────────────────
-
-  /**
-   * Take in the controller's latest state from a priority/bot path and refresh
-   * the view.
-   *
-   * Unlike `setState` this does not re-enter the bot/priority scheduling — the
-   * caller is already inside that flow. It exists so no priority path can leave a
-   * stale action bar or a stale clock behind, which is what happened when these
-   * paths did `this.gameState = …; this.render();` by hand.
-   */
-  private commit(): void {
-    this.gameState = this.ctl.state;
-    this.render();
-    this.updateTimerDisplay();
+  /** The pause or the phase stop has come or gone: Willow and the clock stand still, or go on. */
+  private haltOrGoOn(): void {
+    if (this.isHalted()) this.driver?.pause();
+    else this.driver?.resume();
   }
 
   // ── Moves through the controller ──────────────────────────────────────────
 
-  /**
-   * Every change of the game arrives here, our own moves included. A move made
-   * by this screen is taken as its call site asked (`applyMode`); anything else
-   * is taken in full (setState).
-   */
+  /** Every change of the game arrives here, the player's own moves included. */
   private onUpdate(u: MatchUpdate): void {
     if (this.destroyed) return;
     for (const e of u.events) if (e.k === 'popup') this.unshownPopup = e.message;
     if (u.noContest) this.noContest = u.noContest.why || 'No contest';
-    const before = this.latest;
-    this.latest = u.state;
-    this.arrived(before, u.state);
-    if (this.matchOver(u.state)) this.stopForMatchEnd();
-    const mode = this.applyMode ?? 'set';
-    if (mode === 'set') this.setState();
-    else if (mode === 'commit') this.commit();
-  }
-
-  /**
-   * What follows from a change of the game by itself, once, however the screen takes the new
-   * state in: most of what Willow does is taken in quietly, her last blow and the end of her
-   * turn too. Nothing is drawn here: the taking in does that.
-   */
-  private arrived(before: GameState, now: GameState): void {
-    if (now.winner && !before.winner) this.driver?.willow.onGameEnd(now.winner, BOT_UID);
     const stop = this.phaseBreakpoint;
-    if (stop !== null && now.phase === stop && before.phase !== stop && now.currentTurn === this.viewerUid && !this.matchOver(now)) {
+    if (stop !== null && u.state.phase === stop && this.gameState.phase !== stop && u.state.currentTurn === this.viewerUid) {
       this.breakpointHitPhase = stop;
       this.turnPopupVisible = false;
-      this.driver?.clearPlayerInactivityTimer();
-      this.driver?.haltPlayerWaitClock();
-      this.driver?.clearPriorityCountdown();
+      this.haltOrGoOn();
     }
+    if (this.matchOver(u.state)) this.stopForMatchEnd();
+    this.setState();
   }
 
   /**
@@ -680,30 +556,11 @@ export class GameScreen {
    * before it acts or draws afterwards, and every panel the player had open
    * closes. The render that follows draws the board and the result's overlay
    * only (the win overlay, or the no-contest overlay).
-   *
-   * Online the tick stops (the countdown is hidden), and every pending timer is
-   * cancelled: the turn popup's (the popup closes), a discard check, the toasts'
-   * fades. Locally the same timer set also holds Willow's delay() timers, which
-   * its loops await: cancelling them would leave those loops waiting for ever. So
-   * only the screen's own timers stop here: the turn popup's, the toasts' fades
-   * and the discard check. The controller has stopped the driver's (the inactivity
-   * clock, a wait's clock and the countdown, and the watchdog) with the move that
-   * ended the game.
    */
   private stopForMatchEnd(): void {
-    if (this.onlineTickId !== null) {
-      clearInterval(this.onlineTickId);
-      this.onlineTickId = null;
-    }
-    if (this.online) {
-      this.clock.clearAllTimeouts();
-    } else {
-      this.clock.clearLater(this.turnPopupTimerId);
-      for (const id of this.toastTimers) this.clock.clearLater(id);
-      this.clock.clearLater(this.discardCheckId);
-    }
-    this.toastTimers.clear();
-    this.discardCheckId = null;
+    if (this.tickId !== null) clearInterval(this.tickId);
+    this.tickId = null;
+    this.clock.clearAllTimeouts();
     this.turnPopupTimerId = null;
     this.turnPopupVisible = false;
     this.ritualPopupTimerId = null;
@@ -722,25 +579,17 @@ export class GameScreen {
   }
 
   /**
-   * One move by `uid` (the player, or Willow as its own player). Applied at once;
-   * its notification is taken as `mode` says. Returns true when it was accepted.
+   * The player's move. Against Willow it is made at once: true when it was accepted. Online it is
+   * sent, and comes back as a notification (submit).
    */
-  private actAs(uid: string, action: GameAction, mode: ApplyMode): boolean {
+  private act(action: GameAction): boolean {
     if (!this.local) {
-      // Online: only the viewer moves, and the move comes back as a notification.
-      if (uid !== this.viewerUid) return false;
       void this.submit(action);
       return true;
     }
-    const outer = this.applyMode;
-    this.applyMode = mode;
-    try {
-      const r = this.local.actNow(action, uid);
-      if (!r.ok) this.refusal = r.reason;
-      return r.ok;
-    } finally {
-      this.applyMode = outer;
-    }
+    const r = this.local.actNow(action);
+    if (!r.ok) this.refusal = r.reason;
+    return r.ok;
   }
 
   /**
@@ -800,6 +649,7 @@ export class GameScreen {
    * the player is asked first, and early enough: the way into the end phase is the last chance to play one.
    */
   private goOn(action: GameAction): void {
+    if (this.isHalted()) return;
     const next = this.whatIf(action);
     const ending = next !== null && (next.phase === 'end' || next.winner !== undefined);
     if (!ending || !this.needsLandscape()) {
@@ -821,37 +671,25 @@ export class GameScreen {
     }
   }
 
-  /** The player's move, taken in full (setState) unless `mode` says otherwise. */
-  private act(action: GameAction, mode: ApplyMode = 'set'): boolean {
-    return this.actAs(this.viewerUid, action, mode);
-  }
+  // ── The countdown ──────────────────────────────────────────────────────────
 
-  // ── Priority countdown ─────────────────────────────────────────────────────
-
-  /**
-   * The only writer for the countdown element. Owns text, colour *and* visibility,
-   * so the clock is never left hidden by a render that happened before it started.
-   */
+  /** The only writer for the countdown element, its visibility included: whose time runs, and how much is left. */
   private updateTimerDisplay(): void {
     const el = this.container.querySelector<HTMLElement>('#priority-timer');
     if (!el) return;
-    if (!this.driver) {
-      this.paintOnlineTimer(el);
-      return;
-    }
-    const { priorityTimerEndMs, priorityTimerOwner } = this.driver;
-    if (priorityTimerEndMs === null) {
+    const d = this.driver ? this.driver.countdown : this.gameState.deadline;
+    if (!d || this.matchOver(this.gameState) || this.isHalted()) {
       el.style.display = 'none';
       el.textContent = '';
       return;
     }
-    const remaining = Math.max(0, priorityTimerEndMs - this.clock.now());
-    const secs = Math.ceil(remaining / 1000);
-    const label = priorityTimerOwner === 'bot' ? this.opponentName
-      : priorityTimerOwner === 'blocks' ? 'blocks'
-      : 'you';
+    const remaining = Math.max(0, d.at - this.ctl.now());
+    const mine = d.actors.includes(this.viewerUid);
+    // A final-blow window on its empty stack: the striker's clock, whose timeout declines.
+    const label = d.kind === 'finalBlow' ? (mine ? 'your final blow' : `${this.opponentName}'s final blow`)
+      : !mine ? this.opponentName : d.kind === 'blocks' ? 'blocks' : 'you';
     el.style.display = '';
-    el.textContent = `⏱ ${secs}s · ${label}`;
+    el.textContent = `⏱ ${Math.ceil(remaining / 1000)}s · ${label}`;
     el.style.color = remaining <= 5000 ? 'var(--red)' : 'var(--gold)';
   }
 
@@ -861,7 +699,6 @@ export class GameScreen {
   // game/finalBlow.ts): on its empty stack only the striker acts, and it keeps
   // priority after each blow until it passes. The engine opens, gates and
   // decides windows; the screen draws the striker's popup and plays its choice.
-  // Locally Willow's driver runs the clocks and Willow's part.
 
   /** The viewer's own final-blow window is open on its empty stack: the popup's moment. */
   private isOwnWindowOnEmptyStack(gs: GameState): boolean {
@@ -870,9 +707,8 @@ export class GameScreen {
 
   /**
    * U1 "Final blow": the player plays finalBlowPlan's moves in order, the
-   * harvests and then each cast at the opponent. Locally one chain of moves,
-   * taken in once at the end; online one move after another, stopping at the
-   * first one refused (its toast says why).
+   * harvests and then each cast at the opponent, and stops at the first one
+   * refused. Online each goes out once the one before has come back.
    */
   private strikeFinalBlow(): void {
     const gs = this.ctl.state;
@@ -884,16 +720,7 @@ export class GameScreen {
       void this.submitInOrder(plan.actions).finally(() => { this.strikeInFlight = false; });
       return;
     }
-    let refused = false;
-    for (const action of plan.actions) {
-      if (!this.act(action, 'quiet')) {
-        refused = true;
-        break;
-      }
-    }
-    this.setState();
-    // After the render: a render clears whatever is appended to the screen.
-    if (refused) this.showNoticeToast('That final blow is not possible any more.');
+    if (!plan.actions.every(action => this.act(action))) this.showNoticeToast('That final blow is not possible any more.');
   }
 
   /** U1 "Accept defeat": the striker's pass on its window's empty stack, which declines. */
@@ -961,19 +788,8 @@ export class GameScreen {
 
     this.container.querySelectorAll<HTMLElement>('.ancient-select-card').forEach(el => {
       el.addEventListener('click', () => {
-        const defId = el.dataset.id!;
-        const myUid = this.viewerUid;
-        if (this.online) {
-          // Only the viewer's own pick: the opponent picks on their client.
-          if (!getPlayerState(this.ctl.state, myUid).ancient) this.act({ t: 'selectAncient', defId });
-          return;
-        }
-        // Both picks, taken in once.
-        this.act({ t: 'selectAncient', defId }, 'quiet');
-        this.driver?.pickAncient();
-        this.handOrder = getPlayerState(this.ctl.state, myUid).hand.map(c => c.id);
-        this.gamePhase = 'playing';
-        this.setState();
+        // The player's own pick: the other one's comes from them.
+        if (!getPlayerState(this.ctl.state, this.viewerUid).ancient) this.act({ t: 'selectAncient', defId: el.dataset.id! });
       });
     });
   }
@@ -1034,8 +850,7 @@ export class GameScreen {
       onConfirm: () => {
         if (this.matchOver(this.gameState)) return;
         this.showSettings = false;
-        // Nothing is scheduled any more: the game is over with it.
-        if (!this.act({ t: 'concede' }, 'commit')) this.render();
+        if (!this.act({ t: 'concede' })) this.render();
       },
     });
   }
@@ -1286,7 +1101,7 @@ export class GameScreen {
     return {
       gs, ps, opp, isMyTurn, myHasP, oppLandscapes, oppBeings, myLandscapes, myBeings, myAttackers, pickingAttackers, isBlockStep,
       lands: landscapesOf(gs, myUid), orderedHand, oppHandBacks, partialRitualNames, ritualHintHtml, ritualZoneActive,
-      timerHtml, wpColor, myWpColor, cards, actionBar: this.buildActionBar(gs, isMyTurn, myHasP),
+      timerHtml, wpColor, myWpColor, cards, actionBar: this.buildActionBar(gs),
     };
   }
 
@@ -1453,7 +1268,7 @@ export class GameScreen {
         </div>
       </div>
 
-      ${this.botRunning && !this.waitingOnPlayer ? `<div class="bot-thinking">🤖 ${this.them} is thinking…</div>` : ''}
+      ${this.willowThinks(gs) ? `<div class="bot-thinking">🤖 ${this.them} is thinking…</div>` : ''}
     `;
   }
 
@@ -1602,7 +1417,7 @@ export class GameScreen {
     if (striker !== null && striker !== this.viewerUid) return line(`${them} is at 0 WP: final blow?`, ' id="final-blow-info"');
     const owed = owedChoice(gs);
     if (owed && owed.uid !== this.viewerUid) return line(owed.kind === 'recycle' ? `${them} looks at your hand and chooses a card of it.` : `${them} discards a card.`);
-    if (this.botRunning && !this.waitingOnPlayer) return `<span class="center-phase-desc bot-thinking">${them} is thinking…</span>`;
+    if (this.willowThinks(gs)) return `<span class="center-phase-desc bot-thinking">${them} is thinking…</span>`;
     const top = gs.stack.at(-1);
     if (top) {
       if (striker !== null && myHasP) return line(FINAL_BLOW_LINE, ' id="final-blow-stack-line"');
@@ -1776,17 +1591,10 @@ export class GameScreen {
     `;
   }
 
-  private buildActionBar(gs: GameState, isMyTurn: boolean, myHasP: boolean): string {
-    // FINAL BLOW: on a window's empty stack the striker's popup holds its choices,
-    // and nobody else may act. A pass offered here would decline the blow.
-    if (finalBlowStriker(gs) !== null && gs.stack.length === 0) return '';
-    // Locally the bot driver's open wait says what the player may do; online the
-    // state does (onlineWaitKind).
-    const waitKind = this.online ? this.onlineWaitKind(gs, isMyTurn, myHasP) : this.driver?.playerWait?.kind;
-    const waiting = this.online ? waitKind !== undefined : this.waitingOnPlayer;
-    if (!isMyTurn && !waiting) return '';
-    // While bot is processing (and not waiting on the player), hide action buttons
-    if (this.botRunning && !waiting) return '';
+  /** The buttons for what the game waits for from the viewer. A final blow, and the choice of a card or of the damage, have theirs in a window of their own. */
+  private buildActionBar(gs: GameState): string {
+    const wait = this.myWait(gs);
+    if (wait === null || wait === 'finalBlow' || wait === 'discard' || wait === 'recycle' || wait === 'damageChoice') return '';
 
     const ps = getPlayerState(gs, this.viewerUid);
     const leftBtns: string[] = [];
@@ -1794,25 +1602,19 @@ export class GameScreen {
     let playPhase = false;
     const bySpace = this.wide?.matches ? ' title="Or press Space"' : '';
 
-    if (waiting && waitKind !== 'blocks') {
+    if (wait === 'blocks') {
+      rightBtns.push(`<button id="btn-done-blocks" class="btn-green pulse-anim">🛡 Done Blocking</button>`);
+    } else if (wait !== 'main' && wait !== 'early') {
       // Label the window the player is actually in, so "pass" is not ambiguous.
-      // The blocks step is skipped here — it has its own Done Blocking button below.
-      const label = waitKind === 'predamage'
-        ? '⚡ Pass Priority (before damage)'
-        : '⚡ Pass Priority';
+      const label = wait === 'predamage' ? '⚡ Pass Priority (before damage)' : '⚡ Pass Priority';
       rightBtns.push(`<button id="btn-pass-priority" class="btn-gold pulse-anim"${bySpace}>${label}</button>`);
-    } else if (isMyTurn && myHasP) {
+    } else {
       if (gs.phase === 'combat' && gs.combatStep === 'attackers') {
         const more = moreAttackers(ps).length;
         if (more > 0) {
           leftBtns.push(`<button id="btn-attack-all" class="btn-danger" style="font-size:11px;padding:8px 16px">⚔ Attack with All (${more})</button>`);
         }
         rightBtns.push(`<button id="btn-done-attackers" class="btn-danger" style="font-size:11px;padding:8px 16px">✅ Done Declaring Attackers</button>`);
-      } else if (gs.phase === 'combat' && gs.combatStep === 'blocks') {
-        // blocks is opponent's priority — nothing for active player
-      } else if (gs.phase === 'combat' && gs.combatStep === 'pre-damage') {
-        // Pre-damage priority: player can use ancients or pass before damage resolves
-        rightBtns.push(`<button id="btn-pass-priority" class="btn-gold pulse-anim"${bySpace}>⚡ Pass Priority (before damage)</button>`);
       } else if (gs.phase === 'combat' && gs.combatStep === 'pre') {
         rightBtns.push(`<button id="btn-next-phase" class="btn-green">▶ Enter Attackers Phase</button>`);
       } else if (gs.phase === 'combat' && gs.combatStep === 'none') {
@@ -1833,34 +1635,12 @@ export class GameScreen {
     if (this.can('lastBreath')) leftBtns.push(`<button id="btn-last-breath" class="btn-danger">💀 Last Breath</button>`);
     if (this.can('ritualDraw')) leftBtns.push(`<button id="btn-ritual-draw" class="btn-green">🃏 Draw a card</button>`);
 
-    // Not while cards are on the stack, a final blow's included: those are passed on, or
-    // answered, first.
-    if (this.isDefendingBlocks(gs)) {
-      const cls = waitKind === 'blocks' ? 'btn-green pulse-anim' : 'btn-green';
-      rightBtns.push(`<button id="btn-done-blocks" class="${cls}">🛡 Done Blocking</button>`);
-    }
-
-    if (leftBtns.length === 0 && rightBtns.length === 0) return '';
     return `
       <div class="action-bar">
         <div class="action-bar-left">${leftBtns.join('')}</div>
         <div class="action-bar-right">${rightBtns.join('')}</div>
       </div>
     `;
-  }
-
-  /**
-   * Online: the window the viewer is in, as the bot driver's waits named them
-   * locally: their blocks step as defender, or priority they hold over a stack,
-   * at pre-damage, or on the opponent's turn. Undefined: none of these.
-   */
-  private onlineWaitKind(gs: GameState, isMyTurn: boolean, myHasP: boolean): PlayerWaitKind | undefined {
-    if (gs.winner || gs.aborted) return undefined;
-    if (this.isDefendingBlocks(gs)) return 'blocks';
-    if (!myHasP) return undefined;
-    if (gs.stack.length > 0) return 'stack';
-    if (gs.phase === 'combat' && gs.combatStep === 'pre-damage') return 'predamage';
-    return isMyTurn ? undefined : 'stack';
   }
 
   /** Whose card, and which: "your Ignite", "Willow's Ignite". Not escaped. */
@@ -2224,7 +2004,6 @@ export class GameScreen {
   private buildSettingsModal(): string {
     const pauseLabel = this.gamePaused ? '▶ Resume Game' : '⏸ Pause Game';
     const pauseBtnClass = this.gamePaused ? 'btn-green' : 'btn-gold';
-    const stats = this.driver?.willow.getStats(); // local games only
     // Online the match goes on without the player; a game against Willow lives on this screen only.
     const [leave, then] = this.online ? ['Exit to Lobby', 'game stays active'] : ['Leave this game', 'it ends'];
     return `
@@ -2237,19 +2016,6 @@ export class GameScreen {
             <button id="btn-settings-concede" class="btn-danger" style="width:100%;padding:10px;font-size:10px">🏳 Concede</button>
             <button id="btn-settings-bug" class="btn-gold" style="width:100%;padding:10px;font-size:10px">🐛 Report a Bug</button>
           </div>
-          ${!stats ? '' : `<div style="border-top:1px solid var(--border);padding-top:10px;margin-bottom:10px">
-            <div style="font-size:9px;color:var(--gold);font-family:'Press Start 2P',monospace;margin-bottom:8px">🌿 WILLOW AI</div>
-            <div style="font-size:8px;color:var(--text-dim);line-height:1.8;text-align:left;padding:0 8px">
-              Games: ${stats.gamesPlayed} &nbsp;|&nbsp; Win rate: ${stats.winRate}<br>
-              Patterns: ${stats.patternsLearned} &nbsp;|&nbsp; Data: ${stats.modelSizeKB}KB<br>
-              Exploration: ${stats.explorationRate}
-            </div>
-            <div style="display:flex;gap:6px;margin-top:8px">
-              <button id="btn-willow-export" class="btn-gold" style="flex:1;padding:7px;font-size:8px">⬇ Export Model</button>
-              <button id="btn-willow-import" class="btn-gold" style="flex:1;padding:7px;font-size:8px">⬆ Import Model</button>
-            </div>
-            <button id="btn-willow-reset" class="btn-danger" style="width:100%;padding:7px;font-size:8px;margin-top:6px">🗑 Reset Willow</button>
-          </div>`}
           <button id="btn-settings-close" class="btn-green w-full">✕ Close</button>
         </div>
       </div>
@@ -2448,7 +2214,6 @@ export class GameScreen {
     const gs = this.gameState;
     const myUid = this.viewerUid;
     const ps = getPlayerState(gs, myUid);
-    const isMyTurn = gs.currentTurn === myUid;
 
     if (gs.winner) {
       this.container.querySelector('#btn-back-lobby')?.addEventListener('click', () => {
@@ -2485,43 +2250,13 @@ export class GameScreen {
     this.container.querySelector('#btn-settings-pause')?.addEventListener('click', () => {
       this.gamePaused = !this.gamePaused;
       this.showSettings = false;
-      if (this.gamePaused) {
-        // The bot and stack loops park on `isHalted()`; stop every clock, including
-        // an open priority window's, so nothing auto-passes while paused.
-        this.driver?.clearPlayerInactivityTimer();
-        this.driver?.haltPlayerWaitClock();
-        this.driver?.clearPriorityCountdown();
-      } else {
-        this.driver?.resumeAfterHalt();
-      }
+      this.haltOrGoOn();
       this.render();
     });
     this.container.querySelector('#btn-settings-bug')?.addEventListener('click', () => {
       this.showSettings = false;
       this.render();
       this.dialogs.bug();
-    });
-
-    this.container.querySelector('#btn-willow-export')?.addEventListener('click', () => saveModel(this.driver!.willow));
-    this.container.querySelector('#btn-willow-import')?.addEventListener('click', () => {
-      loadModel(this.driver!.willow, (loaded) => {
-        this.showSettings = false;
-        // The news in the in-app dialog with one button, not alert(): that stops the clocks.
-        this.ask({
-          ...(loaded
-            ? { title: 'Willow model imported successfully!', body: 'Willow now plays with the model in the file.' }
-            : { title: 'Failed to import model.', body: 'Invalid or incompatible file. Willow keeps the model she had.' }),
-          confirm: 'OK',
-          cancel: null,
-          onConfirm: () => {},
-        });
-      });
-    });
-    this.container.querySelector('#btn-willow-reset')?.addEventListener('click', () => {
-      this.ask(resetQuestion(this.driver!.willow, () => {
-        this.showSettings = false;
-        this.render();
-      }));
     });
 
     // Stop/auto button — open breakpoint picker popup
@@ -2543,7 +2278,6 @@ export class GameScreen {
       this.phaseBreakpoint = null;
       this.showBreakpointPicker = false;
       this.render();
-      this.driver?.resumeAfterHalt();
     });
     this.container.querySelector('#btn-bp-close')?.addEventListener('click', () => {
       this.showBreakpointPicker = false;
@@ -2559,14 +2293,14 @@ export class GameScreen {
     // Breakpoint hit popup listeners
     this.container.querySelector('#btn-bp-hit-continue')?.addEventListener('click', () => {
       this.breakpointHitPhase = null;
+      this.haltOrGoOn();
       this.render();
-      this.driver?.resumeAfterHalt();
     });
     this.container.querySelector('#btn-bp-hit-clear')?.addEventListener('click', () => {
       this.breakpointHitPhase = null;
       this.phaseBreakpoint = null;
+      this.haltOrGoOn();
       this.render();
-      this.driver?.resumeAfterHalt();
     });
 
     // Pause overlay — open settings
@@ -2578,69 +2312,21 @@ export class GameScreen {
     // Pause overlay — resume game, as the settings' Resume does: the player's clock runs again
     this.container.querySelector('#btn-pause-resume')?.addEventListener('click', () => {
       this.gamePaused = false;
-      this.driver?.resumeAfterHalt();
+      this.haltOrGoOn();
       this.render();
     });
 
     // Phase/priority buttons
-    this.container.querySelector('#btn-next-phase')?.addEventListener('click', () => {
-      if (!isMyTurn || (this.botRunning && !this.waitingOnPlayer)) return;
-      if (this.isHalted()) return;
-      // With cards on the stack the button passes priority: the phase goes on once the stack is empty.
-      if (this.gameState.stack.length > 0) {
-        this.handlePassPriority();
-        return;
-      }
-      this.goOn({ t: 'advancePhase' });
-    });
-
-    this.container.querySelector('#btn-end-turn')?.addEventListener('click', () => {
-      if (!isMyTurn || (this.botRunning && !this.waitingOnPlayer)) return;
-      if (this.isHalted()) return;
-      const cur = this.gameState;
-      // A live stack has to be settled by both players first — ending the turn is not
-      // a way to skip the bot's response window. Pass priority; the player can end the
-      // turn once the stack is empty.
-      if (cur.stack.length > 0) {
-        this.handlePassPriority();
-        return;
-      }
-      // Jump to the end step and run the normal end-of-turn path, which resets
-      // priority to the incoming player (the endTurn move).
-      this.goOn({ t: 'endTurn' });
-    });
-
-    this.container.querySelector('#btn-pass-priority')?.addEventListener('click', () => {
-      if (this.botRunning && !this.waitingOnPlayer) return;
-      this.handlePassPriority();
-    });
-
-    this.container.querySelector('#btn-pass-in-stack')?.addEventListener('click', () => {
-      if (this.botRunning && !this.waitingOnPlayer) return;
-      this.handlePassPriority();
-    });
-
-    this.container.querySelector('#btn-done-attackers')?.addEventListener('click', () => {
-      if (!isMyTurn || (this.botRunning && !this.waitingOnPlayer)) return;
-      this.act({ t: 'advancePhase' });
-    });
-
+    this.container.querySelector('#btn-next-phase')?.addEventListener('click', () => this.goOn({ t: 'advancePhase' }));
+    this.container.querySelector('#btn-end-turn')?.addEventListener('click', () => this.goOn({ t: 'endTurn' }));
+    this.container.querySelector('#btn-pass-priority')?.addEventListener('click', () => this.handlePassPriority());
+    this.container.querySelector('#btn-pass-in-stack')?.addEventListener('click', () => this.handlePassPriority());
+    this.container.querySelector('#btn-done-attackers')?.addEventListener('click', () => this.act({ t: 'advancePhase' }));
     this.container.querySelector('#btn-attack-all')?.addEventListener('click', () => {
-      if (!isMyTurn || (this.botRunning && !this.waitingOnPlayer)) return;
       const cardIds = moreAttackers(getPlayerState(gs, myUid)).map(c => c.id);
       if (cardIds.length > 0) this.act({ t: 'declareAttackers', cardIds, on: true });
     });
-
-    this.container.querySelector('#btn-done-blocks')?.addEventListener('click', () => {
-      if (isMyTurn) return; // defender blocks
-      // Online the defender ends the step themselves.
-      if (this.online) {
-        this.act({ t: 'finishBlocks' });
-        return;
-      }
-      // Signal the bot that the player is done declaring blockers
-      if (this.driver?.isWaitingFor('blocks')) this.driver.settlePlayerWait('passed');
-    });
+    this.container.querySelector('#btn-done-blocks')?.addEventListener('click', () => this.act({ t: 'finishBlocks' }));
 
     // Graveyard buttons
     this.container.querySelector('#btn-my-yard')?.addEventListener('click', () => {
@@ -2764,7 +2450,7 @@ export class GameScreen {
     });
     this.container.querySelector('#btn-cancel-ritual-target')?.addEventListener('click', () => {
       // Cancel the ritual target — just clear the pending and leave the cards in yard
-      if (!this.act({ t: 'cancelRitualTarget' }, 'commit')) this.render();
+      if (!this.act({ t: 'cancelRitualTarget' })) this.render();
     });
 
     // Unblocked damage choice modal buttons
@@ -2974,62 +2660,12 @@ export class GameScreen {
   }
 
   /**
-   * The player passing priority. There is exactly one rule here: record the pass in
-   * the current window and let whoever is driving that window decide what happens
-   * next.
+   * The player passes: priority, or their blocks; in the quiet of their own play phases the turn goes
+   * on. Never on the empty stack of their final blow, where a pass declines it: its window has a button
+   * for that.
    */
   private handlePassPriority(): void {
-    const gs = this.gameState;
-    const myUid = this.viewerUid;
-    if (gs.winner) return;
-    if (this.isHalted()) return;
-
-    // FINAL BLOW: on a window's empty stack only the striker passes, and its pass
-    // declines. The other player has no pass to make there; the reducer
-    // refuses one, online with a toast. So whatever led here (Space, a Pass
-    // button, a wait), nothing is sent for that player and no wait of theirs is
-    // settled.
-    const striker = finalBlowStriker(gs);
-    if (striker !== null && striker !== myUid && gs.stack.length === 0) return;
-
-    // Online the reducer decides what a pass does: the priority holder
-    // passes, and outside a final-blow window the defender passing at blocks ends
-    // the step. In a window only the priority holder passes: with blows on the
-    // stack the reducer refuses anyone else's pass, with a toast (the defender's
-    // while the striker holds priority over its blow).
-    if (!this.driver) {
-      if (gs.priorityPlayer === myUid || (striker === null && this.isDefendingBlocks(gs))) this.goOn({ t: 'passPriority' });
-      return;
-    }
-
-    // A window is open and being awaited (stack response, blocks, or pre-damage) —
-    // the driving loop records the pass and decides the outcome.
-    if (this.driver.playerWait) {
-      this.driver.settlePlayerWait('passed');
-      return;
-    }
-
-    // Only the priority holder can pass.
-    if (gs.priorityPlayer !== myUid) return;
-
-    if (gs.stack.length > 0) {
-      // No loop is running (e.g. the player passed the instant the stack appeared) —
-      // record the pass and start the loop, which picks up from the recorded state.
-      if (!this.driver.passPriorityFor(myUid, 'set')) void this.driver.driveStackPriority();
-      return;
-    }
-
-    if (gs.currentTurn !== myUid) return;
-
-    // Pre-damage is a two-pass window like any other: pass, let the bot pass, then
-    // damage resolves.
-    if (gs.combatStep === 'pre-damage') {
-      if (!this.driver.passPriorityFor(myUid, 'set')) this.driver.botAutoPassPriority();
-      return;
-    }
-
-    // Empty stack outside combat: passing priority advances the phase.
-    this.goOn({ t: 'passPriority' });
+    if (this.can('passPriority') && !this.isOwnWindowOnEmptyStack(this.gameState)) this.goOn({ t: 'passPriority' });
   }
 
   private handleHandCardClick(gs: GameState, ps: PlayerGameState, cardId: string, uid: string): void {
@@ -3070,8 +2706,6 @@ export class GameScreen {
     }
 
     this.selectedCard = null;
-    // Taken like setState, which starts the shared stack-priority loop: it gives the
-    // bot its response window and resolves only when both players have passed.
     this.tryMove({ t: 'playCard', cardId });
   }
 
@@ -3141,8 +2775,7 @@ export class GameScreen {
   private scheduleDiscardModal(): void {
     if (this.matchOver(this.gameState) || this.discardModalScheduled || !this.owesDiscard() || this.container.querySelector('#discard-overlay')) return;
     this.discardModalScheduled = true;
-    this.discardCheckId = this.clock.later(() => {
-      this.discardCheckId = null;
+    this.clock.later(() => {
       this.discardModalScheduled = false;
       if (this.destroyed || this.gameState.winner || this.noContest !== null || !this.owesDiscard()) return;
       if (!this.container.querySelector('#discard-overlay')) this.dialogs.discard();
@@ -3156,15 +2789,8 @@ export class GameScreen {
 
   destroy(): void {
     this.destroyed = true;
-    if (this.ritualPopupTimerId !== null) clearTimeout(this.ritualPopupTimerId);
-    if (this.turnPopupTimerId !== null) clearTimeout(this.turnPopupTimerId);
-    if (this.onlineTickId !== null) {
-      clearInterval(this.onlineTickId);
-      this.onlineTickId = null;
-    }
-    // Online the countdown is painted one last time (the driver hides its own as it ends).
-    if (this.online) this.updateTimerDisplay();
-    // Every tracked setTimeout.
+    if (this.tickId !== null) clearInterval(this.tickId);
+    // Every timer of this screen, and Willow's.
     this.clock.clearAllTimeouts();
     if (this.mouseMoveHandler) {
       document.removeEventListener('mousemove', this.mouseMoveHandler);
@@ -3179,8 +2805,6 @@ export class GameScreen {
     this.rotateHint.remove();
     this.releaseZoom();
     this.unsubscribe();
-    // A local controller disposes Willow's driver with it: every loop stops, and a wait
-    // for the player is released.
-    this.ctl.dispose();
+    this.ctl.dispose(); // and with a local one Willow's driver
   }
 }

@@ -236,11 +236,11 @@ function accepted(
   });
 }
 
-/** Every shape worth trying for `uid` in `state`, legal or not (see GENERATORS). None for a stranger. */
-export function enumerateActions(state: GameState, uid: Uid): GameAction[] {
+/** Every shape worth trying for `uid` in `state`, legal or not (see GENERATORS), of these types or of all. None for a stranger. */
+export function enumerateActions(state: GameState, uid: Uid, types = Object.keys(GENERATORS) as readonly ActionType[]): GameAction[] {
   if (uid !== state.player1 && uid !== state.player2) return [];
   const board = boardOf(state, uid);
-  return (Object.keys(GENERATORS) as ActionType[]).flatMap((t): GameAction[] => GENERATORS[t](board));
+  return types.flatMap((t): GameAction[] => GENERATORS[t](board));
 }
 
 /** Every action `uid` may take now, with the state it leads to: passes, concede and the claims included. */

@@ -1,7 +1,7 @@
 // The visits to the app that need no server: C1, C2, C3, C11, C12 and the offline part of C4.
 import { watchConsole } from './console-check.mjs';
 import {
-  checkBadNetwork, checkDownload, checkFeatures, checkKept, checkOrigin, checkPictures, checkSecondCopy, checkSha256, checkUnknownRoute, playWillow, willowMemory,
+  checkBadNetwork, checkDownload, checkFeatures, checkKept, checkOrigin, checkPictures, checkSecondCopy, checkSha256, checkUnknownRoute, playWillow,
 } from './page-checks.mjs';
 
 /** What the visit without a network prints: the app's own warning, and the sign-in it could not send. */
@@ -22,9 +22,8 @@ export async function pageGroup({ checks, desktops, ports, shot }) {
   await C3.part('Pictures', () => checkPictures(C3, first));
   await C11.part('Browser features', () => checkFeatures(C11, first));
   await C4.part('An unknown route', () => checkUnknownRoute(C4, first.page));
-  const played = await C12.part('A game against Willow', () => playWillow(checks, first, shot).then(() => true));
-  const memory = played && await C12.part('Willow\'s model', () => willowMemory(first.page));
-  if (memory?.hash) await C11.part('Saving Willow\'s model', () => checkDownload(C11, first));
+  await C4.part('A game against Willow', () => playWillow(checks, first, shot));
+  await C11.part('Saving a file', () => checkDownload(C11, first));
   await C5.part('Console', () => watchConsole(C5, first));
   await C1.part('Closing the app', async () => {
     const end = await first.quit();
@@ -32,14 +31,12 @@ export async function pageGroup({ checks, desktops, ports, shot }) {
     C1.expect(end.code === 0, `The app ended with ${JSON.stringify(end)} when its window closed.`);
   });
 
-  if (memory) {
-    await C12.part('The second start', async () => {
-      const second = await desktops.start('second start', profile);
-      await checkKept(checks, second, memory);
-      await C11.part('A second copy of the app', () => checkSecondCopy(C11, desktops, second));
-      await watchConsole(C5, second);
-      await second.quit();
-    });
-  }
+  await C12.part('The second start', async () => {
+    const second = await desktops.start('second start', profile);
+    await checkKept(C12, second);
+    await C11.part('A second copy of the app', () => checkSecondCopy(C11, desktops, second));
+    await watchConsole(C5, second);
+    await second.quit();
+  });
   await C3.part('A bad network', () => checkBadNetwork(checks, desktops, ports.silentFonts, (desktop) => watchConsole(C5, desktop, NO_NETWORK)));
 }

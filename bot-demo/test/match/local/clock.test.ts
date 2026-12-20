@@ -1,4 +1,4 @@
-// GameClock: the time and the timers of a game screen (Phase 1, willow-driver).
+// GameClock: the time and the timers of a game screen.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GameClock } from '../../../src/match/local/clock';
 
@@ -14,25 +14,11 @@ describe('GameClock', () => {
     expect(clock.now()).toBe(T);
     const calls: string[] = [];
     clock.later(() => calls.push('later'), 1200);
-    const every = clock.every(() => calls.push('every'), 500);
     vi.advanceTimersByTime(1199);
-    expect(calls).toEqual(['every', 'every']);
+    expect(calls).toEqual([]);
     vi.advanceTimersByTime(1);
-    expect(calls).toEqual(['every', 'every', 'later']);
+    expect(calls).toEqual(['later']);
     expect(clock.now()).toBe(T + 1200);
-    clock.clearEvery(every);
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
-  it('delay resolves once its time has passed', async () => {
-    vi.useFakeTimers({ now: T });
-    const clock = new GameClock();
-    let done = false;
-    void clock.delay(400).then(() => { done = true; });
-    await vi.advanceTimersByTimeAsync(399);
-    expect(done).toBe(false);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(done).toBe(true);
   });
 
   it('clearLater stops one timer and takes null', () => {
@@ -47,21 +33,17 @@ describe('GameClock', () => {
     expect(calls).toEqual(['b']);
   });
 
-  it('clearAllTimeouts stops everything pending, delays too, and leaves the intervals', async () => {
+  it('clearAllTimeouts stops everything pending, and the clock goes on working', () => {
     vi.useFakeTimers({ now: T });
     const clock = new GameClock();
     const calls: string[] = [];
-    clock.later(() => calls.push('later'), 100);
-    void clock.delay(100).then(() => calls.push('delay'));
-    const every = clock.every(() => calls.push('every'), 100);
+    clock.later(() => calls.push('a'), 100);
+    clock.later(() => calls.push('b'), 200);
     clock.clearAllTimeouts();
-    await vi.advanceTimersByTimeAsync(250);
-    expect(calls).toEqual(['every', 'every']);
-    // It goes on working: only what was pending is gone.
+    expect(vi.getTimerCount()).toBe(0);
     clock.later(() => calls.push('again'), 10);
-    vi.advanceTimersByTime(10);
-    expect(calls).toEqual(['every', 'every', 'again']);
-    clock.clearEvery(every);
+    vi.advanceTimersByTime(1000);
+    expect(calls).toEqual(['again']);
   });
 
   it('keeps two clocks apart: leaving one screen does not stop the timers of another', () => {

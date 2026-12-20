@@ -26,6 +26,7 @@ import { createMatchmaker, type Matchmaker } from './net/matchmaking';
 import { onlineLimits } from './net/limits';
 import { resolvePending, type PendingResolver } from './match/online/ranked';
 import { resumeActiveMatch, watchActiveMatch } from './match/online/resilience';
+import { browserStore } from './match/online/storage';
 import { startPresence, type PresenceHandle } from './net/presence';
 import { serverNow, watchServerTime } from './net/serverTime';
 import { keptSkin } from './net/skins';
@@ -546,6 +547,8 @@ class MessageScreen implements AppScreen {
 const appRoot = typeof document === 'undefined' ? null : document.getElementById('app');
 if (appRoot) {
   root = appRoot;
+  // Earlier versions kept here what Willow had learned from each game, up to 2 MB of it.
+  for (const key of ['willow_ai_model_v1', 'willow_learning_rate']) browserStore()?.removeItem(key);
   mountAchievementNotice(achievementsOfPage());
   window.addEventListener('hashchange', resolveLocation);
   resolveLocation();

@@ -68,7 +68,7 @@ setImmediate(() => {
     for (const permission of ['clipboard-sanitized-write', 'clipboard-read', 'fullscreen']) {
       session.onPermission?.(null, permission, (granted) => { result.permissions[permission] = granted; });
     }
-    if (session.listenerCount('will-download') > 0) download('willow-model-1.json');
+    if (session.listenerCount('will-download') > 0) download('scape-check.json');
     window?.onLink?.({ url: 'https://example.org/issues' });
     result.seen = globalThis.__scapeCheck?.seen ?? null;
     process.stdout.write(JSON.stringify(result));

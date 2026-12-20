@@ -23,6 +23,8 @@ function setHash(hash: string): void {
 
 beforeAll(async () => {
   vi.stubEnv('VITE_FB_MODE', '');
+  localStorage.setItem('willow_ai_model_v1', '{}');
+  localStorage.setItem('scape.autopass.v1', '{}');
   document.body.innerHTML = '<div id="app"></div>';
   main = await import('../../src/main');
 });
@@ -61,13 +63,14 @@ describe('routes', () => {
 describe('app shell without emulator config', () => {
   it('boots to the start screen: the existing controls plus Play Online', () => {
     expect(location.hash).toBe('');
-    for (const id of ['willow-widget', 'lr-label', 'lr-slider', 'btn-w-import', 'btn-w-export', 'btn-w-reset']) {
-      expect($(`#${id}`), id).not.toBeNull();
-    }
     expect($('#btn-play')?.textContent).toBe('Start');
     expect($('#btn-play-online')?.textContent).toBe('Play Online');
     expect($('#btn-play')?.nextElementSibling?.id).toBe('btn-play-online');
     expect($('img[alt="Scape"]')?.getAttribute('src')).toBe(`${import.meta.env.BASE_URL}cards/Scape_logo.png`);
+  });
+
+  it('takes what Willow had learned in earlier versions out of the browser\'s storage, and nothing else', () => {
+    expect(Object.keys(localStorage)).toEqual(['scape.autopass.v1']);
   });
 
   it('Play Online says online play is unavailable and loads no Firebase code', async () => {

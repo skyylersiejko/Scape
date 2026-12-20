@@ -293,9 +293,10 @@ describe('an online win: its overlay alone, nothing running on', () => {
     const s = PROMPTS[0].add(mainPhase(A), A);
     const ctl = new FakeOnlineController(s, A);
     const el = open(ctl);
+    await vi.advanceTimersByTimeAsync(400);
     // A move refused: its toast shows, to fade 2.5 s later.
     ctl.mode = { refuse: 'the match moved on' };
-    q(el, '#btn-next-phase')!.click();
+    q(el, '.discard-card-btn')!.click();
     await vi.advanceTimersByTimeAsync(0);
     expect(q(el, '#notice-toast')).not.toBeNull();
     // The turn passes: the turn popup shows for 3 s.
@@ -308,7 +309,7 @@ describe('an online win: its overlay alone, nothing running on', () => {
     expect(vi.getTimerCount()).toBe(0);
     await vi.advanceTimersByTimeAsync(5_000);
     expectOnlyWin(el, true);
-    expect(ctl.acts).toEqual([{ t: 'advancePhase' }]);
+    expect(ctl.acts.map((action) => action.t)).toEqual(['discard']);
     backToLobby(el);
   });
 

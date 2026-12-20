@@ -1,63 +1,33 @@
 // @vitest-environment happy-dom
-// FINAL BLOW on the game screen: the owner's rules for 0 WP (Thu 3 Dec 2026),
-// zero-WP plan U1-U6 and W1, with the wiring of W2 and W3.
+// FINAL BLOW on the game screen: the popup and the lines for a player at 0 WP, what can be pressed
+// in such a window, its clock, and how the game ends.
 //
-// Most tests here were written before the engine rules that open, gate and
-// decide a window (zw-engine) and Willow's two decisions (zw-willow) were
-// merged, so they build their windows by hand (`state.finalBlow`, as the
-// engine sets it) and check what the screen draws and which moves it sends:
-//  - a mock of the reducer stands in for the engine where a window has to open
-//    in the middle of play: `arrive` makes a staged state the result of the
-//    next move, and `engine.after` rewrites the result of one matching move;
-//  - Willow's chooseFinalBlow and answerFinalBlow are mocks (null, like the
-//    stubs, unless a test gives them a plan).
-// Each of them sends only moves that are legal both before the merge and under
-// the plan's rules (R1, E6), so they keep their meaning with the engine merged;
-// where a comment speaks of "this branch", it means the branch before the merge.
-// The last section ("with the real engine and Willow") uses no stand-ins.
+// A window can be set up by hand (`state.finalBlow`, as the engine sets it): `arrive` makes a
+// staged state the result of the next move. All that follows is real, the moves and what Willow
+// decides. In the last section the engine opens the player's windows itself.
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { CardInstance, GameState } from '../../src/types';
 import type { GameAction } from '../../src/game/actions/types';
-import { WillowAI, answerFinalBlow, chooseFinalBlow } from '../../src/game/ai';
 import { createInitialGameState, makeInstance, playCard } from '../../src/game/engine';
-import { cheapestBlows, finalBlowPlan } from '../../src/game/finalBlow';
+import { finalBlowPlan } from '../../src/game/finalBlow';
 import { computeDeadline } from '../../src/game/pending';
 import { applyAction } from '../../src/game/reducer';
 import { LocalBotController } from '../../src/match/LocalBotController';
 import { BotGameScreen } from '../../src/screens/BotGameScreen';
 import { BOT, DESKTOP, FakeOnlineController, HUMAN, PASS_BUTTON, PHONE, SEED, T, genesis, mount, windowSize, withPlayer } from '../match/local/fakes';
 
-/**
- * Test setup standing in for the engine's window rules: `next` is the result of
- * the next move, whatever it is (`arrive`); `after` rewrites the result of the
- * first accepted move it matches (return null to let a move through as it is).
- */
-const engine = vi.hoisted(() => ({
-  next: null as GameState | null,
-  after: null as null | ((state: GameState, by: string, action: { t: string }) => GameState | null),
-}));
+/** Test setup: `next` is the result of the next move, whatever it is (`arrive`). */
+const engine = vi.hoisted(() => ({ next: null as GameState | null }));
 
 vi.mock('../../src/game/reducer', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../src/game/reducer')>();
   const applyAction: typeof real.applyAction = (state, actor, raw, ctx) => {
     const staged = engine.next;
-    if (staged) {
-      engine.next = null;
-      return { ok: true, state: staged, events: [] };
-    }
-    const r = real.applyAction(state, actor, raw, ctx);
-    if (!r.ok || !engine.after) return r;
-    const rewritten = engine.after(r.state, actor, raw as { t: string });
-    if (!rewritten) return r;
-    engine.after = null;
-    return { ...r, state: rewritten };
+    if (!staged) return real.applyAction(state, actor, raw, ctx);
+    engine.next = null;
+    return { ok: true, state: staged, events: [] };
   };
   return { ...real, applyAction };
-});
-
-vi.mock('../../src/game/ai', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../src/game/ai')>();
-  return { ...real, chooseFinalBlow: vi.fn(), answerFinalBlow: vi.fn() };
 });
 
 const FINAL_BLOW_LINE = 'You are at 0 WP. Nobody can respond until you pass.';
@@ -124,8 +94,7 @@ interface Sent { by: string; action: GameAction; ok: boolean }
 /**
  * A local game against Willow on `state`. `sent` records every move made through
  * the controller (the screen's, Willow's, and the test's own) with whether it was
- * accepted; `arrive` makes `next` the result of a move (not recorded), the way
- * the engine will produce a window, so setState takes it in.
+ * accepted; `arrive` makes `next` the result of a move (not recorded).
  */
 function openLocal(state: GameState) {
   const lc = new LocalBotController(state, HUMAN, { now: () => Date.now() });
@@ -171,11 +140,6 @@ beforeEach(() => {
   localStorage.clear();
   navs.length = 0;
   engine.next = null;
-  engine.after = null;
-  vi.mocked(chooseFinalBlow).mockReset();
-  vi.mocked(chooseFinalBlow).mockImplementation(() => null);
-  vi.mocked(answerFinalBlow).mockReset();
-  vi.mocked(answerFinalBlow).mockImplementation(() => null);
 });
 
 afterEach(() => {
@@ -185,9 +149,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-// ── U1, U2: the popup, the info line, the action bar ─────────────────────
+// ── The popup, the info line, the action bar ─────────────────────────────
 
-describe('U1: the striker\'s final-blow popup (local)', () => {
+describe('the striker\'s final-blow popup (local)', () => {
   it('drawn for the striker on its window\'s empty stack: the line, "Final blow: harvest N, cast ..." and "Accept defeat"', () => {
     const { el, arrive } = openLocal(localGame(HUMAN));
     arrive(humanWindow());
@@ -218,19 +182,31 @@ describe('U1: the striker\'s final-blow popup (local)', () => {
   // On a window's empty stack only the striker passes (its decline). The other
   // player has no pass to make there, in any step: its Space sends nothing.
   for (const [turn, phase, combatStep] of [
-    [HUMAN, 'play1', 'none'], [BOT, 'play1', 'none'], [HUMAN, 'combat', 'pre-damage'], [BOT, 'combat', 'blocks'],
+    [HUMAN, 'play1', 'none'], [BOT, 'play1', 'none'], [HUMAN, 'combat', 'pre-damage'], [BOT, 'combat', 'blocks'], [HUMAN, 'play2', 'none'],
   ] as const) {
-    it(`the player's Space sends nothing in Willow's window on its empty stack (${turn === HUMAN ? 'the player\'s' : 'Willow\'s'} turn, ${combatStep === 'none' ? phase : combatStep}); Willow then strikes as usual`, async () => {
-      vi.mocked(chooseFinalBlow).mockImplementation((s, uid) => finalBlowPlan(s, uid));
+    it(`Willow's window (${turn === HUMAN ? 'the player\'s' : 'her own'} turn, ${combatStep === 'none' ? phase : combatStep}): the player's Space sends nothing and they have no buttons; she strikes, passes over her blow, and wins once the player passes`, async () => {
       const window: GameState = { ...openWindow(botAtZero(localGame(turn)), BOT), phase, combatStep };
-      const { el, sent, arrive } = openLocal(localGame(turn));
+      const { lc, el, sent, arrive } = openLocal(localGame(turn));
       arrive(window);
+      expect(q(el, '.action-bar')).toBeNull();
+      expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 2s · Willow\'s final blow');
       space();
       await settle();
       expect(sent).toEqual([]);
       expect(q(el, '#notice-toast')).toBeNull();
       await vi.advanceTimersByTimeAsync(1_200);
       expect(sent).toEqual(accepted(BOT, finalBlowPlan(window, BOT)!.actions));
+      await vi.advanceTimersByTimeAsync(1_200);
+      const struck = accepted(BOT, [...finalBlowPlan(window, BOT)!.actions, { t: 'passPriority' }]);
+      expect(sent).toEqual(struck);
+      // The player's clock runs, and nothing else is sent meanwhile.
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(sent).toEqual(struck);
+      click(q(el, PASS_BUTTON));
+      expect([lc.state.winner, lc.state.endReason]).toEqual([BOT, 'finalBlow']);
+      expect(lc.state.log).not.toContain('Combat resolved.');
+      expect(overlays(el)).toEqual(['win-overlay']);
+      expect(q(el, '#win-overlay .modal-title')!.textContent).toContain('DEFEAT');
     });
   }
 
@@ -241,7 +217,7 @@ describe('U1: the striker\'s final-blow popup (local)', () => {
     expect(q(el, '.action-bar')).toBeNull();
   });
 
-  it('"Final blow" plays finalBlowPlan\'s moves in order; then the stack popup shows the line and its Pass, and more blows can be added from the board', async () => {
+  it('"Final blow" plays finalBlowPlan\'s moves in order; then the stack popup shows the line and its Pass, and more blows can be added from the board', () => {
     const { lc, el, sent, arrive } = openLocal(localGame(HUMAN));
     const window = humanWindow();
     arrive(window);
@@ -256,9 +232,7 @@ describe('U1: the striker\'s final-blow popup (local)', () => {
     expect(q(el, '#final-blow-overlay')).toBeNull();
     expect(q(el, '.stack-popup')).not.toBeNull();
 
-    // The striker holds priority over its blow: at once under the plan's rules
-    // (E6), on this branch once Willow has passed over it.
-    await vi.advanceTimersByTimeAsync(1_300);
+    // The striker holds priority over its blow.
     expect(lc.state.priorityPlayer).toBe(HUMAN);
     expect(q(el, '#final-blow-stack-line')!.textContent).toBe(FINAL_BLOW_LINE);
     expect(q(el, PASS_BUTTON)).not.toBeNull();
@@ -281,7 +255,7 @@ describe('U1: the striker\'s final-blow popup (local)', () => {
   });
 
   // Grow's new Ancient (needsNewAncient) in a window: the engine refuses the pick
-  // there (R1) and the window ends the game, so its chooser, which has no Close,
+  // there and the window ends the game, so its chooser, which has no Close,
   // must not cover the striker's Pass or a racing player's hand.
   it('Grow\'s new Ancient, owed by the striker (its last 3 WP paid for Grow), is not drawn: only the popup, then the stack popup\'s line and Pass on top, and Space passes', async () => {
     const { lc, el, sent, arrive } = openLocal(localGame(HUMAN));
@@ -290,9 +264,6 @@ describe('U1: the striker\'s final-blow popup (local)', () => {
     expect(overlays(el)).toEqual(['final-blow-overlay']);
 
     click(q(el, '#final-blow-strike'));
-    // The striker holds priority over its blow: at once under the plan's rules
-    // (E6), on this branch once Willow has passed over it.
-    await vi.advanceTimersByTimeAsync(1_300);
     expect(lc.state.priorityPlayer).toBe(HUMAN);
     expect(overlays(el)).toEqual([]);
     expect(q(el, '#final-blow-stack-line')!.textContent).toBe(FINAL_BLOW_LINE);
@@ -303,7 +274,6 @@ describe('U1: the striker\'s final-blow popup (local)', () => {
   });
 
   it('Grow\'s new Ancient, owed by the other player, is not drawn in Willow\'s window: the player can race Willow\'s blow from the board', async () => {
-    vi.mocked(chooseFinalBlow).mockImplementation((s, uid) => finalBlowPlan(s, uid));
     // Willow at 0 WP with a landscape and an Ignite; the player at 2 WP with an Ignite to race.
     const s = withPlayer(setSide(botAtZero(localGame(HUMAN)), HUMAN, { hand: cards('ignite', 1, 9100) }),
       HUMAN, (ps) => ({ ...ps, needsNewAncient: true }));
@@ -311,8 +281,7 @@ describe('U1: the striker\'s final-blow popup (local)', () => {
     arrive(openWindow(s, BOT));
     expect(overlays(el)).toEqual([]);
 
-    // Willow strikes after its think delay; the player then holds priority over its
-    // blow (at once on this branch; under E6 once the stack loop has passed for Willow).
+    // Willow strikes after her think time and passes; the player then holds priority over her blow.
     await vi.advanceTimersByTimeAsync(2_400);
     expect(lc.state.stack.map((e) => e.cardInstanceId)).toEqual(['c9300']);
     expect(lc.state.priorityPlayer).toBe(HUMAN);
@@ -326,7 +295,7 @@ describe('U1: the striker\'s final-blow popup (local)', () => {
   });
 });
 
-describe('U1, U2 online', () => {
+describe('the popup and the lines online', () => {
   const A = 'alice';
   const B = 'bob';
   const other = (uid: string) => (uid === A ? B : A);
@@ -411,10 +380,8 @@ describe('U1, U2 online', () => {
   }
 
   // Online a window can open at blocks: a defender's spell that resolves there can
-  // take the attacker to zero, and the step stays blocks. The defender's pass at
-  // blocks ends the step, so Space sent one for the defender in the attacker's
-  // window too, which the reducer refused with a toast ("nobody can respond to a
-  // final blow until its striker passes").
+  // take the attacker to zero, and the step stays blocks. Outside a window the
+  // defender's pass at blocks ends the step; in the attacker's window it would be refused.
   for (const striker of [A, B]) {
     for (const attacker of [striker, other(striker)]) {
       it(`at blocks, ${striker === A ? 'player 1' : 'player 2'} strikes as the ${attacker === striker ? 'attacker' : 'defender'}: the other player's Space sends nothing (no refused pass, no toast)`, async () => {
@@ -433,7 +400,7 @@ describe('U1, U2 online', () => {
     const striker = openOnline(s, A);
     click(q(striker.el, '#final-blow-strike'));
     await settle();
-    expect(striker.ctl.state.priorityPlayer).toBe(A); // E6: the striker keeps priority over its blow
+    expect(striker.ctl.state.priorityPlayer).toBe(A); // the striker keeps priority over its blow
     space();
     await settle();
     expect(striker.ctl.acts).toEqual([...finalBlowPlan(s, A)!.actions, { t: 'passPriority' }]);
@@ -461,20 +428,17 @@ describe('U1, U2 online', () => {
   /**
    * The window at blocks (`attacker`'s attack) with `striker`'s blow on the stack:
    * finalBlowPlan's moves (harvest, Ignite the other player) through the reducer, so
-   * the striker holds priority over its blow (E6). `racer`: the other player's hand.
+   * the striker holds priority over its blow. `racer`: the other player's hand.
    */
   function blowAtBlocks(striker: string, attacker: string, racer: CardInstance[] = []): GameState {
     const s = setSide(atBlocks(onlineWindow(striker, attacker)), other(striker), { hand: racer });
     return moved(s, striker, finalBlowPlan(s, striker)!.actions);
   }
 
-  // With blows on a window's stack only the priority holder passes. The defender's
-  // Space sent the pass that ends the blocks step outside a window whoever held
-  // priority, which the reducer refused with a toast: "nobody can respond to a final
-  // blow until its striker passes" while the striker holds priority over its blow
-  // (E6), and "you do not hold priority" for a defending striker that has passed.
+  // With blows on a window's stack only the priority holder passes: Space is no
+  // "Done Blocking" there, whoever defends.
   for (const striker of [A, B]) {
-    it(`at blocks, ${striker === A ? 'player 1' : 'player 2'} strikes as the attacker: the defender's Space sends nothing while the striker holds priority over its blow (E6), no refused pass, no toast; once the striker passes, its Space passes and the window's stack resolves: the striker wins by FINAL BLOW`, async () => {
+    it(`at blocks, ${striker === A ? 'player 1' : 'player 2'} strikes as the attacker: the defender's Space sends nothing while the striker holds priority over its blow, no refused pass, no toast; once the striker passes, its Space passes and the window's stack resolves: the striker wins by FINAL BLOW`, async () => {
       const { ctl, el } = openOnline(blowAtBlocks(striker, striker), other(striker));
       expect([ctl.state.combatStep, ctl.state.stack.length, ctl.state.priorityPlayer]).toEqual(['blocks', 1, striker]);
       space();
@@ -492,7 +456,7 @@ describe('U1, U2 online', () => {
       expect(q(el, '#notice-toast')).toBeNull();
     });
 
-    it(`at blocks, ${striker === A ? 'player 1' : 'player 2'} strikes as the defender: its Space over its blow passes (E6); then, while the attacker holds priority, its Space sends nothing, no refused pass, no toast; the attacker passes: the striker wins by FINAL BLOW`, async () => {
+    it(`at blocks, ${striker === A ? 'player 1' : 'player 2'} strikes as the defender: its Space over its blow passes; then, while the attacker holds priority, its Space sends nothing, no refused pass, no toast; the attacker passes: the striker wins by FINAL BLOW`, async () => {
       const { ctl, el } = openOnline(blowAtBlocks(striker, other(striker)), striker);
       expect([ctl.state.combatStep, ctl.state.stack.length, ctl.state.priorityPlayer]).toEqual(['blocks', 1, striker]);
       space();
@@ -510,11 +474,7 @@ describe('U1, U2 online', () => {
     });
   }
 
-  // With blows on a window's stack the action bar offered the defender Done Blocking
-  // all the same. Its finishBlocks is refused there (R1), with a toast: "nobody can
-  // respond to a final blow until its striker passes" or "answer a final blow only
-  // with an Ignite or Spike at its striker, or pass" for the other player, "you are
-  // below 1 WP: only a final blow" for a defending striker.
+  // With blows on a window's stack nobody can finish blocking, so nobody is offered it.
   for (const striker of [A, B]) {
     for (const attacker of [striker, other(striker)]) {
       const defender = other(attacker);
@@ -583,36 +543,20 @@ describe('U1, U2 online', () => {
   });
 });
 
-// ── U3: the local wait ────────────────────────────────────────────────────
+// ── The local wait ────────────────────────────────────────────────────────
 
-describe('U3: the player\'s local final-blow wait', () => {
+describe('the player\'s local final-blow wait', () => {
   it('30 s on the clock, then the player\'s own timeout is claimed (its default declines); nothing else is sent meanwhile (no advancePhase)', async () => {
     const { el, sent, arrive } = openLocal(localGame(HUMAN));
     arrive(humanWindow());
-    expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 30s · you');
+    expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 30s · your final blow');
     await vi.advanceTimersByTimeAsync(29_999);
     expect(sent).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
     expect(sent).toEqual(accepted(HUMAN, [{ t: 'claimTimeout' }]));
   });
 
-  it('the inactivity timer itself stands down in a window, with no final-blow wait open: no clock of its own, no advancePhase', async () => {
-    // A second line of defence. setState and resumeAfterHalt hand an open window to
-    // its own flows first; in a window only the stack loop's and the blocks driver's
-    // finally call this timer, and there a later check returns too (the window's own
-    // wait is open, or Willow holds priority). No path depends on the guard today,
-    // hence the direct call of the screen's private method, on a screen opened on
-    // the window (nothing has armed the window's wait).
-    const { el, sent } = openLocal(humanWindow());
-    const clock = () => q(el, '#priority-timer')!.textContent;
-    const before = clock();
-    (screen as unknown as { driver: { startPlayerInactivityTimer(): void } }).driver.startPlayerInactivityTimer();
-    expect(clock()).toBe(before);
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(moves(sent, HUMAN).filter((a) => a.t === 'advancePhase')).toEqual([]);
-  });
-
-  it('in the draw step too: the 1 s auto-advance stands down, and the claim comes at 30 s', async () => {
+  it('in the draw step too, where the turn goes on by itself otherwise', async () => {
     const { sent, arrive } = openLocal(localGame(HUMAN));
     arrive({ ...humanWindow(), phase: 'draw' });
     await vi.advanceTimersByTimeAsync(29_999);
@@ -621,14 +565,14 @@ describe('U3: the player\'s local final-blow wait', () => {
     expect(sent).toEqual(accepted(HUMAN, [{ t: 'claimTimeout' }]));
   });
 
-  it('on Willow\'s turn too, where nothing else runs a clock for the player, and Willow\'s turn does not start', async () => {
+  it('on Willow\'s turn too, and her turn does not go on meanwhile', async () => {
     const { sent, arrive } = openLocal(localGame(BOT));
     arrive(humanWindow(BOT));
     await vi.advanceTimersByTimeAsync(30_000);
     expect(sent).toEqual(accepted(HUMAN, [{ t: 'claimTimeout' }]));
   });
 
-  it('a window that opened while the game was paused starts its wait when the game resumes (resumeAfterHalt)', async () => {
+  it('a window that opened while the game was paused has its whole wait when the game resumes', async () => {
     const { el, sent, arrive } = openLocal(localGame(HUMAN));
     click(q(el, '#btn-settings'));
     click(q(el, '#btn-settings-pause'));
@@ -644,198 +588,9 @@ describe('U3: the player\'s local final-blow wait', () => {
   });
 });
 
-// ── W1-W3: Willow's driver ────────────────────────────────────────────────
+// ── A local end ───────────────────────────────────────────────────────────
 
-describe('W1: the driver respects the window', () => {
-  it('a window that opens during Willow\'s turn stops the turn loop there, and its end does not settle the player\'s final-blow wait', async () => {
-    // Willow's play 1: one Ignite to cast at the player (3 WP each). The player
-    // has a landscape and an Ignite for a final blow.
-    let start = setSide(localGame(BOT), BOT, { wp: 3, lands: [], hand: cards('ignite', 1, 9300) });
-    start = setSide(start, HUMAN, { wp: 3, lands: cards('landscape', 1, 9000), hand: cards('ignite', 1, 9100) });
-    const { lc, el, sent, arrive } = openLocal(start);
-    // Stands in for the engine: when Willow's pass resolves its Ignite, the player
-    // has hit zero and their window opens.
-    engine.after = (next, by, action) => (by === BOT && action.t === 'passPriority' && next.stack.length === 0
-      ? openWindow(setSide(next, HUMAN, { wp: 0 }), HUMAN)
-      : null);
-    arrive(start);
-
-    // Willow casts and the stack loop hands the player priority.
-    await vi.advanceTimersByTimeAsync(1_400);
-    expect(moves(sent, BOT)).toEqual([{ t: 'playCard', cardId: 'c9300', target: 'opponent' }]);
-    expect(lc.state.priorityPlayer).toBe(HUMAN);
-    click(q(el, PASS_BUTTON));
-    // Willow passes too; the stack resolves into the player's window.
-    await vi.advanceTimersByTimeAsync(1_200);
-    expect(lc.state.finalBlow).toEqual({ uid: HUMAN, both: false });
-    expect(overlays(el)).toEqual(['final-blow-overlay']);
-    expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 30s · you');
-
-    // The turn went no further (no advancePhase into combat), and did not end:
-    // no turn popup. The player's wait still runs its full 30 s.
-    await vi.advanceTimersByTimeAsync(29_999);
-    expect(moves(sent, BOT)).toEqual([{ t: 'playCard', cardId: 'c9300', target: 'opponent' }, { t: 'passPriority' }]);
-    expect(q(el, '#turn-popup-overlay')).toBeNull();
-    expect(moves(sent, HUMAN)).toEqual([{ t: 'passPriority' }]);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(moves(sent, HUMAN)).toEqual([{ t: 'passPriority' }, { t: 'claimTimeout' }]);
-  });
-
-  it('guard: the stack loop still drives a window\'s stack and passes for Willow over the player\'s blow', async () => {
-    let s = setSide(localGame(HUMAN), HUMAN, { wp: 1, lands: [], hand: cards('ignite', 1, 9100) });
-    s = setSide(s, BOT, { wp: 10, lands: [], hand: [] });
-    s = { ...openWindow(cast(s, HUMAN, 'c9100'), HUMAN), priorityPlayer: BOT };
-    const { sent, arrive } = openLocal(localGame(HUMAN));
-    arrive(s);
-    await vi.advanceTimersByTimeAsync(1_199);
-    expect(sent).toEqual([]);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(sent).toEqual(accepted(BOT, [{ t: 'passPriority' }]));
-  });
-
-  it('the auto-pass scheduled before Willow\'s window opened does not pass in it (a pass there declines)', async () => {
-    vi.mocked(chooseFinalBlow).mockImplementation((s, uid) => finalBlowPlan(s, uid));
-    // The player's turn; Willow holds priority on an empty stack (after an Ancient's use, say).
-    const start: GameState = { ...setSide(botAtZero(localGame(HUMAN)), BOT, { wp: 5 }), priorityPlayer: BOT };
-    const window = openWindow(setSide(start, BOT, { wp: 0 }), BOT);
-    const { el, sent, arrive } = openLocal(start);
-    arrive(start); // the auto-pass is due 1.5 s later
-    await vi.advanceTimersByTimeAsync(500);
-    arrive(window); // Willow's strike driver is due 1.2 s later
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(sent).toEqual([]);
-    expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 1s · Willow'); // the strike's clock, left alone
-    await vi.advanceTimersByTimeAsync(200);
-    expect(sent).toEqual(accepted(BOT, finalBlowPlan(window, BOT)!.actions));
-  });
-
-  it('the watchdog never passes in Willow\'s window: with nothing driving Willow, it restarts the strike driver', async () => {
-    vi.mocked(chooseFinalBlow).mockImplementation((s, uid) => finalBlowPlan(s, uid));
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const window = openWindow(botAtZero(localGame(HUMAN)), BOT);
-    const { sent } = openLocal(window); // opened on the window: nothing has armed Willow's part
-    await vi.advanceTimersByTimeAsync(3_000 + 1_200);
-    expect(sent).toEqual(accepted(BOT, finalBlowPlan(window, BOT)!.actions));
-    expect(warn).toHaveBeenCalledWith('[SanityCheck] Final-blow window with nothing driving Willow — restarting its flow');
-    warn.mockRestore();
-  });
-});
-
-describe('W2: Willow at zero', () => {
-  it('after its think delay Willow plays chooseFinalBlow\'s plan whole, and the stack loop takes over and passes for it', async () => {
-    vi.mocked(chooseFinalBlow).mockImplementation((s, uid) => finalBlowPlan(s, uid));
-    const window = openWindow(botAtZero(localGame(BOT)), BOT);
-    const plan = finalBlowPlan(window, BOT)!;
-    expect(plan.actions).toEqual([
-      { t: 'sacrificeLandscape', cardId: 'c9200' },
-      { t: 'playCard', cardId: 'c9300', target: 'opponent' },
-    ]);
-    const { lc, el, sent, arrive } = openLocal(localGame(BOT));
-    arrive(window);
-    expect(q(el, '#final-blow-info')!.textContent).toBe('Willow is at 0 WP: final blow?');
-    await vi.advanceTimersByTimeAsync(1_199);
-    expect(sent).toEqual([]);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(sent).toEqual(accepted(BOT, plan.actions));
-    expect(vi.mocked(chooseFinalBlow)).toHaveBeenCalledTimes(1);
-    expect(q(el, '.stack-popup')).not.toBeNull();
-
-    // The stack loop passes for Willow over its own blow (on this branch once the
-    // player has passed back; under E6 Willow keeps priority and passes at once).
-    if (lc.state.priorityPlayer === HUMAN) click(q(el, PASS_BUTTON));
-    await vi.advanceTimersByTimeAsync(1_200);
-    expect(moves(sent, BOT).slice(plan.actions.length)).toEqual([{ t: 'passPriority' }]);
-    expect(vi.mocked(chooseFinalBlow)).toHaveBeenCalledTimes(1);
-  });
-
-  it('its strike clock stays on show when its window opens from the stack loop (the player\'s closing pass resolves the stack)', async () => {
-    vi.mocked(chooseFinalBlow).mockImplementation((s, uid) => finalBlowPlan(s, uid));
-    // The player's Ignite at Willow on the stack, Willow to answer (5 WP: the Ignite leaves 3).
-    let s = setSide(localGame(HUMAN), HUMAN, { wp: 3, lands: [], hand: cards('ignite', 1, 9100) });
-    s = setSide(s, BOT, { wp: 5, lands: cards('landscape', 1, 9200), hand: cards('ignite', 1, 9300) });
-    const start: GameState = { ...cast(s, HUMAN, 'c9100'), priorityPlayer: BOT };
-    const { lc, el, sent, arrive } = openLocal(localGame(HUMAN));
-    // Stands in for the engine: the player's closing pass resolves the Ignite, Willow
-    // has hit zero and its window opens.
-    engine.after = (next, by, action) => (by === HUMAN && action.t === 'passPriority' && next.stack.length === 0
-      ? openWindow(setSide(next, BOT, { wp: 0 }), BOT)
-      : null);
-    arrive(start);
-
-    await vi.advanceTimersByTimeAsync(1_200); // Willow passes over the Ignite
-    expect(lc.state.priorityPlayer).toBe(HUMAN);
-    click(q(el, PASS_BUTTON));
-    await settle(); // the stack loop resolves the stack into Willow's window and ends
-    expect(lc.state.finalBlow).toEqual({ uid: BOT, both: false });
-    expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 2s · Willow');
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 1s · Willow');
-    await vi.advanceTimersByTimeAsync(200);
-    expect(moves(sent, BOT)).toEqual([
-      { t: 'passPriority' },
-      { t: 'sacrificeLandscape', cardId: 'c9200' },
-      { t: 'playCard', cardId: 'c9300', target: 'opponent' },
-    ]);
-  });
-
-  it('no plan: after its think delay Willow passes, which declines (and its turn does not run)', async () => {
-    const { sent, arrive } = openLocal(localGame(BOT));
-    arrive(openWindow(botAtZero(localGame(BOT)), BOT));
-    await vi.advanceTimersByTimeAsync(1_199);
-    expect(sent).toEqual([]);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(sent).toEqual(accepted(BOT, [{ t: 'passPriority' }]));
-  });
-
-  it('over the player\'s answer in its own window, Willow asks chooseFinalBlow again and plays its plan, so its card is last', async () => {
-    vi.mocked(chooseFinalBlow).mockImplementation((s, uid) => finalBlowPlan(s, uid));
-    // Willow's Ignite at the player, then the player's answer on top.
-    let s = setSide(localGame(HUMAN), BOT, { wp: 1, lands: cards('landscape', 1, 9200), hand: cards('ignite', 2, 9300) });
-    s = setSide(s, HUMAN, { wp: 3, lands: [], hand: cards('ignite', 1, 9100) });
-    s = cast(cast(s, BOT, 'c9300'), HUMAN, 'c9100');
-    const window = { ...openWindow(s, BOT), priorityPlayer: BOT };
-    const plan = finalBlowPlan(window, BOT)!;
-    expect(plan.actions).toEqual([
-      { t: 'sacrificeLandscape', cardId: 'c9200' },
-      { t: 'playCard', cardId: 'c9301', target: 'opponent' },
-    ]);
-    const { sent, arrive } = openLocal(localGame(HUMAN));
-    arrive(window);
-    await vi.advanceTimersByTimeAsync(1_200);
-    expect(sent).toEqual(accepted(BOT, plan.actions));
-    expect(vi.mocked(chooseFinalBlow)).toHaveBeenCalledWith(expect.objectContaining({ finalBlow: { uid: BOT, both: false } }), BOT);
-  });
-});
-
-describe('W3: Willow facing the player\'s final blow', () => {
-  /** The player's window: their Ignite at Willow on the stack, Willow holding priority over it. */
-  function overPlayersBlow(bot: { wp: number; lands?: CardInstance[]; hand: CardInstance[] }): GameState {
-    let s = setSide(localGame(HUMAN), HUMAN, { wp: 1, lands: [], hand: cards('ignite', 1, 9100) });
-    s = setSide(s, BOT, { wp: bot.wp, lands: bot.lands ?? [], hand: bot.hand });
-    return { ...openWindow(cast(s, HUMAN, 'c9100'), HUMAN), priorityPlayer: BOT };
-  }
-
-  it('botTryRespond asks answerFinalBlow before any Cancel, and plays the answer\'s moves', async () => {
-    vi.mocked(answerFinalBlow).mockImplementation((s, uid) => cheapestBlows(s, uid, { needed: 0, harvestOnlyBelow1: true, maxCasts: 1 }));
-    const window = overPlayersBlow({ wp: 2, hand: [...cards('ignite', 1, 9300), ...cards('cancel', 1, 9310)] });
-    const { sent, arrive } = openLocal(localGame(HUMAN));
-    arrive(window);
-    await vi.advanceTimersByTimeAsync(1_200);
-    expect(vi.mocked(answerFinalBlow)).toHaveBeenCalledWith(window, BOT);
-    expect(sent).toEqual(accepted(BOT, [{ t: 'playCard', cardId: 'c9300', target: 'opponent' }]));
-  });
-
-  it('no answer: Willow passes, even holding a Cancel it could pay for (Cancel is no answer to a final blow)', async () => {
-    const { sent, arrive } = openLocal(localGame(HUMAN));
-    arrive(overPlayersBlow({ wp: 3, hand: cards('cancel', 1, 9310) }));
-    await vi.advanceTimersByTimeAsync(1_200);
-    expect(sent).toEqual(accepted(BOT, [{ t: 'passPriority' }]));
-  });
-});
-
-// ── U4: a local end ───────────────────────────────────────────────────────
-
-describe('U4: nothing is drawn over a local result', () => {
+describe('nothing is drawn over a local result', () => {
   /** Every layer drawn after the result's overlay: how it comes up, and where it shows. */
   const LAYERS: Array<{ name: string; state?: (s: GameState) => GameState; open?: (el: HTMLElement) => void; sel: string; size?: typeof PHONE }> = [
     { name: 'the graveyard', open: (el) => click(q(el, '#btn-my-yard')), sel: '#graveyard-overlay' },
@@ -889,25 +644,9 @@ describe('U4: nothing is drawn over a local result', () => {
       expect(navs).toEqual(['lobby']);
     });
   }
-
-  it('guard: the end of a game does not cancel Willow\'s delay() timers, so its turn loop still runs to its end', async () => {
-    windowSize(PHONE); // its board says "Willow is thinking" under the result too
-    const start = setSide(localGame(BOT), BOT, { hand: [] });
-    const { lc, el, arrive } = openLocal(start);
-    arrive(start); // Willow's turn loop starts 600 ms later
-    await vi.advanceTimersByTimeAsync(700); // ... and waits on its first delay()
-    expect(q(el, '.bot-thinking')).not.toBeNull();
-    lc.actNow({ t: 'concede' });
-    expect(lc.state.winner).toBe(BOT);
-    expect(q(el, '.bot-thinking')).not.toBeNull(); // the loop is still in its delay()
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect(q(el, '.bot-thinking')).toBeNull();
-  });
 });
 
-// ── U5, U6 ────────────────────────────────────────────────────────────────
-
-describe('U5: the fifth Field of Imagination use needs at least 1 WP', () => {
+describe('the fifth Field of Imagination use needs at least 1 WP', () => {
   /** The player's play 1 with Field of Imagination, used `uses` times, at `wp` WP. */
   const imagination = (uses: number, wp: number): GameState =>
     ({ ...setSide(localGame(HUMAN, 'field_of_imagination'), HUMAN, { wp }), p1FieldOfImaginationSacCount: uses });
@@ -934,7 +673,7 @@ describe('U5: the fifth Field of Imagination use needs at least 1 WP', () => {
   });
 });
 
-describe('U6: the Rituals menu', () => {
+describe('the Rituals menu', () => {
   it('states the FINAL BLOW rule', () => {
     const { el } = openLocal(localGame(HUMAN));
     click(q(el, '#btn-rituals'));
@@ -946,21 +685,10 @@ describe('U6: the Rituals menu', () => {
 
 // ── With the real engine and Willow ───────────────────────────────────────
 //
-// zw-engine and zw-willow are merged, so these games use no stand-ins:
-// `engine.next` and `engine.after` stay null (every move goes through the real
-// reducer) and chooseFinalBlow and answerFinalBlow are Willow's real decisions.
-// The engine opens every window. Each game starts before anyone is at zero,
-// except 'opened at pre-damage on its own turn' under 'Willow at zero': as test
-// setup, Willow starts that game at 0 WP on its own turn, and the engine opens
-// its window when the player's Ignite hits it.
+// The engine opens every window of the player's. Willow saves herself from zero where she can, so
+// hers are set up by hand, and what follows is real.
 
 describe('with the real engine and Willow', () => {
-  beforeEach(async () => {
-    const real = await vi.importActual<typeof import('../../src/game/ai')>('../../src/game/ai');
-    vi.mocked(chooseFinalBlow).mockImplementation(real.chooseFinalBlow);
-    vi.mocked(answerFinalBlow).mockImplementation(real.answerFinalBlow);
-  });
-
   /** The player casts its hand card `cardId` at Willow from the board: the card, then the target picker. */
   const castAtWillow = (el: HTMLElement, cardId: string) => {
     click(q(el, `#hand-cards .hand-card[data-id="${cardId}"]`));
@@ -971,13 +699,6 @@ describe('with the real engine and Willow', () => {
   const result = (s: GameState) => [s.winner, s.endReason];
   /** Test setup: `uid`'s deck. */
   const withDeck = (s: GameState, uid: string, deck: CardInstance[]) => withPlayer(s, uid, (ps) => ({ ...ps, deck }));
-  /** What Willow records for its learning from here on (W5: nothing of its final-blow decisions). */
-  function willowRecords() {
-    const spy = vi.spyOn(WillowAI.prototype, 'recordBotAction');
-    onTestFinished(() => spy.mockRestore());
-    return spy;
-  }
-
   /** Run the clock in 100 ms steps until `done()` holds, for at most `ms`. */
   async function until(done: () => boolean, ms: number, what: string): Promise<void> {
     for (let t = 0; t < ms && !done(); t += 100) await vi.advanceTimersByTimeAsync(100);
@@ -1025,43 +746,6 @@ describe('with the real engine and Willow', () => {
     await vi.advanceTimersByTimeAsync(1_200); // Willow passes over its own Ignite: it resolves
   }
 
-  /**
-   * The player's play 1, nobody at zero yet: the player at 3 WP with one Ignite
-   * (c9100) and no landscapes; Willow at 2 WP with one landscape (c9200) and
-   * `botHand`. The player's Ignite takes Willow to 0: Willow hits zero.
-   */
-  function willowToZero(botHand: CardInstance[]): GameState {
-    const s = setSide(localGame(HUMAN), HUMAN, { wp: 3, lands: [], hand: cards('ignite', 1, 9100) });
-    return setSide(s, BOT, { wp: 2, lands: cards('landscape', 1, 9200), hand: botHand });
-  }
-
-  /**
-   * The player's play 1: the player at `wp` WP with a Merfolk (c9400, power 2) and
-   * `hand`; Willow at 2 WP with one landscape (c9200), one Ignite (c9300), no
-   * beings and an empty deck.
-   */
-  function merfolkAttackNext(wp: number, hand: CardInstance[]): GameState {
-    const s = setSide(localGame(HUMAN), HUMAN, { wp, lands: cards('merfolk', 1, 9400), hand });
-    return withDeck(setSide(s, BOT, { wp: 2, lands: cards('landscape', 1, 9200), hand: cards('ignite', 1, 9300) }), BOT, []);
-  }
-
-  /** From the board: on to combat, the Merfolk attacks; Willow has no beings, so blocks are skipped and the player holds priority at pre-damage. */
-  function attackWithMerfolk(lc: LocalBotController, el: HTMLElement): void {
-    click(q(el, '#btn-next-phase')); // play 1 → combat
-    click(q(el, '#btn-next-phase')); // → pre-combat
-    click(q(el, '#btn-next-phase')); // → attackers
-    click(q(el, '#my-being-zone .card[data-id="c9400"]'));
-    click(q(el, '#btn-done-attackers')); // → pre-damage
-    expect([lc.state.combatStep, lc.state.priorityPlayer]).toEqual(['pre-damage', HUMAN]);
-  }
-
-  /** The player's moves of attackWithMerfolk, as sent. */
-  const MERFOLK_ATTACK: GameAction[] = [
-    { t: 'advancePhase' }, { t: 'advancePhase' }, { t: 'advancePhase' },
-    { t: 'declareAttackers', cardIds: ['c9400'], on: true },
-    { t: 'advancePhase' },
-  ];
-
   describe('the player\'s window on its own turn', () => {
     it('the popup and its 30 s wait, and no advancePhase meanwhile; the wait runs out: the decline ends the game, Willow wins by life', async () => {
       const { lc, el, sent } = openLocal(lastWpIgnite());
@@ -1071,7 +755,7 @@ describe('with the real engine and Willow', () => {
       expect(overlays(el)).toEqual(['final-blow-overlay']);
       expect(q(el, '#final-blow-strike')!.textContent).toBe('Final blow: harvest 1, cast Ignite');
       expect(q(el, '.action-bar')).toBeNull();
-      expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 30s · you');
+      expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 30s · your final blow');
 
       const before = sent.length;
       await vi.advanceTimersByTimeAsync(29_999);
@@ -1104,14 +788,13 @@ describe('with the real engine and Willow', () => {
     it('strike and pass; Willow has no answer and passes; the window\'s stack resolves: the player wins by FINAL BLOW, no stall', async () => {
       const { lc, el, sent } = openLocal(lastWpIgnite());
       await castIntoOwnWindow(el);
-      const records = willowRecords();
       click(q(el, '#final-blow-strike'));
       await settle();
       expect(moves(sent, HUMAN).slice(-2)).toEqual([
         { t: 'sacrificeLandscape', cardId: 'c9000' },
         { t: 'playCard', cardId: 'c9101', target: 'opponent' },
       ]);
-      // E6: the striker keeps priority over its blow.
+      // The striker keeps priority over its blow.
       expect(lc.state.priorityPlayer).toBe(HUMAN);
       expect(overlays(el)).toEqual([]);
       expect(q(el, '#final-blow-stack-line')!.textContent).toBe(FINAL_BLOW_LINE);
@@ -1121,7 +804,6 @@ describe('with the real engine and Willow', () => {
       expect(lc.state.priorityPlayer).toBe(BOT);
       await vi.advanceTimersByTimeAsync(1_200); // Willow: no answer, so it passes, and the stack resolves
       expect(moves(sent, BOT)).toEqual([{ t: 'passPriority' }, { t: 'passPriority' }]);
-      expect(records).not.toHaveBeenCalled(); // no respond_pass recorded in the window (W5)
       expect(result(lc.state)).toEqual([HUMAN, 'finalBlow']);
       expect(lastLog(lc.state)).toBe('⚡ FINAL BLOW: guest_1 put the last card on the stack and wins!');
       expect(overlays(el)).toEqual(['win-overlay']);
@@ -1132,8 +814,7 @@ describe('with the real engine and Willow', () => {
     it('strike and pass; Willow answers with its Ignite, priority comes back, the player passes: Willow put the last card and wins by FINAL BLOW', async () => {
       const { lc, el, sent } = openLocal(lastWpIgnite(cards('ignite', 1, 9300)));
       await castIntoOwnWindow(el);
-      expect(moves(sent, BOT)).toEqual([{ t: 'passPriority' }]); // no answer before the window: Willow answers only with Cancel
-      const records = willowRecords();
+      expect(moves(sent, BOT)).toEqual([{ t: 'passPriority' }]); // no answer before the window: the player is at 0 already
       click(q(el, '#final-blow-strike'));
       await settle();
       space();
@@ -1146,7 +827,6 @@ describe('with the real engine and Willow', () => {
       space();
       await vi.advanceTimersByTimeAsync(1_200); // Willow passes over its own answer: the stack resolves
       expect(moves(sent, BOT).slice(1)).toEqual([{ t: 'playCard', cardId: 'c9300', target: 'opponent' }, { t: 'passPriority' }]);
-      expect(records).not.toHaveBeenCalled(); // the answer is a fixed rule, not recorded (W5)
       expect(result(lc.state)).toEqual([BOT, 'finalBlow']);
       expect(lastLog(lc.state)).toBe('⚡ FINAL BLOW: bot_opponent put the last card on the stack and wins!');
       expect(overlays(el)).toEqual(['win-overlay']);
@@ -1239,7 +919,7 @@ describe('with the real engine and Willow', () => {
       expect(lc.state.p1State.willPower).toBe(0);
       expect(lc.state.finalBlow).toEqual({ uid: HUMAN, both: false });
       expect(overlays(el)).toEqual(['final-blow-overlay']);
-      expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 30s · you');
+      expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 30s · your final blow');
 
       click(q(el, '#final-blow-strike'));
       await settle();
@@ -1286,17 +966,17 @@ describe('with the real engine and Willow', () => {
       expect(lc.state.finalBlow).toEqual({ uid: HUMAN, both: false });
       expect([lc.state.currentTurn, lc.state.phase]).toEqual([BOT, 'play1']);
       expect(overlays(el)).toEqual(['final-blow-overlay']);
-      expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 30s · you');
+      expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 30s · your final blow');
 
       // The turn went no further (no advancePhase into combat) and did not end (no
       // turn popup); the player's wait runs on.
       const botMoves = moves(sent, BOT).length;
-      await vi.advanceTimersByTimeAsync(29_000);
+      await vi.advanceTimersByTimeAsync(29_250);
       expect(moves(sent, BOT).length).toBe(botMoves);
       expect([lc.state.currentTurn, lc.state.phase]).toEqual([BOT, 'play1']);
       expect(q(el, '#turn-popup-overlay')).toBeNull();
       expect(overlays(el)).toEqual(['final-blow-overlay']);
-      expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 1s · you');
+      expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 1s · your final blow');
 
       click(q(el, '#final-blow-strike'));
       await settle();
@@ -1377,12 +1057,12 @@ describe('with the real engine and Willow', () => {
         && !q(el, '#turn-popup-overlay'), 10_000, 'the player\'s pass before damage');
       expect(lc.state.p2State.attackers).toEqual(['c9400']);
       click(q(el, '#btn-pass-priority'));
-      await settle();
+      await vi.advanceTimersByTimeAsync(400); // she chooses how the damage counts
       expect(lc.state.p1State.willPower).toBe(0);
       expect(lc.state.finalBlow).toEqual({ uid: HUMAN, both: false });
       expect([lc.state.currentTurn, lc.state.phase, lc.state.combatStep]).toEqual([BOT, 'play2', 'none']);
       expect(overlays(el)).toEqual(['final-blow-overlay']);
-      expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 30s · you');
+      expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 30s · your final blow');
 
       const botMoves = moves(sent, BOT).length;
       await vi.advanceTimersByTimeAsync(29_000);
@@ -1438,72 +1118,42 @@ describe('with the real engine and Willow', () => {
   });
 
   describe('Willow at zero', () => {
-    it('strikes when it has a lethal blow: after its think delay it harvests and Ignites the player, keeps priority and passes; the player passes: Willow wins by FINAL BLOW', async () => {
-      const { lc, el, sent } = openLocal(willowToZero(cards('ignite', 1, 9300)));
-      castAtWillow(el, 'c9100');
-      await vi.advanceTimersByTimeAsync(1_200); // Willow passes over the Ignite
-      click(q(el, PASS_BUTTON)); // it resolves: Willow 2 → 0
-      await settle();
-      expect(lc.state.finalBlow).toEqual({ uid: BOT, both: false });
-      expect(lastLog(lc.state)).toBe('⚡ bot_opponent is at 0 WP and may strike a final blow.');
-      expect(overlays(el)).toEqual([]);
-      expect(q(el, '#final-blow-info')!.textContent).toBe('Willow is at 0 WP: final blow?');
-      expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 2s · Willow');
-      const records = willowRecords();
+    for (const both of [false, true]) {
+      it(`the player${both ? ', at 0 too,' : ''} races her blow with an Ignite from the board: she adds another, so her card is last again, and wins`, async () => {
+        let s = setSide(localGame(HUMAN), BOT, { wp: 0, lands: cards('landscape', 2, 9200), hand: cards('ignite', 2, 9300) });
+        s = setSide(s, HUMAN, { wp: both ? 0 : 2, lands: cards('landscape', 1, 9000), hand: cards('ignite', 1, 9101) });
+        const { lc, el, sent } = openLocal({ ...openWindow(s, BOT), finalBlow: { uid: BOT, both } });
+        await vi.advanceTimersByTimeAsync(2_400); // She strikes, then passes over her blow.
+        expect(moves(sent, BOT)).toEqual([
+          { t: 'sacrificeLandscape', cardId: 'c9200' },
+          { t: 'playCard', cardId: 'c9300', target: 'opponent' },
+          { t: 'passPriority' },
+        ]);
 
-      await vi.advanceTimersByTimeAsync(1_200); // Willow strikes
-      expect(moves(sent, BOT).slice(1)).toEqual([
-        { t: 'sacrificeLandscape', cardId: 'c9200' },
-        { t: 'playCard', cardId: 'c9300', target: 'opponent' },
-      ]);
-      await vi.advanceTimersByTimeAsync(1_200); // Willow keeps priority (E6) and passes over its blow
-      expect(moves(sent, BOT).slice(3)).toEqual([{ t: 'passPriority' }]);
-      expect(lc.state.priorityPlayer).toBe(HUMAN);
-      click(q(el, PASS_BUTTON));
-      await settle();
-      expect(records).not.toHaveBeenCalled(); // the strike is a fixed rule, not recorded (W5)
-      expect(result(lc.state)).toEqual([BOT, 'finalBlow']);
-      expect(lastLog(lc.state)).toBe('⚡ FINAL BLOW: bot_opponent put the last card on the stack and wins!');
-      expect(overlays(el)).toEqual(['win-overlay']);
-      expect(q(el, '#win-overlay .modal-title')!.textContent).toContain('DEFEAT');
-      expect(refused(sent)).toEqual([]);
-    });
+        if (both) rightClick(q(el, '#my-landscapes .card[data-id="c9000"]')); // 0 → 1 WP, to pay with
+        castAtWillow(el, 'c9101');
+        await settle();
+        expect(lc.state.stack.map((e) => e.cardInstanceId)).toEqual(['c9300', 'c9101']);
+        expect(lc.state.priorityPlayer).toBe(BOT); // The striker's again.
+        await vi.advanceTimersByTimeAsync(2_400);
+        expect(moves(sent, BOT).slice(3)).toEqual([
+          { t: 'sacrificeLandscape', cardId: 'c9201' },
+          { t: 'playCard', cardId: 'c9301', target: 'opponent' },
+          { t: 'passPriority' },
+        ]);
+        click(q(el, PASS_BUTTON));
+        await settle();
+        expect(result(lc.state)).toEqual([BOT, 'finalBlow']);
+        expect(lastLog(lc.state)).toBe('⚡ FINAL BLOW: bot_opponent put the last card on the stack and wins!');
+        expect(overlays(el)).toEqual(['win-overlay']);
+        expect(refused(sent)).toEqual([]);
+      });
+    }
 
-    it('on its own turn: the player answers its Ignite with one that takes Willow to 0; its turn stops there, and it strikes with its second Ignite and wins', async () => {
-      // Willow at 3 WP with a landscape, two Ignites and an empty deck; the player at 3 WP with one Ignite.
-      let s = setSide(localGame(HUMAN), HUMAN, { wp: 3, lands: [], hand: cards('ignite', 1, 9100) });
-      s = withDeck(setSide(s, BOT, { wp: 3, lands: cards('landscape', 1, 9200), hand: cards('ignite', 2, 9300) }), BOT, []);
-      const { lc, el, sent } = openLocal(s);
-      click(q(el, '#btn-end-turn'));
-      await until(() => lc.state.currentTurn === BOT && lc.state.stack.length > 0 && !!q(el, PASS_BUTTON)
-        && !q(el, '#turn-popup-overlay'), 10_000, 'Willow\'s Ignite on the stack, the player to answer');
-      castAtWillow(el, 'c9100');
-      await vi.advanceTimersByTimeAsync(1_200); // Willow passes over the answer
-      click(q(el, PASS_BUTTON)); // it resolves first: Willow 2 → 0, and its own Ignite goes to the yard
-      await settle();
-      expect([lc.state.p1State.willPower, lc.state.p2State.willPower]).toEqual([2, 0]);
-      expect(lc.state.finalBlow).toEqual({ uid: BOT, both: false });
-      expect([lc.state.currentTurn, lc.state.phase]).toEqual([BOT, 'play1']);
-      expect(q(el, '#final-blow-info')!.textContent).toBe('Willow is at 0 WP: final blow?');
-      const before = moves(sent, BOT).length;
-
-      await vi.advanceTimersByTimeAsync(1_200); // its strike: the turn's spell loop did not cast the second Ignite
-      expect(moves(sent, BOT).slice(before)).toEqual([
-        { t: 'sacrificeLandscape', cardId: 'c9200' },
-        { t: 'playCard', cardId: 'c9301', target: 'opponent' },
-      ]);
-      await vi.advanceTimersByTimeAsync(1_200); // Willow passes over its blow
-      expect(lc.state.priorityPlayer).toBe(HUMAN);
-      click(q(el, PASS_BUTTON));
-      await settle();
-      expect(result(lc.state)).toEqual([BOT, 'finalBlow']);
-      expect([lc.state.currentTurn, lc.state.phase]).toEqual([BOT, 'play1']);
-      expect(overlays(el)).toEqual(['win-overlay']);
-      expect(refused(sent)).toEqual([]);
-    });
-
-    it('guard: with no lethal blow (no Ignite), no window opens and the game ends at once: the player wins by life', async () => {
-      const { lc, el, sent } = openLocal(willowToZero([]));
+    it('with no lethal blow (no Ignite) no window opens, and the game ends at once: the player wins by life', async () => {
+      const s = setSide(localGame(HUMAN), HUMAN, { wp: 3, lands: [], hand: cards('ignite', 1, 9100) });
+      // Without her Misty Isle she can't save herself.
+      const { lc, el, sent } = openLocal(withPlayer(setSide(s, BOT, { wp: 2, lands: [], hand: [] }), BOT, (ps) => ({ ...ps, ancient: null })));
       castAtWillow(el, 'c9100');
       await vi.advanceTimersByTimeAsync(1_200);
       click(q(el, PASS_BUTTON));
@@ -1516,215 +1166,27 @@ describe('with the real engine and Willow', () => {
       expect(refused(sent)).toEqual([]);
     });
 
-    it('the player races Willow\'s blow with an Ignite: priority goes back to Willow, which adds another blow so that its card is last again, and wins by FINAL BLOW', async () => {
-      // The player at 3 WP with two Ignites; Willow at 2 WP with two landscapes and two Ignites.
-      let s = setSide(localGame(HUMAN), HUMAN, { wp: 3, lands: [], hand: cards('ignite', 2, 9100) });
-      s = setSide(s, BOT, { wp: 2, lands: cards('landscape', 2, 9200), hand: cards('ignite', 2, 9300) });
-      const { lc, el, sent } = openLocal(s);
-      castAtWillow(el, 'c9100');
-      await vi.advanceTimersByTimeAsync(1_200);
-      click(q(el, PASS_BUTTON)); // Willow 2 → 0: its window
-      await settle();
-      expect(lc.state.finalBlow).toEqual({ uid: BOT, both: false });
-      const records = willowRecords();
-      await vi.advanceTimersByTimeAsync(2_400); // Willow strikes, then passes over its blow
-      expect(moves(sent, BOT).slice(1)).toEqual([
-        { t: 'sacrificeLandscape', cardId: 'c9200' },
-        { t: 'playCard', cardId: 'c9300', target: 'opponent' },
-        { t: 'passPriority' },
-      ]);
-
-      // The race: the player's Ignite at Willow; priority goes back to the striker (E6).
-      castAtWillow(el, 'c9101');
-      await settle();
-      expect(lc.state.priorityPlayer).toBe(BOT);
-      await vi.advanceTimersByTimeAsync(1_200); // Willow adds another blow
-      expect(moves(sent, BOT).slice(4)).toEqual([
-        { t: 'sacrificeLandscape', cardId: 'c9201' },
-        { t: 'playCard', cardId: 'c9301', target: 'opponent' },
-      ]);
-      await vi.advanceTimersByTimeAsync(1_200); // and passes over it
-      expect(lc.state.priorityPlayer).toBe(HUMAN);
-      click(q(el, PASS_BUTTON));
-      await settle();
-      expect(records).not.toHaveBeenCalled(); // the added blow is a fixed rule, not recorded (W5 for W2)
-      expect(result(lc.state)).toEqual([BOT, 'finalBlow']);
-      expect(lastLog(lc.state)).toBe('⚡ FINAL BLOW: bot_opponent put the last card on the stack and wins!');
-      expect(overlays(el)).toEqual(['win-overlay']);
-      expect(refused(sent)).toEqual([]);
-    });
-
-    it('both below 1 at once, Willow\'s window (the player put the last card): Willow strikes; the player, below 1 too, races with a harvest and an Ignite from the board; Willow adds another blow, so its card is last and wins', async () => {
-      // The player at 1 WP with one landscape and two Ignites; Willow at 2 WP with two landscapes, two Ignites and an empty deck.
-      let s = setSide(localGame(HUMAN), HUMAN, { wp: 1, lands: cards('landscape', 1, 9000), hand: cards('ignite', 2, 9100) });
-      s = withDeck(setSide(s, BOT, { wp: 2, lands: cards('landscape', 2, 9200), hand: cards('ignite', 2, 9300) }), BOT, []);
-      const { lc, el, sent } = openLocal(s);
-      castAtWillow(el, 'c9100'); // the player's last WP
-      await vi.advanceTimersByTimeAsync(1_200); // Willow passes over it
-      click(q(el, PASS_BUTTON)); // it resolves: Willow 2 → 0, the player already at 0
-      await settle();
-      expect([lc.state.p1State.willPower, lc.state.p2State.willPower]).toEqual([0, 0]);
-      expect(lc.state.finalBlow).toEqual({ uid: BOT, both: true });
-      expect(overlays(el)).toEqual([]);
-      await vi.advanceTimersByTimeAsync(2_400); // Willow strikes, then passes over its blow
-      expect(moves(sent, BOT).slice(1)).toEqual([
-        { t: 'sacrificeLandscape', cardId: 'c9200' },
-        { t: 'playCard', cardId: 'c9300', target: 'opponent' },
-        { t: 'passPriority' },
-      ]);
-      expect(lc.state.priorityPlayer).toBe(HUMAN);
-
-      // The race from the board: below 1, the player harvests (0 → 1), then Ignites Willow.
-      rightClick(q(el, '#my-landscapes .card[data-id="c9000"]'));
-      expect(lc.state.p1State.willPower).toBe(1);
-      castAtWillow(el, 'c9101');
-      await settle();
-      expect(lc.state.stack.map((e) => e.cardInstanceId)).toEqual(['c9300', 'c9101']);
-      expect(lc.state.priorityPlayer).toBe(BOT);
-      await vi.advanceTimersByTimeAsync(2_400); // Willow adds another blow, then passes over it
-      expect(moves(sent, BOT).slice(4)).toEqual([
-        { t: 'sacrificeLandscape', cardId: 'c9201' },
-        { t: 'playCard', cardId: 'c9301', target: 'opponent' },
-        { t: 'passPriority' },
-      ]);
-      expect(lc.state.priorityPlayer).toBe(HUMAN);
-      click(q(el, PASS_BUTTON));
-      await settle();
-      expect(result(lc.state)).toEqual([BOT, 'finalBlow']);
-      expect(lastLog(lc.state)).toBe('⚡ FINAL BLOW: bot_opponent put the last card on the stack and wins!');
-      expect(overlays(el)).toEqual(['win-overlay']);
-      expect(refused(sent)).toEqual([]);
-    });
-
-    it('opened by the player\'s attack (its damage choice, then play 2): no action bar, and nothing from the player\'s clocks while Willow strikes and passes; the player passes: Willow wins by FINAL BLOW', async () => {
-      const { lc, el, sent } = openLocal(merfolkAttackNext(2, []));
-      attackWithMerfolk(lc, el);
-      click(q(el, '#btn-pass-priority'));
-      await vi.advanceTimersByTimeAsync(1_500); // Willow's auto-pass at pre-damage: the damage choice opens
-      expect(lc.state.pendingDamageChoice).toBe(true);
-      click(q(el, '#btn-damage-additive')); // the Merfolk's 2: Willow 2 → 0
-      await settle();
-      expect(lc.state.finalBlow).toEqual({ uid: BOT, both: false });
-      expect([lc.state.phase, lc.state.combatStep]).toEqual(['play2', 'none']);
-      expect(q(el, '.action-bar')).toBeNull();
-      await vi.advanceTimersByTimeAsync(2_400); // Willow strikes, then passes over its blow
-      expect(lc.state.priorityPlayer).toBe(HUMAN);
-      expect(q(el, PASS_BUTTON)).not.toBeNull();
-
-      // The player's stack clock runs nearly out, and nothing is sent meanwhile.
-      const before = sent.length;
-      await vi.advanceTimersByTimeAsync(29_000);
-      expect(sent.slice(before)).toEqual([]);
-      click(q(el, PASS_BUTTON));
-      await settle();
-      expect(moves(sent, HUMAN)).toEqual([
-        ...MERFOLK_ATTACK, { t: 'passPriority' }, { t: 'chooseDamageMode', mode: 'additive' }, { t: 'passPriority' },
-      ]);
-      expect(result(lc.state)).toEqual([BOT, 'finalBlow']);
-      expect(overlays(el)).toEqual(['win-overlay']);
-      expect(refused(sent)).toEqual([]);
-    });
-
-    it('opened at pre-damage on the player\'s turn (its Ignite cast before damage): Willow strikes; the player passes; the window\'s stack resolves before any combat damage: Willow wins by FINAL BLOW', async () => {
-      const { lc, el, sent } = openLocal(merfolkAttackNext(3, cards('ignite', 1, 9100)));
-      attackWithMerfolk(lc, el);
-      castAtWillow(el, 'c9100');
-      await vi.advanceTimersByTimeAsync(1_200); // Willow passes over it
-      expect(lc.state.priorityPlayer).toBe(HUMAN);
-      click(q(el, PASS_BUTTON)); // it resolves: Willow 2 → 0, before damage
-      await settle();
-      expect(lc.state.finalBlow).toEqual({ uid: BOT, both: false });
-      expect([lc.state.phase, lc.state.combatStep]).toEqual(['combat', 'pre-damage']);
-      await vi.advanceTimersByTimeAsync(2_400); // Willow strikes, then passes over its blow
-      expect(lc.state.priorityPlayer).toBe(HUMAN);
-      expect(lc.state.stack.map((e) => e.cardInstanceId)).toEqual(['c9300']);
-      click(q(el, PASS_BUTTON));
-      await settle();
-      expect(result(lc.state)).toEqual([BOT, 'finalBlow']);
-      expect([lc.state.phase, lc.state.combatStep]).toEqual(['combat', 'pre-damage']);
-      expect(lc.state.log).not.toContain('Combat resolved.');
-      expect(overlays(el)).toEqual(['win-overlay']);
-      expect(refused(sent)).toEqual([]);
-    });
-
-    it('a phase stop at play 2 halts its strike (its window opened by the player\'s combat damage): nothing moves while the stop is up; Continue resumes it, and Willow strikes and wins', async () => {
-      const { lc, el, sent } = openLocal(merfolkAttackNext(2, []));
+    it('a phase stop at play 2, where her window has opened, halts her strike; Continue lets her go on', async () => {
+      const { el, sent, arrive } = openLocal(localGame(HUMAN));
       click(q(el, '#btn-stop-auto'));
       click(q(el, '.bp-phase-btn[data-phase="play2"]'));
-      attackWithMerfolk(lc, el);
-      click(q(el, '#btn-pass-priority'));
-      await vi.advanceTimersByTimeAsync(1_500); // Willow's auto-pass at pre-damage: the damage choice opens
-      click(q(el, '#btn-damage-additive')); // Willow 2 → 0, and the turn moves on to play 2
-      await settle();
-      expect(lc.state.finalBlow).toEqual({ uid: BOT, both: false });
-      expect(lc.state.phase).toBe('play2');
+      arrive({ ...openWindow(botAtZero(localGame(HUMAN)), BOT), phase: 'play2' });
       expect(overlays(el)).toEqual(['breakpoint-hit-overlay']);
-
-      const before = sent.length;
       await vi.advanceTimersByTimeAsync(10_000);
-      expect(sent.slice(before)).toEqual([]);
+      expect(sent).toEqual([]);
       click(q(el, '#btn-bp-hit-continue'));
-      await vi.advanceTimersByTimeAsync(2_400); // Willow strikes, then passes over its blow
-      expect(sent.slice(before)).toEqual(accepted(BOT, [
+      await vi.advanceTimersByTimeAsync(2_400);
+      expect(sent).toEqual(accepted(BOT, [
         { t: 'sacrificeLandscape', cardId: 'c9200' },
         { t: 'playCard', cardId: 'c9300', target: 'opponent' },
         { t: 'passPriority' },
       ]));
-      expect(lc.state.priorityPlayer).toBe(HUMAN);
-      click(q(el, PASS_BUTTON));
-      await settle();
-      expect(result(lc.state)).toEqual([BOT, 'finalBlow']);
-      expect(overlays(el)).toEqual(['win-overlay']);
-      expect(refused(sent)).toEqual([]);
-    });
-
-    it('opened at blocks on its own turn (the player\'s Ignite cast while blocking): its turn loop stays stopped; Willow strikes; the player passes: Willow wins by FINAL BLOW, with no combat damage', async () => {
-      // Test setup: Willow at 0 WP, so it casts nothing on its turn (none of its moves
-      // there runs the win check: it is judged when the player's Ignite hits it), with
-      // three landscapes, a Merfolk to attack, an Ignite and an empty deck; the player
-      // at 2 WP with a landscape, an Insect that could block, and an Ignite.
-      let s = setSide(localGame(HUMAN), HUMAN, {
-        wp: 2, lands: [...cards('landscape', 1, 9000), ...cards('insect', 1, 9500)], hand: cards('ignite', 1, 9100),
-      });
-      s = withDeck(setSide(s, BOT, {
-        wp: 0, lands: [...cards('landscape', 3, 9200), ...cards('merfolk', 1, 9400)], hand: cards('ignite', 1, 9300),
-      }), BOT, []);
-      const { lc, el, sent } = openLocal(s);
-      click(q(el, '#btn-end-turn'));
-      await until(() => lc.state.combatStep === 'blocks' && !!q(el, '#btn-done-blocks') && !q(el, '#turn-popup-overlay'),
-        15_000, 'the player\'s blocks step');
-      expect(lc.state.p2State.attackers).toEqual(['c9400']);
-
-      castAtWillow(el, 'c9100'); // instead of blocking
-      await until(() => lc.state.stack.length > 0 && lc.state.priorityPlayer === HUMAN && !!q(el, PASS_BUTTON),
-        10_000, 'the player to pass over its Ignite');
-      click(q(el, PASS_BUTTON)); // it resolves at blocks: Willow is damaged below 1
-      await settle();
-      expect(lc.state.finalBlow).toEqual({ uid: BOT, both: false });
-      expect([lc.state.currentTurn, lc.state.phase, lc.state.combatStep]).toEqual([BOT, 'combat', 'blocks']);
-      await vi.advanceTimersByTimeAsync(2_400); // Willow strikes, then passes over its blow
-      expect(lc.state.priorityPlayer).toBe(HUMAN);
-      expect(lc.state.stack.map((e) => e.cardInstanceId)).toEqual(['c9300']);
-
-      const botMoves = moves(sent, BOT).length;
-      click(q(el, PASS_BUTTON));
-      await settle();
-      expect(result(lc.state)).toEqual([BOT, 'finalBlow']);
-      await vi.advanceTimersByTimeAsync(20_000);
-      expect(moves(sent, BOT).length).toBe(botMoves); // the turn loop sent nothing more
-      expect(lc.state.log).not.toContain('Combat resolved.');
-      expect(overlays(el)).toEqual(['win-overlay']);
-      expect(refused(sent)).toEqual([]);
     });
   });
 
-  describe('U4: panels close at a local end', () => {
+  describe('panels close at a local end', () => {
     it('the graveyard, opened during Willow\'s window, closes when its blow ends the game (the player\'s stack clock runs out); Return to Lobby works', async () => {
-      const { lc, el } = openLocal(willowToZero(cards('ignite', 1, 9300)));
-      castAtWillow(el, 'c9100');
-      await vi.advanceTimersByTimeAsync(1_200);
-      click(q(el, PASS_BUTTON)); // Willow's window opens
-      await settle();
+      const { lc, el } = openLocal(openWindow(botAtZero(localGame(HUMAN)), BOT));
       click(q(el, '#btn-my-yard'));
       expect(q(el, '#graveyard-overlay')).not.toBeNull();
       await vi.advanceTimersByTimeAsync(2_400); // Willow strikes, then passes over its blow
@@ -1760,8 +1222,8 @@ describe('with the real engine and Willow', () => {
   it('one local screen game through a window, start to finish: the Ancient picker, Willow\'s turn, the player\'s turn, its last-WP Ignite, the final blow, the result, the lobby', async () => {
     // Test setup on the seeded game (Willow moves first): the player at 1 WP holding
     // a landscape and two Ignites, a landscape to draw; Willow at 3 WP with an empty
-    // hand and one landscape to draw. The screen's one Math.random call, Willow's
-    // Ancient pick, is held at misty_isle.
+    // hand and one landscape to draw. The one Math.random call, for Willow's Ancient, is
+    // held at misty_isle.
     let s = genesis();
     s = withDeck(setSide(s, HUMAN, { wp: 1, hand: [...cards('landscape', 1, 9000), ...cards('ignite', 2, 9100)] }),
       HUMAN, cards('landscape', 1, 9001));
@@ -1770,6 +1232,7 @@ describe('with the real engine and Willow', () => {
     const random = vi.spyOn(Math, 'random').mockReturnValue(0.25);
     onTestFinished(() => random.mockRestore());
     const { lc, el, sent } = openLocal(s);
+    await vi.advanceTimersByTimeAsync(0); // Willow has chosen hers.
     expect(q(el, '.ancient-selection-screen')).not.toBeNull();
     click(q(el, '.ancient-select-card[data-id="nest_of_swarm"]'));
     expect([lc.state.p1State.ancient?.defId, lc.state.p2State.ancient?.defId]).toEqual(['nest_of_swarm', 'misty_isle']);

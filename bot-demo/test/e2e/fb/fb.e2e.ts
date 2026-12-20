@@ -14,8 +14,8 @@
 //
 // Checks:
 //   A. Default dev build: the start screen equals the base start screen (ids, texts,
-//      attributes) plus the Play Online button and the landscape behind it; Willow starts
-//      and plays a full round;
+//      attributes) without its panel about Willow, plus the Play Online button and the
+//      landscape behind it; Willow starts and plays a full round;
 //      #/lobby says online play is unavailable; no Firebase traffic and no SDK module
 //      is ever requested.
 //   B. Default production build: the SDK chunks exist but are never requested on the
@@ -169,7 +169,7 @@ async function press(page: Page, selector: string): Promise<void> {
 
 // ── Start screen ──────────────────────────────────────────────────────────────
 
-/** The start screen root with the Play Online button removed, whitespace collapsed. */
+/** The start screen's root, whitespace collapsed, without what only one of the two compared has: Play Online and the landscape, and the base's panel about Willow. */
 async function startScreenSignature(page: Page): Promise<string | null> {
   return page.evaluate(() => {
     const root = document.getElementById('app')?.firstElementChild;
@@ -177,6 +177,7 @@ async function startScreenSignature(page: Page): Promise<string | null> {
     const clone = root.cloneNode(true) as HTMLElement;
     clone.querySelector('#btn-play-online')?.remove();
     clone.querySelector('.landscape')?.remove();
+    clone.querySelector('#willow-widget')?.remove();
     clone.removeAttribute('class');
     return clone.outerHTML.replace(/>\s+</g, '><').replace(/\s+/g, ' ').trim();
   });
@@ -281,7 +282,7 @@ async function checkDefaultDev(): Promise<void> {
 
   const base = readFileSync(BASE_FIXTURE, 'utf8').trim();
   const sig = await startScreenSignature(page);
-  check('start screen equals the base start screen (minus Play Online and the landscape)', sig === base,
+  check('start screen equals the base start screen (but for Play Online, the landscape and the base\'s panel about Willow)', sig === base,
     sig === base ? `${base.length} chars` : 'DOM differs from start-screen.base.html');
   const online = await page.evaluate(() => {
     const b = document.getElementById('btn-play-online');

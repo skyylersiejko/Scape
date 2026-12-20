@@ -1,7 +1,7 @@
 import type { CardView, SideView } from './probe.ts';
 
 /** Bump when the transcript's shape changes (then re-record the golden). */
-export const TRANSCRIPT_FORMAT = 'scape-willow-transcript/1';
+export const TRANSCRIPT_FORMAT = 'scape-willow-transcript/2';
 
 /**
  * GameState fields the golden comparison ignores, so that routing play through
@@ -75,7 +75,6 @@ export interface Transcript {
   meta: TranscriptMeta;
   start: {
     playButton: string | null;
-    willow: Record<string, string> | null;
     ancients: string[];
   };
   turns: TurnRecord[];
@@ -87,8 +86,8 @@ export interface Transcript {
     you: SideSummary;
     bot: SideSummary;
   } | null;
-  /** The start screen after "Return to Lobby" (Willow has learned from the game). */
-  after: { playButton: string | null; willow: Record<string, string> | null } | null;
+  /** The start screen after "Return to Lobby". */
+  after: { playButton: string | null } | null;
 }
 
 function flags(c: CardView): string[] {

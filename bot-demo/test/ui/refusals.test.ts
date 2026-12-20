@@ -16,8 +16,8 @@ import { NOW, playGame } from '../legal/games';
 import { SEATS, position, times, type Spec } from '../legal/positions';
 
 const root = fileURLToPath(new URL('../../src/', import.meta.url));
-/** The code that gives reasons: the rules of the moves, the online match, and the screen's own. */
-const SOURCE = ['game/actions', 'match', 'match/online', 'screens']
+/** The code that gives reasons: the rules of the game and of its moves, the online match, and the screen's own. */
+const SOURCE = ['game', 'game/actions', 'match', 'match/online', 'screens']
   .flatMap(dir => readdirSync(root + dir).filter(f => f.endsWith('.ts')).map(f => readFileSync(`${root}${dir}/${f}`, 'utf8'))).join('\n');
 
 describe('the reasons in plain words', () => {

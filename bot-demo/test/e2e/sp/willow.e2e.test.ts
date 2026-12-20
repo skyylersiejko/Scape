@@ -33,7 +33,6 @@ describe('Play vs Willow (seeded, scripted player)', () => {
   it('opens on the start screen and offers the five Ancients', () => {
     expect(run.flow.startScreen).toBe(true);
     expect(run.transcript.start.playButton).toBeTruthy();
-    expect(run.transcript.start.willow?.Games).toBe('0');
     expect(run.flow.ancientOptions).toEqual([
       'nest_of_swarm', 'misty_isle', 'smoldering_volcano', 'cavern_of_the_see', 'field_of_imagination',
     ]);
@@ -51,16 +50,15 @@ describe('Play vs Willow (seeded, scripted player)', () => {
     expect(lastLog.some((line) => / WINS!$|FINAL BLOW/.test(line))).toBe(true);
   });
 
-  it('returns to the start screen, where Willow counts the game', () => {
+  it('returns to the start screen', () => {
     expect(run.flow.backToStart).toBe(true);
     expect(run.transcript.after?.playButton).toBeTruthy();
-    expect(run.transcript.after?.willow?.Games).toBe('1');
   });
 
-  it('unlocks what the player did: the win, and no being of theirs was lost', () => {
-    expect(run.flow.unlocked).toEqual(['untouched', 'willow']);
-    expect(run.flow.notice).toContain('2 achievements unlocked');
-    expect(run.flow.notice).toContain('Untouched, Willow bows');
+  it('unlocks what the player did: the win, and no more, for beings of theirs were lost', () => {
+    expect(run.flow.unlocked).toEqual(['willow']);
+    expect(run.flow.notice).toContain('Achievement unlocked');
+    expect(run.flow.notice).toContain('Willow bows');
   });
 
   it('logs no unexpected console errors', () => {

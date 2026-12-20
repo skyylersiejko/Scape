@@ -46,6 +46,7 @@ afterEach(() => {
 describe('the rotate hint', () => {
   it('is over the board, not over the Ancient picker, and stays through renders', () => {
     const { el } = open(genesis());
+    vi.advanceTimersByTime(0); // Willow has chosen hers.
     expect(hint(el)).toBeNull();
     el.querySelector<HTMLElement>('.ancient-select-card')!.click();
     expect(el.querySelector('.center-turn-label')).not.toBeNull();
@@ -61,14 +62,11 @@ describe('the rotate hint', () => {
   it('never pauses: the player\'s 30 s window runs out under it', () => {
     const { ctl, el } = open(humanMainPhase());
     expect(hint(el)!.hidden).toBe(false);
-    expect(el.querySelector('#priority-timer')!.textContent).toBe('');
-    vi.advanceTimersByTime(30_000);
+    expect(el.querySelector('#priority-timer')!.textContent).toBe('⏱ 30s · you');
+    vi.advanceTimersByTime(29_999);
     expect(ctl.state.phase).toBe('play1');
-    // The clock starts with the player's first window: a move, then the countdown runs out.
-    el.querySelector<HTMLElement>('#btn-next-phase')!.click();
-    const phase = ctl.state.phase;
-    vi.advanceTimersByTime(31_000);
-    expect(ctl.state.phase).not.toBe(phase);
+    vi.advanceTimersByTime(1);
+    expect(ctl.state.phase).not.toBe('play1');
   });
 
   it('is gone when the game is over: the result is all there is to see', () => {

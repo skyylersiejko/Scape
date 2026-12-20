@@ -3,7 +3,7 @@
 // golden never reaches (the ritual zone, the Rituals menu, Last Breath, the
 // landscape sacrifice and the forced discard), which go through the controller
 // and give exactly the state that the engine's own calls give.
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CardInstance, GameState } from '../../../src/types';
 import {
   addToRitualZone, cultivate, evolve, getPlayerState, lastBreath, nourish, removeFromRitualZone,
@@ -64,6 +64,7 @@ afterEach(() => {
 describe('the local screen', () => {
   it('a new game against Willow: the choice of an Ancient, then the board from the player\'s side', () => {
     const { el } = open(genesis());
+    vi.advanceTimersByTime(0); // Willow has chosen hers.
     const picks = el.querySelectorAll<HTMLElement>('.ancient-select-card');
     expect(picks.length).toBe(5);
     picks[1].click();
@@ -281,18 +282,14 @@ describe('the local screen', () => {
     expect(there()).toBe(true);
   }
 
-  it('a game that Willow wins in combat counts as her win', async () => {
+  it('a game that Willow wins in combat ends with her win on the screen', async () => {
     const s = withPlayer(quietTable(), HUMAN, ps => ({ ...ps, willPower: 2 }));
     const merfolk = getPlayerState(humanMainPhase(), BOT).deck.find(c => c.defId === 'merfolk')!;
     const { ctl, el } = open(withPlayer(s, BOT, ps => ({ ...ps, battlefield: [merfolk] })));
     click(q(el, '#btn-end-turn'));
     await runOn(el, () => !!ctl.state.winner);
     expect([ctl.state.winner, ctl.state.endReason]).toEqual([BOT, 'life']);
-    screen!.destroy();
-
-    const next = open(humanMainPhase()).el;
-    click(q(next, '#btn-settings'));
-    expect(q(next, '#settings-overlay')!.textContent).toMatch(/Games: 1\s.*Win rate: 100\.0%/);
+    expect(q(el, '#win-overlay')).not.toBeNull();
   });
 
   it.each([['replenish', 'REPLENISH'], ['draw', 'DRAW'], ['play1', 'PLAY 1']] as const)(
@@ -313,77 +310,6 @@ describe('the local screen', () => {
       await vi.advanceTimersByTimeAsync(31_000);
       expect(ctl.state.phase).not.toBe(phase);
     });
-
-  it('the settings reach Willow\'s model: export, reset and import, asked and told in the game\'s own dialog', async () => {
-    const exported: Blob[] = [];
-    vi.spyOn(URL, 'createObjectURL').mockImplementation((b) => { exported.push(b as Blob); return 'blob:model'; });
-    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
-    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-    // The browser's dialogs stop the page's clocks (retention §6.5): none may open.
-    const native = vi.fn();
-    vi.stubGlobal('alert', native);
-    vi.stubGlobal('confirm', native);
-    /** The in-app dialog on screen: its title and buttons, or null. */
-    const dialog = (el: HTMLElement) => {
-      const box = q(el, '#game-question');
-      return box && {
-        title: q(box, '.game-question-title')!.textContent,
-        buttons: [...box.querySelectorAll('button')].map((b) => b.textContent),
-      };
-    };
-    // The file the player picks when the import button opens the file dialog.
-    let picked = '';
-    vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (this: HTMLInputElement) {
-      Object.defineProperty(this, 'files', { value: [new File([picked], 'willow.json')] });
-      this.onchange!(new Event('change'));
-    });
-    onTestFinished(() => { vi.restoreAllMocks(); });
-    /** Open the settings and read how many games Willow has learned from. */
-    const games = (el: HTMLElement) => {
-      click(q(el, '#btn-settings'));
-      return /Games: (\d+)/.exec(q(el, '#settings-overlay')!.textContent!)![1];
-    };
-
-    // A conceded game is one she learns from.
-    const first = open(humanMainPhase()).el;
-    expect(games(first)).toBe('0');
-    click(q(first, '#btn-settings-concede'));
-    click(q(first, '#btn-question-confirm')); // the in-app question (p1-mobile)
-    screen!.destroy();
-
-    const { el } = open(humanMainPhase());
-    expect(games(el)).toBe('1');
-    click(q(el, '#btn-willow-export'));
-    picked = await exported[0].text();
-
-    // The reset asks first, over the settings; no keeps the model and the settings.
-    click(q(el, '#btn-willow-reset'));
-    expect(dialog(el)).toEqual({ title: 'Reset all Willow learning data?', buttons: ['Cancel', 'Reset'] });
-    click(q(el, '#btn-question-cancel'));
-    expect(dialog(el)).toBeNull();
-    expect(q(el, '#settings-overlay')!.textContent).toContain('Games: 1');
-    click(q(el, '#btn-willow-reset'));
-    click(q(el, '#btn-question-confirm'));
-    expect(q(el, '#settings-overlay')).toBeNull();
-    expect(games(el)).toBe('0');
-
-    // The import tells how it went, with one button.
-    click(q(el, '#btn-willow-import'));
-    await vi.waitFor(() => expect(dialog(el)).toEqual({ title: 'Willow model imported successfully!', buttons: ['OK'] }));
-    expect(q(el, '#settings-overlay')).toBeNull();
-    expect(document.activeElement?.id).toBe('btn-question-confirm');
-    click(q(el, '#btn-question-confirm'));
-    expect(dialog(el)).toBeNull();
-    expect(games(el)).toBe('1');
-
-    // A file that is not a model changes nothing.
-    picked = '{"v":0}';
-    click(q(el, '#btn-willow-import'));
-    await vi.waitFor(() => expect(dialog(el)).toEqual({ title: 'Failed to import model.', buttons: ['OK'] }));
-    click(q(el, '#btn-question-confirm'));
-    expect(games(el)).toBe('1');
-    expect(native).not.toHaveBeenCalled();
-  });
 
   it('a hostile log line renders as text', () => {
     const s = { ...humanMainPhase(), log: [`${HOSTILE} played a card`] };

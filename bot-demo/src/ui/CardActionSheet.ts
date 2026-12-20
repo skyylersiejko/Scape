@@ -7,10 +7,9 @@
 // never opens the sheet.
 //
 // The question: the screen asks before what cannot be undone (conceding, the last landscape, Last
-// Breath, leaving a match from the Ancient picker, resetting Willow) in its own dialog instead
-// of the browser's confirm(): confirm() stops every clock of the page while it is open, looks like
-// the browser rather than the game, and some phones' browsers show it badly. With one button it
-// gives news in place of alert(). The start screen shows the same dialog for Willow's model.
+// Breath, leaving a match from the Ancient picker) in its own dialog instead of the browser's
+// confirm(): confirm() stops every clock of the page while it is open, looks like the browser
+// rather than the game, and some phones' browsers show it badly.
 //
 // Every render replaces the whole board, so the screen keeps the open sheet and question in its
 // fields and draws them with each render, like its other dialogs; this module builds the markup
@@ -31,19 +30,15 @@ export interface GameQuestion {
   readonly body: string;
   /** The yes button: what it does ("Concede"). */
   readonly confirm: string;
-  /**
-   * The no button. Default: "Cancel". Null: no such button, for news that asks nothing (a Willow
-   * model that did or did not load); the confirm button ("OK") then only closes it.
-   */
-  readonly cancel?: string | null;
+  /** The no button. Default: "Cancel". */
+  readonly cancel?: string;
   /** Asked on the Ancient picker: the question goes when the board comes. Default: the board's. */
   readonly picker?: boolean;
   /** Yes: runs in the click handler of the confirm button, after the question is closed. */
   readonly onConfirm: () => void;
 }
 
-/** Ids of the question's parts, for the screen's listeners and for tests. */
-export const QUESTION_IDS = {
+const QUESTION_IDS = {
   overlay: 'game-question',
   confirm: 'btn-question-confirm',
   cancel: 'btn-question-cancel',
@@ -58,8 +53,8 @@ export function questionHtml(q: GameQuestion): string {
         <div class="modal-title game-question-title" id="game-question-title">${esc(q.title)}</div>
         <p class="game-question-body" id="game-question-body">${esc(q.body)}</p>
         <div class="game-question-actions">
-          ${q.cancel === null ? '' : `<button type="button" id="${QUESTION_IDS.cancel}">${esc(q.cancel ?? 'Cancel')}</button>`}
-          <button type="button" id="${QUESTION_IDS.confirm}" class="${q.cancel === null ? 'btn-green' : 'btn-danger'}">${esc(q.confirm)}</button>
+          <button type="button" id="${QUESTION_IDS.cancel}">${esc(q.cancel ?? 'Cancel')}</button>
+          <button type="button" id="${QUESTION_IDS.confirm}" class="btn-danger">${esc(q.confirm)}</button>
         </div>
       </div>
     </div>
@@ -69,7 +64,7 @@ export function questionHtml(q: GameQuestion): string {
 /**
  * Wires a drawn question: the confirm button calls `yes`, the cancel button, Escape and a press
  * on the dimmed board around it call `no`. The cancel button takes the focus, so Enter from the
- * keyboard never gives up a game by accident; news without one gives it to its OK.
+ * keyboard never gives up a game by accident.
  */
 export function attachQuestion(root: ParentNode, yes: () => void, no: () => void): void {
   const overlay = root.querySelector<HTMLElement>(`#${QUESTION_IDS.overlay}`);
@@ -84,8 +79,7 @@ export function attachQuestion(root: ParentNode, yes: () => void, no: () => void
     e.preventDefault();
     no();
   });
-  (overlay.querySelector<HTMLElement>(`#${QUESTION_IDS.cancel}`)
-    ?? overlay.querySelector<HTMLElement>(`#${QUESTION_IDS.confirm}`))?.focus();
+  overlay.querySelector<HTMLElement>(`#${QUESTION_IDS.cancel}`)?.focus();
 }
 
 // ── The sheet ────────────────────────────────────────────────────────────────────────────────
