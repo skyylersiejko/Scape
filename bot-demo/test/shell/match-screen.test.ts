@@ -43,7 +43,7 @@ const fakes = vi.hoisted(() => {
   }
 
   class FakeResilience {
-    view() { return { turn: {}, abandon: { opponentOff: false, offSince: null, claimAt: null, willClaim: false } }; }
+    view() { return { turn: {}, abandon: { opponentOff: false, claimAt: null, willClaim: false } }; }
     subscribe() { return () => {}; }
     dispose() {}
   }
@@ -77,7 +77,7 @@ vi.mock('../../src/match/online/OnlineMatchController', () => ({
   },
 }));
 vi.mock('../../src/match/online/resilience', () => ({ attachResilience: () => new fakes.FakeResilience() }));
-vi.mock('../../src/screens/BotGameScreen', () => ({ BotGameScreen: fakes.FakeGame }));
+vi.mock('../../src/screens/GameScreen', () => ({ GameScreen: fakes.FakeGame }));
 
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 const { state } = fakes;

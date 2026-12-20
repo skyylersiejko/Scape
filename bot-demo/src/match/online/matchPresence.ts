@@ -2,6 +2,7 @@
 // countdown to a win runs while it says no (§6.9).
 import type { FirebaseClient } from '../../net/firebase';
 import { matchPresencePath, type MatchId, type MatchPresenceValue } from '../../net/contract';
+import { inTime } from '../../net/waiting';
 import type { Uid } from '../../game/actions/types';
 
 /**
@@ -82,12 +83,7 @@ export class OwnMatchPresence {
       warn(e);
       return;
     }
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const waited = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, LEAVE_WAIT_MS);
-    });
-    await Promise.race([off, waited]);
-    clearTimeout(timer);
+    await inTime(off, LEAVE_WAIT_MS);
   }
 
   private async announce(): Promise<void> {

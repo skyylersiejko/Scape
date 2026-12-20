@@ -11,11 +11,11 @@ import { clickVisible } from '../lib/input.ts';
 import { atRest, projectFromEnv } from '../mp/harness.ts';
 
 /**
- * The online lobby and match wired into the app (Phase 0, `integrate`): two real browsers, the
+ * The online lobby and match wired into the app: two real browsers, the
  * Vite dev server in emulator mode, the Firebase emulators and the production rules
  * (database.rules.json). Everything goes through the UI: LobbyScreen, the page's one
  * Matchmaker (main.ts), the match-found banner, the router and the match route
- * (OnlineMatchScreen, then BotGameScreen in online mode).
+ * (OnlineMatchScreen, then GameScreen in online mode).
  *
  * 1. Two guests open the lobby and see each other online. Play Online then Cancel leaves the
  *    queue. Play Online by both pairs them: each sees "Opponent found" and both land on

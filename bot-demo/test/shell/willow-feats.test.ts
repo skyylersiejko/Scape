@@ -10,9 +10,9 @@ import { BOT_USER, type GameScreenOptions } from '../../src/screens/GameScreen';
 import { GATHER_MS } from '../../src/ui/AchievementNotice';
 
 const game = vi.hoisted(() => ({ options: {} as GameScreenOptions }));
-vi.mock('../../src/screens/BotGameScreen', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../src/screens/BotGameScreen')>()),
-  BotGameScreen: class {
+vi.mock('../../src/screens/GameScreen', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/screens/GameScreen')>()),
+  GameScreen: class {
     constructor(_onNav: unknown, options: GameScreenOptions) { game.options = options; }
     getElement() { return document.createElement('div'); }
     destroy() {}

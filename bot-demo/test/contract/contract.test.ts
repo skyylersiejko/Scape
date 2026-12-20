@@ -112,7 +112,6 @@ describe('limits', () => {
 
   it('uses the approved defaults, and protocol version 3', () => {
     expect(LIMITS.turnShownMs).toBe(30_000);
-    expect(LIMITS.earlyMs).toBe(10_000);
     expect(LIMITS.afkLimit).toBe(3);
     expect(LIMITS.abandonMs).toBe(90_000);
     expect(LIMITS.ancientMs).toBe(60_000);

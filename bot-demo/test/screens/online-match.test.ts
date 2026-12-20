@@ -78,8 +78,8 @@ const fakes = vi.hoisted(() => {
     }
   }
 
-  type AbandonView = { opponentOff: boolean; offSince: number | null; claimAt: number | null; willClaim: boolean };
-  const PRESENT: AbandonView = { opponentOff: false, offSince: null, claimAt: null, willClaim: false };
+  type AbandonView = { opponentOff: boolean; claimAt: number | null; willClaim: boolean };
+  const PRESENT: AbandonView = { opponentOff: false, claimAt: null, willClaim: false };
 
   /** attachResilience's result: the test sets the abandon view and it notifies. */
   class FakeResilience {
@@ -157,7 +157,7 @@ vi.mock('../../src/match/online/resilience', () => ({
     return resilience;
   },
 }));
-vi.mock('../../src/screens/BotGameScreen', () => ({ BotGameScreen: fakes.FakeGame }));
+vi.mock('../../src/screens/GameScreen', () => ({ GameScreen: fakes.FakeGame }));
 
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
@@ -287,7 +287,7 @@ describe('OnlineMatchScreen', () => {
     const banner = $('#match-opponent-away')!;
     expect(banner.hidden).toBe(true);
 
-    const away = { opponentOff: true, offSince: fakes.NOW - 1000, claimAt: fakes.NOW + 30_000, willClaim: true };
+    const away = { opponentOff: true, claimAt: fakes.NOW + 30_000, willClaim: true };
     resilience.set(away);
     expect(banner.hidden).toBe(false);
     expect(banner.textContent).toBe('Guest-2042 left the match. You win in 30s unless they come back. Your turn clock still runs.');

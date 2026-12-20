@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ActionType } from '../../src/game/actions/types';
 import {
   DISPUTES_QUERY_MAX,
+  PRESENCE_GAP_MS,
   activePath,
   appliedPath,
   commitPath,
@@ -66,7 +67,6 @@ import {
   requestPath,
   requestUpdate,
 } from '../../src/net/social-contract';
-import { PRESENCE_GAP_MS } from '../../tools/rules/lib/lobby.mjs';
 import { ANC_A, ANC_B, DB_EMU, RINGS, TS, V, addressOf, dig, hex64, newMid, openSuite, payload, uid, upd, waitPast, type Db, type Suite } from './helpers';
 import { CONFIG, applyInputs, attempt, awayFromMidnight, today, type RankedMatch, type Rated } from './ranked-world';
 
@@ -105,7 +105,7 @@ describe.skipIf(!DB_EMU)('across the rules modules', () => {
     expect([what, await send(by, update)]).toEqual([what, 'denied']);
   const read = async (by: { db: Db }, path: string) => (await by.db.ref(path).once('value')).val();
   const online = (n: string, st = 'lobby') => ({ on: true, at: TS, n, st });
-  /** The gap between two online writes of a presence row has passed (review quota Q1): its `at` goes back by more. */
+  /** The gap between two online writes of a presence row has passed: its `at` goes back by more. */
   const paced = (id: string) => s.put(`${presencePath(id)}/at`, Date.now() - PRESENCE_GAP_MS - 500);
 
   /** A post in the lobby as the player builds it from what it reads now. */

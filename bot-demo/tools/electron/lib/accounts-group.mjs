@@ -2,9 +2,9 @@
 //
 // - What the Auth SDK does in the packaged page, without any screen: turn a guest into an account,
 //   verify the address, sign out and in, refuse a wrong password, and stay signed in after a
-//   relaunch. It uses its own Firebase app ("check") beside the game's, so this works already.
-// - The accounts screen, played as a player would. Until p1-accounts has built it, C7 is pending.
-//   On a Mac, pasting into its fields needs the app to have an Edit menu.
+//   relaunch. It uses its own Firebase app ("check") beside the game's.
+// - The accounts screen, played as a player would. On a Mac, pasting into its fields needs the
+//   app to have an Edit menu.
 import { join } from 'node:path';
 import { watchConsole } from './console-check.mjs';
 import { firstLine } from './report.mjs';
@@ -12,10 +12,9 @@ import { goOnline, goTo, lobbyName, opened } from './screens.mjs';
 import { APP, sdkChunks } from './stage.mjs';
 import { AUTH_USER_KEY, sleep, text, until } from './suite.mjs';
 
-/** How the accounts screen is recognised and operated. If p1-accounts names things differently, change this. */
+/** How the accounts screen is operated. */
 const SCREEN = {
   route: '#/account',
-  notBuiltYet: "Accounts aren't available yet.",
   create: /\b(create|sign up|register)\b/i,
   signIn: /\b(sign in|log in)\b/i,
   signOut: /\b(sign out|log out)\b/i,
@@ -47,7 +46,7 @@ export async function accountsGroup(run) {
   if (!first) return;
   const sdk = await C7.part('Email and password through the SDK', () => checkSdk(C7, first.page, backend, chunks, account(1)));
   const played = await C7.part('The accounts screen', () => playScreen(C7, first, account(2)), () => shot(first.page, 'account-failed'));
-  await C7.part('The Edit menu', () => checkEditMenu(C7, first, { needed: Boolean(played) }));
+  await C7.part('The Edit menu', () => checkEditMenu(C7, first));
   await C5.part('Console', () => watchConsole(C5, first, [WRONG_PASSWORD]));
   await first.quit();
   if (!sdk && !played) return;
@@ -70,21 +69,18 @@ export async function accountsGroup(run) {
   });
 }
 
-/**
- * On a Mac, Cmd+C, V, X and A in a text field are entries of the app's Edit menu, and without one
- * they do nothing. A problem as soon as there are fields to paste a password into, a note until then.
- */
-async function checkEditMenu(check, desktop, { needed }) {
+/** On a Mac, Cmd+C, V, X and A in a text field are entries of the app's Edit menu, and without one they do nothing. */
+async function checkEditMenu(check, desktop) {
   if (process.platform !== 'darwin') return;
   const canPaste = await desktop.app.evaluate(({ Menu }) =>
     Menu.getApplicationMenu()?.items.some((menu) => menu.submenu?.items.some((entry) => entry.role === 'paste')) ?? false);
   check.fact('macEditMenu', canPaste);
   if (canPaste) return;
-  const what = 'On a Mac, Cmd+V, Cmd+C and Cmd+A do nothing in the app\'s text fields, so nobody can paste an email or a password.';
-  const cause = 'electron/main.cjs removes the menu, and with it these keys.';
-  const fix = 'On the Mac, set a menu with the roles appMenu and editMenu instead of none.';
-  if (needed) check.problem(what, { cause, fix, when: 'now' });
-  else check.note(`${what} ${cause} ${fix} Hardly anybody notices yet: the only field to type in is the number in the Evolve dialog.`);
+  check.problem('On a Mac, Cmd+V, Cmd+C and Cmd+A do nothing in the app\'s text fields, so nobody can paste an email or a password.', {
+    cause: 'The app has no Edit menu, and these keys are its entries.',
+    fix: 'setMenu() in electron/main.cjs has to set one with the roles appMenu and editMenu.',
+    when: 'now',
+  });
 }
 
 // ── The SDK ───────────────────────────────────────────────────────────────────
@@ -144,11 +140,6 @@ async function playScreen(check, desktop, { email, password, username }) {
   const { page } = desktop;
   const me = await goOnline(page, 'the app');
   await openAccount(page);
-  if ((await page.evaluate(() => document.querySelector('#app').textContent)).includes(SCREEN.notBuiltYet)) {
-    check.pending('The accounts screen does not exist yet (p1-accounts builds it). What the Auth SDK does underneath works in the packaged app; '
-      + 'run this script again once the screen is in.');
-    return null;
-  }
   const isAccount = (user) => user?.email === email;
   try {
     await send(page, SCREEN.create, { email, password, username }, isAccount);

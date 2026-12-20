@@ -26,7 +26,7 @@ import { applyAction } from '../../src/game/reducer';
 import { onlineGameConfig } from '../../src/net/contract';
 import { LocalBotController } from '../../src/match/LocalBotController';
 import type { MatchController } from '../../src/match/MatchController';
-import { BotGameScreen } from '../../src/screens/BotGameScreen';
+import { GameScreen } from '../../src/screens/GameScreen';
 import { BOT, FakeOnlineController, HUMAN, SEED, T, genesis, mount, withPlayer } from '../match/local/fakes';
 
 const A = 'alice';
@@ -144,11 +144,11 @@ const PANELS = [
   { name: 'the settings', button: '#btn-settings', id: 'settings-overlay', close: '#btn-settings-close' },
 ];
 
-let screen: BotGameScreen | null = null;
+let screen: GameScreen | null = null;
 const navs: string[] = [];
 
 function open(ctl: MatchController): HTMLElement {
-  screen = new BotGameScreen((nav) => navs.push(nav), { controller: ctl, opponentName: 'Rival' });
+  screen = new GameScreen((nav) => navs.push(nav), { controller: ctl, opponentName: 'Rival' });
   return mount(screen.getElement());
 }
 

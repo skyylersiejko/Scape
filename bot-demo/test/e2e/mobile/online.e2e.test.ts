@@ -44,12 +44,7 @@ const NO_NETWORK: AllowRule[] = [
   { id: 'long-poll-ended', why: 'the SDK ends the long poll it tried once the WebSocket is back', kind: 'requestfailed', text: /^net::ERR_ABORTED$/, url: /\/\.lp\?/ },
 ];
 
-/**
- * Sizes in other agents' files: none left. Reconnect's match notices (match-status.css,
- * `.match-notice strong`) and the friends screen's bar (friends.css, `.friends-screen-bar button`)
- * were raised to 11 px and 44 px on touch screens at the merge of p1-mobile. The opponent's page in
- * a match it is not in has its own rule, NOT_A_PLAYER.
- */
+/** Parts that may be smaller than a finger or a reader needs: none. */
 const OTHERS: Exception[] = [];
 const NOT_A_PLAYER: AllowRule = {
   id: 'not-a-player',

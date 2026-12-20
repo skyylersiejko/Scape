@@ -1,4 +1,4 @@
-// LocalBotController: applies, rejects and notifies (seam, Phase 0).
+// LocalBotController: applies, rejects and notifies.
 import { describe, expect, it } from 'vitest';
 import { createInitialGameState, getPlayerState } from '../../../src/game/engine';
 import { LocalBotController } from '../../../src/match/LocalBotController';

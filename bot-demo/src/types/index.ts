@@ -1,6 +1,5 @@
 export type CardType = 'being' | 'landscape' | 'ancient' | 'spell';
 export type SpellType = 'ignite' | 'cancel' | 'spike' | 'grow';
-export type BeingSize = 1 | 2 | 3 | 4 | 5;
 
 export interface CardDef {
   id: string;

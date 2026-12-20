@@ -17,9 +17,9 @@ import { CARD_DEFS } from '../../game/constants';
 import { toActOf } from '../../match/online/moves';
 import {
   buildReplayModel,
-  type DisputeCheck,
   type MoveRow,
   type ReplayModel,
+  type StoredDispute,
   type Support,
 } from '../../match/replay/ReplayModel';
 import {
@@ -43,11 +43,13 @@ import {
   type DisputeRow,
 } from '../../net/disputes';
 import { onlineLimits } from '../../net/limits';
+import type { ModResult } from '../../net/mod';
 import { timeText } from '../../net/rate';
 import { nameOf } from '../../net/staff';
 import { append, el, type Child } from '../../ui/dom';
 import { askFirst, showNotice } from '../../ui/friend-actions';
 import { displayText, sendableText } from '../../ui/sanitize';
+import { runAct } from '../acts';
 import type { AdminTabContext } from '../registry';
 
 /** Every sentence of the view. */
@@ -77,7 +79,6 @@ export const REPLAY_TEXT = {
   review: 'Save the review',
   apply: 'Apply the rating change',
   note: `Note for the log (optional, at most ${RULING_NOTE_MAX_LEN} characters)`,
-  sending: 'One moment…',
   notRulable: 'Nothing waits for a ruling here: no dispute, and no void a ruling can decide.',
   noOpenRecord: 'Every dispute of this match has been reviewed.',
 } as const;
@@ -417,7 +418,7 @@ export class ReplayView {
     const model = this.model!;
     const read = this.read!;
     const now = this.opts.ctx.serverNow();
-    const checks = new Map<Uid, DisputeCheck>(model.disputes.map((d) => [d.uid, d]));
+    const checks = new Map<Uid, StoredDispute>(model.disputes.map((d) => [d.uid, d]));
     const uids = [...new Set([...read.records.map((r) => r.uid), ...checks.keys()])];
     return el('section', { class: 'dz-part', attrs: { id: 'dz-claims', 'aria-labelledby': 'dz-claims-title' } },
       el('h3', { attrs: { id: 'dz-claims-title' } }, REPLAY_TEXT.disputes),
@@ -472,18 +473,12 @@ export class ReplayView {
     return part;
   }
 
-  /** Runs `act` with the part's controls off, then reads the match again and shows its answer. */
-  private async act(out: HTMLElement, run: () => Promise<{ ok: boolean; text: string }>): Promise<void> {
-    const part = out.closest('section') ?? this.root;
-    const controls = [...part.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input, button')];
-    for (const c of controls) c.disabled = true;
-    out.textContent = REPLAY_TEXT.sending;
-    const answer = await run();
-    if (this.disposed) return;
-    if (answer.ok) showNotice(answer.text);
-    for (const c of controls) c.disabled = false;
-    out.textContent = answer.text;
-    if (answer.ok) await this.load(answer.text);
+  /** Runs an act of the decision, then reads the match again and shows the act's answer. */
+  private async act(out: HTMLElement, run: () => Promise<ModResult>): Promise<void> {
+    const answer = await runAct(out.closest('section') ?? this.root, out, run);
+    if (this.disposed || !answer.ok) return;
+    showNotice(answer.text);
+    await this.load(answer.text);
   }
 
   private reviewChoices(record: DisputeRow, name: string): HTMLElement {

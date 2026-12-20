@@ -42,7 +42,6 @@ import { skinName, skinPicture, unseenText } from './skin';
 import { SP_TEXT, bonusOf, bonusText } from './SpPill';
 import { titleOf } from './titles';
 
-
 /** How a game ended, for the player whose profile it is (`won`: they won it). Every reason has one. */
 export function reasonText(why: HistoryWhy, won: boolean): string {
   switch (why) {

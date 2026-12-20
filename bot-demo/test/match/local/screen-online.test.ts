@@ -8,7 +8,7 @@ import type { GameState } from '../../../src/types';
 import { createInitialGameState, getPlayerState } from '../../../src/game/engine';
 import { applyAction } from '../../../src/game/reducer';
 import { LocalBotController } from '../../../src/match/LocalBotController';
-import { BotGameScreen } from '../../../src/screens/BotGameScreen';
+import { GameScreen } from '../../../src/screens/GameScreen';
 import { skinUrl } from '../../../src/ui/skin';
 import { DESKTOP, FakeOnlineController, HOSTILE, HUMAN, PHONE, SEED, T, genesis, mount, windowSize } from './fakes';
 
@@ -31,10 +31,10 @@ function startedOnline(): GameState {
   return s;
 }
 
-let screen: BotGameScreen | null = null;
+let screen: GameScreen | null = null;
 
 function open(ctl: FakeOnlineController, opponentName = 'Rival'): HTMLElement {
-  screen = new BotGameScreen(() => {}, { controller: ctl, opponentName });
+  screen = new GameScreen(() => {}, { controller: ctl, opponentName });
   return mount(screen.getElement());
 }
 
@@ -107,7 +107,7 @@ describe('online mode', () => {
     open(new FakeOnlineController(startedOnline(), A));
     expect(driver()).toBeNull();
     screen!.destroy();
-    screen = new BotGameScreen(() => {}, { controller: new LocalBotController(genesis(), HUMAN) });
+    screen = new GameScreen(() => {}, { controller: new LocalBotController(genesis(), HUMAN) });
     expect(driver()).not.toBeNull();
   });
 
@@ -117,7 +117,7 @@ describe('online mode', () => {
     const url = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockImplementation(() => `data:image/png;base64,${n++}`);
     onTestFinished(() => { drawn.mockRestore(); url.mockRestore(); });
     const backs = (cardBacks?: { mine: string | null; theirs: string | null }) => {
-      screen = new BotGameScreen(() => {}, { controller: new FakeOnlineController(startedOnline(), A), cardBacks });
+      screen = new GameScreen(() => {}, { controller: new FakeOnlineController(startedOnline(), A), cardBacks });
       const el = mount(screen.getElement());
       const hand = [...el.querySelectorAll('.opp-hand-cards .card-back img')].map((img) => img.getAttribute('src'));
       const deck = q(el, '.deck-widget-img')!.getAttribute('src');

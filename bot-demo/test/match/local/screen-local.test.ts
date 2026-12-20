@@ -10,7 +10,7 @@ import {
   ritualDraw, sacAncientAndLandscapes, sacrificeLandscape, study,
 } from '../../../src/game/engine';
 import { LocalBotController } from '../../../src/match/LocalBotController';
-import { BotGameScreen } from '../../../src/screens/BotGameScreen';
+import { GameScreen } from '../../../src/screens/GameScreen';
 import { BOT, HOSTILE, HUMAN, T, genesis, mount, stripBookkeeping, withPlayer } from './fakes';
 
 type Zone = 'hand' | 'battlefield' | 'yard' | 'ritualZone';
@@ -32,11 +32,11 @@ function humanMainPhase(): GameState {
   return { ...ctl.state, currentTurn: HUMAN, priorityPlayer: HUMAN, phase: 'play1', combatStep: 'none' };
 }
 
-let screen: BotGameScreen | null = null;
+let screen: GameScreen | null = null;
 
 function open(state: GameState): { ctl: LocalBotController; el: HTMLElement } {
   const ctl = new LocalBotController(state, HUMAN, { now: () => Date.now() });
-  screen = new BotGameScreen(() => {}, { controller: ctl });
+  screen = new GameScreen(() => {}, { controller: ctl });
   return { ctl, el: mount(screen.getElement()) };
 }
 
@@ -125,7 +125,7 @@ describe('the local screen', () => {
     const toast = q(el, '#ritual-toast .ritual-toast-msg');
     expect(toast?.textContent).toBe(ctl.state.pendingRitualPopup!.replace(HUMAN, 'You'));
     toast!.closest('#ritual-toast')!.remove();
-    // The next move does not raise it again (master's state-held popup could).
+    // The next move does not raise it again.
     rightClick(q(el, `#my-landscapes .card`));
     expect(q(el, '#ritual-toast')).toBeNull();
   });
@@ -136,7 +136,7 @@ describe('the local screen', () => {
     const { ctl, el } = open(s);
     const before = ctl.state;
     click(q(el, '#btn-last-breath'));
-    click(q(el, '#btn-question-confirm')); // the in-app question (p1-mobile)
+    click(q(el, '#btn-question-confirm')); // the in-app question
     expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(lastBreath(before, HUMAN)));
     expect(getPlayerState(ctl.state, HUMAN).willPower).toBe(1);
   });
@@ -225,7 +225,7 @@ describe('the local screen', () => {
     expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(sacAncientAndLandscapes(before, HUMAN, [l1.id, l2.id])));
     expect(ctl.state.pendingDiscard).toEqual({ uid: HUMAN, n: 1 });
 
-    // 400 ms after the move, as master showed it.
+    // 400 ms after the move.
     vi.advanceTimersByTime(399);
     expect(q(el, '#discard-overlay')).toBeNull();
     vi.advanceTimersByTime(1);

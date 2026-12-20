@@ -347,7 +347,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the leaderboard in the br
 
       // The role goes while the tab is open: the tab closes.
       await ns.rest(adminPath(me.uid), 'DELETE');
-      await until('the tab closed', () => text(page, '#t100'), (now) => now === 'This tab is for admins, and your admin role has been taken away.');
+      await until('the tab closed', () => text(page, '#admin-gone'), (now) => now === 'This tab is for admins, and your admin role has been taken away.');
 
       assertConsole(me.captures);
     }));

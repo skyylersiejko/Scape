@@ -21,7 +21,7 @@
 // Firebase is reached only through client.sdk (no static firebase imports).
 import type { Uid } from '../../game/actions/types';
 import { errorText, isPermissionDenied } from '../../net/answers';
-import { applyConfigOf, limitsOf, readConfig } from '../../net/config';
+import { applyConfigOf, readConfig } from '../../net/config';
 import {
   DIGEST_RE, DISPUTE_DETAIL_MAX_LEN, DISPUTE_UA_MAX_LEN, LIMITS, PROTOCOL_VERSION, activePath, applyUpdate, configPath,
   disputeDiagnosticsPath, disputePath, disputeRecordUpdate, finalAt, isDisputed, isMatchId, isRankedMeta, isUid,
@@ -31,10 +31,13 @@ import {
   type MatchResult, type PairRow, type RankedMeta, type RatingRow, type RulingInput, type Seats, type WalletRow,
 } from '../../net/contract';
 import { retainOnline, type FirebaseClient } from '../../net/firebase';
+import { Listeners } from '../../net/listeners';
 import { fromServer, metaOf } from '../../net/matchRows';
-import { isObject } from '../../net/rows';
+import { allowanceOf, rateLimitsOf } from '../../net/rate';
+import { isNumber, isObject, numbersAt, textAt } from '../../net/rows';
 import { serverNow as pageServerNow } from '../../net/serverTime';
 import { rankedBanPath, ratePath } from '../../net/social-contract';
+import { inTime } from '../../net/waiting';
 import { DEADLINE_MARGIN_MS } from './times';
 
 /** The waits between the attempts of one apply (§6.12): five more after the first. */
@@ -143,7 +146,7 @@ interface Slot {
 }
 
 const slots = new WeakMap<FirebaseClient, Map<MatchId, Slot>>();
-const watchers = new WeakMap<FirebaseClient, Set<(mid: MatchId) => void>>();
+const watchers = new WeakMap<FirebaseClient, Listeners<[MatchId]>>();
 
 function slotOf(client: FirebaseClient, mid: MatchId): Slot {
   let all = slots.get(client);
@@ -153,22 +156,12 @@ function slotOf(client: FirebaseClient, mid: MatchId): Slot {
   return slot;
 }
 
-function changed(client: FirebaseClient, mid: MatchId): void {
-  for (const listener of [...(watchers.get(client) ?? [])]) {
-    try {
-      listener(mid);
-    } catch (e) {
-      console.warn('[scape] a ranked listener threw:', errorText(e));
-    }
-  }
-}
+const changed = (client: FirebaseClient, mid: MatchId): void => watchers.get(client)?.tell(mid);
 
 /** What this page is doing about one ranked match. */
 export interface RankedActivity {
   /** An apply is being worked on (attempts and the waits between them). */
   readonly applying: boolean;
-  /** A dispute is being sent. */
-  readonly disputing: boolean;
   /** One of this page's ranked writes is in flight (an apply, an ok with it, a dispute or its record). */
   readonly writing: boolean;
   /** How this page's last apply of the match ended; null before one has. */
@@ -177,17 +170,15 @@ export interface RankedActivity {
 
 export function rankedActivity(client: FirebaseClient, mid: MatchId): RankedActivity {
   const slot = slots.get(client)?.get(mid);
-  if (!slot) return { applying: false, disputing: false, writing: false, last: null };
-  return { applying: slot.run !== null, disputing: slot.dispute !== null, writing: slot.writing > 0, last: slot.last };
+  if (!slot) return { applying: false, writing: false, last: null };
+  return { applying: slot.run !== null, writing: slot.writing > 0, last: slot.last };
 }
 
 /** Calls `listener` with the match whenever rankedActivity() of one of the client's matches changes. */
 export function onRankedActivity(client: FirebaseClient, listener: (mid: MatchId) => void): () => void {
   let all = watchers.get(client);
-  if (!all) watchers.set(client, (all = new Set()));
-  const entry = (mid: MatchId) => listener(mid);
-  all.add(entry);
-  return () => void all.delete(entry);
+  if (!all) watchers.set(client, (all = new Listeners('the work on ranked results')));
+  return all.add(listener);
 }
 
 /** Sends one update of a ranked write. False when the rules refused it; other errors throw. */
@@ -211,19 +202,9 @@ async function send(client: FirebaseClient, mid: MatchId, values: Record<string,
 
 // ── Reading ───────────────────────────────────────────────────────────────────
 
-function readRating(v: unknown): RatingRow | null {
-  if (!isObject(v)) return null;
-  const numbers = ['r', 'g', 'w', 'l', 'st', 'bs', 'best', 'dd', 'dn', 'at'].every((k) => typeof v[k] === 'number');
-  return numbers ? (v as unknown as RatingRow) : null;
-}
-
-function readPair(v: unknown): PairRow | null {
-  return isObject(v) && typeof v.d === 'number' && typeof v.n === 'number' && typeof v.m === 'string' ? (v as unknown as PairRow) : null;
-}
-
-function readWallet(v: unknown): WalletRow | null {
-  return isObject(v) && typeof v.sp === 'number' && typeof v.fw === 'number' && typeof v.m === 'string' ? (v as unknown as WalletRow) : null;
-}
+const readRating = (v: unknown): RatingRow | null => (numbersAt(v, ['r', 'g', 'w', 'l', 'st', 'bs', 'best', 'dd', 'dn', 'at']) ? (v as RatingRow) : null);
+const readPair = (v: unknown): PairRow | null => (numbersAt(v, ['d', 'n']) && textAt(v, 'm') !== null ? (v as PairRow) : null);
+const readWallet = (v: unknown): WalletRow | null => (numbersAt(v, ['sp', 'fw']) && textAt(v, 'm') !== null ? (v as WalletRow) : null);
 
 async function value(client: FirebaseClient, path: string): Promise<unknown> {
   const db = client.sdk.database;
@@ -269,7 +250,7 @@ export async function readApply(read: (path: string) => Promise<unknown>, meta: 
   const banOf = async (uid: Uid): Promise<boolean> => {
     try {
       const until = await read(`${rankedBanPath(uid)}/until`);
-      return typeof until === 'number' && until > now;
+      return isNumber(until) && until > now;
     } catch {
       return false; // only the player itself and staff can read it
     }
@@ -526,18 +507,8 @@ export function disputeMatch(client: FirebaseClient, input: DisputeInput, option
 
 /** active/{me}, or undefined when it did not come within ACTIVE_READ_MS. */
 async function activeWithin(client: FirebaseClient, me: Uid): Promise<MatchId | null | undefined> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<undefined>((done) => {
-    timer = setTimeout(() => done(undefined), ACTIVE_READ_MS);
-  });
-  try {
-    const v = await Promise.race([value(client, activePath(me)), late]);
-    return v === undefined ? undefined : isMatchId(v) ? v : null;
-  } catch {
-    return undefined;
-  } finally {
-    clearTimeout(timer);
-  }
+  const v = await inTime(value(client, activePath(me)), ACTIVE_READ_MS).catch(() => undefined);
+  return v === undefined ? undefined : isMatchId(v) ? v : null;
 }
 
 async function rankedDispute(client: FirebaseClient, input: DisputeInput, o: RankedSettings): Promise<DisputeAnswer> {
@@ -611,16 +582,12 @@ async function casualRecord(client: FirebaseClient, input: DisputeInput, o: Rank
     const account = client.auth?.currentUser?.isAnonymous === false;
     if (!account && (opponent === '' || typeof (await value(client, `${profilePath(opponent)}/n`)) !== 'string')) return;
     const [rate, raw] = await Promise.all([value(client, ratePath(o.uid, 'disp')), value(client, configPath())]);
-    const limits = limitsOf(readConfig(raw), 'dispMs', 'dispDay');
+    const limits = rateLimitsOf(readConfig(raw), 'disp');
     if (!limits) return;
-    const row = isObject(rate) && typeof rate.at === 'number' && typeof rate.d === 'number' && typeof rate.n === 'number'
-      ? { at: rate.at, d: rate.d, n: rate.n }
-      : null;
-    // The server has stamped that row, so its day has come, whatever this clock says.
-    const today = Math.max(utcDay(o.now()), row?.d ?? 0);
-    if (row && row.d === today && row.n >= limits.dispDay) return;
-    const wait = row ? row.at + limits.dispMs + DEADLINE_MARGIN_MS - o.now() : 0;
-    if (wait > RECORD_WAIT_MS) return;
+    const row = numbersAt(rate, ['at', 'd', 'n']);
+    const { left, nextAt } = allowanceOf(row, limits, o.now());
+    const wait = nextAt + DEADLINE_MARGIN_MS - o.now();
+    if (left === 0 || wait > RECORD_WAIT_MS) return;
     if (wait > 0) await sleep(wait);
     const db = client.sdk.database;
     const values = disputeRecordUpdate({ mid, by: o.uid, seq: input.seq, why: input.why, day: utcDay(o.now()), rate: row }, db.serverTimestamp());

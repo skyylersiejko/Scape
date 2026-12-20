@@ -5,9 +5,10 @@
 
 import '../styles/admin.css';
 import '../styles/page.css';
-import { readStaffRole, tabsFor, type AdminTab, type AdminTabContext, type StaffRole } from '../admin/registry';
+import { tabsFor, type AdminTab, type AdminTabContext } from '../admin/registry';
 import * as tabItems from '../admin/tab-items';
 import type { AppScreen, ShellContext } from '../main';
+import { readStaffRole, type StaffRole } from '../net/mod';
 import { el } from '../ui/dom';
 import { ItemGroup, inOrder } from './match/chrome';
 

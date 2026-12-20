@@ -28,6 +28,7 @@ import {
   type LobbyHead,
   type LobbyMessage,
 } from '../../src/net/social-contract';
+import { ANSWER_MS } from '../../src/net/waiting';
 import { CHAT_LIMITS, FakeServer, chatConfig, chatRules, guest, poster, settle, type FakePage } from './chat-fakes';
 
 const NOON = Date.UTC(2026, 11, 17, 12, 0);
@@ -491,7 +492,7 @@ describe('limitedAct', () => {
     const { database } = page.client.sdk;
     (database as { get: unknown }).get = () => new Promise(() => {});
     const silent = track(say(page, 'hello'));
-    await settle(11_000);
+    await settle(ANSWER_MS + 100);
     expect(silent.result).toMatchObject({ why: 'error' });
     expect(warn).toHaveBeenCalledTimes(2);
     expect(server.asked).toEqual([]);

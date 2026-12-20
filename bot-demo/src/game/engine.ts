@@ -19,8 +19,8 @@ import {
 //
 // Everything random lives in the state, so the same state and the same calls always
 // give the same result (lockstep play replays a match from its seed and action log):
-// - `state.rng` is an sfc32 generator (rng.ts). Engine code draws through takeInt and
-//   takeShuffle.
+// - `state.rng` is an sfc32 generator (rng.ts). createInitialGameState draws from it directly,
+//   everything later through takeShuffle.
 // - `state.nextId` counts the ids handed out; new ids are `c${n}`. Card instances and
 //   stack entries both take theirs from takeIds.
 // - The engine never reads the clock. createInitialGameState takes `opts.now` and falls
@@ -32,7 +32,6 @@ export function makeInstance(defId: string, id: string): CardInstance {
   return { id, defId, exhausted: false, counters: 0 };
 }
 
-
 /** Takes the next `n` ids (`c${nextId}`, `c${nextId + 1}`, …) and advances `nextId`. */
 export function takeIds(state: GameState, n: number): [string[], GameState] {
   if (!Number.isInteger(n) || n < 0) throw new RangeError(`takeIds: n must be a whole number, got ${n}`);
@@ -40,12 +39,6 @@ export function takeIds(state: GameState, n: number): [string[], GameState] {
   const ids: string[] = [];
   for (let i = 0; i < n; i++) ids.push(`c${first + i}`);
   return [ids, { ...state, nextId: first + n }];
-}
-
-/** A uniform integer in [0, n) from the state's generator (rng.ts nextInt; RangeError for a bad n). */
-export function takeInt(state: GameState, n: number): [number, GameState] {
-  const [value, rng] = nextInt(state.rng, n);
-  return [value, { ...state, rng }];
 }
 
 /** A shuffled copy of `items` from the state's generator (rng.ts shuffleWith). */
@@ -167,7 +160,7 @@ export interface CreateGameOptions {
   /**
    * 128-bit seed: 16 bytes or 32 hex characters (rng.ts seedFrom128; RangeError
    * otherwise). Both clients of an online match pass the same joint seed. Without one
-   * the seed comes from crypto.getRandomValues, so local games are as random as before.
+   * the seed comes from crypto.getRandomValues.
    */
   seed?: Uint8Array | string;
   /**

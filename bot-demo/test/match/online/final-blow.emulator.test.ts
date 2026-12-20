@@ -53,12 +53,14 @@ import { DEADLINE_MARGIN_MS } from '../../../src/match/online/times';
 import { deriveSeed } from '../../../src/match/online/handshake';
 import { buildStartState, replay, type StartState } from '../../../src/match/online/replay';
 import { stateDigest, toActOf } from '../../../src/match/online/moves';
-import { OnlineMatchController, type OnlineMatchUpdate } from '../../../src/match/online/OnlineMatchController';
+import type { MatchUpdate } from '../../../src/match/MatchController';
+import { OnlineMatchController } from '../../../src/match/online/OnlineMatchController';
 import { attachResilience } from '../../../src/match/online/resilience';
 import {
   DB_HOST, PROJECT_ID, createPlayer, emulatorConfig, loadRules, pair, readMatch, rest, sessionFor, until, type Player,
 } from './emulator';
 import { movesOf } from '../../lib/log';
+import { turnPlan } from '../resilience/fixtures';
 import { NO_CLAIMS } from './fixtures';
 import { instrument } from './instrument';
 import {
@@ -434,15 +436,15 @@ describe.skipIf(!DB_HOST)(`FINAL BLOW over the emulators, production rules (${PR
     // Both clients run the striker's finalBlow wait.
     for (const c of [live.a, live.b]) expect(c.state.deadline).toMatchObject({ kind: 'finalBlow', actors: [striker] });
     const waiting = ctlOf(live, opponent);
-    const seen: OnlineMatchUpdate[] = [];
+    const seen: MatchUpdate[] = [];
     stops.push(waiting.subscribe((u) => seen.push(u)));
-    // The production claim: the waiting player's resilience (its turn deadlines only),
-    // attached to its session now, claims once turnMs has passed since the window's head.
+    // The production claim: the waiting player's resilience, attached to its session now,
+    // claims once turnMs has passed since the window's head.
     const resilience = attachResilience(waiting.session, {
-      client: (opponent === alice.uid ? alice : bob).client, visibility: null, logger: quiet, abandon: false,
+      client: (opponent === alice.uid ? alice : bob).client, visibility: null, logger: quiet,
     });
     stops.push(() => resilience.dispose());
-    expect(resilience.view().turn).toMatchObject({ seq: n, pending: striker, kind: 'finalBlow', mine: false, autoClaim: 'waiting' });
+    expect(turnPlan(waiting.session)).toMatchObject({ seq: n, pending: striker, kind: 'finalBlow', mine: false, autoClaim: 'waiting' });
     await whenTrue('the timeout claim applied', [waiting.session], () => waiting.session.seq() === n + 1);
     const end = await checkEnd(live, sim, { winner: opponent, endReason: 'life' });
     expect(end.timeouts?.[striker]).toBe(1);

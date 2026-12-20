@@ -145,7 +145,6 @@ export function resultPopup(gs: GameState, seat: Seat): string {
   });
 }
 
-
 /**
  * Online the match ended with no result (a void or dispute, CONTRACT.md §6.6, or a game called off before
  * both Ancients were chosen). Nothing is accepted afterwards; the only way on is back to the lobby. One

@@ -11,7 +11,7 @@
 // way: no enums, namespaces, parameter properties, value imports or
 // import.meta.env here.
 import type { Uid } from '../game/actions/types';
-import type { MatchId, ServerStamp, Stamped } from './contract';
+import type { ConfigLimits, MatchId, NewsSlot, ServerStamp, Stamped } from './contract';
 
 // ---------------------------------------------------------------------------
 // Rings. A chat is a head `<base>/h`, which counts its messages, and a ring of
@@ -58,7 +58,7 @@ export const REPORTS_QUERY_MAX = 100;
 export const MODLOG_QUERY_MAX = 200;
 
 // ---------------------------------------------------------------------------
-// Fixed bounds. The tunable ones are /config keys (SOCIAL_CONFIG_KEYS below).
+// Fixed bounds. The tunable ones are /config keys (FEATURE_LIMITS below).
 
 /** No message is longer than this, whatever /config/limits says. */
 export const TEXT_HARD_MAX = 500;
@@ -165,7 +165,8 @@ export const REPORT_FIELDS = Object.freeze({
 /**
  * What a mod/log entry records: a mute, its end, a deleted lobby message, a
  * ranked ruling, a dispute review, an edited dispute count, a ranked ban (and
- * its early end) and a flipped switch. contract.ts writes ruling, review and dz.
+ * its early end), a flipped switch and a piece of news. contract.ts writes
+ * ruling, review, dz, flag and news.
  */
 export const MOD_ACTS = ['mute', 'unmute', 'del', 'ruling', 'review', 'dz', 'rban', 'flag', 'news'] as const;
 export type ModAct = (typeof MOD_ACTS)[number];
@@ -183,38 +184,21 @@ export const MOD_ACT_FIELDS = Object.freeze({
 } as const satisfies Record<ModAct, readonly string[]>);
 
 /**
- * The /config keys this area's rules and clients read, as paths below /config
- * (the rules' CFG(key)). The values live in the /config seed, never here. A
- * missing one closes whatever it limits.
+ * The limits in /config that each feature needs: ranked matches, and the acts of each rate kind,
+ * whose first two are the shortest time between two acts and the most acts on one UTC day. For the
+ * rules and for the client a feature with a missing limit is closed; a test compares this with what
+ * the rules read. The values live in the /config seed, never here.
  */
-export const SOCIAL_CONFIG_KEYS = [
-  'flags/chat',
-  'flags/chatRead',
-  'flags/dm',
-  'limits/chatMs',
-  'limits/chatDay',
-  'limits/chatMaxLen',
-  'limits/chatMinAgeMs',
-  'limits/lobbyGapMs',
-  'limits/lobbySoftDay',
-  'limits/lobbySlowGapMs',
-  'limits/mchatMs',
-  'limits/mchatDay',
-  'limits/mchatMaxLen',
-  'limits/mchatOpenMs',
-  'limits/dmMs',
-  'limits/dmDay',
-  'limits/dmMaxLen',
-  'limits/frMs',
-  'limits/frDay',
-  'limits/repMs',
-  'limits/repDay',
-  'limits/blkMs',
-  'limits/blkDay',
-  'limits/dispMs',
-  'limits/dispDay',
-] as const;
-export type SocialConfigKey = (typeof SOCIAL_CONFIG_KEYS)[number];
+export const FEATURE_LIMITS = Object.freeze({
+  ranked: ['maxGap', 'rankedPerDay', 'pairPerDay', 'pairingsPerDay', 'maxOpenDisputes'],
+  chat: ['chatMs', 'chatDay', 'chatMaxLen', 'chatMinAgeMs', 'lobbyGapMs', 'lobbySoftDay', 'lobbySlowGapMs'],
+  mchat: ['mchatMs', 'mchatDay', 'mchatMaxLen', 'mchatOpenMs'],
+  dm: ['dmMs', 'dmDay', 'dmMaxLen'],
+  fr: ['frMs', 'frDay'],
+  rep: ['repMs', 'repDay'],
+  blk: ['blkMs', 'blkDay'],
+  disp: ['dispMs', 'dispDay'],
+} as const satisfies Record<RateKind | 'ranked', readonly (keyof ConfigLimits)[]>);
 
 // ---------------------------------------------------------------------------
 // Value shapes, as read back from the database. Every `at` is written with
@@ -343,7 +327,8 @@ interface LogBase {
 }
 /**
  * mod/log/{id}: create-only. `tgt` is a uid, except for ruling (a match id),
- * review (a dispute record's key, `{mid}_{uid}`) and flag (the switch's name).
+ * review (a dispute record's key, `{mid}_{uid}`), flag (the switch's name) and
+ * news (its slot).
  */
 export type ModLogEntry = LogBase &
   (
@@ -354,6 +339,7 @@ export type ModLogEntry = LogBase &
     | { act: 'dz'; tgt: Uid; n: number }
     | { act: 'rban'; tgt: Uid; until: number; why: string }
     | { act: 'flag'; tgt: string; v: boolean | string }
+    | { act: 'news'; tgt: NewsSlot; t: string; end: number }
   );
 
 // ---------------------------------------------------------------------------

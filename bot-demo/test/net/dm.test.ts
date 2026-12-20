@@ -147,7 +147,9 @@ describe('reading', () => {
     server.mayRead = (path) => path !== `${THREAD}/m`;
     const page = friendsPair();
     const thread = await looking(page);
-    expect(thread.view.reading).toBe('failed');
+    expect(thread.view.reading).toBe('loading'); // a fresh sign-in may still be on its way
+    await settle(20_000);
+    expect([thread.view.reading, page.log.filter((entry) => entry === `listen ${WINDOW}`).length]).toEqual(['failed', 4]);
     server.mayRead = () => true;
     thread.retry();
     await settle();

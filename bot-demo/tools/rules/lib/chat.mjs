@@ -9,7 +9,7 @@
 // by field. So author, name, time, badge and permission are checked on the row:
 // a check on the field alone never sees a write that leaves the field out and
 // keeps the old author (VERDICT-P1 A10).
-import { ACCOUNT, AUTH, BUMPED, CFG, CFGN, DAY, IS_ME, IS_NOW, IS_NUMBER, MID, NAME, NEW, NOTMUTED, NR, OLD, OTHER_FALSE, POSTER, SLOT, STAFF, TEXT, UID, and, or, queryLast, re, tern } from './expr.mjs';
+import { ACCOUNT, AUTH, BUMPED, CFG, CFGN, DAY, IS_ME, IS_NOW, IS_NUMBER, IS_STRING, MID, NAME, NEW, NOTMUTED, NR, OLD, OTHER_FALSE, POSTER, SLOT, STAFF, TEXT, UID, and, or, queryLast, re, tern } from './expr.mjs';
 
 const S = NEW('s');
 /** On the row: written by me, now. */
@@ -129,7 +129,7 @@ export function mchatRules(p) {
           s: IS_NUMBER,
           by: IS_ME,
           at: IS_NOW,
-          t: { '.validate': 'newData.isString()' },
+          t: IS_STRING,
           $other: OTHER_FALSE,
         },
       },

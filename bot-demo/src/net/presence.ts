@@ -1,4 +1,4 @@
-// Global presence (contract.ts PresenceValue): presence/{uid} = { on, at, n, st, i? }.
+// Global presence: presence/{uid} = { on, at, n, st, i? } (CONTRACT.md §4.1).
 //
 // While connected the row is { on: true, at: serverTimestamp(), n: name, st, i: picture }. An
 // onDisconnect handler, armed on the server once per connection before its first online
@@ -7,9 +7,9 @@
 // below says `name` and `picture`; the stored fields are `n` and `i`.
 //
 // The rules refuse a write that leaves the row online sooner than PRESENCE_GAP_MS after
-// the row's last `at` (review quota Q1): each such write reaches everybody who has the
-// list on screen. So the page writes at most once a gap: status, name and picture changes made
-// meanwhile go out together, in one write, once it has passed. The row may be younger than a
+// the row's last `at`: each such write reaches everybody who has the list on screen. So the page
+// writes at most once a gap: status, name and picture changes made meanwhile go out together, in
+// one write, once it has passed. The row may be younger than a
 // gap when a connection starts (the page before a reload just left it), so each connection
 // reads its `at` first. A write or an arm that is refused all the same (another tab, device
 // or connection wrote the row in the meantime) is tried again a gap later.
@@ -22,10 +22,10 @@
 // The lobby reads who is online with the bounded query D2 allows:
 // orderByChild('on').equalTo(true).limitToFirst(<= 200).
 
-import type { DataSnapshot } from 'firebase/database';
 import { isPermissionDenied } from './answers';
 import {
   LOBBY_QUERY_MAX,
+  PRESENCE_GAP_MS,
   PRESENCE_ROOT,
   PRESENCE_STATUSES,
   isPicture,
@@ -35,7 +35,8 @@ import {
   type PresenceStatus,
 } from './contract';
 import type { FirebaseClient } from './firebase';
-import { isObject } from './rows';
+import { Listeners } from './listeners';
+import { childrenOf, isObject } from './rows';
 import { serverNow } from './serverTime';
 
 /** contract.ts PRESENCE_ROOT. */
@@ -43,12 +44,10 @@ export const PRESENCE_PATH = PRESENCE_ROOT;
 /** Upper bound for the online query: contract.ts LOBBY_QUERY_MAX, 200 (the rules allow no more). */
 export const ONLINE_QUERY_LIMIT = LOBBY_QUERY_MAX;
 /**
- * The shortest time between two writes that leave the row online: the rules' PRESENCE_GAP_MS
- * (tools/rules/lib/lobby.mjs; a test keeps the two equal). Counted on this page's clock from
- * the answer to its last write, which the server sent after it had stamped `at`.
+ * Added to every wait for PRESENCE_GAP_MS, against timers that fire a little early. The gap counts
+ * on this page's clock from the answer to its last write, which the server sent after it had
+ * stamped `at`.
  */
-export const PRESENCE_GAP_MS = 2_000;
-/** Added to every wait for the gap, against timers that fire a little early. */
 const GAP_MARGIN_MS = 100;
 /** Tries of a refused arm or online write, one gap apart, before the refusal is reported. */
 export const PRESENCE_REFUSED_TRIES = 3;
@@ -188,7 +187,7 @@ function createPresence(client: FirebaseClient, options: PresenceOptions): OwnPr
   let nextWriteAt = 0;
   /** Ends the current wait for the gap at once (stop, hand-over, a connection change). */
   let endWait: (() => void) | null = null;
-  const connectionListeners = new Set<(connected: boolean) => void>();
+  const connectionListeners = new Listeners<[boolean]>('the connection');
 
   const gapFromNow = (): void => {
     nextWriteAt = Math.max(nextWriteAt, Date.now() + PRESENCE_GAP_MS + GAP_MARGIN_MS);
@@ -313,7 +312,7 @@ function createPresence(client: FirebaseClient, options: PresenceOptions): OwnPr
         run = null;
         void announce();
       }
-      for (const listener of [...connectionListeners]) listener(connected);
+      connectionListeners.tell(connected);
     },
     (error) => report(error),
   );
@@ -367,9 +366,9 @@ function createPresence(client: FirebaseClient, options: PresenceOptions): OwnPr
       return announce();
     },
     onConnectionChange(listener: (connected: boolean) => void): () => void {
-      connectionListeners.add(listener);
+      const off = connectionListeners.add(listener);
       listener(connected);
-      return () => { connectionListeners.delete(listener); };
+      return off;
     },
     async stop(): Promise<void> {
       if (stopped) return;
@@ -409,8 +408,6 @@ export interface OnlineUser {
   readonly st: PresenceStatus | null;
   /** The picture that the player chose, or null. */
   readonly picture: string | null;
-  /** Server time of the row's last online write; null if missing. */
-  readonly at: number | null;
 }
 
 export interface OnlineSnapshot {
@@ -450,7 +447,7 @@ export function subscribeOnline(
   const off = db.onValue(
     onlineQuery,
     (snap) => {
-      if (active) listener(readOnlineSnapshot(snap, limit));
+      if (active) listener(parseOnlineRows(childrenOf(snap), limit));
     },
     (error) => {
       if (active) options.onError?.(error);
@@ -468,14 +465,6 @@ export function clampLimit(limit: number | undefined): number {
   return Math.min(ONLINE_QUERY_LIMIT, Math.max(1, Math.floor(limit)));
 }
 
-function readOnlineSnapshot(snap: DataSnapshot, limit: number): OnlineSnapshot {
-  const rows: Array<readonly [string, unknown]> = [];
-  snap.forEach((child) => {
-    if (child.key !== null) rows.push([child.key, child.val()]);
-  });
-  return parseOnlineRows(rows, limit);
-}
-
 /** Builds a snapshot from raw [uid, row] pairs, ignoring malformed rows. */
 export function parseOnlineRows(rows: ReadonlyArray<readonly [string, unknown]>, limit: number): OnlineSnapshot {
   const users: OnlineUser[] = [];
@@ -486,7 +475,6 @@ export function parseOnlineRows(rows: ReadonlyArray<readonly [string, unknown]>,
       name: isPlayerName(row.n) ? row.n : 'Guest',
       st: isPresenceStatus(row.st) ? row.st : null,
       picture: isPicture(row.i) ? row.i : null,
-      at: typeof row.at === 'number' && Number.isFinite(row.at) ? row.at : null,
     });
   }
   return { count: users.length, users, capped: rows.length >= limit, limit };

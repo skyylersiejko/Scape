@@ -14,11 +14,6 @@ export function serverNow(): number {
   return Date.now() + offsetMs;
 }
 
-/** Last offset reported by the server (server time minus local time), in ms. */
-export function serverTimeOffset(): number {
-  return offsetMs;
-}
-
 /** True once the server has reported an offset in this page. */
 export function isServerTimeKnown(): boolean {
   return known;

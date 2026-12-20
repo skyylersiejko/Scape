@@ -5,7 +5,7 @@
 //   FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9100 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9199 \
 //     nice -n 19 npx vitest run --maxWorkers=4 test/net/matchmaking.emulator.test.ts
 // Rules: open by default. MM_RULES_FILE=<rules JSON built with TEST_LIMITS> loads those rules
-// instead, e.g. the Phase 0 rules: `node tools/rules/build.mjs --print --test > rules.json`.
+// instead: `node tools/rules/build.mjs --print --test > rules.json`.
 // The two race tests run only with rules, because only the rules make a race safe; so do the
 // lobby review's regressions (C1, C6, C7, 3 Dec 2026), whose outcome the rules decide.
 //
@@ -257,7 +257,7 @@ describe.skipIf(!DB_HOST)(`matchmaking on the emulators (${PROJECT_ID}, ${RULES_
     await rest('', 'PATCH', rows); // one owner write, not a burst
   }
 
-  /** A casual join as the client writes it: the entry with its stamp (review quota Q1). */
+  /** A casual join as the client writes it: the entry with its stamp. */
   async function writeEntry(p: Player): Promise<void> {
     const db = p.client.sdk.database;
     await db.update(db.ref(p.client.db), casualJoinUpdate(p.uid, db.serverTimestamp()));

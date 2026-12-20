@@ -2,7 +2,8 @@
 // more online rows, then it stops being the player without a word. The rest of the handle:
 // presence.test.ts and account-presence.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PRESENCE_GAP_MS, ownPresence, startPresence } from '../../src/net/presence';
+import { PRESENCE_GAP_MS } from '../../src/net/contract';
+import { ownPresence, startPresence } from '../../src/net/presence';
 import { SERVER_TS, deferred, fakeDatabase, flush } from './fakes';
 
 const CONNECTED = '.info/connected';

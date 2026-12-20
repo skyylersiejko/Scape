@@ -7,7 +7,6 @@ import { getPending } from '../../game/pending';
 import { digest } from '../../game/digest';
 import { encodeAction, parseAction } from '../../game/actions/parse';
 import type { GameAction, Uid } from '../../game/actions/types';
-import type { GameEvent } from '../../game/events';
 import { claimWhyFor, type MatchId, type MoveWrite } from '../../net/contract';
 
 /** Actions anyone may write whatever head.toAct says (the rules check their own windows). */
@@ -40,7 +39,6 @@ export interface PreparedMove {
   readonly action: GameAction;
   /** The state after the local pre-check; the authoritative state comes from the log. */
   readonly next: GameState;
-  readonly events: readonly GameEvent[];
   /** The write for moveUpdate(). */
   readonly write: MoveWrite;
 }
@@ -85,5 +83,5 @@ export function prepareMove(
     toAct,
     ...(claim ? { claim } : {}),
   };
-  return { ok: true, action, next, events: applied.events, write };
+  return { ok: true, action, next, write };
 }

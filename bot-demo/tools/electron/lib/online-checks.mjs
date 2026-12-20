@@ -107,7 +107,7 @@ export const MISSING_MATCH = {
   text: /^\[scape\] online match: you are not a player in this match/,
 };
 
-/** Every online screen that a route opens. Feature agents fill them in; the routes stay. */
+/** Every online screen that a route opens. */
 const ROUTES = [
   ['Account', '#/account'],
   ['Profile', '#/profile'],
@@ -133,7 +133,7 @@ export async function tourOnlineScreens(check, page) {
 }
 
 /**
- * C8: location.reload(), with which signing in and out will end (PLAN §3.8), comes back to the
+ * C8: location.reload(), with which signing in and out end, comes back to the
  * same screen as the same player. Ends in the lobby.
  */
 export async function checkReload(check, page, me) {

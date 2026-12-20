@@ -2,8 +2,8 @@
 // the no-contest debug log (§9). Pure: the clock is a parameter.
 import type { Uid } from '../../game/actions/types';
 import {
-  DISPUTE_WHYS, FORFEIT_WHYS, LIMITS, PROTOCOL_VERSION, finalAt, isDisputed, isRankedMeta, matchOutcome, otherPlayer,
-  type ClaimWhy, type DisputeWhy, type HistoryWhy, type Limits, type MatchHead, type MatchId, type MatchMeta,
+  FORFEIT_WHYS, LIMITS, PROTOCOL_VERSION, finalAt, isDisputed, isRankedMeta, matchOutcome, otherPlayer,
+  type ClaimWhy, type HistoryWhy, type Limits, type MatchHead, type MatchId, type MatchMeta,
   type MatchPresenceValue, type MatchResult, type MatchSetup, type Outcome, type ResultClaim, type VoidWhy,
 } from '../../net/contract';
 
@@ -144,10 +144,6 @@ export function applyDueAt(
 export function disputeSeq(seq: number, limits: Pick<Limits, 'maxSeq'>): number {
   if (!Number.isFinite(seq)) return 0;
   return Math.min(Math.max(0, Math.floor(seq)), limits.maxSeq);
-}
-
-export function isDisputeWhy(v: unknown): v is DisputeWhy {
-  return typeof v === 'string' && (DISPUTE_WHYS as readonly string[]).includes(v);
 }
 
 /** The JSON saved under DEBUG_STORAGE_PREFIX + mid when a match ends as no contest (§9). */

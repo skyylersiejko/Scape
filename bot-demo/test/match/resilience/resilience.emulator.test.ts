@@ -19,15 +19,15 @@ import { TEST_LIMITS as L, matchOutcome, type Limits, type MatchNode } from '../
 import { type OnlineMatchSession } from '../../../src/match/online/session';
 import { DEADLINE_MARGIN_MS } from '../../../src/match/online/times';
 import { stateDigest, toActOf } from '../../../src/match/online/moves';
-import {
-  attachResilience, resumeActiveMatch, type ClaimAttempt, type Resilience, type ResilienceOptions,
-} from '../../../src/match/online/resilience';
-
+import { watchAbandon } from '../../../src/match/online/abandon';
+import { resumeActiveMatch } from '../../../src/match/online/rejoin';
+import { attachResilience, type Resilience } from '../../../src/match/online/resilience';
+import type { WatchOptions } from '../../../src/match/online/resilience/watch';
 import { OnlineMatchController, type OnlineMatchControllerOptions } from '../../../src/match/online/OnlineMatchController';
 import { movesOf } from '../../lib/log';
-import { FakeVisibility } from './fixtures';
+import { FakeVisibility, quietLog, turnPlan } from './fixtures';
 import {
-  DB_HOST, createPlayer, emulatorConfig, loadRules, pair, readMatch, rest, sessionFor, until, type Player,
+  DB_HOST, claimsOf, createPlayer, emulatorConfig, loadRules, pair, readMatch, rest, sessionFor, until, type Claim, type Player,
 } from './emulator';
 
 /** Network and timer slack for "about this long after" checks on a local emulator. */
@@ -43,7 +43,7 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
   let alice: Player;
   let bob: Player;
   const sessions: OnlineMatchSession[] = [];
-  const attached: Resilience[] = [];
+  const attached: Array<{ dispose(): void }> = [];
 
   let limits: Limits = L;
   const session = (p: Player, mid: string) => {
@@ -51,10 +51,16 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
     sessions.push(s);
     return s;
   };
-  const attach = (s: OnlineMatchSession, p: Player, options: ResilienceOptions = {}) => {
-    const r = attachResilience(s, { client: p.client, visibility: null, logger: { warn: () => {}, info: () => {} }, ...options });
+  const attach = (s: OnlineMatchSession, p: Player, options: WatchOptions = {}) => {
+    const r = attachResilience(s, { client: p.client, visibility: null, logger: quietLog(), ...options });
     attached.push(r);
     return r;
+  };
+  /** The abandon watcher alone, so that no timeout claims muddle the log. */
+  const attachAbandon = (s: OnlineMatchSession, p: Player) => {
+    const w = watchAbandon(s, { client: p.client, visibility: null, logger: quietLog() });
+    attached.push(w);
+    return w;
   };
   const playerOf = (uid: string) => (uid === alice.uid ? alice : bob);
 
@@ -143,9 +149,9 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
       // before turnMs has passed on the server: the rules refuse it, and the
       // watcher retries until the server's clock agrees. P never claims (no watcher).
       W.skew = 2_000;
-      const attempts: ClaimAttempt[] = [];
-      const r = attach(sW, W, { abandon: false, onAttempt: (a) => attempts.push(a) });
-      expect(r.view().turn).toMatchObject({ seq: 0, pending: P.uid, kind: 'main', mine: false, autoClaim: 'waiting' });
+      const attempts = claimsOf(sW);
+      attach(sW, W);
+      expect(turnPlan(sW)).toMatchObject({ seq: 0, pending: P.uid, kind: 'main', mine: false, autoClaim: 'waiting' });
 
       await until('the afk claim, final on both sides', () => [sP.outcome.kind, sW.outcome.kind], (k) => k.every((x) => x === 'final'), 40_000);
       await until('P applied every claim', () => seen.length, (n) => n === 3);
@@ -173,7 +179,7 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
       expect(seen.map((x) => x.state.timeouts?.[P.uid] ?? 0)).toEqual([1, 2, 3]);
       expect(sP.state()!).toMatchObject({ winner: W.uid, endReason: 'afk' });
       expect(m.result!.ok?.[P.uid]).toBeTypeOf('number');
-      expect(r.view().turn.seq).toBeNull();
+      expect(turnPlan(sW)).toBeNull();
     } finally {
       limits = L;
       await loadRules(L);
@@ -186,10 +192,12 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
     try {
       // Both watch from before the start (as the match screen attaches them); the
       // pending player's own claims always come before the waiting player's turnMs.
-      const attempts = new Map<string, ClaimAttempt[]>([[alice.uid, []], [bob.uid, []]]);
+      const attempts = new Map<string, Claim[]>();
       const { mid, P, W, sP, sW, startAt } = await startMatch((sA, sB) => {
-        attach(sA, alice, { onAttempt: (a) => attempts.get(alice.uid)!.push(a) });
-        attach(sB, bob, { onAttempt: (a) => attempts.get(bob.uid)!.push(a) });
+        for (const [s, p] of [[sA, alice], [sB, bob]] as const) {
+          attempts.set(p.uid, claimsOf(s));
+          attach(s, p);
+        }
       });
       const seen = record(sW);
       const attemptsP = attempts.get(P.uid)!;
@@ -225,16 +233,13 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
 
   it('abandon: a dropped client goes off through its onDisconnect, and after abandonMs the other claims; final at once', async () => {
     const { mid, P, W, sP, sW } = await startMatch();
-    // W watches for abandon only (no timeout claims muddle the log); P drops.
-    const attempts: ClaimAttempt[] = [];
-    const r = attach(sW, W, { deadlines: false, onAttempt: (a) => attempts.push(a) });
-    expect(r.view().abandon).toMatchObject({ opponentOff: false, willClaim: false });
+    const attempts = claimsOf(sW);
+    const abandon = attachAbandon(sW, W);
+    expect(abandon.view()).toMatchObject({ opponentOff: false, willClaim: false });
     P.goOffline();
     await until('W sees P off', () => sW.opponentPresence()?.on === false);
     const offAt = sW.opponentPresence()!.at;
-    expect(r.view().abandon).toEqual({
-      opponentOff: true, offSince: offAt, claimAt: offAt + L.abandonMs + 150, willClaim: true,
-    });
+    expect(abandon.view()).toEqual({ opponentOff: true, claimAt: offAt + L.abandonMs + DEADLINE_MARGIN_MS, willClaim: true });
     await until('P knows it is offline', () => sP.isConnected === false);
 
     await until('the abandon claim', () => sW.result()?.claim ?? null, Boolean, 15_000);
@@ -259,8 +264,8 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
 
   it('a reconnect within abandonMs: the clock stops and nobody claims', async () => {
     const { mid, P, W, sW } = await startMatch();
-    const attempts: ClaimAttempt[] = [];
-    const r = attach(sW, W, { deadlines: false, onAttempt: (a) => attempts.push(a) });
+    const attempts = claimsOf(sW);
+    const abandon = attachAbandon(sW, W);
     P.goOffline();
     await until('W sees P off', () => sW.opponentPresence()?.on === false);
     const offAt = sW.opponentPresence()!.at;
@@ -268,7 +273,7 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
     P.goOnline();
     await until('W sees P back', () => sW.opponentPresence()?.on === true, Boolean, 5_000);
     expect(W.serverNow()).toBeLessThan(offAt + L.abandonMs);
-    expect(r.view().abandon).toEqual({ opponentOff: false, offSince: null, claimAt: null, willClaim: false });
+    expect(abandon.view()).toEqual({ opponentOff: false, claimAt: null, willClaim: false });
     // Well past the claim time of the absence that ended.
     await sleep(Math.max(0, offAt + L.abandonMs + 1_500 - W.serverNow()));
     const m = await readMatch(mid);
@@ -285,8 +290,8 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
     expect(await sP.submit({ t: 'advancePhase' })).toMatchObject({ ok: true, seq: 2 });
     await inSync(sP, sW);
     const before = { seq: sP.seq(), digests: [...sP.digestLog()], digest: stateDigest(sP.state()!), state: sP.state() };
-    const attempts: ClaimAttempt[] = [];
-    attach(sW, W, { deadlines: false, onAttempt: (a) => attempts.push(a) });
+    const attempts = claimsOf(sW);
+    attachAbandon(sW, W);
 
     // Exit to the lobby (§6.11): match presence off, the game stays active.
     await sP.dispose();
@@ -321,10 +326,10 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
     const { mid, P, sP } = await startMatch();
     // P's clock is far behind: its own claim is not due yet.
     P.skew = -60_000;
-    const attempts: ClaimAttempt[] = [];
+    const attempts = claimsOf(sP);
     const vis = new FakeVisibility();
-    const r = attach(sP, P, { abandon: false, visibility: vis, onAttempt: (a) => attempts.push(a) });
-    expect(r.view().turn).toMatchObject({ seq: 0, kind: 'main', mine: true, autoClaim: 'own' });
+    attach(sP, P, { visibility: vis });
+    expect(turnPlan(sP)).toMatchObject({ seq: 0, kind: 'main', mine: true, autoClaim: 'own' });
 
     // One synchronous block: the player's own move is submitted first; then the
     // deadline passes on P's clock and the watcher looks again (the page became
@@ -337,14 +342,14 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
 
     expect(await move).toMatchObject({ ok: true, seq: 1 });
     await until('the claim settled', () => attempts.length, (n) => n === 1);
-    expect(attempts[0]).toMatchObject({ action: 'claimTimeout', ifSeq: 0, attempt: 1, result: { ok: false, code: 'stale' } });
+    expect(attempts[0]).toMatchObject({ action: 'claimTimeout', ifSeq: 0, result: { ok: false, code: 'stale' } });
     // Nothing was written for it: seq 1 is the move, and play2 was not skipped.
     await sleep(300);
     const m = await readMatch(mid);
     expect(log(m).map((e) => [e.n, e.t, e.by])).toEqual([[1, 'advancePhase', P.uid]]);
     expect(sP.state()!.phase).toBe('play2');
     // Re-armed for seq 1 (still P's turn), from its own head.
-    expect(r.view().turn).toMatchObject({ seq: 1, kind: 'main', mine: true, autoClaimAt: m.head!.at + L.turnShownMs });
+    expect(turnPlan(sP)).toMatchObject({ seq: 1, kind: 'main', mine: true, autoClaimAt: m.head!.at + L.turnShownMs });
     expect(attempts).toHaveLength(1);
     expect((await sP.concede()).ok).toBe(true);
   }, 60_000);
@@ -353,12 +358,9 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
     const mid = await pair(alice, bob);
     const sA = session(alice, mid);
     const sB = session(bob, mid);
-    const attempts = new Map<string, ClaimAttempt[]>([[alice.uid, []], [bob.uid, []]]);
+    const attempts = new Map<string, Claim[]>([[alice.uid, claimsOf(sA)], [bob.uid, claimsOf(sB)]]);
     const options = (p: Player): OnlineMatchControllerOptions => ({
-      attach: (s) => attachResilience(s, {
-        client: p.client, visibility: null, logger: { warn: () => {}, info: () => {} },
-        onAttempt: (a) => attempts.get(p.uid)!.push(a),
-      }),
+      attach: (s) => attachResilience(s, { client: p.client, visibility: null, logger: quietLog() }),
     });
     const readyA = OnlineMatchController.whenReady(sA, options(alice));
     const readyB = OnlineMatchController.whenReady(sB, options(bob));
@@ -396,11 +398,13 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
     limits = { ...L, ...LONG_WINDOW, abandonMs: L.afkLimit * L.turnShownMs };
     await loadRules(limits);
     try {
-      const attempts = new Map<string, ClaimAttempt[]>([[alice.uid, []], [bob.uid, []]]);
+      const attempts = new Map<string, Claim[]>();
       const watchers = new Map<string, Resilience>();
       const { mid, P, W, sP, sW, startAt } = await startMatch((sA, sB) => {
-        watchers.set(alice.uid, attach(sA, alice, { onAttempt: (a) => attempts.get(alice.uid)!.push(a) }));
-        watchers.set(bob.uid, attach(sB, bob, { onAttempt: (a) => attempts.get(bob.uid)!.push(a) }));
+        for (const [s, p] of [[sA, alice], [sB, bob]] as const) {
+          attempts.set(p.uid, claimsOf(s));
+          watchers.set(p.uid, attach(s, p));
+        }
       });
       const rP = watchers.get(P.uid)!;
       // P stays, and idles from the start of its turn. W leaves for the lobby a second later
@@ -412,9 +416,10 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
       const off = sP.opponentPresence()!.at;
       const banner = rP.view().abandon;
       expect(banner).toMatchObject({ opponentOff: true, willClaim: true, claimAt: off + limits.abandonMs + DEADLINE_MARGIN_MS });
-      let held: { seq: number | null; timeouts: number } | null = null;
-      rP.subscribe((v) => {
-        if (v.turn.afkHeld && !held) held = { seq: v.turn.seq, timeouts: sP.state()?.timeouts?.[P.uid] ?? 0 };
+      let held: { seq: number; timeouts: number } | null = null;
+      sP.onChange(() => {
+        const plan = turnPlan(sP);
+        if (plan?.afkHeld) held ??= { seq: plan.seq, timeouts: sP.state()?.timeouts?.[P.uid] ?? 0 };
       });
 
       // Two strikes go out at turnShownMs; the third would hand W the match (afk): held until the abandon claim.
@@ -450,10 +455,12 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
     limits = { ...L, maxSeq: 2 };
     await loadRules(limits);
     try {
-      const attempts: ClaimAttempt[] = [];
+      const attempts: Claim[][] = [];
       const { mid, P, sP, sW } = await startMatch((sA, sB) => {
-        attach(sA, alice, { onAttempt: (a) => attempts.push(a) });
-        attach(sB, bob, { onAttempt: (a) => attempts.push(a) });
+        for (const [s, p] of [[sA, alice], [sB, bob]] as const) {
+          attempts.push(claimsOf(s));
+          attach(s, p);
+        }
       });
       // The pending player fills the log by hand, with play1 and play2; its end step is left.
       for (let n = 1; n <= 2; n++) expect(await sP.submit({ t: 'advancePhase' })).toMatchObject({ ok: true, seq: n });
@@ -464,7 +471,7 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
       expect(log(m).map((e) => [e.t, e.by])).toEqual(Array.from({ length: 2 }, () => ['advancePhase', P.uid]));
       // P was due to claim its end step at turnShownMs: past it now, and nothing was sent.
       await sleep(Math.max(0, m.head!.at + L.turnShownMs + 500 - P.serverNow()));
-      expect(attempts).toEqual([]);
+      expect(attempts).toEqual([[], []]);
       const stopAt = Date.now() + 5_000;
       for (;;) {
         const locks = await Promise.all([alice, bob].map((p) => rest(`active/${p.uid}`)));

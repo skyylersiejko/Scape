@@ -14,12 +14,13 @@ import {
 import { CLOSED_CONFIG, readConfig } from '../../src/net/config';
 import { DAY_MS, utcDay } from '../../src/net/contract';
 import { timeText } from '../../src/net/rate';
-import { SANCTION_FOREVER } from '../../src/net/social-contract';
+import { FEATURE_LIMITS, SANCTION_FOREVER } from '../../src/net/social-contract';
 import { FakeWorld } from './account-fakes';
 
 const RAW_CONFIG = JSON.parse(readFileSync(new URL('../../tools/config/config.prod.json', import.meta.url), 'utf8')) as Record<string, any>;
 const CONFIG = readConfig(RAW_CONFIG);
 const FEATURES: Feature[] = ['ranked', 'chat', 'dm', 'matchText', 'friends', 'report'];
+const LIMITS_OF = { ranked: 'ranked', chat: 'chat', dm: 'dm', matchText: 'mchat', friends: 'fr', report: 'rep' } as const satisfies Record<Feature, keyof typeof FEATURE_LIMITS>;
 const NOW = Date.UTC(2026, 11, 17, 12, 0);
 const HOUR = 3_600_000;
 
@@ -100,10 +101,8 @@ describe('firstMissing', () => {
 
   it.each<[Feature, string[]]>([
     ['ranked', ['flags', 'ranked']], ['ranked', ['elo', 'rows', 'r16']], ['ranked', ['season']], ['ranked', ['sp', 'game']],
-    ['ranked', ['limits', 'rankedPerDay']], ['ranked', ['limits', 'maxOpenDisputes']],
-    ['chat', ['flags', 'chat']], ['chat', ['limits', 'chatMs']], ['chat', ['limits', 'lobbySoftDay']],
-    ['dm', ['flags', 'dm']], ['dm', ['limits', 'dmDay']],
-    ['matchText', ['limits', 'mchatMaxLen']], ['friends', ['limits', 'frDay']], ['report', ['limits', 'repMs']],
+    ['chat', ['flags', 'chat']], ['dm', ['flags', 'dm']],
+    ...FEATURES.flatMap((feature) => FEATURE_LIMITS[LIMITS_OF[feature]].map((name): [Feature, string[]] => [feature, ['limits', name]])),
   ])('%s is closed when %j is missing in /config, and nothing else is', (feature, path) => {
     const config = without(...path);
     expect(what(feature, { config })).toBe('closed');

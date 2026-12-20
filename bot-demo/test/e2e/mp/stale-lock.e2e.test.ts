@@ -8,7 +8,7 @@ import {
 } from './harness.ts';
 
 /**
- * Scenario 5 of the online suite (Phase 0, `e2e`): a player's active/{uid} lock still
+ * Scenario 5 of the online suite: a player's active/{uid} lock still
  * points at a match that already has a final result. On a build with VITE_FB_LIMITS=e2e
  * and rules generated from E2E_LIMITS (src/net/limits.ts).
  *

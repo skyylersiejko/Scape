@@ -18,7 +18,7 @@ import { LIMITS, matchOutcome } from '../../../src/net/contract';
 import { DEADLINE_MARGIN_MS } from '../../../src/match/online/times';
 import { buildStartState } from '../../../src/match/online/replay';
 import { attachResilience } from '../../../src/match/online/resilience';
-import { A, AutoSession, B, MID, T0, headOf, quietLog } from './fixtures';
+import { A, AutoSession, B, MID, T0, headOf, quietLog, turnPlan } from './fixtures';
 
 /** How long after a submit the session stamps the move. */
 const LATENCY = 120;
@@ -73,7 +73,7 @@ describe("the viewer's own AFK-ending claim while the opponent is away (producti
       await vi.advanceTimersByTimeAsync(T0 + 2 * (LIMITS.turnShownMs + LATENCY) + 1_000 - Date.now());
       expect(session.landed.map((l) => [l.t, l.timeouts])).toEqual([['claimTimeout', 1], ['claimTimeout', 2]]);
       // The third would end the match by AFK in the absent opponent's favour: held.
-      expect(r.view().turn).toMatchObject({ seq: 2, mine: true, kind: 'main', afkHeld: true, autoClaimAt: null });
+      expect(turnPlan(session)).toMatchObject({ seq: 2, mine: true, kind: 'main', afkHeld: true, autoClaimAt: null });
 
       await vi.advanceTimersByTimeAsync(120_000);
       // The abandon claim ended the match, when the banner said it would.
@@ -101,14 +101,14 @@ describe("the viewer's own AFK-ending claim while the opponent is away (producti
     const held = session.head()!;
     expect(held.seq).toBe(2);
     expect(Date.now()).toBeGreaterThan(held.at + LIMITS.turnShownMs);
-    expect(r.view().turn).toMatchObject({ seq: held.seq, afkHeld: true, autoClaimAt: null });
+    expect(turnPlan(session)).toMatchObject({ seq: held.seq, afkHeld: true, autoClaimAt: null });
     expect(session.calls.map((c) => [c.action.t, c.opts?.ifSeq])).toEqual([['claimTimeout', 0], ['claimTimeout', 1]]);
 
     // Back in time: the AFK clock applies as normal, from head.at (no fresh window).
     const back = Date.now();
     session.setPresence({ on: true, at: back });
     expect(r.view().abandon.opponentOff).toBe(false);
-    expect(r.view().turn).toMatchObject({ seq: held.seq, afkHeld: false, autoClaim: 'own', autoClaimAt: held.at + LIMITS.turnShownMs });
+    expect(turnPlan(session)).toMatchObject({ seq: held.seq, afkHeld: false, autoClaim: 'own', autoClaimAt: held.at + LIMITS.turnShownMs });
     expect(session.calls.at(-1)).toMatchObject({ action: { t: 'claimTimeout' }, opts: { ifSeq: held.seq }, at: back });
     await vi.advanceTimersByTimeAsync(LATENCY);
     expect(session.result()?.claim).toMatchObject({ w: opponent, why: 'afk', by: viewer });

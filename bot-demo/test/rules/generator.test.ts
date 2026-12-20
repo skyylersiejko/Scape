@@ -341,7 +341,7 @@ describe('the checks of every build', () => {
     expect(module("// auth.token.email_verified === true\n/* root.child('config/x')\n * now % 86400000 */\nconst a = 1;")).toEqual([]);
     const written: Array<[string, string]> = [
       ["'auth != null'", 'AUTH'],
-      ["\"auth.token.firebase.sign_in_provider === 'password'\"", 'GUEST or ACCOUNT'],
+      ["\"auth.token.firebase.sign_in_provider === 'password'\"", 'ACCOUNT'],
       ["'auth.token.email_verified === true'", 'VERIFIED'],
       ["`root.child('em/' + $k).val()`", 'EMAIL_PLAIN, EKEY, EM_OK or POSTER'],
       ["\"root.child('admins/' + auth.uid).val() === true\"", 'ADMIN or STAFF'],

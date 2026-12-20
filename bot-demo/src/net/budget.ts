@@ -58,18 +58,6 @@ export function showingMatch(view: () => MatchOnScreen): () => void {
   };
 }
 
-const restListeners = new Set<(resting: boolean) => void>();
-
-/**
- * Calls `listener` with true when this page gives its connection back because nobody is here, and
- * with false when it takes it again. Listeners of the database come back by themselves; a chat may
- * want to drop its own, so as not to read everything once more. Returns the function that stops it.
- */
-export function onResting(listener: (resting: boolean) => void): () => void {
-  restListeners.add(listener);
-  return () => void restListeners.delete(listener);
-}
-
 // ── The page ──────────────────────────────────────────────────────────────────
 
 /** What the page passes once it has signed in. */
@@ -185,21 +173,15 @@ export function createOnlinePage(options: OnlinePageOptions): OnlinePage {
     release?.();
     release = null;
     wokenAt = null;
-    setResting(true);
+    resting = true;
   }
 
   function wake(): void {
     wokenAt = missingSince = Date.now();
     setTimeout(look, PRESS_MS);
-    setResting(false);
+    resting = false;
     draw(Date.now());
     void take();
-  }
-
-  function setResting(next: boolean): void {
-    if (resting === next) return;
-    resting = next;
-    for (const listener of [...restListeners]) listener(next);
   }
 
   /** A search, a match or somebody else's hold: the connection is in use, whoever is looking. */
@@ -321,7 +303,7 @@ export function createOnlinePage(options: OnlinePageOptions): OnlinePage {
       if (routes === 1) {
         lastPress = missingSince = Date.now();
         hiddenSince = document.hidden ? Date.now() : null;
-        setResting(false);
+        resting = false;
         follow(true);
       }
       void take();
@@ -368,7 +350,6 @@ export function createOnlinePage(options: OnlinePageOptions): OnlinePage {
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
 
 // ── The cover ─────────────────────────────────────────────────────────────────
 

@@ -24,7 +24,7 @@ import '../../../src/style.css';
 import { createInitialGameState, getPlayerState } from '../../../src/game/engine';
 import { applyAction } from '../../../src/game/reducer';
 import { LocalBotController } from '../../../src/match/LocalBotController';
-import { BotGameScreen } from '../../../src/screens/BotGameScreen';
+import { GameScreen } from '../../../src/screens/GameScreen';
 import type { CardInstance, GameState } from '../../../src/types';
 import { BOT, FakeOnlineController, HUMAN, SEED, withPlayer } from '../../match/local/fakes';
 
@@ -79,7 +79,7 @@ function mainPhase(s: GameState, me: string, them: string): GameState {
 const harness: Harness = { ready: false, view, wp: () => 0, ancient: () => null, acts: () => [] };
 (window as unknown as { __mobileHarness: Harness }).__mobileHarness = harness;
 
-function show(screen: BotGameScreen, state: () => GameState, me: string): void {
+function show(screen: GameScreen, state: () => GameState, me: string): void {
   document.getElementById('app')!.replaceChildren(screen.getElement());
   // The screen drew itself before it was in the page (in the app the board is drawn after the
   // picker, in the page): draw it again, as the next move would.
@@ -91,13 +91,13 @@ function show(screen: BotGameScreen, state: () => GameState, me: string): void {
 
 function local(state: GameState): void {
   const ctl = new LocalBotController(state, HUMAN, { now: () => Date.now() });
-  show(new BotGameScreen(() => {}, { controller: ctl }), () => ctl.state, HUMAN);
+  show(new GameScreen(() => {}, { controller: ctl }), () => ctl.state, HUMAN);
 }
 
 function online(state: GameState, noContest?: string): void {
   const ctl = new FakeOnlineController(state, ANN);
   harness.acts = () => ctl.acts.map(a => a.t);
-  show(new BotGameScreen(() => {}, { controller: ctl, opponentName: 'Bo' }), () => ctl.state, ANN);
+  show(new GameScreen(() => {}, { controller: ctl, opponentName: 'Bo' }), () => ctl.state, ANN);
   if (noContest) ctl.snapshot(state, { why: noContest });
 }
 

@@ -20,7 +20,7 @@ import type { FirebaseClient } from '../../../src/net/firebase';
 import type { Matchmaker, MatchmakingState } from '../../../src/net/matchmaking';
 import type { NewsItem } from '../../../src/net/news';
 import type { OnlineUser, PresenceHandle, PresenceStatus } from '../../../src/net/presence';
-import { BOT_USER, BotGameScreen } from '../../../src/screens/BotGameScreen';
+import { BOT_USER, GameScreen } from '../../../src/screens/GameScreen';
 import { LobbyScreen, type SubscribeOnline } from '../../../src/screens/LobbyScreen';
 import { playCard, tile } from '../../../src/screens/lobby/boxes';
 import type { LobbyPanel, LobbyPlace } from '../../../src/screens/lobby/panels';
@@ -111,14 +111,14 @@ function initialState(): MatchmakingState {
 const mm = new HarnessMatchmaker(initialState());
 const myStatus: PresenceStatus = view === 'searching' || view === 'paired' ? 'queue' : 'lobby';
 const players: OnlineUser[] = [
-  { uid: 'harnessA1', name: 'Guest-0007', st: 'match', picture: 'a1', at: 1 },
-  { uid: OPPONENT.uid, name: OPPONENT.name, st: view === 'paired' ? 'queue' : 'lobby', picture: null, at: 1 },
-  { uid: 'harnessB3', name: 'Guest-5150', st: 'willow', picture: 'd3', at: 1 },
-  { uid: ME.uid, name: ME.name, st: myStatus, picture: null, at: 1 },
-  { uid: 'harnessC4', name: HOSTILE, st: 'lobby', picture: 'f6', at: 1 },
-  { uid: 'harnessD5', name: 'Guest-31337', st: 'queue', picture: null, at: 1 },
-  { uid: 'harnessE6', name: 'Guest-8', st: 'match', picture: 'e4', at: 1 },
-  { uid: 'harnessF7', name: 'Guest-123456', st: null, picture: null, at: 1 },
+  { uid: 'harnessA1', name: 'Guest-0007', st: 'match', picture: 'a1' },
+  { uid: OPPONENT.uid, name: OPPONENT.name, st: view === 'paired' ? 'queue' : 'lobby', picture: null },
+  { uid: 'harnessB3', name: 'Guest-5150', st: 'willow', picture: 'd3' },
+  { uid: ME.uid, name: ME.name, st: myStatus, picture: null },
+  { uid: 'harnessC4', name: HOSTILE, st: 'lobby', picture: 'f6' },
+  { uid: 'harnessD5', name: 'Guest-31337', st: 'queue', picture: null },
+  { uid: 'harnessE6', name: 'Guest-8', st: 'match', picture: 'e4' },
+  { uid: 'harnessF7', name: 'Guest-123456', st: null, picture: null },
 ];
 
 const subscribeOnline: SubscribeOnline = (_client, listener, options) => {
@@ -186,7 +186,7 @@ if (view === 'banner') {
   // "Willow while you wait": the real Willow game, with the banner over it.
   const me = 'guest_harness';
   const start = createInitialGameState('local_bot_game', me, BOT_USER.uid);
-  const game = new BotGameScreen(() => {}, { controller: new LocalBotController(start, me) });
+  const game = new GameScreen(() => {}, { controller: new LocalBotController(start, me) });
   app.replaceChildren(game.getElement());
   const banner = mountMatchFoundBanner(mm, { navigate, currentRoute: () => ({ name: 'willow' }) });
   document.body.append(banner.element);

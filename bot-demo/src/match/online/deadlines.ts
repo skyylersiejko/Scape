@@ -35,20 +35,19 @@
 // A claim is decided on one head and sent with submit(action, {ifSeq}): when the
 // match has moved on by the time the call reaches the front of the session's
 // queue (the viewer's own move landed first), nothing is written. Claims wait
-// while the session is behind the head, disconnected, or not in play, and stop
-// at maxSeq (no move can follow it).
+// while the session is disconnected or not in play, and stop at maxSeq (no move
+// can follow it).
 import type { GameState, PendingKind } from '../../types';
 import type { Uid } from '../../game/actions/types';
 import { endsByWindow, gameConfig, getPending, timeoutCountsTowardAfk, type Pending } from '../../game/pending';
-import type { Limits, MatchHead, MatchPresenceValue, MatchResult } from '../../net/contract';
-import { planAbandon } from './abandon';
+import type { Limits, MatchHead, MatchResult } from '../../net/contract';
+import type { AbandonWatch } from './abandon';
 import { hasResult } from './result';
 import { DEADLINE_MARGIN_MS } from './times';
 import { Claimer, type ClaimSession } from './resilience/claimer';
 import { watchTriggers } from './resilience/triggers';
 import { ViewHub, serial, type WatchOptions, type Watcher } from './resilience/watch';
 import type { SessionPhase } from './types';
-
 
 /** The OnlineMatchSession members this watcher uses. */
 export interface TurnDeadlineSession extends ClaimSession {
@@ -57,11 +56,8 @@ export interface TurnDeadlineSession extends ClaimSession {
   readonly phase: SessionPhase;
   readonly isConnected: boolean;
   state(): GameState | null;
-  seq(): number;
   head(): MatchHead | null;
   result(): MatchResult | null;
-  /** The opponent's match presence (whether this client's abandon claim is pending). */
-  opponentPresence(): MatchPresenceValue | null;
   onChange(listener: () => void): () => void;
 }
 
@@ -72,71 +68,57 @@ export type AutoClaim =
   /** The opponent's wait passed turnMs: the waiting player claims it. */
   | 'waiting';
 
-/** The running turn deadline, for the UI. Times are server time (serverNow()). */
+/** The running turn deadline, for the screen. Both false when none runs. */
 export interface TurnDeadlineView {
-  /** The head seq the deadline runs from; null when no deadline runs. */
-  readonly seq: number | null;
-  /** The player the game waits on; '' when no deadline runs. */
-  readonly pending: Uid | '';
-  readonly kind: PendingKind | null;
   /** True when the game waits on the viewer. */
   readonly mine: boolean;
-  /** The deadline that both players see counted down: the state's. */
-  readonly shownAt: number | null;
-  /** From then on the rules let the waiting player claim the timeout: head.at + turnMs, or head.ws + windowMs if that is earlier. */
-  readonly claimAt: number | null;
-  /** When this client sends claimTimeout; null when it will not. */
-  readonly autoClaimAt: number | null;
-  readonly autoClaim: AutoClaim | null;
-  /**
-   * True while the viewer's own claim that would end the match in the opponent's
-   * favour is held (autoClaimAt is then null): the one that would end it by AFK,
-   * or the decline in the viewer's final-blow window (kind 'finalBlow'). The
-   * opponent is away and this client's abandon claim is pending. It goes out if
-   * the opponent comes back first.
-   */
-  readonly afkHeld: boolean;
   /**
    * True when the pending player's turn window cuts this step short, so its
-   * countdown starts below the usual turn time (turnWindowNotice says why). Absent
-   * otherwise.
+   * countdown starts below the usual turn time (turnWindowNotice says why).
    */
-  readonly byWindow?: true;
+  readonly byWindow: boolean;
 }
 
-export const NO_TURN_DEADLINE: TurnDeadlineView = Object.freeze({
-  seq: null,
-  pending: '',
-  kind: null,
-  mine: false,
-  shownAt: null,
-  claimAt: null,
-  autoClaimAt: null,
-  autoClaim: null,
-  afkHeld: false,
-});
+export const NO_TURN_DEADLINE: TurnDeadlineView = Object.freeze({ mine: false, byWindow: false });
 
 export interface TurnDeadlineInput {
   readonly viewer: Uid;
   readonly limits: Pick<Limits, 'turnMs' | 'windowMs' | 'maxSeq'>;
   readonly phase: SessionPhase;
   readonly state: GameState | null;
-  /** The seq of `state` (the session's seq()). */
-  readonly seq: number;
   readonly head: MatchHead | null;
   readonly result: MatchResult | null;
   /**
-   * True while this client's abandon claim is pending (planAbandon's willClaim,
-   * with the abandon watcher running): the viewer's own claim that would end the
-   * match by AFK, or decline its final blow, is then held. Default false.
+   * True while this client's abandon claim is pending (AbandonView.willClaim):
+   * the viewer's own claim that would end the match by AFK, or decline its final
+   * blow, is then held. Default false.
    */
   readonly abandonPending?: boolean;
 }
 
-export interface TurnDeadlinePlan {
-  readonly view: TurnDeadlineView;
-  /** Identity of the head the claim is decided on; null when no deadline runs. */
-  readonly key: string | null;
+/** The running turn deadline and this client's claim of it. Times are server time (serverNow()). */
+export interface TurnDeadlinePlan extends TurnDeadlineView {
+  /** The head seq the deadline runs from. */
+  readonly seq: number;
+  /** The player the game waits on. */
+  readonly pending: Uid;
+  readonly kind: PendingKind;
+  /** The deadline that both players see counted down: the state's. */
+  readonly shownAt: number;
+  /** From then on the rules let the waiting player claim the timeout: head.at + turnMs, or head.ws + windowMs if that is earlier. */
+  readonly claimAt: number;
+  /** When this client sends claimTimeout; null while its claim is held. */
+  readonly autoClaimAt: number | null;
+  readonly autoClaim: AutoClaim | null;
+  /**
+   * True while the viewer's own claim that would end the match in the opponent's
+   * favour is held: the one that would end it by AFK, or the decline in the
+   * viewer's final-blow window (kind 'finalBlow'). The opponent is away and this
+   * client's abandon claim is pending. It goes out if the opponent comes back first.
+   */
+  readonly afkHeld: boolean;
+  /** Identity of the head the claim is decided on. */
+  readonly key: string;
 }
 
 /**
@@ -183,38 +165,35 @@ function ownClaimEndsMatch(state: GameState, pending: Pending, viewer: Uid): boo
 
 /**
  * The deadline running now and this client's claimTimeout, from what the
- * session has applied. Pure. Nothing runs unless the match is in play with no
- * result, the applied state is at the head (seq === head.seq), the head names a
- * player to act, that player is the state's single pending actor, and a move
- * can still follow (head.seq < maxSeq). While `abandonPending`, the viewer's own
- * claim that would end the match by AFK, or decline its final blow, is held; the
- * key stays the head's, so the same claim goes out if the hold ends on that head.
+ * session has applied; null when none runs. Pure. One runs only while the match
+ * is in play with no result, the head names a player to act, that player is the
+ * state's single pending actor, and a move can still follow (head.seq < maxSeq).
+ * While `abandonPending`, the viewer's own claim that would end the match by AFK,
+ * or decline its final blow, is held; the key stays the head's, so the same claim
+ * goes out if the hold ends on that head.
  */
-export function planTurnDeadline(input: TurnDeadlineInput): TurnDeadlinePlan {
-  const none: TurnDeadlinePlan = { view: NO_TURN_DEADLINE, key: null };
+export function planTurnDeadline(input: TurnDeadlineInput): TurnDeadlinePlan | null {
   const { head, state, limits } = input;
-  if (input.phase !== 'playing' || !state || !head || hasResult(input.result)) return none;
-  if (head.seq !== input.seq || head.toAct === '' || state.winner || !state.deadline || !(head.seq < limits.maxSeq)) return none;
+  if (input.phase !== 'playing' || !state || !head || hasResult(input.result)) return null;
+  if (head.toAct === '' || state.winner || !state.deadline || !(head.seq < limits.maxSeq)) return null;
   const pending = getPending(state);
-  if (!pending || pending.actors.length !== 1 || pending.actors[0] !== head.toAct) return none;
+  if (!pending || pending.actors.length !== 1 || pending.actors[0] !== head.toAct) return null;
   const mine = head.toAct === input.viewer;
   const shownAt = state.deadline.at;
   const claimAt = Math.min(head.at + limits.turnMs, head.ws + limits.windowMs);
   const afkHeld = mine && input.abandonPending === true && ownClaimEndsMatch(state, pending, input.viewer);
   const autoClaimAt = mine ? shownAt : claimAt + DEADLINE_MARGIN_MS;
   return {
-    view: {
-      seq: head.seq,
-      pending: head.toAct,
-      kind: pending.kind,
-      mine,
-      shownAt,
-      claimAt,
-      autoClaimAt: afkHeld ? null : autoClaimAt,
-      autoClaim: afkHeld ? null : mine ? 'own' : 'waiting',
-      afkHeld,
-      ...(endsByWindow(state, true) ? { byWindow: true } : {}),
-    },
+    seq: head.seq,
+    pending: head.toAct,
+    kind: pending.kind,
+    mine,
+    byWindow: endsByWindow(state, true),
+    shownAt,
+    claimAt,
+    autoClaimAt: afkHeld ? null : autoClaimAt,
+    autoClaim: afkHeld ? null : mine ? 'own' : 'waiting',
+    afkHeld,
     key: `${head.seq}:${head.at}:${head.h}`,
   };
 }
@@ -224,8 +203,8 @@ export function planTurnDeadline(input: TurnDeadlineInput): TurnDeadlinePlan {
  * Not null from the moment a step gets less than its whole turn time because the
  * viewer has kept the turn for almost windowMs: the last turnShownMs of the window.
  */
-export function turnWindowNotice(view: Pick<TurnDeadlineView, 'mine' | 'byWindow'>, limits: Pick<Limits, 'windowMs'>): string | null {
-  if (!view.mine || view.byWindow !== true) return null;
+export function turnWindowNotice(view: TurnDeadlineView, limits: Pick<Limits, 'windowMs'>): string | null {
+  if (!view.mine || !view.byWindow) return null;
   const seconds = Math.round(limits.windowMs / 1000);
   const length = seconds % 60 === 0 ? `${seconds / 60} minute${seconds === 60 ? '' : 's'}` : `${seconds} seconds`;
   return `You've had the turn for almost ${length}.`;
@@ -233,65 +212,41 @@ export function turnWindowNotice(view: Pick<TurnDeadlineView, 'mine' | 'byWindow
 
 export type TurnDeadlines = Watcher<TurnDeadlineView>;
 
-export interface TurnDeadlineOptions extends WatchOptions {
-  /**
-   * This client also sends the abandon claim (watchAbandon on the same session;
-   * attachResilience sets this). While that claim is pending, the viewer's own
-   * claim that would end the match by AFK, or decline its final blow, is held.
-   * Default false: nothing is held.
-   */
-  readonly abandonClaims?: boolean;
-}
-
 /**
  * Attaches the turn-deadline watcher to a running session (CONTRACT.md §6.8).
- * Pass `client` (the session's FirebaseClient) so it re-arms when the server
- * time offset changes.
+ * `abandon` is the abandon watcher of the same session. It was attached before
+ * this one, so at every change it has looked already, and its view says whether
+ * its claim is pending. Pass `client` (the session's FirebaseClient) so this one
+ * re-arms when the server time offset changes.
  */
-export function watchTurnDeadlines(session: TurnDeadlineSession, options: TurnDeadlineOptions = {}): TurnDeadlines {
+export function watchTurnDeadlines(session: TurnDeadlineSession, abandon: Pick<AbandonWatch, 'view'>, options: WatchOptions = {}): TurnDeadlines {
   const log = options.logger ?? console;
-  const hub = new ViewHub<TurnDeadlineView>(NO_TURN_DEADLINE, log);
+  const hub = new ViewHub<TurnDeadlineView>(NO_TURN_DEADLINE, 'the turn deadline');
   let disposed = false;
   const evaluate = serial(() => {
     if (disposed) return;
-    const phase = session.phase;
-    const seq = session.seq();
-    const head = session.head();
-    const result = session.result();
-    const abandonPending = options.abandonClaims === true && planAbandon({
-      limits: session.limits,
-      phase,
-      connected: session.isConnected,
-      seq,
-      head,
-      result,
-      presence: session.opponentPresence(),
-    }).view.willClaim;
     const plan = planTurnDeadline({
       viewer: session.viewerUid,
       limits: session.limits,
-      phase,
+      phase: session.phase,
       state: session.state(),
-      seq,
-      head,
-      result,
-      abandonPending,
+      head: session.head(),
+      result: session.result(),
+      abandonPending: abandon.view().willClaim,
     });
-    hub.set(plan.view);
-    const { autoClaimAt, seq: headSeq } = plan.view;
+    hub.set(plan ? { mine: plan.mine, byWindow: plan.byWindow } : NO_TURN_DEADLINE);
     claimer.set(
-      plan.key !== null && autoClaimAt !== null && headSeq !== null && session.isConnected
-        ? { key: plan.key, at: autoClaimAt, action: { t: 'claimTimeout' }, ifSeq: headSeq }
+      plan && plan.autoClaimAt !== null && session.isConnected
+        ? { key: plan.key, at: plan.autoClaimAt, action: { t: 'claimTimeout' }, ifSeq: plan.seq }
         : null,
     );
   }, log);
-  const claimer = new Claimer(session, () => evaluate(), { log, onAttempt: options.onAttempt });
+  const claimer = new Claimer(session, () => evaluate(), log);
   const offs = [session.onChange(() => evaluate()), watchTriggers(options, () => evaluate())];
   evaluate();
   return {
     view: () => hub.get(),
     subscribe: (listener) => hub.subscribe(listener),
-    refresh: () => evaluate(),
     dispose() {
       if (disposed) return;
       disposed = true;

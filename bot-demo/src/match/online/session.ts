@@ -34,18 +34,20 @@ import type { GameEvent } from '../../game/events';
 import { applyAction } from '../../game/reducer';
 import { errorText, isPermissionDenied } from '../../net/answers';
 import { retainOnline, type FirebaseClient } from '../../net/firebase';
+import { Listeners } from '../../net/listeners';
 import { fromServer, headOf, metaOf } from '../../net/matchRows';
 import { isObject } from '../../net/rows';
 import { serverNow as pageServerNow } from '../../net/serverTime';
 import { readName, type PresenceStatus } from '../../net/presence';
 import {
-  ANCIENT_IDS, BUDGET_FREE_ACTIONS, LIMITS, actionKey, actionsPath, activePath, claimPath, finalAt,
+  ANCIENT_IDS, BUDGET_FREE_ACTIONS, LIMITS, actionKey, actionsPath, activePath, claimPath, commitPath, finalAt,
   headAfter, headPath, isDisputed, isRankedMeta, isSettled, isSkin, matchPath, moveUpdate, okPath, otherPlayer, parseActionKey,
-  pickUpdate, presencePath, resultPath, setupPath, startUpdate, voidPath,
+  pickUpdate, presencePath, resultPath, revealPath, setupPath, startUpdate, voidPath,
   type Limits, type MatchHead, type MatchId, type MatchMeta, type MatchPresenceValue,
   type MatchResult, type MatchSetup, type Outcome, type ResultVoid, type SetupPick, type Stamped,
 } from '../../net/contract';
 import { browserStore, memoryStore, type KeyValueStore } from '../../net/store';
+import { inTime } from '../../net/waiting';
 import {
   commitFor, cryptoRandomBytes, deriveSeed, newSecret, nextSetupDeadline, revealMatchesCommit,
   type RandomBytes, type SetupDeadline,
@@ -63,7 +65,7 @@ import { forgetSecret, loadSecret, saveDebugLog, saveSecret } from './storage';
 import { DEADLINE_MARGIN_MS, DEADLINE_MAX_TRIES, DEADLINE_RETRY_MS } from './times';
 import { webCryptoDigest, type DigestProvider } from './sha256';
 import type {
-  AppliedMove, Finding, OpponentInfo, PickView, SecretStatus, SessionListener, SessionPhase, SessionUpdate,
+  Finding, OpponentInfo, PickView, SecretStatus, SessionListener, SessionPhase, SessionUpdate,
   SimpleResult, SubmitFailure, SubmitOptions, SubmitResult,
 } from './types';
 
@@ -153,11 +155,6 @@ function readRecord<T>(v: unknown): Record<string, T> {
   return isObject(v) ? (v as Record<string, T>) : {};
 }
 
-function samePresence(x: MatchPresenceValue | null | undefined, y: MatchPresenceValue | null | undefined): boolean {
-  if (!x || !y) return !x && !y;
-  return x.on === y.on && x.at === y.at;
-}
-
 export class OnlineMatchSession {
   readonly mid: MatchId;
   readonly viewerUid: Uid;
@@ -210,7 +207,7 @@ export class OnlineMatchSession {
 
   // Handshake.
   private secret: string | null = null;
-  private _secretStatus: SecretStatus = 'unknown';
+  private secretStatus: SecretStatus = 'unknown';
   private readonly revealOk = new Map<Uid, boolean>();
   private seed: string | null = null;
   private genesis: GameState | null = null;
@@ -245,16 +242,14 @@ export class OnlineMatchSession {
   private applyAgainAt = 0;
   /** A final result this session applies later (server time, see applyDueAt()); 0 when none. */
   private applyWaitUntil = 0;
-  /** onRankedResult() listeners, each with the value it was last called with (as JSON). */
-  private readonly rankedListeners = new Set<{ readonly listener: (result: RankedResult) => void; key: string }>();
 
   // Listeners and lifecycle.
   private readonly offs: Array<() => void> = [];
   /** Takes the log's listener off; null while there is none (followLog()). */
   private logOff: (() => void) | null = null;
-  private readonly updateListeners = new Set<SessionListener>();
-  private readonly changeListeners = new Set<() => void>();
-  private readonly presenceListeners = new Set<(p: MatchPresenceValue | null) => void>();
+  private readonly updates = new Listeners<[SessionUpdate]>("a match's moves");
+  private readonly changes = new Listeners('a match');
+  private readonly rankedResults = new Listeners<[RankedResult]>("a ranked match's result");
   private startPromise: Promise<void> | null = null;
   private joined = false;
   private disposed = false;
@@ -293,13 +288,6 @@ export class OnlineMatchSession {
     // The path builders throw on a malformed mid or uid before anything is read.
     matchPath(this.mid);
     presencePath(this.viewerUid);
-  }
-
-  /** Creates a session and starts it. */
-  static async open(options: OnlineMatchSessionOptions): Promise<OnlineMatchSession> {
-    const session = new OnlineMatchSession(options);
-    await session.start();
-    return session;
   }
 
   // ── Public surface ──────────────────────────────────────────────────────────
@@ -348,15 +336,7 @@ export class OnlineMatchSession {
    * reload shows the name.
    */
   async opponentNameRead(timeoutMs = OPPONENT_NAME_WAIT_MS): Promise<string | null> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, Math.max(0, timeoutMs));
-    });
-    try {
-      await Promise.race([this.nameRead, timeout]);
-    } finally {
-      clearTimeout(timer);
-    }
+    await inTime(this.nameRead, timeoutMs);
     return this.oppName;
   }
 
@@ -390,11 +370,16 @@ export class OnlineMatchSession {
    * one). Returns the function that stops it. dispose() stops them all.
    */
   onRankedResult(listener: (result: RankedResult) => void): () => void {
-    const now = this.rankedResult;
-    const entry = { listener, key: JSON.stringify(now) };
-    this.rankedListeners.add(entry);
-    this.safeCall(() => listener(now));
-    return () => void this.rankedListeners.delete(entry);
+    let last = '';
+    const hear = (result: RankedResult) => {
+      const next = JSON.stringify(result);
+      if (next === last) return;
+      last = next;
+      listener(result);
+    };
+    const off = this.rankedResults.add(hear);
+    hear(this.rankedResult);
+    return off;
   }
 
   /** How many more moves the viewer may write (maxActsPerPlayer); null before the start marker. */
@@ -413,10 +398,6 @@ export class OnlineMatchSession {
   /** The mismatch this client found and disputed, or null. */
   get finding(): Finding | null {
     return this._finding;
-  }
-
-  get secretStatus(): SecretStatus {
-    return this._secretStatus;
   }
 
   /** True while `.info/connected` is true. */
@@ -491,8 +472,7 @@ export class OnlineMatchSession {
 
   /** Every applied log entry (and snapshot), in seq order. Returns the unsubscribe function. */
   subscribe(listener: SessionListener): () => void {
-    this.updateListeners.add(listener);
-    return () => void this.updateListeners.delete(listener);
+    return this.updates.add(listener);
   }
 
   /**
@@ -501,14 +481,7 @@ export class OnlineMatchSession {
    * listeners.
    */
   onChange(listener: () => void): () => void {
-    this.changeListeners.add(listener);
-    return () => void this.changeListeners.delete(listener);
-  }
-
-  /** The opponent's match presence, on every change (the abandon clock of resilience/). */
-  onOpponentPresence(listener: (presence: MatchPresenceValue | null) => void): () => void {
-    this.presenceListeners.add(listener);
-    return () => void this.presenceListeners.delete(listener);
+    return this.changes.add(listener);
   }
 
   /**
@@ -536,12 +509,6 @@ export class OnlineMatchSession {
     const run = this.queue.then(() => this.submitNow(action, opts));
     this.queue = run.catch(() => undefined);
     return run;
-  }
-
-  /** submit() for screens: `{ok: true}` once applied. */
-  async act(action: GameAction): Promise<SimpleResult> {
-    const r = await this.submit(action);
-    return r.ok ? { ok: true } : { ok: false, reason: r.reason };
   }
 
   /** Concede (§6.11): a concede move whose claim names the opponent. */
@@ -587,7 +554,7 @@ export class OnlineMatchSession {
         await db.update(db.ref(this.client.db), pickOnly);
       }
       this.pregame = this.withMyPick(defId);
-      if (this.pregame && !this.current) this.notify({ state: this.pregame, events: [], move: null });
+      if (this.pregame && !this.current) this.updates.tell({ state: this.pregame, events: [], move: null });
       return { ok: true };
     } catch (e) {
       return { ok: false, reason: isPermissionDenied(e) ? 'the pick was refused (the window may have closed)' : errorText(e) };
@@ -660,15 +627,13 @@ export class OnlineMatchSession {
     for (const w of this.waiters.splice(0)) w.resolve({ ok: false, code: 'disposed', reason: 'the session was closed' });
     const wasFinished = this.finished;
     this.finished = true;
-    const last = [...this.changeListeners];
-    this.updateListeners.clear();
-    this.changeListeners.clear();
-    this.presenceListeners.clear();
-    this.rankedListeners.clear();
+    this.updates.clear();
+    this.rankedResults.clear();
     sessionClosed(this.client, this);
     // One last change past emitChange()'s disposed guard: phase reads 'ended'
     // now, and whoever waits on it (whenReady()) must hear so.
-    for (const l of last) this.safeCall(l);
+    this.changes.tell();
+    this.changes.clear();
     const release = this.release;
     this.release = null;
     // Start the leave writes before releasing the hold: the connection stays open
@@ -754,10 +719,7 @@ export class OnlineMatchSession {
       this.evaluate();
     }, this.listenerFailed('result')));
     this.offs.push(db.onValue(db.ref(base, `${matchPath(this.mid)}/presence`), (snap) => {
-      const before = this.opponentPresence();
       this._presence = readRecord<MatchPresenceValue>(snap.val());
-      const after = this.opponentPresence();
-      if (!samePresence(before, after)) for (const l of [...this.presenceListeners]) this.safeCall(() => l(after));
       this.myRow?.onRow(this._presence[this.viewerUid]);
       this.evaluate();
     }, this.listenerFailed('presence')));
@@ -896,16 +858,16 @@ export class OnlineMatchSession {
     // My secret: held, or loaded and checked against an existing commit. Before the commit, a
     // stored secret counts only if it was made for this match (its meta/at): under an id that has
     // come back, one kept from the earlier match was revealed there (storage.ts).
-    if (this._secretStatus === 'unknown' && !this.busy.has('secret')) {
+    if (this.secretStatus === 'unknown' && !this.busy.has('secret')) {
       if (c[me]) {
         const stored = this.secret ?? loadSecret(this.store, this.mid);
         if (!stored) {
-          this._secretStatus = 'missing';
+          this.secretStatus = 'missing';
         } else {
           void this.task('secret', async () => {
             const ok = await revealMatchesCommit(stored, c[me].h, this.digestProvider);
             this.secret = ok ? stored : null;
-            this._secretStatus = ok ? 'ok' : 'mismatch';
+            this.secretStatus = ok ? 'ok' : 'mismatch';
           });
         }
       } else if (!frozen && !this.busy.has('commit')) {
@@ -918,11 +880,11 @@ export class OnlineMatchSession {
           const h = await commitFor(secret, this.digestProvider);
           if (this.disposed || hasResult(this._result)) return;
           const db = this.db;
-          const commit = (looks: { k?: string }) => db.set(db.ref(this.client.db, `${setupPath(this.mid)}/c/${me}`), { h, at: db.serverTimestamp(), ...looks });
+          const commit = (looks: { k?: string }) => db.set(db.ref(this.client.db, commitPath(this.mid, me)), { h, at: db.serverTimestamp(), ...looks });
           if (this.skin === null) await commit({});
           // Refused with the card back, for a row that the database doesn't have: looks must not cost a match.
           else await commit({ k: this.skin }).catch(() => commit({}));
-          this._secretStatus = 'ok';
+          this.secretStatus = 'ok';
         }, () => {
           // Refused: the commit exists already (another tab) or a result froze the setup.
         });
@@ -931,13 +893,13 @@ export class OnlineMatchSession {
 
     // Reveal once both commits exist.
     if (
-      !frozen && c[me] && c[other] && !r[me] && this._secretStatus === 'ok' && this.secret
+      !frozen && c[me] && c[other] && !r[me] && this.secretStatus === 'ok' && this.secret
       && !this.busy.has('commit') && !this.busy.has('reveal')
     ) {
       const s = this.secret;
       void this.task('reveal', async () => {
         const db = this.db;
-        await db.set(db.ref(this.client.db, `${setupPath(this.mid)}/r/${me}`), { s, at: db.serverTimestamp() });
+        await db.set(db.ref(this.client.db, revealPath(this.mid, me)), { s, at: db.serverTimestamp() });
       });
     }
 
@@ -963,7 +925,7 @@ export class OnlineMatchSession {
         this.seed = seed;
         const mine = this._setup.anc?.[me];
         this.pregame = mine ? this.withMyPick(mine.d) : null;
-        if (!this.current && !this._head) this.notify({ state: this.pregame ?? this.genesis, events: [], move: null });
+        if (!this.current && !this._head) this.updates.tell({ state: this.pregame ?? this.genesis, events: [], move: null });
       });
     }
   }
@@ -1060,7 +1022,7 @@ export class OnlineMatchSession {
     this.headOff?.();
     // A resume replays what the log already held in one go, shown as one snapshot.
     this.pump(this._head.seq);
-    this.notify({ state: this.current, events: [], move: null });
+    this.updates.tell({ state: this.current, events: [], move: null });
     this.tip();
   }
 
@@ -1087,7 +1049,7 @@ export class OnlineMatchSession {
       this.digests[n] = digest;
       const head = this._head!;
       if (head.seq < n) this._head = headAfter({ meta: this._meta!, head }, { seq: n, by: move.by, toAct: toActOf(state), h: digest }, move.at);
-      if (silentUpTo === undefined) this.notify({ state, events, move });
+      if (silentUpTo === undefined) this.updates.tell({ state, events, move });
       this.resolveWaiters(n, state, events);
     }
   }
@@ -1294,12 +1256,12 @@ export class OnlineMatchSession {
   private dueDeadline(): { readonly deadline: Deadline; readonly at: number } | null {
     const meta = this._meta!;
     if (!this._head) {
-      const setup = nextSetupDeadline(meta, this._setup, this.viewerUid, this.limits, false);
+      const setup = nextSetupDeadline(meta, this._setup, this.viewerUid, this.limits);
       if (setup) return setup;
       // Committed, but the secret is lost (missing here, or not the committed
       // one) and never revealed: no setup deadline can apply to this player, and
       // an opponent who left will not claim noreveal. Only stale ends the match.
-      const lost = this._secretStatus === 'missing' || this._secretStatus === 'mismatch';
+      const lost = this.secretStatus === 'missing' || this.secretStatus === 'mismatch';
       if (lost && this.phase === 'handshake' && !this._setup.r?.[this.viewerUid]) {
         return { deadline: { kind: 'void', why: 'stale' }, at: meta.at + this.limits.staleMatchMs };
       }
@@ -1489,29 +1451,10 @@ export class OnlineMatchSession {
     }
   }
 
-  private notify(update: SessionUpdate): void {
-    for (const l of [...this.updateListeners]) this.safeCall(() => l(update));
-  }
-
   private emitChange(): void {
     if (this.disposed) return;
-    for (const l of [...this.changeListeners]) this.safeCall(l);
-    if (this.rankedListeners.size === 0) return;
-    const ranked = this.rankedResult;
-    const key = JSON.stringify(ranked);
-    for (const entry of [...this.rankedListeners]) {
-      if (entry.key === key) continue;
-      entry.key = key;
-      this.safeCall(() => entry.listener(ranked));
-    }
-  }
-
-  private safeCall(fn: () => void): void {
-    try {
-      fn();
-    } catch (e) {
-      this.log.warn('[scape] match listener threw:', errorText(e));
-    }
+    this.changes.tell();
+    if (this.rankedResults.size > 0) this.rankedResults.tell(this.rankedResult);
   }
 
   private setLobbyStatus(status: PresenceStatus): void {
@@ -1519,5 +1462,3 @@ export class OnlineMatchSession {
     this.lobby.setStatus(status).catch((e: unknown) => this.log.warn('[scape] lobby status:', errorText(e)));
   }
 }
-
-export type { AppliedMove };

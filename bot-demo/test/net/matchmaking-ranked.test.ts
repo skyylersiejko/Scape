@@ -177,9 +177,9 @@ describe('planRankedPairing', () => {
 
   it('the older of a pair initiates at once, the newer after it has waited', () => {
     const [a, b] = line(1200, 1300);
-    expect(planRankedPairing([a, b], 'a', 2_000, GAP)).toEqual({ kind: 'initiate', partner: b, older: true });
+    expect(planRankedPairing([a, b], 'a', 2_000, GAP)).toEqual({ kind: 'initiate', partner: b });
     expect(planRankedPairing([a, b], 'b', 2_000, GAP)).toEqual({ kind: 'wait', partner: a, until: 2_000 + NEWER_INITIATES_AFTER_MS });
-    expect(planRankedPairing([a, b], 'b', 7_000, GAP)).toEqual({ kind: 'initiate', partner: a, older: false });
+    expect(planRankedPairing([a, b], 'b', 7_000, GAP)).toEqual({ kind: 'initiate', partner: a });
     expect(planRankedPairing([a], 'b', 7_000, GAP)).toEqual({ kind: 'absent' });
   });
 

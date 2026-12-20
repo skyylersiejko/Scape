@@ -12,9 +12,8 @@ import {
   sleep, startMatch, suiteEnabled, text, until, views, withPlayers, type Player,
 } from '../mp/harness.ts';
 
-
 /**
- * Reconnecting in real browsers (Phase 1, scenario E10), on the production rules and limits.
+ * Reconnecting in real browsers, on the production rules and limits.
  *
  * 1. A player's network is gone for 10 s in the middle of a match: at once the board is covered
  *    and says how long it has been and what that means; the opponent reads that the player has
@@ -75,7 +74,7 @@ const CLOCK_AHEAD = `(() => {
 })()`;
 /**
  * tabLock.ts's "arrived" reaches this page HOLD_MS late, so that it stays online that long after the
- * new tab has arrived: the window in which its search used to pair (review client C1). The times it
+ * new tab has arrived: the window in which its search used to pair. The times it
  * was heard at are in window.__heldArrived.
  */
 const HOLD_MS = 6_000;

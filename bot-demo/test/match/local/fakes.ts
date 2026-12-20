@@ -23,8 +23,8 @@ export function genesis(seed = SEED, now = T, p1 = HUMAN, p2 = BOT): GameState {
 
 /**
  * The reducer's bookkeeping (seq, started, timeout counts, end reason, deadline,
- * the owed discard), which master's engine calls never wrote. Everything else is
- * game state and must match.
+ * the owed discard), which the engine's own functions don't write. Everything else
+ * is game state and must match.
  */
 export const BOOKKEEPING = ['seq', 'started', 'timeouts', 'endReason', 'deadline', 'pendingDiscard'] as const;
 

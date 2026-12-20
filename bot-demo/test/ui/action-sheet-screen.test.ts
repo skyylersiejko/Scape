@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// The game screen's touch and small-screen changes (p1-mobile), tested through the screen as a
+// What the game screen does for touch and small screens, tested through the screen as a
 // player meets them: the pause overlay's Resume, the names in the online log, the in-app questions
 // (concede, Last Breath), the Ancient picker's way back, and the card action sheet with its gestures
 // (touch and hold, a finger's tap), whose items must give exactly the state the mouse's way to the
@@ -13,8 +13,7 @@ import {
 import { CARD_DEFS } from '../../src/game/constants';
 import { applyAction } from '../../src/game/reducer';
 import { LocalBotController } from '../../src/match/LocalBotController';
-import { BotGameScreen } from '../../src/screens/BotGameScreen';
-import type { GameScreenOptions } from '../../src/screens/GameScreen';
+import { GameScreen, type GameScreenOptions } from '../../src/screens/GameScreen';
 import { LONG_PRESS_MS, SHEET_GUARD_MS } from '../../src/ui/CardActionSheet';
 import {
   BOT, FakeOnlineController, HOSTILE, HUMAN, SEED, T, genesis, mount, stripBookkeeping, withPlayer,
@@ -49,18 +48,18 @@ function startedOnline(): GameState {
   return s;
 }
 
-let screen: BotGameScreen | null = null;
+let screen: GameScreen | null = null;
 /** Where the screen asked to go (its nav callback). */
 let navs: string[] = [];
 
 function openLocal(state: GameState): { ctl: LocalBotController; el: HTMLElement } {
   const ctl = new LocalBotController(state, HUMAN, { now: () => Date.now() });
-  screen = new BotGameScreen((to) => { navs.push(to); }, { controller: ctl });
+  screen = new GameScreen((to) => { navs.push(to); }, { controller: ctl });
   return { ctl, el: mount(screen.getElement()) };
 }
 
 function openOnline(ctl: FakeOnlineController, opts: Omit<GameScreenOptions, 'controller'> = {}): HTMLElement {
-  screen = new BotGameScreen((to) => { navs.push(to); }, { controller: ctl, ...opts });
+  screen = new GameScreen((to) => { navs.push(to); }, { controller: ctl, ...opts });
   return mount(screen.getElement());
 }
 

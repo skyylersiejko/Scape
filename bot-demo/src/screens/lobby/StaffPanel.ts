@@ -2,9 +2,8 @@
 // else links to. Only moderators and admins see it: it follows the player's own role as the staff
 // tabs do (watchRole, net/mod.ts), so it comes and goes with the role. Nobody else ever sees it.
 
-import type { StaffRole } from '../../admin/registry';
 import { ENDS_SEARCH, isSearching } from '../../net/matchmaking';
-import { watchRole } from '../../net/mod';
+import { watchRole, type StaffRole } from '../../net/mod';
 import { el } from '../../ui/dom';
 import { tile } from './boxes';
 import type { LobbyPanel, LobbyPanelContext } from './panels';

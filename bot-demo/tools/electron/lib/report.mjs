@@ -69,7 +69,7 @@ export class Check {
     for (const { what, ...more } of other.problems) this.problem(`${name}: ${what}`, more);
   }
 
-  /** Ready, but waiting for something that does not exist yet. */
+  /** Not decided: this script can't play what is there. */
   pending(reason) {
     this.forced = { status: 'pending', reason };
   }

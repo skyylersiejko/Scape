@@ -45,8 +45,6 @@ describe('an honest match', () => {
   it('is clean to its head: both reveals check out, and every state is the game\'s own', async () => {
     const m = await judge();
     expect(m.verdict).toEqual({ kind: 'clean', seq: game.head.seq, claim: 'none' });
-    expect(m.handshake).toEqual({ a: 'ok', b: 'ok', seed });
-    expect(m.start?.digest).toBe(S0.digest);
     expect(m.lastGood).toBe(game.head.seq);
     for (let n = 0; n <= game.head.seq; n++) {
       expect(m.stateAt(n), `state ${n}`).toEqual(game.states[n]);
@@ -85,7 +83,6 @@ describe('an honest match', () => {
   it('gives the same answer with the pure-JS SHA-256', async () => {
     const m = await buildReplayModel({ mid: MID, match: node(), limits: TEST_LIMITS, digestProvider: null });
     expect(m.verdict).toEqual({ kind: 'clean', seq: game.head.seq, claim: 'none' });
-    expect(m.handshake?.seed).toBe(seed);
   });
 
   it('with only its start marker, or before it, is clean at the start state', async () => {
@@ -206,7 +203,6 @@ describe('the handshake', () => {
     for (const [uid, seat] of [[A, 'a'], [B, 'b']] as const) {
       const m = await judge({ setup: swapReveal(uid, secretsFor('other').a) });
       expect(fault(m), seat).toEqual({ seq: 0, why: 'reveal', what: 'reveal', by: uid, detail: MODEL_TEXT.reveal(seat) });
-      expect(m.handshake?.[seat]).toBe('mismatch');
       expect(m.lastGood).toBe(-1);
       expect(m.stateAt(0)).toBeNull();
       expect(m.moves.every((r) => r.status === 'after')).toBe(true);
@@ -218,12 +214,10 @@ describe('the handshake', () => {
   it('a missing reveal, commit or pick leaves nothing to replay', async () => {
     const noReveal = await judge({ setup: { ...setup, r: { [A]: setup.r![A] } } });
     expect(noReveal.verdict).toEqual({ kind: 'incomplete', reason: MODEL_TEXT.noReveal('player b') });
-    expect(noReveal.handshake).toEqual({ a: 'ok', b: 'no-reveal', seed: null });
     const noCommit = await judge({ setup: { ...setup, c: { [B]: setup.c![B] } } });
     expect(noCommit.verdict).toEqual({ kind: 'incomplete', reason: MODEL_TEXT.noCommit('player a') });
     const noPick = await judge({ setup: { ...setup, anc: { [A]: setup.anc![A] } } });
     expect(noPick.verdict).toEqual({ kind: 'incomplete', reason: MODEL_TEXT.noPicks });
-    expect(noPick.handshake?.seed).toBe(seed);
     expect(noPick.lastGood).toBe(-1);
   });
 
@@ -242,7 +236,6 @@ describe('what it refuses to judge', () => {
     expect(m.verdict).toEqual({ kind: 'refused', reason: versionRefusal(1) });
     expect(versionRefusal(1)).toBe(`This match was played with protocol version 1. This build replays version ${PROTOCOL_VERSION} only, so it can't judge it.`);
     expect(versionRefusal(undefined)).toBe(`This match names no protocol version. This build replays version ${PROTOCOL_VERSION} only, so it can't judge it.`);
-    expect(m.handshake).toBeNull();
     expect(m.lastGood).toBe(-1);
     expect(m.moves).toHaveLength(game.head.seq);
     expect(m.supports(A)).toBe('unclear');
@@ -276,26 +269,26 @@ describe('the disputes against the replay', () => {
   const at = META.at + 60_000;
   const cheat = () => withEntry(6, { ...E(6), h: 'deadbeefdeadbeef' });
 
-  it('supports the disputer when its opponent wrote what failed, and says whether they agree', async () => {
+  it('supports the disputer when its opponent wrote what failed', async () => {
     const cheater = writer(6);
     const honest = other(cheater);
     const m = await judge({ actions: cheat(), result: { dispute: { [honest]: { seq: 6, why: 'digest', at } } } });
-    expect(m.disputes).toEqual([{ uid: honest, seq: 6, why: 'digest', at, supports: 'disputer', agrees: true }]);
+    expect(m.disputes).toEqual([{ uid: honest, seq: 6, why: 'digest', at }]);
     expect(m.supports(honest)).toBe('disputer');
     expect(m.supports(cheater)).toBe('opponent');
     const elsewhere = await judge({ actions: cheat(), result: { dispute: { [honest]: { seq: 9, why: 'illegal', at } } } });
-    expect(elsewhere.disputes[0]).toMatchObject({ supports: 'disputer', agrees: false });
+    expect(elsewhere.supports(honest)).toBe('disputer');
   });
 
   it('supports the opponent when the replay finds nothing, and nobody when it can\'t decide', async () => {
     const both = { [A]: { seq: 3, why: 'digest', at }, [B]: { seq: 4, why: 'toAct', at: at + 1 } } as const;
     const clean = await judge({ result: { dispute: both } });
-    expect(clean.disputes.map((d) => [d.uid, d.supports, d.agrees])).toEqual([[A, 'opponent', false], [B, 'opponent', false]]);
+    expect(clean.disputes.map((d) => [d.uid, clean.supports(d.uid)])).toEqual([[A, 'opponent'], [B, 'opponent']]);
     expect(clean.supports('carol3')).toBe('unclear');
     const partial = { ...game.actions };
     delete partial[actionKey(2)];
     const gap = await judge({ actions: partial, result: { dispute: { [A]: both[A] } } });
-    expect(gap.disputes[0].supports).toBe('unclear');
+    expect(gap.supports(A)).toBe('unclear');
     const stranger = await judge({ actions: withEntry(1, { ...E(1), by: 'c' }) });
     expect(stranger.supports(A)).toBe('unclear');
   });

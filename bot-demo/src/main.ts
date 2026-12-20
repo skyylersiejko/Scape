@@ -1,6 +1,6 @@
 import './style.css';
 import { MATCH_ID_RE, isUid } from './net/contract';
-import { ONLINE_UNAVAILABLE_MESSAGE, fetchSdk, onlineAvailable, type FirebaseClient } from './net/firebase';
+import { ONLINE_UNAVAILABLE_MESSAGE, fetchSdk, resolveOnlineConfig, type FirebaseClient } from './net/firebase';
 import type { Matchmaker } from './net/matchmaking';
 import type { PresenceHandle } from './net/presence';
 import { browserStore } from './net/store';
@@ -259,7 +259,9 @@ const ONLINE_TITLES: Readonly<Record<OnlineRoute['name'], string>> = {
  */
 function openOnline(key: string, gen: number, route: OnlineRoute): void {
   const title = ONLINE_TITLES[route.name];
-  if (!onlineAvailable()) {
+  const config = resolveOnlineConfig(import.meta.env);
+  if (!config.ok) {
+    console.info('[scape] this build has no online play:', config.reason);
     mount(key, null, message(title, ONLINE_UNAVAILABLE_MESSAGE));
     return;
   }

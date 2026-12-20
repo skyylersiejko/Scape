@@ -179,6 +179,8 @@ export const OLD = (f) => `data.child('${f}').val()`;
  * (README, "The checks").
  */
 export const IS_NUMBER = Object.freeze({ '.validate': 'newData.isNumber()' });
+/** Text whose format or value the rule of its row checks. */
+export const IS_STRING = Object.freeze({ '.validate': 'newData.isString()' });
 export const IS_NOW = Object.freeze({ '.validate': 'newData.val() === now' });
 export const IS_ME = Object.freeze({ '.validate': 'newData.val() === auth.uid' });
 /** A string of at most `max` UTF-16 units. */
@@ -195,7 +197,6 @@ export const UID = re(UID_RE);
 export const MID = re(MATCH_ID_RE);
 
 /** Who is asking, from the token. Put AUTH first: every other macro here reads auth. */
-export const GUEST = "auth.token.firebase.sign_in_provider === 'anonymous'";
 export const ACCOUNT = "auth.token.firebase.sign_in_provider === 'password'";
 export const VERIFIED = 'auth.token.email_verified === true';
 
@@ -324,7 +325,7 @@ export const queryFirst = (child, max) =>
 export const MACRO_MARKS = Object.freeze([
   [/auth != null/, 'AUTH'],
   [/\? '00000'/, 'KEY'],
-  [/sign_in_provider/, 'GUEST or ACCOUNT'],
+  [/sign_in_provider/, 'ACCOUNT'],
   [/email_verified/, 'VERIFIED'],
   [/auth\.token\.email\b|'em\/'|PLAIN_EMAIL_RE/, 'EMAIL_PLAIN, EKEY, EM_OK or POSTER'],
   [/\.toLowerCase\(\)|USERNAME_FOLDS/, 'FOLD or EKEY'],

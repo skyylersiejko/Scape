@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// The online game screen (BotGameScreen) when the match ends as no contest
+// The online game screen (GameScreen) when the match ends as no contest
 // (MatchUpdate.noContest; CONTRACT.md §6.6 and §6.7 step 3):
 //  - a no contest that arrives after the ending move (a dispute of the claim
 //    before it is final, or the viewer's own client disputing a false claim)
@@ -24,7 +24,7 @@ import type { OnlineMatchSession } from '../../src/match/online/session';
 import type { SessionPhase, SessionUpdate, SimpleResult, SubmitResult } from '../../src/match/online/types';
 import { OnlineMatchController } from '../../src/match/online/OnlineMatchController';
 import { buildGenesis } from '../../src/match/online/replay';
-import { BotGameScreen } from '../../src/screens/BotGameScreen';
+import { GameScreen } from '../../src/screens/GameScreen';
 import { FakeOnlineController, HUMAN, genesis as localGenesis, mount } from '../match/local/fakes';
 import { A, B, META, MID, NO_CLAIMS, SEED, start } from '../match/online/fixtures';
 
@@ -88,11 +88,11 @@ function control(session: StubSession): OnlineMatchController {
   return new OnlineMatchController(session as unknown as OnlineMatchSession, NO_CLAIMS);
 }
 
-let screen: BotGameScreen | null = null;
+let screen: GameScreen | null = null;
 const navs: string[] = [];
 
 function open(ctl: MatchController, opponentName = 'Rival'): HTMLElement {
-  screen = new BotGameScreen((nav) => navs.push(nav), { controller: ctl, opponentName });
+  screen = new GameScreen((nav) => navs.push(nav), { controller: ctl, opponentName });
   return mount(screen.getElement());
 }
 

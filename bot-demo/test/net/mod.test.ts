@@ -376,7 +376,7 @@ describe('a mute', () => {
     expect((await done(mute(boss, { uid: 'mod2', name: 'Mod2' }, 'h1', 'x'))).ok).toBe(true);
     const player = ctxOf(poster(server, 'ann', 'Ann'));
     expect(await done(mute(player, { uid: 'bob', name: 'Bob' }, 'h1', 'x'))).toEqual({ ok: false, text: MOD_TEXT.muteRefused });
-    expect(await done(unmute(player, { uid: 'mod2', name: 'Mod2' }))).toEqual({ ok: false, text: MOD_TEXT.liftRefused });
+    expect(await done(unmute(player, { uid: 'mod2', name: 'Mod2' }))).toEqual({ ok: false, text: MOD_TEXT.muteRefused });
     expect(server.value('mod/s/mod2').log).toBeDefined();
     expect(server.value('mod/s/boss2')).toBeNull();
   });
@@ -517,7 +517,7 @@ describe('a report', () => {
     expect(used.text).toMatch(/^You've used up today's reports \(3\)\. More from /);
     expect(await done(fileReport(ann, message('lobby', 3, 'bob', 'Bob', 'spam'), 'spam', '', { gate: () => 'Verify your email to report players' })))
       .toEqual({ ok: false, text: 'Verify your email to report players' });
-    expect(await done(fileReport(ann, message('lobby', 3, 'bob', 'Bob', 'spam'), 'spam', 'x'.repeat(NOTE_MAX_LEN + 1)))).toEqual({ ok: false, text: MOD_TEXT.noteLong });
+    expect(await done(fileReport(ann, message('lobby', 3, 'bob', 'Bob', 'spam'), 'spam', 'x'.repeat(NOTE_MAX_LEN + 1)))).toEqual({ ok: false, text: MOD_TEXT.noteLong(NOTE_MAX_LEN) });
     expect(updatesOf('ann')).toEqual([]);
   });
 

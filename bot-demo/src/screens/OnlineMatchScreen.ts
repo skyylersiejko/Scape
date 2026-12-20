@@ -2,8 +2,7 @@
 //
 // Opens the match session (match/online/session.ts) and shows "Connecting to
 // <opponent>…" while it joins and the handshake runs. Once the session has a state
-// to show (the joint seed is known), the game screen takes over in online mode
-// (GameScreen, imported here as BotGameScreen), over an
+// to show (the joint seed is known), the game screen takes over, over an
 // OnlineMatchController: the Ancient picker first, or the board when the match
 // is resumed after a reload (or a result, when the match ended meanwhile). A match
 // that ends before it has a state (nobody showed up, a forfeit in the handshake, a
@@ -39,7 +38,7 @@ import { onlineLimits } from '../net/limits';
 import { browserStore } from '../net/store';
 import { el } from '../ui/dom';
 import { claimReason, noContestReason } from '../ui/match/ResultStatus';
-import { BotGameScreen } from './BotGameScreen';
+import { GameScreen } from './GameScreen';
 import { MatchChrome, type MatchChromeItem } from './match/chrome';
 
 /** What the panel says while the session joins and the handshake runs. */
@@ -83,7 +82,7 @@ export class OnlineMatchScreen implements AppScreen {
   /** True while the panel says "Connecting to …" (it follows the opponent's name). */
   private connecting = false;
   private session: OnlineMatchSession | null = null;
-  private game: BotGameScreen | null = null;
+  private game: GameScreen | null = null;
   private offChange: (() => void) | null = null;
   private destroyed = false;
   private resilience: Resilience | null = null;
@@ -164,7 +163,7 @@ export class OnlineMatchScreen implements AppScreen {
       return;
     }
     try {
-      this.game = new BotGameScreen((nav) => {
+      this.game = new GameScreen((nav) => {
         if (nav === 'lobby') this.toLobby();
       }, {
         controller,

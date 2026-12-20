@@ -61,7 +61,6 @@ const READING_TEXT: Readonly<Record<DmView['reading'], string | null>> = {
   failed: 'The messages could not be loaded',
 };
 
-
 export interface DmThreadOptions {
   readonly friends: PageFriends;
   /** Where the unread marks are kept; the thread marks what it has shown. */
@@ -128,7 +127,6 @@ export function mountDmThread(ctx: ShellContext, friend: { readonly uid: Uid; re
 
   const attention = watchAttention(() => update());
   const looking = () => (options.visible?.() ?? true) && attention.here;
-
 
   function render(): void {
     const view = thread.view;

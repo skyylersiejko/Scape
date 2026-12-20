@@ -18,7 +18,7 @@ import { MACRO_MARKS } from './expr.mjs';
  * no longer matches anything fails the build, so take it out with the fix.
  */
 export const HARMLESS = [
-  ['row', '/presence/$uid: at', 'its owner writes it alone, and no rule reads it'],
+  ['row', '/presence/$uid: at', 'an online row asks for now; one that goes offline with an older time gains nothing, the gap counts from its last online write'],
   ['row', '/presence/$uid: n', 'the row asks for it while it is online; offline, or when only `at` moves, it would refuse an armed onDisconnect (VERDICT-P1 A7)'],
   ['row', '/matches/$m/head: toAct', 'the two players of a match never change'],
   ['nested', '/mod/disputes/$k/x', 'the same player may write it right afterwards anyway'],

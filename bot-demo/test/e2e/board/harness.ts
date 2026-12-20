@@ -35,7 +35,7 @@ import { PROTOCOL_VERSION, type MatchMeta } from '../../../src/net/contract';
 import type { FirebaseClient } from '../../../src/net/firebase';
 import { onlineLimits } from '../../../src/net/limits';
 import { memoryStore } from '../../../src/net/store';
-import { BotGameScreen } from '../../../src/screens/BotGameScreen';
+import { GameScreen } from '../../../src/screens/GameScreen';
 import { MatchChrome, type MatchChromeItem } from '../../../src/screens/match/chrome';
 import { matchChat, matchChatOver } from '../../../src/ui/MatchChat';
 import { AUTO_PASS_STORAGE_KEY, autoPassChip, mountAutoPass } from '../../../src/ui/match/AutoPassChip';
@@ -185,7 +185,7 @@ function around(board: HTMLElement): HTMLElement {
     state: () => null, seq: () => 0, head: () => null, result: () => null, serverNow: () => Date.now(), onChange: () => () => {}, submit: () => new Promise(() => {}), opponentPresence: () => null,
   } as unknown as OnlineMatchSession;
   const resilience = {
-    view: () => ({ turn: { mine: true, ...(notices ? { byWindow: true } : {}) }, abandon: { opponentOff: notices, offSince: soon, claimAt: notices ? soon : null, willClaim: notices } }),
+    view: () => ({ turn: { mine: true, byWindow: notices }, abandon: { opponentOff: notices, claimAt: notices ? soon : null, willClaim: notices } }),
     subscribe: () => () => {},
   } as unknown as Resilience;
   const store = memoryStore();
@@ -205,7 +205,7 @@ function around(board: HTMLElement): HTMLElement {
 
 const start = state();
 const ctl = local ? new LocalBotController(start, HUMAN, { now: () => Date.now() }) : new FakeOnlineController(start, me);
-const screen = new BotGameScreen(() => {}, { controller: ctl, ...(local ? {} : { opponentName: name }) });
+const screen = new GameScreen(() => {}, { controller: ctl, ...(local ? {} : { opponentName: name }) });
 document.getElementById('app')!.replaceChildren(params.has('around') ? around(screen.getElement()) : screen.getElement());
 // The screen drew itself before it was in the page: draw it again, as the next move would.
 (screen as unknown as { render(): void }).render();

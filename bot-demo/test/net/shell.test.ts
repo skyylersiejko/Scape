@@ -104,8 +104,8 @@ describe('app shell without emulator config', () => {
   });
 
   it('Start opens the Willow game, and leaving it destroys the game screen', async () => {
-    const { BotGameScreen } = await import('../../src/screens/BotGameScreen');
-    const destroy = vi.spyOn(BotGameScreen.prototype, 'destroy');
+    const { GameScreen } = await import('../../src/screens/GameScreen');
+    const destroy = vi.spyOn(GameScreen.prototype, 'destroy');
     $('#btn-play')!.click();
     expect(location.hash).toBe('#/willow');
     await vi.waitFor(() => expect($('.game-screen')).not.toBeNull());

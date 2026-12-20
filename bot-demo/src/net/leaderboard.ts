@@ -7,15 +7,13 @@ import type { Uid } from '../game/actions/types';
 import { configOf } from './config';
 import { LB_QUERY_MAX, isUid, leaderboardPath } from './contract';
 import type { FirebaseClient } from './firebase';
-import { byText, childrenOf, field } from './rows';
+import { byText, childrenOf, numberAt, textAt } from './rows';
 import { answered } from './waiting';
 
 /** Rows of one read: the most the rules allow. */
 export const BOARD_SIZE = LB_QUERY_MAX;
 /** How long the page keeps a board before it reads it again. */
 export const BOARD_KEEP_MS = 60_000;
-/** A read without an answer for this long counts as failed. */
-export const READ_TIMEOUT_MS = 15_000;
 
 // ── The board ─────────────────────────────────────────────────────────────────
 
@@ -51,8 +49,8 @@ export function topStartsAt(board: Pick<Board, 'rows' | 'full'>): number | null 
 export function rankRows(entries: Iterable<readonly [string, unknown]>): BoardRow[] {
   const rows: Array<Omit<BoardRow, 'place'>> = [];
   for (const [uid, value] of entries) {
-    const [rating, name] = [field(value, 'r'), field(value, 'n')];
-    if (isUid(uid) && typeof rating === 'number' && Number.isFinite(rating) && typeof name === 'string') rows.push({ uid, name, rating });
+    const [rating, name] = [numberAt(value, 'r'), textAt(value, 'n')];
+    if (isUid(uid) && rating !== null && name !== null) rows.push({ uid, name, rating });
   }
   rows.sort((x, y) => y.rating - x.rating || byText(x.uid, y.uid));
   let place = 0;
@@ -64,11 +62,11 @@ export function rankRows(entries: Iterable<readonly [string, unknown]>): BoardRo
 
 /**
  * One read of the board: get() of lb/{season} by `r`, the last `size` rows, the only read the
- * rules allow there. Rejects as get() does, and after READ_TIMEOUT_MS without an answer.
+ * rules allow there. Rejects as get() does, and when no answer comes in time.
  */
 export async function readBoard(client: FirebaseClient, season: string, size: number = BOARD_SIZE): Promise<Board> {
   const { get, limitToLast, orderByChild, query, ref } = client.sdk.database;
-  const snap = await answered(get(query(ref(client.db, leaderboardPath(season)), orderByChild('r'), limitToLast(size))), READ_TIMEOUT_MS, 'the board');
+  const snap = await answered(get(query(ref(client.db, leaderboardPath(season)), orderByChild('r'), limitToLast(size))), 'the board');
   const entries = childrenOf(snap);
   return { season, rows: rankRows(entries), full: entries.length >= size, at: Date.now() };
 }

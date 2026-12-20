@@ -9,7 +9,7 @@ import type { CardInstance, GameState } from '../../src/types';
 import type { Uid } from '../../src/game/actions/types';
 import { createInitialGameState, getPlayerState } from '../../src/game/engine';
 import { applyAction } from '../../src/game/reducer';
-import { BotGameScreen } from '../../src/screens/BotGameScreen';
+import { GameScreen } from '../../src/screens/GameScreen';
 import { FakeOnlineController, SEED, T, mount, withPlayer } from '../match/local/fakes';
 
 const ANN = 'uid-ann-7f3';
@@ -34,12 +34,12 @@ function attackersStep(turn: Uid, mine: string[], theirs: string[]): GameState {
   return { ...s, currentTurn: turn, priorityPlayer: turn, phase: 'combat', combatStep: 'attackers', stack: [] };
 }
 
-let screen: BotGameScreen | null = null;
+let screen: GameScreen | null = null;
 
 /** Ann's screen of the match. */
 function open(state: GameState): { ctl: FakeOnlineController; el: HTMLElement } {
   const ctl = new FakeOnlineController(state, ANN);
-  screen = new BotGameScreen(() => {}, { controller: ctl, opponentName: 'Bo' });
+  screen = new GameScreen(() => {}, { controller: ctl, opponentName: 'Bo' });
   return { ctl, el: mount(screen.getElement()) };
 }
 

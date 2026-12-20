@@ -12,7 +12,6 @@
 
 import type { Uid } from '../game/actions/types';
 import { applyPartOf, applyRanked, readApply, type ApplyPart } from '../match/online/ranked';
-import { isPermissionDenied } from './answers';
 import { configOf, limitsOf } from './config';
 import {
   DISPUTES_QUERY_MAX,
@@ -46,13 +45,13 @@ import {
   type RulingInput,
   type Seats,
 } from './contract';
-import { MOD_TEXT, READ_TIMEOUT_MS, type ModContext, type ModResult } from './mod';
-import { MODLOG_ROOT } from './social-contract';
+import { MOD_TEXT, noteOf, send, write, type ModContext, type ModResult } from './mod';
+import { isObject, numberAt, textAt } from './rows';
 import { listByTime } from './staff';
+import { answered } from './waiting';
 
 /** Every sentence of this file that somebody can see. */
 export const DISPUTES_TEXT = {
-  noteLong: `A note has at most ${RULING_NOTE_MAX_LEN} characters.`,
   reviewed: 'The review is saved.',
   reviewedAlready: 'Somebody has reviewed this dispute already.',
   reviewRefused: 'That was refused. Your admin role may have been taken away.',
@@ -75,11 +74,6 @@ export const DISPUTES_TEXT = {
   /** …and no ruling at all once it disputed the match itself. */
   ownDisputed: 'You disputed this game yourself: another admin must rule on it.',
 } as const;
-
-type Raw = Record<string, unknown>;
-const isObject = (v: unknown): v is Raw => v !== null && typeof v === 'object' && !Array.isArray(v);
-const str = (row: Raw, key: string): string | null => (typeof row[key] === 'string' ? (row[key] as string) : null);
-const num = (row: Raw, key: string): number | null => (typeof row[key] === 'number' && Number.isFinite(row[key]) ? (row[key] as number) : null);
 
 // ── The list ──────────────────────────────────────────────────────────────────
 
@@ -104,13 +98,12 @@ export interface DisputeRow {
 
 function recordOf(key: string, row: unknown): DisputeRow | null {
   if (!isObject(row)) return null;
-  const [m, u, k, why, seq, at] = [str(row, 'm'), str(row, 'u'), str(row, 'k'), str(row, 'why'), num(row, 'seq'), num(row, 'at')];
+  const [m, u, k, why, seq, at] = [textAt(row, 'm'), textAt(row, 'u'), textAt(row, 'k'), textAt(row, 'why'), numberAt(row, 'seq'), numberAt(row, 'at')];
   if (!isMatchId(m) || !isUid(u) || key !== disputeRecordKey(m, u) || seq === null || at === null) return null;
   if (!(MATCH_MODES as readonly unknown[]).includes(k) || !(DISPUTE_WHYS as readonly unknown[]).includes(why)) return null;
-  const x = isObject(row.x) && typeof row.x.v === 'number' ? (row.x as unknown as DisputeDiagnostics) : null;
-  const rv = isObject(row.rv) ? row.rv : null;
-  const review = rv && str(rv, 'by') !== null && num(rv, 'at') !== null && (DISPUTE_REVIEWS as readonly unknown[]).includes(rv.r)
-    ? (rv as unknown as DisputeReview)
+  const x = numberAt(row.x, 'v') === null ? null : (row.x as DisputeDiagnostics);
+  const review = textAt(row.rv, 'by') !== null && numberAt(row.rv, 'at') !== null && (DISPUTE_REVIEWS as readonly unknown[]).includes(textAt(row.rv, 'r'))
+    ? (row.rv as DisputeReview)
     : null;
   return { key, mid: m, uid: u, mode: k as MatchMode, why: why as DisputeWhy, seq, at, x, rv: review };
 }
@@ -184,18 +177,9 @@ export interface WaitingRead {
   readonly players: readonly WaitingPlayer[];
 }
 
-/** Rejects after `ms` without an answer, so that nothing waits for ever. */
-function within<T>(promise: Promise<T>, ms: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`no answer in ${ms} ms`)), ms);
-  });
-  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
-}
-
 async function value(ctx: Pick<ModContext, 'client'>, path: string): Promise<unknown> {
   const { get, ref } = ctx.client.sdk.database;
-  return (await within(get(ref(ctx.client.db, path)), READ_TIMEOUT_MS)).val();
+  return (await answered(get(ref(ctx.client.db, path)))).val();
 }
 
 /** `path`'s value, or undefined when it can't be read. */
@@ -209,7 +193,7 @@ async function maybe(ctx: Pick<ModContext, 'client'>, path: string): Promise<unk
 }
 
 function dzOf(v: unknown): DzRow | null {
-  return isObject(v) && typeof v.n === 'number' && typeof v.m === 'string' ? (v as unknown as DzRow) : null;
+  return numberAt(v, 'n') !== null && textAt(v, 'm') !== null ? (v as DzRow) : null;
 }
 
 function playersOf(meta: unknown): { readonly a: Uid; readonly b: Uid } | null {
@@ -290,31 +274,6 @@ export async function readCase(ctx: Pick<ModContext, 'client'>, mid: MatchId, di
 
 // ── The acts ──────────────────────────────────────────────────────────────────
 
-/** A fresh mod/log id, made on this page, as push(ref(db, MODLOG_ROOT)).key. */
-function logId(ctx: ModContext): string | null {
-  const { push, ref } = ctx.client.sdk.database;
-  return push(ref(ctx.client.db, MODLOG_ROOT)).key;
-}
-
-/** Sends one update. 'refused' when the rules said no; other failures throw. */
-async function send(ctx: ModContext, updates: Record<string, unknown>): Promise<'ok' | 'refused'> {
-  const { ref, update } = ctx.client.sdk.database;
-  try {
-    await update(ref(ctx.client.db), updates);
-    return 'ok';
-  } catch (error) {
-    if (isPermissionDenied(error)) return 'refused';
-    throw error;
-  }
-}
-
-/** A note as it will be stored (undefined when empty), or the sentence that says what is wrong with it. */
-function noteOf(note: string): { readonly note: string | undefined } | { readonly text: string } {
-  const text = note.trim();
-  if (text.length > RULING_NOTE_MAX_LEN) return { text: DISPUTES_TEXT.noteLong };
-  return { note: text === '' ? undefined : text };
-}
-
 /**
  * Reviews one dispute: the admin's verdict on it, an optional note, and the log entry, in one
  * update. Once per dispute, by an admin. All a casual dispute ever gets; a ranked one is reviewed
@@ -322,24 +281,17 @@ function noteOf(note: string): { readonly note: string | undefined } | { readonl
  */
 export async function reviewDispute(
   ctx: ModContext,
-  record: Pick<DisputeRow, 'mid' | 'uid'>,
+  { mid, uid }: Pick<DisputeRow, 'mid' | 'uid'>,
   r: DisputeVerdict,
   note = '',
 ): Promise<ModResult> {
-  if (!ctx.presence.isConnected()) return { ok: false, text: MOD_TEXT.offline };
-  const checked = noteOf(note);
-  if ('text' in checked) return { ok: false, text: checked.text };
-  const log = logId(ctx);
-  if (log === null) return { ok: false, text: MOD_TEXT.failed };
-  try {
-    const sent = await send(ctx, disputeReviewUpdate({ mid: record.mid, uid: record.uid, by: ctx.uid, r, note: checked.note, log }, ctx.client.sdk.database.serverTimestamp()));
-    if (sent === 'ok') return { ok: true, text: DISPUTES_TEXT.reviewed };
-  } catch (error) {
-    console.warn('[scape] a dispute review could not be written:', error);
-    return { ok: false, text: MOD_TEXT.failed };
-  }
-  const again = recordOf(disputeRecordKey(record.mid, record.uid), await maybe(ctx, disputeRecordPath(record.mid, record.uid)));
-  return { ok: false, text: again?.rv ? DISPUTES_TEXT.reviewedAlready : DISPUTES_TEXT.reviewRefused };
+  const written = noteOf(note, RULING_NOTE_MAX_LEN);
+  if (!written.ok) return written;
+  const ts = ctx.client.sdk.database.serverTimestamp();
+  return write(ctx, (log) => disputeReviewUpdate({ mid, uid, by: ctx.uid, r, note: written.note || undefined, log: log() }, ts), DISPUTES_TEXT.reviewed, async () => {
+    const record = recordOf(disputeRecordKey(mid, uid), await maybe(ctx, disputeRecordPath(mid, uid)));
+    return record?.rv ? DISPUTES_TEXT.reviewedAlready : DISPUTES_TEXT.reviewRefused;
+  });
 }
 
 /** What an admin decides about a ranked no contest. */
@@ -408,31 +360,24 @@ async function readRuling(ctx: ModContext, mid: MatchId): Promise<RulingRead | M
  * `apply`, the rating change. A marker that does not name this match is left alone: the rules
  * would refuse its delete, and with it the whole ruling.
  */
-function rulingOf(ctx: ModContext, choice: RulingChoice, read: RulingRead, note: string | undefined, apply: ApplyPart | null): Record<string, unknown> {
+function rulingOf(ctx: ModContext, choice: RulingChoice, read: RulingRead, note: string, apply: ApplyPart | null, log: () => string): Record<string, unknown> {
   const { meta, result } = read;
-  const ids: string[] = [];
-  const fresh = (): string => {
-    const id = logId(ctx);
-    if (id === null) throw new Error('no log id');
-    ids.push(id);
-    return id;
-  };
   const disputed = isDisputed(result);
   const input: RulingInput = {
     mid: choice.mid,
     meta,
     by: ctx.uid,
     w: choice.w,
-    ...(note !== undefined ? { note } : {}),
-    log: fresh(),
+    ...(note === '' ? {} : { note }),
+    log: log(),
     disputed: disputed
       ? {
         // A row that is gone counts as this one dispute.
         dz: { a: read.dz.a ?? { n: 1, m: choice.mid }, b: read.dz.b ?? { n: 1, m: choice.mid } },
-        logs: { a: fresh(), b: fresh() },
+        logs: { a: log(), b: log() },
       }
       : null,
-    reviews: read.open.map((uid) => ({ uid, r: choice.reviews?.[uid] ?? 'unclear', log: fresh() })),
+    reviews: read.open.map((uid) => ({ uid, r: choice.reviews?.[uid] ?? 'unclear', log: log() })),
     ...(apply ? { apply } : {}),
   };
   const updates = rulingUpdate(input, ctx.client.sdk.database.serverTimestamp());
@@ -454,8 +399,8 @@ function rulingOf(ctx: ModContext, choice: RulingChoice, read: RulingRead, note:
 export async function ruleMatch(ctx: ModContext, choice: RulingChoice): Promise<RulingAnswer> {
   const no = (text: string): RulingAnswer => ({ ok: false, text, applied: false });
   if (!ctx.presence.isConnected()) return no(MOD_TEXT.offline);
-  const checked = noteOf(choice.note ?? '');
-  if ('text' in checked) return no(checked.text);
+  const written = noteOf(choice.note ?? '', RULING_NOTE_MAX_LEN);
+  if (!written.ok) return no(written.text);
   const name = (uid: Uid) => choice.names?.[uid] ?? uid;
   try {
     let withApply = false;
@@ -475,7 +420,9 @@ export async function ruleMatch(ctx: ModContext, choice: RulingChoice): Promise<
         : null;
       const missing = typeof apply === 'string' ? apply : null;
       withApply = apply !== null && missing === null;
-      if (await send(ctx, rulingOf(ctx, choice, read, checked.note, withApply ? (apply as ApplyPart) : null)) !== 'ok') continue;
+      const sent = await send(ctx, (log) => rulingOf(ctx, choice, read, written.note, withApply ? (apply as ApplyPart) : null, log));
+      if (sent === 'refused') continue;
+      if (sent !== 'done') return no(MOD_TEXT[sent]);
       if (choice.w === '') return { ok: true, text: DISPUTES_TEXT.upheld, applied: false };
       if (missing !== null) return { ok: true, text: DISPUTES_TEXT.ruledNoApply(name(choice.w), missing), applied: false };
       return { ok: true, text: DISPUTES_TEXT.ruled(name(choice.w)), applied: withApply };
@@ -484,7 +431,8 @@ export async function ruleMatch(ctx: ModContext, choice: RulingChoice): Promise<
     // Refused with the rating change each time: the ruling alone, then the apply after it.
     const read = await readRuling(ctx, choice.mid);
     if ('text' in read) return { ...read, applied: false };
-    if (await send(ctx, rulingOf(ctx, choice, read, checked.note, null)) !== 'ok') return no(DISPUTES_TEXT.ruleRefused);
+    const sent = await send(ctx, (log) => rulingOf(ctx, choice, read, written.note, null, log));
+    if (sent !== 'done') return no(sent === 'refused' ? DISPUTES_TEXT.ruleRefused : MOD_TEXT[sent]);
     const applied = await applyRanked(ctx.client, choice.mid, { uid: ctx.uid, serverNow: ctx.serverNow });
     return applied === 'applied' || applied === 'already'
       ? { ok: true, text: DISPUTES_TEXT.ruledLater(name(choice.w)), applied: true }

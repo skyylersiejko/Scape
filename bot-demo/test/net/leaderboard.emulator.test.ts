@@ -18,7 +18,8 @@ import type { FirebaseClient } from '../../src/net/firebase';
 import { leaderboardOf, readBoard, topStartsAt } from '../../src/net/leaderboard';
 import { adminPath, modLogPath, rankedBanPath, rbanUpdate } from '../../src/net/social-contract';
 import type { PresenceHandle } from '../../src/net/presence';
-import { BAN_TEXT, banFromRanked, liftRankedBan, readGames, readGamesPlayed, readRankedBan, type StaffContext } from '../../src/net/staff';
+import { MOD_TEXT, type ModContext } from '../../src/net/mod';
+import { STAFF_TEXT, banFromRanked, liftRankedBan, readGames, readGamesPlayed, readRankedBan } from '../../src/net/staff';
 import { testConfig } from '../../tools/config/lib/config.mjs';
 import { buildRulesText } from '../../tools/rules/lib/rules.mjs';
 
@@ -54,7 +55,7 @@ describe.skipIf(!DB_HOST)(`the leaderboard on the emulator (${PROJECT_ID})`, { t
     return { db, app, sdk: { database } } as unknown as FirebaseClient;
   }
   /** What the staff functions need of a page: connected, and the server's time is this machine's. */
-  function staff(uid: string): StaffContext {
+  function staff(uid: string): ModContext {
     const presence = { isConnected: () => true } as PresenceHandle;
     return { client: client(uid), uid, presence, serverNow: () => Date.now() };
   }
@@ -131,7 +132,7 @@ describe.skipIf(!DB_HOST)(`the leaderboard on the emulator (${PROJECT_ID})`, { t
   it('an admin bans from ranked until a date, with its log entry; the player reads it; the admin lifts it', async () => {
     const boss = staff('boss1');
     const until = Date.now() + 7 * DAY;
-    expect(await banFromRanked(boss, 'fox1', until, 'farming with alts')).toEqual({ ok: true });
+    expect(await banFromRanked(boss, 'fox1', until, 'farming with alts')).toEqual({ ok: true, text: STAFF_TEXT.banned });
     const ban = await rest(rankedBanPath('fox1'));
     expect(ban).toMatchObject({ until, why: 'farming with alts' });
     expect(await rest(`mod/log/${ban.log}`)).toEqual({ by: 'boss1', act: 'rban', tgt: 'fox1', until, why: 'farming with alts', at: ban.at });
@@ -139,7 +140,7 @@ describe.skipIf(!DB_HOST)(`the leaderboard on the emulator (${PROJECT_ID})`, { t
     expect(await readRankedBan(client('fox1'), 'fox1')).toEqual({ until, why: 'farming with alts', at: ban.at });
     expect(await refused(readRankedBan(client('bob1'), 'fox1'))).toBe('refused');
 
-    expect(await liftRankedBan(boss, 'fox1', 'wrong player')).toEqual({ ok: true });
+    expect(await liftRankedBan(boss, 'fox1', 'wrong player')).toEqual({ ok: true, text: STAFF_TEXT.banLifted });
     const lifted = await rest(rankedBanPath('fox1'));
     expect(lifted.until).toBe(lifted.at);
     expect(lifted.log).not.toBe(ban.log);
@@ -150,10 +151,10 @@ describe.skipIf(!DB_HOST)(`the leaderboard on the emulator (${PROJECT_ID})`, { t
   it('refused for a moderator and a player, and the rules refuse an admin\'s ban of itself too', async () => {
     const until = Date.now() + DAY;
     for (const uid of ['mod1', 'ann1']) {
-      expect([uid, await banFromRanked(staff(uid), 'fox1', until, 'x')]).toEqual([uid, { ok: false, text: BAN_TEXT.refused }]);
-      expect([uid, await liftRankedBan(staff(uid), 'fox1')]).toEqual([uid, { ok: false, text: BAN_TEXT.refused }]);
+      expect([uid, await banFromRanked(staff(uid), 'fox1', until, 'x')]).toEqual([uid, { ok: false, text: STAFF_TEXT.banRefused }]);
+      expect([uid, await liftRankedBan(staff(uid), 'fox1')]).toEqual([uid, { ok: false, text: STAFF_TEXT.banRefused }]);
     }
-    expect(await banFromRanked(staff('boss1'), 'boss1', until, 'x')).toEqual({ ok: false, text: BAN_TEXT.self });
+    expect(await banFromRanked(staff('boss1'), 'boss1', until, 'x')).toEqual({ ok: false, text: MOD_TEXT.self });
     // The builder refuses a ban of oneself before it is sent, so this is its update for fox1 with the
     // target turned into the admin; the same update for fox1 goes through.
     const { db } = client('boss1');
@@ -178,6 +179,6 @@ describe.skipIf(!DB_HOST)(`the leaderboard on the emulator (${PROJECT_ID})`, { t
     for (let i = 0; i < 50 && seen.length < 2; i++) await sleep(100);
     off();
     expect(seen).toEqual([true, null]);
-    expect(await banFromRanked(boss, 'fox1', Date.now() + DAY, 'x')).toEqual({ ok: false, text: BAN_TEXT.refused });
+    expect(await banFromRanked(boss, 'fox1', Date.now() + DAY, 'x')).toEqual({ ok: false, text: STAFF_TEXT.banRefused });
   });
 });

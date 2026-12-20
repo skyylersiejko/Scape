@@ -83,7 +83,7 @@ plain `node test/e2e/sp/golden.ts`.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `E2E_PORT` | `5220` | Port of the server the harness starts (strict: fails if taken). Each agent or suite uses its own range; the harness agent's is 5220-5229. |
+| `E2E_PORT` | `5220` | Port of the server the harness starts (strict: fails if taken). Each suite uses its own range; the harness's is 5220-5229. |
 | `E2E_HOST` | `127.0.0.1` | Interface the server binds. |
 | `E2E_SERVER` | `dev` | `dev`: Vite dev server in-process (no HMR, no watcher). `dist`: `vite build` into `.e2e-dist/<E2E_DIST_NAME>`, served with `vite preview`. Never builds into `dist/`, `public/bot-demo` or `build/`. |
 | `E2E_DIST_NAME` | `e2e` | Folder under `.e2e-dist/` for `dist`. |
@@ -192,7 +192,7 @@ Start (or a "Play vs Willow" button, if one appears), the Ancient (Nest of Swarm
 by default), then a loop that reads the screen, asks the scripted player for
 its next input, clicks it and advances the clock. The scripted player
 (`sp/willow/policy.ts`, `POLICY_VERSION`) decides only from what the screen
-shows and is written to reach every screen the seam refactor touches: the
+shows and is written to reach every part of the game: the
 Ancient, landscapes, Spike/Ignite with targets, Grow and the new-Ancient choice,
 Cancel on Willow's spells, the Wasp payment, attacks, blocks (survivors, even
 trades, chump blocks when the attack is lethal), the damage choice, and
@@ -224,14 +224,14 @@ window of every render with a MutationObserver and stitches the windows back
 into the whole log. Log lines are normalised: the player's uid becomes `YOU`,
 Willow's becomes `WILLOW`, and card or stack ids become `#1`, `#2`, ... in order
 of first appearance (`LineNormalizer`). Ids are recognised by their known
-formats (`ci_<uuid>`, `ci_<ms>_<base36>`, `c<n>` after the rng change) and,
+formats (`c<n>`, and `ci_<uuid>` and `ci_<ms>_<base36>` from before) and,
 whatever their format, when they were seen on screen as a card's `data-id`.
 
 ### Fields the golden ignores
 
-The seam agent will route play through the reducer, and the rng agent moves the
-engine's randomness into the game state. Neither may count as a behaviour
-change, so `IGNORED_STATE_FIELDS` in `sp/willow/transcript.ts` names what the
+The state holds more than the game as a player knows it: the reducer's
+bookkeeping and the engine's randomness. A change there is no change of
+behaviour, so `IGNORED_STATE_FIELDS` in `sp/willow/transcript.ts` names what the
 golden never compares:
 
 | Field | Why |
@@ -374,5 +374,4 @@ A failing run writes to `test-results/<name>/`: `screenshot.png` (full page),
 `page.html`, `console.txt`, `transcript.json` (with `partialLog`, the log so far),
 `flow.json` and `error.txt`. `test-results/golden/` holds the actual and
 expected transcripts of a failed check, and `play` outputs. `test-results/`,
-`.e2e-dist/` and `.vitest-cache/` are build and test output; in the Phase 0
-worktrees they are ignored through `.git/info/exclude`.
+`.e2e-dist/` and `.vitest-cache/` are build and test output.

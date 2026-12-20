@@ -6,7 +6,7 @@
 // the database after it, including every other path of the same multi-path
 // update (spike T0-2). Inside the match, `newData.parent()…` up to the match
 // node is used instead of NR to keep the expressions short.
-import { ADMIN, AUTH, CFG, CFGN, CFG_AT, DAY, IS_MOVE, IS_NOW, IS_NUMBER, KEY, LOGGED, MID, NEW, NR, OLD, OTHER_FALSE, POSTER, RBAN, STRING, UID, and, elapsed, enumCheck, formatCheck, max2, not, oneOf, or, re, tern } from './expr.mjs';
+import { ADMIN, AUTH, CFG, CFGN, CFG_AT, DAY, IS_MOVE, IS_NOW, IS_NUMBER, IS_STRING, KEY, LOGGED, MID, NEW, NR, OLD, OTHER_FALSE, POSTER, RBAN, STRING, UID, and, elapsed, enumCheck, formatCheck, max2, not, oneOf, or, re, tern } from './expr.mjs';
 import { capOk } from './ranked.mjs';
 import { skinCheck } from './skins.mjs';
 
@@ -24,7 +24,6 @@ const PART = or(`${MA} === auth.uid`, `${MB} === auth.uid`);
 /** The participant who is not the writer (use only after PART). */
 const OTHER = tern(`${MA} === auth.uid`, MB, MA);
 const RANKED = `${M('meta/mode')}.val() === 'ranked'`;
-const IS_STRING = { '.validate': 'newData.isString()' };
 
 /**
  * FINAL: nobody can dispute the claim any more. `at(sub)` is the node result/{sub}
@@ -280,7 +279,7 @@ function headRules(p, ABANDON_OK) {
     ),
     '.validate': "newData.hasChildren(['seq', 'by', 'at', 'toAct', 'h', 'na', 'nb', 'ws'])",
     seq: IS_NUMBER,
-    by: { '.validate': 'newData.isString()' },
+    by: IS_STRING,
     at: IS_NUMBER,
     toAct: { '.validate': `newData.isString() && (newData.val() === '' || newData.val() === ${MA} || newData.val() === ${MB})` },
     h: { '.validate': formatCheck(p.re.digest) },
@@ -334,7 +333,7 @@ function matchPresenceRules() {
       // Every write is stamped now: the abandon clock and FINAL read `at`.
       '.validate': "newData.hasChildren(['on', 'at']) && newData.child('at').val() === now",
       on: { '.validate': 'newData.isBoolean()' },
-      at: { '.validate': 'newData.isNumber()' },
+      at: IS_NUMBER,
       $other: OTHER_FALSE,
     },
   };
@@ -454,11 +453,11 @@ function resultRules(p, ABANDON_OK) {
         or(LOG_CLAIM, FORFEIT),
       ),
       '.validate': "newData.hasChildren(['w', 'why', 'by', 'at'])",
-      w: { '.validate': 'newData.isString()' },
+      w: IS_STRING,
       why: { '.validate': enumCheck(V.claimWhys) },
-      by: { '.validate': 'newData.isString()' },
-      at: { '.validate': 'newData.isNumber()' },
-      seq: { '.validate': 'newData.isNumber()' },
+      by: IS_STRING,
+      at: IS_NUMBER,
+      seq: IS_NUMBER,
       h: { '.validate': formatCheck(p.re.digest) },
       $other: OTHER_FALSE,
     },
@@ -518,8 +517,8 @@ function resultRules(p, ABANDON_OK) {
       ),
       '.validate': "newData.hasChildren(['why', 'by', 'at'])",
       why: { '.validate': enumCheck(V.voidWhys) },
-      by: { '.validate': 'newData.isString()' },
-      at: { '.validate': 'newData.isNumber()' },
+      by: IS_STRING,
+      at: IS_NUMBER,
       $other: OTHER_FALSE,
     },
     applied: appliedRules(p),

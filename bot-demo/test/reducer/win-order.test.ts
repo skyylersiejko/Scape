@@ -352,7 +352,6 @@ describe('C3 online: a win completed in the middle of a resolution', () => {
   });
 });
 
-
 describe('C3 online: the move that ends the game carries the claim', () => {
   it('seat b resolves the Grow it paid its last WP for: the pass claims the game for seat b', () => {
     const r = prepareMove(growOnStack(P2, online()), P2, { t: 'passPriority' }, { mid: MID, seq: 3, now: T0 });

@@ -6,6 +6,7 @@
 // the role goes, is ReportsTab.ts's.
 
 import { timeText } from '../../net/rate';
+import { isNumber } from '../../net/rows';
 import { SANCTION_FOREVER } from '../../net/social-contract';
 import { LOG_LIST, type LogEntry } from '../../net/staff';
 import { el, type Child } from '../../ui/dom';
@@ -24,7 +25,6 @@ export const LOG_TEXT = {
   reason: 'Reason: ',
 } as const;
 
-const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 const isText = (value: unknown): value is string => typeof value === 'string';
 const until = (end: number, now: number): string => (end >= SANCTION_FOREVER ? 'for good' : `until ${timeText(end, now)}`);
 

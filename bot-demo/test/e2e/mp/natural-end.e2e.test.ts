@@ -11,7 +11,7 @@ import {
 import { eventsOf, rebuild } from './replay.ts';
 
 /**
- * Scenario 1 of the online suite (Phase 0, `e2e`): a whole online match to a natural end,
+ * Scenario 1 of the online suite: a whole online match to a natural end,
  * through the UI of two browsers, on the production rules (database.rules.json) and the
  * production limits (maxSeq 3000; each decision inside the 30 s turn window).
  *

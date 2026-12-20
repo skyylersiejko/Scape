@@ -33,14 +33,13 @@ import {
 } from './contract';
 import type { FirebaseClient } from './firebase';
 import { gamesOf, type Game } from './history';
-import { childrenOf } from './rows';
+import { childrenOf, field, isObject, numberAt, numbersAt, textAt } from './rows';
+import { answered } from './waiting';
 
 /** The games a profile shows: the newest ones, by the server's time. */
 export const PROFILE_GAMES = 20;
 /** How long the page keeps a player's profile before it reads it again. */
 export const PROFILE_KEEP_MS = 60_000;
-/** A read without an answer for this long counts as failed. */
-export const PROFILE_READ_MS = 15_000;
 /** The most profiles a page keeps at once; the one read longest ago goes first. */
 export const PROFILES_KEPT = 50;
 
@@ -95,65 +94,43 @@ export interface ProfileData {
   readonly at: number;
 }
 
-type Row = Record<string, unknown>;
-const field = (row: unknown, key: string): unknown =>
-  row !== null && typeof row === 'object' && Object.hasOwn(row, key) ? (row as Row)[key] : undefined;
-const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-
 /** profiles/{uid} as the profile shows it; null for anything that is not a profile row. */
 export function profileOf(raw: unknown): ProfileName | null {
-  const [n, at, i] = [field(raw, 'n'), field(raw, 'at'), field(raw, 'i')];
-  if (typeof n !== 'string' || n === '' || !isNumber(at)) return null;
-  return { name: n, picture: isPicture(i) ? i : null, since: at };
+  const [name, since, i] = [textAt(raw, 'n'), numberAt(raw, 'at'), field(raw, 'i')];
+  return name && since !== null ? { name, picture: isPicture(i) ? i : null, since } : null;
 }
-
-const RATING_KEYS = ['r', 'g', 'w', 'l', 'st', 'bs', 'best'] as const;
 
 /** ratings/{uid} as the profile shows it; null for anything that is not a ratings row. */
-export function ratingOf(raw: unknown): ProfileRating | null {
-  const values = RATING_KEYS.map((key) => field(raw, key));
-  if (!values.every(isNumber)) return null;
-  const [r, g, w, l, st, bs, best] = values;
-  return { r, g, w, l, st, bs, best };
-}
+export const ratingOf = (raw: unknown): ProfileRating | null => numbersAt(raw, ['r', 'g', 'w', 'l', 'st', 'bs', 'best']);
 
 /** presence/{uid}; null for anything that is not a presence row. */
 export function seenOf(raw: unknown): Seen | null {
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const [on, at, st, i] = [field(raw, 'on'), field(raw, 'at'), field(raw, 'st'), field(raw, 'i')];
+  if (!isObject(raw)) return null;
+  const { on, st, i } = raw;
   return {
     online: on === true,
-    at: isNumber(at) ? at : null,
+    at: numberAt(raw, 'at'),
     status: (PRESENCE_STATUSES as readonly unknown[]).includes(st) ? (st as PresenceStatus) : null,
     picture: isPicture(i) ? i : null,
   };
 }
 
-/** Rejects after `ms` if `promise` hasn't settled by then. */
-function within<T>(promise: Promise<T>, ms: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`the profile: no answer in ${ms} ms`)), ms);
-  });
-  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
-}
-
 /**
  * One player's profile, read now: single reads, all at once; the achievements only of another player
  * (`own` false). The games are the query the rules allow, orderByChild('at').limitToLast(n), and come
- * back the newest first. Rejects when a read fails, and after PROFILE_READ_MS without every answer.
+ * back the newest first. Rejects when a read fails, and when the answers don't all come in time.
  * A get() waits for the connection while there is none, so check it first.
  */
 export async function readProfile(client: FirebaseClient, uid: Uid, own: boolean): Promise<ProfileData> {
   const { get, limitToLast, orderByChild, query, ref } = client.sdk.database;
   const one = async (path: string): Promise<unknown> => (await get(ref(client.db, path))).val();
-  const [profile, rating, history, seen, achievements] = await within(Promise.all([
+  const [profile, rating, history, seen, achievements] = await answered(Promise.all([
     one(profilePath(uid)),
     one(ratingPath(uid)),
     get(query(ref(client.db, historyPath(uid)), orderByChild('at'), limitToLast(PROFILE_GAMES))),
     one(presencePath(uid)),
     own ? undefined : one(achievementsPath(uid)),
-  ]), PROFILE_READ_MS);
+  ]), 'the profile');
   return {
     uid,
     profile: profileOf(profile),

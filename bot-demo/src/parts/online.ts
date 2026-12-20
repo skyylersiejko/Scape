@@ -10,7 +10,7 @@
 // old for the servers.
 
 import type { AppScreen, Navigate, OnlineRoute, Route, ShellContext } from '../main';
-import { resumeActiveMatch, watchActiveMatch } from '../match/online/resilience';
+import { resumeActiveMatch, watchActiveMatch } from '../match/online/rejoin';
 import { resolvePending, type PendingResolver } from '../match/online/resolver';
 import { accountOf } from '../net/account';
 import { accountAchievementsOf } from '../net/achievementRows';

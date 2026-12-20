@@ -2,7 +2,7 @@
 // The match route when the match ends as no contest during the Ancient picks,
 // e.g. the void noancient that the picking player's own session writes when the
 // opponent never picks. The REAL OnlineMatchScreen, OnlineMatchController
-// (whenReady) and BotGameScreen; only the session is a stand-in, driven the way
+// (whenReady) and GameScreen; only the session is a stand-in, driven the way
 // session.ts drives its listeners: state() stays the pregame, then phase turns
 // 'ended' and outcome 'nocontest' when the result arrives, and emitChange().
 // The player gets the no-contest overlay, and Return to Lobby leaves the route

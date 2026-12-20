@@ -93,7 +93,7 @@ Ring sizes and query caps build slot keys and read rules, so they are compiled i
 | `REQUEST_MAX_AGE_MS` | 2592000000 | 2592000000 | ms | clients | Friend requests older than this (30 days) are hidden, and the recipient's client deletes them. |
 <!-- social-constants:end -->
 
-The tunable limits live in `/config`. Their values, for production and for tests, are in the `/config` seed of `contract` (`bot-demo/tools/config/`), which is the only place that holds them. `SOCIAL_CONFIG_KEYS` lists the keys this area reads:
+The tunable limits live in `/config`. Their values, for production and for tests, are in the `/config` seed of `contract` (`bot-demo/tools/config/`), which is the only place that holds them. `FEATURE_LIMITS` says which limits each feature needs, for the rules and for the client; a test compares it with what the rules read. The keys this area reads:
 
 <!-- social-config:begin -->
 | Key below `/config` | What it limits |
@@ -499,7 +499,7 @@ The rules see only the sign-in token. After the player has verified, refresh it 
 ## 9. Changing this contract
 
 - Code and document change together. The doc-sync test fails if a table between `social-…` markers drifts from `social-contract.ts`.
-- Add exports; never rename them. `social-contract.ts` has no runtime imports, and none of its names is also a name of `contract.ts` (tested).
+- `social-contract.ts` has no runtime imports, and none of its names is also a name of `contract.ts` (tested).
 - A new rate kind needs `limits/{kind}Ms` and `limits/{kind}Day` in the `/config` seed. A new act needs its row in §4.10, its fields in `MOD_ACT_FIELDS` and a rule branch.
 - An incompatible change of a path, shape or ring size follows CONTRACT §11: it bumps `PROTOCOL_VERSION`, which is what makes old pages ask for a reload.
 

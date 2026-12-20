@@ -52,7 +52,7 @@ describe('what the player can do about it', () => {
   });
 
   it('knows the desktop app by what its preload script sets', () => {
-    expect(isDesktopApp({ electronAPI: { platform: 'darwin' } })).toBe(true);
+    expect(isDesktopApp({ electronAPI: {} })).toBe(true);
     expect(isDesktopApp({})).toBe(false);
   });
 });

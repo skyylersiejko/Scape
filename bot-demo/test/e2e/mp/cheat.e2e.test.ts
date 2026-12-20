@@ -18,7 +18,7 @@ import {
 import { rebuild } from './replay.ts';
 
 /**
- * Scenario 4 of the online suite (Phase 0, `e2e`): a cheating client against an honest
+ * Scenario 4 of the online suite: a cheating client against an honest
  * browser, on the production rules (database.rules.json) and limits.
  *
  * Two guests meet in the lobby and pick; then the first player, whose turn it is, cheats.

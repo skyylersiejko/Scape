@@ -24,7 +24,6 @@ function queryCaps(rule: string): number[] {
   return [...rule.matchAll(/query\.limitToFirst <= (\d+)/g)].map((m) => Number(m[1]));
 }
 
-
 describe('query caps', () => {
   it('the lobby asks for at most what the rules allow', () => {
     expect(ONLINE_QUERY_LIMIT).toBe(LOBBY_QUERY_MAX);

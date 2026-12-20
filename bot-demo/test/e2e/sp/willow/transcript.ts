@@ -123,7 +123,7 @@ export function summarizeSide(side: SideView, handCards?: string[]): SideSummary
   return out;
 }
 
-/** Card-id formats: `ci_<uuid>` (today), `ci_<ms>_<base36>` (no randomUUID), `c<n>` (after the rng change). */
+/** Card-id formats: `c<n>`, and the two that came before it, which the transcript's own tests still use: `ci_<uuid>` and `ci_<ms>_<base36>`. */
 const ID_FORMATS = String.raw`\bci_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\bci_\d+_[0-9a-z]+\b|\bc\d+\b`;
 
 /**

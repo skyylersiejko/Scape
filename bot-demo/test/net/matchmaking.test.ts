@@ -4,14 +4,13 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PROTOCOL_VERSION, TEST_LIMITS, pairUpdate } from '../../src/net/contract';
+import { PROTOCOL_VERSION, QUEUE_JOIN_GAP_MS, TEST_LIMITS, pairUpdate } from '../../src/net/contract';
 import { onlineHolds } from '../../src/net/firebase';
 import {
-  JOIN_TIMEOUT_MS, MATCHMAKING_ERRORS, NOSHOW_SHUN_MS, QUEUE_JOIN_GAP_MS, QUEUE_QUERY_LIMIT, casualJoinUpdate,
+  JOIN_TIMEOUT_MS, MATCHMAKING_ERRORS, NOSHOW_SHUN_MS, QUEUE_QUERY_LIMIT, casualJoinUpdate,
   createMatchmaker, type Matchmaker, type MatchmakerOptions, type MatchmakingState,
 } from '../../src/net/matchmaking';
 import { NEWER_INITIATES_AFTER_MS, eligibleEntries, planPairing, tryPair } from '../../src/net/pairing';
-import { QUEUE_JOIN_GAP_MS as RULES_JOIN_GAP_MS } from '../../tools/rules/lib/lobby.mjs';
 import { SERVER_TS } from './fakes';
 import {
   deferred,
@@ -34,7 +33,7 @@ const OTHER_MID = '-NmmMatch00000000002';
 const OFFSET = 7_000;
 const ENTRY_VALUE = { at: SERVER_TS, v: PROTOCOL_VERSION };
 const STAMP = 'rate/u1/q';
-/** A casual join: the entry and its stamp in one root update (review quota Q1). */
+/** A casual join: the entry and its stamp in one root update. */
 const JOIN = ['update', '', { [ENTRY]: ENTRY_VALUE, [STAMP]: { at: SERVER_TS } }];
 /** A little more than the matchmaker waits between two joins. */
 const GAP = QUEUE_JOIN_GAP_MS + 200;
@@ -44,7 +43,6 @@ const READS = new Set(['onValue', 'off', 'get', 'push']);
 const writes = (calls: Call[]): Call[] => calls.filter((c) => !READS.has(c[0] as string));
 const isJoin = (c: Call): boolean => c[0] === 'update' && typeof c[2] === 'object' && c[2] !== null && STAMP in c[2];
 const entry = (at: number, extra: Record<string, unknown> = {}) => ({ at, v: PROTOCOL_VERSION, ...extra });
-
 
 interface Rig {
   db: MatchDatabase;
@@ -160,14 +158,13 @@ describe('planPairing (§6.2 convention)', () => {
 
   it('the older entry initiates; the newer waits, then initiates after the fallback', () => {
     const two = queue('a', 'b');
-    expect(planPairing(two, 'a', 0)).toEqual({ kind: 'initiate', partner: { uid: 'b', at: 101 }, older: true });
+    expect(planPairing(two, 'a', 0)).toEqual({ kind: 'initiate', partner: { uid: 'b', at: 101 } });
     expect(planPairing(two, 'b', 101)).toEqual({ kind: 'wait', partner: { uid: 'a', at: 100 }, until: 101 + NEWER_INITIATES_AFTER_MS });
     expect(planPairing(two, 'b', 101 + NEWER_INITIATES_AFTER_MS)).toEqual({
       kind: 'initiate',
       partner: { uid: 'a', at: 100 },
-      older: false,
     });
-    expect(planPairing(two, 'b', 101, 0)).toMatchObject({ kind: 'initiate', older: false });
+    expect(planPairing(two, 'b', 101, 0)).toMatchObject({ kind: 'initiate' });
   });
 
   it('pairs the queue in order: 1st with 2nd, 3rd with 4th', () => {
@@ -314,10 +311,6 @@ describe('join()', () => {
     await again;
     expect(joins(r)).toHaveLength(2);
     expect(r.mm.state().phase).toBe('searching');
-  });
-
-  it('waits the gap the rules ask for (tools/rules/lib/lobby.mjs)', () => {
-    expect(QUEUE_JOIN_GAP_MS).toBe(RULES_JOIN_GAP_MS);
   });
 
   it('a join refused because a match is active ends paired', async () => {
@@ -575,7 +568,7 @@ describe('pairing', () => {
   });
 });
 
-describe('a casual no-show (review quota Q7)', () => {
+describe('a casual no-show', () => {
   const VOID = `matches/${MID}/result/void`;
 
   /** Paired by u2 in a casual match, then back in the lobby once it has ended: `ended` is its void. */

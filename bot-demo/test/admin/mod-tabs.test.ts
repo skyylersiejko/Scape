@@ -5,16 +5,18 @@
 // needs is taken away, which the server does not announce. The real rules are in
 // test/net/mod.emulator.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { tabsFor, type AdminTab, type AdminTabContext, type StaffRole } from '../../src/admin/registry';
+import { ACT_TEXT } from '../../src/admin/acts';
+import { fieldTime } from '../../src/admin/dateField';
+import { tabsFor, type AdminTab, type AdminTabContext } from '../../src/admin/registry';
 import * as tabItems from '../../src/admin/tab-items';
 import { LOG_TEXT, logTab } from '../../src/admin/tabs/LogTab';
 import { MUTES_TEXT, mutesTab } from '../../src/admin/tabs/MutesTab';
-import { NEWS_TAB_TEXT, fieldTime, newsTab } from '../../src/admin/tabs/NewsTab';
+import { NEWS_TAB_TEXT, newsTab } from '../../src/admin/tabs/NewsTab';
 import { KIND_WORDS, REPORTS_TEXT, TAB_TEXT, reportsTab } from '../../src/admin/tabs/ReportsTab';
 import { SWITCHES_TEXT, switchesTab } from '../../src/admin/tabs/SwitchesTab';
 import { accountOf } from '../../src/net/account';
 import { utcDay } from '../../src/net/contract';
-
+import type { StaffRole } from '../../src/net/mod';
 import { timeText } from '../../src/net/rate';
 import { LOBBY_HEAD_SEED, MUTE_MS, SANCTION_FOREVER } from '../../src/net/social-contract';
 import { STAFF_TEXT } from '../../src/net/staff';
@@ -274,7 +276,7 @@ describe('when the role is taken away while a tab is open', () => {
     expect($('#mod-switch-chatRead')).not.toBeNull();
     server.put({ 'admins/boss1': null, 'mods/boss1': true });
     await settle(1_000);
-    expect(seen('#mod-switches-status')).toBe(TAB_TEXT.goneAdmin);
+    expect(seen('#admin-gone')).toBe(ACT_TEXT.adminGone);
     expect($('#mod-switch-chatRead')).toBeNull();
   });
 });
@@ -506,7 +508,7 @@ describe('News', () => {
     expect(seen('#mod-news-n0-title')).not.toBeNull();
     server.put({ 'admins/boss1': null });
     await settle();
-    expect([seen('#mod-news-status'), seen('#mod-news-n0-title')]).toEqual([TAB_TEXT.goneAdmin, null]);
+    expect([seen('#admin-gone'), seen('#mod-news-n0-title')]).toEqual([ACT_TEXT.adminGone, null]);
   });
 });
 

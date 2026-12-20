@@ -10,7 +10,7 @@ import {
 import { eventsOf, rebuild } from './replay.ts';
 
 /**
- * Scenario 3 of the online suite (Phase 0, `e2e`): AFK, in two browsers, on a build with
+ * Scenario 3 of the online suite: AFK, in two browsers, on a build with
  * VITE_FB_LIMITS=e2e and rules generated from E2E_LIMITS (turnShownMs 2 s, afkLimit 3, as
  * in TEST_LIMITS; turnMs 5 s instead of 3 s, so the waiting player's claim comes 3 s after
  * the idle player's own; src/net/limits.ts).

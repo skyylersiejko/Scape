@@ -137,13 +137,11 @@ describe('resolveOnlineConfig', () => {
 });
 
 describe('getFirebase without emulator config', () => {
-  it('rejects with OnlineUnavailableError and loads nothing', async () => {
+  it('says why, and loads nothing', async () => {
     vi.stubEnv('VITE_FB_MODE', '');
     const fb = await freshModule();
     expect(fb.onlineAvailable()).toBe(false);
-    const error = await fb.getFirebase().then(() => null, (e: unknown) => e);
-    expect(error).toBeInstanceOf(fb.OnlineUnavailableError);
-    expect((error as Error).message).toBe("Online play isn't available in this build yet");
+    await expect(fb.getFirebase()).rejects.toThrow('Online play isn\'t available in this build yet (VITE_FB_MODE is not "emulator")');
     expect(fb.isFirebaseLoaded()).toBe(false);
     expect(sdk.loads).toEqual({ app: 0, auth: 0, database: 0 });
     expect(sdk.calls).toEqual([]);

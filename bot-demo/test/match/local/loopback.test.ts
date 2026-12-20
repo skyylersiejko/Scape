@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GameState } from '../../../src/types';
 import { CARD_DEFS } from '../../../src/game/constants';
 import { createInitialGameState, getPlayerState } from '../../../src/game/engine';
-import { BotGameScreen } from '../../../src/screens/BotGameScreen';
+import { GameScreen } from '../../../src/screens/GameScreen';
 import { LoopbackPair, SEED } from './fakes';
 
 const A = 'alice';
@@ -15,14 +15,14 @@ const B = 'bob';
 const NAMES: Record<string, string> = { [A]: 'Alice', [B]: 'Bob' };
 const other = (uid: string) => (uid === A ? B : A);
 
-let screens: Record<string, BotGameScreen> = {};
+let screens: Record<string, GameScreen> = {};
 let els: Record<string, HTMLElement> = {};
 
 function openPair(): LoopbackPair {
   const pair = new LoopbackPair(createInitialGameState('match1', A, B, { seed: SEED, now: Date.now() }));
   document.body.innerHTML = '';
   for (const uid of [A, B]) {
-    screens[uid] = new BotGameScreen(() => {}, {
+    screens[uid] = new GameScreen(() => {}, {
       controller: pair.controllers[uid], opponentName: NAMES[other(uid)],
     });
     els[uid] = screens[uid].getElement();

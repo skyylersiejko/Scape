@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // Overlapping act() calls online (protocol review P7): quick clicks made within
-// one round trip, through the real OnlineMatchController and BotGameScreen. The
+// one round trip, through the real OnlineMatchController and GameScreen. The
 // session below is OnlineMatchSession's submit path without the network: one
 // queue, the ifSeq guard, the optimistic head, each move applied once its write
 // came back (a timer). Moves that name their cards queue and apply in order;
@@ -16,7 +16,7 @@ import { toActOf } from '../../../src/match/online/moves';
 import type { OnlineMatchSession } from '../../../src/match/online/session';
 import type { SessionPhase, SessionUpdate, SimpleResult, SubmitOptions, SubmitResult } from '../../../src/match/online/types';
 import { OnlineMatchController } from '../../../src/match/online/OnlineMatchController';
-import { BotGameScreen } from '../../../src/screens/BotGameScreen';
+import { GameScreen } from '../../../src/screens/GameScreen';
 import { FakeOnlineController, SEED, T, mount } from '../local/fakes';
 import { NO_CLAIMS } from './fixtures';
 
@@ -125,7 +125,7 @@ function attackersStep(): { state: GameState; me: Uid } {
   return { state: s, me };
 }
 
-let screen: BotGameScreen | null = null;
+let screen: GameScreen | null = null;
 const q = (el: HTMLElement, sel: string) => el.querySelector<HTMLElement>(sel);
 const clickBeing = (el: HTMLElement, id: string) => {
   const card = q(el, `#my-being-zone .card[data-id="${id}"]`);
@@ -137,7 +137,7 @@ const codes = (s: RoundTripSession) => s.results.map((r) => (r.ok ? 'ok' : r.cod
 function online(state: GameState, me: Uid) {
   const session = new RoundTripSession(state, me);
   const ctl = new OnlineMatchController(session as unknown as OnlineMatchSession, NO_CLAIMS);
-  screen = new BotGameScreen(() => {}, { controller: ctl, opponentName: 'Rival' });
+  screen = new GameScreen(() => {}, { controller: ctl, opponentName: 'Rival' });
   return { session, ctl, el: mount(screen.getElement()) };
 }
 
@@ -241,7 +241,7 @@ describe('overlapping act() online', () => {
   it('the same two clicks give what seam\'s fake online controller gives', async () => {
     const { state, me } = attackersStep();
     const ctl = new FakeOnlineController(state, me);
-    screen = new BotGameScreen(() => {}, { controller: ctl, opponentName: 'Rival' });
+    screen = new GameScreen(() => {}, { controller: ctl, opponentName: 'Rival' });
     const el = mount(screen.getElement());
     clickBeing(el, 'c12');
     clickBeing(el, 'c15');

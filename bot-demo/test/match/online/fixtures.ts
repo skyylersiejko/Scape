@@ -32,7 +32,6 @@ export function start(over: { seed?: string; pickA?: { d: string; at: number }; 
   return s;
 }
 
-
 export interface PlayedLog {
   /** The log as the database holds it: actions/{actionKey(n)} = entry. */
   readonly actions: Record<string, ActionEntry>;

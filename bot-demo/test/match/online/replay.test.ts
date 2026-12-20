@@ -16,7 +16,7 @@ describe('the start state S0', () => {
   it('is the genesis with a\'s pick applied first, then b\'s', () => {
     const s = start();
     const genesis = createInitialGameState(MID, A, B, { seed: SEED, now: META.at, cfg: onlineGameConfig(TEST_LIMITS) });
-    expect(s.genesis).toEqual(genesis);
+    expect(buildGenesis({ mid: MID, meta: META, seed: SEED, limits: TEST_LIMITS })).toEqual(genesis);
     const s1 = applyAction(genesis, A, { t: 'selectAncient', defId: PICK_A.d }, { now: PICK_A.at, online: true });
     if (!s1.ok) throw new Error(s1.reason);
     const s2 = applyAction(s1.state, B, { t: 'selectAncient', defId: PICK_B.d }, { now: PICK_B.at, online: true });

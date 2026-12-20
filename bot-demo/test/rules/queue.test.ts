@@ -1,9 +1,9 @@
 // mm/q/{uid}: the casual quick-match queue (CONTRACT.md §4.2): join, leave,
 // stale and too-old deletes, the claim slot on its own, onDisconnect cleanup and reads,
-// and the gap between two joins kept by the stamp rate/{uid}/q (review quota Q1).
+// and the gap between two joins kept by the stamp rate/{uid}/q.
 // Pairing (the claim slot inside the pairing update) is in pairing.test.ts.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { QUEUE_JOIN_GAP_MS } from '../../tools/rules/lib/lobby.mjs';
+import { QUEUE_JOIN_GAP_MS } from '../../src/net/contract';
 import {
   DB_EMU,
   L,
@@ -105,7 +105,7 @@ describe.skipIf(!DB_EMU)('mm/q/{uid} (casual queue)', () => {
     });
   });
 
-  describe('the gap between two joins (review quota Q1)', () => {
+  describe('the gap between two joins', () => {
     it('denied: a join without its stamp, or with a stamp that is not this update\'s', async () => {
       const u = uid('q');
       const db = s.as(u);

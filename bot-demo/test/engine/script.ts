@@ -52,7 +52,6 @@ function arrange(s: GameState, uid: string, to: 'hand' | 'battlefield', defId: s
     : { ...ps, deck, battlefield: [...ps.battlefield, card] });
 }
 
-
 /** Both players pass, starting with the priority holder, then the stack resolves. */
 function passBothAndResolve(s: GameState): GameState {
   const first = recordPriorityPass(s, s.priorityPlayer);

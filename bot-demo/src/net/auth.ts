@@ -12,7 +12,9 @@
 
 import { USERNAME_RE, isGuestName, isPicture, profilePath } from './contract';
 import type { FirebaseClient } from './firebase';
+import { field, textAt } from './rows';
 import { browserStore, type KeyValueStore } from './store';
+import { inTime } from './waiting';
 
 export interface OnlineIdentity {
   readonly uid: string;
@@ -153,21 +155,14 @@ async function signInGuest(client: FirebaseClient, options: EnsureGuestOptions):
 
 /** The account's name and picture; null when it has no username, or when no answer came in time (account.ts then sets them later). */
 async function readOwnProfile(client: FirebaseClient, uid: string): Promise<Omit<OnlineIdentity, 'uid'> | null> {
-  const db = client.sdk.database;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), PROFILE_WAIT_MS); });
+  const { get, ref } = client.sdk.database;
   try {
-    const row = await Promise.race([
-      db.get(db.ref(client.db, profilePath(uid))).then((snap) => snap.val() as { n?: unknown; i?: unknown } | null),
-      late,
-    ]);
-    const name = row?.n;
-    return typeof name === 'string' && USERNAME_RE.test(name) ? { name, picture: isPicture(row?.i) ? row.i : null } : null;
+    const row: unknown = (await inTime(get(ref(client.db, profilePath(uid))), PROFILE_WAIT_MS))?.val();
+    const [name, picture] = [textAt(row, 'n'), field(row, 'i')];
+    return name !== null && USERNAME_RE.test(name) ? { name, picture: isPicture(picture) ? picture : null } : null;
   } catch (error) {
     console.warn('[scape] your profile could not be read:', error);
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -288,7 +283,6 @@ function browserPage(): PlayerPage | null {
     },
   };
 }
-
 
 function secureRandom(): number {
   const c = globalThis.crypto;

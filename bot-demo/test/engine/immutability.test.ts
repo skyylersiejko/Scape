@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  createInitialGameState, makeInstance, takeIds, takeInt, takeShuffle,
+  createInitialGameState, makeInstance, takeIds, takeShuffle,
 } from '../../src/game/engine';
 import { canonicalJson, digest } from '../../src/game/digest';
 import { nextInt, nextU32, seedFrom128, shuffleWith } from '../../src/game/rng';
@@ -41,7 +41,6 @@ describe('immutability', () => {
     for (const { state } of steps) {
       unchanged(state, s => {
         takeIds(s, 2);
-        takeInt(s, 6);
         takeShuffle(s, s.p1State.deck);
         canonicalJson(s);
         digest(s);

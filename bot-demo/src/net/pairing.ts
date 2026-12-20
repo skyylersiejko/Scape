@@ -75,8 +75,8 @@ export type PairingPlan =
   | { readonly kind: 'absent' }
   /** Nobody to pair with yet. */
   | { readonly kind: 'alone' }
-  /** Create the match with `partner` now; `older` is false for the newer entry's fallback. */
-  | { readonly kind: 'initiate'; readonly partner: QueueCandidate; readonly older: boolean }
+  /** Create the match with `partner` now. */
+  | { readonly kind: 'initiate'; readonly partner: QueueCandidate }
   /** The older `partner` initiates; from server time `until` this player initiates too. */
   | { readonly kind: 'wait'; readonly partner: QueueCandidate; readonly until: number };
 
@@ -131,9 +131,8 @@ export function planRankedPairing(
 
 /** Within a pair the older entry initiates at once, the newer one once it has waited `afterMs`. */
 function turnOf(mine: QueueCandidate, partner: QueueCandidate, older: boolean, now: number, afterMs: number): PairingPlan {
-  if (older) return { kind: 'initiate', partner, older: true };
   const until = mine.at + afterMs;
-  return now >= until ? { kind: 'initiate', partner, older: false } : { kind: 'wait', partner, until };
+  return older || now >= until ? { kind: 'initiate', partner } : { kind: 'wait', partner, until };
 }
 
 export type PairResult =

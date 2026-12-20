@@ -173,7 +173,6 @@ export function iosNote(session: Pick<ConnectionSession, 'limits' | 'meta'>): st
     + `and if you miss the choice of your Ancient, ${isRankedMeta(session.meta()) ? 'you lose the match' : 'the match ends with no winner'}.`;
 }
 
-
 // ── Keys ──────────────────────────────────────────────────────────────────────
 
 /**

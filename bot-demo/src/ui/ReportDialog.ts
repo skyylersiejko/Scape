@@ -9,10 +9,9 @@
 // keeps every key to itself: on the board, Space passes priority.
 
 import '../styles/report.css';
-import type { StaffRole } from '../admin/registry';
 import type { Uid } from '../game/actions/types';
 import type { OnlineContext } from '../main';
-import { watchMissing, type Missing } from '../net/account';
+import { LOADING, watchMissing, type Missing } from '../net/account';
 import {
   MUTE_LENGTHS,
   MUTE_WORDS,
@@ -31,6 +30,7 @@ import {
   type ModResult,
   type MuteLength,
   type ReportTarget,
+  type StaffRole,
 } from '../net/mod';
 import type { FirebaseClient } from '../net/firebase';
 import { NOTE_MAX_LEN, parseEmote, type ReportWhy, type Rings } from '../net/social-contract';
@@ -43,8 +43,6 @@ import { displayText, sendableText } from './sanitize';
 
 /** Over everything: the match's chrome (1100) and its banners (10000) too. */
 export const DIALOG_LAYER = 11_000;
-
-const LOADING: Missing = { what: 'loading', text: 'One moment…', route: null };
 
 /** Every sentence of the dialogs and buttons, besides MOD_TEXT. */
 export const DIALOG_TEXT = {

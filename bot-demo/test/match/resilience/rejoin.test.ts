@@ -217,7 +217,7 @@ describe('watchActiveMatch', () => {
     off();
   });
 
-  describe("a match that is void (the lobby's Match in progress goes by itself, review client C1)", () => {
+  describe("a match that is void (the lobby's Match in progress goes by itself)", () => {
     /** This browser's storage, with the secret of MID and of another match. */
     const browser = () => memoryStore({
       [SECRET_STORAGE_PREFIX + MID]: 'a'.repeat(64),

@@ -1,4 +1,4 @@
-// Shared plumbing of the two-browser online suites (Phase 0, `e2e`). Not a test file.
+// Shared plumbing of the two-browser online suites. Not a test file.
 //
 // Every suite runs the real app (Vite dev server in emulator mode), real Chrome
 // contexts (one per player) and the real rules, loaded into this suite's own RTDB

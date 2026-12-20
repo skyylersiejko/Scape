@@ -3,9 +3,9 @@
  * page (Playwright serialises it with toString()), so it must stay
  * self-contained: no imports, no helpers from outside its body.
  *
- * Selectors are the game's ids and classes as rendered on p0/base (src/main.ts,
- * and the game screen, src/screens/GameScreen.ts since Phase 1). If a refactor
- * renames one, update it here; the transcript format does not change. What the
+ * Selectors are the game's ids and classes as src/main.ts and
+ * src/screens/GameScreen.ts render them. If a refactor renames one, update it
+ * here; the transcript format does not change. What the
  * board says in its own words (the phase, who has priority, the counts, the log)
  * comes from data attributes instead (GameScreen's sayState and buildLog), so it
  * reads the same on the board of a phone and on the one of a wide window.

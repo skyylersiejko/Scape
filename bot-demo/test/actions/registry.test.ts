@@ -48,8 +48,7 @@ describe('action registry', () => {
     expect(HANDLERS).toBeTypeOf('object');
   });
 
-  // Turned on by the integrate agent once reduce-a and reduce-b are merged.
-  it.skipIf(process.env.PHASE0_ALL_HANDLERS !== '1')('has a handler for every action type', () => {
+  it('has a handler for every action type', () => {
     for (const t of Object.values(ACTION_FAMILIES).flat()) expect(HANDLERS[t], t).toBeTypeOf('function');
   });
 });

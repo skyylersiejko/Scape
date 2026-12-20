@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// ui/escape.ts: text that reaches innerHTML templates stays text (seam, Phase 0).
+// ui/escape.ts: text that reaches innerHTML templates stays text.
 import { describe, expect, it } from 'vitest';
 import { esc } from '../../../src/ui/escape';
 

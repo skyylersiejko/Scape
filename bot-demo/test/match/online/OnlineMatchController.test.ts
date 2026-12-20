@@ -7,12 +7,13 @@ import type { GameState } from '../../../src/types';
 import type { AncientId, GameAction } from '../../../src/game/actions/types';
 import type { GameEvent } from '../../../src/game/events';
 import type { Outcome } from '../../../src/net/contract';
+import type { MatchUpdate } from '../../../src/match/MatchController';
 import type { OnlineMatchSession } from '../../../src/match/online/session';
 import type {
   SessionPhase, SessionUpdate, SimpleResult, SubmitOptions, SubmitResult,
 } from '../../../src/match/online/types';
 import {
-  CONCEDE_TRIES, MATCH_MOVED_ON, OnlineMatchController, STEP_ACTIONS, type OnlineMatchUpdate,
+  CONCEDE_TRIES, MATCH_MOVED_ON, OnlineMatchController, STEP_ACTIONS,
 } from '../../../src/match/online/OnlineMatchController';
 import { OPPONENT_NAME_WAIT_MS } from '../../../src/match/online/session';
 import { buildGenesis } from '../../../src/match/online/replay';
@@ -123,8 +124,8 @@ class FakeSession {
 const asSession = (f: FakeSession) => f as unknown as OnlineMatchSession;
 const control = (f: FakeSession, options = NO_CLAIMS) => new OnlineMatchController(asSession(f), options);
 const whenReady = (f: FakeSession, options = NO_CLAIMS) => OnlineMatchController.whenReady(asSession(f), options);
-function recorder(c: OnlineMatchController): OnlineMatchUpdate[] {
-  const seen: OnlineMatchUpdate[] = [];
+function recorder(c: OnlineMatchController): MatchUpdate[] {
+  const seen: MatchUpdate[] = [];
   c.subscribe((u) => seen.push(u));
   return seen;
 }
@@ -399,9 +400,9 @@ describe('subscribe()', () => {
   it('unsubscribe stops one listener; a listener that throws does not stop the others', () => {
     const f = new FakeSession();
     const c = control(f);
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const a: OnlineMatchUpdate[] = [];
-    const b: OnlineMatchUpdate[] = [];
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const a: MatchUpdate[] = [];
+    const b: MatchUpdate[] = [];
     c.subscribe(() => {
       throw new Error('boom');
     });
@@ -409,7 +410,7 @@ describe('subscribe()', () => {
     c.subscribe((u) => b.push(u));
     f.emit({ state: s0, events: [], move: null }, 0);
     expect([a.length, b.length]).toEqual([1, 1]);
-    expect(warn).toHaveBeenCalled();
+    expect(error).toHaveBeenCalled();
     offA();
     f.emit({ state: game.states[1], events: [], move: null }, 1);
     expect([a.length, b.length]).toEqual([1, 2]);

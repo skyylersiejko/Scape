@@ -126,16 +126,6 @@ function port(value: unknown, fallback: number): number | null {
   return n >= 1 && n <= 65535 ? n : null;
 }
 
-/** Thrown by getFirebase() when this build has no usable online configuration. */
-export class OnlineUnavailableError extends Error {
-  readonly reason: string;
-  constructor(reason: string) {
-    super(ONLINE_UNAVAILABLE_MESSAGE);
-    this.name = 'OnlineUnavailableError';
-    this.reason = reason;
-  }
-}
-
 /** True when this build can go online. Synchronous; loads nothing. */
 export function onlineAvailable(): boolean {
   return resolveOnlineConfig(import.meta.env).ok;
@@ -208,14 +198,13 @@ let client: FirebaseClient | null = null;
 let clientPromise: Promise<FirebaseClient> | null = null;
 
 /**
- * The page's Firebase client, created on first call. Rejects with
- * OnlineUnavailableError (without loading anything) when this build has no
- * emulator configuration.
+ * The page's Firebase client, created on first call. Rejects (without loading
+ * anything) when this build has no emulator configuration.
  */
 export function getFirebase(): Promise<FirebaseClient> {
   if (clientPromise) return clientPromise;
   const resolved = resolveOnlineConfig(import.meta.env);
-  if (!resolved.ok) return Promise.reject(new OnlineUnavailableError(resolved.reason));
+  if (!resolved.ok) return Promise.reject(new Error(`${ONLINE_UNAVAILABLE_MESSAGE} (${resolved.reason})`));
   const pending = createFirebaseClient(resolved.config).then((created) => {
     client = created;
     console.info(

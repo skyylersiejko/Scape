@@ -18,6 +18,7 @@ vi.mock('../../src/net/firebase', async (importOriginal) => {
   return {
     ...(await importOriginal<typeof import('../../src/net/firebase')>()),
     onlineAvailable: () => true,
+    resolveOnlineConfig: () => ({ ok: true }),
     fetchSdk: async () => {},
     getFirebase: async () => {
       if (!h.db) h.db = matchDatabase();
@@ -65,7 +66,7 @@ vi.mock('../../src/net/presence', async (importOriginal) => {
     },
   };
 });
-vi.mock('../../src/match/online/resilience', () => ({
+vi.mock('../../src/match/online/rejoin', () => ({
   resumeActiveMatch: async () => null, // no unfinished match
   watchActiveMatch: () => () => {},
 }));

@@ -6,9 +6,9 @@
 // server's values, and the revert of a refused write before its promise rejects.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PROTOCOL_VERSION, TEST_LIMITS } from '../../src/net/contract';
+import { PROTOCOL_VERSION, QUEUE_JOIN_GAP_MS, TEST_LIMITS } from '../../src/net/contract';
 import {
-  JOIN_TIMEOUT_MS, MATCHMAKING_ERRORS, QUEUE_JOIN_GAP_MS, QUEUE_QUERY_LIMIT, createMatchmaker, type Matchmaker,
+  JOIN_TIMEOUT_MS, MATCHMAKING_ERRORS, QUEUE_QUERY_LIMIT, createMatchmaker, type Matchmaker,
   type MatchmakingState,
 } from '../../src/net/matchmaking';
 import { eligibleEntries } from '../../src/net/pairing';
@@ -32,7 +32,7 @@ const QUEUE = 'mm/q';
 const OFFSET = 7_000;
 const ENTRY_VALUE = { at: SERVER_TS, v: PROTOCOL_VERSION };
 const STAMP = 'rate/u1/q';
-/** A casual join: the entry and its stamp in one root update (review quota Q1). */
+/** A casual join: the entry and its stamp in one root update. */
 const JOIN = ['update', '', { [ENTRY]: ENTRY_VALUE, [STAMP]: { at: SERVER_TS } }];
 /** A little more than the matchmaker waits between two joins. */
 const GAP = QUEUE_JOIN_GAP_MS + 200;

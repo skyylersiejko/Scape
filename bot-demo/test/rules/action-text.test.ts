@@ -2,7 +2,7 @@
 // An action's payload, matches/{mid}/actions/{key}/a (CONTRACT.md §4.8, §5): 1 to
 // actionMaxLen characters of printable ASCII that begin with {"t":"<t>". Before, any
 // character passed, so two scripted guests could store 1,600 bytes an action with a
-// 3-byte character, and keep 4.8 MB in one match (review quota, Q2).
+// 3-byte character, and keep 4.8 MB in one match.
 //
 // The first part needs no emulator. Every canonical action is printable ASCII, since
 // encodeAction() writes only letters, digits and _ - { } [ ] " : ,: so refusing every

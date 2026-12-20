@@ -16,9 +16,10 @@ import {
   type FirebaseClient,
   type OnlineConfig,
 } from '../../src/net/firebase';
+import { PRESENCE_GAP_MS } from '../../src/net/contract';
 import { ensureGuest, isGuestName, type OnlineIdentity } from '../../src/net/auth';
-import { isServerTimeKnown, serverNow, serverTimeOffset, watchServerTime } from '../../src/net/serverTime';
-import { PRESENCE_GAP_MS, startPresence, subscribeOnline, type OnlineSnapshot, type OwnPresence } from '../../src/net/presence';
+import { isServerTimeKnown, serverNow, watchServerTime } from '../../src/net/serverTime';
+import { startPresence, subscribeOnline, type OnlineSnapshot, type OwnPresence } from '../../src/net/presence';
 import { memoryStore } from './fakes';
 
 const DB_HOST = process.env.FIREBASE_DATABASE_EMULATOR_HOST;
@@ -65,7 +66,7 @@ describe.skipIf(!DB_HOST)(`net layer on the emulators (${PROJECT_ID})`, () => {
   let unsubscribe: () => void = () => {};
   let stopClock: () => void = () => {};
 
-  /** Owner access to this agent's namespace, for setup and for checking stored rows. */
+  /** Owner access to this file's namespace, for setup and for checking stored rows. */
   async function rest(path: string, method = 'GET', body?: unknown): Promise<unknown> {
     const res = await fetch(`http://${DB_HOST}/${path}.json?ns=${config.namespace}`, {
       method,
@@ -117,7 +118,6 @@ describe.skipIf(!DB_HOST)(`net layer on the emulators (${PROJECT_ID})`, () => {
     const written = (await get(stamp)).val() as number;
     const now = serverNow();
     expect(typeof written).toBe('number');
-    expect(Number.isFinite(serverTimeOffset())).toBe(true);
     expect(Math.abs(now - written)).toBeLessThan(2000);
     await rest('fbtest', 'DELETE');
   });

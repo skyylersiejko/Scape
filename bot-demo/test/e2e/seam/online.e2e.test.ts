@@ -6,8 +6,8 @@ import { assertNoUnexpectedConsole } from '../lib/console.ts';
 import { clickVisible } from '../lib/input.ts';
 
 /**
- * Online mode in Chrome (seam smoke): main.ts has no route to it yet, so the
- * page builds it itself from the dev server's modules. Two screens, one per
+ * Online mode in Chrome without Firebase: the page builds it itself from the
+ * dev server's modules. Two screens, one per
  * seat, each boxed so its overlays stay inside it, over a loopback pair of
  * online controllers sharing one action log (test/match/local/fakes.ts).
  * Bob's display name on Alice's screen is hostile markup that must stay text.
@@ -39,7 +39,7 @@ describe('online mode in Chrome', () => {
       // A module script, so the page imports the dev server's modules itself (an
       // import() inside page.evaluate would be rewritten by the test runner).
       await page.addScriptTag({ type: 'module', content: `
-        import { BotGameScreen } from '${base}src/screens/BotGameScreen.ts';
+        import { GameScreen } from '${base}src/screens/GameScreen.ts';
         import * as fakes from '${base}test/match/local/fakes.ts';
         import * as engine from '${base}src/game/engine.ts';
         document.body.innerHTML = '';
@@ -53,7 +53,7 @@ describe('online mode in Chrome', () => {
           // A transform makes the box the containing block of the screen's fixed overlays.
           seat.style.cssText = 'display:inline-block;vertical-align:top;position:relative;transform:translateZ(0);'
             + 'width:720px;height:900px;overflow:hidden';
-          const screen = new BotGameScreen(() => {}, {
+          const screen = new GameScreen(() => {}, {
             controller: pair.controllers[uid], opponentName: names[uid],
           });
           seat.appendChild(screen.getElement());

@@ -43,6 +43,8 @@ import {
 import { cupOf, type PageCup } from './cup';
 import type { FirebaseClient } from './firebase';
 import { gamesOf } from './history';
+import { Listeners } from './listeners';
+import { field, isNumber, numberAt, numbersAt } from './rows';
 import { serverNow } from './serverTime';
 
 /** The player's own numbers that achievements count. */
@@ -61,10 +63,6 @@ export interface AchievementCounts {
  */
 export const SETTLE_MS = 1_000;
 
-const field = (row: unknown, key: string): unknown =>
-  row !== null && typeof row === 'object' && Object.hasOwn(row, key) ? (row as Record<string, unknown>)[key] : undefined;
-const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-
 /** ach/{uid} as it is read; what is no row of it is left out. */
 export function achievementRowsOf(raw: unknown): AchievementRows {
   const rows: AchievementRows = {};
@@ -72,19 +70,16 @@ export function achievementRowsOf(raw: unknown): AchievementRows {
     const proof = field(raw, id);
     if (isProof(proof)) rows[id] = proof;
   }
-  const days = field(raw, 'days');
-  const [n, d] = [field(days, 'n'), field(days, 'd')];
-  return isNumber(n) && isNumber(d) ? { ...rows, days: { n, d } } : rows;
+  const days = numbersAt(field(raw, 'days'), ['n', 'd']);
+  return days ? { ...rows, days } : rows;
 }
 
 type OwnRating = Pick<RatingRow, 'r' | 'g' | 'w' | 'st' | 'bs' | 'best' | 'm'>;
 
 function ownRating(raw: unknown): OwnRating | null {
-  const numbers = ['r', 'g', 'w', 'st', 'bs', 'best'].map((key) => field(raw, key));
-  if (!numbers.every(isNumber)) return null;
-  const [r, g, w, st, bs, best] = numbers;
+  const numbers = numbersAt(raw, ['r', 'g', 'w', 'st', 'bs', 'best']);
   const m = field(raw, 'm');
-  return { r, g, w, st, bs, best, ...(isMatchId(m) ? { m } : {}) };
+  return numbers && { ...numbers, ...(isMatchId(m) ? { m } : {}) };
 }
 
 export class AccountAchievements {
@@ -97,7 +92,7 @@ export class AccountAchievements {
   /** The last match whose proofs were looked up. */
   private looked: MatchId | null = null;
   private readonly tried = new Set<string>();
-  private readonly listeners = new Set<() => void>();
+  private readonly listeners = new Listeners('the achievements');
   private readonly offs: Array<() => void> = [];
   private timer: ReturnType<typeof setTimeout> | undefined;
   private working = false;
@@ -126,8 +121,7 @@ export class AccountAchievements {
 
   /** Calls `listener` whenever the counts change. */
   subscribe(listener: () => void): () => void {
-    this.listeners.add(listener);
-    return () => void this.listeners.delete(listener);
+    return this.listeners.add(listener);
   }
 
   stop(): void {
@@ -144,19 +138,16 @@ export class AccountAchievements {
     const { onValue, ref } = this.client.sdk.database;
     const value = (path: string, take: (raw: unknown) => void) => onValue(ref(this.client.db, path), (snap) => {
       take(snap.val());
-      this.changed();
+      this.listeners.tell();
       this.soon();
     }, (error) => console.warn(`[scape] achievements: ${path} could not be read:`, error));
     this.offs.push(
       value(ratingPath(this.uid), (raw) => { this.rating = ownRating(raw); }),
-      value(walletPath(this.uid), (raw) => {
-        const day = field(raw, 'fw');
-        this.lastWinDay = isNumber(day) ? day : 0;
-      }),
+      value(walletPath(this.uid), (raw) => { this.lastWinDay = numberAt(raw, 'fw') ?? 0; }),
       configOf(this.client).subscribe(() => this.soon()),
       this.record.subscribe(() => this.soon()),
       this.cup.subscribe(() => {
-        this.changed();
+        this.listeners.tell();
         this.soon();
       }),
     );
@@ -190,7 +181,7 @@ export class AccountAchievements {
       const days = { n: (rows.days?.n ?? 0) + 1, d: day };
       if (await this.put(`days ${day}`, winDaysPath(this.uid), days)) {
         rows.days = days;
-        this.changed();
+        this.listeners.tell();
       }
     }
     for (const [id, proof] of this.proven(rows)) await this.add(rows, id, proof);
@@ -220,7 +211,7 @@ export class AccountAchievements {
     this.stale = false;
     const { days: _days, ...got } = rows;
     this.record.belongTo(this.uid, got);
-    this.changed();
+    this.listeners.tell();
     return rows;
   }
 
@@ -291,16 +282,6 @@ export class AccountAchievements {
       console.warn(`[scape] achievements: ${path} was refused:`, error);
       this.stale = true; // perhaps another device of the player was first
       return false;
-    }
-  }
-
-  private changed(): void {
-    for (const listener of [...this.listeners]) {
-      try {
-        listener();
-      } catch (error) {
-        console.error('[scape] achievements: a listener failed:', error);
-      }
     }
   }
 }

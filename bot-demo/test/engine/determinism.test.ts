@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  createInitialGameState, makeInstance, selectAncient, takeIds, takeInt, takeShuffle,
+  createInitialGameState, makeInstance, selectAncient, takeIds, takeShuffle,
 } from '../../src/game/engine';
 import { nextU32, seedFrom128, shuffleWith } from '../../src/game/rng';
 import { digest } from '../../src/game/digest';
@@ -171,17 +171,12 @@ describe('take helpers', () => {
     expect(() => takeIds(s, 1.5)).toThrow(RangeError);
   });
 
-  it('takeInt and takeShuffle draw from state.rng', () => {
+  it('takeShuffle draws from state.rng', () => {
     const s = base();
-    const [v, afterInt] = takeInt(s, 6);
-    const [expected, rng] = nextU32(s.rng);
-    expect(v).toBe(Math.floor((expected * 6) / 2 ** 32));
-    expect(afterInt.rng).toEqual(rng);
     const items = deepFreeze(['a', 'b', 'c', 'd']);
     const [shuffled, afterShuffle] = takeShuffle(s, items);
     expect([shuffled, afterShuffle.rng]).toEqual(shuffleWith(s.rng, items));
     expect(items).toEqual(['a', 'b', 'c', 'd']);
-    expect(() => takeInt(s, 0)).toThrow(RangeError);
   });
 });
 

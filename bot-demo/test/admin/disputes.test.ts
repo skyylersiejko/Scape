@@ -6,6 +6,7 @@
 // goes. The matches are real games around real commitments; the real rules are in
 // test/net/disputes.emulator.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ACT_TEXT } from '../../src/admin/acts';
 import { tabsFor, type AdminTab, type AdminTabContext } from '../../src/admin/registry';
 import * as tabItems from '../../src/admin/tab-items';
 import { DZ_TEXT, disputesTab } from '../../src/admin/disputes/DisputesTab';
@@ -220,7 +221,7 @@ describe('the tab', () => {
     await mount(disputesTab, ctx);
     await openRow(`${MID}_${honest}`);
     server.put({ 'admins/adm1': null });
-    await until('the tab closes', () => text('#dz-status') === TAB_TEXT.goneAdmin);
+    await until('the tab closes', () => text('#dz-status') === ACT_TEXT.adminGone);
     expect($('#dz-case')).toBeNull();
   });
 });
@@ -288,7 +289,7 @@ describe('drawn again, every minute and at every change of the list, the tab lea
     press('#btn-dz-back');
     expect($<HTMLInputElement>('#dz-find-mid')!.value).toBe('-Nma');
     server.put({ 'admins/adm1': null });
-    await until('the tab closes', () => text('#disputes') === TAB_TEXT.goneAdmin);
+    await until('the tab closes', () => text('#disputes') === ACT_TEXT.adminGone);
     server.put({ 'admins/adm1': true });
     await until('the list again', () => $('#dz-open-list') !== null);
     expect($<HTMLInputElement>('#dz-find-mid')!.value).toBe('-Nma');
@@ -315,6 +316,15 @@ describe('the replay of a ranked cheat', () => {
     expect(text('#dz-suggest')).toContain(`ruling ${names[honest]} the winner fits it`);
     expect($<HTMLInputElement>(`input[name="dz-review-${honest}"][value="upheld"]`)!.checked).toBe(true);
     expect(text('#dz-counts')).toContain('3 ranked games wait for a ruling; kept apart from the opponent until this ruling');
+  });
+
+  it('says so when the dispute names another move than the one that fails', async () => {
+    const { honest } = await rankedCheat();
+    server.put({ [`mod/disputes/${MID}_${honest}/seq`]: 9 });
+    const { ctx } = adminCtx();
+    await mount(disputesTab, ctx);
+    await openRow(`${MID}_${honest}`);
+    expect(text(`#dz-claims li[data-uid="${honest}"]`)).toContain('It finds move 6 instead (digest).');
   });
 
   it('lists the moves, and shows both hands, boards, rituals and the stack at any of them', async () => {
@@ -370,7 +380,7 @@ describe('the replay of a ranked cheat', () => {
     expect(server.value('rk/pz')).toBeNull();
   });
 
-  it('on a game it played and did not dispute, an admin may only let the no contest stand, and is told why (review ranked, R3)', async () => {
+  it('on a game it played and did not dispute, an admin may only let the no contest stand, and is told why', async () => {
     const { honest, cheater } = await rankedCheat();
     const { ctx } = adminCtx(cheater);
     await mount(disputesTab, ctx);
@@ -386,7 +396,7 @@ describe('the replay of a ranked cheat', () => {
     expect(server.value(`matches/${MID}/result/ruling`)).toMatchObject({ w: '', by: cheater });
   });
 
-  it('on a game it played and disputed itself, an admin gets no ruling, and is told why (review ranked, R3)', async () => {
+  it('on a game it played and disputed itself, an admin gets no ruling, and is told why', async () => {
     const { honest } = await rankedCheat();
     const { ctx } = adminCtx(honest);
     await mount(disputesTab, ctx);

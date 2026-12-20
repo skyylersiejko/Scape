@@ -768,7 +768,6 @@ describe.each(MODES)('the zero rule and FINAL BLOW (%s)', (_mode, mk) => {
   });
 });
 
-
 describe('test 13 (online): a match log through a window', () => {
   it.each(CASES)("%s's window on %s's turn: a replay gives every digest, toAct follows the window, only the deciding move claims", (striker, turn) => {
     const caster = other(striker);

@@ -10,6 +10,7 @@ import {
   type Limits, type MatchId, type MatchMeta, type MatchResult,
 } from '../../net/contract';
 import type { FirebaseClient } from '../../net/firebase';
+import { Listeners } from '../../net/listeners';
 import { metaOf } from '../../net/matchRows';
 import { isObject } from '../../net/rows';
 import {
@@ -99,7 +100,7 @@ export function resolvePending(client: FirebaseClient, options: PendingOptions =
   const o: RankedSettings = settings;
   const limits = options.limits ?? LIMITS;
   const checkAfterMs = options.checkAfterMs ?? PENDING_CHECK_AFTER_MS;
-  const listeners = new Set<(state: PendingState) => void>();
+  const listeners = new Listeners<[PendingState]>('the last ranked result');
   let state: PendingState = { kind: 'starting' };
   let stopped = false;
   const me = o.uid;
@@ -134,13 +135,7 @@ export function resolvePending(client: FirebaseClient, options: PendingOptions =
   const setState = (next: PendingState) => {
     if (JSON.stringify(next) === JSON.stringify(state)) return;
     state = next;
-    for (const l of [...listeners]) {
-      try {
-        l(state);
-      } catch (e) {
-        o.log.warn('[scape] a pending-lock listener threw:', errorText(e));
-      }
-    }
+    listeners.tell(state);
   };
   const wakeAt = (at: number) => {
     if (timer !== null) clearTimeout(timer);
@@ -312,10 +307,7 @@ export function resolvePending(client: FirebaseClient, options: PendingOptions =
     get state() {
       return state;
     },
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => void listeners.delete(listener);
-    },
+    subscribe: (listener) => listeners.add(listener),
     stop() {
       if (stopped) return;
       stopped = true;

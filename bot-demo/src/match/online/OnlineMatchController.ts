@@ -1,6 +1,5 @@
 // OnlineMatchController: the MatchController (match/MatchController.ts) over an
-// OnlineMatchSession, so the game screen (GameScreen) can play online. The Online*
-// names below are aliases of its types.
+// OnlineMatchSession, so the game screen (GameScreen) can play online.
 //
 // Construction: only once the session has a state to show. whenReady(session,
 // options) resolves the controller then (after the opponent's guest name was
@@ -42,16 +41,10 @@
 import type { GameState } from '../../types';
 import type { GameAction, Uid } from '../../game/actions/types';
 import type { ActResult, MatchController, MatchListener, MatchUpdate } from '../MatchController';
+import { Listeners } from '../../net/listeners';
 import { RETRY_CODES } from './resilience/claimer';
 import { OPPONENT_NAME_WAIT_MS, type OnlineMatchSession } from './session';
 import type { SessionUpdate, SubmitResult } from './types';
-
-/** MatchController's ActResult. */
-export type OnlineActResult = ActResult;
-/** MatchController's MatchUpdate. */
-export type OnlineMatchUpdate = MatchUpdate;
-/** MatchController's MatchListener. */
-export type OnlineMatchListener = MatchListener;
 
 /** What `attach` returns: stopped when the controller is disposed. */
 export interface OnlineMatchAttachment {
@@ -119,7 +112,7 @@ export class OnlineMatchController implements MatchController {
   readonly viewerUid: Uid;
   readonly session: OnlineMatchSession;
   private last: GameState;
-  private readonly listeners = new Set<OnlineMatchListener>();
+  private readonly listeners = new Listeners<[MatchUpdate]>('the match');
   private readonly offs: Array<() => void> = [];
   /** Null once it was called, or when the controller is disposed. */
   private attach: OnlineMatchControllerOptions['attach'] | null;
@@ -171,7 +164,7 @@ export class OnlineMatchController implements MatchController {
     return this.session.serverNow();
   }
 
-  async act(action: GameAction): Promise<OnlineActResult> {
+  async act(action: GameAction): Promise<ActResult> {
     if (this.disposed) return { ok: false, reason: 'the match is closed' };
     try {
       if (action.t === 'selectAncient' && this.session.phase === 'picking') {
@@ -204,13 +197,13 @@ export class OnlineMatchController implements MatchController {
     return r;
   }
 
-  subscribe(listener: OnlineMatchListener): () => void {
+  subscribe(listener: MatchListener): () => void {
     if (this.disposed) return () => {};
-    this.listeners.add(listener);
+    const off = this.listeners.add(listener);
     // A no contest decided before anyone listened (a resumed match, or one that
     // ended while the screen was being built) is delivered once, just after.
     if (!this.noContestSent && this.session.outcome.kind === 'nocontest') queueMicrotask(() => this.checkNoContest());
-    return () => void this.listeners.delete(listener);
+    return off;
   }
 
   /**
@@ -235,7 +228,7 @@ export class OnlineMatchController implements MatchController {
 
   private onUpdate(u: SessionUpdate): void {
     this.last = u.state;
-    this.notify({ state: u.state, events: u.events, move: u.move ? { by: u.move.by, action: u.move.action } : null });
+    this.listeners.tell({ state: u.state, events: u.events, move: u.move ? { by: u.move.by, action: u.move.action } : null });
   }
 
   private onChange(): void {
@@ -248,7 +241,7 @@ export class OnlineMatchController implements MatchController {
     const outcome = this.session.outcome;
     if (outcome.kind !== 'nocontest') return;
     this.noContestSent = true;
-    this.notify({ state: this.last, events: [], move: null, noContest: { why: outcome.why } });
+    this.listeners.tell({ state: this.last, events: [], move: null, noContest: { why: outcome.why } });
   }
 
   /** Starts the attached timeout claims once, when the session is playing. */
@@ -260,16 +253,6 @@ export class OnlineMatchController implements MatchController {
       this.attached = attach(this.session);
     } catch (e) {
       console.warn('[scape] online timeout claims could not start:', e);
-    }
-  }
-
-  private notify(update: OnlineMatchUpdate): void {
-    for (const listener of [...this.listeners]) {
-      try {
-        listener(update);
-      } catch (e) {
-        console.warn('[scape] match listener threw:', e);
-      }
     }
   }
 }

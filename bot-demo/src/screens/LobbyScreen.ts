@@ -132,7 +132,6 @@ function windowMatchMedia(query: string): MediaWatch | null {
   return typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(query) : null;
 }
 
-
 /** "N online", or "<limit>+ online" when the query hit its limit. */
 export function onlineCountText(snapshot: OnlineSnapshot): string {
   return `${snapshot.capped ? `${snapshot.limit}+` : snapshot.count} online`;

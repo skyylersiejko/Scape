@@ -42,7 +42,6 @@ const CUT_SHORT: ReadonlySet<string> = new Set(['concede', 'afk', 'abandon']);
 /** The moves before the first turn: each player chooses an Ancient. */
 const STARTING_MOVES = 2;
 
-
 export interface GameWatch {
   /** Takes the next update of the match and says what it achieved. */
   hear(update: MatchUpdate): Feat[];

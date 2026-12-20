@@ -73,14 +73,13 @@ describe('the staged and the packaged app never look like an installed Scape', (
   });
 
   it('package: the project\'s own settings, unsigned, as a folder', () => {
-    const config = builderConfig(own.build, { out: '/out', root: '/root', electronDist: '/electron', electronVersion: '1.2.3' });
+    const config = builderConfig(own.build, { out: '/out', electronDist: '/electron', electronVersion: '1.2.3' });
     expect(config.productName).toBe(NAME);
     expect(real).not.toContain(config.productName);
     expect(real).not.toContain(config.appId);
     expect(config.files).toEqual(own.build.files);
     expect(config.mac).toEqual({ ...own.build.mac, target: ['dir'], identity: null });
     expect(config.directories).toEqual({ output: '/out' });
-    expect(config.extraResources).toEqual(own.build.extraResources.map((r: { from: string; to: string }) => ({ from: `/root/${r.from}`, to: r.to })));
   });
 });
 

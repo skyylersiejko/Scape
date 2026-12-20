@@ -15,7 +15,7 @@
 import '../../styles/admin.css';
 import type { Uid } from '../../game/actions/types';
 import type { FirebaseClient } from '../../net/firebase';
-import { REASON_WORDS, readLobbyMessage } from '../../net/mod';
+import { REASON_WORDS, readLobbyMessage, type StaffRole } from '../../net/mod';
 import { timeText } from '../../net/rate';
 import { SANCTION_FOREVER, type ReportKind, type ReportResult } from '../../net/social-contract';
 import { REPORTS_LIST, StaffList, closeReport, nameOf, type ListSource, type OlderReading, type Report } from '../../net/staff';
@@ -24,12 +24,12 @@ import { closeDialogs, openDeleteDialog, openMuteDialog } from '../../ui/ReportD
 import { el, type Child } from '../../ui/dom';
 import { showNotice } from '../../ui/friend-actions';
 import { EMPTY_TEXT, displayText } from '../../ui/sanitize';
-import type { AdminTab, AdminTabContext, StaffRole } from '../registry';
+import { controlsOff, runAct } from '../acts';
+import type { AdminTab, AdminTabContext } from '../registry';
 
 /** The sentences that every staff list tab shares. */
 export const TAB_TEXT = {
   gone: 'This tab is for staff, and your staff role has been taken away.',
-  goneAdmin: 'This tab is for admins, and your admin role has been taken away.',
   loading: 'Loading…',
   failed: "The list couldn't be read. Try again.",
   retry: 'Try again',
@@ -238,36 +238,31 @@ function drawReport(ctx: AdminTabContext, report: Report, role: StaffRole): HTML
   if (report.mid !== null) evidence.push(el('p', { class: 'mod-dim' }, REPORTS_TEXT.match, report.mid));
   if (report.note !== null) evidence.push(el('p', { class: 'mod-note', attrs: { dir: 'auto' } }, REPORTS_TEXT.note, displayText(report.note)));
 
-  const buttons: HTMLButtonElement[] = [];
-  const act = (run: () => Promise<void>) => () => {
-    for (const button of buttons) button.disabled = true;
+  const buttons = el('div', { class: 'mod-row-buttons' });
+  const button = (label: string, act: string, run: () => Promise<void>, kind?: 'btn-danger') => buttons.append(rowButton(label, act, () => {
     status.textContent = '';
-    void run().finally(() => {
-      for (const button of buttons) button.disabled = false;
-    });
-  };
+    void run();
+  }, kind));
   if (report.done === null) {
-    if (report.tgt !== ctx.uid) {
-      buttons.push(rowButton(REPORTS_TEXT.mute, 'mute', act(async () => {
-        const { k, s, tgt } = report;
+    const { k, s, q, tgt } = report;
+    if (tgt !== ctx.uid) {
+      button(REPORTS_TEXT.mute, 'mute', () => controlsOff(buttons, async () => {
         const badge = k === 'lobby' && s !== null
           ? async () => { const stored = await readLobbyMessage(ctx.client, s); return stored?.by === tgt && stored.st === true; }
           : false;
         await openMuteDialog(ctx, { uid: tgt, name: await dialogName(ctx.client, tgt) }, { role, badge });
-      }), 'btn-danger'));
+      }), 'btn-danger');
     }
-    if (report.k === 'lobby' && report.s !== null && report.q !== null) {
-      const { s, q, tgt } = report;
-      buttons.push(rowButton(REPORTS_TEXT.delete, 'delete', act(async () => {
+    if (k === 'lobby' && s !== null && q !== null) {
+      button(REPORTS_TEXT.delete, 'delete', () => controlsOff(buttons, async () => {
         await openDeleteDialog(ctx, { s, by: tgt, name: await dialogName(ctx.client, tgt), text: q });
-      }), 'btn-danger'));
+      }), 'btn-danger');
     }
     for (const r of ['acted', 'dismissed'] as const) {
-      buttons.push(rowButton(r === 'acted' ? REPORTS_TEXT.acted : REPORTS_TEXT.dismissed, r, act(async () => {
-        const result = await closeReport(ctx, report, r);
-        if (result.ok) showNotice(result.text);
-        else status.textContent = result.text; // the list redraws the row once it is closed
-      })));
+      button(REPORTS_TEXT[r], r, async () => {
+        const result = await runAct(buttons, status, () => closeReport(ctx, report, r));
+        if (result.ok) showNotice(result.text); // the list has drawn the row anew by now, as closed
+      });
     }
   }
 
@@ -281,7 +276,7 @@ function drawReport(ctx: AdminTabContext, report: Report, role: StaffRole): HTML
     evidence,
     report.tgt === ctx.uid && el('p', { class: 'mod-dim' }, REPORTS_TEXT.aboutYou),
     report.done && el('p', { class: 'mod-closed' }, REPORTS_TEXT.closedBy(report.done.r), playerNode(ctx.client, report.done.by), ', ', timeNode(report.done.at, now)),
-    buttons.length > 0 && el('div', { class: 'mod-row-buttons' }, buttons),
+    report.done === null && buttons,
     status);
 }
 

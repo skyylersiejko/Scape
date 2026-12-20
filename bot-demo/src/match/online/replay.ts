@@ -19,8 +19,6 @@ import type { AppliedMove, Finding, GenesisInputs } from './types';
 const SEED_RE = /^[0-9a-f]{32}$/;
 
 export interface StartState {
-  /** createInitialGameState(...) before the picks. */
-  readonly genesis: GameState;
   /** S0: both picks applied, a first, then b. */
   readonly state: GameState;
   /** stateDigest(S0): the start marker's h. */
@@ -79,7 +77,7 @@ export function buildStartState(g: GenesisInputs): StartResult {
     const s0: GameState = { ...picked, deadline: computeDeadline(picked, { now: later, online: true }) };
     const toAct = toActOf(s0);
     if (toAct === '') return { ok: false, reason: 'nobody acts first' };
-    return { ok: true, genesis, state: s0, digest: stateDigest(s0), toAct, at: later };
+    return { ok: true, state: s0, digest: stateDigest(s0), toAct, at: later };
   } catch (e) {
     return { ok: false, reason: `start state: ${e instanceof Error ? e.message : String(e)}` };
   }
@@ -225,6 +223,8 @@ export interface ReplayResult {
   readonly state: GameState;
   /** Seq of `state`: 0 is the start state. */
   readonly seq: number;
+  /** Every state, per seq: states[0] is `start`. */
+  readonly states: readonly GameState[];
   /** The timeless digest per seq; digests[0] is the start state's. */
   readonly digests: readonly string[];
   /** Every applied entry, in order. */
@@ -240,9 +240,9 @@ export interface ReplayResult {
  * checking every entry (§6.6), its writer included. `log` is the `actions` node
  * as read with val(), or its actionEntries() pairs. Entries are applied for
  * n = 1, 2, … with no gaps; the replay stops at the first gap without a finding
- * (later entries may still be on their way). Pure: a reload and
- * a rejoin use it, and a fresh client reaches the same state and digest as
- * the players.
+ * (later entries may still be on their way). Pure. The staff's page judges whole
+ * matches with it (match/replay/ReplayModel.ts); a session, also one that resumes,
+ * applies the entries one by one (applyEntry) and reaches the same states.
  */
 export function replay(start: GameState, log: unknown, opts: ReplayOptions): ReplayResult {
   const pairs = Array.isArray(log) ? (log as Array<[number, unknown]>) : actionEntries(log);
@@ -250,10 +250,11 @@ export function replay(start: GameState, log: unknown, opts: ReplayOptions): Rep
   for (const [n, v] of pairs) if (!byN.has(n)) byN.set(n, v);
   let state = start;
   let seq = 0;
+  const states: GameState[] = [start];
   const digests: string[] = [stateDigest(start)];
   const moves: AppliedMove[] = [];
   const events: Array<readonly GameEvent[]> = [];
-  const done = (f: Finding | null): ReplayResult => ({ ok: f === null, state, seq, digests, moves, events, finding: f });
+  const done = (f: Finding | null): ReplayResult => ({ ok: f === null, state, seq, states, digests, moves, events, finding: f });
   const upTo = opts.upTo ?? Number.POSITIVE_INFINITY;
   const tipAndClaim = (): Finding | null => {
     const tip = checkTip(state, seq, opts.head);
@@ -270,6 +271,7 @@ export function replay(start: GameState, log: unknown, opts: ReplayOptions): Rep
     prevAt = r.applied.move.at;
     state = r.applied.state;
     seq = n;
+    states.push(state);
     digests.push(r.applied.digest);
     moves.push(r.applied.move);
     events.push(r.applied.events);

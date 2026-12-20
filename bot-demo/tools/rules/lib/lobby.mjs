@@ -1,25 +1,10 @@
 // Lobby-side rules: presence/{uid}, the casual queue mm/q/{uid} with its stamp
 // rate/{uid}/q, and the one-match lock active/{uid}. CONTRACT.md §4.1–§4.3.
-import { AUTH, IS_NOW, NAME, NEW, NR, OLD, OTHER_FALSE, and, enumCheck, formatCheck, or, queryFirst, re } from './expr.mjs';
+// With them the parts that the ranked queue and the ranked lock share (ranked.mjs).
+import { PRESENCE_GAP_MS, QUEUE_JOIN_GAP_MS } from '../../../src/net/contract.ts';
+import { AUTH, IS_NOW, IS_NUMBER, IS_STRING, MID, NAME, NEW, NR, OLD, OTHER_FALSE, and, enumCheck, formatCheck, or, queryFirst, re } from './expr.mjs';
 
-/**
- * The shortest time between two writes that leave a lobby presence row online
- * (review quota Q1). Every such write reaches every player who has the list of who
- * is online on screen, and every searcher. One write every 2 s is far above the 8
- * status changes an honest player makes in an hour, and src/net/presence.ts waits
- * for it, so an honest page never meets it.
- */
-export const PRESENCE_GAP_MS = 2_000;
-
-/**
- * The shortest time between two writes of a casual queue entry by one player (review
- * quota Q1): each one changes what every searcher reads. A leave deletes the entry, so
- * the entry can't keep the time: its stamp rate/{uid}/q does, written in the same update.
- * src/net/matchmaking.ts waits for it.
- */
-export const QUEUE_JOIN_GAP_MS = 2_000;
-
-/** presence/{uid} = {on, at, n, st?}: lobby presence. */
+/** presence/{uid} = {on, at, n, st?, i?}: lobby presence. */
 export function presenceRules(p) {
   const OFFLINE = "newData.child('on').val() !== true";
   /** The row was online and keeps its status. Its name can't have changed either: `n` checks itself. */
@@ -65,11 +50,56 @@ export function presenceRules(p) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Parts of both queues, mm/q/{uid} and mm/r/{uid}
+
+/** The entry is `ms` old. Arithmetic, so the branches that ask for it come last. */
+const aged = (ms) => and("data.child('at').isNumber()", `now - ${OLD('at')} >= ${ms}`);
+
+/** Leave: the owner, any time (also through onDisconnect().remove()). */
+export const leave = and(AUTH, 'auth.uid === $uid', '!newData.exists()');
+
+/** Stale: anyone signed in, once the owner's lobby presence is not on and the entry is queueStaleMs old. */
+export const stale = (p) => and(AUTH, '!newData.exists()', "root.child('presence/' + $uid + '/on').val() !== true", aged(p.limits.queueStaleMs));
+
+/**
+ * Too old: anyone signed in, once the entry is queueMaxAgeMs old, whatever the owner's
+ * presence says. A presence row is its owner's own write and needs no connection, so an
+ * entry whose owner only claims to be online must still expire.
+ */
+export const tooOld = (p) => and(AUTH, '!newData.exists()', aged(p.limits.queueMaxAgeMs));
+
+/**
+ * The claim slot of an entry of `queue`: written once, by the player who pairs this entry,
+ * only in the pairing update that creates match m with $uid in it. With `mode`, a match of that mode.
+ */
+export function claimSlot(p, queue, mode) {
+  const m = NEW('m');
+  const meta = (f) => `${NR(4)}.child('matches/' + ${m} + '/meta/${f}').val()`; // from <queue>/$uid/claim
+  return {
+    '.write': and(
+      AUTH,
+      '!data.exists()',
+      `${NEW('by')} === auth.uid`,
+      "newData.child('m').isString()",
+      `${m}.matches(${MID})`,
+      `root.child('${queue}/' + $uid + '/v').val() === ${p.version}`,
+      `!root.child('matches/' + ${m} + '/meta').exists()`,
+      `${meta('a')} === auth.uid`,
+      or(`${meta('a')} === $uid`, `${meta('b')} === $uid`),
+      mode && `${meta('mode')} === '${mode}'`,
+    ),
+    '.validate': "newData.hasChildren(['by', 'm'])",
+    by: IS_STRING,
+    m: IS_STRING,
+    $other: OTHER_FALSE,
+  };
+}
+
+// ---------------------------------------------------------------------------
+
 /** mm/q/{uid} = {at, v, claim?{by, m}}: the casual quick-match queue. */
 export function queueRules(p) {
-  const L = p.limits;
-  const M = "newData.child('m').val()";
-  const nr = NR(4); // from mm/q/$uid/claim
   return {
     q: {
       // Matching reads only this bounded query; owners read their own entry.
@@ -92,53 +122,14 @@ export function queueRules(p) {
             `${NR(3)}.child('rate/' + $uid + '/q/at').val() === now`,
             "root.child('rate/' + $uid + '/q/at').val() !== now",
           ),
-          // Leave: the owner, any time (also through onDisconnect().remove()).
-          and(AUTH, 'auth.uid === $uid', '!newData.exists()'),
-          // Stale: anyone signed in, once the owner's lobby presence is not on
-          // and the entry is queueStaleMs old. Last, because it does arithmetic.
-          and(
-            AUTH,
-            '!newData.exists()',
-            "root.child('presence/' + $uid + '/on').val() !== true",
-            "data.child('at').isNumber()",
-            `now - data.child('at').val() >= ${L.queueStaleMs}`,
-          ),
-          // Too old: anyone signed in, once the entry is queueMaxAgeMs old,
-          // whatever the owner's presence says. A presence row is its owner's
-          // own write and needs no connection, so an entry whose owner only
-          // claims to be online must still expire. Arithmetic, so last too.
-          and(
-            AUTH,
-            '!newData.exists()',
-            "data.child('at').isNumber()",
-            `now - data.child('at').val() >= ${L.queueMaxAgeMs}`,
-          ),
+          leave,
+          stale(p),
+          tooOld(p),
         ),
         '.validate': "newData.hasChildren(['at', 'v'])",
-        at: { '.validate': 'newData.isNumber()' },
+        at: IS_NUMBER,
         v: { '.validate': `newData.val() === ${p.version}` },
-        // The claim slot: written once, by the player who pairs this entry,
-        // only in the pairing update that creates match m with $uid in it.
-        claim: {
-          '.write': and(
-            AUTH,
-            '!data.exists()',
-            "newData.child('by').val() === auth.uid",
-            "newData.child('m').isString()",
-            `${M}.matches(${re(p.re.mid)})`,
-            `root.child('mm/q/' + $uid + '/v').val() === ${p.version}`,
-            `!root.child('matches/' + ${M} + '/meta').exists()`,
-            `${nr}.child('matches/' + ${M} + '/meta/a').val() === auth.uid`,
-            or(
-              `${nr}.child('matches/' + ${M} + '/meta/a').val() === $uid`,
-              `${nr}.child('matches/' + ${M} + '/meta/b').val() === $uid`,
-            ),
-          ),
-          '.validate': "newData.hasChildren(['by', 'm'])",
-          by: { '.validate': 'newData.isString()' },
-          m: { '.validate': 'newData.isString()' },
-          $other: OTHER_FALSE,
-        },
+        claim: claimSlot(p, 'mm/q'),
         $other: OTHER_FALSE,
       },
     },
@@ -163,34 +154,40 @@ export function queueStampRules() {
   };
 }
 
+/**
+ * Set the lock of $uid, `depth` levels below the root, to match newData.val(): only in the
+ * pairing update that creates that match, written by its `a`, with $uid as one of its two
+ * players. With `mode`, a match of that mode.
+ */
+export function lockSet(depth, mode) {
+  const m = 'newData.val()';
+  const meta = (f) => `${NR(depth)}.child('matches/' + ${m} + '/meta/${f}').val()`;
+  return and(
+    AUTH,
+    '!data.exists()',
+    'newData.isString()',
+    `${m}.matches(${MID})`,
+    `!root.child('matches/' + ${m} + '/meta').exists()`,
+    mode && `${meta('mode')} === '${mode}'`,
+    `${meta('a')} === auth.uid`,
+    or(`${meta('a')} === $uid`, `${meta('b')} === $uid`),
+  );
+}
+
 /** active/{uid} = mid: at most one match per player. */
 export function activeRules(p) {
   const nr = NR(2); // from active/$uid
-  const NEW = 'newData.val()';
   const OLD = 'data.val()';
   return {
     $uid: {
       '.read': and(AUTH, 'auth.uid === $uid'),
       '.write': or(
-        // Set: only in the pairing update that creates match newData.val(),
-        // written by its `a`, with $uid as one of its two players.
-        and(
-          AUTH,
-          '!data.exists()',
-          'newData.isString()',
-          `${NEW}.matches(${re(p.re.mid)})`,
-          `!root.child('matches/' + ${NEW} + '/meta').exists()`,
-          `${nr}.child('matches/' + ${NEW} + '/meta/a').val() === auth.uid`,
-          or(
-            `${nr}.child('matches/' + ${NEW} + '/meta/a').val() === $uid`,
-            `${nr}.child('matches/' + ${NEW} + '/meta/b').val() === $uid`,
-          ),
-        ),
+        lockSet(2),
         // Clear (delete only): by the owner or a player of that match, once
         // the match has a claim, a void or a dispute (also one written in this
         // same update), or when $uid has no seat in it: the match does not
-        // exist, or its id was used again after the prune by two others
-        // (fix-ranked's new finding 1), and the lock would stay for good.
+        // exist, or its id was used again after the prune by two others, and
+        // the lock would stay for good.
         and(
           AUTH,
           'data.exists()',

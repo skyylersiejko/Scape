@@ -1,4 +1,4 @@
-// Browser checks for the Firebase client foundation and app shell (Phase 0, `fb`).
+// Browser checks for the Firebase client and the app shell.
 //
 // Run from bot-demo/ (Node 24 runs this TypeScript file directly):
 //   nice -n 19 node test/e2e/fb/fb.e2e.ts            all checks
@@ -192,7 +192,7 @@ async function playWillowRound(page: Page, timeoutMs = 150000): Promise<{ titles
   return { titles, ok: false };
 }
 
-// ── Emulator helpers (owner access to this agent's namespace only) ────────────
+// ── Emulator helpers (owner access to this file's namespace only) ────────────
 
 async function rest(path: string, method = 'GET'): Promise<unknown> {
   const res = await fetch(`${DB}/${path}.json?ns=${NAMESPACE}`, { method, headers: { Authorization: 'Bearer owner' } });

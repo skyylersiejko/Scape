@@ -345,7 +345,7 @@ describe('a press that comes just too late', () => {
     const { session } = mount();
     await wait(SENT);
     expect(space()).toBe(false);
-    session.setHead(headOf(nothing, 8, Date.now())); // the match moved on by itself
+    session.tip(answer, 8, headOf(answer, 8, Date.now())); // the match moved on by itself
     await wait(LATENCY);
     expect(session.landed).toEqual([]);
     expect(space()).toBe(true);

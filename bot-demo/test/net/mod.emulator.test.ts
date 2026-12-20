@@ -162,7 +162,7 @@ describe.skipIf(!DB_HOST)(`moderation on the emulator (${PROJECT_ID})`, { timeou
 
       expect(await mute(page('boss1'), { uid: 'mod2', name: 'Mod2' }, 'ever', 'stepping down')).toMatchObject({ ok: true });
       expect(await mute(page('mod1'), ann, 'h1', 'spam')).toMatchObject({ ok: true });
-      expect(await unmute(page('bob1'), ann)).toEqual({ ok: false, text: MOD_TEXT.liftRefused });
+      expect(await unmute(page('bob1'), ann)).toEqual({ ok: false, text: MOD_TEXT.muteRefused });
       expect(await unmute(page('mod2'), ann)).toMatchObject({ ok: true }); // a muted mod can still moderate
     });
 

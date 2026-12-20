@@ -10,6 +10,7 @@ import type { MountedItem } from '../../screens/match/chrome';
 import { el } from '../../ui/dom';
 import { showNotice } from '../../ui/friend-actions';
 import { sendableText } from '../../ui/sanitize';
+import { controlsOff } from '../acts';
 import type { AdminTabContext } from '../registry';
 import { mountListTab, playerNode, rowButton, runningOf, sanctionLines } from '../tabs/ReportsTab';
 
@@ -24,7 +25,6 @@ export const BANS_TEXT = {
   why: `Why it is lifted (optional, at most ${NOTE_MAX_LEN} characters)`,
   cancel: 'Cancel',
   go: 'Lift the ban',
-  lifted: 'The ban is lifted.',
 } as const;
 
 /** One ban. "Lift" asks for the reason in the row itself, which stays as it is while other rows come and go. */
@@ -47,12 +47,10 @@ function drawBan(ctx: AdminTabContext, ban: PlayerBan): HTMLElement {
   }
   async function run(): Promise<void> {
     if (go.disabled) return;
-    why.disabled = cancel.disabled = go.disabled = true;
-    const result = await liftRankedBan(ctx, ban.uid, sendableText(why.value));
-    why.disabled = cancel.disabled = go.disabled = false;
+    const { text } = await controlsOff(form, () => liftRankedBan(ctx, ban.uid, sendableText(why.value)));
     // A page sees its own write before the server has answered, so this row has left the list by
     // now, and after a refusal another one stands there: how it ended is said outside of the list.
-    showNotice(result.ok ? BANS_TEXT.lifted : result.text);
+    showNotice(text);
   }
 
   return el('li', { class: 'mod-row mod-ban', attrs: { 'data-uid': ban.uid } },

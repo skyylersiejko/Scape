@@ -61,6 +61,7 @@ const { state } = fakes;
 vi.mock('../../src/net/firebase', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/net/firebase')>()),
   onlineAvailable: () => true,
+  resolveOnlineConfig: () => ({ ok: true }),
   fetchSdk: async () => {},
   getFirebase: () => state.connect(),
   retainOnline: () => {
@@ -136,7 +137,7 @@ vi.mock('../../src/net/matchmaking', async (importOriginal) => {
     createMatchmaker: () => (state.mm = new FakeMatchmaker()),
   };
 });
-vi.mock('../../src/match/online/resilience', () => ({
+vi.mock('../../src/match/online/rejoin', () => ({
   resumeActiveMatch: async () => null,
   watchActiveMatch: () => () => {},
 }));

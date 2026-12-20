@@ -69,7 +69,7 @@ const FIRST_ROW: RatingRow = { r: 1250, g: 14, w: 9, l: 5, st: 2, bs: 4, best: 1
 const SECOND_ROW: RatingRow = { r: 1180, g: 30, w: 14, l: 16, st: -1, bs: 3, best: 1240, dd: 0, dn: 0, at: 1 };
 const HONEST_MOVES = 6;
 const SIZES = [{ width: 1280, height: 800 }, { width: 390, height: 844 }] as const;
-/** The tab's sentence when the role goes (admin/tabs/ReportsTab.ts TAB_TEXT.goneAdmin). */
+/** The tab's sentence when the role goes (admin/acts.ts ACT_TEXT.adminGone). */
 const GONE = 'This tab is for admins, and your admin role has been taken away.';
 
 type Kinded = { kind: string; [key: string]: unknown };

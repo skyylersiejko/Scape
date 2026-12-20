@@ -44,11 +44,13 @@ import {
   type RatingRow,
 } from './contract';
 import type { FirebaseClient } from './firebase';
+import { Listeners } from './listeners';
 import type { Matchmaker } from './matchmaking';
 import { ownPresence } from './presence';
 import { timeText } from './rate';
 import { NO_SKIN, keepSkin, keptSkin } from './skins';
 import {
+  FEATURE_LIMITS,
   SANCTION_FOREVER,
   mutePath,
   rankedBanPath,
@@ -56,6 +58,7 @@ import {
   type RankedBanValue,
 } from './social-contract';
 import { browserStore, type KeyValueStore } from './store';
+import { NoAnswer, answered, inTime } from './waiting';
 import { EMPTY_TEXT, displayText } from '../ui/sanitize';
 
 // ── The account ───────────────────────────────────────────────────────────────
@@ -154,44 +157,44 @@ const FEATURES: Readonly<Record<Feature, FeatureRules>> = {
     to: 'play ranked',
     closed: 'Ranked is unavailable right now',
     open: (c) => c.flags.ranked && applyConfigOf(c) !== null
-      && limitsOf(c, 'maxGap', 'rankedPerDay', 'pairPerDay', 'pairingsPerDay', 'maxOpenDisputes') !== null,
+      && limitsOf(c, ...FEATURE_LIMITS.ranked) !== null,
     needs: ['account', 'username', 'verify', 'inbox', 'ban', 'disputes', 'pending', 'limit'],
   },
   chat: {
     to: 'chat',
     closed: 'The chat is closed right now',
-    open: (c) => c.flags.chat
-      && limitsOf(c, 'chatMs', 'chatDay', 'chatMaxLen', 'chatMinAgeMs', 'lobbyGapMs', 'lobbySoftDay', 'lobbySlowGapMs') !== null,
+    open: (c) => c.flags.chat && limitsOf(c, ...FEATURE_LIMITS.chat) !== null,
     needs: ['account', 'username', 'verify', 'inbox', 'mute'],
   },
   dm: {
     to: 'message friends',
     closed: 'Messages between friends are closed right now',
-    open: (c) => c.flags.dm && limitsOf(c, 'dmMs', 'dmDay', 'dmMaxLen') !== null,
+    open: (c) => c.flags.dm && limitsOf(c, ...FEATURE_LIMITS.dm) !== null,
     needs: ['account', 'username', 'verify', 'inbox', 'mute'],
   },
   matchText: {
     to: 'type messages',
     closed: 'Typed messages are unavailable right now',
-    open: (c) => limitsOf(c, 'mchatMs', 'mchatDay', 'mchatMaxLen', 'mchatOpenMs') !== null,
+    open: (c) => limitsOf(c, ...FEATURE_LIMITS.mchat) !== null,
     needs: ['account', 'verify', 'inbox', 'mute'],
   },
   friends: {
     to: 'add friends',
     closed: 'Friend requests are unavailable right now',
-    open: (c) => limitsOf(c, 'frMs', 'frDay') !== null,
+    open: (c) => limitsOf(c, ...FEATURE_LIMITS.fr) !== null,
     needs: ['account', 'username', 'verify', 'inbox'],
   },
   report: {
     to: 'report players',
     closed: 'Reports are unavailable right now',
-    open: (c) => limitsOf(c, 'repMs', 'repDay') !== null,
+    open: (c) => limitsOf(c, ...FEATURE_LIMITS.rep) !== null,
     needs: ['account', 'verify', 'inbox'],
   },
 };
 
 const ACCOUNT_PAGE: Route = { name: 'account' };
-const LOADING: Missing = { what: 'loading', text: 'One moment…', route: null };
+/** What is missing can't be said yet: the servers have not answered. */
+export const LOADING: Missing = { what: 'loading', text: 'One moment…', route: null };
 
 const CHECKS: Readonly<Record<Need, (facts: GateFacts, to: string) => Missing | null>> = {
   account: ({ account }, to) =>
@@ -389,6 +392,7 @@ const AUTH_CODES: Readonly<Record<string, AccountProblem>> = {
 /** Any error as an AccountError. An unknown one keeps its code, and nothing else of it. */
 export function accountErrorOf(error: unknown): AccountError {
   if (error instanceof AccountError) return error;
+  if (error instanceof NoAnswer) return new AccountError('offline');
   const code = typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : '';
   const problem = AUTH_CODES[code];
   if (problem) return new AccountError(problem);
@@ -397,26 +401,10 @@ export function accountErrorOf(error: unknown): AccountError {
 
 // ── Asking the servers ────────────────────────────────────────────────────────
 
-/** An answer that takes longer counts as no connection. */
-export const ANSWER_WAIT_MS = 15_000;
-
-/** Waits for an answer, but not for ever: without a connection the SDKs never give one. */
-async function answer<T>(asked: Promise<T>): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new AccountError('offline')), ANSWER_WAIT_MS);
-  });
-  try {
-    return await Promise.race([asked, late]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 /** A call to the server, with its error in the player's words. */
 export async function ask<T>(call: () => Promise<T>): Promise<T> {
   try {
-    return await answer(call());
+    return await answered(call());
   } catch (error) {
     throw accountErrorOf(error);
   }
@@ -550,7 +538,7 @@ export function createAccount(
   let stopped = false;
   const mailAt: Record<MailKind, number> = { verify: 0, reset: 0 };
 
-  const subscriptions = new Set<{ readonly listener: (account: Account) => void }>();
+  const listeners = new Listeners<[Account]>('the account');
   let state = read();
 
   function read(): Account {
@@ -582,13 +570,7 @@ export function createAccount(
     const next = read();
     if (stopped || JSON.stringify(next) === JSON.stringify(state)) return;
     state = next;
-    for (const entry of [...subscriptions]) {
-      try {
-        if (subscriptions.has(entry)) entry.listener(state);
-      } catch (error) {
-        console.error('[scape] an account listener failed', error);
-      }
-    }
+    listeners.tell(state);
   }
 
   // ── The mark of a signed-in browser ──
@@ -715,7 +697,7 @@ export function createAccount(
         const problem = await checkUsername(wanted);
         if (problem) throw new AccountError(problem);
         try {
-          await answer(db.update(root(), claimUsernameUpdate(uid, wanted, db.serverTimestamp(), getGuestPicture(store) ?? undefined)));
+          await answered(db.update(root(), claimUsernameUpdate(uid, wanted, db.serverTimestamp(), getGuestPicture(store) ?? undefined)));
           keepGuestPicture(null, store); // the account has it now
           return;
         } catch (error) {
@@ -792,7 +774,7 @@ export function createAccount(
     // Only its owner can read it, so a refusal means: free, or somebody else's.
     const isMine = async () => {
       try {
-        return (await answer(db.get(db.ref(client.db, path)))).val() === uid;
+        return (await answered(db.get(db.ref(client.db, path)))).val() === uid;
       } catch (error) {
         if (isPermissionDenied(error)) return false;
         throw error;
@@ -800,7 +782,7 @@ export function createAccount(
     };
     if (await isMine()) return 'mine';
     try {
-      await answer(db.update(root(), inboxClaimUpdate(uid, address)));
+      await answered(db.update(root(), inboxClaimUpdate(uid, address)));
       return 'mine';
     } catch (error) {
       if (!isPermissionDenied(error)) throw error;
@@ -885,10 +867,7 @@ export function createAccount(
         await mm.cancel();
         await mayLeave(); // the search may have ended in a match
         left = true;
-        await Promise.race([
-          ownPresence(client)?.stop(),
-          new Promise((resolve) => { setTimeout(resolve, OFFLINE_WAIT_MS); }),
-        ]);
+        await inTime(Promise.resolve(ownPresence(client)?.stop()), OFFLINE_WAIT_MS);
         db.goOffline(client.db);
       } catch (error) {
         refusal = error;
@@ -909,10 +888,9 @@ export function createAccount(
   return {
     get state() { return state; },
     subscribe(listener) {
-      const entry = { listener };
-      subscriptions.add(entry);
+      const off = listeners.add(listener);
       listener(state);
-      return () => void subscriptions.delete(entry);
+      return off;
     },
     checkUsername,
     create,
@@ -963,7 +941,7 @@ export function createAccount(
     stop() {
       if (stopped) return;
       stopped = true;
-      subscriptions.clear();
+      listeners.clear();
       clearTimeout(inboxTimer);
       offToken();
       offProfile();

@@ -15,12 +15,11 @@ import { getPending } from '../../../src/game/pending';
 import { TEST_LIMITS as L, type MatchNode } from '../../../src/net/contract';
 import type { OnlineMatchSession } from '../../../src/match/online/session';
 import { toActOf } from '../../../src/match/online/moves';
-import {
-  attachResilience, type ClaimAttempt, type Resilience, type ResilienceOptions,
-} from '../../../src/match/online/resilience';
+import { attachResilience, type Resilience } from '../../../src/match/online/resilience';
 import { movesOf } from '../../lib/log';
+import { quietLog, turnPlan } from './fixtures';
 import {
-  DB_HOST, createPlayer, emulatorConfig, loadRules, pair, readMatch, rest, sessionFor, until, type Player,
+  DB_HOST, claimsOf, createPlayer, emulatorConfig, loadRules, pair, readMatch, rest, sessionFor, until, type Player,
 } from './emulator';
 
 /** Network and timer slack for "about this long after" checks on a local emulator. */
@@ -37,8 +36,8 @@ describe.skipIf(!DB_HOST)('the turn window on the emulators', () => {
     sessions.push(s);
     return s;
   };
-  const attach = (s: OnlineMatchSession, p: Player, options: ResilienceOptions = {}) => {
-    const r = attachResilience(s, { client: p.client, visibility: null, logger: { warn: () => {}, info: () => {} }, ...options });
+  const attach = (s: OnlineMatchSession, p: Player) => {
+    const r = attachResilience(s, { client: p.client, visibility: null, logger: quietLog() });
     attached.push(r);
     return r;
   };
@@ -126,13 +125,11 @@ describe.skipIf(!DB_HOST)('the turn window on the emulators', () => {
     sW.onChange(() => {
       if (sW.state()?.currentTurn === W.uid) W.skew = 0;
     });
-    const attempts: ClaimAttempt[] = [];
-    const r = attach(sW, W, {
-      abandon: false,
-      onAttempt: (a) => {
-        attempts.push(a);
-        if (a.result.ok) r.dispose();
-      },
+    const attempts = claimsOf(sW);
+    const r = attach(sW, W);
+    // One claim is enough: the rest of the match is played by hand.
+    sW.subscribe((u) => {
+      if (u.move?.action.t === 'claimTimeout') r.dispose();
     });
 
     // P acts before every turn time runs out, up to its end step, then idles. Its last action
@@ -184,12 +181,9 @@ describe.skipIf(!DB_HOST)('the turn window on the emulators', () => {
     ['their client claims nothing, so the waiting player does, at the end of the window', false],
   ] as const)('a player who acts before every deadline: %s; they lose the turn, not the match, and play on in the next one', async (_label, ownClient) => {
     const { mid, P, W, sP, sW, startAt } = await startMatch();
-    const refused: ClaimAttempt[] = [];
-    const onAttempt = (a: ClaimAttempt) => {
-      if (!a.result.ok) refused.push(a);
-    };
-    const rW = attach(sW, W, { onAttempt });
-    if (ownClient) attach(sP, P, { onAttempt });
+    const claims = [claimsOf(sW), claimsOf(sP)];
+    attach(sW, W);
+    if (ownClient) attach(sP, P);
     let handedOver = 0; // the seq that ended P's turn
     sW.subscribe((u) => {
       if (u.move && handedOver === 0 && u.state.currentTurn === W.uid) handedOver = u.move.seq;
@@ -235,9 +229,8 @@ describe.skipIf(!DB_HOST)('the turn window on the emulators', () => {
     expect(sP.state()).toMatchObject({ currentTurn: P.uid });
     expect(sP.state()!.timeouts?.[P.uid] ?? 0).toBe(0);
     // A whole window again: it started when W ended its turn.
-    expect(rW.view().turn).toMatchObject({ pending: P.uid, claimAt: sW.head()!.at + L.turnMs });
-    expect(rW.view().turn).not.toHaveProperty('byWindow');
-    expect(refused).toEqual([]);
+    expect(turnPlan(sW)).toMatchObject({ pending: P.uid, claimAt: sW.head()!.at + L.turnMs, byWindow: false });
+    expect(claims.flat().filter((c) => !c.result.ok)).toEqual([]);
     expect((await sP.concede()).ok).toBe(true);
   }, 60_000);
 

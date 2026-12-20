@@ -98,7 +98,7 @@ describe.skipIf(!DB_HOST)(`accounts on the emulators (${PROJECT_ID})`, { timeout
     return Object.assign(player, { email });
   }
 
-  /** Presence takes a new name a gap after its last write (review quota Q1), so a moment after the claim. */
+  /** Presence takes a new name a gap after its last write, so a moment after the claim. */
   const listedAs = (player: Player, name: string) => until(`the row to say ${name}`, () => rest(`presence/${player.uid}/n`), (n) => n === name);
 
   const problem = (asked: Promise<unknown>) => asked.then(() => 'none', (error: unknown) => (error instanceof AccountError ? error.problem : String(error)));

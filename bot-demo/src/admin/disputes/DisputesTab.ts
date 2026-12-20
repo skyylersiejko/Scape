@@ -27,6 +27,7 @@ import { DISPUTES_LIST, disputersOf, readWaiting, type DisputeRow, type WaitingR
 import { StaffList, type OlderReading } from '../../net/staff';
 import type { MountedItem } from '../../screens/match/chrome';
 import { append, el } from '../../ui/dom';
+import { ACT_TEXT } from '../acts';
 import type { AdminTab, AdminTabContext } from '../registry';
 import { TAB_TEXT, olderWords, playerNode, rowButton, timeNode } from '../tabs/ReportsTab';
 import { REVIEW_WORDS, ReplayView, WHY_WORDS, waitText } from './ReplayView';
@@ -115,7 +116,7 @@ class DisputesView {
     if (reading === 'gone') {
       this.closeReplay();
       this.clearTimer();
-      this.root.replaceChildren(el('p', { class: 'mod-tab-status', attrs: { id: 'dz-status', role: 'status' } }, TAB_TEXT.goneAdmin));
+      this.root.replaceChildren(el('p', { class: 'mod-tab-status', attrs: { id: 'dz-status', role: 'status' } }, ACT_TEXT.adminGone));
       return;
     }
     if (this.replay) return; // the list waits behind the replay; Back draws it again

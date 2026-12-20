@@ -11,7 +11,7 @@ import {
 } from './harness.ts';
 
 /**
- * Scenario 2 of the online suite (Phase 0, `e2e`): disconnect → abandon, in two browsers,
+ * Scenario 2 of the online suite: disconnect → abandon, in two browsers,
  * on a build with VITE_FB_LIMITS=e2e and rules generated from E2E_LIMITS (abandonMs 3 s
  * instead of 90 s; src/net/limits.ts).
  *

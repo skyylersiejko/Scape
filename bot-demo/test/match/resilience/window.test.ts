@@ -9,6 +9,7 @@ import type { Uid } from '../../../src/game/actions/types';
 import { computeDeadline } from '../../../src/game/pending';
 import { LIMITS, TEST_LIMITS as L, type Limits, type MatchHead } from '../../../src/net/contract';
 import { DEADLINE_MARGIN_MS as MARGIN } from '../../../src/match/online/times';
+import { NO_ABANDON } from '../../../src/match/online/abandon';
 import { planTurnDeadline, turnWindowNotice, watchTurnDeadlines } from '../../../src/match/online/deadlines';
 import { attachResilience } from '../../../src/match/online/resilience';
 import { A, B, WindowMatch, seedFor } from '../online/window-db';
@@ -17,6 +18,8 @@ import { Table, askingCards, quickPlayer } from './window-table';
 
 const { s0, first, second } = startState();
 const { turnShownMs: TURN, windowShownMs: SHOWN } = L;
+/** The seq of the waits here. */
+const SEQ = 5;
 const other = (uid: Uid): Uid => (uid === first ? second : first);
 
 /** `me` is to act, at the beginning of their turn. */
@@ -26,16 +29,16 @@ const turnOf = (me: Uid): GameState => (me === first ? s0 : play(s0, first, { t:
  * The head and the state of a wait for `me` that began `since` ms into a window that started
  * at T0, with a move of `me`'s when the two differ.
  */
-function inWindow(me: Uid, since: number, seq = 5): { state: GameState; seq: number; head: MatchHead } {
+function inWindow(me: Uid, since: number): { state: GameState; head: MatchHead } {
   const base = turnOf(me);
   const opened: GameState = { ...base, deadline: computeDeadline({ ...base, deadline: null }, { now: T0, online: true }) };
   const state: GameState = { ...opened, deadline: computeDeadline(opened, { now: T0 + since, online: true }) };
-  return { state, seq, head: { ...headOf(state, seq, T0 + since, me), ws: T0 } };
+  return { state, head: { ...headOf(state, SEQ, T0 + since, me), ws: T0 } };
 }
 
 describe.each([['the first player', first], ['the second player', second]] as const)('planTurnDeadline, %s to act', (_seat, me) => {
   const plan = (viewer: Uid, w: ReturnType<typeof inWindow>, abandonPending = false) =>
-    planTurnDeadline({ viewer, limits: L, phase: 'playing', result: null, ...w, abandonPending }).view;
+    planTurnDeadline({ viewer, limits: L, phase: 'playing', result: null, ...w, abandonPending })!;
 
   // [how long into the window the wait began; then, from the window's start: the deadline shown, the waiting player's, cut short]
   it.each([
@@ -48,7 +51,7 @@ describe.each([['the first player', first], ['the second player', second]] as co
   ] as const)('a wait that began %i ms into the window', (since, shownAt, claimAt, cut) => {
     const w = inWindow(me, since);
     const view = {
-      seq: 5, pending: me, kind: 'main', shownAt: T0 + shownAt, claimAt: T0 + claimAt, afkHeld: false, ...(cut ? { byWindow: true } : {}),
+      seq: SEQ, pending: me, kind: 'main', shownAt: T0 + shownAt, claimAt: T0 + claimAt, afkHeld: false, byWindow: cut, key: expect.any(String),
     };
     expect(plan(me, w)).toEqual({ ...view, mine: true, autoClaim: 'own', autoClaimAt: T0 + shownAt });
     expect(plan(other(me), w)).toEqual({ ...view, mine: false, autoClaim: 'waiting', autoClaimAt: T0 + claimAt + MARGIN });
@@ -73,7 +76,7 @@ describe.each([['the first player', first], ['the second player', second]] as co
   it('the rules count from the start marker, which may come after the later pick: only the waiting player is later by that', () => {
     const w = inWindow(me, 0);
     const head = { ...w.head, at: T0 + 700, ws: T0 + 700 };
-    const late = (viewer: Uid) => planTurnDeadline({ viewer, limits: L, phase: 'playing', result: null, ...w, head }).view;
+    const late = (viewer: Uid) => planTurnDeadline({ viewer, limits: L, phase: 'playing', result: null, ...w, head });
     expect(late(me)).toMatchObject({ shownAt: T0 + TURN, autoClaimAt: T0 + TURN });
     expect(late(other(me))).toMatchObject({ claimAt: T0 + 700 + L.turnMs, autoClaimAt: T0 + 700 + L.turnMs + MARGIN });
   });
@@ -88,7 +91,7 @@ describe('turnWindowNotice', () => {
   );
   it('says nothing to the waiting player, or while a step has its whole time', () => {
     expect(turnWindowNotice({ mine: false, byWindow: true }, LIMITS)).toBeNull();
-    expect(turnWindowNotice({ mine: true }, LIMITS)).toBeNull();
+    expect(turnWindowNotice({ mine: true, byWindow: false }, LIMITS)).toBeNull();
   });
 });
 
@@ -99,26 +102,26 @@ describe('watchTurnDeadlines at the end of a window', () => {
   afterEach(() => {
     vi.useRealTimers();
   });
-  const watch = (session: FakeSession) => watchTurnDeadlines(session, { visibility: null, clockChanges: null, logger: quietLog() });
+  const watch = (session: FakeSession) => watchTurnDeadlines(session, { view: () => NO_ABANDON }, { visibility: null, clockChanges: null, logger: quietLog() });
 
   it.each([['the first player', first], ['the second player', second]])(
     '%s: the own client claims at the shown end, then every further step at once; the count stays, the game goes on', async (_seat, me) => {
       const w = inWindow(me, SHOWN - 900);
       const session = new AutoSession(me, 50);
-      session.tip(w.state, w.seq, w.head);
+      session.tip(w.state, SEQ, w.head);
       const deadlines = watch(session);
-      expect(deadlines.view()).toMatchObject({ autoClaimAt: T0 + SHOWN, byWindow: true });
+      expect(deadlines.view()).toEqual({ mine: true, byWindow: true });
       await vi.advanceTimersByTimeAsync(SHOWN - 1);
       expect(session.calls).toEqual([]);
       await vi.advanceTimersByTimeAsync(1);
-      expect(session.calls.map((c) => [c.action.t, c.opts?.ifSeq, c.at])).toEqual([['claimTimeout', 5, T0 + SHOWN]]);
+      expect(session.calls.map((c) => [c.action.t, c.opts?.ifSeq, c.at])).toEqual([['claimTimeout', SEQ, T0 + SHOWN]]);
       await vi.advanceTimersByTimeAsync(1_000);
       // play1, play2 and the end step, 50 ms apart (the way to the server); no strike.
       expect(session.landed.map((x) => [x.t, x.at - T0, x.timeouts])).toEqual([
         ['claimTimeout', SHOWN + 50, 0], ['claimTimeout', SHOWN + 100, 0], ['claimTimeout', SHOWN + 150, 0],
       ]);
       expect([session.state()!.winner, session.state()!.currentTurn]).toEqual([undefined, other(me)]);
-      expect(deadlines.view()).toMatchObject({ pending: other(me), mine: false, autoClaim: 'waiting' });
+      expect(deadlines.view()).toEqual({ mine: false, byWindow: false });
       deadlines.dispose();
     },
   );
@@ -127,12 +130,12 @@ describe('watchTurnDeadlines at the end of a window', () => {
     '%s: the waiting client claims once windowMs has passed, not at the turn time it would have to wait for', async (_seat, me) => {
       const w = inWindow(me, SHOWN - 100);
       const session = new FakeSession(other(me));
-      session.tip(w.state, w.seq, w.head);
+      session.tip(w.state, SEQ, w.head);
       const deadlines = watch(session);
       await vi.advanceTimersByTimeAsync(L.windowMs + MARGIN - 1);
       expect(session.calls).toEqual([]);
       await vi.advanceTimersByTimeAsync(1);
-      expect(session.calls.map((c) => [c.action.t, c.opts?.ifSeq, c.at])).toEqual([['claimTimeout', 5, T0 + L.windowMs + MARGIN]]);
+      expect(session.calls.map((c) => [c.action.t, c.opts?.ifSeq, c.at])).toEqual([['claimTimeout', SEQ, T0 + L.windowMs + MARGIN]]);
       expect(session.calls[0].at).toBeLessThan(w.head.at + L.turnMs);
       deadlines.dispose();
     },

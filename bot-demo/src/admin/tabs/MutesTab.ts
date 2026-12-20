@@ -3,12 +3,13 @@
 // the log entry in the same update (net/mod.ts). A mute that ends while the tab is open leaves
 // the list then. The frame, and what happens when the role goes, is ReportsTab.ts's.
 
+import type { StaffRole } from '../../net/mod';
 import { timeText } from '../../net/rate';
 import { SANCTION_FOREVER } from '../../net/social-contract';
 import { MUTES_LIST, type Mute } from '../../net/staff';
 import { openLiftDialog, openMuteDialog } from '../../ui/ReportDialog';
 import { el } from '../../ui/dom';
-import type { AdminTab, AdminTabContext, StaffRole } from '../registry';
+import type { AdminTab, AdminTabContext } from '../registry';
 import { dialogName, mountListTab, playerNode, rowButton, runningOf, sanctionLines } from './ReportsTab';
 
 export const MUTES_TEXT = {

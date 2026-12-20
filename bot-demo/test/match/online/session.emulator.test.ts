@@ -35,7 +35,8 @@ import type { DigestProvider } from '../../../src/match/online/sha256';
 import { deriveSeed } from '../../../src/match/online/handshake';
 import { buildStartState, replay } from '../../../src/match/online/replay';
 import { prepareMove, stateDigest, toActOf } from '../../../src/match/online/moves';
-import { MATCH_MOVED_ON, OnlineMatchController, STEP_ACTIONS, type OnlineMatchUpdate } from '../../../src/match/online/OnlineMatchController';
+import type { MatchUpdate } from '../../../src/match/MatchController';
+import { MATCH_MOVED_ON, OnlineMatchController, STEP_ACTIONS } from '../../../src/match/online/OnlineMatchController';
 import { actionOf } from '../../lib/log';
 import { chooseAction, legalActions, seededRandom, type Policy } from './driver';
 import {
@@ -203,7 +204,6 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
     expect(sA.state()!.id).toBe(mid);
     expect(seed).toMatch(/^[0-9a-f]{32}$/);
     expect(alice.statuses).toContain('match');
-    expect(sA.secretStatus).toBe('ok');
     expect(sA.picks()).toEqual({ mine: null, theirs: null });
 
     // Picks: alice first (alone), bob second (with the start marker in the same update).
@@ -768,7 +768,6 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
     const sA = session(alice, mid);
     const sB = session(bob, mid);
     await Promise.all([sA.start(), sB.start()]);
-    await until('secrets checked', () => [sA.secretStatus, sB.secretStatus], ([a, b]) => a === 'missing' && b === 'mismatch');
     const staleAt = (await readMatch(mid)).meta.at + TEST_LIMITS.staleMatchMs;
     await until('nearly stale', () => alice.now(), (t) => t >= staleAt - 1_000, 15_000);
     expect([sA.phase, sB.phase]).toEqual(['handshake', 'handshake']);
@@ -817,9 +816,12 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
     const { mid, sA, sB } = await startMatch();
     await play(sA, sB, 20, { seed: 41, stop: (st) => toActOf(st) === alice.uid });
     expect(toActOf(sA.state()!)).toBe(alice.uid);
-    const seen: Array<boolean | null> = [];
-    sA.onOpponentPresence((p) => seen.push(p ? p.on : null));
     expect(sA.opponentPresence()?.on).toBe(true);
+    const seen: Array<boolean | undefined> = [true];
+    sA.onChange(() => {
+      const on = sA.opponentPresence()?.on;
+      if (on !== seen.at(-1)) seen.push(on);
+    });
     expect(sA.isConnected).toBe(true);
 
     // Bob's connection drops: his armed onDisconnect sets {on: false, at} (§4.6).
@@ -846,7 +848,7 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
     await inSync(sA, sB);
     expect(sB.state()).toEqual(sA.state());
     expect(sB.digestLog()).toEqual(sA.digestLog());
-    expect(seen.slice(0, 2)).toEqual([false, true]);
+    expect(seen.slice(0, 3)).toEqual([true, false, true]);
 
     // A late onDisconnect from a dead connection marks bob off while he is connected: he heals it.
     // Wait on what alice observes after the write (bob was shown on before it, too).
@@ -884,8 +886,8 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
     expect(cA.viewerUid).toBe(alice.uid);
     expect(cA.state.id).toBe(mid);
     expect(attached).toHaveLength(0);
-    const seenA: OnlineMatchUpdate[] = [];
-    const seenB: OnlineMatchUpdate[] = [];
+    const seenA: MatchUpdate[] = [];
+    const seenB: MatchUpdate[] = [];
     cA.subscribe((u) => seenA.push(u));
     cB.subscribe((u) => seenB.push(u));
     expect(Math.abs(cA.now() - Date.now())).toBeLessThan(5_000);
@@ -1058,7 +1060,7 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
     expect(back.outcome.kind).toBe('claimed');
     const ctl = await OnlineMatchController.whenReady(back, NO_CLAIMS);
     expect(ctl).toBeInstanceOf(OnlineMatchController);
-    const seen: OnlineMatchUpdate[] = [];
+    const seen: MatchUpdate[] = [];
     ctl!.subscribe((u) => seen.push(u));
     await until('noContest', () => seen.some((u) => u.noContest), Boolean, 10_000);
     expect(seen.filter((u) => u.noContest).map((u) => u.noContest)).toEqual([{ why: 'dispute' }]);
@@ -1434,7 +1436,7 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
       await Promise.all([a.s.start(), sB.start()]);
       const [cA, cB] = await Promise.all([a.s, sB].map((s) => OnlineMatchController.whenReady(s, NO_CLAIMS)));
       if (!cA || !cB) throw new Error('no controller');
-      const seenA: OnlineMatchUpdate[] = [];
+      const seenA: MatchUpdate[] = [];
       cA.subscribe((u) => seenA.push(u));
       const trail = trailOf(a.s);
       expect((await cA.act({ t: 'selectAncient', defId: 'misty_isle' })).ok).toBe(true);
@@ -1504,7 +1506,7 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
       await Promise.all([a.s.start(), sB.start()]);
       const [cA, cB] = await Promise.all([a.s, sB].map((s) => OnlineMatchController.whenReady(s, NO_CLAIMS)));
       if (!cA || !cB) throw new Error('no controller');
-      const seenA: OnlineMatchUpdate[] = [];
+      const seenA: MatchUpdate[] = [];
       cA.subscribe((u) => seenA.push(u));
       const trail = trailOf(a.s);
       expect((await cA.act({ t: 'selectAncient', defId: 'misty_isle' })).ok).toBe(true);

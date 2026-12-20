@@ -38,12 +38,6 @@ export interface Limits {
   readonly turnGraceMs: number;
   /** Rule-enforced claim window: turnShownMs + turnGraceMs after head.at. */
   readonly turnMs: number;
-  /**
-   * Unused since protocol version 3 (it was the deadline of the replenish and draw
-   * steps, which a turn passes through in one move). Kept because names are never
-   * removed.
-   */
-  readonly earlyMs: number;
   /** Consecutive timeouts that lose the match ('afk'). */
   readonly afkLimit: number;
   /** Offline time (match presence) after which the opponent may claim 'abandon'. */
@@ -54,12 +48,6 @@ export interface Limits {
   readonly revealMs: number;
   /** After the later reveal: Ancient pick window; then 'noancient' (a void in casual, a forfeit in ranked). */
   readonly ancientMs: number;
-  /**
-   * Unused since protocol version 2 (it was the confirmation window while the
-   * opponent is online); disputeWindowMs replaced it. Kept because names are
-   * never removed.
-   */
-  readonly confirmMs: number;
   /** After claim.at: a claim nobody disputed is final, whatever presence says. */
   readonly disputeWindowMs: number;
   /** A queue entry this old whose owner is offline may be deleted by anyone. */
@@ -95,13 +83,11 @@ export const LIMITS: Limits = Object.freeze({
   turnShownMs: 30_000,
   turnGraceMs: 15_000,
   turnMs: 45_000,
-  earlyMs: 10_000,
   afkLimit: 3,
   abandonMs: 90_000,
   noShowMs: 60_000,
   revealMs: 30_000,
   ancientMs: 60_000,
-  confirmMs: 60_000,
   disputeWindowMs: 180_000,
   queueStaleMs: 120_000,
   queueMaxAgeMs: 600_000,
@@ -122,13 +108,11 @@ export const TEST_LIMITS: Limits = Object.freeze({
   turnShownMs: 2_000,
   turnGraceMs: 1_000,
   turnMs: 3_000,
-  earlyMs: 1_000,
   afkLimit: 3,
   abandonMs: 3_000,
   noShowMs: 2_000,
   revealMs: 2_000,
   ancientMs: 2_000,
-  confirmMs: 2_000,
   disputeWindowMs: 2_000,
   queueStaleMs: 3_000,
   queueMaxAgeMs: 10_000,
@@ -139,6 +123,18 @@ export const TEST_LIMITS: Limits = Object.freeze({
   windowMs: 9_000,
   windowShownMs: 8_000,
 });
+
+/**
+ * The shortest time between two writes that leave a lobby presence row online. Each one reaches
+ * everybody who has the list of who is online on screen, and every searcher. An honest player
+ * changes its status some eight times an hour.
+ */
+export const PRESENCE_GAP_MS = 2_000;
+/**
+ * The shortest time between two writes of a casual queue entry by one player: each one changes
+ * what every searcher reads. A leave deletes the entry, so its stamp rate/{uid}/q keeps the time.
+ */
+export const QUEUE_JOIN_GAP_MS = 2_000;
 
 // ---------------------------------------------------------------------------
 // Action schema bounds (fixed by PROTOCOL_VERSION, never in /config).
@@ -453,7 +449,6 @@ export const END_REASONS = [
   'abandon',
   'noancient',
 ] as const;
-export type EndReason = (typeof END_REASONS)[number];
 
 /**
  * The claim reason for a finished state's endReason: concede, afk and abandon
@@ -498,39 +493,11 @@ export interface Seats<T> {
   readonly b: T;
 }
 
-/**
- * presence/{uid}: lobby presence. n is a guest name, or the account's own
- * username; i the player's picture, when one was chosen.
- * onDisconnect().update({on:false, at}) keeps n, st and i.
- */
-export interface PresenceValue {
-  on: boolean;
-  at: number;
-  n: string;
-  st?: PresenceStatus;
-  i?: string;
-}
-
 /** mm/q/{uid}/claim: written once, by the player who creates the match. */
 export interface QueueClaim {
   by: Uid;
   m: MatchId;
 }
-
-/** mm/q/{uid}: the casual quick-match queue entry. */
-export interface QueueEntry {
-  at: number;
-  v: number;
-  claim?: QueueClaim;
-}
-
-/** mm/r/{uid}: the ranked queue entry. r is its owner's rating (ratings/{uid}/r). */
-export interface RankedQueueEntry extends QueueEntry {
-  r: number;
-}
-
-/** active/{uid}: the player's current match id. */
-export type ActiveValue = MatchId;
 
 /** matches/{mid}/meta: written once, by `a` (the player who created the match). */
 export interface MatchMeta {
@@ -793,7 +760,7 @@ export interface DisputeRecord {
 
 // ---------------------------------------------------------------------------
 // /config: the values the owner can change without a release. Public to read;
-// clients write nothing but the admins' flags. Built by tools/config
+// clients write nothing but the admins' flags and news. Built by tools/config
 // (CONTRACT.md §4.14). Whatever is missing closes its feature: a rule that reads
 // a missing value denies, and the client says "unavailable".
 

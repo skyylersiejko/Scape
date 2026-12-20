@@ -5,7 +5,6 @@ import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ACCOUNT_MARK_KEY,
-  ANSWER_WAIT_MS,
   AccountError,
   MAIL_WAIT_MS,
   VERIFY_LOOK_FOR_MS,
@@ -22,10 +21,11 @@ import {
 import { achievementsOfPage } from '../../src/net/achievements';
 import { GUEST_NAME_STORAGE_KEY, GUEST_PICTURE_STORAGE_KEY, isGuestName, keepGuestPicture } from '../../src/net/auth';
 import { readConfig } from '../../src/net/config';
-import { ANCIENT_IDS } from '../../src/net/contract';
+import { ANCIENT_IDS, PRESENCE_GAP_MS } from '../../src/net/contract';
 import { SANCTION_FOREVER } from '../../src/net/social-contract';
-import { PRESENCE_GAP_MS, startPresence } from '../../src/net/presence';
+import { startPresence } from '../../src/net/presence';
 import { NO_SKIN, keepSkin, keptSkin } from '../../src/net/skins';
+import { ANSWER_MS } from '../../src/net/waiting';
 import { FakeWorld, authError, denied } from './account-fakes';
 import { SERVER_TS, deferred } from './fakes';
 
@@ -866,7 +866,7 @@ describe('what went wrong', () => {
     const { me, world } = await page(new FakeWorld(account));
     world.holdWrite = new Promise(() => {});
     const refused = problem(me.claimUsername('Fox'));
-    await vi.advanceTimersByTimeAsync(ANSWER_WAIT_MS);
+    await vi.advanceTimersByTimeAsync(ANSWER_MS);
     expect(await refused).toBe('offline');
   });
 

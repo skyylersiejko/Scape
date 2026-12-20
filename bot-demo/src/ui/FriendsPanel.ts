@@ -243,7 +243,6 @@ export function requestRow(prefix: string, friends: PageFriends, request: { read
   return row;
 }
 
-
 /** The box to add somebody by username, and what came of it. */
 export function addForm(prefix: string, friends: PageFriends): { readonly el: HTMLFormElement; dispose(): void } {
   const input = el('input', {

@@ -160,7 +160,6 @@ export function pregameState(over: Partial<GameState> = {}): GameState {
   return { ...s, p1State: { ...s.p1State, ancient: null }, p2State: { ...s.p2State, ancient: null } };
 }
 
-
 /**
  * Apply one action with every input deep-frozen, and check the input state is
  * byte-for-byte unchanged afterwards (rejected or not).

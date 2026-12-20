@@ -34,7 +34,6 @@ export interface Table {
 
 export type View = ReturnType<typeof boardView>;
 
-
 /** What the game waits for from `uid`. Null: it is the other player's move, or the match is over. */
 export function askedOf(gs: GameState, uid: string): PendingKind | null {
   const wait = getPending(gs);

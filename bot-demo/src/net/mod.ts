@@ -7,7 +7,6 @@
 // it later, when nobody expects it any more. A report is a limited act (rate.ts), and its quote is
 // the stored message, read again just before it goes out.
 
-import type { StaffRole } from '../admin/registry';
 import type { Uid } from '../game/actions/types';
 import type { OnlineContext } from '../main';
 import type { Missing } from './account';
@@ -15,7 +14,9 @@ import { isPermissionDenied } from './answers';
 import { configOf } from './config';
 import { isUsername, profilePath, type MatchId } from './contract';
 import type { FirebaseClient } from './firebase';
+import { messageAt } from './messages';
 import { limitedAct, timeText } from './rate';
+import { field, textAt } from './rows';
 import {
   MODLOG_ROOT,
   MUTE_MS,
@@ -33,7 +34,6 @@ import {
   muteUpdate,
   reportUpdate,
   ringHolds,
-  ringMessages,
   unmuteUpdate,
   type LobbyHead,
   type ReportInput,
@@ -49,9 +49,6 @@ export type ModContext = Pick<OnlineContext, 'client' | 'uid' | 'presence' | 'se
 /** How an act ended, in the words of the one who made it. */
 export type ModResult = { readonly ok: true; readonly text: string } | { readonly ok: false; readonly text: string };
 
-/** A read without an answer for this long counts as failed. */
-export const READ_TIMEOUT_MS = 10_000;
-
 /** Every sentence of this file that somebody can see. */
 export const MOD_TEXT = {
   offline: 'No connection. Try again when it is back.',
@@ -59,11 +56,10 @@ export const MOD_TEXT = {
   self: "You can't do that to yourself.",
   reason: 'Write a reason. The player reads it.',
   reasonLong: `A reason has at most ${NOTE_MAX_LEN} characters.`,
-  noteLong: `A note has at most ${NOTE_MAX_LEN} characters.`,
+  noteLong: (max: number) => `A note has at most ${max} characters.`,
   staffMute: 'Only an admin can mute a moderator, and nobody can mute an admin.',
   adminMute: 'Nobody can mute an admin.',
   muteRefused: 'That was refused. This player may be staff, or your staff role has been taken away.',
-  liftRefused: 'That was refused. This player may be staff, or your staff role has been taken away.',
   muted: (name: string, end: string) => `${name} is muted ${end}.`,
   lifted: (name: string) => `${name} is no longer muted.`,
   deleted: 'The message is deleted.',
@@ -82,6 +78,20 @@ export function endText(end: number, now: number): string {
 }
 
 // ── The role ──────────────────────────────────────────────────────────────────
+
+export type StaffRole = 'mod' | 'admin';
+
+/**
+ * The signed-in player's staff role: admins/{uid} or mods/{uid} is true (set from the console
+ * only). Null for everyone else, and when neither can be read. Never rejects.
+ */
+export async function readStaffRole({ client, uid }: Pick<OnlineContext, 'client' | 'uid'>): Promise<StaffRole | null> {
+  const { get, ref } = client.sdk.database;
+  const listed = async (path: string): Promise<boolean> => (await get(ref(client.db, path))).val() === true;
+  const [admin, mod] = await Promise.allSettled([listed(adminPath(uid)), listed(modPath(uid))]);
+  if (admin.status === 'fulfilled' && admin.value) return 'admin';
+  return mod.status === 'fulfilled' && mod.value ? 'mod' : null;
+}
 
 export interface RoleWatch {
   /** The player's staff role; undefined until both entries have answered, null for none. */
@@ -122,41 +132,47 @@ export function watchRole(ctx: Pick<OnlineContext, 'client' | 'uid'>, listener: 
 
 // ── Staff acts ────────────────────────────────────────────────────────────────
 
-/** Writes one update, only while connected. A refusal answers `refusedText`. */
-export async function write(ctx: ModContext, build: () => Record<string, unknown>, done: string, refusedText: string): Promise<ModResult> {
-  if (!ctx.presence.isConnected()) return { ok: false, text: MOD_TEXT.offline };
-  const { ref, update } = ctx.client.sdk.database;
-  let updates: Record<string, unknown>;
+/** How the sending of an act ended. */
+export type Sent = 'done' | 'offline' | 'refused' | 'failed';
+
+/**
+ * Sends an act as one update, only while connected. `build` makes the update; each call of `log`
+ * gives it the id of a new entry in mod/log. Never rejects.
+ */
+export async function send(ctx: ModContext, build: (log: () => string) => Record<string, unknown>): Promise<Sent> {
+  if (!ctx.presence.isConnected()) return 'offline';
+  const { push, ref, update } = ctx.client.sdk.database;
   try {
-    updates = build(); // the builders throw on what the rules would refuse anyway
+    // The builders throw on what the rules would refuse anyway.
+    await update(ref(ctx.client.db), build(() => push(ref(ctx.client.db, MODLOG_ROOT)).key!));
+    return 'done';
   } catch (error) {
-    console.warn('[scape] a staff act could not be made:', error);
-    return { ok: false, text: MOD_TEXT.failed };
-  }
-  try {
-    await update(ref(ctx.client.db), updates);
-    return { ok: true, text: done };
-  } catch (error) {
-    if (isPermissionDenied(error)) return { ok: false, text: refusedText };
-    console.warn('[scape] a staff act could not be written:', error);
-    return { ok: false, text: MOD_TEXT.failed };
+    if (isPermissionDenied(error)) return 'refused';
+    console.warn('[scape] a staff act failed:', error);
+    return 'failed';
   }
 }
 
-/** write() of an act and its entry: `build` gets a fresh mod/log id (push(ref(db, MODLOG_ROOT)).key, made on this page). */
-export function logged(ctx: ModContext, build: (log: string) => Record<string, unknown>, done: string, refusedText: string): Promise<ModResult> {
-  const { push, ref } = ctx.client.sdk.database;
-  const log = push(ref(ctx.client.db, MODLOG_ROOT)).key;
-  if (log === null) return Promise.resolve({ ok: false, text: MOD_TEXT.failed });
-  return write(ctx, () => build(log), done, refusedText);
+/** Sends an act and says how it ended. `refused`: the sentence for a refusal, or what finds out which one it is. */
+export async function write(ctx: ModContext, build: (log: () => string) => Record<string, unknown>, done: string, refused: string | (() => Promise<string>)): Promise<ModResult> {
+  const sent = await send(ctx, build);
+  if (sent === 'done') return { ok: true, text: done };
+  if (sent !== 'refused') return { ok: false, text: MOD_TEXT[sent] };
+  return { ok: false, text: typeof refused === 'string' ? refused : await refused() };
 }
 
-/** A sanction's reason as it will be stored, or the sentence that says what is wrong with it. */
-function reasonOf(why: string, required: boolean): { readonly why: string } | { readonly text: string } {
+/** A note as it will be stored, or the sentence that says what is wrong with it. */
+export function noteOf(note: string, max: number): { readonly ok: true; readonly note: string } | { readonly ok: false; readonly text: string } {
+  const words = note.trim();
+  return words.length > max ? { ok: false, text: MOD_TEXT.noteLong(max) } : { ok: true, note: words };
+}
+
+/** The reason of a sanction against `uid` as it will be stored, or why there can be none. Who lifts one may leave it out. */
+export function reasonFor(ctx: Pick<ModContext, 'uid'>, uid: Uid, why: string, act: 'sanction' | 'lift'): { readonly ok: true; readonly why: string } | { readonly ok: false; readonly text: string } {
   const reason = why.trim();
-  if (required && reason === '') return { text: MOD_TEXT.reason };
-  if (reason.length > NOTE_MAX_LEN) return { text: MOD_TEXT.reasonLong };
-  return { why: reason };
+  if (uid === ctx.uid) return { ok: false, text: MOD_TEXT.self };
+  if (reason === '' && act === 'sanction') return { ok: false, text: MOD_TEXT.reason };
+  return reason.length > NOTE_MAX_LEN ? { ok: false, text: MOD_TEXT.reasonLong } : { ok: true, why: reason };
 }
 
 export type MuteLength = 'h1' | 'h24' | 'd7' | 'ever';
@@ -174,23 +190,21 @@ export function muteEnd(length: MuteLength, now: number): number {
  * the same update. A running mute is replaced: that is how a mute is changed. Staff only; never
  * oneself, never an admin, a mod only by an admin (the rules say no to the rest). Never rejects.
  */
-export function mute(ctx: ModContext, player: { readonly uid: Uid; readonly name: string }, length: MuteLength, why: string): Promise<ModResult> {
-  if (player.uid === ctx.uid) return Promise.resolve({ ok: false, text: MOD_TEXT.self });
-  const reason = reasonOf(why, true);
-  if ('text' in reason) return Promise.resolve({ ok: false, text: reason.text });
+export async function mute(ctx: ModContext, player: { readonly uid: Uid; readonly name: string }, length: MuteLength, why: string): Promise<ModResult> {
+  const reason = reasonFor(ctx, player.uid, why, 'sanction');
+  if (!reason.ok) return reason;
   const mu = muteEnd(length, ctx.serverNow());
   const ts = ctx.client.sdk.database.serverTimestamp();
-  return logged(ctx, (log) => muteUpdate({ by: ctx.uid, uid: player.uid, mu, why: reason.why, log }, ts),
+  return write(ctx, (log) => muteUpdate({ by: ctx.uid, uid: player.uid, mu, why: reason.why, log: log() }, ts),
     MOD_TEXT.muted(player.name, endText(mu, ctx.serverNow())), MOD_TEXT.muteRefused);
 }
 
 /** Ends `uid`'s mute now, with an optional reason and its log entry. Staff only. Never rejects. */
-export function unmute(ctx: ModContext, player: { readonly uid: Uid; readonly name: string }, why = ''): Promise<ModResult> {
-  if (player.uid === ctx.uid) return Promise.resolve({ ok: false, text: MOD_TEXT.self });
-  const reason = reasonOf(why, false);
-  if ('text' in reason) return Promise.resolve({ ok: false, text: reason.text });
+export async function unmute(ctx: ModContext, player: { readonly uid: Uid; readonly name: string }, why = ''): Promise<ModResult> {
+  const reason = reasonFor(ctx, player.uid, why, 'lift');
+  if (!reason.ok) return reason;
   const ts = ctx.client.sdk.database.serverTimestamp();
-  return logged(ctx, (log) => unmuteUpdate({ by: ctx.uid, uid: player.uid, why: reason.why, log }, ts), MOD_TEXT.lifted(player.name), MOD_TEXT.liftRefused);
+  return write(ctx, (log) => unmuteUpdate({ by: ctx.uid, uid: player.uid, why: reason.why, log: log() }, ts), MOD_TEXT.lifted(player.name), MOD_TEXT.muteRefused);
 }
 
 /**
@@ -205,7 +219,7 @@ export async function cantMute(ctx: Pick<ModContext, 'client' | 'uid'>, role: St
   if (role === 'mod') return MOD_TEXT.staffMute;
   const { get, ref } = ctx.client.sdk.database;
   try {
-    return (await answered(get(ref(ctx.client.db, modPath(uid))), READ_TIMEOUT_MS)).val() === true ? null : MOD_TEXT.adminMute;
+    return (await answered(get(ref(ctx.client.db, modPath(uid))))).val() === true ? null : MOD_TEXT.adminMute;
   } catch {
     return null; // the rules know better
   }
@@ -222,10 +236,8 @@ export interface StoredLobbyMessage {
 
 /** Lobby message s as stored now; null when it is gone; undefined when it can't be read. Never rejects. */
 export async function readLobbyMessage(client: FirebaseClient, s: number): Promise<StoredLobbyMessage | null | undefined> {
-  const { equalTo, get, limitToLast, orderByChild, query, ref } = client.sdk.database;
   try {
-    const snap = await answered(get(query(ref(client.db, lobbyMessagesPath()), orderByChild('s'), equalTo(s), limitToLast(1))), READ_TIMEOUT_MS);
-    return ringMessages<StoredLobbyMessage>(snap.val()).find((message) => message.s === s) ?? null;
+    return await answered(messageAt<StoredLobbyMessage>(client, lobbyMessagesPath(), s));
   } catch (error) {
     console.warn('[scape] a lobby message could not be read:', error);
     return undefined;
@@ -241,15 +253,14 @@ export async function deleteMessage(ctx: ModContext, msg: Pick<StoredLobbyMessag
   if (!ctx.presence.isConnected()) return { ok: false, text: MOD_TEXT.offline };
   const { get, ref } = ctx.client.sdk.database;
   try {
-    const head = (await answered(get(ref(ctx.client.db, lobbyHeadPath())), READ_TIMEOUT_MS)).val() as LobbyHead | null;
+    const head = (await answered(get(ref(ctx.client.db, lobbyHeadPath())))).val() as LobbyHead | null;
     if (head && !ringHolds(msg.s, head.s, rings.lobby)) return { ok: false, text: MOD_TEXT.deleteGone };
   } catch {
     // The update can still go: the rules compare it with the message itself.
   }
   const ts = ctx.client.sdk.database.serverTimestamp();
-  const result = await write(ctx, () => deleteUpdate({ by: ctx.uid, msg: { s: msg.s, by: msg.by, t: msg.t } }, ts, rings), MOD_TEXT.deleted, MOD_TEXT.deleteRefused);
-  if (result.ok) return result;
-  return (await readLobbyMessage(ctx.client, msg.s)) === null ? { ok: false, text: MOD_TEXT.deleteGone } : result;
+  return write(ctx, () => deleteUpdate({ by: ctx.uid, msg: { s: msg.s, by: msg.by, t: msg.t } }, ts, rings), MOD_TEXT.deleted,
+    async () => ((await readLobbyMessage(ctx.client, msg.s)) === null ? MOD_TEXT.deleteGone : MOD_TEXT.deleteRefused));
 }
 
 // ── Reports ───────────────────────────────────────────────────────────────────
@@ -310,17 +321,12 @@ export interface ReportOptions {
 /** The stored message a report quotes: its text; null when it is gone; undefined when it can't be read. */
 async function storedText(ctx: ModContext, target: QuotedTarget, rings: Rings): Promise<string | null | undefined> {
   const { client } = ctx;
-  const { equalTo, get, limitToLast, orderByChild, query, ref } = client.sdk.database;
+  const { get, ref } = client.sdk.database;
   try {
-    let found: { s?: unknown; by?: unknown; t?: unknown } | null | undefined;
-    if (target.k === 'mchat') {
-      found = (await answered(get(ref(client.db, mchatMessagePath(target.mid, target.s, rings))), READ_TIMEOUT_MS)).val() as typeof found;
-    } else {
-      const path = target.k === 'lobby' ? lobbyMessagesPath() : dmMessagesPath(ctx.uid, target.by);
-      const snap = await answered(get(query(ref(client.db, path), orderByChild('s'), equalTo(target.s), limitToLast(1))), READ_TIMEOUT_MS);
-      found = ringMessages<{ s: number; by?: unknown; t?: unknown }>(snap.val()).find(({ s }) => s === target.s);
-    }
-    return found && found.s === target.s && found.by === target.by && typeof found.t === 'string' ? found.t : null;
+    const found: unknown = await answered(target.k === 'mchat'
+      ? get(ref(client.db, mchatMessagePath(target.mid, target.s, rings))).then((snap): unknown => snap.val())
+      : messageAt(client, target.k === 'lobby' ? lobbyMessagesPath() : dmMessagesPath(ctx.uid, target.by), target.s));
+    return field(found, 's') === target.s && field(found, 'by') === target.by ? textAt(found, 't') : null;
   } catch (error) {
     console.warn('[scape] the reported message could not be read:', error);
     return undefined;
@@ -331,7 +337,7 @@ async function storedText(ctx: ModContext, target: QuotedTarget, rings: Rings): 
 async function storedName(client: FirebaseClient, uid: Uid): Promise<string | null | undefined> {
   const { get, ref } = client.sdk.database;
   try {
-    const n: unknown = (await answered(get(ref(client.db, `${profilePath(uid)}/n`)), READ_TIMEOUT_MS)).val();
+    const n: unknown = (await answered(get(ref(client.db, `${profilePath(uid)}/n`)))).val();
     return typeof n === 'string' ? n : null;
   } catch {
     return undefined;
@@ -347,8 +353,8 @@ async function storedName(client: FirebaseClient, uid: Uid): Promise<string | nu
 export async function fileReport(ctx: ModContext, target: ReportTarget, why: ReportWhy, note: string, options: ReportOptions = {}): Promise<ModResult> {
   const { rings = RINGS, gate } = options;
   if (target.by === ctx.uid) return { ok: false, text: MOD_TEXT.self };
-  const words = note.trim();
-  if (words.length > NOTE_MAX_LEN) return { ok: false, text: MOD_TEXT.noteLong };
+  const written = noteOf(note, NOTE_MAX_LEN);
+  if (!written.ok) return written;
   const blocked = gate?.();
   if (blocked) return { ok: false, text: blocked };
   if (!ctx.presence.isConnected()) return { ok: false, text: MOD_TEXT.offline };
@@ -375,7 +381,7 @@ export async function fileReport(ctx: ModContext, target: ReportTarget, why: Rep
   const result = await limitedAct(ctx, {
     kind: 'rep',
     gate,
-    build: ({ rates, day }, ts) => reportUpdate({ by: ctx.uid, rates, day, id, tgt: target.by, why, ...(words === '' ? {} : { note: words }), ...evidence } as ReportInput, ts, rings),
+    build: ({ rates, day }, ts) => reportUpdate({ by: ctx.uid, rates, day, id, tgt: target.by, why, ...(written.note === '' ? {} : { note: written.note }), ...evidence } as ReportInput, ts, rings),
   });
   if (result.ok) return { ok: true, text: MOD_TEXT.reported };
   if (result.why === 'refused' && evidence.k !== 'player' && evidence.k !== 'name' && (await storedText(ctx, target as QuotedTarget, rings)) === null) {

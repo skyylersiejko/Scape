@@ -17,7 +17,7 @@ import type { GameState, PendingKind } from '../../types';
 import type { GameAction, Uid } from '../../game/actions/types';
 import { responseReasons, type ResponseReason } from '../../game/legal';
 import { getPending } from '../../game/pending';
-import type { Limits, MatchHead, MatchResult } from '../../net/contract';
+import type { Limits, MatchResult } from '../../net/contract';
 import { serial } from './resilience/watch';
 import { hasResult } from './result';
 import type { SessionPhase, SubmitOptions, SubmitResult } from './types';
@@ -40,7 +40,6 @@ export interface AutoPassInput {
   readonly state: GameState | null;
   /** The seq of `state` (the session's seq()). */
   readonly seq: number;
-  readonly head: MatchHead | null;
   readonly result: MatchResult | null;
   /** When this client first showed the state at `seq`, on its own clock. */
   readonly seenAt: number;
@@ -57,8 +56,6 @@ export type AutoPassHold =
   /** The match is being set up, has a result, or can take no further move. */
   | 'not playing'
   | 'offline'
-  /** The head names another seq than the state shown: a move is on its way. */
-  | 'behind'
   /** The game waits on the opponent, or on a decision of the viewer's: a main phase, a final blow, a discard, ... */
   | 'not my window'
   /** The viewer missed a deadline and has not acted since. */
@@ -85,15 +82,13 @@ export function missedDeadline(state: GameState | null, viewer: Uid): boolean {
 
 /** Whether this client should pass for the viewer, and when. Pure. */
 export function planAutoPass(input: AutoPassInput): AutoPassPlan {
-  const { state, head, seq, viewer } = input;
+  const { state, seq, viewer } = input;
   if (!input.enabled) return none('off');
-  if (input.phase !== 'playing' || !state || !head || hasResult(input.result)) return none('not playing');
+  if (input.phase !== 'playing' || !state || hasResult(input.result) || !(seq < input.limits.maxSeq)) return none('not playing');
   if (!input.connected) return none('offline');
-  if (head.seq !== seq) return none('behind');
-  if (!(seq < input.limits.maxSeq)) return none('not playing');
 
   const wait = getPending(state);
-  if (!wait || !WINDOWS.has(wait.kind) || wait.actors[0] !== viewer || head.toAct !== viewer) return none('not my window');
+  if (!wait || !WINDOWS.has(wait.kind) || wait.actors[0] !== viewer) return none('not my window');
   // While it is open, a pass decides who wins: never made for the player, whatever is on the stack.
   if (state.finalBlow) return none('not my window');
 
@@ -115,7 +110,6 @@ export interface AutoPassSession {
   readonly isConnected: boolean;
   state(): GameState | null;
   seq(): number;
-  head(): MatchHead | null;
   result(): MatchResult | null;
   serverNow(): number;
   onChange(listener: () => void): () => void;
@@ -139,8 +133,6 @@ export interface AutoPassOptions {
 }
 
 export interface AutoPass {
-  /** The plan made last. */
-  plan(): AutoPassPlan;
   /** Plans again now, as it does on every change of the session: call it when the setting changes. */
   refresh(): void;
   /** Stops for good: nothing more is sent or reported (a pass on its way stays with the session). Idempotent. */
@@ -155,7 +147,6 @@ export interface AutoPass {
  */
 export function attachAutoPass(session: AutoPassSession, options: AutoPassOptions): AutoPass {
   const log = options.logger ?? console;
-  let plan = none('off');
   let seen: { readonly seq: number; readonly at: number } | null = null;
   let triedSeq: number | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -173,10 +164,9 @@ export function attachAutoPass(session: AutoPassSession, options: AutoPassOption
       options.onHold?.(held);
     }
     const seq = session.seq();
-    const head = session.head();
-    if (!session.isConnected || head?.seq !== seq) seen = null;
+    if (!session.isConnected) seen = null;
     else if (seen?.seq !== seq) seen = { seq, at: Date.now() };
-    plan = planAutoPass({
+    const plan = planAutoPass({
       enabled,
       viewer: session.viewerUid,
       limits: session.limits,
@@ -184,7 +174,6 @@ export function attachAutoPass(session: AutoPassSession, options: AutoPassOption
       connected: session.isConnected,
       state: session.state(),
       seq,
-      head,
       result: session.result(),
       seenAt: seen?.at ?? Date.now(),
       triedSeq,
@@ -213,7 +202,6 @@ export function attachAutoPass(session: AutoPassSession, options: AutoPassOption
   const off = session.onChange(look);
   look();
   return {
-    plan: () => plan,
     refresh: look,
     dispose() {
       disposed = true;

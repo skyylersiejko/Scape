@@ -1,13 +1,10 @@
 // Moderation: mod/s (mutes), mod/rb (ranked bans), mod/reports and mod/log.
 // SOCIAL.md §4.8-§4.10. mod/disputes is in disputes.mjs.
-import { ADMIN, AUTH, BUMPED, CFG_AT, IS_ME, IS_NOW, IS_NUMBER, LOGGED, MID, NAME, NEW, NR, OTHER_FALSE, POSTER, SLOT, STAFF, STRING, UID, and, enumCheck, oneOf, or, queryLast, re, tern } from './expr.mjs';
+import { ADMIN, AUTH, BUMPED, CFG_AT, IS_ME, IS_NOW, IS_NUMBER, IS_STRING, LOGGED, MID, NAME, NEW, NR, OTHER_FALSE, POSTER, SLOT, STAFF, STRING, UID, and, enumCheck, oneOf, or, queryLast, re, tern } from './expr.mjs';
 
 export function modRules(p) {
   return { s: mutesRules(p), rb: rankedBansRules(p), reports: reportsRules(p), log: logRules(p) };
 }
-
-/** Text whose format or value the rule of its row checks. */
-const IS_STRING = Object.freeze({ '.validate': 'newData.isString()' });
 
 /**
  * The fields of a row whose kind decides them: all of `table[kind]`, and none of

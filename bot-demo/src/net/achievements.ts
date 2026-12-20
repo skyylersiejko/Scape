@@ -9,6 +9,8 @@ import type { Uid } from '../game/actions/types';
 import type { MatchController } from '../match/MatchController';
 import { watchGame } from '../match/observe';
 import { ACHIEVEMENT_IDS, isCupKey, isMatchId, type AchievementId } from './contract';
+import { Listeners } from './listeners';
+import { field, isCount, textAt } from './rows';
 import { browserStore, memoryStore, type KeyValueStore } from './store';
 
 /** Beating Willow this often is `teacher`. */
@@ -38,7 +40,7 @@ const EMPTY: AchievementRecord = { of: null, got: {}, willow: 0, combat: 0 };
 export type AchievementsListener = (fresh: readonly AchievementId[]) => void;
 
 export class Achievements {
-  private readonly listeners = new Set<AchievementsListener>();
+  private readonly listeners = new Listeners<[readonly AchievementId[]]>('the achievements of this browser');
 
   constructor(private store: KeyValueStore) {}
 
@@ -84,13 +86,12 @@ export class Achievements {
   }
 
   subscribe(listener: AchievementsListener): () => void {
-    this.listeners.add(listener);
-    return () => void this.listeners.delete(listener);
+    return this.listeners.add(listener);
   }
 
   /** Another tab changed the record. It has told its own player what was new. */
   reread(): void {
-    this.tell([]);
+    this.listeners.tell([]);
   }
 
   private write(record: AchievementRecord, fresh: readonly AchievementId[]): void {
@@ -100,21 +101,9 @@ export class Achievements {
     } catch {
       this.store = memoryStore({ [DEVICE_ACHIEVEMENTS_KEY]: text }); // full or blocked: it holds for this page
     }
-    this.tell(fresh);
-  }
-
-  private tell(fresh: readonly AchievementId[]): void {
-    for (const listener of [...this.listeners]) {
-      try {
-        listener(fresh);
-      } catch (error) {
-        console.error('[scape] achievements: a listener failed:', error);
-      }
-    }
+    this.listeners.tell(fresh);
   }
 }
-
-const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 
 /** The record as it is stored; whatever is not one counts as nothing. */
 function readRecord(store: KeyValueStore): AchievementRecord {
@@ -124,15 +113,13 @@ function readRecord(store: KeyValueStore): AchievementRecord {
   } catch {
     return EMPTY;
   }
-  if (typeof saved !== 'object' || saved === null) return EMPTY;
-  const { of, got, willow, combat } = saved as Record<string, unknown>;
-  const rows = typeof got === 'object' && got !== null ? (got as Record<string, unknown>) : {};
   const proofs = ACHIEVEMENT_IDS.flatMap((id) => {
-    const proof = rows[id];
+    const proof = field(field(saved, 'got'), id);
     return isProof(proof) ? [[id, proof] as const] : [];
   });
+  const [willow, combat] = [field(saved, 'willow'), field(saved, 'combat')];
   return {
-    of: typeof of === 'string' ? of : null,
+    of: textAt(saved, 'of'),
     got: Object.fromEntries(proofs),
     willow: isCount(willow) ? willow : 0,
     combat: isCount(combat) ? combat : 0,

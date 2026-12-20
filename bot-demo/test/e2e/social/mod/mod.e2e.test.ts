@@ -323,7 +323,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`moderation in the browser
       await until('the tab closed', () => text(page, '#mod-log-status'), (now) => now === 'This tab is for staff, and your staff role has been taken away.');
       await shots(page, 'gone', '#mod-log');
       await openTab(page, 'mod-switches');
-      await until('the switches closed', () => text(page, '#mod-switches-status'), (now) => now === 'This tab is for admins, and your admin role has been taken away.');
+      await until('the switches closed', () => text(page, '#admin-gone'), (now) => now === 'This tab is for admins, and your admin role has been taken away.');
       assertConsole(boss.captures);
     }));
 });

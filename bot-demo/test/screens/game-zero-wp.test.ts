@@ -13,7 +13,7 @@ import { finalBlowPlan } from '../../src/game/finalBlow';
 import { computeDeadline } from '../../src/game/pending';
 import { applyAction } from '../../src/game/reducer';
 import { LocalBotController } from '../../src/match/LocalBotController';
-import { BotGameScreen } from '../../src/screens/BotGameScreen';
+import { GameScreen } from '../../src/screens/GameScreen';
 import { BOT, DESKTOP, FakeOnlineController, HUMAN, PASS_BUTTON, PHONE, SEED, T, genesis, mount, windowSize, withPlayer } from '../match/local/fakes';
 
 /** Test setup: `next` is the result of the next move, whatever it is (`arrive`). */
@@ -86,7 +86,7 @@ function cast(s: GameState, uid: string, cardId: string): GameState {
 
 // ── The screen ────────────────────────────────────────────────────────────
 
-let screen: BotGameScreen | null = null;
+let screen: GameScreen | null = null;
 const navs: string[] = [];
 
 interface Sent { by: string; action: GameAction; ok: boolean }
@@ -105,7 +105,7 @@ function openLocal(state: GameState) {
     sent.push({ by, action, ok: r.ok });
     return r;
   };
-  screen = new BotGameScreen((nav) => navs.push(nav), { controller: lc });
+  screen = new GameScreen((nav) => navs.push(nav), { controller: lc });
   const el = mount(screen.getElement());
   const arrive = (next: GameState) => {
     engine.next = next;
@@ -320,7 +320,7 @@ describe('the popup and the lines online', () => {
 
   function openOnline(state: GameState, viewer: string) {
     const ctl = new FakeOnlineController(state, viewer);
-    screen = new BotGameScreen((nav) => navs.push(nav), { controller: ctl, opponentName: 'Rival' });
+    screen = new GameScreen((nav) => navs.push(nav), { controller: ctl, opponentName: 'Rival' });
     return { ctl, el: mount(screen.getElement()) };
   }
 

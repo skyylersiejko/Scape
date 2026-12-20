@@ -43,7 +43,6 @@ describe('playCard', () => {
     expect(next.priorityPlayer).toBe(P2);
   });
 
-
   it.each(MODES)('%s: rejects a player without priority', (_m, ctx) => {
     const s = game({ priority: P2, p1: { hand: [land()] } });
     expectIllegal(act(s, P1, { t: 'playCard', cardId: 'p1-h-land' }, ctx), /priority/);

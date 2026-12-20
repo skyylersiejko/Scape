@@ -99,10 +99,9 @@ export function nextInt(rng: Readonly<RngState>, n: number): [number, RngState] 
 }
 
 /**
- * Fisher–Yates shuffle, the same loop the engine used before (from the last index down,
- * j = nextInt(i + 1)), so with Math.random() = u / 2^32 the old code picked the same j.
- * Returns a new array; `items` is not changed. Draws `items.length - 1` numbers (none
- * for arrays of length 0 or 1).
+ * Fisher–Yates shuffle, from the last index down, with j = nextInt(i + 1). Returns a new
+ * array; `items` is not changed. Draws `items.length - 1` numbers (none for arrays of
+ * length 0 or 1).
  */
 export function shuffleWith<T>(rng: Readonly<RngState>, items: readonly T[]): [T[], RngState] {
   const a = items.slice();

@@ -1,5 +1,5 @@
-// Two tabs of one browser while the player signs in or out in one of them (agent fix-tabs, for B5
-// in between.e2e.test.ts). Not a test file.
+// Two tabs of one browser while the player signs in or out in one of them (for B5 in
+// between.e2e.test.ts). Not a test file.
 //
 // The sign-in belongs to the whole browser. When the player signs in or out in one tab, that tab
 // loads again, and so does, at the same moment, another tab that has signed in before (src/net/

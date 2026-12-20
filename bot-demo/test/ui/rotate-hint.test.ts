@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
-// The board on a phone (p1-mobile): the hint to turn a phone held upright and the zoom lock.
+// The board on a phone: the hint to turn a phone held upright and the zoom lock.
 // Whether the hint shows is the stylesheet's (portrait, at most 600 px wide): the browser suite
 // (test/e2e/mobile) sees it on the devices; here, what the screen does with it.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GameState } from '../../src/types';
 import { LocalBotController } from '../../src/match/LocalBotController';
-import { BotGameScreen } from '../../src/screens/BotGameScreen';
+import { GameScreen } from '../../src/screens/GameScreen';
 import { PLAY_ANYWAY_KEY, lockZoom } from '../../src/ui/RotateHint';
 import { BOT, HUMAN, T, genesis, mount } from '../match/local/fakes';
 
@@ -18,11 +18,11 @@ function humanMainPhase(): GameState {
 }
 
 const ZOOMABLE = 'width=device-width, initial-scale=1.0, viewport-fit=cover';
-let screens: BotGameScreen[] = [];
+let screens: GameScreen[] = [];
 
 function open(state: GameState): { ctl: LocalBotController; el: HTMLElement } {
   const ctl = new LocalBotController(state, HUMAN, { now: () => Date.now() });
-  const screen = new BotGameScreen(() => {}, { controller: ctl });
+  const screen = new GameScreen(() => {}, { controller: ctl });
   screens.push(screen);
   return { ctl, el: mount(screen.getElement()) };
 }

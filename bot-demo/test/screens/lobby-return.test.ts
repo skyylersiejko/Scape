@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// Return to match in the lobby (Phase 0, `integrate`): while the router's watchActiveMatch
+// Return to match in the lobby: while the router's watchActiveMatch
 // reports the player's unfinished match, the line over the columns offers the way back, and Play
 // Online waits (the queue refuses a player with an active match). The other views stay as they were.
 import { afterEach, describe, expect, it } from 'vitest';

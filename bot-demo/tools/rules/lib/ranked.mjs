@@ -4,8 +4,8 @@
 // A finished ranked game is applied once, in one update that creates the match's
 // result/applied and moves both ratings. Everything here that belongs to it asks
 // for exactly that: applied is missing on root and there on NR.
-import { ADMIN, AUTH, CFG, CFGN, DAY, IS_NOW, IS_NUMBER, LOGGED, MID, NAME, NEW, NOOP_DELETE, NR, OLD, OTHER_FALSE, POSTER, RBAN, and, or, queryFirst, queryLast, tern } from './expr.mjs';
-import { queueRules } from './lobby.mjs';
+import { ADMIN, AUTH, CFG, CFGN, DAY, IS_NOW, IS_NUMBER, IS_STRING, LOGGED, MID, NAME, NEW, NOOP_DELETE, NR, OLD, OTHER_FALSE, POSTER, RBAN, and, or, queryFirst, queryLast, tern } from './expr.mjs';
+import { claimSlot, leave, lockSet, stale, tooOld } from './lobby.mjs';
 
 /** One field of match m before this update, and after it. m is an expression for a match id. */
 const RM = (m, path) => `root.child('matches/' + ${m} + '/${path}')`;
@@ -27,7 +27,6 @@ const firstDispute = (depth, m) =>
 const HAS_MID = and("newData.child('m').isString()", `${NEW('m')}.matches(${MID})`);
 /** A count per UTC day: one more if the row already counts today, else 1. */
 const COUNTED_TODAY = and(`${NEW('d')} === ${DAY}`, `${NEW('n')} === ${tern(`${OLD('d')} === ${DAY}`, `${OLD('n')} + 1`, '1')}`);
-const IS_STRING = { '.validate': 'newData.isString()' };
 
 /** x may still play ranked today. Also for the ranked meta rule. Without the limit nobody may, also who hasn't played yet. */
 export const capOk = (x) =>
@@ -35,10 +34,7 @@ export const capOk = (x) =>
 
 /** mm/r/{uid} = {at, v, r, claim?}: the ranked queue, the casual one with conditions. */
 export function rankedQueueRules(p) {
-  const L = p.limits;
-  const casual = queueRules(p).q.$uid.claim;
   const ME = 'auth.uid === $uid';
-  const age = (ms) => and("data.child('at').isNumber()", `now - ${OLD('at')} >= ${ms}`);
   return {
     '.read': and(AUTH, queryFirst('at', p.caps.rankedQueue)),
     '.indexOn': ['at'],
@@ -64,20 +60,15 @@ export function rankedQueueRules(p) {
           or("!root.child('rk/dz/' + $uid + '/n').exists()", `root.child('rk/dz/' + $uid + '/n').val() < ${CFG('limits/maxOpenDisputes')}`),
           `!${RBAN('$uid')}`,
         ),
-        // Leave; a stale entry; one that is too old, whatever presence says.
-        and(AUTH, ME, '!newData.exists()'),
-        and(AUTH, '!newData.exists()', "root.child('presence/' + $uid + '/on').val() !== true", age(L.queueStaleMs)),
-        and(AUTH, '!newData.exists()', age(L.queueMaxAgeMs)),
+        leave,
+        stale(p),
+        tooOld(p),
       ),
       '.validate': "newData.hasChildren(['at', 'v', 'r'])",
       at: IS_NUMBER,
       v: { '.validate': `newData.val() === ${p.version}` },
       r: IS_NUMBER,
-      // The casual claim slot, for a ranked match.
-      claim: {
-        ...casual,
-        '.write': and(casual['.write'].replaceAll("'mm/q/'", "'mm/r/'"), `${NM(4, NEW('m'), 'meta/mode')}.val() === 'ranked'`),
-      },
+      claim: claimSlot(p, 'mm/r', 'ranked'),
       $other: OTHER_FALSE,
     },
   };
@@ -91,29 +82,21 @@ export function rkRules() {
 function pendRules() {
   const N = 'newData.val()';
   const O = 'data.val()';
-  const after = (m, f) => NM(3, m, f);
+  const after = (f) => `${NM(3, O, `result/${f}`)}.exists()`;
   return {
     $uid: {
       '.read': and(AUTH, 'auth.uid === $uid'),
       '.write': or(
-        // Set by the pairing, for both players.
-        and(
-          AUTH,
-          '!data.exists()',
-          'newData.isString()',
-          `${N}.matches(${MID})`,
-          `!${RM(N, 'meta')}.exists()`,
-          `${after(N, 'meta/mode')}.val() === 'ranked'`,
-          `${after(N, 'meta/a')}.val() === auth.uid`,
-          or(`${after(N, 'meta/a')}.val() === $uid`, `${after(N, 'meta/b')}.val() === $uid`),
-        ),
-        // Cleared once the match is applied, void or disputed, or isn't there.
+        lockSet(3, 'ranked'),
+        // Cleared once the match is applied, void or disputed, or isn't there. Unlike in
+        // `active` the id can't have been used again by two others: the prune keeps every
+        // match that such a row names (tools/prune/lib/decide.mjs).
         and(
           AUTH,
           'data.isString()',
           '!newData.exists()',
           or('auth.uid === $uid', playerOf(O, 'auth.uid'), ADMIN),
-          or(`!${RM(O, 'meta')}.exists()`, `${after(O, 'result/applied')}.exists()`, `${after(O, 'result/void')}.exists()`, `${after(O, 'result/dispute')}.exists()`),
+          or(`!${RM(O, 'meta')}.exists()`, after('applied'), after('void'), after('dispute')),
         ),
         NOOP_DELETE,
       ),

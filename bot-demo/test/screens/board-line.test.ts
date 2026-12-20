@@ -7,7 +7,7 @@ import type { CardInstance, CombatStep, GamePhase, GameState } from '../../src/t
 import type { GameAction } from '../../src/game/actions/types';
 import { createInitialGameState } from '../../src/game/engine';
 import { applyAction } from '../../src/game/reducer';
-import { BotGameScreen } from '../../src/screens/BotGameScreen';
+import { GameScreen } from '../../src/screens/GameScreen';
 import { DESKTOP, FakeOnlineController, HOSTILE, PHONE, SEED, T, mount, windowSize, withPlayer } from '../match/local/fakes';
 
 const ANN = 'uid-ann-7f3';
@@ -37,10 +37,10 @@ const having = (state: GameState, zones: Partial<Record<'battlefield' | 'ritualZ
   }));
 const LANDS = (n: number) => Array<string>(n).fill('landscape');
 
-let screen: BotGameScreen | null = null;
+let screen: GameScreen | null = null;
 function open(state: GameState, opponentName = 'Bo'): { el: HTMLElement; bo(action: GameAction): void; ann(action: GameAction): void } {
   const ctl = new FakeOnlineController(state, ANN);
-  screen = new BotGameScreen(() => {}, { controller: ctl, opponentName });
+  screen = new GameScreen(() => {}, { controller: ctl, opponentName });
   const by = (uid: string) => (action: GameAction) => {
     const r = ctl.arrive(uid, action);
     if (!r.ok) throw new Error(`${uid}'s ${action.t}: ${r.reason}`);

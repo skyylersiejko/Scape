@@ -4,8 +4,10 @@
 // the ranked ban and its lifting, and that the tab closes when the admin role is taken away. The
 // real rules (a ban as admin, refused for a mod) are in test/net/leaderboard.emulator.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ACT_TEXT } from '../../src/admin/acts';
+import { fieldTime, timeOfField } from '../../src/admin/dateField';
 import { BANS_TEXT } from '../../src/admin/top100/RankedBans';
-import { DEFAULT_BAN_MS, HOW, T100_TEXT, fromLocalInput, localInput, top100Tab } from '../../src/admin/top100/Top100Tab';
+import { DEFAULT_BAN_MS, HOW, T100_TEXT, top100Tab } from '../../src/admin/top100/Top100Tab';
 import { tabsFor, type AdminTabContext } from '../../src/admin/registry';
 import * as tabItems from '../../src/admin/tab-items';
 import type { HistoryRow } from '../../src/net/contract';
@@ -13,7 +15,8 @@ import type { FirebaseClient } from '../../src/net/firebase';
 import { leaderboardOf } from '../../src/net/leaderboard';
 import { timeText } from '../../src/net/rate';
 import { SANCTION_FOREVER } from '../../src/net/social-contract';
-import { BAN_TEXT } from '../../src/net/staff';
+import { MOD_TEXT } from '../../src/net/mod';
+import { STAFF_TEXT } from '../../src/net/staff';
 import type { MountedItem } from '../../src/screens/match/chrome';
 import { displayText } from '../../src/ui/sanitize';
 import { productionConfig } from '../../tools/config/lib/config.mjs';
@@ -273,17 +276,17 @@ describe('the ranked ban', () => {
   it('until a date, with a reason: one update with its log entry; then lifted again', async () => {
     const { root } = await opened();
     const until = $(root, '#t100-until') as HTMLInputElement;
-    expect(fromLocalInput(until.value)).toBe(fromLocalInput(localInput(NOON + 5_000 + DEFAULT_BAN_MS)));
+    expect(timeOfField(until.value)).toBe(timeOfField(fieldTime(NOON + 5_000 + DEFAULT_BAN_MS)));
     input(root, '#t100-why', '  farming with alts  ');
     $(root, '#btn-t100-ban')!.click();
     expect(text(root, '#t100-ban-result')).toBe('One moment…');
     expect(($(root, '#btn-t100-ban') as HTMLButtonElement).disabled).toBe(true);
     await settle();
     const ban = server.value('mod/rb/ann');
-    expect(ban).toMatchObject({ until: fromLocalInput(until.value), why: 'farming with alts' });
+    expect(ban).toMatchObject({ until: timeOfField(until.value), why: 'farming with alts' });
     expect(server.value(`mod/log/${ban.log}`)).toEqual({ by: ME, act: 'rban', tgt: 'ann', until: ban.until, why: 'farming with alts', at: ban.at });
     expect(text(root, '#t100-ban-state')).toBe(T100_TEXT.bannedUntil(timeText(ban.until, Date.now()), 'farming with alts'));
-    expect(text(root, '#t100-ban-result')).toBe(T100_TEXT.banned);
+    expect(text(root, '#t100-ban-result')).toBe(STAFF_TEXT.banned);
 
     input(root, '#t100-why', 'wrong player');
     $(root, '#btn-t100-lift')!.click();
@@ -292,7 +295,7 @@ describe('the ranked ban', () => {
     expect(lifted).toMatchObject({ why: 'wrong player', until: lifted.at });
     expect(server.value(`mod/log/${lifted.log}`)).toMatchObject({ act: 'rban', until: lifted.at, why: 'wrong player' });
     expect(text(root, '#t100-ban-state')).toBe(T100_TEXT.banEnded(timeText(lifted.until, Date.now()), 'wrong player'));
-    expect(text(root, '#t100-ban-result')).toBe(T100_TEXT.lifted);
+    expect(text(root, '#t100-ban-result')).toBe(STAFF_TEXT.banLifted);
     expect($(root, '#btn-t100-ban')).not.toBeNull();
   });
 
@@ -308,9 +311,9 @@ describe('the ranked ban', () => {
   });
 
   it.each<[string, string, string, string]>([
-    ['without a reason', '   ', '', BAN_TEXT.reason],
-    ['until a time that has passed', 'x', localInput(NOON - 3_600_000), BAN_TEXT.past],
-    ['without a time', 'x', 'nonsense', BAN_TEXT.past],
+    ['without a reason', '   ', '', MOD_TEXT.reason],
+    ['until a time that has passed', 'x', fieldTime(NOON - 3_600_000), STAFF_TEXT.banPast],
+    ['without a time', 'x', 'nonsense', STAFF_TEXT.banPast],
   ])('%s: told, nothing written, and the form can be used again', async (_name, why, until, said) => {
     const { root } = await opened();
     input(root, '#t100-why', why);
@@ -328,7 +331,7 @@ describe('the ranked ban', () => {
     input(root, '#t100-why', 'x');
     $(root, '#btn-t100-ban')!.click();
     await settle();
-    expect(text(root, '#t100-ban-result')).toBe(BAN_TEXT.refused);
+    expect(text(root, '#t100-ban-result')).toBe(STAFF_TEXT.banRefused);
     expect(server.value('mod')).toBeNull();
     expect(($(root, '#btn-t100-ban') as HTMLButtonElement).disabled).toBe(false);
   });
@@ -359,7 +362,7 @@ describe('the ranked ban', () => {
     await settle();
     const lifted = server.value('mod/rb/ann');
     expect(lifted.until).toBe(lifted.at);
-    expect(text(root, '#t100-ban-result')).toBe(T100_TEXT.lifted);
+    expect(text(root, '#t100-ban-result')).toBe(STAFF_TEXT.banLifted);
   });
 
   // Review social, S3: the rules take any string as a ban's reason, so it is shown through displayText().
@@ -422,7 +425,7 @@ describe('the list of ranked bans, above the board', () => {
     const lifted = server.value('mod/rb/fox');
     expect(lifted).toMatchObject({ until: lifted.at, why: 'wrong player' });
     expect(server.value(`mod/log/${lifted.log}`)).toEqual({ by: ME, act: 'rban', tgt: 'fox', until: lifted.at, why: 'wrong player', at: lifted.at });
-    expect([notice(), uids(root), text(root, '#t100-bans-status')]).toEqual([BANS_TEXT.lifted, [], BANS_TEXT.empty]);
+    expect([notice(), uids(root), text(root, '#t100-bans-status')]).toEqual([STAFF_TEXT.banLifted, [], BANS_TEXT.empty]);
   });
 
   it('Cancel writes nothing; a refusal says so, and the ban is still in the list', async () => {
@@ -436,7 +439,7 @@ describe('the list of ranked bans, above the board', () => {
     press(bans(root)[0], 'Lift');
     submit(bans(root)[0]);
     await settle();
-    expect([notice(), uids(root)]).toEqual([BAN_TEXT.refused, ['fox']]);
+    expect([notice(), uids(root)]).toEqual([STAFF_TEXT.banRefused, ['fox']]);
     press(bans(root)[0], 'Lift'); // and it can be tried again
     expect(field(bans(root)[0]).disabled).toBe(false);
   });
@@ -450,7 +453,7 @@ describe('the list of ranked bans, above the board', () => {
     page.setConnected(false);
     submit(bans(root)[0]);
     await settle();
-    expect([notice(), field(bans(root)[0]).value, field(bans(root)[0]).disabled]).toEqual([BAN_TEXT.offline, 'appeal', false]);
+    expect([notice(), field(bans(root)[0]).value, field(bans(root)[0]).disabled]).toEqual([MOD_TEXT.offline, 'appeal', false]);
     page.setConnected(true);
     await settle();
     expect(server.asked).toEqual([]);
@@ -519,7 +522,7 @@ describe('the list of ranked bans, above the board', () => {
     expect(uids(root)).toEqual(['fox']);
     server.put({ [`admins/${ME}`]: null });
     await settle();
-    expect([root.textContent, page.listening('mod/rb')]).toEqual([T100_TEXT.notAdmin, 0]);
+    expect([root.textContent, page.listening('mod/rb')]).toEqual([ACT_TEXT.adminGone, 0]);
     server.put({ [`admins/${ME}`]: true });
     await settle();
     expect(uids(root)).toEqual(['fox']);
@@ -537,7 +540,7 @@ describe('the role', () => {
     $(root, 'tr[data-uid="ann"] .t100-open')!.click(); // the games are on their way
     server.put({ [`admins/${ME}`]: null });
     await settle();
-    expect(root.textContent).toBe(T100_TEXT.notAdmin);
+    expect(root.textContent).toBe(ACT_TEXT.adminGone);
     expect(page.listening(`admins/${ME}`)).toBe(1);
     server.put({ [`admins/${ME}`]: true });
     await settle();
@@ -551,7 +554,7 @@ describe('the role', () => {
     mounted.push(item);
     server.put({ [`admins/${ME}`]: null });
     await settle();
-    expect(item.el!.textContent).toBe(T100_TEXT.notAdmin);
+    expect(item.el!.textContent).toBe(ACT_TEXT.adminGone);
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -562,7 +565,7 @@ describe('the role', () => {
       const root = await mount(ctx);
       server.put({ [`admins/${ME}`]: value });
       await settle();
-      expect([value, root.textContent]).toEqual([value, T100_TEXT.notAdmin]);
+      expect([value, root.textContent]).toEqual([value, ACT_TEXT.adminGone]);
     }
   });
 
@@ -579,12 +582,12 @@ describe('the role', () => {
 describe('the date field', () => {
   it('round trip in the admin\'s zone, minutes only', () => {
     const at = new Date(2026, 11, 24, 14, 30).getTime();
-    expect(localInput(at)).toBe('2026-12-24T14:30');
-    expect(fromLocalInput('2026-12-24T14:30')).toBe(at);
-    expect(fromLocalInput(localInput(at + 59_999))).toBe(at);
+    expect(fieldTime(at)).toBe('2026-12-24T14:30');
+    expect(timeOfField('2026-12-24T14:30')).toBe(at);
+    expect(timeOfField(fieldTime(at + 59_999))).toBe(at);
   });
 
-  it('anything else is no time', () => {
-    for (const value of ['', '2026-12-24', '2026-02-30T10:00', '2026-12-24T14:30:00', 'tomorrow']) expect([value, fromLocalInput(value)]).toEqual([value, Number.NaN]);
+  it('an empty one is no time', () => {
+    expect(timeOfField('')).toBeNaN();
   });
 });

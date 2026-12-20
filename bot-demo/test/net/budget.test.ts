@@ -264,31 +264,15 @@ describe('nobody is here', () => {
     expect(fake.online).toBe(false);
   });
 
-  it('tells a listener before the connection goes and when it is taken again', async () => {
-    const { shell, budget, fake } = await browser();
-    const heard: string[] = [];
-    const stop = budget.onResting((resting) => heard.push(`${resting ? 'resting' : 'back'}, ${fake.online ? 'online' : 'offline'}`));
-    await shell.open();
-    await wait(11 * MIN);
-    expect(heard).toEqual(['resting, online']); // its last writes still go out
-    press();
-    await wait(1_000);
-    expect(heard).toEqual(['resting, online', 'back, offline']);
-    stop();
-    await wait(11 * MIN);
-    expect(heard).toHaveLength(2);
-  });
-
   it('a page that comes back through another screen is no longer resting', async () => {
-    const { shell, budget, fake } = await browser();
-    const heard: boolean[] = [];
-    cleanup.push(budget.onResting((resting) => heard.push(resting)));
+    const { shell, fake } = await browser();
     await shell.open();
     await wait(11 * MIN);
+    expect([fake.online, cover()]).toEqual([false, 'resting']);
     await shell.willow();
     await wait(5_000);
     await shell.open();
-    expect([heard, fake.online, cover()]).toEqual([[true, false], true, null]);
+    expect([fake.online, cover()]).toEqual([true, null]);
   });
 
   it('a page that is left before it has signed in gives the lock back soon', async () => {

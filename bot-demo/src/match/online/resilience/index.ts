@@ -1,6 +1,6 @@
-// Match resilience in one call (CONTRACT.md §6.8–§6.11): the turn-deadline and
+// Match resilience in one call (CONTRACT.md §6.8, §6.9): the turn-deadline and
 // abandon watchers on a running OnlineMatchSession, one read model for the UI,
-// and one disposer. Rejoin lives in ../rejoin.ts.
+// and one disposer.
 //
 //   const session = new OnlineMatchSession({ client, mid, uid, presence });
 //   const resilience = attachResilience(session, { client });
@@ -23,21 +23,12 @@
 // opponent who left. And the abandon watcher runs first on every change, so
 // when both claims are due at once (a resume, a reconnect), claimAbandon is
 // queued ahead of the claimTimeout decided on the same head.
-import { watchAbandon, NO_ABANDON, type AbandonSession, type AbandonView, type AbandonWatch } from '../abandon';
-import {
-  watchTurnDeadlines, NO_TURN_DEADLINE, type TurnDeadlineSession, type TurnDeadlineView, type TurnDeadlines,
-} from '../deadlines';
-import { ViewHub, type WatchOptions } from './watch';
+import { watchAbandon, type AbandonSession, type AbandonView } from '../abandon';
+import { watchTurnDeadlines, type TurnDeadlineSession, type TurnDeadlineView } from '../deadlines';
+import type { WatchOptions } from './watch';
 
 /** The OnlineMatchSession members both watchers use. */
 export type ResilienceSession = TurnDeadlineSession & AbandonSession;
-
-export interface ResilienceOptions extends WatchOptions {
-  /** The turn-deadline watcher and its automatic claimTimeout (default true). */
-  readonly deadlines?: boolean;
-  /** The abandon watcher and its automatic claimAbandon (default true). */
-  readonly abandon?: boolean;
-}
 
 /** Both read models. */
 export interface ResilienceView {
@@ -46,16 +37,10 @@ export interface ResilienceView {
 }
 
 export interface Resilience {
-  /** The turn-deadline watcher, or null when turned off. */
-  readonly deadlines: TurnDeadlines | null;
-  /** The abandon watcher, or null when turned off. */
-  readonly abandon: AbandonWatch | null;
   /** The current read model. */
   view(): ResilienceView;
   /** Called whenever either view changes (not at once: read view() first). Returns the unsubscribe function. */
-  subscribe(listener: (view: ResilienceView) => void): () => void;
-  /** Both watchers look again now. */
-  refresh(): void;
+  subscribe(listener: () => void): () => void;
   /**
    * The disposer: stops both watchers (the session keeps running; dispose it
    * separately). Idempotent; call it before or after session.dispose().
@@ -70,55 +55,23 @@ export interface Resilience {
  * session was disposed. Pass `client`, the session's FirebaseClient, so the
  * watchers re-arm when the server time offset changes.
  */
-export function attachResilience(session: ResilienceSession, options: ResilienceOptions = {}): Resilience {
-  const log = options.logger ?? console;
+export function attachResilience(session: ResilienceSession, options: WatchOptions = {}): Resilience {
   // The abandon watcher first: its listeners run first on every session,
-  // visibility and clock change, so its claim is submitted first.
-  const abandon = options.abandon === false ? null : watchAbandon(session, options);
-  const deadlines = options.deadlines === false
-    ? null
-    : watchTurnDeadlines(session, { ...options, abandonClaims: abandon !== null });
-  const read = (): ResilienceView => ({
-    turn: deadlines ? deadlines.view() : NO_TURN_DEADLINE,
-    abandon: abandon ? abandon.view() : NO_ABANDON,
-  });
-  const hub = new ViewHub<ResilienceView>(read(), log);
-  const update = () => hub.set(read());
-  const offs = [deadlines?.subscribe(update), abandon?.subscribe(update)];
-  let disposed = false;
+  // visibility and clock change, so its claim is submitted first, and the turn
+  // deadline's watcher reads what it has just worked out.
+  const abandon = watchAbandon(session, options);
+  const turn = watchTurnDeadlines(session, abandon, options);
   return {
-    deadlines,
-    abandon,
-    view: () => hub.get(),
-    subscribe: (listener) => hub.subscribe(listener),
-    refresh() {
-      abandon?.refresh();
-      deadlines?.refresh();
+    view: () => ({ turn: turn.view(), abandon: abandon.view() }),
+    subscribe(listener) {
+      const offs = [abandon.subscribe(() => listener()), turn.subscribe(() => listener())];
+      return () => {
+        for (const off of offs) off();
+      };
     },
     dispose() {
-      if (disposed) return;
-      disposed = true;
-      for (const off of offs.splice(0)) off?.();
-      deadlines?.dispose();
-      abandon?.dispose();
-      hub.clear();
+      turn.dispose();
+      abandon.dispose();
     },
   };
 }
-
-export {
-  watchTurnDeadlines, planTurnDeadline, NO_TURN_DEADLINE,
-  type AutoClaim, type TurnDeadlineInput, type TurnDeadlineOptions, type TurnDeadlinePlan, type TurnDeadlineSession,
-  type TurnDeadlineView, type TurnDeadlines,
-} from '../deadlines';
-export {
-  watchAbandon, planAbandon, NO_ABANDON,
-  type AbandonInput, type AbandonPlan, type AbandonSession, type AbandonView, type AbandonWatch,
-} from '../abandon';
-export {
-  readActiveMatch, watchActiveMatch, resumeActiveMatch,
-  type ActiveMatch, type RejoinContext, type ResumeOptions, type WatchActiveOptions,
-} from '../rejoin';
-export { RETRY_CODES, MAX_SLEEP_MS, type ClaimAttempt, type ClaimPlan } from './claimer';
-export { defaultVisibility, serverClockChanges, type ClockChanges, type TriggerOptions, type VisibilitySource } from './triggers';
-export type { WatchOptions, Watcher } from './watch';

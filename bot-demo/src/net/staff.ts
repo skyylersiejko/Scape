@@ -10,10 +10,7 @@
 // One player's games are read only when their row is opened: at most HISTORY_QUERY_MAX games, and the
 // games count of each opponent of a win.
 
-import type { StaffRole } from '../admin/registry';
 import type { Uid } from '../game/actions/types';
-import type { OnlineContext } from '../main';
-import { isPermissionDenied } from './answers';
 import {
   HISTORY_QUERY_MAX,
   configFlagUpdate,
@@ -32,15 +29,14 @@ import {
 } from './contract';
 import type { FirebaseClient } from './firebase';
 import { gamesOf, type Game } from './history';
-import { READ_TIMEOUT_MS as GAMES_TIMEOUT_MS } from './leaderboard';
-import { READ_TIMEOUT_MS, logged, watchRole, write, type ModContext, type ModResult, type RoleWatch } from './mod';
-import { byText, childrenOf, field, isObject } from './rows';
+import { Listeners } from './listeners';
+import { reasonFor, watchRole, write, type ModContext, type ModResult, type RoleWatch, type StaffRole } from './mod';
+import { byText, childrenOf, field, isNumber, isObject, numberAt, textAt } from './rows';
 import {
   MODLOG_QUERY_MAX,
   MODLOG_ROOT,
   MOD_ACTS,
   MUTES_ROOT,
-  NOTE_MAX_LEN,
   RANKED_BANS_ROOT,
   REPORTS_QUERY_MAX,
   REPORTS_ROOT,
@@ -58,6 +54,7 @@ import {
   type ReportWhy,
 } from './social-contract';
 import { answered } from './waiting';
+
 /** The role allows what `minRole` asks for. */
 export function roleAllows(role: StaffRole | null | undefined, minRole: StaffRole): boolean {
   return role === 'admin' || (role === 'mod' && minRole === 'mod');
@@ -138,7 +135,7 @@ const after = (x: ListCursor, y: ListCursor): boolean => x.at > y.at || (x.at ==
  * the role starts again from the newest page.
  */
 export class StaffList<T> {
-  private readonly listeners = new Set<() => void>();
+  private readonly listeners = new Listeners('a staff list');
   /** Null until watchRole() has returned: its first answer may come before that. */
   private readonly role: RoleWatch | null = null;
   /** The query of source.query(): its val() as last heard (`heard` once it has answered). */
@@ -179,8 +176,7 @@ export class StaffList<T> {
 
   /** Calls `listener` after every change of the view, or of `older`. Returns the function that stops it. */
   subscribe(listener: () => void): () => void {
-    this.listeners.add(listener);
-    return () => void this.listeners.delete(listener);
+    return this.listeners.add(listener);
   }
 
   /** Starts the query again after `failed`. */
@@ -262,8 +258,8 @@ export class StaffList<T> {
     if (!older || !floor || !isObject(before)) return;
     const still = isObject(now) ? now : {};
     for (const [key, row] of Object.entries(before)) {
-      const at = isObject(row) ? row[older.by] : undefined;
-      if (Object.hasOwn(still, key) || this.kept.has(key) || typeof at !== 'number' || !after({ at, key }, floor)) continue;
+      const at = numberAt(row, older.by);
+      if (Object.hasOwn(still, key) || this.kept.has(key) || at === null || !after({ at, key }, floor)) continue;
       const part: Part = { raw: { [key]: row }, end: () => {} }; // its last copy, until it answers
       this.kept.set(key, part);
       part.end = this.follow(older.query(this.ctx.client.sdk.database, this.ctx, { at, key }, 1), (val) => {
@@ -289,8 +285,8 @@ export class StaffList<T> {
     for (const raw of [this.newest?.val, ...[...this.kept.values()].map(({ raw }) => raw), ...this.pages.map(({ raw }) => raw)]) {
       if (!isObject(raw)) continue;
       for (const [key, row] of Object.entries(raw)) {
-        const at = isObject(row) ? row[by] : undefined;
-        if (typeof at === 'number' && Number.isFinite(at) && (found === null || after(found, { at, key }))) found = { at, key };
+        const at = numberAt(row, by);
+        if (at !== null && (found === null || after(found, { at, key }))) found = { at, key };
       }
     }
     return found;
@@ -325,20 +321,11 @@ export class StaffList<T> {
 
   private set(view: ListView<T>): void {
     this.state = view;
-    for (const listener of [...this.listeners]) {
-      try {
-        if (this.listeners.has(listener)) listener();
-      } catch (error) {
-        console.error('[scape] a staff list listener failed:', error);
-      }
-    }
+    this.listeners.tell();
   }
 }
 
 // ── What the lists hold ───────────────────────────────────────────────────────
-
-const str = (row: Raw, key: string): string | null => (typeof row[key] === 'string' ? row[key] as string : null);
-const num = (row: Raw, key: string): number | null => (typeof row[key] === 'number' && Number.isFinite(row[key]) ? row[key] as number : null);
 
 /** mod/reports/{id}, as staff read it: the evidence of its kind, and how it was closed. */
 export interface Report {
@@ -365,13 +352,12 @@ export function reportsOf(raw: unknown): Report[] {
   const out: Report[] = [];
   for (const [id, row] of Object.entries(raw)) {
     if (!isObject(row)) continue;
-    const [by, k, tgt, why, at] = [str(row, 'by'), str(row, 'k'), str(row, 'tgt'), str(row, 'why'), num(row, 'at')];
+    const [by, k, tgt, why, at] = [textAt(row, 'by'), textAt(row, 'k'), textAt(row, 'tgt'), textAt(row, 'why'), numberAt(row, 'at')];
     if (by === null || tgt === null || at === null || !(REPORT_KINDS as readonly unknown[]).includes(k) || !(REPORT_WHYS as readonly unknown[]).includes(why)) continue;
-    const done = isObject(row.done) ? row.done : null;
-    const [doneBy, r, doneAt] = done ? [str(done, 'by'), str(done, 'r'), num(done, 'at')] : [null, null, null];
+    const [doneBy, r, doneAt] = [textAt(row.done, 'by'), textAt(row.done, 'r'), numberAt(row.done, 'at')];
     out.push({
-      id, by, k: k as ReportKind, tgt, why: why as ReportWhy, note: str(row, 'note'), at,
-      q: str(row, 'q'), s: num(row, 's'), mid: str(row, 'mid'),
+      id, by, k: k as ReportKind, tgt, why: why as ReportWhy, note: textAt(row, 'note'), at,
+      q: textAt(row, 'q'), s: numberAt(row, 's'), mid: textAt(row, 'mid'),
       done: doneBy !== null && doneAt !== null && (REPORT_RESULTS as readonly unknown[]).includes(r) ? { by: doneBy, r: r as ReportResult, at: doneAt } : null,
     });
   }
@@ -395,20 +381,20 @@ export function mutesOf(raw: unknown, now: number): Mute[] {
   const out: Mute[] = [];
   for (const [uid, row] of Object.entries(raw)) {
     if (!isObject(row)) continue;
-    const mu = num(row, 'mu');
-    if (mu !== null && mu > now) out.push({ uid, mu, why: str(row, 'why'), at: num(row, 'at') });
+    const mu = numberAt(row, 'mu');
+    if (mu !== null && mu > now) out.push({ uid, mu, why: textAt(row, 'why'), at: numberAt(row, 'at') });
   }
   return out.sort((x, y) => (y.at ?? 0) - (x.at ?? 0) || (x.uid < y.uid ? -1 : 1));
 }
 
-/** One mod/log entry. `tgt` is a uid, a match id, a dispute record's key or a switch's name, by act. */
+/** One mod/log entry. `tgt` is a uid, a match id, a dispute record's key, a switch's name or a piece of news's slot, by act. */
 export interface LogEntry {
   readonly id: string;
   readonly by: Uid;
   readonly act: ModAct;
   readonly tgt: string;
   readonly at: number;
-  /** The fields of its act, as stored: mu, why, s, slot, q, w, n, until, v. */
+  /** The fields of its act, as stored (MOD_ACT_FIELDS). */
   readonly fields: Readonly<Raw>;
 }
 
@@ -418,7 +404,7 @@ export function logOf(raw: unknown): LogEntry[] {
   const out: LogEntry[] = [];
   for (const [id, row] of Object.entries(raw)) {
     if (!isObject(row)) continue;
-    const [by, act, tgt, at] = [str(row, 'by'), str(row, 'act'), str(row, 'tgt'), num(row, 'at')];
+    const [by, act, tgt, at] = [textAt(row, 'by'), textAt(row, 'act'), textAt(row, 'tgt'), numberAt(row, 'at')];
     if (by === null || tgt === null || at === null || !(MOD_ACTS as readonly unknown[]).includes(act)) continue;
     const { by: _by, act: _act, tgt: _tgt, at: _at, ...fields } = row;
     out.push({ id, by, act: act as ModAct, tgt, at, fields });
@@ -482,7 +468,7 @@ export function nameOf(client: FirebaseClient, uid: Uid): Promise<string | null>
 /** Rejects when a read fails or gets no answer. */
 async function readName(client: FirebaseClient, uid: Uid): Promise<string | null> {
   const { get, ref } = client.sdk.database;
-  const read = async (path: string): Promise<unknown> => (await answered(get(ref(client.db, path)), READ_TIMEOUT_MS)).val();
+  const read = async (path: string): Promise<unknown> => (await answered(get(ref(client.db, path)))).val();
   const username = await read(`${profilePath(uid)}/n`);
   if (isUsername(username)) return username;
   const shown = await read(`${presencePath(uid)}/n`);
@@ -501,37 +487,40 @@ export const STAFF_TEXT = {
   newsSaved: 'Saved. It is in the lobby of every player from its start on.',
   newsTaken: 'Taken down.',
   newsRefused: 'That was refused. Only admins can write the news.',
+  banned: 'Banned from ranked.',
+  banLifted: 'The ban is lifted.',
+  banPast: 'Pick a time in the future.',
+  banRefused: 'That was refused. Only admins can ban from ranked or lift a ban.',
 } as const;
 
 /**
  * Closes `report` as acted on or dismissed. Once, by staff. Never rejects. When it is refused, the
  * report is read again to tell why: by its `at`, as the only query the rules allow there.
  */
-export async function closeReport(ctx: ModContext, report: Pick<Report, 'id' | 'at'>, r: ReportResult): Promise<ModResult> {
-  const { equalTo, get, limitToLast, orderByChild, query, ref } = ctx.client.sdk.database;
-  const result = await write(ctx, () => reportDoneUpdate(report.id, ctx.uid, r, ctx.client.sdk.database.serverTimestamp()), STAFF_TEXT.closed(r), STAFF_TEXT.closeRefused);
-  if (result.ok || result.text !== STAFF_TEXT.closeRefused) return result;
-  try {
-    const same = query(ref(ctx.client.db, REPORTS_ROOT), orderByChild('at'), equalTo(report.at), limitToLast(REPORTS_QUERY_MAX));
-    const rows: unknown = (await answered(get(same), READ_TIMEOUT_MS)).val();
-    const done = isObject(rows) && isObject(rows[report.id]) ? (rows[report.id] as Raw).done : undefined;
-    if (done !== undefined && done !== null) return { ok: false, text: STAFF_TEXT.closedAlready };
-  } catch {
-    // A player may not read reports at all; then nothing tells why.
-  }
-  return { ok: false, text: STAFF_TEXT.closeRefused };
+export function closeReport(ctx: ModContext, report: Pick<Report, 'id' | 'at'>, r: ReportResult): Promise<ModResult> {
+  const { equalTo, get, limitToLast, orderByChild, query, ref, serverTimestamp } = ctx.client.sdk.database;
+  return write(ctx, () => reportDoneUpdate(report.id, ctx.uid, r, serverTimestamp()), STAFF_TEXT.closed(r), async () => {
+    try {
+      const same = query(ref(ctx.client.db, REPORTS_ROOT), orderByChild('at'), equalTo(report.at), limitToLast(REPORTS_QUERY_MAX));
+      const rows: unknown = (await answered(get(same))).val();
+      if (isObject(field(field(rows, report.id), 'done'))) return STAFF_TEXT.closedAlready;
+    } catch {
+      // A player may not read reports at all; then nothing tells why.
+    }
+    return STAFF_TEXT.closeRefused;
+  });
 }
 
 /** Sets switch `flag` (admins only), with its log entry. Never rejects. */
 export function flipSwitch<F extends ConfigFlag>(ctx: ModContext, flag: F, value: ConfigFlags[F]): Promise<ModResult> {
   const ts = ctx.client.sdk.database.serverTimestamp();
-  return logged(ctx, (log) => configFlagUpdate(flag, value, ctx.uid, log, ts), STAFF_TEXT.flipped, STAFF_TEXT.flipRefused);
+  return write(ctx, (log) => configFlagUpdate(flag, value, ctx.uid, log(), ts), STAFF_TEXT.flipped, STAFF_TEXT.flipRefused);
 }
 
 /** Writes a slot of the banner's news (admins only), with its log entry. Never rejects. */
 export function writeNews(ctx: ModContext, slot: NewsSlot, row: Omit<NewsRow, 'log'>): Promise<ModResult> {
   const ts = ctx.client.sdk.database.serverTimestamp();
-  return logged(ctx, (log) => newsUpdate(slot, row, ctx.uid, log, ts), row.end <= ctx.serverNow() ? STAFF_TEXT.newsTaken : STAFF_TEXT.newsSaved, STAFF_TEXT.newsRefused);
+  return write(ctx, (log) => newsUpdate(slot, row, ctx.uid, log(), ts), row.end <= ctx.serverNow() ? STAFF_TEXT.newsTaken : STAFF_TEXT.newsSaved, STAFF_TEXT.newsRefused);
 }
 
 // ── One player's games ────────────────────────────────────────────────────────
@@ -539,7 +528,7 @@ export function writeNews(ctx: ModContext, slot: NewsSlot, row: Omit<NewsRow, 'l
 /** A player's last HISTORY_QUERY_MAX games, the newest first: the bounded query the rules allow. Rejects as get() does. */
 export async function readGames(client: FirebaseClient, uid: Uid): Promise<Game[]> {
   const { get, limitToLast, orderByChild, query, ref } = client.sdk.database;
-  const snap = await answered(get(query(ref(client.db, historyPath(uid)), orderByChild('at'), limitToLast(HISTORY_QUERY_MAX))), GAMES_TIMEOUT_MS, 'the games');
+  const snap = await answered(get(query(ref(client.db, historyPath(uid)), orderByChild('at'), limitToLast(HISTORY_QUERY_MAX))), 'the games');
   return gamesOf(childrenOf(snap));
 }
 
@@ -551,8 +540,8 @@ export async function readGamesPlayed(client: FirebaseClient, uids: Iterable<Uid
   const { get, ref } = client.sdk.database;
   const distinct = [...new Set(uids)];
   const counts = await Promise.all(distinct.map(async (uid) => {
-    const g: unknown = (await answered(get(ref(client.db, `${ratingPath(uid)}/g`)), GAMES_TIMEOUT_MS, 'a games count')).val();
-    return typeof g === 'number' && Number.isFinite(g) ? g : 0;
+    const g: unknown = (await answered(get(ref(client.db, `${ratingPath(uid)}/g`)), 'a games count')).val();
+    return isNumber(g) ? g : 0;
   }));
   return new Map(distinct.map((uid, i) => [uid, counts[i]]));
 }
@@ -633,14 +622,14 @@ export interface RankedBan {
 
 /** A row of mod/rb. A ban counts by its end alone, for the rules too; a row without one is no ban. */
 function banOf(row: unknown): RankedBan | null {
-  const [until, why, at] = [field(row, 'until'), field(row, 'why'), field(row, 'at')];
-  return typeof until === 'number' ? { until, why: typeof why === 'string' ? why : null, at: typeof at === 'number' ? at : null } : null;
+  const until = numberAt(row, 'until');
+  return until === null ? null : { until, why: textAt(row, 'why'), at: numberAt(row, 'at') };
 }
 
 /** The player's ranked ban, running or over; null when there was never one. Staff only. Rejects as get() does. */
 export async function readRankedBan(client: FirebaseClient, uid: Uid): Promise<RankedBan | null> {
   const { get, ref } = client.sdk.database;
-  return banOf((await answered(get(ref(client.db, rankedBanPath(uid))), GAMES_TIMEOUT_MS, 'the ban')).val());
+  return banOf((await answered(get(ref(client.db, rankedBanPath(uid))), 'the ban')).val());
 }
 
 /** The ban keeps the player out of ranked now: it ends after `now`. */
@@ -654,7 +643,7 @@ export interface PlayerBan extends RankedBan {
 
 /** The bans of a query's val() that run at `now`, the newest first. */
 export function bansOf(raw: unknown, now: number): PlayerBan[] {
-  if (raw === null || typeof raw !== 'object') return [];
+  if (!isObject(raw)) return [];
   const out: PlayerBan[] = [];
   for (const [uid, row] of Object.entries(raw)) {
     const ban = banOf(row);
@@ -664,7 +653,7 @@ export function bansOf(raw: unknown, now: number): PlayerBan[] {
 }
 
 /**
- * The bans that run, as MUTES_LIST of mod.ts: by `until`, from the server's now on (SOCIAL.md §6.7).
+ * The bans that run, as MUTES_LIST: by `until`, from the server's now on (SOCIAL.md §6.7).
  * The rules let moderators read them too, but only an admin can lift one.
  */
 export const BANS_LIST: ListSource<PlayerBan> = {
@@ -673,58 +662,26 @@ export const BANS_LIST: ListSource<PlayerBan> = {
   rows: (raw, { serverNow }) => bansOf(raw, serverNow()),
 };
 
-export type StaffContext = Pick<OnlineContext, 'client' | 'uid' | 'presence' | 'serverNow'>;
-export type StaffResult = { readonly ok: true } | { readonly ok: false; readonly text: string };
-
-export const BAN_TEXT = {
-  self: "You can't ban yourself.",
-  reason: 'Write a reason. The player reads it.',
-  long: `A reason has at most ${NOTE_MAX_LEN} characters.`,
-  past: 'Pick a time in the future.',
-  offline: 'No connection. Try again when it is back.',
-  refused: 'That was refused. Only admins can ban from ranked or lift a ban.',
-  failed: "That didn't work. Try again.",
-} as const;
-
-
-/** Writes one sanction update with a fresh log id, only while connected (SOCIAL.md §6.1). */
-async function sanction(ctx: StaffContext, build: (log: string) => Record<string, unknown>): Promise<StaffResult> {
-  if (!ctx.presence.isConnected()) return { ok: false, text: BAN_TEXT.offline };
-  const { push, ref, update } = ctx.client.sdk.database;
-  const log = push(ref(ctx.client.db, MODLOG_ROOT)).key;
-  if (log === null) return { ok: false, text: BAN_TEXT.failed };
-  try {
-    await update(ref(ctx.client.db), build(log));
-    return { ok: true };
-  } catch (error) {
-    if (isPermissionDenied(error)) return { ok: false, text: BAN_TEXT.refused };
-    console.warn('[scape] a ranked ban could not be written:', error);
-    return { ok: false, text: BAN_TEXT.failed };
-  }
-}
-
 /**
  * Bans `uid` from ranked until `until` (ms, SANCTION_FOREVER for good) with a reason the player
  * reads, and its mod/log entry, in one update (rbanUpdate). Admins only; never the admin itself.
  * Never rejects.
  */
-export function banFromRanked(ctx: StaffContext, uid: Uid, until: number, why: string): Promise<StaffResult> {
-  const reason = why.trim();
-  if (uid === ctx.uid) return Promise.resolve({ ok: false, text: BAN_TEXT.self });
-  if (reason === '') return Promise.resolve({ ok: false, text: BAN_TEXT.reason });
-  if (reason.length > NOTE_MAX_LEN) return Promise.resolve({ ok: false, text: BAN_TEXT.long });
-  if (!Number.isSafeInteger(until) || until <= ctx.serverNow()) return Promise.resolve({ ok: false, text: BAN_TEXT.past });
-  const end = Math.min(until, SANCTION_FOREVER);
-  return sanction(ctx, (log) => rbanUpdate({ by: ctx.uid, uid, until: end, why: reason, log }, ctx.client.sdk.database.serverTimestamp()));
+export async function banFromRanked(ctx: ModContext, uid: Uid, until: number, why: string): Promise<ModResult> {
+  const reason = reasonFor(ctx, uid, why, 'sanction');
+  if (!reason.ok) return reason;
+  if (!Number.isSafeInteger(until) || until <= ctx.serverNow()) return { ok: false, text: STAFF_TEXT.banPast };
+  const ts = ctx.client.sdk.database.serverTimestamp();
+  return write(ctx, (log) => rbanUpdate({ by: ctx.uid, uid, until: Math.min(until, SANCTION_FOREVER), why: reason.why, log: log() }, ts), STAFF_TEXT.banned, STAFF_TEXT.banRefused);
 }
 
 /**
  * Ends `uid`'s ranked ban now (unrbanUpdate: `until` is the server's now), with its mod/log entry
  * and an optional reason. Admins only. Never rejects.
  */
-export function liftRankedBan(ctx: StaffContext, uid: Uid, why = ''): Promise<StaffResult> {
-  const reason = why.trim();
-  if (uid === ctx.uid) return Promise.resolve({ ok: false, text: BAN_TEXT.self });
-  if (reason.length > NOTE_MAX_LEN) return Promise.resolve({ ok: false, text: BAN_TEXT.long });
-  return sanction(ctx, (log) => unrbanUpdate({ by: ctx.uid, uid, why: reason, log }, ctx.client.sdk.database.serverTimestamp()));
+export async function liftRankedBan(ctx: ModContext, uid: Uid, why = ''): Promise<ModResult> {
+  const reason = reasonFor(ctx, uid, why, 'lift');
+  if (!reason.ok) return reason;
+  const ts = ctx.client.sdk.database.serverTimestamp();
+  return write(ctx, (log) => unrbanUpdate({ by: ctx.uid, uid, why: reason.why, log: log() }, ts), STAFF_TEXT.banLifted, STAFF_TEXT.banRefused);
 }

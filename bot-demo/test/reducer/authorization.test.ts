@@ -45,7 +45,6 @@ function situation(sit: Situation, turn: string, holder: string): GameState {
   return { ...s, deadline: computeDeadline(s, { now: T0, online: true }) };
 }
 
-
 /** Who the game waits on in each situation. */
 function pendingRole(sit: Situation, holder: 'T' | 'N'): Role {
   switch (sit) {
@@ -133,7 +132,7 @@ function check(name: string, mode: Mode, now = T0 + 1): string[] {
 }
 
 describe('authorization matrix', () => {
-  it('registers every action this agent owns', () => {
+  it('finds a handler for every action of the table', () => {
     for (const name of Object.keys(ORACLE)) expect(HANDLERS[name as keyof typeof HANDLERS], name).toBeTypeOf('function');
   });
 

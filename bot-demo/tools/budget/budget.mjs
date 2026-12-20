@@ -15,6 +15,7 @@
 // report that measured it (CITED).
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { ESTIMATE } from '../prune/lib/decide.mjs';
 
 export const HOURS = 720;
 /** The free plan, as the plan (D2 §1.1) checked it on 3 Dec 2026. One GB is 10^9 bytes here (the smaller reading). */
@@ -84,8 +85,6 @@ export const CITED = Object.freeze({
 
 /** For a run of the probe without its ranked part: a ranked result for one player (the SP, the rating and the result's rows). */
 export const RANKED_ESTIMATE = Object.freeze({ bytes: 124 + 2 * 300, frames: 3, status: 'to measure' });
-/** Stored bytes of one in-match chat message (prune's estimate), for the storage table. */
-export const STORED_MATCH_CHAT_MESSAGE = 120;
 
 /** @param {{ bytes: number, frames: number }} c */
 export const wireOf = (c) => c.bytes + c.frames * OVERHEAD.perFrame;
@@ -185,7 +184,6 @@ export function distill(b) {
     ranked: b.ranked ? rankedSummary(b.ranked) : null,
   };
 }
-
 
 /**
  * A ranked result from the probe: what each player downloads from the concede until the apply
@@ -314,7 +312,7 @@ export function carriedByDownload(m, a = ASSUMPTIONS, quota = SPARK.downloadPerM
  * @param {Assumptions} [a]
  */
 export const storedPerMatch = (m, a = ASSUMPTIONS) =>
-  m.match.storedFit.fixed + m.match.storedFit.perAction * a.actionsPerMatch + 2 * a.matchChatPerMatch * STORED_MATCH_CHAT_MESSAGE;
+  m.match.storedFit.fixed + m.match.storedFit.perAction * a.actionsPerMatch + 2 * a.matchChatPerMatch * ESTIMATE.chatMessageBytes;
 
 /**
  * Storage with the prune keeping `keepDays`: matches a day (two players each) times their size.

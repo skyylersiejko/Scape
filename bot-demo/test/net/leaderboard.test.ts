@@ -5,13 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HISTORY_QUERY_MAX, LB_QUERY_MAX, type HistoryRow } from '../../src/net/contract';
 import type { FirebaseClient } from '../../src/net/firebase';
 import { gamesOf, type Game } from '../../src/net/history';
-import { BOARD_KEEP_MS, READ_TIMEOUT_MS, leaderboardOf, rankRows, readBoard, topStartsAt, type BoardRow } from '../../src/net/leaderboard';
+import { BOARD_KEEP_MS, leaderboardOf, rankRows, readBoard, topStartsAt, type BoardRow } from '../../src/net/leaderboard';
 import {
-  BANS_LIST, BAN_TEXT, FEW_OPPONENTS, NEW_PLAYER_GAMES, banFromRanked, banRuns, farmingSigns, liftRankedBan, readGames,
-  readGamesPlayed, readRankedBan, type StaffContext,
+  BANS_LIST, FEW_OPPONENTS, NEW_PLAYER_GAMES, STAFF_TEXT, StaffList, banFromRanked, banRuns, farmingSigns, liftRankedBan, readGames,
+  readGamesPlayed, readRankedBan,
 } from '../../src/net/staff';
-import { StaffList } from '../../src/net/staff';
+import { MOD_TEXT, type ModContext } from '../../src/net/mod';
 import { NOTE_MAX_LEN, SANCTION_FOREVER } from '../../src/net/social-contract';
+import { ANSWER_MS } from '../../src/net/waiting';
 import { productionConfig } from '../../tools/config/lib/config.mjs';
 import { FakeServer, LATENCY_MS, guest, settle, type FakePage } from './chat-fakes';
 
@@ -33,7 +34,7 @@ function board(ratings: number[], season = 'S1'): void {
 
 /** A page whose database can also make push ids, as the SDK's push() does without writing. */
 let pushes = 0;
-function page(uid = 'me1'): { page: FakePage; ctx: StaffContext; client: FirebaseClient } {
+function page(uid = 'me1'): { page: FakePage; ctx: ModContext; client: FirebaseClient } {
   const fake = guest(server, uid);
   const database = { ...fake.client.sdk.database, push: () => ({ key: `-Nlog${String(++pushes).padStart(15, '0')}` }) };
   const client = { ...fake.client, sdk: { ...fake.client.sdk, database } } as unknown as FirebaseClient;
@@ -145,8 +146,8 @@ describe('readBoard', () => {
   it('gives up when no answer comes', async () => {
     const client = { db: {}, sdk: { database: { ...page().client.sdk.database, get: () => new Promise(() => {}) } } } as unknown as FirebaseClient;
     const read = readBoard(client, 'S1');
-    const failed = expect(read).rejects.toThrow(`no answer in ${READ_TIMEOUT_MS} ms`);
-    await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS);
+    const failed = expect(read).rejects.toThrow(`no answer in ${ANSWER_MS} ms`);
+    await vi.advanceTimersByTimeAsync(ANSWER_MS);
     await failed;
   });
 
@@ -367,7 +368,7 @@ describe('the ranked ban', () => {
     admins(ADMIN);
     const { ctx } = staff();
     const until = NOON + 7 * 86_400_000;
-    expect(await after(banFromRanked(ctx, 'fox', until, '  farming with two accounts  '))).toEqual({ ok: true });
+    expect(await after(banFromRanked(ctx, 'fox', until, '  farming with two accounts  '))).toEqual({ ok: true, text: STAFF_TEXT.banned });
     const [asked] = server.asked;
     const log = Object.keys(asked.updates).find((path) => path.startsWith('mod/log/'))!.slice('mod/log/'.length);
     expect(log).toMatch(/^-Nlog\d{15}$/);
@@ -379,9 +380,9 @@ describe('the ranked ban', () => {
   it('for good: SANCTION_FOREVER, and nothing later than that', async () => {
     admins(ADMIN);
     const { ctx } = staff();
-    expect(await after(banFromRanked(ctx, 'fox', SANCTION_FOREVER, 'cheating'))).toEqual({ ok: true });
+    expect(await after(banFromRanked(ctx, 'fox', SANCTION_FOREVER, 'cheating'))).toEqual({ ok: true, text: STAFF_TEXT.banned });
     expect(server.value('mod/rb/fox/until')).toBe(SANCTION_FOREVER);
-    expect(await after(banFromRanked(ctx, 'bob', SANCTION_FOREVER + 1, 'cheating'))).toEqual({ ok: true });
+    expect(await after(banFromRanked(ctx, 'bob', SANCTION_FOREVER + 1, 'cheating'))).toEqual({ ok: true, text: STAFF_TEXT.banned });
     expect(server.value('mod/rb/bob/until')).toBe(SANCTION_FOREVER);
   });
 
@@ -389,22 +390,22 @@ describe('the ranked ban', () => {
     admins(ADMIN);
     const { ctx } = staff();
     server.put({ 'mod/rb/fox': { until: NOON + 3_600_000, why: 'farming', at: NOON - 5, log: '-Nlog000000000000001' } });
-    expect(await after(liftRankedBan(ctx, 'fox', ' wrong player '))).toEqual({ ok: true });
+    expect(await after(liftRankedBan(ctx, 'fox', ' wrong player '))).toEqual({ ok: true, text: STAFF_TEXT.banLifted });
     const asked = server.asked.at(-1)!;
     const log = server.value('mod/rb/fox/log');
     expect(server.value('mod/rb/fox')).toEqual({ until: asked.now, why: 'wrong player', at: asked.now, log });
     expect(server.value(`mod/log/${log}`)).toEqual({ by: ADMIN, act: 'rban', tgt: 'fox', until: asked.now, why: 'wrong player', at: asked.now });
-    expect(await after(liftRankedBan(ctx, 'bob'))).toEqual({ ok: true });
+    expect(await after(liftRankedBan(ctx, 'bob'))).toEqual({ ok: true, text: STAFF_TEXT.banLifted });
     expect(server.value('mod/rb/bob/why')).toBe('');
   });
 
   it.each<[string, string, number, string, string]>([
-    ['oneself', ADMIN, NOON + 60_000, 'x', BAN_TEXT.self],
-    ['without a reason', 'fox', NOON + 60_000, '   ', BAN_TEXT.reason],
-    ['with too long a reason', 'fox', NOON + 60_000, 'x'.repeat(NOTE_MAX_LEN + 1), BAN_TEXT.long],
-    ['until a time that has passed', 'fox', NOON - 60_000, 'x', BAN_TEXT.past],
-    ['until now on the server, whose clock is ahead', 'fox', NOON + 1_000, 'x', BAN_TEXT.past],
-    ['until a fraction of a millisecond', 'fox', NOON + 60_000.5, 'x', BAN_TEXT.past],
+    ['oneself', ADMIN, NOON + 60_000, 'x', MOD_TEXT.self],
+    ['without a reason', 'fox', NOON + 60_000, '   ', MOD_TEXT.reason],
+    ['with too long a reason', 'fox', NOON + 60_000, 'x'.repeat(NOTE_MAX_LEN + 1), MOD_TEXT.reasonLong],
+    ['until a time that has passed', 'fox', NOON - 60_000, 'x', STAFF_TEXT.banPast],
+    ['until now on the server, whose clock is ahead', 'fox', NOON + 1_000, 'x', STAFF_TEXT.banPast],
+    ['until a fraction of a millisecond', 'fox', NOON + 60_000.5, 'x', STAFF_TEXT.banPast],
   ])('refused before anything is written: %s', async (_name, uid, until, why, text) => {
     admins(ADMIN);
     const { ctx } = staff();
@@ -414,14 +415,14 @@ describe('the ranked ban', () => {
 
   it('a reason of exactly NOTE_MAX_LEN characters is fine', async () => {
     admins(ADMIN);
-    expect(await after(banFromRanked(staff().ctx, 'fox', NOON + 60_000, 'x'.repeat(NOTE_MAX_LEN)))).toEqual({ ok: true });
+    expect(await after(banFromRanked(staff().ctx, 'fox', NOON + 60_000, 'x'.repeat(NOTE_MAX_LEN)))).toEqual({ ok: true, text: STAFF_TEXT.banned });
   });
 
   it('lifting one\'s own ban, or with too long a reason: refused before anything is written', async () => {
     admins(ADMIN);
     const { ctx } = staff();
-    expect(await after(liftRankedBan(ctx, ADMIN))).toEqual({ ok: false, text: BAN_TEXT.self });
-    expect(await after(liftRankedBan(ctx, 'fox', 'x'.repeat(NOTE_MAX_LEN + 1)))).toEqual({ ok: false, text: BAN_TEXT.long });
+    expect(await after(liftRankedBan(ctx, ADMIN))).toEqual({ ok: false, text: MOD_TEXT.self });
+    expect(await after(liftRankedBan(ctx, 'fox', 'x'.repeat(NOTE_MAX_LEN + 1)))).toEqual({ ok: false, text: MOD_TEXT.reasonLong });
     expect(server.asked).toEqual([]);
   });
 
@@ -429,8 +430,8 @@ describe('the ranked ban', () => {
     admins(ADMIN);
     const { ctx, page: fake } = staff();
     fake.presence.setConnected(false);
-    expect(await after(banFromRanked(ctx, 'fox', NOON + 60_000, 'x'))).toEqual({ ok: false, text: BAN_TEXT.offline });
-    expect(await after(liftRankedBan(ctx, 'fox'))).toEqual({ ok: false, text: BAN_TEXT.offline });
+    expect(await after(banFromRanked(ctx, 'fox', NOON + 60_000, 'x'))).toEqual({ ok: false, text: MOD_TEXT.offline });
+    expect(await after(liftRankedBan(ctx, 'fox'))).toEqual({ ok: false, text: MOD_TEXT.offline });
     fake.presence.setConnected(true);
     await settle();
     expect(server.asked).toEqual([]);
@@ -456,7 +457,7 @@ describe('the ranked ban', () => {
     ] });
     expect(list.older).toBe('none'); // read whole
     expect(fake.log.filter((entry) => entry.startsWith('listen mod/rb'))).toEqual([expect.stringMatching(/^listen mod\/rb\?orderByChild=until&startAt=\d+$/)]);
-    expect(await after(liftRankedBan(ctx, 'bob'))).toEqual({ ok: true });
+    expect(await after(liftRankedBan(ctx, 'bob'))).toEqual({ ok: true, text: STAFF_TEXT.banLifted });
     expect(list.view.rows.map(({ uid }) => uid)).toEqual(['ann', 'dan']);
     list.dispose();
     expect(fake.listening('mod/rb')).toBe(0);
@@ -476,8 +477,8 @@ describe('the ranked ban', () => {
     server.put({ 'mods/mod1': true });
     for (const uid of ['mod1', 'ann1']) {
       const { ctx } = staff(uid);
-      expect(await after(banFromRanked(ctx, 'fox', NOON + 60_000, 'x'))).toEqual({ ok: false, text: BAN_TEXT.refused });
-      expect(await after(liftRankedBan(ctx, 'fox'))).toEqual({ ok: false, text: BAN_TEXT.refused });
+      expect(await after(banFromRanked(ctx, 'fox', NOON + 60_000, 'x'))).toEqual({ ok: false, text: STAFF_TEXT.banRefused });
+      expect(await after(liftRankedBan(ctx, 'fox'))).toEqual({ ok: false, text: STAFF_TEXT.banRefused });
     }
     expect(server.value('mod')).toBeNull();
     expect(console.warn).not.toHaveBeenCalled();
@@ -486,8 +487,8 @@ describe('the ranked ban', () => {
   it('another failure: "didn\'t work", and the console says why', async () => {
     admins(ADMIN);
     const { ctx } = staff();
-    const broken = { ...ctx, client: { ...ctx.client, sdk: { ...ctx.client.sdk, database: { ...ctx.client.sdk.database, update: () => Promise.reject(new Error('disk full')) } } } } as StaffContext;
-    expect(await after(banFromRanked(broken, 'fox', NOON + 60_000, 'x'))).toEqual({ ok: false, text: BAN_TEXT.failed });
+    const broken = { ...ctx, client: { ...ctx.client, sdk: { ...ctx.client.sdk, database: { ...ctx.client.sdk.database, update: () => Promise.reject(new Error('disk full')) } } } } as ModContext;
+    expect(await after(banFromRanked(broken, 'fox', NOON + 60_000, 'x'))).toEqual({ ok: false, text: MOD_TEXT.failed });
     expect(console.warn).toHaveBeenCalledTimes(1);
   });
 });

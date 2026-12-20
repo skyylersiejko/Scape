@@ -260,7 +260,7 @@ describe.skipIf(!DB_HOST)(`taking over from another tab, on the emulators (${PRO
     }
   });
 
-  it('a match made with the search before it has ended opens in the new tab (review client C1)', async () => {
+  it('a match made with the search before it has ended opens in the new tab', async () => {
     const first = await firstTab();
     const mm = searchIn(first);
     let endSearch!: () => void;
@@ -294,7 +294,7 @@ describe.skipIf(!DB_HOST)(`taking over from another tab, on the emulators (${PRO
     expect(await rest(activePath(first.uid))).toBe(mid);
   });
 
-  it("a match that no tab opens: the lobby's Match in progress goes once the opponent voids it (review client C1)", async () => {
+  it("a match that no tab opens: the lobby's Match in progress goes once the opponent voids it", async () => {
     const first = await firstTab();
     const mid = await pair(first, opponent);
     const store = memoryStore({ [SECRET_STORAGE_PREFIX + mid]: 'a'.repeat(64) });

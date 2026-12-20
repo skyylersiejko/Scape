@@ -5,6 +5,7 @@
 // SHA-256(bytes(s_a) ‖ bytes(s_b) ‖ UTF-8(mid)), a and b from the match meta.
 import type { Uid } from '../../game/actions/types';
 import { isHex64, type Limits, type MatchId, type MatchMeta, type MatchSetup } from '../../net/contract';
+import { numberAt } from '../../net/rows';
 import { bytesToHex, concatBytes, hexToBytes, sha256, utf8Bytes, type DigestProvider, webCryptoDigest } from './sha256';
 
 /** Secret size in bytes (64 hex characters). */
@@ -75,14 +76,12 @@ export interface SetupDeadlinePlan {
   readonly at: number;
 }
 
-const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-
 /**
  * The next setup deadline that can work in this player's favour, from the
- * match as it is now (pure; `limits` are the rules' windows):
+ * match as it is now, before its start marker (pure; `limits` are the rules' windows):
  * - `noshow` void: I committed, the opponent has not, from meta.at + noShowMs;
  * - `noreveal` claim: both committed, I revealed and the opponent has not, from
- *   the later commit + revealMs (only before the start marker);
+ *   the later commit + revealMs;
  * - `noancient`: both revealed, I picked and the opponent has not, from the
  *   later reveal + ancientMs. A void in a casual match; in a ranked one
  *   (meta.mode) a claim that I win: both hands can be worked out by then, so a
@@ -95,26 +94,24 @@ export function nextSetupDeadline(
   setup: MatchSetup | null | undefined,
   me: Uid,
   limits: Pick<Limits, 'noShowMs' | 'revealMs' | 'ancientMs'>,
-  hasHead: boolean,
 ): SetupDeadlinePlan | null {
-  if (hasHead) return null;
   const other = me === meta.a ? meta.b : meta.a;
   const c = setup?.c ?? {};
   const r = setup?.r ?? {};
   const anc = setup?.anc ?? {};
   if (c[me] && !c[other]) {
-    const at = num(meta.at);
+    const at = numberAt(meta, 'at');
     return at === null ? null : { deadline: { kind: 'void', why: 'noshow' }, at: at + limits.noShowMs };
   }
   if (c[me] && c[other] && r[me] && !r[other]) {
-    const ca = num(c[meta.a]?.at);
-    const cb = num(c[meta.b]?.at);
+    const ca = numberAt(c[meta.a], 'at');
+    const cb = numberAt(c[meta.b], 'at');
     if (ca === null || cb === null) return null;
     return { deadline: { kind: 'claim', why: 'noreveal' }, at: Math.max(ca, cb) + limits.revealMs };
   }
   if (r[me] && r[other] && anc[me] && !anc[other]) {
-    const ra = num(r[meta.a]?.at);
-    const rb = num(r[meta.b]?.at);
+    const ra = numberAt(r[meta.a], 'at');
+    const rb = numberAt(r[meta.b], 'at');
     if (ra === null || rb === null) return null;
     const deadline: SetupDeadline = meta.mode === 'ranked' ? { kind: 'claim', why: 'noancient' } : { kind: 'void', why: 'noancient' };
     return { deadline, at: Math.max(ra, rb) + limits.ancientMs };

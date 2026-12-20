@@ -15,7 +15,7 @@ import type { Uid } from '../../../src/game/actions/types';
 import { hasNonPassAction, responseReasons, type LegalCtx, type ResponseReason } from '../../../src/game/legal';
 import { getPending } from '../../../src/game/pending';
 import { planAutoPass } from '../../../src/match/online/autopass';
-import { LIMITS, type MatchHead } from '../../../src/net/contract';
+import { LIMITS } from '../../../src/net/contract';
 import { NOW, playGame, type Style } from '../../legal/games';
 import type { FuzzGame } from './game';
 
@@ -68,12 +68,11 @@ function recordWindow(p: PlayersTally, s: GameState, seq: number, ctx: LegalCtx)
   if (fires(s, uid, seq, ctx.now)) k.fires += 1;
 }
 
-/** Whether the auto-pass of `uid`, switched on, would pass in `s` at `seq` (a match in play, its head at `seq`). */
+/** Whether the auto-pass of `uid`, switched on, would pass in `s` at `seq` (a match in play). */
 function fires(s: GameState, uid: Uid, seq: number, now: number): boolean {
-  const head: MatchHead = { seq, by: uid, at: now, toAct: uid, h: '', na: 0, nb: 0, ws: now };
   const plan = planAutoPass({
     enabled: true, viewer: uid, limits: { maxSeq: LIMITS.maxSeq }, phase: 'playing', connected: true,
-    state: s, seq, head, result: null, seenAt: now, triedSeq: null, now,
+    state: s, seq, result: null, seenAt: now, triedSeq: null, now,
   });
   return plan.kind === 'pass';
 }

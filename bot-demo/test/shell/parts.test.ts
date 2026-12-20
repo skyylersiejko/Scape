@@ -33,6 +33,7 @@ vi.mock('../../src/parts/part', async (importOriginal) => {
 vi.mock('../../src/net/firebase', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/net/firebase')>()),
   onlineAvailable: () => true,
+  resolveOnlineConfig: () => ({ ok: true }),
   fetchSdk: async () => {},
 }));
 vi.mock('../../src/net/version', async (importOriginal) => ({
