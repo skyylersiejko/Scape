@@ -170,10 +170,10 @@ describe('acts', () => {
     expect([page.seen('#friends-fr-off-line'), box.checked]).toEqual([' Nobody may send me friend requests', false]);
     box.click();
     await settle(1_000);
-    expect([server.value('prefs/ann'), box.checked, notice()]).toEqual([{ frOff: true }, true, 'Nobody can send you friend requests now']);
+    expect([server.value('prefs/ann'), box.checked, notice()]).toEqual([{ frOff: true, onlyFriends: false }, true, 'Nobody can send you friend requests now']);
     box.click();
     await settle(1_000);
-    expect([server.value('prefs/ann'), box.checked, notice()]).toEqual([{ frOff: false }, false, 'Players can send you friend requests again']);
+    expect([server.value('prefs/ann'), box.checked, notice()]).toEqual([{ frOff: false, onlyFriends: false }, false, 'Players can send you friend requests again']);
   });
 });
 

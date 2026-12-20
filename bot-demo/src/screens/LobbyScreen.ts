@@ -6,7 +6,7 @@
 //   the bar      Back, Leaderboard; the player's picture and name with the connection, which open the profile
 //   the banner   the logo and the news (lobby/LobbyBanner.ts)
 //   the search   only while there is something to say: one line over everything, whatever is open
-//   the columns  who is online | the tabs, Play first | the chat and friends
+//   the columns  who is online | the tabs, Play first, and the chat | the past games
 //
 // Quick play goes through `mm` (CONTRACT.md §6.2), and so does Ranked (its own panel):
 //
@@ -33,6 +33,8 @@
 import '../styles/lobby.css';
 import type { AppScreen, OnlineContext } from '../main';
 import type { Account } from '../net/account';
+import { willowLine } from '../net/achievementRecord';
+import { achievementsOfPage } from '../net/achievements';
 import { isUsername, type NewsPlace } from '../net/contract';
 import type { FirebaseClient } from '../net/firebase';
 import { activityOf } from '../net/friends';
@@ -105,7 +107,7 @@ const TAB_LABELS: Readonly<Record<LobbyTabOrPeople, string>> = {
 };
 /** On a phone, where six tabs share the width. */
 const SHORT_TAB_LABELS: Partial<Record<LobbyTabOrPeople, string>> = { achievements: 'Badges' };
-const SIDE_LABELS: Readonly<Record<LobbySide, string>> = { chat: 'Chat', friends: 'Friends', players: 'Online' };
+const SIDE_LABELS: Readonly<Record<LobbySide, string>> = { chat: 'Chat', past: 'Past games', friends: 'Friends', players: 'Online' };
 const UNREACHABLE_AFTER_MS = 15000;
 /** The faces in the bar and in the list, px wide: whole pixels of the painting (ui/portrait.ts). */
 const ME_PICTURE_SIZE = 36;
@@ -163,6 +165,9 @@ export class LobbyScreen implements AppScreen {
     attrs: { id: 'btn-lobby-willow', type: 'button' },
     on: { click: () => this.playWillow() },
   }, 'Play Willow');
+  /** "You: 12 games, 5 wins", from this device's record. */
+  private readonly willowRecordEl = el('span', { class: 'lobby-willow-record', attrs: { id: 'lobby-willow-record' } });
+  private readonly columnsEl = el('div', { class: 'lobby-columns' });
   private readonly banner: LobbyBanner;
   private readonly panels: LobbyPanels;
   private readonly tabs: TabBar<LobbyTabOrPeople>;
@@ -299,10 +304,19 @@ export class LobbyScreen implements AppScreen {
       this.banner.el,
       this.unreachableEl,
       this.searchEl,
-      el('div', { class: 'lobby-columns' }, this.tabs.el, pages, this.sideTabs.el, sides),
+      this.columnsEl,
     );
+    this.columnsEl.append(this.tabs.el, pages, this.sideTabs.el, ...sides);
 
     this.showMe(ctx.name, ctx.presence.picture);
+    const record = achievementsOfPage();
+    const showRecord = () => {
+      const line = willowLine(record.record, 'You');
+      this.willowRecordEl.textContent = line;
+      this.willowRecordEl.hidden = line === null;
+    };
+    showRecord();
+    this.cleanups.push(record.subscribe(showRecord));
     if (options.account) this.cleanups.push(options.account.subscribe(({ username, picture: chosen }) => this.showMe(username ?? ctx.presence.name, chosen)));
     this.render();
     this.cleanups.push(mm.subscribe((state) => this.onState(state)));
@@ -365,7 +379,7 @@ export class LobbyScreen implements AppScreen {
     const willow = playCard({
       id: 'lobby-willow', heading: 'Willow', color: 'cyan',
       art: portrait('shroon', 72),
-      text: el('p', null, 'Practice against Willow. Works without a connection.'),
+      text: el('p', null, 'Practice against Willow. Works without a connection.', this.willowRecordEl),
       button: this.willowButton,
     });
     return [
@@ -690,6 +704,10 @@ export class LobbyScreen implements AppScreen {
     this.tabs.select(tab);
     this.sideTabs.show(narrow && tab !== 'people' ? [] : shared);
     if (side !== null) this.sideTabs.select(side);
+    // A narrow window has the past games at the foot of the Profile tab.
+    const [past, profile] = [this.sections.get('past'), this.sections.get('profile')];
+    const home = narrow && profile ? profile : this.columnsEl;
+    if (past && past.parentElement !== home) home.append(past);
     for (const [section, node] of this.sections) {
       node.classList.toggle('lobby-off', !sections.has(section));
       // What a bar on screen shows and hides is that tab's panel.
