@@ -12,7 +12,7 @@ import { ACHIEVEMENTS, bestOf, howToUnlock, isUnlocked, nextOf, partOf, progress
 const MIDS = ['-OdAz---aaaaaaaaaaaa', '-OdB9---aaaaaaaaaaaa'];
 const elo = { start: 1200, place: 10 } as ConfigElo;
 const standing = (record: Partial<AchievementRecord> = {}, counts: Partial<AchievementCounts> = {}, known: ConfigElo | null = elo): Standing => ({
-  record: { of: null, got: {}, willow: 0, combat: 0, ...record }, counts: { rating: null, nights: 0, cup: 0, ...counts }, elo: known,
+  record: { of: null, got: {}, willow: 0, willowGames: 0, willowPast: [], combat: 0, ...record }, counts: { rating: null, nights: 0, cup: 0, ...counts }, elo: known,
 });
 const named = (name: string) => ACHIEVEMENTS.find((achievement) => achievement.name === name)!;
 const progress = (name: string, of: Standing) => {

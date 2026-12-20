@@ -167,8 +167,8 @@ const FEATURES: Readonly<Record<Feature, FeatureRules>> = {
     needs: ['account', 'username', 'verify', 'inbox', 'mute'],
   },
   dm: {
-    to: 'message friends',
-    closed: 'Messages between friends are closed right now',
+    to: 'write messages',
+    closed: 'Private messages are closed right now',
     open: (c) => c.flags.dm && limitsOf(c, ...FEATURE_LIMITS.dm) !== null,
     needs: ['account', 'username', 'verify', 'inbox', 'mute'],
   },

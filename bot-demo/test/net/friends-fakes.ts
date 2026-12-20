@@ -1,5 +1,5 @@
-// The rules of friends, requests, blocks, preferences and private messages as SOCIAL.md §4.5-§4.7
-// state them, for the fake database of chat-fakes.ts. Not a test file. The real rules are tested by
+// The rules of friends, requests, blocks, preferences, private messages and the list of chats as
+// SOCIAL.md §4.5-§4.7 state them, for the fake database of chat-fakes.ts. Not a test file. The real rules are tested by
 // test/rules and by friends.emulator.test.ts.
 import { emailKey, utcDay } from '../../src/net/contract';
 import { RINGS, TEXT_RE, type Rings } from '../../src/net/social-contract';
@@ -54,7 +54,15 @@ export function friendsRules(server: FakeServer, rings: Rings = RINGS) {
         if (value !== null && (value.at !== now || !stamped('blk', b))) return false;
       }
       if (top === 'prefs') {
-        if (uid !== a || (value !== null && typeof value.frOff !== 'boolean')) return false;
+        if (uid !== a || (value !== null && (typeof value.frOff !== 'boolean' || typeof value.onlyFriends !== 'boolean'))) return false;
+      }
+      if (top === 'dml') {
+        const [u, o] = [a, b];
+        if (value === null || (uid !== u && uid !== o) || u === o) return false;
+        const head = next(`dm/${u < o ? u : o}/${u < o ? o : u}/h`);
+        if (value.s !== head?.s || head.by !== uid || head.at !== now || value.by !== uid || value.at !== now) return false;
+        if (next(`dml/${o}/${u}`)?.s !== value.s || value.n !== root(`profiles/${o}/n`)) return false;
+        if (uid === u && root(path) === null && !stamped('dmn', o)) return false;
       }
       if (top === 'dm') {
         const [lo, hi] = [a, b];
@@ -66,7 +74,11 @@ export function friendsRules(server: FakeServer, rings: Rings = RINGS) {
         } else {
           if (value?.s !== head?.s || value.by !== uid || value.at !== now || path !== `dm/${lo}/${hi}/m/k${value.s % rings.dm}`) return false;
           if (!poster || root('config/flags/dm') !== true || (root(`mod/s/${uid}/mu`) ?? 0) > now) return false;
-          if (!root(`friends/${lo}/${hi}`) || !root(`friends/${hi}/${lo}`)) return false;
+          if (root(`blocks/${lo}/${hi}`) || root(`blocks/${hi}/${lo}`)) return false;
+          const friends = root(`friends/${lo}/${hi}`) && root(`friends/${hi}/${lo}`);
+          const open = root(`prefs/${lo}/onlyFriends`) !== true && root(`prefs/${hi}/onlyFriends`) !== true
+            && next(`dml/${lo}/${hi}`)?.s === value.s && next(`dml/${hi}/${lo}`)?.s === value.s;
+          if (!friends && !open) return false;
           if (typeof value.t !== 'string' || value.t.length > limit('dmMaxLen') || !TEXT_RE.test(value.t)) return false;
           if (!stamped('dm', uid === lo ? hi : lo)) return false;
         }

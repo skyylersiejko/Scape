@@ -1,7 +1,7 @@
 // Friends and private messages against the emulators: real Auth users and the real rules, with a
-// small ring for the threads. The whole life of a friendship, requests that cross, a block in the
-// middle of a chat, a muted player, the opt-out, old requests, and the day's limits with the test
-// values of tools/config/config.test.json.
+// small ring for the threads. The whole life of a friendship, requests that cross, chats between
+// players who are no friends, a block in the middle of a chat, a muted player, the opt-out, old
+// requests, and the day's limits with the test values of tools/config/config.test.json.
 //
 // Skipped unless FIREBASE_DATABASE_EMULATOR_HOST is set, e.g. from bot-demo/:
 //   FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9100 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9199 \
@@ -149,7 +149,7 @@ describe.skipIf(!DB_HOST)(`friends on the emulators (${PROJECT_ID})`, { timeout:
   }, 120_000);
 
   beforeEach(async () => {
-    await rest('', 'PATCH', { config: CONFIG, freq: null, friends: null, blocks: null, prefs: null, dm: null, rate: null, 'mod/s': null });
+    await rest('', 'PATCH', { config: CONFIG, freq: null, friends: null, blocks: null, prefs: null, dm: null, dml: null, rate: null, 'mod/s': null });
     for (const { hand } of [ann, bob]) Object.assign(hand, { before: null, refused: 0 });
   });
   afterEach(() => {
@@ -206,10 +206,38 @@ describe.skipIf(!DB_HOST)(`friends on the emulators (${PROJECT_ID})`, { timeout:
 
     expect(await b.remove(ann.uid)).toEqual({ ok: true, text: `${annName} is no longer your friend` });
     await until('no friends on either page', () => [a.view.friends, b.view.friends], is([[], []]));
-    await until('messages for friends only', () => at.view.missing?.text, is('You can only message friends'));
-    expect(lines(at)).toEqual(['1 ann: hello Bob', '2 bob: hi Ann']);
-    expect(await at.send('still there?')).toEqual({ ok: false, why: 'gate', text: 'You can only message friends' });
+    // The thread goes on, as a new chat of both lists.
+    await until('Ann may write', () => at.view.missing, is(null));
+    expect(await at.send('still there?')).toEqual({ ok: true });
+    await until('all three at Bob\'s', () => lines(bt), is(['1 ann: hello Bob', '2 bob: hi Ann', '3 ann: still there?']));
+    expect([await rest(`dml/${ann.uid}/${bob.uid}/n`), await rest(`dml/${bob.uid}/${ann.uid}/n`), await rest(`rate/${ann.uid}/dmn/x`)])
+      .toEqual([bobName, annName, bob.uid]);
+    await until('the chat on Ann\'s list', () => heads.chats().map(({ uid, s }) => [uid, s]), is([[bob.uid, 3]]));
     expect(ann.hand.refused + bob.hand.refused).toBe(0);
+  });
+
+  it('players who are no friends: a new chat, the day\'s new chats, and "Only friends can write to me"', async () => {
+    const [a, b] = [await friendsOn(ann), await friendsOn(bob)];
+    const [at, bt] = [await threadOn(ann, bob, a), await threadOn(bob, ann, b)];
+    await until('Ann may write', () => at.view.missing, is(null));
+    expect(await at.send('hello stranger')).toEqual({ ok: true });
+    await until('the message at Bob\'s', () => lines(bt), is(['1 ann: hello stranger']));
+    expect(await bt.send('hi')).toEqual({ ok: true }); // an answer is no new chat
+    expect(await rest(`rate/${bob.uid}/dmn`)).toBeNull();
+    // Bob writes only to friends now: Ann hears only "Couldn't send", Bob reads what he has.
+    expect(await b.setOnlyFriends(true)).toMatchObject({ ok: true });
+    await until('the switch on Bob\'s page', () => bt.view.missing?.text, is('You write only to friends now. Change it in your profile'));
+    await sleep(1_500); // Ann's gap ended long ago: a refusal now isn't a difference between two clocks
+    expect(await at.send('are you there?')).toEqual({ ok: false, why: 'refused', text: "Couldn't send" });
+    expect(lines(bt)).toEqual(['1 ann: hello stranger', '2 bob: hi']);
+    expect(await b.setOnlyFriends(false)).toMatchObject({ ok: true });
+    await until('Bob may write again', () => bt.view.missing, is(null));
+    expect(await at.send('there you are')).toEqual({ ok: true });
+    // Three new chats a day with the test values: once they are used, a chat that isn't on Ann's list waits for tomorrow.
+    const today = Date.now();
+    await rest(`rate/${ann.uid}/dmn`, 'PUT', { n: 3, d: Math.floor(today / DAY_MS), at: today - 1_000, x: bob.uid });
+    await rest(`dml/${ann.uid}/${bob.uid}`, 'DELETE');
+    await until('the day\'s new chats used up', () => at.view.missing?.what, is('limit'));
   });
 
   it('requests that cross: both stand, and asking again accepts, with both requests gone', async () => {
@@ -235,7 +263,9 @@ describe.skipIf(!DB_HOST)(`friends on the emulators (${PROJECT_ID})`, { timeout:
     ann.hand.before = () => b.block({ uid: ann.uid, name: accountOf(ann.ctx).state.username });
     expect(await at.send('wait, why?')).toEqual({ ok: false, why: 'refused', text: "Couldn't send" });
     expect([await rest(`blocks/${bob.uid}/${ann.uid}/at`), await rest(`friends/${ann.uid}`), await rest(`friends/${bob.uid}`)]).toEqual([expect.any(Number), null, null]);
-    await until('messages for friends only', () => at.view.missing?.text, is('You can only message friends'));
+    await until('no friends at Ann\'s', () => a.relation(bob.uid), is('none'));
+    expect(at.view.missing).toBeNull(); // nothing on Ann's page says who blocked whom
+    expect(await at.send('hello?')).toEqual({ ok: false, why: 'refused', text: "Couldn't send" });
     expect(lines(at)).toEqual(['1 bob: see you']);
     expect(await a.request({ uid: bob.uid, name: accountOf(bob.ctx).state.username! })).toEqual({ ok: false, why: 'refused', text: "Couldn't send" });
     expect(a.view.blocked).toEqual([]); // nothing on Ann's page says who blocked whom

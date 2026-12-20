@@ -156,7 +156,7 @@ describe('firstMissing', () => {
     expect(text('ranked', { account: guest })).toBe('Create an account to play ranked');
     expect(text('ranked', { account: { ...guest, signedOut: true } })).toBe('Sign in again to play ranked');
     expect(text('chat', { account: noName })).toBe('Choose a username to chat');
-    expect(text('dm', { account: notVerified })).toBe('Verify your email to message friends');
+    expect(text('dm', { account: notVerified })).toBe('Verify your email to write messages');
     expect(text('friends', { account: refused })).toBe("You can't add friends with this email address");
     expect(text('ranked', { config: CLOSED_CONFIG })).toBe('Ranked is unavailable right now');
     expect(text('chat', { config: CLOSED_CONFIG })).toBe('The chat is closed right now');

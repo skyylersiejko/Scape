@@ -621,7 +621,7 @@ describe('signing out', () => {
     const done = me.signOut(mm);
     await settle();
     await done;
-    expect(achievements.record).toEqual({ of: null, got: {}, willow: 0, combat: 0 });
+    expect(achievements.record).toEqual({ of: null, got: {}, willow: 0, willowGames: 0, willowPast: [], combat: 0 });
     expect(keptSkin(memory)).toEqual(NO_SKIN);
   });
 

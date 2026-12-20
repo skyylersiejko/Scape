@@ -126,7 +126,7 @@ describe('reading and writing', () => {
     server.put({ 'config/flags/dm': false });
     await settle();
     expect([ann.texts(), ann.seen('#dm-gate'), ann.all('.chatbox-notice')])
-      .toEqual([['hello Bob', 'hi Ann'], 'Messages between friends are closed right now', [STAFF_NOTICE]]);
+      .toEqual([['hello Bob', 'hi Ann'], 'Private messages are closed right now', [STAFF_NOTICE]]);
     expect(ann.find('#dm-notice')).toBe(line);
   });
 
@@ -153,26 +153,40 @@ describe('reading and writing', () => {
 });
 
 describe('what stands in the way', () => {
-  it.each<[string, () => FakePage, string]>([
+  it.each<[string, () => FakePage, string | null, string | null]>([
     ['a muted player', () => {
       server.put({ 'mod/s/ann': { mu: SANCTION_FOREVER, why: 'spam', at: 1, log: 'x' } });
       return friendsPair();
-    }, "You're muted permanently (spam)"],
-    ['a friendship that has ended', () => {
+    }, "You're muted permanently (spam)", null],
+    ['a friendship that has ended, for a player who writes only to friends', () => {
       const page = friendsPair();
-      server.put({ 'friends/ann/bob': null, 'friends/bob/ann': null });
+      server.put({ 'friends/ann/bob': null, 'friends/bob/ann': null, 'prefs/ann': { frOff: false, onlyFriends: true } });
       return page;
-    }, 'You can only message friends'],
+    }, null, 'You write only to friends now. Change it in your profile'],
+    ['a player blocked', () => {
+      const page = friendsPair();
+      server.put({ 'friends/ann/bob': null, 'friends/bob/ann': null, 'blocks/ann/bob': { at: NOON - 1 } });
+      return page;
+    }, null, 'Unblock this player to write to them'],
     ['messages switched off', () => {
       server.put({ 'config/flags/dm': false });
       return friendsPair();
-    }, 'Messages between friends are closed right now'],
-  ])('%s: a line instead of the box, and the messages stay', async (_what, makePage, text) => {
+    }, 'Private messages are closed right now', null],
+  ])('%s: a line instead of the box, and the messages stay', async (_what, makePage, text, button) => {
     const page = makePage();
     writes(server, 'bob', 'ann', 1, 'earlier');
     const ann = await opened(page);
-    expect([ann.seen('#dm-gate'), ann.seen('#dm-form'), ann.seen('#btn-dm-gate')]).toEqual([text, null, null]);
+    expect([ann.seen('#dm-gate'), ann.seen('#dm-form'), ann.seen('#btn-dm-gate')]).toEqual([text, null, button]);
     expect(ann.texts()).toEqual(['earlier']);
+  });
+
+  it('a friendship that has ended: the two still write, as players who are no friends', async () => {
+    const page = friendsPair();
+    server.put({ 'friends/ann/bob': null, 'friends/bob/ann': null });
+    writes(server, 'bob', 'ann', 1, 'earlier');
+    const ann = await opened(page);
+    await ann.send('still here');
+    expect([ann.texts(), ann.seen('#dm-gate'), server.value('dml/bob/ann/s')]).toEqual([['earlier', 'still here'], null, 2]);
   });
 
   it('an account that hasn\'t verified gets the way there, and hears that it ends a search', async () => {
@@ -180,12 +194,13 @@ describe('what stands in the way', () => {
     page.world.user!.token.verified = page.world.user!.emailVerified = false;
     const mm = new FakeMatchmaker(searching(NOON));
     const ann = await opened(page, {}, mm);
-    expect([ann.seen('#btn-dm-gate'), ann.seen('#dm-gate')]).toEqual(['Verify your email to message friends', 'Going there ends your search.']);
+    expect([ann.seen('#btn-dm-gate'), ann.seen('#dm-gate')]).toEqual(['Verify your email to write messages', 'Going there ends your search.']);
     ann.press('#btn-dm-gate');
     expect(page.navigate).toHaveBeenCalledWith({ name: 'account' });
   });
 
-  it('a message under way stays in sight when the friendship ends meanwhile', async () => {
+  it('a message under way stays in sight when the friendship ends meanwhile, and the switch keeps it from going', async () => {
+    server.put({ 'prefs/ann': { frOff: false, onlyFriends: true } });
     const ann = await opened(friendsPair());
     await ann.send('one', 200);
     ann.type('#dm-input', 'two');
@@ -194,8 +209,9 @@ describe('what stands in the way', () => {
     server.put({ 'friends/ann/bob': null, 'friends/bob/ann': null });
     await settle(100);
     expect(ann.seen('#dm-form')).not.toBeNull();
-    await settle(5_000); // refused at the end of its gap, it is tried again a few times: the clocks may disagree
-    expect([ann.seen('#dm-form'), ann.seen('#dm-gate'), ann.texts()]).toEqual([null, 'You can only message friends', ['one']]);
+    await settle(5_000);
+    expect([ann.seen('#dm-form'), ann.seen('#btn-dm-gate'), ann.texts()])
+      .toEqual([null, 'You write only to friends now. Change it in your profile', ['one']]);
   });
 });
 

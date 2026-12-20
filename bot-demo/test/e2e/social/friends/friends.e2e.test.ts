@@ -168,15 +168,17 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`friends in the browser ($
       await press(bob.page, '#btn-friends-block-dialog-confirm');
       await shows(bob.page, '#friends-notice', 'You have blocked Wren');
       await shows(bob.page, '#friends-blocked .friends-name', 'Wren');
-      await shows(ann.page, '#dm-gate', 'You can only message friends');
-      expect(await visible(ann.page, '#dm-input')).toBe(false);
+      // Nothing on Wren's page says who blocked whom: a message just doesn't go.
+      await until('no friends at Wren\'s', () => text(ann.page, '#lobby-friends-summary'), (summary) => !/online/.test(summary ?? ''));
+      await type(ann.page, '#dm-input', 'are you there?');
+      await shows(ann.page, '#dm-note', "Couldn't send");
       await says(ann.page, ['hello Juno', 'hi Wren, good game earlier']);
       await press(ann.page, '#btn-dm-back');
       await shows(ann.page, '#lobby-friends-empty', 'No friends yet. Add somebody by their username.');
       await type(ann.page, '#lobby-friends-add-input', 'Juno');
       await shows(ann.page, '#lobby-friends-add-note', "Couldn't send");
       expect(await ann.page.textContent('#lobby-friends')).not.toMatch(/block/i);
-      consoleClean(ann.captures, 1);
+      consoleClean(ann.captures, 2);
       consoleClean(bob.captures, 0);
     }));
 

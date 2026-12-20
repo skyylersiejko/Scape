@@ -1,7 +1,8 @@
 // Each player's last games, past/{uid}: written by the player's own page once the result is
 // settled, and checked against the match. CONTRACT.md §4.18.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { PAST_RING, pastPath, pastRowPath, type PastRow } from '../../src/net/contract';
+import { PAST_RING, pastPath, pastRowPath, type MatchMeta, type MatchResult, type MatchSetup, type PastRow } from '../../src/net/contract';
+import { pastEntryOf } from '../../src/net/pastGames';
 import { ANC_A, ANC_B, DB_EMU, L, TS, cast, dig, newMid, openSuite, seedMatch, waitPast, type Suite } from './helpers';
 import { bentRows, outcome, type Update, type Who } from './social-world';
 
@@ -107,6 +108,31 @@ describe.skipIf(!DB_EMU)('past games', () => {
     const casual = await played({ claim: claim('', 'concede', '') }, 'casual', now - 1_000);
     await s.patch({ [`matches/${casual.m}/result/claim`]: claim(casual.a, 'concede', casual.b) });
     expect(await send({ uid: casual.a, db: s.as(casual.a) }, put(casual.a, row(1, casual.m, casual.b, { c: k })))).toBe('denied');
+  });
+
+  it('the rows the page itself makes (pastEntryOf) pass: quick play, ranked after the apply, the cup', async () => {
+    const now = Date.now();
+    const cup = { k: '2026-12-12', from: now - 60_000, to: now + 60_000, end: now + 120_000 };
+    await s.put(`config/cups/${cup.k}`, { from: cup.from, to: cup.to, end: cup.end });
+    const written = async (game: { a: string; b: string; m: string }, d: number | null = null) => {
+      const [meta, setup, result] = await Promise.all(['meta', 'setup', 'result'].map((part) => s.get(`matches/${game.m}/${part}`)));
+      const played = { mid: game.m, me: game.a, meta: meta as MatchMeta, setup: setup as MatchSetup, turns: 17, opponentName: 'Guest-77' };
+      const entry = pastEntryOf(played, result as MatchResult, Date.now(), [cup], L, d);
+      expect(entry).not.toBeNull();
+      return [entry, await send({ uid: game.a, db: s.as(game.a) }, put(game.a, { ...entry!, s: 1, at: TS }))];
+    };
+    const quick = await played({ claim: claim('', 'concede', '') });
+    await s.patch({ [`matches/${quick.m}/result/claim`]: claim(quick.a, 'concede', quick.b) });
+    expect(await written(quick)).toEqual([expect.objectContaining({ k: 'casual', r: 'won', a: ANC_A, b: ANC_B, n: 'Guest-77', t: 17 }), 'ok']);
+    const ranked = await played({ claim: claim('', 'game', ''), applied: { w: '', da: 0, db: 0, by: '', at: 1 } }, 'ranked', now - 600_000);
+    await s.patch({
+      [`matches/${ranked.m}/result`]: { claim: claim(ranked.b, 'game', ranked.b), applied: { w: ranked.b, da: -9, db: 9, by: ranked.b, at: Date.now() } },
+      [`history/${ranked.a}/${ranked.m}`]: { o: ranked.b, n: 'Bob', w: false, d: -9, r: 1191, why: 'game', at: 1 },
+    });
+    expect(await written(ranked, -9)).toEqual([expect.objectContaining({ k: 'ranked', r: 'lost', d: -9 }), 'ok']);
+    const cupGame = await played({ claim: claim('', 'concede', '') }, 'ranked', now - 1_000);
+    await s.patch({ [`matches/${cupGame.m}/result/claim`]: claim(cupGame.a, 'concede', cupGame.b) });
+    expect(await written(cupGame)).toEqual([expect.objectContaining({ k: 'ranked', c: cup.k, r: 'won' }), 'ok']);
   });
 
   it('denied: another player\'s list, a match the player did not play, the wrong opponent or Ancients, a bent row', async () => {
