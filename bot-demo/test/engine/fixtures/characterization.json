@@ -6,205 +6,199 @@
     "steps": [
       {
         "label": "genesis",
-        "digest": "c457b48a616ad98b",
+        "digest": "c2e430e7e77af139",
         "ids": 128,
         "draws": 127
       },
       {
         "label": "a selects Nest of Swarm",
-        "digest": "f78a71925da40397",
+        "digest": "d900adc3ced34725",
         "ids": 129,
         "draws": 127
       },
       {
         "label": "b selects Field of Imagination",
-        "digest": "1848a7262a5c9992",
-        "ids": 130,
-        "draws": 127
-      },
-      {
-        "label": "a: replenish to draw",
-        "digest": "440e4f8c73929c96",
-        "ids": 130,
-        "draws": 127
-      },
-      {
-        "label": "a: draw to play1",
-        "digest": "69f80a406c0ac099",
+        "digest": "addc99ac0d579e5f",
         "ids": 130,
         "draws": 127
       },
       {
         "label": "arrange cards",
-        "digest": "80360038cb272b45",
+        "digest": "c191b298bdfa6097",
         "ids": 130,
         "draws": 127
       },
       {
         "label": "a plays a landscape",
-        "digest": "fc2c58e2646d6b34",
+        "digest": "f8b24dda7a242007",
         "ids": 130,
         "draws": 127
       },
       {
         "label": "a plays Shroon",
-        "digest": "542aafa2dbea55d8",
+        "digest": "308d9b737fd77c1b",
         "ids": 131,
         "draws": 127
       },
       {
         "label": "b casts Spike at a",
-        "digest": "9f9117f33491732c",
+        "digest": "2c194fd72bffb002",
         "ids": 132,
         "draws": 127
       },
       {
         "label": "a casts Grow",
-        "digest": "f129a5b89ccab8a0",
+        "digest": "276c55248e2fb3a0",
         "ids": 133,
         "draws": 127
       },
       {
         "label": "both pass; stack resolves (Power Summon)",
-        "digest": "e23f12ba57d0feb8",
+        "digest": "36725a16d9f02b6e",
         "ids": 134,
         "draws": 127
       },
       {
         "label": "a uses Nest of Swarm",
-        "digest": "f6ae06b22937a80b",
+        "digest": "243b9633e7e87bb9",
         "ids": 136,
         "draws": 127
       },
       {
         "label": "b uses Field of Imagination",
-        "digest": "71cd8d7b27b8b246",
+        "digest": "ef9df6890207cbe3",
         "ids": 136,
         "draws": 189
       },
       {
         "label": "arrange a cancel for b",
-        "digest": "22e10a3bf5aa3c0e",
+        "digest": "93387c3d997bd5f1",
         "ids": 136,
         "draws": 189
       },
       {
         "label": "a plays Wasp",
-        "digest": "ac68eb446167eb4e",
+        "digest": "85e4b9ec04af972f",
         "ids": 137,
         "draws": 189
       },
       {
         "label": "b casts Cancel",
-        "digest": "35fb8f06f0595f66",
+        "digest": "f1074436f48ecca0",
         "ids": 138,
         "draws": 189
       },
       {
         "label": "a casts Ignite at b",
-        "digest": "57140487df069286",
+        "digest": "f701353d82a3e7ef",
         "ids": 139,
         "draws": 189
       },
       {
         "label": "both pass; stack resolves (Storm Flyer)",
-        "digest": "82194c9e45ed673e",
+        "digest": "dd46fb9d11713101",
         "ids": 140,
         "draws": 189
       },
       {
         "label": "a evolves a landscape for 2 WP",
-        "digest": "e5a106bcadeee02c",
+        "digest": "e8825821f0fe4610",
         "ids": 141,
         "draws": 189
       },
       {
         "label": "a selects Cavern of the See",
-        "digest": "8b3a79163967ff69",
+        "digest": "8034941656ba72fb",
         "ids": 142,
         "draws": 189
       },
       {
-        "label": "a uses Cavern of the See on b's hand",
-        "digest": "8afdabb658168133",
+        "label": "a uses Cavern of the See",
+        "digest": "7dfef93a15468092",
+        "ids": 142,
+        "draws": 189
+      },
+      {
+        "label": "a chooses a card of b's hand",
+        "digest": "9af4d84a7b8c26aa",
         "ids": 142,
         "draws": 245
       },
       {
         "label": "a: play1 to combat",
-        "digest": "16cacbee2394a766",
+        "digest": "88d427c086958759",
         "ids": 142,
         "draws": 245
       },
       {
         "label": "a: combat none to pre",
-        "digest": "fd30232f3b905f7b",
+        "digest": "b76aed022caf1628",
         "ids": 142,
         "draws": 245
       },
       {
         "label": "a: pre to attackers",
-        "digest": "309c35372640cf48",
+        "digest": "9f66f5349214296f",
         "ids": 142,
         "draws": 245
       },
       {
         "label": "a attacks with the Storm Flyer token",
-        "digest": "ad579a3403aabdb4",
+        "digest": "ca27b3b75728220b",
         "ids": 142,
         "draws": 245
       },
       {
         "label": "a: attackers to pre-damage",
-        "digest": "449d8e48eedfe7df",
+        "digest": "b7a16d107798368c",
         "ids": 142,
         "draws": 245
       },
       {
         "label": "a: damage choice pending",
-        "digest": "5bedd76c2897e32a",
+        "digest": "d42366f742f3ebab",
         "ids": 142,
         "draws": 245
       },
       {
         "label": "a chooses additive damage",
-        "digest": "0554f1c7cee49432",
+        "digest": "f415f5f61b924199",
         "ids": 142,
         "draws": 245
       },
       {
         "label": "a: play2 to end",
-        "digest": "96155de9a7de3a9b",
+        "digest": "a47ee8875a692610",
         "ids": 142,
         "draws": 245
       },
       {
         "label": "a ends the turn",
-        "digest": "d6debd077d0e1291",
+        "digest": "7b876bb7d96ef37b",
         "ids": 142,
         "draws": 245
       },
       {
         "label": "b: replenish to draw",
-        "digest": "f7a1b572a9137fb0",
+        "digest": "464d5d1728f6a378",
         "ids": 142,
         "draws": 245
       },
       {
         "label": "b: draw to play1",
-        "digest": "72843d49fb9cef9b",
+        "digest": "47f7ba0682aa627f",
         "ids": 142,
         "draws": 245
       },
       {
         "label": "arrange a landscape for b",
-        "digest": "72843d49fb9cef9b",
+        "digest": "47f7ba0682aa627f",
         "ids": 142,
         "draws": 245
       },
       {
         "label": "b plays a landscape",
-        "digest": "209530de4c80143f",
+        "digest": "122b6beba128f064",
         "ids": 142,
         "draws": 245
       }
@@ -217,205 +211,199 @@
     "steps": [
       {
         "label": "genesis",
-        "digest": "a8fe37039636dea3",
+        "digest": "1f2f77629e27e5c7",
         "ids": 128,
         "draws": 127
       },
       {
         "label": "a selects Nest of Swarm",
-        "digest": "0c2f630b71953472",
+        "digest": "cf8bdcceeed92f09",
         "ids": 129,
         "draws": 127
       },
       {
         "label": "b selects Field of Imagination",
-        "digest": "7f6f537b11a12da0",
-        "ids": 130,
-        "draws": 127
-      },
-      {
-        "label": "a: replenish to draw",
-        "digest": "b81440f152d82ad7",
-        "ids": 130,
-        "draws": 127
-      },
-      {
-        "label": "a: draw to play1",
-        "digest": "8c8c72e2aa1ff89a",
+        "digest": "2007580630a41fef",
         "ids": 130,
         "draws": 127
       },
       {
         "label": "arrange cards",
-        "digest": "a33138bedd331680",
+        "digest": "5c5e40bca1ef26c3",
         "ids": 130,
         "draws": 127
       },
       {
         "label": "a plays a landscape",
-        "digest": "4295f35ef11f5e38",
+        "digest": "44ca43d3000a85ea",
         "ids": 130,
         "draws": 127
       },
       {
         "label": "a plays Shroon",
-        "digest": "2b1216405ee6972f",
+        "digest": "cb02c5384d102e23",
         "ids": 131,
         "draws": 127
       },
       {
         "label": "b casts Spike at a",
-        "digest": "e2f72f4c7320b0c3",
+        "digest": "3d30e36355b743f2",
         "ids": 132,
         "draws": 127
       },
       {
         "label": "a casts Grow",
-        "digest": "74b5b5d1c6db640e",
+        "digest": "9382e85270930c25",
         "ids": 133,
         "draws": 127
       },
       {
         "label": "both pass; stack resolves (Power Summon)",
-        "digest": "11eb9b23d370b16c",
+        "digest": "f16fd9b919611b2c",
         "ids": 134,
         "draws": 127
       },
       {
         "label": "a uses Nest of Swarm",
-        "digest": "1d2cfecae277e7f0",
+        "digest": "616b1591c56500fe",
         "ids": 136,
         "draws": 127
       },
       {
         "label": "b uses Field of Imagination",
-        "digest": "53aa0516913a9569",
+        "digest": "5b89b10f0f2f1676",
         "ids": 136,
         "draws": 189
       },
       {
         "label": "arrange a cancel for b",
-        "digest": "53aa0516913a9569",
+        "digest": "5b89b10f0f2f1676",
         "ids": 136,
         "draws": 189
       },
       {
         "label": "a plays Wasp",
-        "digest": "530d7a193187b819",
+        "digest": "0038686d1d45b60a",
         "ids": 137,
         "draws": 189
       },
       {
         "label": "b casts Cancel",
-        "digest": "92a16037db7f6f4b",
+        "digest": "b71bed5c01a806d3",
         "ids": 138,
         "draws": 189
       },
       {
         "label": "a casts Ignite at b",
-        "digest": "d2e5143e4a7c07b7",
+        "digest": "d4c621579e354478",
         "ids": 139,
         "draws": 189
       },
       {
         "label": "both pass; stack resolves (Storm Flyer)",
-        "digest": "acf2ab57c9910ddb",
+        "digest": "de9e0f65cb313df3",
         "ids": 140,
         "draws": 189
       },
       {
         "label": "a evolves a landscape for 2 WP",
-        "digest": "ed92e5f8b21388a8",
+        "digest": "f53ee693a6dc77cf",
         "ids": 141,
         "draws": 189
       },
       {
         "label": "a selects Cavern of the See",
-        "digest": "e8516776e6968439",
+        "digest": "aea43eec830e8a42",
         "ids": 142,
         "draws": 189
       },
       {
-        "label": "a uses Cavern of the See on b's hand",
-        "digest": "423352b89ed45b61",
+        "label": "a uses Cavern of the See",
+        "digest": "ca306a2670194eb5",
+        "ids": 142,
+        "draws": 189
+      },
+      {
+        "label": "a chooses a card of b's hand",
+        "digest": "330906e96ec6166f",
         "ids": 142,
         "draws": 246
       },
       {
         "label": "a: play1 to combat",
-        "digest": "91e59a9ac9495cca",
+        "digest": "a261c53592c2c980",
         "ids": 142,
         "draws": 246
       },
       {
         "label": "a: combat none to pre",
-        "digest": "641b638b416b2fd7",
+        "digest": "de71c9eae7ff9e35",
         "ids": 142,
         "draws": 246
       },
       {
         "label": "a: pre to attackers",
-        "digest": "044170c82ce62ac8",
+        "digest": "8a3c1a900107dd7e",
         "ids": 142,
         "draws": 246
       },
       {
         "label": "a attacks with the Storm Flyer token",
-        "digest": "d91b4531848a238c",
+        "digest": "1ff2d917b9fd1ab2",
         "ids": 142,
         "draws": 246
       },
       {
         "label": "a: attackers to pre-damage",
-        "digest": "f3c18937f48b87f3",
+        "digest": "4f0d349d7dd5fa19",
         "ids": 142,
         "draws": 246
       },
       {
         "label": "a: damage choice pending",
-        "digest": "6582a9bceab018fc",
+        "digest": "e3b125c93fcfa112",
         "ids": 142,
         "draws": 246
       },
       {
         "label": "a chooses additive damage",
-        "digest": "6620b7010d8314a9",
+        "digest": "ec2a1b5bea2c4197",
         "ids": 142,
         "draws": 246
       },
       {
         "label": "a: play2 to end",
-        "digest": "58a8dd69694448f2",
+        "digest": "3a0fe9bb5d1d2c50",
         "ids": 142,
         "draws": 246
       },
       {
         "label": "a ends the turn",
-        "digest": "c957e747aa00c413",
+        "digest": "ced139208eab03c8",
         "ids": 142,
         "draws": 246
       },
       {
         "label": "b: replenish to draw",
-        "digest": "05029ae9c58c1dc7",
+        "digest": "05803b66a68fb9ab",
         "ids": 142,
         "draws": 246
       },
       {
         "label": "b: draw to play1",
-        "digest": "f5ad0a17a3b44bf0",
+        "digest": "ac201314171b3fa8",
         "ids": 142,
         "draws": 246
       },
       {
         "label": "arrange a landscape for b",
-        "digest": "f5ad0a17a3b44bf0",
+        "digest": "ac201314171b3fa8",
         "ids": 142,
         "draws": 246
       },
       {
         "label": "b plays a landscape",
-        "digest": "c223239e15b4e3b7",
+        "digest": "a19663c914d44e9e",
         "ids": 142,
         "draws": 246
       }

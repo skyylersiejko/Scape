@@ -71,7 +71,7 @@ describe('attachResilience', () => {
     const onlyTurns = attachResilience(other, { abandon: false, visibility: null, clockChanges: null, logger: quietLog() });
     expect(onlyTurns.abandon).toBeNull();
     expect(onlyTurns.view().abandon).toBe(NO_ABANDON);
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(L.turnShownMs);
     expect(other.calls.map((c) => c.action.t)).toEqual(['claimTimeout']);
     onlyTurns.dispose();
   });

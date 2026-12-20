@@ -37,7 +37,7 @@ export function everyAction(s: GameState, uid: Uid): GameAction[] {
   const targets = ['opponent', s.player1, s.player2, ...ids, ...s.stack.map(e => e.id)];
   const aimed = <A extends GameAction>(a: A): GameAction[] => [a, ...targets.map(target => ({ ...a, target }))];
   const out: GameAction[] = [
-    { t: 'passPriority' }, { t: 'finishBlocks' }, { t: 'advancePhase' }, { t: 'endTurn' }, { t: 'sacrificeAncient' },
+    { t: 'passPriority' }, { t: 'finishBlocks' }, { t: 'advancePhase' }, { t: 'endTurn' },
     { t: 'ritualDraw' }, { t: 'cancelRitualTarget' }, { t: 'lastBreath' }, { t: 'concede' }, { t: 'claimTimeout' }, { t: 'claimAbandon' },
     { t: 'chooseDamageMode', mode: 'additive' }, { t: 'chooseDamageMode', mode: 'multiplicative' },
     ...aimed({ t: 'useAncient' }),
@@ -47,14 +47,19 @@ export function everyAction(s: GameState, uid: Uid): GameAction[] {
   for (const cardId of ids) {
     out.push(
       { t: 'playCard', cardId }, { t: 'discard', cardId }, { t: 'sacrificeLandscape', cardId }, { t: 'ritualAdd', cardId }, { t: 'ritualRemove', cardId },
+      { t: 'recycle', cardId }, { t: 'exileCancel', cardId },
       { t: 'declareAttackers', cardIds: [cardId], on: true }, { t: 'declareAttackers', cardIds: [cardId], on: false },
     );
     for (let wp = 0; wp <= 13; wp++) out.push({ t: 'evolve', wp, landscapeId: cardId });
   }
   for (const card of me.hand) {
-    out.push(...aimed({ t: 'playCard', cardId: card.id }), { t: 'playCard', cardId: card.id, pay: { k: 'extraLandscape' } });
+    out.push(
+      ...aimed({ t: 'playCard', cardId: card.id }),
+      { t: 'playCard', cardId: card.id, pay: { k: 'extraLandscape' } }, { t: 'playCard', cardId: card.id, pay: { k: 'sacrificeLandscape' } },
+    );
     for (const cardId of mine) if (cardId !== card.id) out.push({ t: 'playCard', cardId: card.id, pay: { k: 'discard', cardId } });
   }
+  for (const set of subsets(me.hand.map(c => c.id), 3)) if (set.length === 3) out.push({ t: 'discardThree', cardIds: [set[0], set[1], set[2]] });
   for (const a of mine) {
     for (const b of mine) if (a !== b) out.push({ t: 'nourish', beingId: a, yardLandscapeId: b });
     for (const b of theirs) out.push({ t: 'declareBlockers', pairs: [[a, b]] });
@@ -78,14 +83,14 @@ export function everyAction(s: GameState, uid: Uid): GameAction[] {
  * when its own actions give every one of them. The differences they leave out, and nothing
  * else, are the ones legal.ts documents: the opponent's uid is 'opponent'; copies of a card
  * in the same condition are interchangeable in what an action costs; and the two choices of
- * a study (its target, the cards it costs) and of a nourish (the being, the landscape) don't
- * depend on each other.
+ * a study (its target, the cards it costs) and of a nourish (the being, the landscape), and the
+ * three cards discarded for one, don't depend on each other.
  */
 export function meanings(a: GameAction, s: GameState, uid: Uid): string[] {
   const me = getPlayerState(s, uid);
   const like = (id: string) => {
     const c = cardsOf(me).find(x => x.id === id)!;
-    return [c.defId, c.exhausted, c.counters, c.summonedThisTurn === true].join('/');
+    return [c.defId, c.exhausted, c.counters].join('/');
   };
   const likes = (ids: readonly string[]) => ids.map(like).sort().join(', ');
   /** A target in one spelling. */
@@ -107,6 +112,8 @@ export function meanings(a: GameAction, s: GameState, uid: Uid): string[] {
       return [`nourish with ${a.beingId}`, `nourish ${a.yardLandscapeId}`];
     case 'sacAncientAndLandscapes':
       return [`sacAncientAndLandscapes ${likes(a.landscapeIds)}`];
+    case 'discardThree':
+      return a.cardIds.map(id => `discardThree with ${id}`);
     default:
       return [encodeAction(a)];
   }

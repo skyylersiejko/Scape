@@ -1,13 +1,7 @@
-// What a player gives up: their Ancient, a landscape for 1 WP, or both kinds together for cards.
-import { getPlayerState, sacAncientAndLandscapes, sacrificeAncient, sacrificeLandscape } from '../engine';
+// What a player gives up: a landscape for 1 WP, or their Ancient and two landscapes for cards.
+import { getPlayerState, sacAncientAndLandscapes, sacrificeLandscape } from '../engine';
 import { mainActionError } from './abilities';
 import { illegal, type ActionHandler, type HandlerTable } from './types';
-
-/** At any time, without priority. */
-const sacrificeAncientHandler: ActionHandler<'sacrificeAncient'> = (state, actor) => {
-  const next = sacrificeAncient(state, actor);
-  return next === state ? illegal('you have no Ancient') : next;
-};
 
 /** At any time, without priority. */
 const sacrificeLandscapeHandler: ActionHandler<'sacrificeLandscape'> = (state, actor, { cardId }) => {
@@ -26,7 +20,6 @@ const sacAncientAndLandscapesHandler: ActionHandler<'sacAncientAndLandscapes'> =
 };
 
 export const sacrificeHandlers: HandlerTable = {
-  sacrificeAncient: sacrificeAncientHandler,
   sacrificeLandscape: sacrificeLandscapeHandler,
   sacAncientAndLandscapes: sacAncientAndLandscapesHandler,
 };

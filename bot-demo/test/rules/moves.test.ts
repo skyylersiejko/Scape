@@ -45,9 +45,11 @@ describe.skipIf(!DB_EMU)('matches/{mid}/head + actions/{key}', () => {
   /** The contract's own move builder on the stored head (what match-core sends). */
   const step = async (m: string, seq: number, by: string, toAct: string, t: ActionType = 'passPriority') => {
     const before = await s.get(`matches/${m}`);
-    return moveUpdate({ mid: m, seq, by, t, a: payload(t), h: dig(`s${seq}`), toAct }, TS, before);
+    return moveUpdate({ mid: m, seq, by, a: payload(t), h: dig(`s${seq}`), toAct }, TS, before);
   };
   const head = (m: string) => s.get(`matches/${m}/head`);
+  /** The start marker's place in the log, which no action takes: the contract's actionKey refuses it. */
+  const ZERO = 's000000';
 
   describe('start marker (head seq 0)', () => {
     it('allowed: either player, once both picks exist, through the contract startUpdate', async () => {
@@ -80,10 +82,10 @@ describe.skipIf(!DB_EMU)('matches/{mid}/head + actions/{key}', () => {
       expect(await head(g.m)).toBeNull();
     });
 
-    it('denied: an action logged with the start marker (n 0 at s000000)', async () => {
+    it('denied: an action logged with the start marker (at seq 0)', async () => {
       const { a, m } = await match('picked');
-      const zero = { n: 0, by: a, t: 'passPriority', a: payload('passPriority'), at: TS, h: dig('start') };
-      await assertFails(upd(s.as(a), { ...startUpdate(m, a, a, dig('start'), TS), [`matches/${m}/actions/s000000`]: zero }));
+      const zero = { by: 'a', a: payload('passPriority'), at: TS, h: dig('start') };
+      await assertFails(upd(s.as(a), { ...startUpdate(m, a, a, dig('start'), TS), [`matches/${m}/actions/${ZERO}`]: zero }));
       expect(await head(m)).toBeNull();
       expect(await s.get(`matches/${m}/actions`)).toBeNull();
       await assertSucceeds(upd(s.as(a), startUpdate(m, a, a, dig('start'), TS)));
@@ -131,10 +133,9 @@ describe.skipIf(!DB_EMU)('matches/{mid}/head + actions/{key}', () => {
       await assertSucceeds(upd(s.as(a), await step(m, 4, a, b, 'advancePhase')));
       const h = await head(m);
       expect(h).toMatchObject({ seq: 4, by: a, toAct: b, h: dig('s4') });
-      const act = await s.get(`matches/${m}/actions/${key(4)}`);
-      expect(act).toMatchObject({ n: 4, by: a, t: 'advancePhase', a: payload('advancePhase'), h: dig('s4') });
-      expect(act.at).toBe(h.at); // one update, one server time
-      expect(Object.keys(await s.get(`matches/${m}/actions`))).toEqual([key(1), key(2), key(3), key(4)]);
+      const log = await s.get(`matches/${m}/actions`);
+      expect(log[key(4)]).toEqual({ by: 'a', a: payload('advancePhase'), at: h.at, h: dig('s4') }); // one update, one server time
+      expect(Object.entries<{ by: string }>(log).map(([k, e]) => [k, e.by])).toEqual([[key(1), 'a'], [key(2), 'b'], [key(3), 'a'], [key(4), 'a']]);
     });
 
     it('allowed: an action with a real payload (playCard with target and Wasp payment)', async () => {
@@ -146,9 +147,18 @@ describe.skipIf(!DB_EMU)('matches/{mid}/head + actions/{key}', () => {
     it('denied: the waiting player moves, or an outsider, or unauthenticated', async () => {
       const { a, b, c, m } = await match('started');
       await assertFails(upd(s.as(b), await step(m, 1, b, a)));
-      await assertFails(upd(s.as(c), move(m, 1, c, a)));
+      for (const seat of ['a', 'b']) await assertFails(upd(s.as(c), move(m, 1, c, a, { seat })));
       await assertFails(upd(s.anon(), await step(m, 1, a, b)));
       expect((await head(m)).seq).toBe(0);
+    });
+
+    it("denied: a move under the other player's seat, under a uid, or under no seat there is", async () => {
+      const { a, b, m } = await match('started');
+      const wrong = (mine: string, other: string, uid: string) => [other, uid, mine.toUpperCase(), '', 'c', 1, true, null];
+      for (const seat of wrong('a', 'b', a)) await assertFails(upd(s.as(a), move(m, 1, a, b, { seat })));
+      await assertSucceeds(upd(s.as(a), move(m, 1, a, b, { seat: 'a' })));
+      for (const seat of wrong('b', 'a', b)) await assertFails(upd(s.as(b), move(m, 2, b, a, { seat })));
+      await assertSucceeds(upd(s.as(b), move(m, 2, b, a, { seat: 'b' })));
     });
 
     it('denied: head without its action, action without head, either alone', async () => {
@@ -162,22 +172,24 @@ describe.skipIf(!DB_EMU)('matches/{mid}/head + actions/{key}', () => {
     it('denied: skipping a seq, repeating a seq, a non-integer or negative seq', async () => {
       const { a, b, m } = await match('started');
       await assertFails(upd(s.as(a), move(m, 2, a, b)));
-      await assertFails(upd(s.as(a), move(m, 0, a, b, { key: key(1), n: 0 })));
+      for (const k of [ZERO, key(1)]) await assertFails(upd(s.as(a), move(m, 0, a, b, { key: k })));
+      for (const k of [ZERO, key(1)]) await assertFails(upd(s.as(a), move(m, -1, a, b, { key: k })));
       await assertSucceeds(upd(s.as(a), await step(m, 1, a, a)));
-      await assertFails(upd(s.as(a), move(m, 1, a, b, { key: key(2), n: 1 })));
-      await assertFails(upd(s.as(a), move(m, 1.5, a, b, { key: key(2), n: 1.5 })));
+      for (const k of [key(1), key(2)]) await assertFails(upd(s.as(a), move(m, 1, a, b, { key: k })));
+      for (const k of [key(1), key(2)]) await assertFails(upd(s.as(a), move(m, 1.5, a, b, { key: k })));
+      expect(Object.keys(await s.get(`matches/${m}/actions`))).toEqual([key(1)]);
     });
 
-    it('denied: the key does not match n (another padded key, an integer key, an unpadded key)', async () => {
+    it("denied: the key does not match the head's seq (another padded key, the start marker's, an integer key, an unpadded key)", async () => {
       const { a, b, m } = await match('started');
-      for (const k of [key(2), '1', 's1', 's0000001', 'S000001']) {
+      for (const k of [key(2), ZERO, '1', 's1', 's0000001', 'S000001']) {
         await assertFails(upd(s.as(a), move(m, 1, a, b, { key: k })));
       }
-      await assertFails(upd(s.as(a), move(m, 1, a, b, { n: 2 })));
-      // A copy of the move at a future key in the same update would plant (and block) that slot.
-      const planted = { n: 1, by: a, t: 'passPriority', a: payload('passPriority'), at: TS, h: dig('s1') };
-      await assertFails(upd(s.as(a), { ...move(m, 1, a, b), [`matches/${m}/actions/${key(5)}`]: planted }));
-      await assertFails(upd(s.as(a), { ...move(m, 1, a, b), [`matches/${m}/actions/${key(5)}`]: { ...planted, n: 5 } }));
+      // A copy of the move at another key in the same update would plant (and block) that slot.
+      const planted = { by: 'a', a: payload('passPriority'), at: TS, h: dig('s1') };
+      for (const k of [ZERO, key(2), key(5)]) {
+        await assertFails(upd(s.as(a), { ...move(m, 1, a, b), [`matches/${m}/actions/${k}`]: planted }));
+      }
       expect(await s.get(`matches/${m}/actions`)).toBeNull();
       await assertSucceeds(upd(s.as(a), move(m, 1, a, b)));
     });
@@ -200,14 +212,14 @@ describe.skipIf(!DB_EMU)('matches/{mid}/head + actions/{key}', () => {
 
     it('denied: an unknown action type, a payload that is empty, too long or of another type', async () => {
       const { a, b, m } = await match('started');
-      for (const t of ['timeout', 'hack', '', 'passpriority']) {
-        await assertFails(upd(s.as(a), move(m, 1, a, b, { t, a: `{"t":"${t}"}` })));
+      // sacrificeAncient was a move of version 2.
+      for (const t of ['timeout', 'hack', '', 'passpriority', 'endTurnX', 'XendTurn', 'endTur', 'sacrificeAncient']) {
+        await assertFails(upd(s.as(a), move(m, 1, a, b, { t })));
       }
-      await assertFails(upd(s.as(a), move(m, 1, a, b, { a: '' })));
+      for (const text of ['', '{}', 'passPriority', '{"t":"passPriority', '{"t": "passPriority"}', "{'t':'passPriority'}", '{"x":1,"t":"passPriority"}', ' {"t":"passPriority"}', '[{"t":"passPriority"}]']) {
+        await assertFails(upd(s.as(a), move(m, 1, a, b, { a: text })));
+      }
       await assertFails(upd(s.as(a), move(m, 1, a, b, { a: `{"t":"passPriority","x":"${'y'.repeat(L.actionMaxLen)}"}` })));
-      await assertFails(upd(s.as(a), move(m, 1, a, b, { t: 'passPriority', a: payload('endTurn') })));
-      await assertFails(upd(s.as(a), move(m, 1, a, b, { t: 'endTurn', a: '{"t":"endTurnX"}' })));
-      await assertFails(upd(s.as(a), move(m, 1, a, b, { a: ' {"t":"passPriority"}' })));
       // At the length cap exactly: allowed.
       const pad = L.actionMaxLen - '{"t":"passPriority","x":""}'.length;
       await assertSucceeds(upd(s.as(a), move(m, 1, a, b, { a: `{"t":"passPriority","x":"${'y'.repeat(pad)}"}` })));
@@ -218,9 +230,10 @@ describe.skipIf(!DB_EMU)('matches/{mid}/head + actions/{key}', () => {
       const u = move(m, 1, a, b);
       const actPath = `matches/${m}/actions/${key(1)}`;
       const headPath = `matches/${m}/head`;
-      await assertFails(upd(s.as(a), { ...u, [actPath]: { ...(u[actPath] as object), x: 1 } }));
+      // n and t stood in an entry of version 2.
+      for (const extra of [{ x: 1 }, { n: 1 }, { t: 'passPriority' }]) await assertFails(upd(s.as(a), { ...u, [actPath]: { ...(u[actPath] as object), ...extra } }));
       await assertFails(upd(s.as(a), { ...u, [headPath]: { ...(u[headPath] as object), x: 1 } }));
-      for (const f of ['n', 'by', 't', 'a', 'at', 'h']) {
+      for (const f of ['by', 'a', 'at', 'h']) {
         const act = { ...(u[actPath] as Record<string, unknown>) };
         delete act[f];
         await assertFails(upd(s.as(a), { ...u, [actPath]: act }));
@@ -230,8 +243,8 @@ describe.skipIf(!DB_EMU)('matches/{mid}/head + actions/{key}', () => {
     it('denied: rewriting or deleting a logged action, deleting or partly editing the head', async () => {
       const { a, b, m } = await match('started');
       await assertSucceeds(upd(s.as(a), await step(m, 1, a, b)));
-      await assertFails(s.as(a).ref(`matches/${m}/actions/${key(1)}`).set({ n: 1, by: a, t: 'endTurn', a: payload('endTurn'), at: TS, h: dig('s1') }));
-      await assertFails(s.as(a).ref(`matches/${m}/actions/${key(1)}/t`).set('endTurn'));
+      await assertFails(s.as(a).ref(`matches/${m}/actions/${key(1)}`).set({ by: 'a', a: payload('endTurn'), at: TS, h: dig('s1') }));
+      await assertFails(s.as(a).ref(`matches/${m}/actions/${key(1)}/a`).set(payload('endTurn')));
       await assertFails(s.as(a).ref(`matches/${m}/actions/${key(1)}`).remove());
       await assertFails(s.as(b).ref(`matches/${m}/head`).remove());
       await assertFails(s.as(b).ref(`matches/${m}/head/toAct`).set(b));
@@ -259,7 +272,7 @@ describe.skipIf(!DB_EMU)('matches/{mid}/head + actions/{key}', () => {
       const at = Date.now();
       await s.patch({
         [`matches/${m}/head`]: { seq: L.maxSeq - 1, by: b, at, toAct: a, h: 'hx', na: 10, nb: 10, ws: at },
-        [`matches/${m}/actions/${key(L.maxSeq - 1)}`]: { n: L.maxSeq - 1, by: b, t: 'endTurn', a: payload('endTurn'), at, h: 'hx' },
+        [`matches/${m}/actions/${key(L.maxSeq - 1)}`]: { by: 'b', a: payload('endTurn'), at, h: 'hx' },
       });
       await assertSucceeds(upd(s.as(a), await step(m, L.maxSeq, a, b)));
       await assertFails(upd(s.as(b), await step(m, L.maxSeq + 1, b, a)));

@@ -25,6 +25,7 @@ import { getPending } from '../../src/game/pending';
 import { prepareMove, stateDigest, toActOf } from '../../src/match/online/moves';
 import { replay } from '../../src/match/online/replay';
 import type { MatchHead, MoveWrite, ResultClaim } from '../../src/net/contract';
+import { seatOf } from '../lib/log';
 import { P1, P2, T0, card, cid, deepFreeze, local, online, other, patchPlayer, turnState } from './fixtures';
 
 const MODES = [['online', online], ['local', local]] as const;
@@ -57,7 +58,7 @@ function inBothSeats(scenario: (me: string) => GameState): { seatA: Outcome; sea
 const id = (uid: string, n: number) => `c${(uid === P1 ? 1 : 2) * 100 + n}`;
 
 const landscapes = (uid: string, count: number): CardInstance[] =>
-  Array.from({ length: count }, (_, i) => card(id(uid, 60 + i), 'landscape', uid));
+  Array.from({ length: count }, (_, i) => card(id(uid, 60 + i), 'landscape'));
 
 const landsOf = (s: GameState, uid: string) =>
   getPlayerState(s, uid).battlefield.filter(c => c.defId === 'landscape').length;
@@ -68,7 +69,7 @@ const withImagination = (s: GameState, uid: string, uses: number): GameState =>
 /** `me`'s play1 with 3 WP, nine landscapes and Grow in hand; the fixture deck's top card is a landscape. */
 function growPosition(me: string): GameState {
   return patchPlayer(turnState(me), me, {
-    willPower: 3, battlefield: landscapes(me, 9), hand: [card(id(me, 50), 'grow', me)],
+    willPower: 3, battlefield: landscapes(me, 9), hand: [card(id(me, 50), 'grow')],
   });
 }
 
@@ -81,16 +82,16 @@ function growOnStack(me: string, ctx: ApplyCtx): GameState {
 
 /** `me` at `wp` WP with nine landscapes, three Insects and Grow in the yard studies it: three power, and 2 × 3 WP of damage. */
 function studyGrow(me: string, wp: number, ctx: ApplyCtx): GameState {
-  const insects = [80, 81, 82].map(n => card(id(me, n), 'insect', me));
+  const insects = [80, 81, 82].map(n => card(id(me, n), 'insect'));
   const s = patchPlayer(turnState(me), me, {
-    willPower: wp, battlefield: [...landscapes(me, 9), ...insects], yard: [card(id(me, 51), 'grow', me)],
+    willPower: wp, battlefield: [...landscapes(me, 9), ...insects], yard: [card(id(me, 51), 'grow')],
   });
   return step(s, me, { t: 'study', yardSpellId: id(me, 51), sacrificeIds: insects.map(c => c.id) }, ctx).state;
 }
 
 /** `me` at `wp` WP after four Field of Imagination uses casts Ignite (1 WP; by default its last); the opponent passes. */
 function imaginationPosition(me: string, ctx: ApplyCtx, wp = 1): GameState {
-  let s = patchPlayer(turnState(me), me, { willPower: wp, ancient: card(id(me, 30), 'field_of_imagination', me) });
+  let s = patchPlayer(turnState(me), me, { willPower: wp, ancient: card(id(me, 30), 'field_of_imagination') });
   s = withImagination(s, me, 4);
   s = step(s, me, { t: 'playCard', cardId: cid(me, 'ign1'), target: 'opponent' }, ctx).state;
   expect([s.winner, getPlayerState(s, me).willPower]).toEqual([undefined, wp - 1]);
@@ -101,13 +102,25 @@ function imaginationPosition(me: string, ctx: ApplyCtx, wp = 1): GameState {
 function bothGrow(me: string, ctx: ApplyCtx): GameState {
   let s = turnState(me);
   for (const uid of [me, other(me)]) {
-    s = patchPlayer(s, uid, { battlefield: landscapes(uid, 9), hand: [card(id(uid, 50), 'grow', uid)] });
+    s = patchPlayer(s, uid, { battlefield: landscapes(uid, 9), hand: [card(id(uid, 50), 'grow')] });
   }
   s = step(s, me, { t: 'playCard', cardId: id(me, 50) }, ctx).state;
   s = step(s, other(me), { t: 'playCard', cardId: id(other(me), 50) }, ctx).state;
   s = step(s, me, { t: 'passPriority' }, ctx).state;
   return step(s, other(me), { t: 'passPriority' }, ctx).state;
 }
+
+describe.each(MODES)('%s: ten landscapes', (_mode, ctx) => {
+  it('those in the ritual zone count: the tenth one wins as it comes into play, wherever the others lie', () => {
+    for (const me of [P1, P2]) {
+      const [parked, ...lying] = landscapes(me, 9);
+      const s = patchPlayer(turnState(me), me, { battlefield: lying, ritualZone: [parked] });
+      const { state, events } = step(s, me, { t: 'playCard', cardId: cid(me, 'land') }, ctx());
+      expect([state.winner, state.endReason]).toEqual([me, 'landscapes']);
+      expect(events.filter(e => e.k === 'gameOver')).toEqual([{ k: 'gameOver', winner: me, why: 'landscapes' }]);
+    }
+  });
+});
 
 describe.each(MODES)('C3, %s: a completed win beats being at 0 WP, in either seat', (_mode, ctx) => {
   it('Grow cast with the last 3 WP lands the tenth landscape: the caster wins by landscapes', () => {
@@ -201,7 +214,7 @@ describe.each(MODES)('C3, %s: a completed win keeps the reason that decided it',
     const play = (me: string) => {
       let s = patchPlayer(turnState(me), me, {
         willPower: 4, battlefield: landscapes(me, 9),
-        hand: [card(id(me, 50), 'grow', me), card(cid(me, 'ign1'), 'ignite', me)],
+        hand: [card(id(me, 50), 'grow'), card(cid(me, 'ign1'), 'ignite')],
       });
       s = patchPlayer(s, other(me), { willPower: 2 });
       s = step(s, me, { t: 'playCard', cardId: cid(me, 'ign1'), target: 'opponent' }, ctx()).state;
@@ -223,7 +236,7 @@ describe.each(MODES)('C3, %s: a completed win keeps the reason that decided it',
 
   it('the fifth Field of Imagination use wins by imagination, also while the opponent sits at 0 WP over the Ignite it paid for', () => {
     const play = (me: string) => {
-      let s = patchPlayer(turnState(other(me)), me, { ancient: card(id(me, 30), 'field_of_imagination', me) });
+      let s = patchPlayer(turnState(other(me)), me, { ancient: card(id(me, 30), 'field_of_imagination') });
       s = patchPlayer(withImagination(s, me, 4), other(me), { willPower: 1 });
       s = step(s, other(me), { t: 'playCard', cardId: cid(other(me), 'ign1'), target: 'opponent' }, ctx()).state;
       expect([s.priorityPlayer, getPlayerState(s, other(me)).willPower, s.stack.length]).toEqual([me, 0, 1]);
@@ -253,7 +266,7 @@ const CASES: Array<[string, string]> = [P1, P2].flatMap(uid => [[uid, uid], [uid
 function midStackStart(me: string, turn: string): GameState {
   const s = turnState(turn);
   return patchPlayer(s, me, {
-    willPower: 6, battlefield: landscapes(me, 9), hand: [...getPlayerState(s, me).hand, card(id(me, 50), 'grow', me)],
+    willPower: 6, battlefield: landscapes(me, 9), hand: [...getPlayerState(s, me).hand, card(id(me, 50), 'grow')],
   });
 }
 
@@ -305,8 +318,8 @@ describe.each(MODES)('C3, %s: a win completed in the middle of a resolution stop
     }
     // No history clear and no priority reset: the pass window holds both passes.
     expect([state.stackHistoryPlays, state.stackWarPlayer]).toEqual([s.stackHistoryPlays, me]);
-    expect([state.priorityPlayer, state.stackPassedOnce, state.stackPassPriority])
-      .toEqual([turn, true, { stackOrder: s.stackPassPriority?.stackOrder, passOrder: { [opp]: 1, [me]: 2 } }]);
+    expect([state.priorityPlayer, state.stackPassPriority])
+      .toEqual([turn, { stackOrder: s.stackPassPriority?.stackOrder, passOrder: { [opp]: 1, [me]: 2 } }]);
     expect([toActOf(state), getPending(state)]).toEqual(['', null]);
   });
 });
@@ -327,7 +340,7 @@ describe('C3 online: a win completed in the middle of a resolution', () => {
     expect(writes.map(w => w.claim)).toEqual([...Array(moves.length - 1).fill(undefined), { w: me, why: 'game' }]);
     expect(writes[writes.length - 1].toAct).toBe('');
 
-    const log = writes.map((w, i): [number, unknown] => [w.seq, { n: w.seq, by: w.by, t: w.t, a: w.a, at: T0 + i + 1, h: w.h }]);
+    const log = writes.map((w, i): [number, unknown] => [w.seq, { by: seatOf(P1, w.by), a: w.a, at: T0 + i + 1, h: w.h }]);
     const tip = writes[writes.length - 1];
     const head: MatchHead = { seq: tip.seq, by: tip.by, at: T0 + tip.seq, toAct: tip.toAct, h: tip.h, na: 0, nb: 0, ws: T0 };
     const claim: ResultClaim = { w: me, why: 'game', by: tip.by, at: T0 + tip.seq, seq: tip.seq, h: tip.h };

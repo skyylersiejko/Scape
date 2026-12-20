@@ -122,10 +122,7 @@ describe('mobile (E12): the screens without a server', () => {
         await tap(page, '#card-sheet .card-sheet-item[data-item="details"]');
         await page.waitForSelector('.card-sheet-desc');
         await look(page, 'board-sheet-details', device);
-        await tap(page, '#card-sheet .card-sheet-item[data-item="sacrifice-ancient"]');
-        await page.waitForSelector('#game-question');
-        await look(page, 'board-question', device);
-        await tap(page, '#btn-question-cancel');
+        await tap(page, '#btn-sheet-close');
         await tap(page, '#btn-settings');
         await page.waitForSelector('#settings-overlay');
         await look(page, 'board-settings', device);
@@ -146,6 +143,7 @@ describe('mobile (E12): the screens without a server', () => {
         await hold(context, page, '.player-area .ancient-col .card');
         await tap(page, '#card-sheet .card-sheet-item[data-item="use-ancient"]');
         await page.waitForSelector('#game-question');
+        await look(page, 'board-question', device);
         await tap(page, '#btn-question-confirm');
         await page.waitForSelector('#cavern-overlay');
         await look(page, 'board-cavern', device);
@@ -218,10 +216,10 @@ describe('mobile (E12): the screens without a server', () => {
       expect(await harnessCall<number>(page, 'wp')).toBe(wp + 1);
       expect(await page.locator('#card-sheet').count()).toBe(0);
 
-      expect((await harnessCall<{ exhausted: boolean }>(page, 'ancient')).exhausted).toBe(false);
+      expect(await harnessCall<string | null>(page, 'ancient')).toBe('nest_of_swarm');
       await hold(context, page, '.player-area .ancient-col .card');
       await tap(page, '#card-sheet .card-sheet-item[data-item="use-ancient"]');
-      expect((await harnessCall<{ exhausted: boolean }>(page, 'ancient')).exhausted).toBe(true);
+      expect(await harnessCall<string | null>(page, 'ancient'), 'used, so it is gone').toBeNull();
       // A tap on a landscape (no tap action of its own) opens its sheet too; a hand card plays.
       await tap(page, '#my-landscapes .card');
       await page.waitForSelector('#card-sheet');

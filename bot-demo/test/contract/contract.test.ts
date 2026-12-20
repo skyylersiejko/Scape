@@ -108,7 +108,7 @@ describe('limits', () => {
     expect(cfg.timers.pregame).toBe(l.ancientMs);
   });
 
-  it('uses the approved defaults, and protocol version 2', () => {
+  it('uses the approved defaults, and protocol version 3', () => {
     expect(LIMITS.turnShownMs).toBe(30_000);
     expect(LIMITS.earlyMs).toBe(10_000);
     expect(LIMITS.afkLimit).toBe(3);
@@ -117,7 +117,7 @@ describe('limits', () => {
     expect(LIMITS.disputeWindowMs).toBe(180_000);
     expect(LIMITS.windowMs).toBe(180_000);
     expect(LIMITS.maxActsPerPlayer).toBe(1_499);
-    expect(PROTOCOL_VERSION).toBe(2);
+    expect(PROTOCOL_VERSION).toBe(3);
   });
 
   it('in production, a staller cannot run a match into a stale void, and an offline opponent could have been abandoned first', () => {
@@ -131,9 +131,7 @@ describe('limits', () => {
   it('builds one online GameState.cfg', () => {
     expect(onlineGameConfig()).toEqual({
       afkLimit: 3,
-      strictWasp: true,
-      timers: { priority: 30_000, blocks: 30_000, early: 10_000, pregame: 60_000 },
-      abandonMs: 90_000,
+      timers: { priority: 30_000, blocks: 30_000, pregame: 60_000 },
       windowMs: 180_000,
       windowShownMs: 165_000,
     });
@@ -147,8 +145,8 @@ describe('vocabularies', () => {
     expect([...ANCIENT_IDS]).toEqual(ANCIENTS);
   });
 
-  it('ACTION_TYPES lists the 28 GameAction types in the order of types.ts', () => {
-    expect(new Set(ACTION_TYPES).size).toBe(28);
+  it('ACTION_TYPES lists the 30 GameAction types in the order of types.ts', () => {
+    expect(new Set(ACTION_TYPES).size).toBe(30);
     expect([...ACTION_TYPES].sort()).toEqual(Object.values(ACTION_FAMILIES).flat().slice().sort());
     const src = readFileSync(TYPES_TS, 'utf8');
     const union = src.slice(src.indexOf('export type GameAction ='), src.indexOf('export type ActionType'));
@@ -161,8 +159,10 @@ describe('vocabularies', () => {
       life: 'game',
       landscapes: 'game',
       imagination: 'game',
+      everyKind: 'game',
+      deck: 'game',
+      noLandscapes: 'game',
       finalBlow: 'game',
-      win: 'game',
       concede: 'concede',
       afk: 'afk',
       abandon: 'abandon',
@@ -179,7 +179,7 @@ describe('vocabularies', () => {
   });
 });
 
-describe('version 2 vocabularies', () => {
+describe('the vocabularies of claims, forfeits and free moves', () => {
   it('a missed Ancient pick is a forfeit, and a concede is final without one', () => {
     expect(CLAIM_WHYS).toEqual(['game', 'concede', 'afk', 'abandon', 'noreveal', 'noancient']);
     expect([...FORFEIT_WHYS].sort()).toEqual(['abandon', 'noancient', 'noreveal']);
@@ -336,7 +336,7 @@ describe('update builders', () => {
     const meta = { a: 'p1', b: 'p2' };
     /** The head after move 11: p1 has the turn since 1,000. */
     const head = { seq: 11, toAct: 'p1', na: 4, nb: 7, ws: 1_000 };
-    const move = { mid: MID, seq: 12, by: 'p1', t: 'passPriority', a: '{"t":"passPriority"}', h: 'd1', toAct: 'p1' } as const;
+    const move = { mid: MID, seq: 12, by: 'p1', a: '{"t":"passPriority"}', h: 'd1', toAct: 'p1' } as const;
     const counters = (over: Partial<MoveWrite>, before = head) => {
       const { na, nb, ws } = moveUpdate({ ...move, ...over }, TS, { meta, head: before })[headPath(MID)] as MatchHead;
       return { na, nb, ws };
@@ -345,7 +345,7 @@ describe('update builders', () => {
     it('count the mover, and keep the stored window exactly while the turn stays', () => {
       expect(counters({})).toEqual({ na: 5, nb: 7, ws: 1_000 });
       // p2 times p1 out, and p1 still has the turn: p2's move is counted, p1's window goes on.
-      expect(counters({ by: 'p2', t: 'claimTimeout' })).toEqual({ na: 4, nb: 8, ws: 1_000 });
+      expect(counters({ by: 'p2', a: '{"t":"claimTimeout"}' })).toEqual({ na: 4, nb: 8, ws: 1_000 });
       // The first move after the start marker.
       expect(counters({ seq: 1, by: 'p2', toAct: 'p2' }, { seq: 0, toAct: 'p2', na: 0, nb: 0, ws: 900 })).toEqual({ na: 0, nb: 1, ws: 900 });
     });
@@ -366,11 +366,14 @@ describe('update builders', () => {
 
   it('moveUpdate writes the action and head together, with one stamp', () => {
     const before = { meta: { a: 'p1', b: 'p2' }, head: { seq: 4, toAct: 'p1', na: 2, nb: 2, ws: 1_000 } };
-    const u = moveUpdate({ mid: MID, seq: 5, by: 'p1', t: 'passPriority', a: '{"t":"passPriority"}', h: 'd1', toAct: 'p2' }, TS, before);
+    const move = { mid: MID, seq: 5, a: '{"t":"passPriority"}', h: 'd1', toAct: 'p2' } as const;
+    const u = moveUpdate({ ...move, by: 'p1' }, TS, before);
     expect(u).toEqual({
-      [actionPath(MID, 5)]: { n: 5, by: 'p1', t: 'passPriority', a: '{"t":"passPriority"}', at: TS, h: 'd1' },
+      // The writer as a seat: the head names the player.
+      [actionPath(MID, 5)]: { by: 'a', a: '{"t":"passPriority"}', at: TS, h: 'd1' },
       [headPath(MID)]: { seq: 5, by: 'p1', at: TS, toAct: 'p2', h: 'd1', na: 3, nb: 2, ws: TS },
     });
+    expect(moveUpdate({ ...move, by: 'p2' }, TS, before)[actionPath(MID, 5)]).toMatchObject({ by: 'b' });
     expect(Object.keys(u)).toEqual([`matches/${MID}/actions/s000005`, `matches/${MID}/head`]);
     expect(hasUndefined(u)).toBe(false);
   });
@@ -378,7 +381,7 @@ describe('update builders', () => {
   it('moveUpdate carries the claim exactly when the move ends the game', () => {
     const before = { meta: { a: 'p1', b: 'p2' }, head: { seq: 8, toAct: 'p1', na: 4, nb: 4, ws: 1_000 } };
     const u = moveUpdate(
-      { mid: MID, seq: 9, by: 'p2', t: 'concede', a: '{"t":"concede"}', h: 'd9', toAct: '', claim: { w: 'p1', why: 'concede' } },
+      { mid: MID, seq: 9, by: 'p2', a: '{"t":"concede"}', h: 'd9', toAct: '', claim: { w: 'p1', why: 'concede' } },
       TS,
       before,
     );
@@ -386,11 +389,11 @@ describe('update builders', () => {
     expect((u[headPath(MID)] as { toAct: string }).toAct).toBe('');
     expect(hasUndefined(u)).toBe(false);
     expect(() =>
-      moveUpdate({ mid: MID, seq: 9, by: 'p2', t: 'concede', a: '{"t":"concede"}', h: 'd9', toAct: '' }, TS, before),
+      moveUpdate({ mid: MID, seq: 9, by: 'p2', a: '{"t":"concede"}', h: 'd9', toAct: '' }, TS, before),
     ).toThrow(/claim/);
     expect(() =>
       moveUpdate(
-        { mid: MID, seq: 9, by: 'p2', t: 'endTurn', a: '{"t":"endTurn"}', h: 'd9', toAct: 'p1', claim: { w: 'p1', why: 'game' } },
+        { mid: MID, seq: 9, by: 'p2', a: '{"t":"endTurn"}', h: 'd9', toAct: 'p1', claim: { w: 'p1', why: 'game' } },
         TS,
         before,
       ),
@@ -494,7 +497,7 @@ describe('plain Node', () => {
   it('imports contract.ts without a bundler (the rules generator relies on it)', () => {
     const script = `const m = await import(${JSON.stringify(CONTRACT_TS)}); console.log(JSON.stringify([m.PROTOCOL_VERSION, m.LIMITS.turnMs, m.actionPath(${JSON.stringify(MID)}, 7)]));`;
     const out = execFileSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' });
-    expect(JSON.parse(out.trim().split('\n').pop() ?? '')).toEqual([2, 45_000, `matches/${MID}/actions/s000007`]);
+    expect(JSON.parse(out.trim().split('\n').pop() ?? '')).toEqual([3, 45_000, `matches/${MID}/actions/s000007`]);
   });
 
   it('has no runtime imports', () => {

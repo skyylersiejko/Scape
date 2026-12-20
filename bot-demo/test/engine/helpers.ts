@@ -18,4 +18,4 @@ export const NOW = 1764770000000;
 
 /** A genesis function for runScript: a seeded game between alice and bob. */
 export const seeded = (seed = SEED, now = NOW) => (): GameState =>
-  createInitialGameState('room-det', 'alice', 'bob', 100, 100, { seed, now });
+  createInitialGameState('room-det', 'alice', 'bob', { seed, now });

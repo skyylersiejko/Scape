@@ -39,7 +39,7 @@ describe('query caps', () => {
 
 describe('digests', () => {
   it("the engine's digests have the format the rules accept for head/h and actions/h", () => {
-    const genesis = createInitialGameState('-NtestMatch000000001', 'pA', 'pB', 100, 100, {
+    const genesis = createInitialGameState('-NtestMatch000000001', 'pA', 'pB', {
       seed: '00112233445566778899aabbccddeeff',
       now: 1_764_770_000_000,
       cfg: onlineGameConfig(),

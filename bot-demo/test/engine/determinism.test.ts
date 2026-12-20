@@ -107,8 +107,8 @@ describe('createInitialGameState', () => {
 
   it('accepts the seed as bytes or hex, in either case', () => {
     const bytes = Uint8Array.from(SEED.match(/../g)!.map(h => parseInt(h, 16)));
-    const fromBytes = createInitialGameState('room-det', 'alice', 'bob', 100, 100, { seed: bytes, now: NOW });
-    const fromUpper = createInitialGameState('room-det', 'alice', 'bob', 100, 100, { seed: SEED.toUpperCase(), now: NOW });
+    const fromBytes = createInitialGameState('room-det', 'alice', 'bob', { seed: bytes, now: NOW });
+    const fromUpper = createInitialGameState('room-det', 'alice', 'bob', { seed: SEED.toUpperCase(), now: NOW });
     expect(digest(fromBytes)).toBe(digest(seeded()()));
     expect(digest(fromUpper)).toBe(digest(seeded()()));
   });
@@ -119,45 +119,41 @@ describe('createInitialGameState', () => {
       view.set(Uint8Array.from(SEED.match(/../g)!.map(h => parseInt(h, 16))));
       return a;
     });
-    const s = createInitialGameState('room-det', 'alice', 'bob', 100, 100, { now: NOW });
+    const s = createInitialGameState('room-det', 'alice', 'bob', { now: NOW });
     expect(spy).toHaveBeenCalledTimes(1);
     expect((spy.mock.calls[0][0] as unknown as Uint8Array).length).toBe(16);
     expect(digest(s)).toBe(digest(seeded()()));
   });
 
-  it('legacy calls still work: unseeded games differ and read the clock once', () => {
+  it('a game without a seed is a new one each time, and reads the clock once', () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(NOW);
     const a = createInitialGameState('local_bot_game', 'guest_1', 'bot');
     expect(clock).toHaveBeenCalledTimes(1);
     const b = createInitialGameState('local_bot_game', 'guest_1', 'bot');
     expect(a.startedAt).toBe(NOW);
-    expect(a.p1Rank).toBe(100);
-    expect(a.p2Rank).toBe(100);
     expect(digest(a)).not.toBe(digest(b));
     expect(a.nextId).toBe(128);
-    const ranked = createInitialGameState('r', 'x', 'y', 1500, 1200);
-    expect([ranked.p1Rank, ranked.p2Rank]).toEqual([1500, 1200]);
   });
 
   it('with opts.now does not read the clock', () => {
     const clock = vi.spyOn(Date, 'now');
-    createInitialGameState('r', 'x', 'y', 100, 100, { now: 0 });
+    createInitialGameState('r', 'x', 'y', { now: 0 });
     expect(clock).not.toHaveBeenCalled();
   });
 
   it('stores a copy of cfg', () => {
-    const cfg: GameConfig = { afkLimit: 4, strictWasp: true, timers: { priority: 30000, blocks: 30000, early: 10000, pregame: 60000 }, abandonMs: 60000 };
-    const s = createInitialGameState('r', 'x', 'y', 100, 100, { seed: SEED, now: NOW, cfg: deepFreeze(cfg) });
+    const cfg: GameConfig = { afkLimit: 4, timers: { priority: 30000, blocks: 30000, pregame: 60000 } };
+    const s = createInitialGameState('r', 'x', 'y', { seed: SEED, now: NOW, cfg: deepFreeze(cfg) });
     expect(s.cfg).toEqual(cfg);
     expect(s.cfg).not.toBe(cfg);
     expect(s.cfg!.timers).not.toBe(cfg.timers);
   });
 
   it('rejects a malformed seed or start time', () => {
-    expect(() => createInitialGameState('r', 'x', 'y', 100, 100, { seed: 'abc' })).toThrow(RangeError);
-    expect(() => createInitialGameState('r', 'x', 'y', 100, 100, { seed: new Uint8Array(8) })).toThrow(RangeError);
-    expect(() => createInitialGameState('r', 'x', 'y', 100, 100, { seed: SEED, now: Number.NaN })).toThrow(RangeError);
-    expect(() => createInitialGameState('r', 'x', 'y', 100, 100, { seed: SEED, now: Infinity })).toThrow(RangeError);
+    expect(() => createInitialGameState('r', 'x', 'y', { seed: 'abc' })).toThrow(RangeError);
+    expect(() => createInitialGameState('r', 'x', 'y', { seed: new Uint8Array(8) })).toThrow(RangeError);
+    expect(() => createInitialGameState('r', 'x', 'y', { seed: SEED, now: Number.NaN })).toThrow(RangeError);
+    expect(() => createInitialGameState('r', 'x', 'y', { seed: SEED, now: Infinity })).toThrow(RangeError);
   });
 });
 
@@ -191,7 +187,7 @@ describe('take helpers', () => {
 
 describe('card instances', () => {
   it('makeInstance makes a fresh card under the id it is given', () => {
-    expect(makeInstance('insect', 'alice', 'c7')).toEqual({ id: 'c7', defId: 'insect', exhausted: false, counters: 0, owner: 'alice' });
+    expect(makeInstance('insect', 'c7')).toEqual({ id: 'c7', defId: 'insect', exhausted: false, counters: 0 });
   });
 
   it('selectAncient takes its id from the counter', () => {
@@ -207,8 +203,8 @@ describe('golden digests', () => {
   // and the new version can't play each other (CONTRACT.md §11, the protocol version).
   it('pin the seeded genesis and the end of the scripted game', () => {
     const steps = runScript(seeded());
-    expect(digest(steps[0].state)).toBe('ab4145cf734be2ee');
-    expect(digest(steps[0].state, { timeless: true })).toBe('cf3d09ab8d71a300');
-    expect(digest(steps[steps.length - 1].state)).toBe('0cea370ee53ffeb9');
+    expect(digest(steps[0].state)).toBe('90c48a04e1ba8c42');
+    expect(digest(steps[0].state, { timeless: true })).toBe('d5ac2430fcb4a91c');
+    expect(digest(steps[steps.length - 1].state)).toBe('b256c33d9a5fcb5b');
   });
 });

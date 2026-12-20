@@ -312,10 +312,10 @@ export const matchView = (page: Page): Promise<MatchView> =>
 export const views = (x: Page, y: Page) => async (): Promise<[MatchView, MatchView]> => [await matchView(x), await matchView(y)];
 
 /**
- * Waits until the match rests: no move for 1.5 s, so no page is about to make one by itself (its
- * replenish and draw steps end after 1 s each, auto-pass answers after 0.8 s). Before a concede:
- * that is a move for the next place in the log too, and of two made in the same instant the rules
- * take one and refuse the other. The game copes with it, but its console names a refused write.
+ * Waits until the match rests: no move for 1.5 s, so no page is about to make one by itself
+ * (auto-pass answers after 0.8 s). Before a concede: that is a move for the next place in the log
+ * too, and of two made in the same instant the rules take one and refuse the other. The game copes
+ * with it, but its console names a refused write.
  */
 export async function atRest(page: Page): Promise<void> {
   let seq: string | undefined;

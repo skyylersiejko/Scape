@@ -118,7 +118,7 @@ export function quickPlayer(table: Table, uid: Uid, { think = 2_000, cards = 0 }
   let played = { turn: -1, n: 0 };
   const choose = (s: GameState): GameAction[] => {
     const kind = getPending(s)?.kind;
-    if (kind === 'early') return [{ t: 'advancePhase' }];
+
     if (kind === 'discard') return [{ t: 'discard', cardId: getPlayerState(s, uid).hand.at(-1)!.id }];
     if (kind === 'blocks') return [{ t: 'finishBlocks' }];
     if (kind === 'damageChoice') return [{ t: 'chooseDamageMode', mode: 'additive' }];

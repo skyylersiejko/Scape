@@ -3,6 +3,7 @@ import type { GameState, PlayerGameState } from '../../types';
 import { CARD_DEFS } from '../constants';
 import { getOpponentState, getPlayerState, playCard, setPlayerState } from '../engine';
 import { opponentOf } from '../pending';
+import { inPlay } from '../rules';
 import { illegal, type ActionHandler, type HandlerTable, type Target, type Uid } from './types';
 
 /** Moves one card from a player's hand to the end of their yard, with no line in the log. `state` itself when it isn't in that hand. */
@@ -14,7 +15,7 @@ export function discardFromHand(state: GameState, uid: Uid, cardId: string): Gam
 }
 
 const hasBeing = (ps: PlayerGameState, cardId: Target | undefined): boolean =>
-  ps.battlefield.some(c => c.id === cardId && CARD_DEFS[c.defId]?.type === 'being');
+  inPlay(ps).some(c => c.id === cardId && CARD_DEFS[c.defId]?.type === 'being');
 
 export function isOpponentBeing(state: GameState, actor: Uid, cardId: Target | undefined): boolean {
   return hasBeing(getOpponentState(state, actor), cardId);
@@ -47,20 +48,31 @@ export function spellTargetError(state: GameState, actor: Uid, defId: string, ta
   return isDamageTarget(state, actor, target) ? null : NO_DAMAGE_TARGET;
 }
 
+/**
+ * One landscape of `uid`'s goes to the yard for the Wasp that two others have just been exhausted for:
+ * an exhausted one, and it may be one of those two. Nobody gets WP for it.
+ */
+function sacrificeForWasp(state: GameState, uid: Uid): GameState {
+  const ps = getPlayerState(state, uid);
+  const given = ps.battlefield.find(c => c.exhausted && CARD_DEFS[c.defId]?.type === 'landscape')!;
+  return setPlayerState(state, uid, { ...ps, battlefield: ps.battlefield.filter(c => c !== given), yard: [...ps.yard, given] });
+}
+
 /** A Wasp's second price and the play are one move: both happen, or neither does. */
 const playCardHandler: ActionHandler<'playCard'> = (state, actor, { cardId, target, pay }) => {
   const card = getPlayerState(state, actor).hand.find(c => c.id === cardId);
   if (!card) return illegal('that card is not in your hand');
   if (state.priorityPlayer !== actor) return illegal('you do not hold priority');
   if (card.defId !== 'wasp' && pay) return illegal('only Wasp has an alternate cost');
-  if (card.defId === 'wasp' && !pay) return illegal('Wasp needs its alternate cost: discard a card or exhaust a third landscape');
+  if (card.defId === 'wasp' && !pay) return illegal('Wasp needs its alternate cost: a card to discard, a third landscape to exhaust, or one to give up');
   const wrongTarget = spellTargetError(state, actor, card.defId, target);
   if (wrongTarget) return illegal(wrongTarget);
 
   const paid = pay?.k === 'discard' ? discardFromHand(state, actor, pay.cardId) : state;
   if (pay?.k === 'discard' && paid === state) return illegal('the card to discard is not in your hand');
   const next = playCard(paid, actor, cardId, target, pay?.k === 'extraLandscape' ? 1 : 0);
-  return next === paid ? illegal('that card cannot be played now') : next;
+  if (next === paid) return illegal('that card cannot be played now');
+  return pay?.k === 'sacrificeLandscape' ? sacrificeForWasp(next, actor) : next;
 };
 
 export const playsHandlers: HandlerTable = {

@@ -12,7 +12,6 @@
 // (CONTRACT.md §6.12): it knows a ruling that names a winner, and an apply this page gave up on for
 // now ('later'). A moment later the page has handed the game in to the cup (net/cup.ts), if it belongs
 // to one, and the player's row there has the points.
-import { WIN_CONDITION_LANDSCAPES } from '../../game/constants';
 import { nextFinalityAt, type RankedResult } from '../../match/online/result';
 import {
   historyRowPath,
@@ -31,6 +30,7 @@ import { leftOf, shopRowsOf } from '../../net/shop';
 import type { MatchChromeContext, MatchChromeItem, MountedItem } from '../../screens/match/chrome';
 import '../../styles/match-status.css';
 import { el } from '../dom';
+import { wonHow } from '../won';
 import { clockText, say } from './ConnectionBanner';
 
 export const resultStatus: MatchChromeItem = { id: 'result-status', slot: 'result', order: 20, mount: mountResultStatus };
@@ -244,24 +244,6 @@ export function claimReason(why: ClaimWhy, won: boolean, limits: Pick<Limits, 'a
       return `${won ? 'your opponent' : 'this device'} did not finish connecting`;
     case 'noancient':
       return `${who} did not choose an Ancient in time`;
-  }
-}
-
-/**
- * How a game played to its end was won, from the game's endReason (CONTRACT.md END_REASONS), as a
- * sentence without its full stop; empty for a win by life, and for a reason not known (yet).
- */
-export function wonHow(endReason: string | undefined, won: boolean): string {
-  const who = won ? 'you' : 'your opponent';
-  switch (endReason) {
-    case 'imagination':
-      return `${who} won by Imagination`;
-    case 'finalBlow':
-      return `${who} won by a final blow`;
-    case 'landscapes':
-      return `${who} won with ${WIN_CONDITION_LANDSCAPES} landscapes`;
-    default:
-      return '';
   }
 }
 

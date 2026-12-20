@@ -4,7 +4,7 @@
 // the key of a cup that shows it, or the server's time where ratings/{uid} or the count of days shows
 // it. Seven ids are the player's own word about a game that the database never sees. They are good for
 // looks only.
-import { ACCOUNT, AUTH, CFG, CFG_AT, IS_NUMBER, KEY, MID, NEW, OLD, OTHER_FALSE, and, oneOf, or, re, tern } from './expr.mjs';
+import { ACCOUNT, AUTH, CFG, CFG_AT, IS_MOVE, IS_NUMBER, KEY, MID, NEW, OLD, OTHER_FALSE, and, oneOf, or, re, tern } from './expr.mjs';
 
 const VALUE = 'newData.val()';
 const NOW = `${VALUE} === now`;
@@ -35,8 +35,8 @@ export function achievementRules(p) {
         "$id === 'imagine'",
         `${H('why')} === 'game'`,
         `${begunWith} === 'field_of_imagination'`,
-        `${last('t')} === 'useAncient'`,
-        `${last('by')} === $uid`,
+        IS_MOVE(last('a'), 'useAncient'),
+        `root.child('matches/' + ${VALUE} + '/meta/' + ${last('by')}).val() === $uid`,
       ),
     ),
   );

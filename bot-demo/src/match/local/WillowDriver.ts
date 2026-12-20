@@ -97,6 +97,8 @@ export class WillowDriver {
   playerWait: {
     kind: PlayerWaitKind;
     resolve: (o: PlayerWaitOutcome) => void;
+    /** How long the player has for each move. */
+    readonly ms: number;
     /** Absolute deadline while the clock is running. */
     deadlineMs: number;
     /** Time banked by a pause; null while the clock is running. */
@@ -181,6 +183,10 @@ export class WillowDriver {
       this.clearPriorityCountdown();
       return;
     }
+
+    // The player has moved and their window is still open (a blocker, an Ancient, a landscape given
+    // up): they have the whole time again, as online.
+    if (this.playerWait && this.playerWait.frozenMs === null) this.runPlayerWaitClock(this.playerWait.ms);
 
     // While a final-blow window is open the turn stands still. Only the window's own
     // flows run: the striker's choice on its empty stack (the player's popup and wait,
@@ -338,16 +344,25 @@ export class WillowDriver {
    * 'passed' when they pass, 'acted' when they instead respond (which opens a new
    * window for the bot), or 'timeout' when the clock runs out.
    */
-  private awaitPlayerWait(kind: PlayerWaitKind, timeoutMs: number): Promise<PlayerWaitOutcome> {
+  private awaitPlayerWait(kind: PlayerWaitKind, ms: number): Promise<PlayerWaitOutcome> {
     // Never leave an earlier wait dangling.
     this.settlePlayerWait('acted');
     return new Promise<PlayerWaitOutcome>((resolve) => {
       this.waitingOnPlayer = true;
-      this.playerWait = { kind, resolve, deadlineMs: this.clock.now() + timeoutMs, frozenMs: null };
-      this.startPriorityCountdown(timeoutMs, kind === 'blocks' ? 'blocks' : 'you');
-      this.playerWaitTimeoutId = this.clock.later(() => this.settlePlayerWait('timeout'), timeoutMs);
+      this.playerWait = { kind, resolve, ms, deadlineMs: 0, frozenMs: null };
+      this.runPlayerWaitClock(ms);
       this.ui.render();
     });
+  }
+
+  /** The open wait runs out `ms` from now. */
+  private runPlayerWaitClock(ms: number): void {
+    const wait = this.playerWait!;
+    wait.frozenMs = null;
+    wait.deadlineMs = this.clock.now() + ms;
+    this.startPriorityCountdown(ms, wait.kind === 'blocks' ? 'blocks' : 'you');
+    this.clock.clearLater(this.playerWaitTimeoutId);
+    this.playerWaitTimeoutId = this.clock.later(() => this.settlePlayerWait('timeout'), ms);
   }
 
   /** The single exit for a player wait — idempotent, so a late timer is harmless. */
@@ -383,11 +398,7 @@ export class WillowDriver {
     const wait = this.playerWait;
     if (!wait || this.playerWaitTimeoutId !== null) return;
     // Always give at least a second back, so resuming never instantly times out.
-    const remaining = Math.max(1000, wait.frozenMs ?? (wait.deadlineMs - this.clock.now()));
-    wait.frozenMs = null;
-    wait.deadlineMs = this.clock.now() + remaining;
-    this.startPriorityCountdown(remaining, wait.kind === 'blocks' ? 'blocks' : 'you');
-    this.playerWaitTimeoutId = this.clock.later(() => this.settlePlayerWait('timeout'), remaining);
+    this.runPlayerWaitClock(Math.max(1000, wait.frozenMs ?? (wait.deadlineMs - this.clock.now())));
   }
 
   // ── Stack priority ─────────────────────────────────────────────────────────
@@ -453,12 +464,12 @@ export class WillowDriver {
    * the defender's step and `advancePhase` already handed them priority, so the banner and
    * the action bar agree while we wait. A spell they cast meanwhile is played out first,
    * also one cast before this wait began; then they go on blocking with a new clock, as
-   * online. Returns the state where it left off: at pre-damage, or where the spell ended
-   * the game or opened a final-blow window.
+   * online. So they do when the clock has only chosen a card for them (Cavern of the See).
+   * Returns the state where it left off: at pre-damage, or where a move of theirs ended the
+   * game or opened a final-blow window.
    */
   private async runPlayerBlocks(): Promise<GameState> {
-    let outcome: PlayerWaitOutcome = 'acted';
-    for (let guard = 0; guard < 64 && outcome === 'acted'; guard++) {
+    for (let guard = 0; guard < 64; guard++) {
       await this.awaitUnhalted();
       const gs = this.ui.gameState;
       if (this.destroyed || gs.winner || finalBlowStriker(gs) !== null || gs.combatStep !== 'blocks') return gs;
@@ -467,10 +478,10 @@ export class WillowDriver {
         this.ui.commit();
         continue;
       }
-      outcome = await this.awaitPlayerWait('blocks', WILLOW_TIMERS.blocks);
+      const outcome = await this.awaitPlayerWait('blocks', WILLOW_TIMERS.blocks);
+      if (outcome !== 'acted') this.ui.act({ t: outcome === 'passed' ? 'finishBlocks' : 'claimTimeout' }, 'commit');
     }
-    this.ui.act({ t: outcome === 'passed' ? 'finishBlocks' : 'claimTimeout' }, 'quiet');
-    return this.ctl.state;
+    return this.ui.gameState;
   }
 
   /**
@@ -511,7 +522,8 @@ export class WillowDriver {
       if (outcome === 'acted') continue;
       if (gs.combatStep !== 'pre-damage' || gs.stack.length > 0) continue;
       if (gs.priorityPlayer !== myUid) continue;
-      if (this.passPriorityFor(myUid, 'commit')) return this.ui.gameState;
+      if (outcome === 'timeout') this.ui.act({ t: 'claimTimeout' }, 'commit');
+      else this.passPriorityFor(myUid, 'commit');
     }
     return this.ui.gameState;
   }

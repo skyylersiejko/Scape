@@ -169,7 +169,7 @@ describe('bookkeeping on every accepted action', () => {
     const r = run(applyAction, turnState(P1, P1, { phase: 'replenish', log }), P1, { t: 'advancePhase' }, local());
     if (!r.ok) throw new Error(r.reason);
     expect(r.state.log).toHaveLength(50);
-    expect(r.events).toEqual([{ k: 'log', lines: [`${P1} drew 1 card(s).`] }]);
+    expect(r.events).toEqual([{ k: 'log', lines: [`${P1} drew 1 card(s).`, `${P2} drew 1 card(s).`] }]);
   });
 });
 

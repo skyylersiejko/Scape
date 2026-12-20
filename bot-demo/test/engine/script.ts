@@ -11,7 +11,7 @@
 import type { CardInstance, GameState, PlayerGameState } from '../../src/types';
 import {
   advancePhase, chooseCombatDamageMode, declareAttacker, evolve, getPlayerState, playCard,
-  recordPriorityPass, resolveEntireStack, selectAncient, useAncient,
+  recordPriorityPass, recycle, resolveEntireStack, selectAncient, useAncient,
 } from '../../src/game/engine';
 
 export interface ScriptStep {
@@ -93,8 +93,6 @@ export function runScript(
 
   play('a selects Nest of Swarm', x => selectAncient(x, a, 'nest_of_swarm'));
   play('b selects Field of Imagination', x => selectAncient(x, b, 'field_of_imagination'));
-  play('a: replenish to draw', x => advancePhase(x, a));
-  play('a: draw to play1', x => advancePhase(x, a));
 
   play('arrange cards', x => {
     let y = x;
@@ -124,7 +122,8 @@ export function runScript(
 
   play('a evolves a landscape for 2 WP', x => evolve(x, a, 2, idOf(x, a, 'battlefield', 'landscape')));
   play('a selects Cavern of the See', x => selectAncient(x, a, 'cavern_of_the_see'));
-  play('a uses Cavern of the See on b\'s hand', x => useAncient(x, a, getPlayerState(x, b).hand[0].id));
+  play('a uses Cavern of the See', x => useAncient(x, a));
+  play('a chooses a card of b\'s hand', x => recycle(x, a, getPlayerState(x, b).hand[0].id));
 
   play('a: play1 to combat', x => advancePhase(x, a));
   play('a: combat none to pre', x => advancePhase(x, a));

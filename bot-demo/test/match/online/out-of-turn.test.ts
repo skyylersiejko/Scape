@@ -12,7 +12,10 @@ import { encodeAction } from '../../../src/game/actions/parse';
 import { TEST_LIMITS, actionKey, type ActionEntry } from '../../../src/net/contract';
 import { applyEntry, checkTip, replay } from '../../../src/match/online/replay';
 import { stateDigest, toActOf } from '../../../src/match/online/moves';
-import { playLog, start } from './fixtures';
+import { seatOf } from '../../lib/log';
+import { A, B, playLog, start } from './fixtures';
+
+const PLAYER = { a: A, b: B } as const;
 
 describe('protocol review P1: an out-of-turn move behind a toAct lie the peer never saw', () => {
   it('replay() and applyEntry() find the waiting player\'s sacrificeLandscape (toAct)', () => {
@@ -23,13 +26,13 @@ describe('protocol review P1: an out-of-turn move behind a toAct lie the peer ne
     for (let i = 1; i < log.states.length && n < 0; i++) {
       const st = log.states[i];
       if (st.winner) break;
-      const by = log.actions[actionKey(i)].by;
+      const by = PLAYER[log.actions[actionKey(i)].by];
       const next = toActOf(st);
       if (next === '' || next === by) continue;
       if (getPlayerState(st, by).battlefield.some((c) => CARD_DEFS[c.defId]?.type === 'landscape')) n = i;
     }
     expect(n).toBeGreaterThan(0);
-    const C = log.actions[actionKey(n)].by; // the cheater: move n handed the turn over (its head said C)
+    const C = PLAYER[log.actions[actionKey(n)].by]; // the cheater: move n handed the turn over (its head said C)
     const stN = log.states[n];
     expect(toActOf(stN)).not.toBe(C);
     const land = getPlayerState(stN, C).battlefield.find((c) => CARD_DEFS[c.defId]?.type === 'landscape')!;
@@ -42,7 +45,7 @@ describe('protocol review P1: an out-of-turn move behind a toAct lie the peer ne
     const h = stateDigest(forged.state);
     const actions: Record<string, ActionEntry> = {};
     for (let i = 1; i <= n; i++) actions[actionKey(i)] = log.actions[actionKey(i)];
-    actions[actionKey(n + 1)] = { n: n + 1, by: C, t: 'sacrificeLandscape', a: encodeAction(action), at, h };
+    actions[actionKey(n + 1)] = { by: seatOf(A, C), a: encodeAction(action), at, h };
     // The head as the cheater left it: seq n + 1, toAct told truthfully again.
     const head = { seq: n + 1, by: C, at, toAct: toActOf(forged.state), h, na: 0, nb: 0, ws: at };
     const r = replay(s.state, actions, { startAt: s.at, limits: TEST_LIMITS, head });

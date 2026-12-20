@@ -60,7 +60,7 @@ describe('the space bar', () => {
   });
 
   it('after a click with the mouse it passes again: the button has given the focus back', () => {
-    const { ctl, $, sent } = open();
+    const { ctl, $, sent } = open({ me: { field: ['landscape'] } });
     ctl.mode = { refuse: 'not now' }; // the answer is on its way, so the button is still there
     const button = $('#btn-end-turn');
     tap(button);
@@ -69,7 +69,7 @@ describe('the space bar', () => {
   });
 
   it('a button pressed with a key keeps the focus', () => {
-    const { ctl, $ } = open();
+    const { ctl, $ } = open({ me: { field: ['landscape'] } });
     ctl.mode = { refuse: 'not now' };
     const button = $('#btn-end-turn');
     button.focus();

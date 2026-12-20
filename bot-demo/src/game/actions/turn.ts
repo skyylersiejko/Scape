@@ -1,12 +1,22 @@
 // The course of a turn: the next phase, the end of the turn, a timeout that ran out, a win
 // against a player who went away.
 import type { GameState, PendingKind } from '../../types';
-import { addLog, advancePhase as engineAdvance, getPlayerState, resetPriority } from '../engine';
+import { addLog, advancePhase as engineAdvance, getOpponentState, getPlayerState, resetPriority } from '../engine';
 import { deadlineMatches, getPending, timedOut, timeoutCountsTowardAfk } from '../pending';
-import { illegal, type ActionHandler, type Dispatch, type HandlerResult, type HandlerTable, type Uid } from './types';
+import { illegal, type ActionHandler, type ApplyCtx, type Dispatch, type HandlerResult, type HandlerTable, type Uid } from './types';
 
 const isIllegal = (r: HandlerResult): r is { illegal: string } =>
   typeof (r as { illegal?: unknown }).illegal === 'string';
+
+/**
+ * The turn player goes on to the next phase or step. Online that takes a new turn through replenish
+ * and draw at once, since nobody decides anything there; against Willow the screen stops in them.
+ */
+export function nextStep(state: GameState, { online }: ApplyCtx): GameState {
+  let next = engineAdvance(state, state.currentTurn);
+  while (online && !next.winner && (next.phase === 'replenish' || next.phase === 'draw')) next = engineAdvance(next, next.currentTurn);
+  return next;
+}
 
 /** The log's line for a player whose time ran out with cards on the stack. */
 export const STACK_TIMEOUT_LOG = 'Priority timed out — auto-passed.';
@@ -14,23 +24,23 @@ export const STACK_TIMEOUT_LOG = 'Priority timed out — auto-passed.';
 export const PREGAME_ABORT_REASON = 'noancient';
 
 /** The blocks and the last answers before the damage end in other ways: finishBlocks and passPriority. */
-const advancePhase: ActionHandler<'advancePhase'> = (state, actor) => {
+const advancePhase: ActionHandler<'advancePhase'> = (state, actor, _action, ctx) => {
   if (state.currentTurn !== actor) return illegal('not your turn');
   if (state.priorityPlayer !== actor) return illegal('you do not hold priority');
   if (state.stack.length > 0) return illegal('the stack is not empty');
   if (state.phase === 'combat' && (state.combatStep === 'blocks' || state.combatStep === 'pre-damage')) {
     return illegal('this step ends by passing priority');
   }
-  return engineAdvance(state, actor);
+  return nextStep(state, ctx);
 };
 
 /** Jumps to the end step and goes on from there, outside combat only. */
-const endTurn: ActionHandler<'endTurn'> = (state, actor) => {
+const endTurn: ActionHandler<'endTurn'> = (state, actor, _action, ctx) => {
   if (state.currentTurn !== actor) return illegal('not your turn');
   if (state.stack.length > 0) return illegal('the stack is not empty');
   if (state.priorityPlayer !== actor) return illegal('you do not hold priority');
   if (state.phase === 'combat') return illegal('cannot end the turn during combat');
-  return engineAdvance(resetPriority({ ...state, phase: 'end', combatStep: 'none' }, actor), actor);
+  return nextStep(resetPriority({ ...state, phase: 'end', combatStep: 'none' }, actor), ctx);
 };
 
 /** Add one to each listed player's consecutive-timeout count. */
@@ -53,6 +63,10 @@ function applyDefault(state: GameState, kind: PendingKind, idle: Uid, dispatch: 
       const lapsed: GameState = { ...state };
       delete lapsed.pendingDiscard;
       return lapsed;
+    }
+    case 'recycle': {
+      const { hand } = getOpponentState(state, idle);
+      return dispatch(state, idle, { t: 'recycle', cardId: hand[hand.length - 1].id });
     }
     case 'stack':
       return dispatch(addLog(state, STACK_TIMEOUT_LOG), idle, { t: 'passPriority' });

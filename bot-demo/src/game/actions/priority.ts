@@ -25,6 +25,7 @@ import {
 } from '../engine';
 import { finalBlowStriker, opponentOf } from '../pending';
 import { finishBlocksOp, inStep } from './combat';
+import { nextStep } from './turn';
 import { illegal, type ActionHandler, type HandlerResult, type HandlerTable, type Uid } from './types';
 
 /**
@@ -54,7 +55,7 @@ function passInFinalBlow(state: GameState, actor: Uid, striker: Uid): HandlerRes
   return bothPassed ? resolveEntireStack(passed) : passed;
 }
 
-const passPriority: ActionHandler<'passPriority'> = (state, actor) => {
+const passPriority: ActionHandler<'passPriority'> = (state, actor, _action, ctx) => {
   const striker = finalBlowStriker(state);
   if (striker) return passInFinalBlow(state, actor, striker);
 
@@ -74,7 +75,7 @@ const passPriority: ActionHandler<'passPriority'> = (state, actor) => {
   }
   // The step is the defender's: a turn player who holds priority in it can only hand it over.
   if (inStep(state, 'blocks')) return actor === defender ? finishBlocksOp(state) : resetPriority(state, defender);
-  return actor === state.currentTurn ? advancePhase(state, actor) : resetPriority(state, state.currentTurn);
+  return actor === state.currentTurn ? nextStep(state, ctx) : resetPriority(state, state.currentTurn);
 };
 
 export const priorityHandlers: HandlerTable = { passPriority };

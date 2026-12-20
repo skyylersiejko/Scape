@@ -49,7 +49,7 @@ function restart(g: FuzzGame): GameState {
     if (!s.ok) throw new Error(s.reason);
     return s.state;
   }
-  let s = createInitialGameState(spec.mid, spec.a, spec.b, 100, 100, { seed: spec.matchSeed, now: T0 });
+  let s = createInitialGameState(spec.mid, spec.a, spec.b, { seed: spec.matchSeed, now: T0 });
   for (const uid of [spec.a, spec.b]) {
     const r = applyAction(s, uid, { t: 'selectAncient', defId: spec.picks[uid].d }, { now: spec.picks[uid].at, online: false });
     if (!r.ok) throw new Error(r.reason);

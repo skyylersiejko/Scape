@@ -2,6 +2,7 @@
 // moves for the action budget, ws is when the window of the player to act
 // started. Everything else about heads is in moves.test.ts.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { ActionType } from '../../src/game/actions/types';
 import { BUDGET_FREE_ACTIONS, headPath, moveUpdate, startUpdate, type MoveWrite } from '../../src/net/contract';
 import {
   DB_EMU, L, SKEW, TS, assertFails, assertSucceeds, cast, dig, newMid, openSuite, payload, seedMatch, sleep, upd, waitPast, type MatchSeed, type Suite,
@@ -30,13 +31,13 @@ describe.skipIf(!DB_EMU)('head counters: na, nb, ws', () => {
   }
   const head = (g: Game) => s.get(headPath(g.m));
   /** The next move as the contract builds it on the stored head, with `wrong` written over its counters. */
-  async function next(g: Game, by: string, t: MoveWrite['t'], toAct: string, wrong: Counters = {}, claim?: MoveWrite['claim']) {
+  async function next(g: Game, by: string, t: ActionType, toAct: string, wrong: Counters = {}, claim?: MoveWrite['claim']) {
     const before = await s.get(`matches/${g.m}`);
     const seq = before.head.seq + 1;
-    const u = moveUpdate({ mid: g.m, seq, by, t, a: payload(t), h: dig(`s${seq}`), toAct, claim }, TS, before);
+    const u = moveUpdate({ mid: g.m, seq, by, a: payload(t), h: dig(`s${seq}`), toAct, claim }, TS, before);
     return { ...u, [headPath(g.m)]: { ...(u[headPath(g.m)] as object), ...wrong } };
   }
-  const play = async (g: Game, by: string, t: MoveWrite['t'], toAct: string, wrong?: Counters, claim?: MoveWrite['claim']) =>
+  const play = async (g: Game, by: string, t: ActionType, toAct: string, wrong?: Counters, claim?: MoveWrite['claim']) =>
     upd(s.as(by), await next(g, by, t, toAct, wrong, claim));
 
   describe('the start marker', () => {
@@ -125,7 +126,7 @@ describe.skipIf(!DB_EMU)('head counters: na, nb, ws', () => {
         const right = { na: 1, nb: 0, ws: (await head(g)).ws ?? null };
         for (const guess of gone === 'at' ? [right] : [0, 1, TS, null].map((v) => ({ ...right, [gone]: v }))) {
           await assertFails(upd(s.as(g.a), {
-            [`matches/${g.m}/actions/s000001`]: { n: 1, by: g.a, t: PASS, a: payload(PASS), at: TS, h: dig('s1') },
+            [`matches/${g.m}/actions/s000001`]: { by: 'a', a: payload(PASS), at: TS, h: dig('s1') },
             [headPath(g.m)]: { seq: 1, by: g.a, at: TS, toAct: g.a, h: dig('s1'), ...guess },
           }));
         }

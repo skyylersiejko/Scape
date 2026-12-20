@@ -6,8 +6,8 @@
 // same code of the game screen as the mouse's way to the same move. The mouse keeps its ways and
 // never opens the sheet.
 //
-// The question: the screen asks before what cannot be undone (conceding, sacrificing the Ancient,
-// Last Breath, leaving a match from the Ancient picker, resetting Willow) in its own dialog instead
+// The question: the screen asks before what cannot be undone (conceding, the last landscape, Last
+// Breath, leaving a match from the Ancient picker, resetting Willow) in its own dialog instead
 // of the browser's confirm(): confirm() stops every clock of the page while it is open, looks like
 // the browser rather than the game, and some phones' browsers show it badly. With one button it
 // gives news in place of alert(). The start screen shows the same dialog for Willow's model.
@@ -25,11 +25,11 @@ import '../styles/mobile.css';
 
 /** What the screen asks, and what it does on yes. */
 export interface GameQuestion {
-  /** The question: "Sacrifice your Ancient?". */
+  /** The question: "Concede this game?". */
   readonly title: string;
   /** One line under it: what follows from yes. */
   readonly body: string;
-  /** The yes button: what it does ("Sacrifice"). */
+  /** The yes button: what it does ("Concede"). */
   readonly confirm: string;
   /**
    * The no button. Default: "Cancel". Null: no such button, for news that asks nothing (a Willow
@@ -92,8 +92,8 @@ export function attachQuestion(root: ParentNode, yes: () => void, no: () => void
 
 /** The sheet's items, each the same move as the mouse's way to it. */
 export type SheetItemId =
-  | 'use-ancient' | 'sacrifice-landscape' | 'ritual-add' | 'ritual-draw' | 'ritual-remove'
-  | 'attack' | 'no-attack' | 'sacrifice-ancient' | 'details';
+  | 'use-ancient' | 'exile-cancel' | 'sacrifice-landscape' | 'ritual-add' | 'ritual-draw' | 'ritual-remove'
+  | 'attack' | 'no-attack' | 'discard-three' | 'details';
 
 export interface SheetItem {
   readonly id: SheetItemId;
@@ -102,23 +102,23 @@ export interface SheetItem {
 
 /**
  * The items for one of the player's own cards, from its legal actions (legalActionsForCard),
- * then "Card details". Several actions of one kind (Use Ancient
- * at each target) are one item: the item opens the screen's own way to choose, as a double-click
- * does. Legal actions without an item (playing, blocking, discarding, the rituals menu)
- * keep their ways on the board.
+ * then "Card details". Several actions of one kind (Use Ancient at each target, the three cards
+ * to discard) are one item: it opens the screen's own way to choose. Legal actions without an
+ * item (playing, blocking, the discard that is owed, the rituals menu) keep their ways on the board.
  */
 export function sheetItems(actions: readonly GameAction[]): SheetItem[] {
   const has = (t: GameAction['t'], on?: boolean) =>
     actions.some(a => a.t === t && (on === undefined || (a.t === 'declareAttackers' && a.on === on)));
   const items: SheetItem[] = [];
   if (has('useAncient')) items.push({ id: 'use-ancient', label: '⭐ Use Ancient' });
+  if (has('exileCancel')) items.push({ id: 'exile-cancel', label: '⭐ Exile it for a new Ancient' });
   if (has('sacrificeLandscape')) items.push({ id: 'sacrifice-landscape', label: '🔥 Sacrifice (+1 WP)' });
   if (has('ritualAdd')) items.push({ id: 'ritual-add', label: '🔮 Add to ritual' });
-  if (has('ritualDraw')) items.push({ id: 'ritual-draw', label: '🃏 Draw a card for both landscapes' });
+  if (has('ritualDraw')) items.push({ id: 'ritual-draw', label: '🃏 Draw a card for both' });
   if (has('ritualRemove')) items.push({ id: 'ritual-remove', label: '↩ Return from ritual' });
   if (has('declareAttackers', true)) items.push({ id: 'attack', label: '⚔ Attack' });
   if (has('declareAttackers', false)) items.push({ id: 'no-attack', label: "✋ Don't attack" });
-  if (has('sacrificeAncient')) items.push({ id: 'sacrifice-ancient', label: '💀 Sacrifice Ancient' });
+  if (has('discardThree')) items.push({ id: 'discard-three', label: '🗑 Discard 3, draw 1' });
   items.push({ id: 'details', label: 'ℹ Card details' });
   return items;
 }
@@ -127,6 +127,8 @@ export function sheetItems(actions: readonly GameAction[]): SheetItem[] {
 export interface SheetView {
   readonly card: CardInstance;
   readonly mine: boolean;
+  /** What it costs its player now. */
+  readonly price: number;
   readonly items: readonly SheetItem[];
   readonly details: boolean;
 }
@@ -138,13 +140,13 @@ export const SHEET_IDS = {
 } as const;
 
 /** The card's kind and numbers in one line: "Being · 3/3 · 🌿2", "Spell · 2 WP". */
-export function cardLine(card: CardInstance): string {
+export function cardLine(card: CardInstance, price: number): string {
   const def = CARD_DEFS[card.defId];
   if (!def) return '';
   const parts: string[] = [];
   if (def.isAncient || def.type === 'ancient') parts.push('Ancient');
-  else if (def.type === 'being') parts.push('Being', `${def.power}/${def.toughness}`, `🌿${def.cost}`);
-  else if (def.type === 'spell') parts.push('Spell', `${def.cost} WP`);
+  else if (def.type === 'being') parts.push('Being', `${def.power}/${def.toughness}`, `🌿${price}`);
+  else if (def.type === 'spell') parts.push('Spell', `${price} WP`);
   else parts.push('Landscape');
   if (def.isFlyer) parts.push('Flyer');
   if (card.exhausted) parts.push('Exhausted');
@@ -176,7 +178,7 @@ export function sheetHtml(view: SheetView): string {
       <div class="card-sheet" role="dialog" aria-modal="true" aria-labelledby="card-sheet-title" tabindex="-1">
         <div class="card-sheet-head">
           <div class="card-sheet-title" id="card-sheet-title">${esc(name)}${view.mine ? '' : ' <span class="card-sheet-whose">(opponent)</span>'}</div>
-          <div class="card-sheet-line">${esc(cardLine(view.card))}</div>
+          <div class="card-sheet-line">${esc(cardLine(view.card, view.price))}</div>
         </div>
         <div class="card-sheet-body">
           ${details}

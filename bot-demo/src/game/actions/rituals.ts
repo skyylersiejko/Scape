@@ -1,4 +1,4 @@
-// The ritual zone: cards put in and taken back, two landscapes given up for a card, and the target
+// The ritual zone: cards put in and taken back, two of one name given up for a card, and the target
 // of a ritual that asks for one. Nobody needs priority for these.
 import type { CardInstance, GameState } from '../../types';
 import { CARD_DEFS } from '../constants';
@@ -13,17 +13,18 @@ export const RITUAL_SPELL_NEEDS_WP = 'you cannot pay for the spell of this ritua
 
 /**
  * A landscape or a being of the battlefield, or a spell of the hand, that fits the next place of
- * some ritual. Only landscapes in the other player's turn: two of them are given up for a card at
- * any time, every other ritual is for one's own turn.
+ * some ritual. In the other player's turn that is only the second of two permanents of one name, or
+ * the first: they are given up for a card at any time, every other ritual is for one's own turn.
  */
 const ritualAddHandler: ActionHandler<'ritualAdd'> = (state, actor, { cardId }) => {
   const ps = getPlayerState(state, actor);
   const isSpell = (c: CardInstance) => CARD_DEFS[c.defId]?.type === 'spell';
   const card = ps.battlefield.find(c => c.id === cardId) ?? ps.hand.find(c => c.id === cardId && isSpell(c));
   if (!card) return illegal('only your battlefield landscapes and beings, or spells in your hand, go to the ritual zone');
-  if (!isCardValidForRitualZone(state, actor, card)) return illegal('that card fits no ritual here');
-  if (state.currentTurn !== actor && CARD_DEFS[card.defId]?.type !== 'landscape') return illegal('this ritual is only for your own turn');
-  if (ps.willPower < ritualPrice(ps, card)) return illegal(RITUAL_SPELL_NEEDS_WP);
+  if (!isCardValidForRitualZone(state, actor, card)) {
+    return illegal(state.currentTurn === actor ? 'that card fits no ritual here' : 'in the other turn only two permanents of one name go there');
+  }
+  if (ps.willPower < ritualPrice(state, actor, card)) return illegal(RITUAL_SPELL_NEEDS_WP);
   return addToRitualZone(state, actor, card);
 };
 
@@ -34,7 +35,7 @@ const ritualRemoveHandler: ActionHandler<'ritualRemove'> = (state, actor, { card
 
 const ritualDrawHandler: ActionHandler<'ritualDraw'> = (state, actor) => {
   const next = ritualDraw(state, actor);
-  return next === state ? illegal('your ritual zone does not hold two landscapes') : next;
+  return next === state ? illegal('your ritual zone does not hold two cards of one name') : next;
 };
 
 /** A ritual Ignite hits what damage can be aimed at; Flock Control takes one of the opponent's beings. */

@@ -65,7 +65,9 @@ describe.each(SEATS)('a card in the hand of %s', (_, me) => {
     ['Spike costs 3 WP, and you have 2.', { me: { hand: ['spike'], wp: 2 } }],
     ['Ignite costs 1 WP, and you have 0.', { me: { hand: ['ignite'], wp: -4 } }],
     [null, { me: { hand: ['spike'], wp: 3 } }],
-    ['There is no card on the stack to cancel.', { me: { hand: ['cancel'] } }],
+    ['Cancel costs 3 WP, and you have 2.', { me: { hand: ['cancel'], wp: 2 } }],
+    // With nothing to cancel it can still leave the game for a new Ancient: its window says both.
+    [null, { me: { hand: ['cancel'] } }],
     [null, { me: { hand: ['cancel'] }, stack: [['opp', 'spike']] }],
   ])('%s', (text, spec) => {
     expect(why(spec, me)).toBe(text);
@@ -87,9 +89,10 @@ describe('in whole random games', () => {
                 expect(reason, `seed ${seed} ${style}: ${card.defId}`).toBeNull();
                 legal += 1;
               } else if (reason === null) {
-                // Nothing of the card's own stands in its way: the Wasp's other price (its own window asks for
-                // it), or a choice that is due first (the reducer's reason says it).
-                expect(card.defId === 'wasp' || s.winner !== null || s.finalBlow !== undefined || s.pendingDiscard !== undefined
+                // Nothing of the card's own stands in its way: the Wasp's other price or a Cancel with nothing to
+                // cancel (their own windows say it), or a choice that is due first (the reducer's reason says it).
+                expect(card.defId === 'wasp' || (card.defId === 'cancel' && s.stack.length === 0)
+                  || s.winner !== null || s.finalBlow !== undefined || s.pendingDiscard !== undefined || s.pendingRecycle !== undefined
                   || s.pendingDamageChoice !== undefined || s.pendingRitualTarget !== undefined, `seed ${seed} ${style}: ${CARD_DEFS[card.defId].name}`).toBe(true);
               } else {
                 said.add(reason.replace(/\d+/g, '#'));

@@ -6,6 +6,7 @@ import { TEST_LIMITS, actionKey, type ActionEntry, type MatchHead, type ResultCl
 import { buildStartState, type StartState } from '../../../src/match/online/replay';
 import { prepareMove, toActOf } from '../../../src/match/online/moves';
 import type { OnlineMatchControllerOptions } from '../../../src/match/online/OnlineMatchController';
+import { seatOf } from '../../lib/log';
 import { chooseAction, seededRandom, type Policy } from './driver';
 
 export const MID = '-MmatchCoreFixture01';
@@ -72,7 +73,7 @@ export function playLog(s0: GameState, moves: number, opts: { seed?: number; pol
     if (!prepared.ok) throw new Error(`fixture: ${prepared.reason}`);
     const at = now + 7; // the server's time differs from the writer's estimate
     const w = prepared.write;
-    actions[actionKey(n)] = { n, by: actor, t: w.t, a: w.a, at, h: w.h };
+    actions[actionKey(n)] = { by: seatOf(A, actor), a: w.a, at, h: w.h };
     const applied = applyAction(state, actor, prepared.action, { now: at, online: true });
     if (!applied.ok) throw new Error(`fixture: replay refused ${applied.reason}`);
     state = applied.state;

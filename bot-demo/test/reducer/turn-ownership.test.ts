@@ -1,7 +1,7 @@
 // Turn ownership online (CONTRACT.md §7, §8.1): once both Ancients are chosen,
 // the online reducer takes an action only from getPending(state).actors[0], the
 // player the rules call toAct. concede, claimTimeout and claimAbandon keep their
-// own gates. Local play keeps master's any-time actions.
+// own gates. Against Willow the moves that need no priority stay open at any time.
 import { describe, expect, it } from 'vitest';
 import type { CardInstance, GameState, PlayerGameState } from '../../src/types';
 import { applyAction } from '../../src/game/reducer';
@@ -31,10 +31,10 @@ function ready(s: GameState): GameState {
   };
 }
 
-/** Master lets a player take these at any time, without priority (D3 R5). */
+/** What a player may do without priority. */
 const ANY_TIME: Array<[string, unknown]> = [
   ['sacrificeLandscape', { t: 'sacrificeLandscape', cardId: cid(P1, 'l1') }],
-  ['sacrificeAncient', { t: 'sacrificeAncient' }],
+  ['discardThree', { t: 'discardThree', cardIds: [cid(P1, 'can'), cid(P1, 'ins'), cid(P1, 'land')] }],
   ['ritualAdd', { t: 'ritualAdd', cardId: cid(P1, 'l1') }],
   ['ritualRemove', { t: 'ritualRemove', cardId: cid(P1, 'l3') }],
   ['reselectAncient', { t: 'reselectAncient', defId: 'field_of_imagination' }],
@@ -98,7 +98,7 @@ describe('online, only the pending player acts (CONTRACT §8.1)', () => {
 
   it('a refused action changes nothing: the input is untouched and only the reason comes back', () => {
     const s = ready(turnState(P2));
-    const r = run(applyAction, s, P1, { t: 'sacrificeAncient' }, online());
+    const r = run(applyAction, s, P1, { t: 'sacrificeLandscape', cardId: cid(P1, 'l1') }, online());
     expect(r).toEqual({ ok: false, reason: NOT_YOUR_TURN });
   });
 });
@@ -110,13 +110,13 @@ describe('engine review F1: the player who is not toAct cannot act out of turn o
   const B = 'bob';
   const SEED = '00112233445566778899aabbccddeeff';
   const NOW = T0 + 60_000;
-  const card = (id: string, defId: string, owner: string): CardInstance => ({ id, defId, exhausted: false, counters: 0, owner });
+  const card = (id: string, defId: string): CardInstance => ({ id, defId, exhausted: false, counters: 0 });
   const patch = (s: GameState, uid: string, p: Partial<PlayerGameState>): GameState =>
     s.player1 === uid ? { ...s, p1State: { ...s.p1State, ...p } } : { ...s, p2State: { ...s.p2State, ...p } };
 
   /** Genesis plus both picks, as CONTRACT §7 builds S0. */
   function onlineStart(): GameState {
-    const g = createInitialGameState('MIDxxxxxxxxxxxxxxxxx', A, B, 100, 100, { seed: SEED, now: T0, cfg: onlineGameConfig() });
+    const g = createInitialGameState('MIDxxxxxxxxxxxxxxxxx', A, B, { seed: SEED, now: T0, cfg: onlineGameConfig() });
     const a = accepted(applyAction(g, A, { t: 'selectAncient', defId: 'nest_of_swarm' }, online(T0 + 1000)));
     return accepted(applyAction(a, B, { t: 'selectAncient', defId: 'smoldering_volcano' }, online(T0 + 2000)));
   }
@@ -128,10 +128,10 @@ describe('engine review F1: the player who is not toAct cannot act out of turn o
     const C = s0.player1 === H ? s0.player2 : s0.player1;
     let s: GameState = { ...s0, phase: 'play1', priorityPlayer: H };
     s = patch(s, C, {
-      battlefield: [...getPlayerState(s, C).battlefield, card('c901', 'landscape', C), card('c902', 'wasp', C), card('c903', 'wasp', C)],
+      battlefield: [...getPlayerState(s, C).battlefield, card('c901', 'landscape'), card('c902', 'wasp'), card('c903', 'wasp')],
       needsNewAncient: true,
     });
-    s = patch(s, H, { battlefield: [...getPlayerState(s, H).battlefield, card('c904', 'shroon', H)] });
+    s = patch(s, H, { battlefield: [...getPlayerState(s, H).battlefield, card('c904', 'shroon')] });
     return { s, H, C };
   }
 
@@ -141,22 +141,18 @@ describe('engine review F1: the player who is not toAct cannot act out of turn o
     const attacks: unknown[] = [
       { t: 'sacrificeLandscape', cardId: 'c901' },
       { t: 'ritualAdd', cardId: 'c901' },
-      { t: 'sacrificeAncient' },
+      { t: 'ritualAdd', cardId: 'c902' },
       { t: 'reselectAncient', defId: 'field_of_imagination' },
     ];
     expect(attacks.filter(a => applyAction(s, C, a, online(NOW)).ok)).toEqual([]);
     // Against Willow every one of them is taken: there nobody needs priority for these.
     expect(attacks.filter(a => !applyAction(s, C, a, local(NOW)).ok)).toEqual([]);
-    // A being in the ritual zone is for C's own turn, in both kinds of game.
-    for (const ctx of [online(NOW), local(NOW)]) {
-      expect(rejected(applyAction(s, C, { t: 'ritualAdd', cardId: 'c902' }, ctx))).toBe('this ritual is only for your own turn');
-    }
   });
 
   it('in C\'s own turn, while the game waits for H\'s answer, C\'s Flock Control on H\'s Shroon is refused step by step', () => {
     const { s: base, H, C } = midTurn();
     const s0: GameState = {
-      ...patch(base, C, { hand: [...getPlayerState(base, C).hand, card('c905', 'ignite', C)] }), currentTurn: C, priorityPlayer: C,
+      ...patch(base, C, { hand: [...getPlayerState(base, C).hand, card('c905', 'ignite')] }), currentTurn: C, priorityPlayer: C,
     };
     const s = accepted(applyAction(s0, C, { t: 'playCard', cardId: 'c905', target: 'opponent' }, online(NOW)));
     expect(getPending(s)?.actors).toEqual([H]);

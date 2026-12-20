@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { decodeAction, encodeAction } from '../../../src/game/actions/parse';
 import { moveUpdate, actionPath, headPath, claimPath } from '../../../src/net/contract';
 import { ANY_TIME_ACTIONS, prepareMove, stateDigest, toActOf, whyOf } from '../../../src/match/online/moves';
+import { movesOf } from '../../lib/log';
 import { A, B, META, MID, playLog, start } from './fixtures';
 
 const s0 = start().state;
@@ -18,7 +19,6 @@ describe('prepareMove', () => {
       mid: MID,
       seq: 1,
       by: first,
-      t: 'advancePhase',
       a: '{"t":"advancePhase"}',
       h: stateDigest(r.next),
       toAct: toActOf(r.next),
@@ -63,12 +63,8 @@ describe('prepareMove', () => {
 
   it('the move that wins carries the claim {w: winner, why: game}', () => {
     const game = playLog(s0, 400, { seed: 11 });
-    const n = game.head.seq;
-    const before = game.states[n - 1];
-    const actor = game.actions[`s${String(n).padStart(6, '0')}`].by;
-    const action = decodeAction(game.actions[`s${String(n).padStart(6, '0')}`].a);
-    if (!action.ok) throw new Error(action.reason);
-    const r = prepareMove(before, actor, action.action, { mid: MID, seq: n, now: 1 });
+    const { n, by, action } = movesOf(META, game.actions).at(-1)!;
+    const r = prepareMove(game.states[n - 1], by, action, { mid: MID, seq: n, now: 1 });
     if (!r.ok) throw new Error(r.reason);
     expect(r.write.toAct).toBe('');
     expect(r.write.claim).toEqual({ w: game.states[n].winner, why: 'game' });

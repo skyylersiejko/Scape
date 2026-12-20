@@ -9,6 +9,7 @@ import { prepareMove, stateDigest, toActOf } from '../../../src/match/online/mov
 import {
   DEBUG_STORAGE_PREFIX, LIMITS, actionKey, moveUpdate, type ActionEntry, type MatchHead, type MoveWrite,
 } from '../../../src/net/contract.ts';
+import { seatOf } from '../../lib/log.ts';
 import { launchChrome } from '../lib/browser.ts';
 import {
   DB_HOST, NO_CONTEST_WARNING, Namespace, assertConsole, awayShown, backToLobby, matchView, noContestShown, reopen,
@@ -20,8 +21,8 @@ import { rebuild } from './replay.ts';
  * Scenario 4 of the online suite (Phase 0, `e2e`): a cheating client against an honest
  * browser, on the production rules (database.rules.json) and limits.
  *
- * Two guests meet in the lobby and pick; once the first player's draw step has passed,
- * that player cheats. Their page closes (a modified client takes over) and they write a
+ * Two guests meet in the lobby and pick; then the first player, whose turn it is, cheats.
+ * Their page closes (a modified client takes over) and they write a
  * move as themselves through @firebase/rules-unit-testing's authenticatedContext(uid), on
  * the same rules, so every write below is one a modified client could really make. The
  * rules accept it; the honest browser replays it, finds the lie (CONTRACT.md §6.6), writes
@@ -30,8 +31,8 @@ import { rebuild } from './replay.ts';
  * 1. An illegal move: the cheater plays a card from the honest player's hand ('illegal').
  * 2. A legal move with a false digest ('digest').
  * 3. A false head.toAct while the opponent is away: a legal end of turn whose head keeps
- *    naming the cheater, then a move only local play allows at any time (Sacrifice the
- *    Ancient, computed with local-mode applyAction, with its true digest). The rules take
+ *    naming the cheater, then a move only local play allows at any time (discard three cards,
+ *    draw one; computed with local-mode applyAction, with its true digest). The rules take
  *    both. When the honest player comes back, the replay finds the out-of-turn writer
  *    ('toAct', p0/fix-toact).
  *
@@ -77,18 +78,18 @@ describe.skipIf(!ENABLED)(`a cheating client against an honest browser (${PROJEC
   }
 
   /**
-   * Lobby, picks, and the first player's replenish and draw (claimed by their own page):
-   * the first player is to act in play1 at seq 2. Returns the match as the cheater sees it.
+   * Lobby and picks: the first player is to act in play1, before any move. Returns the match
+   * as the cheater sees it, and the cheater's seat in its log.
    */
   async function readyToCheat(one: Player, two: Player) {
     const { mid, first: cheater, second: honest } = await startMatch(ns, one, two, url, LIMITS, ['nest_of_swarm', 'nest_of_swarm']);
     await until('both at play1 of the first turn', views(one.page, two.page),
-      ([x, y]) => x.phase === 'play1' && y.phase === 'play1' && x.seq === '2' && y.seq === '2', 30_000);
+      ([x, y]) => x.phase === 'play1' && y.phase === 'play1' && x.seq === '0' && y.seq === '0', 30_000);
     const m = await ns.match(mid);
     const { state } = await rebuild(mid, m, LIMITS);
-    expect(m.head).toMatchObject({ seq: 2, toAct: cheater.uid });
+    expect(m.head).toMatchObject({ seq: 0, toAct: cheater.uid });
     expect(toActOf(state)).toBe(cheater.uid);
-    return { mid, cheater, honest, head: m.head as MatchHead, state };
+    return { mid, cheater, honest, head: m.head as MatchHead, state, seat: seatOf(m.meta.a, cheater.uid) };
   }
 
   /** The honest page found the forgery: its dispute, its debug log, No contest on screen; no winner. */
@@ -114,7 +115,7 @@ describe.skipIf(!ENABLED)(`a cheating client against an honest browser (${PROJEC
 
   it('an illegal move (a card from the opponent\'s hand) written with the cheater\'s credentials: the honest browser disputes it (illegal), no contest', async () => {
     await withPlayers(browser!, 'mp-cheat-illegal', ['ivy', 'jon'], async (ivy, jon) => {
-      const { mid, cheater, honest, head, state } = await readyToCheat(ivy, jon);
+      const { mid, cheater, honest, head, state, seat } = await readyToCheat(ivy, jon);
       const theirs = getPlayerState(state, honest.uid).hand[0].id;
       const action: GameAction = { t: 'playCard', cardId: theirs };
       expect(parseAction(action).ok, 'a well-formed action').toBe(true);
@@ -123,28 +124,28 @@ describe.skipIf(!ENABLED)(`a cheating client against an honest browser (${PROJEC
 
       await cheater.page.close();
       await writeAs(cheater.uid, {
-        mid, seq: 3, by: cheater.uid, t: action.t, a: encodeAction(action), h: stateDigest(state), toAct: cheater.uid,
+        mid, seq: 1, by: cheater.uid, a: encodeAction(action), h: stateDigest(state), toAct: cheater.uid,
       });
-      expect(await ns.rest<ActionEntry>(`matches/${mid}/actions/${actionKey(3)}`), 'the rules took it').toMatchObject({ by: cheater.uid, t: 'playCard' });
+      expect(await ns.rest<ActionEntry>(`matches/${mid}/actions/${actionKey(1)}`), 'the rules took it').toMatchObject({ by: seat, a: encodeAction(action) });
 
-      await expectNoContest(mid, honest, cheater, 3, 'illegal');
+      await expectNoContest(mid, honest, cheater, 1, 'illegal');
       assertConsole([...ivy.captures, ...jon.captures], [NO_CONTEST_WARNING]);
     });
   });
 
   it('a legal move with a false digest: the honest browser disputes it (digest), no contest', async () => {
     await withPlayers(browser!, 'mp-cheat-digest', ['kim', 'lou'], async (kim, lou) => {
-      const { mid, cheater, honest, head, state } = await readyToCheat(kim, lou);
-      const honestMove = prepareMove(state, cheater.uid, { t: 'advancePhase' }, { mid, seq: 3, now: head.at + 1_000 });
+      const { mid, cheater, honest, head, state, seat } = await readyToCheat(kim, lou);
+      const honestMove = prepareMove(state, cheater.uid, { t: 'advancePhase' }, { mid, seq: 1, now: head.at + 1_000 });
       if (!honestMove.ok) throw new Error(`advancePhase should be legal here: ${honestMove.reason}`);
       const forged = stateDigest(state); // the state before the move: well formed, but not what the move gives
       expect(forged).not.toBe(honestMove.write.h);
 
       await cheater.page.close();
       await writeAs(cheater.uid, { ...honestMove.write, h: forged });
-      expect(await ns.rest<ActionEntry>(`matches/${mid}/actions/${actionKey(3)}`), 'the rules took it').toMatchObject({ by: cheater.uid, h: forged });
+      expect(await ns.rest<ActionEntry>(`matches/${mid}/actions/${actionKey(1)}`), 'the rules took it').toMatchObject({ by: seat, h: forged });
 
-      await expectNoContest(mid, honest, cheater, 3, 'digest');
+      await expectNoContest(mid, honest, cheater, 1, 'digest');
       assertConsole([...kim.captures, ...lou.captures], [NO_CONTEST_WARNING]);
     });
   });
@@ -159,27 +160,28 @@ describe.skipIf(!ENABLED)(`a cheating client against an honest browser (${PROJEC
       await until('the honest player away', () => ns.rest<{ on?: boolean } | null>(`matches/${mid}/presence/${honest.uid}`),
         (row) => row?.on === false, 10_000);
 
-      // 3: a legal end of turn whose head keeps naming the cheater (the honest player is next).
-      const endTurn = prepareMove(state, cheater.uid, { t: 'endTurn' }, { mid, seq: 3, now: head.at + 1_000 });
+      // 1: a legal end of turn whose head keeps naming the cheater (the honest player is next).
+      const endTurn = prepareMove(state, cheater.uid, { t: 'endTurn' }, { mid, seq: 1, now: head.at + 1_000 });
       if (!endTurn.ok) throw new Error(`endTurn should be legal here: ${endTurn.reason}`);
       expect(endTurn.write.toAct).toBe(honest.uid);
       await writeAs(cheater.uid, { ...endTurn.write, toAct: cheater.uid });
-      // 4: Sacrifice the Ancient out of turn. The online reducer refuses it, so it is computed
+      // 2: three cards for one, out of turn. The online reducer refuses it, so it is computed
       // as local play runs it, with its true digest; the rules take it on the false head.
-      const sacrifice: GameAction = { t: 'sacrificeAncient' };
-      expect(applyAction(endTurn.next, cheater.uid, sacrifice, { now: head.at + 2_000, online: true }).ok).toBe(false);
-      const local = applyAction(endTurn.next, cheater.uid, sacrifice, { now: head.at + 2_000, online: false });
-      if (!local.ok) throw new Error(`sacrificeAncient should be allowed locally: ${local.reason}`);
+      const [c1, c2, c3] = getPlayerState(endTurn.next, cheater.uid).hand;
+      const trade: GameAction = { t: 'discardThree', cardIds: [c1.id, c2.id, c3.id] };
+      expect(applyAction(endTurn.next, cheater.uid, trade, { now: head.at + 2_000, online: true }).ok).toBe(false);
+      const local = applyAction(endTurn.next, cheater.uid, trade, { now: head.at + 2_000, online: false });
+      if (!local.ok) throw new Error(`discardThree should be allowed locally: ${local.reason}`);
       await writeAs(cheater.uid, {
-        mid, seq: 4, by: cheater.uid, t: sacrifice.t, a: encodeAction(sacrifice), h: stateDigest(local.state), toAct: cheater.uid,
+        mid, seq: 2, by: cheater.uid, a: encodeAction(trade), h: stateDigest(local.state), toAct: cheater.uid,
       });
-      expect(await ns.rest(`matches/${mid}/head`), 'the rules took both').toMatchObject({ seq: 4, by: cheater.uid, toAct: cheater.uid });
+      expect(await ns.rest(`matches/${mid}/head`), 'the rules took both').toMatchObject({ seq: 2, by: cheater.uid, toAct: cheater.uid });
 
       // The honest player comes back: the first lobby mount after sign-in resumes the match.
       const page = await reopen(honest);
       await page.goto(`${url}#/lobby`);
       await until('back on the match route', () => matchView(page), (v) => v.session !== undefined, 30_000);
-      await expectNoContest(mid, honest, cheater, 4, 'toAct');
+      await expectNoContest(mid, honest, cheater, 2, 'toAct');
       assertConsole([...max.captures, ...nia.captures], [NO_CONTEST_WARNING]);
     });
   });

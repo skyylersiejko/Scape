@@ -3,7 +3,8 @@
 // Cavern of the See asks before it shows the other hand, and whoever has looked has to choose. What
 // the rules don't allow isn't offered: an Ancient says why, a ritual's button stays dark, a card that
 // can't be part of a price can't be ticked. A form whose choice doesn't work yet says what is
-// missing, and stays as it was filled in. A move that the game refuses is never silent.
+// missing, and stays as it was filled in. A move that the game refuses is never silent, and one that
+// loses the game for want of a landscape is asked about first.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GameState } from '../../src/types';
 import type { Uid } from '../../src/game/actions/types';
@@ -112,6 +113,8 @@ describe.each(KINDS)('the Cavern of the See %s', (_, open, them) => {
     const t = open(CAVERN);
     await useAncient(t);
     await click(t.el, '#btn-question-confirm');
+    // The look is a move of its own, and the Ancient pays for it.
+    expect(getPlayerState(t.state(), t.me).ancient).toBeNull();
     const hand = () => [...t.el.querySelectorAll('#cavern-overlay .cavern-card-btn span:nth-child(2)')].map(s => s.textContent);
     expect(hand()).toEqual(['Pondus (3/3)', 'Spike (3WP)']);
     expect(buttons(t.el, '#cavern-overlay')).toHaveLength(2);
@@ -127,7 +130,7 @@ describe.each(KINDS)('the Cavern of the See %s', (_, open, them) => {
     await click(t.el, '#cavern-overlay .cavern-card-btn');
     const theirs = getPlayerState(t.state(), t.them);
     expect([theirs.hand.map(c => c.defId), theirs.deck.map(c => c.defId)]).toEqual([['spike', 'insect'], ['pondus']]);
-    expect(getPlayerState(t.state(), t.me).ancient!.exhausted).toBe(true);
+    expect(q(t.el, '#cavern-overlay')).toBeNull();
     await redraw(t.el);
     expect(q(t.el, '#cavern-overlay')).toBeNull();
   });
@@ -138,30 +141,33 @@ describe.each(KINDS)('the Cavern of the See %s', (_, open, them) => {
     expect(q(t.el, '#game-question-body')!.textContent).toBe(`${them} has no cards in hand, so it would do nothing.`);
     await click(t.el, '#btn-question-confirm');
     expect(overlays(t.el)).toEqual([]);
-    expect(getPlayerState(t.state(), t.me).ancient!.exhausted).toBe(true);
+    expect(getPlayerState(t.state(), t.me).ancient).toBeNull();
   });
 
-  it.each<[string, (them: string) => string, Spec]>([
-    ['in combat', () => 'An Ancient works only in a play phase.', { at: 'attackers' }],
-    ['without priority', name => `Not yet: ${name} has priority.`, { holder: 'opp' }],
-    ['used already', () => 'Your Ancient has been used already.', { me: { ancient: 'cavern_of_the_see*' } }],
-  ])('%s it says why not, and shows nothing', async (_when, why, spec) => {
-    const t = open({ ...CAVERN, ...spec });
+  it('without priority it says why not, and shows nothing', async () => {
+    const t = open({ ...CAVERN, holder: 'opp' });
     await useAncient(t);
     expect(overlays(t.el)).toEqual([]);
-    expect(note(t.el)).toBe(why(them));
+    expect(note(t.el)).toBe(`Not yet: ${them} has priority.`);
   });
 });
 
-it('the Cavern of the See: once the time to use it is over the hand is closed, and stays closed', async () => {
-  const t = online({ me: { ancient: 'cavern_of_the_see' }, opp: { hand: ['pondus'] } });
+it('the Cavern of the See: when the clock has chosen, the hand is closed', async () => {
+  const t = online({ me: { ancient: 'cavern_of_the_see' }, opp: { hand: ['pondus'], deck: ['insect'] } });
   await useAncient(t);
   await click(t.el, '#btn-question-confirm');
-  const play = t.state();
-  t.ctl.snapshot({ ...play, phase: 'combat', combatStep: 'attackers' });
-  expect(q(t.el, '#cavern-overlay')).toBeNull();
-  t.ctl.snapshot({ ...play, phase: 'play2' });
-  expect(q(t.el, '#cavern-overlay')).toBeNull();
+  expect(overlays(t.el)).toEqual(['cavern-overlay']);
+  vi.setSystemTime(t.state().deadline!.at);
+  expect(t.ctl.arrive(BO, { t: 'claimTimeout' }).ok).toBe(true);
+  expect(overlays(t.el)).toEqual([]);
+  expect(getPlayerState(t.state(), BO).hand).toHaveLength(1);
+});
+
+it('while the other player chooses a card of the hand, the board says so and nothing is offered', () => {
+  const t = online({ turn: 'opp', holder: 'opp', recycle: 'opp', me: { hand: ['pondus', 'spike', 'ignite'], ancient: 'misty_isle' } });
+  expect(q(t.el, '.center-phase-desc')!.textContent).toBe('Bo looks at your hand and chooses a card of it.');
+  expect(q<HTMLButtonElement>(t.el, '#btn-discard-three')!.disabled).toBe(true);
+  expect(q(t.el, '#btn-pass-priority')).toBeNull();
 });
 
 describe.each(KINDS)('Smoldering Volcano %s', (_, open, them) => {
@@ -183,12 +189,88 @@ describe.each(KINDS)('Smoldering Volcano %s', (_, open, them) => {
     expect(getPlayerState(t.state(), t.me).yard.map(c => c.defId)).toEqual(['wasp']);
   });
 
-  it('while attackers are picked it says why not, instead of a list whose choice does nothing', async () => {
-    const t = open({ ...VOLCANO, at: 'attackers' });
+  it.each<[string, Spec]>([
+    ['while attackers are picked', { at: 'attackers' }],
+    ['over a card on the stack', { stack: [['opp', 'spike']] }],
+    ['on the other player\'s turn', { turn: 'opp' }],
+  ])('%s as well, and then it is gone', async (_when, spec) => {
+    const t = open({ ...VOLCANO, ...spec });
+    const volcano = t.mine('smoldering_volcano');
+    await useAncient(t);
+    await click(t.el, `#volcano-overlay [data-target="${idOf(t.state(), t.them, 'pondus')}"]`);
+    expect(getPlayerState(t.state(), t.them).yard.map(c => c.defId)).toEqual(['pondus']);
+    expect(getPlayerState(t.state(), t.me).ancient).toBeNull();
+    expect(q(t.el, `.card[data-id="${volcano}"]`)).toBeNull();
+  });
+
+  it('without priority it says why not, instead of a list whose choice does nothing', async () => {
+    const t = open({ ...VOLCANO, holder: 'opp' });
     await useAncient(t);
     expect(overlays(t.el)).toEqual([]);
-    expect(note(t.el)).toBe('An Ancient works only in a play phase.');
+    expect(note(t.el)).toBe(`Not yet: ${them} has priority.`);
   });
+});
+
+describe.each(KINDS)('"Discard 3, draw 1" %s', (_, open) => {
+  const FIVE: Spec = { me: { hand: ['ignite', 'pondus', 'landscape', 'grow', 'spike'], deck: ['insect'] } };
+  const form = (el: HTMLElement) => q(el, '#discard-three-overlay');
+  const tick = async (t: Table, ...names: string[]): Promise<void> => {
+    for (const name of names) await click(t.el, `.discard-cb[value="${t.mine(name)}"]`);
+  };
+
+  it.each<[string, boolean, Spec]>([
+    ['three cards', true, { me: { hand: ['ignite', 'pondus', 'landscape'] } }],
+    ['two cards', false, { me: { hand: ['ignite', 'pondus'] } }],
+    ['three cards, and no card left to draw', true, { me: { hand: ['ignite', 'pondus', 'landscape'], deck: [] } }],
+  ])('with %s in the hand it is offered: %s', (_hand, offered, spec) => {
+    expect(q<HTMLButtonElement>(open(spec).el, '#btn-discard-three')!.disabled).toBe(!offered);
+  });
+
+  it('asks for three cards, no fewer, and the new one is there', async () => {
+    const t = open(FIVE);
+    const before = t.state();
+    await click(t.el, '#btn-discard-three');
+    expect([...t.el.querySelectorAll('.dialog-box')].map(b => b.textContent)).toEqual(['Ignite (1WP)', 'Pondus (3/3)', 'Landscape', 'Grow (3WP)', 'Spike (3WP)']);
+    await tick(t, 'ignite', 'grow');
+    await click(t.el, '#btn-discard-three-confirm');
+    expect(line(t.el)).toEqual({ text: 'It costs 3 cards, and you have ticked 2.', alert: true });
+    expect(t.state()).toBe(before);
+
+    await tick(t, 'spike');
+    expect(line(t.el)).toEqual({ text: 'Ticked: 3 of 3 cards.', alert: false });
+    await click(t.el, '#btn-discard-three-confirm');
+    expect(overlays(t.el)).toEqual([]);
+    const me = getPlayerState(t.state(), t.me);
+    expect([me.hand.map(c => c.defId), me.yard.map(c => c.defId)]).toEqual([['pondus', 'landscape', 'insect'], ['ignite', 'grow', 'spike']]);
+  });
+
+  it('stays open with its ticks when the board is drawn again, and once it is closed it stays closed', async () => {
+    const t = open(FIVE);
+    for (const close of [() => click(t.el, '#btn-discard-three-cancel'), async () => press(q(form(t.el)!, '.dialog')!, 'Escape')]) {
+      await click(t.el, '#btn-discard-three');
+      expect(ticked(t.el)).toEqual([]);
+      await tick(t, 'pondus', 'landscape');
+      await redraw(t.el);
+      expect(t.el.querySelectorAll('#discard-three-overlay')).toHaveLength(1);
+      expect(ticked(t.el)).toEqual([t.mine('pondus'), t.mine('landscape')]);
+      expect(line(t.el).text).toBe('Ticked: 2 of 3 cards.');
+      await close();
+      await click(t.el, '#btn-settings-close');
+      expect(form(t.el)).toBeNull();
+    }
+  });
+});
+
+it('"Discard 3, draw 1" online: it closes when the game waits for the other player, and doesn\'t come back by itself', async () => {
+  const t = online({ me: { hand: ['ignite', 'pondus', 'landscape', 'grow'] } });
+  await click(t.el, '#btn-discard-three');
+  const mine = t.state();
+  t.ctl.snapshot({ ...mine, priorityPlayer: BO });
+  expect(overlays(t.el)).toEqual([]);
+  expect(q<HTMLButtonElement>(t.el, '#btn-discard-three')!.disabled).toBe(true);
+  t.ctl.snapshot(mine);
+  expect(overlays(t.el)).toEqual([]);
+  expect(q<HTMLButtonElement>(t.el, '#btn-discard-three')!.disabled).toBe(false);
 });
 
 describe.each(KINDS)('an Ignite from the hand %s', (_, open, them) => {
@@ -371,6 +453,7 @@ it('Study in an answer: each spell has the targets that it has from the hand, an
 describe('a Wasp', () => {
   it.each<[string, [boolean, boolean], Spec]>([
     ['two landscapes and another card', [true, false], { me: { hand: ['wasp', 'spike'], field: times(2, 'landscape') } }],
+    ['two landscapes and no other card', [false, false], { me: { hand: ['wasp'], field: times(2, 'landscape') } }],
     ['three landscapes and no other card', [false, true], { me: { hand: ['wasp'], field: times(3, 'landscape') } }],
     ['three landscapes and another card', [true, true], { me: { hand: ['wasp', 'spike'], field: times(3, 'landscape') } }],
     ['two landscapes that can still be used, a third that can\'t', [true, false], { me: { hand: ['wasp', 'spike'], field: ['landscape', 'landscape', 'landscape*'] } }],
@@ -379,6 +462,16 @@ describe('a Wasp', () => {
     await click(t.el, `#hand-cards [data-id="${t.mine('wasp')}"]`);
     expect(q<HTMLButtonElement>(t.el, '#btn-wasp-discard')!.disabled).toBe(!discard);
     expect(q<HTMLButtonElement>(t.el, '#btn-wasp-extra')!.disabled).toBe(!extra);
+    expect(q<HTMLButtonElement>(t.el, '#btn-wasp-sacrifice')!.disabled).toBe(false);
+  });
+
+  it('paid with a landscape given up: one of the two exhausted ones goes, and it brings no WP', async () => {
+    const t = online({ me: { hand: ['wasp'], field: times(2, 'landscape') } });
+    const wasp = t.mine('wasp');
+    await click(t.el, `#hand-cards [data-id="${wasp}"]`);
+    await click(t.el, '#btn-wasp-sacrifice');
+    expect(t.ctl.acts).toEqual([{ t: 'playCard', cardId: wasp, pay: { k: 'sacrificeLandscape' } }]);
+    expect(getPlayerState(t.state(), ANN)).toMatchObject({ willPower: 10, hand: [], battlefield: [{ defId: 'landscape', exhausted: true }], yard: [{ defId: 'landscape' }] });
   });
 
   it('paid with a card from the hand: which one is asked, the Wasp itself is not among them', async () => {
@@ -393,9 +486,113 @@ describe('a Wasp', () => {
   });
 });
 
+describe.each(KINDS)('a turn that would end without a landscape in play %s', (_, open) => {
+  const NONE: Spec = { me: { field: ['insect'], hand: ['landscape'] }, opp: { field: ['landscape'] } };
+
+  it.each<[button: string, at: 'play1' | 'play2' | 'end']>([
+    ['#btn-end-turn', 'play1'],
+    ['#btn-end-turn', 'play2'],
+    ['#btn-next-phase', 'play2'],
+    ['#btn-pass-priority', 'play2'],
+    ['#btn-next-phase', 'end'],
+    ['#btn-pass-priority', 'end'],
+  ])('%s in %s asks first; no leaves the turn as it is, yes loses the game', async (end, at) => {
+    const t = open({ ...NONE, at });
+    const before = t.state();
+    expect(q(t.el, '.center-phase-desc')!.textContent).toBe('You have no landscape in play: you lose the game when your turn ends.');
+    await click(t.el, end);
+    expect(overlays(t.el)).toEqual(['game-question']);
+    expect(q(t.el, '#game-question')!.textContent).toContain('End your turn without a landscape?');
+    await click(t.el, '#btn-question-cancel');
+    expect([t.state(), overlays(t.el)]).toEqual([before, []]);
+
+    await click(t.el, end);
+    await click(t.el, '#btn-question-confirm');
+    await vi.advanceTimersByTimeAsync(5000);
+    expect([t.state().winner, t.state().endReason]).toEqual([t.them, 'noLandscapes']);
+  });
+
+  it.each<[string, Spec]>([
+    ['with a landscape in play', { me: { field: ['landscape'] } }],
+    ['with one waiting in the ritual zone, which is in play as well', { me: { zone: ['landscape'] } }],
+    ['before the first landscape of the game', { me: {}, over: {} }],
+  ])('%s it just ends', async (_when, spec) => {
+    const t = open({ ...spec, opp: { field: ['landscape'] } });
+    if (!spec.me!.field && !spec.me!.zone) getPlayerState(t.state(), t.me).hadLandscape = false;
+    await click(t.el, '#btn-end-turn');
+    expect(overlays(t.el)).toEqual([]);
+    expect(t.state().currentTurn).toBe(t.them);
+  });
+
+  it('on the way to another phase nothing is asked', async () => {
+    const t = open(NONE);
+    await click(t.el, '#btn-next-phase');
+    expect([t.state().phase, overlays(t.el)]).toEqual(['combat', []]);
+  });
+
+  it('the last landscape is given up only after a question, any other at once', async () => {
+    const t = open({ me: { field: ['landscape', 'landscape'] }, opp: { field: ['landscape'] } });
+    const giveUp = (name: string) => {
+      q(t.el, `#my-landscapes .card[data-id="${t.mine(name)}"]`)!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      return vi.advanceTimersByTimeAsync(0);
+    };
+    await giveUp('landscape');
+    expect([overlays(t.el), getPlayerState(t.state(), t.me).willPower]).toEqual([[], 11]);
+    await giveUp('landscape');
+    expect(q(t.el, '#game-question')!.textContent).toContain('Give up your last landscape?');
+    expect(getPlayerState(t.state(), t.me).willPower).toBe(11);
+    await click(t.el, '#btn-question-confirm');
+    expect(getPlayerState(t.state(), t.me)).toMatchObject({ willPower: 12, battlefield: [] });
+  });
+});
+
+it('against Willow the result says how the game was won; online the match\'s own item does', async () => {
+  for (const [, open] of KINDS) {
+    const t = open({ at: 'play2', me: { field: ['insect'] }, opp: { field: ['landscape'] } });
+    await click(t.el, '#btn-end-turn');
+    await click(t.el, '#btn-question-confirm');
+    expect(overlays(t.el)).toContain('win-overlay');
+    expect(q(t.el, '#win-how')?.textContent).toBe(open === againstWillow ? 'You had no landscape in play at the end of your turn.' : undefined);
+    screen!.destroy();
+  }
+  screen = null;
+});
+
+describe('what happens by itself is said over the board, with the players\' names', () => {
+  const popup = (el: HTMLElement) => [...el.querySelectorAll('#ritual-toast > div')].map(d => d.textContent!.trim());
+
+  it('a landscape that comes from the deck after three turns without one: no ritual, and only once the turn\'s own popup is closed', async () => {
+    const t = online({ me: { field: ['landscape'], deck: ['landscape', 'insect', 'insect'] } });
+    t.ctl.snapshot({ ...t.state(), p1State: { ...t.state().p1State, turnsWithoutLandscape: 2 } });
+    await click(t.el, '#btn-end-turn');
+    expect([q(t.el, '#turn-popup-overlay') !== null, popup(t.el)]).toEqual([true, []]);
+    await click(t.el, '#btn-turn-popup-okay');
+    const said = ['🔮', '🌱 You have played no landscape for three turns: one comes from the deck, exhausted.'];
+    expect(popup(t.el)).toEqual(said);
+
+    // It stays for its time while the board is drawn again, and is gone then.
+    await vi.advanceTimersByTimeAsync(2000);
+    await redraw(t.el);
+    expect(popup(t.el)).toEqual(said);
+    await vi.advanceTimersByTimeAsync(2200);
+    expect(popup(t.el)).toEqual([]);
+    await redraw(t.el);
+    expect(popup(t.el)).toEqual([]);
+  });
+
+  it('a ritual: its name, what it did, and that it was one', async () => {
+    const t = online({ me: { yard: ['landscape'], field: ['insect', 'landscape'] } });
+    await ritual(t, 'btn-ritual-nourish');
+    await click(t.el, '#btn-nourish-confirm');
+    const [, said, sub] = popup(t.el);
+    expect(said).toMatch(/^🌿 NOURISH: Insect /);
+    expect(sub).toBe('RITUAL ACTIVATED');
+  });
+});
+
 describe('a move that the game refuses says why', () => {
   it('in a list that is still open when the game has moved on', async () => {
-    const t = againstWillow({ me: { hand: ['ignite'] } });
+    const t = againstWillow({ me: { hand: ['ignite'], field: ['landscape'] } });
     await click(t.el, `#hand-cards [data-id="${t.mine('ignite')}"]`);
     const target = q(t.el, '#target-overlay .btn-target')!;
     await click(t.el, '#btn-end-turn');

@@ -76,6 +76,7 @@ All are in `lib/expr.mjs`, each defined once. A module that writes one out by it
 | `NR(depth)` | the database after the update, from `depth` levels down |
 | `NEW(f)`, `OLD(f)` | field `f` of the row after and before the write |
 | `KEY(x)`, `SLOT(s, size)` | the action-log key of a number, the ring slot of a message |
+| `IS_MOVE(a, t)` | "the payload `a` of an action is one of type `t`"; an error on null |
 | `elapsed(at, ms)`, `max2(x, y)`, `DAY` | `now - at >= ms`, the larger one, the UTC day number |
 | `re(regexp)`, `oneOf(words)` | a rules regex from a contract format or a word list |
 | `enumCheck(words)`, `formatCheck(regexp)` | the `.validate` text of a word or a format |
@@ -164,7 +165,7 @@ Two more files are shared: `ranked-world.ts` (players with ratings, ranked match
 | `partial-writes` | rows of a match, the lobby and the queue, written field by field |
 | `presence`, `queue`, `pairing`, `setup`, `moves`, `match-presence`, `result` | the lobby, the casual queue and the match, path by path |
 | `head-v2`, `final-v2`, `noancient` | the action budget and the turn window; when a result is final; the ranked forfeit for not picking an Ancient |
-| `action-text` | an action's payload: the characters every canonical action can hold (no emulator), then only printable ASCII and at most `actionMaxLen` characters under the rules, the longest list actions accepted |
+| `action-text` | an action's payload: the characters every canonical action can hold (no emulator), then only a type there is, printable ASCII and at most `actionMaxLen` characters under the rules, the longest action of every type accepted |
 | `accounts` | usernames, profiles and inboxes |
 | `ranked-queue`, `ranked-pair` | who may queue for ranked, and the pairing with its frozen ratings, stakes and limits |
 | `apply`, `wallet`, `leaderboard` | the rating change of a match, once and whole, with a property test; SP; the season's board |

@@ -34,7 +34,7 @@ interface Harness {
   ready: boolean;
   view: string;
   wp(): number;
-  ancient(): { id: string; def: string; exhausted: boolean } | null;
+  ancient(): string | null;
   acts(): string[];
 }
 
@@ -58,7 +58,7 @@ function put(s: GameState, uid: string, cards: Array<[string, Zone]>): GameState
 
 /** Both Ancients chosen through the reducer (online or not), from a game made now. */
 function picked(p1: string, p2: string, mine: string, theirs: string, online: boolean): GameState {
-  let s = createInitialGameState(online ? 'harness-match' : 'local_bot_game', p1, p2, 100, 100, { seed: SEED, now: Date.now() });
+  let s = createInitialGameState(online ? 'harness-match' : 'local_bot_game', p1, p2, { seed: SEED, now: Date.now() });
   for (const [by, defId] of [[p1, mine], [p2, theirs]] as const) {
     const r = applyAction(s, by, { t: 'selectAncient', defId }, { now: Date.now(), online });
     if (!r.ok) throw new Error(`harness: ${r.reason}`);
@@ -85,10 +85,7 @@ function show(screen: BotGameScreen, state: () => GameState, me: string): void {
   // picker, in the page): draw it again, as the next move would.
   (screen as unknown as { render(): void }).render();
   harness.wp = () => getPlayerState(state(), me).willPower;
-  harness.ancient = () => {
-    const a = getPlayerState(state(), me).ancient;
-    return a ? { id: a.id, def: a.defId, exhausted: a.exhausted } : null;
-  };
+  harness.ancient = () => getPlayerState(state(), me).ancient?.defId ?? null;
   harness.ready = true;
 }
 
@@ -154,7 +151,7 @@ switch (view) {
     break;
   }
   case 'online-picker':
-    online(createInitialGameState('harness-match', ANN, BO, 100, 100, { seed: SEED, now: Date.now() }));
+    online(createInitialGameState('harness-match', ANN, BO, { seed: SEED, now: Date.now() }));
     break;
   case 'nocontest':
     online(mainPhase(picked(ANN, BO, ancient, 'misty_isle', true), ANN, BO), 'An Ancient was not chosen in time.');

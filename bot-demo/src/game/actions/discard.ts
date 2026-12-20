@@ -1,5 +1,7 @@
-// The card that is owed after the Ancient and two landscapes were given up for three cards.
+// Cards of the hand for the yard: the one that is owed after the Ancient and two landscapes were
+// given up for three cards, and three for a new one.
 import type { GameState } from '../../types';
+import { discardThree } from '../engine';
 import { discardFromHand } from './plays';
 import { illegal, type ActionHandler, type HandlerTable } from './types';
 
@@ -16,6 +18,13 @@ const discardHandler: ActionHandler<'discard'> = (state, actor, { cardId }) => {
   return done;
 };
 
+/** At any time, without priority. */
+const discardThreeHandler: ActionHandler<'discardThree'> = (state, actor, { cardIds }) => {
+  const next = discardThree(state, actor, cardIds);
+  return next === state ? illegal('those are not three cards of your hand') : next;
+};
+
 export const discardHandlers: HandlerTable = {
   discard: discardHandler,
+  discardThree: discardThreeHandler,
 };

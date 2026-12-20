@@ -1,7 +1,6 @@
 // The cards as the board shows them, as markup: what is printed on a card, how it stands there, its
 // tooltip. What a click or a drag does with one is the screen's part (screens/GameScreen.ts).
 import { CARD_DEFS } from '../../game/constants';
-import { isAsleep } from '../../game/rules';
 import type { CardInstance, CardType, PlayerGameState } from '../../types';
 
 const EMOJI: Readonly<Record<CardType, string>> = { being: '🐉', landscape: '🌿', ancient: '⭐', spell: '✨' };
@@ -42,6 +41,8 @@ export interface CardLook {
   readonly ancient?: boolean;
   readonly attacking?: boolean;
   readonly onStack?: boolean;
+  /** In the other player's ritual zone, which has no place of its own on the board. */
+  readonly inRitual?: boolean;
   /** Picked to block, and the attacker comes next. */
   readonly picksAttacker?: boolean;
   readonly blocking?: boolean;
@@ -54,7 +55,6 @@ export function cardHtml(card: CardInstance, look: CardLook = {}): string {
   const def = CARD_DEFS[card.defId];
   if (!def) return '';
   const inHand = look.handPrice !== undefined;
-  const asleep = isAsleep(card);
   const classes = [
     'card', `card-${def.type}`,
     card.exhausted && 'exhausted',
@@ -62,7 +62,6 @@ export function cardHtml(card: CardInstance, look: CardLook = {}): string {
     look.attacking && (attackTaps(card) ? 'attacker turned' : 'attacker'),
     look.blocking && 'blocker',
     look.onStack && 'on-stack',
-    asleep && 'summoning-sick',
     inHand && 'hand-card',
     'tooltip-container',
   ].filter(Boolean).join(' ');
@@ -75,7 +74,6 @@ export function cardHtml(card: CardInstance, look: CardLook = {}): string {
   const numbers = def.type === 'being'
     ? `<span class="card-power">${def.power}</span><span class="card-toughness">${def.toughness}</span>${
       card.counters > 0 ? `<span style="color:var(--red);font-size:8px">-${card.counters}</span>` : ''}${
-      asleep ? '<span title="Cannot attack this turn" style="font-size:8px">😴</span>' : ''}${
       inHand ? `<span style="color:var(--green-dim);font-size:7px">🌿${look.handPrice}</span>` : ''}`
     : def.type === 'spell' ? `<span class="card-cost">${look.handPrice ?? def.cost}WP</span>`
     : '';
@@ -86,7 +84,7 @@ export function cardHtml(card: CardInstance, look: CardLook = {}): string {
         <div class="card-image">${picture}</div>
         <div class="card-name">${def.name}</div>
         ${numbers && `<div class="card-stats">${numbers}</div>`}
-        ${look.onStack ? '<div class="stack-badge-small">STACK</div>' : ''}
+        ${look.onStack || look.inRitual ? `<div class="stack-badge-small">${look.onStack ? 'STACK' : 'RITUAL'}</div>` : ''}
         ${look.picksAttacker ? '<div class="block-select-indicator">🛡→</div>' : ''}
         <div class="tooltip">${def.name}<br><span style="color:var(--text-dim)">${def.description}</span>${look.hint ?? ''}</div>
       </div>
@@ -99,7 +97,7 @@ export function cardHtml(card: CardInstance, look: CardLook = {}): string {
  */
 export function mouseHint(card: CardInstance, ps: PlayerGameState): string {
   const isIn = (zone: readonly CardInstance[]) => zone.some(c => c.id === card.id);
-  const how = ps.ancient?.id === card.id ? `${card.exhausted ? '' : 'Double click: use it. '}Right click: sacrifice it.`
+  const how = ps.ancient?.id === card.id ? 'Double click: use it.'
     : isIn(ps.hand) ? 'Click it, or drag it onto the board, to play it.'
     : isIn(ps.ritualZone) ? 'Right click: take it back.'
     : isIn(ps.battlefield) && CARD_DEFS[card.defId]?.type === 'landscape' ? 'Right click: sacrifice it.'

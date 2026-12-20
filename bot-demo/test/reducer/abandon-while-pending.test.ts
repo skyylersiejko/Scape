@@ -20,6 +20,7 @@ import { applyEntry, checkClaim, checkTurn } from '../../src/match/online/replay
 import { planAbandon } from '../../src/match/online/abandon';
 import { DEADLINE_MARGIN_MS } from '../../src/match/online/session';
 import { LIMITS } from '../../src/net/contract';
+import { seatOf } from '../lib/log';
 import {
   P1, P2, T0, cid, combatState, local, online, other, patchPlayer, pregameState, turnState, withStack,
 } from './fixtures';
@@ -46,7 +47,7 @@ function writeAndReplay(s: GameState, by: string, action: GameAction): Outcome {
   const prepared = prepareMove(s, by, action, { mid: MID, seq: SEQ, now: WRITER_NOW });
   if (!prepared.ok) return { ok: false, reason: prepared.reason };
   const { write } = prepared;
-  const entry = { n: SEQ, by, t: write.t, a: write.a, at: SERVER_AT, h: write.h };
+  const entry = { by: seatOf(P1, by), a: write.a, at: SERVER_AT, h: write.h };
   const replayed = applyEntry(s, SEQ, entry, { prevAt: SERVER_AT - 1_000, turnMs: LIMITS.turnMs });
   if (!replayed.ok) return { ok: false, reason: `replay: ${replayed.finding.why}: ${replayed.finding.detail}` };
   const claimFinding = write.claim
@@ -130,7 +131,7 @@ describe("the waiting player's claimTimeout during the opponent's discard (uncha
   // P2 owes the discard in P1's turn; P1 waits. The rules let P1 claim from turnMs after the head.
   const headAt = T0;
   const s = timed(turnState(P1, P1, { pendingDiscard: { uid: P2, n: 1 } }));
-  const entry = (at: number, a: string, h: string) => ({ n: SEQ, by: P1, t: 'claimTimeout', a, at, h });
+  const entry = (at: number, a: string, h: string) => ({ by: seatOf(P1, P1), a, at, h });
 
   it('is accepted from turnMs on: the default discards the last card in hand, and the peers agree', () => {
     expect(getPending(s)).toEqual({ kind: 'discard', actors: [P2] });
@@ -176,14 +177,17 @@ describe("the abandon window is unchanged: the opponent's presence off for aband
     throw new Error('unbalanced rule expression');
   }
 
+  /** That the move is a claimAbandon, as the rules ask it of its payload. */
+  const IS_ABANDON = `.beginsWith('{"t":"claimAbandon"')`;
+
   it('the rules: a claimAbandon move, from either player, needs exactly that (head rule 4)', () => {
     const head: string = rules.rules.matches.$m.head['.write'];
-    expect(groupAfter(head, "=== 'claimAbandon') ? (")).toBe(ABANDON_OK);
+    expect(groupAfter(head, `${IS_ABANDON} ? (`)).toBe(ABANDON_OK);
   });
 
   it('the rules: an abandon claim names its writer and needs the same', () => {
     const claim: string = rules.rules.matches.$m.result.claim['.write'];
-    expect(claim).toContain(`=== 'claimAbandon' && newData.child('w').val() === auth.uid && ${ABANDON_OK}`);
+    expect(claim).toContain(`${IS_ABANDON} && newData.child('w').val() === auth.uid && ${ABANDON_OK}`);
   });
 
   it('replay leaves the window to the rules: no writer or time check for claimAbandon', () => {

@@ -233,6 +233,8 @@
 .wide .deck-widget-count { top: auto; bottom: 6px; padding: 3px 5px; font-size: 13px; background: #0a0015d9; transform: translateX(-50%); }
 .wide .my-wp-circle { --round: min(76px, calc(var(--hand-h) * .5), calc(var(--foot-left) - var(--deck-w) - 14px)); position: static; flex: none; width: var(--round); height: var(--round); box-shadow: 0 0 18px rgba(255, 215, 0, .35); transform: none; pointer-events: auto; }
 .wide .my-wp-circle .wp-value { font-size: clamp(16px, calc(var(--hand-h) * .13), 24px); }
+.wide .my-wp { display: flex; flex: 1 1 0; flex-direction: column; align-items: center; gap: 6px; min-width: 0; max-width: 130px; }
+.wide #btn-discard-three { width: 100%; padding: 4px 6px; font-size: clamp(12px, 1.05vw, 14px); line-height: 1.25; letter-spacing: 0; text-transform: none; box-shadow: 2px 2px 0 #000; }
 .wide .hand-cards { --w: calc(var(--hand-h) * 5 / 7); --h: var(--hand-h); justify-content: center; height: var(--hand-h); padding: 0; overflow: visible; }
 .wide .hand-card:hover { transform: translateY(-6px); }
 .wide .log-bar { height: var(--hand-h); border: 1px solid #3a1470; }

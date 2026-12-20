@@ -18,6 +18,7 @@ const VALID: Record<ActionType, GameAction[]> = {
     { t: 'playCard', cardId: 'c12', target: 'c40' },
     { t: 'playCard', cardId: 'c3', pay: { cardId: 'c9', k: 'discard' } },
     { t: 'playCard', cardId: 'c3', pay: { k: 'extraLandscape' } },
+    { t: 'playCard', cardId: 'c3', pay: { k: 'sacrificeLandscape' } },
     { t: 'playCard', cardId: 'c3', pay: { k: 'extraLandscape' }, target: 'p2' },
   ],
   declareAttackers: [
@@ -34,7 +35,8 @@ const VALID: Record<ActionType, GameAction[]> = {
     { t: 'chooseDamageMode', mode: 'multiplicative' },
   ],
   useAncient: [{ t: 'useAncient' }, { t: 'useAncient', target: 'opponent' }, { t: 'useAncient', target: 'c77' }],
-  sacrificeAncient: [{ t: 'sacrificeAncient' }],
+  recycle: [{ t: 'recycle', cardId: 'c60' }],
+  exileCancel: [{ t: 'exileCancel', cardId: 'c9' }],
   sacrificeLandscape: [{ t: 'sacrificeLandscape', cardId: 'c8' }],
   ritualAdd: [{ t: 'ritualAdd', cardId: 'c8' }],
   ritualRemove: [{ t: 'ritualRemove', cardId: 'c8' }],
@@ -58,6 +60,7 @@ const VALID: Record<ActionType, GameAction[]> = {
   lastBreath: [{ t: 'lastBreath' }],
   sacAncientAndLandscapes: [{ t: 'sacAncientAndLandscapes', landscapeIds: ['c10', 'c11'] }],
   discard: [{ t: 'discard', cardId: 'c50' }],
+  discardThree: [{ t: 'discardThree', cardIds: ['c50', 'c51', 'c52'] }],
   concede: [{ t: 'concede' }],
   claimTimeout: [{ t: 'claimTimeout' }],
   claimAbandon: [{ t: 'claimAbandon' }],
@@ -85,7 +88,7 @@ const WRONG: Record<string, unknown[]> = {
   defId: [1, true, null, ['misty_isle'], {}, 'Misty_Isle', 'grow', ''],
   cardId: [12, null, ['c1'], {}, '', 'x12', 'C12'],
   target: [1, null, [], {}, '', 'bot_opponent', 'a'.repeat(129)],
-  pay: ['discard', 1, null, [], { k: 'discard' }, { k: 'other' }, { cardId: 'c9' }, { k: 'extraLandscape', cardId: 'c9' }, { k: 'discard', cardId: 'c9', x: 1 }],
+  pay: ['discard', 1, null, [], { k: 'discard' }, { k: 'other' }, { cardId: 'c9' }, { k: 'extraLandscape', cardId: 'c9' }, { k: 'sacrificeLandscape', cardId: 'c9' }, { k: 'discard', cardId: 'c9', x: 1 }],
   cardIds: ['c1', [], null, {}, [1], ['c1', 'c1'], ['bad']],
   on: [1, 'true', null, 0],
   pairs: ['c1', [], null, [['c1']], [['c1', 'c2', 'c3']], [['c1', 'c1']], [['c5', 'c1'], ['c5', 'c2']], [{ 0: 'c5', 1: 'c1' }], [[1, 2]]],
@@ -101,10 +104,10 @@ const WRONG: Record<string, unknown[]> = {
 };
 
 describe('parseAction: valid actions', () => {
-  it('covers all 28 action types', () => {
+  it('covers all 30 action types', () => {
     const covered = Object.keys(VALID).sort();
     expect(covered).toEqual(Object.values(ACTION_FAMILIES).flat().slice().sort());
-    expect(covered).toHaveLength(28);
+    expect(covered).toHaveLength(30);
   });
 
   it.each(ALL_VALID.map((a) => [a.t, a] as const))('accepts %s %#', (_t, a) => {
@@ -214,6 +217,7 @@ describe('parseAction: rejections', () => {
       reject({ t: 'evolve', wp: 1, landscapeId: id });
       reject({ t: 'nourish', beingId: id, yardLandscapeId: 'c3' });
       reject({ t: 'sacAncientAndLandscapes', landscapeIds: [id, 'c3'] });
+      reject({ t: 'discardThree', cardIds: ['c1', 'c2', id] });
     }
   });
 
@@ -221,6 +225,7 @@ describe('parseAction: rejections', () => {
     expect(reject({ t: 'declareAttackers', cardIds: ['c1', 'c1'], on: true })).toMatch(/duplicate/);
     expect(reject({ t: 'cultivate', yardBeingId: 'c9', sacrificeIds: ['c2', 'c2'] })).toMatch(/duplicate/);
     expect(reject({ t: 'sacAncientAndLandscapes', landscapeIds: ['c2', 'c2'] })).toMatch(/duplicate/);
+    expect(reject({ t: 'discardThree', cardIds: ['c1', 'c2', 'c1'] })).toMatch(/duplicate/);
     expect(reject({ t: 'declareBlockers', pairs: [['c5', 'c1'], ['c5', 'c2']] })).toMatch(/duplicate/);
     expect(reject({ t: 'declareBlockers', pairs: [['c5', 'c5']] })).toMatch(/bad pairs/);
     expect(reject({ t: 'playCard', cardId: 'c3', pay: { k: 'discard', cardId: 'c3' } })).toMatch(/pay.cardId/);
@@ -235,6 +240,7 @@ describe('parseAction: rejections', () => {
     expect(reject({ t: 'declareAttackers', cardIds: many(ACTION_MAX_IDS + 1), on: true })).toMatch(/length/);
     expect(reject({ t: 'declareAttackers', cardIds: [], on: true })).toMatch(/length/);
     expect(reject({ t: 'study', yardSpellId: 'c900', sacrificeIds: [] })).toMatch(/length/);
+    for (const n of [2, 4]) expect(reject({ t: 'discardThree', cardIds: many(n) })).toMatch(/length/);
     const pairs = many(ACTION_MAX_IDS + 1).map((id, i) => [id, `c${900 + i}`]);
     expect(reject({ t: 'declareBlockers', pairs })).toMatch(/length/);
   });

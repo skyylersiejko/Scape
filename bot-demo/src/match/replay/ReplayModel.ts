@@ -104,9 +104,8 @@ export type Verdict =
 /** One log entry as it is stored, and what the replay made of it. */
 export interface MoveRow {
   readonly seq: number;
-  /** The writer the entry names: any text, since a stored entry proves nothing by itself. */
-  readonly by: string | null;
-  readonly t: string | null;
+  /** The player whose seat the entry names; null when it names none. */
+  readonly by: Uid | null;
   /** The payload, when it decodes. */
   readonly action: GameAction | null;
   /** The server's time of the entry. */
@@ -317,8 +316,8 @@ async function judge(input: ReplayInput): Promise<ReplayModel> {
       const entry = entryAt(log, f.seq);
       // A failing head or claim belongs to a move that passed (the replay applied it); every other finding is the entry's own.
       const what: Fault['what'] = f.why === 'claim' ? 'claim' : f.why === 'toAct' && r.seq === f.seq ? 'head' : 'entry';
-      const by = what === 'claim' ? playerOf(meta, claim?.by) : what === 'head' ? playerOf(meta, head?.by) : playerOf(meta, entry?.by);
-      if (f.why === 'digest' && entry) draft.computed = computedAfter(draft.states[f.seq - 1], entry, f.seq);
+      const by = what === 'claim' ? playerOf(meta, claim?.by) : what === 'head' ? playerOf(meta, head?.by) : writerOf(meta, entry?.by);
+      if (f.why === 'digest' && entry) draft.computed = computedAfter(draft.states[f.seq - 1], entry, by, f.seq);
       return finish(draft, { kind: 'fault', fault: { seq: f.seq, why: f.why, detail: f.detail, what, by } });
     }
     if (head && head.seq > r.seq) return finish(draft, { kind: 'incomplete', reason: MODEL_TEXT.gap(r.seq, head.seq) });
@@ -369,6 +368,11 @@ function playerOf(meta: Pick<MatchMeta, 'a' | 'b'>, uid: unknown): Uid | null {
   return typeof uid === 'string' && otherPlayer(meta, uid) !== '' ? uid : null;
 }
 
+/** The player of the seat that an entry names as its writer. */
+function writerOf(meta: Pick<MatchMeta, 'a' | 'b'> | null, seat: unknown): Uid | null {
+  return meta && (seat === 'a' || seat === 'b') ? meta[seat] : null;
+}
+
 /**
  * The log's entries in seq order, read as replay() reads them: the `actions` node keyed by
  * actionKey(n), or [n, entry] pairs, where the first copy of a seq counts.
@@ -389,10 +393,10 @@ function entryAt(log: unknown, seq: number): Raw | null {
 }
 
 /** What a move whose digest failed leads to, as the game computes it. */
-function computedAfter(before: GameState | undefined, entry: Raw, seq: number): ReplayModel['computed'] {
+function computedAfter(before: GameState | undefined, entry: Raw, by: Uid | null, seq: number): ReplayModel['computed'] {
   const decoded = decodeAction(entry.a);
-  if (!before || !decoded.ok || typeof entry.by !== 'string' || num(entry.at) === null) return null;
-  const next = applyAction(before, entry.by, decoded.action, { now: entry.at as number, online: true });
+  if (!before || !decoded.ok || by === null || num(entry.at) === null) return null;
+  const next = applyAction(before, by, decoded.action, { now: entry.at as number, online: true });
   return next.ok ? { seq, state: next.state, digest: stateDigest(next.state) } : null;
 }
 
@@ -410,8 +414,7 @@ function finish(d: Draft, verdict: Verdict): ReplayModel {
     const failed = fault?.what === 'entry' && fault.seq === n;
     moves.push({
       seq: n,
-      by: text(entry.by),
-      t: text(entry.t),
+      by: writerOf(meta, entry.by),
       action: decoded.ok ? decoded.action : null,
       at,
       dt: at !== null && prevAt !== null ? at - prevAt : null,

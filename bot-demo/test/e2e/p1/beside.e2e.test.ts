@@ -164,7 +164,7 @@ describe.skipIf(!ENABLED)(`beside the story (${PROJECT})`, () => {
     const mid = await pairRanked(one, two);
     await pick(one, two, ['nest_of_swarm', 'nest_of_swarm']);
     // The player to act cheats: its page goes, and a move nobody may make is written as that player.
-    const m = await until('the first turn', () => world.ns.match(mid), (now) => (now.head?.seq ?? 0) >= 2, 30_000);
+    const m = await until('the first turn', () => world.ns.match(mid), (now) => !!now.head?.toAct, 30_000);
     const { state } = await rebuild(mid, m, LIMITS);
     const cheaterUid = toActOf(state);
     const [cheater, honest] = cheaterUid === one.uid ? [one, two] : [two, one];
@@ -172,7 +172,7 @@ describe.skipIf(!ENABLED)(`beside the story (${PROJECT})`, () => {
     const card = getPlayerState(state, honest.uid).hand[0].id;
     const action: GameAction = { t: 'playCard', cardId: card };
     const forged: MoveWrite = {
-      mid, seq: (m.head as MatchHead).seq + 1, by: cheater.uid, t: action.t, a: encodeAction(action), h: stateDigest(state), toAct: cheater.uid,
+      mid, seq: (m.head as MatchHead).seq + 1, by: cheater.uid, a: encodeAction(action), h: stateDigest(state), toAct: cheater.uid,
     };
     await rules!.authenticatedContext(cheater.uid).database().ref().update(moveUpdate(forged, SERVER_TIMESTAMP, { meta: m.meta, head: m.head! }));
     await until("the honest player's dispute", () => world.ns.rest(`matches/${mid}/result/dispute/${honest.uid}`), (d) => d !== null, 20_000);

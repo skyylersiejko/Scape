@@ -439,6 +439,8 @@ h3 { font-size: 10px; color: var(--text); }
 .deck-widget-img { width:125px; height:175px; object-fit:cover; border:2px solid var(--purple); box-shadow:3px 3px 0 #000, 0 0 8px rgba(124,58,237,0.3); image-rendering:auto; }
 .deck-widget-count { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); font-family:'Press Start 2P',monospace; font-size:14px; color:var(--gold); text-shadow:0 0 8px rgba(0,0,0,0.9), 2px 2px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000; pointer-events:none; z-index:1; }
 .hand-label { font-family:'Press Start 2P',monospace; font-size:6px; color:var(--text-dim); margin-bottom:4px; text-align:center; }
+#btn-discard-three { position:absolute; top:2px; right:8px; z-index:2; padding:1px 8px; font-size:10px; letter-spacing:0; text-transform:none; box-shadow:none; }
+.wide #btn-discard-three { position:static; }
 .hand-cards { display:flex; gap:4px; overflow-x:auto; align-items:flex-end; justify-content:center; padding-bottom:2px; height:calc(100% - 18px); max-width:100%; }
 
 /* ── WP Circles (floating over field) ──────────────────────────────── */
@@ -523,10 +525,6 @@ h3 { font-size: 10px; color: var(--text); }
 .yard-btn { font-family:'Share Tech Mono',monospace; font-size:18px; background:var(--bg3); border:1px solid var(--border); color:var(--text-dim); padding:4px 8px; cursor:pointer; transition:all 0.1s; box-shadow:none; }
 .yard-btn:hover { border-color:var(--purple-bright); color:var(--text); transform:none; }
 
-/* ── Summoning sickness ───────────────────────────────────────────── */
-.card.summoning-sick { opacity:0.85; }
-.card.summoning-sick::after { content:'😴'; position:absolute; bottom:20px; right:2px; font-size:12px; }
-
 /* ── Bot thinking overlay blocks interaction ──────────────────────── */
 .bot-thinking { position:fixed; bottom:8px; left:50%; transform:translateX(-50%); font-size:10px; color:var(--red); background:var(--bg2); padding:4px 12px; border:1px solid var(--red); z-index:500; pointer-events:none; }
 
@@ -601,6 +599,8 @@ button.btn-target.is-player:hover { background:#cc1644; }
 .ritual-toast-sub { font-size:8px; color:var(--text-dim); letter-spacing:3px; }
 @keyframes ritualPopupIn { from { opacity:0; transform:translate(-50%, -50%) scale(0.65); } to { opacity:1; transform:translate(-50%, -50%) scale(1); } }
 @keyframes ritualIconSpin { from { transform:rotate(-30deg) scale(0.5); } to { transform:rotate(0deg) scale(1); } }
+/* Drawn again with the board: it is there already. */
+.ritual-toast-stays, .ritual-toast-stays > .ritual-toast-icon { animation:none; }
 .ritual-toast-fade { animation:ritualPopupOut 0.55s ease-in forwards; }
 @keyframes ritualPopupOut { to { opacity:0; transform:translate(-50%, -50%) scale(0.8); } }
 
@@ -930,7 +930,7 @@ button.btn-target.is-player:hover { background:#cc1644; }
      finger: the action sheet does it all (§6.6). The ritual popup goes as at ≤ 767 px (§6.2): over a
      tablet's board it hides your Ancient, and the sheet and Rituals carry rituals. */
   .ancient-col > span[style], .ritual-zone .ritual-hint, .zone-label > span[style], .hand-label,
-  .ritual-zone-popup { display: none; }
+  .game-screen:not(.wide) #btn-discard-three, .ritual-zone-popup { display: none; }
   .zone-label { overflow: hidden; text-overflow: ellipsis; }
   .ritual-hint-active { font-family: 'Share Tech Mono', monospace; }
   /* The start screen's Willow panel. */

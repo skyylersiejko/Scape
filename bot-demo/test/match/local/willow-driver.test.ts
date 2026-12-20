@@ -79,13 +79,16 @@ class FakeScreen implements WillowUi {
   by(uid: string): string[] { return this.moves.filter((m) => m.by === uid && m.ok).map((m) => m.t); }
 }
 
-const cards = (defId: string, owner: string, n: number, from: number): CardInstance[] =>
-  Array.from({ length: n }, (_, i) => makeInstance(defId, owner, `c${from + i}`));
+const cards = (defId: string, n: number, from: number): CardInstance[] =>
+  Array.from({ length: n }, (_, i) => makeInstance(defId, `c${from + i}`));
 
-/** Both Ancients chosen through the reducer, then (test setup) `turn` at `phase` with priority, both hands and boards empty. */
-function table(turn: string, phase: GameState['phase']): GameState {
+/**
+ * Both Ancients chosen through the reducer, then (test setup) `turn` at `phase` with priority, both hands
+ * and boards empty. The player has no Nest of Swarm unless they ask for one: its Insects could block.
+ */
+function table(turn: string, phase: GameState['phase'], ancient = 'misty_isle'): GameState {
   const ctl = new LocalBotController(genesis(), HUMAN, { now: () => T });
-  ctl.actNow({ t: 'selectAncient', defId: 'nest_of_swarm' });
+  ctl.actNow({ t: 'selectAncient', defId: ancient });
   ctl.actNow({ t: 'selectAncient', defId: 'misty_isle' }, BOT);
   let s: GameState = { ...ctl.state, currentTurn: turn, priorityPlayer: turn, phase, combatStep: 'none' };
   for (const uid of [HUMAN, BOT]) s = withPlayer(s, uid, (ps) => ({ ...ps, hand: [], battlefield: [] }));
@@ -97,11 +100,11 @@ function open(state: GameState): FakeScreen {
 }
 
 /** Willow's turn with a Merfolk to attack with; the player has a Merfolk to block with, and an Ignite. */
-function blockingTable(): GameState {
-  let s = withPlayer(table(BOT, 'replenish'), BOT, (ps) => ({
-    ...ps, battlefield: cards('merfolk', BOT, 1, 9200), deck: cards('landscape', BOT, 5, 9400),
+function blockingTable(ancient?: string): GameState {
+  let s = withPlayer(table(BOT, 'replenish', ancient), BOT, (ps) => ({
+    ...ps, battlefield: cards('merfolk', 1, 9200), deck: cards('landscape', 5, 9400),
   }));
-  s = withPlayer(s, HUMAN, (ps) => ({ ...ps, hand: cards('ignite', HUMAN, 1, 9000), battlefield: cards('merfolk', HUMAN, 1, 9010) }));
+  s = withPlayer(s, HUMAN, (ps) => ({ ...ps, hand: cards('ignite', 1, 9000), battlefield: cards('merfolk', 1, 9010) }));
   return { ...s, p2TurnCount: 2, turnNumber: 4 };
 }
 
@@ -113,7 +116,7 @@ async function until(there: () => boolean): Promise<void> {
 
 /** The player's turn, an Ignite on Willow just cast, and Willow's think time and pass behind it: their own wait is open. */
 async function playerWaitingOnStack(): Promise<FakeScreen> {
-  const s = withPlayer(table(HUMAN, 'play1'), HUMAN, (ps) => ({ ...ps, hand: cards('ignite', HUMAN, 1, 9000) }));
+  const s = withPlayer(table(HUMAN, 'play1'), HUMAN, (ps) => ({ ...ps, hand: cards('ignite', 1, 9000) }));
   const ui = open(s);
   expect(ui.act({ t: 'playCard', cardId: 'c9000', target: 'opponent' })).toBe(true);
   await vi.advanceTimersByTimeAsync(1200);
@@ -140,7 +143,7 @@ describe('WillowDriver: Willow plays', () => {
   it('plays her turn to the end, waits for the player before damage, and hands the turn over', async () => {
     // Her deck holds only Cancels, which she keeps for an answer: what she draws changes nothing.
     let s = withPlayer(table(BOT, 'replenish'), BOT, (ps) => ({
-      ...ps, hand: cards('landscape', BOT, 1, 9100), battlefield: cards('merfolk', BOT, 1, 9200), deck: cards('cancel', BOT, 5, 9400),
+      ...ps, hand: cards('landscape', 1, 9100), battlefield: cards('merfolk', 1, 9200), deck: cards('cancel', 5, 9400),
     }));
     s = { ...s, p2TurnCount: 2, turnNumber: 4 };
     const ui = open(s);
@@ -166,8 +169,8 @@ describe('WillowDriver: Willow plays', () => {
 
   it('while Misty Isle prevents all damage she keeps her attack and her Ignite, and plays the rest', async () => {
     const s = withPlayer(table(BOT, 'play1'), BOT, (ps) => ({
-      ...ps, hand: [...cards('ignite', BOT, 1, 9100), ...cards('insect', BOT, 1, 9110)],
-      battlefield: [...cards('merfolk', BOT, 1, 9200), ...cards('landscape', BOT, 1, 9210)], deck: cards('cancel', BOT, 5, 9400),
+      ...ps, hand: [...cards('ignite', 1, 9100), ...cards('insect', 1, 9110)],
+      battlefield: [...cards('merfolk', 1, 9200), ...cards('landscape', 1, 9210)], deck: cards('cancel', 5, 9400),
     }));
     const herTurn = async (state: GameState): Promise<{ cards: number; attacks: boolean }> => {
       const ui = open(state);
@@ -194,8 +197,8 @@ describe('WillowDriver: Willow plays', () => {
   });
 
   it('answers with a Cancel on the card it is meant for, and nothing else is stopped', async () => {
-    let s = withPlayer(table(HUMAN, 'play1'), HUMAN, (ps) => ({ ...ps, hand: cards('ignite', HUMAN, 2, 9000) }));
-    s = withPlayer(s, BOT, (ps) => ({ ...ps, hand: cards('cancel', BOT, 1, 9100) }));
+    let s = withPlayer(table(HUMAN, 'play1'), HUMAN, (ps) => ({ ...ps, hand: cards('ignite', 2, 9000) }));
+    s = withPlayer(s, BOT, (ps) => ({ ...ps, hand: cards('cancel', 1, 9100) }));
     const ui = open(s);
     vi.spyOn(ui.driver.willow, 'shouldCounter').mockReturnValue({ action: 'respond_cancel', confidence: 1 });
     const wp = getPlayerState(s, BOT).willPower;
@@ -210,13 +213,14 @@ describe('WillowDriver: Willow plays', () => {
     ui.handlePassPriority();
     await vi.advanceTimersByTimeAsync(0);
     expect(ui.ctl.state.stack).toEqual([]);
-    expect(getPlayerState(ui.ctl.state, BOT).willPower).toBe(wp - 3 - 2);
+    // The Cancel, and 3 from the Ignite on top: 1 more for the other one on the stack.
+    expect(getPlayerState(ui.ctl.state, BOT).willPower).toBe(wp - 3 - 3);
     expect(ui.ctl.state.log).toContain('Cancel countered Ignite.');
   });
 
   it('strikes her final blow after her think time, and the blow decides the game', async () => {
     let s = withPlayer(table(BOT, 'play1'), BOT, (ps) => ({
-      ...ps, willPower: 0, hand: cards('ignite', BOT, 1, 9300), battlefield: cards('landscape', BOT, 1, 9200),
+      ...ps, willPower: 0, hand: cards('ignite', 1, 9300), battlefield: cards('landscape', 1, 9200),
     }));
     s = withPlayer(s, HUMAN, (ps) => ({ ...ps, willPower: 2 }));
     s = { ...s, finalBlow: { uid: BOT_UID, both: false } };
@@ -239,14 +243,14 @@ describe('WillowDriver: Willow plays', () => {
 /** Willow's turn with one landscape, `hand` and `wp` Will-Power, against a player with `playersWp` and nothing on the table. */
 function willowsTurn(hand: CardInstance[], wp: number, playersWp = 25): GameState {
   const s = withPlayer(table(BOT, 'replenish'), BOT, (ps) => ({
-    ...ps, willPower: wp, hand, battlefield: cards('landscape', BOT, 1, 9200), deck: cards('landscape', BOT, 5, 9400),
+    ...ps, willPower: wp, hand, battlefield: cards('landscape', 1, 9200), deck: cards('landscape', 5, 9400),
   }));
   return { ...withPlayer(s, HUMAN, (ps) => ({ ...ps, willPower: playersWp })), p2TurnCount: 2, turnNumber: 4 };
 }
 
 describe('WillowDriver: what Willow pays', () => {
   it('she keeps her last Will-Power: at 0 she would lose', async () => {
-    const ui = open(willowsTurn(cards('ignite', BOT, 1, 9300), 1));
+    const ui = open(willowsTurn(cards('ignite', 1, 9300), 1));
     ui.driver.schedule(ui.gameState);
     await until(() => ui.ctl.state.currentTurn === HUMAN);
     expect(getPlayerState(ui.ctl.state, BOT).willPower).toBe(1);
@@ -254,7 +258,7 @@ describe('WillowDriver: what Willow pays', () => {
   });
 
   it('she pays it for the card that wins', async () => {
-    const ui = open(willowsTurn(cards('ignite', BOT, 1, 9300), 1, 2));
+    const ui = open(willowsTurn(cards('ignite', 1, 9300), 1, 2));
     ui.driver.schedule(ui.gameState);
     await until(() => ui.driver.isWaitingFor('stack'));
     ui.handlePassPriority();
@@ -263,8 +267,8 @@ describe('WillowDriver: what Willow pays', () => {
   });
 
   it.each([[3, 'passes'], [4, 'cancels']] as const)('with %i Will-Power and a Cancel over the player\'s Grow, she %s', async (wp, does) => {
-    let s = withPlayer(table(HUMAN, 'play1'), HUMAN, (ps) => ({ ...ps, hand: cards('grow', HUMAN, 1, 9000) }));
-    s = withPlayer(s, BOT, (ps) => ({ ...ps, willPower: wp, hand: cards('cancel', BOT, 1, 9100) }));
+    let s = withPlayer(table(HUMAN, 'play1'), HUMAN, (ps) => ({ ...ps, hand: cards('grow', 1, 9000) }));
+    s = withPlayer(s, BOT, (ps) => ({ ...ps, willPower: wp, hand: cards('cancel', 1, 9100) }));
     const ui = open(s);
     ui.act({ t: 'playCard', cardId: 'c9000' });
     await vi.advanceTimersByTimeAsync(1_200);
@@ -276,12 +280,13 @@ describe('WillowDriver: what Willow pays', () => {
     ['two landscapes and a Shroon: the Shroon', 2, 'shroon', { exhausted: 2, yard: ['c9300'] }],
     ['two landscapes and no other card: she keeps it', 2, null, null],
   ] as const)('her Wasp costs her what it costs the player. %s', async (_what, landscapes, other, paid) => {
-    const s = withPlayer(willowsTurn([...cards('wasp', BOT, 1, 9310), ...(other ? cards(other, BOT, 1, 9300) : [])], 25), BOT, (ps) => ({
-      ...ps, battlefield: cards('landscape', BOT, landscapes, 9200), deck: [],
+    const s = withPlayer(willowsTurn([...cards('wasp', 1, 9310), ...(other ? cards(other, 1, 9300) : [])], 25), BOT, (ps) => ({
+      ...ps, battlefield: cards('landscape', landscapes, 9200), deck: [],
     }));
     const ui = open(s);
     ui.driver.schedule(ui.gameState);
-    await until(() => ui.by(BOT).includes('playCard') || ui.ctl.state.currentTurn === HUMAN);
+    // Until she plays it, or her turn is over, which wins her the game: her deck is empty.
+    await until(() => ui.by(BOT).includes('playCard') || !!ui.ctl.state.winner);
     const hers = getPlayerState(ui.ctl.state, BOT);
     if (paid === null) {
       expect(hers.hand.map((c) => c.id)).toEqual(['c9310']);
@@ -294,8 +299,8 @@ describe('WillowDriver: what Willow pays', () => {
 
 describe('WillowDriver: her turn after its end, and after an error', () => {
   it('when her attack has won, she tries nothing more', async () => {
-    const s = willowsTurn(cards('landscape', BOT, 2, 9300), 25, 2);
-    const ui = open(withPlayer(s, BOT, (ps) => ({ ...ps, battlefield: [...ps.battlefield, ...cards('merfolk', BOT, 1, 9210)] })));
+    const s = willowsTurn(cards('landscape', 2, 9300), 25, 2);
+    const ui = open(withPlayer(s, BOT, (ps) => ({ ...ps, battlefield: [...ps.battlefield, ...cards('merfolk', 1, 9210)] })));
     ui.driver.schedule(ui.gameState);
     await until(() => ui.driver.isWaitingFor('predamage'));
     ui.handlePassPriority();
@@ -314,7 +319,7 @@ describe('WillowDriver: her turn after its end, and after an error', () => {
   ] as const)('an error while %s: her time runs out, and the player\'s turn comes', async (_name, where) => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const s = willowsTurn([], 25);
-    const ui = open(withPlayer(s, BOT, (ps) => ({ ...ps, battlefield: [...ps.battlefield, ...cards('merfolk', BOT, 1, 9210)] })));
+    const ui = open(withPlayer(s, BOT, (ps) => ({ ...ps, battlefield: [...ps.battlefield, ...cards('merfolk', 1, 9210)] })));
     vi.spyOn(ui.driver.willow, where).mockImplementation(() => { throw new Error('broken'); });
     ui.driver.schedule(ui.gameState);
     await until(() => {
@@ -330,7 +335,7 @@ describe('WillowDriver: her turn after its end, and after an error', () => {
 
   it('an error while she thinks about an answer: she passes', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const s = withPlayer(table(HUMAN, 'play1'), HUMAN, (ps) => ({ ...ps, hand: cards('ignite', HUMAN, 1, 9000) }));
+    const s = withPlayer(table(HUMAN, 'play1'), HUMAN, (ps) => ({ ...ps, hand: cards('ignite', 1, 9000) }));
     const ui = open(s);
     vi.spyOn(ui.driver.willow, 'shouldCounter').mockImplementation(() => { throw new Error('broken'); });
     ui.act({ t: 'playCard', cardId: 'c9000', target: 'opponent' });
@@ -342,8 +347,8 @@ describe('WillowDriver: her turn after its end, and after an error', () => {
 
   it('a being that is nearly dead is no safe blocker: the damage it has taken is not strength', () => {
     const ui = open(table(HUMAN, 'play1'));
-    const shroon = { ...cards('shroon', BOT, 1, 9500)[0], counters: 4 };
-    const insect = cards('insect', HUMAN, 1, 9600)[0];
+    const shroon = { ...cards('shroon', 1, 9500)[0], counters: 4 };
+    const insect = cards('insect', 1, 9600)[0];
     const s = withPlayer(withPlayer(ui.gameState, BOT, (ps) => ({ ...ps, battlefield: [shroon] })), HUMAN, (ps) => ({ ...ps, battlefield: [insect] }));
     const blocks = (blocker: CardInstance) => ui.driver.willow.recommendBlockers(s, BOT, [insect.id], [blocker]);
     expect(blocks(shroon)).toEqual({});
@@ -355,7 +360,7 @@ describe('WillowDriver: waiting for the player', () => {
   it('Study is an answer like a card from the hand: it ends the wait, and both pass again before it happens', async () => {
     const ui = await playerWaitingOnStack();
     // Test setup: an Ignite in the yard, and a landscape to pay for it.
-    const s = withPlayer(ui.ctl.state, HUMAN, (ps) => ({ ...ps, yard: cards('ignite', HUMAN, 1, 9020), battlefield: cards('landscape', HUMAN, 1, 9030) }));
+    const s = withPlayer(ui.ctl.state, HUMAN, (ps) => ({ ...ps, yard: cards('ignite', 1, 9020), battlefield: cards('landscape', 1, 9030) }));
     const again = open(s);
     again.driver.schedule(again.gameState);
     await vi.advanceTimersByTimeAsync(0);
@@ -370,14 +375,15 @@ describe('WillowDriver: waiting for the player', () => {
     expect([again.driver.playerWait?.kind, again.ctl.state.stack.length]).toEqual(['stack', 2]);
     again.handlePassPriority();
     await vi.advanceTimersByTimeAsync(5_000);
-    expect([again.ctl.state.stack.length, getPlayerState(again.ctl.state, BOT).willPower]).toEqual([0, wp - 4]);
+    // Each deals 1 more for the other one.
+    expect([again.ctl.state.stack.length, getPlayerState(again.ctl.state, BOT).willPower]).toEqual([0, wp - 6]);
     expect(getPlayerState(again.ctl.state, HUMAN).exile.map((c) => c.id)).toEqual(['c9020']);
   });
 
   it('what costs no priority leaves the wait open: the card for two landscapes, and Last Breath', async () => {
     const ui = await playerWaitingOnStack();
     const s = withPlayer(ui.ctl.state, HUMAN, (ps) => ({
-      ...ps, ritualZone: cards('landscape', HUMAN, 2, 9040), yard: cards('landscape', HUMAN, 10, 9050),
+      ...ps, ritualZone: cards('landscape', 2, 9040), yard: cards('landscape', 10, 9050),
     }));
     const again = open(s);
     again.driver.schedule(again.gameState);
@@ -456,6 +462,62 @@ describe('WillowDriver: waiting for the player', () => {
     expect(ui.moves.filter((m) => m.t === 'finishBlocks')).toHaveLength(1);
   });
 
+  it('a move that leaves the window open gives the whole time again: a blocker, an Ancient, a landscape given up', async () => {
+    const start = withPlayer(blockingTable('nest_of_swarm'), HUMAN, (ps) => ({ ...ps, battlefield: [...ps.battlefield, ...cards('landscape', 2, 9020)] }));
+    const ui = open(start);
+    ui.driver.schedule(ui.gameState);
+    await until(() => ui.driver.isWaitingFor('blocks'));
+    for (const move of [{ t: 'declareBlockers', pairs: [['c9010', 'c9200']] }, { t: 'useAncient' }, { t: 'sacrificeLandscape', cardId: 'c9020' }] as GameAction[]) {
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(ui.act(move), move.t).toBe(true);
+      expect([ui.driver.isWaitingFor('blocks'), ui.driver.priorityTimerEndMs], move.t).toEqual([true, Date.now() + 30_000]);
+    }
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(ui.ctl.state.combatStep).toBe('blocks');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(ui.ctl.state.combatStep).toBe('pre-damage');
+  });
+
+  it.each(['blocks', 'pre-damage', 'stack'] as const)('Cavern of the See at %s: who doesn\'t choose has the card chosen for them, and then their window again', async (where) => {
+    let ui: FakeScreen;
+    const held = (s: GameState) => withPlayer(s, BOT, (ps) => ({ ...ps, hand: cards('cancel', 2, 9110), deck: cards('cancel', 5, 9400) }));
+    if (where === 'stack') {
+      ui = open(withPlayer(held(table(HUMAN, 'play1', 'cavern_of_the_see')), HUMAN, (ps) => ({ ...ps, hand: cards('ignite', 1, 9000) })));
+      vi.spyOn(ui.driver.willow, 'shouldCounter').mockReturnValue({ action: 'respond_pass', confidence: 1 } as never);
+      ui.act({ t: 'playCard', cardId: 'c9000', target: 'opponent' });
+    } else {
+      const s = held(blockingTable('cavern_of_the_see'));
+      ui = open(where === 'blocks' ? s : withPlayer(s, HUMAN, (ps) => ({ ...ps, battlefield: [] })));
+      ui.driver.schedule(ui.gameState);
+    }
+    const kind = where === 'pre-damage' ? 'predamage' : where;
+    await until(() => ui.driver.isWaitingFor(kind));
+    expect(ui.act({ t: 'useAncient' })).toBe(true);
+    expect(ui.ctl.state.pendingRecycle).toEqual({ uid: HUMAN });
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(ui.by(HUMAN).at(-1)).toBe('claimTimeout');
+    expect(ui.ctl.state.pendingRecycle).toBeUndefined();
+    expect([ui.driver.isWaitingFor(kind), ui.driver.priorityTimerEndMs]).toEqual([true, Date.now() + 30_000]);
+    // They pass, and so does Willow, who may answer what they did: the game goes on.
+    const before = ui.ctl.state;
+    ui.handlePassPriority();
+    await vi.advanceTimersByTimeAsync(1_300);
+    expect([ui.ctl.state.stack.length, ui.ctl.state.combatStep]).not.toEqual([before.stack.length, before.combatStep]);
+    expect(ui.moves.filter((m) => !m.ok)).toEqual([]);
+  });
+
+  it('a player who lets the window before damage run out has claimed their own timeout', async () => {
+    const ui = open(withPlayer(blockingTable(), HUMAN, (ps) => ({ ...ps, battlefield: [] })));
+    ui.driver.schedule(ui.gameState);
+    await until(() => ui.driver.isWaitingFor('predamage'));
+    const wp = getPlayerState(ui.ctl.state, HUMAN).willPower;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(ui.by(HUMAN)).toEqual(['claimTimeout']);
+    await until(() => ui.ctl.state.currentTurn === HUMAN);
+    expect(getPlayerState(ui.ctl.state, HUMAN).willPower).toBe(wp - 2);
+  });
+
   it('a player who only watches is done blocking after 30 s', async () => {
     const ui = open(blockingTable());
     ui.driver.schedule(ui.gameState);
@@ -507,7 +569,7 @@ describe('WillowDriver: with the game', () => {
   });
 
   it('closing the controller in the middle of her turn ends it: nothing moves, nothing is left running', async () => {
-    const ui = open(withPlayer(table(BOT, 'replenish'), BOT, (ps) => ({ ...ps, hand: cards('landscape', BOT, 3, 9100) })));
+    const ui = open(withPlayer(table(BOT, 'replenish'), BOT, (ps) => ({ ...ps, hand: cards('landscape', 3, 9100) })));
     ui.driver.schedule(ui.gameState);
     await vi.advanceTimersByTimeAsync(1_100);
     const before = ui.by(BOT);

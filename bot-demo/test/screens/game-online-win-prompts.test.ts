@@ -41,7 +41,7 @@ const SEATS = [
 
 /** Both Ancients chosen through the reducer with online rules, then (test setup) `turn`'s play 1 with priority. */
 function mainPhase(turn: string): GameState {
-  let s = createInitialGameState('match1', A, B, 100, 100, { seed: SEED, now: Date.now() });
+  let s = createInitialGameState('match1', A, B, { seed: SEED, now: Date.now() });
   for (const [by, defId] of [[A, 'nest_of_swarm'], [B, 'misty_isle']] as const) {
     const r = applyAction(s, by, { t: 'selectAncient', defId }, { now: Date.now(), online: true });
     if (!r.ok) throw new Error(r.reason);
@@ -58,9 +58,9 @@ function localMainPhase(): GameState {
   return { ...ctl.state, currentTurn: HUMAN, priorityPlayer: HUMAN, phase: 'play1', combatStep: 'none' };
 }
 
-/** Test setup: `n` landscapes of `owner`'s, ids from c<from> on (above every id the game deals). */
-const landscapes = (owner: string, n: number, from: number) =>
-  Array.from({ length: n }, (_, i) => makeInstance('landscape', owner, `c${from + i}`));
+/** Test setup: `n` landscapes, ids from c<from> on (above every id the game deals). */
+const landscapes = (n: number, from: number) =>
+  Array.from({ length: n }, (_, i) => makeInstance('landscape', `c${from + i}`));
 
 /** A move arrives from the match: the opponent's, or a claim the viewer's device sent. */
 function move(ctl: FakeOnlineController, by: string, action: GameAction): void {
@@ -109,8 +109,8 @@ const ENDINGS: {
     name: 'the game\'s own end: the opponent plays their tenth landscape',
     before: (v) => withPlayer({ ...mainPhase(opponentOf(v)), p1TurnCount: 1, p2TurnCount: 1 }, opponentOf(v), (ps) => ({
       ...ps,
-      battlefield: [...ps.battlefield, ...landscapes(opponentOf(v), 9, 9000)],
-      hand: [...ps.hand, ...landscapes(opponentOf(v), 1, 9100)],
+      battlefield: [...ps.battlefield, ...landscapes(9, 9000)],
+      hand: [...ps.hand, ...landscapes(1, 9100)],
     })),
     end: (ctl, v) => move(ctl, opponentOf(v), { t: 'playCard', cardId: 'c9100' }),
     viewerWins: false,
@@ -121,7 +121,7 @@ const ENDINGS: {
     before: (v) => withPlayer(mainPhase(opponentOf(v)), opponentOf(v), (ps) => ({
       ...ps,
       willPower: 1,
-      battlefield: [...ps.battlefield, ...landscapes(opponentOf(v), 1, 9000)],
+      battlefield: [...ps.battlefield, ...landscapes(1, 9000)],
     })),
     end: (ctl, v) => move(ctl, opponentOf(v), { t: 'evolve', wp: 1, landscapeId: 'c9000' }),
     viewerWins: true,

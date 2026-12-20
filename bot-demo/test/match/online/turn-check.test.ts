@@ -15,12 +15,15 @@ import { LIMITS, actionKey, type MatchHead } from '../../../src/net/contract';
 import { applyEntry, checkTip, checkTurn, replay } from '../../../src/match/online/replay';
 import { prepareMove, stateDigest, toActOf } from '../../../src/match/online/moves';
 import type { AppliedMove } from '../../../src/match/online/types';
+import { seatOf } from '../../lib/log';
 import { P1, P2, T0 as RT0, baseState, cid } from '../../reducer/fixtures';
 import { Match, honestStep } from './turn-driver';
 
 const SEED = '00000000000000000000000000000000';
 const TURN = LIMITS.turnMs;
 const other = (s: GameState, uid: Uid): Uid => (uid === s.player1 ? s.player2 : s.player1);
+/** Three cards of `uid`'s hand for a new one: a move that the reducer alone would take from either player at any time. */
+const threeForOne = (s: GameState, uid: Uid) => ({ t: 'discardThree', cardIds: getPlayerState(s, uid).hand.slice(0, 3).map(c => c.id) });
 const replayOf = (m: Match, extra: { head?: MatchHead; upTo?: number } = {}) =>
   replay(m.s0, m.log, { startAt: m.startAt, limits: LIMITS, head: m.head, ...extra });
 
@@ -32,7 +35,7 @@ describe('checkTurn', () => {
     ({ seq: 7, by, action: { t } as AppliedMove['action'], at });
 
   it('passes any action of the player who is to act, and concede and claimAbandon from either player', () => {
-    for (const t of ['endTurn', 'sacrificeAncient', 'claimTimeout', 'concede', 'claimAbandon']) {
+    for (const t of ['endTurn', 'useAncient', 'claimTimeout', 'concede', 'claimAbandon']) {
       expect(checkTurn(s, move(P1, t), clock), t).toBeNull();
     }
     expect(checkTurn(s, move(P2, 'concede'), clock)).toBeNull();
@@ -40,7 +43,7 @@ describe('checkTurn', () => {
   });
 
   it('finds any other action of the waiting player (toAct)', () => {
-    for (const t of ['sacrificeAncient', 'sacrificeLandscape', 'ritualAdd', 'ritualRemove', 'reselectAncient', 'passPriority', 'endTurn']) {
+    for (const t of ['useAncient', 'sacrificeLandscape', 'discardThree', 'ritualAdd', 'ritualRemove', 'reselectAncient', 'passPriority', 'endTurn']) {
       expect(checkTurn(s, move(P2, t), clock), t).toEqual({ seq: 7, why: 'toAct', detail: `${t} by ${P2}, but ${P1} is to act` });
     }
   });
@@ -55,7 +58,7 @@ describe('checkTurn', () => {
   it('leaves an entry after the end of the game to applyAction', () => {
     expect(checkTurn({ ...s, winner: P1 }, move(P2, 'endTurn'), clock)).toBeNull();
     const ended = { ...s, winner: P1 };
-    const entry = { n: 1, by: P2, t: 'endTurn', a: '{"t":"endTurn"}', at: 2_000, h: 'abc' };
+    const entry = { by: 'b', a: '{"t":"endTurn"}', at: 2_000, h: 'abc' };
     const r = applyEntry(ended, 1, entry, clock);
     expect(r.ok ? null : r.finding).toMatchObject({ seq: 1, why: 'illegal' });
   });
@@ -69,7 +72,8 @@ describe('replay: honest logs pass the turn check', () => {
     m.write(y, { t: 'claimTimeout' }, undefined, TURN); // entry 1: measured from the later pick
     expect(toActOf(m.state)).toBe(x);
     m.write(y, { t: 'claimTimeout' }, undefined, TURN + 5_000);
-    m.write(x, { t: 'claimTimeout' }, undefined, 1); // the pending player's own default, at any time
+    honestStep(m); // x is back: a third timeout in a row would lose
+    m.write(toActOf(m.state) as Uid, { t: 'claimTimeout' }, undefined, 1); // the pending player's own default, at any time
     honestStep(m);
     honestStep(m);
     const waiting = other(m.state, toActOf(m.state) as Uid);
@@ -110,12 +114,12 @@ describe('replay: entries the rules took only under a false head.toAct', () => {
     const x = toActOf(m.state) as Uid;
     m.write(x, { t: 'endTurn' }, x); // a legal hand-over, but the head keeps naming x
     expect(toActOf(m.state)).toBe(other(m.state, x));
-    expect(m.tryForge(x, { t: 'sacrificeAncient' }, x)).toBeNull(); // the rules take it: head.toAct is x
-    expect(m.tryForge(x, { t: 'advancePhase' }, x)).not.toBeNull(); // only master's any-time actions get through
+    expect(m.tryForge(x, threeForOne(m.state, x), x)).toBeNull(); // the rules take it: head.toAct is x
+    expect(m.tryForge(x, { t: 'advancePhase' }, x)).not.toBeNull(); // only the moves of any time get through
     // A peer that reconnects now sees only the latest head.
     const r = replayOf(m);
     expect(r).toMatchObject({ ok: false, seq: 1, finding: { seq: 2, why: 'toAct' } });
-    expect(r.finding?.detail).toBe(`sacrificeAncient by ${x}, but ${other(m.state, x)} is to act`);
+    expect(r.finding?.detail).toBe(`discardThree by ${x}, but ${other(m.state, x)} is to act`);
     expect(r.state).toEqual(m.states[1]);
   });
 
@@ -124,11 +128,11 @@ describe('replay: entries the rules took only under a false head.toAct', () => {
     const x = toActOf(m.state) as Uid;
     m.write(x, { t: 'endTurn' }, x);
     const y = toActOf(m.state) as Uid;
-    const engineWait = m.state.deadline!.at - m.now; // the replenish step: earlyMs
-    expect(engineWait).toBe(LIMITS.earlyMs);
+    const engineWait = m.state.deadline!.at - m.now;
+    expect(engineWait).toBe(LIMITS.turnShownMs);
     // The reducer accepts it (the engine deadline passed); the rules took it under the lie.
     m.write(x, { t: 'claimTimeout' }, x, engineWait);
-    expect(m.state.timeouts?.[y]).toBeUndefined(); // early timeouts do not count toward AFK
+    expect(m.state.timeouts?.[y]).toBe(1);
     const r = replayOf(m);
     expect(r).toMatchObject({ ok: false, seq: 1, finding: { seq: 2, why: 'toAct' } });
     expect(r.finding?.detail).toMatch(new RegExp(`${engineWait} ms after the previous entry`));
@@ -139,7 +143,7 @@ describe('replay: entries the rules took only under a false head.toAct', () => {
     const x = toActOf(m.state) as Uid;
     const y = other(m.state, x);
     m.head = { ...m.head, toAct: y }; // the start marker lies (a late joiner cannot see it once entry 1 overwrote it)
-    m.write(y, { t: 'claimTimeout' }, undefined, LIMITS.earlyMs);
+    m.write(y, { t: 'claimTimeout' }, undefined, LIMITS.turnShownMs);
     expect(replayOf(m).finding).toMatchObject({ seq: 1, why: 'toAct' });
     // A turnMs later the same claim is honest.
     const honest = new Match(SEED);
@@ -178,13 +182,12 @@ describe('engine review: a false intermediate toAct (verify-determinism-1)', () 
       if (forged) {
         const r = applyAction(s, by, raw, { now: at, online: false });
         if (!r.ok) throw new Error(`move ${n}: ${r.reason}`);
-        const e = { n, by, t: (raw as { t: string }).t, a: JSON.stringify(raw), at, h: stateDigest(r.state) };
-        log[actionKey(n)] = e;
+        log[actionKey(n)] = { by: seatOf(P1, by), a: JSON.stringify(raw), at, h: stateDigest(r.state) };
         s = r.state;
       } else {
         const p = prepareMove(s, by, raw, { mid: MID, seq: n, now: at });
         if (!p.ok) throw new Error(`move ${n} refused locally: ${p.reason}`);
-        log[actionKey(n)] = { n, by, t: p.write.t, a: p.write.a, at, h: p.write.h };
+        log[actionKey(n)] = { by: seatOf(P1, by), a: p.write.a, at, h: p.write.h };
         s = p.next;
       }
       states.push(s);
@@ -207,7 +210,7 @@ describe('engine review: a false intermediate toAct (verify-determinism-1)', () 
       [P1, { t: 'ritualAdd', cardId: cid(P1, 'l2') }, RT0 + 400, 'forged'],
       [P1, { t: 'ritualDraw' }, RT0 + 600, 'forged'],
     ]);
-    expect(cheat.states[4].log.some(l => l.includes('completed Landscape Draw'))).toBe(true);
+    expect(cheat.states[4].log.some(l => l.includes('TWO FOR A CARD'))).toBe(true);
     // The rejoining peer sees only the tip head, which tells the truth.
     const head = { seq: 4, by: P1, at: RT0 + 600, toAct: toActOf(cheat.states[4]), h: stateDigest(cheat.states[4]), na: 4, nb: 0, ws: RT0 };
     const r = replay(start, cheat.log, { startAt, head });
@@ -256,16 +259,15 @@ describe('engine review: out-of-turn actions under a lying head.toAct (verify-au
     return sc.m.seq;
   }
 
-
   it('CONTRACT §7/§8.1: once H is pending, the online reducer refuses C\'s ritual and sacrifice actions', () => {
     const sc = reachScenario();
     handOverLying(sc);
     const s = sc.m.state;
-    expect(getPending(s)).toMatchObject({ kind: 'early', actors: [sc.H] });
+    expect(getPending(s)).toEqual({ kind: 'main', actors: [sc.H] });
     const ctx = { now: sc.m.now + 1_000, online: true };
     const tries: unknown[] = [
       { t: 'ritualAdd', cardId: sc.lands[0] },
-      { t: 'sacrificeAncient' },
+      threeForOne(s, sc.C),
       { t: 'sacrificeLandscape', cardId: sc.lands[0] },
     ];
     expect(tries.filter(a => applyAction(s, sc.C, a, ctx).ok)).toEqual([]);
@@ -306,7 +308,7 @@ describe('engine review: out-of-turn actions under a lying head.toAct (verify-au
     const sc = reachScenario();
     const lyingSeq = handOverLying(sc);
     const { m, C, H } = sc;
-    const wait = m.state.deadline!.at - m.now; // H's replenish step: earlyMs
+    const wait = m.state.deadline!.at - m.now;
     expect(wait).toBeLessThan(LIMITS.turnMs);
     m.write(C, { t: 'claimTimeout' }, C, wait); // the reducer takes it; the rules take it under the lie
     expect(getPending(m.state)?.actors).toEqual([H]);

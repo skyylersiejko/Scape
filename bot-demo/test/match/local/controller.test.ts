@@ -13,7 +13,7 @@ const SEED = '00112233445566778899aabbccddeeff';
 const T = 1_700_000_000_000;
 
 function genesis(): GameState {
-  return deepFreeze(createInitialGameState('local_bot_game', HUMAN, BOT, 100, 100, { seed: SEED, now: T }));
+  return deepFreeze(createInitialGameState('local_bot_game', HUMAN, BOT, { seed: SEED, now: T }));
 }
 
 /** A controller whose clock is a variable the test moves. */
@@ -95,8 +95,8 @@ describe('LocalBotController', () => {
     ctl.actNow({ t: 'selectAncient', defId: 'nest_of_swarm' }, BOT);
     const d = ctl.state.deadline;
     expect(d).toBeTruthy();
-    expect(d!.kind).toBe('early');
-    expect(d!.at).toBe(T + 5_000 + WILLOW_TIMERS.early);
+    expect(d!.kind).toBe('main');
+    expect(d!.at).toBe(T + 5_000 + WILLOW_TIMERS.priority);
   });
 
   it('never mutates the states it is given or returns', () => {

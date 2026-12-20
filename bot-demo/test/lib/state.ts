@@ -31,20 +31,15 @@ function has(table: object, key: unknown): boolean {
 
 // Records keyed by every member of a union, so the compiler keeps them complete.
 const PHASES: Record<GamePhase, true> = { replenish: true, draw: true, play1: true, combat: true, play2: true, end: true };
-const COMBAT_STEPS: Record<CombatStep, true> = {
-  none: true, pre: true, attackers: true, blocks: true, 'pre-damage': true, damage: true,
-};
+const COMBAT_STEPS: Record<CombatStep, true> = { none: true, pre: true, attackers: true, blocks: true, 'pre-damage': true };
 const PENDING_KINDS: Record<PendingKind, true> = {
-  pregame: true, discard: true, finalBlow: true, damageChoice: true, blocks: true, stack: true, predamage: true,
+  pregame: true, discard: true, recycle: true, finalBlow: true, damageChoice: true, blocks: true, stack: true, predamage: true,
   early: true, respond: true, main: true,
 };
-const POPUP_TYPES = { info: true, warning: true, success: true };
 
 const NUMBER_FIELDS = [
   'startedAt', 'turnNumber', 'p1LandscapesThisTurn', 'p2LandscapesThisTurn',
-  'p1ConsecutiveTurnsNoLandscape', 'p2ConsecutiveTurnsNoLandscape', 'p1ConsecutiveTurnsNoSpell',
-  'p2ConsecutiveTurnsNoSpell', 'p1FieldOfImaginationSacCount', 'p2FieldOfImaginationSacCount',
-  'p1TurnCount', 'p2TurnCount', 'p1Rank', 'p2Rank', 'seq',
+  'p1FieldOfImaginationSacCount', 'p2FieldOfImaginationSacCount', 'p1TurnCount', 'p2TurnCount', 'seq',
 ] as const satisfies ReadonlyArray<keyof GameState>;
 
 const ZONES = ['hand', 'deck', 'battlefield', 'limbo', 'yard', 'exile', 'ritualZone'] as const;
@@ -105,8 +100,6 @@ function card(v: unknown, path: string, ids: IdBook): void {
   cardDef(c.defId, `${path}.defId`);
   bool(c.exhausted, `${path}.exhausted`);
   num(c.counters, `${path}.counters`);
-  str(c.owner, `${path}.owner`, true);
-  if (!absent(c.summonedThisTurn)) bool(c.summonedThisTurn, `${path}.summonedThisTurn`);
 }
 
 function player(v: unknown, path: string, uid: string, ids: IdBook): void {
@@ -117,10 +110,11 @@ function player(v: unknown, path: string, uid: string, ids: IdBook): void {
   if (!absent(p.ancient)) card(p.ancient, `${path}.ancient`, ids);
   list(p.attackers, `${path}.attackers`).forEach((a, i) => str(a, `${path}.attackers[${i}]`, true));
   for (const [k, blocked] of Object.entries(obj(p.blockers, `${path}.blockers`))) str(blocked, `${path}.blockers.${k}`, true);
-  bool(p.ready, `${path}.ready`);
-  num(p.landscapeCountThisTurn, `${path}.landscapeCountThisTurn`);
   if (!absent(p.needsNewAncient)) bool(p.needsNewAncient, `${path}.needsNewAncient`);
-  num(p.igniteBoost, `${path}.igniteBoost`);
+  list(p.castThisTurn, `${path}.castThisTurn`).forEach((d, i) => cardDef(d, `${path}.castThisTurn[${i}]`));
+  int(p.turnsWithoutLandscape, `${path}.turnsWithoutLandscape`);
+  int(p.turnsWithoutCast, `${path}.turnsWithoutCast`);
+  bool(p.hadLandscape, `${path}.hadLandscape`);
 }
 
 /**
@@ -163,6 +157,7 @@ function check(state: unknown): void {
     str(e.cardInstanceId, `${path}.cardInstanceId`, true);
     cardDef(e.cardDefId, `${path}.cardDefId`);
     isPlayer(e.playerId, `${path}.playerId`);
+    int(e.paid, `${path}.paid`);
     if (!absent(e.target)) str(e.target, `${path}.target`, true);
     if (!absent(e.studied) && e.studied !== true) fail(`${path}.studied`, 'neither absent nor true');
   });
@@ -183,7 +178,7 @@ function check(state: unknown): void {
     isPlayer(t.uid, 'pendingRitualTarget.uid');
     if (!absent(t.igniteBoost)) num(t.igniteBoost, 'pendingRitualTarget.igniteBoost');
   }
-  if (!absent(s.stackPassedOnce)) bool(s.stackPassedOnce, 'stackPassedOnce');
+  if (!absent(s.pendingRecycle)) isPlayer(obj(s.pendingRecycle, 'pendingRecycle').uid, 'pendingRecycle.uid');
   if (!absent(s.stackPassPriority)) {
     const w = obj(s.stackPassPriority, 'stackPassPriority');
     for (const key of ['stackOrder', 'passOrder'] as const) {
@@ -195,11 +190,6 @@ function check(state: unknown): void {
     const f = obj(s.finalBlow, 'finalBlow');
     isPlayer(f.uid, 'finalBlow.uid');
     bool(f.both, 'finalBlow.both');
-  }
-  if (!absent(s.globalPopup)) {
-    const g = obj(s.globalPopup, 'globalPopup');
-    str(g.message, 'globalPopup.message');
-    if (!absent(g.type) && !has(POPUP_TYPES, g.type)) fail('globalPopup.type', `unknown type ${JSON.stringify(g.type)}`);
   }
 
   const rng = list(s.rng, 'rng');
@@ -231,11 +221,8 @@ function check(state: unknown): void {
   if (!absent(s.cfg)) {
     const c = obj(s.cfg, 'cfg');
     int(c.afkLimit, 'cfg.afkLimit');
-    bool(c.strictWasp, 'cfg.strictWasp');
     const t = obj(c.timers, 'cfg.timers');
-    for (const key of ['priority', 'blocks', 'early', 'pregame'] as const) num(t[key], `cfg.timers.${key}`, 0);
-    num(c.abandonMs, 'cfg.abandonMs', 0);
+    for (const key of ['priority', 'blocks', 'pregame'] as const) num(t[key], `cfg.timers.${key}`, 0);
     for (const key of ['windowMs', 'windowShownMs'] as const) if (!absent(c[key])) num(c[key], `cfg.${key}`, 0);
   }
-  if (!absent(s.v)) num(s.v, 'v');
 }

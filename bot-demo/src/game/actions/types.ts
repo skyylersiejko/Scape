@@ -9,7 +9,7 @@ export type AncientId = string;
 // 'opponent', a player uid or a card id; parseAction validates the pattern.
 export type Target = 'opponent' | Uid | CardId;
 // Wasp's alternate cost.
-export type WaspPay = { k: 'discard'; cardId: CardId } | { k: 'extraLandscape' };
+export type WaspPay = { k: 'discard'; cardId: CardId } | { k: 'extraLandscape' } | { k: 'sacrificeLandscape' };
 
 export type GameAction =
   | { t: 'selectAncient'; defId: AncientId }
@@ -23,11 +23,13 @@ export type GameAction =
   | { t: 'finishBlocks' }
   | { t: 'chooseDamageMode'; mode: 'additive' | 'multiplicative' }
   | { t: 'useAncient'; target?: Target }
-  | { t: 'sacrificeAncient' }
+  | { t: 'recycle'; cardId: CardId } // Cavern of the See: the card of the opponent's hand
+  | { t: 'exileCancel'; cardId: CardId } // a Cancel of the hand for a new Ancient
   | { t: 'sacrificeLandscape'; cardId: CardId }
+  | { t: 'discardThree'; cardIds: [CardId, CardId, CardId] } // for a new one
   | { t: 'ritualAdd'; cardId: CardId }
   | { t: 'ritualRemove'; cardId: CardId }
-  | { t: 'ritualDraw' } // the two landscapes of the ritual zone for a card
+  | { t: 'ritualDraw' } // the two of one name in the ritual zone for a card
   | { t: 'resolveRitualTarget'; target: Target }
   | { t: 'cancelRitualTarget' }
   | { t: 'cultivate'; yardBeingId: CardId; sacrificeIds: CardId[] }
@@ -85,11 +87,11 @@ export const ACTION_FAMILIES = {
   priority: ['passPriority'],
   combat: ['declareAttackers', 'declareBlockers', 'finishBlocks', 'chooseDamageMode'],
   plays: ['playCard'],
-  ancients: ['selectAncient', 'reselectAncient', 'useAncient'],
+  ancients: ['selectAncient', 'reselectAncient', 'useAncient', 'recycle', 'exileCancel'],
   rituals: ['ritualAdd', 'ritualRemove', 'ritualDraw', 'resolveRitualTarget', 'cancelRitualTarget'],
   abilities: ['cultivate', 'study', 'evolve', 'nourish', 'lastBreath'],
-  sacrifice: ['sacrificeAncient', 'sacrificeLandscape', 'sacAncientAndLandscapes'],
-  discard: ['discard'],
+  sacrifice: ['sacrificeLandscape', 'sacAncientAndLandscapes'],
+  discard: ['discard', 'discardThree'],
   concede: ['concede'],
 } as const satisfies Record<string, readonly ActionType[]>;
 

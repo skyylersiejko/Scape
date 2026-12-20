@@ -54,6 +54,8 @@ export interface Spec {
   ritualOf?: Who | readonly [Who, string];
   /** Who owes a discard. */
   discard?: Who;
+  /** Who has a card of the other one's hand to choose (Cavern of the See). */
+  recycle?: Who;
   over?: Partial<GameState>;
 }
 
@@ -73,7 +75,7 @@ export function position(spec: Spec, me: Uid): GameState {
     const uid = uidOf(who);
     const side = spec[who] ?? {};
     let n = uid === P1 ? 1000 : 2000;
-    const make = (name: string): CardInstance => card(`c${n++}`, name.replace('*', ''), uid, name.endsWith('*') ? { exhausted: true } : {});
+    const make = (name: string): CardInstance => card(`c${n++}`, name.replace('*', ''), name.endsWith('*') ? { exhausted: true } : {});
     const limbo = (spec.stack ?? []).filter(([caster]) => caster === who).map(([, name]) => make(name));
     s = patchPlayer(s, uid, {
       willPower: side.wp ?? 10,
@@ -102,6 +104,7 @@ export function position(spec: Spec, me: Uid): GameState {
       cardInstanceId: getPlayerState(s, caster).limbo[casts[who]++].id,
       cardDefId: defId,
       playerId: caster,
+      paid: 0,
       ...(target !== undefined ? { target: idOf(s, other(caster), target) } : {}),
       ...(target === undefined && ['ignite', 'spike'].includes(defId) ? { target: 'opponent' } : {}),
       ...(target === undefined && defId === 'cancel' && i > 0 ? { target: `c${899 + i}` } : {}),
@@ -115,6 +118,7 @@ export function position(spec: Spec, me: Uid): GameState {
     ...(stack.length > 0 ? { stackPassPriority: { stackOrder: Object.fromEntries(stack.map((e, i) => [e.id, i + 1])), passOrder: {} } } : {}),
     ...(ritualUser ? { pendingRitualTarget: { ritualName, uid: uidOf(ritualUser) } } : {}),
     ...(spec.discard ? { pendingDiscard: { uid: uidOf(spec.discard), n: 1 } } : {}),
+    ...(spec.recycle ? { pendingRecycle: { uid: uidOf(spec.recycle) } } : {}),
     ...spec.over,
   });
 }

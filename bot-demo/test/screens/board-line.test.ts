@@ -15,14 +15,14 @@ const BO = 'uid-bo-21c';
 
 /** A match in `phase` of `turn`'s turn, the other things as a first main phase has them; each has an Ignite in hand and a Merfolk. */
 function at(turn: string, phase: GamePhase, combatStep: CombatStep = 'none', priority = turn): GameState {
-  let s = createInitialGameState('match1', ANN, BO, 100, 100, { seed: SEED, now: Date.now() });
+  let s = createInitialGameState('match1', ANN, BO, { seed: SEED, now: Date.now() });
   for (const [by, defId] of [[ANN, 'nest_of_swarm'], [BO, 'misty_isle']] as const) {
     const r = applyAction(s, by, { t: 'selectAncient', defId }, { now: Date.now(), online: true });
     if (!r.ok) throw new Error(r.reason);
     s = r.state;
   }
   for (const [uid, n] of [[ANN, 9100], [BO, 9200]] as const) {
-    const card = (defId: string, id: number): CardInstance => ({ id: `c${id}`, defId, exhausted: false, counters: 0, owner: uid });
+    const card = (defId: string, id: number): CardInstance => ({ id: `c${id}`, defId, exhausted: false, counters: 0 });
     s = withPlayer(s, uid, (p) => ({ ...p, hand: [card('ignite', n + 1)], battlefield: [card('merfolk', n + 50)] }));
   }
   return { ...s, currentTurn: turn, phase, combatStep, priorityPlayer: priority, stack: [], p1TurnCount: 1, p2TurnCount: 1 };
@@ -33,7 +33,7 @@ const having = (state: GameState, zones: Partial<Record<'battlefield' | 'ritualZ
   withPlayer(state, ANN, (p) => ({
     ...p, battlefield: [],
     ...Object.fromEntries(Object.entries(zones).map(([zone, defIds], z) => [zone, defIds.map((defId, i): CardInstance =>
-      ({ id: `c${9300 + 100 * z + i}`, defId, exhausted: false, counters: 0, owner: ANN }))])),
+      ({ id: `c${9300 + 100 * z + i}`, defId, exhausted: false, counters: 0 }))])),
   }));
 const LANDS = (n: number) => Array<string>(n).fill('landscape');
 
@@ -97,7 +97,7 @@ describe("the wide board's line between the two sides", () => {
 
   it('cards in the ritual zone: what they can form, the whole of it in the tooltip', () => {
     const state = withPlayer(at(ANN, 'play1'), ANN, (p) => ({
-      ...p, ritualZone: [{ id: 'c9190', defId: 'landscape', exhausted: false, counters: 0, owner: ANN }],
+      ...p, ritualZone: [{ id: 'c9190', defId: 'landscape', exhausted: false, counters: 0 }],
     }));
     const { el } = open(state);
     expect(line(el)[2]).toMatch(/^These cards can form: \S.*\.$/);
@@ -125,6 +125,16 @@ describe("the wide board's line between the two sides", () => {
     expect([...open(state).el.querySelectorAll('.action-bar button')].map((b) => b.textContent!.trim())).toEqual(expected);
   });
 
+  it.each([
+    ['with a landscape in play', LANDS(1), 'Play cards, summon beings.'],
+    ['without one, once they have had one', [], 'You have no landscape in play: you lose the game when your turn ends.'],
+  ])('%s in her own turn', (_when, battlefield, expected) => {
+    const state = withPlayer(having(at(ANN, 'play1'), { battlefield }), ANN, (p) => ({ ...p, hadLandscape: true }));
+    expect(line(open(state).el)[2]).toBe(expected);
+    windowSize(PHONE);
+    expect(words(open(state).el, '.center-phase-desc')).toBe(battlefield.length > 0 ? 'play cards · summon beings' : 'no landscape in play: you lose when your turn ends');
+  });
+
   it('whose turn and whose priority it is stands there once, and as data for the styles and the tests', () => {
     const { el } = open(at(ANN, 'play1'));
     expect(el.textContent!.match(/your turn/gi)).toHaveLength(1);
@@ -136,6 +146,17 @@ describe("the wide board's line between the two sides", () => {
     const { el } = open(at(BO, 'play1'), HOSTILE);
     expect(el.querySelector('img[src="x"]')).toBeNull();
     expect(line(el)).toEqual(['PLAY 1', `${HOSTILE}'s turn`, `${HOSTILE} plays cards.`]);
+  });
+
+  it.each([['the wide board', DESKTOP], ["a phone's board", PHONE]])("%s: the other player's ritual zone has no place of its own, so its cards stand in their rows with a mark", (_board, size) => {
+    windowSize(size);
+    const card = (defId: string, n: number): CardInstance => ({ id: `c${9600 + n}`, defId, exhausted: false, counters: 0 });
+    const { el } = open(withPlayer(at(ANN, 'play1'), BO, (p) => ({
+      ...p, battlefield: [card('landscape', 1), card('merfolk', 2)], ritualZone: [card('landscape', 3), card('insect', 4), card('ignite', 5)],
+    })));
+    const row = (sel: string) => [...el.querySelectorAll<HTMLElement>(`${sel} .card`)].map((c) => [c.dataset.def, c.querySelector('.stack-badge-small')?.textContent ?? '']);
+    expect(row('#opp-landscapes')).toEqual([['landscape', ''], ['landscape', 'RITUAL']]);
+    expect(row('#opp-being-zone')).toEqual([['merfolk', ''], ['insect', 'RITUAL'], ['ignite', 'RITUAL']]);
   });
 
   it("a phone's board keeps its own labels, with the same data", () => {

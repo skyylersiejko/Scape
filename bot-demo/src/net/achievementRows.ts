@@ -29,6 +29,7 @@ import {
   claimPath,
   historyRowPath,
   isMatchId,
+  metaPath,
   pickPath,
   ratingPath,
   walletPath,
@@ -257,12 +258,14 @@ export class AccountAchievements {
     const [game] = gamesOf([[mid, await this.one(historyRowPath(this.uid, mid))]]);
     if (!game?.won) return [];
     const ancient = await this.one(`${pickPath(mid, this.uid)}/d`);
-    // Its fifth use ends the game, in the same move.
+    // Its fifth use ends the game, in the same move. As in the database's rule, the player has made it.
     const byImagination = async () => {
       if (ancient !== 'field_of_imagination' || game.why !== 'game') return false;
       const seq = await this.one(`${claimPath(mid)}/seq`);
       const last = isNumber(seq) && seq >= 1 ? await this.one(actionPath(mid, seq)) : null;
-      return field(last, 't') === 'useAncient' && field(last, 'by') === this.uid;
+      const [seat, action] = [field(last, 'by'), field(last, 'a')];
+      return (seat === 'a' || seat === 'b') && typeof action === 'string' && action.startsWith('{"t":"useAncient"')
+        && await this.one(`${metaPath(mid)}/${seat}`) === this.uid;
     };
     const proven: AchievementId[] = [];
     for (const id of open) {

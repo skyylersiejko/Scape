@@ -1,19 +1,20 @@
 // The dialogs laid over the board: what a card is aimed at, what pays for it, the rituals of the menu,
-// and a card the player owes. The game's screen opens them. Each asks the rules what can be chosen
-// (game/legal.ts) and ends in one move. One more says where a bug can be reported.
+// three cards for a new one, and a card the player owes. The game's screen opens them. Each asks the
+// rules what can be chosen (game/legal.ts) and ends in one move. One more says where a bug can be reported.
 //
 // A picker is a list of buttons: a press makes the move. A form has lists and boxes and a button that
 // always works: what the rules would refuse is said in the form, which stays as it was filled in.
 //
 // Drawing the board takes an open dialog away with everything else on it. One that has to be answered
-// opens again (reopen), and so does the one about a bug. Names and card texts are text nodes, never
-// markup (ui/dom.ts).
+// opens again (reopen), and so do those that can be open while the other player moves: three cards for a
+// new one, and the one about a bug. Names and card texts are text nodes, never markup (ui/dom.ts).
 import type { CardInstance, GameState, PlayerGameState } from '../../types';
 import type { ActionOf, ActionType, CardId, GameAction, Target, Uid } from '../../game/actions/types';
 import { CARD_DEFS } from '../../game/constants';
 import { getOpponentState, getPlayerState } from '../../game/engine';
 import { legalOf, whyIllegal, type LegalCtx } from '../../game/legal';
-import { damageOf, powerOf, studyDamage, studyWorth } from '../../game/rules';
+import { owedChoice } from '../../game/pending';
+import { damageOf, inPlay, powerOf, priceOf, studyDamage, studyWorth } from '../../game/rules';
 import { el, type Child } from '../../ui/dom';
 import { refusalText } from '../../ui/refusals';
 import { emojiOf } from './cards';
@@ -89,6 +90,8 @@ interface Form extends Pick<DialogParts, 'title' | 'tone' | 'text'> {
   readonly progress?: () => string;
   /** The move as the fields are now, or what is still missing, as a sentence. */
   readonly read: () => GameAction | string;
+  /** It was closed, with the move or without. */
+  readonly closed?: () => void;
 }
 
 /** A form that is paid with ticked cards: what they are worth together has to be what is asked for. */
@@ -126,8 +129,8 @@ function nameOf(c: CardInstance): string {
   return def.type === 'spell' ? `${def.name} (${def.cost}WP)` : def.name;
 }
 
-/** A card in play, with what tells two copies apart: "Landscape, exhausted". */
-const inPlay = (c: CardInstance): string =>
+/** A card as it is now, with what tells two copies in play apart: "Landscape, exhausted". */
+const asItIs = (c: CardInstance): string =>
   nameOf(c) + (c.exhausted ? ', exhausted' : '') + (c.counters > 0 ? `, ${c.counters} damage` : '');
 
 /** The first of the cards that read the same: copies are one choice. */
@@ -147,18 +150,24 @@ const optionsOf = (options: Options): HTMLElement[] => options.map(([value, labe
 /** A list to take one thing from. */
 const list = (id: string, options: Options): HTMLSelectElement => el('select', { attrs: { id } }, optionsOf(options));
 
-/** Cards in play with a box each; the boxes have the class. */
+/** Cards with a box each; the boxes have the class. */
 const boxes = (name: string, className: string, cards: readonly CardInstance[]): HTMLElement =>
   el('fieldset', { class: 'dialog-boxes' }, el('legend', { class: 'dialog-label' }, name),
     cards.map(c => el('label', { class: 'dialog-box' },
-      el('input', { class: className, attrs: { type: 'checkbox', value: c.id } }), inPlay(c))));
+      el('input', { class: className, attrs: { type: 'checkbox', value: c.id } }), asItIs(c))));
+
+/** The ticked cards of `boxes`. */
+const tickedIn = (cards: HTMLElement): CardId[] => [...cards.querySelectorAll('input')].filter(box => box.checked).map(box => box.value);
+
+/** A button's label: what it does, and under it what that takes. */
+const option = (name: string, price: string): Child => [el('span', { class: 'dialog-option' }, name), el('span', { class: 'dialog-small' }, price)];
 
 const button = (id: string, className: string, label: string, click: () => void): HTMLElement =>
   el('button', { class: `btn-flat ${className}`, attrs: { type: 'button', id }, on: { click } }, label);
 
 export class BoardDialogs {
-  /** The player has seen the other hand with the Cavern of the See and owes the choice of a card. */
-  private looked = false;
+  /** The cards ticked in "Discard 3, draw 1"; null while it is closed. */
+  private discarding: readonly CardId[] | null = null;
   /** "Report a Bug" is open. */
   private reporting = false;
 
@@ -171,16 +180,34 @@ export class BoardDialogs {
     this.target(cardId, { title: '⚡ Choose a Target', text: 'Click a target or cancel.', close: 'Cancel' }, this.toDamage());
   }
 
-  /** A Cancel from the hand, when there is a choice. */
-  cancelWhich(cardId: CardId): void {
-    this.target(cardId, { title: '🚫 Cancel which card?', text: 'From the top of the stack down.', close: 'Back' }, this.host.onTheStack());
+  /** A Cancel from the hand: which card on the stack it takes, or that it leaves the game for a new Ancient. */
+  cancel(cardId: CardId): void {
+    const aims = this.host.onTheStack();
+    const words = aims.length > 0 ? { title: '🚫 Cancel which card?', text: 'From the top of the stack down.' }
+      : { title: '🚫 Cancel', text: 'There is no card on the stack to cancel.' };
+    const exile = this.legal('exileCancel').find(a => a.cardId === cardId);
+    this.target(cardId, { ...words, close: 'Back' }, aims, exile && [{
+      id: 'btn-exile-cancel', label: option('⭐ Exile it for a new Ancient', this.exilePrice(cardId)), pick: () => this.host.move(exile),
+    }]);
   }
 
-  /** What the card in the hand is aimed at, from `aims`. `close` is the word on the way back. */
-  private target(cardId: CardId, words: { readonly title: string; readonly text: string; readonly close: string }, aims: readonly Aim[]): void {
+  /** "It costs 3 WP, all you have, and leaves the game. The new one takes the place of Misty Isle." */
+  private exilePrice(cancelId: CardId): string {
+    const me = this.mine();
+    const card = me.hand.find(c => c.id === cancelId);
+    const { cost, have } = card ? priceOf(me, card) : { cost: 0, have: 0 };
+    return `It costs ${cost} WP${cost >= have ? ', all you have,' : ''} and leaves the game.`
+      + (me.ancient ? ` The new one takes the place of ${nameOf(me.ancient)}.` : '');
+  }
+
+  /** What the card in the hand is aimed at, from `aims`, and what else can be done with it (`more`). `close` is the word on the way back. */
+  private target(
+    cardId: CardId, words: { readonly title: string; readonly text: string; readonly close: string }, aims: readonly Aim[],
+    more: readonly Choice[] = [],
+  ): void {
     this.pick({
       id: 'target-overlay', title: words.title, tone: 'green', text: words.text,
-      choices: aims.map(({ target, label }) => this.targetChoice(target, label, { t: 'playCard', cardId, target })),
+      choices: [...aims.map(({ target, label }) => this.targetChoice(target, label, { t: 'playCard', cardId, target })), ...more],
       cancel: { id: 'btn-cancel-target', label: words.close },
     });
   }
@@ -197,7 +224,7 @@ export class BoardDialogs {
   /** What damage can be aimed at: the other player and their beings, then the player's own beings. */
   toDamage(): Aim[] {
     const beings = (ps: PlayerGameState, whose: string): Aim[] =>
-      ps.battlefield.filter(isBeing).map(c => ({ target: c.id, label: whose + nameOf(c) }));
+      inPlay(ps).filter(isBeing).map(c => ({ target: c.id, label: whose + nameOf(c) }));
     return [{ target: 'opponent', label: `🎯 ${this.host.opponent}` },
       ...beings(getOpponentState(this.host.state(), this.host.uid), ''), ...beings(this.mine(), 'Your ')];
   }
@@ -211,52 +238,42 @@ export class BoardDialogs {
     return { label, class: target === 'opponent' ? 'is-player' : '', data: { target }, pick: () => this.host.move(action) };
   }
 
-  /**
-   * Cavern of the See: the other hand, and which of its cards goes back. Whoever has looked has to
-   * choose: nothing else closes it, and it opens again after a drawing of the board until the choice
-   * is made or the Ancient can't be used any more.
-   */
-  cavern(): void {
-    this.looked = this.legal('useAncient').length > 0;
-    if (this.looked) this.theirHand();
-    else this.host.late();
-  }
-
   /** The board was drawn again, which took every dialog away, and the game goes on. */
   reopen(): void {
-    this.looked &&= this.legal('useAncient').length > 0;
-    if (this.looked) this.theirHand();
+    const owed = owedChoice(this.host.state());
+    if (owed?.kind === 'recycle' && owed.uid === this.host.uid) this.theirHand();
+    if (this.discarding && this.legal('discardThree').length > 0) this.discardThree(this.discarding);
+    else this.discarding = null;
     if (this.reporting) this.bug();
   }
 
+  /** The player has used the Cavern of the See: the other hand, and which of its cards goes back. Nothing but the choice closes it. */
   private theirHand(): void {
     const { hand } = getOpponentState(this.host.state(), this.host.uid);
     this.pick({
       id: 'cavern-overlay', title: '🔮 Cavern of the See', tone: 'cyan',
-      text: `${this.host.opponent}'s hand, ${several(hand.length, 'card', 'cards')}. Choose the one that goes back into their deck.`,
-      choices: hand.map(c => this.cardChoice(c, 'cavern-card-btn', { t: 'useAncient', target: c.id }, CARD_DEFS[c.defId]?.description)),
+      text: `${this.host.opponent}'s hand, ${several(hand.length, 'card', 'cards')}. Choose the one that goes back into their deck. They draw one for it.`,
+      choices: hand.map(c => this.cardChoice(c, 'cavern-card-btn', { t: 'recycle', cardId: c.id }, CARD_DEFS[c.defId]?.description)),
     });
   }
 
   // ── What pays for a card ───────────────────────────────────────────────────
 
-  /** A Wasp costs two landscapes and a card from the hand, or three landscapes. */
+  /** A Wasp costs two landscapes and one thing more: a card from the hand, a third landscape, or a landscape given up. */
   wasp(cardId: CardId): void {
     const ways = this.legal('playCard').flatMap(a => (a.cardId === cardId && a.pay ? [a.pay.k] : []));
-    const way = (name: string, price: string): Child =>
-      [el('span', { class: 'dialog-option' }, name), el('span', { class: 'dialog-small' }, price)];
+    const atOnce = (id: string, name: string, price: string, k: 'extraLandscape' | 'sacrificeLandscape'): Choice => ({
+      id, label: option(name, price), disabled: !ways.includes(k), pick: () => this.host.move({ t: 'playCard', cardId, pay: { k } }),
+    });
     this.pick({
       id: 'wasp-payment-overlay', title: '🐝 Play Wasp (2/3 Flyer)', tone: 'gold', text: 'Choose how to summon the Wasp:',
       choices: [
         {
-          id: 'btn-wasp-discard', label: way('OPTION A', 'Exhaust 2 Landscapes + discard a card'),
+          id: 'btn-wasp-discard', label: option('OPTION A', 'Exhaust 2 Landscapes + discard a card'),
           disabled: !ways.includes('discard'), pick: () => this.waspDiscard(cardId),
         },
-        {
-          id: 'btn-wasp-extra', label: way('OPTION B', 'Exhaust 3 Landscapes'),
-          disabled: !ways.includes('extraLandscape'),
-          pick: () => this.host.move({ t: 'playCard', cardId, pay: { k: 'extraLandscape' } }),
-        },
+        atOnce('btn-wasp-extra', 'OPTION B', 'Exhaust 3 Landscapes', 'extraLandscape'),
+        atOnce('btn-wasp-sacrifice', 'OPTION C', 'Exhaust 2 Landscapes + sacrifice one (for no WP)', 'sacrificeLandscape'),
       ],
       cancel: { id: 'btn-wasp-cancel' },
     });
@@ -278,6 +295,25 @@ export class BoardDialogs {
     this.pick({
       id: 'discard-overlay', title: '🗑 DISCARD A CARD', tone: 'gold', text: 'Choose 1 card from your hand to discard.',
       choices: this.mine().hand.map(c => this.cardChoice(c, 'discard-card-btn', { t: 'discard', cardId: c.id })),
+    });
+  }
+
+  /** Three cards of the hand for a new one, with these ticked already. It stays open while the other player moves. */
+  discardThree(ticked: readonly CardId[] = []): void {
+    if (this.legal('discardThree').length === 0) return this.host.late();
+    const price = boxes('Discard', 'discard-cb', this.mine().hand);
+    for (const box of price.querySelectorAll('input')) box.checked = ticked.includes(box.value);
+    this.discarding = ticked;
+    price.addEventListener('change', () => { this.discarding = tickedIn(price); });
+    this.paid({
+      name: 'discard-three', title: '🗑 DISCARD 3, DRAW 1', tone: 'gold', confirm: 'Discard',
+      text: 'Three cards of your hand go into your yard, and you draw a new one.',
+      fields: price, price,
+      need: () => 3,
+      worth: () => 1,
+      unit: n => several(n, 'card', 'cards'),
+      action: ([one, two, three]) => ({ t: 'discardThree', cardIds: [one, two, three] }),
+      closed: () => { this.discarding = null; },
     });
   }
 
@@ -342,7 +378,7 @@ export class BoardDialogs {
       return [String(n), `${n} WP: a ${being.power}/${being.toughness} being`];
     }));
     const land = list('evolve-land-select',
-      unlike(this.mine().battlefield.filter(c => moves.some(m => m.landscapeId === c.id)), inPlay).map(c => [c.id, inPlay(c)]));
+      unlike(this.mine().battlefield.filter(c => moves.some(m => m.landscapeId === c.id)), asItIs).map(c => [c.id, asItIs(c)]));
     this.form({
       name: 'evolve', title: '🌀 EVOLVE', tone: 'cyan', confirm: 'Evolve',
       text: 'Spend WP, at most as many as you have landscapes, and one of your landscapes becomes a being.',
@@ -356,7 +392,7 @@ export class BoardDialogs {
     if (moves.length === 0) return this.host.late();
     const { battlefield, yard } = this.mine();
     const being = list('nourish-being-select',
-      unlike(battlefield.filter(c => moves.some(m => m.beingId === c.id)), inPlay).map(c => [c.id, inPlay(c)]));
+      unlike(battlefield.filter(c => moves.some(m => m.beingId === c.id)), asItIs).map(c => [c.id, asItIs(c)]));
     const land = list('nourish-land-select',
       unlike(yard.filter(c => moves.some(m => m.yardLandscapeId === c.id)), nameOf).map(c => [c.id, nameOf(c)]));
     this.form({
@@ -456,7 +492,7 @@ export class BoardDialogs {
     };
   }
 
-  private form({ name, fields, confirm, progress, read, ...parts }: Form): void {
+  private form({ name, fields, confirm, progress, read, closed, ...parts }: Form): void {
     const hint = el('p', { class: 'dialog-hint' });
     const say = (text: string, wrong = false): void => {
       if (wrong) hint.setAttribute('role', 'alert');
@@ -465,7 +501,10 @@ export class BoardDialogs {
       hint.textContent = text;
     };
     const tell = (): void => say(progress?.() ?? '');
-    const close = (): void => overlay.remove();
+    const close = (): void => {
+      overlay.remove();
+      closed?.();
+    };
     const overlay = this.open({
       ...parts, id: `${name}-overlay`, body: fields, hint,
       foot: [
@@ -485,15 +524,14 @@ export class BoardDialogs {
   }
 
   private paid({ price, which, fits, need, worth, unit, besides, action, ...form }: Paid): void {
-    const all = [...price.querySelectorAll('input')];
-    const ticked = (): CardId[] => all.filter(box => box.checked).map(box => box.value);
     const given = (): number => {
-      const ids = ticked();
-      return this.mine().battlefield.filter(c => ids.includes(c.id)).reduce((sum, c) => sum + worth(c), 0);
+      const ids = tickedIn(price);
+      const { battlefield, hand } = this.mine();
+      return [...battlefield, ...hand].filter(c => ids.includes(c.id)).reduce((sum, c) => sum + worth(c), 0);
     };
     const narrow = (): void => {
       const fitting = fits?.();
-      for (const box of all) {
+      for (const box of price.querySelectorAll('input')) {
         box.disabled = fitting !== undefined && !fitting.has(box.value);
         if (box.disabled) box.checked = false;
       }
@@ -503,7 +541,7 @@ export class BoardDialogs {
     this.form({
       ...form,
       progress: () => [`Ticked: ${given()} of ${unit(need())}.`, besides?.()].filter(Boolean).join(' '),
-      read: () => (given() === need() ? action(ticked()) : `It costs ${unit(need())}, and you have ticked ${given()}.`),
+      read: () => (given() === need() ? action(tickedIn(price)) : `It costs ${unit(need())}, and you have ticked ${given()}.`),
     });
   }
 

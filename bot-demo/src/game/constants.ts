@@ -6,27 +6,27 @@ export const CARD_DEFS: Record<string, CardDef> = {
   // Ancients
   'nest_of_swarm': {
     id: 'nest_of_swarm', name: 'Nest of Swarm', type: 'ancient', isAncient: true,
-    description: 'Create two 1/1 Insect being Tokens.',
+    description: 'SACRIFICE: Create two 1/1 Insect being Tokens.',
     imageUrl: `${CARD_IMAGE_BASE}nest_of_swarm.png`
   },
   'misty_isle': {
     id: 'misty_isle', name: 'Misty Isle', type: 'ancient', isAncient: true,
-    description: 'Prevent all damage until end of turn.',
+    description: 'SACRIFICE: Prevent all damage until end of turn.',
     imageUrl: `${CARD_IMAGE_BASE}misty_isle.png`
   },
   'smoldering_volcano': {
     id: 'smoldering_volcano', name: 'Smoldering Volcano', type: 'ancient', isAncient: true,
-    description: 'Deal 3 damage to any target.',
+    description: 'SACRIFICE: Deal 3 damage to any target.',
     imageUrl: `${CARD_IMAGE_BASE}smoldering_volcanoe.png`
   },
   'cavern_of_the_see': {
     id: 'cavern_of_the_see', name: 'Cavern of the See', type: 'ancient', isAncient: true,
-    description: "Look at target player's hand. Select a card and have them recycle it.",
+    description: "SACRIFICE: Look at target player's hand. Select a card and have them recycle it.",
     imageUrl: `${CARD_IMAGE_BASE}cavern_of_the_see.png`
   },
   'field_of_imagination': {
     id: 'field_of_imagination', name: 'Field of Imagination', type: 'ancient', isAncient: true,
-    description: 'RECYCLE: Shuffle your hand into your deck and draw that many cards.',
+    description: 'SACRIFICE: Recycle your hand. Shuffle it into your deck and draw that many cards.',
     imageUrl: `${CARD_IMAGE_BASE}field_of_imagination.png`
   },
 
@@ -45,17 +45,17 @@ export const CARD_DEFS: Record<string, CardDef> = {
   },
   'cancel': {
     id: 'cancel', name: 'Cancel', type: 'spell', spellType: 'cancel', cost: 3, dots: 3,
-    description: 'Counter target spell or being.',
+    description: 'Counter target spell or being. Or exile it from your hand for its cost: choose a new Ancient.',
     imageUrl: `${CARD_IMAGE_BASE}cancel.png`
   },
   'ignite': {
     id: 'ignite', name: 'Ignite', type: 'spell', spellType: 'ignite', cost: 1, dots: 1,
-    description: 'Deal 2 damage to any target.',
+    description: 'Deal 2 damage to any target, and 1 more for each other Ignite on the stack.',
     imageUrl: `${CARD_IMAGE_BASE}ignite.png`
   },
   'grow': {
     id: 'grow', name: 'Grow', type: 'spell', spellType: 'grow', cost: 3, dots: 3,
-    description: 'Search your deck for a landscape and put it in play exhausted. Choose a new Ancient.',
+    description: 'Search your deck for a landscape and put it in play exhausted. Choose a new Ancient. Costs 3 more for each Grow you have cast this turn.',
     imageUrl: `${CARD_IMAGE_BASE}grow.png`
   },
 
@@ -96,6 +96,8 @@ export const CARD_DEFS: Record<string, CardDef> = {
 export const STARTING_HAND_SIZE = 7;
 export const STARTING_WILL_POWER = 25;
 export const MAX_LANDSCAPES_PER_TURN_HARD_CAP = 3;
+/** Own turns in a row without a landscape played, or without a card cast, after which one comes by itself. */
+export const DROUGHT_TURNS = 3;
 export const WIN_CONDITION_LANDSCAPES = 10;
 export const WIN_CONDITION_FOI_SAC = 5;
 

@@ -17,7 +17,7 @@ export const local = (now = T0): ApplyCtx => ({ now, online: false });
 export const online = (now = T0): ApplyCtx => ({ now, online: true });
 
 /** What an online game goes by, but for the turn window (that has window.test.ts): three timeouts in a row lose it. */
-export const ONLINE_CFG: GameConfig = { afkLimit: 3, strictWasp: true, timers: { ...WILLOW_TIMERS }, abandonMs: 90_000 };
+export const ONLINE_CFG: GameConfig = { afkLimit: 3, timers: { ...WILLOW_TIMERS } };
 
 export function deepFreeze<T>(value: T): T {
   if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
@@ -27,8 +27,8 @@ export function deepFreeze<T>(value: T): T {
   return value;
 }
 
-export function card(id: string, defId: string, owner: string, extra: Partial<CardInstance> = {}): CardInstance {
-  return { id, defId, exhausted: false, counters: 0, owner, ...extra };
+export function card(id: string, defId: string, extra: Partial<CardInstance> = {}): CardInstance {
+  return { id, defId, exhausted: false, counters: 0, ...extra };
 }
 
 /**
@@ -54,7 +54,7 @@ export function cid(uid: string, name: CardName): string {
 export const STACK_ENTRY_ID = 'c900';
 
 function player(uid: string): PlayerGameState {
-  const c = (name: CardName, defId: string) => card(cid(uid, name), defId, uid);
+  const c = (name: CardName, defId: string) => card(cid(uid, name), defId);
   return {
     uid,
     willPower: 25,
@@ -74,10 +74,11 @@ function player(uid: string): PlayerGameState {
     ancient: c('anc', 'misty_isle'),
     attackers: [],
     blockers: {},
-    ready: false,
-    landscapeCountThisTurn: 0,
     ritualZone: [],
-    igniteBoost: 0,
+    castThisTurn: [],
+    turnsWithoutLandscape: 0,
+    turnsWithoutCast: 0,
+    hadLandscape: true,
   };
 }
 
@@ -98,17 +99,11 @@ export function baseState(over: Partial<GameState> = {}): GameState {
     turnNumber: 3,
     p1LandscapesThisTurn: 0,
     p2LandscapesThisTurn: 0,
-    p1ConsecutiveTurnsNoLandscape: 0,
-    p2ConsecutiveTurnsNoLandscape: 0,
-    p1ConsecutiveTurnsNoSpell: 0,
-    p2ConsecutiveTurnsNoSpell: 0,
     p1FieldOfImaginationSacCount: 0,
     p2FieldOfImaginationSacCount: 0,
     priorityPlayer: P1,
     p1TurnCount: 2,
     p2TurnCount: 1,
-    p1Rank: 100,
-    p2Rank: 100,
     stackHistoryPlays: [],
     seq: 0,
     rng: seedFrom128('0123456789abcdeffedcba9876543210'),
@@ -143,7 +138,7 @@ export function withStack(state: GameState, caster: string, holder: string): Gam
   const ps = getPlayerState(state, caster);
   const ignite = ps.hand.find(c => c.defId === 'ignite')!;
   const entry: StackEntry = {
-    id: STACK_ENTRY_ID, cardInstanceId: ignite.id, cardDefId: 'ignite', playerId: caster, target: 'opponent',
+    id: STACK_ENTRY_ID, cardInstanceId: ignite.id, cardDefId: 'ignite', playerId: caster, target: 'opponent', paid: 1,
   };
   const s = patchPlayer(state, caster, {
     hand: ps.hand.filter(c => c.id !== ignite.id),
@@ -155,14 +150,13 @@ export function withStack(state: GameState, caster: string, holder: string): Gam
     stack: [...s.stack, entry],
     stackHistoryPlays: [...s.stackHistoryPlays, { defId: 'ignite', playerId: caster }],
     priorityPlayer: holder,
-    stackPassedOnce: false,
     stackPassPriority: { stackOrder: { [STACK_ENTRY_ID]: s.stack.length + 1 }, passOrder: {} },
   };
 }
 
 /** A game before the Ancient picks. */
 export function pregameState(over: Partial<GameState> = {}): GameState {
-  const s = baseState({ phase: 'replenish', started: false, ...over });
+  const s = baseState({ started: false, ...over });
   return { ...s, p1State: { ...s.p1State, ancient: null }, p2State: { ...s.p2State, ancient: null } };
 }
 

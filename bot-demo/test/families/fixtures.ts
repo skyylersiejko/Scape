@@ -30,13 +30,13 @@ export const MODES = [['local', LOCAL], ['online', ONLINE]] as const;
 // reducer refuses it: only the player the game waits for moves (CONTRACT.md §8.1).
 export const LOCAL_ONLY = [['local', LOCAL]] as const;
 
-export function card(id: string, defId: string, owner: string, patch: Partial<CardInstance> = {}): CardInstance {
-  return { id, defId, exhausted: false, counters: 0, owner, ...patch };
+export function card(id: string, defId: string, patch: Partial<CardInstance> = {}): CardInstance {
+  return { id, defId, exhausted: false, counters: 0, ...patch };
 }
 
 // `n` landscapes for `owner`, ids `${owner}-land-1` … (exhausted if asked).
 export function lands(owner: string, n: number, exhausted = false): CardInstance[] {
-  return Array.from({ length: n }, (_, i) => card(`${owner}-land-${i + 1}`, 'landscape', owner, { exhausted }));
+  return Array.from({ length: n }, (_, i) => card(`${owner}-land-${i + 1}`, 'landscape', { exhausted }));
 }
 
 export interface Side {
@@ -50,7 +50,13 @@ export interface Side {
   // Default: an unexhausted Nest of Swarm. Pass null for no Ancient.
   ancient?: CardInstance | null;
   willPower?: number;
+  attackers?: string[];
   needsNewAncient?: boolean;
+  castThisTurn?: string[];
+  turnsWithoutLandscape?: number;
+  turnsWithoutCast?: number;
+  // Default: whether a landscape lies in play.
+  hadLandscape?: boolean;
 }
 
 export interface Setup {
@@ -67,16 +73,11 @@ export interface Setup {
 function side(base: PlayerGameState, uid: string, s: Side = {}): PlayerGameState {
   return {
     ...base,
-    hand: s.hand ?? [],
-    deck: s.deck ?? [],
-    battlefield: s.battlefield ?? [],
-    limbo: s.limbo ?? [],
-    yard: s.yard ?? [],
-    exile: s.exile ?? [],
-    ritualZone: s.ritualZone ?? [],
-    ancient: s.ancient === undefined ? card(`${uid}-ancient`, 'nest_of_swarm', uid) : s.ancient,
-    willPower: s.willPower ?? 25,
-    ...(s.needsNewAncient === undefined ? {} : { needsNewAncient: s.needsNewAncient }),
+    hand: [],
+    deck: [],
+    ancient: card(`${uid}-ancient`, 'nest_of_swarm'),
+    hadLandscape: [...(s.battlefield ?? []), ...(s.ritualZone ?? [])].some(c => c.defId === 'landscape'),
+    ...s,
   };
 }
 

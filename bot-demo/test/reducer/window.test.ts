@@ -55,27 +55,27 @@ type Row = readonly [label: string, state: (me: Uid) => GameState, action: (me: 
 
 /** `me` acts and the game still waits for `me`. */
 const KEEPS: readonly Row[] = [
-  ['replenish to draw', me => turnState(me, me, { phase: 'replenish' }), () => advance],
-  ['draw to the first main phase', me => turnState(me, me, { phase: 'draw' }), () => advance],
   ['playing a landscape', me => turnState(me), me => ({ t: 'playCard', cardId: cid(me, 'land') })],
   ['sacrificing a landscape', me => turnState(me), me => ({ t: 'sacrificeLandscape', cardId: cid(me, 'l1') })],
-  ['sacrificing the Ancient', me => turnState(me), () => ({ t: 'sacrificeAncient' })],
+  ['three cards of the hand for a new one', me => turnState(me),
+    me => ({ t: 'discardThree', cardIds: [cid(me, 'ign1'), cid(me, 'ign2'), cid(me, 'ign3')] })],
+  ['a Cancel of the hand for a new Ancient', me => turnState(me), me => ({ t: 'exileCancel', cardId: cid(me, 'can') })],
   ['a card into the ritual zone', me => turnState(me), me => ({ t: 'ritualAdd', cardId: cid(me, 'l1') })],
-  ['a card out of the ritual zone', me => patchPlayer(turnState(me), me, { ritualZone: [card('c801', 'landscape', me)] }),
+  ['a card out of the ritual zone', me => patchPlayer(turnState(me), me, { ritualZone: [card('c801', 'landscape')] }),
     () => ({ t: 'ritualRemove', cardId: 'c801' })],
-  ['two landscapes for a card', me => patchPlayer(turnState(me), me, { ritualZone: [card('c806', 'landscape', me), card('c807', 'landscape', me)] }),
+  ['two landscapes for a card', me => patchPlayer(turnState(me), me, { ritualZone: [card('c806', 'landscape'), card('c807', 'landscape')] }),
     () => ({ t: 'ritualDraw' })],
   ['the target of a ritual', me => turnState(me, me, { pendingRitualTarget: { ritualName: 'Ignite Surge', uid: me } }),
     () => ({ t: 'resolveRitualTarget', target: 'opponent' })],
   ['a ritual without its target', me => turnState(me, me, { pendingRitualTarget: { ritualName: 'Ignite Surge', uid: me } }),
     () => ({ t: 'cancelRitualTarget' })],
   ['Evolve', me => turnState(me), me => ({ t: 'evolve', wp: 3, landscapeId: cid(me, 'l1') })],
-  ['Cultivate', me => patchPlayer(turnState(me), me, { yard: [card('c802', 'merfolk', me)] }),
+  ['Cultivate', me => patchPlayer(turnState(me), me, { yard: [card('c802', 'merfolk')] }),
     me => ({ t: 'cultivate', yardBeingId: 'c802', sacrificeIds: [cid(me, 'mer')] })],
-  ['Nourish', me => patchPlayer(turnState(me), me, { yard: [card('c803', 'landscape', me)] }),
+  ['Nourish', me => patchPlayer(turnState(me), me, { yard: [card('c803', 'landscape')] }),
     me => ({ t: 'nourish', beingId: cid(me, 'mer'), yardLandscapeId: 'c803' })],
 
-  ['Last Breath', me => patchPlayer(turnState(me), me, { yard: Array.from({ length: 10 }, (_, i) => card(`c81${i}`, 'landscape', me)) }),
+  ['Last Breath', me => patchPlayer(turnState(me), me, { yard: Array.from({ length: 10 }, (_, i) => card(`c81${i}`, 'landscape')) }),
     () => ({ t: 'lastBreath' })],
   ['the Ancient and two landscapes for three cards', me => turnState(me),
     me => ({ t: 'sacAncientAndLandscapes', landscapeIds: [cid(me, 'l1'), cid(me, 'l2')] })],
@@ -84,6 +84,8 @@ const KEEPS: readonly Row[] = [
   ['a new Ancient after Grow', me => patchPlayer(turnState(me), me, { needsNewAncient: true }),
     () => ({ t: 'reselectAncient', defId: 'nest_of_swarm' })],
   ['using the Ancient', me => turnState(me), () => ({ t: 'useAncient' })],
+  ['the card that Cavern of the See asks for', me => turnState(me, me, { pendingRecycle: { uid: me } }),
+    me => ({ t: 'recycle', cardId: cid(other(me), 'ign1') })],
   ['main phase to combat', me => turnState(me), () => advance],
   ['combat to the attackers step', me => combatState(me, 'pre'), () => advance],
   ['choosing attackers', me => combatState(me, 'attackers'), me => ({ t: 'declareAttackers', cardIds: [cid(me, 'mer')], on: true })],
@@ -95,7 +97,7 @@ const KEEPS: readonly Row[] = [
   ['second main phase to the end step', me => turnState(me, me, { phase: 'play2' }), () => advance],
   ['a blow in your own final-blow window', me => {
     const s = patchPlayer(turnState(other(me), me, { finalBlow: { uid: me, both: false } }), me, { willPower: 0 });
-    return beginPriorityWindow(patchPlayer(s, me, { hand: [card('c805', 'ignite', me)], willPower: 1 }), me);
+    return beginPriorityWindow(patchPlayer(s, me, { hand: [card('c805', 'ignite')], willPower: 1 }), me);
   }, () => ({ t: 'playCard', cardId: 'c805', target: 'opponent' })],
   ['a timeout claimed in a main phase', me => turnState(me), () => claim],
 ];
@@ -104,7 +106,7 @@ const KEEPS: readonly Row[] = [
 const ENDS: readonly Row[] = [
   ['playing a creature', me => turnState(me), me => ({ t: 'playCard', cardId: cid(me, 'ins') })],
   ['casting a spell', me => turnState(me), me => ({ t: 'playCard', cardId: cid(me, 'ign1'), target: 'opponent' })],
-  ['studying a spell', me => patchPlayer(turnState(me), me, { yard: [card('c804', 'ignite', me)] }),
+  ['studying a spell', me => patchPlayer(turnState(me), me, { yard: [card('c804', 'ignite')] }),
     me => ({ t: 'study', yardSpellId: 'c804', sacrificeIds: [cid(me, 'l1')], target: 'opponent' })],
   ['an attack the other player can block', me => patchPlayer(combatState(me, 'attackers'), me, { attackers: [cid(me, 'mer')] }), () => advance],
   ['done blocking', me => combatState(other(me), 'blocks', me), () => ({ t: 'finishBlocks' })],
@@ -203,13 +205,6 @@ describe('the deadline: the earlier of the turn time and the shown end of the wi
     });
   });
 
-  it('a replenish or draw step has its own, shorter turn time', () => {
-    const s = (since: number) => waiting(turnState(P1, P1, { phase: 'draw' }), T0 + since, T0);
-    expect(s(shown - L.earlyMs).deadline).toMatchObject({ kind: 'early', at: T0 + shown });
-    expect(endsByWindow(s(shown - L.earlyMs), true)).toBe(false);
-    expect(endsByWindow(s(shown - L.earlyMs + 1), true)).toBe(true);
-  });
-
   it('under the production limits: 30 s a step, 165 s a window', () => {
     const s = (since: number) => waiting(turnState(P1), T0 + since, T0, LIMITS).deadline!.at - T0;
     expect([s(0), s(100_000), s(135_000), s(135_001), s(164_000)]).toEqual([30_000, 130_000, 165_000, 165_000, 165_000]);
@@ -218,7 +213,7 @@ describe('the deadline: the earlier of the turn time and the shown end of the wi
 
 describe('who has a window', () => {
   const game = turnState(P1);
-  const windowless = { afkLimit: 3, strictWasp: true, timers: { priority: 2_000, blocks: 2_000, early: 1_000, pregame: 2_000 }, abandonMs: 3_000 };
+  const windowless = { afkLimit: 3, timers: { priority: 2_000, blocks: 2_000, pregame: 2_000 } };
 
   it('a local game never has one, whatever its config says', () => {
     const s = { ...game, cfg: onlineGameConfig(L) };
@@ -243,7 +238,7 @@ describe('who has a window', () => {
     expect(s.deadline).toEqual({ actors: [P1], kind: 'pregame', at: T0 + 100 + L.ancientMs });
     s = act(s, P1, { t: 'selectAncient', defId: 'misty_isle' }, T0 + 700);
     // The pick is no act in the window that it starts.
-    expect(s.deadline).toEqual({ actors: [P1], kind: 'early', at: T0 + 700 + L.earlyMs, since: T0 + 700, windowAt: T0 + 700 });
+    expect(s.deadline).toEqual({ actors: [P1], kind: 'main', at: T0 + 700 + L.turnShownMs, since: T0 + 700, windowAt: T0 + 700 });
   });
 });
 
@@ -257,6 +252,7 @@ describe('which timeouts count toward AFK', () => {
     ['predamage', me => combatState(me, 'pre-damage')],
     ['damageChoice', me => ({ ...combatState(me, 'pre-damage'), pendingDamageChoice: true })],
     ['discard', me => turnState(me, me, { pendingDiscard: { uid: me, n: 1 } })],
+    ['recycle', me => turnState(me, me, { pendingRecycle: { uid: me } })],
   ];
   const lastWhole = L.windowShownMs - L.turnShownMs;
 
@@ -274,13 +270,6 @@ describe('which timeouts count toward AFK', () => {
         // The count from before stays as it is: the timeout is no move of the player's either.
         const third = act({ ...cut, timeouts: { [me]: 2 } }, by, claim, cut.deadline!.at);
         expect([third.timeouts, third.winner]).toEqual([{ [me]: 2 }, undefined]);
-      }
-    });
-
-    it('a replenish or draw step never counts, whether the player has acted or not', () => {
-      const cut = waiting(turnState(me, me, { phase: 'draw' }), T0 + L.windowShownMs - 1, T0);
-      for (const s of [cut, idle(cut)]) {
-        for (const by of [me, other(me)]) expect(act(s, by, claim, s.deadline!.at).timeouts).toBeUndefined();
       }
     });
 
@@ -324,10 +313,11 @@ describe.each(SEATS)('whole turns (%s)', (_seat, me) => {
 
   it('a player who acts all the time and runs out of the window loses the turn, not the match', () => {
     let s = waiting(turnState(me), T0, T0);
-    for (const [card, at] of [['l1', 1_500], ['l2', 3_000], ['l3', 4_500]] as const) {
+    for (const [card, at] of [['l1', 1_500], ['l2', 3_000]] as const) {
       s = act(s, me, { t: 'sacrificeLandscape', cardId: cid(me, card) }, T0 + at);
     }
-    s = act(s, me, { t: 'sacrificeAncient' }, T0 + 6_300);
+    s = act(s, me, { t: 'useAncient' }, T0 + 4_500);
+    s = act(s, me, { t: 'playCard', cardId: cid(me, 'land') }, T0 + 6_300);
     expect([endsByWindow(s, true), s.deadline!.at]).toEqual([true, T0 + L.windowShownMs]);
 
     // Their own client, at the shown end; or the waiting player, 1 s later. The rest of the
@@ -345,7 +335,7 @@ describe.each(SEATS)('whole turns (%s)', (_seat, me) => {
       }]);
       const plain = claimAll(noBeings(s, me), by, T0 + from);
       expect(plain.phases).toEqual(['play1', 'play2', 'end']);
-      expect([plain.state.winner, count(plain.state), plain.state.currentTurn, plain.state.phase]).toEqual([undefined, 0, you, 'replenish']);
+      expect([plain.state.winner, count(plain.state), plain.state.currentTurn, plain.state.phase]).toEqual([undefined, 0, you, 'play1']);
     }
 
     // What the rule is for: the same run in a game whose timeouts all count ends the match
@@ -355,30 +345,23 @@ describe.each(SEATS)('whole turns (%s)', (_seat, me) => {
     expect([counted.phases, counted.state.winner, counted.state.endReason]).toEqual([['play1', 'combat/none', 'combat/pre'], you, 'afk']);
   });
 
-  /**
-   * The production limits, the idle player's client claiming nothing: the waiting one claims each
-   * step 45 s after it began and, once 3 minutes are over, every further step at once.
-   */
-  const WAITING_CLAIMS = [45_150, 90_300, 135_450, 180_150, 180_250] as const;
+  /** When the waiting player may claim the step, under the production limits: 45 s after it began. */
+  const WAITING_CLAIMS = [45_150, 90_300, 135_450] as const;
 
-  it('a player who does nothing in their window loses the match when it ends', () => {
-    let s = waiting(turnState(me, me, { phase: 'replenish' }), T0, T0, LIMITS);
+  it('a player who does nothing at all loses the match with their third step, before their window ends', () => {
+    let s = waiting(turnState(me), T0, T0, LIMITS);
     const steps = WAITING_CLAIMS.map(at => {
       const step = [s.deadline!.kind, endsByWindow(s, true)];
       s = act(s, you, claim, T0 + at);
       return [...step, count(s), s.winner];
     });
-    // The replenish and the draw step never count. The last two waits are the window's, and they count.
-    expect(steps).toEqual([
-      ['early', false, 0, undefined], ['early', false, 0, undefined], ['main', false, 1, undefined],
-      ['main', true, 2, undefined], ['main', true, 3, you],
-    ]);
+    expect(steps).toEqual([['main', false, 1, undefined], ['main', false, 2, undefined], ['main', false, 3, you]]);
     expect([s.endReason, s.deadline]).toEqual(['afk', null]);
   });
 
   it('one act in the window is enough: the same player loses only the rest of the turn', () => {
-    let s = waiting(noBeings(turnState(me, me, { phase: 'replenish' }), me), T0, T0, LIMITS);
-    for (const at of WAITING_CLAIMS.slice(0, 3)) s = act(s, you, claim, T0 + at);
+    let s = waiting(noBeings(turnState(me), me), T0, T0, LIMITS);
+    s = act(s, you, claim, T0 + WAITING_CLAIMS[0]);
     expect([count(s), s.deadline!.acted]).toEqual([1, undefined]);
     // In the last second before anyone may claim; their own move also clears the count.
     s = act(s, me, { t: 'sacrificeLandscape', cardId: cid(me, 'l1') }, T0 + 164_900);
@@ -394,23 +377,22 @@ describe.each(SEATS)('whole turns (%s)', (_seat, me) => {
     const s = waiting(noBeings(turnState(me), me), T0 + 7_000, T0);
     let next = claimAll(s, you, T0 + L.windowMs).state;
     next = act(next, you, { t: 'endTurn' }, T0 + 12_000);
-    expect(next.deadline).toEqual({ actors: [me], kind: 'early', since: T0 + 12_000, windowAt: T0 + 12_000, at: T0 + 12_000 + L.earlyMs });
+    expect(next.deadline).toEqual({ actors: [me], kind: 'main', since: T0 + 12_000, windowAt: T0 + 12_000, at: T0 + 12_000 + L.turnShownMs });
     next = act(next, me, advance, T0 + 12_500);
     expect([count(next), next.deadline!.acted, endsByWindow(next, true)]).toEqual([0, true, false]);
   });
 
-  it('a player who is away, their client running: AFK in the same turn, as before (production limits)', () => {
-    // The client claims each replenish and draw step after 1 s and each other step at the shown 30 s.
-    let s = waiting(turnState(me, me, { phase: 'replenish' }), T0, T0, LIMITS);
+  it('a player who is away, their client running: it claims each step at the shown 30 s, and they lose in the same turn (production limits)', () => {
+    let s = waiting(turnState(me), T0, T0, LIMITS);
     let at = T0;
     const counts: number[] = [];
-    for (const wait of [1_000, 1_000, 30_000, 30_000, 30_000]) {
-      at += wait + 80; // the way to the server
+    while (!s.winner) {
+      at += 30_000 + 80; // the way to the server
       s = act(s, me, claim, at);
       counts.push(count(s));
     }
-    expect(counts).toEqual([0, 0, 1, 2, 3]);
-    expect([s.winner, s.endReason, Math.round((at - T0) / 1_000)]).toEqual([you, 'afk', 92]);
+    expect(counts).toEqual([1, 2, 3]);
+    expect([s.winner, s.endReason, Math.round((at - T0) / 1_000)]).toEqual([you, 'afk', 90]);
   });
 });
 

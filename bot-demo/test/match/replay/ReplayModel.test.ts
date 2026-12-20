@@ -9,6 +9,7 @@ import type { StartState } from '../../../src/match/online/replay';
 import {
   MODEL_TEXT, buildReplayModel, versionRefusal, type ReplayModel,
 } from '../../../src/match/replay/ReplayModel';
+import { seatOf } from '../../lib/log';
 import { A, B, META, MID, PICK_A, PICK_B, playLog, start, type PlayedLog } from '../online/fixtures';
 import { secretsFor, seedOf, setupOf, sortedKeys, storedMatch, type StoredParts } from './stored';
 
@@ -28,6 +29,8 @@ beforeAll(async () => {
 });
 
 const E = (n: number, log: PlayedLog = game): ActionEntry => log.actions[actionKey(n)];
+/** Who wrote entry n. */
+const writer = (n: number, log: PlayedLog = game): string => META[E(n, log).by];
 const other = (uid: string) => (uid === A ? B : A);
 const node = (over: Partial<StoredParts> = {}) =>
   storedMatch({ a: A, b: B, at: META.at, setup, head: game.head, actions: game.actions, ...over });
@@ -64,7 +67,7 @@ describe('an honest match', () => {
       const e = E(row.seq);
       const decoded = decodeAction(e.a);
       expect(decoded.ok).toBe(true);
-      expect(row).toMatchObject({ by: e.by, t: e.t, at: e.at, h: e.h, ours: e.h, status: 'ok' });
+      expect(row).toMatchObject({ by: writer(row.seq), at: e.at, h: e.h, ours: e.h, status: 'ok' });
       expect(row.action).toEqual(decoded.ok ? decoded.action : null);
       expect(row.dt).toBe(e.at - (row.seq === 1 ? S0.at : E(row.seq - 1).at));
       expect(Array.isArray(row.events)).toBe(true);
@@ -99,7 +102,7 @@ describe('an honest match', () => {
 describe('the first failing check, and who wrote it', () => {
   it('a wrong digest: the entry, its writer, the state before it, and what the game computes instead', async () => {
     const m = await judge({ actions: withEntry(6, { ...E(6), h: 'deadbeefdeadbeef' }) });
-    expect(fault(m)).toMatchObject({ seq: 6, why: 'digest', what: 'entry', by: E(6).by });
+    expect(fault(m)).toMatchObject({ seq: 6, why: 'digest', what: 'entry', by: writer(6) });
     expect(m.lastGood).toBe(5);
     expect(m.stateAt(5)).toEqual(game.states[5]);
     expect(m.stateAt(6)).toBeNull();
@@ -112,24 +115,24 @@ describe('the first failing check, and who wrote it', () => {
   });
 
   it('a move by the player who is not to act, and an illegal one', async () => {
-    const wrong = await judge({ actions: withEntry(1, { ...E(1), by: other(E(1).by) }) });
-    expect(fault(wrong)).toMatchObject({ seq: 1, why: 'toAct', what: 'entry', by: other(E(1).by) });
+    const wrong = await judge({ actions: withEntry(1, { ...E(1), by: seatOf(A, other(writer(1))) }) });
+    expect(fault(wrong)).toMatchObject({ seq: 1, why: 'toAct', what: 'entry', by: other(writer(1)) });
     expect(wrong.lastGood).toBe(0);
-    const illegal = await judge({ actions: withEntry(1, { ...E(1), t: 'playCard', a: encodeAction({ t: 'playCard', cardId: 'c999' }) }) });
-    expect(fault(illegal)).toMatchObject({ seq: 1, why: 'illegal', what: 'entry', by: E(1).by });
+    const illegal = await judge({ actions: withEntry(1, { ...E(1), a: encodeAction({ t: 'playCard', cardId: 'c999' }) }) });
+    expect(fault(illegal)).toMatchObject({ seq: 1, why: 'illegal', what: 'entry', by: writer(1) });
     expect(illegal.computed).toBeNull();
   });
 
   it('entries that do not parse: the writer is named only when it is a player', async () => {
     const e1 = E(1);
+    const by1 = writer(1);
     const variants: Array<[string, unknown, string | null]> = [
-      ['payload', { ...e1, a: '{"t":"nope"}' }, e1.by],
-      ['t mismatch', { ...e1, t: 'endTurn' }, e1.by],
-      ['non-canonical', { ...e1, a: ` ${e1.a}` }, e1.by],
-      ['wrong n', { ...e1, n: 2 }, e1.by],
-      ['stranger', { ...e1, by: 'carol3' }, null],
-      ['no at', { ...e1, at: 'soon' }, e1.by],
-      ['bad h', { ...e1, h: 'NOT-A-DIGEST' }, e1.by],
+      ['payload', { ...e1, a: '{"t":"nope"}' }, by1],
+      ['non-canonical', { ...e1, a: ` ${e1.a}` }, by1],
+      ['no seat', { ...e1, by: 'c' }, null],
+      ['a uid in place of the seat', { ...e1, by: by1 }, null],
+      ['no at', { ...e1, at: 'soon' }, by1],
+      ['bad h', { ...e1, h: 'NOT-A-DIGEST' }, by1],
       ['not an object', 'x', null],
     ];
     for (const [label, entry, by] of variants) {
@@ -265,7 +268,7 @@ describe('what it refuses to judge', () => {
     }
     // A first digest that is wrong on every build's timers stays its writer's fault.
     const m = await judge({ actions: withEntry(1, { ...E(1), h: 'deadbeefdeadbeef' }) });
-    expect(fault(m)).toMatchObject({ seq: 1, why: 'digest', by: E(1).by });
+    expect(fault(m)).toMatchObject({ seq: 1, why: 'digest', by: writer(1) });
   });
 });
 
@@ -274,7 +277,7 @@ describe('the disputes against the replay', () => {
   const cheat = () => withEntry(6, { ...E(6), h: 'deadbeefdeadbeef' });
 
   it('supports the disputer when its opponent wrote what failed, and says whether they agree', async () => {
-    const cheater = E(6).by;
+    const cheater = writer(6);
     const honest = other(cheater);
     const m = await judge({ actions: cheat(), result: { dispute: { [honest]: { seq: 6, why: 'digest', at } } } });
     expect(m.disputes).toEqual([{ uid: honest, seq: 6, why: 'digest', at, supports: 'disputer', agrees: true }]);
@@ -293,7 +296,7 @@ describe('the disputes against the replay', () => {
     delete partial[actionKey(2)];
     const gap = await judge({ actions: partial, result: { dispute: { [A]: both[A] } } });
     expect(gap.disputes[0].supports).toBe('unclear');
-    const stranger = await judge({ actions: withEntry(1, { ...E(1), by: 'carol3' }) });
+    const stranger = await judge({ actions: withEntry(1, { ...E(1), by: 'c' }) });
     expect(stranger.supports(A)).toBe('unclear');
   });
 });

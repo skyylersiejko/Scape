@@ -10,20 +10,16 @@ export const powerOf = (card: CardInstance): number => CARD_DEFS[card.defId]?.po
 /** The damage a being can still take: at 0 it dies. `counters` is the damage it has taken this turn. */
 export const toughnessLeft = (card: CardInstance): number => (CARD_DEFS[card.defId]?.toughness ?? 0) - card.counters;
 
-/** A Wasp in the turn it came: it can't attack yet. No other being has to wait. */
-export const isAsleep = (card: CardInstance): boolean => card.defId === 'wasp' && card.summonedThisTurn === true;
+/** A player's landscapes and beings in play. Those in the ritual zone are, until their ritual happens. */
+export const inPlay = (ps: PlayerGameState): CardInstance[] =>
+  [...ps.battlefield, ...ps.ritualZone.filter(c => CARD_DEFS[c.defId]?.type !== 'spell')];
 
-/** Whether `card`, in play, may attack: a being that stands, or a flyer, which attacking doesn't tap. */
-export function canAttack(card: CardInstance): boolean {
-  const def = CARD_DEFS[card.defId];
-  return def?.type === 'being' && (!card.exhausted || !!def.isFlyer) && !isAsleep(card);
-}
+/** Whether `card`, in play, may attack: a being that stands, also in the turn it came. */
+export const canAttack = (card: CardInstance): boolean => CARD_DEFS[card.defId]?.type === 'being' && !card.exhausted;
 
 /** Whether `blocker` may block `attacker`: a being that stands, and only a flyer reaches a flyer. */
-export function canBlock(blocker: CardInstance, attacker: CardInstance): boolean {
-  const def = CARD_DEFS[blocker.defId];
-  return def?.type === 'being' && !blocker.exhausted && (!!def.isFlyer || !CARD_DEFS[attacker.defId]?.isFlyer);
-}
+export const canBlock = (blocker: CardInstance, attacker: CardInstance): boolean =>
+  canAttack(blocker) && (!!CARD_DEFS[blocker.defId]?.isFlyer || !CARD_DEFS[attacker.defId]?.isFlyer);
 
 const standing = (ps: PlayerGameState, type: 'being' | 'landscape'): CardInstance[] =>
   ps.battlefield.filter(c => CARD_DEFS[c.defId]?.type === type && !c.exhausted);
@@ -37,11 +33,13 @@ export const standingLandscapes = (ps: PlayerGameState): CardInstance[] => stand
 /**
  * What it costs the player of `ps` to play `card`, and what they have for it: Will-Power for a
  * spell, landscapes that stand for a being. A landscape costs nothing. A Wasp has a second price
- * on top (WaspPay).
+ * on top (WaspPay), and a Grow costs as many times its price as the player will have cast one in
+ * this turn.
  */
 export function priceOf(ps: PlayerGameState, card: CardInstance): { cost: number; have: number } {
   const def = CARD_DEFS[card.defId];
-  return { cost: def?.cost ?? 0, have: def?.type === 'spell' ? ps.willPower : standingLandscapes(ps).length };
+  const times = card.defId === 'grow' ? 1 + ps.castThisTurn.filter(d => d === 'grow').length : 1;
+  return { cost: times * (def?.cost ?? 0), have: def?.type === 'spell' ? ps.willPower : standingLandscapes(ps).length };
 }
 
 /** The landscapes of this turn of `uid`: how many they may play (one in the first turn, two in the second, three from then on), have played and have left. */
@@ -54,7 +52,7 @@ export function landscapesOf(state: GameState, uid: Uid): { most: number; played
 
 const DAMAGE: Readonly<Record<string, number>> = { ignite: 2, spike: 4, smoldering_volcano: 3 };
 
-/** What a spell or an Ancient deals to what it is aimed at; 0 for one that deals no damage. */
+/** What a spell or an Ancient deals to what it is aimed at; 0 for one that deals no damage. An Ignite deals 1 more for every other one on the stack. */
 export const damageOf = (defId: string): number => DAMAGE[defId] ?? 0;
 
 /** Whether nothing deals damage now: Misty Isle was used this turn. What somebody pays is no damage. */

@@ -48,7 +48,7 @@ export interface SideSummary {
   deck: number | null;
   landscapes: number;
   landscapesExhausted: number;
-  /** e.g. "Pondus", "Merfolk (exhausted)", "Wasp (summoning sick)", "Shroon (damage 2)", "Insect (on stack)" */
+  /** e.g. "Pondus", "Merfolk (exhausted)", "Shroon (damage 2)", "Insect (on stack)" */
   beings: string[];
   yard: number | null;
   exile?: number | null;
@@ -95,7 +95,6 @@ function flags(c: CardView): string[] {
   const out: string[] = [];
   if (c.onStack) out.push('on stack');
   if (c.exhausted) out.push('exhausted');
-  if (c.sick) out.push('summoning sick');
   if (c.attacker) out.push('attacking');
   if (c.blocker) out.push('blocking');
   if (c.damage > 0) out.push(`damage ${c.damage}`);

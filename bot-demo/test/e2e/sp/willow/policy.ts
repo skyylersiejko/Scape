@@ -23,7 +23,7 @@ import type { CardView, GameView, HandCardView } from './probe.ts';
  * Changing any decision changes the recorded games: bump POLICY_VERSION and
  * re-record the golden transcript.
  */
-export const POLICY_VERSION = 'willow-human/1';
+export const POLICY_VERSION = 'willow-human/2';
 
 export interface Action {
   /** Identity for the driver's "already tried in this exact screen state" guard. */
@@ -171,7 +171,7 @@ function sacrificeActions(v: GameView, mem: TurnMemory): Action[] {
 }
 
 function attackActions(v: GameView): Action[] {
-  const eligible = v.you.beings.filter((b) => !b.onStack && !b.attacker && !b.sick && (!b.exhausted || FLYERS.has(b.def)));
+  const eligible = v.you.beings.filter((b) => !b.onStack && !b.attacker && !b.exhausted);
   const out: Action[] = [];
   if (eligible.length >= 2) out.push(...button(v, 'btn-attack-all', `attack with all (${eligible.length})`));
   else if (eligible.length === 1) out.push(myBeing(eligible[0], `attack with ${eligible[0].name}`));

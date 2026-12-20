@@ -22,7 +22,7 @@ import type { FuzzGame } from './game';
 export const WINDOW_KINDS = ['stack', 'predamage', 'respond', 'blocks'] as const;
 export type WindowKind = (typeof WINDOW_KINDS)[number];
 export const REASONS: readonly ResponseReason[] = [
-  'spell', 'spellAfterSacrifice', 'ability', 'ritualFires', 'block', 'combatSave', 'danger', 'decision',
+  'spell', 'spellAfterSacrifice', 'ability', 'ritualFires', 'block', 'danger', 'decision',
 ];
 
 export interface KindTally {

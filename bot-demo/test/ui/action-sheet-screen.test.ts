@@ -1,14 +1,14 @@
 // @vitest-environment happy-dom
 // The game screen's touch and small-screen changes (p1-mobile), tested through the screen as a
 // player meets them: the pause overlay's Resume, the names in the online log, the in-app questions
-// (concede, sacrifice the Ancient, Last Breath), the Ancient picker's way back, and the card action
-// sheet with its gestures (touch and hold, a finger's tap), whose items must give exactly the
-// state the mouse's way to the same move gives.
+// (concede, Last Breath), the Ancient picker's way back, and the card action sheet with its gestures
+// (touch and hold, a finger's tap), whose items must give exactly the state the mouse's way to the
+// same move gives.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CardInstance, GameState } from '../../src/types';
 import {
   addToRitualZone, createInitialGameState, getPlayerState, lastBreath, removeFromRitualZone, ritualDraw,
-  sacAncientAndLandscapes, sacrificeAncient, sacrificeLandscape,
+  sacAncientAndLandscapes, sacrificeLandscape,
 } from '../../src/game/engine';
 import { CARD_DEFS } from '../../src/game/constants';
 import { applyAction } from '../../src/game/reducer';
@@ -40,7 +40,7 @@ const BO = 'uid-bo-21c';
 
 /** An online match between ANN and BO with both Ancients chosen (online rules). */
 function startedOnline(): GameState {
-  let s = createInitialGameState('match1', ANN, BO, 100, 100, { seed: SEED, now: Date.now() });
+  let s = createInitialGameState('match1', ANN, BO, { seed: SEED, now: Date.now() });
   for (const [by, defId] of [[ANN, 'nest_of_swarm'], [BO, 'misty_isle']] as const) {
     const r = applyAction(s, by, { t: 'selectAncient', defId }, { now: Date.now(), online: true });
     if (!r.ok) throw new Error(r.reason);
@@ -196,20 +196,11 @@ describe('the in-app questions', () => {
     expect(ctl.state.winner).toBeFalsy();
   });
 
-  it('a right-click on the Ancient asks before sacrificing it', () => {
+  it('a right-click on the Ancient does nothing: it is given up by using it', () => {
     const { ctl, el } = openLocal(humanMainPhase());
-    const ancient = getPlayerState(ctl.state, HUMAN).ancient!;
     const before = ctl.state;
-    rightClick(q(el, `.player-area .ancient-col .card[data-id="${ancient.id}"]`));
-    expect(question(el)).toEqual({ title: 'Sacrifice your Ancient?', yes: 'Sacrifice', no: 'Cancel' });
-    no(el);
-    expect(ctl.state).toBe(before);
-
-    rightClick(q(el, `.player-area .ancient-col .card[data-id="${ancient.id}"]`));
-    yes(el);
-    expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(sacrificeAncient(before, HUMAN)));
-    expect(getPlayerState(ctl.state, HUMAN).ancient).toBeNull();
-    expect(nativeConfirm).not.toHaveBeenCalled();
+    rightClick(q(el, `.player-area .ancient-col .card[data-id="${getPlayerState(before, HUMAN).ancient!.id}"]`));
+    expect([question(el), ctl.state]).toEqual([null, before]);
   });
 
   it('Last Breath asks, then exiles the yard', () => {
@@ -282,7 +273,7 @@ describe('the in-app questions', () => {
 });
 
 describe('the Ancient picker', () => {
-  const picker = () => createInitialGameState('match1', ANN, BO, 100, 100, { seed: SEED, now: Date.now() });
+  const picker = () => createInitialGameState('match1', ANN, BO, { seed: SEED, now: Date.now() });
 
   it('against Willow, Back goes straight back', () => {
     const { el } = openLocal(genesis());
@@ -327,7 +318,7 @@ describe('the Ancient picker', () => {
     }));
     const { el } = openLocal(genesis());
     expect(q(el, '.ancient-selection-subtitle')!.textContent).toBe(
-      'Touch and hold your Ancient during the game to use its ability. Choose wisely.');
+      'Touch and hold your Ancient during the game to use its ability. It leaves the game with that, so choose wisely.');
   });
 
   it.each(['against Willow', 'online'])('%s the hand stands under the Ancients, and nothing of the other one', (kind) => {
@@ -481,7 +472,7 @@ describe('the card action sheet', () => {
     expect(q(el, '#card-sheet')).toBeNull();
 
     tap(ancientEl(el, s));
-    expect(items(el)).toEqual(['⭐ Use Ancient', '💀 Sacrifice Ancient', 'ℹ Card details']);
+    expect(items(el)).toEqual(['⭐ Use Ancient', 'ℹ Card details']);
     vi.advanceTimersByTime(SHEET_GUARD_MS);
     click(q(el, '#btn-sheet-close'));
 
@@ -497,15 +488,15 @@ describe('the card action sheet', () => {
     expect(q(el, '#card-sheet')).toBeNull();
   });
 
-  it('two landscapes in the ritual zone: the sheet of either takes the card for both', () => {
+  it.each(['landscape', 'merfolk'])('two of one name in the ritual zone (%s): the sheet of either takes the card for both', (defId) => {
     let s = humanMainPhase();
     let first: CardInstance;
-    [s, first] = take(s, HUMAN, 'landscape', 'ritualZone');
-    [s] = take(s, HUMAN, 'landscape', 'ritualZone');
+    [s, first] = take(s, HUMAN, defId, 'ritualZone');
+    [s] = take(s, HUMAN, defId, 'ritualZone');
     const { ctl, el } = openLocal(s);
     tap(q(el, `#ritual-zone .card[data-id="${first.id}"]`));
     vi.advanceTimersByTime(SHEET_GUARD_MS);
-    expect(items(el)).toEqual(['🃏 Draw a card for both landscapes', '↩ Return from ritual', 'ℹ Card details']);
+    expect(items(el)).toEqual(['🃏 Draw a card for both', '↩ Return from ritual', 'ℹ Card details']);
     choose(el, 'ritual-draw');
     expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(ritualDraw(s, HUMAN)));
   });
@@ -530,7 +521,7 @@ describe('the card action sheet', () => {
     const { ctl, el } = openLocal(humanMainPhase());
     hold(el, ancientEl(el, ctl.state));
     choose(el, 'use-ancient');
-    expect(getPlayerState(ctl.state, HUMAN).ancient!.exhausted).toBe(true);
+    expect(getPlayerState(ctl.state, HUMAN).ancient).toBeNull();
     expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(viaMouse));
   });
 
@@ -552,15 +543,47 @@ describe('the card action sheet', () => {
     expect(q(opened.el, '#cavern-overlay')).not.toBeNull();
   });
 
-  it('Sacrifice Ancient asks first, then gives what the right-click gives', () => {
-    const { ctl, el } = openLocal(humanMainPhase());
-    const before = ctl.state;
-    hold(el, ancientEl(el, before));
-    choose(el, 'sacrifice-ancient');
-    expect(question(el)).toEqual({ title: 'Sacrifice your Ancient?', yes: 'Sacrifice', no: 'Cancel' });
-    expect(ctl.state).toBe(before);
-    yes(el);
-    expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(sacrificeAncient(before, HUMAN)));
+  /** The human's main phase with these cards as their hand. */
+  function holding(...defIds: string[]): { s: GameState; hand: CardInstance[] } {
+    let s = withPlayer(humanMainPhase(), HUMAN, p => ({ ...p, hand: [] }));
+    for (const defId of defIds) [s] = take(s, HUMAN, defId, 'hand');
+    return { s, hand: getPlayerState(s, HUMAN).hand };
+  }
+
+  it('Discard 3, draw 1 opens the form with the card ticked', () => {
+    const { s, hand: [, pondus] } = holding('merfolk', 'pondus', 'spike');
+    const { el } = openLocal(s);
+    hold(el, q(el, `#hand-cards .card[data-id="${pondus.id}"]`));
+    // Nothing else to do with a being of the hand here: what it says is open at once.
+    expect(items(el)).toEqual(['🗑 Discard 3, draw 1']);
+    expect(q(el, '.card-sheet-desc')).not.toBeNull();
+    choose(el, 'discard-three');
+    expect(q(el, '#card-sheet')).toBeNull();
+    expect([...el.querySelectorAll<HTMLInputElement>('#discard-three-overlay input:checked')].map(b => b.value)).toEqual([pondus.id]);
+  });
+
+  it('a Cancel is exiled for a new Ancient', () => {
+    const { s, hand: [cancel] } = holding('cancel');
+    const { ctl, el } = openLocal(s);
+    hold(el, q(el, `#hand-cards .card[data-id="${cancel.id}"]`));
+    expect(items(el)).toContain('⭐ Exile it for a new Ancient');
+    choose(el, 'exile-cancel');
+    expect(getPlayerState(ctl.state, HUMAN)).toMatchObject({ exile: [{ id: cancel.id }], needsNewAncient: true });
+    expect(q(el, '.btn-ancient-choice')).not.toBeNull();
+  });
+
+  it('it says what a card costs now: a second Grow of a turn twice as much', () => {
+    const { s, hand: [grow] } = holding('grow');
+    const line = (state: GameState) => {
+      const { el } = openLocal(state);
+      hold(el, q(el, `#hand-cards .card[data-id="${grow.id}"]`));
+      const said = [q(el, '.card-sheet-line')!.textContent, q(el, `#hand-cards .card[data-id="${grow.id}"] .card-cost`)!.textContent];
+      screen!.destroy();
+      return said;
+    };
+    expect(line(s)).toEqual(['Spell · 3 WP', '3WP']);
+    expect(line(withPlayer(s, HUMAN, p => ({ ...p, castThisTurn: ['grow'] })))).toEqual(['Spell · 6 WP', '6WP']);
+    screen = null;
   });
 
   it('Attack and Don\'t attack give what a click on the being gives', () => {
@@ -637,6 +660,7 @@ describe('the card action sheet', () => {
     s = { ...s, phase: 'play1', priorityPlayer: me };
     let land: CardInstance;
     [s, land] = take(s, me, 'landscape', 'battlefield');
+    [s] = take(s, me, 'landscape', 'battlefield');
     const ctl = new FakeOnlineController(s, me);
     const el = openOnline(ctl, { opponentName: 'Bo' });
     hold(el, q(el, `#my-landscapes .card[data-id="${land.id}"]`));

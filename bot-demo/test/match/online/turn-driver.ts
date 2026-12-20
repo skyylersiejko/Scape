@@ -13,6 +13,7 @@ import { encodeAction, parseAction } from '../../../src/game/actions/parse';
 import { LIMITS, actionKey, type ActionEntry, type MatchHead } from '../../../src/net/contract';
 import { buildStartState } from '../../../src/match/online/replay';
 import { prepareMove, stateDigest, toActOf } from '../../../src/match/online/moves';
+import { actionOf, seatOf } from '../../lib/log';
 import { countedOn } from './fixtures';
 
 export const A = 'uidAAAAAAAAAAAAAAAAAAAAAAAA1';
@@ -76,14 +77,10 @@ export class Match {
    * what a lying client changes. Returns the refusal, or null when written.
    */
   tryWrite(by: Uid, action: unknown, toAct?: Uid | '', dt = 1_000): string | null {
-    const seq = this.seq + 1;
     const now = this.now + dt;
-    const p = prepareMove(this.state, by, action, { mid: MID, seq, now });
+    const p = prepareMove(this.state, by, action, { mid: MID, seq: this.seq + 1, now });
     if (!p.ok) return `reducer: ${p.reason}`;
-    const headToAct = toAct ?? p.write.toAct;
-    if (!rulesAllowMove(this.head, by, p.write.t, now, headToAct, this.away)) return 'rules: permission denied';
-    this.push({ n: seq, by, t: p.write.t, a: p.write.a, at: now, h: p.write.h }, headToAct, p.next);
-    return null;
+    return this.push(by, { a: p.write.a, at: now, h: p.write.h }, toAct ?? p.write.toAct, p.next);
   }
 
   write(by: Uid, action: unknown, toAct?: Uid | '', dt = 1_000): void {
@@ -97,32 +94,30 @@ export class Match {
    * Returns the refusal, or null when written.
    */
   tryForge(by: Uid, action: unknown, toAct?: Uid | '', dt = 1_000): string | null {
-    const seq = this.seq + 1;
     const now = this.now + dt;
     const parsed = parseAction(action);
     if (!parsed.ok) return `parse: ${parsed.reason}`;
     const r = applyAction(this.state, by, parsed.action, { now, online: false });
     if (!r.ok) return `engine: ${r.reason}`;
-    const h = stateDigest(r.state);
-    const headToAct = toAct ?? toActOf(r.state);
-    if (!rulesAllowMove(this.head, by, parsed.action.t, now, headToAct, this.away)) return 'rules: permission denied';
-    this.push({ n: seq, by, t: parsed.action.t, a: encodeAction(parsed.action), at: now, h }, headToAct, r.state);
-    return null;
+    return this.push(by, { a: encodeAction(parsed.action), at: now, h: stateDigest(r.state) }, toAct ?? toActOf(r.state), r.state);
   }
 
-  private push(entry: ActionEntry, toAct: Uid | '', next: GameState): void {
-    this.log[actionKey(entry.n)] = entry;
-    this.head = { seq: entry.n, by: entry.by, at: entry.at, toAct, h: entry.h, ...countedOn(this.head, entry.by, toAct, entry.at, A) };
+  /** The move as the next entry, with its head, if the head rule takes it. Returns the refusal otherwise. */
+  private push(by: Uid, move: Omit<ActionEntry, 'by'>, toAct: Uid | '', next: GameState): string | null {
+    const { at, h } = move;
+    if (!rulesAllowMove(this.head, by, actionOf(move).t, at, toAct, this.away)) return 'rules: permission denied';
+    this.seq += 1;
+    this.log[actionKey(this.seq)] = { by: seatOf(A, by), ...move };
+    this.head = { seq: this.seq, by, at, toAct, h, ...countedOn(this.head, by, toAct, at, A) };
     this.heads.push(this.head);
-    this.seq = entry.n;
-    this.now = entry.at;
+    this.now = at;
     this.state = next;
     this.states.push(next);
+    return null;
   }
 }
 
 const typeOf = (defId: string) => CARD_DEFS[defId]?.type;
-
 
 /**
  * One honest move by the pending player (head.toAct): one landscape a turn, then
@@ -138,9 +133,6 @@ export function honestStep(m: Match): void {
   const ps = getPlayerState(s, who);
   const tries: unknown[] = [];
   switch (p.kind) {
-    case 'early':
-      tries.push({ t: 'advancePhase' });
-      break;
     case 'main': {
       if ((s.phase === 'play1' || s.phase === 'play2') && s.stack.length === 0) {
         const landsThisTurn = who === s.player1 ? s.p1LandscapesThisTurn : s.p2LandscapesThisTurn;

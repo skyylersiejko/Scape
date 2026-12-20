@@ -1,4 +1,4 @@
-// Online-play contract, protocol version 2: Realtime Database paths, value
+// Online-play contract, protocol version 3: Realtime Database paths, value
 // shapes, limits, multi-path updates and a few pure helpers shared by the game,
 // the net layer, the rules generator and the tests. Matches, accounts, ranked
 // play and /config live here; chat, friends and moderation live in
@@ -23,7 +23,7 @@ import type { GameConfig } from '../types';
  * shapes, action encoding, rules, or anything that changes how a log replays
  * (engine rules, RNG consumption order, id scheme, digest).
  */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 // ---------------------------------------------------------------------------
 // Limits: the protocol's timings and bounds. They are built-in constants, never
@@ -38,7 +38,11 @@ export interface Limits {
   readonly turnGraceMs: number;
   /** Rule-enforced claim window: turnShownMs + turnGraceMs after head.at. */
   readonly turnMs: number;
-  /** Deadline of the replenish and draw steps (pending kind 'early'). */
+  /**
+   * Unused since protocol version 3 (it was the deadline of the replenish and draw
+   * steps, which a turn passes through in one move). Kept because names are never
+   * removed.
+   */
   readonly earlyMs: number;
   /** Consecutive timeouts that lose the match ('afk'). */
   readonly afkLimit: number;
@@ -363,7 +367,7 @@ export const ANCIENT_IDS = [
   'field_of_imagination',
 ] as const satisfies readonly AncientId[];
 
-/** The 28 action types of actions/types.ts, in its order. */
+/** The action types of actions/types.ts, in its order. */
 export const ACTION_TYPES = [
   'selectAncient',
   'reselectAncient',
@@ -376,8 +380,10 @@ export const ACTION_TYPES = [
   'finishBlocks',
   'chooseDamageMode',
   'useAncient',
-  'sacrificeAncient',
+  'recycle',
+  'exileCancel',
   'sacrificeLandscape',
+  'discardThree',
   'ritualAdd',
   'ritualRemove',
   'ritualDraw',
@@ -426,21 +432,22 @@ export const HISTORY_WHYS = [...CLAIM_WHYS, 'ruled'] as const satisfies readonly
 export const BUDGET_FREE_ACTIONS = ['concede', 'claimTimeout', 'claimAbandon'] as const satisfies readonly ActionType[];
 
 /**
- * GameState.endReason (and the gameOver event's why) as the reducer sets them:
- * engine wins (life, landscapes, imagination, finalBlow; 'win' if none
- * matched), concede, afk, abandon, and the pregame abort noancient (with
- * aborted set and no winner).
+ * GameState.endReason (and the gameOver event's why) as the reducer sets them: the
+ * engine's wins, from 'life' to 'finalBlow', concede, afk, abandon, and the pregame
+ * abort noancient (with aborted set and no winner).
  */
 export const END_REASONS = [
   'life',
   'landscapes',
   'imagination',
+  'everyKind',
+  'deck',
+  'noLandscapes',
   'finalBlow',
   'concede',
   'afk',
   'abandon',
   'noancient',
-  'win',
 ] as const;
 export type EndReason = (typeof END_REASONS)[number];
 
@@ -479,7 +486,9 @@ export const DISPUTE_REVIEWS = ['upheld', 'rejected', 'engine', 'unclear'] as co
 // Value shapes, as read back from the database. Every `at` is written with
 // serverTimestamp() and must equal the server's `now` (rules check it).
 
-/** One value for each seat of a match: `a` is meta.a's, `b` is meta.b's. */
+/** A seat of a match: `a` is meta.a's, `b` is meta.b's. */
+export type Seat = 'a' | 'b';
+/** One value for each seat. */
 export interface Seats<T> {
   readonly a: T;
   readonly b: T;
@@ -594,12 +603,12 @@ export interface MatchHead {
 /**
  * matches/{mid}/actions/{actionKey(n)}: write-once, in the same update as head
  * seq n. One update resolves every serverTimestamp() to the same now, so
- * at === head.at for the newest action.
+ * at === head.at for the newest action. Every reconnecting player reads the whole
+ * log, so it says nothing twice: the seq is the key, the kind of move is the
+ * beginning of `a`, and `by` is the writer's seat.
  */
 export interface ActionEntry {
-  n: number;
-  by: Uid;
-  t: ActionType;
+  by: Seat;
   a: string;
   at: number;
   h: string;
@@ -1432,7 +1441,6 @@ export interface MoveWrite {
   /** The new head seq (previous head seq + 1). */
   seq: number;
   by: Uid;
-  t: ActionType;
   /** encodeAction(action): canonical JSON, at most LIMITS.actionMaxLen chars. */
   a: string;
   /** Digest of the state after the action. */
@@ -1447,8 +1455,8 @@ export function moveUpdate(m: MoveWrite, ts: ServerStamp, before: HeadBefore): R
   if ((m.toAct === '') !== (m.claim !== undefined)) {
     throw new Error('contract: a move ends the game (toAct "") exactly when it carries a claim');
   }
-  const entry: Stamped<ActionEntry> = { n: m.seq, by: m.by, t: m.t, a: m.a, at: ts, h: m.h };
   const head: HeadWrite = { seq: m.seq, by: m.by, at: ts, toAct: m.toAct, h: m.h, ...countersAfter(before, m, ts) };
+  const entry: Stamped<ActionEntry> = { by: m.by === before.meta.a ? 'a' : 'b', a: m.a, at: ts, h: m.h };
   const out: Record<string, unknown> = {
     [actionPath(m.mid, m.seq)]: entry,
     [headPath(m.mid)]: head,
@@ -1963,14 +1971,11 @@ export function otherPlayer(meta: Pick<MatchMeta, 'a' | 'b'>, uid: Uid): Uid | '
 export function onlineGameConfig(limits: Limits = LIMITS): GameConfig {
   return {
     afkLimit: limits.afkLimit,
-    strictWasp: true,
     timers: {
       priority: limits.turnShownMs,
       blocks: limits.turnShownMs,
-      early: limits.earlyMs,
       pregame: limits.ancientMs,
     },
-    abandonMs: limits.abandonMs,
     windowMs: limits.windowMs,
     windowShownMs: limits.windowShownMs,
   };

@@ -13,6 +13,7 @@ import {
 } from '../../../src/net/contract.ts';
 import { E2E_LIMITS } from '../../../src/net/limits.ts';
 import { adminPath } from '../../../src/net/social-contract.ts';
+import { seatOf } from '../../lib/log.ts';
 import { chooseAction, seededRandom } from '../../match/online/driver.ts';
 import { deleteUsers, verifyByMail } from '../../net/account-emulator.ts';
 import { resultsDir, saveFailureArtifacts } from '../lib/artifacts.ts';
@@ -312,7 +313,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'e2e'))(`a disputed ranked match judged i
           const card = getPlayerState(state, honest.uid).hand[0]?.id ?? 'c999';
           const action: GameAction = { t: 'playCard', cardId: card };
           const move: MoveWrite = {
-            mid, seq: (m.head as MatchHead).seq + 1, by: cheater.uid, t: action.t, a: encodeAction(action), h: stateDigest(state), toAct: cheater.uid,
+            mid, seq: (m.head as MatchHead).seq + 1, by: cheater.uid, a: encodeAction(action), h: stateDigest(state), toAct: cheater.uid,
           };
           try {
             await writeAs(cheater.uid, move, m);
@@ -487,7 +488,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'e2e'))(`a disputed ranked match judged i
         await until('the tab closed', () => read(page, '#dz-status'), (now) => now === GONE, 30_000);
         expect(await page.$('#dz-case')).toBeNull();
 
-        expect(await ns.rest(`matches/${mid}/actions/${actionKey(forged.seq)}`), 'the forged entry stays, as evidence').toMatchObject({ by: cheater.uid, t: 'playCard' });
+        expect(await ns.rest(`matches/${mid}/actions/${actionKey(forged.seq)}`), 'the forged entry stays, as evidence').toMatchObject({ by: seatOf(meta.a, cheater.uid), a: forged.a });
         assertConsole([...rowan.captures, ...juno.captures, ...admin.captures], [NO_CONTEST_WARNING]);
       } catch (error) {
         await saveFailureArtifacts(admin.page.isClosed() ? null : admin.page, 'disputes-e3-admin', { console: admin.captures, error });

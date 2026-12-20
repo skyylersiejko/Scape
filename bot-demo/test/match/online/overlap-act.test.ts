@@ -108,7 +108,7 @@ class RoundTripSession {
 
 /** Both Ancients chosen online, then (test setup) the turn player's attackers step with two ready beings. */
 function attackersStep(): { state: GameState; me: Uid } {
-  let s = createInitialGameState('match1', A, B, 100, 100, { seed: SEED, now: Date.now() });
+  let s = createInitialGameState('match1', A, B, { seed: SEED, now: Date.now() });
   for (const [by, defId] of [[A, 'nest_of_swarm'], [B, 'misty_isle']] as const) {
     const r = applyAction(s, by, { t: 'selectAncient', defId }, { now: Date.now(), online: true });
     if (!r.ok) throw new Error(r.reason);
@@ -116,8 +116,8 @@ function attackersStep(): { state: GameState; me: Uid } {
   }
   const me = s.currentTurn;
   const beings = [
-    { id: 'c12', defId: 'merfolk', exhausted: false, counters: 0, owner: me },
-    { id: 'c15', defId: 'pondus', exhausted: false, counters: 0, owner: me },
+    { id: 'c12', defId: 'merfolk', exhausted: false, counters: 0 },
+    { id: 'c15', defId: 'pondus', exhausted: false, counters: 0 },
   ];
   const edit = (ps: GameState['p1State']) => ({ ...ps, battlefield: [...ps.battlefield, ...beings], attackers: [] });
   s = s.player1 === me ? { ...s, p1State: edit(s.p1State) } : { ...s, p2State: edit(s.p2State) };

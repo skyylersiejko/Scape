@@ -21,13 +21,12 @@ export interface CardInstance {
   id: string;
   defId: string;
   exhausted: boolean;
+  /** The damage a being has taken this turn. */
   counters: number;
-  owner: string;
-  summonedThisTurn?: boolean;
 }
 
 export type GamePhase = 'replenish' | 'draw' | 'play1' | 'combat' | 'play2' | 'end';
-export type CombatStep = 'none' | 'pre' | 'attackers' | 'blocks' | 'pre-damage' | 'damage';
+export type CombatStep = 'none' | 'pre' | 'attackers' | 'blocks' | 'pre-damage';
 
 /**
  * One *priority window*: a single round of "each player may act, then pass".
@@ -64,18 +63,11 @@ export interface GameState {
   turnNumber: number;
   p1LandscapesThisTurn: number;
   p2LandscapesThisTurn: number;
-  p1ConsecutiveTurnsNoLandscape: number;
-  p2ConsecutiveTurnsNoLandscape: number;
-  p1ConsecutiveTurnsNoSpell: number;
-  p2ConsecutiveTurnsNoSpell: number;
   p1FieldOfImaginationSacCount: number;
   p2FieldOfImaginationSacCount: number;
   priorityPlayer: string;
   p1TurnCount: number;
   p2TurnCount: number;
-  // The players' ranks at the start. The game doesn't read them.
-  p1Rank: number;
-  p2Rank: number;
   // Ritual tracking
   stackHistoryPlays: Array<{ defId: string; playerId: string }>;
   stackWarPlayer?: string;
@@ -83,10 +75,8 @@ export interface GameState {
   mistTurn?: number;
   pendingRitualPopup?: string;
   pendingRitualTarget?: { ritualName: string; uid: string; igniteBoost?: number };
-  // True once at least one player has passed in the current priority window. This is
-  // a display/compatibility hint only — whether the window is closed is decided by
-  // `stackPassPriority.passOrder`, never by this flag.
-  stackPassedOnce?: boolean;
+  /** `uid` has used Cavern of the See and still has to choose the card of the opponent's hand. */
+  pendingRecycle?: { uid: string };
   // The current priority window. Undefined means no window is open.
   stackPassPriority?: StackPassPriorityState;
   // Combat damage choice
@@ -95,8 +85,6 @@ export interface GameState {
   // (game/finalBlow.ts). `both` is true when the opponent was below 1 WP too when the
   // window opened. Undefined means no window is open.
   finalBlow?: { uid: string; both: boolean };
-  // Global UI popup for both players (e.g. ritual announcements, game events)
-  globalPopup?: { message: string; type?: 'info' | 'warning' | 'success' };
   // Goes up by one with every accepted move.
   seq: number;
   // The generator of everything random in the game: sfc32, four unsigned 32-bit words.
@@ -119,13 +107,12 @@ export interface GameState {
   aborted?: { why: string } | null;
   // Rules configuration that both peers must share.
   cfg?: GameConfig;
-  // Engine protocol version the state was created under.
-  v?: number;
 }
 
 export type PendingKind =
   | 'pregame'
   | 'discard'
+  | 'recycle'
   | 'finalBlow'
   | 'damageChoice'
   | 'blocks'
@@ -153,9 +140,7 @@ export interface GameDeadline {
 
 export interface GameConfig {
   afkLimit: number;
-  strictWasp: boolean;
-  timers: { priority: number; blocks: number; early: number; pregame: number };
-  abandonMs: number;
+  timers: { priority: number; blocks: number; pregame: number };
   /** Online only, both or neither: how long a player may keep the turn (CONTRACT.md §6.8). Absent: no window. */
   windowMs?: number;
   /** The window as the players see it: windowMs less the rules' grace. */
@@ -174,11 +159,17 @@ export interface PlayerGameState {
   ancient: CardInstance | null;
   attackers: string[];
   blockers: Record<string, string>;
-  ready: boolean;
-  landscapeCountThisTurn: number;
   needsNewAncient?: boolean;
+  /** Put together for a ritual. Its landscapes and beings are still in play, its spells have left the hand. */
   ritualZone: CardInstance[];
-  igniteBoost: number;
+  /** What the player has cast in this turn, whoever's it is: the cards' names (defId). */
+  castThisTurn: string[];
+  /** Their own turns in a row, up to the last one that is over, in which they played no landscape. */
+  turnsWithoutLandscape: number;
+  /** ... in which they cast nothing. A card cast in the other player's turn starts the count again. */
+  turnsWithoutCast: number;
+  /** Whether a landscape of theirs has ever come into play. Without one nobody loses for having none. */
+  hadLandscape: boolean;
 }
 
 export interface StackEntry {
@@ -187,6 +178,8 @@ export interface StackEntry {
   cardDefId: string;
   playerId: string;
   target?: string;
+  /** The Will-Power it took from its player. None for a being, which landscapes pay for. */
+  paid: number;
   /** Cast from the yard (STUDY): it leaves the game when it leaves the stack. */
   studied?: boolean;
 }

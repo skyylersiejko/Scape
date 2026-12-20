@@ -5,7 +5,7 @@ import type { GameState } from '../types';
 import type { GameEvent } from './events';
 import { finalBlowRefusal } from './finalBlow';
 import {
-  computeDeadline, deadlineMatches, discardOwedBy, finalBlowStriker, gameConfig, getPending, isStarted, opponentOf,
+  computeDeadline, deadlineMatches, finalBlowStriker, gameConfig, getPending, isStarted, opponentOf, owedChoice,
   PENDING_RULES, type Pending,
 } from './pending';
 import { HANDLERS } from './actions/registry';
@@ -19,17 +19,14 @@ export type Reducer = (state: GameState, actor: Uid, raw: unknown, ctx: ApplyCtx
 /** Before both Ancients are chosen. */
 const BEFORE_START: ReadonlySet<ActionType> = new Set<ActionType>(['selectAncient', 'concede', 'claimTimeout']);
 /**
- * A player who owes a discard may do only these. claimAbandon goes wherever
- * concede does: the rules let a present player claim an abandoned match while
- * it owes a discard too (CONTRACT.md §7).
+ * What a player may do whoever's turn it is, each with its own gate. Online, once both
+ * Ancients are chosen, every other move is the pending player's (CONTRACT.md §8.1, the rules'
+ * exceptions of §4.7). And a player who owes the choice of a card may do only that and these
+ * (CONTRACT.md §7).
  */
-const WHILE_DISCARDING: ReadonlySet<ActionType> = new Set<ActionType>(['discard', 'concede', 'claimTimeout', 'claimAbandon']);
-/**
- * Online, once both Ancients are chosen, only the pending player acts, except
- * with these (CONTRACT.md §8.1, the rules' exceptions of §4.7). Each keeps its
- * own gate.
- */
-const ANY_TURN_ONLINE: ReadonlySet<ActionType> = new Set<ActionType>(['concede', 'claimTimeout', 'claimAbandon']);
+const ANY_TIME: ReadonlySet<ActionType> = new Set<ActionType>(['concede', 'claimTimeout', 'claimAbandon']);
+/** The refusal of anything else, while a choice is owed. */
+const OWED_FIRST = { discard: 'discard a card first', recycle: 'choose a card of the opponent\'s hand first' } as const;
 /** Every other action is voluntary and resets the actor's consecutive-timeout count. */
 const NOT_VOLUNTARY: ReadonlySet<ActionType> = new Set<ActionType>(['claimTimeout', 'claimAbandon']);
 
@@ -84,7 +81,8 @@ function reduce(table: HandlerTable, state: GameState, actor: Uid, raw: unknown,
   if (state.winner) return fail('the game is over');
   if (state.aborted) return fail('the game was aborted');
   if (!isStarted(state) && !BEFORE_START.has(action.t)) return fail('both Ancients must be chosen first');
-  if (discardOwedBy(state) === actor && !WHILE_DISCARDING.has(action.t)) return fail('discard a card first');
+  const owed = owedChoice(state);
+  if (owed?.uid === actor && action.t !== owed.kind && !ANY_TIME.has(action.t)) return fail(OWED_FIRST[owed.kind]);
   // A final-blow window: the striker may only strike or pass, and the opponent only
   // race once the striker has passed it priority.
   const windowRefusal = finalBlowRefusal(state, actor, action);
@@ -104,7 +102,7 @@ function reduce(table: HandlerTable, state: GameState, actor: Uid, raw: unknown,
   // rules let move. Checked after the family's gate, so a move that is illegal
   // anyway keeps its family's reason; what it refuses are the actions local play
   // allows at any time (sacrifices, the ritual zone, Grow's reselect).
-  if (ctx.online && isStarted(state) && !ANY_TURN_ONLINE.has(action.t) && pendingBefore?.actors[0] !== actor) {
+  if (ctx.online && isStarted(state) && !ANY_TIME.has(action.t) && pendingBefore?.actors[0] !== actor) {
     return fail('it is not your turn');
   }
 

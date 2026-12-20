@@ -33,8 +33,8 @@ describe('immutability', () => {
   });
 
   it('createInitialGameState does not write to its options', () => {
-    const cfg: GameConfig = { afkLimit: 0, strictWasp: false, timers: { priority: 30000, blocks: 30000, early: 10000, pregame: 60000 }, abandonMs: 60000 };
-    unchanged({ seed: SEED, now: NOW, cfg }, opts => createInitialGameState('r', 'a', 'b', 100, 100, opts));
+    const cfg: GameConfig = { afkLimit: 0, timers: { priority: 30000, blocks: 30000, pregame: 60000 } };
+    unchanged({ seed: SEED, now: NOW, cfg }, opts => createInitialGameState('r', 'a', 'b', opts));
   });
 
   it('the take helpers and the digest leave every state as it was', () => {
@@ -60,8 +60,8 @@ describe('immutability', () => {
   });
 
   it('makeInstance returns a fresh object', () => {
-    const a = makeInstance('insect', 'alice', 'c1');
-    const b = makeInstance('insect', 'alice', 'c1');
+    const a = makeInstance('insect', 'c1');
+    const b = makeInstance('insect', 'c1');
     expect(a).toEqual(b);
     expect(a).not.toBe(b);
   });

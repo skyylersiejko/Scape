@@ -15,8 +15,6 @@ import {
 import { stateDigest, toActOf, whyOf } from './moves';
 import type { AppliedMove, Finding, GenesisInputs } from './types';
 
-/** The rank of both players in the start state. The game doesn't read it: ratings are kept outside (net/elo.ts). */
-export const GENESIS_RANK = 100;
 const SEED_RE = /^[0-9a-f]{32}$/;
 
 export interface StartState {
@@ -40,12 +38,12 @@ export type StartResult = ({ readonly ok: true } & StartState) | { readonly ok: 
 
 /**
  * The genesis state of a match (no Ancients yet): createInitialGameState(mid,
- * a, b, 100, 100, {seed, now: meta.at, cfg: onlineGameConfig(limits)}).
+ * a, b, {seed, now: meta.at, cfg: onlineGameConfig(limits)}).
  * Throws only on a malformed seed.
  */
 export function buildGenesis(g: Pick<GenesisInputs, 'mid' | 'meta' | 'seed' | 'limits'>): GameState {
   if (!SEED_RE.test(g.seed)) throw new Error('replay: the seed must be 32 lowercase hex characters');
-  return createInitialGameState(g.mid, g.meta.a, g.meta.b, GENESIS_RANK, GENESIS_RANK, {
+  return createInitialGameState(g.mid, g.meta.a, g.meta.b, {
     seed: g.seed,
     now: g.meta.at,
     cfg: onlineGameConfig(g.limits ?? LIMITS),
@@ -155,20 +153,19 @@ export function checkTurn(state: GameState, move: Pick<AppliedMove, 'seq' | 'by'
 /**
  * Checks and applies log entry `n` (the raw value read from actions/{actionKey(n)})
  * on `state`, CONTRACT.md §6.6 steps 1-5: the entry's shape, its payload
- * (decodeAction, `t` agreeing), its writer (checkTurn with `clock`), legality
+ * (decodeAction), its writer (checkTurn with `clock`), legality
  * (applyAction with ctx.now = the entry's server `at`), and its digest.
  */
 export function applyEntry(state: GameState, n: number, raw: unknown, clock: TurnClock): EntryResult {
   if (!isObject(raw)) return finding(n, 'parse', 'the entry is not an object');
-  const { by, at, h, t, a } = raw;
-  if (raw.n !== n) return finding(n, 'parse', `entry n ${String(raw.n)} at seq ${n}`);
-  if (typeof by !== 'string' || (by !== state.player1 && by !== state.player2)) return finding(n, 'parse', 'entry by is not a player');
+  const { by: seat, at, h, a } = raw;
+  if (seat !== 'a' && seat !== 'b') return finding(n, 'parse', 'entry by is not a seat');
   if (typeof at !== 'number' || !Number.isFinite(at)) return finding(n, 'parse', 'entry at is not a number');
   if (!isDigest(h)) return finding(n, 'parse', 'entry h is not a digest');
   const decoded = decodeAction(a);
   if (!decoded.ok) return finding(n, 'parse', `payload: ${decoded.reason}`);
   const action = decoded.action;
-  if (action.t !== t) return finding(n, 'parse', `entry t ${String(t)} but payload ${action.t}`);
+  const by = seat === 'a' ? state.player1 : state.player2; // as buildGenesis seats them
   const move: AppliedMove = { seq: n, by, action, at };
   const turn = checkTurn(state, move, clock);
   if (turn) return { ok: false, finding: turn };

@@ -8,6 +8,7 @@ import type { GameState } from '../../../src/types';
 import type { GameAction } from '../../../src/game/actions/types';
 import { CARD_DEFS } from '../../../src/game/constants';
 import { finishBlocksOp } from '../../../src/game/actions/combat';
+import { isStarted } from '../../../src/game/pending';
 import {
   advancePhase, beginPriorityWindow, chooseCombatDamageMode, decideFinalBlow, declareAttacker, declareBlocker,
   getPlayerState, playCard, recordPriorityPass, resetPriority, resolveEntireStack, selectAncient, useAncient,
@@ -51,11 +52,11 @@ interface Candidate {
 function candidates(s: GameState, tried: Set<string>): Candidate[] {
   const out: Candidate[] = [];
   const add = (c: Candidate) => { if (!tried.has(`${s.seq}:${c.label}`)) out.push(c); };
-  if (!getPlayerState(s, HUMAN).ancient) {
+  if (!isStarted(s) && !getPlayerState(s, HUMAN).ancient) {
     add({ label: 'human picks', by: HUMAN, action: { t: 'selectAncient', defId: 'nest_of_swarm' }, engine: x => selectAncient(x, HUMAN, 'nest_of_swarm') });
     return out;
   }
-  if (!getPlayerState(s, BOT).ancient) {
+  if (!isStarted(s)) {
     add({ label: 'bot picks', by: BOT, action: { t: 'selectAncient', defId: 'misty_isle' }, engine: x => selectAncient(x, BOT, 'misty_isle') });
     return out;
   }
@@ -87,7 +88,7 @@ function candidates(s: GameState, tried: Set<string>): Candidate[] {
         engine: x => playCard(x, turn, c.id, target, wasp ? 1 : 0),
       });
     }
-    if (turn === HUMAN && ps.ancient && !ps.ancient.exhausted && s.phase === 'play1') {
+    if (turn === HUMAN && ps.ancient && s.phase === 'play1') {
       add({ label: 'human uses Nest of Swarm', by: HUMAN, action: { t: 'useAncient' }, engine: x => useAncient(x, HUMAN) });
     }
   }

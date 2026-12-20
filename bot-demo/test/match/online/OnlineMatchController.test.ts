@@ -368,7 +368,7 @@ describe('a concede that meets a move of the opponent\'s page', () => {
 
   it('any other move is sent once: it was meant for the state that the player saw', async () => {
     const moves: GameAction[] = [
-      { t: 'endTurn' }, { t: 'claimTimeout' }, { t: 'declareAttackers', cardIds: ['c12'], on: true }, { t: 'sacrificeAncient' },
+      { t: 'endTurn' }, { t: 'claimTimeout' }, { t: 'declareAttackers', cardIds: ['c12'], on: true }, { t: 'useAncient' },
     ];
     for (const action of moves) {
       const f = new FakeSession().playing();

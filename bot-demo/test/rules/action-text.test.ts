@@ -13,7 +13,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { encodeAction, parseAction } from '../../src/game/actions/parse';
 import type { ActionType, GameAction } from '../../src/game/actions/types';
-import { ACTION_MAX_IDS, ANCIENT_IDS, EVOLVE_MAX_WP, LIMITS } from '../../src/net/contract';
+import { ACTION_MAX_IDS, ACTION_TYPES, ANCIENT_IDS, EVOLVE_MAX_WP, LIMITS } from '../../src/net/contract';
 import { DB_EMU, L, assertFails, assertSucceeds, cast, key, move, newMid, openSuite, seedMatch, upd, type Suite } from './helpers';
 
 /** What encodeAction() writes: the alphabet of every canonical action. */
@@ -45,7 +45,7 @@ function attackerLike(id: string): string {
 }
 const pairsOf = (ids: string[]) => ids.map((id) => [id, attackerLike(id)]);
 
-/** For each of the 28 types, raw actions with every kind of value it takes, the longest included. */
+/** For each type there is, raw actions with every kind of value it takes, the longest included. */
 const EXTREMES: Record<ActionType, unknown[]> = {
   selectAncient: ANCIENT_IDS.map((defId) => ({ t: 'selectAncient', defId })),
   reselectAncient: ANCIENT_IDS.map((defId) => ({ t: 'reselectAncient', defId })),
@@ -56,6 +56,7 @@ const EXTREMES: Record<ActionType, unknown[]> = {
     { t: 'playCard', cardId, target },
     { t: 'playCard', cardId, target, pay: { k: 'discard', cardId: cardId === MS_ID ? UUID_ID : MS_ID } },
     { t: 'playCard', cardId, target, pay: { k: 'extraLandscape' } },
+    { t: 'playCard', cardId, target, pay: { k: 'sacrificeLandscape' } },
   ])),
   declareAttackers: IDS.flatMap((id) => [1, 20, ACTION_MAX_IDS].flatMap((n) => [
     { t: 'declareAttackers', cardIds: idsLike(id, n), on: true },
@@ -65,7 +66,8 @@ const EXTREMES: Record<ActionType, unknown[]> = {
   finishBlocks: [{ t: 'finishBlocks' }],
   chooseDamageMode: [{ t: 'chooseDamageMode', mode: 'additive' }, { t: 'chooseDamageMode', mode: 'multiplicative' }],
   useAncient: [{ t: 'useAncient' }, ...TARGETS.map((target) => ({ t: 'useAncient', target }))],
-  sacrificeAncient: [{ t: 'sacrificeAncient' }],
+  recycle: IDS.map((cardId) => ({ t: 'recycle', cardId })),
+  exileCancel: IDS.map((cardId) => ({ t: 'exileCancel', cardId })),
   sacrificeLandscape: IDS.map((cardId) => ({ t: 'sacrificeLandscape', cardId })),
   ritualAdd: IDS.map((cardId) => ({ t: 'ritualAdd', cardId })),
   ritualRemove: IDS.map((cardId) => ({ t: 'ritualRemove', cardId })),
@@ -82,6 +84,7 @@ const EXTREMES: Record<ActionType, unknown[]> = {
   lastBreath: [{ t: 'lastBreath' }],
   sacAncientAndLandscapes: [{ t: 'sacAncientAndLandscapes', landscapeIds: [MS_ID, UUID_ID] }, { t: 'sacAncientAndLandscapes', landscapeIds: [SHORT_ID, LONG_ID] }],
   discard: IDS.map((cardId) => ({ t: 'discard', cardId })),
+  discardThree: IDS.map((id) => ({ t: 'discardThree', cardIds: idsLike(id, 3) })),
   concede: [{ t: 'concede' }],
   claimTimeout: [{ t: 'claimTimeout' }],
   claimAbandon: [{ t: 'claimAbandon' }],
@@ -106,7 +109,7 @@ function longest(build: (ids: string[]) => unknown, like: string): { action: Gam
 }
 
 describe('which characters a canonical action can hold (no emulator)', () => {
-  it('every action of the 28 types, with the longest ids, uids and targets, is printable ASCII', () => {
+  it('every action of every type, with the longest ids, uids and targets, is printable ASCII', () => {
     let tooLong = 0;
     for (const [t, actions] of Object.entries(EXTREMES)) {
       let ok = 0;
@@ -176,7 +179,7 @@ describe.skipIf(!DB_EMU)('matches/{mid}/actions/{key}/a: printable ASCII, 1 to a
   const refused = (label: string, p: Promise<unknown>) => assertFails(p).catch((e: Error) => { throw new Error(`${label}: ${e.message}`); });
   const allowed = (label: string, p: Promise<unknown>) => assertSucceeds(p).catch((e: Error) => { throw new Error(`${label}: ${e.message}`); });
   /** Move seq by a, who keeps the turn: only the payload can be refused. */
-  const by = (a: string, m: string, seq: number, text: string, t = 'passPriority') => move(m, seq, a, a, { t, a: text });
+  const by = (a: string, m: string, seq: number, text: string) => move(m, seq, a, a, { a: text });
 
   it('refused: any character outside space to tilde, alone, filling the payload or after it; the same move in ASCII passes', async () => {
     const { a, m } = await started();
@@ -206,6 +209,22 @@ describe.skipIf(!DB_EMU)('matches/{mid}/actions/{key}/a: printable ASCII, 1 to a
     expect((await s.get(`matches/${m}/head`)).seq).toBe(4);
   });
 
+  it('allowed: the longest action of every type, as the client encodes it', async () => {
+    let checked = 0;
+    for (const [t, actions] of Object.entries(EXTREMES)) {
+      if (t === 'concede' || t === 'claimAbandon') continue; // they end the game: moves.test.ts
+      const { a, m } = await started();
+      const texts = actions.flatMap((action) => {
+        const r = parseAction(action);
+        return r.ok ? [encodeAction(r.action)] : [];
+      });
+      const text = texts.reduce((x, y) => (y.length > x.length ? y : x));
+      await allowed(`${t}, ${text.length} characters`, upd(s.as(a), by(a, m, 1, text)));
+      checked += 1;
+    }
+    expect(checked).toBe(ACTION_TYPES.length - 2);
+  });
+
   it('allowed: the longest canonical action of each list shape, as the client encodes it', async () => {
     const { a, m } = await started();
     let seq = 0;
@@ -213,7 +232,7 @@ describe.skipIf(!DB_EMU)('matches/{mid}/actions/{key}/a: printable ASCII, 1 to a
       for (const like of ['c111', LONG_ID]) {
         const text = encodeAction(longest(build, like).action);
         seq += 1;
-        await allowed(`${t}, ${text.length} characters`, upd(s.as(a), by(a, m, seq, text, t)));
+        await allowed(`${t}, ${text.length} characters`, upd(s.as(a), by(a, m, seq, text)));
       }
     }
     expect((await s.get(`matches/${m}/head`)).seq).toBe(seq);

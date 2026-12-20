@@ -13,7 +13,7 @@ import { opponentOf } from '../../../src/game/pending';
 import { canAttack, canBlock, powerOf, standingBeings, toughnessLeft } from '../../../src/game/rules';
 import { applyAction } from '../../../src/game/reducer';
 import { decodeAction } from '../../../src/game/actions/parse';
-import { actionKey, type MatchHead, type MatchSetup } from '../../../src/net/contract';
+import { actionEntries, actionKey, type ActionEntry, type MatchHead, type MatchSetup } from '../../../src/net/contract';
 import { stateDigest } from '../../../src/match/online/moves';
 import { replay } from '../../../src/match/online/replay';
 import { buildReplayModel, type ReplayModel } from '../../../src/match/replay/ReplayModel';
@@ -57,13 +57,13 @@ function outcome(m: ReplayModel): { why: string | null; seq: number } {
   return { why: null, seq: m.lastGood };
 }
 
-/** The `by` of entry `seq` of a log (the first copy, for pairs), when it is a player. */
+/** Who wrote entry `seq` of a log (the first copy, for pairs), when it names a seat. */
 function writerOf(g: FuzzGame, log: unknown, seq: number): Uid | null {
   const raw = Array.isArray(log)
     ? (log as Array<[number, unknown]>).find(([n]) => n === seq)?.[1]
     : (log as Record<string, unknown>)[actionKey(seq)];
-  const by = (raw as { by?: unknown } | undefined)?.by;
-  return by === g.spec.a || by === g.spec.b ? by : null;
+  const seat = (raw as { by?: unknown } | undefined)?.by;
+  return seat === 'a' || seat === 'b' ? g.spec[seat] : null;
 }
 
 const SEEDS = Array.from({ length: 12 }, (_, i) => i + 1);
@@ -116,9 +116,8 @@ describe('the fuzz harness\'s hostile logs, stored', () => {
     for (const s of games) {
       const gap = hostileCases(s.g, seededRandom(Math.imul(s.g.spec.seed, 7) + 1)).find((c) => c.kind === 'gap');
       if (!gap) continue;
-      const log = gap.log as Record<string, { n: number; by: Uid; at: number; h: string }>;
-      const last = Math.max(...Object.values(log).map((e) => e.n));
-      const head: MatchHead = { seq: last, by: log[actionKey(last)].by, at: log[actionKey(last)].at, toAct: '', h: log[actionKey(last)].h, na: 0, nb: 0, ws: 0 };
+      const [seq, e] = (actionEntries(gap.log) as Array<[number, ActionEntry]>).pop()!;
+      const head: MatchHead = { seq, by: s.g.spec[e.by], at: e.at, toAct: '', h: e.h, na: 0, nb: 0, ws: 0 };
       const m = await judge(s, { head, actions: gap.log });
       expect(m.verdict.kind).toBe('incomplete');
       expect(m.lastGood).toBe(gap.expect.seq);
@@ -215,7 +214,7 @@ describe('a game whose state plays on differently after a JSON round trip', () =
     const e = g.entries[actionKey(deaths)];
     const action = decodeAction(e.a);
     if (!action.ok) throw new Error(action.reason);
-    const fromJson = applyAction(throughJson(g.states[deaths - 1]), e.by, action.action, { now: e.at, online: true });
+    const fromJson = applyAction(throughJson(g.states[deaths - 1]), g.spec[e.by], action.action, { now: e.at, online: true });
     if (!fromJson.ok) throw new Error(fromJson.reason);
     const defender = opponentOf(g.states[deaths], g.states[deaths].currentTurn);
     const lastTwo = (state: GameState) => getPlayerState(state, defender).yard.slice(-2).map((c) => c.id);

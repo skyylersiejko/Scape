@@ -21,7 +21,7 @@ export const T0 = 1_764_770_000_000;
 const META = { a: A, b: B, at: T0 - 60_000 } as const;
 const SEED = '00112233445566778899aabbccddeeff';
 
-/** S0 of a fixed match (TEST_LIMITS timers): the first player's replenish step, its turn window 1 s old at T0. */
+/** S0 of a fixed match (TEST_LIMITS timers): the first player's first play phase, its turn window 1 s old at T0. */
 export function startState(): { s0: GameState; first: Uid; second: Uid } {
   const s = buildStartState({
     mid: MID,

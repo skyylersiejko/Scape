@@ -18,7 +18,7 @@ export const HOSTILE = '<img src=x onerror=alert(1)>';
 
 /** A seeded local game, the human as player1 and Willow as player2. */
 export function genesis(seed = SEED, now = T, p1 = HUMAN, p2 = BOT): GameState {
-  return createInitialGameState('local_bot_game', p1, p2, 100, 100, { seed, now });
+  return createInitialGameState('local_bot_game', p1, p2, { seed, now });
 }
 
 /**

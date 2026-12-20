@@ -161,7 +161,7 @@ describe.skipIf(!DB_HOST)(`disputes, reviews and rulings on the emulators (${PRO
     const prepared = prepareMove(state, cheater.uid, legal, { mid: P.mid, seq, now: cheater.now() });
     if (!prepared.ok) throw new Error(prepared.reason);
     const write = kind === 'illegal'
-      ? { mid: P.mid, seq, by: cheater.uid, t: 'playCard' as const, a: encodeAction({ t: 'playCard', cardId: 'c999' }), h: '0123456789abcdef', toAct: other(cheater.uid).uid }
+      ? { mid: P.mid, seq, by: cheater.uid, a: encodeAction({ t: 'playCard', cardId: 'c999' }), h: '0123456789abcdef', toAct: other(cheater.uid).uid }
       : { ...prepared.write, h: prepared.write.h === 'deadbeefdeadbeef' ? 'feedfacefeedface' : 'deadbeefdeadbeef' };
     await db.update(db.ref(cheater.client.db), moveUpdate(write, db.serverTimestamp(), { meta: m0.meta, head: m0.head! }));
     return seq;

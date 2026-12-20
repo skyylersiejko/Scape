@@ -56,7 +56,7 @@ describe('getPending', () => {
     expect(getPending(state)).toEqual(expected);
   });
 
-  it('a started game whose Ancient was sacrificed is not pregame again', () => {
+  it('a started game whose Ancient was used is not pregame again', () => {
     const s = turnState(P1);
     expect(getPending({ ...s, p1State: { ...s.p1State, ancient: null } })).toEqual({ kind: 'main', actors: [P1] });
   });
@@ -70,7 +70,7 @@ describe('config', () => {
 
   it('every pending kind has a timer and an AFK rule', () => {
     expect(Object.keys(PENDING_RULES).sort()).toEqual(
-      ['blocks', 'damageChoice', 'discard', 'early', 'finalBlow', 'main', 'predamage', 'pregame', 'respond', 'stack'],
+      ['blocks', 'damageChoice', 'discard', 'early', 'finalBlow', 'main', 'predamage', 'pregame', 'recycle', 'respond', 'stack'],
     );
     expect(Object.entries(PENDING_RULES).filter(([, r]) => !r.countsTowardAfk).map(([k]) => k).sort())
       .toEqual(['early', 'pregame']);
@@ -78,13 +78,12 @@ describe('config', () => {
 });
 
 describe('computeDeadline', () => {
-  const cfg: GameConfig = {
-    afkLimit: 3, strictWasp: true, abandonMs: 90_000, timers: { priority: 5_000, blocks: 7_000, early: 1_000, pregame: 2_000 },
-  };
+  const cfg: GameConfig = { afkLimit: 3, timers: { priority: 5_000, blocks: 7_000, pregame: 2_000 } };
   it.each([
     ['main', turnState(P1, P1, { cfg }), 5_000],
     ['blocks', { ...combatState(P1, 'blocks', P2), cfg }, 7_000],
-    ['early', turnState(P1, P1, { phase: 'draw', cfg }), 1_000],
+    ['early', turnState(P1, P1, { phase: 'draw', cfg }), 5_000],
+    ['recycle', turnState(P1, P1, { pendingRecycle: { uid: P1 }, cfg }), 5_000],
     ['pregame', pregameState({ cfg }), 2_000],
     ['main, no config', turnState(P1), 30_000],
   ] as const)('%s uses its timer', (_name, state, ms) => {

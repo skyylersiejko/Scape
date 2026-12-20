@@ -12,11 +12,12 @@
 // Pure functions of the state: no clock, no randomness, inputs never changed. The
 // numbers are the engine's: a card's cost is its CARD_DEFS cost, paid as playCard pays
 // it, and its damage is measured by running the engine's own stack resolution on a
-// scratch copy of the state, so the plans follow any change to Ignite or Spike.
+// scratch copy of the state, so the plans follow any change to Ignite or Spike, and an
+// Ignite counts for every other one on the stack.
 import type { GameState, PlayerGameState, StackEntry } from '../types';
 import type { ActionOf, ActionType, GameAction } from './actions/types';
 import { CARD_DEFS } from './constants';
-import { getPlayerState, resolveTopOfStack } from './engine';
+import { getPlayerState, resolveInFull } from './engine';
 import { finalBlowStriker, opponentOf } from './pending';
 import { priceOf } from './rules';
 
@@ -238,12 +239,10 @@ export function cheapestBlows(state: GameState, uid: string, opts: BlowOptions):
 }
 
 /**
- * The WP `uid` loses once every card now on the stack has resolved, last in first out,
- * entry by entry as the engine resolves them (resolveTopOfStack: no stack rituals and no
- * STACK WAR, as in a final-blow window). Measured on a copy of the state in which no
- * player's WP can reach 0, so no win check interferes. WP never goes up while a stack
- * resolves, so `uid` ends below 1 exactly when its WP minus this is below 1.
- * 0 for a uid that is not a player.
+ * The WP `uid` loses once every card now on the stack has resolved, as the engine resolves
+ * them in a final-blow window (resolveInFull). Measured on a copy of the state in which no
+ * player's WP can reach 0. WP never goes up while a stack resolves, so `uid` ends below 1
+ * exactly when its WP minus this is below 1. 0 for a uid that is not a player.
  */
 export function stackDamageTo(state: GameState, uid: string): number {
   if (!isPlayer(state, uid)) return 0;
@@ -252,28 +251,19 @@ export function stackDamageTo(state: GameState, uid: string): number {
 
 /** The WP `victim` loses when `stack` (bottom first) resolves on a copy of `state`, by the engine. */
 function damageTo(state: GameState, stack: readonly StackEntry[], victim: string): number {
-  if (stack.length === 0) return 0;
-  let probe: GameState = {
+  const done = resolveInFull({
     ...state,
-    winner: undefined,
-    finalBlow: undefined,
     stack: [...stack],
     p1State: { ...state.p1State, willPower: PROBE_WP },
     p2State: { ...state.p2State, willPower: PROBE_WP },
-  };
-  // One entry at a time (a Cancel takes the entry it was aimed at too), until the stack is
-  // empty or the engine stops resolving.
-  for (let left = probe.stack.length; left > 0; left = probe.stack.length) {
-    probe = resolveTopOfStack({ ...probe, winner: undefined });
-    if (probe.stack.length >= left) break;
-  }
-  return PROBE_WP - getPlayerState(probe, victim).willPower;
+  });
+  return PROBE_WP - getPlayerState(done, victim).willPower;
 }
 
 /** Stack entries for `cards` cast by `uid` at its opponent, in cast order, for the damage probe only. */
 function probeEntries(uid: string, cards: ReadonlyArray<{ id: string; defId: string }>): StackEntry[] {
   return cards.map((c, i) => ({
-    id: `probe${i}`, cardInstanceId: c.id, cardDefId: c.defId, playerId: uid, target: 'opponent',
+    id: `probe${i}`, cardInstanceId: c.id, cardDefId: c.defId, playerId: uid, target: 'opponent', paid: 0,
   }));
 }
 

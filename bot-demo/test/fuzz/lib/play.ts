@@ -2,8 +2,8 @@
 //
 // Online, each step is a race between the writes the two clients would send on the same
 // head, as in a real match: the pending player's move after it has thought, its own
-// client's claim when its countdown runs out (after 1 s in the replenish and draw
-// steps), and the waiting player's claim as soon as its clock says the rules allow it.
+// client's claim when its countdown runs out, and the waiting player's claim as soon as
+// its clock says the rules allow it.
 // Every client's clock is off by up to 3 s (0.3 s with the test limits), so a claim can
 // reach the server too early and be refused, and is then sent again. The earliest write
 // the rules take lands. Rarely, someone concedes.
@@ -13,9 +13,11 @@
 import type { GameState } from '../../../src/types';
 import type { GameAction, Uid } from '../../../src/game/actions/types';
 import { ANCIENTS } from '../../../src/game/constants';
+import { getPlayerState } from '../../../src/game/engine';
 import { getPending } from '../../../src/game/pending';
 import { applyAction } from '../../../src/game/reducer';
 import { legalActions } from '../../../src/game/legal';
+import { inPlay } from '../../../src/game/rules';
 import { LIMITS, TEST_LIMITS, type Limits } from '../../../src/net/contract';
 import { chooseAction, seededRandom } from '../../match/online/driver';
 import { everyAction } from '../../legal/brute';
@@ -26,8 +28,6 @@ import { T0, other, show, type GameSpec, type IdleKind, type PolicyName, type St
 const CLAIM: GameAction = { t: 'claimTimeout' };
 /** Moves the policies never pick: claims and concessions are events of their own. */
 const EVENTS: ReadonlySet<string> = new Set(['concede', 'claimTimeout', 'claimAbandon']);
-/** The pending player's own client leaves the replenish and draw steps after 1 s (game/pending.ts EARLY_AUTO_MS). */
-const EARLY_AUTO_MS = 1_000;
 const CONCEDE_PER_STEP = 0.0015;
 
 type Rand = () => number;
@@ -62,13 +62,14 @@ export function specFor(seed: number, over: Partial<GameSpec> = {}): GameSpec {
   const idleRoll = rand();
   const idleKind: IdleKind = idleRoll < 0.5 ? 'silent' : idleRoll < 0.8 ? 'own' : 'gone';
   const idle = mode === 'online' && rand() < 0.2
-    ? { who: rand() < 0.5 ? a : b, fromStep: 4 + Math.floor(rand() * 80), kind: idleKind }
+    ? { who: rand() < 0.5 ? a : b, fromStep: 4 + Math.floor(rand() * 40), kind: idleKind }
     : null;
   const markerLag = rand() < 0.5 ? 0 : Math.floor(rand() * (limits === 'prod' ? 2_000 : 300));
   const policy = { [a]: pick(policies, rand), [b]: pick(policies, rand) };
   const skew = { [a]: skewOf(), [b]: skewOf() };
   const keeper = rand() < 0.3 ? (rand() < 0.5 ? a : b) : null;
-  return { seed, mode, limits, a, b, mid, matchSeed, picks, markerLag, policy, skew, staller, keeper, idle, maxSteps: idle ? 700 : 400, ...over };
+  const careful = rand() < 0.75;
+  return { seed, mode, limits, a, b, mid, matchSeed, picks, markerLag, policy, skew, staller, keeper, careful, idle, maxSteps: idle ? 700 : 400, ...over };
 }
 
 /** The cards a final blow is made of (game/finalBlow.ts). */
@@ -81,17 +82,27 @@ function castsBlow(s: GameState, uid: Uid, a: GameAction): boolean {
   return BLOWS.has(ps.hand.find(c => c.id === a.cardId)?.defId ?? '');
 }
 
+/** Whether `uid` has a landscape in play. */
+const hasLandscape = (s: GameState, uid: Uid): boolean => inPlay(getPlayerState(s, uid)).some(c => c.defId === 'landscape');
+
 /**
  * A move for `uid` by its policy, at the writer's clock `now`; null when it has none
- * (claims aside). A keeper casts no Ignite or Spike while no final-blow window is open.
+ * (claims aside). A keeper casts no Ignite or Spike while no final-blow window is open, and
+ * a careful player doesn't give up their last landscape.
  */
-export function choose(policy: PolicyName, s: GameState, uid: Uid, now: number, online: boolean, rand: Rand, keeper = false): GameAction | null {
-  const kept = (a: GameAction) => keeper && !s.finalBlow && castsBlow(s, uid, a);
-  if (online && (policy === 'rush' || policy === 'random' || policy === 'passive')) {
+export function choose(spec: GameSpec, s: GameState, uid: Uid, now: number, rand: Rand): GameAction | null {
+  const policy = spec.policy[uid];
+  const ctx = { now, online: spec.mode === 'online' };
+  const mine = hasLandscape(s, uid);
+  const wanted = (a: GameAction, next: GameState) => !EVENTS.has(a.t)
+    && !(spec.keeper === uid && !s.finalBlow && castsBlow(s, uid, a))
+    && !(spec.careful && mine && !hasLandscape(next, uid));
+  if (ctx.online && (policy === 'rush' || policy === 'random' || policy === 'passive')) {
     const a = chooseAction(s, uid, now, rand, policy);
-    if (a && !EVENTS.has(a.t) && !kept(a)) return a;
+    const r = a && applyAction(s, uid, a, ctx);
+    if (a && r?.ok && wanted(a, r.state)) return a;
   }
-  const legal = legalActions(s, uid, { now, online }).filter(x => !EVENTS.has(x.action.t) && !kept(x.action));
+  const legal = legalActions(s, uid, ctx).filter(x => wanted(x.action, x.next));
   if (legal.length === 0) return null;
   if (policy === 'uniform') return pick(legal, rand).action;
   const types = [...new Set(legal.map(x => x.action.t))];
@@ -123,7 +134,6 @@ function nextOnline(g: FuzzGame, rand: Rand): void {
   const L = g.limits!;
   const P = g.toAct as Uid;
   const W = other(s, P);
-  const kind = getPending(s)!.kind;
   const idle = g.idleSince !== null ? spec.idle : null;
   const quiet = (uid: Uid) => !!idle && idle.who === uid;
   const latency = () => 5 + Math.floor(rand() * 145);
@@ -134,14 +144,13 @@ function nextOnline(g: FuzzGame, rand: Rand): void {
 
   // The pending player's own client, when its countdown runs out (unless that player is silent or gone).
   if (!quiet(P) || idle!.kind === 'own') {
-    const shown = kind === 'early' ? g.lastAt + EARLY_AUTO_MS : s.deadline!.at;
-    const d = Math.max(g.lastAt, shown - skew(P));
-    add(d + latency(), P, CLAIM, d + skew(P), kind === 'early' ? 'early-claim' : 'own-claim');
+    const d = Math.max(g.lastAt, s.deadline!.at - skew(P));
+    add(d + latency(), P, CLAIM, d + skew(P), 'own-claim');
   }
-  // The pending player's move, after thinking; in the replenish and draw steps it mostly lets the client move on.
-  if (!quiet(P) && !(kind === 'early' && rand() < 0.9)) {
+  // The pending player's move, after thinking.
+  if (!quiet(P)) {
     const d = g.lastAt + thinkMs(rand, L, spec.staller === P);
-    const action = choose(spec.policy[P], s, P, d + skew(P), true, rand, spec.keeper === P);
+    const action = choose(spec, s, P, d + skew(P), rand);
     if (action) add(d + latency(), P, action, d + skew(P), 'move');
   }
   // The waiting player's client, as soon as its clock says the rules allow the claim.
@@ -206,10 +215,10 @@ function nextLocal(g: FuzzGame, rand: Rand): void {
     step = { by: rand() < 0.5 ? P : Q, action: { t: 'concede' }, kind: 'concede' };
   } else {
     const actor = rand() < 0.8 ? P : Q;
-    let action = choose(spec.policy[actor], s, actor, now, false, rand, spec.keeper === actor);
+    let action = choose(spec, s, actor, now, rand);
     let by = actor;
     if (!action && actor === Q) {
-      action = choose(spec.policy[P], s, P, now, false, rand, spec.keeper === P);
+      action = choose(spec, s, P, now, rand);
       by = P;
     }
     step = action ? { by, action, kind: 'move' } : { by: P, action: CLAIM, kind: 'own-claim' };
@@ -225,6 +234,7 @@ const MALFORMED: readonly unknown[] = [
   { t: 'declareBlockers', pairs: [['c1', 'c1']] }, { t: 'evolve', wp: -1, landscapeId: 'c1' }, { t: 'evolve', wp: 1.5, landscapeId: 'c1' },
   { t: 'sacAncientAndLandscapes', landscapeIds: ['c1', 'c1'] }, { t: 'playCard', cardId: 'c1', pay: { k: 'discard', cardId: 'c1' } },
   { t: 'chooseDamageMode', mode: 'both' }, { t: 'selectAncient', defId: 'landscape' }, { t: 'playCard', cardId: 'c999999' },
+  { t: 'discardThree', cardIds: ['c1', 'c2'] }, { t: 'discardThree', cardIds: ['c1', 'c2', 'c2'] }, { t: 'recycle' }, { t: 'exileCancel', cardId: 'c999999' },
   { t: 'declareAttackers', cardIds: Array.from({ length: 53 }, (_, i) => `c${i}`), on: true },
 ];
 

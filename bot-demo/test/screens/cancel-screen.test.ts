@@ -19,15 +19,15 @@ const BO = 'uid-bo-21c';
 
 /** The id of `owner`'s n-th card in the hand, from 1. */
 const inHand = (owner: Uid, n: number): string => `c${(owner === ANN || owner === HUMAN ? 9100 : 9200) + n}`;
-const cards = (owner: Uid, defs: string[], from: number): CardInstance[] =>
-  defs.map((defId, i) => ({ id: `c${from + i}`, defId, exhausted: false, counters: 0, owner }));
+const cards = (defs: string[], from: number): CardInstance[] =>
+  defs.map((defId, i) => ({ id: `c${from + i}`, defId, exhausted: false, counters: 0 }));
 
 /** `turn`'s first main phase with priority, an empty stack, these hands and one Merfolk each (c9300 Ann's, c9400 Bo's). */
 function table(s: GameState, turn: Uid, hands: Record<Uid, string[]>): GameState {
   for (const uid of [s.player1, s.player2]) {
     const first = uid === s.player1;
     s = withPlayer(s, uid, p => ({
-      ...p, hand: cards(uid, hands[uid] ?? [], first ? 9101 : 9201), battlefield: cards(uid, ['merfolk'], first ? 9300 : 9400),
+      ...p, hand: cards(hands[uid] ?? [], first ? 9101 : 9201), battlefield: cards(['merfolk'], first ? 9300 : 9400),
     }));
   }
   // As after a first turn of each: a landscape may be played.
@@ -35,7 +35,7 @@ function table(s: GameState, turn: Uid, hands: Record<Uid, string[]>): GameState
 }
 
 function online(turn: Uid, ann: string[], bo: string[]): GameState {
-  let s = createInitialGameState('match1', ANN, BO, 100, 100, { seed: SEED, now: Date.now() });
+  let s = createInitialGameState('match1', ANN, BO, { seed: SEED, now: Date.now() });
   for (const [by, defId] of [[ANN, 'nest_of_swarm'], [BO, 'misty_isle']] as const) {
     const r = applyAction(s, by, { t: 'selectAncient', defId }, { now: Date.now(), online: true });
     if (!r.ok) throw new Error(r.reason);
@@ -96,8 +96,11 @@ const stackHint = (el: HTMLElement): string | undefined =>
 /** The open list of targets: its title, then its buttons. */
 const list = (el: HTMLElement): string[] | null => {
   const o = q(el, '#target-overlay');
-  return o && [o.querySelector('.modal-title')!.textContent!, ...[...o.querySelectorAll('button')].map(b => b.textContent!)];
+  return o && [o.querySelector('.modal-title')!.textContent!,
+    ...[...o.querySelectorAll('button')].map(b => (b.querySelector('.dialog-option') ?? b).textContent!)];
 };
+/** What else a Cancel can do, over the way back. */
+const EXILE = '⭐ Exile it for a new Ancient';
 
 beforeEach(() => {
   vi.useFakeTimers({ now: T });
@@ -146,7 +149,7 @@ describe('casting Cancel', () => {
     bo(cast(BO, 2));
     const sent = ctl.acts.length;
     await click(el, card(inHand(ANN, 1)));
-    expect(list(el)).toEqual(['🚫 Cancel which card?', '2 · Bo\'s Ignite → You', '1 · Bo\'s Spike → You', 'Back']);
+    expect(list(el)).toEqual(['🚫 Cancel which card?', '2 · Bo\'s Ignite → You', '1 · Bo\'s Spike → You', EXILE, 'Back']);
     expect(ctl.acts).toHaveLength(sent);
 
     // Back: nothing is cast, and the card is still there to be cast.
@@ -170,16 +173,46 @@ describe('casting Cancel', () => {
     const sent = ctl.acts.length;
     await click(el, card(inHand(ANN, 2)));
     expect(ctl.acts).toHaveLength(sent);
-    expect(list(el)).toEqual(['🚫 Cancel which card?', '1 · your Ignite → Bo\'s Merfolk', 'Back']);
+    expect(list(el)).toEqual(['🚫 Cancel which card?', '1 · your Ignite → Bo\'s Merfolk', EXILE, 'Back']);
   });
 
-  it('nothing on the stack: it stays in the hand, nothing is sent, and a note says why', async () => {
+  it('nothing on the stack: the window says so, and what the card can do instead', async () => {
     const { ctl, el } = open(online(ANN, ['cancel'], []));
     await click(el, card(inHand(ANN, 1)));
     expect(ctl.acts).toEqual([]);
+    expect(list(el)).toEqual(['🚫 Cancel', EXILE, 'Back']);
+    expect(q(el, '#target-overlay .dialog-text')!.textContent).toBe('There is no card on the stack to cancel.');
+    await click(el, '#btn-cancel-target');
     expect(list(el)).toBeNull();
-    expect(toast(el)).toBe('⚠There is no card on the stack to cancel.');
     expect(q(el, card(inHand(ANN, 1)))).not.toBeNull();
+  });
+
+  it('exiled for a new Ancient: it is paid for and leaves the game, and the new one is chosen', async () => {
+    const { ctl, el } = open(online(ANN, ['cancel'], []));
+    const before = getPlayerState(ctl.state, ANN);
+    await click(el, card(inHand(ANN, 1)));
+    expect(q(el, '#btn-exile-cancel .dialog-small')!.textContent).toBe('It costs 3 WP and leaves the game. The new one takes the place of Nest of Swarm.');
+    await click(el, '#btn-exile-cancel');
+    expect(ctl.acts).toEqual([{ t: 'exileCancel', cardId: inHand(ANN, 1) }]);
+    expect(getPlayerState(ctl.state, ANN)).toMatchObject({ willPower: before.willPower - 3, hand: [], exile: [{ id: inHand(ANN, 1) }], needsNewAncient: true });
+    expect(q(el, '.btn-ancient-choice')).not.toBeNull();
+    await click(el, '.btn-ancient-choice[data-defid="cavern_of_the_see"]');
+    expect(getPlayerState(ctl.state, ANN).ancient!.defId).toBe('cavern_of_the_see');
+  });
+
+  it('exiled with the last WP it loses the game, and says before that it takes all there is', async () => {
+    const { ctl, el } = open(withPlayer(online(ANN, ['cancel'], []), ANN, p => ({ ...p, willPower: 3 })));
+    await click(el, card(inHand(ANN, 1)));
+    expect(q(el, '#btn-exile-cancel .dialog-small')!.textContent).toContain('It costs 3 WP, all you have, and leaves the game.');
+    await click(el, '#btn-exile-cancel');
+    expect([ctl.state.winner, ctl.state.endReason]).toEqual([BO, 'life']);
+  });
+
+  it('with too few WP it stays in the hand, and a note says why', async () => {
+    const { ctl, el } = open(withPlayer(online(ANN, ['cancel'], []), ANN, p => ({ ...p, willPower: 2 })));
+    await click(el, card(inHand(ANN, 1)));
+    expect([ctl.acts, list(el)]).toEqual([[], null]);
+    expect(toast(el)).toMatch(/3 WP/);
   });
 
   it('dropped on the table it does the same as a click', async () => {

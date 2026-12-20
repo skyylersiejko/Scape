@@ -19,11 +19,11 @@ const DEFS = ['merfolk', 'insect', 'pondus', 'wasp'];
 /** The id of `owner`'s being of that kind (one of each at most). */
 const id = (owner: Uid, defId: string): string => `c${owner === ANN ? 9100 + DEFS.indexOf(defId) : 9200 + DEFS.indexOf(defId)}`;
 const beings = (owner: Uid, ...defs: string[]): CardInstance[] =>
-  defs.map(defId => ({ id: id(owner, defId), defId, exhausted: false, counters: 0, owner }));
+  defs.map(defId => ({ id: id(owner, defId), defId, exhausted: false, counters: 0 }));
 
 /** An online match in `turn`'s attackers step, with these beings in play (test setup). */
 function attackersStep(turn: Uid, mine: string[], theirs: string[]): GameState {
-  let s = createInitialGameState('match1', ANN, BO, 100, 100, { seed: SEED, now: Date.now() });
+  let s = createInitialGameState('match1', ANN, BO, { seed: SEED, now: Date.now() });
   for (const [by, defId] of [[ANN, 'nest_of_swarm'], [BO, 'misty_isle']] as const) {
     const r = applyAction(s, by, { t: 'selectAncient', defId }, { now: Date.now(), online: true });
     if (!r.ok) throw new Error(r.reason);

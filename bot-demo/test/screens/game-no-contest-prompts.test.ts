@@ -25,7 +25,7 @@ const B = 'bob';
 
 /** Both Ancients chosen through the reducer with online rules, then (test setup) A's play 1 with priority. */
 function mainPhase(): GameState {
-  let s = createInitialGameState('match1', A, B, 100, 100, { seed: SEED, now: Date.now() });
+  let s = createInitialGameState('match1', A, B, { seed: SEED, now: Date.now() });
   for (const [by, defId] of [[A, 'nest_of_swarm'], [B, 'misty_isle']] as const) {
     const r = applyAction(s, by, { t: 'selectAncient', defId }, { now: Date.now(), online: true });
     if (!r.ok) throw new Error(r.reason);

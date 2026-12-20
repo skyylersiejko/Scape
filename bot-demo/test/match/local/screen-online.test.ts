@@ -17,7 +17,7 @@ const B = 'bob';
 const other = (s: GameState, uid: string) => (s.player1 === uid ? s.player2 : s.player1);
 
 function onlineGenesis(): GameState {
-  return createInitialGameState('match1', A, B, 100, 100, { seed: SEED, now: Date.now() });
+  return createInitialGameState('match1', A, B, { seed: SEED, now: Date.now() });
 }
 
 /** Both Ancients chosen through the reducer with online rules: the turn player's replenish step. */
@@ -39,13 +39,6 @@ function open(ctl: FakeOnlineController, opponentName = 'Rival'): HTMLElement {
 }
 
 const q = (el: HTMLElement, sel: string) => el.querySelector<HTMLElement>(sel);
-/** The viewer's timeouts of the replenish and the draw step arrive: their play 1. */
-function early(ctl: FakeOnlineController): void {
-  for (const phase of ['draw', 'play1']) {
-    ctl.arrive(ctl.viewerUid, { t: 'claimTimeout' });
-    expect(ctl.state.phase).toBe(phase);
-  }
-}
 /** Let act() promises and their notifications settle. */
 const settle = () => vi.advanceTimersByTimeAsync(0);
 
@@ -88,7 +81,7 @@ describe('online mode', () => {
     const ctl = new FakeOnlineController(s, other(s, s.currentTurn));
     open(ctl);
     await vi.advanceTimersByTimeAsync(120_000);
-    // Their early deadline ran out long ago: claiming it is not this screen's job.
+    // Their deadline ran out long ago: claiming it is not this screen's job.
     expect(ctl.acts).toEqual([]);
     expect(ctl.state).toBe(s);
   });
@@ -96,10 +89,7 @@ describe('online mode', () => {
   it('sends nothing by itself when the viewer\'s own time is over: timeouts are claimed on the controller\'s side', async () => {
     const picking = applyAction(onlineGenesis(), B, { t: 'selectAncient', defId: 'misty_isle' }, { now: Date.now(), online: true });
     if (!picking.ok) throw new Error(picking.reason);
-    const started = startedOnline();
-    const main = new FakeOnlineController(started, started.currentTurn);
-    early(main);
-    for (const [kind, state] of Object.entries({ pregame: picking.state, early: started, main: main.state })) {
+    for (const [kind, state] of Object.entries({ pregame: picking.state, main: startedOnline() })) {
       const wait = state.deadline!;
       expect(wait.kind).toBe(kind);
       const ctl = new FakeOnlineController(state, wait.actors[0]);
@@ -155,9 +145,15 @@ describe('online mode', () => {
     const them = s.currentTurn;
     const ctl = new FakeOnlineController(s, other(s, them));
     const el = open(ctl);
-    expect(q(el, '.center-phase-text')!.textContent).toBe('REPLENISH');
+    expect(q(el, '.center-phase-text')!.textContent).toBe('PLAY 1');
     expect(ctl.arrive(them, { t: 'advancePhase' }).ok).toBe(true);
-    expect(q(el, '.center-phase-text')!.textContent).toBe('DRAW');
+    expect(q(el, '.center-phase-text')!.textContent).toBe('PLAY 2'); // nobody who could attack
+    // The turn ends, and the next one is at its play phase in one move.
+    for (const phase of ['END', 'PLAY 1']) {
+      expect(ctl.arrive(them, { t: 'advancePhase' }).ok).toBe(true);
+      expect(q(el, '.center-phase-text')!.textContent).toBe(phase);
+    }
+    expect(ctl.state.currentTurn).not.toBe(them);
   });
 
   it('counts down from state.deadline on the controller\'s clock', async () => {
@@ -167,15 +163,11 @@ describe('online mode', () => {
     ctl.offset = 4_000;
     const el = open(ctl);
     const timer = () => q(el, '#priority-timer')!.textContent;
-    expect(s.deadline).toMatchObject({ kind: 'early', at: T + 10_000 });
-    expect(timer()).toBe('⏱ 6s · you');
+    const main = s.deadline!;
+    expect(main).toMatchObject({ kind: 'main', at: T + 30_000 });
+    expect(timer()).toBe('⏱ 26s · you');
     await vi.advanceTimersByTimeAsync(2_000);
-    expect(timer()).toBe('⏱ 4s · you');
-
-    // Through the early steps to the main window, and down to its end.
-    early(ctl);
-    const main = ctl.state.deadline!;
-    expect(main.kind).toBe('main');
+    expect(timer()).toBe('⏱ 24s · you');
     await vi.advanceTimersByTimeAsync(main.at - ctl.now() - 12_300);
     expect(timer()).toBe('⏱ 13s · you');
     await vi.advanceTimersByTimeAsync(12_000);
@@ -191,7 +183,7 @@ describe('online mode', () => {
     const s = startedOnline();
     const ctl = new FakeOnlineController(s, other(s, s.currentTurn));
     const el = open(ctl, 'Bob');
-    expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 10s · Bob');
+    expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 30s · Bob');
   });
 
   it.each([
@@ -217,7 +209,6 @@ describe('online mode', () => {
     const s = startedOnline();
     const ctl = new FakeOnlineController(s, s.currentTurn);
     const el = open(ctl);
-    early(ctl);
     const before = ctl.state;
     ctl.mode = { refuse: 'the server said no' };
     q(el, '#btn-next-phase')!.click();

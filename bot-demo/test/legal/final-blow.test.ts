@@ -43,7 +43,8 @@ describe.each(SEATS)('a final blow, for %s', (_, me) => {
       };
       expect(reasons(striking(all))).toEqual(['danger']);
       // The same cards in an ordinary window.
-      expect(reasons(position({ turn: 'me', me: all, stack: [['me', 'ignite']] }, me))).toEqual(['spell', 'ability', 'ritualFires', 'decision']);
+      expect(reasons(position({ turn: 'me', me: all, opp: { field: ['insect'] }, stack: [['me', 'ignite']] }, me)))
+        .toEqual(['spell', 'ability', 'ritualFires', 'decision']);
     });
   });
 

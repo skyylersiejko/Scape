@@ -80,7 +80,6 @@ export function prepareMove(
     mid: at.mid,
     seq: at.seq,
     by: me,
-    t: action.t,
     a: encodeAction(action),
     h: stateDigest(next),
     toAct,

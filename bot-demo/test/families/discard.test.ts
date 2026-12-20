@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { MODES, P1, P2, act, card, expectIllegal, game, ids, ok, player } from './fixtures';
 
-const hand = () => [card('p1-h-a', 'insect', P1), card('p1-h-b', 'ignite', P1), card('p1-h-c', 'landscape', P1)];
+const hand = () => [card('p1-h-a', 'insect'), card('p1-h-b', 'ignite'), card('p1-h-c', 'landscape')];
 const pendingGame = (n: number, uid = P1, extra = {}) => game({
-  p1: { hand: hand(), yard: [card('p1-y-old', 'merfolk', P1)] },
-  p2: { hand: [card('p2-h-a', 'insect', P2)] },
+  p1: { hand: hand(), yard: [card('p1-y-old', 'merfolk')] },
+  p2: { hand: [card('p2-h-a', 'insect')] },
   patch: { pendingDiscard: { uid, n }, ...extra },
 });
 

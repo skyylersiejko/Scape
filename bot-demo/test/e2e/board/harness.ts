@@ -1,7 +1,7 @@
 // The game screen with full boards in set positions, for the board's browser suite (board.e2e.test.ts).
 //
 // Served by the e2e dev server at <base>test/e2e/board/index.html?scene=<scene>[&local][&name=<opponent>]
-// [&around=casual|ranked[&notices]]. No Firebase and no network: an online game on the seam tests'
+// [&ancient=<def>][&around=casual|ranked[&notices]]. No Firebase and no network: an online game on the seam tests'
 // FakeOnlineController (test/match/local/fakes.ts), or with &local one against Willow on a LocalBotController.
 // &around puts an online match's own items around the board (the chat, auto-pass, the stakes, the notices),
 // as OnlineMatchScreen does, on stand-ins for the match and for a database with nothing but the settings in it; &notices
@@ -9,7 +9,7 @@
 //
 //   play     the player's play 1, five landscapes and four beings a side
 //   crowd    more than fits: ten beings, nine landscapes and ten cards in the hand, four in the ritual zone
-//   tapped   what lies on its side: the Ancients, landscapes and beings of both sides
+//   tapped   what lies on its side: landscapes and beings of both sides
 //   attack   the player's attackers step: two picked, one of them a flyer
 //   buttons  the same with every button there is
 //   charge   the attackers step with eight attackers picked
@@ -17,6 +17,7 @@
 //   answer   the opponent's turn: their card and the player's answer on the stack, the player's priority
 //   cancel   the same with three cards: their Ignite, the player's Cancel for it, their Cancel for that one; the
 //            player holds a second Cancel, which now has two cards to choose from
+//   wasp     as play, with a Wasp in the hand, which can be paid for in three ways
 //   bare     the first turn: nothing in play, no Ancient left
 //   waiting  as play, with every button there is: two landscapes wait in the ritual zone, ten cards lie in the yard
 //   studying the opponent's Ignite on the stack, and what Study costs in the player's yard: spells and a being
@@ -31,7 +32,7 @@ import type { OnlineMatchController } from '../../../src/match/online/OnlineMatc
 import type { Resilience } from '../../../src/match/online/resilience';
 import type { OnlineMatchSession } from '../../../src/match/online/session';
 import { memoryStore } from '../../../src/match/online/storage';
-import type { MatchMeta } from '../../../src/net/contract';
+import { PROTOCOL_VERSION, type MatchMeta } from '../../../src/net/contract';
 import type { FirebaseClient } from '../../../src/net/firebase';
 import { onlineLimits } from '../../../src/net/limits';
 import { BotGameScreen } from '../../../src/screens/BotGameScreen';
@@ -46,12 +47,13 @@ import type { CardInstance, GameState, PlayerGameState } from '../../../src/type
 import { BOT, FakeOnlineController, HUMAN, SEED, withPlayer } from '../../match/local/fakes';
 
 type Zone = 'hand' | 'battlefield' | 'yard' | 'ritualZone' | 'exile';
-type Side = Partial<Record<Zone, string[]>> & { ancient?: string; tapped?: string[]; noAncient?: boolean };
+type Side = Partial<Record<Zone, string[]>> & { tapped?: string[]; noAncient?: boolean };
 
 const params = new URLSearchParams(location.search);
 const scene = params.get('scene') ?? 'play';
 const local = params.has('local');
 const name = params.get('name') ?? 'Bo';
+const ancient = params.get('ancient') ?? 'smoldering_volcano';
 const me = local ? HUMAN : 'boardHarnessAnn';
 const them = local ? BOT : 'boardHarnessBo';
 
@@ -76,15 +78,14 @@ function laid(s: GameState, uid: string, side: Side): GameState {
       left.splice(at, 1);
       return { ...card, exhausted: true };
     })])) as Pick<PlayerGameState, Zone>;
-  const ancient = side.noAncient || !ps.ancient ? null : { ...ps.ancient, exhausted: side.tapped?.includes('ancient') ?? false };
-  return withPlayer(s, uid, (p) => ({ ...p, ...laidOut, deck, ancient }));
+  return withPlayer(s, uid, (p) => ({ ...p, ...laidOut, deck, ancient: side.noAncient ? null : p.ancient }));
 }
 
 /** The game with both Ancients chosen, then `mine` and `theirs` laid out; the player's play 1. */
 function game(mine: Side, theirs: Side): GameState {
   const online = !local;
-  let s = createInitialGameState(online ? 'harness-match' : 'local_bot_game', me, them, 100, 100, { seed: SEED, now: Date.now() });
-  for (const [by, defId] of [[me, mine.ancient ?? 'smoldering_volcano'], [them, theirs.ancient ?? 'misty_isle']] as const) {
+  let s = createInitialGameState(online ? 'harness-match' : 'local_bot_game', me, them, { seed: SEED, now: Date.now() });
+  for (const [by, defId] of [[me, ancient], [them, 'misty_isle']] as const) {
     const r = applyAction(s, by, { t: 'selectAncient', defId }, { now: Date.now(), online });
     if (!r.ok) throw new Error(`board harness: ${r.reason}`);
     s = r.state;
@@ -117,7 +118,7 @@ function state(): GameState {
       { hand: ['ignite', 'ignite', 'landscape', 'landscape', 'pondus', 'merfolk', 'grow', 'cancel', 'spike', 'insect'], battlefield: [...many('landscape', 9), ...CROWD], yard: many('landscape', 10), ritualZone: ['landscape', 'landscape', 'insect', 'ignite'], tapped: many('landscape', 3) },
       { hand: ['landscape', 'ignite', 'insect', 'cancel', 'landscape', 'grow', 'spike', 'spike', 'spike', 'landscape'], battlefield: [...many('landscape', 9), ...CROWD], yard: ['ignite', 'ignite'], tapped: [...many('landscape', 4), 'shroon'] });
     case 'tapped': return game(
-      { ...PLAY, tapped: [...many('landscape', 5), 'pondus', 'shroon', 'ancient'] }, { ...THEIRS, tapped: [...many('landscape', 5), 'cephalodon', 'insect', 'ancient'] });
+      { ...PLAY, tapped: [...many('landscape', 5), 'pondus', 'shroon'] }, { ...THEIRS, tapped: [...many('landscape', 5), 'cephalodon', 'insect'] });
     case 'attack': case 'buttons': case 'charge': {
       const crowd = scene === 'charge';
       const s = game(crowd ? { ...PLAY, battlefield: [...FIVE, ...CROWD] } : scene === 'buttons' ? { ...PLAY, ...EVERY_BUTTON } : PLAY, THEIRS);
@@ -160,6 +161,7 @@ function state(): GameState {
       return r.state;
     }
     case 'over': return { ...game(PLAY, THEIRS), winner: me, endReason: 'concede' };
+    case 'wasp': return game({ ...PLAY, hand: ['wasp', ...HAND] }, THEIRS);
     case 'bare': return game({ hand: [...HAND, 'spike', 'insect'], noAncient: true }, { hand: many('landscape', 7), noAncient: true });
     default: throw new Error(`board harness: no scene ${scene}`);
   }
@@ -179,7 +181,7 @@ function around(board: HTMLElement): HTMLElement {
   const soon = Date.now() + 45_000;
   const session = {
     mid: '-NboardHarness000001', phase: scene === 'over' ? 'ended' : 'playing', viewerUid: me, opponent: { uid: them, name }, limits: onlineLimits(), isConnected: true,
-    meta: () => ({ a: me, b: them, mode: ranked ? 'ranked' : 'casual', v: 2, at: Date.now(), ra: 1250, rb: 1180, ga: 14, gb: 30, sa: 13, sb: 19, pl: false }) as unknown as MatchMeta,
+    meta: () => ({ a: me, b: them, mode: ranked ? 'ranked' : 'casual', v: PROTOCOL_VERSION, at: Date.now(), ra: 1250, rb: 1180, ga: 14, gb: 30, sa: 13, sb: 19, pl: false }) as unknown as MatchMeta,
     state: () => null, seq: () => 0, head: () => null, result: () => null, serverNow: () => Date.now(), onChange: () => () => {}, submit: () => new Promise(() => {}), opponentPresence: () => null,
   } as unknown as OnlineMatchSession;
   const resilience = {

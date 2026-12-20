@@ -24,7 +24,6 @@ export interface CardView {
   blocker: boolean;
   selected: boolean;
   onStack: boolean;
-  sick: boolean;
   power: number | null;
   toughness: number | null;
   /** Damage marked on a being ("-N" in its stats row). */
@@ -160,7 +159,6 @@ export function probePage(): Snapshot {
       blocker: el.classList.contains('blocker'),
       selected: el.classList.contains('selected'),
       onStack: el.classList.contains('on-stack'),
-      sick: el.classList.contains('summoning-sick'),
       power: num(text(q('.card-power', el)) || null),
       toughness: num(text(q('.card-toughness', el)) || null),
       damage,

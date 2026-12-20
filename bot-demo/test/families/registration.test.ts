@@ -23,15 +23,17 @@ const MINE = {
 const MY_ACTIONS = Object.keys(MINE).flatMap(f => ACTION_FAMILIES[f as keyof typeof MINE]) as ActionType[];
 
 // One legal action per type, with the state it needs.
-const land = (id: string) => card(id, 'landscape', P1);
+const land = (id: string) => card(id, 'landscape');
 const SAMPLES: Record<string, { setup: Setup; action: GameAction }> = {
   playCard: { setup: { p1: { hand: [land('c1')] } }, action: { t: 'playCard', cardId: 'c1' } },
   selectAncient: {
-    setup: { started: false, phase: 'replenish', p1: { ancient: null }, p2: { ancient: null } },
+    setup: { started: false, p1: { ancient: null }, p2: { ancient: null } },
     action: { t: 'selectAncient', defId: 'misty_isle' },
   },
   reselectAncient: { setup: { p1: { needsNewAncient: true } }, action: { t: 'reselectAncient', defId: 'misty_isle' } },
   useAncient: { setup: {}, action: { t: 'useAncient' } },
+  recycle: { setup: { p2: { hand: [card('c1', 'insect')] }, patch: { pendingRecycle: { uid: P1 } } }, action: { t: 'recycle', cardId: 'c1' } },
+  exileCancel: { setup: { p1: { hand: [card('c1', 'cancel')] } }, action: { t: 'exileCancel', cardId: 'c1' } },
   ritualAdd: { setup: { p1: { battlefield: [land('c1')] } }, action: { t: 'ritualAdd', cardId: 'c1' } },
   ritualRemove: { setup: { p1: { ritualZone: [land('c1')] } }, action: { t: 'ritualRemove', cardId: 'c1' } },
   ritualDraw: { setup: { p1: { ritualZone: [land('c1'), land('c2')] } }, action: { t: 'ritualDraw' } },
@@ -44,31 +46,34 @@ const SAMPLES: Record<string, { setup: Setup; action: GameAction }> = {
     action: { t: 'cancelRitualTarget' },
   },
   cultivate: {
-    setup: { p1: { yard: [card('c1', 'insect', P1)], battlefield: [card('c2', 'insect', P1)] } },
+    setup: { p1: { yard: [card('c1', 'insect')], battlefield: [card('c2', 'insect')] } },
     action: { t: 'cultivate', yardBeingId: 'c1', sacrificeIds: ['c2'] },
   },
   study: {
-    setup: { p1: { yard: [card('c1', 'ignite', P1)], battlefield: [land('c2')] } },
+    setup: { p1: { yard: [card('c1', 'ignite')], battlefield: [land('c2')] } },
     action: { t: 'study', yardSpellId: 'c1', sacrificeIds: ['c2'], target: 'opponent' },
   },
   evolve: { setup: { p1: { battlefield: [land('c1')] } }, action: { t: 'evolve', wp: 1, landscapeId: 'c1' } },
   nourish: {
-    setup: { p1: { battlefield: [card('c1', 'insect', P1)], yard: [land('c2')] } },
+    setup: { p1: { battlefield: [card('c1', 'insect')], yard: [land('c2')] } },
     action: { t: 'nourish', beingId: 'c1', yardLandscapeId: 'c2' },
   },
   lastBreath: {
-    setup: { p1: { yard: Array.from({ length: 10 }, (_, i) => card(`c${i + 1}`, 'insect', P1)) } },
+    setup: { p1: { yard: Array.from({ length: 10 }, (_, i) => card(`c${i + 1}`, 'insect')) } },
     action: { t: 'lastBreath' },
   },
-  sacrificeAncient: { setup: {}, action: { t: 'sacrificeAncient' } },
   sacrificeLandscape: { setup: { p1: { battlefield: [land('c1')] } }, action: { t: 'sacrificeLandscape', cardId: 'c1' } },
   sacAncientAndLandscapes: {
-    setup: { p1: { battlefield: [land('c1'), land('c2')], deck: [card('c3', 'grow', P1)] } },
+    setup: { p1: { battlefield: [land('c1'), land('c2')], deck: [card('c3', 'grow')] } },
     action: { t: 'sacAncientAndLandscapes', landscapeIds: ['c1', 'c2'] },
   },
   discard: {
-    setup: { p1: { hand: [card('c1', 'insect', P1)] }, patch: { pendingDiscard: { uid: P1, n: 1 } } },
+    setup: { p1: { hand: [card('c1', 'insect')] }, patch: { pendingDiscard: { uid: P1, n: 1 } } },
     action: { t: 'discard', cardId: 'c1' },
+  },
+  discardThree: {
+    setup: { p1: { hand: ['c1', 'c2', 'c3'].map((id) => card(id, 'insect')) } },
+    action: { t: 'discardThree', cardIds: ['c1', 'c2', 'c3'] },
   },
   concede: { setup: {}, action: { t: 'concede' } },
 };
@@ -81,8 +86,7 @@ describe('the table of moves', () => {
     for (const fn of Object.values(table)) expect(fn).toBeTypeOf('function');
   });
 
-  it('holds these 19 handlers, and the samples cover them', () => {
-    expect(MY_ACTIONS).toHaveLength(19);
+  it('holds these handlers, and the samples cover them', () => {
     for (const t of MY_ACTIONS) expect(HANDLERS[t], t).toBe(MINE[familyOf(t)][t]);
     expect(Object.keys(SAMPLES).sort()).toEqual([...MY_ACTIONS].sort());
   });

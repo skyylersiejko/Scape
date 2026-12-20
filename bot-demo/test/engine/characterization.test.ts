@@ -48,7 +48,7 @@ function recordRun(seed: string, now: number) {
   const drawsAt = drawCounter(seed);
   const steps: Array<{ label: string; digest: string; ids: number; draws: number }> = [];
   const genesis = runScript(
-    () => createInitialGameState('char-room', 'p1', 'p2', 100, 100, { seed, now }),
+    () => createInitialGameState('char-room', 'p1', 'p2', { seed, now }),
     ({ label, state }) => steps.push({ label, digest: digest(state), ids: state.nextId, draws: drawsAt(state.rng) }),
   )[0].state;
   vi.restoreAllMocks();

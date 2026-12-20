@@ -57,6 +57,7 @@ import { attachResilience } from '../../../src/match/online/resilience';
 import {
   DB_HOST, PROJECT_ID, createPlayer, emulatorConfig, loadRules, pair, readMatch, rest, sessionFor, until, type Player,
 } from './emulator';
+import { movesOf } from '../../lib/log';
 import { NO_CLAIMS } from './fixtures';
 import { instrument } from './instrument';
 import {
@@ -303,7 +304,7 @@ describe.skipIf(!DB_HOST)(`FINAL BLOW over the emulators, production rules (${PR
 
     // The match node: the claim rode on move n, and the player who did not write it confirmed.
     const m = await readMatch(live.mid);
-    const decider = m.actions![actionKey(n)].by;
+    const decider = m.meta[m.actions![actionKey(n)].by];
     expect(decider).toBe(sim.steps[n - 1].by);
     expect(m.head).toMatchObject({ seq: n, toAct: '', h: sim.writes[n - 1].h });
     expect(m.result!.claim).toMatchObject({ w: want.winner, why: 'game', by: decider, seq: n, h: m.head!.h });
@@ -445,8 +446,9 @@ describe.skipIf(!DB_HOST)(`FINAL BLOW over the emulators, production rules (${PR
     const end = await checkEnd(live, sim, { winner: opponent, endReason: 'life' });
     expect(end.timeouts?.[striker]).toBe(1);
     const m = await readMatch(live.mid);
-    expect(m.actions![actionKey(n + 1)]).toMatchObject({ by: opponent, t: 'claimTimeout' });
-    const waited = m.actions![actionKey(n + 1)].at - m.actions![actionKey(n)].at;
+    const [last, claim] = movesOf(m.meta, m.actions).slice(n - 1);
+    expect(claim).toMatchObject({ n: n + 1, by: opponent, t: 'claimTimeout' });
+    const waited = claim.at - last.at;
     expect(waited).toBeGreaterThanOrEqual(limits.turnMs);
     const claimed = seen.find((u) => u.move?.action.t === 'claimTimeout');
     expect(claimed?.events.filter((e) => e.k !== 'log')).toEqual([

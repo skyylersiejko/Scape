@@ -12,6 +12,7 @@ import {
   type AchievementRows, type ActionEntry, type MatchHead, type MatchNode, type MatchResult, type MoveWrite, type RankedMeta, type RatingRow,
 } from '../../../src/net/contract.ts';
 import { E2E_LIMITS } from '../../../src/net/limits.ts';
+import { seatOf } from '../../lib/log.ts';
 import { deleteUsers, verifyByMail } from '../../net/account-emulator.ts';
 import { resultsDir } from '../lib/artifacts.ts';
 import { launchChrome } from '../lib/browser.ts';
@@ -357,7 +358,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'e2e'))(`ranked results in two browsers (
       await enter(carol, 'Carol');
       await enter(dave, 'Dave');
       await seedRatings(carol, dave);
-      const { mid, first: cheater, second: honest } = await rankedMatch(carol, dave);
+      const { mid, meta, first: cheater, second: honest } = await rankedMatch(carol, dave);
 
       // The cheater's own client goes quiet (it would find the forgery too); a modified client
       // writes a card from the honest player's hand, on the head as it is.
@@ -369,7 +370,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'e2e'))(`ranked results in two browsers (
           expect(toActOf(state)).toBe(cheater.uid);
           const action: GameAction = { t: 'playCard', cardId: getPlayerState(state, honest.uid).hand[0].id };
           const move: MoveWrite = {
-            mid, seq: (m.head as MatchHead).seq + 1, by: cheater.uid, t: action.t, a: encodeAction(action), h: stateDigest(state), toAct: cheater.uid,
+            mid, seq: (m.head as MatchHead).seq + 1, by: cheater.uid, a: encodeAction(action), h: stateDigest(state), toAct: cheater.uid,
           };
           try {
             await writeAs(cheater.uid, move, m);
@@ -382,7 +383,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'e2e'))(`ranked results in two browsers (
       };
       const forged = await forge();
       expect(await ns.rest<ActionEntry>(`matches/${mid}/actions/${actionKey(forged.seq)}`), 'the rules took it')
-        .toMatchObject({ by: cheater.uid, t: 'playCard' });
+        .toMatchObject({ by: seatOf(meta.a, cheater.uid), a: forged.a });
 
       await until('the honest player\'s dispute', () => ns.rest(`matches/${mid}/result/dispute/${honest.uid}`), (d) => d !== null, 15_000);
       const m = await ns.match(mid);

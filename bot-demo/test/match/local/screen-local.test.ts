@@ -122,7 +122,7 @@ describe('the local screen', () => {
     expect(getPlayerState(ctl.state, HUMAN).hand).toHaveLength(getPlayerState(before, HUMAN).hand.length + 1);
     expect(q(el, '#btn-ritual-draw')).toBeNull();
     const toast = q(el, '#ritual-toast .ritual-toast-msg');
-    expect(toast?.textContent).toBe(ctl.state.pendingRitualPopup);
+    expect(toast?.textContent).toBe(ctl.state.pendingRitualPopup!.replace(HUMAN, 'You'));
     toast!.closest('#ritual-toast')!.remove();
     // The next move does not raise it again (master's state-held popup could).
     rightClick(q(el, `#my-landscapes .card`));

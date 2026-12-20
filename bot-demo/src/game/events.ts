@@ -15,7 +15,7 @@ export type GameEvent =
   // default was applied.
   | { k: 'timeout'; uid: string; kind: PendingKind }
   // The game ended with this action. `winner` is null for an abort; `why` is the
-  // state's endReason ('life', 'landscapes', 'imagination', 'finalBlow', 'win' when
-  // none of those matched, 'concede', 'afk', 'abandon', or 'noancient' for the
-  // pregame abort).
+  // state's endReason (CONTRACT.md END_REASONS: 'life', 'landscapes', 'imagination',
+  // 'everyKind', 'deck', 'noLandscapes', 'finalBlow', 'concede', 'afk', 'abandon', or
+  // 'noancient' for the pregame abort).
   | { k: 'gameOver'; winner: string | null; why: string };

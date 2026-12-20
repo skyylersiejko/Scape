@@ -11,9 +11,8 @@
 // shows why, with Back to Lobby.
 //
 // The controller carries the watchers of match/online/resilience (attachResilience): they send
-// every claimTimeout (the viewer's own, the early replenish and draw steps, and the
-// waiting player's after turnMs) and the abandon claim; the screen only paints
-// the countdown. They stop with the controller.
+// every claimTimeout (the viewer's own, and the waiting player's after turnMs) and
+// the abandon claim; the screen only paints the countdown. They stop with the controller.
 //
 // Every feature around the board is an item of match/chrome.ts, mounted with the game screen and
 // disposed before it: what the player reads about the connection, the opponent and the result

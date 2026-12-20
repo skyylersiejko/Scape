@@ -24,6 +24,7 @@ import {
 } from '../../../src/net/contract';
 import { buildStartState, type StartState } from '../../../src/match/online/replay';
 import { stateDigest, toActOf, whyOf } from '../../../src/match/online/moves';
+import { seatOf } from '../../lib/log';
 import { throughJson } from '../../lib/state';
 import { deepFreeze } from '../../reducer/fixtures';
 import { stateFindings, stepFindings, type StateCtx } from './invariants';
@@ -126,7 +127,7 @@ export class FuzzGame {
       this.head = { seq: 0, by: spec.a, at: markerAt, toAct: start.toAct, h: start.digest, na: 0, nb: 0, ws: markerAt };
     } else {
       this.start = null;
-      let s = createInitialGameState(spec.mid, spec.a, spec.b, 100, 100, { seed: spec.matchSeed, now: T0 });
+      let s = createInitialGameState(spec.mid, spec.a, spec.b, { seed: spec.matchSeed, now: T0 });
       for (const uid of [spec.a, spec.b]) {
         const r = applyAction(s, uid, { t: 'selectAncient', defId: spec.picks[uid].d }, { now: spec.picks[uid].at, online: false });
         if (!r.ok) throw new Error(`fuzz: local pick refused: ${r.reason}`);
@@ -254,7 +255,7 @@ export class FuzzGame {
 
   /** The log entry and the head after it, as the writer's update leaves them (CONTRACT §6.5). */
   private record(step: Step, signed: GameState, h: string, n: number): void {
-    this.entries[actionKey(n)] = { n, by: step.by, t: step.action.t, a: encodeAction(step.action), at: step.at, h };
+    this.entries[actionKey(n)] = { by: seatOf(this.spec.a, step.by), a: encodeAction(step.action), at: step.at, h };
     const toAct = toActOf(signed);
     const isA = step.by === this.spec.a;
     const changed = toAct !== this.head.toAct;
@@ -326,8 +327,8 @@ export class FuzzGame {
       this.acted = actedNow;
     } else {
       // A window that began with its player's own turn, in which that player made no
-      // move at all, ends only with the game: the replenish and draw steps take no
-      // strike, and three steps that do come before the turn can change hands.
+      // move at all, ends only with the game: three steps that take a strike come
+      // before the turn can change hands.
       if (this.ownTurnWindow && !actedNow) {
         this.violate('afk-window', `${P} made no move in the window of its own turn (from ${this.windowAt}), which ended at ${step.at} with ${next.timeouts?.[P] ?? 0} strike(s), and the game goes on`, n);
       }

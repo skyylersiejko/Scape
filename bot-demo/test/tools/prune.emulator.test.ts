@@ -70,8 +70,7 @@ function setupOf(t: number, upTo: 'c' | 'r' | 'anc' = 'anc'): Record<string, unk
 function actionsOf(n: number, t: number): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (let i = 1; i <= n; i += 1) {
-    const type = i % 3 === 0 ? 'endTurn' : 'passPriority';
-    out[actionKey(i)] = { n: i, by: i % 2 ? A : B, t: type, a: `{"t":"${type}","p":"${i % 2 ? A : B}"}`, at: t, h: `h${i}` };
+    out[actionKey(i)] = { by: i % 2 ? 'a' : 'b', a: `{"t":"${i % 3 === 0 ? 'endTurn' : 'passPriority'}"}`, at: t, h: `h${i}` };
   }
   return out;
 }

@@ -116,6 +116,12 @@ export function KEY(x) {
   );
 }
 
+/**
+ * The payload `a` of a move, an expression, is one of type `t`: encodeAction() writes the
+ * type first, {"t":"<t>"…, and the quote after it keeps a longer name apart. An error on null.
+ */
+export const IS_MOVE = (a, t) => `${a}.beginsWith('{"t":"${t}"')`;
+
 /** `now - at >= ms`; the caller guards `at` with isNumber() first. */
 export function elapsed(at, ms) {
   return `now - ${at} >= ${ms}`;

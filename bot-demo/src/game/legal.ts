@@ -2,7 +2,8 @@
 // Three features use it:
 // - auto-pass skips a response window only when responseReasons() is empty;
 // - the touch action sheet lists what one card can do: legalActionsForCard();
-// - the board's dialogs offer what is legal (legalOf()) and say why a choice is not (whyIllegal()).
+// - the board's dialogs offer what is legal (legalOf()) and say why a choice is not (whyIllegal()),
+//   and the board asks first when a move would lose the game (attempt()).
 //
 // Everything is tried on applyAction, the reducer the match runs on. A generator only
 // lists the shapes worth trying, from where the cards are; the reducer says which are
@@ -14,11 +15,11 @@
 import type { CardInstance, CardType, GameState, PendingKind, PlayerGameState } from '../types';
 import { mainActionError } from './actions/abilities';
 import type { ActionOf, ActionType, CardId, GameAction, Target, Uid } from './actions/types';
-import { ANCIENTS, CARD_DEFS } from './constants';
-import { getOpponentState, getPlayerState } from './engine';
+import { ANCIENTS, CARD_DEFS, WIN_CONDITION_LANDSCAPES } from './constants';
+import { getOpponentState, getPlayerState, makeInstance, setPlayerState } from './engine';
 import { getPending, opponentOf } from './pending';
 import { applyAction } from './reducer';
-import { studyDamage, studyWorth } from './rules';
+import { inPlay, priceOf, studyDamage, studyWorth } from './rules';
 
 /** What the answers may depend on besides the state: ApplyCtx's two fields. */
 export interface LegalCtx {
@@ -51,7 +52,7 @@ type Aims = (b: Board) => Array<Target | undefined>;
 const noTarget: Aims = () => [undefined];
 /** Damage: the opponent or a being. */
 const toDamage = ({ me, opp }: Board): Target[] =>
-  ['opponent', ...ids(opp.battlefield.filter(isBeing)), ...ids(me.battlefield.filter(isBeing))];
+  ['opponent', ...ids(inPlay(opp).filter(isBeing)), ...ids(inPlay(me).filter(isBeing))];
 const everyTarget: Aims = b => [undefined, ...toDamage(b), ...ids(b.opp.hand)];
 /** A card on the stack, the top one first. */
 const onTheStack: Aims = ({ state }) => state.stack.map(e => e.id).reverse();
@@ -63,7 +64,7 @@ const AIMS: Readonly<Partial<Record<string, Aims>>> = {
   cancel: onTheStack,
   grow: noTarget,
   smoldering_volcano: toDamage,
-  cavern_of_the_see: ({ opp }) => [...ids(opp.hand), undefined],
+  cavern_of_the_see: noTarget,
   nest_of_swarm: noTarget,
   misty_isle: noTarget,
   field_of_imagination: noTarget,
@@ -81,6 +82,7 @@ function plays(b: Board, card: CardInstance): Array<ActionOf<'playCard'>> {
   const others = b.me.hand.filter(c => c.id !== card.id);
   return [
     { ...play, pay: { k: 'extraLandscape' } },
+    { ...play, pay: { k: 'sacrificeLandscape' } },
     ...others.map((c): ActionOf<'playCard'> => ({ ...play, pay: { k: 'discard', cardId: c.id } })),
   ];
 }
@@ -94,7 +96,7 @@ function plays(b: Board, card: CardInstance): Array<ActionOf<'playCard'>> {
 function costs(cards: readonly CardInstance[], total: number, weight: (c: CardInstance) => number): CardId[][] {
   const kinds = new Map<string, CardInstance[]>();
   for (const c of cards) {
-    const kind = [c.defId, c.exhausted, c.counters, c.summonedThisTurn === true].join();
+    const kind = [c.defId, c.exhausted, c.counters].join();
     kinds.set(kind, [...(kinds.get(kind) ?? []), c]);
   }
   const groups = [...kinds.values()];
@@ -178,7 +180,8 @@ function attackers({ me }: Board): Array<ActionOf<'declareAttackers'>> {
  *   other), and all attackers at once;
  * - for what costs several cards, every combination of kinds (see costs). Study goes
  *   through its targets with one set of cards and through the sets with one target,
- *   since neither limits the other.
+ *   since neither limits the other. Any three cards of the hand can be discarded for one:
+ *   each card stands in one set of three.
  */
 const GENERATORS: { readonly [T in ActionType]: (b: Board) => Array<ActionOf<T>> } = {
   passPriority: () => [{ t: 'passPriority' }],
@@ -187,12 +190,13 @@ const GENERATORS: { readonly [T in ActionType]: (b: Board) => Array<ActionOf<T>>
   endTurn: () => [{ t: 'endTurn' }],
   playCard: b => b.me.hand.flatMap(card => plays(b, card)),
   useAncient: b => (b.me.ancient ? aimsFor(b, b.me.ancient).map(target => aimed({ t: 'useAncient' }, target)) : []),
+  recycle: ({ opp }) => ids(opp.hand).map(cardId => ({ t: 'recycle', cardId })),
+  exileCancel: ({ me }) => ids(me.hand.filter(c => c.defId === 'cancel')).map(cardId => ({ t: 'exileCancel', cardId })),
   declareAttackers: attackers,
   declareBlockers: ({ me, opp }) => ids(me.battlefield.filter(isBeing))
     .flatMap(blocker => opp.attackers.map((attacker): ActionOf<'declareBlockers'> => ({ t: 'declareBlockers', pairs: [[blocker, attacker]] }))),
   chooseDamageMode: () => [{ t: 'chooseDamageMode', mode: 'additive' }, { t: 'chooseDamageMode', mode: 'multiplicative' }],
   sacrificeLandscape: ({ me }) => ids(me.battlefield.filter(isLandscape)).map(cardId => ({ t: 'sacrificeLandscape', cardId })),
-  sacrificeAncient: () => [{ t: 'sacrificeAncient' }],
   ritualAdd: ({ me }) => ids([...me.battlefield, ...me.hand.filter(isSpell)]).map(cardId => ({ t: 'ritualAdd', cardId })),
   ritualRemove: ({ me }) => ids(me.ritualZone).map(cardId => ({ t: 'ritualRemove', cardId })),
   ritualDraw: ({ me }) => (me.ritualZone.length === 2 ? [{ t: 'ritualDraw' }] : []),
@@ -208,13 +212,17 @@ const GENERATORS: { readonly [T in ActionType]: (b: Board) => Array<ActionOf<T>>
   reselectAncient: () => ANCIENTS.map(defId => ({ t: 'reselectAncient', defId })),
   selectAncient: () => ANCIENTS.map(defId => ({ t: 'selectAncient', defId })),
   discard: ({ me }) => ids(me.hand).map(cardId => ({ t: 'discard', cardId })),
+  discardThree: ({ me: { hand } }) => Array.from({ length: hand.length < 3 ? 0 : Math.ceil(hand.length / 3) }, (_, i) => {
+    const [one, two, three] = ids(hand.slice(Math.min(3 * i, hand.length - 3)));
+    return { t: 'discardThree', cardIds: [one, two, three] };
+  }),
   concede: () => [{ t: 'concede' }],
   claimTimeout: () => [{ t: 'claimTimeout' }],
   claimAbandon: () => [{ t: 'claimAbandon' }],
 };
 
 /** The state after `uid` takes `action`, or null when the reducer refuses it. */
-function attempt(state: GameState, uid: Uid, action: GameAction, ctx: LegalCtx): GameState | null {
+export function attempt(state: GameState, uid: Uid, action: GameAction, ctx: LegalCtx): GameState | null {
   const result = applyAction(state, uid, action, ctx);
   return result.ok ? result.state : null;
 }
@@ -272,11 +280,12 @@ const CARDS_OF: { readonly [T in ActionType]: (a: ActionOf<T>, me: PlayerGameSta
   endTurn: noCard,
   playCard: a => [a.cardId],
   useAncient: (_, me) => [me.ancient?.id],
+  recycle: noCard,
+  exileCancel: a => [a.cardId],
   declareAttackers: a => (a.cardIds.length === 1 ? a.cardIds : []),
   declareBlockers: a => a.pairs.map(([blocker]) => blocker),
   chooseDamageMode: noCard,
   sacrificeLandscape: a => [a.cardId],
-  sacrificeAncient: (_, me) => [me.ancient?.id],
   ritualAdd: a => [a.cardId],
   ritualRemove: a => [a.cardId],
   ritualDraw: (_, me) => ids(me.ritualZone),
@@ -291,6 +300,7 @@ const CARDS_OF: { readonly [T in ActionType]: (a: ActionOf<T>, me: PlayerGameSta
   reselectAncient: noCard,
   selectAncient: noCard,
   discard: a => [a.cardId],
+  discardThree: a => a.cardIds,
   concede: noCard,
   claimTimeout: noCard,
   claimAbandon: noCard,
@@ -369,8 +379,7 @@ function worstDamage(state: GameState, attacker: Uid, ctx: LegalCtx): GameState 
 // ─── Reasons to stop ─────────────────────────────────────────────────────────
 
 /** Why a window should not be passed automatically. REASONS says when each one holds. */
-export type ResponseReason =
-  | 'spell' | 'spellAfterSacrifice' | 'ability' | 'ritualFires' | 'block' | 'combatSave' | 'danger' | 'decision';
+export type ResponseReason = 'spell' | 'spellAfterSacrifice' | 'ability' | 'ritualFires' | 'block' | 'danger' | 'decision';
 
 /** A window of mine, with what the reasons need to look at. */
 interface Window {
@@ -378,10 +387,10 @@ interface Window {
   readonly uid: Uid;
   readonly ctx: LegalCtx;
   readonly kind: PendingKind;
-  /** Where passing leads (projectWindow). */
-  readonly end: GameState;
   /** `state` with my ritual zone emptied (tidy). */
   readonly tidied: GameState;
+  /** Where passing leads from there (projectWindow). */
+  readonly end: GameState;
   /** `tidied` with every landscape of mine sacrificed, as far as the rules allow: the most WP I can have. */
   readonly harvested: GameState;
 }
@@ -397,15 +406,10 @@ const can = <T extends ActionType>(w: Window, t: T, s: GameState = w.state, only
 
 /**
  * `s` after `uid` has taken every card back from the ritual zone, which costs nothing and only
- * adds options: what lay there can be played, block or be given up. A landscape that would win
- * the game by it stays there.
+ * adds options: what lay there can be played, block or be given up.
  */
-function tidy(s: GameState, uid: Uid, ctx: LegalCtx): GameState {
-  return getPlayerState(s, uid).ritualZone.reduce((out, { id: cardId }) => {
-    const next = attempt(out, uid, { t: 'ritualRemove', cardId }, ctx);
-    return next === null || next.winner ? out : next;
-  }, s);
-}
+const tidy = (s: GameState, uid: Uid, ctx: LegalCtx): GameState =>
+  GENERATORS.ritualRemove(boardOf(s, uid)).reduce((out, a) => attempt(out, uid, a, ctx) ?? out, s);
 
 /** `s` after `uid` sacrifices its landscapes one by one, for as long as the rules allow it. */
 const harvest = (s: GameState, uid: Uid, ctx: LegalCtx): GameState =>
@@ -422,82 +426,108 @@ function position(s: GameState): string {
 }
 
 /**
- * Whether `moves` can be made just as well after the window: making them now and then
- * passing comes to the same position as passing first. Not when one of them is gone by
- * then, nor when they win now. Moves I can't make now don't count.
- *
- * Looked at twice, as things are and after tidy(), and once is enough: a move may need
- * the ritual zone emptied first, but a card can also be safer in there (a Wasp that hides
- * from an Ignite).
+ * Whether `moves`, made with my ritual zone emptied, can be made just as well after the window:
+ * making them now and then passing comes to the same position as passing first. Not when one of
+ * them is gone by then, nor when they win now. Moves I can't make now don't count.
  */
 function canWait(w: Window, moves: readonly GameAction[]): boolean {
+  const now = make(w, moves, w.tidied);
+  if (!now) return true;
   // Afterwards it may be the opponent's turn: the local rules leave out whose turn it is. What
   // needs priority waits until I have it again.
-  const afterwards: LegalCtx = { ...w.ctx, online: false };
-  const starts = [[w.state, w.end] as const, ...(w.tidied === w.state ? [] : [[w.tidied, tidy(w.end, w.uid, afterwards)] as const])];
-  const ways = starts.flatMap(([before, after]) => {
-    const now = make(w, moves, before);
-    return now ? [{ now, later: make(w, moves, { ...after, priorityPlayer: w.uid }, afterwards) }] : [];
-  });
+  const later = make(w, moves, { ...w.end, priorityPlayer: w.uid }, { ...w.ctx, online: false });
+  const passed = projectWindow(now, w.ctx);
   // A card cast in combat resolves, and then the window goes on that it was cast in.
-  const passed = (now: GameState): GameState => {
-    const s = projectWindow(now, w.ctx);
-    return w.kind !== 'stack' && now.stack.length > 0 && getPending(s)?.kind === w.kind ? projectWindow(s, w.ctx) : s;
-  };
-  return ways.length === 0 || ways.some(({ now, later }) => {
-    const here = passed(now);
-    return later !== null && here.winner !== w.uid
-      // A card played afterwards still has to resolve; any other window open by then is a new one.
-      && position(here) === position(later.stack.length > 0 ? projectWindow(later, w.ctx) : later);
-  });
+  const here = w.kind !== 'stack' && now.stack.length > 0 && getPending(passed)?.kind === w.kind ? projectWindow(passed, w.ctx) : passed;
+  return later !== null && here.winner !== w.uid
+    // A card played afterwards still has to resolve; any other window open by then is a new one.
+    && position(here) === position(later.stack.length > 0 ? projectWindow(later, w.ctx) : later);
 }
 
-/** The moves that bring `being` into my emptied ritual zone, where nothing finds it: alone, or after two landscapes. Null: no ritual has a place for it. */
-function hide(w: Window, being: CardId): GameAction[] | null {
-  const add = (cardId: CardId): GameAction => ({ t: 'ritualAdd', cardId });
-  const lands = ids(mine(w, w.tidied).battlefield.filter(isLandscape)).slice(0, 2);
-  return [[add(being)], [...lands, being].map(add)].find(moves => make(w, moves, w.tidied) !== null) ?? null;
-}
+const add = (c: CardInstance): GameAction => ({ t: 'ritualAdd', cardId: c.id });
 
 /**
- * The sacrifices and ritual-zone moves I could make here, as plans:
- * - every landscape and the Ancient given up at once: that changes whatever giving up
- *   fewer would (Flame Wave finds no landscape, a Cancel of mine finds five cards in the
- *   yard and exiles the opponent's);
- * - each being that can hide in the ritual zone;
+ * What I could do here without priority, as plans:
+ * - every landscape given up at once, and three cards of the hand discarded for one: that changes
+ *   whatever giving up fewer would (Flame Wave finds no landscape, a Cancel of mine finds five
+ *   cards in the yard and exiles the opponent's);
+ * - two beings of one name for a card, each being with another of its name;
  * - Flock Control on each of the opponent's beings, which takes two moves before it fires.
  */
 function anyTimePlans(w: Window): GameAction[][] {
-  const me = mine(w, w.tidied);
-  const harvests = GENERATORS.sacrificeLandscape(boardOf(w.tidied, w.uid));
-  const hidden = ids(me.battlefield.filter(isBeing)).flatMap(id => [hide(w, id) ?? []]).filter(moves => moves.length > 0);
-  const [one, two] = hidden.filter(moves => moves.length === 1);
-  const flock = !two ? [] : ids(getOpponentState(w.state, w.uid).battlefield.filter(isBeing))
-    .map((target): GameAction[] => [...one, ...two, { t: 'resolveRitualTarget', target }]);
-  return [[...harvests, ...(me.ancient ? [{ t: 'sacrificeAncient' } as const] : [])], ...hidden, ...flock];
+  const board = boardOf(w.tidied, w.uid);
+  const beings = board.me.battlefield.filter(isBeing);
+  const pairs = beings.flatMap((one, i): GameAction[][] => {
+    const two = beings.find((c, j) => c.defId === one.defId && j !== i);
+    return two ? [[add(one), add(two), { t: 'ritualDraw' }]] : [];
+  });
+  const flyers = beings.filter(c => CARD_DEFS[c.defId].isFlyer).slice(0, 2);
+  const flock = flyers.length < 2 ? [] : ids(inPlay(board.opp).filter(isBeing))
+    .map((target): GameAction[] => [...flyers.map(add), { t: 'resolveRitualTarget', target }]);
+  return [[...GENERATORS.sacrificeLandscape(board), ...GENERATORS.discardThree(board).slice(0, 1)], ...pairs, ...flock];
+}
+
+/**
+ * The uses of my Ancient here, as plans. The fifth Field of Imagination needs 1 WP, which a landscape
+ * given up first can give; the Insects of a Nest of Swarm come in time to block. And what a Cancel of
+ * my hand could bring, after the landscapes it takes to live on: of all the new Ancients a Misty Isle
+ * against damage that is to be dealt, and the two that can win at once.
+ */
+function ancientPlans(w: Window): GameAction[][] {
+  const board = boardOf(w.tidied, w.uid);
+  const { me, opp } = board;
+  const lands = GENERATORS.sacrificeLandscape(board);
+  const uses = GENERATORS.useAncient(board).map((use): GameAction[] => [
+    ...(me.ancient!.defId === 'field_of_imagination' && me.willPower < 1 ? lands.slice(0, 1) : []),
+    use,
+    ...(me.ancient!.defId === 'cavern_of_the_see' ? GENERATORS.recycle(board).slice(0, 1) : []),
+  ]);
+  const swarm = w.kind !== 'blocks' || me.ancient?.defId !== 'nest_of_swarm' ? []
+    : opp.attackers.map((attacker): GameAction[] => [...uses[0], { t: 'declareBlockers', pairs: [[`c${w.tidied.nextId}`, attacker]] }]);
+  const cancel = me.hand.find(c => c.defId === 'cancel');
+  const short = cancel ? Math.max(0, priceOf(me, cancel).cost + 1 - me.willPower) : 0;
+  const brought = !cancel || short > lands.length ? []
+    : (['misty_isle', 'smoldering_volcano', 'field_of_imagination'] as const).map((defId): GameAction[] => [
+      ...lands.slice(0, short), { t: 'exileCancel', cardId: cancel.id }, { t: 'reselectAncient', defId },
+      aimed({ t: 'useAncient' }, defId === 'smoldering_volcano' ? 'opponent' : undefined),
+    ]);
+  return [...uses, ...swarm, ...brought];
 }
 
 /**
  * The spells of my yard that I could study here, as plans, each after as many landscapes given
  * up as it takes to survive it. Of every spell only what could come to something else later:
- * the spell itself, at the opponent or the top card of the stack; at their beings in combat; and
- * for a card that I am about to lose.
+ * the spell itself, at the opponent or the top card of the stack; at their beings in combat;
+ * for a card that I am about to lose; and a Grow that brings my tenth landscape, for beings alone.
  */
 function studyPlans(w: Window): GameAction[][] {
   const board = boardOf(w.tidied, w.uid);
   const { me, opp } = board;
   const fighting = [...opp.attackers, ...Object.keys(opp.blockers)];
-  const after = mine(w, w.end);
-  const kept = new Set(ids([...after.battlefield, ...after.ritualZone]));
+  const kept = new Set(ids(mine(w, w.end).battlefield));
+  const landscapes = new Set(ids(inPlay(me).filter(isLandscape)));
   const first = new Map<string, CardId>();
   return GENERATORS.study(board).flatMap(study => {
     const spell = me.yard.find(c => c.id === study.yardSpellId)!;
+    const given = study.sacrificeIds;
+    const tenth = spell.defId === 'grow' && landscapes.size === WIN_CONDITION_LANDSCAPES - 1 && !given.some(id => landscapes.has(id));
     if (!first.has(spell.defId)) first.set(spell.defId, spell.id);
-    else if (first.get(spell.defId) !== spell.id || !(fighting.includes(study.target ?? '') || study.sacrificeIds.some(id => !kept.has(id)))) return [];
+    else if (first.get(spell.defId) !== spell.id || !(tenth || fighting.includes(study.target ?? '') || given.some(id => !kept.has(id)))) return [];
     const lands = GENERATORS.sacrificeLandscape(board).filter(a => !study.sacrificeIds.includes(a.cardId));
     const short = Math.max(0, studyDamage(w.state, spell) + 1 - me.willPower);
     return lands.length < short ? [] : [[...lands.slice(0, short), study]];
   });
+}
+
+/**
+ * `s` with a Smoldering Volcano for `uid` where they could have one by their next moves: they have a
+ * new Ancient to choose, or could exile a Cancel for one. Whether they hold a Cancel is theirs to
+ * know, so any card of their hand counts as one.
+ */
+function withVolcano(s: GameState, uid: Uid): GameState {
+  const ps = getPlayerState(s, uid);
+  const choosesNew = ps.needsNewAncient || (ps.hand.length > 0 && ps.willPower > (CARD_DEFS.cancel.cost ?? 0));
+  return choosesNew ? setPlayerState(s, uid, { ...ps, ancient: makeInstance('smoldering_volcano', '') }) : s;
 }
 
 /**
@@ -507,14 +537,7 @@ function studyPlans(w: Window): GameAction[][] {
  */
 function canBeFinished(w: Window, s: GameState): boolean {
   const foe = opponentOf(s, w.uid);
-  return [tryIt(w, PASS, s), projectWindow(s, w.ctx)].some(after => {
-    let at = after ?? s;
-    // Nobody gets a window in the opponent's replenish and draw steps.
-    while (at.phase === 'replenish' || at.phase === 'draw') {
-      const next = attempt(at, foe, { t: 'advancePhase' }, w.ctx);
-      if (!next) break;
-      at = next;
-    }
+  return [tryIt(w, PASS, s) ?? s, projectWindow(s, w.ctx)].some(at => {
     const completed = GENERATORS.ritualAdd(boardOf(at, foe)).flatMap(a => {
       const next = attempt(at, foe, a, w.ctx);
       return next?.pendingRitualTarget ? [next] : [];
@@ -523,7 +546,7 @@ function canBeFinished(w: Window, s: GameState): boolean {
       const hit = attempt(from, foe, { t, target: 'opponent' }, w.ctx);
       return hit !== null && mine(w, hit).willPower < 1;
     };
-    return hits(at, 'useAncient') || [at, ...completed].some(from => hits(from, 'resolveRitualTarget'));
+    return hits(withVolcano(at, foe), 'useAncient') || [at, ...completed].some(from => hits(from, 'resolveRitualTarget'));
   });
 }
 
@@ -549,36 +572,27 @@ const REASONS: { readonly [R in ResponseReason]: (w: Window) => boolean } = {
   }),
 
   /**
-   * My Ancient, or an ability, also with what lies in the ritual zone. The fifth Field of
-   * Imagination needs 1 WP, which a sacrifice can give. Study only where it can't wait: nearly
-   * everybody has a spell in the yard and something to give up for it. And Last Breath not at
-   * all: it helps only below 1 WP, and that is a danger.
+   * My Ancient, a new one for a Cancel, or Study, where it can't wait: everybody has an Ancient
+   * until they use it, and nearly everybody a spell in the yard and something to give up for it.
+   * Not Last Breath: it helps only below 1 WP, and that is a danger. The other abilities are for
+   * the play phase, which no pass answers.
    */
-  ability: w => (['useAncient', 'cultivate', 'evolve', 'nourish', 'sacAncientAndLandscapes'] as const)
-    .some(t => [w.state, w.tidied, w.harvested].some(s => can(w, t, s)))
-    || studyPlans(w).some(plan => !canWait(w, plan)),
+  ability: w => [...ancientPlans(w), ...studyPlans(w)].some(plan => !canWait(w, plan)),
 
-  /** One ritual-zone move that does more than move a card: a ritual happens, or a tenth landscape comes back and wins. */
-  ritualFires: w => (['ritualAdd', 'ritualRemove', 'ritualDraw'] as const).some(t => GENERATORS[t](boardOf(w.state, w.uid)).some(a => {
-    const next = tryIt(w, a);
-    if (!next) return false;
-    const grew = mine(w, next).ritualZone.length - mine(w).ritualZone.length;
-    return grew !== (t === 'ritualAdd' ? 1 : -1) || next.pendingRitualPopup !== undefined || !!next.winner;
-  })),
+  /** One move that makes a ritual of what lies in the zone. Every ritual gives notice of itself. */
+  ritualFires: w => (['ritualAdd', 'ritualDraw'] as const).some(t => GENERATORS[t](boardOf(w.state, w.uid))
+    .some(a => tryIt(w, a)?.pendingRitualPopup !== undefined)),
 
   /** At blocks: a legal block, also by a being that first comes back from the ritual zone. */
   block: w => w.kind === 'blocks' && can(w, 'declareBlockers', w.tidied),
-
-  /** Combat damage comes next, and an attacker of mine can still leave for the ritual zone. A blocker can't: that is for one's own turn. */
-  combatSave: w => w.kind === 'predamage' && mine(w).attackers.some(id => hide(w, id) !== null),
 
   /**
    * Passing can cost me what I could still change:
    * - the window decides the game, whoever wins it, or opens a final-blow window, or
    *   leaves me below 1 WP. Also when nothing helps, and when I would win: whether the
    *   opponent can strike back is in their hand, and stopping only then would tell;
-   * - a sacrifice or a ritual-zone move can't wait: it would save a card from the stack
-   *   or from combat, or change how the stack resolves;
+   * - giving something up can't wait: it would be lost to the stack or in combat, or it
+   *   changes how the stack resolves;
    * - the opponent's next move could finish me before I act again, and landscapes
    *   sacrificed now would prevent it.
    */
@@ -603,7 +617,7 @@ export function responseReasons(state: GameState, uid: Uid, ctx: LegalCtx): Resp
   if (!wait || !WINDOWS.has(wait.kind) || !attempt(state, uid, PASS, ctx)) return ['decision'];
   const tidied = tidy(state, uid, ctx);
   const w: Window = {
-    state, uid, ctx, kind: wait.kind, end: projectWindow(state, ctx), tidied, harvested: harvest(tidied, uid, ctx),
+    state, uid, ctx, kind: wait.kind, tidied, end: projectWindow(tidied, ctx), harvested: harvest(tidied, uid, ctx),
   };
   return (Object.keys(REASONS) as ResponseReason[]).filter(reason => REASONS[reason](w));
 }

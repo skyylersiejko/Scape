@@ -11,7 +11,7 @@ import * as tabItems from '../../src/admin/tab-items';
 import { DZ_TEXT, disputesTab } from '../../src/admin/disputes/DisputesTab';
 import { REPLAY_TEXT, WHY_WORDS, actionText, gapText, waitText } from '../../src/admin/disputes/ReplayView';
 import { TAB_TEXT } from '../../src/admin/tabs/ReportsTab';
-import { LIMITS, actionKey, type ActionEntry, type MatchHead } from '../../src/net/contract';
+import { LIMITS, PROTOCOL_VERSION, actionKey, type ActionEntry, type MatchHead } from '../../src/net/contract';
 import { DISPUTES_TEXT } from '../../src/net/disputes';
 import { versionRefusal } from '../../src/match/replay/ReplayModel';
 import type { MountedItem } from '../../src/screens/match/chrome';
@@ -19,6 +19,7 @@ import { FakeServer, guest, settle, type FakePage } from '../net/chat-fakes';
 import { DISPUTE_CONFIG, disputesReads, disputesRules, ratingRow } from '../net/disputes-fakes';
 import { withPush } from '../net/mod-fakes';
 import { FakeMatchmaker } from '../screens/lobby-fakes';
+import { movesOf, seatOf } from '../lib/log';
 import { A, B, MID, PICK_A, PICK_B, playLog, type PlayedLog } from '../match/online/fixtures';
 import { buildStartState } from '../../src/match/online/replay';
 import { secretsFor, seedOf, setupOf } from '../match/replay/stored';
@@ -32,7 +33,7 @@ const ends: Array<() => void> = [];
 
 /** A game of the fixtures' players as match `mid`, on this build's timers, around real commitments. */
 async function game(mid: string, moves = 30): Promise<{ log: PlayedLog; setup: object }> {
-  const secrets = secretsFor(`tab-${mid}`);
+  const secrets = secretsFor(`judge-${mid}`);
   const seed = await seedOf(secrets, mid);
   const picks = { [A]: { ...PICK_A, at: AT + 5_000 }, [B]: { ...PICK_B, at: AT + 6_000 } };
   const s0 = buildStartState({ mid, meta: { a: A, b: B, at: AT }, seed, picks, limits: LIMITS });
@@ -47,7 +48,7 @@ async function game(mid: string, moves = 30): Promise<{ log: PlayedLog; setup: o
 async function rankedCheat(): Promise<{ cheater: string; honest: string; log: PlayedLog }> {
   const { log, setup } = await game(MID);
   const bad: ActionEntry = { ...log.actions[actionKey(6)], h: 'deadbeefdeadbeef' };
-  const cheater = bad.by;
+  const cheater = { a: A, b: B }[bad.by];
   const honest = cheater === A ? B : A;
   const actions: Record<string, ActionEntry> = {};
   for (let n = 1; n <= 5; n++) actions[actionKey(n)] = log.actions[actionKey(n)];
@@ -55,11 +56,11 @@ async function rankedCheat(): Promise<{ cheater: string; honest: string; log: Pl
   const head: MatchHead = { seq: 6, by: cheater, at: bad.at, toAct: honest, h: bad.h, na: 3, nb: 3, ws: bad.at };
   server.put({
     [`matches/${MID}`]: {
-      meta: { a: A, b: B, mode: 'ranked', v: 2, at: AT, qa: 'r16', qb: 'r16', sa: 13, sb: 19, ra: 1250, rb: 1180, ga: 14, gb: 30, pl: false },
+      meta: { a: A, b: B, mode: 'ranked', v: PROTOCOL_VERSION, at: AT, qa: 'r16', qb: 'r16', sa: 13, sb: 19, ra: 1250, rb: 1180, ga: 14, gb: 30, pl: false },
       setup, head, actions,
       result: { dispute: { [honest]: { seq: 6, why: 'digest', at: bad.at + 300 } } },
     },
-    [`mod/disputes/${MID}_${honest}`]: { m: MID, u: honest, k: 'ranked', why: 'digest', seq: 6, at: bad.at + 300, x: { v: 2, hp: log.digests[5], hx: log.digests[6], d: 'digest mismatch at 6', ua: 'Test browser' } },
+    [`mod/disputes/${MID}_${honest}`]: { m: MID, u: honest, k: 'ranked', why: 'digest', seq: 6, at: bad.at + 300, x: { v: PROTOCOL_VERSION, hp: log.digests[5], hx: log.digests[6], d: 'digest mismatch at 6', ua: 'Test browser' } },
     [`rk/dz/${A}`]: { n: 3, m: MID },
     [`rk/dz/${B}`]: { n: 1, m: MID },
     [`rk/pz/${A}/${B}`]: MID,
@@ -74,7 +75,7 @@ async function rankedCheat(): Promise<{ cheater: string; honest: string; log: Pl
 async function casualDispute(): Promise<void> {
   const { log, setup } = await game(CASUAL, 12);
   server.put({
-    [`matches/${CASUAL}`]: { meta: { a: A, b: B, mode: 'casual', v: 2, at: AT }, setup, head: log.head, actions: log.actions, result: { dispute: { [B]: { seq: 4, why: 'illegal', at: NOON - 600_000 } } } },
+    [`matches/${CASUAL}`]: { meta: { a: A, b: B, mode: 'casual', v: PROTOCOL_VERSION, at: AT }, setup, head: log.head, actions: log.actions, result: { dispute: { [B]: { seq: 4, why: 'illegal', at: NOON - 600_000 } } } },
     [`mod/disputes/${CASUAL}_${B}`]: { m: CASUAL, u: B, k: 'casual', why: 'illegal', seq: 4, at: NOON - 600_000 },
   });
 }
@@ -434,17 +435,16 @@ describe('a casual dispute', () => {
 
 describe('the players by name', () => {
   it("the replay's own words and the game's log name the players, never by their ids", async () => {
-    const { log, setup } = await game(CASUAL, 30);
+    const { log, setup } = await game(CASUAL, 60);
     // The last move that only the player to act may make, written by the other player instead.
-    let n = log.head.seq;
-    while (['concede', 'claimAbandon', 'claimTimeout'].includes(log.actions[actionKey(n)].t)) n -= 1;
-    const entry = log.actions[actionKey(n)];
-    const other = entry.by === A ? B : A;
+    const move = movesOf({ a: A, b: B }, log.actions).filter(({ t }) => !['concede', 'claimAbandon', 'claimTimeout'].includes(t)).at(-1)!;
+    const { n } = move;
+    const other = move.by === A ? B : A;
     const named = (uid: string) => (uid === A ? 'Alice' : 'Bob');
     server.put({
       [`matches/${CASUAL}`]: {
-        meta: { a: A, b: B, mode: 'casual', v: 2, at: AT }, setup, head: log.head,
-        actions: { ...log.actions, [actionKey(n)]: { ...entry, by: other } },
+        meta: { a: A, b: B, mode: 'casual', v: PROTOCOL_VERSION, at: AT }, setup, head: log.head,
+        actions: { ...log.actions, [actionKey(n)]: { ...log.actions[actionKey(n)], by: seatOf(A, other) } },
       },
     });
     const { ctx } = adminCtx();
@@ -453,7 +453,7 @@ describe('the players by name', () => {
     press('#btn-dz-find');
     await until('the verdict', () => $('#dz-verdict') !== null);
     expect(text('#dz-verdict-text')).toBe(`The replay fails at move ${n}: ${WHY_WORDS.toAct}. ${named(other)} wrote it.`);
-    expect(text('#dz-verdict .dz-detail')).toBe(`The replay's own words: ${entry.t} by ${named(other)}, but ${named(entry.by)} is to act`);
+    expect(text('#dz-verdict .dz-detail')).toBe(`The replay's own words: ${move.t} by ${named(other)}, but ${named(move.by)} is to act`);
 
     // What each move did, as the game wrote it, with the names in place of the ids.
     const said: string[] = [];

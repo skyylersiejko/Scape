@@ -24,12 +24,12 @@ export const SENTENCES: Readonly<Record<string, string>> = {
   'that card cannot be played now': "That card can't be played now.",
   'target the opponent or a being': 'Aim it at the other player or a being.',
   'there is no card on the stack to cancel': 'There is no card on the stack to cancel.',
-  'Wasp needs its alternate cost: discard a card or exhaust a third landscape':
-    'The Wasp needs a third landscape, or a card to discard.',
+  'Wasp needs its alternate cost: a card to discard, a third landscape to exhaust, or one to give up':
+    'The Wasp needs a third landscape, a card to discard, or a landscape to give up.',
+  'those are not three cards of your hand': 'Choose three cards of your hand.',
+  'that is no Cancel you can pay for': 'You need a Cancel in your hand, and the WP that it costs.',
 
   'you have no Ancient': 'You have no Ancient.',
-  'your Ancient is already used': 'Your Ancient has been used already.',
-  'Ancients are used in a main phase': 'An Ancient works only in a play phase.',
   'you need at least 1 WP for the fifth Field of Imagination': 'You need at least 1 WP for the fifth Field of Imagination.',
 
   'the stack is not empty': 'Not while cards are on the stack.',
@@ -53,9 +53,9 @@ export const SENTENCES: Readonly<Record<string, string>> = {
   'only your battlefield landscapes and beings, or spells in your hand, go to the ritual zone':
     'Into the ritual zone go landscapes and beings in play, and spells from your hand.',
   'that card fits no ritual here': 'That card fits no ritual with the cards in the ritual zone.',
-  'this ritual is only for your own turn': 'This ritual works only on your own turn.',
+  'in the other turn only two permanents of one name go there': 'A ritual works only on your own turn. On the other player\'s, only two cards of one name go there.',
   'you cannot pay for the spell of this ritual': "You don't have the WP for the spell of this ritual.",
-  'your ritual zone does not hold two landscapes': 'A card costs two landscapes in the ritual zone.',
+  'your ritual zone does not hold two cards of one name': 'A card costs two landscapes, or two beings of one name, in the ritual zone.',
 
   'Last Breath needs ten cards in your yard': 'Last Breath needs ten cards in your yard.',
 };
@@ -80,10 +80,7 @@ export function whyNotPlay(state: GameState, uid: Uid, card: CardInstance, oppon
   if (state.priorityPlayer !== uid) return notYet(opponent);
 
   const { cost, have } = priceOf(getPlayerState(state, uid), card);
-  if (def.type === 'spell') {
-    if (def.spellType === 'cancel' && state.stack.length === 0) return 'There is no card on the stack to cancel.';
-    return have < cost ? `${def.name} costs ${cost} WP, and you have ${Math.max(0, have)}.` : null;
-  }
+  if (def.type === 'spell') return have < cost ? `${def.name} costs ${cost} WP, and you have ${Math.max(0, have)}.` : null;
 
   if (state.currentTurn !== uid) return `On ${opponent}'s turn you can only cast spells.`;
   if (state.phase !== 'play1' && state.phase !== 'play2') return 'Landscapes and beings are played in a play phase.';

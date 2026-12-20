@@ -1,4 +1,4 @@
-// The game's log as a player reads it.
+// The game's log, and what pops up from it, as a player reads it.
 //
 // The log is part of the game's state and the same for both players, so the engine writes players
 // and cards into it by their ids: "<uid> drew 1 card(s).", "<uid> cast Spike → c68 — on stack.".
@@ -26,18 +26,17 @@ const RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [/^--- Turn (\d+): \uE001 ---$/, `Turn $1: ${THEM}'s turn`],
   // The engine writes about a player in the third person.
   [/\uE000 is at 0 WP/, `${ME} are at 0 WP`],
-  [/\uE000 (draw|take)s /, `${ME} $1 `],
+  [/(\uE000 has cast nothing .* and) draws /, '$1 draw '],
+  [/\uE000 has /, `${ME} have `],
+  [/\uE000 (draw|take|get|recycle)s /, `${ME} $1 `],
   [/\uE000 WINS!/, `${ME} win!`],
   [/\uE001 WINS!/, `${THEM} wins!`],
   [/\uE000 wins!/, `${ME} win!`],
   [/(\uE000 put the last card on the stack and) wins!/, '$1 win!'],
-  [/(\uE000 sacrificed) their Ancient/, '$1 your Ancient'],
   [/^\uE000 (Ritual Ignite deals \d+ damage) to target!$/, 'Your $1!'],
   [/^\uE001 (Ritual Ignite deals \d+ damage) to target!$/, `${THEM}'s $1!`],
   [/ used Ancient: /, ' used '],
   // "Opponent" is said from the side of the one who acted.
-  [/^(\uE000 .*) — opponent recycled a card\.$/, `$1: ${THEM} recycled a card.`],
-  [/^(\uE001 .*) — opponent recycled a card\.$/, '$1: you recycled a card.'],
   [/^(\uE000 .*) — exiled opponent's yard\.$/, `$1: ${THEM}'s yard is exiled.`],
   [/^(\uE001 .*) — exiled opponent's yard\.$/, '$1: your yard is exiled.'],
   [/ chose (\w+) unblocked damage\.$/, ' chose $1 damage.'],

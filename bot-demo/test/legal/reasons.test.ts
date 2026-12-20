@@ -79,20 +79,77 @@ const ROWS: Record<ResponseReason, Row[]> = {
       stop: ['spellAfterSacrifice'],
       but: [
         ['the zone is empty', { me: { zone: [] } }, []],
-        ['it is my tenth: taking it back would win, so that is a reason by itself', { me: { field: times(9, 'landscape') } }, ['spellAfterSacrifice', 'ritualFires']],
       ],
     },
   ],
 
   ability: [
     {
-      when: "an unused Ancient in a main phase, the opponent's too",
-      spec: { ...QUIET, me: { ancient: 'misty_isle' } },
+      when: 'a Misty Isle before damage that is about to be dealt',
+      spec: { ...ATTACKED, at: 'pre-damage', me: { ancient: 'misty_isle' } },
       stop: ['ability'],
       but: [
-        ['it is used', { me: { ancient: 'misty_isle*' } }, []],
-        ['in combat', { at: 'pre-damage' }, []],
-        ['in the end step', { at: 'end' }, []],
+        ['nobody attacks: it can wait', { attackers: [] }, []],
+        ['over a card that does me nothing', { ...QUIET, at: 'play1', attackers: [] }, []],
+        ['over an Ignite', { stack: [['opp', 'ignite']], at: 'play1', attackers: [] }, ['ability']],
+        ['a Field of Imagination is as good afterwards', { me: { ancient: 'field_of_imagination', hand: ['insect'] } }, []],
+        ['so is a Cavern of the See', { me: { ancient: 'cavern_of_the_see' }, opp: { hand: ['insect'] } }, []],
+      ],
+    },
+    {
+      when: 'a Smoldering Volcano at an attacker before its damage',
+      spec: { at: 'pre-damage', me: { ancient: 'smoldering_volcano' }, opp: { field: ['pondus'] }, attackers: ['pondus'] },
+      stop: ['ability'],
+      but: [
+        ['it does not attack', { attackers: [] }, []],
+        ['it would live', { opp: { field: ['cephalodon'] }, attackers: ['cephalodon'] }, []],
+        ['it would win now', { opp: { wp: 3, field: ['cephalodon'] }, attackers: ['cephalodon'] }, ['ability']],
+      ],
+    },
+    {
+      when: 'a Nest of Swarm whose Insects could block',
+      spec: { ...ATTACKED, at: 'blocks', me: { ancient: 'nest_of_swarm' } },
+      stop: ['ability'],
+      but: [
+        ['the attacker flies', { opp: { field: ['wasp'] }, attackers: ['wasp'] }, []],
+        ['the blocks are over', { at: 'pre-damage' }, []],
+      ],
+    },
+    {
+      when: 'a Cancel in the hand, for a new Ancient: a Misty Isle before damage',
+      spec: { ...ATTACKED, at: 'pre-damage', me: { hand: ['cancel'] } },
+      stop: ['ability'],
+      but: [
+        ['nobody attacks', { attackers: [] }, []],
+        ['another card', { me: { hand: ['grow'], wp: 2 } }, ['danger']],
+        ['it would take my last WP', { me: { wp: 3 } }, ['danger']],
+        ['with a landscape to give up first I live', { me: { wp: 3, field: ['landscape'] } }, ['ability', 'danger']],
+      ],
+    },
+    {
+      when: 'a Cancel in the hand, for a Smoldering Volcano that wins at once',
+      spec: { at: 'pre-damage', me: { hand: ['cancel'] }, opp: { wp: 3 } },
+      stop: ['ability'],
+      but: [
+        ['the opponent has one WP more', { opp: { wp: 4 } }, []],
+        ['another card', { me: { hand: ['grow'], wp: 2 } }, []],
+        ['it would take my last WP', { me: { wp: 3 } }, []],
+      ],
+    },
+    {
+      when: 'a Cancel in the hand, for the fifth Field of Imagination',
+      spec: { at: 'pre-damage', me: { hand: ['cancel'] }, over: { p1FieldOfImaginationSacCount: 4, p2FieldOfImaginationSacCount: 4 } },
+      stop: ['ability'],
+      but: [['for the fourth', { over: { p1FieldOfImaginationSacCount: 3, p2FieldOfImaginationSacCount: 3 } }, []]],
+    },
+    {
+      when: 'a Grow in the yard that could be studied for a being alone, and brings my tenth landscape',
+      spec: { at: 'pre-damage', me: { yard: ['grow'], field: [...times(9, 'landscape'), 'pondus'], deck: ['landscape'] } },
+      stop: ['ability'],
+      but: [
+        ['my ninth', { me: { field: [...times(8, 'landscape'), 'pondus'] } }, []],
+        ['it costs landscapes', { me: { field: times(9, 'landscape') } }, []],
+        ['no landscape is left in the deck', { me: { deck: ['merfolk'] } }, []],
       ],
     },
     {
@@ -140,11 +197,12 @@ const ROWS: Record<ResponseReason, Row[]> = {
       ],
     },
     {
-      when: 'a Wasp in the ritual zone and one to add on my turn: Flock Control',
-      spec: { ...MY_TURN, me: { zone: ['wasp'], field: ['wasp'] } },
+      when: 'a Wasp in the ritual zone and one to add on my turn, with a being to take: Flock Control',
+      spec: { ...MY_TURN, me: { zone: ['wasp'], field: ['wasp'] }, opp: { field: ['insect'] } },
       stop: ['ritualFires'],
       but: [
         ['a Merfolk to add', { me: { field: ['merfolk'] } }, []],
+        ['the opponent has no being', { opp: { field: ['landscape'] } }, []],
         ["on the opponent's turn", { turn: 'opp' }, []],
       ],
     },
@@ -189,30 +247,6 @@ const ROWS: Record<ResponseReason, Row[]> = {
     },
   ],
 
-  combatSave: [
-    {
-      when: 'my Wasp attacks, and could hide in the ritual zone before the damage',
-      spec: { turn: 'me', at: 'pre-damage', me: { field: ['wasp'] }, opp: { field: ['pondus'] }, attackers: ['wasp'] },
-      stop: ['combatSave', 'danger'],
-      but: [
-        ['it stays home', { attackers: [] }, []],
-        ['a Merfolk attacks: it fits no ritual', { me: { field: ['merfolk'] }, attackers: ['merfolk'] }, []],
-      ],
-    },
-    {
-      when: 'my Insect attacks, and could hide behind two landscapes',
-      spec: { turn: 'me', at: 'pre-damage', me: { field: ['insect', 'landscape', 'landscape'] }, opp: { field: ['pondus'] }, attackers: ['insect'], blocks: [['pondus', 'insect']] },
-      stop: ['combatSave', 'danger'],
-      but: [['one landscape', { me: { field: ['insect', 'landscape'] } }, []]],
-    },
-    {
-      when: 'my Wasp attacks, and a landscape has to leave the ritual zone for it first',
-      spec: { turn: 'me', at: 'pre-damage', me: { field: ['wasp'], zone: ['landscape'] }, opp: { field: ['pondus'] }, attackers: ['wasp'] },
-      stop: ['combatSave', 'danger'],
-      but: [['it stays home', { attackers: [] }, []]],
-    },
-  ],
-
   danger: [
     {
       when: 'a lethal Ignite, and a landscape that would save me',
@@ -245,14 +279,14 @@ const ROWS: Record<ResponseReason, Row[]> = {
       but: [['one WP more', { me: { wp: 13 } }, []]],
     },
     {
-      when: 'a Spike at my Wasp on my turn, which could hide in the ritual zone',
-      spec: { turn: 'me', me: { field: ['wasp'] }, stack: [['opp', 'spike', 'wasp']] },
+      when: 'a Spike at one of my two Merfolk, which I could give up for a card together',
+      spec: { me: { field: ['merfolk', 'merfolk'] }, stack: [['opp', 'spike', 'merfolk']] },
       stop: ['danger'],
       but: [
-        ["on the opponent's turn it can't", { turn: 'opp' }, []],
-        ['at my Merfolk, which fits no ritual', { me: { field: ['merfolk'] }, stack: [['opp', 'spike', 'merfolk']] }, []],
-        ['the Wasp hides there already', { me: { field: [], zone: ['wasp'] } }, []],
-        ['a Cancel of mine is on top of it', { stack: [['opp', 'spike', 'wasp'], ['me', 'cancel']] }, []],
+        ['one Merfolk', { me: { field: ['merfolk'] } }, []],
+        ['one of them and an Insect', { me: { field: ['merfolk', 'insect'] } }, []],
+        ['one is in the ritual zone already', { me: { field: ['merfolk'], zone: ['merfolk'] } }, ['danger']],
+        ['a Cancel of mine is on top of it', { stack: [['opp', 'spike', 'merfolk'], ['me', 'cancel']] }, []],
       ],
     },
     {
@@ -266,7 +300,8 @@ const ROWS: Record<ResponseReason, Row[]> = {
       spec: { turn: 'me', me: { field: ['landscape'], yard: times(4, 'insect') }, opp: { yard: ['insect'] }, stack: [['opp', 'ignite'], ['me', 'cancel']] },
       stop: ['danger'],
       but: [
-        ['an Ancient will do as well', { me: { field: [], ancient: 'misty_isle*' } }, ['danger']],
+        ['three cards of my hand for a new one will do as well', { me: { field: [], hand: times(3, 'insect') } }, ['danger']],
+        ['it takes them and the landscape', { me: { hand: times(3, 'insect'), yard: ['insect'] } }, ['danger']],
         ['two cards more are missing', { me: { yard: times(3, 'insect') } }, []],
         ['the opponent has none to exile', { opp: { yard: [] } }, []],
       ],
@@ -287,12 +322,14 @@ const ROWS: Record<ResponseReason, Row[]> = {
       stop: ['danger'],
       but: [
         ['one WP more', { me: { wp: 4 } }, []],
-        ['it is used', { opp: { ancient: 'smoldering_volcano*' } }, []],
+        ['it is used', { opp: { ancient: undefined } }, []],
         ['it is another Ancient', { opp: { ancient: 'misty_isle' } }, []],
+        ['another one, but a new one to choose', { opp: { ancient: 'misty_isle', needsNewAncient: true } }, ['danger']],
+        ['none, but a card that could be a Cancel for a new one', { opp: { ancient: undefined, hand: ['insect'] } }, ['danger']],
+        ['that card, and too little WP for a Cancel', { opp: { ancient: undefined, hand: ['insect'], wp: 3 } }, []],
         ['nothing to give up', { me: { field: [] } }, []],
         ['on my own turn, with my card on the stack', MY_TURN, ['danger']],
-        ['in the draw step: no window of mine comes before the main phase', { at: 'draw' }, ['danger']],
-        ['in the end step: my turn comes first', { at: 'end' }, []],
+        ['in the end step too: it needs only priority', { at: 'end' }, ['danger']],
       ],
     },
     {
@@ -302,7 +339,6 @@ const ROWS: Record<ResponseReason, Row[]> = {
       but: [
         ['one WP more', { me: { wp: 4 } }, []],
         ['the last card for it is missing', { opp: { field: [] } }, []],
-
         ['on my own turn', MY_TURN, []],
       ],
     },
@@ -374,6 +410,7 @@ describe.each(SEATS)('responseReasons for %s', (_, me) => {
     ['early', { turn: 'me', at: 'draw' }],
     ['damageChoice', { turn: 'me', at: 'pre-damage', me: { field: ['pondus'] }, attackers: ['pondus'], over: { pendingDamageChoice: true } }],
     ['discard', { ...QUIET, discard: 'me', me: { hand: ['insect'] } }],
+    ['recycle', { ...QUIET, recycle: 'me', opp: { hand: ['insect'] } }],
     ['pregame', { over: { started: false } }],
   ])('every other wait is a decision: %s', (kind, spec) => {
     const s = position(spec, me);

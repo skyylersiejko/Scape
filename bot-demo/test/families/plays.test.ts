@@ -5,15 +5,15 @@ import {
   act, card, expectIllegal, game, ids, lands, ok, player, viaReducer,
 } from './fixtures';
 
-const land = () => card('p1-h-land', 'landscape', P1);
-const merfolk = () => card('p1-h-merfolk', 'merfolk', P1);
-const ignite = () => card('p1-h-ignite', 'ignite', P1);
-const spike = () => card('p1-h-spike', 'spike', P1);
-const grow = () => card('p1-h-grow', 'grow', P1);
-const wasp = () => card('p1-h-wasp', 'wasp', P1);
-const insect = () => card('p1-h-insect', 'insect', P1);
-const oppMerfolk = () => card('p2-merfolk', 'merfolk', P2);
-const ownMerfolk = () => card('p1-merfolk', 'merfolk', P1);
+const land = () => card('p1-h-land', 'landscape');
+const merfolk = () => card('p1-h-merfolk', 'merfolk');
+const ignite = () => card('p1-h-ignite', 'ignite');
+const spike = () => card('p1-h-spike', 'spike');
+const grow = () => card('p1-h-grow', 'grow');
+const wasp = () => card('p1-h-wasp', 'wasp');
+const insect = () => card('p1-h-insect', 'insect');
+const oppMerfolk = () => card('p2-merfolk', 'merfolk');
+const ownMerfolk = () => card('p1-merfolk', 'merfolk');
 
 describe('playCard', () => {
   it.each(MODES)('%s: plays a landscape on your own turn in a main phase', (_m, ctx) => {
@@ -50,7 +50,7 @@ describe('playCard', () => {
   });
 
   it.each(MODES)("%s: rejects a card from the opponent's hand", (_m, ctx) => {
-    const s = game({ p2: { hand: [card('p2-h-land', 'landscape', P2)] } });
+    const s = game({ p2: { hand: [card('p2-h-land', 'landscape')] } });
     expectIllegal(act(s, P1, { t: 'playCard', cardId: 'p2-h-land' }, ctx), /not in your hand/);
   });
 
@@ -78,7 +78,7 @@ describe('playCard', () => {
 describe('playCard targets', () => {
   const targetGame = () => game({
     p1: { hand: [ignite(), spike(), grow(), land()], battlefield: [ownMerfolk()] },
-    p2: { battlefield: [oppMerfolk(), card('p2-land', 'landscape', P2)] },
+    p2: { battlefield: [oppMerfolk(), card('p2-land', 'landscape')] },
   });
 
   it.each(MODES.flatMap(([m, ctx]) => ['opponent', P2, 'p2-merfolk', 'p1-merfolk'].map(t => [m, t, ctx] as const)))(
@@ -119,7 +119,7 @@ describe('playCard targets', () => {
 describe('playCard: Wasp payment', () => {
   const waspGame = (landCount: number, patch = {}) => game({
     p1: { hand: [wasp(), insect()], battlefield: lands(P1, landCount) },
-    p2: { hand: [card('p2-h-land', 'landscape', P2)] },
+    p2: { hand: [card('p2-h-land', 'landscape')] },
     patch,
   });
   const exhausted = (s: ReturnType<typeof game>) => player(s, P1).battlefield.filter(c => c.exhausted).length;
@@ -178,20 +178,20 @@ describe('playCard in a final-blow window', () => {
     p1: {
       willPower: 3,
       hand: [
-        card('c101', 'ignite', P1), card('c102', 'spike', P1), card('c103', 'cancel', P1),
-        card('c104', 'insect', P1), card('c105', 'landscape', P1),
+        card('c101', 'ignite'), card('c102', 'spike'), card('c103', 'cancel'),
+        card('c104', 'insect'), card('c105', 'landscape'),
       ],
-      battlefield: [...lands(P1, 2), card('c120', 'merfolk', P1)],
-      ...(stacked ? { limbo: [card('c110', 'ignite', P1)] } : {}),
+      battlefield: [...lands(P1, 2), card('c120', 'merfolk')],
+      ...(stacked ? { limbo: [card('c110', 'ignite')] } : {}),
     },
     p2: {
       willPower: 2,
-      hand: [card('c201', 'ignite', P2), card('c202', 'cancel', P2), card('c203', 'landscape', P2)],
-      battlefield: [...lands(P2, 2), card('c220', 'merfolk', P2)],
+      hand: [card('c201', 'ignite'), card('c202', 'cancel'), card('c203', 'landscape')],
+      battlefield: [...lands(P2, 2), card('c220', 'merfolk')],
     },
     patch: {
       finalBlow: { uid: P1, both: false },
-      ...(stacked ? { stack: [{ id: 'c900', cardInstanceId: 'c110', cardDefId: 'ignite', playerId: P1, target: 'opponent' }] } : {}),
+      ...(stacked ? { stack: [{ id: 'c900', cardInstanceId: 'c110', cardDefId: 'ignite', playerId: P1, paid: 0, target: 'opponent' }] } : {}),
     },
   });
   const ONLY_A_BLOW = { illegal: 'you are below 1 WP: only a final blow' };

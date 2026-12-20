@@ -15,7 +15,7 @@ import { clickVisible } from '../lib/input.ts';
 const HOSTILE = '<img src=x onerror=alert(1)>';
 
 interface SeamWindow {
-  __seam: { log(): Array<[string, string]>; turn(): string; early(): Promise<void>; hand(uid: string): string[] };
+  __seam: { log(): Array<[string, string]>; turn(): string; hand(uid: string): string[] };
 }
 
 describe('online mode in Chrome', () => {
@@ -27,7 +27,7 @@ describe('online mode in Chrome', () => {
     await browser?.close();
   });
 
-  it('two seats over one log: picks, the turn player\'s early timeouts, a landscape, both boards in step', async () => {
+  it('two seats over one log: picks, a landscape, both boards in step', async () => {
     const url = inject('e2eBaseURL');
     const ctx = await newE2EContext(browser, { determinism: { seed: 'seam-online' } });
     const { page, console: capture } = await ctx.newPage('seam-online');
@@ -44,7 +44,7 @@ describe('online mode in Chrome', () => {
         import * as engine from '${base}src/game/engine.ts';
         document.body.innerHTML = '';
         const pair = new fakes.LoopbackPair(
-          engine.createInitialGameState('match1', 'alice', 'bob', 100, 100, { seed: fakes.SEED, now: Date.now() }),
+          engine.createInitialGameState('match1', 'alice', 'bob', { seed: fakes.SEED, now: Date.now() }),
         );
         const names = { alice: ${JSON.stringify(HOSTILE)}, bob: 'Alice' };
         for (const uid of ['alice', 'bob']) {
@@ -62,10 +62,6 @@ describe('online mode in Chrome', () => {
         window.__seam = {
           log: () => pair.log.map((m) => [m.by, m.action.t]),
           turn: () => pair.state.currentTurn,
-          // The turn player's timeouts of the replenish and the draw step: claimed on the controller's side.
-          early: async () => {
-            for (let i = 0; i < 2; i++) await pair.controllers[pair.state.currentTurn].act({ t: 'claimTimeout' });
-          },
           hand: (uid) => engine.getPlayerState(pair.state, uid).hand.map((c) => c.id),
         };
       ` });
@@ -89,10 +85,7 @@ describe('online mode in Chrome', () => {
       expect(await seat(turn, '.center-turn-label.turn-yours').count()).toBe(1);
       expect(await seat(idle, '.center-turn-label.turn-bot').count()).toBe(1);
 
-      await page.evaluate(() => (window as unknown as SeamWindow).__seam.early());
-      expect(await log()).toEqual([
-        ['alice', 'selectAncient'], ['bob', 'selectAncient'], [turn, 'claimTimeout'], [turn, 'claimTimeout'],
-      ]);
+      expect(await log()).toEqual([['alice', 'selectAncient'], ['bob', 'selectAncient']]);
       // The turn popup (it closes itself after 3 s) must not cover the hand.
       await ctx.advance(3_500);
 

@@ -39,11 +39,12 @@ describe.each([['local', local()], ['online', online()]] as const)('stack war (%
     expect(s.stack).toHaveLength(2);
     const { state, events } = eventsOf(s, P2, { t: 'passPriority' }, ctx);
     expect(state.stack).toEqual([]);
-    expect([wp(state, P1), wp(state, P2)]).toEqual([22, 22]);
+    expect([wp(state, P1), wp(state, P2)]).toEqual([21, 21]); // the price, 2 and 1 more for the other Ignite
     expect(state.priorityPlayer).toBe(P1);
     expect(state.stackPassPriority).toBeUndefined();
     expect(state.seq).toBe(4);
-    expect(events).toEqual([{ k: 'log', lines: ['Ignite resolved.', 'Ignite resolved.'] }]);
+    const each = ['Ignite deals 3: 1 more for the other on the stack.', 'Ignite resolved.'];
+    expect(events).toEqual([{ k: 'log', lines: [...each, ...each] }]);
   });
 
   it('a fifth card makes a STACK WAR: its player draws and a popup event is raised', () => {
@@ -54,7 +55,7 @@ describe.each([['local', local()], ['online', online()]] as const)('stack war (%
     const { state, events } = eventsOf(s, P1, { t: 'passPriority' }, ctx);
     const war = `⚔ STACK WAR: ${P1} draws a card for playing the last card!`;
     expect(state.stack).toEqual([]);
-    expect([wp(state, P1), wp(state, P2)]).toEqual([18, 17]);
+    expect([wp(state, P1), wp(state, P2)]).toEqual([25 - 3 - 2 * 6, 25 - 2 - 3 * 6]); // an Ignite among five deals 2 and 4 more
     expect(getPlayerState(state, P1).hand.map(c => c.id)).toContain(cid(P1, 'd1'));
     expect(events).toContainEqual({ k: 'popup', message: war });
     expect(events.find(e => e.k === 'log')).toMatchObject({ k: 'log', lines: expect.arrayContaining([war]) });
@@ -199,7 +200,7 @@ describe('blocks and timeouts', () => {
 
     it('one of two: the other can still be blocked, the dead one cannot', () => {
       let s = combatState(T, 'attackers');
-      s = patchPlayer(s, T, { battlefield: [...getPlayerState(s, T).battlefield, card(cid(T, 'ins'), 'insect', T)] });
+      s = patchPlayer(s, T, { battlefield: [...getPlayerState(s, T).battlefield, card(cid(T, 'ins'), 'insect')] });
       s = step(s, T, { t: 'declareAttackers', cardIds: [cid(T, 'mer'), cid(T, 'ins')], on: true }, ctx());
       s = afterIgnite(step(s, T, { t: 'advancePhase' }, ctx()));
       expect([s.combatStep, s.priorityPlayer]).toEqual(['blocks', N]);
@@ -222,7 +223,7 @@ describe('the damage choice', () => {
     const ps = getPlayerState(s, T);
     return timed({
       ...patchPlayer(s, T, {
-        battlefield: [...ps.battlefield, card(cid(T, 'pon'), 'pondus', T)],
+        battlefield: [...ps.battlefield, card(cid(T, 'pon'), 'pondus')],
         attackers: [cid(T, 'mer'), cid(T, 'pon')],
       }),
       pendingDamageChoice: true,
@@ -300,14 +301,12 @@ describe('AFK', () => {
     expect([s.winner, s.timeouts]).toEqual([undefined, { [P1]: 3 }]);
   });
 
-  it('the replenish and draw auto-advance is neutral: claims neither count nor reset', () => {
-    const s = timed(turnState(P1, P1, { phase: 'replenish', timeouts: { [P1]: 2 } }));
-    expect(s.deadline).toEqual({ actors: [P1], kind: 'early', at: T0 + 10_000 });
-    expect(rejected(run(applyAction, s, P2, { t: 'claimTimeout' }, online(T0 + 9_999)))).toMatch(/not passed/);
-    const byOpponent = step(s, P2, { t: 'claimTimeout' }, online(T0 + 10_000));
-    expect([byOpponent.phase, byOpponent.timeouts]).toEqual(['draw', { [P1]: 2 }]);
-    const byOwnClient = step(s, P1, { t: 'claimTimeout' }, online(T0 + 1_000));
-    expect([byOwnClient.phase, byOwnClient.timeouts]).toEqual(['draw', { [P1]: 2 }]);
+  it('against Willow the screen goes on from replenish and from draw by a claim: it neither counts nor resets', () => {
+    let s = timed(turnState(P1, P1, { phase: 'replenish', timeouts: { [P1]: 2 } }));
+    for (const phase of ['draw', 'play1']) {
+      s = step(s, P1, { t: 'claimTimeout' }, local(T0 + 1_000));
+      expect([s.phase, s.timeouts]).toEqual([phase, { [P1]: 2 }]);
+    }
   });
 });
 
@@ -319,7 +318,7 @@ describe('pregame', () => {
     expect(s.deadline).toEqual({ actors: [P2], kind: 'pregame', at: T0 + 60_000 });
     s = step(s, P2, { t: 'selectAncient', defId: 'smoldering_volcano' }, online(T0 + 10));
     expect([s.seq, s.started]).toEqual([2, true]);
-    expect(s.deadline).toEqual({ actors: [P1], kind: 'early', at: T0 + 10 + 10_000 });
+    expect(s.deadline).toEqual({ actors: [P1], kind: 'main', at: T0 + 10 + 30_000 });
   });
 
   it('with no pick by the deadline, the other player aborts the match with no contest', () => {
@@ -401,11 +400,17 @@ describe('a respond window', () => {
 });
 
 describe('endTurn', () => {
-  it('jumps to the end step and hands the turn over', () => {
+  it('jumps to the end step and hands the turn over: online up to the first play phase', () => {
     const { state, events } = eventsOf(turnState(P1), P1, { t: 'endTurn' }, online(T0));
-    expect([state.currentTurn, state.phase, state.priorityPlayer, state.turnNumber]).toEqual([P2, 'replenish', P2, 4]);
+    expect([state.currentTurn, state.phase, state.priorityPlayer, state.turnNumber]).toEqual([P2, 'play1', P2, 4]);
+    expect(events).toEqual([{ k: 'log', lines: [`--- Turn 4: ${P2} ---`, `${P2} drew 1 card(s).`, `${P1} drew 1 card(s).`] }]);
+    expect(state.deadline).toEqual({ actors: [P2], kind: 'main', at: T0 + 30_000 });
+  });
+
+  it('against Willow the new turn begins with replenish, which the screen shows', () => {
+    const { state, events } = eventsOf(turnState(P1), P1, { t: 'endTurn' }, local(T0));
+    expect([state.currentTurn, state.phase, state.priorityPlayer]).toEqual([P2, 'replenish', P2]);
     expect(events).toEqual([{ k: 'log', lines: [`--- Turn 4: ${P2} ---`] }]);
-    expect(state.deadline).toEqual({ actors: [P2], kind: 'early', at: T0 + 10_000 });
   });
 
   it.each([['online', online], ['against Willow', local]] as const)('never with a live stack, nor during combat, %s', (_, ctx) => {

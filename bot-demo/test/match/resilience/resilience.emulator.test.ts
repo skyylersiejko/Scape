@@ -15,10 +15,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { GameState } from '../../../src/types';
-import { EARLY_AUTO_MS, getPending } from '../../../src/game/pending';
-import {
-  TEST_LIMITS as L, actionEntries, matchOutcome, type ActionEntry, type Limits, type MatchNode,
-} from '../../../src/net/contract';
+import { TEST_LIMITS as L, matchOutcome, type Limits, type MatchNode } from '../../../src/net/contract';
 import { DEADLINE_MARGIN_MS, type OnlineMatchSession } from '../../../src/match/online/session';
 import { stateDigest, toActOf } from '../../../src/match/online/moves';
 import {
@@ -26,6 +23,7 @@ import {
 } from '../../../src/match/online/resilience';
 
 import { OnlineMatchController, type OnlineMatchControllerOptions } from '../../../src/match/online/OnlineMatchController';
+import { movesOf } from '../../lib/log';
 import { FakeVisibility } from './fixtures';
 import {
   DB_HOST, createPlayer, emulatorConfig, loadRules, pair, readMatch, rest, sessionFor, until, type Player,
@@ -36,7 +34,7 @@ const SLACK_MS = 900;
 /**
  * A turn window (CONTRACT.md §6.8) that cannot end inside a test about the turn time: an
  * idle player's whole turn takes about as long as TEST_LIMITS' window. Only under test
- * limits: in production it is 92 s of 165. The window itself is in window.emulator.test.ts.
+ * limits: in production it is 90 s of 165. The window itself is in window.emulator.test.ts.
  */
 const LONG_WINDOW = { windowMs: 60_000, windowShownMs: 60_000 - L.turnGraceMs } as const;
 
@@ -94,9 +92,7 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
   }
 
   /** The log as the owner reads it, in seq order. */
-  function log(m: MatchNode): ActionEntry[] {
-    return actionEntries(m.actions).map(([, e]) => e as ActionEntry);
-  }
+  const log = (m: MatchNode) => movesOf(m.meta, m.actions);
 
   /** Every state notified per seq (the opponent's view of the claims). */
   function record(s: OnlineMatchSession): Array<{ seq: number; state: GameState; kinds: string[] }> {
@@ -134,7 +130,7 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
     await bob?.close();
   });
 
-  it("the waiting player's claimTimeout: refused before turnMs, accepted after; three counted timeouts end the game (afk), final", async () => {
+  it("the waiting player's claimTimeout: refused before turnMs, accepted after; three timeouts end the game (afk), final", async () => {
     // This test is about turnMs. P sits idle through a whole turn here, so the turn
     // window (ws, CONTRACT.md §4.7) must not end first: it would let W's claims in early.
     limits = { ...L, ...LONG_WINDOW };
@@ -148,14 +144,14 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
       W.skew = 2_000;
       const attempts: ClaimAttempt[] = [];
       const r = attach(sW, W, { abandon: false, onAttempt: (a) => attempts.push(a) });
-      expect(r.view().turn).toMatchObject({ seq: 0, pending: P.uid, kind: 'early', mine: false, autoClaim: 'waiting' });
+      expect(r.view().turn).toMatchObject({ seq: 0, pending: P.uid, kind: 'main', mine: false, autoClaim: 'waiting' });
 
       await until('the afk claim, final on both sides', () => [sP.outcome.kind, sW.outcome.kind], (k) => k.every((x) => x === 'final'), 40_000);
-      await until('P applied every claim', () => seen.length, (n) => n === 5);
+      await until('P applied every claim', () => seen.length, (n) => n === 3);
       const m = await readMatch(mid);
       const entries = log(m);
-      // replenish, draw (early: no AFK), play1, play2, end (each counts): the third counted one ends it.
-      expect(entries.map((e) => [e.t, e.by])).toEqual(Array.from({ length: 5 }, () => ['claimTimeout', W.uid]));
+      // play1, play2 and the end step, a strike each: the third one ends it.
+      expect(entries.map((e) => [e.t, e.by])).toEqual(Array.from({ length: 3 }, () => ['claimTimeout', W.uid]));
       let headAt = startAt;
       for (const e of entries) {
         expect(e.at - headAt).toBeGreaterThanOrEqual(L.turnMs);
@@ -164,16 +160,16 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
       }
       const refused = attempts.filter((a) => !a.result.ok && a.result.code === 'refused');
       const accepted = attempts.filter((a) => a.result.ok);
-      expect(accepted.map((a) => a.ifSeq)).toEqual([0, 1, 2, 3, 4]);
-      expect(refused.length).toBeGreaterThanOrEqual(5);
+      expect(accepted.map((a) => a.ifSeq)).toEqual([0, 1, 2]);
+      expect(refused.length).toBeGreaterThanOrEqual(3);
       // Never stale or illegal: each head was claimed once it was due, never twice.
       expect(attempts.every((a) => a.result.ok || (!a.result.ok && a.result.code === 'refused'))).toBe(true);
 
-      // The claim names the other player, rides on seq 5, and P (connected) confirms it.
-      expect(m.result!.claim).toMatchObject({ w: W.uid, why: 'afk', by: W.uid, seq: 5, h: m.head!.h });
+      // The claim names the other player, rides on seq 3, and P (connected) confirms it.
+      expect(m.result!.claim).toMatchObject({ w: W.uid, why: 'afk', by: W.uid, seq: 3, h: m.head!.h });
       expect(m.head!.toAct).toBe('');
-      expect(seen.map((x) => x.kinds)).toEqual([['early'], ['early'], ['main'], ['main'], ['main']]);
-      expect(seen.map((x) => x.state.timeouts?.[P.uid] ?? 0)).toEqual([0, 0, 1, 2, 3]);
+      expect(seen.map((x) => x.kinds)).toEqual([['main'], ['main'], ['main']]);
+      expect(seen.map((x) => x.state.timeouts?.[P.uid] ?? 0)).toEqual([1, 2, 3]);
       expect(sP.state()!).toMatchObject({ winner: W.uid, endReason: 'afk' });
       expect(m.result!.ok?.[P.uid]).toBeTypeOf('number');
       expect(r.view().turn.seq).toBeNull();
@@ -183,7 +179,7 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
     }
   }, 90_000);
 
-  it("the pending player's own claims: the early auto-advance after 1 s, the default at turnShownMs; its third counted timeout loses (afk)", async () => {
+  it("the pending player's own claims: the default at turnShownMs; its third timeout loses (afk)", async () => {
     limits = { ...L, ...LONG_WINDOW };
     await loadRules(limits);
     try {
@@ -199,30 +195,25 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
       const attemptsW = attempts.get(W.uid)!;
 
       await until('the afk claim, final on both sides', () => [sP.outcome.kind, sW.outcome.kind], (k) => k.every((x) => x === 'final'), 30_000);
-      await until('W applied every claim', () => seen.length, (n) => n === 5);
+      await until('W applied every claim', () => seen.length, (n) => n === 3);
       const m = await readMatch(mid);
       const entries = log(m);
-      expect(entries.map((e) => [e.t, e.by])).toEqual(Array.from({ length: 5 }, () => ['claimTimeout', P.uid]));
-      const gaps: number[] = [];
+      expect(entries.map((e) => [e.t, e.by])).toEqual(Array.from({ length: 3 }, () => ['claimTimeout', P.uid]));
       let headAt = startAt;
       for (const e of entries) {
-        gaps.push(e.at - headAt);
+        // The server stamps the claim when it arrives; this client's clock estimate may differ by a few ms.
+        expect(e.at - headAt).toBeGreaterThanOrEqual(L.turnShownMs - 100);
+        expect(e.at - headAt).toBeLessThan(L.turnShownMs + SLACK_MS);
         headAt = e.at;
       }
-      const due = [EARLY_AUTO_MS, EARLY_AUTO_MS, L.turnShownMs, L.turnShownMs, L.turnShownMs];
-      gaps.forEach((g, i) => {
-        // The server stamps the claim when it arrives; this client's clock estimate may differ by a few ms.
-        expect(g).toBeGreaterThanOrEqual(due[i] - 100);
-        expect(g).toBeLessThan(due[i] + SLACK_MS);
-      });
-      // The defaults: advancePhase through replenish, draw, play1, play2 and end; AFK only for the main steps.
-      // The last default ends P's turn (end -> the opponent's replenish) before the forfeit.
-      expect(seen.map((x) => x.state.phase)).toEqual(['draw', 'play1', 'play2', 'end', 'replenish']);
-      expect(seen.map((x) => x.kinds)).toEqual([['early'], ['early'], ['main'], ['main'], ['main']]);
-      expect(seen.map((x) => x.state.timeouts?.[P.uid] ?? 0)).toEqual([0, 0, 1, 2, 3]);
+      // The defaults: advancePhase through play1, play2 and the end step. The last one ends P's
+      // turn, up to the opponent's play1, before the forfeit.
+      expect(seen.map((x) => [x.state.phase, x.state.currentTurn])).toEqual([['play2', P.uid], ['end', P.uid], ['play1', W.uid]]);
+      expect(seen.map((x) => x.kinds)).toEqual([['main'], ['main'], ['main']]);
+      expect(seen.map((x) => x.state.timeouts?.[P.uid] ?? 0)).toEqual([1, 2, 3]);
       // The idle player's own client wrote the afk claim, naming the other player; W confirms it.
-      expect(m.result!.claim).toMatchObject({ w: W.uid, why: 'afk', by: P.uid, seq: 5 });
-      expect(attemptsP.map((a) => [a.action, a.ifSeq, a.result.ok])).toEqual([0, 1, 2, 3, 4].map((n) => ['claimTimeout', n, true]));
+      expect(m.result!.claim).toMatchObject({ w: W.uid, why: 'afk', by: P.uid, seq: 3 });
+      expect(attemptsP.map((a) => [a.action, a.ifSeq, a.result.ok])).toEqual([0, 1, 2].map((n) => ['claimTimeout', n, true]));
       expect(attemptsW).toEqual([]);
       expect(m.result!.ok?.[W.uid]).toBeTypeOf('number');
     } finally {
@@ -327,12 +318,12 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
 
   it('the queued-claim race against the real guard: a claim armed for seq N, queued behind the player’s own move N+1, writes nothing', async () => {
     const { mid, P, sP } = await startMatch();
-    // P's clock is far behind: its early auto-advance is not due yet.
+    // P's clock is far behind: its own claim is not due yet.
     P.skew = -60_000;
     const attempts: ClaimAttempt[] = [];
     const vis = new FakeVisibility();
     const r = attach(sP, P, { abandon: false, visibility: vis, onAttempt: (a) => attempts.push(a) });
-    expect(r.view().turn).toMatchObject({ seq: 0, kind: 'early', mine: true, autoClaim: 'early' });
+    expect(r.view().turn).toMatchObject({ seq: 0, kind: 'main', mine: true, autoClaim: 'own' });
 
     // One synchronous block: the player's own move is submitted first; then the
     // deadline passes on P's clock and the watcher looks again (the page became
@@ -346,18 +337,18 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
     expect(await move).toMatchObject({ ok: true, seq: 1 });
     await until('the claim settled', () => attempts.length, (n) => n === 1);
     expect(attempts[0]).toMatchObject({ action: 'claimTimeout', ifSeq: 0, attempt: 1, result: { ok: false, code: 'stale' } });
-    // Nothing was written for it: seq 1 is the move, and the draw step was not skipped.
+    // Nothing was written for it: seq 1 is the move, and play2 was not skipped.
     await sleep(300);
     const m = await readMatch(mid);
     expect(log(m).map((e) => [e.n, e.t, e.by])).toEqual([[1, 'advancePhase', P.uid]]);
-    expect(sP.state()!.phase).toBe('draw');
-    // Re-armed for seq 1 (still P's early step), from its own head.
-    expect(r.view().turn).toMatchObject({ seq: 1, kind: 'early', mine: true, autoClaimAt: m.head!.at + EARLY_AUTO_MS });
+    expect(sP.state()!.phase).toBe('play2');
+    // Re-armed for seq 1 (still P's turn), from its own head.
+    expect(r.view().turn).toMatchObject({ seq: 1, kind: 'main', mine: true, autoClaimAt: m.head!.at + L.turnShownMs });
     expect(attempts).toHaveLength(1);
     expect((await sP.concede()).ok).toBe(true);
   }, 60_000);
 
-  it("integrate's call: OnlineMatchController.whenReady(session, {attach}) starts the claims in play (the early auto-advance) and stops them with the controller", async () => {
+  it("integrate's call: OnlineMatchController.whenReady(session, {attach}) starts the claims in play and stops them with the controller", async () => {
     const mid = await pair(alice, bob);
     const sA = session(alice, mid);
     const sB = session(bob, mid);
@@ -380,14 +371,14 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
     const first = toActOf(sA.state()!);
     const startAt = sA.head()!.at;
 
-    // Nobody touches anything: the first player's replenish and draw steps advance by themselves.
-    await until('two early claims applied', () => Math.min(sA.seq(), sB.seq()), (n) => n >= 2, 10_000);
+    // Nobody touches anything: the first player's own client claims, at the shown end of each turn time.
+    await until('two claims applied', () => Math.min(sA.seq(), sB.seq()), (n) => n >= 2, 10_000);
     const m = await readMatch(mid);
     const [e1, e2] = log(m);
     expect([e1, e2].map((e) => [e.t, e.by])).toEqual([['claimTimeout', first], ['claimTimeout', first]]);
-    expect(e1.at - startAt).toBeGreaterThanOrEqual(EARLY_AUTO_MS - 100);
-    expect(e1.at - startAt).toBeLessThan(EARLY_AUTO_MS + SLACK_MS);
-    expect(e2.at - e1.at).toBeLessThan(EARLY_AUTO_MS + SLACK_MS);
+    expect(e1.at - startAt).toBeGreaterThanOrEqual(L.turnShownMs - 100);
+    expect(e1.at - startAt).toBeLessThan(L.turnShownMs + SLACK_MS);
+    expect(e2.at - e1.at).toBeLessThan(L.turnShownMs + SLACK_MS);
     expect(attempts.get(first)!.slice(0, 2).map((a) => [a.ifSeq, a.result.ok])).toEqual([[0, true], [1, true]]);
 
     // Disposing the controllers disposes the attached watchers: no more claims.
@@ -406,20 +397,13 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
     try {
       const attempts = new Map<string, ClaimAttempt[]>([[alice.uid, []], [bob.uid, []]]);
       const watchers = new Map<string, Resilience>();
-      const { mid, P, W, sP, sW } = await startMatch((sA, sB) => {
+      const { mid, P, W, sP, sW, startAt } = await startMatch((sA, sB) => {
         watchers.set(alice.uid, attach(sA, alice, { onAttempt: (a) => attempts.get(alice.uid)!.push(a) }));
         watchers.set(bob.uid, attach(sB, bob, { onAttempt: (a) => attempts.get(bob.uid)!.push(a) }));
       });
       const rP = watchers.get(P.uid)!;
-      // P stays; its replenish and draw steps advance by themselves, then it idles in play1.
-      await until("P's play1", () => {
-        const st = sP.state();
-        const h = sP.head();
-        return !!st && !!h && h.seq === sP.seq() && h.toAct === P.uid && getPending(st)?.kind === 'main';
-      }, Boolean, 10_000);
-      const H = sP.head()!.at;
-      const seqH = sP.seq();
-      // W leaves for the lobby a second later (the match screen's destroy: its watchers, then the session).
+      // P stays, and idles from the start of its turn. W leaves for the lobby a second later
+      // (the match screen's destroy: its watchers, then the session).
       await sleep(1_000);
       watchers.get(W.uid)!.dispose();
       await sW.dispose();
@@ -435,25 +419,25 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
       // Two strikes go out at turnShownMs; the third would hand W the match (afk): held until the abandon claim.
       await until('a result', () => sP.result()?.claim ?? null, Boolean, 20_000);
       expect(sP.result()!.claim).toMatchObject({ w: P.uid, why: 'abandon', by: P.uid });
-      expect(held).toEqual({ seq: seqH + 2, timeouts: L.afkLimit - 1 });
+      expect(held).toEqual({ seq: 2, timeouts: L.afkLimit - 1 });
       const m = await readMatch(mid);
-      const tail = log(m).filter((e) => e.n > seqH);
-      expect(tail.map((e) => [e.t, e.by])).toEqual([['claimTimeout', P.uid], ['claimTimeout', P.uid], ['claimAbandon', P.uid]]);
-      expect(tail[0].at - H).toBeGreaterThanOrEqual(L.turnShownMs - 100);
-      expect(tail[0].at - H).toBeLessThan(L.turnShownMs + SLACK_MS);
-      expect(tail[1].at - tail[0].at).toBeGreaterThanOrEqual(L.turnShownMs - 100);
-      expect(tail[1].at - tail[0].at).toBeLessThan(L.turnShownMs + SLACK_MS);
-      expect(tail[2].at - off).toBeGreaterThanOrEqual(limits.abandonMs);
-      expect(tail[2].at - off).toBeLessThan(limits.abandonMs + SLACK_MS);
-      expect(m.result!.claim).toMatchObject({ w: P.uid, why: 'abandon', by: P.uid, seq: tail[2].n });
+      const entries = log(m);
+      const [first, second, third] = entries;
+      expect(entries.map((e) => [e.t, e.by])).toEqual([['claimTimeout', P.uid], ['claimTimeout', P.uid], ['claimAbandon', P.uid]]);
+      expect(first.at - startAt).toBeGreaterThanOrEqual(L.turnShownMs - 100);
+      expect(first.at - startAt).toBeLessThan(L.turnShownMs + SLACK_MS);
+      expect(second.at - first.at).toBeGreaterThanOrEqual(L.turnShownMs - 100);
+      expect(second.at - first.at).toBeLessThan(L.turnShownMs + SLACK_MS);
+      expect(third.at - off).toBeGreaterThanOrEqual(limits.abandonMs);
+      expect(third.at - off).toBeLessThan(limits.abandonMs + SLACK_MS);
+      expect(m.result!.claim).toMatchObject({ w: P.uid, why: 'abandon', by: P.uid, seq: 3 });
       expect(attempts.get(P.uid)!.map((a) => [a.action, a.ifSeq, a.result.ok])).toEqual([
-        ['claimTimeout', 0, true], ['claimTimeout', 1, true], ['claimTimeout', seqH, true], ['claimTimeout', seqH + 1, true],
-        ['claimAbandon', seqH + 2, true],
+        ['claimTimeout', 0, true], ['claimTimeout', 1, true], ['claimAbandon', 2, true],
       ]);
       expect(attempts.get(W.uid)).toEqual([]);
       // A forfeit: final at once, for the player who stayed.
       expect(sP.outcome).toEqual({ kind: 'final', w: P.uid, why: 'abandon' });
-      expect(matchOutcome(m.meta, m.result, m.presence, tail[2].at, limits)).toEqual({ kind: 'final', w: P.uid, why: 'abandon' });
+      expect(matchOutcome(m.meta, m.result, m.presence, third.at, limits)).toEqual({ kind: 'final', w: P.uid, why: 'abandon' });
     } finally {
       limits = L;
       await loadRules(L);
@@ -461,8 +445,8 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
   }, 60_000);
 
   it('at maxSeq the watchers send nothing, and the session voids the match (maxseq): no contest, both locks cleared', async () => {
-    // The real rules with a short log (4 moves); every window stays TEST_LIMITS'.
-    limits = { ...L, maxSeq: 4 };
+    // The real rules with a short log (2 moves); every window stays TEST_LIMITS'.
+    limits = { ...L, maxSeq: 2 };
     await loadRules(limits);
     try {
       const attempts: ClaimAttempt[] = [];
@@ -470,13 +454,13 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
         attach(sA, alice, { onAttempt: (a) => attempts.push(a) });
         attach(sB, bob, { onAttempt: (a) => attempts.push(a) });
       });
-      // The pending player fills the log by hand: replenish, draw, play1, play2, end.
-      for (let n = 1; n <= 4; n++) expect(await sP.submit({ t: 'advancePhase' })).toMatchObject({ ok: true, seq: n });
+      // The pending player fills the log by hand, with play1 and play2; its end step is left.
+      for (let n = 1; n <= 2; n++) expect(await sP.submit({ t: 'advancePhase' })).toMatchObject({ ok: true, seq: n });
       expect(await sP.submit({ t: 'advancePhase' })).toMatchObject({ ok: false });
       await until('no contest on both sides', () => [sP.outcome, sW.outcome], (o) => o.every((x) => x.kind === 'nocontest'));
       const m = await readMatch(mid);
       expect(m.result!.void).toMatchObject({ why: 'maxseq' });
-      expect(log(m).map((e) => [e.t, e.by])).toEqual(Array.from({ length: 4 }, () => ['advancePhase', P.uid]));
+      expect(log(m).map((e) => [e.t, e.by])).toEqual(Array.from({ length: 2 }, () => ['advancePhase', P.uid]));
       // P was due to claim its end step at turnShownMs: past it now, and nothing was sent.
       await sleep(Math.max(0, m.head!.at + L.turnShownMs + 500 - P.serverNow()));
       expect(attempts).toEqual([]);

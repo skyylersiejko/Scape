@@ -64,9 +64,9 @@ const FINAL_BLOW_LINE = 'You are at 0 WP. Nobody can respond until you pass.';
 
 // ── State setup ───────────────────────────────────────────────────────────
 
-/** Test setup: `n` cards of `defId` owned by `owner`, ids from c<from> on (above every id the game deals). */
-const cards = (defId: string, owner: string, n: number, from: number): CardInstance[] =>
-  Array.from({ length: n }, (_, i) => makeInstance(defId, owner, `c${from + i}`));
+/** Test setup: `n` cards of `defId`, ids from c<from> on (above every id the game deals). */
+const cards = (defId: string, n: number, from: number): CardInstance[] =>
+  Array.from({ length: n }, (_, i) => makeInstance(defId, `c${from + i}`));
 
 /** Test setup: a player's WP, their landscapes (their whole battlefield) and their hand. */
 function setSide(s: GameState, uid: string, side: { wp?: number; lands?: CardInstance[]; hand?: CardInstance[] }): GameState {
@@ -96,14 +96,14 @@ const openWindow = (s: GameState, striker: string): GameState =>
  * lethal blow: harvest one landscape, Ignite Willow.
  */
 function humanWindow(turn: string = HUMAN): GameState {
-  let s = setSide(localGame(turn), HUMAN, { wp: 0, lands: cards('landscape', HUMAN, 2, 9000), hand: cards('ignite', HUMAN, 2, 9100) });
+  let s = setSide(localGame(turn), HUMAN, { wp: 0, lands: cards('landscape', 2, 9000), hand: cards('ignite', 2, 9100) });
   s = setSide(s, BOT, { wp: 2, lands: [], hand: [] });
   return openWindow(s, HUMAN);
 }
 
 /** Willow's side for its own window: 0 WP, one landscape, one Ignite; the player at 2 WP with an empty hand. */
 function botAtZero(s: GameState): GameState {
-  s = setSide(s, BOT, { wp: 0, lands: cards('landscape', BOT, 1, 9200), hand: cards('ignite', BOT, 1, 9300) });
+  s = setSide(s, BOT, { wp: 0, lands: cards('landscape', 1, 9200), hand: cards('ignite', 1, 9300) });
   return setSide(s, HUMAN, { wp: 2, lands: [], hand: [] });
 }
 
@@ -305,7 +305,7 @@ describe('U1: the striker\'s final-blow popup (local)', () => {
   it('Grow\'s new Ancient, owed by the other player, is not drawn in Willow\'s window: the player can race Willow\'s blow from the board', async () => {
     vi.mocked(chooseFinalBlow).mockImplementation((s, uid) => finalBlowPlan(s, uid));
     // Willow at 0 WP with a landscape and an Ignite; the player at 2 WP with an Ignite to race.
-    const s = withPlayer(setSide(botAtZero(localGame(HUMAN)), HUMAN, { hand: cards('ignite', HUMAN, 1, 9100) }),
+    const s = withPlayer(setSide(botAtZero(localGame(HUMAN)), HUMAN, { hand: cards('ignite', 1, 9100) }),
       HUMAN, (ps) => ({ ...ps, needsNewAncient: true }));
     const { lc, el, sent, arrive } = openLocal(localGame(HUMAN));
     arrive(openWindow(s, BOT));
@@ -333,7 +333,7 @@ describe('U1, U2 online', () => {
 
   /** Both Ancients chosen through the reducer with online rules, then (test setup) `turn`'s play 1 with priority. */
   function onlineGame(turn: string): GameState {
-    let s = createInitialGameState('match1', A, B, 100, 100, { seed: SEED, now: Date.now() });
+    let s = createInitialGameState('match1', A, B, { seed: SEED, now: Date.now() });
     for (const [by, defId] of [[A, 'nest_of_swarm'], [B, 'misty_isle']] as const) {
       const r = applyAction(s, by, { t: 'selectAncient', defId }, { now: Date.now(), online: true });
       if (!r.ok) throw new Error(r.reason);
@@ -344,7 +344,7 @@ describe('U1, U2 online', () => {
 
   /** `striker` at 0 WP in its window on an empty stack (a landscape and an Ignite; the other player at 2), with its deadline. */
   function onlineWindow(striker: string, turn: string): GameState {
-    let s = setSide(onlineGame(turn), striker, { wp: 0, lands: cards('landscape', striker, 1, 9000), hand: cards('ignite', striker, 1, 9100) });
+    let s = setSide(onlineGame(turn), striker, { wp: 0, lands: cards('landscape', 1, 9000), hand: cards('ignite', 1, 9100) });
     s = openWindow(setSide(s, other(striker), { wp: 2, hand: [] }), striker);
     return { ...s, deadline: computeDeadline(s, { now: Date.now(), online: true }) };
   }
@@ -541,7 +541,7 @@ describe('U1, U2 online', () => {
 
     it(`at blocks, ${striker === A ? 'player 1' : 'player 2'} strikes as the attacker and passes: the defender, holding priority over the blow, has no Done Blocking and races with an Ignite from the board; the striker passes, and the defender's Space passes: its card is last and wins by FINAL BLOW`, async () => {
       const defender = other(striker);
-      const s = moved(blowAtBlocks(striker, striker, cards('ignite', defender, 1, 9400)), striker, [{ t: 'passPriority' }]);
+      const s = moved(blowAtBlocks(striker, striker, cards('ignite', 1, 9400)), striker, [{ t: 'passPriority' }]);
       const { ctl, el } = openOnline(s, defender);
       expect(ctl.state.priorityPlayer).toBe(defender);
       expect(q(el, '#btn-done-blocks')).toBeNull();
@@ -573,7 +573,7 @@ describe('U1, U2 online', () => {
 
     // A's blow on the stack (A paid its last WP); B holds priority over it with an
     // Ignite to race, and owes a new Ancient.
-    let s = setSide(setSide(onlineWindow(A, A), A, { wp: 1 }), B, { hand: cards('ignite', B, 1, 9400) });
+    let s = setSide(setSide(onlineWindow(A, A), A, { wp: 1 }), B, { hand: cards('ignite', 1, 9400) });
     s = { ...owing(cast(s, A, 'c9100'), B), priorityPlayer: B };
     s = { ...s, deadline: computeDeadline(s, { now: Date.now(), online: true }) };
     const racer = openOnline(s, B);
@@ -650,8 +650,8 @@ describe('W1: the driver respects the window', () => {
   it('a window that opens during Willow\'s turn stops the turn loop there, and its end does not settle the player\'s final-blow wait', async () => {
     // Willow's play 1: one Ignite to cast at the player (3 WP each). The player
     // has a landscape and an Ignite for a final blow.
-    let start = setSide(localGame(BOT), BOT, { wp: 3, lands: [], hand: cards('ignite', BOT, 1, 9300) });
-    start = setSide(start, HUMAN, { wp: 3, lands: cards('landscape', HUMAN, 1, 9000), hand: cards('ignite', HUMAN, 1, 9100) });
+    let start = setSide(localGame(BOT), BOT, { wp: 3, lands: [], hand: cards('ignite', 1, 9300) });
+    start = setSide(start, HUMAN, { wp: 3, lands: cards('landscape', 1, 9000), hand: cards('ignite', 1, 9100) });
     const { lc, el, sent, arrive } = openLocal(start);
     // Stands in for the engine: when Willow's pass resolves its Ignite, the player
     // has hit zero and their window opens.
@@ -682,7 +682,7 @@ describe('W1: the driver respects the window', () => {
   });
 
   it('guard: the stack loop still drives a window\'s stack and passes for Willow over the player\'s blow', async () => {
-    let s = setSide(localGame(HUMAN), HUMAN, { wp: 1, lands: [], hand: cards('ignite', HUMAN, 1, 9100) });
+    let s = setSide(localGame(HUMAN), HUMAN, { wp: 1, lands: [], hand: cards('ignite', 1, 9100) });
     s = setSide(s, BOT, { wp: 10, lands: [], hand: [] });
     s = { ...openWindow(cast(s, HUMAN, 'c9100'), HUMAN), priorityPlayer: BOT };
     const { sent, arrive } = openLocal(localGame(HUMAN));
@@ -751,8 +751,8 @@ describe('W2: Willow at zero', () => {
   it('its strike clock stays on show when its window opens from the stack loop (the player\'s closing pass resolves the stack)', async () => {
     vi.mocked(chooseFinalBlow).mockImplementation((s, uid) => finalBlowPlan(s, uid));
     // The player's Ignite at Willow on the stack, Willow to answer (5 WP: the Ignite leaves 3).
-    let s = setSide(localGame(HUMAN), HUMAN, { wp: 3, lands: [], hand: cards('ignite', HUMAN, 1, 9100) });
-    s = setSide(s, BOT, { wp: 5, lands: cards('landscape', BOT, 1, 9200), hand: cards('ignite', BOT, 1, 9300) });
+    let s = setSide(localGame(HUMAN), HUMAN, { wp: 3, lands: [], hand: cards('ignite', 1, 9100) });
+    s = setSide(s, BOT, { wp: 5, lands: cards('landscape', 1, 9200), hand: cards('ignite', 1, 9300) });
     const start: GameState = { ...cast(s, HUMAN, 'c9100'), priorityPlayer: BOT };
     const { lc, el, sent, arrive } = openLocal(localGame(HUMAN));
     // Stands in for the engine: the player's closing pass resolves the Ignite, Willow
@@ -790,8 +790,8 @@ describe('W2: Willow at zero', () => {
   it('over the player\'s answer in its own window, Willow asks chooseFinalBlow again and plays its plan, so its card is last', async () => {
     vi.mocked(chooseFinalBlow).mockImplementation((s, uid) => finalBlowPlan(s, uid));
     // Willow's Ignite at the player, then the player's answer on top.
-    let s = setSide(localGame(HUMAN), BOT, { wp: 1, lands: cards('landscape', BOT, 1, 9200), hand: cards('ignite', BOT, 2, 9300) });
-    s = setSide(s, HUMAN, { wp: 3, lands: [], hand: cards('ignite', HUMAN, 1, 9100) });
+    let s = setSide(localGame(HUMAN), BOT, { wp: 1, lands: cards('landscape', 1, 9200), hand: cards('ignite', 2, 9300) });
+    s = setSide(s, HUMAN, { wp: 3, lands: [], hand: cards('ignite', 1, 9100) });
     s = cast(cast(s, BOT, 'c9300'), HUMAN, 'c9100');
     const window = { ...openWindow(s, BOT), priorityPlayer: BOT };
     const plan = finalBlowPlan(window, BOT)!;
@@ -810,14 +810,14 @@ describe('W2: Willow at zero', () => {
 describe('W3: Willow facing the player\'s final blow', () => {
   /** The player's window: their Ignite at Willow on the stack, Willow holding priority over it. */
   function overPlayersBlow(bot: { wp: number; lands?: CardInstance[]; hand: CardInstance[] }): GameState {
-    let s = setSide(localGame(HUMAN), HUMAN, { wp: 1, lands: [], hand: cards('ignite', HUMAN, 1, 9100) });
+    let s = setSide(localGame(HUMAN), HUMAN, { wp: 1, lands: [], hand: cards('ignite', 1, 9100) });
     s = setSide(s, BOT, { wp: bot.wp, lands: bot.lands ?? [], hand: bot.hand });
     return { ...openWindow(cast(s, HUMAN, 'c9100'), HUMAN), priorityPlayer: BOT };
   }
 
   it('botTryRespond asks answerFinalBlow before any Cancel, and plays the answer\'s moves', async () => {
     vi.mocked(answerFinalBlow).mockImplementation((s, uid) => cheapestBlows(s, uid, { needed: 0, harvestOnlyBelow1: true, maxCasts: 1 }));
-    const window = overPlayersBlow({ wp: 2, hand: [...cards('ignite', BOT, 1, 9300), ...cards('cancel', BOT, 1, 9310)] });
+    const window = overPlayersBlow({ wp: 2, hand: [...cards('ignite', 1, 9300), ...cards('cancel', 1, 9310)] });
     const { sent, arrive } = openLocal(localGame(HUMAN));
     arrive(window);
     await vi.advanceTimersByTimeAsync(1_200);
@@ -827,7 +827,7 @@ describe('W3: Willow facing the player\'s final blow', () => {
 
   it('no answer: Willow passes, even holding a Cancel it could pay for (Cancel is no answer to a final blow)', async () => {
     const { sent, arrive } = openLocal(localGame(HUMAN));
-    arrive(overPlayersBlow({ wp: 3, hand: cards('cancel', BOT, 1, 9310) }));
+    arrive(overPlayersBlow({ wp: 3, hand: cards('cancel', 1, 9310) }));
     await vi.advanceTimersByTimeAsync(1_200);
     expect(sent).toEqual(accepted(BOT, [{ t: 'passPriority' }]));
   });
@@ -861,10 +861,10 @@ describe('U4: nothing is drawn over a local result', () => {
     },
     {
       name: 'the stack popup',
-      state: (s) => cast(setSide(s, HUMAN, { hand: cards('ignite', HUMAN, 1, 9100) }), HUMAN, 'c9100'),
+      state: (s) => cast(setSide(s, HUMAN, { hand: cards('ignite', 1, 9100) }), HUMAN, 'c9100'),
       sel: '.stack-popup',
     },
-    { name: 'the ritual-zone popup', state: (s) => withPlayer(s, HUMAN, (ps) => ({ ...ps, ritualZone: cards('landscape', HUMAN, 1, 9400) })), sel: '.ritual-zone-popup', size: PHONE },
+    { name: 'the ritual-zone popup', state: (s) => withPlayer(s, HUMAN, (ps) => ({ ...ps, ritualZone: cards('landscape', 1, 9400) })), sel: '.ritual-zone-popup', size: PHONE },
     { name: 'Grow\'s new Ancient', state: (s) => withPlayer(s, HUMAN, (ps) => ({ ...ps, needsNewAncient: true })), sel: '#ancient-choice-overlay' },
     { name: 'a ritual target', state: (s) => ({ ...s, pendingRitualTarget: { ritualName: 'Flock Control', uid: HUMAN } }), sel: '#ritual-target-overlay' },
     { name: 'the damage choice', state: (s) => ({ ...s, pendingDamageChoice: true }), sel: '#damage-choice-overlay' },
@@ -939,7 +939,7 @@ describe('U6: the Rituals menu', () => {
     const { el } = openLocal(localGame(HUMAN));
     click(q(el, '#btn-rituals'));
     expect(q(el, '#ritual-modal-overlay')!.textContent).toContain(
-      'FINAL BLOW: at 0 WP, one last strike if you can; both below 1 → last card on the stack wins',
+      'who may have a last strike first (Final Blow). With both at 0 the last card on the stack decides',
     );
   });
 });
@@ -993,7 +993,7 @@ describe('with the real engine and Willow', () => {
    * window opens (harvest the landscape, Ignite Willow).
    */
   function lastWpIgnite(botHand: CardInstance[] = []): GameState {
-    const s = setSide(localGame(HUMAN), HUMAN, { wp: 1, lands: cards('landscape', HUMAN, 1, 9000), hand: cards('ignite', HUMAN, 2, 9100) });
+    const s = setSide(localGame(HUMAN), HUMAN, { wp: 1, lands: cards('landscape', 1, 9000), hand: cards('ignite', 2, 9100) });
     return withDeck(setSide(s, BOT, { wp: 3, lands: [], hand: botHand }), BOT, []);
   }
 
@@ -1012,8 +1012,8 @@ describe('with the real engine and Willow', () => {
    * Willow casts the Ignite at the player, which takes the player to 0.
    */
   function willowsIgniteNext(botWp: number): GameState {
-    const s = setSide(localGame(HUMAN), HUMAN, { wp: 2, lands: cards('landscape', HUMAN, 1, 9000), hand: cards('ignite', HUMAN, 1, 9100) });
-    return withDeck(setSide(s, BOT, { wp: botWp, lands: [], hand: cards('ignite', BOT, 1, 9300) }), BOT, []);
+    const s = setSide(localGame(HUMAN), HUMAN, { wp: 2, lands: cards('landscape', 1, 9000), hand: cards('ignite', 1, 9100) });
+    return withDeck(setSide(s, BOT, { wp: botWp, lands: [], hand: cards('ignite', 1, 9300) }), BOT, []);
   }
 
   /** From the board: End Turn; Willow's turn casts its Ignite at the player; the player passes, Willow passes, it resolves. */
@@ -1031,8 +1031,8 @@ describe('with the real engine and Willow', () => {
    * `botHand`. The player's Ignite takes Willow to 0: Willow hits zero.
    */
   function willowToZero(botHand: CardInstance[]): GameState {
-    const s = setSide(localGame(HUMAN), HUMAN, { wp: 3, lands: [], hand: cards('ignite', HUMAN, 1, 9100) });
-    return setSide(s, BOT, { wp: 2, lands: cards('landscape', BOT, 1, 9200), hand: botHand });
+    const s = setSide(localGame(HUMAN), HUMAN, { wp: 3, lands: [], hand: cards('ignite', 1, 9100) });
+    return setSide(s, BOT, { wp: 2, lands: cards('landscape', 1, 9200), hand: botHand });
   }
 
   /**
@@ -1041,8 +1041,8 @@ describe('with the real engine and Willow', () => {
    * beings and an empty deck.
    */
   function merfolkAttackNext(wp: number, hand: CardInstance[]): GameState {
-    const s = setSide(localGame(HUMAN), HUMAN, { wp, lands: cards('merfolk', HUMAN, 1, 9400), hand });
-    return withDeck(setSide(s, BOT, { wp: 2, lands: cards('landscape', BOT, 1, 9200), hand: cards('ignite', BOT, 1, 9300) }), BOT, []);
+    const s = setSide(localGame(HUMAN), HUMAN, { wp, lands: cards('merfolk', 1, 9400), hand });
+    return withDeck(setSide(s, BOT, { wp: 2, lands: cards('landscape', 1, 9200), hand: cards('ignite', 1, 9300) }), BOT, []);
   }
 
   /** From the board: on to combat, the Merfolk attacks; Willow has no beings, so blocks are skipped and the player holds priority at pre-damage. */
@@ -1130,7 +1130,7 @@ describe('with the real engine and Willow', () => {
     });
 
     it('strike and pass; Willow answers with its Ignite, priority comes back, the player passes: Willow put the last card and wins by FINAL BLOW', async () => {
-      const { lc, el, sent } = openLocal(lastWpIgnite(cards('ignite', BOT, 1, 9300)));
+      const { lc, el, sent } = openLocal(lastWpIgnite(cards('ignite', 1, 9300)));
       await castIntoOwnWindow(el);
       expect(moves(sent, BOT)).toEqual([{ t: 'passPriority' }]); // no answer before the window: Willow answers only with Cancel
       const records = willowRecords();
@@ -1156,10 +1156,10 @@ describe('with the real engine and Willow', () => {
     it('a last-WP Grow opens it with a new Ancient owed: the chooser waits; strike, Willow answers, a second blow from the board puts the player\'s card last and wins', async () => {
       // The player at 3 WP with one landscape, a Grow and two Ignites, a landscape on top of its deck; Willow at 2 WP with one Ignite.
       let s = setSide(localGame(HUMAN), HUMAN, {
-        wp: 3, lands: cards('landscape', HUMAN, 1, 9000), hand: [...cards('grow', HUMAN, 1, 9050), ...cards('ignite', HUMAN, 2, 9100)],
+        wp: 3, lands: cards('landscape', 1, 9000), hand: [...cards('grow', 1, 9050), ...cards('ignite', 2, 9100)],
       });
-      s = withDeck(s, HUMAN, cards('landscape', HUMAN, 1, 9060));
-      s = withDeck(setSide(s, BOT, { wp: 2, lands: [], hand: cards('ignite', BOT, 1, 9300) }), BOT, []);
+      s = withDeck(s, HUMAN, cards('landscape', 1, 9060));
+      s = withDeck(setSide(s, BOT, { wp: 2, lands: [], hand: cards('ignite', 1, 9300) }), BOT, []);
       const { lc, el, sent } = openLocal(s);
       click(q(el, '#hand-cards .hand-card[data-id="c9050"]')); // Grow, with the last 3 WP
       await vi.advanceTimersByTimeAsync(1_200); // Willow passes
@@ -1196,7 +1196,7 @@ describe('with the real engine and Willow', () => {
 
     it('opened at pre-damage (the last-WP Ignite cast before damage): the popup, no "Pass Priority (before damage)"; "Accept defeat" declines, it is not a combat pass: no damage, Willow wins by life', async () => {
       // The player's Merfolk attacks; Willow has no beings, so blocks are skipped.
-      const s = withPlayer(lastWpIgnite(), HUMAN, (ps) => ({ ...ps, battlefield: [...ps.battlefield, ...cards('merfolk', HUMAN, 1, 9400)] }));
+      const s = withPlayer(lastWpIgnite(), HUMAN, (ps) => ({ ...ps, battlefield: [...ps.battlefield, ...cards('merfolk', 1, 9400)] }));
       const { lc, el, sent } = openLocal(s);
       click(q(el, '#btn-next-phase')); // play 1 → combat
       click(q(el, '#btn-next-phase')); // → pre-combat
@@ -1224,8 +1224,8 @@ describe('with the real engine and Willow', () => {
 
     it('opened by its own Study (twice the spell\'s cost in damage to its caster): the popup and its 30 s clock; strike, Willow has no answer and passes: the player wins by FINAL BLOW', async () => {
       // The player at 2 WP with two landscapes, an Ignite in hand and one in its yard; Willow at 2 WP with nothing.
-      let s = setSide(localGame(HUMAN), HUMAN, { wp: 2, lands: cards('landscape', HUMAN, 2, 9000), hand: cards('ignite', HUMAN, 1, 9100) });
-      s = withPlayer(s, HUMAN, (ps) => ({ ...ps, yard: cards('ignite', HUMAN, 1, 9150) }));
+      let s = setSide(localGame(HUMAN), HUMAN, { wp: 2, lands: cards('landscape', 2, 9000), hand: cards('ignite', 1, 9100) });
+      s = withPlayer(s, HUMAN, (ps) => ({ ...ps, yard: cards('ignite', 1, 9150) }));
       s = withDeck(setSide(s, BOT, { wp: 2, lands: [], hand: [] }), BOT, []);
       const { lc, el, sent } = openLocal(s);
       click(q(el, '#btn-rituals'));
@@ -1257,7 +1257,7 @@ describe('with the real engine and Willow', () => {
 
     it('opened by its own Evolve, paid with all its WP (no stack, so judged at once): the popup; the 30 s wait runs out and declines: Willow wins by life', async () => {
       // The player at 2 WP with three landscapes and an Ignite; Willow at 2 WP with nothing.
-      const s = setSide(localGame(HUMAN), HUMAN, { wp: 2, lands: cards('landscape', HUMAN, 3, 9000), hand: cards('ignite', HUMAN, 1, 9100) });
+      const s = setSide(localGame(HUMAN), HUMAN, { wp: 2, lands: cards('landscape', 3, 9000), hand: cards('ignite', 1, 9100) });
       const { lc, el, sent } = openLocal(withDeck(setSide(s, BOT, { wp: 2, lands: [], hand: [] }), BOT, []));
       click(q(el, '#btn-rituals'));
       click(q(el, '#btn-ritual-evolve'));
@@ -1343,7 +1343,7 @@ describe('with the real engine and Willow', () => {
 
     it('both below 1 at once, and the player strikes: Willow, below 1 too, races with a harvest and an Ignite; both pass: Willow\'s card is last and wins by FINAL BLOW', async () => {
       // As willowsIgniteNext(1), and Willow also has one landscape (c9200) and a second Ignite (c9301).
-      const { lc, el, sent } = openLocal(setSide(willowsIgniteNext(1), BOT, { lands: cards('landscape', BOT, 1, 9200), hand: cards('ignite', BOT, 2, 9300) }));
+      const { lc, el, sent } = openLocal(setSide(willowsIgniteNext(1), BOT, { lands: cards('landscape', 1, 9200), hand: cards('ignite', 2, 9300) }));
       await endTurnIntoWillowsIgnite(lc, el);
       expect(lc.state.finalBlow).toEqual({ uid: HUMAN, both: true });
       expect(overlays(el)).toEqual(['final-blow-overlay']);
@@ -1367,9 +1367,9 @@ describe('with the real engine and Willow', () => {
 
     it('Willow\'s attack takes the player to 0: the turn stops after combat damage (no play 2 moves, no end of turn); the popup and wait; the player strikes and wins', async () => {
       // Willow at 2 WP with a Merfolk (power 2) ready to attack, an empty hand and deck;
-      // the player at 2 WP with a landscape and an Ignite, and no beings to block with.
-      let s = setSide(localGame(HUMAN), HUMAN, { wp: 2, lands: cards('landscape', HUMAN, 1, 9000), hand: cards('ignite', HUMAN, 1, 9100) });
-      s = withDeck(setSide(s, BOT, { wp: 2, lands: cards('merfolk', BOT, 1, 9400), hand: [] }), BOT, []);
+      // the player at 2 WP with a landscape and an Ignite, no beings to block with and no Nest to make some.
+      let s = setSide(localGame(HUMAN, 'misty_isle'), HUMAN, { wp: 2, lands: cards('landscape', 1, 9000), hand: cards('ignite', 1, 9100) });
+      s = withDeck(setSide(s, BOT, { wp: 2, lands: cards('merfolk', 1, 9400), hand: [] }), BOT, []);
       const { lc, el, sent } = openLocal(s);
       click(q(el, '#btn-end-turn'));
       // Willow attacks with the Merfolk; at pre-damage Willow passes, then the player.
@@ -1404,9 +1404,9 @@ describe('with the real engine and Willow', () => {
       // Willow at 3 WP with a Merfolk to attack, an empty hand and deck; the player at
       // 1 WP with an Insect that could block, a landscape and two Ignites.
       let s = setSide(localGame(HUMAN), HUMAN, {
-        wp: 1, lands: [...cards('landscape', HUMAN, 1, 9000), ...cards('insect', HUMAN, 1, 9500)], hand: cards('ignite', HUMAN, 2, 9100),
+        wp: 1, lands: [...cards('landscape', 1, 9000), ...cards('insect', 1, 9500)], hand: cards('ignite', 2, 9100),
       });
-      s = withDeck(setSide(s, BOT, { wp: 3, lands: cards('merfolk', BOT, 1, 9400), hand: [] }), BOT, []);
+      s = withDeck(setSide(s, BOT, { wp: 3, lands: cards('merfolk', 1, 9400), hand: [] }), BOT, []);
       const { lc, el, sent } = openLocal(s);
       click(q(el, '#btn-end-turn'));
       await until(() => lc.state.combatStep === 'blocks' && !!q(el, '#btn-done-blocks') && !q(el, '#turn-popup-overlay'),
@@ -1439,7 +1439,7 @@ describe('with the real engine and Willow', () => {
 
   describe('Willow at zero', () => {
     it('strikes when it has a lethal blow: after its think delay it harvests and Ignites the player, keeps priority and passes; the player passes: Willow wins by FINAL BLOW', async () => {
-      const { lc, el, sent } = openLocal(willowToZero(cards('ignite', BOT, 1, 9300)));
+      const { lc, el, sent } = openLocal(willowToZero(cards('ignite', 1, 9300)));
       castAtWillow(el, 'c9100');
       await vi.advanceTimersByTimeAsync(1_200); // Willow passes over the Ignite
       click(q(el, PASS_BUTTON)); // it resolves: Willow 2 → 0
@@ -1471,8 +1471,8 @@ describe('with the real engine and Willow', () => {
 
     it('on its own turn: the player answers its Ignite with one that takes Willow to 0; its turn stops there, and it strikes with its second Ignite and wins', async () => {
       // Willow at 3 WP with a landscape, two Ignites and an empty deck; the player at 3 WP with one Ignite.
-      let s = setSide(localGame(HUMAN), HUMAN, { wp: 3, lands: [], hand: cards('ignite', HUMAN, 1, 9100) });
-      s = withDeck(setSide(s, BOT, { wp: 3, lands: cards('landscape', BOT, 1, 9200), hand: cards('ignite', BOT, 2, 9300) }), BOT, []);
+      let s = setSide(localGame(HUMAN), HUMAN, { wp: 3, lands: [], hand: cards('ignite', 1, 9100) });
+      s = withDeck(setSide(s, BOT, { wp: 3, lands: cards('landscape', 1, 9200), hand: cards('ignite', 2, 9300) }), BOT, []);
       const { lc, el, sent } = openLocal(s);
       click(q(el, '#btn-end-turn'));
       await until(() => lc.state.currentTurn === BOT && lc.state.stack.length > 0 && !!q(el, PASS_BUTTON)
@@ -1518,8 +1518,8 @@ describe('with the real engine and Willow', () => {
 
     it('the player races Willow\'s blow with an Ignite: priority goes back to Willow, which adds another blow so that its card is last again, and wins by FINAL BLOW', async () => {
       // The player at 3 WP with two Ignites; Willow at 2 WP with two landscapes and two Ignites.
-      let s = setSide(localGame(HUMAN), HUMAN, { wp: 3, lands: [], hand: cards('ignite', HUMAN, 2, 9100) });
-      s = setSide(s, BOT, { wp: 2, lands: cards('landscape', BOT, 2, 9200), hand: cards('ignite', BOT, 2, 9300) });
+      let s = setSide(localGame(HUMAN), HUMAN, { wp: 3, lands: [], hand: cards('ignite', 2, 9100) });
+      s = setSide(s, BOT, { wp: 2, lands: cards('landscape', 2, 9200), hand: cards('ignite', 2, 9300) });
       const { lc, el, sent } = openLocal(s);
       castAtWillow(el, 'c9100');
       await vi.advanceTimersByTimeAsync(1_200);
@@ -1556,8 +1556,8 @@ describe('with the real engine and Willow', () => {
 
     it('both below 1 at once, Willow\'s window (the player put the last card): Willow strikes; the player, below 1 too, races with a harvest and an Ignite from the board; Willow adds another blow, so its card is last and wins', async () => {
       // The player at 1 WP with one landscape and two Ignites; Willow at 2 WP with two landscapes, two Ignites and an empty deck.
-      let s = setSide(localGame(HUMAN), HUMAN, { wp: 1, lands: cards('landscape', HUMAN, 1, 9000), hand: cards('ignite', HUMAN, 2, 9100) });
-      s = withDeck(setSide(s, BOT, { wp: 2, lands: cards('landscape', BOT, 2, 9200), hand: cards('ignite', BOT, 2, 9300) }), BOT, []);
+      let s = setSide(localGame(HUMAN), HUMAN, { wp: 1, lands: cards('landscape', 1, 9000), hand: cards('ignite', 2, 9100) });
+      s = withDeck(setSide(s, BOT, { wp: 2, lands: cards('landscape', 2, 9200), hand: cards('ignite', 2, 9300) }), BOT, []);
       const { lc, el, sent } = openLocal(s);
       castAtWillow(el, 'c9100'); // the player's last WP
       await vi.advanceTimersByTimeAsync(1_200); // Willow passes over it
@@ -1626,7 +1626,7 @@ describe('with the real engine and Willow', () => {
     });
 
     it('opened at pre-damage on the player\'s turn (its Ignite cast before damage): Willow strikes; the player passes; the window\'s stack resolves before any combat damage: Willow wins by FINAL BLOW', async () => {
-      const { lc, el, sent } = openLocal(merfolkAttackNext(3, cards('ignite', HUMAN, 1, 9100)));
+      const { lc, el, sent } = openLocal(merfolkAttackNext(3, cards('ignite', 1, 9100)));
       attackWithMerfolk(lc, el);
       castAtWillow(el, 'c9100');
       await vi.advanceTimersByTimeAsync(1_200); // Willow passes over it
@@ -1684,10 +1684,10 @@ describe('with the real engine and Willow', () => {
       // three landscapes, a Merfolk to attack, an Ignite and an empty deck; the player
       // at 2 WP with a landscape, an Insect that could block, and an Ignite.
       let s = setSide(localGame(HUMAN), HUMAN, {
-        wp: 2, lands: [...cards('landscape', HUMAN, 1, 9000), ...cards('insect', HUMAN, 1, 9500)], hand: cards('ignite', HUMAN, 1, 9100),
+        wp: 2, lands: [...cards('landscape', 1, 9000), ...cards('insect', 1, 9500)], hand: cards('ignite', 1, 9100),
       });
       s = withDeck(setSide(s, BOT, {
-        wp: 0, lands: [...cards('landscape', BOT, 3, 9200), ...cards('merfolk', BOT, 1, 9400)], hand: cards('ignite', BOT, 1, 9300),
+        wp: 0, lands: [...cards('landscape', 3, 9200), ...cards('merfolk', 1, 9400)], hand: cards('ignite', 1, 9300),
       }), BOT, []);
       const { lc, el, sent } = openLocal(s);
       click(q(el, '#btn-end-turn'));
@@ -1720,7 +1720,7 @@ describe('with the real engine and Willow', () => {
 
   describe('U4: panels close at a local end', () => {
     it('the graveyard, opened during Willow\'s window, closes when its blow ends the game (the player\'s stack clock runs out); Return to Lobby works', async () => {
-      const { lc, el } = openLocal(willowToZero(cards('ignite', BOT, 1, 9300)));
+      const { lc, el } = openLocal(willowToZero(cards('ignite', 1, 9300)));
       castAtWillow(el, 'c9100');
       await vi.advanceTimersByTimeAsync(1_200);
       click(q(el, PASS_BUTTON)); // Willow's window opens
@@ -1763,9 +1763,9 @@ describe('with the real engine and Willow', () => {
     // hand and one landscape to draw. The screen's one Math.random call, Willow's
     // Ancient pick, is held at misty_isle.
     let s = genesis();
-    s = withDeck(setSide(s, HUMAN, { wp: 1, hand: [...cards('landscape', HUMAN, 1, 9000), ...cards('ignite', HUMAN, 2, 9100)] }),
-      HUMAN, cards('landscape', HUMAN, 1, 9001));
-    s = withDeck(setSide(s, BOT, { wp: 3, hand: [] }), BOT, cards('landscape', BOT, 1, 9301));
+    s = withDeck(setSide(s, HUMAN, { wp: 1, hand: [...cards('landscape', 1, 9000), ...cards('ignite', 2, 9100)] }),
+      HUMAN, cards('landscape', 1, 9001));
+    s = withDeck(setSide(s, BOT, { wp: 3, hand: [] }), BOT, cards('landscape', 1, 9301));
     expect(s.currentTurn).toBe(BOT);
     const random = vi.spyOn(Math, 'random').mockReturnValue(0.25);
     onTestFinished(() => random.mockRestore());

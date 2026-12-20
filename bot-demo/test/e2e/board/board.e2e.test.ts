@@ -109,8 +109,14 @@ describe('the board of a wide window', () => {
         ['last-breath', 'crowd', (p) => p.click('#btn-last-breath')],
         ['target', 'play', (p) => p.click('#hand-cards .card[data-def="ignite"]')],
         ['cancel-which', 'cancel', (p) => p.click('#hand-cards .card[data-def="cancel"]')],
+        ['cancel-for-an-ancient', 'crowd', (p) => p.click('#hand-cards .card[data-def="cancel"]')],
+        ['discard-three', 'crowd', (p) => p.click('#btn-discard-three')],
+        ['wasp', 'wasp', (p) => p.click('#hand-cards .card[data-def="wasp"]')],
         ['ancient-target', 'play', (p) => p.dblclick('.player-area .ancient-col .card')],
-        ['sacrifice', 'play', (p) => p.click('.player-area .ancient-col .card', { button: 'right' })],
+        ['cavern', 'play&local&ancient=cavern_of_the_see', async (p) => {
+          await p.dblclick('.player-area .ancient-col .card');
+          await p.click('#btn-question-confirm');
+        }],
       ];
       for (const [name, scene, open] of dialogs) {
         await show(page, scene);

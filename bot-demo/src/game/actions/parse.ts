@@ -1,7 +1,7 @@
-// Strict validation and canonical JSON for GameAction values (protocol v1).
+// Strict validation and canonical JSON for GameAction values.
 // Spec: docs/multiplayer/CONTRACT.md, "Action vocabulary and encoding".
 //
-// parseAction accepts exactly the 27 action shapes of ./types: the allowed
+// parseAction accepts exactly the action shapes of ./types: the allowed
 // keys and nothing else, value types, card id and uid formats, Ancient ids,
 // enums, id lists of 1 to ACTION_MAX_IDS distinct ids, and a canonical
 // encoding of at most LIMITS.actionMaxLen characters. It returns a fresh,
@@ -126,13 +126,13 @@ function readKeys(
   return { ok: true, values };
 }
 
-/** Wasp's alternate cost: {k:'discard', cardId} or {k:'extraLandscape'}. */
+/** Wasp's alternate cost: {k:'discard', cardId}, {k:'extraLandscape'} or {k:'sacrificeLandscape'}. */
 const waspPay: Check = (v, k) => {
   if (!isPlainObject(v) || !hasOwn(v, 'k')) return fail(`bad ${k}`);
   const kind = v.k;
-  if (kind === 'extraLandscape') {
+  if (kind === 'extraLandscape' || kind === 'sacrificeLandscape') {
     const r = readKeys(v, {}, {}, 'k');
-    return r.ok ? pass({ k: 'extraLandscape' }) : fail(`bad ${k}: ${r.reason}`);
+    return r.ok ? pass({ k: kind }) : fail(`bad ${k}: ${r.reason}`);
   }
   if (kind === 'discard') {
     const r = readKeys(v, { cardId }, {}, 'k');
@@ -144,7 +144,7 @@ const waspPay: Check = (v, k) => {
 const EMPTY: Shape = { req: {}, opt: {} };
 const ids = idList(1, ACTION_MAX_IDS);
 
-/** Exact shapes, one per action type (the mapped type forces all 28). */
+/** Exact shapes, one per action type (the mapped type forces them all). */
 const SHAPES: { readonly [K in ActionType]: Shape } = {
   selectAncient: { req: { defId: ancientId }, opt: {} },
   reselectAncient: { req: { defId: ancientId }, opt: {} },
@@ -157,7 +157,8 @@ const SHAPES: { readonly [K in ActionType]: Shape } = {
   finishBlocks: EMPTY,
   chooseDamageMode: { req: { mode: damageMode }, opt: {} },
   useAncient: { req: {}, opt: { target } },
-  sacrificeAncient: EMPTY,
+  recycle: { req: { cardId }, opt: {} },
+  exileCancel: { req: { cardId }, opt: {} },
   sacrificeLandscape: { req: { cardId }, opt: {} },
   ritualAdd: { req: { cardId }, opt: {} },
   ritualRemove: { req: { cardId }, opt: {} },
@@ -171,6 +172,7 @@ const SHAPES: { readonly [K in ActionType]: Shape } = {
   lastBreath: EMPTY,
   sacAncientAndLandscapes: { req: { landscapeIds: idList(2, 2) }, opt: {} },
   discard: { req: { cardId }, opt: {} },
+  discardThree: { req: { cardIds: idList(3, 3) }, opt: {} },
   concede: EMPTY,
   claimTimeout: EMPTY,
   claimAbandon: EMPTY,

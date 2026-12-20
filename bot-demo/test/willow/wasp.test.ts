@@ -6,10 +6,10 @@ import { P1, card, patchPlayer, turnState } from '../reducer/fixtures';
 
 /** Her side with a Wasp and `hand` in her hand, and landscapes in play: 'u' stands, 'x' is exhausted. */
 function side(lands: string, ...hand: string[]) {
-  const wasp = card('wasp', 'wasp', P1);
+  const wasp = card('wasp', 'wasp');
   const s = patchPlayer(turnState(P1), P1, {
-    battlefield: [...lands].map((l, i) => card(`land${i}`, 'landscape', P1, { exhausted: l === 'x' })),
-    hand: [wasp, ...hand.map((defId, i) => card(`${defId}${i}`, defId, P1))],
+    battlefield: [...lands].map((l, i) => card(`land${i}`, 'landscape', { exhausted: l === 'x' })),
+    hand: [wasp, ...hand.map((defId, i) => card(`${defId}${i}`, defId))],
   });
   return { ps: getPlayerState(s, P1), wasp };
 }

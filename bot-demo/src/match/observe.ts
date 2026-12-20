@@ -10,6 +10,7 @@ import type { ActionType, Uid } from '../game/actions/types';
 import { CARD_DEFS } from '../game/constants';
 import { findStackRitual, getPlayerState, unblockedAttackers } from '../game/engine';
 import { opponentOf } from '../game/pending';
+import { damagePrevented, inPlay } from '../game/rules';
 import type { MatchUpdate } from './MatchController';
 
 /**
@@ -34,7 +35,7 @@ const RITUAL_MOVES: ReadonlySet<ActionType> = new Set<ActionType>([
 ]);
 /** The moves that cost their player WP: what they cast, in a ritual too, and what an ability takes. */
 const PAID_MOVES: ReadonlySet<ActionType> = new Set<ActionType>([
-  'playCard', 'ritualAdd', 'resolveRitualTarget', 'evolve', 'study', 'lastBreath',
+  'playCard', 'ritualAdd', 'resolveRitualTarget', 'evolve', 'study', 'lastBreath', 'exileCancel',
 ]);
 /** The ends of a game that was not played to its end. */
 const CUT_SHORT: ReadonlySet<string> = new Set(['concede', 'afk', 'abandon']);
@@ -89,8 +90,8 @@ export function watchGame(me: Uid, start: GameState): GameWatch {
       hitByOthers = true;
     }
 
-    const there = new Set(board(state, me).map((c) => c.id));
-    if (board(before, me).some((c) => isBeing(c) && !there.has(c.id))) lostBeing = true;
+    const there = new Set(inPlay(getPlayerState(state, me)).map((c) => c.id));
+    if (inPlay(getPlayerState(before, me)).some((c) => isBeing(c) && !there.has(c.id))) lostBeing = true;
 
     const over = events.find((e) => e.k === 'gameOver');
     if (over?.winner === me && !CUT_SHORT.has(over.why)) {
@@ -111,12 +112,6 @@ export function watchGame(me: Uid, start: GameState): GameWatch {
 
 const willPower = (state: GameState, uid: Uid) => getPlayerState(state, uid).willPower;
 
-/** The cards a player has on the board; those in the ritual zone may still come back. */
-function board(state: GameState, uid: Uid): CardInstance[] {
-  const ps = getPlayerState(state, uid);
-  return [...ps.battlefield, ...ps.ritualZone];
-}
-
 /** Whether the ritual that `update` gave notice of was completed by `me`. */
 function completedRitual(me: Uid, before: GameState, { state, move }: MatchUpdate): boolean {
   if (move && RITUAL_MOVES.has(move.action.t)) return move.by === me;
@@ -136,6 +131,6 @@ function combatOf(before: GameState, { events, move }: MatchUpdate): { by: CardI
   if (!mode) return null;
   const by = unblockedAttackers(before);
   const powers = by.map((c) => CARD_DEFS[c.defId]?.power ?? 0);
-  if (powers.length === 0) return { by, damage: 0 };
+  if (powers.length === 0 || damagePrevented(before)) return { by, damage: 0 };
   return { by, damage: mode === 'additive' ? powers.reduce((a, b) => a + b) : powers.reduce((a, b) => a * b) };
 }

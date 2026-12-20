@@ -7,10 +7,7 @@
 //
 //  - the viewer is pending: at the shown deadline, head.at + turnShownMs, so the
 //    kind's default applies (and counts toward the viewer's AFK where the kind
-//    counts). In the replenish and draw steps (kind 'early') already
-//    EARLY_AUTO_MS after head.at, as a claimTimeout, which leaves the AFK count
-//    alone (an advancePhase would reset it). Without this an online game stalls
-//    in every replenish and draw step;
+//    counts);
 //  - the opponent is pending: once head.at + turnMs has passed (the rules'
 //    window for the waiting player), plus DEADLINE_MARGIN_MS. The idle player
 //    gets the same default, and the claim that brings them to afkLimit ends the
@@ -42,7 +39,7 @@
 // at maxSeq (no move can follow it).
 import type { GameState, PendingKind } from '../../types';
 import type { Uid } from '../../game/actions/types';
-import { EARLY_AUTO_MS, endsByWindow, gameConfig, getPending, timeoutCountsTowardAfk, type Pending } from '../../game/pending';
+import { endsByWindow, gameConfig, getPending, timeoutCountsTowardAfk, type Pending } from '../../game/pending';
 import type { Limits, MatchHead, MatchPresenceValue, MatchResult } from '../../net/contract';
 import { planAbandon } from './abandon';
 import { hasResult } from './result';
@@ -70,8 +67,6 @@ export interface TurnDeadlineSession extends ClaimSession {
 
 /** Why this client will send claimTimeout. */
 export type AutoClaim =
-  /** The viewer's replenish or draw step: the early auto-advance. */
-  | 'early'
   /** The viewer's own wait reached the shown deadline: its default applies. */
   | 'own'
   /** The opponent's wait passed turnMs: the waiting player claims it. */
@@ -204,23 +199,22 @@ export function planTurnDeadline(input: TurnDeadlineInput): TurnDeadlinePlan {
   const pending = getPending(state);
   if (!pending || pending.actors.length !== 1 || pending.actors[0] !== head.toAct) return none;
   const mine = head.toAct === input.viewer;
-  const early = pending.kind === 'early';
   // Each limit of the wait (from head.at) ends with the turn window (from head.ws) if that is earlier.
   const windowAt = typeof head.ws === 'number' && Number.isFinite(head.ws) ? head.ws : Infinity;
-  const shown = (turn: number): number => Math.min(head.at + turn, windowAt + limits.windowShownMs);
+  const shownAt = Math.min(head.at + limits.turnShownMs, windowAt + limits.windowShownMs);
   const claimAt = Math.min(head.at + limits.turnMs, windowAt + limits.windowMs);
   const afkHeld = mine && input.abandonPending === true && ownClaimEndsMatch(state, pending, input.viewer);
-  const autoClaimAt = mine ? shown(early ? EARLY_AUTO_MS : limits.turnShownMs) : claimAt + DEADLINE_MARGIN_MS;
+  const autoClaimAt = mine ? shownAt : claimAt + DEADLINE_MARGIN_MS;
   return {
     view: {
       seq: head.seq,
       pending: head.toAct,
       kind: pending.kind,
       mine,
-      shownAt: shown(limits.turnShownMs),
+      shownAt,
       claimAt,
       autoClaimAt: afkHeld ? null : autoClaimAt,
-      autoClaim: afkHeld ? null : mine ? (early ? 'early' : 'own') : 'waiting',
+      autoClaim: afkHeld ? null : mine ? 'own' : 'waiting',
       afkHeld,
       ...(endsByWindow(state, true) ? { byWindow: true } : {}),
     },

@@ -251,7 +251,7 @@ card id; the driver throws when a transcript has one, and
 ### The golden
 
 `sp/golden/willow.json` is the transcript of the game played with seed
-`scape-e2e-27`: a victory in 10 turns, 87 player inputs, 83 log lines, 72.2 s
+`scape-e2e-34`: a victory in 8 turns, 73 player inputs, 74 log lines, 56.7 s
 of game time. `golden:check` replays its `meta`, so the check needs no
 arguments. On a difference it prints the first differing JSON paths and writes
 `test-results/golden/willow.actual.json` and `willow.expected.json` for a full
@@ -261,7 +261,7 @@ diff. It refuses a golden written by another `TRANSCRIPT_FORMAT`,
 `sp/willow/coverage.ts` measures what a game exercises (17 features: each
 spell, the new-Ancient choice, Cancel, Wasp, blocks, both damage choices,
 sacrifice, single and all-out attacks, the Ancient, a spell at Willow, Willow's
-spells and Cancels, rituals). Seed `scape-e2e-27` covers 12. The golden's unit
+spells and Cancels, rituals). Seed `scape-e2e-34` covers 10. The golden's unit
 test fails if a golden covers fewer than half.
 
 ### Re-recording

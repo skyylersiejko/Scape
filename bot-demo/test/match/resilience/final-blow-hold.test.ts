@@ -33,7 +33,7 @@ const LATENCY = 120;
 /** The seq of the head the window opened on (any seq after the start marker). */
 const SEQ = 3;
 
-/** S0 of a fixed match under production LIMITS, and the first player's play1 (main). */
+/** S0 of a fixed match under production LIMITS: the first player's play1. */
 function prodPlay1(): { play1: GameState; first: Uid; second: Uid } {
   const s = buildStartState({
     mid: MID,
@@ -43,9 +43,7 @@ function prodPlay1(): { play1: GameState; first: Uid; second: Uid } {
     limits: LIMITS,
   });
   if (!s.ok) throw new Error(s.reason);
-  const first = s.toAct;
-  const play1 = play(play(s.state, first, { t: 'advancePhase' }, T0), first, { t: 'advancePhase' }, T0);
-  return { play1, first, second: opponentOf(play1, first) };
+  return { play1: s.state, first: s.toAct, second: opponentOf(s.state, s.toAct) };
 }
 
 const seatOf = (state: GameState, uid: Uid) => (state.player1 === uid ? 'p1State' : 'p2State');
@@ -70,11 +68,11 @@ function openWindow(state: GameState, striker: Uid, timeouts = 0): GameState {
 function withBlow(open: GameState, holder: Uid): GameState {
   const striker = open.finalBlow!.uid;
   const seat = seatOf(open, striker);
-  const ignite = { id: 'c900', defId: 'ignite', exhausted: false, counters: 0, owner: striker };
+  const ignite = { id: 'c900', defId: 'ignite', exhausted: false, counters: 0 };
   const s = beginPriorityWindow({
     ...open,
     [seat]: { ...open[seat], limbo: [...open[seat].limbo, ignite] },
-    stack: [{ id: 'c901', cardInstanceId: ignite.id, cardDefId: 'ignite', playerId: striker, target: 'opponent' }],
+    stack: [{ id: 'c901', cardInstanceId: ignite.id, cardDefId: 'ignite', playerId: striker, paid: 0, target: 'opponent' }],
     stackHistoryPlays: [...open.stackHistoryPlays, { defId: 'ignite', playerId: striker }],
   }, holder);
   return { ...s, deadline: computeDeadline(s, { now: T0, online: true }) };

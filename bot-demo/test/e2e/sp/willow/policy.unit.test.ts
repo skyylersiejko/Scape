@@ -7,7 +7,7 @@ let nextId = 0;
 function being(name: string, power: number, toughness: number, extra: Partial<CardView> = {}): CardView {
   return {
     id: `id${++nextId}`, def: name.toLowerCase(), name, type: 'being', exhausted: false, attacker: false, blocker: false,
-    selected: false, onStack: false, sick: false, power, toughness, damage: 0, ...extra,
+    selected: false, onStack: false, power, toughness, damage: 0, ...extra,
   };
 }
 

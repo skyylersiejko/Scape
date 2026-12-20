@@ -12,6 +12,7 @@
 //    (disputes.mjs), the counts and the marker (ranked.mjs), the admins' list, the pair kept
 //    apart, then the ruling with its review and the rating change in one update.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { ActionType } from '../../src/game/actions/types';
 import {
   DISPUTES_QUERY_MAX,
   activePath,
@@ -165,10 +166,10 @@ describe.skipIf(!DB_EMU)('across the rules modules', () => {
   }
 
   /** One move of `p` on the head as the server has it. */
-  async function move(g: RankedMatch, p: Account, t: MoveWrite['t'], toAct: string, claim?: MoveWrite['claim']): Promise<void> {
+  async function move(g: RankedMatch, p: Account, t: ActionType, toAct: string, claim?: MoveWrite['claim']): Promise<void> {
     const head = await read(p, headPath(g.mid));
     const seq = head.seq + 1;
-    await must(p, `move ${seq}: ${t}`, moveUpdate({ mid: g.mid, seq, by: p.uid, t, a: payload(t), h: dig(`s${seq}`), toAct, claim }, TS, { meta: g.meta, head }));
+    await must(p, `move ${seq}: ${t}`, moveUpdate({ mid: g.mid, seq, by: p.uid, a: payload(t), h: dig(`s${seq}`), toAct, claim }, TS, { meta: g.meta, head }));
   }
 
   it('B1: a guest becomes a verified account with a username, shows in the lobby, posts, sends a friend request, is paired in ranked, and its result is applied', async () => {

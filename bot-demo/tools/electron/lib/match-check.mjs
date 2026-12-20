@@ -144,7 +144,7 @@ async function checkResult(check, { backend, desktop, theirs, me, them, mid, sea
   const { replayed } = await rebuild(mid, node, LIMITS);
   const [over] = eventsOf(replayed, 'gameOver');
   const winner = seats[0].result === 'victory' ? me : them;
-  const late = eventsOf(replayed, 'timeout').filter((t) => t.kind !== 'early');
+  const late = eventsOf(replayed, 'timeout');
   const free = async (uid) => (await until('the player to be free', () => backend.ns.rest(`active/${uid}`), (lock) => lock === null)) === null;
   check.fact('screens', seats.map((s) => s.result).sort().join(' and '));
   check.fact('database', { result: outcome.kind, why: node.result.claim.why, sameWinner: node.result.claim.w === winner.uid });

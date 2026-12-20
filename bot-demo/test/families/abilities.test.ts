@@ -7,16 +7,16 @@ import {
   type Setup, type Side,
 } from './fixtures';
 
-const yardOf = (n: number) => Array.from({ length: n }, (_, i) => card(`p1-y-${i}`, 'insect', P1));
+const yardOf = (n: number) => Array.from({ length: n }, (_, i) => card(`p1-y-${i}`, 'insect'));
 
 // One legal setup per ability: P1's own turn, play1, P1 holds priority, empty stack.
 const LEGAL: Record<string, { p1: Side; action: GameAction }> = {
   cultivate: {
-    p1: { yard: [card('p1-y-merfolk', 'merfolk', P1)], battlefield: [card('p1-insect-1', 'insect', P1), card('p1-insect-2', 'insect', P1)] },
+    p1: { yard: [card('p1-y-merfolk', 'merfolk')], battlefield: [card('p1-insect-1', 'insect'), card('p1-insect-2', 'insect')] },
     action: { t: 'cultivate', yardBeingId: 'p1-y-merfolk', sacrificeIds: ['p1-insect-1', 'p1-insect-2'] },
   },
   study: {
-    p1: { yard: [card('p1-y-ignite', 'ignite', P1)], battlefield: lands(P1, 1) },
+    p1: { yard: [card('p1-y-ignite', 'ignite')], battlefield: lands(P1, 1) },
     action: { t: 'study', yardSpellId: 'p1-y-ignite', sacrificeIds: ['p1-land-1'], target: 'opponent' },
   },
   evolve: {
@@ -24,7 +24,7 @@ const LEGAL: Record<string, { p1: Side; action: GameAction }> = {
     action: { t: 'evolve', wp: 2, landscapeId: 'p1-land-1' },
   },
   nourish: {
-    p1: { battlefield: [card('p1-merfolk', 'merfolk', P1)], yard: [card('p1-y-land', 'landscape', P1)] },
+    p1: { battlefield: [card('p1-merfolk', 'merfolk')], yard: [card('p1-y-land', 'landscape')] },
     action: { t: 'nourish', beingId: 'p1-merfolk', yardLandscapeId: 'p1-y-land' },
   },
   lastBreath: {
@@ -34,8 +34,8 @@ const LEGAL: Record<string, { p1: Side; action: GameAction }> = {
 };
 
 const STACKED: Setup = {
-  p2: { limbo: [card('p2-merfolk', 'merfolk', P2)] },
-  patch: { stack: [{ id: 'st1', cardInstanceId: 'p2-merfolk', cardDefId: 'merfolk', playerId: P2 }] },
+  p2: { limbo: [card('p2-merfolk', 'merfolk')] },
+  patch: { stack: [{ id: 'st1', cardInstanceId: 'p2-merfolk', cardDefId: 'merfolk', playerId: P2, paid: 0 }] },
 };
 
 const scenario = (name: string, setup: Setup = {}) => game({ ...setup, p1: LEGAL[name].p1, p2: setup.p2 });
@@ -82,7 +82,7 @@ describe('cultivate', () => {
   it.each(MODES)('%s: summons the yard being tapped and sends the sacrifices to the yard', (_m, ctx) => {
     const next = ok(act(scenario('cultivate'), P1, LEGAL.cultivate.action, ctx));
     expect(player(next, P1).battlefield).toEqual([
-      card('p1-y-merfolk', 'merfolk', P1, { exhausted: true, summonedThisTurn: true }),
+      card('p1-y-merfolk', 'merfolk', { exhausted: true }),
     ]);
     expect(ids(player(next, P1).yard)).toEqual(['p1-insect-1', 'p1-insect-2']);
   });
@@ -94,11 +94,11 @@ describe('cultivate', () => {
 
   it.each(MODES)("%s: rejects the opponent's yard being or beings", (_m, ctx) => {
     const s = game({
-      p1: { battlefield: [card('p1-insect-1', 'insect', P1), card('p1-insect-2', 'insect', P1)] },
-      p2: { yard: [card('p2-y-merfolk', 'merfolk', P2)], battlefield: [card('p2-merfolk', 'merfolk', P2)] },
+      p1: { battlefield: [card('p1-insect-1', 'insect'), card('p1-insect-2', 'insect')] },
+      p2: { yard: [card('p2-y-merfolk', 'merfolk')], battlefield: [card('p2-merfolk', 'merfolk')] },
     });
     expectIllegal(act(s, P1, { t: 'cultivate', yardBeingId: 'p2-y-merfolk', sacrificeIds: ['p1-insect-1', 'p1-insect-2'] }, ctx));
-    const own = scenario('cultivate', { p2: { battlefield: [card('p2-merfolk', 'merfolk', P2)] } });
+    const own = scenario('cultivate', { p2: { battlefield: [card('p2-merfolk', 'merfolk')] } });
     expectIllegal(act(own, P1, { t: 'cultivate', yardBeingId: 'p1-y-merfolk', sacrificeIds: ['p2-merfolk'] }, ctx));
   });
 });
@@ -122,7 +122,7 @@ describe('study', () => {
   });
 
   it.each(MODES)('%s: a studied spell that a Cancel takes leaves the game too', (_m, ctx) => {
-    const cast = ok(act(scenario('study', { p2: { hand: [card('p2-cancel', 'cancel', P2)] } }), P1, LEGAL.study.action, ctx));
+    const cast = ok(act(scenario('study', { p2: { hand: [card('p2-cancel', 'cancel')] } }), P1, LEGAL.study.action, ctx));
     const answered = ok(act(cast, P2, { t: 'playCard', cardId: 'p2-cancel', target: cast.stack[0].id }, ctx));
     const done = passes(answered, [P1, P2], ctx);
     expect(player(done, P2).willPower).toBe(22); // the Cancel's price, and no Ignite
@@ -133,8 +133,8 @@ describe('study', () => {
   it.each(MODES)('%s: takes cards that are worth exactly what the spell costs', (_m, ctx) => {
     const s = game({
       p1: {
-        yard: [card('p1-y-spike', 'spike', P1)],
-        battlefield: [...lands(P1, 4), card('p1-insect', 'insect', P1), card('p1-merfolk', 'merfolk', P1), card('p1-pondus', 'pondus', P1), card('p1-cephalodon', 'cephalodon', P1)],
+        yard: [card('p1-y-spike', 'spike')],
+        battlefield: [...lands(P1, 4), card('p1-insect', 'insect'), card('p1-merfolk', 'merfolk'), card('p1-pondus', 'pondus'), card('p1-cephalodon', 'cephalodon')],
       },
     });
     const study = (...sacrificeIds: string[]) => act(s, P1, { t: 'study', yardSpellId: 'p1-y-spike', sacrificeIds, target: 'opponent' }, ctx);
@@ -158,9 +158,9 @@ describe('study', () => {
   });
 
   it.each(MODES)('%s: rejects a target that the spell does not take', (_m, ctx) => {
-    const s = scenario('study', { p2: { battlefield: [card('p2-land', 'landscape', P2)] } });
+    const s = scenario('study', { p2: { battlefield: [card('p2-land', 'landscape')] } });
     expectIllegal(act(s, P1, { t: 'study', yardSpellId: 'p1-y-ignite', sacrificeIds: ['p1-land-1'], target: 'p2-land' }, ctx), /target the opponent/);
-    const grow = game({ p1: { yard: [card('p1-y-grow', 'grow', P1)], battlefield: lands(P1, 3), deck: lands(P1, 1) } });
+    const grow = game({ p1: { yard: [card('p1-y-grow', 'grow')], battlefield: lands(P1, 3), deck: lands(P1, 1) } });
     const growAt: GameAction = { t: 'study', yardSpellId: 'p1-y-grow', sacrificeIds: ['p1-land-1', 'p1-land-2', 'p1-land-3'], target: 'opponent' };
     expectIllegal(act(grow, P1, growAt, ctx), /no target/);
   });
@@ -171,7 +171,7 @@ describe('evolve', () => {
     const next = ok(act(scenario('evolve'), P1, LEGAL.evolve.action, ctx));
     const bf = player(next, P1).battlefield;
     expect(bf.map(c => c.defId)).toEqual(['evolved_2', 'landscape']);
-    expect(bf[0]).toMatchObject({ owner: P1, exhausted: true, summonedThisTurn: true });
+    expect(bf[0].exhausted).toBe(true);
     expect(player(next, P1).willPower).toBe(23);
   });
 
@@ -186,7 +186,7 @@ describe('evolve', () => {
   it.each(MODES)("%s: rejects a being or the opponent's landscape", (_m, ctx) => {
     const s = scenario('evolve', { p2: { battlefield: lands(P2, 1) } });
     expectIllegal(act(s, P1, { t: 'evolve', wp: 1, landscapeId: 'p2-land-1' }, ctx));
-    const withBeing = game({ p1: { battlefield: [...lands(P1, 2), card('p1-merfolk', 'merfolk', P1)] } });
+    const withBeing = game({ p1: { battlefield: [...lands(P1, 2), card('p1-merfolk', 'merfolk')] } });
     expectIllegal(act(withBeing, P1, { t: 'evolve', wp: 1, landscapeId: 'p1-merfolk' }, ctx));
   });
 });
@@ -200,9 +200,9 @@ describe('nourish', () => {
   });
 
   it.each(MODES)("%s: rejects the opponent's being and a yard card that is not a landscape", (_m, ctx) => {
-    const s = scenario('nourish', { p2: { battlefield: [card('p2-merfolk', 'merfolk', P2)] } });
+    const s = scenario('nourish', { p2: { battlefield: [card('p2-merfolk', 'merfolk')] } });
     expectIllegal(act(s, P1, { t: 'nourish', beingId: 'p2-merfolk', yardLandscapeId: 'p1-y-land' }, ctx));
-    const notLand = game({ p1: { battlefield: [card('p1-merfolk', 'merfolk', P1)], yard: [card('p1-y-grow', 'grow', P1)] } });
+    const notLand = game({ p1: { battlefield: [card('p1-merfolk', 'merfolk')], yard: [card('p1-y-grow', 'grow')] } });
     expectIllegal(act(notLand, P1, { t: 'nourish', beingId: 'p1-merfolk', yardLandscapeId: 'p1-y-grow' }, ctx));
   });
 });
@@ -216,7 +216,7 @@ describe('lastBreath', () => {
   });
 
   it.each(MODES)('%s: over the stack it helps whoever has paid their last WP, and a pass from before it no longer counts', (_m, ctx) => {
-    const s = game({ p1: { hand: [card('p1-h-ignite', 'ignite', P1)], yard: yardOf(10), willPower: 1 } });
+    const s = game({ p1: { hand: [card('p1-h-ignite', 'ignite')], yard: yardOf(10), willPower: 1 } });
     const cast = ok(act(s, P1, { t: 'playCard', cardId: 'p1-h-ignite', target: 'opponent' }, ctx));
     expect(player(cast, P1).willPower).toBe(0);
     const saved = ok(act(passes(cast, [P2], ctx), P1, { t: 'lastBreath' }, ctx));

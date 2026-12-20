@@ -19,7 +19,7 @@ let screens: Record<string, BotGameScreen> = {};
 let els: Record<string, HTMLElement> = {};
 
 function openPair(): LoopbackPair {
-  const pair = new LoopbackPair(createInitialGameState('match1', A, B, 100, 100, { seed: SEED, now: Date.now() }));
+  const pair = new LoopbackPair(createInitialGameState('match1', A, B, { seed: SEED, now: Date.now() }));
   document.body.innerHTML = '';
   for (const uid of [A, B]) {
     screens[uid] = new BotGameScreen(() => {}, {
@@ -66,14 +66,9 @@ describe('two seats over one action log', () => {
     expect(q(turn, '.center-turn-label.turn-yours')).not.toBeNull();
     expect(q(idle, '.center-turn-label.turn-bot')!.textContent).toContain(NAMES[turn]);
 
-    // Nothing moves by itself. The replenish and the draw step end by the turn player's
-    // timeouts, which are claimed on the controller's side.
+    // The game begins in the turn player's first play phase, and nothing moves by itself.
     await vi.advanceTimersByTimeAsync(2_600);
-    expect(pair.log).toHaveLength(2);
-    for (let i = 0; i < 2; i++) await pair.controllers[turn].act({ t: 'claimTimeout' });
-    expect(pair.log.map(m => [m.by, m.action.t])).toEqual([
-      [A, 'selectAncient'], [B, 'selectAncient'], [turn, 'claimTimeout'], [turn, 'claimTimeout'],
-    ]);
+    expect(pair.log.map(m => [m.by, m.action.t])).toEqual([[A, 'selectAncient'], [B, 'selectAncient']]);
     for (const uid of [A, B]) expect(q(uid, '.center-phase-text')!.textContent).toBe('PLAY 1');
 
     // The turn player plays a landscape from their hand.

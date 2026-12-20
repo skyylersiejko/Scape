@@ -57,12 +57,17 @@ export interface GameSpec {
    * a final-blow window is open. Without one, such windows are rare.
    */
   readonly keeper: Uid | null;
+  /**
+   * Both players keep a landscape in play, as anyone would: a turn that ends without one
+   * loses the game (CONTRACT §8). Players who give up whatever they can are soon there.
+   */
+  readonly careful: boolean;
   readonly idle: { readonly who: Uid; readonly fromStep: number; readonly kind: IdleKind } | null;
   readonly maxSteps: number;
 }
 
 /** Why a step was written, for the statistics. */
-export type StepKind = 'move' | 'own-claim' | 'early-claim' | 'wait-claim' | 'concede' | 'abandon';
+export type StepKind = 'move' | 'own-claim' | 'wait-claim' | 'concede' | 'abandon';
 
 /** One accepted action. */
 export interface Step {
@@ -89,12 +94,10 @@ export const T0 = 1_764_770_000_000;
 /** The timer each pending kind runs on (CONTRACT.md §6.8, the table's "Timer" column). */
 export function timerMs(kind: PendingKind, limits: Limits | null): number {
   if (!limits) {
-    if (kind === 'early') return WILLOW_TIMERS.early;
     if (kind === 'pregame') return WILLOW_TIMERS.pregame;
     if (kind === 'blocks') return WILLOW_TIMERS.blocks;
     return WILLOW_TIMERS.priority;
   }
-  if (kind === 'early') return limits.earlyMs;
   if (kind === 'pregame') return limits.ancientMs;
   return limits.turnShownMs;
 }
@@ -102,6 +105,7 @@ export function timerMs(kind: PendingKind, limits: Limits | null): number {
 /** Whether a claimed timeout of this kind adds a strike (CONTRACT.md §6.8, "Counts toward AFK"). */
 export const COUNTS_TOWARD_AFK: Readonly<Record<PendingKind, boolean>> = {
   discard: true,
+  recycle: true,
   finalBlow: true,
   stack: true,
   damageChoice: true,

@@ -15,15 +15,15 @@ import { A, B, META, MID, PICK_A, PICK_B, SEED, playLog, start } from './fixture
 describe('the start state S0', () => {
   it('is the genesis with a\'s pick applied first, then b\'s', () => {
     const s = start();
-    const genesis = createInitialGameState(MID, A, B, 100, 100, { seed: SEED, now: META.at, cfg: onlineGameConfig(TEST_LIMITS) });
+    const genesis = createInitialGameState(MID, A, B, { seed: SEED, now: META.at, cfg: onlineGameConfig(TEST_LIMITS) });
     expect(s.genesis).toEqual(genesis);
     const s1 = applyAction(genesis, A, { t: 'selectAncient', defId: PICK_A.d }, { now: PICK_A.at, online: true });
     if (!s1.ok) throw new Error(s1.reason);
     const s2 = applyAction(s1.state, B, { t: 'selectAncient', defId: PICK_B.d }, { now: PICK_B.at, online: true });
     if (!s2.ok) throw new Error(s2.reason);
     // a's Ancient takes the first id after the 128 deck cards, b's the next, whoever picked first.
-    expect(s.state.p1State.ancient).toMatchObject({ id: 'c128', defId: PICK_A.d, owner: A });
-    expect(s.state.p2State.ancient).toMatchObject({ id: 'c129', defId: PICK_B.d, owner: B });
+    expect(s.state.p1State.ancient).toMatchObject({ id: 'c128', defId: PICK_A.d });
+    expect(s.state.p2State.ancient).toMatchObject({ id: 'c129', defId: PICK_B.d });
     expect({ ...s.state, deadline: null }).toEqual({ ...s2.state, deadline: null });
     expect(s.state.started).toBe(true);
     expect(s.state.cfg).toEqual(onlineGameConfig(TEST_LIMITS));
@@ -48,10 +48,10 @@ describe('the start state S0', () => {
   it('runs the first deadline from the later pick, whoever picked last', () => {
     const later = Math.max(PICK_A.at, PICK_B.at);
     const s = start();
-    expect(s.state.deadline?.at).toBe(later + TEST_LIMITS.earlyMs);
+    expect(s.state.deadline?.at).toBe(later + TEST_LIMITS.turnShownMs);
     const bFirst = start({ pickA: { ...PICK_A, at: META.at + 9_000 }, pickB: { ...PICK_B, at: META.at + 1_000 } });
-    expect(bFirst.state.deadline?.at).toBe(META.at + 9_000 + TEST_LIMITS.earlyMs);
-    expect(bFirst.state.deadline?.kind).toBe('early');
+    expect(bFirst.state.deadline?.at).toBe(META.at + 9_000 + TEST_LIMITS.turnShownMs);
+    expect(bFirst.state.deadline?.kind).toBe('main');
   });
 
   it('depends on the seed, the players, the picks and the limits', () => {
@@ -142,21 +142,20 @@ describe('replay', () => {
 
   it('finds a move by the player who is not to act (toAct) and an illegal one (a card the mover does not hold)', () => {
     const e1 = game.actions[actionKey(1)];
-    const wrongPlayer = { ...game.actions, [actionKey(1)]: { ...e1, by: e1.by === A ? B : A } };
+    const wrongPlayer = { ...game.actions, [actionKey(1)]: { ...e1, by: e1.by === 'a' ? 'b' : 'a' } };
     expect(replay(s0, wrongPlayer, clock).finding).toMatchObject({ seq: 1, why: 'toAct' });
     const notInHand = encodeAction({ t: 'playCard', cardId: 'c999' });
-    const forged = { ...game.actions, [actionKey(1)]: { ...e1, t: 'playCard' as const, a: notInHand } };
+    const forged = { ...game.actions, [actionKey(1)]: { ...e1, a: notInHand } };
     expect(replay(s0, forged, clock).finding).toMatchObject({ seq: 1, why: 'illegal' });
   });
 
-  it('finds unparsable entries: payload, type mismatch, non-canonical JSON, wrong n, bad by, at or h', () => {
+  it('finds unparsable entries: payload, non-canonical JSON, bad by, at or h', () => {
     const e1 = game.actions[actionKey(1)];
     const variants: Array<[string, unknown]> = [
       ['payload', { ...e1, a: '{"t":"nope"}' }],
-      ['t mismatch', { ...e1, t: 'endTurn' }],
       ['non-canonical', { ...e1, a: ` ${e1.a}` }],
-      ['wrong n', { ...e1, n: 2 }],
-      ['stranger', { ...e1, by: 'carol3' }],
+      ['no seat', { ...e1, by: 'c' }],
+      ['a player instead of a seat', { ...e1, by: A }],
       ['no at', { ...e1, at: 'soon' }],
       ['bad h', { ...e1, h: 'NOT-A-DIGEST' }],
       ['not an object', 'x'],
@@ -180,7 +179,7 @@ describe('replay', () => {
     const e1 = game.actions[actionKey(1)];
     const r = applyEntry(s0, 1, e1, { prevAt: S0.at, turnMs: TEST_LIMITS.turnMs });
     if (!r.ok) throw new Error(r.finding.detail);
-    expect(r.applied.move).toMatchObject({ seq: 1, by: e1.by, at: e1.at });
+    expect(r.applied.move).toMatchObject({ seq: 1, by: toActOf(s0), at: e1.at });
     expect(r.applied.digest).toBe(e1.h);
     expect(Array.isArray(r.applied.events)).toBe(true);
   });

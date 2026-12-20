@@ -29,6 +29,7 @@ import { applyAction } from '../../src/game/reducer';
 import { prepareMove, stateDigest, toActOf } from '../../src/match/online/moves';
 import { replay } from '../../src/match/online/replay';
 import type { MatchHead, MoveWrite, ResultClaim } from '../../src/net/contract';
+import { seatOf } from '../lib/log';
 import {
   P1, P2, STRANGER, T0, accepted, card, cid, combatState, deepFreeze, local, online, other, patchPlayer, rejected, run,
   turnState, withStack,
@@ -43,8 +44,6 @@ interface Spec {
   lands?: string;
   /** `me`'s hand, by card definition, in hand order. */
   hand: string[];
-  /** `me`'s Ignite boost. */
-  boost?: number;
   oppWp: number;
   /** Cards already on the stack, bottom first; Ignites and Spikes are aimed at their caster's opponent. */
   stack?: Array<['me' | 'opp', string]>;
@@ -62,18 +61,18 @@ const isBlow = (defId: string) => ['ignite', 'spike'].includes(CARD_DEFS[defId]?
 /** The position with `me` holding priority on `turn`'s turn (play1), deep-frozen. A Cancel on the stack takes the card under it. */
 function position(spec: Spec, me: string, turn: string = me): GameState {
   const opp = other(me);
-  const lands = [...(spec.lands ?? '')].map((k, i) => card(landId(me, i), 'landscape', me, { exhausted: k === 'x' }));
-  const hand = spec.hand.map((defId, i) => card(handId(me, i), defId, me));
+  const lands = [...(spec.lands ?? '')].map((k, i) => card(landId(me, i), 'landscape', { exhausted: k === 'x' }));
+  const hand = spec.hand.map((defId, i) => card(handId(me, i), defId));
   const onStack = (spec.stack ?? []).map(([who, defId], i) => {
     const caster = who === 'me' ? me : opp;
-    return { caster, card: card(id(caster, 80 + i), defId, caster), entryId: id(caster, 90 + i) };
+    return { caster, card: card(id(caster, 80 + i), defId), entryId: id(caster, 90 + i) };
   });
   const limboOf = (uid: string) => onStack.filter(x => x.caster === uid).map(x => x.card);
   let s = turnState(turn, me);
-  s = patchPlayer(s, me, { willPower: spec.wp, battlefield: lands, hand, limbo: limboOf(me), igniteBoost: spec.boost ?? 0 });
+  s = patchPlayer(s, me, { willPower: spec.wp, battlefield: lands, hand, limbo: limboOf(me) });
   s = patchPlayer(s, opp, { willPower: spec.oppWp, limbo: limboOf(opp) });
   const stack: StackEntry[] = onStack.map((x, i) => ({
-    id: x.entryId, cardInstanceId: x.card.id, cardDefId: x.card.defId, playerId: x.caster,
+    id: x.entryId, cardInstanceId: x.card.id, cardDefId: x.card.defId, playerId: x.caster, paid: 0,
     ...(isBlow(x.card.defId) ? { target: 'opponent' } : {}),
     ...(x.card.defId === 'cancel' ? { target: onStack[i - 1]?.entryId } : {}),
   }));
@@ -154,16 +153,18 @@ const TABLE: Array<{ name: string; spec: Spec; want: Want | null }> = [
     spec: { wp: 0, lands: 'uuuu', hand: ['cancel', 'grow', 'pondus', 'landscape'], oppWp: 1 }, want: null },
   { name: 'an empty hand -> none',
     spec: { wp: 5, lands: 'uu', hand: [], oppWp: 1 }, want: null },
-  { name: 'not enough damage: two Ignites against 5 WP -> none',
-    spec: { wp: 0, lands: 'uuuu', hand: ['ignite', 'ignite'], oppWp: 5 }, want: null },
-  { name: 'several Ignites: 0 WP, three landscapes, three Ignites, opponent at 6 -> all three',
-    spec: { wp: 0, lands: 'uuu', hand: ['ignite', 'ignite', 'ignite'], oppWp: 6 },
-    want: { harvest: [0, 1, 2], cast: [0, 1, 2], damage: 6 } },
+  { name: 'an Ignite counts for every other one: two deal 3 each, against 6 WP',
+    spec: { wp: 2, hand: ['ignite', 'ignite'], oppWp: 6 }, want: { harvest: [], cast: [0, 1], damage: 6 } },
+  { name: 'not enough damage: two Ignites against 7 WP -> none',
+    spec: { wp: 0, lands: 'uuuu', hand: ['ignite', 'ignite'], oppWp: 7 }, want: null },
+  { name: 'several Ignites: 0 WP, three landscapes, three Ignites, opponent at 12 -> all three, for 4 each',
+    spec: { wp: 0, lands: 'uuu', hand: ['ignite', 'ignite', 'ignite'], oppWp: 12 },
+    want: { harvest: [0, 1, 2], cast: [0, 1, 2], damage: 12 } },
   { name: 'several cards: a Spike and an Ignite for 6, in hand order',
     spec: { wp: 0, lands: 'uuuu', hand: ['spike', 'grow', 'ignite'], oppWp: 6 },
     want: { harvest: [0, 1, 2, 3], cast: [0, 2], damage: 6 } },
   { name: 'fewer harvests beat fewer cards: at 2 WP two Ignites, not a Spike that needs a harvest',
-    spec: { wp: 2, lands: 'u', hand: ['ignite', 'spike', 'ignite'], oppWp: 4 }, want: { harvest: [], cast: [0, 2], damage: 4 } },
+    spec: { wp: 2, lands: 'u', hand: ['ignite', 'spike', 'ignite'], oppWp: 4 }, want: { harvest: [], cast: [0, 2], damage: 6 } },
   { name: 'fewer cards when the harvests tie: at 5 WP the Spike, not two Ignites',
     spec: { wp: 5, hand: ['ignite', 'ignite', 'spike'], oppWp: 4 }, want: { harvest: [], cast: [2], damage: 4 } },
   { name: 'less WP when harvests and cards tie: at 5 WP against 2, the Ignite',
@@ -178,15 +179,9 @@ const TABLE: Array<{ name: string; spec: Spec; want: Want | null }> = [
   { name: 'a stack that is lethal already: the cheapest card, to be the last on it',
     spec: { wp: 0, lands: 'uuu', hand: ['spike', 'ignite'], oppWp: 4, stack: [['me', 'spike']] },
     want: { harvest: [0], cast: [1], damage: 2 } },
-  { name: 'the opponent\'s answer on the stack hits the striker, not the opponent',
-    spec: { wp: 0, lands: 'u', hand: ['ignite'], oppWp: 4, stack: [['me', 'ignite'], ['opp', 'ignite']] },
-    want: { harvest: [0], cast: [0], damage: 2 } },
-  { name: 'Ignite\'s boost comes from the engine: +1 once, so two Ignites make 5',
-    spec: { wp: 2, hand: ['ignite', 'ignite'], boost: 1, oppWp: 5 }, want: { harvest: [], cast: [0, 1], damage: 5 } },
-  { name: 'Ignite\'s boost does not apply twice: two Ignites against 6 -> none',
-    spec: { wp: 2, hand: ['ignite', 'ignite'], boost: 1, oppWp: 6 }, want: null },
-  { name: 'Ignite\'s boost: one Ignite for 3',
-    spec: { wp: 1, hand: ['ignite'], boost: 1, oppWp: 3 }, want: { harvest: [], cast: [0], damage: 3 } },
+  { name: 'the opponent\'s answer on the stack hits the striker, and counts for the striker\'s Ignites: from 3 to twice 4',
+    spec: { wp: 0, lands: 'u', hand: ['ignite'], oppWp: 8, stack: [['me', 'ignite'], ['opp', 'ignite']] },
+    want: { harvest: [0], cast: [0], damage: 5 } },
   { name: 'a window that opened with both below 1: any castable blow, whatever WP the opponent gained since (E4)',
     spec: { wp: 0, lands: 'u', hand: ['ignite'], oppWp: 5, both: true }, want: { harvest: [0], cast: [0], damage: 2 } },
 ];
@@ -280,16 +275,16 @@ const ANSWERS: Array<{ name: string; spec: Spec; opts: BlowOptions; want: Want |
     opts: { needed: 0, harvestOnlyBelow1: true, maxCasts: 1 }, want: { harvest: [], cast: [0], damage: 4 } },
   { name: 'B: at -1 WP, two harvests bring it to 1',
     spec: { wp: -1, lands: 'uuu', hand: ['ignite'], oppWp: 0, stack: [['opp', 'ignite']], window: 'opp' },
-    opts: { needed: 0, harvestOnlyBelow1: true, maxCasts: 1 }, want: { harvest: [0, 1], cast: [0], damage: 2 } },
+    opts: { needed: 0, harvestOnlyBelow1: true, maxCasts: 1 }, want: { harvest: [0, 1], cast: [0], damage: 3 } },
   { name: 'B: at 1 WP no harvest at all, so a Spike is out of reach -> none',
     spec: { wp: 1, lands: 'uu', hand: ['spike'], oppWp: 0, stack: [['opp', 'ignite']], window: 'opp' },
     opts: { needed: 0, harvestOnlyBelow1: true, maxCasts: 1 }, want: null },
   { name: 'maxCasts: three Ignites needed, two allowed -> none',
-    spec: { wp: 0, lands: 'uuu', hand: ['ignite', 'ignite', 'ignite'], oppWp: 6 },
-    opts: { needed: 6, maxCasts: 2 }, want: null },
+    spec: { wp: 0, lands: 'uuu', hand: ['ignite', 'ignite', 'ignite'], oppWp: 7 },
+    opts: { needed: 7, maxCasts: 2 }, want: null },
   { name: 'maxCasts: three allowed, all three',
-    spec: { wp: 0, lands: 'uuu', hand: ['ignite', 'ignite', 'ignite'], oppWp: 6 },
-    opts: { needed: 6, maxCasts: 3 }, want: { harvest: [0, 1, 2], cast: [0, 1, 2], damage: 6 } },
+    spec: { wp: 0, lands: 'uuu', hand: ['ignite', 'ignite', 'ignite'], oppWp: 7 },
+    opts: { needed: 7, maxCasts: 3 }, want: { harvest: [0, 1, 2], cast: [0, 1, 2], damage: 12 } },
   { name: 'maxCasts 0 -> none',
     spec: { wp: 5, hand: ['ignite'], oppWp: 1 }, opts: { needed: 0, maxCasts: 0 }, want: null },
   { name: 'needed is what the new cards add: 4 more on top of a Spike already there',
@@ -314,27 +309,30 @@ describe.each([P1, P2])('cheapestBlows, caster %s', (me) => {
 
 describe.each([P1, P2])('stackDamageTo, the engine\'s resolution on a scratch copy (%s)', (me) => {
   const opp = other(me);
-  const at = (stack: Spec['stack'], boost = 0, oppWp = 9) => position({ wp: 0, hand: [], boost, oppWp, stack }, me);
+  const at = (stack: Spec['stack'], oppWp = 9) => position({ wp: 0, hand: [], oppWp, stack }, me);
 
   it('each player\'s damage from a mixed stack, and none from an empty one or for a stranger', () => {
     const s = at([['me', 'spike'], ['me', 'ignite'], ['opp', 'ignite']]);
-    expect(stackDamageTo(s, opp)).toBe(6);
-    expect(stackDamageTo(s, me)).toBe(2);
+    expect(stackDamageTo(s, opp)).toBe(4 + 3);
+    expect(stackDamageTo(s, me)).toBe(3);
     expect(stackDamageTo(at([]), opp)).toBe(0);
     expect(stackDamageTo(s, STRANGER)).toBe(0);
   });
 
   it('the full damage even past 0 WP (the probe keeps WP out of reach of the floor)', () => {
-    expect(stackDamageTo(at([['me', 'spike']], 0, 1), opp)).toBe(4);
+    expect(stackDamageTo(at([['me', 'spike']], 1), opp)).toBe(4);
   });
 
-  it('Ignite\'s boost once: two boosted Ignites make 5', () => {
-    expect(stackDamageTo(at([['me', 'ignite'], ['me', 'ignite']], 1), opp)).toBe(5);
+  it('each Ignite deals 1 more for every other one: two make 6, three 12', () => {
+    expect(stackDamageTo(at([['me', 'ignite'], ['me', 'ignite']]), opp)).toBe(6);
+    expect(stackDamageTo(at([['me', 'ignite'], ['me', 'ignite'], ['me', 'ignite']]), opp)).toBe(12);
   });
 
   it('a Cancel on the stack counters the card it was aimed at, as the engine resolves it', () => {
     expect(stackDamageTo(at([['me', 'spike'], ['opp', 'cancel']]), opp)).toBe(0);
     expect(stackDamageTo(at([['me', 'spike'], ['opp', 'cancel'], ['me', 'ignite']]), opp)).toBe(2);
+    // The Ignite that it counters lay on the stack when that began to resolve, so it counts for the other one.
+    expect(stackDamageTo(at([['me', 'ignite'], ['opp', 'cancel'], ['me', 'ignite']]), opp)).toBe(3);
   });
 });
 
@@ -467,7 +465,8 @@ describe.each(MODES)('the zero rule and FINAL BLOW (%s)', (_mode, mk) => {
     const nonBlows: GameAction[] = [
       cast(cid(striker, 'can')), cast(cid(striker, 'ins')), cast(cid(striker, 'land')),
       cast(cid(striker, 'ign2'), striker), cast(cid(striker, 'ign2'), cid(caster, 'mer')),
-      { t: 'useAncient' }, { t: 'sacrificeAncient' }, { t: 'ritualAdd', cardId: cid(striker, 'l1') },
+      { t: 'useAncient' }, { t: 'exileCancel', cardId: cid(striker, 'can') }, { t: 'ritualAdd', cardId: cid(striker, 'l1') },
+      { t: 'discardThree', cardIds: [cid(striker, 'can'), cid(striker, 'ins'), cid(striker, 'land')] },
       { t: 'advancePhase' }, { t: 'endTurn' },
     ];
     for (const action of nonBlows) expect(refusal(s, striker, action, mk()), JSON.stringify(action)).toBe(ONLY_A_BLOW);
@@ -573,7 +572,7 @@ describe.each(MODES)('the zero rule and FINAL BLOW (%s)', (_mode, mk) => {
 
   it.each(SEATS)("test 12: over the opponent's last-WP Ignite %s studies one with its last 2 WP: both are at zero at once, and the window is the other player's", (caster) => {
     const opp = other(caster);
-    let s = patchPlayer(turnState(opp), caster, { willPower: 2, yard: [card(id(caster, 70), 'ignite', caster)] });
+    let s = patchPlayer(turnState(opp), caster, { willPower: 2, yard: [card(id(caster, 70), 'ignite')] });
     s = step(patchPlayer(s, opp, { willPower: 1 }), opp, cast(cid(opp, 'ign1'), 'opponent'), mk());
     s = step(s, caster, { t: 'study', yardSpellId: id(caster, 70), sacrificeIds: [cid(caster, 'l1')], target: 'opponent' }, mk());
     expect([wp(s, caster), wp(s, opp)]).toEqual([0, 0]);
@@ -659,23 +658,24 @@ describe.each(MODES)('the zero rule and FINAL BLOW (%s)', (_mode, mk) => {
   // the Spike, the first card to resolve.
   it.each(CASES)("test 17: %s pays its last 3 WP for a Spike over two Cancels on %s's turn: the Spike hits with its +2, and the payer is at zero on the emptied stack; with no blow the opponent wins by life", (payer, turn) => {
     const opp = other(payer);
-    // The payer's Ignite, the opponent's Cancel on it, the payer's on that one, then the Spike.
+    // The payer's Ignite, two Cancels of the opponent's at it, then the Spike, which makes both free.
     let s = patchPlayer(turnState(turn, payer), payer, {
-      willPower: 7, battlefield: [],
-      hand: [card(id(payer, 49), 'ignite', payer), card(id(payer, 50), 'cancel', payer), card(id(payer, 51), 'spike', payer)],
+      willPower: 4, battlefield: [], hand: [card(id(payer, 49), 'ignite'), card(id(payer, 51), 'spike')],
     });
-    s = patchPlayer(s, opp, { willPower: 13, battlefield: [], hand: [card(id(opp, 50), 'cancel', opp)] });
+    s = patchPlayer(s, opp, { willPower: 13, battlefield: [], hand: [card(id(opp, 50), 'cancel'), card(id(opp, 51), 'cancel')] });
     s = step(s, payer, cast(id(payer, 49), 'opponent'), mk());
-    s = step(s, opp, cast(id(opp, 50), top(s)), mk());
-    s = step(s, payer, cast(id(payer, 50), top(s)), mk());
-    s = step(s, opp, PASS, mk());
+    const ignited = top(s);
+    s = step(s, opp, cast(id(opp, 50), ignited), mk());
+    s = step(s, payer, PASS, mk());
+    s = step(s, opp, cast(id(opp, 51), ignited), mk());
+    expect(wp(s, opp)).toBe(13 - 3 - 3);
     s = step(s, payer, cast(id(payer, 51), 'opponent'), mk());
-    expect([wp(s, payer), wp(s, opp), s.stack.length]).toEqual([0, 10, 4]);
+    expect([wp(s, payer), wp(s, opp), s.stack.length]).toEqual([0, 13, 4]);
     const { state, events } = stepWith(step(s, opp, PASS, mk()), payer, PASS, mk());
-    expect([state.winner, state.endReason, state.finalBlow, wp(state, opp)]).toEqual([opp, 'life', undefined, 10 - 4 - 2 - 2]);
+    expect([state.winner, state.endReason, state.finalBlow, wp(state, opp)]).toEqual([opp, 'life', undefined, 13 - 4 - 2]);
     expect(state.log.slice(-6)).toEqual([
       '⚡ DOUBLE CANCEL SPIKE: Spike deals +2 bonus damage!', 'Spike resolved.',
-      'Cancel countered Cancel.', 'Cancel resolved.', 'Ignite resolved.', `${opp} WINS!`,
+      'Cancel countered Ignite.', 'Cancel resolved.', 'Cancel resolved.', `${opp} WINS!`,
     ]);
     expect(gameOvers(events)).toEqual([{ k: 'gameOver', winner: opp, why: 'life' }]);
   });
@@ -685,11 +685,11 @@ describe.each(MODES)('the zero rule and FINAL BLOW (%s)', (_mode, mk) => {
     const opp = other(payer);
     let s = patchPlayer(turnState(turn, payer), payer, {
       willPower: 3,
-      battlefield: [card(id(payer, 60), 'landscape', payer)],
-      hand: [card(id(payer, 50), 'grow', payer), ...alsoInHand.map((defId, i) => card(id(payer, 51 + i), defId, payer))],
-      deck: [card(id(payer, 70), 'ignite', payer), card(id(payer, 71), 'landscape', payer)],
+      battlefield: [card(id(payer, 60), 'landscape')],
+      hand: [card(id(payer, 50), 'grow'), ...alsoInHand.map((defId, i) => card(id(payer, 51 + i), defId))],
+      deck: [card(id(payer, 70), 'ignite'), card(id(payer, 71), 'landscape')],
     });
-    s = patchPlayer(s, opp, { willPower: 5, battlefield: [], hand: [card(id(opp, 50), 'cancel', opp)] });
+    s = patchPlayer(s, opp, { willPower: 5, battlefield: [], hand: [card(id(opp, 50), 'cancel')] });
     s = step(s, payer, cast(id(payer, 50)), mk());
     s = step(s, opp, cast(id(opp, 50), top(s)), mk());
     expect([wp(s, payer), wp(s, opp), s.stack.length]).toEqual([0, 2, 2]);
@@ -793,7 +793,7 @@ describe('test 13 (online): a match log through a window', () => {
     expect(writes.map(w => w.toAct)).toEqual([striker, caster, striker, striker, striker, caster, '']);
     expect(writes.map(w => w.claim)).toEqual([...Array(6).fill(undefined), { w: striker, why: 'game' }]);
 
-    const log = writes.map((w, i): [number, unknown] => [w.seq, { n: w.seq, by: w.by, t: w.t, a: w.a, at: T0 + i + 1, h: w.h }]);
+    const log = writes.map((w, i): [number, unknown] => [w.seq, { by: seatOf(P1, w.by), a: w.a, at: T0 + i + 1, h: w.h }]);
     const tip = writes[writes.length - 1];
     const head: MatchHead = { seq: tip.seq, by: tip.by, at: T0 + tip.seq, toAct: tip.toAct, h: tip.h, na: 0, nb: 0, ws: T0 };
     const claim: ResultClaim = { w: striker, why: 'game', by: tip.by, at: T0 + tip.seq, seq: tip.seq, h: tip.h };
@@ -813,7 +813,7 @@ describe('R4 (online): the AFK forfeit leaves a window to decide the game', () =
     // The caster's Ignite is on the stack and the caster has passed; the striker holds priority and idles.
     let s = patchPlayer(patchPlayer(turnState(turn, caster), striker, { willPower: 2 }), caster, { willPower: 3 });
     s = withStack(s, caster, striker);
-    s = { ...s, timeouts: { [striker]: 2 }, stackPassedOnce: true, stackPassPriority: { ...s.stackPassPriority!, passOrder: { [caster]: 1 } } };
+    s = { ...s, timeouts: { [striker]: 2 }, stackPassPriority: { ...s.stackPassPriority!, passOrder: { [caster]: 1 } } };
     s = deepFreeze({ ...s, deadline: computeDeadline(s, { now: T0, online: true }) });
     const opened = stepWith(s, caster, { t: 'claimTimeout' }, online(T0 + 30_000));
     expect(opened.state.timeouts?.[striker]).toBe(3);
@@ -897,20 +897,20 @@ describe('test 14 (online): a window ends with either player\'s abandon claim or
 // a last-WP Ignite under the opponent's last-WP Grow; and E2's dropping of a held ritual
 // target.
 
-const nineLandscapes = (uid: string) => Array.from({ length: 9 }, (_, i) => card(id(uid, 60 + i), 'landscape', uid));
+const nineLandscapes = (uid: string) => Array.from({ length: 9 }, (_, i) => card(id(uid, 60 + i), 'landscape'));
 const landsOf = (s: GameState, uid: string) =>
   getPlayerState(s, uid).battlefield.filter(c => c.defId === 'landscape').length;
 const yardOf = (s: GameState, uid: string) => getPlayerState(s, uid).yard.map(c => c.id);
 const emptiedLine = (who: string, n: number) =>
   `⚡ ${who} hit 0 WP: the stack is emptied (${n} card${n === 1 ? '' : 's'} to the yard).`;
-const volcano = (uid: string) => card(cid(uid, 'anc'), 'smoldering_volcano', uid);
+const volcano = (uid: string) => card(cid(uid, 'anc'), 'smoldering_volcano');
 const AT_OPPONENT = 'opponent';
 
 describe.each(MODES)('E1: a zero dealt off the stack while cards are on it (%s)', (_mode, mk) => {
   it.each(SEATS)("%s pays its last 3 WP for the Grow that would land its tenth landscape; the opponent's Smoldering Volcano hits it to zero: the Grow goes to the yard unresolved, and with no blow the opponent wins by life", (me) => {
     const opp = other(me);
     const grow = id(me, 50);
-    let s = patchPlayer(turnState(me), me, { willPower: 3, battlefield: nineLandscapes(me), hand: [card(grow, 'grow', me)] });
+    let s = patchPlayer(turnState(me), me, { willPower: 3, battlefield: nineLandscapes(me), hand: [card(grow, 'grow')] });
     s = patchPlayer(s, opp, { ancient: volcano(opp) });
     s = step(s, me, cast(grow), mk());
     expect([wp(s, me), s.priorityPlayer, s.stack.length]).toEqual([0, opp, 1]);
@@ -993,7 +993,7 @@ describe.each(MODES)('a Study that drops only one player below 1 (%s)', (_mode, 
   const studyIgnite = (uid: string): GameAction =>
     ({ t: 'study', yardSpellId: id(uid, 70), sacrificeIds: [cid(uid, 'l1')], target: AT_OPPONENT });
   const studying = (me: string, myWp: number, oppWp: number) =>
-    patchPlayer(patchPlayer(turnState(me), me, { willPower: myWp, yard: [card(id(me, 70), 'ignite', me)] }), other(me), { willPower: oppWp });
+    patchPlayer(patchPlayer(turnState(me), me, { willPower: myWp, yard: [card(id(me, 70), 'ignite')] }), other(me), { willPower: oppWp });
 
   it.each(SEATS)("%s studies an Ignite with its last 2 WP: its own window at once, and the Ignite has left the game unresolved", (me) => {
     const opp = other(me);
@@ -1020,7 +1020,7 @@ describe.each(MODES)('Settled 7 (%s): both below 1, the window goes to the playe
     const opp = other(me);
     const grow = id(opp, 50);
     let s = patchPlayer(turnState(turn, me), me, { willPower: 1 });
-    s = patchPlayer(s, opp, { willPower: 3, hand: [card(grow, 'grow', opp), ...getPlayerState(s, opp).hand] });
+    s = patchPlayer(s, opp, { willPower: 3, hand: [card(grow, 'grow'), ...getPlayerState(s, opp).hand] });
     s = step(s, me, cast(cid(me, 'ign1'), AT_OPPONENT), mk());
     s = step(s, opp, cast(grow), mk());
     expect([wp(s, me), wp(s, opp), s.stack.length]).toEqual([0, 0, 2]);
@@ -1033,7 +1033,7 @@ describe.each(MODES)('Settled 7 (%s): both below 1, the window goes to the playe
 });
 
 describe.each(MODES)('E2 (%s): a zero drops a held ritual target', (_mode, mk) => {
-  const wasps = (uid: string) => [card(id(uid, 55), 'wasp', uid), card(id(uid, 56), 'wasp', uid)];
+  const wasps = (uid: string) => [card(id(uid, 55), 'wasp'), card(id(uid, 56), 'wasp')];
   /** `holder` puts its two Wasps in the ritual zone: Flock Control fires and waits for its target. */
   const flockControl = (s: GameState, holder: string): GameState => {
     const t = step(step(s, holder, { t: 'ritualAdd', cardId: id(holder, 55) }, mk()), holder, { t: 'ritualAdd', cardId: id(holder, 56) }, mk());

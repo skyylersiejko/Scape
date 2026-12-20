@@ -7,9 +7,9 @@ import { CARD_DEFS } from '../../src/game/constants';
 import { logText, type LogReader } from '../../src/ui/logText';
 import { playGame } from '../legal/games';
 
-const ME = 'bo';
+const ME = 'u-bo';
 /** The other id begins with mine: neither may be cut out of the other. */
-const THEM = 'bo2';
+const THEM = 'u-bo2';
 const reader = (over: Partial<LogReader> = {}): LogReader => ({
   me: ME, them: THEM, name: 'Juno', card: id => ({ c12: "Juno's Pondus", c7: 'your Merfolk' })[id] ?? null, ...over,
 });
@@ -35,10 +35,16 @@ const LINES: ReadonlyArray<readonly [line: string, mine: string, theirs?: string
   ['Combat resolved.', 'Combat resolved.'],
   ['$ chose additive unblocked damage.', 'You chose additive damage.', 'Juno chose additive damage.'],
   ['$ sacrificed a Landscape for 1 WP.', 'You sacrificed a Landscape for 1 WP.', 'Juno sacrificed a Landscape for 1 WP.'],
-  ['$ sacrificed their Ancient.', 'You sacrificed your Ancient.', 'Juno sacrificed their Ancient.'],
   ['$ used Ancient: Nest of Swarm.', 'You used Nest of Swarm.', 'Juno used Nest of Swarm.'],
   ['$ used Misty Isle — damage prevented this turn.', 'You used Misty Isle — damage prevented this turn.', 'Juno used Misty Isle — damage prevented this turn.'],
-  ['$ used Cavern of the See — opponent recycled a card.', 'You used Cavern of the See: Juno recycled a card.', 'Juno used Cavern of the See: you recycled a card.'],
+  ['$ recycles a card.', 'You recycle a card.', 'Juno recycles a card.'],
+  ['$ exiled a Cancel for a new Ancient.', 'You exiled a Cancel for a new Ancient.', 'Juno exiled a Cancel for a new Ancient.'],
+  ['$ discarded three cards for a new one.', 'You discarded three cards for a new one.', 'Juno discarded three cards for a new one.'],
+  ['$ gets 3 WP back: the Spike makes both Cancels free.', 'You get 3 WP back: the Spike makes both Cancels free.', 'Juno gets 3 WP back: the Spike makes both Cancels free.'],
+  ['Ignite deals 3: 1 more for the other on the stack.', 'Ignite deals 3: 1 more for the other on the stack.'],
+  ['🌱 $ has played no landscape for three turns: one comes from the deck, exhausted.', '🌱 You have played no landscape for three turns: one comes from the deck, exhausted.', '🌱 Juno has played no landscape for three turns: one comes from the deck, exhausted.'],
+  ['🍃 $ has cast nothing for three turns and draws a card more.', '🍃 You have cast nothing for three turns and draw a card more.', '🍃 Juno has cast nothing for three turns and draws a card more.'],
+  ['🌿 TWO FOR A CARD: $ gave up two of the same name (Insect) and drew a card.', '🌿 TWO FOR A CARD: You gave up two of the same name (Insect) and drew a card.', '🌿 TWO FOR A CARD: Juno gave up two of the same name (Insect) and drew a card.'],
   ['$ placed Landscape in the Ritual Zone (1 card(s)).', 'You placed Landscape in the Ritual Zone (1 card).', 'Juno placed Landscape in the Ritual Zone (1 card).'],
   ['$ placed Grow in the Ritual Zone (2 card(s)).', 'You placed Grow in the Ritual Zone (2 cards).', 'Juno placed Grow in the Ritual Zone (2 cards).'],
   ['$ completed Void Cancel — exiled opponent\'s yard.', "You completed Void Cancel: Juno's yard is exiled.", 'Juno completed Void Cancel: your yard is exiled.'],

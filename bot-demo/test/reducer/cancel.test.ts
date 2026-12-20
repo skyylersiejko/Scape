@@ -17,7 +17,7 @@ const yard = (s: GameState, uid: string): string[] => getPlayerState(s, uid).yar
 /** Extra cards in a hand: P1's are c301-c306, P2's c401-c406. */
 const x = (uid: string, n: number): string => `c${(uid === P1 ? 300 : 400) + n}`;
 const withHand = (s: GameState, uid: string, ...defs: string[]): GameState =>
-  patchPlayer(s, uid, { hand: defs.map((defId, i) => card(x(uid, i + 1), defId, uid)) });
+  patchPlayer(s, uid, { hand: defs.map((defId, i) => card(x(uid, i + 1), defId)) });
 
 /** P1's turn, nothing on the stack; each player starts at 25 WP with these cards. */
 const table = (p1: string[], p2: string[]): GameState => withHand(withHand(baseState(), P1, ...p1), P2, ...p2);
@@ -102,12 +102,13 @@ describe.each([['local', local()], ['online', online()]] as const)('Cancel (%s)'
     s = cancel(s, P2, 1, x(P1, 1), ctx);
     s = step(s, P1, pass, ctx);
     s = cancel(s, P2, 2, x(P1, 1), ctx);
-    s = patchPlayer(s, P2, { yard: [1, 2, 3, 4, 5].map(n => card(`c${500 + n}`, 'insect', P2)) });
-    s = patchPlayer(s, P1, { yard: [card('c510', 'insect', P1)] });
+    s = patchPlayer(s, P2, { yard: [1, 2, 3, 4, 5].map(n => card(`c${500 + n}`, 'insect')) });
+    s = patchPlayer(s, P1, { yard: [card('c510', 'insect')] });
     s = resolve(s, ctx);
     // The second Cancel resolves first and takes the Ignite, with its ritual. The first finds
-    // its card gone: the other Ignite hits, and no second ritual exiles the one it stopped.
-    expect(wp(s)).toEqual([25 - 2, 25 - 6 - 2]);
+    // its card gone: the other Ignite hits, with 1 more since both lay on the stack when it began
+    // to resolve, and no second ritual exiles the one it stopped.
+    expect(wp(s)).toEqual([25 - 2, 25 - 6 - 3]);
     expect(yard(s, P1)).toEqual(['ignite', 'ignite']);
     expect(getPlayerState(s, P1).exile.map(c => c.id)).toEqual(['c510']);
     expect(s.log.filter(line => line.includes('countered'))).toHaveLength(1);
@@ -156,8 +157,8 @@ describe.each([['local', local()], ['online', online()]] as const)('Cancel (%s)'
   ] as const)('in %s turn, with %i cards in the yard besides itself, its ritual fires: %s', (turn, n, fires) => {
     let s = table(['ignite'], ['cancel']);
     if (turn === 'its player\'s') s = inP2sTurn(s);
-    s = patchPlayer(s, P2, { yard: Array.from({ length: n }, (_, i) => card(`c${500 + i}`, 'insect', P2)) });
-    s = patchPlayer(s, P1, { yard: [card('c510', 'merfolk', P1)] });
+    s = patchPlayer(s, P2, { yard: Array.from({ length: n }, (_, i) => card(`c${500 + i}`, 'insect')) });
+    s = patchPlayer(s, P1, { yard: [card('c510', 'merfolk')] });
     s = step(s, P1, at(P1, 1), ctx);
     s = cancel(s, P2, 1, x(P1, 1), ctx);
     s = step(s, P1, pass, ctx);
@@ -179,7 +180,7 @@ it.each([['local', local()], ['online', online()]] as const)('a Cancel that name
 
 it.each([['local', local()], ['online', online()]] as const)('a Cancel studied from the yard names its card too, and takes it (%s)', (_mode, ctx) => {
   let s: GameState = { ...table([], ['ignite']), priorityPlayer: P2 };
-  s = patchPlayer(s, P1, { yard: [card('c520', 'cancel', P1)] });
+  s = patchPlayer(s, P1, { yard: [card('c520', 'cancel')] });
   const study = { t: 'study', yardSpellId: 'c520', sacrificeIds: [cid(P1, 'l1'), cid(P1, 'l2'), cid(P1, 'l3')] };
   expect(rejected(run(applyAction, { ...s, priorityPlayer: P1 }, P1, { ...study, target: 'opponent' }, ctx))).toBe('there is no card on the stack to cancel');
   s = step(s, P2, at(P2, 1), ctx);

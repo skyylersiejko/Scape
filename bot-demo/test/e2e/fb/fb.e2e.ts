@@ -220,7 +220,7 @@ async function playWillowRound(page: Page, timeoutMs = 150000): Promise<{ titles
     } else {
       for (const sel of order) {
         const b = await page.$(sel);
-        if (b && await b.isVisible() && await b.isEnabled()) {
+        if (b && await b.isVisible() && await b.isEnabled().catch(() => false)) { // gone meanwhile: the board is drawn anew with every move
           await b.click().catch(() => {});
           break;
         }

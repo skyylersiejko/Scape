@@ -142,9 +142,9 @@ describe.skipIf(!DB_HOST)(`ranked results on the emulators (${PROJECT})`, { time
   }
 
   /**
-   * The pending player times itself out, step after step (it may at any time): replenish and
-   * draw do not count, the third main step that does loses by afk. Its claim names the other
-   * player and is not final until that player's ok, or disputeWindowMs.
+   * The pending player times itself out, step after step (it may at any time), until the third
+   * time in a row loses by afk. Its claim names the other player and is not final until that
+   * player's ok, or disputeWindowMs.
    */
   async function idleOut(P: OnlineMatchSession, ...others: OnlineMatchSession[]): Promise<void> {
     for (let i = 0; i < 8 && !hasResult(P.result()); i++) {
