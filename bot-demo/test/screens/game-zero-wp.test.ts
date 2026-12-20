@@ -1469,17 +1469,19 @@ describe('with the real engine and Willow', () => {
       expect(refused(sent)).toEqual([]);
     });
 
-    it('on its own turn: Willow pays its last WP for an Ignite at the player; once it resolves Willow is at 0, its turn stops there, and it strikes with its second Ignite and wins', async () => {
-      // Willow at 1 WP with a landscape, two Ignites and an empty deck; the player at 4 WP with an empty hand.
-      let s = setSide(localGame(HUMAN), HUMAN, { wp: 4, lands: [], hand: [] });
-      s = withDeck(setSide(s, BOT, { wp: 1, lands: cards('landscape', BOT, 1, 9200), hand: cards('ignite', BOT, 2, 9300) }), BOT, []);
+    it('on its own turn: the player answers its Ignite with one that takes Willow to 0; its turn stops there, and it strikes with its second Ignite and wins', async () => {
+      // Willow at 3 WP with a landscape, two Ignites and an empty deck; the player at 3 WP with one Ignite.
+      let s = setSide(localGame(HUMAN), HUMAN, { wp: 3, lands: [], hand: cards('ignite', HUMAN, 1, 9100) });
+      s = withDeck(setSide(s, BOT, { wp: 3, lands: cards('landscape', BOT, 1, 9200), hand: cards('ignite', BOT, 2, 9300) }), BOT, []);
       const { lc, el, sent } = openLocal(s);
       click(q(el, '#btn-end-turn'));
       await until(() => lc.state.currentTurn === BOT && lc.state.stack.length > 0 && !!q(el, PASS_BUTTON)
-        && !q(el, '#turn-popup-overlay'), 10_000, 'Willow\'s Ignite on the stack, the player to pass');
-      expect(lc.state.p2State.willPower).toBe(0);
-      click(q(el, PASS_BUTTON));
-      await vi.advanceTimersByTimeAsync(1_200); // Willow passes over its own Ignite: the player 4 → 2, Willow at 0 on an empty stack
+        && !q(el, '#turn-popup-overlay'), 10_000, 'Willow\'s Ignite on the stack, the player to answer');
+      castAtWillow(el, 'c9100');
+      await vi.advanceTimersByTimeAsync(1_200); // Willow passes over the answer
+      click(q(el, PASS_BUTTON)); // it resolves first: Willow 2 → 0, and its own Ignite goes to the yard
+      await settle();
+      expect([lc.state.p1State.willPower, lc.state.p2State.willPower]).toEqual([2, 0]);
       expect(lc.state.finalBlow).toEqual({ uid: BOT, both: false });
       expect([lc.state.currentTurn, lc.state.phase]).toEqual([BOT, 'play1']);
       expect(q(el, '#final-blow-info')!.textContent).toBe('Willow is at 0 WP: final blow?');

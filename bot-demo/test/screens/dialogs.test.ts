@@ -1,0 +1,416 @@
+// @vitest-environment happy-dom
+// The dialogs over the board (src/screens/board/dialogs.ts), in a game against Willow and online. The
+// Cavern of the See asks before it shows the other hand, and whoever has looked has to choose. What
+// the rules don't allow isn't offered: an Ancient says why, a ritual's button stays dark, a card that
+// can't be part of a price can't be ticked. A form whose choice doesn't work yet says what is
+// missing, and stays as it was filled in. A move that the game refuses is never silent.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { GameState } from '../../src/types';
+import type { Uid } from '../../src/game/actions/types';
+import { getPlayerState } from '../../src/game/engine';
+import { LocalBotController } from '../../src/match/LocalBotController';
+import { GameScreen } from '../../src/screens/GameScreen';
+import { P1, P2 } from '../reducer/fixtures';
+import { idOf, position, times, type Spec } from '../legal/positions';
+import { BOT, FakeOnlineController, HUMAN, T, mount, user } from '../match/local/fakes';
+
+const ANN = 'uid-ann-7f3';
+const BO = 'uid-bo-21c';
+
+/** The position with these two in its seats. */
+const seated = (spec: Spec, me: Uid, them: Uid): GameState =>
+  JSON.parse(JSON.stringify(position({ turn: 'me', ...spec }, P1)).replaceAll(`"${P1}"`, `"${me}"`).replaceAll(`"${P2}"`, `"${them}"`)) as GameState;
+
+let screen: GameScreen | null = null;
+
+interface Table {
+  readonly el: HTMLElement;
+  readonly me: Uid;
+  readonly them: Uid;
+  state(): GameState;
+  /** The id of my card of that name ('insect#2'). */
+  mine(name: string): string;
+}
+
+function againstWillow(spec: Spec): Table {
+  const ctl = new LocalBotController(seated(spec, HUMAN, BOT), HUMAN, { now: () => Date.now() });
+  screen = new GameScreen(user(), () => {}, { controller: ctl });
+  return { el: mount(screen.getElement()), me: HUMAN, them: BOT, state: () => ctl.state, mine: name => idOf(ctl.state, HUMAN, name) };
+}
+
+function online(spec: Spec): Table & { ctl: FakeOnlineController } {
+  const ctl = new FakeOnlineController(seated(spec, ANN, BO), ANN);
+  screen = new GameScreen(user(ANN), () => {}, { controller: ctl, opponentName: 'Bo' });
+  return { ctl, el: mount(screen.getElement()), me: ANN, them: BO, state: () => ctl.state, mine: name => idOf(ctl.state, ANN, name) };
+}
+
+const KINDS = [['against Willow', againstWillow, 'Willow'], ['online', online, 'Bo']] as const;
+
+const q = <E extends HTMLElement = HTMLElement>(el: HTMLElement, sel: string): E | null => el.querySelector<E>(sel);
+async function click(el: HTMLElement, sel: string): Promise<void> {
+  expect(q(el, sel), sel).not.toBeNull();
+  q(el, sel)!.click();
+  await vi.advanceTimersByTimeAsync(0);
+}
+async function useAncient(t: Table): Promise<void> {
+  q(t.el, `.card[data-id="${getPlayerState(t.state(), t.me).ancient!.id}"]`)!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+  await vi.advanceTimersByTimeAsync(0);
+}
+const press = (on: HTMLElement, key: string): boolean => on.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+/** Draws the board again, as anything that changes it does. */
+const redraw = (el: HTMLElement): Promise<void> => click(el, '#btn-settings');
+const note = (el: HTMLElement): string | undefined => q(el, '#notice-toast .ritual-toast-msg')?.textContent ?? undefined;
+const buttons = (el: HTMLElement, dialog: string): string[] => [...el.querySelectorAll(`${dialog} button`)].map(b => b.textContent!);
+const overlays = (el: HTMLElement): string[] => [...el.querySelectorAll('.overlay')].map(o => o.id);
+const options = (el: HTMLElement, list: string): string[] => [...q<HTMLSelectElement>(el, list)!.options].map(o => o.textContent!);
+const ticked = (el: HTMLElement): string[] => [...el.querySelectorAll<HTMLInputElement>('input:checked')].map(b => b.value);
+
+/** Chooses from a list, as the browser does. */
+async function choose(el: HTMLElement, list: string, value: string): Promise<void> {
+  const select = q<HTMLSelectElement>(el, list)!;
+  select.value = value;
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+  await vi.advanceTimersByTimeAsync(0);
+}
+/** The form's line under its fields. */
+const line = (el: HTMLElement): { text: string | null; alert: boolean } => {
+  const hint = q(el, '.dialog-hint')!;
+  return { text: hint.textContent, alert: hint.getAttribute('role') === 'alert' };
+};
+async function ritual(t: Table, id: string): Promise<void> {
+  await click(t.el, '#btn-rituals');
+  await click(t.el, `#${id}`);
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: T });
+  localStorage.clear();
+});
+afterEach(() => {
+  screen?.destroy();
+  screen = null;
+  vi.useRealTimers();
+});
+
+describe.each(KINDS)('the Cavern of the See %s', (_, open, them) => {
+  const CAVERN: Spec = { me: { ancient: 'cavern_of_the_see' }, opp: { hand: ['pondus', 'spike'], deck: ['insect'] } };
+
+  it('asks first, and shows nothing of the hand until the answer is yes', async () => {
+    const t = open(CAVERN);
+    const before = t.state();
+    await useAncient(t);
+    expect(overlays(t.el)).toEqual(['game-question']);
+    expect(q(t.el, '#game-question')!.textContent).toContain(`You see ${them}'s hand`);
+    expect(t.el.innerHTML).not.toMatch(/Pondus|Spike/);
+
+    await click(t.el, '#btn-question-cancel');
+    expect(overlays(t.el)).toEqual([]);
+    expect(t.state()).toBe(before);
+  });
+
+  it('whoever has looked has to choose: nothing else closes it, and it is there again when the board is drawn', async () => {
+    const t = open(CAVERN);
+    await useAncient(t);
+    await click(t.el, '#btn-question-confirm');
+    const hand = () => [...t.el.querySelectorAll('#cavern-overlay .cavern-card-btn span:nth-child(2)')].map(s => s.textContent);
+    expect(hand()).toEqual(['Pondus (3/3)', 'Spike (3WP)']);
+    expect(buttons(t.el, '#cavern-overlay')).toHaveLength(2);
+
+    press(q(t.el, '#cavern-overlay .dialog')!, 'Escape');
+    await click(t.el, '#cavern-overlay');
+    expect(hand()).toHaveLength(2);
+    await redraw(t.el);
+    expect(hand()).toHaveLength(2);
+    expect(t.el.querySelectorAll('#cavern-overlay')).toHaveLength(1);
+
+    await click(t.el, '#cavern-overlay .cavern-card-btn');
+    const theirs = getPlayerState(t.state(), t.them);
+    expect([theirs.hand.map(c => c.defId), theirs.deck.map(c => c.defId).sort()]).toEqual([['spike'], ['insect', 'pondus']]);
+    expect(getPlayerState(t.state(), t.me).ancient!.exhausted).toBe(true);
+    await redraw(t.el);
+    expect(q(t.el, '#cavern-overlay')).toBeNull();
+  });
+
+  it('with no card to see it says that it would do nothing', async () => {
+    const t = open({ ...CAVERN, opp: {} });
+    await useAncient(t);
+    expect(q(t.el, '#game-question-body')!.textContent).toBe(`${them} has no cards in hand, so it would do nothing.`);
+    await click(t.el, '#btn-question-confirm');
+    expect(overlays(t.el)).toEqual([]);
+    expect(getPlayerState(t.state(), t.me).ancient!.exhausted).toBe(true);
+  });
+
+  it.each<[string, (them: string) => string, Spec]>([
+    ['in combat', () => 'An Ancient works only in a play phase.', { at: 'attackers' }],
+    ['without priority', name => `Not yet: ${name} has priority.`, { holder: 'opp' }],
+    ['used already', () => 'Your Ancient has been used already.', { me: { ancient: 'cavern_of_the_see*' } }],
+  ])('%s it says why not, and shows nothing', async (_when, why, spec) => {
+    const t = open({ ...CAVERN, ...spec });
+    await useAncient(t);
+    expect(overlays(t.el)).toEqual([]);
+    expect(note(t.el)).toBe(why(them));
+  });
+});
+
+it('the Cavern of the See: once the time to use it is over the hand is closed, and stays closed', async () => {
+  const t = online({ me: { ancient: 'cavern_of_the_see' }, opp: { hand: ['pondus'] } });
+  await useAncient(t);
+  await click(t.el, '#btn-question-confirm');
+  const play = t.state();
+  t.ctl.snapshot({ ...play, phase: 'combat', combatStep: 'attackers' });
+  expect(q(t.el, '#cavern-overlay')).toBeNull();
+  t.ctl.snapshot({ ...play, phase: 'play2' });
+  expect(q(t.el, '#cavern-overlay')).toBeNull();
+});
+
+describe.each(KINDS)('Smoldering Volcano %s', (_, open, them) => {
+  const VOLCANO: Spec = { me: { ancient: 'smoldering_volcano' }, opp: { field: ['landscape', 'pondus', 'insect'] } };
+
+  it('offers the other player and their beings', async () => {
+    const t = open(VOLCANO);
+    await useAncient(t);
+    expect(buttons(t.el, '#volcano-overlay')).toEqual([`🎯 ${them}`, 'Pondus (3/3)', 'Insect (1/1)', 'Cancel']);
+    await click(t.el, '#volcano-overlay [data-target="opponent"]');
+    expect(getPlayerState(t.state(), t.them).willPower).toBe(10 - 3);
+    expect(overlays(t.el)).toEqual([]);
+  });
+
+  it('while attackers are picked it says why not, instead of a list whose choice does nothing', async () => {
+    const t = open({ ...VOLCANO, at: 'attackers' });
+    await useAncient(t);
+    expect(overlays(t.el)).toEqual([]);
+    expect(note(t.el)).toBe('An Ancient works only in a play phase.');
+  });
+});
+
+describe.each(KINDS)('the Rituals window %s', (_, open) => {
+  it.each<[ritual: string, offered: boolean, when: string, Spec]>([
+    ['cultivate', false, 'one Insect can\'t pay for a Merfolk', { me: { yard: ['merfolk'], field: ['insect'] } }],
+    ['cultivate', false, 'a Merfolk is too much for an Insect', { me: { yard: ['insect'], field: ['merfolk'] } }],
+    ['cultivate', true, 'two Insects pay for a Merfolk', { me: { yard: ['merfolk'], field: ['insect', 'insect'] } }],
+    ['study', false, 'two cards can\'t pay for a Spike', { me: { yard: ['spike'], field: ['landscape', 'insect'] } }],
+    ['study', true, 'three cards pay for a Spike', { me: { yard: ['spike'], field: ['landscape', 'insect', 'landscape'] } }],
+    ['evolve', false, 'there is no landscape', { me: { field: ['insect'] } }],
+    ['evolve', true, 'there is a landscape', { me: { field: ['landscape'] } }],
+    ['nourish', false, 'no landscape lies in the yard', { me: { yard: ['spike'], field: ['insect'] } }],
+    ['nourish', true, 'a landscape lies in the yard', { me: { yard: ['landscape'], field: ['insect'] } }],
+    ['sac-ancient', false, 'there is one landscape', { me: { ancient: 'misty_isle', field: ['landscape'] } }],
+    ['sac-ancient', true, 'there are an Ancient and two landscapes', { me: { ancient: 'misty_isle', field: ['landscape', 'landscape'] } }],
+  ])('%s is offered: %s, when %s', async (name, offered, _when, spec) => {
+    const t = open(spec);
+    await click(t.el, '#btn-rituals');
+    expect(q<HTMLButtonElement>(t.el, `#btn-ritual-${name}`)!.disabled).toBe(!offered);
+  });
+});
+
+describe.each(KINDS)('the forms of the rituals %s', (_, open) => {
+  const YARD: Spec = { me: { yard: ['merfolk', 'spike', 'insect', 'merfolk'], field: ['insect', 'landscape', 'merfolk', 'pondus'] } };
+
+  it('Cultivate: each kind of being once, and only the cards that can pay for it can be ticked', async () => {
+    const t = open(YARD);
+    await ritual(t, 'btn-ritual-cultivate');
+    expect(options(t.el, '#cultivate-yard-select')).toEqual(['Merfolk (2/2): 2 power', 'Insect (1/1): 1 power']);
+    const fits = () => [...t.el.querySelectorAll<HTMLInputElement>('.sac-being-cb')].filter(b => !b.disabled).map(b => b.value);
+    expect(t.el.querySelectorAll('.sac-being-cb')).toHaveLength(3);
+    expect(fits()).toEqual([t.mine('merfolk')]);
+    await click(t.el, `.sac-being-cb[value="${t.mine('merfolk')}"]`);
+    expect(line(t.el)).toEqual({ text: 'Ticked: 2 of 2 power.', alert: false });
+
+    // Another being to bring back: the tick that can't pay for it is gone.
+    await choose(t.el, '#cultivate-yard-select', getPlayerState(t.state(), t.me).yard[2].id);
+    expect(fits()).toEqual([t.mine('insect')]);
+    expect(ticked(t.el)).toEqual([]);
+    expect(line(t.el)).toEqual({ text: 'Ticked: 0 of 1 power.', alert: false });
+  });
+
+  it('Cultivate: a price that isn\'t met is said in the form, which stays; then the being comes back', async () => {
+    const t = open(YARD);
+    const before = t.state();
+    const back = before.p1State.yard[0].id;
+    const paid = t.mine('merfolk');
+    await ritual(t, 'btn-ritual-cultivate');
+    await click(t.el, '#btn-cultivate-confirm');
+    expect(line(t.el)).toEqual({ text: 'It costs 2 power, and you have ticked 0.', alert: true });
+    expect(t.state()).toBe(before);
+
+    await click(t.el, `.sac-being-cb[value="${paid}"]`);
+    expect(line(t.el).alert).toBe(false);
+    await click(t.el, '#btn-cultivate-confirm');
+    expect(overlays(t.el)).toEqual([]);
+    const me = getPlayerState(t.state(), t.me);
+    expect(me.battlefield.some(c => c.id === back)).toBe(true);
+    expect(me.yard.some(c => c.id === paid)).toBe(true);
+  });
+
+  it('Study: as many cards as the spell costs, not fewer and not more', async () => {
+    const t = open({ me: { yard: ['spike', 'ignite'], field: ['landscape*', 'insect', 'landscape', 'landscape'], wp: 10 } });
+    const before = t.state();
+    await ritual(t, 'btn-ritual-study');
+    expect(options(t.el, '#study-spell-select')).toEqual(['Spike: 3 cards, and you lose 6 WP', 'Ignite: 1 card, and you lose 2 WP']);
+    expect([...t.el.querySelectorAll('.dialog-box')].map(b => b.textContent)).toEqual(
+      ['Landscape, exhausted', 'Insect (1/1)', 'Landscape', 'Landscape']);
+    const boxes = [...t.el.querySelectorAll<HTMLInputElement>('.sac-card-cb')];
+    boxes[0].click();
+    await click(t.el, '#btn-study-confirm');
+    expect(line(t.el)).toEqual({ text: 'It costs 3 cards, and you have ticked 1.', alert: true });
+    boxes[1].click();
+    await choose(t.el, '#study-spell-select', before.p1State.yard[1].id);
+    await click(t.el, '#btn-study-confirm');
+    expect(line(t.el)).toEqual({ text: 'It costs 1 card, and you have ticked 2.', alert: true });
+    expect(t.state()).toBe(before);
+
+    boxes[1].click();
+    await click(t.el, '#btn-study-confirm');
+    expect(overlays(t.el)).toEqual([]);
+    expect(getPlayerState(t.state(), t.me).exile.map(c => c.defId)).toEqual(['ignite']);
+    expect(getPlayerState(t.state(), t.me).willPower).toBe(10 - 2);
+  });
+
+  it('Evolve: only what can be paid, and an exhausted landscape can be told from the other', async () => {
+    const t = open({ me: { field: ['landscape', 'landscape*', 'landscape', 'landscape*'], wp: 3 } });
+    await ritual(t, 'btn-ritual-evolve');
+    expect(options(t.el, '#evolve-wp-input')).toEqual(['1 WP: a 1/1 being', '2 WP: a 2/1 being', '3 WP: a 3/1 being']);
+    expect(options(t.el, '#evolve-land-select')).toEqual(['Landscape', 'Landscape, exhausted']);
+    await choose(t.el, '#evolve-wp-input', '2');
+    await choose(t.el, '#evolve-land-select', t.mine('landscape#2'));
+    await click(t.el, '#btn-evolve-confirm');
+    const me = getPlayerState(t.state(), t.me);
+    expect([me.willPower, me.battlefield.map(c => c.defId)]).toEqual([1, ['landscape', 'evolved_2', 'landscape', 'landscape']]);
+  });
+
+  it('Nourish: which being, and the landscape comes back into the hand', async () => {
+    const t = open({ me: { yard: ['landscape', 'landscape'], field: ['insect', 'merfolk*', 'insect'] } });
+    await ritual(t, 'btn-ritual-nourish');
+    expect(options(t.el, '#nourish-being-select')).toEqual(['Insect (1/1)', 'Merfolk (2/2), exhausted']);
+    expect(options(t.el, '#nourish-land-select')).toEqual(['Landscape']);
+    await choose(t.el, '#nourish-being-select', t.mine('merfolk'));
+    await click(t.el, '#btn-nourish-confirm');
+    const me = getPlayerState(t.state(), t.me);
+    expect([me.hand.map(c => c.defId), me.battlefield.map(c => c.defId)]).toEqual([['landscape'], ['insect', 'insect']]);
+  });
+
+  it('Cancel and Escape leave a form: the Rituals window is there again, and nothing has changed', async () => {
+    const t = open(YARD);
+    const before = t.state();
+    for (const leave of [() => click(t.el, '#btn-study-cancel'), async () => press(q(t.el, '#study-overlay select')!, 'Escape')]) {
+      await ritual(t, 'btn-ritual-study');
+      expect(overlays(t.el)).toEqual(['ritual-modal-overlay', 'study-overlay']);
+      expect(document.activeElement).toBe(q(t.el, '#study-overlay .dialog'));
+      await leave();
+      expect(overlays(t.el)).toEqual(['ritual-modal-overlay']);
+      await redraw(t.el);
+      expect(overlays(t.el)).toContain('ritual-modal-overlay');
+      await click(t.el, '#btn-close-ritual-modal');
+      await click(t.el, '#btn-settings-close');
+    }
+    expect(t.state()).toBe(before);
+  });
+});
+
+describe('a Wasp', () => {
+  it.each<[string, [boolean, boolean], Spec]>([
+    ['two landscapes and another card', [true, false], { me: { hand: ['wasp', 'spike'], field: times(2, 'landscape') } }],
+    ['three landscapes and no other card', [false, true], { me: { hand: ['wasp'], field: times(3, 'landscape') } }],
+    ['three landscapes and another card', [true, true], { me: { hand: ['wasp', 'spike'], field: times(3, 'landscape') } }],
+    ['two landscapes that can still be used, a third that can\'t', [true, false], { me: { hand: ['wasp', 'spike'], field: ['landscape', 'landscape', 'landscape*'] } }],
+  ])('with %s: what can be paid', async (_, [discard, extra], spec) => {
+    const t = againstWillow(spec);
+    await click(t.el, `#hand-cards [data-id="${t.mine('wasp')}"]`);
+    expect(q<HTMLButtonElement>(t.el, '#btn-wasp-discard')!.disabled).toBe(!discard);
+    expect(q<HTMLButtonElement>(t.el, '#btn-wasp-extra')!.disabled).toBe(!extra);
+  });
+
+  it('paid with a card from the hand: which one is asked, the Wasp itself is not among them', async () => {
+    const t = online({ me: { hand: ['wasp', 'spike', 'insect'], field: times(2, 'landscape') } });
+    const wasp = t.mine('wasp');
+    await click(t.el, `#hand-cards [data-id="${wasp}"]`);
+    await click(t.el, '#btn-wasp-discard');
+    expect([...t.el.querySelectorAll('.wasp-discard-btn span:nth-child(2)')].map(s => s.textContent)).toEqual(['Spike (3WP)', 'Insect (1/1)']);
+    await click(t.el, `.wasp-discard-btn[data-id="${t.mine('insect')}"]`);
+    expect(t.ctl.acts).toEqual([{ t: 'playCard', cardId: wasp, pay: { k: 'discard', cardId: expect.any(String) as string } }]);
+    expect(getPlayerState(t.state(), ANN).hand.map(c => c.defId)).toEqual(['spike']);
+  });
+});
+
+describe('a move that the game refuses says why', () => {
+  it('in a list that is still open when the game has moved on', async () => {
+    const t = againstWillow({ me: { hand: ['ignite'] } });
+    await click(t.el, `#hand-cards [data-id="${t.mine('ignite')}"]`);
+    const target = q(t.el, '#target-overlay .btn-target')!;
+    await click(t.el, '#btn-end-turn');
+    target.click();
+    expect(note(t.el)).toBe('Too late: the game had already moved on.');
+  });
+
+  it.each<[string, string, string]>([
+    ['a landscape given up', '#my-landscapes .card', 'contextmenu'],
+    ['a card taken back from the ritual zone', '#ritual-zone .card', 'contextmenu'],
+  ])('online, out of turn: %s', async (_, sel, event) => {
+    const t = online({ turn: 'opp', holder: 'opp', me: { field: ['landscape'], zone: ['landscape'] } });
+    const before = t.state();
+    q(t.el, sel)!.dispatchEvent(new MouseEvent(event, { bubbles: true, cancelable: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(note(t.el)).toBe('It is not your turn.');
+    expect(t.state()).toBe(before);
+  });
+});
+
+it('a name that looks like markup is text in every dialog', async () => {
+  const ctl = new FakeOnlineController(seated({ me: { ancient: 'smoldering_volcano' } }, ANN, BO), ANN);
+  screen = new GameScreen(user(ANN), () => {}, { controller: ctl, opponentName: '<img src=x>' });
+  const el = mount(screen.getElement());
+  await useAncient({ el, me: ANN, them: BO, state: () => ctl.state, mine: () => '' });
+  expect(buttons(el, '#volcano-overlay')).toEqual(['🎯 <img src=x>', 'Cancel']);
+  expect(el.querySelectorAll('#volcano-overlay img')).toHaveLength(0);
+});
+
+describe.each(KINDS)('"Report a Bug" %s', (_, open) => {
+  const report = async (t: Table): Promise<void> => {
+    await click(t.el, '#btn-settings');
+    await click(t.el, '#btn-settings-bug');
+  };
+
+  it('has a link to the issues page and one to write a mail, which open beside the game', async () => {
+    const t = open({});
+    await report(t);
+    expect(overlays(t.el)).toEqual(['bug-report-overlay']);
+    expect([...t.el.querySelectorAll<HTMLAnchorElement>('#bug-report-overlay a')].map(a => [a.getAttribute('href'), a.target, a.rel])).toEqual([
+      ['https://github.com/skyylersiejko/Scape/issues', '_blank', 'noopener noreferrer'],
+      [expect.stringMatching(/^mailto:scapedcg@gmail\.com\?/), '_blank', 'noopener noreferrer'],
+    ]);
+    expect(q(t.el, '#bug-report-overlay')!.textContent).toContain('scapedcg@gmail.com');
+  });
+
+  it('stays while the game goes on, until it is closed, and is not laid over the result', async () => {
+    const t = open({});
+    for (const close of [() => click(t.el, '#btn-bug-close'), () => press(q(t.el, '#bug-report-overlay .dialog')!, 'Escape')]) {
+      await report(t);
+      await redraw(t.el); // it opens the settings as well
+      expect(overlays(t.el)).toEqual(['settings-overlay', 'bug-report-overlay']);
+      await close();
+      await click(t.el, '#btn-settings-close');
+      expect(overlays(t.el)).toEqual([]);
+    }
+    await report(t);
+    await click(t.el, '#btn-settings');
+    await click(t.el, '#btn-settings-concede');
+    await click(t.el, '#btn-question-confirm');
+    expect([t.state().winner, overlays(t.el)]).toEqual([t.them, ['win-overlay']]);
+  });
+});
+
+describe('leaving', () => {
+  const words = (el: HTMLElement, sel: string): string => q(el, sel)!.textContent!.trim();
+
+  it.each([
+    ['against Willow', againstWillow, '🏠 Leave this game(it ends)', 'Back to the start page'],
+    ['online', online, '🏠 Exit to Lobby(game stays active)', 'Return to Lobby'],
+  ] as const)('%s, the settings and the result say where it leads and what becomes of the game', async (_, open, leave, back) => {
+    const t = open({});
+    await click(t.el, '#btn-settings');
+    expect(words(t.el, '#btn-settings-lobby')).toBe(leave);
+    await click(t.el, '#btn-settings-concede');
+    await click(t.el, '#btn-question-confirm');
+    expect(words(t.el, '#win-overlay #btn-back-lobby')).toBe(back);
+  });
+});

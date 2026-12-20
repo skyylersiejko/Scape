@@ -19,8 +19,6 @@
 }
 .auto-pass-chip[aria-pressed='true'] { border-color: var(--green-dark); color: var(--green); }
 .auto-pass-chip:hover { transform: none; box-shadow: var(--glow-purple); }
-/* The game's buttons show no focus. These stay on the page, so they can be reached with Tab. */
-.auto-pass button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
 
 /* Left of the switch, where the board has nothing to press. Out of the corner's row, so that
    it never pushes the other controls there around. */

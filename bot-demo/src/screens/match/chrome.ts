@@ -14,6 +14,7 @@ import type { OnlineMatchController } from '../../match/online/OnlineMatchContro
 import type { Resilience } from '../../match/online/resilience';
 import type { OnlineMatchSession } from '../../match/online/session';
 import { el } from '../../ui/dom';
+import { giveBack } from '../../ui/keyboard';
 
 // ── Items ─────────────────────────────────────────────────────────────────────
 
@@ -193,7 +194,7 @@ export class MatchChrome {
       return [el('div', {
         class: `match-chrome match-chrome-${slot}`,
         attrs: { style: `position:fixed;display:flex;gap:8px;pointer-events:none;${SLOT_STYLE[slot]}` },
-        on: { keydown: keepTyping },
+        on: { click: giveBack }, // after the mouse the space bar is the board's again
       }, ...holders)];
     });
   }
@@ -209,10 +210,4 @@ export class MatchChrome {
     this.watched = resilience;
     this.offs.push(resilience.subscribe(() => this.group.update()));
   }
-}
-
-/** A space typed in an item (a chat input) stays there: on the board, Space passes priority. */
-function keepTyping(event: KeyboardEvent): void {
-  if (event.code !== 'Space' || !(event.target instanceof HTMLElement)) return;
-  if (event.target.matches('input, textarea, [contenteditable]')) event.stopPropagation();
 }

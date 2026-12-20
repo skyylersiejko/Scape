@@ -71,6 +71,13 @@ describe('the rotate hint', () => {
     expect(ctl!.state.phase).not.toBe(phase);
   });
 
+  it('is gone when the game is over: the result is all there is to see', () => {
+    const { el } = open(humanMainPhase());
+    expect(hint(el)!.hidden).toBe(false);
+    for (const button of ['#btn-settings', '#btn-settings-concede', '#btn-question-confirm']) el.querySelector<HTMLElement>(button)!.click();
+    expect([el.querySelector('#win-overlay') !== null, hint(el)]).toEqual([true, null]);
+  });
+
   it('"Play anyway" hides it, for the next board of the session too', () => {
     const { el } = open(humanMainPhase());
     el.querySelector<HTMLElement>('#btn-rotate-anyway')!.click();

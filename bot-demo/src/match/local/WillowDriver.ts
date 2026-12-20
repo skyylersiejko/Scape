@@ -14,7 +14,7 @@
 import type { GameState } from '../../types';
 import { ANCIENTS, CARD_DEFS } from '../../game/constants';
 import { getOpponentState, getPlayerState, recordPriorityPass } from '../../game/engine';
-import { WillowAI, answerFinalBlow, chooseFinalBlow } from '../../game/ai';
+import { WillowAI, answerFinalBlow, chooseFinalBlow, willPay } from '../../game/ai';
 import type { GameAction } from '../../game/actions/types';
 import type { FinalBlowPlan } from '../../game/finalBlow';
 import { finalBlowStriker } from '../../game/pending';
@@ -453,7 +453,7 @@ export class WillowDriver {
           if (this.ui.gameState.priorityPlayer !== BOT_UID || this.ui.gameState.stack.length === 0) continue;
           // A response puts a card on the stack, which opens a new window for the
           // player — so loop rather than recording a pass.
-          if (this.botTryRespond()) continue;
+          if (this.answers()) continue;
           this.passPriorityFor(BOT_UID, 'set');
           continue;
         }
@@ -676,8 +676,8 @@ export class WillowDriver {
   }
 
   /**
-   * Safety net: if the bot ends up holding priority during the player's turn with
-   * nothing driving it, restart the right flow. Halted games are left alone.
+   * Safety net: when the game waits for Willow, or for the player in her turn, with nothing
+   * driving it, start the right flow again. Halted games are left alone.
    */
   private botPrioritySanityCheck(): void {
     const gs = this.ui.gameState;
@@ -699,11 +699,15 @@ export class WillowDriver {
       return;
     }
 
-    if (gs.currentTurn !== myUid) return;                 // bot's turn: runBotTurnAsync owns it
-    if (gs.priorityPlayer === myUid) return;              // player has priority
     if (this.botRunning || this.waitingOnPlayer) return;  // already in progress
     if (this.stackLoopRunning) return;                    // stack loop owns it
     if (this.botAutoPassScheduled) return;                // auto-pass already scheduled
+    if (gs.currentTurn !== myUid) {
+      console.warn("[SanityCheck] Willow's turn with nothing driving it — her time runs out");
+      void this.runOutTurn();
+      return;
+    }
+    if (gs.priorityPlayer === myUid) return;              // player has priority
 
     if (gs.stack.length > 0) {
       console.warn('[SanityCheck] Bot has priority with stack items — driving stack priority');
@@ -711,6 +715,31 @@ export class WillowDriver {
     } else {
       console.warn('[SanityCheck] Bot has priority with empty stack — triggering auto-pass');
       this.botAutoPassPriority();
+    }
+  }
+
+  /**
+   * Willow's turn broke off in an error: what is left of it passes as when a player's time
+   * runs out, each step by the rules' own default (claimTimeout). The player's answers,
+   * blocks and window before damage are asked for as in any turn of hers.
+   */
+  private async runOutTurn(): Promise<void> {
+    if (this.botRunning) return;
+    this.botRunning = true;
+    try {
+      for (let guard = 0; guard < 32 && this.ctl.state.currentTurn === BOT_UID; guard++) {
+        this.ui.commit();
+        await this.clock.delay(400);
+        await this.awaitUnhalted();
+        if (this.destroyed || this.turnStopped()) return;
+        const gs = this.ctl.state;
+        if (gs.stack.length > 0) await this.driveStackPriority();
+        else if (gs.combatStep === 'blocks') await this.runPlayerBlocks();
+        else if (gs.combatStep === 'pre-damage' && !gs.pendingDamageChoice) await this.runPreDamageGate();
+        else this.botAct({ t: 'claimTimeout' });
+      }
+    } finally {
+      this.endBotTurn();
     }
   }
 
@@ -892,12 +921,6 @@ export class WillowDriver {
 
   private async runBotTurnAsync(): Promise<void> {
     let gs = this.ui.gameState;
-    // W1: the turn stops as soon as a final-blow window opens, and the window's own
-    // flows take over (finally below). Windows open where something resolves or
-    // deals damage: the stack loops of the play phases, the pre-damage gate, and
-    // Willow's damage choice. Read from the controller: Willow's moves are quiet.
-    const windowOpen = () => finalBlowStriker(this.ctl.state) !== null;
-
     try {
       await this.awaitUnhalted();
       // replenish → draw
@@ -909,7 +932,7 @@ export class WillowDriver {
       // play1
       if (gs.phase === 'play1') {
         gs = await this.botPlayPhase(gs);
-        if (windowOpen()) return;
+        if (this.turnStopped()) return;
         gs = this.botAct({ t: 'advancePhase' }); // → combat
         this.ui.commit();
         await this.clock.delay(400);
@@ -949,7 +972,7 @@ export class WillowDriver {
 
         if (gs.combatStep === 'blocks') {
           gs = await this.runPlayerBlocks(); // blocks → pre-damage
-          if (windowOpen()) return;
+          if (this.turnStopped()) return;
           this.ui.commit();
           await this.clock.delay(400);
         }
@@ -959,14 +982,14 @@ export class WillowDriver {
         // combat damage resolve.
         if (gs.combatStep === 'pre-damage') {
           gs = await this.runPreDamageGate();
-          if (windowOpen()) return;
+          if (this.turnStopped()) return;
         }
 
         // Bot auto-chooses best damage mode if unblocked attackers are present
         if (gs.pendingDamageChoice && gs.currentTurn === BOT_UID) {
           const mode = this.botChooseDamageMode(gs);
           gs = this.botAct({ t: 'chooseDamageMode', mode });
-          if (windowOpen()) return;
+          if (this.turnStopped()) return;
         }
         this.ui.commit();
         await this.clock.delay(400);
@@ -976,7 +999,7 @@ export class WillowDriver {
       if (gs.phase === 'play2') {
         await this.awaitUnhalted();
         gs = await this.botPlayPhase(gs);
-        if (windowOpen()) return;
+        if (this.turnStopped()) return;
         gs = this.botAct({ t: 'advancePhase' }); // → end
         this.ui.commit();
         await this.clock.delay(300);
@@ -989,22 +1012,31 @@ export class WillowDriver {
     } catch (e) {
       console.warn('Bot turn error:', e);
     } finally {
-      this.botRunning = false;
-      if (windowOpen()) {
-        // W1: the turn stopped where a final-blow window opened, so it did not end:
-        // no turn popup. Take in the window's state (Willow's last move may have
-        // been quiet) and start its flows (U3, W2).
-        this.ui.commit();
-        this.armFinalBlowWindow();
-      } else {
-        this.ui.render();
-        // After bot turn ends, player has priority — show turn popup then start inactivity timer
-        if (!this.ui.gameState.winner) {
-          this.ui.showTurnPopupFor(this.ui.gameState);
-          this.startPlayerInactivityTimer();
-        }
-      }
+      this.endBotTurn();
     }
+  }
+
+  /** Willow is done, or broke off: the player's turn begins, or whatever stopped hers goes on. */
+  private endBotTurn(): void {
+    this.botRunning = false;
+    // Her last moves may have been quiet: the screen takes in where the game stands.
+    this.ui.commit();
+    if (this.turnStopped()) {
+      // The turn did not end: no turn popup. An open window has flows of its own (U3, W2).
+      this.armFinalBlowWindow();
+    } else if (this.ui.gameState.currentTurn === this.ctl.viewerUid) {
+      this.ui.showTurnPopupFor(this.ui.gameState);
+      this.startPlayerInactivityTimer();
+    }
+  }
+
+  /**
+   * Willow's turn goes no further: somebody has won, or a final-blow window is open, whose
+   * own flows take over (W1). Either comes where something resolves or deals damage. Read
+   * from the controller: her moves are quiet.
+   */
+  private turnStopped(): boolean {
+    return this.ui.matchOver(this.ctl.state) || finalBlowStriker(this.ctl.state) !== null;
   }
 
   private async botPlayPhase(gs: GameState): Promise<GameState> {
@@ -1018,7 +1050,7 @@ export class WillowDriver {
 
     let landPlayed = landThisTurn;
     for (const c of [...botPs.hand]) {
-      if (landPlayed >= maxLand) break;
+      if (landPlayed >= maxLand || this.turnStopped()) break;
       if (CARD_DEFS[c.defId]?.type === 'landscape') {
         if (this.ui.actAs(BOT_UID, { t: 'playCard', cardId: c.id }, 'quiet')) {
           gs = this.ctl.state;
@@ -1038,6 +1070,7 @@ export class WillowDriver {
     );
 
     for (const c of beings) {
+      if (this.turnStopped()) return this.ctl.state;
       const def = CARD_DEFS[c.defId];
       if (this.ui.actAs(BOT_UID, { t: 'playCard', cardId: c.id }, 'quiet')) {
         gs = this.ctl.state;
@@ -1052,8 +1085,7 @@ export class WillowDriver {
           // resolves the stack only once both sides have passed — and gives the bot
           // its own response window if the player answers.
           await this.driveStackPriority();
-          // W1: the stack resolved into a final-blow window: the turn stops here.
-          if (finalBlowStriker(this.ctl.state) !== null) return this.ctl.state;
+          if (this.turnStopped()) return this.ctl.state;
           this.ui.showUnshownPopup();
           gs = this.ctl.state;
           this.ui.commit();
@@ -1069,11 +1101,9 @@ export class WillowDriver {
       .sort((a, b) => (CARD_DEFS[a.defId]?.cost ?? 0) - (CARD_DEFS[b.defId]?.cost ?? 0));
 
     for (const c of spells) {
+      if (this.turnStopped()) return this.ctl.state;
       const def = CARD_DEFS[c.defId];
       if (!def || !def.cost) continue;
-      const botWP = getPlayerState(gs, BOT_UID).willPower;
-      if (botWP < (def.cost ?? 0)) continue;
-
       let target: string | undefined;
       let actionLabel: string = 'skip';
       if (def.spellType === 'ignite' || def.spellType === 'spike') {
@@ -1097,6 +1127,7 @@ export class WillowDriver {
         continue;
       }
 
+      if (!willPay(gs, BOT_UID, c, target)) continue;
       const play: GameAction = target ? { t: 'playCard', cardId: c.id, target } : { t: 'playCard', cardId: c.id };
       if (this.ui.actAs(BOT_UID, play, 'quiet')) {
         gs = this.ctl.state;
@@ -1106,8 +1137,7 @@ export class WillowDriver {
 
         if (gs.stack.length > 0) {
           await this.driveStackPriority();
-          // W1: the stack resolved into a final-blow window: the turn stops here.
-          if (finalBlowStriker(this.ctl.state) !== null) return this.ctl.state;
+          if (this.turnStopped()) return this.ctl.state;
           this.ui.showUnshownPopup();
           gs = this.ctl.state;
           this.ui.commit();
@@ -1117,6 +1147,16 @@ export class WillowDriver {
     }
 
     return gs;
+  }
+
+  /** Willow's answer to the stack, if she has one. An error while she thinks is none: she passes, and the game goes on. */
+  private answers(): boolean {
+    try {
+      return this.botTryRespond();
+    } catch (e) {
+      console.warn('Bot answer error:', e);
+      return false;
+    }
   }
 
   private botTryRespond(): boolean {
@@ -1148,7 +1188,7 @@ export class WillowDriver {
     const { action } = this.willow.shouldCounter(gs, BOT_UID);
     if (action === 'respond_cancel' && topDef?.type !== 'being') {
       const cancelCard = botPs.hand.find(c => CARD_DEFS[c.defId]?.spellType === 'cancel');
-      if (cancelCard && botPs.willPower >= (CARD_DEFS[cancelCard.defId]?.cost ?? 0)) {
+      if (cancelCard && willPay(gs, BOT_UID, cancelCard)) {
         if (this.ui.actAs(BOT_UID, { t: 'playCard', cardId: cancelCard.id, target: topEntry.id }, 'quiet')) {
           this.willow.recordBotAction(gs, BOT_UID, 'respond_cancel', 0.2);
           // The bot's response opened a fresh window (playCard resets the pass order)

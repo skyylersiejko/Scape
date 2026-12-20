@@ -11,6 +11,7 @@ import { isRngState, nextInt, seedFrom128, shuffleWith, type RngState } from './
 // the other while it loads: canFinalBlow runs only inside the win check.
 import { canFinalBlow } from './finalBlow';
 import { finalBlowStriker, opponentOf } from './pending';
+import { canBlock, damageOf } from './rules';
 
 // ─── RTDB normalisation ──────────────────────────────────────────────────────
 //
@@ -518,33 +519,15 @@ export function advancePhase(state: GameState, uid: string): GameState {
     if (state.combatStep === 'none') return resetPriority({ ...state, combatStep: 'pre' }, uid);
     if (state.combatStep === 'pre') return resetPriority({ ...state, combatStep: 'attackers' }, uid);
     if (state.combatStep === 'attackers') {
-      const oppUid = state.player1 === uid ? state.player2 : state.player1;
-      // Skip the blocking step if there are no valid blocking assignments:
-      // requires at least one declared attacker AND at least one unexhausted defender
-      // being that can legally block at least one of those attackers (flyers can only
-      // be blocked by other flyers).
-      const atkPs = getPlayerState(state, uid);
-      const defPs = getPlayerState(state, oppUid);
-      const hasValidBlockers = atkPs.attackers.length > 0 && defPs.battlefield.some(blocker => {
-        const blkDef = CARD_DEFS[blocker.defId];
-        if (!blkDef || blkDef.type !== 'being' || blocker.exhausted) return false;
-        // This blocker is valid if it can block at least one declared attacker
-        return atkPs.attackers.some(atkId => {
-          const atkCard = atkPs.battlefield.find(c => c.id === atkId);
-          const atkDef = atkCard ? CARD_DEFS[atkCard.defId] : null;
-          // A non-flyer blocker cannot block a flyer attacker
-          return !(atkDef?.isFlyer && !blkDef.isFlyer);
-        });
-      });
-      if (!hasValidBlockers) {
-        // No valid blocking available — skip directly to pre-damage.
+      if (!anyBlockPossible(state)) {
+        // Nothing to block, or nobody to do it: straight to pre-damage.
         // Return pre-damage state and let the caller handle priority passing
         // before combat damage resolves.
         // Priority starts with the active player, as in any step: they pass first,
         // then the defender, and damage resolves once both have passed.
         return resetPriority({ ...state, combatStep: 'pre-damage' as const }, uid);
       }
-      return resetPriority({ ...state, combatStep: 'blocks' }, oppUid);
+      return resetPriority({ ...state, combatStep: 'blocks' }, opponentOf(state, uid));
     }
     if (state.combatStep === 'blocks') return resetPriority({ ...state, combatStep: 'pre-damage' }, uid);
     if (state.combatStep === 'pre-damage') {
@@ -952,7 +935,7 @@ function resolveSpellEffect(state: GameState, uid: string, spellDefId: string, t
   if (def.spellType === 'ignite') {
     // Apply any ignite boost from rituals
     const boost = ps.igniteBoost ?? 0;
-    const damage = 2 + boost;
+    const damage = damageOf('ignite') + boost;
     damageTo(target, damage);
     // Reset the boost after use
     if (boost > 0) {
@@ -975,12 +958,12 @@ function resolveSpellEffect(state: GameState, uid: string, spellDefId: string, t
       // AoE: deal spike damage to all beings in the group except the target being
       for (const c of tripleGroup) {
         if (c.id !== target) {
-          damageTo(c.id, 4);
+          damageTo(c.id, damageOf('spike'));
         }
       }
       next = addLog(next, `Spike AoE ritual: hit all ${CARD_DEFS[tripleGroup[0].defId]?.name ?? 'beings'} except one!`);
     } else {
-      damageTo(target, 4);
+      damageTo(target, damageOf('spike'));
     }
     // Apply boost (from cancel/cancel/spike stack ritual) if flagged in log (handled in stackRituals)
   } else if (def.spellType === 'cancel') {
@@ -1105,29 +1088,30 @@ export function declareBlocker(state: GameState, uid: string, blockerId: string,
   if (state.combatStep !== 'blocks') return state;
   const ps = getPlayerState(state, uid);
   const blocker = ps.battlefield.find(c => c.id === blockerId);
-  if (!blocker || blocker.exhausted) return state;
-  const def = CARD_DEFS[blocker.defId];
-  if (!def || def.type !== 'being') return state;
-
-  // Cannot block a non-attacking being
-  const attackerUid = state.player1 === uid ? state.player2 : state.player1;
-  const atkPs = getPlayerState(state, attackerUid);
-  if (!atkPs.attackers.includes(attackerId)) return state;
-
-  // Flyers (wasps) can only be blocked by other flyers
-  const attackerCard = atkPs.battlefield.find(c => c.id === attackerId);
-  const attackerDef = attackerCard ? CARD_DEFS[attackerCard.defId] : null;
-  if (attackerDef?.isFlyer && !def.isFlyer) return state;
+  const attacker = attackersInPlay(state).find(c => c.id === attackerId);
+  if (!blocker || !attacker || !canBlock(blocker, attacker)) return state;
 
   const blockers = { ...ps.blockers, [blockerId]: attackerId };
   return setPlayerState(state, uid, { ...ps, blockers });
 }
 
+/** The turn player's attackers, in the order of the attack. One that has left the battlefield attacks no more. */
+function attackersInPlay(state: GameState): CardInstance[] {
+  const { attackers, battlefield } = getPlayerState(state, state.currentTurn);
+  return attackers.flatMap(id => battlefield.filter(c => c.id === id));
+}
+
+/** Whether the defender can block any of the attackers: the blocks step is for nothing else. */
+export function anyBlockPossible(state: GameState): boolean {
+  const attackers = attackersInPlay(state);
+  const defender = getPlayerState(state, opponentOf(state, state.currentTurn));
+  return defender.battlefield.some(blocker => attackers.some(attacker => canBlock(blocker, attacker)));
+}
+
 /** The turn player's attackers that nobody blocks, in the order of the attack: the damage choice is about them. */
 export function unblockedAttackers(state: GameState): CardInstance[] {
-  const { attackers, battlefield } = getPlayerState(state, state.currentTurn);
   const blocked = new Set(Object.values(getPlayerState(state, opponentOf(state, state.currentTurn)).blockers));
-  return attackers.flatMap(id => (blocked.has(id) ? [] : battlefield.filter(c => c.id === id)));
+  return attackersInPlay(state).filter(c => !blocked.has(c.id));
 }
 
 function resolveCombat(state: GameState, mode: 'additive' | 'multiplicative' = 'additive'): GameState {
@@ -1302,7 +1286,7 @@ export function useAncient(state: GameState, uid: string, target?: string): Game
       break;
     }
     case 'smoldering_volcano': {
-      ({ state: next, hit } = dealDamageToTarget(next, uid, target, 3));
+      ({ state: next, hit } = dealDamageToTarget(next, uid, target, damageOf('smoldering_volcano')));
       break;
     }
     case 'cavern_of_the_see': {
@@ -1829,7 +1813,7 @@ export function resolveRitualTarget(state: GameState, uid: string, target: strin
 
   if (ritual.ritualName === 'Ignite Surge' || ritual.ritualName === 'Primal Ignite') {
     const boost = ritual.igniteBoost ?? 1;
-    const damage = 2 + boost;
+    const damage = damageOf('ignite') + boost;
     ({ state: next, hit } = dealDamageToTarget(next, uid, target, damage));
     next = addLog(next, `${uid} Ritual Ignite deals ${damage} damage to target!`);
   } else if (ritual.ritualName === 'Flock Control') {

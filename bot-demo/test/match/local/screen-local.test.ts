@@ -258,6 +258,54 @@ describe('the local screen', () => {
     expect(q(el, '#notice-toast')!.textContent).toBe('⚠Too late: the game had already moved on.');
   });
 
+  /** The player's play 1 with empty hands and tables; Willow's deck holds only Cancels, which she keeps for an answer. */
+  function quietTable(): GameState {
+    let s = humanMainPhase();
+    for (const uid of [HUMAN, BOT]) s = withPlayer(s, uid, ps => ({ ...ps, hand: [], battlefield: [] }));
+    return withPlayer(s, BOT, ps => ({ ...ps, deck: ps.deck.filter(c => c.defId === 'cancel') }));
+  }
+  /** Runs the clock until `there` is so, passing for the player whenever the screen lets them. */
+  async function runOn(el: HTMLElement, there: () => boolean): Promise<void> {
+    for (let i = 0; i < 600 && !there(); i++) {
+      q(el, '#btn-pass-priority')?.click();
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(there()).toBe(true);
+  }
+
+  it('a game that Willow wins in combat counts as her win', async () => {
+    const s = withPlayer(quietTable(), HUMAN, ps => ({ ...ps, willPower: 2 }));
+    const merfolk = getPlayerState(humanMainPhase(), BOT).deck.find(c => c.defId === 'merfolk')!;
+    const { ctl, el } = open(withPlayer(s, BOT, ps => ({ ...ps, battlefield: [merfolk] })));
+    click(q(el, '#btn-end-turn'));
+    await runOn(el, () => !!ctl.state.winner);
+    expect([ctl.state.winner, ctl.state.endReason]).toEqual([BOT, 'life']);
+    screen!.destroy();
+
+    const next = open(humanMainPhase()).el;
+    click(q(next, '#btn-settings'));
+    expect(q(next, '#settings-overlay')!.textContent).toMatch(/Games: 1\s.*Win rate: 100\.0%/);
+  });
+
+  it.each([['replenish', 'REPLENISH'], ['draw', 'DRAW'], ['play1', 'PLAY 1']] as const)(
+    'the stop at %s halts the player\'s turn there, says so once, and lets it go on', async (phase, label) => {
+      const { ctl, el } = open(quietTable());
+      click(q(el, '#btn-stop-auto'));
+      click(q(el, `.bp-phase-btn[data-phase="${phase}"]`));
+      click(q(el, '#btn-end-turn'));
+      await runOn(el, () => !!q(el, '#breakpoint-hit-overlay'));
+      expect([ctl.state.currentTurn, ctl.state.phase]).toEqual([HUMAN, phase]);
+      expect(q(el, '#breakpoint-hit-overlay')!.textContent).toContain(label);
+      expect(q(el, '#turn-popup-overlay')).toBeNull();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(ctl.state.phase).toBe(phase);
+
+      click(q(el, '#btn-bp-hit-continue'));
+      expect(q(el, '#breakpoint-hit-overlay')).toBeNull();
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(ctl.state.phase).not.toBe(phase);
+    });
+
   it('the settings reach Willow\'s model: export, reset and import, asked and told in the game\'s own dialog', async () => {
     const exported: Blob[] = [];
     vi.spyOn(URL, 'createObjectURL').mockImplementation((b) => { exported.push(b as Blob); return 'blob:model'; });

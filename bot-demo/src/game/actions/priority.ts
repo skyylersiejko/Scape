@@ -11,7 +11,9 @@
 // | empty stack, actor is not the turn player  | priority back to the turn player               | 813                             |
 //
 // A stack that resolves during the blocks step: blocks continue and the defender gets
-// priority back (D3 R1), online and against Willow. The defender ends the step.
+// priority back (D3 R1), online and against Willow. The defender ends the step. When the
+// stack has left nothing that can be blocked (it killed the only attacker, or the only
+// being that could block), the step is over with it.
 //
 // An open final-blow window (zero-WP plan R2) comes before every row above:
 //
@@ -22,7 +24,7 @@
 // |                                            | stack in full, then decide the window          |
 import type { GameState } from '../../types';
 import {
-  advancePhase, beginPriorityWindow, decideFinalBlow, recordPriorityPass, resetPriority, resolveEntireStack,
+  advancePhase, anyBlockPossible, beginPriorityWindow, decideFinalBlow, recordPriorityPass, resetPriority, resolveEntireStack,
 } from '../engine';
 import { finalBlowStriker, opponentOf } from '../pending';
 import { finishBlocksOp } from './combat';
@@ -40,7 +42,9 @@ const inStep = (state: GameState, step: GameState['combatStep']) =>
 function afterResolution(state: GameState): GameState {
   if (finalBlowStriker(state)) return state;
   if (inStep(state, 'pre-damage')) return beginPriorityWindow(state, state.currentTurn);
-  if (inStep(state, 'blocks')) return resetPriority(state, opponentOf(state, state.currentTurn));
+  if (inStep(state, 'blocks')) {
+    return anyBlockPossible(state) ? resetPriority(state, opponentOf(state, state.currentTurn)) : finishBlocksOp(state);
+  }
   return state;
 }
 

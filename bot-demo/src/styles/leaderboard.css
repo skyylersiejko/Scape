@@ -34,7 +34,6 @@
 .lb-bar { display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex-wrap: wrap; }
 .lb-as-of { flex: 1; font-size: 13px; color: var(--text-dim); }
 .lb-screen button { min-height: 44px; font-size: 13px; }
-.lb-screen :is(button, a):focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 .lb-status { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
 .lb-status:empty { display: none; }
 .lb-foot { font-size: 13px; line-height: 1.5; color: var(--text-dim); }
@@ -86,7 +85,6 @@
 .t100 h2 { font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
 .t100 h3 { font-size: 11px; line-height: 1.6; margin-bottom: 8px; }
 .t100 button { min-height: 44px; font-size: 12px; }
-.t100 :is(button, a, input):focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 .t100-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .t100-head h2 { flex: 1; }
 .t100-as-of, .t100-intro, .t100-dim { color: var(--text-dim); font-size: 13px; }

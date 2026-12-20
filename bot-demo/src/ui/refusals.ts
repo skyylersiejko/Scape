@@ -25,6 +25,7 @@ export const SENTENCES: Readonly<Record<string, string>> = {
   'Wasp needs its alternate cost: discard a card or exhaust a third landscape':
     'The Wasp needs a third landscape, or a card to discard.',
 
+  'you have no Ancient': 'You have no Ancient.',
   'your Ancient is already used': 'Your Ancient has been used already.',
   'Ancients are used in a main phase': 'An Ancient works only in a play phase.',
   'you need at least 1 WP for the fifth Field of Imagination': 'You need at least 1 WP for the fifth Field of Imagination.',
@@ -38,6 +39,14 @@ export const SENTENCES: Readonly<Record<string, string>> = {
   'cannot end the turn during combat': "You can't end the turn during combat.",
   'choose the combat damage mode first': 'First choose how the damage counts.',
   'a discard is still pending': 'First choose the card to discard.',
+
+  'those beings cannot cultivate that yard being': 'The beings you give up need exactly the power of the one in your yard.',
+  'that spell cannot be studied with those sacrifices': 'Give up as many beings and landscapes as the spell costs.',
+  'WP to spend must be a whole number from 1': 'Choose how much WP you spend.',
+  'that landscape cannot evolve for that WP': 'You can spend as many WP as you have landscapes, and no more than you have.',
+  'that being cannot nourish that landscape': 'Choose one of your beings, and a landscape in your yard.',
+  'choose exactly two different landscapes': 'Choose exactly two landscapes.',
+  'you need your Ancient and two of your landscapes': 'You need your Ancient and two landscapes.',
 
   'that card fits no ritual here': 'That card fits no ritual with the cards in the ritual zone.',
   'that card cannot go to the ritual zone': "That card can't go to the ritual zone.",

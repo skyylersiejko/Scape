@@ -101,6 +101,25 @@ describe("the start screen's Willow widget", () => {
     expect(games()).toBe('3');
   });
 
+  it.each([
+    ['a part that is empty', { qt: null }],
+    ['a part that is missing', { lp: undefined }],
+    ['a part of another kind', { gp: 'many' }],
+    ['a damaged entry', { lp: [null] }],
+  ])('refuses a damaged file (%s); what is damaged in the browser itself counts as no model', async (_name, damage) => {
+    open();
+    picked = JSON.stringify({ ...JSON.parse(learned(7)), ...damage });
+    $('#btn-w-import')!.click();
+    await vi.waitFor(() => expect(dialog()?.title).toBe('Invalid or incompatible Willow model file.'));
+    $('#btn-question-confirm')!.click();
+    expect(games()).toBe('3');
+    screen!.destroy();
+
+    for (const key of Object.keys(localStorage)) localStorage.setItem(key, picked);
+    open();
+    expect(games()).toBe('0');
+  });
+
   it('loads a model without a word, as before', async () => {
     open();
     picked = learned(7);

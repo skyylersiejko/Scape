@@ -7,6 +7,8 @@
 //
 //   board          local, the player's play 1 with priority: landscapes, beings, a card in the
 //                  ritual zone, ten cards in the yard (Last Breath); the Ancient from &ancient=
+//   rituals        local, the same board with every ritual of the Rituals window possible, and a Wasp
+//                  in the hand
 //   discard        local, the end step with a discard owed (the discard dialog after 400 ms)
 //   win            local, the player has won (the Victory dialog)
 //   online-board   online, the player's play 1 with priority (End Turn on the left)
@@ -106,6 +108,15 @@ switch (view) {
   case 'board':
     local(mainPhase(picked(HUMAN, BOT, ancient, 'misty_isle', false), HUMAN, BOT));
     break;
+  case 'rituals': {
+    const s = put(mainPhase(picked(HUMAN, BOT, ancient, 'misty_isle', false), HUMAN, BOT), HUMAN, [
+      ['merfolk', 'yard'], ['spike', 'yard'], ['ignite', 'yard'], ['insect', 'yard'], ['insect', 'battlefield'],
+      ['pondus', 'battlefield'], ['wasp', 'hand'], ['landscape', 'battlefield'],
+    ]);
+    const [first, ...others] = s.p1State.battlefield;
+    local({ ...s, p1State: { ...s.p1State, battlefield: [{ ...first, exhausted: true }, ...others] } });
+    break;
+  }
   case 'discard': {
     let s = picked(HUMAN, BOT, ancient, 'misty_isle', false);
     s = put(s, HUMAN, [['landscape', 'hand'], ['insect', 'hand']]);

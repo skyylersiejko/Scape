@@ -44,7 +44,6 @@
 
 .pf-card { display: flex; flex-direction: column; gap: 16px; }
 .pf-card [hidden] { display: none; }
-.pf-card :is(button, a):focus-visible, .pf-back:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
 .pf-box { min-width: 0; padding: 10px 12px; background: var(--box); border: 2px solid var(--line); }
 .pf-dim { font-size: 13px; line-height: 1.4; color: var(--text-dim); }
 

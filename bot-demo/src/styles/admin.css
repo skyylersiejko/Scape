@@ -41,7 +41,6 @@
 .mod-dialog-status:empty { margin-top: -14px; }
 .mod-dialog-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
 .mod-dialog button { min-height: 44px; font-size: 12px; }
-.mod-dialog :is(button, input):focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 
 /* Another player's words, as they were written: as text, in their own direction. */
 .mod-quote {
@@ -85,7 +84,6 @@
   box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.6);
 }
 .mod-report-opponent:hover { transform: none; }
-.mod-report-opponent:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
 
 /* Touch: the size of a fingertip. */
 @media (pointer: coarse) {
@@ -98,7 +96,6 @@
 .mod-tab h2 { font-size: 13px; line-height: 1.6; }
 .mod-tab h3 { font-size: 11px; line-height: 1.6; color: var(--purple-bright); }
 .mod-tab button { min-height: 44px; font-size: 12px; letter-spacing: 0; text-transform: none; }
-.mod-tab :is(button, a, input, select):focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 .mod-tab-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; }
 .mod-summary { font-size: 13px; color: var(--text-dim); }
 .mod-summary:empty { display: none; }

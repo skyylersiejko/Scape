@@ -17,8 +17,9 @@
 //   cancel   the same with three cards: their Ignite, the player's Cancel for it, their Cancel for that one; the
 //            player holds a second Cancel, which now has two cards to choose from
 //   bare     the first turn: nothing in play, no Ancient left
+//   over     as play, and the player has won
 //
-// window.__board: ready, and the screen's state.
+// window.__board: ready, the screen's state, and the moves that the screen has asked for (online only).
 import '../../../src/style.css';
 import { createInitialGameState, getPlayerState } from '../../../src/game/engine';
 import { applyAction } from '../../../src/game/reducer';
@@ -145,6 +146,7 @@ function state(): GameState {
       if (!pass.ok) throw new Error(`board harness: ${pass.reason}`);
       return pass.state;
     }
+    case 'over': return { ...game(PLAY, THEIRS), winner: me, endReason: 'concede' };
     case 'bare': return game({ hand: [...HAND, 'spike', 'insect'], noAncient: true }, { hand: many('landscape', 7), noAncient: true });
     default: throw new Error(`board harness: no scene ${scene}`);
   }
@@ -163,7 +165,7 @@ function around(board: HTMLElement): HTMLElement {
   const notices = params.has('notices');
   const soon = Date.now() + 45_000;
   const session = {
-    mid: '-NboardHarness000001', phase: 'playing', viewerUid: me, opponent: { uid: them, name }, limits: onlineLimits(), isConnected: true,
+    mid: '-NboardHarness000001', phase: scene === 'over' ? 'ended' : 'playing', viewerUid: me, opponent: { uid: them, name }, limits: onlineLimits(), isConnected: true,
     meta: () => ({ a: me, b: them, mode: ranked ? 'ranked' : 'casual', v: 2, at: Date.now(), ra: 1250, rb: 1180, ga: 14, gb: 30, sa: 13, sb: 19, pl: false }) as unknown as MatchMeta,
     state: () => null, seq: () => 0, head: () => null, result: () => null, serverNow: () => Date.now(), onChange: () => () => {}, submit: () => new Promise(() => {}), opponentPresence: () => null,
   } as unknown as OnlineMatchSession;
@@ -196,4 +198,6 @@ if (scene === 'block') {
   // The second blocker is selected, its attacker not clicked yet.
   screen.getElement().querySelector<HTMLElement>('#my-being-zone .card[data-def="pondus"]')!.click();
 }
-(window as unknown as { __board: unknown }).__board = { ready: true, state: () => ctl.state, screen };
+(window as unknown as { __board: unknown }).__board = {
+  ready: true, state: () => ctl.state, moves: () => (ctl instanceof FakeOnlineController ? ctl.acts.map((move) => move.t) : []), screen,
+};

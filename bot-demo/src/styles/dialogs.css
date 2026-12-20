@@ -1,0 +1,62 @@
+/* The dialogs laid over the board (screens/board/dialogs.ts): a title, a body that scrolls when the screen
+   is low, and under it what is still missing and the buttons, always in sight. */
+
+.dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(400px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+  padding: 18px;
+  font-size: 14px;
+  line-height: 1.45;
+  background: var(--bg2);
+  border: 2px solid var(--purple-light);
+  box-shadow: 8px 8px 0 var(--purple-dark), var(--glow-purple);
+  outline: none;
+  /* The browser's own parts, boxes and lists, in dark. */
+  color-scheme: dark;
+}
+.dialog > * { flex: none; }
+/* The 4 px around it are for the line of the focus (style.css), which the edge of what scrolls would cut off. */
+.dialog > .dialog-body { flex: 0 1 auto; min-height: 0; margin: -4px; padding: 4px; overflow-y: auto; overscroll-behavior: contain; }
+.dialog-body > * + * { margin-top: 12px; }
+
+.dialog-title { margin: 0; line-height: 1.6; overflow-wrap: anywhere; }
+.dialog-title.is-red { color: var(--red); }
+.dialog-title.is-gold { color: var(--gold); }
+.dialog-title.is-cyan { color: var(--cyan); }
+.dialog-title.is-purple { color: var(--purple-bright); }
+.dialog-text { color: var(--soft); }
+.dialog-small { display: block; font-size: 13px; color: var(--soft); }
+.dialog-option { display: block; color: var(--gold); }
+.dialog-emoji { margin-right: 8px; }
+.dialog-link { display: block; padding: 12px 0; color: var(--cyan); }
+.dialog-body > .dialog-link + .dialog-link { margin-top: 0; }
+
+.dialog-field { display: block; }
+.dialog-label { display: block; margin-bottom: 4px; color: var(--soft); }
+.dialog select { width: 100%; min-height: 40px; padding: 6px 8px; font: inherit; color: var(--text); background: var(--bg3); border: 2px solid var(--border); }
+.dialog-boxes { min-width: 0; border: 0; }
+.dialog-box { display: flex; align-items: center; gap: 10px; min-height: 30px; cursor: pointer; }
+.dialog-box input { flex: none; width: 18px; height: 18px; accent-color: var(--green); cursor: inherit; }
+.dialog-box:has(input:disabled) { color: var(--text-dim); opacity: .6; cursor: not-allowed; }
+.dialog-hint:empty { display: none; }
+.dialog-hint.is-wrong { color: #ff7d95; }
+
+.dialog-foot { display: flex; gap: 10px; }
+.dialog-foot button { flex: 1 1 0; min-width: 0; }
+
+/* A phone on its side: the cards to tick in two columns. */
+@media (max-height: 500px) {
+  .dialog { gap: 8px; width: min(560px, calc(100vw - 24px)); padding: 12px 16px; }
+  .dialog-boxes { display: grid; grid-template-columns: 1fr 1fr; column-gap: 12px; }
+}
+
+@media (pointer: coarse) {
+  .dialog-box { min-height: 44px; }
+  .dialog-box input { width: 22px; height: 22px; }
+  /* 16 px: a smaller list would make an iPhone zoom in. */
+  .dialog select { min-height: 44px; font-size: 16px; }
+}

@@ -7,7 +7,7 @@ import { encodeAction } from '../../src/game/actions/parse';
 import { ACTION_FAMILIES, type ActionType, type GameAction, type Uid } from '../../src/game/actions/types';
 import { CARD_DEFS } from '../../src/game/constants';
 import { getPlayerState } from '../../src/game/engine';
-import { enumerateActions, hasNonPassAction, legalActions, legalActionsForCard, type LegalCtx } from '../../src/game/legal';
+import { enumerateActions, hasNonPassAction, legalActions, legalActionsForCard, legalOf, whyIllegal, type LegalCtx } from '../../src/game/legal';
 import { getPending, opponentOf } from '../../src/game/pending';
 import { applyAction } from '../../src/game/reducer';
 import { P1, STRANGER, accepted, deepFreeze, other } from '../reducer/fixtures';
@@ -169,6 +169,17 @@ describe('in real games', () => {
       expect(missed(s, toAct(s), NOW), where).toEqual([]);
       for (const uid of [s.player1, s.player2]) expect(missed(s, uid, { ...NOW, online: false }), `${where}, locally`).toEqual([]);
     }
+  });
+
+  it('asked for one kind of move it lists the same ones, and only a move it leaves out has a reason', () => {
+    for (const s of states) {
+      const uid = toAct(s);
+      const tried = enumerateActions(s, uid);
+      const all = legal(s, uid, NOW);
+      for (const t of new Set(tried.map(a => a.t))) expect(legalOf(s, uid, t, NOW)).toEqual(all.filter(a => a.t === t));
+      expect(tried.filter(a => whyIllegal(s, uid, a, NOW) === null)).toEqual(all);
+    }
+    expect(legalOf(states[0], STRANGER, 'concede', NOW)).toEqual([]);
   });
 
   it('nothing is tried twice', () => {

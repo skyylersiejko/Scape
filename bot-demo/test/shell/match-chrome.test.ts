@@ -12,6 +12,7 @@ import {
   type MatchChromeSource,
 } from '../../src/screens/match/chrome';
 import { fakeContext } from '../screens/lobby-fakes';
+import { tap } from '../ui/chat-fixtures';
 import { boom, count, probe, type ProbeHooks } from './probes';
 
 /** What a session and the resilience watchers share: listeners, and something to call them. */
@@ -160,30 +161,20 @@ it('with no items adds nothing and listens to nothing', () => {
   expect([session.size, watchers.size]).toEqual([0, 0]);
 });
 
-// On the board, Space anywhere on the page passes priority (BotGameScreen listens on document).
-describe('the Space key', () => {
-  const reachesTheBoard = (target: Element, code: string): boolean => {
-    let reached = false;
-    const board = () => { reached = true; };
-    document.addEventListener('keydown', board);
-    target.dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true }));
-    document.removeEventListener('keydown', board);
-    return reached;
+// On the board the space bar passes priority, unless it is for what has the focus (ui/keyboard.ts).
+describe('the keyboard, after a click with the mouse on an item', () => {
+  const focusAfter = (add: HTMLElement, press: (node: HTMLElement) => void): Element | null => {
+    document.querySelector('#chat')!.append(add);
+    press(add);
+    return document.activeElement;
   };
 
-  it('typed in an item stays in the item; on its buttons it still reaches the board', () => {
+  it('is the board\'s again; a field keeps it, and so does a button that was pressed with a key', () => {
     show(item('chat', 'corner'));
-    const add = <K extends keyof HTMLElementTagNameMap>(tag: K): HTMLElementTagNameMap[K] => {
-      const node = document.createElement(tag);
-      document.querySelector('#chat')!.append(node);
-      return node;
-    };
-    const editable = add('div');
-    editable.setAttribute('contenteditable', 'true');
-    expect(reachesTheBoard(add('input'), 'Space')).toBe(false);
-    expect(reachesTheBoard(add('textarea'), 'Space')).toBe(false);
-    expect(reachesTheBoard(editable, 'Space')).toBe(false);
-    expect(reachesTheBoard(add('button'), 'Space')).toBe(true);
-    expect(reachesTheBoard(add('input'), 'Escape')).toBe(true);
+    expect(focusAfter(document.createElement('button'), tap)).toBe(document.body);
+    const field = document.createElement('input');
+    expect(focusAfter(field, tap)).toBe(field);
+    const button = document.createElement('button');
+    expect(focusAfter(button, (node) => { node.focus(); node.click(); })).toBe(button); // as Enter does it: detail is 0
   });
 });

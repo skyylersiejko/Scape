@@ -11,7 +11,7 @@ import { turnHandlers } from '../../src/game/actions/turn';
 import { getPlayerState } from '../../src/game/engine';
 import {
   P1, P2, STRANGER, T0, accepted, baseState, card, cid, combatState, fakeReducer, local, online, other,
-  patchPlayer, pregameState, rejected, run, turnState, withStack,
+  patchPlayer, pregameState, rejected, run, turnState, withStack, type CardName,
 } from './fixtures';
 
 const step = (s: GameState, actor: string, action: unknown, ctx: ApplyCtx): GameState =>
@@ -177,6 +177,37 @@ describe('blocks and timeouts', () => {
     s = step(s, N, { t: 'declareBlockers', pairs: [[cid(N, 'mer'), cid(T, 'mer')]] }, local());
     s = step(s, N, { t: 'finishBlocks' }, local());
     expect([s.combatStep, s.priorityPlayer]).toEqual(['pre-damage', T]);
+  });
+
+  describe.each([['online', online], ['against Willow', local]] as const)('a spell in the step that kills an attacker, %s', (_, ctx) => {
+    /** The defender's Ignite at the attacking Merfolk, and both passes over it. */
+    const afterIgnite = (start: GameState) => {
+      let s = step(start, N, { t: 'playCard', cardId: cid(N, 'ign1'), target: cid(T, 'mer') }, ctx());
+      s = step(s, T, { t: 'passPriority' }, ctx());
+      s = step(s, N, { t: 'passPriority' }, ctx());
+      expect(getPlayerState(s, T).yard.map(c => c.id)).toContain(cid(T, 'mer'));
+      return s;
+    };
+
+    it('the only attacker: there is nothing left to block, so nobody is asked', () => {
+      let s = afterIgnite(atBlocks());
+      expect([s.combatStep, s.priorityPlayer, s.stack.length]).toEqual(['pre-damage', T, 0]);
+      expect(getPending(s)).toEqual({ kind: 'predamage', actors: [T] });
+      s = step(s, T, { t: 'passPriority' }, ctx());
+      s = step(s, N, { t: 'passPriority' }, ctx());
+      expect([s.phase, s.pendingDamageChoice, wp(s, N)]).toEqual(['play2', undefined, 24]); // the Ignite's price, no damage
+    });
+
+    it('one of two: the other can still be blocked, the dead one cannot', () => {
+      let s = combatState(T, 'attackers');
+      s = patchPlayer(s, T, { battlefield: [...getPlayerState(s, T).battlefield, card(cid(T, 'ins'), 'insect', T)] });
+      s = step(s, T, { t: 'declareAttackers', cardIds: [cid(T, 'mer'), cid(T, 'ins')], on: true }, ctx());
+      s = afterIgnite(step(s, T, { t: 'advancePhase' }, ctx()));
+      expect([s.combatStep, s.priorityPlayer]).toEqual(['blocks', N]);
+      const block = (attacker: CardName) => ({ t: 'declareBlockers', pairs: [[cid(N, 'mer'), cid(T, attacker)]] });
+      expect(rejected(run(fakeReducer, s, N, block('mer'), ctx()))).toMatch(/no blocker changed/);
+      expect(getPlayerState(step(s, N, block('ins'), ctx()), N).blockers).toEqual({ [cid(N, 'mer')]: cid(T, 'ins') });
+    });
   });
 
   it('locally, the turn player may end the blocks step even with a spell on the stack (BotGameScreen 989)', () => {

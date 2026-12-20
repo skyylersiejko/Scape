@@ -11,8 +11,8 @@ const PICKER = {
   when: 'now',
 };
 const LINK = {
-  cause: 'electron/main.cjs has no setWindowOpenHandler and no will-navigate guard: a link replaces the game, or opens a bare window, both without a way back.',
-  fix: 'Open such links in the system browser (shell.openExternal) and refuse every other navigation; planned with app://.',
+  cause: 'electron/main.cjs hands only links with target="_blank" to the system, and has no will-navigate guard: any other link out replaces the game, without a way back.',
+  fix: 'Give the link target="_blank"; refusing every other navigation is planned with app://.',
   when: 'app://',
 };
 

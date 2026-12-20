@@ -255,7 +255,7 @@ describe('the in-app questions', () => {
     check(l1.id);
     click(q(el, '#btn-sac-ancient-confirm'));
     expect(nativeAlert).not.toHaveBeenCalled();
-    expect(q(el, '#sac-ancient-overlay [role="alert"]')?.textContent).toBe('Select exactly 2 landscapes.');
+    expect(q(el, '#sac-ancient-overlay [role="alert"]')?.textContent).toBe('It costs 2 landscapes, and you have ticked 1.');
     expect(ctl.state).toBe(before);
 
     // The dialog stays open: the second landscape, and the sacrifice goes through.
@@ -498,7 +498,7 @@ describe('the card action sheet', () => {
     expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(viaMouse));
   });
 
-  it('Use Ancient opens Smoldering Volcano\'s target picker and Cavern of the See\'s modal, as the double-click does', () => {
+  it('Use Ancient opens Smoldering Volcano\'s target picker, and Cavern of the See\'s question before the hand, as the double-click does', () => {
     let opened = openLocal(humanMainPhase('smoldering_volcano'));
     hold(opened.el, ancientEl(opened.el, opened.ctl.state));
     choose(opened.el, 'use-ancient');
@@ -509,8 +509,11 @@ describe('the card action sheet', () => {
     hold(opened.el, ancientEl(opened.el, opened.ctl.state));
     expect(items(opened.el)!.filter(i => i === '⭐ Use Ancient')).toHaveLength(1);
     choose(opened.el, 'use-ancient');
-    expect(q(opened.el, '#cavern-overlay')).not.toBeNull();
     expect(q(opened.el, '#card-sheet')).toBeNull();
+    expect(question(opened.el)).toEqual({ title: '🔮 Use Cavern of the See?', yes: 'Look', no: 'Cancel' });
+    expect(q(opened.el, '#cavern-overlay')).toBeNull();
+    yes(opened.el);
+    expect(q(opened.el, '#cavern-overlay')).not.toBeNull();
   });
 
   it('Sacrifice Ancient asks first, then gives what the right-click gives', () => {

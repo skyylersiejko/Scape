@@ -248,6 +248,7 @@ export async function playWillow({ C3, C4 }, desktop, shot) {
   C3.measure('arena', ground ?? arena); // one of several, by lot
   C3.expect(ground !== undefined, `The board has no background picture: ${arena}.`);
   C3.expect((await brokenPictures(page)).length === 0, 'A picture on the board did not load.');
+  await checkBugReport(C4, desktop);
   await openSettings(page);
   await addScreen(C4, page, 'Willow: the board', { through: 'Settings' });
 
@@ -265,6 +266,20 @@ export async function playWillow({ C3, C4 }, desktop, shot) {
   C3.expect((await brokenPictures(page)).length === 0, 'The picture on the result did not load.');
   await addScreen(C4, page, 'Willow: the result');
   await page.waitForSelector('#btn-play');
+}
+
+/** C4: the links of "Report a Bug" go to the system, and the game stays where it is. The wrapper only writes the addresses down. */
+async function checkBugReport(check, desktop) {
+  const { page } = desktop;
+  await openSettings(page);
+  await press(page, '#btn-settings-bug');
+  const links = await page.$$eval('#bug-report-overlay a', (all) => all.map((link) => link.href));
+  for (let i = 0; i < links.length; i++) await page.locator('#bug-report-overlay a').nth(i).click();
+  const { opened } = await until('both links', () => desktop.look(), (seen) => seen.opened.length >= links.length, 5_000).catch(() => desktop.look());
+  check.fact('reportABug', { opened, windows: desktop.app.windows().length, stillInTheGame: (await page.$('#bug-report-overlay')) !== null });
+  check.expect(links.length === 2 && JSON.stringify(opened) === JSON.stringify(links) && desktop.app.windows().length === 1,
+    `"Report a Bug" has ${links.length} links, the system was asked for ${JSON.stringify(opened)}, and the app has ${desktop.app.windows().length} windows.`);
+  await press(page, '#btn-bug-close');
 }
 
 /** Opens the board's settings. The turn popup covers them until it is answered, or 3 s have passed. */

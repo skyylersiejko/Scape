@@ -25,7 +25,7 @@ import { DESKTOPS, DEVICES, SHOTS_DIR, look, openDevice, type Device, type Devic
  */
 
 /** Board views of the harness (harness.ts), each photographed as `board-<view>`. */
-type View = 'board' | 'discard' | 'win' | 'online-board' | 'online-window' | 'attackers' | 'blocks' | 'online-picker' | 'nocontest';
+type View = 'board' | 'rituals' | 'discard' | 'win' | 'online-board' | 'online-window' | 'attackers' | 'blocks' | 'online-picker' | 'nocontest';
 
 const PHONE_UPRIGHT = (d: Device) => d.width <= 600 && d.height > d.width;
 
@@ -145,8 +145,25 @@ describe('mobile (E12): the screens without a server', () => {
         await playAnyway(device, page);
         await hold(context, page, '.player-area .ancient-col .card');
         await tap(page, '#card-sheet .card-sheet-item[data-item="use-ancient"]');
+        await page.waitForSelector('#game-question');
+        await tap(page, '#btn-question-confirm');
         await page.waitForSelector('#cavern-overlay');
         await look(page, 'board-cavern', device);
+
+        // The rituals' forms: lists, boxes, and what is said about the price.
+        await harness(d, 'rituals');
+        await playAnyway(device, page);
+        for (const ritual of ['cultivate', 'study', 'evolve']) {
+          await tap(page, '#btn-rituals');
+          await tap(page, `#btn-ritual-${ritual}`);
+          await tap(page, `#btn-${ritual}-confirm`);
+          if (ritual !== 'evolve') {
+            await page.waitForSelector(`#${ritual}-overlay [role="alert"]`);
+            await look(page, `board-${ritual}`, device);
+            await tap(page, `#btn-${ritual}-cancel`);
+            await tap(page, '#btn-close-ritual-modal');
+          }
+        }
 
         await harness(d, 'discard');
         await playAnyway(device, page);

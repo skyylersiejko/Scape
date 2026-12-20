@@ -37,7 +37,6 @@
 .lobby-screen.lobby-online .btn-danger:hover { background: #5c0018; }
 /* Disabled, a card's button says what stands in the way: it must stay readable. */
 .lobby-screen.lobby-online .lobby-card-button:disabled { opacity: 1; color: var(--text-dim); border-color: var(--line); background: var(--bg3); }
-.lobby-online :is(button, a, input):focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
 
 /* ── The bar ─────────────────────────────────────────────────────────────────── */
 

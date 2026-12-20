@@ -65,7 +65,12 @@ input[type="range"]::-moz-range-thumb {
 
 .pixel-box { border: 2px solid var(--border); box-shadow: inset 0 0 0 1px var(--bg), 3px 3px 0 var(--border); background: var(--bg2); }
 .pixel-box-green { border: 2px solid var(--green); box-shadow: inset 0 0 0 1px var(--bg), 3px 3px 0 var(--green-dark), var(--glow-green); background: var(--bg2); }
-button, .btn { font-family: 'Share Tech Mono', monospace; cursor: pointer; border: 2px solid var(--purple-light); background: var(--purple-dark); color: var(--green); padding: 8px 16px; text-transform: uppercase; letter-spacing: 1px; font-size: 12px; transition: all 0.1s; box-shadow: 3px 3px 0 var(--purple); outline: none; }
+/* Where the keyboard is, on every screen. A button draws the line inside itself in a small window, where much
+   stands at an edge that would cut it off. The margin keeps room for the line when a page scrolls to a control. */
+:is(button, a, input, select, textarea) { scroll-margin: 6px; }
+:is(button, a, input, select, textarea):focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+@media (max-width: 900px), (max-height: 500px) { button:focus-visible { outline-offset: -4px; } }
+button, .btn { font-family: 'Share Tech Mono', monospace; cursor: pointer; border: 2px solid var(--purple-light); background: var(--purple-dark); color: var(--green); padding: 8px 16px; text-transform: uppercase; letter-spacing: 1px; font-size: 12px; transition: all 0.1s; box-shadow: 3px 3px 0 var(--purple); }
 button:hover, .btn:hover { background: var(--purple); box-shadow: 1px 1px 0 var(--purple-dark), var(--glow-purple); transform: translate(2px, 2px); color: #fff; }
 button:active, .btn:active { transform: translate(3px, 3px); box-shadow: none; }
 button.btn-green { border-color: var(--green); background: var(--green-dark); color: var(--green); box-shadow: 3px 3px 0 #003d10; }
@@ -78,7 +83,7 @@ button.btn-flat:hover { transform: none; background: #351a68; box-shadow: none; 
 button.btn-flat.btn-green { color: #eafff0; background: #00601a; }
 button.btn-flat.btn-green:hover { background: #007d22; }
 button:disabled { opacity: 0.4; cursor: not-allowed; transform: none !important; box-shadow: none !important; }
-input, textarea { font-family: 'Share Tech Mono', monospace; background: var(--bg3); border: 2px solid var(--border); color: var(--text); padding: 8px 12px; font-size: 13px; outline: none; width: 100%; }
+input, textarea { font-family: 'Share Tech Mono', monospace; background: var(--bg3); border: 2px solid var(--border); color: var(--text); padding: 8px 12px; font-size: 13px; width: 100%; }
 input:focus, textarea:focus { border-color: var(--purple-bright); box-shadow: 0 0 8px var(--purple-light); }
 input::placeholder { color: var(--text-dim); }
 h1, h2, h3 { font-family: 'Press Start 2P', monospace; text-shadow: var(--pixel-shadow); }
@@ -523,7 +528,10 @@ button.btn-gold:hover { background:#5a3f00; box-shadow:1px 1px 0 #1a1000, var(--
 .combatStep-label { font-size:10px; color:var(--gold); font-family:'Press Start 2P',monospace; padding:4px; }
 
 /* ── Target picker buttons ────────────────────────────────────────── */
-.btn-target { display:block; width:100%; margin-bottom:4px; text-align:left; padding:8px 12px; font-size:10px; }
+.btn-target { display:block; width:100%; text-align:left; }
+.btn-target + .btn-target { margin-top:6px; }
+button.btn-target.is-player { color:#fff; background:#b3123a; border-color:var(--red); }
+button.btn-target.is-player:hover { background:#cc1644; }
 
 /* ── Opponent hand card backs ──────────────────────────────────────── */
 .opp-hand-row { display:flex; align-items:center; gap:6px; padding:2px 0; }
@@ -885,7 +893,7 @@ button.btn-gold:hover { background:#5a3f00; box-shadow:1px 1px 0 #1a1000, var(--
   .zone-label, .ritual-zone-label, .hand-label, .area-label, .phase-step, .priority-mine, .priority-bot,
   .priority-field-label, .priority-timer, .center-phase-desc, .turn-yours, .turn-bot, .ritual-pos,
   .ritual-hint, .ritual-hint-active, .game-log, .stack-title, .stack-entry, .stack-badge, .opp-hand-count,
-  .drop-hint, .combatStep-label, .btn-target, .turn-popup-hint, .turn-popup-timer, .bot-thinking,
+  .drop-hint, .combatStep-label, .turn-popup-hint, .turn-popup-timer, .bot-thinking,
   .ritual-popup-title, .ritual-popup-entry, .priority-banner-player, .priority-banner-bot,
   .ancient-select-name, .ancient-select-desc, .text-xs { font-size: 11px !important; }
   /* The board's own small print, written into its markup (card faces excepted). */

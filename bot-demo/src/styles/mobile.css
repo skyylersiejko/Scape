@@ -10,6 +10,11 @@
 .game-question-actions { display: flex; gap: 8px; }
 .game-question-actions button { flex: 1 1 0; min-width: 0; padding: 10px; }
 
+/* A low screen takes the foot off a dialog that ends in one wide button (style.css): this one ends in two. */
+@media (max-height: 500px) and (orientation: landscape) {
+  .game-question { padding-bottom: 14px; }
+}
+
 /* ── The Ancient picker's way back ───────────────────────────────────────────────────────────── */
 
 .ancient-selection-back { margin-top: 12px; padding: 6px 14px; font-size: 12px; }

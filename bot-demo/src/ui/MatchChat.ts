@@ -121,10 +121,6 @@ function openChat(ctx: MatchChromeContext, { rings, mutes = chatMutes(), actions
         event.stopPropagation();
         if (event.key === 'Escape' && !panel.hidden) close();
       },
-      click: (event) => {
-        const { activeElement } = document;
-        if (event.detail > 0 && activeElement instanceof HTMLButtonElement && root.contains(activeElement)) activeElement.blur();
-      },
     },
   }, el('div', { class: 'matchchat-bar' }, toggle, bubble), panel);
 

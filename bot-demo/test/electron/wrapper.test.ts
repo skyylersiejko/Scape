@@ -19,7 +19,7 @@ interface Result {
   answers: Record<string, boolean>;
   permissions: Record<string, boolean>;
   beforeStart?: string[];
-  seen: { requests: unknown[]; windows: unknown[]; downloads: unknown[]; permissions: unknown[] } | null;
+  seen: { requests: unknown[]; windows: unknown[]; downloads: unknown[]; permissions: unknown[]; opened: string[] } | null;
 }
 
 let dir = '';
@@ -121,6 +121,11 @@ describe('what the page may do', () => {
     expect(named(result, 'setSavePath')).toEqual([[path]]);
     expect(result.seen?.downloads).toMatchObject([{ state: 'completed', path, bytes: 7 }]);
   });
+});
+
+it('opens no browser: an address that the app hands to the system is only written down', () => {
+  const result = run({ SCAPE_CHECK_PROFILE: profile });
+  expect([result.seen?.opened, named(result, 'openExternal')]).toEqual([['https://example.org/issues'], []]);
 });
 
 it('is not part of Scape: the package holds electron/**, and these files are not in it', () => {

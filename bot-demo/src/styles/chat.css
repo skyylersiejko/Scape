@@ -27,7 +27,6 @@
 .chatlog-menu { display: flex; flex: none; margin-left: auto; }
 .chatlog button { min-height: 32px; padding: 4px 10px; font-size: 12px; border-width: 1px; box-shadow: none; }
 .chatlog button:hover { transform: none; }
-.chatlog button:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
 .chatlog .chatlog-more { min-width: 28px; min-height: 20px; padding: 0 4px; line-height: 1; letter-spacing: 0; color: var(--text-dim); background: none; border-color: transparent; }
 .chatlog .chatlog-more:hover,
 .chatlog .chatlog-more[aria-expanded='true'] { color: var(--text); border-color: var(--border-bright); }
@@ -46,7 +45,6 @@
 .chatline-left { flex: none; min-width: 2ch; font-size: 12px; text-align: right; color: var(--gold); }
 .chatline button { flex: none; min-height: 44px; padding: 8px 12px; box-shadow: none; }
 .chatline button:hover { transform: none; }
-.chatline button:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
 .chatline button[hidden] { display: none; }
 .chatline-wait, .chatline-note { font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .chatline-wait { padding-top: 6px; color: var(--gold); }
@@ -82,7 +80,6 @@
 .matchchat-bar { display: flex; align-items: flex-start; gap: 8px; }
 .matchchat button { pointer-events: auto; border-width: 1px; box-shadow: none; }
 .matchchat button:hover { transform: none; }
-.matchchat button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
 
 .matchchat .matchchat-toggle { flex: none; padding: 4px 10px; font-size: 12px; line-height: 1.5; letter-spacing: 0; text-transform: none; border-color: var(--border-bright); background: var(--bg2); color: var(--text); }
 .matchchat .matchchat-toggle[aria-expanded='true'] { border-color: var(--green-dark); color: var(--green); }

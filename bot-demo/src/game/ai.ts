@@ -16,6 +16,7 @@ import { CARD_DEFS } from './constants';
 import { getPlayerState } from './engine';
 import { cheapestBlows, finalBlowPlan, stackDamageTo, type FinalBlowPlan } from './finalBlow';
 import { finalBlowStriker, opponentOf } from './pending';
+import { canBlock, damageOf, powerOf, toughnessLeft } from './rules';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -156,12 +157,7 @@ function getTempo(turnNumber: number): TempoBracket {
 }
 
 function totalPower(bf: CardInstance[]): number {
-  let p = 0;
-  for (const c of bf) {
-    const def = CARD_DEFS[c.defId];
-    if (def?.type === 'being') p += (def.power ?? 0) + c.counters;
-  }
-  return p;
+  return bf.reduce((sum, c) => sum + powerOf(c), 0);
 }
 
 function bucketPower(p: number): number {
@@ -284,6 +280,31 @@ const HEURISTIC_PRIORS: Partial<Record<BotAction, number>> = {
 };
 
 // ─── Default Model ───────────────────────────────────────────────────────────
+
+const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
+
+/**
+ * Whether `x` is a whole model of this version. A file can be damaged, and so can what the browser
+ * kept: a part that is missing would stop a game, or the page that shows Willow's numbers.
+ */
+function isModel(x: unknown): x is WillowModel {
+  if (!isRecord(x) || x.v !== MODEL_VERSION) return false;
+  const { qt, lp, pg } = x;
+  return [x.gp, x.w, x.l, x.ts, x.tn].every(Number.isFinite)
+    && Array.isArray(lp) && lp.every(isRecord)
+    && isRecord(pg) && Object.values(pg).every(isRecord)
+    && isRecord(qt) && Object.values(qt).every(actions => isRecord(actions)
+      && Object.values(actions).every(seen => isRecord(seen) && isRecord(seen.next)));
+}
+
+/**
+ * Whether Willow pays for `card`: she keeps 1 WP, since a player at 0 loses, unless the card is aimed
+ * at the opponent and takes them below 1 as well.
+ */
+export function willPay(gs: GameState, uid: string, card: CardInstance, target?: string): boolean {
+  const left = getPS(gs, uid).willPower - (CARD_DEFS[card.defId]?.cost ?? 0);
+  return left >= 1 || (left === 0 && target === 'opponent' && getOppPS(gs, uid).willPower <= damageOf(card.defId));
+}
 
 function createDefaultModel(): WillowModel {
   return {
@@ -432,8 +453,7 @@ export class WillowAI {
     const cancelCard = bps.hand.find(c => CARD_DEFS[c.defId]?.spellType === 'cancel');
     if (!cancelCard) return { action: 'respond_pass', confidence: 1.0 };
 
-    const cancelCost = CARD_DEFS[cancelCard.defId]?.cost ?? 0;
-    if (bps.willPower < cancelCost) return { action: 'respond_pass', confidence: 1.0 };
+    if (!willPay(gs, botUid, cancelCard)) return { action: 'respond_pass', confidence: 1.0 };
 
     // Evaluate both options via Q-values
     const qCancel = this.getQValue(sh, 'respond_cancel');
@@ -565,7 +585,7 @@ export class WillowAI {
     if (playerBlockers.length === 0) return eligible.map(c => c.id);
 
     const maxBlockerToughness = Math.max(
-      ...playerBlockers.map(c => (CARD_DEFS[c.defId]?.toughness ?? 0) + c.counters), 0,
+      ...playerBlockers.map(toughnessLeft), 0,
     );
 
     // Attack with beings that either:
@@ -576,12 +596,9 @@ export class WillowAI {
     for (const c of eligible) {
       const def = CARD_DEFS[c.defId];
       if (!def) continue;
-      const power = (def.power ?? 0) + c.counters;
-      const toughness = (def.toughness ?? 0) + c.counters;
-
       if (def.isFlyer) { attackers.push(c.id); continue; }
-      if (power > maxBlockerToughness) { attackers.push(c.id); continue; }
-      if ((def.cost ?? 0) <= 2 && toughness <= 2) { attackers.push(c.id); continue; }
+      if (powerOf(c) > maxBlockerToughness) { attackers.push(c.id); continue; }
+      if ((def.cost ?? 0) <= 2 && toughnessLeft(c) <= 2) { attackers.push(c.id); continue; }
     }
 
     // If we'd attack none, at least send expendable units
@@ -607,45 +624,28 @@ export class WillowAI {
     const pps = getOppPS(gs, botUid);
 
     // Sort attackers by threat level (highest power first)
-    const sortedAttackers = [...attackerIds].sort((a, b) => {
-      const cardA = pps.battlefield.find(c => c.id === a);
-      const cardB = pps.battlefield.find(c => c.id === b);
-      const powA = cardA ? (CARD_DEFS[cardA.defId]?.power ?? 0) + cardA.counters : 0;
-      const powB = cardB ? (CARD_DEFS[cardB.defId]?.power ?? 0) + cardB.counters : 0;
-      return powB - powA;
-    });
+    const sortedAttackers = attackerIds
+      .flatMap(id => pps.battlefield.filter(c => c.id === id))
+      .sort((a, b) => powerOf(b) - powerOf(a));
 
-    for (const atkId of sortedAttackers) {
-      const atkCard = pps.battlefield.find(c => c.id === atkId);
-      const atkDef = atkCard ? CARD_DEFS[atkCard.defId] : null;
-      if (!atkDef) continue;
-
-      const atkPower = (atkDef.power ?? 0) + (atkCard?.counters ?? 0);
+    for (const attacker of sortedAttackers) {
+      const atkPower = powerOf(attacker);
 
       // Find best blocker: prefers one that can kill the attacker and survive
       let bestBlocker: CardInstance | null = null;
       let bestScore = -Infinity;
 
       for (const blocker of availableBlockers) {
-        if (usedBlockers.has(blocker.id)) continue;
-        const bDef = CARD_DEFS[blocker.defId];
-        if (!bDef) continue;
-
-        // Flying restriction: non-flyer can't block flyer
-        if (atkDef.isFlyer && !bDef.isFlyer) continue;
-
-        const bPower = (bDef.power ?? 0) + blocker.counters;
-        const bTough = (bDef.toughness ?? 0) + blocker.counters;
-        const atkTough = (atkDef.toughness ?? 0) + (atkCard?.counters ?? 0);
+        if (usedBlockers.has(blocker.id) || !canBlock(blocker, attacker)) continue;
 
         // Scoring:
         // +3 if blocker kills attacker
         // +2 if blocker survives
         // -1 per cost of blocker lost (trade penalty)
         let score = 0;
-        if (bPower >= atkTough) score += 3;    // kills attacker
-        if (bTough > atkPower) score += 2;     // survives
-        else score -= (bDef.cost ?? 1);         // blocker dies: penalty proportional to cost
+        if (powerOf(blocker) >= toughnessLeft(attacker)) score += 3;    // kills attacker
+        if (toughnessLeft(blocker) > atkPower) score += 2;              // survives
+        else score -= (CARD_DEFS[blocker.defId]?.cost ?? 1);            // blocker dies: penalty proportional to cost
         // Prefer blocking high-power attackers
         score += atkPower * 0.5;
 
@@ -657,7 +657,7 @@ export class WillowAI {
 
       // Only assign blocker if the trade is favorable (score > 0) or attacker is very threatening
       if (bestBlocker && (bestScore > 0 || atkPower >= 3)) {
-        assignments[atkId] = bestBlocker.id;
+        assignments[attacker.id] = bestBlocker.id;
         usedBlockers.add(bestBlocker.id);
       }
     }
@@ -719,10 +719,9 @@ export class WillowAI {
 
   importModel(json: string): boolean {
     try {
-      const parsed = JSON.parse(json);
-      if (!parsed || parsed.v !== MODEL_VERSION) return false;
-      if (typeof parsed.gp !== 'number' || typeof parsed.qt !== 'object') return false;
-      this.model = parsed as WillowModel;
+      const parsed: unknown = JSON.parse(json);
+      if (!isModel(parsed)) return false;
+      this.model = parsed;
       this.saveToStorage();
       return true;
     } catch {
@@ -1007,9 +1006,8 @@ export class WillowAI {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return null;
-      const parsed = JSON.parse(raw);
-      if (parsed && parsed.v === MODEL_VERSION) return parsed as WillowModel;
-      return null;
+      const parsed: unknown = JSON.parse(raw);
+      return isModel(parsed) ? parsed : null;
     } catch {
       return null;
     }

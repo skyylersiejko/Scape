@@ -97,7 +97,7 @@ function buildWillowWidget(): string {
         <input id="lr-slider" type="range" min="0" max="100" value="${lrPct}" style="
           width:100%;height:6px;-webkit-appearance:none;appearance:none;
           background:linear-gradient(to right,var(--purple-dark),var(--gold));
-          border-radius:2px;outline:none;cursor:pointer;
+          border-radius:2px;cursor:pointer;
         " />
         <div style="display:flex;justify-content:space-between;margin-top:4px">
           <span style="font-size:9px;color:var(--text-dim)">Cautious</span>

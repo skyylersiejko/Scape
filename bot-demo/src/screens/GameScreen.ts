@@ -1,19 +1,21 @@
 import type { User, GameState, CardInstance, PlayerGameState, GamePhase } from '../types';
-import { CARD_DEFS, ANCIENTS, MAX_LANDSCAPES_PER_TURN_HARD_CAP, WIN_CONDITION_FOI_SAC } from '../game/constants';
+import { CARD_DEFS, ANCIENTS, MAX_LANDSCAPES_PER_TURN_HARD_CAP } from '../game/constants';
 import {
   createInitialGameState, getPlayerState, getOpponentState,
   getPartialRitualMatches, isCardValidForRitualZone, priorityWindowMatches
 } from '../game/engine';
 import type { GameAction } from '../game/actions/types';
 import { finalBlowPlan, type FinalBlowPlan } from '../game/finalBlow';
-import { legalActionsForCard } from '../game/legal';
+import { legalActionsForCard, legalOf, whyIllegal, type LegalCtx } from '../game/legal';
 import { finalBlowStriker, isStarted } from '../game/pending';
+import { damageOf } from '../game/rules';
 import { LocalBotController } from '../match/LocalBotController';
 import type { ActResult, MatchController, MatchUpdate } from '../match/MatchController';
 import { GameClock } from '../match/local/clock';
 import { BOT_UID, EARLY_PHASE_AUTO_MS } from '../match/local/WillowDriver';
 import type { ApplyMode, PlayerWaitKind, WillowDriver, WillowUi } from '../match/local/WillowDriver';
 import { esc } from '../ui/escape';
+import { giveBack, keepsSpace } from '../ui/keyboard';
 import { logText } from '../ui/logText';
 import { refusalText, whyNotPlay } from '../ui/refusals';
 import {
@@ -22,6 +24,7 @@ import {
 } from '../ui/CardActionSheet';
 import { RotateHint, lockZoom } from '../ui/RotateHint';
 import { skinUrl } from '../ui/skin';
+import { BoardDialogs } from './board/dialogs';
 import '../styles/board.css';
 const BOT_SP_REWARD = 10;
 const BOT_WIN_LIMIT = 3;
@@ -46,8 +49,6 @@ const SAME_SPOT_PX = 24;
 
 /** The striker's line in the final-blow popup, and over its blows in the stack popup. */
 const FINAL_BLOW_LINE = 'You are at 0 WP. Nobody can respond until you pass.';
-/** Why the screen does not send a fifth Field of Imagination use below 1 WP (the engine's reason too). */
-const FIFTH_IMAGINATION_NEEDS_WP = 'You need at least 1 WP for the fifth Field of Imagination.';
 
 const BOT_USER: User = {
   uid: BOT_UID,
@@ -60,6 +61,15 @@ const BOT_USER: User = {
   friends: [],
   avatarColor: '#ff2d55'
 };
+
+/** The rituals of the Rituals window, each with the dialog of its name (screens/board/dialogs.ts). */
+const RITUALS = [
+  { t: 'cultivate', id: 'btn-ritual-cultivate', name: 'CULTIVATE', desc: 'Sacrifice beings (equal total power) → summon a being from yard (exhausted)' },
+  { t: 'study', id: 'btn-ritual-study', name: 'STUDY', desc: 'Sacrifice beings/landscapes (= spell cost) → cast spell from yard (you take 2x damage)' },
+  { t: 'evolve', id: 'btn-ritual-evolve', name: 'EVOLVE', desc: 'Spend WP ≤ landscape count → transform a landscape into a WP/WP-2 being' },
+  { t: 'nourish', id: 'btn-ritual-nourish', name: 'NOURISH', desc: 'Sacrifice a being → return a landscape from yard to hand' },
+  { t: 'sacAncientAndLandscapes', id: 'btn-ritual-sac-ancient', name: 'SAC ANCIENT + 2 LANDS', desc: 'Sacrifice ancient + 2 landscapes → draw 3 cards, discard 1' },
+] as const;
 
 type NavCallback = (screen: string, data?: Record<string, unknown>) => void;
 type BoardView = ReturnType<GameScreen['boardView']>;
@@ -145,6 +155,8 @@ export class GameScreen {
   /** The newest ritual popup not shown yet (showUnshownPopup). */
   private unshownPopup: string | null = null;
   private gameState: GameState;
+  /** The newest state that has arrived, taken in by the screen yet or not (arrived). */
+  private latest: GameState;
   private selectedCard: string | null = null;
   /** The last click that counted: the button it pressed (null: none) and where (guardDoubleClick). */
   private lastClick: { button: string | null; x: number; y: number } = { button: null, x: 0, y: 0 };
@@ -197,6 +209,7 @@ export class GameScreen {
   private readonly gestures: CardGestures;
   /** "Turn your phone sideways" over the board of a phone held upright (ui/RotateHint.ts). */
   private readonly rotateHint = new RotateHint();
+  private readonly dialogs: BoardDialogs;
   /** Gives the page its zoom back (taken while the board is on screen). */
   private readonly releaseZoom: () => void;
   /** Whether the window has room for the wide board; null where nothing can say (the phones' board then). */
@@ -228,6 +241,9 @@ export class GameScreen {
       tap: (cardId) => this.tapCard(cardId),
     });
     this.container.addEventListener('click', (e) => this.guardDoubleClick(e), true);
+    this.container.addEventListener('click', (e) => {
+      if (!this.hasOpenModal()) giveBack(e);
+    });
     // A pinch fights the long press and the board's own gestures (retention §6.3).
     this.releaseZoom = lockZoom();
 
@@ -251,6 +267,24 @@ export class GameScreen {
     this.cardBacks = { mine: skinUrl(opts.cardBacks?.mine ?? null), theirs: skinUrl(opts.cardBacks?.theirs ?? null) };
     this.opponentName = this.online ? opts.opponentName ?? 'Opponent' : BOT_USER.username;
     this.gameState = this.ctl.state;
+    this.latest = this.gameState;
+    this.dialogs = new BoardDialogs({
+      root: this.container,
+      uid: this.viewerUid,
+      opponent: this.opponentName,
+      state: () => this.ctl.state,
+      rules: () => this.rules(),
+      move: (action) => {
+        this.selectedCard = null;
+        this.showRitualModal = false;
+        if (!this.act(action)) this.tooLate();
+      },
+      late: () => this.tooLate(),
+      left: () => {
+        this.selectedCard = null;
+        this.render();
+      },
+    });
     // A game handed over with both Ancients chosen (online: a rejoin) skips the picker.
     if (isStarted(this.gameState) || this.gameState.winner || this.gameState.aborted || this.noContest !== null) this.gamePhase = 'playing';
     this.unsubscribe = this.ctl.subscribe((u) => this.onUpdate(u));
@@ -266,7 +300,7 @@ export class GameScreen {
 
     // Spacebar passes priority (or dismisses turn popup)
     this.spacebarHandler = (e: KeyboardEvent) => {
-      if (e.code !== 'Space' || e.repeat) return;
+      if (e.code !== 'Space' || e.repeat || keepsSpace(e.target)) return;
       e.preventDefault();
       if (this.turnPopupVisible) {
         this.dismissTurnPopup();
@@ -366,9 +400,6 @@ export class GameScreen {
 
     // Detect turn change — show popup
     const turnChanged = this.gameState.currentTurn !== newState.currentTurn;
-    // Detect phase breakpoint hit
-    const phaseChanged = this.gameState.phase !== newState.phase;
-    const wasNotOver = !this.gameState.winner;
 
     this.gameState = newState;
     // Settle BEFORE rendering: settling clears `waitingOnPlayer`, and rendering first
@@ -378,25 +409,8 @@ export class GameScreen {
     this.render();
     this.updateTimerDisplay();
 
-    if (this.driver) {
-      // Notify Willow of player actions (detect cards leaving player's hand)
-      this.driver.willowDetectPlayerActions(myUid, newState);
-
-      // Notify Willow when game ends
-      if (newState.winner && wasNotOver) {
-        this.driver.willow.onGameEnd(newState.winner, BOT_UID);
-      }
-    }
-
-    // Phase breakpoint notification
-    if (phaseChanged && this.phaseBreakpoint && newState.phase === this.phaseBreakpoint &&
-        newState.currentTurn === myUid && !newState.winner) {
-      this.breakpointHitPhase = newState.phase;
-      this.driver?.clearPlayerInactivityTimer();
-      this.driver?.haltPlayerWaitClock();
-      this.driver?.clearPriorityCountdown();
-      this.render();
-    }
+    // Notify Willow of player actions (detect cards leaving player's hand)
+    this.driver?.willowDetectPlayerActions(myUid, newState);
 
     // Show the ritual popup raised since the last one shown, once.
     this.showUnshownPopup();
@@ -578,6 +592,7 @@ export class GameScreen {
 
   private showTurnPopupFor(gs: GameState): void {
     const myUid = this.viewerUid;
+    if (this.breakpointHitPhase !== null) return; // the phase stop's own dialog says where the game is
     if (this.turnPopupTimerId !== null) clearTimeout(this.turnPopupTimerId);
     this.turnPopupVisible = true;
     this.turnPopupIsMyTurn = gs.currentTurn === myUid;
@@ -653,10 +668,30 @@ export class GameScreen {
     if (this.destroyed) return;
     for (const e of u.events) if (e.k === 'popup') this.unshownPopup = e.message;
     if (u.noContest) this.noContest = u.noContest.why || 'No contest';
+    const before = this.latest;
+    this.latest = u.state;
+    this.arrived(before, u.state);
     if (this.matchOver(u.state)) this.stopForMatchEnd();
     const mode = this.applyMode ?? 'set';
     if (mode === 'set') this.setState();
     else if (mode === 'commit') this.commit();
+  }
+
+  /**
+   * What follows from a change of the game by itself, once, however the screen takes the new
+   * state in: most of what Willow does is taken in quietly, her last blow and the end of her
+   * turn too. Nothing is drawn here: the taking in does that.
+   */
+  private arrived(before: GameState, now: GameState): void {
+    if (now.winner && !before.winner) this.driver?.willow.onGameEnd(now.winner, BOT_UID);
+    const stop = this.phaseBreakpoint;
+    if (stop !== null && now.phase === stop && before.phase !== stop && now.currentTurn === this.viewerUid && !this.matchOver(now)) {
+      this.breakpointHitPhase = stop;
+      this.turnPopupVisible = false;
+      this.driver?.clearPlayerInactivityTimer();
+      this.driver?.haltPlayerWaitClock();
+      this.driver?.clearPriorityCountdown();
+    }
   }
 
   /**
@@ -758,6 +793,17 @@ export class GameScreen {
       this.showNoticeToast(refusalText(result.reason, this.opponentName));
     }
     return false;
+  }
+
+  /** What the rules are asked with: is this move allowed now? (game/legal.ts) */
+  private rules(): LegalCtx {
+    return { now: this.ctl.now(), online: this.online };
+  }
+
+  /** The player chose in a dialog what the game doesn't allow any more. Drawn first: a drawing takes the message away. */
+  private tooLate(): void {
+    this.render();
+    this.showNoticeToast('Too late: the game had already moved on.');
   }
 
   /** A move by the player's own hand: one that the game refuses says why. Online `submit` says it, when the answer comes. */
@@ -983,8 +1029,7 @@ export class GameScreen {
       onConfirm: () => {
         if (this.matchOver(this.gameState)) return;
         this.showSettings = false;
-        this.driver?.willow.onGameEnd(BOT_UID, BOT_UID);
-        // Master set the winner and rendered, without re-scheduling anything.
+        // Nothing is scheduled any more: the game is over with it.
         if (!this.act({ t: 'concede' }, 'commit')) this.render();
       },
     });
@@ -996,7 +1041,7 @@ export class GameScreen {
       title: 'Sacrifice your Ancient?',
       body: 'This cannot be undone.',
       confirm: 'Sacrifice',
-      onConfirm: () => { this.act({ t: 'sacrificeAncient' }); },
+      onConfirm: () => this.tryMove({ t: 'sacrificeAncient' }),
     });
   }
 
@@ -1012,7 +1057,7 @@ export class GameScreen {
       body: 'Exile your entire yard and set WP to 1?',
       confirm: 'Last Breath',
       onConfirm: () => {
-        if (this.lastBreathOpen()) this.act({ t: 'lastBreath' });
+        if (this.lastBreathOpen()) this.tryMove({ t: 'lastBreath' });
       },
     });
   }
@@ -1069,7 +1114,7 @@ export class GameScreen {
       return null;
     }
     const actions = where.mine
-      ? legalActionsForCard(gs, this.viewerUid, where.card.id, { now: this.ctl.now(), online: this.online }).map(e => e.action)
+      ? legalActionsForCard(gs, this.viewerUid, where.card.id, this.rules()).map(e => e.action)
       : [];
     const items = sheetItems(actions);
     // With nothing to do but read it (the opponent's card, or no move open), the details at once.
@@ -1107,7 +1152,7 @@ export class GameScreen {
     const gs = this.gameState;
     const ps = getPlayerState(gs, this.viewerUid);
     switch (item) {
-      case 'use-ancient': this.useAncientFlow(gs); break;
+      case 'use-ancient': this.useAncientFlow(); break;
       case 'sacrifice-landscape': this.sacrificeLandscapeFlow(ps, sheet.cardId); break;
       case 'ritual-add': this.handleCardDropToZone(sheet.cardId, 'ritual'); break;
       case 'ritual-remove': this.returnFromRitual(sheet.cardId); break;
@@ -1118,36 +1163,50 @@ export class GameScreen {
   }
 
   /**
-   * Use the Ancient (the double-click's and the sheet's way): Smoldering Volcano opens its target
-   * picker, Cavern of the See its modal of the opponent's hand; the fifth Field of Imagination below
-   * 1 WP says why not; any other is used at once.
+   * Use the Ancient (the double-click's and the sheet's way). When the rules don't allow it now, the
+   * player is told why. Smoldering Volcano asks for its target, the Cavern of the See whether to look;
+   * any other is used at once.
    */
-  private useAncientFlow(gs: GameState): void {
-    const myUid = this.viewerUid;
-    const ancDef = CARD_DEFS[getPlayerState(gs, myUid).ancient?.defId ?? ''];
-    if (ancDef?.id === 'smoldering_volcano') {
-      this.showAncientTargetPicker(gs, myUid);
-    } else if (ancDef?.id === 'cavern_of_the_see') {
-      this.showCavernOfSeaModal(gs, myUid);
-    } else if (ancDef?.id === 'field_of_imagination' && this.fifthImaginationBelow1()) {
-      // U5: the fifth use (the win) needs at least 1 WP; the engine refuses it too.
-      this.showNoticeToast(FIFTH_IMAGINATION_NEEDS_WP);
-    } else {
-      this.tryMove({ t: 'useAncient' });
+  private useAncientFlow(): void {
+    const gs = this.ctl.state;
+    const use: GameAction = { t: 'useAncient' };
+    if (legalOf(gs, this.viewerUid, 'useAncient', this.rules()).length === 0) {
+      const why = whyIllegal(gs, this.viewerUid, use, this.rules());
+      if (why !== null) this.showNoticeToast(refusalText(why, this.opponentName));
+      return;
     }
+    switch (getPlayerState(gs, this.viewerUid).ancient?.defId) {
+      case 'smoldering_volcano': this.dialogs.volcano(); break;
+      case 'cavern_of_the_see': this.askCavern(); break;
+      default: this.tryMove(use);
+    }
+  }
+
+  /** The Cavern of the See shows the other hand. So the question comes before the look, and the choice of a card after it. */
+  private askCavern(): void {
+    const name = this.opponentName;
+    const empty = getOpponentState(this.ctl.state, this.viewerUid).hand.length === 0;
+    this.ask({
+      title: '🔮 Use Cavern of the See?',
+      body: empty
+        ? `${name} has no cards in hand, so it would do nothing.`
+        : `You see ${name}'s hand and choose one card, which goes back into their deck. Once you have looked, you have to choose.`,
+      confirm: empty ? 'Use it anyway' : 'Look',
+      onConfirm: () => { if (empty) this.tryMove({ t: 'useAncient' }); else this.dialogs.cavern(); },
+    });
   }
 
   /** Sacrifice a landscape for 1 WP (the right-click's and the sheet's way). */
   private sacrificeLandscapeFlow(ps: PlayerGameState, cardId: string): void {
     const card = ps.battlefield.find(c => c.id === cardId);
     if (card && CARD_DEFS[card.defId]?.type === 'landscape') {
-      this.act({ t: 'sacrificeLandscape', cardId });
+      this.tryMove({ t: 'sacrificeLandscape', cardId });
     }
   }
 
   /** Take a card back from the ritual zone (the right-click's and the sheet's way). */
   private returnFromRitual(cardId: string): void {
-    this.act({ t: 'ritualRemove', cardId });
+    this.tryMove({ t: 'ritualRemove', cardId });
   }
 
   /** What the board shows of `gs`, and the parts that both frames are made of. */
@@ -1658,11 +1717,12 @@ export class GameScreen {
     this.attachGameListeners();
     this.attachSheetListeners();
     this.attachQuestionListeners();
-    // Over the board, never over the picker (which a phone held upright shows well).
-    this.rotateHint.attachTo(this.container);
+    // Over the board, never over the picker or the result, which a phone held upright shows well.
+    if (prompts) this.rotateHint.attachTo(this.container);
     this.updateBlockLinesSVG();
     // Repaint the clock into the freshly-built DOM.
     this.updateTimerDisplay();
+    if (prompts) this.dialogs.reopen();
     this.scheduleDiscardModal();
   }
 
@@ -2118,7 +2178,7 @@ export class GameScreen {
             ? `You defeated ${this.online ? this.them : 'the bot'}!`
             : `${this.online ? this.them : 'The bot'} won this time!`}</p>
           ${spMessage}
-          <button id="btn-back-lobby" class="btn-green" style="width:100%">Return to Lobby</button>
+          <button id="btn-back-lobby" class="btn-green" style="width:100%">${this.online ? 'Return to Lobby' : 'Back to the start page'}</button>
         </div>
       </div>
     `;
@@ -2126,21 +2186,20 @@ export class GameScreen {
 
   private buildRitualTargetPopup(gs: GameState, myUid: string): string {
     const ritual = gs.pendingRitualTarget!;
-    const opState = myUid === gs.player1 ? gs.p2State : gs.p1State;
+    const opBeings = getOpponentState(gs, myUid).battlefield
+      .filter(c => CARD_DEFS[c.defId]?.type === 'being')
+      .map(c => `<button class="btn-flat btn-target" data-target="${c.id}">${CARD_DEFS[c.defId]?.name} (${CARD_DEFS[c.defId]?.power}/${CARD_DEFS[c.defId]?.toughness})</button>`)
+      .join('');
 
     if (ritual.ritualName === 'Ignite Surge' || ritual.ritualName === 'Primal Ignite') {
       const boost = ritual.igniteBoost ?? 1;
-      const dmg = 2 + boost;
-      const opBeings = opState.battlefield
-        .filter(c => CARD_DEFS[c.defId]?.type === 'being')
-        .map(c => `<button class="btn-target" data-target="${c.id}">${CARD_DEFS[c.defId]?.name} (${CARD_DEFS[c.defId]?.power}/${CARD_DEFS[c.defId]?.toughness})</button>`)
-        .join('');
+      const dmg = damageOf('ignite') + boost;
       return `
         <div class="overlay" id="ritual-target-overlay">
           <div class="modal" style="text-align:center;max-width:320px">
             <div class="modal-title" style="color:var(--red)">🔥 ${esc(ritual.ritualName)}</div>
             <p style="font-size:10px;color:var(--text-dim);margin-bottom:12px">Ritual Ignite deals ${dmg} damage. Choose a target.</p>
-            <button class="btn-target" data-target="opponent" style="background:var(--red);border-color:var(--red);width:100%;margin-bottom:4px">🎯 ${this.them}</button>
+            <button class="btn-flat btn-target is-player" data-target="opponent">🎯 ${this.them}</button>
             ${opBeings}
             <button id="btn-cancel-ritual-target" class="btn-danger" style="width:100%;margin-top:8px">Cancel</button>
           </div>
@@ -2149,10 +2208,6 @@ export class GameScreen {
     }
 
     if (ritual.ritualName === 'Flock Control') {
-      const opBeings = opState.battlefield
-        .filter(c => CARD_DEFS[c.defId]?.type === 'being')
-        .map(c => `<button class="btn-target" data-target="${c.id}">${CARD_DEFS[c.defId]?.name} (${CARD_DEFS[c.defId]?.power}/${CARD_DEFS[c.defId]?.toughness})</button>`)
-        .join('');
       return `
         <div class="overlay" id="ritual-target-overlay">
           <div class="modal" style="text-align:center;max-width:320px">
@@ -2243,31 +2298,11 @@ export class GameScreen {
 
 
   private buildRitualModal(gs: GameState, myUid: string): string {
-    const ps = getPlayerState(gs, myUid);
-    const myBeingsInBf = ps.battlefield.filter(c => CARD_DEFS[c.defId]?.type === 'being');
-    const myLandscapesInBf = ps.battlefield.filter(c => CARD_DEFS[c.defId]?.type === 'landscape');
-    const yardBeings = ps.yard.filter(c => CARD_DEFS[c.defId]?.type === 'being');
-    const yardSpells = ps.yard.filter(c => CARD_DEFS[c.defId]?.type === 'spell');
-    const yardLandscapes = ps.yard.filter(c => CARD_DEFS[c.defId]?.type === 'landscape');
-
-    const canCultivate = yardBeings.length > 0 && myBeingsInBf.length > 0;
-    const canStudy = yardSpells.length > 0 && (myBeingsInBf.length > 0 || myLandscapesInBf.length > 0);
-    const canEvolve = myLandscapesInBf.length > 0 && ps.willPower > 0;
-    const canNourish = myBeingsInBf.length > 0 && yardLandscapes.length > 0;
-    const canSacAncient = !!ps.ancient && myLandscapesInBf.length >= 2;
-
-    const ritualDescriptions = [
-      { name: 'CULTIVATE', desc: 'Sacrifice beings (equal total power) → summon a being from yard (exhausted)', can: canCultivate, id: 'btn-ritual-cultivate' },
-      { name: 'STUDY', desc: 'Sacrifice beings/landscapes (= spell cost) → cast spell from yard (you take 2x damage)', can: canStudy, id: 'btn-ritual-study' },
-      { name: 'EVOLVE', desc: 'Spend WP ≤ landscape count → transform a landscape into a WP/WP-2 being', can: canEvolve, id: 'btn-ritual-evolve' },
-      { name: 'NOURISH', desc: 'Sacrifice a being → return a landscape from yard to hand', can: canNourish, id: 'btn-ritual-nourish' },
-      { name: 'SAC ANCIENT + 2 LANDS', desc: 'Sacrifice ancient + 2 landscapes → draw 3 cards, discard 1', can: canSacAncient, id: 'btn-ritual-sac-ancient' },
-    ];
-
-    const ritualButtons = ritualDescriptions.map(r => `
-      <button id="${r.id}" class="btn-gold" style="text-align:left;padding:6px 8px;opacity:${r.can ? '1' : '0.4'}" ${r.can ? '' : 'disabled'}>
-        <div style="font-size:9px;font-family:'Press Start 2P',monospace;color:var(--gold)">${r.name}</div>
-        <div style="font-size:8px;color:var(--text-dim);margin-top:2px">${r.desc}</div>
+    // A ritual is offered when a choice in its dialog works, which the rules know.
+    const ritualButtons = RITUALS.map(({ t, id, name, desc }) => `
+      <button id="${id}" class="btn-gold" style="text-align:left;padding:6px 8px" ${legalOf(gs, myUid, t, this.rules()).length > 0 ? '' : 'disabled'}>
+        <div style="font-size:9px;font-family:'Press Start 2P',monospace;color:var(--gold)">${name}</div>
+        <div style="font-size:8px;color:var(--text-dim);margin-top:2px">${desc}</div>
       </button>
     `).join('');
 
@@ -2303,13 +2338,15 @@ export class GameScreen {
     const pauseLabel = this.gamePaused ? '▶ Resume Game' : '⏸ Pause Game';
     const pauseBtnClass = this.gamePaused ? 'btn-green' : 'btn-gold';
     const stats = this.driver?.willow.getStats(); // local games only
+    // Online the match goes on without the player; a game against Willow lives on this screen only.
+    const [leave, then] = this.online ? ['Exit to Lobby', 'game stays active'] : ['Leave this game', 'it ends'];
     return `
       <div class="overlay" id="settings-overlay">
         <div class="modal" style="max-width:340px;text-align:center">
           <div class="modal-title" style="color:var(--cyan)">⚙ SETTINGS</div>
           <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:12px">
             ${this.online ? '' : `<button id="btn-settings-pause" class="${pauseBtnClass}" style="width:100%;padding:10px;font-size:10px">${pauseLabel}</button>`}
-            <button id="btn-settings-lobby" class="btn-green" style="width:100%;padding:10px;font-size:10px">🏠 Exit to Lobby<br><span style="font-size:8px;color:var(--text-dim)">(game stays active)</span></button>
+            <button id="btn-settings-lobby" class="btn-green" style="width:100%;padding:10px;font-size:10px">🏠 ${leave}<br><span style="font-size:8px;color:var(--text-dim)">(${then})</span></button>
             <button id="btn-settings-concede" class="btn-danger" style="width:100%;padding:10px;font-size:10px">🏳 Concede</button>
             <button id="btn-settings-bug" class="btn-gold" style="width:100%;padding:10px;font-size:10px">🐛 Report a Bug</button>
           </div>
@@ -2525,7 +2562,6 @@ export class GameScreen {
     const myUid = this.viewerUid;
     const ps = getPlayerState(gs, myUid);
     const isMyTurn = gs.currentTurn === myUid;
-    const myHasP = gs.priorityPlayer === myUid;
 
     if (gs.winner) {
       this.container.querySelector('#btn-back-lobby')?.addEventListener('click', () => {
@@ -2576,22 +2612,7 @@ export class GameScreen {
     this.container.querySelector('#btn-settings-bug')?.addEventListener('click', () => {
       this.showSettings = false;
       this.render();
-      setTimeout(() => {
-        const bugOverlay = document.createElement('div');
-        bugOverlay.className = 'overlay';
-        bugOverlay.id = 'bug-report-overlay';
-        bugOverlay.innerHTML = `
-          <div class="modal" style="max-width:380px;text-align:center">
-            <div class="modal-title" style="color:var(--gold)">🐛 Report a Bug</div>
-            <p style="font-size:10px;color:var(--text-dim);margin-bottom:12px;line-height:1.6">To report a bug, please describe the issue and submit it via the GitHub Issues page or email the developer.</p>
-            <p style="font-size:9px;color:var(--cyan);margin-bottom:16px">Include: what happened, what you expected, and any relevant game state details.</p>
-            <button id="btn-bug-close" class="btn-green w-full">Close</button>
-          </div>
-        `;
-        this.container.appendChild(bugOverlay);
-        bugOverlay.querySelector('#btn-bug-close')?.addEventListener('click', () => bugOverlay.remove());
-        bugOverlay.addEventListener('click', (e) => { if (e.target === bugOverlay) bugOverlay.remove(); });
-      }, 0);
+      this.dialogs.bug();
     });
 
     // Willow AI export
@@ -2858,26 +2879,12 @@ export class GameScreen {
       });
     });
 
-    // Ancient double-click (use) and right-click (sacrifice)
-    this.container.querySelectorAll<HTMLElement>('.card[data-def]').forEach(el => {
-      const defId = el.dataset.def!;
-      const cardId = el.dataset.id!;
-      const def = CARD_DEFS[defId];
-      // Allow using the ancient whenever the player has priority (not just on their turn)
-      if (def?.isAncient && ps.ancient?.id === cardId) {
-        const why = !myHasP ? 'you do not hold priority' : ps.ancient.exhausted ? 'your Ancient is already used' : null;
-        el.addEventListener('dblclick', () => {
-          if (why === null) this.useAncientFlow(gs);
-          else this.showNoticeToast(refusalText(why, this.opponentName));
-        });
-      }
-      // Right-click any ancient to sacrifice it (at any time)
-      if (def?.isAncient && ps.ancient?.id === cardId) {
-        el.addEventListener('contextmenu', (e) => {
-          e.preventDefault();
-          this.askSacrificeAncient();
-        });
-      }
+    // The player's Ancient: a double-click uses it, a right-click sacrifices it.
+    const ancient = this.container.querySelector<HTMLElement>(`.card[data-id="${ps.ancient?.id}"]`);
+    ancient?.addEventListener('dblclick', () => this.useAncientFlow());
+    ancient?.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      this.askSacrificeAncient();
     });
 
     // Ritual zone drop
@@ -2950,35 +2957,8 @@ export class GameScreen {
     // Last Breath
     this.container.querySelector('#btn-last-breath')?.addEventListener('click', () => this.askLastBreath());
 
-    // Cultivate ritual button
-    this.container.querySelector('#btn-ritual-cultivate')?.addEventListener('click', () => {
-      this.showRitualModal = false;
-      this.showCultivateModal();
-    });
-
-    // Study ritual button
-    this.container.querySelector('#btn-ritual-study')?.addEventListener('click', () => {
-      this.showRitualModal = false;
-      this.showStudyModal();
-    });
-
-    // Evolve ritual button
-    this.container.querySelector('#btn-ritual-evolve')?.addEventListener('click', () => {
-      this.showRitualModal = false;
-      this.showEvolveModal();
-    });
-
-    // Nourish ritual button
-    this.container.querySelector('#btn-ritual-nourish')?.addEventListener('click', () => {
-      this.showRitualModal = false;
-      this.showNourishModal();
-    });
-
-    // Sac ancient + 2 landscapes button
-    this.container.querySelector('#btn-ritual-sac-ancient')?.addEventListener('click', () => {
-      this.showRitualModal = false;
-      this.showSacAncientModal();
-    });
+    // A ritual's dialog opens over the window, which is there again when it is left.
+    for (const { t, id } of RITUALS) this.container.querySelector(`#${id}`)?.addEventListener('click', () => this.dialogs[t]());
 
     // Turn popup buttons
     this.container.querySelector('#btn-turn-popup-okay')?.addEventListener('click', () => {
@@ -3017,13 +2997,6 @@ export class GameScreen {
       return;
     }
     this.lastClick = { button, x: e.clientX, y: e.clientY };
-  }
-
-  /** U5: the viewer's next Field of Imagination use would be the fifth (the win), and they are below 1 WP. */
-  private fifthImaginationBelow1(): boolean {
-    const gs = this.gameState;
-    const uses = gs.player1 === this.viewerUid ? gs.p1FieldOfImaginationSacCount : gs.p2FieldOfImaginationSacCount;
-    return uses + 1 >= WIN_CONDITION_FOI_SAC && getPlayerState(gs, this.viewerUid).willPower < 1;
   }
 
   private attachHandDragDrop(): void {
@@ -3160,21 +3133,21 @@ export class GameScreen {
       this.tryMove({ t: 'playCard', cardId });
     } else if (zone === 'being' && def.type === 'being') {
       if (card.defId === 'wasp') {
-        this.showWaspPaymentModal(gs, myUid, cardId);
+        this.dialogs.wasp(cardId);
       } else {
         this.tryMove({ t: 'playCard', cardId });
       }
     } else if (zone === 'attack' && def.type === 'being' && gs.phase === 'combat' && gs.combatStep === 'attackers') {
       // Play being from hand to attack zone
       if (card.defId === 'wasp') {
-        this.showWaspPaymentModal(gs, myUid, cardId);
+        this.dialogs.wasp(cardId);
       } else {
         this.tryMove({ t: 'playCard', cardId });
       }
     } else if (def.type === 'spell') {
       // Cast spell — show target picker if needed
       if (def.spellType === 'ignite' || def.spellType === 'spike') {
-        this.showTargetPicker(gs, myUid, cardId);
+        this.dialogs.aim(cardId);
       } else if (def.spellType === 'cancel') {
         this.castCancel(cardId);
       } else {
@@ -3264,7 +3237,7 @@ export class GameScreen {
     if (def.type === 'spell' && (def.spellType === 'ignite' || def.spellType === 'spike')) {
       this.selectedCard = cardId;
       this.render();
-      this.showTargetPicker(gs, uid, cardId);
+      this.dialogs.aim(cardId);
       return;
     }
 
@@ -3276,7 +3249,7 @@ export class GameScreen {
     // Wasp requires special payment popup
     if (def.type === 'being' && def.id === 'wasp') {
       this.selectedCard = null;
-      this.showWaspPaymentModal(gs, uid, cardId);
+      this.dialogs.wasp(cardId);
       return;
     }
 
@@ -3324,7 +3297,7 @@ export class GameScreen {
     const theirs = gs.stack.filter(e => e.playerId !== this.viewerUid);
     this.selectedCard = null;
     if (theirs.length === 1) {
-      this.act({ t: 'playCard', cardId, target: theirs[0].id });
+      this.tryMove({ t: 'playCard', cardId, target: theirs[0].id });
       return;
     }
     if (gs.stack.length > 0) this.selectedCard = cardId;
@@ -3333,512 +3306,11 @@ export class GameScreen {
       this.showNoticeToast('There is no card on the stack to cancel.');
       return;
     }
-    const cards = gs.stack.map((e, i) => {
-      const aim = e.target ? ` → ${this.targetLabel(gs, e.target, e.playerId)}` : '';
-      return `<button class="btn-target" data-target="${e.id}">${esc(`${i + 1} · ${this.ownedCard(e.playerId, e.cardDefId)}${aim}`)}</button>`;
-    });
-    this.openTargetPicker(cardId, {
-      title: '🚫 Cancel which card?', hint: 'From the top of the stack down.', close: 'Back',
-    }, cards.reverse().join(''));
-  }
-
-  private showTargetPicker(gs: GameState, uid: string, cardId: string): void {
-    const opState = uid === gs.player1 ? gs.p2State : gs.p1State;
-
-    const opBeings = opState.battlefield
-      .filter(c => CARD_DEFS[c.defId]?.type === 'being')
-      .map(c => `<button class="btn-target" data-target="${c.id}">${CARD_DEFS[c.defId]?.name ?? c.defId} (${CARD_DEFS[c.defId]?.power}/${CARD_DEFS[c.defId]?.toughness})</button>`)
-      .join('');
-
-    this.openTargetPicker(cardId, { title: '⚡ Choose a Target', hint: 'Click a target or cancel.', close: 'Cancel' }, `
-          <button class="btn-target" data-target="opponent" style="background:var(--red);border-color:var(--red);width:100%;margin-bottom:4px">🎯 ${this.them}</button>
-          ${opBeings}`);
-  }
-
-  /** The picker of a card's target: `targets` is a button for each. A pick casts the card; `close` puts it back. */
-  private openTargetPicker(cardId: string, words: { title: string; hint: string; close: string }, targets: string): void {
-    const overlay = document.createElement('div');
-    overlay.className = 'overlay';
-    overlay.id = 'target-overlay';
-
-    overlay.innerHTML = `
-      <div class="modal" style="text-align:center;max-width:320px">
-        <div class="modal-title" style="color:var(--green)">${words.title}</div>
-        <p style="font-size:10px;color:var(--text-dim);margin-bottom:12px">${words.hint}</p>
-        <div style="margin-bottom:8px">${targets}
-        </div>
-        <button id="btn-cancel-target" class="btn-danger" style="width:100%;margin-top:8px">${words.close}</button>
-      </div>
-    `;
-
-    this.container.appendChild(overlay);
-
-    overlay.querySelectorAll<HTMLButtonElement>('.btn-target').forEach(btn => {
-      btn.addEventListener('click', () => {
-        // No target attribute means no target: leave the field out rather than send ''.
-        const target = btn.dataset.target;
-        overlay.remove();
-        this.selectedCard = null;
-        // The move applies to the CURRENT state, not the snapshot captured when this
-        // modal opened. Using the snapshot discarded anything that happened while the
-        // modal was up (a bot response, a phase advance) and rolled the game back.
-        // The reducer refuses the play outright if priority has moved on: say so in
-        // a toast (master wrote it into the game log, D3 R4).
-        if (!this.act(target ? { t: 'playCard', cardId, target } : { t: 'playCard', cardId })) {
-          // Redraw first: a render clears whatever is appended to the screen.
-          this.render();
-          this.showNoticeToast('Too late: the game had already moved on.');
-        }
-      });
-    });
-
-    overlay.querySelector<HTMLButtonElement>('#btn-cancel-target')?.addEventListener('click', () => {
-      overlay.remove();
-      this.selectedCard = null;
-      this.render();
-    });
-  }
-
-  private showAncientTargetPicker(gs: GameState, uid: string): void {
-    const opState = uid === gs.player1 ? gs.p2State : gs.p1State;
-
-    const overlay = document.createElement('div');
-    overlay.className = 'overlay';
-
-    const opBeings = opState.battlefield
-      .filter(c => CARD_DEFS[c.defId]?.type === 'being')
-      .map(c => `<button class="btn-target" data-target="${c.id}">${CARD_DEFS[c.defId]?.name}</button>`)
-      .join('');
-
-    overlay.innerHTML = `
-      <div class="modal" style="text-align:center;max-width:320px">
-        <div class="modal-title" style="color:var(--red)">🌋 Smoldering Volcano</div>
-        <p style="font-size:10px;color:var(--text-dim);margin-bottom:12px">Deal 3 damage to any target.</p>
-        <button class="btn-target" data-target="opponent" style="background:var(--red);border-color:var(--red);width:100%;margin-bottom:4px">🎯 ${this.them}</button>
-        ${opBeings}
-        <button id="btn-cancel-anc" style="width:100%;margin-top:8px">Cancel</button>
-      </div>
-    `;
-
-    this.container.appendChild(overlay);
-
-    overlay.querySelectorAll<HTMLButtonElement>('.btn-target').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const target = btn.dataset.target;
-        overlay.remove();
-        // The move applies to the live state — see showTargetPicker.
-        this.act(target ? { t: 'useAncient', target } : { t: 'useAncient' });
-      });
-    });
-
-    overlay.querySelector('#btn-cancel-anc')?.addEventListener('click', () => overlay.remove());
-  }
-
-  // ── Cavern of the Sea Modal ───────────────────────────────────────────────────
-
-  private showCavernOfSeaModal(gs: GameState, uid: string): void {
-    const oppPs = uid === gs.player1 ? gs.p2State : gs.p1State;
-
-    const overlay = document.createElement('div');
-    overlay.className = 'overlay';
-    overlay.id = 'cavern-overlay';
-
-    const cardOptions = oppPs.hand.map(c => {
-      const d = CARD_DEFS[c.defId];
-      if (!d) return '';
-      const emoji = { being: '🐉', landscape: '🌿', ancient: '⭐', spell: '✨' }[d.type] || '?';
-      const statsText = d.type === 'being' ? ` (${d.power}/${d.toughness})` : d.type === 'spell' ? ` (${d.cost}WP)` : '';
-      return `<button class="btn-target cavern-card-btn" data-id="${c.id}" style="margin-bottom:5px;text-align:left;padding:7px 12px">
-        <span style="font-size:12px">${emoji}</span>
-        <span style="font-size:10px;margin-left:6px">${d.name}${statsText}</span>
-        <span style="font-size:8px;color:var(--text-dim);display:block;margin-top:2px;padding-left:20px">${d.description}</span>
-      </button>`;
-    }).join('');
-
-    overlay.innerHTML = `
-      <div class="modal" style="max-width:380px;width:90vw">
-        <div class="modal-title" style="color:var(--cyan)">🔮 Cavern of the See</div>
-        <p style="font-size:9px;color:var(--text-dim);margin-bottom:12px">Opponent's hand (${oppPs.hand.length} cards). Select one card to recycle back into their deck.</p>
-        <div style="display:flex;flex-direction:column;gap:2px;max-height:320px;overflow-y:auto;margin-bottom:10px">
-          ${oppPs.hand.length === 0
-            ? '<div style="color:var(--text-dim);font-size:10px;text-align:center;padding:12px">Opponent\'s hand is empty</div>'
-            : cardOptions}
-        </div>
-        ${oppPs.hand.length === 0 ? `<button id="btn-cavern-use-empty" class="btn-green w-full">Use Without Effect</button>` : ''}
-        <button id="btn-cavern-cancel" class="btn-danger w-full mt-8">Cancel</button>
-      </div>
-    `;
-
-    this.container.appendChild(overlay);
-
-    overlay.querySelectorAll<HTMLButtonElement>('.cavern-card-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const targetCardId = btn.dataset.id!;
-        overlay.remove();
-        this.act({ t: 'useAncient', target: targetCardId });
-      });
-    });
-
-    overlay.querySelector('#btn-cavern-use-empty')?.addEventListener('click', () => {
-      overlay.remove();
-      this.act({ t: 'useAncient' });
-    });
-
-    overlay.querySelector('#btn-cavern-cancel')?.addEventListener('click', () => overlay.remove());
-    overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
-  }
-
-  // ── Wasp Payment Modal ───────────────────────────────────────────────────────
-
-  private showWaspPaymentModal(gs: GameState, uid: string, cardId: string): void {
-    const ps = getPlayerState(gs, uid);
-    const unexhaustedLandscapes = ps.battlefield.filter(c => CARD_DEFS[c.defId]?.type === 'landscape' && !c.exhausted);
-    // ps.hand includes the wasp itself; player needs at least 1 other card to discard
-    const canPayA = unexhaustedLandscapes.length >= 2 && ps.hand.length >= 2;
-    const canPayB = unexhaustedLandscapes.length >= 3;
-
-    const overlay = document.createElement('div');
-    overlay.className = 'overlay';
-    overlay.id = 'wasp-payment-overlay';
-
-    overlay.innerHTML = `
-      <div class="modal" style="text-align:center;max-width:340px;width:90vw">
-        <div class="modal-title" style="color:var(--gold)">🐝 Play Wasp (2/3 Flyer)</div>
-        <p style="font-size:10px;color:var(--text-dim);margin-bottom:14px">Choose how to summon the Wasp:</p>
-        <div style="display:flex;flex-direction:column;gap:8px">
-          <button id="btn-wasp-discard" class="btn-green" style="text-align:left;padding:8px;opacity:${canPayA ? '1' : '0.4'}" ${canPayA ? '' : 'disabled'}>
-            <div style="font-size:9px;font-family:'Press Start 2P',monospace;color:var(--green)">OPTION A</div>
-            <div style="font-size:8px;color:var(--text-dim);margin-top:2px">Exhaust 2 Landscapes + discard a card</div>
-          </button>
-          <button id="btn-wasp-extra" class="btn-gold" style="text-align:left;padding:8px;opacity:${canPayB ? '1' : '0.4'}" ${canPayB ? '' : 'disabled'}>
-            <div style="font-size:9px;font-family:'Press Start 2P',monospace;color:var(--gold)">OPTION B</div>
-            <div style="font-size:8px;color:var(--text-dim);margin-top:2px">Exhaust 3 Landscapes</div>
-          </button>
-          <button id="btn-wasp-cancel" class="btn-danger" style="width:100%;margin-top:4px">Cancel</button>
-        </div>
-      </div>
-    `;
-    this.container.appendChild(overlay);
-
-    overlay.querySelector('#btn-wasp-discard')?.addEventListener('click', () => {
-      if (!canPayA) return;
-      overlay.remove();
-      // Show discard selector FIRST; the wasp is only played after a card is chosen.
-      // This prevents the discard modal from being removed by bot-response re-renders.
-      this.showWaspDiscardThenPlay(gs, uid, cardId);
-    });
-
-    overlay.querySelector('#btn-wasp-extra')?.addEventListener('click', () => {
-      if (!canPayB) return;
-      overlay.remove();
-      // Pay with 3 lands (1 extra)
-      this.act({ t: 'playCard', cardId, pay: { k: 'extraLandscape' } });
-    });
-
-    overlay.querySelector('#btn-wasp-cancel')?.addEventListener('click', () => overlay.remove());
-  }
-
-  // Show discard selector; after a card is chosen, discard it and THEN play the wasp.
-  private showWaspDiscardThenPlay(gs: GameState, uid: string, waspCardId: string): void {
-    const ps = getPlayerState(gs, uid);
-    // Show all hand cards except the wasp itself as discard candidates
-    const discardableCards = ps.hand.filter(c => c.id !== waspCardId);
-
-    const overlay = document.createElement('div');
-    overlay.className = 'overlay';
-    overlay.id = 'wasp-discard-overlay';
-
-    const cardOptions = discardableCards
-      .map(c => {
-        const d = CARD_DEFS[c.defId];
-        if (!d) return '';
-        const emoji = { being: '🐉', landscape: '🌿', ancient: '⭐', spell: '✨' }[d.type] || '?';
-        const statsText = d.type === 'being' ? ` (${d.power}/${d.toughness})` : d.type === 'spell' ? ` (${d.cost}WP)` : '';
-        return `<button class="btn-target wasp-discard-btn" data-id="${c.id}" style="margin-bottom:4px;text-align:left;padding:7px 12px">
-          <span style="font-size:12px">${emoji}</span>
-          <span style="font-size:10px;margin-left:6px">${d.name}${statsText}</span>
-        </button>`;
-      })
-      .filter(html => html)
-      .join('');
-
-    overlay.innerHTML = `
-      <div class="modal" style="max-width:320px;width:90vw;text-align:center">
-        <div class="modal-title" style="color:var(--gold)">🗑 DISCARD A CARD (Wasp Cost)</div>
-        <p style="font-size:9px;color:var(--text-dim);margin-bottom:10px">Choose 1 card to discard as part of the Wasp's alternate cost.</p>
-        <div style="display:flex;flex-direction:column;gap:2px;max-height:280px;overflow-y:auto;margin-bottom:8px">
-          ${cardOptions || '<div style="color:var(--text-dim);font-size:10px">No cards to discard</div>'}
-        </div>
-        <button id="btn-wasp-discard-cancel" class="btn-danger w-full mt-8">Cancel</button>
-      </div>
-    `;
-    this.container.appendChild(overlay);
-
-    overlay.querySelectorAll<HTMLButtonElement>('.wasp-discard-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const discardId = btn.dataset.id!;
-        overlay.remove();
-
-        // One move on the CURRENT state: discard the card, then play the wasp at its
-        // normal 2-land cost, both or neither (the reducer's Wasp payment). This used
-        // to derive from the snapshot taken when the modal opened, which threw away
-        // anything that happened in the meantime.
-        this.act({ t: 'playCard', cardId: waspCardId, pay: { k: 'discard', cardId: discardId } });
-      });
-    });
-
-    overlay.querySelector('#btn-wasp-discard-cancel')?.addEventListener('click', () => overlay.remove());
-  }
-
-  // ── Global Ritual Modals ─────────────────────────────────────────────────────
-
-  private showCultivateModal(): void {
-    const gs = this.gameState;
-    const myUid = this.viewerUid;
-    const ps = getPlayerState(gs, myUid);
-    const yardBeings = ps.yard.filter(c => CARD_DEFS[c.defId]?.type === 'being');
-    const bfBeings = ps.battlefield.filter(c => CARD_DEFS[c.defId]?.type === 'being');
-
-    const overlay = document.createElement('div');
-    overlay.className = 'overlay';
-    overlay.id = 'cultivate-overlay';
-
-    const yardOptions = yardBeings.map(c => {
-      const d = CARD_DEFS[c.defId];
-      return `<option value="${c.id}">${d?.name} (${d?.power}/${d?.toughness}) — costs ${d?.power} power to summon</option>`;
-    }).join('');
-
-    const bfOptions = bfBeings.map(c => {
-      const d = CARD_DEFS[c.defId];
-      return `<label style="display:flex;gap:6px;align-items:center;font-size:10px;margin-bottom:4px"><input type="checkbox" class="sac-being-cb" value="${c.id}"> ${d?.name} (${d?.power}/${d?.toughness})</label>`;
-    }).join('');
-
-    overlay.innerHTML = `
-      <div class="modal" style="max-width:400px;width:90vw">
-        <div class="modal-title" style="color:var(--green)">🌱 CULTIVATE</div>
-        <p style="font-size:9px;color:var(--text-dim);margin-bottom:10px">Sacrifice beings with total power equal to a yard being's power to summon it exhausted.</p>
-        <div style="margin-bottom:10px">
-          <div style="font-size:9px;color:var(--text-dim);margin-bottom:4px">Choose yard being to summon:</div>
-          <select id="cultivate-yard-select" style="width:100%;background:var(--bg3);color:var(--text);border:1px solid var(--border);padding:4px;font-size:10px">${yardOptions}</select>
-        </div>
-        <div style="margin-bottom:10px">
-          <div style="font-size:9px;color:var(--text-dim);margin-bottom:4px">Check beings to sacrifice (total power must match):</div>
-          <div>${bfOptions}</div>
-        </div>
-        <div style="display:flex;gap:8px">
-          <button id="btn-cultivate-confirm" class="btn-green" style="flex:1">Summon</button>
-          <button id="btn-cultivate-cancel" class="btn-danger" style="flex:1">Cancel</button>
-        </div>
-      </div>
-    `;
-    this.container.appendChild(overlay);
-
-    overlay.querySelector('#btn-cultivate-confirm')?.addEventListener('click', () => {
-      const yardId = (overlay.querySelector<HTMLSelectElement>('#cultivate-yard-select'))?.value ?? '';
-      const sacIds = Array.from(overlay.querySelectorAll<HTMLInputElement>('.sac-being-cb:checked')).map(cb => cb.value);
-      overlay.remove();
-      this.act({ t: 'cultivate', yardBeingId: yardId, sacrificeIds: sacIds });
-    });
-    overlay.querySelector('#btn-cultivate-cancel')?.addEventListener('click', () => overlay.remove());
-  }
-
-  private showStudyModal(): void {
-    const gs = this.gameState;
-    const myUid = this.viewerUid;
-    const ps = getPlayerState(gs, myUid);
-    const yardSpells = ps.yard.filter(c => CARD_DEFS[c.defId]?.type === 'spell');
-    const bfCards = ps.battlefield.filter(c => {
-      const t = CARD_DEFS[c.defId]?.type;
-      return t === 'being' || t === 'landscape';
-    });
-
-    const overlay = document.createElement('div');
-    overlay.className = 'overlay';
-    overlay.id = 'study-overlay';
-
-    const spellOptions = yardSpells.map(c => {
-      const d = CARD_DEFS[c.defId];
-      return `<option value="${c.id}">${d?.name} (cost:${d?.cost}) — sacrifice ${d?.cost} beings/lands</option>`;
-    }).join('');
-
-    const bfOptions = bfCards.map(c => {
-      const d = CARD_DEFS[c.defId];
-      return `<label style="display:flex;gap:6px;align-items:center;font-size:10px;margin-bottom:4px"><input type="checkbox" class="sac-card-cb" value="${c.id}"> [${d?.type}] ${d?.name}</label>`;
-    }).join('');
-
-    overlay.innerHTML = `
-      <div class="modal" style="max-width:420px;width:90vw">
-        <div class="modal-title" style="color:var(--purple-bright)">📚 STUDY</div>
-        <p style="font-size:9px;color:var(--text-dim);margin-bottom:10px">Cast a spell from your yard. Sacrifice beings/landscapes equal to its cost. You take 2x damage.</p>
-        <div style="margin-bottom:10px">
-          <div style="font-size:9px;color:var(--text-dim);margin-bottom:4px">Choose spell to cast:</div>
-          <select id="study-spell-select" style="width:100%;background:var(--bg3);color:var(--text);border:1px solid var(--border);padding:4px;font-size:10px">${spellOptions}</select>
-        </div>
-        <div style="margin-bottom:10px">
-          <div style="font-size:9px;color:var(--text-dim);margin-bottom:4px">Check to sacrifice (need: equal to spell cost):</div>
-          <div>${bfOptions}</div>
-        </div>
-        <div style="display:flex;gap:8px">
-          <button id="btn-study-confirm" class="btn-green" style="flex:1">Cast</button>
-          <button id="btn-study-cancel" class="btn-danger" style="flex:1">Cancel</button>
-        </div>
-      </div>
-    `;
-    this.container.appendChild(overlay);
-
-    overlay.querySelector('#btn-study-confirm')?.addEventListener('click', () => {
-      const spellId = (overlay.querySelector<HTMLSelectElement>('#study-spell-select'))?.value ?? '';
-      const sacIds = Array.from(overlay.querySelectorAll<HTMLInputElement>('.sac-card-cb:checked')).map(cb => cb.value);
-      // For spells that need a target, we'll pass undefined and let user pick later
-      overlay.remove();
-      this.act({ t: 'study', yardSpellId: spellId, sacrificeIds: sacIds });
-    });
-    overlay.querySelector('#btn-study-cancel')?.addEventListener('click', () => overlay.remove());
-  }
-
-  private showEvolveModal(): void {
-    const gs = this.gameState;
-    const myUid = this.viewerUid;
-    const ps = getPlayerState(gs, myUid);
-    const landscapes = ps.battlefield.filter(c => CARD_DEFS[c.defId]?.type === 'landscape');
-    const maxWP = Math.min(landscapes.length, ps.willPower);
-
-    const overlay = document.createElement('div');
-    overlay.className = 'overlay';
-    overlay.id = 'evolve-overlay';
-
-    const landOptions = landscapes.map(c => {
-      const d = CARD_DEFS[c.defId];
-      return `<option value="${c.id}">${d?.name}</option>`;
-    }).join('');
-
-    overlay.innerHTML = `
-      <div class="modal" style="max-width:380px;width:90vw">
-        <div class="modal-title" style="color:var(--cyan)">🌀 EVOLVE</div>
-        <p style="font-size:9px;color:var(--text-dim);margin-bottom:10px">Spend WP (≤ landscape count: ${landscapes.length}) to transform a landscape into a WP/WP-2 being.</p>
-        <div style="margin-bottom:8px">
-          <div style="font-size:9px;color:var(--text-dim);margin-bottom:4px">WP to spend (1–${maxWP}):</div>
-          <input id="evolve-wp-input" type="number" min="1" max="${maxWP}" value="1" style="width:80px;background:var(--bg3);color:var(--text);border:1px solid var(--border);padding:4px;font-size:12px">
-        </div>
-        <div style="margin-bottom:10px">
-          <div style="font-size:9px;color:var(--text-dim);margin-bottom:4px">Choose landscape to transform:</div>
-          <select id="evolve-land-select" style="width:100%;background:var(--bg3);color:var(--text);border:1px solid var(--border);padding:4px;font-size:10px">${landOptions}</select>
-        </div>
-        <div style="display:flex;gap:8px">
-          <button id="btn-evolve-confirm" class="btn-green" style="flex:1">Evolve</button>
-          <button id="btn-evolve-cancel" class="btn-danger" style="flex:1">Cancel</button>
-        </div>
-      </div>
-    `;
-    this.container.appendChild(overlay);
-
-    overlay.querySelector('#btn-evolve-confirm')?.addEventListener('click', () => {
-      const wp = parseInt((overlay.querySelector<HTMLInputElement>('#evolve-wp-input'))?.value ?? '1', 10);
-      const landId = (overlay.querySelector<HTMLSelectElement>('#evolve-land-select'))?.value ?? '';
-      overlay.remove();
-      this.act({ t: 'evolve', wp, landscapeId: landId });
-    });
-    overlay.querySelector('#btn-evolve-cancel')?.addEventListener('click', () => overlay.remove());
-  }
-
-  private showNourishModal(): void {
-    const gs = this.gameState;
-    const myUid = this.viewerUid;
-    const ps = getPlayerState(gs, myUid);
-    const bfBeings = ps.battlefield.filter(c => CARD_DEFS[c.defId]?.type === 'being');
-    const yardLandscapes = ps.yard.filter(c => CARD_DEFS[c.defId]?.type === 'landscape');
-
-    const overlay = document.createElement('div');
-    overlay.className = 'overlay';
-    overlay.id = 'nourish-overlay';
-
-    const beingOptions = bfBeings.map(c => {
-      const d = CARD_DEFS[c.defId];
-      return `<option value="${c.id}">${d?.name} (${d?.power}/${d?.toughness})</option>`;
-    }).join('');
-
-    const landOptions = yardLandscapes.map(c => {
-      const d = CARD_DEFS[c.defId];
-      return `<option value="${c.id}">${d?.name}</option>`;
-    }).join('');
-
-    overlay.innerHTML = `
-      <div class="modal" style="max-width:360px;width:90vw">
-        <div class="modal-title" style="color:var(--green)">🌿 NOURISH</div>
-        <p style="font-size:9px;color:var(--text-dim);margin-bottom:10px">Sacrifice a being to return a landscape from your yard to hand.</p>
-        <div style="margin-bottom:8px">
-          <div style="font-size:9px;color:var(--text-dim);margin-bottom:4px">Sacrifice being:</div>
-          <select id="nourish-being-select" style="width:100%;background:var(--bg3);color:var(--text);border:1px solid var(--border);padding:4px;font-size:10px">${beingOptions}</select>
-        </div>
-        <div style="margin-bottom:10px">
-          <div style="font-size:9px;color:var(--text-dim);margin-bottom:4px">Return landscape from yard:</div>
-          <select id="nourish-land-select" style="width:100%;background:var(--bg3);color:var(--text);border:1px solid var(--border);padding:4px;font-size:10px">${landOptions}</select>
-        </div>
-        <div style="display:flex;gap:8px">
-          <button id="btn-nourish-confirm" class="btn-green" style="flex:1">Nourish</button>
-          <button id="btn-nourish-cancel" class="btn-danger" style="flex:1">Cancel</button>
-        </div>
-      </div>
-    `;
-    this.container.appendChild(overlay);
-
-    overlay.querySelector('#btn-nourish-confirm')?.addEventListener('click', () => {
-      const beingId = (overlay.querySelector<HTMLSelectElement>('#nourish-being-select'))?.value ?? '';
-      const landId = (overlay.querySelector<HTMLSelectElement>('#nourish-land-select'))?.value ?? '';
-      overlay.remove();
-      this.act({ t: 'nourish', beingId, yardLandscapeId: landId });
-    });
-    overlay.querySelector('#btn-nourish-cancel')?.addEventListener('click', () => overlay.remove());
-  }
-
-  private showSacAncientModal(): void {
-    const gs = this.gameState;
-    const myUid = this.viewerUid;
-    const ps = getPlayerState(gs, myUid);
-    const landscapes = ps.battlefield.filter(c => CARD_DEFS[c.defId]?.type === 'landscape');
-
-    const overlay = document.createElement('div');
-    overlay.className = 'overlay';
-    overlay.id = 'sac-ancient-overlay';
-
-    const landOptions = landscapes.map(c => {
-      const d = CARD_DEFS[c.defId];
-      return `<label style="display:flex;gap:6px;align-items:center;font-size:10px;margin-bottom:4px"><input type="checkbox" class="sac-land-cb" value="${c.id}"> ${d?.name}</label>`;
-    }).join('');
-
-    overlay.innerHTML = `
-      <div class="modal" style="max-width:360px;width:90vw">
-        <div class="modal-title" style="color:var(--gold)">⭐ SAC ANCIENT + 2 LANDSCAPES</div>
-        <p style="font-size:9px;color:var(--text-dim);margin-bottom:10px">Sacrifice your Ancient and 2 Landscapes → draw 3 cards, discard 1.</p>
-        <div style="margin-bottom:10px">
-          <div class="sac-land-hint" style="font-size:9px;color:var(--text-dim);margin-bottom:4px">Check exactly 2 landscapes to sacrifice:</div>
-          <div>${landOptions}</div>
-        </div>
-        <div style="display:flex;gap:8px">
-          <button id="btn-sac-ancient-confirm" class="btn-gold" style="flex:1">Sacrifice</button>
-          <button id="btn-sac-ancient-cancel" class="btn-danger" style="flex:1">Cancel</button>
-        </div>
-      </div>
-    `;
-    this.container.appendChild(overlay);
-
-    overlay.querySelector('#btn-sac-ancient-confirm')?.addEventListener('click', () => {
-      const landIds = Array.from(overlay.querySelectorAll<HTMLInputElement>('.sac-land-cb:checked')).map(cb => cb.value);
-      if (landIds.length !== 2) {
-        // Said in the dialog, not with alert(): the browser's dialogs stop the page's clocks (retention §6.5).
-        const hint = overlay.querySelector<HTMLElement>('.sac-land-hint');
-        if (hint) {
-          hint.textContent = 'Select exactly 2 landscapes.';
-          hint.style.color = 'var(--red)';
-          hint.setAttribute('role', 'alert');
-        }
-        return;
-      }
-      overlay.remove();
-      // The discard it owes shows from the state (scheduleDiscardModal).
-      this.act({ t: 'sacAncientAndLandscapes', landscapeIds: [landIds[0], landIds[1]] });
-    });
-    overlay.querySelector('#btn-sac-ancient-cancel')?.addEventListener('click', () => overlay.remove());
+    const cards = gs.stack.map((e, i) => ({
+      target: e.id,
+      label: `${i + 1} · ${this.ownedCard(e.playerId, e.cardDefId)}${e.target ? ` → ${this.targetLabel(gs, e.target, e.playerId)}` : ''}`,
+    }));
+    this.dialogs.target(cardId, { title: '🚫 Cancel which card?', text: 'From the top of the stack down.', close: 'Back' }, cards.reverse());
   }
 
   /**
@@ -3857,46 +3329,13 @@ export class GameScreen {
       this.discardCheckId = null;
       this.discardModalScheduled = false;
       if (this.destroyed || this.gameState.winner || this.noContest !== null || !this.owesDiscard()) return;
-      if (!this.container.querySelector('#discard-overlay')) this.showDiscardModal();
+      if (!this.container.querySelector('#discard-overlay')) this.dialogs.discard();
     }, 400);
   }
 
   private owesDiscard(): boolean {
     const owed = this.ctl.state.pendingDiscard;
     return !!owed && owed.n > 0 && owed.uid === this.viewerUid;
-  }
-
-  private showDiscardModal(): void {
-    const gs = this.gameState;
-    const myUid = this.viewerUid;
-    const ps = getPlayerState(gs, myUid);
-
-    const overlay = document.createElement('div');
-    overlay.className = 'overlay';
-    overlay.id = 'discard-overlay';
-
-    const cardOptions = ps.hand.map(c => {
-      const d = CARD_DEFS[c.defId];
-      return `<button class="btn-target discard-card-btn" data-id="${c.id}" style="margin-bottom:4px">[${d?.type}] ${d?.name}</button>`;
-    }).join('');
-
-    overlay.innerHTML = `
-      <div class="modal" style="max-width:320px;width:90vw;text-align:center">
-        <div class="modal-title" style="color:var(--gold)">🗑 DISCARD A CARD</div>
-        <p style="font-size:9px;color:var(--text-dim);margin-bottom:10px">Choose 1 card from your hand to discard.</p>
-        ${cardOptions}
-      </div>
-    `;
-    this.container.appendChild(overlay);
-
-    overlay.querySelectorAll<HTMLButtonElement>('.discard-card-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const cardId = btn.dataset.id!;
-        overlay.remove();
-        // Refused (not in hand any more): the next render shows the modal again.
-        if (!this.act({ t: 'discard', cardId })) this.render();
-      });
-    });
   }
 
   destroy(): void {

@@ -21,13 +21,14 @@ export function waysBack(page) {
 }
 
 /**
- * The visible links on the page that lead out of it: to the web, to another file, or into a new
- * window. Links to a route (#/…) and downloads stay.
+ * The visible links on the page that would take the game away: to the web or to another file, in the
+ * game's own window. Links to a route (#/…) and downloads stay, and what opens in a window of its own
+ * goes to the browser or the mail program (electron/main.cjs, checkBugReport).
  */
 export function linksOut(page) {
   return page.evaluate(() => [...document.querySelectorAll('a[href]')]
     .filter((link) => link.getBoundingClientRect().width > 0 && !link.hasAttribute('download'))
-    .filter((link) => link.target === '_blank' || link.href.split('#')[0] !== location.href.split('#')[0])
+    .filter((link) => !(link.target === '_blank' && /^(https|mailto):/.test(link.href)) && link.href.split('#')[0] !== location.href.split('#')[0])
     .map((link) => `${link.textContent.trim().slice(0, 40)} → ${link.getAttribute('href')}`));
 }
 

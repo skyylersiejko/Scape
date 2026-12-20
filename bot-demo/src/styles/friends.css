@@ -21,7 +21,7 @@
   background: none; border: 1px solid transparent; box-shadow: none;
 }
 .friends-open:hover { transform: none; color: var(--text); background: #2d1b6966; box-shadow: none; }
-.friends-open:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
+.friends-open:focus-visible { outline-offset: -2px; }
 
 .friends-dot { flex: none; width: 8px; height: 8px; background: var(--text-dim); }
 .friends-dot.is-online { background: var(--green); }
@@ -40,8 +40,6 @@
   min-height: 36px; padding: 4px 10px; font-size: 12px; letter-spacing: 0; box-shadow: none;
 }
 .friends-buttons button:hover, .friends-foot button:hover, .friends-add button:hover { transform: none; }
-.friends-panel button:focus-visible, .friends-screen button:focus-visible, .friends-screen input:focus-visible,
-.friends-panel input:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
 
 /* ── Words around the lists ────────────────────────────────────────────────── */
 
@@ -142,7 +140,6 @@
 .friends-dialog-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
 .friends-dialog-buttons button { min-height: 44px; font-size: 12px; }
 .friends-dialog .friends-dialog-yes { border-color: var(--red); background: #3d0010; color: var(--red); box-shadow: 3px 3px 0 #1a0008; }
-.friends-dialog button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 
 .friends-notice {
   position: fixed; z-index: 10500; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%);

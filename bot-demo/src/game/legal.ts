@@ -1,7 +1,8 @@
 // What a player can do right now, and whether any of it is worth stopping for
-// (Phase 1, retention design §4.2-§4.4). Owner: `p1-legal`. Two features use it:
+// (Phase 1, retention design §4.2-§4.4). Owner: `p1-legal`. Three features use it:
 // - auto-pass skips a response window only when responseReasons() is empty;
-// - the touch action sheet lists what one card can do: legalActionsForCard().
+// - the touch action sheet lists what one card can do: legalActionsForCard();
+// - the board's dialogs offer what is legal (legalOf()) and say why a choice is not (whyIllegal()).
 //
 // Everything is tried on applyAction, the reducer the match runs on. A generator only
 // lists the shapes worth trying, from where the cards are; the reducer says which are
@@ -236,6 +237,19 @@ export function enumerateActions(state: GameState, uid: Uid): GameAction[] {
 /** Every action `uid` may take now, with the state it leads to: passes, concede and the claims included. */
 export function legalActions(state: GameState, uid: Uid, ctx: LegalCtx): Array<{ action: GameAction; next: GameState }> {
   return accepted(state, uid, enumerateActions(state, uid), ctx);
+}
+
+/** The legal actions of one kind, in the order of legalActions(). */
+export function legalOf<T extends ActionType>(state: GameState, uid: Uid, t: T, ctx: LegalCtx): Array<ActionOf<T>> {
+  if (uid !== state.player1 && uid !== state.player2) return [];
+  return (GENERATORS[t] as (b: Board) => Array<ActionOf<T>>)(boardOf(state, uid))
+    .filter(action => attempt(state, uid, action, ctx) !== null);
+}
+
+/** Why the rules refuse `action` by `uid` now, in the reducer's words. Null: they allow it. */
+export function whyIllegal(state: GameState, uid: Uid, action: GameAction, ctx: LegalCtx): string | null {
+  const result = applyAction(state, uid, action, ctx);
+  return result.ok ? null : result.reason;
 }
 
 const noCard = (): CardId[] => [];

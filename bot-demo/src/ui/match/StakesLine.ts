@@ -96,12 +96,7 @@ export function mountStakesLine(
   const line = el('div', { attrs: { id: 'match-stakes', role: 'note', style: LINE_STYLE } });
   const chip = el('button', {
     attrs: { id: 'btn-match-stakes', type: 'button', style: CHIP_STYLE, 'aria-controls': 'match-stakes', 'aria-expanded': 'false', hidden: true },
-    on: {
-      click: (event) => {
-        showFor(STAKES_SHOWN_MS);
-        if (event.detail > 0) chip.blur(); // a tap leaves the keyboard to the board (Space passes)
-      },
-    },
+    on: { click: () => showFor(STAKES_SHOWN_MS) },
   });
   const box = el('div', { class: 'match-stakes', attrs: { style: 'position:relative;pointer-events:none', hidden: true } }, chip, line);
   let timer: ReturnType<typeof setTimeout> | undefined;
