@@ -4,7 +4,7 @@ Scape is a digital card game. This repository holds three parts that ship togeth
 
 | Part | Where | Tech |
 |---|---|---|
-| Website | `src/`, `public/` | Create React App 3 (React 16, Firebase JS v7) |
+| Website | `src/`, `public/` | Create React App 3 (React 16) |
 | Browser game | `bot-demo/` (served at `/bot-demo/`) | Vite 7, TypeScript |
 | Desktop app | `bot-demo/electron/` | Electron 35, electron-builder |
 

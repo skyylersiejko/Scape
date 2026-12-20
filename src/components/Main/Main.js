@@ -2,7 +2,6 @@ import React from "react";
 import "./Main.css";
 import Logo from "../../res/Scape_logo.png";
 import About from "../About/About";
-import Panel from "../../hoc/Panel/Panel";
 import HowTo from '../HowTo/HowTo';
 import Cards from '../Cards/Cards';
 import BotDemoPromo from "../BotDemoPromo/BotDemoPromo";
@@ -29,7 +28,6 @@ class Main extends React.Component {
         <div className={"Site_Content"}>
           <About />
           <BotDemoPromo />
-          <Panel/>
           <HowTo/>
           <Cards/>
         </div>

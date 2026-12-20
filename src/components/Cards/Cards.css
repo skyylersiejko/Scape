@@ -72,10 +72,11 @@
   font-size: 14px;
 }
 
-/* Right column: the art */
+/* Right column: the art. The size in the markup keeps its place free until it has loaded. */
 .Card_Image {
   flex-shrink: 0;
   width: 180px;
+  height: auto;
   object-fit: contain;
   background-color: rgba(0, 0, 0, 0.1);
   padding: 0.5rem;
