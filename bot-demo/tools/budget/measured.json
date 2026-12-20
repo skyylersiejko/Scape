@@ -1,37 +1,37 @@
 {
   "source": {
-    "when": "2026-12-20T16:24:35.326Z",
+    "when": "2026-12-20T20:16:47.643Z",
     "where": "the emulators, production rules and limits, headless Chrome",
     "matches": 3
   },
   "match": {
-    "perPlayer": 60824,
-    "perPlayerPayload": 48856,
+    "perPlayer": 56829,
+    "perPlayerPayload": 45637,
     "wire": {
-      "fixed": 6901,
-      "perAction": 260.1
+      "fixed": 6360,
+      "perAction": 262.9
     },
     "payload": {
-      "fixed": 4955,
-      "perAction": 211.7
+      "fixed": 4494,
+      "perAction": 214.3
     },
-    "actions": 207,
+    "actions": 192,
     "actionsEach": [
-      220,
-      168,
-      234
+      179,
+      148,
+      249
     ],
-    "turns": 14,
-    "perActionPerPlayer": 294,
-    "stored": 22702,
+    "turns": 13,
+    "perActionPerPlayer": 298,
+    "stored": 21155,
     "storedFit": {
-      "fixed": 1289,
-      "perAction": 103.3
+      "fixed": 1025,
+      "perAction": 104.8
     },
     "storedPerAction": 103,
     "setup": 657,
-    "imagesFirstMatch": 120067,
-    "imagesLater": 5208
+    "imagesFirstMatch": 112027,
+    "imagesLater": 8050
   },
   "list": {
     "perChange": 156,
@@ -54,30 +54,30 @@
     "window280Payload": 7669
   },
   "entry": {
-    "guest": 11074,
-    "guestPayload": 10320,
-    "account": 12550,
-    "accountPayload": 11360,
-    "perConnection": 4491,
-    "rest": 2299
+    "guest": 11226,
+    "guestPayload": 10441,
+    "account": 12777,
+    "accountPayload": 11525,
+    "perConnection": 4566,
+    "rest": 2451
   },
   "idlePerHour": 0,
   "page": {
-    "firstVisit": 1029697,
-    "firstVisitGzip": 361821,
-    "firstVisitBrotli": 325158,
-    "scripts": 811969,
-    "scriptsGzip": 258572,
-    "buildJs": 963725,
-    "buildJsGzip": 312169,
-    "cardImages": 1222062
+    "firstVisit": 983094,
+    "firstVisitGzip": 356849,
+    "firstVisitBrotli": 321482,
+    "scripts": 781522,
+    "scriptsGzip": 254213,
+    "buildJs": 926710,
+    "buildJsGzip": 305967,
+    "cardImages": 127804
   },
   "ranked": {
     "perPlayer": 2612,
     "okWithApply": {
-      "winner": 3259,
+      "winner": 3260,
       "loser": 1964,
-      "winnerPayload": 2530,
+      "winnerPayload": 2531,
       "loserPayload": 1580
     },
     "inACup": {
@@ -87,10 +87,10 @@
     "afterWindow": {
       "claimer": 3307,
       "claimerPayload": 2607,
-      "waitedSeconds": 180.025,
+      "waitedSeconds": 180.024,
       "duringWait": 0
     },
-    "start": 7798,
+    "start": 7785,
     "stored": {
       "history": 115,
       "ratings": 120,
