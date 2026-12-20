@@ -75,8 +75,8 @@ function realStates(n: number): Map<string, GameState[]> {
 
 /** What `uid` may do, by brute force, that legalActions() does not list (see meanings). */
 function missed(s: GameState, uid: Uid, ctx: LegalCtx): string[] {
-  const listed = new Set(legal(s, uid, ctx).flatMap(a => meanings(a, s, uid, ctx.online)));
-  return everyAction(s, uid).filter(a => applyAction(s, uid, a, ctx).ok).flatMap(a => meanings(a, s, uid, ctx.online)).filter(m => !listed.has(m));
+  const listed = new Set(legal(s, uid, ctx).flatMap(a => meanings(a, s, uid)));
+  return everyAction(s, uid).filter(a => applyAction(s, uid, a, ctx).ok).flatMap(a => meanings(a, s, uid)).filter(m => !listed.has(m));
 }
 
 describe.each(SEATS)('what %s can do', (_, me) => {
@@ -149,7 +149,7 @@ describe.each(SEATS)('what %s can do', (_, me) => {
 });
 
 describe('in real games', () => {
-  const sample = realStates(25);
+  const sample = realStates(40);
   const states = [...sample.values()].flat().map(deepFreeze);
   const toAct = (s: GameState): Uid => getPending(s)!.actors[0];
 

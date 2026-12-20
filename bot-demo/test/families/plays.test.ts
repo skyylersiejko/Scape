@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { GameAction } from '../../src/game/actions/types';
 import {
-  LOCAL, MODES, ONLINE, P1, P2,
+  MODES, P1, P2,
   act, card, expectIllegal, game, ids, lands, ok, player, viaReducer,
 } from './fixtures';
 
@@ -118,16 +118,8 @@ describe('playCard: Wasp payment', () => {
   });
   const exhausted = (s: ReturnType<typeof game>) => player(s, P1).battlefield.filter(c => c.exhausted).length;
 
-  it('local: Wasp plays for its normal cost with no payment, as the bot does today', () => {
-    const next = ok(act(waspGame(3), P1, { t: 'playCard', cardId: 'p1-h-wasp' }, LOCAL));
-    expect(exhausted(next)).toBe(2);
-    expect(ids(player(next, P1).hand)).toEqual(['p1-h-insect']);
-    expect(player(next, P1).yard).toEqual([]);
-    expect(next.stack.map(e => e.cardDefId)).toEqual(['wasp']);
-  });
-
-  it('online: Wasp with no payment is rejected', () => {
-    expectIllegal(act(waspGame(3), P1, { t: 'playCard', cardId: 'p1-h-wasp' }, ONLINE), /alternate cost/);
+  it.each(MODES)('%s: a Wasp with no payment is rejected', (_m, ctx) => {
+    expectIllegal(act(waspGame(3), P1, { t: 'playCard', cardId: 'p1-h-wasp' }, ctx), /alternate cost/);
   });
 
   it.each(MODES)('%s: extraLandscape exhausts three landscapes', (_m, ctx) => {
@@ -147,7 +139,7 @@ describe('playCard: Wasp payment', () => {
     expect(ids(player(next, P1).yard)).toEqual(['p1-h-insect']);
     expect(ids(player(next, P1).limbo)).toEqual(['p1-h-wasp']);
     expect(exhausted(next)).toBe(2);
-    // Only the Wasp's own log line: the discard is silent, as today.
+    // Only the Wasp's own log line: the discard is silent.
     expect(next.log).toHaveLength(s.log.length + 1);
   });
 

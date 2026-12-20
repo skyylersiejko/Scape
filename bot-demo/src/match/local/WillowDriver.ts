@@ -13,7 +13,7 @@
 import type { GameState } from '../../types';
 import { ANCIENTS, CARD_DEFS } from '../../game/constants';
 import { getPlayerState, recordPriorityPass, unblockedAttackers } from '../../game/engine';
-import { WillowAI, answerFinalBlow, chooseFinalBlow, willPay } from '../../game/ai';
+import { WillowAI, answerFinalBlow, chooseFinalBlow, waspPay, willPay } from '../../game/ai';
 import type { GameAction } from '../../game/actions/types';
 import type { FinalBlowPlan } from '../../game/finalBlow';
 import { EARLY_AUTO_MS, WILLOW_TIMERS, finalBlowStriker } from '../../game/pending';
@@ -996,7 +996,8 @@ export class WillowDriver {
     for (const c of beings) {
       if (this.turnStopped()) return this.ctl.state;
       const def = CARD_DEFS[c.defId];
-      if (this.ui.actAs(BOT_UID, { t: 'playCard', cardId: c.id }, 'quiet')) {
+      const pay = c.defId === 'wasp' ? waspPay(getPlayerState(gs, BOT_UID), c) ?? undefined : undefined;
+      if (this.ui.actAs(BOT_UID, { t: 'playCard', cardId: c.id, pay }, 'quiet')) {
         gs = this.ctl.state;
         const cost = def?.cost ?? 1;
         const action = def?.isFlyer ? 'play_flyer' : (`play_being_${Math.min(5, Math.max(1, cost))}` as any);

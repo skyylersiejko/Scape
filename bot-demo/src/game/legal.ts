@@ -73,14 +73,12 @@ const aimsFor = (b: Board, c: CardInstance): Array<Target | undefined> =>
 const aimed = <A extends object>(action: A, target: Target | undefined): A & { target?: Target } =>
   (target === undefined ? action : { ...action, target });
 
-/** Playing `card` from the hand: each target, and each way to pay for a Wasp. */
+/** Playing `card` from the hand: at each target, and a Wasp in each way to pay for it. */
 function plays(b: Board, card: CardInstance): Array<ActionOf<'playCard'>> {
   const play: ActionOf<'playCard'> = { t: 'playCard', cardId: card.id };
-  const out = aimsFor(b, card).map(target => aimed(play, target));
-  if (card.defId !== 'wasp') return out;
+  if (card.defId !== 'wasp') return aimsFor(b, card).map(target => aimed(play, target));
   const others = b.me.hand.filter(c => c.id !== card.id);
   return [
-    ...out,
     { ...play, pay: { k: 'extraLandscape' } },
     ...others.map((c): ActionOf<'playCard'> => ({ ...play, pay: { k: 'discard', cardId: c.id } })),
   ];

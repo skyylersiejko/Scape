@@ -10,8 +10,9 @@
  */
 
 import type {
-  GameState, PlayerGameState, CardInstance, StackEntry,
+  GameState, PlayerGameState, CardInstance, CardType, StackEntry,
 } from '../types';
+import type { WaspPay } from './actions/types';
 import { CARD_DEFS } from './constants';
 import { getOpponentState, getPlayerState } from './engine';
 import { cheapestBlows, finalBlowPlan, stackDamageTo, type FinalBlowPlan } from './finalBlow';
@@ -291,6 +292,31 @@ export function willPay(gs: GameState, uid: string, card: CardInstance, target?:
   const { have, cost } = priceOf(getPlayerState(gs, uid), card);
   const left = have - cost;
   return left >= 1 || (left === 0 && target === 'opponent' && getOpponentState(gs, uid).willPower <= damageOf(card.defId));
+}
+
+/**
+ * How Willow pays a Wasp's second price: with a third landscape while one stands, which stands again in
+ * her next turn. Else with the card she can best do without. Null when she has neither.
+ */
+export function waspPay(ps: PlayerGameState, wasp: CardInstance): WaspPay | null {
+  const { cost, have } = priceOf(ps, wasp);
+  if (have > cost) return { k: 'extraLandscape' };
+  const card = leastNeeded(ps, ps.hand.filter(c => c !== wasp));
+  return card ? { k: 'discard', cardId: card.id } : null;
+}
+
+/**
+ * Which of `cards`, all in her hand, Willow can best do without: the dearest of the beings that all her
+ * landscapes together don't pay for yet, else her cheapest card, but a landscape only when there is
+ * nothing else.
+ */
+function leastNeeded(ps: PlayerGameState, cards: readonly CardInstance[]): CardInstance | undefined {
+  const costOf = (c: CardInstance) => CARD_DEFS[c.defId]?.cost ?? 0;
+  const isA = (type: CardType) => (c: CardInstance) => CARD_DEFS[c.defId]?.type === type;
+  const landscapes = ps.battlefield.filter(isA('landscape')).length;
+  const [tooDear] = cards.filter(c => isA('being')(c) && costOf(c) > landscapes).sort((a, b) => costOf(b) - costOf(a));
+  const [cheapest] = cards.filter(c => !isA('landscape')(c)).sort((a, b) => costOf(a) - costOf(b));
+  return tooDear ?? cheapest ?? cards[0];
 }
 
 function createDefaultModel(): WillowModel {

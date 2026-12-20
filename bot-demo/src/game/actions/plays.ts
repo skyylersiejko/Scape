@@ -43,12 +43,12 @@ export function spellTargetError(state: GameState, actor: Uid, defId: string, ta
 }
 
 /** A Wasp's second price and the play are one move: both happen, or neither does. */
-const playCardHandler: ActionHandler<'playCard'> = (state, actor, { cardId, target, pay }, ctx) => {
+const playCardHandler: ActionHandler<'playCard'> = (state, actor, { cardId, target, pay }) => {
   const card = getPlayerState(state, actor).hand.find(c => c.id === cardId);
   if (!card) return illegal('that card is not in your hand');
   if (state.priorityPlayer !== actor) return illegal('you do not hold priority');
   if (card.defId !== 'wasp' && pay) return illegal('only Wasp has an alternate cost');
-  if (card.defId === 'wasp' && !pay && ctx.online) return illegal('Wasp needs its alternate cost: discard a card or exhaust a third landscape');
+  if (card.defId === 'wasp' && !pay) return illegal('Wasp needs its alternate cost: discard a card or exhaust a third landscape');
   const wrongTarget = spellTargetError(state, actor, card.defId, target);
   if (wrongTarget) return illegal(wrongTarget);
 

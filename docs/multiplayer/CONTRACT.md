@@ -904,7 +904,7 @@ A game against Willow and an online game have one set of rules: every move has o
 
 - **Own cards.** Every card id in an action must be in the acting player's own zones as that action requires.
 - **Targets.** A card that takes a target needs one that fits: an Ignite, a Spike or Smoldering Volcano the opponent or one of their beings, a Cancel a card on the stack, Cavern of the See a card of the opponent's hand (none when that is empty). Any other card is refused with a target. Only a studied spell may go without one, and then hits nobody.
-- **A Wasp's second price** (`pay`) is part of the play: a card of the hand, or a third landscape. Online a Wasp without it is refused; Willow still plays hers for the first price alone.
+- **A Wasp's second price** (`pay`) is part of the play: a card of the hand, or a third landscape. Without it the Wasp is refused, Willow's too.
 - **A phase ends on an empty stack.** `advancePhase` and `endTurn` are refused while the stack has cards.
 - **Blocks continue after the stack resolves.** A spell cast during blocks does not end the blocks step; the defender ends it with `finishBlocks`. Only when the stack has left nothing that can be blocked is the step over with it.
 
@@ -1009,5 +1009,5 @@ Chat, friends, direct messages, blocks, reports, mutes, ranked bans and the mode
   - **Achievements** (Sat 19 Dec 2026; §4.15, §9): `ach/{uid}`, a new top-level name. Nothing about matches changes, so the protocol version stays.
   - **Card backs and the shop** (Sat 19 Dec 2026; §2, §4.5, §4.11, §4.14, §4.16): `profiles/{uid}/s`, `setup/c/{uid}/k`, `config/shop` and `shop/{uid}`, a new top-level name. The `k` changes nothing about how a match runs or replays, so the protocol version stays.
   - **The Saturday Cup** (Sat 19 Dec 2026; §4.14, §4.15, §4.17): `config/cup`, `config/cups`, `cup/{k}`, a new top-level name, the achievements `bronze`, `silver`, `gold` and `champion`, and the emblem `e`. Matches and the apply stay as they are, so the protocol version stays.
-  - **One set of rules** (Sat 19 Dec 2026; §7, §8): a game against Willow goes through every check of an online one, targets included. Nothing about online games changes, so the protocol version stays.
+  - **One set of rules** (Sat 19 Dec 2026; §7, §8): a game against Willow goes through every check of an online one, targets and a Wasp's second price included, which Willow pays too. Nothing about online games changes, so the protocol version stays.
   - **Unchanged:** the handshake, the action vocabulary and its encoding (§5), the log, replay and the digest apart from the turn window, and every rule of §8 about winning.

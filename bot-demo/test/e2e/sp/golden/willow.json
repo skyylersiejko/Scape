@@ -320,7 +320,7 @@
       "log": [
         "--- Turn 5: WILLOW ---",
         "WILLOW drew 1 card(s).",
-        "WILLOW played Wasp (exhausted 2 landscape(s)) — on stack.",
+        "WILLOW played Wasp (exhausted 3 landscape(s)) — on stack.",
         "Wasp entered the battlefield."
       ]
     },
@@ -354,7 +354,7 @@
         "hand": 2,
         "deck": 53,
         "landscapes": 4,
-        "landscapesExhausted": 2,
+        "landscapesExhausted": 3,
         "beings": [
           "Wasp (summoning sick)"
         ],
@@ -429,7 +429,7 @@
       "log": [
         "--- Turn 7: WILLOW ---",
         "WILLOW drew 1 card(s).",
-        "WILLOW played Wasp (exhausted 2 landscape(s)) — on stack.",
+        "WILLOW played Wasp (exhausted 3 landscape(s)) — on stack.",
         "Wasp entered the battlefield.",
         "WILLOW chose additive unblocked damage.",
         "Combat resolved."
@@ -464,7 +464,7 @@
         "hand": 2,
         "deck": 52,
         "landscapes": 4,
-        "landscapesExhausted": 2,
+        "landscapesExhausted": 3,
         "beings": [
           "Wasp",
           "Wasp (summoning sick)"

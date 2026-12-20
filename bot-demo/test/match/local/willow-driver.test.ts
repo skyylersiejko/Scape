@@ -250,6 +250,26 @@ describe('WillowDriver: what Willow pays', () => {
     await vi.advanceTimersByTimeAsync(1_200);
     expect(ui.by(BOT)).toEqual([does === 'cancels' ? 'playCard' : 'passPriority']);
   });
+
+  it.each([
+    ['three landscapes and an Ignite: the third landscape', 3, 'ignite', { exhausted: 3, yard: [] }],
+    ['two landscapes and a Shroon: the Shroon', 2, 'shroon', { exhausted: 2, yard: ['c9300'] }],
+    ['two landscapes and no other card: she keeps it', 2, null, null],
+  ] as const)('her Wasp costs her what it costs the player. %s', async (_what, landscapes, other, paid) => {
+    const s = withPlayer(willowsTurn([...cards('wasp', BOT, 1, 9310), ...(other ? cards(other, BOT, 1, 9300) : [])], 25), BOT, (ps) => ({
+      ...ps, battlefield: cards('landscape', BOT, landscapes, 9200), deck: [],
+    }));
+    const ui = open(s);
+    ui.driver.schedule(ui.gameState);
+    await until(() => ui.by(BOT).includes('playCard') || ui.ctl.state.currentTurn === HUMAN);
+    const hers = getPlayerState(ui.ctl.state, BOT);
+    if (paid === null) {
+      expect(hers.hand.map((c) => c.id)).toEqual(['c9310']);
+      return;
+    }
+    expect(ui.ctl.state.stack.map((e) => e.cardInstanceId)).toEqual(['c9310']);
+    expect({ exhausted: hers.battlefield.filter((c) => c.exhausted).length, yard: hers.yard.map((c) => c.id) }).toEqual(paid);
+  });
 });
 
 describe('WillowDriver: her turn after its end, and after an error', () => {

@@ -73,52 +73,29 @@ export function everyAction(s: GameState, uid: Uid): GameAction[] {
  * in the same condition are interchangeable in what an action costs; a study may give up
  * more cards than it costs, for nothing; and the two choices of a study (its target, the
  * cards it costs) and of a nourish (the being, the landscape) don't depend on each other.
- *
- * In local play the reducer also takes targets and Wasp payments that no screen offers:
- * those count as none. A Cancel that names no card takes the top one.
  */
-export function meanings(a: GameAction, s: GameState, uid: Uid, online: boolean): string[] {
+export function meanings(a: GameAction, s: GameState, uid: Uid): string[] {
   const me = getPlayerState(s, uid);
-  const opp = getOpponentState(s, uid);
-  const inPlay = [...me.battlefield, ...opp.battlefield];
   const like = (id: string) => {
     const c = cardsOf(me).find(x => x.id === id)!;
     return [c.defId, c.exhausted, c.counters, c.summonedThisTurn === true].join('/');
   };
   const likes = (ids: readonly string[]) => ids.map(like).sort().join(', ');
-  /** `target` of the card `defId`, in one spelling. */
-  const aim = (defId: string | undefined, target: string | undefined): string | undefined => {
-    if (target === undefined || target === 'opponent' || target === opponentOf(s, uid)) return target === undefined ? undefined : 'opponent';
-    if (online) return target;
-    return defId === 'cavern_of_the_see'
-      ? (opp.hand.some(c => c.id === target) ? target : undefined)
-      : (inPlay.some(c => c.id === target && isBeing(c)) ? target : undefined);
-  };
-  const noAim = (defId: string | undefined) => !online && !['ignite', 'spike', 'smoldering_volcano', 'cavern_of_the_see'].includes(defId ?? '');
+  /** A target in one spelling. */
+  const aim = <T extends string | undefined>(target: T) => (target === opponentOf(s, uid) ? 'opponent' : target);
   switch (a.t) {
-    case 'playCard': {
-      const defId = me.hand.find(c => c.id === a.cardId)?.defId;
-      const target = defId === 'cancel' ? a.target ?? s.stack.at(-1)?.id : noAim(defId) ? undefined : aim(defId, a.target);
-      const pay = a.pay?.k === 'discard' && !online && !me.hand.some(c => c.id === (a.pay as { cardId: string }).cardId) ? undefined : a.pay;
-      return [encodeAction({ t: 'playCard', cardId: a.cardId, target, pay })];
-    }
-    case 'useAncient': {
-      const defId = me.ancient?.defId;
-      const target = noAim(defId) ? undefined : aim(defId, a.target);
-      // Cavern of the See, locally, aimed at the opponent rather than at a card: no card, so nothing.
-      return [encodeAction({ t: 'useAncient', target: !online && defId === 'cavern_of_the_see' && target === 'opponent' ? undefined : target })];
-    }
-    case 'resolveRitualTarget': {
-      const target = aim(undefined, a.target);
-      return target === undefined ? [] : [encodeAction({ t: 'resolveRitualTarget', target })];
-    }
-    case 'cultivate':
-      return [`cultivate ${like(a.yardBeingId)} for ${likes(a.sacrificeIds)}`];
+    case 'playCard':
+      return [encodeAction({ ...a, target: aim(a.target) })];
+    case 'useAncient':
+      return [encodeAction({ ...a, target: aim(a.target) })];
+    case 'resolveRitualTarget':
+      return [encodeAction({ ...a, target: aim(a.target) })];
+    case 'cultivate': // in the yard every copy of a card is alike
+      return [`cultivate ${me.yard.find(c => c.id === a.yardBeingId)!.defId} for ${likes(a.sacrificeIds)}`];
     case 'study': {
       const defId = me.yard.find(c => c.id === a.yardSpellId)!.defId;
-      const target = noAim(defId) ? undefined : aim(defId, a.target);
       const costsMore = a.sacrificeIds.length > (CARD_DEFS[defId].cost ?? 0);
-      return [`study ${defId} at ${target}`, ...(costsMore ? [] : [`study ${defId} for ${likes(a.sacrificeIds)}`])];
+      return [`study ${defId} at ${aim(a.target)}`, ...(costsMore ? [] : [`study ${defId} for ${likes(a.sacrificeIds)}`])];
     }
     case 'nourish':
       return [`nourish with ${a.beingId}`, `nourish ${a.yardLandscapeId}`];
