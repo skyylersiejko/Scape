@@ -1,52 +1,7 @@
 // Client storage for online matches (CONTRACT.md §9): the commit secret and
 // the no-contest debug logs.
-import type { MatchId } from '../../net/contract';
-import { DEBUG_LOGS_KEPT, DEBUG_STORAGE_PREFIX, SECRET_STORAGE_PREFIX, isHex64 } from '../../net/contract';
-
-/** The storage calls the match client needs; localStorage in the browser. */
-export interface KeyValueStore {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-  removeItem(key: string): void;
-  /** Every key currently stored. */
-  keys(): string[];
-}
-
-/** localStorage as a KeyValueStore, or null where it is missing or unusable. Calls may still throw (quota). */
-export function browserStore(): KeyValueStore | null {
-  let ls: Storage;
-  try {
-    if (typeof localStorage === 'undefined' || localStorage === null) return null;
-    ls = localStorage;
-  } catch {
-    return null; // disabled storage throws on access
-  }
-  return {
-    getItem: (k) => ls.getItem(k),
-    setItem: (k, v) => ls.setItem(k, v),
-    removeItem: (k) => ls.removeItem(k),
-    keys: () => {
-      const out: string[] = [];
-      for (let i = 0; i < ls.length; i++) {
-        const k = ls.key(i);
-        if (k !== null) out.push(k);
-      }
-      return out;
-    },
-  };
-}
-
-/** An in-memory KeyValueStore (tests, and pages without localStorage). */
-export function memoryStore(initial: Record<string, string> = {}): KeyValueStore & { readonly data: Map<string, string> } {
-  const data = new Map<string, string>(Object.entries(initial));
-  return {
-    data,
-    getItem: (k) => (data.has(k) ? data.get(k)! : null),
-    setItem: (k, v) => void data.set(k, String(v)),
-    removeItem: (k) => void data.delete(k),
-    keys: () => [...data.keys()],
-  };
-}
+import { DEBUG_LOGS_KEPT, DEBUG_STORAGE_PREFIX, isHex64, SECRET_STORAGE_PREFIX, type MatchId } from '../../net/contract';
+import type { KeyValueStore } from '../../net/store';
 
 function safely<T>(fn: () => T, fallback: T): T {
   try {

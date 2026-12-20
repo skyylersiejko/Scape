@@ -12,7 +12,6 @@
 
 import type { Uid } from '../game/actions/types';
 import type { OnlineContext } from '../main';
-import { browserStore, memoryStore, type KeyValueStore } from '../match/online/storage';
 import { watchMissing, type Missing } from './account';
 import { configOf } from './config';
 import { isUid } from './contract';
@@ -28,6 +27,7 @@ import {
   type ThreadHead,
   type ThreadMessage,
 } from './social-contract';
+import { browserStore, memoryStore, type KeyValueStore } from './store';
 
 /** So many of the newest messages are kept up to date while a thread is open. */
 export const DM_WINDOW = 30;

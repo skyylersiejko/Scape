@@ -3,12 +3,12 @@
 // real rules: achievementRows.emulator.test.ts.
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { memoryStore } from '../../src/match/online/storage';
 import { Achievements } from '../../src/net/achievements';
 import { AccountAchievements, SETTLE_MS, achievementRowsOf } from '../../src/net/achievementRows';
 import { ANCIENT_IDS, GIANT_GAIN, NIGHTS_NEEDED, type AchievementId } from '../../src/net/contract';
 import { cupOf } from '../../src/net/cup';
 import { NO_SKIN, keepSkin, keptSkin } from '../../src/net/skins';
+import { memoryStore } from '../../src/net/store';
 import { FakeWorld } from './account-fakes';
 import { SERVER_TS } from './fakes';
 

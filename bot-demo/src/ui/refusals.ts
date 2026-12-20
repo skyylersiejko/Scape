@@ -16,7 +16,7 @@ export const SENTENCES: Readonly<Record<string, string>> = {
   'the game is over': 'The game is over.',
   'the match is over': 'The game is over.',
   'the match moved on': 'Too late: the game had already moved on.',
-  'the log is still arriving; try again': 'The last moves are still arriving. Try again.',
+
   'the server refused the move (the head moved or a result exists); the state was re-read':
     'Too late: the game had already moved on.',
 

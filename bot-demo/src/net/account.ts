@@ -15,6 +15,7 @@ import type { User } from 'firebase/auth';
 import type { OnlineContext, Route } from '../main';
 import { readActiveMatch } from '../match/online/rejoin';
 import { achievementsOfPage } from './achievements';
+import { isPermissionDenied } from './answers';
 import { endPlayer, getGuestName, getGuestPicture, keepGuestPicture, renewGuestName } from './auth';
 import { applyConfigOf, configOf, limitsOf, type ClientConfig } from './config';
 import {
@@ -43,7 +44,7 @@ import {
   type RatingRow,
 } from './contract';
 import type { FirebaseClient } from './firebase';
-import { isPermissionDenied, type Matchmaker } from './matchmaking';
+import type { Matchmaker } from './matchmaking';
 import { ownPresence } from './presence';
 import { timeText } from './rate';
 import { NO_SKIN, keepSkin, keptSkin } from './skins';
@@ -54,6 +55,7 @@ import {
   type MuteValue,
   type RankedBanValue,
 } from './social-contract';
+import { browserStore, type KeyValueStore } from './store';
 import { EMPTY_TEXT, displayText } from '../ui/sanitize';
 
 // ── The account ───────────────────────────────────────────────────────────────
@@ -497,7 +499,7 @@ export interface PageAccount {
 
 export interface AccountOptions {
   /** localStorage when omitted, null for none. */
-  readonly store?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null;
+  readonly store?: Pick<KeyValueStore, 'getItem' | 'setItem' | 'removeItem'> | null;
   /** Loads the page again for the next player; auth.ts endPlayer when omitted. */
   readonly reload?: () => void;
 }
@@ -968,12 +970,4 @@ export function createAccount(
       if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible);
     },
   };
-}
-
-function browserStore(): Storage | null {
-  try {
-    return typeof localStorage === 'undefined' ? null : localStorage;
-  } catch {
-    return null;
-  }
 }

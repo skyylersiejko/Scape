@@ -4,8 +4,9 @@
 import { describe, expect, it } from 'vitest';
 import type { FirebaseClient } from '../../../src/net/firebase';
 import { PROTOCOL_VERSION, SECRET_STORAGE_PREFIX, activePath, metaPath } from '../../../src/net/contract';
+import { memoryStore } from '../../../src/net/store';
 import { readActiveMatch, resumeActiveMatch, watchActiveMatch } from '../../../src/match/online/rejoin';
-import { SECRET_AT_STORAGE_PREFIX, memoryStore } from '../../../src/match/online/storage';
+import { SECRET_AT_STORAGE_PREFIX } from '../../../src/match/online/storage';
 import { quietLog } from './fixtures';
 
 const ME = 'alice1';

@@ -18,7 +18,7 @@ import { getPlayerState } from '../../src/game/engine';
 import { prepareMove } from '../../src/match/online/moves';
 import { applyEntry, checkClaim, checkTurn } from '../../src/match/online/replay';
 import { planAbandon } from '../../src/match/online/abandon';
-import { DEADLINE_MARGIN_MS } from '../../src/match/online/session';
+import { DEADLINE_MARGIN_MS } from '../../src/match/online/times';
 import { LIMITS } from '../../src/net/contract';
 import { seatOf } from '../lib/log';
 import {

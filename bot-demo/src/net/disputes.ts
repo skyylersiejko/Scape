@@ -11,8 +11,9 @@
 // not truth: the verdict comes from the replay.
 
 import type { Uid } from '../game/actions/types';
-import { applyRanked } from '../match/online/ranked';
-import { applyConfigOf, configOf, limitsOf, readConfig } from './config';
+import { applyPartOf, applyRanked, readApply, type ApplyPart } from '../match/online/ranked';
+import { isPermissionDenied } from './answers';
+import { configOf, limitsOf } from './config';
 import {
   DISPUTES_QUERY_MAX,
   DISPUTES_ROOT,
@@ -20,22 +21,18 @@ import {
   DISPUTE_WHYS,
   MATCH_MODES,
   RULING_NOTE_MAX_LEN,
-  configPath,
   disputeRecordKey,
   disputeRecordPath,
   disputeReviewUpdate,
+  isDisputed,
   isMatchId,
   isRankedMeta,
   isUid,
   matchPath,
-  profilePath,
-  ratingPath,
   rkDzPath,
-  rkPairPath,
   rkPzPath,
   rulingUpdate,
   utcDay,
-  walletPath,
   type DisputeDiagnostics,
   type DisputeReview,
   type DisputeVerdict,
@@ -45,16 +42,12 @@ import {
   type MatchMeta,
   type MatchMode,
   type MatchResult,
-  type PairRow,
   type RankedMeta,
-  type RatingRow,
   type RulingInput,
   type Seats,
-  type WalletRow,
 } from './contract';
-import { isPermissionDenied } from './matchmaking';
 import { MOD_TEXT, READ_TIMEOUT_MS, listByTime, type ModContext, type ModResult } from './mod';
-import { MODLOG_ROOT, rankedBanPath } from './social-contract';
+import { MODLOG_ROOT } from './social-contract';
 
 /** Every sentence of this file that somebody can see. */
 export const DISPUTES_TEXT = {
@@ -408,52 +401,6 @@ async function readRuling(ctx: ModContext, mid: MatchId): Promise<RulingRead | M
   return { meta: ranked, result: res, head: typeof head === 'number', dz: { a: dzOf(da), b: dzOf(db) }, pz: { a: pa, b: pb }, open };
 }
 
-function ratingOf(v: unknown): RatingRow | null {
-  if (!isObject(v)) return null;
-  return ['r', 'g', 'w', 'l', 'st', 'bs', 'best', 'dd', 'dn', 'at'].every((k) => typeof v[k] === 'number') ? (v as unknown as RatingRow) : null;
-}
-
-function pairOf(v: unknown): PairRow | null {
-  return isObject(v) && typeof v.d === 'number' && typeof v.n === 'number' && typeof v.m === 'string' ? (v as unknown as PairRow) : null;
-}
-
-function walletOf(v: unknown): WalletRow | null {
-  return isObject(v) && typeof v.sp === 'number' && typeof v.fw === 'number' && typeof v.m === 'string' ? (v as unknown as WalletRow) : null;
-}
-
-type ApplyPart = NonNullable<RulingInput['apply']>;
-
-/** What the rating change of a ruling reads (§6.12), as an admin, who can read both players' bans; or what is missing. */
-async function readApply(ctx: ModContext, meta: RankedMeta): Promise<ApplyPart | string> {
-  const now = ctx.serverNow();
-  const banned = async (uid: Uid) => {
-    const until = await value(ctx, `${rankedBanPath(uid)}/until`);
-    return typeof until === 'number' && until > now;
-  };
-  const [ra, rb, na, nb, pa, pb, wa, wb, config, ba, bb] = await Promise.all([
-    value(ctx, ratingPath(meta.a)), value(ctx, ratingPath(meta.b)),
-    value(ctx, `${profilePath(meta.a)}/n`), value(ctx, `${profilePath(meta.b)}/n`),
-    value(ctx, rkPairPath(meta.a, meta.b)), value(ctx, rkPairPath(meta.b, meta.a)),
-    value(ctx, walletPath(meta.a)), value(ctx, walletPath(meta.b)),
-    value(ctx, configPath()),
-    banned(meta.a), banned(meta.b),
-  ]);
-  const ratings = { a: ratingOf(ra), b: ratingOf(rb) };
-  if (!ratings.a || !ratings.b) return 'a ratings row is missing';
-  if (typeof na !== 'string' || typeof nb !== 'string') return 'a username is missing';
-  const cfg = applyConfigOf(readConfig(config));
-  if (!cfg) return '/config lacks elo, season or sp';
-  return {
-    ratings: { a: ratings.a, b: ratings.b },
-    names: { a: na, b: nb },
-    pairs: { a: pairOf(pa), b: pairOf(pb) },
-    wallets: { a: walletOf(wa), b: walletOf(wb) },
-    config: cfg,
-    day: utcDay(now),
-    banned: { ...(ba ? { a: true } : {}), ...(bb ? { b: true } : {}) },
-  };
-}
-
 /**
  * The ruling's update: the ruling and its log entry; for a disputed match both counts one lower,
  * each with its log entry, and the pair marker gone; a review of each open record; and, with
@@ -469,7 +416,7 @@ function rulingOf(ctx: ModContext, choice: RulingChoice, read: RulingRead, note:
     ids.push(id);
     return id;
   };
-  const disputed = isObject(result.dispute) && Object.keys(result.dispute).length > 0;
+  const disputed = isDisputed(result);
   const input: RulingInput = {
     mid: choice.mid,
     meta,
@@ -521,7 +468,10 @@ export async function ruleMatch(ctx: ModContext, choice: RulingChoice): Promise<
         if (read.result.dispute?.[ctx.uid] !== undefined) return no(DISPUTES_TEXT.ownDisputed);
         if (choice.w !== '') return no(DISPUTES_TEXT.own);
       }
-      const apply = choice.w !== '' && !read.result.applied ? await readApply(ctx, read.meta) : null;
+      const now = ctx.serverNow();
+      const apply = choice.w !== '' && !read.result.applied
+        ? applyPartOf(await readApply((path) => value(ctx, path), read.meta, ctx.uid, now), utcDay(now))
+        : null;
       const missing = typeof apply === 'string' ? apply : null;
       withApply = apply !== null && missing === null;
       if (await send(ctx, rulingOf(ctx, choice, read, checked.note, withApply ? (apply as ApplyPart) : null)) !== 'ok') continue;

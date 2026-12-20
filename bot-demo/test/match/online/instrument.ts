@@ -5,8 +5,8 @@
 // to replay the event orders a real network produces.
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { DatabaseReference, OnDisconnect, Query } from 'firebase/database';
+import { isPermissionDenied } from '../../../src/net/answers';
 import type { FirebaseClient } from '../../../src/net/firebase';
-import { isPermissionDenied } from '../../../src/match/online/session';
 
 type DatabaseSdk = FirebaseClient['sdk']['database'];
 

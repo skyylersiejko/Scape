@@ -5,7 +5,8 @@
 import { describe, expect, it } from 'vitest';
 import type { GameState } from '../../../src/types';
 import type { Uid } from '../../../src/game/actions/types';
-import { LIMITS, TEST_LIMITS, actionKey, type Limits } from '../../../src/net/contract';
+import { LIMITS, TEST_LIMITS, actionKey, headAfter, type Limits } from '../../../src/net/contract';
+import { stateDigest, toActOf } from '../../../src/match/online/moves';
 import { checkTurn, replay } from '../../../src/match/online/replay';
 import { getPlayerState } from '../../../src/game/engine';
 import { PENDING_RULES } from '../../../src/game/pending';
@@ -203,6 +204,8 @@ describe('random play: the rules and the replay agree on every attempt', () => {
       // What the log alone says about the running window: whether its player has made a move in
       // it that is no claim. And whether they will stay away for all of it, or be slow in it.
       let [acted, away, slow] = [false, false, false];
+      // The head that another client works out from the log, beside the stored one.
+      let head = m.head;
       /** Lands `x`. The strikes it gives are checked against that, the limits and the kind of the step. */
       const land = (x: Attempt) => {
         const P = m.pending;
@@ -219,6 +222,8 @@ describe('random play: the rules and the replay agree on every attempt', () => {
           if (counts && !due) seen.slow += 1;
         }
         m.land(x);
+        head = headAfter({ meta: { a: A, b: B }, head }, { seq: x.n, by: x.by, toAct: toActOf(m.state), h: stateDigest(m.state) }, x.at);
+        if (JSON.stringify(head) !== JSON.stringify(m.head)) wrong.push({ g, seq: m.seq, what: 'the head', head, stored: m.head });
         if (m.pending !== P) [acted, away, slow] = [false, rand() < 0.12, rand() < 0.3];
         else acted ||= !claimed;
       };

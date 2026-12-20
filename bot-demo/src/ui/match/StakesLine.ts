@@ -13,8 +13,8 @@
 import type { Uid } from '../../game/actions/types';
 import type { OnlineMatchSession } from '../../match/online/session';
 import { configOf, type ConfigWatch } from '../../net/config';
-import type { MatchMeta } from '../../net/contract';
-import { termsOf, type RankedTerms } from '../../net/matchmaking';
+import { isRankedMeta, type MatchMeta } from '../../net/contract';
+import { termsOf, type RankedTerms } from '../../net/elo';
 import { stakesOf } from '../../screens/lobby/RankedPanel';
 import type { MatchChromeContext, MatchChromeItem, MountedItem } from '../../screens/match/chrome';
 import { el } from '../dom';
@@ -44,7 +44,7 @@ const CHIP_STYLE = 'min-width:44px;min-height:44px;max-width:52px;padding:2px 4p
 
 /** This player's stakes in a ranked match; null for a casual match or a meta not read yet. */
 function stakesTerms(meta: MatchMeta | null, viewer: Uid, floor: number | undefined): RankedTerms | null {
-  return meta ? termsOf(meta as unknown as Record<string, unknown>, meta.a === viewer, floor) : null;
+  return isRankedMeta(meta) ? termsOf(meta, viewer, floor) : null;
 }
 
 /**

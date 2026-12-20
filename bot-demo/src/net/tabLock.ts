@@ -32,6 +32,7 @@
 // loaded again as well. Alone, it takes the lock as any page that is loaded again.
 
 import type { Uid } from '../game/actions/types';
+import { announceInMatch } from '../match/online/matchPresence';
 import { readActiveMatch } from '../match/online/rejoin';
 import { matchPresencePath, type MatchId } from './contract';
 import type { FirebaseClient } from './firebase';
@@ -278,16 +279,10 @@ export function createTabGuard(options: TabGuardOptions = {}): TabGuard {
 
   async function arrive({ client, uid, openMatch }: OnlineTab): Promise<void> {
     takeover = false;
-    const db = client.sdk.database;
     let mid: MatchId | null = null;
     try {
       mid = await readActiveMatch({ client, uid });
-      if (mid !== null) {
-        // As the match session does when it opens, a moment from now (session.ts announce).
-        const row = db.ref(client.db, matchPresencePath(mid, uid));
-        await db.onDisconnect(row).set({ on: false, at: db.serverTimestamp() });
-        await db.set(row, { on: true, at: db.serverTimestamp() });
-      }
+      if (mid !== null) await announceInMatch(client, mid, uid); // as its session does when it opens, a moment from now
       const presence = ownPresence(client);
       await presence?.setStatus(mid === null ? presence.getStatus() : 'match');
     } catch (error) {

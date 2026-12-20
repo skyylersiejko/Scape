@@ -12,7 +12,7 @@ import { ANCIENTS } from '../../../src/game/constants';
 import { responseReasons } from '../../../src/game/legal';
 import { getPending, opponentOf } from '../../../src/game/pending';
 import { applyAction } from '../../../src/game/reducer';
-import { LIMITS, TEST_LIMITS } from '../../../src/net/contract';
+import { LIMITS, TEST_LIMITS, onlineGameConfig } from '../../../src/net/contract';
 import {
   AUTO_PASS_DELAY_MS, attachAutoPass, planAutoPass, type AutoPassInput, type AutoPassOptions,
 } from '../../../src/match/online/autopass';
@@ -22,7 +22,7 @@ import { attachResilience } from '../../../src/match/online/resilience';
 import { NOW, isWindow, playGame } from '../../legal/games';
 import { ONLINE, SEATS, changed, position, type Spec } from '../../legal/positions';
 import { A, AutoSession, B, FAIL, FakeSession, MID, OK, T0, headOf, play, quietLog } from '../resilience/fixtures';
-import { ONLINE_CFG, P1, P2, other } from '../../reducer/fixtures';
+import { P1, P2, other } from '../../reducer/fixtures';
 import { chooseAction, seededRandom } from './driver';
 
 // ── Positions ─────────────────────────────────────────────────────────────────
@@ -96,7 +96,7 @@ describe.each(SEATS)('the plan, as %s', (_seat, me) => {
     ['no head yet', { head: null }, 'not playing'],
     ['a claimed result', result({ claim }), 'not playing', { result: {} }],
     ['a void', result({ void: { why: 'noshow', by: me, at: T0 } }), 'not playing'],
-    ['a dispute', result({ dispute: { [opp]: { seq: 3, why: 'digest', at: T0 } } }), 'not playing', result({ dispute: {} })],
+    ['a dispute', result({ dispute: { [opp]: { seq: 3, why: 'digest', at: T0 } } }), 'not playing'],
     ['no move can follow', { seq: TEST_LIMITS.maxSeq }, 'not playing', { seq: TEST_LIMITS.maxSeq - 1 }],
     ['no connection', { connected: false }, 'offline'],
     ['a move is on its way: the head is ahead', { head: { ...head, seq: 42 } }, 'behind'],
@@ -486,7 +486,8 @@ describe('a player who has left, with auto-pass on', () => {
   /** The opponent's main phase with two Ignites in hand: two windows for me, with nothing to do in either. */
   async function twoIgnites(timeouts: GameState['timeouts']) {
     const me = P2;
-    const state = { ...position({ holder: 'opp', opp: { hand: ['ignite', 'ignite'] } }, me), timeouts, cfg: ONLINE_CFG };
+    const cfg = onlineGameConfig(TEST_LIMITS);
+    const state = { ...position({ holder: 'opp', opp: { hand: ['ignite', 'ignite'] } }, me), timeouts, cfg };
     const m = leftAlone(state, me);
     for (const { id } of state.p1State.hand) {
       m.theirs({ t: 'playCard', cardId: id, target: 'opponent' });

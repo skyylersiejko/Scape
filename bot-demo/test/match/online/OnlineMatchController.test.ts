@@ -331,7 +331,7 @@ describe('a concede that meets a move of the opponent\'s page', () => {
   it('is sent again, each time after the log was read, until it is in', async () => {
     const f = new FakeSession().playing();
     const c = control(f);
-    answersFirst(f, [REFUSED, { ok: false, code: 'behind', reason: 'the log is still arriving; try again' }, { ok: false, code: 'error', reason: 'network down' }]);
+    answersFirst(f, [REFUSED, { ok: false, code: 'error', reason: 'network down' }, REFUSED]);
     expect(await c.act({ t: 'concede' })).toEqual({ ok: true, state: game.states[1], events: EVENTS });
     expect(f.calls).toEqual(['concede', 'catchUp', 'concede', 'catchUp', 'concede', 'catchUp', 'concede']);
     expect(c.state).toBe(game.states[1]);

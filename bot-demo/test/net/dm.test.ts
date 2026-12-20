@@ -2,13 +2,13 @@
 // refusals, and the unread marks this device keeps. On the fake database of chat-fakes.ts with the
 // rules of friends-fakes.ts; the real rules are in friends.emulator.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { memoryStore } from '../../src/match/online/storage';
 import { accountOf } from '../../src/net/account';
 import { utcDay } from '../../src/net/contract';
 import { DM_WINDOW, DmHeads, DmThread, READ_STORE_PREFIX } from '../../src/net/dm';
 import { createFriends, type PageFriends } from '../../src/net/friends';
 import { timeText, type ActResult } from '../../src/net/rate';
 import { RINGS, SANCTION_FOREVER, TEST_RINGS, type Rings } from '../../src/net/social-contract';
+import { memoryStore } from '../../src/net/store';
 import { FakeServer, chatConfig, guest, poster, settle, type Asked, type FakePage } from './chat-fakes';
 import { befriend, friendsRules } from './friends-fakes';
 

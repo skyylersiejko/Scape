@@ -1,7 +1,7 @@
 // The abandon claim (CONTRACT.md §6.9) on a fake session and fake timers.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TEST_LIMITS as L } from '../../../src/net/contract';
-import { DEADLINE_MARGIN_MS, DEADLINE_MAX_TRIES, DEADLINE_RETRY_MS } from '../../../src/match/online/session';
+import { DEADLINE_MARGIN_MS, DEADLINE_MAX_TRIES, DEADLINE_RETRY_MS } from '../../../src/match/online/times';
 import { NO_ABANDON, planAbandon, watchAbandon, type AbandonView } from '../../../src/match/online/abandon';
 import type { WatchOptions } from '../../../src/match/online/resilience/watch';
 import { FAIL, FakeSession, FakeVisibility, OK, T0, headOf, play, quietLog, startState } from './fixtures';

@@ -1,13 +1,12 @@
 // mchat.ts, the chat of a match without a screen: who may send what, what counts as news, muting on
 // this device. On the fake database of chat-fakes.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { MatchMeta } from '../../src/net/contract';
-import { memoryStore } from '../../src/match/online/storage';
+import { utcDay, type MatchMeta } from '../../src/net/contract';
 import { accountOf } from '../../src/net/account';
-import { utcDay } from '../../src/net/contract';
 import { MUTED_KEPT, MUTED_STORAGE_KEY, MatchRoom, chatMutes, type ChatMutes } from '../../src/net/mchat';
 import type { ActResult } from '../../src/net/rate';
 import { emoteText, type ThreadMessage } from '../../src/net/social-contract';
+import { memoryStore } from '../../src/net/store';
 import { MID } from '../screens/lobby-fakes';
 import { FakeServer, chatConfig, chatRules, guest, poster, settle, type FakePage } from './chat-fakes';
 

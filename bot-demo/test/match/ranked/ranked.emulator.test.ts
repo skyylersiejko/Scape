@@ -20,9 +20,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { buildRulesText } from '../../../tools/rules/lib/rules.mjs';
 import type { GameAction } from '../../../src/game/actions/types';
 import { prepareMove, toActOf } from '../../../src/match/online/moves';
-import {
-  APPLY_RETRY_MS, applyRanked, disputeMatch, rankedActivity, resolvePending, type PendingResolver, type PendingState,
-} from '../../../src/match/online/ranked';
+import { APPLY_RETRY_MS, applyRanked, disputeMatch, rankedActivity } from '../../../src/match/online/ranked';
+import { resolvePending, type PendingResolver, type PendingState } from '../../../src/match/online/resolver';
 import { hasResult } from '../../../src/match/online/result';
 import { budgetSpentReason, isBudgetFree, type OnlineMatchSession, type OnlineMatchSessionOptions } from '../../../src/match/online/session';
 import { rankedStakes } from '../../../src/net/elo';
@@ -506,10 +505,14 @@ describe.skipIf(!DB_HOST)(`ranked results on the emulators (${PROJECT})`, { time
 
   it('a player who has used up its moves gets an answer of its own; it can still concede', async () => {
     const { mid } = await worked();
-    const { P, W } = await playing(mid);
-    // As if P had made all its moves (the rules count them in the head; the owner skips the game here).
+    const before = await playing(mid);
+    // As if both had made all their moves (the rules count them in the head; the owner skips the game
+    // here). A page reads the stored count when it comes to the match, so both come again.
+    await Promise.all([before.P.dispose(), before.W.dispose()]);
     await rest(`matches/${mid}/head`, 'PATCH', { na: L.maxActsPerPlayer, nb: L.maxActsPerPlayer });
-    await until('the counts read', () => P.movesLeft() === 0 && W.movesLeft() === 0);
+    const [P, W] = [before.P, before.W].map((s) => session(player(s.viewerUid), mid));
+    await Promise.all([P.start(), W.start()]);
+    await until('the game and the counts read', () => [P, W].every((s) => s.state() && s.movesLeft() === 0));
     const seq = P.seq();
     const counted = legalActions(P.state()!, P.viewerUid, P.serverNow()).find(({ action }) => !isBudgetFree(action.t));
     if (!counted) throw new Error('no legal action that the budget counts');

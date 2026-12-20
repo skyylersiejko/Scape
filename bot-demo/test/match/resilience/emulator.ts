@@ -19,8 +19,8 @@ import { startPresence, type PresenceHandle } from '../../../src/net/presence';
 import {
   activePath, pairUpdate, presencePath, queueEntryPath, type Limits, type MatchNode,
 } from '../../../src/net/contract';
+import { memoryStore } from '../../../src/net/store';
 import { OnlineMatchSession, type OnlineMatchSessionOptions } from '../../../src/match/online/session';
-import { memoryStore } from '../../../src/match/online/storage';
 
 // The SDK logs every refused write as a warning; the early claims expect refusals.
 setLogLevel('error');

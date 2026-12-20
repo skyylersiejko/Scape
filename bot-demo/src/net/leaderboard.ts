@@ -11,6 +11,7 @@
 // ranked bans that run is followed while it is open, as every staff list (mod.ts).
 
 import type { OnlineContext } from '../main';
+import { isPermissionDenied } from './answers';
 import { configOf } from './config';
 import {
   HISTORY_QUERY_MAX,
@@ -359,12 +360,6 @@ export const BAN_TEXT = {
   failed: "That didn't work. Try again.",
 } as const;
 
-/** A rule said no: the SDK's PERMISSION_DENIED. */
-function refused(error: unknown): boolean {
-  const { code, message } = (typeof error === 'object' && error !== null ? error : {}) as { code?: unknown; message?: unknown };
-  return (typeof code === 'string' && code.toUpperCase() === 'PERMISSION_DENIED')
-    || (typeof message === 'string' && /permission[_ ]denied/i.test(message));
-}
 
 /** Writes one sanction update with a fresh log id, only while connected (SOCIAL.md §6.1). */
 async function sanction(ctx: StaffContext, build: (log: string) => Record<string, unknown>): Promise<StaffResult> {
@@ -376,7 +371,7 @@ async function sanction(ctx: StaffContext, build: (log: string) => Record<string
     await update(ref(ctx.client.db), build(log));
     return { ok: true };
   } catch (error) {
-    if (refused(error)) return { ok: false, text: BAN_TEXT.refused };
+    if (isPermissionDenied(error)) return { ok: false, text: BAN_TEXT.refused };
     console.warn('[scape] a ranked ban could not be written:', error);
     return { ok: false, text: BAN_TEXT.failed };
   }

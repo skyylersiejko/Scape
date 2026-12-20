@@ -25,6 +25,7 @@ import {
 import {
   DISPUTE_REVIEWS,
   RULING_NOTE_MAX_LEN,
+  isDisputed,
   isRankedMeta,
   type DisputeVerdict,
   type DisputeWhy,
@@ -547,9 +548,8 @@ export class ReplayView {
         counts,
       ];
     }
-    const disputed = result.dispute && Object.keys(result.dispute).length > 0;
     const voided = result.void && (result.void.why === 'maxseq' || result.void.why === 'stale') && model.head !== null;
-    if (!disputed && !voided) return [el('p', { class: 'mod-dim' }, REPLAY_TEXT.notRulable), counts];
+    if (!isDisputed(result) && !voided) return [el('p', { class: 'mod-dim' }, REPLAY_TEXT.notRulable), counts];
     // The admin's own match (CONTRACT §4.13): the rules give it no ruling once it disputed the
     // match itself, and never a winner. Another admin rules on it as on any match.
     const me = this.opts.ctx.uid;

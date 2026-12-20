@@ -314,12 +314,16 @@ export function isPicture(v: unknown): v is string {
 export function isSkin(v: unknown): v is string {
   return typeof v === 'string' && SKIN_RE.test(v);
 }
-/** A name an account may claim. Whether it is free (or reserved) only the database knows. */
 export function isCupKey(v: unknown): v is string {
   return typeof v === 'string' && CUP_KEY_RE.test(v);
 }
+/** A name an account may claim. Whether it is free (or reserved) only the database knows. */
 export function isUsername(v: unknown): v is string {
   return typeof v === 'string' && USERNAME_RE.test(v) && !usernameKey(v).startsWith(USERNAME_GUEST_PREFIX);
+}
+/** What a player can be called: a username, or a guest's name. */
+export function isPlayerName(v: unknown): v is string {
+  return isUsername(v) || isGuestName(v);
 }
 /** An address that can claim an inbox (PLAIN_EMAIL_RE), in any letter case. */
 export function isPlainEmail(v: unknown): v is string {
@@ -1396,42 +1400,46 @@ export function pickUpdate(mid: MatchId, uid: Uid, d: AncientId, ts: ServerStamp
   return { [pickPath(mid, uid)]: pick };
 }
 
-/** What moveUpdate() counts from: the two players, and the head that the move follows. */
+/** What a head counts on from: the two players, and the head that the move follows. */
 export interface HeadBefore {
   meta: Pick<MatchMeta, 'a' | 'b'>;
-  /**
-   * The head as the server confirmed it. Never the SDK's local copy of an
-   * unanswered update: its ws is an estimate, and the rules want the stored one.
-   */
+  /** Its ws to the millisecond as the server has it, never the SDK's guess for an unanswered update. */
   head: Pick<MatchHead, 'seq' | 'toAct' | 'na' | 'nb' | 'ws'>;
 }
 
+/** A head whose move happened `at`: a time, or the server's own stamp while it is being written. */
+export type HeadAt<At> = Omit<MatchHead, 'at' | 'ws'> & { at: At; ws: number | At };
+
 /**
- * The counters of the next head. The mover's count goes up by one. ws stays
- * exactly as stored while toAct stays the same, and is a new server timestamp
- * when the turn changes hands; the rules refuse either mistake, so only this
- * function decides it.
+ * The head that a move leaves behind it. Everything in it follows from the head before and the
+ * move, so its writer stores it, and whoever reads the log works it out with the entry's own time
+ * and need not be sent it.
+ *
+ * The mover's count goes up by one. ws stays exactly as it was while toAct stays the same, and is
+ * the move's own time when the turn changes hands; the rules refuse either mistake.
  */
-function countersAfter(before: HeadBefore, m: Pick<MoveWrite, 'seq' | 'by' | 'toAct'>, ts: ServerStamp) {
+export function headAfter<At>(before: HeadBefore, m: Pick<MoveWrite, 'seq' | 'by' | 'toAct' | 'h'>, at: At): HeadAt<At> {
   const { meta, head } = before;
   if (m.seq !== head.seq + 1) throw new Error(`contract: move ${m.seq} does not follow head ${head.seq}`);
   if (otherPlayer(meta, m.by) === '') throw new Error(`contract: ${shown(m.by)} is not in this match`);
   const { na, nb, ws } = head;
   if (![na, nb, ws].every(Number.isFinite)) throw new Error('contract: the head before this move has no counters');
   return {
+    seq: m.seq,
+    by: m.by,
+    at,
+    toAct: m.toAct,
+    h: m.h,
     na: na + (m.by === meta.a ? 1 : 0),
     nb: nb + (m.by === meta.b ? 1 : 0),
-    ws: m.toAct === head.toAct ? ws : ts,
+    ws: m.toAct === head.toAct ? ws : at,
   };
 }
-
-/** A head as written: its window starts with it, or goes on from the stored time. */
-type HeadWrite = Stamped<Omit<MatchHead, 'ws'>> & { ws: number | ServerStamp };
 
 /** The start marker: head seq 0, written once both picks exist. Nobody has moved yet, and the first window starts with it. */
 export function startUpdate(mid: MatchId, by: Uid, toAct: Uid, h: string, ts: ServerStamp): Record<string, unknown> {
   if (toAct === '') throw new Error('contract: the start marker needs a player to act');
-  const head: HeadWrite = { seq: 0, by, at: ts, toAct, h, na: 0, nb: 0, ws: ts };
+  const head: HeadAt<ServerStamp> = { seq: 0, by, at: ts, toAct, h, na: 0, nb: 0, ws: ts };
   return { [headPath(mid)]: head };
 }
 
@@ -1455,7 +1463,7 @@ export function moveUpdate(m: MoveWrite, ts: ServerStamp, before: HeadBefore): R
   if ((m.toAct === '') !== (m.claim !== undefined)) {
     throw new Error('contract: a move ends the game (toAct "") exactly when it carries a claim');
   }
-  const head: HeadWrite = { seq: m.seq, by: m.by, at: ts, toAct: m.toAct, h: m.h, ...countersAfter(before, m, ts) };
+  const head = headAfter(before, m, ts);
   const entry: Stamped<ActionEntry> = { by: m.by === before.meta.a ? 'a' : 'b', a: m.a, at: ts, h: m.h };
   const out: Record<string, unknown> = {
     [actionPath(m.mid, m.seq)]: entry,
@@ -1624,7 +1632,7 @@ export interface ApplyInputs extends LockClears {
  */
 export function rankedWinner(result: ApplyInputs['result']): { w: Uid; why: HistoryWhy } | null {
   if (result.ruling && result.ruling.w !== '') return { w: result.ruling.w, why: 'ruled' };
-  if (!result.claim || result.void || (result.dispute && Object.keys(result.dispute).length > 0)) return null;
+  if (!result.claim || result.void || isDisputed(result)) return null;
   return { w: result.claim.w, why: result.claim.why };
 }
 
@@ -2007,23 +2015,36 @@ export type Outcome =
   | { kind: 'final'; w: Uid; why: ClaimWhy }
   | { kind: 'nocontest'; why: VoidWhy | 'dispute' };
 
+/** A player has disputed the match: nothing in it counts unless an admin rules so. */
+export function isDisputed(result: Pick<MatchResult, 'dispute'> | null | undefined): boolean {
+  return !!result?.dispute;
+}
+
+/** Its players have nothing left to do about the ratings: applied, void or disputed. From then on rk/pend lets them go. */
+export function isSettled(result: MatchResult | null | undefined): boolean {
+  return !!result?.applied || !!result?.void || isDisputed(result);
+}
+
+/** The server time from which a claim is final without anybody's ok. Until then it can be disputed. */
+export function finalAt(claim: Pick<ResultClaim, 'at'>, limits: Pick<Limits, 'disputeWindowMs'> = LIMITS): number {
+  return claim.at + limits.disputeWindowMs;
+}
+
 /**
  * Decides the outcome from the result node (FINAL v2). A claim is final when no
  * dispute exists and one of: its reason is final at once (a forfeit, or a
- * concede); the claimer's opponent wrote ok; or disputeWindowMs has passed since
- * the claim. Each of these is write-once or grows with time, and a dispute may
- * only come before them, so a result that is final stays final. Presence, which
- * the loser controls, doesn't count; its parameter is there for the callers.
+ * concede); the claimer's opponent wrote ok; or finalAt() has come. Each of
+ * these is write-once or grows with time, and a dispute may only come before
+ * them, so a result that is final stays final.
  */
 export function matchOutcome(
   meta: Pick<MatchMeta, 'a' | 'b'>,
   result: MatchResult | null | undefined,
-  _presence: Record<Uid, MatchPresenceValue> | null | undefined,
   now: number,
   limits: Pick<Limits, 'disputeWindowMs'> = LIMITS,
 ): Outcome {
   if (!result) return { kind: 'open' };
-  if (result.dispute && Object.keys(result.dispute).length > 0) return { kind: 'nocontest', why: 'dispute' };
+  if (isDisputed(result)) return { kind: 'nocontest', why: 'dispute' };
   if (result.void) return { kind: 'nocontest', why: result.void.why };
   const claim = result.claim;
   if (!claim) return { kind: 'open' };
@@ -2031,6 +2052,6 @@ export function matchOutcome(
   if ((FINAL_AT_ONCE_WHYS as readonly ClaimWhy[]).includes(claim.why)) return { kind: 'final', ...decided };
   const other = otherPlayer(meta, claim.by);
   if (other !== '' && result.ok?.[other] !== undefined) return { kind: 'final', ...decided };
-  if (typeof claim.at === 'number' && now - claim.at >= limits.disputeWindowMs) return { kind: 'final', ...decided };
+  if (now >= finalAt(claim, limits)) return { kind: 'final', ...decided };
   return { kind: 'claimed', ...decided };
 }

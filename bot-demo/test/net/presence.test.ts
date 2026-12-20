@@ -407,8 +407,9 @@ describe('subscribeOnline', () => {
     expect(seen[0].users).toEqual([
       { uid: 'a', name: 'Guest-1111', st: 'lobby', picture: 'd2', at: 5 },
       { uid: 'b', name: 'Guest', st: null, picture: null, at: null },
-      { uid: 'e', name: 'Guest-9999', st: 'willow', picture: null, at: null },
-      { uid: 'f', name: 'x'.repeat(24), st: null, picture: null, at: null },
+      // Names that no player can have.
+      { uid: 'e', name: 'Guest', st: 'willow', picture: null, at: null },
+      { uid: 'f', name: 'Guest', st: null, picture: null, at: null },
     ]);
   });
 

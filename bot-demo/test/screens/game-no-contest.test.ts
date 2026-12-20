@@ -179,8 +179,7 @@ describe('a no contest after the ending move overrides the winner the state show
       const at = Date.now();
       // 'game', because a concede is final at once (FINAL v2) and can't be disputed.
       const claim: ResultClaim = { w: A, why: 'game', by: B, at, seq: 1, h: 'h1' };
-      const presence = { [A]: { on: true, at: at - 10_000 }, [B]: { on: true, at: at - 10_000 } };
-      session.outcome = matchOutcome(META, { claim }, presence, at, TEST_LIMITS);
+      session.outcome = matchOutcome(META, { claim }, at, TEST_LIMITS);
       expect(session.outcome.kind).toBe('claimed');
       session.move(end, events, B, { t: 'concede' });
       await settle();
@@ -188,7 +187,7 @@ describe('a no contest after the ending move overrides the winner the state show
 
       // A dispute before the claim is final (the rules let either player write one until then): no contest.
       const later = Date.now();
-      session.outcome = matchOutcome(META, { claim, dispute: { [B]: { seq: 1, why: 'claim', at: later } } }, presence, later, TEST_LIMITS);
+      session.outcome = matchOutcome(META, { claim, dispute: { [B]: { seq: 1, why: 'claim', at: later } } }, later, TEST_LIMITS);
       expect(session.outcome).toEqual({ kind: 'nocontest', why: 'dispute' });
       session.change();
       await settle();

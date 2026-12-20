@@ -5,9 +5,10 @@
 // afk-hold.test.ts and attach-order.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GameState } from '../../../src/types';
+import type { GameAction } from '../../../src/game/actions/types';
 import { getPlayerState } from '../../../src/game/engine';
 import { TEST_LIMITS as L } from '../../../src/net/contract';
-import { DEADLINE_MARGIN_MS, DEADLINE_MAX_TRIES, DEADLINE_RETRY_MS } from '../../../src/match/online/session';
+import { DEADLINE_MARGIN_MS, DEADLINE_MAX_TRIES, DEADLINE_RETRY_MS } from '../../../src/match/online/times';
 import {
   NO_TURN_DEADLINE, planTurnDeadline, watchTurnDeadlines, type TurnDeadlineInput,
   type TurnDeadlineOptions, type TurnDeadlineView,
@@ -17,11 +18,12 @@ import {
   FAIL, FakeSession, FakeVisibility, OK, T0, fakeClockChanges, headOf, play, quietLog, startState,
 } from './fixtures';
 
-const { s0, first, second } = startState();
+const { s0, first, second } = startState(T0);
 /** Three moves of the first player's that keep the turn: cards of the hand for a new one, then play2, then the end step. */
-const s1 = play(s0, first, { t: 'discardThree', cardIds: threeOf(s0) }, T0);
-const s2 = play(s1, first, { t: 'advancePhase' }, T0);
-const s3 = play(s2, first, { t: 'advancePhase' }, T0);
+const MOVES: readonly GameAction[] = [{ t: 'discardThree', cardIds: threeOf(s0) }, { t: 'advancePhase' }, { t: 'advancePhase' }];
+/** The state after the first `n` of them, the last one made at `at`. */
+const after = (n: number, at = T0): GameState => MOVES.slice(0, n).reduce((s, move) => play(s, first, move, at), s0);
+const s2 = after(2);
 /**
  * The first player's own claimed timeouts from S0, in play1 and play2: one strike each.
  * At t2 (the end step) the next own claim is the third strike, which ends the match by AFK.
@@ -37,6 +39,9 @@ function threeOf(s: GameState): [string, string, string] {
 
 const RETRY = DEADLINE_RETRY_MS + DEADLINE_MARGIN_MS;
 const WAITING_AT = L.turnMs + DEADLINE_MARGIN_MS;
+
+/** The session at seq `n` of those moves, the last one made at `at`. */
+const tipAt = (session: FakeSession, n: number, at: number) => session.tip(after(n, at), n, headOf(after(n, at), n, at, first));
 
 /** Lets settled submit replies run their callbacks. */
 const flush = () => vi.advanceTimersByTimeAsync(0);
@@ -143,7 +148,7 @@ describe('watchTurnDeadlines', () => {
     const { w } = watch(session);
     await vi.advanceTimersByTimeAsync(600);
     // The viewer made a move: a new head, a new deadline from its own at.
-    session.tip(s1, 1, headOf(s1, 1, T0 + 600, first));
+    tipAt(session, 1, T0 + 600);
     await vi.advanceTimersByTimeAsync(L.turnShownMs - 1);
     expect(session.calls).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(1);
@@ -172,7 +177,7 @@ describe('watchTurnDeadlines', () => {
     // The claim queued behind the viewer's own move, which landed first as seq 3
     // with the same player still pending (play2 -> the end step) ...
     const landed = T0 + L.turnShownMs;
-    session.tip(s3, 3, headOf(s3, 3, landed, first));
+    tipAt(session, 3, landed);
     // ... so the session's guard refuses the claim without writing.
     session.calls[0].reply.resolve(FAIL('stale'));
     await flush();
@@ -215,7 +220,7 @@ describe('watchTurnDeadlines', () => {
     await flush();
     // The opponent moved after all (the refusal was the head moving).
     const moved = T0 + WAITING_AT + 10;
-    session.tip(s1, 1, headOf(s1, 1, moved, first));
+    tipAt(session, 1, moved);
     await vi.advanceTimersByTimeAsync(RETRY + 100);
     expect(session.calls).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(moved + WAITING_AT - Date.now());
@@ -226,7 +231,7 @@ describe('watchTurnDeadlines', () => {
   it('does not retry what cannot change: stale, illegal, not-playing', async () => {
     for (const code of ['stale', 'illegal', 'not-playing'] as const) {
       const session = new FakeSession(first);
-      session.tip(s2, 2, headOf(s2, 2, Date.now()));
+      tipAt(session, 2, Date.now());
       const { w } = watch(session);
       await vi.advanceTimersByTimeAsync(L.turnShownMs);
       expect(session.calls).toHaveLength(1);
@@ -274,31 +279,20 @@ describe('watchTurnDeadlines', () => {
     expect(clock.count()).toBe(0);
     session.calls[0].reply.resolve(FAIL('refused'));
     await flush();
-    session.tip(s1, 1, headOf(s1, 1, Date.now(), first));
+    tipAt(session, 1, Date.now());
     await vi.advanceTimersByTimeAsync(30_000);
     expect(session.calls).toHaveLength(1);
   });
 
-  it('waits while the log is behind the head and while this client is offline', async () => {
+  it('waits while this client is offline, and claims what is overdue when it is back', async () => {
     const session = new FakeSession(first);
-    session.tip(s0, 0, headOf(s0, 0, T0));
+    tipAt(session, 1, T0);
     const { w } = watch(session);
-    // A head ahead of the applied state (the log is still arriving).
-    session.setHead(headOf(s1, 1, T0 + 100, first));
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect(session.calls).toHaveLength(0);
-    expect(w.view()).toBe(NO_TURN_DEADLINE);
-    // Caught up: armed for seq 1 from its own at; long overdue, so at once.
-    session.tip(s1, 1, headOf(s1, 1, T0 + 100, first));
-    expect(session.calls.map((c) => c.opts?.ifSeq)).toEqual([1]);
-    session.calls[0].reply.resolve(OK(2, s2));
-    await flush();
-    session.tip(s2, 2, headOf(s2, 2, Date.now(), first));
     session.setConnected(false);
     await vi.advanceTimersByTimeAsync(L.turnShownMs + 1000);
-    expect(session.calls).toHaveLength(1);
+    expect(session.calls).toHaveLength(0);
     session.setConnected(true);
-    expect(session.calls.map((c) => c.opts?.ifSeq)).toEqual([1, 2]);
+    expect(session.calls.map((c) => c.opts?.ifSeq)).toEqual([1]);
     w.dispose();
   });
 
@@ -318,11 +312,11 @@ describe('watchTurnDeadlines', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(session.calls).toHaveLength(1);
     expect(session.calls[0].at).toBe(T0 + L.turnShownMs);
-    session.calls[0].reply.resolve(OK(3, s3));
+    session.calls[0].reply.resolve(OK(3, after(3)));
     await flush();
 
     // A throttled background tab: the timer has not fired, the deadline is past.
-    session.tip(s3, 3, headOf(s3, 3, session.serverNow(), first));
+    tipAt(session, 3, session.serverNow());
     session.offset += L.turnShownMs + 500;
     expect(session.calls).toHaveLength(1);
     vis.fire();

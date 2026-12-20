@@ -85,6 +85,11 @@ export function append(parent: Node, children: readonly Child[]): void {
   }
 }
 
+/** Sets a text only when it changes, so that a screen reader does not hear the same words every second. */
+export function say(node: HTMLElement, text: string): void {
+  if (node.textContent !== text) node.textContent = text;
+}
+
 /** Sets one attribute, refusing names and values that could run script. */
 export function setAttr(node: Element, name: string, value: AttrValue): void {
   if (!ATTR_NAME.test(name)) throw new Error(`el: bad attribute name ${JSON.stringify(name.slice(0, 40))}`);

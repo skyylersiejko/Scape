@@ -9,10 +9,10 @@
 import '../styles/friends.css';
 import type { Uid } from '../game/actions/types';
 import type { Route, ShellContext } from '../main';
-import type { KeyValueStore } from '../match/online/storage';
 import { DmHeads } from '../net/dm';
 import { FriendStatuses, friendsOf, statusText, type Friend, type FriendStatus, type PageFriends } from '../net/friends';
 import type { Rings } from '../net/social-contract';
+import type { KeyValueStore } from '../net/store';
 import type { LobbyPanel, LobbyPanelContext } from '../screens/lobby/panels';
 import type { MountedItem } from '../screens/match/chrome';
 import { setText } from './chat-parts';

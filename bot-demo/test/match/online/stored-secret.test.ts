@@ -8,11 +8,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FirebaseClient } from '../../../src/net/firebase';
 import { PROTOCOL_VERSION, SECRET_STORAGE_PREFIX, TEST_LIMITS, commitPath } from '../../../src/net/contract';
+import { memoryStore, type KeyValueStore } from '../../../src/net/store';
 import { commitFor } from '../../../src/match/online/handshake';
 import { OnlineMatchSession } from '../../../src/match/online/session';
-import {
-  SECRET_AT_STORAGE_PREFIX, forgetSecret, loadSecret, memoryStore, saveSecret, type KeyValueStore,
-} from '../../../src/match/online/storage';
+import { SECRET_AT_STORAGE_PREFIX, forgetSecret, loadSecret, saveSecret } from '../../../src/match/online/storage';
 import { A, B, MID } from './fixtures';
 
 /** What the earlier match under MID revealed, for everyone to see. */

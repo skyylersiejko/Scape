@@ -9,12 +9,12 @@
 import '../styles/friends.css';
 import type { Uid } from '../game/actions/types';
 import type { AppScreen, ShellContext } from '../main';
-import type { KeyValueStore } from '../match/online/storage';
 import { accountOf } from '../net/account';
 import { DmHeads } from '../net/dm';
 import { FriendStatuses, friendsOf, statusText, type Friend, type FriendRequest, type PageFriends } from '../net/friends';
 import { timeText } from '../net/rate';
 import { requestPath, type Rings } from '../net/social-contract';
+import type { KeyValueStore } from '../net/store';
 import { setText } from '../ui/chat-parts';
 import { mountDmThread, type MountedThread } from '../ui/DmThread';
 import { el } from '../ui/dom';

@@ -48,8 +48,8 @@ vi.mock('../../src/net/account', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/net/account')>()),
   accountOf: () => ({ state: { step: 'loading' }, subscribe: () => () => {} }),
 }));
-vi.mock('../../src/match/online/ranked', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../src/match/online/ranked')>()),
+vi.mock('../../src/match/online/resolver', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/match/online/resolver')>()),
   resolvePending: () => ({ state: { kind: 'idle' }, subscribe: () => () => {}, stop: () => {} }),
 }));
 vi.mock('../../src/net/auth', () => ({ ensureGuest: async () => ({ uid: 'u1', name: 'Guest-1111' }) }));

@@ -12,6 +12,7 @@
 
 import { USERNAME_RE, isGuestName, isPicture, profilePath } from './contract';
 import type { FirebaseClient } from './firebase';
+import { browserStore, type KeyValueStore } from './store';
 
 export interface OnlineIdentity {
   readonly uid: string;
@@ -21,7 +22,7 @@ export interface OnlineIdentity {
 }
 
 /** The storage calls the guest's name and picture need; localStorage in the browser. */
-export type NameStore = Pick<Storage, 'getItem' | 'setItem'>;
+export type NameStore = Pick<KeyValueStore, 'getItem' | 'setItem'>;
 
 export const GUEST_NAME_STORAGE_KEY = 'scape_guest_name_v1';
 export const GUEST_PICTURE_STORAGE_KEY = 'scape_guest_picture_v1';
@@ -45,7 +46,7 @@ let pagePicture: string | null = null;
  * (generated once), which is stored for next time. Storage errors are ignored, so
  * the name stays stable for the page even without storage.
  */
-export function getGuestName(store: NameStore | null = defaultStore()): string {
+export function getGuestName(store: NameStore | null = browserStore()): string {
   const stored = read(store, GUEST_NAME_STORAGE_KEY, isGuestName);
   if (stored) {
     pageName = stored;
@@ -58,12 +59,12 @@ export function getGuestName(store: NameStore | null = defaultStore()): string {
 }
 
 /** The picture that this browser's guest chose, or null. */
-export function getGuestPicture(store: NameStore | null = defaultStore()): string | null {
+export function getGuestPicture(store: NameStore | null = browserStore()): string | null {
   return read(store, GUEST_PICTURE_STORAGE_KEY, isPicture) ?? pagePicture;
 }
 
 /** Keeps the guest's picture, for this page and the next ones. Null: there is none, or it is an account's from now on. */
-export function keepGuestPicture(picture: string | null, store: NameStore | null = defaultStore()): void {
+export function keepGuestPicture(picture: string | null, store: NameStore | null = browserStore()): void {
   pagePicture = picture;
   write(store, GUEST_PICTURE_STORAGE_KEY, picture ?? '');
 }
@@ -75,7 +76,7 @@ export function keepGuestPicture(picture: string | null, store: NameStore | null
  * username, so the guests after it must not show under it. A draw that gives the old name back is
  * drawn again (at most 100 times, so a source that always gives the same number can't hang the page).
  */
-export function renewGuestName(store: NameStore | null = defaultStore(), random: () => number = secureRandom): string {
+export function renewGuestName(store: NameStore | null = browserStore(), random: () => number = secureRandom): string {
   const old = read(store, GUEST_NAME_STORAGE_KEY, isGuestName) ?? pageName;
   let name = generateGuestName(random);
   for (let draws = 1; name === old && draws < 100; draws += 1) name = generateGuestName(random);
@@ -144,7 +145,7 @@ async function signInGuest(client: FirebaseClient, options: EnsureGuestOptions):
   const { uid } = user;
   // Before anything uses the database: see followSignIn.
   followSignIn(client, uid, options.page === undefined ? browserPage() : options.page);
-  const store = options.store === undefined ? defaultStore() : options.store;
+  const store = options.store === undefined ? browserStore() : options.store;
   const guest = { name: getGuestName(store), picture: getGuestPicture(store) };
   const own = user.isAnonymous === false ? await readOwnProfile(client, uid) : null;
   return { uid, ...(own ?? guest) };
@@ -288,13 +289,6 @@ function browserPage(): PlayerPage | null {
   };
 }
 
-function defaultStore(): NameStore | null {
-  try {
-    return typeof localStorage === 'undefined' ? null : localStorage;
-  } catch {
-    return null;
-  }
-}
 
 function secureRandom(): number {
   const c = globalThis.crypto;

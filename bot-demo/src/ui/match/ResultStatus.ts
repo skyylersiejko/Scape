@@ -29,9 +29,9 @@ import { cupOf } from '../../net/cup';
 import { leftOf, shopRowsOf } from '../../net/shop';
 import type { MatchChromeContext, MatchChromeItem, MountedItem } from '../../screens/match/chrome';
 import '../../styles/match-status.css';
-import { el } from '../dom';
+import { clockText } from '../clockText';
+import { el, say } from '../dom';
 import { wonHow } from '../won';
-import { clockText, say } from './ConnectionBanner';
 
 export const resultStatus: MatchChromeItem = { id: 'result-status', slot: 'result', order: 20, mount: mountResultStatus };
 
@@ -147,7 +147,7 @@ export function mountResultStatus({ session, client, viewerUid }: Pick<MatchChro
 
   function untilFinal(): number {
     const now = session.serverNow();
-    return (nextFinalityAt(session.meta()!, session.result(), session.presence(), now, session.limits) ?? now) - now;
+    return (nextFinalityAt(session.meta()!, session.result(), now, session.limits) ?? now) - now;
   }
 
   function ratingOf(rr: RankedResult, counted: Gains | null): string {

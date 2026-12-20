@@ -16,7 +16,7 @@ import { watchActiveMatch } from '../../match/online/rejoin';
 import { watchMissing, type Missing } from '../../net/account';
 import { configOf } from '../../net/config';
 import { ratingPath, type RatingRow } from '../../net/contract';
-import type { RankedTerms } from '../../net/matchmaking';
+import type { RankedTerms } from '../../net/elo';
 import { el } from '../../ui/dom';
 import { titleOf } from '../../ui/titles';
 import { playCard } from './boxes';

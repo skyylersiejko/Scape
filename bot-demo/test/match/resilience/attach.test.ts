@@ -1,7 +1,7 @@
 // attachResilience(): both watchers in one call, one read model, one disposer.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TEST_LIMITS as L } from '../../../src/net/contract';
-import { DEADLINE_MARGIN_MS } from '../../../src/match/online/session';
+import { DEADLINE_MARGIN_MS } from '../../../src/match/online/times';
 import type { OnlineMatchSession } from '../../../src/match/online/session';
 import type { OnlineMatchControllerOptions } from '../../../src/match/online/OnlineMatchController';
 import {

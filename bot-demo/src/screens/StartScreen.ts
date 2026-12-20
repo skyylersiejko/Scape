@@ -4,15 +4,15 @@
 // result of (#match-waiting). The page and the desktop app open here after a restart, while that
 // match goes on.
 
-import { browserStore, type KeyValueStore } from '../match/online/storage';
 import { LIMITS, SECRET_STORAGE_PREFIX, isMatchId, type MatchId } from '../net/contract';
 import { onlineAvailable } from '../net/firebase';
 import { onlineLimits } from '../net/limits';
 import { pushIdTime } from '../net/pushId';
+import { browserStore, type KeyValueStore } from '../net/store';
 import '../styles/match-status.css';
+import { clockText } from '../ui/clockText';
 import { el } from '../ui/dom';
 import { landscape } from '../ui/landscape';
-import { clockText } from '../ui/match/ConnectionBanner';
 
 const LOGO_URL = `${import.meta.env.BASE_URL}cards/Scape_logo.png`;
 

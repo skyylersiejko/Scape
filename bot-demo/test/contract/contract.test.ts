@@ -28,11 +28,14 @@ import {
   claimWhyFor,
   commitPath,
   disputePath,
+  headAfter,
   headPath,
   isDigest,
+  isDisputed,
   isGuestName,
   isHex64,
   isMatchId,
+  isSettled,
   isUid,
   matchOutcome,
   matchPath,
@@ -58,7 +61,6 @@ import {
   type ClaimWhy,
   type Limits,
   type MatchHead,
-  type MatchPresenceValue,
   type MatchResult,
   type MoveWrite,
 } from '../../src/net/contract';
@@ -364,6 +366,16 @@ describe('update builders', () => {
     });
   });
 
+  it('headAfter: what the writer stores with the server\'s stamp is what a reader works out with the entry\'s own time', () => {
+    const before = { meta: { a: 'p1', b: 'p2' }, head: { seq: 4, toAct: 'p1', na: 2, nb: 2, ws: 1_000 } };
+    const move = { seq: 5, by: 'p1', toAct: 'p2', h: 'd1' } as const;
+    const counted = { seq: 5, by: 'p1', toAct: 'p2', h: 'd1', na: 3, nb: 2 };
+    expect(headAfter(before, move, TS)).toEqual({ ...counted, at: TS, ws: TS });
+    expect(headAfter(before, move, 2_000)).toEqual({ ...counted, at: 2_000, ws: 2_000 });
+    // The turn stays: its window goes on from the stored time.
+    expect(headAfter(before, { ...move, toAct: 'p1' }, 2_000)).toEqual({ ...counted, toAct: 'p1', at: 2_000, ws: 1_000 });
+  });
+
   it('moveUpdate writes the action and head together, with one stamp', () => {
     const before = { meta: { a: 'p1', b: 'p2' }, head: { seq: 4, toAct: 'p1', na: 2, nb: 2, ws: 1_000 } };
     const move = { mid: MID, seq: 5, a: '{"t":"passPriority"}', h: 'd1', toAct: 'p2' } as const;
@@ -439,44 +451,35 @@ describe('matchOutcome mirrors FINAL v2', () => {
   const claimOf = (why: ClaimWhy) => ({ w: 'p1', why, by: 'p1', at: t, seq: 40, h: 'd' });
   const claim = claimOf('game');
   const W = LIMITS.disputeWindowMs;
-  const on = (at: number): Record<string, MatchPresenceValue> => ({ p2: { on: true, at } });
-  const off = (at: number): Record<string, MatchPresenceValue> => ({ p2: { on: false, at } });
 
   it('open, and no contest', () => {
-    expect(matchOutcome(meta, undefined, undefined, t)).toEqual({ kind: 'open' });
-    expect(matchOutcome(meta, {}, undefined, t)).toEqual({ kind: 'open' });
-    expect(matchOutcome(meta, { void: { why: 'noshow', by: 'p1', at: t } }, undefined, t)).toEqual({ kind: 'nocontest', why: 'noshow' });
+    expect(matchOutcome(meta, undefined, t)).toEqual({ kind: 'open' });
+    expect(matchOutcome(meta, {}, t)).toEqual({ kind: 'open' });
+    expect(matchOutcome(meta, { void: { why: 'noshow', by: 'p1', at: t } }, t)).toEqual({ kind: 'nocontest', why: 'noshow' });
     const disputed: MatchResult = { claim, dispute: { p2: { seq: 40, why: 'digest', at: t } } };
-    expect(matchOutcome(meta, disputed, undefined, t + 10 * W)).toEqual({ kind: 'nocontest', why: 'dispute' });
+    expect(matchOutcome(meta, disputed, t + 10 * W)).toEqual({ kind: 'nocontest', why: 'dispute' });
   });
 
   it('a forfeit or a concede is final as soon as it is written', () => {
     for (const why of ['abandon', 'noreveal', 'noancient', 'concede'] as const) {
-      expect(matchOutcome(meta, { claim: claimOf(why) }, undefined, t), why).toEqual({ kind: 'final', w: 'p1', why });
+      expect(matchOutcome(meta, { claim: claimOf(why) }, t), why).toEqual({ kind: 'final', w: 'p1', why });
     }
     for (const why of ['game', 'afk'] as const) {
-      expect(matchOutcome(meta, { claim: claimOf(why) }, undefined, t), why).toEqual({ kind: 'claimed', w: 'p1', why });
+      expect(matchOutcome(meta, { claim: claimOf(why) }, t), why).toEqual({ kind: 'claimed', w: 'p1', why });
     }
   });
 
   it('the ok of the claimer\'s opponent makes it final, the claimer\'s own does not', () => {
-    expect(matchOutcome(meta, { claim, ok: { p2: t + 5 } }, undefined, t + 6)).toEqual({ kind: 'final', w: 'p1', why: 'game' });
-    expect(matchOutcome(meta, { claim, ok: { p1: t + 5 } }, undefined, t + 6).kind).toBe('claimed');
+    expect(matchOutcome(meta, { claim, ok: { p2: t + 5 } }, t + 6)).toEqual({ kind: 'final', w: 'p1', why: 'game' });
+    expect(matchOutcome(meta, { claim, ok: { p1: t + 5 } }, t + 6).kind).toBe('claimed');
   });
 
   it('otherwise it is final exactly disputeWindowMs after the claim', () => {
-    expect(matchOutcome(meta, { claim }, undefined, t + W - 1).kind).toBe('claimed');
-    expect(matchOutcome(meta, { claim }, undefined, t + W).kind).toBe('final');
+    expect(matchOutcome(meta, { claim }, t + W - 1).kind).toBe('claimed');
+    expect(matchOutcome(meta, { claim }, t + W).kind).toBe('final');
     // Injected limits: the same claim under the test rules.
-    expect(matchOutcome(meta, { claim }, undefined, t + TEST_LIMITS.disputeWindowMs - 1, TEST_LIMITS).kind).toBe('claimed');
-    expect(matchOutcome(meta, { claim }, undefined, t + TEST_LIMITS.disputeWindowMs, TEST_LIMITS).kind).toBe('final');
-  });
-
-  it('ignores presence: the loser can neither hold a result open nor is it final early because they left', () => {
-    for (const presence of [undefined, null, {}, on(0), on(t), on(t + W - 1), off(0), off(t)]) {
-      expect(matchOutcome(meta, { claim }, presence, t + W - 1).kind, JSON.stringify(presence)).toBe('claimed');
-      expect(matchOutcome(meta, { claim }, presence, t + W).kind, JSON.stringify(presence)).toBe('final');
-    }
+    expect(matchOutcome(meta, { claim }, t + TEST_LIMITS.disputeWindowMs - 1, TEST_LIMITS).kind).toBe('claimed');
+    expect(matchOutcome(meta, { claim }, t + TEST_LIMITS.disputeWindowMs, TEST_LIMITS).kind).toBe('final');
   });
 
   it('never goes back: once final, final at every later time', () => {
@@ -484,12 +487,22 @@ describe('matchOutcome mirrors FINAL v2', () => {
     for (const result of results) {
       let final = false;
       for (let now = t; now <= t + 3 * W; now += W / 8) {
-        const kind = matchOutcome(meta, result, now % 2 ? on(now) : off(now), now).kind;
+        const kind = matchOutcome(meta, result, now).kind;
         if (final) expect(kind, String(now - t)).toBe('final');
         final ||= kind === 'final';
       }
       expect(final).toBe(true);
     }
+  });
+
+  it('isSettled: applied, void or disputed lets the players go; a claim alone, even a final one, does not', () => {
+    const dispute = { p2: { seq: 40, why: 'digest' as const, at: t } };
+    const open: Array<MatchResult | null | undefined> = [undefined, null, {}, { claim }, { claim, ok: { p2: t } }];
+    expect(open.map(isSettled)).toEqual([false, false, false, false, false]);
+    expect(isSettled({ claim, applied: { w: 'p1', da: 13, db: -13, at: t + 1 } as MatchResult['applied'] })).toBe(true);
+    expect(isSettled({ void: { why: 'maxseq', by: 'p1', at: t } })).toBe(true);
+    const disputed: MatchResult = { claim, dispute };
+    expect([isDisputed(disputed), isSettled(disputed), isDisputed({ claim } as MatchResult)]).toEqual([true, true, false]);
   });
 });
 

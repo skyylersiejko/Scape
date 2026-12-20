@@ -20,7 +20,7 @@ import type { Uid } from '../../../src/game/actions/types';
 import { beginPriorityWindow } from '../../../src/game/engine';
 import { computeDeadline, getPending, opponentOf } from '../../../src/game/pending';
 import { LIMITS, matchOutcome, type MatchHead } from '../../../src/net/contract';
-import { DEADLINE_MARGIN_MS } from '../../../src/match/online/session';
+import { DEADLINE_MARGIN_MS } from '../../../src/match/online/times';
 import { buildStartState } from '../../../src/match/online/replay';
 import { planAbandon } from '../../../src/match/online/abandon';
 import { planTurnDeadline, type TurnDeadlineInput } from '../../../src/match/online/deadlines';
@@ -234,8 +234,7 @@ describe("the striker's own finalBlow claim while the opponent is away (producti
       expect(last.at - banner.claimAt!).toBeGreaterThanOrEqual(0);
       expect(last.at - banner.claimAt!).toBeLessThanOrEqual(LATENCY);
       expect(session.calls.map((c) => [c.action.t, c.opts?.ifSeq])).toEqual([['claimAbandon', SEQ]]);
-      const presence = { [other]: { on: false, at: P }, [striker]: { on: true, at: T0 } };
-      expect(matchOutcome({ a: A, b: B }, session.result(), presence, last.at, LIMITS))
+      expect(matchOutcome({ a: A, b: B }, session.result(), last.at, LIMITS))
         .toEqual({ kind: 'final', w: striker, why: 'abandon' });
       r.dispose();
     });

@@ -10,11 +10,10 @@ import { getPending } from '../../../src/game/pending';
 import { getPlayerState } from '../../../src/game/engine';
 import { applyAction } from '../../../src/game/reducer';
 import { encodeAction, parseAction } from '../../../src/game/actions/parse';
-import { LIMITS, actionKey, type ActionEntry, type MatchHead } from '../../../src/net/contract';
+import { LIMITS, actionKey, headAfter, type ActionEntry, type MatchHead } from '../../../src/net/contract';
 import { buildStartState } from '../../../src/match/online/replay';
 import { prepareMove, stateDigest, toActOf } from '../../../src/match/online/moves';
 import { actionOf, seatOf } from '../../lib/log';
-import { countedOn } from './fixtures';
 
 export const A = 'uidAAAAAAAAAAAAAAAAAAAAAAAA1';
 export const B = 'uidBBBBBBBBBBBBBBBBBBBBBBBB2';
@@ -108,7 +107,7 @@ export class Match {
     if (!rulesAllowMove(this.head, by, actionOf(move).t, at, toAct, this.away)) return 'rules: permission denied';
     this.seq += 1;
     this.log[actionKey(this.seq)] = { by: seatOf(A, by), ...move };
-    this.head = { seq: this.seq, by, at, toAct, h, ...countedOn(this.head, by, toAct, at, A) };
+    this.head = headAfter({ meta: { a: A, b: B }, head: this.head }, { seq: this.seq, by, toAct, h }, at);
     this.heads.push(this.head);
     this.now = at;
     this.state = next;

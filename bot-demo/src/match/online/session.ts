@@ -14,7 +14,8 @@
 //  - moves: submit(action) checks locally, then writes the action and head (and
 //    the claim, when the move ends the game) in ONE update. Every entry, the
 //    viewer's own included, is applied from the log with its server `at`, in
-//    seq order, and its digest is checked (§6.6). A mismatch is a dispute;
+//    seq order, and its digest is checked (§6.6). A mismatch is a dispute. The
+//    head isn't listened to: it follows from each entry (headAfter());
 //  - result: the claimer's opponent checks the claim and writes ok; FINAL is
 //    tracked with matchOutcome(); then active/{me} is cleared, lobby presence
 //    goes back to 'lobby' and the hold is released (§6.7).
@@ -26,47 +27,48 @@
 // no own handshake write is in flight. So every client replays the same `at`.
 //
 // Firebase is reached only through client.sdk (no static firebase imports).
-import type { DataSnapshot, DatabaseReference } from 'firebase/database';
+import type { DataSnapshot } from 'firebase/database';
 import type { GameState } from '../../types';
 import type { ActionType, AncientId, GameAction, Uid } from '../../game/actions/types';
 import type { GameEvent } from '../../game/events';
 import { applyAction } from '../../game/reducer';
+import { errorText, isPermissionDenied } from '../../net/answers';
 import { retainOnline, type FirebaseClient } from '../../net/firebase';
+import { fromServer, headOf, metaOf } from '../../net/matchRows';
+import { isObject } from '../../net/rows';
 import { serverNow as pageServerNow } from '../../net/serverTime';
-import type { PresenceStatus } from '../../net/presence';
+import { readName, type PresenceStatus } from '../../net/presence';
 import {
-  ANCIENT_IDS, BUDGET_FREE_ACTIONS, FORFEIT_WHYS, LIMITS, actionKey, actionsPath, activePath, claimPath, headPath,
-  isRankedMeta, isSkin, isUid, matchPath, matchPresencePath, moveUpdate, okPath, otherPlayer, parseActionKey, pickUpdate,
-  presencePath, resultPath, setupPath, startUpdate, voidPath,
-  type ClaimWhy, type Limits, type MatchHead, type MatchId, type MatchMeta, type MatchPresenceValue,
+  ANCIENT_IDS, BUDGET_FREE_ACTIONS, LIMITS, actionKey, actionsPath, activePath, claimPath, finalAt,
+  headAfter, headPath, isDisputed, isRankedMeta, isSettled, isSkin, matchPath, moveUpdate, okPath, otherPlayer, parseActionKey,
+  pickUpdate, presencePath, resultPath, setupPath, startUpdate, voidPath,
+  type Limits, type MatchHead, type MatchId, type MatchMeta, type MatchPresenceValue,
   type MatchResult, type MatchSetup, type Outcome, type ResultVoid, type SetupPick, type Stamped,
 } from '../../net/contract';
+import { browserStore, memoryStore, type KeyValueStore } from '../../net/store';
 import {
   commitFor, cryptoRandomBytes, deriveSeed, newSecret, nextSetupDeadline, revealMatchesCommit,
   type RandomBytes, type SetupDeadline,
 } from './handshake';
+import { OwnMatchPresence } from './matchPresence';
 import { ANY_TIME_ACTIONS, prepareMove, toActOf } from './moves';
+import { sessionClosed, sessionOpened } from './openSessions';
 import { applyEntry, buildGenesis, buildStartState, checkClaim, checkStartMarker, checkTip, type StartState } from './replay';
 import {
   NOT_FINAL_AGAIN_MS, applyRanked, clearPending, confirmRanked, disputeMatch, onRankedActivity, rankedActivity,
   type ApplyAnswer, type RankedOptions,
 } from './ranked';
-import { buildDebugLog, disputeSeq, hasResult, nextFinalityAt, outcomeAt, rankedResultOf, type RankedResult } from './result';
-import { browserStore, forgetSecret, loadSecret, memoryStore, saveDebugLog, saveSecret, type KeyValueStore } from './storage';
+import { applyDueAt, buildDebugLog, disputeSeq, hasResult, nextFinalityAt, outcomeAt, rankedResultOf, type RankedResult } from './result';
+import { forgetSecret, loadSecret, saveDebugLog, saveSecret } from './storage';
+import { DEADLINE_MARGIN_MS, DEADLINE_MAX_TRIES, DEADLINE_RETRY_MS } from './times';
 import { webCryptoDigest, type DigestProvider } from './sha256';
 import type {
   AppliedMove, Finding, OpponentInfo, PickView, SecretStatus, SessionListener, SessionPhase, SessionUpdate,
   SimpleResult, SubmitFailure, SubmitOptions, SubmitResult,
 } from './types';
 
-/** How long a head ahead of the replayed log may wait for its entries before a catch-up read. */
+/** How long the last move may wait for its claim, or a claim for its move, before the match is read again. */
 export const CATCH_UP_AFTER_MS = 1500;
-/** Retry interval when the server refuses a setup deadline write (its clock decides). */
-export const DEADLINE_RETRY_MS = 500;
-/** Margin added to a server-time deadline before acting on it. */
-export const DEADLINE_MARGIN_MS = 150;
-/** Most refused attempts at one setup deadline before giving up. */
-export const DEADLINE_MAX_TRIES = 40;
 /**
  * When neither pick carried the start marker (simultaneous picks), the later
  * picker writes it; the earlier picker only this long after the later pick,
@@ -75,11 +77,6 @@ export const DEADLINE_MAX_TRIES = 40;
 export const START_FALLBACK_MS = 1500;
 /** The longest opponentNameRead() (and so whenReady()) waits for the opponent's guest name. */
 export const OPPONENT_NAME_WAIT_MS = 2000;
-/**
- * The longest dispose() waits for the server to take the match presence off.
- * The write goes on after that: the SDK re-sends it after a reconnect.
- */
-export const LEAVE_WAIT_MS = 2000;
 
 export interface OnlineMatchSessionOptions {
   readonly client: FirebaseClient;
@@ -144,75 +141,13 @@ export function isBudgetFree(t: ActionType): boolean {
   return (BUDGET_FREE_ACTIONS as readonly ActionType[]).includes(t);
 }
 
-// ── The page's sessions, by client and match ──────────────────────────────────
-
-const openSessions = new WeakMap<FirebaseClient, Map<MatchId, Set<OnlineMatchSession>>>();
-const sessionWatchers = new WeakMap<FirebaseClient, Set<(mid: MatchId) => void>>();
-
-/** True while a started session for this match is open on this client (a screen's, or a headless one). */
-export function isMatchOpen(client: FirebaseClient, mid: MatchId): boolean {
-  return (openSessions.get(client)?.get(mid)?.size ?? 0) > 0;
-}
-
-/** The session a match screen of this page has open on the match (not a headless check), or null. */
-export function screenSessionOf(client: FirebaseClient, mid: MatchId): OnlineMatchSession | null {
-  for (const s of openSessions.get(client)?.get(mid) ?? []) if (!s.headless) return s;
-  return null;
-}
-
-/** Calls `listener` with the match whenever a session of the client opens or closes. */
-export function onMatchSessions(client: FirebaseClient, listener: (mid: MatchId) => void): () => void {
-  let all = sessionWatchers.get(client);
-  if (!all) sessionWatchers.set(client, (all = new Set()));
-  const entry = (mid: MatchId) => listener(mid);
-  all.add(entry);
-  return () => void all.delete(entry);
-}
-
-function sessionsChanged(client: FirebaseClient, mid: MatchId): void {
-  for (const listener of [...(sessionWatchers.get(client) ?? [])]) {
-    try {
-      listener(mid);
-    } catch (e) {
-      console.warn('[scape] a session listener threw:', errorText(e));
-    }
-  }
-}
-
 interface Waiter {
   readonly seq: number;
   readonly resolve: (r: SubmitResult) => void;
 }
 
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-
 /** A rule-checked deadline write: a setup forfeit or void, or the stale or maxseq void. */
 type Deadline = SetupDeadline | { readonly kind: 'void'; readonly why: 'stale' | 'maxseq' };
-
-function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
-
-/** True for the SDK's permission_denied write and listen errors. */
-export function isPermissionDenied(e: unknown): boolean {
-  const code = isObject(e) && 'code' in e ? String(e.code) : '';
-  return /permission[_ ]denied/i.test(code) || /permission[_ ]denied/i.test(errorText(e));
-}
-
-function readMeta(v: unknown): MatchMeta | null {
-  if (!isObject(v)) return null;
-  const { a, b, at } = v;
-  if (!isUid(a) || !isUid(b) || a === b || typeof at !== 'number') return null;
-  return v as unknown as MatchMeta;
-}
-
-function readHead(v: unknown): MatchHead | null {
-  if (!isObject(v)) return null;
-  const { seq, by, at, toAct, h, na, nb, ws } = v;
-  if (typeof by !== 'string' || typeof toAct !== 'string' || typeof h !== 'string') return null;
-  if (![seq, at, na, nb, ws].every((x) => typeof x === 'number')) return null;
-  return v as unknown as MatchHead;
-}
 
 function readRecord<T>(v: unknown): Record<string, T> {
   return isObject(v) ? (v as Record<string, T>) : {};
@@ -247,14 +182,13 @@ export class OnlineMatchSession {
   // The match as last read.
   private _meta: MatchMeta | null = null;
   private _setup: MatchSetup = {};
-  private _head: MatchHead | null = null;
   /**
-   * The head the server confirmed: _head as last read while none of this
-   * client's own heads (a move, a start marker) was in flight. The SDK shows an
-   * own head in _head at once, with times it guessed, and the next move must
-   * carry the stored ws to the millisecond (CONTRACT.md §4.7).
+   * The head: from the server until the game runs, then always the one of the state shown. Each
+   * entry carries it on, and the server's own takes its place whenever it is read (readLog()).
    */
-  private confirmedHead: MatchHead | null = null;
+  private _head: MatchHead | null = null;
+  /** Stops listening to the head; nothing once the game runs. */
+  private headOff: (() => void) | null = null;
   private _result: MatchResult | null = null;
   /**
    * The result the server confirmed: _result as last read while none of this
@@ -290,7 +224,6 @@ export class OnlineMatchSession {
   /** Server time of the last applied entry (S0's for seq 0): the next entry's turn check measures from it. */
   private lastAt = 0;
   private digests: string[] = [];
-  private resumeUpTo = 0;
   private inFlightSeq: number | null = null;
   private waiters: Waiter[] = [];
   private queue: Promise<unknown> = Promise.resolve();
@@ -303,6 +236,8 @@ export class OnlineMatchSession {
   private deadlineRetryAt = 0;
 
   // Ranked (CONTRACT.md §6.12).
+  /** This page has replayed the opponent's claim, and it is true. */
+  private agreed = false;
   private applyRunning = false;
   /** What this session's apply came to; null before it has. */
   private applyAnswer: ApplyAnswer | null = null;
@@ -315,6 +250,8 @@ export class OnlineMatchSession {
 
   // Listeners and lifecycle.
   private readonly offs: Array<() => void> = [];
+  /** Takes the log's listener off; null while there is none (followLog()). */
+  private logOff: (() => void) | null = null;
   private readonly updateListeners = new Set<SessionListener>();
   private readonly changeListeners = new Set<() => void>();
   private readonly presenceListeners = new Set<(p: MatchPresenceValue | null) => void>();
@@ -325,13 +262,14 @@ export class OnlineMatchSession {
   private _error: string | null = null;
   private release: (() => void) | null = null;
   private connected = false;
-  private announced = false;
-  private announceEpoch = 0;
+  /** This player's row at the match; null without a screen. */
+  private readonly myRow: OwnMatchPresence | null;
   private evaluating = false;
   private again = false;
   private wakeTimer: ReturnType<typeof setTimeout> | null = null;
   private wakeAt = Number.POSITIVE_INFINITY;
-  private headAheadSince: number | null = null;
+  /** Since when the last move or its claim is missing (schedule()). */
+  private missingSince: number | null = null;
 
   constructor(options: OnlineMatchSessionOptions) {
     this.client = options.client;
@@ -351,6 +289,7 @@ export class OnlineMatchSession {
     this.autoApply = options.autoApply ?? true;
     this.headless = options.headless ?? false;
     this.log = options.logger ?? console;
+    this.myRow = this.headless ? null : new OwnMatchPresence(this.client, this.mid, this.viewerUid, (what, e) => this.log.warn(`[scape] ${what}`, errorText(e)));
     // The path builders throw on a malformed mid or uid before anything is read.
     matchPath(this.mid);
     presencePath(this.viewerUid);
@@ -498,7 +437,7 @@ export class OnlineMatchSession {
     return this.applied;
   }
 
-  /** The latest head read (it may run ahead of state() while entries arrive). */
+  /** The head of state(): seq, who wrote it and when, who is to act and since when. */
   head(): MatchHead | null {
     return this._head;
   }
@@ -588,7 +527,7 @@ export class OnlineMatchSession {
    * notified first), or with the reason nothing was written or applied.
    *
    * `opts.ifSeq`: write only if, when this call reaches the front of the queue,
-   * both the applied seq and the head seq still equal `ifSeq`; otherwise resolve
+   * the applied seq still equals `ifSeq`; otherwise resolve
    * `{ok: false, code: 'stale'}` without checking or writing. Use it for moves
    * decided on a given state (a claimTimeout armed for head N must not apply to
    * the step after the player's own move N+1).
@@ -660,15 +599,15 @@ export class OnlineMatchSession {
   }
 
   /**
-   * Re-reads the log from the next unapplied seq (and the head), for when the
-   * listener seems to have fallen behind (§6.6), after a refused write and on
-   * reconnect.
+   * Reads the log from the next unapplied seq and the stored head (§6.6): after a refused
+   * write, on reconnect, and when the last move or its claim doesn't come.
    */
   catchUp(): Promise<void> {
     if (!this._meta || this.disposed) return Promise.resolve();
     if (!this.catchingUp) {
       this.catchingUp = this.readLog().finally(() => {
         this.catchingUp = null;
+        this.followLog();
       });
     }
     return this.catchingUp;
@@ -678,23 +617,23 @@ export class OnlineMatchSession {
 
   private async readLog(): Promise<void> {
     const db = this.db;
-    this.busy.add('catchUp');
     try {
       const from = Math.max(1, this.applied + 1);
       const q = db.query(db.ref(this.client.db, actionsPath(this.mid)), db.orderByKey(), db.startAt(actionKey(from)));
-      // Not the head from the listener cache: with a move in flight that is the
-      // SDK's guess, and it would replace the server's value that comes with the ack.
-      const [log, onServer] = await Promise.all([db.get(q), this.headOnServer()]);
+      const [log, onServer] = await Promise.all([db.get(q), fromServer(this.client, this.mid, 'head')]);
       if (this.disposed) return;
       log.forEach((child) => {
         this.ingestEntry(child.key, child.val());
       });
-      const h = onServer?.head;
-      if (h && (!this._head || h.seq >= this._head.seq)) this._head = h;
+      this.pump();
+      const head = headOf(onServer);
+      if (head && head.seq === this.applied && this.inFlightSeq === null) {
+        this._head = head;
+        this.tip();
+      }
     } catch (e) {
       if (!this.disposed) this.log.warn('[scape] match catch-up failed:', errorText(e));
     } finally {
-      this.busy.delete('catchUp');
       this.evaluate();
     }
   }
@@ -710,6 +649,7 @@ export class OnlineMatchSession {
     this.disposed = true;
     this.nameSettle();
     this.clearWake();
+    if (this.logOff) this.offs.push(this.logOff);
     for (const off of this.offs.splice(0)) {
       try {
         off();
@@ -725,7 +665,7 @@ export class OnlineMatchSession {
     this.changeListeners.clear();
     this.presenceListeners.clear();
     this.rankedListeners.clear();
-    this.unregister();
+    sessionClosed(this.client, this);
     // One last change past emitChange()'s disposed guard: phase reads 'ended'
     // now, and whoever waits on it (whenReady()) must hear so.
     for (const l of last) this.safeCall(l);
@@ -733,64 +673,18 @@ export class OnlineMatchSession {
     this.release = null;
     // Start the leave writes before releasing the hold: the connection stays open
     // for OFFLINE_GRACE_MS after the last hold. Whichever request a close cuts
-    // off, presence ends up off (see leavePresence()). A headless session wrote none.
-    const leaving = this.joined && this._meta && !this._error && !this.headless ? this.leavePresence() : Promise.resolve();
+    // off, presence ends up off (see OwnMatchPresence.leave()).
+    const leaving = this.joined && this._meta && !this._error ? this.myRow?.leave() : this.myRow?.stop();
     if (!wasFinished) this.setLobbyStatus('lobby');
     release?.();
     await leaving;
   }
 
-  /**
-   * Match presence off, then the armed onDisconnect cancelled. The off goes
-   * first: it is a put, which the SDK re-sends after a reconnect, and one
-   * connection's requests apply in order, so the cancel never applies without
-   * it (and if neither does, the onDisconnect writes off at the close). Nothing
-   * waits on the cancel: the SDK drops its callback when the connection closes
-   * before the answer. Waits for the off at most LEAVE_WAIT_MS.
-   */
-  private async leavePresence(): Promise<void> {
-    const warn = (e: unknown) => this.log.warn('[scape] leaving the match:', errorText(e));
-    let off: Promise<void>;
-    try {
-      const db = this.db;
-      const r = db.ref(this.client.db, matchPresencePath(this.mid, this.viewerUid));
-      off = db.set(r, { on: false, at: db.serverTimestamp() }).catch(warn);
-      db.onDisconnect(r).cancel().catch(warn);
-    } catch (e) {
-      warn(e);
-      return;
-    }
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const waited = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, LEAVE_WAIT_MS);
-    });
-    await Promise.race([off, waited]);
-    clearTimeout(timer);
-  }
-
   // ── Join ───────────────────────────────────────────────────────────────────
-
-  /** Counts this session among the page's open ones; a screen's session closes a headless one of the same match. */
-  private register(): void {
-    let all = openSessions.get(this.client);
-    if (!all) openSessions.set(this.client, (all = new Map()));
-    let mine = all.get(this.mid);
-    if (!mine) all.set(this.mid, (mine = new Set()));
-    if (!this.headless) for (const other of [...mine]) if (other.headless) void other.dispose();
-    mine.add(this);
-    sessionsChanged(this.client, this.mid);
-  }
-
-  private unregister(): void {
-    const mine = openSessions.get(this.client)?.get(this.mid);
-    if (!mine?.delete(this)) return;
-    if (mine.size === 0) openSessions.get(this.client)?.delete(this.mid);
-    sessionsChanged(this.client, this.mid);
-  }
 
   private async join(): Promise<void> {
     if (this.disposed) return;
-    this.register();
+    sessionOpened(this.client, this);
     // The page's ranked writes for this match (an apply, a dispute) settle outside the tasks.
     this.offs.push(onRankedActivity(this.client, (mid) => {
       if (mid === this.mid) this.evaluate();
@@ -809,7 +703,7 @@ export class OnlineMatchSession {
       this.fail('the match does not exist');
       return;
     }
-    const meta = readMeta(node.meta);
+    const meta = metaOf(node.meta);
     if (!meta) {
       this.fail('the match has no valid meta');
       return;
@@ -820,87 +714,98 @@ export class OnlineMatchSession {
     }
     this._meta = meta;
     this._setup = isObject(node.setup) ? (node.setup as MatchSetup) : {};
-    this._head = readHead(node.head);
+    this._head = headOf(node.head);
     this._result = isObject(node.result) ? (node.result as MatchResult) : null;
     this._presence = readRecord<MatchPresenceValue>(node.presence);
-    let maxSeq = 0;
-    for (const [key, value] of Object.entries(readRecord<unknown>(node.actions))) {
-      const n = this.ingestEntry(key, value);
-      if (n !== null) maxSeq = Math.max(maxSeq, n);
-    }
-    // Entries already in the log when the session starts are a resume: they are
-    // replayed in one go and shown as one snapshot.
-    this.resumeUpTo = maxSeq;
-    this.listen(maxSeq + 1);
+    for (const [key, value] of Object.entries(readRecord<unknown>(node.actions))) this.ingestEntry(key, value);
+    this.listen();
     this.joined = true;
-    if (this.lobby && this.lobby.getStatus?.() !== 'match' && !hasResult(this._result)) this.setLobbyStatus('match');
+    if (!hasResult(this._result)) this.setLobbyStatus('match');
     void this.readOpponentName();
     this.evaluate();
   }
 
-  private listen(fromSeq: number): void {
-    const db = this.db;
-    const base = this.client.db;
-    const onError = (what: string) => (e: Error) => {
+  /** What becomes of a listener that the server ends. */
+  private listenerFailed(what: string): (e: Error) => void {
+    return (e) => {
       if (this.disposed) return;
       this.log.warn(`[scape] match listener (${what}) failed:`, e.message);
       if (isPermissionDenied(e) && !this._error) this.fail('the match can no longer be read');
     };
+  }
+
+  private listen(): void {
+    const db = this.db;
+    const base = this.client.db;
     this.offs.push(db.onValue(db.ref(base, '.info/connected'), (snap) => this.onConnected(snap.val() === true)));
     this.offs.push(db.onValue(db.ref(base, setupPath(this.mid)), (snap) => {
       this._setup = isObject(snap.val()) ? (snap.val() as MatchSetup) : {};
       this.evaluate();
-    }, onError('setup')));
-    this.offs.push(db.onValue(db.ref(base, headPath(this.mid)), (snap) => {
-      this._head = readHead(snap.val());
-      this.evaluate();
-    }, onError('head')));
+    }, this.listenerFailed('setup')));
+    if (!this._head) {
+      this.headOff = db.onValue(db.ref(base, headPath(this.mid)), (snap) => {
+        this._head = headOf(snap.val());
+        this.evaluate();
+      }, this.listenerFailed('head'));
+      this.offs.push(this.headOff);
+    }
     this.offs.push(db.onValue(db.ref(base, resultPath(this.mid)), (snap) => {
       this._result = isObject(snap.val()) ? (snap.val() as MatchResult) : null;
       this.evaluate();
-    }, onError('result')));
+    }, this.listenerFailed('result')));
     this.offs.push(db.onValue(db.ref(base, `${matchPath(this.mid)}/presence`), (snap) => {
       const before = this.opponentPresence();
       this._presence = readRecord<MatchPresenceValue>(snap.val());
       const after = this.opponentPresence();
       if (!samePresence(before, after)) for (const l of [...this.presenceListeners]) this.safeCall(() => l(after));
-      this.healOwnPresence();
+      this.myRow?.onRow(this._presence[this.viewerUid]);
       this.evaluate();
-    }, onError('presence')));
-    const q = db.query(db.ref(base, actionsPath(this.mid)), db.orderByKey(), db.startAt(actionKey(Math.max(1, fromSeq))));
+    }, this.listenerFailed('presence')));
+    this.followLog();
+  }
+
+  /**
+   * Listens to the log from the first entry that isn't here yet. When a connection comes back, the
+   * server sends a listener everything in its range again if anything there has changed: so this
+   * listener goes with the connection, and comes back when the missed entries are in (catchUp()).
+   * It waits for an own move that is on its way: the SDK would show it here with the time that it
+   * guesses, and that could be applied before the server's.
+   */
+  private followLog(): void {
+    if (this.logOff || this.disposed || this.inFlightSeq !== null) return;
+    const db = this.db;
+    const from = Math.max(0, this.applied, ...this.entries.keys()) + 1;
+    const q = db.query(db.ref(this.client.db, actionsPath(this.mid)), db.orderByKey(), db.startAt(actionKey(from)));
     const put = (snap: DataSnapshot) => {
       this.ingestEntry(snap.key, snap.val());
       this.evaluate();
     };
-    this.offs.push(db.onChildAdded(q, put, onError('actions')));
-    this.offs.push(db.onChildChanged(q, put, onError('actions')));
-    this.offs.push(db.onChildRemoved(q, (snap) => {
+    const taken = (snap: DataSnapshot) => {
       const n = parseActionKey(snap.key);
       if (n !== null && n > this.applied) this.entries.delete(n);
       this.evaluate();
-    }, onError('actions')));
+    };
+    const failed = this.listenerFailed('actions');
+    const offs = [db.onChildAdded(q, put, failed), db.onChildChanged(q, put, failed), db.onChildRemoved(q, taken, failed)];
+    this.logOff = () => {
+      for (const off of offs) off();
+    };
   }
 
-  /** Stores one raw log entry by seq; returns the seq, or null for a key that is not an action key. */
-  private ingestEntry(key: string | null, value: unknown): number | null {
+  /** Keeps one raw log entry until it is applied. An applied one is history: the log is write-once. */
+  private ingestEntry(key: string | null, value: unknown): void {
     const n = parseActionKey(key);
-    if (n === null || value === null || value === undefined) return null;
-    // An applied entry is history; the log is write-once.
-    if (n > this.applied) this.entries.set(n, value);
-    return n;
+    if (n !== null && n > this.applied && value !== null && value !== undefined) this.entries.set(n, value);
   }
 
   private async readOpponentName(): Promise<void> {
     const o = this.opponentUid();
     try {
       if (!o) return;
-      const db = this.db;
-      const v: unknown = (await db.get(db.ref(this.client.db, `${presencePath(o)}/n`))).val();
-      if (typeof v === 'string' && !this.disposed) {
-        const cleaned = v.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 24);
-        this.oppName = cleaned || null;
-        this.emitChange();
-      }
+      const name = await readName(this.client, o);
+      if (name === null || this.disposed) return;
+      this.oppName = name;
+      this.emitChange();
     } catch {
       // The name is cosmetic.
     } finally {
@@ -908,48 +813,16 @@ export class OnlineMatchSession {
     }
   }
 
-  // ── Match presence (§4.6) ────────────────────────────────────────────────────
-
   private onConnected(now: boolean): void {
     if (this.disposed || now === this.connected) return;
     this.connected = now;
-    if (now) {
-      this.announceEpoch += 1;
-      if (!this.headless) void this.announce(this.announceEpoch);
-      if (this._meta && this.current) void this.catchUp();
+    this.myRow?.onConnected(now);
+    if (this.current && now) void this.catchUp();
+    if (this.current && !now && this.inFlightSeq === null) {
+      this.logOff?.();
+      this.logOff = null;
     }
     this.emitChange();
-  }
-
-  /** On every connect: arm onDisconnect set({on: false}) first, then set({on: true}). */
-  private async announce(epoch: number): Promise<void> {
-    if (this.disposed || !this.connected) return;
-    const db = this.db;
-    const r: DatabaseReference = db.ref(this.client.db, matchPresencePath(this.mid, this.viewerUid));
-    try {
-      await db.onDisconnect(r).set({ on: false, at: db.serverTimestamp() });
-      if (this.disposed || epoch !== this.announceEpoch) return;
-      await db.set(r, { on: true, at: db.serverTimestamp() });
-      if (epoch === this.announceEpoch) {
-        this.announced = true;
-        // An off that reached the listener before this point (the SDK raises
-        // the ack's events before the write resolves, and a later write can
-        // arrive with the ack) found us unannounced and was not healed.
-        this.healOwnPresence();
-      }
-    } catch (e) {
-      if (!this.disposed) this.log.warn('[scape] match presence:', errorText(e));
-    }
-  }
-
-  /** Self-heal (§4.6): a late onDisconnect from an earlier connection marked this player off. */
-  private healOwnPresence(): void {
-    if (this.disposed || !this.connected || !this.announced) return;
-    const mine = this._presence[this.viewerUid];
-    if (mine && mine.on === false) {
-      this.announced = false;
-      void this.announce(this.announceEpoch);
-    }
   }
 
   // ── The driver ──────────────────────────────────────────────────────────────
@@ -979,12 +852,10 @@ export class OnlineMatchSession {
     // An own result write settles in an async step that then evaluates (task(),
     // submitNow()), and nothing else changes _result within a pass.
     if (!this.settling) this.confirmedResult = this._result;
-    if (this.inFlightSeq === null && this.handshakeWrites === 0) this.confirmedHead = this._head;
     if (this._error || !this._meta) return;
     this.handshake();
     this.startGame();
     this.pump();
-    this.tip();
     this.settle();
     this.schedule();
   }
@@ -1006,7 +877,7 @@ export class OnlineMatchSession {
   }
 
   private outcomeOf(result: MatchResult | null): Outcome {
-    return outcomeAt(this._meta, result, this._presence, this.clock(), this.limits);
+    return outcomeAt(this._meta, result, this.clock(), this.limits);
   }
 
   private opponentUid(): Uid | '' {
@@ -1127,19 +998,6 @@ export class OnlineMatchSession {
     return mine > theirs || (mine === theirs && me > other) ? 0 : Math.max(mine, theirs) + START_FALLBACK_MS;
   }
 
-  /**
-   * The head as the server has it, past the listener cache: get() answers from
-   * an active listener's cache, but no listener covers this query at the match
-   * root, so the server answers it. Null when there is no head; `head` is null
-   * when the one there is malformed.
-   */
-  private async headOnServer(): Promise<{ readonly head: MatchHead | null } | null> {
-    const db = this.db;
-    const q = db.query(db.ref(this.client.db, matchPath(this.mid)), db.orderByKey(), db.equalTo('head'));
-    const raw: unknown = (await db.get(q)).child('head').val();
-    return raw === null || raw === undefined ? null : { head: readHead(raw) };
-  }
-
   /** §6.4 steps 6-7: write the start marker if missing, then build and check S0. */
   private startGame(): void {
     if (this.startState || !this.seed || this._finding) return;
@@ -1159,15 +1017,14 @@ export class OnlineMatchSession {
       void this.task('start', async () => {
         // Ask the server first, so that the normal flow never writes a marker
         // the rules refuse: a head on the server is on its way to our listener.
-        let onServer: { readonly head: MatchHead | null } | null = null;
+        let onServer: unknown = null;
         try {
-          onServer = await this.headOnServer();
+          onServer = await fromServer(this.client, this.mid, 'head');
         } catch {
           // Unknown: write anyway; a refusal is harmless.
         }
-        if (onServer) {
-          const h = onServer.head;
-          if (h && (!this._head || h.seq >= this._head.seq)) this._head = h;
+        if (onServer !== null) {
+          this._head ??= headOf(onServer);
           return;
         }
         if (this._head || hasResult(this._result) || this.disposed) return;
@@ -1183,7 +1040,8 @@ export class OnlineMatchSession {
       });
       return;
     }
-    if (this.busy.has('start')) return;
+    // The moves up to this head (the game went on while this page was away) come through a listener of their own.
+    if (this.busy.has('start') || this.entries.size < this._head.seq) return;
     if (!built.ok) {
       this.raiseDispute({ seq: 0, why: 'start', detail: built.reason });
       return;
@@ -1199,44 +1057,48 @@ export class OnlineMatchSession {
     this.lastAt = built.at;
     this.digests = [built.digest];
     this.pregame = null;
+    this.headOff?.();
     // A resume replays what the log already held in one go, shown as one snapshot.
-    if (this.resumeUpTo > 0) this.pump(this.resumeUpTo, true);
-    if (this.current) this.notify({ state: this.current, events: [], move: null });
+    this.pump(this._head.seq);
+    this.notify({ state: this.current, events: [], move: null });
+    this.tip();
   }
 
-  /** Applies confirmed log entries in seq order (§6.6). `silentUpTo` replays without per-move notifications. */
-  private pump(silentUpTo = 0, silentOnly = false): void {
+  /** Applies confirmed log entries in seq order (§6.6), each with a notification, or the ones up to `silentUpTo` without any. */
+  private pump(silentUpTo?: number): void {
     if (!this.current || this._finding) return;
     for (;;) {
       const n = this.applied + 1;
-      if (silentOnly && n > silentUpTo) break;
+      if (silentUpTo !== undefined && n > silentUpTo) break;
       if (this.inFlightSeq === n) break; // our own write: wait for the server's value
       if (!this.entries.has(n)) break;
-      // An entry and its head come in one update but through two listeners. A
-      // subscriber may answer the entry at once, and that move counts on from this head.
-      if (!this.confirmedHead || this.confirmedHead.seq < n) break;
       const raw = this.entries.get(n);
       const r = applyEntry(this.current, n, raw, { prevAt: this.lastAt, turnMs: this.limits.turnMs });
       if (!r.ok) {
         this.raiseDispute(r.finding);
         return;
       }
+      const { state, events, move, digest } = r.applied;
       this.entries.delete(n);
       this.rawLog[actionKey(n)] = raw;
-      this.current = r.applied.state;
+      this.current = state;
       this.applied = n;
-      this.lastAt = r.applied.move.at;
-      this.digests[n] = r.applied.digest;
-      const update: SessionUpdate = { state: r.applied.state, events: r.applied.events, move: r.applied.move };
-      if (n > silentUpTo) this.notify(update);
-      this.resolveWaiters(n, r.applied.state, r.applied.events);
+      this.lastAt = move.at;
+      this.digests[n] = digest;
+      const head = this._head!;
+      if (head.seq < n) this._head = headAfter({ meta: this._meta!, head }, { seq: n, by: move.by, toAct: toActOf(state), h: digest }, move.at);
+      if (silentUpTo === undefined) this.notify({ state, events, move });
+      this.resolveWaiters(n, state, events);
     }
   }
 
-  /** At the tip: head.toAct must be toActOf(state) (§6.6). Only with server data. */
+  /**
+   * The stored head against the replay (§6.6). Its writer may have put a false toAct there, which
+   * the head that this page works out can't show. The rules then refuse this player's next write,
+   * and a refused write reads the stored one (readLog()).
+   */
   private tip(): void {
-    if (!this.current || this._finding || this.inFlightSeq !== null || this.busy.has('start')) return;
-    const bad = checkTip(this.current, this.applied, this._head);
+    const bad = checkTip(this.current!, this.applied, this._head);
     if (bad) this.raiseDispute(bad);
   }
 
@@ -1262,19 +1124,15 @@ export class OnlineMatchSession {
     const ranked = isRankedMeta(this._meta);
     // A setup forfeit (noreveal, ranked noancient) has no log to check: the rules checked it.
     const setupForfeit = claim?.why === 'noreveal' || claim?.why === 'noancient';
-    if (claim && claim.by !== me && !setupForfeit && !this._finding && !result!.dispute && !result!.void) {
-      const seq = typeof claim.seq === 'number' ? claim.seq : -1;
-      // The claim, the head and the ending entry come in one update but through
-      // three listeners: decide once the head and the replay have both reached it.
-      const headSeq = this._head ? this._head.seq : -1;
-      if (this.current && this.inFlightSeq === null && headSeq >= seq && this.applied >= Math.min(seq, headSeq)) {
-        const bad = this.applied === seq && headSeq === seq
-          ? checkClaim(this.current, claim, this._head)
-          : { seq: Math.max(0, seq), why: 'claim' as const, detail: `claim seq ${seq}, head seq ${headSeq}, replayed ${this.applied}` };
+    if (claim && claim.by !== me && !setupForfeit && !this._finding && !isDisputed(result) && !result!.void) {
+      // The claim and the ending entry come in one update but through two listeners.
+      if (this.current && this.applied >= (claim.seq ?? 0)) {
+        const bad = checkClaim(this.current, claim, this._head);
         if (bad) {
           this.raiseDispute(bad);
-        } else if (this.autoConfirm && !result!.ok?.[me] && !this.busy.has('ok') && !this.done.has('ok')) {
-          this.confirm(ranked, !!result!.applied);
+        } else {
+          this.agreed = true;
+          if (this.autoConfirm && !result!.ok?.[me] && !this.busy.has('ok') && !this.done.has('ok')) this.confirm(ranked, !!result!.applied);
         }
       } else {
         unchecked = true;
@@ -1324,47 +1182,29 @@ export class OnlineMatchSession {
   }
 
   /**
-   * Ranked (CONTRACT.md §6.12): apply a final result (a forfeit or a concede at once, a
-   * claim once its opponent's ok is in or its window has passed), and let go of this
-   * player's rk/pend lock once the match is applied, void or disputed.
+   * Ranked (CONTRACT.md §6.12): apply a final result when it is this player's turn
+   * (applyDueAt()), and let go of its rk/pend lock once the match is applied, void or disputed.
    */
   private settleRanked(outcome: Outcome): void {
     const result = this.confirmedResult;
     this.applyWaitUntil = 0;
     if (this.autoApply && outcome.kind === 'final' && !result?.applied && !this.busy.has('ok')) {
-      const at = Math.max(this.applyDueAt(result), this.applyAgainAt);
+      const claim = result!.claim!;
+      // The opponent's claim waits here until this page's own replay agrees with it.
+      const due = claim.by === this.viewerUid || this.agreed
+        ? applyDueAt(this._meta!, { ...result, claim }, this.viewerUid, this.limits)
+        : finalAt(claim, this.limits);
+      const at = Math.max(due, this.applyAgainAt);
       if (this.clock() >= at) this.applyFinal();
       else if (!this.done.has('apply')) this.applyWaitUntil = at;
     }
-    const over = !!result?.applied || !!result?.void || (!!result?.dispute && Object.keys(result.dispute).length > 0);
-    if (over && !this.done.has('pend') && !this.busy.has('pend')) {
+    if (isSettled(result) && !this.done.has('pend') && !this.busy.has('pend')) {
       void this.task('pend', async () => {
         // Once: the resolver of the next start clears a lock that is left.
         this.done.add('pend');
         await clearPending(this.client, this.mid, { uid: this.viewerUid, logger: this.log });
       });
     }
-  }
-
-  /**
-   * When this client applies a final claim, so that the two pages of a match do not send the
-   * same apply at once (the slower one would be refused): the claimer at once for a forfeit
-   * (its opponent is away, or missed a setup step), else as soon as its opponent's ok is in;
-   * the claimer's opponent once its own ok is written, which normally carries the apply (a
-   * concede's winner included); either of them at claim.at + disputeWindowMs, when the other
-   * one may be gone.
-   */
-  private applyDueAt(result: MatchResult | null): number {
-    const claim = result?.claim;
-    if (!claim || !this._meta) return 0;
-    const me = this.viewerUid;
-    if (claim.by === me) {
-      if ((FORFEIT_WHYS as readonly ClaimWhy[]).includes(claim.why)) return 0;
-      if (result!.ok?.[otherPlayer(this._meta, me)] !== undefined) return 0;
-    } else if (this.done.has('ok')) {
-      return 0;
-    }
-    return (typeof claim.at === 'number' ? claim.at : this.clock()) + this.limits.disputeWindowMs;
   }
 
   /** applyRanked() for this match, once (again after a 'not-final' answer, NOT_FINAL_AGAIN_MS later). */
@@ -1425,24 +1265,26 @@ export class OnlineMatchSession {
       if (at > now) wake = Math.min(wake, at);
     }
 
-    // Finality of a claim by time (disputeWindowMs after it).
+    // Finality of a claim by time.
     if (hasResult(this._result)) {
-      const at = nextFinalityAt(meta, this._result, this._presence, now, this.limits);
+      const at = nextFinalityAt(meta, this._result, now, this.limits);
       if (at !== null) wake = Math.min(wake, at + DEADLINE_MARGIN_MS);
     }
     if (this.applyWaitUntil > now && !this.done.has('apply')) wake = Math.min(wake, this.applyWaitUntil);
 
-    // A head ahead of the applied log: catch up if the entries do not arrive.
-    if (this.current && this._head && this._head.seq > this.applied && this.inFlightSeq === null) {
-      if (this.headAheadSince === null) this.headAheadSince = now;
-      const due = this.headAheadSince + CATCH_UP_AFTER_MS;
-      if (now >= due) {
-        this.headAheadSince = now;
+    // The move that ends the game and its claim come in one update. When one of them doesn't,
+    // the match is read again: an ending written without its claim has a false toAct (tip()).
+    const missing = this.current !== null && this.inFlightSeq === null && this._finding === null
+      && (hasResult(this._result) ? (this._result?.claim?.seq ?? 0) > this.applied : toActOf(this.current) === '');
+    if (missing) {
+      this.missingSince ??= now;
+      if (now >= this.missingSince + CATCH_UP_AFTER_MS) {
+        this.missingSince = now;
         void this.catchUp();
       }
-      wake = Math.min(wake, this.headAheadSince + CATCH_UP_AFTER_MS);
+      wake = Math.min(wake, this.missingSince + CATCH_UP_AFTER_MS);
     } else {
-      this.headAheadSince = null;
+      this.missingSince = null;
     }
 
     this.setWake(wake);
@@ -1451,8 +1293,7 @@ export class OnlineMatchSession {
   /** The next rule-checked deadline this player may write, and when (server time). */
   private dueDeadline(): { readonly deadline: Deadline; readonly at: number } | null {
     const meta = this._meta!;
-    const head = this._head;
-    if (!head) {
+    if (!this._head) {
       const setup = nextSetupDeadline(meta, this._setup, this.viewerUid, this.limits, false);
       if (setup) return setup;
       // Committed, but the secret is lost (missing here, or not the committed
@@ -1465,8 +1306,8 @@ export class OnlineMatchSession {
       return null;
     }
     // A full log: no move fits (the head rule caps seq at maxSeq), so only the
-    // maxseq void ends the match. Either player writes it, once caught up.
-    if (head.seq >= this.limits.maxSeq && this.inFlightSeq === null && this.applied === head.seq) {
+    // maxseq void ends the match. Either player writes it.
+    if (this.applied >= this.limits.maxSeq && this.inFlightSeq === null) {
       return { deadline: { kind: 'void', why: 'maxseq' }, at: 0 };
     }
     return null;
@@ -1517,34 +1358,25 @@ export class OnlineMatchSession {
   private async submitNow(raw: GameAction, opts: SubmitOptions): Promise<SubmitResult> {
     const fail = (code: SubmitFailure, reason: string): SubmitResult => ({ ok: false, code, reason });
     if (this.disposed) return fail('disposed', 'the session was closed');
-    if (opts.ifSeq !== undefined && (this.applied !== opts.ifSeq || (this._head !== null && this._head.seq !== opts.ifSeq))) {
-      return fail('stale', `the match moved on from seq ${opts.ifSeq} (applied ${this.applied}, head ${this._head?.seq ?? 'none'})`);
+    if (opts.ifSeq !== undefined && this.applied !== opts.ifSeq) {
+      return fail('stale', `the match moved on from seq ${opts.ifSeq} to ${this.applied}`);
     }
     if (!this.current || this._finding || this._error || hasResult(this._result)) {
       return fail('not-playing', hasResult(this._result) ? 'the match is over' : 'the match is not in play');
-    }
-    if (this._head && this._head.seq > this.applied) {
-      await this.catchUp();
-      if (this._head && this._head.seq > this.applied) return fail('behind', 'the log is still arriving; try again');
-      if (!this.current || this._finding || hasResult(this._result)) return fail('not-playing', 'the match is over');
     }
     const seq = this.applied + 1;
     if (seq > this.limits.maxSeq) return fail('refused', 'the match reached its move limit');
     const prepared = prepareMove(this.current, this.viewerUid, raw, { mid: this.mid, seq, now: this.clock() });
     if (!prepared.ok) return fail('illegal', prepared.reason);
-    // The replayed state decides whose turn it is (the tip check keeps head.toAct equal to it).
     if (toActOf(this.current) !== this.viewerUid && !ANY_TIME_ACTIONS.has(prepared.action.t)) {
       return fail('not-your-turn', 'it is not your turn');
     }
-    const head = this.confirmedHead;
-    if (!head || head.seq !== this.applied) return fail('behind', 'the log is still arriving; try again');
     // The action budget (CONTRACT.md §4.7): the rules would refuse it, so say why and write nothing.
-    const used = this.viewerUid === this._meta!.a ? head.na : head.nb;
-    if (used >= this.limits.maxActsPerPlayer && !isBudgetFree(prepared.action.t)) {
+    if (this.movesLeft() === 0 && !isBudgetFree(prepared.action.t)) {
       return fail(BUDGET_SPENT_CODE, budgetSpentReason(this.limits));
     }
     const db = this.db;
-    const map = moveUpdate(prepared.write, db.serverTimestamp(), { meta: this._meta!, head });
+    const map = moveUpdate(prepared.write, db.serverTimestamp(), { meta: this._meta!, head: this._head! });
     const applied = new Promise<SubmitResult>((resolve) => this.waiters.push({ seq, resolve }));
     this.inFlightSeq = seq;
     try {
@@ -1561,6 +1393,7 @@ export class OnlineMatchSession {
     }
     this.inFlightSeq = null;
     this.evaluate();
+    this.followLog();
     return applied;
   }
 
@@ -1682,7 +1515,7 @@ export class OnlineMatchSession {
   }
 
   private setLobbyStatus(status: PresenceStatus): void {
-    if (!this.lobby) return;
+    if (!this.lobby || this.lobby.getStatus?.() === status) return;
     this.lobby.setStatus(status).catch((e: unknown) => this.log.warn('[scape] lobby status:', errorText(e)));
   }
 }

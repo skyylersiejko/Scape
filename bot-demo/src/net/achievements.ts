@@ -8,8 +8,8 @@
 import type { Uid } from '../game/actions/types';
 import type { MatchController } from '../match/MatchController';
 import { watchGame } from '../match/observe';
-import { browserStore, memoryStore, type KeyValueStore } from '../match/online/storage';
 import { ACHIEVEMENT_IDS, isCupKey, isMatchId, type AchievementId } from './contract';
+import { browserStore, memoryStore, type KeyValueStore } from './store';
 
 /** Beating Willow this often is `teacher`. */
 export const WILLOW_LESSONS = 25;

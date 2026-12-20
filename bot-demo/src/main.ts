@@ -24,12 +24,12 @@ import { MATCH_ID_RE, isUid } from './net/contract';
 import { cupOf } from './net/cup';
 import { createMatchmaker, type Matchmaker } from './net/matchmaking';
 import { onlineLimits } from './net/limits';
-import { resolvePending, type PendingResolver } from './match/online/ranked';
+import { resolvePending, type PendingResolver } from './match/online/resolver';
 import { resumeActiveMatch, watchActiveMatch } from './match/online/resilience';
-import { browserStore } from './match/online/storage';
 import { startPresence, type PresenceHandle } from './net/presence';
 import { serverNow, watchServerTime } from './net/serverTime';
 import { keptSkin } from './net/skins';
+import { browserStore } from './net/store';
 import { mountAchievementNotice } from './ui/AchievementNotice';
 import { showCrown } from './ui/crown';
 
@@ -294,11 +294,10 @@ function mountOnline(key: string, gen: number, mid: string | null): void {
 }
 
 function createOnlineScreen(session: OnlineSession, mid: string | null): AppScreen {
-  const status = mid === null ? 'lobby' : 'match';
-  if (session.presence.getStatus() !== status) void session.presence.setStatus(status);
   const { mm, ...ctx } = shellContext(session);
   const me = { client: session.client, uid: session.uid };
   if (mid !== null) return new OnlineMatchScreen(ctx, mid, Object.values(matchChromeItems), accountOf(me).state);
+  if (session.presence.getStatus() !== 'lobby') void session.presence.setStatus('lobby');
   return new LobbyScreen(ctx, mm, {
     watchActiveMatch: (listener) => watchActiveMatch(me, listener, {
       onError: (error) => console.warn('[scape] lobby: could not read your active match:', error),
@@ -400,7 +399,7 @@ interface OnlineSession {
    * The page's one matchmaker; two for one uid would fight over mm/q/{uid}. It outlives
    * the lobby screen: during "Willow while you wait" it keeps the player queued and holds
    * the connection itself. It sets presence 'queue', 'willow' and 'lobby'; the router
-   * sets 'lobby' on every lobby mount and 'match' on the match route.
+   * sets 'lobby' on every lobby mount, and a match's session 'match' while it is played.
    */
   readonly mm: Matchmaker;
   /** "Opponent found" for a pairing away from the lobby, on document.body. */

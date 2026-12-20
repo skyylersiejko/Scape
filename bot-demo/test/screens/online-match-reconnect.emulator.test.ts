@@ -16,8 +16,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import type { OnlineContext } from '../../src/main';
 import { toActOf } from '../../src/match/online/moves';
 import type { OnlineMatchSession } from '../../src/match/online/session';
-import { browserStore } from '../../src/match/online/storage';
 import { LIMITS, SECRET_STORAGE_PREFIX, historyRowPath, utcDay, walletPath } from '../../src/net/contract';
+import { browserStore } from '../../src/net/store';
 import { OnlineMatchScreen } from '../../src/screens/OnlineMatchScreen';
 import { waitingMatch } from '../../src/screens/StartScreen';
 import * as chromeItems from '../../src/screens/match/chrome-items';

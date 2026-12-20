@@ -8,6 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GameState } from '../../../src/types';
 import type { Uid } from '../../../src/game/actions/types';
+import { computeDeadline } from '../../../src/game/pending';
 import { LIMITS } from '../../../src/net/contract';
 import { buildStartState } from '../../../src/match/online/replay';
 import { attachResilience } from '../../../src/match/online/resilience';
@@ -77,8 +78,9 @@ describe('both claims overdue on a resume or a reconnect: claimAbandon goes firs
 
   it('a reconnect with both claims overdue: claimAbandon is queued ahead of the strike', async () => {
     const { session, state, viewer } = resumed(1);
-    // A fresh head: the strike falls due at T0 + turnShownMs.
-    session.tip(state, 1, headOf(state, 1, T0, viewer));
+    // A fresh wait: the strike falls due at T0 + turnShownMs.
+    const fresh = { ...state, deadline: computeDeadline({ ...state, deadline: null }, { now: T0, online: true }) };
+    session.tip(fresh, 1, headOf(fresh, 1, T0, viewer));
     session.setPresence({ on: true, at: T0 - 1_000 });
     const r = attach(session);
     session.setConnected(false);

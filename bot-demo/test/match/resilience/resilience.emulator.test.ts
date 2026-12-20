@@ -16,7 +16,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { GameState } from '../../../src/types';
 import { TEST_LIMITS as L, matchOutcome, type Limits, type MatchNode } from '../../../src/net/contract';
-import { DEADLINE_MARGIN_MS, type OnlineMatchSession } from '../../../src/match/online/session';
+import { type OnlineMatchSession } from '../../../src/match/online/session';
+import { DEADLINE_MARGIN_MS } from '../../../src/match/online/times';
 import { stateDigest, toActOf } from '../../../src/match/online/moves';
 import {
   attachResilience, resumeActiveMatch, type ClaimAttempt, type Resilience, type ResilienceOptions,
@@ -245,7 +246,7 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
     expect(m.result!.claim).toMatchObject({ w: W.uid, why: 'abandon', by: W.uid, seq: last.n });
     expect(m.presence![P.uid]).toMatchObject({ on: false, at: offAt });
     // A forfeit: final at once, with no ok from the absent player.
-    expect(matchOutcome(m.meta, m.result, m.presence, last.at, L)).toEqual({ kind: 'final', w: W.uid, why: 'abandon' });
+    expect(matchOutcome(m.meta, m.result, last.at, L)).toEqual({ kind: 'final', w: W.uid, why: 'abandon' });
     expect(sW.outcome).toEqual({ kind: 'final', w: W.uid, why: 'abandon' });
     expect(attempts.filter((a) => a.result.ok).map((a) => a.action)).toEqual(['claimAbandon']);
     // W's session cleared its lock.
@@ -437,7 +438,7 @@ describe.skipIf(!DB_HOST)('match resilience on the emulators (demo-scape-match-r
       expect(attempts.get(W.uid)).toEqual([]);
       // A forfeit: final at once, for the player who stayed.
       expect(sP.outcome).toEqual({ kind: 'final', w: P.uid, why: 'abandon' });
-      expect(matchOutcome(m.meta, m.result, m.presence, third.at, limits)).toEqual({ kind: 'final', w: P.uid, why: 'abandon' });
+      expect(matchOutcome(m.meta, m.result, third.at, limits)).toEqual({ kind: 'final', w: P.uid, why: 'abandon' });
     } finally {
       limits = L;
       await loadRules(L);

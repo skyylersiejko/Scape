@@ -7,7 +7,6 @@
 
 import type { OnlineContext } from '../main';
 import type { OnlineMatchSession } from '../match/online/session';
-import { browserStore, memoryStore, type KeyValueStore } from '../match/online/storage';
 import { watchMissing, type Missing } from './account';
 import { configOf, limitsOf, type ConfigWatch } from './config';
 import { limitedAct, type ActResult, type Wait } from './rate';
@@ -23,6 +22,7 @@ import {
   type ThreadHead,
   type ThreadMessage,
 } from './social-contract';
+import { browserStore, memoryStore, type KeyValueStore } from './store';
 
 /** Looks again this often: the chat of a match closes with time alone. */
 const LOOK_AGAIN_MS = 15_000;

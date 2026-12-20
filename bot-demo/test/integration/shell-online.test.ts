@@ -60,8 +60,8 @@ vi.mock('../../src/net/cup', async (importOriginal) => {
   const { noCup } = await import('../screens/lobby-fakes');
   return { ...(await importOriginal<typeof import('../../src/net/cup')>()), cupOf: noCup };
 });
-vi.mock('../../src/match/online/ranked', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../src/match/online/ranked')>()),
+vi.mock('../../src/match/online/resolver', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/match/online/resolver')>()),
   resolvePending: () => ({ state: { kind: 'idle' }, subscribe: () => () => {}, stop: () => {} }),
 }));
 vi.mock('../../src/net/auth', () => ({ ensureGuest: async () => ({ uid: 'me1', name: 'Guest-1314' }) }));
@@ -169,9 +169,10 @@ describe('the online session (main.ts)', () => {
     await mm.cancel();
   });
 
-  it('the banner opens a match for a pairing away from the lobby; the match route sets match', async () => {
+  it('the banner opens a match for a pairing away from the lobby; the status is left to its session', async () => {
     setHash('#/willow');
     const mm = fakes.mm!;
+    fakes.log.length = 0;
     mm.set(paired('Guest-2042', MID));
     expect($('#match-found-banner')?.hidden).toBe(false);
     expect($('#match-found-name')?.textContent).toBe('Guest-2042');
@@ -180,7 +181,7 @@ describe('the online session (main.ts)', () => {
     expect(location.hash).toBe(`#/match/${MID}`);
     await vi.waitFor(() => expect($('#online-match')).not.toBeNull());
     expect(fakes.matchScreens).toEqual([{ uid: 'me1', mid: MID }]);
-    expect(fakes.presence?.getStatus()).toBe('match');
+    expect(fakes.log.filter((entry) => entry.startsWith('presence:'))).toEqual([]);
     expect($('#match-found-banner')?.hidden).toBe(true);
     expect(fakes.holds).toBe(1); // the match route's
     expect(fakes.created).toBe(1);

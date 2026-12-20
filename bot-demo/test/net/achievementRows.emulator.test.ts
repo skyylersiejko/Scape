@@ -12,12 +12,12 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { deleteApp, initializeApp, type FirebaseApp } from 'firebase/app';
 import * as database from 'firebase/database';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { memoryStore } from '../../src/match/online/storage';
 import { accountOf } from '../../src/net/account';
 import { Achievements } from '../../src/net/achievements';
 import { AccountAchievements, achievementRowsOf } from '../../src/net/achievementRows';
 import { ANCIENT_IDS, achievementsPath, utcDay, type AchievementId } from '../../src/net/contract';
 import type { FirebaseClient } from '../../src/net/firebase';
+import { memoryStore } from '../../src/net/store';
 import { FakeWorld } from './account-fakes';
 
 const DB_HOST = process.env.FIREBASE_DATABASE_EMULATOR_HOST ?? '';

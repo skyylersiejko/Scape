@@ -12,6 +12,7 @@ import {
   ANCIENT_IDS, LIMITS, actionEntries, isDigest, onlineGameConfig,
   type DisputeWhy, type Limits, type MatchHead, type ResultClaim,
 } from '../../net/contract';
+import { isObject } from '../../net/rows';
 import { stateDigest, toActOf, whyOf } from './moves';
 import type { AppliedMove, Finding, GenesisInputs } from './types';
 
@@ -103,7 +104,6 @@ export interface AppliedEntry {
 
 export type EntryResult = { readonly ok: true; readonly applied: AppliedEntry } | { readonly ok: false; readonly finding: Finding };
 
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const finding = (seq: number, why: DisputeWhy, detail: string): EntryResult => ({ ok: false, finding: { seq, why, detail } });
 
 /** What the turn check of entry n needs besides the state before it (§6.6 step 3). */

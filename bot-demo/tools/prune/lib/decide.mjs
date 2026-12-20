@@ -160,7 +160,7 @@ function stateHold(f, now, limits) {
     if (ranked && !obj(r.ruling)) return 'unreviewed';
     return null;
   }
-  const outcome = matchOutcome(f.meta, r, null, now, limits);
+  const outcome = matchOutcome(f.meta, r, now, limits);
   // An abandoned casual match: no result, and its own players could only void it as stale by now.
   // A ranked one stays: its players' locks and ratings wait for it.
   if (outcome.kind === 'open' && f.meta.mode === 'casual' && now - f.meta.at >= limits.staleMatchMs) return null;

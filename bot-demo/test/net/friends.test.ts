@@ -2,7 +2,6 @@
 // who is online. On the fake database of chat-fakes.ts with the rules of friends-fakes.ts; the real
 // rules are in friends.emulator.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { memoryStore } from '../../src/match/online/storage';
 import { accountOf } from '../../src/net/account';
 import { DAY_MS, usernameKey } from '../../src/net/contract';
 import {
@@ -18,6 +17,7 @@ import {
 } from '../../src/net/friends';
 import { timeText } from '../../src/net/rate';
 import { REQUEST_MAX_AGE_MS } from '../../src/net/social-contract';
+import { memoryStore } from '../../src/net/store';
 import { snapshotOf, user } from '../screens/lobby-fakes';
 import { FakeServer, chatConfig, guest, poster, settle, type FakePage } from './chat-fakes';
 import { asks, befriend, friendsRules } from './friends-fakes';

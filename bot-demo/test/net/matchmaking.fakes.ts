@@ -1,6 +1,7 @@
 // Fakes for the matchmaker's unit tests, built on fb's call-recording fakeDatabase (fakes.ts).
 // It adds what matchmaking.ts calls beyond presence: get, remove, push, a root ref,
-// onDisconnect().remove(), startAt(), and update() outcomes that a test can hold or fail.
+// onDisconnect().remove(), startAt(), and update() outcomes that a test can hold or fail; and it
+// answers the listeners on presence/{uid}/on by one list of who is online.
 // A query with startAt(value, key) listens on its own path, ownWindowPath(value, key, root), so a
 // test can answer it apart from the plain queue query on mm/q or mm/r.
 
@@ -13,6 +14,11 @@ export interface MatchDatabase extends FakeDatabase {
   reads: Map<string, unknown>;
   /** Push ids handed out so far (20 characters, like RTDB push ids). */
   pushed: string[];
+  /**
+   * These players are online and nobody else: every listener on presence/{uid}/on gets to know it,
+   * now and later. Before the first call such a listener isn't answered.
+   */
+  online(...uids: string[]): void;
   /** Makes the next update() wait for (or fail with) the given deferred. */
   holdNextUpdate(d: Deferred): void;
   /** Makes the next remove() wait for (or fail with) the given deferred. */
@@ -22,6 +28,8 @@ export interface MatchDatabase extends FakeDatabase {
 }
 
 type Target = { path: string };
+
+const PRESENCE_ON = /^presence\/([^/]+)\/on$/;
 
 /** Where the fake delivers a startAt(value, key) query on a queue (see the header). */
 export function ownWindowPath(value: unknown, key?: string, root = 'mm/q'): string {
@@ -33,15 +41,26 @@ export function matchDatabase(): MatchDatabase {
   const database = fake.client.sdk.database as unknown as Record<string, unknown>;
   const base = {
     onDisconnect: database.onDisconnect as (r: Target) => Record<string, unknown>,
+    onValue: database.onValue as (r: Target, cb: (snap: unknown) => void, err?: (e: Error) => void) => () => void,
   };
   const reads = new Map<string, unknown>();
   const pushed: string[] = [];
   const updateHolds: Deferred[] = [];
   const removeHolds: Deferred[] = [];
   const armRemoveHolds: Deferred[] = [];
+  const followed = new Set<string>();
+  let there: ReadonlySet<string> | null = null;
+  const presenceOf = (uid: string): true | null => (there?.has(uid) ? true : null);
 
   Object.assign(database, {
     ref: (_db: unknown, path = '') => ({ path }),
+    onValue: (r: Target, cb: (snap: unknown) => void, err?: (e: Error) => void) => {
+      const off = base.onValue(r, cb, err);
+      const uid = PRESENCE_ON.exec(r.path)?.[1];
+      if (uid !== undefined) followed.add(uid);
+      if (uid !== undefined && there) cb(snapshot(presenceOf(uid)));
+      return off;
+    },
     startAt: (value: unknown, key?: string) => ({ type: 'startAt', value, key }),
     query: (r: Target, ...constraints: Array<{ type?: string; value?: unknown; key?: string }>) => {
       const start = constraints.find((c) => c?.type === 'startAt');
@@ -80,6 +99,10 @@ export function matchDatabase(): MatchDatabase {
     ...fake,
     reads,
     pushed,
+    online(...uids) {
+      there = new Set(uids);
+      for (const uid of followed) fake.emit(`presence/${uid}/on`, presenceOf(uid));
+    },
     holdNextUpdate: (d) => { updateHolds.push(d); },
     holdNextRemove: (d) => { removeHolds.push(d); },
     holdNextArmRemove: (d) => { armRemoveHolds.push(d); },

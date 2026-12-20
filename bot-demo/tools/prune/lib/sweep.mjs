@@ -3,9 +3,9 @@
 // A row says online until its onDisconnect handler sets it offline. A script can write its row
 // online without arming one and leave, and the row stays online for good: only its owner may
 // write it, and the rules never delete a row (CONTRACT.md §4.1). Such rows fill every player's
-// list of who is online, and 200 of them put the matchmaker's list in its capped mode (review
-// quota, Q3). The sweep sets {on: false, at} on each online row whose `at` is older than 12 hours,
-// as the owner, and touches nothing else: never the name `n`, never the status `st`.
+// list of who is online, which shows no more than 50. The sweep sets {on: false, at} on each online
+// row whose `at` is older than 12 hours, as the owner, and touches nothing else: never the name `n`,
+// never the status `st`.
 //
 // An honest client writes `at` whenever it goes online or changes its status, so its row is that
 // old only after 12 hours connected without a change, and a client that is connected turns its own

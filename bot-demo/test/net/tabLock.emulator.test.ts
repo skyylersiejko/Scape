@@ -14,7 +14,6 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, t
 import { toActOf } from '../../src/match/online/moves';
 import { watchActiveMatch } from '../../src/match/online/rejoin';
 import type { OnlineMatchSession } from '../../src/match/online/session';
-import { memoryStore } from '../../src/match/online/storage';
 import { ensureGuest } from '../../src/net/auth';
 import {
   PROTOCOL_VERSION, SECRET_STORAGE_PREFIX, TEST_LIMITS, activePath, matchPresencePath, pairUpdate, presencePath, queueEntryPath,
@@ -23,6 +22,7 @@ import {
 import { createFirebaseClient, deleteFirebaseClient } from '../../src/net/firebase';
 import { createMatchmaker, type Matchmaker } from '../../src/net/matchmaking';
 import { startPresence } from '../../src/net/presence';
+import { memoryStore } from '../../src/net/store';
 import { LETTING_GO_MS, createTabGuard, webLock, type TabGuard } from '../../src/net/tabLock';
 import {
   DB_HOST, PROJECT_ID, createPlayer, emulatorConfig, loadRules, pair, rest, sessionFor, until, type Player,

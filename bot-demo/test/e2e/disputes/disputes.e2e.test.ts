@@ -115,7 +115,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'e2e'))(`a disputed ranked match judged i
   function inPage<T>(page: Page, body: string): Promise<T> {
     const mod = (path: string) => JSON.stringify(`${base}${path}`);
     return page.evaluate(`(async () => {
-      const sessions = await import(${mod('src/match/online/session.ts')});
+      const sessions = await import(${mod('src/match/online/openSessions.ts')});
       const client = await (await import(${mod('src/net/firebase.ts')})).getFirebase();
       ${body}
     })()`) as Promise<T>;

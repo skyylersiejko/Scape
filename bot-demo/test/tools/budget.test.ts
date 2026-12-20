@@ -7,7 +7,7 @@ import {
   ASSUMPTIONS, CITED, HOURS, OVERHEAD, RANKED_ESTIMATE, SPARK, answer, carriedByDownload, chatPostsPerHour, distill, fit, hosting,
   matchPerPlayer, month, perPlayerHour, storage, storedPerMatch, tables, wireOf,
 } from '../../tools/budget/budget.mjs';
-import { ONLINE_QUERY_LIMIT } from '../../src/net/presence';
+
 import { LOBBY_LIST_LIMIT } from '../../src/screens/LobbyScreen';
 
 const area = (inBytes: number, frames = 1) => ({ in: inBytes, out: 10, frames });
@@ -23,7 +23,7 @@ const probeRun = {
   lobbyAccountEntryWire: { total: area(7_000), 'lobby list': area(1_200), 'lobby chat': area(2_200), config: area(1_600), connection: area(500) },
   presenceChanges: [{ in: 100, wireIn: 130 }, { in: 140, wireIn: 170 }],
   idle: { seconds: 100, in: 10, out: 2, frames: 2 },
-  search: { rows: 10, list: area(1_000), listWire: area(1_050), change: { in: 250, wireIn: 310 } },
+  search: { wire: area(700), thereWire: area(190) },
   post60: { reader: { in: 200, wire: { in: 230 } } },
   post280: { reader: { in: 420, wire: { in: 450 } } },
   chatWindow: { short: area(2_000), long: area(6_000), shortWire: area(2_100), longWire: area(6_200) },
@@ -79,8 +79,8 @@ describe('distill: the numbers the model needs from a probe run', () => {
     expect(m.source.matches).toBe(2);
   });
 
-  it('a search: the list read again, per row, and a change while both lists are attached', () => {
-    expect(m.search).toEqual({ rows: 10, list: 1_050, listPayload: 1_000, perRow: 105, perRowPayload: 100, changeWhileSearching: 310 });
+  it('a search: all of it, and the answer whether the other player in the queue is there', () => {
+    expect(m.search).toEqual({ whole: 700, perQueued: 190 });
     expect(distill({}).search).toBeNull();
   });
 
@@ -143,7 +143,7 @@ describe('the month', () => {
     expect(matchPerPlayer(m)).toBe(23_000 + 380 * 200);
     expect(h.rows.matches).toBe(1.5 * (23_000 + 380 * 200));
     expect(h.rows.list).toBe(0.5 * 8 * 10 * 150 + 2 * 10 * 110);
-    expect(h.rows.search).toBe(1.5 * 10 * 105);
+
     expect(h.rows.chat).toBe(0.5 * 20 * 230 + 2 * 2_100);
     expect(h.rows.social).toBeCloseTo(6 * 2 * wireOf(CITED.dmHead) + 1.5 * 6 * wireOf(CITED.matchChatMessage) + 2 * (5 / 20) * wireOf(CITED.friendsEntry20), 9);
     expect(h.rows.views).toBe(wireOf(CITED.leaderboardView) + wireOf(CITED.profileView));
@@ -166,13 +166,8 @@ describe('the month', () => {
     expect(perPlayerHour(m, 100, { ...ASSUMPTIONS, listCap: 200 }).rows.list).toBe(2 * perPlayerHour(m, 50).rows.list);
   });
 
-  it('every search reads the list again, up to the matchmaker\'s own cap, whatever the lobby shows', () => {
-    expect(ASSUMPTIONS.searchListCap).toBe(ONLINE_QUERY_LIMIT);
-    expect(perPlayerHour(m, 100).rows.search).toBe(1.5 * 100 * 105);
-    expect(perPlayerHour(m, 300).rows.search).toBe(perPlayerHour(m, ONLINE_QUERY_LIMIT).rows.search);
-    expect(perPlayerHour(m, 100, { ...ASSUMPTIONS, matchesPerHour: 3 }).rows.search).toBe(3 * 100 * 105);
-    // A run without the search's part: the lobby's own rows stand in.
-    expect(perPlayerHour(distill({ ...probeRun, search: undefined }), 10).rows.search).toBe(1.5 * 10 * 110);
+  it('a match costs its players the same, however many are online: its search asks only about the queue', () => {
+    expect(perPlayerHour(m, 300).rows.matches).toBe(perPlayerHour(m, 2).rows.matches);
   });
 
   it('a month is the player-hour times the players times 720 hours', () => {
@@ -216,7 +211,7 @@ describe('the month', () => {
     const lines = tables(m);
     expect(lines[0]).toBe('| Monthly download | N = 20 | N = 50 | N = 100 |');
     expect(lines.filter((l) => l.startsWith('| Presence list (cap 50) |'))).toHaveLength(1);
-    expect(lines.filter((l) => l.startsWith('| The list again at every search (cap 200) |'))).toHaveLength(1);
+
     const total = lines.find((l) => l.startsWith('| **Total'));
     expect(total).toMatch(/^\| \*\*Total \(of 10 GB\)\*\* \| \*\*\d+\.\d\d GB \(\d+ %\)\*\* \| .+ \| .+ \|$/);
     expect(lines).toContain('| Matches a day | 360 | 900 | 1800 |');
@@ -230,7 +225,7 @@ describe('the committed measurements and the command', () => {
   it('measured.json has every number the model reads', () => {
     for (const [part, keys] of Object.entries({
       match: ['perPlayer', 'stored', 'imagesFirstMatch'], 'match.wire': ['fixed', 'perAction'], 'match.storedFit': ['fixed', 'perAction'],
-      list: ['perChange', 'perRow'], search: ['perRow'], chat: ['post', 'window'], entry: ['perConnection', 'rest'],
+      list: ['perChange', 'perRow'], search: ['whole', 'perQueued'], chat: ['post', 'window'], entry: ['perConnection', 'rest'],
       page: ['firstVisitGzip'],
     })) {
       const node = part.split('.').reduce((o, k) => o[k], measured);

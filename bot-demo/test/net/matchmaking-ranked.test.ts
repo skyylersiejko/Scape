@@ -8,19 +8,10 @@ import type { Missing } from '../../src/net/account';
 import { configOf } from '../../src/net/config';
 import { LIMITS, PROTOCOL_VERSION, initRatingUpdate, pairUpdate, rankedPairUpdate, utcDay } from '../../src/net/contract';
 import {
-  JOIN_TIMEOUT_MS,
-  MATCHMAKING_ERRORS,
-  NEWER_INITIATES_AFTER_MS,
-  QUEUE_QUERY_LIMIT,
-  REFUSED_FOR_MS,
-  compareEntries,
-  createMatchmaker,
-  eligibleEntries,
-  planRankedPairing,
-  type Matchmaker,
+  JOIN_TIMEOUT_MS, MATCHMAKING_ERRORS, QUEUE_QUERY_LIMIT, REFUSED_FOR_MS, createMatchmaker, type Matchmaker,
   type MatchmakingState,
-  type QueueCandidate,
 } from '../../src/net/matchmaking';
+import { NEWER_INITIATES_AFTER_MS, compareEntries, eligibleEntries, planRankedPairing, type QueueCandidate } from '../../src/net/pairing';
 import { SERVER_TS } from './fakes';
 import {
   deferred,
@@ -133,7 +124,7 @@ function queue(r: Rig, entries: Record<string, ReturnType<typeof entry>>, root: 
   for (const [uid, { r: rated }] of Object.entries(entries)) {
     if (rated !== undefined && !r.db.reads.has(`ratings/${uid}`)) r.db.reads.set(`ratings/${uid}`, rating(rated));
   }
-  r.db.emit('presence', Object.fromEntries(Object.keys(entries).map((uid) => [uid, { on: true, at: 1, n: uid, st: 'queue' }])));
+  r.db.online(...Object.keys(entries));
   r.db.emit(root, entries);
 }
 
@@ -142,7 +133,7 @@ const meta = (a: string, b: string, changes: Record<string, unknown> = {}) =>
   ({ a, b, mode: 'ranked', v: PROTOCOL_VERSION, at: 5, ra: 1250, rb: 1180, ga: 14, gb: 30, qa: 'r19', qb: 'r13', sa: 13, sb: 19, pl: false, ...changes });
 
 function expectGone(r: Rig): void {
-  for (const path of [ACTIVE, ENTRY, 'mm/r', 'mm/q', 'mm/q/u1', 'blocks/u1', 'presence']) expect([path, r.db.listenerCount(path)]).toEqual([path, 0]);
+  for (const path of [ACTIVE, ENTRY, 'mm/r', 'mm/q', 'mm/q/u1', 'blocks/u1', 'presence/u2/on']) expect([path, r.db.listenerCount(path)]).toEqual([path, 0]);
   expect(r.presence.connectionListeners()).toBe(0);
   expect(r.asked.listening).toBe(false);
   expect(r.holds.count()).toBe(0);
@@ -438,7 +429,7 @@ describe('a ranked pairing', () => {
 
   it.each<[string, (r: Rig, t: number) => void]>([
     ['the partner is claimed', (r, t) => r.db.emit('mm/r', { u1: entry(t, 1200), u2: entry(t + 10, 1200, { claim: { by: 'u3', m: MID } }) })],
-    ['the partner goes offline', (r) => r.db.emit('presence', { u1: { on: true, at: 1, n: 'u1', st: 'queue' } })],
+    ['the partner goes offline', (r) => r.db.online('u1')],
     ['the player blocks them', (r) => r.db.emit('blocks/u1', { u2: { at: 1 } })],
     ['the search is cancelled', (r) => void r.mm.cancel()],
     ['somebody else pairs the player', (r) => {

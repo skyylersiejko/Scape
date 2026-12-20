@@ -3,21 +3,18 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEBUG_LOGS_KEPT, DEBUG_STORAGE_PREFIX, PROTOCOL_VERSION, SECRET_STORAGE_PREFIX, TEST_LIMITS,
-  type MatchPresenceValue, type MatchResult, type ResultClaim,
+  type MatchResult, type ResultClaim,
 } from '../../../src/net/contract';
+import { memoryStore, type KeyValueStore } from '../../../src/net/store';
 import {
-  buildDebugLog, disputeSeq, hasResult, isForfeit, nextFinalityAt, outcomeAt,
+  applyDueAt, buildDebugLog, disputeSeq, hasResult, isForfeit, nextFinalityAt, outcomeAt,
 } from '../../../src/match/online/result';
-import {
-  forgetSecret, loadSecret, memoryStore, pruneDebugLogs, saveDebugLog, saveSecret, type KeyValueStore,
-} from '../../../src/match/online/storage';
+import { forgetSecret, loadSecret, pruneDebugLogs, saveDebugLog, saveSecret } from '../../../src/match/online/storage';
 import { A, B, META, MID } from './fixtures';
 
 const L = TEST_LIMITS;
 const T = 2_000_000;
 const claim = (over: Partial<ResultClaim> = {}): ResultClaim => ({ w: A, why: 'game', by: A, at: T, seq: 40, h: 'abc', ...over });
-const on = (at: number): MatchPresenceValue => ({ on: true, at });
-const off = (at: number): MatchPresenceValue => ({ on: false, at });
 
 /** A fake server clock that the test moves by hand. */
 function fakeClock(start: number) {
@@ -29,56 +26,42 @@ describe('finality with a fake clock', () => {
   it('a claim nobody answers turns final disputeWindowMs after it was written', () => {
     const clock = fakeClock(T + 10);
     const result: MatchResult = { claim: claim() };
-    expect(outcomeAt(META, result, null, clock.now(), L)).toMatchObject({ kind: 'claimed', w: A });
-    const at = nextFinalityAt(META, result, null, clock.now(), L);
+    expect(outcomeAt(META, result, clock.now(), L)).toMatchObject({ kind: 'claimed', w: A });
+    const at = nextFinalityAt(META, result, clock.now(), L);
     expect(at).toBe(T + L.disputeWindowMs);
     clock.set(at! - 1);
-    expect(outcomeAt(META, result, null, clock.now(), L).kind).toBe('claimed');
+    expect(outcomeAt(META, result, clock.now(), L).kind).toBe('claimed');
     clock.advance(1);
-    expect(outcomeAt(META, result, null, clock.now(), L)).toEqual({ kind: 'final', w: A, why: 'game' });
-    expect(nextFinalityAt(META, result, null, clock.now(), L)).toBeNull();
-  });
-
-  it('presence moves neither the moment nor the outcome: rewriting it cannot hold a result open', () => {
-    const result: MatchResult = { claim: claim() };
-    const rows: Array<Record<string, MatchPresenceValue> | null> = [
-      null, {}, { [B]: on(T - 5_000) }, { [B]: on(T + 1_500) }, { [B]: off(T - 99_999) }, { [B]: off(T) }, { [A]: on(T) },
-    ];
-    for (const presence of rows) {
-      const label = JSON.stringify(presence);
-      expect(nextFinalityAt(META, result, presence, T + 1_600, L), label).toBe(T + L.disputeWindowMs);
-      expect(outcomeAt(META, result, presence, T + L.disputeWindowMs - 1, L).kind, label).toBe('claimed');
-      expect(outcomeAt(META, result, presence, T + L.disputeWindowMs, L).kind, label).toBe('final');
-    }
+    expect(outcomeAt(META, result, clock.now(), L)).toEqual({ kind: 'final', w: A, why: 'game' });
+    expect(nextFinalityAt(META, result, clock.now(), L)).toBeNull();
   });
 
   it('the opponent\'s ok makes it final at once; forfeits and a concede are final when written', () => {
-    expect(outcomeAt(META, { claim: claim(), ok: { [B]: T + 1 } }, null, T + 1, L)).toEqual({ kind: 'final', w: A, why: 'game' });
+    expect(outcomeAt(META, { claim: claim(), ok: { [B]: T + 1 } }, T + 1, L)).toEqual({ kind: 'final', w: A, why: 'game' });
     // ok from the claimer itself means nothing
-    expect(outcomeAt(META, { claim: claim(), ok: { [A]: T + 1 } }, null, T + 1, L).kind).toBe('claimed');
+    expect(outcomeAt(META, { claim: claim(), ok: { [A]: T + 1 } }, T + 1, L).kind).toBe('claimed');
     for (const why of ['abandon', 'noreveal', 'noancient', 'concede'] as const) {
       expect(isForfeit(why), why).toBe(why !== 'concede');
-      expect(outcomeAt(META, { claim: claim({ why, seq: undefined, h: undefined }) }, null, T, L).kind, why).toBe('final');
-      expect(nextFinalityAt(META, { claim: claim({ why }) }, null, T, L), why).toBeNull();
+      expect(outcomeAt(META, { claim: claim({ why, seq: undefined, h: undefined }) }, T, L).kind, why).toBe('final');
+      expect(nextFinalityAt(META, { claim: claim({ why }) }, T, L), why).toBeNull();
     }
     expect(isForfeit('game')).toBe(false);
   });
 
   it('a dispute or a void is no contest, whatever the claim', () => {
-    expect(outcomeAt(META, { claim: claim(), ok: { [B]: T }, dispute: { [B]: { seq: 3, why: 'digest', at: T } } }, null, T, L))
+    expect(outcomeAt(META, { claim: claim(), ok: { [B]: T }, dispute: { [B]: { seq: 3, why: 'digest', at: T } } }, T, L))
       .toEqual({ kind: 'nocontest', why: 'dispute' });
-    expect(outcomeAt(META, { void: { why: 'noshow', by: A, at: T } }, null, T, L)).toEqual({ kind: 'nocontest', why: 'noshow' });
-    expect(nextFinalityAt(META, { claim: claim(), dispute: { [B]: { seq: 3, why: 'digest', at: T } } }, { [B]: on(T) }, T, L)).toBeNull();
+    expect(outcomeAt(META, { void: { why: 'noshow', by: A, at: T } }, T, L)).toEqual({ kind: 'nocontest', why: 'noshow' });
+    expect(nextFinalityAt(META, { claim: claim(), dispute: { [B]: { seq: 3, why: 'digest', at: T } } }, T, L)).toBeNull();
   });
 
   it('hasResult: a claim, a void or a dispute freezes the log; ok alone does not exist without a claim', () => {
     expect(hasResult(null)).toBe(false);
     expect(hasResult({})).toBe(false);
-    expect(hasResult({ dispute: {} })).toBe(false);
     expect(hasResult({ claim: claim() })).toBe(true);
     expect(hasResult({ void: { why: 'stale', by: A, at: T } })).toBe(true);
     expect(hasResult({ dispute: { [A]: { seq: 0, why: 'start', at: T } } })).toBe(true);
-    expect(outcomeAt(null, { claim: claim() }, null, T, L)).toEqual({ kind: 'open' });
+    expect(outcomeAt(null, { claim: claim() }, T, L)).toEqual({ kind: 'open' });
   });
 
   it('disputeSeq clamps into the rule\'s integer range 0 … maxSeq', () => {
@@ -87,6 +70,27 @@ describe('finality with a fake clock', () => {
     expect(disputeSeq(L.maxSeq + 10, L)).toBe(L.maxSeq);
     expect(disputeSeq(2.7, L)).toBe(2);
     expect(disputeSeq(Number.NaN, L)).toBe(0);
+  });
+});
+
+describe('applyDueAt: whose turn a rating change is (CONTRACT.md §6.12)', () => {
+  const over = T + L.disputeWindowMs;
+  /** When A and when B sends it, for A's claim changed by `change`, with the ok of `ok`. */
+  const due = (change: Partial<ResultClaim>, ok?: string): number[] =>
+    [A, B].map((me) => applyDueAt(META, { claim: claim(change), ...(ok ? { ok: { [ok]: T + 1 } } : {}) }, me, L));
+
+  it('at once for who claimed a forfeit and for who won by a concede; the other one once the window is over', () => {
+    for (const why of ['abandon', 'noreveal', 'noancient'] as const) expect(due({ why }), why).toEqual([0, over]);
+    expect(due({ why: 'concede', w: A, by: B }), 'B conceded').toEqual([0, over]);
+    expect(due({ why: 'concede', w: B, by: A }), 'A conceded').toEqual([over, 0]);
+  });
+
+  it("every other claim waits for the opponent's ok, and then both may", () => {
+    for (const why of ['game', 'afk'] as const) {
+      expect(due({ why }), why).toEqual([over, over]);
+      expect(due({ why }, B), why).toEqual([0, 0]);
+      expect(due({ why }, A), `${why}, with the claimer's own ok`).toEqual([over, over]);
+    }
   });
 });
 

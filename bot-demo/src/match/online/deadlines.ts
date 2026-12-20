@@ -5,17 +5,17 @@
 // of getPending(state). This watcher sends {t: 'claimTimeout'} through
 // session.submit() when that wait runs out on the server clock:
 //
-//  - the viewer is pending: at the shown deadline, head.at + turnShownMs, so the
-//    kind's default applies (and counts toward the viewer's AFK where the kind
-//    counts);
-//  - the opponent is pending: once head.at + turnMs has passed (the rules'
-//    window for the waiting player), plus DEADLINE_MARGIN_MS. The idle player
+//  - the viewer is pending: at the deadline that their screen counts down to
+//    (state.deadline), so the kind's default applies (and counts toward the
+//    viewer's AFK where the kind counts);
+//  - the opponent is pending: once the rules let the waiting player claim, which
+//    is turnMs after head.at, plus DEADLINE_MARGIN_MS. The idle player
 //    gets the same default, and the claim that brings them to afkLimit ends the
 //    game ('afk'; the session attaches the claim to the move).
 //
-// Both limits end earlier when the pending player's turn window does (it started
-// at head.ws, §6.8): windowShownMs after its start for the viewer's own wait,
-// windowMs for the opponent's. From then on every further step is overdue at once,
+// Both end earlier when the pending player's turn window does (§6.8): the rules
+// count windowMs from head.ws, and the state's deadline has its shorter time in
+// it already. From then on every further step is overdue at once,
 // so a player who kept the turn that long loses the rest of it, step by step. Such
 // a timeout leaves the AFK count of a player who has acted in that window alone; one
 // who has done nothing in it takes the strike (game/pending.ts, timeoutCountsTowardAfk).
@@ -43,7 +43,7 @@ import { endsByWindow, gameConfig, getPending, timeoutCountsTowardAfk, type Pend
 import type { Limits, MatchHead, MatchPresenceValue, MatchResult } from '../../net/contract';
 import { planAbandon } from './abandon';
 import { hasResult } from './result';
-import { DEADLINE_MARGIN_MS } from './session';
+import { DEADLINE_MARGIN_MS } from './times';
 import { Claimer, type ClaimSession } from './resilience/claimer';
 import { watchTriggers } from './resilience/triggers';
 import { ViewHub, serial, type WatchOptions, type Watcher } from './resilience/watch';
@@ -81,9 +81,9 @@ export interface TurnDeadlineView {
   readonly kind: PendingKind | null;
   /** True when the game waits on the viewer. */
   readonly mine: boolean;
-  /** The deadline shown to players: head.at + turnShownMs, or head.ws + windowShownMs if that is earlier. */
+  /** The deadline that both players see counted down: the state's. */
   readonly shownAt: number | null;
-  /** From then on the waiting player may claim the timeout: head.at + turnMs, or head.ws + windowMs if that is earlier. */
+  /** From then on the rules let the waiting player claim the timeout: head.at + turnMs, or head.ws + windowMs if that is earlier. */
   readonly claimAt: number | null;
   /** When this client sends claimTimeout; null when it will not. */
   readonly autoClaimAt: number | null;
@@ -118,7 +118,7 @@ export const NO_TURN_DEADLINE: TurnDeadlineView = Object.freeze({
 
 export interface TurnDeadlineInput {
   readonly viewer: Uid;
-  readonly limits: Pick<Limits, 'turnShownMs' | 'turnMs' | 'windowShownMs' | 'windowMs' | 'maxSeq'>;
+  readonly limits: Pick<Limits, 'turnMs' | 'windowMs' | 'maxSeq'>;
   readonly phase: SessionPhase;
   readonly state: GameState | null;
   /** The seq of `state` (the session's seq()). */
@@ -194,15 +194,12 @@ export function planTurnDeadline(input: TurnDeadlineInput): TurnDeadlinePlan {
   const none: TurnDeadlinePlan = { view: NO_TURN_DEADLINE, key: null };
   const { head, state, limits } = input;
   if (input.phase !== 'playing' || !state || !head || hasResult(input.result)) return none;
-  if (head.seq !== input.seq || head.toAct === '' || state.winner) return none;
-  if (typeof head.at !== 'number' || !Number.isFinite(head.at) || !(head.seq < limits.maxSeq)) return none;
+  if (head.seq !== input.seq || head.toAct === '' || state.winner || !state.deadline || !(head.seq < limits.maxSeq)) return none;
   const pending = getPending(state);
   if (!pending || pending.actors.length !== 1 || pending.actors[0] !== head.toAct) return none;
   const mine = head.toAct === input.viewer;
-  // Each limit of the wait (from head.at) ends with the turn window (from head.ws) if that is earlier.
-  const windowAt = typeof head.ws === 'number' && Number.isFinite(head.ws) ? head.ws : Infinity;
-  const shownAt = Math.min(head.at + limits.turnShownMs, windowAt + limits.windowShownMs);
-  const claimAt = Math.min(head.at + limits.turnMs, windowAt + limits.windowMs);
+  const shownAt = state.deadline.at;
+  const claimAt = Math.min(head.at + limits.turnMs, head.ws + limits.windowMs);
   const afkHeld = mine && input.abandonPending === true && ownClaimEndsMatch(state, pending, input.viewer);
   const autoClaimAt = mine ? shownAt : claimAt + DEADLINE_MARGIN_MS;
   return {

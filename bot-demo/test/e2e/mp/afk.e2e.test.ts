@@ -1,6 +1,6 @@
 import type { Browser } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
-import { DEADLINE_MARGIN_MS } from '../../../src/match/online/session.ts';
+import { DEADLINE_MARGIN_MS } from '../../../src/match/online/times.ts';
 import { E2E_LIMITS } from '../../../src/net/limits.ts';
 import { movesOf } from '../../lib/log.ts';
 import { launchChrome } from '../lib/browser.ts';

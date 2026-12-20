@@ -52,21 +52,20 @@ export type SubmitFailure =
   | 'illegal'
   /** The viewer has written all maxActsPerPlayer moves of the match: only concede and the timeouts are left. Nothing was written. */
   | 'budget'
-  /** The head is ahead of the replayed state and catching up did not close the gap. */
-  | 'behind'
+
   /** The server refused the write (permission denied): the slot was taken, the head moved, a result appeared, or a rules window was not open yet. The session catches up from the log. */
   | 'refused'
   /** Any other write error. */
   | 'error'
   /** dispose() was called. */
   | 'disposed'
-  /** `ifSeq` was given and the applied seq or the head had moved on when the call reached the front of the queue. Nothing was checked or written. */
+  /** `ifSeq` was given and the match had moved on when the call reached the front of the queue. Nothing was checked or written. */
   | 'stale';
 
 export interface SubmitOptions {
   /**
-   * Write only if the applied seq and the head seq both still equal this when
-   * the call reaches the front of the queue; otherwise resolve `stale`.
+   * Write only if the applied seq still equals this when the call reaches the
+   * front of the queue; otherwise resolve `stale`.
    */
   readonly ifSeq?: number;
 }

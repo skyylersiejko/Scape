@@ -15,7 +15,7 @@ import type { GameState } from '../../../src/types';
 import type { Uid } from '../../../src/game/actions/types';
 import { getPending } from '../../../src/game/pending';
 import { LIMITS, matchOutcome } from '../../../src/net/contract';
-import { DEADLINE_MARGIN_MS } from '../../../src/match/online/session';
+import { DEADLINE_MARGIN_MS } from '../../../src/match/online/times';
 import { buildStartState } from '../../../src/match/online/replay';
 import { attachResilience } from '../../../src/match/online/resilience';
 import { A, AutoSession, B, MID, T0, headOf, quietLog } from './fixtures';
@@ -62,7 +62,7 @@ describe("the viewer's own AFK-ending claim while the opponent is away (producti
 
   for (const gapMs of [10_000, 2_000, 500]) {
     it(`the opponent leaves ${gapMs} ms into the viewer's idle play step: two strikes go out, the third is held, the abandon claim wins`, async () => {
-      const { session, r, viewer, opponent } = idleInPlay1();
+      const { session, r, viewer } = idleInPlay1();
       await vi.advanceTimersByTimeAsync(gapMs);
       const P = Date.now();
       session.setPresence({ on: false, at: P });
@@ -84,8 +84,7 @@ describe("the viewer's own AFK-ending claim while the opponent is away (producti
       expect(last.at - banner.claimAt!).toBeLessThanOrEqual(LATENCY);
       // The held strike was never sent.
       expect(session.calls.map((c) => [c.action.t, c.opts?.ifSeq])).toEqual([['claimTimeout', 0], ['claimTimeout', 1], ['claimAbandon', 2]]);
-      const presence = { [opponent]: { on: false, at: P }, [viewer]: { on: true, at: T0 } };
-      expect(matchOutcome({ a: A, b: B }, session.result(), presence, last.at, LIMITS))
+      expect(matchOutcome({ a: A, b: B }, session.result(), last.at, LIMITS))
         .toEqual({ kind: 'final', w: viewer, why: 'abandon' });
       r.dispose();
     });

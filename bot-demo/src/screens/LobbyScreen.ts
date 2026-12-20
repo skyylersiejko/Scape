@@ -43,6 +43,7 @@ import {
   type PresenceStatus,
   type SubscribeOnlineOptions,
 } from '../net/presence';
+import { clockText } from '../ui/clockText';
 import { el } from '../ui/dom';
 import { mountFriendButton } from '../ui/friend-actions';
 import { picture, pictureOf, portrait } from '../ui/portrait';
@@ -130,14 +131,6 @@ function windowMatchMedia(query: string): MediaWatch | null {
   return typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(query) : null;
 }
 
-/** m:ss (h:mm:ss past an hour); negative or invalid input counts as 0. */
-export function formatElapsed(ms: number): string {
-  const total = Number.isFinite(ms) ? Math.max(0, Math.floor(ms / 1000)) : 0;
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const seconds = String(total % 60).padStart(2, '0');
-  return hours > 0 ? `${hours}:${String(minutes).padStart(2, '0')}:${seconds}` : `${minutes}:${seconds}`;
-}
 
 /** "N online", or "<limit>+ online" when the query hit its limit. */
 export function onlineCountText(snapshot: OnlineSnapshot): string {
@@ -634,7 +627,7 @@ export class LobbyScreen implements AppScreen {
   private updateElapsed(): void {
     const state = this.state;
     if (!this.elapsedEl || state.phase !== 'searching') return;
-    this.elapsedEl.textContent = formatElapsed(this.ctx.serverNow() - state.since);
+    this.elapsedEl.textContent = clockText(this.ctx.serverNow() - state.since, Math.floor);
   }
 
   private syncTimers(): void {

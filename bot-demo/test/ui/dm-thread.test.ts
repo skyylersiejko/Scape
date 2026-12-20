@@ -2,11 +2,11 @@
 // DmThread.ts, one thread of private messages on screen, on the fake database of chat-fakes.ts:
 // what each player sees and can do in it, what is downloaded when, and the actions of others.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { memoryStore } from '../../src/match/online/storage';
 import { accountOf } from '../../src/net/account';
 import { DmHeads, READ_STORE_PREFIX } from '../../src/net/dm';
 import { createFriends, type PageFriends } from '../../src/net/friends';
 import { SANCTION_FOREVER } from '../../src/net/social-contract';
+import { memoryStore } from '../../src/net/store';
 import { HIDDEN_MS, STAFF_NOTICE } from '../../src/ui/ChatPanel';
 import { mountDmThread, type DmActions, type DmThreadOptions, type MountedThread } from '../../src/ui/DmThread';
 import { settle, type FakePage, type FakeServer } from '../net/chat-fakes';

@@ -6,9 +6,9 @@ import type { GameState } from '../../src/types';
 import type { GameAction } from '../../src/game/actions/types';
 import { LocalBotController } from '../../src/match/LocalBotController';
 import type { MatchController, MatchListener } from '../../src/match/MatchController';
-import { browserStore, memoryStore, type KeyValueStore } from '../../src/match/online/storage';
 import { Achievements, DEVICE_ACHIEVEMENTS_KEY, WILLOW_LESSONS, achievementsOfPage, recordFeats } from '../../src/net/achievements';
 import type { AchievementId } from '../../src/net/contract';
+import { browserStore, memoryStore, type KeyValueStore } from '../../src/net/store';
 import { card, game, P1, P2 } from '../families/fixtures';
 
 const MID = '-Nabcdefghijklmnopqr';

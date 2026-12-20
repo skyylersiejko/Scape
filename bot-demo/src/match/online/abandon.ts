@@ -24,7 +24,7 @@
 import type { Uid } from '../../game/actions/types';
 import type { Limits, MatchHead, MatchPresenceValue, MatchResult } from '../../net/contract';
 import { hasResult } from './result';
-import { DEADLINE_MARGIN_MS } from './session';
+import { DEADLINE_MARGIN_MS } from './times';
 import { Claimer, type ClaimSession } from './resilience/claimer';
 import { watchTriggers } from './resilience/triggers';
 import { ViewHub, serial, type WatchOptions, type Watcher } from './resilience/watch';

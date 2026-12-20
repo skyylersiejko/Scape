@@ -14,7 +14,6 @@ import { readFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { OnlineContext } from '../../src/main';
-import { memoryStore } from '../../src/match/online/storage';
 import { accountOf } from '../../src/net/account';
 import { ensureGuest } from '../../src/net/auth';
 import { DAY_MS, LIMITS } from '../../src/net/contract';
@@ -25,6 +24,7 @@ import { startPresence } from '../../src/net/presence';
 import { limitedAct } from '../../src/net/rate';
 import { serverNow, watchServerTime } from '../../src/net/serverTime';
 import { dmUpdate, type Rings } from '../../src/net/social-contract';
+import { memoryStore } from '../../src/net/store';
 import { buildRulesText } from '../../tools/rules/lib/rules.mjs';
 import { AUTH_HOST, deleteUsers, verifyByMail } from './account-emulator';
 

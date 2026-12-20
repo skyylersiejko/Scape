@@ -95,8 +95,8 @@ vi.mock('../../src/net/achievementRows', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/net/achievementRows')>()),
   accountAchievementsOf: ({ uid }: { uid: string }) => { state.achievementsOf.push(uid); },
 }));
-vi.mock('../../src/match/online/ranked', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../src/match/online/ranked')>()),
+vi.mock('../../src/match/online/resolver', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/match/online/resolver')>()),
   resolvePending: () => ({ state: { kind: 'idle' }, subscribe: () => () => {}, stop: () => {} }),
 }));
 // The settings, which the lobby's banner takes its news from: none.

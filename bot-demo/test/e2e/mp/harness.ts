@@ -145,7 +145,7 @@ export class Namespace {
   /** The match's outcome as the rules see it now (matchOutcome over an owner read; server time ≈ local time here). */
   async outcome(mid: string, limits: Limits): Promise<Outcome> {
     const m = await this.match(mid);
-    return matchOutcome(m.meta, m.result ?? null, m.presence ?? null, Date.now(), limits);
+    return matchOutcome(m.meta, m.result ?? null, Date.now(), limits);
   }
 }
 

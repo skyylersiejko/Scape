@@ -7,10 +7,10 @@
 // happened when they refuse all the same. Every time is server time.
 
 import type { OnlineContext } from '../main';
+import { isPermissionDenied } from './answers';
 import { configOf, limitsOf, type ClientConfig } from './config';
 import { DAY_MS, utcDay, type ConfigLimits, type ServerStamp } from './contract';
 import type { FirebaseClient } from './firebase';
-import { isPermissionDenied } from './matchmaking';
 import { ratePath, ratesPath, type RateKind, type RateRow, type RateRows, type ThreadMessage } from './social-contract';
 
 /** What is needed of the page. */

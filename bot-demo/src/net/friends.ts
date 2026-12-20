@@ -16,10 +16,9 @@
 
 import type { Uid } from '../game/actions/types';
 import type { OnlineContext } from '../main';
-import { browserStore, memoryStore, type KeyValueStore } from '../match/online/storage';
 import { accountOf, watchMissing, type Missing, type PageAccount } from './account';
-import { isGuestName, isUid, isUsername, presencePath, profilePath, usernameKey, usernamePath, type PresenceStatus } from './contract';
-import { isPermissionDenied } from './matchmaking';
+import { isPermissionDenied } from './answers';
+import { isPlayerName, isUid, isUsername, presencePath, profilePath, usernameKey, usernamePath, type PresenceStatus } from './contract';
 import { isPresenceStatus, type OnlineSnapshot } from './presence';
 import { limitedAct, timeText } from './rate';
 import {
@@ -41,6 +40,7 @@ import {
   unblockUpdate,
   type RequestValue,
 } from './social-contract';
+import { browserStore, memoryStore, type KeyValueStore } from './store';
 
 // ── What there is to show ─────────────────────────────────────────────────────
 
@@ -180,7 +180,7 @@ export function friendsOf(ctx: OnlineContext): PageFriends {
 
 /** A name that may go into a sentence: usernames and guest names have only letters, digits, - and _. */
 function said(name: string | null | undefined, first = false): string {
-  if (typeof name === 'string' && (isUsername(name) || isGuestName(name))) return name;
+  if (isPlayerName(name)) return name;
   return first ? 'This player' : 'this player';
 }
 
@@ -559,7 +559,7 @@ export function createFriends(ctx: OnlineContext, options: FriendsOptions = {}):
     const { uid } = player;
     if (!isUid(uid) || me_(uid)) return failure('nobody', "That's you");
     const name = said(player.name ?? nameOf(uid));
-    if (player.name && (isUsername(player.name) || isGuestName(player.name))) {
+    if (isPlayerName(player.name)) {
       memory.names[uid] = player.name;
       saveMemory();
     }

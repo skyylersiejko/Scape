@@ -24,12 +24,10 @@ import { applyAction } from '../../game/reducer';
 import {
   ANCIENT_IDS,
   LIMITS,
-  MATCH_MODES,
   PROTOCOL_VERSION,
   TEST_LIMITS,
   actionEntries,
   onlineGameConfig,
-  isUid,
   otherPlayer,
   type DisputeWhy,
   type Limits,
@@ -41,6 +39,8 @@ import {
   type ResultClaim,
 } from '../../net/contract';
 import { E2E_LIMITS } from '../../net/limits';
+import { headOf, metaOf } from '../../net/matchRows';
+import { isObject } from '../../net/rows';
 import { deriveSeed, revealMatchesCommit } from '../online/handshake';
 import { stateDigest } from '../online/moves';
 import { buildStartState, checkClaim, checkStartMarker, replay, type StartState } from '../online/replay';
@@ -170,7 +170,6 @@ export interface ReplayModel {
 }
 
 type Raw = Record<string, unknown>;
-const isObject = (v: unknown): v is Raw => typeof v === 'object' && v !== null && !Array.isArray(v);
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const text = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 
@@ -191,17 +190,6 @@ export const MODEL_TEXT = {
   timers: "This match was played with other timers than this build's: its start doesn't match this build's start state, and it does match another build's. Judge it in a build with the players' timers.",
 } as const;
 
-function readMeta(v: unknown): MatchMeta | null {
-  if (!isObject(v)) return null;
-  const { a, b, at, mode } = v;
-  if (!isUid(a) || !isUid(b) || a === b || num(at) === null) return null;
-  if (!(MATCH_MODES as readonly unknown[]).includes(mode)) return null;
-  return v as unknown as MatchMeta;
-}
-
-function readHead(v: unknown): MatchHead | null {
-  return isObject(v) && num(v.seq) !== null ? (v as unknown as MatchHead) : null;
-}
 
 function readPick(v: unknown): { readonly d: AncientId; readonly at: number } | null {
   if (!isObject(v) || !(ANCIENT_IDS as readonly unknown[]).includes(v.d) || num(v.at) === null) return null;
@@ -252,14 +240,18 @@ function logOf(match: unknown): unknown {
 async function judge(input: ReplayInput): Promise<ReplayModel> {
   const provider = input.digestProvider === undefined ? webCryptoDigest() : input.digestProvider;
   const node = isObject(input.match) ? input.match : null;
-  const meta = readMeta(node?.meta);
-  const head = readHead(node?.head);
+  const meta = metaOf(node?.meta);
+  const head = headOf(node?.head);
   const result = isObject(node?.result) ? (node.result as MatchResult) : null;
   const log = logOf(node);
   const draft: Draft = { mid: input.mid, meta, head, result, log, handshake: null, start: null, states: [], digests: [], events: [], computed: null };
 
-  if (!meta) return finish(draft, { kind: 'refused', reason: MODEL_TEXT.noMeta });
-  if (meta.v !== PROTOCOL_VERSION) return finish(draft, { kind: 'refused', reason: versionRefusal(meta.v) });
+  if (!meta || meta.v !== PROTOCOL_VERSION) {
+    // Another version's meta may have other fields: its number is enough to say which one it was.
+    const v = isObject(node?.meta) ? node.meta.v : undefined;
+    const other = meta !== null || (typeof v === 'number' && v !== PROTOCOL_VERSION);
+    return finish(draft, { kind: 'refused', reason: other ? versionRefusal(v) : MODEL_TEXT.noMeta });
+  }
 
   try {
     // The handshake (§6.4): both commitments, then the seed.

@@ -21,13 +21,13 @@ export const T0 = 1_764_770_000_000;
 const META = { a: A, b: B, at: T0 - 60_000 } as const;
 const SEED = '00112233445566778899aabbccddeeff';
 
-/** S0 of a fixed match (TEST_LIMITS timers): the first player's first play phase, its turn window 1 s old at T0. */
-export function startState(): { s0: GameState; first: Uid; second: Uid } {
+/** S0 of a fixed match (TEST_LIMITS timers): the first player's first play phase, which began with the later pick at `at`. */
+export function startState(at = T0 - 1_000): { s0: GameState; first: Uid; second: Uid } {
   const s = buildStartState({
     mid: MID,
     meta: META,
     seed: SEED,
-    picks: { [A]: { d: 'misty_isle', at: T0 - 2_000 }, [B]: { d: 'nest_of_swarm', at: T0 - 1_000 } },
+    picks: { [A]: { d: 'misty_isle', at: at - 1_000 }, [B]: { d: 'nest_of_swarm', at } },
     limits: TEST_LIMITS,
   });
   if (!s.ok) throw new Error(s.reason);

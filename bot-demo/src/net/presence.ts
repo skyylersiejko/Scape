@@ -23,24 +23,25 @@
 // orderByChild('on').equalTo(true).limitToFirst(<= 200).
 
 import type { DataSnapshot } from 'firebase/database';
+import { isPermissionDenied } from './answers';
 import {
   LOBBY_QUERY_MAX,
   PRESENCE_ROOT,
   PRESENCE_STATUSES,
   isPicture,
+  isPlayerName,
   isUid,
   presencePath,
   type PresenceStatus,
 } from './contract';
 import type { FirebaseClient } from './firebase';
+import { isObject } from './rows';
 import { serverNow } from './serverTime';
 
 /** contract.ts PRESENCE_ROOT. */
 export const PRESENCE_PATH = PRESENCE_ROOT;
 /** Upper bound for the online query: contract.ts LOBBY_QUERY_MAX, 200 (the rules allow no more). */
 export const ONLINE_QUERY_LIMIT = LOBBY_QUERY_MAX;
-/** Names longer than this are cut when read back. */
-export const PRESENCE_NAME_MAX = 24;
 /**
  * The shortest time between two writes that leave the row online: the rules' PRESENCE_GAP_MS
  * (tools/rules/lib/lobby.mjs; a test keeps the two equal). Counted on this page's clock from
@@ -399,14 +400,6 @@ function createPresence(client: FirebaseClient, options: PresenceOptions): OwnPr
   return handle;
 }
 
-/** A refusal by the rules: the SDK's PERMISSION_DENIED (matchmaking.ts has the same test). */
-function isPermissionDenied(error: unknown): boolean {
-  if (typeof error !== 'object' || error === null) return false;
-  const { code, message } = error as { code?: unknown; message?: unknown };
-  if (typeof code === 'string' && code.toUpperCase() === 'PERMISSION_DENIED') return true;
-  return typeof message === 'string' && /permission[_ ]denied/i.test(message);
-}
-
 // ── Who is online ─────────────────────────────────────────────────────────────
 
 export interface OnlineUser {
@@ -487,10 +480,10 @@ function readOnlineSnapshot(snap: DataSnapshot, limit: number): OnlineSnapshot {
 export function parseOnlineRows(rows: ReadonlyArray<readonly [string, unknown]>, limit: number): OnlineSnapshot {
   const users: OnlineUser[] = [];
   for (const [uid, row] of rows) {
-    if (!isUid(uid) || !isRecord(row) || row.on !== true) continue;
+    if (!isUid(uid) || !isObject(row) || row.on !== true) continue;
     users.push({
       uid,
-      name: cleanName(row.n),
+      name: isPlayerName(row.n) ? row.n : 'Guest',
       st: isPresenceStatus(row.st) ? row.st : null,
       picture: isPicture(row.i) ? row.i : null,
       at: typeof row.at === 'number' && Number.isFinite(row.at) ? row.at : null,
@@ -503,12 +496,9 @@ export function isPresenceStatus(value: unknown): value is PresenceStatus {
   return typeof value === 'string' && (PRESENCE_STATUSES as readonly string[]).includes(value);
 }
 
-function cleanName(value: unknown): string {
-  if (typeof value !== 'string') return 'Guest';
-  const cleaned = value.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, PRESENCE_NAME_MAX);
-  return cleaned === '' ? 'Guest' : cleaned;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+/** The name in a player's row, or null when there is none. Rejects when it can't be read. */
+export async function readName(client: FirebaseClient, uid: string): Promise<string | null> {
+  const db = client.sdk.database;
+  const name: unknown = (await db.get(db.ref(client.db, `${presencePath(uid)}/n`))).val();
+  return isPlayerName(name) ? name : null;
 }

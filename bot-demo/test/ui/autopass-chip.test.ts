@@ -4,7 +4,7 @@
 // that come just too late. When it passes at all is autopass.ts's business
 // (test/match/online/autopass.test.ts); the item in real browsers: test/e2e/autopass.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { memoryStore, type KeyValueStore } from '../../src/match/online/storage';
+import { memoryStore, type KeyValueStore } from '../../src/net/store';
 import * as chromeItems from '../../src/screens/match/chrome-items';
 import { AUTO_PASS_STORAGE_KEY, LATE_PRESS_MS, autoPassChip, mountAutoPass } from '../../src/ui/match/AutoPassChip';
 import { position } from '../legal/positions';

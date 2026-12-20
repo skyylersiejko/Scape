@@ -15,10 +15,11 @@
 import type { Uid } from '../game/actions/types';
 import type { OnlineContext } from '../main';
 import type { StaffRole } from '../admin/registry';
+import { isPermissionDenied } from './answers';
 import { configOf } from './config';
 import {
   configFlagUpdate,
-  isGuestName,
+  isPlayerName,
   isUsername,
   newsUpdate,
   presencePath,
@@ -31,7 +32,6 @@ import {
 } from './contract';
 import type { FirebaseClient } from './firebase';
 import type { Missing } from './account';
-import { isPermissionDenied } from './matchmaking';
 import { limitedAct, timeText } from './rate';
 import {
   MODLOG_QUERY_MAX,
@@ -583,7 +583,7 @@ async function readName(client: FirebaseClient, uid: Uid): Promise<string | null
   const username = await read(`${profilePath(uid)}/n`);
   if (isUsername(username)) return username;
   const shown = await read(`${presencePath(uid)}/n`);
-  return isGuestName(shown) || isUsername(shown) ? shown : null;
+  return isPlayerName(shown) ? shown : null;
 }
 
 // ── Staff acts ────────────────────────────────────────────────────────────────

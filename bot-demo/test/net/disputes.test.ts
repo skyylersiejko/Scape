@@ -22,7 +22,10 @@ import { FakeServer, guest, settle, type FakePage } from './chat-fakes';
 import { DISPUTE_CONFIG, disputesReads, disputesRules, rankedMeta, ratingRow } from './disputes-fakes';
 import { withPush } from './mod-fakes';
 
-vi.mock('../../src/match/online/ranked', () => ({ applyRanked: vi.fn(async () => 'applied') }));
+vi.mock('../../src/match/online/ranked', async (real) => ({
+  ...(await real<typeof import('../../src/match/online/ranked')>()),
+  applyRanked: vi.fn(async () => 'applied'),
+}));
 
 const NOON = Date.UTC(2026, 11, 17, 12, 0);
 const MID = '-Nmatch0000000000001';

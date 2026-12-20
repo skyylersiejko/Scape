@@ -2,7 +2,7 @@
 import type { GameState } from '../../../src/types';
 import type { Uid } from '../../../src/game/actions/types';
 import { applyAction } from '../../../src/game/reducer';
-import { TEST_LIMITS, actionKey, type ActionEntry, type MatchHead, type ResultClaim } from '../../../src/net/contract';
+import { TEST_LIMITS, actionKey, headAfter, type ActionEntry, type MatchHead, type ResultClaim } from '../../../src/net/contract';
 import { buildStartState, type StartState } from '../../../src/match/online/replay';
 import { prepareMove, toActOf } from '../../../src/match/online/moves';
 import type { OnlineMatchControllerOptions } from '../../../src/match/online/OnlineMatchController';
@@ -32,10 +32,6 @@ export function start(over: { seed?: string; pickA?: { d: string; at: number }; 
   return s;
 }
 
-/** The counters of the head after `prev`, as moveUpdate() writes them and the server stamps them. `a` is the match's a. */
-export function countedOn(prev: MatchHead, by: Uid, toAct: Uid | '', at: number, a: Uid = A): Pick<MatchHead, 'na' | 'nb' | 'ws'> {
-  return { na: prev.na + (by === a ? 1 : 0), nb: prev.nb + (by === a ? 0 : 1), ws: toAct === prev.toAct ? prev.ws : at };
-}
 
 export interface PlayedLog {
   /** The log as the database holds it: actions/{actionKey(n)} = entry. */
@@ -79,7 +75,7 @@ export function playLog(s0: GameState, moves: number, opts: { seed?: number; pol
     state = applied.state;
     states.push(state);
     digests[n] = w.h;
-    head = { seq: n, by: actor, at, toAct: w.toAct, h: w.h, ...countedOn(head, actor, w.toAct, at) };
+    head = headAfter({ meta: META, head }, w, at);
     if (w.claim) claim = { w: w.claim.w, why: w.claim.why, by: actor, at, seq: n, h: w.h };
     now += 100;
   }

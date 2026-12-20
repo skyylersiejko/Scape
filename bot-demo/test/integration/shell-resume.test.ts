@@ -68,8 +68,8 @@ vi.mock('../../src/net/cup', async (importOriginal) => {
     },
   };
 });
-vi.mock('../../src/match/online/ranked', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../src/match/online/ranked')>()),
+vi.mock('../../src/match/online/resolver', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/match/online/resolver')>()),
   resolvePending: (client: unknown, options: Record<string, unknown>) => {
     fakes.steps.push('resolver');
     fakes.resolvers.push({ client, options });

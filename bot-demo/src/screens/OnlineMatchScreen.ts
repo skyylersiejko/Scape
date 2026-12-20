@@ -31,10 +31,12 @@ import type { AppScreen, OnlineContext } from '../main';
 import { OnlineMatchController } from '../match/online/OnlineMatchController';
 import { attachResilience, type Resilience } from '../match/online/resilience';
 import { OnlineMatchSession } from '../match/online/session';
-import { browserStore, forgetSecret } from '../match/online/storage';
+import { forgetSecret } from '../match/online/storage';
 import type { Account } from '../net/account';
+import { errorText } from '../net/answers';
 import { showingMatch } from '../net/budget';
 import { onlineLimits } from '../net/limits';
+import { browserStore } from '../net/store';
 import { el } from '../ui/dom';
 import { claimReason, noContestReason } from '../ui/match/ResultStatus';
 import { BotGameScreen } from './BotGameScreen';
@@ -69,10 +71,6 @@ const NOT_OURS = ['the match does not exist', 'you are not a player in this matc
 const PAGE_STYLE = 'display:flex;align-items:center;justify-content:center;height:100vh;background:rgba(51, 0, 51);';
 const BOX_STYLE = 'display:flex;flex-direction:column;align-items:center;gap:16px;padding:32px 40px;'
   + 'min-width:min(420px,90vw);text-align:center;';
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 export class OnlineMatchScreen implements AppScreen {
   private readonly ctx: OnlineContext;

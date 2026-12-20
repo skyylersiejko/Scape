@@ -4,10 +4,10 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
 import type { FirebaseClient } from '../../../src/net/firebase';
-import { PROTOCOL_VERSION, TEST_LIMITS } from '../../../src/net/contract';
-import { OPPONENT_NAME_WAIT_MS, OnlineMatchSession } from '../../../src/match/online/session';
+import { PROTOCOL_VERSION, TEST_LIMITS, type MatchResult, type PresenceStatus } from '../../../src/net/contract';
+import { memoryStore } from '../../../src/net/store';
+import { OPPONENT_NAME_WAIT_MS, OnlineMatchSession, type OnlineMatchSessionOptions } from '../../../src/match/online/session';
 import { OnlineMatchController } from '../../../src/match/online/OnlineMatchController';
-import { memoryStore } from '../../../src/match/online/storage';
 import { A, B, MID, NO_CLAIMS } from './fixtures';
 
 /** Never started: the constructor only keeps the SDK handle. */
@@ -43,7 +43,7 @@ describe('opponentNameRead()', () => {
  * handshake; listeners never fire except .info/connected; writes resolve.
  * Counts connection holds and attached listeners.
  */
-function fakeDatabase(getDelayMs = 0, rule: (path: string, value: Record<string, unknown>) => boolean = () => true) {
+function fakeDatabase(getDelayMs = 0, rule: (path: string, value: Record<string, unknown>) => boolean = () => true, result?: MatchResult) {
   const written: Array<[path: string, value: Record<string, unknown>]> = [];
   let holds = 0;
   let listening = 0;
@@ -66,7 +66,7 @@ function fakeDatabase(getDelayMs = 0, rule: (path: string, value: Record<string,
     get: async (ref: { path: string }) => {
       if (getDelayMs) await sleep(getDelayMs);
       return {
-        val: () => (ref.path === `matches/${MID}` ? { meta: { a: A, b: B, mode: 'casual', v: PROTOCOL_VERSION, at: Date.now() } } : null),
+        val: () => (ref.path === `matches/${MID}` ? { meta: { a: A, b: B, mode: 'casual', v: PROTOCOL_VERSION, at: Date.now() }, result } : null),
         forEach: () => false,
       };
     },
@@ -105,7 +105,8 @@ function fakeDatabase(getDelayMs = 0, rule: (path: string, value: Record<string,
   };
 }
 
-const joinable = (f: ReturnType<typeof fakeDatabase>, options: { skin?: string | null } = {}) => new OnlineMatchSession({
+const joinable = (f: ReturnType<typeof fakeDatabase>, options: Pick<OnlineMatchSessionOptions, 'skin' | 'presence'> = {}) => new OnlineMatchSession({
+  presence: null,
   ...options,
   client: f.client,
   mid: MID,
@@ -115,7 +116,6 @@ const joinable = (f: ReturnType<typeof fakeDatabase>, options: { skin?: string |
   store: memoryStore(),
   retain: f.retain,
   digestProvider: null,
-  presence: null,
   logger: { warn: () => {}, info: () => {} },
 });
 
@@ -154,6 +154,37 @@ describe('the card back', () => {
     expect(s.skinOf(B)).toBeNull();
     setup.c = { [A]: { h: 'x', at: 1, k: '13469' }, [B]: { h: 'x', at: 1, k: '<img src=x>' } };
     expect([s.skinOf(A), s.skinOf(B), s.skinOf('')]).toEqual(['13469', null, null]);
+  });
+});
+
+describe("the player's status in the lobby's list", () => {
+  function status() {
+    let now: PresenceStatus = 'queue';
+    const asked: PresenceStatus[] = [];
+    const setStatus = async (next: PresenceStatus) => {
+      asked.push(next);
+      now = next;
+    };
+    return { asked, presence: { getStatus: () => now, setStatus } };
+  }
+
+  it('says "in a match" while it is played, and "in the lobby" after it', async () => {
+    const { asked, presence } = status();
+    const s = joinable(fakeDatabase(), { presence });
+    await s.start();
+    expect(asked).toEqual(['match']);
+    await s.dispose();
+    expect(asked).toEqual(['match', 'lobby']);
+  });
+
+  it('never says "in a match" for one that is over when it is opened', async () => {
+    const { asked, presence } = status();
+    await presence.setStatus('lobby');
+    const s = joinable(fakeDatabase(0, () => true, { void: { why: 'noshow', by: B, at: 1 } }), { presence });
+    await s.start();
+    expect(s.phase).toBe('ended');
+    await s.dispose();
+    expect(asked).toEqual(['lobby']);
   });
 });
 

@@ -7,22 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PROTOCOL_VERSION, TEST_LIMITS, pairUpdate } from '../../src/net/contract';
 import { onlineHolds } from '../../src/net/firebase';
 import {
-  JOIN_TIMEOUT_MS,
-  MATCHMAKING_ERRORS,
-  NEWER_INITIATES_AFTER_MS,
-  NOSHOW_SHUN_MS,
-  QUEUE_JOIN_GAP_MS,
-  QUEUE_QUERY_LIMIT,
-  casualJoinUpdate,
-  createMatchmaker,
-  eligibleEntries,
-  isPermissionDenied,
-  planPairing,
-  tryPair,
-  type Matchmaker,
-  type MatchmakerOptions,
-  type MatchmakingState,
+  JOIN_TIMEOUT_MS, MATCHMAKING_ERRORS, NOSHOW_SHUN_MS, QUEUE_JOIN_GAP_MS, QUEUE_QUERY_LIMIT, casualJoinUpdate,
+  createMatchmaker, type Matchmaker, type MatchmakerOptions, type MatchmakingState,
 } from '../../src/net/matchmaking';
+import { NEWER_INITIATES_AFTER_MS, eligibleEntries, planPairing, tryPair } from '../../src/net/pairing';
 import { QUEUE_JOIN_GAP_MS as RULES_JOIN_GAP_MS } from '../../tools/rules/lib/lobby.mjs';
 import { SERVER_TS } from './fakes';
 import {
@@ -40,7 +28,6 @@ const ME = 'u1';
 const ENTRY = 'mm/q/u1';
 const ACTIVE = 'active/u1';
 const QUEUE = 'mm/q';
-const PRESENCE = 'presence';
 const MID = '-NmmMatch00000000001';
 const OTHER_MID = '-NmmMatch00000000002';
 /** The server clock runs ahead of the local one: decisions must use serverNow(). */
@@ -58,10 +45,6 @@ const writes = (calls: Call[]): Call[] => calls.filter((c) => !READS.has(c[0] as
 const isJoin = (c: Call): boolean => c[0] === 'update' && typeof c[2] === 'object' && c[2] !== null && STAMP in c[2];
 const entry = (at: number, extra: Record<string, unknown> = {}) => ({ at, v: PROTOCOL_VERSION, ...extra });
 
-/** presence query rows: these uids are online. */
-function online(...uids: string[]): Record<string, unknown> {
-  return Object.fromEntries(uids.map((uid, i) => [uid, { on: true, at: 1, n: `Guest-${2000 + i}`, st: 'queue' }]));
-}
 
 interface Rig {
   db: MatchDatabase;
@@ -152,8 +135,17 @@ describe('eligibleEntries', () => {
 
   it('leaves out owners whose presence is not on, but never this player', () => {
     const raw = { a: entry(1), me: entry(2), b: entry(3) };
-    expect(eligibleEntries(raw, { online: new Set(['b']), me: 'me' })).toEqual([{ uid: 'me', at: 2 }, { uid: 'b', at: 3 }]);
-    expect(eligibleEntries(raw, { online: null, me: 'me' })).toHaveLength(3);
+    expect(eligibleEntries(raw, { isOn: (uid) => uid === 'b', me: 'me' })).toEqual([{ uid: 'me', at: 2 }, { uid: 'b', at: 3 }]);
+    expect(eligibleEntries(raw, { isOn: () => undefined, me: 'a' })).toEqual([{ uid: 'a', at: 1 }]);
+    expect(eligibleEntries(raw, { me: 'me' })).toHaveLength(3);
+  });
+
+  it('ends before the first entry whose owner may or may not be there', () => {
+    const raw = { a: entry(1), taken: entry(2, { claim: { by: 'x', m: MID } }), b: entry(3), c: entry(4), d: entry(5) };
+    const eligible = (on: Record<string, boolean>) => eligibleEntries(raw, { isOn: (uid) => on[uid] }).map(({ uid }) => uid);
+    expect(eligible({ a: true, b: false, c: true, d: true })).toEqual(['a', 'c', 'd']); // the taken one holds nobody up
+    expect(eligible({ a: true, b: false, d: true })).toEqual(['a']);
+    expect(eligible({ b: true, c: true, d: true })).toEqual([]);
   });
 });
 
@@ -190,17 +182,6 @@ describe('planPairing (§6.2 convention)', () => {
     const tied = eligibleEntries({ zed: entry(7), amy: entry(7) });
     expect(planPairing(tied, 'amy', 0)).toMatchObject({ kind: 'initiate', partner: { uid: 'zed' } });
     expect(planPairing(tied, 'zed', 0)).toMatchObject({ kind: 'wait', partner: { uid: 'amy' } });
-  });
-});
-
-describe('isPermissionDenied', () => {
-  it('recognises the SDK refusal and nothing else', () => {
-    expect(isPermissionDenied(permissionDenied())).toBe(true);
-    expect(isPermissionDenied(new Error('permission_denied at /mm/q/u1'))).toBe(true);
-    expect(isPermissionDenied({ code: 'permission_denied' })).toBe(true);
-    expect(isPermissionDenied(new Error('Client is offline.'))).toBe(false);
-    expect(isPermissionDenied('PERMISSION_DENIED')).toBe(false);
-    expect(isPermissionDenied(null)).toBe(false);
   });
 });
 
@@ -396,7 +377,7 @@ describe('pairing', () => {
     const r = rig();
     const t = r.now();
     await searching(r, t);
-    r.db.emit(PRESENCE, online(ME, 'u2'));
+    r.db.online('u2');
     const update = deferred();
     r.db.holdNextUpdate(update);
     r.db.emit(QUEUE, { u1: entry(t), u2: entry(t + 10) });
@@ -414,7 +395,7 @@ describe('pairing', () => {
     expect(r.mm.state()).toEqual({ phase: 'paired', mid, opponent: { uid: 'u2', name: 'Guest-2222' } });
     expect(writes(r.db.calls).slice(-2)).toEqual([['remove', ENTRY], ['onDisconnect.cancel', ENTRY]]);
     expect(r.holds.count()).toBe(1); // kept until reset()
-    for (const path of [ACTIVE, ENTRY, QUEUE, PRESENCE]) expect(r.db.listenerCount(path)).toBe(0);
+    for (const path of [ACTIVE, ENTRY, QUEUE, 'presence/u2/on']) expect(r.db.listenerCount(path)).toBe(0);
 
     r.mm.reset();
     expect(r.mm.state()).toEqual({ phase: 'idle' });
@@ -426,7 +407,7 @@ describe('pairing', () => {
     const r = rig();
     const t = r.now();
     await searching(r, t);
-    r.db.emit(PRESENCE, online(ME, 'u0'));
+    r.db.online('u0');
     r.db.emit(QUEUE, { u0: entry(t - 50), u1: entry(t) });
     await tick(NEWER_INITIATES_AFTER_MS - 100);
     expect(updates(r)).toEqual([]);
@@ -438,7 +419,7 @@ describe('pairing', () => {
     const r = rig();
     const t = r.now();
     await searching(r, t);
-    r.db.emit(PRESENCE, online(ME, 'u2', 'u3', 'u4'));
+    r.db.online('u2', 'u3', 'u4');
     const queue: Record<string, unknown> = {
       u2: entry(t - 300, { claim: { by: 'u9', m: MID } }),
       u3: { at: t - 200, v: PROTOCOL_VERSION + 1 },
@@ -453,17 +434,45 @@ describe('pairing', () => {
     expect(writes(r.db.calls).filter((c) => c[0] === 'remove')).toEqual([]);
   });
 
+  it('asks only whether the players in the queue are there, and lets go of those who leave it', async () => {
+    const r = rig();
+    const t = r.now();
+    await searching(r, t);
+    r.db.online();
+    const followed = () => ['', '/u1/on', '/u0/on', '/u2/on', '/u3/on'].map((of) => r.db.listenerCount(`presence${of}`));
+    r.db.emit(QUEUE, { u0: entry(t - 10), u1: entry(t), u2: entry(t + 10) });
+    expect(followed()).toEqual([0, 0, 1, 1, 0]);
+    r.db.emit(QUEUE, { u1: entry(t), u2: entry(t + 10), u3: entry(t + 20) });
+    expect(followed()).toEqual([0, 0, 0, 1, 1]);
+    expect(updates(r)).toEqual([]);
+    r.db.online('u3'); // comes back while in the queue
+    expect(updates(r)).toEqual([['update', '', pairUpdate(r.db.pushed[0], ME, 'u3', SERVER_TS)]]);
+  });
+
+  it('waits for the answer about every earlier player, and about no later one', async () => {
+    const r = rig();
+    const t = r.now();
+    await searching(r, t);
+    r.db.emit(QUEUE, { u0: entry(t - 10), u1: entry(t), u2: entry(t + 10), u3: entry(t + 20) });
+    r.db.emit('presence/u2/on', true);
+    await tick(NEWER_INITIATES_AFTER_MS + 100);
+    expect(updates(r)).toEqual([]); // with u0 there, this player would be theirs
+    r.db.emit('presence/u0/on', null);
+    expect(updates(r)).toEqual([['update', '', pairUpdate(r.db.pushed[0], ME, 'u2', SERVER_TS)]]);
+  });
+
   it('deletes an entry at least queueStaleMs old whose owner is offline (server time)', async () => {
     const r = rig();
     const t = r.now();
     await searching(r, t);
     r.db.holdNextRemove(rejected(permissionDenied())); // another client deleted it first: fine
-    r.db.emit(PRESENCE, online(ME));
     r.db.emit(QUEUE, {
       old: entry(t - TEST_LIMITS.queueStaleMs),
       young: entry(t - TEST_LIMITS.queueStaleMs + 500),
       u1: entry(t),
     });
+    expect(writes(r.db.calls).filter((c) => c[0] === 'remove')).toEqual([]); // nobody has said yet who is there
+    r.db.online();
     await tick();
     expect(writes(r.db.calls).filter((c) => c[0] === 'remove')).toEqual([['remove', 'mm/q/old']]);
     expect(updates(r)).toEqual([]);
@@ -475,7 +484,7 @@ describe('pairing', () => {
     const r = rig();
     const t = r.now();
     await searching(r, t);
-    r.db.emit(PRESENCE, online(ME, 'u2'));
+    r.db.online('u2');
     const lost = deferred();
     r.db.holdNextUpdate(lost);
     r.db.emit(QUEUE, { u1: entry(t), u2: entry(t + 10) });
@@ -504,7 +513,7 @@ describe('pairing', () => {
     const r = rig();
     const t = r.now();
     await searching(r, t);
-    r.db.emit(PRESENCE, online(ME, 'u2'));
+    r.db.online('u2');
     const lost = deferred();
     r.db.holdNextUpdate(lost);
     r.db.emit(QUEUE, { u1: entry(t), u2: entry(t + 10) });
@@ -523,7 +532,7 @@ describe('pairing', () => {
     const t = r.now();
     await searching(r, t);
     for (let i = 0; i < 20; i += 1) r.db.holdNextUpdate(rejected(permissionDenied()));
-    r.db.emit(PRESENCE, online(ME, 'u2'));
+    r.db.online('u2');
     r.db.emit(QUEUE, { u1: entry(t), u2: entry(t + 10) });
     // Backoffs of 100, 200, 400, 800, 1000, 1000 ms (+1 ms each), then a 5 s pause.
     await tick(3_506);
@@ -595,7 +604,7 @@ describe('a casual no-show (review quota Q7)', () => {
     await afterMatch(r, new Promise((resolve) => { answer = resolve; }));
     const t = await searchAgain(r);
     expect(r.db.calls.filter((c) => c[0] === 'get' && c[1] === VOID)).toHaveLength(1);
-    r.db.emit(PRESENCE, online(ME, 'u2'));
+    r.db.online('u2');
     r.db.emit(QUEUE, { u1: entry(t), u2: entry(t + 10) }); // older: would initiate at once
     await tick();
     expect(updates(r)).toEqual([]); // not before the void is read
@@ -603,7 +612,7 @@ describe('a casual no-show (review quota Q7)', () => {
     await tick(NEWER_INITIATES_AFTER_MS + 100);
     expect(updates(r)).toEqual([]);
     expect(r.mm.state()).toMatchObject({ phase: 'searching' });
-    r.db.emit(PRESENCE, online(ME, 'u2', 'u3'));
+    r.db.online('u2', 'u3');
     r.db.emit(QUEUE, { u1: entry(t), u2: entry(t + 10), u3: entry(t + 20) });
     expect(updates(r)).toEqual([['update', '', pairUpdate(r.db.pushed[0], ME, 'u3', SERVER_TS)]]);
     expect(r.errors).toEqual([]);
@@ -613,7 +622,7 @@ describe('a casual no-show (review quota Q7)', () => {
     const r = rig({ mm: { limits: { ...TEST_LIMITS, queueMaxAgeMs: 2 * NOSHOW_SHUN_MS } } }); // entries that stay young
     await afterMatch(r, { why: 'noshow', by: ME, at: 5 });
     const t = await searchAgain(r);
-    r.db.emit(PRESENCE, online(ME, 'u2'));
+    r.db.online('u2');
     r.db.emit(QUEUE, { u1: entry(t), u2: entry(t + 10) });
     await tick(NOSHOW_SHUN_MS - GAP - 1_000);
     expect(updates(r)).toEqual([]);
@@ -626,7 +635,7 @@ describe('a casual no-show (review quota Q7)', () => {
       const r = rig();
       await afterMatch(r, ended);
       const t = await searchAgain(r);
-      r.db.emit(PRESENCE, online(ME, 'u2'));
+      r.db.online('u2');
       r.db.emit(QUEUE, { u1: entry(t), u2: entry(t + 10) });
       expect(updates(r)).toEqual([['update', '', pairUpdate(r.db.pushed[0], ME, 'u2', SERVER_TS)]]);
       expect(r.errors).toEqual([]);
@@ -648,6 +657,8 @@ describe('cancel(), setWillow(), reset(), dispose()', () => {
   it('cancel() while searching: idle at once; deletes the entry, then its onDisconnect; presence lobby', async () => {
     const r = rig();
     await searching(r);
+    r.db.emit(QUEUE, { u1: entry(r.now()), u2: entry(r.now()) });
+    expect(r.db.listenerCount('presence/u2/on')).toBe(1);
     const before = r.db.calls.length;
     const done = r.mm.cancel();
     expect(r.mm.state()).toEqual({ phase: 'idle' });
@@ -655,7 +666,7 @@ describe('cancel(), setWillow(), reset(), dispose()', () => {
     expect(r.presence.statuses).toEqual(['queue', 'lobby']);
     await done;
     expect(r.holds.count()).toBe(0);
-    for (const path of [ACTIVE, ENTRY, QUEUE, PRESENCE]) expect(r.db.listenerCount(path)).toBe(0);
+    for (const path of [ACTIVE, ENTRY, QUEUE, 'presence/u2/on']) expect(r.db.listenerCount(path)).toBe(0);
     expect(r.presence.connectionListeners()).toBe(0);
   });
 
@@ -771,11 +782,12 @@ describe('cancel(), setWillow(), reset(), dispose()', () => {
   it('dispose(): releases the hold and the listeners, writes nothing, ignores later events', async () => {
     const r = rig();
     await searching(r);
+    r.db.emit(QUEUE, { u1: entry(r.now()), u2: entry(r.now()) });
     const before = r.db.calls.length;
     const seen = r.states.length;
     r.mm.dispose();
     expect(r.holds.count()).toBe(0);
-    for (const path of [ACTIVE, ENTRY, QUEUE, PRESENCE]) expect(r.db.listenerCount(path)).toBe(0);
+    for (const path of [ACTIVE, ENTRY, QUEUE, 'presence/u2/on']) expect(r.db.listenerCount(path)).toBe(0);
     expect(r.presence.connectionListeners()).toBe(0);
     expect(writes(r.db.calls.slice(before))).toEqual([]);
     r.presence.setConnected(false);
@@ -848,7 +860,7 @@ describe('connection changes', () => {
     const t = r.now();
     await searching(r, t);
     r.presence.setConnected(false);
-    r.db.emit(PRESENCE, online(ME, 'u2'));
+    r.db.online('u2');
     r.db.emit(QUEUE, { u1: entry(t), u2: entry(t + 10) });
     expect(updates(r)).toEqual([]);
     r.presence.setConnected(true);

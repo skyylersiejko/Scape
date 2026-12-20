@@ -6,7 +6,7 @@
 // nothing is sent anywhere: the button says so.
 import '../../styles/admin-disputes.css';
 import { DEBUG_STORAGE_PREFIX, type MatchId } from '../../net/contract';
-import { browserStore, type KeyValueStore } from '../../match/online/storage';
+import { browserStore, type KeyValueStore } from '../../net/store';
 import type { MatchChromeContext, MatchChromeItem, MountedItem } from '../../screens/match/chrome';
 import { el } from '../dom';
 import { download } from '../download';

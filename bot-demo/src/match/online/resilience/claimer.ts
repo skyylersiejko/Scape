@@ -9,7 +9,7 @@
 // change it hears of, and whenever the claimer wakes it (`wake`): when a
 // timer is due, and after each submit has settled.
 import type { GameAction } from '../../../game/actions/types';
-import { DEADLINE_MARGIN_MS, DEADLINE_MAX_TRIES, DEADLINE_RETRY_MS } from '../session';
+import { DEADLINE_MARGIN_MS, DEADLINE_MAX_TRIES, DEADLINE_RETRY_MS } from '../times';
 import type { SubmitFailure, SubmitOptions, SubmitResult } from '../types';
 
 /** The session members a claimer uses. */
@@ -46,11 +46,11 @@ export interface ClaimAttempt {
 /**
  * Failures worth another attempt at the same key: a refusal (the server's
  * clock was behind ours, or a race we lost; the session catches up, and a key
- * whose head moved is dropped by the owner), a write error, and a log that was
- * still arriving. Every other failure ends the key: 'stale' (the match moved
- * on), 'not-playing', 'illegal', 'not-your-turn', 'disposed'.
+ * whose head moved is dropped by the owner) and a write error. Every other
+ * failure ends the key: 'stale' (the match moved on), 'not-playing',
+ * 'illegal', 'not-your-turn', 'disposed'.
  */
-export const RETRY_CODES: ReadonlySet<SubmitFailure> = new Set<SubmitFailure>(['refused', 'error', 'behind']);
+export const RETRY_CODES: ReadonlySet<SubmitFailure> = new Set<SubmitFailure>(['refused', 'error']);
 
 /** The longest a timer sleeps before the owner looks again (a safety net for clock jumps). */
 export const MAX_SLEEP_MS = 10_000;

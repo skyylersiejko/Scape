@@ -110,7 +110,8 @@ describe.skipIf(!suiteEnabled(PROJECT, 'e2e'))(`ranked results in two browsers (
     const mod = (path: string) => JSON.stringify(`${base}${path}`);
     return page.evaluate(`(async () => {
       const ranked = await import(${mod('src/match/online/ranked.ts')});
-      const sessions = await import(${mod('src/match/online/session.ts')});
+      const resolver = await import(${mod('src/match/online/resolver.ts')});
+      const sessions = await import(${mod('src/match/online/openSessions.ts')});
       const limits = await import(${mod('src/net/limits.ts')});
       const time = await import(${mod('src/net/serverTime.ts')});
       const client = await (await import(${mod('src/net/firebase.ts')})).getFirebase();
@@ -124,7 +125,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'e2e'))(`ranked results in two browsers (
    */
   const startResolver = (page: Page) => inPage<Kinded>(page, `
     const me = client.auth.currentUser;
-    const pending = ranked.resolvePending(client, { uid: me.uid, serverNow: time.serverNow, limits: limits.onlineLimits() });
+    const pending = resolver.resolvePending(client, { uid: me.uid, serverNow: time.serverNow, limits: limits.onlineLimits() });
     window.__pending = { resolver: pending, states: [pending.state] };
     pending.subscribe((state) => window.__pending.states.push(state));
     return pending.state;`);

@@ -8,7 +8,7 @@ import type { GameState } from '../../../src/types';
 import type { Uid } from '../../../src/game/actions/types';
 import { computeDeadline } from '../../../src/game/pending';
 import { LIMITS, TEST_LIMITS as L, type Limits, type MatchHead } from '../../../src/net/contract';
-import { DEADLINE_MARGIN_MS as MARGIN } from '../../../src/match/online/session';
+import { DEADLINE_MARGIN_MS as MARGIN } from '../../../src/match/online/times';
 import { planTurnDeadline, turnWindowNotice, watchTurnDeadlines } from '../../../src/match/online/deadlines';
 import { attachResilience } from '../../../src/match/online/resilience';
 import { A, B, WindowMatch, seedFor } from '../online/window-db';
@@ -52,8 +52,6 @@ describe.each([['the first player', first], ['the second player', second]] as co
     };
     expect(plan(me, w)).toEqual({ ...view, mine: true, autoClaim: 'own', autoClaimAt: T0 + shownAt });
     expect(plan(other(me), w)).toEqual({ ...view, mine: false, autoClaim: 'waiting', autoClaimAt: T0 + claimAt + MARGIN });
-    // The countdown on the screen runs to the engine's deadline: the same moment.
-    expect(w.state.deadline!.at).toBe(T0 + shownAt);
     // The player is told why, and nobody else is.
     expect(turnWindowNotice(plan(me, w), LIMITS)).toBe(cut ? "You've had the turn for almost 3 minutes." : null);
     expect(turnWindowNotice(plan(other(me), w), LIMITS)).toBeNull();
@@ -72,11 +70,12 @@ describe.each([['the first player', first], ['the second player', second]] as co
     expect(last(SHOWN - TURN + 1, false)).toMatchObject({ afkHeld: true, autoClaimAt: null });
   });
 
-  it('a head without a window start has only the turn time', () => {
-    const w = inWindow(me, SHOWN - 100);
-    const head = { ...w.head, ws: undefined as unknown as number };
-    expect(planTurnDeadline({ viewer: me, limits: L, phase: 'playing', result: null, ...w, head }).view)
-      .toMatchObject({ autoClaimAt: w.head.at + TURN, claimAt: w.head.at + L.turnMs });
+  it('the rules count from the start marker, which may come after the later pick: only the waiting player is later by that', () => {
+    const w = inWindow(me, 0);
+    const head = { ...w.head, at: T0 + 700, ws: T0 + 700 };
+    const late = (viewer: Uid) => planTurnDeadline({ viewer, limits: L, phase: 'playing', result: null, ...w, head }).view;
+    expect(late(me)).toMatchObject({ shownAt: T0 + TURN, autoClaimAt: T0 + TURN });
+    expect(late(other(me))).toMatchObject({ claimAt: T0 + 700 + L.turnMs, autoClaimAt: T0 + 700 + L.turnMs + MARGIN });
   });
 });
 
