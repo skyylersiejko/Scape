@@ -10,6 +10,7 @@ import { PROTOCOL_VERSION, TEST_LIMITS } from '../../src/net/contract';
 import {
   JOIN_TIMEOUT_MS,
   MATCHMAKING_ERRORS,
+  QUEUE_JOIN_GAP_MS,
   QUEUE_QUERY_LIMIT,
   createMatchmaker,
   eligibleEntries,
@@ -36,6 +37,11 @@ const QUEUE = 'mm/q';
 const PRESENCE = 'presence';
 const OFFSET = 7_000;
 const ENTRY_VALUE = { at: SERVER_TS, v: PROTOCOL_VERSION };
+const STAMP = 'rate/u1/q';
+/** A casual join: the entry and its stamp in one root update (review quota Q1). */
+const JOIN = ['update', '', { [ENTRY]: ENTRY_VALUE, [STAMP]: { at: SERVER_TS } }];
+/** A little more than the matchmaker waits between two joins. */
+const GAP = QUEUE_JOIN_GAP_MS + 200;
 const THEIRS = '-NmmMatch00000000777';
 
 const entry = (at: number, extra: Record<string, unknown> = {}) => ({ at, v: PROTOCOL_VERSION, ...extra });
@@ -72,7 +78,7 @@ function rig(): Rig {
 /** join() until 'searching', the entry written at server time `at`. */
 async function searching(r: Rig, at: number): Promise<void> {
   const set = deferred();
-  r.db.holdNextSet(set);
+  r.db.holdNextUpdate(set);
   const joined = r.mm.join();
   await tick();
   r.db.emit(ACTIVE, null);
@@ -89,7 +95,10 @@ function matchReads(r: Rig, mid: string, a: string, b: string, name = 'Guest-222
 }
 
 const calls = (r: Rig, op: string, path: string) => r.db.calls.filter((c) => c[0] === op && c[1] === path);
-const updates = (r: Rig) => r.db.calls.filter((c) => c[0] === 'update');
+const isJoin = (c: unknown[]): boolean => c[0] === 'update' && typeof c[2] === 'object' && c[2] !== null && STAMP in c[2];
+/** Pairing updates: every update but the joins. */
+const updates = (r: Rig) => r.db.calls.filter((c) => c[0] === 'update' && !isJoin(c));
+const joins = (r: Rig) => r.db.calls.filter(isJoin);
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -188,8 +197,8 @@ describe('C2: our entry deleted while our own pairing update is in flight', () =
     r.db.emit(ACTIVE, null);
     r.db.emit(QUEUE, { u2: entry(t + 10) });
     update.reject(permissionDenied());
-    await tick();
-    expect(calls(r, 'set', ENTRY)).toEqual([['set', ENTRY, ENTRY_VALUE], ['set', ENTRY, ENTRY_VALUE]]);
+    await tick(GAP); // a gap after the join
+    expect(joins(r)).toEqual([JOIN, JOIN]);
     expect(r.mm.state()).toMatchObject({ phase: 'searching' });
 
     // Back in the queue: the next player is paired.
@@ -205,7 +214,7 @@ describe('C3: JOIN_TIMEOUT_MS after the entry write was sent', () => {
   it('keeps watching active/{me} until the removal lands, then follows a match that was made', async () => {
     const r = rig();
     const set = deferred();
-    r.db.holdNextSet(set); // the server applied it, but its answer is slow
+    r.db.holdNextUpdate(set); // the server applied it, but its answer is slow
     const outcome = r.mm.join().then(() => 'ok', (e: Error) => e.message);
     await tick();
     r.db.emit(ACTIVE, null);
@@ -230,7 +239,7 @@ describe('C3: JOIN_TIMEOUT_MS after the entry write was sent', () => {
 
   it('with no match made, lets go once the removal has landed', async () => {
     const r = rig();
-    r.db.holdNextSet(deferred());
+    r.db.holdNextUpdate(deferred());
     const outcome = r.mm.join().then(() => 'ok', (e: Error) => e.message);
     await tick();
     r.db.emit(ACTIVE, null);
@@ -266,9 +275,9 @@ describe('C6: a claim on our own entry whose match holds no lock on us', () => {
     r.db.emit(ACTIVE, null);
     r.db.emit(QUEUE, { u1: entry(t, { claim: { by: 'u2', m: THEIRS } }) });
     update.reject(permissionDenied());
-    await tick();
+    await tick(GAP); // a gap after the join
     expect(calls(r, 'remove', ENTRY)).toHaveLength(1);
-    expect(calls(r, 'set', ENTRY)).toHaveLength(2); // written again, without the claim
+    expect(joins(r)).toHaveLength(2); // written again, without the claim
     expect(r.mm.state()).toMatchObject({ phase: 'searching' });
 
     // Another player is waiting; the fresh entry is paired like any other.
@@ -293,7 +302,7 @@ describe('C6: a claim on our own entry whose match holds no lock on us', () => {
     expect(calls(r, 'remove', ENTRY)).toEqual([]); // the lock may still be on its way
     await tick(5_000);
     expect(calls(r, 'remove', ENTRY)).toHaveLength(1);
-    expect(calls(r, 'set', ENTRY)).toHaveLength(2);
+    expect(joins(r)).toHaveLength(2);
     expect(r.mm.state()).toMatchObject({ phase: 'searching' });
   });
 
@@ -306,7 +315,7 @@ describe('C6: a claim on our own entry whose match holds no lock on us', () => {
     r.db.emit(ACTIVE, THEIRS);
     await tick(5_000);
     expect(r.mm.state()).toEqual({ phase: 'paired', mid: THEIRS, opponent: { uid: 'u2', name: 'Guest-2222' } });
-    expect(calls(r, 'set', ENTRY)).toHaveLength(1); // the join's only
+    expect(joins(r)).toHaveLength(1); // the join's only
     expect(calls(r, 'remove', ENTRY)).toHaveLength(1); // leaving the queue for the match
   });
 });

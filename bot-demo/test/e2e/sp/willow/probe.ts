@@ -3,9 +3,9 @@
  * page (Playwright serialises it with toString()), so it must stay
  * self-contained: no imports, no helpers from outside its body.
  *
- * Selectors are the game's ids and classes as rendered on p0/base
- * (src/main.ts, src/screens/BotGameScreen.ts). If a refactor renames one, update
- * it here; the transcript format does not change.
+ * Selectors are the game's ids and classes as rendered on p0/base (src/main.ts,
+ * and the game screen, src/screens/GameScreen.ts since Phase 1). If a refactor
+ * renames one, update it here; the transcript format does not change.
  */
 
 export interface CardView {
@@ -58,6 +58,7 @@ export interface SideView {
 export interface StackEntryView {
   /** e.g. "Ignite" */
   card: string;
+  /** 'bot' is the other player: Willow, or online the opponent, whose name the popup shows. */
   owner: 'you' | 'bot' | null;
   /** e.g. "ScapeBot", "your Pondus", or null without a target. */
   target: string | null;
@@ -203,9 +204,11 @@ export function probePage(): Snapshot {
     const turnLabel = q('.center-turn-label', gameRoot);
     const priorityEl = q('.game-info-bar .priority-mine, .game-info-bar .priority-bot', gameRoot);
 
+    // "<card> (<owner>)": YOU for the player's own cards; BOT against Willow, the opponent's
+    // name online (any name: the last parentheses, so a card name may hold some too).
     const stack: StackEntryView[] = qa('.stack-popup .stack-entry', gameRoot).map((el) => {
       const spans = qa('.stack-entry-info > span', el).map(text);
-      const m = /^(.*) \((YOU|BOT)\)$/.exec(spans[1] ?? '');
+      const m = /^(.*) \(([^()]+)\)$/.exec(spans[1] ?? '');
       const target = spans[2] ? spans[2].replace(/^→\s*/, '') : null;
       return {
         card: m ? m[1] : (spans[1] ?? ''),

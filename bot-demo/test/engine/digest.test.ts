@@ -70,9 +70,11 @@ describe('digest', () => {
     expect(digest(a as unknown as GameState)).toBe(digest(b as unknown as GameState));
   });
 
-  it('the timeless variant drops startedAt and deadline.at only', () => {
+  it('the timeless variant drops startedAt and the deadline\'s times (at, since, windowAt) only', () => {
     const s = sample();
-    const later = { ...s, startedAt: 1800000000000, deadline: { ...s.deadline!, at: 1800000030000 } };
+    const later = {
+      ...s, startedAt: 1800000000000, deadline: { ...s.deadline!, at: 1800000030000, since: 1800000000000, windowAt: 1799999990000 },
+    };
     expect(digest(s)).not.toBe(digest(later));
     expect(digest(s, { timeless: true })).toBe(digest(later, { timeless: true }));
     expect(digest(s, { timeless: true })).toBe(

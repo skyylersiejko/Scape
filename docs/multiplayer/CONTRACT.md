@@ -1,40 +1,49 @@
-# Scape online play: the Phase 0 contract
+# Scape online play: the contract
 
-Protocol version 1. Written Thu 3 Dec 2026 by the `contract` agent (Phase 0, Wave 1).
+Protocol version 2. Version 1 is of Thu 3 Dec 2026 (the `contract` agent, Phase 0), version 2 of Thu 17 Dec 2026 (`p1-contract`, Phase 1). §14 lists what changed.
 
 | | |
 |---|---|
-| Code | `bot-demo/src/net/contract.ts` (paths, keys, shapes, limits, update builders), `bot-demo/src/game/actions/parse.ts` (action validation and encoding) |
-| Tests | `bot-demo/test/contract/` (the doc-sync test keeps the three machine-readable tables below equal to the code) |
-| Rules evidence | The rules spike's verdict, `bot-demo/tools/rules/spike/VERDICT.md` on branch `p0/spike`: GO, every check passed on the RTDB emulator |
-| Rules | `database.rules.json`, generated from `contract.ts` by `bot-demo/tools/rules/`, tested in `bot-demo/test/rules/`. Its README (`bot-demo/tools/rules/README.md`) explains each rule and lists where the rules are stricter than this document first said; §4 now states all of those. |
-| Precedence | For Phase 0 this document wins over the research drafts (D2, D3). Change it together with the code, and bump `PROTOCOL_VERSION` for anything incompatible (§11). |
+| Code | `bot-demo/src/net/contract.ts` (paths, keys, shapes, limits, update builders), `bot-demo/src/net/elo.ts` (the Elo table, a pairing's stakes), `bot-demo/src/game/actions/parse.ts` (action validation and encoding), `bot-demo/tools/config/` (the values of `/config`) |
+| Chat, friends, moderation | `docs/multiplayer/SOCIAL.md` and `bot-demo/src/net/social-contract.ts`: rate stamps, the three chats, friends, blocks, reports, mutes, ranked bans and the moderation log |
+| Tests | `bot-demo/test/contract/` (the doc-sync test keeps the four machine-readable tables below equal to the code) |
+| Rules evidence | The two rules spikes, run on the RTDB emulator: `bot-demo/tools/rules/spike/VERDICT.md` (Phase 0: GO, every check passed) and `bot-demo/tools/rules/spike-p1/VERDICT-P1.md` (Phase 1) |
+| Rules | `database.rules.json`, generated from `contract.ts` by `bot-demo/tools/rules/`, tested in `bot-demo/test/rules/`. What each rule must do stands in §4 here and in §4 of `SOCIAL.md`; the README (`bot-demo/tools/rules/README.md`) says how the file is built, checked and tested. |
+| State of version 2 | `contract.ts`, `elo.ts` and `tools/config` have all of it. All of its rules are in use and tested: the head (§4.7), accounts (§4.11), ranked play (§4.12), disputes and rulings (§4.13), chat, friends and moderation (`SOCIAL.md`). The engine, the replay and both clients follow the turn window (§6.8). The clients of accounts, chat, friends, ranked play (queue, pairing, apply, ok, disputes, the pending lock), moderation and the admins' desk for disputes and rulings (`src/admin/disputes`, `src/net/disputes.ts`) are built. |
+| Precedence | This document wins over the plans and research drafts it came from. Change it together with the code, and bump `PROTOCOL_VERSION` for anything incompatible (§11). |
 
-Phase 0 goal: two players open Scape, enter an online lobby, press **Play Online**, are paired, and play a complete match, with reloads, disconnects and timeouts handled. It runs on the free Spark plan: Realtime Database (RTDB) and Anonymous Auth, no Cloud Functions. Clients are trusted to run the same engine; the security rules enforce everything they can. **Play vs Willow** is local and does not touch anything in this document.
+Two players open Scape, enter an online lobby, press **Play Online** or **Play Ranked**, are paired, and play a complete match, with reloads, disconnects and timeouts handled. It runs on the free Spark plan: Realtime Database (RTDB) and Firebase Auth (anonymous guests; email and password), no Cloud Functions. Clients are trusted to run the same engine; the security rules enforce everything they can. **Play vs Willow** is local and does not touch anything in this document.
 
 ## 1. Scope and principles
 
-- **Casual 1v1 only.** No ratings, Elo, chat, profiles, accounts, `/config` reads, rate limits or moderation in Phase 0 (all P1, §13). The rules hard-code the limits of §3.
-- **Players are anonymous guests** named `Guest-NNNN` (Anonymous Auth).
+- **1v1, casual or ranked.** Both are the same match. A casual game leaves nothing behind but its match; a ranked game changes both ratings, exactly once (§6.12).
+- **Players are guests or accounts.** A guest is an anonymous user named `Guest-NNNN` and plays casual games. An account has an email, a password and a unique username (§4.11); ranked also needs the email verified. A guest who creates an account keeps its uid.
 - **A match is an action log, not a stored state.** The database holds the match meta, the commits and reveals that make the seed, two Ancient picks, a write-once action log, a `head` pointer, match presence and the result. Every client replays genesis plus the log with the same deterministic engine.
 - **One class of writer per node.** Everything not listed here is denied. Deletes are denied unless listed: `.validate` does not run on a deleted node, so any node whose existence matters forbids deletes in `.write`.
 - **Server time.** Every `at` is written with `serverTimestamp()` and must equal `now`.
 - **The rules enforce** identity, consent, order, turn ownership and timing. **Peers enforce** game legality by replaying each other's moves (§6.6).
-- **No legacy names.** None of the top-level names (`presence`, `mm`, `active`, `matches`) is a legacy Scape name (`users`, `challenges`, `gameRooms`, `chats`, `friendRequests`, `tournaments`, `globalChat`, `announcements`, `matchmakingQueue`).
+- **No legacy names.** None of the top-level names (`TOP_LEVEL_NAMES`, §3) is a legacy Scape name (`users`, `challenges`, `gameRooms`, `chats`, `friendRequests`, `tournaments`, `globalChat`, `announcements`, `matchmakingQueue`).
 
-### Rules-language facts this contract relies on (all verified by the spike)
+### Rules-language facts this contract relies on (all verified on the emulator)
 
 1. **One update, one merged tree.** In a multi-path `update()`, every path's rule (`.write` and `.validate`) sees the merged post-write tree through `newData` walked up to the root (called **NR** below): other paths' new values, their deletes and their resolved `serverTimestamp()` values. `root` is the pre-write tree. One failing path rejects the whole update and nothing is written. Two clients racing for one write-once slot: exactly one wins.
 2. **Server time.** A `serverTimestamp()` value satisfies `newData.val() === now`. Every placeholder in one update resolves to the same `now`, so `actions/{key}/at === head/at` holds for a move.
-3. **onDisconnect.** An `onDisconnect` write resolves `serverTimestamp()` when it fires, so `at === now` holds then. Its rules are checked when it is set **and again when it fires**; if they fail at fire time the server **drops the write silently**. A silent network drop (no socket close) is noticed by the server only after a delay, so the abandon window (`abandonMs`, 90 s) starts late and must also cover that delay.
+3. **onDisconnect.** An `onDisconnect` write resolves `serverTimestamp()` when it fires, so `at === now` holds then. Its rules are checked when it is set **and again when it fires**; if they fail at fire time the server **drops the write silently**. It fires as whoever is signed in on that connection by then, not as the user who armed it. A silent network drop (no socket close) is noticed by the server only after a delay, so the abandon window (`abandonMs`, 90 s) starts late and must also cover that delay.
 4. **Null is an error.** `=== null` and `!== 'x'` evaluate normally, but `<`, `<=`, `-`, `+ 1` and `+ ''` on a missing value are errors, and an error in any evaluated branch denies the whole rule, `||` included. Every rule below that reads possibly-missing data **guards it with `exists()` (or a type check) first, inside its own branch**; such branches go after granting branches that cannot error. Missing data therefore fails closed.
 5. **Keys.** Integer keys pass the rules but come back from `val()`, REST and range reads as arrays with holes. The action log therefore uses `s` + 6 zero-padded digits (`actionKey(n)`, e.g. `s000007`); the rule builds the same key with a ternary (`KEY(n)`, §4.8). These keys never coerce to arrays and sort in seq order.
-6. **Regexes.** `.matches()` works on values and `$` variables, including `{n,m}` quantifiers, `\d` and the `/i` flag.
-7. **Query rules.** `query.orderByChild`, `query.equalTo` and `query.limitToFirst` rules work with the v13 SDK for `get()` and live listeners (and for REST). A missing `limitToFirst` is denied.
+6. **Regexes.** `.matches()` works on values and `$` variables, including `{n,m}` quantifiers, `\d` and the `/i` flag. `\s` and `\S` don't compile, and an escape such as `\n` or `\u0000` means the plain letters; the formats of §2 use neither.
+7. **Query rules.** `query.orderByChild`, `query.equalTo`, `query.limitToFirst` and `query.limitToLast` rules work with the v13 SDK for `get()` and live listeners (and for REST). A missing limit is denied. `limitToLast` returns its rows in ascending order. Every queried node needs its `.indexOn`: without it `get()` fails, and a live listener downloads the whole node.
 8. **Auth tokens.** Guests have `auth.token.firebase.sign_in_provider === 'anonymous'` and **no** `email_verified` claim; write `auth.token.email_verified === true`, never `!== false`. Upgrading with `linkWithCredential` keeps the uid and the provider becomes `'password'` at once.
 9. **Parents validate.** An ancestor that still exists after a write is validated, so deleting one field of a node whose `.validate` needs it is denied.
+10. **A delete is a write, also where nothing is.** `null` on a path runs that path's `.write` even when the path is empty. A rule that needs `data.exists()` then refuses it, and with it the whole update. Delete only what must be there (§6.12).
+11. **Server-side increments.** `increment(1)` is resolved before the rules run: `newData` holds the sum, or 1 where nothing was. So a player can add to a count it may not read, under a rule that demands `data.val() + 1`.
+12. **Strings.** `replace(a, b)` replaces every occurrence, left to right, and takes both as plain text. `toLowerCase()`, `endsWith()`, `beginsWith()` and `matches()` work on `auth.token.email`.
+13. **Lookups by written keys.** `root.child('config/elo/rows/' + key + '/lo')` works with a `key` from `newData`, and a missing row denies. Check the key's format first: a key with a slash walks to another node.
+14. **A child's `.validate` runs only when that child is written.** A row that may be written over can therefore be changed field by field, with the earlier writer's other fields left in place: somebody else's name above a new text, or an old time. So check who, when and whether on the row itself, whose `.validate` runs at every write below it, and never only on a child. Everything §4 demands of a row is meant that way.
+15. **A parent's `.write` covers its children, and a node need not be an object.** Whoever may write a new row may bring along any child the row can have, also one with its own writers. So the row's rule refuses such a child by name: `claim` in a queue entry, `rv` in a dispute record. And `$other: false` says nothing about a bare string in place of the object: demand `hasChildren()` of every row, also where all its fields are optional.
+16. **A node can carry a priority beside its value,** a number or a text of any length. `val()`, `hasChildren()` and `$other` don't show it, and everybody who reads the node downloads it. Scape uses none: the generator (`tools/rules/lib/rules.mjs`) refuses one on every node that a client may write, so no rule has to mention it. The condition is `newData.getPriority() === root.getPriority()`, because nobody writes at the root.
 
-The spike ran on the emulator only; production behaviour is an open risk (§12).
+Both spikes ran on the emulator only; production behaviour is an open risk (§12).
 
 ## 2. Identifiers and formats
 
@@ -49,59 +58,94 @@ The spike ran on the emulator only; production behaviour is an open risk (§12).
 | Ancient id | One of `ANCIENT_IDS` (the vocabulary table). | `parseAction`; rules on `setup/anc` |
 | Digest | 1–16 characters of `[0-9a-z]` (`DIGEST_RE`); 64-bit FNV-1a as 16 hex characters fits. | rules on `head/h` and `actions/{key}/h` |
 | Secret, commit hash | 32 bytes as 64 lowercase hex characters (`HEX64_RE`). The game seed derived from them (§6.4) is 16 bytes and is never stored. | rules on `setup/c` and `setup/r` |
-| Display name | `Guest-` and 1–6 digits (`GUEST_NAME_RE`). | rules on `presence/{uid}/n` |
+| Guest name | `Guest-` and 1–6 digits (`GUEST_NAME_RE`). | rules on `presence/{uid}/n` |
+| Username | 3–16 ASCII letters, digits or `_` (`USERNAME_RE`), whose key does not begin with `guest` (`isUsername(name)`). It keeps its letter case for display. | rules on `profiles/{uid}/n` |
+| Username key | `usernameKey(name)`: lowercase, then the folds `0→o`, `1→l`, `i→l`, `rn→m`, `vv→w`, in this order, each replacing every occurrence (`USERNAME_FOLDS`). The result is 2–16 characters without `0`, `1` and `i` (`USERNAME_KEY_RE`). Names that look alike have one key, so only one player can own them: `Willow`, `WiIlow` and `vvill0w` are all `wlllow`. The rules fold with the same string operations, and a test keeps the two equal. | rules on `usernames/$key` and `profiles/{uid}/k` |
+| Email for an inbox | Lowercased, ASCII letters, digits, `.`, `_` and `-`, then `@` and a domain (`PLAIN_EMAIL_RE`, `isPlainEmail(email)`). Everything else is refused: a `+`, but also an apostrophe or a letter outside a–z. Tell the player that the address has a character we can't use. | rules on `em/$ekey` |
+| Inbox key | `emailKey(email)`: lowercase; `googlemail.com` becomes `gmail.com`, where the dots of the name are dropped; every `.` that is left becomes `,`, because a key can't hold a dot (`EMAIL_KEY_RE`). `A.Lice@googlemail.com` gives `alice@gmail,com`. The same operations as the rules' `EKEY` (§4.11). | rules on `em/$ekey` |
+| Profile colour | `#` and 6 lowercase hex digits (`PROFILE_COLOR_RE`). | rules on `profiles/{uid}/c` |
+| Season key | `S` and 1–4 digits (`SEASON_KEY_RE`), never a bare number (fact 5). | rules on `lb/$s` |
+| Elo row key | `r00` … `r32` (`ELO_ROW_RE`). | rules on `meta/qa` and `meta/qb`, before any lookup (fact 13) |
+| Dispute record key | `{mid}_{uid}` (`DISPUTE_RECORD_KEY_RE`, `disputeRecordKey(mid, uid)`). One flat list, so one query finds the newest. | rules on `mod/disputes/$k` |
+| UTC day | `utcDay(ms)`, days since the epoch. | rules (`DAY`, §4.11) |
 | Timestamps | Milliseconds since the epoch, server time. | rules (`=== now`) |
 
 ## 3. Constants
 
-Phase 0 hard-codes these in the rules and the client. The names are D2 §2.3's `/config/limits` names, so P1 can move them to `/config` unchanged. Tests use the **test values** (`TEST_LIMITS`): the emulator's `now` is real time, so rules and E2E tests really wait. Generate the test rules from `TEST_LIMITS` and inject the same object into the client.
+These are built into the client and the rules; the security rules are generated from them. They are never `/config` values: the timers are part of every game's digest and of the rules, so a live edit would desync running matches. The values the owner can change live (caps, SP, the Elo table, chat limits, switches) are in `/config` (§4.14).
+
+Tests use the **test values** (`TEST_LIMITS`): the emulator's `now` is real time, so rules and E2E tests really wait. Generate the test rules from `TEST_LIMITS` and inject the same object into the client. The two-browser suites use `E2E_LIMITS` (`src/net/limits.ts`), which is `TEST_LIMITS` with more room where two real browsers race a deadline.
 
 <!-- contract-constants:begin -->
-| Name | Value | Test value | Unit | `/config` path in P1 | Enforced by | Meaning |
-|---|---|---|---|---|---|---|
-| `PROTOCOL_VERSION` | 1 | 1 | version | `config/version/engine` | rules, clients | Carried as `v` by queue entries and match meta; the rules accept only this value. |
-| `turnShownMs` | 30000 | 2000 | ms | `config/limits/turnShownMs` | clients, engine | Turn and priority deadline shown to players, counted from `head.at`. The pending player's own client applies its default here. Every engine timer used in play is at most this. |
-| `turnGraceMs` | 15000 | 1000 | ms | `config/limits/turnGraceMs` | clients | Network grace after the shown deadline. |
-| `turnMs` | 45000 | 3000 | ms | `config/limits/turnMs` | rules | `turnShownMs + turnGraceMs`: from `head.at`, the waiting player may write `claimTimeout`. |
-| `earlyMs` | 10000 | 1000 | ms | `config/limits/earlyMs` | engine | Deadline of the replenish and draw steps (pending kind `early`). The turn player's client advances after 1 s by sending `claimTimeout`. |
-| `afkLimit` | 3 | 3 | timeouts | `config/limits/afkLimit` | engine | Consecutive timeouts that lose the match (`afk`). |
-| `abandonMs` | 90000 | 3000 | ms | `config/limits/abandonMs` | rules | Opponent's match presence off this long: the present player may claim `abandon`. Also makes a claim final. Starts when the server notices the disconnect. |
-| `noShowMs` | 60000 | 2000 | ms | `config/limits/noShowMs` | rules | From `meta.at`: a committed player whose opponent never committed may void (`noshow`). |
-| `revealMs` | 30000 | 2000 | ms | `config/limits/revealMs` | rules | From the later commit: a revealed player whose opponent has not revealed wins (`noreveal`). |
-| `ancientMs` | 60000 | 2000 | ms | `config/limits/ancientMs` | rules | From the later reveal: the Ancient pick window; then a player who picked may void (`noancient`). |
-| `confirmMs` | 60000 | 2000 | ms | `config/limits/confirmMs` | rules | A claim is final once the claimer's opponent has been online this long since the claim. |
-| `queueStaleMs` | 120000 | 3000 | ms | `config/limits/queueStaleMs` | rules | A queue entry this old whose owner's presence is off may be deleted by anyone. |
-| `queueMaxAgeMs` | 600000 | 10000 | ms | `config/limits/queueMaxAgeMs` | rules, clients | A queue entry this old may be deleted by anyone, whatever its owner's presence says; clients no longer pair with it. |
-| `staleMatchMs` | 86400000 | 10000 | ms | `config/limits/staleMatchMs` | rules | A match this old with no claim may be voided (`stale`). |
-| `maxSeq` | 3000 | 60 | actions | `config/limits/maxSeq` | rules | Highest action seq; a match whose head reached it may be voided (`maxseq`). |
-| `actionMaxLen` | 512 | 512 | characters | `config/limits/actionMaxLen` | rules, `parseAction` | Longest canonical action JSON (`actions/{key}/a`). |
-| `ACTION_MAX_IDS` | 52 | 52 | ids | none (fixed by the protocol) | `parseAction` | Most ids in one id list of an action. |
-| `EVOLVE_MAX_WP` | 99 | 99 | WP | none (fixed by the protocol) | `parseAction` | Largest `wp` an `evolve` action may carry; the engine checks the real bound. |
-| `DISPUTE_WHY_MAX_LEN` | 64 | 64 | characters | none (fixed by the protocol) | rules | Longest `why` in a dispute; every dispute reason fits. |
-| `ACTION_KEY_MAX_SEQ` | 999999 | 999999 | seq | none (fixed by the protocol) | path builders | Largest seq a 6-digit action key holds; `maxSeq` must not exceed it. |
-| `LOBBY_QUERY_MAX` | 200 | 200 | rows | none (fixed by the protocol) | rules, clients | Largest `limitToFirst(n)` of the lobby's online query on `presence` (§4.1). |
-| `QUEUE_QUERY_MAX` | 100 | 100 | entries | none (fixed by the protocol) | rules, clients | Largest `limitToFirst(n)` of the matchmaking query on `mm/q` (§4.2). |
+| Name | Value | Test value | Unit | Enforced by | Meaning |
+|---|---|---|---|---|---|
+| `PROTOCOL_VERSION` | 2 | 2 | version | rules, clients | Carried as `v` by queue entries and match meta; the rules accept only this value. A client older than `config/version/engine` asks for a reload. |
+| `turnShownMs` | 30000 | 2000 | ms | clients, engine | Turn and priority deadline shown to players, counted from `head.at`. The pending player's own client applies its default here. Every engine timer used in play is at most this. |
+| `turnGraceMs` | 15000 | 1000 | ms | clients | Network grace after a shown deadline (the turn's and the window's). |
+| `turnMs` | 45000 | 3000 | ms | rules | `turnShownMs + turnGraceMs`: from `head.at`, the waiting player may write `claimTimeout`. |
+| `earlyMs` | 10000 | 1000 | ms | engine | Deadline of the replenish and draw steps (pending kind `early`). The turn player's client advances after 1 s by sending `claimTimeout`. |
+| `afkLimit` | 3 | 3 | timeouts | engine | Consecutive timeouts that lose the match (`afk`). |
+| `abandonMs` | 90000 | 3000 | ms | rules | Opponent's match presence off this long: the present player may claim `abandon`. Starts when the server notices the disconnect. |
+| `noShowMs` | 60000 | 2000 | ms | rules | From `meta.at`: a committed player whose opponent never committed may void (`noshow`). |
+| `revealMs` | 30000 | 2000 | ms | rules | From the later commit: a revealed player whose opponent has not revealed wins (`noreveal`). |
+| `ancientMs` | 60000 | 2000 | ms | rules | From the later reveal: the Ancient pick window. After it a player who picked may void a casual match, or wins a ranked one (`noancient`). |
+| `confirmMs` | 60000 | 2000 | ms | nothing | Unused since version 2; `disputeWindowMs` replaced it. Kept because names are never removed. |
+| `disputeWindowMs` | 180000 | 2000 | ms | rules, clients | From `claim.at`: a claim nobody disputed is final, whatever presence says (§4.9). |
+| `queueStaleMs` | 120000 | 3000 | ms | rules | A queue entry this old whose owner's presence is off may be deleted by anyone. |
+| `queueMaxAgeMs` | 600000 | 10000 | ms | rules, clients | A queue entry this old may be deleted by anyone, whatever its owner's presence says; clients no longer pair with it. |
+| `staleMatchMs` | 86400000 | 10000 | ms | rules | A match this old with no claim may be voided (`stale`). |
+| `maxSeq` | 3000 | 60 | actions | rules | Highest action seq; a match whose head reached it may be voided (`maxseq`). |
+| `actionMaxLen` | 512 | 512 | characters | rules, `parseAction` | Longest canonical action JSON (`actions/{key}/a`). |
+| `maxActsPerPlayer` | 1499 | 29 | actions | rules | Actions one player may write in a match (`head.na`, `head.nb`). Past it only `BUDGET_FREE_ACTIONS` are accepted from that player (§4.7). |
+| `windowMs` | 180000 | 9000 | ms | rules, clients, engine | The turn window: from `head.ws`, the waiting player may write `claimTimeout` without waiting for `turnMs` (§4.7, §6.8). |
+| `windowShownMs` | 165000 | 8000 | ms | clients, engine | The same window as the engine and the players see it: `windowMs - turnGraceMs`. |
+| `ACTION_MAX_IDS` | 52 | 52 | ids | `parseAction` | Most ids in one id list of an action. |
+| `EVOLVE_MAX_WP` | 99 | 99 | WP | `parseAction` | Largest `wp` an `evolve` action may carry; the engine checks the real bound. |
+| `DISPUTE_WHY_MAX_LEN` | 64 | 64 | characters | rules | Longest `why` in a dispute; every dispute reason fits. |
+| `RULING_NOTE_MAX_LEN` | 200 | 200 | characters | rules | Longest `note` of a ruling or a dispute review. |
+| `DISPUTE_DETAIL_MAX_LEN` | 200 | 200 | characters | rules | Longest `d` in a dispute's diagnostics (§4.13). |
+| `DISPUTE_UA_MAX_LEN` | 160 | 160 | characters | rules | Longest `ua` there. |
+| `DISPUTE_BUILD_MAX_LEN` | 40 | 40 | characters | rules | Longest `cv` there. |
+| `ACTION_KEY_MAX_SEQ` | 999999 | 999999 | seq | path builders | Largest seq a 6-digit action key holds; `maxSeq` must not exceed it. |
+| `DAY_MS` | 86400000 | 86400000 | ms | rules, clients | One UTC day. Daily caps and SP count days: `utcDay(t)` is the rules' `(now - now % 86400000) / 86400000`. |
+| `LOBBY_QUERY_MAX` | 200 | 200 | rows | rules, clients | Largest `limitToFirst(n)` of the lobby's online query on `presence` (§4.1). |
+| `QUEUE_QUERY_MAX` | 100 | 100 | entries | rules, clients | Largest `limitToFirst(n)` of the matchmaking query on `mm/q` (§4.2). |
+| `RANKED_QUEUE_QUERY_MAX` | 100 | 100 | entries | rules, clients | The same for `mm/r` (§4.12). |
+| `LB_QUERY_MAX` | 100 | 100 | rows | rules, clients | Largest `limitToLast(n)` of the leaderboard query on `lb/{season}` (§4.12). |
+| `HISTORY_QUERY_MAX` | 50 | 50 | rows | rules, clients | Largest `limitToLast(n)` on `history/{uid}` (§4.12). |
+| `DISPUTES_QUERY_MAX` | 100 | 100 | records | rules, clients | Largest `limitToLast(n)` on `mod/disputes` (§4.13). |
+| `DEBUG_LOGS_KEPT` | 5 | 5 | logs | clients | Debug logs a client keeps on the device (§9). |
 <!-- contract-constants:end -->
 
-Invariants (tested): `turnMs = turnShownMs + turnGraceMs` in both columns; `maxSeq <= ACTION_KEY_MAX_SEQ`; every timer that `onlineGameConfig()` uses in play (priority, blocks, early) is at most `turnShownMs`, so the engine never rejects a timeout claim that the rules allow. With the production values, `onlineGameConfig()` equals `defaultGameConfig(true)` of `game/pending.ts` (priority and blocks 30000, early 10000, pregame 60000, abandonMs 90000, afkLimit 3, strictWasp true).
+Invariants (tested for the production, test and two-browser values): `turnMs = turnShownMs + turnGraceMs`; `windowShownMs = windowMs - turnGraceMs`; `windowMs >= 3 × turnMs`; `maxActsPerPlayer = maxSeq / 2 - 1`; `maxSeq <= ACTION_KEY_MAX_SEQ`; every timer that `onlineGameConfig()` uses in play (priority, blocks, early) is at most `turnShownMs`, so the engine never rejects a timeout claim that the rules allow. In production also `maxActsPerPlayer × turnMs < staleMatchMs` (67,455 s < 86,400 s: spending the whole budget at the last moment of every turn still ends before the match is stale) and `disputeWindowMs > abandonMs`. With the production values, `onlineGameConfig()` equals `defaultGameConfig(true)` of `game/pending.ts` (priority and blocks 30000, early 10000, pregame 60000, abandonMs 90000, afkLimit 3, strictWasp true, windowMs 180000, windowShownMs 165000).
 
 <!-- contract-vocab:begin -->
 | Vocabulary | Values |
 |---|---|
 | `ACTION_TYPES` | `selectAncient`, `reselectAncient`, `advancePhase`, `endTurn`, `passPriority`, `playCard`, `declareAttackers`, `declareBlockers`, `finishBlocks`, `chooseDamageMode`, `useAncient`, `sacrificeAncient`, `sacrificeLandscape`, `ritualAdd`, `ritualRemove`, `resolveRitualTarget`, `cancelRitualTarget`, `cultivate`, `study`, `evolve`, `nourish`, `lastBreath`, `sacAncientAndLandscapes`, `discard`, `concede`, `claimTimeout`, `claimAbandon` |
+| `BUDGET_FREE_ACTIONS` | `concede`, `claimTimeout`, `claimAbandon` |
 | `ANCIENT_IDS` | `nest_of_swarm`, `misty_isle`, `smoldering_volcano`, `cavern_of_the_see`, `field_of_imagination` |
-| `MATCH_MODES` | `casual` |
+| `MATCH_MODES` | `casual`, `ranked` |
 | `PRESENCE_STATUSES` | `lobby`, `queue`, `match`, `willow` |
-| `CLAIM_WHYS` | `game`, `concede`, `afk`, `abandon`, `noreveal` |
-| `FORFEIT_WHYS` | `abandon`, `noreveal` |
+| `CLAIM_WHYS` | `game`, `concede`, `afk`, `abandon`, `noreveal`, `noancient` |
+| `FORFEIT_WHYS` | `abandon`, `noreveal`, `noancient` |
+| `FINAL_AT_ONCE_WHYS` | `abandon`, `noreveal`, `noancient`, `concede` |
+| `HISTORY_WHYS` | `game`, `concede`, `afk`, `abandon`, `noreveal`, `noancient`, `ruled` |
 | `VOID_WHYS` | `noshow`, `noancient`, `stale`, `maxseq` |
 | `DISPUTE_WHYS` | `parse`, `illegal`, `digest`, `toAct`, `claim`, `reveal`, `start` |
+| `DISPUTE_REVIEWS` | `upheld`, `rejected`, `engine`, `unclear` |
 | `END_REASONS` | `life`, `landscapes`, `imagination`, `finalBlow`, `concede`, `afk`, `abandon`, `noancient`, `win` |
+| `CONFIG_FLAGS` | `ranked`, `chat`, `dm`, `chatRead` |
+| `CHAT_READ_MODES` | `all`, `accounts`, `none` |
+| `RESERVED_USERNAMES` | `admin`, `administrator`, `mod`, `moderator`, `staff`, `system`, `support`, `help`, `official`, `owner`, `root`, `server`, `scape`, `scapebot`, `willow`, `player`, `null`, `undefined`, `everyone`, `here`, `dev`, `you`, `me`, `opponent`, `friend`, `bot` |
+| `TOP_LEVEL_NAMES` | `presence`, `mm`, `matches`, `active`, `usernames`, `profiles`, `em`, `ratings`, `history`, `lb`, `wallet`, `rk`, `rate`, `chat`, `mchat`, `dm`, `friends`, `freq`, `blocks`, `prefs`, `mod`, `admins`, `mods`, `config` |
 <!-- contract-vocab:end -->
+
+The vocabularies of chat, friends and moderation (`RATE_KINDS`, `EMOTES`, `REPORT_KINDS`, `MOD_ACTS`, …) are in `docs/multiplayer/SOCIAL.md`.
 
 ## 4. Data layout and who writes what
 
-All paths are from the database root. **NR** means the database as it will be after the whole update; **root** means before it (fact 1). "Participant" means `auth.uid` is `meta.a` or `meta.b` of the match; **other** is the participant who is not `auth.uid`. Every write needs `auth != null`. Reads of possibly-missing data are guarded with `exists()` or a type check first (fact 4); the notes below name the places where data may legitimately be missing.
+All paths are from the database root. **NR** means the database as it will be after the whole update; **root** means before it (fact 1). "Participant" means `auth.uid` is `meta.a` or `meta.b` of the match; **other** is the participant who is not `auth.uid` (the client's `otherPlayer(meta, uid)`). Every write needs `auth != null`. Reads of possibly-missing data are guarded with `exists()` or a type check first (fact 4); the notes below name the places where data may legitimately be missing.
 
 <!-- contract-paths:begin -->
 | Path | Builder | Value | Writers (summary) |
@@ -109,41 +153,88 @@ All paths are from the database root. **NR** means the database as it will be af
 | `presence/{uid}` | `presencePath(uid)` | `{on, at, n, st?}` | the owner, plus its onDisconnect |
 | `mm/q/{uid}` | `queueEntryPath(uid)` | `{at, v, claim?}` | the owner; anyone may delete a stale entry |
 | `mm/q/{uid}/claim` | `queueClaimPath(uid)` | `{by, m}` | the pairing player, once, in the pairing update |
-| `active/{uid}` | `activePath(uid)` | mid | the pairing update; cleared by either player after a result |
-| `matches/{mid}` | `matchPath(mid)` | the match | (read root for participants) |
-| `matches/{mid}/meta` | `metaPath(mid)` | `{a, b, mode, v, at}` | `a`, once, in the pairing update |
+| `mm/r/{uid}` | `rankedQueueEntryPath(uid)` | `{at, v, r, claim?}` | the owner; anyone may delete a stale entry (§4.12) |
+| `mm/r/{uid}/claim` | `rankedQueueClaimPath(uid)` | `{by, m}` | the pairing player, once, in the ranked pairing update |
+| `active/{uid}` | `activePath(uid)` | mid | the pairing update; cleared by either player after a result; anyone signed in may delete it where there is none |
+| `matches/{mid}` | `matchPath(mid)` | the match | (read root for participants and admins) |
+| `matches/{mid}/meta` | `metaPath(mid)` | `{a, b, mode, v, at}`; ranked: also `{ra, rb, ga, gb, qa, qb, sa, sb, pl}` | `a`, once, in the pairing update |
 | `matches/{mid}/setup` | `setupPath(mid)` | `{c, r, anc}` | (container) |
 | `matches/{mid}/setup/c/{uid}` | `commitPath(mid, uid)` | `{h, at}` | the owner, once |
 | `matches/{mid}/setup/r/{uid}` | `revealPath(mid, uid)` | `{s, at}` | the owner, once, after both commits |
 | `matches/{mid}/setup/anc/{uid}` | `pickPath(mid, uid)` | `{d, at}` | the owner, once, after both reveals |
-| `matches/{mid}/head` | `headPath(mid)` | `{seq, by, at, toAct, h}` | the start marker, then every move (§4.7) |
+| `matches/{mid}/head` | `headPath(mid)` | `{seq, by, at, toAct, h, na, nb, ws}` | the start marker, then every move (§4.7) |
 | `matches/{mid}/actions` | `actionsPath(mid)` | the log | (container) |
 | `matches/{mid}/actions/{key}` | `actionPath(mid, n)` | `{n, by, t, a, at, h}` | the mover, once, with head seq n; `key = actionKey(n)` |
 | `matches/{mid}/presence/{uid}` | `matchPresencePath(mid, uid)` | `{on, at}` | the owner, plus its onDisconnect |
-| `matches/{mid}/result` | `resultPath(mid)` | `{claim, ok, dispute, void}` | (container) |
+| `matches/{mid}/result` | `resultPath(mid)` | `{claim, ok, dispute, void, applied, ruling}` | (container) |
 | `matches/{mid}/result/claim` | `claimPath(mid)` | `{w, why, by, at, seq?, h?}` | a participant, once (§4.9) |
 | `matches/{mid}/result/ok/{uid}` | `okPath(mid, uid)` | number | the claimer's opponent, once |
 | `matches/{mid}/result/dispute/{uid}` | `disputePath(mid, uid)` | `{seq, why, at}` | the owner, once, before the claim is final |
 | `matches/{mid}/result/void` | `voidPath(mid)` | `{why, by, at}` | a participant, once |
+| `matches/{mid}/result/applied` | `appliedPath(mid)` | `{w, da, db, by, at}` | ranked: a participant or an admin, once, in the apply (§6.12) |
+| `matches/{mid}/result/ruling` | `rulingPath(mid)` | `{w, by, at, note?, log}` | ranked: an admin, once, after a no contest |
+| `usernames/{key}` | `usernamePath(key)` | uid, or `-` for a reserved name | an account, once, with its profile; `key = usernameKey(name)` |
+| `profiles/{uid}` | `profilePath(uid)` | `{n, k, at, c?}` | the account, once, with its username; later only `c` |
+| `em/{ekey}` | `inboxPath(ekey)` | uid | a verified account, once; `ekey = emailKey(its email)` |
+| `ratings/{uid}` | `ratingPath(uid)` | `{r, g, w, l, st, bs, best, dd, dn, at, m?}` | the owner, once, with the first values; then only the apply |
+| `history/{uid}` | `historyPath(uid)` | the player's ranked games | (container) |
+| `history/{uid}/{mid}` | `historyRowPath(uid, mid)` | `{o, n, w, d, r, why, at}` | the apply, once |
+| `lb/{season}` | `leaderboardPath(season)` | the season's board | (container) |
+| `lb/{season}/{uid}` | `leaderboardRowPath(season, uid)` | `{r, n}` | anyone, but only the exact truth; in practice the apply |
+| `wallet/{uid}` | `walletPath(uid)` | `{sp, fw, m}` | the apply |
+| `rk/pend/{uid}` | `rkPendPath(uid)` | mid | the ranked pairing update; cleared by either player or an admin once that match is settled; anyone signed in may delete it where there is none |
+| `rk/pp/{x}/{y}` | `rkPpPath(x, y)` | `{d, n, m}` | the ranked pairing update, both directions |
+| `rk/pair/{x}/{y}` | `rkPairPath(x, y)` | `{d, n, m}` | the apply, both directions |
+| `rk/dz/{uid}` | `rkDzPath(uid)` | `{n, m, log?}` | a match's first ranked dispute, for both players; admins |
+| `rk/pz/{x}/{y}` | `rkPzPath(x, y)` | mid | a match's first ranked dispute, both directions; deleted with the ruling |
+| `mod/disputes/{mid}_{uid}` | `disputeRecordPath(mid, uid)` | `{m, u, k, why, seq, at}` | the disputer, once (§4.13) |
+| `mod/disputes/{mid}_{uid}/x` | `disputeDiagnosticsPath(mid, uid)` | `{v, hp?, hx?, d?, ua?, cv?}` | the disputer, once, after the record |
+| `mod/disputes/{mid}_{uid}/rv` | `disputeReviewPath(mid, uid)` | `{by, r, at, note?, log}` | an admin, once |
+| `config` | `configPath()` | §4.14 | the owner, from the console or a tool |
+| `config/flags/{flag}` | `configFlagPath(flag)` | boolean; for `chatRead` one of `CHAT_READ_MODES` | admins |
 <!-- contract-paths:end -->
 
-The path builders throw on a malformed uid, mid or seq, so bad data can never address another node. The update builders `pairUpdate`, `pickUpdate`, `startUpdate` and `moveUpdate` return the exact multi-path maps described below. Value shapes are the TypeScript interfaces in `contract.ts` (`PresenceValue`, `QueueEntry`, `MatchMeta`, `MatchHead`, `ActionEntry`, …); `Stamped<T>` is the write-side shape with `at: serverTimestamp()`.
+The path builders throw on a malformed uid, mid, seq or key, so bad data can never address another node. Value shapes are the TypeScript interfaces in `contract.ts` (`PresenceValue`, `QueueEntry`, `MatchMeta`, `RankedMeta`, `MatchHead`, `ActionEntry`, `RatingRow`, …); `Stamped<T>` is the write-side shape with `at: serverTimestamp()`.
+
+**Updates.** Every write to more than one path has a builder. It returns one map for `update(ref(db), map)`, which the database takes whole or not at all. The builders are pure: they work on what the caller has just read and compute exactly the values the rules check, so after a refusal read again and rebuild.
+
+| What | Builder | Writes |
+|---|---|---|
+| Casual pairing (§6.2) | `pairUpdate(mid, a, b, ts)` | the meta, both `mm/q` claims, both `active` locks |
+| Ancient pick (§6.4) | `pickUpdate(mid, uid, d, ts)` | `setup/anc/{uid}` |
+| Start marker (§6.4) | `startUpdate(mid, by, toAct, h, ts)` | `head` at seq 0 |
+| Move (§6.5) | `moveUpdate(move, ts, before)` | the action and the `head`, and the claim when the move ends the game |
+| Username (§4.11) | `claimUsernameUpdate(uid, name, ts, color?)` | `usernames/{key}`, `profiles/{uid}` |
+| Inbox (§4.11) | `inboxClaimUpdate(uid, email)` | `em/{ekey}` |
+| First rating (§4.12) | `initRatingUpdate(uid, start, ts)` | `ratings/{uid}` |
+| Ranked pairing (§6.12) | `rankedPairUpdate(input, ts)` | the meta; for both players the `mm/r` claim, `active`, `rk/pend` and `rk/pp` |
+| Apply (§6.12) | `applyUpdate(input, ts)` | `applied`; for both players `ratings`, `history`, `rk/pair`, `wallet` and, if placed, `lb`; deletes locks |
+| Apply with the loser's consent (§6.12) | `okAndApplyUpdate(input, ts)` | the same and `ok/{me}` |
+| Ranked dispute (§4.13) | `rankedDisputeUpdate(input, ts)` | the dispute and its record; for the match's first one also `rk/dz` and `rk/pz` of both players; deletes locks |
+| Record of a casual dispute (§4.13) | `disputeRecordUpdate(input, ts)` | the record, `rate/{me}/disp` |
+| Review of a dispute (§4.13) | `disputeReviewUpdate(input, ts)` | the record's `rv`, its `mod/log` entry |
+| Ruling (§4.13) | `rulingUpdate(input, ts)` | the ruling, and for a disputed match both `rk/dz` counts down and both `rk/pz` markers gone, with their `mod/log` entries; on request the reviews and the whole apply |
+| Switch (§4.14) | `configFlagUpdate(flag, value, by, log, ts)` | `config/flags/{flag}`, its `mod/log` entry |
 
 ### 4.1 `presence/{uid}`: lobby presence
 
 `{on: boolean, at: number, n: string, st?: 'lobby' | 'queue' | 'match' | 'willow'}`
 
-- **Write:** `auth.uid === $uid`; never deleted (`newData.exists()`); `on` is a boolean; `at === now`; `n` matches `/^Guest-[0-9]{1,6}$/`; `st` is absent or one of the four statuses; no other children. The rule reads nothing that changes during a session, so the onDisconnect write still passes when it fires (fact 3).
-- **Row shapes:** a row has `on`, `at` and `n` (and maybe `st`), or it is an offline **fragment** with no `n` and no `st` whose `on` is not `true`, such as `{on: false, at}`. The emulator checks an armed `onDisconnect().update()` child by child when it is armed (first `{on: false}`, then `{at}`, each merged with the stored row), and the client arms it before its first `set()`, so the rule must accept the fragment; for the same reason no presence rule compares two children of the row. A fragment is never online, so it never shows in the lobby query and never satisfies pairing's `presence/{b}/on === true` (§4.4).
-- **Client:** whenever `.info/connected` turns true, first `onDisconnect(presence/{me}).update({on: false, at: serverTimestamp()})`, then `set(presence/{me}, {on: true, at: serverTimestamp(), n, st})`. `update` keeps `n` and `st`, so the fired write still validates. A status change is `update(presence/{me}, {st, at: serverTimestamp()})`; `at` is the time of the last write.
-- **Self-heal:** listen to your own `presence/{me}` and, while connected, write `on: true` again whenever it reads `on: false`. A late onDisconnect from an earlier, silently dropped connection can fire after you have reconnected (fact 3).
+- **Write:** `auth.uid === $uid`; never deleted (`newData.exists()`); `on` is a boolean; `at === now`; `n` is a guest name (`/^Guest-[0-9]{1,6}$/`) or exactly the account's own username, root `profiles/{uid}/n`; `st` is absent or one of the four statuses; no other children. Nothing that the onDisconnect write's `on: false` needs can change during a session, so it still lands when it fires (fact 3).
+- **The gap:** a write that leaves the row online comes at least 2 s after the row's stored `at` (`PRESENCE_GAP_MS`, in `tools/rules/lib/lobby.mjs` and `src/net/presence.ts`; a test keeps them equal), because it reaches everybody who has the list on screen. A player's first row needs no gap, and neither does a write that leaves the row offline, so going offline always works. The armed `onDisconnect().update({on: false, at})` is checked child by child, and its `{at}` alone leaves an online row online. So inside the gap arming it is refused, and when it fires inside the gap only `on: false` lands: `at` keeps the time of the last online write.
+- **The name is checked on the child `n` whenever it is written, and on the row while `on` is `true`:** who is online has a guest name or its current username. One write is exempt: a row that is online already and keeps its `st` may move `at` (once the gap has passed) under any name, because the armed `onDisconnect().update({on: false, at})` is checked like that. So a player whose profile has changed or gone arms again and then writes the whole row with its other name; until then it can't go online or change its status. Root is the database before the write: claim the username first and write presence once that has succeeded; both in one update are refused. The rules can't remove a row: whoever deletes a profile by hand deletes that player's presence row too.
+- **Row shapes:** a row has `on`, `at` and `n` (and maybe `st`), or it is an offline **fragment** with no `n` and no `st` whose `on` is not `true`, such as `{on: false, at}`. The emulator checks an armed `onDisconnect().update()` child by child when it is armed (first `{on: false}`, then `{at}`, each merged with the stored row), and the client arms it before its first `set()`, so the rule must accept the fragment; for the same reason no check but the gap may refuse `{at}` alone. A bare value in place of the row is refused. A fragment is never online, so it never shows in the lobby query and never satisfies pairing's `presence/{b}/on === true` (§4.4).
+- **Client** (`src/net/presence.ts`): whenever `.info/connected` turns true, read `presence/{me}/at` once and wait for the rest of its gap; then, once per connection, `onDisconnect(presence/{me}).update({on: false, at: serverTimestamp()})`; then `set(presence/{me}, {on: true, at: serverTimestamp(), n, st})`. `update` keeps `n` and `st`, so the fired write still validates. A new status or name is the same `set` of the whole row, at most one a gap: what changes meanwhile goes out together in the next one, so it can show up to 2 s late. A write that is refused all the same (another tab or device of the player wrote in between) is tried again a gap later, three times in all. `at` is the time of the last online write, or of going offline when that came after the gap.
+- **Self-heal:** listen to your own `presence/{me}` and, while connected, write `on: true` again, a gap later, whenever it reads `on: false`. A late onDisconnect from an earlier, silently dropped connection can fire after you have reconnected (fact 3). A tab that another one has taken over from writes the row no more (`quiet()` in `src/net/presence.ts`): its write would use up the gap that the new tab needs. Its handler stays armed until the new tab has arrived.
+- **The owner's sweep** (`tools/prune/sweep.mjs`, OPERATIONS "Pruning old matches"): as the owner, it sets a row that has said online for 12 hours or more offline, writing `on: false` and `at` (the server's time) and nothing else. A connected client heals it about 2 s later (above).
 - **Read:** any signed-in user may read one `presence/{uid}`. The lobby list is the query `orderByChild('on').equalTo(true).limitToFirst(n)`, `n ≤ LOBBY_QUERY_MAX` (200), on `presence` (`.indexOn: ["on"]`). The opponent's display name comes from here.
 
 ### 4.2 `mm/q/{uid}`: the casual quick-match queue
 
 `{at: number, v: number, claim?: {by: uid, m: mid}}`. No heartbeat (the critique's fix): onDisconnect removes the entry.
 
-- **Join (create or replace own entry):** `auth.uid === $uid`; root `active/{uid}` does not exist; an existing entry has no `claim`; `at === now`; `v === PROTOCOL_VERSION`; no `claim` in the new value; no other children.
+- **Join (create or replace own entry):** `auth.uid === $uid`; root `active/{uid}` does not exist; an existing entry has no `claim`; `at === now`; `v === PROTOCOL_VERSION`; no `claim` in the new value; no other children; and the same update writes the player's join stamp: NR `rate/{uid}/q/at === now`, root `…/at !== now`.
+- **The join stamp `rate/{uid}/q` = `{at}`:** `at === now`, at least 2 s after the stored one (`QUEUE_JOIN_GAP_MS`, in `tools/rules/lib/lobby.mjs` and `src/net/matchmaking.ts`; a test keeps them equal). Written by its owner only, never deleted. Each join changes what every searcher reads, and a leave deletes the entry, so the entry can't keep the time. Leaving needs no stamp and no gap. The ranked queue has none (§4.12): a join there takes a verified account, its own rating row, no ban and `flags/ranked`.
 - **Leave:** the owner may always delete its own entry (also through `onDisconnect().remove()`).
 - **Stale delete:** anyone signed in may delete an existing entry when its owner's presence is not on (`presence/{uid}` missing, or its `on` is not `true`) and `now - data.at >= queueStaleMs`.
 - **Too-old delete:** anyone signed in may delete an existing entry once `now - data.at >= queueMaxAgeMs` (10 min), whatever its owner's presence says. A presence row is its owner's own write and needs no connection, so an entry whose owner only claims to be online must still expire; without this, about 100 such entries written once over REST would fill every client's queue query for good. An honest player who waits that long is deleted too and writes a new entry (§6.2), so it loses its place. No owner write can keep the place, since every one stamps `at === now`; a rule that let one keep it would let a script keep its entries alive the same way.
@@ -152,17 +243,29 @@ The path builders throw on a malformed uid, mid or seq, so bad data can never ad
 
 ### 4.3 `active/{uid}`: one match per player
 
-A mid string.
+A mid string, for casual and ranked matches alike.
 
 - **Set:** only in the pairing update: `!data.exists()`; `newData` is a string with the mid format, naming a match created in this update (root `matches/{m}/meta` absent, NR present) whose NR `a === auth.uid` and whose NR `a` or `b` is `$uid`.
-- **Clear (delete only):** by `$uid` or by the other participant of the match `data.val()`, once NR `matches/{data}/result/claim`, `…/void` or `…/dispute` exists (so also in the same update that writes it), or when root `matches/{data}/meta` does not exist. Never edited.
+- **Clear (delete only):** by `$uid` or by the other participant of the match `data.val()`, once NR `matches/{data}/result/claim`, `…/void` or `…/dispute` exists (so also in the same update that writes it), or when `$uid` has no seat in that match: root `matches/{data}/meta` does not exist, or neither its `a` nor its `b` is `$uid` (two others used a pruned match's id again). Never edited.
+- **A delete that changes nothing** is allowed to anyone signed in: no data before, none after. So a lock that is already gone can't refuse a whole apply or dispute (fact 10). A lock that names another match still does (§6.12). A signed-in player can therefore find out whether somebody has a lock.
 - **Read:** the owner only.
 
 ### 4.4 `matches/{mid}/meta`
 
-`{a: uid, b: uid, mode: 'casual', v: number, at: number}`. `a` created the match; the engine's `player1` is `a`, `player2` is `b`.
+`{a: uid, b: uid, mode: 'casual' | 'ranked', v: number, at: number}`; a ranked match also has `ra`, `rb`, `ga`, `gb`, `sa`, `sb` (numbers), `qa`, `qb` (strings) and `pl` (boolean). `a` created the match; the engine's `player1` is `a`, `player2` is `b`.
 
-- **Create once, in the pairing update:** `!data.exists()`; `$mid` has the mid format; `a === auth.uid`; `b` is a string other than `a` (check before building paths from it); `mode === 'casual'`; `v === PROTOCOL_VERSION`; `at === now`. Consent, all on root unless NR is named: `mm/q/{a}` and `mm/q/{b}` exist, both without `claim` and with `v === PROTOCOL_VERSION`; `presence/{b}` exists with `on === true`; `active/{a}` and `active/{b}` do not exist; NR `mm/q/{a}/claim/m === $mid` and NR `mm/q/{b}/claim/m === $mid`; NR `active/{a} === $mid` and NR `active/{b} === $mid`. No other children.
+- **Create once, in the pairing update, in both modes:** `!data.exists()`; `$mid` has the mid format; `a === auth.uid`; `b` is a string with the uid format other than `a` (check before building paths from it); **the id is new to both:** an id under which either player `x` has a history row or a dispute record (root `history/{x}/{mid}` or `mod/disputes/{mid}_{x}`), or whose root `rk/dz/{x}/m` it is, is refused. The pairing client picks the id, and the prune deletes old matches but keeps those rows: a new match under such an id could never be applied or disputed, or its first dispute could leave that player's count out. A push id is always new; `v === PROTOCOL_VERSION`; `at === now`; root `presence/{b}` exists with `on === true`; root `active/{a}` and `active/{b}` do not exist, and NR both are `$mid`; **no block in either direction**: neither root `blocks/{a}/{b}` nor root `blocks/{b}/{a}` exists (SOCIAL.md). No other children. Then one of:
+- **Casual** (`mode === 'casual'`, none of the ranked fields). Consent: root `mm/q/{a}` and `mm/q/{b}` exist, both without `claim` and with `v === PROTOCOL_VERSION`; NR `mm/q/{a}/claim/m === $mid` and NR `mm/q/{b}/claim/m === $mid`.
+- **Ranked** (`mode === 'ranked'`, all of the ranked fields). Everything a rating change depends on is checked here and frozen:
+  - the creator is a `POSTER` (§4.11; `b` proved the same when it joined) and `config/flags/ranked === true`;
+  - consent as above, on `mm/r`;
+  - root `rk/pend/{a}` and `rk/pend/{b}` do not exist, and NR both are `$mid`;
+  - the ratings: `ra` and `rb` are numbers equal to root `ratings/{a}/r` and `ratings/{b}/r`, `ga` and `gb` equal to their `g`, and `ra` and `rb` are at most `config/limits/maxGap` apart;
+  - the stakes: `qa` and `qb` have the row key format (check before building paths from them, fact 13); root `config/elo/rows/{qa}` has `lo <= ra - rb < hi`, and `sa` is its `g`; root `config/elo/rows/{qb}` has `lo <= rb - ra < hi`, and `sb` is its `g`. One row fits each difference, so the writer has no choice;
+  - placement: `pl === (ga < place || gb < place)`, with `place` = `config/elo/place`;
+  - the daily cap of both: root `ratings/{x}/dd !== DAY`, or its `dn < config/limits/rankedPerDay`;
+  - the pair: root `rk/pair/{a}/{b}/d !== DAY`, or its `n < config/limits/pairPerDay`; NR `rk/pp/{a}/{b}/m` and NR `rk/pp/{b}/{a}/m` are `$mid` (their own rule caps the pairings, §4.12); root `rk/pz/{a}/{b}` does not exist;
+  - neither player is ranked-banned (`RBAN`, §4.11).
 - Never edited or deleted.
 
 ### 4.5 `matches/{mid}/setup`: the handshake
@@ -182,69 +285,248 @@ All three are written by the owner (`auth.uid === $uid`), who must be a particip
 
 ### 4.7 `matches/{mid}/head`
 
-`{seq: number, by: uid, at: number, toAct: uid | '', h: string}`, exactly these children. `toAct` is the only player who may move next, or `''` once the game is over.
+`{seq: number, by: uid, at: number, toAct: uid | '', h: string, na: number, nb: number, ws: number}`, exactly these children. `toAct` is the only player who may move next, or `''` once the game is over. `na` and `nb` are the moves `a` and `b` have written so far, and `ws` is when the current `toAct`'s **window** started.
 
 Every head write: participant; `by === auth.uid`; `at === now`; `seq` is a number; `h` matches `/^[0-9a-z]{1,16}$/`; `toAct` is `''`, `a` or `b`; root `matches/{mid}/result` does not exist (any claim, dispute or void freezes the log); never deleted. Then one of:
 
-- **Start marker** (root head does not exist, so nothing of it is read): `seq === 0`; NR `setup/anc/{a}` and NR `setup/anc/{b}` exist (the writer may add its own pick in the same update); `toAct !== ''`.
+- **Start marker** (root head does not exist, so nothing of it is read): `seq === 0`; NR `setup/anc/{a}` and NR `setup/anc/{b}` exist (the writer may add its own pick in the same update); `toAct !== ''`; `na === 0`, `nb === 0` and `ws === now`.
 - **Move** (root head exists), with `T` = NR `actions/{KEY(seq)}/t` (§4.8):
   - `seq === data.seq + 1` and `seq <= maxSeq`;
   - root `actions/{KEY(seq)}` does not exist and NR `actions/{KEY(seq)}` does, and `h === NR actions/{KEY(seq)}/h`;
   - `toAct === ''` exactly when NR `result/claim` exists with `seq` equal to this seq: a move that ends the game carries its claim;
   - a `concede` or `claimAbandon` move always ends the game: `toAct === ''`, with its claim in the same update;
+  - the counters: `na` is `data.na`, one more when `a` writes; `nb` is `data.nb`, one more when `b` writes; `ws` is exactly `data.ws` while `toAct === data.toAct`, and `now` when the turn changes hands. The rules refuse either mistake, so `moveUpdate()` works all three out itself from the head before. Give it the head as the server confirmed it: in the SDK's local copy of an unanswered update, `ws` is only an estimate;
+  - the **action budget**: the writer's new count is at most `maxActsPerPlayer`, or `T` is one of `BUDGET_FREE_ACTIONS` (a player can always concede or claim a deadline). Without it, a losing player could write harmless actions on its own turn until `maxSeq` and void the match (`maxseq`). An honest game uses about 300 in total;
   - and the writer is allowed:
     1. `data.toAct === auth.uid` (the pending player, any action except `claimAbandon`, which needs 4 from the pending player too); or
     2. `T === 'concede'` (either player, any time); or
-    3. `T === 'claimTimeout'`, `data.toAct` is the other player, and `now - data.at >= turnMs`; or
+    3. `T === 'claimTimeout'`, `data.toAct` is the other player, and `now - data.at >= turnMs` (this step has timed out) or `now - data.ws >= windowMs` (the **turn window**: the other player has kept the turn that long); or
     4. `T === 'claimAbandon'`, whoever writes it, and **ABANDON_OK**: root `matches/{mid}/presence/{other}` has `on === false` and a numeric `at` with `now - at >= abandonMs`. A missing presence row never qualifies (the rule guards it first), and a move needs a head, so there is no abandon claim before the start marker.
 
 ### 4.8 `matches/{mid}/actions/{key}`
 
 `{n: number, by: uid, t: ActionType, a: string, at: number, h: string}`, exactly these children. The key is `actionKey(n)`.
 
-- **Write once** (`!data.exists()`, never deleted), by a participant: `n` is a number and `$key === KEY(n)`, where `KEY(x)` = `'s' + (x < 10 ? '00000' : x < 100 ? '0000' : x < 1000 ? '000' : x < 10000 ? '00' : x < 100000 ? '0' : '') + x` (the spike's verified ternary; the generator emits it as a macro and the head rule uses it too); `n >= 1` and `n === NR head/seq`; `by === auth.uid`; `at === now` (so `at === NR head/at`); `t` is one of `ACTION_TYPES`; `a` is a string of 1–`actionMaxLen` characters; `h === NR head/h`.
+- **Write once** (`!data.exists()`, never deleted), by a participant: `n` is a number and `$key === KEY(n)`, where `KEY(x)` = `'s' + (x < 10 ? '00000' : x < 100 ? '0000' : x < 1000 ? '000' : x < 10000 ? '00' : x < 100000 ? '0' : '') + x` (the spike's verified ternary; the generator emits it as a macro and the head rule uses it too); `n >= 1` and `n === NR head/seq`; `by === auth.uid`; `at === now` (so `at === NR head/at`); `t` is one of `ACTION_TYPES`; `a` is a string of 1–`actionMaxLen` characters, each printable ASCII (space to `~`, the rule's class `[ -~]`): every canonical action is (§5), and a stored action then takes one byte a character; `h === NR head/h`.
 - **`a` begins with `{"t":"<t>"`:** `a.beginsWith('{"t":"' + t + '"')`, which ties `t` to the payload (`encodeAction` writes `t` first). The computed argument works on the emulator. Peers check `t` against the decoded action too (§6.6).
 - The head rule makes the action and the head inseparable: either one without the other is rejected. Before the start marker no head exists, so `n === NR head/seq` is simply false.
 - The log reads as an object keyed `s000001 …`; `actionEntries()` turns it into sorted `[n, entry]` pairs. Catch-up ranges use `orderByKey().startAt(actionKey(n))`.
 
 ### 4.9 `matches/{mid}/result`
 
-Nothing under `result` is ever edited or deleted. Every write is by a participant, once (`!data.exists()`).
+Nothing under `result` is ever edited or deleted. Every node is written once (`!data.exists()`), by a participant; only an admin writes `ruling`, and an admin may write `applied`.
 
 **`claim`** = `{w, why, by, at, seq?, h?}`: `by === auth.uid`; `at === now`; `w` is `a` or `b`; no `void` and no `dispute`, on root or in the same update (NR); then one of:
 
 - **Log-based** (`why` is `game`, `concede`, `afk` or `abandon`), written in the same update as the move that ended the game: `seq` is a number equal to NR `head/seq`; root `actions/{KEY(seq)}` absent and NR present; `h === NR head/h`; NR `head/toAct === ''`. With `T` = NR `actions/{KEY(seq)}/t`: `why === 'concede'` exactly when `T === 'concede'`, and then `w !== auth.uid`; `why === 'abandon'` exactly when `T === 'claimAbandon'`, and then `w === auth.uid` and ABANDON_OK (§4.7); `why === 'afk'` needs `T === 'claimTimeout'` and `w !==` root `head/toAct`: the idle player, who was pending before the move, is never named the winner.
 - **`noreveal`** (setup forfeit, no `seq` or `h`): root head absent; `w === auth.uid`; root `setup/c/{a}` and `setup/c/{b}` exist (guard both before reading their `at`); root `setup/r/{auth.uid}` exists and `setup/r/{other}` does not; `now - max(c/{a}/at, c/{b}/at) >= revealMs` (the max is a ternary).
+- **`noancient`** (ranked only; setup forfeit, no `seq` or `h`): `meta.mode === 'ranked'`; root head absent; `w === auth.uid`; root `setup/r/{a}` and `setup/r/{b}` exist (guard both before reading their `at`), NR `setup/anc/{auth.uid}` exists (the claimer may pick in the same update), root `setup/anc/{other}` does not, and `now - max(r/{a}/at, r/{b}/at) >= ancientMs`. Both secrets are out by then, so in a ranked game a free way out would be a way to dodge a bad hand.
 
 **`ok/{uid}`** = a number, `=== now`: `auth.uid === $uid`; root `claim` exists and `claim.by !== $uid`.
 
-**`dispute/{uid}`** = `{seq, why, at}`: `auth.uid === $uid`; no `void`, on root or in the same update; the claim, if one exists, is not final (FINAL below); `seq` is an integer `0 … maxSeq`; `why` is one of `DISPUTE_WHYS` (length ≤ `DISPUTE_WHY_MAX_LEN`); `at === now`. A dispute ends the match as no contest. It is never rate-limited in Phase 0 (casual matches have nothing to gain).
+**`dispute/{uid}`** = `{seq, why, at}`: `auth.uid === $uid`; no `void`, on root or in the same update; no `ruling` on root (a late second dispute would change nothing and only bring a settled match back onto the admins' list); the claim, if one exists, is not final on root (FINAL below); `seq` is an integer `0 … maxSeq`; `why` is one of `DISPUTE_WHYS` (length ≤ `DISPUTE_WHY_MAX_LEN`); `at === now`. A dispute ends the match as no contest. It is never rate-limited, in either mode: an honest player who could not dispute would have to watch a false claim become final. **In a ranked match** it brings its record and counts against both players (§4.13): NR `mod/disputes/{mid}_{auth.uid}` exists and, if root has no dispute yet, NR `rk/dz/{a}/m`, `rk/dz/{b}/m`, `rk/pz/{a}/{b}` and `rk/pz/{b}/{a}` are all `$mid`.
 
 **`void`** = `{why, by, at}`: `by === auth.uid`; `at === now`; no `claim` and no `dispute`, on root or in the same update; then one of:
 
 - `noshow`: NR `setup/c/{auth.uid}` exists (the voider may commit in the same update), root `setup/c/{other}` does not, and `now - meta/at >= noShowMs`;
-- `noancient`: root `setup/r/{a}` and `setup/r/{b}` exist (guard both before reading their `at`), NR `setup/anc/{auth.uid}` exists, root `setup/anc/{other}` does not, and `now - max(r/{a}/at, r/{b}/at) >= ancientMs`;
+- `noancient` (casual only: `meta.mode !== 'ranked'`; in a ranked match it is the claim above): root `setup/r/{a}` and `setup/r/{b}` exist (guard both before reading their `at`), NR `setup/anc/{auth.uid}` exists, root `setup/anc/{other}` does not, and `now - max(r/{a}/at, r/{b}/at) >= ancientMs`;
 - `stale`: `now - meta/at >= staleMatchMs`;
 - `maxseq`: root `head` exists and `head/seq >= maxSeq`.
 
-In short, a claim or a void is written only while the result has no claim, void or dispute, counting the same update; a dispute only while it has no void, counting the same update, and no final claim.
+In short, a claim or a void is written only while the result has no claim, void or dispute, counting the same update; a dispute only while it has no void, counting the same update, no final claim and no ruling.
 
-**FINAL** (used by the dispute rule; clients use `matchOutcome()`, which mirrors it). With `C` = the claim and `O` = the other participant of `C.by`: a claim exists, no dispute exists, and one of:
+**FINAL** (the dispute rule reads it on root, `applied` on NR; clients use `matchOutcome()`, which mirrors it). With `C` = the claim and `O` = the other participant of `C.by`: a claim exists, no dispute exists, and one of:
 
-1. `C.why` is `abandon` or `noreveal` (rule-checked forfeits);
+1. `C.why` is one of `FINAL_AT_ONCE_WHYS`: `abandon`, `noreveal` and `noancient`, whose truth the rules checked themselves, or `concede`, which can only hurt the player who wrote it;
 2. `ok/{O}` exists;
-3. `O`'s match presence exists with `on === false` and `now - at >= abandonMs`;
-4. `O`'s match presence exists with `on === true`, `now - C.at >= confirmMs` and `now - presence.at >= confirmMs` (online for the whole window).
+3. `C.at` is a number and `now - C.at >= disputeWindowMs`.
 
-A missing presence node satisfies neither 3 nor 4 (guarded with `exists()`).
+**What is final stays final.** Each of the three is write-once or grows with `now`, and a dispute is written only while FINAL is false, so whichever comes first decides for good. Presence plays no part any more: in version 1 the loser, who controls it, could reopen a final claim by announcing its match presence again. Three minutes let an honest player who was briefly offline come back, replay the game and dispute. Against a player who stays away longer a cheat has nothing to gain from a longer window: it could have claimed `abandon` instead.
+
+**`applied`** = `{w, da, db, by, at}` (ranked only): this match has changed the ratings. `meta.mode === 'ranked'`; a participant or an `ADMIN`; `by === auth.uid`; `at === now`; and
+
+- it is decided: NR `ruling/w` is a string other than `''` (**RULED**), or FINAL holds on the NR result, so the loser's `ok` may come in the same update;
+- `w` is NR `ruling/w` if RULED, else NR `claim/w`;
+- `da` and `db` are the changes before the floor: both `0` if `meta.pl`; else `da` is `meta.sa` if `w === a` and `0 - meta.sb` if not, and `db` is `meta.sb` if `w === b` and `0 - meta.sa` if not;
+- everything else of the apply is in the same update: for both players `x` (with `y` the other one) NR `ratings/{x}/m`, `rk/pair/{x}/{y}/m` and `wallet/{x}/m` are `$mid` and NR `history/{x}/{mid}` exists; and for both the board is true: NR `ratings/{x}/g < config/elo/place`, or `RBAN(x)`, or NR `lb/{season}/{x}/r` equals NR `ratings/{x}/r`, with `season` = `config/season/k`.
+
+Each of those rows demands in turn that `applied` is new in this update (§4.12). So the apply exists only whole, only once and only with these values.
+
+**`ruling`** = `{w, by, at, note?, log}` (ranked only): an admin's decision on a no contest. `ADMIN`; `meta.mode === 'ranked'`; root `result/dispute` exists, or root `head` exists and root `result/void/why` is `maxseq` or `stale`; `by === auth.uid`; `at === now`; `w` is `''` (the no contest stands), `a` or `b`, and only `''` when the admin is `a` or `b` itself, and then only when root has no `result/dispute/{auth.uid}`: it names no winner of its own match and rules on no dispute it raised itself, but can still close the other player's dispute or a void, since the owner may be the only admin; `note` is at most `RULING_NOTE_MAX_LEN` characters; and `log` is **linked**: a push id that names no entry on root, while NR `mod/log/{log}` has `by === auth.uid`, `act === 'ruling'`, `tgt === $mid` and the same `w` (SOCIAL.md).
 
 ### 4.10 Reads
 
-- `presence/{uid}`: any signed-in user. `presence` itself: only the online query of §4.1.
-- `mm/q`: only the query of §4.2; `mm/q/{uid}`: the owner.
-- `active/{uid}`: the owner.
-- `matches/{mid}` and everything under it: the two participants.
+Signed in means any user, guests included. A single read is one key, never the list above it.
+
+- `presence/{uid}`: signed in. `presence` itself: only the online query of §4.1.
+- `mm/q` and `mm/r`: only the query of §4.2, with `n ≤ QUEUE_QUERY_MAX` and `n ≤ RANKED_QUEUE_QUERY_MAX`; the single entry: the owner.
+- `active/{uid}`, `rk/pend/{uid}`: the owner.
+- `matches/{mid}` and everything under it: the two participants, and admins, who replay disputed games.
+- `usernames/{key}`, `profiles/{uid}`, `ratings/{uid}`, `wallet/{uid}`: signed in, single reads. Either player needs both players' rows to build an apply.
+- `em/{ekey}`: only the account that claimed it, so nobody can probe for addresses.
+- `history/{uid}`: signed in, as `orderByChild('at').limitToLast(n)`, `n ≤ HISTORY_QUERY_MAX` (50) (`.indexOn: ["at"]`), and single rows.
+- `lb/{season}`: signed in, as `orderByChild('r').limitToLast(n)`, `n ≤ LB_QUERY_MAX` (100) (`.indexOn: ["r"]`). The highest rating comes last.
+- `rk/pp/{x}/{y}`: the two players. `rk/pair/{x}/{y}` and `rk/pz/{x}/{y}`: the two players and admins (who need the pair counts to apply a game they ruled). `rk/dz/{uid}`: the owner and admins.
+- `mod/disputes`: admins, as `orderByChild('at').limitToLast(n)`, `n ≤ DISPUTES_QUERY_MAX` (100), with or without `endAt` (the Disputes tab pages back with `endAt(at, key)`) (`.indexOn: ["at"]`); a single record also by the player who wrote it.
+- `config`: everyone, signed in or not. `admins/{uid}` and `mods/{uid}`: that user; admins also read `mods`.
+- Chat, friends and moderation: SOCIAL.md.
 - Everything else: denied.
+
+### 4.11 Accounts: `usernames/{key}`, `profiles/{uid}`, `em/{ekey}`
+
+The rules know who is asking from the token and a few nodes. They use these names, here and in SOCIAL.md:
+
+| Name | Meaning |
+|---|---|
+| `ACCOUNT` | `auth.token.firebase.sign_in_provider === 'password'`: an email account, never a guest |
+| `VERIFIED` | `auth.token.email_verified === true` |
+| `EKEY` | `emailKey()` of `auth.token.email`, as a rules expression |
+| `POSTER` | `ACCOUNT`, `VERIFIED`, and root `em/{EKEY} === auth.uid`: may play ranked, post in chat and write to friends |
+| `ADMIN`, `STAFF` | root `admins/{auth.uid} === true`; that or root `mods/{auth.uid} === true` |
+| `RBAN(x)` | root `mod/rb/{x}/until` is a number `> now`: `x` is banned from ranked (SOCIAL.md) |
+| `DAY` | `(now - now % 86400000) / 86400000`, the client's `utcDay(serverNow())` |
+
+**`usernames/{key}`** = the owner's uid, or `-` (`USERNAME_RESERVED`) for a name nobody may have.
+
+- **Claim, once:** `ACCOUNT`; `!data.exists()`; the value is `auth.uid`; `$key` has the username key format and does not begin with `guest`; NR `profiles/{auth.uid}/k === $key`; root `profiles/{auth.uid}` does not exist, so an account has one username and keeps it.
+- Never edited or deleted by a client. The reserved names are written before the launch (§4.14); releasing a name is console work.
+
+**`profiles/{uid}`** = `{n, k, at, c?}`: the username as typed, its key, when it was claimed, and the profile colour.
+
+- **Create:** `auth.uid === $uid`; `ACCOUNT`; `n` has the username format and folds to `k`; NR `usernames/{k} === $uid`; `at === now`. Both nodes come in one update, `claimUsernameUpdate()`.
+- **Afterwards** `n`, `k` and `at` never change. The owner may write `c`.
+- **Write presence with the new name only after the claim has succeeded** (§4.1).
+- An account may choose its username before it verifies its email.
+- **The sign-in belongs to the browser.** When one tab signs in or out, the player of every other tab changes with it, and so does the user of their open connections. A page whose player was changed goes offline before the database uses the new token, so that everything it has armed fires as the old player, and loads again (`src/net/auth.ts`, `playerChanged`). For that, `ensureGuest()` comes before anything that uses the database.
+- Nobody may delete a profile that a pending ranked match still needs: the apply reads both names, so it would be refused for good (a rule for whoever runs the console).
+
+**`em/{ekey}`** = uid: which account holds an inbox. One inbox has one account, so spare addresses of one mailbox don't make spare players.
+
+- **Claim, once:** `ACCOUNT`; `VERIFIED`; `!data.exists()`; the value is `auth.uid`; the token's address, lowercased, is a plain one (§2); `$ekey === EKEY`. `inboxClaimUpdate(uid, email)` refuses an address the rules would refuse. Never deleted by a client.
+- A refusal means that the address has a character we can't use, or that another Scape account holds the inbox.
+
+**Tokens,** for clients and for whoever writes rules:
+
+- A token carries `email_verified` from the moment it was issued. After the player has verified, call `user.reload()` and then `getIdToken(true)`, and go by the token's claim, not by `user.emailVerified`. The open connection uses the new token at once.
+- Before another user signs in or this one signs out, take everything back: presence off, the queue entry deleted, both `onDisconnect` writes cancelled. Afterwards they would fire as the new user and be refused (fact 3), and the old player would stay online for good. A guest who becomes an account keeps its uid and needs none of this.
+- No rule for a delete or for an `onDisconnect` write may look at the provider or at `email_verified`: a token that changes while the write is armed must not make it fail when it fires.
+
+### 4.12 Ranked play: `mm/r`, `ratings`, `history`, `lb`, `wallet`, `rk`
+
+**`mm/r/{uid}`** = `{at, v, r, claim?}`: the ranked queue. It works like `mm/q` (§4.2), with these differences:
+
+- **Join** also needs: `POSTER`; `config/flags/ranked === true`; no root `rk/pend/{uid}`; `r` is a number equal to root `ratings/{uid}/r`, so the ratings row comes first; the daily cap is not reached (root `ratings/{uid}/dd !== DAY`, or its `dn < config/limits/rankedPerDay`); root `rk/dz/{uid}/n` is absent or `< config/limits/maxOpenDisputes`; not `RBAN($uid)`.
+- **Leave**, **stale delete**, **too-old delete** and the query: the same.
+- **Claim slot:** the same, with NR `meta/mode === 'ranked'`.
+
+`r` lets every client work out who is within `maxGap` of whom. A queued player has no pending ranked match, so only an admin who applies a ruled game can make it stale. That does no harm: pairing checks the ratings themselves (§4.4).
+
+**`ratings/{uid}`** = `{r, g, w, l, st, bs, best, dd, dn, at, m?}`: rating, ranked games, wins, losses, streak (wins count up from 1, losses down from -1), best winning streak, best rating, the UTC day of the last applied game and how many were applied that day, and that game's match.
+
+- **First row:** `auth.uid === $uid`; `POSTER`; root `profiles/{uid}/n` is a string; `r === config/elo/start`; `best === r`; every other number `0`; no `m`; `at === now`.
+- **Apply:** a row exists; `m` is a ranked match `$uid` played in, whose `applied` is new in this update (root absent, NR present). With `D` = NR `applied/da` if `$uid` is `a`, else `db`, and *won* = NR `applied/w === $uid`: `r` is `data.r + D`, but not below `config/elo/floor`; `g` one more; `w` or `l` one more; `st` one step on, or back to `1` or `-1` when the streak turns; `bs` and `best` the larger of old and new; `dd === DAY`; `dn` one more if `data.dd === DAY`, else `1`; `at === now`. `newRatingRow(old, delta, won, floor, day)` computes it, with `delta` from `applyDeltas(meta, w)`.
+- Never deleted.
+
+**`history/{uid}/{mid}`** = `{o, n, w, d, r, why, at}`: one applied game, as `$uid` saw it. Written once, only with that match's new `applied`: `o` is the opponent, `n` root `profiles/{o}/n`, `w` whether `$uid` won, `r` NR `ratings/{uid}/r`, `d` the real change (NR minus root `ratings/{uid}/r`, so the floor and placement show), `why` the claim's reason or `ruled` (`HISTORY_WHYS`), `at === now`.
+
+**`lb/{season}/{uid}`** = `{r, n}`: the board. Anyone signed in may write a row, but only the exact truth: `$season === config/season/k`; NR `ratings/{uid}/g >= config/elo/place`; `r === NR ratings/{uid}/r`; `n === root profiles/{uid}/n`; not `RBAN($uid)`. In practice the apply writes it; a player may put its own row right after an edit in the console. Never deleted by a client.
+
+**`wallet/{uid}`** = `{sp, fw, m}`: SP, the UTC day of the last ranked win, and the last applied match. Only with that match's new `applied`: `sp` is the old `sp` (or 0) `+ config/sp/game`, and `+ config/sp/firstWin` for a win when the old `fw !== DAY`; `fw` is `DAY` after a win, else unchanged (or 0). `newWalletRow(old, won, day, sp, mid)` computes it. No wallet has to be created beforehand. One that was damaged in the console stops every apply of that player until it is repaired.
+
+**`rk/pend/{uid}`** = mid: the ranked match that is not settled yet. `active` goes as soon as a match has a result; this lock stays until the ratings are right, so a player meets the next opponent with its true rating, and the loser has a reason to apply.
+
+- **Set:** only in the ranked pairing update, for both players, as `active` (§4.3) with NR `meta/mode === 'ranked'`.
+- **Clear (delete only):** the owner, the other player of `data.val()` or an admin, once NR `result/applied`, `result/void` or `result/dispute` of that match exists, or when its root `meta` does not.
+- **A delete that changes nothing** is allowed to anyone signed in, as in §4.3.
+
+**`rk/pp/{x}/{y}`** = `{d, n, m}`: the ranked pairings of `x` with `y` on day `d`, the last in match `m`. Written only in the ranked pairing update, in both directions: `m` is the match created in this update, between `$x` and `$y`; `d === DAY`; `n` one more if `data.d === DAY`, else `1`; `n <= config/limits/pairingsPerDay`. It stops a player from pairing with the same opponent all day and never showing up.
+
+**`rk/pair/{x}/{y}`** = `{d, n, m}`: the same for **applied games**, written only by the apply, in both directions; pairing needs it below `config/limits/pairPerDay` (§4.4). Counted at the apply, a void or a dispute costs nobody a game. `newPairRow(old, day, mid)` computes both kinds.
+
+**`rk/dz/{uid}`** = `{n, m, log?}`: how many disputed ranked games of `uid` wait for a ruling; `m` is the last.
+
+- **One more, for both players,** in the first dispute of a ranked match, as a whole new row `{n, m}` without `log`: `m` is that match, `$uid` played in it, root has no dispute of it, NR has the writer's, the writer played in it, and `n === data.n + 1` (`1` if there was none). The writer can't read its opponent's count, so `rankedDisputeUpdate()` writes `n` as `increment(1)` (fact 11).
+- **An admin** may set another player's count to any `n >= 0` with a linked log entry (`act` `dz`, `tgt` the uid, the same `n`). Its own only in the update that rules on a disputed match of its own (§4.9), so never on a dispute it raised itself, and `m` names that match: exactly one lower, and `0`, or no row, stays `0`; `rulingUpdate()` writes it so. The player can never lower it.
+
+**`rk/pz/{x}/{y}`** = the mid of a disputed match: these two can't meet in ranked until it has been ruled. Written in both directions by the first dispute, under the same conditions as `rk/dz`, if there is none. Deleted only by an admin, when NR has that match's `ruling`.
+
+### 4.13 Disputes, their records and rulings: `mod/disputes/{mid}_{uid}`
+
+A dispute (§4.9) stops the match. Its **record** puts it on the admins' list.
+
+**The record** = `{m, u, k, why, seq, at}`: match, disputer, the match's mode, and the dispute's own reason and seq. Written once: `$k === m + '_' + auth.uid`; `u === auth.uid`, a participant of `m`; `k === meta.mode`; NR `matches/{m}/result/dispute/{u}` exists; `why`, `seq` and `at` as in the dispute. It holds nothing that could fail on its own, so it can never stop a dispute. A new record must come without `rv`: the player writes the record, and could otherwise bring a forged review along (fact 15). Then:
+
+- **Ranked:** in the same update as the dispute, which requires it (§4.9): `rankedDisputeUpdate()`. Its `first` says that the match has no dispute yet; only then does it count and mark both players. If both dispute at the same moment, the later one is refused: read the result again and send it with `first: false`.
+- **Casual:** afterwards, best effort, `disputeRecordUpdate()`, and only if an account is involved (the writer is an `ACCOUNT`, or root `profiles/{the opponent}/n` is a string), so that guests can't fill the list. It needs a fresh `rate/{uid}/disp` stamp for this match (SOCIAL.md; `config/limits/dispMs`, `dispDay`). The dispute itself stays free and unlimited.
+
+**`x`** = `{v, hp?, hx?, d?, ua?, cv?}`, the diagnostics: the disputer, once, after the record, best effort: protocol version, its digests before and after `seq`, what it found, its user agent and its build, each within the lengths of §3. `v` is required, so it is always an object (fact 15).
+
+**`rv`** = `{by, r, at, note?, log}`, the review: an admin, once; `r` is one of `DISPUTE_REVIEWS`; `log` is linked (`act` `review`, `tgt` the record's key). A casual dispute gets nothing more.
+
+**A ranked dispute counts against both players.** Both get one more in `rk/dz`, and the pair gets its `rk/pz` marker. At `config/limits/maxOpenDisputes` waiting games a player can't join the ranked queue until an admin has reviewed. If only the disputer were counted, one spare account could pause any opponent by playing illegal moves at it, because an honest client disputes by itself.
+
+**The ruling.** After replaying the match an admin writes `rulingUpdate()`: the `ruling` (§4.9); for a disputed match both `rk/dz` counts one lower, each with its own log entry, and both `rk/pz` markers gone; and, if it wants, the reviews. If the ruling names a winner, the rating change must follow, in the same update (`apply`) or at once in the next one with `applyUpdate()`: no player's client will do it, because their `rk/pend` locks went with the dispute. A `maxseq` or `stale` void of a ranked match that had started can be ruled the same way; it counted nothing and marked nobody, so there is nothing to undo.
+
+### 4.14 `/config`, `admins` and `mods`
+
+**`config`** holds what the owner can change without a release: caps, prices, the Elo table, chat limits and switches. `bot-demo/tools/config/lib/config.mjs` has the values, `node tools/config/build.mjs` writes them to `config.prod.json` and `config.test.json`, and every test namespace needs the test values.
+
+<!-- contract-config:begin -->
+| Key | Value | Test value | Used by | Meaning |
+|---|---|---|---|---|
+| `version/engine` | 2 | 2 | clients | The `PROTOCOL_VERSION` a client must have. An older page says "Reload to update". |
+| `season/k` | S1 | S1 | rules, clients | The current season's key: `lb/{season}`. |
+| `season/name` | Season 1 | Season 1 | clients | Its name. |
+| `season/start` | 0 | 0 | clients | When it began, in ms; 0 means from the start. |
+| `flags/ranked` | true | true | rules, clients | Ranked is open: joining the queue and pairing. Matches under way go on. |
+| `flags/chat` | true | true | rules, clients | The lobby chat accepts posts. |
+| `flags/dm` | true | true | rules, clients | Friends can write to each other. |
+| `flags/chatRead` | all | all | rules, clients | Who may read the lobby chat (`CHAT_READ_MODES`). |
+| `elo/start` | 1200 | 1200 | rules, clients | The first rating. |
+| `elo/floor` | 100 | 100 | rules, clients | No rating falls below it. Never change it during a season. |
+| `elo/place` | 10 | 2 | rules, clients | Placement games: while either player has fewer ranked games, neither rating moves. It also takes this many to be on the board. Never change it during a season. |
+| `elo/K` | 32 | 32 | nothing | The K-factor the rows were made with; informational. |
+| `limits/maxGap` | 400 | 400 | rules, clients | Largest rating difference of a ranked pairing. |
+| `limits/rankedPerDay` | 20 | 4 | rules, clients | Applied ranked games per player and UTC day. |
+| `limits/pairPerDay` | 3 | 2 | rules, clients | Applied ranked games per pair of players and UTC day. |
+| `limits/pairingsPerDay` | 6 | 3 | rules, clients | Ranked pairings per pair of players and UTC day. |
+| `limits/maxOpenDisputes` | 3 | 3 | rules, clients | This many disputed ranked games waiting for a ruling pause a player's ranked play. |
+| `limits/chatMs` | 2000 | 300 | rules, clients | Lobby chat: ms between two posts of one account. |
+| `limits/chatDay` | 200 | 4 | rules, clients | Lobby chat: posts per account and UTC day. |
+| `limits/chatMaxLen` | 280 | 280 | rules, clients | Lobby chat: longest post. |
+| `limits/chatMinAgeMs` | 0 | 0 | rules, clients | Lobby chat: how long an account must have had its username. |
+| `limits/lobbyGapMs` | 250 | 100 | rules, clients | Lobby chat: ms between any two posts. |
+| `limits/lobbySoftDay` | 1000 | 6 | rules, clients | Lobby chat: posts of one UTC day after which slow mode starts. |
+| `limits/lobbySlowGapMs` | 60000 | 1000 | rules, clients | Lobby chat: ms between any two posts in slow mode. |
+| `limits/dmMs` | 2000 | 300 | rules, clients | Direct messages: ms between two of one account. |
+| `limits/dmDay` | 300 | 4 | rules, clients | Direct messages per account and UTC day. |
+| `limits/dmMaxLen` | 280 | 280 | rules, clients | Longest direct message. |
+| `limits/mchatMs` | 1000 | 300 | rules, clients | Match chat: ms between two messages of one player. |
+| `limits/mchatDay` | 500 | 4 | rules, clients | Match chat: messages per player and UTC day. |
+| `limits/mchatMaxLen` | 140 | 140 | rules, clients | Match chat: longest message. |
+| `limits/mchatOpenMs` | 21600000 | 5000 | rules, clients | Match chat: open this long after `meta.at`. |
+| `limits/frMs` | 10000 | 300 | rules, clients | Friend requests: ms between two. |
+| `limits/frDay` | 20 | 3 | rules, clients | Friend requests per UTC day. |
+| `limits/repMs` | 30000 | 300 | rules, clients | Reports: ms between two. |
+| `limits/repDay` | 20 | 3 | rules, clients | Reports per UTC day. |
+| `limits/blkMs` | 1000 | 300 | rules, clients | Blocks: ms between two. |
+| `limits/blkDay` | 30 | 3 | rules, clients | Blocks per UTC day. |
+| `limits/dispMs` | 600000 | 300 | rules, clients | Records of casual disputes: ms between two. |
+| `limits/dispDay` | 20 | 3 | rules, clients | Records of casual disputes per UTC day. |
+| `sp/game` | 10 | 10 | rules, clients | SP for an applied ranked game, won or lost. |
+| `sp/firstWin` | 30 | 30 | rules, clients | SP on top for the first ranked win of the UTC day. |
+<!-- contract-config:end -->
+
+- **`elo/rows`**, the Elo table: 33 rows `r00` … `r32`, each `{lo, hi, g}`. With `k` from -16 to 16, row `r{k + 16}` holds every difference `D` (the winner's rating minus the loser's) with `25k - 12 <= D < 25k + 13`; the first and last row are open to ±1,000,000,000. The winner gains `g = round(32 × (1 - 1 / (1 + 10^(-25k / 400))))`: 16 between equals, 29 for the greatest upset, 3 for the surest win. What one side gains by winning and the other by winning always add up to 32. `eloRows(K)` of `elo.ts` makes the table; `stakeFor(rows, d)` and `rankedStakes(rows, ra, rb)` look it up. It is read at pairing only (§4.4), so it can change at any time.
+- **`titles`**, rating bands for clients; no rule reads them: Novice 0, Apprentice 1100, Adept 1250, Expert 1400, Master 1600, Grand Master 1800. A player in placement is "Provisional" instead. `RANK_TITLES` is the copy a client falls back on.
+- **Lengths** (`chatMaxLen`, `dmMaxLen`, `mchatMaxLen`, and the fixed ones of §3) count UTF-16 units in the rules exactly as JavaScript's `text.length` does, so a client can count with that.
+- **What is missing closes its feature.** A rule that compares with a missing value denies (fact 4). Clients check first and say "unavailable", never an error.
+- **Write:** an admin may write `flags/ranked`, `flags/chat` and `flags/dm` (booleans) and `flags/chatRead` (one of `CHAT_READ_MODES`), never delete them. `configFlagUpdate()` adds the log entry (`act` `flag`); the rules check that the entry tells the truth but can't demand it, because a flag has no room for its id. Everything else is written from the console or a tool.
+- **Read:** everyone.
+
+**`admins/{uid}`** and **`mods/{uid}`** = `true`. **No rule lets any client write them**, admins included: only the owner does, in the console.
+
+**Before the launch, once, in this order** (OPERATIONS.md, "The first start"): the rules; `/config` (`config.prod.json`); `seed.json`, one multi-path update from the root with the reserved usernames and the lobby chat's first head; only then the Email/Password provider, which stays off until here, because only an account can claim a username and every reserved name must be in place first; the owner's account; the owner's uid in `/admins`. Never apply `seed.json` again: `chat/g/h` counts every post there ever was and must not go back. Setting all of `/config` again also resets the switches.
 
 ## 5. Action vocabulary and encoding
 
@@ -282,7 +564,7 @@ The 27 actions are `GameAction` in `bot-demo/src/game/actions/types.ts`. `parseA
 
 Duplicate ids in a list are rejected because no legal action has them and today's engine would count a duplicated sacrifice twice (`cultivate`, `study` and `sacAncientAndLandscapes` copy the card into the yard twice).
 
-**Encoding** (`encodeAction`): canonical JSON with no whitespace; `t` first, then the other keys sorted by UTF-16 code units; nested objects sorted the same way; arrays in their given order; `undefined` dropped. Equal actions always give equal strings. Example: `{"t":"playCard","cardId":"c3","pay":{"cardId":"c9","k":"discard"},"target":"opponent"}`.
+**Encoding** (`encodeAction`): canonical JSON with no whitespace; `t` first, then the other keys sorted by UTF-16 code units; nested objects sorted the same way; arrays in their given order; `undefined` dropped. Equal actions always give equal strings. Every value an action takes is ASCII letters, digits, `_` or `-` (ids, uids, words, numbers), so the text holds only those and `{ } [ ] " : ,`: the rules refuse any character outside printable ASCII (§4.8). Example: `{"t":"playCard","cardId":"c3","pay":{"cardId":"c9","k":"discard"},"target":"opponent"}`.
 
 **Size:** the canonical JSON is at most `actionMaxLen` (512) characters; longer actions are rejected. With `c<n>` ids of up to four digits (a game creates a few hundred ids), 52 attackers take at most 463 characters and 26 blocker pairs take 501, far beyond any real board. With legacy uuid ids, a dozen ids already exceed the cap.
 
@@ -294,15 +576,17 @@ Duplicate ids in a list are rejected because no legal action has them and today'
 
 ### 6.1 Lobby
 
-1. Sign in anonymously; the guest name is `Guest-` plus 4 digits.
+1. An account is signed in already; anyone else signs in anonymously, with the guest name `Guest-` plus 4 digits.
 2. Connect to the database only when the player enters Online (Spark allows 100 connections; local Willow games use none).
 3. Presence as in §4.1, `st: 'lobby'`. Show the online count and list from the presence query; render names with `textContent` only.
 
 ### 6.2 Queue and pairing
 
-1. **Join:** `set(mm/q/{me}, {at: TS, v: PROTOCOL_VERSION})`, then `onDisconnect(mm/q/{me}).remove()`; presence `st: 'queue'`.
+This is the casual queue. The ranked one works the same way on `mm/r`; §6.12 has what differs.
+
+1. **Join:** `onDisconnect(mm/q/{me}).remove()`, then `update(ref(db), casualJoinUpdate(me, TS))` (`src/net/matchmaking.ts`: the entry `{at: TS, v: PROTOCOL_VERSION}` and the stamp `rate/{me}/q`, §4.2), at least 2 s after the player's last join; presence `st: 'queue'`.
 2. **Watch** `active/{me}` (and your own `claim`): a mid appearing there means you were paired. While a pairing update of yours is unanswered, the SDK shows its local copy at `active/{me}`, on the claim and at the meta, to listeners added later and to `get()` as well: trust none of them until every such update (a cancelled search's too) has settled. A claim on your entry while `active/{me}` names no match means its creator has cleared your lock already (a dispute allows that, §4.3), and nobody can pair a claimed entry: once no update of yours is in flight, delete the entry (the owner may) and write a new one. A claim and its lock can reach you as two messages, so wait a moment before acting on a claim that has just appeared (the client waits 1 s).
-3. **Find a partner** with the queue query: candidates are other entries without `claim`, with `v === PROTOCOL_VERSION`, younger than `queueMaxAgeMs`, whose owner's presence is on. Convention (not a rule): the entry with the smaller `at` (ties: the smaller uid) initiates; a newer entry initiates too once it has waited 5 s unclaimed. Correctness comes from the atomic update, not the convention. If your entry exists but the query is full without it (`QUEUE_QUERY_MAX` older entries), also read `orderByChild('at').startAt(yourAt, me).limitToFirst(n)` and pair on that window, where you are the oldest: otherwise older entries could hide every newer player. Delete the entries the rules let anyone delete (§4.2) as you see them, a few per look: too-old ones always, stale ones while the online list is complete (not capped). Your own entry stops being a candidate at `queueMaxAgeMs` too; another client deletes it, and you write a new one with a new `at`.
+3. **Find a partner** with the queue query: candidates are other entries without `claim`, with `v === PROTOCOL_VERSION`, younger than `queueMaxAgeMs`, whose owner's presence is on and whom you have not blocked (a block in either direction refuses the pairing, §4.4; you can't see theirs, so leave a player out for 60 s after a refusal you can't explain). Convention (not a rule): the entry with the smaller `at` (ties: the smaller uid) initiates; a newer entry initiates too once it has waited 5 s unclaimed. Correctness comes from the atomic update, not the convention. If your entry exists but the query is full without it (`QUEUE_QUERY_MAX` older entries), also read `orderByChild('at').startAt(yourAt, me).limitToFirst(n)` and pair on that window, where you are the oldest: otherwise older entries could hide every newer player. Delete the entries the rules let anyone delete (§4.2) as you see them, a few per look: too-old ones always, stale ones while the online list is complete (not capped). Your own entry stops being a candidate at `queueMaxAgeMs` too; another client deletes it, and you write a new one with a new `at`. After a casual match that this player voided as `noshow`, its next searches leave that opponent out for 30 minutes (`NOSHOW_SHUN_MS`), even when nobody else is there: a ghost that keeps an entry in the queue would be paired with the same player again and again. The page keeps this in memory, so a reload forgets it. Ranked has no such rule.
 4. **Pair:** `mid = push(ref(db, 'matches')).key`, then `update(ref(db), pairUpdate(mid, me, them, TS))`. It writes `matches/{mid}/meta`, both `claim` slots and both `active` locks, all or nothing. A permission error means someone else won the race: re-evaluate, and look at your own entry again first (it may have been claimed or deleted meanwhile; write it again if it is gone).
 5. **Both players then** delete their own queue entry (and cancel its onDisconnect) and join the match (§6.3).
 
@@ -314,7 +598,7 @@ Match presence as in §4.6, and presence `st: 'match'`. Read `matches/{mid}` (pa
 
 ### 6.4 Handshake: commit, reveal, seed, picks, start
 
-1. **Commit.** `secret` = 32 bytes from `crypto.getRandomValues` (it works on plain-http pages too). `s` = its 64 lowercase hex characters. Store `localStorage[SECRET_STORAGE_PREFIX + mid] = s` **before** writing, so a reload can still reveal. `h` = lowercase hex of `SHA-256(secret)` (the 32 bytes, not the hex text). `set(commitPath(mid, me), {h, at: TS})`.
+1. **Commit.** `secret` = 32 bytes from `crypto.getRandomValues` (it works on plain-http pages too). `s` = its 64 lowercase hex characters. Store `localStorage[SECRET_STORAGE_PREFIX + mid] = s` **before** writing, so a reload can still reveal, with the match's `meta/at` beside it (§9). Commit a stored secret only if it was made for this very match: an id can come back once the prune has deleted its match, and an old secret was revealed there. `h` = lowercase hex of `SHA-256(secret)` (the 32 bytes, not the hex text). `set(commitPath(mid, me), {h, at: TS})`.
 2. **Reveal.** Once both commits exist: `set(revealPath(mid, me), {s, at: TS})`.
 3. **Verify.** When the opponent's reveal arrives: `hex(SHA-256(bytes(s_o))) === c[o].h`, else dispute `{seq: 0, why: 'reveal'}`.
 4. **Seed.** `seed` = the first 16 bytes of `SHA-256(bytes(s_a) ‖ bytes(s_b) ‖ UTF-8(mid))`, where `a` and `b` are `meta.a` and `meta.b`. It is passed to the engine as `opts.seed` (a 16-byte `Uint8Array` or its 32 lowercase hex characters; `rng.ts` `seedFrom128`).
@@ -322,7 +606,7 @@ Match presence as in §4.6, and presence `st: 'match'`. Read `matches/{mid}` (pa
 6. **Start.** Compute the start state `S0` (§7). Whoever sees both picks writes the start marker: the second picker merges it into its pick update (`{...pickUpdate(…), ...startUpdate(mid, me, toActOf(S0), digest(S0), TS)}`); if both picks are already in, either client writes `startUpdate(…)` alone. The first write wins; a permission error means the other client wrote it.
 7. **Check the start marker:** `head.toAct === toActOf(S0)` and `head.h === digest(S0)`, else dispute `{seq: 0, why: 'start'}`. This also catches two clients built from different engines before any move.
 
-Setup deadlines (rule-checked, §4.9): opponent never commits → `void noshow`; opponent commits but withholds its reveal → `claim noreveal` (the withholder loses, so walking away after seeing the seed costs the match); no pick in time → `void noancient` (no contest).
+Setup deadlines (rule-checked, §4.9): opponent never commits → `void noshow`; opponent commits but withholds its reveal → `claim noreveal` (the withholder loses, so walking away after seeing the seed costs the match); no pick in time → `void noancient` in a casual match (no contest), and in a ranked one `claim noancient` by the player who did pick (the other loses).
 
 `crypto.subtle` (SHA-256) is missing on plain-http LAN origins, which are not secure contexts: ship a small JS SHA-256 fallback.
 
@@ -331,7 +615,7 @@ Setup deadlines (rule-checked, §4.9): opponent never commits → `void noshow`;
 1. Only the pending player moves (`head.toAct === me`), except `concede`, `claimTimeout` and `claimAbandon` (§4.7). Dispatch is serialised per client: one move in flight.
 2. `parseAction(action)`; apply it locally with `ctx = {now: serverNow(), online: true}`; if it is illegal, nothing is written.
 3. `a = encodeAction(action)`, `h = digest(next)`, `toAct = toActOf(next)`, and when the game is over `claim = {w: next.winner, why: whyOf(next)}` (§6.7).
-4. `update(ref(db), moveUpdate({mid, seq: head.seq + 1, by: me, t: action.t, a, h, toAct, claim}, TS))`: the write-once `actions/{actionKey(seq)}` and `head` with seq + 1 (and the claim) in ONE atomic update. Not `runTransaction`: a transaction writes one location, so the log would need a second, non-atomic write (D2 §4.3).
+4. `update(ref(db), moveUpdate({mid, seq: head.seq + 1, by: me, t: action.t, a, h, toAct, claim}, TS, {meta, head}))`: the write-once `actions/{actionKey(seq)}` and `head` with seq + 1 and its counters (and the claim) in ONE atomic update. Not `runTransaction`: a transaction writes one location, so the log would need a second, non-atomic write (D2 §4.3).
 5. On a permission error the slot was taken or the head moved (for example the opponent's timeout claim landed first): drop the optimistic state, catch up from the log (§6.6) and decide again.
 6. The client's authoritative state is the replay of the log with each entry's server `at` (§7); the optimistic apply in step 2 only gives immediate feedback.
 
@@ -343,21 +627,21 @@ Replay from `S0` (after checking the start marker, §6.4 step 7). For each `n = 
 
 1. `E.n === n`, `E.by` is `a` or `b`, `E.at` is a number, `E.h` has the digest format;
 2. `decodeAction(E.a)` succeeds and its `t === E.t`, else dispute `parse`;
-3. the writer was allowed, the head rule's check of §4.7 against the replayed state (`checkTurn`): `E.by === toActOf(state)`; or `t` is `concede` (either player) or `claimAbandon` (the rules check presence); or `t` is `claimTimeout` and `E.at - prevAt >= turnMs`, where `prevAt` is entry `n - 1`'s `at`, and for `n = 1` the later Ancient pick's `at` (`StartState.at`). Else dispute `toAct`. Once the state has a winner, step 4 refuses every entry instead;
+3. the writer was allowed, the head rule's check of §4.7 against the replayed state (`checkTurn`): `E.by === toActOf(state)`; or `t` is `concede` (either player) or `claimAbandon` (the rules check presence); or `t` is `claimTimeout` and `E.at - prevAt >= turnMs`, where `prevAt` is entry `n - 1`'s `at`, and for `n = 1` the later Ancient pick's `at` (`StartState.at`); or `t` is `claimTimeout` and `E.at - windowAt >= windowMs`, where `windowAt` is the `at` of the last entry that changed `toActOf(state)`, and before there is one again the later pick's `at` (the turn window, version 2; the replayed state has it as `deadline.windowAt`). Else dispute `toAct`. Once the state has a winner, step 4 refuses every entry instead;
 4. `applyAction(state, E.by, action, {now: E.at, online: true})` succeeds, else dispute `illegal`;
 5. `digest(newState) === E.h`, else dispute `digest`.
 
-Step 3 is needed because a peer does not see every head. The previous mover writes `head.toAct`, the rules let that player move, and every move overwrites the head; a peer that was away (a reload, a reconnect, the catch-up after a refused write) reads only the latest one. A false `toAct` would let its writer take the actions of §7 out of turn, or claim the waiting player's timeout at the engine's deadline instead of `turnMs`, and then write a true `toAct` again. Step 3 finds the first entry it let through. No honest log fails it: the rules measure the waiting player's window from `head.at`, which is entry `n - 1`'s `at` (one update stamps both), or for entry 1 the start marker's `at`, which is at or after the later pick's.
+Step 3 is needed because a peer does not see every head. The previous mover writes `head.toAct`, the rules let that player move, and every move overwrites the head; a peer that was away (a reload, a reconnect, the catch-up after a refused write) reads only the latest one. A false `toAct` would let its writer take the actions of §7 out of turn, or claim the waiting player's timeout at the engine's deadline instead of `turnMs`, and then write a true `toAct` again. Step 3 finds the first entry it let through. No honest log fails it: the rules measure the waiting player's window from `head.at`, which is entry `n - 1`'s `at` (one update stamps both), or for entry 1 the start marker's `at`, which is at or after the later pick's. The same holds for the turn window: the rules measure it from `head.ws`, which is the `at` of the entry that changed `toAct`, or before there is one the start marker's.
 
 At the tip (`n === head.seq`): `toActOf(state) === head.toAct`, else dispute `toAct`. If a claim exists: `claim.seq === head.seq`, `claim.h === head.h`, `claim.w === state.winner` and `claim.why === whyOf(state)`, else dispute `claim`.
 
-**On any mismatch** (Phase 0 casual): write `dispute/{me} = {seq: n, why, at: TS}` (unless the claim is already final), save the debug log (§9), and end the match on screen as **No contest**. The dispute freezes the log.
+**On any mismatch:** write `dispute/{me} = {seq: n, why, at: TS}` (unless the claim is already final), save the debug log (§9), and end the match on screen as **No contest**. The dispute freezes the log. In a ranked match send it with `rankedDisputeUpdate()`; in a casual one write it alone and then, best effort, its record (§4.13).
 
-### 6.7 Game end and the casual result
+### 6.7 Game end and the result
 
 1. The move that ends the game carries the claim in the same update (§6.5 step 4): `{w, why, by, at, seq, h}`. Nobody can claim a win in the middle of a game, and the ending move cannot exist without its claim. A move that brings a player to zero and opens a final-blow window (§8) does not end the game, so it carries no claim (its `toAct` names the striker). The window's deciding move carries it instead, with `why: 'game'`: the striker's decline (`passPriority` on the window's empty stack), the claimed `finalBlow` timeout that applies the decline, or the pass (a claimed `stack` timeout's included) that resolves the window's stack. A `concede` or `claimAbandon` in a window ends the game with its own claim, as anywhere else.
-2. The claimer's opponent replays the ending move and checks the claim (§6.6). If everything agrees, its client writes `ok/{me} = TS` automatically; otherwise it disputes.
-3. The claim is **final** with the opponent's `ok`, or once the opponent's match presence has been off for `abandonMs`, or once `confirmMs` has passed while the opponent was online (FINAL, §4.9). Forfeits (`abandon`, `noreveal`) are final at once. Clients show it with `matchOutcome()`: `claimed` (waiting for confirmation), `final` (Victory or Defeat), `nocontest` (a void or a dispute).
+2. The claimer's opponent replays the ending move and checks the claim (§6.6). If everything agrees, its client writes `ok/{me} = TS` automatically (in a ranked match together with the rating change, §6.12); otherwise it disputes.
+3. The claim is **final** at once if it is a forfeit or a concede (`FINAL_AT_ONCE_WHYS`); else with the opponent's `ok`, or when nobody has disputed it for `disputeWindowMs` (FINAL, §4.9). Presence plays no part. Clients show it with `matchOutcome()`: `claimed` (waiting, at most until `claim.at + disputeWindowMs`), `final` (Victory or Defeat), `nocontest` (a void or a dispute). It knows nothing of a ruling: for a ranked match ask `rankedWinner(result)` too (§6.12).
 4. Once a claim, void or dispute exists, each client deletes its own `active/{me}` (the other participant may delete it too) and returns to the lobby. Its queue entry is long gone (§6.2 step 5).
 
 `whyOf(state)` is `claimWhyFor(state.endReason)`. The reducer sets `endReason` (also the `gameOver` event's `why`) to one of `END_REASONS`: the engine wins `life`, `landscapes`, `imagination` and `finalBlow` (`win` if none matched), plus `concede`, `afk` and `abandon`. `concede`, `afk` and `abandon` map to themselves and every other win to `game`. There are no draws: the engine always names a winner. The one end without a winner, the pregame abort (`aborted: {why: 'noancient'}`), cannot happen in an online log (§7); `claimWhyFor('noancient')` is `null`.
@@ -379,10 +663,12 @@ The reducer (`game/pending.ts`, `actions/turn.ts`) decides who is pending, the d
 | `main` | the turn player | priority | `advancePhase` | yes |
 | `pregame` | players without an Ancient | pregame (`ancientMs`) | abort, no contest | no (never online, §7) |
 
-- **Who may claim:** the pending player at any time; anyone else only once `ctx.now >= deadline.at` and the stored deadline matches who is pending. The rules add the server-time window for the waiting player (`now - head.at >= turnMs`, §4.7).
-- **The pending player's own client** writes `claimTimeout` (it is `toAct`) when the shown deadline `head.at + turnShownMs` passes on `serverNow()`. In the replenish and draw steps it sends `claimTimeout` after 1 s, which is today's early auto-advance: a `claimTimeout` leaves the AFK count alone, whereas an `advancePhase` would count as voluntary and reset it.
-- **The waiting player's client** writes `claimTimeout` automatically once `serverNow() >= head.at + turnMs`, if the pending player's client is gone. The engine applies the same default.
-- **AFK:** every accepted action except `claimTimeout` and `claimAbandon` resets the actor's count. A claimed timeout of a counting kind adds one to the idle player's count, and the claim that brings it to `afkLimit` (3) makes the other player the winner (`afk`); that move carries `claim {w: the other player, why: 'afk'}`. There is no forfeit when the default itself ends the game (the move then carries the game's own claim, §6.7), nor while a final-blow window is open after the default, one that the default just opened included: the window decides the game (§8). AFK forfeits are online only.
+- **Who may claim:** the pending player at any time; anyone else only once `ctx.now >= deadline.at` and the stored deadline matches who is pending. The rules add the server-time window for the waiting player (`now - head.at >= turnMs`, or `now - head.ws >= windowMs`, §4.7).
+- **The turn window** (version 2, online only). Every action by the pending player starts its deadline again, so on its own the deadline would let a losing player hold a game for hours. A player who has kept the turn for `windowMs` without handing it over can have each remaining step timed out by the opponent at once, until the turn changes hands. To the players and the engine the deadline is the earlier of the pending kind's own deadline (the table above) and the window's start `+ windowShownMs`. The claimed timeout applies the kind's default. **A timeout that only the window allows does not count toward AFK if the player has acted in that window** (decided Thu 17 Dec 2026): AFK means away, and this player is slow. Once the window is over, every step left falls due at once, and from the first main phase three strikes in a row would end the match before the attack. So a slow player loses the rest of the turn, not the match. A player who has done nothing since the window began is away, and for them these timeouts count like any other. An act is any accepted action of that player since the window started, except `claimTimeout` and `claimAbandon`, the same list that resets the AFK count (below). The picks before the first window are no acts, and neither are the opponent's claims. A timeout counts in any case when the step had its whole turn time before the window ended: `since + turnShownMs <= windowAt + windowShownMs`, where `since` is the last entry's `at` (for the waiting player's claim that is the same as `since + turnMs <= windowAt + windowMs`). Who claims, and when, plays no part, because the writer signs the new count in `h` before the server stamps the claim's time. An honest turn changes hands at every creature, spell, attack and turn change, and each time the next window is a whole one, so it stays far from it. In the last `turnShownMs` of the window a step no longer gets its whole turn time, and the player is told why the countdown is short (`turnWindowNotice()` in `match/online/deadlines.ts`).
+- **The pending player's own client** writes `claimTimeout` (it is `toAct`) when the shown deadline, `head.at + turnShownMs` or `head.ws + windowShownMs`, passes on `serverNow()`. In the replenish and draw steps it sends `claimTimeout` after 1 s, which is today's early auto-advance: a `claimTimeout` leaves the AFK count alone, whereas an `advancePhase` would count as voluntary and reset it.
+- **The waiting player's client** writes `claimTimeout` automatically once `serverNow() >= head.at + turnMs` or `>= head.ws + windowMs`, if the pending player's client has not done it. The engine applies the same default.
+- **Auto-pass.** In a `stack`, `predamage`, `respond` or `blocks` window the pending player's own client may pass by itself when that player has nothing to respond with (`match/online/autopass.ts`). It is an ordinary `passPriority`, sent 800 ms after the window came on screen, and only while the player's AFK count is 0; while a missed deadline holds it like that, its switch says that it is paused.
+- **AFK:** every accepted action except `claimTimeout` and `claimAbandon` resets the actor's count. A claimed timeout of a counting kind adds one to the idle player's count, unless only the turn window allowed it and the player has acted in that window, and the claim that brings it to `afkLimit` (3) makes the other player the winner (`afk`); that move carries `claim {w: the other player, why: 'afk'}`. There is no forfeit when the default itself ends the game (the move then carries the game's own claim, §6.7), nor while a final-blow window is open after the default, one that the default just opened included: the window decides the game (§8). AFK forfeits are online only. An absent player still loses by AFK, since nobody resets the count for them. With their own client running that takes about 92 s, as before the turn window. With a client that claims nothing, they lose at the latest when the window ends in the first turn of their own in which they did nothing, 3 minutes after that turn began. Someone who leaves right after a move has acted in that window, so its end takes no strike. The opponent then waits for the rest of that window, for their own turn and for at most one more window: up to about 4:45 after the move, or a little over 6 minutes when the move was in the replenish or draw step and the client did not leave that step by itself.
 - **A final-blow window** (§8) waits on the striker as `finalBlow` only while the window's stack is empty. Once the striker has cast a blow, the window's stack is the `stack` kind like any other: it names the priority holder (the striker after each blow, its own or the opponent's answer; the opponent after the striker's pass), and its default is a pass.
 
 ### 6.9 Abandon
@@ -390,30 +676,101 @@ The reducer (`game/pending.ts`, `actions/turn.ts`) decides who is pending, the d
 - A player's match presence goes off through its onDisconnect or when it leaves the match screen; `on: true` again (reconnect, return, or self-heal) stops the clock.
 - The server notices a silent network drop only after a delay, so a vanished player is claimable `abandonMs` after that moment, not after the drop itself. A missing or stale presence never allows a claim (the rule needs `on === false` for `abandonMs`), which errs towards "still online".
 - Once the opponent's match presence has been off for `abandonMs`, the present player's client automatically writes `claimAbandon` with `claim {w: me, why: 'abandon'}` in one move update (rule 4 of §4.7). It is final at once.
-- Before the start marker, presence does not matter: `noshow`, `noreveal` and `noancient` cover the handshake. The reducer also refuses `claimAbandon` before both Ancients are picked, so a disconnect during the picks ends as the no-contest `void noancient`, the online form of the engine's pregame abort.
+- Before the start marker, presence does not matter: `noshow`, `noreveal` and `noancient` cover the handshake. The reducer also refuses `claimAbandon` before both Ancients are picked, so a disconnect during the picks ends in a casual match as the no-contest `void noancient`, the online form of the engine's pregame abort, and in a ranked one as the `noancient` claim.
 - `claimAbandon` is online only; the engine trusts the rules for presence and makes the actor the winner (`abandon`).
 
 ### 6.10 Reload and rejoin
 
-1. After sign-in, read `active/{me}`. None: go to the lobby.
-2. Read `matches/{mid}` once. If `result` holds a claim, void or dispute: show the outcome (confirm with `ok` first if you are the claimer's opponent and the claim checks out), clear the lock, go to the lobby.
+1. After sign-in, read `active/{me}`. None: go to the lobby. An account then also settles what `rk/pend/{me}` names (§6.12).
+2. Read `matches/{mid}` once. If `result` holds a claim, void or dispute: show the outcome (confirm with `ok` first if you are the claimer's opponent and the claim checks out, or dispute it; in a ranked match as in §6.12), clear the lock, go to the lobby.
 3. Otherwise rejoin match presence (§4.6) and resume. In the handshake, use the stored secret; if it is gone you cannot reveal, and you lose by `noreveal`. In play, replay from `S0` checking every digest (§6.6), then listen from the next key.
+4. A lobby that offers the running match (`watchActiveMatch()`) also follows its `result/void`, since the opponent's client clears only the opponent's lock: once there is a void it deletes the player's own lock (§4.3), forgets the match's secret when the server has let the lock go, and offers Play Online again.
 
 ### 6.11 Leaving
 
 - **Exit to lobby (the game stays active):** match presence `on: false`; the opponent may claim `abandon` after `abandonMs`. Coming back within that time continues the match.
 - **Concede:** a `concede` move with `claim {w: opponent, why: 'concede'}`.
 
+### 6.12 Ranked: from the queue to the rating
+
+A ranked match is played like a casual one (§6.3 to §6.11). What differs comes before it and after it, and inside it one thing: who doesn't pick an Ancient in time loses (§4.9).
+
+**Before the queue.** Show the player the first thing that is missing, instead of letting the join fail: ranked is open (`config/flags/ranked`); an account, a username, a verified email, its inbox (§4.11); no ranked ban; fewer than `maxOpenDisputes` disputed games waiting; no pending ranked match (settle it, below); a game left today. The first click on Ranked writes the ratings row with `initRatingUpdate(me, config.elo.start, TS)`.
+
+**Queue and pairing,** as in §6.2, with these differences:
+
+1. **Join** `mm/r/{me}` with `{at: TS, v: PROTOCOL_VERSION, r}`, `r` being your rating.
+2. **Find a partner** among the entries within `maxGap` of you. Neighbours in the queue may not fit, so everybody goes through it in the same way: from the oldest entry on, each entry that is still free gets the oldest later one it fits. Within a pair the older entry initiates at once, the newer after 5 s.
+3. **Pair:** read `ratings/{them}` and both `rk/pp` rows, look up `stakes = rankedStakes(config.elo.rows, mine.r, theirs.r)`, and send `rankedPairUpdate({mid, a: me, b: them, ratings, stakes, place: config.elo.place, day: utcDay(serverNow()), pairings}, TS)`. A refusal is a lost race, or it has a reason you can't see, such as their block or their ranked ban: leave that player out for 60 s.
+
+The match screen can show what is at stake from the meta: `a` wins `sa` or loses `sb`, `b` wins `sb` or loses `sa`, and nothing moves when `pl` is true.
+
+**After the game** the result changes both ratings once it is final (FINAL, §4.9):
+
+1. **A forfeit or a concede** is final at once and needs no `ok`; the rules take an apply from either player. So that the two pages of a match never send the same apply at once (the slower one would be refused), the clients take turns: the claimer of a forfeit applies at once; the winner of a concede sends its `ok` with the whole apply (`okAndApplyUpdate`), as in step 2; the other player applies only if nothing has come by `claim.at + disputeWindowMs`, when the first may be gone (`session.ts`, `applyDueAt()`).
+2. **Any other claim:** the claimer's opponent replays the ending. If it agrees, it sends `okAndApplyUpdate(input, TS)`: its `ok` and the whole apply in one update, since the rules read FINAL after the write. If that is refused, it writes `ok` alone and then applies. If it doesn't agree, it disputes.
+3. **The claimer** waits for the `ok`, or until `claim.at + disputeWindowMs`, and then applies.
+4. **Both gone before that:** the pending lock brings the result home (below).
+
+**The apply** is one update, `applyUpdate(input, TS)`. Every value follows from data the rules can read, so it does not matter who sends it:
+
+| Path | Value |
+|---|---|
+| `matches/{mid}/result/applied` | `{w, da, db, by, at}` |
+| `ratings/{a}`, `ratings/{b}` | the new rows, with `m` = this match |
+| `history/{a}/{mid}`, `history/{b}/{mid}` | the game as each saw it |
+| `rk/pair/{a}/{b}`, `rk/pair/{b}/{a}` | one more applied game of the pair today |
+| `wallet/{a}`, `wallet/{b}` | SP |
+| `lb/{season}/{a}`, `lb/{season}/{b}` | only for a player who is placed after this game and not ranked-banned |
+| `rk/pend/{a}`, `rk/pend/{b}`, `active/{me}` | deleted, as below |
+
+Its input is what the sender has just read: the meta and the result, both `ratings`, both `profiles/{x}/n`, both `rk/pair` rows, both `wallet` rows, `/config`, and `utcDay(serverNow())`. `rankedWinner(result)` says who won: a ruling that names a player, else the claim, else (no claim, or a no contest that is not ruled) nobody yet.
+
+**The locks.** Deleting a lock that names another match refuses the whole update, and a player can read only its own `rk/pend` and `active`. So the caller of `applyUpdate()` and `rankedDisputeUpdate()` has to say what it knows, and the builder deletes only what must be there:
+
+| Lock | Apply of a claim, or a match's first dispute | Apply after a ruling, or the second dispute |
+|---|---|---|
+| `rk/pend/{a}`, `rk/pend/{b}` | Both, if `clearPend` is true. They still name this match: pairing set both, and only an apply, a void or a dispute lets them go. | Neither, whatever `clearPend` says. The dispute let both go, and a newer match may hold them. |
+| `active/{me}` | Only if `active`, the value just read, is this match. The player may be in a new casual game already. | The same. |
+
+An admin, who holds neither lock, passes `clearPend: false` and `active: null`. (Inside `rulingUpdate()` the apply deletes no lock at all.)
+
+**If an apply is refused,** read everything again:
+
+- `applied` is there: done, the other player was faster.
+- Something changed (another apply, a new UTC day, `/config`): rebuild and send.
+- Nothing you can read has changed: send it with `clearPend: false` (each player's own client clears its lock once it sees `applied`), and then also with `banned` set for the opponent. You can't read whether the opponent is banned from ranked, and a banned player must not get a board row.
+- Try five times, 1, 2, 4, 8 and 16 s apart. After that leave it to the next start.
+
+**The pending lock brings a result home.** On the first online start, after the `active/{me}` check of §6.10, read `rk/pend/{me}`. If it names a match, read that match and go by its result:
+
+| The match has | Do |
+|---|---|
+| `applied`, a void or a dispute, or no meta | Delete the lock. |
+| a final claim | Apply it. |
+| a claim that is not final, made by the opponent | Replay it, and confirm or dispute, as in step 2 above. `active/{me}` may be gone already, because the opponent may clear it too, so this lock can be the only trace of a claim you still have time to dispute. |
+| a claim that is not final, made by you | Come back at `claim.at + disputeWindowMs`, or when the `ok` appears. |
+| no claim | It is the match of `active/{me}`: resume it (§6.10). |
+
+If neither player ever comes back, nobody else is affected.
+
+**Worked examples** (the tests use the same numbers):
+
+- Alice (`a`) is rated 1250 after 14 games, with 2 wins in a row, 4 games today and a best of 1262; Bob (`b`) 1180 after 30, his last game lost. `ra - rb = 70` is in row `r19`, so `sa = 13`; `-70` is in `r13`, so `sb = 19`. Bob wins: `da = -19`, `db = 19`. Alice goes to 1231, 15 games, streak -1, 5 games today; Bob to 1199, 31 games, streak 1. Alice gets 10 SP, Bob 10, and 30 more if it was his first win of the day.
+- Carol has 3 games, Dave 40, so `pl` is true. Whoever wins, neither rating moves; both count the game, and only Dave has a board row.
+- Erin, rated 110, loses 16: `db` or `da` says -16, her rating stops at 100, and her history says -10.
+
 ## 7. What the engine must guarantee (for `rng`, `reduce-a`, `reduce-b`, `match-core`)
 
 - **Genesis:** `createInitialGameState(mid, meta.a, meta.b, 100, 100, {seed, now: meta.at, cfg: onlineGameConfig()})` (`CreateGameOptions` of `engine.ts`; `seed` from §6.4). Card ids run `c0`…`c63` for `a` and `c64`…`c127` for `b`. `cfg` is part of the state and its digest, so both peers must use exactly `onlineGameConfig()` (§3; with the production limits it equals `defaultGameConfig(true)`), and tests pass `onlineGameConfig(TEST_LIMITS)`.
 - **S0:** apply `selectAncient` for `a` with `ctx = {now: anc[a].at, online: true}`, then for `b` with `{now: anc[b].at, online: true}`. Always `a` first. Both picks happen before the log starts, so the `pregame` pending kind and its abort never occur in an online log; the handshake's `void noancient` replaces them.
 - **Replay:** action `n` is applied with `applyAction(state, E.by, action, {now: E.at, online: true})`. `applyAction` runs `parseAction` first.
-- **Timeless digest:** `h` = `digest(state, {timeless: true})` (`game/digest.ts`: drops `startedAt` and `deadline.at`), for the start marker and every move. The writer computes `h` and `toAct` before the server assigns `at`, using its `serverNow()` estimate, while peers replay with the server's `at`; the deadline recomputed from `ctx.now` therefore differs by the latency between them, and only a digest without it can agree. `toActOf()` must not depend on `ctx.now` either. Legality may depend on `ctx.now` only through the `claimTimeout` deadline gate (the reducer's only use today), and the rules keep `turnGraceMs` of margin beyond it.
+- **Timeless digest:** `h` = `digest(state, {timeless: true})` (`game/digest.ts`: drops `startedAt` and the deadline's times: `at`, `since` and `windowAt`; the rest of the deadline stays in), for the start marker and every move. The writer computes `h` and `toAct` before the server assigns `at`, using its `serverNow()` estimate, while peers replay with the server's `at`; the deadline recomputed from `ctx.now` therefore differs by the latency between them, and only a digest without it can agree. `toActOf()` must not depend on `ctx.now` either. Legality may depend on `ctx.now` only through the `claimTimeout` deadline gate (the reducer's only use today), and the rules keep `turnGraceMs` of margin beyond it. Whether a timeout counts toward AFK depends on the entries before the claim, their times and whose they are, and never on the claim's own time (§6.8).
 - **toActOf(state):** `''` when the state has a winner; otherwise the single actor of `getPending(state)`. While the game runs online, `getPending` names exactly one actor (every post-start kind has one).
 - **Turn ownership:** online (`ctx.online`), once both Ancients are chosen, the reducer refuses every action whose actor is not `getPending(state).actors[0]`, with the reason `it is not your turn`. The exceptions are `concede`, `claimTimeout` and `claimAbandon`, which keep their own gates (rules 2–4 of §4.7). The check comes after the action's own gate, so a move that is illegal anyway keeps that gate's reason. Actions that the local game allows at any time (sacrifices, ritual add and remove, a held ritual target, Grow's reselect) are therefore available online only while that player is `toAct`. Local play is unchanged.
 - **A forced discard:** until it is made, the player who owes it may only `discard`, `concede`, `claimTimeout` or `claimAbandon`. `claimAbandon` is accepted in every state where `concede` is, a discard owed by either player and a final-blow window included; it is refused only before both Ancients are picked (§6.9). Its window stays the rules' (rule 4 of §4.7: the opponent's match presence off for `abandonMs`).
 - **A final-blow window** (`GameState.finalBlow`, §8), in both modes: while a window is open the reducer accepts only the final blow's moves. The striker may harvest (`sacrificeLandscape`), cast an Ignite or Spike from its hand at the opponent (`playCard`), and pass (`passPriority`; on the window's empty stack the pass is the decline). The opponent may act only once it holds priority, after the striker's pass, and then only cast an Ignite or Spike at the striker, harvest while it is below 1 WP, or pass. Every other action is refused, except `concede`, `claimTimeout`, a forced `discard` and, online, `claimAbandon`, which stay open to both players under their own gates. The window's gate comes right after the forced-discard gate, before the action's own gate; a move it lets through still needs that gate (priority, for instance) and, online, turn ownership.
+- **The turn window** (version 2, online only; `game/pending.ts`): `cfg` carries `windowMs` and `windowShownMs`, and a game whose `cfg` names neither has no window: local games. The stored deadline is the earlier of the pending kind's own deadline and the window's start `+ windowShownMs` (§6.8), and it keeps both starts: `since`, when this wait began, and `windowAt`, when the window did. A window starts at `ctx.now` when the game begins to wait for a player (for S0 at the later pick) and goes on as long as it waits for the same one. All three times depend on `ctx.now`, so the timeless digest leaves them out. The deadline also has `acted: true` once the player has acted in the window (§6.8), and no such field before. Each accepted action of theirs that leaves the window running sets it, except `claimTimeout`; it stays while that window runs, and a new window starts without it. It follows from the log alone, so it stays in the timeless digest. The codec refuses any other value.
 - **Ending:** the reducer sets `winner` and `endReason` (§6.7); an online log never ends with `aborted`.
 - **Events** (`game/events.ts`): each accepted action returns its events in a fixed order: `log` (the lines it appended), `popup` (the ritual popup it raised), `timeout` (one per idle player of a claimed timeout, with the pending kind), `gameOver` (`winner`, and `why` = `endReason`). Peers derive the same events from the same action, so each client shows them once per seq.
 - `GameState.seq` is the reducer's own counter and need not equal `head.seq` (the two setup picks advance it).
@@ -428,9 +785,10 @@ Local Willow games keep master's behaviour, apart from the win check and the fin
 3. **Blocks continue after the stack resolves.** A spell cast during blocks no longer ends the blocks step; the defender ends it with `finishBlocks` (D3 R1).
 4. **Strict Wasp payment.** Wasp's alternate cost (`pay`) is required online, for both players (D3 R2).
 5. **AFK and abandon** exist only online (D3 R6). A present player may claim abandon while it owes a forced discard too (§7).
-6. **Ancient picks** happen in the handshake, simultaneously, within `ancientMs`; without a pick the match ends as no contest (D3 R7).
+6. **Ancient picks** happen in the handshake, simultaneously, within `ancientMs`; without a pick a casual match ends as no contest (D3 R7), and a ranked one is lost by the player who didn't pick (§4.9).
 7. **Deadlines** are server-clock deadlines (§6.8); local pause and breakpoints do not exist online.
 8. **The first player** comes from the joint seed.
+9. **The turn window and the action budget** exist only online (§6.8, §4.7). They are new in version 2; everything below about winning is the same in both versions.
 
 **The win check and the final blow, in both modes** (the owner's rules C3 and C4, and the owner's 0 WP rules, 3 Dec 2026; local Willow games change too):
 
@@ -454,41 +812,52 @@ All of these belong to protocol version 1: every v1 client decides winners this 
 ## 9. Client storage and the debug log
 
 - `SECRET_STORAGE_PREFIX + mid`: the commit secret (64 hex). Written before the commit; deleted once the match has a result.
-- `DEBUG_STORAGE_PREFIX + mid`: a JSON debug log saved when a match ends as no contest; the newest `DEBUG_LOGS_KEPT` (5) are kept. Fields: `v` (PROTOCOL_VERSION), `mid`, `me`, `savedAt` (local ms), `why`, `seq`, `meta`, `setup`, `head`, `actions` (raw, as read), `presence`, `result`, `digests` (this client's digest per seq), `userAgent`. Also logged with `console.warn('[scape] no contest', …)`. Phase 0 keeps debug logs on the device; server-side dispute review is P1.
+- `SECRET_AT_STORAGE_PREFIX + mid` (`storage.ts`): the `meta/at` of the match that secret was made for, written and deleted with it. A secret without it, or with another match's, is never committed (§6.4 step 1); once committed, the secret is checked against the commit alone.
+- `DEBUG_STORAGE_PREFIX + mid`: a JSON debug log saved when a match ends as no contest; the newest `DEBUG_LOGS_KEPT` (5) are kept. Fields: `v` (PROTOCOL_VERSION), `mid`, `me`, `savedAt` (local ms), `why`, `seq`, `meta`, `setup`, `head`, `actions` (raw, as read), `presence`, `result`, `digests` (this client's digest per seq), `userAgent`. Also logged with `console.warn('[scape] no contest', …)`. The log stays on the device. What an admin sees of a dispute is its record and the match itself (§4.13); a record that could not be written is written at the next start, from this log.
 
-## 10. What Phase 0 guarantees, honestly
+## 10. What this guarantees, honestly
 
-**The rules guarantee:** who wrote each record (`by === auth.uid`, participants only); consent to pairing (both queued, unclaimed, online; one active match each); write-once move order (seq + 1, action and head in one update, frozen once any result exists); turn ownership (only `toAct`, except concede, timeouts after `turnMs` and abandon after `abandonMs`); server-time stamps and every deadline; that a game-over claim arrives only with its ending move, and that a forfeit claim really timed out; that a result is final only with the opponent's consent, their long absence, or their silence while online; sizes and shapes of every write.
+**The rules guarantee, in every match:** who wrote each record (`by === auth.uid`, participants only); consent to pairing (both queued, unclaimed, online, neither blocking the other; one active match each); that no match takes an id under which either of its players has a history row or a dispute record; write-once move order (seq + 1, action and head in one update, frozen once any result exists); turn ownership (only `toAct`, except concede, timeouts after `turnMs` or `windowMs` and abandon after `abandonMs`); at most `maxActsPerPlayer` actions each; server-time stamps and every deadline; that a game-over claim arrives only with its ending move, and that a forfeit claim really timed out; that a result becomes final only through a forfeit they checked, a concede, the opponent's consent or `disputeWindowMs` without a dispute, and then stays final; sizes and shapes of every write.
 
-**The peers guarantee** (an honest opponent who is online): every move is legal, both states agree (digest), `toAct` and the claimed winner are right, the reveal matches its commit, and the start state is right. A violation ends a casual match as no contest with a debug log.
+**And in ranked play:** that only an account with a verified inbox of its own plays; that the ratings and stakes of a pairing are the true ones, and the caps hold; that ratings, history, SP, pair counts and the board change exactly once for each final match, by exactly the table's amounts, with placement and the floor applied; that every disputed game is recorded and counted; that every ruling, review and changed count leaves a log entry nobody can edit; that an admin who plays names no winner of its own match, rules on no dispute it raised itself, and lowers its own count only by ruling on such a match; and that no client can make anyone an admin.
 
-**Not guaranteed:** hidden information (either player can derive both hands and the deck order with DevTools; the honest UI hides them; only a paid server dealer fixes this); the secrecy of the Ancient pick (not commit-revealed); collusion between two accounts; read floods that burn the Spark download quota (rules cannot rate-limit reads); the 100-connection Spark cap.
+**The peers guarantee** (an honest opponent who is online): every move is legal, both states agree (digest), `toAct` and the claimed winner are right, the reveal matches its commit, and the start state is right. A violation ends the match as no contest with a debug log, and in a ranked match waits for an admin's ruling.
+
+**Not guaranteed:**
+
+- **Hidden information.** Either player can derive both hands and the deck order with DevTools, in ranked games too; the honest UI hides them. Only a paid server dealer fixes this. The Ancient pick is not secret either (not commit-revealed). Nobody can tell whether a player asks a program for moves.
+- **A false `game` claim while the opponent is away** for longer than `disputeWindowMs` becomes final. The claimer could have claimed `abandon` by then.
+- **Farming and win trading.** Placement, the rating gap, the caps and one account per inbox make it slow, not impossible: addresses from alias services count as separate inboxes. The top of the board needs an admin's eye.
+- **Wasting a player's time.** A determined staller can still take `windowMs` (3 minutes) for each time it gets the turn: once or twice in a turn without cards, and once more for every card it plays, because each card hands the turn over and starts a new window (§6.8). Pausing a chosen player's ranked play costs a griefer three accounts, each with its own inbox.
+- **Floods.** The rules can't limit reads: a script can burn the Spark download quota. 100 connections is Spark's cap. What one player sends to everybody is limited: one write that leaves its lobby row online and one casual join every 2 s (§4.1, §4.2). That counts per player, and guests are free.
 
 ## 11. Changing this contract
 
-- Code and document change together. The doc-sync test fails if the constants, vocabularies or path tables drift from `contract.ts`.
+- Code and document change together. The doc-sync test fails if the constants, vocabularies, paths or `/config` values drift from the code, or if a new export is not mentioned here.
 - Add exports; never rename them (other agents import them).
-- Bump `PROTOCOL_VERSION` for any incompatible change: paths, keys, shapes, encoding, rules, or anything that changes how a log replays (engine rules, RNG consumption, ids, digest). Old and new clients then never pair. Until the first online release, a rule change that alters replay stays at v1, because every client of that release carries the same rules; from the first online release on, every such change bumps `PROTOCOL_VERSION`.
+- Bump `PROTOCOL_VERSION` for any incompatible change: paths, keys, shapes, encoding, rules, or anything that changes how a log replays (engine rules, RNG consumption, ids, digest). Old and new clients then never pair. Until the first online release, a rule change that alters replay can stay at the current version, because every client of that release carries the same rules; from the first online release on, every such change bumps `PROTOCOL_VERSION`.
 
-## 12. Open risks (from the spike)
+## 12. Open risks (from the spikes)
 
 | Risk | What it means here | Guard |
 |---|---|---|
-| Emulator vs production | The rules facts of §1 were verified on the RTDB emulator only. The Auth emulator is a reimplementation, so the post-link `sign_in_provider` value is the least certain fact (P1 only). | Re-check in the launch smoke test with two real accounts; fallback for P1 guests: `auth.token.email != null`. |
+| Emulator vs production | The rules facts of §1 were verified on the RTDB emulator only. The Auth emulator is a reimplementation, so what a token says right after a guest has linked an email or an account has verified it is the least certain fact. | Re-check in the launch smoke test with two real accounts (VERDICT-P1 lists what to check once in production); fallback for `ACCOUNT`: `auth.token.email != null`. |
 | Silent network drops | Not tested on the emulator. The server fires onDisconnect only once it notices the dead connection. | `abandonMs` counts from the fire time; a missing or stale presence never allows an abandon claim. |
-| Silent onDisconnect drops and late fires | A fired write that fails its rules is dropped without notice; a late fire from a dead earlier connection can mark a reconnected player offline. | Presence rules read nothing that changes during a session; clients self-heal their own presence (§4.1, §4.6). |
-| Rules size | The emulator enforces no limit, and one huge expression crashed it on 3 Dec. Firebase documents 256 KiB for rules. | The generator asserts the whole file < 256 KiB and each expression < 16 KiB, and never PUTs oversized rules to the shared emulator. |
-| Not yet exercised | The spike tested the move compare-and-set (D2 §3.3(e)) but not META_OK, setup or result rules. | The `rules` agent's allow and deny tests for every branch of §4. |
+| Silent onDisconnect drops and late fires | A fired write that fails its rules is dropped without notice; a late fire from a dead earlier connection can mark a reconnected player offline. | The offline part of a presence write needs nothing that changes during a session (inside the lobby row's gap only its `at` is dropped, §4.1); clients self-heal their own presence (§4.1, §4.6). |
+| Rules size | The emulator enforces no limit, and one huge expression crashed it on 3 Dec. Firebase documents 256 KiB for rules. The spike's draft of all Phase 1 rules is 107 KB, its largest expression 6.7 KB. | The generator asserts the whole file < 256 KiB and each expression < 16 KiB, and never PUTs oversized rules to the shared emulator. |
+| Rulings are new in a client | The admins' desk writes rulings with `rulingUpdate()`, tested on the emulator with the real rules and in one browser suite (a ranked cheat to the applied ruling). It writes each `rk/dz` count as read minus one, so a first dispute of another match that lands between the admin's read and the ruling is overwritten, and the count ends one too low. | The security review. `increment(-1)` would close the race but can't stop at 0. |
+| A change of the limits | The limits are part of the start state and of every digest, so a build with other limits can't replay older matches: the replay model refuses them ("other timers"), and two builds with different limits can't play each other. | Bump the protocol version with any change of the limits, or store them in the meta. |
 
-## 13. Left to P1 (not in Phase 0)
+## 13. Left to Phase 2
 
-- Ranked play, accounts with verified email, exact Elo from `/config/elo`, `result/applied`, history, the leaderboard, SP and the wallet (D2 §3.3(f)–(g)); a separate ranked queue (`mm/r` or a protocol bump).
-- `/config` reads: the §3 limits move to `/config/limits/*` and the version to `/config/version`; clients read them instead of the constants.
-- Accounts: the guest test is `auth.token.firebase.sign_in_provider === 'anonymous'`; verified email is `auth.token.email_verified === true` (never `!== false`: guests have no claim). Upgrading with `linkWithCredential` keeps the uid and makes the provider `'password'` at once; call `getIdToken(true)` before the upgrade write anyway. Non-guest display names then follow the username rules.
-- Rate limits (`/rate/{uid}/{kind}` with whitelisted kinds); rate-limiting unprompted disputes and flagging repeat disputers; `mod/disputes/{mid}/{uid}`; admin replay of disputed matches; server-side debug logs.
-- Lobby, in-match and friend chat; profiles and usernames; moderation and staff paths.
-- Commit-revealed Ancient picks; hidden information (a paid dealer, only if the owner asks).
-- Pruning old matches; the packaged Electron (`file://`) check.
+- Challenges to friends, rematches, recent opponents, quick-chat phrases.
+- A full time bank per turn; the turn window of version 2 is its first part.
+- Changing a username; a user lookup, general bans and a rating reset for admins.
+- A list of casual games; history holds ranked games only.
+- Commit-revealed Ancient picks. Hidden information needs a paid dealer, only if the owner asks.
+- Desktop over `app://`, if the packaged `file://` app can't go online.
+
+Chat, friends, direct messages, blocks, reports, mutes, ranked bans and the moderation log are in `docs/multiplayer/SOCIAL.md`.
 
 ## 14. Changelog
 
@@ -499,3 +868,12 @@ All of these belong to protocol version 1: every v1 client decides winners this 
 - **v1, Thu 3 Dec 2026** (`fix-engine`, the owner's rules C3 and C4 after the engine review): the win check no longer depends on the seat, and `ritualRemove` runs it (§8). Before, `checkWinConditions` looked at player1's landscapes, player2's 0 WP and player1's Imagination before anything of player2's, so one position could end either way depending on the seats; and a tenth landscape returned from the ritual zone counted only at the next move that checked, possibly the opponent's. Now FINAL BLOW still comes first, then ten landscapes, then Imagination, each for both players, then 0 WP; two players completing the same condition at once are split by FINAL BLOW's rule. Ranking Imagination above 0 WP is inferred from the owner's rule, which names landscapes. Local Willow games change too. `PROTOCOL_VERSION` stays 1: nothing is deployed, so every v1 client has these rules (the reasoning of `fix-toact` above). §11 now states that rule: until the first online release, a rule change that alters replay stays at v1; from that release on, every such change bumps `PROTOCOL_VERSION`.
 - **v1, Thu 3 Dec 2026** (`fix-engine`, for `match-resilience`'s R1): a player who owes a forced discard may claim an abandoned match (§7). The reducer's discard gate let the owner of a discard only `discard`, `concede` or `claimTimeout`, while the rules let either participant write `claimAbandon` once the opponent's match presence has been off for `abandonMs`; with the owner's AFK rule holding a present player's own match-ending timeout, such a match could hang. `claimAbandon` is now accepted in every state where `concede` is; before both Ancients are picked it is still refused (§6.9). Unchanged: the abandon window (the rules' rule 4 and the abandon claim, replay's writer check, the client's timing), and the waiting player's `claimTimeout` during the opponent's discard, which the reducer already accepted from the engine deadline (`turnShownMs`), before the rules allow it at `turnMs`. `PROTOCOL_VERSION` stays 1 (§11).
 - **v1, Thu 3 Dec 2026** (`zw-online`, the owner's 0 WP rules and FINAL BLOW; plan approved 11:01): a player who drops below 1 WP no longer simply loses (§8). Paying your last WP is not hitting zero; damage that leaves a player below 1 WP is, and so is being below 1 on an empty stack (a payer is judged when the last entry leaves the stack empty, before any stack ritual or STACK WAR). At a zero the stack is emptied into the yards unresolved and its resolution stops there, and the player at zero gets a final-blow window if Ignites or Spikes from its hand, paid with its WP and harvested landscapes, can bring the opponent below 1 WP: nobody responds while it strikes; after its pass the opponent may only race it; and unless the opponent ends at 1 WP or more, having been at 1 or more when the window opened, the player who put the last card on the stack wins. When both players are below 1 at once, the window goes to the player who did not put the last card (the published FINAL BLOW). The window's gate applies in both modes (§7, and §8's first line): `concede`, `claimTimeout` and a forced `discard` stay open in a window, and `claimAbandon` stays accepted wherever `concede` is, windows included (§7). A new pending kind, `finalBlow`, waits on the striker while the window's stack is empty, with the decline as its default, and no AFK forfeit happens while a window is open, one that a timeout's default just opened included (§6.8); the move that opens a window carries no claim, and the window's deciding move carries `why: 'game'` (§6.7). Also in §8: the fifth Field of Imagination use needs at least 1 WP, C3 stays for landscapes, and `ritualRemove` runs the win check only for a returned landscape that makes ten (C4 narrowed). A completed win (ten landscapes, or Imagination) stops the stack's resolution as a zero does, but the cards under it stay on the stack unresolved; after either, the resolution runs no stack ritual, STACK WAR draw, history clear or priority reset of its own (when the stop ends the game, a `passPriority` that resolved the stack at pre-damage or at blocks, outside a window, still reopens priority afterwards), and locally, when `advancePhase` resolves the stack, the phase and the turn stay where they are. The client holds its own `finalBlow` claim while its abandon claim is pending, as it holds the claim that would end the match by AFK (`match/online/deadlines.ts`). Unchanged: every vocabulary of §3 (`ACTION_TYPES`, `END_REASONS`, `CLAIM_WHYS` among them), the action encoding of §5, and `database.rules.json` (`npm run rules:check`). `PROTOCOL_VERSION` stays 1: nothing is deployed, so every v1 client has these rules (§11).
+- **v2, Thu 17 Dec 2026** (`p1-contract`, Phase 1; plan approved the same day): accounts, ranked play, disputes that an admin can rule on, and three changes to what the rules accept in every match. `PROTOCOL_VERSION` is 2; version 1 was never deployed, so there is nothing to migrate.
+  - **Finality** (§4.9, §6.7). Presence no longer counts: a claim is final with the opponent's `ok`, at once if it is a forfeit or a `concede`, or when nobody has disputed it for `disputeWindowMs` (3 minutes). In version 1 a loser could reopen a final claim by announcing its presence again. `confirmMs` is unused and stays only because names are never removed.
+  - **The head** (§4.7, §6.5, §6.8) counts each player's moves (`na`, `nb`, at most `maxActsPerPlayer`) and remembers since when `toAct` has had the turn (`ws`), so that a player can neither fill the log nor hold the turn for hours.
+  - **Pairing** (§4.4) is refused when either player has blocked the other, in both modes.
+  - **New:** accounts with unique usernames and one account per inbox (§4.11; lobby presence carries the username, §4.1); the ranked queue, the stakes frozen at pairing, and the rating change that happens exactly once (§4.4, §4.12, §6.12); the ranked forfeit `noancient` (§4.9); dispute records, reviews and rulings (§4.13); `/config` for everything the owner may change live, and who may change it (§4.14). Timers stay built in: they are part of each game's digest.
+  - **Different from the Phase 1 plan,** each for a reason found while building: `rankedDisputeUpdate()` counts with `increment(1)`, because a player can't read its opponent's `rk/dz` (§4.12); admins may read `rk/pair` too, or they couldn't apply a game they ruled (§4.10); a lock that is gone may be "deleted", and the callers of the apply and of the dispute say which locks they know of, because one wrong lock refuses the whole update (§4.3, §6.12); nobody can dispute any more after a ruling (§4.9).
+  - **The turn window is built** (`p1-window`, Thu 17 Dec 2026; §6.6, §6.8, §7): the engine's deadline, the replay and both clients follow the same two limits as the head rule. One change to the text above it was written with: a timeout that only the window allows does not count toward AFK if the player has acted in that window. `GameState.cfg` gains `windowMs` and `windowShownMs`, the deadline `since`, `windowAt` and `acted`, and the timeless digest leaves the two times out. `PROTOCOL_VERSION` stays 2: nothing is deployed (§11).
+  - **The lobby's writes have a gap** (`fix-lobby`, Fri 18 Dec 2026; §4.1, §4.2, §6.2, §10): a write that leaves a presence row online comes at least 2 s after the row's `at`, and a casual join at least 2 s after the player's last one, through the stamp `rate/{uid}/q` in the same update. Going offline and leaving the queue stay free. Clients send their own changes together, a gap apart, and leave the opponent of a casual `noshow` out of their search for 30 minutes. A lock that names a match in which its player has no seat can be cleared (§4.3). A client without the stamp can't join the casual queue; `PROTOCOL_VERSION` stays 2, because nothing is deployed (§11).
+  - **Unchanged:** the handshake, the action vocabulary and its encoding (§5), the log, replay and the digest apart from the turn window, and every rule of §8 about winning.

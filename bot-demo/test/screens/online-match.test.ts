@@ -2,14 +2,16 @@
 // The match route's screen (OnlineMatchScreen), with fakes for the match session, the
 // controller's whenReady, match-resilience and the game screen: "Connecting to
 // <opponent>…" while the session joins and the handshake runs, then the game screen over
-// the controller (with the resilience watchers attached, and the away banner on their
-// abandon view); why a match ended or could not be joined, with Back to Lobby; and what
-// leaving disposes at every stage.
+// the controller, with the resilience watchers attached and their view reaching the items
+// around the board; why a match ended or could not be joined, with Back to Lobby; and what
+// leaving disposes at every stage. The items themselves: test/ui/match-status-*.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Outcome } from '../../src/net/contract';
+import { CLAIM_WHYS, LIMITS, SECRET_STORAGE_PREFIX, type ClaimWhy, type Outcome } from '../../src/net/contract';
 import { onlineLimits } from '../../src/net/limits';
-import { OnlineMatchScreen, awayText, connectingText, endedText } from '../../src/screens/OnlineMatchScreen';
+import { OnlineMatchScreen, connectingText, endedText } from '../../src/screens/OnlineMatchScreen';
+import type { MatchChromeItem } from '../../src/screens/match/chrome';
 import type { User } from '../../src/types';
+import { opponentStatus } from '../../src/ui/match/OpponentStatus';
 import { HOSTILE, MID, fakeContext } from './lobby-fakes';
 
 interface Deferred<T> {
@@ -67,6 +69,9 @@ const fakes = vi.hoisted(() => {
     }
     serverNow(): number {
       return NOW;
+    }
+    opponentPresence(): null {
+      return null;
     }
   }
 
@@ -157,9 +162,9 @@ const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 let screen: OnlineMatchScreen | null = null;
 
-function open(mid = MID) {
+function open(mid = MID, items: readonly MatchChromeItem[] = []) {
   const context = fakeContext();
-  screen = new OnlineMatchScreen(context.ctx, mid, USER);
+  screen = new OnlineMatchScreen(context.ctx, mid, USER, items);
   document.body.replaceChildren(screen.getElement());
   return { ...context, screen, session: fakes.state.sessions.at(-1)! };
 }
@@ -229,7 +234,7 @@ describe('OnlineMatchScreen', () => {
     expect(fakes.state.games).toHaveLength(1);
     const game = fakes.state.games[0];
     expect(game.user).toBe(USER);
-    expect(game.opts).toEqual({ controller, opponentName: 'Guest-2042' });
+    expect(game.opts).toEqual({ controller, opponentName: 'Guest-2042', viewerName: 'Guest-1314' });
     expect($('#fake-game')).not.toBeNull();
     expect($('#match-message')).toBeNull();
 
@@ -252,8 +257,8 @@ describe('OnlineMatchScreen', () => {
     expect(session.listenerCount()).toBe(0);
   });
 
-  it('the away banner counts down to the abandon claim while the opponent is off', async () => {
-    const { session } = open();
+  it('what the watchers see of the opponent reaches the item that shows it', async () => {
+    const { session } = open(MID, [opponentStatus]);
     session.opponent = { uid: 'opp1', name: 'Guest-2042' };
     session.started.resolve();
     await flush();
@@ -309,6 +314,28 @@ describe('OnlineMatchScreen', () => {
     expect(navigate).toHaveBeenCalledWith({ name: 'lobby' }, { replace: true });
   });
 
+  it('a match that is gone or not the player\'s waits for nobody any more; one that could not be read does', async () => {
+    const secret = `${SECRET_STORAGE_PREFIX}${MID}`;
+    for (const [error, waits] of [
+      ['the match does not exist', false],
+      ['you are not a player in this match', false],
+      ['could not read the match: Client is offline.', true],
+    ] as const) {
+      localStorage.setItem(secret, 'ab'.repeat(32));
+      fakes.state.ready = fakes.deferred();
+      const { session } = open();
+      session.phase = 'ended';
+      session.error = error;
+      session.started.resolve();
+      await flush();
+      fakes.state.ready.resolve(null);
+      await flush();
+      expect(localStorage.getItem(secret) !== null, error).toBe(waits);
+      screen!.destroy();
+    }
+    localStorage.clear();
+  });
+
   it('a mid the session refuses says why', () => {
     open('not-a-mid');
     expect(message()).toBe("Couldn't join this match: matchPath: bad match id.");
@@ -340,7 +367,7 @@ describe('OnlineMatchScreen', () => {
 
 describe('the match panel texts', () => {
   const session = (over: Partial<{ error: string | null; outcome: Outcome }>) => ({
-    viewerUid: 'me1', error: null, outcome: { kind: 'open' } as Outcome, ...over,
+    viewerUid: 'me1', error: null, outcome: { kind: 'open' } as Outcome, limits: LIMITS, ...over,
   });
 
   it('connecting', () => {
@@ -348,19 +375,34 @@ describe('the match panel texts', () => {
     expect(connectingText('Guest-2042')).toBe('Connecting to Guest-2042…');
   });
 
-  it('away', () => {
-    expect(awayText('Guest-2042', 90)).toBe('Guest-2042 left the match. You win in 90s unless they come back. Your turn clock still runs.');
-    expect(awayText(null, 0)).toBe('Your opponent left the match. You win in 0s unless they come back. Your turn clock still runs.');
+  it('a match that cannot be joined, or that ended before it started', () => {
+    expect(endedText(session({ error: 'the match does not exist' }))).toBe("Couldn't join this match: the match does not exist.");
+    expect(endedText(session({}))).toBe('The match ended before it started.');
   });
 
-  it('ended before a state: errors, no contest and setup forfeits', () => {
-    expect(endedText(session({ error: 'the match does not exist' }))).toBe("Couldn't join this match: the match does not exist.");
-    expect(endedText(session({ outcome: { kind: 'nocontest', why: 'noshow' } }))).toBe('No contest: a player did not connect in time.');
-    expect(endedText(session({ outcome: { kind: 'nocontest', why: 'dispute' } }))).toBe('No contest: the match was called off (dispute).');
-    expect(endedText(session({ outcome: { kind: 'final', w: 'me1', why: 'noreveal' } })))
-      .toBe('You win: your opponent did not finish connecting.');
-    expect(endedText(session({ outcome: { kind: 'claimed', w: 'opp1', why: 'noreveal' } })))
-      .toBe('Your opponent wins: this device did not finish connecting.');
-    expect(endedText(session({}))).toBe('The match ended before it started.');
+  it('a match without a winner says what went wrong', () => {
+    const text = (why: Extract<Outcome, { kind: 'nocontest' }>['why']) => endedText(session({ outcome: { kind: 'nocontest', why } }));
+    expect(text('noshow')).toBe('No contest: a player did not connect in time.');
+    expect(text('noancient')).toBe('No contest: an Ancient was not chosen in time.');
+    expect(text('stale')).toBe('No contest: the match was not finished within a day.');
+    expect(text('maxseq')).toBe('No contest: the match reached the most moves a match can have.');
+    expect(text('dispute')).toBe('No contest: the two devices did not agree on what happened in the game.');
+  });
+
+  it('a match with a winner says why, to the winner and to the loser, confirmed or not', () => {
+    const text = (w: string, why: ClaimWhy, kind: 'claimed' | 'final' = 'final') => endedText(session({ outcome: { kind, w, why } }));
+    const table: Array<[ClaimWhy, string, string]> = [
+      ['game', 'You win.', 'Your opponent wins.'],
+      ['concede', 'You win: your opponent conceded.', 'Your opponent wins: you conceded.'],
+      ['afk', 'You win: your opponent let the turn clock run out 3 times in a row.', 'Your opponent wins: you let the turn clock run out 3 times in a row.'],
+      ['abandon', 'You win: your opponent was away for more than 1:30.', 'Your opponent wins: you were away for more than 1:30.'],
+      ['noreveal', 'You win: your opponent did not finish connecting.', 'Your opponent wins: this device did not finish connecting.'],
+      ['noancient', 'You win: your opponent did not choose an Ancient in time.', 'Your opponent wins: you did not choose an Ancient in time.'],
+    ];
+    expect(table.map(([why]) => why).sort()).toEqual([...CLAIM_WHYS].sort());
+    for (const [why, won, lost] of table) {
+      expect([text('me1', why), text('opp1', why)]).toEqual([won, lost]);
+      expect(text('me1', why, 'claimed')).toBe(won);
+    }
   });
 });

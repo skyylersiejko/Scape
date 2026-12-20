@@ -24,7 +24,7 @@ import {
 } from '../lib/console.ts';
 import { clickVisible } from '../lib/input.ts';
 
-export const DB_HOST = process.env.FIREBASE_DATABASE_EMULATOR_HOST ?? '127.0.0.1:9000';
+export const DB_HOST = process.env.FIREBASE_DATABASE_EMULATOR_HOST ?? '127.0.0.1:9100';
 /** Where the Auth SDK keeps the signed-in user (firebase.ts uses the emulator's demo-key). */
 export const AUTH_USER_KEY = 'firebase:authUser:demo-key:[DEFAULT]';
 const MATCH_HASH = /^#\/match\/([-0-9A-Za-z_]{20})$/;

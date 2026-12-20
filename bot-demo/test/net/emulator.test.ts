@@ -2,10 +2,11 @@
 // (including onDisconnect firing on goOffline and being re-armed after a reconnect).
 //
 // Skipped unless FIREBASE_DATABASE_EMULATOR_HOST is set, e.g. from bot-demo/:
-//   FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9000 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 \
+//   FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9100 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9199 \
 //     nice -n 19 npx vitest run --maxWorkers=4 test/net
-// Uses project demo-scape-fb only and clears presence/ in its namespace first. Every test
-// here shares two clients, so they run in order within this one file.
+// Uses project demo-scape-fb, or NET_PROJECT_ID=demo-scape-<id> so that a worktree can run it
+// in a namespace of its own, and clears presence/ in its namespace first. Every test here
+// shares two clients, so they run in order within this one file.
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -17,12 +18,13 @@ import {
 } from '../../src/net/firebase';
 import { ensureGuest, isGuestName, type OnlineIdentity } from '../../src/net/auth';
 import { isServerTimeKnown, serverNow, serverTimeOffset, watchServerTime } from '../../src/net/serverTime';
-import { startPresence, subscribeOnline, type OnlineSnapshot, type PresenceHandle } from '../../src/net/presence';
+import { PRESENCE_GAP_MS, startPresence, subscribeOnline, type OnlineSnapshot, type OwnPresence } from '../../src/net/presence';
 import { memoryStore } from './fakes';
 
 const DB_HOST = process.env.FIREBASE_DATABASE_EMULATOR_HOST;
-const AUTH_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? '127.0.0.1:9099';
-const PROJECT_ID = 'demo-scape-fb';
+const AUTH_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? '127.0.0.1:9199';
+const PROJECT_ID = process.env.NET_PROJECT_ID || 'demo-scape-fb';
+if (!PROJECT_ID.startsWith('demo-scape-')) throw new Error(`NET_PROJECT_ID must start with demo-scape-, not ${PROJECT_ID}`);
 
 function emulatorConfig(): OnlineConfig {
   const [dbHost, dbPort] = (DB_HOST ?? '').split(':');
@@ -50,14 +52,14 @@ async function until<T>(what: string, read: () => T | Promise<T>, accept: (value
   return value;
 }
 
-describe.skipIf(!DB_HOST)('net layer on the emulators (demo-scape-fb)', () => {
+describe.skipIf(!DB_HOST)(`net layer on the emulators (${PROJECT_ID})`, () => {
   let config: OnlineConfig;
   let a: FirebaseClient;
   let b: FirebaseClient;
   let me: OnlineIdentity;
   let other: OnlineIdentity;
-  let presenceA: PresenceHandle;
-  let presenceB: PresenceHandle;
+  let presenceA: OwnPresence;
+  let presenceB: OwnPresence;
   let latest: OnlineSnapshot | null = null;
   let snapshots = 0;
   let unsubscribe: () => void = () => {};
@@ -159,11 +161,13 @@ describe.skipIf(!DB_HOST)('net layer on the emulators (demo-scape-fb)', () => {
     await until('A back again', onlineUids, (uids) => uids.includes(me.uid));
   });
 
-  it('setStatus updates st', async () => {
-    await presenceA.setStatus('queue');
-    expect(await row(me.uid)).toMatchObject({ on: true, st: 'queue' });
+  it('setStatus updates st, PRESENCE_GAP_MS after the last write at the soonest', async () => {
+    await presenceA.setStatus('queue'); // A came back online just now: this one waits for the gap
+    const stored = await until('st queue', () => row(me.uid), (r) => r?.st === 'queue');
+    expect(stored).toMatchObject({ on: true, st: 'queue' });
     await until('the list shows queue', () => latest?.users.find((u) => u.uid === me.uid)?.st, (st) => st === 'queue');
     await presenceA.setStatus('lobby');
+    await until('st lobby', () => row(me.uid), (r) => r?.st === 'lobby');
   });
 
   it('a row marked offline by another tab of the same player is written back', async () => {
@@ -195,4 +199,20 @@ describe.skipIf(!DB_HOST)('net layer on the emulators (demo-scape-fb)', () => {
     await new Promise((r) => setTimeout(r, 500));
     expect(snapshots).toBe(seen);
   });
+
+  it('quiet() writes no online row any more, and the end of the connection still marks the player offline', async () => {
+    const stored = await until('B in a match', () => row(other.uid), (r) => r?.st === 'match');
+    await new Promise((r) => setTimeout(r, PRESENCE_GAP_MS + 200)); // the next change would go out at once
+    presenceB.quiet();
+    await presenceB.setStatus('lobby');
+    await new Promise((r) => setTimeout(r, 500));
+    expect(await row(other.uid)).toEqual(stored);
+
+    b.sdk.database.goOffline(b.db);
+    await until('B offline', () => row(other.uid), (r) => r?.on === false);
+    b.sdk.database.goOnline(b.db);
+    await until('B connected again', () => presenceB.isConnected(), Boolean);
+    await new Promise((r) => setTimeout(r, PRESENCE_GAP_MS + 500));
+    expect(await row(other.uid)).toMatchObject({ on: false, st: 'match' });
+  }, 20_000); // it waits out the gap twice
 });

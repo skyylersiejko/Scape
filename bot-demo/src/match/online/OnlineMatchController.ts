@@ -1,5 +1,5 @@
 // OnlineMatchController: seam's MatchController (design D3 §3.1) over an
-// OnlineMatchSession, so BotGameScreen can play online. Owner during Phase 0:
+// OnlineMatchSession, so the game screen (GameScreen) can play online. Owner during Phase 0:
 // `match-core`.
 //
 // It implements seam's src/match/MatchController.ts; the Online* names below
@@ -13,7 +13,7 @@
 // it already has a result (a resume after the opponent's ending move or
 // abandon claim): the board with the outcome. Usage:
 //   const controller = await OnlineMatchController.whenReady(session, { attach });
-//   if (controller) new BotGameScreen(user, onNav, { controller, opponentName });
+//   if (controller) new GameScreen(user, onNav, { controller, opponentName });
 //
 // What the screen can rely on (seam's rules 1-4):
 //  - `state` is the latest notified state: the genesis (plus the viewer's own

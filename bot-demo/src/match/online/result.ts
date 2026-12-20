@@ -1,10 +1,10 @@
-// The casual result (CONTRACT.md §4.9 FINAL, §6.7) and the no-contest debug
-// log (§9). Owner during Phase 0: `match-core`. Pure: the clock is a parameter.
+// The result of a match, casual or ranked (CONTRACT.md §4.9 FINAL, §6.7), and
+// the no-contest debug log (§9). Pure: the clock is a parameter.
 import type { Uid } from '../../game/actions/types';
 import {
-  DISPUTE_WHYS, FORFEIT_WHYS, LIMITS, PROTOCOL_VERSION, matchOutcome, otherPlayer,
-  type ClaimWhy, type DisputeWhy, type Limits, type MatchHead, type MatchId, type MatchMeta,
-  type MatchPresenceValue, type MatchResult, type MatchSetup, type Outcome,
+  DISPUTE_WHYS, FORFEIT_WHYS, LIMITS, PROTOCOL_VERSION, isRankedMeta, matchOutcome,
+  type ClaimWhy, type DisputeWhy, type HistoryWhy, type Limits, type MatchHead, type MatchId, type MatchMeta,
+  type MatchPresenceValue, type MatchResult, type MatchSetup, type Outcome, type VoidWhy,
 } from '../../net/contract';
 
 /** True once the match has a claim, a void or a dispute: the log is frozen (§4.7). */
@@ -19,39 +19,111 @@ export function outcomeAt(
   result: MatchResult | null | undefined,
   presence: Record<Uid, MatchPresenceValue> | null | undefined,
   now: number,
-  limits: Pick<Limits, 'abandonMs' | 'confirmMs'> = LIMITS,
+  limits: Pick<Limits, 'disputeWindowMs'> = LIMITS,
 ): Outcome {
   if (!meta) return { kind: 'open' };
   return matchOutcome(meta, result, presence, now, limits);
 }
 
 /**
- * The server time at which a claimed (not yet final) result may become final
- * with no further writes: when the claimer's opponent O has been off for
- * abandonMs, or online for confirmMs since both the claim and O's last
- * presence write. Null when the outcome is not `claimed`, or when only an `ok`
- * can make it final (O has no presence row). A new presence write moves it.
+ * The server time at which a claimed (not yet final) result becomes final with
+ * no further writes: disputeWindowMs after the claim. Null when the outcome is
+ * not `claimed`. Only an `ok` or a dispute can settle it sooner; presence plays
+ * no part (its parameter stays for the callers).
  */
 export function nextFinalityAt(
   meta: Pick<MatchMeta, 'a' | 'b'>,
   result: MatchResult | null | undefined,
   presence: Record<Uid, MatchPresenceValue> | null | undefined,
   now: number,
-  limits: Pick<Limits, 'abandonMs' | 'confirmMs'> = LIMITS,
+  limits: Pick<Limits, 'disputeWindowMs'> = LIMITS,
 ): number | null {
-  const outcome = matchOutcome(meta, result, presence, now, limits);
-  if (outcome.kind !== 'claimed' || !result?.claim) return null;
-  const claim = result.claim;
-  const o = otherPlayer(meta, claim.by);
-  if (o === '') return null;
-  const p = presence?.[o];
-  if (!p || typeof p.at !== 'number') return null;
-  if (p.on === false) return p.at + limits.abandonMs;
-  if (p.on === true && typeof claim.at === 'number') return Math.max(claim.at, p.at) + limits.confirmMs;
-  return null;
+  if (matchOutcome(meta, result, presence, now, limits).kind !== 'claimed') return null;
+  const at = result?.claim?.at;
+  return typeof at === 'number' ? at + limits.disputeWindowMs : null;
 }
 
-/** Forfeit claims are final as soon as they are written (FINAL rule 1). */
+// ── A ranked result, as a screen shows it (CONTRACT.md §6.12) ────────────────
+
+/**
+ * Where a ranked match's result stands. Times are server times (serverNow()).
+ * The rating each player ends with (the floor applied) is in history/{uid}/{mid}.
+ */
+export type RankedResult =
+  /** A casual match, or the meta has not been read. */
+  | { readonly kind: 'unranked' }
+  /** Ranked, and no claim, void or dispute yet. */
+  | { readonly kind: 'open' }
+  /** A claim that the claimer's opponent can still dispute until `until`, unless it confirms first. */
+  | { readonly kind: 'confirming'; readonly w: Uid; readonly why: ClaimWhy; readonly until: number }
+  /**
+   * Final: both ratings change in a moment. `later`: this page tried and gave up for now
+   * (retry-later); the next start (resolvePending) brings it home.
+   */
+  | { readonly kind: 'counting'; readonly w: Uid; readonly why: HistoryWhy; readonly later: boolean }
+  /**
+   * Applied, once: da and db are the changes of a and b (the meta's stakes, 0 in placement,
+   * before the rating floor); mine and theirs the same for the viewer and its opponent (null
+   * for an admin who watches). at: when.
+   */
+  | {
+    readonly kind: 'applied'; readonly w: Uid; readonly why: HistoryWhy; readonly da: number; readonly db: number;
+    readonly mine: number | null; readonly theirs: number | null; readonly placement: boolean; readonly at: number;
+  }
+  /** Disputed: no rating changes unless an admin's ruling names a winner. by: who disputed; since: the first one. */
+  | { readonly kind: 'review'; readonly by: readonly Uid[]; readonly since: number }
+  /** A no contest for good: a void, or a ruling that upheld the dispute ('ruled'). Nothing changes. */
+  | { readonly kind: 'nocontest'; readonly why: VoidWhy | 'ruled' };
+
+export interface RankedResultInput {
+  readonly meta: MatchMeta | null;
+  readonly result: MatchResult | null;
+  readonly viewer: Uid;
+  /** serverNow(). */
+  readonly now: number;
+  readonly limits: Pick<Limits, 'disputeWindowMs'>;
+  /** How the page's last apply of the match ended (rankedActivity().last), or null. */
+  readonly last?: string | null;
+}
+
+/** The ranked result of a match, from its meta and result node (pure). */
+export function rankedResultOf(i: RankedResultInput): RankedResult {
+  const { meta, result: r } = i;
+  if (!isRankedMeta(meta)) return { kind: 'unranked' };
+  const ruled = !!r?.ruling && r.ruling.w !== '';
+  if (r?.applied) {
+    const { w, da, db, at } = r.applied;
+    const seat = i.viewer === meta.a ? 'a' : i.viewer === meta.b ? 'b' : null;
+    return {
+      kind: 'applied',
+      w,
+      why: ruled ? 'ruled' : (r.claim?.why ?? 'ruled'),
+      da,
+      db,
+      mine: seat === 'a' ? da : seat === 'b' ? db : null,
+      theirs: seat === 'a' ? db : seat === 'b' ? da : null,
+      placement: meta.pl === true,
+      at,
+    };
+  }
+  if (r?.ruling) {
+    return r.ruling.w === '' ? { kind: 'nocontest', why: 'ruled' } : { kind: 'counting', w: r.ruling.w, why: 'ruled', later: i.last === 'retry-later' };
+  }
+  const disputes = Object.entries(r?.dispute ?? {});
+  if (disputes.length > 0) {
+    const since = Math.min(...disputes.map(([, d]) => (typeof d?.at === 'number' ? d.at : Number.POSITIVE_INFINITY)));
+    return { kind: 'review', by: disputes.map(([uid]) => uid).sort(), since: Number.isFinite(since) ? since : 0 };
+  }
+  if (r?.void) return { kind: 'nocontest', why: r.void.why };
+  const claim = r?.claim;
+  if (!claim) return { kind: 'open' };
+  if (matchOutcome(meta, r, null, i.now, i.limits).kind === 'final') {
+    return { kind: 'counting', w: claim.w, why: claim.why, later: i.last === 'retry-later' };
+  }
+  return { kind: 'confirming', w: claim.w, why: claim.why, until: (typeof claim.at === 'number' ? claim.at : i.now) + i.limits.disputeWindowMs };
+}
+
+/** A rule-checked forfeit (abandon, noreveal, noancient). Like a concede, it is final as soon as it is written. */
 export function isForfeit(why: ClaimWhy): boolean {
   return (FORFEIT_WHYS as readonly ClaimWhy[]).includes(why);
 }

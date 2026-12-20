@@ -33,6 +33,25 @@ vi.mock('../../src/net/firebase', async (importOriginal) => {
     },
   };
 });
+// The page's guard (net/budget.ts) stands aside here: one tab, the right version, nobody idle. Its
+// routes still hold the connection through the mocked retainOnline. Its own tests: test/net/budget*.
+vi.mock('../../src/net/budget', async (importOriginal) => {
+  const { retainOnline } = await import('../../src/net/firebase');
+  return {
+    ...(await importOriginal<typeof import('../../src/net/budget')>()),
+    createOnlinePage: () => ({ hold: () => retainOnline(), admitted: async () => {}, opened: async () => {} }),
+  };
+});
+// So do the page's account and the resolver of an open ranked result, which the session starts
+// (main.ts): the fake client has no SDK. Their own tests: test/net/account*, test/match/ranked/pending*.
+vi.mock('../../src/net/account', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/net/account')>()),
+  accountOf: () => ({ state: { step: 'loading' }, subscribe: () => () => {} }),
+}));
+vi.mock('../../src/match/online/ranked', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/match/online/ranked')>()),
+  resolvePending: () => ({ state: { kind: 'idle' }, subscribe: () => () => {}, stop: () => {} }),
+}));
 vi.mock('../../src/net/auth', () => ({ ensureGuest: async () => ({ uid: 'u1', name: 'Guest-1111' }) }));
 vi.mock('../../src/net/serverTime', () => ({ serverNow: () => Date.now(), watchServerTime: () => () => {} }));
 vi.mock('../../src/net/presence', async (importOriginal) => {
@@ -71,7 +90,8 @@ async function searchFromStart(): Promise<void> {
   $('#btn-play-online')!.click();
   await vi.waitFor(() => expect($('#lobby-screen')).not.toBeNull());
   $('#btn-lobby-play')!.click();
-  await vi.waitFor(() => expect($('#lobby-matchmaking')?.dataset.phase).toBe('searching'));
+  // Up to QUEUE_JOIN_GAP_MS (2 s) later than the click: the test before this one has just searched.
+  await vi.waitFor(() => expect($('#lobby-matchmaking')?.dataset.phase).toBe('searching'), { timeout: 4_000 });
   expect(h.holds).toBe(2); // the lobby route's and the matchmaker's
   expect(presence().getStatus()).toBe('queue');
 }

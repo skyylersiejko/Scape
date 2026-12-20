@@ -16,15 +16,16 @@ import { A, AutoSession, B, MID, T0, headOf, play, quietLog } from './fixtures';
 /**
  * The first player's match under production LIMITS after `own` of their own
  * claimed timeouts, 30 s apart and long ago: replenish and draw (early, never
- * counted), then play1 and play2 (one strike each). Returns the session (the
- * first player's), caught up at that head.
+ * counted), then play1 and play2 (one strike each: all four lie inside the turn
+ * window, which started at the later pick). Returns the session (the first
+ * player's), caught up at that head.
  */
 function resumed(own: number): { session: AutoSession; state: GameState; viewer: Uid; opponent: Uid } {
   const s = buildStartState({
     mid: MID,
     meta: { a: A, b: B, at: T0 - 600_000 },
     seed: '00112233445566778899aabbccddeeff',
-    picks: { [A]: { d: 'misty_isle', at: T0 - 500_000 }, [B]: { d: 'nest_of_swarm', at: T0 - 499_000 } },
+    picks: { [A]: { d: 'misty_isle', at: T0 - 431_000 }, [B]: { d: 'nest_of_swarm', at: T0 - 430_000 } },
     limits: LIMITS,
   });
   if (!s.ok) throw new Error(s.reason);

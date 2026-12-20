@@ -62,8 +62,8 @@ export const ONLINE_UNAVAILABLE_MESSAGE = "Online play isn't available in this b
 /** The emulators accept any API key; this placeholder is the documented demo value. */
 export const EMULATOR_API_KEY = 'demo-key';
 export const DEFAULT_EMULATOR_HOST = '127.0.0.1';
-export const DEFAULT_AUTH_EMULATOR_PORT = 9099;
-export const DEFAULT_DATABASE_EMULATOR_PORT = 9000;
+export const DEFAULT_AUTH_EMULATOR_PORT = 9199;
+export const DEFAULT_DATABASE_EMULATOR_PORT = 9100;
 
 /** How long the connection stays open after the last online screen closes. */
 export const OFFLINE_GRACE_MS = 3000;
@@ -77,7 +77,7 @@ const HOST_NAME = /^[A-Za-z0-9.-]{1,253}$/;
  * - `VITE_FB_MODE` must be `emulator` (the only mode Phase 0 supports).
  * - `VITE_FB_PROJECT_ID` must start with `demo-`.
  * - `VITE_FB_EMULATOR_HOST` defaults to 127.0.0.1; `VITE_FB_AUTH_PORT` and
- *   `VITE_FB_DATABASE_PORT` default to 9099 and 9000.
+ *   `VITE_FB_DATABASE_PORT` default to 9199 and 9100.
  */
 export function resolveOnlineConfig(env: Readonly<Record<string, unknown>>): OnlineConfigResult {
   const mode = text(env.VITE_FB_MODE);

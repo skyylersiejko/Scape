@@ -21,9 +21,9 @@ export interface NetworkOptions {
   /** Hostnames served normally. Default: 127.0.0.1, localhost, [::1]. */
   allowHosts?: string[];
   /**
-   * Answer fonts.googleapis.com (style.css @imports Press Start 2P and Share Tech
-   * Mono from it) with an empty stylesheet. Default true: runs stay offline and
-   * fast; only the typeface differs, which no assertion reads.
+   * Answer fonts.googleapis.com with an empty stylesheet. The game ships its two
+   * fonts in public/fonts since p1-mobile and asks Google for nothing; the stub
+   * stays so that a stray request there is answered at once. Default true.
    */
   stubGoogleFonts?: boolean;
   /**

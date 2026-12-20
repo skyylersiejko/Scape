@@ -3,7 +3,7 @@
 // local timers; the countdown runs from state.deadline on the controller's
 // clock; the viewer's own expired waits go out as claimTimeout; refusals are a
 // toast; the opponent's name is always text.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { GameState } from '../../../src/types';
 import type { GameAction } from '../../../src/game/actions/types';
 import { createInitialGameState, getPlayerState } from '../../../src/game/engine';
@@ -89,6 +89,22 @@ describe('online mode', () => {
     expect(ctl.state).toBe(s);
   });
 
+  it('has no Willow: no driver is made, and her saved model is never read (a local game does both)', () => {
+    const read = vi.spyOn(Object.getPrototypeOf(localStorage) as Storage, 'getItem');
+    const keys = () => read.mock.calls.map(([key]) => key);
+    const driver = () => (screen as unknown as { driver: unknown }).driver;
+    onTestFinished(() => read.mockRestore());
+
+    open(new FakeOnlineController(startedOnline(), A));
+    expect(driver()).toBeNull();
+    expect(keys()).not.toContain('willow_ai_model_v1');
+    screen!.destroy();
+
+    screen = new BotGameScreen(user(A), () => {});
+    expect(driver()).not.toBeNull();
+    expect(keys()).toContain('willow_ai_model_v1');
+  });
+
   it('renders the opponent\'s moves as they arrive', () => {
     const s = startedOnline();
     const them = s.currentTurn;
@@ -149,6 +165,21 @@ describe('online mode', () => {
     const ctl = new FakeOnlineController(s, other(s, s.currentTurn));
     const el = open(ctl, 'Bob');
     expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 10s · Bob');
+  });
+
+  it("keeps the opponent's name as written in the turn and priority lines, and the rest in plain words", () => {
+    const s = startedOnline();
+    const them = s.currentTurn;
+    const me = other(s, them);
+    const ctl = new FakeOnlineController({ ...s, currentTurn: me, priorityPlayer: me }, me);
+    const el = open(ctl, 'Ann');
+    // Their turn comes, with their priority: the popup, the banner over the field, the info bar.
+    ctl.snapshot({ ...s, phase: 'play1', priorityPlayer: them });
+    expect(q(el, '.turn-popup-title')!.textContent).toBe("👤 Ann's turn");
+    expect(q(el, '.center-turn-label')!.textContent).toBe("👤 Ann's turn");
+    expect(q(el, '.turn-info > span')!.textContent).toBe("👤 Ann's turn");
+    expect(q(el, '.priority-bot')!.textContent).toBe("⚡ Ann's priority");
+    expect(q(el, '.priority-field-bot')!.textContent).toBe('⚡ Ann has priority');
   });
 
   it('a refused move is a toast for this player and changes nothing', async () => {

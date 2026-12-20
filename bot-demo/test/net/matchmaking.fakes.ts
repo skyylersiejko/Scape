@@ -1,15 +1,15 @@
 // Fakes for the matchmaker's unit tests, built on fb's call-recording fakeDatabase (fakes.ts).
 // It adds what matchmaking.ts calls beyond presence: get, remove, push, a root ref,
 // onDisconnect().remove(), startAt(), and update() outcomes that a test can hold or fail.
-// A query with startAt(value, key) listens on its own path, ownWindowPath(value, key), so a test
-// can answer it apart from the plain queue query on mm/q.
+// A query with startAt(value, key) listens on its own path, ownWindowPath(value, key, root), so a
+// test can answer it apart from the plain queue query on mm/q or mm/r.
 
 import type { MatchmakerContext } from '../../src/net/matchmaking';
 import type { PresenceHandle, PresenceStatus } from '../../src/net/presence';
 import { deferred, fakeDatabase, snapshot, type Deferred, type FakeDatabase } from './fakes';
 
 export interface MatchDatabase extends FakeDatabase {
-  /** What get() returns per path; an Error rejects. Paths not listed read as null. */
+  /** What get() returns per path; an Error rejects, a promise answers when it settles. Paths not listed read as null. */
   reads: Map<string, unknown>;
   /** Push ids handed out so far (20 characters, like RTDB push ids). */
   pushed: string[];
@@ -23,9 +23,9 @@ export interface MatchDatabase extends FakeDatabase {
 
 type Target = { path: string };
 
-/** Where the fake delivers a startAt(value, key) query on mm/q (see the header). */
-export function ownWindowPath(value: unknown, key?: string): string {
-  return `mm/q@${String(value)},${key ?? ''}`;
+/** Where the fake delivers a startAt(value, key) query on a queue (see the header). */
+export function ownWindowPath(value: unknown, key?: string, root = 'mm/q'): string {
+  return `${root}@${String(value)},${key ?? ''}`;
 }
 
 export function matchDatabase(): MatchDatabase {
@@ -45,11 +45,12 @@ export function matchDatabase(): MatchDatabase {
     startAt: (value: unknown, key?: string) => ({ type: 'startAt', value, key }),
     query: (r: Target, ...constraints: Array<{ type?: string; value?: unknown; key?: string }>) => {
       const start = constraints.find((c) => c?.type === 'startAt');
-      return { path: start ? ownWindowPath(start.value, start.key) : r.path, constraints, isQuery: true };
+      return { path: start ? ownWindowPath(start.value, start.key, r.path) : r.path, constraints, isQuery: true };
     },
     get: (r: Target) => {
       fake.calls.push(['get', r.path]);
       const value = reads.has(r.path) ? reads.get(r.path) : null;
+      if (value instanceof Promise) return value.then((settled) => snapshot(settled));
       return value instanceof Error ? Promise.reject(value) : Promise.resolve(snapshot(value));
     },
     remove: (r: Target) => {

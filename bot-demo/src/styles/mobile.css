@@ -1,0 +1,102 @@
+/* The game screen on touch and small screens (p1-mobile; retention §6.3-6.6), and the parts it
+   added for every screen size: the in-app question and the Ancient picker's way back. The lobby's
+   tabs are in lobby.css; the breakpoints of the board itself stay in style.css. */
+
+/* ── The in-app question (ui/CardActionSheet.ts) ─────────────────────────────────────────────── */
+
+.game-question { max-width: 380px; text-align: center; }
+.game-question-title { line-height: 1.6; overflow-wrap: anywhere; }
+.game-question-body { margin: 0 0 16px; font-size: 12px; line-height: 1.5; color: var(--text-dim); }
+.game-question-actions { display: flex; gap: 8px; }
+.game-question-actions button { flex: 1 1 0; min-width: 0; padding: 10px; }
+
+/* ── The Ancient picker's way back ───────────────────────────────────────────────────────────── */
+
+.ancient-selection-back { margin-top: 12px; padding: 6px 14px; font-size: 12px; }
+
+/* Online, on a phone, the match chat's button sits over the top left of the picker (chat.css, slot
+   `result`, 4 px from the top): the picker begins below it. */
+@media (max-width: 720px) {
+  .ancient-selection-screen.is-online { padding-top: calc(56px + env(safe-area-inset-top)); }
+}
+
+/* ── The card action sheet (ui/CardActionSheet.ts) ───────────────────────────────────────────── */
+
+.card-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(380px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+  padding: 14px;
+  background: var(--bg2);
+  border: 2px solid var(--purple-light);
+  box-shadow: 8px 8px 0 var(--purple-dark), var(--glow-purple);
+  outline: none;
+}
+.card-sheet-head { flex: none; }
+.card-sheet-title { font-family: 'Press Start 2P', monospace; font-size: 12px; line-height: 1.6; color: var(--green); overflow-wrap: anywhere; }
+.card-sheet-whose { font-family: 'Share Tech Mono', monospace; font-size: 12px; color: var(--text-dim); }
+.card-sheet-line { margin-top: 4px; font-size: 12px; line-height: 1.4; color: var(--text-dim); }
+/* The body scrolls when the screen is low; the name above and Close below stay in sight. */
+.card-sheet-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; overscroll-behavior: contain; }
+.card-sheet-details { display: flex; gap: 10px; align-items: flex-start; }
+.card-sheet-image { flex: none; width: 96px; height: auto; border: 1px solid var(--border); }
+.card-sheet-desc { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text); }
+.card-sheet-items { display: flex; flex-direction: column; gap: 8px; }
+.card-sheet .card-sheet-item { width: 100%; min-height: 44px; padding: 10px 12px; font-size: 13px; letter-spacing: 0; text-align: left; text-transform: none; }
+.card-sheet .card-sheet-close { flex: none; width: 100%; min-height: 44px; }
+
+/* A phone held upright: along the bottom edge, clear of the home indicator. */
+@media (max-width: 600px) {
+  .card-sheet-overlay { align-items: flex-end; }
+  .card-sheet { width: 100%; max-height: 75vh; max-height: 75dvh; padding-bottom: calc(14px + env(safe-area-inset-bottom)); border-width: 2px 0 0; box-shadow: none; }
+}
+/* A low screen (a phone on its side): a column at the right edge, the board in sight beside it. */
+@media (max-height: 500px) {
+  .card-sheet-overlay { align-items: stretch; justify-content: flex-end; }
+  .card-sheet { width: min(360px, 50vw); max-height: none; padding-right: calc(14px + env(safe-area-inset-right)); padding-bottom: calc(14px + env(safe-area-inset-bottom)); border-width: 0 0 0 2px; box-shadow: none; }
+}
+
+/* ── The rotate hint (ui/RotateHint.ts) ──────────────────────────────────────────────────────── */
+
+/* Only a phone held upright sees it: turning the phone takes it away, with no code. */
+.rotate-hint { display: none; }
+@media (orientation: portrait) and (max-width: 600px) {
+  .rotate-hint:not([hidden]) {
+    position: fixed;
+    inset: 0;
+    z-index: 1200;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right))
+      calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
+    background: rgba(5, 5, 16, 0.94);
+  }
+}
+.rotate-hint-box { max-width: 320px; text-align: center; }
+.rotate-hint-phone { width: 36px; height: 60px; margin: 0 auto 20px; border: 3px solid var(--gold); border-radius: 6px; animation: rotate-hint-turn 2.4s ease-in-out infinite; }
+@keyframes rotate-hint-turn {
+  0%, 30% { transform: rotate(0deg); }
+  60%, 100% { transform: rotate(-90deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rotate-hint-phone { animation: none; transform: rotate(-90deg); }
+}
+.rotate-hint-title { margin-bottom: 12px; font-family: 'Press Start 2P', monospace; font-size: 13px; line-height: 1.6; color: var(--gold); }
+.rotate-hint-text { margin: 0 0 20px; font-size: 14px; line-height: 1.5; color: var(--text); }
+.rotate-hint button { min-width: 44px; min-height: 44px; padding: 10px 20px; font-size: 13px; }
+
+/* ── Touch: the size of a fingertip ─────────────────────────────────────────────────────────── */
+
+@media (pointer: coarse) {
+  .ancient-selection-back, .game-question-actions button { min-height: 44px; }
+  /* A held card is the sheet's, not a drag (the hand's order and the drops stay the mouse's). */
+  .game-screen .card { -webkit-user-drag: none; }
+}
+/* Without hover a tapped card's tooltip would stay up: "Card details" in the sheet has it all. */
+@media (hover: none) {
+  .game-screen .tooltip-container:hover .tooltip { display: none; }
+}

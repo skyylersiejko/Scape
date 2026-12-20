@@ -102,6 +102,22 @@ describe.skipIf(!DB_EMU)('matches/{mid}/setup (commit, reveal, pick)', () => {
       expect(await s.get(`matches/${m}/setup/r`)).toBeNull();
     });
 
+    it('denied: on the own commit alone, for either seat: the other one could choose its secret after seeing this one', async () => {
+      for (const first of ['a', 'b'] as const) {
+        const g = await match('meta');
+        const u = g[first];
+        await assertSucceeds(s.as(u).ref(commitPath(g.m, u)).set(commit(first)));
+        await assertFails(s.as(u).ref(revealPath(g.m, u)).set(reveal(first)));
+      }
+    });
+
+    it('denied: a field left out, or a bare value', async () => {
+      const { a, m } = await match('committed');
+      for (const r of [{ s: hex64('a') }, { at: TS }, hex64('a'), 'x'.repeat(5000), true]) await assertFails(s.as(a).ref(revealPath(m, a)).set(r));
+      for (const r of [{ s: hex64('a') }, { at: TS }]) await assertFails(s.as(a).ref(revealPath(m, a)).update(r));
+      await assertSucceeds(s.as(a).ref(revealPath(m, a)).set(reveal('a')));
+    });
+
     it('allowed: after both commits, each player reveals once', async () => {
       const { a, b, m } = await match('committed');
       await assertSucceeds(s.as(a).ref(revealPath(m, a)).set(reveal('a')));
@@ -138,11 +154,22 @@ describe.skipIf(!DB_EMU)('matches/{mid}/setup (commit, reveal, pick)', () => {
       await assertFails(upd(s.as(b), { [revealPath(m, b)]: reveal('b'), ...pickUpdate(m, b, ANC_A, TS) }));
     });
 
-    it('allowed: after both reveals, every Ancient, through the contract pickUpdate', async () => {
+    it('denied: on the own reveal alone, for either seat', async () => {
+      for (const first of ['a', 'b'] as const) {
+        const g = await match('committed');
+        const u = g[first];
+        await assertSucceeds(s.as(u).ref(revealPath(g.m, u)).set(reveal(first)));
+        await assertFails(upd(s.as(u), pickUpdate(g.m, u, ANC_A, TS)));
+      }
+    });
+
+    it('allowed: after both reveals, every Ancient, for either seat, through the contract pickUpdate', async () => {
       for (const d of ANCIENT_IDS) {
-        const { a, m } = await match('revealed');
-        await assertSucceeds(upd(s.as(a), pickUpdate(m, a, d, TS)));
-        expect(await s.get(`matches/${m}/setup/anc/${a}/d`)).toBe(d);
+        for (const who of ['a', 'b'] as const) {
+          const g = await match('revealed');
+          await assertSucceeds(upd(s.as(g[who]), pickUpdate(g.m, g[who], d, TS)));
+          expect(await s.get(`matches/${g.m}/setup/anc/${g[who]}/d`)).toBe(d);
+        }
       }
     });
 
@@ -153,7 +180,7 @@ describe.skipIf(!DB_EMU)('matches/{mid}/setup (commit, reveal, pick)', () => {
       await assertFails(pick(ANC_A, Date.now() - SKEW));
       await assertFails(pick(ANC_A, Date.now() + SKEW));
       await assertFails(s.as(a).ref(`matches/${m}/setup/anc/${a}`).set({ d: ANC_A, at: TS, x: 1 }));
-      await assertFails(s.as(a).ref(`matches/${m}/setup/anc/${a}`).set(ANC_A));
+      for (const x of [ANC_A, { d: ANC_A }, { at: TS }]) await assertFails(s.as(a).ref(`matches/${m}/setup/anc/${a}`).set(x));
       await assertFails(upd(s.as(a), pickUpdate(m, b, ANC_A, TS)));
       await assertFails(upd(s.as(c), pickUpdate(m, c, ANC_A, TS)));
       await assertSucceeds(upd(s.as(a), pickUpdate(m, a, ANC_A, TS)));

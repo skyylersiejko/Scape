@@ -45,9 +45,12 @@ describe('E2E_LIMITS', () => {
     const keys = Object.keys(TEST_LIMITS) as Array<keyof Limits>;
     expect(Object.keys(E2E_LIMITS).sort()).toEqual([...keys].sort());
     const changed = keys.filter((k) => E2E_LIMITS[k] !== TEST_LIMITS[k]);
-    expect(changed.sort()).toEqual(['ancientMs', 'noShowMs', 'revealMs', 'turnGraceMs', 'turnMs']);
+    expect(changed.sort()).toEqual([
+      'ancientMs', 'disputeWindowMs', 'noShowMs', 'revealMs', 'turnGraceMs', 'turnMs', 'windowMs', 'windowShownMs',
+    ]);
     expect(E2E_LIMITS).toMatchObject({
       noShowMs: 6_000, revealMs: 6_000, ancientMs: 6_000, turnGraceMs: 3_000, turnMs: 5_000,
+      disputeWindowMs: 6_000, windowMs: 15_000, windowShownMs: 12_000,
     });
     // Longer than the tests' windows, still far shorter than production's.
     for (const k of changed) {

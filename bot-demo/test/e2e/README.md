@@ -20,6 +20,20 @@ test/e2e/
   mp/                       online, two browsers: natural-end, cheat, abandon, afk, stale-lock
   mp/harness.ts             their shared plumbing; duel.ts plays both sides, replay.ts rebuilds a match
   integrate/                online, two browsers: lobby to match through the app
+  accounts/                 accounts in real browsers, with a second tab
+  autopass/                 online, two browsers: auto-pass in whole matches
+  window/                   online, two browsers: a player who stalls, and the turn window
+  social/chat/              online, two browsers: the lobby chat and the chat in a match
+  social/friends/          online, two browsers: friends, requests, private messages and a block; what 20 friends cost to download
+  social/mod/               online, two browsers and a staff one: E8 (a guest reports, a moderator mutes), staff in the lobby chat, the staff tabs
+  ranked-queue/             ranked from the lobby: two accounts, one match, the stakes on both screens
+  ranked-result/           ranked results in two browsers: a concede with the ok and the apply, a cheat disputed with its counters, a sore loser outwaited
+  reconnect/                online, two browsers: offline in a match, a second tab, a restart, the lobby's covers
+  leaderboard/              the board and the staff's Top 100 tab: three placed players, one in placement, a ban and its lifting
+  profile/                  the SP pill and the profiles after ranked games: your own, an opponent's from a game row, one from the board, nobody, no connection
+  mobile/                   phones and tablets (E12): every screen on six emulated devices and the touch flows; online, the lobby's tabs and a phone against a tablet
+  disputes/                 a ranked cheat judged in the browser (E3 to its end): the dispute, Export debug log, the Disputes tab's replay, the ruling with its rating change
+  p1/                       Phase 1 as people play it (E1-E14): the long story in two browsers, what falls between the features (B1-B8), the rare states, Willow's model buttons, Disputes on a tablet
 ```
 
 ## Running
@@ -29,10 +43,25 @@ Run from `bot-demo/`. On the shared Mac, put `nice -n 19` in front of each.
 | Command | What it does |
 | --- | --- |
 | `npm run test:e2e:sp` | Play vs Willow end to end in headless Chrome (about 15 s) and compare with the golden |
-| `npm run test:e2e` | Every e2e suite (`test/e2e/**/*.e2e.test.ts`): the Willow suite and the harness's own two-player test |
+| `npm run test:e2e` | Every e2e suite that needs no emulators (the online ones skip themselves): Willow, the phones and tablets, the lobby and the seam pages, the harness's own two-player test. No script runs the last three alone, so run this one before a merge |
 | `npm run test:e2e:mp` | Online, two browsers: the natural-end and cheat suites on production limits (needs the emulators; see [Online (two browsers)](#online-two-browsers)) |
 | `npm run test:e2e:mp:short` | Online, two browsers: the abandon, AFK and stale-lock suites on a `VITE_FB_LIMITS=e2e` build (needs the emulators) |
 | `npm run test:e2e:integrate` | Online, two browsers: lobby, matchmaking and the match route through the app (needs the emulators) |
+| `npm run test:e2e:accounts` | Accounts: making one, signing out and in, a second tab, a forgotten password (needs the emulators) |
+| `npm run test:e2e:autopass` | Online, two browsers: auto-pass in whole matches, its switch, the clicks it saves (needs the emulators) |
+| `npm run test:e2e:window` | Online, two browsers: a player who acts just before every deadline loses the rest of the turn (needs the emulators) |
+| `npm run test:e2e:chat` | Online, two browsers: the lobby chat and the chat in a match (needs the emulators) |
+| `npm run test:e2e:ranked` | Ranked from the lobby: two accounts made in the app get one match, each screen with its own stakes; the panel checked and photographed at 1280x800 and 390x844 (needs the emulators) |
+| `npm run test:e2e:ranked-result` | Online, two browsers on the short e2e limits: a ranked concede confirmed with the apply, a cheat disputed with its record and counters, a sore loser outwaited until the apply (needs the emulators) |
+| `npm run test:e2e:reconnect` | Online, two browsers: 10 s offline in a match, a second tab that takes the match over, the waiting match after a restart, the lobby's covers; screenshots at 1280x800 and 390x844 (needs the emulators) |
+| `npm run test:e2e:leaderboard` | The leaderboard and the Top 100 tab in one browser: places and the own row, a full board, the warnings, a ranked ban and its lifting; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
+| `npm run test:e2e:friends` | Online, two browsers: a request, accepted; online status; private messages; a block; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
+| `npm run test:e2e:mod` | Online: a guest reports an account's text in a match and the account after it; a moderator mutes it from Reports; its lobby chat says "muted until …"; an admin deletes and mutes in the lobby chat, sets a switch, reads the Log; the role taken away; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
+| `npm run test:e2e:profile` | The SP pill and the profiles in one browser: the pill and its bonus, your own profile, an opponent's, the leaderboard's names, nobody, no connection; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
+| `npm run test:e2e:mobile` | Phones and tablets without a server: every screen on six emulated devices (no sideways scrolling, 44 px targets, 16 px inputs, 11 px labels, no console error, a picture each in test-results/mobile/), the action sheet's flows, the rotate hint, End Turn's place |
+| `npm run test:e2e:mobile:online` | Phones and tablets online: the lobby's tabs, bottom bar and Me as a guest and the screens they open; an account's chat, friend and private thread; a match between a phone and a tablet with its chat, notices and result (needs the emulators) |
+| `npm run test:e2e:disputes` | Online, two browsers and a staff one on the short e2e limits: a ranked cheat disputed at once, Export debug log after the no contest, the admin's Disputes tab (who waits for a ruling, the replay, the ruling with its rating change), the role taken away; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
+| `npm run test:e2e:p1` | Online, real browsers on the production limits: the long story (guests to accounts to two ranked games, one on a phone on its side, with chat, friends, a report and a mute), what falls between the features (B1–B8), the rare states (a final blow, an Imagination win, a block), Willow's model buttons and the Disputes tab on a tablet; any console warning fails (needs the emulators, about 13 minutes) |
 | `npm run golden:check` | Replay the golden's setup once and compare byte for byte; prints the first differences |
 | `npm run golden:record` | Play twice, require identical transcripts, then write `sp/golden/willow.json` |
 | `node test/e2e/sp/golden.ts play --seed A --seed B` | Play one game per seed and print what each covers (for choosing a seed) |
@@ -61,7 +90,7 @@ plain `node test/e2e/sp/golden.ts`.
 | `E2E_HEADED` | unset | `1` shows the browser window (debugging only). |
 | `E2E_SEED` | unset | Seed for `golden.ts record` / `play` when `--seed` is not given. |
 | `GOLDEN_FILE` | `test/e2e/sp/golden/willow.json` | Golden file for `golden.ts` (absolute, or relative to `bot-demo/`). Same as `--file`. |
-| `E2E_MP_PROJECT`, `E2E_MP_SHORT_PROJECT`, `E2E_INTEGRATE_PROJECT` | see [Online (two browsers)](#online-two-browsers) | The project, and so the database namespace, of each online script. |
+| `E2E_MP_PROJECT`, `E2E_MP_SHORT_PROJECT`, `E2E_INTEGRATE_PROJECT`, `E2E_ACCOUNTS_PROJECT`, `E2E_AUTOPASS_PROJECT`, `E2E_WINDOW_PROJECT`, `E2E_CHAT_PROJECT`, `E2E_RANKED_PROJECT`, `E2E_RECONNECT_PROJECT`, `E2E_LEADERBOARD_PROJECT`, `E2E_FRIENDS_PROJECT`, `E2E_PROFILE_PROJECT`, `E2E_RANKED_RESULT_PROJECT`, `E2E_MOD_PROJECT`, `E2E_MOBILE_PROJECT`, `E2E_DISPUTES_PROJECT`, `E2E_P1_PROJECT` | see [Online (two browsers)](#online-two-browsers) | The project, and so the database namespace, of each online script. |
 
 Example: `E2E_PORT=5224 E2E_SERVER=dist E2E_DIST_NAME=check nice -n 19 npm run golden:check`.
 
@@ -69,7 +98,7 @@ Example: `E2E_PORT=5224 E2E_SERVER=dist E2E_DIST_NAME=check nice -n 19 npm run g
 
 The online suites play the real app (dev server in emulator mode, `.env.emulator`) in
 one Chrome context per player, against the local Firebase emulators: Auth on
-127.0.0.1:9099 and the Realtime Database on 127.0.0.1:9000. Start the emulators first;
+127.0.0.1:9199 and the Realtime Database on 127.0.0.1:9100. Start the emulators first;
 the scripts never start or restart them. The browsers find the emulators through
 `.env.emulator`'s `VITE_FB_*` values; the suites' owner access goes through
 `FIREBASE_DATABASE_EMULATOR_HOST` (the integrate suite also reads
@@ -88,6 +117,20 @@ own script:
 | `npm run test:e2e:mp` | `mp/natural-end`, `mp/cheat` | `E2E_MP_PROJECT` (`demo-scape-e2e`) | production (`database.rules.json`) | 5330 |
 | `npm run test:e2e:mp:short` | `mp/abandon`, `mp/afk`, `mp/stale-lock` | `E2E_MP_SHORT_PROJECT` (`demo-scape-e2e-short`) | `VITE_FB_LIMITS=e2e`: `E2E_LIMITS`, rules built from them | 5333 |
 | `npm run test:e2e:integrate` | `integrate/` | `E2E_INTEGRATE_PROJECT` (`demo-scape-integrate`) | production (`VITE_FB_LIMITS` set empty) | 5342 |
+| `npm run test:e2e:accounts` | `accounts/` | `E2E_ACCOUNTS_PROJECT` (`demo-scape-accounts-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5600 |
+| `npm run test:e2e:autopass` | `autopass/` | `E2E_AUTOPASS_PROJECT` (`demo-scape-autopass-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5630 |
+| `npm run test:e2e:window` | `window/` | `E2E_WINDOW_PROJECT` (`demo-scape-e2e-window`) | `VITE_FB_LIMITS=e2e`: `E2E_LIMITS`, rules built from them | 5670 |
+| `npm run test:e2e:chat` | `social/chat/` | `E2E_CHAT_PROJECT` (`demo-scape-chat-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5610 |
+| `npm run test:e2e:ranked` | `ranked-queue/` | `E2E_RANKED_PROJECT` (`demo-scape-ranked-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5650 |
+| `npm run test:e2e:ranked-result` | `ranked-result/` | `E2E_RANKED_RESULT_PROJECT` (`demo-scape-ranked-result-e2e`) | `e2e` (short limits) | 5660 |
+| `npm run test:e2e:reconnect` | `reconnect/` | `E2E_RECONNECT_PROJECT` (`demo-scape-reconnect-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5620 |
+| `npm run test:e2e:leaderboard` | `leaderboard/` | `E2E_LEADERBOARD_PROJECT` (`demo-scape-leaderboard-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5680 |
+| `npm run test:e2e:friends` | `social/friends/` | `E2E_FRIENDS_PROJECT` (`demo-scape-friends-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5690 |
+| `npm run test:e2e:mod` | `social/mod/` | `E2E_MOD_PROJECT` (`demo-scape-mod-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5700 |
+| `npm run test:e2e:profile` | `profile/` | `E2E_PROFILE_PROJECT` (`demo-scape-profile-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5720 |
+| `npm run test:e2e:mobile:online` | `mobile/online.e2e.test.ts` | `E2E_MOBILE_PROJECT` (`demo-scape-mobile-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5731 |
+| `npm run test:e2e:disputes` | `disputes/` | `E2E_DISPUTES_PROJECT` (`demo-scape-disputes-e2e`) | `e2e` (short limits) | 5710 |
+| `npm run test:e2e:p1` | `p1/` | `E2E_P1_PROJECT` (`demo-scape-p1-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5760 |
 
 `E2E_PORT` picks another port. The project variables pick another project, and so
 another namespace: the script passes the project to the app as `VITE_FB_PROJECT_ID`,
@@ -99,6 +142,10 @@ their own projects and ports, e.g.
 ```sh
 E2E_MP_PROJECT=demo-scape-integrate-e2e E2E_PORT=5346 nice -n 19 npm run test:e2e:mp
 ```
+
+Auto-pass is on in every online match, so a window in which a player can do nothing lasts
+0.8 s. A suite that needs such a window to stay open sets
+`localStorage['scape.autopass.v1'] = '{"on":false,"explained":true}'` before the page loads.
 
 Two runs in one project clear each other's data. Run your scripts one at a time: the
 shared emulator can drop a namespace when many connections write at once.

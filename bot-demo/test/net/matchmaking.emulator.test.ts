@@ -2,7 +2,7 @@
 // presence, server time and onDisconnect, pairing through the actual queue.
 //
 // Skipped unless FIREBASE_DATABASE_EMULATOR_HOST is set, e.g. from bot-demo/:
-//   FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9000 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 \
+//   FIREBASE_DATABASE_EMULATOR_HOST=127.0.0.1:9100 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9199 \
 //     nice -n 19 npx vitest run --maxWorkers=4 test/net/matchmaking.emulator.test.ts
 // Rules: open by default. MM_RULES_FILE=<rules JSON built with TEST_LIMITS> loads those rules
 // instead, e.g. the Phase 0 rules: `node tools/rules/build.mjs --print --test > rules.json`.
@@ -39,6 +39,7 @@ import { startPresence, type PresenceHandle } from '../../src/net/presence';
 import { isServerTimeKnown, serverNow, watchServerTime } from '../../src/net/serverTime';
 import {
   QUEUE_QUERY_LIMIT,
+  casualJoinUpdate,
   createMatchmaker,
   tryPair,
   type Matchmaker,
@@ -48,7 +49,7 @@ import {
 import { memoryStore } from './fakes';
 
 const DB_HOST = process.env.FIREBASE_DATABASE_EMULATOR_HOST;
-const AUTH_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? '127.0.0.1:9099';
+const AUTH_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? '127.0.0.1:9199';
 const RULES_FILE = process.env.MM_RULES_FILE ?? '';
 const PROJECT_ID = process.env.MM_PROJECT_ID || 'demo-scape-mm';
 if (!PROJECT_ID.startsWith('demo-scape-')) throw new Error(`MM_PROJECT_ID must start with demo-scape-, not ${PROJECT_ID}`);
@@ -287,9 +288,10 @@ describe.skipIf(!DB_HOST)(`matchmaking on the emulators (${PROJECT_ID}, ${RULES_
     await rest('', 'PATCH', rows); // one owner write, not a burst
   }
 
+  /** A casual join as the client writes it: the entry with its stamp (review quota Q1). */
   async function writeEntry(p: Player): Promise<void> {
     const db = p.client.sdk.database;
-    await db.set(db.ref(p.client.db, `mm/q/${p.uid}`), { at: db.serverTimestamp(), v: PROTOCOL_VERSION });
+    await db.update(db.ref(p.client.db), casualJoinUpdate(p.uid, db.serverTimestamp()));
   }
 
   async function resetWorld(): Promise<void> {
@@ -594,7 +596,7 @@ describe.skipIf(!DB_HOST)(`matchmaking on the emulators (${PROJECT_ID}, ${RULES_
       const root = db.ref(w.client.db);
       const m = db.push(db.ref(w.client.db, 'matches')).key as string;
       const burst = await Promise.allSettled([
-        db.set(db.ref(w.client.db, `mm/q/${w.uid}`), { at: db.serverTimestamp(), v: PROTOCOL_VERSION }),
+        db.update(root, casualJoinUpdate(w.uid, db.serverTimestamp())),
         db.update(root, pairUpdate(m, w.uid, v.uid, db.serverTimestamp())),
         db.update(root, {
           [`matches/${m}/result/dispute/${w.uid}`]: { seq: 0, why: 'start', at: db.serverTimestamp() },

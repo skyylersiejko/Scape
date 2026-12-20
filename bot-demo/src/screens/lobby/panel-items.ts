@@ -1,0 +1,25 @@
+// The lobby's panels (panels.ts), one per line: re-export the panel from its own module, under
+// its feature's comment, e.g.
+//   export { rankedPanel } from './RankedPanel';
+// The comments keep lines added by different people apart, so they merge without conflicts.
+// Export nothing else here. Position comes from each panel's tab and order, not from this list.
+
+// Account
+export { accountPanel } from './AccountPanel';
+
+// Ranked, leaderboard
+export { rankedPanel } from './RankedPanel';
+
+// Profile and SP
+export { spPanel } from '../../ui/SpPill';
+
+// Lobby chat
+export { lobbyChatPanel } from '../../ui/ChatPanel';
+
+// Friends
+export { friendsPanel } from '../../ui/FriendsPanel';
+
+// Staff
+export { staffPanel } from './StaffPanel';
+
+export {};

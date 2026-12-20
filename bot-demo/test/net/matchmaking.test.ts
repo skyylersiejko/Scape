@@ -10,7 +10,10 @@ import {
   JOIN_TIMEOUT_MS,
   MATCHMAKING_ERRORS,
   NEWER_INITIATES_AFTER_MS,
+  NOSHOW_SHUN_MS,
+  QUEUE_JOIN_GAP_MS,
   QUEUE_QUERY_LIMIT,
+  casualJoinUpdate,
   createMatchmaker,
   eligibleEntries,
   isPermissionDenied,
@@ -20,6 +23,7 @@ import {
   type MatchmakerOptions,
   type MatchmakingState,
 } from '../../src/net/matchmaking';
+import { QUEUE_JOIN_GAP_MS as RULES_JOIN_GAP_MS } from '../../tools/rules/lib/lobby.mjs';
 import { SERVER_TS } from './fakes';
 import {
   deferred,
@@ -42,10 +46,16 @@ const OTHER_MID = '-NmmMatch00000000002';
 /** The server clock runs ahead of the local one: decisions must use serverNow(). */
 const OFFSET = 7_000;
 const ENTRY_VALUE = { at: SERVER_TS, v: PROTOCOL_VERSION };
+const STAMP = 'rate/u1/q';
+/** A casual join: the entry and its stamp in one root update (review quota Q1). */
+const JOIN = ['update', '', { [ENTRY]: ENTRY_VALUE, [STAMP]: { at: SERVER_TS } }];
+/** A little more than the matchmaker waits between two joins. */
+const GAP = QUEUE_JOIN_GAP_MS + 200;
 
 type Call = unknown[];
 const READS = new Set(['onValue', 'off', 'get', 'push']);
 const writes = (calls: Call[]): Call[] => calls.filter((c) => !READS.has(c[0] as string));
+const isJoin = (c: Call): boolean => c[0] === 'update' && typeof c[2] === 'object' && c[2] !== null && STAMP in c[2];
 const entry = (at: number, extra: Record<string, unknown> = {}) => ({ at, v: PROTOCOL_VERSION, ...extra });
 
 /** presence query rows: these uids are online. */
@@ -81,12 +91,14 @@ function rig(options: { connected?: boolean; mm?: MatchmakerOptions } = {}): Rig
 }
 
 const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
-const updates = (r: Rig) => r.db.calls.filter((c) => c[0] === 'update');
+/** Pairing updates: every update but the joins. */
+const updates = (r: Rig) => r.db.calls.filter((c) => c[0] === 'update' && !isJoin(c));
+const joins = (r: Rig) => r.db.calls.filter(isJoin);
 
 /** join() until 'searching', the entry written at server time `at`. */
 async function searching(r: Rig, at = r.now()): Promise<void> {
   const set = deferred();
-  r.db.holdNextSet(set);
+  r.db.holdNextUpdate(set);
   const joined = r.mm.join();
   await tick();
   r.db.emit(ACTIVE, null);
@@ -216,18 +228,19 @@ describe('tryPair', () => {
 // ── The state machine ─────────────────────────────────────────────────────────
 
 describe('join()', () => {
-  it('holds the connection, arms onDisconnect before writing the entry, then searches', async () => {
+  it('holds the connection, arms onDisconnect before writing the entry with its stamp, then searches', async () => {
     const r = rig();
     const set = deferred();
-    r.db.holdNextSet(set);
+    r.db.holdNextUpdate(set);
     const joined = r.mm.join();
     expect(r.mm.state()).toEqual({ phase: 'joining' });
     expect(r.holds.count()).toBe(1);
     await tick();
     expect(writes(r.db.calls)).toEqual([
       ['onDisconnect.remove', ENTRY],
-      ['set', ENTRY, ENTRY_VALUE],
+      JOIN,
     ]);
+    expect(JOIN[2]).toEqual(casualJoinUpdate(ME, SERVER_TS));
     r.db.emit(ENTRY, entry(1234));
     set.resolve();
     await joined;
@@ -249,7 +262,7 @@ describe('join()', () => {
     expect(writes(r.db.calls)).toEqual([]);
     r.presence.setConnected(true);
     await tick();
-    expect(writes(r.db.calls)).toEqual([['onDisconnect.remove', ENTRY], ['set', ENTRY, ENTRY_VALUE]]);
+    expect(writes(r.db.calls)).toEqual([['onDisconnect.remove', ENTRY], JOIN]);
     expect(r.mm.state().phase).toBe('searching');
   });
 
@@ -259,7 +272,7 @@ describe('join()', () => {
     await expect(r.mm.join()).resolves.toBeUndefined();
     await first;
     await expect(r.mm.join()).resolves.toBeUndefined();
-    expect(writes(r.db.calls)).toEqual([['onDisconnect.remove', ENTRY], ['set', ENTRY, ENTRY_VALUE]]);
+    expect(writes(r.db.calls)).toEqual([['onDisconnect.remove', ENTRY], JOIN]);
     expect(r.holds.count()).toBe(1);
   });
 
@@ -275,13 +288,18 @@ describe('join()', () => {
     expect(r.presence.connectionListeners()).toBe(0);
   });
 
-  it('a join refused for no known reason: error state and a rejection with the same short message', async () => {
+  it('a join refused for no known reason: tried once more a gap later, then an error state and a rejection with the same short message', async () => {
     const r = rig();
-    const set = deferred();
-    r.db.holdNextSet(set);
+    r.db.holdNextUpdate(rejected(permissionDenied()));
+    r.db.holdNextUpdate(rejected(permissionDenied()));
     const outcome = r.mm.join().then(() => 'resolved', (error: Error) => error.message);
     await tick();
-    set.reject(permissionDenied());
+    expect(joins(r)).toHaveLength(1);
+    await tick(QUEUE_JOIN_GAP_MS - 1); // another tab or page may have joined just before
+    expect(joins(r)).toHaveLength(1);
+    expect(r.mm.state()).toEqual({ phase: 'joining' });
+    await tick(GAP);
+    expect(joins(r)).toHaveLength(2);
     expect(await outcome).toBe(MATCHMAKING_ERRORS.join);
     expect(r.mm.state()).toEqual({ phase: 'error', message: MATCHMAKING_ERRORS.join });
     expect(r.holds.count()).toBe(0);
@@ -292,10 +310,39 @@ describe('join()', () => {
     expect(r.mm.state().phase).toBe('searching');
   });
 
+  it('a join refused once for no known reason is written again a gap later, and searches', async () => {
+    const r = rig();
+    r.db.holdNextUpdate(rejected(permissionDenied()));
+    const joined = r.mm.join();
+    await tick(GAP);
+    await joined;
+    expect(writes(r.db.calls)).toEqual([['onDisconnect.remove', ENTRY], JOIN, ['onDisconnect.remove', ENTRY], JOIN]);
+    expect(r.mm.state().phase).toBe('searching');
+    expect(r.errors).toEqual([]);
+  });
+
+  it('keeps QUEUE_JOIN_GAP_MS between two joins of this page, also across a cancel', async () => {
+    const r = rig();
+    await r.mm.join();
+    await r.mm.cancel();
+    const again = r.mm.join();
+    await tick(QUEUE_JOIN_GAP_MS - 1);
+    expect(joins(r)).toHaveLength(1);
+    expect(r.mm.state()).toEqual({ phase: 'joining' });
+    await tick(GAP);
+    await again;
+    expect(joins(r)).toHaveLength(2);
+    expect(r.mm.state().phase).toBe('searching');
+  });
+
+  it('waits the gap the rules ask for (tools/rules/lib/lobby.mjs)', () => {
+    expect(QUEUE_JOIN_GAP_MS).toBe(RULES_JOIN_GAP_MS);
+  });
+
   it('a join refused because a match is active ends paired', async () => {
     const r = rig();
     const set = deferred();
-    r.db.holdNextSet(set);
+    r.db.holdNextUpdate(set);
     r.db.reads.set(ACTIVE, MID);
     matchReads(r, MID, 'u2', ME);
     const joined = r.mm.join();
@@ -309,7 +356,7 @@ describe('join()', () => {
 
   it('an active match seen while joining pairs at once', async () => {
     const r = rig();
-    r.db.holdNextSet(deferred()); // never answered
+    r.db.holdNextUpdate(deferred()); // never answered
     matchReads(r, MID, 'u2', ME);
     void r.mm.join();
     await tick();
@@ -320,27 +367,27 @@ describe('join()', () => {
 
   it('removes a claimed entry left over from an earlier match, then joins', async () => {
     const r = rig();
-    r.db.holdNextSet(rejected(permissionDenied()));
+    r.db.holdNextUpdate(rejected(permissionDenied()));
     r.db.reads.set(ACTIVE, null);
     r.db.reads.set(ENTRY, entry(5, { claim: { by: 'u9', m: OTHER_MID } }));
     await r.mm.join();
     expect(writes(r.db.calls)).toEqual([
       ['onDisconnect.remove', ENTRY],
-      ['set', ENTRY, ENTRY_VALUE],
+      JOIN,
       ['remove', ENTRY],
       ['onDisconnect.remove', ENTRY],
-      ['set', ENTRY, ENTRY_VALUE],
+      JOIN, // a refused join wrote no stamp: no gap to wait for
     ]);
     expect(r.mm.state().phase).toBe('searching');
   });
 
   it('heals a leftover entry only once', async () => {
     const r = rig();
-    r.db.holdNextSet(rejected(permissionDenied()));
-    r.db.holdNextSet(rejected(permissionDenied()));
+    r.db.holdNextUpdate(rejected(permissionDenied()));
+    r.db.holdNextUpdate(rejected(permissionDenied()));
     r.db.reads.set(ENTRY, entry(5, { claim: { by: 'u9', m: OTHER_MID } }));
     await expect(r.mm.join()).rejects.toThrow(MATCHMAKING_ERRORS.join);
-    expect(writes(r.db.calls).filter((c) => c[0] === 'set')).toHaveLength(2);
+    expect(joins(r)).toHaveLength(2);
   });
 });
 
@@ -519,6 +566,84 @@ describe('pairing', () => {
   });
 });
 
+describe('a casual no-show (review quota Q7)', () => {
+  const VOID = `matches/${MID}/result/void`;
+
+  /** Paired by u2 in a casual match, then back in the lobby once it has ended: `ended` is its void. */
+  async function afterMatch(r: Rig, ended: unknown): Promise<void> {
+    await searching(r);
+    matchReads(r, MID, 'u2', ME);
+    r.db.emit(ACTIVE, MID);
+    await tick();
+    expect(r.mm.state()).toMatchObject({ phase: 'paired', mid: MID, opponent: { uid: 'u2' } });
+    r.mm.reset();
+    r.db.reads.set(VOID, ended);
+  }
+
+  /** The next search, a gap after the first join; `ready` answers the read of the void when it is a promise. */
+  async function searchAgain(r: Rig): Promise<number> {
+    const joined = r.mm.join();
+    await tick(GAP);
+    r.db.emit(ACTIVE, null);
+    await joined;
+    return r.now();
+  }
+
+  it('the next casual search reads the void first, then leaves the opponent out, even with nobody else', async () => {
+    const r = rig();
+    let answer: (value: unknown) => void = () => {};
+    await afterMatch(r, new Promise((resolve) => { answer = resolve; }));
+    const t = await searchAgain(r);
+    expect(r.db.calls.filter((c) => c[0] === 'get' && c[1] === VOID)).toHaveLength(1);
+    r.db.emit(PRESENCE, online(ME, 'u2'));
+    r.db.emit(QUEUE, { u1: entry(t), u2: entry(t + 10) }); // older: would initiate at once
+    await tick();
+    expect(updates(r)).toEqual([]); // not before the void is read
+    answer({ why: 'noshow', by: ME, at: 5 }); // our own void: u2 never came
+    await tick(NEWER_INITIATES_AFTER_MS + 100);
+    expect(updates(r)).toEqual([]);
+    expect(r.mm.state()).toMatchObject({ phase: 'searching' });
+    r.db.emit(PRESENCE, online(ME, 'u2', 'u3'));
+    r.db.emit(QUEUE, { u1: entry(t), u2: entry(t + 10), u3: entry(t + 20) });
+    expect(updates(r)).toEqual([['update', '', pairUpdate(r.db.pushed[0], ME, 'u3', SERVER_TS)]]);
+    expect(r.errors).toEqual([]);
+  });
+
+  it(`meets that opponent again once NOSHOW_SHUN_MS (${NOSHOW_SHUN_MS / 60_000} min) have passed`, async () => {
+    const r = rig({ mm: { limits: { ...TEST_LIMITS, queueMaxAgeMs: 2 * NOSHOW_SHUN_MS } } }); // entries that stay young
+    await afterMatch(r, { why: 'noshow', by: ME, at: 5 });
+    const t = await searchAgain(r);
+    r.db.emit(PRESENCE, online(ME, 'u2'));
+    r.db.emit(QUEUE, { u1: entry(t), u2: entry(t + 10) });
+    await tick(NOSHOW_SHUN_MS - GAP - 1_000);
+    expect(updates(r)).toEqual([]);
+    await tick(2_000);
+    expect(updates(r)).toEqual([['update', '', pairUpdate(r.db.pushed[0], ME, 'u2', SERVER_TS)]]);
+  });
+
+  it('any other end leaves the opponent in: our own no-show, another void, a claim, a read that fails', async () => {
+    for (const ended of [{ why: 'noshow', by: 'u2', at: 5 }, { why: 'stale', by: ME, at: 5 }, null, new Error('permission_denied')]) {
+      const r = rig();
+      await afterMatch(r, ended);
+      const t = await searchAgain(r);
+      r.db.emit(PRESENCE, online(ME, 'u2'));
+      r.db.emit(QUEUE, { u1: entry(t), u2: entry(t + 10) });
+      expect(updates(r)).toEqual([['update', '', pairUpdate(r.db.pushed[0], ME, 'u2', SERVER_TS)]]);
+      expect(r.errors).toEqual([]);
+      r.mm.dispose();
+    }
+  });
+
+  it('reads the end of a match only once', async () => {
+    const r = rig();
+    await afterMatch(r, null);
+    await searchAgain(r);
+    await r.mm.cancel();
+    await searchAgain(r);
+    expect(r.db.calls.filter((c) => c[0] === 'get' && c[1] === VOID)).toHaveLength(1);
+  });
+});
+
 describe('cancel(), setWillow(), reset(), dispose()', () => {
   it('cancel() while searching: idle at once; deletes the entry, then its onDisconnect; presence lobby', async () => {
     const r = rig();
@@ -537,7 +662,7 @@ describe('cancel(), setWillow(), reset(), dispose()', () => {
   it('cancel() while the entry write is in flight removes it after the write lands', async () => {
     const r = rig();
     const set = deferred();
-    r.db.holdNextSet(set);
+    r.db.holdNextUpdate(set);
     const joined = r.mm.join();
     await tick();
     const done = r.mm.cancel();
@@ -548,7 +673,7 @@ describe('cancel(), setWillow(), reset(), dispose()', () => {
     await tick();
     expect(writes(r.db.calls)).toEqual([
       ['onDisconnect.remove', ENTRY],
-      ['set', ENTRY, ENTRY_VALUE],
+      JOIN,
       ['remove', ENTRY],
       ['onDisconnect.cancel', ENTRY],
     ]);
@@ -566,7 +691,7 @@ describe('cancel(), setWillow(), reset(), dispose()', () => {
     arm.resolve();
     await joined;
     await tick();
-    expect(writes(r.db.calls).filter((c) => c[0] === 'set')).toEqual([]);
+    expect(joins(r)).toEqual([]);
     expect(r.mm.state()).toEqual({ phase: 'idle' });
   });
 
@@ -589,14 +714,19 @@ describe('cancel(), setWillow(), reset(), dispose()', () => {
 
   it('cancel() and reset() clear an error', async () => {
     const r = rig();
-    r.db.holdNextSet(rejected(permissionDenied()));
-    await expect(r.mm.join()).rejects.toThrow();
+    const refusedTwice = async () => {
+      r.db.holdNextUpdate(rejected(permissionDenied()));
+      r.db.holdNextUpdate(rejected(permissionDenied()));
+      const outcome = expect(r.mm.join()).rejects.toThrow();
+      await tick(2 * GAP);
+      await outcome;
+    };
+    await refusedTwice();
     expect(r.mm.state().phase).toBe('error');
     await r.mm.cancel();
     expect(r.mm.state()).toEqual({ phase: 'idle' });
 
-    r.db.holdNextSet(rejected(permissionDenied()));
-    await expect(r.mm.join()).rejects.toThrow();
+    await refusedTwice();
     r.mm.reset();
     expect(r.mm.state()).toEqual({ phase: 'idle' });
   });
@@ -680,11 +810,11 @@ describe('connection changes', () => {
     await tick();
     expect(writes(r.db.calls.slice(before))).toEqual([['onDisconnect.remove', ENTRY]]);
     r.db.emit(ENTRY, null); // the server's view: the onDisconnect removed it
-    await tick();
+    await tick(GAP); // a gap after the join
     expect(writes(r.db.calls.slice(before))).toEqual([
       ['onDisconnect.remove', ENTRY],
       ['onDisconnect.remove', ENTRY],
-      ['set', ENTRY, ENTRY_VALUE],
+      JOIN,
     ]);
     expect(r.mm.state().phase).toBe('searching');
   });
@@ -695,7 +825,9 @@ describe('connection changes', () => {
     const before = r.db.calls.length;
     r.db.emit(ENTRY, null);
     await tick();
-    expect(writes(r.db.calls.slice(before))).toEqual([['onDisconnect.remove', ENTRY], ['set', ENTRY, ENTRY_VALUE]]);
+    expect(writes(r.db.calls.slice(before))).toEqual([['onDisconnect.remove', ENTRY]]); // the entry waits for the gap
+    await tick(GAP);
+    expect(writes(r.db.calls.slice(before))).toEqual([['onDisconnect.remove', ENTRY], JOIN]);
   });
 
   it('a new connection is not blocked by an arm request the old one never answered', async () => {
@@ -707,8 +839,8 @@ describe('connection changes', () => {
     r.db.emit(ENTRY, null);
     r.presence.setConnected(false);
     r.presence.setConnected(true);
-    await tick();
-    expect(writes(r.db.calls).slice(-2)).toEqual([['onDisconnect.remove', ENTRY], ['set', ENTRY, ENTRY_VALUE]]);
+    await tick(GAP);
+    expect(writes(r.db.calls).slice(-2)).toEqual([['onDisconnect.remove', ENTRY], JOIN]);
   });
 
   it('does not pair while disconnected', async () => {

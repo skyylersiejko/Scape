@@ -51,6 +51,8 @@ export type SubmitFailure =
   | 'not-your-turn'
   /** The reducer refused the action (`reason` says why). Nothing was written. */
   | 'illegal'
+  /** The viewer has written all maxActsPerPlayer moves of the match: only concede and the timeouts are left. Nothing was written. */
+  | 'budget'
   /** The head is ahead of the replayed state and catching up did not close the gap. */
   | 'behind'
   /** The server refused the write (permission denied): the slot was taken, the head moved, a result appeared, or a rules window was not open yet. The session catches up from the log. */

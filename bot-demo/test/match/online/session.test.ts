@@ -4,7 +4,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
 import type { FirebaseClient } from '../../../src/net/firebase';
-import { TEST_LIMITS } from '../../../src/net/contract';
+import { PROTOCOL_VERSION, TEST_LIMITS } from '../../../src/net/contract';
 import { OPPONENT_NAME_WAIT_MS, OnlineMatchSession } from '../../../src/match/online/session';
 import { OnlineMatchController } from '../../../src/match/online/OnlineMatchController';
 import { memoryStore } from '../../../src/match/online/storage';
@@ -65,7 +65,7 @@ function fakeDatabase(getDelayMs = 0) {
     get: async (ref: { path: string }) => {
       if (getDelayMs) await sleep(getDelayMs);
       return {
-        val: () => (ref.path === `matches/${MID}` ? { meta: { a: A, b: B, mode: 'casual', v: 1, at: Date.now() } } : null),
+        val: () => (ref.path === `matches/${MID}` ? { meta: { a: A, b: B, mode: 'casual', v: PROTOCOL_VERSION, at: Date.now() } } : null),
         forEach: () => false,
       };
     },

@@ -14,9 +14,10 @@ import {
   createFirebaseClient, deleteFirebaseClient, resolveOnlineConfig, type FirebaseClient, type OnlineConfig,
 } from '../../../src/net/firebase';
 import { ensureGuest } from '../../../src/net/auth';
+import { casualJoinUpdate, queueStampPath } from '../../../src/net/matchmaking';
 import { startPresence, type PresenceHandle } from '../../../src/net/presence';
 import {
-  PROTOCOL_VERSION, activePath, pairUpdate, presencePath, queueEntryPath, type Limits, type MatchNode,
+  activePath, pairUpdate, presencePath, queueEntryPath, type Limits, type MatchNode,
 } from '../../../src/net/contract';
 import { OnlineMatchSession, type OnlineMatchSessionOptions } from '../../../src/match/online/session';
 import { memoryStore } from '../../../src/match/online/storage';
@@ -25,7 +26,7 @@ import { memoryStore } from '../../../src/match/online/storage';
 setLogLevel('error');
 
 export const DB_HOST = process.env.FIREBASE_DATABASE_EMULATOR_HOST ?? '';
-export const AUTH_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? '127.0.0.1:9099';
+export const AUTH_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? '127.0.0.1:9199';
 export const PROJECT_ID = projectId(process.env.MATCH_RES_PROJECT_ID);
 export const NS = `${PROJECT_ID}-default-rtdb`;
 
@@ -174,11 +175,15 @@ export function sessionFor(p: Player, mid: string, limits: Limits, over: Partial
 /**
  * Pairs `a` with `b` as matchmaking would (CONTRACT.md §6.2): both queue, `a`
  * writes pairUpdate in one update, then both leave the queue. Clears both
- * active locks first, as the owner, in case an earlier test left a match open.
+ * active locks first, as the owner, in case an earlier test left a match open,
+ * and both join stamps: an earlier test may have queued them less than
+ * QUEUE_JOIN_GAP_MS ago, and the gap is the queue suites' business.
  */
 export async function pair(a: Player, b: Player): Promise<string> {
-  await rest(activePath(a.uid), 'DELETE');
-  await rest(activePath(b.uid), 'DELETE');
+  for (const p of [a, b]) {
+    await rest(activePath(p.uid), 'DELETE');
+    await rest(queueStampPath(p.uid), 'DELETE');
+  }
   // The pairing rule needs b's lobby presence on.
   const stopAt = Date.now() + 10_000;
   while ((await rest(`${presencePath(b.uid)}/on`)) !== true) {
@@ -187,7 +192,7 @@ export async function pair(a: Player, b: Player): Promise<string> {
   }
   for (const p of [b, a]) {
     const db = p.client.sdk.database;
-    await db.set(db.ref(p.client.db, queueEntryPath(p.uid)), { at: db.serverTimestamp(), v: PROTOCOL_VERSION });
+    await db.update(db.ref(p.client.db), casualJoinUpdate(p.uid, db.serverTimestamp()));
   }
   const db = a.client.sdk.database;
   const mid = db.push(db.ref(a.client.db, 'matches')).key!;

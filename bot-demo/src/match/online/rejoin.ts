@@ -10,7 +10,9 @@
 // match is in (the handshake with the stored secret, a replay of the log, or a
 // result to confirm, after which it clears the lock and ends). This module only
 // finds the mid. It also deletes a lock whose match no longer exists (§4.3: its
-// owner may, once matches/{mid}/meta is gone), the one write it makes.
+// owner may, once matches/{mid}/meta is gone), the one write it makes; the
+// lobby's watcher also deletes one whose match is void (§4.3 again: there is
+// nothing left to play or to confirm).
 //
 // A match that no longer exists cannot be read: the read rule on matches/{mid}
 // needs the meta to name the reader. The pairing made the lock's owner a player
@@ -18,8 +20,9 @@
 // delete's own rule decides in the end: it is refused while the meta exists.
 import type { Uid } from '../../game/actions/types';
 import type { FirebaseClient } from '../../net/firebase';
-import { activePath, isMatchId, metaPath, type MatchId } from '../../net/contract';
+import { activePath, isMatchId, metaPath, voidPath, type MatchId } from '../../net/contract';
 import { isPermissionDenied } from './session';
+import { browserStore, forgetSecret, type KeyValueStore } from './storage';
 
 /** Who is asking: integrate's OnlineContext has both. */
 export interface RejoinContext {
@@ -88,6 +91,8 @@ export async function readActiveMatch(ctx: RejoinContext): Promise<MatchId | nul
 export interface WatchActiveOptions {
   /** Read or delete errors (the listener then gets the mid as read). */
   readonly onError?: (error: unknown) => void;
+  /** Where this browser keeps match secrets (storage.ts); browserStore() when omitted. */
+  readonly store?: KeyValueStore | null;
 }
 
 /**
@@ -96,6 +101,12 @@ export interface WatchActiveOptions {
  * check as readActiveMatch(): a lock whose match is gone is deleted and
  * reported as null. While it reports a mid, offer "Return to match" instead of
  * Play Online. Reports only changes. Returns the unsubscribe function.
+ *
+ * A void match has nothing left to play or to confirm, and only the player's
+ * own pages delete their lock (the opponent's session deletes its own). So it
+ * also follows the void of the match it reports: once there is one, it deletes
+ * the lock and then forgets that match's secret, as the match screen would have,
+ * and reports null. A match that is void when it is read is not reported.
  */
 export function watchActiveMatch(
   ctx: RejoinContext,
@@ -103,31 +114,69 @@ export function watchActiveMatch(
   options: WatchActiveOptions = {},
 ): () => void {
   const db = ctx.client.sdk.database;
+  const store = options.store === undefined ? browserStore() : options.store;
   let active = true;
   let reported: MatchId | null | undefined;
   let check = 0;
+  /** Stops the listener on the void of the match that the lock names. */
+  let offVoid: (() => void) | null = null;
   const report = (mid: MatchId | null) => {
     if (!active || mid === reported) return;
     reported = mid;
     listener(mid);
+  };
+  const stopVoid = () => {
+    offVoid?.();
+    offVoid = null;
+  };
+  /** Reports `mid` while its match has no void; deletes the lock once it has one. */
+  const followVoid = (mid: MatchId, token: number) => {
+    const current = () => active && token === check;
+    const failed = (e: unknown) => {
+      if (!current()) return;
+      options.onError?.(e);
+      report(mid);
+    };
+    offVoid = db.onValue(
+      db.ref(ctx.client.db, voidPath(mid)),
+      (snap) => {
+        if (!current()) return;
+        if (snap.val() === null) {
+          report(mid);
+          return;
+        }
+        // The lock's listener then reports null. The secret goes only once the server has let the lock
+        // go: a void that this page wrote itself is heard before it is accepted, and can still be
+        // refused (session.ts settle()). A refused delete leaves the match and its secret to its screen.
+        clearLock(ctx).then((cleared) => {
+          if (cleared) forgetSecret(store, mid);
+          else if (current()) report(mid);
+        }, failed);
+      },
+      failed,
+    );
   };
   const off = db.onValue(
     db.ref(ctx.client.db, activePath(ctx.uid)),
     (snap) => {
       const v: unknown = snap.val();
       const token = ++check;
+      stopVoid();
       if (!isMatchId(v)) {
         report(null);
         return;
       }
       settleLock(ctx, v).then(
         (mid) => {
-          if (token === check) report(mid);
+          if (!active || token !== check) return;
+          if (mid === null) report(null);
+          else followVoid(mid, token);
         },
         (e: unknown) => {
           if (!active || token !== check) return;
           options.onError?.(e);
           report(v);
+          followVoid(v, token);
         },
       );
     },
@@ -139,6 +188,7 @@ export function watchActiveMatch(
     if (!active) return;
     active = false;
     off();
+    stopVoid();
   };
 }
 

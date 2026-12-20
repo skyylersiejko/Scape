@@ -44,7 +44,7 @@ describe('protocol review P1: an out-of-turn move behind a toAct lie the peer ne
     for (let i = 1; i <= n; i++) actions[actionKey(i)] = log.actions[actionKey(i)];
     actions[actionKey(n + 1)] = { n: n + 1, by: C, t: 'sacrificeLandscape', a: encodeAction(action), at, h };
     // The head as the cheater left it: seq n + 1, toAct told truthfully again.
-    const head = { seq: n + 1, by: C, at, toAct: toActOf(forged.state), h };
+    const head = { seq: n + 1, by: C, at, toAct: toActOf(forged.state), h, na: 0, nb: 0, ws: at };
     const r = replay(s.state, actions, { startAt: s.at, limits: TEST_LIMITS, head });
     expect(r).toMatchObject({ ok: false, seq: n, finding: { seq: n + 1, why: 'toAct' } });
     expect(getPlayerState(r.state, C).willPower).toBe(getPlayerState(stN, C).willPower);

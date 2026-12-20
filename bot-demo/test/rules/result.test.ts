@@ -1,6 +1,7 @@
-// matches/{mid}/result (CONTRACT.md §4.9, §6.7): the casual result. The claim
-// rides on the ending move (or is a noreveal forfeit), the opponent's ok, the
-// dispute while the claim is not FINAL, and the no-contest voids.
+// matches/{mid}/result (CONTRACT.md §4.9, §6.7): the claim, which rides on the
+// ending move or is a noreveal forfeit, the opponent's ok, the dispute, and the
+// no-contest voids. In suites of their own: final-v2, noancient, and what only a
+// ranked match has (ranked-dispute, apply, ruling).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { claimPath, disputePath, okPath, voidPath } from '../../src/net/contract';
 import {
@@ -107,6 +108,20 @@ describe.skipIf(!DB_EMU)('matches/{mid}/result', () => {
       await assertFails(upd(s.as(g3.a), move(g3.m, 1, g3.a, '', { t: 'passPriority', claim: logClaim(g3.b, 'afk', g3.a, 1) })));
     });
 
+    it('denied: the reason of a setup forfeit on the ending move, which would make it final at once', async () => {
+      for (const mode of ['casual', 'ranked']) {
+        const g = await match('started', { at: { started: ago(L.turnMs + SKEW) } });
+        await s.put(`matches/${g.m}/meta/mode`, mode);
+        for (const t of ['claimTimeout', 'passPriority'] as const) {
+          for (const why of ['noreveal', 'noancient', 'timeout', '']) {
+            await assertFails(upd(s.as(g.b), move(g.m, 1, g.b, '', { t, claim: logClaim(g.b, why, g.b, 1) })));
+            await assertFails(upd(s.as(g.a), move(g.m, 1, g.a, '', { t, claim: logClaim(g.b, why, g.a, 1) })));
+          }
+        }
+        await assertSucceeds(upd(s.as(g.b), move(g.m, 1, g.b, '', { t: 'claimTimeout', claim: logClaim(g.b, 'afk', g.b, 1) })));
+      }
+    });
+
     it('denied: a second claim, a claim after a void or a dispute, a claim together with a void, an outsider, unauthenticated', async () => {
       const g1 = await match('started');
       await assertSucceeds(upd(s.as(g1.a), move(g1.m, 1, g1.a, '', { claim: logClaim(g1.a, 'game', g1.a, 1) })));
@@ -156,6 +171,19 @@ describe.skipIf(!DB_EMU)('matches/{mid}/result', () => {
       const g2 = await handshake(L.revealMs + SKEW, ['a']);
       await s.put(`matches/${g2.m}/setup/c/${g2.b}/at`, ago(L.revealMs - SKEW)); // b committed later
       await assertFails(s.as(g2.a).ref(claimPath(g2.m)).set(noreveal(g2.a, g2.a)));
+    });
+
+    it('the same for either seat, whoever committed later', async () => {
+      for (const me of ['a', 'b'] as const) {
+        for (const later of ['a', 'b'] as const) {
+          const g = await handshake(L.revealMs + 2 * SKEW, [me]);
+          const set = () => s.as(g[me]).ref(claimPath(g.m)).set(noreveal(g[me], g[me]));
+          await s.put(`matches/${g.m}/setup/c/${g[later]}/at`, ago(L.revealMs - SKEW));
+          await assertFails(set());
+          await s.put(`matches/${g.m}/setup/c/${g[later]}/at`, ago(L.revealMs + SKEW));
+          await assertSucceeds(set());
+        }
+      }
     });
 
     it("denied: I didn't reveal, the opponent did reveal, the opponent didn't commit, I name the opponent, seq/h present", async () => {
@@ -247,81 +275,15 @@ describe.skipIf(!DB_EMU)('matches/{mid}/result', () => {
     });
   });
 
-  describe('dispute/{uid}: allowed until the claim is FINAL', () => {
+  // When a claim is final, and so can't be disputed any more, is in final-v2.test.ts.
+  describe('dispute/{uid}', () => {
     const dispute = (why = 'digest', seq = 1) => ({ seq, why, at: TS });
-    /** A claim by a (game, w a) made `claimAgo` ms ago, with b's match presence. */
-    async function claimedBy(claimAgo: number, bPresence?: [boolean, number], extra: Record<string, unknown> = {}) {
-      const g = await match('started', { presence: bPresence ? { b: bPresence } : undefined });
-      await s.patch({
-        [`matches/${g.m}/head`]: { seq: 1, by: g.a, at: ago(claimAgo), toAct: '', h: dig('s1') },
-        [`matches/${g.m}/result/claim`]: { w: g.a, why: 'game', by: g.a, at: ago(claimAgo), seq: 1, h: dig('s1'), ...extra },
-      });
-      return g;
-    }
-
     it('allowed: mid-game with no claim, every dispute reason', async () => {
       for (const why of ['parse', 'illegal', 'digest', 'toAct', 'claim', 'reveal', 'start']) {
         const { b, m } = await match('started');
         await assertSucceeds(s.as(b).ref(disputePath(m, b)).set(dispute(why, 0)));
       }
     });
-
-    it('allowed: a fresh claim (no ok; the opponent online, offline only briefly, or never present)', async () => {
-      const g1 = await claimedBy(0, [true, ago(10 * L.confirmMs)]);
-      await assertSucceeds(s.as(g1.b).ref(disputePath(g1.m, g1.b)).set(dispute('claim')));
-      const g2 = await claimedBy(0, [false, ago(L.abandonMs - SKEW)]);
-      await assertSucceeds(s.as(g2.b).ref(disputePath(g2.m, g2.b)).set(dispute('claim')));
-      const g3 = await claimedBy(10 * L.confirmMs); // no presence row: never final without ok
-      await assertSucceeds(s.as(g3.b).ref(disputePath(g3.m, g3.b)).set(dispute('claim')));
-    });
-
-    it('allowed: an old claim while the opponent came back online recently (not online for the whole window)', async () => {
-      const g = await claimedBy(L.confirmMs + SKEW, [true, ago(L.confirmMs - SKEW)]);
-      await assertSucceeds(s.as(g.b).ref(disputePath(g.m, g.b)).set(dispute('claim')));
-    });
-
-    it('allowed: after the other player already disputed (a dispute ends finality)', async () => {
-      const g = await claimedBy(L.confirmMs + SKEW, [true, ago(10 * L.confirmMs)]);
-      await s.put(disputePath(g.m, g.b), { seq: 1, why: 'claim', at: Date.now() });
-      await assertSucceeds(s.as(g.a).ref(disputePath(g.m, g.a)).set(dispute('claim')));
-    });
-
-    it('denied (FINAL 1): a forfeit claim, abandon or noreveal, is final at once', async () => {
-      for (const why of ['abandon', 'noreveal']) {
-        const g = await claimedBy(0, [true, Date.now()], { why });
-        await assertFails(s.as(g.b).ref(disputePath(g.m, g.b)).set(dispute('claim')));
-      }
-    });
-
-    it("denied (FINAL 2): the opponent's ok exists", async () => {
-      const g = await claimedBy(0, [true, Date.now()]);
-      await s.put(okPath(g.m, g.b), Date.now());
-      await assertFails(s.as(g.b).ref(disputePath(g.m, g.b)).set(dispute('claim')));
-      await assertFails(s.as(g.a).ref(disputePath(g.m, g.a)).set(dispute('claim')));
-    });
-
-    it('denied (FINAL 3): the opponent has been offline for abandonMs', async () => {
-      const g = await claimedBy(0, gone());
-      await assertFails(s.as(g.b).ref(disputePath(g.m, g.b)).set(dispute('claim')));
-    });
-
-    it('denied (FINAL 4): the opponent has been online for confirmMs since the claim', async () => {
-      const g = await claimedBy(L.confirmMs + SKEW, [true, ago(L.confirmMs + 2 * SKEW)]);
-      await assertFails(s.as(g.b).ref(disputePath(g.m, g.b)).set(dispute('claim')));
-    });
-
-    it('server time (FINAL 4): allowed right after the claim, denied confirmMs later while online', async () => {
-      const online: [boolean, number] = [true, ago(10 * L.confirmMs)];
-      const g1 = await match('started', { presence: { b: online } });
-      const g2 = await match('started', { presence: { b: online } });
-      for (const g of [g1, g2]) {
-        await assertSucceeds(upd(s.as(g.a), move(g.m, 1, g.a, '', { claim: logClaim(g.a, 'game', g.a, 1) })));
-      }
-      await assertSucceeds(s.as(g1.b).ref(disputePath(g1.m, g1.b)).set(dispute('claim')));
-      const at = (await s.get(`${claimPath(g2.m)}/at`)) as number;
-      await waitPast(at, L.confirmMs);
-      await assertFails(s.as(g2.b).ref(disputePath(g2.m, g2.b)).set(dispute('claim')));
-    }, 15_000);
 
     it('denied: after a void, or with a void in the same update', async () => {
       const g = await match('started', { at: { meta: ago(L.staleMatchMs + SKEW) } });
@@ -361,9 +323,11 @@ describe.skipIf(!DB_EMU)('matches/{mid}/result', () => {
     const voidOf = (why: string, by: string, extra: Record<string, unknown> = {}) => ({ why, by, at: TS, ...extra });
 
     it('noshow: allowed with my commit (before or in the same update) once noShowMs passed and the opponent never committed', async () => {
-      const g1 = await match('meta', { at: { meta: ago(L.noShowMs + SKEW) } });
-      await s.put(`matches/${g1.m}/setup/c/${g1.a}`, { h: hex64('c'), at: ago(SKEW) });
-      await assertSucceeds(s.as(g1.a).ref(voidPath(g1.m)).set(voidOf('noshow', g1.a)));
+      for (const me of ['a', 'b'] as const) {
+        const g1 = await match('meta', { at: { meta: ago(L.noShowMs + SKEW) } });
+        await s.put(`matches/${g1.m}/setup/c/${g1[me]}`, { h: hex64('c'), at: ago(SKEW) });
+        await assertSucceeds(s.as(g1[me]).ref(voidPath(g1.m)).set(voidOf('noshow', g1[me])));
+      }
       const g2 = await match('meta', { at: { meta: ago(L.noShowMs + SKEW) } });
       await assertSucceeds(
         upd(s.as(g2.b), {
@@ -428,6 +392,35 @@ describe.skipIf(!DB_EMU)('matches/{mid}/result', () => {
       await assertFails(s.as(g2.a).ref(voidPath(g2.m)).set(voidOf('maxseq', g2.a)));
       const g3 = await match('picked');
       await assertFails(s.as(g3.a).ref(voidPath(g3.m)).set(voidOf('maxseq', g3.a)));
+    });
+
+    it('denied: any reason but the one that holds, since only some of them can be ruled in a ranked match', async () => {
+      const young = (ms: number) => ({ meta: ago(ms + 3 * SKEW), committed: ago(ms + 2 * SKEW), revealed: ago(ms + SKEW) });
+      const states: Array<[why: string, make: () => Promise<{ a: string; m: string }>]> = [
+        ['noshow', async () => {
+          const g = await match('meta', { at: { meta: ago(L.noShowMs + SKEW) } });
+          await s.put(`matches/${g.m}/setup/c/${g.a}`, { h: hex64('c'), at: ago(SKEW) });
+          return g;
+        }],
+        ['noancient', async () => {
+          const g = await match('revealed', { at: young(L.ancientMs) });
+          await s.put(`matches/${g.m}/setup/anc/${g.a}`, { d: 'misty_isle', at: ago(SKEW) });
+          return g;
+        }],
+        ['stale', () => match('started', { at: { meta: ago(L.staleMatchMs + SKEW) } })],
+        ['maxseq', async () => {
+          const g = await match('started');
+          await s.put(`matches/${g.m}/head/seq`, L.maxSeq);
+          return g;
+        }],
+      ];
+      for (const [why, make] of states) {
+        const { a, m } = await make();
+        for (const other of ['noshow', 'noancient', 'stale', 'maxseq', 'noreveal', ''].filter((x) => x !== why)) {
+          await assertFails(s.as(a).ref(voidPath(m)).set(voidOf(other, a)));
+        }
+        await assertSucceeds(s.as(a).ref(voidPath(m)).set(voidOf(why, a)));
+      }
     });
 
     it('denied: after a claim or a dispute, a second void, by/at/why mismatches, extra fields, outsiders', async () => {

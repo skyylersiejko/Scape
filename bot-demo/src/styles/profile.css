@@ -1,0 +1,148 @@
+/* SP in the lobby (ui/SpPill.ts) and the profile (screens/ProfileScreen.ts). Every class starts with
+   .sp- or .pf-, so no other screen changes. What can be pressed is at least 44px high, text at
+   least 11px. */
+
+/* ── SP in the lobby: the pill, the bonus, the way to the profile ───────────────── */
+
+.sp-panel { flex: none; }
+.sp-panel[hidden] { display: none; }
+.sp-panel .sp-content { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 20px; padding: 8px 14px; overflow: visible; }
+.sp-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; min-width: 0; }
+.sp-pill {
+  padding: 6px 12px;
+  border: 2px solid var(--gold);
+  background: #ffd70014;
+  color: var(--gold);
+  font-family: 'Press Start 2P', monospace;
+  font-size: 12px;
+  line-height: 1.4;
+  text-shadow: var(--pixel-shadow);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.sp-bonus { font-size: 13px; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
+.sp-pill[hidden], .sp-bonus[hidden], .sp-note[hidden] { display: none; }
+.sp-go { display: flex; flex-direction: column; align-items: flex-end; }
+.sp-profile-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; color: var(--purple-bright); font-size: 13px; }
+.sp-profile-link:hover, .sp-profile-link:focus-visible { color: var(--text); }
+.sp-profile-link:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.sp-note { font-size: 12px; line-height: 1.4; color: var(--text-dim); }
+
+@media (max-width: 480px) {
+  .sp-panel .sp-content { padding: 8px 10px; }
+  .sp-go { align-items: flex-start; }
+}
+
+/* ── The profile: one card that scrolls, because the app around it never does ──── */
+
+.pf-screen {
+  display: flex;
+  height: 100%;
+  max-height: 100dvh;
+  overflow-y: auto;
+  padding:
+    calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right))
+    calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
+  background:
+    radial-gradient(ellipse at 50% 0%, #2d1b6933 0%, transparent 70%),
+    radial-gradient(ellipse at 50% 100%, #006b1c22 0%, transparent 70%),
+    var(--bg);
+}
+.pf-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: min(680px, 100%);
+  margin: 0 auto auto; /* at the top: a long list of games starts where the eye does */
+  padding: 20px;
+  background: var(--bg2);
+  border: 2px solid var(--purple-light);
+  box-shadow: 6px 6px 0 var(--purple-dark), var(--glow-purple);
+}
+.pf-screen button { min-height: 44px; font-size: 13px; }
+.pf-screen :is(button, a):focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.pf-back { align-self: flex-start; }
+
+/* ── Who: colour, name, member since, online or last seen; then what can be done ── */
+
+.pf-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.pf-swatch { flex: none; width: 48px; height: 48px; background: var(--purple-dark); border: 2px solid var(--border-bright); box-shadow: 3px 3px 0 #000; }
+.pf-swatch.has-color { background: var(--pf-color); }
+.pf-who { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.pf-label { font-size: 11px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 1px; }
+.pf-name { font-size: 18px; line-height: 1.4; overflow-wrap: anywhere; }
+.pf-name.is-unnamed { color: var(--text-dim); }
+.pf-since, .pf-seen { font-size: 13px; line-height: 1.4; color: var(--text-dim); }
+.pf-seen.is-online { color: var(--green); }
+.pf-since[hidden], .pf-seen[hidden] { display: none; }
+.pf-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.pf-actions:empty { display: none; }
+/* "Report name": as small as the friends' button beside it (friends.css). */
+.pf-report-name { min-height: 36px; padding: 4px 10px; font-size: 11px; letter-spacing: 0; box-shadow: none; }
+.pf-report-name:hover { transform: none; }
+.pf-report-name[hidden] { display: none; }
+@media (pointer: coarse) {
+  .pf-report-name { min-height: 44px; min-width: 44px; }
+}
+
+/* ── What there is to say instead: loading, no connection, nobody, a guest ──────── */
+
+.pf-state { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.pf-state:has(> [hidden]:first-child + [hidden]) { display: none; }
+.pf-status { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.pf-status[hidden], .pf-retry[hidden] { display: none; }
+.pf-nudge { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 14px; background: var(--bg3); border: 1px solid var(--border-bright); }
+.pf-nudge[hidden] { display: none; }
+.pf-nudge-text { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+
+/* ── The parts: ranked, SP, the games ───────────────────────────────────────────── */
+
+.pf-part { display: flex; flex-direction: column; gap: 10px; padding-top: 14px; border-top: 1px solid var(--border); }
+.pf-part[hidden] { display: none; }
+.pf-part-title { font-size: 13px; line-height: 1.6; color: var(--purple-bright); text-transform: uppercase; letter-spacing: 1px; }
+.pf-scope, .pf-dim { font-size: 12px; line-height: 1.5; color: var(--text-dim); }
+.pf-empty { font-size: 14px; line-height: 1.5; }
+
+.pf-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.pf-stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 8px 10px; background: var(--bg3); border: 1px solid var(--border); }
+.pf-stat dt { font-size: 11px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 1px; }
+.pf-stat dd { font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.pf-stat.is-rating dd { font-family: 'Press Start 2P', monospace; font-size: 16px; color: var(--gold); text-shadow: var(--pixel-shadow); }
+.pf-stat.is-title dd { font-size: 13px; color: var(--purple-bright); text-transform: uppercase; letter-spacing: 1px; }
+
+.pf-sp-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.pf-sp-bonus { font-size: 13px; line-height: 1.5; }
+
+.pf-games { width: 100%; border-collapse: collapse; font-size: 14px; }
+.pf-games th { padding: 6px 8px; border-bottom: 2px solid var(--border); color: var(--text-dim); font-size: 11px; font-weight: normal; letter-spacing: 1px; text-align: left; text-transform: uppercase; }
+.pf-games td { padding: 0 8px; border-bottom: 1px solid var(--bg3); vertical-align: middle; }
+.pf-games .pf-num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pf-result { width: 3.5em; }
+.pf-game.is-won .pf-result { color: var(--green); }
+.pf-game.is-lost .pf-result { color: var(--red); }
+.pf-game-cell { width: 100%; max-width: 0; } /* takes what the other columns leave, and no more */
+.pf-opponent {
+  display: block;
+  padding: 12px 0; /* with the line, 44 px: a target a finger can hit */
+  line-height: 20px;
+  overflow: hidden;
+  color: var(--text);
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pf-opponent:hover, .pf-opponent:focus-visible { color: var(--green); text-decoration: underline; }
+.pf-why { display: block; margin-top: -10px; padding-bottom: 8px; color: var(--text-dim); font-size: 12px; line-height: 1.4; pointer-events: none; overflow-wrap: anywhere; }
+.pf-change, .pf-after { display: block; }
+.pf-change.is-up { color: var(--green); }
+.pf-change.is-down { color: var(--red); }
+.pf-after { color: var(--text-dim); font-size: 12px; }
+.pf-when { color: var(--text-dim); font-size: 12px; }
+
+@media (max-width: 480px) {
+  .pf-screen { padding-left: calc(8px + env(safe-area-inset-left)); padding-right: calc(8px + env(safe-area-inset-right)); }
+  .pf-card { padding: 14px 10px; }
+  .pf-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pf-games { font-size: 13px; }
+  .pf-games th, .pf-games td { padding-left: 4px; padding-right: 4px; }
+}

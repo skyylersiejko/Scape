@@ -2,7 +2,7 @@
 // client storage of §9 (secret, debug logs and their retention).
 import { describe, expect, it } from 'vitest';
 import {
-  DEBUG_LOGS_KEPT, DEBUG_STORAGE_PREFIX, SECRET_STORAGE_PREFIX, TEST_LIMITS,
+  DEBUG_LOGS_KEPT, DEBUG_STORAGE_PREFIX, PROTOCOL_VERSION, SECRET_STORAGE_PREFIX, TEST_LIMITS,
   type MatchPresenceValue, type MatchResult, type ResultClaim,
 } from '../../../src/net/contract';
 import {
@@ -26,55 +26,40 @@ function fakeClock(start: number) {
 }
 
 describe('finality with a fake clock', () => {
-  it('a claim with the opponent online turns final confirmMs after both the claim and their last presence write', () => {
+  it('a claim nobody answers turns final disputeWindowMs after it was written', () => {
     const clock = fakeClock(T + 10);
     const result: MatchResult = { claim: claim() };
-    const presence = { [B]: on(T - 5_000) };
-    expect(outcomeAt(META, result, presence, clock.now(), L)).toMatchObject({ kind: 'claimed', w: A });
-    const at = nextFinalityAt(META, result, presence, clock.now(), L);
-    expect(at).toBe(T + L.confirmMs);
+    expect(outcomeAt(META, result, null, clock.now(), L)).toMatchObject({ kind: 'claimed', w: A });
+    const at = nextFinalityAt(META, result, null, clock.now(), L);
+    expect(at).toBe(T + L.disputeWindowMs);
     clock.set(at! - 1);
-    expect(outcomeAt(META, result, presence, clock.now(), L).kind).toBe('claimed');
-    clock.set(at!);
-    expect(outcomeAt(META, result, presence, clock.now(), L)).toEqual({ kind: 'final', w: A, why: 'game' });
-    expect(nextFinalityAt(META, result, presence, clock.now(), L)).toBeNull();
-  });
-
-  it('rewriting on: true restarts the confirm window', () => {
-    const result: MatchResult = { claim: claim() };
-    const presence = { [B]: on(T + 1_500) };
-    expect(nextFinalityAt(META, result, presence, T + 1_600, L)).toBe(T + 1_500 + L.confirmMs);
-    expect(outcomeAt(META, result, presence, T + L.confirmMs, L).kind).toBe('claimed');
-    expect(outcomeAt(META, result, presence, T + 1_500 + L.confirmMs, L).kind).toBe('final');
-  });
-
-  it('an absent opponent makes it final abandonMs after they went off', () => {
-    const clock = fakeClock(T);
-    const result: MatchResult = { claim: claim() };
-    const presence = { [B]: off(T - 1_000) };
-    const at = nextFinalityAt(META, result, presence, clock.now(), L);
-    expect(at).toBe(T - 1_000 + L.abandonMs);
-    clock.set(at! - 1);
-    expect(outcomeAt(META, result, presence, clock.now(), L).kind).toBe('claimed');
+    expect(outcomeAt(META, result, null, clock.now(), L).kind).toBe('claimed');
     clock.advance(1);
-    expect(outcomeAt(META, result, presence, clock.now(), L).kind).toBe('final');
+    expect(outcomeAt(META, result, null, clock.now(), L)).toEqual({ kind: 'final', w: A, why: 'game' });
+    expect(nextFinalityAt(META, result, null, clock.now(), L)).toBeNull();
   });
 
-  it('only the claimer\'s opponent\'s presence counts, and a missing row never finalises by time', () => {
+  it('presence moves neither the moment nor the outcome: rewriting it cannot hold a result open', () => {
     const result: MatchResult = { claim: claim() };
-    expect(nextFinalityAt(META, result, { [A]: on(T - 99_999) }, T, L)).toBeNull();
-    expect(outcomeAt(META, result, { [A]: on(T - 99_999) }, T + 99_999, L).kind).toBe('claimed');
-    expect(nextFinalityAt(META, result, null, T, L)).toBeNull();
+    const rows: Array<Record<string, MatchPresenceValue> | null> = [
+      null, {}, { [B]: on(T - 5_000) }, { [B]: on(T + 1_500) }, { [B]: off(T - 99_999) }, { [B]: off(T) }, { [A]: on(T) },
+    ];
+    for (const presence of rows) {
+      const label = JSON.stringify(presence);
+      expect(nextFinalityAt(META, result, presence, T + 1_600, L), label).toBe(T + L.disputeWindowMs);
+      expect(outcomeAt(META, result, presence, T + L.disputeWindowMs - 1, L).kind, label).toBe('claimed');
+      expect(outcomeAt(META, result, presence, T + L.disputeWindowMs, L).kind, label).toBe('final');
+    }
   });
 
-  it('the opponent\'s ok makes it final at once; forfeits are final when written', () => {
+  it('the opponent\'s ok makes it final at once; forfeits and a concede are final when written', () => {
     expect(outcomeAt(META, { claim: claim(), ok: { [B]: T + 1 } }, null, T + 1, L)).toEqual({ kind: 'final', w: A, why: 'game' });
     // ok from the claimer itself means nothing
     expect(outcomeAt(META, { claim: claim(), ok: { [A]: T + 1 } }, null, T + 1, L).kind).toBe('claimed');
-    for (const why of ['abandon', 'noreveal'] as const) {
-      expect(isForfeit(why)).toBe(true);
-      expect(outcomeAt(META, { claim: claim({ why, seq: undefined, h: undefined }) }, null, T, L).kind).toBe('final');
-      expect(nextFinalityAt(META, { claim: claim({ why }) }, null, T, L)).toBeNull();
+    for (const why of ['abandon', 'noreveal', 'noancient', 'concede'] as const) {
+      expect(isForfeit(why), why).toBe(why !== 'concede');
+      expect(outcomeAt(META, { claim: claim({ why, seq: undefined, h: undefined }) }, null, T, L).kind, why).toBe('final');
+      expect(nextFinalityAt(META, { claim: claim({ why }) }, null, T, L), why).toBeNull();
     }
     expect(isForfeit('game')).toBe(false);
   });
@@ -158,12 +143,12 @@ describe('client storage (§9)', () => {
 
   it('buildDebugLog carries the §9 fields', () => {
     const log = buildDebugLog({
-      mid: MID, me: A, savedAt: 5, why: 'digest', seq: 3, meta: { ...META, mode: 'casual', v: 1 }, setup: {}, head: null,
+      mid: MID, me: A, savedAt: 5, why: 'digest', seq: 3, meta: { ...META, mode: 'casual', v: PROTOCOL_VERSION }, setup: {}, head: null,
       actions: {}, presence: null, result: null, digests: ['x'], userAgent: 'test',
     });
     expect(Object.keys(log).sort()).toEqual(
       ['actions', 'digests', 'head', 'me', 'meta', 'mid', 'presence', 'result', 'savedAt', 'seq', 'setup', 'userAgent', 'v', 'why'].sort(),
     );
-    expect(log.v).toBe(1);
+    expect(log.v).toBe(PROTOCOL_VERSION);
   });
 });

@@ -16,6 +16,7 @@ import '../styles/lobby.css';
 import type { Navigate, Route } from '../main';
 import type { Matchmaker, MatchmakingState } from '../net/matchmaking';
 import { el } from '../ui/dom';
+import { stakesOf } from './lobby/RankedPanel';
 
 /** Seconds the banner counts down before it opens the match. */
 export const BANNER_COUNTDOWN_S = 10;
@@ -38,12 +39,14 @@ export interface MatchFoundBanner {
 export function mountMatchFoundBanner(mm: Matchmaker, deps: MatchFoundBannerDeps): MatchFoundBanner {
   const nameEl = el('span', { class: 'match-found-name', attrs: { id: 'match-found-name' } });
   const secondsEl = el('span', { class: 'match-found-seconds', attrs: { id: 'match-found-seconds', role: 'timer' } });
+  const stakesEl = el('span', { class: 'match-found-stakes', attrs: { id: 'match-found-stakes', hidden: true } });
   const element = el('div', {
     class: 'match-found-banner',
     attrs: { id: 'match-found-banner', role: 'status', 'aria-live': 'polite', hidden: true },
   },
     el('span', { class: 'match-found-text', attrs: { id: 'match-found-text' } },
       'Opponent found: ', nameEl, ' — joining in ', secondsEl, ' s'),
+    stakesEl,
     el('button', {
       class: 'btn-green match-found-join',
       attrs: { id: 'btn-match-found-join', type: 'button' },
@@ -78,6 +81,8 @@ export function mountMatchFoundBanner(mm: Matchmaker, deps: MatchFoundBannerDeps
     const left = Math.max(0, Math.ceil((countdown.deadline - Date.now()) / 1000));
     nameEl.textContent = state.opponent.name ?? 'another player';
     secondsEl.textContent = String(left);
+    stakesEl.textContent = state.ranked ? stakesOf(state.ranked) : '';
+    stakesEl.hidden = state.ranked === undefined;
     element.hidden = false;
     if (left === 0) join();
   }

@@ -51,6 +51,8 @@ interface Case {
   readonly parts: string;
   /** Must be on screen without scrolling. */
   readonly primary: string;
+  /** The lobby's list of who is online, and whether it shows only the first ones. */
+  readonly players?: { readonly capped: boolean };
   readonly check: (page: Page) => Promise<void>;
 }
 
@@ -77,8 +79,6 @@ async function harnessView(page: Page): Promise<HarnessView> {
 
 /** The online list as the harness feeds it: everyone, you first, the hostile name as text. */
 async function checkPlayers(page: Page, capped: boolean): Promise<void> {
-  expect(await text(page, '#lobby-you')).toBe('You are Guest-1314');
-  expect(await text(page, '#lobby-connection')).toBe('Connected');
   expect(await text(page, '#lobby-online-count')).toBe(capped ? '8+ online' : '8 online');
   const names = await page.locator('.lobby-player-name-text').allTextContents();
   expect(names).toHaveLength(8);
@@ -86,6 +86,7 @@ async function checkPlayers(page: Page, capped: boolean): Promise<void> {
   expect(names).toContain(HOSTILE);
   expect(await page.locator('#lobby-players img').count()).toBe(0);
   expect(await page.locator('#lobby-capped-note').isVisible()).toBe(capped);
+  if (capped) expect(await text(page, '#lobby-capped-note')).toBe('Showing the first 8 players online.');
 }
 
 const CASES: Case[] = [
@@ -94,9 +95,8 @@ const CASES: Case[] = [
     query: '&capped=1',
     parts: LOBBY_PARTS,
     primary: '#btn-lobby-play',
+    players: { capped: true },
     async check(page) {
-      await checkPlayers(page, true);
-      expect(await text(page, '#lobby-capped-note')).toBe('Showing the first 8 players online.');
       expect(await page.locator('#btn-lobby-willow').isVisible()).toBe(true);
     },
   },
@@ -104,8 +104,8 @@ const CASES: Case[] = [
     state: 'searching',
     parts: LOBBY_PARTS,
     primary: '#btn-lobby-willow-wait',
+    players: { capped: false },
     async check(page) {
-      await checkPlayers(page, false);
       expect(await text(page, '#lobby-search-elapsed')).toBe('0:42');
       expect(await page.locator('#btn-lobby-cancel').isVisible()).toBe(true);
       expect(await page.locator('#btn-lobby-willow').count()).toBe(0);
@@ -115,8 +115,8 @@ const CASES: Case[] = [
     state: 'paired',
     parts: LOBBY_PARTS,
     primary: '#lobby-opponent',
+    players: { capped: false },
     async check(page) {
-      await checkPlayers(page, false);
       expect(await text(page, '#lobby-opponent')).toBe('Opponent found: Guest-2042');
       const nameLines = await page.locator('.lobby-opponent-name').evaluate((name) =>
         Math.round(name.getBoundingClientRect().height / parseFloat(getComputedStyle(name).lineHeight)));
@@ -127,8 +127,8 @@ const CASES: Case[] = [
     state: 'error',
     parts: LOBBY_PARTS,
     primary: '#btn-lobby-retry',
+    players: { capped: false },
     async check(page) {
-      await checkPlayers(page, false);
       expect(await text(page, '#lobby-error')).toContain("Couldn't reach the matchmaking queue");
       expect(await page.locator('#btn-lobby-willow').isVisible()).toBe(true);
     },
@@ -229,14 +229,28 @@ describe('online lobby harness', () => {
         const name = `${c.state === 'banner' ? 'banner-willow' : `lobby-${c.state}`}-${size}`;
         try {
           await c.check(page);
+          if (c.players) {
+            expect(await text(page, '#lobby-you')).toBe('You are Guest-1314');
+            expect(await text(page, '#lobby-connection')).toBe('Connected');
+            if (size === 'desktop') await checkPlayers(page, c.players.capped);
+          }
           expect(await sidewaysOverflow(page, c.parts)).toEqual([]);
           expect(await onScreen(page, c.primary), `${c.primary} on screen without scrolling`).toBe(true);
           const path = join(SHOTS_DIR, `${name}.png`);
           await page.screenshot({ path, animations: 'disabled' });
           shots.push(path);
-          if (c.parts === LOBBY_PARTS) {
+          if (c.players) {
             expect(await overflowingHeaders(page)).toEqual([]);
-            // On a phone the players panel sits below Play Online: its end must be reachable.
+            if (size === 'mobile') {
+              // On a phone the list has a tab of its own, and is read only while that one is open.
+              expect(await text(page, '#lobby-online-count')).toBe('…');
+              expect(await page.locator('.lobby-player-row').count()).toBe(0);
+              await clickVisible(page.locator('#lobby-tab-players'));
+              await checkPlayers(page, c.players.capped);
+              expect(await sidewaysOverflow(page, c.parts)).toEqual([]);
+              expect(await overflowingHeaders(page)).toEqual([]);
+            }
+            // The end of the list must be reachable.
             await page.locator('#lobby-screen .lobby-flex-body').evaluate((body) => { body.scrollTop = body.scrollHeight; });
             expect(await onScreen(page, '#lobby-players .lobby-player-row:last-child')).toBe(true);
           }

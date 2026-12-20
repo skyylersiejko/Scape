@@ -1,58 +1,70 @@
-// Everything the Phase 0 rules hard-code, taken from the contract
-// (bot-demo/src/net/contract.ts, prose in docs/multiplayer/CONTRACT.md).
-// contract.ts has no runtime imports, so plain Node 24 loads it through type
-// stripping; nothing is copied by hand, and a contract change shows up as a
-// stale database.rules.json (`npm run rules:check`).
+// Everything the rules hard-code, taken from the two contracts:
+// src/net/contract.ts (docs/multiplayer/CONTRACT.md) and
+// src/net/social-contract.ts (docs/multiplayer/SOCIAL.md). Neither has runtime
+// imports, so plain Node 24 loads them through type stripping. Nothing is copied
+// by hand, and a contract change shows up as a stale database.rules.json
+// (`npm run rules:check`).
+//
+// Modules get all of it as `p`. What only a macro needs is imported by expr.mjs.
+// Values the owner can change without a release are in /config, never here: CFG().
 import * as C from '../../../src/net/contract.ts';
+import * as S from '../../../src/net/social-contract.ts';
 
-/** Query caps of the two list reads (CONTRACT.md §4.1 and §4.2). */
-export const LOBBY_QUERY_MAX = 200;
-export const QUEUE_QUERY_MAX = 100;
-
-/** The claim reasons the result rules know how to check. */
+/** The claim reasons decided by the action log; the others are decided by the setup. */
 const LOG_WHYS = ['game', 'concede', 'afk', 'abandon'];
-const SETUP_WHYS = ['noreveal'];
-
-function sameSet(a, b) {
-  return a.length === b.length && [...a].sort().join() === [...b].sort().join();
-}
+const SETUP_WHYS = ['noreveal', 'noancient'];
 
 /**
- * The parameters of one rules build. `limits` defaults to the production
- * LIMITS; tests pass TEST_LIMITS (or their own) so deadlines are seconds long.
+ * Word lists with rules for single words: [name, the contract's list, the words
+ * that have their rule, where]. A list that is only used whole (RATE_KINDS,
+ * EMOTES, REPORT_WHYS, …) needs no line here: a new word changes the file.
  */
-export function rulesParams(limits = C.LIMITS) {
-  for (const k of [
-    'turnMs',
-    'abandonMs',
-    'noShowMs',
-    'revealMs',
-    'ancientMs',
-    'confirmMs',
-    'queueStaleMs',
-    'queueMaxAgeMs',
-    'staleMatchMs',
-    'maxSeq',
-    'actionMaxLen',
-  ]) {
+const RULED_WORDS = [
+  ['CLAIM_WHYS', C.CLAIM_WHYS, [...LOG_WHYS, ...SETUP_WHYS], 'lib/matches.mjs'],
+  ['FORFEIT_WHYS', C.FORFEIT_WHYS, ['abandon', ...SETUP_WHYS], 'lib/matches.mjs'],
+  ['VOID_WHYS', C.VOID_WHYS, ['noshow', 'noancient', 'stale', 'maxseq'], 'lib/matches.mjs'],
+  ['MATCH_MODES', C.MATCH_MODES, ['casual', 'ranked'], 'lib/matches.mjs'],
+  ['HISTORY_WHYS', C.HISTORY_WHYS, [...LOG_WHYS, ...SETUP_WHYS, 'ruled'], 'lib/ranked.mjs'],
+  ['CONFIG_FLAGS', C.CONFIG_FLAGS, ['ranked', 'chat', 'dm', 'chatRead'], 'lib/config.mjs'],
+  ['CHAT_READ_MODES', C.CHAT_READ_MODES, ['all', 'accounts', 'none'], 'lib/chat.mjs'],
+  ['REPORT_KINDS', S.REPORT_KINDS, ['lobby', 'dm', 'mchat', 'name', 'player'], 'lib/mod.mjs'],
+  ['MOD_ACTS', S.MOD_ACTS, ['mute', 'unmute', 'del', 'ruling', 'review', 'dz', 'rban', 'flag'], 'lib/mod.mjs'],
+];
+
+/** A word the contract adds or drops needs its rule first, so the build fails instead of guessing. */
+export function checkWords(lists = RULED_WORDS) {
+  for (const [name, now, ruled, where] of lists) {
+    const changed = [...now.filter((w) => !ruled.includes(w)), ...ruled.filter((w) => !now.includes(w))];
+    if (changed.length) {
+      throw new Error(`rules: ${name} changed in the contract (${changed.join(', ')}): update ${where}, then RULED_WORDS in lib/params.mjs`);
+    }
+  }
+}
+
+function checkNumbers(limits, rings) {
+  for (const k of Object.keys(C.LIMITS)) {
     const v = limits[k];
     if (!Number.isSafeInteger(v) || v <= 0) throw new Error(`rules: limits.${k} must be a positive integer, got ${v}`);
   }
   if (limits.maxSeq > C.ACTION_KEY_MAX_SEQ) {
     throw new Error(`rules: maxSeq ${limits.maxSeq} does not fit a 6-digit action key`);
   }
+  for (const k of Object.keys(S.RINGS)) {
+    const v = rings[k];
+    if (!Number.isSafeInteger(v) || v <= 0 || !S.SLOT_RE.test(`k${v - 1}`)) {
+      throw new Error(`rules: rings.${k} must be a positive integer whose slot keys match ${S.SLOT_RE}, got ${v}`);
+    }
+  }
+}
 
-  // The result rules are written for exactly these reasons; a new reason in
-  // the contract needs a new rule branch, so fail loudly instead of guessing.
-  if (!sameSet(C.CLAIM_WHYS, [...LOG_WHYS, ...SETUP_WHYS])) {
-    throw new Error(`rules: CLAIM_WHYS changed (${C.CLAIM_WHYS.join(', ')}); update lib/matches.mjs`);
-  }
-  if (!sameSet(C.FORFEIT_WHYS, ['abandon', 'noreveal'])) {
-    throw new Error(`rules: FORFEIT_WHYS changed (${C.FORFEIT_WHYS.join(', ')}); update lib/matches.mjs`);
-  }
-  if (!sameSet(C.VOID_WHYS, ['noshow', 'noancient', 'stale', 'maxseq'])) {
-    throw new Error(`rules: VOID_WHYS changed (${C.VOID_WHYS.join(', ')}); update lib/matches.mjs`);
-  }
+/**
+ * The parameters of one rules build. Both default to production; tests pass
+ * TEST_LIMITS, so that deadlines are seconds long, and TEST_RINGS, so that a
+ * chat ring wraps after a few messages.
+ */
+export function rulesParams(limits = C.LIMITS, rings = S.RINGS) {
+  checkNumbers(limits, rings);
+  checkWords();
   for (const t of ['concede', 'claimTimeout', 'claimAbandon']) {
     if (!C.ACTION_TYPES.includes(t)) throw new Error(`rules: action type ${t} is missing from ACTION_TYPES`);
   }
@@ -60,29 +72,82 @@ export function rulesParams(limits = C.LIMITS) {
   return Object.freeze({
     version: C.PROTOCOL_VERSION,
     limits: Object.freeze({ ...limits }),
+    /** Slots per chat ring: lobby, dm, mchat. */
+    rings: Object.freeze({ ...rings }),
+    /** Formats, for re(…) and formatCheck(…). UID, MID and TEXT are macros of expr.mjs. */
     re: Object.freeze({
       uid: C.UID_RE,
       mid: C.MATCH_ID_RE,
       hex64: C.HEX64_RE,
       digest: C.DIGEST_RE,
       guestName: C.GUEST_NAME_RE,
+      username: C.USERNAME_RE,
+      usernameKey: C.USERNAME_KEY_RE,
+      color: C.PROFILE_COLOR_RE,
+      season: C.SEASON_KEY_RE,
+      eloRow: C.ELO_ROW_RE,
+      disputeKey: C.DISPUTE_RECORD_KEY_RE,
+      slot: S.SLOT_RE,
+      emote: S.EMOTE_RE,
     }),
+    /** Word lists, for enumCheck(…) and oneOf(…). */
     vocab: Object.freeze({
       ancients: [...C.ANCIENT_IDS],
       actionTypes: [...C.ACTION_TYPES],
-      modes: [...C.MATCH_MODES],
+      budgetFreeActions: [...C.BUDGET_FREE_ACTIONS],
+      matchModes: [...C.MATCH_MODES],
       presenceStatuses: [...C.PRESENCE_STATUSES],
       claimWhys: [...C.CLAIM_WHYS],
       logWhys: LOG_WHYS,
       forfeitWhys: [...C.FORFEIT_WHYS],
+      finalAtOnceWhys: [...C.FINAL_AT_ONCE_WHYS],
       voidWhys: [...C.VOID_WHYS],
       disputeWhys: [...C.DISPUTE_WHYS],
+      disputeReviews: [...C.DISPUTE_REVIEWS],
+      configFlags: [...C.CONFIG_FLAGS],
+      chatReadModes: [...C.CHAT_READ_MODES],
+      rateKinds: [...S.RATE_KINDS],
+      reportKinds: [...S.REPORT_KINDS],
+      reportWhys: [...S.REPORT_WHYS],
+      reportResults: [...S.REPORT_RESULTS],
+      modActs: [...S.MOD_ACTS],
     }),
+    /** No username key begins with this: it would look like a guest's name. */
+    guestPrefix: C.USERNAME_GUEST_PREFIX,
+    /** The fields a report of each kind, and a log entry of each act, carries beside the common ones. */
+    reportFields: S.REPORT_FIELDS,
+    modActFields: S.MOD_ACT_FIELDS,
+    /** Most rows one list read may ask for, for queryFirst(…) and queryLast(…). */
+    lobbyQueryMax: C.LOBBY_QUERY_MAX,
+    queueQueryMax: C.QUEUE_QUERY_MAX,
+    caps: Object.freeze({
+      rankedQueue: C.RANKED_QUEUE_QUERY_MAX,
+      lb: C.LB_QUERY_MAX,
+      history: C.HISTORY_QUERY_MAX,
+      disputes: C.DISPUTES_QUERY_MAX,
+      lobbyWindow: S.LOBBY_WINDOW_MAX,
+      dmWindow: S.DM_WINDOW_MAX,
+      freq: S.FREQ_QUERY_MAX,
+      reports: S.REPORTS_QUERY_MAX,
+      modlog: S.MODLOG_QUERY_MAX,
+    }),
+    /** Longest strings, for STRING(…), in UTF-16 units. */
     disputeWhyMaxLen: C.DISPUTE_WHY_MAX_LEN,
-    lobbyQueryMax: LOBBY_QUERY_MAX,
-    queueQueryMax: QUEUE_QUERY_MAX,
+    maxLen: Object.freeze({
+      text: S.TEXT_HARD_MAX,
+      note: S.NOTE_MAX_LEN,
+      rateTarget: S.RATE_TARGET_MAX_LEN,
+      rulingNote: C.RULING_NOTE_MAX_LEN,
+      disputeDetail: C.DISPUTE_DETAIL_MAX_LEN,
+      disputeUa: C.DISPUTE_UA_MAX_LEN,
+      disputeBuild: C.DISPUTE_BUILD_MAX_LEN,
+    }),
   });
 }
 
 export const PRODUCTION_LIMITS = C.LIMITS;
 export const TEST_LIMITS = C.TEST_LIMITS;
+export const PRODUCTION_RINGS = S.RINGS;
+export const TEST_RINGS = S.TEST_RINGS;
+/** Every top-level name of the database, in the order of the file. */
+export const TOP_LEVEL_NAMES = C.TOP_LEVEL_NAMES;

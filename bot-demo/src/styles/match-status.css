@@ -1,0 +1,183 @@
+/* What Scape says about the player's connection and the match that depends on it: on the match
+   screen, on the start screen, and in a cover over any online page. */
+
+/* The match screen, around the board: ui/match/ConnectionBanner.ts, OpponentStatus.ts and
+   ResultStatus.ts. One box for all of them; a colour says what kind of news it is. */
+
+.match-notices { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+
+.match-notice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  max-width: min(560px, calc(100vw - 24px));
+  padding: 8px 14px;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  background: var(--bg2);
+  border: 1px solid var(--notice);
+  box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.6);
+  --notice: var(--gold);
+}
+.match-notice[hidden] { display: none; }
+.match-notice.is-good { --notice: var(--green); }
+.match-notice.is-info { --notice: var(--border-bright); }
+
+.match-notice strong {
+  font-family: 'Press Start 2P', monospace;
+  font-size: 10px;
+  font-weight: normal;
+  line-height: 1.7;
+  color: var(--notice);
+}
+.match-notice.is-info strong { color: var(--text); }
+.match-notice .match-clock { font-variant-numeric: tabular-nums; }
+
+.match-notice button {
+  margin-top: 4px;
+  padding: 6px 14px;
+  font-size: 11px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.match-notice button[hidden] { display: none; }
+/* The game's buttons show no focus. These can be reached with Tab. */
+.match-notice button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+
+/* Where the chat button stands at the top left over the result (before and after play, on a screen
+   up to 720 px wide: chat.css), the result's column keeps out of its strip, as the info bar does
+   (style.css: 64 px), so that the result's first line starts beside the button, not under it. */
+@media (max-width: 720px) {
+  .match-chrome-result:has(.matchchat-place.is-result > .matchchat:not([hidden])) {
+    padding-left: calc(64px + env(safe-area-inset-left));
+    padding-right: calc(12px + env(safe-area-inset-right));
+  }
+}
+/* There the info bar takes two or three lines, as tall as the result or taller, and "Report <name>"
+   (ReportDialog.ts) would lie on it under the result. It stands at the foot of the screen instead,
+   over the finished match's hand, and under the match chat when that is open. Not on a low screen,
+   where the game's own result box (about 400 px high up to 480 px wide, 480 px up to 720) would
+   reach it. */
+@media (max-width: 480px) and (min-height: 540px), (max-width: 720px) and (min-height: 600px) {
+  .match-chrome-result #btn-report-opponent {
+    position: fixed;
+    z-index: -1;
+    left: 0;
+    right: 0;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    width: max-content;
+    max-width: calc(100vw - 24px);
+    margin: 0 auto;
+  }
+}
+
+/* The turn window (ui/match/TurnWindowNotice.ts): just below the countdown, which stands in the
+   second row of the bar at the top. Nothing on it is to be pressed. */
+.match-window-notice {
+  margin-top: 52px;
+  padding: 4px 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: center;
+  text-wrap: balance;
+  pointer-events: none;
+  color: var(--gold);
+  background: var(--bg2);
+  border: 1px solid var(--gold);
+}
+.match-window-notice[hidden] { display: none; }
+/* Small screens: the bar has two or three rows there, and the auto-pass switch hangs below it on
+   the right (autopass.css: 52px from the top, 25px high, 44px for a finger). Below the switch,
+   near the countdown, over the opponent's card backs. */
+@media (max-width: 900px) {
+  .match-window-notice {
+    align-self: flex-end;
+    margin-top: 73px;
+    margin-right: calc(12px + env(safe-area-inset-right));
+    max-width: min(260px, calc(100vw - 24px));
+    text-align: right;
+  }
+}
+@media (max-width: 900px) and (pointer: coarse) {
+  .match-window-notice { margin-top: 92px; }
+}
+
+/* The connection is gone: the board is covered. The cover belongs to the box, behind its words
+   and in front of everything that is not in the place `result`. */
+.match-offline.is-covering::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: rgba(10, 0, 21, 0.7);
+}
+
+/* The start screen, when a match is waiting: the note first, the screen below it. */
+.match-waiting-page { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+.match-waiting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px 18px;
+  padding: calc(12px + env(safe-area-inset-top)) 16px 12px;
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: center;
+  color: var(--text);
+  background: var(--bg2);
+  border-bottom: 2px solid var(--gold);
+}
+.match-waiting strong { color: var(--gold); font-weight: normal; }
+.match-waiting button {
+  padding: 10px 20px;
+  font-size: 13px;
+  letter-spacing: 0;
+  text-transform: none;
+  color: #000;
+  background: var(--gold);
+  border-color: var(--gold);
+  box-shadow: none;
+}
+.match-waiting button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+
+/* Over everything, the match-found banner included (net/budget.ts). */
+.online-cover {
+  position: fixed;
+  inset: 0;
+  z-index: 11000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(10, 0, 21, 0.92);
+}
+.online-cover-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  width: min(480px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 28px 24px;
+  text-align: center;
+}
+.online-cover-box h1 { font-size: 15px; line-height: 1.7; }
+.online-cover-box p { font-size: 14px; line-height: 1.6; color: var(--text); }
+.online-cover-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+.online-cover-actions button { padding: 10px 18px; font-size: 13px; letter-spacing: 0; text-transform: none; }
+.online-cover-actions button[hidden] { display: none; }
+.online-cover-actions button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+
+@media (pointer: coarse) {
+  .match-notice button,
+  .match-waiting button,
+  .online-cover-actions button { min-height: 44px; }
+  /* A label on a touch screen is 11 px at least (p1-mobile, retention §6.2). */
+  .match-notice strong { font-size: 11px; }
+}

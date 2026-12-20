@@ -106,11 +106,11 @@ describe('LobbyScreen: idle', () => {
 });
 
 describe('LobbyScreen: who is online', () => {
-  it('subscribes to the online query of this client with the default limit', () => {
+  it('subscribes to the online query of this client with the default limit (50: the list is a big part of the download)', () => {
     const { online, ctx } = setup();
     expect(online.subscriptions).toHaveLength(1);
     expect(online.subscriptions[0].client).toBe(ctx.client);
-    expect(online.subscriptions[0].options?.limit).toBe(200);
+    expect(online.subscriptions[0].options?.limit).toBe(50);
     expect(text('#lobby-players')).toBe('Loading players…');
   });
 
@@ -201,6 +201,13 @@ describe('LobbyScreen: Play Online', () => {
     expect(text('#btn-lobby-willow-wait')).toBe('Play Willow while you wait');
     expect($('#btn-lobby-willow')).toBeNull(); // Play vs Willow only when not searching
     expect(mm.calls).toEqual(['join']);
+  });
+
+  it('a ranked search says who it pairs with', () => {
+    const mm = setup({ ...searching(Date.now()), mode: 'ranked' } as MatchmakingState).mm;
+    expect(text('.lobby-matchmaking-subtitle')).toBe('You will be paired with a ranked player near your rating.');
+    mm.set(searching(Date.now()));
+    expect(text('.lobby-matchmaking-subtitle')).toBe('You will be paired with the next player who presses Play Online.');
   });
 
   it('a since in the future shows 0:00', () => {

@@ -19,6 +19,18 @@
     "../integrate/**/*.ts",
     "../seam/**/*.ts",
     "../mp/**/*.ts",
+    "../accounts/**/*.ts",
+    "../autopass/**/*.ts",
+    "../window/**/*.ts",
+    "../social/**/*.ts",
+    "../ranked-queue/**/*.ts",
+    "../ranked-result/**/*.ts",
+    "../reconnect/**/*.ts",
+    "../leaderboard/**/*.ts",
+    "../profile/**/*.ts",
+    "../mobile/**/*.ts",
+    "../disputes/**/*.ts",
+    "../p1/**/*.ts",
     "../../../src/vite-env.d.ts"
   ]
 }

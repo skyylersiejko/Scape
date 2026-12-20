@@ -45,8 +45,8 @@ import { projectFromEnv } from '../mp/harness.ts';
 
 const PROJECT = projectFromEnv('E2E_INTEGRATE_PROJECT', 'demo-scape-integrate');
 const NAMESPACE = `${PROJECT}-default-rtdb`;
-const DB_HOST = process.env.FIREBASE_DATABASE_EMULATOR_HOST ?? '127.0.0.1:9000';
-const AUTH_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? '127.0.0.1:9099';
+const DB_HOST = process.env.FIREBASE_DATABASE_EMULATOR_HOST ?? '127.0.0.1:9100';
+const AUTH_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? '127.0.0.1:9199';
 const ENABLED = process.env.VITE_FB_PROJECT_ID === PROJECT && process.env.E2E_VITE_MODE === 'emulator';
 const RULES_FILE = fileURLToPath(new URL('../../../../database.rules.json', import.meta.url));
 const OPEN_RULES = JSON.stringify({
@@ -195,12 +195,12 @@ async function clearTurnPopup(page: Page): Promise<void> {
   await page.waitForSelector('#turn-popup-overlay', { state: 'detached', timeout: 10_000 });
 }
 
-/** Settings, Concede, and yes to the confirm dialog. */
+/** Settings, Concede, and yes to the game's question. */
 async function concede(page: Page): Promise<void> {
   await clearTurnPopup(page);
   await press(page, '#btn-settings');
-  page.once('dialog', (dialog) => void dialog.accept());
   await press(page, '#btn-settings-concede');
+  await press(page, '#btn-question-confirm');
 }
 
 /** The SDK's warning for a write the rules refused: "FIREBASE WARNING: <op> at <path> failed: permission_denied". */

@@ -21,13 +21,13 @@ export const T0 = 1_764_770_000_000;
 const META = { a: A, b: B, at: T0 - 60_000 } as const;
 const SEED = '00112233445566778899aabbccddeeff';
 
-/** S0 of a fixed match (TEST_LIMITS timers): the first player's replenish step. */
+/** S0 of a fixed match (TEST_LIMITS timers): the first player's replenish step, its turn window 1 s old at T0. */
 export function startState(): { s0: GameState; first: Uid; second: Uid } {
   const s = buildStartState({
     mid: MID,
     meta: META,
     seed: SEED,
-    picks: { [A]: { d: 'misty_isle', at: T0 - 30_000 }, [B]: { d: 'nest_of_swarm', at: T0 - 29_000 } },
+    picks: { [A]: { d: 'misty_isle', at: T0 - 2_000 }, [B]: { d: 'nest_of_swarm', at: T0 - 1_000 } },
     limits: TEST_LIMITS,
   });
   if (!s.ok) throw new Error(s.reason);
@@ -41,9 +41,9 @@ export function play(state: GameState, actor: Uid, action: GameAction, now: numb
   return r.state;
 }
 
-/** The head a writer would put on `state` at seq `seq`, server time `at`. */
+/** The head a writer would put on `state` at seq `seq`, server time `at`, as if its turn window started with it. */
 export function headOf(state: GameState, seq: number, at: number, by: Uid = A): MatchHead {
-  return { seq, by, at, toAct: toActOf(state), h: stateDigest(state) };
+  return { seq, by, at, toAct: toActOf(state), h: stateDigest(state), na: 0, nb: 0, ws: at };
 }
 
 export interface Deferred<T> {
@@ -214,7 +214,10 @@ export class AutoSession extends FakeSession {
     const seq = this.seq() + 1;
     const winner = r.state.winner ?? null;
     this.landed.push({ t: action.t, seq, at: now, timeouts: r.state.timeouts?.[this.viewerUid] ?? 0, winner });
-    this.tip(r.state, seq, headOf(r.state, seq, now, this.viewerUid));
+    // As the rules keep it: the turn window goes on while the same player is to act.
+    const before = this.head();
+    const head = headOf(r.state, seq, now, this.viewerUid);
+    this.tip(r.state, seq, before?.toAct === head.toAct ? { ...head, ws: before.ws } : head);
     const why = whyOf(r.state);
     if (winner && why) this.setResult({ claim: { w: winner, why, by: this.viewerUid, at: now, seq } });
     return OK(seq, r.state);

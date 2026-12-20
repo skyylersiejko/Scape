@@ -1,0 +1,324 @@
+// @vitest-environment happy-dom
+// The result of the match as the player reads it (src/ui/match/ResultStatus.ts): who wins and
+// why, the countdown while the result can still be disputed, and for a ranked match the rating
+// and the SP from the rows the apply writes (src/net/contract.ts applyUpdate).
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  CLAIM_WHYS,
+  LIMITS,
+  VOID_WHYS,
+  historyRowPath,
+  newWalletRow,
+  utcDay,
+  walletPath,
+  type ClaimWhy,
+  type HistoryRow,
+  type MatchResult,
+  type RankedMeta,
+  type WalletRow,
+} from '../../src/net/contract';
+import * as chromeItems from '../../src/screens/match/chrome-items';
+import { claimReason, mountResultStatus, noContestReason, resultStatus } from '../../src/ui/match/ResultStatus';
+import { MID, T0 } from '../match/resilience/fixtures';
+import { ME, OPP, RANKED, StatusSession, show, visible, words } from './match-status-fakes';
+
+const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+const open: Array<() => void> = [];
+const warn = vi.spyOn(console, 'warn');
+
+/** The database as these items read it: rows by path, and every path that was asked for. */
+function database(rows: Record<string, unknown> = {}) {
+  const asked: string[] = [];
+  const client = {
+    db: {},
+    sdk: {
+      database: {
+        ref: (_db: unknown, path: string) => path,
+        get: async (path: string) => {
+          asked.push(path);
+          const value = rows[path];
+          if (value instanceof Error) throw value;
+          return { val: () => value ?? null };
+        },
+      },
+    },
+  };
+  return { rows, asked, client };
+}
+
+function mount({ meta, rows }: { meta?: RankedMeta; rows?: Record<string, unknown> } = {}) {
+  const session = new StatusSession();
+  if (meta) session.metaValue = meta;
+  const db = database(rows);
+  const shown = show(session, mountResultStatus({ session, client: db.client, viewerUid: ME } as never));
+  open.push(shown.close);
+  return { session, ...db, ...shown };
+}
+
+const claim = (w: string, why: ClaimWhy, by = w): MatchResult => ({ claim: { w, why, by, at: T0, seq: 7 } });
+const TITLE = '#match-result strong';
+const WHY = '#match-result-why';
+const RATING = '#match-result-rating';
+const SP = '#match-result-sp';
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: T0 });
+  warn.mockReset().mockImplementation(() => {});
+});
+afterEach(() => {
+  for (const close of open.splice(0)) close();
+  document.body.replaceChildren();
+  vi.useRealTimers();
+});
+
+describe('who wins', () => {
+  it('nothing while the match goes on', () => {
+    mount();
+    expect(visible('#match-result')).toBeNull();
+  });
+
+  it('a win waits for the opponent, with the time that is left, and is then confirmed', async () => {
+    const { session } = mount();
+    session.end(claim(ME, 'game'));
+    expect(words(TITLE)).toBe('You win: confirming (can be disputed for 3:00)');
+    expect(words(WHY)).toBe("You don't have to wait here.");
+    await wait(19_000);
+    expect(words(TITLE)).toBe('You win: confirming (can be disputed for 2:41)');
+    session.setResult({ ...claim(ME, 'game'), ok: { [OPP]: T0 + 19_000 } });
+    expect(words(TITLE)).toBe('You win: confirmed');
+    expect(visible(WHY)).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('a win that nobody answers is confirmed when the time is over', async () => {
+    const { session } = mount();
+    session.end(claim(ME, 'game'));
+    await wait(LIMITS.disputeWindowMs - 1_000);
+    expect(words(TITLE)).toBe('You win: confirming (can be disputed for 0:01)');
+    await wait(1_000);
+    expect(words(TITLE)).toBe('You win: confirmed');
+  });
+
+  it('the loser reads it from the other side', () => {
+    const { session } = mount();
+    session.end(claim(OPP, 'game', ME));
+    expect(words(TITLE)).toBe('Your opponent wins: confirming (can be disputed for 3:00)');
+    session.setResult({ ...claim(OPP, 'game', ME), ok: { [OPP]: T0 } });
+    expect(words(TITLE)).toBe('Your opponent wins: confirmed');
+  });
+
+  it('a concede and a forfeit are confirmed at once, and say what happened', () => {
+    const cases: Array<[ClaimWhy, string, string]> = [
+      ['concede', 'Your opponent conceded.', 'You conceded.'],
+      ['abandon', 'Your opponent was away for more than 1:30.', 'You were away for more than 1:30.'],
+      ['noancient', 'Your opponent did not choose an Ancient in time.', 'You did not choose an Ancient in time.'],
+      ['noreveal', 'Your opponent did not finish connecting.', 'This device did not finish connecting.'],
+    ];
+    for (const [why, won, lost] of cases) {
+      const winner = mount();
+      winner.session.end(claim(ME, why));
+      expect([words(TITLE), words(WHY)], why).toEqual(['You win: confirmed', won]);
+      winner.close();
+      const loser = mount();
+      loser.session.end(claim(OPP, why));
+      expect([words(TITLE), words(WHY)], why).toEqual(['Your opponent wins: confirmed', lost]);
+      loser.close();
+    }
+  });
+
+  it('a game played to its end says how it was won, unless it was by life', () => {
+    const cases: Array<[string, string | null, string | null]> = [
+      ['imagination', 'You won by Imagination.', 'Your opponent won by Imagination.'],
+      ['finalBlow', 'You won by a final blow.', 'Your opponent won by a final blow.'],
+      ['landscapes', 'You won with 10 landscapes.', 'Your opponent won with 10 landscapes.'],
+      ['life', null, null],
+      ['win', null, null],
+    ];
+    for (const [endReason, won, lost] of cases) {
+      for (const [winner, says] of [[ME, won], [OPP, lost]] as const) {
+        const { session, close } = mount();
+        session.tip({ ...session.state()!, winner, endReason }, 7, session.head()!);
+        session.end({ ...claim(winner, 'game'), ok: { [winner === ME ? OPP : ME]: T0 } });
+        expect([words(TITLE), words(WHY)], `${endReason}, ${winner}`).toEqual([`${winner === ME ? 'You win' : 'Your opponent wins'}: confirmed`, says]);
+        close();
+      }
+    }
+  });
+
+  it('says nothing of how until this page has the same winner (its game may still be catching up)', () => {
+    const { session } = mount();
+    session.end(claim(ME, 'game'));
+    expect(words(WHY)).toBe("You don't have to wait here.");
+    session.tip({ ...session.state()!, winner: OPP, endReason: 'imagination' }, 7, session.head()!);
+    expect(words(WHY)).toBe("You don't have to wait here.");
+    session.tip({ ...session.state()!, winner: ME, endReason: 'imagination' }, 7, session.head()!);
+    expect(words(WHY)).toBe("You won by Imagination. You don't have to wait here.");
+  });
+
+  it('a lost turn clock is said as well, while the result can be disputed', () => {
+    const { session } = mount();
+    session.end(claim(ME, 'afk'));
+    expect(words(WHY)).toBe("Your opponent let the turn clock run out 3 times in a row. You don't have to wait here.");
+  });
+});
+
+describe('no contest', () => {
+  it('names the reason, for a match that nobody wins', () => {
+    const { session } = mount();
+    session.end({ void: { why: 'noancient', by: ME, at: T0 } });
+    expect([words(TITLE), words(WHY)]).toEqual(['No contest: nobody wins', 'An Ancient was not chosen in time.']);
+    expect(visible(RATING)).toBeNull();
+  });
+
+  it('a dispute takes back a win that was already shown', () => {
+    const { session } = mount();
+    session.end(claim(ME, 'game'));
+    session.setResult({ ...claim(ME, 'game'), dispute: { [OPP]: { seq: 7, why: 'digest', at: T0 } } });
+    expect([words(TITLE), words(WHY)]).toEqual(['No contest: nobody wins', 'The two devices did not agree on what happened in the game.']);
+  });
+
+  it('only a ranked dispute is kept for review', () => {
+    const { session } = mount({ meta: RANKED });
+    session.end({ dispute: { [ME]: { seq: 7, why: 'digest', at: T0 } } });
+    expect(words(TITLE)).toBe('No contest: recorded for review');
+    expect(words(RATING)).toBe('Your rating stays as it is, unless the review names a winner.');
+    session.setResult({ void: { why: 'stale', by: ME, at: T0 } });
+    expect(words(TITLE)).toBe('No contest: nobody wins');
+    expect(words(RATING)).toBe('Your rating stays as it is.');
+  });
+});
+
+describe('the rating and the SP of a ranked match', () => {
+  const SP_VALUES = { game: 10, firstWin: 20 };
+  const TODAY = utcDay(T0);
+  const applied = (w: string) => ({ w, da: w === ME ? 13 : -13, db: w === ME ? -19 : 19, by: OPP, at: T0 });
+  const history = (d: number, r: number, w: boolean): HistoryRow => ({ o: OPP, n: 'Bob', w, d, r, why: 'concede', at: T0 });
+  const OLD_WALLET: WalletRow = { sp: 100, fw: TODAY - 1, m: '-MolderMatch00000001' };
+
+  /** A ranked match that ended by a concede; its result is counted once apply() is called. */
+  async function played(won: boolean, options: { wallet?: WalletRow | null; change?: number; rating?: number; pl?: boolean } = {}) {
+    const { wallet = OLD_WALLET, change = won ? 13 : -19, pl = false } = options;
+    const { rating = 1250 + change } = options;
+    const m = mount({ meta: { ...RANKED, pl }, rows: { [walletPath(ME)]: wallet } });
+    await wait(0);
+    const w = won ? ME : OPP;
+    m.session.end(claim(w, 'concede'));
+    const write = () => {
+      m.rows[historyRowPath(ME, MID)] = history(change, rating, won);
+      m.rows[walletPath(ME)] = newWalletRow(wallet, won, TODAY, SP_VALUES, MID);
+    };
+    const tell = async () => {
+      m.session.setResult({ ...claim(w, 'concede'), applied: applied(w) });
+      await wait(0);
+    };
+    return { ...m, write, tell, apply: () => { write(); return tell(); } };
+  }
+
+  it('says what will happen to the rating until the result is counted', async () => {
+    const { session } = mount({ meta: RANKED });
+    session.end(claim(ME, 'game'));
+    expect(words(RATING)).toBe('Your rating changes once the result is confirmed.');
+    session.setResult({ ...claim(ME, 'game'), ok: { [OPP]: T0 } });
+    expect(words(RATING)).toBe('Your rating changes in a moment.');
+    expect(visible(SP)).toBeNull();
+  });
+
+  it('a win: the new rating, and the SP with the bonus for the first win of the day', async () => {
+    const { apply } = await played(true);
+    await apply();
+    expect(words(RATING)).toBe('Rating 1263 (+13)');
+    expect(words(SP)).toBe('SP 130 (+30, first win of the day)');
+  });
+
+  it('a second win on the same day has no bonus, and neither has a loss', async () => {
+    const second = await played(true, { wallet: { ...OLD_WALLET, fw: TODAY } });
+    await second.apply();
+    expect(words(SP)).toBe('SP 110 (+10)');
+    second.close();
+    const loss = await played(false);
+    await loss.apply();
+    expect(words(RATING)).toBe('Rating 1231 (−19)');
+    expect(words(SP)).toBe('SP 110 (+10)');
+  });
+
+  it('the very first ranked match: there was no wallet', async () => {
+    const { apply } = await played(true, { wallet: null });
+    await apply();
+    expect(words(SP)).toBe('SP 30 (+30, first win of the day)');
+  });
+
+  it('a placement game moves no rating but counts for SP; at the lowest rating a loss changes nothing', async () => {
+    const placement = await played(true, { pl: true, change: 0, rating: 1200 });
+    // "game", as the stakes line and the lobby say.
+    expect(words(RATING)).toBe('Placement game: your rating stays as it is.');
+    await placement.apply();
+    expect(words(RATING)).toBe('Placement game: your rating stays at 1200.');
+    expect(words(SP)).toBe('SP 130 (+30, first win of the day)');
+    placement.close();
+    const floor = await played(false, { change: 0, rating: 100 });
+    await floor.apply();
+    expect(words(RATING)).toBe('Rating 100 (no change)');
+  });
+
+  it('opened again after it was counted: only what is certain', async () => {
+    const rows = { [walletPath(ME)]: newWalletRow(OLD_WALLET, true, TODAY, SP_VALUES, MID), [historyRowPath(ME, MID)]: history(13, 1263, true) };
+    const { session } = mount({ meta: RANKED, rows });
+    await wait(0);
+    session.end({ ...claim(ME, 'concede'), applied: applied(ME) });
+    await wait(0);
+    expect(words(RATING)).toBe('Rating 1263 (+13)');
+    expect(words(SP)).toBe('SP 130');
+  });
+
+  it('rows that are not there yet are read again at the next change', async () => {
+    const { session, write, tell } = await played(true);
+    await tell();
+    expect(words(RATING)).toBe('Your rating changes in a moment.');
+    write();
+    session.emit();
+    await wait(0);
+    expect(words(RATING)).toBe('Rating 1263 (+13)');
+  });
+
+  it('rows that cannot be read are asked for once, and the result stays', async () => {
+    const { session, rows, asked, tell } = await played(true);
+    rows[historyRowPath(ME, MID)] = new Error('permission_denied');
+    asked.length = 0;
+    await tell();
+    session.emit();
+    await wait(0);
+    expect(asked).toHaveLength(2);
+    expect(words(TITLE)).toBe('You win: confirmed');
+    expect(visible(SP)).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('a casual match reads nothing', async () => {
+    const { session, asked } = mount();
+    session.end(claim(ME, 'concede'));
+    await wait(0);
+    expect(asked).toEqual([]);
+    expect([visible(RATING), visible(SP)]).toEqual([null, null]);
+  });
+});
+
+it('stops its clock when the player leaves before the result is confirmed', () => {
+  const { session, close } = mount();
+  session.end(claim(ME, 'game'));
+  expect(vi.getTimerCount()).toBe(1);
+  close();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('has a reason for everything that can end a match', () => {
+  for (const why of CLAIM_WHYS) {
+    if (why === 'game') continue;
+    for (const won of [true, false]) expect(claimReason(why, won, LIMITS), why).toMatch(/^(your opponent|you|this device) .+[^.]$/);
+  }
+  for (const why of [...VOID_WHYS, 'dispute'] as const) expect(noContestReason(why), why).toMatch(/^(a|an|the) .+[^.]$/);
+});
+
+it('is an item over the dialogs of the match screen', () => {
+  expect(Object.values(chromeItems)).toContain(resultStatus);
+  expect(resultStatus.slot).toBe('result');
+});

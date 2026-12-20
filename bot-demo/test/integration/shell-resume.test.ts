@@ -2,8 +2,11 @@
 // Rejoin in the app shell (main.ts, CONTRACT.md §6.10), with fakes for Firebase, sign-in,
 // presence, the matchmaker, the match screen and match-resilience's readers: the lobby mount
 // that signs the guest in goes straight to an unfinished match (resumeActiveMatch); later lobby
-// mounts do not, and offer Return to match while watchActiveMatch reports one.
+// mounts do not, and offer Return to match while watchActiveMatch reports one. The session starts
+// the page's account at once and, once the running match was looked for, the one resolver of an
+// open ranked result (CONTRACT.md §6.12), which stops with the page.
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { onlineLimits } from '../../src/net/limits';
 import { MID } from '../screens/lobby-fakes';
 
 const fakes = vi.hoisted(() => ({
@@ -12,6 +15,10 @@ const fakes = vi.hoisted(() => ({
   resumeWith: null as { mid: string } | null,
   watchers: [] as Array<{ uid: string; listener: (mid: string | null) => void; active: boolean }>,
   matchScreens: [] as string[],
+  /** The session's starts and stops, in order with the look for the running match. */
+  steps: [] as string[],
+  /** What each resolver of the ranked lock was started with. */
+  resolvers: [] as Array<{ client: unknown; options: Record<string, unknown> }>,
 }));
 
 vi.mock('../../src/net/firebase', async (importOriginal) => ({
@@ -19,6 +26,32 @@ vi.mock('../../src/net/firebase', async (importOriginal) => ({
   onlineAvailable: () => true,
   getFirebase: async () => ({}),
   retainOnline: () => () => {},
+}));
+// The page's guard (net/budget.ts) stands aside here: one tab, the right version, nobody idle. Its
+// routes still hold the connection through the mocked retainOnline. Its own tests: test/net/budget*.
+vi.mock('../../src/net/budget', async (importOriginal) => {
+  const { retainOnline } = await import('../../src/net/firebase');
+  return {
+    ...(await importOriginal<typeof import('../../src/net/budget')>()),
+    createOnlinePage: () => ({ hold: () => retainOnline(), admitted: async () => {}, opened: async () => {} }),
+  };
+});
+// The page's account and the resolver of an open ranked result, which the session starts: stand-ins
+// that say when. Their own tests: test/net/account*, test/match/ranked/pending*.
+vi.mock('../../src/net/account', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/net/account')>()),
+  accountOf: (ctx: { uid: string }) => {
+    fakes.steps.push(`account ${ctx.uid}`);
+    return { state: { step: 'loading' }, subscribe: () => () => {} };
+  },
+}));
+vi.mock('../../src/match/online/ranked', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/match/online/ranked')>()),
+  resolvePending: (client: unknown, options: Record<string, unknown>) => {
+    fakes.steps.push('resolver');
+    fakes.resolvers.push({ client, options });
+    return { state: { kind: 'idle' }, subscribe: () => () => {}, stop: () => { fakes.steps.push('resolver stopped'); } };
+  },
 }));
 vi.mock('../../src/net/auth', () => ({ ensureGuest: async () => ({ uid: 'me1', name: 'Guest-1314' }) }));
 vi.mock('../../src/net/serverTime', () => ({ serverNow: () => Date.now(), watchServerTime: () => {} }));
@@ -40,6 +73,7 @@ vi.mock('../../src/net/matchmaking', async (importOriginal) => {
 });
 vi.mock('../../src/match/online/resilience', () => ({
   resumeActiveMatch: async (ctx: { client: unknown; uid: string }) => {
+    fakes.steps.push('look for the running match');
     fakes.resumes.push(ctx);
     return fakes.resumeWith;
   },
@@ -90,6 +124,14 @@ describe('rejoin (main.ts)', () => {
     expect($('#lobby-screen')).toBeNull();
   });
 
+  it('the session starts the account, and the resolver of an open ranked result after the look for the running match', () => {
+    expect(fakes.steps).toEqual(['account me1', 'look for the running match', 'resolver']);
+    expect(fakes.resolvers).toHaveLength(1);
+    const [{ client, options }] = fakes.resolvers;
+    expect(client).toEqual({});
+    expect(options).toEqual({ uid: 'me1', serverNow: expect.any(Function), limits: onlineLimits() });
+  });
+
   it('later lobby mounts do not resume; they offer Return to match while the lock names one', async () => {
     setHash('#/lobby');
     await vi.waitFor(() => expect($('#lobby-screen')).not.toBeNull());
@@ -112,5 +154,16 @@ describe('rejoin (main.ts)', () => {
     fakes.watchers[1].listener(null);
     expect($('#lobby-matchmaking')?.dataset.phase).toBe('idle');
     expect($('#btn-lobby-play')).not.toBeNull();
+    // One resolver for the page, whatever opens later.
+    expect(fakes.resolvers).toHaveLength(1);
+  });
+
+  it('the resolver stops when the page goes, not when it goes into the back/forward cache', () => {
+    const pagehide = (persisted: boolean) => window.dispatchEvent(Object.assign(new Event('pagehide'), { persisted }));
+    pagehide(true);
+    expect(fakes.steps).not.toContain('resolver stopped');
+    pagehide(false);
+    pagehide(false);
+    expect(fakes.steps.filter((step) => step === 'resolver stopped')).toHaveLength(1);
   });
 });

@@ -32,12 +32,21 @@ If `CI` is set (for example in GitHub Actions), run `env -u CI npm run build:all
 ## Deploy the website (owner only)
 `env -u CI npx --yes firebase-tools@15.38.0 deploy --only hosting --project scape-fc6ca` runs `npm run build:all` first (`predeploy` in `firebase.json`). `./release.sh <x.y.z> --notes <file> --deploy` does the same after a release.
 
-**Never run a bare `firebase deploy`.** `firebase.json` also has a `database` block (`database.rules.json`, the Phase 0 multiplayer rules), so a deploy without `--only hosting` would replace the production database rules. Those rules go live only at launch, as a separate step the owner approves.
+**Never run a bare `firebase deploy`.** `firebase.json` also has a `database` block (`database.rules.json`, the multiplayer rules), so a deploy without `--only hosting` would replace the production database rules. Those rules go live only at launch, as a separate step the owner approves.
 
 ## Release the desktop app
     ./release.sh --check 1.3.2
     ./release.sh 1.3.2 --notes ~/scape-release-notes-1.3.2.md
 Keep the notes file outside the checkout: an untracked file inside it fails the script's clean-tree check. If a step fails, the script prints the commands that undo or finish the release. See the header of `release.sh`. New installers are published at https://github.com/skyylersiejko/Scape/releases. Installers up to v1.3.1 stay at https://github.com/skyylersiejko/scape_simple/releases, and the site links there until the first release from this repository.
+
+## Multiplayer operations (owner)
+The owner's manual is `docs/multiplayer/OPERATIONS.md`: the weekly check, pruning, the switches, the disputes. From `bot-demo/`:
+
+| Command | What it does |
+|---|---|
+| `npm run prune` | Says which old matches the prune would delete on the emulator; `--apply` deletes (OPERATIONS.md, "Pruning old matches") |
+| `npm run budget` | The month's download and storage at 20, 50 and 100 players online, from `tools/budget/measured.json` |
+| `npm run budget:probe` | The byte probe: real Chrome on the emulators with the production rules counts what the lobby, chat, matches, a ranked result and the page cost (about 10 minutes; needs the emulators; writes `test-results/budget/bytes.json`) |
 
 ## History
 This repository continues https://github.com/skyylersiejko/scape_simple (archived December 2026) with its full history and tags.

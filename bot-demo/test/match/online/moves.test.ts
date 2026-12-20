@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { decodeAction, encodeAction } from '../../../src/game/actions/parse';
 import { moveUpdate, actionPath, headPath, claimPath } from '../../../src/net/contract';
 import { ANY_TIME_ACTIONS, prepareMove, stateDigest, toActOf, whyOf } from '../../../src/match/online/moves';
-import { A, B, MID, playLog, start } from './fixtures';
+import { A, B, META, MID, playLog, start } from './fixtures';
 
 const s0 = start().state;
 const first = toActOf(s0) as string;
@@ -77,7 +77,7 @@ describe('prepareMove', () => {
   it('writes exactly the contract\'s moveUpdate paths', () => {
     const r = prepareMove(s0, first, { t: 'concede' }, { mid: MID, seq: 1, now: 5 });
     if (!r.ok) throw new Error(r.reason);
-    const map = moveUpdate(r.write, TS);
+    const map = moveUpdate(r.write, TS, { meta: META, head: { seq: 0, toAct: first, na: 0, nb: 0, ws: 1 } });
     expect(Object.keys(map).sort()).toEqual([actionPath(MID, 1), claimPath(MID), headPath(MID)].sort());
     expect(map[claimPath(MID)]).toEqual({ w: second, why: 'concede', by: first, at: TS, seq: 1, h: r.write.h });
   });

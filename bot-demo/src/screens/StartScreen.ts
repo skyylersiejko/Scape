@@ -2,9 +2,23 @@
 //
 // Moved out of main.ts for the router. The markup, ids and texts of the existing
 // elements are unchanged (the single-player E2E tests select them); the only addition
-// is the Play Online button (#btn-play-online) after Start.
+// is the Play Online button (#btn-play-online) after Start. The Willow widget asks
+// before a reset, and says a file is not a model, in the game's own dialog
+// (ui/CardActionSheet.ts) rather than with confirm() and alert().
+//
+// Before all of that, when there is one: the online match this browser has left and not seen the
+// result of (#match-waiting). The page and the desktop app open here after a restart, while that
+// match goes on. Without such a match the screen is exactly what it was.
 
 import { WillowAI } from '../game/ai';
+import { browserStore, type KeyValueStore } from '../match/online/storage';
+import { LIMITS, SECRET_STORAGE_PREFIX, isMatchId, type MatchId } from '../net/contract';
+import { onlineAvailable } from '../net/firebase';
+import { onlineLimits } from '../net/limits';
+import '../styles/match-status.css';
+import { QUESTION_IDS, attachQuestion, questionHtml, type GameQuestion } from '../ui/CardActionSheet';
+import { el } from '../ui/dom';
+import { clockText } from '../ui/match/ConnectionBanner';
 
 const LOGO_URL = `${import.meta.env.BASE_URL}cards/Scape_logo.png`;
 
@@ -125,6 +139,42 @@ function buildStartMarkup(): string {
   `;
 }
 
+// ── A match that is waiting ───────────────────────────────────────────────────
+
+/** The characters of an RTDB push id, in the order of their value. */
+const PUSH_CHARS = '-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz';
+
+/** When a match was paired: its id is a push id, whose first eight characters are the time. */
+function pairedAt(mid: MatchId): number {
+  return [...mid.slice(0, 8)].reduce((ms, char) => ms * 64 + PUSH_CHARS.indexOf(char), 0);
+}
+
+/**
+ * The match that this browser has started and not yet seen the result of, or null. Its secret is
+ * stored at the start and deleted with the result (match/online/storage.ts), so this is known
+ * without going online. A match older than a day is over in any case. Ids sort by time.
+ */
+export function waitingMatch(store: Pick<KeyValueStore, 'keys'> | null = browserStore(), now = Date.now()): MatchId | null {
+  const mids = (store?.keys() ?? [])
+    .filter((key) => key.startsWith(SECRET_STORAGE_PREFIX))
+    .map((key) => key.slice(SECRET_STORAGE_PREFIX.length))
+    .filter((mid) => isMatchId(mid) && now - pairedAt(mid) < LIMITS.staleMatchMs);
+  return mids.sort().at(-1) ?? null;
+}
+
+function buildWaitingNote(mid: MatchId): HTMLElement {
+  return el('div', { class: 'match-waiting', attrs: { id: 'match-waiting', role: 'status' } },
+    el('p', null,
+      el('strong', null, 'A match is waiting for you.'),
+      ` After about ${clockText(onlineLimits().abandonMs)} away your opponent can claim the win.`),
+    el('button', {
+      attrs: { id: 'btn-return-match', type: 'button' },
+      on: { click: () => { location.hash = `#/match/${mid}`; } },
+    }, 'Return to match'));
+}
+
+// ── The screen ────────────────────────────────────────────────────────────────
+
 export interface StartScreenActions {
   /** Start was pressed: play a local game against Willow. */
   readonly onStart: () => void;
@@ -134,9 +184,12 @@ export interface StartScreenActions {
 
 export class StartScreen {
   private root: HTMLElement;
+  /** The match in #match-waiting. */
+  private waiting: MatchId | null = null;
 
   constructor(private readonly actions: StartScreenActions) {
     this.root = this.build();
+    window.addEventListener('storage', this.onStorage);
   }
 
   getElement(): HTMLElement {
@@ -144,7 +197,17 @@ export class StartScreen {
   }
 
   destroy(): void {
-    // Every listener is on this screen's own elements and goes with them.
+    // Every other listener is on this screen's own elements and goes with them.
+    window.removeEventListener('storage', this.onStorage);
+  }
+
+  /** Another tab has started that match, or seen its result. */
+  private readonly onStorage = (): void => {
+    if (this.waitingNow() !== this.waiting) this.refresh();
+  };
+
+  private waitingNow(): MatchId | null {
+    return onlineAvailable() ? waitingMatch() : null;
   }
 
   private build(): HTMLElement {
@@ -154,7 +217,13 @@ export class StartScreen {
     root.querySelector('#btn-play')!.addEventListener('click', () => this.actions.onStart());
     root.querySelector('#btn-play-online')!.addEventListener('click', () => this.actions.onPlayOnline());
     this.attachWillowWidgetListeners(root);
-    return root;
+
+    this.waiting = this.waitingNow();
+    if (this.waiting === null) return root;
+    // The note takes the top of the page, and the screen the rest of it.
+    root.style.height = 'auto';
+    root.style.flex = '1';
+    return el('div', { class: 'match-waiting-page' }, buildWaitingNote(this.waiting), root);
   }
 
   /** Rebuilds in place, e.g. after a Willow model was loaded or reset. */
@@ -200,7 +269,13 @@ export class StartScreen {
           if (ok) {
             this.refresh();
           } else {
-            alert('Invalid or incompatible Willow model file.');
+            this.ask({
+              title: 'Invalid or incompatible Willow model file.',
+              body: 'Willow keeps the model she had.',
+              confirm: 'OK',
+              cancel: null,
+              onConfirm: () => {},
+            });
           }
         };
         reader.readAsText(file);
@@ -209,11 +284,28 @@ export class StartScreen {
     });
 
     root.querySelector('#btn-w-reset')?.addEventListener('click', () => {
-      if (confirm('Reset all Willow learning data? This cannot be undone.')) {
-        const w = new WillowAI();
-        w.resetModel();
-        this.refresh();
-      }
+      this.ask({
+        title: 'Reset all Willow learning data?',
+        body: 'This cannot be undone.',
+        confirm: 'Reset',
+        onConfirm: () => {
+          const w = new WillowAI();
+          w.resetModel();
+          this.refresh();
+        },
+      });
     });
+  }
+
+  /**
+   * The game's in-app question (ui/CardActionSheet.ts) over this screen, in place of the browser's
+   * confirm() and alert(), which stop the page's clocks (retention §6.5). It goes with a yes, a no
+   * or a rebuild of the screen; yes then runs the question's move.
+   */
+  private ask(question: GameQuestion): void {
+    this.root.querySelector(`#${QUESTION_IDS.overlay}`)?.remove();
+    this.root.insertAdjacentHTML('beforeend', questionHtml(question));
+    const close = () => this.root.querySelector(`#${QUESTION_IDS.overlay}`)?.remove();
+    attachQuestion(this.root, () => { close(); question.onConfirm(); }, close);
   }
 }

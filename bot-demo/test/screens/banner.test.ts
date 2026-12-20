@@ -51,6 +51,18 @@ afterEach(() => {
 });
 
 describe('MatchFoundBanner', () => {
+  it('a ranked pairing says what is at stake', () => {
+    const { mm } = setup(searching(Date.now(), true));
+    mm.set(paired('Guest-2042'));
+    expect(document.getElementById('match-found-stakes')!.hidden).toBe(true);
+    mm.set({ ...paired('Bob'), ranked: { win: 13, lose: 19, placement: false } } as MatchmakingState);
+    expect(text('#match-found-text')).toBe(`Opponent found: Bob — joining in ${BANNER_COUNTDOWN_S} s`);
+    expect(document.getElementById('match-found-stakes')!.hidden).toBe(false);
+    expect(text('#match-found-stakes')).toBe('win +13 / lose −19');
+    mm.set({ ...paired('Bob'), mid: 'OTHER', ranked: { win: 0, lose: 0, placement: true } } as MatchmakingState);
+    expect(text('#match-found-stakes')).toBe('Placement game: no rating change');
+  });
+
   it('stays hidden unless paired', () => {
     const { mm, navigate } = setup();
     expect(bannerEl().hidden).toBe(true);
