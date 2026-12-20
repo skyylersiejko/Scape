@@ -26,7 +26,7 @@ import type { ConfigLimits, MatchId, NewsSlot, ServerStamp, Stamped } from './co
 export interface Rings {
   /** chat/g/m: the lobby. */
   readonly lobby: number;
-  /** dm/{lo}/{hi}/m: one friend pair's direct messages. */
+  /** dm/{lo}/{hi}/m: one pair's direct messages. */
   readonly dm: number;
   /** mchat/{mid}/m: one match's chat. */
   readonly mchat: number;
@@ -50,6 +50,8 @@ export const TEST_RINGS: Rings = Object.freeze({ lobby: 8, dm: 4, mchat: 4 });
 export const LOBBY_WINDOW_MAX = 50;
 /** One thread's messages, on dm/{lo}/{hi}/m: orderByChild('s').limitToLast(n). */
 export const DM_WINDOW_MAX = 50;
+/** A player's chats with players who aren't friends, on dml/{uid}: orderByChild('at').limitToLast(n). */
+export const DM_LIST_QUERY_MAX = 50;
 /** Incoming friend requests, on freq/{me}: orderByChild('at').limitToLast(n). */
 export const FREQ_QUERY_MAX = 50;
 /** Reports, on mod/reports: orderByChild('at').limitToLast(n). */
@@ -129,10 +131,11 @@ export const TEXT_RE = new RegExp(`^[^${classOf(TEXT_NEVER_RANGES)}]*[^${classOf
 
 /**
  * What rate/{uid}/{kind} counts: lobby posts, in-match messages, direct
- * messages, friend requests, reports, blocks and casual dispute records
- * (disputeRecordUpdate of contract.ts writes `disp`).
+ * messages, new chats with players who aren't friends, friend requests,
+ * reports, blocks and casual dispute records (disputeRecordUpdate of
+ * contract.ts writes `disp`).
  */
-export const RATE_KINDS = ['chat', 'mchat', 'dm', 'fr', 'rep', 'blk', 'disp'] as const;
+export const RATE_KINDS = ['chat', 'mchat', 'dm', 'dmn', 'fr', 'rep', 'blk', 'disp'] as const;
 export type RateKind = (typeof RATE_KINDS)[number];
 
 /** The preset in-match messages. Stored as ':gg:' (emoteText); guests and muted players may send only these. */
@@ -194,6 +197,7 @@ export const FEATURE_LIMITS = Object.freeze({
   chat: ['chatMs', 'chatDay', 'chatMaxLen', 'chatMinAgeMs', 'lobbyGapMs', 'lobbySoftDay', 'lobbySlowGapMs'],
   mchat: ['mchatMs', 'mchatDay', 'mchatMaxLen', 'mchatOpenMs'],
   dm: ['dmMs', 'dmDay', 'dmMaxLen'],
+  dmn: ['dmnMs', 'dmnDay'],
   fr: ['frMs', 'frDay'],
   rep: ['repMs', 'repDay'],
   blk: ['blkMs', 'blkDay'],
@@ -211,7 +215,7 @@ export interface RateRow {
   d: number;
   /** Acts of this kind on day d, the last one included. */
   n: number;
-  /** The act's one target: the partner (dm), match (mchat, disp), recipient (fr), report id (rep) or blocked player (blk). */
+  /** The act's one target: the partner (dm, dmn), match (mchat, disp), recipient (fr), report id (rep) or blocked player (blk). */
   x?: string;
 }
 /** rate/{uid} as a whole: one row per kind used so far. */
@@ -272,9 +276,26 @@ export interface RequestValue {
 export interface BlockValue {
   at: number;
 }
-/** prefs/{u}: frOff true means nobody may send u friend requests. Missing means false. */
+/**
+ * prefs/{u}: frOff true means nobody may send u friend requests; onlyFriends true means that only
+ * friends write to u, and u only to friends. A missing row means both false.
+ */
 export interface PrefsValue {
   frOff: boolean;
+  onlyFriends: boolean;
+}
+
+/**
+ * dml/{u}/{o}: u's chat with o, a player who isn't u's friend, as of its newest message. The
+ * writer of a message between the two writes both rows, so each row equals the thread's head.
+ */
+export interface DmListRow {
+  s: number;
+  /** Who wrote message s. */
+  by: Uid;
+  /** o's username when message s was written (profiles/{o}/n). */
+  n: string;
+  at: number;
 }
 
 /** mod/s/{uid}: the player's mute. It is over once `mu` is at or before now. */
@@ -463,6 +484,7 @@ export const RATE_ROOT = 'rate';
 export const LOBBY_CHAT_ROOT = 'chat/g';
 export const MCHAT_ROOT = 'mchat';
 export const DM_ROOT = 'dm';
+export const DM_LIST_ROOT = 'dml';
 export const FRIENDS_ROOT = 'friends';
 export const FREQ_ROOT = 'freq';
 export const BLOCKS_ROOT = 'blocks';
@@ -519,6 +541,14 @@ export function dmMessagesPath(u: Uid, v: Uid): string {
 }
 export function dmMessagePath(u: Uid, v: Uid, s: number, rings: Rings = RINGS): string {
   return `${dmMessagesPath(u, v)}/${ringSlot(s, rings.dm)}`;
+}
+/** A player's chats with players who aren't friends: read it as orderByChild('at').limitToLast(n), n <= DM_LIST_QUERY_MAX. */
+export function dmListPath(uid: Uid): string {
+  return `${DM_LIST_ROOT}/${uidSeg(uid)}`;
+}
+export function dmListRowPath(uid: Uid, other: Uid): string {
+  notSelf(uid, other);
+  return `${dmListPath(uid)}/${other}`;
 }
 
 export function friendsPath(uid: Uid): string {
@@ -638,14 +668,14 @@ export function lobbyPostUpdate(p: LobbyPostInput, ts: ServerStamp, rings: Rings
 }
 
 export interface DmInput extends RateInput {
-  /** The friend it goes to. */
+  /** The player it goes to. */
   to: Uid;
   t: string;
   /** dm/{lo}/{hi}/h as last read; null when the pair has no messages yet. */
   head: Pick<ThreadHead, 's'> | null;
 }
 
-/** A direct message: the thread's head, its slot, and rate/{by}/dm stamped for this partner. */
+/** A direct message to a friend: the thread's head, its slot, and rate/{by}/dm stamped for this partner. */
 export function dmUpdate(p: DmInput, ts: ServerStamp, rings: Rings = RINGS): Record<string, unknown> {
   const s = nextSeq(p.head);
   const head: Stamped<ThreadHead> = { s, by: uidSeg(p.by), at: ts };
@@ -655,6 +685,33 @@ export function dmUpdate(p: DmInput, ts: ServerStamp, rings: Rings = RINGS): Rec
     [dmMessagePath(p.by, p.to, s, rings)]: message,
     ...stamp(p, 'dm', ts, p.to),
   };
+}
+
+export interface DmChatInput extends DmInput {
+  /** Your username, exactly as in profiles/{by}/n. */
+  n: string;
+  /** The other player's username, exactly as in profiles/{to}/n. */
+  toName: string;
+}
+
+/**
+ * A direct message to a player who isn't a friend, in a chat that the writer's list already has
+ * (dml/{by}/{to} exists): dmUpdate() and both rows of the list, each with the other one's name.
+ */
+export function dmListedUpdate(p: DmChatInput, ts: ServerStamp, rings: Rings = RINGS): Record<string, unknown> {
+  const s = nextSeq(p.head);
+  const mine: Stamped<DmListRow> = { s, by: uidSeg(p.by), n: nameOf(p.toName), at: ts };
+  const theirs: Stamped<DmListRow> = { s, by: p.by, n: nameOf(p.n), at: ts };
+  return {
+    ...dmUpdate(p, ts, rings),
+    [dmListRowPath(p.by, p.to)]: mine,
+    [dmListRowPath(p.to, p.by)]: theirs,
+  };
+}
+
+/** The first message of a new chat with a player who isn't a friend: dmListedUpdate() and rate/{by}/dmn stamped for this partner. */
+export function dmFirstUpdate(p: DmChatInput, ts: ServerStamp, rings: Rings = RINGS): Record<string, unknown> {
+  return { ...dmListedUpdate(p, ts, rings), ...stamp(p, 'dmn', ts, p.to) };
 }
 
 export interface MchatInput extends RateInput {
@@ -744,10 +801,13 @@ export function unblockUpdate(by: Uid, uid: Uid): Record<string, unknown> {
   return { [blockPath(by, uid)]: null };
 }
 
-/** Switches incoming friend requests off (true) or on (false) for yourself. */
-export function prefsUpdate(by: Uid, frOff: boolean): Record<string, unknown> {
-  if (typeof frOff !== 'boolean') throw new Error('social: frOff is true or false');
-  const prefs: PrefsValue = { frOff };
+/**
+ * Your two switches, both at once: incoming friend requests off (frOff true), and messages with
+ * players who aren't friends off (onlyFriends true).
+ */
+export function prefsUpdate(by: Uid, frOff: boolean, onlyFriends: boolean): Record<string, unknown> {
+  if (typeof frOff !== 'boolean' || typeof onlyFriends !== 'boolean') throw new Error('social: frOff and onlyFriends are true or false');
+  const prefs: PrefsValue = { frOff, onlyFriends };
   return { [prefsPath(by)]: prefs };
 }
 

@@ -28,6 +28,7 @@ const INPUT = {
   rates: null,
   day: DAY,
   n: 'Alice',
+  toName: 'Bob',
   t: 'hello',
   st: true,
   head: { s: 6, d: DAY, dn: 2 },
@@ -56,13 +57,14 @@ const UPDATE_ARGS: Record<string, unknown> = {
   id: RID,
   r: 'acted',
   frOff: true,
+  onlyFriends: false,
 };
 /** What the same names mean inside a path. p1 writes and p2 is the other player, so a swapped pair shows. */
 const UPDATE_IDS: Record<string, string> = { by: 'p1', from: 'p2', to: 'p2', friend: 'p2', uid: 'p2', tgt: 'p2', lo: 'p1', hi: 'p2', mid: MID, id: RID, log: LOG, s: '7', slot: 'k7' };
 
 /** The same two tables for the path builders. */
-const PATH_ARGS: Record<string, unknown> = { uid: 'p1', friend: 'p2', blocked: 'p2', to: 'p2', from: 'p1', u: 'p2', v: 'p1', kind: 'dm', s: 7, mid: MID, id: RID };
-const PATH_IDS: Record<string, string> = { uid: 'p1', friend: 'p2', blocked: 'p2', to: 'p2', from: 'p1', lo: 'p1', hi: 'p2', kind: 'dm', slot: 'k7', mid: MID, id: RID };
+const PATH_ARGS: Record<string, unknown> = { uid: 'p1', friend: 'p2', blocked: 'p2', other: 'p2', to: 'p2', from: 'p1', u: 'p2', v: 'p1', kind: 'dm', s: 7, mid: MID, id: RID };
+const PATH_IDS: Record<string, string> = { uid: 'p1', friend: 'p2', blocked: 'p2', other: 'p2', to: 'p2', from: 'p1', lo: 'p1', hi: 'p2', kind: 'dm', slot: 'k7', mid: MID, id: RID };
 
 // ---------------------------------------------------------------------------
 // Reading the doc.

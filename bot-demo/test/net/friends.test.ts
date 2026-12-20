@@ -345,14 +345,22 @@ describe('answering and the rest', () => {
     expect(friends.view.blocked.map(({ uid, name }) => `${uid} ${name}`)).toEqual(['troll Guest-666']);
   });
 
-  it('the switch for requests is written and read back', async () => {
+  it('the two switches are written and read back, each keeping the other', async () => {
     const ann = player('ann', 'Ann');
     const friends = await open(ann);
     expect(await done(friends.setFrOff(true))).toEqual({ ok: true, text: 'Nobody can send you friend requests now' });
-    expect(server.value('prefs/ann')).toEqual({ frOff: true });
+    expect(server.value('prefs/ann')).toEqual({ frOff: true, onlyFriends: false });
     await settle();
     expect(friends.view.frOff).toBe(true);
+    expect(await done(friends.setOnlyFriends(true))).toEqual({ ok: true, text: 'Only your friends can write to you now' });
+    expect(server.value('prefs/ann')).toEqual({ frOff: true, onlyFriends: true });
+    await settle();
+    expect([friends.view.frOff, friends.view.onlyFriends]).toEqual([true, true]);
     expect(await done(friends.setFrOff(false))).toEqual({ ok: true, text: 'Players can send you friend requests again' });
+    expect(server.value('prefs/ann')).toEqual({ frOff: false, onlyFriends: true });
+    await settle();
+    expect(await done(friends.setOnlyFriends(false))).toEqual({ ok: true, text: 'Every player can write to you again' });
+    expect(server.value('prefs/ann')).toEqual({ frOff: false, onlyFriends: false });
   });
 
   it('hostile names never reach a sentence, and the device\'s memory is checked before it is used', async () => {

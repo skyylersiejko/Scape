@@ -5,7 +5,7 @@
 // it names changes the list too.
 import { emRules, profilesRules, usernamesRules } from './accounts.mjs';
 import { achievementRules } from './achievements.mjs';
-import { chatRules, dmRules, mchatRules } from './chat.mjs';
+import { chatRules, dmListRules, dmRules, mchatRules } from './chat.mjs';
 import { checkRules } from './checks.mjs';
 import { adminsRules, configRules, modsRules } from './config.mjs';
 import { cupRules } from './cup.mjs';
@@ -15,6 +15,7 @@ import { activeRules, presenceRules, queueRules } from './lobby.mjs';
 import { matchesRules } from './matches.mjs';
 import { modRules } from './mod.mjs';
 import { PRODUCTION_LIMITS, PRODUCTION_RINGS, TOP_LEVEL_NAMES, rulesParams } from './params.mjs';
+import { pastRules } from './past.mjs';
 import { historyRules, lbRules, rankedQueueRules, ratingsRules, rkRules, walletRules } from './ranked.mjs';
 import { shopRules } from './skins.mjs';
 import { blocksRules, freqRules, friendsRules, prefsRules, rateRules } from './social.mjs';
@@ -44,10 +45,12 @@ const MODULES = {
   ach: achievementRules,
   shop: shopRules,
   cup: cupRules,
+  past: pastRules,
   rate: rateRules,
   chat: chatRules,
   mchat: mchatRules,
   dm: dmRules,
+  dml: dmListRules,
   friends: friendsRules,
   freq: freqRules,
   blocks: blocksRules,

@@ -23,7 +23,7 @@ Phase 1 adds lobby chat, in-match chat, friends, friend requests, direct message
 - **No rule here reads presence.** A player writes its own presence row and can claim anything there, so online status is for display only.
 - **Missing data closes.** A missing `/config` value or lobby head refuses the act it belongs to. Every possibly-missing value is guarded before it is compared (CONTRACT §1, fact 4).
 
-New top-level names: `rate`, `chat`, `mchat`, `dm`, `friends`, `freq`, `blocks`, `prefs`, `mod`, `admins`, `mods`. None is a legacy Scape name (CONTRACT §1); all of them belong in the launch collision check.
+New top-level names: `rate`, `chat`, `mchat`, `dm`, `dml`, `friends`, `freq`, `blocks`, `prefs`, `mod`, `admins`, `mods`. None is a legacy Scape name (CONTRACT §1); all of them belong in the launch collision check.
 
 **Words used below.** The rules define each one once, as a macro in `lib/expr.mjs`.
 
@@ -76,10 +76,11 @@ Ring sizes and query caps build slot keys and read rules, so they are compiled i
 | Name | Value | Test value | Unit | Enforced by | Meaning |
 |---|---|---|---|---|---|
 | `LOBBY_RING` | 500 | 8 | slots | rules, clients | Messages the lobby keeps (`RINGS.lobby`). |
-| `DM_RING` | 100 | 4 | slots | rules, clients | Messages each friend pair keeps (`RINGS.dm`). |
+| `DM_RING` | 100 | 4 | slots | rules, clients | Messages each pair of players keeps (`RINGS.dm`). |
 | `MCHAT_RING` | 32 | 4 | slots | rules, clients | Messages each match keeps (`RINGS.mchat`). |
 | `LOBBY_WINDOW_MAX` | 50 | 50 | messages | rules, clients | Largest `limitToLast(n)` on `chat/g/m`. |
 | `DM_WINDOW_MAX` | 50 | 50 | messages | rules, clients | Largest `limitToLast(n)` on one thread. |
+| `DM_LIST_QUERY_MAX` | 50 | 50 | chats | rules, clients | Largest `limitToLast(n)` on a player's list of chats, `dml/{uid}`. |
 | `FREQ_QUERY_MAX` | 50 | 50 | requests | rules, clients | Largest `limitToLast(n)` on incoming friend requests. |
 | `REPORTS_QUERY_MAX` | 100 | 100 | reports | rules, clients | Largest `limitToLast(n)` on `mod/reports`. |
 | `MODLOG_QUERY_MAX` | 200 | 200 | entries | rules, clients | Largest `limitToLast(n)` on `mod/log`. |
@@ -115,6 +116,8 @@ The tunable limits live in `/config`. Their values, for production and for tests
 | `limits/dmMs` | DMs: shortest time between two messages by one account, to anyone. |
 | `limits/dmDay` | DMs: messages by one account per UTC day, to everyone together. |
 | `limits/dmMaxLen` | DMs: longest message. |
+| `limits/dmnMs` | New chats with players who aren't friends: shortest time between two. |
+| `limits/dmnDay` | New chats with players who aren't friends, per account and UTC day. |
 | `limits/frMs` | Friend requests: shortest time between two. |
 | `limits/frDay` | Friend requests per UTC day. |
 | `limits/repMs` | Reports: shortest time between two. |
@@ -128,7 +131,7 @@ The tunable limits live in `/config`. Their values, for production and for tests
 <!-- social-vocab:begin -->
 | Vocabulary | Values |
 |---|---|
-| `RATE_KINDS` | `chat`, `mchat`, `dm`, `fr`, `rep`, `blk`, `disp` |
+| `RATE_KINDS` | `chat`, `mchat`, `dm`, `dmn`, `fr`, `rep`, `blk`, `disp` |
 | `EMOTES` | `gg`, `gl`, `hf`, `wp`, `hi`, `ty`, `sorry`, `oops`, `nice`, `wow`, `hmm`, `ouch` |
 | `REPORT_KINDS` | `lobby`, `dm`, `mchat`, `name`, `player` |
 | `REPORT_WHYS` | `spam`, `abuse`, `cheat`, `name`, `other` |
@@ -162,16 +165,18 @@ Every write needs `auth != null`. Every `at` is written with `serverTimestamp()`
 | `mchat/{mid}/m` | `mchatMessagesPath(mid)` | the ring | (container) | the two players |
 | `mchat/{mid}/m/{slot}` | `mchatMessagePath(mid, s)` | `{s, by, t, at}` | a player of the match | the two players |
 | `dm/{lo}/{hi}` | `dmPath(u, v)` | `{h, m}` | (container) | (nobody) |
-| `dm/{lo}/{hi}/h` | `dmHeadPath(u, v)` | `{s, by, at}` | one of the two friends, with its message | the two |
+| `dm/{lo}/{hi}/h` | `dmHeadPath(u, v)` | `{s, by, at}` | one of the two, with its message | the two |
 | `dm/{lo}/{hi}/m` | `dmMessagesPath(u, v)` | the ring | (container) | the two, by query |
-| `dm/{lo}/{hi}/m/{slot}` | `dmMessagePath(u, v, s)` | `{s, by, t, at}` | one of the two friends | (as `dm/{lo}/{hi}/m`) |
+| `dm/{lo}/{hi}/m/{slot}` | `dmMessagePath(u, v, s)` | `{s, by, t, at}` | one of the two, friends or not (§4.5) | (as `dm/{lo}/{hi}/m`) |
+| `dml/{uid}` | `dmListPath(uid)` | the player's chats with players who aren't friends | (container) | the owner, by query |
+| `dml/{uid}/{other}` | `dmListRowPath(uid, other)` | `{s, by, n, at}` | the writer of a message between the two, both rows at once | the owner |
 | `friends/{uid}` | `friendsPath(uid)` | all friends | (container) | the owner |
 | `friends/{uid}/{friend}` | `friendPath(uid, friend)` | `{at}` | whoever accepts the request, both directions at once; either side deletes both | the owner |
 | `freq/{to}` | `requestsPath(to)` | incoming requests | (container) | the recipient, by query |
 | `freq/{to}/{from}` | `requestPath(to, from)` | `{at, n}` | the sender; either side deletes it | the sender and the recipient |
 | `blocks/{uid}` | `blocksPath(uid)` | all blocks | (container) | the owner |
 | `blocks/{uid}/{blocked}` | `blockPath(uid, blocked)` | `{at}` | the owner, guests too | the owner |
-| `prefs/{uid}` | `prefsPath(uid)` | `{frOff}` | the owner | the owner |
+| `prefs/{uid}` | `prefsPath(uid)` | `{frOff, onlyFriends}` | the owner | the owner |
 | `mod/s` | `MUTES_ROOT` | all mutes | (container) | staff |
 | `mod/s/{uid}` | `mutePath(uid)` | `{mu, why, at, log}` | staff, with a log entry | the muted player; staff |
 | `mod/rb` | `RANKED_BANS_ROOT` | all ranked bans | (container) | staff |
@@ -188,7 +193,7 @@ Every write needs `auth != null`. Every `at` is written with `serverTimestamp()`
 
 The path builders throw on a malformed uid, match id, report id, log id, rate kind or message number, so bad data can never address another node. The `…MessagePath` builders take the message number and compute the slot; their last, optional argument is the ring sizes (`RINGS` when left out).
 
-The top of each area is a constant: `RATE_ROOT` = `rate`, `LOBBY_CHAT_ROOT` = `chat/g`, `MCHAT_ROOT` = `mchat`, `DM_ROOT` = `dm`, `FRIENDS_ROOT` = `friends`, `FREQ_ROOT` = `freq`, `BLOCKS_ROOT` = `blocks`, `PREFS_ROOT` = `prefs`, `MUTES_ROOT` = `mod/s`, `RANKED_BANS_ROOT` = `mod/rb`, `REPORTS_ROOT` = `mod/reports`, `MODLOG_ROOT` = `mod/log`, `ADMINS_ROOT` = `admins`, `MODS_ROOT` = `mods`.
+The top of each area is a constant: `RATE_ROOT` = `rate`, `LOBBY_CHAT_ROOT` = `chat/g`, `MCHAT_ROOT` = `mchat`, `DM_ROOT` = `dm`, `DM_LIST_ROOT` = `dml`, `FRIENDS_ROOT` = `friends`, `FREQ_ROOT` = `freq`, `BLOCKS_ROOT` = `blocks`, `PREFS_ROOT` = `prefs`, `MUTES_ROOT` = `mod/s`, `RANKED_BANS_ROOT` = `mod/rb`, `REPORTS_ROOT` = `mod/reports`, `MODLOG_ROOT` = `mod/log`, `ADMINS_ROOT` = `admins`, `MODS_ROOT` = `mods`.
 
 ### 4.1 `rate/{uid}/{kind}`: rate stamps
 
@@ -205,6 +210,7 @@ The top of each area is a constant: `RATE_ROOT` = `rate`, `LOBBY_CHAT_ROOT` = `c
 | `chat` | none | a lobby post |
 | `mchat` | the match id | an in-match message |
 | `dm` | the partner's uid | a DM |
+| `dmn` | the partner's uid | the first message of a new chat with a player who isn't a friend |
 | `fr` | the recipient's uid | a friend request |
 | `rep` | the report's id | a report |
 | `blk` | the blocked uid | a block (lifting one needs no stamp) |
@@ -213,7 +219,7 @@ The top of each area is a constant: `RATE_ROOT` = `rate`, `LOBBY_CHAT_ROOT` = `c
 
 ### 4.2 Rings: how every chat is stored
 
-The lobby, every match and every friend pair has its own ring: a head `<base>/h`, which holds the number `s` of the newest message, and `size` slots below `<base>/m`. Message `s` sits in slot `'k' + (s % size)`.
+The lobby, every match and every pair of players who write to each other has its own ring: a head `<base>/h`, which holds the number `s` of the newest message, and `size` slots below `<base>/m`. Message `s` sits in slot `'k' + (s % size)`.
 
 | Row | Conditions, all on the row |
 |---|---|
@@ -255,12 +261,20 @@ Head `{s, by, at}` and messages `{s, by, t, at}`, outside `matches/{mid}` so tha
 
 ### 4.5 `dm/{lo}/{hi}`: direct messages
 
-One thread per friend pair, with head `{s, by, at}` and messages `{s, by, t, at}`. `lo` and `hi` are the two uids in the order of `dmPair()`.
+One thread per pair of players, with head `{s, by, at}` and messages `{s, by, t, at}`. `lo` and `hi` are the two uids in the order of `dmPair()`. Friends write to each other; so do players who aren't friends, unless one of them has switched it off.
 
-- **Write:** the ring conditions; `auth.uid` is `$lo` or `$hi`; `$lo < $hi`, so a pair has exactly one thread; root `friends/{lo}/{hi}` and root `friends/{hi}/{lo}` both exist; a poster; not muted; `flags/dm === true`; `t` is text (`dmMaxLen`); stamped (`dm`, the other uid).
+- **Write:** the ring conditions; `auth.uid` is `$lo` or `$hi`; `$lo < $hi`, so a pair has exactly one thread; a poster; not muted; `flags/dm === true`; no block in either direction (root `blocks/{lo}/{hi}` and `blocks/{hi}/{lo}` are missing); `t` is text (`dmMaxLen`); stamped (`dm`, the other uid); and one of these:
+  - **Friends:** root `friends/{lo}/{hi}` and root `friends/{hi}/{lo}` both exist.
+  - **Not friends:** neither has switched messages to friends only (root `prefs/{lo}/onlyFriends` and `prefs/{hi}/onlyFriends` are not `true`), and the same update writes both rows of the list below, NR `dml/{lo}/{hi}/s` and `dml/{hi}/{lo}/s` equal to `s`.
 - **Delete:** nobody, not even the author. So a reported DM can always be compared with the stored one.
 - **Read:** the head by the two; the messages by the two, only as `orderByChild('s').limitToLast(n)` with `n <= DM_WINDOW_MAX`, with or without `endAt`. `.indexOn: ["s"]`. Staff can't read it; they see only what one of the two quotes in a report.
-- When a friendship ends, writing stops at once and the thread stays readable by both. If the two become friends again, it goes on where it stopped. Nothing lists a player's threads: clients go through `friends/{uid}`.
+- When a friendship ends, the two may go on writing as players who aren't friends. If one of them has switched to friends only, or blocks the other, writing stops at once and the thread stays readable by both. If the two become friends again, it goes on where it stopped.
+
+**The list** `dml/{u}/{o}` = `{s, by, n, at}`: `u`'s chat with `o`, a player who isn't `u`'s friend, as of its newest message, with `o`'s username as `n`. Friends' threads are not in it: clients go through `friends/{uid}` for those.
+
+- **Write:** with every message between two players who aren't friends, by its writer, both rows: `auth.uid` is `$u` or `$o`; `$u !== $o`, both uids; on the row, `s` is NR `dm/{lo}/{hi}/h/s` of the two, whose NR `by` is `auth.uid` and whose `at` is `now`; the other row, NR `dml/{o}/{u}/s`, is the same `s`; `by === auth.uid`; `at === now`; `n ===` root `profiles/{o}/n`, so both players need a username.
+- **A new chat:** the writer's own row (`auth.uid === $u`) does not exist yet: stamped (`dmn`, the other uid). So a player starts at most `limits/dmnDay` new chats a day. An answer is no new chat: the first message already wrote the answerer's row.
+- **Delete:** nobody. **Read:** the owner, `dml/{u}` only as `orderByChild('at').limitToLast(n)` with `n <= DM_LIST_QUERY_MAX` (`.indexOn: ["at"]`); one row by its owner.
 
 ### 4.6 `friends/{u}/{f}` and `freq/{to}/{from}`: friends and requests
 
@@ -281,10 +295,10 @@ One thread per friend pair, with head `{s, by, at}` and messages `{s, by, t, at}
 **Block** = `{at}`.
 
 - **Write:** `auth.uid === $u`, guests included; `$b` is another uid; stamped (`blk`, the blocked uid). **Delete:** the owner, without a stamp. **Read:** the owner, the whole of `blocks/{u}`.
-- **What a block does in the rules:** it refuses friend requests in both directions (§4.6), the blocked player's in-match messages to the blocker (§4.4), and pairing the two in casual and ranked (CONTRACT, `matches/{mid}/meta`). `blockUpdate()` also ends the friendship, which stops DMs.
+- **What a block does in the rules:** it refuses friend requests and DMs in both directions (§4.5, §4.6), the blocked player's in-match messages to the blocker (§4.4), and pairing the two in casual and ranked (CONTRACT, `matches/{mid}/meta`). `blockUpdate()` also ends the friendship.
 - **What it doesn't do:** the lobby is shared, so the blocker's own client hides the blocked player's posts. The rules don't force the unfriending either; a client that leaves it out keeps its own friend.
 
-**Preferences** = `{frOff: boolean}`, with `frOff` required on the row: `true` means nobody may send this player friend requests. Written, deleted and read by the owner only, guests included, without a stamp; missing means `false`.
+**Preferences** = `{frOff: boolean, onlyFriends: boolean}`, both required on the row: `frOff` `true` means nobody may send this player friend requests; `onlyFriends` `true` means that only friends write to this player, and that it writes only to friends, because the others could not answer (§4.5). The profile calls it "Only friends can write to me". Written, deleted and read by the owner only, guests included, without a stamp; a missing row means both `false`. `prefsUpdate()` writes both at once, so pass the one that stays as it is.
 
 ### 4.8 `mod/s/{uid}` and `mod/rb/{uid}`: mutes and ranked bans
 
@@ -364,6 +378,8 @@ Each builder returns one map for **one** `update(ref(db), map)`. `ts` is `server
 | `lobbyPostUpdate(p, ts, rings)` | `chat/g/h`, `chat/g/m/{slot}`, `rate/{by}/chat` | none |
 | `mchatUpdate(p, ts, rings)` | `mchat/{mid}/h`, `mchat/{mid}/m/{slot}`, `rate/{by}/mchat` | none |
 | `dmUpdate(p, ts, rings)` | `dm/{lo}/{hi}/h`, `dm/{lo}/{hi}/m/{slot}`, `rate/{by}/dm` | none |
+| `dmListedUpdate(p, ts, rings)` | `dm/{lo}/{hi}/h`, `dm/{lo}/{hi}/m/{slot}`, `rate/{by}/dm`, `dml/{by}/{to}`, `dml/{to}/{by}` | none |
+| `dmFirstUpdate(p, ts, rings)` | `dm/{lo}/{hi}/h`, `dm/{lo}/{hi}/m/{slot}`, `rate/{by}/dm`, `dml/{by}/{to}`, `dml/{to}/{by}`, `rate/{by}/dmn` | none |
 | `requestUpdate(p, ts)` | `freq/{to}/{by}`, `rate/{by}/fr` | none |
 | `acceptUpdate(by, from, ts)` | `friends/{by}/{from}`, `friends/{from}/{by}` | `freq/{by}/{from}`, `freq/{from}/{by}` |
 | `declineUpdate(by, from)` | none | `freq/{by}/{from}` |
@@ -371,7 +387,7 @@ Each builder returns one map for **one** `update(ref(db), map)`. `ts` is `server
 | `removeUpdate(by, friend)` | none | `friends/{by}/{friend}`, `friends/{friend}/{by}` |
 | `blockUpdate(p, ts)` | `blocks/{by}/{uid}`, `rate/{by}/blk` | `friends/{by}/{uid}`, `friends/{uid}/{by}`, `freq/{by}/{uid}`, `freq/{uid}/{by}` |
 | `unblockUpdate(by, uid)` | none | `blocks/{by}/{uid}` |
-| `prefsUpdate(by, frOff)` | `prefs/{by}` | none |
+| `prefsUpdate(by, frOff, onlyFriends)` | `prefs/{by}` | none |
 | `reportUpdate(p, ts, rings)` | `mod/reports/{id}`, `rate/{by}/rep` | none |
 | `reportDoneUpdate(id, by, r, ts)` | `mod/reports/{id}/done` | none |
 | `muteUpdate(p, ts)` | `mod/s/{uid}`, `mod/log/{log}` | none |
@@ -383,6 +399,7 @@ Each builder returns one map for **one** `update(ref(db), map)`. `ts` is `server
 
 - **They throw** on malformed ids, on the writer naming itself, on text and notes that the rules always refuse, and on two plain mistakes: a sanction without a reason, and a length where its end time belongs. The limits in `/config` they can't know; check those first (§6.1).
 - **What they need from you:** the rate-limited ones take `rates`, the whole `rate/{by}` node as last read, and pick their own kind from it; `day`, `utcDay(serverNow())`; and the messages take the head as just read (`null` for a match or a pair without messages; the lobby's must exist).
+- **Which DM builder:** `dmUpdate()` between friends; between players who aren't friends `dmListedUpdate()` when the writer's own row `dml/{by}/{to}` exists, else `dmFirstUpdate()`. Those two also take both usernames, `n` (the writer's) and `toName`, exactly as in `profiles`.
 - **A report's `q` is the stored text,** not what the screen shows after `displayText()` (§6.5): pass the message's own `s` and `t`. `deleteUpdate()` takes the message the same way. Neither checks the quote against `TEXT_RE`, so a message that a later, stricter rule would refuse can still be reported and deleted.
 - Blocking and accepting delete nodes that may not exist. The rules allow that.
 
@@ -406,9 +423,10 @@ A refusal (`PERMISSION_DENIED`) gives no reason. Read again what the write depen
 | `rate/{me}` | the day's count is used up | Say so, with the reset at 00:00 UTC in local time. |
 | `rate/{me}` | the last act is younger than the gap | Wait for the rest, then retry. |
 | the head | it moved, or its gap is not over | Wait if needed, then retry with the new head after 100–400 ms of jitter, at most 3 times. Then say "Chat is busy, try again". |
-| `friends/{me}/{them}` | missing (DMs) | Say that you can only message friends. |
+| `friends/{me}/{them}` and `prefs/{me}` | not friends, and the player's own `onlyFriends` is on (DMs) | Say that the player writes only to friends now, and where to change it. |
+| `rate/{me}/dmn` | the day's new chats are used up (DMs) | Say so, as for the other kinds. |
 | the head of the reported message's ring | `ringHolds(s, head.s, size)` is false | Say that it's too late to report this message. |
-| none of these | | Say "Couldn't send". Don't guess: it can be a block, or a player who takes no requests. |
+| none of these | | Say "Couldn't send". Don't guess: it can be a block, a player who takes no requests, or one who writes only to friends. |
 
 Just after 00:00 UTC the client's day can lag behind the server's, and a write is refused with nothing wrong. The retry fixes it. Unit tests use a fake database that refuses the first attempt.
 
@@ -416,7 +434,7 @@ Just after 00:00 UTC the client's day can lag behind the server's, and a write i
 
 - **Lobby:** `orderByChild('s').limitToLast(20)` on `lobbyMessagesPath()`, attached only while the lobby is open, the chat is on screen, the page is visible (detach after 60 s hidden) and the player was active in the last 10 minutes. Older messages: one `get()` with `endAt(oldest.s - 1)`.
 - **In-match:** `mchatPath(mid)` holds at most `MCHAT_RING` messages; read it whole.
-- **DMs:** listen to `dmHeadPath(me, friend)` for each friend; open a thread with `orderByChild('s').limitToLast(30)`. Unread means `h.by !== me && h.s > lastRead`, with `lastRead` kept in localStorage.
+- **DMs:** listen to `dmHeadPath(me, friend)` for each friend, and to `dmListPath(me)` with `orderByChild('at').limitToLast(20)` for the chats with players who aren't friends; open a thread with `orderByChild('s').limitToLast(30)`. Unread means `h.by !== me && h.s > lastRead` (a list row has the same `s` and `by`), with `lastRead` kept in localStorage. Skip rows of friends and of blocked players. To know which builder to use (§5), read the own row `dmListRowPath(me, them)` once a thread is open.
 - **Identify a message by `s`, never by its slot.** A deleted message arrives as `child_removed`, and an older one moves into the window. Where the window covers the whole ring (a match, or the test rings), an overwrite arrives as `child_changed` on the same slot.
 
 **A listener can die without an error.** When its read permission goes away, the server stops it at once. On a plain path the error callback runs. On a query nothing happens, and the lobby's messages and all staff lists are queries (§10, B4). The dead listener looks alive, stays dead when the permission returns, also silences a second listener on the same query, and makes `get()` of that query answer from its old copy. What helps is to stop every listener of that query and start again, or a reconnect. So watch what the permission depends on:
@@ -473,13 +491,13 @@ The rules see only the sign-in token. After the player has verified, refresh it 
 
 - In every chat, only posters write text; the others have the emotes in their own matches. `by` is the real writer, and a lobby name is the writer's own unique username.
 - Messages can't be edited, pinned, reordered or put under another player's name, and nobody can rewrite the newest one. Only staff delete, only in the lobby, and the log keeps the author and the text.
-- A friendship needs a request from one side and the other side's acceptance, each time. A DM needs a friendship at the moment it is written. A block stops requests, in-match messages to the blocker, and pairing.
+- A friendship needs a request from one side and the other side's acceptance, each time. A DM needs, at the moment it is written, a friendship or that neither player writes to friends only; between players who aren't friends it comes with both rows of their list, and a player starts at most `limits/dmnDay` such chats a day. A block stops requests and DMs in both directions, in-match messages to the blocker, and pairing.
 - Every gap and daily count of §3 holds per account, whatever the client does. The lobby's gap and slow mode hold for everyone together.
 - A report's quote is what the reported player really wrote, or the name it really has.
 - Every mute, unmute, deletion, ruling, review, count edit and ranked ban leaves an entry that no client can change, and none of those entries describes an act that did not happen. No client can make anyone staff. A mod can't sanction staff.
-- The lobby can't grow past `LOBBY_RING` messages, a thread past `DM_RING`, or a match's chat past `MCHAT_RING`.
+- The lobby can't grow past `LOBBY_RING` messages, a thread past `DM_RING`, or a match's chat past `MCHAT_RING`. A player's list of chats grows by at most `limits/dmnDay` rows a day.
 
-**Who can read what:** lobby messages, anyone signed in (guests too) unless `flags/chatRead` says otherwise. DMs and in-match chat, the two players only, not staff. Friends, blocks, preferences and rate rows, their owner only. A mute, the muted player and staff; only staff see who wrote it. Reports and the log, staff only; a reported player is never told, unless it is staff itself.
+**Who can read what:** lobby messages, anyone signed in (guests too) unless `flags/chatRead` says otherwise. DMs and in-match chat, the two players only, not staff. Friends, the list of chats, blocks, preferences and rate rows, their owner only. A mute, the muted player and staff; only staff see who wrote it. Reports and the log, staff only; a reported player is never told, unless it is staff itself.
 
 ## 8. What it does not guarantee
 
@@ -535,3 +553,4 @@ Together they cost about 8 KB of rules. The permanent tests are the rules agent'
 - **Thu 17 Dec 2026** (`social-contract` agent): first version, from the approved Phase 1 plan (§2.4, §3.2, §3.9, §4.2–4.3) and its social draft.
 - **Fri 18 Dec 2026** (`fix-social`, after the review `social`): §6.5 the chats' staff notice; §6.7 reports and dispute records are read a page at a time, by `endAt(at, key)`; §8 the Reports tab pages back and says what it has read (S1), and a friend request has no age in the rules (S2).
 - **Sat 19 Dec 2026**: §4.8 a mute or a ban from the console can be without a reason; §6.7 the log is read a page at a time too, and admins have a list of the ranked bans that run.
+- **Sun 20 Dec 2026** (Phase 3, the lobby): players with an account and a verified email write to each other without being friends (§4.5): the list `dml/{uid}`, the rate kind `dmn` with `limits/dmnMs` and `limits/dmnDay`, the switch `onlyFriends` in `prefs` (§4.7), blocks in both directions for every DM, and the builders `dmListedUpdate()` and `dmFirstUpdate()` (§5, §6.2, §6.3, §7).

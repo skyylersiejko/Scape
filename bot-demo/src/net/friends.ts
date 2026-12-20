@@ -85,6 +85,8 @@ export interface FriendsView {
   readonly blocked: readonly Blocked[];
   /** Nobody may send this player requests. */
   readonly frOff: boolean;
+  /** Only friends write to this player, and it writes only to friends (SOCIAL.md §4.7). */
+  readonly onlyFriends: boolean;
   /** What this player still needs before it may send or accept requests; null when it may. */
   readonly missing: Missing | null;
 }
@@ -150,6 +152,8 @@ export interface PageFriends {
   unblock(uid: Uid): Promise<FriendsResult>;
   /** true: nobody may send this player requests. */
   setFrOff(off: boolean): Promise<FriendsResult>;
+  /** true: only friends write to this player, and it only to friends. */
+  setOnlyFriends(on: boolean): Promise<FriendsResult>;
   /** Forgets a sent request that is gone (#/friends follows each one). */
   forgetSent(to: Uid): void;
 }
@@ -212,6 +216,7 @@ export function createFriends(ctx: OnlineContext, options: FriendsOptions = {}):
   let incoming: Record<string, RequestValue> | undefined;
   let blocks: Record<string, { at: number }> | undefined;
   let frOff: boolean | undefined;
+  let onlyFriends: boolean | undefined;
   let failed = false;
   let gate: Missing | null = LOADING;
   const names = new Map<Uid, string | null>();
@@ -286,6 +291,7 @@ export function createFriends(ctx: OnlineContext, options: FriendsOptions = {}):
         .map(([uid, { at }]) => ({ uid, name: memory.names[uid] ?? known(uid), at }))
         .sort((x, y) => y.at - x.at),
       frOff: frOff === true,
+      onlyFriends: onlyFriends === true,
       missing: gate,
     };
   }
@@ -347,7 +353,9 @@ export function createFriends(ctx: OnlineContext, options: FriendsOptions = {}):
           changed();
         }, fail('your friend requests')),
         onValue(ref(client.db, prefsPath(me)), (snap) => {
-          frOff = (snap.val() as { frOff?: unknown } | null)?.frOff === true;
+          const prefs = snap.val() as { frOff?: unknown; onlyFriends?: unknown } | null;
+          frOff = prefs?.frOff === true;
+          onlyFriends = prefs?.onlyFriends === true;
           changed();
         }, fail('your settings')),
       );
@@ -576,8 +584,13 @@ export function createFriends(ctx: OnlineContext, options: FriendsOptions = {}):
     return written(await write(unblockUpdate(me, uid)), 'unblock', `${name} is no longer blocked`);
   }
 
+  // The row holds both switches: each one is written with the other as it stands.
   async function setFrOff(off: boolean): Promise<FriendsResult> {
-    return written(await write(prefsUpdate(me, off)), 'save that', off ? 'Nobody can send you friend requests now' : 'Players can send you friend requests again');
+    return written(await write(prefsUpdate(me, off, onlyFriends === true)), 'save that', off ? 'Nobody can send you friend requests now' : 'Players can send you friend requests again');
+  }
+
+  async function setOnlyFriends(on: boolean): Promise<FriendsResult> {
+    return written(await write(prefsUpdate(me, frOff === true, on)), 'save that', on ? 'Only your friends can write to you now' : 'Every player can write to you again');
   }
 
   /** Resolves once `test()` holds, the lists have failed, or after READY_MS. */
@@ -657,6 +670,7 @@ export function createFriends(ctx: OnlineContext, options: FriendsOptions = {}):
     block: held(block),
     unblock: held(unblock),
     setFrOff: held(setFrOff),
+    setOnlyFriends: held(setOnlyFriends),
     forgetSent,
   };
 }

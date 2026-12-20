@@ -16,12 +16,15 @@ import {
   achievementPath,
   achievementsPath,
   claimUsernameUpdate,
+  pastPath,
+  pastRowPath,
   emailKey,
   inboxClaimUpdate,
   initRatingUpdate,
   utcDay,
 } from '../../src/net/contract';
 import {
+  DM_LIST_QUERY_MAX,
   DM_WINDOW_MAX,
   FREQ_QUERY_MAX,
   LOBBY_WINDOW_MAX,
@@ -30,6 +33,8 @@ import {
   acceptUpdate,
   blockUpdate,
   deleteUpdate,
+  dmFirstUpdate,
+  dmListRowPath,
   dmPair,
   dmUpdate,
   emoteText,
@@ -177,7 +182,7 @@ describe.skipIf(!DB_EMU)('denied by default', () => {
     }],
     prefs: ['guest', async () => {
       const me = uid('guy');
-      return [me, prefsUpdate(me, true)];
+      return [me, prefsUpdate(me, true, false)];
     }],
     freq: ['poster', async () => {
       const [me, you] = [await player('alice'), await player('bob')];
@@ -197,11 +202,22 @@ describe.skipIf(!DB_EMU)('denied by default', () => {
       await s.patch({ [`friends/${me.uid}/${you.uid}`]: { at: 1 }, [`friends/${you.uid}/${me.uid}`]: { at: 1 } });
       return [me.uid, dmUpdate({ ...rated(me.uid), to: you.uid, t: 'hello', head: null }, TS, RINGS)];
     }],
+    'dm and dml, between players who are no friends': ['poster', async () => {
+      const [me, you] = [await player('alice'), await player('bob')];
+      return [me.uid, dmFirstUpdate({ ...rated(me.uid), to: you.uid, t: 'hello', head: null, n: me.n, toName: you.n }, TS, RINGS)];
+    }],
     mchat: ['guest', async () => {
       const { a, b } = cast();
       const mid = newMid();
       await seedMatch(s, mid, { a, b, stage: 'started' });
       return [a, mchatUpdate({ ...rated(a), mid, t: emoteText('gg'), head: null }, TS, RINGS)];
+    }],
+    past: ['guest', async () => {
+      const { a, b } = cast();
+      const mid = newMid();
+      await seedMatch(s, mid, { a, b, stage: 'started' });
+      await s.put(`matches/${mid}/result/claim`, { w: a, why: 'concede', by: b, at: Date.now(), seq: 3 });
+      return [a, { [pastRowPath(a, 1)]: { s: 1, m: mid, k: 'casual', o: b, r: 'won', t: 2, l: 30, at: TS } }];
     }],
     'mod/reports, by kind name': ['poster', async () => {
       const [me, you] = [await player('alice'), await player('bob')];
@@ -299,7 +315,7 @@ describe.skipIf(!DB_EMU)('denied by default', () => {
   it('reads: a row of one player is closed to the others, and everything but /config to strangers', async () => {
     const me = await player('alice');
     const other = await player('bob');
-    const mine = [`rate/${me.uid}`, `friends/${me.uid}`, `blocks/${me.uid}`, `prefs/${me.uid}`, `mod/s/${me.uid}`, `mod/rb/${me.uid}`, `rk/pend/${me.uid}`, `rk/dz/${me.uid}`, `mm/r/${me.uid}`, `active/${me.uid}`, `admins/${me.uid}`, `mods/${me.uid}`, `em/${emailKey(me.email)}`];
+    const mine = [`rate/${me.uid}`, `friends/${me.uid}`, `blocks/${me.uid}`, `prefs/${me.uid}`, pastPath(me.uid), dmListRowPath(me.uid, other.uid), `mod/s/${me.uid}`, `mod/rb/${me.uid}`, `rk/pend/${me.uid}`, `rk/dz/${me.uid}`, `mm/r/${me.uid}`, `active/${me.uid}`, `admins/${me.uid}`, `mods/${me.uid}`, `em/${emailKey(me.email)}`];
     const shared = [`presence/${me.uid}`, `profiles/${me.uid}`, `usernames/${me.k}`, `ratings/${me.uid}`, `wallet/${me.uid}`, achievementsPath(me.uid), `history/${me.uid}/${newMid()}`, 'chat/g/h'];
     const read = async (db: Db, p: string) => says(db.ref(p).once('value'));
     const stranger = s.anon();
@@ -321,6 +337,7 @@ describe.skipIf(!DB_EMU)('denied by default', () => {
       ['chat/g/m', 's', 'limitToLast', LOBBY_WINDOW_MAX, me.db],
       [`dm/${lo}/${hi}/m`, 's', 'limitToLast', DM_WINDOW_MAX, me.db],
       [`freq/${me.uid}`, 'at', 'limitToLast', FREQ_QUERY_MAX, me.db],
+      [`dml/${me.uid}`, 'at', 'limitToLast', DM_LIST_QUERY_MAX, me.db],
       ['mod/reports', 'at', 'limitToLast', REPORTS_QUERY_MAX, admin],
       ['mod/log', 'at', 'limitToLast', MODLOG_QUERY_MAX, admin],
       ['mod/disputes', 'at', 'limitToLast', DISPUTES_QUERY_MAX, admin],

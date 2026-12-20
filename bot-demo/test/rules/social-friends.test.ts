@@ -80,9 +80,9 @@ describe.skipIf(!DB_EMU)('friends, requests, blocks and preferences', () => {
     it('a player who takes no requests gets none, and switches them on again', async () => {
       const [a, b] = await pair();
       const good = await w.ask(a, b);
-      await w.takes(b, C.prefsUpdate(b.uid, true));
+      await w.takes(b, C.prefsUpdate(b.uid, true, false));
       await w.refuses(a, { 'no requests, please': good });
-      await w.takes(b, C.prefsUpdate(b.uid, false));
+      await w.takes(b, C.prefsUpdate(b.uid, false, false));
       await w.takes(a, good);
     });
 
@@ -280,19 +280,21 @@ describe.skipIf(!DB_EMU)('friends, requests, blocks and preferences', () => {
     });
   });
 
-  it('preferences: one switch, the owner\'s alone, for guests too; never a bare value', async () => {
+  it('preferences: two switches, the owner\'s alone, for guests too; never a bare value', async () => {
     for (const who of [w.guest(), ann]) {
       const path = C.prefsPath(who.uid);
-      for (const v of [true, false, true]) {
-        await w.takes(who, C.prefsUpdate(who.uid, v));
-        expect(await w.s.get(path)).toEqual({ frOff: v });
+      for (const [v, only] of [[true, false], [false, true], [true, true]]) {
+        await w.takes(who, C.prefsUpdate(who.uid, v, only));
+        expect(await w.s.get(path)).toEqual({ frOff: v, onlyFriends: only });
       }
-      await w.refusesThenTakes(who, C.prefsUpdate(who.uid, false), {
-        ...bentRows(C.prefsUpdate(who.uid, true), who.uid),
-        'a word': { [path]: { frOff: 'yes' } },
-        'a number': { [path]: { frOff: 1 } },
+      await w.refusesThenTakes(who, C.prefsUpdate(who.uid, false, false), {
+        ...bentRows(C.prefsUpdate(who.uid, true, false), who.uid),
+        'a word': { [path]: { frOff: 'yes', onlyFriends: false } },
+        'a number': { [path]: { frOff: true, onlyFriends: 1 } },
+        'one switch alone': { [path]: { frOff: true } },
         'a field beside it': { [`${path}/zz`]: 1 },
         'the switch as a word': { [`${path}/frOff`]: 'yes' },
+        'the other switch as a word': { [`${path}/onlyFriends`]: 'yes' },
       });
       for (const [what, other] of [['another player', ben], ['an admin', await w.admin()], ['a stranger', { uid: who.uid, db: w.s.anon() }]] as Array<[string, Who]>) {
         await w.refuses(other, { [`${what} writes it`]: { [path]: { frOff: true } }, [`${what} deletes it`]: { [path]: null } });

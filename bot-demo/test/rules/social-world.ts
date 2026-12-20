@@ -32,7 +32,7 @@ export async function outcome(p: Promise<unknown>): Promise<Outcome> {
 /** Every limit out of the way. The suites about limits set their own. */
 export const NO_LIMITS: Record<string, number> = {
   chatMs: 0, chatDay: 1e6, lobbyGapMs: 0, lobbySoftDay: 1e6, lobbySlowGapMs: 0, mchatMs: 0, mchatDay: 1e6, mchatOpenMs: 3_600_000, dmMs: 0, dmDay: 1e6,
-  frMs: 0, frDay: 1e6, repMs: 0, repDay: 1e6, blkMs: 0, blkDay: 1e6, dispMs: 0, dispDay: 1e6,
+  dmnMs: 0, dmnDay: 1e6, frMs: 0, frDay: 1e6, repMs: 0, repDay: 1e6, blkMs: 0, blkDay: 1e6, dispMs: 0, dispDay: 1e6,
 };
 
 /** Keeps a test that counts days clear of 00:00 UTC. */
@@ -158,6 +158,8 @@ export interface World {
   post(who: Who & { n?: string }, t: string, more?: Partial<C.LobbyPostInput>): Promise<Update>;
   say(who: Who, mid: string, t: string, more?: Partial<C.MchatInput>): Promise<Update>;
   dm(who: Who, to: Who, t: string, more?: Partial<C.DmInput>): Promise<Update>;
+  /** A DM to a player who is no friend, as the client builds it: dmFirstUpdate() while the writer's own row of the list is missing. */
+  chat(who: Who & { n?: string }, to: Who & { n?: string }, t: string, more?: Partial<C.DmChatInput>): Promise<Update>;
   ask(who: Who & { n?: string }, to: Who, more?: Partial<C.RequestInput>): Promise<Update>;
   block(who: Who, uid: string): Promise<Update>;
   report(who: Who, tgt: string, p: { k: C.ReportKind } & Update): Promise<Update>;
@@ -236,6 +238,11 @@ export async function openSocial(name: string, { limits = NO_LIMITS, open = [] }
     post: async (who, t, more) => C.lobbyPostUpdate({ ...(await rated(who)), n: who.n ?? 'Nobody', t, head: await s.get(C.lobbyHeadPath()), ...more }, TS, RINGS),
     say: async (who, mid, t, more) => C.mchatUpdate({ ...(await rated(who)), mid, t, head: await s.get(C.mchatHeadPath(mid)), ...more }, TS, RINGS),
     dm: async (who, to, t, more) => C.dmUpdate({ ...(await rated(who)), to: to.uid, t, head: await s.get(C.dmHeadPath(who.uid, to.uid)), ...more }, TS, RINGS),
+    chat: async (who, to, t, more) => {
+      const p = { ...(await rated(who)), to: to.uid, t, head: await s.get(C.dmHeadPath(who.uid, to.uid)), n: who.n ?? 'Nobody', toName: to.n ?? 'Nobody', ...more };
+      const listed = (await s.get(C.dmListRowPath(who.uid, to.uid))) !== null;
+      return (listed ? C.dmListedUpdate : C.dmFirstUpdate)(p, TS, RINGS);
+    },
     ask: async (who, to, more) => C.requestUpdate({ ...(await rated(who)), to: to.uid, n: who.n ?? 'Nobody', ...more }, TS),
     block: async (who, blocked) => C.blockUpdate({ ...(await rated(who)), uid: blocked }, TS),
     report: async (who, tgt, p) => C.reportUpdate({ ...(await rated(who)), id: pushId(), tgt, why: 'abuse', ...p } as C.ReportInput, TS, RINGS),

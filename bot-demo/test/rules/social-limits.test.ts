@@ -74,6 +74,8 @@ describe.skipIf(!DB_EMU)('gaps, daily limits and slow mode', () => {
         return w.dm(who, p, `message ${i}`);
       },
     },
+    // Each act starts a chat with a player who is no friend.
+    dmn: { actor: () => w.player('pat'), act: async (who, i) => w.chat(who, await w.player('new'), `hello ${i}`) },
     fr: { actor: () => w.player('pat'), act: async (who) => w.ask(who, await w.player('new')) },
     rep: {
       actor: async () => w.guest(),
@@ -219,8 +221,10 @@ describe.skipIf(!DB_EMU)('gaps, daily limits and slow mode', () => {
     const who = await w.player('pat');
     await w.befriend(who, await partner(who, 0));
     await w.config(Object.fromEntries(C.RATE_KINDS.flatMap((k) => [[`limits/${k}Ms`, 60_000], [`limits/${k}Day`, 1]])));
-    for (const kind of kinds) await w.takes(who, await KINDS[kind].act(who, 0), kind);
-    for (const kind of kinds) await w.refuses(who, { [`${kind} again`]: await KINDS[kind].act(who, 0) });
+    // A new chat is a DM as well, so it needs one of the day's DMs too: it goes first.
+    const order = ['dmn', ...kinds.filter((k) => k !== 'dmn' && k !== 'dm')] as C.RateKind[];
+    for (const kind of order) await w.takes(who, await KINDS[kind].act(who, 0), kind);
+    for (const kind of [...order, 'dm'] as C.RateKind[]) await w.refuses(who, { [`${kind} again`]: await KINDS[kind].act(who, 0) });
     for (const kind of kinds) await free(kind);
   });
 

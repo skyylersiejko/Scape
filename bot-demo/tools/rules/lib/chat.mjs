@@ -1,5 +1,6 @@
 // The three chats: chat/g (the lobby), mchat/{mid} (a match) and dm/{lo}/{hi}
-// (two friends). SOCIAL.md §4.2-§4.5.
+// (two players), with dml/{u}, each player's list of its chats with players who
+// aren't friends. SOCIAL.md §4.2-§4.5.
 //
 // Each is a head h, which counts the messages, and a ring of slots m/k0 …:
 // message s goes into slot k{s % size} and overwrites the one `size` numbers
@@ -137,11 +138,16 @@ export function mchatRules(p) {
   };
 }
 
-/** dm/{lo}/{hi} = {h: {s, by, at}, m/{slot}: {s, by, t, at}}: one thread per friend pair, written while both are friends. */
+/**
+ * dm/{lo}/{hi} = {h: {s, by, at}, m/{slot}: {s, by, t, at}}: one thread per pair. Friends write
+ * while both are friends. Others write while neither has switched on onlyFriends, with both rows
+ * of the chat list in the same update (dmListRules). A block in either direction stops both.
+ */
 export function dmRules(p) {
   const size = p.rings.dm;
   const PART = or('auth.uid === $lo', 'auth.uid === $hi');
   const HEAD_S = "root.child('dm/' + $lo + '/' + $hi + '/h/s')";
+  const LISTED = (u, o) => `${NR(5)}.child('dml/' + ${u} + '/' + ${o} + '/s').val() === ${S}`;
   return {
     $lo: {
       $hi: {
@@ -168,8 +174,17 @@ export function dmRules(p) {
               POSTER,
               `${CFG('flags/dm')} === true`,
               NOTMUTED,
-              "root.child('friends/' + $lo + '/' + $hi).exists()",
-              "root.child('friends/' + $hi + '/' + $lo).exists()",
+              "!root.child('blocks/' + $lo + '/' + $hi).exists()",
+              "!root.child('blocks/' + $hi + '/' + $lo).exists()",
+              or(
+                and("root.child('friends/' + $lo + '/' + $hi).exists()", "root.child('friends/' + $hi + '/' + $lo).exists()"),
+                and(
+                  "root.child('prefs/' + $lo + '/onlyFriends').val() !== true",
+                  "root.child('prefs/' + $hi + '/onlyFriends').val() !== true",
+                  LISTED('$lo', '$hi'),
+                  LISTED('$hi', '$lo'),
+                ),
+              ),
               "newData.child('s').isNumber()",
               `$slot === ${SLOT(S, size)}`,
               `${S} === ${NR(5)}.child('dm/' + $lo + '/' + $hi + '/h/s').val()`,
@@ -184,6 +199,47 @@ export function dmRules(p) {
             $other: OTHER_FALSE,
           },
         },
+      },
+    },
+  };
+}
+
+/**
+ * dml/{u}/{o} = {s, by, n, at}: u's chat with o, who isn't u's friend, as of its newest message.
+ * The writer of a message writes both rows with it (dmRules asks for them): each equals the
+ * thread's new head, and carries the other one's username. The first message to somebody who
+ * isn't in the writer's list yet is a new chat, stamped (dmn).
+ */
+export function dmListRules(p) {
+  const LO = tern('$u < $o', '$u', '$o');
+  const HI = tern('$u < $o', '$o', '$u');
+  const head = (f) => `${NR(3)}.child('dm/' + ${LO} + '/' + ${HI} + '/h/${f}').val()`;
+  return {
+    $u: {
+      '.read': and(AUTH, 'auth.uid === $u', queryLast('at', p.caps.dmList)),
+      '.indexOn': ['at'],
+      $o: {
+        '.read': and(AUTH, 'auth.uid === $u'),
+        '.write': and(
+          AUTH,
+          'newData.exists()',
+          or('auth.uid === $u', 'auth.uid === $o'),
+          '$u !== $o',
+          `$u.matches(${UID})`,
+          `$o.matches(${UID})`,
+          "newData.child('s').isNumber()",
+          `${S} === ${head('s')}`,
+          `${head('by')} === auth.uid`,
+          `${head('at')} === now`,
+          `${NR(3)}.child('dml/' + $o + '/' + $u + '/s').val() === ${S}`,
+          or('auth.uid === $o', 'data.exists()', BUMPED('dmn', 3, '$o')),
+        ),
+        '.validate': and("newData.hasChildren(['s', 'by', 'n', 'at'])", MINE_NOW, `${NEW('n')} === ${NAME('$o')}.val()`),
+        s: IS_NUMBER,
+        by: IS_ME,
+        n: IS_STRING,
+        at: IS_NOW,
+        $other: OTHER_FALSE,
       },
     },
   };
