@@ -17,18 +17,29 @@ import {
   ELO_ROW_RE,
   RANK_TITLES,
   SEASON_KEY_RE,
+  SHOP_ITEMS,
   configPath,
+  isCupKey,
   type ApplyInputs,
   type ChatReadMode,
+  type ConfigCup,
   type ConfigElo,
   type ConfigFlags,
   type ConfigLimits,
   type ConfigSeason,
+  type ConfigShop,
   type ConfigSp,
   type ConfigTitle,
+  type CupTimes,
   type EloRow,
   type EloRows,
 } from './contract';
+import { readNews, type NewsItem } from './news';
+
+/** A Saturday Cup in the calendar, with its key. */
+export interface Cup extends CupTimes {
+  readonly k: string;
+}
 
 /** /config as a client may use it: each part is complete, or closed. */
 export interface ClientConfig {
@@ -44,6 +55,12 @@ export interface ClientConfig {
   /** Never empty: RANK_TITLES when the database has none. */
   readonly titles: Readonly<Record<string, ConfigTitle>>;
   readonly sp: ConfigSp | null;
+  /** The price of everything that SP buy; null when one is missing: then nothing is for sale. */
+  readonly shop: ConfigShop | null;
+  /** The Saturday Cup: what a game brings, and the calendar, the earliest first. Null without points: then no game counts. */
+  readonly cups: { readonly points: ConfigCup; readonly calendar: readonly Cup[] } | null;
+  /** The banner's news, also what is not shown yet or not any more (news.ts, newsAt). */
+  readonly news: readonly NewsItem[];
 }
 
 /** Everything closed: what a client works with before the values arrive or when they can't be read. */
@@ -55,6 +72,9 @@ export const CLOSED_CONFIG: ClientConfig = Object.freeze({
   limits: Object.freeze({}),
   titles: RANK_TITLES,
   sp: null,
+  shop: null,
+  cups: null,
+  news: Object.freeze([]),
 });
 
 // ── Reading the raw value ─────────────────────────────────────────────────────
@@ -124,6 +144,21 @@ function readSp(raw: unknown): ConfigSp | null {
   return isCount(game) && isCount(firstWin) ? { game, firstWin } : null;
 }
 
+function readShop(raw: unknown): ConfigShop | null {
+  const prices = SHOP_ITEMS.map((item) => [item, at(raw, item)] as const);
+  return prices.every(([, price]) => isCount(price)) ? (Object.fromEntries(prices) as Record<(typeof SHOP_ITEMS)[number], number>) : null;
+}
+
+function readCups(points: unknown, calendar: unknown): ClientConfig['cups'] {
+  const [win, run, loss] = [at(points, 'win'), at(points, 'run'), at(points, 'loss')];
+  if (!isCount(win) || !isCount(run) || !isCount(loss)) return null;
+  const cups = entries(calendar).flatMap(([k, times]) => {
+    const [from, to, end] = [at(times, 'from'), at(times, 'to'), at(times, 'end')];
+    return isCupKey(k) && isCount(from) && isCount(to) && isCount(end) && from < to && to <= end ? [{ k, from, to, end }] : [];
+  });
+  return { points: { win, run, loss }, calendar: cups.sort((x, y) => x.from - y.from) };
+}
+
 /** Checks a raw /config value part by part. Pure; anything at all may be passed in. */
 export function readConfig(raw: unknown): ClientConfig {
   const engine = at(at(raw, 'version'), 'engine');
@@ -135,6 +170,9 @@ export function readConfig(raw: unknown): ClientConfig {
     limits: readLimits(at(raw, 'limits')),
     titles: readTitles(at(raw, 'titles')),
     sp: readSp(at(raw, 'sp')),
+    shop: readShop(at(raw, 'shop')),
+    cups: readCups(at(raw, 'cup'), at(raw, 'cups')),
+    news: readNews(at(raw, 'news')),
   };
 }
 

@@ -168,12 +168,15 @@ describe('blocks and timeouts', () => {
     expect([s.combatStep, s.priorityPlayer]).toEqual(['pre-damage', T]);
   });
 
-  it('locally, such a spell ends the blocks step as today: the window reopens at pre-damage', () => {
+  it('locally too: the spell is played out, and the defender goes on blocking', () => {
     let s = step(atBlocks(), N, ignite(N), local());
     s = step(s, T, { t: 'passPriority' }, local());
     s = step(s, N, { t: 'passPriority' }, local());
+    expect([s.combatStep, s.priorityPlayer, s.stack.length]).toEqual(['blocks', N, 0]);
+    expect(s.stackPassPriority).toBeUndefined();
+    s = step(s, N, { t: 'declareBlockers', pairs: [[cid(N, 'mer'), cid(T, 'mer')]] }, local());
+    s = step(s, N, { t: 'finishBlocks' }, local());
     expect([s.combatStep, s.priorityPlayer]).toEqual(['pre-damage', T]);
-    expect(s.stackPassPriority).toEqual({ stackOrder: {}, passOrder: {} });
   });
 
   it('locally, the turn player may end the blocks step even with a spell on the stack (BotGameScreen 989)', () => {
@@ -355,8 +358,15 @@ describe('the forced discard', () => {
 });
 
 describe('a respond window', () => {
-  it('after the turn player uses their Ancient, the opponent may pass it back or time out', () => {
+  it('nobody may respond to an Ancient: its player goes on in their main phase', () => {
     const s = step(timed(turnState(P1)), P1, { t: 'useAncient' }, online(T0 + 5));
+    expect(getPending(s)).toEqual({ kind: 'main', actors: [P1] });
+    expect(s.deadline).toEqual({ actors: [P1], kind: 'main', at: T0 + 5 + 30_000 });
+  });
+
+  // No move of the game gives the other player priority on an empty stack any more.
+  it('the opponent, holding priority on an empty stack, may pass it back or time out', () => {
+    const s = step({ ...timed(turnState(P1)), priorityPlayer: P2 }, P2, { t: 'sacrificeLandscape', cardId: cid(P2, 'l1') }, online(T0 + 5));
     expect(getPending(s)).toEqual({ kind: 'respond', actors: [P2] });
     expect(s.deadline).toEqual({ actors: [P2], kind: 'respond', at: T0 + 5 + 30_000 });
     const passed = step(s, P2, { t: 'passPriority' }, online(T0 + 6));

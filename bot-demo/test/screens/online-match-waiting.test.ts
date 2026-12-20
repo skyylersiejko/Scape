@@ -111,10 +111,10 @@ describe('the start screen with a match that is waiting', () => {
 });
 
 describe('without one', () => {
-  it('the markup is untouched', () => {
+  it('the markup is untouched, but for the landscape behind it', () => {
     const root = open();
     expect(root.getAttribute('style')).toBe('position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;gap:24px;background:rgba(51, 0, 51);');
-    expect([...root.children].map((child) => child.id || child.tagName)).toEqual(['willow-widget', 'IMG', 'btn-play', 'btn-play-online']);
+    expect([...root.children].map((child) => child.id || child.tagName)).toEqual(['CANVAS', 'willow-widget', 'IMG', 'btn-play', 'btn-play-online']);
   });
 
   it('a build without online play never offers one', () => {

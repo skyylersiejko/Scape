@@ -857,7 +857,7 @@ describe('vocabularies and /config keys', () => {
     expect([...S.REPORT_KINDS]).toEqual(['lobby', 'dm', 'mchat', 'name', 'player']);
     expect([...S.REPORT_WHYS]).toEqual(['spam', 'abuse', 'cheat', 'name', 'other']);
     expect([...S.REPORT_RESULTS]).toEqual(['acted', 'dismissed']);
-    expect([...S.MOD_ACTS]).toEqual(['mute', 'unmute', 'del', 'ruling', 'review', 'dz', 'rban', 'flag']);
+    expect([...S.MOD_ACTS]).toEqual(['mute', 'unmute', 'del', 'ruling', 'review', 'dz', 'rban', 'flag', 'news']);
     expect(Object.keys(S.REPORT_FIELDS)).toEqual([...S.REPORT_KINDS]);
     expect(Object.keys(S.MOD_ACT_FIELDS)).toEqual([...S.MOD_ACTS]);
   });

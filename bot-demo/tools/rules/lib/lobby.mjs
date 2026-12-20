@@ -37,8 +37,8 @@ export function presenceRules(p) {
     '.indexOn': ['on'],
     $uid: {
       '.read': AUTH,
-      // The owner only, never deleted. A row is {on, at, n, st?}, or, only while
-      // offline, a fragment without n and st. The fragment is what the client's
+      // The owner only, never deleted. A row is {on, at, n, st?, i?}, or, only while
+      // offline, a fragment without n, st and i. The fragment is what the client's
       // first onDisconnect().update({on: false, at}) looks like: it is armed
       // before the first set(), and the emulator checks an armed update child
       // by child ({on: false}, then {at}), so it cannot see the siblings.
@@ -53,12 +53,13 @@ export function presenceRules(p) {
       '.write': and(AUTH, 'auth.uid === $uid', 'newData.exists()'),
       '.validate': or(
         and("newData.hasChildren(['on', 'at', 'n'])", or(OFFLINE, and(or(ownName("newData.child('n')"), ONLY_AT), PACED))),
-        and('newData.hasChildren()', "!newData.hasChild('n')", "!newData.hasChild('st')", OFFLINE),
+        and('newData.hasChildren()', "!newData.hasChild('n')", "!newData.hasChild('st')", "!newData.hasChild('i')", OFFLINE),
       ),
       on: { '.validate': 'newData.isBoolean()' },
       at: { '.validate': 'newData.val() === now' },
       n: { '.validate': ownName('newData') },
       st: { '.validate': enumCheck(p.vocab.presenceStatuses) },
+      i: { '.validate': formatCheck(p.re.picture) },
       $other: OTHER_FALSE,
     },
   };

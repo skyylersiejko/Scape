@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The staff screen's moderation tabs (admin/tabs/) on the fake database of chat-fakes.ts, with the
 // rules of mod-fakes.ts: Reports (open ones first; mute, delete, close), Mutes (the running ones;
-// change, lift), Log (read only) and Switches (admins only), each closing when the role that it
+// change, lift), Log (read only), News and Switches (admins only), each closing when the role that it
 // needs is taken away, which the server does not announce. The real rules are in
 // test/net/mod.emulator.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,6 +9,7 @@ import { tabsFor, type AdminTab, type AdminTabContext, type StaffRole } from '..
 import * as tabItems from '../../src/admin/tab-items';
 import { LOG_TEXT, logTab } from '../../src/admin/tabs/LogTab';
 import { MUTES_TEXT, mutesTab } from '../../src/admin/tabs/MutesTab';
+import { NEWS_TAB_TEXT, fieldTime, newsTab } from '../../src/admin/tabs/NewsTab';
 import { KIND_WORDS, REPORTS_TEXT, TAB_TEXT, reportsTab } from '../../src/admin/tabs/ReportsTab';
 import { SWITCHES_TEXT, switchesTab } from '../../src/admin/tabs/SwitchesTab';
 import { accountOf } from '../../src/net/account';
@@ -98,12 +99,12 @@ afterEach(() => {
 });
 
 describe('the tabs', () => {
-  it('are listed: Reports, Mutes and Log for staff, Switches for admins only', () => {
+  it('are listed: Reports, Mutes and Log for staff, News and Switches for admins only', () => {
     const all = Object.values(tabItems) as AdminTab[];
-    expect(all).toEqual(expect.arrayContaining([reportsTab, mutesTab, logTab, switchesTab]));
+    expect(all).toEqual(expect.arrayContaining([reportsTab, mutesTab, logTab, newsTab, switchesTab]));
     const ids = (role: StaffRole | null) => tabsFor(role, all).map(({ id }) => id).filter((id) => id.startsWith('mod-'));
     expect(ids('mod').sort()).toEqual(['mod-log', 'mod-mutes', 'mod-reports']);
-    expect(ids('admin').sort()).toEqual(['mod-log', 'mod-mutes', 'mod-reports', 'mod-switches']);
+    expect(ids('admin').sort()).toEqual(['mod-log', 'mod-mutes', 'mod-news', 'mod-reports', 'mod-switches']);
     expect(ids(null)).toEqual([]);
   });
 
@@ -362,6 +363,101 @@ describe('Log', () => {
     expect(seen('#mod-log-summary')).toBe('10 entries');
     expect(seen('#mod-log .mod-intro')).toBe(LOG_TEXT.intro);
     nothingRan(document.body);
+  });
+});
+
+describe('News', () => {
+  const HOUR = 3_600_000;
+  const row = (more: Record<string, unknown> = {}) => ({ t: 'The cup begins', b: 'Three hours, every ranked game counts.', go: 'cup', from: NOON - HOUR, end: NOON + HOUR, log: lid(1), ...more });
+  const place = (n: number) => ['title', 'text', 'go', 'from', 'end'].map((name) => find<HTMLInputElement>(`#mod-news-n${n}-${name}`).value);
+  const state = (n: number) => seen(`#mod-news-n${n} .mod-switch-now`);
+  const note = (n: number) => seen(`#mod-news-n${n}-note`);
+  const save = async (n: number) => {
+    find(`#mod-news-n${n}`).dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await settle(1_000);
+  };
+  const open = () => mount(newsTab, tabCtx(staffPage('boss1', 'admins'), 'admin'));
+
+  it('five places, each with what it holds and when the lobby shows it', async () => {
+    server.put({ 'config/news': { n0: row(), n1: row({ t: 'Later', go: undefined, from: NOON + HOUR, end: NOON + 2 * HOUR }), n2: row({ t: 'Gone', end: NOON - 1 }) } });
+    await open();
+    expect([...document.querySelectorAll('#mod-news h3')].map((h) => h.textContent)).toEqual(['News 1', 'News 2', 'News 3', 'News 4', 'News 5']);
+    expect(place(0)).toEqual(['The cup begins', 'Three hours, every ranked game counts.', 'cup', fieldTime(NOON - HOUR), fieldTime(NOON + HOUR)]);
+    expect(place(1).slice(0, 3)).toEqual(['Later', 'Three hours, every ranked game counts.', '']);
+    expect(place(4)).toEqual(['', '', '', fieldTime(server.now()), fieldTime(server.now() + 7 * 24 * HOUR)]);
+    expect([0, 1, 2, 3].map(state)).toEqual([
+      NEWS_TAB_TEXT.shown(timeText(NOON + HOUR, server.now())), NEWS_TAB_TEXT.comes(timeText(NOON + HOUR, server.now())),
+      NEWS_TAB_TEXT.over(timeText(NOON - 1, server.now())), NEWS_TAB_TEXT.empty,
+    ]);
+    expect([0, 1, 2, 3].map((n) => seen(`#btn-mod-news-n${n}-take`))).toEqual([NEWS_TAB_TEXT.take, NEWS_TAB_TEXT.take, null, null]);
+  });
+
+  it('a piece that is saved: the place and its log entry in one write, and the form says where it is', async () => {
+    await open();
+    type('#mod-news-n3-title', '  Double SP\tthis weekend ');
+    type('#mod-news-n3-text', 'Every ranked game gives twice as much.');
+    find<HTMLSelectElement>('#mod-news-n3-go').value = 'leaderboard';
+    await save(3);
+    const [from, end] = [fieldTime(server.now()), fieldTime(server.now() + 7 * 24 * HOUR)].map((time) => new Date(time).getTime());
+    const [[log, entry]] = Object.entries(server.value('mod/log')) as Array<[string, Record<string, unknown>]>;
+    expect(server.value('config/news')).toEqual({ n3: { t: 'Double SP this weekend', b: 'Every ranked game gives twice as much.', go: 'leaderboard', from, end, log } });
+    expect(entry).toMatchObject({ by: 'boss1', act: 'news', tgt: 'n3', t: 'Double SP this weekend', end });
+    expect(server.asked).toHaveLength(1);
+    expect([note(3), state(3), place(3)[0]]).toEqual([MOD_TEXT.newsSaved, NEWS_TAB_TEXT.shown(timeText(end, server.now())), 'Double SP this weekend']);
+
+    find<HTMLSelectElement>('#mod-news-n3-go').value = '';
+    await save(3);
+    expect(server.value('config/news/n3')).not.toHaveProperty('go');
+  });
+
+  it('what is missing or wrong is said, and nothing is written', async () => {
+    await open();
+    const [from, end] = ['#mod-news-n0-from', '#mod-news-n0-end'];
+    await save(0);
+    expect(note(0)).toBe(NEWS_TAB_TEXT.noTitle);
+    type('#mod-news-n0-title', 'News');
+    for (const [start, stop, words] of [
+      ['', fieldTime(NOON + HOUR), NEWS_TAB_TEXT.noTimes],
+      [fieldTime(NOON + HOUR), fieldTime(NOON + HOUR), NEWS_TAB_TEXT.wrongOrder],
+      [fieldTime(NOON - 2 * HOUR), fieldTime(NOON - HOUR), NEWS_TAB_TEXT.endPassed],
+    ]) {
+      type(from, start);
+      type(end, stop);
+      await save(0);
+      expect(note(0)).toBe(words);
+    }
+    expect(server.asked).toEqual([]);
+  });
+
+  it('Take down ends it now; the words stay in the form for the next time', async () => {
+    server.put({ 'config/news/n1': row({ from: NOON + HOUR, end: NOON + 2 * HOUR }) });
+    await open();
+    find('#btn-mod-news-n1-take').click();
+    await settle(1_000);
+    const { from, end } = server.value('config/news/n1') as Record<string, number>;
+    expect([from, end <= server.now()]).toEqual([end, true]);
+    expect([note(1), state(1), seen('#btn-mod-news-n1-take')]).toEqual([MOD_TEXT.newsTaken, NEWS_TAB_TEXT.over(timeText(end, server.now())), null]);
+    expect(place(1).slice(0, 3)).toEqual(['The cup begins', 'Three hours, every ranked game counts.', 'cup']);
+  });
+
+  it('what is typed stays while other settings arrive; another admin\'s write to the same place replaces it', async () => {
+    await open();
+    type('#mod-news-n0-title', 'Half a title');
+    server.put({ 'config/flags/dm': false, 'config/news/n1': row() });
+    await settle();
+    expect([place(0)[0], place(1)[0]]).toEqual(['Half a title', 'The cup begins']);
+    server.put({ 'config/news/n0': row({ t: 'From the other admin' }) });
+    await settle();
+    expect(place(0)[0]).toBe('From the other admin');
+  });
+
+  it('an admin who is no longer one sees the forms no more', async () => {
+    server.put({ 'config/news/n0': row() });
+    await open();
+    expect(seen('#mod-news-n0-title')).not.toBeNull();
+    server.put({ 'admins/boss1': null });
+    await settle();
+    expect([seen('#mod-news-status'), seen('#mod-news-n0-title')]).toEqual([TAB_TEXT.goneAdmin, null]);
   });
 });
 

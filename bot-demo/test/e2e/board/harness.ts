@@ -1,0 +1,199 @@
+// The game screen with full boards in set positions, for the board's browser suite (board.e2e.test.ts).
+//
+// Served by the e2e dev server at <base>test/e2e/board/index.html?scene=<scene>[&local][&name=<opponent>]
+// [&around=casual|ranked[&notices]]. No Firebase and no network: an online game on the seam tests'
+// FakeOnlineController (test/match/local/fakes.ts), or with &local one against Willow on a LocalBotController.
+// &around puts an online match's own items around the board (the chat, auto-pass, the stakes, the notices),
+// as OnlineMatchScreen does, on stand-ins for the match and for a database with nothing but the settings in it; &notices
+// shows what they say now and then: the opponent is gone, the turn window ends the turn, auto-pass explains itself.
+//
+//   play     the player's play 1, five landscapes and four beings a side
+//   crowd    more than fits: ten beings, nine landscapes and ten cards in the hand, four in the ritual zone
+//   tapped   what lies on its side: the Ancients, landscapes and beings of both sides
+//   attack   the player's attackers step: two picked, one of them a flyer
+//   charge   the attackers step with eight attackers picked
+//   block    the opponent attacks with three; one is blocked, a second blocker is selected
+//   answer   the opponent's turn: their card and the player's answer on the stack, the player's priority
+//   cancel   the same with three cards: their Ignite, the player's Cancel for it, their Cancel for that one; the
+//            player holds a second Cancel, which now has two cards to choose from
+//   bare     the first turn: nothing in play, no Ancient left
+//
+// window.__board: ready, and the screen's state.
+import '../../../src/style.css';
+import { createInitialGameState, getPlayerState } from '../../../src/game/engine';
+import { applyAction } from '../../../src/game/reducer';
+import { LocalBotController } from '../../../src/match/LocalBotController';
+import type { OnlineMatchController } from '../../../src/match/online/OnlineMatchController';
+import type { Resilience } from '../../../src/match/online/resilience';
+import type { OnlineMatchSession } from '../../../src/match/online/session';
+import { memoryStore } from '../../../src/match/online/storage';
+import type { MatchMeta } from '../../../src/net/contract';
+import type { FirebaseClient } from '../../../src/net/firebase';
+import { onlineLimits } from '../../../src/net/limits';
+import { BotGameScreen } from '../../../src/screens/BotGameScreen';
+import { MatchChrome, type MatchChromeItem } from '../../../src/screens/match/chrome';
+import { matchChat, matchChatOver } from '../../../src/ui/MatchChat';
+import { AUTO_PASS_STORAGE_KEY, autoPassChip, mountAutoPass } from '../../../src/ui/match/AutoPassChip';
+import { opponentStatus } from '../../../src/ui/match/OpponentStatus';
+import { stakesLine } from '../../../src/ui/match/StakesLine';
+import { turnWindowItem } from '../../../src/ui/match/TurnWindowNotice';
+import CONFIG from '../../../tools/config/config.test.json';
+import type { CardInstance, GameState, PlayerGameState } from '../../../src/types';
+import { BOT, FakeOnlineController, HUMAN, SEED, user, withPlayer } from '../../match/local/fakes';
+
+type Zone = 'hand' | 'battlefield' | 'yard' | 'ritualZone' | 'exile';
+type Side = Partial<Record<Zone, string[]>> & { ancient?: string; tapped?: string[]; noAncient?: boolean };
+
+const params = new URLSearchParams(location.search);
+const scene = params.get('scene') ?? 'play';
+const local = params.has('local');
+const name = params.get('name') ?? 'Bo';
+const me = local ? HUMAN : 'boardHarnessAnn';
+const them = local ? BOT : 'boardHarnessBo';
+
+const many = (defId: string, n: number): string[] => Array<string>(n).fill(defId);
+
+/** `cards` out of the deck into their zones; the hand starts empty. */
+function laid(s: GameState, uid: string, side: Side): GameState {
+  const ps = getPlayerState(s, uid);
+  const deck = [...ps.hand, ...ps.deck];
+  const take = (defId: string): CardInstance => {
+    const at = deck.findIndex((c) => c.defId === defId);
+    if (at < 0) throw new Error(`board harness: no ${defId} left in the deck`);
+    return deck.splice(at, 1)[0];
+  };
+  const zones = { hand: [], battlefield: [], yard: [], ritualZone: [], exile: [], ...side } as Record<Zone, string[]>;
+  const left = [...(side.tapped ?? [])];
+  const laidOut = Object.fromEntries((['hand', 'battlefield', 'yard', 'ritualZone', 'exile'] as const).map((zone) =>
+    [zone, zones[zone].map((defId) => {
+      const card = take(defId);
+      const at = zone === 'battlefield' ? left.indexOf(defId) : -1;
+      if (at < 0) return card;
+      left.splice(at, 1);
+      return { ...card, exhausted: true };
+    })])) as Pick<PlayerGameState, Zone>;
+  const ancient = side.noAncient || !ps.ancient ? null : { ...ps.ancient, exhausted: side.tapped?.includes('ancient') ?? false };
+  return withPlayer(s, uid, (p) => ({ ...p, ...laidOut, deck, ancient }));
+}
+
+/** The game with both Ancients chosen, then `mine` and `theirs` laid out; the player's play 1. */
+function game(mine: Side, theirs: Side): GameState {
+  const online = !local;
+  let s = createInitialGameState(online ? 'harness-match' : 'local_bot_game', me, them, 100, 100, { seed: SEED, now: Date.now() });
+  for (const [by, defId] of [[me, mine.ancient ?? 'smoldering_volcano'], [them, theirs.ancient ?? 'misty_isle']] as const) {
+    const r = applyAction(s, by, { t: 'selectAncient', defId }, { now: Date.now(), online });
+    if (!r.ok) throw new Error(`board harness: ${r.reason}`);
+    s = r.state;
+  }
+  s = laid(laid(s, me, mine), them, theirs);
+  return { ...s, currentTurn: me, priorityPlayer: me, phase: 'play1', combatStep: 'none', turnNumber: 9, p1TurnCount: 5, p2TurnCount: 4, log: [
+    ...s.log, `${them} drew 1 card(s).`, `${them} played a Landscape.`, `${them} played Merfolk (exhausted 2 landscape(s)) — on stack.`,
+    'Merfolk entered the battlefield.', 'Combat resolved.', `--- Turn 9: ${me} ---`, `${me} drew 1 card(s).`,
+  ] };
+}
+
+/** The ids of `defIds`' cards on `uid`'s battlefield, each card once. */
+function ids(s: GameState, uid: string, defIds: string[]): string[] {
+  const free = [...getPlayerState(s, uid).battlefield];
+  return defIds.map((defId) => free.splice(free.findIndex((c) => c.defId === defId), 1)[0].id);
+}
+
+const FIVE = many('landscape', 5);
+const CROWD = ['pondus', 'pondus', 'shroon', 'shroon', 'merfolk', 'merfolk', 'wasp', 'wasp', 'insect', 'insect'];
+const HAND = ['ignite', 'landscape', 'pondus', 'merfolk', 'grow'];
+const PLAY: Side = { hand: HAND, battlefield: [...FIVE, 'pondus', 'shroon', 'merfolk', 'wasp'], yard: ['spike'], exile: ['ignite'] };
+const THEIRS: Side = { hand: ['landscape', 'ignite', 'insect', 'cancel'], battlefield: [...FIVE, 'cephalodon', 'cephalodon', 'merfolk', 'insect'], yard: ['ignite'] };
+
+function state(): GameState {
+  switch (scene) {
+    case 'play': return game(PLAY, THEIRS);
+    case 'crowd': return game(
+      { hand: ['ignite', 'ignite', 'landscape', 'landscape', 'pondus', 'merfolk', 'grow', 'cancel', 'spike', 'insect'], battlefield: [...many('landscape', 9), ...CROWD], yard: many('landscape', 10), ritualZone: ['landscape', 'landscape', 'insect', 'ignite'], tapped: many('landscape', 3) },
+      { hand: ['landscape', 'ignite', 'insect', 'cancel', 'landscape', 'grow', 'spike', 'spike', 'spike', 'landscape'], battlefield: [...many('landscape', 9), ...CROWD], yard: ['ignite', 'ignite'], tapped: [...many('landscape', 4), 'shroon'] });
+    case 'tapped': return game(
+      { ...PLAY, tapped: [...many('landscape', 5), 'pondus', 'shroon', 'ancient'] }, { ...THEIRS, tapped: [...many('landscape', 5), 'cephalodon', 'insect', 'ancient'] });
+    case 'attack': case 'charge': {
+      const crowd = scene === 'charge';
+      const s = game(crowd ? { ...PLAY, battlefield: [...FIVE, ...CROWD] } : PLAY, THEIRS);
+      const picked = ids(s, me, crowd ? CROWD.slice(0, 8) : ['pondus', 'wasp']);
+      return { ...withPlayer(s, me, (p) => ({ ...p, attackers: picked })), phase: 'combat', combatStep: 'attackers' };
+    }
+    case 'block': {
+      const s = game(PLAY, { ...THEIRS, battlefield: [...FIVE, 'cephalodon', 'cephalodon', 'merfolk', 'wasp'] });
+      const attackers = ids(s, them, ['cephalodon', 'merfolk', 'wasp']);
+      const [blocker] = ids(s, me, ['shroon']);
+      return { ...withPlayer(withPlayer(s, them, (p) => ({ ...p, attackers })), me, (p) => ({ ...p, blockers: { [blocker]: attackers[0] } })),
+        currentTurn: them, priorityPlayer: me, phase: 'combat', combatStep: 'blocks' };
+    }
+    case 'answer': case 'cancel': {
+      const cancels = scene === 'cancel';
+      let s: GameState = { ...game(cancels ? { ...PLAY, hand: ['cancel', 'cancel', ...HAND] } : PLAY, THEIRS), currentTurn: them, priorityPlayer: them };
+      const play = (by: string, defId: string, target: string) => {
+        const card = getPlayerState(s, by).hand.find((c) => c.defId === defId)!;
+        const r = applyAction(s, by, { t: 'playCard', cardId: card.id, target }, { now: Date.now(), online: !local });
+        if (!r.ok) throw new Error(`board harness: ${r.reason}`);
+        s = r.state;
+      };
+      play(them, 'ignite', ids(s, me, ['merfolk'])[0]);
+      if (cancels) {
+        play(me, 'cancel', s.stack.at(-1)!.id);
+        play(them, 'cancel', s.stack.at(-1)!.id);
+        return s;
+      }
+      play(me, 'ignite', 'opponent');
+      const pass = applyAction(s, them, { t: 'passPriority' }, { now: Date.now(), online: !local });
+      if (!pass.ok) throw new Error(`board harness: ${pass.reason}`);
+      return pass.state;
+    }
+    case 'bare': return game({ hand: [...HAND, 'spike', 'insect'], noAncient: true }, { hand: many('landscape', 7), noAncient: true });
+    default: throw new Error(`board harness: no scene ${scene}`);
+  }
+}
+
+/** `board` as OnlineMatchScreen puts it on the page, with the match's items around it. */
+function around(board: HTMLElement): HTMLElement {
+  const at = (path: unknown) => ({ val: () => (path === 'config' ? CONFIG : null), exists: () => path === 'config', forEach: () => false });
+  const empty = {
+    ref: (_db: unknown, path?: string) => path,
+    get: async (path: unknown) => at(path),
+    onValue: (path: unknown, hear: (snap: ReturnType<typeof at>) => void) => (queueMicrotask(() => hear(at(path))), () => {}),
+  };
+  const sdk = new Proxy(empty as Record<string, unknown>, { get: (fns, name: string) => fns[name] ?? (() => () => {}) });
+  const ranked = params.get('around') === 'ranked';
+  const notices = params.has('notices');
+  const soon = Date.now() + 45_000;
+  const session = {
+    mid: '-NboardHarness000001', phase: 'playing', viewerUid: me, opponent: { uid: them, name }, limits: onlineLimits(), isConnected: true,
+    meta: () => ({ a: me, b: them, mode: ranked ? 'ranked' : 'casual', v: 2, at: Date.now(), ra: 1250, rb: 1180, ga: 14, gb: 30, sa: 13, sb: 19, pl: false }) as unknown as MatchMeta,
+    state: () => null, seq: () => 0, head: () => null, result: () => null, serverNow: () => Date.now(), onChange: () => () => {}, submit: () => new Promise(() => {}), opponentPresence: () => null,
+  } as unknown as OnlineMatchSession;
+  const resilience = {
+    view: () => ({ turn: { mine: true, ...(notices ? { byWindow: true } : {}) }, abandon: { opponentOff: notices, offSince: soon, claimAt: notices ? soon : null, willClaim: notices } }),
+    subscribe: () => () => {},
+  } as unknown as Resilience;
+  const store = memoryStore();
+  if (!notices) store.setItem(AUTO_PASS_STORAGE_KEY, '{"on":true,"explained":true}');
+  const items: MatchChromeItem[] = [opponentStatus, turnWindowItem, { ...autoPassChip, mount: (ctx) => mountAutoPass(ctx.session, store) }, matchChat, matchChatOver, stakesLine];
+  const chrome = new MatchChrome(items, {
+    client: { db: {}, auth: { currentUser: null }, sdk: { database: sdk, auth: sdk } } as unknown as FirebaseClient, uid: me, name: me, serverNow: () => Date.now(), navigate: () => {},
+    presence: { uid: me, name: me, isConnected: () => true, getStatus: () => 'match', setStatus: async () => {}, onConnectionChange: () => () => {}, stop: async () => {} } as never,
+    session, controller: {} as OnlineMatchController, resilience: () => resilience,
+  });
+  const page = document.createElement('div');
+  page.id = 'online-match';
+  page.style.display = 'contents';
+  page.append(board, ...chrome.mount());
+  return page;
+}
+
+const start = state();
+const ctl = local ? new LocalBotController(start, HUMAN, { now: () => Date.now() }) : new FakeOnlineController(start, me);
+const screen = new BotGameScreen(user(me), () => {}, { controller: ctl, ...(local ? {} : { opponentName: name }) });
+document.getElementById('app')!.replaceChildren(params.has('around') ? around(screen.getElement()) : screen.getElement());
+// The screen drew itself before it was in the page: draw it again, as the next move would.
+(screen as unknown as { render(): void }).render();
+if (scene === 'block') {
+  // The second blocker is selected, its attacker not clicked yet.
+  screen.getElement().querySelector<HTMLElement>('#my-being-zone .card[data-def="pondus"]')!.click();
+}
+(window as unknown as { __board: unknown }).__board = { ready: true, state: () => ctl.state, screen };

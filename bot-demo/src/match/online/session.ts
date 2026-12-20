@@ -37,7 +37,7 @@ import { serverNow as pageServerNow } from '../../net/serverTime';
 import type { PresenceStatus } from '../../net/presence';
 import {
   ANCIENT_IDS, BUDGET_FREE_ACTIONS, FORFEIT_WHYS, LIMITS, actionKey, actionsPath, activePath, claimPath, headPath,
-  isRankedMeta, isUid, matchPath, matchPresencePath, moveUpdate, okPath, otherPlayer, parseActionKey, pickUpdate,
+  isRankedMeta, isSkin, isUid, matchPath, matchPresencePath, moveUpdate, okPath, otherPlayer, parseActionKey, pickUpdate,
   presencePath, resultPath, setupPath, startUpdate, voidPath,
   type ClaimWhy, type Limits, type MatchHead, type MatchId, type MatchMeta, type MatchPresenceValue,
   type MatchResult, type MatchSetup, type Outcome, type ResultVoid, type SetupPick, type Stamped,
@@ -87,6 +87,8 @@ export interface OnlineMatchSessionOptions {
   readonly mid: MatchId;
   /** The signed-in player (auth.uid). */
   readonly uid: Uid;
+  /** The card back that the opponent sees on this player's hand (contract.ts SKIN_RE). None: the game's own. */
+  readonly skin?: string | null;
   /** Lobby presence: set to 'match' while the session runs and back to 'lobby' at the end. */
   readonly presence?: { setStatus(status: PresenceStatus): Promise<void>; getStatus?(): PresenceStatus } | null;
   /** The rules' limits and the game timers. Defaults to LIMITS; tests pass TEST_LIMITS. */
@@ -231,6 +233,7 @@ export class OnlineMatchSession {
 
   private readonly client: FirebaseClient;
   private readonly db: FirebaseClient['sdk']['database'];
+  private readonly skin: string | null;
   private readonly lobby: OnlineMatchSessionOptions['presence'];
   private readonly clock: () => number;
   private readonly store: KeyValueStore | null;
@@ -336,6 +339,7 @@ export class OnlineMatchSession {
     this.db = options.client.sdk.database;
     this.mid = options.mid;
     this.viewerUid = options.uid;
+    this.skin = options.skin ?? null;
     this.lobby = options.presence ?? null;
     this.limits = options.limits ?? LIMITS;
     this.clock = options.serverNow ?? pageServerNow;
@@ -506,6 +510,12 @@ export class OnlineMatchSession {
 
   setup(): MatchSetup {
     return this._setup;
+  }
+
+  /** The card back that this player came with; null for the game's own, and before their commit. */
+  skinOf(uid: Uid): string | null {
+    const skin = this._setup.c?.[uid]?.k;
+    return isSkin(skin) ? skin : null;
   }
 
   /** The result the server confirmed (see outcome). */
@@ -1038,7 +1048,10 @@ export class OnlineMatchSession {
           const h = await commitFor(secret, this.digestProvider);
           if (this.disposed || hasResult(this._result)) return;
           const db = this.db;
-          await db.set(db.ref(this.client.db, `${setupPath(this.mid)}/c/${me}`), { h, at: db.serverTimestamp() });
+          const commit = (looks: { k?: string }) => db.set(db.ref(this.client.db, `${setupPath(this.mid)}/c/${me}`), { h, at: db.serverTimestamp(), ...looks });
+          if (this.skin === null) await commit({});
+          // Refused with the card back, for a row that the database doesn't have: looks must not cost a match.
+          else await commit({ k: this.skin }).catch(() => commit({}));
           this._secretStatus = 'ok';
         }, () => {
           // Refused: the commit exists already (another tab) or a result froze the setup.

@@ -48,6 +48,9 @@ export interface WillowRunResult {
     board: boolean;
     gameOver: boolean;
     backToStart: boolean;
+    /** The achievements in this browser's record after the game, by id, and the notice that is on screen then. */
+    unlocked: string[];
+    notice: string;
   };
   stats: {
     steps: number;
@@ -63,6 +66,10 @@ export const DEFAULT_STEP_MS = 100;
 export const DEFAULT_MAX_TURNS = 80;
 /** Fail if nothing on screen changes for this long (the game's own timeouts are 30 s). */
 const STUCK_MS = 120_000;
+/** src/net/achievements.ts DEVICE_ACHIEVEMENTS_KEY (written out: golden.ts runs this file in plain Node, which can't load src/). */
+const ACHIEVEMENTS_KEY = 'scape_achievements_v1';
+/** The notice waits this long at most for what else the end of a game unlocks (src/ui/AchievementNotice.ts GATHER_MS). */
+const NOTICE_MS = 300;
 /** Real-time limit for one action's click (the page clock is paused meanwhile). */
 const ACTION_TIMEOUT_MS = 10_000;
 
@@ -157,7 +164,9 @@ export async function runWillowGame(opts: WillowRunOptions): Promise<WillowRunRe
     end: null,
     after: null,
   };
-  const flow = { startScreen: false, ancientOptions: [] as string[], board: false, gameOver: false, backToStart: false };
+  const flow: WillowRunResult['flow'] = {
+    startScreen: false, ancientOptions: [], board: false, gameOver: false, backToStart: false, unlocked: [], notice: '',
+  };
   const stats = { steps: 0, actions: 0, virtualMs: 0, realMs: 0, random: null as DeterminismInfo['calls'] | null };
   const merger = new LogMerger();
 
@@ -299,6 +308,12 @@ export async function runWillowGame(opts: WillowRunOptions): Promise<WillowRunRe
     const after = await until('the start screen after the game', (s) => s.screen === 'start' && !!s.start?.playButton);
     flow.backToStart = true;
     transcript.after = { playButton: after.start!.playButton, willow: after.start!.willow };
+
+    // What the game unlocked. It is not part of the transcript, so it is read once that is complete.
+    await tick(NOTICE_MS);
+    const record = await p.evaluate((key) => localStorage.getItem(key), ACHIEVEMENTS_KEY);
+    flow.unlocked = Object.keys((JSON.parse(record ?? '{}') as { got?: object }).got ?? {}).sort();
+    flow.notice = await p.locator('#achievement-notice').innerText();
 
     const leaks = projectionViolations(transcript);
     if (leaks.length) throw new Error(`The transcript records what the golden must not compare:\n  ${leaks.join('\n  ')}`);

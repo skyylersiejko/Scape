@@ -2,20 +2,29 @@
 //
 // Mounts LobbyScreen with a fake Matchmaker and a fake online feed (no Firebase, no
 // network), or, for state=banner, a real Willow game with the match-found banner over it.
-// Served by the e2e dev server at <base>test/e2e/lobby/index.html?state=<state>[&capped=1]
-// with state one of idle, joining, searching, paired, error, banner. Times come from the
-// page clock, which the test pauses. window.__lobbyHarness records what the screen asked
-// for: the matchmaker's calls and the routes it navigated to.
+// Served by the e2e dev server at <base>test/e2e/lobby/index.html?state=<state>, with state
+// one of idle, joining, searching, paired, error, active, banner, and:
+//   &capped=1   the list of who is online is cut
+//   &news=<n>   so many pieces of news (0-5), the second as long as the rules allow
+//   &cup=1      the clock of the next Saturday Cup on the banner
+//   &full=1     stand-ins in every place that the lobby's features fill: all tabs, chat, friends
+// Times come from the page clock, which the test pauses. window.__lobbyHarness records what the
+// screen asked for: the matchmaker's calls and the routes it navigated to.
 
 import '../../../src/style.css';
 import type { Navigate, OnlineContext, Route } from '../../../src/main';
+import { NEWS_SLOTS, NEWS_TEXT_MAX, NEWS_TITLE_MAX } from '../../../src/net/contract';
 import type { FirebaseClient } from '../../../src/net/firebase';
 import type { Matchmaker, MatchmakingState } from '../../../src/net/matchmaking';
+import type { NewsItem } from '../../../src/net/news';
 import type { OnlineUser, PresenceHandle, PresenceStatus } from '../../../src/net/presence';
 import { BotGameScreen } from '../../../src/screens/BotGameScreen';
 import { LobbyScreen, type SubscribeOnline } from '../../../src/screens/LobbyScreen';
+import { playCard, tile } from '../../../src/screens/lobby/boxes';
+import type { LobbyPanel, LobbyPlace } from '../../../src/screens/lobby/panels';
 import { mountMatchFoundBanner } from '../../../src/screens/MatchFoundBanner';
 import type { User } from '../../../src/types';
+import { el } from '../../../src/ui/dom';
 
 const HARNESS_MID = '-Nx_9harnessmatch001';
 const HOSTILE = '<img src=x onerror=alert(1)>';
@@ -33,6 +42,7 @@ interface Harness {
 const params = new URLSearchParams(location.search);
 const view = params.get('state') ?? 'idle';
 const capped = params.get('capped') === '1';
+const full = params.get('full') === '1';
 const harness: Harness = { calls: [], routes: [], ready: false, state: () => mm.state() };
 (window as unknown as { __lobbyHarness: Harness }).__lobbyHarness = harness;
 
@@ -100,14 +110,14 @@ function initialState(): MatchmakingState {
 const mm = new HarnessMatchmaker(initialState());
 const myStatus: PresenceStatus = view === 'searching' || view === 'paired' ? 'queue' : 'lobby';
 const players: OnlineUser[] = [
-  { uid: 'harnessA1', name: 'Guest-0007', st: 'match', at: 1 },
-  { uid: OPPONENT.uid, name: OPPONENT.name, st: view === 'paired' ? 'queue' : 'lobby', at: 1 },
-  { uid: 'harnessB3', name: 'Guest-5150', st: 'willow', at: 1 },
-  { uid: ME.uid, name: ME.name, st: myStatus, at: 1 },
-  { uid: 'harnessC4', name: HOSTILE, st: 'lobby', at: 1 },
-  { uid: 'harnessD5', name: 'Guest-31337', st: 'queue', at: 1 },
-  { uid: 'harnessE6', name: 'Guest-8', st: 'match', at: 1 },
-  { uid: 'harnessF7', name: 'Guest-123456', st: null, at: 1 },
+  { uid: 'harnessA1', name: 'Guest-0007', st: 'match', picture: 'a1', at: 1 },
+  { uid: OPPONENT.uid, name: OPPONENT.name, st: view === 'paired' ? 'queue' : 'lobby', picture: null, at: 1 },
+  { uid: 'harnessB3', name: 'Guest-5150', st: 'willow', picture: 'd3', at: 1 },
+  { uid: ME.uid, name: ME.name, st: myStatus, picture: null, at: 1 },
+  { uid: 'harnessC4', name: HOSTILE, st: 'lobby', picture: 'f6', at: 1 },
+  { uid: 'harnessD5', name: 'Guest-31337', st: 'queue', picture: null, at: 1 },
+  { uid: 'harnessE6', name: 'Guest-8', st: 'match', picture: 'e4', at: 1 },
+  { uid: 'harnessF7', name: 'Guest-123456', st: null, picture: null, at: 1 },
 ];
 
 const subscribeOnline: SubscribeOnline = (_client, listener, options) => {
@@ -123,6 +133,7 @@ const subscribeOnline: SubscribeOnline = (_client, listener, options) => {
 const presence: PresenceHandle = {
   uid: ME.uid,
   name: ME.name,
+  picture: 'b2',
   isConnected: () => true,
   getStatus: () => myStatus,
   setStatus: async () => {},
@@ -132,6 +143,34 @@ const presence: PresenceHandle = {
   },
   stop: async () => {},
 };
+
+const longest = (words: string, max: number) => words.repeat(Math.ceil(max / words.length)).slice(0, max - 1).trimEnd() + '.';
+const news: NewsItem[] = [
+  { title: 'The cup begins at noon', text: 'Three hours, every ranked game counts.', go: 'cup' as const },
+  { title: longest('A title of forty characters ', NEWS_TITLE_MAX), text: longest('A text as long as a hundred characters ', NEWS_TEXT_MAX), go: 'leaderboard' as const },
+  { title: 'Short', text: '', go: null },
+  { title: 'Your profile has moved', text: 'It is a tab of the lobby now.', go: 'profile' as const },
+  { title: HOSTILE, text: HOSTILE, go: 'friends' as const },
+].slice(0, Number(params.get('news') ?? 0)).map((item, i) => ({ ...item, slot: NEWS_SLOTS[i], from: 0, end: Number.MAX_SAFE_INTEGER }));
+
+const HOUR = 3_600_000;
+/** In about six days, from 10 PM to 1 AM: as long as a cup's hours can be in words. */
+const from = new Date().setHours(22, 0, 0, 0) + 6 * 24 * HOUR;
+const nextCup = { k: '2026-12-26', from, to: from + 3 * HOUR, end: from + 4 * HOUR };
+
+/** Stand-ins for what the features put into the lobby: made of the same boxes. */
+function standIns(): LobbyPanel[] {
+  const put = (place: LobbyPlace, make: () => HTMLElement): LobbyPanel => ({ id: `stand-in-${place}`, place, order: 10, mount: () => ({ el: make(), dispose() {} }) });
+  const side = (name: string) => el('section', { class: 'lobby-panel' }, el('h2', { class: 'lobby-panel-header' }, name), el('p', { class: 'lobby-panel-content' }, `${name} goes here.`));
+  const page = (name: string) => el('section', null, Array.from({ length: 12 }, (_, i) => el('p', null, `${name}, line ${i + 1}`)));
+  return [
+    put('bar', () => el('span', { class: 'sp-pill' }, '340 SP')),
+    put('card', () => playCard({ id: 'stand-in-ranked', heading: 'Ranked', color: 'gold', art: el('p', null, '1480 Expert'), text: el('p', null, 'You meet players within 300 points of your rating.'), button: el('button', { class: 'btn-gold lobby-card-button', attrs: { type: 'button' } }, 'Play Ranked') })),
+    put('play', () => tile({ id: 'stand-in-tile', emblem: 'sun', heading: 'First win today: +30 SP', text: el('p', null, 'Your first ranked win of a day pays extra.') })),
+    ...(['cup', 'profile', 'achievements', 'skins'] as const).map((tab) => put(tab, () => page(tab))),
+    put('chat', () => side('Lobby Chat')), put('friends', () => side('Friends')),
+  ];
+}
 
 const app = document.getElementById('app')!;
 let current: { destroy(): void } | null = null;
@@ -162,7 +201,13 @@ if (view === 'banner') {
     serverNow: () => Date.now(),
     navigate,
   };
-  const screen = new LobbyScreen(ctx, mm, { subscribeOnline });
+  const screen = new LobbyScreen(ctx, mm, {
+    subscribeOnline,
+    panels: full ? standIns() : [],
+    news: { value: { news }, subscribe: () => () => {} },
+    cup: params.get('cup') === '1' ? { now: { begun: null, next: nextCup, over: null, until: null }, subscribe: () => () => {} } : null,
+    ...(view === 'active' ? { watchActiveMatch: (listener: (mid: string | null) => void) => { listener(HARNESS_MID); return () => {}; } } : {}),
+  });
   app.replaceChildren(screen.getElement());
   current = screen;
 }

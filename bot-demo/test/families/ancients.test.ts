@@ -92,11 +92,12 @@ describe('useAncient', () => {
   const withAncient = (defId: string, setup: Parameters<typeof game>[0] = {}) =>
     game({ ...setup, p1: { ...setup.p1, ancient: card('p1-ancient', defId, P1) } });
 
-  it.each(MODES)('%s: Nest of Swarm makes two insects, taps the Ancient and passes priority', (_m, ctx) => {
+  it.each(MODES)('%s: Nest of Swarm makes two insects and taps the Ancient; its player goes on', (_m, ctx) => {
     const next = ok(act(withAncient('nest_of_swarm'), P1, { t: 'useAncient' }, ctx));
     expect(player(next, P1).battlefield.map(c => c.defId)).toEqual(['insect', 'insect']);
     expect(player(next, P1).ancient?.exhausted).toBe(true);
-    expect(next.priorityPlayer).toBe(P2);
+    expect(next.priorityPlayer).toBe(P1);
+    ok(act(next, P1, { t: 'advancePhase' }, ctx));
   });
 
   it.each(MODES)("%s: usable on the opponent's turn and in response to the stack while holding priority", (_m, ctx) => {
@@ -106,7 +107,20 @@ describe('useAncient', () => {
       p2: { limbo: [card('p2-merfolk', 'merfolk', P2)] },
       patch: { stack: [{ id: 'st1', cardInstanceId: 'p2-merfolk', cardDefId: 'merfolk', playerId: P2 }] },
     });
-    ok(act(stacked, P1, { t: 'useAncient' }, ctx));
+    expect(ok(act(stacked, P1, { t: 'useAncient' }, ctx)).priorityPlayer).toBe(P1);
+  });
+
+  it.each(MODES)('%s: over a stack its player goes on too, and a pass from before it no longer counts', (_m, ctx) => {
+    const cast = ok(act(withAncient('misty_isle', { p1: { hand: [card('p1-ignite', 'ignite', P1)] } }), P1,
+      { t: 'playCard', cardId: 'p1-ignite', target: 'opponent' }, ctx));
+    const passed = ok(act(cast, P2, { t: 'passPriority' }, ctx));
+    const used = ok(act(passed, P1, { t: 'useAncient' }, ctx));
+    expect([used.priorityPlayer, used.stack.length]).toEqual([P1, 1]);
+    // My pass goes to the opponent, who may answer the Ignite again; theirs resolves it.
+    const mine = ok(act(used, P1, { t: 'passPriority' }, ctx));
+    expect([mine.priorityPlayer, mine.stack.length]).toEqual([P2, 1]);
+    const both = ok(act(mine, P2, { t: 'passPriority' }, ctx));
+    expect([both.stack.length, player(both, P2).willPower]).toEqual([0, player(passed, P2).willPower - 2]);
   });
 
   it.each(MODES)('%s: rejects no priority, the wrong phase, a used Ancient, no Ancient, a stranger', (_m, ctx) => {

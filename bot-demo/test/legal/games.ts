@@ -11,6 +11,7 @@ import { getPlayerState } from '../../src/game/engine';
 import { enumerateActions, type LegalCtx } from '../../src/game/legal';
 import { getPending } from '../../src/game/pending';
 import { applyAction } from '../../src/game/reducer';
+import type { MatchUpdate } from '../../src/match/MatchController';
 import { buildStartState } from '../../src/match/online/replay';
 import { seededRandom } from '../match/online/driver';
 import { isLandscape } from './positions';
@@ -53,18 +54,25 @@ function startOf(seed: number): GameState {
   return start.state;
 }
 
+interface GameOptions {
+  /** Told every move, as a match controller tells it. */
+  hear?: (update: MatchUpdate) => void;
+  /** Changes the start, such as the cards in the decks. */
+  deal?: (start: GameState) => GameState;
+}
+
 /** One game from start to finish, or its first `max` moves: every state in order. */
-export function playGame(seed: number, style: Style, max = 600): GameState[] {
+export function playGame(seed: number, style: Style, max = 600, { hear, deal }: GameOptions = {}): GameState[] {
   const rand = seededRandom(seed * 31 + 17);
-  const states = [startOf(seed)];
+  const states = [deal ? deal(startOf(seed)) : startOf(seed)];
   for (let s = states[0]; !s.winner && states.length <= max;) {
     const uid = getPending(s)!.actors[0];
     const weights = s.finalBlow ? IN_A_FINAL_BLOW : WEIGHTS[style];
     // A move at random among those of a kind picked by weight; a refused one is dropped and the draw repeated.
     const left = new Map<ActionType, GameAction[]>();
     for (const a of enumerateActions(s, uid)) if (weights[a.t]) left.set(a.t, [...(left.get(a.t) ?? []), a]);
-    let next: GameState | null = null;
-    let ending: GameState | null = null;
+    let next: MatchUpdate | null = null;
+    let ending: MatchUpdate | null = null;
     while (!next && left.size > 0) {
       const t = weighted([...left.keys()], k => weights[k]!, rand);
       const moves = left.get(t)!;
@@ -72,14 +80,16 @@ export function playGame(seed: number, style: Style, max = 600): GameState[] {
       if (moves.length === 0) left.delete(t);
       const r = applyAction(s, uid, move, NOW);
       if (!r.ok) continue;
+      const update = { state: r.state, events: r.events, move: { by: uid, action: move } };
       // Most games would end early: in the first half of the moves, turn down most moves that end it.
-      if (r.state.winner && states.length < max / 2 && rand() < 0.6) ending = r.state;
-      else next = r.state;
+      if (r.state.winner && states.length < max / 2 && rand() < 0.6) ending = update;
+      else next = update;
     }
     next ??= ending;
     if (!next) throw new Error(`seed ${seed}: no move in ${getPending(s)!.kind}`);
-    states.push(next);
-    s = next;
+    hear?.(next);
+    states.push(next.state);
+    s = next.state;
   }
   return states;
 }

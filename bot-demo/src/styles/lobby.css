@@ -1,162 +1,318 @@
-/* Online lobby (screens/LobbyScreen.ts), its tabs (ui/BottomTabs.ts) and the match-found banner
-   (screens/MatchFoundBanner.ts).
-   Builds on the lobby classes of style.css (.lobby-screen, .lobby-flex-body, .lobby-panel*,
-   .lobby-player-row, .lobby-empty, .lobby-matchmaking-*, .lobby-play-btn, .online-dot) and the
-   legacy lobby's panel layout. Every rule is scoped to .lobby-online or to the banner's own
-   classes, so no other screen changes. */
+/* Online lobby (screens/LobbyScreen.ts), its banner (screens/lobby/LobbyBanner.ts), tabs (ui/TabBar.ts)
+   and boxes (screens/lobby/boxes.ts), and the match-found banner (screens/MatchFoundBanner.ts).
+   Builds on style.css: .lobby-screen, .lobby-panel*, .lobby-player-row, .lobby-empty, .online-dot.
+   Every rule is scoped to .lobby-online or to classes that only the lobby has, so no other screen
+   changes. The screen says its shape in data attributes (lobby/layout.ts): data-layout is wide, medium
+   or narrow, data-low is true in a low window, data-chat is shared when the switch has the chat too. */
 
-/* ── Screen ─────────────────────────────────────────────────────────────────── */
+.lobby-online [hidden], .lobby-online .lobby-off { display: none !important; }
+/* For a screen reader only. */
+.lobby-online .lobby-unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .lobby-screen.lobby-online {
   height: 100%;
   min-height: 0;
-  background:
-    radial-gradient(ellipse at 50% 0%, #2d1b6933 0%, transparent 70%),
-    radial-gradient(ellipse at 50% 100%, #006b1c22 0%, transparent 70%),
-    var(--bg);
+  background: radial-gradient(ellipse at 50% 100%, #00340f55, transparent 60%), var(--bg);
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
 
-.lobby-online .lobby-navbar { flex-shrink: 0; gap: 10px; padding: 10px 16px; }
-.lobby-online .navbar-btn { font-size: 11px; padding: 6px 14px; }
-.lobby-online .navbar-brand { margin-right: 0; }
-.lobby-online .lobby-title { font-size: 10px; color: var(--text); text-shadow: var(--pixel-shadow); letter-spacing: 1px; }
-.lobby-online .lobby-status { gap: 8px; min-width: 0; flex-wrap: wrap; justify-content: flex-end; font-size: 12px; }
-.lobby-online .lobby-you { color: var(--text); }
-.lobby-online .lobby-connection::before { content: '·'; margin-right: 8px; color: var(--text-dim); }
-.lobby-online .lobby-connection.is-connected { color: var(--green); }
-.lobby-online .lobby-connection.is-unreachable { color: var(--red); }
+/* ── Buttons: flat, in plain letters ───────────────────────────────────────────
+   The lobby's own, and those of the chat and friends beside the tabs. :where() keeps the lists as
+   light as one class, so that each place can have sizes of its own. */
+
+.lobby-screen.lobby-online :where(.navbar-btn, .lobby-card-button, .lobby-tile button, .lobby-search-buttons button, .lobby-news-row button) { min-height: 40px; padding: 4px 16px; font-size: 14px; line-height: 1.3; }
+.lobby-screen.lobby-online :where(.navbar-btn, .lobby-card-button, .lobby-tile button, .lobby-search-buttons button, .lobby-news-row button,
+  .lobby-side :is(.chatbox-state, .chatbox-gate, .chatline, .friends-state, .friends-gate, .friends-buttons, .friends-add, .friends-foot, .dm-bar) button, .friends-player-button:not(.is-idle)) {
+  letter-spacing: 0; text-transform: none; color: var(--text); background: var(--flat); box-shadow: none;
+}
+.lobby-screen.lobby-online :where(.navbar-btn, .lobby-card-button, .lobby-tile button, .lobby-search-buttons button, .lobby-news-row button,
+  .lobby-side :is(.chatbox-state, .chatbox-gate, .chatline, .friends-state, .friends-gate, .friends-buttons, .friends-add, .friends-foot, .dm-bar) button, .friends-player-button:not(.is-idle)):hover {
+  transform: none; background: #351a68;
+}
+.lobby-screen.lobby-online .btn-green { color: #eafff0; background: #00601a; }
+.lobby-screen.lobby-online .btn-green:hover { background: #007d22; }
+.lobby-screen.lobby-online .btn-gold { color: var(--gold); background: #3d2a00; }
+.lobby-screen.lobby-online .btn-gold:hover { background: #594000; }
+.lobby-screen.lobby-online .btn-danger { color: #ff8099; background: #3d0010; }
+.lobby-screen.lobby-online .btn-danger:hover { background: #5c0018; }
+/* Disabled, a card's button says what stands in the way: it must stay readable. */
+.lobby-screen.lobby-online .lobby-card-button:disabled { opacity: 1; color: var(--text-dim); border-color: var(--line); background: var(--bg3); }
+.lobby-online :is(button, a, input):focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+
+/* ── The bar ─────────────────────────────────────────────────────────────────── */
+
+.lobby-online .lobby-navbar { flex: none; flex-wrap: nowrap; gap: 10px; padding: 8px 16px; }
+.lobby-bar-end { display: flex; align-items: center; gap: 12px; min-width: 0; margin-left: auto; }
+.lobby-online .lobby-me {
+  display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 40px; padding: 0 8px;
+  text-align: left; text-transform: none; letter-spacing: 0; color: var(--text); background: none; border: 0; box-shadow: none;
+}
+.lobby-online .lobby-me:hover { transform: none; background: var(--bg3); }
+.lobby-me-text { display: flex; flex-direction: column; min-width: 0; }
+.lobby-you { overflow: hidden; max-width: 100%; font-size: 15px; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+.lobby-link-line { display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 1.3; color: var(--text-dim); white-space: nowrap; }
+.lobby-connection.is-connected { color: var(--green); }
+.lobby-connection.is-unreachable { color: #ff8099; }
+.lobby-online .online-dot { flex: none; }
 .lobby-online .online-dot.is-offline { background: var(--text-dim); box-shadow: none; animation: none; }
 
-/* ── Panels: players on the left, Play Online beside them ───────────────────── */
+/* ── The banner: the logo in the middle, the cup's clock and the news beside it ── */
 
-.lobby-online .lobby-flex-body { height: auto; flex: 1; min-height: 0; }
-.lobby-online .lobby-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
-.lobby-online .lobby-panel-header { font-size: 11px; padding: 8px 10px; line-height: 1.4; }
-.lobby-online .lobby-players-panel { order: -1; width: 280px; }
-.lobby-online .lobby-play-panel { flex: 1; min-height: 0; }
-/* The other tabs' panels, in a column on the right. */
-.lobby-online .lobby-sidebar { flex: 0 0 320px; }
-/* A tab's part of the column lays its panels out as if it were not there. */
-.lobby-online .lobby-tab-section { display: contents; }
+.lobby-banner { position: relative; flex: none; display: flex; justify-content: center; overflow: hidden; background: #24104a; border-bottom: 2px solid var(--border); }
+.lobby-banner-inner {
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 20px;
+  width: 100%; max-width: 1240px; min-height: 156px; padding: 5px 20px;
+}
+.lobby-logo { grid-column: 2; width: 144px; height: 144px; }
+.lobby-online .lobby-cup {
+  display: grid; gap: 2px; justify-self: end; width: min(100%, 420px); padding: 10px 14px; font-size: 14px; line-height: 1.4; text-align: right;
+  letter-spacing: 0; text-transform: none; color: #d9c9ff; background: #0d0420d9; border: 2px solid #0008; box-shadow: none;
+}
+.lobby-online .lobby-cup:hover { transform: none; border-color: var(--purple-light); }
+.lobby-cup-left { font: 400 17px/1.6 'Press Start 2P', monospace; color: var(--gold); }
+.lobby-news { --dot: 24px; position: relative; grid-column: 3; width: min(100%, 420px); background: #0d0420d9; border: 2px solid #0008; }
+/* Every piece lies in the same place, so the plate is as high as the longest one needs. */
+.lobby-news-stack { display: grid; }
+.lobby-news-item { grid-area: 1 / 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 10px 14px; visibility: hidden; }
+.lobby-news-item.is-on { visibility: visible; }
+.lobby-news-title { font: 400 13px/1.5 'Press Start 2P', monospace; color: #fff; overflow-wrap: anywhere; }
+.lobby-news-text { font-size: 14px; line-height: 1.4; color: #d9c9ff; overflow-wrap: anywhere; }
+.lobby-news-row { display: flex; align-items: center; min-height: 32px; margin-top: auto; padding-right: calc(var(--dots, 0) * var(--dot)); }
+/* Not style.css's transition of everything: a button would stay for a moment after its piece has gone. */
+.lobby-online .lobby-news-row button { min-height: 32px; padding: 2px 12px; font-size: 13px; transition: background-color 0.1s; }
+/* One button for all the dots: a press on a dot goes there, beside them to the next piece. */
+.lobby-online .lobby-news-dots { position: absolute; right: 4px; bottom: 10px; display: flex; min-width: 48px; height: 32px; padding: 0; background: none; border: 0; box-shadow: none; }
+.lobby-online .lobby-news-dots:hover { transform: none; }
+.lobby-news-dots i { display: grid; place-items: center; width: var(--dot); height: 100%; }
+.lobby-news-dots i::before { content: ''; width: 8px; height: 8px; background: #7b62b5; pointer-events: none; }
+.lobby-news-dots i:hover::before { background: #cdb3ff; }
+.lobby-news-dots i.is-on::before { background: var(--gold); }
+@media (prefers-reduced-motion: no-preference) {
+  .lobby-news-item.is-on > * { animation: lobby-news-in 0.35s; }
+  @keyframes lobby-news-in { from { opacity: 0; transform: translateY(4px); } }
+}
 
-/* ── Who is online ──────────────────────────────────────────────────────────── */
+/* ── The search: one line over the columns, whatever is open ─────────────────── */
 
-.lobby-online .lobby-players-panel .lobby-panel-header { white-space: nowrap; }
-.lobby-online .lobby-online-count { font-family: 'Share Tech Mono', monospace; font-size: 11px; letter-spacing: 0; text-transform: none; white-space: nowrap; }
-.lobby-online .lobby-online-count[hidden] { display: none; }
+.lobby-unreachable:not(:empty) { flex: none; padding: 8px 16px; font-size: 14px; line-height: 1.4; color: #ff8099; background: #1a0008; border-bottom: 2px solid var(--red); }
+.lobby-search { flex: none; }
+.lobby-search-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 16px; background: #1d1500; border-bottom: 2px solid #8a7200; }
+.lobby-search:is([data-phase='active'], [data-phase='paired']) .lobby-search-line { background: #00260c; border-color: var(--green-dark); }
+.lobby-search[data-phase='error'] .lobby-search-line { background: #1a0008; border-color: var(--red); }
+.lobby-search-text { flex: 1 1 280px; min-width: 0; line-height: 1.4; }
+.lobby-search-title { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; font-size: 16px; color: var(--gold); overflow-wrap: anywhere; }
+.lobby-search:is([data-phase='active'], [data-phase='paired']) .lobby-search-title { color: var(--green); }
+.lobby-search-text p { font-size: 13px; color: var(--soft); }
+.lobby-search-text .is-bad { color: #ff8099; }
+.lobby-search-sword { animation: spin-sword 1.2s linear infinite; }
+.lobby-search-elapsed { font-family: 'Press Start 2P', monospace; font-size: 13px; color: var(--text); font-variant-numeric: tabular-nums; }
+.lobby-opponent-name { color: #fff; }
+.lobby-search-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* ── The columns ─────────────────────────────────────────────────────────────── */
+
+.lobby-columns { flex: 1; min-height: 0; display: grid; column-gap: 14px; padding: 14px 16px; }
+.lobby-tabs { grid-area: tabs; }
+.lobby-pages { grid-area: pages; }
+.lobby-tabs[hidden] + .lobby-pages { grid-row-start: 1; }
+.lobby-switch { grid-area: switch; }
+#lobby-section-chat, #lobby-section-friends, #lobby-section-players { grid-area: side; }
+
+[data-layout='wide'] .lobby-columns {
+  grid-template: 'players tabs chat' auto 'players pages chat' minmax(0, 6fr) 'players pages side' minmax(0, 5fr) / 250px minmax(0, 1fr) 310px;
+}
+[data-layout='wide'][data-chat='shared'] .lobby-columns {
+  grid-template: 'players tabs switch' auto 'players pages side' minmax(0, 1fr) / 250px minmax(0, 1fr) 310px;
+}
+[data-layout='medium'] .lobby-columns {
+  grid-template: 'tabs chat' auto 'pages chat' minmax(0, 6fr) 'pages switch' auto 'pages side' minmax(0, 5fr) / minmax(0, 1fr) 290px;
+}
+[data-layout='medium'][data-chat='shared'] .lobby-columns {
+  grid-template: 'tabs switch' auto 'pages side' minmax(0, 1fr) / minmax(0, 1fr) 290px;
+}
+[data-layout='narrow'] .lobby-columns { grid-template: 'tabs' auto 'pages' minmax(0, 1fr) / minmax(0, 1fr); padding: 10px; }
+[data-layout='narrow'][data-tab='people'] .lobby-columns { grid-template: 'tabs' auto 'switch' auto 'side' minmax(0, 1fr) / minmax(0, 1fr); }
+[data-layout='narrow'][data-tab='people'] .lobby-pages { display: none; }
+[data-layout='wide'] #lobby-section-players { grid-area: players; }
+[data-chat='own'] #lobby-section-chat { grid-area: chat; }
+/* One box under another: the distance that the columns have. */
+[data-layout='wide'][data-chat='own'] #lobby-section-friends, [data-layout='medium'][data-chat='own'] .lobby-switch { margin-top: 14px; }
+
+/* ── The tabs, and the switch between the parts beside them ──────────────────── */
+
+.lobby-tabs, .lobby-switch { display: flex; gap: 4px; }
+.lobby-online .lobby-tab {
+  flex: 1 1 auto; min-width: 0; min-height: 44px; padding: 4px 8px; overflow: hidden; font-size: 15px; text-overflow: ellipsis; white-space: nowrap;
+  letter-spacing: 0; text-transform: none; color: var(--text-dim); background: #12052a; border: 2px solid var(--line); border-bottom: 0; box-shadow: none;
+}
+.lobby-online .lobby-tab:hover { transform: none; color: var(--text); }
+.lobby-online .lobby-tab:focus-visible { outline-offset: -4px; }
+.lobby-online .lobby-tab[aria-selected='true'] { color: var(--green); background: var(--bg2); box-shadow: inset 0 4px 0 var(--green); }
+.lobby-online .lobby-switch .lobby-tab { min-height: 40px; font-size: 14px; }
+.lobby-tab-short { display: none; }
+
+/* ── The Play tab: big cards, small boxes under them ─────────────────────────── */
+
+.lobby-pages { --pad: 16px; min-width: 0; min-height: 0; overflow-y: auto; padding: var(--pad); background: var(--bg2); border: 2px solid var(--line); container-type: inline-size; }
+.lobby-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.lobby-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 250px; padding: 16px; background: var(--box); border: 2px solid var(--line); }
+.lobby-card-title { font: 400 14px/1.5 'Press Start 2P', monospace; color: var(--green); text-shadow: none; }
+.lobby-card.is-gold .lobby-card-title { color: var(--gold); }
+.lobby-card.is-cyan .lobby-card-title { color: #5ff2ff; }
+.lobby-card-art { display: flex; align-items: flex-end; gap: 10px; min-height: 84px; }
+.lobby-card p { font-size: 14px; line-height: 1.45; color: #cfc0f2; overflow-wrap: anywhere; }
+.lobby-online .lobby-card-button { width: 100%; min-height: 48px; margin-top: auto; padding: 6px 4px; font: 400 12px/1.4 'Press Start 2P', monospace; overflow-wrap: anywhere; }
+/* What is still missing is a sentence, not a name: plain letters. */
+.lobby-online .lobby-card-button.is-sentence { padding: 6px 10px; font: 400 14px/1.3 'Share Tech Mono', monospace; }
+
+.lobby-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 14px; margin-top: 14px; }
+.lobby-tile { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; min-width: 0; padding: 12px 14px; background: var(--box); border: 2px solid var(--line); }
+/* One that is a button itself: it leads to where the rest is. */
+.lobby-online .lobby-tile.is-button { text-align: left; text-transform: none; letter-spacing: 0; box-shadow: none; }
+.lobby-online .lobby-tile.is-button:hover { transform: none; background: var(--box); border-color: var(--purple-light); }
+.emblem { display: block; flex: none; image-rendering: pixelated; }
+.lobby-tile-text { flex: 1 1 160px; min-width: 0; }
+.lobby-tile-title { display: block; font: 400 15px/1.3 'Share Tech Mono', monospace; color: var(--text); text-shadow: none; overflow-wrap: anywhere; }
+.lobby-tile :is(p, .lobby-tile-note) { display: block; font-size: 13px; line-height: 1.4; color: var(--text-dim); overflow-wrap: anywhere; }
+
+/* ── Small buttons in a row, one of them pressed: what a tab shows ───────────── */
+
+.lobby-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.lobby-online .lobby-chip { min-height: 36px; padding: 2px 14px; font-size: 14px; letter-spacing: 0; text-transform: none; color: var(--text-dim); background: none; border-color: var(--line); box-shadow: none; }
+.lobby-online .lobby-chip:hover { transform: none; color: var(--text); }
+.lobby-online .lobby-chip[aria-pressed='true'] { color: var(--green); border-color: var(--green); }
+
+/* Too little room for three cards beside each other: one under another, the picture beside the words. */
+@container (max-width: 560px) {
+  .lobby-cards, .lobby-tiles { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .lobby-tiles { margin-top: 10px; }
+  .lobby-card { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 4px 14px; min-height: 0; padding: 12px; align-content: start; }
+  .lobby-card-art { grid-column: 1; grid-row: 1 / span 2; align-items: flex-start; min-height: 0; }
+  .lobby-card-art .portrait + .portrait { display: none; }
+  .lobby-card-title { align-self: end; }
+  .lobby-card > :is(.lobby-card-button, .lobby-card-button ~ *) { grid-column: 1 / -1; }
+  .lobby-online .lobby-card-button { margin-top: 6px; }
+}
+
+/* ── Beside the tabs: the chat, friends, who is online ───────────────────────── */
+
+.lobby-side { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.lobby-side .lobby-panel { flex: 1 1 0; width: auto; min-height: 0; border-color: var(--line); }
+.lobby-online .lobby-panel-header {
+  gap: 8px; padding: 10px 12px; font-size: 12px; line-height: 1.5; letter-spacing: 0; text-transform: none; text-shadow: none;
+  color: var(--soft); background: none; border-bottom: 2px solid var(--line);
+}
+.lobby-online .friends-subheading { letter-spacing: 0; text-transform: none; text-shadow: none; color: var(--soft); }
+/* Behind the switch, the chat's heading would only say again what the switch says. */
+.lobby-side[role='tabpanel'] .chatbox > .lobby-panel-header { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+.lobby-online .lobby-online-count { margin-left: auto; padding: 0; font: 13px/1.4 'Share Tech Mono', monospace; color: var(--green); background: none; border: 0; white-space: nowrap; }
 .lobby-online .lobby-player-list { padding: 4px 6px; }
-.lobby-online .lobby-player-row { gap: 10px; padding: 7px 6px; }
+.lobby-online .lobby-player-row { gap: 10px; padding: 7px 6px; border-bottom-color: #22103f; }
 .lobby-online .lobby-player-row.is-me { background: #2d1b6966; }
-.lobby-online .lobby-empty { font-size: 12px; line-height: 1.5; }
-.lobby-online .lobby-online-error { color: var(--red); }
+.lobby-online .lobby-empty { font-size: 13px; line-height: 1.5; }
+.lobby-online .lobby-online-error { color: #ff8099; }
 .lobby-player-dot { width: 8px; height: 8px; flex-shrink: 0; background: var(--text-dim); }
 .lobby-player-dot.st-lobby { background: var(--green); }
 .lobby-player-dot.st-queue { background: var(--gold); }
 .lobby-player-dot.st-match { background: var(--red); }
 .lobby-player-dot.st-willow { background: var(--cyan); }
 .lobby-player-info { flex: 1; min-width: 0; }
-.lobby-player-name { font-size: 13px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lobby-player-name { font-size: 14px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lobby-player-you { color: var(--green); }
-.lobby-player-status { font-size: 11px; color: var(--text-dim); margin-top: 2px; }
-.lobby-capped-note { flex-shrink: 0; padding: 8px 10px; font-size: 11px; line-height: 1.4; color: var(--gold); background: var(--bg3); border-top: 1px solid var(--border); }
-.lobby-capped-note[hidden] { display: none; }
+.lobby-player-status { display: flex; align-items: center; gap: 6px; margin-top: 1px; font-size: 12px; color: var(--text-dim); }
+.lobby-capped-note { flex-shrink: 0; padding: 8px 10px; font-size: 12px; line-height: 1.4; color: var(--gold); border-top: 2px solid var(--line); }
 
-/* ── Play Online ────────────────────────────────────────────────────────────── */
+/* ── Smaller windows ─────────────────────────────────────────────────────────── */
 
-.lobby-online .lobby-matchmaking-area { flex: 1; min-height: 0; height: auto; overflow-y: auto; padding: 24px 16px; }
-.lobby-online .lobby-matchmaking-idle,
-.lobby-online .lobby-matchmaking-searching { gap: 14px; height: auto; padding: 0; max-width: 560px; text-align: center; }
-.lobby-online .lobby-matchmaking-title { font-size: 16px; line-height: 1.6; text-transform: uppercase; overflow-wrap: anywhere; }
-.lobby-online .lobby-matchmaking-subtitle { font-size: 13px; line-height: 1.5; }
-.lobby-online .lobby-matchmaking-status { font-size: 11px; line-height: 1.6; }
-.lobby-online .lobby-matchmaking-elapsed { font-family: 'Press Start 2P', monospace; font-size: 22px; color: var(--text); text-shadow: var(--pixel-shadow); font-variant-numeric: tabular-nums; }
-.lobby-online .lobby-matchmaking-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 6px; }
-.lobby-online .lobby-matchmaking-actions button { font-size: 12px; padding: 10px 18px; }
-.lobby-online .lobby-willow-btn { font-size: 12px; padding: 10px 22px; }
-/* inline-block: on a narrow screen the whole name moves to the next line instead of breaking at its hyphen */
-.lobby-online .lobby-opponent-name { display: inline-block; max-width: 100%; color: var(--gold); text-shadow: var(--glow-gold); text-transform: none; }
-.lobby-online .lobby-error-message { max-width: 460px; padding: 10px 14px; font-size: 13px; line-height: 1.5; color: var(--red); background: #1a0008; border: 1px solid var(--red); overflow-wrap: anywhere; }
+/* A low one: a lower banner. */
+[data-low='true'] .lobby-banner-inner { min-height: 106px; padding-block: 4px; }
+[data-low='true'] .lobby-logo { width: 96px; height: 96px; }
+[data-low='true'] .lobby-news-item { gap: 2px; padding: 6px 12px; }
+[data-low='true'] .lobby-cup { gap: 0; padding: 6px 12px; font-size: 13px; line-height: 1.3; }
+[data-low='true'] .lobby-cup-left { font-size: 15px; }
+[data-low='true'] .lobby-news-title { font-size: 12px; }
+[data-low='true'] .lobby-news-text { font-size: 13px; line-height: 1.3; }
+[data-low='true'] .lobby-news-dots { bottom: 6px; }
 
-/* ── Below 900 px: tabs, one section at a time, Play first (retention §6.4) ──── */
+/* One column: the logo beside the news, or alone in the middle. The cup's clock is on its tab. */
+[data-layout='narrow'] .lobby-cup { display: none; }
+[data-layout='narrow'] .lobby-banner-inner { grid-template-columns: auto minmax(0, 1fr); gap: 12px; padding-inline: 12px; }
+[data-layout='narrow'] .lobby-logo { grid-column: 1; width: 96px; height: 96px; }
+[data-layout='narrow'] .lobby-logo:has(+ [hidden]) { grid-column: 1 / -1; justify-self: center; }
+[data-layout='narrow'] .lobby-news { grid-column: 2; justify-self: end; }
+[data-layout='narrow'] .lobby-banner-inner { min-height: 106px; }
+/* The chat needs the room more than the news do. */
+[data-layout='narrow'][data-tab='people'] .lobby-banner { display: none; }
+/* On a tab that isn't Play, a search is one short line. */
+[data-layout='narrow']:not([data-tab='play']) :is(.lobby-search-text p:not(.is-bad), #btn-lobby-willow-wait) { display: none; }
+[data-layout='narrow']:not([data-tab='play']) .lobby-search-text { flex-basis: 160px; }
 
-.lobby-online .lobby-tabs { display: none; }
-.lobby-online .lobby-off-tab { display: none !important; }
-
-.lobby-online[data-layout='tabs'] .lobby-tabs { display: flex; flex-shrink: 0; background: var(--bg2); border-bottom: 2px solid var(--border); }
-.lobby-tabs-list { display: flex; flex: 1; min-width: 0; }
-.lobby-online .lobby-tab {
-  flex: 1 1 0;
-  min-width: 0;
-  min-height: 44px;
-  padding: 8px 6px;
-  font-size: 13px;
-  letter-spacing: 0;
-  text-transform: none;
-  color: var(--text-dim);
-  background: none;
-  border: 0;
-  border-bottom: 3px solid transparent;
-  box-shadow: none;
-}
-.lobby-online .lobby-tab:hover { transform: none; box-shadow: none; color: var(--text); background: var(--bg3); }
-.lobby-online .lobby-tab:focus-visible { outline: 2px solid var(--cyan); outline-offset: -2px; }
-.lobby-online .lobby-tab[aria-selected='true'] { color: var(--green); background: var(--bg3); border-bottom-color: var(--green); }
-.lobby-online .lobby-tab-extra { display: none; flex: 0 0 auto; padding: 8px 14px; }
-
-.lobby-online[data-layout='tabs'] .lobby-flex-body { flex-direction: column; gap: 10px; padding: 10px; overflow-y: auto; }
-.lobby-online[data-layout='tabs'] .lobby-sidebar { display: contents; }
-.lobby-online[data-layout='tabs'] .lobby-main,
-.lobby-online[data-layout='tabs'] .lobby-play-panel,
-.lobby-online[data-layout='tabs'] .lobby-players-panel { flex: none; }
-.lobby-online[data-layout='tabs'] .lobby-players-panel { order: 0; width: auto; }
-.lobby-online[data-layout='tabs'] .lobby-player-list,
-.lobby-online[data-layout='tabs'] .lobby-matchmaking-area { overflow: visible; }
-
-/* Below 600 px: a bar along the bottom edge, clear of the home indicator, with Me. */
+/* A phone: the tabs at the foot of the screen, and no frame around the page. */
 @media (max-width: 599.98px) {
-  .lobby-online[data-layout='tabs'] .lobby-tabs {
-    position: fixed;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    z-index: 60;
-    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-    border-top: 2px solid var(--border);
-    border-bottom: 0;
-  }
-  .lobby-online .lobby-tab { border-top: 3px solid transparent; border-bottom: 0; }
-  .lobby-online .lobby-tab[aria-selected='true'] { border-top-color: var(--green); }
-  .lobby-online .lobby-tab-extra { display: block; }
-  .lobby-online[data-layout='tabs'] .lobby-flex-body { padding-bottom: calc(60px + env(safe-area-inset-bottom)); }
+  .lobby-online .lobby-navbar { gap: 8px; padding: 6px 10px; }
+  .lobby-online .navbar-btn { padding: 4px 12px; }
+  .lobby-bar-end { gap: 8px; }
+  .lobby-online .sp-pill { padding-inline: 6px; }
+  /* Only the picture: the name is on the profile. A mark on it says that there is no connection. */
+  .lobby-online .lobby-me { position: relative; flex: none; padding: 0; }
+  .lobby-me-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .lobby-online:not([data-connection='connected']) .lobby-me::after { content: ''; position: absolute; right: -3px; bottom: -3px; width: 12px; height: 12px; background: var(--red); border: 2px solid var(--bg2); }
+  [data-layout='narrow'] .lobby-logo { width: 80px; height: 80px; }
+  .lobby-news { --dot: 16px; }
+  .lobby-news-title { font-size: 12px; }
+  .lobby-news-text { font-size: 13px; }
+  .lobby-search-line { padding: 8px 12px; }
+  .lobby-search-buttons { flex: 1 1 auto; }
+  .lobby-search-buttons button { flex: 1 1 auto; }
+  [data-layout='narrow'] .lobby-columns { grid-template: 'pages' minmax(0, 1fr) 'tabs' auto / minmax(0, 1fr); padding: 0; }
+  [data-layout='narrow'][data-tab='people'] .lobby-columns { grid-template: 'switch' auto 'side' minmax(0, 1fr) 'tabs' auto / minmax(0, 1fr); }
+  .lobby-pages { --pad: 10px; background: none; border: 0; }
+  .lobby-side .lobby-panel { border-width: 0; }
+  .lobby-tabs { gap: 0; background: var(--bg2); border-top: 2px solid var(--border); }
+  .lobby-online .lobby-tabs .lobby-tab { flex-basis: 0; min-height: 50px; padding: 4px 2px; font-size: 13px; background: none; border: 0; }
+  .lobby-tab-long { display: none; }
+  .lobby-tab-short { display: inline; }
+  .lobby-online .lobby-tabs .lobby-tab[aria-selected='true'] { box-shadow: inset 0 3px 0 var(--green); }
+  .lobby-switch { padding: 8px 10px 0; }
 }
 
-/* ── Touch screens: a fingertip's controls, 11 px text (retention §6.3) ── */
+/* The narrowest phones. */
+@media (max-width: 359.98px) {
+  .lobby-online .lobby-navbar { gap: 6px; padding-inline: 8px; }
+  .lobby-online .navbar-btn { padding-inline: 7px; }
+  .lobby-bar-end { gap: 6px; }
+  .lobby-online .sp-pill { padding-inline: 4px; }
+  .lobby-news { --dot: 12px; }
+}
 
+/* A phone on its side: a strip of a banner, with the title of the news and its button. */
+@media (max-height: 500px) {
+  .lobby-online .lobby-navbar { padding-block: 2px; }
+  [data-low='true'] .lobby-banner-inner { grid-template-columns: auto minmax(0, 1fr); gap: 12px; min-height: 56px; padding-block: 2px; }
+  [data-low='true'] .lobby-logo { grid-column: 1; width: 52px; height: 52px; }
+  [data-low='true'] .lobby-logo:has(+ [hidden]) { grid-column: 1 / -1; justify-self: center; }
+  .lobby-online .lobby-cup { display: none; }
+  .lobby-news { grid-column: 2; justify-self: end; width: auto; }
+  .lobby-news-text { display: none; }
+  [data-low='true'] .lobby-news-item { flex-direction: row; align-items: center; gap: 14px; padding: 2px calc(var(--dots, 0) * var(--dot) + 14px) 2px 12px; }
+  .lobby-news-title { flex: 1; }
+  .lobby-news-row { flex: none; margin: 0; padding: 0; }
+  .lobby-search-text p:not(.is-bad) { display: none; }
+  .lobby-search-line { padding-block: 4px; }
+  .lobby-columns { padding-block: 8px; }
+}
+
+/* Touch screens: the size of a fingertip. */
 @media (pointer: coarse) {
-  .lobby-online .navbar-btn, .lobby-online .lobby-willow-btn, .lobby-online .lobby-tab-extra { min-height: 44px; min-width: 44px; }
-  .lobby-online .lobby-title { font-size: 11px; }
-  /* A link in a panel (Ranked's Leaderboard) is pressed like a button. */
-  .lobby-online .lobby-panel a[href] { display: inline-flex; align-items: center; min-height: 44px; }
+  .lobby-online :is(.navbar-btn, .lobby-me, .lobby-card-button, .lobby-tile button, .lobby-search-buttons button, .lobby-news-row button, .lobby-chip, .lobby-switch .lobby-tab) { min-width: 44px; min-height: 44px; }
+  .lobby-online .lobby-news-dots { height: 44px; bottom: 4px; }
+  .lobby-news-row { min-height: 44px; }
   /* The Add friend of a player's row (friends' compact button, in the lobby's own list). */
-  .lobby-online .lobby-player-list .friends-player-button { min-height: 44px; font-size: 11px; }
-}
-
-/* ── Narrow screens: the navbar on two lines, Play Online's buttons one under the other ── */
-
-@media (max-width: 720px) {
-  .lobby-online .lobby-navbar { gap: 8px; padding: 8px 10px; }
-  .lobby-online .lobby-status { flex-basis: 100%; margin-left: 0; justify-content: flex-start; }
-  .lobby-online .lobby-matchmaking-area { padding: 20px 12px; }
-  .lobby-online .lobby-matchmaking-title { font-size: 13px; }
-  .lobby-online .lobby-matchmaking-elapsed { font-size: 18px; }
-  .lobby-online .lobby-play-btn { font-size: 15px !important; padding: 12px 28px !important; letter-spacing: 3px !important; }
-  .lobby-online .lobby-matchmaking-actions { flex-direction: column; align-items: stretch; width: 100%; }
+  .lobby-online .lobby-player-list .friends-player-button { min-height: 44px; font-size: 12px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .lobby-online .lobby-matchmaking-spinner,
-  .lobby-online .online-dot { animation: none; }
+  .lobby-search-sword, .lobby-online .online-dot { animation: none; }
 }
 
 /* ── Match-found banner (fixed, over any screen but the lobby and the match) ─── */

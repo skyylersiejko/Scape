@@ -136,6 +136,16 @@ async function perform(page: Page, action: Action): Promise<boolean> {
   }
 }
 
+/** What a seat's page showed last, as far as a player who does nothing would have to answer it. */
+function stuckAt(seat: Seat): string {
+  if (seat.lastKey === '') return `${seat.name} (no board yet)`;
+  const { turn, phase, priority, stack, overlays, buttons, hand } = JSON.parse(seat.lastKey) as GameView;
+  const open = Object.entries(overlays).filter(([, value]) => (Array.isArray(value) ? value.length > 0 : value !== null));
+  return `${seat.name} ${JSON.stringify({
+    turn, phase, priority, stack: stack.map((e) => `${e.owner}: ${e.card}`), open: Object.fromEntries(open), buttons: Object.keys(buttons), hand: hand.map((c) => c.name), missed: seat.missed,
+  })}`;
+}
+
 export interface DuelOptions {
   /** Called once per loop with both seats' latest views (e.g. to reload a page once). */
   readonly between?: (views: Array<GameView | null>) => Promise<void>;
@@ -219,7 +229,7 @@ export async function playToTheEnd(seats: [Seat, Seat], opts: DuelOptions = {}):
     }
     await opts.between?.(shown);
     if (Date.now() - changedAt > stuckMs) {
-      throw new Error(`nothing changed on either screen for ${stuckMs / 1000} s: ${seats.map((s) => `${s.name} ${s.lastKey.slice(0, 400)}`).join(' | ')}`);
+      throw new Error(`nothing changed on either screen for ${stuckMs / 1000} s: ${seats.map(stuckAt).join(' | ')}`);
     }
     if (!acted) await sleep(100);
   }

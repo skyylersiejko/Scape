@@ -1,10 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   GUEST_NAME_STORAGE_KEY,
+  GUEST_PICTURE_STORAGE_KEY,
   ensureGuest,
   generateGuestName,
   getGuestName,
+  getGuestPicture,
   isGuestName,
+  keepGuestPicture,
   renewGuestName,
 } from '../../src/net/auth';
 import type { FirebaseClient } from '../../src/net/firebase';
@@ -91,6 +94,28 @@ describe('guest names', () => {
   });
 });
 
+describe("a guest's picture", () => {
+  it('is kept for the next pages, and for this one also without storage', () => {
+    const store = memoryStore();
+    expect(getGuestPicture(store)).toBeNull();
+    keepGuestPicture('c3', store);
+    expect([store.data.get(GUEST_PICTURE_STORAGE_KEY), getGuestPicture(store), getGuestPicture(null)]).toEqual(['c3', 'c3', 'c3']);
+    keepGuestPicture(null, store);
+    expect([getGuestPicture(store), getGuestPicture(null)]).toEqual([null, null]);
+  });
+
+  it('that is not one is none', () => {
+    for (const odd of ['', 'c', 'c9', 'h1', 'C3', 'c3;x']) expect(getGuestPicture(memoryStore({ [GUEST_PICTURE_STORAGE_KEY]: odd })), odd).toBeNull();
+  });
+
+  it('is gone with the name: the next guest is somebody else', () => {
+    const store = memoryStore({ [GUEST_NAME_STORAGE_KEY]: 'Guest-4821' });
+    keepGuestPicture('c3', store);
+    renewGuestName(store);
+    expect(getGuestPicture(store)).toBeNull();
+  });
+});
+
 function fakeAuthClient(options: { restoredUid?: string; signInError?: Error } = {}) {
   const order: string[] = [];
   let currentUser: { uid: string } | null = null;
@@ -132,7 +157,7 @@ describe('ensureGuest', () => {
     await Promise.resolve();
     expect(fake.order).toEqual(['authStateReady']);
     fake.restore();
-    await expect(pending).resolves.toEqual({ uid: 'kept-uid', name: 'Guest-1234' });
+    await expect(pending).resolves.toEqual({ uid: 'kept-uid', name: 'Guest-1234', picture: null });
     expect(fake.signInAnonymously).not.toHaveBeenCalled();
   });
 
@@ -140,7 +165,7 @@ describe('ensureGuest', () => {
     const fake = fakeAuthClient();
     fake.restore();
     const me = await ensureGuest(fake.client, { store: memoryStore({ [GUEST_NAME_STORAGE_KEY]: 'Guest-4321' }) });
-    expect(me).toEqual({ uid: 'anon-1', name: 'Guest-4321' });
+    expect(me).toEqual({ uid: 'anon-1', name: 'Guest-4321', picture: null });
     expect(fake.order).toEqual(['authStateReady', 'currentUser', 'signInAnonymously']);
   });
 

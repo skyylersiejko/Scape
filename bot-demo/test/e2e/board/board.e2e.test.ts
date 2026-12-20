@@ -1,0 +1,238 @@
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Browser, Locator, Page } from 'playwright-core';
+import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
+import { launchChrome } from '../lib/browser.ts';
+import { ConsoleCapture, assertNoUnexpectedConsole } from '../lib/console.ts';
+import { TEST_RESULTS_DIR } from '../lib/paths.ts';
+import { problems, type Asked } from './look.ts';
+
+/**
+ * The board of a window with room for it (src/styles/board.css, GameScreen's wideFrame), in set positions
+ * from the harness page (harness.ts: a local game, or an online one on a stand-in controller), in six
+ * window sizes from the largest to the smallest that has it, and on two tablets. In every one: all cards
+ * of both sides in view, nothing over them, text of 12 px at least, buttons that can be pressed (look.ts).
+ * Then what moves: the card under the pointer, the rows from phase to phase, the window's size, the chat.
+ * Each picture goes to test-results/board/.
+ *
+ * No network but the dev server. From bot-demo/: nice -n 19 npm run test:e2e:board
+ */
+
+const SIZES = [[1920, 1080], [1440, 900], [1280, 720], [1366, 640], [1024, 768], [901, 501]] as const;
+const TABLETS = [[1180, 820], [1024, 690]] as const;
+/** The harness's positions, and an online match's own items around some of them. */
+const SCENES = [
+  'play', 'crowd', 'tapped', 'attack', 'charge', 'block', 'answer', 'cancel', 'bare', 'play&local', 'crowd&local',
+  'crowd&around=casual&notices', 'block&around=ranked&notices', 'attack&around=casual&notices', 'answer&around=ranked', 'charge&around=casual',
+];
+/** Twenty letters, the longest name there is. */
+const LONGEST = 'Bartholomew_the_2nd_';
+const MOUSE: Asked = { button: 24, strip: 14, text: 12 };
+const FINGER: Asked = { button: 44, strip: 14, text: 12 };
+const SHOTS_DIR = join(TEST_RESULTS_DIR, 'board');
+
+type Size = readonly [width: number, height: number];
+
+describe('the board of a wide window', () => {
+  const url = new URL('test/e2e/board/index.html', inject('e2eBaseURL')).href;
+  let browser: Browser;
+
+  beforeAll(async () => {
+    mkdirSync(SHOTS_DIR, { recursive: true });
+    browser = await launchChrome();
+  });
+  afterAll(async () => {
+    await browser?.close();
+  });
+
+  /** One page in a window of that size, for `use`; an error in its console fails the test. */
+  async function inWindow([width, height]: Size, use: (page: Page) => Promise<void>, touch = false): Promise<void> {
+    const context = await browser.newContext({ viewport: { width, height }, ...(touch ? { hasTouch: true, isMobile: true } : {}) });
+    try {
+      const page = await context.newPage();
+      const console = new ConsoleCapture(page);
+      await use(page);
+      // The page has no icon of its own to give.
+      assertNoUnexpectedConsole([console], [{ id: 'icon', why: 'the harness page has no favicon', text: /404/, url: /favicon/ }]);
+    } finally {
+      await context.close().catch(() => {});
+    }
+  }
+
+  /** `scene` with its query, e.g. "crowd&local"; the pointer is out of the way. */
+  async function show(page: Page, scene: string): Promise<void> {
+    await page.goto(`${url}?scene=${scene}`);
+    await page.waitForFunction(() => (window as unknown as { __board?: { ready: boolean } }).__board?.ready === true);
+    await page.mouse.move(1, 1);
+    await page.evaluate(() => document.fonts.ready);
+  }
+
+  async function look(page: Page, name: string, asked: Asked): Promise<string[]> {
+    const { width, height } = page.viewportSize()!;
+    await page.screenshot({ path: join(SHOTS_DIR, `${width}x${height}-${name.replace(/[^a-z0-9]+/gi, '-')}.png`) });
+    return page.evaluate(problems, asked);
+  }
+
+  for (const size of SIZES) {
+    it(`${size.join(' x ')}: every card in view, nothing over it, and all of it readable`, () => inWindow(size, async (page) => {
+      for (const scene of SCENES) {
+        await show(page, scene);
+        expect(await page.locator('.game-screen.wide').count(), 'the wide board').toBe(1);
+        expect(await look(page, scene, MOUSE), scene).toEqual([]);
+      }
+      // The longest name is cut after the clock, where it says whose time it is, and nowhere does it push anything.
+      await show(page, `crowd&around=ranked&notices&name=${LONGEST}`);
+      expect((await look(page, 'longest-name', MOUSE)).filter((line) => !line.includes('(priority-timer) is cut off')), LONGEST).toEqual([]);
+      expect(await page.locator('#priority-timer').innerText()).toMatch(/^⏱ \d+s · Bart/);
+    }));
+  }
+
+  for (const size of TABLETS) {
+    it(`a tablet, ${size.join(' x ')}: the same, with controls for a finger`, () => inWindow(size, async (page) => {
+      for (const scene of SCENES) {
+        await show(page, scene);
+        expect(await look(page, `tablet-${scene}`, FINGER), scene).toEqual([]);
+      }
+    }, true));
+  }
+
+  for (const size of [SIZES[1], SIZES[5]]) {
+    it(`${size.join(' x ')}: the dialogs are readable, and every button of theirs can be reached`, () => inWindow(size, async (page) => {
+      const dialogs: Array<[name: string, scene: string, open: (page: Page) => Promise<void>]> = [
+        ['settings', 'play&local', (p) => p.click('#btn-settings')],
+        ['stop', 'play&local', (p) => p.click('#btn-stop-auto')],
+        ['pause', 'play&local', async (p) => { await p.click('#btn-settings'); await p.click('#btn-settings-pause'); }],
+        ['concede', 'play', async (p) => { await p.click('#btn-settings'); await p.click('#btn-settings-concede'); }],
+        ['rituals', 'crowd', (p) => p.click('#btn-rituals')],
+        ['yard', 'crowd', (p) => p.click('#btn-my-yard')],
+        ['last-breath', 'crowd', (p) => p.click('#btn-last-breath')],
+        ['target', 'play', (p) => p.click('#hand-cards .card[data-def="ignite"]')],
+        ['cancel-which', 'cancel', (p) => p.click('#hand-cards .card[data-def="cancel"]')],
+        ['ancient-target', 'play', (p) => p.dblclick('.player-area .ancient-col .card')],
+        ['sacrifice', 'play', (p) => p.click('.player-area .ancient-col .card', { button: 'right' })],
+      ];
+      for (const [name, scene, open] of dialogs) {
+        await show(page, scene);
+        await open(page);
+        expect(await page.locator('.overlay').count(), name).toBeGreaterThan(0);
+        expect(await look(page, `dialog-${name}`, MOUSE), name).toEqual([]);
+      }
+    }));
+  }
+
+  it('along a full row the pointer brings up one card after the other, and what explains it is in the window', async () => {
+    for (const size of [SIZES[2], SIZES[5]]) {
+      await inWindow(size, async (page) => {
+        for (const scene of ['crowd', 'tapped', 'charge']) {
+          await show(page, scene);
+          const cards = page.locator(':is(.opponent-area, .center-phase-banner, .player-area, .hand-area) .card');
+          const n = await cards.count();
+          expect(n).toBeGreaterThan(20);
+          for (let i = 0; i < n; i++) {
+            const card = cards.nth(i);
+            const at = await strip(card);
+            await page.mouse.move(at.x, at.y);
+            expect(await card.evaluate((el) => {
+              const z = (c: Element) => Number(getComputedStyle(c).zIndex) || 0;
+              const tip = el.querySelector('.tooltip')?.getBoundingClientRect();
+              return {
+                found: el.matches(':hover'),
+                inFront: [...el.parentElement!.children].every((c) => c === el || z(c) < z(el)),
+                explained: !tip || (tip.width > 0 && tip.left >= 0 && tip.top >= 0 && tip.right <= innerWidth && tip.bottom <= innerHeight),
+              };
+            }), `${size.join('x')} ${scene}: card ${i}`).toEqual({ found: true, inFront: true, explained: true });
+          }
+        }
+      });
+    }
+  });
+
+  it('a card half covered in a full hand is played with a click, and by dragging it onto the board', () => inWindow(SIZES[2], async (page) => {
+    const onStack = () => page.locator('.stack-entry').allInnerTexts();
+    await show(page, 'crowd');
+    const click = await strip(page.locator('#hand-cards .card[data-def="pondus"]'));
+    await page.mouse.click(click.x, click.y);
+    await expect.poll(onStack).toEqual([expect.stringContaining('Pondus (YOU)')]);
+
+    await show(page, 'crowd');
+    const from = await strip(page.locator('#hand-cards .card[data-def="merfolk"]'));
+    const to = (await page.locator('#my-being-zone').boundingBox())!;
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x, from.y - 40, { steps: 4 });
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 8 });
+    await page.mouse.up();
+    await expect.poll(onStack).toEqual([expect.stringContaining('Merfolk (YOU)')]);
+  }));
+
+  it('no card changes its size or its place when combat comes', async () => {
+    const places = (page: Page) => page.evaluate(() => Object.fromEntries(
+      ['.opponent-area .card', '#my-landscapes .card', '.player-area .ancient-col .card', '#hand-cards .card'].map((sel) => [sel, [...document.querySelectorAll(sel)].map((el) => {
+        const r = el.getBoundingClientRect();
+        return [r.left, r.top, r.width, r.height].map((v) => Math.round(v * 2) / 2).join(' ');
+      })])));
+    for (const size of SIZES) {
+      await inWindow(size, async (page) => {
+        await show(page, 'play');
+        const before = await places(page);
+        await show(page, 'attack');
+        expect(await places(page), size.join('x')).toEqual(before);
+      });
+    }
+  });
+
+  it('a smaller window has the board of a phone, and one that changes its size gets the other board at once', () => inWindow([1440, 900], async (page) => {
+    const wide = () => page.locator('.game-screen.wide').count();
+    for (const [width, height, is] of [[901, 501, 1], [900, 501, 0], [901, 500, 0]] as const) {
+      await page.setViewportSize({ width, height });
+      await show(page, 'play');
+      expect(await wide(), `${width}x${height}`).toBe(is);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect.poll(wide).toBe(1);
+    await page.setViewportSize({ width: 800, height: 600 });
+    await expect.poll(wide).toBe(0);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect.poll(wide).toBe(1);
+
+    // Not under a dialog: it stays open, and the next thing that happens draws the other board.
+    await page.click('#btn-settings');
+    await page.setViewportSize({ width: 800, height: 600 });
+    await page.waitForTimeout(200);
+    expect(await page.locator('#settings-overlay').count()).toBe(1);
+    await page.click('#btn-settings-close');
+    await expect.poll(wide).toBe(0);
+  }));
+
+  it("the open chat leaves the player's own side and the buttons free", async () => {
+    for (const size of [SIZES[1], SIZES[4], SIZES[5]]) {
+      await inWindow(size, async (page) => {
+        await show(page, 'play&around=casual');
+        await page.click('#btn-match-chat');
+        const free = await page.evaluate(() => {
+          const box = (el: Element) => el.getBoundingClientRect();
+          const panel = box(document.querySelector('.matchchat-panel')!);
+          const meets = (r: DOMRect) => Math.min(r.right, panel.right) > Math.max(r.left, panel.left) + 1 && Math.min(r.bottom, panel.bottom) > Math.max(r.top, panel.top) + 1;
+          return {
+            inWindow: panel.width > 200 && panel.left >= 0 && panel.top >= 0 && panel.right <= innerWidth && panel.bottom <= innerHeight,
+            under: [...document.querySelectorAll('.action-bar button, .player-area .card, #hand-cards .card, .opp-wp-circle, #priority-timer, #btn-settings, #btn-match-chat')]
+              .filter((el) => meets(box(el))).map((el) => el.id || (el as HTMLElement).dataset.def || el.className),
+          };
+        });
+        await page.screenshot({ path: join(SHOTS_DIR, `${size.join('x')}-chat.png`) });
+        expect(free, size.join('x')).toEqual({ inWindow: true, under: [] });
+      });
+    }
+  });
+});
+
+/** The middle of the part of `card` that can be seen, at half its height. */
+async function strip(card: Locator): Promise<{ x: number; y: number }> {
+  return card.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const y = r.top + r.height / 2;
+    const xs: number[] = [];
+    for (let x = Math.ceil(r.left) + 1; x < r.right - 1; x++) if (document.elementFromPoint(x, y)?.closest('.card') === el) xs.push(x);
+    return { x: xs[Math.floor(xs.length / 2)] ?? r.left + r.width / 2, y };
+  });
+}

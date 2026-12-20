@@ -642,6 +642,11 @@ export function drawCards(state: GameState, uid: string, count: number): GameSta
   return next;
 }
 
+/** The card on the stack a Cancel takes: the entry `target` names, or the top one when it names none. */
+function cancelTarget(stack: readonly StackEntry[], target: string | undefined): StackEntry | undefined {
+  return target === undefined ? stack[stack.length - 1] : stack.find(e => e.id === target);
+}
+
 export function playCard(state: GameState, uid: string, cardInstanceId: string, target?: string, extraLandscapeCost = 0): GameState {
   if (state.winner) return state;
   // Only the priority holder may put anything into play or onto the stack. This is
@@ -739,6 +744,11 @@ export function playCard(state: GameState, uid: string, cardInstanceId: string, 
   if (def.type === 'spell') {
     const cost = def.cost ?? 0;
     if (ps.willPower < cost) return state;
+    // A Cancel takes one card on the stack: the one it names, or the top one. With nothing
+    // there to take, it stays in the hand.
+    const isCancel = def.spellType === 'cancel';
+    const aim = isCancel ? cancelTarget(state.stack, target)?.id : target;
+    if (isCancel && aim === undefined) return state;
 
     const hand = [...ps.hand];
     hand.splice(cardIdx, 1);
@@ -753,7 +763,7 @@ export function playCard(state: GameState, uid: string, cardInstanceId: string, 
       cardInstanceId: card.id,
       cardDefId: card.defId,
       playerId: uid,
-      target
+      target: aim
     };
     const nextStack = [...next.stack, entry];
     next = {
@@ -772,7 +782,7 @@ export function playCard(state: GameState, uid: string, cardInstanceId: string, 
     if (next.stack.length > 4) {
       next = { ...next, stackWarPlayer: uid };
     }
-    next = addLog(next, `${uid} cast ${def.name}${target ? ` → ${target}` : ''} — on stack.`);
+    next = addLog(next, `${uid} cast ${def.name}${target && !isCancel ? ` → ${target}` : ''} — on stack.`);
     return next;
   }
 
@@ -974,44 +984,32 @@ function resolveSpellEffect(state: GameState, uid: string, spellDefId: string, t
     }
     // Apply boost (from cancel/cancel/spike stack ritual) if flagged in log (handled in stackRituals)
   } else if (def.spellType === 'cancel') {
-    // Check 5+ yard ritual: exile opponent's yard instead of countering
-    if (ps.yard.length >= 5 && next.stack.length > 0) {
-      const oppUid2 = state.player1 === uid ? state.player2 : state.player1;
-      const oppPs2 = getOpponentState(next, uid);
-      const exiled2 = [...oppPs2.exile, ...oppPs2.yard];
-      next = setPlayerState(next, oppUid2, { ...oppPs2, yard: [], exile: exiled2 });
-      // Also counter top of stack (normal cancel behavior)
-      const stackCopy2 = [...next.stack];
-      if (stackCopy2.length > 0) {
-        const countered2 = stackCopy2.pop()!;
-        next = { ...next, stack: stackCopy2 };
-        const counteredOwnerPs2 = getPlayerState(next, countered2.playerId);
-        const cLimboIdx2 = counteredOwnerPs2.limbo.findIndex(c => c.id === countered2.cardInstanceId);
-        if (cLimboIdx2 !== -1) {
-          const limbo2 = [...counteredOwnerPs2.limbo];
-          const card2 = limbo2.splice(cLimboIdx2, 1)[0];
-          const yard2 = [...counteredOwnerPs2.yard, card2];
-          next = setPlayerState(next, countered2.playerId, { ...counteredOwnerPs2, limbo: limbo2, yard: yard2 });
-        }
-        const ritualMsg = `🚫 5-YARD RITUAL: Exiled opponent's graveyard & countered ${CARD_DEFS[countered2.cardDefId]?.name ?? 'unknown'}!`;
-        next = addLog(next, ritualMsg);
-        next = { ...next, pendingRitualPopup: ritualMsg };
+    // It takes the card it was aimed at, wherever that lies on the stack by now. Once that card
+    // has left the stack (another Cancel took it), this one does nothing.
+    const countered = next.stack.find(e => e.id === target);
+    if (countered) {
+      const name = CARD_DEFS[countered.cardDefId]?.name ?? 'unknown';
+      // Its ritual: with five cards in the yard besides this Cancel, which lies there already
+      // (resolveTop), it exiles the opponent's yard too.
+      const ritual = ps.yard.length > 5;
+      if (ritual) {
+        const oppUid = state.player1 === uid ? state.player2 : state.player1;
+        const oppPs = getOpponentState(next, uid);
+        next = setPlayerState(next, oppUid, { ...oppPs, yard: [], exile: [...oppPs.exile, ...oppPs.yard] });
       }
-    } else if (next.stack.length > 0) {
-      const stackCopy = [...next.stack];
-      const countered = stackCopy.pop()!;
-      next = { ...next, stack: stackCopy };
-
-      const counteredOwnerPs = getPlayerState(next, countered.playerId);
-      const cLimboIdx = counteredOwnerPs.limbo.findIndex(c => c.id === countered.cardInstanceId);
-      if (cLimboIdx !== -1) {
-        const limbo = [...counteredOwnerPs.limbo];
-        const card = limbo.splice(cLimboIdx, 1)[0];
-        const yard = [...counteredOwnerPs.yard, card];
-        next = setPlayerState(next, countered.playerId, { ...counteredOwnerPs, limbo, yard });
+      next = { ...next, stack: next.stack.filter(e => e !== countered) };
+      const ownerPs = getPlayerState(next, countered.playerId);
+      const card = ownerPs.limbo.find(c => c.id === countered.cardInstanceId);
+      if (card) {
+        next = setPlayerState(next, countered.playerId, {
+          ...ownerPs, limbo: ownerPs.limbo.filter(c => c !== card), yard: [...ownerPs.yard, card],
+        });
       }
-      const counteredDef = CARD_DEFS[countered.cardDefId];
-      next = addLog(next, `Cancel countered ${counteredDef?.name ?? 'unknown'}.`);
+      const msg = ritual
+        ? `🚫 5-YARD RITUAL: Exiled opponent's graveyard & countered ${name}!`
+        : `Cancel countered ${name}.`;
+      next = addLog(next, msg);
+      if (ritual) next = { ...next, pendingRitualPopup: msg };
     }
   } else if (def.spellType === 'grow') {
     const psGrow = getPlayerState(next, uid);
@@ -1123,6 +1121,13 @@ export function declareBlocker(state: GameState, uid: string, blockerId: string,
 
   const blockers = { ...ps.blockers, [blockerId]: attackerId };
   return setPlayerState(state, uid, { ...ps, blockers });
+}
+
+/** The turn player's attackers that nobody blocks, in the order of the attack: the damage choice is about them. */
+export function unblockedAttackers(state: GameState): CardInstance[] {
+  const { attackers, battlefield } = getPlayerState(state, state.currentTurn);
+  const blocked = new Set(Object.values(getPlayerState(state, opponentOf(state, state.currentTurn)).blockers));
+  return attackers.flatMap(id => (blocked.has(id) ? [] : battlefield.filter(c => c.id === id)));
 }
 
 function resolveCombat(state: GameState, mode: 'additive' | 'multiplicative' = 'additive'): GameState {
@@ -1331,7 +1336,9 @@ export function useAncient(state: GameState, uid: string, target?: string): Game
   }
 
   next = addLog(next, `${uid} used Ancient: ${ancientDef.name}.`);
-  next = { ...next, priorityPlayer: oppUid };
+  // Nobody may respond to an Ancient (the rule book), so its player goes on. Over cards on the
+  // stack a new round of passes starts: a pass from before it doesn't count any more.
+  if (next.stack.length > 0) next = beginPriorityWindow(next, uid);
   return checkWinConditions(next, hit);
 }
 
@@ -1898,9 +1905,10 @@ const STACK_RITUAL_DEFS: StackRitualDef[] = [
   },
 ];
 
-function findStackRitual(
-  history: Array<{ defId: string; playerId: string }>
-): StackRitualDef | null {
+/** The stack ritual that a history of plays completes: its name, and who played its last card. */
+export function findStackRitual(
+  history: ReadonlyArray<{ defId: string; playerId: string }>
+): { name: string; by: string } | null {
   if (history.length < 2) return null;
 
   for (const ritual of STACK_RITUAL_DEFS) {
@@ -1917,7 +1925,7 @@ function findStackRitual(
         const players = new Set(window.map(e => e.playerId));
         if (players.size < 2) continue;
       }
-      return ritual;
+      return { name: ritual.name, by: window[seqLen - 1].playerId };
     }
   }
   return null;

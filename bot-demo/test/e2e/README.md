@@ -10,16 +10,16 @@ test/e2e/
   README.md
   lib/                      reusable harness (servers, Chrome, determinism, clock, console, artefacts)
   lib/harness.e2e.test.ts   the harness's own test: two players, one server
-  sp/willow.e2e.test.ts     the Play vs Willow suite
+  sp/willow.e2e.test.ts     the Play vs Willow suite, with what that game unlocks
   sp/golden.ts              golden CLI: record | check | play
   sp/golden/willow.json     the golden transcript (committed)
   sp/willow/                scripted player, DOM probe, log recorder, transcript, coverage
   seam/online.e2e.test.ts   online mode on a loopback pair of controllers (no Firebase)
-  lobby/                    visual check of the lobby and the match-found banner (fake Matchmaker)
+  lobby/                    visual check of the lobby in eight window sizes, with its banner, tabs and columns, and of the match-found banner (fake Matchmaker)
   fb/fb.e2e.ts              Firebase client and app shell checks (a Node script, not a vitest suite)
   mp/                       online, two browsers: natural-end, cheat, abandon, afk, stale-lock
   mp/harness.ts             their shared plumbing; duel.ts plays both sides, replay.ts rebuilds a match
-  integrate/                online, two browsers: lobby to match through the app
+  integrate/                online, two browsers: lobby to match through the app, with the card back that one of them made
   accounts/                 accounts in real browsers, with a second tab
   autopass/                 online, two browsers: auto-pass in whole matches
   window/                   online, two browsers: a player who stalls, and the turn window
@@ -27,10 +27,11 @@ test/e2e/
   social/friends/          online, two browsers: friends, requests, private messages and a block; what 20 friends cost to download
   social/mod/               online, two browsers and a staff one: E8 (a guest reports, a moderator mutes), staff in the lobby chat, the staff tabs
   ranked-queue/             ranked from the lobby: two accounts, one match, the stakes on both screens
-  ranked-result/           ranked results in two browsers: a concede with the ok and the apply, a cheat disputed with its counters, a sore loser outwaited
+  ranked-result/           ranked results in two browsers: a concede with the ok, the apply and the achievements it unlocks, a cheat disputed with its counters, a sore loser outwaited, a win in the Saturday Cup up to the crown
   reconnect/                online, two browsers: offline in a match, a second tab, a restart, the lobby's covers
   leaderboard/              the board and the staff's Top 100 tab: three placed players, one in placement, a ban and its lifting
-  profile/                  the SP pill and the profiles after ranked games: your own, an opponent's from a game row, one from the board, nobody, no connection
+  profile/                  the lobby's Profile, Achievements, Skins and Cup tabs as a guest and as an account, with the choice of a picture, a card back and a color bought for it; the SP pill; the profiles after ranked games: an opponent's from a game row, one from the board, nobody, no connection
+  board/                    the board of a window with room for it, in set positions: six window sizes and two tablets, the dialogs, the pointer, a window that changes its size
   mobile/                   phones and tablets (E12): every screen on six emulated devices and the touch flows; online, the lobby's tabs and a phone against a tablet
   disputes/                 a ranked cheat judged in the browser (E3 to its end): the dispute, Export debug log, the Disputes tab's replay, the ruling with its rating change
   p1/                       Phase 1 as people play it (E1-E14): the long story in two browsers, what falls between the features (B1-B8), the rare states, Willow's model buttons, Disputes on a tablet
@@ -43,23 +44,24 @@ Run from `bot-demo/`. On the shared Mac, put `nice -n 19` in front of each.
 | Command | What it does |
 | --- | --- |
 | `npm run test:e2e:sp` | Play vs Willow end to end in headless Chrome (about 15 s) and compare with the golden |
-| `npm run test:e2e` | Every e2e suite that needs no emulators (the online ones skip themselves): Willow, the phones and tablets, the lobby and the seam pages, the harness's own two-player test. No script runs the last three alone, so run this one before a merge |
+| `npm run test:e2e` | Every e2e suite that needs no emulators (the online ones skip themselves): Willow, the board, the phones and tablets, the lobby and the seam pages, the harness's own two-player test. No script runs the last three alone, so run this one before a merge |
 | `npm run test:e2e:mp` | Online, two browsers: the natural-end and cheat suites on production limits (needs the emulators; see [Online (two browsers)](#online-two-browsers)) |
 | `npm run test:e2e:mp:short` | Online, two browsers: the abandon, AFK and stale-lock suites on a `VITE_FB_LIMITS=e2e` build (needs the emulators) |
-| `npm run test:e2e:integrate` | Online, two browsers: lobby, matchmaking and the match route through the app (needs the emulators) |
+| `npm run test:e2e:integrate` | Online, two browsers: lobby, matchmaking and the match route through the app, a card back that the other player sees (needs the emulators) |
 | `npm run test:e2e:accounts` | Accounts: making one, signing out and in, a second tab, a forgotten password (needs the emulators) |
 | `npm run test:e2e:autopass` | Online, two browsers: auto-pass in whole matches, its switch, the clicks it saves (needs the emulators) |
 | `npm run test:e2e:window` | Online, two browsers: a player who acts just before every deadline loses the rest of the turn (needs the emulators) |
 | `npm run test:e2e:chat` | Online, two browsers: the lobby chat and the chat in a match (needs the emulators) |
 | `npm run test:e2e:ranked` | Ranked from the lobby: two accounts made in the app get one match, each screen with its own stakes; the panel checked and photographed at 1280x800 and 390x844 (needs the emulators) |
-| `npm run test:e2e:ranked-result` | Online, two browsers on the short e2e limits: a ranked concede confirmed with the apply, a cheat disputed with its record and counters, a sore loser outwaited until the apply (needs the emulators) |
+| `npm run test:e2e:ranked-result` | Online, two browsers on the short e2e limits: a ranked concede confirmed with the apply, the achievements it unlocks and their notice, a cheat disputed with its record and counters, a sore loser outwaited until the apply; a win while the Saturday Cup is on: its points in the result, the badges, the table, and the crown once the cup is over (needs the emulators) |
 | `npm run test:e2e:reconnect` | Online, two browsers: 10 s offline in a match, a second tab that takes the match over, the waiting match after a restart, the lobby's covers; screenshots at 1280x800 and 390x844 (needs the emulators) |
 | `npm run test:e2e:leaderboard` | The leaderboard and the Top 100 tab in one browser: places and the own row, a full board, the warnings, a ranked ban and its lifting; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
 | `npm run test:e2e:friends` | Online, two browsers: a request, accepted; online status; private messages; a block; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
-| `npm run test:e2e:mod` | Online: a guest reports an account's text in a match and the account after it; a moderator mutes it from Reports; its lobby chat says "muted until …"; an admin deletes and mutes in the lobby chat, sets a switch, reads the Log; the role taken away; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
-| `npm run test:e2e:profile` | The SP pill and the profiles in one browser: the pill and its bonus, your own profile, an opponent's, the leaderboard's names, nobody, no connection; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
+| `npm run test:e2e:mod` | Online: a guest reports an account's text in a match and the account after it; a moderator mutes it from Reports; its lobby chat says "muted until …"; an admin deletes and mutes in the lobby chat, sets a switch, writes a piece of news that the lobby shows, reads the Log; the role taken away; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
+| `npm run test:e2e:profile` | The Profile, Achievements, Skins and Cup tabs and the profiles in one browser: a guest's picture, which the others online get and the new account keeps, a guest's achievement and the card back it opens, which go into the account, too, the SP pill and its bonus, your own card, all achievements and the next one, a color bought with the last SP, the next Saturday Cup with its calendar file, the last one's table and one that is on, in seven window sizes, an opponent's, the leaderboard's names, nobody, no connection; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
+| `npm run test:e2e:board` | The board of windows from 901x501 px without a server, in set positions (`board/harness.ts`): in six sizes from 1920x1080 down and on two tablets every card is in view, nothing covers it, text has 12 px and buttons can be pressed (`board/look.ts`); the dialogs; every card of a full row under the pointer; no card moves when combat comes; a picture each in test-results/board/ |
 | `npm run test:e2e:mobile` | Phones and tablets without a server: every screen on six emulated devices (no sideways scrolling, 44 px targets, 16 px inputs, 11 px labels, no console error, a picture each in test-results/mobile/), the action sheet's flows, the rotate hint, End Turn's place |
-| `npm run test:e2e:mobile:online` | Phones and tablets online: the lobby's tabs, bottom bar and Me as a guest and the screens they open; an account's chat, friend and private thread; a match between a phone and a tablet with its chat, notices and result (needs the emulators) |
+| `npm run test:e2e:mobile:online` | Phones and tablets online: every part of the lobby as a guest and the screens it opens; an account's chat, friend and private thread; a match between a phone and a tablet with its chat, notices and result (needs the emulators) |
 | `npm run test:e2e:disputes` | Online, two browsers and a staff one on the short e2e limits: a ranked cheat disputed at once, Export debug log after the no contest, the admin's Disputes tab (who waits for a ruling, the replay, the ruling with its rating change), the role taken away; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
 | `npm run test:e2e:p1` | Online, real browsers on the production limits: the long story (guests to accounts to two ranked games, one on a phone on its side, with chat, friends, a report and a mute), what falls between the features (B1–B8), the rare states (a final blow, an Imagination win, a block), Willow's model buttons and the Disputes tab on a tablet; any console warning fails (needs the emulators, about 13 minutes) |
 | `npm run golden:check` | Replay the golden's setup once and compare byte for byte; prints the first differences |
@@ -302,6 +304,7 @@ pure helper tests `*.unit.test.ts`. Add new folders to `lib/tsconfig.json`'s
 | `lib/console.ts` | `ConsoleCapture` (`entries`, `problems()`, `unexpected(rules)`), `assertNoUnexpectedConsole(captures, rules)`, `KNOWN_PREEXISTING`, `formatEntry` |
 | `lib/artifacts.ts` | `saveFailureArtifacts(page, name, { console, json, error })` (screenshot, DOM, console, JSON, error into `test-results/<name>/`), `resultsDir(name)` |
 | `lib/input.ts` | `clickVisible(locator, { button, clickCount, timeout })` |
+| `lib/cups.ts` | `cupFrom(from)` and `cupTable(k, at, more)`: a Saturday Cup around the moment of the run, and the rows of one that was played |
 | `lib/paths.ts` | `BOT_DEMO_DIR`, `TEST_RESULTS_DIR`, `E2E_DIST_DIR`, `VITE_CONFIG_FILE` |
 
 Two players against the same server, one browser, two isolated contexts

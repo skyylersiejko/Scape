@@ -264,9 +264,13 @@ export function decide(v: GameView, mem: TurnMemory, opts: PolicyOptions = DEFAU
     const pick = o.ancientChoice.find((a) => a.def === opts.regrowAncient) ?? o.ancientChoice[0];
     return [click(`#ancient-choice-overlay .btn-ancient-choice[data-defid="${pick.def}"]`, `choose new Ancient ${pick.name}`)];
   }
-  if (o.target) {
+  if (o.target && o.target.length > 0) {
     const want = mem.pendingTarget;
-    const pick = want && o.target.some((t) => t.target === want.target) ? want : { target: 'opponent', label: 'Willow' };
+    const offered = (target: string) => o.target!.some((t) => t.target === target);
+    // With two of Willow's cards on the stack a Cancel asks which one: the top one, the one it was cast for.
+    const pick = want && offered(want.target) ? want
+      : offered('opponent') ? { target: 'opponent', label: 'Willow' }
+        : { target: o.target[0].target, label: o.target[0].text };
     return [click(`#target-overlay .btn-target[data-target="${pick.target}"]`, `target ${pick.label}`,
       `target ${pick.target}`, (m) => { m.pendingTarget = null; })];
   }

@@ -27,7 +27,7 @@ async function lobby(data: Record<string, unknown> = {}) {
 const $ = (selector: string) => document.querySelector<HTMLElement>(selector);
 /** What the panel says and its button, or null while it is hidden. */
 const says = () => {
-  const panel = $('.staff-panel');
+  const panel = $('#lobby-staff');
   return panel && !panel.hidden ? [$('#lobby-staff-text')?.textContent, $('#btn-lobby-staff')?.textContent] : null;
 };
 
@@ -46,12 +46,12 @@ afterEach(() => {
 describe('the staff panel', () => {
   it("is one of the lobby's panels, on the Play tab after the account", () => {
     expect(Object.values(panelItems)).toContain(staffPanel);
-    expect([staffPanel.tab, staffPanel.order > accountPanel.order]).toEqual(['play', true]);
+    expect([staffPanel.place, staffPanel.order > accountPanel.order]).toEqual(['play', true]);
   });
 
   it('shows nothing to a player who is not staff', async () => {
     await lobby();
-    expect($('.staff-panel')).not.toBeNull();
+    expect($('#lobby-staff')).not.toBeNull();
     expect(says()).toBeNull();
   });
 

@@ -10,10 +10,8 @@
 // | empty stack, actor is the turn player      | advancePhase                                   | 2917-2918                       |
 // | empty stack, actor is not the turn player  | priority back to the turn player               | 813                             |
 //
-// A stack that resolves during the blocks step: online, blocks continue and the
-// defender gets priority back (D3 R1). Locally a spell cast during blocks ends the
-// step, as today (BotGameScreen.ts:988-990 then 638): the window reopens at
-// pre-damage for the turn player.
+// A stack that resolves during the blocks step: blocks continue and the defender gets
+// priority back (D3 R1), online and against Willow. The defender ends the step.
 //
 // An open final-blow window (zero-WP plan R2) comes before every row above:
 //
@@ -28,7 +26,7 @@ import {
 } from '../engine';
 import { finalBlowStriker, opponentOf } from '../pending';
 import { finishBlocksOp } from './combat';
-import type { ActionHandler, ApplyCtx, HandlerResult, HandlerTable, Uid } from './types';
+import type { ActionHandler, HandlerResult, HandlerTable, Uid } from './types';
 
 const illegal = (reason: string) => ({ illegal: reason });
 
@@ -39,13 +37,10 @@ const inStep = (state: GameState, step: GameState['combatStep']) =>
  * After the stack resolved: reopen the combat window the stack interrupted. A
  * final-blow window the resolution opened keeps its striker's priority (zero-WP plan E4).
  */
-function afterResolution(state: GameState, ctx: ApplyCtx): GameState {
+function afterResolution(state: GameState): GameState {
   if (finalBlowStriker(state)) return state;
   if (inStep(state, 'pre-damage')) return beginPriorityWindow(state, state.currentTurn);
-  if (inStep(state, 'blocks')) {
-    if (ctx.online) return resetPriority(state, opponentOf(state, state.currentTurn));
-    return beginPriorityWindow({ ...state, combatStep: 'pre-damage' }, state.currentTurn);
-  }
+  if (inStep(state, 'blocks')) return resetPriority(state, opponentOf(state, state.currentTurn));
   return state;
 }
 
@@ -78,7 +73,7 @@ const passPriority: ActionHandler<'passPriority'> = (state, actor, _action, ctx)
   if (!stackEmpty) {
     const { state: passed, bothPassed } = recordPriorityPass(state, actor);
     if (!bothPassed) return passed;
-    return afterResolution(resolveEntireStack(passed), ctx);
+    return afterResolution(resolveEntireStack(passed));
   }
 
   if (inStep(state, 'pre-damage')) {

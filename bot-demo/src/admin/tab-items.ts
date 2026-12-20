@@ -4,10 +4,11 @@
 // The comments keep lines added by different people apart, so they merge without conflicts.
 // Export nothing else here. Position comes from each tab's order, not from this list.
 
-// Moderation: reports, mutes, log, switches
+// Moderation: reports, mutes, log, news, switches
 export { reportsTab } from './tabs/ReportsTab';
 export { mutesTab } from './tabs/MutesTab';
 export { logTab } from './tabs/LogTab';
+export { newsTab } from './tabs/NewsTab';
 export { switchesTab } from './tabs/SwitchesTab';
 
 // Disputes

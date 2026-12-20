@@ -22,8 +22,9 @@ import {
   snapshotOf,
   user,
 } from './lobby-fakes';
+import { pictureOf } from '../../src/ui/portrait';
 
-const UNREACHABLE = 'Servers are full or unreachable; play Willow offline';
+const UNREACHABLE = 'Servers are full or unreachable. You can play Willow offline.';
 
 function setup(initial: MatchmakingState = { phase: 'idle' }, options: LobbyScreenOptions = {}) {
   const log: string[] = [];
@@ -59,6 +60,14 @@ function button(selector: string): HTMLButtonElement {
   return node;
 }
 
+/** The three ways to play, as their buttons stand there now. */
+function ways(): string[] {
+  return ['#btn-lobby-play', '#btn-lobby-willow'].map((selector) => `${button(selector).textContent}${button(selector).disabled ? ' (off)' : ''}`);
+}
+
+/** Pictures in the page besides the banner's logo: what a name or a message must never make. */
+const strangePictures = () => document.querySelectorAll('img:not(.lobby-logo)').length;
+
 /** Lets settled promises run their callbacks (timers are fake; microtasks are not). */
 async function flush(): Promise<void> {
   for (let i = 0; i < 10; i += 1) await Promise.resolve();
@@ -77,24 +86,31 @@ afterEach(() => {
 });
 
 describe('LobbyScreen: idle', () => {
-  it('shows the guest name, Play Online and Play vs Willow', () => {
+  it('shows the guest name, Play Online and Play Willow, and nothing about a search', () => {
     const { mm, navigate } = setup();
     expect(text('#lobby-you')).toBe('You are Guest-1314');
     expect(text('#lobby-title')).toBe('Online Lobby');
     expect(view()).toBe('idle');
-    expect(text('#btn-lobby-play')).toBe('Play Online');
-    expect(text('#btn-lobby-willow')).toBe('Play vs Willow');
-    expect($('#btn-lobby-cancel')).toBeNull();
+    expect(ways()).toEqual(['Play Online', 'Play Willow']);
+    expect(text('#lobby-matchmaking')).toBe('');
+    expect(text('#lobby-unreachable')).toBe('');
     expect(mm.calls).toEqual([]);
     expect(navigate).not.toHaveBeenCalled();
   });
 
-  it('Play vs Willow opens a Willow game and leaves the queue alone', () => {
+  it('Play Willow opens a Willow game and leaves the queue alone', () => {
     const { mm, navigate } = setup();
     click('#btn-lobby-willow');
     expect(navigate).toHaveBeenCalledTimes(1);
     expect(navigate).toHaveBeenCalledWith({ name: 'willow' });
     expect(mm.calls).toEqual([]);
+  });
+
+  it('the name at the top opens the profile (its page, in a lobby without the tab), and Leaderboard the board', () => {
+    const { navigate } = setup();
+    click('#btn-lobby-me');
+    click('#btn-lobby-board');
+    expect(navigate.mock.calls).toEqual([[{ name: 'profile' }], [{ name: 'leaderboard' }]]);
   });
 
   it('Back goes to the start screen without touching the queue', () => {
@@ -114,10 +130,10 @@ describe('LobbyScreen: who is online', () => {
     expect(text('#lobby-players')).toBe('Loading players…');
   });
 
-  it('lists everyone, you first with "(you)", each with a status', () => {
+  it('lists everyone, you first with "(you)", each with a picture and a status', () => {
     const { online } = setup();
     online.emit(snapshotOf([
-      user('a1', 'Guest-1111', 'lobby'),
+      user('a1', 'Guest-1111', 'lobby', 'c4'),
       user('me1', 'Guest-1314', 'lobby'),
       user('b2', 'Guest-2222', 'queue'),
       user('c3', 'Guest-3333', 'match'),
@@ -137,6 +153,10 @@ describe('LobbyScreen: who is online', () => {
       ['Guest-4444', 'playing Willow'],
       ['Guest-5555', 'online'],
     ]);
+    const pictures = [...document.querySelectorAll<HTMLElement>('#lobby-players .picture')].map((node) => node.dataset.picture);
+    expect(pictures).toEqual([pictureOf('me1', null), 'c4', ...['b2', 'c3', 'd4', 'e5'].map((uid) => pictureOf(uid, null))]);
+    expect([...document.querySelectorAll('#lobby-players .lobby-player-dot')].map((dot) => dot.className.replace(/lobby-player-dot ?/, '')))
+      .toEqual(['st-lobby', 'st-lobby', 'st-queue', 'st-match', 'st-willow', '']);
     expect(document.querySelectorAll('.lobby-player-you')).toHaveLength(1);
     expect($('#lobby-players .is-me')?.dataset.uid).toBe('me1');
     expect($('#lobby-capped-note')?.hidden).toBe(true);
@@ -146,9 +166,9 @@ describe('LobbyScreen: who is online', () => {
   it('renders a hostile name as text', () => {
     const { online } = setup();
     online.emit(snapshotOf([user('me1', 'Guest-1314'), user('x1', HOSTILE, 'queue')]));
-    expect(document.querySelector('img')).toBeNull();
-    const names = [...document.querySelectorAll('.lobby-player-name-text')].map((n) => n.textContent);
-    expect(names).toEqual(['Guest-1314', HOSTILE]);
+    expect(strangePictures()).toBe(0);
+    const names = [...document.querySelectorAll<HTMLElement>('.lobby-player-name-text')].map((n) => [n.dataset.nameOf, n.textContent]);
+    expect(names).toEqual([['me1', 'Guest-1314'], ['x1', HOSTILE]]);
     expect($('#lobby-players')?.innerHTML).toContain('&lt;img');
   });
 
@@ -184,8 +204,9 @@ describe('LobbyScreen: Play Online', () => {
     expect(mm.calls).toEqual(['join']);
     expect(view()).toBe('joining');
     expect(text('#lobby-mm-status')).toBe('Joining the queue…');
-    expect($('#btn-lobby-play')).toBeNull();
-    expect($('#btn-lobby-willow')).toBeNull();
+    expect(ways()).toEqual(['Joining… (off)', 'Play Willow (off)']);
+    click('#btn-lobby-play');
+    expect(mm.calls).toEqual(['join']);
 
     // The server clock is 5 s ahead of Date.now(); the queue entry was written 42 s ago.
     mm.finishJoin(ctx.serverNow() - 42_000);
@@ -199,15 +220,16 @@ describe('LobbyScreen: Play Online', () => {
     expect(text('#lobby-search-elapsed')).toBe('1:43');
     expect(text('#btn-lobby-cancel')).toBe('Cancel');
     expect(text('#btn-lobby-willow-wait')).toBe('Play Willow while you wait');
-    expect($('#btn-lobby-willow')).toBeNull(); // Play vs Willow only when not searching
+    expect(ways()).toEqual(['Searching… (off)', 'Play Willow']);
     expect(mm.calls).toEqual(['join']);
   });
 
   it('a ranked search says who it pairs with', () => {
     const mm = setup({ ...searching(Date.now()), mode: 'ranked' } as MatchmakingState).mm;
-    expect(text('.lobby-matchmaking-subtitle')).toBe('You will be paired with a ranked player near your rating.');
+    expect(text('#lobby-search-about')).toBe('You will be paired with a ranked player near your rating. Leaving the lobby ends the search.');
+    expect(ways()).toEqual(['Play Online (off)', 'Play Willow']); // "Searching…" is for Ranked to say
     mm.set(searching(Date.now()));
-    expect(text('.lobby-matchmaking-subtitle')).toBe('You will be paired with the next player who presses Play Online.');
+    expect(text('#lobby-search-about')).toBe('You will be paired with the next player who presses Play Online. Leaving the lobby ends the search.');
   });
 
   it('a since in the future shows 0:00', () => {
@@ -222,8 +244,8 @@ describe('LobbyScreen: Play Online', () => {
     expect(mm.calls).toEqual(['setWillow:false', 'cancel']);
     await flush();
     expect(view()).toBe('idle');
-    expect($('#btn-lobby-play')).not.toBeNull();
-    expect($('#btn-lobby-willow')).not.toBeNull();
+    expect(ways()).toEqual(['Play Online', 'Play Willow']);
+    expect($('#btn-lobby-cancel')).toBeNull();
   });
 
   it('while Cancel is in flight the buttons are off; a failed cancel says so', async () => {
@@ -233,6 +255,7 @@ describe('LobbyScreen: Play Online', () => {
     expect(text('#lobby-mm-status')).toBe('Leaving the queue…');
     expect(button('#btn-lobby-cancel').disabled).toBe(true);
     expect(button('#btn-lobby-willow-wait').disabled).toBe(true);
+    expect(ways()).toEqual(['Searching… (off)', 'Play Willow (off)']);
     click('#btn-lobby-cancel');
     expect(mm.calls.filter((c) => c === 'cancel')).toHaveLength(1);
 
@@ -254,6 +277,12 @@ describe('LobbyScreen: Play Online', () => {
     click('#btn-lobby-willow-wait');
     expect(log).toEqual(['setWillow:false', 'setWillow:true', 'navigate:willow']);
     expect(mm.state()).toMatchObject({ phase: 'searching', willow: true });
+  });
+
+  it('so does Play Willow on its card: the search goes on', () => {
+    const { log } = setup(searching(Date.now()));
+    click('#btn-lobby-willow');
+    expect(log).toEqual(['setWillow:false', 'setWillow:true', 'navigate:willow']);
   });
 
   it('Back while searching cancels first, then goes to the start screen', () => {
@@ -283,6 +312,7 @@ describe('LobbyScreen: paired', () => {
     expect(text('#lobby-opponent')).toBe('Opponent found: Guest-2042');
     expect(text('#lobby-mm-status')).toBe('Starting the match…');
     expect($('#btn-lobby-cancel')).toBeNull();
+    expect(ways()).toEqual(['Play Online (off)', 'Play Willow (off)']);
     vi.advanceTimersByTime(PAIRED_DELAY_MS - 1);
     expect(navigate).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
@@ -305,7 +335,7 @@ describe('LobbyScreen: paired', () => {
     expect(text('#lobby-opponent')).toBe('Opponent found: another player');
     mm.set(paired(HOSTILE, OTHER_MID));
     expect(text('#lobby-opponent')).toBe(`Opponent found: ${HOSTILE}`);
-    expect(document.querySelector('img')).toBeNull();
+    expect(strangePictures()).toBe(0);
     vi.advanceTimersByTime(PAIRED_DELAY_MS);
     expect(navigate).toHaveBeenCalledTimes(1);
     expect(navigate).toHaveBeenCalledWith({ name: 'match', mid: OTHER_MID });
@@ -330,7 +360,7 @@ describe('LobbyScreen: errors', () => {
     expect(view()).toBe('error');
     expect(text('#lobby-error')).toBe("Couldn't reach the queue. Check your connection.");
     expect(text('#btn-lobby-retry')).toBe('Try again');
-    expect($('#btn-lobby-willow')).not.toBeNull();
+    expect(ways()).toEqual(['Play Online', 'Play Willow']);
     click('#btn-lobby-retry');
     expect(mm.calls).toEqual(['join', 'join']);
     expect(view()).toBe('joining');
@@ -351,7 +381,7 @@ describe('LobbyScreen: errors', () => {
   it('renders an error message as text', () => {
     setup({ phase: 'error', message: HOSTILE });
     expect(text('#lobby-error')).toBe(HOSTILE);
-    expect(document.querySelector('img')).toBeNull();
+    expect(strangePictures()).toBe(0);
   });
 });
 
@@ -378,10 +408,13 @@ describe('LobbyScreen: mount, connection and teardown', () => {
     expect(text('#lobby-connection')).toBe('Connected');
     presence.setConnected(false);
     expect(text('#lobby-connection')).toBe('Connecting…');
+    expect(text('#lobby-unreachable')).toBe('');
     vi.advanceTimersByTime(15_000);
-    expect(text('#lobby-connection')).toBe(UNREACHABLE);
+    expect(text('#lobby-connection')).toBe('No connection');
+    expect(text('#lobby-unreachable')).toBe(UNREACHABLE);
     presence.setConnected(true);
     expect(text('#lobby-connection')).toBe('Connected');
+    expect(text('#lobby-unreachable')).toBe('');
   });
 
   it('stays Connected when connected at 15 s', () => {

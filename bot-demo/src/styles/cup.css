@@ -1,0 +1,26 @@
+/* The Saturday Cup: its tab in the lobby (screens/lobby/CupPanel.ts). Every class starts with .cup-.
+   The banner's clock is in lobby.css, the champion's crown in ui/crown.ts. */
+
+.cup { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 20px; align-items: start; }
+.cup h2 { font: 400 12px/1.5 'Press Start 2P', monospace; color: var(--soft); text-shadow: none; text-wrap: balance; }
+.cup p { font-size: 14px; line-height: 1.5; color: var(--text-dim); overflow-wrap: anywhere; }
+.cup .cup-left { margin: 8px 0 4px; font: 400 22px/1.4 'Press Start 2P', monospace; color: var(--gold); }
+.cup .cup-mine { color: var(--text); }
+.cup button { width: 100%; min-height: 44px; margin-top: 12px; }
+
+.cup-rules { display: grid; gap: 10px; margin-top: 16px; list-style: none; }
+.cup-rules li { display: flex; align-items: center; gap: 12px; padding: 10px 12px; background: var(--box); border: 2px solid var(--line); }
+.cup-rules p { line-height: 1.4; color: var(--text); }
+
+.cup table { width: 100%; margin-top: 6px; border-collapse: collapse; font-size: 14px; }
+.cup th { padding: 6px 8px; font-size: 13px; font-weight: 400; text-align: left; color: var(--text-dim); border-bottom: 2px solid var(--line); }
+.cup td { padding: 9px 8px; line-height: 1.4; border-bottom: 1px solid #22103f; overflow-wrap: anywhere; }
+.cup :is(th, td):first-child { width: 4em; }
+.cup :is(th, td):nth-child(n + 3) { width: 4.5em; text-align: right; font-variant-numeric: tabular-nums; }
+.cup tr:nth-child(-n + 3) > td:first-child { color: var(--gold); }
+.cup .is-me td { color: #eafff0; background: #00340f66; }
+
+@container (max-width: 560px) {
+  .cup { grid-template-columns: minmax(0, 1fr); }
+  .cup .cup-left { font-size: 20px; }
+}

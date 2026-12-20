@@ -15,8 +15,8 @@ import { playFuzzGame, specFor } from './lib/play';
 import { replaySteps, shrink } from './lib/shrink';
 import type { Repro } from './lib/shrink';
 
-/** Seeds 1-36 and seed 53 (a final-blow window) cover every scenario below; about 10 s. */
-const SEEDS: ReadonlyArray<[number, number]> = [[1, 36], [53, 53]];
+/** Seeds 1-36 and seed 61 (a final-blow window) cover every scenario below; about 10 s. */
+const SEEDS: ReadonlyArray<[number, number]> = [[1, 36], [61, 61]];
 
 const runs = SEEDS.map(([from, to]) => runSeeds({ from, to, level: 'ci', hostileEvery: 4, autopass: true, legalEvery: 12, shrink: true }));
 const repros: Repro[] = runs.flatMap(r => r.repros);

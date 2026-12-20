@@ -8,6 +8,7 @@ import {
   matchPerPlayer, month, perPlayerHour, storage, storedPerMatch, tables, wireOf,
 } from '../../tools/budget/budget.mjs';
 import { ONLINE_QUERY_LIMIT } from '../../src/net/presence';
+import { LOBBY_LIST_LIMIT } from '../../src/screens/LobbyScreen';
 
 const area = (inBytes: number, frames = 1) => ({ in: inBytes, out: 10, frames });
 const player = (matchOnly: number, wire: number, images = 0) => ({ matchOnly: area(matchOnly), matchOnlyWire: area(wire), images: { n: 1, bytes: images } });
@@ -95,6 +96,7 @@ describe('distill: the numbers the model needs from a probe run', () => {
       ranked: {
         start: { xWire: { in: 4_000 }, yWire: { in: 5_000 } },
         okWithApply: { winner: { total: { in: 2_500 } }, winnerWire: { in: 2_800 }, loser: { total: { in: 1_800 } }, loserWire: { in: 2_000 } },
+        inACup: { winnerWire: { in: 3_100 }, loserWire: { in: 2_100 } },
         afterWindow: { claimer: { total: { in: 1_500 } }, claimerWire: { in: 1_700 }, waitedSeconds: 180.2, duringWait: { in: 0 } },
         stored: { history: 150 },
       },
@@ -102,6 +104,7 @@ describe('distill: the numbers the model needs from a probe run', () => {
     expect(ranked).toEqual({
       perPlayer: 2_400,
       okWithApply: { winner: 2_800, loser: 2_000, winnerPayload: 2_500, loserPayload: 1_800 },
+      inACup: { winner: 3_100, loser: 2_100 },
       afterWindow: { claimer: 1_700, claimerPayload: 1_500, waitedSeconds: 180.2, duringWait: 0 },
       start: 4_500,
       stored: { history: 150 },
@@ -157,16 +160,15 @@ describe('the month', () => {
   });
 
   it('the list grows with the players it shows, up to its cap', () => {
-    const capped = { ...ASSUMPTIONS, listCap: 50 };
-    expect(perPlayerHour(m, 40, capped).rows.list).toBe(perPlayerHour(m, 40).rows.list);
-    expect(perPlayerHour(m, 100, capped).rows.list).toBe(perPlayerHour(m, 50, capped).rows.list);
-    expect(perPlayerHour(m, 100).rows.list).toBe(2 * perPlayerHour(m, 50).rows.list);
+    expect(ASSUMPTIONS.listCap).toBe(LOBBY_LIST_LIMIT);
+    expect(perPlayerHour(m, 40).rows.list).toBe(2 * perPlayerHour(m, 20).rows.list);
+    expect(perPlayerHour(m, 100).rows.list).toBe(perPlayerHour(m, 50).rows.list);
+    expect(perPlayerHour(m, 100, { ...ASSUMPTIONS, listCap: 200 }).rows.list).toBe(2 * perPlayerHour(m, 50).rows.list);
   });
 
   it('every search reads the list again, up to the matchmaker\'s own cap, whatever the lobby shows', () => {
-    const lobby50 = { ...ASSUMPTIONS, listCap: 50 };
     expect(ASSUMPTIONS.searchListCap).toBe(ONLINE_QUERY_LIMIT);
-    expect(perPlayerHour(m, 100, lobby50).rows.search).toBe(1.5 * 100 * 105);
+    expect(perPlayerHour(m, 100).rows.search).toBe(1.5 * 100 * 105);
     expect(perPlayerHour(m, 300).rows.search).toBe(perPlayerHour(m, ONLINE_QUERY_LIMIT).rows.search);
     expect(perPlayerHour(m, 100, { ...ASSUMPTIONS, matchesPerHour: 3 }).rows.search).toBe(3 * 100 * 105);
     // A run without the search's part: the lobby's own rows stand in.
@@ -213,7 +215,7 @@ describe('the month', () => {
   it('the tables: three sizes, every row, the total in GB and percent', () => {
     const lines = tables(m);
     expect(lines[0]).toBe('| Monthly download | N = 20 | N = 50 | N = 100 |');
-    expect(lines.filter((l) => l.startsWith('| Presence list (cap 200) |'))).toHaveLength(1);
+    expect(lines.filter((l) => l.startsWith('| Presence list (cap 50) |'))).toHaveLength(1);
     expect(lines.filter((l) => l.startsWith('| The list again at every search (cap 200) |'))).toHaveLength(1);
     const total = lines.find((l) => l.startsWith('| **Total'));
     expect(total).toMatch(/^\| \*\*Total \(of 10 GB\)\*\* \| \*\*\d+\.\d\d GB \(\d+ %\)\*\* \| .+ \| .+ \|$/);

@@ -1,11 +1,13 @@
 // A player's profile (retention draft §2; CONTRACT.md §4.1, §4.11 and §4.12): what the profile
 // screen shows, from rows that already exist. Nothing here is stored for the profile itself.
 //
-//   profiles/{uid}   the username, its colour, when it was claimed
+//   profiles/{uid}   the username, the picture, when the name was claimed
 //   ratings/{uid}    rating, games, wins, losses, streaks, best rating (only the ranked apply writes it)
 //   history/{uid}    the last PROFILE_GAMES ranked games, by the server's time
-//   presence/{uid}   online now, or when last seen
-//   wallet/{me}      SP, and the day of the last first-win bonus: the page's own player only
+//   ach/{uid}        the achievements of another player
+//   presence/{uid}   online now, or when last seen; a guest's picture
+//
+// The page has its own player's achievements and SP already (achievements.ts, shop.ts).
 //
 // Every value is read with one get() and never followed: a listener would send every applied
 // ranked game to everybody who once looked. The page keeps what it read for PROFILE_KEEP_MS per
@@ -17,15 +19,16 @@
 
 import type { OnlineContext } from '../main';
 import type { Uid } from '../game/actions/types';
-import { walletOf, type Wallet } from '../ui/SpPill';
+import { achievementRowsOf } from './achievementRows';
 import {
   PRESENCE_STATUSES,
-  PROFILE_COLOR_RE,
+  achievementsPath,
   historyPath,
+  isPicture,
   presencePath,
   profilePath,
   ratingPath,
-  walletPath,
+  type AchievementRows,
   type PresenceStatus,
 } from './contract';
 import type { FirebaseClient } from './firebase';
@@ -44,8 +47,8 @@ export const PROFILES_KEPT = 50;
 export interface ProfileName {
   /** The username as stored. Show it with displayText(), as text. */
   readonly name: string;
-  /** The profile colour, #rrggbb; null when none was chosen (or it isn't one). */
-  readonly color: string | null;
+  /** The picture that was chosen (contract.ts PICTURE_RE), or null. */
+  readonly picture: string | null;
   /** When the username was claimed: member since. */
   readonly since: number;
 }
@@ -71,6 +74,8 @@ export interface Seen {
   /** The server's time of the row's last write: when last seen, for a player who is offline. */
   readonly at: number | null;
   readonly status: PresenceStatus | null;
+  /** The picture in the row: the only one that a guest has. */
+  readonly picture: string | null;
 }
 
 export interface ProfileData {
@@ -83,8 +88,8 @@ export interface ProfileData {
   readonly games: readonly Game[];
   /** null when the player has never been online (or the row is not one). */
   readonly seen: Seen | null;
-  /** The page's own player only: wallet/{me}, null before the first applied ranked game. Others: undefined. */
-  readonly wallet?: Wallet | null;
+  /** ach/{uid} of another player. The page's own: undefined. */
+  readonly achievements?: AchievementRows;
   /** Date.now() when the answers came. */
   readonly at: number;
 }
@@ -96,9 +101,9 @@ const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.is
 
 /** profiles/{uid} as the profile shows it; null for anything that is not a profile row. */
 export function profileOf(raw: unknown): ProfileName | null {
-  const [n, at, c] = [field(raw, 'n'), field(raw, 'at'), field(raw, 'c')];
+  const [n, at, i] = [field(raw, 'n'), field(raw, 'at'), field(raw, 'i')];
   if (typeof n !== 'string' || n === '' || !isNumber(at)) return null;
-  return { name: n, color: typeof c === 'string' && PROFILE_COLOR_RE.test(c) ? c : null, since: at };
+  return { name: n, picture: isPicture(i) ? i : null, since: at };
 }
 
 const RATING_KEYS = ['r', 'g', 'w', 'l', 'st', 'bs', 'best'] as const;
@@ -114,11 +119,12 @@ export function ratingOf(raw: unknown): ProfileRating | null {
 /** presence/{uid}; null for anything that is not a presence row. */
 export function seenOf(raw: unknown): Seen | null {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const [on, at, st] = [field(raw, 'on'), field(raw, 'at'), field(raw, 'st')];
+  const [on, at, st, i] = [field(raw, 'on'), field(raw, 'at'), field(raw, 'st'), field(raw, 'i')];
   return {
     online: on === true,
     at: isNumber(at) ? at : null,
     status: (PRESENCE_STATUSES as readonly unknown[]).includes(st) ? (st as PresenceStatus) : null,
+    picture: isPicture(i) ? i : null,
   };
 }
 
@@ -141,20 +147,20 @@ function within<T>(promise: Promise<T>, ms: number): Promise<T> {
 }
 
 /**
- * One player's profile, read now: the four single reads (five with `own`, which adds the wallet),
- * all at once. The games are the query the rules allow, orderByChild('at').limitToLast(n), and
- * come back the newest first. Rejects when a read fails, and after PROFILE_READ_MS without every
- * answer. A get() waits for the connection while there is none, so check it first.
+ * One player's profile, read now: single reads, all at once; the achievements only of another player
+ * (`own` false). The games are the query the rules allow, orderByChild('at').limitToLast(n), and come
+ * back the newest first. Rejects when a read fails, and after PROFILE_READ_MS without every answer.
+ * A get() waits for the connection while there is none, so check it first.
  */
 export async function readProfile(client: FirebaseClient, uid: Uid, own: boolean): Promise<ProfileData> {
   const { get, limitToLast, orderByChild, query, ref } = client.sdk.database;
   const one = async (path: string): Promise<unknown> => (await get(ref(client.db, path))).val();
-  const [profile, rating, history, seen, wallet] = await within(Promise.all([
+  const [profile, rating, history, seen, achievements] = await within(Promise.all([
     one(profilePath(uid)),
     one(ratingPath(uid)),
     get(query(ref(client.db, historyPath(uid)), orderByChild('at'), limitToLast(PROFILE_GAMES))),
     one(presencePath(uid)),
-    own ? one(walletPath(uid)) : Promise.resolve(undefined),
+    own ? undefined : one(achievementsPath(uid)),
   ]), PROFILE_READ_MS);
   return {
     uid,
@@ -162,7 +168,7 @@ export async function readProfile(client: FirebaseClient, uid: Uid, own: boolean
     rating: ratingOf(rating),
     games: gamesOf(childrenOf(history)).slice(0, PROFILE_GAMES),
     seen: seenOf(seen),
-    ...(own ? { wallet: walletOf(wallet) } : {}),
+    ...(own ? {} : { achievements: achievementRowsOf(achievements) }),
     at: Date.now(),
   };
 }
@@ -175,8 +181,8 @@ export interface Profiles {
   peek(uid: Uid): ProfileData | null;
   /**
    * The page's copy while it is younger than PROFILE_KEEP_MS, else one new read; calls for the
-   * same player while it runs share it. The wallet is read for the page's own player only.
-   * Never rejects: a failed read keeps no copy, so the next call reads again.
+   * same player while it runs share it. Never rejects: a failed read keeps no copy, so the next
+   * call reads again.
    */
   load(uid: Uid): Promise<ProfileLoad>;
 }

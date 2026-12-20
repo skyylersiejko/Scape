@@ -197,11 +197,12 @@ export class WindowMatch {
   }
 }
 
-/** A seed whose first player is `uid` (the engine draws it from the seed). */
-export function seedFor(uid: Uid, limits: Limits): string {
+/** A seed whose first player is `uid` (the engine draws it from the seed), and whose start state is `ok`. */
+export function seedFor(uid: Uid, limits: Limits, ok: (s: GameState) => boolean = () => true): string {
   for (let i = 0; i < 64; i++) {
     const seed = i.toString(16).padStart(32, '0');
-    if (new WindowMatch({ limits, seed }).pending === uid) return seed;
+    const m = new WindowMatch({ limits, seed });
+    if (m.pending === uid && ok(m.state)) return seed;
   }
   throw new Error('no seed found');
 }

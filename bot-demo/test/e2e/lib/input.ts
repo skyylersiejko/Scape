@@ -38,7 +38,8 @@ export async function clickVisible(target: Locator, opts: ClickVisibleOptions = 
         const x = r.left + r.width * fx;
         const y = r.top + r.height * fy;
         const hit = document.elementFromPoint(x, y);
-        if (hit && (hit === el || el.contains(hit))) return { x: x - r.left, y: y - r.top };
+        // Playwright counts from inside the border. On a card of a full row that decides whether it or its neighbor is hit.
+        if (hit && (hit === el || el.contains(hit))) return { x: x - r.left - el.clientLeft, y: y - r.top - el.clientTop };
       }
     }
     return null;

@@ -51,7 +51,7 @@ export function mountAutoPass(session: AutoPassSession, store: KeyValueStore): M
     class: 'auto-pass-chip', attrs: { id: 'btn-auto-pass', type: 'button', 'aria-label': 'Auto-pass' }, on: { click: toggle },
   });
   const hint = el('div', { class: 'auto-pass-hint', attrs: { id: 'auto-pass-hint', role: 'note' } },
-    el('p', null, 'When you have no response, the game passes for you. Turn this off to always stop.'),
+    el('p', null, 'When you have no response, the game passes for you.', el('span', { class: 'if-room' }, ' Turn this off to always stop.')),
     el('button', { attrs: { id: 'btn-auto-pass-ok', type: 'button' }, on: { click: understood } }, 'OK'));
   const notice = el('div', { class: 'auto-pass-notice', attrs: { id: 'auto-pass-notice', role: 'status', 'aria-live': 'polite' } });
   // Space is the board's key, also while the switch has the focus from a click. A button is pressed when the key comes up.

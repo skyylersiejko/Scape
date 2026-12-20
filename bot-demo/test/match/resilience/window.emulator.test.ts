@@ -277,7 +277,16 @@ describe.skipIf(!DB_HOST)('the turn window on the emulators', () => {
   }, 60_000);
 
   it('an honest turn longer than the window, with priority handed over on the way, is not touched', async () => {
-    const { mid, P, W, sP, sW, startAt } = await startMatch();
+    // P needs a card that hands priority to W (an Ancient hands over nothing): an Ignite or a Spike. Two hands in three have one.
+    let match = await startMatch();
+    const asking = () => sideOf(match.sP, match.P.uid).hand.find((c) => c.defId === 'ignite' || c.defId === 'spike');
+    for (let i = 0; i < 12 && !asking(); i++) {
+      expect((await match.sP.concede()).ok).toBe(true);
+      match = await startMatch();
+    }
+    const { mid, P, W, sP, sW, startAt } = match;
+    const card = asking()!;
+    expect(card).toBeDefined();
     attach(sP, P);
     attach(sW, W);
     // W answers whatever P asks, at once.
@@ -286,7 +295,7 @@ describe.skipIf(!DB_HOST)('the turn window on the emulators', () => {
       if ((kind === 'respond' || kind === 'stack') && sW.seq() === sW.head()?.seq) void sW.submit({ t: 'passPriority' }, { ifSeq: sW.seq() });
     });
     await until("P's play1", () => getPending(sP.state()!)?.kind, (k) => k === 'main', 10_000);
-    // P takes 1.5 s over every move. Its Ancient asks W, late in the first window.
+    // P takes 1.5 s over every move. Its spell asks W, late in the first window.
     const after = async (act: () => Promise<unknown>) => {
       const seq = sP.seq();
       await sleep(Math.max(0, sP.head()!.at + 1_500 - P.serverNow()));
@@ -295,11 +304,12 @@ describe.skipIf(!DB_HOST)('the turn window on the emulators', () => {
     };
     const land = sideOf(sP, P.uid).hand.find((c) => c.defId === 'landscape');
     if (land) await after(() => submitFirst(sP, [{ t: 'playCard', cardId: land.id }]));
-    await after(() => submitFirst(sP, [{ t: 'useAncient' }]));
+    await after(() => submitFirst(sP, [{ t: 'playCard', cardId: card.id, target: 'opponent' }]));
     await until('W has answered', () => toActOf(sP.state()!) === P.uid && sP.seq() === sP.head()?.seq);
     const back = sP.head()!;
     expect(back.ws).toBe(back.at);
     expect(back.ws).toBeGreaterThan(startAt + 3_000);
+    await after(() => submitFirst(sP, [{ t: 'passPriority' }])); // both have passed: the spell resolves
     await after(() => submitFirst(sP, [{ t: 'sacrificeAncient' }]));
     while (sP.state()!.phase !== 'end') await after(() => submitFirst(sP, [{ t: 'advancePhase' }]));
     await after(() => submitFirst(sP, [{ t: 'advancePhase' }]));

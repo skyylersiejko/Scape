@@ -55,6 +55,8 @@ export function productionConfig() {
     },
     titles: { ...RANK_TITLES },
     sp: { game: 10, firstWin: 30 },
+    shop: { bone: 200, ink: 200 },
+    cup: { win: 3, run: 4, loss: 1 },
   };
 }
 

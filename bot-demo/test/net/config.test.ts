@@ -29,8 +29,8 @@ describe('readConfig', () => {
   it.each([['production', productionConfig()], ['test', testConfig()]] as Array<[string, ScapeConfig]>)(
     'reads every value of the %s config',
     (_name, config) => {
-      const { version, ...rest } = config;
-      expect(readConfig(JSON.parse(JSON.stringify(config)))).toEqual({ engine: version.engine, ...rest });
+      const { version, cup, ...rest } = config;
+      expect(readConfig(JSON.parse(JSON.stringify(config)))).toEqual({ engine: version.engine, news: [], cups: { points: cup, calendar: [] }, ...rest });
     },
   );
 
@@ -56,11 +56,27 @@ describe('readConfig', () => {
       ['no placement games', (c) => delete c.elo.place, ['elo']],
       ['a rating floor with a fraction', (c) => { c.elo.floor = 0.5; }, ['elo']],
       ['half of sp', (c) => delete c.sp.firstWin, ['sp']],
-      ['a negative price', (c) => { c.sp.game = -10; }, ['sp']],
+      ['less than no SP for a game', (c) => { c.sp.game = -10; }, ['sp']],
       ['no version', (c) => delete c.version, ['engine']],
+      ['a piece of news that is none', (c) => { c.news = { n0: { t: 5 } }; }, []],
       ['one limit missing', (c) => delete c.limits.chatMs, ['limits']],
     ];
     for (const [name, edit, parts] of cases) expect(closedParts(readConfig(rawConfig(edit))), name).toEqual(parts);
+    expect(readConfig(rawConfig((c) => delete c.shop.ink)).shop, 'without one price nothing is for sale').toBeNull();
+    for (const points of ['win', 'run', 'loss']) expect(readConfig(rawConfig((c) => delete c.cup[points])).cups, `no cup without its points for a ${points}`).toBeNull();
+  });
+
+  it('the calendar of the cups: the earliest first, and what is no cup is left out', () => {
+    const cup = (from: number, over: object = {}) => ({ from, to: from + 3, end: from + 4, ...over });
+    const calendar = {
+      '2026-12-26': cup(200), '2026-12-19': cup(100), '2027-01-02': cup(300, { to: 300 }), '2027-01-09': cup(400, { end: 402 }),
+      '2027-01-16': { from: 500, to: 503 }, '2027-01-23': 600, 'saturday': cup(700), '2027-01-30': cup(800, { from: '800' }), '2027-02-06': cup(900, { end: 903 }),
+      '2027-02-13': cup(1_000, { to: '1003' }), '2027-02-20': cup(1_100, { end: '1104' }),
+    };
+    expect(readConfig(rawConfig((c) => { c.cups = calendar; })).cups?.calendar).toEqual([
+      { k: '2026-12-19', from: 100, to: 103, end: 104 }, { k: '2026-12-26', from: 200, to: 203, end: 204 }, { k: '2027-02-06', from: 900, to: 903, end: 903 },
+    ]);
+    expect(readConfig(rawConfig((c) => { delete c.cup; c.cups = calendar; })).cups, 'without points no game counts').toBeNull();
   });
 
   it('a switch is on only when it is exactly true, and an unknown chatRead lets nobody read', () => {

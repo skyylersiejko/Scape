@@ -239,6 +239,31 @@ export async function lobbyPhase(page: Page): Promise<string | null> {
   return area ? area.getAttribute('data-phase') : null;
 }
 
+/**
+ * Brings a part of the lobby on screen as a player does: in a narrow window what isn't Play is behind
+ * the People tab, and parts that share one place have a switch (src/screens/lobby/layout.ts). Presses
+ * nothing when the part is there already. `go` presses as the player does (default: a click).
+ */
+export async function openLobbyPart(page: Page, part: 'play' | 'chat' | 'friends' | 'players', go: (selector: string) => Promise<void> = (selector) => press(page, selector)): Promise<void> {
+  const shown = (selector: string) => page.locator(selector).isVisible();
+  // A window that has just got another size: the lobby follows with the next frame.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  for (const tab of part === 'play' ? ['play'] : ['people', part]) {
+    if (await shown(`#lobby-section-${part}`)) return;
+    if (await shown(`#lobby-tab-${tab}`)) await go(`#lobby-tab-${tab}`);
+  }
+}
+
+/**
+ * From the lobby to the account page of a player who has an account: the name in the bar, then Account
+ * on the profile. (A guest, and an account that still lacks something, has a box for it on Play too.)
+ */
+export async function openOwnAccount(page: Page, go: (selector: string) => Promise<void> = (selector) => press(page, selector)): Promise<void> {
+  await go('#btn-lobby-me');
+  await page.waitForSelector('#btn-pf-account');
+  await go('#btn-pf-account');
+}
+
 /** A module of the page itself, imported by the URL the app uses (so the same instance). */
 export function pageModule<T>(page: Page, base: string, path: string, expression: string): Promise<T> {
   // A string, not a function: vitest rewrites import() inside functions of this file.
@@ -285,6 +310,22 @@ export type MatchView = { session?: string; seq?: string; turn?: string; phase?:
 export const matchView = (page: Page): Promise<MatchView> =>
   page.evaluate(() => ({ ...document.getElementById('online-match')?.dataset }));
 export const views = (x: Page, y: Page) => async (): Promise<[MatchView, MatchView]> => [await matchView(x), await matchView(y)];
+
+/**
+ * Waits until the match rests: no move for 1.5 s, so no page is about to make one by itself (its
+ * replenish and draw steps end after 1 s each, auto-pass answers after 0.8 s). Before a concede:
+ * that is a move for the next place in the log too, and of two made in the same instant the rules
+ * take one and refuse the other. The game copes with it, but its console names a refused write.
+ */
+export async function atRest(page: Page): Promise<void> {
+  let seq: string | undefined;
+  let since = Date.now();
+  await until('a pause in the match', async () => {
+    const now = (await matchView(page)).seq;
+    if (now !== seq) [seq, since] = [now, Date.now()];
+    return Date.now() - since;
+  }, (ms) => ms >= 1_500, 30_000);
+}
 
 /**
  * Both players at the Ancient picker, then both picks pressed at once: the picks have

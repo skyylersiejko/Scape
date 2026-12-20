@@ -159,7 +159,8 @@ export async function inspect(page: Page): Promise<Findings> {
       const size = parseFloat(getComputedStyle(owner).fontSize);
       // A card's own face (its name, numbers and badges) is told apart: see EXCEPTIONS.
       const face = owner.closest('.card') !== null ? 'card-face ' : '';
-      if (size < 11) problems.push(`text ${face}${name(owner)}: ${size}px "${(text.textContent ?? '').trim().slice(0, 30)}"`);
+      // No size at all: a word that isn't shown (the wide board's other phases are squares on a tablet).
+      if (size > 0 && size < 11) problems.push(`text ${face}${name(owner)}: ${size}px "${(text.textContent ?? '').trim().slice(0, 30)}"`);
     }
     return { scrollWidth: document.documentElement.scrollWidth, innerWidth, problems };
   });

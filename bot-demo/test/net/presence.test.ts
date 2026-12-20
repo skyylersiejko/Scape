@@ -393,8 +393,8 @@ describe('subscribeOnline', () => {
     const seen: OnlineSnapshot[] = [];
     subscribeOnline(fake.client, (s) => seen.push(s));
     fake.emit('presence', {
-      a: { on: true, at: 5, st: 'lobby', n: 'Guest-1111' },
-      b: { on: true, at: 'x', st: 'weird', n: 42 },
+      a: { on: true, at: 5, st: 'lobby', n: 'Guest-1111', i: 'd2' },
+      b: { on: true, at: 'x', st: 'weird', n: 42, i: 'zz' },
       c: { on: false, at: 6, st: 'lobby', n: 'Guest-3333' },
       d: 'not a row',
       e: { on: true, n: '  \u0007Guest\u0000-9999  ', st: 'willow' },
@@ -405,10 +405,10 @@ describe('subscribeOnline', () => {
     expect(seen[0].count).toBe(4);
     expect(seen[0].capped).toBe(false);
     expect(seen[0].users).toEqual([
-      { uid: 'a', name: 'Guest-1111', st: 'lobby', at: 5 },
-      { uid: 'b', name: 'Guest', st: null, at: null },
-      { uid: 'e', name: 'Guest-9999', st: 'willow', at: null },
-      { uid: 'f', name: 'x'.repeat(24), st: null, at: null },
+      { uid: 'a', name: 'Guest-1111', st: 'lobby', picture: 'd2', at: 5 },
+      { uid: 'b', name: 'Guest', st: null, picture: null, at: null },
+      { uid: 'e', name: 'Guest-9999', st: 'willow', picture: null, at: null },
+      { uid: 'f', name: 'x'.repeat(24), st: null, picture: null, at: null },
     ]);
   });
 

@@ -15,7 +15,7 @@ import {
 import { attachResilience } from '../../../src/match/online/resilience';
 import { A, B, WindowMatch, seedFor } from '../online/window-db';
 import { AutoSession, FakeSession, T0, headOf, play, quietLog, startState } from './fixtures';
-import { Table, quickPlayer } from './window-table';
+import { Table, askingCards, quickPlayer } from './window-table';
 
 const { s0, first, second } = startState();
 const { turnShownMs: TURN, windowShownMs: SHOWN } = L;
@@ -167,8 +167,9 @@ describe('two players, production limits', () => {
     vi.useRealTimers();
   });
 
-  function table(turn: Uid, limits: Limits = LIMITS): Table {
-    const match = new WindowMatch({ limits, seed: seedFor(turn, limits) });
+  /** A table where `turn` begins, and where B's first hand has the cards it asks about, `cards` a turn. */
+  function table(turn: Uid, limits: Limits = LIMITS, cards = 0): Table {
+    const match = new WindowMatch({ limits, seed: seedFor(turn, limits, (s) => askingCards(s, B).length >= cards) });
     vi.setSystemTime(match.start.at);
     return new Table(match, limits);
   }
@@ -213,7 +214,7 @@ describe('two players, production limits', () => {
       ["the opponent's turn", 0, 230, 185],
     ] as const)('from the start of %s, asked about %i cards a turn: after %i s before, %i s now', async (from, cards, before, now) => {
       for (const [limits, expected] of [[ENDLESS, before], [LIMITS, now]] as const) {
-        const t = table(from === 'their own turn' ? A : B, limits);
+        const t = table(from === 'their own turn' ? A : B, limits, cards);
         watchers(t, B);
         open.push(quickPlayer(t, B, { cards }));
         expect(Math.abs(seconds(t, await ends(t)) - expected)).toBeLessThan(2);
@@ -236,7 +237,7 @@ describe('two players, production limits', () => {
       _when, cards, before, now, every, until,
     ) => {
       for (const [limits, expected] of [[ENDLESS, before], [LIMITS, now]] as const) {
-        const t = table(A, limits);
+        const t = table(A, limits, cards);
         watchers(t, B);
         open.push(quickPlayer(t, B, { cards }));
         const leave = slowPlayer(t, A, every);

@@ -151,8 +151,8 @@ describe.each(MODES)('C3, %s: a completed win beats being at 0 WP, in either sea
       let s = step(growPosition(me), me, { t: 'playCard', cardId: id(me, 50) }, ctx()).state;
       s = step(s, other(me), { t: 'useAncient' }, ctx()).state;
       if (!resolve) return s;
-      s = step(s, me, { t: 'passPriority' }, ctx()).state;
-      return step(s, other(me), { t: 'passPriority' }, ctx()).state;
+      s = step(s, other(me), { t: 'passPriority' }, ctx()).state;
+      return step(s, me, { t: 'passPriority' }, ctx()).state;
     };
     const used = inBothSeats(me => play(me, false));
     expect(used.seatB).toEqual(used.seatA);

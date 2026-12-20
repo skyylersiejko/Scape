@@ -73,8 +73,13 @@ describe('the scripted player', () => {
     expect(cast.label).toBe("cast Spike at Willow's Cephalodon");
     cast.remember?.(mem);
     expect(mem.pendingTarget).toEqual({ target: mid.id, label: "Willow's Cephalodon" });
-    const picker = view({ overlays: { ...noOverlays, target: [{ target: 'opponent', text: 'ScapeBot' }, { target: mid.id, text: 'Cephalodon' }] } });
+    const picker = view({ overlays: { ...noOverlays, target: [{ target: 'opponent', text: 'Willow' }, { target: mid.id, text: 'Cephalodon' }] } });
     expect(decide(picker, mem)[0].selector).toBe(`#target-overlay .btn-target[data-target="${mid.id}"]`);
+  });
+
+  it('asked which card its Cancel takes, it takes the top one', () => {
+    const picker = view({ overlays: { ...noOverlays, target: [{ target: 's3', text: "3 · Willow's Cancel" }, { target: 's2', text: '2 · your Cancel' }, { target: 's1', text: "1 · Willow's Spike" }] } });
+    expect(decide(picker, newTurnMemory())[0].selector).toBe('#target-overlay .btn-target[data-target="s3"]');
   });
 
   it("does not answer Willow's stack before the game asks (no action-bar Pass button yet)", () => {

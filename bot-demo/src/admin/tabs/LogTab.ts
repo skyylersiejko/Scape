@@ -1,7 +1,7 @@
 // The staff screen's Log tab (#/admin, moderators and admins): the newest entries of the
 // moderation log, read only. Every staff act is there, written in the same update as the act:
-// mutes and their lifting, deleted lobby messages, the switches, and the admins' acts of other
-// screens (rulings, reviews, dispute counts, ranked bans of the Top 100 tab). Nobody can change
+// mutes and their lifting, deleted lobby messages, the switches, the banner's news, and the admins'
+// acts of other screens (rulings, reviews, dispute counts, ranked bans of the Top 100 tab). Nobody can change
 // or delete an entry. The frame, and what happens when the role goes, is ReportsTab.ts's.
 
 import { LOG_LIST, type LogEntry } from '../../net/mod';
@@ -39,6 +39,13 @@ function what(ctx: AdminTabContext, { act, tgt, at, fields }: LogEntry, now: num
       return [el('p', null, 'Deleted lobby message ', isNumber(s) ? `#${s}` : '', ' of ', player(), ':'), isText(q) && quoteNode(q)];
     case 'flag':
       return [el('p', null, 'Set the switch ', tgt in SWITCH_WORDS ? SWITCH_WORDS[tgt as keyof typeof SWITCH_WORDS] : tgt, ' to ', valueWords(v), '.')];
+    case 'news': {
+      const { t, end } = fields;
+      const title = isText(t) ? quoteNode(t) : null;
+      return isNumber(end) && end <= at
+        ? [el('p', null, 'Took down the news ', tgt, ':'), title]
+        : [el('p', null, 'Wrote the news ', tgt, isNumber(end) ? `, shown ${until(end, now)}:` : ':'), title];
+    }
     case 'rban': {
       const end = fields.until;
       return [

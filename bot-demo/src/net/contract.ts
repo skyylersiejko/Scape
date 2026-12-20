@@ -173,6 +173,8 @@ export const LB_QUERY_MAX = 100;
 export const HISTORY_QUERY_MAX = 50;
 /** The admins' dispute list, on mod/disputes: orderByChild('at').limitToLast(n). */
 export const DISPUTES_QUERY_MAX = 100;
+/** A cup's table, on cup/{k}/s: orderByChild('p').limitToLast(n). */
+export const CUP_QUERY_MAX = 50;
 
 // ---------------------------------------------------------------------------
 // Identifier and value formats. The rules use the same formats.
@@ -260,8 +262,11 @@ export const RESERVED_USERNAMES = [
   'friend',
   'bot',
 ] as const;
-/** Profile colours (profiles/{uid}/c). */
-export const PROFILE_COLOR_RE = /^#[0-9a-f]{6}$/;
+/**
+ * Pictures (profiles/{uid}/i, presence/{uid}/i): which being, then which frame (ui/portrait.ts).
+ * Everybody may use every one, so the rules look at the form alone.
+ */
+export const PICTURE_RE = /^[a-f][0-6]$/;
 
 /**
  * The only addresses that can claim an inbox, after lowercasing: ASCII letters,
@@ -281,6 +286,8 @@ export const SEASON_KEY_RE = /^S[0-9]{1,4}$/;
  * with a slash would walk to another node.
  */
 export const ELO_ROW_RE = /^r[0-9]{2}$/;
+/** Keys of config/cups and cup: the UTC day on which the cup's hours begin, 2026-12-26. */
+export const CUP_KEY_RE = /^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/;
 /** Keys of mod/disputes: the match id, '_', the disputer's uid. */
 export const DISPUTE_RECORD_KEY_RE = /^[-0-9A-Za-z_]{20}_[A-Za-z0-9]{1,128}$/;
 
@@ -299,7 +306,16 @@ export function isDigest(v: unknown): v is string {
 export function isGuestName(v: unknown): v is string {
   return typeof v === 'string' && GUEST_NAME_RE.test(v);
 }
+export function isPicture(v: unknown): v is string {
+  return typeof v === 'string' && PICTURE_RE.test(v);
+}
+export function isSkin(v: unknown): v is string {
+  return typeof v === 'string' && SKIN_RE.test(v);
+}
 /** A name an account may claim. Whether it is free (or reserved) only the database knows. */
+export function isCupKey(v: unknown): v is string {
+  return typeof v === 'string' && CUP_KEY_RE.test(v);
+}
 export function isUsername(v: unknown): v is string {
   return typeof v === 'string' && USERNAME_RE.test(v) && !usernameKey(v).startsWith(USERNAME_GUEST_PREFIX);
 }
@@ -472,13 +488,15 @@ export interface Seats<T> {
 
 /**
  * presence/{uid}: lobby presence. n is a guest name, or the account's own
- * username. onDisconnect().update({on:false, at}) keeps n and st.
+ * username; i the player's picture, when one was chosen.
+ * onDisconnect().update({on:false, at}) keeps n, st and i.
  */
 export interface PresenceValue {
   on: boolean;
   at: number;
   n: string;
   st?: PresenceStatus;
+  i?: string;
 }
 
 /** mm/q/{uid}/claim: written once, by the player who creates the match. */
@@ -534,10 +552,11 @@ export interface RankedMeta extends MatchMeta, RankedStakes {
   pl: boolean;
 }
 
-/** matches/{mid}/setup/c/{uid}: h = sha256 hex of the 32 secret bytes. */
+/** matches/{mid}/setup/c/{uid}: h = sha256 hex of the 32 secret bytes; k the player's card back, when it isn't the game's own. */
 export interface SetupCommit {
   h: string;
   at: number;
+  k?: string;
 }
 /** matches/{mid}/setup/r/{uid}: s = the 32 secret bytes as 64 lowercase hex. */
 export interface SetupReveal {
@@ -659,12 +678,13 @@ export function isRankedMeta(meta: MatchMeta | null | undefined): meta is Ranked
 
 // Accounts.
 
-/** profiles/{uid}: n the username, k its key in usernames/, at when it was claimed, c the profile colour. */
+/** profiles/{uid}: n the username, k its key in usernames/, at when it was claimed, i the picture and s the card back, when one was chosen. */
 export interface Profile {
   n: string;
   k: string;
   at: number;
-  c?: string;
+  i?: string;
+  s?: string;
 }
 
 // Ranked play. Only an apply (applyUpdate) changes these after they are created.
@@ -846,6 +866,36 @@ export interface ConfigSp {
   game: number;
   firstWin: number;
 }
+/** config/cup: points for a win in the Saturday Cup, for one that continues a run (CUP_RUN), and for a loss that was played to its end. */
+export interface ConfigCup {
+  win: number;
+  run: number;
+  loss: number;
+}
+/** config/cups/{k}: a ranked game counts if it was paired from `from` until `to`; its points can be handed in until `end`. */
+export interface CupTimes {
+  from: number;
+  to: number;
+  end: number;
+}
+/** config/news/{slot}: what the lobby's banner says. Five slots, written over again and again. */
+export const NEWS_SLOTS = ['n0', 'n1', 'n2', 'n3', 'n4'] as const;
+export type NewsSlot = (typeof NEWS_SLOTS)[number];
+/** Where a piece of news leads: a place inside the game. Never an address: the desktop app can't open one, and nobody should be sent away. */
+export const NEWS_PLACES = ['play', 'cup', 'profile', 'achievements', 'skins', 'leaderboard', 'friends'] as const;
+export type NewsPlace = (typeof NEWS_PLACES)[number];
+/** Longest title and text: both fit into the banner of a phone. */
+export const NEWS_TITLE_MAX = 40;
+export const NEWS_TEXT_MAX = 100;
+/** t the title, b the text, shown from `from` until `end` (server time); `log` is the mod/log entry of the admin who wrote it. */
+export interface NewsRow {
+  t: string;
+  b: string;
+  go?: NewsPlace;
+  from: number;
+  end: number;
+  log: string;
+}
 /** /config as a whole. */
 export interface ScapeConfig {
   /** engine: the PROTOCOL_VERSION a client must have; an older page asks for a reload. */
@@ -856,6 +906,12 @@ export interface ScapeConfig {
   limits: ConfigLimits;
   titles: Readonly<Record<string, ConfigTitle>>;
   sp: ConfigSp;
+  shop: ConfigShop;
+  cup: ConfigCup;
+  /** The cups' calendar, which tools/config/cups.mjs writes for the next weeks. */
+  cups?: Readonly<Record<string, CupTimes>>;
+  /** Nothing at first: the admins' News tab fills it. */
+  news?: Readonly<Partial<Record<NewsSlot, NewsRow>>>;
 }
 
 /** config/titles in production, and the client's fallback when /config can't be read. Rules never read titles. */
@@ -867,6 +923,134 @@ export const RANK_TITLES: Readonly<Record<string, ConfigTitle>> = Object.freeze(
   t4: { min: 1600, name: 'Master' },
   t5: { min: 1800, name: 'Grand Master' },
 });
+
+// ---------------------------------------------------------------------------
+// Achievements: ach/{uid}/{id} (§4.15). The value of a row is what proves it: a match id where
+// one match does, a cup's key where that cup does, else the server's time of the moment it was unlocked.
+
+/** Proven by ratings/{uid}: its field `f` is at least `min`; 'place' stands for config/elo/place. */
+export const RATED_ACHIEVEMENTS = {
+  first: { f: 'g', min: 1 },
+  win1: { f: 'w', min: 1 },
+  win10: { f: 'w', min: 10 },
+  win50: { f: 'w', min: 50 },
+  run3: { f: 'bs', min: 3 },
+  run5: { f: 'bs', min: 5 },
+  settled: { f: 'g', min: 'place' },
+  expert: { f: 'best', min: 1400 },
+  master: { f: 'best', min: 1600 },
+} as const satisfies Readonly<Record<string, { readonly f: 'g' | 'w' | 'bs' | 'best'; readonly min: number | 'place' }>>;
+/** `nights`: this many UTC days with a ranked win, counted in ach/{uid}/days. */
+export const NIGHTS_NEEDED = 7;
+/** `giant`: this many rating points for one win. */
+export const GIANT_GAIN = 20;
+/** Proven by the cup that the row names: so many points in it. */
+export const CUP_BADGES = { bronze: 6, silver: 12, gold: 20 } as const;
+/**
+ * `champion`, also proven by its cup: first place with at least this many points, which is more than
+ * two friends can arrange between them. Whoever has it wears the crown until the next cup is over.
+ */
+export const CUP_CROWN_MIN = 12;
+export const CUP_ACHIEVEMENTS = ['bronze', 'silver', 'gold', 'champion'] as const;
+/**
+ * Proven by the match that the row names: `first` by any match that was played to a claim, the
+ * others by a ranked win. An Ancient's id stands for a win that began with it.
+ */
+export const MATCH_ACHIEVEMENTS = ['first', 'giant', 'imagine', ...ANCIENT_IDS] as const;
+/** The word of the player's own page, about any game, also against Willow. Nothing proves them, so they are good for looks only. */
+export const REPORTED_ACHIEVEMENTS = ['willow', 'teacher', 'ritual', 'above', 'times', 'thread', 'untouched'] as const;
+export type RatedAchievement = keyof typeof RATED_ACHIEVEMENTS;
+export type MatchAchievement = (typeof MATCH_ACHIEVEMENTS)[number];
+export type ReportedAchievement = (typeof REPORTED_ACHIEVEMENTS)[number];
+export type CupAchievement = (typeof CUP_ACHIEVEMENTS)[number];
+export type AchievementId = RatedAchievement | 'nights' | CupAchievement | MatchAchievement | ReportedAchievement;
+export const ACHIEVEMENT_IDS: readonly AchievementId[] = [
+  ...(Object.keys(RATED_ACHIEVEMENTS) as RatedAchievement[]),
+  'nights',
+  ...CUP_ACHIEVEMENTS,
+  ...MATCH_ACHIEVEMENTS.filter((id) => id !== 'first'),
+  ...REPORTED_ACHIEVEMENTS,
+];
+/** ach/{uid}/days: n UTC days with a ranked win so far, the last of them d. */
+export interface WinDays {
+  n: number;
+  d: number;
+}
+/** ach/{uid}: what the player has unlocked, each row written once: a time, a match id or a cup's key. */
+export type AchievementRows = Partial<Record<AchievementId, number | string>> & { days?: WinDays };
+
+// ---------------------------------------------------------------------------
+// Card backs, and what SP buy
+
+/**
+ * A card back (profiles/{uid}/s, setup/c/{uid}/k) in five characters: the pattern, the colors of the
+ * ground, of the pattern and of the frame, the emblem (ui/skin.ts). No card back means the game's own.
+ */
+export const SKIN_RE = /^[0-9][0-9a-h]{3}[0-9a-e]$/;
+/** Where each part stands in the five characters. */
+export const SKIN_PLACES = { pattern: [0], color: [1, 2, 3], emblem: [4] } as const;
+export type SkinPart = keyof typeof SKIN_PLACES;
+
+/** What SP buy, once each: shop/{uid}/{item}. */
+export const SHOP_ITEMS = ['bone', 'ink'] as const;
+export type ShopItem = (typeof SHOP_ITEMS)[number];
+/** config/shop: the price of each, in SP. */
+export type ConfigShop = Readonly<Record<ShopItem, number>>;
+/** shop/{uid}: what the player paid for each. */
+export type ShopRows = Partial<Record<ShopItem, number>>;
+
+/** A part that is not free. Its character opens with all these rows of ach/{uid}, or with what the shop sells. */
+export type SkinLock = { readonly part: SkinPart; readonly code: string } & ({ readonly rows: readonly AchievementId[] } | { readonly item: ShopItem });
+/** Every part that has to be earned or bought; all the others are free for everybody. */
+export const SKIN_LOCKS: readonly SkinLock[] = [
+  { part: 'pattern', code: '3', rows: ['ritual'] },
+  { part: 'pattern', code: '4', rows: ['teacher'] },
+  { part: 'pattern', code: '6', rows: ['run5'] },
+  { part: 'pattern', code: '7', rows: ['times'] },
+  { part: 'pattern', code: '9', rows: ['run3'] },
+  { part: 'color', code: '2', rows: ['imagine'] },
+  { part: 'color', code: '8', rows: ['settled'] },
+  { part: 'color', code: 'a', rows: ['expert'] },
+  { part: 'color', code: 'g', item: 'bone' },
+  { part: 'color', code: 'h', item: 'ink' },
+  { part: 'emblem', code: '1', rows: ['first'] },
+  { part: 'emblem', code: '3', rows: ['willow'] },
+  { part: 'emblem', code: '5', rows: ['above'] },
+  { part: 'emblem', code: '7', rows: ANCIENT_IDS },
+  { part: 'emblem', code: 'a', rows: ['giant'] },
+  { part: 'emblem', code: 'b', rows: ['thread'] },
+  { part: 'emblem', code: 'c', rows: ['nights'] },
+  { part: 'emblem', code: 'd', rows: ['master'] },
+  { part: 'emblem', code: 'e', rows: ['champion'] },
+];
+/** The locks on the parts of a card back (SKIN_RE). */
+export function locksOf(skin: string): SkinLock[] {
+  return SKIN_LOCKS.filter(({ part, code }) => SKIN_PLACES[part].some((place) => skin[place] === code));
+}
+
+// ---------------------------------------------------------------------------
+// The Saturday Cup: cup/{k} (§4.17). Its hours and points are in /config.
+
+/** From this win in a row on, all of them in the cup, a win brings config/cup/run instead of config/cup/win. */
+export const CUP_RUN = 3;
+/**
+ * cup/{k}/s/{uid}: n username, p points, w won, l lost. g is the player's count of ranked games
+ * (ratings/{uid}/g) with the last one that was handed in, so that none counts twice.
+ */
+export interface CupRow {
+  n: string;
+  p: number;
+  w: number;
+  l: number;
+  g: number;
+  at: number;
+}
+/** cup/{k}/top: the first place, who got there first. */
+export interface CupTop {
+  u: Uid;
+  n: string;
+  p: number;
+}
 
 // ---------------------------------------------------------------------------
 // Client storage (localStorage). The handshake and rejoin code share these.
@@ -900,6 +1084,9 @@ export const HISTORY_ROOT = 'history';
 export const LB_ROOT = 'lb';
 export const WALLET_ROOT = 'wallet';
 export const RK_ROOT = 'rk';
+export const ACHIEVEMENTS_ROOT = 'ach';
+export const SHOP_ROOT = 'shop';
+export const CUP_ROOT = 'cup';
 export const DISPUTES_ROOT = 'mod/disputes';
 export const CONFIG_ROOT = 'config';
 
@@ -921,6 +1108,9 @@ export const TOP_LEVEL_NAMES = [
   'lb',
   'wallet',
   'rk',
+  'ach',
+  'shop',
+  'cup',
   'rate',
   'chat',
   'mchat',
@@ -1101,6 +1291,38 @@ export function rkPzPath(x: Uid, y: Uid): string {
   return `${RK_ROOT}/pz/${pairSeg(x, y)}`;
 }
 
+export function achievementsPath(uid: Uid): string {
+  return `${ACHIEVEMENTS_ROOT}/${uidSeg(uid)}`;
+}
+export function achievementPath(uid: Uid, id: AchievementId): string {
+  if (!(ACHIEVEMENT_IDS as readonly string[]).includes(id)) throw new Error(`contract: bad achievement ${shown(id)}`);
+  return `${achievementsPath(uid)}/${id}`;
+}
+/** The player's count of days with a ranked win (WinDays). */
+export function winDaysPath(uid: Uid): string {
+  return `${achievementsPath(uid)}/days`;
+}
+
+export function shopPath(uid: Uid): string {
+  return `${SHOP_ROOT}/${uidSeg(uid)}`;
+}
+export function shopItemPath(uid: Uid, item: ShopItem): string {
+  if (!(SHOP_ITEMS as readonly string[]).includes(item)) throw new Error(`contract: bad shop item ${shown(item)}`);
+  return `${shopPath(uid)}/${item}`;
+}
+
+/** Everybody's points in cup k. The table is the query orderByChild('p').limitToLast(n), n <= CUP_QUERY_MAX. */
+export function cupRowsPath(k: string): string {
+  return `${CUP_ROOT}/${seg('cup key', CUP_KEY_RE, k)}/s`;
+}
+export function cupRowPath(k: string, uid: Uid): string {
+  return `${cupRowsPath(k)}/${uidSeg(uid)}`;
+}
+/** Its first place. */
+export function cupTopPath(k: string): string {
+  return `${CUP_ROOT}/${seg('cup key', CUP_KEY_RE, k)}/top`;
+}
+
 /** The key of uid's dispute record in match mid. */
 export function disputeRecordKey(mid: MatchId, uid: Uid): string {
   return `${midSeg(mid)}_${uidSeg(uid)}`;
@@ -1122,6 +1344,11 @@ export function configPath(): string {
 export function configFlagPath(flag: ConfigFlag): string {
   if (!(CONFIG_FLAGS as readonly string[]).includes(flag)) throw new Error(`contract: bad config flag ${shown(flag)}`);
   return `${CONFIG_ROOT}/flags/${flag}`;
+}
+/** One slot of the banner's news. */
+export function newsPath(slot: NewsSlot): string {
+  if (!(NEWS_SLOTS as readonly string[]).includes(slot)) throw new Error(`contract: bad news slot ${shown(slot)}`);
+  return `${CONFIG_ROOT}/news/${slot}`;
 }
 
 // Written together with the paths above, but owned by SOCIAL.md, so not exported here.
@@ -1250,11 +1477,11 @@ export function moveUpdate(m: MoveWrite, ts: ServerStamp, before: HeadBefore): R
  * rule reads the profile as it was before the write, so one update for both is
  * refused.
  */
-export function claimUsernameUpdate(uid: Uid, name: string, ts: ServerStamp, color?: string): Record<string, unknown> {
+export function claimUsernameUpdate(uid: Uid, name: string, ts: ServerStamp, picture?: string): Record<string, unknown> {
   if (!isUsername(name)) throw new Error(`contract: bad username ${shown(name)}`);
   const k = usernameKey(name);
   const profile: Stamped<Profile> = { n: name, k, at: ts };
-  if (color !== undefined) profile.c = seg('profile colour', PROFILE_COLOR_RE, color);
+  if (picture !== undefined) profile.i = seg('picture', PICTURE_RE, picture);
   return { [usernamePath(k)]: uid, [profilePath(uid)]: profile };
 }
 
@@ -1492,6 +1719,39 @@ export function okAndApplyUpdate(i: ApplyInputs, ts: ServerStamp): Record<string
   return { [okPath(i.mid, i.by)]: ts, ...applyUpdate(i, ts) };
 }
 
+// The Saturday Cup.
+
+/** A cup row after one more game. `rating` is the player's after that game: its run says who won, and how many in a row. */
+export function newCupRow(old: CupRow | null, rating: Pick<RatingRow, 'g' | 'st'>, points: ConfigCup): Omit<CupRow, 'n' | 'at'> {
+  const { p, w, l } = old ?? { p: 0, w: 0, l: 0 };
+  const { g, st } = rating;
+  if (st < 0) return { p: p + points.loss, w, l: l + 1, g };
+  return { p: p + (st >= CUP_RUN && w >= CUP_RUN - 1 ? points.run : points.win), w: w + 1, l, g };
+}
+
+/** What handing in a game needs, all read just before it. */
+export interface CupScoreInput {
+  k: string;
+  uid: Uid;
+  name: string;
+  /** The player's row and the first place of the cup so far. */
+  row: CupRow | null;
+  top: CupTop | null;
+  rating: Pick<RatingRow, 'g' | 'st'>;
+  points: ConfigCup;
+}
+
+/** Hands in the player's last ranked game, and takes the first place when that makes more points than it has. */
+export function cupScoreUpdate(i: CupScoreInput, ts: ServerStamp): Record<string, unknown> {
+  const row: Stamped<CupRow> = { n: i.name, ...newCupRow(i.row, i.rating, i.points), at: ts };
+  const out: Record<string, unknown> = { [cupRowPath(i.k, i.uid)]: row };
+  if (i.top === null || row.p > i.top.p) {
+    const top: CupTop = { u: i.uid, n: i.name, p: row.p };
+    out[cupTopPath(i.k)] = top;
+  }
+  return out;
+}
+
 // Disputes.
 
 export interface RankedDisputeInput extends LockClears {
@@ -1675,6 +1935,15 @@ export function configFlagUpdate<F extends ConfigFlag>(
   return {
     [configFlagPath(flag)]: value,
     [modLogPath(log)]: { by: uidSeg(by), act: 'flag', tgt: flag, v: value, at: ts },
+  };
+}
+
+/** An admin writes a slot of the news, with its mod/log entry. Taking one down is writing it with an `end` that has passed. */
+export function newsUpdate(slot: NewsSlot, row: Omit<NewsRow, 'log'>, by: Uid, log: string, ts: ServerStamp): Record<string, unknown> {
+  const { t, b, go, from, end } = row;
+  return {
+    [newsPath(slot)]: { t, b, ...(go === undefined ? {} : { go }), from, end, log } satisfies NewsRow,
+    [modLogPath(log)]: { by: uidSeg(by), act: 'news', tgt: slot, t, end, at: ts },
   };
 }
 

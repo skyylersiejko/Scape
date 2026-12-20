@@ -18,6 +18,8 @@ export interface LogMessage {
   /** Its number in its chat. The log knows it by that. */
   readonly s: number;
   readonly name: string;
+  /** Whose name that is, for what belongs to it (ui/crown.ts). */
+  readonly by: string;
   /** As stored. */
   readonly text: string;
   readonly at: number;
@@ -165,7 +167,7 @@ export class ChatLog<M extends LogMessage> {
     const menu = el('span', { class: 'chatlog-menu' }, this.menuFor(message));
     const row = el('li', { class: ['chatlog-row', message.mine && 'is-mine'], attrs: { 'data-s': message.s } },
       el('div', { class: 'chatlog-head' },
-        el('bdi', { class: 'chatlog-name' }, displayText(message.name)),
+        el('bdi', { class: 'chatlog-name', attrs: { 'data-name-of': message.by } }, displayText(message.name)),
         message.staff && el('span', { class: 'chatlog-staff' }, 'Staff'),
         el('time', { class: 'chatlog-time', attrs: { datetime: new Date(message.at).toISOString() } }, timeText(message.at, this.options.now())),
         menu),

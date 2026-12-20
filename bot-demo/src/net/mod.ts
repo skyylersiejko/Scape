@@ -20,11 +20,14 @@ import {
   configFlagUpdate,
   isGuestName,
   isUsername,
+  newsUpdate,
   presencePath,
   profilePath,
   type ConfigFlag,
   type ConfigFlags,
   type MatchId,
+  type NewsRow,
+  type NewsSlot,
 } from './contract';
 import type { FirebaseClient } from './firebase';
 import type { Missing } from './account';
@@ -97,6 +100,9 @@ export const MOD_TEXT = {
   closeRefused: 'That was refused. Your staff role may have been taken away.',
   flipped: 'The switch is set.',
   flipRefused: 'That was refused. Only admins can set the switches.',
+  newsSaved: 'Saved. It is in the lobby of every player from its start on.',
+  newsTaken: 'Taken down.',
+  newsRefused: 'That was refused. Only admins can write the news.',
   reported: 'Thank you. Your report has been sent to the moderators.',
   tooLate: 'Too late to report this message',
   noName: 'This player has no username to report.',
@@ -731,6 +737,12 @@ export async function closeReport(ctx: ModContext, report: Pick<Report, 'id' | '
 export function flipSwitch<F extends ConfigFlag>(ctx: ModContext, flag: F, value: ConfigFlags[F]): Promise<ModResult> {
   const ts = ctx.client.sdk.database.serverTimestamp();
   return logged(ctx, (log) => configFlagUpdate(flag, value, ctx.uid, log, ts), MOD_TEXT.flipped, MOD_TEXT.flipRefused);
+}
+
+/** Writes a slot of the banner's news (admins only), with its log entry. Never rejects. */
+export function writeNews(ctx: ModContext, slot: NewsSlot, row: Omit<NewsRow, 'log'>): Promise<ModResult> {
+  const ts = ctx.client.sdk.database.serverTimestamp();
+  return logged(ctx, (log) => newsUpdate(slot, row, ctx.uid, log, ts), row.end <= ctx.serverNow() ? MOD_TEXT.newsTaken : MOD_TEXT.newsSaved, MOD_TEXT.newsRefused);
 }
 
 // ── Reports ───────────────────────────────────────────────────────────────────

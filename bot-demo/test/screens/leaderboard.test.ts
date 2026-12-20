@@ -98,6 +98,7 @@ describe('the board', () => {
     const names = [...root.querySelectorAll('#lb-rows .lb-name')];
     expect(names.map((a) => a.textContent)).toEqual([displayText(HOSTILE), 'evil', '(empty)']);
     expect(names.every((a) => a.firstElementChild?.tagName === 'BDI' && a.children.length === 1)).toBe(true);
+    expect(names.map((a) => a.querySelector('bdi')!.dataset.nameOf)).toEqual(['ann', 'bob', 'cat']);
     expect(root.querySelector('img')).toBeNull();
     expect((window as unknown as { hit?: number }).hit).toBeUndefined();
   });

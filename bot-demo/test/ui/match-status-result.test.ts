@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 // The result of the match as the player reads it (src/ui/match/ResultStatus.ts): who wins and
 // why, the countdown while the result can still be disputed, and for a ranked match the rating
-// and the SP from the rows the apply writes (src/net/contract.ts applyUpdate).
+// and the SP from the rows the apply writes (src/net/contract.ts applyUpdate), and its points in the
+// Saturday Cup, from a stand-in of src/net/cup.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CLAIM_WHYS,
@@ -9,9 +10,11 @@ import {
   VOID_WHYS,
   historyRowPath,
   newWalletRow,
+  shopPath,
   utcDay,
   walletPath,
   type ClaimWhy,
+  type CupRow,
   type HistoryRow,
   type MatchResult,
   type RankedMeta,
@@ -22,13 +25,38 @@ import { claimReason, mountResultStatus, noContestReason, resultStatus } from '.
 import { MID, T0 } from '../match/resilience/fixtures';
 import { ME, OPP, RANKED, StatusSession, show, visible, words } from './match-status-fakes';
 
+/** The page's cup: the player's row in it, and who hears of a change. */
+const cup = vi.hoisted(() => {
+  const listeners = new Set<() => void>();
+  return {
+    mine: undefined as CupRow | null | undefined,
+    listeners,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    set(mine: CupRow | null) {
+      cup.mine = mine;
+      for (const listener of [...listeners]) listener();
+    },
+  };
+});
+vi.mock('../../src/net/cup', () => ({ cupOf: () => cup }));
+
 const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 const open: Array<() => void> = [];
 const warn = vi.spyOn(console, 'warn');
 
-/** The database as these items read it: rows by path, and every path that was asked for. */
+type Take = (snap: { val(): unknown }) => void;
+
+/**
+ * The database as these items read it: rows by path, every path that was asked for, and the listeners.
+ * put() is the server's: the listeners of that row hear it.
+ */
 function database(rows: Record<string, unknown> = {}) {
   const asked: string[] = [];
+  const listeners = new Map<string, Set<Take>>();
+  const at = (path: string) => ({ val: () => rows[path] ?? null });
   const client = {
     db: {},
     sdk: {
@@ -38,12 +66,26 @@ function database(rows: Record<string, unknown> = {}) {
           asked.push(path);
           const value = rows[path];
           if (value instanceof Error) throw value;
-          return { val: () => value ?? null };
+          return at(path);
+        },
+        onValue: (path: string, take: Take, fail: (error: unknown) => void) => {
+          asked.push(path);
+          if (rows[path] instanceof Error) {
+            fail(rows[path]);
+            return () => {};
+          }
+          listeners.set(path, (listeners.get(path) ?? new Set()).add(take));
+          take(at(path)); // as for a row that the page follows already
+          return () => void listeners.get(path)?.delete(take);
         },
       },
     },
   };
-  return { rows, asked, client };
+  const put = (path: string, value: unknown) => {
+    rows[path] = value;
+    for (const take of [...(listeners.get(path) ?? [])]) take(at(path));
+  };
+  return { rows, asked, client, put, following: (path: string) => listeners.get(path)?.size ?? 0 };
 }
 
 function mount({ meta, rows }: { meta?: RankedMeta; rows?: Record<string, unknown> } = {}) {
@@ -60,13 +102,16 @@ const TITLE = '#match-result strong';
 const WHY = '#match-result-why';
 const RATING = '#match-result-rating';
 const SP = '#match-result-sp';
+const CUP = '#match-result-cup';
 
 beforeEach(() => {
   vi.useFakeTimers({ now: T0 });
   warn.mockReset().mockImplementation(() => {});
+  cup.mine = undefined;
 });
 afterEach(() => {
   for (const close of open.splice(0)) close();
+  expect(cup.listeners.size).toBe(0);
   document.body.replaceChildren();
   vi.useRealTimers();
 });
@@ -204,8 +249,8 @@ describe('the rating and the SP of a ranked match', () => {
     const w = won ? ME : OPP;
     m.session.end(claim(w, 'concede'));
     const write = () => {
-      m.rows[historyRowPath(ME, MID)] = history(change, rating, won);
-      m.rows[walletPath(ME)] = newWalletRow(wallet, won, TODAY, SP_VALUES, MID);
+      m.put(historyRowPath(ME, MID), history(change, rating, won));
+      m.put(walletPath(ME), newWalletRow(wallet, won, TODAY, SP_VALUES, MID));
     };
     const tell = async () => {
       m.session.setResult({ ...claim(w, 'concede'), applied: applied(w) });
@@ -228,6 +273,13 @@ describe('the rating and the SP of a ranked match', () => {
     await apply();
     expect(words(RATING)).toBe('Rating 1263 (+13)');
     expect(words(SP)).toBe('SP 130 (+30, first win of the day)');
+  });
+
+  it('what was spent is not there any more; what the game gave is the same', async () => {
+    const { put, apply } = await played(true);
+    put(shopPath(ME), { bone: 90 });
+    await apply();
+    expect(words(SP)).toBe('SP 40 (+30, first win of the day)');
   });
 
   it('a second win on the same day has no bonus, and neither has a loss', async () => {
@@ -270,35 +322,90 @@ describe('the rating and the SP of a ranked match', () => {
     expect(words(SP)).toBe('SP 130');
   });
 
-  it('rows that are not there yet are read again at the next change', async () => {
-    const { session, write, tell } = await played(true);
+  it('the page hears of the result before its own wallet: both show as soon as that comes, and nothing else has to change', async () => {
+    const { asked, write, tell, following } = await played(true);
     await tell();
-    expect(words(RATING)).toBe('Your rating changes in a moment.');
+    expect([words(RATING), visible(SP)]).toEqual(['Your rating changes in a moment.', null]);
     write();
-    session.emit();
     await wait(0);
-    expect(words(RATING)).toBe('Rating 1263 (+13)');
+    expect([words(RATING), words(SP)]).toEqual(['Rating 1263 (+13)', 'SP 130 (+30, first win of the day)']);
+    expect([following(walletPath(ME)), asked.filter((path) => path === historyRowPath(ME, MID)).length]).toEqual([1, 1]);
+  });
+
+  it('the wallet is not followed before the result is counted, nor after the player has left', async () => {
+    const { apply, close, following } = await played(true);
+    expect(following(walletPath(ME))).toBe(0);
+    await apply();
+    expect(following(walletPath(ME))).toBe(1);
+    close();
+    expect(following(walletPath(ME))).toBe(0);
   });
 
   it('rows that cannot be read are asked for once, and the result stays', async () => {
-    const { session, rows, asked, tell } = await played(true);
-    rows[historyRowPath(ME, MID)] = new Error('permission_denied');
-    asked.length = 0;
-    await tell();
-    session.emit();
-    await wait(0);
-    expect(asked).toHaveLength(2);
-    expect(words(TITLE)).toBe('You win: confirmed');
-    expect(visible(SP)).toBeNull();
-    expect(warn).toHaveBeenCalledTimes(1);
+    for (const refused of [walletPath(ME), historyRowPath(ME, MID)]) {
+      const { session, rows, asked, write, tell, close } = await played(true);
+      write();
+      rows[refused] = new Error('permission_denied');
+      asked.length = 0;
+      warn.mockClear();
+      await tell();
+      session.emit();
+      await wait(0);
+      expect(asked).toEqual(refused === walletPath(ME) ? [refused] : [walletPath(ME), refused, shopPath(ME)]);
+      expect(words(TITLE)).toBe('You win: confirmed');
+      expect(visible(SP)).toBeNull();
+      expect(warn).toHaveBeenCalledTimes(1);
+      close();
+    }
   });
 
   it('a casual match reads nothing', async () => {
     const { session, asked } = mount();
     session.end(claim(ME, 'concede'));
     await wait(0);
-    expect(asked).toEqual([]);
+    expect([asked, cup.listeners.size]).toEqual([[], 0]);
     expect([visible(RATING), visible(SP)]).toEqual([null, null]);
+  });
+
+  describe('its points in the Saturday Cup', () => {
+    /** The player's row after its `g`th ranked game, handed in `ms` after the apply at T0. */
+    const row = (p: number, g: number, ms: number): CupRow => ({ n: 'Ann', p, w: 1, l: 0, g, at: T0 + ms });
+
+    it('what this match gave and what they are now, once the page has handed it in', async () => {
+      cup.mine = row(6, 13, -60_000);
+      const { apply } = await played(true);
+      await apply();
+      expect(visible(CUP)).toBeNull();
+      cup.set(row(10, 14, 300));
+      expect(words(CUP)).toBe('Saturday Cup: +4 points, 10 so far.');
+      cup.set(row(10, 14, 305)); // the server's own time for what the page wrote
+      expect(words(CUP)).toBe('Saturday Cup: +4 points, 10 so far.');
+    });
+
+    it('the first ones, and a single one', async () => {
+      cup.mine = null;
+      const { apply } = await played(false);
+      await apply();
+      cup.set(row(1, 14, 0)); // in the same millisecond
+      expect(words(CUP)).toBe('Saturday Cup: +1 point, 1 so far.');
+    });
+
+    it('not those of the game before it, whose row came after this match had begun', async () => {
+      cup.mine = row(3, 12, -90_000);
+      const { apply } = await played(true);
+      cup.set(row(6, 13, -60_000));
+      await apply();
+      expect(visible(CUP)).toBeNull();
+      cup.set(row(9, 14, 300));
+      expect(words(CUP)).toBe('Saturday Cup: +3 points, 9 so far.');
+    });
+
+    it('nothing when the points before it are not known', async () => {
+      const { apply } = await played(true);
+      await apply();
+      cup.set(row(9, 14, 300)); // the first answer: it may be all of them
+      expect(visible(CUP)).toBeNull();
+    });
   });
 });
 

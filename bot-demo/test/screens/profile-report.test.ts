@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
-// "Report name" on a profile (screens/ProfileScreen.ts, with the report dialog of ui/ReportDialog.ts),
+// "Report name" on a profile (ui/ProfileCard.ts, with the report dialog of ui/ReportDialog.ts),
 // on the fake database of chat-fakes.ts with the real account.ts and config.ts: on another player's
 // profile with a username, for a viewer who may report a name, and nowhere else.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ShellContext } from '../../src/main';
 import { accountOf } from '../../src/net/account';
-import { PROFILE_TEXT, ProfileScreen } from '../../src/screens/ProfileScreen';
+import { ProfileScreen } from '../../src/screens/ProfileScreen';
+import { PROFILE_TEXT } from '../../src/ui/ProfileCard';
 import { productionConfig } from '../../tools/config/lib/config.mjs';
 import { FakePage, FakeServer, guest, poster, settle } from '../net/chat-fakes';
 import { FakeMatchmaker } from './lobby-fakes';
@@ -54,9 +55,8 @@ describe('"Report name" on a profile', () => {
   it("is beside the friends' button on another player's profile with a username, and reports that name", async () => {
     await open(poster(server, 'me1', 'Ann'), 'bob1');
     expect(shown()).toBe(PROFILE_TEXT.reportName);
-    expect([...document.querySelectorAll('#pf-actions > button')].map((b) => b.className)).toEqual([
-      expect.stringContaining('friends-player-button'), 'pf-report-name',
-    ]);
+    const [friend, report] = document.querySelectorAll('#pf-actions > button');
+    expect([friend.classList.contains('friends-player-button'), report.id]).toEqual([true, 'btn-pf-report-name']);
     button()!.click();
     await settle();
     const dialog = document.querySelector<HTMLElement>('#mod-report-dialog')!;

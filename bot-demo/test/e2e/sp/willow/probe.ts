@@ -5,7 +5,10 @@
  *
  * Selectors are the game's ids and classes as rendered on p0/base (src/main.ts,
  * and the game screen, src/screens/GameScreen.ts since Phase 1). If a refactor
- * renames one, update it here; the transcript format does not change.
+ * renames one, update it here; the transcript format does not change. What the
+ * board says in its own words (the phase, who has priority, the counts, the log)
+ * comes from data attributes instead (GameScreen's sayState and buildLog), so it
+ * reads the same on the board of a phone and on the one of a wide window.
  */
 
 export interface CardView {
@@ -43,14 +46,13 @@ export interface HandCardView {
 
 export interface SideView {
   wp: number | null;
-  /** Hand and deck sizes from the info bar ("H:7 D:45"). */
   hand: number | null;
   deck: number | null;
   landscapes: CardView[];
   /** Beings on the battlefield, then beings still on the stack (onStack). */
   beings: CardView[];
   yard: number | null;
-  /** Only shown for the player ("EXL: N"). */
+  /** The player's own only. */
   exile: number | null;
   ancient: CardView | null;
 }
@@ -60,7 +62,7 @@ export interface StackEntryView {
   card: string;
   /** 'bot' is the other player: Willow, or online the opponent, whose name the popup shows. */
   owner: 'you' | 'bot' | null;
-  /** e.g. "ScapeBot", "your Pondus", or null without a target. */
+  /** e.g. "Willow", "your Pondus", or null without a target. */
   target: string | null;
   top: boolean;
 }
@@ -74,7 +76,7 @@ export interface OverlayViews {
   turnPopup: { title: string } | null;
   win: { result: 'victory' | 'defeat' | 'unknown'; title: string; text: string } | null;
   damageChoice: { additive: number | null; multiplicative: number | null } | null;
-  /** Ignite/Spike target picker (#target-overlay). */
+  /** The target picker (#target-overlay): of Ignite and Spike, and of a Cancel with several cards to take, the top one first. */
   target: Array<{ target: string; text: string }> | null;
   /** Grow's "Choose New Ancient" (#ancient-choice-overlay). */
   ancientChoice: Array<{ def: string; name: string }> | null;
@@ -87,10 +89,10 @@ export interface OverlayViews {
 
 export interface GameView {
   turn: 'you' | 'bot' | null;
-  /** Center banner, e.g. "PLAY 1", "COMBAT · ATTACKERS". */
+  /** e.g. "PLAY 1", "COMBAT · ATTACKERS". */
   phase: string;
   priority: 'you' | 'bot' | null;
-  /** From "🌿 LANDSCAPES (n) · played/max". */
+  /** The landscapes played this turn, and how many may be. */
   landsPlayed: number | null;
   landsMax: number | null;
   you: SideView;
@@ -102,7 +104,7 @@ export interface GameView {
   overlays: OverlayViews;
   timer: string | null;
   botThinking: boolean;
-  /** The last (up to) six log lines the screen shows, without the "> " prefix. */
+  /** The log lines the screen shows, as the game wrote them (`data-line`), not as it words them. */
   log: string[];
 }
 
@@ -177,13 +179,8 @@ export function probePage(): Snapshot {
   const gameRoot = q('.game-screen');
   if (gameRoot && q('.game-info-bar', gameRoot)) {
     snap.screen = 'game';
-    const infoStats = qa('.game-info-bar .player-stats', gameRoot);
-    const hd = (el: HTMLElement | undefined): [number | null, number | null] => {
-      const m = /H:(\d+)\s+D:(\d+)/.exec(text(el));
-      return m ? [Number(m[1]), Number(m[2])] : [null, null];
-    };
-    const [botHand, botDeck] = hd(infoStats[0]);
-    const [myHand, myDeck] = hd(infoStats[1]);
+    const said = gameRoot.dataset;
+    const phase = said.phase === 'combat' ? `COMBAT · ${said.step}` : (said.phase ?? '').replace(/(\d)$/, ' $1');
 
     const opp = q('.opponent-area', gameRoot);
     const me = q('.player-area', gameRoot);
@@ -191,9 +188,6 @@ export function probePage(): Snapshot {
       const el = area ? q('.ancient-col .card', area) : null;
       return el ? card(el) : null;
     };
-    const landsLabel = qa('.zone-label', gameRoot).map(text).find((t) => t.includes('LANDSCAPES (')) ?? '';
-    const landsMatch = /·\s*(\d+)\/(\d+)/.exec(landsLabel);
-    const exileMatch = /EXL:\s*(\d+)/.exec(text(me ? q('.player-side-col', me) : null));
 
     const buttons: Record<string, ButtonView> = {};
     for (const b of qa('button[id]', gameRoot)) {
@@ -201,11 +195,10 @@ export function probePage(): Snapshot {
       buttons[b.id] = { text: text(b), disabled: (b as HTMLButtonElement).disabled };
     }
 
-    const turnLabel = q('.center-turn-label', gameRoot);
-    const priorityEl = q('.game-info-bar .priority-mine, .game-info-bar .priority-bot', gameRoot);
+    const who = (side: string | undefined): 'you' | 'bot' | null => (side === 'you' ? 'you' : side === 'them' ? 'bot' : null);
 
-    // "<card> (<owner>)": YOU for the player's own cards; BOT against Willow, the opponent's
-    // name online (any name: the last parentheses, so a card name may hold some too).
+    // "<card> (<owner>)": YOU for the player's own cards, else the opponent's name (any name: the
+    // last parentheses, so a card name may hold some too).
     const stack: StackEntryView[] = qa('.stack-popup .stack-entry', gameRoot).map((el) => {
       const spans = qa('.stack-entry-info > span', el).map(text);
       const m = /^(.*) \(([^()]+)\)$/.exec(spans[1] ?? '');
@@ -280,14 +273,15 @@ export function probePage(): Snapshot {
     });
 
     snap.game = {
-      turn: turnLabel?.classList.contains('turn-yours') ? 'you' : turnLabel?.classList.contains('turn-bot') ? 'bot' : null,
-      phase: text(q('.center-phase-text', gameRoot)),
-      priority: priorityEl?.classList.contains('priority-mine') ? 'you' : priorityEl ? 'bot' : null,
-      landsPlayed: landsMatch ? Number(landsMatch[1]) : null,
-      landsMax: landsMatch ? Number(landsMatch[2]) : null,
-      you: side(me, '#my-being-zone', '#my-landscapes', '#btn-my-yard', '.my-wp-circle .wp-value', myHand, myDeck,
-        exileMatch ? Number(exileMatch[1]) : null),
-      bot: side(opp, '#opp-being-zone', '#opp-landscapes', '#btn-opp-yard', '.opp-wp-circle .wp-value', botHand, botDeck, null),
+      turn: who(said.turn),
+      phase: phase.toUpperCase(),
+      priority: who(said.priority),
+      landsPlayed: num(said.lands),
+      landsMax: num(said.maxLands),
+      you: side(me, ':is(#my-being-zone, #attack-zone)', '#my-landscapes', '#btn-my-yard', '.my-wp-circle .wp-value',
+        num(said.hand), num(said.deck), num(said.exile)),
+      bot: side(opp, '#opp-being-zone', '#opp-landscapes', '#btn-opp-yard', '.opp-wp-circle .wp-value',
+        num(said.theirHand), num(said.theirDeck), null),
       hand: qa('#hand-cards .hand-card', gameRoot).map((el) => {
         const base = card(el);
         const stats = text(q('.card-stats', el));
@@ -309,7 +303,7 @@ export function probePage(): Snapshot {
       overlays,
       timer: timerEl && visible(timerEl) ? text(timerEl) : null,
       botThinking: !!q('.bot-thinking', gameRoot),
-      log: qa('#game-log .game-log-entry', gameRoot).map((el) => text(el).replace(/^>\s?/, '')),
+      log: qa('#game-log .game-log-entry', gameRoot).map((el) => el.dataset.line ?? ''),
     };
     return snap;
   }

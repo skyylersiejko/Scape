@@ -39,6 +39,7 @@ const h = vi.hoisted(() => {
     state(): unknown { return this.current; }
     seq(): number { return -1; }
     serverNow(): number { return Date.now(); }
+    skinOf(): null { return null; }
     subscribe(): () => void { return () => {}; }
     onChange(listener: () => void): () => void {
       this.changes.add(listener);

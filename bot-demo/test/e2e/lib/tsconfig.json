@@ -29,6 +29,7 @@
     "../leaderboard/**/*.ts",
     "../profile/**/*.ts",
     "../mobile/**/*.ts",
+    "../board/**/*.ts",
     "../disputes/**/*.ts",
     "../p1/**/*.ts",
     "../../../src/vite-env.d.ts"

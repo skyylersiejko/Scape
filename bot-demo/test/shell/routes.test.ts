@@ -33,6 +33,8 @@ const fakes = vi.hoisted(() => {
     onDestroy: null as (() => void) | null,
     /** What the match screen was given after (ctx, mid, user). */
     chromeItems: undefined as unknown,
+    /** Whose achievements the session follows. */
+    achievementsOf: [] as string[],
   };
 
   function screen(name: string) {
@@ -78,15 +80,29 @@ vi.mock('../../src/net/budget', async (importOriginal) => {
     createOnlinePage: () => ({ hold: () => retainOnline(), admitted: async () => {}, opened: async () => {} }),
   };
 });
-// So do the page's account and the resolver of an open ranked result, which the session starts
-// (main.ts): the fake client has no SDK. Their own tests: test/net/account*, test/match/ranked/pending*.
+// So do the page's account, its Saturday Cup and the resolver of an open ranked result, which the session
+// starts (main.ts): the fake client has no SDK. Their own tests: test/net/account*, test/net/cup*,
+// test/match/ranked/pending*.
 vi.mock('../../src/net/account', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/net/account')>()),
   accountOf: () => ({ state: { step: 'loading' }, subscribe: () => () => {} }),
 }));
+vi.mock('../../src/net/cup', async (importOriginal) => {
+  const { noCup } = await import('../screens/lobby-fakes');
+  return { ...(await importOriginal<typeof import('../../src/net/cup')>()), cupOf: noCup };
+});
+vi.mock('../../src/net/achievementRows', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/net/achievementRows')>()),
+  accountAchievementsOf: ({ uid }: { uid: string }) => { state.achievementsOf.push(uid); },
+}));
 vi.mock('../../src/match/online/ranked', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/match/online/ranked')>()),
   resolvePending: () => ({ state: { kind: 'idle' }, subscribe: () => () => {}, stop: () => {} }),
+}));
+// The settings, which the lobby's banner takes its news from: none.
+vi.mock('../../src/net/config', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/net/config')>()),
+  configOf: () => ({ value: { news: [] }, settled: true, subscribe: () => () => {} }),
 }));
 vi.mock('../../src/net/auth', () => ({ ensureGuest: async () => ({ uid: 'me1', name: 'Guest-1314' }) }));
 vi.mock('../../src/net/serverTime', () => ({ serverNow: () => Date.now(), watchServerTime: () => {} }));
@@ -139,7 +155,7 @@ vi.mock('../../src/screens/FriendsScreen', async () => {
   return { FriendsScreen: fakes.screen('friends') };
 });
 vi.mock('../../src/screens/lobby/panel-items', () => ({
-  listed: { id: 'listed', tab: 'chat', order: 1, mount: () => ({ el: document.createElement('section'), dispose() {} }) },
+  listed: { id: 'listed', place: 'chat', order: 1, mount: () => ({ el: document.createElement('section'), dispose() {} }) },
 }));
 vi.mock('../../src/screens/match/chrome-items', () => ({ listed: { id: 'a chrome item' } }));
 
@@ -225,6 +241,7 @@ describe('while the page connects', () => {
     expect(state.holds).toBe(0);
     connection.resolve({});
     await vi.waitFor(() => expect(state.mm).not.toBeNull()); // the session is open
+    expect(state.achievementsOf).toEqual(['me1']); // whatever screen opens next
     await flush();
     expect(state.built).toEqual([]);
     expect(onStart()).toBe(true);

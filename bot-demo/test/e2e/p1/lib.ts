@@ -23,8 +23,8 @@ import type { Device } from '../mobile/devices.ts';
 import { devicePlayer } from '../mobile/players.ts';
 import { PROBE_SCRIPT, decideOnline, finalBlowShown, snapshot, stateKey } from '../mp/duel.ts';
 import {
-  AUTH_USER_KEY, Namespace, lobbyPhase, matchRoute, matchView, press, projectFromEnv, reopen, sleep, suiteEnabled, text, until,
-  type Player,
+  AUTH_USER_KEY, Namespace, atRest, lobbyPhase, matchRoute, matchView, openLobbyPart, openOwnAccount, press, projectFromEnv, reopen, sleep, suiteEnabled,
+  text, until, type Player,
 } from '../mp/harness.ts';
 import { rebuild } from '../mp/replay.ts';
 import { becomeAccount } from '../social/chat/players.ts';
@@ -169,10 +169,9 @@ export async function pressAs(player: Player, selector: string): Promise<void> {
   else await press(player.page, selector);
 }
 
-/** On a narrow lobby (tabs below 900 px), the tab that holds `tab`'s panels; nothing on a wide one. */
-export async function lobbyTab(player: Player, tab: 'play' | 'players' | 'chat' | 'friends'): Promise<void> {
-  if (await visible(player.page, `#lobby-tab-${tab}`)) await pressAs(player, `#lobby-tab-${tab}`);
-}
+/** Brings a part of the lobby on screen, where the window is too small for all of them. */
+export const lobbyTab = (player: Player, part: 'play' | 'players' | 'chat' | 'friends'): Promise<void> =>
+  openLobbyPart(player.page, part, (selector) => pressAs(player, selector));
 
 /** Opens the app again in a new tab of the same browser (same storage, so the same player). */
 export async function newTab(player: Player, label = `${player.name}#${player.captures.length + 1}`): Promise<{ page: Page; console: ConsoleCapture }> {
@@ -215,10 +214,10 @@ export const rankedCard = (page: Page): Promise<string[]> => page.$$eval(
 export const panelSays = (page: Page, button: string, ms = 30_000) =>
   until(`the Ranked button "${button}"`, () => rankedButton(page), (now) => now === button, ms);
 
-/** Whether the lobby's Staff panel is on screen. */
+/** Whether the lobby's box for the staff is on screen. */
 export const staffPanelShown = (page: Page): Promise<boolean> =>
   page.evaluate(() => {
-    const panel = document.querySelector<HTMLElement>('.staff-panel');
+    const panel = document.getElementById('lobby-staff');
     return panel !== null && !panel.hidden && panel.getClientRects().length > 0;
   }).catch(() => false);
 
@@ -251,8 +250,7 @@ export const atAccount = (page: Page, wanted: string) =>
 export async function signOut(player: Player): Promise<string> {
   const { page } = player;
   const before = await uidOf(page);
-  await lobbyTab(player, 'play');
-  await pressAs(player, '#btn-lobby-account');
+  await openOwnAccount(page, (selector) => pressAs(player, selector));
   await until('the account page', () => accountView(page), (now) => ['ready', 'verify', 'inbox'].includes(now), 30_000);
   await pressAs(player, '#btn-account-sign-out');
   await atAccount(page, 'create');
@@ -331,6 +329,7 @@ export async function pick(one: Player, two: Player, picks: [string, string]): P
 /** Settings, Concede, and yes to the game's question (the turn popup closed first: it covers the board). */
 export async function concede(player: Player): Promise<void> {
   const { page } = player;
+  await atRest(page);
   if (await page.$('#btn-turn-popup-okay')) await pressAs(player, '#btn-turn-popup-okay').catch(() => {});
   await page.waitForSelector('#turn-popup-overlay', { state: 'detached', timeout: 10_000 });
   await pressAs(player, '#btn-settings');
@@ -515,7 +514,8 @@ async function clickAction(page: Page, action: Action): Promise<boolean> {
 
 /**
  * Where on the element a press lands on the element itself (its middle first, then towards the
- * edges), relative to its box; or what covers every such point. Runs in the page.
+ * edges), from inside its border as Playwright counts, and in the window; or what covers every such
+ * point. Runs in the page.
  */
 function spotOf(el: Element): { x: number; y: number; vx: number; vy: number } | { by: string } | null {
   const grid = [0.5, 0.3, 0.7, 0.15, 0.85, 0.05, 0.95];
@@ -529,7 +529,7 @@ function spotOf(el: Element): { x: number; y: number; vx: number; vy: number } |
       const y = r.top + r.height * fy;
       if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
       const hit = document.elementFromPoint(x, y);
-      if (hit && (hit === el || el.contains(hit))) return { x: x - r.left, y: y - r.top, vx: x, vy: y };
+      if (hit && (hit === el || el.contains(hit))) return { x: x - r.left - el.clientLeft, y: y - r.top - el.clientTop, vx: x, vy: y };
       top ??= hit;
     }
   }
@@ -579,7 +579,7 @@ async function notice(p: Person, at: number, sinceLast: number): Promise<void> {
   const seen = await page.evaluate(() => {
     const shown = (el: HTMLElement | null) => !!el && !el.hidden && getComputedStyle(el).display !== 'none'
       && getComputedStyle(el).visibility !== 'hidden' && el.getClientRects().length > 0 && el.textContent!.trim() !== '';
-    const mine = [...document.querySelectorAll<HTMLElement>('#hand-cards .hand-card, #my-being-zone .card, #my-landscapes .card, .player-area .ancient-col .card')];
+    const mine = [...document.querySelectorAll<HTMLElement>('#hand-cards .hand-card, #my-being-zone .card, #attack-zone .card, #my-landscapes .card, .player-area .ancient-col .card')];
     const over = (cover: HTMLElement) => mine.filter((card) => {
       const r = card.getBoundingClientRect();
       if (r.width === 0) return false;
@@ -625,19 +625,21 @@ export async function shot(page: Page, name: string): Promise<string> {
 /**
  * What doesn't fit, in `root` (the whole page by default): the page scrolls sideways; an element
  * sticks out of the window sideways; text that runs past its box without being cut (an ellipsis or
- * hidden overflow); `names` (players' names) whose box is cut without an ellipsis.
+ * hidden overflow); `names` (players' names) whose box is cut without an ellipsis. What is clipped
+ * away is there for a screen reader only and takes no place.
  */
 export async function misfits(page: Page, root = 'body', names: readonly string[] = []): Promise<string[]> {
   return page.evaluate(({ selector, names }) => {
     const out: string[] = [];
     const label = (node: HTMLElement) => node.id ? `#${node.id}` : `${node.tagName.toLowerCase()}.${String(node.className).split(' ')[0]}`;
+    const clipped = (node: Element | null): boolean => node !== null && (getComputedStyle(node).clipPath === 'inset(50%)' || clipped(node.parentElement));
     if (document.documentElement.scrollWidth > innerWidth + 1) out.push(`the page scrolls sideways (${document.documentElement.scrollWidth} > ${innerWidth})`);
     const scope = document.querySelector(selector);
     if (!scope) return [`${selector} is not there`];
     for (const node of scope.querySelectorAll<HTMLElement>('*')) {
       if (node.getClientRects().length === 0 || node.closest('[hidden]')) continue;
       const style = getComputedStyle(node);
-      if (style.visibility === 'hidden' || style.display === 'none') continue;
+      if (style.visibility === 'hidden' || style.display === 'none' || clipped(node)) continue;
       const box = node.getBoundingClientRect();
       const own = [...node.childNodes].filter((c) => c.nodeType === Node.TEXT_NODE).map((c) => c.textContent ?? '').join('').trim();
       if (box.width > 0 && own !== '' && (box.left < -0.5 || box.right > innerWidth + 0.5)) out.push(`${label(node)} sticks out: ${Math.round(box.left)}..${Math.round(box.right)} "${own.slice(0, 40)}"`);

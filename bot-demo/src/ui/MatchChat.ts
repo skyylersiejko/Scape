@@ -69,8 +69,6 @@ export function placeChat(ctx: MatchChromeContext, slot: Slot, options?: MatchCh
   };
 }
 
-type Row = LogMessage & { readonly by: string };
-
 function openChat(ctx: MatchChromeContext, { rings, mutes = chatMutes(), actions: features }: MatchChatOptions = {}): OpenChat {
   const { session, viewerUid } = ctx;
   const places = new Map<Slot, HTMLElement>();
@@ -88,7 +86,7 @@ function openChat(ctx: MatchChromeContext, { rings, mutes = chatMutes(), actions
   }, 'Chat', count);
   const bubble = el('div', { class: 'matchchat-bubble', attrs: { id: 'match-chat-bubble', role: 'status' } });
 
-  const log = new ChatLog<Row>({
+  const log = new ChatLog<LogMessage>({
     id: 'match-chat-log',
     label: 'Messages of this match',
     empty: 'Nothing said yet',

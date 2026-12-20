@@ -299,11 +299,13 @@ describe.skipIf(!DB_HOST)(`accounts on the emulators (${PROJECT_ID})`, { timeout
     expect(await problem(fox.me.claimUsername('Fox'))).toBe('username-reserved');
   });
 
-  it('the colour can be changed, and only to a colour', async () => {
+  it('the picture: in the profile, and in the row that the others see', async () => {
     const fox = await account('Fox');
-    await fox.me.setColor('#ffcc00');
-    expect(await rest(`profiles/${fox.uid}/c`)).toBe('#ffcc00');
-    expect(fox.me.state.color).toBe('#ffcc00');
+    await listedAs(fox, 'Fox');
+    await fox.me.setPicture('c4');
+    expect(await rest(`profiles/${fox.uid}/i`)).toBe('c4');
+    expect(fox.me.state.picture).toBe('c4');
+    await until('the row', () => rest(`presence/${fox.uid}/i`), (i) => i === 'c4');
   });
 
   it('the gates follow the real rows: a full account may play ranked, until something stands in the way', async () => {

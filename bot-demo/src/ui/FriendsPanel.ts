@@ -23,7 +23,7 @@ import { displayText } from './sanitize';
 
 export const friendsPanel: LobbyPanel = {
   id: 'friends',
-  tab: 'friends',
+  place: 'friends',
   order: 10,
   mount: (ctx) => mountFriendsPanel(ctx),
 };
@@ -141,7 +141,7 @@ export function mountFriendsPanel(ctx: LobbyPanelContext, options: FriendsPanelO
   return {
     el: root,
     update() {
-      statuses.setOnline(ctx.online);
+      statuses.setOnline(ctx.online, ctx.readsOnline);
       render();
     },
     dispose() {
@@ -212,7 +212,7 @@ export function friendRow(friend: Friend, open: () => void, extra: readonly HTML
     el('button', { class: 'friends-open', attrs: { type: 'button' }, on: { click: open } },
       el('span', { class: 'friends-dot', attrs: { 'aria-hidden': 'true' } }),
       el('span', { class: 'friends-who' },
-        el('bdi', { class: 'friends-name' }),
+        el('bdi', { class: 'friends-name', attrs: { 'data-name-of': friend.uid } }),
         el('span', { class: 'friends-activity' })),
       el('span', { class: 'friends-unread', attrs: { hidden: true } })),
     extra);
@@ -240,7 +240,7 @@ export function requestRow(prefix: string, friends: PageFriends, request: { read
     showNotice(text);
   };
   const row = el('li', { class: 'friends-request', attrs: { 'data-uid': request.uid, id: `${prefix}-request-${request.uid}` } },
-    el('span', { class: 'friends-who' }, el('bdi', { class: 'friends-name' }, displayText(request.name)), extra),
+    el('span', { class: 'friends-who' }, el('bdi', { class: 'friends-name', attrs: { 'data-name-of': request.uid } }, displayText(request.name)), extra),
     el('span', { class: 'friends-buttons' },
       el('button', { class: 'btn-green', attrs: { type: 'button', 'data-action': 'accept' }, on: { click: act(() => friends.accept(request.uid)) } }, 'Accept'),
       el('button', { attrs: { type: 'button', 'data-action': 'decline' }, on: { click: act(() => friends.decline(request.uid)) } }, 'Decline')));

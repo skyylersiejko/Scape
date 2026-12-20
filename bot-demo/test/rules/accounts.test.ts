@@ -24,10 +24,10 @@ describe.skipIf(!DB_EMU)('accounts', () => {
       const [u, v] = [uid('ann'), uid('ben')];
       const [name, other] = [fresh(), fresh()];
       await assertSucceeds(upd(s.asAccount(u), claim(u, name)));
-      await assertSucceeds(upd(s.asAccount(v, { verified: false }), claimUsernameUpdate(v, other, TS, '#5fe3a1')));
+      await assertSucceeds(upd(s.asAccount(v, { verified: false }), claimUsernameUpdate(v, other, TS, 'c2')));
       expect(await s.get(usernamePath(usernameKey(name)))).toBe(u);
       expect(await s.get(profilePath(u))).toMatchObject({ n: name, k: usernameKey(name) });
-      expect(await s.get(`${profilePath(v)}/c`)).toBe('#5fe3a1');
+      expect(await s.get(`${profilePath(v)}/i`)).toBe('c2');
       for (const p of [usernamePath(usernameKey(name)), profilePath(u)]) {
         await assertSucceeds(s.asGuest(uid('guy')).ref(p).once('value'));
         await assertFails(s.anon().ref(p).once('value'));
@@ -143,12 +143,12 @@ describe.skipIf(!DB_EMU)('accounts', () => {
         await assertFails(db.ref(`${profilePath(u)}/${f}`).set(v));
       }
       await assertFails(db.ref(profilePath(u)).set({ ...before, at: TS }));
-      await assertSucceeds(db.ref(`${profilePath(u)}/c`).set('#a1b2c3'));
-      await assertSucceeds(db.ref(profilePath(u)).set({ ...before, c: '#000000' }));
-      for (const c of ['red', '#FFF', '#A1B2C3', '#a1b2c3d4', 7, { a: 1 }]) await assertFails(db.ref(`${profilePath(u)}/c`).set(c));
-      await assertFails(s.asAccount(x).ref(`${profilePath(u)}/c`).set('#a1b2c3'));
-      await assertFails(s.asGuest(u).ref(`${profilePath(u)}/c`).set('#a1b2c3'));
-      await assertSucceeds(db.ref(`${profilePath(u)}/c`).remove());
+      await assertSucceeds(db.ref(`${profilePath(u)}/i`).set('a0'));
+      await assertSucceeds(db.ref(profilePath(u)).set({ ...before, i: 'f6' }));
+      for (const i of ['', 'a', 'a7', 'g0', 'A0', '0a', 'a00', ' a0', 7, { a: 1 }]) await assertFails(db.ref(`${profilePath(u)}/i`).set(i));
+      await assertFails(s.asAccount(x).ref(`${profilePath(u)}/i`).set('a1'));
+      await assertFails(s.asGuest(u).ref(`${profilePath(u)}/i`).set('a1'));
+      await assertSucceeds(db.ref(`${profilePath(u)}/i`).remove());
       expect(await s.get(profilePath(u))).toEqual(before);
     });
 

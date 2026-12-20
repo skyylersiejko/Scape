@@ -23,7 +23,7 @@ function openPair(): LoopbackPair {
   document.body.innerHTML = '';
   for (const uid of [A, B]) {
     screens[uid] = new BotGameScreen(user(uid), () => {}, {
-      controller: pair.controllers[uid], opponentName: NAMES[other(uid)], viewerName: NAMES[uid],
+      controller: pair.controllers[uid], opponentName: NAMES[other(uid)],
     });
     els[uid] = screens[uid].getElement();
     document.body.appendChild(els[uid]);
@@ -96,9 +96,11 @@ describe('two seats over one action log', () => {
     expect(all(turn, '#my-landscapes .card').map(el => el.dataset.id)).toEqual([land!.dataset.id]);
     expect(all(idle, '#opp-landscapes .card').map(el => el.dataset.id)).toEqual([land!.dataset.id]);
 
-    // Same game log on both screens.
-    const log = (uid: string) => all(uid, '#game-log .game-log-entry').map(el => el.textContent);
+    // The same game log on both screens, each in its own player's words.
+    const log = (uid: string) => all(uid, '#game-log .game-log-entry').map(el => el.dataset.line);
     expect(log(B)).toEqual(log(A));
     expect(log(A).length).toBeGreaterThan(0);
+    expect(all(turn, '.game-log-entry').at(-1)!.textContent).toBe('> You played a Landscape.');
+    expect(all(idle, '.game-log-entry').at(-1)!.textContent).toBe(`> ${NAMES[turn]} played a Landscape.`);
   });
 });

@@ -1,5 +1,6 @@
 import type { Browser } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
+import { DEVICE_ACHIEVEMENTS_KEY, type AchievementRecord } from '../../../src/net/achievements.ts';
 import { LIMITS } from '../../../src/net/contract.ts';
 import { launchChrome } from '../lib/browser.ts';
 import { newSeat, playToTheEnd, PROBE_SCRIPT, snapshot, type Seat } from './duel.ts';
@@ -21,7 +22,7 @@ import { eventsOf, rebuild } from './replay.ts';
  * and plays on. Then: one Victory and one Defeat; the result final with why 'game'; the
  * replayed log ends with a natural end reason and every timeout in it is an early step's
  * auto-advance (every real decision was made by the players, in time); both locks cleared;
- * both back in the lobby; nothing on the console, and not one write the rules refused. The
+ * "First steps" unlocked in both browsers; both back in the lobby; nothing on the console, and not one write the rules refused. The
  * opponent's guest name shows on both boards, also after the reload.
  *
  * Runs only against project demo-scape-e2e, which it clears; the open rules are put back
@@ -131,6 +132,12 @@ describe.skipIf(!ENABLED)(`online match to a natural end in two browsers (${PROJ
       for (const p of [alice, bob]) {
         await until(`${p.name} lock cleared`, () => ns.rest(`active/${p.uid}`), (lock) => lock === null);
         await until(`${p.name} st lobby`, () => ns.rest<{ st?: string } | null>(`presence/${p.uid}`), (row) => row?.st === 'lobby');
+      }
+
+      // Their first finished online game is an achievement. A guest's stays in the browser, with the match that proves it.
+      for (const p of [alice, bob]) {
+        const record = await p.page.evaluate((key) => localStorage.getItem(key), DEVICE_ACHIEVEMENTS_KEY);
+        expect((JSON.parse(record ?? '{}') as AchievementRecord).got?.first, `${p.name}'s first steps`).toBe(mid);
       }
 
       // Both back in the lobby.

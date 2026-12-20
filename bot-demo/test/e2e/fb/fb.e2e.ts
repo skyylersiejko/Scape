@@ -14,7 +14,8 @@
 //
 // Checks:
 //   A. Default dev build: the start screen equals the base start screen (ids, texts,
-//      attributes) plus the Play Online button; Willow starts and plays a full round;
+//      attributes) plus the Play Online button and the landscape behind it; Willow starts
+//      and plays a full round;
 //      #/lobby says online play is unavailable; no Firebase traffic and no SDK module
 //      is ever requested.
 //   B. Default production build: the SDK chunks exist but are never requested on the
@@ -175,6 +176,8 @@ async function startScreenSignature(page: Page): Promise<string | null> {
     if (!root) return null;
     const clone = root.cloneNode(true) as HTMLElement;
     clone.querySelector('#btn-play-online')?.remove();
+    clone.querySelector('.landscape')?.remove();
+    clone.removeAttribute('class');
     return clone.outerHTML.replace(/>\s+</g, '><').replace(/\s+/g, ' ').trim();
   });
 }
@@ -223,8 +226,8 @@ async function playWillowRound(page: Page, timeoutMs = 150000): Promise<{ titles
         }
       }
     }
-    const bot = titles.findIndex((t) => t.includes("BOT'S TURN"));
-    if (bot >= 0 && titles.slice(bot + 1).some((t) => t.includes('YOUR TURN'))) return { titles, ok: true };
+    const willow = titles.findIndex((t) => t.includes("Willow's turn"));
+    if (willow >= 0 && titles.slice(willow + 1).some((t) => t.includes('YOUR TURN'))) return { titles, ok: true };
     if (await page.$('#btn-back-lobby')) return { titles: [...titles, 'game over'], ok: true };
     await sleep(250);
   }
@@ -278,7 +281,7 @@ async function checkDefaultDev(): Promise<void> {
 
   const base = readFileSync(BASE_FIXTURE, 'utf8').trim();
   const sig = await startScreenSignature(page);
-  check('start screen equals the base start screen (minus Play Online)', sig === base,
+  check('start screen equals the base start screen (minus Play Online and the landscape)', sig === base,
     sig === base ? `${base.length} chars` : 'DOM differs from start-screen.base.html');
   const online = await page.evaluate(() => {
     const b = document.getElementById('btn-play-online');

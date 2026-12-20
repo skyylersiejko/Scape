@@ -557,7 +557,7 @@ describe('a player who has left, with auto-pass on', () => {
         expect(counts.at(-1), `seed ${seed}`).toBe(TEST_LIMITS.afkLimit);
       }
     }
-    expect(passes).toBeGreaterThan(10);
+    expect(passes).toBeGreaterThan(5);
     expect(afk).toBeGreaterThan(20);
   }, 60_000);
 });

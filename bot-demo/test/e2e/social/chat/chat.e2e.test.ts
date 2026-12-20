@@ -5,7 +5,7 @@ import { utcDay } from '../../../../src/net/contract.ts';
 import { deleteUsers } from '../../../net/account-emulator.ts';
 import { launchChrome } from '../../lib/browser.ts';
 import {
-  Namespace, assertConsole, backToLobby, lobbyPhase, matchView, openLobby, pickAncients, press, projectFromEnv, sleep, suiteEnabled, text,
+  Namespace, assertConsole, backToLobby, lobbyPhase, matchView, openLobby, openLobbyPart, pickAncients, press, projectFromEnv, sleep, suiteEnabled, text,
   until, withPlayers, type Player,
 } from '../../mp/harness.ts';
 import { becomeAccount } from './players.ts';
@@ -182,6 +182,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the chats in the browser 
       expect(await visible(page, `#btn-${LOBBY}-newest`)).toBe(false);
 
       await page.setViewportSize({ width: 390, height: 844 });
+      await openLobbyPart(page, 'chat');
       await until('the end on a phone', () => place(page), ({ fromEnd }) => fromEnd < 1);
       expect((await place(page)).tooWide).toBe(0);
       assertConsole(gus.captures);

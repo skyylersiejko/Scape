@@ -18,7 +18,7 @@ afterEach(() => {
 });
 
 function message(s: number, rest: Partial<LogMessage> = {}): LogMessage {
-  return { s, name: 'Eve', text: `m${s}`, at: NOON - 60_000, mine: false, ...rest };
+  return { s, name: 'Eve', by: 'eve', text: `m${s}`, at: NOON - 60_000, mine: false, ...rest };
 }
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => message(from + i));
 
@@ -59,7 +59,8 @@ describe('the messages', () => {
     expect(rows().map((row) => row.querySelector('.chatlog-name')!.textContent)).toEqual([MARKUP, TURNED_SHOWN, '(empty)', 'Eve']);
     nothingRan(log.el);
     // A name is apart from the text after it, in whatever direction either runs.
-    expect(rows()[1].querySelector('.chatlog-name')!.tagName).toBe('BDI');
+    const name = rows()[1].querySelector<HTMLElement>('.chatlog-name')!;
+    expect([name.tagName, name.dataset.nameOf]).toEqual(['BDI', 'eve']);
     expect(rows()[1].querySelector('.chatlog-text')!.getAttribute('dir')).toBe('auto');
   });
 

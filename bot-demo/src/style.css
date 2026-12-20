@@ -34,6 +34,11 @@
   --text-dim: #9b80d0;
   --border: #4a0e8f;
   --border-bright: #7c3aed;
+  /* The lobby and its pages: lines, boxes, buttons, headings. */
+  --line: #3a1470;
+  --box: #150630;
+  --flat: #24104a;
+  --soft: #cdb3ff;
   --card-bg: #1a003a;
   --card-border: #4a0e8f;
   --pixel-shadow: 2px 2px 0 #000;
@@ -67,6 +72,11 @@ button.btn-green { border-color: var(--green); background: var(--green-dark); co
 button.btn-green:hover { background: #008c22; box-shadow: 1px 1px 0 #003d10, var(--glow-green); }
 button.btn-danger { border-color: var(--red); background: #3d0010; color: var(--red); box-shadow: 3px 3px 0 #1a0008; }
 button.btn-gold { border-color: var(--gold); background: #3d2a00; color: var(--gold); box-shadow: 3px 3px 0 #1a1000; }
+/* Flat, in plain letters: the buttons of the lobby's pages. */
+button.btn-flat { min-height: 40px; padding: 4px 16px; font-size: 14px; line-height: 1.3; letter-spacing: 0; text-transform: none; color: var(--text); background: var(--flat); box-shadow: none; }
+button.btn-flat:hover { transform: none; background: #351a68; box-shadow: none; }
+button.btn-flat.btn-green { color: #eafff0; background: #00601a; }
+button.btn-flat.btn-green:hover { background: #007d22; }
 button:disabled { opacity: 0.4; cursor: not-allowed; transform: none !important; box-shadow: none !important; }
 input, textarea { font-family: 'Share Tech Mono', monospace; background: var(--bg3); border: 2px solid var(--border); color: var(--text); padding: 8px 12px; font-size: 13px; outline: none; width: 100%; }
 input:focus, textarea:focus { border-color: var(--purple-bright); box-shadow: 0 0 8px var(--purple-light); }
@@ -75,6 +85,14 @@ h1, h2, h3 { font-family: 'Press Start 2P', monospace; text-shadow: var(--pixel-
 h1 { font-size: 20px; color: var(--green); text-shadow: var(--glow-green); }
 h2 { font-size: 14px; color: var(--purple-bright); }
 h3 { font-size: 10px; color: var(--text); }
+/* A being's face, and a player's picture: a face in its frame (ui/portrait.ts). */
+.portrait { display: block; flex: none; background-color: var(--bg3); background-repeat: no-repeat; image-rendering: pixelated; }
+.picture { display: block; flex: none; width: fit-content; }
+/* The dusk landscape (ui/landscape.ts) fills its box: the lobby's banner, and the start screen behind everything. */
+.landscape { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 100%; image-rendering: pixelated; }
+/* Fixed: on a phone the screen scrolls, and the landscape stays. */
+.start-screen { isolation: isolate; }
+.start-screen > .landscape { position: fixed; z-index: -1; }
 .screen { min-height: 100vh; padding: 20px; display: flex; flex-direction: column; }
 .screen-header { display: flex; align-items: center; justify-content: space-between; padding-bottom: 16px; border-bottom: 2px solid var(--border); margin-bottom: 16px; }
 .auth-screen { min-height: 100vh; display: flex; align-items: center; justify-content: center; background: radial-gradient(ellipse at 50% 0%, #2d1b6933 0%, transparent 70%), radial-gradient(ellipse at 50% 100%, #006b1c22 0%, transparent 70%), var(--bg); }
@@ -92,23 +110,18 @@ h3 { font-size: 10px; color: var(--text); }
 .navbar { display: flex; align-items: center; gap: 8px; padding: 12px 20px; background: var(--bg2); border-bottom: 2px solid var(--border); flex-wrap: wrap; }
 .navbar-brand { font-family: 'Press Start 2P', monospace; font-size: 14px; color: var(--green); text-shadow: var(--glow-green); margin-right: 16px; cursor: pointer; }
 .navbar-btn { font-size: 10px; padding: 6px 12px; }
-.navbar-status { margin-left: auto; font-size: 11px; color: var(--text-dim); display: flex; align-items: center; gap: 8px; }
 .online-dot { width: 8px; height: 8px; background: var(--green); display: inline-block; box-shadow: var(--glow-green); animation: pulse 2s infinite; }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
 .lobby-screen { padding: 0; display: flex; flex-direction: column; height: 100vh; }
 .lobby-body { display: grid; grid-template-columns: 1fr 280px; gap: 16px; padding: 20px; flex: 1; }
-.lobby-main { display: flex; flex-direction: column; gap: 16px; }
-.lobby-sidebar { display: flex; flex-direction: column; gap: 16px; }
 .section-title { font-family: 'Press Start 2P', monospace; font-size: 9px; color: var(--purple-bright); text-transform: uppercase; letter-spacing: 2px; padding: 8px 12px; background: var(--purple-dark); border-bottom: 2px solid var(--border); }
 /* ── New Lobby: website flex layout ── */
-.lobby-flex-body { display: flex; gap: 12px; padding: 12px 16px; flex: 1; overflow: hidden; height: calc(100vh - 54px); }
 .lobby-panel { display: flex; flex-direction: column; background: var(--bg2); border: 2px solid var(--border); overflow: hidden; }
 .lobby-panel-header { font-family: 'Press Start 2P', monospace; font-size: 8px; color: var(--purple-bright); text-transform: uppercase; letter-spacing: 1px; padding: 6px 10px; background: var(--purple-dark); border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .lobby-panel-icon { font-size: 11px; }
 .lobby-panel-content { overflow-y: auto; flex: 1; padding: 6px; }
 .lobby-online-count { margin-left: auto; background: var(--green-dark); color: var(--green); font-size: 9px; padding: 1px 5px; border: 1px solid var(--green); }
 /* Left sidebar */
-.lobby-players-panel { width: 220px; flex-shrink: 0; }
 .lobby-player-row { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-bottom: 1px solid var(--bg3); transition: background 0.1s; }
 .lobby-player-row:hover { background: var(--bg3); }
 .lobby-empty { padding: 10px 6px; font-size: 10px; color: var(--text-dim); }
@@ -116,17 +129,7 @@ h3 { font-size: 10px; color: var(--text); }
 /* Main grid */
 .lobby-main-grid { flex: 1; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 200px 1fr auto; gap: 12px; min-width: 0; overflow: hidden; }
 /* Matchmaking / Quick Play panel */
-.lobby-play-panel { grid-column: 1; grid-row: 1; }
-.lobby-matchmaking-area { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; }
-.lobby-matchmaking-idle { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; height: 100%; padding: 16px; }
-.lobby-matchmaking-title { font-family: 'Press Start 2P', monospace; font-size: 13px; color: var(--green); text-shadow: var(--glow-green); letter-spacing: 2px; }
-.lobby-matchmaking-subtitle { font-size: 10px; color: var(--text-dim); text-align: center; }
-.lobby-play-btn { font-size: 18px !important; padding: 14px 48px !important; letter-spacing: 4px !important; box-shadow: 4px 4px 0 var(--green-dark), var(--glow-green) !important; border-width: 3px !important; }
-.lobby-play-btn:hover { transform: translate(2px, 2px) scale(1.04) !important; }
-.lobby-matchmaking-searching { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; height: 100%; padding: 16px; }
-.lobby-matchmaking-spinner { font-size: 32px; animation: spin-sword 1.2s linear infinite; }
 @keyframes spin-sword { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
-.lobby-matchmaking-status { font-family: 'Press Start 2P', monospace; font-size: 10px; color: var(--gold); text-shadow: var(--glow-gold); text-align: center; }
 /* Ad Slideshow (kept for fallback) */
 .lobby-ad-panel { grid-column: 1; grid-row: 1; cursor: pointer; }
 .lobby-ad-slide { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; gap: 8px; transition: background 0.5s; padding: 16px; }
@@ -226,6 +229,8 @@ h3 { font-size: 10px; color: var(--text); }
 .card { width: 112px; height: 158px; border: 2px solid var(--card-border); background: var(--card-bg); display: flex; flex-direction: column; cursor: pointer; position: relative; transition: all 0.1s; flex-shrink: 0; image-rendering: pixelated; }
 .card:hover { border-color: var(--purple-bright); box-shadow: 0 0 8px var(--purple-light); transform: translateY(-2px); z-index: 10; }
 .card.exhausted { transform: rotate(90deg) !important; opacity: 0.7; margin: 0 20px; }
+/* An attacker lies on its side; the margins give the layout its turned size. */
+.card.turned { transform: rotate(90deg) !important; margin: calc((var(--being-w) - var(--being-h)) / 2) calc((var(--being-h) - var(--being-w)) / 2); }
 .card.selected { border-color: var(--green); box-shadow: var(--glow-green); }
 .card.attacker { border-color: var(--red); box-shadow: 0 0 8px var(--red); }
 .card.blocker { border-color: var(--cyan); box-shadow: 0 0 8px var(--cyan); }
@@ -372,11 +377,17 @@ h3 { font-size: 10px; color: var(--text); }
 .my-being-zone, .opp-being-zone { display:flex; flex-wrap:wrap; gap:4px; padding:4px; background:transparent; border:1px solid var(--border); position:relative; box-shadow:inset 0 4px 12px rgba(0,0,0,0.5), 0 2px 6px rgba(0,0,0,0.4); overflow:visible; }
 .my-being-zone { min-height:80px; }
 .opp-being-zone { min-height:80px; }
-/* Being zone cards — fit without scrolling */
-.my-being-zone .card, .opp-being-zone .card { width:100px; height:140px; }
-.my-being-zone .card .card-name, .opp-being-zone .card .card-name { font-size:7px; }
+/* Beings' cards — fit without scrolling; their size on each screen is in --being-w and --being-h */
+.game-screen { --being-w:100px; --being-h:140px; }
+.my-being-zone .card, .opp-being-zone .card, .attack-zone .card, .being-slot { width:var(--being-w); height:var(--being-h); }
+.my-being-zone .card .card-name, .opp-being-zone .card .card-name, .attack-zone .card .card-name { font-size:7px; }
+/* The place in the row an attacker left, and comes back to */
+.being-slot { border:1px dashed var(--border); flex-shrink:0; }
 .battlefield-zone { display:flex; flex-wrap:wrap; gap:6px; min-height:80px; padding:6px; background:transparent; border:1px solid var(--border); overflow:visible; }
-.attack-zone { display:flex; flex-wrap:wrap; gap:5px; min-height:50px; max-height:100px; padding:5px; background:#1a000a; border:2px dashed var(--red); flex-shrink:0; }
+/* As tall as an attacker on its side; one that stands upright (a flyer) is no taller. The cards are
+   smaller than the row's, which is under the zone and needs the height. */
+.attack-zone { --being-w:84px; --being-h:118px; display:flex; flex-wrap:wrap; align-items:center; gap:5px; min-height:calc(var(--being-w) + 14px); padding:5px; background:#1a000a; border:2px dashed var(--red); flex-shrink:0; }
+.attack-zone .card:not(.turned) { width:calc(var(--being-w) * 5 / 7); height:var(--being-w); }
 .drop-hint { color:var(--red); font-size:8px; align-self:center; padding:4px; opacity:0.6; }
 .opp-being-col { display:flex; flex-direction:column; gap:2px; flex:1; min-width:0; }
 
@@ -444,28 +455,27 @@ h3 { font-size: 10px; color: var(--text); }
 .turn-bot { font-family:'Press Start 2P',monospace; font-size:8px; color:var(--red); }
 
 /* ── Priority field illumination ─────────────────────────────────── */
+/* The glow pulses all match long: two still shadows cross-fade. Chrome only blends an animated opacity,
+   but draws an animated box-shadow anew on every frame, which took a third of a processor core. */
+.opponent-area.priority-active, .player-area.priority-active { position: relative; isolation: isolate; }
+.priority-active::before, .priority-active::after { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none; animation: glowLow 2s ease-in-out infinite; }
+.priority-active::after { opacity: 0; animation-name: glowHigh; }
+@keyframes glowLow { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
+@keyframes glowHigh { 0%, 100% { opacity: 0; } 50% { opacity: 1; } }
 .opponent-area.priority-active {
   background: linear-gradient(180deg, rgba(255,45,85,0.25) 0%, rgba(255,45,85,0.08) 100%);
   border-bottom: 3px solid rgba(255,45,85,0.8);
-  box-shadow: inset 0 0 40px rgba(255,45,85,0.3), 0 0 20px rgba(255,45,85,0.2);
   transition: all 0.3s ease;
-  animation: priorityPulseRed 2s ease-in-out infinite;
 }
 .player-area.priority-active {
   background: linear-gradient(0deg, rgba(0,255,65,0.25) 0%, rgba(0,255,65,0.08) 100%);
   border-top: 3px solid rgba(0,255,65,0.8);
-  box-shadow: inset 0 0 40px rgba(0,255,65,0.3), 0 0 20px rgba(0,255,65,0.2);
   transition: all 0.3s ease;
-  animation: priorityPulseGreen 2s ease-in-out infinite;
 }
-@keyframes priorityPulseRed {
-  0%, 100% { box-shadow: inset 0 0 40px rgba(255,45,85,0.3), 0 0 20px rgba(255,45,85,0.2); }
-  50% { box-shadow: inset 0 0 60px rgba(255,45,85,0.5), 0 0 40px rgba(255,45,85,0.4); }
-}
-@keyframes priorityPulseGreen {
-  0%, 100% { box-shadow: inset 0 0 40px rgba(0,255,65,0.3), 0 0 20px rgba(0,255,65,0.2); }
-  50% { box-shadow: inset 0 0 60px rgba(0,255,65,0.5), 0 0 40px rgba(0,255,65,0.4); }
-}
+.opponent-area.priority-active::before { box-shadow: inset 0 0 40px rgba(255,45,85,0.3), 0 0 20px rgba(255,45,85,0.2); }
+.opponent-area.priority-active::after { box-shadow: inset 0 0 60px rgba(255,45,85,0.5), 0 0 40px rgba(255,45,85,0.4); }
+.player-area.priority-active::before { box-shadow: inset 0 0 40px rgba(0,255,65,0.3), 0 0 20px rgba(0,255,65,0.2); }
+.player-area.priority-active::after { box-shadow: inset 0 0 60px rgba(0,255,65,0.5), 0 0 40px rgba(0,255,65,0.4); }
 .priority-field-label { font-family:'Press Start 2P',monospace; font-size:8px; text-align:center; padding:3px 8px; margin-bottom:3px; letter-spacing:1px; }
 .priority-field-player { color:var(--green); text-shadow:var(--glow-green); background:rgba(0,255,65,0.15); border:1px solid rgba(0,255,65,0.5); }
 .priority-field-bot { color:var(--red); background:rgba(255,45,85,0.15); border:1px solid rgba(255,45,85,0.5); }
@@ -502,8 +512,8 @@ h3 { font-size: 10px; color: var(--text); }
 .btn-ancient-choice { text-align:left; padding:8px 12px; line-height:1.6; }
 
 /* ── Pulse animation ───────────────────────────────────────────────── */
-.pulse-anim { animation:pulseBtn 1s infinite; }
-@keyframes pulseBtn { 0%,100% { box-shadow:3px 3px 0 #1a1000; } 50% { box-shadow:0 0 12px var(--gold), 3px 3px 0 #1a1000; } }
+.pulse-anim { position:relative; box-shadow:3px 3px 0 #1a1000 !important; }
+.pulse-anim::after { content:''; position:absolute; inset:-2px; pointer-events:none; box-shadow:0 0 12px var(--gold); opacity:0; animation:glowHigh 1s infinite; }
 
 /* ── Btn-gold ─────────────────────────────────────────────────────── */
 button.btn-gold { border-color:var(--gold); background:#3d2a00; color:var(--gold); box-shadow:3px 3px 0 #1a1000; }
@@ -634,10 +644,15 @@ button.btn-gold:hover { background:#5a3f00; box-shadow:1px 1px 0 #1a1000, var(--
 
 /* Proportional zone scaling for wide screens */
 @media (min-width: 1400px) {
-  .my-being-zone .card, .opp-being-zone .card { width: 140px; height: 196px; }
+  .game-screen { --being-w: 140px; --being-h: 196px; }
   .my-landscape-zone .card { width: 95px; height: 134px; }
   .hand-card { width: 135px; height: 189px; }
   .hand-area { height: 250px; }
+}
+
+/* A tall window has the height for attackers as big as a smaller window's beings. */
+@media (min-width: 1400px) and (min-height: 1000px) {
+  .attack-zone { --being-w: 100px; --being-h: 140px; }
 }
 
 /* Ensure the body fills the game window without scrollbars */
@@ -670,7 +685,7 @@ button.btn-gold:hover { background:#5a3f00; box-shadow:1px 1px 0 #1a1000, var(--
 @media (max-width: 1200px) and (pointer: coarse) {
   .hand-card { width: 110px; height: 154px; }
   .hand-area { height: 200px; }
-  .my-being-zone .card, .opp-being-zone .card { width: 90px; height: 126px; }
+  .game-screen { --being-w: 90px; --being-h: 126px; }
   .my-landscape-zone .card { width: 65px; height: 91px; }
   .landscape-zone .card { width: 48px; height: 67px; }
   .ritual-zone .card { width: 72px; height: 100px; }
@@ -689,8 +704,8 @@ button.btn-gold:hover { background:#5a3f00; box-shadow:1px 1px 0 #1a1000, var(--
   .hand-card { width: 85px; height: 119px; min-width: 50px; }
   .hand-area { height: 170px; padding: 6px 4px 4px; }
   .hand-cards { gap: 2px; }
-  .my-being-zone .card, .opp-being-zone .card { width: 78px; height: 109px; }
-  .my-being-zone .card .card-name, .opp-being-zone .card .card-name { font-size: 6px; }
+  .game-screen, .attack-zone { --being-w: 78px; --being-h: 109px; }
+  .my-being-zone .card .card-name, .opp-being-zone .card .card-name, .attack-zone .card .card-name { font-size: 6px; }
   .my-landscape-zone .card { width: 55px; height: 77px; }
   .my-landscape-zone .card .card-name { font-size: 5px; }
   .landscape-zone .card { width: 42px; height: 59px; }
@@ -751,7 +766,7 @@ button.btn-gold:hover { background:#5a3f00; box-shadow:1px 1px 0 #1a1000, var(--
 @media (max-width: 900px) and (max-height: 900px) {
   .hand-area { height: 150px; }
   .hand-card { width: 75px; height: 105px; }
-  .my-being-zone .card, .opp-being-zone .card { width: 70px; height: 98px; }
+  .game-screen, .attack-zone { --being-w: 70px; --being-h: 98px; }
   .my-being-zone, .opp-being-zone { min-height: 60px; }
   .landscape-zone { min-height: 40px; }
   .my-landscape-zone { min-height: 50px !important; }
@@ -763,7 +778,7 @@ button.btn-gold:hover { background:#5a3f00; box-shadow:1px 1px 0 #1a1000, var(--
   .hand-card { width: 70px; height: 98px; min-width: 40px; }
   .hand-area { height: 140px; padding: 4px 4px 2px; }
   .hand-cards { gap: 1px; }
-  .my-being-zone .card, .opp-being-zone .card { width: 64px; height: 90px; }
+  .game-screen, .attack-zone { --being-w: 64px; --being-h: 90px; }
   .my-landscape-zone .card { width: 45px; height: 63px; }
   .landscape-zone .card { width: 36px; height: 50px; }
   .card { width: 75px; height: 105px; }
@@ -814,7 +829,8 @@ button.btn-gold:hover { background:#5a3f00; box-shadow:1px 1px 0 #1a1000, var(--
 @media (max-width: 480px) {
   .hand-card { width: 58px; height: 81px; min-width: 35px; }
   .hand-area { height: 120px; }
-  .my-being-zone .card, .opp-being-zone .card { width: 55px; height: 77px; }
+  .game-screen, .attack-zone { --being-w: 55px; --being-h: 77px; }
+  .attack-zone .card:not(.turned) { width: var(--being-w); height: var(--being-h); }
   .my-landscape-zone .card { width: 38px; height: 53px; }
   .landscape-zone .card { width: 30px; height: 42px; }
   .card { width: 60px; height: 84px; }
@@ -978,8 +994,8 @@ button.btn-gold:hover { background:#5a3f00; box-shadow:1px 1px 0 #1a1000, var(--
   .card-dots { display: none; }
   .card.exhausted { margin: 0 9px; }
   .ancient-col .card, .ancient-col > div[style*="width:112px"] { width: 44px !important; height: 62px !important; }
-  .my-being-zone .card, .opp-being-zone .card, .my-landscape-zone .card, .landscape-zone .card,
-  .ritual-zone .card { width: 44px; height: 62px; }
+  .game-screen, .attack-zone { --being-w: 44px; --being-h: 62px; }
+  .my-landscape-zone .card, .landscape-zone .card, .ritual-zone .card { width: 44px; height: 62px; }
   .battlefield-zone, .my-being-zone, .opp-being-zone, .landscape-zone, .my-landscape-zone {
     flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; min-height: 72px !important; padding: 4px; gap: 3px;
     scrollbar-width: none;
@@ -1026,7 +1042,8 @@ button.btn-gold:hover { background:#5a3f00; box-shadow:1px 1px 0 #1a1000, var(--
   .player-zones-col:has(> .attack-zone) > #my-being-zone { grid-column: 2; }
   .player-zones-col:has(> .attack-zone) > .zone-label:has(+ #my-landscapes),
   .player-zones-col:has(> .attack-zone) > #my-landscapes { grid-column: 3; }
-  .attack-zone { flex-wrap: nowrap; overflow-x: auto; min-height: 72px; max-height: none; padding: 4px; }
+  .attack-zone { flex-wrap: nowrap; overflow-x: auto; min-height: 72px; padding: 4px; }
+  .attack-zone .card:not(.turned) { width: var(--being-w); height: var(--being-h); }
   .player-side-col { flex-direction: row; align-items: flex-start; }
   .ritual-col > .ritual-hint-active, .ritual-col > div[style] { display: none; }
   .ritual-zone { flex-direction: row; min-width: 52px; min-height: 72px; max-height: none; padding: 4px; overflow: visible; }

@@ -73,7 +73,7 @@ describe('the local screen', () => {
     expect(q(el, '.ancient-selection-screen')).toBeNull();
     expect(q(el, '.center-turn-label')).not.toBeNull();
     expect(el.querySelectorAll('#hand-cards .card').length).toBeGreaterThanOrEqual(7);
-    expect(q(el, '.wp-label-opp')!.textContent).toBe('BOT');
+    expect(q(el, '.wp-label-opp')!.textContent).toBe('Willow');
   });
 
   it('right-clicking a landscape sacrifices it (sacrificeLandscape)', () => {
@@ -255,7 +255,7 @@ describe('the local screen', () => {
     target!.click();
     expect(ctl.state).toBe(before);
     expect(ctl.state.log).toBe(logBefore);
-    expect(q(el, '#notice-toast')!.textContent).toBe('⚠That play is no longer legal — priority moved on.');
+    expect(q(el, '#notice-toast')!.textContent).toBe('⚠Too late: the game had already moved on.');
   });
 
   it('the settings reach Willow\'s model: export, reset and import, asked and told in the game\'s own dialog', async () => {

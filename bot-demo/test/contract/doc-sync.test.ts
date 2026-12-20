@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import * as C from '../../src/net/contract';
+import { SKIN_COLORS, SKIN_EMBLEMS, SKIN_PATTERNS } from '../../src/ui/skin';
 import { productionConfig, testConfig } from '../../tools/config/lib/config.mjs';
 
 const DOC = readFileSync(fileURLToPath(new URL('../../../docs/multiplayer/CONTRACT.md', import.meta.url)), 'utf8');
@@ -13,7 +14,7 @@ const EXPORTS = C as unknown as Record<string, unknown>;
 const MID = '-NtestMatch000000001';
 /** The arguments the path table may name, and the values its placeholders stand for. */
 const SAMPLE: Record<string, unknown> = {
-  uid: 'p1', mid: MID, n: 7, x: 'p1', y: 'p2', key: 'wlllow', ekey: 'ann@gmail,com', season: 'S1', flag: 'ranked',
+  uid: 'p1', mid: MID, n: 7, x: 'p1', y: 'p2', key: 'wlllow', ekey: 'ann@gmail,com', season: 'S1', flag: 'ranked', slot: 'n0', id: 'win1', item: 'bone', k: '2026-12-26',
 };
 
 /** The rows of the markdown table between <!-- name:begin --> and <!-- name:end -->. */
@@ -102,6 +103,14 @@ describe('CONTRACT.md stays in step with contract.ts and tools/config', () => {
     expect(docTest).toEqual(configLeaves(testConfig()));
     const titles = Object.values(productionConfig().titles).sort((x, y) => x.min - y.min);
     expect(DOC).toContain(`: ${titles.map((t) => `${t.name} ${t.min}`).join(', ')}.`);
+  });
+
+  it('card back table: every part that is not free, with its name in the game and what opens it', () => {
+    const names = { pattern: SKIN_PATTERNS, color: SKIN_COLORS, emblem: SKIN_EMBLEMS };
+    const opens = (lock: C.SkinLock) => ('item' in lock ? `\`shop/{uid}/${lock.item}\`` : lock.rows.map((row) => `\`${row}\``).join(', '));
+    expect(tableRows('contract-skins')).toEqual(
+      C.SKIN_LOCKS.map((lock) => [`${lock.part} \`${lock.code}\``, names[lock.part].find(([code]) => code === lock.code)?.[1], opens(lock)]),
+    );
   });
 
   it('mentions every exported function but the path builders and format checks', () => {

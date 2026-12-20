@@ -11,12 +11,14 @@
 //      suite's scripted player to a natural end: each player's bytes by phase, and what the match
 //      leaves in the database.
 //   3. A ranked result between two verified accounts: the winner's ok with the whole apply after
-//      a concede, and a claimer's apply after the dispute window when no ok came (the winner's
-//      page muted, as reports/ranked-result.md's E5 does it); the start of a ranked match too.
+//      a concede, the same while the Saturday Cup is on, and a claimer's apply after the dispute
+//      window when no ok came (the winner's page muted, as reports/ranked-result.md's E5 does it);
+//      the start of a ranked match too.
 //   4. The page itself: a first visit to the lobby on a production build (vite build), per type,
 //      as served and compressed.
-// Not here, measured by their own suites: the leaderboard (reports/leaderboard.md), profiles and
-// the SP panel (reports/profile-sp.md), friends and private messages (reports/friends.md).
+// The settings have what the owner adds to them: the cup's calendar and three pieces of news.
+// Not here, measured by their own browser suites: the leaderboard, the profiles with the SP and the
+// cup's table (profile), friends and private messages.
 //
 // It writes test-results/budget/bytes.json; tools/budget/budget.mjs makes the month's table.
 // Runs only with tools/budget/vitest.probe.config.ts (its own header says how), on the project
@@ -27,11 +29,13 @@ import { join } from 'node:path';
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
-import { LIMITS, utcDay } from '../../src/net/contract';
+import { LIMITS, cupRowPath, utcDay } from '../../src/net/contract';
 import { messagesOf, tally, type Frame } from '../../tools/budget/frames.mjs';
+import { cupCalendar } from '../../tools/config/lib/cups.mjs';
 import { deleteUsers, verifyByMail } from '../net/account-emulator';
 import { resultsDir, saveFailureArtifacts } from '../e2e/lib/artifacts';
 import { launchChrome, newE2EContext, type E2EContext } from '../e2e/lib/browser';
+import { cupFrom, DAY, HOUR } from '../e2e/lib/cups';
 import { E2E_DIST_DIR } from '../e2e/lib/paths';
 import { startServer } from '../e2e/lib/server';
 import { newSeat, playToTheEnd, PROBE_SCRIPT, snapshot, type Seat } from '../e2e/mp/duel';
@@ -49,7 +53,17 @@ declare module 'vitest' {
 const PROJECT = projectFromEnv('E2E_BUDGET_PROJECT', 'demo-scape-budget');
 const PORT = Number(process.env.E2E_PORT || 5740);
 const tool = (file: string) => JSON.parse(readFileSync(new URL(`../../tools/config/${file}`, import.meta.url), 'utf8'));
-const CONFIG = tool('config.prod.json');
+const news = (t: string, b: string, go: string) => ({ t, b, go, from: Date.now() - DAY, end: Date.now() + 14 * DAY, log: '-Example000000000001' });
+const CONFIG = {
+  ...tool('config.prod.json'),
+  // Without a cup near the hour of the run: what one costs is measured for itself.
+  cups: Object.fromEntries(Object.entries(cupCalendar(Date.now())).filter(([, cup]) => Math.abs(cup.from - Date.now()) > DAY)),
+  news: {
+    n0: news('The lobby is new', 'Your profile opens from your name at the top right.', 'profile'),
+    n1: news('Saturday Cup', 'Every ranked game counts, noon to 3 PM Pacific. The winner wears the crown.', 'cup'),
+    n2: news('Who leads the ladder?', 'After your placement games your name is on the board.', 'leaderboard'),
+  },
+};
 const run = `${Date.now() % 100_000_000}`;
 const PASSWORD = 'not-a-real-password';
 const OTHERS = 20;
@@ -232,6 +246,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the byte probe (${PROJECT
       // An account enters (after signing up as a player does).
       await openLobby(a, url);
       await becomeAccount(a, `OpsPoster${run.slice(-4)}`);
+      await quiet(ar); // the answers to the lobby it came back to don't belong to the entry
       const accountFrom = Date.now();
       await a.page.reload();
       await until('the account\'s lobby', () => text(a.page, '#lobby-connection'), (t) => t === 'Connected', 30_000);
@@ -281,6 +296,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the byte probe (${PROJECT
         longWire: (out.lobbyGuestEntryLongChatWire as Record<string, unknown>)['lobby chat'],
       };
       writeFileSync(join(resultsDir('budget'), 'frames-reader.json'), `${JSON.stringify(gr.frames)}\n`);
+      writeFileSync(join(resultsDir('budget'), 'frames-account.json'), `${JSON.stringify(ar.frames.filter((f) => f.t >= accountFrom))}\n`);
     } catch (error) {
       for (const p of [g, a]) await saveFailureArtifacts(p.page, `budget-${p.name}`, { console: p.captures, error });
       throw error;
@@ -423,7 +439,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the byte probe (${PROJECT
     await press(page, '#btn-question-confirm');
   }
 
-  it('a ranked result: the ok with the apply, and an apply after the dispute window', async () => {
+  it('a ranked result: the ok with the apply, also in a cup, and an apply after the dispute window', async () => {
     const { player: x, rec: rx } = await newPlayer('rankx', false, true);
     const { player: y, rec: ry } = await newPlayer('ranky', false, true);
     const ranked: Record<string, unknown> = {};
@@ -483,7 +499,19 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the byte probe (${PROJECT
         lb: await size(`lb/S1/${x.uid}`), pair: await size(`rk/pair/${x.uid}/${y.uid}`),
       };
 
-      // 2. The winner's page is muted before the loser concedes: no ok comes, and the claimer
+      // 2. The same while a cup is on: the winner's page hands the game in to it as well.
+      for (const p of [x, y]) await press(p.page, '#btn-back-lobby');
+      const cup = cupFrom(Date.now() - HOUR);
+      await ns.rest(`config/cups/${cup.k}`, 'PUT', JSON.stringify(cup.times));
+      await playRanked();
+      const fromCup = Date.now();
+      await concede(y.page);
+      await until('the winner\'s row in the cup', () => ns.rest(cupRowPath(cup.k, x.uid)), (v) => v !== null, 30_000);
+      await settle();
+      ranked.inACup = { winner: sums(rx, fromCup), winnerWire: wire(rx, fromCup).total, loser: sums(ry, fromCup), loserWire: wire(ry, fromCup).total };
+      await ns.rest(`config/cups/${cup.k}`, 'DELETE');
+
+      // 3. The winner's page is muted before the loser concedes: no ok comes, and the claimer
       //    applies once claim.at + disputeWindowMs has passed.
       for (const p of [x, y]) await press(p.page, '#btn-back-lobby');
       const b = await playRanked();

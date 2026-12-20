@@ -9,14 +9,16 @@ import { clickVisible } from '../lib/input.ts';
 import { TEST_RESULTS_DIR } from '../lib/paths.ts';
 
 /**
- * Visual check of the online lobby and the match-found banner (Phase 0, `lobby`).
+ * Visual check of the online lobby and the match-found banner (Phase 0, `lobby`; its tabs, banner
+ * and columns since N6).
  *
- * Opens harness.ts (LobbyScreen with a fake Matchmaker and a fake online feed, no Firebase)
- * in each state at desktop and mobile sizes, checks what is on screen, that nothing sticks
- * out sideways, that the main action is visible without scrolling and that a hostile name
- * stays text, and saves a screenshot. A last test clicks through the buttons. Needs the dev
- * server (E2E_SERVER=dev, the default); a production build has no harness page, so the
- * tests skip there.
+ * Opens harness.ts (LobbyScreen with a fake Matchmaker, a fake online feed and stand-ins for the
+ * features, no Firebase) in each state and window size, and checks what is on screen: the parts that
+ * the window's shape asks for, side by side and not on top of each other; nothing sticking out
+ * sideways; the main action without scrolling; the news readable; letters from 12 px; a hostile name
+ * still text. A screenshot of each is saved. The last tests click through the buttons and the tabs.
+ * Needs the dev server (E2E_SERVER=dev, the default); a production build has no harness page, so
+ * the tests skip there.
  *
  *   E2E_PORT=5300 nice -n 19 npx vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/lobby
  *
@@ -27,11 +29,26 @@ import { TEST_RESULTS_DIR } from '../lib/paths.ts';
 
 const SHOTS_DIR = process.env.LOBBY_SHOTS_DIR || join(TEST_RESULTS_DIR, 'lobby');
 const REAL_FONTS = process.env.LOBBY_REAL_FONTS === '1';
-const VIEWPORTS = {
-  desktop: { width: 1280, height: 800 },
-  mobile: { width: 390, height: 844 },
-} as const;
-type Size = keyof typeof VIEWPORTS;
+interface Size {
+  readonly width: number;
+  readonly height: number;
+  /** The columns that the lobby shows there, from left to right, with the parts of each from the top (screens/lobby/layout.ts). */
+  readonly columns: readonly string[];
+}
+const SIZES = {
+  app: { width: 1440, height: 900, columns: ['players', 'play', 'chat friends'] },
+  low: { width: 1280, height: 720, columns: ['players', 'play', 'chat'] },
+  middle: { width: 1024, height: 800, columns: ['play', 'chat friends'] },
+  'smallest-app': { width: 960, height: 572, columns: ['play', 'chat'] },
+  tablet: { width: 768, height: 1024, columns: ['play'] },
+  phone: { width: 390, height: 844, columns: ['play'] },
+  'phone-sideways': { width: 844, height: 390, columns: ['play', 'chat'] },
+  'small-phone': { width: 320, height: 568, columns: ['play'] },
+} as const satisfies Record<string, Size>;
+type SizeName = keyof typeof SIZES;
+const SIZE_NAMES = Object.keys(SIZES) as SizeName[];
+/** The match-found banner stands over other screens: two sizes say enough. */
+const BANNER_SIZES: readonly SizeName[] = ['app', 'phone'];
 
 const HOSTILE = '<img src=x onerror=alert(1)>';
 const MID = '-Nx_9harnessmatch001';
@@ -47,12 +64,8 @@ interface HarnessView {
 interface Case {
   readonly state: string;
   readonly query?: string;
-  /** Elements whose box must lie inside the viewport. */
-  readonly parts: string;
   /** Must be on screen without scrolling. */
   readonly primary: string;
-  /** The lobby's list of who is online, and whether it shows only the first ones. */
-  readonly players?: { readonly capped: boolean };
   readonly check: (page: Page) => Promise<void>;
 }
 
@@ -92,30 +105,28 @@ async function checkPlayers(page: Page, capped: boolean): Promise<void> {
 const CASES: Case[] = [
   {
     state: 'idle',
-    query: '&capped=1',
-    parts: LOBBY_PARTS,
+    query: '&capped=1&news=5&cup=1',
     primary: '#btn-lobby-play',
-    players: { capped: true },
     async check(page) {
-      expect(await page.locator('#btn-lobby-willow').isVisible()).toBe(true);
+      expect(await page.locator('#lobby-matchmaking').textContent()).toBe('');
+      expect(await text(page, '.lobby-news-item.is-on .lobby-news-title')).toBe('The cup begins at noon');
+      expect(await page.locator('#lobby-news img').count()).toBe(0);
+      await checkEveryPiece(page);
     },
   },
   {
     state: 'searching',
-    parts: LOBBY_PARTS,
-    primary: '#btn-lobby-willow-wait',
-    players: { capped: false },
+    query: '&news=1',
+    primary: '#btn-lobby-cancel',
     async check(page) {
       expect(await text(page, '#lobby-search-elapsed')).toBe('0:42');
-      expect(await page.locator('#btn-lobby-cancel').isVisible()).toBe(true);
-      expect(await page.locator('#btn-lobby-willow').count()).toBe(0);
+      expect(await page.locator('#btn-lobby-willow-wait').isVisible()).toBe(true);
+      expect(await text(page, '#btn-lobby-play')).toBe('Searching…');
     },
   },
   {
     state: 'paired',
-    parts: LOBBY_PARTS,
     primary: '#lobby-opponent',
-    players: { capped: false },
     async check(page) {
       expect(await text(page, '#lobby-opponent')).toBe('Opponent found: Guest-2042');
       const nameLines = await page.locator('.lobby-opponent-name').evaluate((name) =>
@@ -124,35 +135,120 @@ const CASES: Case[] = [
     },
   },
   {
-    state: 'error',
-    parts: LOBBY_PARTS,
-    primary: '#btn-lobby-retry',
-    players: { capped: false },
+    state: 'active',
+    primary: '#btn-lobby-return',
     async check(page) {
-      expect(await text(page, '#lobby-error')).toContain("Couldn't reach the matchmaking queue");
-      expect(await page.locator('#btn-lobby-willow').isVisible()).toBe(true);
+      expect(await page.locator('#btn-lobby-play').isDisabled()).toBe(true);
     },
   },
   {
-    state: 'banner',
-    parts: BANNER_PARTS,
-    primary: '#btn-match-found-join',
+    state: 'error',
+    primary: '#btn-lobby-retry',
     async check(page) {
-      expect(await page.locator('.ancient-select-card').count()).toBeGreaterThan(0); // the Willow game underneath
-      expect(await text(page, '#match-found-text')).toBe('Opponent found: Guest-2042 — joining in 10 s');
+      expect(await text(page, '#lobby-error')).toContain("Couldn't reach the matchmaking queue");
+      expect(await page.locator('#btn-lobby-play').isEnabled()).toBe(true);
     },
   },
 ];
 
-/** Boxes of visible elements matching `parts` that stick out of the viewport sideways. */
+type Box = { readonly name: string; readonly left: number; readonly right: number; readonly top: number; readonly bottom: number };
+
+/** The lobby's parts that are on screen. */
+async function partsOnScreen(page: Page): Promise<Box[]> {
+  return page.locator('[id^="lobby-section-"]').evaluateAll((sections) => sections.flatMap((section) => {
+    const r = section.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 ? [{ name: section.id.replace('lobby-section-', ''), left: r.left, right: r.right, top: r.top, bottom: r.bottom }] : [];
+  }));
+}
+
+/** Those as columns, from left to right, each from the top; parts that touch each other are an error. */
+function columnsOf(parts: readonly Box[]): string[] {
+  for (const a of parts) {
+    for (const b of parts) {
+      if (a !== b && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) throw new Error(`${a.name} lies on ${b.name}`);
+    }
+  }
+  const columns = new Map<number, Box[]>();
+  for (const part of parts) {
+    const near = [...columns.keys()].find((left) => Math.abs(left - part.left) < 24) ?? part.left;
+    columns.set(near, [...(columns.get(near) ?? []), part]);
+  }
+  return [...columns].sort(([a], [b]) => a - b).map(([, column]) => column.sort((a, b) => a.top - b.top).map(({ name }) => name).join(' '));
+}
+
+/** Visible letters smaller than 12 px. */
+async function smallLetters(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const found = new Set<string>();
+    const walker = document.createTreeWalker(document.getElementById('lobby-screen')!, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const { textContent, parentElement: node } = walker.currentNode;
+      if (!node || textContent!.trim() === '' || node.getClientRects().length === 0) continue;
+      const size = Number.parseFloat(getComputedStyle(node).fontSize);
+      if (size < 12) found.add(`${size}px: ${textContent!.trim().slice(0, 30)}`);
+    }
+    return [...found];
+  });
+}
+
+/**
+ * The banner: the logo in the middle of a wide window, the piece of news on screen inside its plate, and
+ * the cup's clock on the other side of the logo, where there is room for it.
+ */
+async function checkBanner(page: Page, news: boolean, cup: boolean): Promise<void> {
+  const seen = await page.evaluate(() => {
+    const box = (selector: string) => {
+      const r = document.querySelector(selector)?.getBoundingClientRect();
+      return r && r.width > 0 ? { left: r.left, right: r.right, top: r.top, bottom: r.bottom } : null;
+    };
+    return { banner: box('#lobby-banner'), logo: box('.lobby-logo'), clock: box('#btn-banner-cup'), plate: box('#lobby-news'), title: box('.lobby-news-item.is-on .lobby-news-title'), button: box('.lobby-news-item.is-on button'), dots: box('#btn-lobby-news-next'), layout: document.getElementById('lobby-screen')!.dataset.layout, width: innerWidth, height: innerHeight };
+  });
+  const { banner, logo, clock, plate, title, button, dots } = seen;
+  if (!banner || !logo) throw new Error('there is no banner');
+  const hasRoom = seen.layout !== 'narrow' && seen.height > 500;
+  if (!plate || hasRoom) expect(Math.abs((logo.left + logo.right) / 2 - seen.width / 2), 'the logo in the middle').toBeLessThan(2);
+  expect([plate !== null, clock !== null]).toEqual([news, cup && hasRoom]);
+  if (clock) expect(clock.right <= logo.left, 'the clock beside the logo').toBe(true);
+  for (const [name, part, inside] of [['logo', logo, banner], ['clock', clock, banner], ['plate', plate, banner], ['title', title, plate], ['button', button, plate], ['dots', dots, plate]] as const) {
+    if (!part || !inside) continue;
+    expect(part.left >= inside.left - 1 && part.right <= inside.right + 1 && part.top >= inside.top - 1 && part.bottom <= inside.bottom + 1, `the ${name} is inside`).toBe(true);
+  }
+  if (plate) expect(plate.left >= logo.right || plate.right <= logo.left, 'the news beside the logo').toBe(true);
+  if (button && dots) expect(button.right <= dots.left, 'the dots beside the button').toBe(true);
+}
+
+/** Each piece of news in turn, as the keyboard goes through them, and then the first one again. */
+async function checkEveryPiece(page: Page): Promise<void> {
+  const next = page.locator('#btn-lobby-news-next');
+  for (let left = await next.locator('i').count(); left > 0; left -= 1) {
+    await next.press('Enter');
+    await checkBanner(page, true, true);
+    const tall = await page.locator('.lobby-news-item.is-on button').evaluateAll((buttons) => buttons.flatMap((button) => {
+      const { paddingTop, paddingBottom, lineHeight } = getComputedStyle(button);
+      const lines = Math.round((button.clientHeight - Number.parseFloat(paddingTop) - Number.parseFloat(paddingBottom)) / Number.parseFloat(lineHeight));
+      return lines > 2 ? [`${button.textContent}: ${lines} lines`] : [];
+    }));
+    expect(tall).toEqual([]);
+  }
+  await next.evaluate((button) => (button as HTMLElement).blur());
+}
+
+/** Buttons and tabs whose words do not fit in. */
+async function cutWords(page: Page): Promise<string[]> {
+  return page.locator('#lobby-screen button:visible').evaluateAll((buttons) =>
+    buttons.filter((b) => b.scrollWidth > b.clientWidth + 1).map((b) => `${b.id || b.textContent}: ${b.scrollWidth} > ${b.clientWidth}`));
+}
+
+/** Boxes of visible elements matching `parts` that stick out of the viewport sideways. What is clipped away is there for a screen reader only. */
 async function sidewaysOverflow(page: Page, parts: string): Promise<string[]> {
   return page.evaluate((selector) => {
     const width = window.innerWidth;
+    const clipped = (node: Element | null): boolean => node !== null && (getComputedStyle(node).clipPath === 'inset(50%)' || clipped(node.parentElement));
     const found: string[] = [];
     if (document.documentElement.scrollWidth > width) found.push(`page is ${document.documentElement.scrollWidth}px wide`);
     for (const node of document.querySelectorAll<HTMLElement>(selector)) {
       const r = node.getBoundingClientRect();
-      if (r.width === 0 || r.height === 0 || getComputedStyle(node).visibility === 'hidden') continue;
+      if (r.width === 0 || r.height === 0 || getComputedStyle(node).visibility === 'hidden' || clipped(node)) continue;
       if (r.left < -0.5 || r.right > width + 0.5) {
         const name = `${node.tagName.toLowerCase()}${node.id ? `#${node.id}` : ''}${[...node.classList].map((c) => `.${c}`).join('')}`;
         found.push(`${name} spans x ${Math.round(r.left)}..${Math.round(r.right)}`);
@@ -209,8 +305,9 @@ describe('online lobby harness', () => {
     if (shots.length > 0) console.log(`lobby screenshots:\n${shots.map((s) => `  ${s}`).join('\n')}`);
   });
 
-  async function open(size: Size, state: string, query = ''): Promise<{ e2e: E2EContext; page: Page; console: ConsoleCapture }> {
-    const e2e = await newE2EContext(browser!, { viewport: VIEWPORTS[size], network: network() });
+  async function open(size: SizeName, state: string, query = ''): Promise<{ e2e: E2EContext; page: Page; console: ConsoleCapture }> {
+    const { width, height } = SIZES[size];
+    const e2e = await newE2EContext(browser!, { viewport: { width, height }, network: network() });
     const { page, console } = await e2e.newPage(`lobby-${state}-${size}`);
     await page.goto(`${url}?state=${state}${query}`);
     for (let tries = 0; !(await page.evaluate(() => (window as unknown as { __lobbyHarness?: { ready: boolean } }).__lobbyHarness?.ready === true)); tries += 1) {
@@ -221,48 +318,84 @@ describe('online lobby harness', () => {
     return { e2e, page, console };
   }
 
-  for (const size of Object.keys(VIEWPORTS) as Size[]) {
+  /** Runs `check` on a page of its own and takes a screenshot; keeps what is needed to understand a failure. */
+  async function look(name: string, size: SizeName, state: string, query: string, check: (page: Page) => Promise<void>): Promise<void> {
+    const { e2e, page, console } = await open(size, state, query);
+    try {
+      await check(page);
+      const path = join(SHOTS_DIR, `${name}.png`);
+      await page.screenshot({ path, animations: 'disabled' });
+      shots.push(path);
+      assertNoUnexpectedConsole(console);
+    } catch (e) {
+      await saveFailureArtifacts(page, name, { console, error: e });
+      throw e;
+    } finally {
+      await e2e.close();
+    }
+  }
+
+  for (const size of SIZE_NAMES) {
+    const { width, height, columns } = SIZES[size];
     for (const c of CASES) {
-      it(`${c.state} at ${size} (${VIEWPORTS[size].width}x${VIEWPORTS[size].height})`, async (ctx) => {
+      it(`${c.state} at ${width}x${height} (${size})`, async (ctx) => {
         if (!available) ctx.skip();
-        const { e2e, page, console } = await open(size, c.state, c.query);
-        const name = `${c.state === 'banner' ? 'banner-willow' : `lobby-${c.state}`}-${size}`;
-        try {
+        await look(`lobby-${c.state}-${size}`, size, c.state, `&full=1${c.query ?? ''}`, async (page) => {
           await c.check(page);
-          if (c.players) {
-            expect(await text(page, '#lobby-you')).toBe('You are Guest-1314');
-            expect(await text(page, '#lobby-connection')).toBe('Connected');
-            if (size === 'desktop') await checkPlayers(page, c.players.capped);
-          }
-          expect(await sidewaysOverflow(page, c.parts)).toEqual([]);
+          expect(await text(page, '#lobby-you')).toBe('You are Guest-1314');
+          expect(await text(page, '#lobby-connection')).toBe('Connected');
+          expect(columnsOf(await partsOnScreen(page))).toEqual(columns);
+          if (columns.join(' ').includes('players')) await checkPlayers(page, c.query?.includes('capped=1') === true);
+          else expect(await page.locator('.lobby-player-row').count()).toBe(0); // not on screen: not read
+          await checkBanner(page, c.query?.includes('news=') === true, c.query?.includes('cup=1') === true);
+          expect(await sidewaysOverflow(page, LOBBY_PARTS)).toEqual([]);
+          expect(await overflowingHeaders(page)).toEqual([]);
+          expect(await cutWords(page)).toEqual([]);
+          expect(await smallLetters(page)).toEqual([]);
           expect(await onScreen(page, c.primary), `${c.primary} on screen without scrolling`).toBe(true);
-          const path = join(SHOTS_DIR, `${name}.png`);
-          await page.screenshot({ path, animations: 'disabled' });
-          shots.push(path);
-          if (c.players) {
-            expect(await overflowingHeaders(page)).toEqual([]);
-            if (size === 'mobile') {
-              // On a phone the list has a tab of its own, and is read only while that one is open.
-              expect(await text(page, '#lobby-online-count')).toBe('…');
-              expect(await page.locator('.lobby-player-row').count()).toBe(0);
-              await clickVisible(page.locator('#lobby-tab-players'));
-              await checkPlayers(page, c.players.capped);
-              expect(await sidewaysOverflow(page, c.parts)).toEqual([]);
-              expect(await overflowingHeaders(page)).toEqual([]);
-            }
-            // The end of the list must be reachable.
-            await page.locator('#lobby-screen .lobby-flex-body').evaluate((body) => { body.scrollTop = body.scrollHeight; });
-            expect(await onScreen(page, '#lobby-players .lobby-player-row:last-child')).toBe(true);
-          }
-          assertNoUnexpectedConsole(console);
-        } catch (e) {
-          await saveFailureArtifacts(page, name, { console, error: e });
-          throw e;
-        } finally {
-          await e2e.close();
-        }
+        });
       });
     }
+
+    it(`every tab and every part at ${width}x${height} (${size})`, async (ctx) => {
+      if (!available) ctx.skip();
+      await look(`lobby-tabs-${size}`, size, 'idle', '&full=1&news=2', async (page) => {
+        const bars = (selector: string) => page.locator(`${selector}:visible [role="tab"]:visible`).evaluateAll((tabs) => tabs.map((tab) => tab.id));
+        for (const tab of await bars('.lobby-tabs')) {
+          await clickVisible(page.locator(`#${tab}`));
+          const name = tab.replace('lobby-tab-', '');
+          const side = await bars('.lobby-switch');
+          for (const part of side.length > 0 ? side : [null]) {
+            if (part) await clickVisible(page.locator(`#${part}`));
+            const parts = await partsOnScreen(page);
+            columnsOf(parts); // nothing lies on another part
+            const names = parts.map((box) => box.name);
+            if (name !== 'people') expect(names).toContain(name);
+            if (part) expect(names).toContain(part.replace('lobby-tab-', ''));
+            expect(await sidewaysOverflow(page, LOBBY_PARTS), `${tab} ${part}`).toEqual([]);
+            expect(await cutWords(page), `${tab} ${part}`).toEqual([]);
+            expect(await smallLetters(page)).toEqual([]);
+          }
+        }
+        // The end of the list must be reachable.
+        for (const tab of ['people', 'players']) if (await page.locator(`#lobby-tab-${tab}`).isVisible()) await clickVisible(page.locator(`#lobby-tab-${tab}`));
+        await checkPlayers(page, false);
+        await page.locator('#lobby-players').evaluate((list) => { list.scrollTop = list.scrollHeight; });
+        expect(await onScreen(page, '#lobby-players .lobby-player-row:last-child')).toBe(true);
+      });
+    });
+  }
+
+  for (const size of BANNER_SIZES) {
+    it(`the match-found banner over Willow at ${SIZES[size].width}x${SIZES[size].height}`, async (ctx) => {
+      if (!available) ctx.skip();
+      await look(`banner-willow-${size}`, size, 'banner', '', async (page) => {
+        expect(await page.locator('.ancient-select-card').count()).toBeGreaterThan(0); // the Willow game underneath
+        expect(await text(page, '#match-found-text')).toBe('Opponent found: Guest-2042 — joining in 10 s');
+        expect(await sidewaysOverflow(page, BANNER_PARTS)).toEqual([]);
+        expect(await onScreen(page, '#btn-match-found-join')).toBe(true);
+      });
+    });
   }
 
   it('the buttons drive the matchmaker and the router', async (ctx) => {
@@ -279,7 +412,7 @@ describe('online lobby harness', () => {
         await clickVisible(page.locator('#btn-lobby-back'));
         expect((await harnessView(page)).routes).toEqual([{ route: { name: 'start' }, replace: true }]);
       }],
-      ['idle: Play vs Willow', async (_e2e, page) => {
+      ['idle: Play Willow', async (_e2e, page) => {
         await clickVisible(page.locator('#btn-lobby-willow'));
         const h = await harnessView(page);
         expect(h.routes).toEqual([{ route: { name: 'willow' }, replace: false }]);
@@ -300,7 +433,16 @@ describe('online lobby harness', () => {
         const h = await harnessView(page);
         expect(h.calls).toEqual(['setWillow:false', 'cancel']);
         expect(h.phase).toBe('idle');
-        expect(await page.locator('#btn-lobby-play').isVisible()).toBe(true);
+        expect(await text(page, '#btn-lobby-play')).toBe('Play Online');
+        expect(await page.locator('#btn-lobby-play').isEnabled()).toBe(true);
+      }],
+      ['idle: a press on the dots brings the next news, its button opens the place', async (e2e, page) => {
+        expect(await text(page, '.lobby-news-item.is-on .lobby-news-title')).toBe('The cup begins at noon');
+        await page.mouse.move(0, 0);
+        await e2e.advance(8_000); // its turn is over
+        expect(await text(page, '.lobby-news-item.is-on .lobby-news-title')).toMatch(/^A title of forty/);
+        await clickVisible(page.locator('.lobby-news-item.is-on button'));
+        expect((await harnessView(page)).routes).toEqual([{ route: { name: 'leaderboard' }, replace: false }]);
       }],
       ['paired: the match opens after 1.5 s', async (e2e, page) => {
         await e2e.advance(1400);
@@ -322,7 +464,7 @@ describe('online lobby harness', () => {
     ];
     for (const [label, step] of steps) {
       const state = label.slice(0, label.indexOf(':'));
-      const { e2e, page, console } = await open('desktop', state);
+      const { e2e, page, console } = await open('app', state, '&news=2');
       try {
         await step(e2e, page);
         assertNoUnexpectedConsole(console);

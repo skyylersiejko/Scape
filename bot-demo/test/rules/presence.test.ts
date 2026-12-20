@@ -120,12 +120,26 @@ describe.skipIf(!DB_EMU)('presence/{uid} (lobby presence)', () => {
       expect(await s.get(row(u))).toMatchObject({ on: true, st: 'lobby' });
     });
 
-    it('offline fragments (no n, no st, never on) are the only rows without a name', async () => {
+    it('the picture: a guest may have one, with the row or later, like a status; it outlives the disconnect', async () => {
+      const u = uid('p');
+      const db = s.as(u);
+      await assertSucceeds(db.ref(row(u)).set({ ...presenceValue(true), st: 'lobby', i: 'b3' }));
+      await assertFails(db.ref(row(u)).update({ i: 'b4', at: TS })); // the gap of every online row
+      await aged(u);
+      await assertSucceeds(db.ref(row(u)).update({ i: 'b4', at: TS }));
+      await assertSucceeds(db.ref(row(u)).update({ on: false, at: TS }));
+      expect(await s.get(row(u))).toMatchObject({ on: false, st: 'lobby', i: 'b4' });
+      for (const i of ['', 'b', 'b7', 'g0', 'B3', 'b33', 3, true, { a: 1 }]) await assertFails(db.ref(`${row(u)}/i`).set(i));
+      await assertFails(s.as(uid('x')).ref(`${row(u)}/i`).set('a0'));
+    });
+
+    it('offline fragments (no n, st or i, never on) are the only rows without a name', async () => {
       const u = uid('p');
       const db = s.as(u);
       await assertSucceeds(db.ref(row(u)).set({ on: false, at: TS }));
       await assertFails(db.ref(row(u)).set({ on: true, at: TS }));
       await assertFails(db.ref(row(u)).set({ on: false, at: TS, st: 'lobby' }));
+      await assertFails(db.ref(row(u)).set({ on: false, at: TS, i: 'a0' }));
       await assertFails(db.ref(`${row(u)}/on`).set(true)); // a fragment can't go online without a name
       await aged(u);
       await assertSucceeds(db.ref(row(u)).set(presenceValue(true)));

@@ -154,11 +154,9 @@ function logRules(p) {
   const TGT = NEW('tgt');
   const ACT = (a) => `${NEW('act')} === '${a}'`;
   const about = (format) => `${TGT}.matches(${format})`;
-  /** The row that the act writes names this entry as its log, and both have the same values. */
-  const wrote = (row, ...same) => {
-    const after = (f) => `${NR(3)}.child(${row} + '/${f}').val()`;
-    return and(`${after('log')} === $id`, ...same.map((f) => `${after(f)} === ${NEW(f)}`));
-  };
+  /** The row that the act writes names this entry as its log, and both have the same values; `after(f)` is the row's field f after the update. */
+  const linked = (after, ...same) => and(`${after('log')} === $id`, ...same.map((f) => `${after(f)} === ${NEW(f)}`));
+  const wrote = (row, ...same) => linked((f) => `${NR(3)}.child(${row} + '/${f}').val()`, ...same);
   const muted = wrote(`'mod/s/' + ${TGT}`, 'mu', 'why');
   const slot = `'chat/g/m/' + ${NEW('slot')}`;
   const stored = (f) => `root.child(${slot} + '/${f}').val()`;
@@ -182,6 +180,7 @@ function logRules(p) {
     dz: and(about(UID), wrote(`'rk/dz/' + ${TGT}`, 'n')),
     rban: and(about(UID), wrote(`'mod/rb/' + ${TGT}`, 'until', 'why')),
     flag: and(about(oneOf(p.vocab.configFlags)), `${CFG_AT('flags/', TGT, '', NR(3))}.val() === ${NEW('v')}`),
+    news: and(about(oneOf(p.vocab.newsSlots)), linked((f) => `${CFG_AT('news/', TGT, `/${f}`, NR(3))}.val()`, 't', 'end')),
   };
   const entry = (act, check) => and(ACT(act), exactly(p.modActFields, act), check);
   return {
@@ -207,6 +206,8 @@ function logRules(p) {
       w: STRING(128), // a uid, or nothing
       n: IS_NUMBER,
       v: { '.validate': or('newData.isBoolean()', enumCheck(p.vocab.chatReadModes)) },
+      t: STRING(p.maxLen.newsTitle),
+      end: IS_NUMBER,
       $other: OTHER_FALSE,
     },
   };

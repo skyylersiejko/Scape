@@ -1,20 +1,23 @@
 // The result of the match, over the Victory, Defeat and No Contest dialogs: who wins and why (how
 // a game played to its end was won, when it wasn't by life), how long the result can still be
-// disputed, and what a ranked match did to the rating and the SP.
+// disputed, and what a ranked match did to the rating, the SP and the points in the Saturday Cup.
 //
 // The session settles all of that by itself (CONTRACT.md §4.9 FINAL): a concede or a forfeit is
 // final at once, and so is a result that the opponent's game agrees with; any other is final
 // disputeWindowMs after it was claimed. Nobody has to stay for it, and the words say so.
 //
-// Rating and SP are read once the result has been counted (result/applied): the change and the new
-// rating from history/{me}/{mid}, the SP from the wallet as it was before and as it is then. A
-// ranked match goes by the session's rankedResult (CONTRACT.md §6.12): it knows a ruling that names
-// a winner, and an apply this page gave up on for now ('later').
+// Rating and SP come once the result has been counted (result/applied): the change and the new
+// rating from history/{me}/{mid}, the SP from the wallet as it was before and as it is then, less
+// what the player has spent (shop/{me}). A ranked match goes by the session's rankedResult
+// (CONTRACT.md §6.12): it knows a ruling that names a winner, and an apply this page gave up on for
+// now ('later'). A moment later the page has handed the game in to the cup (net/cup.ts), if it belongs
+// to one, and the player's row there has the points.
 import { WIN_CONDITION_LANDSCAPES } from '../../game/constants';
 import { nextFinalityAt, type RankedResult } from '../../match/online/result';
 import {
   historyRowPath,
   isRankedMeta,
+  shopPath,
   utcDay,
   walletPath,
   type ClaimWhy,
@@ -23,6 +26,8 @@ import {
   type Outcome,
   type WalletRow,
 } from '../../net/contract';
+import { cupOf } from '../../net/cup';
+import { leftOf, shopRowsOf } from '../../net/shop';
 import type { MatchChromeContext, MatchChromeItem, MountedItem } from '../../screens/match/chrome';
 import '../../styles/match-status.css';
 import { el } from '../dom';
@@ -46,8 +51,8 @@ export function mountResultStatus({ session, client, viewerUid }: Pick<MatchChro
   /** The wallet before this match; undefined when it is not known. */
   let before: WalletRow | null | undefined;
   let gains: Gains | null = null;
-  let reading = false;
-  let failed = false;
+  /** Ends following the wallet; null until the result has been counted. */
+  let offWallet: (() => void) | null = null;
   let disposed = false;
   let tickTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -56,10 +61,22 @@ export function mountResultStatus({ session, client, viewerUid }: Pick<MatchChro
   const why = el('p', { attrs: { id: 'match-result-why' } });
   const rating = el('p', { attrs: { id: 'match-result-rating' } });
   const sp = el('p', { attrs: { id: 'match-result-sp' } });
+  const cupLine = el('p', { attrs: { id: 'match-result-cup' } });
   const box = el('div', { class: 'match-notice', attrs: { id: 'match-result', hidden: true } },
-    el('strong', null, headline, countdown), why, rating, sp);
+    el('strong', null, headline, countdown), why, rating, sp, cupLine);
 
-  if (isRankedMeta(session.meta())) {
+  const isRanked = isRankedMeta(session.meta());
+  const cup = isRanked ? cupOf({ client, uid: viewerUid }) : null;
+  /** The player's row in the cup now, and the one before its last game. */
+  let cupRow = cup?.mine;
+  let cupBefore = cupRow;
+  const offCup = cup?.subscribe(() => {
+    if (cup.mine?.g !== cupRow?.g) cupBefore = cupRow;
+    cupRow = cup.mine;
+    draw();
+  });
+
+  if (isRanked) {
     read<WalletRow>(walletPath(viewerUid)).then(
       (row) => {
         if (row?.m !== session.mid) before = row;
@@ -68,28 +85,35 @@ export function mountResultStatus({ session, client, viewerUid }: Pick<MatchChro
     );
   }
 
-  /** Both rows are written together with result/applied. Not there yet means: look again at the next change. */
-  async function readGains(at: number): Promise<void> {
-    reading = true;
+  /**
+   * The wallet and the history row are written together with result/applied, but this page can hear of
+   * the result a moment before it hears of the wallet, and a single read would answer with what the page
+   * has. So the wallet is followed until it is the one after this match; by then the history row is there.
+   */
+  function followGains(at: number): void {
+    offWallet = () => {}; // what the page knows already comes before onValue() returns
+    offWallet = db.onValue(db.ref(client.db, walletPath(viewerUid)), (snap) => {
+      const wallet = snap.val() as WalletRow | null;
+      if (wallet?.m === session.mid && !gains) void readGains(at, wallet);
+    }, failed);
+  }
+
+  const failed = (error: unknown) => console.warn('[scape] your rating could not be read:', error);
+
+  async function readGains(at: number, wallet: WalletRow): Promise<void> {
     try {
-      const [game, wallet] = await Promise.all([
-        read<HistoryRow>(historyRowPath(viewerUid, session.mid)),
-        read<WalletRow>(walletPath(viewerUid)),
-      ]);
-      if (!game || wallet?.m !== session.mid) return;
+      const [game, bought] = await Promise.all([read<HistoryRow>(historyRowPath(viewerUid, session.mid)), read<unknown>(shopPath(viewerUid))]);
+      if (!game || disposed) return;
       gains = {
         rating: game.r,
         change: game.d,
-        total: wallet.sp,
+        total: leftOf(wallet, shopRowsOf(bought)),
         sp: before === undefined ? null : wallet.sp - (before?.sp ?? 0),
         firstWin: before !== undefined && game.w && before?.fw !== utcDay(at),
       };
-      if (!disposed) draw();
+      draw();
     } catch (error) {
-      failed = true;
-      console.warn('[scape] your rating could not be read:', error);
-    } finally {
-      reading = false;
+      failed(error);
     }
   }
 
@@ -109,6 +133,7 @@ export function mountResultStatus({ session, client, viewerUid }: Pick<MatchChro
     tell(why, ruled !== null ? 'An admin reviewed the game and named the winner.' : whyOf(outcome, won, session.limits, endReasonOf(outcome)));
     tell(rating, ranked ? ratingOf(rr, gains) : '');
     tell(sp, gains ? spOf(gains) : '');
+    tell(cupLine, rr.kind === 'applied' ? cupText(rr.at) : '');
 
     if (outcome.kind === 'claimed') tickTimer ??= setInterval(draw, 1000);
     else stopTicking();
@@ -150,6 +175,13 @@ export function mountResultStatus({ session, client, viewerUid }: Pick<MatchChro
     }
   }
 
+  /** The points of this match: its row comes after the apply `at`. A row that came before is another game's. */
+  function cupText(at: number): string {
+    if (!cupRow || cupBefore === undefined || cupRow.at < at) return '';
+    const points = cupRow.p - (cupBefore?.p ?? 0);
+    return `Saturday Cup: +${points} ${points === 1 ? 'point' : 'points'}, ${cupRow.p} so far.`;
+  }
+
   function stopTicking(): void {
     if (tickTimer !== null) clearInterval(tickTimer);
     tickTimer = null;
@@ -158,7 +190,7 @@ export function mountResultStatus({ session, client, viewerUid }: Pick<MatchChro
   function update(): void {
     draw();
     const rr = session.rankedResult;
-    if (rr.kind === 'applied' && !gains && !reading && !failed) void readGains(rr.at);
+    if (rr.kind === 'applied' && offWallet === null) followGains(rr.at);
   }
   // A ranked result also changes without a new snapshot: the window ends, this page's apply gives up.
   const offRanked = session.onRankedResult(() => {
@@ -171,6 +203,8 @@ export function mountResultStatus({ session, client, viewerUid }: Pick<MatchChro
     dispose() {
       disposed = true;
       offRanked();
+      offWallet?.();
+      offCup?.();
       stopTicking();
     },
   };

@@ -42,6 +42,8 @@ describe('/config', () => {
         t3: { min: 1400, name: 'Expert' }, t4: { min: 1600, name: 'Master' }, t5: { min: 1800, name: 'Grand Master' },
       },
       sp: { game: 10, firstWin: 30 },
+      shop: { bone: 200, ink: 200 },
+      cup: { win: 3, run: 4, loss: 1 },
     });
     expect(rows).toEqual(eloRows());
     expect(prod.version.engine).toBe(PROTOCOL_VERSION);

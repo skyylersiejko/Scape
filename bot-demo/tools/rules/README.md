@@ -39,12 +39,14 @@ The generator is plain Node 24 with no dependencies. It imports the two contract
 | `lib/lobby.mjs` | `presence`, `mm/q` with its stamp `rate/{uid}/q`, `active` |
 | `lib/matches.mjs` | `matches` |
 | `lib/ranked.mjs` | `mm/r`, `ratings`, `history`, `lb`, `wallet`, `rk` |
+| `lib/achievements.mjs` | `ach` |
+| `lib/skins.mjs` | `shop`, and the check of a card back |
 | `lib/disputes.mjs` | `mod/disputes` |
 | `lib/social.mjs` | `rate`, `friends`, `freq`, `blocks`, `prefs` |
 | `lib/chat.mjs` | `chat`, `mchat`, `dm` |
 | `lib/mod.mjs` | `mod/s`, `mod/rb`, `mod/reports`, `mod/log` |
 
-- **A module** exports one function per name, `xxxRules(p)`, which returns that node's rules as a plain object. It reads no files and knows no other module, with two exceptions: `ranked.mjs` takes the claim slot of `mm/r` from the one of `mm/q`, and `matches.mjs` takes `capOk` from `ranked.mjs`.
+- **A module** exports one function per name, `xxxRules(p)`, which returns that node's rules as a plain object. It reads no files and knows no other module, with three exceptions: `ranked.mjs` takes the claim slot of `mm/r` from the one of `mm/q`, `matches.mjs` takes `capOk` from `ranked.mjs`, and `accounts.mjs` and `matches.mjs` take the check of a card back from `skins.mjs`.
 - **`rules.mjs`** calls them in the order of `TOP_LEVEL_NAMES` (`contract.ts`). A name without a module stops the build, and so does a module without a name. It puts `mm` and `mod` together from two modules each, and adds the delete of a lock that is already gone to `active`.
 - **`p`** has the limits, the ring sizes, formats (`p.re`), word lists (`p.vocab`), query caps and lengths. Some words have a rule of their own, such as each claim reason. When the contract adds or drops one of those, `params.mjs` stops the build and names the module that needs a new branch.
 - **`buildRules({limits, rings})`** uses the production values by default. Tests pass `TEST_LIMITS` and `TEST_RINGS`.
@@ -166,6 +168,8 @@ Two more files are shared: `ranked-world.ts` (players with ratings, ranked match
 | `accounts` | usernames, profiles and inboxes |
 | `ranked-queue`, `ranked-pair` | who may queue for ranked, and the pairing with its frozen ratings, stakes and limits |
 | `apply`, `wallet`, `leaderboard` | the rating change of a match, once and whole, with a property test; SP; the season's board |
+| `achievements` | `ach`: what ratings, days and matches prove, the seven of the player's own word, who writes and reads |
+| `skins` | card backs in the profile and in a commit: the form, each locked part with and without its rows; the shop: the price, what was earned, all purchases together |
 | `ranked-dispute`, `disputes`, `ruling` | disputes, their records and reviews, an admin's ruling, and the whole way by the players themselves |
 | `reused-id` | a match id is never used twice: no new match on an id under which either player has a history row, a dispute record or a count naming it, also after the real prune |
 | `social-rings`, `social-lobby`, `social-mchat`, `social-dm` | the three chats: numbers, slots, field-by-field writes, two writers at once, and what each chat asks for besides |

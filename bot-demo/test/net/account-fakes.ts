@@ -35,6 +35,8 @@ export class FakeWorld {
   readonly failures = new Map<string, unknown[]>();
   /** Holds back the server's answer to the next write until it is called. */
   holdWrite: Promise<void> | null = null;
+  /** Listeners on these paths get no first answer, as while the connection is slow: only what is written there later. */
+  readonly slow = new Set<string>();
   private readonly listeners = new Set<Listener>();
   private readonly tokenListeners = new Set<(user: User | null) => void>();
   private readonly before = new Set<(user: User | null) => unknown>();
@@ -138,7 +140,7 @@ export class FakeWorld {
       let node: Tree = this.tree;
       for (const key of keys) node = (node[key] ??= {}) as Tree;
       if (value === null) delete node[last];
-      else node[last] = value;
+      else node[last] = structuredClone(value); // the caller's own object stays as it is
     }
     for (const { path, cb } of [...this.listeners]) {
       if (Object.keys(writes).some((at) => at === path || at.startsWith(`${path}/`) || path.startsWith(`${at}/`))) cb(snapshot(this.value(path)));
@@ -182,7 +184,7 @@ export class FakeWorld {
       onValue: (ref: { path: string }, cb: Listener['cb'], fail?: Listener['fail']) => {
         const listener = { path: ref.path, cb, fail };
         this.listeners.add(listener);
-        queueMicrotask(() => { if (this.listeners.has(listener)) cb(snapshot(this.value(ref.path))); });
+        queueMicrotask(() => { if (this.listeners.has(listener) && !this.slow.has(ref.path)) cb(snapshot(this.value(ref.path))); });
         return () => void this.listeners.delete(listener);
       },
       update: (ref: { path: string }, writes: Tree) =>

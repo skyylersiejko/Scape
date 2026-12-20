@@ -12,6 +12,8 @@ import {
   QUEUE_QUERY_MAX,
   RANKED_QUEUE_QUERY_MAX,
   TOP_LEVEL_NAMES,
+  achievementPath,
+  achievementsPath,
   claimUsernameUpdate,
   emailKey,
   inboxClaimUpdate,
@@ -161,6 +163,10 @@ describe.skipIf(!DB_EMU)('denied by default', () => {
       await s.put(`ratings/${me.uid}`, ratingRow);
       return [me.uid, { [`mm/r/${me.uid}`]: { at: TS, v: V, r: START } }];
     }],
+    ach: ['account', async () => {
+      const me = uid('newbie');
+      return [me, { [achievementPath(me, 'willow')]: TS }];
+    }],
     rate: ['guest', async () => {
       const me = uid('guy');
       return [me, { [`rate/${me}/mchat`]: rateStamp(null, day(), TS) }];
@@ -294,7 +300,7 @@ describe.skipIf(!DB_EMU)('denied by default', () => {
     const me = await player('alice');
     const other = await player('bob');
     const mine = [`rate/${me.uid}`, `friends/${me.uid}`, `blocks/${me.uid}`, `prefs/${me.uid}`, `mod/s/${me.uid}`, `mod/rb/${me.uid}`, `rk/pend/${me.uid}`, `rk/dz/${me.uid}`, `mm/r/${me.uid}`, `active/${me.uid}`, `admins/${me.uid}`, `mods/${me.uid}`, `em/${emailKey(me.email)}`];
-    const shared = [`presence/${me.uid}`, `profiles/${me.uid}`, `usernames/${me.k}`, `ratings/${me.uid}`, `wallet/${me.uid}`, `history/${me.uid}/${newMid()}`, 'chat/g/h'];
+    const shared = [`presence/${me.uid}`, `profiles/${me.uid}`, `usernames/${me.k}`, `ratings/${me.uid}`, `wallet/${me.uid}`, achievementsPath(me.uid), `history/${me.uid}/${newMid()}`, 'chat/g/h'];
     const read = async (db: Db, p: string) => says(db.ref(p).once('value'));
     const stranger = s.anon();
     for (const p of mine) expect([p, await read(me.db, p), await read(other.db, p), await read(stranger, p)]).toEqual([p, 'accepted', 'denied', 'denied']);

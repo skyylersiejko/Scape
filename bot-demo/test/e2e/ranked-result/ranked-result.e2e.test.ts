@@ -1,5 +1,6 @@
 import { initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import type { GameAction } from '../../../src/game/actions/types.ts';
@@ -7,14 +8,16 @@ import { encodeAction } from '../../../src/game/actions/parse.ts';
 import { getPlayerState } from '../../../src/game/engine.ts';
 import { stateDigest, toActOf } from '../../../src/match/online/moves.ts';
 import {
-  actionKey, moveUpdate, utcDay,
-  type ActionEntry, type MatchHead, type MatchNode, type MatchResult, type MoveWrite, type RankedMeta, type RatingRow,
+  achievementsPath, actionKey, cupRowPath, cupTopPath, moveUpdate, utcDay,
+  type AchievementRows, type ActionEntry, type MatchHead, type MatchNode, type MatchResult, type MoveWrite, type RankedMeta, type RatingRow,
 } from '../../../src/net/contract.ts';
 import { E2E_LIMITS } from '../../../src/net/limits.ts';
 import { deleteUsers, verifyByMail } from '../../net/account-emulator.ts';
+import { resultsDir } from '../lib/artifacts.ts';
 import { launchChrome } from '../lib/browser.ts';
+import { HOUR, cupFrom } from '../lib/cups.ts';
 import {
-  DB_HOST, NO_CONTEST_WARNING, Namespace, assertConsole, lobbyPhase, matchRoute, matchView, noContestShown, openLobby,
+  DB_HOST, NO_CONTEST_WARNING, Namespace, assertConsole, atRest, lobbyPhase, matchRoute, matchView, noContestShown, openLobby,
   pageLimits, pickAncients, press, projectFromEnv, reopen, suiteEnabled, text, until, views, winTitle, withPlayers,
   type Player,
 } from '../mp/harness.ts';
@@ -29,7 +32,8 @@ import { rebuild } from '../mp/replay.ts';
  *   player's own stakes; one concedes. The winner's page sends its ok with the whole apply in one
  *   update (the conceder has nothing left to send): both ratings, both histories, both board rows
  *   and both wallets (10 SP, and 30 more for the first win of the day) change once, and the lobby
- *   shows the new rating.
+ *   shows the new rating. What the game unlocks for each of them is in the database, with the match
+ *   that proves it, and the winner's screen says so over the result.
  * - E3: a ranked cheat. The cheater's tab is muted (it stays connected, so its presence stays on,
  *   but nothing it writes arrives) and a forged move goes in with its credentials, through
  *   @firebase/rules-unit-testing on the same rules. The honest page finds it and disputes at once: in one update its dispute, its record,
@@ -38,6 +42,9 @@ import { rebuild } from '../mp/replay.ts';
  *   sends its ok. The other page times out each of its steps and wins by afk; its result
  *   reads "confirming" until claim.at + disputeWindowMs, then that page applies it. The loser
  *   comes back to its result and the rating it lost.
+ * - A ranked win while the Saturday Cup is on: the winner's page hands it in, and its result says how
+ *   many points that made; the badges they earn; the table on both sides; a conceded game brings the
+ *   loser nothing. Once the cup is over, its winner has the crown on both pages, and "Champion".
  *
  * Every page also runs the pending-lock resolver with the call main.ts is to make at the first
  * online start (resolvePending(client, {uid, serverNow, limits: onlineLimits()})): it stays out
@@ -172,6 +179,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'e2e'))(`ranked results in two browsers (
 
   /** Settings, Concede, and yes to the game's question (the turn popup closed first: it covers the board). */
   async function concede(page: Page): Promise<void> {
+    await atRest(page);
     if (await page.$('#btn-turn-popup-okay')) await press(page, '#btn-turn-popup-okay').catch(() => {});
     await page.waitForSelector('#turn-popup-overlay', { state: 'detached', timeout: 10_000 });
     await press(page, '#btn-settings');
@@ -253,6 +261,26 @@ describe.skipIf(!suiteEnabled(PROJECT, 'e2e'))(`ranked results in two browsers (
     await db.ref().update(moveUpdate(move, SERVER_TIMESTAMP, { meta: m.meta, head: m.head! }));
   }
 
+  /** A notice with these words on the result's screen: it lies neither on the result nor on its dialog, and takes no clicks. */
+  async function noticed({ name, page }: Player, words: string): Promise<void> {
+    await until(`${name}'s notice`, () => read(page, '#achievement-notice'), (t) => t.includes(words));
+    await page.screenshot({ path: join(resultsDir('ranked-result'), `notice-${name}.png`), animations: 'disabled' });
+    const notice = await page.locator('.ach-notice-box').evaluate((box) => {
+      const { left, top, right, bottom } = box.getBoundingClientRect();
+      return {
+        covers: ['#match-result', '#win-overlay .modal'].filter((selector) => {
+          const other = document.querySelector(selector)!.getBoundingClientRect();
+          return left < other.right && other.left < right && top < other.bottom && other.top < bottom;
+        }),
+        takesClicks: box.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2)),
+      };
+    });
+    expect(notice).toEqual({ covers: [], takesClicks: false });
+  }
+
+  /** What an account has in ach/{uid}, as the server has it. */
+  const achievements = async ({ uid }: Player) => (await ns.rest<AchievementRows | null>(achievementsPath(uid))) ?? {};
+
   const lobbyCard = (page: Page) => page.$$eval('#lobby-ranked-card .ranked-card-top > *, #lobby-ranked-card .ranked-line:not([hidden])',
     (nodes) => nodes.map((node) => node.textContent ?? ''));
 
@@ -302,6 +330,15 @@ describe.skipIf(!suiteEnabled(PROJECT, 'e2e'))(`ranked results in two browsers (
         const states = await resolverIdle(p);
         expect(states.map((s) => s.kind), `${p.name}'s resolver`).not.toContain('later');
       }
+
+      // Achievements: what the seeded rows proved was there before the game; the game adds these. The
+      // Ancient and the day are for the winner only.
+      const before = ['first', 'win1', 'run3', 'settled'];
+      const won = await until('Alice\'s achievements', () => achievements(alice), (rows) => 'win10' in rows && 'nest_of_swarm' in rows);
+      expect(Object.keys(won).sort()).toEqual([...before, 'win10', 'nest_of_swarm', 'days'].sort());
+      expect(won).toMatchObject({ nest_of_swarm: mid, days: { n: 1, d: day } });
+      expect(Object.keys(await achievements(bob)).sort()).toEqual([...before, 'win10'].sort());
+      await noticed(alice, 'Ten wins');
 
       // Back in the lobby, each card shows the new rating.
       for (const [p, rating, games] of [[alice, '1263', '15 games: 10 won, 5 lost'], [bob, '1167', '31 games: 14 won, 17 lost']] as const) {
@@ -433,5 +470,58 @@ describe.skipIf(!suiteEnabled(PROJECT, 'e2e'))(`ranked results in two browsers (
       expect(await ns.match(mid).then((m) => m.result?.ok)).toBeUndefined();
       // The muted tab's own console is left out: its writes never got an answer.
       assertConsole([...winner.captures, ...loser.captures.slice(quiet)]);
+    }));
+
+  // ── The Saturday Cup ──────────────────────────────────────────────────────
+
+  it('a ranked win in the Saturday Cup: its points in the result, the badges and the table; after the cup\'s end the crown', () =>
+    withPlayers(browser, 'ranked-result-cup', ['gwen', 'hugo'], async (gwen, hugo) => {
+      const { k, times } = cupFrom(Date.now() - HOUR);
+      await ns.rest('config/cups', 'PUT', JSON.stringify({ [k]: times }));
+      await enter(gwen, 'Gwen');
+      await enter(hugo, 'Hugo');
+      await seedRatings(gwen, hugo);
+      // Gwen has won three games of it, and is one point behind.
+      await ns.rest('', 'PATCH', JSON.stringify({
+        [cupRowPath(k, gwen.uid)]: { n: 'Gwen', p: 9, w: 3, l: 0, g: FIRST_ROW.g, at: times.from },
+        [cupRowPath(k, 'thistle1')]: { n: 'Thistle', p: 10, w: 3, l: 1, g: 20, at: times.from },
+        [cupTopPath(k)]: { u: 'thistle1', n: 'Thistle', p: 10 },
+      }));
+      await rankedMatch(gwen, hugo);
+      await concede(hugo.page);
+
+      // A third win in a row, in this cup: 4 points. The result says so, and the notice doesn't lie on it.
+      await until('the points in the result', () => read(gwen.page, '#match-result-cup'), (t) => t === 'Saturday Cup: +4 points, 13 so far.', 30_000);
+      await noticed(gwen, 'Cup silver'); // bronze was there with the 9 points
+      expect(await ns.rest(cupRowPath(k, gwen.uid))).toEqual({ n: 'Gwen', p: 13, w: 4, l: 0, g: 15, at: expect.any(Number) });
+      expect(await ns.rest(cupTopPath(k))).toEqual({ u: gwen.uid, n: 'Gwen', p: 13 });
+      expect(await achievements(gwen)).toMatchObject({ bronze: k, silver: k });
+      // Hugo conceded: no points, and nothing about them.
+      await until('Hugo\'s result', () => read(hugo.page, '#match-result-rating'), (t) => t !== '');
+      expect([await hugo.page.locator('#match-result-cup').isVisible(), await ns.rest(cupRowPath(k, hugo.uid))]).toEqual([false, null]);
+
+      // The table, from both sides. Nobody wears the crown while the cup is on.
+      const places = (page: Page) => page.$$eval('#cup-table tbody tr', (rows) => rows.map((row) => [...row.children].map((cell) => cell.textContent).join(' ')));
+      const crowned = (page: Page) => page.$$eval('[data-name-of]', (names) => names.flatMap((name) =>
+        name.getClientRects().length > 0 && getComputedStyle(name, '::before').backgroundImage.startsWith('url(') ? [name.textContent] : []));
+      for (const [{ name, page }, mine] of [[gwen, 'You have 13 points: 4 won, 0 lost. The gold badge comes at 20.'], [hugo, 'You have no points yet.']] as const) {
+        await press(page, '#btn-back-lobby');
+        await until(`${name} back in the lobby`, () => read(page, '#lobby-connection'), (t) => t === 'Connected', 30_000);
+        await press(page, '#lobby-tab-cup');
+        expect(await until(`${name}'s table`, () => places(page), (rows) => rows.length > 0, 15_000)).toEqual(['1 Gwen 4 13', '2 Thistle 3 10']);
+        expect([await read(page, '#cup-mine'), await crowned(page)]).toEqual([mine, []]);
+      }
+
+      // The cup is over: the winner has the crown for everybody, in the table and in the list of who is online.
+      await ns.rest(`config/cups/${k}`, 'PUT', JSON.stringify({ ...times, to: Date.now() - 2_000, end: Date.now() - 1_000 }));
+      for (const { name, page } of [gwen, hugo]) {
+        await until(`the crown on ${name}'s page`, () => crowned(page), (names) => names.length === 3, 15_000);
+        expect(new Set(await crowned(page))).toEqual(new Set(['Gwen']));
+        expect([await read(page, '#cup-winner'), (await read(page, '#cup-table-heading')).startsWith('Last cup: ')]).toEqual(['Last winner: Gwen, 13 points', true]);
+        await page.screenshot({ path: join(resultsDir('ranked-result'), `cup-over-${name}.png`), animations: 'disabled' });
+      }
+      await until('Champion', () => achievements(gwen), (rows) => 'champion' in rows);
+      expect([(await achievements(gwen)).champion, 'champion' in (await achievements(hugo))]).toEqual([k, false]);
+      assertConsole([...gwen.captures, ...hugo.captures]);
     }));
 });

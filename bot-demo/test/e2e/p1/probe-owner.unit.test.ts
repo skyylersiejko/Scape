@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 // The Willow probe (sp/willow/probe.ts) reads the owner of each card on the stack from the stack
-// popup's "<card> (<owner>)". Against Willow the owner is YOU or BOT; online it is YOU or the
-// opponent's name, which the probe used to miss (reports/autopass.md), so that the scripted players
-// of the online suites never cast a Cancel on the opponent's spell.
+// popup's "<card> (<owner>)": YOU or the opponent's name, Willow's or another player's. A name the
+// probe misses (reports/autopass.md) makes the scripted players of the online suites never cast a
+// Cancel on the opponent's spell.
 import { afterEach, describe, expect, it } from 'vitest';
 import { probePage } from '../sp/willow/probe.ts';
 
@@ -21,8 +21,8 @@ afterEach(() => {
 });
 
 describe('the probe reads whose card is on the stack', () => {
-  it('against Willow: YOU and BOT, as before', () => {
-    board(['Cancel (YOU)', 'Ignite (BOT)']);
+  it('against Willow: YOU and her name', () => {
+    board(['Cancel (YOU)', 'Ignite (Willow)']);
     expect(stack()).toEqual([
       { card: 'Cancel', owner: 'you', top: true },
       { card: 'Ignite', owner: 'bot', top: false },

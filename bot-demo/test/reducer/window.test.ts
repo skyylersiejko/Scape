@@ -85,6 +85,7 @@ const KEEPS: readonly Row[] = [
     me => ({ t: 'discard', cardId: cid(me, 'ign1') })],
   ['a new Ancient after Grow', me => patchPlayer(turnState(me), me, { needsNewAncient: true }),
     () => ({ t: 'reselectAncient', defId: 'nest_of_swarm' })],
+  ['using the Ancient', me => turnState(me), () => ({ t: 'useAncient' })],
   ['main phase to combat', me => turnState(me), () => advance],
   ['combat to the attackers step', me => combatState(me, 'pre'), () => advance],
   ['choosing attackers', me => combatState(me, 'attackers'), me => ({ t: 'declareAttackers', cardIds: [cid(me, 'mer')], on: true })],
@@ -105,7 +106,6 @@ const KEEPS: readonly Row[] = [
 const ENDS: readonly Row[] = [
   ['playing a creature', me => turnState(me), me => ({ t: 'playCard', cardId: cid(me, 'ins') })],
   ['casting a spell', me => turnState(me), me => ({ t: 'playCard', cardId: cid(me, 'ign1'), target: 'opponent' })],
-  ['using the Ancient', me => turnState(me), () => ({ t: 'useAncient' })],
   ['an attack the other player can block', me => patchPlayer(combatState(me, 'attackers'), me, { attackers: [cid(me, 'mer')] }), () => advance],
   ['done blocking', me => combatState(other(me), 'blocks', me), () => ({ t: 'finishBlocks' })],
   ['the pass before damage', me => combatState(me, 'pre-damage'), () => ({ t: 'passPriority' })],

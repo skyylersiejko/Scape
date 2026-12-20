@@ -1,6 +1,6 @@
 /* Moderation (net/mod.ts): the dialogs of ui/ReportDialog.ts, wherever players are (a report, a
    mute, lifting a mute, deleting a lobby message), the "Report" button after a match, and the
-   staff screen's tabs Reports, Mutes, Log and Switches (admin/tabs/). Every class starts with
+   staff screen's tabs Reports, Mutes, Log, News and Switches (admin/tabs/). Every class starts with
    .mod-, so no other screen changes. */
 
 .mod-dialog-layer [hidden], .mod-tab [hidden], .mod-report-opponent[hidden] { display: none !important; }
@@ -92,13 +92,13 @@
   .mod-report-opponent, .mod-choice { min-height: 44px; }
 }
 
-/* ── The staff screen's tabs: Reports, Mutes, Log, Switches (admin/tabs/) ── */
+/* ── The staff screen's tabs: Reports, Mutes, Log, News, Switches (admin/tabs/) ── */
 
 .mod-tab { display: flex; flex-direction: column; gap: 12px; max-width: 960px; font-size: 14px; line-height: 1.5; color: var(--text); }
 .mod-tab h2 { font-size: 13px; line-height: 1.6; }
 .mod-tab h3 { font-size: 11px; line-height: 1.6; color: var(--purple-bright); }
 .mod-tab button { min-height: 44px; font-size: 12px; letter-spacing: 0; text-transform: none; }
-.mod-tab :is(button, a, input):focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.mod-tab :is(button, a, input, select):focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 .mod-tab-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; }
 .mod-summary { font-size: 13px; color: var(--text-dim); }
 .mod-summary:empty { display: none; }
@@ -134,6 +134,17 @@
 .mod-switch-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .mod-switch-buttons button[aria-pressed='true'] { border-color: var(--green); color: var(--green); background: var(--green-dark); cursor: default; }
 .mod-switch-note { max-width: 70ch; padding: 8px 10px; font-size: 13px; color: var(--text); background: #3d2a0066; border-left: 3px solid var(--gold); }
+
+/* The news: one form for each of the five places. */
+.mod-news { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 12px; }
+.mod-news-times { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+.mod-news-times .mod-field { flex: 1 1 190px; min-width: 0; }
+.mod-news .mod-field { gap: 2px; }
+.mod-news .mod-input { width: 100%; background: var(--bg2); color-scheme: dark; }
+.mod-news textarea.mod-input { resize: vertical; line-height: 1.4; }
+.mod-news-times .mod-input { padding-inline: 8px 4px; }
+@media (pointer: fine) { .mod-news-times .mod-input { font-size: 14px; } } /* both beside each other, whole */
+.mod-news select.mod-input { padding: 8px 12px; font-family: inherit; color: var(--text); border: 2px solid var(--border); }
 
 @media (max-width: 720px) {
   .mod-row, .mod-switch { padding: 10px; }

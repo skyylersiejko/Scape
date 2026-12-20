@@ -9,6 +9,7 @@ import { DEBUG_STORAGE_PREFIX, type MatchId } from '../../net/contract';
 import { browserStore, type KeyValueStore } from '../../match/online/storage';
 import type { MatchChromeContext, MatchChromeItem, MountedItem } from '../../screens/match/chrome';
 import { el } from '../dom';
+import { download } from '../download';
 
 export const EXPORT_TEXT = {
   button: "Export debug log: this device's record of this match",
@@ -41,21 +42,6 @@ export function debugLogText(store: KeyValueStore | null, mid: MatchId): string 
   }
 }
 
-/** Hands `text` to the browser as a download. False when the page can't. */
-function download(name: string, text: string): boolean {
-  if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return false;
-  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-  try {
-    const link = el('a', { attrs: { href: url, download: name, hidden: true } });
-    document.body.append(link);
-    link.click();
-    link.remove();
-    return true;
-  } finally {
-    setTimeout(() => URL.revokeObjectURL(url), 0);
-  }
-}
-
 /** The item; `store` is this device's storage (localStorage), where the session keeps the record. */
 export function mountExportDebugLog(ctx: Pick<MatchChromeContext, 'session'>, store: KeyValueStore | null = browserStore()): MountedItem {
   const { mid } = ctx.session;
@@ -70,7 +56,7 @@ export function mountExportDebugLog(ctx: Pick<MatchChromeContext, 'session'>, st
         return;
       }
       const name = debugFileName(mid);
-      said.textContent = download(name, text) ? EXPORT_TEXT.saved(name) : EXPORT_TEXT.failed;
+      said.textContent = download(name, text, 'application/json') ? EXPORT_TEXT.saved(name) : EXPORT_TEXT.failed;
     } },
   }, EXPORT_TEXT.button);
   const box = el('div', { class: 'match-notice is-info dz-export', attrs: { id: 'match-debug-export', hidden: true } },

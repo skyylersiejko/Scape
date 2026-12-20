@@ -154,9 +154,10 @@ describe('in real games', () => {
   const toAct = (s: GameState): Uid => getPending(s)!.actors[0];
 
   it('the sample has every wait of a running game, and nearly every move', () => {
-    expect([...sample.keys()]).toEqual(expect.arrayContaining([
-      'main', 'early', 'stack', 'respond', 'blocks', 'predamage', 'damageChoice', 'discard', 'finalBlow in a final blow', 'stack in a final blow',
-    ]));
+    // Not 'respond': no move gives the other player priority on an empty stack (an Ancient's player goes on).
+    expect([...sample.keys()].sort()).toEqual([
+      'blocks', 'damageChoice', 'discard', 'early', 'finalBlow in a final blow', 'main', 'predamage', 'stack', 'stack in a final blow',
+    ]);
     const moves = new Set(states.flatMap(s => legal(s, toAct(s), NOW).map(a => a.t)));
     // The Ancient pick comes before a game, and no game here completes Flock Control: those are in EXAMPLES.
     expect(Object.values(ACTION_FAMILIES).flat().filter(t => !moves.has(t))).toEqual(['selectAncient', 'resolveRitualTarget', 'cancelRitualTarget']);

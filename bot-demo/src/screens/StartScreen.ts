@@ -1,10 +1,10 @@
 // Start screen: logo, Start (Play vs Willow), Play Online and the Willow widget.
 //
 // Moved out of main.ts for the router. The markup, ids and texts of the existing
-// elements are unchanged (the single-player E2E tests select them); the only addition
-// is the Play Online button (#btn-play-online) after Start. The Willow widget asks
-// before a reset, and says a file is not a model, in the game's own dialog
-// (ui/CardActionSheet.ts) rather than with confirm() and alert().
+// elements are unchanged (the single-player E2E tests select them); the additions are the
+// Play Online button (#btn-play-online) after Start, and the lobby's dusk landscape behind
+// everything. The Willow widget asks before a reset, and says a file is not a model, in the
+// game's own dialog (ui/CardActionSheet.ts) rather than with confirm() and alert().
 //
 // Before all of that, when there is one: the online match this browser has left and not seen the
 // result of (#match-waiting). The page and the desktop app open here after a restart, while that
@@ -15,9 +15,11 @@ import { browserStore, type KeyValueStore } from '../match/online/storage';
 import { LIMITS, SECRET_STORAGE_PREFIX, isMatchId, type MatchId } from '../net/contract';
 import { onlineAvailable } from '../net/firebase';
 import { onlineLimits } from '../net/limits';
+import { pushIdTime } from '../net/pushId';
 import '../styles/match-status.css';
 import { QUESTION_IDS, attachQuestion, questionHtml, type GameQuestion } from '../ui/CardActionSheet';
 import { el } from '../ui/dom';
+import { landscape } from '../ui/landscape';
 import { clockText } from '../ui/match/ConnectionBanner';
 
 const LOGO_URL = `${import.meta.env.BASE_URL}cards/Scape_logo.png`;
@@ -130,7 +132,7 @@ function buildStartMarkup(): string {
         font-family:'Press Start 2P',monospace;
         font-size:14px;
         padding:16px 48px;
-        background:transparent;
+        background:#120830cc;
         color:var(--gold,#ffd700);
         border:2px solid var(--gold,#ffd700);
         cursor:pointer;
@@ -141,14 +143,6 @@ function buildStartMarkup(): string {
 
 // ── A match that is waiting ───────────────────────────────────────────────────
 
-/** The characters of an RTDB push id, in the order of their value. */
-const PUSH_CHARS = '-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz';
-
-/** When a match was paired: its id is a push id, whose first eight characters are the time. */
-function pairedAt(mid: MatchId): number {
-  return [...mid.slice(0, 8)].reduce((ms, char) => ms * 64 + PUSH_CHARS.indexOf(char), 0);
-}
-
 /**
  * The match that this browser has started and not yet seen the result of, or null. Its secret is
  * stored at the start and deleted with the result (match/online/storage.ts), so this is known
@@ -158,7 +152,7 @@ export function waitingMatch(store: Pick<KeyValueStore, 'keys'> | null = browser
   const mids = (store?.keys() ?? [])
     .filter((key) => key.startsWith(SECRET_STORAGE_PREFIX))
     .map((key) => key.slice(SECRET_STORAGE_PREFIX.length))
-    .filter((mid) => isMatchId(mid) && now - pairedAt(mid) < LIMITS.staleMatchMs);
+    .filter((mid) => isMatchId(mid) && now - pushIdTime(mid) < LIMITS.staleMatchMs);
   return mids.sort().at(-1) ?? null;
 }
 
@@ -214,6 +208,8 @@ export class StartScreen {
     const holder = document.createElement('div');
     holder.innerHTML = buildStartMarkup();
     const root = holder.firstElementChild as HTMLElement;
+    root.classList.add('start-screen');
+    root.prepend(landscape(225, 190));
     root.querySelector('#btn-play')!.addEventListener('click', () => this.actions.onStart());
     root.querySelector('#btn-play-online')!.addEventListener('click', () => this.actions.onPlayOnline());
     this.attachWillowWidgetListeners(root);

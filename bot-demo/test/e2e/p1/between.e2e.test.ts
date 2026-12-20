@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { LIMITS, activePath, rankedQueueEntryPath, type MatchNode, type RatingRow } from '../../../src/net/contract.ts';
 import { adminPath } from '../../../src/net/social-contract.ts';
 import { decideOnline } from '../mp/duel.ts';
-import { DB_HOST, lobbyPhase, matchRoute, matchView, openLobby, sleep, until, type Player } from '../mp/harness.ts';
+import { DB_HOST, lobbyPhase, matchRoute, matchView, openLobby, openOwnAccount, sleep, until, type Player } from '../mp/harness.ts';
 import { rebuild } from '../mp/replay.ts';
 import {
   DESKTOP, ENABLED, PASSWORD, PHONE_SIDE, PROJECT, World, account, accountView, comeBack, concede, coverOf, covered, hashOf, inLobby, lobbyNames, lobbyTab,
@@ -427,8 +427,7 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
     while (asking.length < 3) {
       // Tab 2 loads again with the sign-out only if its page has signed in: if it had the place for a moment.
       const twoLoads = asking.at(-1)?.in.other.after === 'left' ? 1 : 0;
-      await lobbyTab(jo, 'play');
-      await pressAs(jo, '#btn-lobby-account');
+      await openOwnAccount(tab1, (selector) => pressAs(jo, selector));
       await until('the account page', () => accountView(tab1), (v) => v === 'ready', 30_000);
       const out = await changePlayer(tab1, two, () => tab1.click('#btn-account-sign-out'),
         async () => (await accountView(tab1)) === 'create' && ![null, jo.uid].includes(await uidOf(tab1)), twoLoads);
@@ -545,7 +544,7 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
       found[name] = await misfits(page, root, [LONG]);
       shots[name] = await shot(page, `between-b7-${name}`);
     };
-    /** The leaderboard, the profile and the lobby (its Players and Chat tabs where it has tabs) of `p`, who played Wil. */
+    /** The leaderboard, the profile and the lobby (who is online and the chat, one after the other where they share a place) of `p`, who played Wil. */
     const looksAround = async (p: Player, tag: string) => {
       await p.page.evaluate(() => { location.hash = '#/leaderboard'; });
       // The board has the other cases' players too: wait for these two.
@@ -556,7 +555,11 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
       await look(`profile-${tag}`, p.page);
       await p.page.evaluate(() => { location.hash = '#/lobby'; });
       await inLobby(p.page);
-      if (!(await visible(p.page, '#lobby-tab-players'))) return look(`lobby-${tag}`, p.page, '#lobby-screen');
+      await pressAs(p, '#btn-lobby-me');
+      await until('the game row in the tab', () => p.page.locator('#lobby-section-profile #pf-games tbody tr').count(), (n) => n === 1, 30_000);
+      await look(`lobby-profile-${tag}`, p.page, '#lobby-screen');
+      await lobbyTab(p, 'play');
+      if (await visible(p.page, '#lobby-section-players') && await visible(p.page, '#lobby-section-chat')) return look(`lobby-${tag}`, p.page, '#lobby-screen');
       for (const tab of ['players', 'chat'] as const) {
         await lobbyTab(p, tab);
         await look(`lobby-${tab}-${tag}`, p.page, '#lobby-screen');
@@ -588,10 +591,12 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
     shots.chat = await shot(wil.page, 'between-b7-match-chat');
     await pressAs(wil, '#btn-match-chat');
     await look('board-1280', yann.page);
-    // The opponent's WP label, turn and priority lines carry his name; "You" is Wil's own word.
+    // The opponent's WP, his turn, his priority and the clock on it carry his name; "you" is Wil's own word.
     const labels = await boardLabels(wil.page);
-    expect(labels.wp).toEqual(['Yann']);
-    for (const line of [...labels.turn, ...labels.priority]) expect(line, 'a turn or priority line').not.toMatch(/\bYou\b/);
+    expect(labels.wp).toBe('Yann');
+    expect(labels.label).toBe(labels.turn === 'you' ? 'Your turn' : "Yann's turn");
+    expect(labels.clock).toMatch(labels.priority === 'you' ? /^⏱ \d+s · you$/ : /^⏱ \d+s · Yann$/);
+    if (labels.priority === 'them') expect(labels.now, 'what goes on').toMatch(/^Yann\b/);
     shots.opponent = await shot(wil.page, 'between-b7-opponent-named');
     // Wil's Volcano asks whom to hit: the opponent's button says his name.
     if (first !== wil) await playBoth([person(wil), person(yann)], { enough: async () => (await matchView(wil.page)).turn === wil.uid && (await matchView(wil.page)).phase === 'play1', limitMs: 120_000 });
@@ -865,8 +870,9 @@ function watchAway(page: Page): { seen: string[]; stop(): void } {
   return { seen, stop: () => { on = false; } };
 }
 
-/** The opponent's name where the board shows it: the WP label, the turn and priority lines. */
+/** Where a desktop's board shows a player's name: beside the WP, the turn, what goes on, the clock; and whose turn and priority it is. */
 const boardLabels = (page: Page) => page.evaluate(() => {
-  const text = (sel: string) => [...document.querySelectorAll(sel)].map((n) => (n.textContent ?? '').trim()).filter(Boolean);
-  return { wp: text('.wp-label-opp'), turn: text('.center-turn-label, .turn-bot'), priority: text('.priority-bot, .priority-banner-bot, .priority-field-bot') };
+  const text = (sel: string) => (document.querySelector(sel)?.textContent ?? '').trim();
+  const { turn, priority } = document.querySelector<HTMLElement>('.game-screen')!.dataset;
+  return { wp: text('.wp-label-opp'), label: text('.center-turn-label'), now: text('.center-phase-desc'), clock: text('#priority-timer'), turn, priority };
 });

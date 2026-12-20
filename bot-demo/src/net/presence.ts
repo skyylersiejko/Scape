@@ -1,14 +1,14 @@
-// Global presence (D2 §2.2; contract.ts PresenceValue): presence/{uid} = { on, at, n, st }.
+// Global presence (D2 §2.2; contract.ts PresenceValue): presence/{uid} = { on, at, n, st, i? }.
 //
-// While connected the row is { on: true, at: serverTimestamp(), n: name, st }. An
+// While connected the row is { on: true, at: serverTimestamp(), n: name, st, i: picture }. An
 // onDisconnect handler, armed on the server once per connection before its first online
 // write, merges { on: false, at: serverTimestamp() } when the connection drops, whether
-// cleanly (goOffline, tab closed) or not, keeping n and st. Rows are never deleted. The
-// API below says `name`; the stored field is `n`.
+// cleanly (goOffline, tab closed) or not, keeping the rest. Rows are never deleted. The API
+// below says `name` and `picture`; the stored fields are `n` and `i`.
 //
 // The rules refuse a write that leaves the row online sooner than PRESENCE_GAP_MS after
 // the row's last `at` (review quota Q1): each such write reaches everybody who has the
-// list on screen. So the page writes at most once a gap: status and name changes made
+// list on screen. So the page writes at most once a gap: status, name and picture changes made
 // meanwhile go out together, in one write, once it has passed. The row may be younger than a
 // gap when a connection starts (the page before a reload just left it), so each connection
 // reads its `at` first. A write or an arm that is refused all the same (another tab, device
@@ -27,6 +27,7 @@ import {
   LOBBY_QUERY_MAX,
   PRESENCE_ROOT,
   PRESENCE_STATUSES,
+  isPicture,
   isUid,
   presencePath,
   type PresenceStatus,
@@ -63,6 +64,8 @@ export { PRESENCE_STATUSES, presencePath, type PresenceStatus };
 export interface PresenceOptions {
   readonly uid: string;
   readonly name: string;
+  /** The picture that the player chose (contract.ts PICTURE_RE); none when omitted. */
+  readonly picture?: string | null;
   /** Initial status; 'lobby' when omitted. */
   readonly status?: PresenceStatus;
   /** Called with write and listener errors; console.warn when omitted. */
@@ -73,6 +76,8 @@ export interface PresenceHandle {
   readonly uid: string;
   /** The name in the row. Live: OwnPresence.setName changes it. */
   readonly name: string;
+  /** The picture in the row, null when none was chosen. Live: OwnPresence.setPicture changes it. */
+  readonly picture: string | null;
   /** Mirrors `.info/connected`. */
   isConnected(): boolean;
   getStatus(): PresenceStatus;
@@ -92,7 +97,7 @@ export interface PresenceHandle {
   stop(): Promise<void>;
 }
 
-/** The page's own presence, as startPresence returns it: its name can still change. */
+/** The page's own presence, as startPresence returns it: its name and picture can still change. */
 export interface OwnPresence extends PresenceHandle {
   /**
    * Publishes another name: the username this player has just claimed, or the guest name
@@ -101,9 +106,11 @@ export interface OwnPresence extends PresenceHandle {
    * once that write is acknowledged. Written and resolved like setStatus.
    */
   setName(name: string): Promise<void>;
+  /** Publishes another picture, or none. Written and resolved like setStatus. */
+  setPicture(picture: string | null): Promise<void>;
   /**
    * Another tab of this browser goes on as the same player (tabLock.ts): this page writes no more
-   * online rows. Not for a status or a name, which resolve at once from now on, not after a
+   * online rows. Not for a status, a name or a picture, which resolve at once from now on, not after a
    * reconnect, and not when the row is marked offline. Its onDisconnect handler stays armed, so if
    * the other tab never arrives, the end of this connection still marks the player offline.
    * handOver() and stop() work as before.
@@ -160,6 +167,7 @@ function createPresence(client: FirebaseClient, options: PresenceOptions): OwnPr
   const atRef = db.ref(client.db, `${presencePath(uid)}/at`);
 
   let name = options.name;
+  let picture = options.picture ?? null;
   let status: PresenceStatus = options.status ?? 'lobby';
   let connected = false;
   let stopped = false;
@@ -171,7 +179,7 @@ function createPresence(client: FirebaseClient, options: PresenceOptions): OwnPr
   // run instead of queueing behind the old one.
   let epoch = 0;
   let run: Run | null = null;
-  /** Name or status changed after the run's last write went out: the run writes again. */
+  /** Something changed after the run's last write went out: the run writes again. */
   let rerun = false;
   /** The connection whose onDisconnect is armed (epochs start at 1). */
   let armed = 0;
@@ -245,7 +253,7 @@ function createPresence(client: FirebaseClient, options: PresenceOptions): OwnPr
   const arm = (): Promise<void> => db.onDisconnect(rowRef).update({ on: false, at: db.serverTimestamp() });
   const sendRow = async (): Promise<void> => {
     rerun = false; // this write carries every change made so far
-    await db.set(rowRef, { on: true, at: db.serverTimestamp(), n: name, st: status });
+    await db.set(rowRef, { on: true, at: db.serverTimestamp(), n: name, st: status, ...(picture === null ? {} : { i: picture }) });
     announced = true;
     gapFromNow();
   };
@@ -342,6 +350,7 @@ function createPresence(client: FirebaseClient, options: PresenceOptions): OwnPr
   const handle: OwnPresence = {
     uid,
     get name() { return name; },
+    get picture() { return picture; },
     isConnected: () => connected,
     getStatus: () => status,
     setStatus(next: PresenceStatus): Promise<void> {
@@ -350,6 +359,10 @@ function createPresence(client: FirebaseClient, options: PresenceOptions): OwnPr
     },
     setName(next: string): Promise<void> {
       name = next;
+      return announce();
+    },
+    setPicture(next: string | null): Promise<void> {
+      picture = next;
       return announce();
     },
     onConnectionChange(listener: (connected: boolean) => void): () => void {
@@ -401,6 +414,8 @@ export interface OnlineUser {
   readonly name: string;
   /** null when the row has no recognised status. */
   readonly st: PresenceStatus | null;
+  /** The picture that the player chose, or null. */
+  readonly picture: string | null;
   /** Server time of the row's last online write; null if missing. */
   readonly at: number | null;
 }
@@ -477,6 +492,7 @@ export function parseOnlineRows(rows: ReadonlyArray<readonly [string, unknown]>,
       uid,
       name: cleanName(row.n),
       st: isPresenceStatus(row.st) ? row.st : null,
+      picture: isPicture(row.i) ? row.i : null,
       at: typeof row.at === 'number' && Number.isFinite(row.at) ? row.at : null,
     });
   }

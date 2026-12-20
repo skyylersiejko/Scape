@@ -3,7 +3,7 @@
 // presence, the matchmaker, the match screen and match-resilience's readers: the lobby mount
 // that signs the guest in goes straight to an unfinished match (resumeActiveMatch); later lobby
 // mounts do not, and offer Return to match while watchActiveMatch reports one. The session starts
-// the page's account at once and, once the running match was looked for, the one resolver of an
+// the page's account and its achievements at once and, once the running match was looked for, the one resolver of an
 // open ranked result (CONTRACT.md §6.12), which stops with the page.
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { onlineLimits } from '../../src/net/limits';
@@ -21,6 +21,11 @@ const fakes = vi.hoisted(() => ({
   resolvers: [] as Array<{ client: unknown; options: Record<string, unknown> }>,
 }));
 
+// The settings, which the lobby's banner takes its news from: none.
+vi.mock('../../src/net/config', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/net/config')>()),
+  configOf: () => ({ value: { news: [] }, settled: true, subscribe: () => () => {} }),
+}));
 vi.mock('../../src/net/firebase', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/net/firebase')>()),
   onlineAvailable: () => true,
@@ -36,8 +41,9 @@ vi.mock('../../src/net/budget', async (importOriginal) => {
     createOnlinePage: () => ({ hold: () => retainOnline(), admitted: async () => {}, opened: async () => {} }),
   };
 });
-// The page's account and the resolver of an open ranked result, which the session starts: stand-ins
-// that say when. Their own tests: test/net/account*, test/match/ranked/pending*.
+// The page's account, its achievements, its Saturday Cup and the resolver of an open ranked result, which
+// the session starts: stand-ins that say when. Their own tests: test/net/account*, test/net/achievementRows*,
+// test/net/cup*, test/match/ranked/pending*.
 vi.mock('../../src/net/account', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/net/account')>()),
   accountOf: (ctx: { uid: string }) => {
@@ -45,6 +51,23 @@ vi.mock('../../src/net/account', async (importOriginal) => ({
     return { state: { step: 'loading' }, subscribe: () => () => {} };
   },
 }));
+vi.mock('../../src/net/achievementRows', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/net/achievementRows')>()),
+  accountAchievementsOf: (ctx: { uid: string }) => {
+    fakes.steps.push(`achievements ${ctx.uid}`);
+    return { counts: { rating: null, nights: 0 }, subscribe: () => () => {} };
+  },
+}));
+vi.mock('../../src/net/cup', async (importOriginal) => {
+  const { noCup } = await import('../screens/lobby-fakes');
+  return {
+    ...(await importOriginal<typeof import('../../src/net/cup')>()),
+    cupOf: (ctx: { uid: string }) => {
+      fakes.steps.push(`cup ${ctx.uid}`);
+      return noCup();
+    },
+  };
+});
 vi.mock('../../src/match/online/ranked', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/match/online/ranked')>()),
   resolvePending: (client: unknown, options: Record<string, unknown>) => {
@@ -124,8 +147,8 @@ describe('rejoin (main.ts)', () => {
     expect($('#lobby-screen')).toBeNull();
   });
 
-  it('the session starts the account, and the resolver of an open ranked result after the look for the running match', () => {
-    expect(fakes.steps).toEqual(['account me1', 'look for the running match', 'resolver']);
+  it('the session starts the account, its achievements and its cup, and the resolver of an open ranked result after the look for the running match', () => {
+    expect(fakes.steps).toEqual(['account me1', 'achievements me1', 'cup me1', 'look for the running match', 'resolver', 'account me1']); // the last for the match: the card back
     expect(fakes.resolvers).toHaveLength(1);
     const [{ client, options }] = fakes.resolvers;
     expect(client).toEqual({});

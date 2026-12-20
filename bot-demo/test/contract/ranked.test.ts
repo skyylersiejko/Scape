@@ -145,10 +145,10 @@ describe('accounts', () => {
       'usernames/wlllow_9': 'alice',
       'profiles/alice': { n: 'WiIlow_9', k: 'wlllow_9', at: TS },
     });
-    expect(sendable(claimUsernameUpdate('alice', 'Alice_1', TS, '#5fe3a1'))['profiles/alice']).toEqual({ n: 'Alice_1', k: 'allce_l', at: TS, c: '#5fe3a1' });
+    expect(sendable(claimUsernameUpdate('alice', 'Alice_1', TS, 'b2'))['profiles/alice']).toEqual({ n: 'Alice_1', k: 'allce_l', at: TS, i: 'b2' });
     for (const name of ['ab', 'Guest_1', 'a b', 'a'.repeat(17)]) expect(() => claimUsernameUpdate('alice', name, TS), name).toThrow(/bad username/);
     expect(() => claimUsernameUpdate('a/b', 'Alice_1', TS)).toThrow(/bad uid/);
-    for (const color of ['red', '#5FE3A1', '#fff']) expect(() => claimUsernameUpdate('alice', 'Alice_1', TS, color), color).toThrow(/profile colour/);
+    for (const picture of ['', 'b', 'B2', 'b7', 'g0', 'b22']) expect(() => claimUsernameUpdate('alice', 'Alice_1', TS, picture), picture).toThrow(/bad picture/);
   });
 
   it('claims an inbox, but never one behind a + address, and never prints the address', () => {

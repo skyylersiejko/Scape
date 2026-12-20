@@ -4,9 +4,11 @@
 // hits that are no holes, is at the top of that file: whoever changes a rule that
 // it names changes the list too.
 import { emRules, profilesRules, usernamesRules } from './accounts.mjs';
+import { achievementRules } from './achievements.mjs';
 import { chatRules, dmRules, mchatRules } from './chat.mjs';
 import { checkRules } from './checks.mjs';
 import { adminsRules, configRules, modsRules } from './config.mjs';
+import { cupRules } from './cup.mjs';
 import { disputesRules } from './disputes.mjs';
 import { NOOP_DELETE, and, or } from './expr.mjs';
 import { activeRules, presenceRules, queueRules } from './lobby.mjs';
@@ -14,6 +16,7 @@ import { matchesRules } from './matches.mjs';
 import { modRules } from './mod.mjs';
 import { PRODUCTION_LIMITS, PRODUCTION_RINGS, TOP_LEVEL_NAMES, rulesParams } from './params.mjs';
 import { historyRules, lbRules, rankedQueueRules, ratingsRules, rkRules, walletRules } from './ranked.mjs';
+import { shopRules } from './skins.mjs';
 import { blocksRules, freqRules, friendsRules, prefsRules, rateRules } from './social.mjs';
 
 /** Firebase's documented cap on a serialized rules file (UTF-8). */
@@ -38,6 +41,9 @@ const MODULES = {
   lb: lbRules,
   wallet: walletRules,
   rk: rkRules,
+  ach: achievementRules,
+  shop: shopRules,
+  cup: cupRules,
   rate: rateRules,
   chat: chatRules,
   mchat: mchatRules,

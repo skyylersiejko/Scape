@@ -7,8 +7,8 @@ import { deleteUsers, newAddress, resetByMail, verifyByMail } from '../../net/ac
 import { launchChrome } from '../lib/browser.ts';
 import { assertNoUnexpectedConsole, type AllowRule } from '../lib/console.ts';
 import {
-  AUTH_USER_KEY, Namespace, hash, lobbyPhase, openLobby, press, projectFromEnv, reopen, sleep, suiteEnabled, text, until, withPlayers,
-  type Player,
+  AUTH_USER_KEY, Namespace, hash, lobbyPhase, openLobby, openOwnAccount, press, projectFromEnv, reopen, sleep, suiteEnabled, text, until,
+  withPlayers, type Player,
 } from '../mp/harness.ts';
 
 /**
@@ -86,8 +86,9 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`accounts in the browser (
     await until('the lobby', () => read(page, '#lobby-connection'), (now) => now === 'Connected', 30_000);
     await until(`You are ${name}`, () => read(page, '#lobby-you'), (now) => now === `You are ${name}`);
   };
+  /** From the lobby: with the box on Play, which a complete account doesn't have; that one goes over its profile. */
   const toAccount = async (page: Page, wanted: string) => {
-    await press(page, '#btn-lobby-account');
+    await (wanted === 'ready' ? openOwnAccount(page) : press(page, '#btn-lobby-account'));
     await account(page, wanted);
   };
   const backToLobby = async (page: Page, name: string) => {
@@ -208,7 +209,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`accounts in the browser (
       expect(await ns.rest(`profiles/${ann.uid}/n`)).toBe('Fox');
 
       await backToLobby(page, 'Fox');
-      expect(await read(page, '#lobby-account-text')).toBe("You're signed in as Fox.");
+      expect(await page.locator('#lobby-account').isHidden(), 'a complete account needs no box').toBe(true);
       await mark(page);
       await page.reload();
       await inLobby(page, 'Fox');

@@ -1,17 +1,15 @@
 // @vitest-environment happy-dom
-// SP in the lobby (ui/SpPill.ts), with the real account.ts and config.ts on the fake database of
-// chat-fakes.ts: accounts only, "340 SP", the first-win bonus and when it comes back, one listener
-// on one row, the way to the own profile.
+// SP in the lobby (ui/SpPill.ts), with the real account.ts, shop.ts and config.ts on the fake database
+// of chat-fakes.ts: accounts only, "340 SP" in the bar, and on the Play tab the first-win bonus and
+// when it comes back, both from the page's one listener on the wallet.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { accountOf } from '../../src/net/account';
 import { DAY_MS, utcDay } from '../../src/net/contract';
 import { timeText } from '../../src/net/rate';
-import type { MatchmakingState } from '../../src/net/matchmaking';
 import type { MountedItem } from '../../src/screens/match/chrome';
 import * as panelItems from '../../src/screens/lobby/panel-items';
 import { accountPanel } from '../../src/screens/lobby/AccountPanel';
-import { rankedPanel } from '../../src/screens/lobby/RankedPanel';
-import { SP_TEXT, bonusOf, bonusText, spPanel } from '../../src/ui/SpPill';
+import { bonusOf, bonusText, firstWinTile, spPill } from '../../src/ui/SpPill';
 import { productionConfig } from '../../tools/config/lib/config.mjs';
 import { FakeServer, guest, poster, settle, type FakePage } from '../net/chat-fakes';
 import { FakeMatchmaker } from '../screens/lobby-fakes';
@@ -24,23 +22,25 @@ let server: FakeServer;
 let mounted: Array<() => void> = [];
 const zone = process.env.TZ;
 
-/** The panel of `page`'s player, mounted and on the page, as the lobby does it. */
-async function pill(page: FakePage, mm = new FakeMatchmaker()): Promise<{ item: MountedItem; root: HTMLElement; mm: FakeMatchmaker }> {
-  const item = spPanel.mount({ ...page.ctx, mm, online: null, visible: true });
-  document.body.replaceChildren(item.el!);
-  item.update?.();
+/** Both parts of `page`'s player, mounted and on the page, as the lobby does it. */
+async function pill(page: FakePage): Promise<{ root: HTMLElement; update(): void; dispose(): void }> {
+  const items: MountedItem[] = [spPill, firstWinTile].map((panel) => panel.mount({ ...page.ctx, mm: new FakeMatchmaker(), online: null, readsOnline: false, visible: true, openTab: () => {} }));
+  document.body.replaceChildren(...items.map((item) => item.el!));
+  const update = () => { for (const item of items) item.update?.(); };
+  const dispose = () => { for (const item of items) item.dispose(); };
+  update();
   mounted.push(() => {
-    item.dispose();
+    dispose();
     accountOf(page.ctx).stop();
   });
   await settle();
-  return { item, root: item.el!, mm };
+  return { root: document.body, update, dispose };
 }
 const shown = (root: HTMLElement, selector: string): string | null => {
   const node = root.querySelector<HTMLElement>(selector);
   return node && !node.hidden && !node.closest('[hidden]') ? node.textContent : null;
 };
-/** What the panel says: the pill and the bonus line, null for what is hidden. */
+/** What they say: the pill and the bonus, null for what is hidden. */
 const says = (root: HTMLElement) => [shown(root, '#lobby-sp-pill'), shown(root, '#lobby-sp-bonus')];
 const listens = (page: FakePage) => page.log.filter((entry) => / wallet\//.test(entry));
 
@@ -62,37 +62,71 @@ afterEach(() => {
 });
 
 describe('who sees it', () => {
+  it('an account whose wallet another part of the page follows already: the answer comes at once, and one listener is enough', async () => {
+    const page = poster(server, 'me1', 'Fox');
+    server.put({ 'wallet/me1': { sp: 340, fw: TODAY - 1, m: MID } });
+    const { onValue, ref } = page.client.sdk.database;
+    onValue(ref(page.client.db, 'wallet/me1'), () => {});
+    await settle();
+    const { root } = await pill(page);
+    expect(says(root)).toEqual(['340 SP', 'First win today: +30 SP']);
+    expect(listens(page)).toHaveLength(2);
+  });
+
   it('a guest: nothing, and nothing is read', async () => {
     const page = guest(server, 'me1');
     const { root } = await pill(page);
-    expect(root.hidden).toBe(true);
+    expect(says(root)).toEqual([null, null]);
     expect(listens(page)).toEqual([]);
   });
 
-  it('an account: its SP, from one listener on its own wallet', async () => {
+  it('an account: its SP, from its own wallet, and nothing is read again', async () => {
     const page = poster(server, 'me1', 'Fox');
     server.put({ 'wallet/me1': { sp: 340, fw: TODAY - 1, m: MID } });
-    const { root, item } = await pill(page);
-    expect(root.hidden).toBe(false);
-    expect(says(root)).toEqual(['340 SP', 'First win today: +30']);
-    expect(shown(root, '#lobby-sp-heading')).toBe('SP');
+    const { root, update, dispose } = await pill(page);
+    expect(says(root)).toEqual(['340 SP', 'First win today: +30 SP']);
     expect(listens(page)).toEqual(['listen wallet/me1']);
-    item.update?.(); // the lobby calls it on every change of the matchmaker, the connection, the list
-    item.update?.();
+    update(); // the lobby calls it on every change of the matchmaker, the connection, the list
+    update();
     expect(listens(page)).toEqual(['listen wallet/me1']);
-    expect(page.log.filter((entry) => entry.startsWith('get wallet'))).toEqual([]); // and no single read either
-    item.dispose();
-    expect(listens(page)).toEqual(['listen wallet/me1', 'off wallet/me1']);
+    dispose(); // the page goes on following its wallet, but what is gone is not drawn any more
+    server.put({ 'wallet/me1': { sp: 380, fw: TODAY, m: MID } });
+    await settle();
+    expect(says(root)).toEqual(['340 SP', 'First win today: +30 SP']);
+  });
+
+  it('what was spent is not there any more; until it is known how much, no number is shown', async () => {
+    const page = poster(server, 'me1', 'Fox');
+    server.put({ 'wallet/me1': { sp: 340, fw: TODAY, m: MID }, 'shop/me1': { bone: 200 } });
+    const shown: Array<string | null> = [];
+    const watch = new MutationObserver(() => shown.push(document.querySelector('#lobby-sp-pill')!.textContent));
+    watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+    const { root } = await pill(page);
+    expect(says(root)[0]).toBe('140 SP');
+    server.put({ 'shop/me1/ink': 100 });
+    await settle();
+    expect(says(root)[0]).toBe('40 SP');
+    watch.disconnect();
+    expect(shown).not.toContain('340 SP');
+  });
+
+  it('a guest who makes an account', async () => {
+    const page = guest(server, 'me1');
+    const { root } = await pill(page);
+    const { auth } = page.client.sdk;
+    await auth.linkWithCredential(page.client.auth.currentUser!, auth.EmailAuthProvider.credential('me1@test.invalid', 'a good one'));
+    await settle();
+    expect(says(root)).toEqual(['0 SP', 'First win today: +30 SP']);
   });
 
   it('an account without a wallet yet has 0 SP and the bonus ahead', async () => {
     const { root } = await pill(poster(server, 'me1', 'Fox'));
-    expect(says(root)).toEqual(['0 SP', 'First win today: +30']);
+    expect(says(root)).toEqual(['0 SP', 'First win today: +30 SP']);
   });
 
-  it('it is in the lobby\'s list, in the play tab between ranked and the account', () => {
-    expect(Object.values(panelItems)).toContain(spPanel);
-    expect([spPanel.tab, rankedPanel.order < spPanel.order, spPanel.order < accountPanel.order]).toEqual(['play', true, true]);
+  it('both are in the lobby\'s list: the pill in the bar, the bonus on the Play tab before the account', () => {
+    expect(Object.values(panelItems)).toEqual(expect.arrayContaining([spPill, firstWinTile]));
+    expect([spPill.place, firstWinTile.place, firstWinTile.order < accountPanel.order]).toEqual(['bar', 'play', true]);
   });
 });
 
@@ -108,7 +142,7 @@ describe('the bonus', () => {
 
     const reads = page.log.length;
     await vi.advanceTimersByTimeAsync(back - page.ctx.serverNow() + 1_000);
-    expect(says(root)).toEqual(['380 SP', 'First win today: +30']);
+    expect(says(root)).toEqual(['380 SP', 'First win today: +30 SP']);
     expect(page.log).toHaveLength(reads); // the clock did it, not a read
   });
 
@@ -150,56 +184,23 @@ describe('the bonus', () => {
     server.put({ 'wallet/me1': { sp: 340, fw: TODAY, m: MID } });
     const { root } = await pill(page);
     expect(says(root)).toEqual(['340 SP', null]);
+    server.put({ 'config/sp': { game: 10, firstWin: 30 } });
+    await settle();
+    expect(says(root)[1]).toMatch(/^Bonus collected, back at /);
   });
 
-  it('a wallet that can\'t be read says so, and shows no number', async () => {
+  it('a wallet that can\'t be read shows no number, rather than one that may be wrong', async () => {
     const page = poster(server, 'me1', 'Fox');
     server.mayRead = (path) => !path.startsWith('wallet/');
     const { root } = await pill(page);
-    expect(says(root)).toEqual([null, SP_TEXT.unreadable]);
-    expect(console.warn).toHaveBeenCalledWith('[scape] SP: your wallet could not be read:', expect.anything());
+    expect(says(root)).toEqual(['… SP', null]);
+    expect(console.warn).toHaveBeenCalledWith('[scape] SP: wallet/me1 could not be read:', expect.anything());
   });
 
   it('a row that is not a wallet counts as none', async () => {
     const page = poster(server, 'me1', 'Fox');
     server.put({ 'wallet/me1': { sp: -5, fw: 'today' } });
     const { root } = await pill(page);
-    expect(says(root)).toEqual(['0 SP', 'First win today: +30']);
-  });
-});
-
-describe('the way to the profile', () => {
-  it('a plain click opens the own profile; with a modifier key or another button the browser does', async () => {
-    const page = poster(server, 'me1', 'Fox');
-    const { root } = await pill(page);
-    const link = root.querySelector<HTMLAnchorElement>('#lobby-profile-link')!;
-    expect([link.textContent, link.getAttribute('href')]).toEqual(['Your profile', '#/profile']);
-    const plain = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
-    link.dispatchEvent(plain);
-    expect(page.navigate).toHaveBeenCalledExactlyOnceWith({ name: 'profile' });
-    expect(plain.defaultPrevented).toBe(true);
-    page.navigate.mockClear();
-    for (const extra of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) {
-      const click = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ...extra });
-      link.dispatchEvent(click);
-      expect([extra, click.defaultPrevented]).toEqual([extra, false]);
-    }
-    expect(page.navigate).not.toHaveBeenCalled();
-  });
-
-  it('during a search it says that going there ends it', async () => {
-    const page = poster(server, 'me1', 'Fox');
-    const { root, item, mm } = await pill(page);
-    expect(shown(root, '#lobby-sp-note')).toBeNull();
-    for (const [state, note] of [
-      [{ phase: 'joining' }, SP_TEXT.search],
-      [{ phase: 'searching', since: NOON, willow: false }, SP_TEXT.search],
-      [{ phase: 'paired', mid: MID, opponent: { uid: 'bob1', name: 'Bob' } }, null],
-      [{ phase: 'idle' }, null],
-    ] as Array<[MatchmakingState, string | null]>) {
-      mm.set(state);
-      item.update?.(); // the lobby does this on every change of the matchmaker
-      expect([state.phase, shown(root, '#lobby-sp-note')]).toEqual([state.phase, note]);
-    }
+    expect(says(root)).toEqual(['0 SP', 'First win today: +30 SP']);
   });
 });

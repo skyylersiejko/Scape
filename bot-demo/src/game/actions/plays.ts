@@ -68,10 +68,18 @@ export function isDamageTarget(state: GameState, actor: Uid, target: unknown): b
   return isOpponentBeing(state, actor, target);
 }
 
+/** Why a Cancel can't be cast: there is nothing on the stack for it to take. */
+export const CANCEL_NEEDS_A_CARD = 'there is no card on the stack to cancel';
+
 // Online rule for a card cast from the hand or the yard: Ignite and Spike take a
-// damage target, every other card takes none.
+// damage target, Cancel a card on the stack, every other card takes none.
 export function spellTargetError(state: GameState, actor: Uid, defId: string, target: unknown): string | null {
   const spellType = CARD_DEFS[defId]?.spellType;
+  if (spellType === 'cancel') {
+    if (state.stack.length === 0) return CANCEL_NEEDS_A_CARD;
+    if (target === undefined) return 'choose a card on the stack';
+    return state.stack.some(e => e.id === target) ? null : 'that card is not on the stack';
+  }
   if (spellType !== 'ignite' && spellType !== 'spike') {
     return target === undefined ? null : 'this card takes no target';
   }
@@ -109,6 +117,7 @@ const playCardHandler: ActionHandler<'playCard'> = (state, actor, action, ctx) =
   } else if (isWasp && strict) {
     return illegal('Wasp needs its alternate cost: discard a card or exhaust a third landscape');
   }
+  if (card.defId === 'cancel' && state.stack.length === 0) return illegal(CANCEL_NEEDS_A_CARD);
   if (ctx.online) {
     const err = spellTargetError(state, actor, card.defId, target);
     if (err) return illegal(err);
