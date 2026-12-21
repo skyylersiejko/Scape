@@ -12,9 +12,9 @@
   padding: 18px;
   font-size: 14px;
   line-height: 1.45;
-  background: var(--bg2);
-  border: 2px solid var(--purple-light);
-  box-shadow: 8px 8px 0 var(--purple-dark), var(--glow-purple);
+  background: var(--panel);
+  border: 2px solid #000;
+  box-shadow: inset 0 0 0 2px var(--bevel), 6px 6px 0 #000;
   outline: none;
   /* The browser's own parts, boxes and lists, in dark. */
   color-scheme: dark;
@@ -46,7 +46,7 @@
 .dialog-box input { flex: none; width: 18px; height: 18px; accent-color: var(--green); cursor: inherit; }
 .dialog-box:has(input:disabled) { color: var(--text-dim); opacity: .6; cursor: not-allowed; }
 .dialog-hint:empty { display: none; }
-.dialog-hint.is-wrong { color: #ff7d95; }
+.dialog-hint.is-wrong { color: #e9a294; }
 
 .dialog-foot { display: flex; gap: 10px; }
 .dialog-foot button { flex: 1 1 0; min-width: 0; }
@@ -70,9 +70,10 @@
 .dialog.dialog-yard { width: min(560px, calc(100vw - 24px)); }
 .graveyard-grid { display: flex; flex-wrap: wrap; gap: 6px; }
 /* A final blow, a phase stop, a pause. */
-.dialog.glows-red { border-color: var(--red); box-shadow: 0 0 40px rgba(255, 45, 85, .35), 8px 8px 0 #1a0008; }
-.dialog.glows-gold { border-color: var(--gold); box-shadow: 0 0 40px rgba(255, 215, 0, .3); }
-.dialog.glows-cyan { border-color: var(--cyan); box-shadow: 0 0 40px rgba(0, 255, 255, .2); }
+/* A window that asks for an answer now (the final blow, the phase stop) has the neon edge; the pause is quiet. */
+.dialog.glows-red { box-shadow: inset 0 0 0 2px var(--salmon-d), 0 0 0 2px var(--neon-red), 0 0 24px rgba(255, 107, 125, .35), 6px 6px 0 #000; }
+.dialog.glows-gold { box-shadow: inset 0 0 0 2px var(--gold-d), 0 0 0 2px var(--neon-gold), 0 0 24px rgba(255, 224, 102, .3), 6px 6px 0 #000; }
+.dialog.glows-cyan { box-shadow: inset 0 0 0 2px var(--sky-d), 6px 6px 0 #000; }
 
 /* ── The Rituals window ─────────────────────────────────────────────────────────────────────── */
 

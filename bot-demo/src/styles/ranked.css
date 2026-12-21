@@ -4,11 +4,11 @@
 .ranked-card { min-width: 0; }
 .ranked-card-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
 .ranked-rating { font: 400 26px/1.3 'Press Start 2P', monospace; color: var(--gold); text-shadow: var(--pixel-shadow); font-variant-numeric: tabular-nums; }
-.ranked-title { font-size: 15px; color: #cdb3ff; }
+.ranked-title { font-size: 15px; color: #d6cdee; }
 .lobby-card .ranked-line { font-size: 13px; line-height: 1.4; }
-.lobby-card .ranked-placement { color: #5ff2ff; }
+.lobby-card .ranked-placement { color: #6ff3ff; }
 .lobby-card .ranked-note.is-stakes { font-size: 15px; color: var(--gold); }
-.lobby-card .ranked-error { padding: 8px 10px; font-size: 13px; color: #ff8099; background: #1a0008; border: 1px solid var(--red); }
+.lobby-card .ranked-error { padding: 8px 10px; font-size: 13px; color: #e9a294; background: #2a1512; border: 1px solid var(--red); }
 
 /* Where the cards stand one under another, the rating doesn't fit beside the words: it has a line of its own. */
 @container (max-width: 560px) {

@@ -111,7 +111,7 @@
   position: fixed;
   inset: 0;
   z-index: -1;
-  background: rgba(10, 0, 21, 0.7);
+  background: rgba(18, 12, 30, 0.7);
 }
 
 /* Over everything, the match-found banner included (net/budget.ts). */
@@ -123,7 +123,7 @@
   align-items: center;
   justify-content: center;
   padding: 16px;
-  background: rgba(10, 0, 21, 0.92);
+  background: rgba(18, 12, 30, 0.92);
 }
 .online-cover-box {
   display: flex;

@@ -15,7 +15,7 @@
   padding:
     calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right))
     calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
-  background: #0a0015cc;
+  background: #120c1ecc;
 }
 .mod-dialog {
   display: flex;
@@ -30,8 +30,8 @@
   line-height: 1.5;
   color: var(--text);
   background: var(--bg2);
-  border: 2px solid var(--purple-light);
-  box-shadow: 6px 6px 0 var(--purple-dark), var(--glow-purple);
+  border: 2px solid #000;
+  box-shadow: inset 0 0 0 2px var(--bevel), 6px 6px 0 #000;
 }
 .mod-dialog-title { font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; color: var(--text); }
 .mod-dialog-body, .mod-form { display: flex; flex-direction: column; gap: 12px; }

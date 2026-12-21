@@ -5,7 +5,7 @@
 .sp-pill {
   padding: 6px 12px;
   border: 2px solid var(--gold);
-  background: #ffd70014;
+  background: #ffe06614;
   color: var(--gold);
   font-family: 'Press Start 2P', monospace;
   font-size: 12px;
@@ -25,7 +25,7 @@
 
 .pf-card { display: flex; flex-direction: column; gap: 16px; }
 .pf-card [hidden] { display: none; }
-.pf-box { min-width: 0; padding: 10px 12px; background: var(--box); border: 2px solid var(--line); }
+.pf-box { min-width: 0; padding: 10px 12px; background: var(--box); border: 2px solid #000; box-shadow: inset 0 0 0 2px var(--bevel); }
 .pf-dim { font-size: 13px; line-height: 1.4; color: var(--text-dim); }
 
 .pf-head { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 18px; }
@@ -49,10 +49,10 @@ button.pf-small { min-height: 36px; padding: 4px 10px; font-size: 12px; }
 .picker-row { display: grid; grid-template-columns: repeat(6, auto); justify-content: start; gap: 6px; }
 .picker-row.is-frames { grid-template-columns: repeat(7, auto); }
 .picker button { width: 56px; height: 56px; padding: 0; background: none; border: 4px solid var(--line); box-shadow: none; }
-.picker button:hover { transform: none; border-color: var(--purple-light); }
+.picker button:hover { transform: none; border-color: var(--neon-gold); }
 .picker button[aria-pressed='true'] { border-color: #fff; }
 .picker .is-frames button { width: 44px; height: 44px; }
-.picker-note { font-size: 14px; line-height: 1.4; color: #ff8099; }
+.picker-note { font-size: 14px; line-height: 1.4; color: #e9a294; }
 .picker-note:empty { display: none; }
 
 /* What there is to say instead: loading, no connection, nobody, a guest. */
@@ -78,7 +78,7 @@ button.pf-small { min-height: 36px; padding: 4px 10px; font-size: 12px; }
 
 .pf-games { width: 100%; border-collapse: collapse; font-size: 14px; }
 .pf-games th { padding: 6px 8px; border-bottom: 2px solid var(--line); color: var(--text-dim); font-size: 13px; font-weight: normal; text-align: left; }
-.pf-games td { padding: 0 8px; border-bottom: 1px solid #22103f; vertical-align: middle; }
+.pf-games td { padding: 0 8px; border-bottom: 1px solid #2a2142; vertical-align: middle; }
 .pf-games .pf-num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .pf-result { width: 3.5em; }
 .pf-game.is-won .pf-result { color: var(--green); }

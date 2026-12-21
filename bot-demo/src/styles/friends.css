@@ -12,7 +12,7 @@
 .friends-list, .friends-requests-list { display: flex; flex-direction: column; gap: 2px; list-style: none; }
 .friends-row, .friends-request, .friends-blocked { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .friends-request, .friends-blocked { padding: 6px; }
-.friends-row.is-open { background: #2d1b6966; }
+.friends-row.is-open { background: #2a214266; }
 
 /* The whole row opens the thread: one button, big enough for a finger. */
 .friends-open {
@@ -20,12 +20,13 @@
   text-align: left; text-transform: none; letter-spacing: 0; color: var(--text);
   background: none; border: 1px solid transparent; box-shadow: none;
 }
-.friends-open:hover { transform: none; color: var(--text); background: #2d1b6966; box-shadow: none; }
+.friends-open:hover { transform: none; color: var(--text); background: #2a214266; box-shadow: none; }
 .friends-open:focus-visible { outline-offset: -2px; }
 
 /* What somebody is doing (net/friends.ts Activity). */
 .activity-dot { flex: none; width: 8px; height: 8px; border: 1px solid var(--dot, var(--text-dim)); background: var(--dot, none); } /* only the outline: offline, or not known */
-.activity-dot.is-online { --dot: var(--green); }
+/* Online is live: neon. */
+.activity-dot.is-online { --dot: var(--neon-green); }
 .activity-dot.is-searching { --dot: var(--gold); }
 .activity-dot.is-match { --dot: var(--red); }
 .activity-dot.is-willow { --dot: var(--cyan); }
@@ -33,7 +34,7 @@
 .friends-who { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
 .friends-name { min-width: 0; overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .friends-activity, .friends-when { font-size: 12px; color: var(--text-dim); }
-.friends-unread { flex: none; min-width: 20px; padding: 0 5px; font-size: 12px; line-height: 18px; text-align: center; color: var(--bg); background: var(--gold); }
+.friends-unread { flex: none; min-width: 20px; padding: 0 5px; font-size: 12px; line-height: 18px; text-align: center; color: var(--ink); background: var(--neon-pink); }
 
 .friends-buttons { display: flex; flex: none; gap: 6px; }
 .friends-buttons button, .friends-foot button, .friends-add button, .friends-state button {
@@ -58,7 +59,7 @@
 .friends-add .friends-add-box { flex: 1; min-width: 0; min-height: 40px; font-size: 16px; } /* 16px: an iPhone doesn't zoom */
 .friends-add button { min-height: 40px; }
 .friends-add-note { font-size: 12px; line-height: 1.5; color: var(--green); overflow-wrap: anywhere; }
-.friends-add-note.is-bad { color: #ff8099; }
+.friends-add-note.is-bad { color: #e9a294; }
 
 .friends-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px; }
 
@@ -132,16 +133,16 @@
 
 /* ── The question, and the notice ──────────────────────────────────────────── */
 
-.friends-dialog-layer { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px; background: #0a0015cc; }
+.friends-dialog-layer { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px; background: #120c1ecc; }
 .friends-dialog {
   display: flex; flex-direction: column; gap: 14px; width: min(420px, 100%); padding: 20px;
-  background: var(--bg2); border: 2px solid var(--purple-light); box-shadow: 6px 6px 0 var(--purple-dark), var(--glow-purple);
+  background: var(--bg2); border: 2px solid #000; box-shadow: inset 0 0 0 2px var(--bevel), 6px 6px 0 #000;
 }
 .friends-dialog-title { font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; color: var(--text); }
 .friends-dialog-text { font-size: 13px; line-height: 1.5; color: var(--text-dim); }
 .friends-dialog-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
 .friends-dialog-buttons button { min-height: 44px; font-size: 12px; }
-.friends-dialog .friends-dialog-yes { border-color: var(--red); background: #3d0010; color: var(--red); box-shadow: 3px 3px 0 #1a0008; }
+.friends-dialog .friends-dialog-yes { border-color: var(--red); background: #3f1f1a; color: var(--red); box-shadow: 3px 3px 0 #2a1512; }
 
 .friends-notice {
   position: fixed; z-index: 10500; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%);

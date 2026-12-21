@@ -5,7 +5,7 @@
 /* What it says instead of the tabs. */
 .page-card.admin-word { gap: 12px; width: min(400px, 100%); margin: auto; padding: 32px; text-align: center; }
 .admin-tab { flex: none; padding: 10px; font-size: 11px; color: var(--text-dim); background: none; border: none; box-shadow: none; }
-.admin-tab.active { color: var(--green); border-bottom: 2px solid var(--green); text-shadow: var(--glow-green); transform: none; }
+.admin-tab.active { color: var(--cream); border-bottom: 2px solid var(--sage); transform: none; }
 .admin-pane { flex: 1; min-height: 0; padding: 12px 16px; overflow: auto; }
 
 .mod-tab [hidden] { display: none !important; }
@@ -50,7 +50,7 @@
 .mod-switch-now strong { font-weight: normal; color: var(--text); }
 .mod-switch-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .mod-switch-buttons button[aria-pressed='true'] { border-color: var(--green); color: var(--green); background: var(--green-dark); cursor: default; }
-.mod-switch-note { max-width: 70ch; padding: 8px 10px; font-size: 13px; color: var(--text); background: #3d2a0066; border-left: 3px solid var(--gold); }
+.mod-switch-note { max-width: 70ch; padding: 8px 10px; font-size: 13px; color: var(--text); background: #3d341566; border-left: 3px solid var(--gold); }
 
 /* The news: one form for each of the five places. */
 .mod-news { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 12px; }

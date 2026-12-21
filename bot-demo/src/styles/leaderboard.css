@@ -45,7 +45,7 @@
   white-space: nowrap;
 }
 .lb-name:hover, .lb-name:focus-visible { color: var(--green); text-decoration: underline; }
-.lb-row.is-me td { background: #00ff4114; }
+.lb-row.is-me td { background: #6dff8a14; }
 .lb-row.is-me .lb-name { color: var(--green); }
 .lb-you { flex: none; padding: 1px 6px; background: var(--green); color: var(--bg); font-size: 11px; text-transform: uppercase; letter-spacing: 1px; }
 

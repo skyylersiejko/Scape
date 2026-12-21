@@ -9,16 +9,16 @@
 .cup button { width: 100%; min-height: 44px; margin-top: 12px; }
 
 .cup-rules { display: grid; gap: 10px; margin-top: 16px; list-style: none; }
-.cup-rules li { display: flex; align-items: center; gap: 12px; padding: 10px 12px; background: var(--box); border: 2px solid var(--line); }
+.cup-rules li { display: flex; align-items: center; gap: 12px; padding: 10px 12px; background: var(--box); border: 2px solid #000; box-shadow: inset 0 0 0 2px var(--bevel); }
 .cup-rules p { line-height: 1.4; color: var(--text); }
 
 .cup table { width: 100%; margin-top: 6px; border-collapse: collapse; font-size: 14px; }
 .cup th { padding: 6px 8px; font-size: 13px; font-weight: 400; text-align: left; color: var(--text-dim); border-bottom: 2px solid var(--line); }
-.cup td { padding: 9px 8px; line-height: 1.4; border-bottom: 1px solid #22103f; overflow-wrap: anywhere; }
+.cup td { padding: 9px 8px; line-height: 1.4; border-bottom: 1px solid #2a2142; overflow-wrap: anywhere; }
 .cup :is(th, td):first-child { width: 4em; }
 .cup :is(th, td):nth-child(n + 3) { width: 4.5em; text-align: right; font-variant-numeric: tabular-nums; }
 .cup tr:nth-child(-n + 3) > td:first-child { color: var(--gold); }
-.cup .is-me td { color: #eafff0; background: #00340f66; }
+.cup .is-me td { color: #f1e9d2; background: #2a3a2066; }
 
 @container (max-width: 560px) {
   .cup { grid-template-columns: minmax(0, 1fr); }
