@@ -46,6 +46,12 @@ const TICK_MS = 250;
 const WIDE = '(min-width: 901px) and (min-height: 600px)';
 /** A second click this near the first one is in the same spot (guardDoubleClick). */
 const SAME_SPOT_PX = 24;
+/**
+ * A second click this soon after the one before is the other half of a double click (guardDoubleClick). The
+ * browser's own count goes by the computer's double-click time, which may be long: on a Mac set to slow, 1.7 s, and
+ * then a second press of its own, on the button that has come there, counted as the end of a double click too.
+ */
+const DOUBLE_CLICK_MS = 200;
 
 /** What lies over the board whatever is drawn under it: for a while, or all game long (the Rules tab). */
 const PASSING = '#ritual-toast, #notice-toast, #block-svg, .rotate-hint, .rules-tab';
@@ -122,6 +128,8 @@ export class GameScreen {
   private cancelling: string | null = null;
   /** The last click that counted: the button it pressed (null: none) and where (guardDoubleClick). */
   private lastClick: { button: string | null; x: number; y: number } = { button: null, x: 0, y: 0 };
+  /** When the last click came, whether it counted or not (guardDoubleClick). */
+  private lastClickAt = -Infinity;
 
   /** Willow's side of a local game, and its clock; null online, where there is neither. */
   private readonly driver: WillowDriver | null;
@@ -1221,15 +1229,19 @@ export class GameScreen {
    * the next card in the place of the one that was played. A button is known by its id and its
    * words without their count: Pass Priority that turns into Enter Combat under the pointer is
    * another button, Attack with All for one fewer the same. Every single click counts at once.
-   * A finger's two quick taps count as a double click when they are only near each other, so
-   * the spot decides too.
+   * A click is the second of a double click when the browser counts it so and it comes within
+   * 0.2 s of the one before (DOUBLE_CLICK_MS), in the same spot: a finger's two quick taps count
+   * as a double click when they are only near each other.
    */
   private guardDoubleClick(e: MouseEvent): void {
     const on = e.target as Element;
     const pressed = on.closest('button');
     const button = pressed && `${pressed.id || pressed.outerHTML} ${(pressed.textContent ?? '').replace(/\d+/g, '').trim()}`;
     const last = this.lastClick;
-    const second = e.detail > 1 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < SAME_SPOT_PX;
+    const now = Date.now();
+    const soon = now - this.lastClickAt < DOUBLE_CLICK_MS;
+    this.lastClickAt = now;
+    const second = e.detail > 1 && soon && Math.hypot(e.clientX - last.x, e.clientY - last.y) < SAME_SPOT_PX;
     if (second && (button !== last.button || on.closest('#hand-cards, #attack-zone'))) {
       e.preventDefault();
       e.stopPropagation();

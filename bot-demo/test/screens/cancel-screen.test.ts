@@ -464,6 +464,27 @@ describe('the place of Pass Priority through a fight', () => {
     expect(ctl.state.combatStep).toBe('attackers');
   });
 
+  // A Mac set to slow counts clicks on one spot up to 1.7 s apart as one run: the browser calls the second a double click.
+  it('a click of its own a moment later is no double click, whatever the browser counts: it presses what has come there', async () => {
+    const { ctl, el } = open(attacking());
+    await click(el, '#btn-next-phase', [900, 600]);
+    await vi.advanceTimersByTimeAsync(300);
+    await click(el, '#btn-done-attackers', [902, 601], 2);
+    expect(ctl.acts).toEqual([{ t: 'advancePhase' }, { t: 'advancePhase' }, { t: 'advancePhase' }]);
+    expect(ctl.state.combatStep).not.toBe('attackers');
+  });
+
+  it('a quick run of clicks is one double click to its end: each within 0.2 s of the one before', async () => {
+    const { ctl, el } = open(attacking());
+    await click(el, '#btn-next-phase', [900, 600]);
+    for (const detail of [2, 3]) {
+      await vi.advanceTimersByTimeAsync(150);
+      await click(el, '#btn-done-attackers', [902, 601], detail);
+    }
+    expect(ctl.acts).toEqual([{ t: 'advancePhase' }, { t: 'advancePhase' }]);
+    expect(ctl.state.combatStep).toBe('attackers');
+  });
+
   it('a button that stays there can be pressed at once: Done Attacking, when Attack with All goes', async () => {
     const { ctl, el } = open({ ...attacking(), combatStep: 'attackers' });
     await click(el, '#my-being-zone .card[data-id="c9300"]');
@@ -484,6 +505,17 @@ describe('the place of Pass Priority through a fight', () => {
     expect(t.ctl.state.phase).toBe('play1');
 
     await click(t.el, '#btn-pass-priority', [902, 601]);
+    expect(t.ctl.state.phase).toBe('combat');
+  });
+
+  it("Enter Combat a moment after Pass Priority counts, also as the browser's second click of a run", async () => {
+    const t = open(online(ANN, ['ignite'], []));
+    await click(t.el, card(inHand(ANN, 1)));
+    await click(t.el, '#target-overlay .btn-target[data-target="opponent"]');
+    t.bo(pass);
+    await click(t.el, '#btn-pass-priority', [900, 600]);
+    await vi.advanceTimersByTimeAsync(400);
+    await click(t.el, '#btn-pass-priority', [902, 601], 2);
     expect(t.ctl.state.phase).toBe('combat');
   });
 
