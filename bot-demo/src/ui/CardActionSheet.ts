@@ -17,6 +17,7 @@ import type { CardInstance } from '../types';
 import type { GameAction } from '../game/actions/types';
 import { CARD_DEFS } from '../game/constants';
 import { esc } from './escape';
+import { icon, type IconName } from './icons';
 import '../styles/dialogs.css';
 import '../styles/mobile.css';
 
@@ -26,6 +27,8 @@ import '../styles/mobile.css';
 export interface GameQuestion {
   /** The question: "Concede this game?". */
   readonly title: string;
+  /** The icon before it. */
+  readonly sign?: IconName;
   /** One line under it: what follows from yes. */
   readonly body: string;
   /** The yes button: what it does ("Concede"). */
@@ -50,7 +53,7 @@ export function questionHtml(q: GameQuestion): string {
     <div class="overlay game-question-overlay" id="${QUESTION_IDS.overlay}">
       <div class="dialog is-message" role="alertdialog" aria-modal="true"
         aria-labelledby="game-question-title" aria-describedby="game-question-body">
-        <div class="dialog-title" id="game-question-title">${esc(q.title)}</div>
+        <div class="dialog-title" id="game-question-title">${q.sign ? `${icon(q.sign)} ` : ''}${esc(q.title)}</div>
         <div class="dialog-body"><p class="dialog-text" id="game-question-body">${esc(q.body)}</p></div>
         <div class="dialog-foot">
           <button type="button" id="${QUESTION_IDS.cancel}">${esc(q.cancel ?? 'Cancel')}</button>
@@ -91,6 +94,7 @@ export type SheetItemId =
 
 export interface SheetItem {
   readonly id: SheetItemId;
+  readonly icon: IconName;
   readonly label: string;
 }
 
@@ -104,16 +108,16 @@ export function sheetItems(actions: readonly GameAction[]): SheetItem[] {
   const has = (t: GameAction['t'], on?: boolean) =>
     actions.some(a => a.t === t && (on === undefined || (a.t === 'declareAttackers' && a.on === on)));
   const items: SheetItem[] = [];
-  if (has('useAncient')) items.push({ id: 'use-ancient', label: '⭐ Use Ancient' });
-  if (has('exileCancel')) items.push({ id: 'exile-cancel', label: '⭐ Exile it for a new Ancient' });
-  if (has('sacrificeLandscape')) items.push({ id: 'sacrifice-landscape', label: '🔥 Sacrifice (+1 WP)' });
-  if (has('ritualAdd')) items.push({ id: 'ritual-add', label: '🔮 Add to ritual' });
-  if (has('ritualDraw')) items.push({ id: 'ritual-draw', label: '🃏 Draw a card for both' });
-  if (has('ritualRemove')) items.push({ id: 'ritual-remove', label: '↩ Return from ritual' });
-  if (has('declareAttackers', true)) items.push({ id: 'attack', label: '⚔ Attack' });
-  if (has('declareAttackers', false)) items.push({ id: 'no-attack', label: "✋ Don't attack" });
-  if (has('discardThree')) items.push({ id: 'discard-three', label: '🗑 Discard 3, draw 1' });
-  items.push({ id: 'details', label: 'ℹ Card details' });
+  if (has('useAncient')) items.push({ id: 'use-ancient', icon: 'ancient', label: 'Use Ancient' });
+  if (has('exileCancel')) items.push({ id: 'exile-cancel', icon: 'ancient', label: 'Exile it for a new Ancient' });
+  if (has('sacrificeLandscape')) items.push({ id: 'sacrifice-landscape', icon: 'flame', label: 'Sacrifice (+1 WP)' });
+  if (has('ritualAdd')) items.push({ id: 'ritual-add', icon: 'ritual', label: 'Add to ritual' });
+  if (has('ritualDraw')) items.push({ id: 'ritual-draw', icon: 'draw', label: 'Draw a card for both' });
+  if (has('ritualRemove')) items.push({ id: 'ritual-remove', icon: 'return', label: 'Return from ritual' });
+  if (has('declareAttackers', true)) items.push({ id: 'attack', icon: 'attack', label: 'Attack' });
+  if (has('declareAttackers', false)) items.push({ id: 'no-attack', icon: 'hand', label: "Don't attack" });
+  if (has('discardThree')) items.push({ id: 'discard-three', icon: 'discard', label: 'Discard 3, draw 1' });
+  items.push({ id: 'details', icon: 'info', label: 'Card details' });
   return items;
 }
 
@@ -133,13 +137,13 @@ export const SHEET_IDS = {
   close: 'btn-sheet-close',
 } as const;
 
-/** The card's kind and numbers in one line: "Being · 3/3 · 🌿2", "Spell · 2 WP". */
+/** The card's kind and numbers in one line, as markup: "Being · 3/3 · 2" with the landscape's icon before the price, "Spell · 2 WP". */
 export function cardLine(card: CardInstance, price: number): string {
   const def = CARD_DEFS[card.defId];
   if (!def) return '';
   const parts: string[] = [];
   if (def.isAncient || def.type === 'ancient') parts.push('Ancient');
-  else if (def.type === 'being') parts.push('Being', `${def.power}/${def.toughness}`, `🌿${price}`);
+  else if (def.type === 'being') parts.push('Being', `${def.power}/${def.toughness}`, `${icon('landscape', { label: 'landscapes' })}${price}`);
   else if (def.type === 'spell') parts.push('Spell', `${price} WP`);
   else parts.push('Landscape');
   if (def.isFlyer) parts.push('Flyer');
@@ -165,14 +169,14 @@ export function sheetHtml(view: SheetView): string {
       </div>` : '';
   const items = view.items
     .filter(item => !(view.details && item.id === 'details'))
-    .map(item => `<button type="button" class="card-sheet-item" data-item="${item.id}">${esc(item.label)}</button>`)
+    .map(item => `<button type="button" class="card-sheet-item" data-item="${item.id}">${icon(item.icon)} ${esc(item.label)}</button>`)
     .join('');
   return `
     <div class="overlay card-sheet-overlay" id="${SHEET_IDS.overlay}" data-card="${esc(view.card.id)}">
       <div class="card-sheet" role="dialog" aria-modal="true" aria-labelledby="card-sheet-title" tabindex="-1">
         <div class="card-sheet-head">
           <div class="card-sheet-title" id="card-sheet-title">${esc(name)}${view.mine ? '' : ' <span class="card-sheet-whose">(opponent)</span>'}</div>
-          <div class="card-sheet-line">${esc(cardLine(view.card, view.price))}</div>
+          <div class="card-sheet-line">${cardLine(view.card, view.price)}</div>
         </div>
         <div class="card-sheet-body">
           ${details}

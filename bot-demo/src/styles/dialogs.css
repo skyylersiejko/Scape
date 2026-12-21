@@ -33,7 +33,7 @@
 .dialog-text { color: var(--soft); }
 .dialog-small { display: block; font-size: 13px; color: var(--soft); }
 .dialog-option { display: block; color: var(--gold); }
-.dialog-emoji { margin-right: 8px; }
+.dialog-kind { margin-right: 8px; }
 .dialog-link { display: block; padding: 12px 0; color: var(--cyan); }
 .dialog-body > .dialog-link + .dialog-link { margin-top: 0; }
 

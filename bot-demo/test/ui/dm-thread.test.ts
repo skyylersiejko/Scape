@@ -280,7 +280,7 @@ describe('what others do with a message', () => {
     expect(dispose).toHaveBeenCalledTimes(1);
   });
 
-  it('without features, a message has no "⋯"', async () => {
+  it('without features, a message has no More button', async () => {
     const page = friendsPair();
     writes(server, 'bob', 'ann', 1);
     const ann = await opened(page, { actions: [] });

@@ -49,6 +49,7 @@ import {
 } from '../net/presence';
 import { clockText } from '../ui/clockText';
 import { el } from '../ui/dom';
+import { iconEl } from '../ui/icons';
 import { mountFriendButton } from '../ui/friend-actions';
 import { picture, pictureOf, portrait } from '../ui/portrait';
 import { TabBar } from '../ui/TabBar';
@@ -634,7 +635,7 @@ export class LobbyScreen implements AppScreen {
   }
 
   private sword(): HTMLElement {
-    return el('span', { class: 'lobby-search-sword', attrs: { 'aria-hidden': 'true' } }, '⚔');
+    return el('span', { class: 'lobby-search-sword', attrs: { 'aria-hidden': 'true' } }, iconEl('attack'));
   }
 
   private updateElapsed(): void {

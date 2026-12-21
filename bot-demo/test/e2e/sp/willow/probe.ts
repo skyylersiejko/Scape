@@ -37,7 +37,7 @@ export interface HandCardView {
   type: CardView['type'];
   /** draggable="true": the game treats the card as playable right now. */
   interactive: boolean;
-  /** Landscapes for a being ("🌿N"), Will-Power for a spell ("NWP"). */
+  /** Landscapes for a being (the number by the landscape icon), Will-Power for a spell ("NWP"). */
   cost: number | null;
   power: number | null;
   toughness: number | null;
@@ -281,7 +281,7 @@ export function probePage(): Snapshot {
       hand: qa('#hand-cards .hand-card', gameRoot).map((el) => {
         const base = card(el);
         const stats = text(q('.card-stats', el));
-        const being = /🌿\s*(\d+)/.exec(stats);
+        const being = /(\d+)/.exec(text(q('.card-price', el)));
         const spell = /(\d+)\s*WP/.exec(stats);
         return {
           id: base.id,

@@ -14,6 +14,7 @@ import { CARD_DEFS } from '../../src/game/constants';
 import { applyAction } from '../../src/game/reducer';
 import { LocalBotController } from '../../src/match/LocalBotController';
 import { GameScreen, type GameScreenOptions } from '../../src/screens/GameScreen';
+import { seen } from './seen';
 import { LONG_PRESS_MS, SHEET_GUARD_MS } from '../../src/ui/CardActionSheet';
 import {
   BOT, FakeOnlineController, HOSTILE, HUMAN, SEED, T, genesis, mount, stripBookkeeping, withPlayer,
@@ -75,7 +76,7 @@ const space = () => document.dispatchEvent(new KeyboardEvent('keydown', { code: 
 const question = (el: HTMLElement) => {
   const box = q(el, '#game-question');
   return box && {
-    title: q(box, '.dialog-title')!.textContent,
+    title: seen(q(box, '.dialog-title')),
     yes: q(box, '#btn-question-confirm')!.textContent,
     no: q(box, '#btn-question-cancel')!.textContent,
   };
@@ -110,7 +111,7 @@ describe('the pause overlay', () => {
     click(q(el, '#btn-settings-pause'));
     click(q(el, '#btn-pause-settings'));
     expect([...el.querySelectorAll('.overlay')].at(-1)!.id).toBe('settings-overlay');
-    expect(q(el, '#btn-settings-pause')!.textContent).toBe('▶ Resume Game');
+    expect(seen(q(el, '#btn-settings-pause'))).toBe('[play] Resume Game');
     click(q(el, '#btn-settings-close'));
     expect([...el.querySelectorAll('.overlay')].map((o) => o.id)).toEqual(['pause-overlay']);
   });
@@ -128,7 +129,7 @@ describe('the pause overlay', () => {
 
     click(q(el, '#btn-pause-resume'));
     expect(q(el, '#btn-pause-resume')).toBeNull();
-    expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 30s · you');
+    expect(q(el, '#priority-timer')!.textContent).toBe('30s · you');
     // The 30 s window runs out and the phase moves on, as it does when nobody paused.
     vi.advanceTimersByTime(30_000);
     expect(ctl.state.phase).not.toBe('play1');
@@ -176,7 +177,7 @@ describe('the in-app questions', () => {
     const { ctl, el } = openLocal(humanMainPhase());
     click(q(el, '#btn-settings'));
     click(q(el, '#btn-settings-concede'));
-    expect(question(el)).toEqual({ title: '🏳 Concede this game?', yes: 'Concede', no: 'Cancel' });
+    expect(question(el)).toEqual({ title: '[flag] Concede this game?', yes: 'Concede', no: 'Cancel' });
     expect(nativeConfirm).not.toHaveBeenCalled();
     // The cancel button has the focus: Enter from the keyboard does not concede.
     expect(document.activeElement?.id).toBe('btn-question-cancel');
@@ -220,7 +221,7 @@ describe('the in-app questions', () => {
     const { ctl, el } = openLocal(s);
     const before = ctl.state;
     click(q(el, '#btn-last-breath'));
-    expect(question(el)).toEqual({ title: '💀 Last Breath', yes: 'Last Breath', no: 'Cancel' });
+    expect(question(el)).toEqual({ title: '[skull] Last Breath', yes: 'Last Breath', no: 'Cancel' });
     expect(ctl.state).toBe(before);
     yes(el);
     expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(lastBreath(before, HUMAN)));
@@ -390,7 +391,7 @@ function tap(card: HTMLElement | null): void {
 /** The sheet's items by their labels, or null without a sheet. */
 const items = (el: HTMLElement) => {
   const sheet = q(el, '#card-sheet');
-  return sheet && [...sheet.querySelectorAll<HTMLElement>('.card-sheet-item')].map(b => b.textContent);
+  return sheet && [...sheet.querySelectorAll<HTMLElement>('.card-sheet-item')].map(b => seen(b));
 };
 const choose = (el: HTMLElement, item: string) => click(q(el, `#card-sheet .card-sheet-item[data-item="${item}"]`));
 const landscapeEl = (el: HTMLElement, id: string) => q(el, `#my-landscapes .card[data-id="${id}"]`);
@@ -411,7 +412,7 @@ describe('the card action sheet', () => {
     const { ctl, el } = openLocal(s);
     const before = ctl.state;
     hold(el, landscapeEl(el, land.id));
-    expect(items(el)).toEqual(['🔥 Sacrifice (+1 WP)', '🔮 Add to ritual', 'ℹ Card details']);
+    expect(items(el)).toEqual(['[flame] Sacrifice (+1 WP)', '[ritual] Add to ritual', '[info] Card details']);
     expect(q(el, '#card-sheet-title')!.textContent).toBe('Landscape');
     choose(el, 'sacrifice-landscape');
     expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(sacrificeLandscape(before, HUMAN, land.id)));
@@ -454,7 +455,7 @@ describe('the card action sheet', () => {
     expect(menu.defaultPrevented).toBe(true);
     expect(ctl.state).toBe(s);
     expect(q(el, '#card-sheet .card-sheet-desc')).not.toBeNull();
-    expect(items(el)).toEqual(['🔥 Sacrifice (+1 WP)', '🔮 Add to ritual']);
+    expect(items(el)).toEqual(['[flame] Sacrifice (+1 WP)', '[ritual] Add to ritual']);
     // A mouse's button leaves no second press behind: the box takes the first one.
     choose(el, 'sacrifice-landscape');
     expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(sacrificeLandscape(s, HUMAN, land.id)));
@@ -490,14 +491,14 @@ describe('the card action sheet', () => {
     expect(q(el, '#card-sheet')).toBeNull();
 
     tap(ancientEl(el, s));
-    expect(items(el)).toEqual(['⭐ Use Ancient', 'ℹ Card details']);
+    expect(items(el)).toEqual(['[ancient] Use Ancient', '[info] Card details']);
     vi.advanceTimersByTime(SHEET_GUARD_MS);
     click(q(el, '#btn-sheet-close'));
 
     const before = ctl.state;
     tap(q(el, `#ritual-zone .card[data-id="${inZone.id}"]`));
     vi.advanceTimersByTime(SHEET_GUARD_MS);
-    expect(items(el)).toContain('↩ Return from ritual');
+    expect(items(el)).toContain('[return] Return from ritual');
     choose(el, 'ritual-remove');
     expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(removeFromRitualZone(before, HUMAN, inZone.id)));
 
@@ -514,7 +515,7 @@ describe('the card action sheet', () => {
     const { ctl, el } = openLocal(s);
     tap(q(el, `#ritual-zone .card[data-id="${first.id}"]`));
     vi.advanceTimersByTime(SHEET_GUARD_MS);
-    expect(items(el)).toEqual(['🃏 Draw a card for both', '↩ Return from ritual', 'ℹ Card details']);
+    expect(items(el)).toEqual(['[draw] Draw a card for both', '[return] Return from ritual', '[info] Card details']);
     choose(el, 'ritual-draw');
     expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(ritualDraw(s, HUMAN)));
   });
@@ -547,15 +548,15 @@ describe('the card action sheet', () => {
     let opened = openLocal(humanMainPhase('smoldering_volcano'));
     hold(opened.el, ancientEl(opened.el, opened.ctl.state));
     choose(opened.el, 'use-ancient');
-    expect([...opened.el.querySelectorAll('.overlay .dialog-title')].map(t => t.textContent)).toEqual(['🌋 Smoldering Volcano']);
+    expect([...opened.el.querySelectorAll('.overlay .dialog-title')].map(t => seen(t))).toEqual(['[volcano] Smoldering Volcano']);
     screen!.destroy();
 
     opened = openLocal(humanMainPhase('cavern_of_the_see'));
     hold(opened.el, ancientEl(opened.el, opened.ctl.state));
-    expect(items(opened.el)!.filter(i => i === '⭐ Use Ancient')).toHaveLength(1);
+    expect(items(opened.el)!.filter(i => i === '[ancient] Use Ancient')).toHaveLength(1);
     choose(opened.el, 'use-ancient');
     expect(q(opened.el, '#card-sheet')).toBeNull();
-    expect(question(opened.el)).toEqual({ title: '🔮 Use Cavern of the See?', yes: 'Look', no: 'Cancel' });
+    expect(question(opened.el)).toEqual({ title: '[search] Use Cavern of the See?', yes: 'Look', no: 'Cancel' });
     expect(q(opened.el, '#cavern-overlay')).toBeNull();
     yes(opened.el);
     expect(q(opened.el, '#cavern-overlay')).not.toBeNull();
@@ -573,7 +574,7 @@ describe('the card action sheet', () => {
     const { el } = openLocal(s);
     hold(el, q(el, `#hand-cards .card[data-id="${pondus.id}"]`));
     // Nothing else to do with a being of the hand here: what it says is open at once.
-    expect(items(el)).toEqual(['🗑 Discard 3, draw 1']);
+    expect(items(el)).toEqual(['[discard] Discard 3, draw 1']);
     expect(q(el, '.card-sheet-desc')).not.toBeNull();
     choose(el, 'discard-three');
     expect(q(el, '#card-sheet')).toBeNull();
@@ -584,7 +585,7 @@ describe('the card action sheet', () => {
     const { s, hand: [cancel] } = holding('cancel');
     const { ctl, el } = openLocal(s);
     hold(el, q(el, `#hand-cards .card[data-id="${cancel.id}"]`));
-    expect(items(el)).toContain('⭐ Exile it for a new Ancient');
+    expect(items(el)).toContain('[ancient] Exile it for a new Ancient');
     choose(el, 'exile-cancel');
     expect(getPlayerState(ctl.state, HUMAN)).toMatchObject({ exile: [{ id: cancel.id }], needsNewAncient: true });
     expect(q(el, '.btn-ancient-choice')).not.toBeNull();
@@ -619,12 +620,12 @@ describe('the card action sheet', () => {
     expect(getPlayerState(viaMouse, HUMAN).attackers).toEqual([being.id]);
     const { ctl, el } = openLocal(s);
     hold(el, q(el, `#my-being-zone .card[data-id="${being.id}"]`));
-    expect(items(el)).toContain('⚔ Attack');
+    expect(items(el)).toContain('[attack] Attack');
     choose(el, 'attack');
     expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(viaMouse));
     hold(el, q(el, `#attack-zone .card[data-id="${being.id}"]`));
-    expect(items(el)).toContain("✋ Don't attack");
-    expect(items(el)).not.toContain('⚔ Attack');
+    expect(items(el)).toContain("[hand] Don't attack");
+    expect(items(el)).not.toContain('[attack] Attack');
     choose(el, 'no-attack');
     expect(getPlayerState(ctl.state, HUMAN).attackers).toEqual([]);
   });
@@ -636,7 +637,7 @@ describe('the card action sheet', () => {
     choose(el, 'details');
     expect(q(el, '.card-sheet-desc')!.textContent).not.toBe('');
     // The other items stay; "Card details" itself is open.
-    expect(items(el)).toEqual(['🔥 Sacrifice (+1 WP)', '🔮 Add to ritual']);
+    expect(items(el)).toEqual(['[flame] Sacrifice (+1 WP)', '[ritual] Add to ritual']);
     click(q(el, '#btn-sheet-close'));
 
     const theirs = getPlayerState(s, BOT).ancient!;

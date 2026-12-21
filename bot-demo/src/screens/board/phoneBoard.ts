@@ -3,6 +3,7 @@
 import type { GamePhase } from '../../types';
 import { finalBlowStriker } from '../../game/pending';
 import { standingLandscapes } from '../../game/rules';
+import { icon } from '../../ui/icons';
 import { discardThreeButton, ground, stopButton, willowThinks, wpLook, type View } from './view';
 import { PHASES, logHtml, phaseOf } from './words';
 
@@ -25,7 +26,7 @@ export function phoneBoard(v: View): string {
       <div class="game-area">
         ${ground(gs.phase)}
         <div class="opponent-area ${myPriority ? '' : 'priority-active'}">
-          ${myPriority ? '' : `<div class="priority-field-label priority-field-bot">⚡ ${them} has priority</div>`}
+          ${myPriority ? '' : `<div class="priority-field-label priority-field-bot">${icon('bolt')} ${them} has priority</div>`}
           <div class="opp-hand-row opp-hand-center">
             <div class="opp-wp-circle"><span class="wp-value ${wpLook(opp.willPower)}">${opp.willPower}</span></div>
             <span class="zone-label">${face} HAND (${opp.hand.length})</span>
@@ -38,7 +39,7 @@ export function phoneBoard(v: View): string {
             </div>
             <div class="opp-zones-col">
               <div class="landscape-col">
-                <div class="zone-label">🌿 (${v.oppLandscapes.length})</div>
+                <div class="zone-label">${icon('landscape', { label: 'Landscapes' })} (${v.oppLandscapes.length})</div>
                 <div class="landscape-zone opp-landscape-zone" id="opp-landscapes">${cards.oppLandscapes}</div>
               </div>
               <div class="opp-being-col">
@@ -47,7 +48,7 @@ export function phoneBoard(v: View): string {
               </div>
             </div>
             <div class="yard-col">
-              <button class="yard-btn" id="btn-opp-yard">🪦 ${opp.yard.length}</button>
+              <button class="yard-btn" id="btn-opp-yard">${icon('yard', { label: 'Yard' })} ${opp.yard.length}</button>
               <div class="small-print">YARD</div>
             </div>
           </div>
@@ -61,7 +62,7 @@ export function phoneBoard(v: View): string {
         </div>
 
         <div class="player-area ${myPriority ? 'priority-active' : ''}">
-          ${myPriority ? '<div class="priority-field-label priority-field-player">⚡ YOUR PRIORITY</div>' : ''}
+          ${myPriority ? `<div class="priority-field-label priority-field-player">${icon('bolt')} YOUR PRIORITY</div>` : ''}
           <div class="player-main-row">
             <div class="ancient-col">
               ${cards.myAncient}
@@ -71,24 +72,24 @@ export function phoneBoard(v: View): string {
             </div>
             <div class="player-zones-col">
               ${v.attackZone ? `
-              <div class="zone-label is-attack">⚔ ATTACK ZONE</div>
+              <div class="zone-label is-attack">${icon('attack')} ATTACK ZONE</div>
               <div class="attack-zone" id="attack-zone" data-drop="attack">${cards.attackers}</div>` : ''}
-              ${v.blocking ? '<div class="zone-label is-blocks">🛡 Click your being → click attacker to block (multiple beings can block the same attacker)</div>' : ''}
-              <div class="zone-label">🐉 BEINGS ${tip(`drag from hand · 🌿${standingLandscapes(ps).length} free`)}</div>
+              ${v.blocking ? `<div class="zone-label is-blocks">${icon('block')} Click your being → click attacker to block (multiple beings can block the same attacker)</div>` : ''}
+              <div class="zone-label">${icon('being')} BEINGS ${tip(`drag from hand · ${icon('landscape', { label: 'landscapes' })}${standingLandscapes(ps).length} free`)}</div>
               <div class="battlefield-zone my-being-zone" id="my-being-zone" data-drop="being">${cards.myBeings}</div>
-              <div class="zone-label">🌿 LANDSCAPES (${v.myLandscapes.length}) · ${lands.played}/${lands.most} ${tip('drag from hand · right-click → Sacrifice')}</div>
+              <div class="zone-label">${icon('landscape')} LANDSCAPES (${v.myLandscapes.length}) · ${lands.played}/${lands.most} ${tip('drag from hand · right-click → Sacrifice')}</div>
               <div class="landscape-zone my-landscape-zone" id="my-landscapes" data-drop="landscape">${cards.myLandscapes}</div>
             </div>
             <div class="player-side-col">
               <div class="ritual-col">
-                <div class="zone-label ritual-zone-label">🔮 RITUAL</div>
-                ${forming.length > 0 ? `<div class="ritual-hint-active">${forming.map(name => `✨ ${name}`).join('<br>')}</div>` : ''}
+                <div class="zone-label ritual-zone-label">${icon('ritual')} RITUAL</div>
+                ${forming.length > 0 ? `<div class="ritual-hint-active">${forming.map(name => `${icon('ritual')} ${name}`).join('<br>')}</div>` : ''}
                 <div class="ritual-zone ${forming.length > 0 ? 'ritual-zone-forming' : ''}" id="ritual-zone" data-drop="ritual">${
-                  cards.ritual || '<div class="ritual-hint">Drag 🌿/🐉/✨<br>to form rituals</div>'}</div>
+                  cards.ritual || `<div class="ritual-hint">Drag ${icon('landscape', { label: 'landscapes' })}/${icon('being', { label: 'beings' })}/${icon('spell', { label: 'spells' })}<br>to form rituals</div>`}</div>
                 <div class="small-print ritual-count">${ps.ritualZone.length}/${forming.length > 0 ? '?' : '2'}</div>
               </div>
               <div class="yard-col">
-                <button class="yard-btn" id="btn-my-yard">🪦 ${ps.yard.length}</button>
+                <button class="yard-btn" id="btn-my-yard">${icon('yard', { label: 'Yard' })} ${ps.yard.length}</button>
                 <div class="small-print">YARD</div>
                 <div class="small-print">EXL: ${ps.exile.length}</div>
               </div>
@@ -114,7 +115,7 @@ export function phoneBoard(v: View): string {
       ${willowThinks(gs, v.seat) ? `<div class="bot-thinking">${face} ${them} is thinking…</div>` : ''}`;
 }
 
-const whoseTurn = ({ myTurn, face, them }: View): string => (myTurn ? '⚔ YOUR TURN' : `${face} ${them}'s turn`);
+const whoseTurn = ({ myTurn, face, them }: View): string => (myTurn ? `${icon('attack')} YOUR TURN` : `${face} ${them}'s turn`);
 
 /** The bar at the top: both players' numbers, and between them the phase, whose turn and priority it is, and the clock. */
 function infoBar(v: View): string {
@@ -134,16 +135,16 @@ function infoBar(v: View): string {
           </div>
           <div class="turn-info">
             <span class="turn-banner ${myTurn ? 'is-mine' : 'is-theirs'}">${whoseTurn(v)}</span>
-            ${myPriority ? '<span class="priority-mine">⚡ YOUR PRIORITY</span>' : `<span class="priority-bot">⚡ ${them}'s priority</span>`}
+            ${myPriority ? `<span class="priority-mine">${icon('bolt')} YOUR PRIORITY</span>` : `<span class="priority-bot">${icon('bolt')} ${them}'s priority</span>`}
             ${striker !== null && striker !== seat.uid && !table.over ? `<span id="final-blow-info" class="final-blow-info">${them} is at 0 WP: final blow?</span>` : ''}
             ${v.clock}
-            ${stopButton(table, '⏸ Set stop')}
+            ${stopButton(table, `${icon('pause')} Set stop`)}
           </div>
         </div>
         <div class="player-stats">
           ${counts(ps)}
           <span class="wp-label-player">YOU</span>
-          <button id="btn-settings" class="btn-settings" title="Settings">⚙</button>
+          <button id="btn-settings" class="btn-settings" title="Settings">${icon('gear', { label: 'Settings' })}</button>
         </div>
       </div>`;
 }

@@ -46,7 +46,7 @@ describe("the duel's answer to the final-blow popup", () => {
   });
 
   it("on the opponent's turn: the strike, not the opponent-turn pass", () => {
-    const v = view({ turn: 'bot', phase: 'PLAY 2', buttons: { ...POPUP, 'btn-pass-priority': button('⚡ Pass Priority') } });
+    const v = view({ turn: 'bot', phase: 'PLAY 2', buttons: { ...POPUP, 'btn-pass-priority': button('Pass Priority') } });
     expect(keys(v)).toEqual(['click #final-blow-strike']);
   });
 
@@ -64,26 +64,26 @@ describe("the duel's answer to the final-blow popup", () => {
   it('finalBlowShown reads the popup from its buttons, and the result screen wins over it', () => {
     expect(finalBlowShown(view({ buttons: POPUP }))).toBe(true);
     expect(finalBlowShown(view({ buttons: { 'final-blow-decline': POPUP['final-blow-decline'] } }))).toBe(true);
-    expect(finalBlowShown(view({ buttons: { 'btn-pass-priority': button('⚡ Pass Priority') } }))).toBe(false);
+    expect(finalBlowShown(view({ buttons: { 'btn-pass-priority': button('Pass Priority') } }))).toBe(false);
     const over = view({ buttons: POPUP, overlays: { ...noOverlays, win: { result: 'defeat', title: 'DEFEAT', text: '' } } });
     expect(keys(over)).toEqual([]);
   });
 
   it('guard: after the strike, the striker passes on its own blow as on any stack', () => {
-    const v = view({ stack: [blow('you')], buttons: { 'btn-pass-priority': button('⚡ Pass Priority'), 'btn-pass-in-stack': button('⚡ Pass Priority') } });
+    const v = view({ stack: [blow('you')], buttons: { 'btn-pass-priority': button('Pass Priority'), 'btn-pass-in-stack': button('Pass Priority') } });
     expect(keys(v)).toEqual(['click #btn-pass-in-stack']);
   });
 
   it("guard: the striker's opponent, with priority over the blow, passes as on any stack (no popup on its page)", () => {
     const v = view({
       turn: 'bot', you: side({ wp: 2 }), bot: side({ wp: 0 }), stack: [blow('bot')],
-      buttons: { 'btn-pass-priority': button('⚡ Pass Priority'), 'btn-pass-in-stack': button('⚡ Pass Priority') },
+      buttons: { 'btn-pass-priority': button('Pass Priority'), 'btn-pass-in-stack': button('Pass Priority') },
     });
     expect(keys(v)).toEqual(['click #btn-pass-in-stack']);
   });
 
   it("guard: without the popup, a priority window on the opponent's turn is passed as before", () => {
-    const v = view({ turn: 'bot', phase: 'PLAY 2', buttons: { 'btn-pass-priority': button('⚡ Pass Priority') } });
+    const v = view({ turn: 'bot', phase: 'PLAY 2', buttons: { 'btn-pass-priority': button('Pass Priority') } });
     expect(keys(v)).toEqual(['click #btn-pass-priority']);
   });
 });

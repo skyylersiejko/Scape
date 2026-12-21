@@ -11,6 +11,7 @@ import type { GameAction } from '../../src/game/actions/types';
 import { createInitialGameState } from '../../src/game/engine';
 import { applyAction } from '../../src/game/reducer';
 import { GameScreen } from '../../src/screens/GameScreen';
+import { seen } from '../ui/seen';
 import { DESKTOP, FakeOnlineController, PHONE, SEED, T, mount, windowSize, withPlayer } from '../match/local/fakes';
 
 const ANN = 'uid-ann-7f3';
@@ -157,10 +158,10 @@ describe('the wide board, laid out as in Magic', () => {
     expect(rightClick(el.querySelector('#my-being-zone .card[data-id="c9152"]')).defaultPrevented).toBe(true);
     const box = el.querySelector('#card-sheet')!;
     expect(box.querySelector('.card-sheet-title')!.textContent).toBe('Merfolk');
-    expect(box.querySelector('.card-sheet-line')!.textContent).toBe('Being · 2/2 · 🌿2');
+    expect(seen(box.querySelector('.card-sheet-line'))).toBe('Being · 2/2 · [landscape]2');
     expect(box.querySelector('.card-sheet-picture .card-sheet-image')!.getAttribute('src')).toMatch(/being_two\.png$/);
     expect(box.querySelector('.card-sheet-desc')!.textContent).toBe('Sacrifice or play from your yard as part of a ritual.');
-    expect([...box.querySelectorAll('.card-sheet-item')].map((b) => b.textContent)).toContain('🔮 Add to ritual');
+    expect([...box.querySelectorAll('.card-sheet-item')].map((b) => seen(b))).toContain('[ritual] Add to ritual');
     (el.querySelector('#btn-sheet-close') as HTMLElement).click();
     expect(el.querySelector('#card-sheet')).toBeNull();
 
@@ -175,11 +176,11 @@ describe('the wide board, laid out as in Magic', () => {
 
   it('the log is its last line, and its button opens the lines before it and closes them again', () => {
     const { el } = open(annsTurn());
-    const log = () => [classes(el, '.log-bar').includes('is-open'), el.querySelector('#btn-log')!.getAttribute('aria-expanded'), el.querySelector('#btn-log')!.textContent];
-    expect(log()).toEqual([false, 'false', '▴ Log']);
+    const log = () => [classes(el, '.log-bar').includes('is-open'), el.querySelector('#btn-log')!.getAttribute('aria-expanded'), seen(el.querySelector('#btn-log'))];
+    expect(log()).toEqual([false, 'false', '[caret-up] Log']);
     (el.querySelector('#btn-log') as HTMLElement).click();
-    expect(log()).toEqual([true, 'true', '▾ Log']);
+    expect(log()).toEqual([true, 'true', '[caret-down] Log']);
     (el.querySelector('#btn-log') as HTMLElement).click();
-    expect(log()).toEqual([false, 'false', '▴ Log']);
+    expect(log()).toEqual([false, 'false', '[caret-up] Log']);
   });
 });

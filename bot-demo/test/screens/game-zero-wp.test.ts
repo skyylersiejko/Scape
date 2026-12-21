@@ -14,6 +14,7 @@ import { computeDeadline } from '../../src/game/pending';
 import { applyAction } from '../../src/game/reducer';
 import { LocalBotController } from '../../src/match/LocalBotController';
 import { GameScreen } from '../../src/screens/GameScreen';
+import { seen } from '../ui/seen';
 import { BOT, DESKTOP, FakeOnlineController, HUMAN, PASS_BUTTON, PHONE, SEED, T, genesis, mount, windowSize, withPlayer } from '../match/local/fakes';
 
 /** Test setup: `next` is the result of the next move, whatever it is (`arrive`). */
@@ -194,7 +195,7 @@ describe('the striker\'s final-blow popup (local)', () => {
       const { lc, el, sent, arrive } = openLocal(localGame(turn));
       arrive(window);
       expect(q(el, '.action-bar')).toBeNull();
-      expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 2s · Willow\'s final blow');
+      expect(q(el, '#priority-timer')!.textContent).toBe('2s · Willow\'s final blow');
       space();
       await settle();
       expect(sent).toEqual([]);
@@ -338,7 +339,7 @@ describe('the popup and the lines online', () => {
           expect(overlays(el)).toEqual(['final-blow-overlay']);
           expect(q(el, '#final-blow-strike')!.textContent).toBe('Final blow: harvest 1, cast Ignite');
           expect(q(el, '.action-bar')).toBeNull();
-          expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 30s · your final blow');
+          expect(q(el, '#priority-timer')!.textContent).toBe('30s · your final blow');
           space();
           await settle();
           expect(ctl.acts).toEqual([]);
@@ -348,7 +349,7 @@ describe('the popup and the lines online', () => {
           const { el } = openOnline(onlineWindow(striker, turn), other(striker));
           expect(overlays(el)).toEqual([]);
           expect(q(el, '#final-blow-info')!.textContent).toBe('Rival is at 0 WP: final blow?');
-          expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 30s · Rival\'s final blow');
+          expect(q(el, '#priority-timer')!.textContent).toBe('30s · Rival\'s final blow');
           expect(q(el, '.action-bar')).toBeNull();
         });
 
@@ -554,7 +555,7 @@ describe('the player\'s local final-blow wait', () => {
   it('30 s on the clock, then the player\'s own timeout is claimed (its default declines); nothing else is sent meanwhile (no advancePhase)', async () => {
     const { el, sent, arrive } = openLocal(localGame(HUMAN));
     arrive(humanWindow());
-    expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 30s · your final blow');
+    expect(q(el, '#priority-timer')!.textContent).toBe('30s · your final blow');
     await vi.advanceTimersByTimeAsync(29_999);
     expect(sent).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
@@ -760,7 +761,7 @@ describe('with the real engine and Willow', () => {
       expect(overlays(el)).toEqual(['final-blow-overlay']);
       expect(q(el, '#final-blow-strike')!.textContent).toBe('Final blow: harvest 1, cast Ignite');
       expect(q(el, '.action-bar')).toBeNull();
-      expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 30s · your final blow');
+      expect(q(el, '#priority-timer')!.textContent).toBe('30s · your final blow');
 
       const before = sent.length;
       await vi.advanceTimersByTimeAsync(29_999);
@@ -889,7 +890,7 @@ describe('with the real engine and Willow', () => {
       click(q(el, '#my-being-zone .card[data-id="c9400"]'));
       click(q(el, '#btn-done-attackers')); // → pre-damage, the player holding priority
       expect([lc.state.combatStep, lc.state.priorityPlayer]).toEqual(['pre-damage', HUMAN]);
-      expect(q(el, '#btn-pass-priority')!.textContent).toBe('⚡ Pass Priority (before damage)');
+      expect(seen(q(el, '#btn-pass-priority'))).toBe('[bolt] Pass Priority (before damage)');
 
       await castIntoOwnWindow(el);
       expect(lc.state.finalBlow).toEqual({ uid: HUMAN, both: false });
@@ -924,7 +925,7 @@ describe('with the real engine and Willow', () => {
       expect(lc.state.p1State.willPower).toBe(0);
       expect(lc.state.finalBlow).toEqual({ uid: HUMAN, both: false });
       expect(overlays(el)).toEqual(['final-blow-overlay']);
-      expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 30s · your final blow');
+      expect(q(el, '#priority-timer')!.textContent).toBe('30s · your final blow');
 
       click(q(el, '#final-blow-strike'));
       await settle();
@@ -971,7 +972,7 @@ describe('with the real engine and Willow', () => {
       expect(lc.state.finalBlow).toEqual({ uid: HUMAN, both: false });
       expect([lc.state.currentTurn, lc.state.phase]).toEqual([BOT, 'play1']);
       expect(overlays(el)).toEqual(['final-blow-overlay']);
-      expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 30s · your final blow');
+      expect(q(el, '#priority-timer')!.textContent).toBe('30s · your final blow');
 
       // The turn went no further (no advancePhase into combat) and did not end (no
       // turn popup); the player's wait runs on.
@@ -981,7 +982,7 @@ describe('with the real engine and Willow', () => {
       expect([lc.state.currentTurn, lc.state.phase]).toEqual([BOT, 'play1']);
       expect(q(el, '#turn-popup-overlay')).toBeNull();
       expect(overlays(el)).toEqual(['final-blow-overlay']);
-      expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 1s · your final blow');
+      expect(q(el, '#priority-timer')!.textContent).toBe('1s · your final blow');
 
       click(q(el, '#final-blow-strike'));
       await settle();
@@ -1067,7 +1068,7 @@ describe('with the real engine and Willow', () => {
       expect(lc.state.finalBlow).toEqual({ uid: HUMAN, both: false });
       expect([lc.state.currentTurn, lc.state.phase, lc.state.combatStep]).toEqual([BOT, 'play2', 'none']);
       expect(overlays(el)).toEqual(['final-blow-overlay']);
-      expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 30s · your final blow');
+      expect(q(el, '#priority-timer')!.textContent).toBe('30s · your final blow');
 
       const botMoves = moves(sent, BOT).length;
       await vi.advanceTimersByTimeAsync(29_000);

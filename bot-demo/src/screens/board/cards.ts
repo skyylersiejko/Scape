@@ -3,14 +3,21 @@
 // the damage it has taken); how it stands there, its tooltip. What a click or a drag does with one is the
 // screen's part (screens/GameScreen.ts).
 import { CARD_DEFS } from '../../game/constants';
+import { icon, type IconName, type IconSize } from '../../ui/icons';
 import type { CardInstance, CardType, PlayerGameState } from '../../types';
 
-const EMOJI: Readonly<Record<CardType, string>> = { being: '🐉', landscape: '🌿', ancient: '⭐', spell: '✨' };
+const KIND: Readonly<Record<CardType, IconName>> = { being: 'being', landscape: 'landscape', ancient: 'ancient', spell: 'spell' };
 
-/** The sign of a card's kind, in a line of text or where its picture is missing. */
-export function emojiOf(defId: string): string {
+/** The icon of a card's kind, in a line of text or where its picture is missing; null: no such card. */
+export function kindOf(defId: string): IconName | null {
   const def = CARD_DEFS[defId];
-  return def ? EMOJI[def.type] : '?';
+  return def ? KIND[def.type] : null;
+}
+
+/** The same as markup. */
+export function kindIcon(defId: string, size?: IconSize): string {
+  const kind = kindOf(defId);
+  return kind ? icon(kind, { size }) : '?';
 }
 
 /** Which of a row's cards lie on their side, in their order: board.css overlaps them when they don't all fit. */
@@ -76,13 +83,13 @@ export function cardHtml(card: CardInstance, look: CardLook = {}): string {
 
   const picture = def.imageUrl
     ? `<img src="${def.imageUrl}" alt="${def.name}" onerror="this.style.display='none'" />`
-    : `<div class="card-image-placeholder">${emojiOf(card.defId)}</div>`;
+    : `<div class="card-image-placeholder">${kindIcon(card.defId, 32)}</div>`;
 
   // The power and the toughness are printed on the picture: their words are for a screen reader.
   const numbers = def.type === 'being'
     ? `<span class="card-power">${def.power}</span><span class="card-toughness">${def.toughness}</span>${
       card.counters > 0 ? `<span class="card-counters" title="Damage this turn">-${card.counters}</span>` : ''}${
-      inHand ? `<span class="card-price" title="Landscapes to tap">🌿${look.handPrice}</span>` : ''}`
+      inHand ? `<span class="card-price" title="Landscapes to tap">${icon('landscape')}${look.handPrice}</span>` : ''}`
     : def.type === 'spell' && inHand ? `<span class="card-cost" title="Will-Power">${look.handPrice}WP</span>`
     : '';
 
@@ -93,7 +100,7 @@ export function cardHtml(card: CardInstance, look: CardLook = {}): string {
         <div class="card-name">${def.name}</div>
         ${numbers && `<div class="card-stats">${numbers}</div>`}
         ${look.onStack || look.inRitual ? `<div class="stack-badge-small">${look.onStack ? 'STACK' : 'RITUAL'}</div>` : ''}
-        ${look.picksAttacker ? '<div class="block-select-indicator">🛡→</div>' : ''}
+        ${look.picksAttacker ? `<div class="block-select-indicator">${icon('block')}→</div>` : ''}
         <div class="tooltip">${def.name}<br><span class="text-dim">${def.description}</span>${look.hint ?? ''}</div>
       </div>
     `;

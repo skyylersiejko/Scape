@@ -94,7 +94,7 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
 
     // Ada comes back to her win. Bram has not said yes, so it waits for him or the dispute window.
     await comeBack(world.url, ada);
-    await until("Ada's victory", () => winTitle(ada.page), (t) => t === '🏆 VICTORY!', 30_000);
+    await until("Ada's victory", () => winTitle(ada.page), (t) => t === 'VICTORY!', 30_000);
     const waiting = await until('the result line', () => read(ada.page, '#match-result'), (now) => now !== '', 15_000);
     await pressAs(ada, '#btn-back-lobby');
     await inLobby(ada.page, 'Ada');
@@ -108,7 +108,7 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
     const casualMid = await pairCasual(ada, cass);
     await pick(ada, cass, ['nest_of_swarm', 'nest_of_swarm']);
     await concede(cass);
-    expect(await ended(ada, cass)).toEqual(['🏆 VICTORY!', '💀 DEFEAT!']);
+    expect(await ended(ada, cass)).toEqual(['VICTORY!', 'DEFEAT!']);
     expect((await world.ns.match(mid)).result?.applied, 'the ranked result is still open').toBeUndefined();
     await pressAs(ada, '#btn-back-lobby');
     await inLobby(ada.page, 'Ada');
@@ -116,7 +116,7 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
 
     // Bram comes back: his defeat, his yes, and the apply. Ada's gate opens.
     await comeBack(world.url, bram);
-    await until("Bram's defeat", () => winTitle(bram.page), (t) => t === '💀 DEFEAT!', 30_000);
+    await until("Bram's defeat", () => winTitle(bram.page), (t) => t === 'DEFEAT!', 30_000);
     const m2 = await applied(mid, ada, bram);
     expect(m2.result!.applied).toMatchObject({ w: ada.uid, da: 0, db: 0 });
     await until("Ada's gate opens", () => rankedButton(ada.page), (now) => now === 'Play Ranked', 30_000);
@@ -255,7 +255,7 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
     const seq0 = (await world.ns.match(mid)).head!.seq;
     await playBoth([person(fay), person(gus)], { enough: async () => ((await world.ns.match(mid)).head?.seq ?? 0) >= seq0 + 12, limitMs: 180_000 });
     await concede(gus);
-    expect(await ended(fay, gus)).toEqual(['🏆 VICTORY!', '💀 DEFEAT!']);
+    expect(await ended(fay, gus)).toEqual(['VICTORY!', 'DEFEAT!']);
     await applied(mid, fay, gus);
     const fayLog = (await world.ns.rest<Record<string, { by: string; t?: string }>>(`mchat/${mid}/m`)) ?? {};
 
@@ -328,7 +328,7 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
     const seq0 = (await world.ns.match(mid)).head!.seq;
     await playBoth([person(hal), person(ivy)], { enough: async () => ((await world.ns.match(mid)).head?.seq ?? 0) >= seq0 + 6, limitMs: 180_000 });
     await concede(ivy);
-    expect(await ended(hal, ivy)).toEqual(['🏆 VICTORY!', '💀 DEFEAT!']);
+    expect(await ended(hal, ivy)).toEqual(['VICTORY!', 'DEFEAT!']);
     await applied(mid, hal, ivy);
     away.stop();
     expect(away.seen, 'Ivy saw Hal go away').toEqual([]);
@@ -369,7 +369,7 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
     await until('tab 1 in the match', () => viewOf(tab1), (v) => v.session === 'playing', 30_000);
     jo.page = tab1;
     await concede(kai);
-    expect(await ended(jo, kai)).toEqual(['🏆 VICTORY!', '💀 DEFEAT!']);
+    expect(await ended(jo, kai)).toEqual(['VICTORY!', 'DEFEAT!']);
     await applied(mid, jo, kai);
     away.stop();
 
@@ -592,7 +592,7 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
     const labels = await boardLabels(wil.page);
     expect(labels.wp).toBe('Yann');
     expect(labels.label).toBe(labels.turn === 'you' ? 'Your turn' : "Yann's turn");
-    expect(labels.clock).toMatch(labels.priority === 'you' ? /^⏱ \d+s · you$/ : /^⏱ \d+s · Yann$/);
+    expect(labels.clock).toMatch(labels.priority === 'you' ? /^\d+s · you$/ : /^\d+s · Yann$/);
     if (labels.priority === 'them') expect(labels.now, 'what goes on').toMatch(/^Yann\b/);
     shots.opponent = await shot(wil.page, 'between-b7-opponent-named');
     // Wil's Volcano asks whom to hit: the opponent's button says his name.
@@ -600,9 +600,9 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
     await until('Wil may act', async () => (await matchView(wil.page)).phase === 'play1' && !(await visible(wil.page, '#turn-popup-overlay')), Boolean, 30_000);
     const ancient = await wil.page.$eval('.player-area .ancient-col .card', (c) => (c as HTMLElement).dataset.id ?? '');
     await wil.page.dblclick(`.player-area .ancient-col .card[data-id="${ancient}"]`);
-    const picker = await until('the Volcano picker', () => wil.page.$$eval('.overlay .btn-target', (b) => b.map((x) => x.textContent?.trim() ?? '')), (t) => t.length > 0, 10_000);
+    const picker = await until('the Volcano picker', () => wil.page.$$eval('.overlay .btn-target', (b) => b.map((x) => `${x.querySelector('img.ico[src$="/target.svg"]') ? '[target] ' : ''}${x.textContent?.trim() ?? ''}`)), (t) => t.length > 0, 10_000);
     // The player to hit (the opponent's beings, Insects of his Nest, may be there too).
-    expect(picker.filter((target) => target.startsWith('🎯')), `the targets: ${picker.join(' | ')}`).toEqual(['🎯 Yann']);
+    expect(picker.filter((target) => target.startsWith('[target]')), `the targets: ${picker.join(' | ')}`).toEqual(['[target] Yann']);
     shots.picker = await shot(wil.page, 'between-b7-volcano-picker');
     await wil.page.click('#btn-cancel-anc');
     // A desktop window as narrow as a phone, or as low. Bug E2E-3: at 390 px the long name pushed the
@@ -623,7 +623,7 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
     expect(bars, 'the info bar').toEqual({ 'board-desktop-390x844': [], 'board-desktop-844x390': [] });
     await yann.page.setViewportSize(DESKTOP);
     await concede(yann);
-    expect(await ended(yann, wil)).toEqual(['💀 DEFEAT!', '🏆 VICTORY!']);
+    expect(await ended(yann, wil)).toEqual(['DEFEAT!', 'VICTORY!']);
     const results: Record<string, string> = { loser: await read(yann.page, '#win-overlay p'), winner: await read(wil.page, '#win-overlay p') };
     expect(results).toEqual({ loser: `${LONG} won this time!`, winner: 'You defeated Yann!' });
     await look('result-1280', yann.page);
@@ -670,7 +670,7 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
       await look(`phone-board-${at}`, pia.page);
     }
     await concede(wil);
-    expect(await ended(pia, wil)).toEqual(['🏆 VICTORY!', '💀 DEFEAT!']);
+    expect(await ended(pia, wil)).toEqual(['VICTORY!', 'DEFEAT!']);
     results.phone = await read(pia.page, '#win-overlay p');
     await look('phone-result-844x390', pia.page);
     // Upright at the end (reports/e2e.md, smaller things, 7): the result starts beside the chat button, not

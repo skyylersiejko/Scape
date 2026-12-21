@@ -7,6 +7,7 @@ import type { CardInstance, CombatStep, GamePhase, GameState } from '../../src/t
 import { createInitialGameState } from '../../src/game/engine';
 import { applyAction } from '../../src/game/reducer';
 import { GameScreen } from '../../src/screens/GameScreen';
+import { seen } from '../ui/seen';
 import { DESKTOP, FakeOnlineController, PHONE, SEED, T, mount, windowSize, withPlayer } from '../match/local/fakes';
 
 const ANN = 'uid-ann-7f3';
@@ -81,7 +82,7 @@ describe.each([['the wide board', DESKTOP], ['the phones\' board', PHONE]] as co
   it('a spell may be let go on any row, and then asks for its target', () => {
     const { ctl, el, q, card } = open(annsTurn());
     drag(card(held('ignite')), q('#my-landscapes'));
-    expect([ctl.acts, el.querySelector('#target-overlay .dialog-title')?.textContent]).toEqual([[], '⚡ Choose a Target']);
+    expect([ctl.acts, seen(el.querySelector('#target-overlay .dialog-title'))]).toEqual([[], '[bolt] Choose a Target']);
   });
 
   it('a card of the hand let go over another one takes its place', () => {

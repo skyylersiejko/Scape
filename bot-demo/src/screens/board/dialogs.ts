@@ -16,8 +16,9 @@ import { legalOf, whyIllegal, type LegalCtx } from '../../game/legal';
 import { owedChoice } from '../../game/pending';
 import { damageOf, inPlay, isBeing, isLandscape, powerOf, priceOf, studyDamage, studyWorth } from '../../game/rules';
 import { el, type Child } from '../../ui/dom';
+import { iconEl, type IconName } from '../../ui/icons';
 import { refusalText } from '../../ui/refusals';
-import { emojiOf } from './cards';
+import { kindOf } from './cards';
 import '../../styles/dialogs.css';
 
 /** The game's screen, as its dialogs need it. */
@@ -52,6 +53,8 @@ type Tone = 'green' | 'red' | 'gold' | 'cyan' | 'purple';
 interface DialogParts {
   readonly id: string;
   readonly title: string;
+  /** The icon before the title. */
+  readonly sign?: IconName;
   readonly tone: Tone;
   /** What it is about, under the title. */
   readonly text: string;
@@ -74,13 +77,13 @@ interface Choice {
   readonly disabled?: boolean;
 }
 
-interface Picker extends Pick<DialogParts, 'id' | 'title' | 'tone' | 'text'> {
+interface Picker extends Pick<DialogParts, 'id' | 'title' | 'sign' | 'tone' | 'text'> {
   readonly choices: readonly Choice[];
   /** The way out. Without it a choice has to be made. */
   readonly cancel?: { readonly id: string; readonly label?: string };
 }
 
-interface Form extends Pick<DialogParts, 'title' | 'tone' | 'text'> {
+interface Form extends Pick<DialogParts, 'title' | 'sign' | 'tone' | 'text'> {
   /** The ids: `#<name>-overlay`, `#btn-<name>-confirm`, `#btn-<name>-cancel`. */
   readonly name: string;
   readonly fields: Child;
@@ -157,8 +160,14 @@ const boxes = (name: string, className: string, cards: readonly CardInstance[]):
 /** The ticked cards of `boxes`. */
 const tickedIn = (cards: HTMLElement): CardId[] => [...cards.querySelectorAll('input')].filter(box => box.checked).map(box => box.value);
 
+/** The icon of a card's kind, before its name. */
+const kindSign = (c: CardInstance): Child => {
+  const kind = kindOf(c.defId);
+  return kind ? iconEl(kind) : '?';
+};
+
 /** A button's label: what it does, and under it what that takes. */
-const option = (name: string, price: string): Child => [el('span', { class: 'dialog-option' }, name), el('span', { class: 'dialog-small' }, price)];
+const option = (name: Child, price: string): Child => [el('span', { class: 'dialog-option' }, name), el('span', { class: 'dialog-small' }, price)];
 
 const button = (id: string, className: string, label: string, click: () => void): HTMLElement =>
   el('button', { class: `btn-flat ${className}`, attrs: { type: 'button', id }, on: { click } }, label);
@@ -175,17 +184,17 @@ export class BoardDialogs {
 
   /** An Ignite or a Spike from the hand. */
   aim(cardId: CardId): void {
-    this.target(cardId, { title: '⚡ Choose a Target', text: 'Click a target or cancel.', close: 'Cancel' }, this.toDamage());
+    this.target(cardId, { title: 'Choose a Target', sign: 'bolt', text: 'Click a target or cancel.', close: 'Cancel' }, this.toDamage());
   }
 
   /** A Cancel from the hand: which card on the stack it takes, or that it leaves the game for a new Ancient. */
   cancel(cardId: CardId): void {
     const aims = this.host.onTheStack();
-    const words = aims.length > 0 ? { title: '🚫 Cancel which card?', text: 'From the top of the stack down.' }
-      : { title: '🚫 Cancel', text: 'There is no card on the stack to cancel.' };
+    const words = aims.length > 0 ? { title: 'Cancel which card?', sign: 'cancel' as const, text: 'From the top of the stack down.' }
+      : { title: 'Cancel', sign: 'cancel' as const, text: 'There is no card on the stack to cancel.' };
     const exile = this.legal('exileCancel').find(a => a.cardId === cardId);
     this.target(cardId, { ...words, close: 'Back' }, aims, exile && [{
-      id: 'btn-exile-cancel', label: option('⭐ Exile it for a new Ancient', this.exilePrice(cardId)), pick: () => this.host.move(exile),
+      id: 'btn-exile-cancel', label: option([iconEl('ancient'), ' Exile it for a new Ancient'], this.exilePrice(cardId)), pick: () => this.host.move(exile),
     }]);
   }
 
@@ -200,11 +209,11 @@ export class BoardDialogs {
 
   /** What the card in the hand is aimed at, from `aims`, and what else can be done with it (`more`). `close` is the word on the way back. */
   private target(
-    cardId: CardId, words: { readonly title: string; readonly text: string; readonly close: string }, aims: readonly Aim[],
+    cardId: CardId, words: { readonly title: string; readonly sign: IconName; readonly text: string; readonly close: string }, aims: readonly Aim[],
     more: readonly Choice[] = [],
   ): void {
     this.pick({
-      id: 'target-overlay', title: words.title, tone: 'green', text: words.text,
+      id: 'target-overlay', title: words.title, sign: words.sign, tone: 'green', text: words.text,
       choices: [...aims.map(({ target, label }) => this.targetChoice(target, label, { t: 'playCard', cardId, target })), ...more],
       cancel: { id: 'btn-cancel-target', label: words.close },
     });
@@ -212,7 +221,7 @@ export class BoardDialogs {
 
   volcano(): void {
     this.pick({
-      id: 'volcano-overlay', title: '🌋 Smoldering Volcano', tone: 'red',
+      id: 'volcano-overlay', title: 'Smoldering Volcano', sign: 'volcano', tone: 'red',
       text: `Deal ${damageOf('smoldering_volcano')} damage to any target.`,
       choices: this.toDamage().map(({ target, label }) => this.targetChoice(target, label, { t: 'useAncient', target })),
       cancel: { id: 'btn-cancel-anc' },
@@ -223,7 +232,7 @@ export class BoardDialogs {
   toDamage(): Aim[] {
     const beings = (ps: PlayerGameState, whose: string): Aim[] =>
       inPlay(ps).filter(isBeing).map(c => ({ target: c.id, label: whose + nameOf(c) }));
-    return [{ target: 'opponent', label: `🎯 ${this.host.opponent}` },
+    return [{ target: 'opponent', label: this.host.opponent },
       ...beings(getOpponentState(this.host.state(), this.host.uid), ''), ...beings(this.mine(), 'Your ')];
   }
 
@@ -233,7 +242,8 @@ export class BoardDialogs {
   }
 
   private targetChoice(target: Target, label: string, action: GameAction): Choice {
-    return { label, class: target === 'opponent' ? 'is-player' : '', data: { target }, pick: () => this.host.move(action) };
+    const player = target === 'opponent';
+    return { label: player ? [iconEl('target'), ' ', label] : label, class: player ? 'is-player' : '', data: { target }, pick: () => this.host.move(action) };
   }
 
   /** The board was drawn again, which took every dialog away, and the game goes on. */
@@ -249,7 +259,7 @@ export class BoardDialogs {
   private theirHand(): void {
     const { hand } = getOpponentState(this.host.state(), this.host.uid);
     this.pick({
-      id: 'cavern-overlay', title: '🔮 Cavern of the See', tone: 'cyan',
+      id: 'cavern-overlay', title: 'Cavern of the See', sign: 'search', tone: 'cyan',
       text: `${this.host.opponent}'s hand, ${several(hand.length, 'card', 'cards')}. Choose the one that goes back into their deck. They draw one for it.`,
       choices: hand.map(c => this.cardChoice(c, 'cavern-card-btn', { t: 'recycle', cardId: c.id }, CARD_DEFS[c.defId]?.description)),
     });
@@ -264,7 +274,7 @@ export class BoardDialogs {
       id, label: option(name, price), disabled: !ways.includes(k), pick: () => this.host.move({ t: 'playCard', cardId, pay: { k } }),
     });
     this.pick({
-      id: 'wasp-payment-overlay', title: '🐝 Play Wasp (2/3 Flyer)', tone: 'gold', text: 'Choose how to summon the Wasp:',
+      id: 'wasp-payment-overlay', title: 'Play Wasp (2/3 Flyer)', sign: 'flyer', tone: 'gold', text: 'Choose how to summon the Wasp:',
       choices: [
         {
           id: 'btn-wasp-discard', label: option('OPTION A', 'Exhaust 2 Landscapes + discard a card'),
@@ -280,7 +290,7 @@ export class BoardDialogs {
   /** The card is chosen first. Then it is one move, the discard and the Wasp: both or neither. */
   private waspDiscard(waspId: CardId): void {
     this.pick({
-      id: 'wasp-discard-overlay', title: '🗑 DISCARD A CARD (Wasp Cost)', tone: 'gold',
+      id: 'wasp-discard-overlay', title: 'DISCARD A CARD (Wasp Cost)', sign: 'discard', tone: 'gold',
       text: "Choose 1 card to discard as part of the Wasp's alternate cost.",
       choices: this.mine().hand.filter(c => c.id !== waspId).map(c =>
         this.cardChoice(c, 'wasp-discard-btn', { t: 'playCard', cardId: waspId, pay: { k: 'discard', cardId: c.id } })),
@@ -291,7 +301,7 @@ export class BoardDialogs {
   /** The card that is owed once the Ancient and two landscapes are given up. */
   discard(): void {
     this.pick({
-      id: 'discard-overlay', title: '🗑 DISCARD A CARD', tone: 'gold', text: 'Choose 1 card from your hand to discard.',
+      id: 'discard-overlay', title: 'DISCARD A CARD', sign: 'discard', tone: 'gold', text: 'Choose 1 card from your hand to discard.',
       choices: this.mine().hand.map(c => this.cardChoice(c, 'discard-card-btn', { t: 'discard', cardId: c.id })),
     });
   }
@@ -304,7 +314,7 @@ export class BoardDialogs {
     this.discarding = ticked;
     price.addEventListener('change', () => { this.discarding = tickedIn(price); });
     this.paid({
-      name: 'discard-three', title: '🗑 DISCARD 3, DRAW 1', tone: 'gold', confirm: 'Discard',
+      name: 'discard-three', title: 'DISCARD 3, DRAW 1', sign: 'discard', tone: 'gold', confirm: 'Discard',
       text: 'Three cards of your hand go into your yard, and you draw a new one.',
       fields: price, price,
       need: () => 3,
@@ -324,7 +334,7 @@ export class BoardDialogs {
     const which = list('cultivate-yard-select', beings.map(c => [c.id, `${nameOf(c)}: ${powerOf(c)} power`]));
     const price = boxes('Give up', 'sac-being-cb', this.mine().battlefield.filter(isBeing));
     this.paid({
-      name: 'cultivate', title: '🌱 CULTIVATE', tone: 'green', confirm: 'Summon',
+      name: 'cultivate', title: 'CULTIVATE', sign: 'sprout', tone: 'green', confirm: 'Summon',
       text: 'Give up beings whose power adds up to the power of a being in your yard. That being comes back, exhausted.',
       fields: [field('Bring back', which), price], which, price,
       fits: () => new Set(moves.filter(m => m.yardBeingId === which.value).flatMap(m => m.sacrificeIds)),
@@ -352,7 +362,7 @@ export class BoardDialogs {
     aimAgain();
     const price = boxes('Give up', 'sac-card-cb', this.mine().battlefield);
     this.paid({
-      name: 'study', title: '📚 STUDY', tone: 'purple', confirm: 'Cast',
+      name: 'study', title: 'STUDY', sign: 'book', tone: 'purple', confirm: 'Cast',
       text: 'Cast a spell from your yard, which then leaves the game. Give up what is worth its cost: a being counts its power, a landscape 1. You also take twice its cost as damage, at once.',
       fields: [field('Spell', which), aim, price], which, price,
       fits: () => new Set(moves.filter(m => m.yardSpellId === which.value).flatMap(m => m.sacrificeIds)),
@@ -378,7 +388,7 @@ export class BoardDialogs {
     const land = list('evolve-land-select',
       unlike(this.mine().battlefield.filter(c => moves.some(m => m.landscapeId === c.id)), asItIs).map(c => [c.id, asItIs(c)]));
     this.form({
-      name: 'evolve', title: '🌀 EVOLVE', tone: 'cyan', confirm: 'Evolve',
+      name: 'evolve', title: 'EVOLVE', sign: 'spiral', tone: 'cyan', confirm: 'Evolve',
       text: 'Spend WP, at most as many as you have landscapes, and one of your landscapes becomes a being.',
       fields: [field('Spend', wp), field('Landscape', land)],
       read: () => ({ t: 'evolve', wp: Number(wp.value), landscapeId: land.value }),
@@ -394,7 +404,7 @@ export class BoardDialogs {
     const land = list('nourish-land-select',
       unlike(yard.filter(c => moves.some(m => m.yardLandscapeId === c.id)), nameOf).map(c => [c.id, nameOf(c)]));
     this.form({
-      name: 'nourish', title: '🌿 NOURISH', tone: 'green', confirm: 'Nourish',
+      name: 'nourish', title: 'NOURISH', sign: 'landscape', tone: 'green', confirm: 'Nourish',
       text: 'Give up a being, and a landscape comes back from your yard into your hand.',
       fields: [field('Give up', being), field('Take back', land)],
       read: () => ({ t: 'nourish', beingId: being.value, yardLandscapeId: land.value }),
@@ -406,7 +416,7 @@ export class BoardDialogs {
     if (this.legal('sacAncientAndLandscapes').length === 0) return this.host.late();
     const price = boxes('Give up', 'sac-land-cb', this.mine().battlefield.filter(isLandscape));
     this.paid({
-      name: 'sac-ancient', title: '⭐ SAC ANCIENT + 2 LANDSCAPES', tone: 'gold', confirm: 'Sacrifice',
+      name: 'sac-ancient', title: 'SAC ANCIENT + 2 LANDSCAPES', sign: 'ancient', tone: 'gold', confirm: 'Sacrifice',
       text: 'Give up your Ancient and 2 landscapes. You draw 3 cards, then discard 1.',
       fields: price, price,
       need: () => 2,
@@ -426,7 +436,7 @@ export class BoardDialogs {
       overlay.remove();
     };
     const overlay = this.open({
-      id: 'bug-report-overlay', title: '🐛 Report a Bug', tone: 'gold',
+      id: 'bug-report-overlay', title: 'Report a Bug', sign: 'bug', tone: 'gold',
       text: 'Tell us what happened, what you expected, and what was on the board. A picture helps.',
       body: BUG_LINKS.map(([href, label]) => el('a', { class: 'dialog-link', attrs: { href, target: '_blank', rel: 'noopener noreferrer' } }, label)),
       foot: button('btn-bug-close', 'btn-green', 'Close', close),
@@ -444,9 +454,9 @@ export class BoardDialogs {
     return legalOf(this.host.state(), this.host.uid, t, this.host.rules());
   }
 
-  private open({ id, title, tone, text, body, hint, foot, escape }: DialogParts): HTMLElement {
+  private open({ id, title, sign, tone, text, body, hint, foot, escape }: DialogParts): HTMLElement {
     const box = el('div', { class: 'dialog', attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': `${id}-title`, tabindex: -1 } },
-      el('div', { class: `dialog-title is-${tone}`, attrs: { id: `${id}-title` } }, title),
+      el('div', { class: `dialog-title is-${tone}`, attrs: { id: `${id}-title` } }, sign && [iconEl(sign), ' '], title),
       el('div', { class: 'dialog-body' }, el('p', { class: 'dialog-text' }, text), body),
       hint,
       foot && el('div', { class: 'dialog-foot' }, foot));
@@ -479,12 +489,12 @@ export class BoardDialogs {
     });
   }
 
-  /** A card to press: its emoji, its name and numbers, and `text` under them. */
+  /** A card to press: the icon of its kind, its name and numbers, and `text` under them. */
   private cardChoice(c: CardInstance, className: string, action: GameAction, text?: string): Choice {
     return {
       class: className, data: { id: c.id }, pick: () => this.host.move(action),
       label: [
-        el('span', { class: 'dialog-emoji' }, emojiOf(c.defId)), el('span', null, nameOf(c)),
+        el('span', { class: 'dialog-kind' }, kindSign(c)), el('span', null, nameOf(c)),
         text && el('span', { class: 'dialog-small' }, text),
       ],
     };

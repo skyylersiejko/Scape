@@ -11,6 +11,7 @@ import type { Uid } from '../../src/game/actions/types';
 import { getPlayerState } from '../../src/game/engine';
 import { LocalBotController } from '../../src/match/LocalBotController';
 import { GameScreen } from '../../src/screens/GameScreen';
+import { iconOf, seen } from '../ui/seen';
 import { P1, P2 } from '../reducer/fixtures';
 import { idOf, position, times, type Spec } from '../legal/positions';
 import { BOT, FakeOnlineController, HUMAN, T, mount } from '../match/local/fakes';
@@ -64,7 +65,7 @@ async function redraw(): Promise<void> {
   await vi.advanceTimersByTimeAsync(0);
 }
 const note = (el: HTMLElement): string | undefined => q(el, '#notice-toast .ritual-toast-msg')?.textContent ?? undefined;
-const buttons = (el: HTMLElement, dialog: string): string[] => [...el.querySelectorAll(`${dialog} button`)].map(b => b.textContent!);
+const buttons = (el: HTMLElement, dialog: string): string[] => [...el.querySelectorAll(`${dialog} button`)].map(b => seen(b));
 const overlays = (el: HTMLElement): string[] => [...el.querySelectorAll('.overlay')].map(o => o.id);
 const options = (el: HTMLElement, list: string): string[] => [...q<HTMLSelectElement>(el, list)!.options].map(o => o.textContent!);
 const ticked = (el: HTMLElement): string[] => [...el.querySelectorAll<HTMLInputElement>('input:checked')].map(b => b.value);
@@ -179,7 +180,7 @@ describe.each(KINDS)('Smoldering Volcano %s', (_, open, them) => {
   it('offers the other player, their beings and then one\'s own', async () => {
     const t = open(VOLCANO);
     await useAncient(t);
-    expect(buttons(t.el, '#volcano-overlay')).toEqual([`🎯 ${them}`, 'Pondus (3/3)', 'Insect (1/1)', 'Your Wasp (2/3)', 'Cancel']);
+    expect(buttons(t.el, '#volcano-overlay')).toEqual([`[target] ${them}`, 'Pondus (3/3)', 'Insect (1/1)', 'Your Wasp (2/3)', 'Cancel']);
     await click(t.el, '#volcano-overlay [data-target="opponent"]');
     expect(getPlayerState(t.state(), t.them).willPower).toBe(10 - 3);
     expect(overlays(t.el)).toEqual([]);
@@ -279,7 +280,7 @@ describe.each(KINDS)('an Ignite from the hand %s', (_, open, them) => {
   it('can be aimed at one\'s own being as well', async () => {
     const t = open({ me: { hand: ['ignite'], field: ['merfolk', 'landscape'] }, opp: { field: ['insect'] } });
     await click(t.el, `#hand-cards [data-id="${t.mine('ignite')}"]`);
-    expect(buttons(t.el, '#target-overlay')).toEqual([`🎯 ${them}`, 'Insect (1/1)', 'Your Merfolk (2/2)', 'Cancel']);
+    expect(buttons(t.el, '#target-overlay')).toEqual([`[target] ${them}`, 'Insect (1/1)', 'Your Merfolk (2/2)', 'Cancel']);
     await click(t.el, `#target-overlay [data-target="${t.mine('merfolk')}"]`);
     expect(t.state().stack).toMatchObject([{ cardDefId: 'ignite', target: t.mine('merfolk') }]);
   });
@@ -440,7 +441,8 @@ it('Study in an answer: each spell has the targets that it has from the hand, an
   await ritual(t, 'btn-ritual-study');
   expect(aims()).toEqual(['1 · Bo\'s Ignite → your Wasp']);
   await choose(t.el, '#study-spell-select', spike.id);
-  expect(aims()).toEqual(['🎯 Bo', 'Pondus (3/3)', 'Your Wasp (2/3)']);
+  // A list's line holds no picture: the other player is there by name.
+  expect(aims()).toEqual(['Bo', 'Pondus (3/3)', 'Your Wasp (2/3)']);
   await choose(t.el, '#study-spell-select', grow.id);
   expect(aims()).toBeNull();
 
@@ -561,7 +563,7 @@ it('against Willow the result says how the game was won; online the match\'s own
 });
 
 describe('what happens by itself is said over the board, with the players\' names', () => {
-  const popup = (el: HTMLElement) => [...el.querySelectorAll('#ritual-toast > div')].map(d => d.textContent!.trim());
+  const popup = (el: HTMLElement) => [...el.querySelectorAll('#ritual-toast > div')].map(d => seen(d).trim());
 
   it('a landscape that comes from the deck after three turns without one: no ritual, and only once the turn\'s own popup is closed', async () => {
     const t = online({ me: { field: ['landscape'], deck: ['landscape', 'insect', 'insect'] } });
@@ -569,7 +571,7 @@ describe('what happens by itself is said over the board, with the players\' name
     await click(t.el, '#btn-end-turn');
     expect([q(t.el, '#turn-popup-overlay') !== null, popup(t.el)]).toEqual([true, []]);
     await click(t.el, '#btn-turn-popup-okay');
-    const said = ['🔮', '🌱 You have played no landscape for three turns: one comes from the deck, exhausted.'];
+    const said = ['[ritual]', '[sprout] You have played no landscape for three turns: one comes from the deck, exhausted.'];
     expect(popup(t.el)).toEqual(said);
 
     // It stays for its time while the board is drawn again, and is gone then.
@@ -587,7 +589,7 @@ describe('what happens by itself is said over the board, with the players\' name
     await ritual(t, 'btn-ritual-nourish');
     await click(t.el, '#btn-nourish-confirm');
     const [, said, sub] = popup(t.el);
-    expect(said).toMatch(/^🌿 NOURISH: Insect /);
+    expect(said).toMatch(/^\[landscape\] NOURISH: Insect /);
     expect(sub).toBe('RITUAL ACTIVATED');
   });
 });
@@ -622,8 +624,9 @@ it('a name that looks like markup is text in every dialog', async () => {
   screen = new GameScreen(() => {}, { controller: ctl, opponentName: '<img src=x>' });
   const el = mount(screen.getElement());
   await useAncient({ el, me: ANN, them: BO, state: () => ctl.state, mine: () => '' });
-  expect(buttons(el, '#volcano-overlay')).toEqual(['🎯 <img src=x>', 'Cancel']);
-  expect(el.querySelectorAll('#volcano-overlay img')).toHaveLength(0);
+  expect(buttons(el, '#volcano-overlay')).toEqual(['[target] <img src=x>', 'Cancel']);
+  // The only pictures are the game's own icons: the title's and the other player's.
+  expect([...el.querySelectorAll('#volcano-overlay img')].map(iconOf)).toEqual(['volcano', 'target']);
 });
 
 describe.each(KINDS)('"Report a Bug" %s', (_, open) => {
@@ -661,11 +664,11 @@ describe.each(KINDS)('"Report a Bug" %s', (_, open) => {
 });
 
 describe('leaving', () => {
-  const words = (el: HTMLElement, sel: string): string => q(el, sel)!.textContent!.trim();
+  const words = (el: HTMLElement, sel: string): string => seen(q(el, sel)).trim();
 
   it.each([
-    ['against Willow', againstWillow, '🏠 Leave this game(it ends)', 'Back to the start page'],
-    ['online', online, '🏠 Exit to Lobby(game stays active)', 'Return to Lobby'],
+    ['against Willow', againstWillow, '[home] Leave this game(it ends)', 'Back to the start page'],
+    ['online', online, '[home] Exit to Lobby(game stays active)', 'Return to Lobby'],
   ] as const)('%s, the settings and the result say where it leads and what becomes of the game', async (_, open, leave, back) => {
     const t = open({});
     await click(t.el, '#btn-settings');

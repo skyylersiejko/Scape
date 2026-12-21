@@ -12,6 +12,7 @@ import { createInitialGameState, getPlayerState } from '../../src/game/engine';
 import { applyAction } from '../../src/game/reducer';
 import { LocalBotController } from '../../src/match/LocalBotController';
 import { GameScreen } from '../../src/screens/GameScreen';
+import { seen } from '../ui/seen';
 import { BOT, DESKTOP, FakeOnlineController, HUMAN, PASS_BUTTON, PHONE, SEED, T, genesis, mount, windowSize, withPlayer } from '../match/local/fakes';
 
 const ANN = 'uid-ann-7f3';
@@ -92,15 +93,15 @@ const stackLines = (el: HTMLElement): string[] =>
   [...el.querySelectorAll('.stack-entry-info')].map(e => (e.textContent ?? '').replace(/\s+/g, ' ').trim());
 /** What the board says about it: a phone in the stack's popup, the wide board in the line between the two sides. */
 const stackHint = (el: HTMLElement): string | undefined =>
-  (q(el, '.priority-banner-player') ?? q(el, '.priority-banner-bot') ?? q(el, '.center-phase-desc'))?.textContent?.trim();
+  seen(q(el, '.priority-banner-player') ?? q(el, '.priority-banner-bot') ?? q(el, '.center-phase-desc')).trim() || undefined;
 /** The open list of targets: its title, then its buttons. */
 const list = (el: HTMLElement): string[] | null => {
   const o = q(el, '#target-overlay');
-  return o && [o.querySelector('.dialog-title')!.textContent!,
-    ...[...o.querySelectorAll('button')].map(b => (b.querySelector('.dialog-option') ?? b).textContent!)];
+  return o && [seen(o.querySelector('.dialog-title')),
+    ...[...o.querySelectorAll('button')].map(b => seen(b.querySelector('.dialog-option') ?? b))];
 };
 /** What else a Cancel can do, over the way back. */
-const EXILE = '⭐ Exile it for a new Ancient';
+const EXILE = '[ancient] Exile it for a new Ancient';
 
 beforeEach(() => {
   vi.useFakeTimers({ now: T });
@@ -149,7 +150,7 @@ describe('casting Cancel', () => {
     bo(cast(BO, 2));
     const sent = ctl.acts.length;
     await click(el, card(inHand(ANN, 1)));
-    expect(list(el)).toEqual(['🚫 Cancel which card?', '2 · Bo\'s Ignite → You', '1 · Bo\'s Spike → You', EXILE, 'Back']);
+    expect(list(el)).toEqual(['[cancel] Cancel which card?', '2 · Bo\'s Ignite → You', '1 · Bo\'s Spike → You', EXILE, 'Back']);
     expect(ctl.acts).toHaveLength(sent);
 
     // Back: nothing is cast, and the card is still there to be cast.
@@ -173,14 +174,14 @@ describe('casting Cancel', () => {
     const sent = ctl.acts.length;
     await click(el, card(inHand(ANN, 2)));
     expect(ctl.acts).toHaveLength(sent);
-    expect(list(el)).toEqual(['🚫 Cancel which card?', '1 · your Ignite → Bo\'s Merfolk', EXILE, 'Back']);
+    expect(list(el)).toEqual(['[cancel] Cancel which card?', '1 · your Ignite → Bo\'s Merfolk', EXILE, 'Back']);
   });
 
   it('nothing on the stack: the window says so, and what the card can do instead', async () => {
     const { ctl, el } = open(online(ANN, ['cancel'], []));
     await click(el, card(inHand(ANN, 1)));
     expect(ctl.acts).toEqual([]);
-    expect(list(el)).toEqual(['🚫 Cancel', EXILE, 'Back']);
+    expect(list(el)).toEqual(['[cancel] Cancel', EXILE, 'Back']);
     expect(q(el, '#target-overlay .dialog-text')!.textContent).toBe('There is no card on the stack to cancel.');
     await click(el, '#btn-cancel-target');
     expect(list(el)).toBeNull();
@@ -245,8 +246,8 @@ describe.each([
   },
   {
     board: "a phone's board", size: PHONE,
-    mine: () => '⚡ Answer, or pass to Bo.', theirs: () => '⚡ Bo has priority',
-    passed: '⚡ Bo passed. If you pass too, the stack resolves.',
+    mine: () => '[bolt] Answer, or pass to Bo.', theirs: () => '[bolt] Bo has priority',
+    passed: '[bolt] Bo passed. If you pass too, the stack resolves.',
   },
 ])('what $board says about the stack', ({ size, mine, theirs, passed }) => {
   beforeEach(() => windowSize(size));
@@ -328,7 +329,7 @@ describe('the second click of a double click', () => {
     expect(list(el)).toBeNull();
 
     await click(el, card(inHand(ANN, 2)), [400, 700]);
-    expect(list(el)![0]).toBe('⚡ Choose a Target');
+    expect(list(el)![0]).toBe('[bolt] Choose a Target');
   });
 
   it('is judged by the spot: two quick taps on two cards are two taps', async () => {
@@ -336,7 +337,7 @@ describe('the second click of a double click', () => {
     await click(el, card(inHand(ANN, 1)), [400, 700]);
     await click(el, card(inHand(ANN, 2)), [460, 700], 2);
     expect(ctl.acts).toHaveLength(1);
-    expect(list(el)![0]).toBe('⚡ Choose a Target');
+    expect(list(el)![0]).toBe('[bolt] Choose a Target');
   });
 });
 
