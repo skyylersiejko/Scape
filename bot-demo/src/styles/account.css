@@ -42,8 +42,8 @@
 
 .account-message { padding: 10px 12px; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; border: 1px solid var(--border-bright); background: var(--bg3); }
 .account-message[hidden] { display: none; }
-.account-message[data-tone='error'] { color: #ff8099; border-color: var(--red); background: #1a0008; }
-.account-message[data-tone='good'] { color: var(--green); border-color: var(--green); background: #001a08; }
+.account-message[data-tone='error'] { color: #e9a294; border-color: var(--red); background: #2a1512; }
+.account-message[data-tone='good'] { color: var(--green); border-color: var(--green); background: #1c2416; }
 
 /* ── The account ─────────────────────────────────────────────────────────────── */
 
@@ -55,5 +55,5 @@
 
 @media (max-width: 480px) {
   .page.account-screen { --edge: 10px; --side: 10px; }
-  .page-card.account-card { padding: 16px; box-shadow: 4px 4px 0 var(--purple-dark); }
+  .page-card.account-card { padding: 16px; box-shadow: inset 0 0 0 2px var(--bevel), 4px 4px 0 #000; }
 }

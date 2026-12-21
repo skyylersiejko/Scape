@@ -44,9 +44,9 @@
 .dz-check.is-ok { color: var(--green); }
 .dz-check.is-fail { color: var(--red); }
 .dz-check.is-after { color: var(--text-dim); }
-.dz-table tr.is-fail td { background: #ff2d5522; }
+.dz-table tr.is-fail td { background: #ff6b7d22; }
 .dz-table tr.is-after td { opacity: 0.6; }
-.dz-table tr.is-shown td { background: #a855f733; }
+.dz-table tr.is-shown td { background: #b3a5d833; }
 
 /* The game at one move. */
 .dz-stepper { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

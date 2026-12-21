@@ -12,7 +12,7 @@
 
 .chat-dock .dock-badge {
   flex: none; min-width: 20px; padding: 1px 6px; font-size: 12px; line-height: 1.4; text-align: center;
-  color: #fff; background: #e0284a; border-radius: 10px;
+  color: var(--ink); background: var(--neon-pink); border: 1px solid #000;
 }
 
 /* ── The bar and the list over it ── */
@@ -20,27 +20,27 @@
 .dock-side { display: flex; flex-direction: column; width: 250px; }
 .chat-dock .dock-bar {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 250px; height: 40px; padding: 0 12px;
-  font-size: 14px; letter-spacing: 0; text-transform: none; color: var(--text); background: #2d1b69;
-  border: 2px solid #a855f7; border-bottom: 0; box-shadow: none;
+  font-size: 14px; letter-spacing: 0; text-transform: none; color: var(--text); background: #2a2142;
+  border: 2px solid #000; border-bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; box-shadow: var(--key-dark);
 }
-.chat-dock .dock-bar:hover { transform: none; background: #3a2385; }
+.chat-dock .dock-bar:hover { transform: none; background: #3b2f57; }
 .dock-bar-text { white-space: nowrap; }
 /* Windows that wait: one button each, left of the open ones. */
 .dock-more { display: flex; align-items: flex-end; gap: 6px; }
 .chat-dock .dock-chip {
   display: flex; align-items: center; gap: 6px; max-width: 150px; height: 40px; padding: 0 10px; font-size: 13px; letter-spacing: 0;
-  text-transform: none; color: var(--text); background: #2d1b69; border: 2px solid #a855f7; border-bottom: 0; box-shadow: none;
+  text-transform: none; color: var(--text); background: #2a2142; border: 2px solid #000; border-bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; box-shadow: var(--key-dark);
 }
-.chat-dock .dock-chip:hover { transform: none; background: #3a2385; }
+.chat-dock .dock-chip:hover { transform: none; background: #3b2f57; }
 .dock-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .dock-list {
   display: flex; flex-direction: column; gap: 4px; width: 250px; max-height: min(300px, calc(100vh - 120px)); padding: 8px 0 6px;
-  overflow-y: auto; overscroll-behavior: contain; background: #120030; border: 2px solid #a855f7; border-bottom: 0;
+  overflow-y: auto; overscroll-behavior: contain; background: #19122a; border: 2px solid #000; border-bottom: 0; box-shadow: inset 0 0 0 2px var(--bevel);
 }
 .dock-find { padding: 0 10px 4px; }
-.chat-dock .dock-find-box { width: 100%; min-height: 36px; padding: 6px 10px; font-size: 14px; background: #0a001a; border: 2px solid #4a3a85; }
-.dock-find-note { padding-top: 4px; font-size: 12px; line-height: 1.4; color: #ff8099; }
+.chat-dock .dock-find-box { width: 100%; min-height: 36px; padding: 6px 10px; font-size: 14px; background: #120c1e; border: 2px solid #000; }
+.dock-find-note { padding-top: 4px; font-size: 12px; line-height: 1.4; color: #e9a294; }
 .dock-list .gate { padding: 0 10px; }
 .dock-heading { padding: 8px 10px 2px; font: 400 11px/1.6 'Press Start 2P', monospace; letter-spacing: 0; color: var(--text-dim); }
 .dock-rows { margin: 0; padding: 0; list-style: none; }
@@ -48,7 +48,7 @@
 .chat-dock .dock-list .friends-open { min-height: 34px; padding: 4px 10px; font-size: 14px; }
 .dock-list .friends-request { padding: 4px 10px; }
 .dock-empty { padding: 6px 10px; font-size: 13px; line-height: 1.4; color: var(--text-dim); }
-.dock-foot { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 4px; padding: 6px 10px 0; border-top: 1px solid #2d1b69; }
+.dock-foot { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 4px; padding: 6px 10px 0; border-top: 1px solid #2a2142; }
 .chat-dock .dock-all { min-height: 32px; padding: 4px 10px; font-size: 13px; letter-spacing: 0; text-transform: none; box-shadow: none; }
 .chat-dock .dock-all:hover { transform: none; }
 .dock-hint { font-size: 12px; line-height: 1.4; color: var(--text-dim); }
@@ -58,25 +58,25 @@
 .dock-windows { display: flex; flex-direction: row-reverse; align-items: flex-end; gap: 12px; min-width: 0; }
 .dock-window {
   display: flex; flex-direction: column; width: 260px; height: 330px; max-height: calc(100vh - 80px);
-  background: #120030; border: 2px solid #a855f7; border-bottom: 0;
+  background: #19122a; border: 2px solid #000; border-bottom: 0;
 }
 .dock-window.is-folded { width: 200px; height: auto; }
-.dock-window-head { flex: none; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 4px 0 10px; font-size: 14px; background: #2d1b69; }
+.dock-window-head { flex: none; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 4px 0 10px; font-size: 14px; background: #2a2142; }
 .dock-window.is-folded .dock-window-head { cursor: pointer; }
 .dock-window-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .chat-dock :is(.dock-window-fold, .dock-window-close) {
   flex: none; min-width: 30px; min-height: 30px; padding: 0 6px; font-size: 13px; letter-spacing: 0; color: var(--text);
   background: none; border: 0; box-shadow: none;
 }
-.chat-dock :is(.dock-window-fold, .dock-window-close):hover { transform: none; background: #3a2385; }
+.chat-dock :is(.dock-window-fold, .dock-window-close):hover { transform: none; background: #3b2f57; }
 
 /* The thread inside: the window's head has the name, so not the thread's bar; the messages as bubbles. */
 .dock-window .dm-thread { flex: 1 1 0; background: none; }
 .dock-window .dm-bar { display: none; }
 .dock-window .chatbox-notice { padding: 4px 10px; font-size: 11px; }
 .dock-window .chatlog-list { gap: 6px; }
-.dock-window .chatlog-row { align-self: flex-start; max-width: 85%; padding: 5px 9px; background: #2d1b69; border: 0; border-radius: 10px; }
-.dock-window .chatlog-row.is-mine { align-self: flex-end; background: #4a0e8f; }
+.dock-window .chatlog-row { align-self: flex-start; max-width: 85%; padding: 5px 9px; background: #2a2142; border: 0; }
+.dock-window .chatlog-row.is-mine { align-self: flex-end; background: #3b2f57; }
 .dock-window .chatlog-name { display: none; }
 .dock-window .chatlog-head { min-height: 0; }
 .dock-window .chatlog-text { font-size: 13px; line-height: 1.35; }

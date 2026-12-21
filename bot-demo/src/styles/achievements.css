@@ -2,7 +2,7 @@
    on a player's card (ui/ProfileCard.ts), and the notice (ui/AchievementNotice.ts). Every class starts
    with .ach- but for .meter, the bar. */
 
-.meter { display: block; height: 10px; margin-top: 6px; background: #2a1152; }
+.meter { display: block; height: 10px; margin-top: 6px; background: #2a2142; }
 .meter > i { display: block; height: 100%; background: var(--green); }
 
 /* ── The tab ───────────────────────────────────────────────────────────────────── */
@@ -17,12 +17,12 @@
 .ach-part h3 { font-size: 12px; line-height: 1.5; color: var(--soft); text-shadow: none; }
 .ach :is(.ach-part > p, .ach-guest p, #ach-none) { font-size: 14px; line-height: 1.5; color: var(--text-dim); }
 #ach-none:empty { display: none; }
-.ach-guest { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 10px 12px; background: var(--box); border: 2px solid var(--line); }
+.ach-guest { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 10px 12px; background: var(--box); border: 2px solid #000; box-shadow: inset 0 0 0 2px var(--bevel); }
 .ach-guest p { flex: 1 1 240px; }
 
 .ach-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 10px; list-style: none; }
-.ach-badge { display: flex; align-items: center; gap: 12px; min-height: 96px; padding: 10px 12px; background: var(--box); border: 2px solid var(--line); }
-.ach-badge.is-locked { background: #0e0420; }
+.ach-badge { display: flex; align-items: center; gap: 12px; min-height: 96px; padding: 10px 12px; background: var(--box); border: 2px solid #000; box-shadow: inset 0 0 0 2px var(--bevel); }
+.ach-badge.is-locked { background: #19122a; }
 .ach-badge.is-locked .emblem { opacity: 0.55; }
 .ach-text { flex: 1; min-width: 0; }
 .ach-name { font-size: 16px; font-weight: 400; line-height: 1.25; color: #fff; }
@@ -57,7 +57,7 @@ body:has(#match-result:not([hidden])) .ach-notice {
 @media (max-width: 720px) and (min-height: 600px) {
   body:has(#match-result:not([hidden])) .ach-notice { bottom: calc(68px + env(safe-area-inset-bottom)); }
 }
-.ach-notice-box { display: flex; align-items: center; gap: 12px; max-width: 460px; padding: 10px 16px; background: #150630f2; border: 2px solid var(--gold); box-shadow: 3px 3px 0 #000a; }
+.ach-notice-box { display: flex; align-items: center; gap: 12px; max-width: 460px; padding: 10px 16px; background: #211936f2; border: 2px solid var(--gold); box-shadow: 3px 3px 0 #000a; }
 .ach-notice p { font-size: 14px; line-height: 1.4; color: var(--text); overflow-wrap: anywhere; }
 .ach-notice .ach-notice-title { font: 400 11px/1.6 'Press Start 2P', monospace; color: var(--gold); }
 @media (prefers-reduced-motion: no-preference) {

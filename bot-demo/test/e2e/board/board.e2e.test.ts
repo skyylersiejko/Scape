@@ -249,7 +249,7 @@ describe('the board of a wide window', () => {
     /** Goes there with Tab, and the gold line comes up around it. */
     const tabTo = async (id: string) => {
       for (let i = 0; i < 60 && !(await focused()).startsWith(`${id} `); i++) await page.keyboard.press('Tab');
-      await expect.poll(focused).toBe(`${id} solid 2px rgb(255, 215, 0)`);
+      await expect.poll(focused).toBe(`${id} solid 2px rgb(255, 224, 102)`);
     };
     await show(page, 'play&around=casual');
 

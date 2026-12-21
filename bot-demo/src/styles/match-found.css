@@ -15,8 +15,8 @@
   max-width: calc(100vw - 24px);
   padding: 10px 14px;
   background: var(--bg2);
-  border: 2px solid var(--green);
-  box-shadow: 3px 3px 0 var(--green-dark), var(--glow-green);
+  border: 2px solid var(--neon-green);
+  box-shadow: 4px 4px 0 #000, var(--glow-green);
   color: var(--text);
   font-family: 'Share Tech Mono', monospace;
   font-size: 14px;
