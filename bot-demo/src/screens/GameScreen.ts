@@ -545,6 +545,16 @@ export class GameScreen {
     if (!this.act(action)) this.showNoticeToast(refusalText(this.refusal, this.seat.opponent));
   }
 
+  /** Undo over the ritual zone: its cards go back where they came from, in their order. */
+  private undoRitual(): void {
+    for (const { id } of getPlayerState(this.gameState, this.seat.uid).ritualZone) {
+      if (!this.act({ t: 'ritualRemove', cardId: id })) {
+        this.showNoticeToast(refusalText(this.refusal, this.seat.opponent));
+        return;
+      }
+    }
+  }
+
   /** A choice that a window asks for. Refused, the window is drawn as it is now. */
   private actOrDraw(action: GameAction): void {
     if (!this.act(action)) this.render();
@@ -1142,6 +1152,9 @@ export class GameScreen {
     'btn-damage-multiplicative': () => this.act({ t: 'chooseDamageMode', mode: 'multiplicative' }),
     'btn-cancel-ritual-target': () => this.actOrDraw({ t: 'cancelRitualTarget' }),
     'btn-ritual-draw': () => this.tryMove({ t: 'ritualDraw' }),
+    'btn-zone-form': () => this.tryMove({ t: 'ritualForm' }),
+    'btn-zone-draw': () => this.tryMove({ t: 'ritualDraw' }),
+    'btn-zone-undo': () => this.undoRitual(),
     'btn-last-breath': () => this.askLastBreath(),
     'btn-discard-three': () => this.dialogs.discardThree(),
     'btn-exile-for-ancient': () => this.exileCancel(),

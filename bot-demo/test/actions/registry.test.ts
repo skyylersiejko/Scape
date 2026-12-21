@@ -26,10 +26,10 @@ const TABLES = {
 } as const;
 
 describe('action registry', () => {
-  it('lists each of the 31 action types in exactly one family', () => {
+  it('lists each of the 32 action types in exactly one family', () => {
     const all = Object.values(ACTION_FAMILIES).flat();
-    expect(all).toHaveLength(31);
-    expect(new Set(all).size).toBe(31);
+    expect(all).toHaveLength(32);
+    expect(new Set(all).size).toBe(32);
   });
 
   it('each family registers only its own actions', () => {

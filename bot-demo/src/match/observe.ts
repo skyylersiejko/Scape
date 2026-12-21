@@ -31,11 +31,11 @@ export const BIG_COMBAT = 20;
 
 /** The moves of a ritual. Each raises the ritual's notice once the ritual is complete. */
 const RITUAL_MOVES: ReadonlySet<ActionType> = new Set<ActionType>([
-  'ritualAdd', 'ritualDraw', 'cultivate', 'study', 'evolve', 'nourish', 'lastBreath', 'sacAncientAndLandscapes',
+  'ritualAdd', 'ritualDraw', 'ritualForm', 'cultivate', 'study', 'evolve', 'nourish', 'lastBreath', 'sacAncientAndLandscapes',
 ]);
 /** The moves that cost their player WP: what they cast, in a ritual too, and what an ability takes. */
 const PAID_MOVES: ReadonlySet<ActionType> = new Set<ActionType>([
-  'playCard', 'ritualAdd', 'resolveRitualTarget', 'evolve', 'study', 'lastBreath', 'exileCancel',
+  'playCard', 'ritualAdd', 'ritualForm', 'resolveRitualTarget', 'evolve', 'study', 'lastBreath', 'exileCancel',
 ]);
 /** The ends of a game that was not played to its end. */
 const CUT_SHORT: ReadonlySet<string> = new Set(['concede', 'afk', 'abandon']);

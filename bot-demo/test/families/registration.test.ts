@@ -37,6 +37,7 @@ const SAMPLES: Record<string, { setup: Setup; action: GameAction }> = {
   ritualAdd: { setup: { p1: { battlefield: [land('c1')] } }, action: { t: 'ritualAdd', cardId: 'c1' } },
   ritualRemove: { setup: { p1: { ritualZone: [land('c1')] } }, action: { t: 'ritualRemove', cardId: 'c1' } },
   ritualDraw: { setup: { p1: { ritualZone: [land('c1'), land('c2')] } }, action: { t: 'ritualDraw' } },
+  ritualForm: { setup: { p1: { ritualZone: [land('c1'), land('c2'), card('c3', 'ignite'), card('c4', 'merfolk')] } }, action: { t: 'ritualForm' } },
   resolveRitualTarget: {
     setup: { patch: { pendingRitualTarget: { ritualName: 'Ignite Surge', uid: P1, igniteBoost: 1 } } },
     action: { t: 'resolveRitualTarget', target: 'opponent' },

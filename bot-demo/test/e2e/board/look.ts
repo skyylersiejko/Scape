@@ -23,6 +23,8 @@ export interface Asked {
  *  - What is around the board (the match's own items, the stack) lies on no card, no button and no number.
  *  - Text is as large as asked, what the buttons and the lines say is not cut off, and buttons are large
  *    enough, apart from each other, and not covered.
+ *  - The player's ritual zone, what is over it and what is under it stay in its column, which is as high as the rows
+ *    beside it.
  *
  * With a dialog open it asks the dialog alone: its text and its buttons, each of which can be scrolled to.
  */
@@ -73,6 +75,15 @@ export function problems(asked: Asked): string[] {
     const least = c.dataset.def === 'landscape' && zone(c).id.endsWith('landscapes') ? asked.strip / 2 : asked.strip;
     if (strip < Math.min(least, r.width - 4)) out.push(`${card(c)}: only ${strip} px of it can be seen`);
     if (over.size > 0) out.push(`${card(c)} is covered by ${[...over].join(', ')}`);
+  }
+
+  const column = dialog ? null : game.querySelector('.wide .ritual-col');
+  if (column) {
+    const c = box(column);
+    for (const part of all(':scope > *', column).filter(seen)) {
+      const r = box(part);
+      if (r.top < c.top - 1 || r.bottom > c.bottom + 1) out.push(`${what(part)} (${px(r)}) is out of the ritual column (${px(c)})`);
+    }
   }
 
   const turn = dialog ? null : game.querySelector('.center-turn-label');

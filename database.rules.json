@@ -243,7 +243,7 @@
               ".validate": "newData.getPriority() === root.getPriority() && newData.isString()"
             },
             "a": {
-              ".validate": "newData.getPriority() === root.getPriority() && newData.isString() && newData.val().length <= 512 && newData.val().matches(/^[{]\"t\":\"(selectAncient|reselectAncient|advancePhase|endTurn|passPriority|playCard|declareAttackers|declareBlockers|withdrawBlockers|finishBlocks|chooseDamageMode|useAncient|recycle|exileCancel|sacrificeLandscape|discardThree|ritualAdd|ritualRemove|ritualDraw|resolveRitualTarget|cancelRitualTarget|cultivate|study|evolve|nourish|lastBreath|sacAncientAndLandscapes|discard|concede|claimTimeout|claimAbandon)\"[ -~]*$/)"
+              ".validate": "newData.getPriority() === root.getPriority() && newData.isString() && newData.val().length <= 512 && newData.val().matches(/^[{]\"t\":\"(selectAncient|reselectAncient|advancePhase|endTurn|passPriority|playCard|declareAttackers|declareBlockers|withdrawBlockers|finishBlocks|chooseDamageMode|useAncient|recycle|exileCancel|sacrificeLandscape|discardThree|ritualAdd|ritualRemove|ritualDraw|ritualForm|resolveRitualTarget|cancelRitualTarget|cultivate|study|evolve|nourish|lastBreath|sacAncientAndLandscapes|discard|concede|claimTimeout|claimAbandon)\"[ -~]*$/)"
             },
             "at": {
               ".validate": "newData.getPriority() === root.getPriority() && newData.isNumber()"

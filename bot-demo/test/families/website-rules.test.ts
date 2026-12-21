@@ -430,6 +430,7 @@ describe.each(MODES)('ACTION RITUALS, %s', (_mode, ctx) => {
     const [spells, rest] = [cards.filter((x) => x.defId === 'ignite'), cards.filter((x) => x.defId !== 'ignite')];
     let s = game({ p1: { hand: spells, battlefield: rest } });
     for (const x of cards) s = act(s, P1, { t: 'ritualAdd', cardId: x.id });
+    s = act(s, P1, { t: 'ritualForm' });
     s = act(s, P1, { t: 'resolveRitualTarget', target: 'opponent' });
     expect([player(s, P2).willPower, player(s, P1).willPower, player(s, P1).yard.length]).toEqual([22, 24, cards.length]);
   });
@@ -453,13 +454,14 @@ describe.each(MODES)('ACTION RITUALS, %s', (_mode, ctx) => {
     const [wasps, theirs] = [many(2, 'wasp'), c('shroon')];
     let s = game({ p1: { battlefield: wasps, deck: many(2, 'insect') }, p2: { battlefield: [theirs] } });
     for (const w of wasps) s = act(s, P1, { t: 'ritualAdd', cardId: w.id });
+    s = act(s, P1, { t: 'ritualForm' });
     s = act(s, P1, { t: 'resolveRitualTarget', target: theirs.id });
     expect([ids(player(s, P1).battlefield), player(s, P1).hand.length]).toEqual([[theirs.id], 1]);
   });
 
   it('a Cancel with five cards in one\'s yard: the other yard leaves the game, for the 3 Will-Power of the Cancel', () => {
     const cancel = c('cancel');
-    const s = act(game({ p1: { hand: [cancel], yard: many(5, 'insect') }, p2: { yard: many(2, 'insect') } }), P1, { t: 'ritualAdd', cardId: cancel.id });
+    const s = act(act(game({ p1: { hand: [cancel], yard: many(5, 'insect') }, p2: { yard: many(2, 'insect') } }), P1, { t: 'ritualAdd', cardId: cancel.id }), P1, { t: 'ritualForm' });
     expect([player(s, P2).yard.length, player(s, P2).exile.length, player(s, P1).willPower]).toEqual([0, 2, 22]);
   });
 
@@ -471,6 +473,7 @@ describe.each(MODES)('ACTION RITUALS, %s', (_mode, ctx) => {
     s = theirTurn({ battlefield: wasps });
     for (const w of wasps) s = act(s, P1, { t: 'ritualAdd', cardId: w.id });
     expect(s.pendingRitualTarget).toBeUndefined();
+    refused(s, P1, { t: 'ritualForm' });
     expect(names(player(act(s, P1, { t: 'ritualDraw' }), P1).hand)).toEqual(['insect']);
   });
 

@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CardInstance, GameState } from '../../src/types';
 import type { GameAction } from '../../src/game/actions/types';
 import { CARD_DEFS } from '../../src/game/constants';
-import { createInitialGameState } from '../../src/game/engine';
+import { createInitialGameState, getPlayerState } from '../../src/game/engine';
 import { applyAction } from '../../src/game/reducer';
 import { GameScreen } from '../../src/screens/GameScreen';
 import { seen } from '../ui/seen';
@@ -34,7 +34,7 @@ function annsTurn(): GameState {
 }
 
 let screen: GameScreen | null = null;
-function open(state: GameState): { el: HTMLElement; ann(action: GameAction): void; bo(action: GameAction): void } {
+function open(state: GameState): { el: HTMLElement; ann(action: GameAction): void; bo(action: GameAction): void; ctl: FakeOnlineController } {
   screen?.destroy();
   const ctl = new FakeOnlineController(state, ANN);
   screen = new GameScreen(() => {}, { controller: ctl, opponentName: 'Bo' });
@@ -42,7 +42,7 @@ function open(state: GameState): { el: HTMLElement; ann(action: GameAction): voi
     const r = ctl.arrive(uid, action);
     if (!r.ok) throw new Error(`${uid}'s ${action.t}: ${r.reason}`);
   };
-  return { el: mount(screen.getElement()), ann: by(ANN), bo: by(BO) };
+  return { el: mount(screen.getElement()), ann: by(ANN), bo: by(BO), ctl };
 }
 
 const ids = (el: HTMLElement, sel: string) => [...el.querySelectorAll<HTMLElement>(sel)].map((c) => c.dataset.id);
@@ -226,6 +226,44 @@ describe('the wide board, laid out as in Magic', () => {
     ann({ t: 'ritualAdd', cardId: 'c9151' });
     expect(ids(el, '.card.fits-ritual')).toEqual(['c9101']);
     expect(ids(el, '#hand-cards .card.fits-ritual')).toEqual(['c9101']);
+  });
+
+  it('over the zone the ritual its cards make up, as the gold button that forms it in the place of its name, and Undo; under it, what they are on the way to', async () => {
+    const { el, ann, ctl } = open(annsTurn());
+    /** The row over the zone: its name, or the buttons. */
+    const head = () => [...el.querySelectorAll<HTMLElement>('.ritual-col > .ritual-top > .zone-label, .ritual-col > .ritual-top > .ritual-head > button')].map((b) => `${b.id || b.className} ${seen(b)}`);
+    const way = () => seen(el.querySelector('.ritual-col > .ritual-way')).replaceAll('\u00a0', ' ');
+    expect([head(), way()]).toEqual([['zone-label Ritual'], '']);
+    ann({ t: 'ritualAdd', cardId: 'c9150' });
+    expect([head(), way()]).toEqual([['zone-label Ritual', 'btn-zone-undo [return] Undo'],
+      'On the way: Ignite Surge 1 of 4, next a Landscape · Primal Ignite 1 of 5, next a Landscape · Two for a Card 1 of 2, next another Landscape']);
+    // The whole line is its tooltip too: where the window is small the styles show the names and the numbers only.
+    expect(el.querySelector('.ritual-way')?.getAttribute('title')).toBe(way());
+    expect([...el.querySelectorAll('.ritual-way > .way-entry')].map((e) => seen(e.firstChild))).toEqual(['Ignite Surge', 'Primal Ignite', 'Two for a Card']);
+    ann({ t: 'ritualAdd', cardId: 'c9151' });
+    expect(head()).toEqual(['btn-zone-draw [draw] Draw a card for both', 'btn-zone-undo [return] Undo']);
+    expect(way()).toBe('On the way: Ignite Surge 2 of 4, next an Ignite · Primal Ignite 2 of 5, next an Insect');
+    ann({ t: 'ritualAdd', cardId: 'c9101' });
+    expect([head(), way()]).toEqual([['zone-label Ritual', 'btn-zone-undo [return] Undo'], 'On the way: Ignite Surge 3 of 4, next a Merfolk']);
+    ann({ t: 'ritualAdd', cardId: 'c9152' });
+    // The ritual waits: nothing has happened yet.
+    expect([head(), way(), ctl.state.pendingRitualTarget]).toEqual([['btn-zone-form [ritual] Form Ignite Surge', 'btn-zone-undo [return] Undo'], '', undefined]);
+    expect(classes(el, '#ritual-zone')).toContain('ritual-lit');
+    (el.querySelector('#btn-zone-form') as HTMLElement).click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ctl.acts).toEqual([{ t: 'ritualForm' }]);
+    expect([ctl.state.pendingRitualTarget?.ritualName, ids(el, '#ritual-zone .card'), head()]).toEqual(['Ignite Surge', [], ['zone-label Ritual']]);
+  });
+
+  it('Undo sends every card of the zone back where it came from, in its order', async () => {
+    const { el, ann, ctl } = open(annsTurn());
+    for (const cardId of ['c9150', 'c9151', 'c9101']) ann({ t: 'ritualAdd', cardId });
+    (el.querySelector('#btn-zone-undo') as HTMLElement).click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ctl.acts).toEqual(['c9150', 'c9151', 'c9101'].map((cardId) => ({ t: 'ritualRemove', cardId })));
+    const mine = getPlayerState(ctl.state, ANN);
+    expect([mine.ritualZone, mine.battlefield.map((c) => c.id), mine.hand.map((c) => c.id)]).toEqual([[], ['c9152', 'c9150', 'c9151'], ['c9102', 'c9101']]);
+    expect(el.querySelector('.ritual-head')).toBeNull();
   });
 
   it("nothing glows when no ritual can be finished: without the Merfolk, or in Bo's turn with an empty ritual zone", () => {

@@ -12,6 +12,8 @@ import {
 const offTurn = { turn: P2, priority: P2 } as const;
 /** P1 or P2 is the turn player and holds priority, so the pending player. */
 const turnOf = (uid: string) => ({ turn: uid, priority: uid }) as const;
+/** The ritual that the cards of the zone make up happens. */
+const FORM = { t: 'ritualForm' } as const;
 /** Each of these players passes, one after the other. */
 const passes = (s: GameState, uids: string[], ctx: ApplyCtx): GameState =>
   uids.reduce((x, uid) => ok(act(x, uid, { t: 'passPriority' }, ctx)), s);
@@ -31,15 +33,18 @@ describe('ritualAdd', () => {
     expect([player(next, P1).hand, player(next, P1).yard, next.pendingRitualPopup]).toEqual([[], [], undefined]);
   });
 
-  it.each(MODES)('%s: two flyers complete Flock Control when the opponent has a being, and leave a target pending', (_m, ctx) => {
+  it.each(MODES)('%s: two flyers make up Flock Control when the opponent has a being: formed, it leaves a target pending', (_m, ctx) => {
     const lay = (theirs: string) => ok(act(game({
       p1: { battlefield: [card('p1-wasp', 'wasp')], ritualZone: [card('p1-flyer', 'flyer_token')] },
       p2: { battlefield: [card('p2-1', theirs)] },
     }), P1, { t: 'ritualAdd', cardId: 'p1-wasp' }, ctx));
-    expect(lay('insect').pendingRitualTarget).toEqual({ ritualName: 'Flock Control', uid: P1 });
+    const flock = lay('insect');
+    expect([flock.pendingRitualTarget, ids(player(flock, P1).ritualZone)]).toEqual([undefined, ['p1-flyer', 'p1-wasp']]);
+    expect(ok(act(flock, P1, FORM, ctx)).pendingRitualTarget).toEqual({ ritualName: 'Flock Control', uid: P1 });
     // With nobody to take, the two only lie there.
     const waiting = lay('landscape');
     expect([waiting.pendingRitualTarget, ids(player(waiting, P1).ritualZone)]).toEqual([undefined, ['p1-flyer', 'p1-wasp']]);
+    expectIllegal(act(waiting, P1, FORM, ctx), /make up no ritual yet/);
   });
 
   it.each(MODES)('%s: a card of the ritual zone is in play as before: it can be hit, and goes on attacking', (_m, ctx) => {
@@ -66,16 +71,20 @@ describe('ritualAdd', () => {
   });
   const lay = (s: GameState, cardIds: string[], ctx: ApplyCtx) =>
     cardIds.reduce((x, cardId) => ok(act(x, P1, { t: 'ritualAdd', cardId }, ctx)), s);
+  const form = (s: GameState, ctx: ApplyCtx) => ok(act(s, P1, FORM, ctx));
 
-  it.each(MODES)('%s: two landscapes, an Ignite and a Merfolk: an Ignite with 1 more damage asks for its target', (_m, ctx) => {
-    const next = lay(forIgnites(), ['p1-land-1', 'p1-land-2', 'p1-h-ignite', 'p1-merfolk'], ctx);
+  it.each(MODES)('%s: two landscapes, an Ignite and a Merfolk wait for Form: formed, an Ignite with 1 more damage asks for its target', (_m, ctx) => {
+    const laid = lay(forIgnites(), ['p1-land-1', 'p1-land-2', 'p1-h-ignite', 'p1-merfolk'], ctx);
+    expect([laid.pendingRitualTarget, laid.pendingRitualPopup, ids(player(laid, P1).ritualZone)])
+      .toEqual([undefined, undefined, ['p1-land-1', 'p1-land-2', 'p1-h-ignite', 'p1-merfolk']]);
+    const next = form(laid, ctx);
     expect(next.pendingRitualTarget).toEqual({ ritualName: 'Ignite Surge', uid: P1, igniteBoost: 1 });
     expect([player(next, P1).ritualZone, player(next, P1).willPower]).toEqual([[], 25]); // it is paid for when it is aimed
     expect(ids(player(next, P1).yard)).toEqual(['p1-land-1', 'p1-land-2', 'p1-h-ignite', 'p1-merfolk']);
   });
 
   it.each(MODES)('%s: two landscapes, two Insects and an Ignite do the same', (_m, ctx) => {
-    const next = lay(forIgnites(), ['p1-land-1', 'p1-land-2', 'p1-insect-1', 'p1-insect-2', 'p1-h-ignite'], ctx);
+    const next = form(lay(forIgnites(), ['p1-land-1', 'p1-land-2', 'p1-insect-1', 'p1-insect-2', 'p1-h-ignite'], ctx), ctx);
     expect(next.pendingRitualTarget).toEqual({ ritualName: 'Primal Ignite', uid: P1, igniteBoost: 1 });
   });
 
@@ -88,14 +97,15 @@ describe('ritualAdd', () => {
     const cancel = card('p1-h-cancel', 'cancel');
     const parked = ok(act(game({ p1: { hand: [cancel] } }), P1, { t: 'ritualAdd', cardId: 'p1-h-cancel' }, ctx));
     expect([ids(player(parked, P1).ritualZone), player(parked, P1).hand, player(parked, P1).willPower]).toEqual([['p1-h-cancel'], [], 25]);
+    expectIllegal(act(parked, P1, FORM, ctx), /make up no ritual yet/);
 
     const fullYard = Array.from({ length: 5 }, (_, i) => card(`p1-y-${i}`, 'insect'));
     const s = (willPower: number) => game({ p1: { hand: [cancel], yard: fullYard, willPower }, p2: { yard: [card('p2-y-1', 'grow')] } });
-    const fired = ok(act(s(25), P1, { t: 'ritualAdd', cardId: 'p1-h-cancel' }, ctx));
+    const fired = form(ok(act(s(25), P1, { t: 'ritualAdd', cardId: 'p1-h-cancel' }, ctx)), ctx);
     expect([player(fired, P2).yard, ids(player(fired, P2).exile), player(fired, P1).willPower]).toEqual([[], ['p2-y-1'], 22]);
     expectIllegal(act(s(2), P1, { t: 'ritualAdd', cardId: 'p1-h-cancel' }, ctx), /cannot pay for the spell/);
     // Paid with the last WP: no stack to wait for, so its player is at 0 WP at once.
-    const broke = ok(act(s(3), P1, { t: 'ritualAdd', cardId: 'p1-h-cancel' }, ctx));
+    const broke = form(ok(act(s(3), P1, { t: 'ritualAdd', cardId: 'p1-h-cancel' }, ctx)), ctx);
     expect([broke.winner, broke.endReason]).toEqual([P2, 'life']);
   });
 
@@ -145,6 +155,48 @@ describe('ritualAdd', () => {
     expectIllegal(act(s, P1, { t: 'ritualAdd', cardId: 'p1-h-land' }, ctx), /only your/);
     expectIllegal(act(s, P1, { t: 'ritualAdd', cardId: 'p2-land-1' }, ctx), /only your/);
     expectIllegal(act(s, P1, { t: 'ritualAdd', cardId: 'p2-h-cancel' }, ctx), /only your/);
+  });
+});
+
+describe('ritualForm', () => {
+  /** P1's ritual zone holds Ignite Surge: two landscapes, an Ignite and a Merfolk. */
+  const surge = (patch: Parameters<typeof game>[0] = {}) => game({
+    ...patch,
+    p1: { ritualZone: [...lands(P1, 2), card('p1-rz-ignite', 'ignite'), card('p1-rz-merfolk', 'merfolk')], ...patch.p1 },
+  });
+
+  it.each(MODES)("%s: a ritual that isn't formed waits in the zone, and is formed in a later turn of its player's", (_m, ctx) => {
+    expectIllegal(act(surge(offTurn), P1, FORM, ctx), /make up no ritual yet/);
+    const next = ok(act(surge(turnOf(P1)), P1, FORM, ctx));
+    expect([next.pendingRitualTarget, player(next, P1).ritualZone]).toEqual([{ ritualName: 'Ignite Surge', uid: P1, igniteBoost: 1 }, []]);
+    expect(next.pendingRitualPopup).toMatch(/IGNITE SURGE/);
+  });
+
+  it.each(MODES)('%s: rejects a zone that makes up no ritual, two of one name, and an empty one', (_m, ctx) => {
+    for (const ritualZone of [[], lands(P1, 2), [...lands(P1, 2), card('p1-rz-ignite', 'ignite')], [card('p1-rz-wasp', 'wasp'), card('p1-rz-pondus', 'pondus')]]) {
+      expectIllegal(act(game({ p1: { ritualZone } }), P1, FORM, ctx), /make up no ritual yet/);
+    }
+  });
+
+  it.each(MODES)('%s: rejects it while another ritual waits for its target', (_m, ctx) => {
+    const s = surge({ patch: { pendingRitualTarget: { ritualName: 'Flock Control', uid: P1 } } });
+    expectIllegal(act(s, P1, FORM, ctx), /waiting for its target/);
+  });
+
+  it.each(MODES)("%s: rejects it while its spells can't be paid for", (_m, ctx) => {
+    expectIllegal(act(surge({ p1: { willPower: 0 } }), P1, FORM, ctx), /cannot pay for the spell/);
+    const cancel = game({ p1: { willPower: 2, ritualZone: [card('p1-rz-cancel', 'cancel')], yard: Array.from({ length: 5 }, (_, i) => card(`p1-y-${i}`, 'insect')) } });
+    expectIllegal(act(cancel, P1, FORM, ctx), /cannot pay for the spell/);
+  });
+
+  it("online: the reducer refuses it while the game waits for the opponent", () => {
+    const answering = surge({
+      turn: P1, priority: P2,
+      p2: { limbo: [card('p2-merfolk', 'merfolk')] },
+      patch: { stack: [{ id: 'st1', cardInstanceId: 'p2-merfolk', cardDefId: 'merfolk', playerId: P2, paid: 0 }] },
+    });
+    expectIllegal(viaReducer(answering, P1, FORM), /not your turn/);
+    expect(ok(viaReducer(surge(turnOf(P1)), P1, FORM)).pendingRitualTarget?.ritualName).toBe('Ignite Surge');
   });
 });
 

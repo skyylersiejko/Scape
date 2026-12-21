@@ -1067,13 +1067,13 @@ export function decideFinalBlow(state: GameState): GameState {
 /** Where a card of the ritual zone lay before: only a spell comes from the hand. */
 const placeBefore = (card: CardInstance): 'hand' | 'battlefield' => (CARD_DEFS[card.defId]?.type === 'spell' ? 'hand' : 'battlefield');
 
-/** `card` goes from `uid`'s battlefield or hand into their ritual zone. A ritual that it completes happens at once. */
+/** `card` goes from `uid`'s battlefield or hand into their ritual zone. A ritual that it completes waits there until it is formed (formRitual). */
 export function addToRitualZone(state: GameState, uid: string, card: CardInstance): GameState {
   const ps = getPlayerState(state, uid);
   const from = placeBefore(card);
   const ritualZone = [...ps.ritualZone, card];
   const next = setPlayerState(state, uid, { ...ps, [from]: ps[from].filter(c => c !== card), ritualZone });
-  return processRitual(addLog(next, `${uid} placed ${CARD_DEFS[card.defId].name} in the Ritual Zone (${ritualZone.length} card(s)).`), uid);
+  return addLog(next, `${uid} placed ${CARD_DEFS[card.defId].name} in the Ritual Zone (${ritualZone.length} card(s)).`);
 }
 
 /** A card of `uid`'s ritual zone goes back where it came from, as it is. */
@@ -1174,8 +1174,22 @@ function ritualsOf(state: GameState, uid: string, zone: readonly CardInstance[])
 
 /** The names of the rituals that `uid`'s ritual zone has begun and not finished. */
 export function getPartialRitualMatches(state: GameState, uid: string): string[] {
+  return ritualProgress(state, uid).map(({ name }) => name);
+}
+
+/** A ritual on its way in the ritual zone: `have` of its `of` cards lie there, and `next` is the place to fill next. */
+export interface RitualOnTheWay {
+  name: string;
+  have: number;
+  of: number;
+  next: RitualRequirement;
+}
+
+/** The rituals that `uid`'s ritual zone has begun and not finished, and how far each has come. */
+export function ritualProgress(state: GameState, uid: string): RitualOnTheWay[] {
   const zone = getPlayerState(state, uid).ritualZone;
-  return ritualsOf(state, uid, zone).filter(({ sequence }) => sequence.length > zone.length).map(({ name }) => name);
+  return ritualsOf(state, uid, zone).filter(({ sequence }) => sequence.length > zone.length)
+    .map(({ name, sequence }) => ({ name, have: zone.length, of: sequence.length, next: sequence[zone.length] }));
 }
 
 /** Whether `card` fits the next place in `uid`'s ritual zone. */
@@ -1251,8 +1265,23 @@ export function ritualDraw(state: GameState, uid: string): GameState {
   return notice(drawCards(spendRitualZone(state, uid), uid, 1), `🌿 TWO FOR A CARD: ${uid} gave up two of the same name (${CARD_DEFS[one.defId].name}) and drew a card.`);
 }
 
-/** The ritual that `uid`'s ritual zone makes up by now, if any, happens, unless it waits. */
-function processRitual(state: GameState, uid: string): GameState {
+/** Whether `card`, put into `uid`'s ritual zone next, completes a ritual that is then formed with ritualForm (readyRitual). */
+export function completesRitual(state: GameState, uid: string, card: CardInstance): boolean {
+  const ritual = completeRitual(state, uid, card);
+  return !!ritual && !ritual.waits;
+}
+
+/**
+ * The ritual that the cards of `uid`'s ritual zone make up and that is formed with ritualForm (formRitual): its name, and
+ * what its spells cost. None when they make up none, or only two of one name, which are given up with ritualDraw.
+ */
+export function readyRitual(state: GameState, uid: string): { name: string; cost: number } | undefined {
+  const ritual = completeRitual(state, uid);
+  return ritual && !ritual.waits ? { name: ritual.name, cost: spellCosts(getPlayerState(state, uid).ritualZone) } : undefined;
+}
+
+/** The ritual that `uid`'s ritual zone makes up (readyRitual) happens: they formed it. `state` itself when there is none. */
+export function formRitual(state: GameState, uid: string): GameState {
   const ps = getPlayerState(state, uid);
   const ritual = completeRitual(state, uid);
   if (!ritual || ritual.waits) return state;

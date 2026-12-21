@@ -73,6 +73,7 @@ const EXTREMES: Record<ActionType, unknown[]> = {
   ritualAdd: IDS.map((cardId) => ({ t: 'ritualAdd', cardId })),
   ritualRemove: IDS.map((cardId) => ({ t: 'ritualRemove', cardId })),
   ritualDraw: [{ t: 'ritualDraw' }],
+  ritualForm: [{ t: 'ritualForm' }],
   resolveRitualTarget: TARGETS.map((target) => ({ t: 'resolveRitualTarget', target })),
   cancelRitualTarget: [{ t: 'cancelRitualTarget' }],
   cultivate: IDS.flatMap((id) => [1, ACTION_MAX_IDS].map((n) => ({ t: 'cultivate', yardBeingId: 'c888888', sacrificeIds: idsLike(id, n) }))),
@@ -134,7 +135,7 @@ describe('which characters a canonical action can hold (no emulator)', () => {
     expect(tooLong).toBeGreaterThan(0);
   });
 
-  it('the four list shapes fill the cap with valid ids: one more item is refused for its length alone', () => {
+  it('the five list shapes fill the cap with valid ids: one more item is refused for its length alone', () => {
     for (const [t, build] of Object.entries(LIST_SHAPES)) {
       for (const like of ['c111', LONG_ID]) {
         const { action, ids, next } = longest(build, like);

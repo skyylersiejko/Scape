@@ -390,6 +390,7 @@ export const ACTION_TYPES = [
   'ritualAdd',
   'ritualRemove',
   'ritualDraw',
+  'ritualForm',
   'resolveRitualTarget',
   'cancelRitualTarget',
   'cultivate',

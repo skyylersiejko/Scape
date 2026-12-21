@@ -5,7 +5,7 @@
 import rulebook from '../../../src/rulebook.json';
 import type { ActionType } from '../game/actions/types';
 import { ANCIENTS, CARD_DEFS, buildStandardDeck } from '../game/constants';
-import { RITUAL_RECIPES, TWO_FOR_A_CARD, findStackRitual, formableRituals, getPlayerState, type RitualRequirement } from '../game/engine';
+import { RITUAL_RECIPES, TWO_FOR_A_CARD, findStackRitual, formableRituals, getPlayerState, readyRitual, type RitualRequirement } from '../game/engine';
 import type { CardInstance, CardType, GameState, SpellType } from '../types';
 import type { IconName } from './icons';
 
@@ -182,6 +182,9 @@ export function formable({ gs, uid, can, plays }: Now): Set<string> {
   }
   // The two are in the zone, and wait to be asked for.
   if (can('ritualDraw')) names.add(TWO_FOR_A_CARD);
+  // The cards in the zone make it up, and it waits for Form.
+  const ready = can('ritualForm') ? readyRitual(gs, uid) : undefined;
+  if (ready) names.add(ready.name);
   // A card that the player can play now completes one on the stack, the one that happens when it resolves.
   if (gs.stack.length > 0) {
     const history = gs.stackHistoryPlays;

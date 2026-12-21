@@ -131,7 +131,7 @@ Invariants (tested for the production, test and two-browser values): `turnMs = t
 <!-- contract-vocab:begin -->
 | Vocabulary | Values |
 |---|---|
-| `ACTION_TYPES` | `selectAncient`, `reselectAncient`, `advancePhase`, `endTurn`, `passPriority`, `playCard`, `declareAttackers`, `declareBlockers`, `withdrawBlockers`, `finishBlocks`, `chooseDamageMode`, `useAncient`, `recycle`, `exileCancel`, `sacrificeLandscape`, `discardThree`, `ritualAdd`, `ritualRemove`, `ritualDraw`, `resolveRitualTarget`, `cancelRitualTarget`, `cultivate`, `study`, `evolve`, `nourish`, `lastBreath`, `sacAncientAndLandscapes`, `discard`, `concede`, `claimTimeout`, `claimAbandon` |
+| `ACTION_TYPES` | `selectAncient`, `reselectAncient`, `advancePhase`, `endTurn`, `passPriority`, `playCard`, `declareAttackers`, `declareBlockers`, `withdrawBlockers`, `finishBlocks`, `chooseDamageMode`, `useAncient`, `recycle`, `exileCancel`, `sacrificeLandscape`, `discardThree`, `ritualAdd`, `ritualRemove`, `ritualDraw`, `ritualForm`, `resolveRitualTarget`, `cancelRitualTarget`, `cultivate`, `study`, `evolve`, `nourish`, `lastBreath`, `sacAncientAndLandscapes`, `discard`, `concede`, `claimTimeout`, `claimAbandon` |
 | `BUDGET_FREE_ACTIONS` | `concede`, `claimTimeout`, `claimAbandon` |
 | `ANCIENT_IDS` | `nest_of_swarm`, `misty_isle`, `smoldering_volcano`, `cavern_of_the_see`, `field_of_imagination` |
 | `MATCH_MODES` | `casual`, `ranked` |
@@ -686,6 +686,7 @@ The 30 actions are `GameAction` in `bot-demo/src/game/actions/types.ts`. `parseA
 | `ritualAdd` | `cardId` | rituals | In the opponent's turn only for two of one name (§8). |
 | `ritualRemove` | `cardId` | rituals | |
 | `ritualDraw` | none | rituals | The two of one name in the ritual zone for a card (§8). |
+| `ritualForm` | none | rituals | The ritual that the cards of the ritual zone make up happens (§8). |
 | `resolveRitualTarget` | `target` | rituals | |
 | `cancelRitualTarget` | none | rituals | |
 | `cultivate` | `yardBeingId`; `sacrificeIds`: id list without `yardBeingId` | abilities | |
@@ -964,7 +965,7 @@ A game against Willow and an online game have one set of rules: every move has o
 
 - **Study** needs only priority, so it is an answer too, also in the opponent's turn. The spell goes onto the stack like one from the hand (`StackEntry.studied`), and can be answered. Its price is cards in play that are worth its cost together, no more and no less: a being counts its power, a landscape 1. Its caster also takes twice the cost as damage, at once. When the card leaves the stack, resolved or not, it goes into the exile instead of the yard.
 - **The ritual zone** needs no priority (§7). In its player's own turn a card goes in if it fits the next place of a ritual, in the opponent's turn only for two permanents of one name. A card that is taken back returns as it was, tapped or not and with its damage.
-- **Two permanents of one name** in the ritual zone wait, because longer rituals begin with two landscapes: `ritualDraw` gives both up for a card. Any other ritual happens as soon as its last card is in. Flock Control asks besides for a being of the opponent's in play: until there is one its two flyers wait too.
+- **A ritual waits to be formed.** Once the cards of the ritual zone make up a ritual, it waits there until its player forms it: `ritualForm`, in their own turn, makes it happen, and its spells cost their WP then (a ritual's Ignite when its target is chosen). Until then its cards can be taken back, and it waits into later turns too. Two permanents of one name are given up for a card with `ritualDraw`, in either turn; longer rituals begin with two landscapes too. Flock Control asks besides for a being of the opponent's in play: until there is one, its two flyers make up no ritual.
 - **Three beings of one name.** An Ignite or a Spike that its player casts in their own turn at one of at least three beings of one name that the opponent has in play hits all of them but that one.
 - **A spell costs its WP in a ritual too.** The Ignite of Ignite Surge and Primal Ignite is paid for when its target is chosen (`resolveRitualTarget`); without a target it costs nothing, and the cards of the ritual stay in the yard. Void Cancel, the Cancel that exiles the opponent's yard, is paid for at once. The card that completes such a ritual is refused as long as its player can't pay.
 - **Misty Isle** prevents all damage for the rest of the turn it was used in (`GameState.mistTurn`): in combat, and of spells, Ancients, rituals and Study. A spell can be cast all the same, and costs what it costs.
@@ -1080,6 +1081,7 @@ Chat, friends, direct messages, blocks, reports, mutes, ranked bans and the mode
 - **v4, Mon 21 Dec 2026:** a countered Ignite adds nothing to the other Ignites. `PROTOCOL_VERSION` is 4, because a log with a countered Ignite and another Ignite on the stack replays to other damage. Version 3 was never deployed, so there is nothing to migrate; whoever releases this sets `config/version/engine` to 4 (§4.14).
   - **The stack** (§8): when the stack begins to resolve, which entries its Cancels will take is worked out once, from the top down, and an Ignite deals 1 more only for every other Ignite that none of them takes. Before, a countered Ignite still added its 1. A stack ritual still counts every card played, countered or not.
   - **Unchanged:** everything else: the handshake, the encoding of an action, the log, the digest, the turn window, results and ranked play.
-- **v5, Mon 21 Dec 2026:** the defender can take a block back before Done Blocking. `PROTOCOL_VERSION` is 5, because a log with the new move does not replay on a version-4 client. Version 4 was never deployed, so there is nothing to migrate; whoever releases this sets `config/version/engine` to 5 (§4.14).
+- **v5, Mon 21 Dec 2026:** the defender can take a block back before Done Blocking, and a ritual waits to be formed. `PROTOCOL_VERSION` is 5, because a log with the new moves does not replay on a version-4 client. Version 4 was never deployed, so there is nothing to migrate; whoever releases this sets `config/version/engine` to 5 (§4.14).
   - **Combat** (§8): `withdrawBlockers {cardIds}` takes back the blocks of these beings, in the blocks step, by the defender holding priority with an empty stack.
+  - **Rituals** (§8): a ritual no longer happens when its last card goes into the zone. It waits there until its player forms it with `ritualForm`, which checks its WP again.
   - **Unchanged:** everything else: the handshake, the encoding of an action, the log, the digest, the turn window, results and ranked play.

@@ -119,7 +119,7 @@ function finished(plan: Plan, uid: string): Plan[] {
   const { moves, after } = plan;
   const me = getPlayerState(after, uid);
   const next: readonly ActionType[] = after.winner ? [] : after.pendingRitualTarget?.uid === uid ? ['resolveRitualTarget']
-    : me.ritualZone.length > 0 ? ['ritualAdd', 'ritualDraw'] : me.needsNewAncient ? ['reselectAncient'] : [];
+    : me.ritualZone.length > 0 ? ['ritualAdd', 'ritualDraw', 'ritualForm'] : me.needsNewAncient ? ['reselectAncient'] : [];
   return next.length === 0 ? [plan]
     : legal(after, uid, next).flatMap(on => finished({ moves: [...moves, ...on.moves], after: on.after }, uid));
 }

@@ -164,6 +164,7 @@ const SHAPES: { readonly [K in ActionType]: Shape } = {
   ritualAdd: { req: { cardId }, opt: {} },
   ritualRemove: { req: { cardId }, opt: {} },
   ritualDraw: EMPTY,
+  ritualForm: EMPTY,
   resolveRitualTarget: { req: { target }, opt: {} },
   cancelRitualTarget: EMPTY,
   cultivate: { req: { yardBeingId: cardId, sacrificeIds: ids }, opt: {} },

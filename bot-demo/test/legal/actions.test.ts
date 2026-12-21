@@ -39,6 +39,7 @@ const EXAMPLES: Record<ActionType, Spec> = {
   ritualAdd: { me: { field: ['landscape'], hand: ['cancel'] } },
   ritualRemove: { me: { zone: ['landscape'] } },
   ritualDraw: { me: { zone: ['landscape', 'landscape'] } },
+  ritualForm: { turn: 'me', me: { zone: ['cancel'], yard: times(5, 'insect') } },
   resolveRitualTarget: { turn: 'me', ritualOf: 'me', opp: { field: ['pondus', 'landscape'] } },
   cancelRitualTarget: { turn: 'me', ritualOf: 'me' },
   cultivate: { turn: 'me', me: { field: ['insect', 'insect', 'insect', 'merfolk'], yard: ['merfolk', 'pondus'] } },
@@ -169,8 +170,8 @@ describe('in real games', () => {
       'blocks', 'damageChoice', 'discard', 'finalBlow in a final blow', 'main', 'predamage', 'recycle', 'stack', 'stack in a final blow',
     ]);
     const moves = new Set(states.flatMap(s => legal(s, toAct(s), NOW).map(a => a.t)));
-    // The Ancient pick comes before a game, and no game here completes Flock Control: those are in EXAMPLES.
-    expect(Object.values(ACTION_FAMILIES).flat().filter(t => !moves.has(t))).toEqual(['selectAncient', 'resolveRitualTarget', 'cancelRitualTarget']);
+    // The Ancient pick comes before a game, and no game here completes a ritual that is formed: those are in EXAMPLES.
+    expect(Object.values(ACTION_FAMILIES).flat().filter(t => !moves.has(t))).toEqual(['selectAncient', 'ritualForm', 'resolveRitualTarget', 'cancelRitualTarget']);
   });
 
   it('nothing legal is missed, by the player the game waits on or, locally, by either', { timeout: 60_000 }, () => {
@@ -229,7 +230,7 @@ function cardsIn(a: GameAction, me: PlayerGameState): string[] {
   if (a.t === 'declareAttackers' && a.cardIds.length > 1) return [];
   const named = JSON.stringify({ ...a, target: undefined, pay: undefined });
   const ancient = a.t === 'useAncient' || a.t === 'sacAncientAndLandscapes' ? [me.ancient!.id] : [];
-  const zone = a.t === 'ritualDraw' ? me.ritualZone.map(c => c.id) : [];
+  const zone = a.t === 'ritualDraw' || a.t === 'ritualForm' ? me.ritualZone.map(c => c.id) : [];
   return [...ancient, ...zone, ...cardsOf(me).map(c => c.id).filter(id => named.includes(`"${id}"`))];
 }
 

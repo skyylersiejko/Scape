@@ -31,6 +31,7 @@ export type GameAction =
   | { t: 'ritualAdd'; cardId: CardId }
   | { t: 'ritualRemove'; cardId: CardId }
   | { t: 'ritualDraw' } // the two of one name in the ritual zone for a card
+  | { t: 'ritualForm' } // the ritual that the ritual zone makes up happens
   | { t: 'resolveRitualTarget'; target: Target }
   | { t: 'cancelRitualTarget' }
   | { t: 'cultivate'; yardBeingId: CardId; sacrificeIds: CardId[] }
@@ -89,7 +90,7 @@ export const ACTION_FAMILIES = {
   combat: ['declareAttackers', 'declareBlockers', 'withdrawBlockers', 'finishBlocks', 'chooseDamageMode'],
   plays: ['playCard'],
   ancients: ['selectAncient', 'reselectAncient', 'useAncient', 'recycle', 'exileCancel'],
-  rituals: ['ritualAdd', 'ritualRemove', 'ritualDraw', 'resolveRitualTarget', 'cancelRitualTarget'],
+  rituals: ['ritualAdd', 'ritualRemove', 'ritualDraw', 'ritualForm', 'resolveRitualTarget', 'cancelRitualTarget'],
   abilities: ['cultivate', 'study', 'evolve', 'nourish', 'lastBreath'],
   sacrifice: ['sacrificeLandscape', 'sacAncientAndLandscapes'],
   discard: ['discard', 'discardThree'],

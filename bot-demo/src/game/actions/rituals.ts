@@ -1,9 +1,10 @@
-// The ritual zone: cards put in and taken back, two of one name given up for a card, and the target
-// of a ritual that asks for one. Nobody needs priority for these.
+// The ritual zone: cards put in and taken back, the ritual they make up formed, two of one name given up
+// for a card, and the target of a ritual that asks for one. Nobody needs priority for these.
 import type { CardInstance, GameState } from '../../types';
 import { CARD_DEFS } from '../constants';
 import {
-  addToRitualZone, getPlayerState, isCardValidForRitualZone, removeFromRitualZone, resolveRitualTarget, ritualDraw, ritualPrice,
+  addToRitualZone, formRitual, getPlayerState, isCardValidForRitualZone, readyRitual, removeFromRitualZone, resolveRitualTarget, ritualDraw,
+  ritualPrice,
 } from '../engine';
 import { NO_DAMAGE_TARGET, isDamageTarget, isOpponentBeing } from './plays';
 import { illegal, type ActionHandler, type HandlerTable, type Target, type Uid } from './types';
@@ -31,6 +32,18 @@ const ritualAddHandler: ActionHandler<'ritualAdd'> = (state, actor, { cardId }) 
 const ritualRemoveHandler: ActionHandler<'ritualRemove'> = (state, actor, { cardId }) => {
   const next = removeFromRitualZone(state, actor, cardId);
   return next === state ? illegal('that card is not in your ritual zone') : next;
+};
+
+/**
+ * The ritual that the cards of the zone make up happens: it waits there until its player forms it. Its spells cost
+ * their WP now; a ritual's Ignite is paid when its target is chosen. An action ritual only in one's own turn.
+ */
+const ritualFormHandler: ActionHandler<'ritualForm'> = (state, actor) => {
+  if (state.pendingRitualTarget) return illegal('a ritual is waiting for its target');
+  const ready = readyRitual(state, actor);
+  if (!ready) return illegal('the cards of your ritual zone make up no ritual yet');
+  if (getPlayerState(state, actor).willPower < ready.cost) return illegal(RITUAL_SPELL_NEEDS_WP);
+  return formRitual(state, actor);
 };
 
 const ritualDrawHandler: ActionHandler<'ritualDraw'> = (state, actor) => {
@@ -68,6 +81,7 @@ export const ritualsHandlers: HandlerTable = {
   ritualAdd: ritualAddHandler,
   ritualRemove: ritualRemoveHandler,
   ritualDraw: ritualDrawHandler,
+  ritualForm: ritualFormHandler,
   resolveRitualTarget: resolveRitualTargetHandler,
   cancelRitualTarget: cancelRitualTargetHandler,
 };
