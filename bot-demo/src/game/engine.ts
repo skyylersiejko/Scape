@@ -1065,7 +1065,8 @@ export function removeFromRitualZone(state: GameState, uid: string, cardId: stri
 
 // ─── Ritual Sequence Definitions ────────────────────────────────────────────
 
-interface RitualRequirement {
+/** A place of a ritual, and what the card there must be. */
+export interface RitualRequirement {
   cardType?: string;
   spellType?: string;
   defId?: string;
@@ -1134,9 +1135,12 @@ const ACTION_RITUAL_DEFS: ActionRitualDef[] = [
   },
 ];
 
+/** The name of two permanents of one name in the ritual zone, which are given up for a card. */
+export const TWO_FOR_A_CARD = 'Two for a Card';
+
 /** Two permanents of the name of `first`, in anybody's turn: given up for a card when they are asked for (ritualDraw). */
 const twoOf = (first: CardInstance): ActionRitualDef[] => (CARD_DEFS[first.defId]?.type === 'spell' ? []
-  : [{ name: 'Two for a Card', sequence: [{ defId: first.defId }, { defId: first.defId }], waits: true }]);
+  : [{ name: TWO_FOR_A_CARD, sequence: [{ defId: first.defId }, { defId: first.defId }], waits: true }]);
 
 /** The rituals of `uid` that the cards of `zone`, in this order, make up or begin. In the other player's turn only two of a name. */
 function ritualsOf(state: GameState, uid: string, zone: readonly CardInstance[]): ActionRitualDef[] {
@@ -1156,12 +1160,12 @@ export const isCardValidForRitualZone = (state: GameState, uid: string, card: Ca
   ritualsOf(state, uid, [...getPlayerState(state, uid).ritualZone, card]).length > 0;
 
 /**
- * The cards that `uid` can put into the ritual zone next, towards a ritual that the zone's cards, the
- * player's cards in play and the spells in their hand can finish now: its condition met, its spells
- * paid for. Two of a name count only once they are begun: any two permanents of one name make them,
- * so they could always be formed.
+ * The rituals that the cards of `uid`'s ritual zone, the player's cards in play and the spells in their
+ * hand can finish now: the condition met, the spells paid for. Each with the cards of `spare` that can
+ * go into the zone next towards it. Two of a name count only once they are begun: any two permanents of
+ * one name make them, so they could always be formed.
  */
-export function ritualChances(state: GameState, uid: string): CardInstance[] {
+function ritualPaths(state: GameState, uid: string): { spare: CardInstance[]; paths: Array<{ name: string; next: ReadonlySet<CardInstance> }> } {
   const ps = getPlayerState(state, uid);
   const zone = ps.ritualZone;
   const spare = [...ps.battlefield, ...ps.hand.filter(c => CARD_DEFS[c.defId]?.type === 'spell')];
@@ -1176,14 +1180,24 @@ export function ritualChances(state: GameState, uid: string): CardInstance[] {
     }
     return null;
   };
-  const next = new Set<CardInstance>();
-  for (const { sequence, condition } of rituals) {
+  const paths: Array<{ name: string; next: ReadonlySet<CardInstance> }> = [];
+  for (const { name, sequence, condition } of rituals) {
     const rest = sequence.slice(zone.length);
     if (rest.length === 0 || (condition && !condition(state, uid))) continue;
-    for (const card of spare) if (matchesRitualEntry(card, rest[0]) && fill(rest.slice(1), spare.filter(c => c !== card), [card])) next.add(card);
+    const next = new Set(spare.filter(card => matchesRitualEntry(card, rest[0]) && fill(rest.slice(1), spare.filter(c => c !== card), [card])));
+    if (next.size > 0) paths.push({ name, next });
   }
-  return spare.filter(c => next.has(c));
+  return { spare, paths };
 }
+
+/** The cards that `uid` can put into the ritual zone next, towards a ritual that they can finish now (ritualPaths). */
+export function ritualChances(state: GameState, uid: string): CardInstance[] {
+  const { spare, paths } = ritualPaths(state, uid);
+  return spare.filter(c => paths.some(({ next }) => next.has(c)));
+}
+
+/** The names of the rituals of the ritual zone that `uid` can finish now (ritualPaths). */
+export const formableRituals = (state: GameState, uid: string): string[] => ritualPaths(state, uid).paths.map(({ name }) => name);
 
 /** The ritual that the cards of `uid`'s ritual zone make up, with `and` as the next one. */
 function completeRitual(state: GameState, uid: string, and?: CardInstance): ActionRitualDef | undefined {
@@ -1356,6 +1370,16 @@ const STACK_RITUAL_DEFS: StackRitualDef[] = [
     // grow/cancel → each player draws a card
     sequence: [{ spellType: 'grow' }, { spellType: 'cancel' }],
   },
+];
+
+/**
+ * The rituals that have cards of their own, in their order, for the rule book's lookup (ui/rulesLookup.ts):
+ * those of the ritual zone in the player's own turn ('turn'), and those of the stack ('stack'). Two of a
+ * name (TWO_FOR_A_CARD) are any two permanents of one name.
+ */
+export const RITUAL_RECIPES: ReadonlyArray<{ readonly name: string; readonly where: 'turn' | 'stack'; readonly cards: readonly RitualRequirement[] }> = [
+  ...ACTION_RITUAL_DEFS.map(({ name, sequence }) => ({ name, where: 'turn' as const, cards: sequence })),
+  ...STACK_RITUAL_DEFS.map(({ name, sequence }) => ({ name, where: 'stack' as const, cards: sequence })),
 ];
 
 /** The damage that Cancel, Cancel and Spike add to the Spike. */

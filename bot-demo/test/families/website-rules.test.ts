@@ -1,5 +1,5 @@
 // The rules as scapecg.com tells them, played on the real engine, against Willow and online: its
-// page "How to Play" (src/components/HowTo/Rules.js in the root of this repository), whose headings
+// page "How to Play" (its rule book, src/rulebook.json in the root of this repository), whose headings
 // stand here too, and its page "Cards". Two of its rules the game doesn't keep: sacrificing a being
 // can't be answered, and online a landscape is given up only while the game waits for its player.
 import { describe, expect, it } from 'vitest';

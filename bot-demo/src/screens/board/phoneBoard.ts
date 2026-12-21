@@ -108,7 +108,7 @@ export function phoneBoard(v: View): string {
 
 const whoseTurn = ({ myTurn, face, them }: View): string => (myTurn ? `${icon('attack')} YOUR TURN` : `${face} ${them}'s turn`);
 
-/** The bar at the top: both players' numbers, and between them the phase, whose turn and priority it is, and the clock. */
+/** The bar at the top: both players' numbers, and between them the phase, whose turn and priority it is, and the clock. At its end the rule book (ui/RulesTab.ts) and the settings. */
 function infoBar(v: View): string {
   const { gs, seat, table, ps, opp, myTurn, myPriority, them } = v;
   const striker = finalBlowStriker(gs);
@@ -135,6 +135,7 @@ function infoBar(v: View): string {
         <div class="player-stats">
           ${counts(ps)}
           <span class="wp-label-player">YOU</span>
+          <button id="btn-rules" class="btn-settings" title="Rules" aria-controls="rules-panel">${icon('book', { label: 'Rules' })}</button>
           <button id="btn-settings" class="btn-settings" title="Settings">${icon('gear', { label: 'Settings' })}</button>
         </div>
       </div>`;

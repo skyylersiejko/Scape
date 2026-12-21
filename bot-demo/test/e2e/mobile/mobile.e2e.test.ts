@@ -145,6 +145,13 @@ describe('mobile (E12): the screens without a server', () => {
         await page.waitForSelector('#pause-overlay');
         await look(page, 'board-paused', device);
         await tap(page, '#btn-pause-resume');
+        // The rule book: on the small board the book button in the top bar opens it over the whole screen, on the
+        // wide one its tab at the left of the play area.
+        await tap(page, (await page.locator('#btn-rules').count()) > 0 ? '#btn-rules' : '#btn-rules-tab');
+        await page.waitForSelector('#rules-panel:not([hidden])');
+        await look(page, 'board-rules', device);
+        await tap(page, '#btn-rules-close');
+        expect(await page.locator('#rules-panel').isVisible(), 'the rules, closed').toBe(false);
 
         await harness(d, 'board', '&ancient=smoldering_volcano');
         await playAnyway(device, page);

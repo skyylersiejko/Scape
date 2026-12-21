@@ -1,4 +1,4 @@
-import { defineConfig, type Plugin } from 'vite';
+import { defineConfig, searchForWorkspaceRoot, type Plugin } from 'vite';
 import { liveProject } from './tools/live';
 
 const base = '/bot-demo/';
@@ -21,6 +21,9 @@ export default defineConfig(({ mode }) => ({
   base,
   plugins: [typefaceWithThePage],
   define: liveProject(mode),
+  // The Rules tab reads the website's rule book (src/rulebook.json), so that the game and the website
+  // say the same words. It sits outside this folder; the dev server may serve that one file too.
+  server: { fs: { allow: [searchForWorkspaceRoot(process.cwd()), '../src/rulebook.json'] } },
   build: {
     outDir: '../public/bot-demo',
     emptyOutDir: true,
