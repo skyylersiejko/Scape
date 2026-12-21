@@ -106,9 +106,9 @@ describe.each([['local', local()], ['online', online()]] as const)('Cancel (%s)'
     s = patchPlayer(s, P1, { yard: [card('c510', 'insect')] });
     s = resolve(s, ctx);
     // The second Cancel resolves first and takes the Ignite, with its ritual. The first finds
-    // its card gone: the other Ignite hits, with 1 more since both lay on the stack when it began
-    // to resolve, and no second ritual exiles the one it stopped.
-    expect(wp(s)).toEqual([25 - 2, 25 - 6 - 3]);
+    // its card gone: the other Ignite hits for 2, since the one taken adds nothing, and no
+    // second ritual exiles the one it stopped.
+    expect(wp(s)).toEqual([25 - 2, 25 - 6 - 2]);
     expect(yard(s, P1)).toEqual(['ignite', 'ignite']);
     expect(getPlayerState(s, P1).exile.map(c => c.id)).toEqual(['c510']);
     expect(s.log.filter(line => line.includes('countered'))).toHaveLength(1);

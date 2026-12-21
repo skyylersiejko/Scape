@@ -110,7 +110,7 @@ describe('limits', () => {
     expect(cfg.timers.pregame).toBe(l.ancientMs);
   });
 
-  it('uses the approved defaults, and protocol version 3', () => {
+  it('uses the approved defaults, and protocol version 4', () => {
     expect(LIMITS.turnShownMs).toBe(30_000);
     expect(LIMITS.afkLimit).toBe(3);
     expect(LIMITS.abandonMs).toBe(90_000);
@@ -118,7 +118,7 @@ describe('limits', () => {
     expect(LIMITS.disputeWindowMs).toBe(180_000);
     expect(LIMITS.windowMs).toBe(180_000);
     expect(LIMITS.maxActsPerPlayer).toBe(1_499);
-    expect(PROTOCOL_VERSION).toBe(3);
+    expect(PROTOCOL_VERSION).toBe(4);
   });
 
   it('in production, a staller cannot run a match into a stale void, and an offline opponent could have been abandoned first', () => {
@@ -509,7 +509,7 @@ describe('plain Node', () => {
   it('imports contract.ts without a bundler (the rules generator relies on it)', () => {
     const script = `const m = await import(${JSON.stringify(CONTRACT_TS)}); console.log(JSON.stringify([m.PROTOCOL_VERSION, m.LIMITS.turnMs, m.actionPath(${JSON.stringify(MID)}, 7)]));`;
     const out = execFileSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' });
-    expect(JSON.parse(out.trim().split('\n').pop() ?? '')).toEqual([3, 45_000, `matches/${MID}/actions/s000007`]);
+    expect(JSON.parse(out.trim().split('\n').pop() ?? '')).toEqual([4, 45_000, `matches/${MID}/actions/s000007`]);
   });
 
   it('has no runtime imports', () => {

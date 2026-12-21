@@ -1,6 +1,6 @@
 # Scape online play: the contract
 
-Protocol version 3. Version 1 is of Thu 3 Dec 2026 (the `contract` agent, Phase 0), version 2 of Thu 17 Dec 2026 (`p1-contract`, Phase 1), version 3 of Sun 20 Dec 2026. §14 lists what changed.
+Protocol version 4. Version 1 is of Thu 3 Dec 2026 (the `contract` agent, Phase 0), version 2 of Thu 17 Dec 2026 (`p1-contract`, Phase 1), version 3 of Sun 20 Dec 2026, version 4 of Mon 21 Dec 2026. §14 lists what changed.
 
 | | |
 |---|---|
@@ -9,7 +9,7 @@ Protocol version 3. Version 1 is of Thu 3 Dec 2026 (the `contract` agent, Phase 
 | Tests | `bot-demo/test/contract/` (the doc-sync test keeps the five machine-readable tables below equal to the code) |
 | Rules evidence | The two rules spikes, run on the RTDB emulator: `bot-demo/tools/rules/spike/VERDICT.md` (Phase 0: GO, every check passed) and `bot-demo/tools/rules/spike-p1/VERDICT-P1.md` (Phase 1) |
 | Rules | `database.rules.json`, generated from `contract.ts` by `bot-demo/tools/rules/`, tested in `bot-demo/test/rules/`. What each rule must do stands in §4 here and in §4 of `SOCIAL.md`; the README (`bot-demo/tools/rules/README.md`) says how the file is built, checked and tested. |
-| State of version 3 | `contract.ts`, `elo.ts` and `tools/config` have all of it. All of its rules are in use and tested: the head (§4.7), accounts (§4.11), ranked play (§4.12), disputes and rulings (§4.13), chat, friends and moderation (`SOCIAL.md`). The engine, the replay and both clients follow the turn window (§6.8). The clients of accounts, chat, friends, ranked play (queue, pairing, apply, ok, disputes, the pending lock), moderation and the admins' desk for disputes and rulings (`src/admin/disputes`, `src/net/disputes.ts`) are built. |
+| State of version 4 | `contract.ts`, `elo.ts` and `tools/config` have all of it. All of its rules are in use and tested: the head (§4.7), accounts (§4.11), ranked play (§4.12), disputes and rulings (§4.13), chat, friends and moderation (`SOCIAL.md`). The engine, the replay and both clients follow the turn window (§6.8). The clients of accounts, chat, friends, ranked play (queue, pairing, apply, ok, disputes, the pending lock), moderation and the admins' desk for disputes and rulings (`src/admin/disputes`, `src/net/disputes.ts`) are built. |
 | Precedence | This document wins over the plans and research drafts it came from. Change it together with the code, and bump `PROTOCOL_VERSION` for anything incompatible (§11). |
 
 Two players open Scape, enter an online lobby, press **Play Online** or **Play Ranked**, are paired, and play a complete match, with reloads, disconnects and timeouts handled. It runs on the free Spark plan: Realtime Database (RTDB) and Firebase Auth (anonymous guests; email and password), no Cloud Functions. Clients are trusted to run the same engine; the security rules enforce everything they can. **Play vs Willow** is local and does not touch anything in this document.
@@ -80,7 +80,7 @@ Tests use the **test values** (`TEST_LIMITS`): the emulator's `now` is real time
 <!-- contract-constants:begin -->
 | Name | Value | Test value | Unit | Enforced by | Meaning |
 |---|---|---|---|---|---|
-| `PROTOCOL_VERSION` | 3 | 3 | version | rules, clients | Carried as `v` by queue entries and match meta; the rules accept only this value. A client older than `config/version/engine` asks for a reload. |
+| `PROTOCOL_VERSION` | 4 | 4 | version | rules, clients | Carried as `v` by queue entries and match meta; the rules accept only this value. A client older than `config/version/engine` asks for a reload. |
 | `turnShownMs` | 30000 | 2000 | ms | clients, engine | Turn and priority deadline shown to players, counted from `head.at`. The pending player's own client applies its default here. Every engine timer used in play is at most this. |
 | `turnGraceMs` | 15000 | 1000 | ms | clients | Network grace after a shown deadline (the turn's and the window's). |
 | `turnMs` | 45000 | 3000 | ms | rules | `turnShownMs + turnGraceMs`: from `head.at`, the waiting player may write `claimTimeout`. |
@@ -506,7 +506,7 @@ A dispute (§4.9) stops the match. Its **record** puts it on the admins' list.
 <!-- contract-config:begin -->
 | Key | Value | Test value | Used by | Meaning |
 |---|---|---|---|---|
-| `version/engine` | 3 | 3 | clients | The `PROTOCOL_VERSION` a client must have. An older page says "Reload to update". |
+| `version/engine` | 4 | 4 | clients | The `PROTOCOL_VERSION` a client must have. An older page says "Reload to update". |
 | `season/k` | S1 | S1 | rules, clients | The current season's key: `lb/{season}`. |
 | `season/name` | Season 1 | Season 1 | clients | Its name. |
 | `season/start` | 0 | 0 | clients | When it began, in ms; 0 means from the start. |
@@ -956,7 +956,7 @@ A game against Willow and an online game have one set of rules: every move has o
 - **A Cancel for a new Ancient.** `exileCancel` puts a Cancel of the hand into the exile for what casting it costs, and its player chooses a new Ancient (`reselectAncient`), which takes the place of the one on the table, if there is one. It needs priority, does not go onto the stack, and nobody may answer it.
 - **Using an Ancient is giving it up.** It leaves the table for the pile outside the game, from where a Grow or a Cancel can bring it again. Whoever holds priority may use theirs, in any phase and over cards on the stack.
 - **Nobody answers an Ancient.** The player who used it keeps priority. Over cards on the stack a new round of passes starts with that player, so a pass from before the Ancient no longer counts. The same goes for an exiled Cancel.
-- **Ignites add up.** Each Ignite deals 1 more for every other Ignite that is on the stack when the stack begins to resolve.
+- **Ignites add up.** Each Ignite deals 1 more for every other Ignite that is on the stack when the stack begins to resolve and that no Cancel on it will take. Which entries the Cancels will take is worked out then, from the top down: every Cancel not itself taken by a Cancel above it takes the entry it is aimed at. A countered Ignite does nothing, so it adds nothing to the others either.
 
 **Rituals, abilities and damage** (20 Dec 2026, after the rules on the website):
 
@@ -1075,3 +1075,6 @@ Chat, friends, direct messages, blocks, reports, mutes, ranked bans and the mode
   - **Unchanged:** the handshake, the encoding of an action, the digest itself, the turn window, results and everything about ranked play, and the win check with the final blow.
   - **Past games** (Sun 20 Dec 2026, Phase 3, the lobby; §3, §4.18): `past/{uid}`, a new top-level name, where each player's page keeps its last `PAST_RING` online games, and `limits/dmnMs` and `limits/dmnDay` in `/config` for the new chats of SOCIAL.md §4.5, whose list `dml` is a new top-level name too. Matches stay as they are, so the protocol version stays.
   - **Premium** (Sun 20 Dec 2026, Phase 4, Part K; §3): `premium/{uid}`, a new top-level name, described in SOCIAL.md §4.12, and the macro `PREMIUM`. Matches stay as they are, so the protocol version stays.
+- **v4, Mon 21 Dec 2026:** a countered Ignite adds nothing to the other Ignites. `PROTOCOL_VERSION` is 4, because a log with a countered Ignite and another Ignite on the stack replays to other damage. Version 3 was never deployed, so there is nothing to migrate; whoever releases this sets `config/version/engine` to 4 (§4.14).
+  - **The stack** (§8): when the stack begins to resolve, which entries its Cancels will take is worked out once, from the top down, and an Ignite deals 1 more only for every other Ignite that none of them takes. Before, a countered Ignite still added its 1. A stack ritual still counts every card played, countered or not.
+  - **Unchanged:** everything else: the handshake, the encoding of an action, the log, the digest, the turn window, results and ranked play.

@@ -331,8 +331,8 @@ describe.each([P1, P2])('stackDamageTo, the engine\'s resolution on a scratch co
   it('a Cancel on the stack counters the card it was aimed at, as the engine resolves it', () => {
     expect(stackDamageTo(at([['me', 'spike'], ['opp', 'cancel']]), opp)).toBe(0);
     expect(stackDamageTo(at([['me', 'spike'], ['opp', 'cancel'], ['me', 'ignite']]), opp)).toBe(2);
-    // The Ignite that it counters lay on the stack when that began to resolve, so it counts for the other one.
-    expect(stackDamageTo(at([['me', 'ignite'], ['opp', 'cancel'], ['me', 'ignite']]), opp)).toBe(3);
+    // The Ignite that it counters adds nothing to the other one.
+    expect(stackDamageTo(at([['me', 'ignite'], ['opp', 'cancel'], ['me', 'ignite']]), opp)).toBe(2);
   });
 });
 
