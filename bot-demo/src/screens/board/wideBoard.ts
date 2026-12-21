@@ -55,7 +55,7 @@ export function wideBoard(v: View): string {
         </div>
       </div>
 
-      <div class="game-area" style="--ground:url('${groundUrl(gs.phase)}')">
+      <div class="game-area">
         ${ground(gs.phase)}
         <div class="opponent-area ${myPriority ? '' : 'priority-active'}">
           <div class="side-grid">
@@ -69,7 +69,7 @@ export function wideBoard(v: View): string {
           </div>
         </div>
 
-        <div class="center-phase-banner">
+        <div class="center-phase-banner" style="background-image:url('${groundUrl(gs.phase)}')">
           <span class="center-phase-text">${phaseOf(gs.phase).name.toUpperCase()}</span>
           <span class="center-turn-label ${myTurn ? 'turn-yours' : 'turn-bot'}">${myTurn ? 'Your turn' : `${them}'s turn`}</span>
           ${whatNow(v)}

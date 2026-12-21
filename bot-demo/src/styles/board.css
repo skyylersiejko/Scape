@@ -261,10 +261,10 @@
 
 /* ── The line between the rows: the phase, whose turn, what to do, the buttons ──────────────── */
 
-/* The bar of the phase's picture (y 318 to 355 of its 800, in the phase's colour), stretched to the line. Its words
-   are dark, to be read on it; on the blue of the draw light, where dark ones would be harder to read. */
-.wide .center-phase-banner { --on-bar: #1b1426; --on-bar-shadow: none; justify-content: flex-start; gap: 12px; min-height: var(--band); padding: 0 14px; border: 0; border-top: 2px solid #000; border-bottom: 2px solid #000; background: var(--ground) 50% calc(318 / 762 * 100%) / 100% calc(800 / 38 * 100%) no-repeat; }
-.wide[data-phase='draw'] .center-phase-banner { --on-bar: #fff; --on-bar-shadow: 1px 1px 0 #000; }
+/* The bar of the phase's picture (y 318 to 355 of its 800, in the phase's colour), stretched to the line. The picture
+   comes inline with the line (wideBoard.ts), as the ground's does: a url() in a custom property is read from the style
+   sheet's folder, which the app's relative paths miss. Its words are white with a hard shadow, to be read on every bar. */
+.wide .center-phase-banner { --on-bar: #fff; --on-bar-shadow: 2px 2px 0 #000; justify-content: flex-start; gap: 12px; min-height: var(--band); padding: 0 14px; border: 0; border-top: 2px solid #000; border-bottom: 2px solid #000; background-color: transparent; background-position: 50% calc(318 / 762 * 100%); background-size: 100% calc(800 / 38 * 100%); background-repeat: no-repeat; }
 .wide .center-phase-text { flex: none; font-size: 16px; letter-spacing: 0; color: var(--on-bar); text-shadow: var(--on-bar-shadow); }
 .wide .center-turn-label { flex: none; max-width: 24vw; padding: 7px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 15px/1.1 'Share Tech Mono', monospace; letter-spacing: 0; background: var(--ink); text-shadow: none; }
 .wide .center-turn-label.turn-bot { background: var(--ink); box-shadow: none; text-shadow: none; }
