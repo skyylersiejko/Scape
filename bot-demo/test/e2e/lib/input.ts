@@ -1,4 +1,4 @@
-import type { Locator } from 'playwright-core';
+import type { Locator, Page } from 'playwright-core';
 
 export interface ClickVisibleOptions {
   button?: 'left' | 'right' | 'middle';
@@ -51,4 +51,19 @@ export async function clickVisible(target: Locator, opts: ClickVisibleOptions = 
   const options = { position, timeout, button: opts.button ?? 'left' as const };
   if (opts.clickCount === 2) await target.dblclick(options);
   else await target.click(options);
+}
+
+/**
+ * The second click of an action whose first, a right-click, opened the card's box: the box's item.
+ * When the board changed in between and the item is gone, the box is closed again and the action
+ * counts as not done, so that it is decided again.
+ */
+export async function clickInBox(page: Page, item: string, timeout: number): Promise<boolean> {
+  try {
+    await clickVisible(page.locator(item), { timeout });
+    return true;
+  } catch {
+    await clickVisible(page.locator('#card-sheet-close'), { timeout }).catch(() => {});
+    return false;
+  }
 }

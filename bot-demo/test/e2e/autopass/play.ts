@@ -14,7 +14,7 @@ import { responseReasons, type ResponseReason } from '../../../src/game/legal.ts
 import { getPending } from '../../../src/game/pending.ts';
 import { applyAction } from '../../../src/game/reducer.ts';
 import { LIMITS } from '../../../src/net/contract.ts';
-import { clickVisible } from '../lib/input.ts';
+import { clickInBox, clickVisible } from '../lib/input.ts';
 import { decideOnline, finalBlowShown, snapshot, stateKey } from '../mp/duel.ts';
 import { matchView, sleep, type Namespace, type Player } from '../mp/harness.ts';
 import { rebuild } from '../mp/replay.ts';
@@ -178,7 +178,7 @@ async function click(page: Page, action: Action): Promise<boolean> {
     await clickVisible(page.locator(action.selector), {
       timeout: CLICK_MS, button: action.how === 'rightclick' ? 'right' : 'left', clickCount: action.how === 'dblclick' ? 2 : 1,
     });
-    return true;
+    return action.then ? await clickInBox(page, action.then, CLICK_MS) : true;
   } catch {
     return false;
   }
