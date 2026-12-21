@@ -104,9 +104,9 @@ export const PAIRED_DELAY_MS = 1500;
 export { LOBBY_LIST_LIMIT };
 const LESS_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
 const TAB_LABELS: Readonly<Record<LobbyTabOrPeople, string>> = {
-  play: 'Play', cup: 'Cup', profile: 'Profile', achievements: 'Achievements', skins: 'Skins', people: 'People',
+  play: 'Play', cup: 'Cup', profile: 'Profile', achievements: 'Achievements', skins: 'Skins', premium: 'Premium', people: 'People',
 };
-/** On a phone, where six tabs share the width. */
+/** On a phone, where seven tabs share the width. */
 const SHORT_TAB_LABELS: Partial<Record<LobbyTabOrPeople, string>> = { achievements: 'Badges' };
 const SIDE_LABELS: Readonly<Record<LobbySide, string>> = { chat: 'Chat', past: 'Past games', friends: 'Friends', players: 'Online' };
 const UNREACHABLE_AFTER_MS = 15000;

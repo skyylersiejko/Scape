@@ -216,6 +216,7 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
 
   it('B3: a block in the middle of a ranked match', () => scene(world, 'b3', async (cast) => {
     const { players: [fay, gus] } = await accounts(cast, ['Fay', 'Gus']);
+    await world.premium(gus); // he writes to her in the match
     await befriend(fay, gus, 'gus');
     const mid = await pairRanked(fay, gus);
     await pick(fay, gus, ['nest_of_swarm', 'nest_of_swarm']);
@@ -487,6 +488,7 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
     const closedShot = await shot(lu.page, 'between-b6-chat-closed');
 
     // The match chat is not the lobby's: in a match they still talk.
+    await world.premium(max);
     const mid = await pairCasual(lu, max);
     await pick(lu, max, ['nest_of_swarm', 'nest_of_swarm']);
     await sayInMatch(max, 'still here');
@@ -570,6 +572,7 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
     await look('lobby-1280', yann.page, '#lobby-screen');
 
     // A ranked match: the long name across the board, and each player called by his own name.
+    for (const p of [wil, yann]) await world.premium(p);
     const mid = await pairRanked(wil, yann);
     const { first } = await pick(wil, yann, ['smoldering_volcano', 'nest_of_swarm']);
     await sayInMatch(wil, 'hello');

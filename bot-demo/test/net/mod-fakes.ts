@@ -1,5 +1,5 @@
-// The rules of mutes, reports, the moderation log, lobby deletions, the switches and the news as
-// SOCIAL.md §4.8-§4.11 and CONTRACT.md §4.14 state them, for the fake database of chat-fakes.ts, and pages that can make push ids.
+// The rules of mutes, reports, the moderation log, lobby deletions, the switches, the news and premium
+// as SOCIAL.md §4.8-§4.12 and CONTRACT.md §4.14 state them, for the fake database of chat-fakes.ts, and pages that can make push ids.
 // Not a test file. The real rules are tested by test/rules and by mod.emulator.test.ts.
 import type { OnlineContext } from '../../src/main';
 import { emailKey, utcDay } from '../../src/net/contract';
@@ -55,6 +55,9 @@ export function modRules(server: FakeServer, rings: Rings = RINGS) {
         } else if (value.act === 'news') {
           const row = next(`config/news/${value.tgt}`);
           if (!row || row.log !== b || row.t !== value.t || row.end !== value.end) return false;
+        } else if (value.act === 'prem') {
+          const row = next(`premium/${value.tgt}`);
+          if (!row || row.log !== b || row.until !== value.until || row.why !== value.why) return false;
         } else {
           return false; // the acts of other parts are not faked here
         }
@@ -62,6 +65,11 @@ export function modRules(server: FakeServer, rings: Rings = RINGS) {
       if (top === 'chat' && a === 'g' && b === 'm' && value === null) {
         const stored = root(path);
         if (!staff || stored === null || next(`mod/log/g${stored.s}`)?.by !== uid) return false;
+      }
+      if (top === 'premium') {
+        // Whole rows only, as the client writes them; the entry is checked from its own side above.
+        if (!admin || b !== undefined || value === null || value.by !== uid || value.at !== now || value.until < now) return false;
+        if (typeof value.log !== 'string' || root(`mod/log/${value.log}`) !== null || next(`mod/log/${value.log}`)?.act !== 'prem') return false;
       }
       if (top === 'config' && a === 'flags' && (!admin || value === null)) return false;
       if (top === 'config' && a === 'news' && (!admin || value === null || value.from > value.end || next(`mod/log/${value.log}`)?.act !== 'news')) return false;
@@ -92,12 +100,15 @@ export function modRules(server: FakeServer, rings: Rings = RINGS) {
 
 /**
  * Who may read what: staff the moderation lists, reports and the log only as their queries (not
- * one of them by its path), a player its own mute; the lobby as its switch says; the rest anybody.
+ * one of them by its path), a player its own mute; admins premium, a player its own; the lobby as
+ * its switch says; the rest anybody.
  */
 export function modReads(server: FakeServer) {
   const lobby = chatReads(server);
-  const staff = (uid: string) => server.value(`admins/${uid}`) === true || server.value(`mods/${uid}`) === true;
+  const admin = (uid: string) => server.value(`admins/${uid}`) === true;
+  const staff = (uid: string) => admin(uid) || server.value(`mods/${uid}`) === true;
   return (path: string, uid: string): boolean => {
+    if (path === 'premium' || path.startsWith('premium/')) return admin(uid) || path === `premium/${uid}`;
     if (['mod/reports', 'mod/log', 'mod/s'].includes(path)) return staff(uid);
     if (path.startsWith('mod/reports/') || path.startsWith('mod/log/')) return false;
     if (path.startsWith('mod/s/')) return staff(uid) || path === `mod/s/${uid}`;

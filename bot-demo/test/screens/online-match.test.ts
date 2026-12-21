@@ -11,6 +11,7 @@ import { onlineLimits } from '../../src/net/limits';
 import { OnlineMatchScreen, connectingText, endedText } from '../../src/screens/OnlineMatchScreen';
 import type { MatchChromeItem } from '../../src/screens/match/chrome';
 import { opponentStatus } from '../../src/ui/match/OpponentStatus';
+import type { SideTab } from '../../src/ui/RulesTab';
 import { HOSTILE, MID, fakeContext } from './lobby-fakes';
 
 interface Deferred<T> {
@@ -113,6 +114,7 @@ const fakes = vi.hoisted(() => {
       readonly onNav: (screen: string) => void,
       readonly opts: { controller: unknown; opponentName?: string },
     ) {
+      if (state.gameFails) throw new Error('no board');
       this.element.id = 'fake-game';
       state.games.push(this);
     }
@@ -127,6 +129,8 @@ const fakes = vi.hoisted(() => {
   const state = {
     sessions: [] as FakeSession[],
     games: [] as FakeGame[],
+    /** The next game screen throws when it is made. */
+    gameFails: false,
     /** whenReady() resolves with what the test passes to ready.resolve(). */
     ready: deferred<FakeController | null>(),
     readyCalls: 0,
@@ -176,6 +180,7 @@ const message = () => $('#match-message')?.textContent;
 beforeEach(() => {
   fakes.state.sessions.length = 0;
   fakes.state.games.length = 0;
+  fakes.state.gameFails = false;
   fakes.state.ready = fakes.deferred();
   fakes.state.readyCalls = 0;
   fakes.state.readyOptions = null;
@@ -234,6 +239,41 @@ describe('OnlineMatchScreen', () => {
     expect(fakes.state.sessions.at(-1)!.options).toMatchObject({ skin: '13469' });
   });
 
+  /** A match on a page with the chat dock, whose Chats tab is made by `chats`, at the moment the opponent is known. */
+  async function withChats(chats: () => SideTab) {
+    screen = new OnlineMatchScreen(fakeContext().ctx, MID, [], undefined, chats);
+    document.body.replaceChildren(screen.getElement());
+    const session = fakes.state.sessions.at(-1)!;
+    session.opponent = { uid: 'opp1', name: 'Guest-2042' };
+    session.started.resolve();
+    await flush();
+  }
+
+  it('the chat dock\'s Chats tab is made with the board and given to it, which disposes it with itself', async () => {
+    const tab = { dispose: vi.fn() } as unknown as SideTab;
+    const chats = vi.fn(() => tab);
+    await withChats(chats);
+    expect(chats).not.toHaveBeenCalled(); // nothing holds it before the board
+    fakes.state.ready.resolve(new fakes.FakeController());
+    await flush();
+    expect(chats).toHaveBeenCalledTimes(1);
+    expect(fakes.state.games[0].opts).toMatchObject({ side: tab });
+    expect(tab.dispose).not.toHaveBeenCalled();
+  });
+
+  it('a board that fails to open takes its Chats tab away', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const tab = { dispose: vi.fn() } as unknown as SideTab;
+    await withChats(() => tab);
+    fakes.state.gameFails = true;
+    const controller = new fakes.FakeController();
+    fakes.state.ready.resolve(controller);
+    await flush();
+    expect([tab.dispose, controller.disposed, message()]).toEqual([expect.any(Function), 1, 'This match could not be shown.']);
+    expect(tab.dispose).toHaveBeenCalledTimes(1);
+    vi.restoreAllMocks();
+  });
+
   it('ready: the game screen takes over with the controller and the name; its lobby button replaces the route', async () => {
     const { ctx, navigate, session } = open();
     session.opponent = { uid: 'opp1', name: 'Guest-2042' };
@@ -251,7 +291,7 @@ describe('OnlineMatchScreen', () => {
 
     expect(fakes.state.games).toHaveLength(1);
     const game = fakes.state.games[0];
-    expect(game.opts).toEqual({ controller, opponentName: 'Guest-2042', cardBacks: { mine: null, theirs: null } });
+    expect(game.opts).toEqual({ controller, opponentName: 'Guest-2042', cardBacks: { mine: null, theirs: null }, side: null });
     expect($('#fake-game')).not.toBeNull();
     expect($('#match-message')).toBeNull();
 

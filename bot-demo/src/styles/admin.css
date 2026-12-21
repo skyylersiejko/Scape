@@ -1,4 +1,4 @@
-/* The staff page (screens/AdminScreen.ts) and its tabs: Reports, Mutes, Log, News and Switches (admin/tabs/),
+/* The staff page (screens/AdminScreen.ts) and its tabs: Reports, Mutes, Log, News, Switches and Premium (admin/tabs/),
    and the ranked bans of its Top 100 tab. Fields, choices and quotes look as in the dialogs: report.css. */
 
 .admin-screen { display: contents; } /* what stands in it is laid out as a child of the app */
@@ -62,6 +62,13 @@
 .mod-news-times .mod-input { padding-inline: 8px 4px; }
 @media (pointer: fine) { .mod-news-times .mod-input { font-size: 14px; } } /* both beside each other, whole */
 .mod-news select.mod-input { padding: 8px 12px; font-family: inherit; color: var(--text); border: 2px solid var(--border); }
+
+/* Premium: the form to give it, above the members. */
+.mod-premium-tab { display: flex; flex-direction: column; gap: 24px; }
+.mod-premium-tab > .mod-premium { padding-bottom: 18px; border-bottom: 1px solid var(--border); }
+.mod-premium-tab .mod-input { width: min(420px, 100%); background: var(--bg2); color-scheme: dark; }
+.mod-check { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: 13px; cursor: pointer; }
+.mod-check input { width: 20px; height: 20px; }
 
 @media (max-width: 720px) {
   .mod-row, .mod-switch { padding: 10px; }

@@ -56,7 +56,7 @@ interface OnlineSession {
   readonly mm: Matchmaker;
   /** "Opponent found" for a pairing away from the lobby, on document.body. */
   readonly banner: MatchFoundBanner;
-  /** The private chats at the foot of every page outside a match, on document.body. */
+  /** The private chats at the foot of every page outside a match, on document.body; in a match its Chats tab. */
   readonly dock: ChatDock;
   /**
    * Brings home a ranked result left unsettled (rk/pend/{me}, CONTRACT.md §6.12) while the page
@@ -145,7 +145,7 @@ export function createOnline(app: { readonly navigate: Navigate; readonly curren
         const { createMatchScreen } = await match.load();
         return (session) => {
           const { mm, ...ctx } = contextOf(session);
-          return createMatchScreen(ctx, route.mid, accountOf(session).state);
+          return createMatchScreen(ctx, route.mid, accountOf(session).state, () => session.dock.matchTab());
         };
       }
       case 'account': {

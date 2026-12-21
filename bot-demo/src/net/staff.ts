@@ -1,5 +1,5 @@
-// What only staff need, behind the staff page (admin/, SOCIAL.md §4.8-§4.11 and §6.7): the lists, one
-// player's games with the signs of farming, the ranked ban, and the acts that only the tabs offer.
+// What only staff need, behind the staff page (admin/, SOCIAL.md §4.8-§4.12 and §6.7): the lists, one
+// player's games with the signs of farming, the ranked ban, premium, and the acts that only the tabs offer.
 // Everybody else never downloads it. What a moderator can do beside a message is in mod.ts.
 //
 // Staff lists are queries. When the role that allows them is taken away, the server ends them and
@@ -16,11 +16,14 @@ import {
   configFlagUpdate,
   historyPath,
   isPlayerName,
+  isUid,
   isUsername,
   newsUpdate,
   presencePath,
   profilePath,
   ratingPath,
+  usernameKey,
+  usernamePath,
   type ConfigFlag,
   type ConfigFlags,
   type MatchId,
@@ -30,13 +33,16 @@ import {
 import type { FirebaseClient } from './firebase';
 import { gamesOf, type Game } from './history';
 import { Listeners } from './listeners';
-import { reasonFor, watchRole, write, type ModContext, type ModResult, type RoleWatch, type StaffRole } from './mod';
+import { MOD_TEXT, reasonFor, watchRole, write, type ModContext, type ModResult, type RoleWatch, type StaffRole } from './mod';
+import { premiumOf, premiumRuns, type Premium } from './premium';
 import { byText, childrenOf, field, isNumber, isObject, numberAt, textAt } from './rows';
 import {
   MODLOG_QUERY_MAX,
   MODLOG_ROOT,
   MOD_ACTS,
   MUTES_ROOT,
+  NOTE_MAX_LEN,
+  PREMIUM_ROOT,
   RANKED_BANS_ROOT,
   REPORTS_QUERY_MAX,
   REPORTS_ROOT,
@@ -44,6 +50,9 @@ import {
   REPORT_RESULTS,
   REPORT_WHYS,
   SANCTION_FOREVER,
+  endPremiumUpdate,
+  premiumPath,
+  premiumUpdate,
   rankedBanPath,
   rbanUpdate,
   reportDoneUpdate,
@@ -491,6 +500,12 @@ export const STAFF_TEXT = {
   banLifted: 'The ban is lifted.',
   banPast: 'Pick a time in the future.',
   banRefused: 'That was refused. Only admins can ban from ranked or lift a ban.',
+  premiumGiven: (name: string) => `${name} has premium now.`,
+  premiumEnded: (name: string) => `${name} no longer has premium.`,
+  premiumPast: 'Pick a time in the future, or For good.',
+  premiumReason: 'Write a reason. The log keeps it.',
+  premiumReasonLong: `A reason has at most ${NOTE_MAX_LEN} characters.`,
+  premiumRefused: 'That was refused. Only admins can give or end premium.',
 } as const;
 
 /**
@@ -684,4 +699,82 @@ export async function liftRankedBan(ctx: ModContext, uid: Uid, why = ''): Promis
   if (!reason.ok) return reason;
   const ts = ctx.client.sdk.database.serverTimestamp();
   return write(ctx, (log) => unrbanUpdate({ by: ctx.uid, uid, why: reason.why, log: log() }, ts), STAFF_TEXT.banLifted, STAFF_TEXT.banRefused);
+}
+
+// ── For admins: premium ───────────────────────────────────────────────────────
+
+/** The player's premium, running or over; null when there was never any. Admins only. Rejects as get() does. */
+export async function readPremium(client: FirebaseClient, uid: Uid): Promise<Premium | null> {
+  const { get, ref } = client.sdk.database;
+  return premiumOf((await answered(get(ref(client.db, premiumPath(uid))), 'premium')).val());
+}
+
+export interface PlayerPremium extends Premium {
+  readonly uid: Uid;
+}
+
+/** The memberships of a query's val() that run at `now`, the newest first. */
+export function premiumsOf(raw: unknown, now: number): PlayerPremium[] {
+  if (!isObject(raw)) return [];
+  const out: PlayerPremium[] = [];
+  for (const [uid, row] of Object.entries(raw)) {
+    const premium = premiumOf(row);
+    if (premium !== null && premiumRuns(premium, now)) out.push({ uid, ...premium });
+  }
+  return out.sort((x, y) => (y.at ?? 0) - (x.at ?? 0) || byText(x.uid, y.uid));
+}
+
+/** The memberships that run, as BANS_LIST: by `until`, from the server's now on. Only admins may read them. */
+export const PREMIUM_LIST: ListSource<PlayerPremium> = {
+  minRole: 'admin',
+  query: ({ orderByChild, query, ref, startAt }, { client, serverNow }) => query(ref(client.db, PREMIUM_ROOT), orderByChild('until'), startAt(serverNow())),
+  rows: (raw, { serverNow }) => premiumsOf(raw, serverNow()),
+};
+
+export type NamedPlayer = { readonly ok: true; readonly uid: Uid; readonly name: string } | { readonly ok: false; readonly text: string };
+
+/** The player with this username, the admin itself included, with the name as the profile has it; or why there is none. Never rejects. */
+export async function playerNamed(ctx: ModContext, typed: string): Promise<NamedPlayer> {
+  const name = typed.trim();
+  if (!isUsername(name)) return { ok: false, text: 'A username has 3 to 16 letters, digits or _.' };
+  const { get, ref } = ctx.client.sdk.database;
+  try {
+    // A reserved name is claimed by '-', which is not a uid.
+    const owner: unknown = (await answered(get(ref(ctx.client.db, usernamePath(usernameKey(name)))), 'the name')).val();
+    if (typeof owner !== 'string' || !isUid(owner)) return { ok: false, text: `Nobody is called ${name}.` };
+    const real: unknown = (await answered(get(ref(ctx.client.db, `${profilePath(owner)}/n`)), 'the name')).val();
+    return { ok: true, uid: owner, name: typeof real === 'string' ? real : name };
+  } catch {
+    return { ok: false, text: ctx.presence.isConnected() ? MOD_TEXT.failed : MOD_TEXT.offline };
+  }
+}
+
+/** The reason of premium given or ended as it will be stored, or the sentence that says what is wrong with it. */
+function premiumReason(why: string): { readonly ok: true; readonly why: string } | { readonly ok: false; readonly text: string } {
+  const reason = why.trim();
+  if (reason === '') return { ok: false, text: STAFF_TEXT.premiumReason };
+  return reason.length > NOTE_MAX_LEN ? { ok: false, text: STAFF_TEXT.premiumReasonLong } : { ok: true, why: reason };
+}
+
+/**
+ * Gives `player` premium until `until` (ms, SANCTION_FOREVER for good) with a reason for the log, and its
+ * mod/log entry, in one update (premiumUpdate). A running one is replaced: that is how it is changed. Admins
+ * only, themselves included. Never rejects.
+ */
+export async function givePremium(ctx: ModContext, player: { readonly uid: Uid; readonly name: string }, until: number, why: string): Promise<ModResult> {
+  const reason = premiumReason(why);
+  if (!reason.ok) return reason;
+  if (!Number.isSafeInteger(until) || until <= ctx.serverNow()) return { ok: false, text: STAFF_TEXT.premiumPast };
+  const ts = ctx.client.sdk.database.serverTimestamp();
+  return write(ctx, (log) => premiumUpdate({ by: ctx.uid, uid: player.uid, until: Math.min(until, SANCTION_FOREVER), why: reason.why, log: log() }, ts),
+    STAFF_TEXT.premiumGiven(player.name), STAFF_TEXT.premiumRefused);
+}
+
+/** Ends `player`'s premium now (endPremiumUpdate: `until` is the server's now), with a reason and its mod/log entry. Admins only. Never rejects. */
+export async function endPremium(ctx: ModContext, player: { readonly uid: Uid; readonly name: string }, why: string): Promise<ModResult> {
+  const reason = premiumReason(why);
+  if (!reason.ok) return reason;
+  const ts = ctx.client.sdk.database.serverTimestamp();
+  return write(ctx, (log) => endPremiumUpdate({ by: ctx.uid, uid: player.uid, why: reason.why, log: log() }, ts),
+    STAFF_TEXT.premiumEnded(player.name), STAFF_TEXT.premiumRefused);
 }

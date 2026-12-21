@@ -168,7 +168,7 @@ function standIns(): LobbyPanel[] {
     put('bar', () => el('span', { class: 'sp-pill' }, '340 SP')),
     put('card', () => playCard({ id: 'stand-in-ranked', heading: 'Ranked', color: 'gold', art: el('p', null, '1480 Expert'), text: el('p', null, 'You meet players within 300 points of your rating.'), button: el('button', { class: 'btn-gold lobby-card-button', attrs: { type: 'button' } }, 'Play Ranked') })),
     put('play', () => tile({ id: 'stand-in-tile', emblem: 'sun', heading: 'First win today: +30 SP', text: el('p', null, 'Your first ranked win of a day pays extra.') })),
-    ...(['cup', 'profile', 'achievements', 'skins'] as const).map((tab) => put(tab, () => page(tab))),
+    ...(['cup', 'profile', 'achievements', 'skins', 'premium'] as const).map((tab) => put(tab, () => page(tab))),
     put('chat', () => side('Lobby Chat')), put('past', () => side('Past games')), put('friends', () => side('Friends')),
   ];
 }

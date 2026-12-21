@@ -299,6 +299,8 @@ describe.skipIf(!DB_EMU)('denied by default', () => {
     const updates: Record<string, (by: string) => Record<string, unknown>> = {
       mute: (by) => ({ [`mod/s/${you.uid}`]: { mu: Date.now() + 60_000, why: 'x', at: TS, log }, [`mod/log/${log}`]: { by, act: 'mute', tgt: you.uid, mu: Date.now() + 60_000, at: TS } }),
       'ranked ban': (by) => ({ [`mod/rb/${you.uid}`]: { until: Date.now() + 60_000, why: 'x', at: TS, log }, [`mod/log/${log}`]: { by, act: 'rban', tgt: you.uid, until: Date.now() + 60_000, at: TS } }),
+      premium: (by) => ({ [`premium/${you.uid}`]: { until: Date.now() + 60_000, by, why: 'x', at: TS, log }, [`mod/log/${log}`]: { by, act: 'prem', tgt: you.uid, until: Date.now() + 60_000, why: 'x', at: TS } }),
+      'premium for oneself': (by) => ({ [`premium/${by}`]: { until: Date.now() + 60_000, by, why: 'x', at: TS, log }, [`mod/log/${log}`]: { by, act: 'prem', tgt: by, until: Date.now() + 60_000, why: 'x', at: TS } }),
       'log entry': (by) => ({ [`mod/log/${log}`]: { by, act: 'mute', tgt: you.uid, mu: Date.now() + 60_000, at: TS } }),
       'closing a report': (by) => ({ 'mod/reports/-Mreports000000000001/done': { by, r: 'acted', at: TS } }),
       deletion: (by) => deleteUpdate({ by, msg }, TS, RINGS),
@@ -315,7 +317,7 @@ describe.skipIf(!DB_EMU)('denied by default', () => {
   it('reads: a row of one player is closed to the others, and everything but /config to strangers', async () => {
     const me = await player('alice');
     const other = await player('bob');
-    const mine = [`rate/${me.uid}`, `friends/${me.uid}`, `blocks/${me.uid}`, `prefs/${me.uid}`, pastPath(me.uid), dmListRowPath(me.uid, other.uid), `mod/s/${me.uid}`, `mod/rb/${me.uid}`, `rk/pend/${me.uid}`, `rk/dz/${me.uid}`, `mm/r/${me.uid}`, `active/${me.uid}`, `admins/${me.uid}`, `mods/${me.uid}`, `em/${emailKey(me.email)}`];
+    const mine = [`rate/${me.uid}`, `friends/${me.uid}`, `blocks/${me.uid}`, `prefs/${me.uid}`, pastPath(me.uid), dmListRowPath(me.uid, other.uid), `mod/s/${me.uid}`, `mod/rb/${me.uid}`, `premium/${me.uid}`, `rk/pend/${me.uid}`, `rk/dz/${me.uid}`, `mm/r/${me.uid}`, `active/${me.uid}`, `admins/${me.uid}`, `mods/${me.uid}`, `em/${emailKey(me.email)}`];
     const shared = [`presence/${me.uid}`, `profiles/${me.uid}`, `usernames/${me.k}`, `ratings/${me.uid}`, `wallet/${me.uid}`, achievementsPath(me.uid), `history/${me.uid}/${newMid()}`, 'chat/g/h'];
     const read = async (db: Db, p: string) => says(db.ref(p).once('value'));
     const stranger = s.anon();

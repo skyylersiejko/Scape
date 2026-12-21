@@ -1,5 +1,5 @@
 // Moderation: mod/s (mutes), mod/rb (ranked bans), mod/reports and mod/log.
-// SOCIAL.md §4.8-§4.10. mod/disputes is in disputes.mjs.
+// SOCIAL.md §4.8-§4.10. mod/disputes is in disputes.mjs, premium/{uid} in premium.mjs.
 import { ADMIN, AUTH, BUMPED, CFG_AT, IS_ME, IS_NOW, IS_NUMBER, IS_STRING, LOGGED, MID, NAME, NEW, NR, OTHER_FALSE, POSTER, SLOT, STAFF, STRING, UID, and, enumCheck, oneOf, or, queryLast, re, tern } from './expr.mjs';
 
 export function modRules(p) {
@@ -178,6 +178,7 @@ function logRules(p) {
     rban: and(about(UID), wrote(`'mod/rb/' + ${TGT}`, 'until', 'why')),
     flag: and(about(oneOf(p.vocab.configFlags)), `${CFG_AT('flags/', TGT, '', NR(3))}.val() === ${NEW('v')}`),
     news: and(about(oneOf(p.vocab.newsSlots)), linked((f) => `${CFG_AT('news/', TGT, `/${f}`, NR(3))}.val()`, 't', 'end')),
+    prem: and(about(UID), wrote(`'premium/' + ${TGT}`, 'until', 'why')),
   };
   const entry = (act, check) => and(ACT(act), exactly(p.modActFields, act), check);
   return {

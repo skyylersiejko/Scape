@@ -308,17 +308,19 @@ export class DmHeads {
    * since the last one read here. None from a blocked player.
    */
   unread(uid: Uid): number {
-    const relation = this.friends.relation(uid);
-    if (relation === 'blocked') return 0;
-    const newest = relation === 'friend' ? this.heads.get(uid)?.head : this.list?.find((chat) => chat.uid === uid);
+    const newest = this.newest(uid);
     if (!newest || newest.by === this.ctx.uid) return 0;
     return Math.max(0, newest.s - (this.lastRead[uid] ?? 0));
   }
 
   /** Of all friends and chats together. */
   total(): number {
-    const uids = [...this.friends.view.friends.map(({ uid }) => uid), ...this.chats().map(({ uid }) => uid)];
-    return uids.reduce((sum, uid) => sum + this.unread(uid), 0);
+    return this.uids().reduce((sum, uid) => sum + this.unread(uid), 0);
+  }
+
+  /** When the newest message that is unread here was written, in server time; 0 when there is none. */
+  newestUnreadAt(): number {
+    return this.uids().reduce((at, uid) => (this.unread(uid) > 0 ? Math.max(at, this.newest(uid)?.at ?? 0) : at), 0);
   }
 
   /** The chats with players who aren't friends, newest first, without blocked players. */
@@ -361,6 +363,18 @@ export class DmHeads {
 
   private key(): string {
     return `${READ_STORE_PREFIX}${this.ctx.uid}`;
+  }
+
+  /** The friends and the other players with a chat. */
+  private uids(): Uid[] {
+    return [...this.friends.view.friends.map(({ uid }) => uid), ...this.chats().map(({ uid }) => uid)];
+  }
+
+  /** The newest message of the thread with `uid`, as far as it is known; none from a blocked player. */
+  private newest(uid: Uid): Pick<ThreadHead, 's' | 'by' | 'at'> | null | undefined {
+    const relation = this.friends.relation(uid);
+    if (relation === 'blocked') return null;
+    return relation === 'friend' ? this.heads.get(uid)?.head : this.list?.find((chat) => chat.uid === uid);
   }
 
   private readMarks(): Record<string, number> {

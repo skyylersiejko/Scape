@@ -1137,6 +1137,7 @@ export const TOP_LEVEL_NAMES = [
   'mod',
   'admins',
   'mods',
+  'premium',
   'config',
 ] as const;
 

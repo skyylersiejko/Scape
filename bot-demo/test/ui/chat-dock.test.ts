@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 // The chat dock (ui/ChatDock.ts): where it is and what it reads then, the bar's unread count, the
-// list of whom to write to, and the windows. On the fake database of chat-fakes.ts with the rules of
-// friends-fakes.ts; the thread inside a window is dm-thread.test.ts's.
+// list of whom to write to, the windows, and the Chats tab that holds them in a match. On the fake
+// database of chat-fakes.ts with the rules of friends-fakes.ts; the thread inside a window is
+// dm-thread.test.ts's.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Route } from '../../src/main';
 import { accountOf } from '../../src/net/account';
@@ -11,6 +12,9 @@ import { asks, befriend } from '../net/friends-fakes';
 import { FakeMatchmaker, fakeOnline, snapshotOf, user } from '../screens/lobby-fakes';
 import { NOON, finder, player, world, writes } from './friends-fixtures';
 import { seen as withIcons } from './seen';
+
+/** The match of the tests that are in one. */
+const MATCH = '-Nmatch0000000000001';
 
 let server: FakeServer;
 let route: Route;
@@ -76,20 +80,21 @@ afterEach(() => {
 });
 
 describe('where it is', () => {
-  it('on every online page outside a match, with the unread count; hidden it reads nothing, and the count waits', async () => {
+  it('on every online page outside a match, with the unread count; a match reads on for its Chats tab, elsewhere hidden it reads nothing, and the count waits', async () => {
     const { ann, seen, go } = await docked();
     expect([withIcons(document.querySelector('#chat-dock .dock-bar-text')), seen('#chat-dock-unread')]).toEqual(['[chat] Chats', null]);
     writes(server, 'bob', 'ann', 1);
     await settle();
     expect(seen('#chat-dock-unread')).toBe('1');
-    go({ name: 'match', mid: '-Nmatch0000000000001' });
+    go({ name: 'match', mid: MATCH });
     expect(document.querySelector<HTMLElement>('#chat-dock')!.hidden).toBe(true);
-    expect([ann.listening('dm/ann/bob/h'), ann.listening('dml/ann')]).toEqual([0, 0]);
-    writes(server, 'bob', 'ann', 2);
+    expect([ann.listening('dm/ann/bob/h'), ann.listening('dml/ann')]).toEqual([1, 1]);
     for (const name of ['start', 'willow'] as const) {
       go({ name });
       expect(document.querySelector<HTMLElement>('#chat-dock')!.hidden).toBe(true);
+      expect([ann.listening('dm/ann/bob/h'), ann.listening('dml/ann')]).toEqual([0, 0]);
     }
+    writes(server, 'bob', 'ann', 2);
     go({ name: 'leaderboard' });
     await settle();
     expect(seen('#chat-dock-unread')).toBe('2');
@@ -151,6 +156,113 @@ describe('the list', () => {
     route = { name: 'friends' };
     press('#btn-chat-dock');
     expect(seen('#btn-chat-dock-all')).toBeNull();
+  });
+});
+
+describe('in a match: the Chats tab', () => {
+  /** Ann's dock in a match, with its tab where the board puts it (the Rules tab's column and the top bar). */
+  async function inMatch() {
+    const look = await docked();
+    look.go({ name: 'match', mid: MATCH });
+    const tab = look.dock.matchTab();
+    document.body.append(tab.handle, tab.panel, tab.barButton);
+    await settle();
+    return { ...look, tab };
+  }
+  const lit = (button: HTMLElement) => button.classList.contains('is-new');
+
+  it('the count and the bell on the handle and on the bar\'s button; only a message that comes in the match lights them, once', async () => {
+    const look = await docked();
+    writes(server, 'bob', 'ann', 1);
+    await settle();
+    look.go({ name: 'match', mid: MATCH });
+    const tab = look.dock.matchTab();
+    document.body.append(tab.handle, tab.panel, tab.barButton);
+    const { seen } = look;
+    expect([seen('#btn-chats-tab .chats-count'), seen('#btn-chats .chats-count'), seen('#btn-chats-tab .chats-bell'), lit(tab.handle)]).toEqual(['1', '1', '', false]);
+    expect(tab.handle.title).toBe('Chats: 1 unread message');
+    writes(server, 'bob', 'ann', 2);
+    await settle();
+    expect([seen('#btn-chats-tab .chats-count'), lit(tab.handle), lit(tab.barButton), tab.barButton.title]).toEqual(['2', true, true, 'Chats: 2 unread messages']);
+    tab.handle.dispatchEvent(new Event('animationend'));
+    tab.barButton.dispatchEvent(new Event('animationend'));
+    look.dock.open({ uid: 'bob', name: 'Bob' }); // in the closed panel nobody sees it: still unread
+    await settle();
+    expect(seen('#btn-chats-tab .chats-count')).toBe('2');
+    tab.toggle(false); // read now: the count goes, and nothing lights
+    await settle();
+    expect([seen('#btn-chats-tab .chats-count'), seen('#btn-chats-tab .chats-bell'), lit(tab.handle), tab.handle.title]).toEqual([null, null, false, 'Chats']);
+  });
+
+  it('from a page where the dock read nothing (Willow while the search runs), what was unread before lights nothing either', async () => {
+    const look = await docked();
+    writes(server, 'bob', 'ann', 1);
+    await settle();
+    look.go({ name: 'willow' });
+    expect(look.ann.listening('dm/ann/bob/h')).toBe(0);
+    await settle(60_000);
+    look.go({ name: 'match', mid: MATCH });
+    const tab = look.dock.matchTab();
+    document.body.append(tab.handle, tab.panel, tab.barButton);
+    await settle();
+    expect([look.seen('#btn-chats-tab .chats-count'), lit(tab.handle)]).toEqual(['1', false]);
+    writes(server, 'bob', 'ann', 2);
+    await settle();
+    expect([look.seen('#btn-chats-tab .chats-count'), lit(tab.handle)]).toEqual(['2', true]);
+  });
+
+  it('opens the dock\'s list as its panel, with one window at a time; Esc closes it and the keyboard goes back to the handle', async () => {
+    player(server, 'cat', 'Cat');
+    const { tab, dock, press, rows, seen, windows, waiting } = await inMatch();
+    expect([tab.isOpen, seen('#chats-panel')]).toEqual([false, null]);
+    press('#btn-chats-tab');
+    await settle();
+    expect([tab.isOpen, tab.handle.getAttribute('aria-expanded'), tab.barButton.getAttribute('aria-expanded')]).toEqual([true, 'true', 'true']);
+    expect([seen('#chats-panel #chat-dock-list') !== null, rows('friends')]).toEqual([true, ['Bob']]);
+    expect(tab.panel.contains(document.activeElement)).toBe(true);
+    for (const [uid, name] of [['bob', 'Bob'], ['cat', 'Cat']] as const) dock.open({ uid, name });
+    await settle();
+    expect([windows(), waiting()]).toEqual([['Cat'], ['Bob']]);
+    tab.panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect([tab.isOpen, document.activeElement, tab.handle.getAttribute('aria-expanded')]).toEqual([false, tab.handle, 'false']);
+    tab.toggle(false);
+    press('#btn-chats-close');
+    expect(tab.isOpen).toBe(false);
+  });
+
+  it('no All friends in it, which would leave the match; after the match the list and the windows are the foot\'s again', async () => {
+    const { tab, go, press, seen } = await inMatch();
+    tab.toggle(true);
+    await settle();
+    expect([seen('#chats-panel #chat-dock-friends'), seen('#btn-chat-dock-all')]).toEqual([expect.any(String), null]);
+    tab.dispose();
+    for (const gone of ['#chats-panel', '#btn-chats-tab', '#btn-chats']) expect(document.querySelector(gone)).toBeNull();
+    expect([document.querySelector('#chat-dock .dock-side #chat-dock-list'), document.querySelector('#chat-dock > #chat-dock-windows')]).not.toContain(null);
+    go({ name: 'lobby' });
+    press('#btn-chat-dock');
+    expect(seen('#btn-chat-dock-all')).toBe('All friends');
+  });
+
+  it('what an account still needs is said without the way to the account page, which would leave the match', async () => {
+    const ann = player(server, 'ann', 'Ann');
+    ann.world.user!.token.verified = ann.world.user!.emailVerified = false;
+    route = { name: 'match', mid: MATCH };
+    const dock = mountChatDock({ ...ann.ctx, mm: new FakeMatchmaker() }, { currentRoute: () => route, subscribeOnline: fakeOnline().subscribe });
+    docks.push(dock);
+    document.body.append(dock.element);
+    const tab = dock.matchTab();
+    document.body.append(tab.handle, tab.panel, tab.barButton);
+    await settle(1_000);
+    const { press, seen } = finder(document.body);
+    tab.toggle(true);
+    await settle(1_000);
+    expect([seen('#chat-dock-gate'), seen('#btn-chat-dock-gate')]).toEqual(['Verify your email to write messages', null]);
+    tab.dispose();
+    route = { name: 'lobby' };
+    window.dispatchEvent(new Event('hashchange'));
+    press('#btn-chat-dock');
+    await settle(1_000);
+    expect([seen('#chat-dock-gate'), seen('#btn-chat-dock-gate')]).toEqual([null, 'Verify your email to write messages']);
   });
 });
 

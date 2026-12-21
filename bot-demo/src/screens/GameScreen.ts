@@ -21,7 +21,7 @@ import {
   type GameQuestion, type SheetItemId, type SheetView,
 } from '../ui/CardActionSheet';
 import { RotateHint, lockZoom } from '../ui/RotateHint';
-import { RulesTab } from '../ui/RulesTab';
+import { RulesTab, type SideTab } from '../ui/RulesTab';
 import { skinUrl } from '../ui/skin';
 import { BlockLines } from './board/blockLines';
 import { cardHtml } from './board/cards';
@@ -78,6 +78,8 @@ export interface GameScreenOptions {
   opponentName?: string;
   /** The card backs (contract.ts SKIN_RE) of the viewer's deck and of the opponent's hand. None: the game's own. */
   cardBacks?: { readonly mine: string | null; readonly theirs: string | null };
+  /** A tab under the Rules tab: an online match's Chats tab (ui/ChatDock.ts). The screen disposes it when it goes. */
+  side?: SideTab | null;
 }
 
 /**
@@ -163,6 +165,8 @@ export class GameScreen {
     }),
     busy: () => this.hasOpenModal(),
   });
+  /** The tab under the Rules tab, from the screen's owner; null in a game against Willow. */
+  private readonly side: SideTab | null;
   private readonly dialogs: BoardDialogs;
   private readonly blockLines: BlockLines;
   /** Gives the page its zoom back (taken while the board is on screen). */
@@ -217,6 +221,8 @@ export class GameScreen {
     if (!online && !this.local) throw new Error('GameScreen: a local game needs a LocalBotController');
     this.seat = { uid: this.ctl.viewerUid, opponent: online ? opts.opponentName ?? 'Opponent' : BOT_USER.name, online };
     this.cardBacks = { mine: skinUrl(opts.cardBacks?.mine ?? null), theirs: skinUrl(opts.cardBacks?.theirs ?? null) };
+    this.side = opts.side ?? null;
+    if (this.side) this.rulesTab.attach(this.side);
     this.gameState = this.ctl.state;
     this.dialogs = new BoardDialogs({
       root: this.container,
@@ -949,6 +955,8 @@ export class GameScreen {
     for (const node of [...this.container.childNodes]) if (node !== tab) node.remove();
     this.container.prepend(board.content);
     if (tab.parentNode !== this.container) this.container.append(tab);
+    // The small board's top bar has the side tab's button, before the book: the bar is drawn anew, the button is kept.
+    if (this.side) this.container.querySelector('.game-info-bar #btn-rules')?.before(this.side.barButton);
     this.drawn = { html, parts: this.boardParts() };
 
     // A ritual's toast has its own time, whatever is drawn meanwhile.
@@ -1017,6 +1025,7 @@ export class GameScreen {
     'btn-rituals': () => this.open('rituals'),
     'btn-settings': () => this.open('settings'),
     'btn-rules': () => this.rulesTab.toggle(false),
+    'btn-chats': () => this.side?.toggle(false),
     'btn-pause-settings': () => this.open('settings'),
     'btn-stop-auto': () => this.open('stop'),
     ...Object.fromEntries(CLOSES.map(id => [id, () => this.open(null)])),
@@ -1321,6 +1330,7 @@ export class GameScreen {
     }
     this.wide?.removeEventListener('change', this.onWide);
     this.rulesTab.dispose();
+    this.side?.dispose();
     this.gestures.dispose();
     this.rotateHint.remove();
     this.releaseZoom();

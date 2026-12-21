@@ -155,7 +155,7 @@ Invariants (tested for the production, test and two-browser values): `turnMs = t
 | `REPORTED_ACHIEVEMENTS` | `willow`, `teacher`, `ritual`, `above`, `times`, `thread`, `untouched` |
 | `ACHIEVEMENT_IDS` | `first`, `win1`, `win10`, `win50`, `run3`, `run5`, `settled`, `expert`, `master`, `nights`, `bronze`, `silver`, `gold`, `champion`, `giant`, `imagine`, `nest_of_swarm`, `misty_isle`, `smoldering_volcano`, `cavern_of_the_see`, `field_of_imagination`, `willow`, `teacher`, `ritual`, `above`, `times`, `thread`, `untouched` |
 | `SHOP_ITEMS` | `bone`, `ink` |
-| `TOP_LEVEL_NAMES` | `presence`, `mm`, `matches`, `active`, `usernames`, `profiles`, `em`, `ratings`, `history`, `lb`, `wallet`, `rk`, `ach`, `shop`, `cup`, `past`, `rate`, `chat`, `mchat`, `dm`, `dml`, `friends`, `freq`, `blocks`, `prefs`, `mod`, `admins`, `mods`, `config` |
+| `TOP_LEVEL_NAMES` | `presence`, `mm`, `matches`, `active`, `usernames`, `profiles`, `em`, `ratings`, `history`, `lb`, `wallet`, `rk`, `ach`, `shop`, `cup`, `past`, `rate`, `chat`, `mchat`, `dm`, `dml`, `friends`, `freq`, `blocks`, `prefs`, `mod`, `admins`, `mods`, `premium`, `config` |
 <!-- contract-vocab:end -->
 
 The vocabularies of chat, friends and moderation (`RATE_KINDS`, `EMOTES`, `REPORT_KINDS`, `MOD_ACTS`, …) are in `docs/multiplayer/SOCIAL.md`.
@@ -400,7 +400,7 @@ Signed in means any user, guests included. A single read is one key, never the l
 - `rk/pp/{x}/{y}`: the two players. `rk/pair/{x}/{y}` and `rk/pz/{x}/{y}`: the two players and admins (who need the pair counts to apply a game they ruled). `rk/dz/{uid}`: the owner and admins.
 - `mod/disputes`: admins, as `orderByChild('at').limitToLast(n)`, `n ≤ DISPUTES_QUERY_MAX` (100), with or without `endAt` (the Disputes tab pages back with `endAt(at, key)`) (`.indexOn: ["at"]`); a single record also by the player who wrote it.
 - `config`: everyone, signed in or not. `admins/{uid}` and `mods/{uid}`: that user; admins also read `mods`.
-- Chat, friends and moderation: SOCIAL.md.
+- Chat, friends, moderation and premium: SOCIAL.md.
 - Everything else: denied.
 
 ### 4.11 Accounts: `usernames/{key}`, `profiles/{uid}`, `em/{ekey}`
@@ -415,6 +415,7 @@ The rules know who is asking from the token and a few nodes. They use these name
 | `POSTER` | `ACCOUNT`, `VERIFIED`, and root `em/{EKEY} === auth.uid`: may play ranked, post in chat and write to friends |
 | `ADMIN`, `STAFF` | root `admins/{auth.uid} === true`; that or root `mods/{auth.uid} === true` |
 | `RBAN(x)` | root `mod/rb/{x}/until` is a number `> now`: `x` is banned from ranked (SOCIAL.md) |
+| `PREMIUM` | root `premium/{auth.uid}/until` is a number `> now`: the writer has premium, and may type to its opponent (SOCIAL.md §4.12) |
 | `DAY` | `(now - now % 86400000) / 86400000`, the client's `utcDay(serverNow())` |
 
 **`usernames/{key}`** = the owner's uid, or `-` (`USERNAME_RESERVED`) for a name nobody may have.
@@ -1073,3 +1074,4 @@ Chat, friends, direct messages, blocks, reports, mutes, ranked bans and the mode
   - **The state** has lost the fields that nobody read: a card's `owner` and `summonedThisTurn`, the two ranks, `globalPopup`, `stackPassedOnce` and the combat step `damage`. It has gained `pendingRecycle`, and for each player `castThisTurn`, `turnsWithoutLandscape`, `turnsWithoutCast` and `hadLandscape`.
   - **Unchanged:** the handshake, the encoding of an action, the digest itself, the turn window, results and everything about ranked play, and the win check with the final blow.
   - **Past games** (Sun 20 Dec 2026, Phase 3, the lobby; §3, §4.18): `past/{uid}`, a new top-level name, where each player's page keeps its last `PAST_RING` online games, and `limits/dmnMs` and `limits/dmnDay` in `/config` for the new chats of SOCIAL.md §4.5, whose list `dml` is a new top-level name too. Matches stay as they are, so the protocol version stays.
+  - **Premium** (Sun 20 Dec 2026, Phase 4, Part K; §3): `premium/{uid}`, a new top-level name, described in SOCIAL.md §4.12, and the macro `PREMIUM`. Matches stay as they are, so the protocol version stays.

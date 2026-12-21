@@ -130,7 +130,8 @@ describe.skipIf(!ENABLED)(`the long story (${PROJECT})`, () => {
       for (const p of [ann, bob]) await pressAs(p, '#btn-chat-dock');
 
       // ── Ranked, on two desktops. ──
-      // The first is both players' placement game: it moves no rating.
+      // Both have premium, which writing to the opponent needs. The first is both players' placement game: it moves no rating.
+      for (const p of [ann, bob]) await world.premium(p);
       const mid1 = await pairRanked(ann, bob);
       const meta1 = await world.ns.rest<RankedMeta>(`matches/${mid1}/meta`);
       expect(meta1).toMatchObject({ a: ann.uid, b: bob.uid, mode: 'ranked', ra: 1200, rb: 1200, pl: true });

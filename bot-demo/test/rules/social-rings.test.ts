@@ -35,6 +35,7 @@ describe.skipIf(!DB_EMU)('chat rings', () => {
     [ann, ben] = [await w.player('ann'), await w.player('ben')];
     mid = await w.match(ann, ben);
     await w.befriend(ann, ben);
+    for (const p of [ann, ben]) await w.premium(p); // both type in their match
   });
   afterAll(() => w?.close());
 

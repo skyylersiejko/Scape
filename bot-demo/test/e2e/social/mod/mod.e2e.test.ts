@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vitest';
 import { utcDay } from '../../../../src/net/contract.ts';
-import { adminPath, modLogPath, modPath, mutePath } from '../../../../src/net/social-contract.ts';
+import { SANCTION_FOREVER, adminPath, modLogPath, modPath, mutePath, premiumPath } from '../../../../src/net/social-contract.ts';
 import { deleteUsers } from '../../../net/account-emulator.ts';
 import { resultsDir, saveFailureArtifacts } from '../../lib/artifacts.ts';
 import { launchChrome, newE2EContext } from '../../lib/browser.ts';
@@ -122,12 +122,12 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`moderation in the browser
     };
   }, root);
 
-  /** Nothing that was written has run or become an element. */
+  /** Nothing that was written has run or become an element: the only pictures are the game's own icons (`img.ico`). */
   async function onlyText(page: Page): Promise<void> {
     await sleep(300); // an image that can't be loaded says so a little later
     expect(await page.evaluate(() => ({
       hit: (window as unknown as { hit?: number }).hit ?? null,
-      made: document.querySelectorAll(['.mod-tab', '.mod-dialog', '.chatlog', '.lobby-news'].map((part) => `${part} img, ${part} b`).join()).length,
+      made: document.querySelectorAll(['.mod-tab', '.mod-dialog', '.chatlog', '.lobby-news'].map((part) => `${part} img:not(.ico), ${part} b`).join()).length,
     }))).toEqual({ hit: null, made: 0 });
   }
   const rows = (page: Page, list: string) => page.locator(`#${list} > li`).count();
@@ -145,6 +145,8 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`moderation in the browser
       await prepare(ann, gus);
       await openLobby(ann, url);
       await becomeAccount(ann, 'Wren');
+      // Writing to the opponent takes premium, which an admin gives on the Premium tab.
+      await ns.rest(premiumPath(ann.uid), 'PUT', JSON.stringify({ until: SANCTION_FOREVER, by: ann.uid, why: 'tester', at: Date.now(), log: '-Nmodpremium00000001' }));
       await openLobby(gus, url);
       await press(gus.page, '#btn-lobby-play');
       await until('a search', () => lobbyPhase(gus.page), (phase) => phase === 'searching');

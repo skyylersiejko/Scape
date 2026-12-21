@@ -34,6 +34,9 @@
 .pf-name.is-unnamed { color: var(--text-dim); }
 .pf-about { display: flex; flex-wrap: wrap; gap: 0 14px; line-height: 1.4; }
 .pf-title { font-size: 15px; color: var(--soft); }
+/* Premium: the crown before the title, in the members' gold. */
+.pf-premium { display: inline-flex; align-items: center; gap: 6px; font-size: 15px; color: var(--gold); }
+.pf-premium[hidden] { display: none; }
 .pf-since, .pf-seen { font-size: 14px; line-height: 1.5; color: var(--text-dim); }
 .pf-seen.is-online { color: var(--green); }
 .pf-actions { display: flex; flex-wrap: wrap; gap: 8px; }

@@ -1,5 +1,5 @@
-// The chat of a match: both players send emotes, verified ones may type, for as
-// long as the match is open. SOCIAL.md §4.4. The ring is in social-rings.
+// The chat of a match: both players send emotes, verified ones with premium may type,
+// for as long as the match is open. SOCIAL.md §4.4 and §4.12. The ring is in social-rings.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as C from '../../src/net/social-contract';
 import { DB_EMU, RINGS, TS, type Player } from './helpers';
@@ -7,6 +7,8 @@ import { changed, openSocial, pushId, without, type Update, type Who, type World
 
 const msgOf = (update: Update) => Object.keys(update).find((p) => p.includes('/m/')) as string;
 const GG = C.emoteText('gg');
+/** premium/{uid} as an admin leaves it, until `until`. */
+const premium = (until: unknown) => ({ until, by: 'an-admin', why: 'tests', at: 1, log: pushId() });
 
 describe.skipIf(!DB_EMU)('in-match chat', () => {
   let w: World;
@@ -20,10 +22,11 @@ describe.skipIf(!DB_EMU)('in-match chat', () => {
     ann = await w.player('ann');
     gus = w.guest('gus');
     mid = await w.match(ann, gus);
+    await w.s.put(C.premiumPath(ann.uid), premium(C.SANCTION_FOREVER));
   });
   afterAll(() => w?.close());
 
-  it('allowed: both players, in either seat; a guest every emote, an account also text', async () => {
+  it('allowed: both players, in either seat; a guest every emote, an account with premium also text', async () => {
     const other = await w.match(gus, ann);
     for (const m of [mid, other]) {
       for (const e of C.EMOTES) await w.takes(gus, await w.say(gus, m, C.emoteText(e)), e);
@@ -36,6 +39,7 @@ describe.skipIf(!DB_EMU)('in-match chat', () => {
 
   it('who may type: a guest, an unverified account and a muted player have the emotes and nothing else', async () => {
     const ben = await w.player('ben');
+    await w.s.put(C.premiumPath(ben.uid), premium(C.SANCTION_FOREVER));
     const cases: Array<[string, Who, () => Promise<() => Promise<void>>]> = [
       ['a guest', gus, async () => async () => undefined],
       ['an unverified account', w.unverified(ben), async () => async () => undefined],
@@ -57,6 +61,25 @@ describe.skipIf(!DB_EMU)('in-match chat', () => {
     await w.takes(ben, await w.say(ben, m, 'the mute is over'));
     await w.s.put(C.mutePath(ben.uid), { ...row, mu: 'tomorrow' });
     await w.refuses(ben, { 'a damaged end mutes': await w.say(ben, m, 'hello') });
+  });
+
+  it('words are for premium: without it, or after its end, a poster has the emotes; the other player needs none to read them', async () => {
+    const [cyd, dot] = [await w.player('cyd'), await w.player('dot')];
+    const m = await w.match(cyd, dot);
+    const cases: Array<[string, unknown]> = [['no premium', null], ['ended a moment ago', Date.now() - 1], ['ended now', 'now'], ['an end in quotes', String(C.SANCTION_FOREVER)], ['an end of true', true]];
+    for (const [what, until] of cases) {
+      await w.s.put(C.premiumPath(cyd.uid), until === null ? null : premium(until === 'now' ? Date.now() : until));
+      const emote = await w.say(cyd, m, GG);
+      await w.refusesThenTakes(cyd, emote, { [`${what}: typed`]: text(emote, 'hello') });
+    }
+    // Premium of the other player is no premium of one's own.
+    await w.s.put(C.premiumPath(dot.uid), premium(C.SANCTION_FOREVER));
+    await w.refuses(cyd, { "the opponent's premium": await w.say(cyd, m, 'hello') });
+    await w.takes(dot, await w.say(dot, m, 'a member writes to a player without premium'));
+    expect((await w.s.get(C.mchatHeadPath(m))).by).toBe(dot.uid);
+    // Given while the match runs, it counts from the next message on; a row with nothing but its end counts.
+    await w.s.put(C.premiumPath(cyd.uid), { until: Date.now() + 60_000 });
+    await w.takes(cyd, await w.say(cyd, m, 'now I may'));
   });
 
   it('the length of a text: up to mchatMaxLen; an emote needs no limit', async () => {
@@ -89,6 +112,7 @@ describe.skipIf(!DB_EMU)('in-match chat', () => {
 
   it.each(['a', 'b'])('a player who is blocked by the other one is silent, emotes included; the one who blocks is not (seat %s)', async (seat) => {
     const ben = await w.player('ben');
+    await w.s.put(C.premiumPath(ben.uid), premium(C.SANCTION_FOREVER));
     const m = seat === 'a' ? await w.match(ann, ben) : await w.match(ben, ann);
     await w.s.put(C.blockPath(ben.uid, ann.uid), { at: 1 });
     await w.refuses(ann, { 'a text': await w.say(ann, m, 'why?'), 'an emote': await w.say(ann, m, GG) });

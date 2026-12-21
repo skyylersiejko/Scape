@@ -257,6 +257,7 @@ describe.skipIf(!DB_EMU)('gaps, daily limits and slow mode', () => {
   };
   it.each(Object.keys(PAIRS))('%s: a stamp serves one update: the next one of the same millisecond can not use it too', async (kind) => {
     const who = await w.player('pat');
+    await w.premium(who); // for the words in a match; the other chats don't ask
     let passed = 0;
     for (let i = 0; i < 25; i++) {
       const [first, second] = await PAIRS[kind](who, i);

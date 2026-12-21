@@ -22,7 +22,7 @@ import { createFirebaseClient, deleteFirebaseClient, resolveOnlineConfig, type F
 import { MatchRoom, chatMutes } from '../../src/net/mchat';
 import { startPresence } from '../../src/net/presence';
 import { serverNow, watchServerTime } from '../../src/net/serverTime';
-import { LOBBY_HEAD_SEED, emoteText, lobbyMessagePath, type LobbyMessage, type Rings } from '../../src/net/social-contract';
+import { LOBBY_HEAD_SEED, SANCTION_FOREVER, emoteText, lobbyMessagePath, premiumPath, type LobbyMessage, type Rings } from '../../src/net/social-contract';
 import { memoryStore } from '../../src/net/store';
 import { buildRulesText } from '../../tools/rules/lib/rules.mjs';
 import { AUTH_HOST, deleteUsers, verifyByMail } from './account-emulator';
@@ -295,8 +295,9 @@ describe.skipIf(!DB_HOST)(`the chats on the emulators (${PROJECT_ID})`, { timeou
 
   // ── In a match ──
 
-  /** Ann and Gus in a match that began a minute ago. */
+  /** Ann and Gus in a match that began a minute ago. Ann has premium, so she may type words; Gus is a guest. */
   async function match() {
+    await rest(premiumPath(ann.uid), 'PUT', { until: SANCTION_FOREVER, by: ann.uid, why: 'tester', at: Date.now(), log: '-NabcdefghijklmnopqP' });
     const meta = { a: ann.uid, b: gus.uid, mode: 'casual' as const, v: PROTOCOL_VERSION, at: Date.now() - 60_000 };
     await rest(`matches/${MID}/meta`, 'PUT', meta);
     const enter = async (player: Player, opponent: Player) => {
@@ -306,7 +307,9 @@ describe.skipIf(!DB_HOST)(`the chats on the emulators (${PROJECT_ID})`, { timeou
       await until('the match chat', () => room.view.reading, is('open'));
       return { room, heard };
     };
-    return { a: await enter(ann, gus), g: await enter(gus, ann) };
+    const sides = { a: await enter(ann, gus), g: await enter(gus, ann) };
+    await until('Ann may type', () => sides.a.room.view.missing, is(null));
+    return sides;
   }
   const lines = ({ room }: { room: MatchRoom }) => room.view.messages.map(({ s, t }) => `${s} ${t}`);
 

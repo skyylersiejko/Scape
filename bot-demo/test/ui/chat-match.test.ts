@@ -10,7 +10,8 @@ import type { MatchMeta } from '../../src/net/contract';
 import { EMOTES } from '../../src/net/social-contract';
 import { MatchChrome } from '../../src/screens/match/chrome';
 import { BUBBLE_MS, EMOTE_WORDS, matchChat, matchChatOver, placeChat, type MatchChatOptions } from '../../src/ui/MatchChat';
-import { FakeServer, chatConfig, chatRules, guest, poster, settle, type FakePage } from '../net/chat-fakes';
+import { PREMIUM_TEXT } from '../../src/ui/premium';
+import { FakeServer, chatConfig, chatRules, guest, poster, premium, settle, type FakePage } from '../net/chat-fakes';
 import { MID } from '../screens/lobby-fakes';
 import { LONG_WORD, MARKUP, TURNED, TURNED_SHOWN, UNSEEN, nothingRan, pressKey, tap } from './chat-fixtures';
 
@@ -95,9 +96,10 @@ function mount(page: FakePage, { phase = 'playing', name = NAMES[page.uid === 'a
     },
   };
 }
-/** Ann, with an account, and Gus, a guest, each on a page of their own. */
+/** Ann, with an account and premium, and Gus, a guest, each on a page of their own. */
 async function annAndGus() {
   const pages = { ann: poster(server, 'ann', 'Ann'), gus: guest(server, 'gus') };
+  premium(server, 'ann');
   return { pages, gus: await enter(pages.gus), ann: await enter(pages.ann) };
 }
 /** The other player, who isn't on a page of the test, says something. */
@@ -244,8 +246,29 @@ describe('talking', () => {
     expect([ann.texts(), ann.box.value, gus.texts()]).toEqual([['still there?'], '', ['still there?']]);
   });
 
+  it('without premium an account has the emotes and a lock, whose Premium button says what premium is in place', async () => {
+    const page = poster(server, 'ann', 'Ann');
+    const ann = await enter(page);
+    ann.toggle();
+    expect([ann.seen('#match-chat-input'), ann.seen('#match-chat-hint'), ann.seen('#match-chat-lock .matchchat-lock-text')]).toEqual([null, null, PREMIUM_TEXT.lock]);
+    const button = ann.find('#btn-match-chat-premium');
+    expect([button.textContent, button.getAttribute('aria-expanded'), ann.seen('#match-chat-premium')]).toEqual([PREMIUM_TEXT.button, 'false', null]);
+    tap(button);
+    expect([button.getAttribute('aria-expanded'), ann.seen('#match-chat-premium-info-state'), ann.seen('#match-chat-premium .premium-how')])
+      .toEqual(['true', PREMIUM_TEXT.none, ` ${PREMIUM_TEXT.how}`]);
+    expect(page.navigate).not.toHaveBeenCalled(); // the match stays
+    await ann.emote('gg');
+    expect(ann.texts()).toEqual([EMOTE_WORDS.gg]);
+    premium(server, 'ann');
+    await settle();
+    expect([ann.seen('#match-chat-input'), ann.seen('#match-chat-lock'), ann.find('#match-chat-premium').hidden]).toEqual(['', null, true]);
+    await ann.send('now I can');
+    expect(ann.texts()).toEqual([EMOTE_WORDS.gg, 'now I can']);
+  });
+
   it('asks for nothing while it finds out what the player needs', async () => {
     const page = poster(server, 'ann', 'Ann');
+    premium(server, 'ann');
     (await enter(page)).leave(); // the page knows /config and the account by now
     const ann = mount(page);
     ann.toggle();
@@ -382,6 +405,7 @@ describe('the keyboard', () => {
 describe('where it is', () => {
   it('over the dialogs before and after the match, under them while it is played, with all that is in it', async () => {
     const page = poster(server, 'ann', 'Ann');
+    premium(server, 'ann');
     const ann = await enter(page, { phase: 'picking' });
     const place = () => ann.find('#match-chat').parentElement!.className;
     expect(place()).toBe('matchchat-place is-result');

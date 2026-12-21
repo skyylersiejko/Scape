@@ -47,6 +47,7 @@ The generator is plain Node 24 with no dependencies. It imports the two contract
 | `lib/social.mjs` | `rate`, `friends`, `freq`, `blocks`, `prefs` |
 | `lib/chat.mjs` | `chat`, `mchat`, `dm`, `dml` |
 | `lib/mod.mjs` | `mod/s`, `mod/rb`, `mod/reports`, `mod/log` |
+| `lib/premium.mjs` | `premium` |
 
 - **A module** exports one function per name, `xxxRules(p)`, which returns that node's rules as a plain object. It reads no files and knows no other module, with five exceptions: `ranked.mjs` takes from `lobby.mjs` what both queues and both locks have in common, `social.mjs` takes the casual queue's stamp from `lobby.mjs`, `matches.mjs` takes `capOk` from `ranked.mjs`, `accounts.mjs` and `matches.mjs` take the check of a card back from `skins.mjs`, and `past.mjs` takes FINAL, when a claim is final, from `matches.mjs`.
 - **`rules.mjs`** calls them in the order of `TOP_LEVEL_NAMES` (`contract.ts`). A name without a module stops the build, and so does a module without a name. It puts `mm` and `mod` together from two modules each, and adds the delete of a lock that is already gone to `active`.
@@ -92,7 +93,7 @@ All are in `lib/expr.mjs`, each defined once. A module that writes one out by it
 | `ADMIN`, `MOD`, `STAFF` | an entry in `admins`, in `mods`, in either |
 | `NAME(x)`, `FOLD(x)` | the node of x's username; the key of a name |
 | `CFG(path)`, `CFGN(path)`, `CFG_AT(path, key, rest, tree)` | a `/config` value; "it is a number"; the node at a computed key |
-| `NOTMUTED`, `RBAN(x)` | the writer isn't muted; x is banned from ranked |
+| `NOTMUTED`, `RBAN(x)`, `PREMIUM` | the writer isn't muted; x is banned from ranked; the writer has premium |
 | `BUMPED(kind, depth, x)` | this update stamps the writer's `rate` row of that kind, for target `x` |
 | `TEXT(maxKey, node)` | a message of at most `config/limits/<maxKey>` characters |
 | `LOGGED(depth, act, tgt, ...same)` | the row's `log` names a new `mod/log` entry with this act and target, and the same values in the fields `same` |

@@ -1,6 +1,8 @@
 // The chat of a match on screen: a button under the opponent's name, what the opponent says in a
 // bubble beside it for a few seconds, and behind the button the messages, twelve emotes for
-// everybody and a box to type in for accounts. What there is to show comes from net/mchat.ts.
+// everybody and a box to type in for premium members (SOCIAL.md §4.12). A player without premium has
+// a lock there instead, with the Premium button: it says in place what premium is, since the way to
+// the lobby's Premium tab would leave the match. What there is to show comes from net/mchat.ts.
 //
 // It stays at one place of the screen but lives in two slots of the match chrome. While the match
 // is being played it is in `side`, under the board's dialogs. Before that and after it, it is in
@@ -15,7 +17,9 @@ import { EMOTES, emoteText, parseEmote, type Emote, type Rings, type ThreadMessa
 import type { MatchChromeContext, MatchChromeItem, MountedItem } from '../screens/match/chrome';
 import { ChatInput, ChatLog, type LogMessage } from './chat-parts';
 import { el, setText } from './dom';
+import { iconEl } from './icons';
 import { MESSAGE_ACTIONS, openActions, type ChatMessage, type MessageActions, type OpenActions } from './message-actions';
+import { PREMIUM_TEXT, premiumInfo } from './premium';
 import { displayText } from './sanitize';
 
 export const matchChat: MatchChromeItem = { id: 'match-chat', slot: 'side', order: 20, mount: (ctx) => placeChat(ctx, 'side') };
@@ -106,12 +110,21 @@ function openChat(ctx: MatchChromeContext, { rings, mutes = chatMutes(), actions
       attrs: { type: 'button', 'data-emote': emote }, on: { click: () => void sendEmote(emote) },
     }, EMOTE_WORDS[emote])));
   const hint = el('p', { class: 'matchchat-hint', attrs: { id: 'match-chat-hint' } });
+  const premiumMore = el('div', { class: 'matchchat-premium', attrs: { id: 'match-chat-premium', hidden: true } });
+  const premiumButton = el('button', {
+    class: 'matchchat-premium-button',
+    attrs: { id: 'btn-match-chat-premium', type: 'button', 'aria-expanded': 'false', 'aria-controls': 'match-chat-premium' },
+    on: { click: () => showPremium(premiumMore.hidden) },
+  }, iconEl('crown'), PREMIUM_TEXT.button);
+  const lock = el('div', { class: 'matchchat-lock', attrs: { id: 'match-chat-lock', hidden: true } },
+    el('p', { class: 'matchchat-lock-text' }, iconEl('lock', { label: 'Locked' }), el('span', null, PREMIUM_TEXT.lock)),
+    premiumButton, premiumMore);
   const note = el('p', { class: 'matchchat-note', attrs: { id: 'match-chat-status', role: 'status' } });
   const mute = el('button', {
     class: 'matchchat-mute', attrs: { id: 'btn-match-chat-mute', type: 'button' }, on: { click: () => room.mute(!room.view.muted) },
   });
   const panel = el('section', { class: 'matchchat-panel', attrs: { id: 'match-chat-panel', 'aria-label': 'Chat with your opponent', hidden: true } },
-    el('div', { class: 'matchchat-talk' }, log.el, input.el, hint),
+    el('div', { class: 'matchchat-talk' }, log.el, input.el, hint, lock),
     el('div', { class: 'matchchat-quick' }, emotes, note, mute));
   const root = el('div', {
     class: 'matchchat',
@@ -165,6 +178,13 @@ function openChat(ctx: MatchChromeContext, { rings, mutes = chatMutes(), actions
     bubble.replaceChildren();
   }
 
+  /** What premium is, under the lock; the lock shows only while the player has none. */
+  function showPremium(open: boolean): void {
+    premiumMore.hidden = !open;
+    premiumButton.setAttribute('aria-expanded', String(open));
+    premiumMore.replaceChildren(...(open ? [premiumInfo('match-chat-premium-info', null, ctx.serverNow())] : []));
+  }
+
   function render(): void {
     const view = room.view;
     root.hidden = view.reading === 'failed';
@@ -181,7 +201,12 @@ function openChat(ctx: MatchChromeContext, { rings, mutes = chatMutes(), actions
     }
     input.el.hidden = view.closed !== null || (view.missing !== null && !sendingText);
     input.show({ maxLen: view.maxLen, sending: sendingText ? view.sending : null, connected: ctx.presence.isConnected() });
-    setText(hint, view.closed ?? (input.el.hidden && view.missing!.what !== 'loading' ? view.missing!.text : null));
+    const locked = input.el.hidden && view.closed === null && view.missing?.what === 'premium';
+    if (lock.hidden !== !locked) {
+      lock.hidden = !locked;
+      if (!locked) showPremium(false);
+    }
+    setText(hint, view.closed ?? (input.el.hidden && !locked && view.missing!.what !== 'loading' ? view.missing!.text : null));
     mute.textContent = view.muted ? "Show this opponent's messages" : "Mute this opponent's messages";
   }
 

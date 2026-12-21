@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vitest';
 import { utcDay } from '../../../../src/net/contract.ts';
+import { SANCTION_FOREVER, premiumPath } from '../../../../src/net/social-contract.ts';
+import { PREMIUM_TEXT } from '../../../../src/ui/premium.ts';
 import { deleteUsers } from '../../../net/account-emulator.ts';
 import { launchChrome } from '../../lib/browser.ts';
 import {
@@ -72,12 +74,12 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the chats in the browser 
     await page.click(box);
     await page.keyboard.type(line);
   }
-  /** Nothing that was typed has run or become an element. */
+  /** Nothing that was typed has run or become an element: the only pictures are the game's own icons (`img.ico`). */
   async function onlyText(page: Page): Promise<void> {
     await sleep(300); // an image that can't be loaded says so a little later
     expect(await page.evaluate(() => ({
       hit: (window as unknown as { hit?: number }).hit ?? null,
-      made: document.querySelectorAll('.chatlog img, .chatlog b, .matchchat img, .matchchat b').length,
+      made: document.querySelectorAll('.chatlog img:not(.ico), .chatlog b, .matchchat img:not(.ico), .matchchat b').length,
     }))).toEqual({ hit: null, made: 0 });
   }
 
@@ -227,9 +229,16 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the chats in the browser 
       // The first two steps of a turn go by on their own. In the third the game waits for half a minute.
       for (const { page } of [ann, gus]) await until('the first play phase', () => matchView(page), (now) => now.session === 'playing' && now.phase === 'play1', 30_000);
 
-      // Typed spaces are spaces: nobody passes anything.
+      // Words to the opponent are for premium members: Fern has none yet, so a lock stands where she would type,
+      // beside the emotes. Then she has it, as an admin gives it on the Premium tab, and the box is there.
       const began = await seq();
       await toggle(ann.page);
+      expect([await visible(ann.page, '#match-chat-input'), await text(ann.page, '#match-chat-lock .matchchat-lock-text')]).toEqual([false, PREMIUM_TEXT.lock]);
+      await ns.rest(premiumPath(ann.uid), 'PUT', JSON.stringify({ until: SANCTION_FOREVER, by: ann.uid, why: 'tester', at: Date.now(), log: '-Nchatpremium0000001' }));
+      await until('the box', () => visible(ann.page, '#match-chat-input'), Boolean);
+      expect(await visible(ann.page, '#match-chat-lock')).toBe(false);
+
+      // Typed spaces are spaces: nobody passes anything.
       await say(ann.page, 'you too   and have fun');
       await hears(gus.page, 'Fern: you too   and have fun');
       await say(ann.page, MARKUP);

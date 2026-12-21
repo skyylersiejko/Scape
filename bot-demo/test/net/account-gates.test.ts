@@ -30,10 +30,10 @@ const notVerified: Account = { ...noName, step: 'verify', username: 'Fox' };
 const refused: Account = { ...notVerified, step: 'inbox', verified: true, inbox: 'taken' };
 const ready: Account = { ...refused, step: 'ready', inbox: 'mine' };
 
-/** A player with nothing in the way: every row read, and none there. */
+/** A player with nothing in the way: every row read, none there, and premium for good. */
 const facts = (change: Partial<GateFacts> = {}): GateFacts => ({
   account: ready, config: CONFIG, now: NOW,
-  mute: null, ban: null, disputes: null, pending: null, rating: null,
+  mute: null, ban: null, disputes: null, pending: null, rating: null, premium: { until: SANCTION_FOREVER },
   ...change,
 });
 const what = (feature: Feature, change: Partial<GateFacts> = {}) => firstMissing(feature, facts(change))?.what ?? null;
@@ -85,15 +85,18 @@ describe('firstMissing', () => {
       inbox: what(feature, { account: refused }),
       muted: what(feature, muted),
       banned: what(feature, banned),
+      noPremium: what(feature, { premium: null }),
+      premiumOver: what(feature, { premium: { until: NOW } }),
     }]));
     const row = (changes: object) => ({
-      guest: 'account', noName: 'username', posterWithoutName: 'username', notVerified: 'verify', inbox: 'inbox', muted: null, banned: null, ...changes,
+      guest: 'account', noName: 'username', posterWithoutName: 'username', notVerified: 'verify', inbox: 'inbox', muted: null, banned: null, noPremium: null, premiumOver: null, ...changes,
     });
     expect(table).toEqual({
       ranked: row({ banned: 'ban' }),
       chat: row({ muted: 'mute' }),
       dm: row({ muted: 'mute' }),
-      matchText: row({ noName: 'verify', posterWithoutName: null, muted: 'mute' }),
+      // Typed words to the opponent are for premium members; muted, a member is muted all the same.
+      matchText: row({ noName: 'verify', posterWithoutName: null, muted: 'mute', noPremium: 'premium', premiumOver: 'premium' }),
       friends: row({}),
       report: row({ noName: 'verify', posterWithoutName: null }),
     });
@@ -115,6 +118,8 @@ describe('firstMissing', () => {
     expect(what('ranked', { account: { ...refused, inbox: 'checking' } })).toBe('loading');
     for (const row of ['ban', 'disputes', 'pending', 'rating'] as const) expect(what('ranked', { [row]: undefined })).toBe('loading');
     expect(what('chat', { mute: undefined })).toBe('loading');
+    expect(what('matchText', { premium: undefined })).toBe('loading');
+    expect(what('matchText', { premium: undefined, account: guest })).toBe('account');
     expect(what('ranked', { account: guest, ban: undefined, rating: undefined })).toBe('account');
     expect(what('friends', { mute: undefined, ban: undefined })).toBeNull();
   });
@@ -242,6 +247,17 @@ describe('watchMissing', () => {
     expect(seen.at(-1)).toBe('ban');
     await vi.advanceTimersByTimeAsync(HOUR + 15_000);
     expect(seen.at(-1)).toBeNull();
+  });
+
+  it('typed match messages wait for premium that an admin gives while the page is open, and stop when it ends', async () => {
+    const world = new FakeWorld({ uid: 'u1', email: 'fox@test.invalid', verified: true });
+    world.put({ config: RAW_CONFIG, ...FOX, 'em/fox@test,invalid': 'u1' });
+    const { seen } = await watch(world, 'matchText');
+    expect(seen.at(-1)).toBe('premium');
+    world.put({ 'premium/u1': { until: NOW + HOUR, by: 'u9', why: 'tester', at: NOW, log: 'x' } });
+    expect(seen.at(-1)).toBeNull();
+    await vi.advanceTimersByTimeAsync(HOUR + 15_000);
+    expect(seen.at(-1)).toBe('premium');
   });
 
   it('a row that cannot be read stands in nobody\'s way: the rules have the last word', async () => {

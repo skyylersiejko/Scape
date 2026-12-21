@@ -16,6 +16,7 @@ import { matchesRules } from './matches.mjs';
 import { modRules } from './mod.mjs';
 import { PRODUCTION_LIMITS, PRODUCTION_RINGS, TOP_LEVEL_NAMES, rulesParams } from './params.mjs';
 import { pastRules } from './past.mjs';
+import { premiumRules } from './premium.mjs';
 import { historyRules, lbRules, rankedQueueRules, ratingsRules, rkRules, walletRules } from './ranked.mjs';
 import { shopRules } from './skins.mjs';
 import { blocksRules, freqRules, friendsRules, prefsRules, rateRules } from './social.mjs';
@@ -58,6 +59,7 @@ const MODULES = {
   mod: (p) => ({ ...modRules(p), disputes: disputesRules(p) }),
   admins: adminsRules,
   mods: modsRules,
+  premium: premiumRules,
   config: configRules,
 };
 

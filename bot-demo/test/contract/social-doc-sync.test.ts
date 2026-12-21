@@ -293,7 +293,7 @@ describe('SOCIAL.md stays in step with social-contract.ts', () => {
         expect(Object.keys(u), act).toContain(fill(codes(link)[0], UPDATE_IDS));
       }
     }
-    expect([...here].sort()).toEqual(['del', 'mute', 'rban', 'unmute']);
+    expect([...here].sort()).toEqual(['del', 'mute', 'prem', 'rban', 'unmute']);
   });
 
   it('the lobby seed is the one in the code', () => {

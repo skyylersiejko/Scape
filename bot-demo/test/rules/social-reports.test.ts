@@ -21,6 +21,7 @@ describe.skipIf(!DB_EMU)('reports', () => {
     w = await openSocial('reports');
     [ann, ben, cyd] = [await w.player('ann'), await w.player('ben'), await w.player('cyd')];
     for (const [x, y] of [[ann, ben], [ann, cyd], [ben, cyd]]) await w.befriend(x, y);
+    for (const p of [ann, ben, cyd]) await w.premium(p); // they type in their matches
   });
   afterAll(() => w?.close());
 

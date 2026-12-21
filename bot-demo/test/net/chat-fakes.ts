@@ -14,7 +14,7 @@ import { vi } from 'vitest';
 import type { OnlineContext } from '../../src/main';
 import { emailKey, utcDay, type ConfigLimits } from '../../src/net/contract';
 import type { FirebaseClient } from '../../src/net/firebase';
-import { RINGS, isSlowMode, type Rings } from '../../src/net/social-contract';
+import { RINGS, SANCTION_FOREVER, isSlowMode, premiumPath, type Rings } from '../../src/net/social-contract';
 import { fakePresence, type FakePresence } from '../screens/lobby-fakes';
 import { FakeWorld, denied } from './account-fakes';
 import { SERVER_TS, snapshot } from './fakes';
@@ -352,6 +352,11 @@ export function poster(server: FakeServer, uid: string, username: string): FakeP
     [`em/${emailKey(email)}`]: uid,
   });
   return new FakePage(server, uid, { email, verified: true });
+}
+
+/** Premium for a player until then, for good unless told otherwise: words to the opponent in a match need it. */
+export function premium(server: FakeServer, uid: string, until = SANCTION_FOREVER): void {
+  server.put({ [premiumPath(uid)]: { until, by: 'admin', why: 'tester', at: 1, log: 'log1' } });
 }
 
 // ── /config and the chats' rules ──────────────────────────────────────────────

@@ -143,6 +143,8 @@ export interface World {
   match(a: Who, b: Who, ageMs?: number): Promise<string>;
   /** Mutes a player for ten minutes, by the owner's hand. Returns how to lift it. */
   mute(who: Who): Promise<() => Promise<void>>;
+  /** Gives a player premium until then, for good unless told otherwise, by the owner's hand: words in a match need it. */
+  premium(who: Who, until?: number): Promise<void>;
 
   /** Sends one update, a few ms after the last one: two acts never share a stamp's millisecond. */
   send(who: Who, update: Update): Promise<Outcome>;
@@ -219,6 +221,7 @@ export async function openSocial(name: string, { limits = NO_LIMITS, open = [] }
       await s.put(C.mutePath(who.uid), { mu: Date.now() + 600_000, why: 'spam', at: 1, log: pushId() });
       return () => s.put(C.mutePath(who.uid), null);
     },
+    premium: (who, until = C.SANCTION_FOREVER) => s.put(C.premiumPath(who.uid), { until, by: who.uid, why: 'tester', at: 1, log: pushId() }),
     send,
     refuses,
     takes,

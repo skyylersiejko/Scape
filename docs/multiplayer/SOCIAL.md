@@ -136,7 +136,7 @@ The tunable limits live in `/config`. Their values, for production and for tests
 | `REPORT_KINDS` | `lobby`, `dm`, `mchat`, `name`, `player` |
 | `REPORT_WHYS` | `spam`, `abuse`, `cheat`, `name`, `other` |
 | `REPORT_RESULTS` | `acted`, `dismissed` |
-| `MOD_ACTS` | `mute`, `unmute`, `del`, `ruling`, `review`, `dz`, `rban`, `flag`, `news` |
+| `MOD_ACTS` | `mute`, `unmute`, `del`, `ruling`, `review`, `dz`, `rban`, `flag`, `news`, `prem` |
 <!-- social-vocab:end -->
 
 ## 4. Data layout and who writes what
@@ -145,7 +145,7 @@ Every write needs `auth != null`. Every `at` is written with `serverTimestamp()`
 
 **Checks sit on the row.** A *row* is one object of the table below as it will be after the update, for example the whole of `chat/g/m/{slot}`. A client can write a row field by field, and a field's own `.validate` runs only when that field is written: a check that sits on `by` alone never sees a write that leaves `by` out and so keeps the old author (CONTRACT §1). Therefore:
 
-- **In any row that can be overwritten, identity, time and permission are checked on the row, never only on a field.** The row's own `.write` and `.validate` run for every write at or below it. Overwritable rows are the heads and slots of the rings, rate rows, blocks, preferences, mutes and ranked bans. The others are created once, so all their fields are new.
+- **In any row that can be overwritten, identity, time and permission are checked on the row, never only on a field.** The row's own `.write` and `.validate` run for every write at or below it. Overwritable rows are the heads and slots of the rings, rate rows, blocks, preferences, mutes, ranked bans and premium. The others are created once, so all their fields are new.
 - **Every row requires its fields on the row** (`newData.hasChildren([...])` with all fields that have no `?`). Without that a row takes a bare value in place of the object, such as a 5,000-character string, and single fields could be deleted, for example the `d` of a rate row to start its count again.
 - A part with its own write rule (`mod/reports/{id}/done`) is refused by name in the rule of the row around it, because a parent's `.write` covers everything below it.
 - Conditions below that name a field (`by === auth.uid`) mean that field of the finished row.
@@ -189,11 +189,13 @@ Every write needs `auth != null`. Every `at` is written with `serverTimestamp()`
 | `admins/{uid}` | `adminPath(uid)` | `true` | no client, ever | its owner |
 | `mods` | `MODS_ROOT` | all mods | no client, ever | admins |
 | `mods/{uid}` | `modPath(uid)` | `true` | no client, ever | its owner; admins |
+| `premium` | `PREMIUM_ROOT` | all memberships | (container) | admins |
+| `premium/{uid}` | `premiumPath(uid)` | `{until, by, why, at, log}` | an admin, with a log entry | its owner; admins |
 <!-- social-paths:end -->
 
 The path builders throw on a malformed uid, match id, report id, log id, rate kind or message number, so bad data can never address another node. The `…MessagePath` builders take the message number and compute the slot; their last, optional argument is the ring sizes (`RINGS` when left out).
 
-The top of each area is a constant: `RATE_ROOT` = `rate`, `LOBBY_CHAT_ROOT` = `chat/g`, `MCHAT_ROOT` = `mchat`, `DM_ROOT` = `dm`, `DM_LIST_ROOT` = `dml`, `FRIENDS_ROOT` = `friends`, `FREQ_ROOT` = `freq`, `BLOCKS_ROOT` = `blocks`, `PREFS_ROOT` = `prefs`, `MUTES_ROOT` = `mod/s`, `RANKED_BANS_ROOT` = `mod/rb`, `REPORTS_ROOT` = `mod/reports`, `MODLOG_ROOT` = `mod/log`, `ADMINS_ROOT` = `admins`, `MODS_ROOT` = `mods`.
+The top of each area is a constant: `RATE_ROOT` = `rate`, `LOBBY_CHAT_ROOT` = `chat/g`, `MCHAT_ROOT` = `mchat`, `DM_ROOT` = `dm`, `DM_LIST_ROOT` = `dml`, `FRIENDS_ROOT` = `friends`, `FREQ_ROOT` = `freq`, `BLOCKS_ROOT` = `blocks`, `PREFS_ROOT` = `prefs`, `MUTES_ROOT` = `mod/s`, `RANKED_BANS_ROOT` = `mod/rb`, `REPORTS_ROOT` = `mod/reports`, `MODLOG_ROOT` = `mod/log`, `ADMINS_ROOT` = `admins`, `MODS_ROOT` = `mods`, `PREMIUM_ROOT` = `premium`.
 
 ### 4.1 `rate/{uid}/{kind}`: rate stamps
 
@@ -255,7 +257,7 @@ What follows:
 Head `{s, by, at}` and messages `{s, by, t, at}`, outside `matches/{mid}` so that a rejoin never downloads it. **Other** is the player of the match who is not the writer.
 
 - **Write:** the ring conditions; `$mid` has the match-id format; the writer is root `matches/{mid}/meta/a` or `b`; `now - meta.at < limits/mchatOpenMs` (`meta.at` never changes, so this covers the handshake, the game and the result screen, whatever happens to presence or `active`); root `blocks/{other}/{auth.uid}` does not exist; stamped (`mchat`, the match id).
-- **`t`** is an emote (`EMOTE_RE`), or it is text (`mchatMaxLen`) by a poster who is not muted. The whole of this check is on the row: on the field alone, a guest could leave `t` out and "type" the old message of the slot. So guests, unverified accounts and muted players have the emotes and nothing else.
+- **`t`** is an emote (`EMOTE_RE`), or it is text (`mchatMaxLen`) by a poster who is not muted and has premium (§4.12: root `premium/{auth.uid}/until` is a number `> now`, the macro `PREMIUM`). The whole of this check is on the row: on the field alone, a guest could leave `t` out and "type" the old message of the slot. So guests, unverified accounts, muted players and players without premium have the emotes and nothing else. Only the writer needs premium: the other player reads the words, and answers with emotes unless it has premium too.
 - **Delete:** nobody. The owner's prune command deletes `mchat/{mid}` together with its match.
 - **Read:** the two players, the whole node (at most `MCHAT_RING` messages). Staff can't read it.
 
@@ -354,12 +356,13 @@ A mute is `{mu, why, at, log}`, a ranked ban `{until, why, at, log}`: the end, t
 | `rban` | admin | the player's uid | `until`, `why` | `mod/rb/{tgt}` with this id as `log`, and the same `until` and `why` |
 | `flag` | admin | the switch's name | `v` | `config/flags/{tgt} === v` |
 | `news` | admin | the slot, one of `NEWS_SLOTS` (CONTRACT) | `t`, `end` | `config/news/{tgt}` with this id as `log`, and the same `t` and `end` |
+| `prem` | admin | the player's uid | `until`, `why` | `premium/{tgt}` with this id as `log`, and the same `until` and `why` |
 <!-- social-acts:end -->
 
 - **Create:** `data` does not exist; `by === auth.uid`; `at === now`; `act` is one of `MOD_ACTS` and the writer may write it; `tgt` has the format of its column (checked before it becomes part of a path); the entry has every field of its act and no other (`MOD_ACT_FIELDS`); the last column holds.
 - **Ids:** `del` uses `$id === 'g' + s`, and `slot === 'k' + (s % LOBBY_RING)`. Every other act uses a push id that does not begin with `g`, so nobody can take the id of a later deletion.
 - **The link goes both ways.** The acts' own rules demand a fresh entry, and the entry demands the act, so the log holds every act and nothing that did not happen. `flag` is the exception. A switch is a single value with no room for an entry's id, so the rules only check that the entry names the value the switch then has. They can't demand an entry for every flip, and they can't tell a flip from a repeat. `configFlagUpdate()` of `contract.ts` always writes both.
-- `mute`, `unmute`, `del` and `rban` are written by the builders below; `ruling`, `review`, `dz`, `flag` and `news` by those of `contract.ts`.
+- `mute`, `unmute`, `del`, `rban` and `prem` are written by the builders below; `ruling`, `review`, `dz`, `flag` and `news` by those of `contract.ts`.
 - **Read:** staff, only as `orderByChild('at').limitToLast(n)` with `n <= MODLOG_QUERY_MAX`, with or without `endAt`. `.indexOn: ["at"]`.
 
 ### 4.11 `admins/{uid}`, `mods/{uid}` and the switches
@@ -367,6 +370,16 @@ A mute is `{mu, why, at, log}`, a ranked ban `{until, why, at, log}`: the end, t
 `admins/{uid}` and `mods/{uid}` are `true`. There is no write rule anywhere below them, so only the console or the command line can appoint staff; a generator test checks that. Everyone reads their own entry; admins read all of `mods`. Rules compare with `=== true`, so a `false` entry means nothing.
 
 The switches `flags/{ranked, chat, dm, chatRead}` belong to `/config` (CONTRACT). An admin flips them with `configFlagUpdate()`. `flags/chatRead` is a hard stop: changing it cuts running listeners at once, so closing the lobby chat needs no rules deploy (§10, B4). `flags/chat` closes posting in the lobby only. For the rest the owner has a lever in the console: a kind's `…Day` limit at 0 closes it, for example `limits/mchatDay` for in-match chat (emotes included) or `limits/frDay` for friend requests.
+
+### 4.12 `premium/{uid}`: premium membership
+
+`{until, by, why, at, log}`: until when, the admin who gave it or ended it, why, since when, and the id of the log entry of the act that wrote it. A player has at most one, and a new act replaces the old one. It is over once `until` is at or before `now`; nothing deletes it. With it a player writes text to its opponent in a match (§4.4); nothing else needs it, and the emotes are everyone's.
+
+- **Write:** an admin, for any player, itself included; `newData` exists; `until` is a number `>= now`; `by === auth.uid` and `at === now`, both asked on the row, so a write that leaves one out can't keep an old one; `why` is a string of at most `NOTE_MAX_LEN` characters; `log` is a push id that does not begin with `g`, and no entry has it on root; NR `mod/log/{log}` has `by === auth.uid`, act `prem`, `tgt === $uid`, the same `until` and the same `why`.
+- **Ending early** is the same write with `until === now`: `endPremiumUpdate()` writes `serverTimestamp()` there, in both places. The act is `prem` either way. The builders ask for a reason both times, since the log keeps it.
+- **Read:** its owner (it shows the crown on the player's own profile, and the lobby's Premium tab says until when); admins read all of `premium`, `.indexOn: ["until"]`, so that a list of the running ones skips the old ones. Mods can't.
+- **From the console** a row can come with nothing but its end. It counts like any other, because the rules read only the end.
+- Players can't buy premium yet: admins give it in the staff screen's Premium tab.
 
 ## 5. Updates
 
@@ -394,10 +407,12 @@ Each builder returns one map for **one** `update(ref(db), map)`. `ts` is `server
 | `unmuteUpdate(p, ts)` | `mod/s/{uid}`, `mod/log/{log}` | none |
 | `rbanUpdate(p, ts)` | `mod/rb/{uid}`, `mod/log/{log}` | none |
 | `unrbanUpdate(p, ts)` | `mod/rb/{uid}`, `mod/log/{log}` | none |
+| `premiumUpdate(p, ts)` | `premium/{uid}`, `mod/log/{log}` | none |
+| `endPremiumUpdate(p, ts)` | `premium/{uid}`, `mod/log/{log}` | none |
 | `deleteUpdate(p, ts, rings)` | `mod/log/g{s}` | `chat/g/m/{slot}` |
 <!-- social-updates:end -->
 
-- **They throw** on malformed ids, on the writer naming itself, on text and notes that the rules always refuse, and on two plain mistakes: a sanction without a reason, and a length where its end time belongs. The limits in `/config` they can't know; check those first (§6.1).
+- **They throw** on malformed ids, on the writer naming itself (premium excepted), on text and notes that the rules always refuse, and on two plain mistakes: a sanction or premium without a reason, and a length where its end time belongs. The limits in `/config` they can't know; check those first (§6.1).
 - **What they need from you:** the rate-limited ones take `rates`, the whole `rate/{by}` node as last read, and pick their own kind from it; `day`, `utcDay(serverNow())`; and the messages take the head as just read (`null` for a match or a pair without messages; the lobby's must exist).
 - **Which DM builder:** `dmUpdate()` between friends; between players who aren't friends `dmListedUpdate()` when the writer's own row `dml/{by}/{to}` exists, else `dmFirstUpdate()`. Those two also take both usernames, `n` (the writer's) and `toName`, exactly as in `profiles`.
 - **A report's `q` is the stored text,** not what the screen shows after `displayText()` (§6.5): pass the message's own `s` and `t`. `deleteUpdate()` takes the message the same way. Neither checks the quote against `TEXT_RE`, so a message that a later, stricter rule would refuse can still be reported and deleted.
@@ -470,17 +485,18 @@ Pass an error callback too: it runs when a listener starts without permission, a
 | Player | Lobby | In-match | DMs and requests |
 |---|---|---|---|
 | guest | "Create an account to chat" | emotes | not offered |
-| account without a username | "Choose a username to chat" | emotes, and text once a poster | "Choose a username to chat" |
+| account without a username | "Choose a username to chat" | emotes, and text once a poster with premium | "Choose a username to chat" |
 | email not verified | "Verify your email to chat" | emotes | "Verify your email to chat" |
 | inbox refused | the account screen's message: this address can't be used, or another account uses it | emotes | the same |
 | muted | "You're muted until … (reason)", or "permanently" from `SANCTION_FOREVER` on | emotes | muted for DMs; requests still work |
+| a poster without premium | as any poster | emotes, and a lock: "Premium members can write to their opponent", with a Premium button | as any poster |
 
 The rules see only the sign-in token. After the player has verified, refresh it as CONTRACT §4.11 says, and decide "verified" from the token's `email_verified` claim, not from `user.emailVerified`, which can be true while the token still says no (VERDICT-P1 B1).
 
 ### 6.7 Staff
 
 - Read `adminPath(me)` and `modPath(me)` to decide what to show, and listen to them while a staff list is open (§6.3). The rules never rely on that reading. Nobody can look up whether another player is staff, except admins in `mods`, so explain a refused mute with "this player may be staff".
-- Running mutes: `orderByChild('mu').startAt(serverNow())` on `MUTES_ROOT`. Ranked bans: the same with `until` on `RANKED_BANS_ROOT`. The game shows them above the board of the Top 100 tab, so to admins only, who alone can lift one.
+- Running mutes: `orderByChild('mu').startAt(serverNow())` on `MUTES_ROOT`. Ranked bans: the same with `until` on `RANKED_BANS_ROOT`. The game shows them above the board of the Top 100 tab, so to admins only, who alone can lift one. Premium: the same with `until` on `PREMIUM_ROOT`, in the Premium tab, where admins also give it by username.
 - A message can be deleted or reported only while it is in its ring: `ringHolds(s, head.s, size)`. To find one lobby message, query `orderByChild('s').equalTo(s).limitToLast(1)`.
 - A mute doesn't delete anything, and a deletion doesn't mute.
 - Reports, the log and dispute records (CONTRACT §4.13) are read a page at a time: the newest with `orderByChild('at').limitToLast(n)`, where `n` is at most `REPORTS_QUERY_MAX`, `MODLOG_QUERY_MAX` or `DISPUTES_QUERY_MAX`, each older page with `endAt(at, key)` of the oldest row read, which comes again. `endAt(at - 1)` would skip the rows that share that `at`. Until a page comes back short, say how many rows a sentence speaks of, not what the whole list holds.
@@ -489,15 +505,15 @@ The rules see only the sign-in token. After the player has verified, refresh it 
 
 **The rules guarantee:**
 
-- In every chat, only posters write text; the others have the emotes in their own matches. `by` is the real writer, and a lobby name is the writer's own unique username.
+- In every chat, only posters write text, and in a match only posters with premium; the others have the emotes in their own matches. `by` is the real writer, and a lobby name is the writer's own unique username.
 - Messages can't be edited, pinned, reordered or put under another player's name, and nobody can rewrite the newest one. Only staff delete, only in the lobby, and the log keeps the author and the text.
 - A friendship needs a request from one side and the other side's acceptance, each time. A DM needs, at the moment it is written, a friendship or that neither player writes to friends only; between players who aren't friends it comes with both rows of their list, and a player starts at most `limits/dmnDay` such chats a day. A block stops requests and DMs in both directions, in-match messages to the blocker, and pairing.
 - Every gap and daily count of §3 holds per account, whatever the client does. The lobby's gap and slow mode hold for everyone together.
 - A report's quote is what the reported player really wrote, or the name it really has.
-- Every mute, unmute, deletion, ruling, review, count edit and ranked ban leaves an entry that no client can change, and none of those entries describes an act that did not happen. No client can make anyone staff. A mod can't sanction staff.
+- Every mute, unmute, deletion, ruling, review, count edit, ranked ban and premium given or ended leaves an entry that no client can change, and none of those entries describes an act that did not happen. No client can make anyone staff, or give itself premium unless it is an admin. A mod can't sanction staff.
 - The lobby can't grow past `LOBBY_RING` messages, a thread past `DM_RING`, or a match's chat past `MCHAT_RING`. A player's list of chats grows by at most `limits/dmnDay` rows a day.
 
-**Who can read what:** lobby messages, anyone signed in (guests too) unless `flags/chatRead` says otherwise. DMs and in-match chat, the two players only, not staff. Friends, the list of chats, blocks, preferences and rate rows, their owner only. A mute, the muted player and staff; only staff see who wrote it. Reports and the log, staff only; a reported player is never told, unless it is staff itself.
+**Who can read what:** lobby messages, anyone signed in (guests too) unless `flags/chatRead` says otherwise. DMs and in-match chat, the two players only, not staff. Friends, the list of chats, blocks, preferences and rate rows, their owner only. A mute, the muted player and staff; only staff see who wrote it. Premium, its owner and admins. Reports and the log, staff only; a reported player is never told, unless it is staff itself.
 
 ## 8. What it does not guarantee
 
@@ -554,3 +570,4 @@ Together they cost about 8 KB of rules. The permanent tests are the rules agent'
 - **Fri 18 Dec 2026** (`fix-social`, after the review `social`): §6.5 the chats' staff notice; §6.7 reports and dispute records are read a page at a time, by `endAt(at, key)`; §8 the Reports tab pages back and says what it has read (S1), and a friend request has no age in the rules (S2).
 - **Sat 19 Dec 2026**: §4.8 a mute or a ban from the console can be without a reason; §6.7 the log is read a page at a time too, and admins have a list of the ranked bans that run.
 - **Sun 20 Dec 2026** (Phase 3, the lobby): players with an account and a verified email write to each other without being friends (§4.5): the list `dml/{uid}`, the rate kind `dmn` with `limits/dmnMs` and `limits/dmnDay`, the switch `onlyFriends` in `prefs` (§4.7), blocks in both directions for every DM, and the builders `dmListedUpdate()` and `dmFirstUpdate()` (§5, §6.2, §6.3, §7).
+- **Sun 20 Dec 2026** (Phase 4, Part K): premium membership `premium/{uid}` (§4.12), a new top-level name, given and ended by admins with the log act `prem` (§4.10) and the builders `premiumUpdate()` and `endPremiumUpdate()` (§5); typed in-match text needs premium (§4.4, §6.6, §7).

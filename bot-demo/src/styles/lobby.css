@@ -333,6 +333,13 @@
   .lobby-switch { padding: 8px 10px 0; }
 }
 
+/* Seven tabs share a phone's width: below 380 px a seven-letter word of 13 px (53 px with its padding) no longer fits a
+   seventh of it. There the words are 12 px, the lobby's smallest, and no tab is narrower than its word: on 320 px
+   Profile and Premium take 47 px, and the other five 45. */
+@media (max-width: 379.98px) {
+  .lobby-online .lobby-tabs .lobby-tab { min-width: max-content; padding-inline: 1px; font-size: 12px; }
+}
+
 /* The narrowest phones. */
 @media (max-width: 359.98px) {
   .lobby-online .lobby-navbar { gap: 6px; padding-inline: 8px; }
