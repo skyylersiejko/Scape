@@ -28,6 +28,7 @@ describe.skipIf(!DB_EMU)('message text', () => {
     [ann, ben] = [await w.player('ann'), await w.player('ben')];
     await w.befriend(ann, ben);
     mid = await w.match(ann, ben, 0);
+    for (const p of [ann, ben]) await w.premium(p); // both type in their match
   });
   afterAll(() => w?.close());
 

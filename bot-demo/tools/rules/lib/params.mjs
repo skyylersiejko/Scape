@@ -30,7 +30,7 @@ const RULED_WORDS = [
   ['CUP_ACHIEVEMENTS', C.CUP_ACHIEVEMENTS, [...Object.keys(C.CUP_BADGES), 'champion'], 'lib/achievements.mjs'],
   ['MATCH_ACHIEVEMENTS', C.MATCH_ACHIEVEMENTS, ['first', 'giant', 'imagine', ...C.ANCIENT_IDS], 'lib/achievements.mjs'],
   ['REPORT_KINDS', S.REPORT_KINDS, ['lobby', 'dm', 'mchat', 'name', 'player'], 'lib/mod.mjs'],
-  ['MOD_ACTS', S.MOD_ACTS, ['mute', 'unmute', 'del', 'ruling', 'review', 'dz', 'rban', 'flag', 'news'], 'lib/mod.mjs'],
+  ['MOD_ACTS', S.MOD_ACTS, ['mute', 'unmute', 'del', 'ruling', 'review', 'dz', 'rban', 'flag', 'news', 'prem'], 'lib/mod.mjs'],
   ['PAST_RESULTS', C.PAST_RESULTS, ['won', 'lost', 'none'], 'lib/past.mjs'],
 ];
 

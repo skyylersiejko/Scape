@@ -78,6 +78,8 @@ export interface DmThreadOptions {
   readonly actions?: readonly DmActions[];
   /** The first part of the elements' ids; default `dm`. Threads on screen together need one each. */
   readonly id?: string;
+  /** While true the page must not change (a match's Chats tab): what is missing has no button then (ui/gate.ts). */
+  readonly stays?: () => boolean;
 }
 
 export interface MountedThread extends MountedItem {
@@ -121,7 +123,7 @@ export function mountDmThread(ctx: ShellContext, friend: { readonly uid: Uid; re
   const reading = el('p', { class: 'chatbox-status', attrs: { id: `${id}-status`, role: 'status' } });
   const retry = el('button', { attrs: { id: `btn-${id}-retry`, type: 'button' }, on: { click: () => thread.retry() } }, 'Try again');
   const paused = el('p', { class: 'chatbox-hint', attrs: { id: `${id}-paused` } }, "Paused while you're away");
-  const gate = gateLine(ctx, id);
+  const gate = gateLine(ctx, id, options.stays);
   const root = el('section', { class: 'dm-thread chatbox', attrs: { id: `${id}-thread`, 'aria-labelledby': `${id}-name`, 'data-uid': friend.uid } },
     el('div', { class: 'dm-bar' }, back, el('div', { class: 'dm-who' }, name, status)),
     staffNotice(`${id}-notice`),

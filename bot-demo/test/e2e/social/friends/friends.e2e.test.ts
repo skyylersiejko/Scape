@@ -6,7 +6,8 @@ import { deleteUsers } from '../../../net/account-emulator.ts';
 import { launchChrome } from '../../lib/browser.ts';
 import { KNOWN_PREEXISTING, assertNoUnexpectedConsole, type AllowRule, type ConsoleCapture } from '../../lib/console.ts';
 import {
-  Namespace, dockWindow, friendRows, openDock, openLobby, openLobbyPart, press, projectFromEnv, sleep, suiteEnabled, text, until, withPlayers, type Player,
+  Namespace, dockWindow, friendRows, lobbyPhase, matchView, openDock, openLobby, openLobbyPart, pickAncients, press, projectFromEnv, sleep, suiteEnabled, text, until,
+  withPlayers, type Player,
 } from '../../mp/harness.ts';
 import { becomeAccount } from '../chat/players.ts';
 
@@ -18,7 +19,9 @@ import { becomeAccount } from '../chat/players.ts';
  *    which the blocked player can neither write nor ask again, and is told only "Couldn't send".
  *    On a desktop all of it is in the chat dock and on #/friends; on a phone the lobby's People has
  *    the friends panel, which the pictures show.
- * 2. What the dock's list downloads with 20 friends online, and what each change costs.
+ * 2. K1: in a match the dock is the Chats tab under the Rules tab: a friend's message shows its count
+ *    and bell there, its panel holds the list and a window; on a phone a button in the board's bar.
+ * 3. What the dock's list downloads with 20 friends online, and what each change costs.
  *
  * It clears the database namespace of its project, demo-scape-friends-e2e unless E2E_FRIENDS_PROJECT
  * names another one, and deletes the Auth users it made, by uid. With E2E_FRIENDS_SHOTS set to a
@@ -205,6 +208,74 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`friends in the browser ($
       await shows(ann.page, '#friends-add-note', "Couldn't send");
       expect(await ann.page.locator('#friends-screen').innerText()).not.toMatch(/block/i);
       consoleClean(ann.captures, 2);
+      consoleClean(bob.captures, 0);
+    }));
+
+  it('K1: in a match, the Chats tab under the Rules tab: a friend\'s message shows its count and bell, the panel holds the list and a window; a phone has a button', () =>
+    withPlayers(browser, 'friends-k1', ['ann', 'bob'], async (ann, bob) => {
+      prepare(ann, bob);
+      await openLobby(ann, url);
+      await openLobby(bob, url);
+      await becomeAccount(ann, 'Wren', 'friends');
+      await becomeAccount(bob, 'Juno', 'friends');
+      await ns.rest('', 'PATCH', JSON.stringify({ [`friends/${ann.uid}/${bob.uid}`]: { at: 1 }, [`friends/${bob.uid}/${ann.uid}`]: { at: 1 } }));
+      const toWren = dockWindow(ann.uid);
+      const toJuno = dockWindow(bob.uid);
+      for (const { page } of [ann, bob]) await page.setViewportSize({ width: 1280, height: 800 });
+
+      // A casual match of the two friends; the dock at the foot of the page is gone with it.
+      await press(bob.page, '#btn-lobby-play');
+      await until('a search', () => lobbyPhase(bob.page), (phase) => phase === 'searching');
+      await press(ann.page, '#btn-lobby-play');
+      await pickAncients(ann, bob, ['nest_of_swarm', 'misty_isle']);
+      for (const { page } of [ann, bob]) await until('the match', () => matchView(page), (now) => now.session === 'playing', 30_000);
+      expect([await visible(ann.page, '#chat-dock'), await visible(ann.page, '#btn-chats-tab'), await visible(ann.page, '#btn-chats-tab .chats-count')]).toEqual([false, true, false]);
+
+      // The tab stands under the Rules tab, on nothing of the board: not on the decks and yards beside it.
+      const boxes = await ann.page.evaluate(() => Object.fromEntries(['#btn-rules-tab', '#btn-chats-tab', '.player-area .piles', '.opponent-area .piles']
+        .map((selector) => [selector, document.querySelector(selector)!.getBoundingClientRect().toJSON() as DOMRect])));
+      const apart = (a: DOMRect, b: DOMRect) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+      expect(boxes['#btn-chats-tab'].top).toBeGreaterThanOrEqual(boxes['#btn-rules-tab'].bottom);
+      for (const piles of ['.player-area .piles', '.opponent-area .piles']) expect(apart(boxes['#btn-chats-tab'], boxes[piles]), piles).toBe(true);
+
+      // Juno writes from his own tab: its panel holds the dock's list, and the window opens in it.
+      await press(bob.page, '#btn-chats-tab');
+      await until('his list', () => visible(bob.page, `#chats-panel #chat-dock-friends [data-uid="${ann.uid}"]`), Boolean);
+      await press(bob.page, `#chat-dock-friends [data-uid="${ann.uid}"] .friends-open`);
+      await until('the window', () => visible(bob.page, toWren.input), Boolean);
+      await type(bob.page, toWren.input, 'nice opening');
+      await says(bob.page, ['nice opening'], toWren.lines);
+
+      // On Wren's board the count and the bell; it opens, she reads it there, and the count goes.
+      await shows(ann.page, '#btn-chats-tab .chats-count', '1');
+      expect([await visible(ann.page, '#btn-chats-tab .chats-bell'), await ann.page.getAttribute('#btn-chats-tab', 'title')]).toEqual([true, 'Chats: 1 unread message']);
+      if (SHOTS) await ann.page.screenshot({ path: join(SHOTS, 'friends-k1-tab-1280x800.png') });
+      await press(ann.page, '#btn-chats-tab');
+      await press(ann.page, `#chat-dock-friends [data-uid="${bob.uid}"] .friends-open`);
+      await says(ann.page, ['nice opening'], toJuno.lines);
+      await until('the count gone', () => visible(ann.page, '#btn-chats-tab .chats-count'), (shown) => !shown);
+      if (SHOTS) await ann.page.screenshot({ path: join(SHOTS, 'friends-k1-panel-1280x800.png') });
+      await press(ann.page, '#btn-chats-close');
+      expect(await visible(ann.page, '#chats-panel')).toBe(false);
+
+      // A phone has no room for the tab: a button in the board's top bar, before the book, opens the panel over the screen.
+      await ann.page.setViewportSize({ width: 390, height: 844 });
+      if (await visible(ann.page, '#btn-rotate-anyway')) await press(ann.page, '#btn-rotate-anyway');
+      await until('the button', () => visible(ann.page, '.game-info-bar #btn-chats'), Boolean);
+      expect(await ann.page.$$eval('.game-info-bar button', (buttons) => buttons.map((button) => button.id).filter((id) => id === 'btn-chats' || id === 'btn-rules')))
+        .toEqual(['btn-chats', 'btn-rules']);
+      await press(ann.page, '#btn-chats');
+      await until('the panel', () => visible(ann.page, '#chats-panel'), Boolean);
+      const panel = (await ann.page.locator('#chats-panel').boundingBox())!;
+      expect([panel.x <= 1, panel.width >= 388]).toEqual([true, true]);
+      // The match's own controls, its chat and auto-pass, lie under the panel.
+      expect(await ann.page.evaluate(() => ['btn-match-chat', 'btn-auto-pass'].map((id) => {
+        const box = document.getElementById(id)?.getBoundingClientRect();
+        return box ? document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest('#chats-panel') != null : `no ${id}`;
+      }))).toEqual([true, true]);
+      if (SHOTS) await ann.page.screenshot({ path: join(SHOTS, 'friends-k1-phone-390x844.png') });
+      await press(ann.page, '#btn-chats-close');
+      consoleClean(ann.captures, 0);
       consoleClean(bob.captures, 0);
     }));
 

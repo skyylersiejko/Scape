@@ -1,0 +1,32 @@
+/* The Chats tab of a match (ui/ChatDock.ts, matchTab()): its handle under the Rules handle, with the bell and the
+   unread count, and its panel in the Rules panel's place (rules.css), holding the dock's list, the windows that
+   wait, and the one that is open (dock.css). The small board has no handle: a button with the count in its top
+   bar. A new message lights the handle and the button once; nothing comes over the board. */
+
+.chats-bell { line-height: 0; }
+.chats-count {
+  min-width: 20px; padding: 1px 4px; font: 12px/1.4 'Share Tech Mono', monospace; text-align: center;
+  color: var(--ink); background: var(--neon-pink); border: 1px solid #000;
+}
+.chats-bell[hidden], .chats-count[hidden] { display: none; }
+/* Once, for a new message: the pink of the count, in steps as the pixels are. */
+.chats-handle.is-new, .chats-button.is-new { animation: chats-light 1.2s steps(6) 1; }
+@keyframes chats-light {
+  50% { box-shadow: inset 0 0 0 2px var(--neon-pink), 0 0 12px var(--neon-pink), 3px 3px 0 #000; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chats-handle.is-new, .chats-button.is-new { animation: none; }
+}
+
+/* The panel: the list fills it; under the list the windows that wait, and the one that is open. */
+.chats-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.chats-panel .dock-list { flex: 1 1 auto; width: auto; min-height: 120px; max-height: none; border-bottom: 2px solid #000; }
+.chats-panel .dock-more { flex: none; flex-wrap: wrap; }
+.chats-panel .dock-more:empty, .chats-panel .dock-windows:empty { display: none; }
+.chats-panel .dock-chip { border-bottom: 2px solid #000; }
+.chats-panel .dock-windows { flex: none; flex-direction: column; align-items: stretch; }
+.chats-panel .dock-window { width: auto; height: min(330px, 46vh); border-bottom: 2px solid #000; }
+.chats-panel .dock-window.is-folded { width: auto; height: auto; }
+
+/* The small board's button: the chat sign, and the count beside it. */
+.chats-button { display: inline-flex; align-items: center; gap: 4px; }

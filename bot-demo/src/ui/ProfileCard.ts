@@ -1,9 +1,9 @@
 // A player's card: who they are and how their ranked games went. Anybody's
 // stands on the page #/profile/<uid> (screens/ProfileScreen.ts), the player's own in the lobby's
 // Profile tab too (screens/lobby/ProfilePanel.ts). net/profileData.ts reads it once and keeps it for a
-// minute; nothing here listens to the database.
+// minute. Only the own card listens to the database: to the player's premium/{me}, for its crown.
 //
-//   head     the picture, the name, title and member since, online now or last seen; #pf-actions
+//   head     the picture, the name, the own card's premium crown, title and member since, online now or last seen; #pf-actions
 //            holds what can be done: with another player the friends' button and "Report name" (while
 //            the viewer may report one), with the own card Change picture and Account
 //   switch   the own card of an account: "Only friends can write to me" (net/friends.ts)
@@ -29,6 +29,7 @@ import { configOf } from '../net/config';
 import type { HistoryWhy, PresenceStatus } from '../net/contract';
 import type { Game } from '../net/history';
 import { reportMissing } from '../net/mod';
+import { premiumRuns, watchPremium, type Premium } from '../net/premium';
 import { profilesOf, type ProfileData, type ProfileRating, type Profiles, type Seen } from '../net/profileData';
 import { shopOf } from '../net/shop';
 import { streakText } from '../screens/lobby/RankedPanel';
@@ -36,6 +37,7 @@ import { bestOf } from './achievements';
 import { append, el, routeClick } from './dom';
 import { emblem } from './emblem';
 import { mountFriendButton, showNotice } from './friend-actions';
+import { iconEl } from './icons';
 import { picturePicker } from './PicturePicker';
 import { picture, pictureOf } from './portrait';
 import { openReportDialog } from './ReportDialog';
@@ -166,6 +168,10 @@ export class ProfileCard {
   private readonly part: 'h2' | 'h3';
   private readonly title = el('span', { class: 'pf-title', attrs: { id: 'pf-title' } });
   private readonly since = el('span', { class: 'pf-since', attrs: { id: 'pf-since' } });
+  /** The own card's crown, while the player has premium: only the player and admins can read premium/{uid}. */
+  private readonly premiumMark = el('span', { class: 'pf-premium', attrs: { id: 'pf-premium', hidden: true } }, iconEl('crown'), 'Premium');
+  /** The own premium/{me} as last read; undefined before the first answer. */
+  private premium: Premium | null | undefined;
   private readonly seen = el('p', { class: 'pf-seen', attrs: { id: 'pf-seen' } });
   /** What can be done: with another player the friends' button (ui/friend-actions.ts), once the name is known. */
   private readonly actions = el('div', { class: 'pf-actions', attrs: { id: 'pf-actions' } });
@@ -244,7 +250,7 @@ export class ProfileCard {
     this.el = el('div', { class: 'pf-card', attrs: { id: 'profile-card', 'data-uid': uid, 'data-view': 'loading' } },
       el('header', { class: 'pf-head' },
         this.face,
-        el('div', { class: 'pf-who' }, this.name, el('p', { class: 'pf-about' }, this.title, this.since), this.seen),
+        el('div', { class: 'pf-who' }, this.name, el('p', { class: 'pf-about' }, this.own && this.premiumMark, this.title, this.since), this.seen),
         this.actions),
       this.own && this.picker.el,
       this.onlyFriends?.line,
@@ -266,7 +272,13 @@ export class ProfileCard {
       const { friends } = this.onlyFriends;
       this.offs.push(friends.hold(), friends.subscribe(() => this.drawSwitch()));
     }
-    if (this.own) this.offs.push(accountOf(ctx).subscribe((account) => this.onAccount(account)), achievementsOfPage().subscribe(() => this.drawBest(this.shownData)), shopOf(ctx).subscribe(() => this.redraw()));
+    if (this.own) {
+      this.offs.push(accountOf(ctx).subscribe((account) => this.onAccount(account)), achievementsOfPage().subscribe(() => this.drawBest(this.shownData)), shopOf(ctx).subscribe(() => this.redraw()));
+      this.offs.push(watchPremium(ctx, (premium) => {
+        this.premium = premium;
+        this.drawPremium();
+      }));
+    }
     else this.load();
     this.ticker = setInterval(() => this.tick(), TICK_MS);
   }
@@ -453,6 +465,12 @@ export class ProfileCard {
     this.seen.hidden = this.seen.textContent === '';
     for (const time of this.history.querySelectorAll<HTMLElement>('time[data-at]')) time.textContent = agoText(Number(time.dataset.at), now);
     this.drawSp(shown, now);
+    if (this.own) this.drawPremium();
+  }
+
+  /** The crown, while premium runs: it ends by itself, so the ticker asks again. */
+  private drawPremium(): void {
+    this.premiumMark.hidden = !premiumRuns(this.premium, this.ctx.serverNow());
   }
 
   /** A name in <bdi>, as text; or one of the screen's own words. */

@@ -1,5 +1,5 @@
-// The moderation log, the mutes and ranked bans it records, and the deletion of
-// lobby messages. SOCIAL.md §4.8, §4.10 and the delete of §4.3.
+// The moderation log, the mutes, ranked bans and premium it records, and the deletion
+// of lobby messages. SOCIAL.md §4.8, §4.10, §4.12 and the delete of §4.3.
 //
 // An act and its log entry are one update, and each rule asks for the other. With
 // both rules in place nobody can tell which of the two refused, so the second and
@@ -16,7 +16,7 @@ const HOUR = C.MUTE_MS.h1;
 const NEWS_END = 2_000_000_000_000;
 const entryOf = (update: Update) => pathIn(update, 'mod/log/');
 
-/** Mutes and ranked bans: the same row with another name for its end, and other staff. */
+/** Mutes, ranked bans and premium: the same row with another name for its end, and other staff. Premium's row names its giver too. */
 const SANCTIONS = {
   mute: {
     end: 'mu', act: 'mute', liftAct: 'unmute', by: 'mod', path: C.mutePath,
@@ -30,6 +30,14 @@ const SANCTIONS = {
       return C.rbanUpdate({ by, uid, until: mu ?? Date.now() + HOUR, why: 'alts', log: pushId(), ...rest }, TS);
     },
     lift: (by: string, uid: string): Update => C.unrbanUpdate({ by, uid, why: 'appealed', log: pushId() }, TS),
+  },
+  premium: {
+    end: 'until', act: 'prem', liftAct: 'prem', by: 'admin', path: C.premiumPath,
+    put: (by: string, uid: string, more: Partial<C.MuteInput> = {}): Update => {
+      const { mu, ...rest } = more;
+      return C.premiumUpdate({ by, uid, until: mu ?? Date.now() + HOUR, why: 'tester', log: pushId(), ...rest }, TS);
+    },
+    lift: (by: string, uid: string): Update => C.endPremiumUpdate({ by, uid, why: 'moved on', log: pushId() }, TS),
   },
 } as const;
 type SanctionName = keyof typeof SANCTIONS;
@@ -212,6 +220,20 @@ describe.skipIf(!DB_EMU)('moderation: an act and its log entry', () => {
     for (const p of [ann, mod2, admin2]) await w.takes(admin, put(admin.uid, p.uid));
   });
 
+  it('who may give premium: admins only, to anyone, themselves too; the row names who gave it', async () => {
+    const [mod2, admin2, bob] = [await w.mod(), await w.admin(), await w.player('bob')];
+    const { put, lift } = SANCTIONS.premium;
+    await w.refuses(mod, { 'a mod gives itself': put(mod.uid, mod.uid), 'a mod gives a player': put(mod.uid, ann.uid), 'a mod ends one': lift(mod.uid, ann.uid) });
+    await w.refuses(bob, { 'a player gives itself': put(bob.uid, bob.uid) });
+    for (const p of [admin, ann, mod2, admin2]) await w.takes(admin, put(admin.uid, p.uid), `an admin gives ${p.n}`);
+    // Another admin who gives it again names itself, also when the row is written field by field.
+    const path = C.premiumPath(ann.uid);
+    const again = put(admin2.uid, ann.uid, { why: 'renewed' });
+    await w.refusesThenTakes(admin2, byField(again, path), { 'the last giver kept': byField(again, path, ['by']) });
+    expect((await w.s.get(path)).by).toBe(admin2.uid);
+    await w.takes(admin2, lift(admin2.uid, admin.uid), 'an admin ends the premium of another admin');
+  });
+
   it('a deletion: the message goes with its exact entry, by any staff, and only once', async () => {
     const [eve, vic] = [await w.player('eve'), await w.player('vic')];
     await w.takes(eve, await w.post(eve, 'buy my coins'));
@@ -331,11 +353,12 @@ async function oneOfEach(w: World, by: Record<'mod' | 'admin', Player>, tgt: Pla
     review: disputeReviewUpdate({ mid, uid: tgt.uid, by: by.admin.uid, r: 'upheld', log: pushId() }, TS),
     dz: { [rkDzPath(tgt.uid)]: { n: 0, m: mid, log: id }, [`mod/log/${id}`]: { by: by.admin.uid, act: 'dz', tgt: tgt.uid, n: 0, at: TS } },
     rban: SANCTIONS['ranked ban'].put(by.admin.uid, tgt.uid),
+    prem: SANCTIONS.premium.put(by.admin.uid, tgt.uid),
     flag: configFlagUpdate('chat', false, by.admin.uid, pushId(), TS),
     news: newsUpdate('n1', { t: 'A cup', b: 'On Saturday', go: 'cup', from: 0, end: NEWS_END }, by.admin.uid, pushId(), TS),
   };
 }
-const MAY: Record<C.ModAct, 'mod' | 'admin'> = { mute: 'mod', unmute: 'mod', del: 'mod', ruling: 'admin', review: 'admin', dz: 'admin', rban: 'admin', flag: 'admin', news: 'admin' };
+const MAY: Record<C.ModAct, 'mod' | 'admin'> = { mute: 'mod', unmute: 'mod', del: 'mod', ruling: 'admin', review: 'admin', dz: 'admin', rban: 'admin', prem: 'admin', flag: 'admin', news: 'admin' };
 
 describe.skipIf(!DB_EMU)("the entry's own rule, with every act open to anyone", () => {
   let w: World;
@@ -343,7 +366,7 @@ describe.skipIf(!DB_EMU)("the entry's own rule, with every act open to anyone", 
   let ann: Player;
   let acts: Record<C.ModAct, Update>;
   beforeAll(async () => {
-    w = await openSocial('modlog-entry', { open: ['mod/s/$uid', 'mod/rb/$uid', 'chat/g/m/$slot', 'matches/$m/result/ruling', 'mod/disputes/$k/rv', 'rk/dz/$uid', 'config/flags/chat', 'config/flags/zz', 'config/news/$slot'] });
+    w = await openSocial('modlog-entry', { open: ['mod/s/$uid', 'mod/rb/$uid', 'chat/g/m/$slot', 'matches/$m/result/ruling', 'mod/disputes/$k/rv', 'rk/dz/$uid', 'config/flags/chat', 'config/flags/zz', 'config/news/$slot', 'premium/$uid'] });
     by = { mod: await w.mod(), admin: await w.admin() };
     ann = await w.player('ann');
     acts = await oneOfEach(w, by, ann);
@@ -390,7 +413,7 @@ describe.skipIf(!DB_EMU)("the entry's own rule, with every act open to anyone", 
 
   /** Where each act writes its values, for this target, and the format that its target has. */
   const ROWS: Partial<Record<C.ModAct, (tgt: string) => string>> = {
-    mute: (u) => `mod/s/${u}`, unmute: (u) => `mod/s/${u}`, rban: (u) => `mod/rb/${u}`, dz: (u) => `rk/dz/${u}`,
+    mute: (u) => `mod/s/${u}`, unmute: (u) => `mod/s/${u}`, rban: (u) => `mod/rb/${u}`, prem: (u) => `premium/${u}`, dz: (u) => `rk/dz/${u}`,
     ruling: (m) => `matches/${m}/result/ruling`, review: (k) => `mod/disputes/${k}/rv`, flag: (f) => `config/flags/${f}`,
     news: (slot) => `config/news/${slot}`,
   };
@@ -418,7 +441,7 @@ describe.skipIf(!DB_EMU)("the entry's own rule, with every act open to anyone", 
 
   it.each(C.MOD_ACTS.filter((a) => a !== 'del'))('%s: about something that can not be its target, though the act is there too', async (act) => {
     const uids = ['no-uid', 'x'.repeat(129), 'a b'];
-    const odd: Record<string, string[]> = { mute: uids, unmute: uids, rban: uids, dz: uids, ruling: ['short', `${pushId()}x`], review: [pushId(), `${pushId()}_no-uid`, 'x_y'], flag: ['zz'], news: ['zz', 'n5', 'n00', 'n'] };
+    const odd: Record<string, string[]> = { mute: uids, unmute: uids, rban: uids, prem: uids, dz: uids, ruling: ['short', `${pushId()}x`], review: [pushId(), `${pushId()}_no-uid`, 'x_y'], flag: ['zz'], news: ['zz', 'n5', 'n00', 'n'] };
     await w.refusesThenTakes(by[MAY[act]], both(act, {}), Object.fromEntries(odd[act].map((tgt) => [tgt, both(act, {}, tgt)])));
   });
 
@@ -496,11 +519,13 @@ describe.skipIf(!DB_EMU)("the act's own rule, with the log open to anyone", () =
     const bob = await w.player('bob');
     const was = await w.player('was');
     await w.s.put(`mods/${was.uid}`, false);
-    const { mute, 'ranked ban': rban } = SANCTIONS;
+    const { mute, 'ranked ban': rban, premium } = SANCTIONS;
     for (const who of [ann, was, w.guest()]) await w.refuses(who, { [`${who.uid} mutes`]: mute.put(who.uid, bob.uid), [`${who.uid} lifts`]: mute.lift(who.uid, bob.uid) });
     for (const who of [ann, was, by.mod]) await w.refuses(who, { [`${who.n} bans`]: rban.put(who.uid, bob.uid), [`${who.n} lifts a ban`]: rban.lift(who.uid, bob.uid) });
+    for (const who of [ann, was, by.mod]) await w.refuses(who, { [`${who.n} gives premium`]: premium.put(who.uid, bob.uid), [`${who.n} gives itself premium`]: premium.put(who.uid, who.uid), [`${who.n} ends premium`]: premium.lift(who.uid, bob.uid) });
     await w.takes(by.mod, mute.put(by.mod.uid, bob.uid));
     await w.takes(by.admin, rban.put(by.admin.uid, bob.uid));
+    await w.takes(by.admin, premium.put(by.admin.uid, by.admin.uid));
   });
 
   it('a deletion: nobody but staff, and an entry under the number of this message, by whoever deletes it', async () => {

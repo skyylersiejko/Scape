@@ -254,6 +254,9 @@ export const NOTMUTED = or(`!${MU}.exists()`, and(`${MU}.isNumber()`, `${MU}.val
 /** x is banned from ranked: mod/rb/{x}/until is in the future. x must be a string. */
 export const RBAN = (x) =>
   `(root.child('mod/rb/' + ${x} + '/until').isNumber() && root.child('mod/rb/' + ${x} + '/until').val() > now)`;
+/** The writer has premium: premium/{auth.uid}/until is in the future (premium.mjs). A damaged end gives none. */
+const PREM_UNTIL = "root.child('premium/' + auth.uid + '/until')";
+export const PREMIUM = and(`${PREM_UNTIL}.isNumber()`, `${PREM_UNTIL}.val() > now`);
 
 /**
  * This same update stamps the writer's rate row of one kind [for the target x].
@@ -336,6 +339,7 @@ export const MACRO_MARKS = Object.freeze([
   [/now % |86_?400_?000|DAY_MS/, 'DAY'],
   [/'mod\/s\/' \+ auth\.uid/, 'NOTMUTED'],
   [/'mod\/rb\/' \+ [^\n]* > now/, 'RBAN'],
+  [/'premium\/' \+ auth\.uid/, 'PREMIUM'],
   [/'rate\/' \+ auth\.uid/, 'BUMPED'],
   [/TEXT_RE/, 'TEXT'],
   [/'k' \+/, 'SLOT'],

@@ -1,5 +1,5 @@
-// Who may do what: every act of chat, friends and moderation by every kind of
-// player. All but the player is as it should be, so a refusal is about who asks.
+// Who may do what: every act of chat, friends, moderation and premium by every kind
+// of player. All but the player is as it should be, so a refusal is about who asks.
 // SOCIAL.md §1 has the words (poster, staff), §4 says who may do each act.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { emailKey } from '../../src/net/contract';
@@ -53,7 +53,8 @@ describe.skipIf(!DB_EMU)('who may do what', () => {
   const ACTS: Record<string, { may: string[]; act: (who: Named, mate: Player) => Promise<Update> }> = {
     'posts in the lobby': { may: writers, act: (who) => w.post(who, 'hello') },
     'writes a DM': { may: writers, act: async (who, mate) => { await w.befriend(who, mate); return w.dm(who, mate, 'hello'); } },
-    'types in a match': { may: writers, act: async (who, mate) => w.say(who, await w.match(who, mate), 'hello') },
+    'types in a match, with premium': { may: writers, act: async (who, mate) => { await w.premium(who); return w.say(who, await w.match(who, mate), 'hello'); } },
+    'types in a match, without premium': { may: [], act: async (who, mate) => w.say(who, await w.match(who, mate), 'hello') },
     'sends an emote in a match': { may: signedIn, act: async (who, mate) => w.say(who, await w.match(mate, who), C.emoteText('gl')) },
     'asks for friendship': { may: posters, act: (who, mate) => w.ask(who, mate) },
     'accepts a request': { may: posters, act: async (who, mate) => { await w.s.put(C.requestPath(who.uid, mate.uid), { at: 1, n: mate.n }); return C.acceptUpdate(who.uid, mate.uid, TS); } },
@@ -73,6 +74,9 @@ describe.skipIf(!DB_EMU)('who may do what', () => {
     'deletes a post': { may: staff, act: async (who, mate) => C.deleteUpdate({ by: who.uid, msg: await posted(mate) }, TS, RINGS) },
     'closes a report': { may: staff, act: async (who, mate) => { const id = pushId(); await w.s.put(C.reportPath(id), { by: mate.uid, k: 'name', q: 'x', tgt: 'x', why: 'name', at: 1 }); return C.reportDoneUpdate(id, who.uid, 'dismissed', TS); } },
     'bans from ranked': { may: ['an admin'], act: async (who, mate) => C.rbanUpdate({ ...sanction(who, mate), until: Date.now() + C.MUTE_MS.h1 }, TS) },
+    'gives premium': { may: ['an admin'], act: async (who, mate) => C.premiumUpdate({ ...sanction(who, mate), until: Date.now() + C.MUTE_MS.h1 }, TS) },
+    'gives itself premium': { may: ['an admin'], act: async (who) => C.premiumUpdate({ ...sanction(who, who), until: Date.now() + C.MUTE_MS.h1 }, TS) },
+    'ends premium': { may: ['an admin'], act: async (who, mate) => { await w.premium(mate); return C.endPremiumUpdate(sanction(who, mate), TS); } },
   };
 
   it.each(Object.keys(ACTS))('%s', async (what) => {

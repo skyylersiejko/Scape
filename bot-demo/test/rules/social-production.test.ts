@@ -21,6 +21,7 @@ describe.skipIf(!DB_EMU)('the published rules with the published /config', () =>
     await w.s.put('config', productionConfig());
     await w.s.patch(launchSeed());
     [ann, ben] = [await w.player('ann'), await w.player('ben')];
+    for (const p of [ann, ben]) await w.premium(p); // both type in their match
   });
   afterAll(() => w?.close());
 

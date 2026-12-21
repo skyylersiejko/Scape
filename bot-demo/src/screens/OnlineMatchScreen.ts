@@ -15,7 +15,8 @@
 //
 // Every feature around the board is an item of match/chrome.ts, mounted with the game screen and
 // disposed before it: what the player reads about the connection, the opponent and the result
-// too (ui/match/ConnectionBanner.ts, OpponentStatus.ts, ResultStatus.ts).
+// too (ui/match/ConnectionBanner.ts, OpponentStatus.ts, ResultStatus.ts). The Chats tab is no item:
+// it stands under the board's Rules tab, so the game screen holds it (`chats`, ui/ChatDock.ts).
 //
 // Leaving the route destroys this screen. Once the game screen exists, its
 // destroy() disposes the controller, which disposes the session (match presence
@@ -38,6 +39,7 @@ import { onlineLimits } from '../net/limits';
 import { browserStore } from '../net/store';
 import { el } from '../ui/dom';
 import { claimReason, noContestReason } from '../ui/match/ResultStatus';
+import type { SideTab } from '../ui/RulesTab';
 import { GameScreen } from './GameScreen';
 import { MatchChrome, type MatchChromeItem } from './match/chrome';
 
@@ -92,10 +94,12 @@ export class OnlineMatchScreen implements AppScreen {
   /**
    * `chromeItems` go around the board; the router passes the listed ones (chrome-items.ts).
    * `skins`: the player's card back, as they and as their opponent see it (net/account.ts).
+   * `chats` makes the Chats tab when the board is made (the page's chat dock); the board disposes it.
    */
   constructor(
     ctx: OnlineContext, mid: string, chromeItems: readonly MatchChromeItem[] = [],
     private readonly skins: Pick<Account, 'skin' | 'shownSkin'> = { skin: null, shownSkin: null },
+    private readonly chats: (() => SideTab) | null = null,
   ) {
     this.ctx = ctx;
     this.mid = mid;
@@ -162,6 +166,7 @@ export class OnlineMatchScreen implements AppScreen {
       void session.dispose();
       return;
     }
+    const side = this.chats?.() ?? null;
     try {
       this.game = new GameScreen((nav) => {
         if (nav === 'lobby') this.toLobby();
@@ -169,9 +174,11 @@ export class OnlineMatchScreen implements AppScreen {
         controller,
         opponentName: session.opponent.name ?? 'Opponent',
         cardBacks: { mine: this.skins.skin, theirs: session.skinOf(session.opponent.uid) },
+        side,
       });
     } catch (error) {
       console.error('[scape] the match screen failed to open:', error);
+      side?.dispose();
       controller.dispose();
       this.showPanel('This match could not be shown.');
       return;

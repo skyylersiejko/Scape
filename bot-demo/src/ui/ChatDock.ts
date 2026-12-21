@@ -6,13 +6,17 @@
 // closes. At the list's foot, "All friends" leads to #/friends, where requests are sent by username
 // and blocks are undone: a wide lobby has no friends panel of its own.
 //
-// It hides during a match, which has its own chat, against Willow, on the start page, and on a phone,
-// whose lobby has the threads in People. Hidden it reads nothing: the unread count is there again
+// It hides against Willow, on the start page, and on a phone, whose lobby has the threads in People.
+// In a match it is the Chats tab instead (matchTab()): its handle under the board's Rules tab, with the
+// unread count and the bell, and the same list and windows in a panel over the left of the board, one
+// window at a time; a phone's board has a button with the count in its top bar. A new message lights
+// the handle once; nothing covers the board. Hidden it reads nothing: the unread count is there again
 // when it comes back. Who is online is read only while the list is open. Names are other players'
 // words: they only ever go into text nodes, through displayText().
 
 import '../styles/dock.css';
 import '../styles/friends.css';
+import '../styles/chats.css';
 import type { Uid } from '../game/actions/types';
 import type { Route, ShellContext } from '../main';
 import { watchMissing, type Missing } from '../net/account';
@@ -27,6 +31,7 @@ import { el, setText } from './dom';
 import { iconEl } from './icons';
 import { fillFriendRow, friendRow, requestRow, syncList, unreadText } from './FriendsPanel';
 import { gateLine } from './gate';
+import type { SideTab } from './RulesTab';
 import { displayText } from './sanitize';
 
 /** So many windows are open at once; more wait beside the bar. Fewer in a smaller window (DOCK_ROOM). */
@@ -53,6 +58,10 @@ export const DOCK_TEXT = {
   fold: 'Fold',
   unfold: 'Open',
   close: 'Close',
+  /** The Chats tab of a match. */
+  tab: 'Chats',
+  closeTab: 'Close the chats',
+  unread: (n: number) => (n === 1 ? '1 unread message' : `${n} unread messages`),
 } as const;
 
 type Watch = Pick<MediaQueryList, 'matches' | 'addEventListener' | 'removeEventListener'>;
@@ -75,6 +84,11 @@ export interface ChatDock {
   open(player: { readonly uid: Uid; readonly name: string | null }): void;
   /** Looks at the route and the window again (the router calls it after every change of route). */
   sync(): void;
+  /**
+   * The Chats tab of the match on screen, for its board (ui/RulesTab.ts SideTab): while it is there the list and
+   * the windows are in its panel. Its dispose() gives them back. A second call takes them from the first tab.
+   */
+  matchTab(): SideTab;
   destroy(): void;
 }
 
@@ -105,7 +119,10 @@ export function mountChatDock(ctx: ShellContext, deps: ChatDockDeps): ChatDock {
   const media = deps.matchMedia ?? ((query: string) => (typeof window.matchMedia === 'function' ? window.matchMedia(query) : null));
   const phone = media(DOCK_PHONE_QUERY);
   const room = DOCK_ROOM.map(([query, n]) => [media(query), n] as const);
-  const capacity = () => room.find(([watch]) => watch?.matches)?.[1] ?? DOCK_WINDOWS;
+  /** The Chats tab of the match on screen, while there is one: the list and the windows are in its panel. */
+  let tab: MatchTab | null = null;
+  /** The panel of a match has room for one window. */
+  const capacity = () => (tab ? 1 : room.find(([watch]) => watch?.matches)?.[1] ?? DOCK_WINDOWS);
   const follow = deps.subscribeOnline ?? subscribeOnline;
   let live: Live | null = null;
   let listOpen = false;
@@ -139,7 +156,7 @@ export function mountChatDock(ctx: ShellContext, deps: ChatDockDeps): ChatDock {
     attrs: { id: 'chat-dock-find', novalidate: true },
     on: { submit: (event) => { event.preventDefault(); void find(); } },
   }, findInput, findNote);
-  const gate = gateLine(ctx, 'chat-dock');
+  const gate = gateLine(ctx, 'chat-dock', () => tab !== null);
   const group = (id: string, heading: string) => {
     const list = el('ul', { class: 'dock-rows', attrs: { 'aria-labelledby': `${id}-heading` } });
     return { list, el: el('section', { class: 'dock-group', attrs: { id } }, el('h4', { class: 'dock-heading', attrs: { id: `${id}-heading` } }, heading), list) };
@@ -164,15 +181,17 @@ export function mountChatDock(ctx: ShellContext, deps: ChatDockDeps): ChatDock {
     findForm, gate.el, requests.el, friendRows.el, chatRows.el, onlineRows.el, empty, foot);
   const more = el('div', { class: 'dock-more', attrs: { id: 'chat-dock-more' } });
   const windowsEl = el('div', { class: 'dock-windows', attrs: { id: 'chat-dock-windows' } });
-  const element = el('div', { class: 'chat-dock', attrs: { id: 'chat-dock', hidden: true } },
-    more, windowsEl, el('div', { class: 'dock-side' }, list, bar));
+  const side = el('div', { class: 'dock-side' }, list, bar);
+  const element = el('div', { class: 'chat-dock', attrs: { id: 'chat-dock', hidden: true } }, more, windowsEl, side);
 
   // ── On screen, or not ──
 
   function sync(): void {
     if (destroyed) return;
-    const wanted = DOCK_ROUTES.has(deps.currentRoute().name) && !phone?.matches;
-    element.hidden = !wanted;
+    const atFoot = DOCK_ROUTES.has(deps.currentRoute().name) && !phone?.matches;
+    element.hidden = !atFoot;
+    // A match keeps it reading from the lobby on, so that its tab takes over the windows that are open.
+    const wanted = atFoot || tab !== null || deps.currentRoute().name === 'match';
     if (wanted && !live) start();
     else if (!wanted && live) stop();
   }
@@ -207,7 +226,8 @@ export function mountChatDock(ctx: ShellContext, deps: ChatDockDeps): ChatDock {
 
   // ── The list ──
 
-  function setList(open: boolean): void {
+  /** Opens or closes the list; an open one takes the keyboard unless `focus` says no (a finger, whose keyboard would cover it). */
+  function setList(open: boolean, focus = true): void {
     if (open && !live) return;
     listOpen = open;
     list.hidden = !open;
@@ -228,7 +248,7 @@ export function mountChatDock(ctx: ShellContext, deps: ChatDockDeps): ChatDock {
       statuses = null;
     }
     render();
-    if (open) findInput.focus();
+    if (open && focus) findInput.focus();
   }
 
   async function find(): Promise<void> {
@@ -255,7 +275,8 @@ export function mountChatDock(ctx: ShellContext, deps: ChatDockDeps): ChatDock {
     const heads = live?.heads;
     const total = heads?.total() ?? 0;
     setText(badge, total > 0 ? unreadText(total) : null);
-    bar.title = total === 1 ? '1 unread message' : total > 1 ? `${total} unread messages` : '';
+    bar.title = total > 0 ? DOCK_TEXT.unread(total) : '';
+    tab?.show(total, heads?.newestUnreadAt() ?? 0);
     renderWindows();
     if (!listOpen || !live || !heads) return;
 
@@ -290,7 +311,8 @@ export function mountChatDock(ctx: ShellContext, deps: ChatDockDeps): ChatDock {
       fillFriendRow(row, { uid: user.uid, name: user.name, since: 0 }, { activity: activityOf(user.st), since: null }, 0, now);
     });
     empty.hidden = !read || missing !== null || incoming.length + mates.length + chats.length + others.length > 0;
-    foot.hidden = deps.currentRoute().name === 'friends';
+    // In a match the way to #/friends would leave it.
+    foot.hidden = deps.currentRoute().name === 'friends' || tab !== null;
     allHint.hidden = !isSearching(ctx.mm.state());
   }
 
@@ -341,7 +363,8 @@ export function mountChatDock(ctx: ShellContext, deps: ChatDockDeps): ChatDock {
     const state = { folded: false };
     const thread = mountDmThread(ctx, who, {
       friends, heads, rings: deps.rings, id,
-      visible: () => !state.folded && !element.hidden,
+      visible: () => !state.folded && (tab ? tab.isOpen : !element.hidden),
+      stays: () => tab !== null,
       status: () => statusText(statusOf(who.uid), ctx.serverNow()),
     });
     const win: DockWindow = { ...who, state, el: box, badge: winBadge, dot, foldButton, thread };
@@ -350,7 +373,7 @@ export function mountChatDock(ctx: ShellContext, deps: ChatDockDeps): ChatDock {
     closeButton.addEventListener('click', () => {
       close(who.uid);
       render();
-      bar.focus();
+      if (!tab) bar.focus();
     });
     head.addEventListener('click', (event) => {
       if (state.folded && !(event.target as HTMLElement).closest('button')) setFolded(win, false);
@@ -397,6 +420,125 @@ export function mountChatDock(ctx: ShellContext, deps: ChatDockDeps): ChatDock {
     });
   }
 
+  // ── The Chats tab of a match ──
+
+  function matchTab(): SideTab {
+    tab?.dispose();
+    const made = makeTab();
+    tab = made;
+    sync();
+    fit();
+    render();
+    return made;
+  }
+
+  /** The tab, its panel with the list and the windows, and the small board's button. */
+  function makeTab(): MatchTab {
+    let opened: (() => void) | null = null;
+    // What was written before the match is no news, also when it is read only now: the light is for later messages.
+    const since = ctx.serverNow();
+    let shown = 0;
+    const count = el('span', { class: 'chats-count', attrs: { hidden: true } });
+    const barCount = el('span', { class: 'chats-count', attrs: { hidden: true } });
+    const bell = el('span', { class: 'chats-bell', attrs: { hidden: true } }, iconEl('bell', { label: 'New message' }));
+    const handle = el('button', {
+      class: 'rules-handle chats-handle',
+      attrs: { id: 'btn-chats-tab', type: 'button', 'aria-expanded': 'false', 'aria-controls': 'chats-panel', title: DOCK_TEXT.tab },
+      on: { click: (event) => made.toggle(event.detail === 0), animationend: () => handle.classList.remove('is-new') },
+    }, iconEl('chat'), el('span', { class: 'rules-handle-words' }, DOCK_TEXT.tab), bell, count);
+    // The screen's click dispatcher presses it (screens/GameScreen.ts, btn-chats).
+    const barButton = el('button', {
+      class: 'btn-settings chats-button',
+      attrs: { id: 'btn-chats', type: 'button', 'aria-expanded': 'false', 'aria-controls': 'chats-panel', title: DOCK_TEXT.tab },
+      on: { animationend: () => barButton.classList.remove('is-new') },
+    }, iconEl('chat', { label: DOCK_TEXT.tab }), barCount);
+    const closeButton = el('button', {
+      class: 'rules-close',
+      attrs: { id: 'btn-chats-close', type: 'button', title: 'Close (Esc)' },
+      on: { click: () => closePanel() },
+    }, iconEl('close', { label: DOCK_TEXT.closeTab }));
+    const panel = el('aside', {
+      class: 'rules-panel side-panel chats-panel pixel-box',
+      attrs: { id: 'chats-panel', 'aria-label': DOCK_TEXT.tab, hidden: true },
+      on: {
+        keydown: (event) => {
+          if (event.key !== 'Escape' || event.defaultPrevented) return;
+          event.preventDefault();
+          closePanel();
+        },
+      },
+    },
+    el('div', { class: 'rules-head' }, el('h2', { class: 'rules-title' }, iconEl('chat'), ` ${DOCK_TEXT.tab}`), closeButton),
+    el('div', { class: 'chats-body' }, list, more, windowsEl));
+    const expanded = (open: boolean) => {
+      for (const button of [handle, barButton]) button.setAttribute('aria-expanded', String(open));
+    };
+
+    function openPanel(byKeyboard: boolean): void {
+      if (!panel.hidden) return;
+      panel.hidden = false;
+      expanded(true);
+      opened?.();
+      setList(true, byKeyboard || !byFinger());
+    }
+    /** Closes it. The keyboard, if it was in the panel, goes to the handle; a phone has none, and there it goes nowhere. */
+    function closePanel(): void {
+      if (panel.hidden) return;
+      const active = document.activeElement;
+      const inside = active instanceof HTMLElement && panel.contains(active);
+      if (inside) active.blur();
+      panel.hidden = true;
+      expanded(false);
+      setList(false);
+      if (inside && (handle.checkVisibility?.() ?? true)) handle.focus();
+    }
+    /** Lights the handle and the button once. */
+    function flash(): void {
+      for (const button of [handle, barButton]) {
+        button.classList.remove('is-new');
+        void button.offsetWidth; // so that the light starts again
+        button.classList.add('is-new');
+      }
+    }
+
+    const made: MatchTab = {
+      handle,
+      panel,
+      barButton,
+      get isOpen() {
+        return !panel.hidden;
+      },
+      toggle: (byKeyboard) => (panel.hidden ? openPanel(byKeyboard) : closePanel()),
+      close: closePanel,
+      attached: (listener) => {
+        opened = listener;
+      },
+      show(unread, newestAt) {
+        const text = unread > 0 ? unreadText(unread) : null;
+        setText(count, text);
+        setText(barCount, text);
+        bell.hidden = unread === 0;
+        const title = unread > 0 ? `${DOCK_TEXT.tab}: ${DOCK_TEXT.unread(unread)}` : DOCK_TEXT.tab;
+        handle.title = barButton.title = title;
+        if (unread > shown && newestAt >= since) flash();
+        shown = unread;
+      },
+      dispose() {
+        if (tab !== made) return;
+        closePanel();
+        tab = null;
+        // The list and the windows go back to the foot of the page.
+        element.prepend(more, windowsEl);
+        side.prepend(list);
+        for (const part of [handle, panel, barButton]) part.remove();
+        sync();
+        fit();
+        render();
+      },
+    };
+    return made;
+  }
+
   const onRoute = () => sync();
   const onRoom = () => {
     fit();
@@ -418,8 +560,10 @@ export function mountChatDock(ctx: ShellContext, deps: ChatDockDeps): ChatDock {
     element,
     open,
     sync,
+    matchTab,
     destroy() {
       if (destroyed) return;
+      tab?.dispose();
       stop();
       destroyed = true;
       window.removeEventListener('hashchange', onRoute);
@@ -429,6 +573,14 @@ export function mountChatDock(ctx: ShellContext, deps: ChatDockDeps): ChatDock {
     },
   };
 }
+
+/** The Chats tab as the dock keeps it: show() draws the unread count, and lights the tab when a message written since it was made adds to it. */
+interface MatchTab extends SideTab {
+  show(unread: number, newestAt: number): void;
+}
+
+/** A finger is the pointer: the keyboard that a field brings up would cover the panel. */
+const byFinger = (): boolean => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 
 /** Online first, then unknown, then offline. */
 function rank({ activity }: FriendStatus): number {

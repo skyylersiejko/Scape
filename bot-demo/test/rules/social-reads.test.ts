@@ -1,4 +1,4 @@
-// Who reads what of chat, friends and moderation, and by which query. A read rule
+// Who reads what of chat, friends, moderation and premium, and by which query. A read rule
 // bounds how much one read downloads: without it every player could load every list
 // whole, and the free plan's month of downloads is small. SOCIAL.md §4, §6.3.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -44,6 +44,8 @@ describe.skipIf(!DB_EMU)('reads', () => {
     }
     await w.takes(admin, C.unmuteUpdate({ by: admin.uid, uid: ben.uid, why: 'appealed', log: pushId() }, TS));
     await w.takes(admin, C.unrbanUpdate({ by: admin.uid, uid: ben.uid, why: 'appealed', log: pushId() }, TS));
+    for (const who of [ann, ben, gus]) await w.takes(admin, C.premiumUpdate({ by: admin.uid, uid: who.uid, until: Date.now() + 600_000, why: 'tester', log: pushId() }, TS));
+    await w.takes(admin, C.endPremiumUpdate({ by: admin.uid, uid: ben.uid, why: 'test over', log: pushId() }, TS));
   });
   afterAll(() => w?.close());
 
@@ -118,6 +120,17 @@ describe.skipIf(!DB_EMU)('reads', () => {
         expect(res.status).toBe(200);
       }
     });
+
+    it('premium: admins read it whole, or the memberships that still run, by their index; mods do not', async () => {
+      const running: Ask = (r) => r.orderByChild('until').startAt(Date.now());
+      expect(await readersOf(C.PREMIUM_ROOT)).toEqual(['admin']);
+      expect(await readersOf(C.PREMIUM_ROOT, running)).toEqual(['admin']);
+      expect(await rows(admin, C.PREMIUM_ROOT)).toHaveLength(3);
+      const now = await rows(admin, C.PREMIUM_ROOT, running);
+      expect([now.length, (now as any[]).every((x) => x.until > Date.now())]).toEqual([2, true]);
+      const res = await fetch(`http://${DB_EMU}/${C.PREMIUM_ROOT}.json?ns=${w.s.ns}&orderBy="until"&startAt=1`, { headers: { Authorization: 'Bearer owner' } });
+      expect(res.status).toBe(200);
+    });
   });
 
   it('single nodes: each is read by those the contract names, and by nobody else', async () => {
@@ -136,6 +149,7 @@ describe.skipIf(!DB_EMU)('reads', () => {
       [C.ratesPath(ann.uid), ['ann']], [C.ratesPath(gus.uid), ['gus']], [C.ratePath(ann.uid, 'chat'), ['ann']],
       [C.mutePath(ann.uid), ['ann', ...staff]], [C.mutePath(gus.uid), ['gus', ...staff]],
       [C.rankedBanPath(ann.uid), ['ann', ...staff]], [C.rankedBanPath(gus.uid), ['gus', ...staff]],
+      [C.premiumPath(ann.uid), ['ann', 'admin']], [C.premiumPath(gus.uid), ['gus', 'admin']],
       [C.adminPath(admin.uid), ['admin']], [C.adminPath(ann.uid), ['ann']], [C.modPath(mod.uid), staff], [C.modPath(ann.uid), ['ann', 'admin']], [C.MODS_ROOT, ['admin']],
     ];
     for (const [path, readers] of NODES) expect([path, await readersOf(path)]).toEqual([path, readers]);

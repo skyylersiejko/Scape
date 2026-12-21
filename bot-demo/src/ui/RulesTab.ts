@@ -5,11 +5,15 @@
 // close it. A phone has no room for the tab: the book button in the board's top bar opens the panel over the
 // whole screen (screens/GameScreen.ts).
 //
+// The screen's owner may put one more tab under it (SideTab: an online match's Chats tab, ui/ChatDock.ts). Its
+// handle stands under the Rules handle and its panel opens in the same place; one of the two panels is open at
+// a time.
+//
 // The board is drawn anew at every move. The tab is no part of it: the screen keeps this element through every
 // drawing, so that a search being typed keeps its words, its caret and the keyboard.
 import '../styles/rules.css';
 import { el, say } from './dom';
-import { iconEl } from './icons';
+import { iconEl, iconUrl, type IconName } from './icons';
 import { find, formable, marked, wordsOf, type Entry, type EntryKind, type Now, type Recipe } from './rulesLookup';
 
 type Show = 'all' | EntryKind;
@@ -23,12 +27,34 @@ export interface RulesHost {
   busy(): boolean;
 }
 
+/** A tab under the Rules tab, from the screen's owner (an online match's Chats tab). */
+export interface SideTab {
+  /** Under the Rules handle, on the wide board. */
+  readonly handle: HTMLElement;
+  /** In the Rules panel's place. Its class has side-panel. */
+  readonly panel: HTMLElement;
+  /** The small board's button in its top bar, where there is no room for the handle; the screen puts it there at every drawing. */
+  readonly barButton: HTMLElement;
+  readonly isOpen: boolean;
+  toggle(byKeyboard: boolean): void;
+  close(): void;
+  /** `opened` is called whenever its panel opens, so that the Rules panel closes. */
+  attached(opened: () => void): void;
+  /** The screen is going: the tab leaves it. */
+  dispose(): void;
+}
+
 /** Whether a key pressed on `target` is typed into it. */
 const typing = (target: EventTarget | null): boolean =>
   target instanceof Element && target.matches('input, select, textarea, [contenteditable]');
 
 /** A finger is the pointer: the keyboard that a search field brings up would cover the panel. */
 const byFinger = (): boolean => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+
+/** Every icon the list can show: the cards of each ritual, and the mark of one that can be formed now. */
+const listIcons = (): Set<IconName> => new Set<IconName>(['check', ...find([]).flatMap(e => e.recipe.flatMap(card => (card === 'or' ? [] : [card.icon])))]);
+/** Those icons, fetched with the first tab of the page and kept, so that the panel's first opening finds them there. */
+let fetchedIcons: readonly HTMLImageElement[] | null = null;
 
 /** The pieces of `text` with the words of a search marked. */
 const withMarks = (text: string, words: readonly string[]): Array<string | HTMLElement> =>
@@ -54,7 +80,10 @@ export class RulesTab {
   /** The tab and its panel, which the screen keeps through the board's drawings. */
   readonly element: HTMLElement;
   private readonly handle: HTMLButtonElement;
+  /** The handles: the Rules handle, and a SideTab's under it. */
+  private readonly handles: HTMLElement;
   private readonly panel: HTMLElement;
+  private side: SideTab | null = null;
   private readonly search: HTMLInputElement;
   private readonly chips: ReadonlyMap<Show, HTMLButtonElement>;
   private readonly list: HTMLElement;
@@ -79,7 +108,7 @@ export class RulesTab {
     }, words)] as const);
     this.chips = new Map(chips);
     this.list = el('div', { class: 'rules-list', attrs: { id: 'rules-list' } });
-    this.panel = el('aside', { class: 'rules-panel pixel-box', attrs: { id: 'rules-panel', 'aria-label': 'Rules', hidden: true } },
+    this.panel = el('aside', { class: 'rules-panel side-panel pixel-box', attrs: { id: 'rules-panel', 'aria-label': 'Rules', hidden: true } },
       el('div', { class: 'rules-head' },
         el('h2', { class: 'rules-title' }, iconEl('book'), ' Rules'),
         el('button', { class: 'rules-close', attrs: { id: 'btn-rules-close', type: 'button', title: 'Close (Esc)' }, on: { click: () => this.close() } },
@@ -88,8 +117,19 @@ export class RulesTab {
       el('div', { class: 'rules-chips', attrs: { role: 'group', 'aria-label': 'Show' } }, chips.map(([, chip]) => chip)),
       this.list,
       el('p', { class: 'rules-foot' }, 'The rule book of scapecg.com, word for word.', el('span', { class: 'rules-esc' }, ' Esc closes.')));
-    this.element = el('div', { class: 'rules-tab' }, this.handle, this.panel);
+    this.handles = el('div', { class: 'rules-handles' }, this.handle);
+    this.element = el('div', { class: 'rules-tab' }, this.handles, this.panel);
     document.addEventListener('keydown', this.onKey);
+    // The list is made when the panel opens, as it is the whole rule book; only its icons come now.
+    fetchedIcons ??= [...listIcons()].map(name => Object.assign(new Image(), { src: iconUrl(name) }));
+  }
+
+  /** Puts `side`'s handle under the Rules handle and its panel in the Rules panel's place. */
+  attach(side: SideTab): void {
+    this.side = side;
+    this.handles.append(side.handle);
+    this.element.append(side.panel);
+    side.attached(() => this.close());
   }
 
   get isOpen(): boolean {
@@ -99,6 +139,7 @@ export class RulesTab {
   /** Opens the panel, with the keyboard in its search unless a finger opened it. */
   open(byKeyboard: boolean): void {
     if (!this.isOpen) {
+      this.side?.close();
       this.panel.hidden = false;
       this.element.classList.add('is-open');
       this.handle.setAttribute('aria-expanded', 'true');

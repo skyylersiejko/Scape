@@ -1,25 +1,26 @@
 // @vitest-environment happy-dom
 // The staff screen's moderation tabs (admin/tabs/) on the fake database of chat-fakes.ts, with the
 // rules of mod-fakes.ts: Reports (open ones first; mute, delete, close), Mutes (the running ones;
-// change, lift), Log (read only), News and Switches (admins only), each closing when the role that it
-// needs is taken away, which the server does not announce. The real rules are in
-// test/net/mod.emulator.test.ts.
+// change, lift), Log (read only), News, Switches and Premium (admins only), each closing when the role
+// that it needs is taken away, which the server does not announce. The real rules are in
+// test/net/mod.emulator.test.ts and test/rules.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ACT_TEXT } from '../../src/admin/acts';
-import { fieldTime } from '../../src/admin/dateField';
+import { fieldTime, timeOfField } from '../../src/admin/dateField';
 import { tabsFor, type AdminTab, type AdminTabContext } from '../../src/admin/registry';
 import * as tabItems from '../../src/admin/tab-items';
 import { LOG_TEXT, logTab } from '../../src/admin/tabs/LogTab';
 import { MUTES_TEXT, mutesTab } from '../../src/admin/tabs/MutesTab';
 import { NEWS_TAB_TEXT, newsTab } from '../../src/admin/tabs/NewsTab';
+import { DEFAULT_PREMIUM_MS, PREMIUM_TAB_TEXT, premiumTab } from '../../src/admin/tabs/PremiumTab';
 import { KIND_WORDS, REPORTS_TEXT, TAB_TEXT, reportsTab } from '../../src/admin/tabs/ReportsTab';
 import { SWITCHES_TEXT, switchesTab } from '../../src/admin/tabs/SwitchesTab';
 import { accountOf } from '../../src/net/account';
-import { utcDay } from '../../src/net/contract';
+import { usernameKey, usernamePath, utcDay } from '../../src/net/contract';
 import type { StaffRole } from '../../src/net/mod';
 import { timeText } from '../../src/net/rate';
-import { LOBBY_HEAD_SEED, MUTE_MS, SANCTION_FOREVER } from '../../src/net/social-contract';
-import { STAFF_TEXT } from '../../src/net/staff';
+import { LOBBY_HEAD_SEED, MUTE_MS, NOTE_MAX_LEN, SANCTION_FOREVER } from '../../src/net/social-contract';
+import { STAFF_TEXT, givePremium } from '../../src/net/staff';
 import type { MountedItem } from '../../src/screens/match/chrome';
 import { AdminScreen } from '../../src/screens/AdminScreen';
 import { FakeServer, chatConfig, poster, settle, type FakePage } from '../net/chat-fakes';
@@ -554,5 +555,99 @@ describe('Switches', () => {
     find('#btn-mod-switch-question-confirm').click();
     await settle(1_000);
     expect(server.value('config/flags/dm')).toBe(false);
+  });
+});
+
+describe('Premium', () => {
+  /** Admin1's Premium tab; Ann has an account. */
+  async function opened(): Promise<FakePage> {
+    const page = staffPage('admin1', 'admins');
+    poster(server, 'ann', 'Ann');
+    await mount(premiumTab, tabCtx(page, 'admin'));
+    return page;
+  }
+  async function give(name: string, why: string, forGood = false): Promise<void> {
+    type('#premium-name', name);
+    type('#premium-why', why);
+    const box = find<HTMLInputElement>('#premium-for-good');
+    box.checked = forGood;
+    box.dispatchEvent(new Event('change', { bubbles: true }));
+    submit('premium-give-part');
+    await settle(1_000);
+  }
+  const members = () => rowsOf('premium-members-list').map((row) => row.dataset.uid);
+
+  it('is for admins only', () => {
+    const all = Object.values(tabItems) as AdminTab[];
+    expect(all).toContain(premiumTab);
+    expect([tabsFor('mod', all), tabsFor('admin', all)].map((tabs) => tabs.some(({ id }) => id === 'premium'))).toEqual([false, true]);
+  });
+
+  it('gives it by username for 30 days, or until another end, or for good, with its log entry; the members are listed, an admin itself too', async () => {
+    await opened();
+    const end = find<HTMLInputElement>('#premium-until').value;
+    expect(end).toBe(fieldTime(NOON + DEFAULT_PREMIUM_MS));
+    await give(' ann ', 'tester'); // a username in any case, with spaces around it
+    expect(seen('#premium-result')).toBe(STAFF_TEXT.premiumGiven('Ann'));
+    const row = server.value('premium/ann') as { until: number; at: number; log: string };
+    expect(row).toEqual({ until: timeOfField(end), by: 'admin1', why: 'tester', at: expect.any(Number), log: expect.any(String) });
+    expect(server.value(`mod/log/${row.log}`)).toEqual({ by: 'admin1', act: 'prem', tgt: 'ann', until: row.until, why: 'tester', at: row.at });
+    expect([find<HTMLInputElement>('#premium-name').value, find<HTMLInputElement>('#premium-why').value]).toEqual(['', '']);
+    expect(members()).toEqual(['ann']);
+    // poster() of the fakes claims a name in lower case; the real key also folds look-alikes (a 1 is an l).
+    server.put({ [usernamePath(usernameKey('Admin1'))]: 'admin1' });
+    await give('Admin1', 'to see the lock go', true);
+    expect(server.value('premium/admin1')).toMatchObject({ until: SANCTION_FOREVER, by: 'admin1' });
+    expect(members()).toEqual(['admin1', 'ann']);
+    expect(rowsOf('premium-members-list')[0].textContent).toContain('Premium for good');
+  });
+
+  it('what is missing or wrong is said, and nothing is written', async () => {
+    await opened();
+    const cases: Array<[string, string, string]> = [
+      ['', 'tester', 'A username has 3 to 16 letters, digits or _.'],
+      ['Nobody', 'tester', 'Nobody is called Nobody.'],
+      ['Ann', '   ', STAFF_TEXT.premiumReason],
+      ['Ann', 'x'.repeat(NOTE_MAX_LEN + 1), STAFF_TEXT.premiumReasonLong],
+    ];
+    for (const [name, why, text] of cases) {
+      await give(name, why);
+      expect(seen('#premium-result'), name).toBe(text);
+    }
+    type('#premium-until', fieldTime(NOON - 60_000));
+    await give('Ann', 'tester');
+    expect(seen('#premium-result')).toBe(STAFF_TEXT.premiumPast);
+    expect([server.value('premium'), server.value('mod/log')]).toEqual([null, null]);
+  });
+
+  it('End premium asks for the reason in the row and ends it now, with its log entry; the member leaves the list', async () => {
+    await opened();
+    await give('Ann', 'tester');
+    const [row] = rowsOf('premium-members-list');
+    press(row, PREMIUM_TAB_TEXT.end);
+    const form = find<HTMLFormElement>('form', row);
+    expect([form.hidden, document.activeElement?.id]).toEqual([false, 'premium-end-why-ann']);
+    const send = () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    send();
+    await settle(1_000);
+    expect(seen('#friends-notice')).toBe(STAFF_TEXT.premiumReason);
+    type('#premium-end-why-ann', 'moved on');
+    send();
+    await settle(1_000);
+    expect(seen('#friends-notice')).toBe(STAFF_TEXT.premiumEnded('Ann'));
+    const ended = server.value('premium/ann') as { until: number; at: number; why: string; log: string };
+    expect([ended.until === ended.at, ended.why]).toEqual([true, 'moved on']);
+    expect(server.value(`mod/log/${ended.log}`)).toMatchObject({ act: 'prem', tgt: 'ann', until: ended.until, why: 'moved on' });
+    expect(members()).toEqual([]);
+    expect(seen('#premium-members')).toContain(PREMIUM_TAB_TEXT.empty);
+  });
+
+  it('a mod is refused by the database as well: the act says so', async () => {
+    const page = staffPage('mod1');
+    poster(server, 'ann', 'Ann');
+    const asked = givePremium(tabCtx(page, 'mod'), { uid: 'ann', name: 'Ann' }, NOON + 3_600_000, 'tester');
+    await settle(1_000);
+    expect(await asked).toEqual({ ok: false, text: STAFF_TEXT.premiumRefused });
+    expect(server.value('premium/ann')).toBeNull();
   });
 });

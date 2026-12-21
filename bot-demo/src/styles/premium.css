@@ -1,0 +1,11 @@
+/* Premium (ui/premium.ts): the lobby's Premium tab (screens/lobby/PremiumPanel.ts) and the lock in a match's chat
+   (ui/MatchChat.ts). The crown is gold: it is the members' mark. */
+
+.premium-page { display: flex; flex-direction: column; gap: 14px; max-width: 70ch; }
+.premium-title { display: flex; align-items: center; gap: 10px; font-size: 13px; line-height: 1.5; color: var(--gold); text-shadow: none; }
+.premium-info { display: flex; flex-direction: column; gap: 10px; font-size: 14px; line-height: 1.5; }
+.premium-info > p { display: flex; align-items: flex-start; gap: 8px; }
+.premium-info > p > .ico { flex: none; margin-top: 2px; }
+.premium-state { padding: 8px 10px; color: var(--text); background: var(--night-2); border: 2px solid #000; box-shadow: inset 0 0 0 2px var(--bevel); }
+.premium-info.is-member .premium-state { color: var(--gold); box-shadow: inset 0 0 0 2px var(--gold); }
+.premium-gives, .premium-how { color: var(--text-dim); }

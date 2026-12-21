@@ -3,7 +3,8 @@
 // the left of the play area opens a panel with the search; "?" opens it with the keyboard in the search, Esc or the
 // tab close it; what is typed stays through the board's drawings, with the keyboard; the chips show the rituals,
 // the rules or the cards, with their counts; a ritual that the player can form now says so, and stops saying it
-// once they can't; a phone's book button opens it, and a dialog over the board keeps "?" for itself.
+// once they can't; a phone's book button opens it, and a dialog over the board keeps "?" for itself. Its list is
+// made when it first opens. An online match puts its Chats tab under it (SideTab): one panel open at a time.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CardInstance, GameState } from '../../src/types';
 import type { GameAction } from '../../src/game/actions/types';
@@ -11,6 +12,8 @@ import { createInitialGameState } from '../../src/game/engine';
 import { applyAction } from '../../src/game/reducer';
 import { LocalBotController } from '../../src/match/LocalBotController';
 import { GameScreen } from '../../src/screens/GameScreen';
+import type { SideTab } from '../../src/ui/RulesTab';
+import { find } from '../../src/ui/rulesLookup';
 import { seen } from '../ui/seen';
 import { BOT, DESKTOP, FakeOnlineController, HUMAN, PHONE, SEED, T, genesis, mount, windowSize, withPlayer } from '../match/local/fakes';
 
@@ -86,6 +89,13 @@ describe('the Rules tab', () => {
     expect(seen($(el, '.rules-foot'))).toBe('The rule book of scapecg.com, word for word. Esc closes.');
     tab.click();
     expect([tab.getAttribute('aria-expanded'), panel(el).hidden]).toEqual(['false', true]);
+  });
+
+  it('makes its list when it first opens: until then the board holds none of the rule book', () => {
+    const { el } = open(annsTurn());
+    expect(el.querySelectorAll('#rules-list .rules-entry')).toHaveLength(0);
+    $(el, '#btn-rules-tab').click();
+    expect(el.querySelectorAll('#rules-list .rules-entry')).toHaveLength(find([]).length);
   });
 
   it('is in a game against Willow too', () => {
@@ -201,5 +211,72 @@ describe('the Rules tab', () => {
     screen = null;
     expect(press('?')).toBe(true);
     expect(panel(el).hidden).toBe(true);
+  });
+});
+
+describe('with a tab under it: an online match\'s Chats tab', () => {
+  /** A tab as ChatDock.matchTab() makes one, that tells what was done to it. */
+  function sideTab(): SideTab & { readonly done: string[] } {
+    const done: string[] = [];
+    let opened: (() => void) | null = null;
+    const make = (tag: string, id: string) => Object.assign(document.createElement(tag), { id });
+    const panel = Object.assign(make('aside', 'side-panel'), { className: 'side-panel', hidden: true });
+    return {
+      done,
+      handle: make('button', 'side-handle'),
+      panel,
+      barButton: Object.assign(make('button', 'btn-chats'), { className: 'btn-settings' }),
+      get isOpen() { return !panel.hidden; },
+      toggle(byKeyboard) {
+        done.push(`toggle ${byKeyboard}`);
+        panel.hidden = !panel.hidden;
+        if (!panel.hidden) opened?.();
+      },
+      close() {
+        done.push('close');
+        panel.hidden = true;
+      },
+      attached: (listener) => { opened = listener; },
+      dispose: () => void done.push('dispose'),
+    };
+  }
+  function openWith(side: SideTab) {
+    screen?.destroy();
+    const ctl = new FakeOnlineController(annsTurn(), ANN);
+    screen = new GameScreen(() => {}, { controller: ctl, opponentName: 'Bo', side });
+    return { el: mount(screen.getElement()), ann: (action: GameAction) => void ctl.arrive(ANN, action) };
+  }
+
+  it('its handle stands under the Rules handle and its panel in the same place; one of the two is open at a time', () => {
+    const side = sideTab();
+    const { el } = openWith(side);
+    expect([...$(el, '.rules-handles').children].map((handle) => handle.id)).toEqual(['btn-rules-tab', 'side-handle']);
+    expect(side.panel.parentElement).toBe($(el, '.rules-tab'));
+    $(el, '#btn-rules-tab').click();
+    expect([panel(el).hidden, side.done]).toEqual([false, ['close']]);
+    side.toggle(false);
+    expect([side.isOpen, panel(el).hidden]).toEqual([true, true]);
+    $(el, '#btn-rules-tab').click();
+    expect([side.isOpen, panel(el).hidden]).toEqual([false, false]);
+  });
+
+  it("on a phone its button stands before the book in the board's top bar, at every drawing, and opens it", () => {
+    windowSize(PHONE);
+    const side = sideTab();
+    const { el, ann } = openWith(side);
+    const bar = () => [...el.querySelectorAll('.game-info-bar button')].map((button) => button.id).filter((id) => id === 'btn-chats' || id === 'btn-rules');
+    expect(bar()).toEqual(['btn-chats', 'btn-rules']);
+    ann({ t: 'playCard', cardId: 'c9102' });
+    expect(bar()).toEqual(['btn-chats', 'btn-rules']);
+    $(el, '#btn-chats').click();
+    expect([side.done, side.isOpen]).toEqual([['toggle false'], true]);
+  });
+
+  it('goes with the game', () => {
+    const side = sideTab();
+    openWith(side);
+    screen!.destroy();
+    screen = null;
+    expect(side.done).toEqual(['dispose']);
   });
 });

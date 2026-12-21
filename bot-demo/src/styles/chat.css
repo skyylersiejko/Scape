@@ -101,6 +101,14 @@
 .matchchat-emote { color: var(--gold); }
 .matchchat-hint { flex: none; font-size: 12px; line-height: 1.5; color: var(--text-dim); overflow-wrap: anywhere; }
 .matchchat-hint[hidden] { display: none; }
+/* No premium: the lock where the box to type would be, its Premium button, and what premium is under them. */
+.matchchat-lock { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; background: var(--bg); border: 2px solid var(--gold); }
+.matchchat-lock[hidden], .matchchat-premium[hidden] { display: none; }
+.matchchat-lock-text { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; line-height: 1.5; color: var(--text); }
+.matchchat-lock-text > .ico { flex: none; margin-top: 1px; }
+.matchchat .matchchat-premium-button { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 10px; font-size: 12px; letter-spacing: 0; text-transform: none; color: var(--bg); background: var(--gold); border-color: #000; }
+.matchchat-premium .premium-info { gap: 6px; font-size: 12px; }
+.matchchat-premium .premium-state { padding: 4px 8px; }
 .matchchat-note { flex: none; font-size: 12px; line-height: 1.5; color: #e9a294; }
 .matchchat-note:empty { display: none; }
 .matchchat .matchchat-mute { flex: none; align-self: flex-start; min-height: 32px; padding: 4px 8px; font-size: 12px; letter-spacing: 0; text-transform: none; color: var(--text-dim); background: none; }
@@ -124,7 +132,7 @@
 /* Touch: the size of a fingertip. */
 @media (pointer: coarse) {
   .chatlog button, .chatlog .chatlog-more,
-  .matchchat .matchchat-toggle, .matchchat .matchchat-mute, .matchchat-emotes button { min-width: 44px; min-height: 44px; }
+  .matchchat .matchchat-toggle, .matchchat .matchchat-mute, .matchchat .matchchat-premium-button, .matchchat-emotes button { min-width: 44px; min-height: 44px; }
 }
 @media (pointer: coarse) and (max-width: 900px) {
   .matchchat-bubble { margin-top: 42px; }

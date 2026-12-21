@@ -2,8 +2,8 @@
 // newest entries first and older ones a page at a time. Every staff act is there, written in the
 // same update as the act: mutes and their lifting, deleted lobby messages, the switches, the
 // banner's news, and the admins' acts of other screens (rulings, reviews, dispute counts, ranked
-// bans of the Top 100 tab). Nobody can change or delete an entry. The frame, and what happens when
-// the role goes, is ReportsTab.ts's.
+// bans of the Top 100 tab, premium given and ended in the Premium tab). Nobody can change or delete
+// an entry. The frame, and what happens when the role goes, is ReportsTab.ts's.
 
 import { timeText } from '../../net/rate';
 import { isNumber } from '../../net/rows';
@@ -66,6 +66,15 @@ function what(ctx: AdminTabContext, { act, tgt, at, fields }: LogEntry, now: num
       return [el('p', null, 'Reviewed the dispute ', tgt, '.')];
     case 'dz':
       return [el('p', null, 'Set the open disputes of ', player(), ' to ', isNumber(n) ? n : '?', '.')];
+    case 'prem': {
+      const end = fields.until;
+      return [
+        isNumber(end) && end > at
+          ? el('p', null, 'Gave premium to ', player(), ` ${until(end, now)}.`)
+          : el('p', null, 'Ended the premium of ', player(), '.'),
+        reason,
+      ];
+    }
   }
 }
 

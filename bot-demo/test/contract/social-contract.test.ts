@@ -81,6 +81,8 @@ const SAMPLES: Record<string, () => Update> = {
   unmuteUpdate: () => S.unmuteUpdate({ by: me, uid: 'p2', log: LOG }, TS),
   rbanUpdate: () => S.rbanUpdate({ by: me, uid: 'p2', until: S.SANCTION_FOREVER, why: 'alts', log: LOG }, TS),
   unrbanUpdate: () => S.unrbanUpdate({ by: me, uid: 'p2', log: LOG }, TS),
+  premiumUpdate: () => S.premiumUpdate({ by: me, uid: 'p2', until: S.SANCTION_FOREVER, why: 'tester', log: LOG }, TS),
+  endPremiumUpdate: () => S.endPremiumUpdate({ by: me, uid: 'p2', why: 'test over', log: LOG }, TS),
   deleteUpdate: () => S.deleteUpdate({ by: me, msg: { s: 7, by: 'p2', t: 'rude' } }, TS),
 };
 
@@ -791,11 +793,39 @@ describe('staff acts', () => {
     expect(mute({ why: 'x'.repeat(201) })).toThrow(/at most 200/);
     expect(() => S.unmuteUpdate({ by: me, uid: 'p2', why: 'x'.repeat(201), log: LOG }, TS)).toThrow(/at most 200/);
     for (const end of [S.MUTE_MS.d7, 0, -1, NOW + 0.5, S.SANCTION_FOREVER + 1, Number.NaN]) {
-      expect(mute({ mu: end }), String(end)).toThrow(/ends at a time in ms/);
-      expect(rban({ until: end }), String(end)).toThrow(/ends at a time in ms/);
+      expect(mute({ mu: end }), String(end)).toThrow(/an end is a time in ms/);
+      expect(rban({ until: end }), String(end)).toThrow(/an end is a time in ms/);
     }
     expect(new Date(S.SANCTION_FOREVER).toISOString()).toBe('9999-12-31T23:59:59.000Z');
     expect(S.MUTE_MS).toEqual({ h1: 3_600_000, h24: 24 * 3_600_000, d7: 7 * 24 * 3_600_000 });
+  });
+
+  it('premium: the row names its giver and its log entry, ending it writes the server time, an admin may give it to itself', () => {
+    expect(S.premiumUpdate({ by: 'boss', uid: 'p2', until: S.SANCTION_FOREVER, why: 'tester', log: LOG }, TS)).toEqual({
+      'premium/p2': { until: S.SANCTION_FOREVER, by: 'boss', why: 'tester', at: TS, log: LOG },
+      [`mod/log/${LOG}`]: { by: 'boss', act: 'prem', tgt: 'p2', until: S.SANCTION_FOREVER, why: 'tester', at: TS },
+    });
+    expect(S.endPremiumUpdate({ by: 'boss', uid: 'p2', why: 'test over', log: LOG }, TS)).toEqual({
+      'premium/p2': { until: TS, by: 'boss', why: 'test over', at: TS, log: LOG },
+      [`mod/log/${LOG}`]: { by: 'boss', act: 'prem', tgt: 'p2', until: TS, why: 'test over', at: TS },
+    });
+    expect(Object.keys(S.premiumUpdate({ by: me, uid: me, until: NOW, why: 'to try it', log: LOG }, TS))).toEqual([`premium/${me}`, `mod/log/${LOG}`]);
+  });
+
+  it('premium is given and ended with a reason, until a time in ms', () => {
+    const give = (p: object) => () => S.premiumUpdate({ by: me, uid: 'p2', until: NOW, why: 'x', log: LOG, ...p }, TS);
+    const end = (p: object) => () => S.endPremiumUpdate({ by: me, uid: 'p2', why: 'x', log: LOG, ...p }, TS);
+    for (const why of ['', '   ', undefined]) {
+      expect(give({ why }), String(why)).toThrow(/with a reason/);
+      expect(end({ why }), String(why)).toThrow(/with a reason/);
+    }
+    expect(give({ why: 'x'.repeat(201) })).toThrow(/at most 200/);
+    for (const until of [S.MUTE_MS.d7, 0, NOW + 0.5, S.SANCTION_FOREVER + 1, Number.NaN]) expect(give({ until }), String(until)).toThrow(/an end is a time in ms/);
+    for (const uid of BAD_UIDS) {
+      expect(give({ uid }), uid).toThrow(/bad uid/);
+      expect(end({ by: uid }), uid).toThrow(/bad uid/);
+    }
+    for (const log of [...BAD_PUSH_IDS, 'g7']) expect(end({ log }), log).toThrow(/bad log id/);
   });
 
   it('deleteUpdate empties the slot and keeps author and text in the log', () => {
@@ -814,10 +844,10 @@ describe('staff acts', () => {
   });
 
   it('every log entry carries exactly the fields of its act', () => {
-    const entries = [SAMPLES.muteUpdate(), SAMPLES.unmuteUpdate(), SAMPLES.rbanUpdate(), SAMPLES.unrbanUpdate(), SAMPLES.deleteUpdate()].map(
+    const entries = [SAMPLES.muteUpdate(), SAMPLES.unmuteUpdate(), SAMPLES.rbanUpdate(), SAMPLES.unrbanUpdate(), SAMPLES.premiumUpdate(), SAMPLES.endPremiumUpdate(), SAMPLES.deleteUpdate()].map(
       (u) => Object.entries(u).find(([p]) => p.startsWith('mod/log/'))?.[1] as Record<string, unknown>,
     );
-    expect(entries.map((e) => e.act)).toEqual(['mute', 'unmute', 'rban', 'rban', 'del']);
+    expect(entries.map((e) => e.act)).toEqual(['mute', 'unmute', 'rban', 'rban', 'prem', 'prem', 'del']);
     for (const e of entries) {
       const want = ['by', 'act', 'tgt', 'at', ...S.MOD_ACT_FIELDS[e.act as S.ModAct]];
       expect(Object.keys(e).sort(), String(e.act)).toEqual(want.sort());
@@ -880,7 +910,7 @@ describe('vocabularies and /config keys', () => {
     expect([...S.REPORT_KINDS]).toEqual(['lobby', 'dm', 'mchat', 'name', 'player']);
     expect([...S.REPORT_WHYS]).toEqual(['spam', 'abuse', 'cheat', 'name', 'other']);
     expect([...S.REPORT_RESULTS]).toEqual(['acted', 'dismissed']);
-    expect([...S.MOD_ACTS]).toEqual(['mute', 'unmute', 'del', 'ruling', 'review', 'dz', 'rban', 'flag', 'news']);
+    expect([...S.MOD_ACTS]).toEqual(['mute', 'unmute', 'del', 'ruling', 'review', 'dz', 'rban', 'flag', 'news', 'prem']);
     expect(Object.keys(S.REPORT_FIELDS)).toEqual([...S.REPORT_KINDS]);
     expect(Object.keys(S.MOD_ACT_FIELDS)).toEqual([...S.MOD_ACTS]);
   });

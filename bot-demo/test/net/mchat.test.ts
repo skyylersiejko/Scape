@@ -2,13 +2,13 @@
 // this device. On the fake database of chat-fakes.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { utcDay, type MatchMeta } from '../../src/net/contract';
-import { accountOf } from '../../src/net/account';
+import { PREMIUM_LOCK, accountOf } from '../../src/net/account';
 import { MUTED_KEPT, MUTED_STORAGE_KEY, MatchRoom, chatMutes, type ChatMutes } from '../../src/net/mchat';
 import type { ActResult } from '../../src/net/rate';
 import { emoteText, type ThreadMessage } from '../../src/net/social-contract';
 import { memoryStore } from '../../src/net/store';
 import { MID } from '../screens/lobby-fakes';
-import { FakeServer, chatConfig, chatRules, guest, poster, settle, type FakePage } from './chat-fakes';
+import { FakeServer, chatConfig, chatRules, guest, poster, premium, settle, type FakePage } from './chat-fakes';
 
 const NOON = Date.UTC(2026, 11, 17, 12, 0);
 const GG = emoteText('gg');
@@ -24,9 +24,10 @@ function enter(page: FakePage, opponent: string, mutes: ChatMutes = chatMutes(me
   room.onArrival(({ t }) => news.push(t));
   return { room, news };
 }
-/** Ann, with an account, and Bob, a guest, in a match that has just begun. */
+/** Ann, with an account and premium, and Bob, a guest, in a match that has just begun. */
 async function annAndBob() {
   const pages = [poster(server, 'ann', 'Ann'), guest(server, 'bob')] as const;
+  premium(server, 'ann');
   const [ann, bob] = [enter(pages[0], 'bob'), enter(pages[1], 'ann')];
   await settle();
   return { ann, bob, pages };
@@ -248,10 +249,30 @@ describe('reading', () => {
   });
 });
 
+describe('premium', () => {
+  it('without it an account sends emotes and its words wait; given, they go; once it ends they wait again', async () => {
+    const page = poster(server, 'ann', 'Ann');
+    const { room } = enter(page, 'bob');
+    await settle();
+    const lock = { what: 'premium', text: PREMIUM_LOCK, route: null };
+    expect(room.view.missing).toEqual(lock);
+    expect(await done(room.send('hello'))).toEqual({ ok: false, why: 'gate', text: PREMIUM_LOCK });
+    expect(await done(room.send(GG))).toEqual({ ok: true });
+    premium(server, 'ann', server.now() + 20_000);
+    await settle();
+    expect(room.view.missing).toBeNull();
+    expect(await done(room.send('hello'))).toEqual({ ok: true });
+    expect(said(room)).toEqual([`1 ann ${GG}`, '2 ann hello']);
+    await settle(40_000); // it ends by itself: nobody writes then
+    expect(room.view.missing).toEqual(lock);
+  });
+});
+
 describe('muting the opponent on this device', () => {
   it('hides what they say and have said, until it is taken back', async () => {
     const store = memoryStore();
     const page = poster(server, 'ann', 'Ann');
+    premium(server, 'ann');
     const { room, news } = enter(page, 'bob', chatMutes(store));
     await settle();
     server.put(stored(1, 'bob'));

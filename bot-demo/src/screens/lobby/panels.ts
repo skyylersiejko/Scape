@@ -12,7 +12,7 @@ import type { OnlineSnapshot } from '../../net/presence';
 import { ItemGroup, inOrder, type MountedItem } from '../match/chrome';
 
 /** The tabs in the middle of the lobby. Play is always there, the others when a panel fills them. */
-export const LOBBY_TABS = ['play', 'cup', 'profile', 'achievements', 'skins'] as const;
+export const LOBBY_TABS = ['play', 'cup', 'profile', 'achievements', 'skins', 'premium'] as const;
 export type LobbyTab = (typeof LOBBY_TABS)[number];
 /** What stands beside them: the lobby chat, the past games, friends and who is online (layout.ts says where and when). */
 export const LOBBY_SIDES = ['chat', 'past', 'friends', 'players'] as const;

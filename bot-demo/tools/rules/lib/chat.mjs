@@ -10,7 +10,7 @@
 // by field. So author, name, time, badge and permission are checked on the row:
 // a check on the field alone never sees a write that leaves the field out and
 // keeps the old author (VERDICT-P1 A10).
-import { ACCOUNT, AUTH, BUMPED, CFG, CFGN, DAY, IS_ME, IS_NOW, IS_NUMBER, IS_STRING, MID, NAME, NEW, NOTMUTED, NR, OLD, OTHER_FALSE, POSTER, SLOT, STAFF, TEXT, UID, and, or, queryLast, re, tern } from './expr.mjs';
+import { ACCOUNT, AUTH, BUMPED, CFG, CFGN, DAY, IS_ME, IS_NOW, IS_NUMBER, IS_STRING, MID, NAME, NEW, NOTMUTED, NR, OLD, OTHER_FALSE, POSTER, PREMIUM, SLOT, STAFF, TEXT, UID, and, or, queryLast, re, tern } from './expr.mjs';
 
 const S = NEW('s');
 /** On the row: written by me, now. */
@@ -120,12 +120,12 @@ export function mchatRules(p) {
             `${S} === ${tern(`${HEAD_S}.exists()`, `${HEAD_S}.val() + 1`, '1')}`,
             BUMPED('mchat', 4, '$mid'),
           ),
-          // An emote from either player, or text from a verified one who isn't muted.
+          // An emote from either player, or text from a verified one who isn't muted and has premium.
           // The text decides who may type, so it is checked on the row.
           '.validate': and(
             "newData.hasChildren(['s', 'by', 't', 'at'])",
             MINE_NOW,
-            or(and(`${T}.isString()`, `${T}.val().matches(${re(p.re.emote)})`), and(POSTER, NOTMUTED, TEXT('mchatMaxLen', T))),
+            or(and(`${T}.isString()`, `${T}.val().matches(${re(p.re.emote)})`), and(POSTER, NOTMUTED, PREMIUM, TEXT('mchatMaxLen', T))),
           ),
           s: IS_NUMBER,
           by: IS_ME,

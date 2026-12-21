@@ -64,11 +64,11 @@ export const MODLOG_QUERY_MAX = 200;
 
 /** No message is longer than this, whatever /config/limits says. */
 export const TEXT_HARD_MAX = 500;
-/** Longest `why` of a mute or ranked ban, and longest `note` of a report. */
+/** Longest `why` of a mute, ranked ban or premium, and longest `note` of a report. */
 export const NOTE_MAX_LEN = 200;
 /** Longest `x` in a rate row: every uid, match id and report id fits. */
 export const RATE_TARGET_MAX_LEN = 128;
-/** The end time of a mute or ranked ban that never ends: 9999-12-31 23:59:59 UTC. */
+/** The end time of a mute, ranked ban or premium that never ends: 9999-12-31 23:59:59 UTC. */
 export const SANCTION_FOREVER = 253_402_300_799_000;
 /** The mute lengths staff can pick; the fourth choice is SANCTION_FOREVER. */
 export const MUTE_MS = Object.freeze({ h1: 3_600_000, h24: 86_400_000, d7: 604_800_000 });
@@ -168,10 +168,10 @@ export const REPORT_FIELDS = Object.freeze({
 /**
  * What a mod/log entry records: a mute, its end, a deleted lobby message, a
  * ranked ruling, a dispute review, an edited dispute count, a ranked ban (and
- * its early end), a flipped switch and a piece of news. contract.ts writes
- * ruling, review, dz, flag and news.
+ * its early end), a flipped switch, a piece of news, and premium given or ended.
+ * contract.ts writes ruling, review, dz, flag and news.
  */
-export const MOD_ACTS = ['mute', 'unmute', 'del', 'ruling', 'review', 'dz', 'rban', 'flag', 'news'] as const;
+export const MOD_ACTS = ['mute', 'unmute', 'del', 'ruling', 'review', 'dz', 'rban', 'flag', 'news', 'prem'] as const;
 export type ModAct = (typeof MOD_ACTS)[number];
 /** What each act's entry carries next to by, act, tgt and at. Exactly these: the rules refuse any other field. */
 export const MOD_ACT_FIELDS = Object.freeze({
@@ -184,6 +184,7 @@ export const MOD_ACT_FIELDS = Object.freeze({
   rban: ['until', 'why'],
   flag: ['v'],
   news: ['t', 'end'],
+  prem: ['until', 'why'],
 } as const satisfies Record<ModAct, readonly string[]>);
 
 /**
@@ -315,6 +316,18 @@ export interface RankedBanValue {
   at: number;
   log: string;
 }
+/** premium/{uid}: the player's premium membership. It is over once `until` is at or before now. */
+export interface PremiumValue {
+  /** End time in ms; SANCTION_FOREVER for good. Ended early, it is the moment it was ended. */
+  until: number;
+  /** The admin who gave it or ended it. */
+  by: Uid;
+  /** Why it was given or ended. */
+  why: string;
+  at: number;
+  /** The mod/log entry of the act that wrote this. */
+  log: string;
+}
 
 /** mod/reports/{id}/done: how staff closed the report. Written once. */
 export interface ReportDone {
@@ -361,6 +374,7 @@ export type ModLogEntry = LogBase &
     | { act: 'rban'; tgt: Uid; until: number; why: string }
     | { act: 'flag'; tgt: string; v: boolean | string }
     | { act: 'news'; tgt: NewsSlot; t: string; end: number }
+    | { act: 'prem'; tgt: Uid; until: number; why: string }
   );
 
 // ---------------------------------------------------------------------------
@@ -495,6 +509,7 @@ export const REPORTS_ROOT = 'mod/reports';
 export const MODLOG_ROOT = 'mod/log';
 export const ADMINS_ROOT = 'admins';
 export const MODS_ROOT = 'mods';
+export const PREMIUM_ROOT = 'premium';
 
 export function ratesPath(uid: Uid): string {
   return `${RATE_ROOT}/${uidSeg(uid)}`;
@@ -596,6 +611,9 @@ export function adminPath(uid: Uid): string {
 }
 export function modPath(uid: Uid): string {
   return `${MODS_ROOT}/${uidSeg(uid)}`;
+}
+export function premiumPath(uid: Uid): string {
+  return `${PREMIUM_ROOT}/${uidSeg(uid)}`;
 }
 
 /** A log id for any act but `del`: a push id that can't be taken for a deletion's g{s}. */
@@ -871,10 +889,10 @@ function reasonOf(why: string): string {
   if (typeof why !== 'string' || why.trim() === '') throw new Error('social: a sanction needs a reason');
   return noteOf(why, 'the reason');
 }
-/** The end of a new sanction. A length passed instead of an end time is far too small. */
+/** The end of a new sanction or premium. A length passed instead of an end time is far too small. */
 function endOf(end: number): number {
   if (!Number.isSafeInteger(end) || end < 1_000_000_000_000 || end > SANCTION_FOREVER) {
-    throw new Error(`social: a sanction ends at a time in ms, at most SANCTION_FOREVER, got ${show(end)}`);
+    throw new Error(`social: an end is a time in ms, at most SANCTION_FOREVER, got ${show(end)}`);
   }
   return end;
 }
@@ -933,6 +951,41 @@ export function rbanUpdate(p: RbanInput, ts: ServerStamp): Record<string, unknow
 /** Ends a ranked ban now (admins): `until` is the server's now. The act is `rban` too. */
 export function unrbanUpdate(p: LiftInput, ts: ServerStamp): Record<string, unknown> {
   return sanctionUpdate(rankedBanPath(p.uid), 'rban', p, { until: ts }, noteOf(p.why ?? '', 'the reason'), ts);
+}
+
+/** Ends premium early (admins). Unlike a sanction, an admin may do it to itself, and the reason is required: it is in the log. */
+export interface EndPremiumInput {
+  /** The admin, auth.uid. */
+  by: Uid;
+  /** The player. */
+  uid: Uid;
+  why: string;
+  /** push(ref(db, MODLOG_ROOT)).key. */
+  log: string;
+}
+export interface PremiumInput extends EndPremiumInput {
+  /** End time in ms, at most SANCTION_FOREVER. */
+  until: number;
+}
+
+/** premium/{uid} and its log entry: `log` is the entry's id, and both hold the same end and reason. */
+function premiumRows(p: EndPremiumInput, until: number | ServerStamp, ts: ServerStamp): Record<string, unknown> {
+  if (typeof p.why !== 'string' || p.why.trim() === '') throw new Error('social: premium is given and ended with a reason');
+  const why = noteOf(p.why, 'the reason');
+  const log = actLogId(p.log);
+  return {
+    [premiumPath(p.uid)]: { until, by: uidSeg(p.by), why, at: ts, log },
+    [modLogPath(log)]: { by: p.by, act: 'prem', tgt: p.uid, until, why, at: ts },
+  };
+}
+
+/** Gives `uid` premium until `until` (admins), with its log entry. A running membership is replaced: that is how it is changed. */
+export function premiumUpdate(p: PremiumInput, ts: ServerStamp): Record<string, unknown> {
+  return premiumRows(p, endOf(p.until), ts);
+}
+/** Ends `uid`'s premium now (admins): `until` is the server's now. The act is `prem` too. */
+export function endPremiumUpdate(p: EndPremiumInput, ts: ServerStamp): Record<string, unknown> {
+  return premiumRows(p, ts, ts);
 }
 
 export interface DeleteInput {

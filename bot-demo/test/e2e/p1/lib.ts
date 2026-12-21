@@ -14,6 +14,7 @@ import { expect } from 'vitest';
 import type { GameState } from '../../../src/types';
 import type { Limits, MatchNode } from '../../../src/net/contract.ts';
 import { LIMITS } from '../../../src/net/contract.ts';
+import { SANCTION_FOREVER, premiumPath } from '../../../src/net/social-contract.ts';
 import { AUTH_HOST, deleteUsers } from '../../net/account-emulator.ts';
 import { resultsDir, saveFailureArtifacts } from '../lib/artifacts.ts';
 import { launchChrome, newE2EContext } from '../lib/browser.ts';
@@ -60,6 +61,11 @@ export class World {
   readonly uids = new Set<string>();
   browser!: Browser;
   constructor(readonly url: string) {}
+
+  /** Gives the player premium for good, as an admin does on the Premium tab: words to the opponent in a match need it. */
+  async premium(player: { readonly uid: string }): Promise<void> {
+    await this.ns.rest(premiumPath(player.uid), 'PUT', JSON.stringify({ until: SANCTION_FOREVER, by: player.uid, why: 'tester', at: Date.now(), log: '-Np1premium000000001' }));
+  }
 
   /** The app's base path, e.g. /bot-demo/. */
   get base(): string {

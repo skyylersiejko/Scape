@@ -3,7 +3,8 @@
    the stack's column and Pass Priority, at the right, stay in view. The sides' rows and Discard 3, draw 1 begin
    to the right of the tab. The small board (a phone, a small window) has no tab: the book button in its top bar
    opens the panel over the whole screen. The panel lies over the board and the cards' tips, under a dialog and
-   under what passes over the board for a moment (a ritual's message, the turn's). */
+   under what passes over the board for a moment (a ritual's message, the turn's). An online match's Chats tab
+   (ui/ChatDock.ts) has its handle under this one and its panel in the same place: chats.css. */
 
 .rules-tab { display: none; }
 .game-screen.wide { --tab-w: 32px; }
@@ -19,6 +20,8 @@
   pointer-events: none;
 }
 .game-screen.wide > .rules-tab > * { pointer-events: auto; }
+/* The handles, one under the other. */
+.rules-handles { display: flex; flex-direction: column; gap: 6px; }
 /* An online match on a touch screen has a rule of its own for the opponent's side (board.css): this one is stronger. */
 .game-screen.wide .game-area > :is(.opponent-area, .player-area),
 #online-match .game-screen.wide .game-area > .opponent-area { padding-left: calc(var(--tab-w) + 12px); }
@@ -37,7 +40,7 @@
 .rules-handle:hover { outline-offset: -2px; }
 .rules-handle:focus-visible { outline-offset: -4px; }
 .rules-handle-words { writing-mode: vertical-rl; transform: rotate(180deg); }
-.rules-tab.is-open > .rules-handle { color: #fff; background: var(--lav-d); box-shadow: inset 0 0 0 2px var(--neon-cyan), 3px 3px 0 #000; }
+.rules-handle[aria-expanded='true'] { color: #fff; background: var(--lav-d); box-shadow: inset 0 0 0 2px var(--neon-cyan), 3px 3px 0 #000; }
 
 /* The panel: a box as the stack's, with its title on a lavender bar. */
 .rules-panel {
@@ -88,10 +91,12 @@
 /* A finger has no Esc key: its close button is at the top. */
 @media (pointer: coarse) { .rules-esc { display: none; } }
 
-/* The small board: the panel over the whole screen, clear of a phone's rounded corners and its notch. */
-.game-screen:not(.wide) > .rules-tab.is-open { display: block; position: fixed; inset: 0; z-index: 600; }
-.game-screen:not(.wide) .rules-handle { display: none; }
-.game-screen:not(.wide) .rules-panel {
+/* The small board: the panel over the whole screen, clear of a phone's rounded corners and its notch. It covers an
+   online match's controls too (the chat, auto-pass: 600, screens/match/chrome.ts), and stays under a ritual's
+   message (700) and the turn's (800). */
+.game-screen:not(.wide) > .rules-tab:has(> .side-panel:not([hidden])) { display: block; position: fixed; inset: 0; z-index: 650; }
+.game-screen:not(.wide) .rules-handles { display: none; }
+.game-screen:not(.wide) .side-panel {
   width: 100%; border: 0; box-shadow: none;
   padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) max(10px, env(safe-area-inset-bottom, 0px)) env(safe-area-inset-left, 0px);
 }

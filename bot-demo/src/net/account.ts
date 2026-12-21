@@ -53,8 +53,10 @@ import {
   FEATURE_LIMITS,
   SANCTION_FOREVER,
   mutePath,
+  premiumPath,
   rankedBanPath,
   type MuteValue,
+  type PremiumValue,
   type RankedBanValue,
 } from './social-contract';
 import { browserStore, type KeyValueStore } from './store';
@@ -104,7 +106,7 @@ const isPoster = (account: Account): boolean => account.verified && account.inbo
 
 // ── What a player may do ──────────────────────────────────────────────────────
 
-/** `chat`: posts in the lobby. `matchText`: typed text in a match (emotes are for everybody). */
+/** `chat`: posts in the lobby. `matchText`: typed text in a match, for premium members (emotes are for everybody). */
 export type Feature = 'ranked' | 'chat' | 'dm' | 'matchText' | 'friends' | 'report';
 
 /** The first thing that is missing, in the player's words. */
@@ -112,7 +114,7 @@ export interface Missing {
   readonly what:
     | 'loading' | 'closed'
     | 'account' | 'username' | 'verify' | 'inbox'
-    | 'ban' | 'mute' | 'disputes' | 'pending' | 'limit';
+    | 'ban' | 'mute' | 'disputes' | 'pending' | 'limit' | 'premium';
   /**
    * Says what to do or how long to wait, short enough for a button: "Create an account to play
    * ranked". May quote the reason staff gave for a ban, so show it as text, never as markup.
@@ -130,17 +132,19 @@ export interface GateFacts {
   /** serverNow() */
   readonly now: number;
   /**
-   * mod/s/{me}, mod/rb/{me}, rk/dz/{me}, rk/pend/{me} and ratings/{me}. A mute and a ban count by
-   * their end alone, for the rules too: one that was written in the console can be without a reason.
+   * mod/s/{me}, mod/rb/{me}, rk/dz/{me}, rk/pend/{me}, ratings/{me} and premium/{me}. A mute, a ban and
+   * premium count by their end alone, for the rules too: one that was written in the console can be
+   * without a reason.
    */
   readonly mute?: Pick<MuteValue, 'mu'> & Partial<Pick<MuteValue, 'why'>> | null;
   readonly ban?: Pick<RankedBanValue, 'until'> & Partial<Pick<RankedBanValue, 'why'>> | null;
   readonly disputes?: Pick<DzRow, 'n'> | null;
   readonly pending?: MatchId | null;
   readonly rating?: Pick<RatingRow, 'dd' | 'dn'> | null;
+  readonly premium?: Pick<PremiumValue, 'until'> | null;
 }
 
-type Need = 'account' | 'username' | 'verify' | 'inbox' | 'ban' | 'mute' | 'disputes' | 'pending' | 'limit';
+type Need = 'account' | 'username' | 'verify' | 'inbox' | 'ban' | 'mute' | 'disputes' | 'pending' | 'limit' | 'premium';
 
 interface FeatureRules {
   /** "Create an account to …" */
@@ -176,7 +180,7 @@ const FEATURES: Readonly<Record<Feature, FeatureRules>> = {
     to: 'type messages',
     closed: 'Typed messages are unavailable right now',
     open: (c) => limitsOf(c, ...FEATURE_LIMITS.mchat) !== null,
-    needs: ['account', 'verify', 'inbox', 'mute'],
+    needs: ['account', 'verify', 'inbox', 'mute', 'premium'],
   },
   friends: {
     to: 'add friends',
@@ -195,10 +199,12 @@ const FEATURES: Readonly<Record<Feature, FeatureRules>> = {
 const ACCOUNT_PAGE: Route = { name: 'account' };
 /** What is missing can't be said yet: the servers have not answered. */
 export const LOADING: Missing = { what: 'loading', text: 'One moment…', route: null };
+/** What a player without premium reads where it would type to its opponent. */
+export const PREMIUM_LOCK = 'Premium members can write to their opponent';
 
 /**
- * Whether a mute or a ban with this end holds at `now`. As for the rules, only a number does: an end that staff
- * typed in the console in quotes is a text, which the rules take as no sanction at all.
+ * Whether a mute, a ban or premium with this end holds at `now`. As for the rules, only a number does: an end
+ * that staff typed in the console in quotes is a text, which the rules take as none at all.
  */
 const inForce = (end: unknown, now: number): boolean => typeof end === 'number' && end > now;
 
@@ -240,6 +246,10 @@ const CHECKS: Readonly<Record<Need, (facts: GateFacts, to: string) => Missing | 
     const reset = (utcDay(now) + 1) * DAY_MS;
     return { what: 'limit', text: `You've played today's ${perDay} ranked games. More from ${timeText(reset, now)}`, route: null };
   },
+  premium: ({ premium, now }) =>
+    premium === undefined ? LOADING
+      : premium !== null && inForce(premium.until, now) ? null
+        : { what: 'premium', text: PREMIUM_LOCK, route: null },
 };
 
 /**
@@ -259,16 +269,17 @@ export function firstMissing(feature: Feature, facts: GateFacts): Missing | null
   return null;
 }
 
-/** Looks again this often, for what ends with time: a mute, a ban, the day's limit. */
+/** Looks again this often, for what ends with time: a mute, a ban, the day's limit, premium. */
 const LOOK_AGAIN_MS = 15_000;
 
-type RowFact = 'mute' | 'ban' | 'disputes' | 'pending' | 'rating';
+type RowFact = 'mute' | 'ban' | 'disputes' | 'pending' | 'rating' | 'premium';
 const ROWS: Readonly<Partial<Record<Need, { readonly fact: RowFact; readonly path: (uid: string) => string }>>> = {
   mute: { fact: 'mute', path: mutePath },
   ban: { fact: 'ban', path: rankedBanPath },
   disputes: { fact: 'disputes', path: rkDzPath },
   pending: { fact: 'pending', path: rkPendPath },
   limit: { fact: 'rating', path: ratingPath },
+  premium: { fact: 'premium', path: premiumPath },
 };
 
 /**
