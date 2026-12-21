@@ -4,8 +4,8 @@
 import { describe, expect, it } from 'vitest';
 import { getOpponentState, makeInstance } from '../../src/game/engine';
 import {
-  damageChoicePopup, newAncientPopup, noContestPopup, resultPopup, ritualTargetPopup, ritualsPopup, settingsPopup, stackColumn, stackPopup,
-  stopPopup, turnPopup, yardPopup,
+  damageChoicePopup, newAncientPopup, noContestPopup, passButton, resultPopup, ritualTargetPopup, ritualsPopup, settingsPopup, stackColumn,
+  stackPopup, stopPopup, turnPopup, yardPopup,
 } from '../../src/screens/board/popups';
 import type { Seat } from '../../src/screens/board/words';
 import type { GameState } from '../../src/types';
@@ -49,22 +49,34 @@ describe('the windows over the board', () => {
     expect(stackPopup({ ...s, stack: [] }, willow)).toBe('');
   });
 
-  it("the wide board's stack: its cards over Pass Priority, which is there whenever the game waits for it, also with nothing on the stack", () => {
+  it("the wide board's stack: a pile of its cards, the top one in front, and a line for it; Pass Priority stands apart", () => {
     const s: GameState = { ...genesis(), priorityPlayer: HUMAN, stack: [
       { id: 's1', cardDefId: 'ignite', playerId: BOT, target: 'opponent' },
+      { id: 's2', cardDefId: 'cancel', playerId: HUMAN, target: 's1' },
     ] as GameState['stack'] };
+    const column = draw(stackColumn(s, willow));
+    // The top card first, each with its number, whose it is and what it is aimed at (shown on the pointer).
+    expect(words(column, '.stack-entry-info')).toEqual(["2 Cancel (YOU) → Willow's Ignite (1)", '1 Ignite (Willow) → You']);
+    expect([words(column, '.stack-top .stack-no'), words(column, '.stack-no')]).toEqual([['2'], ['2', '1']]);
+    expect(words(column, '.stack-top-line')).toEqual(["Top: Cancel, by you → Willow's Ignite (1)"]);
+    expect(column.querySelector('button')).toBeNull();
+    // Nothing on the stack: no column.
+    expect(stackColumn({ ...s, stack: [] }, willow)).toBe('');
+    // Pass Priority, at the right of the hand: the action bar's, or the stack's own while the bar has none and the
+    // player has priority over a card put onto it.
     const pass = '<button id="btn-pass-priority">Pass Priority</button>';
-    const column = draw(stackColumn(s, willow, pass));
-    expect(words(column, '.stack-entry-info')).toEqual(['1 Ignite (Willow) → You']);
-    // The line in the middle of the board says what to do: here only the button, at the foot.
-    expect(words(column, '.priority-banner-player')).toEqual([]);
-    expect([...column.querySelectorAll('.stack-col > *')].at(-1)!.innerHTML).toBe(pass);
-    // Nothing on the stack: the button alone. Neither: no column.
-    expect(words(draw(stackColumn({ ...s, stack: [] }, willow, pass)), '.stack-col')).toEqual(['Pass Priority']);
-    expect(stackColumn({ ...s, stack: [] }, willow, '')).toBe('');
-    // A card put onto the stack, before the game waits for the player: the stack's own Pass.
-    expect(draw(stackColumn(s, willow, '')).querySelector('.stack-foot #btn-pass-in-stack')).not.toBeNull();
-    expect(draw(stackColumn({ ...s, priorityPlayer: BOT }, willow, '')).querySelector('button')).toBeNull();
+    expect(passButton(s, willow, pass)).toBe(pass);
+    expect(passButton({ ...s, stack: [] }, willow, pass)).toBe(pass);
+    expect(draw(passButton(s, willow, '')).querySelector('#btn-pass-in-stack')).not.toBeNull();
+    expect([passButton({ ...s, priorityPlayer: BOT }, willow, ''), passButton({ ...s, stack: [] }, willow, '')]).toEqual(['', '']);
+  });
+
+  it("the wide board's stack: six cards each in a place of its own, a seventh under the sixth", () => {
+    const stack = Array.from({ length: 7 }, (_, i) => ({ id: `s${i + 1}`, cardDefId: 'ignite', playerId: BOT, target: 'opponent' }));
+    const column = draw(stackColumn({ ...genesis(), priorityPlayer: HUMAN, stack } as GameState, willow));
+    const depth = (el: Element) => (el as HTMLElement).style.getPropertyValue('--d');
+    expect([...column.querySelectorAll('.stack-entry')].map(depth)).toEqual(['0', '1', '2', '3', '4', '5', '5']);
+    expect((column.querySelector('.stack-pile') as HTMLElement).style.getPropertyValue('--deep')).toBe('5');
   });
 
   it("Flock Control offers the other player's beings, and nothing else of theirs", () => {

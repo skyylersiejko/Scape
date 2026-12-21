@@ -3,37 +3,40 @@
    the player opens. The sizes come from the window's height and width, so that the bar at the top, each side's
    two rows, the line between them with the attack zone in it, and the hand add up to the window. No card
    changes its size or its place from one phase to the next. A row with more cards than room overlaps them
-   like a fan, and the one under the pointer comes to the front. No text is smaller than 12 px.
+   like a fan, and the one under the pointer comes to the front. No text is smaller than 12 px. The board has
+   the whole window, however big: above 1200 px high the bar, the line between the sides, the hand and the
+   cards keep growing with it, and so do the words of the line and of the bar.
 
    Phones and small windows have the board of style.css; nothing here touches it. An online match's own
    items (screens/match/chrome.ts) get places beside the cards: "Around the board" below. */
 
 .game-screen.wide, .match-chrome {
-  --screen-h: min(100vh, 1200px);
-  --screen-h: min(100dvh, 1200px);
-  /* From the window's side to the board's content: the board is 1920 px wide at most. */
-  --edge: calc((100vw - min(100vw, 1920px)) / 2 + 12px);
-  --top: clamp(42px, 7vh, 56px);
-  --band: clamp(40px, 6.4vh, 52px);
+  --screen-h: 100vh;
+  --screen-h: 100dvh;
+  /* From the window's side to the board's content. */
+  --edge: 12px;
+  /* Each of these stops at the size it has in a window 1200 px high, then grows with the window (n vh). */
+  --top: max(clamp(42px, 7vh, 56px), 4.67vh);
+  --band: max(clamp(40px, 6.4vh, 52px), 4.33vh);
   --col-gap: clamp(8px, 1vw, 14px);
   --row-gap: clamp(4px, .8vh, 10px);
   /* The hand's cards, and the foot they stand in: the player's WP stands over its middle, half on their side. */
-  --hand-h: clamp(84px, 15vh, 180px);
+  --hand-h: clamp(84px, 15vh, 330px);
   --hand-w: calc(var(--hand-h) * 5 / 7);
-  --life: clamp(36px, 6vh, 56px);
+  --life: max(clamp(36px, 6vh, 56px), 4.67vh);
   --foot-h: calc(var(--hand-h) + var(--life) / 2 + 8px);
-  --foot-side: clamp(150px, 17vw, 300px);
+  --foot-side: clamp(150px, 17vw, 440px);
   /* The stack's column at the right, which no row reaches. An online match has its chat and auto-pass over it. */
-  --stack-w: clamp(176px, 15vw, 270px);
+  --stack-w: clamp(176px, 15vw, 400px);
   --chip-h: 30px;
   /* An attacker lies on its side: this is its height. */
-  --attacker-w: clamp(42px, 7vh, 80px);
+  --attacker-w: max(clamp(42px, 7vh, 80px), 5.56vh);
   /* What each side has while the attack zone is there. Its rows keep that place all game long: so far from the
      bar at the top, or from the hand. */
   --half: calc((var(--screen-h) - var(--top) - var(--attacker-w) - 22px - var(--foot-h)) / 2);
   /* The beings, and the landscapes two thirds as high (they are all one card): the two rows, what they stand in
      and the player's WP fill a side. */
-  --being-h: min(220px, 11.5vw, calc((var(--half) - var(--row-gap) - 20px - var(--life) / 2) / 1.66));
+  --being-h: min(11.5vw, calc((var(--half) - var(--row-gap) - 20px - var(--life) / 2) / 1.66));
   --being-w: calc(var(--being-h) * 5 / 7);
   --land-h: calc(var(--being-h) * .66);
   --land-w: calc(var(--land-h) * 5 / 7);
@@ -41,12 +44,17 @@
   --ancient-w: var(--being-w);
   /* The words at the start of a row. */
   --cap-w: 76px;
-  /* A side's deck and yard, at its left edge: one over the other, each as big as a landscape. */
-  --pile-w: var(--land-w);
-  --pile-h: var(--land-h);
-  --ritual-w: clamp(96px, 9vw, 170px);
-  /* The room for the other player's name: up to their WP, which stand in the middle with their hand. */
-  --name-w: calc(42.5vw - 49px);
+  /* The player's deck, a little larger than a card of the hand, and their yard, as large as one: both side by side
+     at the left of the hand, whatever room that leaves. The other player's two in the bar at the top. */
+  --deck-w: min(calc(var(--hand-w) * 1.08), calc((var(--foot-side) - var(--col-gap) - 6px) * .52));
+  --yard-w: calc(var(--deck-w) / 1.08);
+  /* At least 34 px high, so that each is 24 px wide at least, a button a mouse can press; a finger's is 44 px wide (below). */
+  --opp-pile-h: max(calc(var(--top) - 10px), 34px);
+  --opp-pile-w: calc(var(--opp-pile-h) * 5 / 7);
+  /* The player's ritual zone: three landscapes side by side, its gaps, its padding and its border. */
+  --ritual-w: calc(var(--land-w) * 3 + 28px);
+  /* The room for the other player's name: up to their deck and yard, which stand in the middle with their WP and hand. */
+  --name-w: calc(42.5vw - 58px - var(--opp-pile-w));
 }
 
 /* ── A row of cards ─────────────────────────────────────────────────────────────────────────── */
@@ -98,6 +106,9 @@
 .wide .hand-card { transform-origin: 50% 100%; transition: transform .1s ease-out; }
 .wide .hand-card:hover { transform: translateY(-6px) scale(var(--grow)); }
 .wide .hand-card:hover::before { transform-origin: calc(var(--w) / 2) var(--h); transform: scale(calc(1 / var(--grow))) translateY(6px); }
+/* While a card is under way (board/dragging.ts) the hand holds still, and the card's place is dimmed. */
+.wide.drag-on .hand-card:hover, .wide.drag-on .hand-card:hover::before { transform: none; }
+.wide .card.dragging { opacity: .22; }
 
 /* ── What a card does, while the pointer is on it ───────────────────────────────────────────── */
 
@@ -131,6 +142,20 @@
 .wide .wp-label-opp { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; line-height: 1.5; }
 .wide .opp-counts { flex: none; font-size: 13px; line-height: 17px; color: var(--text-dim); }
 .wide .opp-hand-row { flex-wrap: nowrap; gap: 12px; padding: 0; }
+/* The other player's deck and yard, small, by their WP and hand; what they hold, under them. */
+.wide .opp-piles { gap: 6px; }
+.wide .opp-piles .pile { width: var(--opp-pile-w); height: var(--opp-pile-h); }
+.wide .opp-piles .pile-count { padding: 0 2px; font-size: 12px; line-height: 14px; }
+.wide .opp-piles .pile-tip { top: calc(100% + 8px); right: auto; left: 0; transform: none; }
+/* That tip reaches over the other player's side, which lies over the bar, and over the stack's column: while it is
+   there, the bar lies over them. */
+.wide .game-info-bar:has(.pile:is(:hover, :focus-visible, .is-told)) { z-index: 5; }
+/* A finger's target is 44 px square (style.css): on a touch screen each of them is a button that size, its small card
+   in the middle and the card's number on the card. */
+@media (pointer: coarse) {
+  .wide .opp-piles .pile { display: grid; grid-template: var(--opp-pile-h) / calc(var(--opp-pile-h) * 5 / 7); place-content: center; width: var(--opp-pile-w); height: 44px; }
+  .wide .opp-piles .pile > * { grid-area: 1 / 1; }
+}
 .wide .opp-wp-circle { width: 42px; height: 42px; box-shadow: 2px 2px 0 #000; pointer-events: auto; }
 .wide .opp-wp-circle .wp-value { font-size: 15px; }
 .wide .wp-value { text-shadow: 2px 2px 0 #000; }
@@ -150,7 +175,7 @@
    the sides reach under it and keep their cards out of it. So does the line between them while cards are on the
    stack; then it has few buttons, and otherwise it needs the room. */
 .wide .game-area { perspective: none; overflow: visible; }
-.wide .game-area > :is(.opponent-area, .player-area), .wide .game-area:has(> .stack-col.has-cards) > .center-phase-banner { padding-right: calc(var(--stack-w) + 24px); }
+.wide .game-area > :is(.opponent-area, .player-area), .wide .game-area:has(> .stack-col) > .center-phase-banner { padding-right: calc(var(--stack-w) + 24px); }
 .wide .game-area-bg { background-size: 100% 250%; background-position: 50% 0; opacity: .38; }
 .wide .opponent-area, .wide .player-area { gap: 0; flex: 1 1 0; min-height: 0; border: 0; transform: none; }
 .wide .opponent-area { justify-content: flex-start; padding: 6px 12px 0; }
@@ -164,8 +189,8 @@
 .wide .player-area.priority-active::before { box-shadow: inset 0 0 40px rgba(109, 255, 138, .3); }
 .wide .player-area.priority-active::after { box-shadow: inset 0 0 60px rgba(109, 255, 138, .5); }
 
-.wide .side-grid { display: grid; grid-template-columns: var(--pile-w) var(--ancient-w) minmax(0, 1fr); gap: 0 var(--col-gap); align-items: start; }
-.wide .player-area .side-grid { grid-template-columns: var(--pile-w) var(--ancient-w) minmax(0, 1fr) var(--ritual-w); }
+.wide .side-grid { display: grid; grid-template-columns: var(--ancient-w) minmax(0, 1fr); gap: 0 var(--col-gap); align-items: start; }
+.wide .player-area .side-grid { grid-template-columns: var(--ancient-w) minmax(0, 1fr) var(--ritual-w); }
 .wide .rows { display: flex; flex-direction: column; gap: var(--row-gap); min-width: 0; }
 .wide .zone-row { display: grid; grid-template-columns: var(--cap-w) minmax(0, 1fr); align-items: center; min-width: 0; }
 .wide .zone-label { font: 12px/1.3 'Share Tech Mono', monospace; letter-spacing: 0; text-transform: none; color: #a99cc4; white-space: normal; overflow: hidden; }
@@ -186,23 +211,19 @@
 .wide .ancient-col .card.exhausted { margin: 0; transform: rotate(90deg) scale(.7) !important; }
 .wide .ancient-col .card.exhausted .card-name { font-size: 17px; }
 .wide .no-ancient { font-size: 13px !important; line-height: 1.5; }
-/* The yard right by the deck: the other player's at the top, the player's at the foot, near the hand. */
-.wide .piles { flex-direction: column; align-self: stretch; gap: var(--row-gap); }
-.wide .player-area .piles { justify-content: flex-end; }
-.wide .pile { width: var(--pile-w); height: var(--pile-h); }
-/* Its tip over the rows to its right: there is the room. */
-.wide .pile-tip { right: auto; left: calc(100% + 8px); }
 
-.wide .ritual-col { align-self: stretch; align-items: stretch; gap: 2px; min-width: 0; }
+/* The ritual zone, as big as its cards: one row of three landscapes, at the end of the landscapes' row. */
+.wide .ritual-col { align-self: end; align-items: stretch; gap: 2px; min-width: 0; }
 .wide .ritual-col > .zone-label { height: 16px; line-height: 16px; white-space: nowrap; }
-/* --cols and --rows: how its cards stand (board/cards.ts). */
-.wide .ritual-zone { flex: 1 1 0; display: flex; flex-flow: row wrap; place-content: center; align-items: center; gap: 4px; width: 100%; min-width: 0; min-height: 0; max-height: none; padding: 4px; overflow: visible; }
-.wide .ritual-card-slot { display: block; width: min(calc((100% - (var(--cols) - 1) * 4px) / var(--cols)), calc((var(--being-h) + var(--land-h) - 4px - (var(--rows) - 1) * 4px) / var(--rows) * 5 / 7)); }
-.wide .ritual-zone .card { width: 100%; height: auto; aspect-ratio: 5 / 7; margin: 0; }
+.wide .ritual-zone { flex: none; display: flex; flex-flow: row nowrap; justify-content: center; align-items: center; gap: 6px; width: 100%; min-width: 0; height: calc(var(--land-h) + 16px); min-height: 0; max-height: none; padding: 6px; overflow: visible; }
+/* More than three: each but the last gives up room, and the next lies over it. */
+.wide .ritual-card-slot { display: block; flex: 0 1 var(--land-w); min-width: 0; }
+.wide .ritual-card-slot:last-child { flex: none; width: var(--land-w); }
+.wide .ritual-zone .card { width: var(--land-w); height: auto; aspect-ratio: 5 / 7; margin: 0; }
 .wide .ritual-zone .card.exhausted { transform: none !important; }
 .wide .ritual-zone .card :is(.card-stats, .card-dots) { display: none; }
 .wide .ritual-pos { position: absolute; top: -3px; left: -3px; z-index: 3; min-width: 16px; padding: 1px 3px; font: 12px/1.2 'Share Tech Mono', monospace; color: var(--gold); background: var(--bg); border: 1px solid var(--border); pointer-events: none; }
-.wide .ritual-hint { padding: 0; font-size: 12px; }
+.wide .ritual-hint { padding: 0; font-size: 12px; line-height: 1.35; }
 
 /* ── The line between the rows: the phase, whose turn, what to do, the buttons ──────────────── */
 
@@ -216,6 +237,14 @@
 .wide .center-turn-label.turn-bot { background: var(--ink); box-shadow: none; text-shadow: none; }
 /* Two lines at most, beside the attack zone four. */
 .wide .center-phase-desc { position: static; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; flex: 0 1 auto; min-width: 0; padding: 0; overflow: hidden; font: 15px/1.3 'Share Tech Mono', monospace; color: #fff; text-shadow: 1px 1px 0 #000; transform: none; background: none; border: 0; animation: none; }
+/* The rituals the player's cards can form (wideBoard.ts): gold, each one's name a tag of its own, all of them. */
+.wide .center-phase-desc.forms-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; -webkit-line-clamp: none; line-clamp: none; overflow: visible; }
+.wide .forms-lead { display: inline-flex; align-items: center; gap: 6px; color: var(--neon-gold); text-shadow: 0 0 8px rgba(255, 224, 102, .6), 1px 1px 0 #000; }
+.wide .forms-lead b { font-weight: normal; }
+.wide .forms-lead img { width: 1.35em; height: 1.35em; }
+.wide .forms-tag { padding: 4px 9px; color: #1b1426; background: var(--gold); border: 2px solid #000; box-shadow: 2px 2px 0 #000, 0 0 14px rgba(255, 224, 102, .55); text-shadow: none; white-space: nowrap; }
+/* The words between them, for whoever reads the line out. */
+.wide .forms-sep { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: pre; }
 .wide .action-bar { flex: none; flex-wrap: nowrap; gap: 8px; margin-left: auto; padding: 0; background: none; }
 .wide .action-bar-left, .wide .action-bar-right { flex-wrap: nowrap; gap: 8px; }
 .wide .action-bar button { height: 36px; padding: 0 12px !important; font-size: 14px !important; font-weight: normal !important; letter-spacing: 0 !important; text-transform: none; white-space: nowrap; box-shadow: var(--key-dark) !important; }
@@ -236,11 +265,21 @@
 .wide .center-phase-banner > .ritual-toast.ritual-toast-fade { opacity: 0; transition: opacity .5s; }
 .wide .ritual-toast-sub { font-size: 12px; letter-spacing: 1px; }
 
-/* ── The foot: Discard 3, draw 1, the hand with the player's WP over it, the log ───────────── */
+/* ── The foot: the deck and the yard, the hand with the player's WP over it, the log ─────────── */
 
 .wide .hand-area { position: relative; display: grid; grid-template-columns: var(--foot-side) minmax(0, 1fr) var(--foot-side); gap: var(--col-gap); align-items: end; height: var(--foot-h); padding: 0 12px 6px; background: var(--bg2); box-shadow: none; transform: none; z-index: 2; }
-.wide .discard-col { display: flex; align-items: flex-end; min-width: 0; height: var(--hand-h); }
-.wide #btn-discard-three { flex: 0 1 auto; min-width: 0; padding: 4px 6px; font-size: 12px; line-height: 1.25; letter-spacing: 0; text-transform: none; box-shadow: 2px 2px 0 #000; }
+.wide .discard-col { position: relative; display: flex; flex-direction: column; align-items: flex-start; align-self: stretch; min-width: 0; padding-top: 8px; }
+/* In one line: in two, in the narrowest foot, it would reach the deck under it. */
+.wide #btn-discard-three { position: relative; z-index: 1; flex: none; max-width: none; padding: 4px 6px; white-space: nowrap; font-size: 12px; line-height: 1.25; letter-spacing: 0; text-transform: none; box-shadow: 2px 2px 0 #000; }
+/* The player's deck and yard at the left of the hand, in the corner, as cards lie at a table's edge: a third of
+   them below the window's foot. Their numbers at the top; what they hold, over them. */
+.wide .my-piles { position: absolute; left: 0; bottom: calc(var(--hand-h) * -.36 - 6px); align-items: flex-end; gap: calc(var(--col-gap) + 6px); }
+.wide .my-piles .deck-pile { width: var(--deck-w); height: calc(var(--deck-w) * 7 / 5); }
+.wide .my-piles .yard-pile { width: var(--yard-w); height: calc(var(--yard-w) * 7 / 5); margin-bottom: calc(var(--yard-w) * -.11); }
+.wide .my-piles :is(.pile-count, .pile-exile) { top: 5px; bottom: auto; font-size: 13px; }
+.wide .my-piles .pile-count { left: 5px; }
+.wide .my-piles .pile-exile { right: 5px; }
+.wide .my-piles .pile-tip { top: auto; bottom: calc(100% + 8px); right: auto; left: 0; transform: none; }
 .wide .hand-cards { --w: var(--hand-w); --h: var(--hand-h); justify-content: center; height: var(--hand-h); padding: 0; overflow: visible; }
 
 /* The player's WP in the middle, half over their side; who they are and their deck at its left. */
@@ -250,8 +289,13 @@
 .wide .my-life-words { position: absolute; top: -16px; right: calc(var(--life) / 2 + 10px); display: flex; flex-direction: column; align-items: flex-end; font: 12px/16px 'Share Tech Mono', monospace; color: var(--text-dim); white-space: nowrap; pointer-events: none; }
 .wide .my-life-words b { font-weight: normal; color: var(--gold); }
 
-/* The log: its last line, and a button that opens all of it over the player's side. */
-.wide .log-bar { position: relative; display: flex; align-items: center; gap: 8px; height: 30px; padding: 0; border: 0; background: none; }
+/* Pass Priority at the right of the hand, by the cards the player plays, over the log: wherever the player has priority. */
+/* It never makes the foot higher than the hand needs: what it holds stands at the foot of it. */
+.wide .foot-right { position: relative; display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; gap: 10px; align-self: stretch; min-width: 0; contain: size; }
+.wide .foot-right > button { width: min(100%, 340px); min-height: max(48px, 5vh); padding: 8px 12px; font-size: max(16px, 1.3vh); letter-spacing: 0; text-transform: none; box-shadow: 4px 4px 0 #000, 0 0 22px rgba(255, 224, 102, .45); }
+
+/* The log: its last line, and a button that opens all of it over the player's side, over Pass Priority too. */
+.wide .log-bar { position: static; display: flex; align-items: center; gap: 8px; align-self: stretch; height: 30px; padding: 0; border: 0; background: none; }
 .wide .game-log { flex: 1 1 0; min-width: 0; height: 22px; padding: 0 2px; overflow: hidden; border: 0; background: none; font-size: 12px; }
 .wide .game-log-entry { line-height: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wide .log-toggle { flex: none; height: 28px; padding: 0 10px; font-size: 12px; letter-spacing: 0; text-transform: none; box-shadow: 2px 2px 0 #000; }
@@ -260,26 +304,37 @@
 
 /* ── The stack: a column of its own at the right, so that it lies on no card ────────────────── */
 
-/* Its foot, with Pass Priority, stays where it is; its cards pile up from there, the newest on top. The frame is
-   there without cards too, unseen, so that Pass Priority doesn't move when the first card comes. */
-.wide .game-area > .stack-col { position: absolute; top: auto; right: 12px; bottom: 26%; z-index: 4; display: flex; flex-direction: column; gap: 6px; width: var(--stack-w); max-height: calc(74% - 2 * var(--chip-h) - 24px); padding: 8px; background: none; border: 2px solid transparent; box-shadow: none; transform: none; }
-.wide .stack-col.has-cards { background: var(--panel); border-color: #000; box-shadow: inset 0 0 0 2px var(--bevel), 4px 4px 0 #000; }
+/* Only while cards are on it. Its foot stays where it is: its cards pile up from there. */
+.wide .game-area > .stack-col { position: absolute; top: auto; right: 12px; bottom: 26%; z-index: 4; display: flex; flex-direction: column; gap: 10px; width: var(--stack-w); max-height: calc(74% - 2 * var(--chip-h) - 24px); padding: 8px; background: var(--panel); border: 2px solid #000; box-shadow: inset 0 0 0 2px var(--bevel), 4px 4px 0 #000; transform: none; }
 .wide .stack-title { flex: none; margin: -8px -8px 0; padding: 7px 10px; font-size: 12px; background: var(--lav-d); border-bottom: 2px solid #000; }
-.wide .stack-col .stack-list { flex: 0 1 auto; min-height: 0; max-height: none; overflow-y: auto; }
-.wide .stack-entry { flex: none; padding: 4px 6px; font-size: 13px; }
-/* Its number and name on one line, what it is aimed at on the next. */
-.wide .stack-entry-info { display: block; }
-.wide .stack-entry-info > span { line-height: 1.3; overflow-wrap: anywhere; }
-.wide .stack-entry-info > span:nth-child(3) { display: block; }
-.wide .stack-badge { margin-right: 6px; font-size: 13px; }
-/* The cards' pictures cut to their frames, as on the board; the top one large. */
-.wide .stack-card-preview { position: relative; width: 34px; height: 48px; border: 0; background: none; }
-.wide .stack-card-img { position: absolute; left: calc(-100% * 88 / 328); top: calc(-100% * 24 / 464); width: calc(100% * 512 / 328); height: calc(100% * 512 / 464); max-width: none; object-fit: fill; image-rendering: pixelated; }
-.wide .stack-top .stack-entry-row { flex-direction: column; align-items: center; }
-.wide .stack-top .stack-card-preview { --pic-h: min(calc(var(--being-h) * 1.1), calc((var(--stack-w) - 40px) * 7 / 5)); width: calc(var(--pic-h) * 5 / 7); height: var(--pic-h); }
-.wide .stack-top .stack-entry-info { align-self: stretch; }
-.wide .stack-foot { flex: none; }
-.wide .stack-foot > button { width: 100%; min-height: 40px; padding: 8px 10px; font-size: 14px; letter-spacing: 0; text-transform: none; }
+/* The pile (popups.ts): a card's depth under the top one (--d), the side it leans to (--x) and its slant (--r);
+   --deep, the deepest in view. Each one under the next shows its name: up to three under the top one each lie
+   17% of a card higher, more share that height, so a deep stack is never taller than one of four. The pile is
+   --f cards high; in a low window its cards are smaller, so that it fits in the column under its most height
+   (the third term of --pw: the column's title, its last line, its gaps and an online match's two chips are
+   165 px and the chips' height twice). */
+.wide .stack-pile {
+  --f: calc(1 + min(var(--deep) * .17, .51));
+  --pw: min(calc(var(--being-w) * 1.25), calc(var(--stack-w) - 60px), calc((var(--screen-h) * .57 - 165px - 2 * var(--chip-h)) / (1.4 * var(--f))));
+  --ph: calc(var(--pw) * 7 / 5); --step: calc(var(--ph) * min(.17, .51 / max(var(--deep), 1)));
+  position: relative; display: block; flex: none; height: calc(var(--ph) * var(--f) + 10px); max-height: none; margin-top: 6px; overflow: visible;
+}
+.wide .stack-pile > .stack-entry { position: absolute; left: 50%; bottom: 0; width: var(--pw); height: var(--ph); padding: 0; transform: translateX(calc(-50% + var(--x) * var(--pw) * .1)) translateY(calc(var(--d) * var(--step) * -1)) rotate(var(--r)); }
+.wide .stack-pile > .stack-entry:hover { z-index: 20 !important; }
+.wide .stack-pile .card { width: 100%; height: 100%; margin: 0; box-shadow: 4px 4px 0 #000; }
+.wide .stack-pile .tooltip { display: none; }
+.wide .stack-pile > :not(.stack-top, :hover) .card { filter: brightness(.8); }
+.wide .stack-pile > .stack-top .card { outline: 2px solid var(--neon-gold); box-shadow: 4px 4px 0 #000, 0 0 18px rgba(255, 224, 102, .4); }
+.wide .stack-no { position: absolute; top: -9px; left: -9px; z-index: 3; min-width: 22px; padding: 1px 5px; font: 14px/18px 'Share Tech Mono', monospace; text-align: center; color: var(--cream); background: var(--ink); border: 2px solid #000; }
+.wide .stack-top > .stack-no { color: #1b1426; background: var(--gold); }
+/* Whose it is and what it is aimed at (its number is on the card): unseen, but for a screen reader, until the pointer
+   is on the card; then beside the pile, upright. */
+.wide .stack-pile .stack-entry-info { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; font: 13px/1.4 'Share Tech Mono', monospace; }
+.wide .stack-pile > .stack-entry:hover > .stack-entry-info { top: 0; right: calc(100% + 16px); z-index: 30; width: max-content; max-width: 240px; height: auto; padding: 6px 10px; overflow: visible; clip-path: none; white-space: normal; color: var(--cream); background: var(--panel); border: 2px solid var(--neon-cyan); box-shadow: 4px 4px 0 #000; transform: rotate(calc(var(--r) * -1)); }
+.wide .stack-pile .stack-entry-info > span:not(.stack-badge) { display: block; }
+.wide .stack-pile .stack-badge { display: none; }
+.wide .stack-top-line { flex: none; font: 13px/1.4 'Share Tech Mono', monospace; color: var(--cream); text-align: center; overflow-wrap: anywhere; }
+.wide .stack-top-line b { font-weight: normal; color: var(--gold); }
 
 /* ── Around the board: an online match's own items, each where no card is ───────────────────── */
 
@@ -364,22 +419,37 @@
   .wide .zone-label { font-size: 12px; }
   .wide .center-phase-banner:has(#btn-last-breath, #btn-ritual-draw) .center-phase-desc { display: none; }
 }
-/* Here the other player's connection notice, in the place of their name, can take three lines, over their Ancient
-   at the top left: the bar at the top is as high as they are. */
-@media (max-width: 959px) {
+/* Here the other player's connection notice, in the place of their name (up to their piles), can take three lines,
+   over their Ancient at the top left: the bar at the top is as high as they are. */
+@media (max-width: 1049px) {
   .game-screen.wide, .match-chrome { --top: 56px; }
 }
 
-/* A low window: the stack's cards closer together. */
+/* A low window: the stack's column closer around its cards. */
 @media (max-height: 700px) {
   .wide .game-area > .stack-col { padding: 5px 8px; }
-  .wide .stack-entry { padding: 2px 6px; }
+}
+
+/* ── A window higher than 1200 px: the words of the bar and of the line grow with it ─────────── */
+
+/* Each one's size in a window 1200 px high is its least; n vh is that size there. */
+@media (min-height: 1201px) {
+  .wide .wp-label-opp, .wide .center-phase-text { font-size: 1.333vh; }
+  .wide :is(.center-phase-desc, .center-turn-label) { font-size: 1.25vh; }
+  .wide .priority-timer { font-size: 1.167vh; }
+  .wide :is(.phase-step, .opp-counts, #btn-stop-auto) { font-size: 1.083vh; }
+  .wide .action-bar button { height: 3vh; font-size: 1.167vh !important; }
+  .wide .zone-label { font-size: 1vh; }
+  .wide .zone-row > .zone-label b { font-size: 1.5vh; }
+  .wide .opp-wp-circle { width: 3.5vh; height: 3.5vh; }
+  .wide .opp-wp-circle .wp-value { font-size: 1.25vh; }
+  .wide .opp-hand-cards { --w: 2.42vh; --h: 3.42vh; width: min(15vw, calc(var(--w) + max(0, var(--up) - 1) * (var(--w) - 8px))); }
 }
 
 /* ── Touch screens: every control the size of a fingertip (style.css has its rules for phones) ─ */
 
 @media (pointer: coarse) {
-  .game-screen.wide, .match-chrome { --top: 56px; --band: 54px; --attacker-w: clamp(66px, 9.4vh, 100px); --chip-h: 44px; }
+  .game-screen.wide, .match-chrome { --top: 56px; --band: 54px; --attacker-w: clamp(66px, 9.4vh, 100px); --chip-h: 44px; --opp-pile-w: 44px; }
   .wide :is(.zone-label, .phase-step, .priority-timer, .center-phase-desc, .center-turn-label, .ritual-hint, .game-log, .stack-entry, .stack-badge, .drop-hint) { font-size: 13px !important; }
   .wide .zone-row > .zone-label b { font-size: 18px; }
   .wide :is(.ritual-pos, .stack-title) { font-size: 12px !important; }
@@ -388,7 +458,6 @@
   .wide .center-phase-banner:has(.attack-zone) .action-bar button { height: 44px; min-height: 44px; }
   .wide .log-bar { height: 46px; }
   .wide .log-toggle { height: 44px; min-width: 64px; }
-  .wide .stack-foot > button { min-height: 48px; }
   #online-match .wide .opponent-area { padding-left: 12px; }
   /* In two lines beside a button as tall as a fingertip. */
   #online-match:has(> .wide) .auto-pass-hint button { flex: none; height: 44px; }

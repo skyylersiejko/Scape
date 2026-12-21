@@ -106,7 +106,7 @@ describe('the windows over the board', () => {
     const aims = [{ target: 'opponent' as const, label: 'Willow' }];
     const windows = [
       turnPopup(true, willow), turnPopup(false, willow), turnPopup(false, online),
-      stackPopup(stacked, willow), stackColumn(stacked, willow, ''), ritualPopup(zone, willow),
+      stackPopup(stacked, willow), stackColumn(stacked, willow), ritualPopup(zone, willow),
       yardPopup(zone, willow, 'mine'), yardPopup(zone, online, 'opp'),
       resultPopup({ ...gs, winner: HUMAN }, willow), resultPopup({ ...gs, winner: BOT }, online), noContestPopup('The match was called off.'),
       newAncientPopup(me),

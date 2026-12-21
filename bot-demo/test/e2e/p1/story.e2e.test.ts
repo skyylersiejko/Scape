@@ -141,11 +141,12 @@ describe.skipIf(!ENABLED)(`the long story (${PROJECT})`, () => {
       }
 
       // The desktop board's own places for the match's items: the chat button right of the opponent's beings, clear of
-      // his yard (at the far left, under his Ancient), the stakes under his name in the bar at the top
+      // his yard (in the bar at the top, by his WP), the stakes under his name in the bar at the top
       // (board.e2e.test.ts looks at them in every size).
       const corner = await chatCorner(ann.page);
+      const apart = (a: Box, b: Box) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
       expect(corner.button.left, "the chat button stands right of the opponent's beings").toBeGreaterThanOrEqual(corner.beings.right);
-      expect(corner.button.left, 'and clear of his yard at the far left').toBeGreaterThanOrEqual(corner.yard.right);
+      expect(apart(corner.button, corner.yard), 'and clear of his yard').toBe(true);
       expect(corner.stakes.bottom, 'the stakes line is in the bar at the top').toBeLessThanOrEqual(corner.bar.bottom);
       expect(corner.stakes.right, "left of the opponent's WP").toBeLessThanOrEqual(corner.wp.left);
       // Bob's words show where his name is, and push nothing.

@@ -30,3 +30,7 @@
   .page { --side: 8px; }
   .page-card { padding: 14px 10px; }
 }
+/* A full screen: the page drawn larger, in the lobby's two steps (lobby.css). The card's height is the window's:
+   the page's limit is taken back by as much as the page is drawn larger. */
+@media (min-width: 1800px) and (min-height: 1100px) { .page { zoom: 1.2; max-height: calc(100dvh / 1.2); } }
+@media (min-width: 2200px) and (min-height: 1300px) { .page { zoom: 1.4; max-height: calc(100dvh / 1.4); } }

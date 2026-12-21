@@ -88,17 +88,18 @@ describe('the wide board, laid out as in Magic', () => {
     expect(ids(el, '.player-area .landscapes-row .card')).toEqual(['c9150', 'c9151']);
   });
 
-  it("each side's piles stand at its left end, then its Ancient; the player's ritual zone at their right end", () => {
+  it("each side starts with its Ancient; each player's deck and yard by their hand; the player's ritual zone at their right end", () => {
     const { el } = open(annsTurn());
-    expect(kinds(el, '.opponent-area .side-grid')).toEqual(['piles', 'ancient-col', 'rows']);
-    expect(kinds(el, '.player-area .side-grid')).toEqual(['piles', 'ancient-col', 'rows', 'ritual-col']);
-    // The other player's deck is the far one, at the top; the player's the near one, by the hand.
-    expect(pileIds(el, '.opponent-area')).toEqual(['opp-deck', 'btn-opp-yard']);
-    expect(pileIds(el, '.player-area')).toEqual(['btn-my-yard', 'my-deck']);
+    expect(kinds(el, '.opponent-area .side-grid')).toEqual(['ancient-col', 'rows']);
+    expect(kinds(el, '.player-area .side-grid')).toEqual(['ancient-col', 'rows', 'ritual-col']);
+    // The other player's deck and yard small in the bar at the top, before their WP and hand; the player's at the
+    // foot, at the left of the hand, the deck in the corner, Discard 3, draw 1 over them.
+    expect(pileIds(el, '.game-info-bar .opp-hand-row')).toEqual(['opp-deck', 'btn-opp-yard']);
+    expect(kinds(el, '.game-info-bar .opp-hand-row').slice(0, 2)).toEqual(['piles', 'opp-wp-circle']);
+    expect(pileIds(el, '.hand-area > .discard-col')).toEqual(['my-deck', 'btn-my-yard']);
+    expect([...el.querySelector('.hand-area > .discard-col')!.children].map((c) => c.id || c.classList[0])).toEqual(['piles', 'btn-discard-three']);
     for (const side of ['.opponent-area', '.player-area']) expect(kinds(el, `${side} .ancient-col`)).toEqual(['card']);
     expect(el.querySelector('.player-area .ritual-col > #ritual-zone')).not.toBeNull();
-    // The hand's row has no deck of its own any more: Discard 3, draw 1 stands there alone.
-    expect([...el.querySelector('.hand-area > .discard-col')!.children].map((c) => c.id)).toEqual(['btn-discard-three']);
     expect(el.querySelectorAll('.pile')).toHaveLength(4);
   });
 
@@ -187,19 +188,18 @@ describe('the wide board, laid out as in Magic', () => {
     expect(el.querySelector('.game-info-bar .opp-wp-circle .wp-value')!.textContent).toBe(String(s.p2State.willPower));
   });
 
-  it("Pass Priority stands at the foot of the stack's column, under the stack's cards, and never in the bar", () => {
+  it("Pass Priority stands at the right of the hand, over the log, and never in the bar; the stack's column only with cards", () => {
     let { el } = open(annsTurn());
-    const foot = () => [...el.querySelectorAll('.stack-col .stack-foot button')].map((b) => b.id);
-    expect(foot()).toEqual(['btn-pass-priority']);
-    expect(classes(el, '.stack-col')).not.toContain('has-cards');
+    const foot = () => [...el.querySelectorAll('.foot-right > button')].map((b) => b.id);
+    expect([...el.querySelector('.hand-area > .foot-right')!.children].map((c) => c.id || c.classList[0])).toEqual(['btn-pass-priority', 'log-bar']);
+    expect(el.querySelector('.stack-col')).toBeNull();
     expect(el.querySelector('.action-bar #btn-pass-priority')).toBeNull();
     const bos = open({ ...annsTurn(), currentTurn: BO, phase: 'play2', priorityPlayer: BO });
     el = bos.el;
-    expect(el.querySelector('.stack-col')).toBeNull();
+    expect([el.querySelector('.stack-col'), foot()]).toEqual([null, []]);
     bos.bo({ t: 'playCard', cardId: 'c9201', target: 'opponent' });
-    expect(classes(el, '.stack-col')).toContain('has-cards');
-    expect(kinds(el, '.stack-col').slice(-2)).toEqual(['stack-list', 'stack-foot']);
-    expect(el.querySelectorAll('.stack-col .stack-list .stack-entry')).toHaveLength(1);
+    expect(kinds(el, '.stack-col')).toEqual(['stack-title', 'stack-list', 'stack-top-line']);
+    expect(el.querySelectorAll('.stack-col .stack-pile .stack-entry')).toHaveLength(1);
     expect(foot()).toEqual(['btn-pass-priority']);
     expect(el.querySelector('.action-bar #btn-pass-priority')).toBeNull();
   });

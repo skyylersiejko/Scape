@@ -9,10 +9,11 @@ import { problems, type Asked } from './look.ts';
 
 /**
  * The board of a window with room for it (src/styles/board.css, GameScreen's wideFrame), in set positions
- * from the harness page (harness.ts: a local game, or an online one on a stand-in controller), in eight
- * window sizes from the largest to the smallest that has it, and on two tablets. In every one: all cards
- * of both sides in view, nothing over them, text of 12 px at least, buttons that can be pressed (look.ts).
- * Then each side's piles at its left edge and what they say at once, the Rules tab beside the stack and Pass
+ * from the harness page (harness.ts: a local game, or an online one on a stand-in controller), in nine
+ * window sizes, from a full screen of 2560 x 1440 to the smallest that has it, and on two tablets. In every
+ * one: all cards of both sides in view, nothing over them, text of 12 px at least, buttons that can be pressed
+ * (look.ts).
+ * Then each player's piles by their hand and what they say at once, the Rules tab beside the stack and Pass
  * Priority, and what moves: the card under the pointer, the rows from phase to phase, the window's size, the chat,
  * the keyboard, and where Pass Priority stands.
  * Each picture goes to test-results/board/.
@@ -20,8 +21,8 @@ import { problems, type Asked } from './look.ts';
  * No network but the dev server. From bot-demo/: nice -n 19 npm run test:e2e:board
  */
 
-const SIZES = [[1920, 1080], [1440, 900], [1280, 800], [1280, 720], [1366, 640], [1024, 768], [960, 600], [901, 600]] as const;
-const [, LAPTOP, , LOW, , SQUARE, , SMALLEST] = SIZES;
+const SIZES = [[2560, 1440], [1920, 1080], [1440, 900], [1280, 800], [1280, 720], [1366, 640], [1024, 768], [960, 600], [901, 600]] as const;
+const [, , LAPTOP, , LOW, , SQUARE, , SMALLEST] = SIZES;
 const TABLETS = [[1180, 820], [1024, 690]] as const;
 /** The harness's positions, and an online match's own items around some of them. */
 const SCENES = [
@@ -76,15 +77,32 @@ describe('the board of a wide window', () => {
     return page.evaluate(problems, asked);
   }
 
-  /** Where each side's piles stand: at its left edge, before its Ancient, the yard right by the deck; the player's deck under their yard, by the hand. */
+  /**
+   * Where the piles stand: the other player's deck and yard side by side in the bar at the top, before their WP; the
+   * player's at the foot, left of the hand, the deck in the window's corner and the yard by it, both hanging off the
+   * window's foot with their numbers in view.
+   */
   const pilesPlace = (page: Page): Promise<string[]> => page.evaluate(() => {
     const out: string[] = [];
     const box = (sel: string) => document.querySelector(sel)!.getBoundingClientRect();
-    for (const [side, upper, lower] of [['.opponent-area', '#opp-deck', '#btn-opp-yard'], ['.player-area', '#btn-my-yard', '#my-deck']]) {
-      const a = box(upper), b = box(lower), ancient = box(`${side} .ancient-col`);
-      if (b.top < a.bottom) out.push(`${lower} is not under ${upper}`);
-      if (b.top - a.bottom > 16) out.push(`${lower} stands ${Math.round(b.top - a.bottom)} px from ${upper}`);
-      for (const [id, r] of [[upper, a], [lower, b]] as const) if (r.right > ancient.left) out.push(`${id} reaches into the Ancient's column`);
+    for (const [deck, yard] of [['#opp-deck', '#btn-opp-yard'], ['#my-deck', '#btn-my-yard']]) {
+      const a = box(deck), b = box(yard);
+      if (b.left < a.right) out.push(`${yard} is not right of ${deck}`);
+      if (b.left - a.right > 24) out.push(`${yard} stands ${Math.round(b.left - a.right)} px from ${deck}`);
+    }
+    const bar = box('.game-info-bar'), wp = box('.opp-wp-circle');
+    for (const id of ['#opp-deck', '#btn-opp-yard']) {
+      const r = box(id);
+      if (r.top < bar.top - 1 || r.bottom > bar.bottom + 1) out.push(`${id} is not in the bar at the top`);
+      if (r.right > wp.left) out.push(`${id} is not left of the other player's WP`);
+    }
+    const hand = box('#hand-cards');
+    if (box('#my-deck').left > 40) out.push(`#my-deck stands ${Math.round(box('#my-deck').left)} px from the window's left edge`);
+    for (const id of ['#my-deck', '#btn-my-yard']) {
+      const r = box(id), count = box(`${id} .pile-count`);
+      if (r.right > hand.left) out.push(`${id} reaches into the hand`);
+      if (r.bottom <= innerHeight) out.push(`${id} does not hang off the window's foot`);
+      if (count.top < 0 || count.bottom > innerHeight) out.push(`${id}'s number is not in view`);
     }
     return out;
   });
@@ -124,7 +142,7 @@ describe('the board of a wide window', () => {
   }
 
   for (const size of [LAPTOP, SMALLEST]) {
-    it(`${size.join(' x ')}: the piles at each side's left edge; over one, or on it with the keyboard, what it holds at once`, () => inWindow(size, async (page) => {
+    it(`${size.join(' x ')}: the piles by each player's hand; over one, or on it with the keyboard, what it holds at once`, () => inWindow(size, async (page) => {
       await show(page, 'crowd');
       expect(await pilesPlace(page)).toEqual([]);
       const tip = (id: string) => page.locator(`#${id} > .pile-tip`);
@@ -318,7 +336,7 @@ describe('the board of a wide window', () => {
     await expect.poll(wide).toBe(0);
   }));
 
-  it("Pass Priority stands at the foot of the stack's column, in one place with the stack or without it, away from End Turn", async () => {
+  it("Pass Priority stands at the right of the hand, in one place with the stack or without it, away from End Turn", async () => {
     const box = async (page: Page, sel: string) => {
       const { x, y, width, height } = (await page.locator(sel).boundingBox())!;
       return { left: Math.round(x), top: Math.round(y), right: Math.round(x + width), bottom: Math.round(y + height) };
@@ -327,15 +345,17 @@ describe('the board of a wide window', () => {
       await inWindow(size, async (page) => {
         const at = size.join('x');
         await show(page, 'play');
-        const alone = await box(page, '.stack-col .stack-foot #btn-pass-priority');
+        const alone = await box(page, '.hand-area > .foot-right > #btn-pass-priority');
         const end = await box(page, '#btn-end-turn');
+        const hand = await box(page, '#hand-cards');
         expect(await page.locator('.action-bar #btn-pass-priority').count(), at).toBe(0);
         expect(alone.right, at).toBeGreaterThan(size[0] * 0.75);
+        expect(alone.left, `${at}: at the right of the hand`).toBeGreaterThanOrEqual(hand.right);
         expect(Math.max(alone.left - end.right, end.left - alone.right, alone.top - end.bottom, end.top - alone.bottom), at).toBeGreaterThanOrEqual(24);
         await show(page, 'answer');
-        const list = await box(page, '.stack-col .stack-list');
-        expect(await box(page, '.stack-col .stack-foot #btn-pass-priority'), at).toEqual(alone);
-        expect(list.bottom, at).toBeLessThanOrEqual(alone.top);
+        const pile = await box(page, '.stack-col');
+        expect(await box(page, '.hand-area > .foot-right > #btn-pass-priority'), at).toEqual(alone);
+        expect(pile.bottom, at).toBeLessThanOrEqual(alone.top);
       });
     }
   });

@@ -1,16 +1,17 @@
 // The board of a window with room for it (styles/board.css), laid out as in Magic: every card in view at once,
-// and each thing said once. At the top the other player, their WP and hand, the phases and the clock. Each
-// side has two rows, the landscapes on the outside and the beings towards the middle; at its left end its piles,
-// the deck and the yard, then the Ancient; and the player's ritual zone at the right end. Between the sides the
-// line that says what goes on and what the player can do now, with the buttons for it; at the right the stack,
-// with Pass Priority at its foot. At the foot the player's WP over the hand, between Discard 3, draw 1 and the log.
+// and each thing said once. At the top the other player, their deck and yard by their WP and hand, the phases
+// and the clock. Each side has its Ancient at its left end, then two rows, the landscapes on the outside and the
+// beings towards the middle; and the player's ritual zone at the right end. Between the sides the line that says
+// what goes on and what the player can do now, with the buttons for it; at the right the stack, while cards are on
+// it, as a pile. At the foot the player's WP over the hand; at its left the player's deck and yard, under Discard 3,
+// draw 1; at its right Pass Priority, by the cards the player plays, over the log.
 import { finalBlowStriker, owedChoice } from '../../game/pending';
 import { isBeing } from '../../game/rules';
 import { esc } from '../../ui/escape';
 import { icon } from '../../ui/icons';
 import type { CardInstance, PlayerGameState } from '../../types';
-import { stackColumn } from './popups';
-import { fan, lies, stacked, upright } from './cards';
+import { passButton, stackColumn } from './popups';
+import { fan, lies, upright } from './cards';
 import { discardThreeButton, ground, piles, stopButton, willowThinks, wpLook, type View } from './view';
 import { FINAL_BLOW_LINE, PHASES, hasPassed, logHtml, ownedCard, phaseOf } from './words';
 
@@ -23,7 +24,7 @@ export function wideBoard(v: View): string {
   /** A side's beings, those that are still on the stack at the end of the row. An attacker of the player's lies in the attack zone, and its place in the row stands. */
   const beings = (side: PlayerGameState, row: readonly CardInstance[]): string =>
     fan([...row.map(c => !myAttackers.includes(c) && lies(c, v.attacking(c))), ...side.limbo.filter(isBeing).map(() => false)]);
-  // The other player's deck is the far one, at the top; the player's the near one, by the hand.
+  // Each player's deck and yard by their hand: the other player's at the top, the player's at the foot.
   const theirPiles = piles(v, 'theirs');
   const myPiles = piles(v, 'mine');
   const row = (kind: 'landscapes' | 'beings', label: string, zone: string): string => `
@@ -40,6 +41,7 @@ export function wideBoard(v: View): string {
           <span class="opp-counts">${opp.hand.length} in hand, ${opp.deck.length} in the deck</span>
         </div>
         <div class="opp-hand-row">
+          <div class="piles opp-piles">${theirPiles.deck}${theirPiles.yard}</div>
           <div class="opp-wp-circle" title="${them}'s WP"><span class="wp-value ${wpLook(opp.willPower)}">${opp.willPower}</span></div>
           <div class="opp-hand-cards fan" style="${upright(opp.hand.length)}">${v.theirHand}</div>
         </div>
@@ -57,7 +59,6 @@ export function wideBoard(v: View): string {
         ${ground(gs.phase)}
         <div class="opponent-area ${myPriority ? '' : 'priority-active'}">
           <div class="side-grid">
-            <div class="piles">${theirPiles.deck}${theirPiles.yard}</div>
             <div class="ancient-col">${cards.oppAncient}</div>
             <div class="rows">
               ${row('landscapes', landsLabel(v.oppLandscapes.length, ''),
@@ -78,7 +79,6 @@ export function wideBoard(v: View): string {
 
         <div class="player-area ${myPriority ? 'priority-active' : ''}">
           <div class="side-grid">
-            <div class="piles">${myPiles.yard}${myPiles.deck}</div>
             <div class="ancient-col">${cards.myAncient}</div>
             <div class="rows">
               ${row('beings', beingsLabel(v.myBeings.length),
@@ -88,20 +88,26 @@ export function wideBoard(v: View): string {
             </div>
             <div class="ritual-col">
               <div class="zone-label">Ritual</div>
-              <div class="ritual-zone ${forming.length > 0 ? 'ritual-zone-forming' : ''} ${v.ritualLit ? 'ritual-lit' : ''}" id="ritual-zone" data-drop="ritual" style="${stacked(ps.ritualZone.length)}">${
+              <div class="ritual-zone ${forming.length > 0 ? 'ritual-zone-forming' : ''} ${v.ritualLit ? 'ritual-lit' : ''}" id="ritual-zone" data-drop="ritual">${
                 cards.ritual || `<div class="ritual-hint">Drag ${icon('landscape', { label: 'landscapes' })} ${icon('being', { label: 'beings' })} ${icon('spell', { label: 'spells' })} here to form a ritual</div>`}</div>
             </div>
           </div>
         </div>
-        ${table.over ? '' : stackColumn(gs, seat, v.pass)}
+        ${table.over ? '' : stackColumn(gs, seat)}
       </div>
 
       <div class="hand-area" id="hand-area">
-        <div class="discard-col">${discardThreeButton(table)}</div>
+        <div class="discard-col">
+          <div class="piles my-piles">${myPiles.deck}${myPiles.yard}</div>
+          ${discardThreeButton(table)}
+        </div>
         <div class="hand-cards fan" id="hand-cards" style="${upright(v.hand.length)}">${cards.hand}</div>
-        <div class="log-bar ${table.logOpen ? 'is-open' : ''}">
-          <div class="game-log" id="game-log">${logHtml(gs, seat, LOG_LINES)}</div>
-          <button id="btn-log" class="log-toggle" aria-expanded="${table.logOpen}" title="${table.logOpen ? 'Close the log' : 'Open the log'}">${icon(table.logOpen ? 'caret-down' : 'caret-up')} Log</button>
+        <div class="foot-right">
+          ${table.over ? '' : passButton(gs, seat, v.pass)}
+          <div class="log-bar ${table.logOpen ? 'is-open' : ''}">
+            <div class="game-log" id="game-log">${logHtml(gs, seat, LOG_LINES)}</div>
+            <button id="btn-log" class="log-toggle" aria-expanded="${table.logOpen}" title="${table.logOpen ? 'Close the log' : 'Open the log'}">${icon(table.logOpen ? 'caret-down' : 'caret-up')} Log</button>
+          </div>
         </div>
         <div class="my-life">
           <span class="my-life-words"><b>You</b><span class="my-life-deck">${ps.deck.length} in the deck</span></span>
@@ -136,14 +142,23 @@ function whatNow(v: View): string {
   }
   if (!myPriority) return line(`${them} has priority.`);
   if (table.needsLandscape()) return line('You have no landscape in play: you lose the game when your turn ends.');
-  if (forming.length > 0) {
-    const names = forming.join(', ');
-    const rituals = esc(table.can('ritualDraw') ? `Draw a card for both, or go on: ${names}.` : `These cards can form: ${names}.`);
-    return line(rituals, ` title="${rituals}"`); // there may be more of them than fit
-  }
+  if (forming.length > 0) return formsLine(forming, table.can('ritualDraw'));
   return line(gs.phase === 'replenish' ? 'Your cards stand up again.'
     : gs.phase === 'draw' ? 'Each player draws a card.'
     : gs.phase === 'end' ? 'Your turn ends.' : 'Play cards, summon beings.');
+}
+
+/**
+ * The rituals the player's cards can form, at the start of the line: the ritual mark and how many are ready (or the
+ * offer to draw a card for both), in gold, then each one's name as a tag of its own, all of them. The words between
+ * the tags are hidden: read out, the line is one sentence.
+ */
+function formsLine(forming: readonly string[], draw: boolean): string {
+  const n = forming.length;
+  const sep = (words: string): string => `<span class="forms-sep">${words}</span>`;
+  const lead = draw ? 'Draw a card for both, or go on' : `<b>${n}</b> ritual${n === 1 ? '' : 's'} ready`;
+  const tags = forming.map((name, i) => `<span class="forms-tag">${esc(name)}</span>${sep(i === n - 1 ? '.' : ', ')}`).join('');
+  return `<span class="center-phase-desc forms-line"><span class="forms-lead">${icon('ritual')}${lead}</span>${sep(': ')}${tags}</span>`;
 }
 
 function fightLine({ gs, myTurn, them }: View): string {

@@ -11,6 +11,7 @@ import {
 } from '../../../src/game/engine';
 import { LocalBotController } from '../../../src/match/LocalBotController';
 import { GameScreen } from '../../../src/screens/GameScreen';
+import { drag } from '../../ui/drag';
 import { seen } from '../../ui/seen';
 import { BOT, HOSTILE, HUMAN, T, genesis, mount, stripBookkeeping, withPlayer } from './fakes';
 
@@ -105,10 +106,7 @@ describe('the local screen', () => {
     [s, b] = take(s, HUMAN, 'landscape', 'battlefield');
     [s] = take(s, HUMAN, 'landscape', 'battlefield');
     const { ctl, el } = open(s);
-    const drop = (cardId: string) => {
-      q(el, `#my-landscapes .card[data-id="${cardId}"]`)!.dispatchEvent(new Event('dragstart', { bubbles: true }));
-      q(el, '#ritual-zone')!.dispatchEvent(new Event('drop', { bubbles: true, cancelable: true }));
-    };
+    const drop = (cardId: string) => drag(q(el, `#my-landscapes .card[data-id="${cardId}"]`)!, q(el, '#ritual-zone')!);
 
     let before = ctl.state;
     drop(a.id);

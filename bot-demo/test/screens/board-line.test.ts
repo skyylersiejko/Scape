@@ -96,21 +96,24 @@ describe("the wide board's line between the two sides", () => {
     expect(line(el)[2]).toBe('Bo passed. If you pass too, the stack resolves.');
   });
 
-  it('cards in the ritual zone: what they can form, the whole of it in the tooltip', () => {
+  it('cards in the ritual zone: the ritual mark, how many rituals are ready, and each one\'s name, all of them', () => {
     const state = withPlayer(at(ANN, 'play1'), ANN, (p) => ({
       ...p, ritualZone: [{ id: 'c9190', defId: 'landscape', exhausted: false, counters: 0 }],
     }));
     const { el } = open(state);
-    expect(line(el)[2]).toMatch(/^These cards can form: \S.*\.$/);
-    expect(el.querySelector('.center-phase-desc')!.getAttribute('title')).toBe(line(el)[2]);
+    const tags = [...el.querySelectorAll('.center-phase-desc .forms-tag')].map((t) => t.textContent);
+    expect(tags.length).toBeGreaterThan(0);
+    // Read out, one sentence: the words between the tags are there, hidden.
+    expect(line(el)[2]).toBe(`[ritual]${tags.length} ritual${tags.length === 1 ? '' : 's'} ready: ${tags.join(', ')}.`);
   });
 
   it('two landscapes in the ritual zone: the card for both, or what else they can form', () => {
     const { el } = open(having(at(ANN, 'play1'), { ritualZone: LANDS(2) }));
-    expect(line(el)[2]).toBe('Draw a card for both, or go on: Ignite Surge, Primal Ignite.');
+    expect(line(el)[2]).toBe('[ritual]Draw a card for both, or go on: Ignite Surge, Primal Ignite.');
+    expect([...el.querySelectorAll('.center-phase-desc .forms-tag')].map((t) => t.textContent)).toEqual(['Ignite Surge', 'Primal Ignite']);
   });
 
-  // Pass Priority is not among them: it stands at the foot of the stack's column at the right (popups.ts stackColumn).
+  // Pass Priority is not among them: it stands at the right of the hand (popups.ts passButton).
   it.each<[string, GameState, string[], boolean]>([
     ['Ann\'s play phase', at(ANN, 'play1'), ['[end-turn] End Turn', '[ritual] Rituals', '[play] Next Phase'], true],
     ['ten cards in her yard', having(at(ANN, 'play1'), { yard: LANDS(10) }), ['[end-turn] End Turn', '[ritual] Rituals', '[skull] Last Breath', '[play] Next Phase'], true],
@@ -126,7 +129,7 @@ describe("the wide board's line between the two sides", () => {
   ])('the buttons beside it are what the rules allow now: %s', (_when, state, expected, pass) => {
     const { el } = open(state);
     expect([...el.querySelectorAll('.action-bar button')].map((b) => seen(b).trim())).toEqual(expected);
-    expect([...el.querySelectorAll('.stack-col .stack-foot button')].map((b) => `${b.id} ${seen(b).trim()}`))
+    expect([...el.querySelectorAll('.foot-right > button')].map((b) => `${b.id} ${seen(b).trim()}`))
       .toEqual(pass ? ['btn-pass-priority [bolt] Pass Priority'] : []);
   });
 
