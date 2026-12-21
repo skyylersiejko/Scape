@@ -92,6 +92,8 @@ const KEEPS: readonly Row[] = [
   ['going on without an attack, up to the pass before damage', me => combatState(me, 'attackers'), () => advance],
   ['choosing blockers', me => combatState(other(me), 'blocks', me),
     me => ({ t: 'declareBlockers', pairs: [[cid(me, 'mer'), cid(other(me), 'mer')]] })],
+  ['taking a block back', me => patchPlayer(combatState(other(me), 'blocks', me), me, { blockers: { [cid(me, 'mer')]: cid(other(me), 'mer') } }),
+    me => ({ t: 'withdrawBlockers', cardIds: [cid(me, 'mer')] })],
   ['choosing the damage mode', me => ({ ...combatState(me, 'pre-damage'), pendingDamageChoice: true }),
     () => ({ t: 'chooseDamageMode', mode: 'additive' })],
   ['second main phase to the end step', me => turnState(me, me, { phase: 'play2' }), () => advance],

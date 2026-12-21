@@ -90,7 +90,7 @@ export function attachQuestion(root: ParentNode, yes: () => void, no: () => void
 /** The sheet's items, each the same move as the mouse's way to it. */
 export type SheetItemId =
   | 'use-ancient' | 'exile-cancel' | 'sacrifice-landscape' | 'ritual-add' | 'ritual-draw' | 'ritual-remove'
-  | 'attack' | 'no-attack' | 'discard-three' | 'details';
+  | 'attack' | 'no-attack' | 'no-block' | 'discard-three' | 'details';
 
 export interface SheetItem {
   readonly id: SheetItemId;
@@ -116,6 +116,7 @@ export function sheetItems(actions: readonly GameAction[]): SheetItem[] {
   if (has('ritualRemove')) items.push({ id: 'ritual-remove', icon: 'return', label: 'Return from ritual' });
   if (has('declareAttackers', true)) items.push({ id: 'attack', icon: 'attack', label: 'Attack' });
   if (has('declareAttackers', false)) items.push({ id: 'no-attack', icon: 'hand', label: "Don't attack" });
+  if (has('withdrawBlockers')) items.push({ id: 'no-block', icon: 'hand', label: "Don't block" });
   if (has('discardThree')) items.push({ id: 'discard-three', icon: 'discard', label: 'Discard 3, draw 1' });
   items.push({ id: 'details', icon: 'info', label: 'Card details' });
   return items;

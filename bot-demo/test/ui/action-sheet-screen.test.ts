@@ -634,6 +634,23 @@ describe('the card action sheet', () => {
     expect(getPlayerState(ctl.state, HUMAN).attackers).toEqual([]);
   });
 
+  it("Don't block takes back what a click on the being and then on its attacker gave", () => {
+    let s = humanMainPhase();
+    let mine: CardInstance;
+    let theirs: CardInstance;
+    [s, mine] = take(s, HUMAN, 'merfolk', 'battlefield');
+    [s, theirs] = take(s, BOT, 'merfolk', 'battlefield');
+    s = withPlayer({ ...s, currentTurn: BOT, priorityPlayer: HUMAN, phase: 'combat', combatStep: 'blocks' }, BOT, p => ({ ...p, attackers: [theirs.id] }));
+    const { ctl, el } = openLocal(s);
+    click(q(el, `#my-being-zone .card[data-id="${mine.id}"]`));
+    click(q(el, `#opp-being-zone .card[data-id="${theirs.id}"]`));
+    expect(getPlayerState(ctl.state, HUMAN).blockers).toEqual({ [mine.id]: theirs.id });
+    hold(el, q(el, `.card[data-id="${mine.id}"]`));
+    expect(items(el)).toContain("[hand] Don't block");
+    choose(el, 'no-block');
+    expect(getPlayerState(ctl.state, HUMAN).blockers).toEqual({});
+  });
+
   it('Card details: the card\'s text; the opponent\'s cards show only that', () => {
     const { s, land } = withLandscapes();
     const { el } = openLocal(s);

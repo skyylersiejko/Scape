@@ -675,6 +675,14 @@ export function declareBlocker(state: GameState, uid: string, blockerId: string,
   return setPlayerState(state, uid, { ...ps, blockers });
 }
 
+/** `blockerId` of `uid` blocks no more: it stands in its place again. */
+export function withdrawBlocker(state: GameState, uid: string, blockerId: string): GameState {
+  const ps = getPlayerState(state, uid);
+  if (!Object.hasOwn(ps.blockers, blockerId)) return state;
+  const blockers = Object.fromEntries(Object.entries(ps.blockers).filter(([id]) => id !== blockerId));
+  return setPlayerState(state, uid, { ...ps, blockers });
+}
+
 /** The turn player's attackers, in the order of the attack. One that has left play attacks no more. */
 function attackersInPlay(state: GameState): CardInstance[] {
   const ps = getPlayerState(state, state.currentTurn);

@@ -154,6 +154,7 @@ const SHAPES: { readonly [K in ActionType]: Shape } = {
   playCard: { req: { cardId }, opt: { target, pay: waspPay } },
   declareAttackers: { req: { cardIds: ids, on: bool }, opt: {} },
   declareBlockers: { req: { pairs: blockPairs }, opt: {} },
+  withdrawBlockers: { req: { cardIds: ids }, opt: {} },
   finishBlocks: EMPTY,
   chooseDamageMode: { req: { mode: damageMode }, opt: {} },
   useAncient: { req: {}, opt: { target } },

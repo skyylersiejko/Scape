@@ -6,7 +6,7 @@
 //
 // The first part needs no emulator. Every canonical action is printable ASCII, since
 // encodeAction() writes only letters, digits and _ - { } [ ] " : ,: so refusing every
-// other character refuses no action an honest client sends. The four list shapes fill
+// other character refuses no action an honest client sends. The five list shapes fill
 // the cap with valid ids, so the cap is the longest canonical action, and it stays
 // (CONTRACT §5, "Size"). The second part writes actions under the generated rules.
 // parse.ts reads the game's constants, which use Vite's import.meta.env: hence the reference above.
@@ -63,6 +63,7 @@ const EXTREMES: Record<ActionType, unknown[]> = {
     { t: 'declareAttackers', cardIds: idsLike(id, n), on: false },
   ])),
   declareBlockers: IDS.flatMap((id) => [1, 12, ACTION_MAX_IDS].map((n) => ({ t: 'declareBlockers', pairs: pairsOf(idsLike(id, n)) }))),
+  withdrawBlockers: IDS.flatMap((id) => [1, 20, ACTION_MAX_IDS].map((n) => ({ t: 'withdrawBlockers', cardIds: idsLike(id, n) }))),
   finishBlocks: [{ t: 'finishBlocks' }],
   chooseDamageMode: [{ t: 'chooseDamageMode', mode: 'additive' }, { t: 'chooseDamageMode', mode: 'multiplicative' }],
   useAncient: [{ t: 'useAncient' }, ...TARGETS.map((target) => ({ t: 'useAncient', target }))],
@@ -90,10 +91,11 @@ const EXTREMES: Record<ActionType, unknown[]> = {
   claimAbandon: [{ t: 'claimAbandon' }],
 };
 
-/** The four shapes whose length grows with an id list. */
+/** The five shapes whose length grows with an id list. */
 const LIST_SHAPES: Record<string, (ids: string[]) => unknown> = {
   declareAttackers: (cardIds) => ({ t: 'declareAttackers', cardIds, on: true }),
   declareBlockers: (ids) => ({ t: 'declareBlockers', pairs: pairsOf(ids) }),
+  withdrawBlockers: (cardIds) => ({ t: 'withdrawBlockers', cardIds }),
   cultivate: (sacrificeIds) => ({ t: 'cultivate', yardBeingId: 'c888888', sacrificeIds }),
   study: (sacrificeIds) => ({ t: 'study', yardSpellId: 'c888888', sacrificeIds, target: 'opponent' }),
 };

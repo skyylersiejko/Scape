@@ -118,6 +118,7 @@ const ACTION_WORDS: Readonly<Record<GameAction['t'], string>> = {
   playCard: 'plays',
   declareAttackers: 'attacks with',
   declareBlockers: 'blocks',
+  withdrawBlockers: 'takes back the block of',
   finishBlocks: 'is done blocking',
   chooseDamageMode: 'chooses the damage',
   useAncient: 'uses its Ancient',

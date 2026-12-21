@@ -20,6 +20,7 @@ export type GameAction =
   | { t: 'playCard'; cardId: CardId; target?: Target; pay?: WaspPay }
   | { t: 'declareAttackers'; cardIds: CardId[]; on: boolean }
   | { t: 'declareBlockers'; pairs: [CardId, CardId][] } // [blocker, attacker]
+  | { t: 'withdrawBlockers'; cardIds: CardId[] } // the blocks of these beings taken back
   | { t: 'finishBlocks' }
   | { t: 'chooseDamageMode'; mode: 'additive' | 'multiplicative' }
   | { t: 'useAncient'; target?: Target }
@@ -85,7 +86,7 @@ export type HandlerTable = { [K in ActionType]?: ActionHandler<K> };
 export const ACTION_FAMILIES = {
   turn: ['advancePhase', 'endTurn', 'claimTimeout', 'claimAbandon'],
   priority: ['passPriority'],
-  combat: ['declareAttackers', 'declareBlockers', 'finishBlocks', 'chooseDamageMode'],
+  combat: ['declareAttackers', 'declareBlockers', 'withdrawBlockers', 'finishBlocks', 'chooseDamageMode'],
   plays: ['playCard'],
   ancients: ['selectAncient', 'reselectAncient', 'useAncient', 'recycle', 'exileCancel'],
   rituals: ['ritualAdd', 'ritualRemove', 'ritualDraw', 'resolveRitualTarget', 'cancelRitualTarget'],

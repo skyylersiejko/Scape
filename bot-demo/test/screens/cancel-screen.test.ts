@@ -527,6 +527,46 @@ describe('the place of Pass Priority through a fight', () => {
   });
 });
 
+describe('taking a block back', () => {
+  const rightClick = async (el: HTMLElement, sel: string): Promise<void> => {
+    const target = q(el, sel);
+    expect(target, sel).not.toBeNull();
+    target!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    await settle();
+  };
+  const mine = '#my-being-zone .card[data-id="c9300"]';
+  const blocker = '.card[data-id="c9300"]';
+
+  it('a right click on the being that blocks takes its block back', async () => {
+    const { ctl, el } = open(blocking([], []));
+    await click(el, mine);
+    await click(el, '#opp-being-zone .card[data-id="c9400"]');
+    expect(getPlayerState(ctl.state, ANN).blockers).toEqual({ c9300: 'c9400' });
+    await rightClick(el, blocker);
+    expect(ctl.acts.at(-1)).toEqual({ t: 'withdrawBlockers', cardIds: ['c9300'] });
+    expect(getPlayerState(ctl.state, ANN).blockers).toEqual({});
+    expect(q(el, '#card-sheet')).toBeNull();
+  });
+
+  it('a right click, or Escape, puts down the being picked to block; a right click on another opens its box', async () => {
+    const { ctl, el } = open(blocking([], []));
+    const sent = ctl.acts.length;
+    await click(el, mine);
+    expect(q(el, `${mine}.selected`)).not.toBeNull();
+    await rightClick(el, mine);
+    expect(q(el, `${mine}.selected`)).toBeNull();
+    expect(q(el, '#card-sheet')).toBeNull();
+
+    await click(el, mine);
+    await escape();
+    expect(q(el, `${mine}.selected`)).toBeNull();
+    expect(ctl.acts).toHaveLength(sent);
+
+    await rightClick(el, mine);
+    expect(q(el, '#card-sheet')).not.toBeNull();
+  });
+});
+
 describe('blocking with cards on the stack', () => {
   it('no Done Blocking and no pass while the other player is to answer, then Pass Priority, then Done Blocking again', async () => {
     const { ctl, el, bo } = open(blocking(['ignite'], ['ignite']));

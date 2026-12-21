@@ -31,6 +31,7 @@ const EXAMPLES: Record<ActionType, Spec> = {
   useAncient: { me: { ancient: 'smoldering_volcano' }, opp: { field: ['pondus', 'landscape'] } },
   declareAttackers: { turn: 'me', at: 'attackers', me: { field: ['merfolk', 'wasp'] } },
   declareBlockers: { at: 'blocks', me: { field: ['merfolk', 'wasp'] }, opp: { field: ['pondus', 'insect'] }, attackers: ['pondus', 'insect'] },
+  withdrawBlockers: { at: 'blocks', me: { field: ['merfolk', 'wasp'] }, opp: { field: ['pondus', 'insect'] }, attackers: ['pondus', 'insect'], blocks: [['merfolk', 'pondus']] },
   chooseDamageMode: { turn: 'me', at: 'pre-damage', me: { field: ['pondus'] }, attackers: ['pondus'], over: { pendingDamageChoice: true } },
   sacrificeLandscape: { me: { field: ['landscape'] } },
   recycle: { recycle: 'me', opp: { hand: ['ignite', 'merfolk'] } },

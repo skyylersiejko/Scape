@@ -195,6 +195,7 @@ const GENERATORS: { readonly [T in ActionType]: (b: Board) => Array<ActionOf<T>>
   declareAttackers: attackers,
   declareBlockers: ({ me, opp }) => ids(me.battlefield.filter(isBeing))
     .flatMap(blocker => opp.attackers.map((attacker): ActionOf<'declareBlockers'> => ({ t: 'declareBlockers', pairs: [[blocker, attacker]] }))),
+  withdrawBlockers: ({ me }) => Object.keys(me.blockers).map(cardId => ({ t: 'withdrawBlockers', cardIds: [cardId] })),
   chooseDamageMode: () => [{ t: 'chooseDamageMode', mode: 'additive' }, { t: 'chooseDamageMode', mode: 'multiplicative' }],
   sacrificeLandscape: ({ me }) => ids(me.battlefield.filter(isLandscape)).map(cardId => ({ t: 'sacrificeLandscape', cardId })),
   ritualAdd: ({ me }) => ids([...me.battlefield, ...me.hand.filter(isSpell)]).map(cardId => ({ t: 'ritualAdd', cardId })),
@@ -284,6 +285,7 @@ const CARDS_OF: { readonly [T in ActionType]: (a: ActionOf<T>, me: PlayerGameSta
   exileCancel: a => [a.cardId],
   declareAttackers: a => (a.cardIds.length === 1 ? a.cardIds : []),
   declareBlockers: a => a.pairs.map(([blocker]) => blocker),
+  withdrawBlockers: a => a.cardIds,
   chooseDamageMode: noCard,
   sacrificeLandscape: a => [a.cardId],
   ritualAdd: a => [a.cardId],

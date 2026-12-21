@@ -29,6 +29,10 @@ const VALID: Record<ActionType, GameAction[]> = {
     { t: 'declareBlockers', pairs: [['c5', 'c1']] },
     { t: 'declareBlockers', pairs: [['c5', 'c1'], ['c6', 'c1']] },
   ],
+  withdrawBlockers: [
+    { t: 'withdrawBlockers', cardIds: ['c5'] },
+    { t: 'withdrawBlockers', cardIds: ['c5', 'c6'] },
+  ],
   finishBlocks: [{ t: 'finishBlocks' }],
   chooseDamageMode: [
     { t: 'chooseDamageMode', mode: 'additive' },
@@ -104,10 +108,10 @@ const WRONG: Record<string, unknown[]> = {
 };
 
 describe('parseAction: valid actions', () => {
-  it('covers all 30 action types', () => {
+  it('covers all 31 action types', () => {
     const covered = Object.keys(VALID).sort();
     expect(covered).toEqual(Object.values(ACTION_FAMILIES).flat().slice().sort());
-    expect(covered).toHaveLength(30);
+    expect(covered).toHaveLength(31);
   });
 
   it.each(ALL_VALID.map((a) => [a.t, a] as const))('accepts %s %#', (_t, a) => {
