@@ -24,6 +24,12 @@ export interface Table {
   readonly handOrder: readonly string[];
   /** The card the player has picked: a spell to aim, or a being to block with. */
   readonly selected: string | null;
+  /**
+   * On the wide board, the player's Cancel aimed at the stack (`selected`): its pile opens out for a click on the card
+   * that it takes. `exile`: what its other use costs, a new Ancient for it, when the rules allow that now: its WP, whether
+   * that is all the player has, and the whole price in words.
+   */
+  readonly cancelling: { readonly exile: { readonly cost: number; readonly all: boolean; readonly price: string } | null } | null;
   /** The pictures for the player's deck and for the other one's hand. */
   readonly cardBacks: { readonly mine: string; readonly theirs: string };
   /** The phase at which a local game stops. */

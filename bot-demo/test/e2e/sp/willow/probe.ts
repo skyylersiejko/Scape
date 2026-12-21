@@ -82,6 +82,8 @@ export interface OverlayViews {
   waspPayment: { optionA: boolean; optionB: boolean } | null;
   waspDiscard: Array<{ id: string; name: string }> | null;
   ritualTarget: Array<{ target: string; text: string }> | null;
+  /** The wide board's stack opened out for a Cancel aimed at it (.stack-col.is-choosing): its cards' stack ids, the top one first. */
+  stackPicks: string[] | null;
   /** Any other `.overlay` on screen: id (or class) and title. */
   other: Array<{ id: string; title: string }>;
 }
@@ -223,6 +225,7 @@ export function probePage(): Snapshot {
     const waspPay = overlayEl('#wasp-payment-overlay');
     const waspDiscard = overlayEl('#wasp-discard-overlay');
     const ritualTarget = overlayEl('#ritual-target-overlay');
+    const pile = q('.stack-col.is-choosing', gameRoot);
     const winTitle = win ? text(q('.dialog-title', win)) : '';
     const targets = (root: HTMLElement | null) => (root ? qa('.btn-target', root).map((b) => ({ target: b.dataset.target ?? '', text: text(b) })) : null);
 
@@ -251,6 +254,7 @@ export function probePage(): Snapshot {
         name: text(qa('span', b)[1]).replace(/\s*\(.*\)$/, ''),
       })) : null,
       ritualTarget: targets(ritualTarget),
+      stackPicks: pile && visible(pile) ? qa('.stack-pick', pile).map((b) => b.dataset.cancelAt ?? '') : null,
       other: qa('.overlay', gameRoot)
         .filter((el) => visible(el) && !known.has(el.id))
         .map((el) => ({ id: el.id || el.className, title: text(q('.dialog-title', el)) })),

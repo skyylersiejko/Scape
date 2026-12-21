@@ -93,7 +93,7 @@ export function wideBoard(v: View): string {
             </div>
           </div>
         </div>
-        ${table.over ? '' : stackColumn(gs, seat)}
+        ${table.over ? '' : stackColumn(gs, seat, table.cancelling)}
       </div>
 
       <div class="hand-area" id="hand-area">
@@ -129,6 +129,7 @@ function whatNow(v: View): string {
   const top = gs.stack.at(-1);
   if (top) {
     if (striker !== null && myPriority) return line(FINAL_BLOW_LINE, ' id="final-blow-stack-line"');
+    if (table.cancelling && myPriority) return line('Click the card on the stack that your Cancel takes. Escape: not now.');
     const card = esc(ownedCard(seat, top.playerId, top.cardDefId));
     if (!myPriority) return line(hasPassed(gs, seat.uid) ? `You passed. If ${them} passes too, the stack resolves.` : `${them} may answer ${card}.`);
     return line(hasPassed(gs, v.opp.uid) ? `${them} passed. If you pass too, the stack resolves.` : `Answer ${card}, or pass.`);

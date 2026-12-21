@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
-// Cancel and the stack as a player meets them. One card of the other player's on the stack: a
-// click on Cancel takes that one at once. Otherwise a list of the stack asks which. With nothing
-// there the Cancel stays in the hand, and a note says why. The stack names what a Cancel is aimed
+// Cancel and the stack as a player meets them. One card on the stack, the other player's: a click
+// on Cancel takes it at once. Otherwise the player chooses, their own cards too: on the wide board
+// the stack's pile opens out, each card a button; on a phone a list of the stack asks which. With
+// nothing there the Cancel stays in the hand, and a note says why. The stack names what a Cancel is aimed
 // at, and says what a pass does. While cards are on the stack nobody is done blocking. The second
 // click of a double click reaches only the button that the first one pressed. The game itself is
 // the reducer's: these are the clicks, and what the screen says.
@@ -83,6 +84,10 @@ const space = async () => {
   document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', bubbles: true }));
   await settle();
 };
+const escape = async () => {
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+  await settle();
+};
 const cast = (owner: Uid, n: number): GameAction => ({ t: 'playCard', cardId: inHand(owner, n), target: 'opponent' });
 const pass: GameAction = { t: 'passPriority' };
 /** The stack entry of that card. */
@@ -103,6 +108,11 @@ const list = (el: HTMLElement): string[] | null => {
 };
 /** What else a Cancel can do, over the way back. */
 const EXILE = '[ancient] Exile it for a new Ancient';
+/** The wide board's pile, opened out for a Cancel: its cards from the top down, as their buttons name them. */
+const picks = (el: HTMLElement): string[] => [...el.querySelectorAll('.stack-pick')].map(b => b.getAttribute('aria-label') ?? '');
+const pick = (entryId: string) => `.stack-pick[data-cancel-at="${entryId}"]`;
+/** The line in the middle of the wide board while its pile is open. */
+const CHOOSE = 'Click the card on the stack that your Cancel takes. Escape: not now.';
 
 beforeEach(() => {
   vi.useFakeTimers({ now: T });
@@ -127,16 +137,21 @@ describe('casting Cancel', () => {
     expect(stackLines(el)).toEqual(['2 Cancel (YOU) → Bo\'s Spike (1)', '1 Spike (Bo) → You']);
   });
 
-  it('also when my own answer lies on top of it: theirs is the one it takes', async () => {
+  it('two cards there, my own answer on theirs: the pile opens out, and a click on theirs casts it at that one', async () => {
     const { ctl, el, bo } = open(online(BO, ['ignite', 'cancel'], ['spike']));
     bo(cast(BO, 1));
     const spike = entry(ctl.state, inHand(BO, 1));
     await click(el, card(inHand(ANN, 1)));
     await click(el, '#target-overlay .btn-target[data-target="opponent"]');
     bo(pass);
+    const sent = ctl.acts.length;
     await click(el, card(inHand(ANN, 2)));
-    expect(list(el)).toBeNull();
-    expect(ctl.acts.at(-1)).toEqual({ t: 'playCard', cardId: inHand(ANN, 2), target: spike });
+    expect([ctl.acts.length, list(el)]).toEqual([sent, null]);
+    expect(picks(el)).toEqual(['Cancel 2 · your Ignite → Bo', 'Cancel 1 · Bo\'s Spike → You']);
+    expect(stackHint(el)).toBe(CHOOSE);
+    await click(el, pick(spike));
+    expect(ctl.acts.slice(sent)).toEqual([{ t: 'playCard', cardId: inHand(ANN, 2), target: spike }]);
+    expect(picks(el)).toEqual([]);
     expect(stackLines(el)).toEqual(['3 Cancel (YOU) → Bo\'s Spike (1)', '2 Ignite (YOU) → Bo', '1 Spike (Bo) → You']);
     bo(pass);
     await click(el, PASS_BUTTON);
@@ -144,38 +159,115 @@ describe('casting Cancel', () => {
     expect(getPlayerState(ctl.state, BO).willPower).toBe(25 - 3 - 2);
   });
 
-  it('two cards of theirs: a list of the stack, from the top down, and the pick is what it takes', async () => {
+  it('two cards of theirs: Escape, or a second click on the Cancel, takes it back, and it can be cast again', async () => {
     const { ctl, el, bo } = open(online(BO, ['cancel'], ['spike', 'ignite']));
     bo(cast(BO, 1));
     await click(el, PASS_BUTTON);
     bo(cast(BO, 2));
     const sent = ctl.acts.length;
+    const chosen = () => q(el, card(inHand(ANN, 1)))!.matches('.selected');
     await click(el, card(inHand(ANN, 1)));
-    expect(list(el)).toEqual(['[cancel] Cancel which card?', '2 · Bo\'s Ignite → You', '1 · Bo\'s Spike → You', EXILE, 'Back']);
-    expect(ctl.acts).toHaveLength(sent);
+    expect([picks(el), chosen()]).toEqual([['Cancel 2 · Bo\'s Ignite → You', 'Cancel 1 · Bo\'s Spike → You'], true]);
 
-    // Back: nothing is cast, and the card is still there to be cast.
-    await click(el, '#btn-cancel-target');
-    expect(list(el)).toBeNull();
-    expect(ctl.acts).toHaveLength(sent);
+    await escape();
+    expect([picks(el), chosen(), stackHint(el), ctl.acts.length]).toEqual([[], false, 'Answer Bo\'s Ignite, or pass.', sent]);
+    await click(el, card(inHand(ANN, 1)));
+    expect(picks(el)).toHaveLength(2);
+    await click(el, card(inHand(ANN, 1)));
+    expect([picks(el), chosen(), ctl.acts.length]).toEqual([[], false, sent]);
 
     await click(el, card(inHand(ANN, 1)));
     const spike = entry(ctl.state, inHand(BO, 1));
-    await click(el, `#target-overlay .btn-target[data-target="${spike}"]`);
+    await click(el, pick(spike));
     expect(ctl.acts.slice(sent)).toEqual([{ t: 'playCard', cardId: inHand(ANN, 1), target: spike }]);
-    expect(list(el)).toBeNull();
     expect(stackLines(el)[0]).toBe('3 Cancel (YOU) → Bo\'s Spike (1)');
   });
 
-  it('only my own cards there: the list, not one of mine at once', async () => {
+  it('only my own card there: nothing at once; the pile, and my own card can be chosen', async () => {
     const { ctl, el, bo } = open(online(ANN, ['ignite', 'cancel'], []));
     await click(el, card(inHand(ANN, 1)));
     await click(el, '#target-overlay .btn-target[data-target="c9400"]');
     bo(pass);
     const sent = ctl.acts.length;
     await click(el, card(inHand(ANN, 2)));
-    expect(ctl.acts).toHaveLength(sent);
-    expect(list(el)).toEqual(['[cancel] Cancel which card?', '1 · your Ignite → Bo\'s Merfolk', EXILE, 'Back']);
+    expect([ctl.acts.length, list(el)]).toEqual([sent, null]);
+    expect(picks(el)).toEqual(['Cancel 1 · your Ignite → Bo\'s Merfolk']);
+    const ignite = entry(ctl.state, inHand(ANN, 1));
+    await click(el, pick(ignite));
+    expect(ctl.acts.slice(sent)).toEqual([{ t: 'playCard', cardId: inHand(ANN, 2), target: ignite }]);
+  });
+
+  it('under the pile, its other use: a new Ancient, at its price', async () => {
+    const { ctl, el, bo } = open(online(BO, ['cancel'], ['spike', 'ignite']));
+    bo(cast(BO, 1));
+    await click(el, PASS_BUTTON);
+    bo(cast(BO, 2));
+    const sent = ctl.acts.length;
+    await click(el, card(inHand(ANN, 1)));
+    const exile = q(el, '.stack-col #btn-exile-for-ancient')!;
+    expect([seen(exile), exile.title]).toEqual([
+      '[ancient] Exile it for a new Ancient: 3 WP', 'It costs 3 WP and leaves the game. The new one takes the place of Nest of Swarm.',
+    ]);
+    await click(el, '#btn-exile-for-ancient');
+    expect(ctl.acts.slice(sent)).toEqual([{ t: 'exileCancel', cardId: inHand(ANN, 1) }]);
+    expect(picks(el)).toEqual([]);
+    expect(q(el, '.btn-ancient-choice')).not.toBeNull();
+  });
+
+  it('the stack changes while I choose: the pile is drawn again, and I go on choosing', async () => {
+    const { ctl, el, bo } = open(online(BO, ['ignite', 'cancel'], ['spike', 'ignite', 'ignite']));
+    bo(cast(BO, 1));
+    await click(el, card(inHand(ANN, 1)));
+    await click(el, '#target-overlay .btn-target[data-target="opponent"]');
+    bo(cast(BO, 2));
+    await click(el, card(inHand(ANN, 2)));
+    expect(picks(el)).toHaveLength(3);
+    // A catch-up: my pass (the time for it ran out), and Bo's answer to it.
+    let s = ctl.state;
+    for (const [by, action] of [[ANN, pass], [BO, cast(BO, 3)]] as const) {
+      const r = applyAction(s, by, action, { now: Date.now(), online: true });
+      if (!r.ok) throw new Error(r.reason);
+      s = r.state;
+    }
+    ctl.snapshot(s);
+    await settle();
+    expect(picks(el)).toEqual(['Cancel 4 · Bo\'s Ignite → You', 'Cancel 3 · Bo\'s Ignite → You', 'Cancel 2 · your Ignite → Bo', 'Cancel 1 · Bo\'s Spike → You']);
+    expect(stackHint(el)).toBe(CHOOSE);
+    const ignite = entry(s, inHand(BO, 3));
+    await click(el, pick(ignite));
+    expect(ctl.acts.at(-1)).toEqual({ t: 'playCard', cardId: inHand(ANN, 2), target: ignite });
+  });
+
+  it('on a phone: the list, whenever two or more cards are there or only mine; Back, or the pick is what it takes', async () => {
+    windowSize(PHONE);
+    const { ctl, el, bo } = open(online(BO, ['ignite', 'cancel'], ['spike']));
+    bo(cast(BO, 1));
+    await click(el, card(inHand(ANN, 1)));
+    await click(el, '#target-overlay .btn-target[data-target="opponent"]');
+    bo(pass);
+    const sent = ctl.acts.length;
+    await click(el, card(inHand(ANN, 2)));
+    expect(list(el)).toEqual(['[cancel] Cancel which card?', '2 · your Ignite → Bo', '1 · Bo\'s Spike → You', EXILE, 'Back']);
+    expect([picks(el), ctl.acts.length]).toEqual([[], sent]);
+
+    // Back: nothing is cast, and the card is still there to be cast.
+    await click(el, '#btn-cancel-target');
+    expect([list(el), ctl.acts.length]).toEqual([null, sent]);
+
+    await click(el, card(inHand(ANN, 2)));
+    const spike = entry(ctl.state, inHand(BO, 1));
+    await click(el, `#target-overlay .btn-target[data-target="${spike}"]`);
+    expect(ctl.acts.slice(sent)).toEqual([{ t: 'playCard', cardId: inHand(ANN, 2), target: spike }]);
+    expect(list(el)).toBeNull();
+
+    // Only my own card there: the list too, not that one at once.
+    screen?.destroy();
+    const mine = open(online(ANN, ['ignite', 'cancel'], []));
+    await click(mine.el, card(inHand(ANN, 1)));
+    await click(mine.el, '#target-overlay .btn-target[data-target="c9400"]');
+    mine.bo(pass);
+    await click(mine.el, card(inHand(ANN, 2)));
+    expect(list(mine.el)).toEqual(['[cancel] Cancel which card?', '1 · your Ignite → Bo\'s Merfolk', EXILE, 'Back']);
   });
 
   it('nothing on the stack: the window says so, and what the card can do instead', async () => {
@@ -225,7 +317,11 @@ describe('casting Cancel', () => {
     expect(ctl.acts).toEqual([{ t: 'playCard', cardId: inHand(ANN, 1), target: entry(ctl.state, inHand(BO, 1)) }]);
   });
 
-  it('a hostile name on the list and in the stack is text', async () => {
+  it.each([
+    { where: 'the pile', size: DESKTOP, first: (el: HTMLElement) => picks(el)[0], says: 'Cancel 2 · <img src=x>\'s Ignite → You' },
+    { where: 'the list', size: PHONE, first: (el: HTMLElement) => list(el)?.[1], says: '2 · <img src=x>\'s Ignite → You' },
+  ])('a hostile name in $where and in the stack is text', async ({ size, first, says }) => {
+    windowSize(size);
     const ctl = new FakeOnlineController(online(BO, ['cancel'], ['spike', 'ignite']), ANN);
     screen = new GameScreen(() => {}, { controller: ctl, opponentName: '<img src=x>' });
     const el = mount(screen.getElement());
@@ -233,7 +329,7 @@ describe('casting Cancel', () => {
     await click(el, PASS_BUTTON);
     ctl.arrive(BO, cast(BO, 2));
     await click(el, card(inHand(ANN, 1)));
-    expect(list(el)![1]).toBe('2 · <img src=x>\'s Ignite → You');
+    expect(first(el)).toBe(says);
     expect(el.querySelectorAll('img[src="x"]')).toHaveLength(0);
   });
 });

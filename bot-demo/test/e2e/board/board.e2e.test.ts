@@ -14,7 +14,7 @@ import { problems, type Asked } from './look.ts';
  * one: all cards of both sides in view, nothing over them, text of 12 px at least, buttons that can be pressed
  * (look.ts).
  * Then each player's piles by their hand and what they say at once, the Rules tab beside the stack and Pass
- * Priority, and what moves: the card under the pointer, the rows from phase to phase, the window's size, the chat,
+ * Priority, a Cancel's choice of a card on the stack, and what moves: the card under the pointer, the rows from phase to phase, the window's size, the chat,
  * the keyboard, and where Pass Priority stands.
  * Each picture goes to test-results/board/.
  *
@@ -26,7 +26,7 @@ const [, , LAPTOP, , LOW, , SQUARE, , SMALLEST] = SIZES;
 const TABLETS = [[1180, 820], [1024, 690]] as const;
 /** The harness's positions, and an online match's own items around some of them. */
 const SCENES = [
-  'play', 'crowd', 'tapped', 'attack', 'buttons', 'charge', 'horde', 'block', 'answer', 'cancel', 'waiting', 'bare', 'play&local', 'crowd&local',
+  'play', 'crowd', 'tapped', 'attack', 'buttons', 'charge', 'horde', 'block', 'answer', 'cancel', 'choosing', 'waiting', 'bare', 'play&local', 'crowd&local',
   'blocks', 'blocked', 'overrun', 'blocks&around=ranked&notices', 'overrun&around=casual&notices',
   'crowd&around=casual&notices', 'block&around=ranked&notices', 'attack&around=casual&notices', 'answer&around=ranked', 'charge&around=casual',
 ];
@@ -230,7 +230,6 @@ describe('the board of a wide window', () => {
         ['yard', 'crowd', (p) => p.click('#btn-my-yard')],
         ['last-breath', 'crowd', (p) => p.click('#btn-last-breath')],
         ['target', 'play', (p) => p.click('#hand-cards .card[data-def="ignite"]')],
-        ['cancel-which', 'cancel', (p) => p.click('#hand-cards .card[data-def="cancel"]')],
         ['cancel-for-an-ancient', 'crowd', (p) => p.click('#hand-cards .card[data-def="cancel"]')],
         ['discard-three', 'crowd', (p) => p.click('#btn-discard-three')],
         ['wasp', 'wasp', (p) => p.click('#hand-cards .card[data-def="wasp"]')],
@@ -254,6 +253,39 @@ describe('the board of a wide window', () => {
         expect(await page.locator('.overlay').count(), name).toBeGreaterThan(0);
         expect(await look(page, `dialog-${name}`, MOUSE), name).toEqual([]);
       }
+    }));
+  }
+
+  for (const size of [LAPTOP, SMALLEST]) {
+    it(`${size.join(' x ')}: a Cancel opens out the stack's pile, a click on a card there casts it, and Escape or a second click takes it back`, () => inWindow(size, async (page) => {
+      const board = () => page.evaluate(() => {
+        const b = (window as unknown as { __board: { moves(): string[]; state(): { stack: Array<{ target?: string }> } } }).__board;
+        return { moves: b.moves(), target: b.state().stack.at(-1)?.target };
+      });
+      const choosing = page.locator('.stack-col.is-choosing');
+      const cancel = '#hand-cards .card[data-def="cancel"]';
+      await show(page, 'cancel');
+      await page.click(cancel);
+      expect([await choosing.count(), await page.locator('.overlay').count()]).toEqual([1, 0]);
+      expect(await page.locator('.center-phase-desc').innerText()).toBe('Click the card on the stack that your Cancel takes. Escape: not now.');
+      // Each card's button is on top, in the middle of the part of it in view.
+      expect(await page.evaluate(() => [...document.querySelectorAll('.stack-pick')].flatMap((b) => {
+        const r = b.getBoundingClientRect();
+        const hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+        return hit === b ? [] : [`${b.getAttribute('aria-label')} is under ${hit?.className || 'nothing'}`];
+      }))).toEqual([]);
+      await page.keyboard.press('Escape');
+      expect(await choosing.count()).toBe(0);
+      await page.click(cancel);
+      await page.click(cancel);
+      expect([await choosing.count(), (await board()).moves]).toEqual([0, []]);
+      // The second card from the top: the player's own.
+      await page.click(cancel);
+      const mine = page.locator('.stack-pick').nth(1);
+      const at = await mine.getAttribute('data-cancel-at');
+      await mine.click();
+      expect(await board()).toEqual({ moves: ['playCard'], target: at });
+      expect(await choosing.count()).toBe(0);
     }));
   }
 

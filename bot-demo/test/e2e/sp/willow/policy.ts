@@ -278,6 +278,10 @@ export function decide(v: GameView, mem: TurnMemory, opts: PolicyOptions = DEFAU
     return [click(`#target-overlay .btn-target[data-target="${pick.target}"]`, `target ${pick.label}`,
       `target ${pick.target}`, (m) => { m.pendingTarget = null; })];
   }
+  // On the wide board a Cancel with two or more cards to take opens out the stack: the top one, the one it was cast for.
+  if (o.stackPicks && o.stackPicks.length > 0) {
+    return [click(`.stack-col.is-choosing .stack-pick[data-cancel-at="${o.stackPicks[0]}"]`, 'cancel the top card of the stack')];
+  }
   if (o.waspPayment) {
     if (o.waspPayment.optionB) return [click('#btn-wasp-extra', 'pay for Wasp with 3 landscapes')];
     if (o.waspPayment.optionA) return [click('#btn-wasp-discard', 'pay for Wasp with 2 landscapes and a discard')];

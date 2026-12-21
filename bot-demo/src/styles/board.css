@@ -363,10 +363,10 @@
   position: relative; display: block; flex: none; height: calc(var(--ph) * var(--f) + 10px); max-height: none; margin-top: 6px; overflow: visible;
 }
 .wide .stack-pile > .stack-entry { position: absolute; left: 50%; bottom: 0; width: var(--pw); height: var(--ph); padding: 0; transform: translateX(calc(-50% + var(--x) * var(--pw) * .1)) translateY(calc(var(--d) * var(--step) * -1)) rotate(var(--r)); }
-.wide .stack-pile > .stack-entry:hover { z-index: 20 !important; }
+.wide .stack-col:not(.is-choosing) .stack-pile > .stack-entry:hover { z-index: 20 !important; }
 .wide .stack-pile .card { width: 100%; height: 100%; margin: 0; box-shadow: 4px 4px 0 #000; }
 .wide .stack-pile .tooltip { display: none; }
-.wide .stack-pile > :not(.stack-top, :hover) .card { filter: brightness(.8); }
+.wide .stack-col:not(.is-choosing) .stack-pile > :not(.stack-top, :hover) .card { filter: brightness(.8); }
 .wide .stack-pile > .stack-top .card { outline: 2px solid var(--neon-gold); box-shadow: 4px 4px 0 #000, 0 0 18px rgba(255, 224, 102, .4); }
 .wide .stack-no { position: absolute; top: -9px; left: -9px; z-index: 3; min-width: 22px; padding: 1px 5px; font: 14px/18px 'Share Tech Mono', monospace; text-align: center; color: var(--cream); background: var(--ink); border: 2px solid #000; }
 .wide .stack-top > .stack-no { color: #1b1426; background: var(--gold); }
@@ -378,6 +378,30 @@
 .wide .stack-pile .stack-badge { display: none; }
 .wide .stack-top-line { flex: none; font: 13px/1.4 'Share Tech Mono', monospace; color: var(--cream); text-align: center; overflow-wrap: anywhere; }
 .wide .stack-top-line b { font-weight: normal; color: var(--gold); }
+/* A Cancel aimed at the stack (popups.ts): its pile opens out, every card straight, in a place of its own, its name in
+   view (in a low window too: these cards are larger than the board's) and in a green frame. The part of each card in
+   view is its button, at least --pick high (a fingertip with a finger), the top card whole; nothing comes to the front
+   under the pointer. The cards are as large as the column has room for under its title and over the button for a new
+   Ancient (--chrome: those two, the gaps and the edges). Where the column's usual place is too low for that, it
+   reaches further down, to --clear over the foot of the board: the corner under it stays free for an online match's
+   turn notice. The board is as high as the window less its bar and its foot. */
+.wide .game-area > .stack-col.is-choosing {
+  --pick: 26px; --clear: 56px; --chrome: 136px;
+  --room: calc(var(--screen-h) - var(--top) - var(--foot-h) - 2 * var(--chip-h) - 24px - var(--clear) - var(--chrome) - 10px);
+  --f: calc(1 + var(--deep) * .17);
+  --pw: max(36px, min(calc(var(--being-w) * 1.25), calc(var(--stack-w) - 60px), calc(var(--room) / (1.4 * var(--f))), calc((var(--room) - var(--deep) * var(--pick)) / 1.4)));
+  --ph: calc(var(--pw) * 7 / 5);
+  --step: max(calc(var(--ph) * .17), var(--pick));
+  --below: clamp(var(--clear), calc(100% - 2 * var(--chip-h) - 24px - var(--chrome) - var(--ph) - var(--deep) * var(--step) - 10px), 26%);
+  bottom: var(--below); max-height: calc(100% - 2 * var(--chip-h) - 24px - var(--below));
+}
+.wide .stack-col.is-choosing .stack-pile { --f: inherit; --pw: inherit; --ph: inherit; --step: inherit; height: calc(var(--ph) + var(--deep) * var(--step) + 10px); }
+.wide .stack-col.is-choosing .stack-pile .card { outline: 2px solid var(--green); box-shadow: 4px 4px 0 #000; }
+.wide .stack-col.is-choosing .card-name { display: block; }
+.wide .stack-pick { position: absolute; inset: 0 0 auto; z-index: 4; width: auto; height: var(--step); min-height: 0; padding: 0; background: none; border: 0; box-shadow: none; transform: none; }
+.wide .stack-top > .stack-pick { height: 100%; }
+.wide .stack-pick:is(:hover, :focus-visible) { background: rgba(109, 255, 138, .12); outline: 3px solid var(--neon-gold); outline-offset: 1px; }
+.wide .stack-col.is-choosing > #btn-exile-for-ancient { flex: none; padding: 6px 10px; font-size: 13px; line-height: 1.3; letter-spacing: 0; text-transform: none; white-space: normal; }
 
 /* ── Around the board: an online match's own items, each where no card is ───────────────────── */
 
@@ -500,6 +524,7 @@
 
 @media (pointer: coarse) {
   .game-screen.wide, .match-chrome { --top: 56px; --band: 54px; --attacker-w: clamp(66px, 9.4vh, 100px); --chip-h: 44px; --opp-pile-w: 44px; --log-h: 46px; }
+  .wide .game-area > .stack-col.is-choosing { --pick: 44px; }
   .wide :is(.zone-label, .phase-step, .priority-timer, .center-phase-desc, .center-turn-label, .ritual-hint, .game-log, .stack-entry, .stack-badge, .drop-hint) { font-size: 13px !important; }
   .wide .zone-row > .zone-label b { font-size: 18px; }
   .wide :is(.ritual-pos, .stack-title) { font-size: 12px !important; }

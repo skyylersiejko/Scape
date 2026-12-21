@@ -26,14 +26,14 @@ import { skinUrl } from '../ui/skin';
 import { standBlockers } from './board/blockers';
 import { BlockLines } from './board/blockLines';
 import { cardHtml } from './board/cards';
-import { BoardDialogs, type Aim } from './board/dialogs';
+import { BoardDialogs, exilePrice, type Aim } from './board/dialogs';
 import { attachDragging, type Zone } from './board/dragging';
 import { phoneBoard } from './board/phoneBoard';
 import {
   RITUALS, damageChoicePopup, finalBlowPopup, newAncientPopup, noContestPopup, pausePopup, resultPopup, ritualPopup, ritualTargetPopup,
   ritualsPopup, settingsPopup, stackPopup, stopPopup, stoppedPopup, turnPopup, yardPopup,
 } from './board/popups';
-import { boardData, boardView, moreAttackers } from './board/view';
+import { boardData, boardView, moreAttackers, type Table } from './board/view';
 import { wideBoard } from './board/wideBoard';
 import { inWords, ownedCard, targetOf, type Seat } from './board/words';
 import '../styles/board.css';
@@ -123,6 +123,8 @@ export class GameScreen {
   private unshownPopup: string | null = null;
   private gameState: GameState;
   private selectedCard: string | null = null;
+  /** On the wide board, the Cancel of the hand that the player aims at a card on the stack, also `selectedCard` (castCancel). */
+  private cancelling: string | null = null;
   /** The last click that counted: the button it pressed (null: none) and where (guardDoubleClick). */
   private lastClick: { button: string | null; x: number; y: number } = { button: null, x: 0, y: 0 };
   /** The buttons in the wide board's place of Pass Priority, each by what it does (settlePassSpot), and since when it stands there. */
@@ -202,8 +204,8 @@ export class GameScreen {
   private told: string | null = null;
   private toldTimerId: ReturnType<typeof setTimeout> | null = null;
 
-  // Spacebar listener
-  private spacebarHandler: ((e: KeyboardEvent) => void) | null = null;
+  /** The board's keys: Space passes priority (or dismisses the turn popup), Escape takes back a Cancel aimed at the stack. */
+  private keyHandler: ((e: KeyboardEvent) => void) | null = null;
 
   constructor(onNav: NavCallback, opts: GameScreenOptions) {
     this.onNav = onNav;
@@ -261,8 +263,11 @@ export class GameScreen {
     // Initialize hand order
     this.handOrder = getPlayerState(this.gameState, this.seat.uid).hand.map(c => c.id);
 
-    // Spacebar passes priority (or dismisses turn popup)
-    this.spacebarHandler = (e: KeyboardEvent) => {
+    this.keyHandler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && this.cancelling !== null && !this.hasOpenModal()) {
+        this.stopCancelling();
+        return;
+      }
       if (e.code !== 'Space' || e.repeat || keepsSpace(e.target)) return;
       e.preventDefault();
       if (this.turnPopupVisible) {
@@ -275,7 +280,7 @@ export class GameScreen {
       if (this.hasOpenModal()) return;
       this.handlePassPriority();
     };
-    document.addEventListener('keydown', this.spacebarHandler);
+    document.addEventListener('keydown', this.keyHandler);
 
     // Not for a match already over (opened after its end, e.g. a reload): nothing runs on.
     if (!this.matchOver(this.gameState)) this.tickId = setInterval(() => this.updateTimerDisplay(), TICK_MS);
@@ -951,8 +956,9 @@ export class GameScreen {
     const wide = this.wide?.matches ?? false;
     this.container.classList.toggle('wide', wide);
     Object.assign(this.container.dataset, boardData(gs, this.seat.uid));
+    const cancelling = this.aimedCancel(gs, wide && !over);
     const view = boardView(gs, {
-      seat: this.seat, wide, over, handOrder: this.handOrder, selected: this.selectedCard, cardBacks: this.cardBacks,
+      seat: this.seat, wide, over, handOrder: this.handOrder, selected: this.selectedCard, cancelling, cardBacks: this.cardBacks,
       stop: this.phaseBreakpoint, logOpen: this.logOpen, told: this.told, can: t => this.can(t), needsLandscape: () => this.needsLandscape(),
       plays: () => legalOf(gs, this.seat.uid, 'playCard', this.rules()).map(a => a.cardId),
     });
@@ -972,6 +978,24 @@ export class GameScreen {
     this.updateTimerDisplay();
     if (!over) this.dialogs.reopen();
     this.scheduleDiscardModal();
+  }
+
+  /**
+   * The Cancel aimed at the stack, as the board shows it: what its other use costs, when the rules allow that now. It
+   * is aimed no longer once it has left the hand, the stack is empty, or the board is not the wide one any more.
+   */
+  private aimedCancel(gs: GameState, wide: boolean): Table['cancelling'] {
+    const cardId = this.cancelling;
+    if (cardId === null) return null;
+    const me = getPlayerState(gs, this.seat.uid);
+    if (!wide || gs.stack.length === 0 || this.selectedCard !== cardId || !me.hand.some(c => c.id === cardId)) {
+      if (this.selectedCard === cardId) this.selectedCard = null;
+      this.cancelling = null;
+      return null;
+    }
+    if (!legalOf(gs, this.seat.uid, 'exileCancel', this.rules()).some(a => a.cardId === cardId)) return { exile: null };
+    const { cost, have } = priceOf(me, me.hand.find(c => c.id === cardId)!);
+    return { exile: { cost, all: cost >= have, price: exilePrice(me, cardId) } };
   }
 
   /** Each blocker in front of its attacker, and the line between them. */
@@ -1114,6 +1138,7 @@ export class GameScreen {
     'btn-ritual-draw': () => this.tryMove({ t: 'ritualDraw' }),
     'btn-last-breath': () => this.askLastBreath(),
     'btn-discard-three': () => this.dialogs.discardThree(),
+    'btn-exile-for-ancient': () => this.exileCancel(),
     'final-blow-strike': () => this.strikeFinalBlow(),
     'final-blow-decline': () => this.declineFinalBlow(),
     // A ritual's dialog opens over the window, which is there again when it is left.
@@ -1141,6 +1166,7 @@ export class GameScreen {
     if (button.matches('.bp-phase-btn')) this.stopAt(phase as GamePhase);
     else if (button.matches('.btn-ancient-choice')) this.actOrDraw({ t: 'reselectAncient', defId: defid! });
     else if (button.matches('#ritual-target-overlay .btn-target')) this.actOrDraw({ t: 'resolveRitualTarget', target: target! });
+    else if (button.matches('.stack-pick')) this.cancelAt(button.dataset.cancelAt!);
   }
 
   private clickCard(card: HTMLElement | null): void {
@@ -1263,6 +1289,7 @@ export class GameScreen {
     if (!card) return;
     if (this.selectedCard === cardId) {
       this.selectedCard = null;
+      this.cancelling = null;
       this.render();
     } else this.play(card);
   }
@@ -1302,6 +1329,7 @@ export class GameScreen {
     const type = CARD_DEFS[card.defId]?.type;
     if (zone !== undefined && type !== 'spell' && type !== zone) return; // the other kind's row
     this.selectedCard = null;
+    this.cancelling = null;
     switch (card.defId) {
       case 'ignite':
       case 'spike':
@@ -1340,20 +1368,49 @@ export class GameScreen {
   }
 
   /**
-   * A Cancel of the hand, by a click or a drop. With one card of the opponent's on the stack it takes
-   * that one at once. Otherwise its window asks what it is for: a card on the stack, the player's own
-   * included, or a new Ancient.
+   * A Cancel of the hand, by a click or a drop. With one card on the stack, the opponent's, it takes that one at once.
+   * Otherwise the player chooses, the cards of their own included: on the wide board with a click on the card in the
+   * stack's pile, opened out (Escape, or another click on the Cancel, takes it back); on a phone, or with nothing on
+   * the stack, in the Cancel's window. Both offer its other use too, a new Ancient.
    */
   private castCancel(cardId: string): void {
-    const theirs = this.gameState.stack.filter(e => e.playerId !== this.seat.uid);
-    if (theirs.length === 1) {
+    const { stack } = this.gameState;
+    if (stack.length === 1 && stack[0].playerId !== this.seat.uid) {
       this.selectedCard = null;
-      this.tryMove({ t: 'playCard', cardId, target: theirs[0].id });
+      this.tryMove({ t: 'playCard', cardId, target: stack[0].id });
       return;
     }
     this.selectedCard = cardId;
+    if (this.wide?.matches && stack.length > 0) {
+      this.cancelling = cardId;
+      this.render();
+      return;
+    }
     this.render();
     this.dialogs.cancel(cardId);
+  }
+
+  /** The Cancel aimed at the stack takes the card `entryId` of its pile. */
+  private cancelAt(entryId: string): void {
+    const cardId = this.cancelling;
+    if (cardId === null) return;
+    this.stopCancelling();
+    this.tryMove({ t: 'playCard', cardId, target: entryId });
+  }
+
+  /** The Cancel aimed at the stack leaves the game for a new Ancient instead. */
+  private exileCancel(): void {
+    const cardId = this.cancelling;
+    if (cardId === null) return;
+    this.stopCancelling();
+    this.tryMove({ t: 'exileCancel', cardId });
+  }
+
+  /** The Cancel aimed at the stack goes back into the hand: nothing is cast. */
+  private stopCancelling(): void {
+    if (this.selectedCard === this.cancelling) this.selectedCard = null;
+    this.cancelling = null;
+    this.render();
   }
 
   /** The cards on the stack as something to aim at, the top one first: "2 · Willow's Ignite → You". */
@@ -1393,9 +1450,9 @@ export class GameScreen {
     this.clock.clearAllTimeouts();
     this.sizes?.disconnect();
     this.blockLines.dispose();
-    if (this.spacebarHandler) {
-      document.removeEventListener('keydown', this.spacebarHandler);
-      this.spacebarHandler = null;
+    if (this.keyHandler) {
+      document.removeEventListener('keydown', this.keyHandler);
+      this.keyHandler = null;
     }
     this.wide?.removeEventListener('change', this.onWide);
     this.rulesTab.dispose();

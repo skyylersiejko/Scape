@@ -25,7 +25,7 @@ function side(extra: Partial<SideView> = {}): SideView {
 
 const noOverlays: OverlayViews = {
   turnPopup: null, win: null, damageChoice: null, target: null, ancientChoice: null,
-  waspPayment: null, waspDiscard: null, ritualTarget: null, other: [],
+  waspPayment: null, waspDiscard: null, ritualTarget: null, stackPicks: null, other: [],
 };
 
 function view(extra: Partial<GameView> = {}): GameView {
@@ -80,6 +80,13 @@ describe('the scripted player', () => {
   it('asked which card its Cancel takes, it takes the top one', () => {
     const picker = view({ overlays: { ...noOverlays, target: [{ target: 's3', text: "3 · Willow's Cancel" }, { target: 's2', text: '2 · your Cancel' }, { target: 's1', text: "1 · Willow's Spike" }] } });
     expect(decide(picker, newTurnMemory())[0].selector).toBe('#target-overlay .btn-target[data-target="s3"]');
+  });
+
+  it('with the stack opened out for its Cancel on the wide board, it takes the top card there', () => {
+    const pile = view({ turn: 'bot', buttons: btn('btn-pass-in-stack', 'btn-pass-priority'), hand: [inHand('Cancel', 'spell', 3)], overlays: { ...noOverlays, stackPicks: ['s3', 's2', 's1'] } });
+    expect(decide(pile, newTurnMemory()).map((a) => [a.selector, a.label])).toEqual([
+      ['.stack-col.is-choosing .stack-pick[data-cancel-at="s3"]', 'cancel the top card of the stack'],
+    ]);
   });
 
   it("does not answer Willow's stack before the game asks (no action-bar Pass button yet)", () => {
