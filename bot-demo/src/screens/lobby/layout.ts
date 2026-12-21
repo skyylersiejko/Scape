@@ -1,12 +1,13 @@
 // Which of the lobby's sections are on screen, by the window's shape and by what the player opened.
 //
-//   wide    three columns: who is online | the tabs, and the chat under them | the past games
-//   medium  two: the tabs, and the chat under them | the past games or who is online, with a switch
+//   wide    three columns: who is online | the tabs | the chat and the past games; in a window as tall
+//           as the drawing's (lobby.css), the chat under the tabs and the past games alone on the right
+//   medium  two: the tabs | the chat, and below it the past games or who is online, with a switch
 //   narrow  one: the tabs, and one more of them, People, for the chat, friends and who is online, one
 //           at a time; the past games are in the Profile tab
 //
-// In a low window there is no room for the chat under the tabs: it then shares the place at the right
-// with the others, behind the same switch. Friends are in the chat dock (ui/ChatDock.ts) except in a
+// In a low window there is no room for the chat as a box of its own: it then shares the place at the
+// right with the others, behind the same switch. Friends are in the chat dock (ui/ChatDock.ts) except in a
 // narrow window, which has them in People. Pure: LobbyScreen applies the answer.
 
 import { LOBBY_SIDES, type LobbySection, type LobbySide, type LobbyTab } from './panels';

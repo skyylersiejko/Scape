@@ -6,7 +6,7 @@
 //   the bar      Back, Leaderboard; the player's picture and name with the connection, which open the profile
 //   the banner   the logo and the news (lobby/LobbyBanner.ts)
 //   the search   only while there is something to say: one line over everything, whatever is open
-//   the columns  who is online | the tabs, Play first, and the chat | the past games
+//   the columns  who is online | the tabs, Play first | the chat and the past games (layout.ts)
 //
 // Quick play goes through `mm` (CONTRACT.md §6.2), and so does Ranked (its own panel):
 //
@@ -704,10 +704,10 @@ export class LobbyScreen implements AppScreen {
     this.tabs.select(tab);
     this.sideTabs.show(narrow && tab !== 'people' ? [] : shared);
     if (side !== null) this.sideTabs.select(side);
-    // A narrow window has the past games at the foot of the Profile tab.
+    // A narrow window has the past games at the foot of the Profile tab, right after its page.
     const [past, profile] = [this.sections.get('past'), this.sections.get('profile')];
-    const home = narrow && profile ? profile : this.columnsEl;
-    if (past && past.parentElement !== home) home.append(past);
+    if (past && narrow && profile && profile.nextElementSibling !== past) profile.after(past);
+    else if (past && !(narrow && profile) && past.parentElement !== this.columnsEl) this.columnsEl.append(past);
     for (const [section, node] of this.sections) {
       node.classList.toggle('lobby-off', !sections.has(section));
       // What a bar on screen shows and hides is that tab's panel.

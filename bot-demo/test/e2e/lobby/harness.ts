@@ -7,7 +7,7 @@
 //   &capped=1   the list of who is online is cut
 //   &news=<n>   so many pieces of news (0-5), the second as long as the rules allow
 //   &cup=1      the clock of the next Saturday Cup on the banner
-//   &full=1     stand-ins in every place that the lobby's features fill: all tabs, chat, friends
+//   &full=1     stand-ins in every place that the lobby's features fill: all tabs, chat, past games, friends
 // Times come from the page clock, which the test pauses. window.__lobbyHarness records what the
 // screen asked for: the matchmaker's calls and the routes it navigated to.
 
@@ -169,7 +169,7 @@ function standIns(): LobbyPanel[] {
     put('card', () => playCard({ id: 'stand-in-ranked', heading: 'Ranked', color: 'gold', art: el('p', null, '1480 Expert'), text: el('p', null, 'You meet players within 300 points of your rating.'), button: el('button', { class: 'btn-gold lobby-card-button', attrs: { type: 'button' } }, 'Play Ranked') })),
     put('play', () => tile({ id: 'stand-in-tile', emblem: 'sun', heading: 'First win today: +30 SP', text: el('p', null, 'Your first ranked win of a day pays extra.') })),
     ...(['cup', 'profile', 'achievements', 'skins'] as const).map((tab) => put(tab, () => page(tab))),
-    put('chat', () => side('Lobby Chat')), put('friends', () => side('Friends')),
+    put('chat', () => side('Lobby Chat')), put('past', () => side('Past games')), put('friends', () => side('Friends')),
   ];
 }
 

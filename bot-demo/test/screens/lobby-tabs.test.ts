@@ -159,7 +159,7 @@ describe("the lobby's layout", () => {
     expect([choice(), shown(), online.activeCount()]).toEqual(['Chat Friends Online*', 'players', 1]);
     press('profile');
     expect([tabs(), choice(), shown(), online.activeCount()]).toEqual(['Play Profile* People', null, 'profile past', 0]);
-    expect($('#lobby-section-past')!.parentElement).toBe($('#lobby-section-profile'));
+    expect($('#lobby-section-profile')!.nextElementSibling).toBe($('#lobby-section-past'));
     expect(watching(seen)).toBe('profile past');
     press('people'); // where the player was
     expect(shown()).toBe('players');

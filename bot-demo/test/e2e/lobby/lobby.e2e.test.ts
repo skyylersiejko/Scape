@@ -35,9 +35,9 @@ interface Size {
   readonly columns: readonly string[];
 }
 const SIZES = {
-  app: { width: 1440, height: 900, columns: ['players', 'play', 'chat friends'] },
+  app: { width: 1440, height: 900, columns: ['players', 'play chat', 'past'] },
   low: { width: 1280, height: 720, columns: ['players', 'play', 'chat'] },
-  middle: { width: 1024, height: 800, columns: ['play', 'chat friends'] },
+  middle: { width: 1024, height: 800, columns: ['play', 'chat past'] },
   'smallest-app': { width: 960, height: 572, columns: ['play', 'chat'] },
   tablet: { width: 768, height: 1024, columns: ['play'] },
   phone: { width: 390, height: 844, columns: ['play'] },
