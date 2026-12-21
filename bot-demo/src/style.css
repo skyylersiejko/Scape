@@ -150,6 +150,8 @@ h3 { font-size: 10px; color: var(--text); }
 /* In the hand: what it costs now, at the top right. */
 .card-price, .card-cost { top: -5px; right: -5px; color: var(--gold); background: #1f1500; border-color: var(--gold); }
 .card-price { color: var(--green); background: #002b0c; border-color: var(--green); }
+/* A phone's hand fills the screen's width: there the badges stay inside the card's corner, or the last card's stands off the screen. */
+.game-screen:not(.wide) .hand-card :is(.card-price, .card-cost) { top: 0; right: 0; }
 .card-dots { position: absolute; top: 10%; right: 12%; z-index: 1; display: flex; gap: 2px; flex-wrap: wrap; max-width: 20px; pointer-events: none; }
 .hand-card .card-dots { display: none; }
 .dot { width: 4px; height: 4px; background: var(--gold); border-radius: 50%; box-shadow: 0 0 0 1px #000; }
