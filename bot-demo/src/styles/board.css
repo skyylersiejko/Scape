@@ -428,8 +428,9 @@
 @media (max-width: 1200px) {
   :is(.wide, #online-match:has(> .wide)) .if-room { display: none; }
 }
-/* The phase by its name, the others as squares (their names are in their tooltips). */
-@media (max-width: 1240px), (max-width: 1300px) and (pointer: coarse) {
+/* The phase by its name, the others as squares (their names are in their tooltips): up to 1300 px wide the bar,
+   with the other player's piles in it, leaves the clock no room for a name otherwise. */
+@media (max-width: 1300px) {
   .wide .phase-step:not(.active) { width: 12px; height: 12px; padding: 0; overflow: hidden; font-size: 0 !important; }
 }
 @media (max-width: 1150px) {
