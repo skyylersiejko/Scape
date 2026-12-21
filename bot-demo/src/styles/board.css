@@ -166,6 +166,11 @@
 .wide .phase-step { padding: 5px 6px; font: 13px/1 'Share Tech Mono', monospace; }
 .wide .phase-step.active { background: var(--ink); }
 .wide .priority-timer { max-width: 190px; padding: 6px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 14px/1.1 'Share Tech Mono', monospace; }
+/* Its words shrink and are cut in their own box: a name too long for the room the bar leaves ends in an ellipsis
+   there, and none of it reaches past the window. */
+.wide .priority-timer:not([hidden]) { display: flex; align-items: center; min-width: 0; }
+.wide .priority-timer > .ico { flex: none; }
+.wide .priority-timer-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .wide #btn-stop-auto { padding: 5px 8px; font-size: 13px; letter-spacing: 0; text-transform: none; white-space: nowrap; box-shadow: none; }
 .wide .btn-settings { flex: none; padding: 4px 7px; font-size: 16px; }
 
