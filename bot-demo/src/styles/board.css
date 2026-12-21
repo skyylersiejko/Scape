@@ -32,6 +32,8 @@
   /* The stack's column at the right, which no row reaches. An online match has its chat and auto-pass over it. */
   --stack-w: clamp(176px, 15vw, 400px);
   --chip-h: 30px;
+  /* A zone's box, drawn as the buttons are: their light and dark bevel inside, the hard black shadow outside. */
+  --frame: inset 2px 2px 0 rgba(255, 255, 255, .2), inset -2px -2px 0 rgba(0, 0, 0, .45), 4px 4px 0 #000;
   /* An attacker lies on its side: this is its height, the least it has (the attack zone has them larger while they fit). */
   --attacker-w: max(clamp(42px, 7vh, 80px), 5.56vh);
   /* What each side has while the attack zone is there. Its rows keep that place all game long: so far from the
@@ -236,7 +238,7 @@
 .wide .fan > :is(.exhausted, .turned):has(+ .is-blocking)::before { width: auto; height: min(var(--long), (var(--long) + var(--after)) * (1 + (var(--free) - 1) * var(--standing) / var(--lying))); }
 .wide .being-slot > .card.blocker:not(.selected)::after { box-shadow: 0 0 0 2px var(--by), 0 0 18px var(--by), 4px 4px 0 2px #000; }
 .wide .game-area > :is(.opponent-area, .player-area):has(.is-blocking) { z-index: 4; }
-.wide .drag-over { outline: 2px dashed var(--neon-gold); outline-offset: -2px; background: rgba(255,224,102,.08); }
+.wide .drag-over { outline: 2px solid var(--neon-gold); outline-offset: -2px; background: rgba(255,224,102,.08); }
 
 .wide .ancient-col { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .wide .ancient-col :is(.card, .no-ancient) { width: var(--ancient-w); height: var(--ancient-h); }
@@ -248,8 +250,12 @@
 
 /* The ritual zone, as big as its cards: one row of three landscapes, at the end of the landscapes' row. */
 .wide .ritual-col { align-self: end; align-items: stretch; gap: 2px; min-width: 0; }
-.wide .ritual-col > .zone-label { height: 16px; line-height: 16px; white-space: nowrap; }
-.wide .ritual-zone { flex: none; display: flex; flex-flow: row nowrap; justify-content: center; align-items: center; gap: 6px; width: 100%; min-width: 0; height: calc(var(--land-h) + 16px); min-height: 0; max-height: none; padding: 6px; overflow: visible; }
+/* Its name a small gold tab, as a button is drawn. */
+.wide .ritual-col > .zone-label { align-self: flex-start; margin-bottom: 4px; padding: 3px 8px; line-height: 1.2; white-space: nowrap; color: var(--ink); background: var(--gold); border: 2px solid #000; box-shadow: inset 2px 2px 0 rgba(255, 255, 255, .3), inset -2px -2px 0 rgba(0, 0, 0, .3), 3px 3px 0 #000; }
+/* Framed as the buttons are. Where a ritual can be formed, or a card is dragged over it, it is lit as a button under
+   the pointer: a gold edge round its frame (style.css's gold border is the phones'). */
+.wide .ritual-zone { flex: none; display: flex; flex-flow: row nowrap; justify-content: center; align-items: center; gap: 6px; width: 100%; min-width: 0; height: calc(var(--land-h) + 16px); min-height: 0; max-height: none; padding: 6px; overflow: visible; background: rgba(21, 16, 31, .88); border: 2px solid #000; box-shadow: var(--frame); }
+.wide .ritual-zone:is(.ritual-zone-forming, .ritual-lit, .drag-over) { border-color: #000 !important; box-shadow: var(--frame) !important; outline: 2px solid var(--neon-gold); outline-offset: 2px; }
 /* More than three: each but the last gives up room, and the next lies over it. */
 .wide .ritual-card-slot { display: block; flex: 0 1 var(--land-w); min-width: 0; }
 .wide .ritual-card-slot:last-child { flex: none; width: var(--land-w); }
@@ -291,8 +297,8 @@
 }
 /* Its dark ground on the bar's red, so that its cards stand out, grows with them. Where a being is dragged in, it shows. */
 .wide .attack-zone, .wide .attack-zone.drag-over { background: none !important; border-color: transparent !important; box-shadow: none !important; outline: 0; }
-.wide .attack-zone::before { content: ''; position: absolute; inset: 50% 0 auto; height: calc(var(--a) + 14px); translate: 0 -50%; background: rgba(27, 20, 38, .8); border: 2px dashed #1b1426; pointer-events: none; }
-.wide .attack-zone.drag-over::before { border-color: var(--green); outline: 2px dashed var(--neon-gold); outline-offset: -2px; box-shadow: 0 0 12px var(--green); }
+.wide .attack-zone::before { content: ''; position: absolute; inset: 50% 0 auto; height: calc(var(--a) + 14px); translate: 0 -50%; background: rgba(27, 20, 38, .8); border: 2px solid #000; box-shadow: var(--frame); pointer-events: none; }
+.wide .attack-zone.drag-over::before { outline: 2px solid var(--neon-gold); outline-offset: 2px; box-shadow: var(--frame), 0 0 12px var(--green); }
 .wide .center-phase-banner:has(.attack-zone) .center-phase-desc { -webkit-line-clamp: 4; line-clamp: 4; }
 .wide .attack-zone.fan > :is(.turned, .exhausted) { width: var(--a); height: var(--long); margin: 0 calc((var(--long) - var(--a)) / 2 + var(--after)) 0 calc((var(--long) - var(--a)) / 2); }
 .wide .attack-zone .card-image { min-height: 0; }
@@ -348,7 +354,7 @@
 /* ── The stack: a column of its own at the right, so that it lies on no card ────────────────── */
 
 /* Only while cards are on it. Its foot stays where it is: its cards pile up from there. */
-.wide .game-area > .stack-col { position: absolute; top: auto; right: 12px; bottom: 26%; z-index: 4; display: flex; flex-direction: column; gap: 10px; width: var(--stack-w); max-height: calc(74% - 2 * var(--chip-h) - 24px); padding: 8px; background: var(--panel); border: 2px solid #000; box-shadow: inset 0 0 0 2px var(--bevel), 4px 4px 0 #000; transform: none; }
+.wide .game-area > .stack-col { position: absolute; top: auto; right: 12px; bottom: 26%; z-index: 4; display: flex; flex-direction: column; gap: 10px; width: var(--stack-w); max-height: calc(74% - 2 * var(--chip-h) - 24px); padding: 8px; background: var(--panel); border: 2px solid #000; box-shadow: var(--frame); transform: none; }
 .wide .stack-title { flex: none; margin: -8px -8px 0; padding: 7px 10px; font-size: 12px; background: var(--lav-d); border-bottom: 2px solid #000; }
 /* The pile (popups.ts): a card's depth under the top one (--d), the side it leans to (--x) and its slant (--r);
    --deep, the deepest in view. Each one under the next shows its name: up to three under the top one each lie
