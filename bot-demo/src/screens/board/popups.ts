@@ -111,17 +111,52 @@ export function stackPopup(gs: GameState, seat: Seat): string {
  * line in the middle of the board says what to do. While a card of the other player's is put onto the stack,
  * the player has priority before the game waits for them: then the stack's own Pass, as on a phone.
  */
-export function stackColumn(gs: GameState, seat: Seat, pass: string): string {
-  const early = !pass && gs.stack.length > 0 && gs.priorityPlayer === seat.uid;
-  const foot = pass || (early ? button('btn-pass-in-stack', 'btn-gold', `${icon('bolt')} Pass Priority`) : '');
-  if (gs.stack.length === 0 && !foot) return '';
+export function stackColumn(gs: GameState, seat: Seat): string {
+  const top = gs.stack.at(-1);
+  if (!top) return '';
+  const by = top.playerId === seat.uid ? 'you' : esc(seat.opponent);
+  const at = top.target ? ` → ${esc(targetOf(gs, seat, top.target, top.playerId))}` : '';
   return `
-      <div class="stack-popup stack-col${gs.stack.length > 0 ? ' has-cards' : ''}">
-        ${gs.stack.length > 0 ? `
+      <div class="stack-popup stack-col">
         <div class="stack-title">${icon('stack')} STACK · ${gs.stack.length}</div>
-        <div class="stack-list">${stackEntries(gs, seat)}</div>` : ''}
-        ${foot && `<div class="stack-foot">${foot}</div>`}
+        <div class="stack-list stack-pile" style="--deep:${Math.min(gs.stack.length - 1, PILE_DEPTH)}">${stackPile(gs, seat)}</div>
+        <div class="stack-top-line" aria-hidden="true">Top: <b>${CARD_DEFS[top.cardDefId]?.name ?? '?'}</b>, by ${by}${at}</div>
       </div>`;
+}
+
+/** Pass Priority on a big board, at the right of the hand: the action bar's, or the stack's own while the bar has none. */
+export function passButton(gs: GameState, seat: Seat, pass: string): string {
+  const early = !pass && gs.stack.length > 0 && gs.priorityPlayer === seat.uid;
+  return pass || (early ? button('btn-pass-in-stack', 'btn-gold', `${icon('bolt')} Pass Priority`) : '');
+}
+
+/**
+ * How deep the pile shows its cards under the top one: six cards, each in a place of its own, enough for a STACK WAR;
+ * any deeper (rare) lie under the deepest in view. The board's styles keep the pile as high as one of four.
+ */
+const PILE_DEPTH = 5;
+/** Each depth's slant, in degrees, and the side it leans to: the top one straight. */
+const TILT = [0, -7, 6, -5, 4, -6] as const;
+const LEAN = [0, -1, 1, -1, 1, -1] as const;
+
+/**
+ * The cards on the stack beside a big board, as a pile: the top one in front and straight, each one under it a little
+ * higher, to one side and askew. Each has its number on its corner, and its number, whose it is and what it is aimed at
+ * in words, which the pointer on it shows beside the pile, bringing it to the front.
+ */
+function stackPile(gs: GameState, seat: Seat): string {
+  const them = esc(seat.opponent);
+  const n = gs.stack.length;
+  return [...gs.stack].reverse().map((entry, i) => {
+    const d = Math.min(i, PILE_DEPTH);
+    const at = entry.target ? `<span class="stack-target">→ ${esc(targetOf(gs, seat, entry.target, entry.playerId))}</span>` : '';
+    return `
+        <div class="stack-entry${i === 0 ? ' stack-top' : ''}" style="--d:${d};--r:${TILT[d]}deg;--x:${LEAN[d]};z-index:${n - i}">
+          ${cardHtml({ id: entry.cardInstanceId, defId: entry.cardDefId, exhausted: false, counters: 0 })}
+          <span class="stack-no" aria-hidden="true">${n - i}</span>
+          <div class="stack-entry-info"><span class="stack-badge">${n - i}</span> <span>${CARD_DEFS[entry.cardDefId]?.name ?? '?'} (${entry.playerId === seat.uid ? 'YOU' : them})</span>${at && ` ${at}`}</div>
+        </div>`;
+  }).join('');
 }
 
 /** The cards in the player's ritual zone, beside a small board: which they are, and what they can form. */

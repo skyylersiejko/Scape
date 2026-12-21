@@ -13,7 +13,8 @@ export interface Asked {
  * In the page: what is wrong with the board that is on it, one line each; nothing when all is well.
  * Playwright sends this function as text, so it uses nothing from outside its body.
  *
- *  - The page doesn't scroll, and every card of both sides is inside the window, whole.
+ *  - The page doesn't scroll, and every card of both sides is inside the window, whole. (The player's deck and yard
+ *    hang off its foot: their part in the window is asked as a button's.)
  *  - Cards of different zones don't meet. In one zone they may overlap like a fan, each with a strip of its
  *    own in view, over which nothing else lies: that strip is what the pointer finds.
  *  - What is around the board (the match's own items, the stack) lies on no card, no button and no number.
@@ -65,14 +66,16 @@ export function problems(asked: Asked): string[] {
   }
 
   const buttons = all('button', root).filter(seen);
+  /** The player's deck and yard hang off the window's foot (styles/board.css): what of them is in the window is asked. */
+  const inView = (b: Element, r: DOMRect): DOMRect => (b.closest('.my-piles') ? new DOMRect(r.left, r.top, r.width, Math.min(r.bottom, innerHeight) - r.top) : r);
   for (const b of buttons) {
     if (dialog) b.scrollIntoView({ block: 'nearest' });
-    const r = box(b);
+    const r = inView(b, box(b));
     if (!inside(r)) out.push(`the button ${what(b)} is not whole in the window: ${px(r)}`);
     if (r.width < asked.button || r.height < asked.button) out.push(`the button ${what(b)} is small: ${px(r)}`);
     const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     if (!top || !b.contains(top)) out.push(`the button ${what(b)} is under ${top ? what(top) : 'nothing'}`);
-    for (const c of buttons) if (buttons.indexOf(b) < buttons.indexOf(c) && !b.contains(c) && meet(r, box(c))) out.push(`the buttons ${what(b)} and ${what(c)} meet`);
+    for (const c of buttons) if (buttons.indexOf(b) < buttons.indexOf(c) && !b.contains(c) && meet(r, inView(c, box(c)))) out.push(`the buttons ${what(b)} and ${what(c)} meet`);
     for (const c of cards) if (meet(r, box(c))) out.push(`the button ${what(b)} (${px(r)}) is on ${card(c)} (${px(box(c))})`);
   }
 

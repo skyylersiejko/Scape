@@ -12,6 +12,7 @@ import { createInitialGameState, getPlayerState } from '../../src/game/engine';
 import { applyAction } from '../../src/game/reducer';
 import { LocalBotController } from '../../src/match/LocalBotController';
 import { GameScreen } from '../../src/screens/GameScreen';
+import { drag } from '../ui/drag';
 import { seen } from '../ui/seen';
 import { BOT, DESKTOP, FakeOnlineController, HUMAN, PASS_BUTTON, PHONE, SEED, T, genesis, mount, windowSize, withPlayer } from '../match/local/fakes';
 
@@ -219,8 +220,7 @@ describe('casting Cancel', () => {
   it('dropped on the table it does the same as a click', async () => {
     const { ctl, el, bo } = open(online(BO, ['cancel'], ['spike']));
     bo(cast(BO, 1));
-    q(el, card(inHand(ANN, 1)))!.dispatchEvent(new Event('dragstart', { bubbles: true }));
-    q(el, '#my-being-zone')!.dispatchEvent(new Event('drop', { bubbles: true, cancelable: true }));
+    drag(q(el, card(inHand(ANN, 1)))!, q(el, '#my-being-zone')!);
     await settle();
     expect(ctl.acts).toEqual([{ t: 'playCard', cardId: inHand(ANN, 1), target: entry(ctl.state, inHand(BO, 1)) }]);
   });

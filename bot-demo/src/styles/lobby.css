@@ -118,23 +118,29 @@
 .lobby-switch { grid-area: switch; }
 #lobby-section-chat, #lobby-section-past, #lobby-section-friends, #lobby-section-players { grid-area: side; }
 
-/* Who is online and the past games as wide as the drawing has them at 1440 pixels: 352, the middle 674. The
-   chat stands under the play cards where the window is as tall as the drawing's. The cards keep the height they
-   need there, 330 px at the drawing's width and more in a narrower window, whose cards are narrower; what the
-   tab has under them scrolls, and the chat has the rest. In a lower window the cards need the middle's whole
-   height: the chat is at the top on the right. */
+/* Who is online and the past games as wide as the drawing has them at 1440 pixels: 352, the middle 674. Where
+   the window is at least 900 px high the chat stands under the open tab, a quarter of the column's height (at
+   least 176 px: its bar, a few lines, the line to write in), and the tab has all the rest. In a lower window the
+   tab needs the middle's whole height: the chat is at the top on the right. */
 [data-layout='wide'] .lobby-columns {
   grid-template: 'players tabs chat' auto 'players pages chat' minmax(0, 6fr) 'players pages past' minmax(0, 5fr)
     / minmax(240px, 0.52fr) minmax(0, 1fr) minmax(270px, 0.52fr);
 }
 @media (min-height: 900px) {
   [data-layout='wide'] .lobby-columns {
-    grid-template: 'players tabs past' auto
-      'players pages past' fit-content(clamp(330px, calc(330px + (1440px - 100vw) * 0.15), 380px))
-      'players chat past' minmax(200px, 1fr)
+    grid-template: 'players tabs past' auto 'players pages past' minmax(0, 1fr) 'players chat past' minmax(176px, 26%)
       / minmax(240px, 0.52fr) minmax(0, 1fr) minmax(270px, 0.52fr);
   }
+  /* "Staff never ask for your password" at the right of the chat's bar (38 px above its border): the shorter chat keeps
+     its room for what is said. */
+  [data-layout='wide'][data-chat='own'] #lobby-section-chat .chatbox { position: relative; }
+  [data-layout='wide'][data-chat='own'] #lobby-section-chat .chatbox-notice {
+    position: absolute; top: 0; right: 0; display: flex; align-items: center; height: 38px; padding: 0 12px; color: var(--ink); border: 0;
+  }
 }
+/* A full screen: the whole lobby drawn larger, in two steps, so that it fills the window as it fills one of 1440 x 900. */
+@media (min-width: 1800px) and (min-height: 1100px) { .lobby-screen { zoom: 1.2; } }
+@media (min-width: 2200px) and (min-height: 1300px) { .lobby-screen { zoom: 1.4; } }
 [data-layout='wide'][data-chat='shared'] .lobby-columns {
   grid-template: 'players tabs switch' auto 'players pages side' minmax(0, 1fr) / minmax(240px, 0.52fr) minmax(0, 1fr) minmax(270px, 0.52fr);
 }

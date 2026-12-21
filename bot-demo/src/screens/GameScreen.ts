@@ -153,6 +153,8 @@ export class GameScreen {
   private fieldPlaced = false;
   /** Touch and hold, and a finger's taps on the cards (ui/CardActionSheet.ts). */
   private readonly gestures: CardGestures;
+  /** Stops the mouse's drags of the cards (board/dragging.ts), the one under way included. */
+  private readonly releaseDrags: () => void;
   /** "Turn your phone sideways" over the board of a phone held upright (ui/RotateHint.ts). */
   private readonly rotateHint = new RotateHint();
   /** The rule book at the left of the play area (ui/RulesTab.ts), with the rituals the player can form now. */
@@ -207,7 +209,7 @@ export class GameScreen {
     });
     this.container.addEventListener('dblclick', (e) => this.doubleClick(e));
     this.container.addEventListener('contextmenu', (e) => this.rightClick(e));
-    attachDragging(this.container, {
+    this.releaseDrags = attachDragging(this.container, {
       onZone: (cardId, zone) => this.dropOnZone(cardId, zone),
       onHandCard: (cardId, onto) => this.reorderHand(cardId, onto),
     });
@@ -1332,6 +1334,7 @@ export class GameScreen {
     this.rulesTab.dispose();
     this.side?.dispose();
     this.gestures.dispose();
+    this.releaseDrags();
     this.rotateHint.remove();
     this.releaseZoom();
     this.unsubscribe();

@@ -473,11 +473,26 @@ function resolveTop(state: GameState, more: number): Struck {
 }
 
 /**
+ * The entries of `stack` that its Cancels will take as it resolves: from the top down, every Cancel
+ * not itself taken by a Cancel above it takes the entry it is aimed at (resolveSpellEffect).
+ */
+function countered(stack: readonly StackEntry[]): ReadonlySet<string> {
+  const taken = new Set<string>();
+  for (let i = stack.length - 1; i >= 0; i--) {
+    const { id, cardDefId, target } = stack[i];
+    if (target !== undefined && !taken.has(id) && CARD_DEFS[cardDefId]?.spellType === 'cancel') taken.add(target);
+  }
+  return taken;
+}
+
+/**
  * The damage that the cards of the stack, as it is now, add to each other: an Ignite deals 1 more
- * for every other Ignite, and the Spike of the stack ritual `ritual` 2 more.
+ * for every other Ignite that no Cancel will take, and the Spike of the stack ritual `ritual` 2 more.
  */
 function addedDamage({ stack }: GameState, ritual: StackRitual | null): (entry: StackEntry) => number {
-  const otherIgnites = stack.filter(e => e.cardDefId === 'ignite').length - 1;
+  // A countered Ignite never resolves, so it adds nothing to the others either.
+  const taken = countered(stack);
+  const otherIgnites = Math.max(0, stack.filter(e => e.cardDefId === 'ignite' && !taken.has(e.id)).length - 1);
   // No card has left the stack since the last one was put on it, so a play's place in the history is its place there.
   const sharpened = ritual?.name === 'Double Cancel Spike' ? stack[ritual.at]?.id : undefined;
   return ({ id, cardDefId }) => (cardDefId === 'ignite' ? otherIgnites : id === sharpened ? DOUBLE_CANCEL_SPIKE : 0);

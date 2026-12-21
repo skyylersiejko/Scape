@@ -231,12 +231,12 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`friends in the browser ($
       for (const { page } of [ann, bob]) await until('the match', () => matchView(page), (now) => now.session === 'playing', 30_000);
       expect([await visible(ann.page, '#chat-dock'), await visible(ann.page, '#btn-chats-tab'), await visible(ann.page, '#btn-chats-tab .chats-count')]).toEqual([false, true, false]);
 
-      // The tab stands under the Rules tab, on nothing of the board: not on the decks and yards beside it.
-      const boxes = await ann.page.evaluate(() => Object.fromEntries(['#btn-rules-tab', '#btn-chats-tab', '.player-area .piles', '.opponent-area .piles']
+      // The tab stands under the Rules tab, on nothing of the board: not on either player's deck and yard.
+      const boxes = await ann.page.evaluate(() => Object.fromEntries(['#btn-rules-tab', '#btn-chats-tab', '.hand-area .piles', '.game-info-bar .piles']
         .map((selector) => [selector, document.querySelector(selector)!.getBoundingClientRect().toJSON() as DOMRect])));
       const apart = (a: DOMRect, b: DOMRect) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
       expect(boxes['#btn-chats-tab'].top).toBeGreaterThanOrEqual(boxes['#btn-rules-tab'].bottom);
-      for (const piles of ['.player-area .piles', '.opponent-area .piles']) expect(apart(boxes['#btn-chats-tab'], boxes[piles]), piles).toBe(true);
+      for (const piles of ['.hand-area .piles', '.game-info-bar .piles']) expect(apart(boxes['#btn-chats-tab'], boxes[piles]), piles).toBe(true);
 
       // Juno writes from his own tab: its panel holds the dock's list, and the window opens in it.
       await press(bob.page, '#btn-chats-tab');

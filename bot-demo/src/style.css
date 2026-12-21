@@ -67,7 +67,7 @@
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { background: var(--bg); color: var(--text); font-family: 'Share Tech Mono', monospace; height: 100vh; height: 100dvh; width: 100vw; overflow: hidden; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
-#app { height: 100vh; overflow: hidden; display: flex; flex-direction: column; max-width: 1920px; max-height: 1200px; margin: 0 auto; }
+#app { height: 100vh; overflow: hidden; display: flex; flex-direction: column; }
 
 /* Range slider thumb */
 input[type="range"]::-webkit-slider-thumb {
@@ -195,7 +195,7 @@ h3 { font-size: 10px; color: var(--text); }
 .card.attacker::after { box-shadow: 0 0 0 2px var(--red), 0 0 12px var(--red); animation: none; }
 .card.blocker::after { box-shadow: 0 0 0 2px var(--cyan), 0 0 12px var(--cyan); animation: none; }
 .card.selected::after { box-shadow: 0 0 0 3px var(--green), 0 0 16px var(--green); animation: none; }
-.game-screen { height:100vh; height:100dvh; width:100vw; max-width:1920px; max-height:1200px; margin:0 auto; display:flex; flex-direction:column; background:linear-gradient(180deg, var(--bg) 0%, var(--bg2) 100%); padding:0; overflow:hidden; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.game-screen { height:100vh; height:100dvh; width:100vw; display:flex; flex-direction:column; background:linear-gradient(180deg, var(--bg) 0%, var(--bg2) 100%); padding:0; overflow:hidden; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 .game-info-bar { display: flex; align-items: center; justify-content: space-between; padding: 4px 12px; background: var(--bg2); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); flex-wrap: nowrap; gap: 8px; flex-shrink:0; }
 .player-stats { display: flex; align-items: center; gap: 12px; font-size: 11px; }
 .side-counts { font-size: 9px; color: var(--text-dim); }
@@ -304,6 +304,10 @@ h3 { font-size: 10px; color: var(--text); }
 .drag-over { border-color:var(--green) !important; box-shadow:0 0 12px var(--green) !important; background:rgba(109, 255, 138, 0.05) !important; }
 .drag-over-card { border-color:var(--cyan) !important; }
 .dragging { opacity:0.5; transform:scale(0.95); }
+/* A card under way (screens/board/dragging.ts): in front of everything, whole, a little askew, with its shadow. The pointer passes through it to what is under it. */
+.held-card { position:fixed !important; z-index:1000; margin:0 !important; pointer-events:none; transition:none !important; outline:2px solid var(--neon-gold); box-shadow:12px 16px 0 rgba(0,0,0,.45), 0 0 26px rgba(255,224,102,.5) !important; }
+.drag-on { -webkit-user-select:none; user-select:none; }
+.drag-on, .drag-on * { cursor:grabbing !important; }
 .hand-card { width: 125px; height: 175px; cursor: grab; flex-shrink: 1; min-width: 60px; }
 .hand-card:active { cursor: grabbing; }
 .card.is-idle { cursor: default; }

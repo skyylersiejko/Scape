@@ -29,9 +29,6 @@ export const fan = (cards: readonly boolean[]): string => {
 /** The same for `n` cards that all stand. */
 export const upright = (n: number): string => fan(Array<boolean>(n).fill(false));
 
-/** How the cards in the ritual zone stand there: one under the other, from three cards on in two columns. */
-export const stacked = (cards: number): string => `--cols:${cards > 2 ? 2 : 1};--rows:${Math.max(2, Math.ceil(cards / (cards > 2 ? 2 : 1)))}`;
-
 /** Attacking taps a being, but never a flyer. It lies on its side from the moment it is picked. */
 const attackTaps = (card: CardInstance): boolean => !CARD_DEFS[card.defId]?.isFlyer;
 
