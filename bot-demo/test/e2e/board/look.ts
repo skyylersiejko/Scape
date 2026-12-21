@@ -17,6 +17,9 @@ export interface Asked {
  *    hang off its foot: their part in the window is asked as a button's.)
  *  - Cards of different zones don't meet. In one zone they may overlap like a fan, each with a strip of its
  *    own in view, over which nothing else lies: that strip is what the pointer finds.
+ *  - But for a blocker, which stands in front of its attacker (screens/board/blockers.ts): it may lie over a quarter
+ *    of the height of a card in another zone, and over the cards of its own row. Never over a button, whose turn it
+ *    is, or another blocker's strip.
  *  - What is around the board (the match's own items, the stack) lies on no card, no button and no number.
  *  - Text is as large as asked, what the buttons and the lines say is not cut off, and buttons are large
  *    enough, apart from each other, and not covered.
@@ -48,22 +51,32 @@ export function problems(asked: Asked): string[] {
   const cards = dialog ? [] : all('.card', game).filter((c) => seen(c) && c.closest(ZONES));
   const zone = (c: Element): Element => c.closest(ZONES)!;
   const card = (c: HTMLElement): string => `${c.dataset.def} in ${what(zone(c))}`;
+  const inFront = (c: Element): boolean => c.closest('.being-slot') !== null;
+  /** `a` and `b` meet as a blocker and what it stands in front of may. */
+  const edgeOnly = (a: Element, b: Element): boolean => {
+    if (inFront(a) === inFront(b)) return false;
+    const under = box(inFront(a) ? b : a), over = box(inFront(a) ? a : b);
+    return Math.min(under.bottom, over.bottom) - Math.max(under.top, over.top) <= under.height / 4;
+  };
   for (const c of cards) {
     const r = box(c);
     if (!inside(r)) out.push(`${card(c)} is not whole in the window: ${px(r)}`);
-    for (const d of cards) if (zone(c) !== zone(d) && cards.indexOf(c) < cards.indexOf(d) && meet(r, box(d))) out.push(`${card(c)} (${px(r)}) meets ${card(d)} (${px(box(d))})`);
+    for (const d of cards) if (zone(c) !== zone(d) && cards.indexOf(c) < cards.indexOf(d) && meet(r, box(d)) && !edgeOnly(c, d)) out.push(`${card(c)} (${px(r)}) meets ${card(d)} (${px(box(d))})`);
     let strip = 0;
     const over = new Set<string>();
     for (let x = Math.ceil(r.left) + 1; x < r.right - 1; x++) {
       const top = document.elementFromPoint(x, r.top + r.height / 2);
       const found = top?.closest('.card') ?? null;
-      if (found === c) strip += 1;
+      if (found === c || (found && inFront(found) && !inFront(c))) strip += 1;
       else if (!found || zone(found) !== zone(c)) over.add(top ? what(top) : 'nothing');
     }
     const least = c.dataset.def === 'landscape' && zone(c).id.endsWith('landscapes') ? asked.strip / 2 : asked.strip;
     if (strip < Math.min(least, r.width - 4)) out.push(`${card(c)}: only ${strip} px of it can be seen`);
     if (over.size > 0) out.push(`${card(c)} is covered by ${[...over].join(', ')}`);
   }
+
+  const turn = dialog ? null : game.querySelector('.center-turn-label');
+  for (const c of cards) if (turn && inFront(c) && meet(box(turn), box(c))) out.push(`${card(c)} is over whose turn it is`);
 
   const buttons = all('button', root).filter(seen);
   /** The player's deck and yard hang off the window's foot (styles/board.css): what of them is in the window is asked. */

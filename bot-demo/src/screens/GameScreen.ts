@@ -23,6 +23,7 @@ import {
 import { RotateHint, lockZoom } from '../ui/RotateHint';
 import { RulesTab, type SideTab } from '../ui/RulesTab';
 import { skinUrl } from '../ui/skin';
+import { standBlockers } from './board/blockers';
 import { BlockLines } from './board/blockLines';
 import { cardHtml } from './board/cards';
 import { BoardDialogs, type Aim } from './board/dialogs';
@@ -171,6 +172,8 @@ export class GameScreen {
   private readonly side: SideTab | null;
   private readonly dialogs: BoardDialogs;
   private readonly blockLines: BlockLines;
+  /** The blocks are drawn by where the cards are: again when the board comes onto the page or changes its size. */
+  private readonly sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => this.showBlocks());
   /** Gives the page its zoom back (taken while the board is on screen). */
   private readonly releaseZoom: () => void;
   /** Whether the window has room for the wide board; null where nothing can say (the phones' board then). */
@@ -274,6 +277,7 @@ export class GameScreen {
 
     this.wide?.addEventListener('change', this.onWide);
     this.render();
+    this.sizes?.observe(this.container);
   }
 
   getElement(): HTMLElement {
@@ -934,10 +938,16 @@ export class GameScreen {
     if (html !== this.drawn.html || this.boardParts() !== this.drawn.parts) this.drawBoard(html, over);
     this.rulesTab.update();
 
-    this.blockLines.show(gs, this.seat.uid, this.selectedCard);
+    this.showBlocks();
     this.updateTimerDisplay();
     if (!over) this.dialogs.reopen();
     this.scheduleDiscardModal();
+  }
+
+  /** Each blocker in front of its attacker, and the line between them. */
+  private showBlocks(): void {
+    standBlockers(this.container, this.gameState, this.seat.uid);
+    this.blockLines.show(this.gameState, this.seat.uid, this.selectedCard);
   }
 
   /** The parts of the board on the screen now: a dialog laid over it is one more, a question that was answered one less. */
@@ -1325,6 +1335,7 @@ export class GameScreen {
     if (this.tickId !== null) clearInterval(this.tickId);
     // Every timer of this screen, and Willow's.
     this.clock.clearAllTimeouts();
+    this.sizes?.disconnect();
     this.blockLines.dispose();
     if (this.spacebarHandler) {
       document.removeEventListener('keydown', this.spacebarHandler);

@@ -96,7 +96,7 @@ describe('the lines of the blocks', () => {
     expect(drawn(el)).toEqual([]);
   });
 
-  it("the player's blocks are solid lines with a ring around the attacker, while the player may still change them", async () => {
+  it("the player's blocks are solid lines with a ring around the attacker, from the block until the damage", async () => {
     const { ctl, el } = open(combat(BO, 'blocks', { c100: 'c200' }));
     expect(drawn(el)).toEqual(['line 100,5 > 200,5 solid #00ffff', 'ring 200,5 #00ffff']);
 
@@ -107,8 +107,18 @@ describe('the lines of the blocks', () => {
       'line 100,5 > 200,5 solid #00ffff', 'ring 200,5 #00ffff', 'line 101,15 > 201,15 solid #00ffff', 'ring 201,15 #00ffff',
     ]);
 
+    // They stay until the damage, also once the player is done blocking.
     await ctl.act({ t: 'finishBlocks' });
-    expect(ctl.state.combatStep).not.toBe('blocks');
+    expect(ctl.state.combatStep).toBe('pre-damage');
+    expect(drawn(el)).toHaveLength(4);
+    ctl.snapshot({ ...combat(BO, 'none'), phase: 'play2' });
+    expect(drawn(el)).toEqual([]);
+  });
+
+  it('a block has no line any more when its attacker has left play', () => {
+    const { ctl, el } = open(combat(BO, 'pre-damage', { c100: 'c200' }));
+    expect(drawn(el)).toHaveLength(2);
+    ctl.snapshot(withPlayer(ctl.state, BO, (p) => ({ ...p, battlefield: p.battlefield.filter((c) => c.id !== 'c200'), yard: p.battlefield.filter((c) => c.id === 'c200') })));
     expect(drawn(el)).toEqual([]);
   });
 

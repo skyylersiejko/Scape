@@ -4,11 +4,12 @@
 import type { ActionType } from '../../game/actions/types';
 import { CARD_DEFS } from '../../game/constants';
 import { getOpponentState, getPartialRitualMatches, getPlayerState, ritualChances } from '../../game/engine';
-import { getPending } from '../../game/pending';
+import { getPending, opponentOf } from '../../game/pending';
 import { canAttack, canBlock, isBeing, isLandscape, landscapesOf, priceOf } from '../../game/rules';
 import { esc } from '../../ui/escape';
 import { icon } from '../../ui/icons';
 import type { CardInstance, GamePhase, GameState, PendingKind, PlayerGameState } from '../../types';
+import { blocksOf } from './blockers';
 import { cardHtml, kindIcon, mouseHint, type CardLook } from './cards';
 import { phaseOf, type Seat } from './words';
 
@@ -87,6 +88,10 @@ export function boardView(gs: GameState, table: Table) {
   /** The being picked to block, while its attacker isn't. */
   const blocker = blocking ? ps.battlefield.find(c => c.id === selected) : undefined;
   const inRitual = (c: CardInstance): boolean => opp.ritualZone.includes(c);
+  // On the wide board a blocker stands in front of its attacker (blockers.ts), and its place in the row stays.
+  const inFront = new Set(table.wide ? [seat.uid, opponentOf(gs, seat.uid)].flatMap(uid => blocksOf(gs, uid).map(b => b.blocker)) : []);
+  const being = (c: CardInstance, look: CardLook): string =>
+    (inFront.has(c.id) ? `<div class="being-slot is-blocking">${card(c, { ...look, blocking: true })}</div>` : card(c, look));
 
   const forming = getPartialRitualMatches(gs, seat.uid);
   const buttons = actionBar(gs, table, chances.size > 0);
@@ -109,7 +114,7 @@ export function boardView(gs: GameState, table: Table) {
       oppAncient: opp.ancient ? card(opp.ancient) : NO_ANCIENT,
       oppLandscapes: oppLandscapes.map(c => card(c, { inRitual: inRitual(c) })).join(''),
       oppBeings: [
-        ...oppBeings.map(c => card(c, {
+        ...oppBeings.map(c => being(c, {
           attacking: attacking(c), inRitual: inRitual(c), interactive: attacking(c) && blocker !== undefined && canBlock(blocker, c),
         })),
         ...opp.limbo.filter(isBeing).map(c => card(c, { onStack: true })),
@@ -118,7 +123,7 @@ export function boardView(gs: GameState, table: Table) {
         || '<div class="drop-hint">Pick your attackers</div>',
       myAncient: ps.ancient ? card(ps.ancient, { interactive: myPriority }) : NO_ANCIENT,
       myBeings: [
-        ...myBeings.map(c => (myAttackers.includes(c) ? '<div class="being-slot"></div>' : card(c, {
+        ...myBeings.map(c => (myAttackers.includes(c) ? '<div class="being-slot"></div>' : being(c, {
           interactive: myTurn || blocking, draggable: myTurn && (gs.phase === 'play1' || gs.phase === 'play2'),
           attacking: attacking(c), blocking: !!ps.blockers[c.id], picksAttacker: c === blocker,
         }))),

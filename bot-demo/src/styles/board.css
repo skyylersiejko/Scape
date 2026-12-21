@@ -123,6 +123,11 @@
 .wide .opponent-area .card:is(.exhausted, .turned) .tooltip { top: 50%; bottom: auto; left: calc(108% - 95px); transform-origin: 50% 0; }
 .wide .ancient-col .card.exhausted .tooltip { top: auto; bottom: 0; left: -8%; transform: rotate(-90deg) scale(1.43); transform-origin: 0 100%; }
 .wide .opponent-area .ancient-col .card.exhausted .tooltip { top: 100%; bottom: auto; left: 108%; transform-origin: 0 0; }
+/* While there are blocks, an attacker is explained at the side away from its blocker. */
+.wide .game-area:has(> .player-area .is-blocking) .opponent-area .attacker .tooltip { top: auto; bottom: 110%; }
+.wide .game-area:has(> .player-area .is-blocking) .opponent-area .attacker.turned .tooltip { bottom: 50%; left: calc(-95px - 8%); transform-origin: 50% 100%; }
+.wide .game-area:has(> .opponent-area .is-blocking) .attack-zone .attacker .tooltip { top: 110%; bottom: auto; }
+.wide .game-area:has(> .opponent-area .is-blocking) .attack-zone .attacker.turned .tooltip { top: 50%; left: calc(108% - 95px); transform-origin: 50% 0; }
 
 /* ── The bar at the top: the other player, the phases, the clock ────────────────────────────── */
 
@@ -207,6 +212,22 @@
 .wide .landscape-zone { --w: var(--land-w); --h: var(--land-h); --gap: 6px; height: calc(var(--land-h) + 8px); }
 .wide :is(.my-being-zone, .opp-being-zone) { --w: var(--being-w); --h: var(--being-h); height: calc(var(--being-h) + 8px); }
 .wide .being-slot { border: 2px dashed #8a4438; }
+/* A blocker stands in front of its attacker, as far from its place as board/blockers.ts says; the place stays, dashed in
+   the colour of its line. Its side is over the line between the sides then, and what explains an attacker opens away from it. */
+.wide .being-slot.is-blocking { --by: #00ffff; position: relative; border-color: var(--by); }
+.wide .opponent-area .being-slot.is-blocking { --by: #ff8c00; }
+.wide .being-slot > .card { position: absolute; top: -2px; left: -2px; margin: 0; }
+.wide .being-slot > .card:hover, .wide .fan:has(> .is-blocking) > .card:hover { z-index: 60 !important; }
+/* The places it has left lie under the row's other cards, and the pointer finds the card before them in all that they leave in view. */
+:where(.wide .fan:has(> .is-blocking) > .card) { z-index: 1; }
+.wide .being-slot.is-blocking { pointer-events: none; }
+.wide .being-slot.is-blocking > .card { pointer-events: auto; }
+.wide .fan > .card:has(+ .is-blocking) { --free: 2; }
+.wide .fan > .card:has(+ .is-blocking + .is-blocking) { --free: 3; }
+.wide .fan > .card:has(+ .is-blocking)::before { width: min(var(--w), var(--free) * (var(--w) + var(--after))); }
+.wide .fan > :is(.exhausted, .turned):has(+ .is-blocking)::before { width: auto; height: min(var(--long), (var(--long) + var(--after)) * (1 + (var(--free) - 1) * var(--standing) / var(--lying))); }
+.wide .being-slot > .card.blocker:not(.selected)::after { box-shadow: 0 0 0 2px var(--by), 0 0 18px var(--by), 4px 4px 0 2px #000; }
+.wide .game-area > :is(.opponent-area, .player-area):has(.is-blocking) { z-index: 4; }
 .wide .drag-over { outline: 2px dashed var(--neon-gold); outline-offset: -2px; background: rgba(255,224,102,.08); }
 
 .wide .ancient-col { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }

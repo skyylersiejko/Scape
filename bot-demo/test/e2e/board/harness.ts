@@ -14,6 +14,9 @@
 //   buttons  the same with every button there is
 //   charge   the attackers step with eight attackers picked
 //   block    the opponent attacks with three; one is blocked, a second blocker is selected
+//   blocks   the opponent attacks with ten; the player blocks the first one, a flyer in the middle and the last two, one of them twice
+//   blocked  the player's attack before the damage: two of the opponent's block the one attacker, one the other
+//   overrun  the same with eight attackers and six blockers
 //   answer   the opponent's turn: their card and the player's answer on the stack, the player's priority
 //   cancel   the same with three cards: their Ignite, the player's Cancel for it, their Cancel for that one; the
 //            player holds a second Cancel, which now has two cards to choose from
@@ -131,6 +134,22 @@ function state(): GameState {
       const [blocker] = ids(s, me, ['shroon']);
       return { ...withPlayer(withPlayer(s, them, (p) => ({ ...p, attackers })), me, (p) => ({ ...p, blockers: { [blocker]: attackers[0] } })),
         currentTurn: them, priorityPlayer: me, phase: 'combat', combatStep: 'blocks' };
+    }
+    case 'blocks': {
+      const s = game({ ...PLAY, battlefield: [...FIVE, ...CROWD] }, { ...THEIRS, battlefield: [...FIVE, ...CROWD] });
+      const attackers = ids(s, them, CROWD);
+      const [a, b, c, d, e] = ids(s, me, ['pondus', 'shroon', 'wasp', 'merfolk', 'insect']);
+      const blockers = { [a]: attackers[0], [c]: attackers[6], [d]: attackers[8], [b]: attackers[9], [e]: attackers[9] };
+      return { ...withPlayer(withPlayer(s, them, (p) => ({ ...p, attackers })), me, (p) => ({ ...p, blockers })),
+        currentTurn: them, priorityPlayer: me, phase: 'combat', combatStep: 'blocks' };
+    }
+    case 'blocked': case 'overrun': {
+      const crowd = scene === 'overrun';
+      const s = game(crowd ? { ...PLAY, battlefield: [...FIVE, ...CROWD] } : PLAY, { ...THEIRS, battlefield: [...FIVE, ...(crowd ? CROWD : ['cephalodon', 'insect', 'merfolk', 'wasp'])] });
+      const attackers = ids(s, me, crowd ? CROWD.slice(0, 8) : ['pondus', 'wasp']);
+      const by = ids(s, them, crowd ? CROWD.slice(2, 8) : ['cephalodon', 'insect', 'wasp']);
+      const blockers = Object.fromEntries(by.map((id, i) => [id, attackers[crowd ? [0, 2, 3, 5, 6, 7][i] : Math.floor(i / 2)]]));
+      return { ...withPlayer(withPlayer(s, me, (p) => ({ ...p, attackers })), them, (p) => ({ ...p, blockers })), phase: 'combat', combatStep: 'pre-damage' };
     }
     case 'answer': case 'cancel': {
       const cancels = scene === 'cancel';
