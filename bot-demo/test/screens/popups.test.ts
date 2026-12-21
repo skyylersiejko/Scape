@@ -10,6 +10,7 @@ import {
 import type { Seat } from '../../src/screens/board/words';
 import type { GameState } from '../../src/types';
 import { BOT, HOSTILE, HUMAN, genesis, withPlayer } from '../match/local/fakes';
+import { seen } from '../ui/seen';
 
 const willow: Seat = { uid: HUMAN, opponent: 'Willow', online: false };
 const hostile: Seat = { uid: HUMAN, opponent: HOSTILE, online: true };
@@ -20,7 +21,7 @@ function draw(html: string): HTMLElement {
   return page;
 }
 const words = (page: ParentNode, selector: string): string[] =>
-  [...page.querySelectorAll(selector)].map((el) => el.textContent!.replace(/\s+/g, ' ').trim());
+  [...page.querySelectorAll(selector)].map((el) => seen(el).replace(/\s+/g, ' ').trim());
 
 /** The player's combat, with a Pondus (3) and two Merfolk (2) attacking, one of which Willow's Insect blocks. */
 function combat(): GameState {
@@ -44,7 +45,7 @@ describe('the windows over the board', () => {
     ] as GameState['stack'] };
     const page = draw(stackPopup(s, willow));
     expect(words(page, '.stack-entry-info')).toEqual(["2 Cancel (YOU) → Willow's Ignite (1)", '1 Ignite (Willow) → You']);
-    expect(words(page, '.priority-banner-player')).toEqual(['⚡ Answer, or pass to Willow.']);
+    expect(words(page, '.priority-banner-player')).toEqual(['[bolt] Answer, or pass to Willow.']);
     expect(stackPopup({ ...s, stack: [] }, willow)).toBe('');
   });
 
@@ -52,14 +53,14 @@ describe('the windows over the board', () => {
     const s: GameState = { ...genesis(), priorityPlayer: HUMAN, stack: [
       { id: 's1', cardDefId: 'ignite', playerId: BOT, target: 'opponent' },
     ] as GameState['stack'] };
-    const pass = '<button id="btn-pass-priority">⚡ Pass Priority</button>';
+    const pass = '<button id="btn-pass-priority">Pass Priority</button>';
     const column = draw(stackColumn(s, willow, pass));
     expect(words(column, '.stack-entry-info')).toEqual(['1 Ignite (Willow) → You']);
     // The line in the middle of the board says what to do: here only the button, at the foot.
     expect(words(column, '.priority-banner-player')).toEqual([]);
     expect([...column.querySelectorAll('.stack-col > *')].at(-1)!.innerHTML).toBe(pass);
     // Nothing on the stack: the button alone. Neither: no column.
-    expect(words(draw(stackColumn({ ...s, stack: [] }, willow, pass)), '.stack-col')).toEqual(['⚡ Pass Priority']);
+    expect(words(draw(stackColumn({ ...s, stack: [] }, willow, pass)), '.stack-col')).toEqual(['Pass Priority']);
     expect(stackColumn({ ...s, stack: [] }, willow, '')).toBe('');
     // A card put onto the stack, before the game waits for the player: the stack's own Pass.
     expect(draw(stackColumn(s, willow, '')).querySelector('.stack-foot #btn-pass-in-stack')).not.toBeNull();
@@ -73,16 +74,16 @@ describe('the windows over the board', () => {
     expect(words(draw(ritualTargetPopup(withLand, willow, aims)), '.btn-target')).toEqual(['Insect (1/1)']);
     const ignite: GameState = { ...s, pendingRitualTarget: { ritualName: 'Ignite Surge', uid: HUMAN, igniteBoost: 1 } };
     const page = draw(ritualTargetPopup(ignite, willow, aims));
-    expect(words(page, '.btn-target')).toEqual(['Willow']);
+    expect(words(page, '.btn-target')).toEqual(['[target] Willow']);
     expect(words(page, '.dialog-text')).toEqual(['Ritual Ignite deals 3 damage and costs 1 WP. Choose a target.']);
   });
 
   it('the phase stop, the settings and the turn: what only a local game has', () => {
-    expect(words(draw(stopPopup('combat')), '.bp-phase-btn.btn-danger')).toEqual(['Combat ✓ ACTIVEAttack & block']);
+    expect(words(draw(stopPopup('combat')), '.bp-phase-btn.btn-danger')).toEqual(['Combat [check] ACTIVEAttack & block']);
     expect(draw(stopPopup(null)).querySelector('#btn-bp-clear')).toBeNull();
     const buttons = (online: boolean) => words(draw(settingsPopup(online, false)), '.dialog-choices button');
-    expect(buttons(false)).toEqual(['⏸ Pause Game', '🏠 Leave this game(it ends)', '🏳 Concede', '🐛 Report a Bug']);
-    expect(buttons(true)).toEqual(['🏠 Exit to Lobby(game stays active)', '🏳 Concede', '🐛 Report a Bug']);
+    expect(buttons(false)).toEqual(['[pause] Pause Game', '[home] Leave this game(it ends)', '[flag] Concede', '[bug] Report a Bug']);
+    expect(buttons(true)).toEqual(['[home] Exit to Lobby(game stays active)', '[flag] Concede', '[bug] Report a Bug']);
     expect(draw(turnPopup(true, willow)).querySelector('#btn-turn-popup-yield')).not.toBeNull();
     expect(draw(turnPopup(true, hostile)).querySelector('#btn-turn-popup-yield')).toBeNull();
   });

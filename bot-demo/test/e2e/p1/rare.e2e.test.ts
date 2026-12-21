@@ -122,8 +122,8 @@ describe.skipIf(!ENABLED)(`rare states in the browsers (${PROJECT})`, () => {
     const victimSide = person(victim, { decide: passesOnly });
     await playBoth([strikerSide, victimSide], { limitMs: 120_000 });
     expect([strikerSide.result, victimSide.result]).toEqual(['victory', 'defeat']);
-    expect(await winTitle(striker.page)).toBe('🏆 VICTORY!');
-    expect(await winTitle(victim.page)).toBe('💀 DEFEAT!');
+    expect(await winTitle(striker.page)).toBe('VICTORY!');
+    expect(await winTitle(victim.page)).toBe('DEFEAT!');
     const end = await replayed(world, mid);
     expect(end.state.winner).toBe(striker.uid);
     expect(end.state.endReason).toBe('finalBlow');
@@ -193,8 +193,8 @@ describe.skipIf(!ENABLED)(`rare states in the browsers (${PROJECT})`, () => {
       loser: [await winTitle(bob.page), await read(bob.page, '#win-overlay p')],
       result: [await read(ann.page, '#match-result-why'), await read(bob.page, '#match-result-why')],
     };
-    expect(texts.winner).toEqual(['🏆 VICTORY!', `You defeated ${bob.guest}!`]);
-    expect(texts.loser).toEqual(['💀 DEFEAT!', `${ann.guest} won this time!`]);
+    expect(texts.winner).toEqual(['VICTORY!', `You defeated ${bob.guest}!`]);
+    expect(texts.loser).toEqual(['DEFEAT!', `${ann.guest} won this time!`]);
     notes.imagination = {
       moves: end.moves.length, turns: end.state.turnNumber, uses: counter, texts,
       plan: plan && { usedAt: plan.usedAt, turns: plan.turns, planMs }, usedAt,
@@ -235,7 +235,7 @@ describe.skipIf(!ENABLED)(`rare states in the browsers (${PROJECT})`, () => {
     const leaver = ann;
     await concede(leaver);
     await until('both at the end', async () => [await winTitle(ann.page), await winTitle(bob.page)], ([x, y]) => x !== '' && y !== '', 30_000);
-    expect([await winTitle(ann.page), await winTitle(bob.page)]).toEqual(['💀 DEFEAT!', '🏆 VICTORY!']);
+    expect([await winTitle(ann.page), await winTitle(bob.page)]).toEqual(['DEFEAT!', 'VICTORY!']);
     const end = await replayed(world, mid);
     expect(end.state.endReason).toBe('concede');
     expect(end.m.result?.claim).toMatchObject({ w: bob.uid, why: 'concede' });

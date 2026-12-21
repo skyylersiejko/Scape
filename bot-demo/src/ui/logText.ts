@@ -3,8 +3,11 @@
 // The log is part of the game's state and the same for both players, so the engine writes players
 // and cards into it by their ids: "<uid> drew 1 card(s).", "<uid> cast Spike → c68 — on stack.".
 // Who "You" are and what a card is called is decided here, on the screen. The state keeps every
-// line as the engine wrote it.
+// line as the engine wrote it, the sign at the start of a line about a moment of the game too: the screen draws
+// that as its icon (LOG_SIGNS).
 import type { Uid } from '../game/actions/types';
+import { esc } from './escape';
+import { icon, type IconName } from './icons';
 
 export interface LogReader {
   readonly me: Uid;
@@ -46,7 +49,24 @@ const RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [/\b(card|landscape)\(s\)/g, '$1s'],
 ];
 
-/** Plain text, not HTML: escape it before it goes into a template. */
+/**
+ * The signs the engine writes before a line about a moment of the game (a ritual, a final blow, a card that came
+ * by itself), and the icon of each. The engine's words stay as they are: both players' games compare the log.
+ */
+export const LOG_SIGNS: Readonly<Record<string, IconName>> = {
+  '🍃': 'leaf', '⚔': 'attack', '⚡': 'bolt', '🚫': 'cancel', '🌱': 'sprout', '🌿': 'landscape',
+  '🔥': 'flame', '🦅': 'flyer', '⭐': 'star', '🌀': 'spiral', '📖': 'book', '📚': 'book',
+  '💀': 'skull', '🌟': 'star',
+};
+
+/** A line as `logText` gives it, as markup: the sign it begins with as its icon, its words escaped. */
+export function logLineHtml(text: string): string {
+  const space = text.indexOf(' ');
+  const sign = space > 0 ? LOG_SIGNS[text.slice(0, space).replace(/\uFE0F$/, '')] : undefined;
+  return sign ? `${icon(sign)} ${esc(text.slice(space + 1))}` : esc(text);
+}
+
+/** Plain text, not HTML: escape it before it goes into a template, or give it to logLineHtml. */
 export function logText(line: string, reader: LogReader): string {
   const { me, them } = reader;
   // The longer id first, so that an id that begins the other one never cuts it short.

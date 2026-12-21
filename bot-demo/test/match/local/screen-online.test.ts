@@ -9,6 +9,7 @@ import { createInitialGameState, getPlayerState } from '../../../src/game/engine
 import { applyAction } from '../../../src/game/reducer';
 import { LocalBotController } from '../../../src/match/LocalBotController';
 import { GameScreen } from '../../../src/screens/GameScreen';
+import { seen } from '../../ui/seen';
 import { skinUrl } from '../../../src/ui/skin';
 import { DESKTOP, FakeOnlineController, HOSTILE, HUMAN, PHONE, SEED, T, genesis, mount, windowSize } from './fakes';
 
@@ -158,32 +159,32 @@ describe('online mode', () => {
     const timer = () => q(el, '#priority-timer')!.textContent;
     const main = s.deadline!;
     expect(main).toMatchObject({ kind: 'main', at: T + 30_000 });
-    expect(timer()).toBe('⏱ 26s · you');
+    expect(timer()).toBe('26s · you');
     await vi.advanceTimersByTimeAsync(2_000);
-    expect(timer()).toBe('⏱ 24s · you');
+    expect(timer()).toBe('24s · you');
     await vi.advanceTimersByTimeAsync(main.at - ctl.now() - 12_300);
-    expect(timer()).toBe('⏱ 13s · you');
+    expect(timer()).toBe('13s · you');
     await vi.advanceTimersByTimeAsync(12_000);
-    expect(timer()).toBe('⏱ 1s · you');
+    expect(timer()).toBe('1s · you');
     await vi.advanceTimersByTimeAsync(600);
-    expect(timer()).toBe('⏱ 0s · you');
+    expect(timer()).toBe('0s · you');
     // The timeout arrives: the step moves on, with its own time.
     expect(ctl.arrive(s.currentTurn, { t: 'claimTimeout' }).ok).toBe(true);
-    expect(timer()).toMatch(/^⏱ [1-9]\d*s · /);
+    expect(timer()).toMatch(/^[1-9]\d*s · /);
   });
 
   it('shows the opponent\'s countdown under their name', () => {
     const s = startedOnline();
     const ctl = new FakeOnlineController(s, other(s, s.currentTurn));
     const el = open(ctl, 'Bob');
-    expect(q(el, '#priority-timer')!.textContent).toBe('⏱ 30s · Bob');
+    expect(q(el, '#priority-timer')!.textContent).toBe('30s · Bob');
   });
 
   it.each([
     ['the wide board', DESKTOP, { '.center-turn-label': "Ann's turn", '.center-phase-desc': 'Ann plays cards.' }],
     ["a phone's board", PHONE, {
-      '.center-turn-label': "👤 Ann's turn", '.turn-info > span': "👤 Ann's turn",
-      '.priority-bot': "⚡ Ann's priority", '.priority-field-bot': '⚡ Ann has priority',
+      '.center-turn-label': "[player] Ann's turn", '.turn-info > span': "[player] Ann's turn",
+      '.priority-bot': "[bolt] Ann's priority", '.priority-field-bot': '[bolt] Ann has priority',
     }],
   ] as const)("keeps the opponent's name as written in the lines about the turn and the priority, and the rest in plain words: %s", (_, size, lines) => {
     windowSize(size);
@@ -194,8 +195,8 @@ describe('online mode', () => {
     const el = open(ctl, 'Ann');
     // Their turn comes, with their priority: the popup, and what the board says about it.
     ctl.snapshot({ ...s, phase: 'play1', priorityPlayer: them });
-    expect(q(el, '.turn-popup-title')!.textContent).toBe("👤 Ann's turn");
-    for (const [sel, text] of Object.entries(lines)) expect(q(el, sel)!.textContent, sel).toBe(text);
+    expect(seen(q(el, '.turn-popup-title'))).toBe("[player] Ann's turn");
+    for (const [sel, text] of Object.entries(lines)) expect(seen(q(el, sel)), sel).toBe(text);
   });
 
   it('a refused move is a toast for this player and changes nothing', async () => {
@@ -206,12 +207,12 @@ describe('online mode', () => {
     ctl.mode = { refuse: 'the server said no' };
     q(el, '#btn-next-phase')!.click();
     await settle();
-    expect(q(el, '#notice-toast')!.textContent).toBe('⚠That did not work: the server said no.');
+    expect(seen(q(el, '#notice-toast'))).toBe('[warning]That did not work: the server said no.');
     expect(ctl.state).toBe(before);
     ctl.mode = 'throw';
     q(el, '#btn-next-phase')!.click();
     await settle();
-    expect(q(el, '#notice-toast')!.textContent).toBe('⚠That did not work: network down.');
+    expect(seen(q(el, '#notice-toast'))).toBe('[warning]That did not work: network down.');
     expect(ctl.state).toBe(before);
   });
 

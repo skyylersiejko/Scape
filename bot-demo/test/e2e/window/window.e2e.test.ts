@@ -105,7 +105,7 @@ async function keepTheTurn(page: Page): Promise<void> {
   return clickVisible(page.locator(LANDSCAPE_IN_HAND).first());
 }
 
-/** Reads the countdown ("⏱ 2s · you") of each page; a page without one gives nothing. */
+/** Reads the countdown ("2s · you") of each page; a page without one gives nothing. */
 async function readCountdowns(players: readonly Player[]): Promise<Reading[]> {
   const out: Reading[] = [];
   for (const { name, page } of players) {

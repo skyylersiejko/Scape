@@ -8,6 +8,7 @@ import type { GameAction } from '../../src/game/actions/types';
 import { createInitialGameState } from '../../src/game/engine';
 import { applyAction } from '../../src/game/reducer';
 import { GameScreen } from '../../src/screens/GameScreen';
+import { seen } from '../ui/seen';
 import { DESKTOP, FakeOnlineController, HOSTILE, PHONE, SEED, T, mount, windowSize, withPlayer } from '../match/local/fakes';
 
 const ANN = 'uid-ann-7f3';
@@ -48,7 +49,7 @@ function open(state: GameState, opponentName = 'Bo'): { el: HTMLElement; bo(acti
   return { el: mount(screen.getElement()), bo: by(BO), ann: by(ANN) };
 }
 
-const words = (el: HTMLElement, sel: string) => el.querySelector(sel)?.textContent?.trim();
+const words = (el: HTMLElement, sel: string) => { const node = el.querySelector(sel); return node ? seen(node).trim() : undefined; };
 /** The line as it reads. */
 const line = (el: HTMLElement) => ['.center-phase-text', '.center-turn-label', '.center-phase-desc'].map((sel) => words(el, sel));
 
@@ -111,22 +112,22 @@ describe("the wide board's line between the two sides", () => {
 
   // Pass Priority is not among them: it stands at the foot of the stack's column at the right (popups.ts stackColumn).
   it.each<[string, GameState, string[], boolean]>([
-    ['Ann\'s play phase', at(ANN, 'play1'), ['⏩ End Turn', '🔮 Rituals', '▶ Next Phase'], true],
-    ['ten cards in her yard', having(at(ANN, 'play1'), { yard: LANDS(10) }), ['⏩ End Turn', '🔮 Rituals', '💀 Last Breath', '▶ Next Phase'], true],
-    ['two landscapes in her ritual zone', having(at(ANN, 'play1'), { ritualZone: LANDS(2) }), ['⏩ End Turn', '🔮 Rituals', '🃏 Draw a card', '▶ Next Phase'], true],
-    ['her attackers', at(ANN, 'combat', 'attackers'), ['⚔ Attack with All (1)', '✅ Done Declaring Attackers'], false],
-    ['her attackers, and a spell to study', having(at(ANN, 'combat', 'attackers'), { yard: ['ignite'], battlefield: ['landscape'] }), ['🔮 Rituals', '✅ Done Declaring Attackers'], false],
+    ['Ann\'s play phase', at(ANN, 'play1'), ['[end-turn] End Turn', '[ritual] Rituals', '[play] Next Phase'], true],
+    ['ten cards in her yard', having(at(ANN, 'play1'), { yard: LANDS(10) }), ['[end-turn] End Turn', '[ritual] Rituals', '[skull] Last Breath', '[play] Next Phase'], true],
+    ['two landscapes in her ritual zone', having(at(ANN, 'play1'), { ritualZone: LANDS(2) }), ['[end-turn] End Turn', '[ritual] Rituals', '[draw] Draw a card', '[play] Next Phase'], true],
+    ['her attackers', at(ANN, 'combat', 'attackers'), ['[attack] Attack with All (1)', '[check] Done Declaring Attackers'], false],
+    ['her attackers, and a spell to study', having(at(ANN, 'combat', 'attackers'), { yard: ['ignite'], battlefield: ['landscape'] }), ['[ritual] Rituals', '[check] Done Declaring Attackers'], false],
     ['her answer in Bo\'s turn', at(BO, 'play2', 'none', ANN), [], true],
-    ['the same, and a spell to study', having(at(BO, 'play2', 'none', ANN), { yard: ['ignite'], battlefield: ['landscape'] }), ['🔮 Rituals'], true],
+    ['the same, and a spell to study', having(at(BO, 'play2', 'none', ANN), { yard: ['ignite'], battlefield: ['landscape'] }), ['[ritual] Rituals'], true],
     ['the same, and a spell that she can\'t pay for', having(at(BO, 'play2', 'none', ANN), { yard: ['spike'], battlefield: ['landscape'] }), [], true],
-    ['the same, and ten cards in her yard', having(at(BO, 'play2', 'none', ANN), { yard: LANDS(10) }), ['💀 Last Breath'], true],
-    ['the same, and two landscapes in her ritual zone', having(at(BO, 'play2', 'none', ANN), { ritualZone: LANDS(2) }), ['🃏 Draw a card'], true],
+    ['the same, and ten cards in her yard', having(at(BO, 'play2', 'none', ANN), { yard: LANDS(10) }), ['[skull] Last Breath'], true],
+    ['the same, and two landscapes in her ritual zone', having(at(BO, 'play2', 'none', ANN), { ritualZone: LANDS(2) }), ['[draw] Draw a card'], true],
     ['Bo has priority', having(at(BO, 'play2'), { yard: [...LANDS(10), 'ignite'], battlefield: ['landscape'], ritualZone: LANDS(2) }), [], false],
   ])('the buttons beside it are what the rules allow now: %s', (_when, state, expected, pass) => {
     const { el } = open(state);
-    expect([...el.querySelectorAll('.action-bar button')].map((b) => b.textContent!.trim())).toEqual(expected);
-    expect([...el.querySelectorAll('.stack-col .stack-foot button')].map((b) => `${b.id} ${b.textContent!.trim()}`))
-      .toEqual(pass ? ['btn-pass-priority ⚡ Pass Priority'] : []);
+    expect([...el.querySelectorAll('.action-bar button')].map((b) => seen(b).trim())).toEqual(expected);
+    expect([...el.querySelectorAll('.stack-col .stack-foot button')].map((b) => `${b.id} ${seen(b).trim()}`))
+      .toEqual(pass ? ['btn-pass-priority [bolt] Pass Priority'] : []);
   });
 
   it.each([
@@ -167,7 +168,7 @@ describe("the wide board's line between the two sides", () => {
     windowSize(PHONE);
     const { el } = open(at(BO, 'play1', 'none', ANN));
     expect(el.classList.contains('wide')).toBe(false);
-    expect(words(el, '.center-turn-label')).toBe("👤 Bo's turn");
+    expect(words(el, '.center-turn-label')).toBe("[player] Bo's turn");
     expect(el.dataset).toMatchObject({ phase: 'play1', turn: 'them', priority: 'you' });
   });
 });

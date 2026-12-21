@@ -9,6 +9,7 @@ import '../styles/chat.css';
 import { timeText, type ActResult, type Wait } from '../net/rate';
 import { isMessageText } from '../net/social-contract';
 import { el } from './dom';
+import { iconEl } from './icons';
 import type { MessageAction } from './message-actions';
 import { displayText, sendableText } from './sanitize';
 
@@ -176,7 +177,7 @@ export class ChatLog<M extends LogMessage> {
     return row;
   }
 
-  /** The "⋯" button of a message, or nothing when there is nothing to do with it. */
+  /** The More button of a message (its icon: more), or nothing when there is nothing to do with it. */
   private menuFor(message: M): HTMLElement[] {
     const { actionsFor } = this.options;
     if (!actionsFor || actionsFor(message).length === 0) return [];
@@ -190,7 +191,7 @@ export class ChatLog<M extends LogMessage> {
           if (!wasOpen) this.openActions(message, open, actionsFor(message));
         },
       },
-    }, '⋯');
+    }, iconEl('more'));
     return [open];
   }
 
@@ -198,7 +199,7 @@ export class ChatLog<M extends LogMessage> {
     return [...this.list.querySelectorAll<HTMLElement>('.chatlog-more')];
   }
 
-  /** The Tab key stops at one of the "⋯" buttons, the newest; the arrow keys go from one to the next. */
+  /** The Tab key stops at one of the More buttons, the newest; the arrow keys go from one to the next. */
   private reachMenusOnce(stop = this.menus().at(-1)): void {
     for (const menu of this.menus()) menu.tabIndex = menu === stop ? 0 : -1;
   }

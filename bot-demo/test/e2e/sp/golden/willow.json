@@ -596,7 +596,7 @@
   ],
   "end": {
     "result": "victory",
-    "title": "🏆 VICTORY!",
+    "title": "VICTORY!",
     "text": "You defeated the bot!",
     "at": 63900,
     "you": {

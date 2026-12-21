@@ -7,6 +7,7 @@
 import { finalBlowStriker, owedChoice } from '../../game/pending';
 import { isBeing } from '../../game/rules';
 import { esc } from '../../ui/escape';
+import { icon } from '../../ui/icons';
 import type { CardInstance, PlayerGameState } from '../../types';
 import { stackColumn } from './popups';
 import { fan, lies, stacked, upright } from './cards';
@@ -26,7 +27,7 @@ export function wideBoard(v: View): string {
             <div class="ancient-col">
               ${card}
               <div class="yard-col">
-                <button class="yard-btn" id="${id}" title="Yard">🪦 ${side.yard.length}</button>
+                <button class="yard-btn" id="${id}" title="Yard">${icon('yard', { label: 'Yard' })} ${side.yard.length}</button>
                 ${side === ps && ps.exile.length > 0 ? `<div class="exile-count">Exiled: ${ps.exile.length}</div>` : ''}
               </div>
             </div>`;
@@ -52,8 +53,8 @@ export function wideBoard(v: View): string {
             ${PHASES.map(({ id, name }) => `<span class="phase-step ${gs.phase === id ? 'active' : ''}" title="${name}">${name.replace(/ \d$/, '')}</span>`).join('')}
           </div>
           ${v.clock}
-          ${stopButton(table, '⏸ Stop')}
-          <button id="btn-settings" class="btn-settings" title="Settings">⚙</button>
+          ${stopButton(table, `${icon('pause')} Stop`)}
+          <button id="btn-settings" class="btn-settings" title="Settings">${icon('gear', { label: 'Settings' })}</button>
         </div>
       </div>
 
@@ -91,7 +92,7 @@ export function wideBoard(v: View): string {
             <div class="ritual-col">
               <div class="zone-label">Ritual</div>
               <div class="ritual-zone ${forming.length > 0 ? 'ritual-zone-forming' : ''} ${v.ritualLit ? 'ritual-lit' : ''}" id="ritual-zone" data-drop="ritual" style="${stacked(ps.ritualZone.length)}">${
-                cards.ritual || '<div class="ritual-hint">Drag 🌿 🐉 ✨ here to form a ritual</div>'}</div>
+                cards.ritual || `<div class="ritual-hint">Drag ${icon('landscape', { label: 'landscapes' })} ${icon('being', { label: 'beings' })} ${icon('spell', { label: 'spells' })} here to form a ritual</div>`}</div>
             </div>
           </div>
         </div>
@@ -108,7 +109,7 @@ export function wideBoard(v: View): string {
         <div class="hand-cards fan" id="hand-cards" style="${upright(v.hand.length)}">${cards.hand}</div>
         <div class="log-bar ${table.logOpen ? 'is-open' : ''}">
           <div class="game-log" id="game-log">${logHtml(gs, seat, LOG_LINES)}</div>
-          <button id="btn-log" class="log-toggle" aria-expanded="${table.logOpen}" title="${table.logOpen ? 'Close the log' : 'Open the log'}">${table.logOpen ? '▾ Log' : '▴ Log'}</button>
+          <button id="btn-log" class="log-toggle" aria-expanded="${table.logOpen}" title="${table.logOpen ? 'Close the log' : 'Open the log'}">${icon(table.logOpen ? 'caret-down' : 'caret-up')} Log</button>
         </div>
         <div class="my-life">
           <span class="my-life-words"><b>You</b><span class="my-life-deck">${ps.deck.length} in the deck</span></span>

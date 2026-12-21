@@ -212,8 +212,8 @@ describe('mobile (E12): the screens without a server', () => {
       await harness(d, 'board');
       const wp = await harnessCall<number>(page, 'wp');
       await hold(context, page, '#my-landscapes .card');
-      expect(await page.$$eval('#card-sheet .card-sheet-item', (items) => items.map((i) => i.textContent))).toEqual(
-        ['🔥 Sacrifice (+1 WP)', '🔮 Add to ritual', 'ℹ Card details']);
+      expect(await page.$$eval('#card-sheet .card-sheet-item', (items) => items.map((i) => i.textContent?.trim()))).toEqual(
+        ['Sacrifice (+1 WP)', 'Add to ritual', 'Card details']);
       await tap(page, '#card-sheet .card-sheet-item[data-item="sacrifice-landscape"]');
       expect(await harnessCall<number>(page, 'wp')).toBe(wp + 1);
       expect(await page.locator('#card-sheet').count()).toBe(0);

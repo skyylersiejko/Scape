@@ -1,5 +1,5 @@
 // What a player can do with one chat message: Report, Delete, Mute, ... The lobby chat and the chat
-// of a match offer it at each message, behind a "⋯" button; a message without any has no button.
+// of a match offer it at each message, behind a More button; a message without any has no button.
 //
 // The chats know nothing about the actions. A feature writes a MessageActions in a file of its own
 // and adds it to MESSAGE_ACTIONS, at the end of this file:

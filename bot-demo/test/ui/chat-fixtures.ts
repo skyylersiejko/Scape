@@ -1,6 +1,7 @@
 // What the tests of the chats' screens share: hostile texts, and a layout for happy-dom, which has
 // none. Not a test file.
 import { expect, vi } from 'vitest';
+import { iconOf } from './seen';
 
 /** Runs as code wherever it is taken for markup. nothingRan() tells. */
 export const MARKUP = '<img src=x onerror="window.hit = 1"><script>window.hit = 1</script><b>bold</b>';
@@ -12,9 +13,9 @@ export const UNSEEN = '\u200b\u200c\u200d\u2060\ufeff'.repeat(100);
 /** A word with no place to break it. */
 export const LONG_WORD = 'W'.repeat(280);
 
-/** No text under `root` has become an element, and none has run. */
+/** No text under `root` has become an element, and none has run. The game's own icons are its pictures. */
 export function nothingRan(root: ParentNode): void {
-  expect(root.querySelectorAll('img, script, b, iframe, svg, a, style')).toHaveLength(0);
+  expect([...root.querySelectorAll('img, script, b, iframe, svg, a, style')].filter((node) => iconOf(node) === null)).toHaveLength(0);
   expect((window as unknown as { hit?: number }).hit).toBeUndefined();
 }
 

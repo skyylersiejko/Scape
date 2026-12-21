@@ -7,6 +7,7 @@ import { getOpponentState, getPartialRitualMatches, getPlayerState, ritualChance
 import { getPending } from '../../game/pending';
 import { canAttack, canBlock, isBeing, isLandscape, landscapesOf, priceOf } from '../../game/rules';
 import { esc } from '../../ui/escape';
+import { icon } from '../../ui/icons';
 import type { CardInstance, GamePhase, GameState, PendingKind, PlayerGameState } from '../../types';
 import { cardHtml, mouseHint, type CardLook } from './cards';
 import { phaseOf, type Seat } from './words';
@@ -92,8 +93,8 @@ export function boardView(gs: GameState, table: Table) {
     gs, seat, table, ps, opp, myTurn, myPriority, oppLandscapes, oppBeings, myLandscapes, myBeings, hand, myAttackers, attacking, blocking,
     /** The other player's name, for markup. */
     them: esc(seat.opponent),
-    /** A local game's other player is no person. */
-    face: seat.online ? '👤' : '🤖',
+    /** The other player's icon, as markup: online a person, in a local game Willow. */
+    face: icon(seat.online ? 'player' : 'willow'),
     attackZone: pickingAttackers || myAttackers.length > 0,
     /** The player has picked a blocker and clicks one of the attackers next. */
     picksAttacker: blocking && selected !== null,
@@ -132,7 +133,7 @@ export function boardView(gs: GameState, table: Table) {
     theirHand: opp.hand.map(() =>
       `<div class="card-back"><div class="card-back-inner"><img src="${table.cardBacks.theirs}" alt="?" onerror="this.outerHTML='?'" /></div></div>`).join(''),
     /** GameScreen.updateTimerDisplay alone writes into it: a clock may start after the board was drawn. */
-    clock: '<span id="priority-timer" class="priority-timer" hidden></span>',
+    clock: `<span id="priority-timer" class="priority-timer" hidden>${icon('timer')}<span class="priority-timer-text"></span></span>`,
     actionBar: buttons.bar,
     /** Pass Priority, while the game waits for it: the wide board has it at the foot of the stack, a phone's in the bar. Empty: there is none. */
     pass: buttons.pass,
@@ -147,7 +148,7 @@ export const wpLook = (willPower: number): string => (willPower <= 5 ? 'is-low' 
 /** Online there is no phase stop. `label`: while none is set. */
 export const stopButton = ({ seat, stop }: Table, label: string): string => (seat.online ? ''
   : `<button id="btn-stop-auto" class="${stop ? 'btn-danger' : 'btn-gold'}" title="Pause the game when a phase of yours begins">${
-    stop ? `🔴 Stop at ${phaseOf(stop).name}` : label}</button>`);
+    stop ? `${icon('stop')} Stop at ${phaseOf(stop).name}` : label}</button>`);
 
 /** At the hand: always there, so that nothing beside it moves, and dark while the rules don't allow it. (A finger has the card's sheet as well.) */
 export const discardThreeButton = (table: Table): string =>
@@ -182,31 +183,31 @@ function actionBar(gs: GameState, { seat, wide, can }: Table, ritual: boolean): 
   const right: string[] = [];
   let pass = '';
   const button = (id: string, look: string, label: string, more = ''): string => `<button id="${id}" class="${look}"${more}>${label}</button>`;
-  const passing = (look: string, label = '⚡ Pass Priority'): string => button('btn-pass-priority', look, label, wide ? ' title="Or press Space"' : '');
+  const passing = (look: string, label = `${icon('bolt')} Pass Priority`): string => button('btn-pass-priority', look, label, wide ? ' title="Or press Space"' : '');
   const playing = (wait === 'main' || wait === 'early') && gs.phase !== 'combat';
 
   if (wait === 'blocks') {
-    right.push(button('btn-done-blocks', 'btn-green pulse-anim', '🛡 Done Blocking'));
+    right.push(button('btn-done-blocks', 'btn-green pulse-anim', `${icon('block')} Done Blocking`));
   } else if (wait !== 'main' && wait !== 'early') {
     // Label the window the player is actually in, so "pass" is not ambiguous.
-    pass = passing('btn-gold pulse-anim', wait === 'predamage' ? '⚡ Pass Priority (before damage)' : undefined);
+    pass = passing('btn-gold pulse-anim', wait === 'predamage' ? `${icon('bolt')} Pass Priority (before damage)` : undefined);
   } else if (playing) {
     // End Turn first on the left: never where Pass Priority stands (at the right end, or on the wide
     // board at the foot of the stack), so a second quick press on Pass Priority can't end the turn.
-    left.push(button('btn-end-turn', '', '⏩ End Turn'));
+    left.push(button('btn-end-turn', '', `${icon('end-turn')} End Turn`));
     pass = passing('btn-gold');
-    right.push(button('btn-next-phase', 'btn-green', '▶ Next Phase'));
+    right.push(button('btn-next-phase', 'btn-green', `${icon('play')} Next Phase`));
   } else if (gs.combatStep === 'attackers') {
     const more = moreAttackers(getPlayerState(gs, seat.uid)).length;
-    if (more > 0) left.push(button('btn-attack-all', 'btn-danger', `⚔ Attack with All (${more})`));
-    right.push(button('btn-done-attackers', 'btn-danger', '✅ Done Declaring Attackers'));
+    if (more > 0) left.push(button('btn-attack-all', 'btn-danger', `${icon('attack')} Attack with All (${more})`));
+    right.push(button('btn-done-attackers', 'btn-danger', `${icon('check')} Done Declaring Attackers`));
   } else {
-    right.push(button('btn-next-phase', 'btn-green', gs.combatStep === 'pre' ? '▶ Enter Attackers Phase' : '▶ Enter Combat'));
+    right.push(button('btn-next-phase', 'btn-green', `${icon('play')} ${gs.combatStep === 'pre' ? 'Enter Attackers Phase' : 'Enter Combat'}`));
   }
   // Study and Last Breath need only priority, as a spell does, and two cards of one name are a card at any time.
-  if (playing || can('study')) left.push(button('btn-rituals', ritual ? 'btn-gold pulse-anim' : 'btn-gold', '🔮 Rituals'));
-  if (can('lastBreath')) left.push(button('btn-last-breath', 'btn-danger', '💀 Last Breath'));
-  if (can('ritualDraw')) left.push(button('btn-ritual-draw', 'btn-green', '🃏 Draw a card'));
+  if (playing || can('study')) left.push(button('btn-rituals', ritual ? 'btn-gold pulse-anim' : 'btn-gold', `${icon('ritual')} Rituals`));
+  if (can('lastBreath')) left.push(button('btn-last-breath', 'btn-danger', `${icon('skull')} Last Breath`));
+  if (can('ritualDraw')) left.push(button('btn-ritual-draw', 'btn-green', `${icon('draw')} Draw a card`));
   // On a phone Pass Priority stands first at the right end of the bar.
   if (pass && !wide) right.unshift(pass);
   if (left.length + right.length === 0) return { bar: '', pass };

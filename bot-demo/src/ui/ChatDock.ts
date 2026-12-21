@@ -24,6 +24,7 @@ import { LOBBY_LIST_LIMIT, subscribeOnline, type OnlineSnapshot } from '../net/p
 import type { Rings } from '../net/social-contract';
 import { mountDmThread, type MountedThread } from './DmThread';
 import { el, setText } from './dom';
+import { iconEl } from './icons';
 import { fillFriendRow, friendRow, requestRow, syncList, unreadText } from './FriendsPanel';
 import { gateLine } from './gate';
 import { displayText } from './sanitize';
@@ -125,7 +126,7 @@ export function mountChatDock(ctx: ShellContext, deps: ChatDockDeps): ChatDock {
     class: 'dock-bar',
     attrs: { id: 'btn-chat-dock', type: 'button', 'aria-expanded': 'false', 'aria-controls': 'chat-dock-list' },
     on: { click: () => setList(!listOpen) },
-  }, el('span', { class: 'dock-bar-text' }, el('span', { attrs: { 'aria-hidden': 'true' } }, '💬 '), DOCK_TEXT.bar), badge);
+  }, el('span', { class: 'dock-bar-text' }, iconEl('chat'), ' ', DOCK_TEXT.bar), badge);
 
   const findInput = el('input', {
     class: 'dock-find-box',
@@ -334,7 +335,7 @@ export function mountChatDock(ctx: ShellContext, deps: ChatDockDeps): ChatDock {
     const dot = el('span', { class: 'activity-dot is-unknown', attrs: { 'aria-hidden': 'true' } });
     const winBadge = el('span', { class: 'dock-badge', attrs: { hidden: true } });
     const foldButton = el('button', { class: 'dock-window-fold', attrs: { id: `btn-${id}-fold`, type: 'button', 'aria-expanded': 'true' } });
-    const closeButton = el('button', { class: 'dock-window-close', attrs: { id: `btn-${id}-close`, type: 'button', 'aria-label': `${DOCK_TEXT.close}` } }, '✕');
+    const closeButton = el('button', { class: 'dock-window-close', attrs: { id: `btn-${id}-close`, type: 'button', 'aria-label': `${DOCK_TEXT.close}` } }, iconEl('close'));
     const head = el('div', { class: 'dock-window-head' }, dot, nameEl, winBadge, foldButton, closeButton);
     const box = el('section', { class: 'dock-window', attrs: { id: `${id}-window`, 'data-uid': who.uid, 'aria-labelledby': `${id}-title` } }, head);
     const state = { folded: false };
@@ -363,7 +364,7 @@ export function mountChatDock(ctx: ShellContext, deps: ChatDockDeps): ChatDock {
     win.state.folded = folded;
     win.el.classList.toggle('is-folded', folded);
     win.thread.el.hidden = folded;
-    win.foldButton.textContent = folded ? '▴' : '—';
+    win.foldButton.replaceChildren(iconEl(folded ? 'caret-up' : 'caret-down'));
     win.foldButton.setAttribute('aria-label', `${folded ? DOCK_TEXT.unfold : DOCK_TEXT.fold}`);
     win.foldButton.setAttribute('aria-expanded', String(!folded));
     win.thread.update();

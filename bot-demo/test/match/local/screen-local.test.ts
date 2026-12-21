@@ -11,6 +11,7 @@ import {
 } from '../../../src/game/engine';
 import { LocalBotController } from '../../../src/match/LocalBotController';
 import { GameScreen } from '../../../src/screens/GameScreen';
+import { seen } from '../../ui/seen';
 import { BOT, HOSTILE, HUMAN, T, genesis, mount, stripBookkeeping, withPlayer } from './fakes';
 
 type Zone = 'hand' | 'battlefield' | 'yard' | 'ritualZone';
@@ -132,7 +133,7 @@ describe('the local screen', () => {
     expect(getPlayerState(ctl.state, HUMAN).hand).toHaveLength(getPlayerState(before, HUMAN).hand.length + 1);
     expect(q(el, '#btn-ritual-draw')).toBeNull();
     const toast = q(el, '#ritual-toast .ritual-toast-msg');
-    expect(toast?.textContent).toBe(ctl.state.pendingRitualPopup!.replace(HUMAN, 'You'));
+    expect(seen(toast)).toBe(ctl.state.pendingRitualPopup!.replace(HUMAN, 'You').replace('🌿', '[landscape]'));
     toast!.closest('#ritual-toast')!.remove();
     // The next move does not raise it again.
     fromBox(el, q(el, `#my-landscapes .card`), 'sacrifice-landscape');
@@ -273,7 +274,7 @@ describe('the local screen', () => {
     target!.click();
     expect(ctl.state).toBe(before);
     expect(ctl.state.log).toBe(logBefore);
-    expect(q(el, '#notice-toast')!.textContent).toBe('⚠Too late: the game had already moved on.');
+    expect(seen(q(el, '#notice-toast'))).toBe('[warning]Too late: the game had already moved on.');
   });
 
   /** The player's play 1 with empty hands and tables; Willow's deck holds only Cancels, which she keeps for an answer. */

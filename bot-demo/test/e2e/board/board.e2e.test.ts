@@ -85,7 +85,7 @@ describe('the board of a wide window', () => {
       // The longest name is cut after the clock, where it says whose time it is, and nowhere does it push anything.
       await show(page, `crowd&around=ranked&notices&name=${LONGEST}`);
       expect((await look(page, 'longest-name', MOUSE)).filter((line) => !line.includes('(priority-timer) is cut off')), LONGEST).toEqual([]);
-      expect(await page.locator('#priority-timer').innerText()).toMatch(/^⏱ \d+s · Bart/);
+      expect(await page.locator('#priority-timer').innerText()).toMatch(/^\d+s · Bart/);
     }));
   }
 

@@ -62,7 +62,7 @@ describe('the rotate hint', () => {
   it('never pauses: the player\'s 30 s window runs out under it', () => {
     const { ctl, el } = open(humanMainPhase());
     expect(hint(el)!.hidden).toBe(false);
-    expect(el.querySelector('#priority-timer')!.textContent).toBe('⏱ 30s · you');
+    expect(el.querySelector('#priority-timer')!.textContent).toBe('30s · you');
     vi.advanceTimersByTime(29_999);
     expect(ctl.state.phase).toBe('play1');
     vi.advanceTimersByTime(1);

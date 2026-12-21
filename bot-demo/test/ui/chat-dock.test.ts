@@ -10,6 +10,7 @@ import { settle, type FakeServer } from '../net/chat-fakes';
 import { asks, befriend } from '../net/friends-fakes';
 import { FakeMatchmaker, fakeOnline, snapshotOf, user } from '../screens/lobby-fakes';
 import { NOON, finder, player, world, writes } from './friends-fixtures';
+import { seen as withIcons } from './seen';
 
 let server: FakeServer;
 let route: Route;
@@ -77,7 +78,7 @@ afterEach(() => {
 describe('where it is', () => {
   it('on every online page outside a match, with the unread count; hidden it reads nothing, and the count waits', async () => {
     const { ann, seen, go } = await docked();
-    expect([seen('#chat-dock .dock-bar-text'), seen('#chat-dock-unread')]).toEqual(['💬 Chats', null]);
+    expect([withIcons(document.querySelector('#chat-dock .dock-bar-text')), seen('#chat-dock-unread')]).toEqual(['[chat] Chats', null]);
     writes(server, 'bob', 'ann', 1);
     await settle();
     expect(seen('#chat-dock-unread')).toBe('1');

@@ -12,6 +12,8 @@ import { GameClock } from '../match/local/clock';
 import { BOT_UID, type WillowDriver } from '../match/local/WillowDriver';
 import { say } from '../ui/dom';
 import { esc } from '../ui/escape';
+import { icon, iconEl } from '../ui/icons';
+import { logLineHtml } from '../ui/logText';
 import { giveBack, keepsSpace } from '../ui/keyboard';
 import { refusalText, whyNotPlay } from '../ui/refusals';
 import {
@@ -299,8 +301,8 @@ export class GameScreen {
     popup.id = 'ritual-toast';
     popup.className = 'ritual-toast';
     popup.innerHTML = `
-      <div class="ritual-toast-icon">🔮</div>
-      <div class="ritual-toast-msg">${esc(inWords(this.gameState, this.seat, msg))}</div>
+      <div class="ritual-toast-icon">${icon('ritual', { size: 32 })}</div>
+      <div class="ritual-toast-msg">${logLineHtml(inWords(this.gameState, this.seat, msg))}</div>
       ${/^\S+ [-\dA-Z ]+: /.test(msg) ? '<div class="ritual-toast-sub">RITUAL ACTIVATED</div>' : ''}
     `;
     this.container.appendChild(popup);
@@ -323,14 +325,14 @@ export class GameScreen {
     const toast = document.createElement('div');
     toast.id = 'notice-toast';
     toast.className = 'ritual-toast';
-    const icon = document.createElement('div');
-    icon.className = 'ritual-toast-icon';
-    icon.textContent = '⚠';
+    const band = this.container.classList.contains('wide') ? this.container.querySelector('.center-phase-banner') : null;
+    const sign = document.createElement('div');
+    sign.className = 'ritual-toast-icon';
+    sign.append(iconEl('warning', { size: band ? 16 : 32 }));
     const text = document.createElement('div');
     text.className = 'ritual-toast-msg';
     text.textContent = msg;
-    toast.append(icon, text);
-    const band = this.container.classList.contains('wide') ? this.container.querySelector('.center-phase-banner') : null;
+    toast.append(sign, text);
     (band ?? this.container).appendChild(toast);
     this.clock.later(() => {
       toast.classList.add('ritual-toast-fade');
@@ -533,16 +535,17 @@ export class GameScreen {
   /** The only writer for the countdown element, its visibility included: whose time runs, and how much is left. */
   private updateTimerDisplay(): void {
     const el = this.container.querySelector<HTMLElement>('#priority-timer');
-    if (!el) return;
+    const words = el?.querySelector<HTMLElement>('.priority-timer-text');
+    if (!el || !words) return;
     const d = this.driver ? this.driver.countdown : this.gameState.deadline;
     el.hidden = !d || this.matchOver(this.gameState) || this.isHalted();
-    if (!d || el.hidden) return say(el, '');
+    if (!d || el.hidden) return say(words, '');
     const remaining = Math.max(0, d.at - this.ctl.now());
     const mine = d.actors.includes(this.seat.uid);
     // A final-blow window on its empty stack: the striker's clock, whose timeout declines.
     const label = d.kind === 'finalBlow' ? (mine ? 'your final blow' : `${this.seat.opponent}'s final blow`)
       : !mine ? this.seat.opponent : d.kind === 'blocks' ? 'blocks' : 'you';
-    say(el, `⏱ ${Math.ceil(remaining / 1000)}s · ${label}`);
+    say(words, `${Math.ceil(remaining / 1000)}s · ${label}`);
     el.classList.toggle('is-urgent', remaining <= 5000);
   }
 
@@ -601,7 +604,7 @@ export class GameScreen {
         : '';
       return `
         <div class="ancient-select-card" data-id="${defId}">
-          <div class="ancient-select-img">${imgTag}<span class="ancient-select-emoji">⭐</span></div>
+          <div class="ancient-select-img">${imgTag}<span class="ancient-select-sign">${icon('ancient', { size: 48 })}</span></div>
           <div class="ancient-select-name">${def.name}</div>
           <div class="ancient-select-desc">${def.description}</div>
         </div>
@@ -617,7 +620,7 @@ export class GameScreen {
     this.container.innerHTML = `
       <div class="ancient-selection-screen${this.seat.online ? ' is-online' : ''}">
         <div class="ancient-selection-header">
-          <h1 class="ancient-selection-title">⭐ CHOOSE YOUR ANCIENT ⭐</h1>
+          <h1 class="ancient-selection-title">${icon('ancient', { size: 32 })} CHOOSE YOUR ANCIENT ${icon('ancient', { size: 32 })}</h1>
           <p class="ancient-selection-subtitle">${this.seat.online && ps.ancient
             ? `Waiting for ${esc(this.seat.opponent)} to choose…`
             : howToUse}</p>
@@ -689,7 +692,8 @@ export class GameScreen {
   /** Concede: the settings close and the game ends as the player's loss. */
   private askConcede(): void {
     this.ask({
-      title: '🏳 Concede this game?',
+      title: 'Concede this game?',
+      sign: 'flag',
       body: 'This will count as a loss.',
       confirm: 'Concede',
       onConfirm: () => {
@@ -702,7 +706,8 @@ export class GameScreen {
 
   private askLastBreath(): void {
     this.ask({
-      title: '💀 Last Breath',
+      title: 'Last Breath',
+      sign: 'skull',
       body: 'Exile your entire yard and set WP to 1?',
       confirm: 'Last Breath',
       onConfirm: () => this.tryMove({ t: 'lastBreath' }),
@@ -841,7 +846,8 @@ export class GameScreen {
     const name = this.seat.opponent;
     const empty = getOpponentState(this.ctl.state, this.seat.uid).hand.length === 0;
     this.ask({
-      title: '🔮 Use Cavern of the See?',
+      title: 'Use Cavern of the See?',
+      sign: 'search',
       body: empty
         ? `${name} has no cards in hand, so it would do nothing.`
         : `You see ${name}'s hand and choose one card, which goes back into their deck. They draw one for it. Once you have looked, you have to choose.`,

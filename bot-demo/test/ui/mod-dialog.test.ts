@@ -380,7 +380,7 @@ describe('staff at the lobby chat', () => {
     expect(MESSAGE_ACTIONS).toEqual(expect.arrayContaining([reportAction, staffActions]));
   });
 
-  it('in the real chat: "⋯" has Report, Delete and Mute; Delete asks, then the message is gone with its log entry', async () => {
+  it('in the real chat: the More button has Report, Delete and Mute; Delete asks, then the message is gone with its log entry', async () => {
     poster(server, 'bob', 'Bob');
     const page = staffPage('mod1');
     const ctx = ctxOf(page);

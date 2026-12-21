@@ -5,7 +5,7 @@ import { getOpponentState, getPlayerState, priorityWindowMatches } from '../../g
 import { opponentOf } from '../../game/pending';
 import { inPlay } from '../../game/rules';
 import { esc } from '../../ui/escape';
-import { logText } from '../../ui/logText';
+import { logLineHtml, logText } from '../../ui/logText';
 import type { GamePhase, GameState } from '../../types';
 
 /** Whose screen it is, and whom they play. */
@@ -71,6 +71,6 @@ function loggedCard(gs: GameState, seat: Seat, id: string): string | null {
 export const inWords = (gs: GameState, seat: Seat, line: string): string =>
   logText(line, { me: seat.uid, them: opponentOf(gs, seat.uid), name: seat.opponent, card: id => loggedCard(gs, seat, id) });
 
-/** The last `n` lines of the log; `data-line` keeps each as the game wrote it. */
+/** The last `n` lines of the log, each sign drawn as its icon; `data-line` keeps each as the game wrote it. */
 export const logHtml = (gs: GameState, seat: Seat, n: number): string => gs.log.slice(-n)
-  .map(line => `<div class="game-log-entry" data-line="${esc(line)}">&gt; ${esc(inWords(gs, seat, line))}</div>`).join('');
+  .map(line => `<div class="game-log-entry" data-line="${esc(line)}">&gt; ${logLineHtml(inWords(gs, seat, line))}</div>`).join('');
