@@ -152,11 +152,13 @@ const CASES: Case[] = [
 
 type Box = { readonly name: string; readonly left: number; readonly right: number; readonly top: number; readonly bottom: number };
 
-/** The lobby's parts that are on screen. */
+/** The lobby's parts that are on screen: of a tab's page, what shows of it in the pages' box, which scrolls. */
 async function partsOnScreen(page: Page): Promise<Box[]> {
   return page.locator('[id^="lobby-section-"]').evaluateAll((sections) => sections.flatMap((section) => {
     const r = section.getBoundingClientRect();
-    return r.width > 0 && r.height > 0 ? [{ name: section.id.replace('lobby-section-', ''), left: r.left, right: r.right, top: r.top, bottom: r.bottom }] : [];
+    const box = section.parentElement?.closest('.lobby-pages')?.getBoundingClientRect();
+    const [top, bottom] = box ? [Math.max(r.top, box.top), Math.min(r.bottom, box.bottom)] : [r.top, r.bottom];
+    return r.width > 0 && bottom > top ? [{ name: section.id.replace('lobby-section-', ''), left: r.left, right: r.right, top, bottom }] : [];
   }));
 }
 

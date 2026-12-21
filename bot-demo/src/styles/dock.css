@@ -88,7 +88,7 @@
 /* A finger needs 44 px, and a text box under 16 px makes a phone zoom in. */
 @media (pointer: coarse) {
   .chat-dock .dock-bar, .chat-dock .dock-chip { height: 44px; }
-  .chat-dock .dock-find-box, .dock-window .chatline .chatline-box { font-size: 16px; }
+  .chat-dock .dock-find-box, .dock-window .chatline .chatline-box { min-height: 44px; font-size: 16px; }
   .chat-dock .dock-list .friends-open, .chat-dock .dock-all, .dock-window .chatline button { min-height: 44px; }
   .dock-window-head { height: 44px; }
   .chat-dock :is(.dock-window-fold, .dock-window-close) { min-width: 44px; min-height: 44px; }
