@@ -1,0 +1,10 @@
+.Heading { display: flex; align-items: center; gap: 14px; font: 24px/1.3 'Press Start 2P', monospace; color: var(--cream); text-shadow: 3px 3px 0 #000; }
+.Heading_Blocks { display: flex; gap: 4px; margin: 16px 0 26px; }
+.Heading_Blocks i { width: 14px; height: 6px; border: 1px solid #000; }
+
+/* The words of a part, under its heading. */
+.Lead { margin: -10px 0 22px; color: var(--muted); font-size: 15px; }
+
+@media (max-width: 700px) {
+  .Heading { font-size: 16px; gap: 10px; }
+}

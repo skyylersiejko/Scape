@@ -1,182 +1,32 @@
-/* src/components/HowTo/HowTo.css */
-.HowTo {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  width: 100%;
-  margin: 0 0 1.5rem;
-  color: rgba(214, 195, 73, 0.9);
-  font-family: 'Press Start 2P', cursive;
-  box-sizing: border-box;
-}
+.HowTo { padding-top: 80px; }
+.HowTo_Two { display: grid; grid-template-columns: 7fr 5fr; gap: 20px; align-items: start; }
 
-.MiddleText {
-  width: 100%;
-  text-align: center;
-  padding: 1.5rem;
-  background: rgba(61, 61, 61, 0.4);
-  box-shadow: inset 0 0 5px #000;
-  margin-bottom: 1rem;
-  box-sizing: border-box;
+/* The search: a field sunk into the page, its icon inside. */
+.HowTo_Search { display: flex; align-items: center; gap: 10px; padding: 0 12px; }
+.HowTo_Search input {
+  flex: 1; min-width: 0; padding: 11px 0; border: 0; outline: 0; background: transparent;
+  font: 15px 'Share Tech Mono', monospace; color: var(--text);
 }
+.HowTo_Search input::placeholder { color: var(--muted); opacity: 1; }
+.HowTo_Search:focus-within { outline: 2px solid var(--neon-gold); outline-offset: 2px; }
+.App .HowTo_Search input:focus-visible { outline: 0; }
 
-.Info_Title {
-  width: 100%;
-  text-align: center;
-  color: yellow;
-  font-size: calc(14px + 1vw);
-  padding: 0.5rem;
-  background: rgba(61, 61, 61, 0.4);
-  box-shadow: inset 0 0 10px #000;
-  box-sizing: border-box;
-}
-.Info_Title .Subtitle {
-  font-size: 12px;
-  color: white;
-  margin-top: 0.25rem;
-}
+.HowTo_Chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 16px; }
 
-/* Widened from 75% to 80% */
-.Term {
-  width: 95%;
-  margin: 0 auto;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 0 1rem;
-  box-sizing: border-box;
-}
+/* The rule book's parts: its lines, each with a small square in the part's colour. */
+.HowTo_Rules { display: grid; gap: 16px; }
+.HowTo_Rules ul { display: grid; gap: 8px; padding: 14px 18px 16px; }
+.HowTo_Rules li { position: relative; padding-left: 20px; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
+.HowTo_Rules li::before { content: ''; position: absolute; left: 0; top: 7px; width: 6px; height: 6px; background: var(--b, var(--sage)); box-shadow: 2px 2px 0 #000; }
+.HowTo_None { color: var(--muted); }
 
-/* Raised max-height and force scrollbars */
-.Scroll {
-  box-sizing: border-box;
-  width: 100%;
-  max-height: 70vh;
-  overflow-y: scroll;
-  overflow-x: hidden;
-  padding: 1rem;
-  box-shadow: inset 0 0 15px #000;
-  word-wrap: break-word;
-  white-space: normal;
-}
+.HowTo_Side { display: grid; gap: 16px; }
+.HowTo_Inside { display: flex; align-items: center; gap: 12px; padding: 14px 16px; font-size: 15px; color: var(--cream); }
+.HowTo_Terms { display: grid; gap: 6px; padding: 12px 16px 16px; font-size: 14px; line-height: 1.45; }
+.HowTo_Terms strong { font-weight: normal; color: var(--gold-l); }
 
-.Rules_List {
-  list-style: inside disc;
-  margin: 0.5rem 0 1.5rem;
-  padding: 0;
-}
-
-.Sub_Title {
-  margin-top: 1rem;
-  font-size: calc(12px + 1vw);
-  text-align: center;
-}
-
-.Deck_Section {
-  width: 75%;
-  margin: 1rem auto;
-  padding: 1rem;
-  background: rgba(61, 61, 61, 0.4);
-  box-shadow: inset 0 0 5px #000;
-  box-sizing: border-box;
-}
-.Deck_Section h2 {
-  text-align: center;
-}
-
-.Deck_Container {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  width: 100%;
-  box-sizing: border-box;
-}
-/* Remove bullets from deck proxy list */
-.Deck_Container ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-/* Optional: add spacing between each item */
-.Deck_Container ul li {
-  margin-bottom: 0.5rem;
-}
-
-.Card_Images {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 0.5rem;
-  margin-top: 0.5rem;
-  width: 100%;
-  box-sizing: border-box;
-}
-
-.Small_Card {
-  width: 80px;
-  height: 120px;
-  object-fit: cover;
-}
-
-.Deck_Cost {
-  margin-top: 0.5rem;
-  font-size: 14px;
-}
-
-@media (max-width: 768px) {
-  .MiddleText {
-    font-size: 12px;
-    padding: 0.75rem;
-  }
-  .Info_Title {
-    font-size: 14px;
-  }
-  .Term {
-    width: 100%;
-    padding: 0 0.5rem;
-  }
-  .Deck_Section {
-    width: 95%;
-  }
-  .Sub_Title {
-    font-size: 14px;
-  }
-  .Scroll {
-    max-height: 60vh;
-    padding: 0.5rem;
-    font-size: 11px;
-  }
-  .Small_Card {
-    width: 60px;
-    height: 90px;
-  }
-}
-
-.Terminology {
-  width: 100%;
-  background: rgba(61, 61, 61, 0.4);
-  padding: 1rem;
-  box-shadow: inset 0 0 5px #000;
-  box-sizing: border-box;
-}
-
-.VocabBtn {
-  margin: 1rem auto;
-  padding: 0.75rem 1.5rem;
-  border-radius: 5px;
-  cursor: pointer;
-  font-size: 14px;
-  box-sizing: border-box;
-}
-
-/* Responsive tweaks */
-@media (max-width: 768px) {
-  .Scroll      { max-height: 65vh; }
-  .Info_Title  { font-size: calc(12px + 2vw); }
-}
-@media (max-width: 480px) {
-  .Scroll      { max-height: 50vh; }
-  .MiddleText  { font-size: 14px; padding: 1rem; }
-  .VocabBtn    { font-size: 12px; padding: 0.5rem 1rem; }
+@media (max-width: 700px) {
+  .HowTo { padding-top: 56px; }
+  .HowTo_Two { grid-template-columns: 1fr; }
+  .HowTo_Rules ul { padding: 12px 14px 14px; }
 }

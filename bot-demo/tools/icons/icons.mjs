@@ -567,3 +567,36 @@ icon('willow', 'Willow, the game that plays against you.', () => outline(parse([
   '.......nn.......',
   '.....nnnnnn.....',
 ])));
+
+// ── The website's signs ────────────────────────────────────────────────────
+icon('download', 'Download: the app for a computer.', () => parse([
+  '......kkkk......',
+  '......kcck......',
+  '......kcck......',
+  '......kcck......',
+  '......kcck......',
+  '...kkkkcckkkk...',
+  '...kcccccccck...',
+  '....kcccccck....',
+  '.....kcccck.....',
+  '......kcck......',
+  '.kk....kk....kk.',
+  '.kck........kck.',
+  '.kckkkkkkkkkkck.',
+  '.kcccccccccccck.',
+  '.kkkkkkkkkkkkkk.',
+]));
+icon('arrow', 'What it comes to: the result of a ritual.', () => parse([
+  '........k.......',
+  '........kk......',
+  '........kck.....',
+  '........kcck....',
+  '.kkkkkkkkccck...',
+  '.kccccccccccck..',
+  '.kccccccccccck..',
+  '.kkkkkkkkccck...',
+  '........kcck....',
+  '........kck.....',
+  '........kk......',
+  '........k.......',
+]));

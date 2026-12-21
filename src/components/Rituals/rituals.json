@@ -1,0 +1,361 @@
+[
+  {
+    "name": "Ignite Surge",
+    "meta": "Action ritual · on your turn",
+    "line": [
+      "ACTION_RITUALS",
+      0
+    ],
+    "recipe": [
+      {
+        "icon": "landscape",
+        "words": "Landscape"
+      },
+      {
+        "icon": "landscape",
+        "words": "Landscape"
+      },
+      {
+        "icon": "ignite",
+        "words": "Ignite"
+      },
+      {
+        "icon": "being",
+        "words": "Merfolk",
+        "named": true
+      }
+    ]
+  },
+  {
+    "name": "Primal Ignite",
+    "meta": "Action ritual · on your turn",
+    "line": [
+      "ACTION_RITUALS",
+      1
+    ],
+    "recipe": [
+      {
+        "icon": "landscape",
+        "words": "Landscape"
+      },
+      {
+        "icon": "landscape",
+        "words": "Landscape"
+      },
+      {
+        "icon": "being",
+        "words": "Insect",
+        "named": true
+      },
+      {
+        "icon": "being",
+        "words": "Insect",
+        "named": true
+      },
+      {
+        "icon": "ignite",
+        "words": "Ignite"
+      }
+    ]
+  },
+  {
+    "name": "Sac Ancient + 2 Lands",
+    "meta": "Action ritual · on your turn",
+    "line": [
+      "ACTION_RITUALS",
+      2
+    ],
+    "recipe": [
+      {
+        "icon": "ancient",
+        "words": "Ancient"
+      },
+      {
+        "icon": "landscape",
+        "words": "Landscape"
+      },
+      {
+        "icon": "landscape",
+        "words": "Landscape"
+      }
+    ]
+  },
+  {
+    "name": "Three of a Name",
+    "meta": "Action ritual · on your turn",
+    "line": [
+      "ACTION_RITUALS",
+      3
+    ],
+    "recipe": [
+      {
+        "icon": "being",
+        "words": "Being"
+      },
+      {
+        "icon": "being",
+        "words": "Being"
+      },
+      {
+        "icon": "being",
+        "words": "Being"
+      },
+      {
+        "icon": "ignite",
+        "words": "Ignite"
+      },
+      "or",
+      {
+        "icon": "spike",
+        "words": "Spike"
+      }
+    ]
+  },
+  {
+    "name": "Flock Control",
+    "meta": "Action ritual · on your turn",
+    "line": [
+      "ACTION_RITUALS",
+      4
+    ],
+    "recipe": [
+      {
+        "icon": "flyer",
+        "words": "Flyer"
+      },
+      {
+        "icon": "flyer",
+        "words": "Flyer"
+      }
+    ]
+  },
+  {
+    "name": "Void Cancel",
+    "meta": "Action ritual · on your turn",
+    "line": [
+      "ACTION_RITUALS",
+      5
+    ],
+    "recipe": [
+      {
+        "icon": "cancel",
+        "words": "Cancel"
+      }
+    ]
+  },
+  {
+    "name": "Double Cancel Spike",
+    "meta": "Stack ritual · whenever a stack exists",
+    "line": [
+      "STACK_RITUALS",
+      0
+    ],
+    "recipe": [
+      {
+        "icon": "cancel",
+        "words": "Cancel"
+      },
+      {
+        "icon": "cancel",
+        "words": "Cancel"
+      },
+      {
+        "icon": "spike",
+        "words": "Spike"
+      }
+    ]
+  },
+  {
+    "name": "Power Summon",
+    "meta": "Stack ritual · whenever a stack exists",
+    "line": [
+      "STACK_RITUALS",
+      1
+    ],
+    "recipe": [
+      {
+        "icon": "being",
+        "words": "Power 5",
+        "named": true
+      },
+      {
+        "icon": "spike",
+        "words": "Spike"
+      },
+      {
+        "icon": "grow",
+        "words": "Grow"
+      }
+    ]
+  },
+  {
+    "name": "Flame Wave",
+    "meta": "Stack ritual · whenever a stack exists",
+    "line": [
+      "STACK_RITUALS",
+      2
+    ],
+    "recipe": [
+      {
+        "icon": "ignite",
+        "words": "Ignite"
+      },
+      {
+        "icon": "ignite",
+        "words": "Ignite"
+      },
+      {
+        "icon": "grow",
+        "words": "Grow"
+      }
+    ]
+  },
+  {
+    "name": "Storm Flyer",
+    "meta": "Stack ritual · whenever a stack exists",
+    "line": [
+      "STACK_RITUALS",
+      3
+    ],
+    "recipe": [
+      {
+        "icon": "flyer",
+        "words": "Flyer"
+      },
+      {
+        "icon": "cancel",
+        "words": "Cancel"
+      },
+      {
+        "icon": "ignite",
+        "words": "Ignite"
+      }
+    ]
+  },
+  {
+    "name": "Ancient Stasis",
+    "meta": "Stack ritual · whenever a stack exists",
+    "line": [
+      "STACK_RITUALS",
+      4
+    ],
+    "recipe": [
+      {
+        "icon": "grow",
+        "words": "Grow"
+      },
+      {
+        "icon": "grow",
+        "words": "Grow"
+      }
+    ]
+  },
+  {
+    "name": "Knowledge Draw",
+    "meta": "Stack ritual · whenever a stack exists",
+    "line": [
+      "STACK_RITUALS",
+      5
+    ],
+    "recipe": [
+      {
+        "icon": "grow",
+        "words": "Grow"
+      },
+      {
+        "icon": "cancel",
+        "words": "Cancel"
+      }
+    ]
+  },
+  {
+    "name": "Cultivate",
+    "meta": "Player ritual",
+    "line": [
+      "PLAYER_RITUALS",
+      0
+    ],
+    "recipe": []
+  },
+  {
+    "name": "Study",
+    "meta": "Player ritual",
+    "line": [
+      "PLAYER_RITUALS",
+      1
+    ],
+    "recipe": []
+  },
+  {
+    "name": "Evolve",
+    "meta": "Player ritual",
+    "line": [
+      "PLAYER_RITUALS",
+      2
+    ],
+    "recipe": []
+  },
+  {
+    "name": "Nourish",
+    "meta": "Player ritual",
+    "line": [
+      "PLAYER_RITUALS",
+      3
+    ],
+    "recipe": []
+  },
+  {
+    "name": "Final Blow",
+    "meta": "Player ritual",
+    "line": [
+      "PLAYER_RITUALS",
+      4
+    ],
+    "recipe": []
+  },
+  {
+    "name": "Last Breath",
+    "meta": "Player ritual",
+    "line": [
+      "PLAYER_RITUALS",
+      5
+    ],
+    "recipe": []
+  },
+  {
+    "name": "Stack War",
+    "meta": "Player ritual",
+    "line": [
+      "PLAYER_RITUALS",
+      6
+    ],
+    "recipe": []
+  },
+  {
+    "name": "Two for a Card",
+    "meta": "Ritual · any time",
+    "line": [
+      "GENERAL",
+      7
+    ],
+    "recipe": [
+      {
+        "icon": "landscape",
+        "words": "Landscape"
+      },
+      {
+        "icon": "landscape",
+        "words": "Landscape"
+      },
+      "or",
+      {
+        "icon": "being",
+        "words": "Being"
+      },
+      {
+        "icon": "being",
+        "words": "Being"
+      }
+    ]
+  }
+]

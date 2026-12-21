@@ -1,0 +1,11 @@
+.Shots { padding-top: 80px; }
+.Shots_Grid { display: grid; grid-template-columns: 5fr 2fr; gap: 20px; align-items: start; }
+.Shots_Side { display: grid; gap: 20px; }
+.Shot img { display: block; width: 100%; height: auto; border-bottom: 3px solid #000; }
+.Shot figcaption { padding: 10px 14px 12px; font-size: 14px; color: var(--muted); }
+.Shot figcaption b { color: var(--cream); font-weight: normal; }
+
+@media (max-width: 700px) {
+  .Shots { padding-top: 56px; }
+  .Shots_Grid { grid-template-columns: 1fr; }
+}

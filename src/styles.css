@@ -1,20 +1,114 @@
+/* Scape's website, in the game's style: the colours of the card pictures, black pixel frames with notched corners as on
+   the card frames, and neon only for what is live (Play now, the control you are on). The game's two typefaces come with
+   the site (res/fonts, SIL Open Font License, the text beside each file): nothing is fetched from another site for them. */
+@font-face {
+  font-family: 'Press Start 2P';
+  src: url('./res/fonts/press-start-2p/PressStart2P-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Share Tech Mono';
+  src: url('./res/fonts/share-tech-mono/ShareTechMono-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --night: #120c1e; --night-2: #19122a; --panel: #211936; --panel-2: #2a2142; --bevel: #3b2f57;
+  --cream: #f1e9d2; --text: #e6dcf3; --muted: #a99cc4; --ink: #15101f;
+  --sage: #95c772; --sage-l: #bedfa7; --sage-d: #66874e;
+  --sky: #8fb9d4; --sky-l: #bddbee; --sky-d: #3c6c8b;
+  --salmon: #df8476; --salmon-l: #e1a092; --salmon-d: #c75b4b;
+  --lav: #b3a5d8; --lav-l: #d6cdee; --lav-d: #6041b0;
+  --plum: #5b4067; --plum-l: #6b5e70;
+  --gold: #e8c547; --gold-l: #f3e3a0; --gold-d: #b8960a;
+  --neon-gold: #ffe066;
+  /* A key: light above, shade below. */
+  --key: inset 3px 3px 0 rgba(255, 255, 255, 0.35), inset -3px -3px 0 rgba(0, 0, 0, 0.28);
+}
+
+/* The night goes on past the page's ends, where a page bounces. */
+html, body { background: var(--night); }
+
 .App {
-  /*font-family: sans-serif;*/
-  font-family: "Varela Round", sans-serif;
+  min-height: 100vh;
+  color: var(--text);
+  font: 15px/1.35 'Share Tech Mono', monospace;
   overflow-x: hidden;
-  overflow-y: auto;
   -webkit-text-size-adjust: 100%;
-  -webkit-overflow-scrolling: touch;
+}
+/* The page starts from nothing: by element alone, so that a part's own class always says more. */
+*, *::before, *::after { box-sizing: border-box; }
+h1, h2, h3, p, ul, ol, dl, dd, figure, blockquote { margin: 0; padding: 0; }
+ul { list-style: none; }
+a { color: inherit; text-decoration: none; }
+button { font: inherit; cursor: pointer; }
+img { max-width: 100%; }
+
+/* The width of the page's middle. */
+.wrap { width: 100%; max-width: 1248px; margin: 0 auto; padding: 0 24px; }
+@media (max-width: 700px) { .wrap { padding: 0 16px; } }
+
+/* The game's pixel icons (Icon.js): whole screen pixels to one of theirs. */
+.ico { display: inline-block; flex: 0 0 auto; width: 16px; height: 16px; image-rendering: pixelated; vertical-align: -3px; }
+.ico.x2 { width: 32px; height: 32px; vertical-align: -9px; }
+.ico.x3 { width: 48px; height: 48px; }
+
+/* A panel: a black frame with a lighter edge inside, its corners notched like a card's. */
+.px-panel { background: var(--panel); border: 3px solid #000; box-shadow: inset 0 0 0 2px var(--bevel), inset 0 -5px 0 rgba(0, 0, 0, 0.28); }
+/* The bar over a panel, in a colour of the cards. */
+.px-head {
+  display: flex; align-items: center; gap: 8px; padding: 8px 12px 7px;
+  font: 11px/1.5 'Press Start 2P', monospace; color: var(--cream); text-shadow: 2px 2px 0 #000;
+  background: var(--plum); border-bottom: 3px solid #000;
+}
+.px-head.big { font-size: 16px; padding: 13px 16px 11px; }
+.px-head.sage { background: var(--sage-d); }
+.px-head.sky { background: var(--sky-d); }
+.px-head.salmon { background: var(--salmon-d); }
+.px-head.lav { background: var(--lav-d); }
+.px-head.gold { background: var(--gold-d); }
+.px-head .right { margin-left: auto; font: 12px 'Share Tech Mono', monospace; text-shadow: 1px 1px 0 #000; white-space: nowrap; }
+
+/* A button: a key in the card's colours, in a black frame. */
+.px-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 8px 14px;
+  font: 13px 'Share Tech Mono', monospace; color: var(--ink); white-space: nowrap;
+  background: var(--sage); border: 3px solid #000; box-shadow: var(--key);
+}
+.px-btn:hover { filter: brightness(1.08); }
+.px-btn:active { box-shadow: inset -3px -3px 0 rgba(255, 255, 255, 0.2), inset 3px 3px 0 rgba(0, 0, 0, 0.3); }
+.px-btn.gold { background: var(--gold); }
+.px-btn.sky { background: var(--sky); }
+.px-btn.ghost { background: var(--panel-2); color: var(--text); }
+.px-btn.big { font: 13px 'Press Start 2P', monospace; padding: 12px 18px; }
+
+/* A chip: a small key that stays down while it is on. */
+.chip {
+  display: inline-flex; align-items: center; padding: 4px 8px 3px;
+  font: 12px 'Share Tech Mono', monospace; color: var(--muted);
+  background: var(--panel-2); border: 2px solid #000;
+}
+.chip:hover { color: var(--text); }
+.chip[aria-pressed="true"] { color: var(--ink); background: var(--sage-l); box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.25); }
+.chip:disabled { cursor: default; opacity: 0.55; }
+
+/* A field to type in, sunk into the page. */
+.px-input { background: var(--night-2); border: 3px solid #000; box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.5); }
+
+/* Pixel corners, notched as on the card frames, where the browser draws them (Chrome); elsewhere square. */
+@supports (corner-shape: notch) {
+  .px-panel, .px-btn, .chip, .px-input { border-radius: 4px; corner-shape: notch; }
 }
 
-/* Global section container — ensures all sections share a consistent width */
-.section-container {
-  max-width: 900px;
-  width: 90%;
-  margin-left: auto;
-  margin-right: auto;
-  padding: 0 20px;
-  box-sizing: border-box;
-}
+/* The control you are on: neon, as in the game. */
+.App a:focus-visible, .App button:focus-visible, .App input:focus-visible { outline: 2px solid var(--neon-gold); outline-offset: 2px; }
 
+/* A line of the page that stands out: the words of a search. */
+.App mark { color: var(--ink); background: var(--gold-l); }
 
+/* Words for those who listen to the page, not seen. */
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

@@ -1,0 +1,23 @@
+.Foot { margin-top: 110px; }
+.Foot_Hills { position: relative; height: 96px; overflow: hidden; }
+.Foot_Ground { padding: 34px 0 44px; background: #1a1220; border-top: 3px solid #000; }
+.Foot_Row { display: flex; align-items: center; gap: 32px; }
+.Foot_Logo { flex: 0 0 auto; width: 128px; height: 128px; }
+.Foot_Words { flex: 1; font-size: 16px; line-height: 1.6; color: var(--text); }
+.Foot_Mail { color: var(--gold-l); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
+.Foot_Acts { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
+.Foot_Acts .Kit_Link { margin-top: 0; }
+.Foot_Version { font-size: 13px; color: var(--muted); }
+
+/* The Deck Proxy, open under the foot's row. */
+.Foot_Deck { margin-top: 28px; }
+.DeckProxy_In { display: grid; justify-items: start; gap: 14px; padding: 16px 18px 18px; }
+.DeckProxy_List { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px 24px; width: 100%; font-size: 14px; }
+.DeckProxy_Pictures { display: flex; flex-wrap: wrap; gap: 10px; }
+.DeckProxy_Pictures img { width: 120px; height: auto; border: 2px solid #000; }
+.DeckProxy_Cost { color: var(--gold-l); }
+
+@media (max-width: 700px) {
+  .Foot_Row { flex-direction: column; text-align: center; }
+  .Foot_Acts { align-items: center; }
+}
