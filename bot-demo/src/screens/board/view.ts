@@ -205,8 +205,9 @@ export const discardThreeButton = (table: Table): string =>
 
 /** The ground under the cards has the phase's color. */
 const GROUND: Readonly<Record<GamePhase, string>> = { replenish: 'lightblue', draw: 'blue', play1: 'green', combat: 'red', play2: 'green', end: 'yellow' };
-export const ground = (phase: GamePhase): string =>
-  `<div class="game-area-bg" style="background-image:url('${import.meta.env.BASE_URL}arena/Scape_Ground_${GROUND[phase]}.png')"></div>`;
+/** The phase's picture: its dark stone is the ground, and on the wide board its bar of the phase's colour is the line between the sides. */
+export const groundUrl = (phase: GamePhase): string => `${import.meta.env.BASE_URL}arena/Scape_Ground_${GROUND[phase]}.png`;
+export const ground = (phase: GamePhase): string => `<div class="game-area-bg" style="background-image:url('${groundUrl(phase)}')"></div>`;
 
 /** What is on the board, as data for the styles and the browser tests: numbers and words the wide board puts into sentences. */
 export function boardData(gs: GameState, uid: string): Record<string, string | number> {

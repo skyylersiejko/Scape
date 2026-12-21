@@ -186,7 +186,8 @@
    stack; then it has few buttons, and otherwise it needs the room. */
 .wide .game-area { perspective: none; overflow: visible; }
 .wide .game-area > :is(.opponent-area, .player-area), .wide .game-area:has(> .stack-col) > .center-phase-banner { padding-right: calc(var(--stack-w) + 24px); }
-.wide .game-area-bg { background-size: 100% 250%; background-position: 50% 0; opacity: .38; }
+/* The phase's picture at full strength: its stone, above its bar (y 318 of 800), over the whole ground. */
+.wide .game-area-bg { background-size: 100% 260%; background-position: 50% 0; opacity: 1; }
 .wide .opponent-area, .wide .player-area { gap: 0; flex: 1 1 0; min-height: 0; border: 0; transform: none; }
 .wide .opponent-area { justify-content: flex-start; padding: 6px 12px 0; }
 .wide .player-area { justify-content: flex-end; padding: 0 12px calc(var(--life) / 2 + 4px); }
@@ -253,20 +254,18 @@
 
 /* ── The line between the rows: the phase, whose turn, what to do, the buttons ──────────────── */
 
-.wide .center-phase-banner { --lit: var(--sage); --neon: var(--neon-green); justify-content: flex-start; gap: 12px; min-height: var(--band); padding: 0 14px; border: 0; border-top: 2px solid #000; border-bottom: 2px solid #000; background: linear-gradient(180deg, var(--lit) 0 3px, var(--panel) 3px, var(--panel) calc(100% - 3px), var(--ink) calc(100% - 3px)); }
-.wide[data-phase='replenish'] .center-phase-banner { --lit: var(--sky); --neon: var(--neon-cyan); }
-.wide[data-phase='draw'] .center-phase-banner { --lit: var(--lav); --neon: var(--neon-cyan); }
-.wide[data-phase='combat'] .center-phase-banner { --lit: var(--salmon); --neon: var(--neon-red); }
-.wide[data-phase='end'] .center-phase-banner { --lit: var(--gold); --neon: var(--neon-gold); }
-.wide .center-phase-text { flex: none; font-size: 16px; letter-spacing: 0; color: var(--neon); text-shadow: 2px 2px 0 #000; }
+/* The bar of the phase's picture (y 318 to 355 of its 800, in the phase's colour), stretched to the line. Its words
+   are dark, to be read on it; on the blue of the draw light, where dark ones would be harder to read. */
+.wide .center-phase-banner { --on-bar: #1b1426; --on-bar-shadow: none; justify-content: flex-start; gap: 12px; min-height: var(--band); padding: 0 14px; border: 0; border-top: 2px solid #000; border-bottom: 2px solid #000; background: var(--ground) 50% calc(318 / 762 * 100%) / 100% calc(800 / 38 * 100%) no-repeat; }
+.wide[data-phase='draw'] .center-phase-banner { --on-bar: #fff; --on-bar-shadow: 1px 1px 0 #000; }
+.wide .center-phase-text { flex: none; font-size: 16px; letter-spacing: 0; color: var(--on-bar); text-shadow: var(--on-bar-shadow); }
 .wide .center-turn-label { flex: none; max-width: 24vw; padding: 7px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 15px/1.1 'Share Tech Mono', monospace; letter-spacing: 0; background: var(--ink); text-shadow: none; }
 .wide .center-turn-label.turn-bot { background: var(--ink); box-shadow: none; text-shadow: none; }
 /* Two lines at most, beside the attack zone four. */
-.wide .center-phase-desc { position: static; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; flex: 0 1 auto; min-width: 0; padding: 0; overflow: hidden; font: 15px/1.3 'Share Tech Mono', monospace; color: #fff; text-shadow: 1px 1px 0 #000; transform: none; background: none; border: 0; animation: none; }
-/* The rituals the player's cards can form (wideBoard.ts): gold, each one's name a tag of its own, all of them. */
+.wide .center-phase-desc { position: static; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; flex: 0 1 auto; min-width: 0; padding: 0; overflow: hidden; font: 15px/1.3 'Share Tech Mono', monospace; font-weight: bold; color: var(--on-bar); text-shadow: var(--on-bar-shadow); transform: none; background: none; border: 0; animation: none; }
+/* The rituals the player's cards can form (wideBoard.ts): each one's name a gold tag of its own, all of them. */
 .wide .center-phase-desc.forms-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; -webkit-line-clamp: none; line-clamp: none; overflow: visible; }
-.wide .forms-lead { display: inline-flex; align-items: center; gap: 6px; color: var(--neon-gold); text-shadow: 0 0 8px rgba(255, 224, 102, .6), 1px 1px 0 #000; }
-.wide .forms-lead b { font-weight: normal; }
+.wide .forms-lead { display: inline-flex; align-items: center; gap: 6px; }
 .wide .forms-lead img { width: 1.35em; height: 1.35em; }
 .wide .forms-tag { padding: 4px 9px; color: #1b1426; background: var(--gold); border: 2px solid #000; box-shadow: 2px 2px 0 #000, 0 0 14px rgba(255, 224, 102, .55); text-shadow: none; white-space: nowrap; }
 /* The words between them, for whoever reads the line out. */
@@ -277,6 +276,8 @@
 
 /* One that flies stands: as tall as the others lie. */
 .wide .attack-zone { --w: calc(var(--attacker-w) * 5 / 7); --h: var(--attacker-w); --long: calc(var(--attacker-w) * 7 / 5); --standing: 25; --lying: 49; flex: 1 1 0; justify-content: center; min-width: min(300px, 30vw); min-height: 0; height: calc(var(--attacker-w) + 18px); margin: 6px 0; padding: 4px 8px; }
+/* Dark on the bar's red, so that its cards stand out. */
+.wide .attack-zone { background: rgba(27, 20, 38, .8); border-color: #1b1426; }
 .wide .center-phase-banner:has(.attack-zone) .center-phase-desc { -webkit-line-clamp: 4; line-clamp: 4; }
 .wide .attack-zone.fan > :is(.turned, .exhausted) { width: var(--attacker-w); height: var(--long); margin: 0 calc((var(--long) - var(--attacker-w)) / 2 + var(--after)) 0 calc((var(--long) - var(--attacker-w)) / 2); }
 .wide .attack-zone .card-image { min-height: 0; }

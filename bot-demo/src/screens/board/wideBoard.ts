@@ -12,7 +12,7 @@ import { icon } from '../../ui/icons';
 import type { CardInstance, PlayerGameState } from '../../types';
 import { passButton, stackColumn } from './popups';
 import { fan, lies, upright } from './cards';
-import { discardThreeButton, ground, piles, stopButton, willowThinks, wpLook, type View } from './view';
+import { discardThreeButton, ground, groundUrl, piles, stopButton, willowThinks, wpLook, type View } from './view';
 import { FINAL_BLOW_LINE, PHASES, hasPassed, logHtml, ownedCard, phaseOf } from './words';
 
 /** How much of the log is there: its last line is in view, the ones before it when it is opened. */
@@ -55,7 +55,7 @@ export function wideBoard(v: View): string {
         </div>
       </div>
 
-      <div class="game-area">
+      <div class="game-area" style="--ground:url('${groundUrl(gs.phase)}')">
         ${ground(gs.phase)}
         <div class="opponent-area ${myPriority ? '' : 'priority-active'}">
           <div class="side-grid">
