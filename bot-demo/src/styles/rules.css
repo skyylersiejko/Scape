@@ -1,0 +1,97 @@
+/* The Rules tab (ui/RulesTab.ts). On the wide board (board.css) it is a tab at the left edge of the play area,
+   under the bar at the top, and its panel opens beside it, over the left of the board down to the hand's foot:
+   the stack's column and Pass Priority, at the right, stay in view. The sides' rows and Discard 3, draw 1 begin
+   to the right of the tab. The small board (a phone, a small window) has no tab: the book button in its top bar
+   opens the panel over the whole screen. The panel lies over the board and the cards' tips, under a dialog and
+   under what passes over the board for a moment (a ritual's message, the turn's). */
+
+.rules-tab { display: none; }
+.game-screen.wide { --tab-w: 32px; }
+/* A finger's buttons are 44 px at least (style.css). */
+@media (pointer: coarse) { .game-screen.wide { --tab-w: 44px; } }
+.game-screen.wide > .rules-tab {
+  position: fixed; z-index: 600;
+  top: calc(var(--top) + 8px);
+  bottom: calc(100vh - var(--screen-h) + 8px);
+  bottom: calc(100dvh - var(--screen-h) + 8px);
+  left: calc(var(--edge) - 12px);
+  display: flex; align-items: flex-start; gap: 6px;
+  pointer-events: none;
+}
+.game-screen.wide > .rules-tab > * { pointer-events: auto; }
+/* An online match on a touch screen has a rule of its own for the opponent's side (board.css): this one is stronger. */
+.game-screen.wide .game-area > :is(.opponent-area, .player-area),
+#online-match .game-screen.wide .game-area > .opponent-area { padding-left: calc(var(--tab-w) + 12px); }
+/* Discard 3, draw 1 in the foot too: under the panel when it is open, not half beside it. */
+.game-screen.wide .discard-col { padding-left: var(--tab-w); }
+
+/* The tab: a key standing on its end, its word read from below. Open, it is the panel's colour, and live. */
+.rules-handle {
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  width: var(--tab-w); padding: 10px 0; border-left: 0;
+  font-family: 'Press Start 2P', monospace; font-size: 12px; line-height: 1; letter-spacing: 1px;
+  color: var(--text); background: var(--panel-2); box-shadow: var(--key-dark), 3px 3px 0 #000;
+  border-top-left-radius: 0; border-bottom-left-radius: 0;
+}
+/* It stands at the window's edge: the pointer's and the keyboard's lines go inside it. */
+.rules-handle:hover { outline-offset: -2px; }
+.rules-handle:focus-visible { outline-offset: -4px; }
+.rules-handle-words { writing-mode: vertical-rl; transform: rotate(180deg); }
+.rules-tab.is-open > .rules-handle { color: #fff; background: var(--lav-d); box-shadow: inset 0 0 0 2px var(--neon-cyan), 3px 3px 0 #000; }
+
+/* The panel: a box as the stack's, with its title on a lavender bar. */
+.rules-panel {
+  display: flex; flex-direction: column; gap: 10px;
+  width: 420px; height: 100%; padding-bottom: 10px;
+  color: var(--text); box-shadow: inset 0 0 0 2px var(--bevel), 4px 4px 0 #000;
+}
+.rules-panel[hidden] { display: none; }
+.rules-panel > :not(.rules-head) { margin: 0 10px; }
+.rules-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 4px 4px 12px; background: var(--lav-d); border-bottom: 2px solid #000; }
+.rules-title { display: flex; align-items: center; gap: 8px; font-family: 'Press Start 2P', monospace; font-size: 12px; font-weight: 400; color: #fff; text-transform: uppercase; text-shadow: var(--pixel-shadow); }
+.rules-close { flex: none; padding: 6px; line-height: 0; background: transparent; border-color: transparent; box-shadow: none; }
+.rules-close:hover { background: var(--bevel); }
+
+/* The search: the field is the box, the magnifier inside it. */
+.rules-search { position: relative; display: block; flex: none; }
+.rules-search > .ico { position: absolute; top: 50%; left: 12px; transform: translateY(-50%); pointer-events: none; }
+.rules-search > input {
+  width: 100%; padding: 9px 10px 9px 38px;
+  font: 16px/1.2 'Share Tech Mono', monospace; color: var(--text);
+  background: var(--ink); border: 2px solid #000; box-shadow: inset 0 0 0 2px var(--bevel);
+  -webkit-appearance: none; appearance: none;
+}
+.rules-search > input::placeholder { color: var(--text-dim); }
+.rules-search > input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+/* A finger's controls are 44 px high at least (style.css). */
+@media (pointer: coarse) { .rules-search > input { min-height: 44px; } }
+
+/* What the list shows, with the count of each: the one that is on is held down. */
+.rules-chips { flex: none; display: flex; flex-wrap: wrap; gap: 6px; }
+.rules-chip { padding: 5px 10px; font-size: 13px; letter-spacing: 0; text-transform: none; color: var(--text-dim); background: var(--night-2); box-shadow: var(--key-dark); }
+.rules-chip:hover { transform: none; color: var(--text); }
+.rules-chip[aria-pressed='true'] { color: #fff; background: var(--lav-d); box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.35); }
+
+/* The list: rituals, rules and cards, each in a frame; a ritual that can be formed now has the neon edge. */
+.rules-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; overscroll-behavior: contain; }
+.rules-entry { flex: none; padding: 8px 10px; background: var(--night-2); border: 2px solid #000; box-shadow: inset 0 0 0 2px var(--bevel); }
+.rules-entry.is-now { box-shadow: inset 0 0 0 2px var(--neon-green); }
+.rules-meta { font-size: 12px; letter-spacing: 1px; text-transform: uppercase; color: var(--text-dim); }
+.rules-name { margin-top: 4px; font-family: 'Press Start 2P', monospace; font-size: 12px; font-weight: 400; line-height: 1.5; color: var(--gold); }
+.rules-recipe { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.rules-card { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
+.rules-or { font-size: 13px; color: var(--text-dim); }
+.rules-text { margin-top: 6px; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.rules-now { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 13px; color: var(--neon-green); }
+.rules-list mark { color: var(--neon-gold); background: none; text-decoration: underline; text-underline-offset: 2px; }
+.rules-none, .rules-foot { flex: none; font-size: 12px; color: var(--text-dim); }
+/* A finger has no Esc key: its close button is at the top. */
+@media (pointer: coarse) { .rules-esc { display: none; } }
+
+/* The small board: the panel over the whole screen, clear of a phone's rounded corners and its notch. */
+.game-screen:not(.wide) > .rules-tab.is-open { display: block; position: fixed; inset: 0; z-index: 600; }
+.game-screen:not(.wide) .rules-handle { display: none; }
+.game-screen:not(.wide) .rules-panel {
+  width: 100%; border: 0; box-shadow: none;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) max(10px, env(safe-area-inset-bottom, 0px)) env(safe-area-inset-left, 0px);
+}

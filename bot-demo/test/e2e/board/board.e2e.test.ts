@@ -12,8 +12,9 @@ import { problems, type Asked } from './look.ts';
  * from the harness page (harness.ts: a local game, or an online one on a stand-in controller), in eight
  * window sizes from the largest to the smallest that has it, and on two tablets. In every one: all cards
  * of both sides in view, nothing over them, text of 12 px at least, buttons that can be pressed (look.ts).
- * Then each side's piles at its left edge and what they say at once, and what moves: the card under the pointer, the
- * rows from phase to phase, the window's size, the chat, the keyboard, and where Pass Priority stands.
+ * Then each side's piles at its left edge and what they say at once, the Rules tab beside the stack and Pass
+ * Priority, and what moves: the card under the pointer, the rows from phase to phase, the window's size, the chat,
+ * the keyboard, and where Pass Priority stands.
  * Each picture goes to test-results/board/.
  *
  * No network but the dev server. From bot-demo/: nice -n 19 npm run test:e2e:board
@@ -157,6 +158,46 @@ describe('the board of a wide window', () => {
     await page.waitForTimeout(2300);
     expect(await tip.isVisible()).toBe(false);
   }, true));
+
+  for (const size of [LAPTOP, SMALLEST]) {
+    it(`${size.join(' x ')}: "?" opens the Rules tab over the left of the board, the stack and Pass Priority free, and Pass passes with it open`, () => inWindow(size, async (page) => {
+      const moves = () => page.evaluate(() => (window as unknown as { __board: { moves(): string[] } }).__board.moves());
+      await show(page, 'cancel');
+      await page.keyboard.press('Shift+Slash');
+      expect(await page.evaluate(() => document.activeElement?.id)).toBe('rules-search');
+      await page.keyboard.type('cancel');
+      await page.screenshot({ path: join(SHOTS_DIR, `${size.join('x')}-rules.png`) });
+      expect(await page.evaluate(() => {
+        const out: string[] = [];
+        const panel = document.querySelector('#rules-panel')!.getBoundingClientRect();
+        if (panel.left < 0 || panel.top < 0 || panel.right > innerWidth || panel.bottom > innerHeight) out.push('the panel is not whole in the window');
+        // Each is on top near its corners (6 px in: a pixel corner is notched 4 px) and in its middle.
+        for (const sel of ['.stack-col', '#btn-pass-priority', '#btn-rules-tab']) {
+          const el = document.querySelector(sel);
+          if (!el) {
+            out.push(`no ${sel}`);
+            continue;
+          }
+          const r = el.getBoundingClientRect();
+          for (const [x, y] of [[r.left + 6, r.top + 6], [r.right - 6, r.top + 6], [r.left + 6, r.bottom - 6], [r.right - 6, r.bottom - 6], [(r.left + r.right) / 2, (r.top + r.bottom) / 2]]) {
+            const top = document.elementFromPoint(x, y);
+            if (!top || !el.contains(top)) out.push(`${sel} is under ${top?.id || top?.className || 'nothing'} at ${Math.round(x)},${Math.round(y)}`);
+          }
+        }
+        for (const el of document.querySelectorAll('#rules-panel *')) {
+          if (![...el.childNodes].some((n) => n.nodeType === 3 && (n.textContent ?? '').trim() !== '')) continue;
+          const px = parseFloat(getComputedStyle(el).fontSize);
+          if (px < 12) out.push(`the text "${(el.textContent ?? '').trim().slice(0, 30)}" is ${px} px`);
+        }
+        return out;
+      })).toEqual([]);
+      await page.click('#btn-pass-priority');
+      expect(await moves()).toEqual(['passPriority']);
+      expect([await page.locator('#rules-panel').isVisible(), await page.inputValue('#rules-search')]).toEqual([true, 'cancel']);
+      await page.keyboard.press('Escape');
+      expect(await page.locator('#rules-panel').isVisible()).toBe(false);
+    }));
+  }
 
   for (const size of [LAPTOP, SMALLEST]) {
     it(`${size.join(' x ')}: the dialogs are readable, and every button of theirs can be reached`, () => inWindow(size, async (page) => {

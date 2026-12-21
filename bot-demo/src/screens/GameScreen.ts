@@ -21,6 +21,7 @@ import {
   type GameQuestion, type SheetItemId, type SheetView,
 } from '../ui/CardActionSheet';
 import { RotateHint, lockZoom } from '../ui/RotateHint';
+import { RulesTab } from '../ui/RulesTab';
 import { skinUrl } from '../ui/skin';
 import { BlockLines } from './board/blockLines';
 import { cardHtml } from './board/cards';
@@ -45,8 +46,8 @@ const WIDE = '(min-width: 901px) and (min-height: 600px)';
 /** A second click this near the first one is in the same spot (guardDoubleClick). */
 const SAME_SPOT_PX = 24;
 
-/** What lies over the board for a while, whatever is drawn under it. */
-const PASSING = '#ritual-toast, #notice-toast, #block-svg, .rotate-hint';
+/** What lies over the board whatever is drawn under it: for a while, or all game long (the Rules tab). */
+const PASSING = '#ritual-toast, #notice-toast, #block-svg, .rotate-hint, .rules-tab';
 
 /** The other player of a local game. */
 export const BOT_USER = { uid: BOT_UID, name: 'Willow' } as const;
@@ -152,6 +153,16 @@ export class GameScreen {
   private readonly gestures: CardGestures;
   /** "Turn your phone sideways" over the board of a phone held upright (ui/RotateHint.ts). */
   private readonly rotateHint = new RotateHint();
+  /** The rule book at the left of the play area (ui/RulesTab.ts), with the rituals the player can form now. */
+  private readonly rulesTab = new RulesTab({
+    now: () => (this.matchOver(this.gameState) ? null : {
+      gs: this.gameState,
+      uid: this.seat.uid,
+      can: t => this.can(t),
+      plays: () => legalOf(this.gameState, this.seat.uid, 'playCard', this.rules()).map(a => a.cardId),
+    }),
+    busy: () => this.hasOpenModal(),
+  });
   private readonly dialogs: BoardDialogs;
   private readonly blockLines: BlockLines;
   /** Gives the page its zoom back (taken while the board is on screen). */
@@ -913,6 +924,7 @@ export class GameScreen {
     // With nothing new to show, the board stays as it is: the card under the pointer, the place in the log,
     // a note. A dialog over it is something to take away (reopen puts those back that have to stay).
     if (html !== this.drawn.html || this.boardParts() !== this.drawn.parts) this.drawBoard(html, over);
+    this.rulesTab.update();
 
     this.blockLines.show(gs, this.seat.uid, this.selectedCard);
     this.updateTimerDisplay();
@@ -930,7 +942,13 @@ export class GameScreen {
     // one that can scroll it shows its foot (your side and the action bar).
     const fieldTop = this.container.querySelector('.game-area')?.scrollTop ?? null;
     const toast = over ? null : this.container.querySelector('#ritual-toast');
-    this.container.innerHTML = html;
+    // All but the Rules tab, which keeps what is typed in its search and where the keyboard is.
+    const tab = this.rulesTab.element;
+    const board = document.createElement('template');
+    board.innerHTML = html;
+    for (const node of [...this.container.childNodes]) if (node !== tab) node.remove();
+    this.container.prepend(board.content);
+    if (tab.parentNode !== this.container) this.container.append(tab);
     this.drawn = { html, parts: this.boardParts() };
 
     // A ritual's toast has its own time, whatever is drawn meanwhile.
@@ -998,6 +1016,7 @@ export class GameScreen {
     'opp-deck': () => this.tell('opp-deck'),
     'btn-rituals': () => this.open('rituals'),
     'btn-settings': () => this.open('settings'),
+    'btn-rules': () => this.rulesTab.toggle(false),
     'btn-pause-settings': () => this.open('settings'),
     'btn-stop-auto': () => this.open('stop'),
     ...Object.fromEntries(CLOSES.map(id => [id, () => this.open(null)])),
@@ -1052,6 +1071,8 @@ export class GameScreen {
 
   private click(e: Event): void {
     const on = e.target as HTMLElement;
+    // The Rules tab listens for itself.
+    if (on.closest('.rules-tab')) return;
     const button = on.closest('button');
     if (button?.disabled) return; // browsers differ in whether a click on something inside of it comes here
     const id = button ? button.id : on.id;
@@ -1299,6 +1320,7 @@ export class GameScreen {
       this.spacebarHandler = null;
     }
     this.wide?.removeEventListener('change', this.onWide);
+    this.rulesTab.dispose();
     this.gestures.dispose();
     this.rotateHint.remove();
     this.releaseZoom();
