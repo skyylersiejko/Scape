@@ -12,7 +12,7 @@ import { setLogLevel } from 'firebase/app';
 import type { GameAction } from '../../../src/game/actions/types';
 import { buildRulesText } from '../../../tools/rules/lib/rules.mjs';
 import {
-  createFirebaseClient, deleteFirebaseClient, resolveOnlineConfig, type FirebaseClient, type OnlineConfig,
+  createFirebaseClient, deleteFirebaseClient, resolveOnlineConfig, type EmulatorConfig, type FirebaseClient, type OnlineConfig,
 } from '../../../src/net/firebase';
 import { ensureGuest } from '../../../src/net/auth';
 import { casualJoinUpdate, queueStampPath } from '../../../src/net/matchmaking';
@@ -41,7 +41,7 @@ function projectId(override: string | undefined): string {
   return override;
 }
 
-export function emulatorConfig(): OnlineConfig {
+export function emulatorConfig(): EmulatorConfig {
   const [dbHost, dbPort] = DB_HOST.split(':');
   const [authHost, authPort] = AUTH_HOST.split(':');
   if (dbHost !== authHost) throw new Error('auth and database emulators must share a host for these tests');
@@ -53,6 +53,7 @@ export function emulatorConfig(): OnlineConfig {
     VITE_FB_AUTH_PORT: authPort,
   });
   if (!resolved.ok) throw new Error(resolved.reason);
+  if (resolved.config.mode !== 'emulator') throw new Error('these tests need the emulators');
   if (resolved.config.namespace !== NS) throw new Error(`unexpected namespace ${resolved.config.namespace}`);
   return resolved.config;
 }

@@ -6,7 +6,7 @@ Scape is a digital card game. This repository holds three parts that ship togeth
 |---|---|---|
 | Website | `src/`, `public/` | Create React App 3 (React 16) |
 | Browser game | `bot-demo/` (served at `/bot-demo/`) | Vite 7, TypeScript |
-| Desktop app | `bot-demo/electron/` | Electron 35, electron-builder |
+| Desktop app | `bot-demo/electron/` | Electron 45, electron-builder |
 
 Live site: https://scape-fc6ca.web.app (Firebase Hosting, project `scape-fc6ca`).
 
@@ -30,7 +30,7 @@ Builds the game into `public/bot-demo/`, then the website into `build/`. Build o
 If `CI` is set (for example in GitHub Actions), run `env -u CI npm run build:all`: Create React App 3 turns the website's existing lint warnings into errors when `CI` is set.
 
 ## Deploy the website (owner only)
-`env -u CI npx --yes firebase-tools@15.38.0 deploy --only hosting --project scape-fc6ca` runs `npm run build:all` first (`predeploy` in `firebase.json`). `./release.sh <x.y.z> --notes <file> --deploy` does the same after a release.
+`env -u CI npx --yes firebase-tools@15.38.0 deploy --only hosting --project scape-fc6ca` runs `npm run build:live` first (`predeploy` in `firebase.json`): the game with the live project's settings, then the website. `./release.sh <x.y.z> --notes <file> --deploy` does the same after a release. The settings are in `bot-demo/.env.live.local` on the release Mac, a file that git ignores (`VITE_FB_MODE=live`, `VITE_FB_PROJECT_ID=scape-fc6ca`, `VITE_FB_API_KEY`, `VITE_FB_AUTH_DOMAIN`, `VITE_FB_DATABASE_URL`, `VITE_FB_APP_ID`, from the project's web app in the Firebase console); without it a live build stops before it starts (`bot-demo/tools/live.ts`). Every other build names no real project and goes online, if at all, only against the emulators.
 
 **Never run a bare `firebase deploy`.** `firebase.json` also has a `database` block (`database.rules.json`, the multiplayer rules), so a deploy without `--only hosting` would replace the production database rules. Those rules go live only at launch, as a separate step the owner approves.
 

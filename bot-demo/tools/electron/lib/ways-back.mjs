@@ -1,18 +1,18 @@
 // C4: does every screen offer a way back? The packaged app has no Back button and no address
-// bar, so the screen itself has to. And does a link on it lead out of the app?
+// bar, so the screen itself has to. And is there a link on it that the app refuses to follow?
 import { heading, linksOut, waysBack } from './screens.mjs';
 import { hash, press, sleep } from './suite.mjs';
 
 const LINK = {
-  cause: 'electron/main.cjs hands only links with target="_blank" to the system, and has no will-navigate guard: any other link out replaces the game, without a way back.',
-  fix: 'Give the link target="_blank"; refusing every other navigation is planned with app://.',
-  when: 'app://',
+  cause: 'electron/main.cjs keeps the window on the game (will-navigate) and hands only links with target="_blank" to the system, so this link does nothing in the app.',
+  fix: 'Give the link target="_blank".',
+  when: 'now',
 };
 
 /**
  * Looks at the screen now open. `through` names what had to be opened first (Settings). With
  * `leave`, presses the way back and expects another route. The check fails for a screen without
- * a way back, for one that does not lead anywhere, and for a link that leaves the app.
+ * a way back, for one that does not lead anywhere, and for a link out of the game that does nothing.
  */
 export async function addScreen(check, page, name, { through = null, leave = true } = {}) {
   const ways = await waysBack(page);
@@ -21,7 +21,7 @@ export async function addScreen(check, page, name, { through = null, leave = tru
   const title = (await heading(page)).replace(/VICTORY|DEFEAT/, 'VICTORY or DEFEAT').replace(/^\W+/, '').replace(/\W+$/, '');
   const screen = { route: routeName(at), title, back: way ? [through, short(way.text)].filter(Boolean).join(' → ') : null };
   check.fact('screens', { ...check.facts.screens, [name]: screen });
-  for (const link of await linksOut(page)) check.problem(`"${name}" has a link that leaves the app: ${link}.`, LINK);
+  for (const link of await linksOut(page)) check.problem(`"${name}" has a link out of the game that does nothing in the app: ${link}.`, LINK);
   if (!way) {
     check.problem(`"${name}" has no way back.`);
     return;

@@ -21,9 +21,9 @@ export function waysBack(page) {
 }
 
 /**
- * The visible links on the page that would take the game away: to the web or to another file, in the
- * game's own window. Links to a route (#/…) and downloads stay, and what opens in a window of its own
- * goes to the browser or the mail program (electron/main.cjs, checkBugReport).
+ * The visible links on the page that lead out of the game in its own window, to the web or to a file,
+ * where the app refuses to go. Links to a route (#/…) and downloads stay, and what opens in a window
+ * of its own goes to the browser or the mail program (electron/main.cjs, checkBugReport).
  */
 export function linksOut(page) {
   return page.evaluate(() => [...document.querySelectorAll('a[href]')]

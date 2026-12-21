@@ -80,9 +80,9 @@ describe('the window', () => {
     const options = windowOptions(result);
     expect(options).toMatchObject({ width: 1440, height: 900, title: 'Scape', show: false });
     expect(options.webPreferences).toEqual({
-      preload: join(dir, 'electron', 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false,
+      preload: join(dir, 'electron', 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, navigateOnDragDrop: false, backgroundThrottling: false,
     });
-    expect(named(result, 'loadFile')).toEqual([[join(dir, 'dist', 'index.html')]]);
+    expect(named(result, 'loadURL')).toEqual([['app://scape/index.html']]);
     expect(named(result, 'showInactive')).toHaveLength(1);
     expect(named(result, 'show')).toEqual([]);
     expect(named(result, 'focus')).toEqual([]);
@@ -92,10 +92,12 @@ describe('the window', () => {
     expect(named(run({ SCAPE_CHECK_PROFILE: profile, SCAPE_CHECK_HIDDEN: '1' }), 'showInactive')).toEqual([]);
   });
 
-  it('waits for start() when held, so that the check can listen first', () => {
+  it('waits for start() when held, so that the check can listen first, with the scheme registered before Electron is ready', () => {
     const result = run({ SCAPE_CHECK_PROFILE: profile, SCAPE_CHECK_HOLD: '1' });
-    expect(result.beforeStart).not.toContain('setName');
+    expect(result.beforeStart).toContain('registerSchemesAsPrivileged');
+    expect(result.beforeStart).not.toContain('handle');
     expect(result.beforeStart).not.toContain('new BrowserWindow');
+    expect(named(result, 'handle')).toHaveLength(1);
     expect(named(result, 'new BrowserWindow')).toHaveLength(1);
   });
 });

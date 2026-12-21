@@ -1,23 +1,30 @@
 // Starts, watches and stops the staged desktop app, one window at a time. Playwright drives it
 // (_electron.launch with the app's own binary, so without Playwright's extra Chromium switches).
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { _electron } from 'playwright-core';
-import { APP, CannotRun, plainEnv } from './stage.mjs';
+import { APP, BOT_DEMO, CannotRun, plainEnv } from './stage.mjs';
 import { ConsoleCapture, PROBE_SCRIPT, sleep } from './suite.mjs';
 
 const require = createRequire(import.meta.url);
 const { PROFILE_MARKER } = require('./guard.cjs');
 
-/** The Electron binary the project has installed. Throws when it is missing (nothing is downloaded). */
+/**
+ * The Electron binary the project has installed. Throws when it is missing: nothing is downloaded,
+ * which require('electron') would do.
+ */
 export function electronBinary() {
+  const folder = join(BOT_DEMO, 'node_modules', 'electron');
+  let binary = '';
   try {
-    return require('electron');
-  } catch (error) {
-    throw new CannotRun(`the Electron binary is missing: ${error.message}`);
+    binary = join(folder, 'dist', readFileSync(join(folder, 'path.txt'), 'utf8'));
+  } catch {
+    // not installed
   }
+  if (!binary || !existsSync(binary)) throw new CannotRun('the Electron binary is missing: `node node_modules/electron/install.js` fetches it');
+  return binary;
 }
 
 /**

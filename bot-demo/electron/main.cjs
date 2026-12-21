@@ -1,8 +1,19 @@
-const { app, BrowserWindow, Menu, shell } = require('electron');
+const { app, BrowserWindow, Menu, net, protocol, shell } = require('electron');
+const fs = require('fs');
 const path = require('path');
+const { pathToFileURL } = require('url');
 
 const isDev = process.env.ELECTRON_DEV === 'true';
 const VITE_DEV_URL = 'http://localhost:5173/bot-demo/';
+
+/**
+ * The game's own address, app://scape/. What the page stores belongs to that address alone: a file
+ * opened on the computer (file://) has no way to it, as it would if the game were a file itself.
+ */
+const SCHEME = 'app';
+const HOST = 'scape';
+const HOME = `${SCHEME}://${HOST}/index.html`;
+const DIST = path.join(__dirname, '..', 'dist');
 
 app.setName('Scape');
 
@@ -15,6 +26,40 @@ function setMenu() {
     ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }])
     : null;
   Menu.setApplicationMenu(menu);
+}
+
+function isFile(file) {
+  try {
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** app://scape/<path> is dist/<path>. Nothing outside dist, no folder and no other host is served. */
+function serveGame(request) {
+  const url = new URL(request.url);
+  let file = null;
+  try {
+    file = path.join(DIST, decodeURIComponent(url.pathname));
+  } catch {
+    // a broken %-escape
+  }
+  const inside = file === null ? '' : path.relative(DIST, file);
+  const outside = inside === '' || inside === '..' || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside);
+  if (url.host !== HOST || outside || !isFile(file)) return new Response('Not found', { status: 404 });
+  return net.fetch(pathToFileURL(file).toString());
+}
+
+/** Whether the window may go to `address`: the game's own pages only, which a reload is. */
+function isOwn(address) {
+  try {
+    const url = new URL(address);
+    if (isDev) return url.origin === new URL(VITE_DEV_URL).origin;
+    return url.protocol === `${SCHEME}:` && url.host === HOST;
+  } catch {
+    return false;
+  }
 }
 
 function createWindow() {
@@ -32,6 +77,8 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      // A file or link dropped on the window is not opened in it.
+      navigateOnDragDrop: false,
     },
   });
 
@@ -42,14 +89,19 @@ function createWindow() {
     return { action: 'deny' };
   });
 
+  // The window shows the game and nothing else: no link or script takes it to another address.
+  // Moving between the game's screens never comes here (only the part after # changes).
+  win.webContents.on('will-navigate', (event) => {
+    if (!isOwn(event.url)) event.preventDefault();
+  });
+
   setMenu();
 
   if (isDev) {
     win.loadURL(VITE_DEV_URL);
     win.webContents.openDevTools({ mode: 'detach' });
   } else {
-    // In production, load the built index.html from the app resources
-    win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+    win.loadURL(HOME);
   }
 }
 
@@ -70,9 +122,18 @@ function openWindow() {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
+  // A standard, secure scheme gives the game an origin of its own, with storage, Web Crypto and
+  // fetch(). Electron takes it only before it is ready.
+  protocol.registerSchemesAsPrivileged([
+    { scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } },
+  ]);
+
   app.on('second-instance', openWindow);
 
-  app.whenReady().then(createWindow);
+  app.whenReady().then(() => {
+    protocol.handle(SCHEME, serveGame);
+    createWindow();
+  });
 
   app.on('window-all-closed', () => {
     app.quit();

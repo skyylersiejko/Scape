@@ -108,12 +108,12 @@ describe('two runs', () => {
   });
 });
 
-it('has C1 to C13, in order, and the table shows each with its reason', () => {
-  expect(Object.keys(TITLES)).toEqual(Array.from({ length: 13 }, (_, i) => `C${i + 1}`));
+it('has C1 to C15, in order, and the table shows each with its reason', () => {
+  expect(Object.keys(TITLES)).toEqual(Array.from({ length: 15 }, (_, i) => `C${i + 1}`));
   const checks = newChecks();
-  checks.C1.fact('origin', 'file://');
+  checks.C1.fact('origin', 'app://scape');
   checks.C2.problem('Wrong sum.');
   const lines = table(checks).split('\n');
-  expect(lines[0]).toMatch(/^C1 +pass +0\.0 s {2}The page runs from file:\/\/$/);
+  expect(lines[0]).toMatch(/^C1 +pass +0\.0 s {2}The page runs from app:\/\/scape$/);
   expect(lines[2].trim()).toBe('Wrong sum.');
 });

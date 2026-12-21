@@ -15,9 +15,10 @@
 //   Mac's clipboard is written down and refused, and an address that the app hands to the system
 //   is only written down: whoever uses this Mac keeps their clipboard and sees no browser open.
 //
-// What it saw is in globalThis.__scapeCheck.seen, for electronApplication.evaluate(). With
-// SCAPE_CHECK_HOLD=1 main.cjs waits for __scapeCheck.start(), so that the check can attach its
-// listeners before the window exists.
+// What it saw is in globalThis.__scapeCheck.seen, for electronApplication.evaluate(). main.cjs runs
+// at once, because Electron takes its scheme (app://) only before it is ready; with
+// SCAPE_CHECK_HOLD=1 its app becomes ready, and its window opens, only at __scapeCheck.start(), so
+// that the check can attach its listeners before the window exists.
 'use strict';
 
 const fs = require('node:fs');
@@ -109,7 +110,17 @@ const QuietWindow = new Proxy(electron.BrowserWindow, {
     return window;
   },
 });
-const own = { BrowserWindow: QuietWindow, shell: { openExternal: async (url) => { seen.opened.push(url); } } };
+let start = () => {};
+const go = env.SCAPE_CHECK_HOLD === '1' ? new Promise((resolve) => { start = resolve; }) : Promise.resolve();
+/** app for main.cjs: the same app, ready for it once the check has called start(). */
+const HeldApp = new Proxy(app, {
+  get(target, key) {
+    if (key === 'whenReady') return () => go.then(() => target.whenReady());
+    const value = Reflect.get(target, key, target);
+    return typeof value === 'function' ? value.bind(target) : value;
+  },
+});
+const own = { app: HeldApp, BrowserWindow: QuietWindow, shell: { openExternal: async (url) => { seen.opened.push(url); } } };
 const facade = new Proxy(electron, {
   get: (target, key) => own[key] ?? target[key],
 });
@@ -118,12 +129,5 @@ Module._load = function loadForMain(request, ...rest) {
   return request === 'electron' ? facade : load.call(this, request, ...rest);
 };
 
-let started = false;
-function start() {
-  if (started) return;
-  started = true;
-  require('./main.cjs');
-}
-
-globalThis.__scapeCheck = { seen, start };
-if (env.SCAPE_CHECK_HOLD !== '1') start();
+globalThis.__scapeCheck = { seen, start: () => start() };
+require('./main.cjs');

@@ -8,7 +8,8 @@
 #
 # Flow: preflight -> bump the version in package.json, bot-demo/package.json, Main.js and
 # BotDemoPromo.js (INSTALLER_VERSION; RELEASE_BASE switches from scape_simple to Scape on the
-# first release) -> build game, website and installers -> commit only those files -> annotated
+# first release) -> build game, website and installers with the live project's settings
+# (bot-demo/.env.live.local, which git ignores; without it no release) -> commit only those files -> annotated
 # tag -> push master and tag together -> draft release with both installers -> size check ->
 # publish after a y/N prompt -> download check -> website deploy only with --deploy.
 # If a step fails, the script prints the commands that undo or finish the release from there.
@@ -24,6 +25,7 @@ ROOT_DIR="${0:A:h}"
 BOT_DIR="$ROOT_DIR/bot-demo"
 PROMO_FILE="src/components/BotDemoPromo/BotDemoPromo.js"
 MAIN_FILE="src/components/Main/Main.js"
+LIVE_SETTINGS="bot-demo/.env.live.local"
 VERSION_FILES=(package.json package-lock.json bot-demo/package.json bot-demo/package-lock.json "$MAIN_FILE" "$PROMO_FILE")
 
 die() { print -u2 -- "release.sh: $*"; exit 1; }
@@ -104,6 +106,9 @@ done
 [[ "$(count_matches "$MAIN_FILE" '> version [0-9]+\.[0-9]+\.[0-9]+<')" == 1 ]] || die "$MAIN_FILE: version label not found exactly once"
 [[ "$(count_matches "$PROMO_FILE" '^const INSTALLER_VERSION = "[0-9]+\.[0-9]+\.[0-9]+";$')" == 1 ]] || die "$PROMO_FILE: INSTALLER_VERSION not found exactly once"
 [[ "$(count_matches "$PROMO_FILE" 'github\.com/skyylersiejko/(scape_simple|Scape)/releases/download')" == 1 ]] || die "$PROMO_FILE: RELEASE_BASE not found exactly once"
+# The game goes online only with the live project's settings; the live builds check them in full (bot-demo/tools/live.ts).
+[[ -f "$LIVE_SETTINGS" ]] || die "$LIVE_SETTINGS is missing: without the live project's settings the game has no online play"
+[[ "$(count_matches "$LIVE_SETTINGS" "^VITE_FB_PROJECT_ID=$FIREBASE_PROJECT\$")" == 1 ]] || die "$LIVE_SETTINGS is not for $FIREBASE_PROJECT"
 print "Preflight OK: v$CURRENT -> v$VERSION from $(git rev-parse --short HEAD)"
 if (( CHECK_ONLY )); then exit 0; fi
 [[ -n "$NOTES" && -f "$NOTES" ]] || die "pass --notes <file> with the release notes"
@@ -120,12 +125,12 @@ fi
 [[ "$(count_matches "$PROMO_FILE" "github\.com/${REPO}/releases/download")" == 1 ]] || die "RELEASE_BASE does not point at $REPO"
 git diff --stat -- "${VERSION_FILES[@]}"
 
-step "Type-check and build the browser game (public/bot-demo)"
-npm run bot-demo:build
+step "Type-check and build the browser game (public/bot-demo) with the live settings"
+npm run bot-demo:build:live
 step "Build the website (build/)"
 env -u CI npm run build
 step "Build the installers"
-(cd "$BOT_DIR" && npm run electron:build && ./node_modules/.bin/electron-builder --win --x64)
+(cd "$BOT_DIR" && npm run electron:build:live && ./node_modules/.bin/electron-builder --win --x64)
 MAC_DMG="$BOT_DIR/release/Scape-$VERSION-mac.dmg"
 WIN_EXE="$BOT_DIR/release/Scape-Setup-$VERSION-win.exe"
 [[ -f "$MAC_DMG" ]] || die "missing $MAC_DMG"
@@ -161,7 +166,7 @@ done
 
 if (( DEPLOY )); then
   step "Deploy the website to Firebase Hosting ($FIREBASE_PROJECT)"
-  # CI is unset so the predeploy build (npm run build:all) does not turn CRA lint warnings into errors.
+  # CI is unset so the predeploy build (npm run build:live) does not turn CRA lint warnings into errors.
   env -u CI npx --yes "firebase-tools@$FIREBASE_TOOLS_VERSION" deploy --only hosting --project "$FIREBASE_PROJECT"
 else
   print -- "\nWebsite not deployed. The owner deploys with:\n  env -u CI npx --yes firebase-tools@$FIREBASE_TOOLS_VERSION deploy --only hosting --project $FIREBASE_PROJECT"

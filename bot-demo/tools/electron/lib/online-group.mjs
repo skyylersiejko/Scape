@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { watchConsole } from './console-check.mjs';
 import { checkMatch } from './match-check.mjs';
 import {
-  MISSING_MATCH, checkCrash, checkGoodbye, checkOriginHeaders, checkPresence, checkReload, checkSamePlayer, checkSignIn, tourOnlineScreens, untilOnDisk,
+  MISSING_MATCH, checkCrash, checkGoodbye, checkOriginHeaders, checkPresence, checkReload, checkSamePlayer, checkSignIn, refusedOrigin, tourOnlineScreens, untilOnDisk,
 } from './online-checks.mjs';
 import { goOnline } from './screens.mjs';
 import { APP, sdkChunks } from './stage.mjs';
@@ -30,7 +30,7 @@ export async function onlineGroup(run) {
   await C9.part('Presence', () => checkPresence(C9, first, backend, me, chunks));
   await C4.part('The online screens', () => tourOnlineScreens(C4, first.page), () => shot(first.page, 'online-screens-failed'));
   await C8.part('location.reload()', () => checkReload(C8, first.page, me));
-  await C5.part('Console', () => watchConsole(C5, first, [MISSING_MATCH]));
+  await C5.part('Console', () => watchConsole(C5, first, [MISSING_MATCH, ...refusedOrigin(ports.anyServer)]));
   await C8.part('The player on the disk', () => untilOnDisk(C8, first, me));
   await C9.part('A crash', () => checkCrash(C9, first, backend, me));
 
