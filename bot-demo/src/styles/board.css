@@ -32,7 +32,7 @@
   /* The stack's column at the right, which no row reaches. An online match has its chat and auto-pass over it. */
   --stack-w: clamp(176px, 15vw, 400px);
   --chip-h: 30px;
-  /* An attacker lies on its side: this is its height. */
+  /* An attacker lies on its side: this is its height, the least it has (the attack zone has them larger while they fit). */
   --attacker-w: max(clamp(42px, 7vh, 80px), 5.56vh);
   /* What each side has while the attack zone is there. Its rows keep that place all game long: so far from the
      bar at the top, or from the hand. */
@@ -43,6 +43,10 @@
   --being-w: calc(var(--being-h) * 5 / 7);
   --land-h: calc(var(--being-h) * .66);
   --land-w: calc(var(--land-h) * 5 / 7);
+  /* The room between the two rows of beings, from card to card, however high the line between them is: the game area
+     (from the bar at the top to the foot) less each side's two rows (each 4 px more above and below its cards), the
+     other player's 6 px at the top, and the player's half WP and 4 px at the foot. */
+  --between: calc(var(--screen-h) - var(--top) - var(--foot-h) - var(--life) / 2 - 2 * (var(--being-h) + var(--land-h) + var(--row-gap)) - 34px);
   --ancient-h: var(--being-h);
   --ancient-w: var(--being-w);
   /* The words at the start of a row. */
@@ -277,12 +281,20 @@
 .wide .action-bar-left, .wide .action-bar-right { flex-wrap: nowrap; gap: 8px; }
 .wide .action-bar button { height: 36px; padding: 0 12px !important; font-size: 14px !important; font-weight: normal !important; letter-spacing: 0 !important; text-transform: none; white-space: nowrap; box-shadow: var(--key-dark) !important; }
 
-/* One that flies stands: as tall as the others lie. */
-.wide .attack-zone { --w: calc(var(--attacker-w) * 5 / 7); --h: var(--attacker-w); --long: calc(var(--attacker-w) * 7 / 5); --standing: 25; --lying: 49; flex: 1 1 0; justify-content: center; min-width: min(300px, 30vw); min-height: 0; height: calc(var(--attacker-w) + 18px); margin: 6px 0; padding: 4px 8px; }
-/* Dark on the bar's red, so that its cards stand out. */
-.wide .attack-zone { background: rgba(27, 20, 38, .8); border-color: #1b1426; }
+/* The player's attackers, across the line between the two sides. One or two are as high as the room between the two
+   rows of beings, 8 px clear of each. As more join they get smaller, as long as they fit side by side (100cqw: the
+   zone's width, in what is in it), down to --attacker-w; only then do they overlap. One that flies stands: as tall as
+   the others lie. The zone keeps its height, so the line keeps its own: they reach out of it. */
+.wide .attack-zone {
+  --a: clamp(var(--attacker-w), (100cqw - 8px * (var(--up) + var(--tap) - 1)) / (var(--up) * 5 / 7 + var(--tap) * 7 / 5), var(--between) - 16px);
+  --w: calc(var(--a) * 5 / 7); --h: var(--a); --long: calc(var(--a) * 7 / 5); --standing: 25; --lying: 49; flex: 1 1 0; justify-content: center; min-width: min(300px, 30vw); min-height: 0; height: calc(var(--attacker-w) + 18px); margin: 6px 0; padding: 4px 8px;
+}
+/* Its dark ground on the bar's red, so that its cards stand out, grows with them. Where a being is dragged in, it shows. */
+.wide .attack-zone, .wide .attack-zone.drag-over { background: none !important; border-color: transparent !important; box-shadow: none !important; outline: 0; }
+.wide .attack-zone::before { content: ''; position: absolute; inset: 50% 0 auto; height: calc(var(--a) + 14px); translate: 0 -50%; background: rgba(27, 20, 38, .8); border: 2px dashed #1b1426; pointer-events: none; }
+.wide .attack-zone.drag-over::before { border-color: var(--green); outline: 2px dashed var(--neon-gold); outline-offset: -2px; box-shadow: 0 0 12px var(--green); }
 .wide .center-phase-banner:has(.attack-zone) .center-phase-desc { -webkit-line-clamp: 4; line-clamp: 4; }
-.wide .attack-zone.fan > :is(.turned, .exhausted) { width: var(--attacker-w); height: var(--long); margin: 0 calc((var(--long) - var(--attacker-w)) / 2 + var(--after)) 0 calc((var(--long) - var(--attacker-w)) / 2); }
+.wide .attack-zone.fan > :is(.turned, .exhausted) { width: var(--a); height: var(--long); margin: 0 calc((var(--long) - var(--a)) / 2 + var(--after)) 0 calc((var(--long) - var(--a)) / 2); }
 .wide .attack-zone .card-image { min-height: 0; }
 .wide .attack-zone.fan > .card:not(.turned, .exhausted) .card-image img { object-fit: contain; }
 .wide .drop-hint { font-size: 14px; opacity: 1; }

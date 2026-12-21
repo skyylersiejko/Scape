@@ -13,6 +13,7 @@
 //   attack   the player's attackers step: two picked, one of them a flyer
 //   buttons  the same with every button there is
 //   charge   the attackers step with eight attackers picked
+//   horde    with all ten, and every button there is: the narrowest the attack zone gets
 //   block    the opponent attacks with three; one is blocked, a second blocker is selected
 //   blocks   the opponent attacks with ten; the player blocks the first one, a flyer in the middle and the last two, one of them twice
 //   blocked  the player's attack before the damage: two of the opponent's block the one attacker, one the other
@@ -122,10 +123,10 @@ function state(): GameState {
       { hand: ['landscape', 'ignite', 'insect', 'cancel', 'landscape', 'grow', 'spike', 'spike', 'spike', 'landscape'], battlefield: [...many('landscape', 9), ...CROWD], yard: ['ignite', 'ignite'], tapped: [...many('landscape', 4), 'shroon'] });
     case 'tapped': return game(
       { ...PLAY, tapped: [...many('landscape', 5), 'pondus', 'shroon'] }, { ...THEIRS, tapped: [...many('landscape', 5), 'cephalodon', 'insect'] });
-    case 'attack': case 'buttons': case 'charge': {
-      const crowd = scene === 'charge';
-      const s = game(crowd ? { ...PLAY, battlefield: [...FIVE, ...CROWD] } : scene === 'buttons' ? { ...PLAY, ...EVERY_BUTTON } : PLAY, THEIRS);
-      const picked = ids(s, me, crowd ? CROWD.slice(0, 8) : ['pondus', 'wasp']);
+    case 'attack': case 'buttons': case 'charge': case 'horde': {
+      const crowd = scene === 'charge' || scene === 'horde';
+      const s = game(crowd ? { ...PLAY, battlefield: [...FIVE, ...CROWD], ...(scene === 'horde' && EVERY_BUTTON) } : scene === 'buttons' ? { ...PLAY, ...EVERY_BUTTON } : PLAY, THEIRS);
+      const picked = ids(s, me, scene === 'horde' ? CROWD : crowd ? CROWD.slice(0, 8) : ['pondus', 'wasp']);
       return { ...withPlayer(s, me, (p) => ({ ...p, attackers: picked })), phase: 'combat', combatStep: 'attackers' };
     }
     case 'block': {
