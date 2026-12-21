@@ -1,35 +1,74 @@
 // What accounts need of the desktop app (electron/main.cjs): pasting into the form on a Mac, and one
-// copy at a time, because a second one would be another guest. And what becomes of a link out of the
-// game. Electron never starts here: main.cjs runs with a stand-in that writes down what it asks for.
-// In the real app: C4, C7 and C11 of tools/electron/check-packaged.mjs.
+// copy at a time, because a second one would be another guest. What becomes of a link out of the
+// game, and the game's own address (app://scape), which keeps the window on the game. Electron never
+// starts here: main.cjs runs, from a folder of its own with a small dist/, with a stand-in that writes
+// down what it asks for. In the real app: C1, C4, C7, C11, C14 and C15 of
+// tools/electron/check-packaged.mjs.
 import { EventEmitter } from 'node:events';
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import Module, { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
-const MAIN = fileURLToPath(new URL('../../../electron/main.cjs', import.meta.url));
 const require = createRequire(import.meta.url);
+let dir = '';
+let MAIN = '';
+
+beforeAll(() => {
+  dir = realpathSync(mkdtempSync(join(tmpdir(), 'scape-main-')));
+  mkdirSync(join(dir, 'electron'));
+  cpSync(fileURLToPath(new URL('../../../electron/main.cjs', import.meta.url)), join(dir, 'electron', 'main.cjs'));
+  mkdirSync(join(dir, 'dist', 'cards'), { recursive: true });
+  writeFileSync(join(dir, 'dist', 'index.html'), '<title>Scape</title>');
+  writeFileSync(join(dir, 'dist', 'cards', 'a b.png'), 'png');
+  writeFileSync(join(dir, 'secret.txt'), 'not the game');
+  MAIN = join(dir, 'electron', 'main.cjs');
+});
+
+afterAll(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
+
+interface Navigation { url: string; preventDefault(): void }
 
 /** Runs main.cjs up to its first window. */
-async function start({ platform = 'darwin', alone = true, minimized = false } = {}) {
+async function start({ platform = 'darwin', alone = true, minimized = false, dev = false } = {}) {
   vi.spyOn(process, 'platform', 'get').mockReturnValue(platform as NodeJS.Platform);
+  vi.stubEnv('ELECTRON_DEV', dev ? 'true' : '');
   const calls: string[] = [];
   const menus: unknown[] = [];
   const windows: object[] = [];
   const opened: string[] = [];
+  const loaded: string[] = [];
+  const fetched: string[] = [];
+  const schemes: unknown[] = [];
+  const handlers = new Map<string, (request: { url: string }) => unknown>();
+  let options: { webPreferences?: Record<string, unknown> } = {};
   let onLink: (details: { url: string }) => { action: string } = () => ({ action: 'nobody asked' });
+  let onNavigate: (event: Navigation) => void = () => {};
   const call = (name: string) => () => void calls.push(name);
   class BrowserWindow {
     static getAllWindows = () => windows;
-    loadFile = call('load');
     restore = call('restore');
     show = call('show');
     focus = call('focus');
     isMinimized = () => minimized;
-    webContents = { setWindowOpenHandler: (handler: typeof onLink) => { onLink = handler; } };
-    constructor() {
+    webContents = {
+      setWindowOpenHandler: (handler: typeof onLink) => { onLink = handler; },
+      on: (event: string, listener: typeof onNavigate) => { if (event === 'will-navigate') onNavigate = listener; },
+      openDevTools: () => {},
+    };
+    constructor(given: typeof options) {
       calls.push('window');
       windows.push(this);
+      options = given;
+    }
+
+    loadURL(url: string) {
+      calls.push('load');
+      loaded.push(url);
     }
   }
   const app = Object.assign(new EventEmitter(), {
@@ -43,10 +82,15 @@ async function start({ platform = 'darwin', alone = true, minimized = false } = 
   });
   const shell = { openExternal: (url: string) => void opened.push(url) };
   const Menu = { buildFromTemplate: (template: unknown) => template, setApplicationMenu: (menu: unknown) => menus.push(menu) };
+  const protocol = {
+    registerSchemesAsPrivileged: (list: unknown[]) => void schemes.push(...list),
+    handle: (scheme: string, handler: (request: { url: string }) => unknown) => void handlers.set(scheme, handler),
+  };
+  const net = { fetch: (url: string) => { fetched.push(url); return { status: 200 }; } };
 
   const loader = Module as unknown as { _load: (request: string, ...rest: unknown[]) => unknown };
   const load = loader._load;
-  loader._load = (request, ...rest) => (request === 'electron' ? { app, BrowserWindow, Menu, shell } : load.call(Module, request, ...rest));
+  loader._load = (request, ...rest) => (request === 'electron' ? { app, BrowserWindow, Menu, net, protocol, shell } : load.call(Module, request, ...rest));
   delete require.cache[MAIN];
   try {
     require(MAIN);
@@ -54,10 +98,28 @@ async function start({ platform = 'darwin', alone = true, minimized = false } = 
     loader._load = load;
   }
   await Promise.resolve();
-  return { app, calls, menus, windows, opened, link: (url: string) => onLink({ url }) };
+  return {
+    app, calls, menus, windows, opened, loaded, fetched, schemes, options: () => options,
+    link: (url: string) => onLink({ url }),
+    /** What app://… answers: the file that net.fetch was given, or the status. */
+    serve: async (url: string) => {
+      const before = fetched.length;
+      const answer = await handlers.get('app')?.({ url }) as { status: number } | undefined;
+      return fetched.length > before ? fetched.at(-1) : answer?.status;
+    },
+    /** Whether the window would go to `url`. */
+    navigate: (url: string) => {
+      let refused = false;
+      onNavigate({ url, preventDefault: () => { refused = true; } });
+      return !refused;
+    },
+  };
 }
 
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
 
 describe('the menu', () => {
   it('is there on a Mac, where copy and paste are entries of it', async () => {
@@ -104,5 +166,39 @@ describe('a second copy', () => {
     windows.length = 0;
     app.emit('second-instance');
     expect(calls.slice(4)).toEqual(['window', 'load']);
+  });
+});
+
+describe('the game\'s own address', () => {
+  it('is a standard, secure scheme, registered by the first copy before Electron is ready, and the window starts there', async () => {
+    const { schemes, loaded } = await start();
+    expect(schemes).toEqual([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
+    expect(loaded).toEqual(['app://scape/index.html']);
+    expect((await start({ alone: false })).schemes).toEqual([]);
+  });
+
+  it('serves the files of dist, and nothing outside them, no folder and no other host', async () => {
+    const { serve } = await start();
+    expect(await serve('app://scape/index.html')).toBe(pathToFileURL(join(dir, 'dist', 'index.html')).href);
+    expect(await serve('app://scape/cards/a%20b.png')).toBe(pathToFileURL(join(dir, 'dist', 'cards', 'a b.png')).href);
+    for (const url of ['app://scape/..%2Fsecret.txt', 'app://scape/cards/..%2F..%2Fsecret.txt', 'app://scape/', 'app://scape/cards', 'app://scape/nothing.png', 'app://other/index.html', 'app://scape/%E0%A4%A']) {
+      expect(await serve(url), url).toBe(404);
+    }
+  });
+
+  it('keeps the window on the game: a reload stays, any other address is refused, and a dropped file is not opened', async () => {
+    const { navigate, options } = await start();
+    expect(navigate('app://scape/index.html#/lobby')).toBe(true);
+    for (const url of ['https://example.org/', 'file:///etc/hosts', 'app://other/index.html', 'http://localhost:5173/bot-demo/', 'about:blank']) {
+      expect(navigate(url), url).toBe(false);
+    }
+    expect(options().webPreferences).toMatchObject({ navigateOnDragDrop: false });
+  });
+
+  it('is the Vite server in development', async () => {
+    const { loaded, navigate } = await start({ dev: true });
+    expect(loaded).toEqual(['http://localhost:5173/bot-demo/']);
+    expect(navigate('http://localhost:5173/bot-demo/#/lobby')).toBe(true);
+    for (const url of ['app://scape/index.html', 'https://example.org/']) expect(navigate(url), url).toBe(false);
   });
 });

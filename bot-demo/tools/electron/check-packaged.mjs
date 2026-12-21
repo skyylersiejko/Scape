@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// What works when Scape's desktop app runs from its packaged files (file://)? This builds the app
-// for the local emulators, stages it as the package lays it out, runs checks C1-C13 in it, and
-// writes test-results/electron/report.json: for each check pass, fail, pending or skipped, what
-// was found and how long it took.
+// What works when Scape's desktop app runs from its packaged files, at its own address
+// (app://scape)? This builds the app for the local emulators, stages it as the package lays it
+// out, runs checks C1-C15 in it, and writes test-results/electron/report.json: for each check
+// pass, fail, pending or skipped, what was found and how long it took.
 //
 // From bot-demo/, with Scape's emulators up (about two minutes):
 //   nice -n 19 node tools/electron/check-packaged.mjs
@@ -26,6 +26,7 @@ import { parseArgs } from 'node:util';
 import { accountsGroup } from './lib/accounts-group.mjs';
 import { Backend } from './lib/backend.mjs';
 import { Desktops } from './lib/desktop.mjs';
+import { guardsGroup } from './lib/guards-group.mjs';
 import { onlineGroup } from './lib/online-group.mjs';
 import { packageGroup } from './lib/package-group.mjs';
 import { pageGroup } from './lib/page-group.mjs';
@@ -40,6 +41,7 @@ const OUT = join(BOT_DEMO, 'test-results', 'electron');
 /** Checks that share visits to the app. C4 and C5 look at every visit. */
 const GROUPS = [
   { name: 'page', checks: ['C1', 'C2', 'C3', 'C4', 'C5', 'C11', 'C12'], run: pageGroup },
+  { name: 'guards', checks: ['C1', 'C5', 'C14', 'C15'], run: guardsGroup },
   { name: 'online', checks: ['C4', 'C5', 'C6', 'C8', 'C9', 'C10'], run: onlineGroup },
   { name: 'accounts', checks: ['C5', 'C7'], run: accountsGroup },
   { name: 'package', checks: ['C13'], run: packageGroup },
@@ -47,7 +49,7 @@ const GROUPS = [
 
 /** Where this differs from the app that players install. Goes into the report. */
 const NOT_LIKE_THE_REAL_APP = [
-  'electron/wrapper.cjs starts first and then runs electron/main.cjs unchanged.',
+  'electron/wrapper.cjs starts first and then runs electron/main.cjs unchanged; main.cjs\'s window opens once the check listens.',
   'Electron runs as its own development binary with the app\'s folder; only C13 runs the app as a package.',
   'The profile is a new, empty folder.',
   'The app reaches the local emulators and nothing else; Google\'s servers were never asked.',

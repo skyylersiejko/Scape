@@ -6,7 +6,7 @@
 //   app/build/icons/          as they are
 //   app/dist/                 vite build --config vite.electron.config.ts, in emulator mode
 //
-// main.cjs finds ../dist/index.html from its own folder, exactly as it does in the package.
+// main.cjs serves ../dist/ from its own folder as app://scape, exactly as it does in the package.
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';

@@ -49,7 +49,7 @@ export class Check {
     if (!this.notes.includes(text)) this.notes.push(text);
   }
 
-  /** `more` is { cause, fix, when }: why it happens, what would change it, and whether that can be done 'now' or comes with 'app://'. */
+  /** `more` is { cause, fix, when }: why it happens, what would change it, and when that can be done ('now', or the step that brings it). */
   problem(what, more = {}) {
     this.looked = true;
     if (!this.problems.some((p) => p.what === what)) this.problems.push({ what, ...more });
@@ -125,7 +125,7 @@ export class Check {
 
 /** The order the checks are shown in. */
 export const TITLES = {
-  C1: 'The page runs from file://',
+  C1: 'The page runs from app://scape',
   C2: 'SHA-256 in the page',
   C3: 'Pictures, arena and fonts',
   C4: 'Hash routes, and a way back on every screen',
@@ -138,6 +138,8 @@ export const TITLES = {
   C11: 'Storage, locks, channels, clipboard, download',
   C12: 'What the page stored is there after a relaunch',
   C13: 'The real package (electron-builder)',
+  C14: 'The window goes nowhere else',
+  C15: 'A dropped file is ignored',
 };
 
 export function newChecks() {

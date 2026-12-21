@@ -28,7 +28,7 @@ import { el } from './ui/dom';
 // else is fetched when it is needed first (parts/part.ts): Willow's part as soon as the start screen
 // stands, the online part (parts/online.ts) with the first online route.
 //
-// Hash routes work under /bot-demo/ on the web, in Electron dev (http) and from file://.
+// Hash routes work under /bot-demo/ on the web, in Electron dev (http) and in the desktop app (app://scape).
 // The router owns #app: it destroys the current screen, creates the next one and puts its
 // element into #app. Online routes hold the database connection (net/budget.ts) while
 // mounted; without emulator config they only show ONLINE_UNAVAILABLE_MESSAGE.

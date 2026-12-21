@@ -33,32 +33,45 @@ export async function checkSignIn(check, desktop, backend, chunks) {
 }
 
 /**
- * C6: what a server gets to see of the packaged page, and whether the page may read an answer
- * that allows no other origin (no Access-Control-Allow-Origin). The server is our own: the Auth
- * emulator allows everybody, so it cannot tell.
+ * C6: what a server gets to see of the packaged page, and whether CORS applies to it, as to a page
+ * on the web: the page may not read an answer that allows no other origin (no
+ * Access-Control-Allow-Origin). The server is our own: the Auth emulator allows everybody, so it
+ * cannot tell.
  */
 export async function checkOriginHeaders(check, desktop, port) {
   const server = await plainServer(port);
   try {
     const read = await desktop.page.evaluate(async (at) => {
       await new Promise((done) => { new WebSocket(`ws://${at}/`).onclose = done; });
-      // What the Auth SDK sends: JSON with a header of its own, so a browser would ask first (OPTIONS).
+      // What the Auth SDK sends: JSON with a header of its own, so the page asks first (OPTIONS).
       return fetch(`http://${at}/`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-client-version': 'check' }, body: '{}' })
         .then((answer) => answer.json(), (error) => error.message);
     }, server.address);
     check.fact('sentByThePage', server.seen);
     check.fact('corsApplies', read.answer !== 42);
-    check.expect(read.answer === 42, `The page could not read the answer of a server that allows no other origin: ${JSON.stringify(read)}.`, {
-      cause: 'Chromium applies CORS to this page, so every server has to allow its origin.',
-      fix: 'Nothing in the app; Google\'s servers would have to allow this origin. Try it with the real project.',
+    check.expect(read.answer !== 42, 'The page could read the answer of a server that allows no other origin.', {
+      cause: 'Chromium does not apply CORS to the page: app:// is not a standard, secure scheme, or web security is off.',
+      fix: 'Register app:// as standard and secure, and leave webSecurity as it is (electron/main.cjs).',
       when: 'now',
     });
-    check.note('Electron lets a page from a file talk to every server: the sign-in sends no Origin and no Referer, and CORS is not applied. So Google\'s sign-in '
-      + 'servers cannot turn the desktop app away for its origin, but an API key that is restricted to web addresses (HTTP referrers) will not work in it. '
-      + 'The database\'s connection does name its origin, file://. With app:// the page gets a real origin and CORS applies, so the sign-in has to be checked again then.');
+    check.expect(server.seen.webSocket?.origin === 'app://scape', `The database's connection names the origin ${server.seen.webSocket?.origin}, not app://scape.`);
+    check.note('The page has an origin of its own, app://scape, which it names to every server, and CORS applies to it as to a page on the web. '
+      + 'So Google\'s sign-in servers have to allow that origin; the emulators allow every one, so the real project shows whether they do. '
+      + 'An API key restricted to web addresses (HTTP referrers) would turn the app away, so the game\'s key has to be restricted by API instead.');
   } finally {
     await server.close();
   }
+}
+
+/** What checkOriginHeaders provokes on purpose: the page may not read the answer of the server on `port`. */
+export function refusedOrigin(port) {
+  const why = 'C6 asks a server that allows no other origin on purpose, and the page may not read its answer';
+  const url = new RegExp(`^http://127\\.0\\.0\\.1:${port}/`);
+  return [
+    { id: 'cors', why, kind: 'console', type: 'error', text: new RegExp(`^Access to fetch at 'http://127\\.0\\.0\\.1:${port}/' from origin 'app://scape' has been blocked by CORS policy`) },
+    { id: 'cors', why, kind: 'console', type: 'error', text: /^Failed to load resource: net::ERR_FAILED$/, url },
+    { id: 'cors', why, kind: 'requestfailed', text: /^net::ERR_FAILED$/, url },
+  ];
 }
 
 /** C9: the player's row says online, over a WebSocket, and the server's clock is known. */

@@ -13,7 +13,7 @@
 // defeat (#final-blow-decline) when it offers none. After a strike the striker holds
 // priority over its blow and passes as on any stack (the policy's stack rule).
 import type { Page } from 'playwright-core';
-import { clickVisible } from '../lib/input.ts';
+import { clickInBox, clickVisible } from '../lib/input.ts';
 import { decide, DEFAULT_POLICY_OPTIONS, newTurnMemory, type Action, type TurnMemory } from '../sp/willow/policy.ts';
 import { probePage, type GameView, type Snapshot } from '../sp/willow/probe.ts';
 import { sleep } from './harness.ts';
@@ -129,7 +129,7 @@ async function perform(page: Page, action: Action): Promise<boolean> {
       button: action.how === 'rightclick' ? 'right' : 'left',
       clickCount: action.how === 'dblclick' ? 2 : 1,
     });
-    return true;
+    return action.then ? await clickInBox(page, action.then, CLICK_MS) : true;
   } catch {
     // Redrawn or gone between the probe and the click (the opponent moved): decide again.
     return false;

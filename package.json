@@ -17,9 +17,11 @@
     "start": "cross-env NODE_OPTIONS=--openssl-legacy-provider react-scripts start",
     "build": "cross-env NODE_OPTIONS=--openssl-legacy-provider IMAGE_INLINE_SIZE_LIMIT=0 react-scripts build",
     "bot-demo:build": "npm --prefix bot-demo run build",
+    "bot-demo:build:live": "npm --prefix bot-demo run build:live",
     "bot-demo:watch": "npm --prefix bot-demo run watch",
     "setup": "npm ci && npm --prefix bot-demo ci",
     "build:all": "npm run bot-demo:build && npm run build",
+    "build:live": "npm run bot-demo:build:live && npm run build",
     "eject": "react-scripts eject"
   },
   "browserslist": [

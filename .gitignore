@@ -8,6 +8,7 @@ node_modules/
 !.env.example
 # Emulator-only settings for local multiplayer development (no secrets)
 !.env.emulator
+# bot-demo/.env.live.local, the live project's settings for a release build, stays on the release Mac (release.sh)
 
 # macOS Finder metadata
 .DS_Store

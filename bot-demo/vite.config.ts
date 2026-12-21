@@ -1,4 +1,5 @@
 import { defineConfig, type Plugin } from 'vite';
+import { liveProject } from './tools/live';
 
 const base = '/bot-demo/';
 
@@ -16,11 +17,12 @@ const typefaceWithThePage: Plugin = {
   }],
 };
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   base,
   plugins: [typefaceWithThePage],
+  define: liveProject(mode),
   build: {
     outDir: '../public/bot-demo',
     emptyOutDir: true,
   },
-});
+}));

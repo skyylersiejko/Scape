@@ -4,7 +4,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { brokenPictures, goTo, settled } from './screens.mjs';
 import { silentServer } from './servers.mjs';
 import { APP, pictures } from './stage.mjs';
@@ -12,11 +11,13 @@ import { hash, newSeat, playToTheEnd, press, text, until } from './suite.mjs';
 import { addScreen } from './ways-back.mjs';
 
 const DIST = join(APP, 'dist');
+/** The game's own address (electron/main.cjs). */
+export const HOME = 'app://scape/index.html';
 
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 
 /** C1: where the page comes from, and what that makes of it. */
-export async function checkOrigin(check, desktop, dist = DIST) {
+export async function checkOrigin(check, desktop) {
   const at = await desktop.page.evaluate(() => ({
     href: location.href,
     protocol: location.protocol,
@@ -29,8 +30,8 @@ export async function checkOrigin(check, desktop, dist = DIST) {
   check.fact('isSecureContext', at.secure);
   check.fact('electronAPI', at.sandboxedBridge);
   check.measure('startMs', desktop.startMs);
-  check.expect(at.protocol === 'file:', `The page is ${at.href}, not a file.`);
-  check.expect(at.href.split('#')[0] === pathToFileURL(join(dist, 'index.html')).href, `The page is ${at.href}, not the built index.html.`);
+  check.expect(at.href.split('#')[0] === HOME, `The page is ${at.href}, not the game's own address ${HOME}.`);
+  check.expect(at.origin === 'app://scape', `The page's origin is ${at.origin}, not app://scape: what it stores is not its own.`);
   check.expect(at.secure, 'The page is not a secure context, so it has no Web Crypto, locks or clipboard.');
   check.expect(!at.node, 'Node is reachable from the page.');
 }
@@ -240,7 +241,7 @@ export async function playWillow({ C3, C4 }, desktop, shot) {
   await press(page, '.ancient-select-card[data-id="nest_of_swarm"]');
   await settled(page, '#btn-settings');
   const arena = await page.evaluate(() => getComputedStyle(document.querySelector('.game-area-bg')).backgroundImage);
-  const ground = /\/dist\/arena\/(Scape_Ground_\w+\.png)"\)$/.exec(arena)?.[1];
+  const ground = /\/arena\/(Scape_Ground_\w+\.png)"\)$/.exec(arena)?.[1];
   C3.measure('arena', ground ?? arena); // one of several, by lot
   C3.expect(ground !== undefined, `The board has no background picture: ${arena}.`);
   C3.expect((await brokenPictures(page)).length === 0, 'A picture on the board did not load.');
