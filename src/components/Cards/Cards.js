@@ -1,72 +1,68 @@
-import React from "react";
+// The cards: every card of the game with its picture, what it is, how many the deck holds, and all it says, with keys
+// that show one kind of card at a time.
+import React, { useState } from "react";
 import "./Cards.css";
-import error_Image from '../../res/scape_back_logo.png';
-import CardData from '../../CardData';
+import CardData from "../../CardData";
+import Heading from "../Heading/Heading";
+import Icon from "../Icon/Icon";
+import CardPicture from "./CardPicture";
 
-class Cards extends React.Component {
-  displayCards() {
-    if (!CardData) {
-      return <h1>No cards added</h1>;
-    }
-    return (
-      <div className="Card_Slider">
-        {Object.values(CardData).map((card, idx) => (
-          <div className="Card_Container" key={idx}>
-            <div className="Card_Info">
-              {/* Card type with dynamic color class */}
-              <h1 className={`Card_Type ${card.type}`}>{card.type}</h1>
-              {/* Card name slightly larger */}
-              <h2>{card.name}</h2>
-              <h6>@{card.rules_name}</h6>
-              <p className="Important_Text">{card.text}</p>
+const CARDS = Object.values(CardData);
+const KINDS = ["Ancient", "Being", "Spell", "Landscape"];
 
-              {card.type === "Being" && (
-                <>
-                  <h3>{card.power}/{card.defense}</h3>
-                  <h3>Nourish</h3>
-                  <h3>Cultivate</h3>
-                </>
-              )}
-              {card.type === "Ancient" && (
-                <h3>
-                  Sacrifice any time to use the ancient ability. Then, remove the ancient from the game.
-                </h3>
-              )}
-              {card.type === "Spell" && (
-                <>
-                  <h3>Cast a spell anytime</h3>
-                  <h3>Study</h3>
-                </>
-              )}
-              {card.type === "Landscape" && <h3>Evolve</h3>}
+/** What each kind of card can do. */
+function Abilities({ card }) {
+  if (card.type === "Being") return <><li>Nourish</li><li>Cultivate</li></>;
+  if (card.type === "Ancient") return <li>Sacrifice any time to use the ancient ability. Then, remove the ancient from the game.</li>;
+  if (card.type === "Spell") return <><li>Cast a spell anytime</li><li>Study</li></>;
+  if (card.type === "Landscape") return <li>Evolve</li>;
+  return null;
+}
 
-              <h4>X{card.amount}</h4>
-            </div>
+function Tile({ card }) {
+  return (
+    <article className={"px-panel Tile"}>
+      <div className={"Tile_Mat"}>
+        <CardPicture card={card} />
+      </div>
+      <div className={"Tile_Info"}>
+        <h3 className={"Tile_Name"}>{card.name}</h3>
+        <p className={"Tile_Type"}>
+          <Icon name={card.type.toLowerCase()} />
+          {card.type}
+          {card.type === "Being" ? ` · ${card.power}/${card.defense}` : ""}
+          <span className={"Tile_Count"}>X{card.amount}</span>
+        </p>
+        <p className={"Tile_Rules"}>@{card.rules_name}</p>
+        <p className={"Tile_Text"}>{card.text}</p>
+        <ul className={"Tile_Abilities"}>
+          <Abilities card={card} />
+        </ul>
+      </div>
+    </article>
+  );
+}
 
-            <img
-              className="Card_Image"
-              src={card.image}
-              width={512}
-              height={512}
-              loading="lazy"
-              alt={card.name}
-              onError={(e) => { e.target.src = error_Image; }}
-            />
-          </div>
+function Cards() {
+  const [kind, setKind] = useState("");
+  const keys = [["", `All · ${CARDS.length}`], ...KINDS.map((k) => [k, `${k}s · ${CARDS.filter((card) => card.type === k).length}`])];
+  return (
+    <section className={"Cards"} id={"cards"} aria-label={"The cards"}>
+      <Heading icon={"deck"}>The cards</Heading>
+      <div className={"Cards_Keys"} role={"group"} aria-label={"Show"}>
+        {keys.map(([k, words]) => (
+          <button key={words} type={"button"} className={"chip"} aria-pressed={kind === k} onClick={() => setKind(k)}>
+            {words}
+          </button>
         ))}
       </div>
-    );
-  }
-
-  render() {
-    return (
-      <div className="Card">
-        <div className="ScrollBox">
-          {this.displayCards()}
-        </div>
+      <div className={"Cards_Gallery"}>
+        {CARDS.filter((card) => !kind || card.type === kind).map((card) => (
+          <Tile key={card.rules_name} card={card} />
+        ))}
       </div>
-    );
-  }
+    </section>
+  );
 }
 
 export default Cards;

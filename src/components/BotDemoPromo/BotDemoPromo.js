@@ -1,8 +1,6 @@
 import React from "react";
 import "./BotDemoPromo.css";
-import ChromeLogo from "../../res/platform_chrome.png";
-import AppleLogo from "../../res/platform_apple.png";
-import WindowsLogo from "../../res/platform_windows.png";
+import Icon from "../Icon/Icon";
 import KitZip from "../../res/Scape_Kit.zip";
 
 const DEFAULT_DEMO_URL = "/bot-demo/";
@@ -22,49 +20,39 @@ const RELEASE_BASE = `https://github.com/skyylersiejko/scape_simple/releases/dow
 const MAC_URL = `${RELEASE_BASE}/Scape-${INSTALLER_VERSION}-mac.dmg`;
 const WIN_URL = `${RELEASE_BASE}/Scape-Setup-${INSTALLER_VERSION}-win.exe`;
 
-function BotDemoPromo() {
+/** Play now, the downloads, the version and the kit, at the top of the page. */
+function BotDemoPromo({ version }) {
   const demoUrl = process.env.REACT_APP_BOT_DEMO_URL || DEFAULT_DEMO_URL;
 
   return (
-    <section className={"BotDemoPromo"}>
-      <a
-        className={"BotDemoPromo_Button"}
-        href={demoUrl}
-        target={"_blank"}
-        rel={"noopener noreferrer"}
-      >
-        <img className={"BotDemoPromo_Icon"} src={ChromeLogo} alt={""} aria-hidden={"true"} />
-        <span>Play</span>
-      </a>
-
-      <div className={"BotDemoPromo_Downloads"}>
-        <a
-          className={"BotDemoPromo_Install"}
-          href={MAC_URL}
-          target={"_blank"}
-          rel={"noopener noreferrer"}
-        >
-          <img className={"BotDemoPromo_Icon"} src={AppleLogo} alt={""} aria-hidden={"true"} />
-          <span>Install for Mac</span>
-          <span className={"BotDemoPromo_Version"}>v{INSTALLER_VERSION}</span>
+    <div className={"BotDemoPromo"}>
+      {/* The neon edge is on a box around the button: it stays square round the button's notched corners. */}
+      <span className={"BotDemoPromo_Play Starless"}>
+        <a className={"px-btn big gold"} href={demoUrl} target={"_blank"} rel={"noopener noreferrer"}>
+          <Icon name={"play"} />
+          Play now
         </a>
-        <a
-          className={"BotDemoPromo_Install"}
-          href={WIN_URL}
-          target={"_blank"}
-          rel={"noopener noreferrer"}
-        >
-          <img className={"BotDemoPromo_Icon"} src={WindowsLogo} alt={""} aria-hidden={"true"} />
-          <span>Install for Windows</span>
-          <span className={"BotDemoPromo_Version"}>v{INSTALLER_VERSION}</span>
+      </span>
+
+      <div className={"BotDemoPromo_Downloads Starless"}>
+        <a className={"px-btn ghost"} href={MAC_URL} target={"_blank"} rel={"noopener noreferrer"}>
+          <Icon name={"download"} />
+          Download for Mac
+        </a>
+        <a className={"px-btn ghost"} href={WIN_URL} target={"_blank"} rel={"noopener noreferrer"}>
+          <Icon name={"download"} />
+          Download for Windows
         </a>
       </div>
 
+      <p className={"BotDemoPromo_Version Starless"}>{version}</p>
+
       {/* To play at a table: the rule book and every card, to print. */}
-      <a className={"BotDemoPromo_Kit"} href={KitZip} download={"Scape_Kit.zip"}>
+      <a className={"Kit_Link Starless"} href={KitZip} download={"Scape_Kit.zip"}>
+        <Icon name={"book"} />
         Print-and-play kit: rule book and cards (zip)
       </a>
-    </section>
+    </div>
   );
 }
 

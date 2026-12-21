@@ -1,100 +1,26 @@
-.BotDemoPromo {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  width: 100%;
-  margin: 0 0 1.5rem;
-  text-align: center;
-  box-sizing: border-box;
-}
+.BotDemoPromo { display: flex; flex-direction: column; align-items: center; }
 
-/* Platform marks, cropped from the pixel-art source artwork. `pixelated` keeps the
-   hard pixel edges crisp instead of blurring them when the browser scales down. */
-.BotDemoPromo_Icon {
-  width: auto;
-  height: 1.6em;
-  flex-shrink: 0;
-  image-rendering: pixelated;
-}
+/* Play now: the one neon thing at the top, as it is live. */
+.BotDemoPromo_Play { display: inline-block; outline: 2px solid var(--neon-gold); outline-offset: 1px; filter: drop-shadow(0 0 6px rgba(255, 224, 102, 0.55)); }
+.BotDemoPromo_Play .px-btn { font-size: 16px; padding: 16px 30px; gap: 14px; }
 
-.BotDemoPromo_Button {
-  align-items: center;
-  background: rgba(255, 255, 0);
-  border: 2px solid rgba(0, 0, 0, 0.0);
-  color: #2d0f2d;
-  cursor: pointer;
-  display: inline-flex;
-  font-size: 0.7rem;
-  gap: 0.5rem;
-  justify-content: center;
-  padding: 0.7rem 1.4rem;
-  text-decoration: none;
-  transition: transform 0.2s ease, box-shadow 0.2s ease;
-}
+.BotDemoPromo_Downloads { display: flex; gap: 14px; margin-top: 22px; }
+.BotDemoPromo_Downloads .px-btn { font-size: 15px; padding: 10px 16px; }
 
-.BotDemoPromo_Button:hover {
-  box-shadow: 0 0 0 2px rgba(214, 195, 73, 0.6);
-  transform: translateY(-2px);
-}
+.BotDemoPromo_Version { margin-top: 16px; font-size: 14px; color: var(--lav-l); text-shadow: 1px 1px 0 #000; }
 
-.BotDemoPromo_Button:focus {
-  outline: 2px solid #ffffff;
-  outline-offset: 2px;
-}
-
-.BotDemoPromo_Downloads {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 1rem;
-  justify-content: center;
-  margin-top: 1rem;
-}
-
-.BotDemoPromo_Install {
-  align-items: center;
-  background: transparent;
-  border: 1px solid rgba(214, 195, 73, 0.5);
-  color: rgba(214, 195, 73);
-  cursor: pointer;
-  display: inline-flex;
-  font-size: 0.6rem;
-  gap: 0.45rem;
-  padding: 0.5rem 0.9rem;
-  text-decoration: none;
-  transition: transform 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
-}
-
-.BotDemoPromo_Install:hover {
-  background: rgba(214, 195, 73, 0.1);
-  box-shadow: 0 0 0 1px rgba(214, 195, 73, 0.4);
-  transform: translateY(-1px);
-}
-
-.BotDemoPromo_Install:focus {
-  outline: 2px solid #ffffff;
-  outline-offset: 2px;
-}
-
-.BotDemoPromo_Version {
-  font-size: 0.5rem;
-  opacity: 0.7;
-}
-
-.BotDemoPromo_Kit {
-  margin-top: 1rem;
-  color: rgba(214, 195, 73);
-  font-size: 0.55rem;
-  text-decoration: underline;
-}
-
-.BotDemoPromo_Kit:focus {
-  outline: 2px solid #ffffff;
-  outline-offset: 2px;
-}
+/* The print-and-play kit, here and at the foot. */
+.Kit_Link { display: inline-flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 14px; color: var(--gold-l); text-decoration: underline; text-underline-offset: 3px; text-shadow: 1px 1px 0 #000; }
+.Kit_Link:hover { color: var(--cream); }
 
 /* A phone plays in the browser, which has a board for it; the installers are for computers. */
 @media (max-width: 768px) {
-  .BotDemoPromo_Downloads {
-    display: none;
-  }
+  .BotDemoPromo_Downloads { display: none; }
+}
+
+@media (max-width: 700px) {
+  .BotDemoPromo { align-self: stretch; }
+  .BotDemoPromo_Play, .BotDemoPromo_Play .px-btn { display: flex; width: 100%; }
+  .BotDemoPromo .Kit_Link { display: block; max-width: 320px; margin-left: auto; margin-right: auto; }
+  .BotDemoPromo .Kit_Link .ico { margin-right: 6px; }
 }

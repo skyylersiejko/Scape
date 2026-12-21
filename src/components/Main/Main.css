@@ -1,65 +1,32 @@
-.Main {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  background-color: rgba(51, 0, 51);
-  font-family: 'Press Start 2P', cursive;
-  min-height: 100vh;
-}
+/* The top: the dusk landscape, the logo, Play now and the downloads. */
+.Hero { position: relative; min-height: 800px; overflow: hidden; background: var(--night); border-bottom: 3px solid #000; }
+.Hero_In { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: center; text-align: center; padding: 0 24px 200px; }
+.Hero_Logo img { display: block; width: 256px; height: 256px; filter: drop-shadow(6px 6px 0 rgba(0, 0, 0, 0.45)); }
+.Hero_Tagline { max-width: 760px; margin: 14px 0 28px; font-size: 20px; line-height: 1.5; color: var(--cream); text-shadow: 2px 2px 0 #000; }
 
-.Site_Content {
-  max-width: 1350px;
-  width: 90%;
-  margin: 0 auto 2rem;
-  padding: 24px 32px 32px;
-  box-sizing: border-box;
-  background: rgba(40, 10, 40, 0.55);
-  border-radius: 0 0 8px 8px;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4);
-}
+/* The menu of the page's parts. */
+.Nav { position: relative; z-index: 3; display: flex; align-items: center; gap: 24px; height: 72px; }
+.Nav_Brand { display: flex; align-items: center; gap: 12px; font: 16px 'Press Start 2P', monospace; color: var(--cream); text-shadow: 2px 2px 0 #000; }
+.Nav_Brand img { width: 32px; height: 32px; image-rendering: pixelated; }
+.Nav_Links { margin-left: auto; display: flex; gap: 26px; font-size: 15px; color: var(--text); text-shadow: 1px 1px 0 #000; }
+.Nav_Links a:hover { color: var(--gold-l); }
+.Nav_Menu { display: none; margin-left: auto; }
 
-.Main_Title {
-  display: flex;
-  justify-content: center;
-}
+/* The site's version, at the top and at the foot. */
+.Site_Version { text-transform: capitalize; }
 
-.Banner {
-  width: 100%;
-  background-color: rgba(61, 61, 61, 0.5);
-  border-radius: 0;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
-  margin: 0;
-  padding: 0.5rem 0;
-  box-sizing: border-box;
-  position: relative;
-  z-index: 2;
-}
-
-/* Tablet / small-desktop */
-@media (max-width: 768px) {
-  .Site_Content {
-    width: 95%;
-    padding: 20px 16px 24px;
+/* A phone: one column, the menu behind its button. */
+@media (max-width: 700px) {
+  .Nav { height: 64px; }
+  .Nav_Menu { display: inline-flex; }
+  .Nav_Links { display: none; }
+  .Nav_Links.open {
+    position: absolute; top: 58px; right: 16px; display: grid; gap: 0; min-width: 200px; padding: 6px 0;
+    background: var(--panel); border: 3px solid #000; box-shadow: inset 0 0 0 2px var(--bevel), 4px 4px 0 rgba(0, 0, 0, 0.5);
   }
-  .Banner {
-    flex-direction: column;
-    align-items: center;
-    padding: 1rem 0;
-  }
-  .Banner .Main_Title img {
-    width: 80%;
-    height: auto;
-  }
-}
-
-/* Mobile portrait */
-@media (max-width: 480px) {
-  .Site_Content {
-    width: 98%;
-    padding: 16px 12px 20px;
-    margin: 0.75rem auto 1rem;
-  }
-  .Banner {
-    padding: 0.5rem 0;
-  }
+  .Nav_Links.open a { display: block; padding: 12px 16px; }
+  .Hero { min-height: 0; }
+  .Hero_In { padding: 0 16px 150px; }
+  .Hero_Logo img { width: 192px; height: 192px; }
+  .Hero_Tagline { font-size: 16px; margin: 10px 0 22px; }
 }

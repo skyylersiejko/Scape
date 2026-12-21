@@ -1,0 +1,12 @@
+.Card_Picture {
+  --k: 4;
+  position: relative; display: block; flex: 0 0 auto; overflow: hidden;
+  width: calc(41px * var(--k)); height: calc(58px * var(--k));
+  filter: drop-shadow(4px 4px 0 rgba(0, 0, 0, 0.5));
+}
+.Card_Picture img {
+  position: absolute; left: calc(-11px * var(--k)); top: calc(-3px * var(--k));
+  width: calc(64px * var(--k)); height: calc(64px * var(--k)); max-width: none;
+  image-rendering: pixelated;
+}
+.Card_Picture.small { --k: 2; }

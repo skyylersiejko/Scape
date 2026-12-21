@@ -1,11 +1,20 @@
-
-
-
-.Media{
-    display:flex;
-    flex-direction: column;
-    justify-content: center;
-    width: 100%;
-    margin: 1.5rem 0;
-    box-sizing: border-box;
+/* The video's screen: a dark checkered field, 16 by 9, with a play key in the middle until the video is asked for. */
+.Media { position: relative; aspect-ratio: 16 / 9; background: #0b0814; }
+@supports not (aspect-ratio: 16 / 9) { .Media { height: 0; padding-top: 56.25%; } }
+.Media_Start, .Media_Player { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+.Media_Player iframe { display: block; width: 100%; height: 100%; border: 0; }
+.Media_Start {
+  display: flex; align-items: center; justify-content: center; padding: 0; border: 0;
+  background-color: transparent;
+  background-image:
+    linear-gradient(45deg, rgba(255, 255, 255, 0.025) 25%, transparent 25%, transparent 75%, rgba(255, 255, 255, 0.025) 75%),
+    linear-gradient(45deg, rgba(255, 255, 255, 0.025) 25%, transparent 25%, transparent 75%, rgba(255, 255, 255, 0.025) 75%);
+  background-size: 16px 16px; background-position: 0 0, 8px 8px;
 }
+.Media_Plate {
+  display: flex; align-items: center; justify-content: center; width: 96px; height: 96px;
+  background: var(--salmon-d); border: 3px solid #000;
+  box-shadow: inset 4px 4px 0 rgba(255, 255, 255, 0.25), inset -4px -4px 0 rgba(0, 0, 0, 0.3);
+}
+@supports (corner-shape: notch) { .Media_Plate { border-radius: 4px; corner-shape: notch; } }
+.Media_Start:hover .Media_Plate { background: var(--salmon); }
