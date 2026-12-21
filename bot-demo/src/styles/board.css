@@ -41,9 +41,9 @@
   --ancient-w: var(--being-w);
   /* The words at the start of a row. */
   --cap-w: 76px;
-  /* The yard's button, under the Ancient. */
-  --yard-w: 62px;
-  --yard-h: 40px;
+  /* A side's deck and yard, at its left edge: one over the other, each as big as a landscape. */
+  --pile-w: var(--land-w);
+  --pile-h: var(--land-h);
   --ritual-w: clamp(96px, 9vw, 170px);
   /* The room for the other player's name: up to their WP, which stand in the middle with their hand. */
   --name-w: calc(42.5vw - 49px);
@@ -144,7 +144,7 @@
 .wide #btn-stop-auto { padding: 5px 8px; font-size: 13px; letter-spacing: 0; text-transform: none; white-space: nowrap; box-shadow: none; }
 .wide .btn-settings { flex: none; padding: 4px 7px; font-size: 16px; }
 
-/* ── Each side: the Ancient and the yard, the two rows, the player's ritual zone ─────────────── */
+/* ── Each side: its piles, the Ancient, the two rows, the player's ritual zone ──────────────── */
 
 /* No tilt: it blurs the pixel cards and the small text. The stack's column at the right is the game area's own:
    the sides reach under it and keep their cards out of it. So does the line between them while cards are on the
@@ -164,8 +164,8 @@
 .wide .player-area.priority-active::before { box-shadow: inset 0 0 40px rgba(109, 255, 138, .3); }
 .wide .player-area.priority-active::after { box-shadow: inset 0 0 60px rgba(109, 255, 138, .5); }
 
-.wide .side-grid { display: grid; grid-template-columns: var(--ancient-w) minmax(0, 1fr); gap: 0 var(--col-gap); align-items: start; }
-.wide .player-area .side-grid { grid-template-columns: var(--ancient-w) minmax(0, 1fr) var(--ritual-w); }
+.wide .side-grid { display: grid; grid-template-columns: var(--pile-w) var(--ancient-w) minmax(0, 1fr); gap: 0 var(--col-gap); align-items: start; }
+.wide .player-area .side-grid { grid-template-columns: var(--pile-w) var(--ancient-w) minmax(0, 1fr) var(--ritual-w); }
 .wide .rows { display: flex; flex-direction: column; gap: var(--row-gap); min-width: 0; }
 .wide .zone-row { display: grid; grid-template-columns: var(--cap-w) minmax(0, 1fr); align-items: center; min-width: 0; }
 .wide .zone-label { font: 12px/1.3 'Share Tech Mono', monospace; letter-spacing: 0; text-transform: none; color: #a99cc4; white-space: normal; overflow: hidden; }
@@ -186,9 +186,12 @@
 .wide .ancient-col .card.exhausted { margin: 0; transform: rotate(90deg) scale(.7) !important; }
 .wide .ancient-col .card.exhausted .card-name { font-size: 17px; }
 .wide .no-ancient { font-size: 13px !important; line-height: 1.5; }
-.wide .yard-col { align-items: flex-start; gap: 2px; }
-.wide .yard-btn { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: var(--yard-w); height: var(--yard-h); padding: 0 8px; font-size: 18px; line-height: 1; letter-spacing: 0; }
-.wide .exile-count { font-size: 12px; line-height: 16px; color: var(--text-dim); white-space: nowrap; }
+/* The yard right by the deck: the other player's at the top, the player's at the foot, near the hand. */
+.wide .piles { flex-direction: column; align-self: stretch; gap: var(--row-gap); }
+.wide .player-area .piles { justify-content: flex-end; }
+.wide .pile { width: var(--pile-w); height: var(--pile-h); }
+/* Its tip over the rows to its right: there is the room. */
+.wide .pile-tip { right: auto; left: calc(100% + 8px); }
 
 .wide .ritual-col { align-self: stretch; align-items: stretch; gap: 2px; min-width: 0; }
 .wide .ritual-col > .zone-label { height: 16px; line-height: 16px; white-space: nowrap; }
@@ -233,13 +236,11 @@
 .wide .center-phase-banner > .ritual-toast.ritual-toast-fade { opacity: 0; transition: opacity .5s; }
 .wide .ritual-toast-sub { font-size: 12px; letter-spacing: 1px; }
 
-/* ── The foot: the deck, the hand with the player's WP over it, the log ──────────────────────── */
+/* ── The foot: Discard 3, draw 1, the hand with the player's WP over it, the log ───────────── */
 
 .wide .hand-area { position: relative; display: grid; grid-template-columns: var(--foot-side) minmax(0, 1fr) var(--foot-side); gap: var(--col-gap); align-items: end; height: var(--foot-h); padding: 0 12px 6px; background: var(--bg2); box-shadow: none; transform: none; z-index: 2; }
-.wide .deck-widget { position: static; flex-direction: row; align-items: flex-end; gap: 10px; height: var(--hand-h); pointer-events: auto; }
-.wide .deck-pile { position: relative; flex: none; }
-.wide .deck-widget-img { display: block; width: calc(var(--hand-h) * .8 * 5 / 7); height: calc(var(--hand-h) * .8); border-width: 1px; box-shadow: 2px 2px 0 #000; image-rendering: pixelated; }
-.wide #btn-discard-three { flex: 1 1 0; min-width: 0; padding: 4px 6px; font-size: 12px; line-height: 1.25; letter-spacing: 0; text-transform: none; box-shadow: 2px 2px 0 #000; }
+.wide .discard-col { display: flex; align-items: flex-end; min-width: 0; height: var(--hand-h); }
+.wide #btn-discard-three { flex: 0 1 auto; min-width: 0; padding: 4px 6px; font-size: 12px; line-height: 1.25; letter-spacing: 0; text-transform: none; box-shadow: 2px 2px 0 #000; }
 .wide .hand-cards { --w: var(--hand-w); --h: var(--hand-h); justify-content: center; height: var(--hand-h); padding: 0; overflow: visible; }
 
 /* The player's WP in the middle, half over their side; who they are and their deck at its left. */
@@ -378,7 +379,7 @@
 /* ── Touch screens: every control the size of a fingertip (style.css has its rules for phones) ─ */
 
 @media (pointer: coarse) {
-  .game-screen.wide, .match-chrome { --top: 56px; --band: 54px; --attacker-w: clamp(66px, 9.4vh, 100px); --yard-h: 46px; --chip-h: 44px; }
+  .game-screen.wide, .match-chrome { --top: 56px; --band: 54px; --attacker-w: clamp(66px, 9.4vh, 100px); --chip-h: 44px; }
   .wide :is(.zone-label, .phase-step, .priority-timer, .center-phase-desc, .center-turn-label, .ritual-hint, .game-log, .stack-entry, .stack-badge, .drop-hint) { font-size: 13px !important; }
   .wide .zone-row > .zone-label b { font-size: 18px; }
   .wide :is(.ritual-pos, .stack-title) { font-size: 12px !important; }

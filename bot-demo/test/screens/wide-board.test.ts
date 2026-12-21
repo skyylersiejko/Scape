@@ -1,13 +1,15 @@
 // @vitest-environment happy-dom
 // The wide board laid out as in Magic (board/wideBoard.ts), Ann's screen of a match against Bo: each side's
-// landscapes on its outside and its beings towards the middle, the Ancient with the yard under it at the left
-// end and the player's ritual zone at the right end; the player's WP at the foot over the hand; Pass Priority
+// landscapes on its outside and its beings towards the middle, its piles (the deck and the yard) and the Ancient
+// at the left end, and the player's ritual zone at the right end; what a pile holds in its tip, a tap on a deck
+// showing it for two seconds; the player's WP at the foot over the hand; Pass Priority
 // at the foot of the stack's column; the cards that a ritual can be formed with glowing gold, and with them
 // the ritual zone and the Rituals button; the cards of the hand that can be played marked; a card's box on a
 // right-click instead of the browser's menu; and the log one line, opened by its button.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CardInstance, GameState } from '../../src/types';
 import type { GameAction } from '../../src/game/actions/types';
+import { CARD_DEFS } from '../../src/game/constants';
 import { createInitialGameState } from '../../src/game/engine';
 import { applyAction } from '../../src/game/reducer';
 import { GameScreen } from '../../src/screens/GameScreen';
@@ -45,6 +47,7 @@ function open(state: GameState): { el: HTMLElement; ann(action: GameAction): voi
 
 const ids = (el: HTMLElement, sel: string) => [...el.querySelectorAll<HTMLElement>(sel)].map((c) => c.dataset.id);
 const kinds = (el: HTMLElement, sel: string) => [...el.querySelector(sel)!.children].map((c) => c.classList[0]);
+const pileIds = (el: HTMLElement, side: string) => [...el.querySelectorAll(`${side} .piles > .pile`)].map((p) => p.id);
 const classes = (el: HTMLElement, sel: string) => [...el.querySelector(sel)?.classList ?? []];
 const rightClick = (target: Element | null): MouseEvent => {
   expect(target, 'element to right-click').not.toBeNull();
@@ -85,15 +88,94 @@ describe('the wide board, laid out as in Magic', () => {
     expect(ids(el, '.player-area .landscapes-row .card')).toEqual(['c9150', 'c9151']);
   });
 
-  it("the Ancient stands at each side's left end with the yard under it, the player's ritual zone at their right end", () => {
+  it("each side's piles stand at its left end, then its Ancient; the player's ritual zone at their right end", () => {
     const { el } = open(annsTurn());
-    expect(kinds(el, '.opponent-area .side-grid')).toEqual(['ancient-col', 'rows']);
-    expect(kinds(el, '.player-area .side-grid')).toEqual(['ancient-col', 'rows', 'ritual-col']);
-    for (const [side, yard] of [['.opponent-area', 'btn-opp-yard'], ['.player-area', 'btn-my-yard']]) {
-      expect(kinds(el, `${side} .ancient-col`)).toEqual(['card', 'yard-col']);
-      expect(el.querySelector(`${side} .ancient-col > .yard-col > .yard-btn`)!.id).toBe(yard);
-    }
+    expect(kinds(el, '.opponent-area .side-grid')).toEqual(['piles', 'ancient-col', 'rows']);
+    expect(kinds(el, '.player-area .side-grid')).toEqual(['piles', 'ancient-col', 'rows', 'ritual-col']);
+    // The other player's deck is the far one, at the top; the player's the near one, by the hand.
+    expect(pileIds(el, '.opponent-area')).toEqual(['opp-deck', 'btn-opp-yard']);
+    expect(pileIds(el, '.player-area')).toEqual(['btn-my-yard', 'my-deck']);
+    for (const side of ['.opponent-area', '.player-area']) expect(kinds(el, `${side} .ancient-col`)).toEqual(['card']);
     expect(el.querySelector('.player-area .ritual-col > #ritual-zone')).not.toBeNull();
+    // The hand's row has no deck of its own any more: Discard 3, draw 1 stands there alone.
+    expect([...el.querySelector('.hand-area > .discard-col')!.children].map((c) => c.id)).toEqual(['btn-discard-three']);
+    expect(el.querySelectorAll('.pile')).toHaveLength(4);
+  });
+
+  it('a deck shows its back, as thick as it is full; a yard its top card; each its number first and what it holds in its tip', () => {
+    let s = annsTurn();
+    s = withPlayer(s, ANN, (p) => ({ ...p, deck: p.deck.slice(0, 21), yard: [card(9301, 'insect'), card(9302, 'ignite')], exile: [card(9303, 'merfolk')] }));
+    s = withPlayer(s, BO, (p) => ({ ...p, deck: p.deck.slice(0, 1), yard: [] }));
+    const { el } = open(s);
+
+    const mine = el.querySelector<HTMLElement>('#my-deck')!;
+    expect(mine.getAttribute('aria-label')).toBe('Your deck: 21 cards left');
+    expect(seen(mine.querySelector('.pile-tip'))).toBe('Your deck: 21 cards left');
+    expect(seen(mine.querySelector('.pile-count'))).toBe('[deck]21');
+    expect(mine.dataset.thick).toBe('2');
+    // No title: the browser's own tip would come late, over the game's.
+    expect(el.querySelectorAll('.pile[title]')).toHaveLength(0);
+    const theirs = el.querySelector<HTMLElement>('#opp-deck')!;
+    expect(theirs.getAttribute('aria-label')).toBe("Bo's deck: 1 card left");
+    expect(theirs.dataset.thick).toBe('1');
+    // Each deck has its owner's card back: the other player's is the one of their hand.
+    expect(theirs.querySelector('.pile-back')!.getAttribute('src')).toBe(el.querySelector('.opp-hand-cards .card-back img')!.getAttribute('src'));
+
+    // The top card of a yard is the last that went there. The yard's number is the first in its text.
+    const yard = el.querySelector<HTMLElement>('#btn-my-yard')!;
+    expect(yard.querySelector('img.pile-face')!.getAttribute('src')).toBe(CARD_DEFS.ignite.imageUrl);
+    expect(/\d+/.exec(yard.textContent!)![0]).toBe('2');
+    expect(seen(yard.querySelector('.pile-count'))).toBe('[yard]2');
+    expect(seen(yard.querySelector('.pile-exile'))).toBe('[exile]1');
+    expect(yard.getAttribute('aria-label')).toBe('Your yard: 2 cards, 1 exiled. Open it');
+    expect(seen(yard.querySelector('.pile-tip'))).toBe('Your yard: 2 cards, 1 exiled · click to open');
+    // An empty one is a place with the yard's sign; the other player's exiled cards have no badge.
+    const empty = el.querySelector<HTMLElement>('#btn-opp-yard')!;
+    expect(empty.querySelector('.pile-face')).toBeNull();
+    expect(seen(empty.querySelector('.pile-empty'))).toBe('[yard]');
+    expect(empty.querySelector('.pile-exile')).toBeNull();
+    expect(empty.getAttribute('aria-label')).toBe("Bo's yard: 0 cards. Open it");
+  });
+
+  it('a tap on a deck shows its tip for two seconds, through a drawing of the board in between', () => {
+    const { el } = open(annsTurn());
+    const told = () => [...el.querySelectorAll('.pile.is-told')].map((p) => p.id);
+    (el.querySelector('#my-deck') as HTMLElement).click();
+    expect(told()).toEqual(['my-deck']);
+    vi.advanceTimersByTime(1500);
+    (el.querySelector('#btn-log') as HTMLElement).click();
+    expect(told()).toEqual(['my-deck']);
+    vi.advanceTimersByTime(500);
+    expect(told()).toEqual([]);
+    // The other deck: one at a time, and two seconds again from the last tap.
+    (el.querySelector('#opp-deck') as HTMLElement).click();
+    vi.advanceTimersByTime(1900);
+    (el.querySelector('#opp-deck') as HTMLElement).click();
+    vi.advanceTimersByTime(1900);
+    expect(told()).toEqual(['opp-deck']);
+    vi.advanceTimersByTime(100);
+    expect(told()).toEqual([]);
+  });
+
+  it("a phone's board has the same piles at the end of each side, a tap on a deck the same, and no deck in the hand's row", () => {
+    windowSize(PHONE);
+    const { el } = open(annsTurn());
+    expect(el.querySelector('.game-screen.wide')).toBeNull();
+    expect(pileIds(el, '.opponent-area')).toEqual(['opp-deck', 'btn-opp-yard']);
+    expect(pileIds(el, '.player-area')).toEqual(['btn-my-yard', 'my-deck']);
+    // Beside the hand's cards: no picture of a deck.
+    expect(el.querySelector('.hand-area .pile, .hand-area > :not(#hand-cards) img')).toBeNull();
+    (el.querySelector('#my-deck') as HTMLElement).click();
+    expect(el.querySelector('#my-deck')!.classList.contains('is-told')).toBe(true);
+    vi.advanceTimersByTime(2000);
+    expect(el.querySelector('#my-deck')!.classList.contains('is-told')).toBe(false);
+  });
+
+  it("a yard's window shows its cards from the top of the pile down", () => {
+    const s = withPlayer(annsTurn(), ANN, (p) => ({ ...p, yard: [card(9301, 'insect'), card(9302, 'ignite'), card(9303, 'merfolk')] }));
+    const { el } = open(s);
+    (el.querySelector('#btn-my-yard') as HTMLElement).click();
+    expect(ids(el, '#graveyard-overlay .graveyard-grid > .card')).toEqual(['c9303', 'c9302', 'c9301']);
   });
 
   it("the player's WP stands once, at the foot over the hand with the cards left in the deck; the other player's at the top", () => {

@@ -79,7 +79,7 @@ export function problems(asked: Asked): string[] {
   // The stack, and a match's own items: a wrapper is as large as what is in it, so its parts are asked.
   const items = dialog ? [] : [...all('.stack-popup'), ...all('.match-chrome').flatMap((c) => [...c.querySelectorAll<HTMLElement>('.matchchat-toggle, .matchchat-bubble, .auto-pass-chip, .auto-pass-hint, .auto-pass-notice, .match-notice, .match-window-notice, #match-stakes')])]
     .filter((el) => seen(el) && (el.textContent ?? '').trim() !== '');
-  const numbers = all('.opp-wp-circle, .opp-hand-cards, .my-wp-circle, .deck-widget-count, .phase-indicator, .center-turn-label', game).filter(seen);
+  const numbers = all('.opp-wp-circle, .opp-hand-cards, .my-wp-circle, .pile-count, .phase-indicator, .center-turn-label', game).filter(seen);
   for (const i of items) {
     const r = box(i);
     if (!inside(r)) out.push(`${what(i)} is not whole in the window: ${px(r)}`);
@@ -99,7 +99,7 @@ export function problems(asked: Asked): string[] {
     // Size 0 is text put away on purpose: a phase that is only a square (its name is in its tooltip).
     if (size > 0 && size < asked.text - 0.05) out.push(`the text "${(el.textContent ?? '').trim().slice(0, 30)}" (${what(el)}) is ${size.toFixed(1)} px`);
   }
-  for (const el of all('.center-phase-text, .center-turn-label, .center-phase-desc, .action-bar button, .phase-step.active, .zone-label, .opp-counts, #priority-timer, .yard-btn, .exile-count, .ritual-hint, .drop-hint, .stack-popup, #match-stakes, .overlay button', root)) {
+  for (const el of all('.center-phase-text, .center-turn-label, .center-phase-desc, .action-bar button, .phase-step.active, .zone-label, .opp-counts, #priority-timer, .pile-count, .pile-exile, .ritual-hint, .drop-hint, .stack-popup, #match-stakes, .overlay button', root)) {
     if (!seen(el) || el.clientWidth === 0) continue;
     // 2 px: the frame of a button that pulses.
     if (el.scrollWidth > el.clientWidth + 2 || el.scrollHeight > el.clientHeight + 2) out.push(`"${(el.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 60)}" (${what(el)}) is cut off: ${el.scrollWidth}x${el.scrollHeight} in ${el.clientWidth}x${el.clientHeight}`);

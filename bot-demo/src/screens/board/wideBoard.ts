@@ -1,9 +1,9 @@
 // The board of a window with room for it (styles/board.css), laid out as in Magic: every card in view at once,
 // and each thing said once. At the top the other player, their WP and hand, the phases and the clock. Each
-// side has two rows, the landscapes on the outside and the beings towards the middle, the Ancient at its left
-// end with the yard under it, and the player's ritual zone at the right end. Between the sides the line that
-// says what goes on and what the player can do now, with the buttons for it; at the right the stack, with
-// Pass Priority at its foot. At the foot the player's WP over the hand, between the deck and the log.
+// side has two rows, the landscapes on the outside and the beings towards the middle; at its left end its piles,
+// the deck and the yard, then the Ancient; and the player's ritual zone at the right end. Between the sides the
+// line that says what goes on and what the player can do now, with the buttons for it; at the right the stack,
+// with Pass Priority at its foot. At the foot the player's WP over the hand, between Discard 3, draw 1 and the log.
 import { finalBlowStriker, owedChoice } from '../../game/pending';
 import { isBeing } from '../../game/rules';
 import { esc } from '../../ui/escape';
@@ -11,7 +11,7 @@ import { icon } from '../../ui/icons';
 import type { CardInstance, PlayerGameState } from '../../types';
 import { stackColumn } from './popups';
 import { fan, lies, stacked, upright } from './cards';
-import { discardThreeButton, ground, stopButton, willowThinks, wpLook, type View } from './view';
+import { discardThreeButton, ground, piles, stopButton, willowThinks, wpLook, type View } from './view';
 import { FINAL_BLOW_LINE, PHASES, hasPassed, logHtml, ownedCard, phaseOf } from './words';
 
 /** How much of the log is there: its last line is in view, the ones before it when it is opened. */
@@ -23,14 +23,9 @@ export function wideBoard(v: View): string {
   /** A side's beings, those that are still on the stack at the end of the row. An attacker of the player's lies in the attack zone, and its place in the row stands. */
   const beings = (side: PlayerGameState, row: readonly CardInstance[]): string =>
     fan([...row.map(c => !myAttackers.includes(c) && lies(c, v.attacking(c))), ...side.limbo.filter(isBeing).map(() => false)]);
-  const ancient = (side: PlayerGameState, card: string, id: string): string => `
-            <div class="ancient-col">
-              ${card}
-              <div class="yard-col">
-                <button class="yard-btn" id="${id}" title="Yard">${icon('yard', { label: 'Yard' })} ${side.yard.length}</button>
-                ${side === ps && ps.exile.length > 0 ? `<div class="exile-count">Exiled: ${ps.exile.length}</div>` : ''}
-              </div>
-            </div>`;
+  // The other player's deck is the far one, at the top; the player's the near one, by the hand.
+  const theirPiles = piles(v, 'theirs');
+  const myPiles = piles(v, 'mine');
   const row = (kind: 'landscapes' | 'beings', label: string, zone: string): string => `
               <div class="zone-row ${kind}-row">
                 <div class="zone-label">${label}</div>
@@ -62,7 +57,8 @@ export function wideBoard(v: View): string {
         ${ground(gs.phase)}
         <div class="opponent-area ${myPriority ? '' : 'priority-active'}">
           <div class="side-grid">
-            ${ancient(opp, cards.oppAncient, 'btn-opp-yard')}
+            <div class="piles">${theirPiles.deck}${theirPiles.yard}</div>
+            <div class="ancient-col">${cards.oppAncient}</div>
             <div class="rows">
               ${row('landscapes', landsLabel(v.oppLandscapes.length, ''),
                 `<div class="landscape-zone opp-landscape-zone fan" id="opp-landscapes" style="${tapped(v.oppLandscapes)}">${cards.oppLandscapes}</div>`)}
@@ -82,7 +78,8 @@ export function wideBoard(v: View): string {
 
         <div class="player-area ${myPriority ? 'priority-active' : ''}">
           <div class="side-grid">
-            ${ancient(ps, cards.myAncient, 'btn-my-yard')}
+            <div class="piles">${myPiles.yard}${myPiles.deck}</div>
+            <div class="ancient-col">${cards.myAncient}</div>
             <div class="rows">
               ${row('beings', beingsLabel(v.myBeings.length),
                 `<div class="battlefield-zone my-being-zone fan" id="my-being-zone" data-drop="being" style="${beings(ps, v.myBeings)}">${cards.myBeings}</div>`)}
@@ -100,12 +97,7 @@ export function wideBoard(v: View): string {
       </div>
 
       <div class="hand-area" id="hand-area">
-        <div class="deck-widget">
-          <div class="deck-pile" title="Your deck: ${ps.deck.length} cards">
-            <img class="deck-widget-img" src="${table.cardBacks.mine}" alt="Deck" />
-          </div>
-          ${discardThreeButton(table)}
-        </div>
+        <div class="discard-col">${discardThreeButton(table)}</div>
         <div class="hand-cards fan" id="hand-cards" style="${upright(v.hand.length)}">${cards.hand}</div>
         <div class="log-bar ${table.logOpen ? 'is-open' : ''}">
           <div class="game-log" id="game-log">${logHtml(gs, seat, LOG_LINES)}</div>

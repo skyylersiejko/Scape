@@ -12,8 +12,8 @@ import { problems, type Asked } from './look.ts';
  * from the harness page (harness.ts: a local game, or an online one on a stand-in controller), in eight
  * window sizes from the largest to the smallest that has it, and on two tablets. In every one: all cards
  * of both sides in view, nothing over them, text of 12 px at least, buttons that can be pressed (look.ts).
- * Then what moves: the card under the pointer, the rows from phase to phase, the window's size, the chat, the keyboard,
- * and where Pass Priority stands.
+ * Then each side's piles at its left edge and what they say at once, and what moves: the card under the pointer, the
+ * rows from phase to phase, the window's size, the chat, the keyboard, and where Pass Priority stands.
  * Each picture goes to test-results/board/.
  *
  * No network but the dev server. From bot-demo/: nice -n 19 npm run test:e2e:board
@@ -75,12 +75,35 @@ describe('the board of a wide window', () => {
     return page.evaluate(problems, asked);
   }
 
+  /** Where each side's piles stand: at its left edge, before its Ancient, the yard right by the deck; the player's deck under their yard, by the hand. */
+  const pilesPlace = (page: Page): Promise<string[]> => page.evaluate(() => {
+    const out: string[] = [];
+    const box = (sel: string) => document.querySelector(sel)!.getBoundingClientRect();
+    for (const [side, upper, lower] of [['.opponent-area', '#opp-deck', '#btn-opp-yard'], ['.player-area', '#btn-my-yard', '#my-deck']]) {
+      const a = box(upper), b = box(lower), ancient = box(`${side} .ancient-col`);
+      if (b.top < a.bottom) out.push(`${lower} is not under ${upper}`);
+      if (b.top - a.bottom > 16) out.push(`${lower} stands ${Math.round(b.top - a.bottom)} px from ${upper}`);
+      for (const [id, r] of [[upper, a], [lower, b]] as const) if (r.right > ancient.left) out.push(`${id} reaches into the Ancient's column`);
+    }
+    return out;
+  });
+
+  /** A tip whole in the window, and on top of what is under it. (A tip lets the pointer through: it is asked for a moment to take it.) */
+  const onTop = (tip: Locator): Promise<boolean> => tip.evaluate((el: HTMLElement) => {
+    const r = el.getBoundingClientRect();
+    el.style.pointerEvents = 'auto';
+    const hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+    el.style.pointerEvents = '';
+    return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && hit !== null && el.contains(hit);
+  });
+
   for (const size of SIZES) {
     it(`${size.join(' x ')}: every card in view, nothing over it, and all of it readable`, () => inWindow(size, async (page) => {
       for (const scene of SCENES) {
         await show(page, scene);
         expect(await page.locator('.game-screen.wide').count(), 'the wide board').toBe(1);
         expect(await look(page, scene, MOUSE), scene).toEqual([]);
+        expect(await pilesPlace(page), `${scene}: the piles`).toEqual([]);
       }
       // The longest name is cut after the clock, where it says whose time it is, and nowhere does it push anything.
       await show(page, `crowd&around=ranked&notices&name=${LONGEST}`);
@@ -94,9 +117,46 @@ describe('the board of a wide window', () => {
       for (const scene of SCENES) {
         await show(page, scene);
         expect(await look(page, `tablet-${scene}`, FINGER), scene).toEqual([]);
+        expect(await pilesPlace(page), `${scene}: the piles`).toEqual([]);
       }
     }, true));
   }
+
+  for (const size of [LAPTOP, SMALLEST]) {
+    it(`${size.join(' x ')}: the piles at each side's left edge; over one, or on it with the keyboard, what it holds at once`, () => inWindow(size, async (page) => {
+      await show(page, 'crowd');
+      expect(await pilesPlace(page)).toEqual([]);
+      const tip = (id: string) => page.locator(`#${id} > .pile-tip`);
+      expect(await page.locator('.pile-tip:visible').count()).toBe(0);
+      for (const [id, words] of [
+        ['my-deck', /^Your deck: \d+ cards? left$/], ['opp-deck', /^.+'s deck: \d+ cards? left$/], ['btn-my-yard', /^Your yard: \d+ cards?.* · click to open$/],
+      ] as const) {
+        await page.hover(`#${id}`);
+        // At once: not after a wait, as the browser's own tip comes.
+        expect(await tip(id).isVisible(), id).toBe(true);
+        expect(await tip(id).innerText(), id).toMatch(words);
+        expect(await onTop(tip(id)), `${id}: its tip whole and on top`).toBe(true);
+        await page.mouse.move(1, 1);
+        expect(await tip(id).isVisible(), id).toBe(false);
+      }
+      // The keyboard: Tab onto the deck, and its tip is there; Tab on, and it goes.
+      for (let i = 0; i < 60 && (await page.evaluate(() => document.activeElement?.id)) !== 'my-deck'; i++) await page.keyboard.press('Tab');
+      expect(await tip('my-deck').isVisible(), 'on the keyboard').toBe(true);
+      await page.keyboard.press('Tab');
+      expect(await tip('my-deck').isVisible()).toBe(false);
+    }));
+  }
+
+  it('a tablet: a tap on a deck says what it holds, for two seconds', () => inWindow(TABLETS[0], async (page) => {
+    await show(page, 'play&local');
+    expect(await pilesPlace(page)).toEqual([]);
+    const tip = page.locator('#opp-deck > .pile-tip');
+    await page.tap('#opp-deck');
+    expect(await tip.isVisible()).toBe(true);
+    expect(await onTop(tip)).toBe(true);
+    await page.waitForTimeout(2300);
+    expect(await tip.isVisible()).toBe(false);
+  }, true));
 
   for (const size of [LAPTOP, SMALLEST]) {
     it(`${size.join(' x ')}: the dialogs are readable, and every button of theirs can be reached`, () => inWindow(size, async (page) => {
