@@ -26,6 +26,9 @@
   --life: max(clamp(36px, 6vh, 56px), 4.67vh);
   --foot-h: calc(var(--hand-h) + var(--life) / 2 + 8px);
   --foot-side: clamp(150px, 17vw, 440px);
+  /* Each button at the foot where Pass Priority stands, and the log's line under them. */
+  --pass-h: max(48px, 5vh);
+  --log-h: 30px;
   /* The stack's column at the right, which no row reaches. An online match has its chat and auto-pass over it. */
   --stack-w: clamp(176px, 15vw, 400px);
   --chip-h: 30px;
@@ -319,10 +322,11 @@
 /* Pass Priority at the right of the hand, by the cards the player plays, over the log: wherever the player has priority. */
 /* It never makes the foot higher than the hand needs: what it holds stands at the foot of it. */
 .wide .foot-right { position: relative; display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; gap: 10px; align-self: stretch; min-width: 0; contain: size; }
-.wide .foot-right > button { width: min(100%, 340px); min-height: max(48px, 5vh); padding: 8px 12px; font-size: max(16px, 1.3vh); letter-spacing: 0; text-transform: none; box-shadow: 4px 4px 0 #000, 0 0 22px rgba(255, 224, 102, .45); }
+/* One box, whatever its words say: where the foot is narrow they take two lines in it. */
+.wide .foot-right > button { flex: none; width: min(100%, 340px); height: var(--pass-h); padding: 2px 12px; font-size: max(16px, 1.3vh); letter-spacing: 0; text-transform: none; box-shadow: 4px 4px 0 #000, 0 0 22px rgba(255, 224, 102, .45); }
 
 /* The log: its last line, and a button that opens all of it over the player's side, over Pass Priority too. */
-.wide .log-bar { position: static; display: flex; align-items: center; gap: 8px; align-self: stretch; height: 30px; padding: 0; border: 0; background: none; }
+.wide .log-bar { position: static; display: flex; align-items: center; gap: 8px; align-self: stretch; height: var(--log-h); padding: 0; border: 0; background: none; }
 .wide .game-log { flex: 1 1 0; min-width: 0; height: 22px; padding: 0 2px; overflow: hidden; border: 0; background: none; font-size: 12px; }
 .wide .game-log-entry { line-height: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wide .log-toggle { flex: none; height: 28px; padding: 0 10px; font-size: 12px; letter-spacing: 0; text-transform: none; box-shadow: 2px 2px 0 #000; }
@@ -412,6 +416,12 @@
 #online-match:has(> .wide):has(.match-chrome-top .match-notice:not([hidden])) :is(.player-stats, .match-stakes) { visibility: hidden; }
 /* The turn window's notice: at the foot of the stack's column, over the log. */
 #online-match:has(> .wide) .match-window-notice { position: fixed; bottom: calc(100vh - var(--screen-h) + var(--foot-h) + 8px); bottom: calc(100dvh - var(--screen-h) + var(--foot-h) + 8px); right: var(--edge); width: max-content; max-width: var(--stack-w); margin: 0; padding: 1px 8px; white-space: normal; }
+/* Two buttons there, Attack with All over Done Attacking, reach out of the foot of a low window: over them then. 26 px:
+   the gap under each one, and the foot's own under the log. */
+#online-match:has(> .wide):has(.foot-right > button + button) .match-window-notice {
+  bottom: calc(100vh - var(--screen-h) + max(var(--foot-h), var(--log-h) + 2 * var(--pass-h) + 26px) + 8px);
+  bottom: calc(100dvh - var(--screen-h) + max(var(--foot-h), var(--log-h) + 2 * var(--pass-h) + 26px) + 8px);
+}
 
 /* ── Narrower windows ───────────────────────────────────────────────────────────────────────── */
 
@@ -477,14 +487,13 @@
 /* ── Touch screens: every control the size of a fingertip (style.css has its rules for phones) ─ */
 
 @media (pointer: coarse) {
-  .game-screen.wide, .match-chrome { --top: 56px; --band: 54px; --attacker-w: clamp(66px, 9.4vh, 100px); --chip-h: 44px; --opp-pile-w: 44px; }
+  .game-screen.wide, .match-chrome { --top: 56px; --band: 54px; --attacker-w: clamp(66px, 9.4vh, 100px); --chip-h: 44px; --opp-pile-w: 44px; --log-h: 46px; }
   .wide :is(.zone-label, .phase-step, .priority-timer, .center-phase-desc, .center-turn-label, .ritual-hint, .game-log, .stack-entry, .stack-badge, .drop-hint) { font-size: 13px !important; }
   .wide .zone-row > .zone-label b { font-size: 18px; }
   .wide :is(.ritual-pos, .stack-title) { font-size: 12px !important; }
   .wide .action-bar button { height: 46px; min-height: 44px; }
   .wide .center-phase-banner:has(.attack-zone) .action-bar { gap: 2px; }
   .wide .center-phase-banner:has(.attack-zone) .action-bar button { height: 44px; min-height: 44px; }
-  .wide .log-bar { height: 46px; }
   .wide .log-toggle { height: 44px; min-width: 64px; }
   #online-match .wide .opponent-area { padding-left: 12px; }
   /* In two lines beside a button as tall as a fingertip. */

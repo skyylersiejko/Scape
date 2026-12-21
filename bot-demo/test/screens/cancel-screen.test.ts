@@ -314,10 +314,15 @@ describe('the second click of a double click', () => {
   });
 
   it('counts on the button that was pressed first, as ever', async () => {
-    const { ctl, el } = open(online(ANN, [], []));
+    // Nobody of Ann's can attack, and a landscape of hers is in play: Next Phase stays where it was, into her second
+    // play phase and on to the end of her turn.
+    const { ctl, el } = open(withPlayer(online(ANN, [], []), ANN, p => ({
+      ...p, battlefield: [...cards(['landscape'], 9500), ...p.battlefield.map(c => ({ ...c, exhausted: true }))],
+    })));
     await click(el, '#btn-next-phase', [900, 600]);
     await click(el, '#btn-next-phase', [900, 600], 2);
     expect(ctl.acts).toEqual([{ t: 'advancePhase' }, { t: 'advancePhase' }]);
+    expect(ctl.state.phase).toBe('end');
   });
 
   it('in the hand it does not play the card that moved up', async () => {
@@ -338,6 +343,57 @@ describe('the second click of a double click', () => {
     await click(el, card(inHand(ANN, 2)), [460, 700], 2);
     expect(ctl.acts).toHaveLength(1);
     expect(list(el)![0]).toBe('[bolt] Choose a Target');
+  });
+});
+
+describe('the place of Pass Priority through a fight', () => {
+  const attacking = (): GameState => ({ ...online(ANN, [], []), phase: 'combat' });
+
+  it('Choose Attackers goes on to them in one press; the buttons in its place take a press 0.4 s later', async () => {
+    const { ctl, el } = open(attacking());
+    await click(el, '#btn-next-phase');
+    expect(ctl.acts).toEqual([{ t: 'advancePhase' }, { t: 'advancePhase' }]);
+    expect([ctl.state.phase, ctl.state.combatStep]).toEqual(['combat', 'attackers']);
+    expect([...el.querySelectorAll('.foot-right > button')].map(b => `${b.id} ${b.getAttribute('aria-disabled')}`))
+      .toEqual(['btn-attack-all true', 'btn-done-attackers true']);
+    await click(el, '#btn-done-attackers');
+    expect(ctl.acts).toHaveLength(2);
+
+    await vi.advanceTimersByTimeAsync(400);
+    expect(q(el, '#btn-done-attackers')!.hasAttribute('aria-disabled')).toBe(false);
+    await click(el, '#btn-attack-all');
+    expect(ctl.acts.at(-1)).toEqual({ t: 'declareAttackers', cardIds: ['c9300'], on: true });
+  });
+
+  it('a button that stays there can be pressed at once: Done Attacking, when Attack with All goes', async () => {
+    const { ctl, el } = open({ ...attacking(), combatStep: 'attackers' });
+    await click(el, '#my-being-zone .card[data-id="c9300"]');
+    expect(q(el, '#btn-attack-all')).toBeNull();
+    await click(el, '#btn-done-attackers');
+    expect(ctl.acts.map(a => a.t)).toEqual(['declareAttackers', 'advancePhase']);
+  });
+
+  it('Pass Priority that goes into combat now is another button: no press for 0.4 s after the stack has resolved', async () => {
+    const t = open(online(ANN, ['ignite'], []));
+    await click(t.el, card(inHand(ANN, 1)));
+    await click(t.el, '#target-overlay .btn-target[data-target="opponent"]');
+    t.bo(pass);
+    await click(t.el, '#btn-pass-priority', [900, 600]);
+    expect(t.ctl.state.stack).toEqual([]);
+    expect(seen(q(t.el, '#btn-pass-priority')!)).toBe('[attack] Enter Combat');
+    await click(t.el, '#btn-pass-priority', [960, 640]);
+    expect(t.ctl.state.phase).toBe('play1');
+
+    await vi.advanceTimersByTimeAsync(400);
+    await click(t.el, '#btn-pass-priority', [960, 640]);
+    expect(t.ctl.state.phase).toBe('combat');
+  });
+
+  it('a phone keeps them in its bar', () => {
+    windowSize(PHONE);
+    const { el } = open({ ...attacking(), combatStep: 'attackers' });
+    expect([...el.querySelectorAll('.action-bar button')].map(b => b.id)).toEqual(['btn-attack-all', 'btn-done-attackers']);
+    expect(q(el, '.foot-right')).toBeNull();
   });
 });
 

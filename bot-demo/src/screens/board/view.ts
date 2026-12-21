@@ -236,21 +236,35 @@ function actionBar(gs: GameState, { seat, wide, can }: Table, ritual: boolean): 
   const passing = (look: string, label = `${icon('bolt')} Pass Priority`): string => button('btn-pass-priority', look, label, wide ? ' title="Or press Space"' : '');
   const playing = (wait === 'main' || wait === 'early') && gs.phase !== 'combat';
 
+  // On the wide board the place of Pass Priority, at the foot, holds the next step of a fight too, so that the mouse
+  // can stay there through it; the line keeps the rest. A phone has them all in its bar.
   if (wait === 'blocks') {
-    right.push(button('btn-done-blocks', 'btn-green pulse-anim', `${icon('block')} Done Blocking`));
+    const done = button('btn-done-blocks', 'btn-green pulse-anim', `${icon('block')} Done Blocking`);
+    if (wide) pass = done;
+    else right.push(done);
   } else if (wait !== 'main' && wait !== 'early') {
-    // Label the window the player is actually in, so "pass" is not ambiguous.
-    pass = passing('btn-gold pulse-anim', wait === 'predamage' ? `${icon('bolt')} Pass Priority (before damage)` : undefined);
+    // Label the window the player is actually in, so "pass" is not ambiguous. The wide board's line says it
+    // ("Last answers before the damage"), and the button at its foot has room for two words.
+    pass = passing('btn-gold pulse-anim', wait === 'predamage' && !wide ? `${icon('bolt')} Pass Priority (before damage)` : undefined);
   } else if (playing) {
     // End Turn first on the left: never where Pass Priority stands (at the right end, or on the wide
     // board at the foot of the stack), so a second quick press on Pass Priority can't end the turn.
     left.push(button('btn-end-turn', '', `${icon('end-turn')} End Turn`));
-    pass = passing('btn-gold');
+    // In the first play phase a pass on an empty stack goes into combat when a being can attack (engine.ts
+    // advancePhase): the wide board's button says so.
+    const intoCombat = wide && gs.phase === 'play1' && gs.stack.length === 0 && getPlayerState(gs, seat.uid).battlefield.some(canAttack);
+    pass = passing('btn-gold', intoCombat ? `${icon('attack')} Enter Combat` : undefined);
     right.push(button('btn-next-phase', 'btn-green', `${icon('play')} Next Phase`));
   } else if (gs.combatStep === 'attackers') {
     const more = moreAttackers(getPlayerState(gs, seat.uid)).length;
-    if (more > 0) left.push(button('btn-attack-all', 'btn-danger', `${icon('attack')} Attack with All (${more})`));
-    right.push(button('btn-done-attackers', 'btn-danger', `${icon('check')} Done Declaring Attackers`));
+    const all = more > 0 ? button('btn-attack-all', 'btn-danger', `${icon('attack')} Attack with All (${more})`) : '';
+    if (wide) pass = `${all}${button('btn-done-attackers', 'btn-danger pulse-anim', `${icon('check')} Done Attacking`)}`;
+    else {
+      if (all) left.push(all);
+      right.push(button('btn-done-attackers', 'btn-danger', `${icon('check')} Done Declaring Attackers`));
+    }
+  } else if (wide) {
+    pass = button('btn-next-phase', 'btn-danger', `${icon('attack')} Choose Attackers`);
   } else {
     right.push(button('btn-next-phase', 'btn-green', `${icon('play')} ${gs.combatStep === 'pre' ? 'Enter Attackers Phase' : 'Enter Combat'}`));
   }

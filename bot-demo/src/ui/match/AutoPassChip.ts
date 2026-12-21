@@ -21,8 +21,8 @@ export const AUTO_PASS_NOTICE_MS = 2_000;
 /** How long after an automatic pass a press may still have been meant for the window it closed. */
 export const LATE_PRESS_MS = 500;
 
-/** The board's buttons that pass: in the action bar, in the stack popup, and at blocks. */
-const PASS_BUTTONS = '#btn-pass-priority, #btn-pass-in-stack, #btn-done-blocks';
+/** The board's buttons that pass: in the action bar, in the stack popup, at blocks, and whatever stands where Pass Priority does on the wide board. */
+const PASS_BUTTONS = '#btn-pass-priority, #btn-pass-in-stack, #btn-done-blocks, .foot-right > button';
 
 /** After each automatic pass. */
 const PASSED_NOTICE = 'Passed automatically: no response';

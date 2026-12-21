@@ -115,7 +115,7 @@ export function problems(asked: Asked): string[] {
     // Size 0 is text put away on purpose: a phase that is only a square (its name is in its tooltip).
     if (size > 0 && size < asked.text - 0.05) out.push(`the text "${(el.textContent ?? '').trim().slice(0, 30)}" (${what(el)}) is ${size.toFixed(1)} px`);
   }
-  for (const el of all('.center-phase-text, .center-turn-label, .center-phase-desc, .action-bar button, .phase-step.active, .zone-label, .opp-counts, #priority-timer, .pile-count, .pile-exile, .ritual-hint, .drop-hint, .stack-popup, #match-stakes, .overlay button', root)) {
+  for (const el of all('.center-phase-text, .center-turn-label, .center-phase-desc, .action-bar button, .foot-right > button, .phase-step.active, .zone-label, .opp-counts, #priority-timer, .pile-count, .pile-exile, .ritual-hint, .drop-hint, .stack-popup, #match-stakes, .overlay button', root)) {
     if (!seen(el) || el.clientWidth === 0) continue;
     // 2 px: the frame of a button that pulses.
     if (el.scrollWidth > el.clientWidth + 2 || el.scrollHeight > el.clientHeight + 2) out.push(`"${(el.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 60)}" (${what(el)}) is cut off: ${el.scrollWidth}x${el.scrollHeight} in ${el.clientWidth}x${el.clientHeight}`);

@@ -66,7 +66,6 @@
         "play Landscape",
         "next phase",
         "enter combat",
-        "enter the attackers step",
         "attack with all (2)",
         "done declaring attackers",
         "pass priority before damage",
@@ -90,7 +89,7 @@
     {
       "turn": 2,
       "who": "bot",
-      "at": 7000,
+      "at": 7800,
       "phase": "REPLENISH",
       "you": {
         "wp": 25,
@@ -146,7 +145,7 @@
     {
       "turn": 3,
       "who": "you",
-      "at": 12900,
+      "at": 13700,
       "phase": "REPLENISH",
       "you": {
         "wp": 21,
@@ -199,7 +198,6 @@
         "use Ancient Nest of Swarm",
         "next phase",
         "enter combat",
-        "enter the attackers step",
         "attack with all (4)",
         "done declaring attackers",
         "pass priority before damage",
@@ -235,7 +233,7 @@
     {
       "turn": 4,
       "who": "bot",
-      "at": 28200,
+      "at": 29500,
       "phase": "REPLENISH",
       "you": {
         "wp": 15,
@@ -295,7 +293,7 @@
     {
       "turn": 5,
       "who": "you",
-      "at": 34700,
+      "at": 36000,
       "phase": "REPLENISH",
       "you": {
         "wp": 10,
@@ -340,7 +338,6 @@
         "pass priority on my Ignite",
         "next phase",
         "enter combat",
-        "enter the attackers step",
         "attack with all (4)",
         "done declaring attackers",
         "pass priority before damage",
@@ -364,7 +361,7 @@
     {
       "turn": 6,
       "who": "bot",
-      "at": 42400,
+      "at": 44200,
       "phase": "REPLENISH",
       "you": {
         "wp": 9,
@@ -420,7 +417,7 @@
     {
       "turn": 7,
       "who": "you",
-      "at": 49100,
+      "at": 50900,
       "phase": "REPLENISH",
       "you": {
         "wp": 3,
@@ -461,7 +458,6 @@
         "play Landscape",
         "next phase",
         "enter combat",
-        "enter the attackers step",
         "attack with all (3)",
         "done declaring attackers",
         "pass priority before damage",
@@ -486,7 +482,7 @@
     {
       "turn": 8,
       "who": "bot",
-      "at": 55600,
+      "at": 57900,
       "phase": "REPLENISH",
       "you": {
         "wp": 4,
@@ -540,7 +536,7 @@
     {
       "turn": 9,
       "who": "you",
-      "at": 60100,
+      "at": 62400,
       "phase": "REPLENISH",
       "you": {
         "wp": 4,
@@ -578,7 +574,6 @@
         "dismiss the turn popup",
         "next phase",
         "enter combat",
-        "enter the attackers step",
         "attack with all (4)",
         "done declaring attackers",
         "pass priority before damage",
@@ -598,7 +593,7 @@
     "result": "victory",
     "title": "VICTORY!",
     "text": "You defeated the bot!",
-    "at": 63900,
+    "at": 67000,
     "you": {
       "wp": 4,
       "hand": 5,

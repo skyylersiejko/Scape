@@ -251,7 +251,7 @@ function stackActions(v: GameView): Action[] {
     out.push(handCard(cancel, `cast Cancel on Willow's ${top.card}`));
   }
   const what = top ? `${top.owner === 'you' ? 'my' : "Willow's"} ${top.card}` : 'the stack';
-  if (v.buttons['btn-pass-in-stack']) out.push(click('#btn-pass-in-stack', `pass priority on ${what}`));
+  if (v.buttons['btn-pass-in-stack']) out.push(...button(v, 'btn-pass-in-stack', `pass priority on ${what}`));
   else out.push(...button(v, 'btn-pass-priority', `pass priority on ${what}`));
   return out;
 }
@@ -303,7 +303,7 @@ export function decide(v: GameView, mem: TurnMemory, opts: PolicyOptions = DEFAU
   const mine = v.priority === 'you';
   if (v.stack.length > 0) return mine ? stackActions(v) : [];
   const pass = v.buttons['btn-pass-priority'];
-  if (pass && /before damage/i.test(pass.text)) return [click('#btn-pass-priority', 'pass priority before damage')];
+  if (pass && v.phase === 'COMBAT · PRE-DAMAGE') return button(v, 'btn-pass-priority', 'pass priority before damage');
   if (v.turn !== 'you' || !mine) return [];
 
   switch (v.phase) {

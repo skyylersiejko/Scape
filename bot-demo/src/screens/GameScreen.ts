@@ -46,6 +46,11 @@ const TICK_MS = 250;
 const WIDE = '(min-width: 901px) and (min-height: 600px)';
 /** A second click this near the first one is in the same spot (guardDoubleClick). */
 const SAME_SPOT_PX = 24;
+/**
+ * How long a button that takes the place of another where Pass Priority stands on the wide board takes no press: a
+ * second quick press, meant for the one before it, must not skip a step of the fight (the attack).
+ */
+const SETTLE_MS = 400;
 
 /** What lies over the board whatever is drawn under it: for a while, or all game long (the Rules tab). */
 const PASSING = '#ritual-toast, #notice-toast, #block-svg, .rotate-hint, .rules-tab';
@@ -120,6 +125,8 @@ export class GameScreen {
   private selectedCard: string | null = null;
   /** The last click that counted: the button it pressed (null: none) and where (guardDoubleClick). */
   private lastClick: { button: string | null; x: number; y: number } = { button: null, x: 0, y: 0 };
+  /** The buttons in the wide board's place of Pass Priority, each by what it does (settlePassSpot), and since when it stands there. */
+  private passSpot = new Map<string, number>();
 
   /** Willow's side of a local game, and its clock; null online, where there is neither. */
   private readonly driver: WillowDriver | null;
@@ -129,6 +136,8 @@ export class GameScreen {
 
   /** Online: the viewer's final blow is being sent, one move after another. */
   private strikeInFlight = false;
+  /** Online: Choose Attackers is being sent, one step after the other (nextPhase). */
+  private stepsInFlight = false;
 
   // Every setTimeout this screen schedules is registered with its clock so `destroy()`
   // can cancel all of them.
@@ -560,6 +569,24 @@ export class GameScreen {
     });
   }
 
+  /**
+   * Next Phase. On the wide board, at the start of combat, it is Choose Attackers: one press goes on to them, through
+   * the step before (engine.ts advancePhase). Online the second step goes out once the first has come back.
+   */
+  private nextPhase(): void {
+    if (this.stepsInFlight) return;
+    const gs = this.ctl.state;
+    if (!(this.wide?.matches && gs.phase === 'combat' && gs.combatStep === 'none')) return this.goOn({ t: 'advancePhase' });
+    if (this.isHalted()) return;
+    const steps: GameAction[] = [{ t: 'advancePhase' }, { t: 'advancePhase' }];
+    if (!this.seat.online) {
+      steps.every(step => this.act(step));
+      return;
+    }
+    this.stepsInFlight = true;
+    void this.submitInOrder(steps).finally(() => { this.stepsInFlight = false; });
+  }
+
   /** Online: send `actions` one after another; stop at the first one refused (submit says why). */
   private async submitInOrder(actions: readonly GameAction[]): Promise<void> {
     for (const action of actions) {
@@ -941,6 +968,7 @@ export class GameScreen {
     this.rulesTab.update();
 
     this.showBlocks();
+    this.settlePassSpot();
     this.updateTimerDisplay();
     if (!over) this.dialogs.reopen();
     this.scheduleDiscardModal();
@@ -1066,7 +1094,7 @@ export class GameScreen {
     },
 
     // Moves
-    'btn-next-phase': () => this.goOn({ t: 'advancePhase' }),
+    'btn-next-phase': () => this.nextPhase(),
     'btn-end-turn': () => this.goOn({ t: 'endTurn' }),
     'btn-pass-priority': () => this.handlePassPriority(),
     'btn-pass-in-stack': () => this.handlePassPriority(),
@@ -1169,6 +1197,31 @@ export class GameScreen {
   }
 
   /**
+   * Where Pass Priority stands on the wide board, a button that takes the place of another one takes no press for
+   * SETTLE_MS (guardDoubleClick); aria-disabled keeps its look. The first one there after none can be pressed at once,
+   * and one that stays can, also when another one beside it goes. A button is known by its id and its words without
+   * their count: Pass Priority that goes into combat now is another button, Attack with All for one fewer the same.
+   */
+  private settlePassSpot(): void {
+    const buttons = [...this.container.querySelectorAll<HTMLButtonElement>('.foot-right > button')];
+    const does = (b: HTMLButtonElement): string => `${b.id} ${(b.textContent ?? '').replace(/\d+/g, '')}`;
+    const now = this.clock.now();
+    const before = this.passSpot;
+    this.passSpot = new Map(buttons.map(b => [does(b), before.get(does(b)) ?? (before.size > 0 ? now : -Infinity)]));
+    // Settled by the timer, not by the time of day alone: a clock set back meanwhile must not keep a button dark.
+    if (buttons.some(b => !before.has(does(b))) && before.size > 0) {
+      this.clock.later(() => {
+        for (const [b, since] of this.passSpot) if (since === now) this.passSpot.set(b, -Infinity);
+        this.settlePassSpot();
+      }, SETTLE_MS);
+    }
+    for (const b of buttons) {
+      if (now - this.passSpot.get(does(b))! < SETTLE_MS) b.setAttribute('aria-disabled', 'true');
+      else b.removeAttribute('aria-disabled');
+    }
+  }
+
+  /**
    * The second click of a double click counts only on the button that was pressed first, and
    * never on a card in the hand or in the attack zone. The first click has changed the board
    * by then, and something else may lie under the pointer: Next Phase where Pass Priority was,
@@ -1178,6 +1231,11 @@ export class GameScreen {
   private guardDoubleClick(e: MouseEvent): void {
     const on = e.target as Element;
     const pressed = on.closest('button');
+    if (pressed?.getAttribute('aria-disabled') === 'true' && pressed.matches('.foot-right > button')) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     const button = pressed && (pressed.id || pressed.outerHTML);
     const last = this.lastClick;
     const second = e.detail > 1 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < SAME_SPOT_PX;

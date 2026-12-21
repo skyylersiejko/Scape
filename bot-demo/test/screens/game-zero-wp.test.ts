@@ -881,17 +881,20 @@ describe('with the real engine and Willow', () => {
       expect(refused(sent)).toEqual([]);
     });
 
-    it('opened at pre-damage (the last-WP Ignite cast before damage): the popup, no "Pass Priority (before damage)"; "Accept defeat" declines, it is not a combat pass: no damage, Willow wins by life', async () => {
+    it('opened at pre-damage (the last-WP Ignite cast before damage): the popup, no Pass Priority; "Accept defeat" declines, it is not a combat pass: no damage, Willow wins by life', async () => {
       // The player's Merfolk attacks; Willow has no beings, so blocks are skipped.
       const s = withPlayer(lastWpIgnite(), HUMAN, (ps) => ({ ...ps, battlefield: [...ps.battlefield, ...cards('merfolk', 1, 9400)] }));
       const { lc, el, sent } = openLocal(s);
       click(q(el, '#btn-next-phase')); // play 1 → combat
-      click(q(el, '#btn-next-phase')); // → pre-combat
-      click(q(el, '#btn-next-phase')); // → attackers
+      // Each button that takes the place of Pass Priority takes a press 0.4 s later.
+      await vi.advanceTimersByTimeAsync(400);
+      click(q(el, '#btn-next-phase')); // Choose Attackers: through pre-combat to the attackers
       click(q(el, '#my-being-zone .card[data-id="c9400"]'));
+      await vi.advanceTimersByTimeAsync(400);
       click(q(el, '#btn-done-attackers')); // → pre-damage, the player holding priority
       expect([lc.state.combatStep, lc.state.priorityPlayer]).toEqual(['pre-damage', HUMAN]);
-      expect(seen(q(el, '#btn-pass-priority'))).toBe('[bolt] Pass Priority (before damage)');
+      // The line says "Last answers before the damage."
+      expect(seen(q(el, '#btn-pass-priority'))).toBe('[bolt] Pass Priority');
 
       await castIntoOwnWindow(el);
       expect(lc.state.finalBlow).toEqual({ uid: HUMAN, both: false });

@@ -133,7 +133,10 @@ describe('a blocker on the wide board', () => {
 
   it('never stands over the buttons, nor over whose turn it is', () => {
     buttonsAt = 720;
-    const { el } = open(combat(BO, 'blocks', { c100: 'c202', c102: 'c201' }));
+    // Ten cards in Ann's yard: Last Breath in the line between the two sides. Done Blocking stands at the foot, apart.
+    const yard = beings(900, ...Array<string>(10).fill('landscape'));
+    const { el } = open(withPlayer(combat(BO, 'blocks', { c100: 'c202', c102: 'c201' }), ANN, (p) => ({ ...p, yard })));
+    expect([...el.querySelectorAll('.action-bar button')].map((b) => b.id)).toEqual(['btn-last-breath']);
     expect(at(el, 'c100')[0]).toBe(610); // 10 px left of the buttons
     expect(at(el, 'c102')[0]).toBe(500);
   });
