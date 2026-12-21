@@ -14,7 +14,8 @@ import { DESKTOPS, DEVICES, SHOTS_DIR, look, openDevice, type Device, type Devic
  * emulated devices. Each screen is checked (devices.ts: no sideways scrolling, 44 px controls,
  * 16 px inputs, 11 px text, no console error) and photographed to test-results/mobile/. Then the
  * flows: touch and hold a landscape, Sacrifice, WP +1; Use Ancient from the sheet; the rotate hint.
- * And on the desktop sizes: End Turn never where Pass Priority stands.
+ * And on the desktop sizes: End Turn never where Pass Priority stands; with a finger, and in small windows with a mouse,
+ * the action bar lies on none of the player's cards once the field is at its foot.
  *
  * The online screens (lobby, match, profile, friends, ...) are in online.e2e.test.ts. No network
  * but the dev server; the page clock is paused, so the game moves only when a test advances it.
@@ -277,5 +278,45 @@ describe('mobile (E12): the screens without a server', () => {
     }
     mkdirSync(SHOTS_DIR, { recursive: true });
     writeFileSync(join(SHOTS_DIR, 'end-turn-places.json'), `${JSON.stringify(places, null, 2)}\n`);
+  });
+
+  it('the action bar lies on none of the player\'s cards, nor on the yard, once the field is at its foot: with a finger, and in small windows with a mouse', async () => {
+    const WINDOWS: readonly Device[] = [
+      { name: 'window-390x844', width: 390, height: 844, dpr: 1 },
+      { name: 'window-600x700', width: 600, height: 700, dpr: 1 },
+      { name: 'window-800x600', width: 800, height: 600, dpr: 1 },
+    ];
+    for (const device of [...DEVICES, ...WINDOWS]) {
+      const d = await openDevice(browser, device, { pausedClock: true });
+      try {
+        for (const view of ['board', 'attackers', 'blocks', 'online-board'] as const) {
+          await harness(d, view);
+          // A window held upright gets the hint too: a mouse clicks Play anyway.
+          if (device.dpr > 1) await playAnyway(device, d.page);
+          else if (await d.page.locator('.rotate-hint').isVisible()) await d.page.click('#btn-rotate-anyway');
+          const under = await d.page.evaluate(() => {
+            const field = document.querySelector('.game-area')!;
+            field.scrollTop = field.scrollHeight;
+            const found: string[] = [];
+            const targets = [...document.querySelectorAll<HTMLElement>('#btn-my-yard, #ritual-zone, .player-area .card[data-id]')];
+            for (const button of document.querySelectorAll('.action-bar button')) {
+              const b = button.getBoundingClientRect();
+              for (const target of targets) {
+                const t = target.getBoundingClientRect();
+                const [left, right, top, bottom] = [Math.max(b.left, t.left), Math.min(b.right, t.right), Math.max(b.top, t.top), Math.min(b.bottom, t.bottom)];
+                if (right - left < 2 || bottom - top < 2) continue;
+                // Where the two meet, the one drawn on top is the one a click reaches.
+                const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+                if (hit && button.contains(hit)) found.push(`${button.id} over ${target.id || target.dataset.def}`);
+              }
+            }
+            return found;
+          });
+          expect(under, `${device.name}, ${view}`).toEqual([]);
+        }
+      } finally {
+        await d.close();
+      }
+    }
   });
 });

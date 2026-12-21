@@ -18,6 +18,7 @@ import { AUTH_HOST, deleteUsers } from '../../net/account-emulator.ts';
 import { resultsDir, saveFailureArtifacts } from '../lib/artifacts.ts';
 import { launchChrome, newE2EContext } from '../lib/browser.ts';
 import { KNOWN_PREEXISTING, assertNoUnexpectedConsole, formatEntry, type AllowRule, type ConsoleCapture } from '../lib/console.ts';
+import { clickInBox } from '../lib/input.ts';
 import { TEST_RESULTS_DIR } from '../lib/paths.ts';
 import type { Device } from '../mobile/devices.ts';
 import { devicePlayer } from '../mobile/players.ts';
@@ -551,7 +552,7 @@ async function clickAction(page: Page, action: Action): Promise<boolean> {
     const options = { position: { x: spot.x, y: spot.y }, timeout: CLICK_MS, button: action.how === 'rightclick' ? 'right' as const : 'left' as const };
     if (action.how === 'dblclick') await target.dblclick(options);
     else await target.click(options);
-    return true;
+    return action.then ? await clickInBox(page, action.then, CLICK_MS) : true;
   } catch {
     return false;
   }

@@ -206,11 +206,12 @@ describe('the in-app questions', () => {
     expect(ctl.state.winner).toBeFalsy();
   });
 
-  it('a right-click on the Ancient does nothing: it is given up by using it', () => {
+  it('a right-click on the Ancient opens its box and gives nothing up: the Ancient goes when it is used', () => {
     const { ctl, el } = openLocal(humanMainPhase());
     const before = ctl.state;
     rightClick(q(el, `.player-area .ancient-col .card[data-id="${getPlayerState(before, HUMAN).ancient!.id}"]`));
     expect([question(el), ctl.state]).toEqual([null, before]);
+    expect([...el.querySelectorAll<HTMLElement>('#card-sheet .card-sheet-item')].map(b => b.dataset.item)).toEqual(['use-ancient']);
   });
 
   it('Last Breath asks, then exiles the yard', () => {
@@ -405,7 +406,7 @@ function withLandscapes(ancient?: string): { s: GameState; land: CardInstance } 
 }
 
 describe('the card action sheet', () => {
-  it('touch and hold a landscape: Sacrifice gives what the right-click gives (+1 WP)', () => {
+  it('touch and hold a landscape: its Sacrifice gives +1 WP', () => {
     const { s, land } = withLandscapes();
     const { ctl, el } = openLocal(s);
     const before = ctl.state;
@@ -423,7 +424,7 @@ describe('the card action sheet', () => {
     const { ctl, el } = openLocal(s);
     const card = landscapeEl(el, land.id)!;
     pointer(card, 'pointerdown');
-    // Android's context menu (a right-click to the board: sacrifice) is the browser's, not the game's.
+    // Android's context menu (to the board a right-click, which opens the box at once) is the browser's, not the game's.
     const menu = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
     card.dispatchEvent(menu);
     expect(menu.defaultPrevented).toBe(true);
@@ -438,7 +439,7 @@ describe('the card action sheet', () => {
     expect(ctl.state).toBe(s);
   });
 
-  it('a mouse never opens it: holding, clicking and right-clicking stay the mouse\'s', () => {
+  it('a mouse\'s hold and click do not open it; its right-click does, with the details, without the browser\'s menu, and at once', () => {
     const { s, land } = withLandscapes();
     const { ctl, el } = openLocal(s);
     const card = landscapeEl(el, land.id)!;
@@ -448,7 +449,14 @@ describe('the card action sheet', () => {
     card.click();
     expect(q(el, '#card-sheet')).toBeNull();
     pointer(card, 'pointerdown', { pointerType: 'mouse', button: 2 });
-    card.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    const menu = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    card.dispatchEvent(menu);
+    expect(menu.defaultPrevented).toBe(true);
+    expect(ctl.state).toBe(s);
+    expect(q(el, '#card-sheet .card-sheet-desc')).not.toBeNull();
+    expect(items(el)).toEqual(['🔥 Sacrifice (+1 WP)', '🔮 Add to ritual']);
+    // A mouse's button leaves no second press behind: the box takes the first one.
+    choose(el, 'sacrifice-landscape');
     expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(sacrificeLandscape(s, HUMAN, land.id)));
   });
 

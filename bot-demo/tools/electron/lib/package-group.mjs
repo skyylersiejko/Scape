@@ -1,6 +1,5 @@
 // C13: C1, C3, C5 and C8 again in the package that electron-builder makes: the files are in one
 // archive (app.asar), and Electron runs as the app itself.
-import { join } from 'node:path';
 import { watchConsole } from './console-check.mjs';
 import { checkReload, checkSamePlayer } from './online-checks.mjs';
 import { buildPackage, removePackage } from './package.mjs';
@@ -24,7 +23,7 @@ export async function packageGroup({ checks: { C13 }, desktops, keep, shot }) {
     await C13.part('The package', async () => {
       const first = await start('package');
       C13.fact('isPackaged', await first.app.evaluate(({ app }) => app.isPackaged));
-      await checkOrigin(again.C1, first, join(made.resources, 'app.asar', 'dist'));
+      await checkOrigin(again.C1, first);
       await checkPictures(again.C3, first);
       const me = await goOnline(first.page, 'the package');
       await shot(first.page, 'package-lobby');

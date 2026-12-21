@@ -109,20 +109,24 @@ describe("the wide board's line between the two sides", () => {
     expect(line(el)[2]).toBe('Draw a card for both, or go on: Ignite Surge, Primal Ignite.');
   });
 
-  it.each<[string, GameState, string[]]>([
-    ['Ann\'s play phase', at(ANN, 'play1'), ['⏩ End Turn', '🔮 Rituals', '⚡ Pass Priority', '▶ Next Phase']],
-    ['ten cards in her yard', having(at(ANN, 'play1'), { yard: LANDS(10) }), ['⏩ End Turn', '🔮 Rituals', '💀 Last Breath', '⚡ Pass Priority', '▶ Next Phase']],
-    ['two landscapes in her ritual zone', having(at(ANN, 'play1'), { ritualZone: LANDS(2) }), ['⏩ End Turn', '🔮 Rituals', '🃏 Draw a card', '⚡ Pass Priority', '▶ Next Phase']],
-    ['her attackers', at(ANN, 'combat', 'attackers'), ['⚔ Attack with All (1)', '✅ Done Declaring Attackers']],
-    ['her attackers, and a spell to study', having(at(ANN, 'combat', 'attackers'), { yard: ['ignite'], battlefield: ['landscape'] }), ['🔮 Rituals', '✅ Done Declaring Attackers']],
-    ['her answer in Bo\'s turn', at(BO, 'play2', 'none', ANN), ['⚡ Pass Priority']],
-    ['the same, and a spell to study', having(at(BO, 'play2', 'none', ANN), { yard: ['ignite'], battlefield: ['landscape'] }), ['🔮 Rituals', '⚡ Pass Priority']],
-    ['the same, and a spell that she can\'t pay for', having(at(BO, 'play2', 'none', ANN), { yard: ['spike'], battlefield: ['landscape'] }), ['⚡ Pass Priority']],
-    ['the same, and ten cards in her yard', having(at(BO, 'play2', 'none', ANN), { yard: LANDS(10) }), ['💀 Last Breath', '⚡ Pass Priority']],
-    ['the same, and two landscapes in her ritual zone', having(at(BO, 'play2', 'none', ANN), { ritualZone: LANDS(2) }), ['🃏 Draw a card', '⚡ Pass Priority']],
-    ['Bo has priority', having(at(BO, 'play2'), { yard: [...LANDS(10), 'ignite'], battlefield: ['landscape'], ritualZone: LANDS(2) }), []],
-  ])('the buttons beside it are what the rules allow now: %s', (_when, state, expected) => {
-    expect([...open(state).el.querySelectorAll('.action-bar button')].map((b) => b.textContent!.trim())).toEqual(expected);
+  // Pass Priority is not among them: it stands at the foot of the stack's column at the right (popups.ts stackColumn).
+  it.each<[string, GameState, string[], boolean]>([
+    ['Ann\'s play phase', at(ANN, 'play1'), ['⏩ End Turn', '🔮 Rituals', '▶ Next Phase'], true],
+    ['ten cards in her yard', having(at(ANN, 'play1'), { yard: LANDS(10) }), ['⏩ End Turn', '🔮 Rituals', '💀 Last Breath', '▶ Next Phase'], true],
+    ['two landscapes in her ritual zone', having(at(ANN, 'play1'), { ritualZone: LANDS(2) }), ['⏩ End Turn', '🔮 Rituals', '🃏 Draw a card', '▶ Next Phase'], true],
+    ['her attackers', at(ANN, 'combat', 'attackers'), ['⚔ Attack with All (1)', '✅ Done Declaring Attackers'], false],
+    ['her attackers, and a spell to study', having(at(ANN, 'combat', 'attackers'), { yard: ['ignite'], battlefield: ['landscape'] }), ['🔮 Rituals', '✅ Done Declaring Attackers'], false],
+    ['her answer in Bo\'s turn', at(BO, 'play2', 'none', ANN), [], true],
+    ['the same, and a spell to study', having(at(BO, 'play2', 'none', ANN), { yard: ['ignite'], battlefield: ['landscape'] }), ['🔮 Rituals'], true],
+    ['the same, and a spell that she can\'t pay for', having(at(BO, 'play2', 'none', ANN), { yard: ['spike'], battlefield: ['landscape'] }), [], true],
+    ['the same, and ten cards in her yard', having(at(BO, 'play2', 'none', ANN), { yard: LANDS(10) }), ['💀 Last Breath'], true],
+    ['the same, and two landscapes in her ritual zone', having(at(BO, 'play2', 'none', ANN), { ritualZone: LANDS(2) }), ['🃏 Draw a card'], true],
+    ['Bo has priority', having(at(BO, 'play2'), { yard: [...LANDS(10), 'ignite'], battlefield: ['landscape'], ritualZone: LANDS(2) }), [], false],
+  ])('the buttons beside it are what the rules allow now: %s', (_when, state, expected, pass) => {
+    const { el } = open(state);
+    expect([...el.querySelectorAll('.action-bar button')].map((b) => b.textContent!.trim())).toEqual(expected);
+    expect([...el.querySelectorAll('.stack-col .stack-foot button')].map((b) => `${b.id} ${b.textContent!.trim()}`))
+      .toEqual(pass ? ['btn-pass-priority ⚡ Pass Priority'] : []);
   });
 
   it.each([

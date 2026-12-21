@@ -31,7 +31,7 @@ import {
   deleteFirebaseClient,
   resolveOnlineConfig,
   type FirebaseClient,
-  type OnlineConfig,
+  type EmulatorConfig,
 } from '../../src/net/firebase';
 import { GUEST_NAME_STORAGE_KEY, ensureGuest } from '../../src/net/auth';
 import { startPresence, type PresenceHandle } from '../../src/net/presence';
@@ -72,7 +72,7 @@ async function until<T>(what: string, read: () => T | Promise<T>, accept: (value
   return value;
 }
 
-function emulatorConfig(): OnlineConfig {
+function emulatorConfig(): EmulatorConfig {
   const [dbHost, dbPort] = (DB_HOST ?? '').split(':');
   const [authHost, authPort] = AUTH_HOST.split(':');
   if (dbHost !== authHost) throw new Error('auth and database emulators must share a host for these tests');
@@ -84,6 +84,7 @@ function emulatorConfig(): OnlineConfig {
     VITE_FB_AUTH_PORT: authPort,
   });
   if (!resolved.ok) throw new Error(resolved.reason);
+  if (resolved.config.mode !== 'emulator') throw new Error('these tests need the emulators');
   return resolved.config;
 }
 
@@ -153,7 +154,7 @@ interface Player {
 }
 
 describe.skipIf(!DB_HOST)(`matchmaking on the emulators (${PROJECT_ID}, ${RULES_FILE ? 'rules loaded' : 'open rules'})`, { timeout: 30_000 }, () => {
-  let config: OnlineConfig;
+  let config: EmulatorConfig;
   const envs: RulesTestEnvironment[] = [];
   const players: Player[] = [];
   const matchmakers: Matchmaker[] = [];
@@ -225,7 +226,7 @@ describe.skipIf(!DB_HOST)(`matchmaking on the emulators (${PROJECT_ID}, ${RULES_
 
   /** A client besides the four, whose database connection goes to `databasePort` (a relay). */
   async function extraPlayer(label: string, databasePort: number): Promise<Player> {
-    const via: OnlineConfig = {
+    const via: EmulatorConfig = {
       ...config,
       databasePort,
       databaseURL: `http://${config.emulatorHost}:${databasePort}?ns=${config.namespace}`,

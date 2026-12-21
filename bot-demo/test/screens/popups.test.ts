@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { getOpponentState, makeInstance } from '../../src/game/engine';
 import {
-  damageChoicePopup, newAncientPopup, noContestPopup, resultPopup, ritualTargetPopup, ritualsPopup, settingsPopup, stackPopup,
+  damageChoicePopup, newAncientPopup, noContestPopup, resultPopup, ritualTargetPopup, ritualsPopup, settingsPopup, stackColumn, stackPopup,
   stopPopup, turnPopup, yardPopup,
 } from '../../src/screens/board/popups';
 import type { Seat } from '../../src/screens/board/words';
@@ -42,13 +42,28 @@ describe('the windows over the board', () => {
       { id: 's1', cardDefId: 'ignite', playerId: BOT, target: 'opponent' },
       { id: 's2', cardDefId: 'cancel', playerId: HUMAN, target: 's1' },
     ] as GameState['stack'] };
-    const page = draw(stackPopup(s, willow, false, false));
+    const page = draw(stackPopup(s, willow));
     expect(words(page, '.stack-entry-info')).toEqual(["2 Cancel (YOU) → Willow's Ignite (1)", '1 Ignite (Willow) → You']);
     expect(words(page, '.priority-banner-player')).toEqual(['⚡ Answer, or pass to Willow.']);
-    // On the wide board the line in the middle says it, with the button.
-    const wide = draw(stackPopup(s, willow, true, true));
-    expect(words(wide, '.priority-banner-player, #btn-pass-in-stack')).toEqual([]);
-    expect(stackPopup({ ...s, stack: [] }, willow, false, false)).toBe('');
+    expect(stackPopup({ ...s, stack: [] }, willow)).toBe('');
+  });
+
+  it("the wide board's stack: its cards over Pass Priority, which is there whenever the game waits for it, also with nothing on the stack", () => {
+    const s: GameState = { ...genesis(), priorityPlayer: HUMAN, stack: [
+      { id: 's1', cardDefId: 'ignite', playerId: BOT, target: 'opponent' },
+    ] as GameState['stack'] };
+    const pass = '<button id="btn-pass-priority">⚡ Pass Priority</button>';
+    const column = draw(stackColumn(s, willow, pass));
+    expect(words(column, '.stack-entry-info')).toEqual(['1 Ignite (Willow) → You']);
+    // The line in the middle of the board says what to do: here only the button, at the foot.
+    expect(words(column, '.priority-banner-player')).toEqual([]);
+    expect([...column.querySelectorAll('.stack-col > *')].at(-1)!.innerHTML).toBe(pass);
+    // Nothing on the stack: the button alone. Neither: no column.
+    expect(words(draw(stackColumn({ ...s, stack: [] }, willow, pass)), '.stack-col')).toEqual(['⚡ Pass Priority']);
+    expect(stackColumn({ ...s, stack: [] }, willow, '')).toBe('');
+    // A card put onto the stack, before the game waits for the player: the stack's own Pass.
+    expect(draw(stackColumn(s, willow, '')).querySelector('.stack-foot #btn-pass-in-stack')).not.toBeNull();
+    expect(draw(stackColumn({ ...s, priorityPlayer: BOT }, willow, '')).querySelector('button')).toBeNull();
   });
 
   it("Flock Control offers the other player's beings, and nothing else of theirs", () => {
@@ -82,7 +97,7 @@ describe('the windows over the board', () => {
     const { ancient } = getOpponentState(over, HUMAN);
     const all = draw([
       turnPopup(false, hostile), resultPopup(over, hostile), yardPopup(over, hostile, 'opp'), noContestPopup(HOSTILE),
-      stackPopup({ ...over, stack: [{ id: 's1', cardDefId: 'ignite', playerId: BOT, target: BOT }] as GameState['stack'] }, hostile, false, false),
+      stackPopup({ ...over, stack: [{ id: 's1', cardDefId: 'ignite', playerId: BOT, target: BOT }] as GameState['stack'] }, hostile),
       newAncientPopup({ ...over.p1State, ancient }),
     ].join(''));
     expect(all.querySelectorAll('img[src="x"]')).toHaveLength(0);

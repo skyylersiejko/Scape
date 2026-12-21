@@ -3,6 +3,7 @@ import "./BotDemoPromo.css";
 import ChromeLogo from "../../res/platform_chrome.png";
 import AppleLogo from "../../res/platform_apple.png";
 import WindowsLogo from "../../res/platform_windows.png";
+import KitZip from "../../res/Scape_Kit.zip";
 
 const DEFAULT_DEMO_URL = "/bot-demo/";
 
@@ -58,6 +59,11 @@ function BotDemoPromo() {
           <span className={"BotDemoPromo_Version"}>v{INSTALLER_VERSION}</span>
         </a>
       </div>
+
+      {/* To play at a table: the rule book and every card, to print. */}
+      <a className={"BotDemoPromo_Kit"} href={KitZip} download={"Scape_Kit.zip"}>
+        Print-and-play kit: rule book and cards (zip)
+      </a>
     </section>
   );
 }

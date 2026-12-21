@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitest/config';
+import { LIVE_PROJECT } from './tools/live';
 
 // Phase 0 test runner for unit, contract and rules tests (all under test/).
 // Rules tests need the Firebase emulators and skip themselves when
@@ -12,6 +13,8 @@ import { defineConfig } from 'vitest/config';
 // Owner of this file during Phase 0: the `harness` agent.
 export default defineConfig({
   cacheDir: '.vitest-cache',
+  // The unit tests check the live settings too (test/net/firebase.test.ts); none of them goes online.
+  define: { __SCAPE_LIVE_PROJECT__: JSON.stringify(LIVE_PROJECT) },
   test: {
     environment: 'node',
     projects: [

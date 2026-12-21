@@ -60,6 +60,17 @@ function count(name: string): number {
   return sdk.calls.filter((c) => c[0] === name).length;
 }
 
+// The live project's settings, of the forms Firebase gives. The key is put together here, so that no
+// text of this public repository looks like a real key to a scanner.
+const KEY = ['AI', 'za', 'k'.repeat(35)].join('');
+const LIVE = {
+  VITE_FB_MODE: 'live',
+  VITE_FB_PROJECT_ID: 'scape-fc6ca',
+  VITE_FB_API_KEY: KEY,
+  VITE_FB_AUTH_DOMAIN: 'scape-fc6ca.firebaseapp.com',
+  VITE_FB_DATABASE_URL: 'https://scape-fc6ca-default-rtdb.firebaseio.com/',
+};
+
 function emulatorEnv(): void {
   vi.stubEnv('VITE_FB_MODE', 'emulator');
   vi.stubEnv('VITE_FB_PROJECT_ID', 'demo-scape-fb');
@@ -77,7 +88,7 @@ afterEach(() => {
 });
 
 describe('resolveOnlineConfig', () => {
-  it('is unavailable unless VITE_FB_MODE is "emulator"', () => {
+  it('is unavailable unless VITE_FB_MODE is "emulator" or "live"', () => {
     expect(resolveOnlineConfig({})).toEqual({ ok: false, reason: expect.stringContaining('VITE_FB_MODE') });
     expect(resolveOnlineConfig({ VITE_FB_MODE: 'production', VITE_FB_PROJECT_ID: 'demo-x' }).ok).toBe(false);
     expect(resolveOnlineConfig({ VITE_FB_MODE: true }).ok).toBe(false);
@@ -136,12 +147,55 @@ describe('resolveOnlineConfig', () => {
   });
 });
 
+describe('resolveOnlineConfig in live mode', () => {
+  it("takes the live project's settings", () => {
+    expect(resolveOnlineConfig(LIVE)).toEqual({
+      ok: true,
+      config: {
+        mode: 'live',
+        projectId: 'scape-fc6ca',
+        apiKey: KEY,
+        authDomain: 'scape-fc6ca.firebaseapp.com',
+        databaseURL: 'https://scape-fc6ca-default-rtdb.firebaseio.com',
+      },
+    });
+    const regional = 'https://scape-fc6ca-default-rtdb.europe-west1.firebasedatabase.app';
+    expect(resolveOnlineConfig({ ...LIVE, VITE_FB_DATABASE_URL: regional, VITE_FB_APP_ID: '1:123456789012:web:0123456789abcdef' }))
+      .toMatchObject({ ok: true, config: { databaseURL: regional, appId: '1:123456789012:web:0123456789abcdef' } });
+    // A project made before 2020 has its first database under the project's own name.
+    expect(resolveOnlineConfig({ ...LIVE, VITE_FB_DATABASE_URL: 'https://scape-fc6ca.firebaseio.com' }).ok).toBe(true);
+  });
+
+  it('is for scape-fc6ca and no other project', () => {
+    for (const id of ['', 'demo-scape', 'scape-fc6cb', 'another-project']) {
+      expect(resolveOnlineConfig({ ...LIVE, VITE_FB_PROJECT_ID: id }).ok).toBe(false);
+    }
+    expect(resolveOnlineConfig({ ...LIVE, VITE_FB_AUTH_DOMAIN: 'another-project.firebaseapp.com' }).ok).toBe(false);
+    for (const url of [
+      'https://another-project-default-rtdb.firebaseio.com',
+      'http://scape-fc6ca-default-rtdb.firebaseio.com',
+      'https://scape-fc6ca-default-rtdb.firebaseio.com.example.org',
+      'http://127.0.0.1:9100?ns=scape-fc6ca-default-rtdb',
+    ]) {
+      expect(resolveOnlineConfig({ ...LIVE, VITE_FB_DATABASE_URL: url }).ok).toBe(false);
+    }
+  });
+
+  it('needs a key, an auth domain and a database, each of its form', () => {
+    for (const name of ['VITE_FB_API_KEY', 'VITE_FB_AUTH_DOMAIN', 'VITE_FB_DATABASE_URL']) {
+      expect(resolveOnlineConfig({ ...LIVE, [name]: '' }).ok).toBe(false);
+    }
+    expect(resolveOnlineConfig({ ...LIVE, VITE_FB_API_KEY: 'demo-key' }).ok).toBe(false);
+    expect(resolveOnlineConfig({ ...LIVE, VITE_FB_APP_ID: 'my-app' }).ok).toBe(false);
+  });
+});
+
 describe('getFirebase without emulator config', () => {
   it('says why, and loads nothing', async () => {
     vi.stubEnv('VITE_FB_MODE', '');
     const fb = await freshModule();
     expect(fb.onlineAvailable()).toBe(false);
-    await expect(fb.getFirebase()).rejects.toThrow('Online play isn\'t available in this build yet (VITE_FB_MODE is not "emulator")');
+    await expect(fb.getFirebase()).rejects.toThrow('Online play isn\'t available in this build yet (VITE_FB_MODE is neither "emulator" nor "live")');
     expect(fb.isFirebaseLoaded()).toBe(false);
     expect(sdk.loads).toEqual({ app: 0, auth: 0, database: 0 });
     expect(sdk.calls).toEqual([]);
@@ -162,6 +216,19 @@ describe('createFirebaseClient', () => {
       ['connectDatabaseEmulator', '127.0.0.1', 9100],
     ]);
     expect(fb.isFirebaseLoaded()).toBe(true);
+  });
+
+  it('wires a live configuration to its project, and never to the emulators', async () => {
+    const live = (resolveOnlineConfig(LIVE) as { config: OnlineConfig }).config;
+    const fb = await freshModule();
+    await fb.createFirebaseClient(live, { name: 'live' });
+    expect(sdk.calls).toEqual([
+      ['initializeApp', {
+        apiKey: KEY, authDomain: 'scape-fc6ca.firebaseapp.com', projectId: 'scape-fc6ca', databaseURL: 'https://scape-fc6ca-default-rtdb.firebaseio.com',
+      }, 'live'],
+      ['initializeAuth', 'live', { persistence: { type: 'LOCAL' } }],
+      ['getDatabase', 'live'],
+    ]);
   });
 
   it('uses in-memory persistence when asked, and deletes the app', async () => {

@@ -13,7 +13,7 @@ import { setLogLevel } from 'firebase/app';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { buildRulesText } from '../../../tools/rules/lib/rules.mjs';
 import {
-  createFirebaseClient, deleteFirebaseClient, resolveOnlineConfig, type FirebaseClient, type OnlineConfig,
+  createFirebaseClient, deleteFirebaseClient, resolveOnlineConfig, type EmulatorConfig, type FirebaseClient, type OnlineConfig,
 } from '../../../src/net/firebase';
 import { ensureGuest } from '../../../src/net/auth';
 import { casualJoinUpdate, queueStampPath } from '../../../src/net/matchmaking';
@@ -36,7 +36,7 @@ if (!PROJECT_ID.startsWith('demo-scape-')) {
 }
 export const NS = `${PROJECT_ID}-default-rtdb`;
 
-export function emulatorConfig(): OnlineConfig {
+export function emulatorConfig(): EmulatorConfig {
   const [dbHost, dbPort] = DB_HOST.split(':');
   const [authHost, authPort] = AUTH_HOST.split(':');
   if (dbHost !== authHost) throw new Error('auth and database emulators must share a host for these tests');
@@ -48,6 +48,7 @@ export function emulatorConfig(): OnlineConfig {
     VITE_FB_AUTH_PORT: authPort,
   });
   if (!resolved.ok) throw new Error(resolved.reason);
+  if (resolved.config.mode !== 'emulator') throw new Error('these tests need the emulators');
   return resolved.config;
 }
 

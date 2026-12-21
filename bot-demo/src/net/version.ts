@@ -73,7 +73,7 @@ export async function reloadForFiles(reload = () => location.reload(), store = t
 
 /** Loading the page again without a network would leave the player with nothing, not even Willow. */
 export async function pageIsThere(): Promise<boolean> {
-  if (location.protocol === 'file:') return true; // the desktop app
+  if (isDesktopApp()) return true; // its files are on the computer
   try {
     return (await fetch(location.href, { method: 'HEAD', cache: 'no-store' })).ok;
   } catch {

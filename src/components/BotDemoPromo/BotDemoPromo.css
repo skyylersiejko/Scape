@@ -80,9 +80,21 @@
   opacity: 0.7;
 }
 
-/* Unchanged from before: the whole promo section is hidden on narrow screens. */
+.BotDemoPromo_Kit {
+  margin-top: 1rem;
+  color: rgba(214, 195, 73);
+  font-size: 0.55rem;
+  text-decoration: underline;
+}
+
+.BotDemoPromo_Kit:focus {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+/* A phone plays in the browser, which has a board for it; the installers are for computers. */
 @media (max-width: 768px) {
-  .BotDemoPromo {
+  .BotDemoPromo_Downloads {
     display: none;
   }
 }

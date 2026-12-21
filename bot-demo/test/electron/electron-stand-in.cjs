@@ -18,7 +18,7 @@ class BrowserWindow extends EventEmitter {
     super();
     record('new BrowserWindow')(options);
     Object.assign(this, recorded('loadFile', 'loadURL', 'show', 'showInactive', 'focus', 'setAlwaysOnTop'));
-    this.webContents = { setWindowOpenHandler: (handler) => { this.onLink = handler; } };
+    this.webContents = { setWindowOpenHandler: (handler) => { this.onLink = handler; }, on: record('webContents.on') };
     window = this;
   }
 
@@ -38,7 +38,8 @@ const app = Object.assign(new EventEmitter(), {
   requestSingleInstanceLock: () => true,
 });
 const Menu = { ...recorded('setApplicationMenu'), buildFromTemplate: (template) => template };
-const electron = { app, BrowserWindow, Menu, session: { defaultSession: session }, shell: recorded('openExternal') };
+const protocol = recorded('registerSchemesAsPrivileged', 'handle');
+const electron = { app, BrowserWindow, Menu, net: recorded('fetch'), protocol, session: { defaultSession: session }, shell: recorded('openExternal') };
 
 const load = Module._load;
 Module._load = function loadStandIn(request, ...rest) {

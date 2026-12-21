@@ -1155,6 +1155,36 @@ export function getPartialRitualMatches(state: GameState, uid: string): string[]
 export const isCardValidForRitualZone = (state: GameState, uid: string, card: CardInstance): boolean =>
   ritualsOf(state, uid, [...getPlayerState(state, uid).ritualZone, card]).length > 0;
 
+/**
+ * The cards that `uid` can put into the ritual zone next, towards a ritual that the zone's cards, the
+ * player's cards in play and the spells in their hand can finish now: its condition met, its spells
+ * paid for. Two of a name count only once they are begun: any two permanents of one name make them,
+ * so they could always be formed.
+ */
+export function ritualChances(state: GameState, uid: string): CardInstance[] {
+  const ps = getPlayerState(state, uid);
+  const zone = ps.ritualZone;
+  const spare = [...ps.battlefield, ...ps.hand.filter(c => CARD_DEFS[c.defId]?.type === 'spell')];
+  const rituals = zone.length > 0 ? ritualsOf(state, uid, zone) : state.currentTurn === uid ? ACTION_RITUAL_DEFS : [];
+  /** Distinct cards of `from` for the places `rest`, in order, that the player can pay for; null when there are none. */
+  const fill = (rest: readonly RitualRequirement[], from: readonly CardInstance[], taken: readonly CardInstance[]): CardInstance[] | null => {
+    if (rest.length === 0) return spellCosts([...zone, ...taken]) <= ps.willPower ? [...taken] : null;
+    for (const card of from) {
+      if (!matchesRitualEntry(card, rest[0])) continue;
+      const found = fill(rest.slice(1), from.filter(c => c !== card), [...taken, card]);
+      if (found) return found;
+    }
+    return null;
+  };
+  const next = new Set<CardInstance>();
+  for (const { sequence, condition } of rituals) {
+    const rest = sequence.slice(zone.length);
+    if (rest.length === 0 || (condition && !condition(state, uid))) continue;
+    for (const card of spare) if (matchesRitualEntry(card, rest[0]) && fill(rest.slice(1), spare.filter(c => c !== card), [card])) next.add(card);
+  }
+  return spare.filter(c => next.has(c));
+}
+
 /** The ritual that the cards of `uid`'s ritual zone make up, with `and` as the next one. */
 function completeRitual(state: GameState, uid: string, and?: CardInstance): ActionRitualDef | undefined {
   const { ritualZone } = getPlayerState(state, uid);

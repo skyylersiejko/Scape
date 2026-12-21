@@ -94,6 +94,8 @@ async function perform(page: Page, action: Action): Promise<void> {
     button: action.how === 'rightclick' ? 'right' : 'left',
     clickCount: action.how === 'dblclick' ? 2 : 1,
   });
+  // The clock stands still between the two clicks, so nothing else happens in the game between them.
+  if (action.then) await clickVisible(page.locator(action.then), { timeout: ACTION_TIMEOUT_MS });
 }
 
 /** The state the "already tried here" guard keys on: everything but the ticking countdown. */

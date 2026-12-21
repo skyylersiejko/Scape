@@ -5,10 +5,11 @@
 // the SDK nor opens a connection. The Spark plan allows 100 simultaneous Realtime
 // Database connections in total, which is why that matters.
 //
-// It runs only against the local emulators so far. The client is configured from
-// Vite env (see bot-demo/.env.emulator, used with `vite --mode emulator`). Any
-// other build reports online play as unavailable and never connects anywhere:
-// there is deliberately no production configuration in this file.
+// The client is configured from Vite env: the local emulators (bot-demo/.env.emulator,
+// used with `vite --mode emulator`), or the live project scape-fc6ca and no other, in a
+// release build (`vite build --mode live`, with the settings of bot-demo/.env.live.local,
+// a file that git ignores; release.sh). Any other build reports online play as
+// unavailable and never connects anywhere.
 //
 // Rule for every other module: never import values from 'firebase/*' statically.
 // Use `import type` for types and call the SDK through `client.sdk.*`
@@ -30,7 +31,7 @@ export interface FirebaseSdk {
   readonly database: DatabaseSdk;
 }
 
-/** A configured Firebase app wired to the emulators. */
+/** A configured Firebase app, wired to the emulators or to the live project. */
 export interface FirebaseClient {
   readonly config: OnlineConfig;
   readonly sdk: FirebaseSdk;
@@ -39,7 +40,9 @@ export interface FirebaseClient {
   readonly db: Database;
 }
 
-export interface OnlineConfig {
+export type OnlineConfig = EmulatorConfig | LiveConfig;
+
+export interface EmulatorConfig {
   readonly mode: 'emulator';
   /** Always a `demo-` project id, so nothing can reach a real Firebase project. */
   readonly projectId: string;
@@ -53,11 +56,23 @@ export interface OnlineConfig {
   readonly databaseURL: string;
 }
 
+/** The live project's settings, as its web app's configuration gives them. */
+export interface LiveConfig {
+  readonly mode: 'live';
+  /** Always LIVE_PROJECT_ID. */
+  readonly projectId: string;
+  readonly apiKey: string;
+  readonly authDomain: string;
+  /** `https://<instance>.firebaseio.com` or `https://<instance>.<region>.firebasedatabase.app` */
+  readonly databaseURL: string;
+  readonly appId?: string;
+}
+
 export type OnlineConfigResult =
   | { readonly ok: true; readonly config: OnlineConfig }
   | { readonly ok: false; readonly reason: string };
 
-/** Shown wherever online play is requested in a build without emulator config. */
+/** Shown wherever online play is requested in a build without an online configuration. */
 export const ONLINE_UNAVAILABLE_MESSAGE = "Online play isn't available in this build yet";
 
 /** The emulators accept any API key; this placeholder is the documented demo value. */
@@ -73,17 +88,28 @@ const DEMO_PROJECT_ID = /^demo-[a-z0-9-]{1,40}$/;
 const HOST_NAME = /^[A-Za-z0-9.-]{1,253}$/;
 
 /**
+ * The one real project this build may go online with. Only a live build has it (`vite build --mode live`,
+ * tools/live.ts); in every other one it is '', so that they name no real project at all.
+ */
+declare const __SCAPE_LIVE_PROJECT__: string | undefined;
+export const LIVE_PROJECT_ID = typeof __SCAPE_LIVE_PROJECT__ === 'string' ? __SCAPE_LIVE_PROJECT__ : '';
+const PROJECT_ID = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
+const LIVE_API_KEY = /^AIza[0-9A-Za-z_-]{30,60}$/;
+const LIVE_APP_ID = /^1:\d{6,}:web:[0-9a-f]{8,}$/;
+
+/**
  * Reads the online configuration from Vite env. Pure: no imports, no network.
  *
- * - `VITE_FB_MODE` must be `emulator`, the only mode there is.
+ * - `VITE_FB_MODE` must be `emulator` or `live`. For `live` see liveSettings().
  * - `VITE_FB_PROJECT_ID` must start with `demo-`.
  * - `VITE_FB_EMULATOR_HOST` defaults to 127.0.0.1; `VITE_FB_AUTH_PORT` and
  *   `VITE_FB_DATABASE_PORT` default to 9199 and 9100.
  */
 export function resolveOnlineConfig(env: Readonly<Record<string, unknown>>): OnlineConfigResult {
   const mode = text(env.VITE_FB_MODE);
+  if (mode === 'live') return liveSettings(env, LIVE_PROJECT_ID);
   if (mode !== 'emulator') {
-    return { ok: false, reason: 'VITE_FB_MODE is not "emulator"' };
+    return { ok: false, reason: 'VITE_FB_MODE is neither "emulator" nor "live"' };
   }
   const projectId = text(env.VITE_FB_PROJECT_ID);
   if (!DEMO_PROJECT_ID.test(projectId)) {
@@ -112,6 +138,30 @@ export function resolveOnlineConfig(env: Readonly<Record<string, unknown>>): Onl
       databaseURL: `http://${emulatorHost}:${databasePort}?ns=${namespace}`,
     },
   };
+}
+
+/**
+ * The live settings for `project`: `VITE_FB_PROJECT_ID` is that project and no other, with its web API key
+ * (`VITE_FB_API_KEY`), auth domain (`VITE_FB_AUTH_DOMAIN`), database (`VITE_FB_DATABASE_URL`) and, if given,
+ * its web app's id (`VITE_FB_APP_ID`), each of the form Firebase gives it for that project. Pure: a live build
+ * checks its settings with it before it starts (tools/live.ts).
+ */
+export function liveSettings(env: Readonly<Record<string, unknown>>, project: string): OnlineConfigResult {
+  if (!PROJECT_ID.test(project)) return { ok: false, reason: 'this build is not a live one' };
+  const projectId = text(env.VITE_FB_PROJECT_ID);
+  if (projectId !== project) return { ok: false, reason: `VITE_FB_PROJECT_ID must be ${project} in live mode` };
+  const apiKey = text(env.VITE_FB_API_KEY);
+  if (!LIVE_API_KEY.test(apiKey)) return { ok: false, reason: 'VITE_FB_API_KEY is not a web API key' };
+  const authDomain = text(env.VITE_FB_AUTH_DOMAIN);
+  if (authDomain !== `${project}.firebaseapp.com` && authDomain !== `${project}.web.app`) {
+    return { ok: false, reason: `VITE_FB_AUTH_DOMAIN is not ${project}'s` };
+  }
+  const databaseURL = text(env.VITE_FB_DATABASE_URL).replace(/\/$/, '');
+  const database = new RegExp(`^https://${project}(-default-rtdb)?\\.(firebaseio\\.com|[a-z0-9-]+\\.firebasedatabase\\.app)$`);
+  if (!database.test(databaseURL)) return { ok: false, reason: `VITE_FB_DATABASE_URL is not a database of ${project}` };
+  const appId = text(env.VITE_FB_APP_ID);
+  if (appId !== '' && !LIVE_APP_ID.test(appId)) return { ok: false, reason: 'VITE_FB_APP_ID is not a web app id' };
+  return { ok: true, config: { mode: 'live', projectId, apiKey, authDomain, databaseURL, ...(appId === '' ? {} : { appId }) } };
 }
 
 function text(value: unknown): string {
@@ -159,8 +209,8 @@ export interface CreateClientOptions {
 }
 
 /**
- * Loads the SDK and creates an app wired to the emulators. Nothing connects yet:
- * the database connects on first use and Auth only on sign-in.
+ * Loads the SDK and creates an app, wired to the emulators or to the live project. Nothing connects
+ * yet: the database connects on first use and Auth only on sign-in.
  * Most code should call getFirebase(); this is the building block, also used by tests.
  */
 export async function createFirebaseClient(
@@ -169,7 +219,9 @@ export async function createFirebaseClient(
 ): Promise<FirebaseClient> {
   const sdk = await fetchSdk();
   const app = sdk.app.initializeApp(
-    { apiKey: config.apiKey, projectId: config.projectId, databaseURL: config.databaseURL },
+    config.mode === 'live'
+      ? { apiKey: config.apiKey, authDomain: config.authDomain, projectId: config.projectId, databaseURL: config.databaseURL, ...(config.appId ? { appId: config.appId } : {}) }
+      : { apiKey: config.apiKey, projectId: config.projectId, databaseURL: config.databaseURL },
     options.name,
   );
   const auth = sdk.auth.initializeAuth(app, {
@@ -179,11 +231,13 @@ export async function createFirebaseClient(
   });
   // disableWarnings: the SDK's warning is a fixed banner over the bottom of the page
   // (it would cover the hand). The demo- project check above is the real safeguard.
-  sdk.auth.connectAuthEmulator(auth, `http://${config.emulatorHost}:${config.authPort}`, {
-    disableWarnings: true,
-  });
+  if (config.mode === 'emulator') {
+    sdk.auth.connectAuthEmulator(auth, `http://${config.emulatorHost}:${config.authPort}`, {
+      disableWarnings: true,
+    });
+  }
   const db = sdk.database.getDatabase(app);
-  sdk.database.connectDatabaseEmulator(db, config.emulatorHost, config.databasePort);
+  if (config.mode === 'emulator') sdk.database.connectDatabaseEmulator(db, config.emulatorHost, config.databasePort);
   return { config, sdk, app, auth, db };
 }
 
@@ -199,7 +253,7 @@ let clientPromise: Promise<FirebaseClient> | null = null;
 
 /**
  * The page's Firebase client, created on first call. Rejects (without loading
- * anything) when this build has no emulator configuration.
+ * anything) when this build has no online configuration.
  */
 export function getFirebase(): Promise<FirebaseClient> {
   if (clientPromise) return clientPromise;
@@ -207,10 +261,11 @@ export function getFirebase(): Promise<FirebaseClient> {
   if (!resolved.ok) return Promise.reject(new Error(`${ONLINE_UNAVAILABLE_MESSAGE} (${resolved.reason})`));
   const pending = createFirebaseClient(resolved.config).then((created) => {
     client = created;
-    console.info(
-      `[scape] online play uses the Firebase emulators at ${created.config.emulatorHost} ` +
-      `(auth ${created.config.authPort}, database ${created.config.databasePort}, project ${created.config.projectId})`,
-    );
+    const { config } = created;
+    console.info(config.mode === 'emulator'
+      ? `[scape] online play uses the Firebase emulators at ${config.emulatorHost} `
+        + `(auth ${config.authPort}, database ${config.databasePort}, project ${config.projectId})`
+      : `[scape] online play uses ${config.projectId}`);
     if (holds === 0) scheduleOffline();
     return created;
   });

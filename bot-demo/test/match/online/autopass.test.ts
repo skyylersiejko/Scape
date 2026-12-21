@@ -134,8 +134,8 @@ describe.each(SEATS)('the plan, as %s', (_seat, me) => {
   // Something to do, and the nearest position without it.
   const answers: Array<[what: string, spec: Spec, reasons: string[], but: Spec]> = [
     ['an Ignite to answer with', { ...IGNITE, me: { hand: ['ignite'] } }, ['spell'], { me: { hand: ['merfolk'] } }],
-    ['a Cancel, on their card or for a new Ancient', { ...IGNITE, me: { hand: ['cancel'], wp: 4, field: ['landscape'] } }, ['spell', 'ability'],
-      { me: { hand: ['landscape'] } }],
+    ['a Cancel, on their card or for a new Ancient: a Volcano that wins at once', { ...IGNITE, me: { hand: ['cancel'], wp: 4, field: ['landscape'] }, opp: { wp: 3 } },
+      ['spell', 'ability'], { me: { hand: ['landscape'] } }],
     ['a being that can block', { ...MERFOLK_ATTACKS, at: 'blocks', me: { field: ['insect'] } }, ['block'], { me: { field: ['insect*'] } }],
     ['Misty Isle against their damage', { ...IGNITE, me: { ancient: 'misty_isle' } }, ['ability'], { stack: [['opp', 'merfolk']] }],
     ['damage that would finish me', { ...IGNITE, me: { wp: 2 } }, ['danger'], { me: { wp: 3 } }],

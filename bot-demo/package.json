@@ -6,10 +6,12 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:live": "tsc && vite build --mode live",
     "watch": "tsc && vite build --watch",
     "preview": "vite preview",
     "electron:dev": "ELECTRON_DEV=true electron .",
     "electron:build": "tsc && vite build --config vite.electron.config.ts && electron-builder",
+    "electron:build:live": "tsc && vite build --config vite.electron.config.ts --mode live && electron-builder",
     "electron:preview": "vite build --config vite.electron.config.ts && electron .",
     "test": "vitest run",
     "test:fuzz:long": "node tools/fuzz/long.mjs",
@@ -54,7 +56,7 @@
   "devDependencies": {
     "@firebase/rules-unit-testing": "6.0.0",
     "@types/node": "24.19.4",
-    "electron": "^35.0.0",
+    "electron": "^45.8.2",
     "electron-builder": "^26.0.0",
     "firebase": "13.4.0",
     "firebase-tools": "15.38.0",

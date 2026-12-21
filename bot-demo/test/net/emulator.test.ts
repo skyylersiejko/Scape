@@ -14,7 +14,7 @@ import {
   deleteFirebaseClient,
   resolveOnlineConfig,
   type FirebaseClient,
-  type OnlineConfig,
+  type EmulatorConfig,
 } from '../../src/net/firebase';
 import { PRESENCE_GAP_MS } from '../../src/net/contract';
 import { ensureGuest, isGuestName, type OnlineIdentity } from '../../src/net/auth';
@@ -27,7 +27,7 @@ const AUTH_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? '127.0.0.1:9199';
 const PROJECT_ID = process.env.NET_PROJECT_ID || 'demo-scape-fb';
 if (!PROJECT_ID.startsWith('demo-scape-')) throw new Error(`NET_PROJECT_ID must start with demo-scape-, not ${PROJECT_ID}`);
 
-function emulatorConfig(): OnlineConfig {
+function emulatorConfig(): EmulatorConfig {
   const [dbHost, dbPort] = (DB_HOST ?? '').split(':');
   const [authHost, authPort] = AUTH_HOST.split(':');
   if (dbHost !== authHost) throw new Error('auth and database emulators must share a host for these tests');
@@ -39,6 +39,7 @@ function emulatorConfig(): OnlineConfig {
     VITE_FB_AUTH_PORT: authPort,
   });
   if (!resolved.ok) throw new Error(resolved.reason);
+  if (resolved.config.mode !== 'emulator') throw new Error('these tests need the emulators');
   return resolved.config;
 }
 
@@ -54,7 +55,7 @@ async function until<T>(what: string, read: () => T | Promise<T>, accept: (value
 }
 
 describe.skipIf(!DB_HOST)(`net layer on the emulators (${PROJECT_ID})`, () => {
-  let config: OnlineConfig;
+  let config: EmulatorConfig;
   let a: FirebaseClient;
   let b: FirebaseClient;
   let me: OnlineIdentity;

@@ -44,7 +44,7 @@ export function mount(el: HTMLElement): HTMLElement {
 }
 
 /**
- * The window's size, and with it the board: the wide one from 901 x 501 on (GameScreen's WIDE), as in
+ * The window's size, and with it the board: the wide one from 901 x 600 on (GameScreen's WIDE), as in
  * the 1024 x 768 a test file starts with, else a phone's. Set before the screen is made.
  */
 export function windowSize([width, height]: readonly [number, number]): void {
