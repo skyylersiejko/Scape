@@ -31,8 +31,8 @@ export interface Action {
   /** What the player did, in words; goes into the transcript (no card ids). */
   label: string;
   selector: string;
-  how: 'click' | 'dblclick' | 'rightclick';
-  /** Clicked at once after `selector`, in what that opened: an item of the card's box, which a right-click opens. */
+  how: 'click' | 'rightclick';
+  /** Clicked at once after `selector`, in what that opened: an item of the card's box, which a right click opens (on an Ancient a click). */
   then?: string;
   /** Applied to the turn memory after the action is performed. */
   remember?: (mem: TurnMemory) => void;
@@ -154,7 +154,8 @@ function ancientActions(v: GameView, mem: TurnMemory): Action[] {
     key: `ancient ${a.id}`,
     label: `use Ancient ${a.name}`,
     selector: `.player-area .ancient-col .card[data-id="${a.id}"]`,
-    how: 'dblclick',
+    how: 'click',
+    then: '#card-sheet .card-sheet-item[data-item="use-ancient"]',
     remember: (m) => { m.usedAncient = true; },
   }];
 }

@@ -528,11 +528,15 @@ describe('the card action sheet', () => {
     expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(addToRitualZone(s, HUMAN, land)));
   });
 
-  it('Use Ancient gives what the double-click gives', () => {
+  it('a click on the Ancient opens its box without using it, and its Use Ancient gives what the finger\'s gives', () => {
     const viaMouse = (() => {
       const { ctl, el } = openLocal(humanMainPhase());
       vi.advanceTimersByTime(LONG_PRESS_MS + SHEET_GUARD_MS);
-      ancientEl(el, ctl.state)!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      const before = ctl.state;
+      click(ancientEl(el, ctl.state));
+      expect(ctl.state).toBe(before);
+      expect(items(el)).toContain('[ancient] Use Ancient');
+      choose(el, 'use-ancient');
       const state = ctl.state;
       screen!.destroy();
       return state;
@@ -544,7 +548,7 @@ describe('the card action sheet', () => {
     expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(viaMouse));
   });
 
-  it('Use Ancient opens Smoldering Volcano\'s target picker, and Cavern of the See\'s question before the hand, as the double-click does', () => {
+  it('Use Ancient opens Smoldering Volcano\'s target picker, and Cavern of the See\'s question before the hand', () => {
     let opened = openLocal(humanMainPhase('smoldering_volcano'));
     hold(opened.el, ancientEl(opened.el, opened.ctl.state));
     choose(opened.el, 'use-ancient');

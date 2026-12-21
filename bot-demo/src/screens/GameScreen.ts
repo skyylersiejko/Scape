@@ -210,7 +210,6 @@ export class GameScreen {
       this.click(e);
       if (!this.hasOpenModal()) giveBack(e);
     });
-    this.container.addEventListener('dblclick', (e) => this.doubleClick(e));
     this.container.addEventListener('contextmenu', (e) => this.rightClick(e));
     this.releaseDrags = attachDragging(this.container, {
       onZone: (cardId, zone) => this.dropOnZone(cardId, zone),
@@ -649,8 +648,8 @@ export class GameScreen {
       `;
     }).join('');
 
-    // A finger has no double-click: there the Ancient is used from its sheet (touch and hold).
-    const howToUse = `${coarsePointer() ? 'Touch and hold' : 'Double-click'} your Ancient during the game to use its ability. It leaves the game with that, so choose wisely.`;
+    // Both open the Ancient's sheet, whose Use Ancient uses it.
+    const howToUse = `${coarsePointer() ? 'Touch and hold your Ancient' : 'Click your Ancient, then Use Ancient,'} during the game to use its ability. It leaves the game with that, so choose wisely.`;
     const ps = getPlayerState(this.gameState, this.seat.uid);
     const sheetView = this.sheetView(this.gameState);
     // In a small window the picker scrolls: it keeps its place when it is drawn again.
@@ -808,9 +807,12 @@ export class GameScreen {
       this.sheet = null;
       return null;
     }
-    const actions = where.mine
+    const actions: GameAction[] = where.mine
       ? legalActionsForCard(gs, this.seat.uid, where.card.id, this.rules()).map(e => e.action)
       : [];
+    // The player's own Ancient always offers Use Ancient, the only way to use it: where the rules don't allow it now,
+    // pressing it says why (useAncientFlow).
+    if (where.mine && where.zone === 'ancient' && !actions.some(a => a.t === 'useAncient')) actions.push({ t: 'useAncient' });
     const items = sheetItems(actions);
     // With nothing to do with it but read it, or discard it with two more, the details at once.
     const only = items.every(({ id }) => id === 'details' || id === 'discard-three');
@@ -832,8 +834,8 @@ export class GameScreen {
   }
 
   /**
-   * An item of the sheet runs the same code as the mouse's way to the same move: the double-click
-   * on the Ancient, the drop on the ritual zone, the click on a being, the button at the hand. The
+   * An item of the sheet runs the same code as the mouse's way to the same move: the drop on the
+   * ritual zone, the click on a being, the button at the hand. The
    * sheet closes first, without a render, so that a dialog the item opens (Smoldering Volcano's
    * targets, the three cards to discard) stays.
    */
@@ -860,7 +862,7 @@ export class GameScreen {
   }
 
   /**
-   * Use the Ancient (the double-click's and the sheet's way). When the rules don't allow it now, the
+   * Use the Ancient (its sheet's Use Ancient). When the rules don't allow it now, the
    * player is told why. Smoldering Volcano asks for its target, the Cavern of the See whether to look;
    * any other is used at once.
    */
@@ -1119,16 +1121,12 @@ export class GameScreen {
     if (card.matches('.ancient-select-card')) {
       // The player's own pick: the other one's comes from them.
       if (!getPlayerState(this.ctl.state, this.seat.uid).ancient) this.act({ t: 'selectAncient', defId: id });
+    } else if (this.boardCard(this.gameState, id)?.zone === 'ancient') {
+      // Either player's Ancient: its box, as a right click opens it. It is never used by a click, only by the box's Use Ancient.
+      this.openSheet(id, true);
     } else if (card.closest('#hand-cards')) this.clickHandCard(id);
     else if (card.closest('#my-being-zone, #attack-zone')) this.clickMyBeing(id);
     else if (card.closest('#opp-being-zone')) this.clickTheirBeing(id);
-  }
-
-  /** A double click on the player's Ancient uses it. */
-  private doubleClick(e: Event): void {
-    const { ancient } = getPlayerState(this.gameState, this.seat.uid);
-    const card = (e.target as Element).closest<HTMLElement>('.card');
-    if (ancient && card?.dataset.id === ancient.id && !this.matchOver(this.gameState)) this.useAncientFlow();
   }
 
   /**

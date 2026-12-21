@@ -234,9 +234,13 @@ describe('the board of a wide window', () => {
         ['cancel-for-an-ancient', 'crowd', (p) => p.click('#hand-cards .card[data-def="cancel"]')],
         ['discard-three', 'crowd', (p) => p.click('#btn-discard-three')],
         ['wasp', 'wasp', (p) => p.click('#hand-cards .card[data-def="wasp"]')],
-        ['ancient-target', 'play', (p) => p.dblclick('.player-area .ancient-col .card')],
+        ['ancient-target', 'play', async (p) => {
+          await p.click('.player-area .ancient-col .card');
+          await p.click('#card-sheet .card-sheet-item[data-item="use-ancient"]');
+        }],
         ['cavern', 'play&local&ancient=cavern_of_the_see', async (p) => {
-          await p.dblclick('.player-area .ancient-col .card');
+          await p.click('.player-area .ancient-col .card');
+          await p.click('#card-sheet .card-sheet-item[data-item="use-ancient"]');
           await p.click('#btn-question-confirm');
         }],
         ['card-box', 'crowd', async (p) => {

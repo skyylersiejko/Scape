@@ -2,8 +2,6 @@ import type { Locator, Page } from 'playwright-core';
 
 export interface ClickVisibleOptions {
   button?: 'left' | 'right' | 'middle';
-  /** 2 = double-click. */
-  clickCount?: 1 | 2;
   timeout?: number;
 }
 
@@ -49,8 +47,7 @@ export async function clickVisible(target: Locator, opts: ClickVisibleOptions = 
   if (position === 'replaced') throw new Error(`Cannot click ${target}: it is not attached to the DOM`);
   if (!position) throw new Error(`Cannot click ${target}: every point of it is covered by another element`);
   const options = { position, timeout, button: opts.button ?? 'left' as const };
-  if (opts.clickCount === 2) await target.dblclick(options);
-  else await target.click(options);
+  await target.click(options);
 }
 
 /**

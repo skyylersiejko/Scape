@@ -556,8 +556,7 @@ async function clickAction(page: Page, action: Action): Promise<boolean> {
     const spot = await target.evaluate(spotOf, null, { timeout: CLICK_MS });
     if (!spot || 'by' in spot) return false;
     const options = { position: { x: spot.x, y: spot.y }, timeout: CLICK_MS, button: action.how === 'rightclick' ? 'right' as const : 'left' as const };
-    if (action.how === 'dblclick') await target.dblclick(options);
-    else await target.click(options);
+    await target.click(options);
     return action.then ? await clickInBox(page, action.then, CLICK_MS) : true;
   } catch {
     return false;
@@ -603,19 +602,18 @@ async function tapAt(page: Page, selector: string, onCovered?: (by: string) => v
 }
 
 /**
- * The action with a finger. Double-click (an Ancient's use) and right-click (a landscape's
- * sacrifice) have no touch form: a tap on the card opens its action sheet, and the item is tapped.
+ * The action with a finger. One that takes an item of the card's box (an Ancient's use, a landscape's
+ * sacrifice): a tap on the card opens its action sheet, and the item is tapped.
  */
 async function tapAction(p: Person, action: Action, at: number): Promise<boolean> {
   const { page } = p.player;
   const onCovered = (by: string) => void p.covers.push({ at, by, what: action.label });
-  if (action.how === 'click') return tapAt(page, action.selector, onCovered);
+  if (!action.then) return tapAt(page, action.selector, onCovered);
   if (!(await tapAt(page, action.selector, onCovered))) return false;
-  const item = action.how === 'dblclick' ? 'use-ancient' : 'sacrifice-landscape';
   const opened = await page.waitForSelector('#card-sheet', { timeout: 2_000 }).then(() => true, () => false);
   if (!opened) return false;
   await sleep(400); // the sheet ignores presses in its first 350 ms (a double tap's second)
-  if (!(await tapAt(page, `#card-sheet .card-sheet-item[data-item="${item}"]`, onCovered))) {
+  if (!(await tapAt(page, action.then, onCovered))) {
     await tapAt(page, '#card-sheet-close').catch(() => false);
     return false;
   }

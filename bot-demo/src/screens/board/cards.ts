@@ -109,7 +109,7 @@ export function cardHtml(card: CardInstance, look: CardLook = {}): string {
  */
 export function mouseHint(card: CardInstance, ps: PlayerGameState): string {
   const isIn = (zone: readonly CardInstance[]) => zone.some(c => c.id === card.id);
-  const how = ps.ancient?.id === card.id ? 'Double click: use it.'
+  const how = ps.ancient?.id === card.id ? 'Click, then Use Ancient: use it.'
     : isIn(ps.hand) ? 'Click it, or drag it onto the board, to play it.'
     : isIn(ps.ritualZone) ? 'Right click, then Return: take it back.'
     : isIn(ps.battlefield) && CARD_DEFS[card.defId]?.type === 'landscape' ? 'Right click, then Sacrifice: +1 WP.'

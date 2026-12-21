@@ -54,9 +54,10 @@ async function click(el: HTMLElement, sel: string): Promise<void> {
   q(el, sel)!.click();
   await vi.advanceTimersByTimeAsync(0);
 }
+/** A click opens the Ancient's box; its Use Ancient uses it. */
 async function useAncient(t: Table): Promise<void> {
-  q(t.el, `.card[data-id="${getPlayerState(t.state(), t.me).ancient!.id}"]`)!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
-  await vi.advanceTimersByTimeAsync(0);
+  await click(t.el, `.card[data-id="${getPlayerState(t.state(), t.me).ancient!.id}"]`);
+  await click(t.el, '#card-sheet .card-sheet-item[data-item="use-ancient"]');
 }
 const press = (on: HTMLElement, key: string): boolean => on.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
 /** Draws the board again, as anything that changes it does. */
