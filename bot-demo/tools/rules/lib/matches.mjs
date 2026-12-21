@@ -30,9 +30,10 @@ const RANKED = `${M('meta/mode')}.val() === 'ranked'`;
  * and `okOf(x)` result/ok/{x}: on root for a dispute, on the new tree for an apply.
  * Each of its three ways is written once or grows with now, and a dispute only
  * comes before them, so what is final stays final. No presence: the loser writes it.
+ * `a` and `b` are the match's two players, when the rule is not one of the match's own.
  */
-function final(p, at, okOf) {
-  const OPPONENT = tern(`${MA} === ${at('claim/by')}.val()`, MB, MA); // the claimer's
+export function final(p, at, okOf, a = MA, b = MB) {
+  const OPPONENT = tern(`${a} === ${at('claim/by')}.val()`, b, a); // the claimer's
   return and(
     `${at('claim')}.exists()`,
     `!${at('dispute')}.exists()`,

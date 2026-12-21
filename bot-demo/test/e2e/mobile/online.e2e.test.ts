@@ -6,8 +6,8 @@ import { launchChrome } from '../lib/browser.ts';
 import { KNOWN_PREEXISTING, assertNoUnexpectedConsole, type AllowRule } from '../lib/console.ts';
 import { DAY, cupFrom, cupTable } from '../lib/cups.ts';
 import {
-  Namespace, matchView, meetInLobby, openLobby, openLobbyPart, pageModule, pickAncients, press, projectFromEnv, sleep, suiteEnabled, text,
-  until, views, type Player,
+  Namespace, matchView, meetInLobby, openDock, openLobby, openLobbyPart, pageModule, pickAncients, press, projectFromEnv, sleep, suiteEnabled,
+  text, until, views, type Player,
 } from '../mp/harness.ts';
 import { DEVICES, look as lookAt, type Device, type Exception } from './devices.ts';
 import { becomeAccount, devicePlayer } from './players.ts';
@@ -91,9 +91,16 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`mobile online (E12, ${PRO
     await page.goto(`${url}${hash}`);
     await page.waitForSelector(ready, { state: 'attached', timeout: 30_000 });
   };
-  /** A part of the lobby on screen, with a finger where it takes one. */
+  /**
+   * A part of the lobby on screen, with a finger where it takes one. Friends are in the lobby's People on
+   * a narrow screen; on a wider one, in the list of the chat dock.
+   */
   async function part(player: Player, which: 'play' | 'players' | 'chat' | 'friends'): Promise<void> {
     await openLobbyPart(player.page, which, (selector) => player.page.tap(selector));
+    if (which === 'friends' && !(await visible(player.page, '#lobby-section-friends'))) {
+      await openDock(player.page, (selector) => player.page.tap(selector));
+      return;
+    }
     expect(await visible(player.page, `#lobby-section-${which}`), `${which} on ${player.name}'s screen`).toBe(true);
   }
   /** One player at several sizes of the same kind of device (phones, or tablets), a look at each. */
@@ -195,6 +202,8 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`mobile online (E12, ${PRO
       await part(juno, 'friends');
       await juno.page.waitForSelector('#lobby-friends-requests [data-action="accept"]');
       await looks(juno, 'lobby-friends-request', TABLETS, () => part(juno, 'friends'));
+      await juno.page.setViewportSize({ width: 768, height: 1024 });
+      await part(juno, 'friends');
       await press(juno.page, '#lobby-friends-requests [data-action="accept"]');
       await until('friends', () => text(wren.page, '#lobby-friends-list .friends-name'), (t) => t === 'Juno');
       await looks(wren, 'lobby-friends-account', PHONES);

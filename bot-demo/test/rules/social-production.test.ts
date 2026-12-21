@@ -71,7 +71,7 @@ describe.skipIf(!DB_EMU)('the published rules with the published /config', () =>
     await w.refuses(gus, { 'a guest': C.requestUpdate({ ...(await rated(gus)), to: fay.uid, n: 'Nobody' }, TS) });
     await w.takes(fay, C.acceptUpdate(fay.uid, eve.uid, TS));
     await w.takes(eve, C.removeUpdate(eve.uid, fay.uid));
-    await w.takes(fay, C.prefsUpdate(fay.uid, true));
+    await w.takes(fay, C.prefsUpdate(fay.uid, true, false));
     await w.s.put(C.ratesPath(eve.uid), null);
     await w.refuses(eve, { 'requests are off': C.requestUpdate({ ...(await rated(eve)), to: fay.uid, n: eve.n }, TS) });
     await w.takes(gus, C.blockUpdate({ ...(await rated(gus)), uid: eve.uid }, TS));

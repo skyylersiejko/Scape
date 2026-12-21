@@ -106,6 +106,10 @@ vi.mock('../../src/match/online/resolver', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/match/online/resolver')>()),
   resolvePending: () => ({ state: { kind: 'idle' }, subscribe: () => () => {}, stop: () => {} }),
 }));
+// And the chat dock. Its own tests: test/ui/chat-dock.test.ts.
+vi.mock('../../src/ui/ChatDock', () => ({
+  mountChatDock: () => ({ element: document.createElement('div'), open() {}, sync() {}, destroy() {} }),
+}));
 // The settings, which the lobby's banner takes its news from: none.
 vi.mock('../../src/net/config', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/net/config')>()),

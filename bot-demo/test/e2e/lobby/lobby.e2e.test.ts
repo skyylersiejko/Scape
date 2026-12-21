@@ -35,9 +35,9 @@ interface Size {
   readonly columns: readonly string[];
 }
 const SIZES = {
-  app: { width: 1440, height: 900, columns: ['players', 'play', 'chat friends'] },
+  app: { width: 1440, height: 900, columns: ['players', 'play chat', 'past'] },
   low: { width: 1280, height: 720, columns: ['players', 'play', 'chat'] },
-  middle: { width: 1024, height: 800, columns: ['play', 'chat friends'] },
+  middle: { width: 1024, height: 800, columns: ['play', 'chat past'] },
   'smallest-app': { width: 960, height: 572, columns: ['play', 'chat'] },
   tablet: { width: 768, height: 1024, columns: ['play'] },
   phone: { width: 390, height: 844, columns: ['play'] },
@@ -152,11 +152,13 @@ const CASES: Case[] = [
 
 type Box = { readonly name: string; readonly left: number; readonly right: number; readonly top: number; readonly bottom: number };
 
-/** The lobby's parts that are on screen. */
+/** The lobby's parts that are on screen: of a tab's page, what shows of it in the pages' box, which scrolls. */
 async function partsOnScreen(page: Page): Promise<Box[]> {
   return page.locator('[id^="lobby-section-"]').evaluateAll((sections) => sections.flatMap((section) => {
     const r = section.getBoundingClientRect();
-    return r.width > 0 && r.height > 0 ? [{ name: section.id.replace('lobby-section-', ''), left: r.left, right: r.right, top: r.top, bottom: r.bottom }] : [];
+    const box = section.parentElement?.closest('.lobby-pages')?.getBoundingClientRect();
+    const [top, bottom] = box ? [Math.max(r.top, box.top), Math.min(r.bottom, box.bottom)] : [r.top, r.bottom];
+    return r.width > 0 && bottom > top ? [{ name: section.id.replace('lobby-section-', ''), left: r.left, right: r.right, top, bottom }] : [];
   }));
 }
 

@@ -42,12 +42,13 @@ The generator is plain Node 24 with no dependencies. It imports the two contract
 | `lib/achievements.mjs` | `ach` |
 | `lib/skins.mjs` | `shop`, and the check of a card back |
 | `lib/cup.mjs` | `cup` |
+| `lib/past.mjs` | `past` |
 | `lib/disputes.mjs` | `mod/disputes` |
 | `lib/social.mjs` | `rate`, `friends`, `freq`, `blocks`, `prefs` |
-| `lib/chat.mjs` | `chat`, `mchat`, `dm` |
+| `lib/chat.mjs` | `chat`, `mchat`, `dm`, `dml` |
 | `lib/mod.mjs` | `mod/s`, `mod/rb`, `mod/reports`, `mod/log` |
 
-- **A module** exports one function per name, `xxxRules(p)`, which returns that node's rules as a plain object. It reads no files and knows no other module, with four exceptions: `ranked.mjs` takes from `lobby.mjs` what both queues and both locks have in common, `social.mjs` takes the casual queue's stamp from `lobby.mjs`, `matches.mjs` takes `capOk` from `ranked.mjs`, and `accounts.mjs` and `matches.mjs` take the check of a card back from `skins.mjs`.
+- **A module** exports one function per name, `xxxRules(p)`, which returns that node's rules as a plain object. It reads no files and knows no other module, with five exceptions: `ranked.mjs` takes from `lobby.mjs` what both queues and both locks have in common, `social.mjs` takes the casual queue's stamp from `lobby.mjs`, `matches.mjs` takes `capOk` from `ranked.mjs`, `accounts.mjs` and `matches.mjs` take the check of a card back from `skins.mjs`, and `past.mjs` takes FINAL, when a claim is final, from `matches.mjs`.
 - **`rules.mjs`** calls them in the order of `TOP_LEVEL_NAMES` (`contract.ts`). A name without a module stops the build, and so does a module without a name. It puts `mm` and `mod` together from two modules each, and adds the delete of a lock that is already gone to `active`.
 - **`p`** has the limits, the ring sizes, formats (`p.re`), word lists (`p.vocab`), query caps and lengths. Some words have a rule of their own, such as each claim reason. When the contract adds or drops one of those, `params.mjs` stops the build and names the module that needs a new branch.
 - **`buildRules({limits, rings})`** uses the production values by default. Tests pass `TEST_LIMITS` and `TEST_RINGS`.

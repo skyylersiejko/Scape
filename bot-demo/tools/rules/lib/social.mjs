@@ -128,14 +128,15 @@ export function blocksRules() {
   };
 }
 
-/** prefs/{u} = {frOff}: true means no friend requests. */
+/** prefs/{u} = {frOff, onlyFriends}: true means no friend requests; true means messages with friends only (chat.mjs). */
 export function prefsRules() {
   return {
     $u: {
       '.read': and(AUTH, 'auth.uid === $u'),
       '.write': and(AUTH, 'auth.uid === $u'),
-      '.validate': "newData.hasChildren(['frOff'])",
+      '.validate': "newData.hasChildren(['frOff', 'onlyFriends'])",
       frOff: { '.validate': 'newData.isBoolean()' },
+      onlyFriends: { '.validate': 'newData.isBoolean()' },
       $other: OTHER_FALSE,
     },
   };

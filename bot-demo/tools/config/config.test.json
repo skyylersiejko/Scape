@@ -202,6 +202,8 @@
     "dmMs": 300,
     "dmDay": 4,
     "dmMaxLen": 280,
+    "dmnMs": 300,
+    "dmnDay": 3,
     "mchatMs": 300,
     "mchatDay": 4,
     "mchatMaxLen": 140,

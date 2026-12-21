@@ -70,6 +70,14 @@
 .friends-panel-list { display: flex; flex-direction: column; min-height: 0; }
 .friends-panel-list .friends-list { flex: none; }
 .friends-panel-thread { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.friends-panel-thread[hidden] { display: none; }
+/* A phone: the thread over the whole screen, the lobby's tabs too, until Back. */
+@media (max-width: 599.98px) {
+  .friends-panel-thread {
+    position: fixed; z-index: 1300; inset: 0;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); background: var(--bg2);
+  }
+}
 .friends-requests { border-bottom: 1px solid var(--border); }
 
 /* ── One thread ────────────────────────────────────────────────────────────── */

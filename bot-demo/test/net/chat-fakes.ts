@@ -360,7 +360,7 @@ export function poster(server: FakeServer, uid: string, username: string): FakeP
 export const CHAT_LIMITS: Partial<ConfigLimits> = {
   chatMs: 2_000, chatDay: 5, chatMaxLen: 280, chatMinAgeMs: 0, lobbyGapMs: 250, lobbySoftDay: 1_000, lobbySlowGapMs: 60_000,
   mchatMs: 1_000, mchatDay: 5, mchatMaxLen: 140, mchatOpenMs: 21_600_000,
-  dmMs: 1_000, dmDay: 5, dmMaxLen: 500, frMs: 2_000, frDay: 3, repMs: 5_000, repDay: 3, blkMs: 500, blkDay: 5, dispMs: 1_000, dispDay: 5,
+  dmMs: 1_000, dmDay: 5, dmMaxLen: 500, dmnMs: 0, dmnDay: 3, frMs: 2_000, frDay: 3, repMs: 5_000, repDay: 3, blkMs: 500, blkDay: 5, dispMs: 1_000, dispDay: 5,
 };
 
 export function chatConfig(limits: Partial<ConfigLimits> = {}, flags: object = {}): Updates {

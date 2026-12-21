@@ -24,8 +24,8 @@ import type { Device } from '../mobile/devices.ts';
 import { devicePlayer } from '../mobile/players.ts';
 import { PROBE_SCRIPT, decideOnline, finalBlowShown, snapshot, stateKey } from '../mp/duel.ts';
 import {
-  AUTH_USER_KEY, Namespace, atRest, lobbyPhase, matchRoute, matchView, openLobbyPart, openOwnAccount, press, projectFromEnv, reopen, sleep, suiteEnabled,
-  text, until, type Player,
+  AUTH_USER_KEY, Namespace, atRest, lobbyPhase, matchRoute, matchView, openDock, openLobbyPart, openOwnAccount, press, projectFromEnv, reopen, sleep,
+  suiteEnabled, text, until, type Player,
 } from '../mp/harness.ts';
 import { rebuild } from '../mp/replay.ts';
 import { becomeAccount } from '../social/chat/players.ts';
@@ -173,6 +173,51 @@ export async function pressAs(player: Player, selector: string): Promise<void> {
 /** Brings a part of the lobby on screen, where the window is too small for all of them. */
 export const lobbyTab = (player: Player, part: 'play' | 'players' | 'chat' | 'friends'): Promise<void> =>
   openLobbyPart(player.page, part, (selector) => pressAs(player, selector));
+
+/**
+ * A friend request by username, `key` as typed, where the player's screen has the box: the lobby's People
+ * on a narrow screen, else #/friends (the chat dock's "All friends"), and back to the lobby. Returns what
+ * the page answered.
+ */
+export async function askFriend(player: Player, key: string): Promise<string> {
+  const { page } = player;
+  await lobbyTab(player, 'friends');
+  const narrow = await visible(page, '#lobby-section-friends');
+  if (!narrow) {
+    await openDock(page, (selector) => pressAs(player, selector));
+    await pressAs(player, '#btn-chat-dock-all');
+  }
+  const box = narrow ? '#lobby-friends-add' : '#friends-add';
+  await page.waitForSelector(`${box}-input`, { state: 'visible' });
+  await page.fill(`${box}-input`, key);
+  await page.press(`${box}-input`, 'Enter');
+  const answer = await until('the answer', () => read(page, `${box}-note`), (now) => now !== '', 15_000);
+  if (!narrow) {
+    await pressAs(player, '#btn-friends-back');
+    await inLobby(page);
+  }
+  return answer;
+}
+
+/** Accepts the friend request of `from`: in People on a narrow screen, else in the chat dock's list, closed again after. */
+export async function acceptFriend(player: Player, from: Player): Promise<void> {
+  await lobbyTab(player, 'friends');
+  if (await visible(player.page, '#lobby-section-friends')) {
+    await pressAs(player, `#lobby-friends-requests [data-uid="${from.uid}"] [data-action="accept"]`);
+    return;
+  }
+  await openDock(player.page, (selector) => pressAs(player, selector));
+  await pressAs(player, `#chat-dock-requests [data-uid="${from.uid}"] [data-action="accept"]`);
+  await pressAs(player, '#btn-chat-dock');
+}
+
+/** Whether `other` is among the player's friends on screen: People's list on a narrow screen, else the chat dock's. */
+export async function showsFriend(player: Player, other: Player): Promise<boolean> {
+  await lobbyTab(player, 'friends');
+  const narrow = await visible(player.page, '#lobby-section-friends');
+  if (!narrow) await openDock(player.page, (selector) => pressAs(player, selector));
+  return (await player.page.locator(`${narrow ? '#lobby-friends-list' : '#chat-dock-friends'} [data-uid="${other.uid}"]`).count()) === 1;
+}
 
 /** Opens the app again in a new tab of the same browser (same storage, so the same player). */
 export async function newTab(player: Player, label = `${player.name}#${player.captures.length + 1}`): Promise<{ page: Page; console: ConsoleCapture }> {

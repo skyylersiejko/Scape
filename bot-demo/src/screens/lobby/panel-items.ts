@@ -29,6 +29,9 @@ export { lobbyChatPanel } from '../../ui/ChatPanel';
 // Friends
 export { friendsPanel } from '../../ui/FriendsPanel';
 
+// Past games
+export { pastGamesPanel } from './PastGamesPanel';
+
 // Staff
 export { staffPanel } from './StaffPanel';
 

@@ -115,13 +115,27 @@
 .lobby-pages { grid-area: pages; }
 .lobby-tabs[hidden] + .lobby-pages { grid-row-start: 1; }
 .lobby-switch { grid-area: switch; }
-#lobby-section-chat, #lobby-section-friends, #lobby-section-players { grid-area: side; }
+#lobby-section-chat, #lobby-section-past, #lobby-section-friends, #lobby-section-players { grid-area: side; }
 
+/* Who is online and the past games as wide as the drawing has them at 1440 pixels: 352, the middle 674. The
+   chat stands under the play cards where the window is as tall as the drawing's. The cards keep the height they
+   need there, 330 px at the drawing's width and more in a narrower window, whose cards are narrower; what the
+   tab has under them scrolls, and the chat has the rest. In a lower window the cards need the middle's whole
+   height: the chat is at the top on the right. */
 [data-layout='wide'] .lobby-columns {
-  grid-template: 'players tabs chat' auto 'players pages chat' minmax(0, 6fr) 'players pages side' minmax(0, 5fr) / 250px minmax(0, 1fr) 310px;
+  grid-template: 'players tabs chat' auto 'players pages chat' minmax(0, 6fr) 'players pages past' minmax(0, 5fr)
+    / minmax(240px, 0.52fr) minmax(0, 1fr) minmax(270px, 0.52fr);
+}
+@media (min-height: 900px) {
+  [data-layout='wide'] .lobby-columns {
+    grid-template: 'players tabs past' auto
+      'players pages past' fit-content(clamp(330px, calc(330px + (1440px - 100vw) * 0.15), 380px))
+      'players chat past' minmax(200px, 1fr)
+      / minmax(240px, 0.52fr) minmax(0, 1fr) minmax(270px, 0.52fr);
+  }
 }
 [data-layout='wide'][data-chat='shared'] .lobby-columns {
-  grid-template: 'players tabs switch' auto 'players pages side' minmax(0, 1fr) / 250px minmax(0, 1fr) 310px;
+  grid-template: 'players tabs switch' auto 'players pages side' minmax(0, 1fr) / minmax(240px, 0.52fr) minmax(0, 1fr) minmax(270px, 0.52fr);
 }
 [data-layout='medium'] .lobby-columns {
   grid-template: 'tabs chat' auto 'pages chat' minmax(0, 6fr) 'pages switch' auto 'pages side' minmax(0, 5fr) / minmax(0, 1fr) 290px;
@@ -133,9 +147,17 @@
 [data-layout='narrow'][data-tab='people'] .lobby-columns { grid-template: 'tabs' auto 'switch' auto 'side' minmax(0, 1fr) / minmax(0, 1fr); }
 [data-layout='narrow'][data-tab='people'] .lobby-pages { display: none; }
 [data-layout='wide'] #lobby-section-players { grid-area: players; }
+[data-layout='wide'][data-chat='own'] #lobby-section-past { grid-area: past; }
 [data-chat='own'] #lobby-section-chat { grid-area: chat; }
 /* One box under another: the distance that the columns have. */
-[data-layout='wide'][data-chat='own'] #lobby-section-friends, [data-layout='medium'][data-chat='own'] .lobby-switch { margin-top: 14px; }
+[data-layout='wide'][data-chat='own'] #lobby-section-past, [data-layout='medium'][data-chat='own'] .lobby-switch { margin-top: 14px; }
+@media (min-height: 900px) {
+  [data-layout='wide'][data-chat='own'] #lobby-section-past { margin-top: 0; }
+  [data-layout='wide'][data-chat='own'] #lobby-section-chat { margin-top: 14px; }
+}
+/* A narrow window: the past games at the foot of the Profile tab, as long as they are. */
+.lobby-pages > #lobby-section-past { margin-top: 14px; }
+.lobby-pages > #lobby-section-past .lobby-panel { flex: none; }
 
 /* ── The tabs, and the switch between the parts beside them ──────────────────── */
 
@@ -160,6 +182,7 @@
 .lobby-card.is-cyan .lobby-card-title { color: #5ff2ff; }
 .lobby-card-art { display: flex; align-items: flex-end; gap: 10px; min-height: 84px; }
 .lobby-card p { font-size: 14px; line-height: 1.45; color: #cfc0f2; overflow-wrap: anywhere; }
+.lobby-willow-record { display: block; margin-top: 4px; color: var(--gold); }
 .lobby-online .lobby-card-button { width: 100%; min-height: 48px; margin-top: auto; padding: 6px 4px; font: 400 12px/1.4 'Press Start 2P', monospace; overflow-wrap: anywhere; }
 /* What is still missing is a sentence, not a name: plain letters. */
 .lobby-online .lobby-card-button.is-sentence { padding: 6px 10px; font: 400 14px/1.3 'Share Tech Mono', monospace; }
@@ -193,7 +216,7 @@
   .lobby-online .lobby-card-button { margin-top: 6px; }
 }
 
-/* ── Beside the tabs: the chat, friends, who is online ───────────────────────── */
+/* ── Beside the tabs: the chat, the past games, friends, who is online ────────── */
 
 .lobby-side { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .lobby-side .lobby-panel { flex: 1 1 0; width: auto; min-height: 0; border-color: var(--line); }
@@ -215,6 +238,29 @@
 .lobby-player-you { color: var(--green); }
 .lobby-player-status { display: flex; align-items: center; gap: 6px; margin-top: 1px; font-size: 12px; color: var(--text-dim); }
 .lobby-capped-note { flex-shrink: 0; padding: 8px 10px; font-size: 12px; line-height: 1.4; color: var(--gold); border-top: 2px solid var(--line); }
+
+/* The past games (lobby/PastGamesPanel.ts): four numbers, then a row per game. */
+.past-last { margin-left: auto; font-size: 12px; color: var(--text-dim); }
+.past-content { padding: 0; }
+.past-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding: 12px 14px; }
+.past-stat { display: flex; flex-direction: column; align-items: center; padding: 6px 2px; font-size: 12px; color: var(--text-dim); background: var(--box); border: 2px solid var(--line); }
+.past-number { font: 400 14px/1.6 'Press Start 2P', monospace; color: var(--text); font-variant-numeric: tabular-nums; }
+.past-state { padding: 0 14px; }
+.past-state:not(:has(:not([hidden]))) { display: none; }
+.past-status { font-size: 13px; line-height: 1.4; color: var(--text-dim); }
+.past-list { margin: 0; padding: 0; list-style: none; }
+/* Positioned: the words for screen readers in it (.lobby-unseen) then stay inside the list, which scrolls. */
+.past-row { position: relative; display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 2px 8px; padding: 8px 14px; font-size: 13px; line-height: 1.4; border-top: 1px solid #1d0f45; }
+.past-mark { grid-row: span 2; align-self: center; font: 400 12px/1 'Press Start 2P', monospace; color: var(--text-dim); }
+.past-row.is-won .past-mark { color: var(--green); }
+.past-row.is-lost .past-mark { color: #ff8099; }
+.past-who { min-width: 0; overflow: hidden; color: var(--text); text-overflow: ellipsis; white-space: nowrap; }
+.past-change { text-align: right; font-variant-numeric: tabular-nums; }
+.past-change.is-up { color: var(--green); }
+.past-change.is-down { color: #ff8099; }
+.past-detail { min-width: 0; font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
+.past-day { font-size: 12px; text-align: right; color: var(--text-dim); white-space: nowrap; }
+.past-empty { padding: 8px 14px; }
 
 /* ── Smaller windows ─────────────────────────────────────────────────────────── */
 

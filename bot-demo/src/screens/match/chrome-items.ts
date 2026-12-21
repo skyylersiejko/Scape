@@ -29,4 +29,7 @@ export { exportDebugLog } from '../../ui/match/ExportDebugLog';
 // Moderation: report the opponent after the match
 export { reportOpponent } from '../../ui/ReportDialog';
 
+// Past games
+export { matchPast } from './past';
+
 export {};

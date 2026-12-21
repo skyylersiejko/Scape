@@ -116,6 +116,7 @@ Tests use the **test values** (`TEST_LIMITS`): the emulator's `now` is real time
 | `HISTORY_QUERY_MAX` | 50 | 50 | rows | rules, clients | Largest `limitToLast(n)` on `history/{uid}` (§4.12). |
 | `DISPUTES_QUERY_MAX` | 100 | 100 | records | rules, clients | Largest `limitToLast(n)` on `mod/disputes` (§4.13). |
 | `CUP_QUERY_MAX` | 50 | 50 | rows | rules, clients | Largest `limitToLast(n)` of a cup's table, on `cup/{k}/s` (§4.17). |
+| `PAST_RING` | 20 | 20 | games | rules, clients | Games each player's list of past games keeps, `past/{uid}` (§4.18). |
 | `NEWS_TITLE_MAX` | 40 | 40 | characters | rules, clients | Longest title of a piece of news (§4.14). |
 | `NEWS_TEXT_MAX` | 100 | 100 | characters | rules, clients | Longest text of one. |
 | `NIGHTS_NEEDED` | 7 | 7 | days | rules, clients | UTC days with a ranked win that the achievement `nights` asks for (§4.15). |
@@ -139,6 +140,7 @@ Invariants (tested for the production, test and two-browser values): `turnMs = t
 | `FORFEIT_WHYS` | `abandon`, `noreveal`, `noancient` |
 | `FINAL_AT_ONCE_WHYS` | `abandon`, `noreveal`, `noancient`, `concede` |
 | `HISTORY_WHYS` | `game`, `concede`, `afk`, `abandon`, `noreveal`, `noancient`, `ruled` |
+| `PAST_RESULTS` | `won`, `lost`, `none` |
 | `VOID_WHYS` | `noshow`, `noancient`, `stale`, `maxseq` |
 | `DISPUTE_WHYS` | `parse`, `illegal`, `digest`, `toAct`, `claim`, `reveal`, `start` |
 | `DISPUTE_REVIEWS` | `upheld`, `rejected`, `engine`, `unclear` |
@@ -153,7 +155,7 @@ Invariants (tested for the production, test and two-browser values): `turnMs = t
 | `REPORTED_ACHIEVEMENTS` | `willow`, `teacher`, `ritual`, `above`, `times`, `thread`, `untouched` |
 | `ACHIEVEMENT_IDS` | `first`, `win1`, `win10`, `win50`, `run3`, `run5`, `settled`, `expert`, `master`, `nights`, `bronze`, `silver`, `gold`, `champion`, `giant`, `imagine`, `nest_of_swarm`, `misty_isle`, `smoldering_volcano`, `cavern_of_the_see`, `field_of_imagination`, `willow`, `teacher`, `ritual`, `above`, `times`, `thread`, `untouched` |
 | `SHOP_ITEMS` | `bone`, `ink` |
-| `TOP_LEVEL_NAMES` | `presence`, `mm`, `matches`, `active`, `usernames`, `profiles`, `em`, `ratings`, `history`, `lb`, `wallet`, `rk`, `ach`, `shop`, `cup`, `rate`, `chat`, `mchat`, `dm`, `friends`, `freq`, `blocks`, `prefs`, `mod`, `admins`, `mods`, `config` |
+| `TOP_LEVEL_NAMES` | `presence`, `mm`, `matches`, `active`, `usernames`, `profiles`, `em`, `ratings`, `history`, `lb`, `wallet`, `rk`, `ach`, `shop`, `cup`, `past`, `rate`, `chat`, `mchat`, `dm`, `dml`, `friends`, `freq`, `blocks`, `prefs`, `mod`, `admins`, `mods`, `config` |
 <!-- contract-vocab:end -->
 
 The vocabularies of chat, friends and moderation (`RATE_KINDS`, `EMOTES`, `REPORT_KINDS`, `MOD_ACTS`, …) are in `docs/multiplayer/SOCIAL.md`.
@@ -210,6 +212,8 @@ All paths are from the database root. **NR** means the database as it will be af
 | `cup/{k}/s` | `cupRowsPath(k)` | everybody's points in that cup | (container) |
 | `cup/{k}/s/{uid}` | `cupRowPath(k, uid)` | `{n, p, w, l, g, at}` | the account, once for each game of the cup (§4.17) |
 | `cup/{k}/top` | `cupTopPath(k)` | `{u, n, p}` | who takes the first place |
+| `past/{uid}` | `pastPath(uid)` | the player's last `PAST_RING` online games | (container) |
+| `past/{uid}/{slot}` | `pastRowPath(uid, n)` | `{s, m, k, c?, o, n?, r, a?, b?, t, l, d?, at}` | the owner, after the game's result (§4.18) |
 | `mod/disputes/{mid}_{uid}` | `disputeRecordPath(mid, uid)` | `{m, u, k, why, seq, at}` | the disputer, once (§4.13) |
 | `mod/disputes/{mid}_{uid}/x` | `disputeDiagnosticsPath(mid, uid)` | `{v, hp?, hx?, d?, ua?, cv?}` | the disputer, once, after the record |
 | `mod/disputes/{mid}_{uid}/rv` | `disputeReviewPath(mid, uid)` | `{by, r, at, note?, log}` | an admin, once |
@@ -528,6 +532,8 @@ A dispute (§4.9) stops the match. Its **record** puts it on the admins' list.
 | `limits/dmMs` | 2000 | 300 | rules, clients | Direct messages: ms between two of one account. |
 | `limits/dmDay` | 300 | 4 | rules, clients | Direct messages per account and UTC day. |
 | `limits/dmMaxLen` | 280 | 280 | rules, clients | Longest direct message. |
+| `limits/dmnMs` | 0 | 300 | rules, clients | New chats with players who aren't friends: ms between two (SOCIAL.md §4.5). |
+| `limits/dmnDay` | 20 | 3 | rules, clients | New chats with players who aren't friends, per account and UTC day. |
 | `limits/mchatMs` | 1000 | 300 | rules, clients | Match chat: ms between two messages of one player. |
 | `limits/mchatDay` | 500 | 4 | rules, clients | Match chat: messages per player and UTC day. |
 | `limits/mchatMaxLen` | 140 | 140 | rules, clients | Match chat: longest message. |
@@ -640,6 +646,19 @@ Every ranked game that is paired in a cup's hours (`config/cups/{k}`, §4.14) br
 `newCupRow(old, rating, points)` computes the row, `cupScoreUpdate(input, ts)` the update: the row, and the first place when that has fewer points.
 
 **The client** (`src/net/cup.ts`, one for each page). `cupsAt(calendar, now)` says which cup is on, which one comes and which was the last, and when that changes. The page listens to the own row of the cup that began last and reads the first place of the last one that is over: the champion, when it has at least `CUP_CROWN_MIN` points, wears a crown beside the name until the next cup is over (`src/ui/crown.ts`). It looks at the own rating, which the page follows anyway, and hands in what belongs to the cup that is on, also a game that another page applied while this one was closed. When the update is refused because another player took the first place in between, it reads both rows again and tries again, up to five times. A result of the page's own that the server takes back is let go, and handed in once it is there for good. The table (`src/screens/lobby/CupPanel.ts`) is followed while its tab is on screen.
+
+### 4.18 Past games: `past/{uid}`
+
+Each player's last `PAST_RING` online games, ranked, quick play and cup, for the player's own lists (the lobby's Past games, the Profile tab on phones). Games against Willow never reach the database: the device keeps those (§9).
+
+**`past/{uid}/{slot}`** = `{s, m, k, c?, o, n?, r, a?, b?, t, l, d?, at}`: the player's game number `s` (1, 2, 3, …, in slot `pastSlot(s)`, `k{s % PAST_RING}`), the match `m`, its mode `k`, the cup `c` it was paired in, the opponent `o` and its name `n`, the result `r` (`PAST_RESULTS`), the Ancients the player and the opponent began with (`a`, `b`), the turns `t`, the seconds `l` from the pairing to the end, the rating change `d` of a ranked game, and `at`.
+
+- **Write:** `auth.uid === $uid`; a ring as in SOCIAL.md §4.2, but without a head: `$slot` is the slot of `s`, and a row is overwritten only by a higher `s`, so the ring keeps the newest games. All of this on the row: `m` is a match id whose root `meta` has `$uid` as `a` or `b`; `o` is the other player of it; `k` its `meta/mode`; `c`, if given, a cup key (`CUP_KEY_RE`) of a ranked match whose `meta/at` lies in `[from, to)` of `config/cups/{c}`; `a` and `b`, if given, root `setup/anc/{uid}/d` and `setup/anc/{o}/d`; `d`, if given, root `history/{uid}/{m}/d`, so only after the apply; `n`, if given, a username or a guest's name; `t` and `l` numbers, not below 0; `at === now`.
+- **The result** is the match's own, settled: `won` or `lost` when the winner is root `result/applied/w`, else a ruling's non-empty `w`, else the claim's `w` once it is final (FINAL, §4.9: nobody can dispute it any more); `none` when there is no applied or ruled winner and the match has a `void` or a `dispute` (a no contest).
+- **Read:** the owner, the whole node, once each time the list first shows: about 200 bytes a game (measured: 2.0 KB for 10 games), so about 4 KB for a full ring.
+- Never deleted by a client. The match may be pruned later; the row keeps what the player saw.
+
+**The client** (`src/net/pastGames.ts`, `src/screens/match/past.ts`). A part of the online match screen writes the game once: a casual one as soon as it is final or a no contest; a ranked one once it is applied, with `d`, or as a no contest; and, if the player leaves the result screen before the apply, without `d`. It reads the ring first, skips a match that is there already and takes the next number. The lobby reads the ring once each time it opens. Games that end before both Ancients were picked have no turns and are left out.
 
 ## 5. Action vocabulary and encoding
 
@@ -975,7 +994,7 @@ Every client of this version decides winners this way. One that doesn't would di
 - `SECRET_STORAGE_PREFIX + mid`: the commit secret (64 hex). Written before the commit; deleted once the match has a result.
 - `SECRET_AT_STORAGE_PREFIX + mid` (`storage.ts`): the `meta/at` of the match that secret was made for, written and deleted with it. A secret without it, or with another match's, is never committed (§6.4 step 1); once committed, the secret is checked against the commit alone.
 - `DEBUG_STORAGE_PREFIX + mid`: a JSON debug log saved when a match ends as no contest; the newest `DEBUG_LOGS_KEPT` (5) are kept. Fields: `v` (PROTOCOL_VERSION), `mid`, `me`, `savedAt` (local ms), `why`, `seq`, `meta`, `setup`, `head`, `actions` (raw, as read), `presence`, `result`, `digests` (this client's digest per seq), `userAgent`. Also logged with `console.warn('[scape] no contest', …)`. The log stays on the device. What an admin sees of a dispute is its record and the match itself (§4.13); a record that could not be written is written at the next start, from this log.
-- `DEVICE_ACHIEVEMENTS_KEY` (`src/net/achievements.ts`): the player's achievements as every screen shows them, `{of, got, willow, combat}`. `got` holds the id of each unlocked one with its proof, as in `ach/{uid}` (§4.15); `willow` counts the games won against Willow, and `combat` is the most damage in one combat. `of` is the account it belongs to, null for a guest: the rows of an account are copied in when it is opened here, what the record has and the database lacks is handed in, and what another account left here goes. Emptied by Sign out and by going on as a guest.
+- `DEVICE_ACHIEVEMENTS_KEY` (`src/net/achievementRecord.ts`, written by `src/net/achievements.ts`): the player's achievements as every screen shows them, and the games against Willow, `{of, got, willow, willowGames, willowPast, combat}`. `got` holds the id of each unlocked one with its proof, as in `ach/{uid}` (§4.15); `willow` counts the games won against Willow and `willowGames` those played to their end, won or lost (a record without it counts its wins as its games); `willowPast` holds the last `PAST_RING` of them, oldest first, each `{r, a?, b?, t, l, at}` as in `past/{uid}` (§4.18) with `l` counted from the start of the game; and `combat` is the most damage in one combat. `of` is the account it belongs to, null for a guest: the rows of an account are copied in when it is opened here, what the record has and the database lacks is handed in, and what another account left here goes. Emptied by Sign out and by going on as a guest.
 - `DEVICE_SKIN_KEY` (`src/net/skins.ts`): the card back (§4.16) of whoever plays in this browser, `{of, skin}`, so that every game has it, also one against Willow without a connection. `of` is the account whose profile this is a copy of, null for what a guest has made; `skin` is null for the game's own. Emptied as the achievements are.
 
 ## 10. What this guarantees, honestly
@@ -1053,3 +1072,4 @@ Chat, friends, direct messages, blocks, reports, mutes, ranked bans and the mode
   - **The rules of the website that were missing** (§5, §7, §8): both players draw, and nobody in the first turn; beings may attack in the turn they come; three turns without a landscape or without a card cast bring one; three new ways to win, `everyKind`, `deck` and `noLandscapes`; using an Ancient is giving it up, by whoever has priority, so `sacrificeAncient` is gone; the card of a Cavern of the See is a move of its own, `recycle`, after its player has seen the hand; `exileCancel`, a Cancel for a new Ancient; `discardThree`, three cards for one; two beings of one name for a card, like two landscapes; a Wasp's third price; a Grow costs more each time in a turn; Ignites on one stack add up; the Double Cancel Spike gives the price of its Cancels back; an Ignite at one of three beings of a name hits the others, as a Spike did; and what lies in the ritual zone stays in play.
   - **The state** has lost the fields that nobody read: a card's `owner` and `summonedThisTurn`, the two ranks, `globalPopup`, `stackPassedOnce` and the combat step `damage`. It has gained `pendingRecycle`, and for each player `castThisTurn`, `turnsWithoutLandscape`, `turnsWithoutCast` and `hadLandscape`.
   - **Unchanged:** the handshake, the encoding of an action, the digest itself, the turn window, results and everything about ranked play, and the win check with the final blow.
+  - **Past games** (Sun 20 Dec 2026, Phase 3, the lobby; §3, §4.18): `past/{uid}`, a new top-level name, where each player's page keeps its last `PAST_RING` online games, and `limits/dmnMs` and `limits/dmnDay` in `/config` for the new chats of SOCIAL.md §4.5, whose list `dml` is a new top-level name too. Matches stay as they are, so the protocol version stays.

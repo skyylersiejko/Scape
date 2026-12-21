@@ -14,8 +14,8 @@ import { ItemGroup, inOrder, type MountedItem } from '../match/chrome';
 /** The tabs in the middle of the lobby. Play is always there, the others when a panel fills them. */
 export const LOBBY_TABS = ['play', 'cup', 'profile', 'achievements', 'skins'] as const;
 export type LobbyTab = (typeof LOBBY_TABS)[number];
-/** What stands beside them: the lobby chat, friends and who is online (layout.ts says when). */
-export const LOBBY_SIDES = ['chat', 'friends', 'players'] as const;
+/** What stands beside them: the lobby chat, the past games, friends and who is online (layout.ts says where and when). */
+export const LOBBY_SIDES = ['chat', 'past', 'friends', 'players'] as const;
 export type LobbySide = (typeof LOBBY_SIDES)[number];
 /** What is on screen, or not. */
 export type LobbySection = LobbyTab | LobbySide;

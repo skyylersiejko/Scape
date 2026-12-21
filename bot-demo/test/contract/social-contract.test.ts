@@ -64,6 +64,8 @@ const report = { ...base, id: RID, tgt: 'p2', why: 'abuse' as const };
 const SAMPLES: Record<string, () => Update> = {
   lobbyPostUpdate: () => S.lobbyPostUpdate({ ...base, n: 'Alice', t: 'hello', head: { s: 6, d: DAY, dn: 2 } }, TS),
   dmUpdate: () => S.dmUpdate({ ...base, to: 'p2', t: 'hello', head: { s: 6 } }, TS),
+  dmListedUpdate: () => S.dmListedUpdate({ ...base, to: 'p2', t: 'hello', head: { s: 6 }, n: 'Alice', toName: 'Bob' }, TS),
+  dmFirstUpdate: () => S.dmFirstUpdate({ ...base, to: 'p2', t: 'hello', head: null, n: 'Alice', toName: 'Bob' }, TS),
   mchatUpdate: () => S.mchatUpdate({ ...base, mid: MID, t: ':gg:', head: { s: 6 } }, TS),
   requestUpdate: () => S.requestUpdate({ ...base, to: 'p2', n: 'Alice' }, TS),
   acceptUpdate: () => S.acceptUpdate(me, 'p2', TS),
@@ -72,7 +74,7 @@ const SAMPLES: Record<string, () => Update> = {
   removeUpdate: () => S.removeUpdate(me, 'p2'),
   blockUpdate: () => S.blockUpdate({ ...base, uid: 'p2' }, TS),
   unblockUpdate: () => S.unblockUpdate(me, 'p2'),
-  prefsUpdate: () => S.prefsUpdate(me, true),
+  prefsUpdate: () => S.prefsUpdate(me, true, false),
   reportUpdate: () => S.reportUpdate({ ...report, k: 'lobby', s: 7, q: 'rude' }, TS),
   reportDoneUpdate: () => S.reportDoneUpdate(RID, me, 'acted', TS),
   muteUpdate: () => S.muteUpdate({ by: me, uid: 'p2', mu: NOW + S.MUTE_MS.h1, why: 'spam', log: LOG }, TS),
@@ -212,9 +214,11 @@ describe('rate rows', () => {
     expect(n(S.lobbyPostUpdate({ ...p, n: 'A', t: 'x', head: S.LOBBY_HEAD_SEED }, TS), 'chat')).toBe(11);
     expect(n(S.mchatUpdate({ ...p, mid: MID, t: 'x', head: null }, TS), 'mchat')).toBe(21);
     expect(n(S.dmUpdate({ ...p, to: 'p2', t: 'x', head: null }, TS), 'dm')).toBe(31);
-    expect(n(S.requestUpdate({ ...p, to: 'p2', n: 'A' }, TS), 'fr')).toBe(41);
-    expect(n(S.reportUpdate({ ...p, id: RID, tgt: 'p2', why: 'spam', k: 'player', mid: MID }, TS), 'rep')).toBe(51);
-    expect(n(S.blockUpdate({ ...p, uid: 'p2' }, TS), 'blk')).toBe(61);
+    const first = S.dmFirstUpdate({ ...p, to: 'p2', t: 'x', head: null, n: 'A', toName: 'B' }, TS);
+    expect([n(first, 'dm'), n(first, 'dmn')]).toEqual([31, 41]);
+    expect(n(S.requestUpdate({ ...p, to: 'p2', n: 'A' }, TS), 'fr')).toBe(51);
+    expect(n(S.reportUpdate({ ...p, id: RID, tgt: 'p2', why: 'spam', k: 'player', mid: MID }, TS), 'rep')).toBe(61);
+    expect(n(S.blockUpdate({ ...p, uid: 'p2' }, TS), 'blk')).toBe(71);
   });
 
   it('refuses a time where a day number belongs', () => {
@@ -622,9 +626,26 @@ describe('friends and blocks', () => {
   });
 
   it('prefsUpdate writes the whole preference', () => {
-    expect(S.prefsUpdate('p1', true)).toEqual({ 'prefs/p1': { frOff: true } });
-    expect(S.prefsUpdate('p1', false)).toEqual({ 'prefs/p1': { frOff: false } });
-    for (const v of [undefined, null, 0, 'true']) expect(() => S.prefsUpdate('p1', v as unknown as boolean), String(v)).toThrow(/true or false/);
+    expect(S.prefsUpdate('p1', true, false)).toEqual({ 'prefs/p1': { frOff: true, onlyFriends: false } });
+    expect(S.prefsUpdate('p1', false, true)).toEqual({ 'prefs/p1': { frOff: false, onlyFriends: true } });
+    for (const v of [undefined, null, 0, 'true']) {
+      expect(() => S.prefsUpdate('p1', v as unknown as boolean, false), String(v)).toThrow(/true or false/);
+      expect(() => S.prefsUpdate('p1', false, v as unknown as boolean), String(v)).toThrow(/true or false/);
+    }
+  });
+
+  it('a DM to a player who is no friend writes both rows of the list, and a new chat stamps dmn', () => {
+    const p = { by: 'p1', rates: null, day: DAY, to: 'p2', t: 'hi', head: { s: 6 }, n: 'Ann', toName: 'Ben' };
+    const message = S.dmUpdate(p, TS);
+    expect(S.dmListedUpdate(p, TS)).toEqual({
+      ...message,
+      'dml/p1/p2': { s: 7, by: 'p1', n: 'Ben', at: TS },
+      'dml/p2/p1': { s: 7, by: 'p1', n: 'Ann', at: TS },
+    });
+    expect(S.dmFirstUpdate(p, TS)).toEqual({ ...S.dmListedUpdate(p, TS), 'rate/p1/dmn': { at: TS, d: DAY, n: 1, x: 'p2' } });
+    expect(() => S.dmListedUpdate({ ...p, toName: '' }, TS)).toThrow(/username/);
+    expect(() => S.dmFirstUpdate({ ...p, n: '' }, TS)).toThrow(/username/);
+    expect(() => S.dmListRowPath('p1', 'p1')).toThrow(/yourself/);
   });
 
   it('plays a friendship from request to block without leaving half of anything', () => {
@@ -829,6 +850,8 @@ describe('player updates refuse malformed ids', () => {
       () => S.mchatUpdate({ ...bad, mid: MID, t: 'x', head: null }, TS),
       () => S.dmUpdate({ ...bad, to: 'p2', t: 'x', head: null }, TS),
       () => S.dmUpdate({ ...base, to: uid, t: 'x', head: null }, TS),
+      () => S.dmListedUpdate({ ...bad, to: 'p2', t: 'x', head: null, n: 'A', toName: 'B' }, TS),
+      () => S.dmFirstUpdate({ ...base, to: uid, t: 'x', head: null, n: 'A', toName: 'B' }, TS),
       () => S.requestUpdate({ ...bad, to: 'p2', n: 'A' }, TS),
       () => S.requestUpdate({ ...base, to: uid, n: 'A' }, TS),
       () => S.acceptUpdate(uid, 'p2', TS),
@@ -839,7 +862,7 @@ describe('player updates refuse malformed ids', () => {
       () => S.blockUpdate({ ...bad, uid: 'p2' }, TS),
       () => S.blockUpdate({ ...base, uid }, TS),
       () => S.unblockUpdate('p2', uid),
-      () => S.prefsUpdate(uid, true),
+      () => S.prefsUpdate(uid, true, false),
       () => S.reportUpdate({ ...report, by: uid, k: 'player', mid: MID }, TS),
       () => S.reportUpdate({ ...report, tgt: uid, k: 'player', mid: MID }, TS),
     ];
@@ -853,7 +876,7 @@ describe('player updates refuse malformed ids', () => {
 
 describe('vocabularies and /config keys', () => {
   it('are the approved lists', () => {
-    expect([...S.RATE_KINDS]).toEqual(['chat', 'mchat', 'dm', 'fr', 'rep', 'blk', 'disp']);
+    expect([...S.RATE_KINDS]).toEqual(['chat', 'mchat', 'dm', 'dmn', 'fr', 'rep', 'blk', 'disp']);
     expect([...S.REPORT_KINDS]).toEqual(['lobby', 'dm', 'mchat', 'name', 'player']);
     expect([...S.REPORT_WHYS]).toEqual(['spam', 'abuse', 'cheat', 'name', 'other']);
     expect([...S.REPORT_RESULTS]).toEqual(['acted', 'dismissed']);
@@ -896,7 +919,7 @@ describe('plain Node', () => {
   it('imports social-contract.ts without a bundler (the rules generator relies on it)', () => {
     const script = `const m = await import(${JSON.stringify(SOCIAL_TS)}); console.log(JSON.stringify([m.RINGS, m.RATE_KINDS.length, m.dmMessagePath('b', 'a', 100)]));`;
     const out = execFileSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' });
-    expect(JSON.parse(out.trim().split('\n').pop() ?? '')).toEqual([{ lobby: 500, dm: 100, mchat: 32 }, 7, 'dm/a/b/m/k0']);
+    expect(JSON.parse(out.trim().split('\n').pop() ?? '')).toEqual([{ lobby: 500, dm: 100, mchat: 32 }, 8, 'dm/a/b/m/k0']);
   });
 
   it('has no runtime imports', () => {

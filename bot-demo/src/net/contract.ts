@@ -174,6 +174,8 @@ export const HISTORY_QUERY_MAX = 50;
 export const DISPUTES_QUERY_MAX = 100;
 /** A cup's table, on cup/{k}/s: orderByChild('p').limitToLast(n). */
 export const CUP_QUERY_MAX = 50;
+/** A player's last games, past/{uid}: slots k0 … k19, read whole. Compiled into the rules: fixed once live. */
+export const PAST_RING = 20;
 
 // ---------------------------------------------------------------------------
 // Identifier and value formats. The rules use the same formats.
@@ -428,6 +430,9 @@ export const FINAL_AT_ONCE_WHYS = ['abandon', 'noreveal', 'noancient', 'concede'
 /** history/{uid}/{mid}/why: the claim's reason, or 'ruled' when an admin's ruling named the winner. */
 export type HistoryWhy = ClaimWhy | 'ruled';
 export const HISTORY_WHYS = [...CLAIM_WHYS, 'ruled'] as const satisfies readonly HistoryWhy[];
+/** past/{uid}/{slot}/r: how the game ended for the player; `none` is a no contest. */
+export type PastResult = 'won' | 'lost' | 'none';
+export const PAST_RESULTS = ['won', 'lost', 'none'] as const satisfies readonly PastResult[];
 /** Moves the action budget never refuses (maxActsPerPlayer): a player can always leave or claim a deadline. */
 export const BUDGET_FREE_ACTIONS = ['concede', 'claimTimeout', 'claimAbandon'] as const satisfies readonly ActionType[];
 
@@ -697,6 +702,33 @@ export interface HistoryRow {
   why: HistoryWhy;
   at: number;
 }
+/**
+ * past/{uid}/{slot}: one of the player's last PAST_RING online games, written by the player's own
+ * page once the result is settled. The rules check what the match says; `t` and `l` are the
+ * page's word.
+ */
+export interface PastRow {
+  /** The player's game number, 1, 2, 3, …: it picks the slot (pastSlot). */
+  s: number;
+  m: MatchId;
+  /** meta/mode of the match. */
+  k: MatchMode;
+  /** The Saturday Cup whose hours the ranked game was paired in. */
+  c?: string;
+  /** The opponent, and the name the page knew it by. */
+  o: Uid;
+  n?: string;
+  r: PastResult;
+  /** The Ancients the player and the opponent began with (setup/anc), when they picked. */
+  a?: AncientId;
+  b?: AncientId;
+  /** Turns, and seconds from the pairing to the end. */
+  t: number;
+  l: number;
+  /** The rating change of an applied ranked game: history/{uid}/{mid}/d. */
+  d?: number;
+  at: number;
+}
 /** lb/{season}/{uid}: the player's rating and username, for placed players only. */
 export interface LbRow {
   r: number;
@@ -811,10 +843,12 @@ export interface ConfigLimits {
   lobbyGapMs: number;
   lobbySoftDay: number;
   lobbySlowGapMs: number;
-  /** Friend chat. */
+  /** Private messages; new chats with players who aren't friends. */
   dmMs: number;
   dmDay: number;
   dmMaxLen: number;
+  dmnMs: number;
+  dmnDay: number;
   /** In-match chat, open this long after meta.at. */
   mchatMs: number;
   mchatDay: number;
@@ -1066,6 +1100,7 @@ export const RK_ROOT = 'rk';
 export const ACHIEVEMENTS_ROOT = 'ach';
 export const SHOP_ROOT = 'shop';
 export const CUP_ROOT = 'cup';
+export const PAST_ROOT = 'past';
 export const DISPUTES_ROOT = 'mod/disputes';
 export const CONFIG_ROOT = 'config';
 
@@ -1089,10 +1124,12 @@ export const TOP_LEVEL_NAMES = [
   'ach',
   'shop',
   'cup',
+  'past',
   'rate',
   'chat',
   'mchat',
   'dm',
+  'dml',
   'friends',
   'freq',
   'blocks',
@@ -1299,6 +1336,19 @@ export function cupRowPath(k: string, uid: Uid): string {
 /** Its first place. */
 export function cupTopPath(k: string): string {
   return `${CUP_ROOT}/${seg('cup key', CUP_KEY_RE, k)}/top`;
+}
+
+/** The slot of the player's game number n in past/{uid}: k{n % PAST_RING}. */
+export function pastSlot(n: number): string {
+  if (!Number.isSafeInteger(n) || n < 1) throw new Error(`contract: bad game number ${shown(n)}`);
+  return `k${n % PAST_RING}`;
+}
+/** A player's last games: read it whole, only by the player. */
+export function pastPath(uid: Uid): string {
+  return `${PAST_ROOT}/${uidSeg(uid)}`;
+}
+export function pastRowPath(uid: Uid, n: number): string {
+  return `${pastPath(uid)}/${pastSlot(n)}`;
 }
 
 /** The key of uid's dispute record in match mid. */

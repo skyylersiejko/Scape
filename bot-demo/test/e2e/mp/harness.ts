@@ -242,7 +242,8 @@ export async function lobbyPhase(page: Page): Promise<string | null> {
 /**
  * Brings a part of the lobby on screen as a player does: in a narrow window what isn't Play is behind
  * the People tab, and parts that share one place have a switch (src/screens/lobby/layout.ts). Presses
- * nothing when the part is there already. `go` presses as the player does (default: a click).
+ * nothing when the part is there already. `go` presses as the player does (default: a click). Only a
+ * narrow lobby has friends: elsewhere they are in the chat dock (openDock).
  */
 export async function openLobbyPart(page: Page, part: 'play' | 'chat' | 'friends' | 'players', go: (selector: string) => Promise<void> = (selector) => press(page, selector)): Promise<void> {
   const shown = (selector: string) => page.locator(selector).isVisible();
@@ -253,6 +254,33 @@ export async function openLobbyPart(page: Page, part: 'play' | 'chat' | 'friends
     if (await shown(`#lobby-tab-${tab}`)) await go(`#lobby-tab-${tab}`);
   }
 }
+
+/**
+ * Opens the list of the chat dock (src/ui/ChatDock.ts), the bar at the foot of every online page but on a
+ * phone. Outside a narrow lobby, which has People, the friends, their requests and the chats are there.
+ * `go` presses as the player does (default: a click).
+ */
+export async function openDock(page: Page, go: (selector: string) => Promise<void> = (selector) => press(page, selector)): Promise<void> {
+  await page.waitForSelector('#btn-chat-dock', { state: 'visible', timeout: 15_000 });
+  if (!(await page.locator('#chat-dock-list').isVisible())) await go('#btn-chat-dock');
+  await page.waitForSelector('#chat-dock-list', { state: 'visible', timeout: 15_000 });
+}
+
+/** The parts of the dock's window with the chat with `uid` (its thread is DmThread.ts's, with these ids). */
+export const dockWindow = (uid: string) => ({
+  window: `#chat-dock-${uid}-window`,
+  input: `#chat-dock-${uid}-input`,
+  lines: `#chat-dock-${uid}-log .chatlog-text`,
+  note: `#chat-dock-${uid}-note`,
+  close: `#btn-chat-dock-${uid}-close`,
+});
+
+/** The friends' rows of a list ('#chat-dock-friends', '#lobby-friends-list', '#friends-list'): name, what they do, the unread mark. */
+export const friendRows = (page: Page, list: string): Promise<string[]> => page.$$eval(`${list} .friends-row`, (found) => found.map((row) =>
+  ['.friends-name', '.friends-activity', '.friends-unread']
+    .map((part) => row.querySelector<HTMLElement>(part))
+    .filter((node): node is HTMLElement => node !== null && !node.hidden)
+    .map((node) => node.textContent).join(' '))).catch(() => [] as string[]);
 
 /**
  * From the lobby to the account page of a player who has an account: the name in the bar, then Account

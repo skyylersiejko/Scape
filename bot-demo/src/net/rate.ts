@@ -50,7 +50,7 @@ export function allowanceOf(row: RateRow | null | undefined, limits: RateLimits,
 }
 
 const NOUNS: Readonly<Record<RateKind, string>> = {
-  chat: 'lobby messages', mchat: 'match messages', dm: 'private messages', fr: 'friend requests',
+  chat: 'lobby messages', mchat: 'match messages', dm: 'private messages', dmn: 'new chats', fr: 'friend requests',
   rep: 'reports', blk: 'blocks', disp: 'match records',
 };
 

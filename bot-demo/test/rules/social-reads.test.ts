@@ -34,7 +34,7 @@ describe.skipIf(!DB_EMU)('reads', () => {
     await w.takes(gus, await w.say(gus, mid, C.emoteText('gg')));
     for (const who of [ann, ben, gus]) {
       await w.takes(who, await w.block(who, cyd.uid));
-      await w.takes(who, C.prefsUpdate(who.uid, true));
+      await w.takes(who, C.prefsUpdate(who.uid, true, false));
     }
     for (const from of [await w.player('eve'), await w.player('fay'), await w.player('guy')]) await w.takes(from, await w.ask(from, cyd));
     for (let i = 0; i < 3; i++) await w.takes(ann, await w.report(ann, ben.uid, { k: 'name', q: ben.n }));

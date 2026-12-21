@@ -76,8 +76,9 @@ describe('CONTRACT.md stays in step with contract.ts and tools/config', () => {
       expect(typeof fn, name).toBe('function');
       const args = argList.split(',').map((a) => a.trim()).filter(Boolean);
       for (const a of args) expect(a in SAMPLE, `${name}: unknown argument ${a}`).toBe(true);
-      // A placeholder is the argument of that name. Only actions/{key} is made from another one, n.
-      const want = unquote(pathCell).replace(/\{(\w+)\}/g, (_, p: string) => (args.includes(p) ? String(SAMPLE[p]) : p === 'key' ? C.actionKey(7) : `{${p}}`));
+      // A placeholder is the argument of that name. Two are made from another one, n: actions/{key} and past/{uid}/{slot}.
+      const made = (p: string) => (p === 'key' ? C.actionKey(7) : p === 'slot' ? C.pastSlot(7) : `{${p}}`);
+      const want = unquote(pathCell).replace(/\{(\w+)\}/g, (_, p: string) => (args.includes(p) ? String(SAMPLE[p]) : made(p)));
       expect((fn as (...a: unknown[]) => string)(...args.map((a) => SAMPLE[a])), name).toBe(want);
       listed.push(name);
     }

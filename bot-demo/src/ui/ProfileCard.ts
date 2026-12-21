@@ -6,6 +6,7 @@
 //   head     the picture, the name, title and member since, online now or last seen; #pf-actions
 //            holds what can be done: with another player the friends' button and "Report name" (while
 //            the viewer may report one), with the own card Change picture and Account
+//   switch   the own card of an account: "Only friends can write to me" (net/friends.ts)
 //   ranked   rating, won and lost, win rate, streak. Ranked games only, and it says so
 //   best     the three hardest achievements; in the lobby, the own card has the way to all of them
 //   skin     the own card in the lobby only: the card back, and the way to the maker
@@ -23,6 +24,7 @@ import '../styles/skins.css';
 import type { ShellContext } from '../main';
 import { accountOf, watchMissing, type Account } from '../net/account';
 import { achievementsOfPage } from '../net/achievements';
+import { friendsOf, type PageFriends } from '../net/friends';
 import { configOf } from '../net/config';
 import type { HistoryWhy, PresenceStatus } from '../net/contract';
 import type { Game } from '../net/history';
@@ -33,7 +35,7 @@ import { streakText } from '../screens/lobby/RankedPanel';
 import { bestOf } from './achievements';
 import { append, el, routeClick } from './dom';
 import { emblem } from './emblem';
-import { mountFriendButton } from './friend-actions';
+import { mountFriendButton, showNotice } from './friend-actions';
 import { picturePicker } from './PicturePicker';
 import { picture, pictureOf } from './portrait';
 import { openReportDialog } from './ReportDialog';
@@ -97,6 +99,7 @@ export const PROFILE_TEXT = {
   changePicture: 'Change picture',
   pictureDone: 'Done',
   account: 'Account',
+  onlyFriends: ' Only friends can write to me',
   guest: "You're playing as a guest. Create an account to keep a rating, a title and your match history.",
   guestButton: 'Create account or sign in',
   signedOut: 'You were signed out. Sign in again to see your rating, title and match history.',
@@ -180,6 +183,8 @@ export class ProfileCard {
     attrs: { id: 'btn-pf-account', type: 'button', hidden: true },
     on: { click: () => this.ctx.navigate({ name: 'account' }) },
   }, PROFILE_TEXT.account);
+  /** The own card's switch; null on another player's. */
+  private readonly onlyFriends: { readonly box: HTMLInputElement; readonly line: HTMLElement; readonly friends: PageFriends } | null;
   private readonly status = el('p', { class: 'pf-status', attrs: { id: 'pf-status', role: 'status' } });
   private readonly retry = el('button', {
     class: 'btn-flat',
@@ -229,12 +234,20 @@ export class ProfileCard {
     this.skinButton = openTab ? el('button', { class: 'lobby-tile is-button', attrs: { id: 'btn-pf-skin', type: 'button' }, on: { click: () => openTab('skins') } }) : null;
     append(this.skin, [el(this.part, { class: 'pf-part-title', attrs: { id: 'pf-skin-title' } }, PROFILE_TEXT.skin), this.skinButton]);
     this.picker.el.hidden = true;
+    if (this.own) {
+      const box = el('input', { attrs: { id: 'pf-only-friends', type: 'checkbox' }, on: { change: () => void this.setOnlyFriends(box.checked) } });
+      const line = el('label', { class: 'pf-switch', attrs: { id: 'pf-only-friends-line', hidden: true } }, box, PROFILE_TEXT.onlyFriends);
+      this.onlyFriends = { box, line, friends: friendsOf(ctx) };
+    } else {
+      this.onlyFriends = null;
+    }
     this.el = el('div', { class: 'pf-card', attrs: { id: 'profile-card', 'data-uid': uid, 'data-view': 'loading' } },
       el('header', { class: 'pf-head' },
         this.face,
         el('div', { class: 'pf-who' }, this.name, el('p', { class: 'pf-about' }, this.title, this.since), this.seen),
         this.actions),
       this.own && this.picker.el,
+      this.onlyFriends?.line,
       el('div', { class: 'pf-state' }, this.status, this.retry),
       this.nudge,
       this.ranked,
@@ -249,6 +262,10 @@ export class ProfileCard {
       if (connected && (this.view === 'offline' || this.view === 'failed')) this.load();
       else if (!connected && this.view === 'loading' && this.loading) this.show('offline'); // the read waits for it
     }));
+    if (this.onlyFriends) {
+      const { friends } = this.onlyFriends;
+      this.offs.push(friends.hold(), friends.subscribe(() => this.drawSwitch()));
+    }
     if (this.own) this.offs.push(accountOf(ctx).subscribe((account) => this.onAccount(account)), achievementsOfPage().subscribe(() => this.drawBest(this.shownData)), shopOf(ctx).subscribe(() => this.redraw()));
     else this.load();
     this.ticker = setInterval(() => this.tick(), TICK_MS);
@@ -269,9 +286,30 @@ export class ProfileCard {
     this.reportName = null;
   }
 
+  /** The switch, for an account that may write private messages; as the database has it, unless a change is on its way. */
+  private drawSwitch(): void {
+    if (!this.onlyFriends || this.disposed) return;
+    const { box, line, friends } = this.onlyFriends;
+    const { reading, missing, onlyFriends } = friends.view;
+    line.hidden = reading !== 'open' || missing !== null;
+    if (!box.disabled) box.checked = onlyFriends;
+  }
+
+  private async setOnlyFriends(on: boolean): Promise<void> {
+    if (!this.onlyFriends) return;
+    const { box, friends } = this.onlyFriends;
+    box.disabled = true;
+    const result = await friends.setOnlyFriends(on);
+    if (this.disposed) return;
+    box.disabled = false;
+    showNotice(result.text);
+    this.drawSwitch();
+  }
+
   /** The own card waits until it is clear whether the player has an account with a username. */
   private onAccount(account: Account): void {
     if (this.disposed) return;
+    this.drawSwitch();
     this.accountButton.hidden = account.email === null || account.username === null; // else the box below has the way there
     this.drawPicture();
     this.drawSkin();

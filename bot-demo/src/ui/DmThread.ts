@@ -1,6 +1,7 @@
 // One thread of private messages on screen: the messages, the line to type in, and what stands in
-// the way of writing. The lobby's friends panel and #/friends show it. What there is to show comes
-// from net/dm.ts; the messages and the box are ui/chat-parts.ts, as in the lobby chat.
+// the way of writing. The chat dock's windows, the lobby's friends panel and #/friends show it. What
+// there is to show comes from net/dm.ts; the messages and the box are ui/chat-parts.ts, as in the
+// lobby chat.
 //
 // The messages are downloaded only while somebody looks: the thread is in sight, the page is
 // visible or was a minute ago, and the player has done something in the last ten minutes.
@@ -75,6 +76,8 @@ export interface DmThreadOptions {
   readonly status?: () => string;
   /** Default: DM_ACTIONS. */
   readonly actions?: readonly DmActions[];
+  /** The first part of the elements' ids; default `dm`. Threads on screen together need one each. */
+  readonly id?: string;
 }
 
 export interface MountedThread extends MountedItem {
@@ -86,18 +89,18 @@ export interface MountedThread extends MountedItem {
   update(): void;
 }
 
-/** The thread with `friend`. Element ids begin with `dm-`: one thread on screen at a time. */
+/** The thread with `friend`, a friend or another player. Element ids begin with options.id. */
 export function mountDmThread(ctx: ShellContext, friend: { readonly uid: Uid; readonly name: string | null }, options: DmThreadOptions): MountedThread {
-  const { friends, heads = null } = options;
+  const { friends, heads = null, id = 'dm' } = options;
   const thread = new Thread(ctx, friend.uid, friends, options.rings);
   const account = accountOf(ctx);
   const { lo, hi } = dmPair(ctx.uid, friend.uid);
-  const theirName = () => friends.nameOf(friend.uid) ?? friend.name ?? 'Friend';
+  const theirName = () => friends.nameOf(friend.uid) ?? friend.name ?? thread.name ?? 'Player';
   const myName = () => account.state.username ?? ctx.presence.name;
 
   const actions = openActions(options.actions ?? DM_ACTIONS, (feature) => feature.open(ctx));
   const log = new ChatLog<LogMessage>({
-    id: 'dm-log',
+    id: `${id}-log`,
     label: `Messages with ${displayText(theirName())}`,
     empty: 'No messages yet. Say hello!',
     now: ctx.serverNow,
@@ -105,23 +108,23 @@ export function mountDmThread(ctx: ShellContext, friend: { readonly uid: Uid; re
     actionsFor: ({ s, by, name, text, at }) => actions.actionsFor({ chat: 'dm', lo, hi, s, by, name, text, at }),
   });
   const input = inputWithDraft(ctx.client, `dm ${friend.uid}`, {
-    id: 'dm',
+    id,
     label: `Message to ${displayText(theirName())}`,
     now: ctx.serverNow,
     send: (text) => thread.send(text),
     cancel: () => thread.cancel(),
   });
 
-  const name = el('bdi', { class: 'dm-name', attrs: { id: 'dm-name' } });
-  const status = el('span', { class: 'dm-status', attrs: { id: 'dm-friend-status' } });
-  const back = options.onBack && el('button', { class: 'dm-back', attrs: { id: 'btn-dm-back', type: 'button' }, on: { click: options.onBack } }, 'Back');
-  const reading = el('p', { class: 'chatbox-status', attrs: { id: 'dm-status', role: 'status' } });
-  const retry = el('button', { attrs: { id: 'btn-dm-retry', type: 'button' }, on: { click: () => thread.retry() } }, 'Try again');
-  const paused = el('p', { class: 'chatbox-hint', attrs: { id: 'dm-paused' } }, "Paused while you're away");
-  const gate = gateLine(ctx, 'dm');
-  const root = el('section', { class: 'dm-thread chatbox', attrs: { id: 'dm-thread', 'aria-labelledby': 'dm-name', 'data-uid': friend.uid } },
+  const name = el('bdi', { class: 'dm-name', attrs: { id: `${id}-name` } });
+  const status = el('span', { class: 'dm-status', attrs: { id: `${id}-friend-status` } });
+  const back = options.onBack && el('button', { class: 'dm-back', attrs: { id: `btn-${id}-back`, type: 'button' }, on: { click: options.onBack } }, 'Back');
+  const reading = el('p', { class: 'chatbox-status', attrs: { id: `${id}-status`, role: 'status' } });
+  const retry = el('button', { attrs: { id: `btn-${id}-retry`, type: 'button' }, on: { click: () => thread.retry() } }, 'Try again');
+  const paused = el('p', { class: 'chatbox-hint', attrs: { id: `${id}-paused` } }, "Paused while you're away");
+  const gate = gateLine(ctx, id);
+  const root = el('section', { class: 'dm-thread chatbox', attrs: { id: `${id}-thread`, 'aria-labelledby': `${id}-name`, 'data-uid': friend.uid } },
     el('div', { class: 'dm-bar' }, back, el('div', { class: 'dm-who' }, name, status)),
-    staffNotice('dm-notice'),
+    staffNotice(`${id}-notice`),
     el('div', { class: 'chatbox-state' }, reading, retry),
     log.el, paused, input.el, gate.el);
 

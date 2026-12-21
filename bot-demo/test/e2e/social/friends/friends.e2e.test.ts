@@ -5,7 +5,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'v
 import { deleteUsers } from '../../../net/account-emulator.ts';
 import { launchChrome } from '../../lib/browser.ts';
 import { KNOWN_PREEXISTING, assertNoUnexpectedConsole, type AllowRule, type ConsoleCapture } from '../../lib/console.ts';
-import { Namespace, openLobby, openLobbyPart, press, projectFromEnv, sleep, suiteEnabled, text, until, withPlayers, type Player } from '../../mp/harness.ts';
+import {
+  Namespace, dockWindow, friendRows, openDock, openLobby, openLobbyPart, press, projectFromEnv, sleep, suiteEnabled, text, until, withPlayers, type Player,
+} from '../../mp/harness.ts';
 import { becomeAccount } from '../chat/players.ts';
 
 /**
@@ -14,7 +16,9 @@ import { becomeAccount } from '../chat/players.ts';
  * 1. Scenario E7 (PLAN §7.4): a request by username, accepted; both see each other online and
  *    what the other does; private messages both ways, with the unread mark; then a block, after
  *    which the blocked player can neither write nor ask again, and is told only "Couldn't send".
- * 2. What the lobby's friends panel downloads with 20 friends online, and what each change costs.
+ *    On a desktop all of it is in the chat dock and on #/friends; on a phone the lobby's People has
+ *    the friends panel, which the pictures show.
+ * 2. What the dock's list downloads with 20 friends online, and what each change costs.
  *
  * It clears the database namespace of its project, demo-scape-friends-e2e unless E2E_FRIENDS_PROJECT
  * names another one, and deletes the Auth users it made, by uid. With E2E_FRIENDS_SHOTS set to a
@@ -67,16 +71,14 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`friends in the browser ($
     }
   }
 
-  /** The friends' rows of a list: name, what the friend does, and the unread mark, as they can be read. */
-  const rows = (page: Page, list = '#lobby-friends-list') => page.$$eval(`${list} .friends-row`, (found) => found.map((row) =>
-    ['.friends-name', '.friends-activity', '.friends-unread']
-      .map((part) => row.querySelector<HTMLElement>(part))
-      .filter((node): node is HTMLElement => node !== null && !node.hidden)
-      .map((node) => node.textContent).join(' ')));
+  /** The friends' rows of a list, by default the dock's: name, what the friend does, and the unread mark. */
+  const rows = (page: Page, list = '#chat-dock-friends') => friendRows(page, list);
   const hasRows = (page: Page, wanted: string[], list?: string) =>
     until(`rows ${wanted.join(' | ')}`, () => rows(page, list), (now) => JSON.stringify(now) === JSON.stringify(wanted));
-  const says = (page: Page, lines: string[]) => until(`the thread: ${lines.join(' | ')}`,
-    () => page.$$eval('#dm-log .chatlog-text', (nodes) => nodes.map((node) => node.textContent ?? '')), (now) => JSON.stringify(now) === JSON.stringify(lines));
+  /** The lines of a thread: a dock window's (dockWindow(uid).lines), or #/friends' (#dm-log). */
+  const says = (page: Page, lines: string[], of = '#dm-log .chatlog-text') => until(`the thread: ${lines.join(' | ')}`,
+    () => page.$$eval(of, (nodes) => nodes.map((node) => node.textContent ?? '')), (now) => JSON.stringify(now) === JSON.stringify(lines));
+  const hash = (page: Page) => page.evaluate(() => location.hash);
   const shows = (page: Page, selector: string, wanted: string) => until(`${selector}: ${wanted}`, () => text(page, selector), (now) => now === wanted);
   const visible = (page: Page, selector: string) => page.locator(selector).isVisible();
   async function type(page: Page, box: string, line: string): Promise<void> {
@@ -85,14 +87,21 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`friends in the browser ($
     await page.keyboard.press('Enter');
   }
 
-  /** At both sizes: nothing sticks out of the screen, and, with E2E_FRIENDS_SHOTS, a picture. */
-  async function look(page: Page, name: string, inSight: string): Promise<void> {
+  /**
+   * At both sizes: nothing sticks out of the screen, and, with E2E_FRIENDS_SHOTS, a picture. `inSight` on the
+   * desktop, `onPhone` on the phone, where the lobby has People instead of the dock. A phone has no dock:
+   * the dock's list and windows are closed when the page comes back from that size.
+   */
+  async function look(page: Page, name: string, inSight: string, onPhone = inSight): Promise<void> {
     for (const size of SIZES) {
       await page.setViewportSize(size);
-      if (await page.locator('#lobby-screen').count() > 0) await openLobbyPart(page, 'friends');
-      await page.locator(inSight).scrollIntoViewIfNeeded();
+      const phone = size.width < 600;
+      const wanted = phone ? onPhone : inSight;
+      if (await page.locator('#lobby-screen').count() > 0 && phone) await openLobbyPart(page, 'friends');
+      if (!phone && wanted.startsWith('#chat-dock-list')) await openDock(page);
+      await page.locator(wanted).scrollIntoViewIfNeeded();
       await sleep(250);
-      const box = await page.locator(inSight).boundingBox();
+      const box = await page.locator(wanted).boundingBox();
       expect(box, `${name} ${size.width}x${size.height}`).not.toBeNull();
       expect(box!.x, `${name} ${size.width}x${size.height}`).toBeGreaterThanOrEqual(0);
       expect(box!.x + box!.width, `${name} ${size.width}x${size.height}`).toBeLessThanOrEqual(size.width + 0.5);
@@ -112,21 +121,30 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`friends in the browser ($
       prepare(ann, bob);
       await openLobby(ann, url);
       await openLobby(bob, url);
-      expect(await text(ann.page, '#btn-lobby-friends-gate')).toBe('Create an account to add friends');
-      await look(ann.page, 'lobby-guest', '#lobby-friends');
+      await openDock(ann.page);
+      expect(await text(ann.page, '#btn-chat-dock-gate')).toBe('Create an account to write messages');
+      await look(ann.page, 'lobby-guest', '#chat-dock-list', '#lobby-friends');
       await becomeAccount(ann, 'Wren', 'friends');
       await becomeAccount(bob, 'Juno', 'friends');
+      const toJuno = dockWindow(bob.uid);
+      const toWren = dockWindow(ann.uid);
 
-      // A request by username, as typed, and its acceptance.
-      await type(ann.page, '#lobby-friends-add-input', 'juno');
-      await shows(ann.page, '#lobby-friends-add-note', 'Friend request sent to Juno');
-      await shows(bob.page, '#lobby-friends-requests .friends-name', 'Wren');
-      expect(await text(bob.page, '#lobby-friends-summary')).toBe('1 request');
-      await look(bob.page, 'lobby-request', '#lobby-friends');
-      await press(bob.page, '#lobby-friends-requests [data-action="accept"]');
+      // A request by username, as typed, on #/friends (the dock's "All friends"); accepted in the dock.
+      await openDock(ann.page);
+      await press(ann.page, '#btn-chat-dock-all');
+      await until('#/friends', () => hash(ann.page), (now) => now === '#/friends');
+      await type(ann.page, '#friends-add-input', 'juno');
+      await shows(ann.page, '#friends-add-note', 'Friend request sent to Juno');
+      await press(ann.page, '#btn-friends-back');
+      await openDock(bob.page);
+      await shows(bob.page, '#chat-dock-requests .friends-name', 'Wren');
+      await look(bob.page, 'lobby-request', '#chat-dock-list', '#lobby-friends');
+      await openDock(bob.page);
+      await press(bob.page, '#chat-dock-requests [data-action="accept"]');
       await shows(bob.page, '#friends-notice', 'You and Wren are friends now');
 
-      // Online, and what the other one does, from the lobby's own list.
+      // Online, and what the other one does, in the dock's list.
+      await openDock(ann.page);
       await hasRows(ann.page, ['Juno Online']);
       await hasRows(bob.page, ['Wren Online']);
       await press(bob.page, '#btn-lobby-play');
@@ -134,26 +152,28 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`friends in the browser ($
       await press(bob.page, '#btn-lobby-cancel');
       await hasRows(ann.page, ['Juno Online']);
 
-      // Messages both ways: the unread mark, until it is read.
-      await press(ann.page, `#lobby-friends-list [data-uid="${bob.uid}"] .friends-open`);
-      await until('the thread', () => visible(ann.page, '#dm-input'), Boolean);
-      await type(ann.page, '#dm-input', 'hello Juno');
-      await says(ann.page, ['hello Juno']);
+      // Messages both ways, each in a window of the dock: the unread mark, until it is read.
+      await press(ann.page, `#chat-dock-friends [data-uid="${bob.uid}"] .friends-open`);
+      await until('the window', () => visible(ann.page, toJuno.input), Boolean);
+      await type(ann.page, toJuno.input, 'hello Juno');
+      await says(ann.page, ['hello Juno'], toJuno.lines);
       await hasRows(bob.page, ['Wren Online 1']);
-      expect(await text(bob.page, '#lobby-friends-summary')).toBe('1 online · 1 unread');
-      await look(bob.page, 'lobby-unread', '#lobby-friends');
-      await press(bob.page, `#lobby-friends-list [data-uid="${ann.uid}"] .friends-open`);
-      await says(bob.page, ['hello Juno']);
-      await type(bob.page, '#dm-input', 'hi Wren, good game earlier');
-      await says(ann.page, ['hello Juno', 'hi Wren, good game earlier']);
-      expect(await ann.page.inputValue('#dm-input')).toBe('');
-      await look(ann.page, 'lobby-thread', '#lobby-friends');
-      await press(bob.page, '#btn-dm-back');
+      await shows(bob.page, '#chat-dock-unread', '1');
+      await look(bob.page, 'lobby-unread', '#chat-dock-list', '#lobby-friends');
+      await openDock(bob.page);
+      await press(bob.page, `#chat-dock-friends [data-uid="${ann.uid}"] .friends-open`);
+      await says(bob.page, ['hello Juno'], toWren.lines);
+      await type(bob.page, toWren.input, 'hi Wren, good game earlier');
+      await says(ann.page, ['hello Juno', 'hi Wren, good game earlier'], toJuno.lines);
+      expect(await ann.page.inputValue(toJuno.input)).toBe('');
+      await look(ann.page, 'lobby-thread', toJuno.window, '#lobby-friends');
       await hasRows(bob.page, ['Wren Online']);
+      await until('the unread mark gone', () => visible(bob.page, '#chat-dock-unread'), (shown) => !shown);
+      await press(bob.page, toWren.close);
 
       // #/friends: every friend's own row, and the thread beside the list.
-      await press(bob.page, '#btn-lobby-friends-all');
-      await until('#/friends', () => bob.page.evaluate(() => location.hash), (hash) => hash === '#/friends');
+      await press(bob.page, '#btn-chat-dock-all');
+      await until('#/friends', () => hash(bob.page), (now) => now === '#/friends');
       await hasRows(bob.page, ['Wren Online'], '#friends-list');
       await look(bob.page, 'page', '#friends-screen-lists');
       await press(bob.page, `#friends-list [data-uid="${ann.uid}"] .friends-open`);
@@ -168,19 +188,27 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`friends in the browser ($
       await press(bob.page, '#btn-friends-block-dialog-confirm');
       await shows(bob.page, '#friends-notice', 'You have blocked Wren');
       await shows(bob.page, '#friends-blocked .friends-name', 'Wren');
-      await shows(ann.page, '#dm-gate', 'You can only message friends');
-      expect(await visible(ann.page, '#dm-input')).toBe(false);
-      await says(ann.page, ['hello Juno', 'hi Wren, good game earlier']);
-      await press(ann.page, '#btn-dm-back');
-      await shows(ann.page, '#lobby-friends-empty', 'No friends yet. Add somebody by their username.');
-      await type(ann.page, '#lobby-friends-add-input', 'Juno');
-      await shows(ann.page, '#lobby-friends-add-note', "Couldn't send");
-      expect(await ann.page.textContent('#lobby-friends')).not.toMatch(/block/i);
-      consoleClean(ann.captures, 1);
+      // Nothing on Wren's page says who blocked whom: a message just doesn't go.
+      await openDock(ann.page);
+      await hasRows(ann.page, []);
+      await type(ann.page, '#chat-dock-find-input', 'Juno');
+      await says(ann.page, ['hello Juno', 'hi Wren, good game earlier'], toJuno.lines);
+      await type(ann.page, toJuno.input, 'are you there?');
+      await shows(ann.page, toJuno.note, "Couldn't send");
+      await says(ann.page, ['hello Juno', 'hi Wren, good game earlier'], toJuno.lines);
+      expect(await ann.page.locator('#chat-dock').innerText()).not.toMatch(/block/i);
+      await press(ann.page, toJuno.close);
+      await press(ann.page, '#btn-chat-dock-all');
+      await until('#/friends', () => hash(ann.page), (now) => now === '#/friends');
+      await shows(ann.page, '#friends-screen-empty', 'No friends yet. Add somebody by their username, or from the chat in the lobby.');
+      await type(ann.page, '#friends-add-input', 'Juno');
+      await shows(ann.page, '#friends-add-note', "Couldn't send");
+      expect(await ann.page.locator('#friends-screen').innerText()).not.toMatch(/block/i);
+      consoleClean(ann.captures, 2);
       consoleClean(bob.captures, 0);
     }));
 
-  it('costs: what the friends panel downloads with 20 friends online, and what each change adds', () =>
+  it('costs: what the dock\'s list downloads with 20 friends online, and what each change adds', () =>
     withPlayers(browser, 'friends-cost', ['ann', 'bob'], async (ann) => {
       prepare(ann);
       await openLobby(ann, url);
@@ -216,7 +244,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`friends in the browser ($
         socket.on('framesent', ({ payload }) => void frames.push({ dir: 'out', bytes: Buffer.byteLength(String(payload)), path: pathOf('out', String(payload)) }));
       });
       const KINDS: Array<[string, RegExp]> = [
-        ['lists', /^(friends|freq|prefs|blocks)\//], ['dm heads', /^dm\/[^/]+\/[^/]+\/h(\/|$)/], ['names', /^profiles\/[^/]+\/n$/],
+        ['lists', /^(friends|freq|prefs|blocks)\//], ['dm heads', /^dm\/[^/]+\/[^/]+\/h(\/|$)/], ['dm list', /^dml\//], ['names', /^profiles\/[^/]+\/n$/],
         ['presence rows', /^presence\/[^/]+(\/|$)/],
       ];
       const sum = (from: number) => {
@@ -235,6 +263,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`friends in the browser ($
       listen(ann.page);
       await ann.page.reload();
       await until('the lobby', () => text(ann.page, '#lobby-connection'), (now) => now === 'Connected', 30_000);
+      await openDock(ann.page);
       await until('20 friends online', () => rows(ann.page), (now) => now.length === 20 && now.every((row) => row.includes('Online')));
       await sleep(2_000);
       const entry = sum(0);
@@ -253,7 +282,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`friends in the browser ($
       const lobbyMessage = friendly(sum(mark));
 
       mark = frames.length;
-      await press(ann.page, '#btn-lobby-friends-all');
+      await press(ann.page, '#btn-chat-dock-all');
       await until('20 friends on #/friends', () => rows(ann.page, '#friends-list'), (now) => now.length === 20 && now.every((row) => row.length > 0));
       await sleep(2_000);
       const pageEntryKinds = sum(mark);

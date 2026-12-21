@@ -39,7 +39,7 @@ describe('what the limits allow', () => {
   it('reads both limits of every kind from /config, and closes the kind while one is missing', () => {
     const config = readConfig({ limits: CHAT_LIMITS });
     expect(Object.fromEntries(RATE_KINDS.map((kind) => [kind, rateLimitsOf(config, kind)]))).toEqual({
-      chat: { gap: 2_000, perDay: 5 }, mchat: { gap: 1_000, perDay: 5 }, dm: { gap: 1_000, perDay: 5 }, fr: { gap: 2_000, perDay: 3 },
+      chat: { gap: 2_000, perDay: 5 }, mchat: { gap: 1_000, perDay: 5 }, dm: { gap: 1_000, perDay: 5 }, dmn: { gap: 0, perDay: 3 }, fr: { gap: 2_000, perDay: 3 },
       rep: { gap: 5_000, perDay: 3 }, blk: { gap: 500, perDay: 5 }, disp: { gap: 1_000, perDay: 5 },
     });
     const { dmDay: _, ...rest } = CHAT_LIMITS;

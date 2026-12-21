@@ -32,7 +32,7 @@ describe('/config', () => {
         maxGap: 400, rankedPerDay: 20, pairPerDay: 3, pairingsPerDay: 6, maxOpenDisputes: 3,
         chatMs: 2000, chatDay: 200, chatMaxLen: 280, chatMinAgeMs: 0,
         lobbyGapMs: 250, lobbySoftDay: 1000, lobbySlowGapMs: 60000,
-        dmMs: 2000, dmDay: 300, dmMaxLen: 280,
+        dmMs: 2000, dmDay: 300, dmMaxLen: 280, dmnMs: 0, dmnDay: 20,
         mchatMs: 1000, mchatDay: 500, mchatMaxLen: 140, mchatOpenMs: 21600000,
         frMs: 10000, frDay: 20, repMs: 30000, repDay: 20, blkMs: 1000, blkDay: 30,
         dispMs: 600000, dispDay: 20,
@@ -58,7 +58,7 @@ describe('/config', () => {
       'limits/rankedPerDay': 4, 'limits/pairPerDay': 2, 'limits/pairingsPerDay': 3,
       'limits/chatMs': 300, 'limits/chatDay': 4,
       'limits/lobbyGapMs': 100, 'limits/lobbySoftDay': 6, 'limits/lobbySlowGapMs': 1000,
-      'limits/dmMs': 300, 'limits/dmDay': 4,
+      'limits/dmMs': 300, 'limits/dmDay': 4, 'limits/dmnMs': 300, 'limits/dmnDay': 3,
       'limits/mchatMs': 300, 'limits/mchatDay': 4, 'limits/mchatOpenMs': 5000,
       'limits/frMs': 300, 'limits/frDay': 3, 'limits/repMs': 300, 'limits/repDay': 3,
       'limits/blkMs': 300, 'limits/blkDay': 3, 'limits/dispMs': 300, 'limits/dispDay': 3,
@@ -70,7 +70,8 @@ describe('/config', () => {
       for (const [path, value] of Object.entries(leaves(config))) {
         if (typeof value === 'number') expect(Number.isSafeInteger(value), path).toBe(true);
       }
-      for (const [key, value] of Object.entries(config.limits)) expect(value, key).toBeGreaterThanOrEqual(key === 'chatMinAgeMs' ? 0 : 1);
+      // 0 switches a minimum age off, and new chats need no gap of their own: each is a DM, with the DMs' gap.
+      for (const [key, value] of Object.entries(config.limits)) expect(value, key).toBeGreaterThanOrEqual(key === 'chatMinAgeMs' || key === 'dmnMs' ? 0 : 1);
       expect(Object.keys(config.flags).sort()).toEqual([...CONFIG_FLAGS].sort());
       for (const flag of ['ranked', 'chat', 'dm'] as const) expect(typeof config.flags[flag], flag).toBe('boolean');
       expect(CHAT_READ_MODES).toContain(config.flags.chatRead);

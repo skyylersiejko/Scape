@@ -1,9 +1,11 @@
-// Start screen: logo, Start (a game against Willow) and Play Online, over the lobby's dusk landscape.
+// Start screen: logo, Start (a game against Willow) and Play Online, over the lobby's dusk landscape,
+// and under them the games against Willow that this browser has played (net/achievementRecord.ts).
 //
 // Before all of that, when there is one: the online match this browser has left and not seen the
 // result of (#match-waiting). The page and the desktop app open here after a restart, while that
 // match goes on.
 
+import { readRecord, willowLine } from '../net/achievementRecord';
 import { LIMITS, SECRET_STORAGE_PREFIX, isMatchId, type MatchId } from '../net/contract';
 import { onlineAvailable } from '../net/firebase';
 import { onlineLimits } from '../net/limits';
@@ -44,6 +46,11 @@ function buildWaitingNote(mid: MatchId): HTMLElement {
 
 // ── The screen ────────────────────────────────────────────────────────────────
 
+/** "Against Willow: 12 games, 5 wins"; null before the first one. */
+function willowNow(): string | null {
+  return willowLine(readRecord(browserStore()));
+}
+
 export interface StartScreenActions {
   /** Start was pressed: play a local game against Willow. */
   readonly onStart: () => void;
@@ -55,6 +62,8 @@ export class StartScreen {
   private root: HTMLElement;
   /** The match in #match-waiting. */
   private waiting: MatchId | null = null;
+  /** The line in #start-willow. */
+  private willow: string | null = null;
 
   constructor(private readonly actions: StartScreenActions) {
     this.root = this.build();
@@ -70,9 +79,9 @@ export class StartScreen {
     window.removeEventListener('storage', this.onStorage);
   }
 
-  /** Another tab has started that match, or seen its result. */
+  /** Another tab has started that match, or seen its result, or played Willow. */
   private readonly onStorage = (): void => {
-    if (this.waitingNow() !== this.waiting) this.refresh();
+    if (this.waitingNow() !== this.waiting || willowNow() !== this.willow) this.refresh();
   };
 
   private waitingNow(): MatchId | null {
@@ -85,6 +94,8 @@ export class StartScreen {
       el('img', { attrs: { src: LOGO_URL, alt: 'Scape' } }),
       el('button', { attrs: { id: 'btn-play' }, on: { click: () => this.actions.onStart() } }, 'Start'),
       el('button', { attrs: { id: 'btn-play-online' }, on: { click: () => this.actions.onPlayOnline() } }, 'Play Online'));
+    this.willow = willowNow();
+    if (this.willow !== null) root.append(el('p', { class: 'start-willow', attrs: { id: 'start-willow' } }, this.willow));
     this.waiting = this.waitingNow();
     // The note takes the top of the page, and the screen the rest of it.
     return this.waiting === null ? root : el('div', { class: 'match-waiting-page' }, buildWaitingNote(this.waiting), root);

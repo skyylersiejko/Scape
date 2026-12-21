@@ -2,7 +2,7 @@ import type { Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import type { MatchNode, RankedMeta, RatingRow } from '../../../src/net/contract.ts';
 import { modPath, mutePath } from '../../../src/net/social-contract.ts';
-import { openLobby, until, type Player } from '../mp/harness.ts';
+import { dockWindow, friendRows as rowsOf, openDock, openLobby, until, type Player } from '../mp/harness.ts';
 import {
   ENABLED, PHONE_SIDE, PROJECT, World, account, testConfig, blocksIn, inLobby, lieOn, lobbyNames, lobbyTab, misfits, note, pairRanked, person, pick,
   playBoth, pressAs, quiet, rankedButton, rankedCard, read, replayed, scene, shot, signIn, signOut, staffPanelShown, stakesChip, uidOf, visible,
@@ -98,26 +98,36 @@ describe.skipIf(!ENABLED)(`the long story (${PROJECT})`, () => {
       await says(ann.page, ['hello, anyone up for ranked? <b>not bold</b>', 'me! give me a minute']);
       shots.lobbyChat = await shot(ann.page, 'story-03-lobby-chat');
 
-      // ── Friends and a private message. ──
-      await ann.page.fill('#lobby-friends-add-input', 'bob');
-      await ann.page.press('#lobby-friends-add-input', 'Enter');
-      await until('the request', () => read(ann.page, '#lobby-friends-add-note'), (now) => now === 'Friend request sent to Bob');
-      await until("Bob's requests", () => read(bob.page, '#lobby-friends-requests .friends-name'), (now) => now === 'Ann');
-      await pressAs(bob, '#lobby-friends-requests [data-action="accept"]');
+      // ── Friends and a private message, in the chat dock. ──
+      // On a desktop a request by username goes from #/friends, which the dock's "All friends" opens.
+      const toBob = dockWindow(bob.uid);
+      const toAnn = dockWindow(ann.uid);
+      await openDock(ann.page, (selector) => pressAs(ann, selector));
+      await pressAs(ann, '#btn-chat-dock-all');
+      await ann.page.fill('#friends-add-input', 'bob');
+      await ann.page.press('#friends-add-input', 'Enter');
+      await until('the request', () => read(ann.page, '#friends-add-note'), (now) => now === 'Friend request sent to Bob');
+      await pressAs(ann, '#btn-friends-back');
+      await inLobby(ann.page, 'Ann');
+      await openDock(bob.page, (selector) => pressAs(bob, selector));
+      await until("Bob's requests", () => read(bob.page, '#chat-dock-requests .friends-name'), (now) => now === 'Ann');
+      await pressAs(bob, '#chat-dock-requests [data-action="accept"]');
       await until('friends', () => friendRows(ann.page), (rows) => JSON.stringify(rows) === '["Bob Online"]');
       await until('friends', () => friendRows(bob.page), (rows) => JSON.stringify(rows) === '["Ann Online"]');
-      await pressAs(ann, `#lobby-friends-list [data-uid="${bob.uid}"] .friends-open`);
-      await until('the thread', () => visible(ann.page, '#dm-input'), Boolean);
-      await ann.page.fill('#dm-input', 'good luck in ranked');
-      await ann.page.press('#dm-input', 'Enter');
+      await pressAs(ann, `#chat-dock-friends [data-uid="${bob.uid}"] .friends-open`);
+      await until('the window', () => visible(ann.page, toBob.input), Boolean);
+      await ann.page.fill(toBob.input, 'good luck in ranked');
+      await ann.page.press(toBob.input, 'Enter');
       await until('the unread mark', () => friendRows(bob.page), (rows) => JSON.stringify(rows) === '["Ann Online 1"]');
-      await pressAs(bob, `#lobby-friends-list [data-uid="${ann.uid}"] .friends-open`);
-      await dm(bob.page, ['good luck in ranked']);
-      await bob.page.fill('#dm-input', 'you too');
-      await bob.page.press('#dm-input', 'Enter');
-      await dm(ann.page, ['good luck in ranked', 'you too']);
+      await pressAs(bob, `#chat-dock-friends [data-uid="${ann.uid}"] .friends-open`);
+      await dm(bob.page, toAnn.lines, ['good luck in ranked']);
+      await bob.page.fill(toAnn.input, 'you too');
+      await bob.page.press(toAnn.input, 'Enter');
+      await dm(ann.page, toBob.lines, ['good luck in ranked', 'you too']);
       shots.dm = await shot(bob.page, 'story-04-friends-thread');
-      for (const p of [ann, bob]) await pressAs(p, '#btn-dm-back');
+      await pressAs(ann, toBob.close);
+      await pressAs(bob, toAnn.close);
+      for (const p of [ann, bob]) await pressAs(p, '#btn-chat-dock');
 
       // ── Ranked, on two desktops. ──
       // The first is both players' placement game: it moves no rating.
@@ -368,15 +378,17 @@ describe.skipIf(!ENABLED)(`the long story (${PROJECT})`, () => {
   const said = (page: Page) => page.$$eval('#lobby-chat-log .chatlog-text', (nodes) => nodes.map((n) => n.textContent ?? '')).catch(() => []);
   const says = (page: Page, lines: string[]) =>
     until(`the lobby chat: ${lines.join(' | ')}`, () => said(page), (now) => JSON.stringify(now) === JSON.stringify(lines), 15_000);
-  const dm = (page: Page, lines: string[]) => until(`the thread: ${lines.join(' | ')}`,
-    () => page.$$eval('#dm-log .chatlog-text', (nodes) => nodes.map((n) => n.textContent ?? '')).catch(() => []),
+  /** The lines of a dock window's thread (dockWindow(uid).lines). */
+  const dm = (page: Page, of: string, lines: string[]) => until(`the thread: ${lines.join(' | ')}`,
+    () => page.$$eval(of, (nodes) => nodes.map((n) => n.textContent ?? '')).catch(() => []),
     (now) => JSON.stringify(now) === JSON.stringify(lines), 15_000);
-  /** The lobby's friends: "name activity unread", as read. */
-  const friendRows = (page: Page) => page.$$eval('#lobby-friends-list .friends-row', (found) => found.map((row) =>
-    ['.friends-name', '.friends-activity', '.friends-unread']
-      .map((part) => row.querySelector<HTMLElement>(part))
-      .filter((node): node is HTMLElement => node !== null && !node.hidden)
-      .map((node) => node.textContent).join(' '))).catch(() => [] as string[]);
+  /** The friends in the chat dock's list, "name activity unread", as read; it opens the list where it is closed. */
+  const friendRows = async (page: Page) => {
+    if (await page.locator('#btn-chat-dock').isVisible() && !(await page.locator('#chat-dock-list').isVisible())) {
+      await page.click('#btn-chat-dock', { timeout: 2_000 }).catch(() => {});
+    }
+    return rowsOf(page, '#chat-dock-friends');
+  };
   /** The leaderboard's rows: place, name, rating. */
   const boardRows = (page: Page) => page.$$eval('#lb-rows tr', (rows) => rows.map((row) =>
     [row.querySelector('.lb-place')?.textContent ?? '', row.querySelector('.lb-name')?.textContent ?? '', row.querySelector('.lb-rating')?.textContent ?? ''])).catch(() => [] as string[][]);

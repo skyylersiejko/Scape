@@ -31,6 +31,7 @@ const RULED_WORDS = [
   ['MATCH_ACHIEVEMENTS', C.MATCH_ACHIEVEMENTS, ['first', 'giant', 'imagine', ...C.ANCIENT_IDS], 'lib/achievements.mjs'],
   ['REPORT_KINDS', S.REPORT_KINDS, ['lobby', 'dm', 'mchat', 'name', 'player'], 'lib/mod.mjs'],
   ['MOD_ACTS', S.MOD_ACTS, ['mute', 'unmute', 'del', 'ruling', 'review', 'dz', 'rban', 'flag', 'news'], 'lib/mod.mjs'],
+  ['PAST_RESULTS', C.PAST_RESULTS, ['won', 'lost', 'none'], 'lib/past.mjs'],
 ];
 
 /** A word the contract adds or drops needs its rule first, so the build fails instead of guessing. */
@@ -122,6 +123,7 @@ export function rulesParams(limits = C.LIMITS, rings = S.RINGS) {
       reportWhys: [...S.REPORT_WHYS],
       reportResults: [...S.REPORT_RESULTS],
       modActs: [...S.MOD_ACTS],
+      pastResults: [...C.PAST_RESULTS],
     }),
     /** What proves which achievement (achievements.mjs). */
     achievements: Object.freeze({
@@ -142,6 +144,8 @@ export function rulesParams(limits = C.LIMITS, rings = S.RINGS) {
     }),
     /** The Saturday Cup: from which win in a row on a win brings more (cup.mjs). */
     cup: Object.freeze({ run: C.CUP_RUN }),
+    /** Slots of each player's last games (past.mjs). */
+    past: Object.freeze({ ring: C.PAST_RING }),
     /** No username key begins with this: it would look like a guest's name. */
     guestPrefix: C.USERNAME_GUEST_PREFIX,
     /** The fields a report of each kind, and a log entry of each act, carries beside the common ones. */
@@ -158,6 +162,7 @@ export function rulesParams(limits = C.LIMITS, rings = S.RINGS) {
       cup: C.CUP_QUERY_MAX,
       lobbyWindow: S.LOBBY_WINDOW_MAX,
       dmWindow: S.DM_WINDOW_MAX,
+      dmList: S.DM_LIST_QUERY_MAX,
       freq: S.FREQ_QUERY_MAX,
       reports: S.REPORTS_QUERY_MAX,
       modlog: S.MODLOG_QUERY_MAX,

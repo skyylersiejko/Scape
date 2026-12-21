@@ -149,3 +149,19 @@ it('a picture chosen there is in the bar at once', async () => {
   const code = $('.pf-face .picture')!.dataset.picture!;
   expect([code[0], $('#btn-lobby-me .picture')!.dataset.picture]).toEqual(['e', code]);
 });
+
+it('the own card of an account has "Only friends can write to me"; a guest\'s has none', async () => {
+  await lobby();
+  $('#lobby-tab-profile')!.click();
+  await settle(1_000);
+  const box = $('#pf-only-friends') as HTMLInputElement;
+  expect([$('#pf-only-friends-line')!.hidden, $('#pf-only-friends-line')!.textContent, box.checked]).toEqual([false, ' Only friends can write to me', false]);
+  box.click();
+  await settle(1_000);
+  expect([server.value('prefs/me1'), box.checked, $('#friends-notice')?.textContent]).toEqual([{ frOff: false, onlyFriends: true }, true, 'Only your friends can write to you now']);
+  close();
+  await lobbyOf(guest(server, 'g1'));
+  $('#lobby-tab-profile')!.click();
+  await settle(1_000);
+  expect($('#pf-only-friends-line')?.hidden ?? true).toBe(true);
+});

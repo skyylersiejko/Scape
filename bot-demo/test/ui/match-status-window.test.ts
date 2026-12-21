@@ -54,7 +54,7 @@ describe("the turn window's notice", () => {
   it('is one of the match screen\'s items, under the opponent\'s status at the top, and presses nothing', () => {
     expect(Object.values(chromeItems)).toContain(turnWindowItem);
     expect([turnWindowItem.slot, turnWindowItem.order]).toEqual(['top', 20]);
-    expect(Object.values(chromeItems).filter((item) => item.slot === 'top').map((item) => item.order).sort((a, b) => a - b)).toEqual([10, 20, 90, 91]);
+    expect(Object.values(chromeItems).filter((item) => item.slot === 'top').map((item) => item.order).sort((a, b) => a - b)).toEqual([10, 20, 90, 91, 92]);
     const notice = mounted();
     expect(notice.item.el!.className).toBe('match-window-notice');
     expect(notice.item.el!.getAttribute('role')).toBe('status');

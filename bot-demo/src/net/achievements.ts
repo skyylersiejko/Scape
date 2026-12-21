@@ -1,40 +1,30 @@
-// What the player of this browser has unlocked (docs/multiplayer/CONTRACT.md §4.15). Whoever shows
-// achievements reads them here: on the start screen, against Willow and online alike. It needs no
-// connection and loads nothing.
+// What the player of this browser has unlocked (docs/multiplayer/CONTRACT.md §4.15), and its games
+// against Willow. Whoever shows achievements reads them here: on the start screen, against Willow and
+// online alike. It needs no connection and loads nothing. The record as stored is achievementRecord.ts.
 //
 // For a guest this record is all there is. An account has its rows in the database; achievementRows.ts
 // copies them in here, and hands in what the record has and the database lacks.
 
-import type { Uid } from '../game/actions/types';
+import type { AncientId, Uid } from '../game/actions/types';
 import type { MatchController } from '../match/MatchController';
 import { watchGame } from '../match/observe';
-import { ACHIEVEMENT_IDS, isCupKey, isMatchId, type AchievementId } from './contract';
+import type { GameState } from '../types';
+import {
+  DEVICE_ACHIEVEMENTS_KEY,
+  EMPTY_RECORD as EMPTY,
+  readRecord,
+  type AchievementRecord,
+  type Proof,
+  type WillowGame,
+} from './achievementRecord';
+import { ANCIENT_IDS, PAST_RING, type AchievementId } from './contract';
 import { Listeners } from './listeners';
-import { field, isCount, textAt } from './rows';
 import { browserStore, memoryStore, type KeyValueStore } from './store';
+
+export { DEVICE_ACHIEVEMENTS_KEY, isProof, type AchievementRecord, type Proof, type WillowGame } from './achievementRecord';
 
 /** Beating Willow this often is `teacher`. */
 export const WILLOW_LESSONS = 25;
-
-/** What proves an achievement: the time it was unlocked, or the match or the cup that shows it, by its key. */
-export type Proof = number | string;
-export function isProof(v: unknown): v is Proof {
-  return isCount(v) || isMatchId(v) || isCupKey(v);
-}
-
-/** In localStorage, as JSON. */
-export const DEVICE_ACHIEVEMENTS_KEY = 'scape_achievements_v1';
-export interface AchievementRecord {
-  /** The account it belongs to; null while only guests have played here. */
-  readonly of: Uid | null;
-  readonly got: Readonly<Partial<Record<AchievementId, Proof>>>;
-  /** Games won against Willow. */
-  readonly willow: number;
-  /** The most damage in one combat. */
-  readonly combat: number;
-}
-
-const EMPTY: AchievementRecord = { of: null, got: {}, willow: 0, combat: 0 };
 
 /** Hears of every change, with what was unlocked by it: nothing when the record was only put right. */
 export type AchievementsListener = (fresh: readonly AchievementId[]) => void;
@@ -60,6 +50,13 @@ export class Achievements {
     this.write({ ...this.record, willow }, []);
     this.unlock('willow');
     if (willow >= WILLOW_LESSONS) this.unlock('teacher');
+  }
+
+  /** A game against Willow has ended: one more game, kept with the last ones, and a win counted as one. */
+  playedWillow(game: WillowGame): void {
+    const { record } = this;
+    this.write({ ...record, willowGames: record.willowGames + 1, willowPast: [...record.willowPast, game].slice(-PAST_RING) }, []);
+    if (game.r === 'won') this.beatWillow();
   }
 
   /** The damage of one combat. */
@@ -105,27 +102,6 @@ export class Achievements {
   }
 }
 
-/** The record as it is stored; whatever is not one counts as nothing. */
-function readRecord(store: KeyValueStore): AchievementRecord {
-  let saved: unknown;
-  try {
-    saved = JSON.parse(store.getItem(DEVICE_ACHIEVEMENTS_KEY) ?? 'null');
-  } catch {
-    return EMPTY;
-  }
-  const proofs = ACHIEVEMENT_IDS.flatMap((id) => {
-    const proof = field(field(saved, 'got'), id);
-    return isProof(proof) ? [[id, proof] as const] : [];
-  });
-  const [willow, combat] = [field(saved, 'willow'), field(saved, 'combat')];
-  return {
-    of: textAt(saved, 'of'),
-    got: Object.fromEntries(proofs),
-    willow: isCount(willow) ? willow : 0,
-    combat: isCount(combat) ? combat : 0,
-  };
-}
-
 let ofPage: Achievements | null = null;
 
 /** The page's one record, shared by everything on it. */
@@ -147,15 +123,39 @@ export function achievementsOfPage(): Achievements {
 export function recordFeats(controller: MatchController, achievements: Achievements = achievementsOfPage()): () => void {
   const me = controller.viewerUid;
   const watch = watchGame(me, controller.state);
+  let began = ancientsOf(controller.state, me);
   const stop = controller.subscribe((update) => {
     try {
       for (const feat of watch.hear(update)) achievements.unlock(feat);
       achievements.dealt(watch.combat);
-      if (controller.kind === 'local' && update.events.some((e) => e.k === 'gameOver' && e.winner === me)) achievements.beatWillow();
+      if (controller.kind !== 'local') return;
+      if (!began.a || !began.b) began = ancientsOf(update.state, me);
+      const over = update.events.find((e) => e.k === 'gameOver');
+      if (over?.k === 'gameOver') achievements.playedWillow(willowGame(update.state, me, over.winner, began));
     } catch (error) {
       console.error('[scape] achievements: this match is not followed any further:', error);
       stop();
     }
   });
   return stop;
+}
+
+/** The Ancients the player (a) and Willow (b) have now, when they have one. */
+function ancientsOf(state: GameState, me: Uid): { readonly a?: AncientId; readonly b?: AncientId } {
+  const [mine, theirs] = state.player1 === me ? [state.p1State, state.p2State] : [state.p2State, state.p1State];
+  const ancient = (defId: string | undefined) => (ANCIENT_IDS as readonly (string | undefined)[]).includes(defId) ? defId as AncientId : undefined;
+  const [a, b] = [ancient(mine.ancient?.defId), ancient(theirs.ancient?.defId)];
+  return { ...(a && { a }), ...(b && { b }) };
+}
+
+/** The row of a game against Willow that has just ended. */
+function willowGame(state: GameState, me: Uid, winner: string | null, began: { readonly a?: AncientId; readonly b?: AncientId }): WillowGame {
+  const at = Date.now();
+  return {
+    r: winner === me ? 'won' : winner === null ? 'none' : 'lost',
+    ...began,
+    t: state.turnNumber,
+    l: Math.max(0, Math.round((at - state.startedAt) / 1000)),
+    at,
+  };
 }

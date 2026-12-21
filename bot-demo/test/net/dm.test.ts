@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { accountOf } from '../../src/net/account';
 import { utcDay } from '../../src/net/contract';
-import { DM_WINDOW, DmHeads, DmThread, READ_STORE_PREFIX } from '../../src/net/dm';
+import { DM_LIST_WINDOW, DM_WINDOW, DmHeads, DmThread, READ_STORE_PREFIX } from '../../src/net/dm';
 import { createFriends, type PageFriends } from '../../src/net/friends';
 import { timeText, type ActResult } from '../../src/net/rate';
 import { RINGS, SANCTION_FOREVER, TEST_RINGS, type Rings } from '../../src/net/social-contract';
@@ -262,12 +262,12 @@ describe('sending', () => {
   });
 
   it.each<[string, () => FakePage, string, string]>([
-    ['a guest', () => guest(server, 'ann'), 'account', 'Create an account to message friends'],
+    ['a guest', () => guest(server, 'ann'), 'account', 'Create an account to write messages'],
     ['an account that hasn\'t verified its email', () => {
       const page = friendsPair();
       page.world.user!.token.verified = page.world.user!.emailVerified = false;
       return page;
-    }, 'verify', 'Verify your email to message friends'],
+    }, 'verify', 'Verify your email to write messages'],
     ['a muted player', () => {
       server.put({ 'mod/s/ann': { mu: SANCTION_FOREVER, why: 'spam', at: 1, log: 'x' } });
       return friendsPair();
@@ -275,11 +275,21 @@ describe('sending', () => {
     ['anybody while messages are switched off', () => {
       server.put({ 'config/flags/dm': false });
       return friendsPair();
-    }, 'closed', 'Messages between friends are closed right now'],
-    ['a player who is not a friend', () => {
+    }, 'closed', 'Private messages are closed right now'],
+    ['a player who writes only to friends, to one who is none', () => {
       poster(server, 'bob', 'Bob');
+      server.put({ 'prefs/ann': { frOff: false, onlyFriends: true } });
       return poster(server, 'ann', 'Ann');
-    }, 'closed', 'You can only message friends'],
+    }, 'closed', 'You write only to friends now. Change it in your profile'],
+    ['a player who has blocked the other one', () => {
+      poster(server, 'bob', 'Bob');
+      server.put({ 'blocks/ann/bob': { at: 1 } });
+      return poster(server, 'ann', 'Ann');
+    }, 'closed', 'Unblock this player to write to them'],
+    ['a player who writes to somebody without an account', () => {
+      guest(server, 'bob');
+      return poster(server, 'ann', 'Ann');
+    }, 'closed', "This player can't get messages"],
   ])('%s hears why it can\'t', async (_who, makePage, what, text) => {
     const thread = await looking(makePage());
     expect(thread.view.missing).toMatchObject({ what, text });
@@ -287,7 +297,7 @@ describe('sending', () => {
     expect(server.asked.filter(isDm)).toEqual([]);
   });
 
-  it('a block in the middle: what was on its way says "Couldn\'t send", and then only that messages are for friends', async () => {
+  it('a block in the middle: what was on its way says "Couldn\'t send", and nothing says who blocked whom', async () => {
     const rules = server.rule;
     server.rule = (asked) => {
       if (asked.uid === 'ann' && isDm(asked) && server.value('blocks/bob/ann') === null) {
@@ -300,18 +310,56 @@ describe('sending', () => {
     const thread = await looking(friendsPair());
     expect(await done(thread.send('still there?'))).toEqual({ ok: false, why: 'refused', text: "Couldn't send" });
     await settle();
-    expect(thread.view.missing).toEqual({ what: 'closed', text: 'You can only message friends', route: null });
+    // No longer friends, she may try as with anybody, and hears the same.
+    expect(thread.view.missing).toBeNull();
+    expect(await done(thread.send('hello?'))).toEqual({ ok: false, why: 'refused', text: "Couldn't send" });
     expect(numbers(thread)).toEqual([1, 2]); // still readable
     expect(JSON.stringify(thread.view)).not.toMatch(/block/i);
   });
 
-  it('a friendship that ends: the thread stays and says so', async () => {
+  it('a friendship that ends: the thread goes on as a chat of the two lists', async () => {
     server.put(filled(1, 2));
     const thread = await looking(friendsPair());
     server.put({ 'friends/ann/bob': null, 'friends/bob/ann': null });
     await settle();
-    expect(thread.view).toMatchObject({ reading: 'open', missing: { text: 'You can only message friends' } });
-    expect(numbers(thread)).toEqual([1, 2]);
+    expect(thread.view).toMatchObject({ reading: 'open', missing: null });
+    expect(await done(thread.send('still friends?'))).toEqual({ ok: true });
+    expect(numbers(thread)).toEqual([1, 2, 3]);
+    expect([server.value('dml/ann/bob'), server.value('dml/bob/ann')]).toMatchObject([{ s: 3, by: 'ann', n: 'Bob' }, { s: 3, by: 'ann', n: 'Ann' }]);
+    expect(server.value('rate/ann/dmn')).toMatchObject({ n: 1, x: 'bob' });
+  });
+
+  it('a player who is no friend: the first message is a new chat, the answer is none', async () => {
+    const ann = poster(server, 'ann', 'Ann');
+    const bob = poster(server, 'bob', 'Bob');
+    const mine = await looking(ann);
+    expect(mine.view.missing).toBeNull();
+    expect(await done(mine.send('good game!'))).toEqual({ ok: true });
+    expect(server.value('rate/ann/dmn')).toMatchObject({ n: 1, x: 'bob' });
+    const theirs = await looking(bob, 'ann');
+    expect(theirs.view.messages.map(({ t }) => t)).toEqual(['good game!']);
+    expect(await done(theirs.send('thanks'))).toEqual({ ok: true });
+    expect(server.value('rate/bob/dmn')).toBeNull();
+    expect(server.value('dml/ann/bob')).toMatchObject({ s: 2, by: 'bob', n: 'Bob' });
+    await settle();
+    expect(mine.view.messages.map(({ t }) => t)).toEqual(['good game!', 'thanks']);
+  });
+
+  it('today\'s new chats used up: says so before a new one, while the chats of the list go on', async () => {
+    const ann = poster(server, 'ann', 'Ann');
+    poster(server, 'bob', 'Bob');
+    const catPage = poster(server, 'cat', 'Cat');
+    server.put({ 'rate/ann/dmn': { at: server.now() - 60_000, d: utcDay(NOON), n: 3, x: 'dan' } });
+    const fresh = await looking(ann);
+    const text = `You've used up today's new chats (3). More from ${timeText(Date.UTC(2026, 11, 18), server.now())}`;
+    expect(fresh.view.missing).toEqual({ what: 'limit', text, route: null });
+    expect(await done(fresh.send('hi'))).toEqual({ ok: false, why: 'gate', text });
+    // Cat wrote first: her chat is in Ann's list, and Ann answers.
+    const cat = await looking(catPage, 'ann');
+    expect(await done(cat.send('hello Ann'))).toEqual({ ok: true });
+    const listed = await looking(ann, 'cat');
+    expect(listed.view.missing).toBeNull();
+    expect(await done(listed.send('hello Cat'))).toEqual({ ok: true });
   });
 
   it('says when today\'s are used up, and takes it back when the day is over', async () => {
@@ -410,6 +458,39 @@ describe('unread', () => {
     const broken = heads(ann, memoryStore({ [`${READ_STORE_PREFIX}ann`]: '{' }));
     await settle();
     expect(broken.unread('bob')).toBe(9);
+  });
+
+  it('counts the chats with players who are no friends from the list, without friends and blocked players', async () => {
+    const ann = poster(server, 'ann', 'Ann');
+    poster(server, 'bob', 'Bob');
+    server.put({
+      'dml/ann/bob': { s: 3, by: 'bob', n: 'Bob', at: NOON - 1_000 },
+      'dml/ann/cat': { s: 2, by: 'ann', n: 'Cat', at: NOON - 2_000 },
+      'dml/ann/dan': { s: 5, by: 'dan', n: 'Dan', at: NOON - 500 },
+      'blocks/ann/dan': { at: 1 },
+    });
+    const unread = heads(ann);
+    await settle(1_000);
+    expect(ann.listening('dml/ann')).toBe(1);
+    expect(ann.log).toContain(`listen dml/ann?orderByChild=at&limitToLast=${DM_LIST_WINDOW}`);
+    expect(unread.chats().map(({ uid, n }) => [uid, n])).toEqual([['bob', 'Bob'], ['cat', 'Cat']]);
+    expect([unread.unread('bob'), unread.unread('cat'), unread.unread('dan'), unread.total()]).toEqual([3, 0, 0, 3]);
+    unread.markRead('bob', 3);
+    expect(unread.total()).toBe(0);
+    // Bob writes again; then the two become friends, and his thread counts by its head, once.
+    server.put({ 'dml/ann/bob': { s: 4, by: 'bob', n: 'Bob', at: NOON }, 'dm/ann/bob/h': { s: 4, by: 'bob', at: NOON } });
+    await settle();
+    expect(unread.total()).toBe(1);
+    befriend(server, 'ann', 'bob');
+    await settle();
+    expect([unread.chats().map(({ uid }) => uid), unread.unread('bob'), unread.total()]).toEqual([['cat'], 1, 1]);
+  });
+
+  it('a guest has no list to follow', async () => {
+    const page = guest(server, 'gus');
+    heads(page);
+    await settle(1_000);
+    expect(page.listening('dml/gus')).toBe(0);
   });
 
   it('follows one head per friend, only while they are friends', async () => {
