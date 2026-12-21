@@ -9,7 +9,7 @@ import { canAttack, canBlock, isBeing, isLandscape, landscapesOf, priceOf } from
 import { esc } from '../../ui/escape';
 import { icon } from '../../ui/icons';
 import type { CardInstance, GamePhase, GameState, PendingKind, PlayerGameState } from '../../types';
-import { cardHtml, mouseHint, type CardLook } from './cards';
+import { cardHtml, kindIcon, mouseHint, type CardLook } from './cards';
 import { phaseOf, type Seat } from './words';
 
 /** What the screen knows besides the game. */
@@ -29,6 +29,8 @@ export interface Table {
   readonly stop: GamePhase | null;
   /** The wide board's log shows all of its lines, not only the last. */
   readonly logOpen: boolean;
+  /** The pile whose tip a tap shows for a moment, by its id; null: none. */
+  readonly told: string | null;
   /** Whether the rules let the player make a move of this kind now. */
   can(t: ActionType): boolean;
   /** The ids of the cards in the player's hand that the rules let them play now. */
@@ -141,6 +143,48 @@ export function boardView(gs: GameState, table: Table) {
 }
 
 const NO_ANCIENT = '<div class="no-ancient">NO<br>ANCIENT</div>';
+
+const cardCount = (n: number): string => `${n} ${n === 1 ? 'card' : 'cards'}`;
+
+/** How thick a deck is drawn: a layer for every 15 cards, three at most. */
+const thickness = (cards: number): number => Math.min(3, Math.ceil(cards / 15));
+
+/**
+ * A side's two piles, which stand at the left edge of its play area: the deck face down, as thick as it is full,
+ * and the yard with its top card face up, each a dashed place when it is empty. A pile's tip says what it holds:
+ * the styles show it at once under the pointer and the keyboard, and a tap shows it for two seconds (`told`). The
+ * pile's number comes first in its text, where what reads the board takes it from.
+ */
+export function piles({ ps, opp, them, table }: View, whose: 'mine' | 'theirs'): { deck: string; yard: string } {
+  const mine = whose === 'mine';
+  const side = mine ? ps : opp;
+  const owner = mine ? 'Your' : `${them}'s`;
+  // Its parts apart in its text, so that one number doesn't run into the next.
+  const pile = (id: string, look: string, label: string, inside: readonly string[], tip: string, more = ''): string =>
+    `<button type="button" id="${id}" class="pile ${look}${table.told === id ? ' is-told' : ''}" aria-label="${label}"${more}>${
+      [...inside, `<span class="pile-tip" aria-hidden="true">${tip}</span>`].join(' ')}</button>`;
+  const empty = (name: 'deck' | 'yard'): string => `<span class="pile-empty">${icon(name, { size: 32 })}</span>`;
+
+  const deckId = mine ? 'my-deck' : 'opp-deck';
+  const deckWords = `${owner} deck: ${cardCount(side.deck.length)} left`;
+  const back = side.deck.length > 0
+    ? `<img class="pile-back" src="${mine ? table.cardBacks.mine : table.cardBacks.theirs}" alt="" draggable="false" />` : empty('deck');
+  const deck = pile(deckId, 'deck-pile', deckWords,
+    [`<span class="pile-count">${icon('deck')}${side.deck.length}</span>`, back], deckWords, ` data-thick="${thickness(side.deck.length)}"`);
+
+  const top = side.yard.at(-1);
+  const art = top && CARD_DEFS[top.defId]?.imageUrl;
+  const face = !top ? empty('yard')
+    : art ? `<img class="pile-face" src="${art}" alt="" draggable="false" />`
+    : `<span class="pile-face">${kindIcon(top.defId, 32)}</span>`;
+  // The badge counts the player's own exiled cards only.
+  const exiled = mine ? ps.exile.length : 0;
+  const yardWords = `${owner} yard: ${cardCount(side.yard.length)}${exiled > 0 ? `, ${exiled} exiled` : ''}`;
+  const yard = pile(mine ? 'btn-my-yard' : 'btn-opp-yard', 'yard-pile', `${yardWords}. Open it`,
+    [`<span class="pile-count">${icon('yard')}${side.yard.length}</span>`, face, exiled > 0 ? `<span class="pile-exile">${icon('exile')}${exiled}</span>` : ''],
+    `${yardWords} · click to open`);
+  return { deck, yard };
+}
 
 /** The color of a player's Will-Power: the less, the redder. */
 export const wpLook = (willPower: number): string => (willPower <= 5 ? 'is-low' : willPower <= 10 ? 'is-mid' : '');

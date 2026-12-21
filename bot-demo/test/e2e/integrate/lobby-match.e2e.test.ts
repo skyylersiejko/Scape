@@ -196,7 +196,7 @@ async function turnLabel(page: Page): Promise<'yours' | 'theirs' | null> {
 const cardBacks = (page: Page, base: string, skins: ReadonlyArray<string | null>) =>
   page.evaluate(`import(${JSON.stringify(`${base}src/ui/skin.ts`)}).then(({ skinUrl }) => {
     const skinOf = (img) => [...${JSON.stringify(skins)}, 'another one'].find((skin) => skin === 'another one' || skinUrl(skin) === img.getAttribute('src'));
-    return ['.deck-widget-img', '.opp-hand-cards .card-back img'].map((place) => [...new Set([...document.querySelectorAll(place)].map(skinOf))]);
+    return ['#my-deck .pile-back', '.opp-hand-cards .card-back img'].map((place) => [...new Set([...document.querySelectorAll(place)].map(skinOf))]);
   })`);
 
 /** The log's lines as the game wrote them, the same for both players (each reads them in words of their own). */

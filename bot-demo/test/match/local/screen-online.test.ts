@@ -121,7 +121,7 @@ describe('online mode', () => {
       screen = new GameScreen(() => {}, { controller: new FakeOnlineController(startedOnline(), A), cardBacks });
       const el = mount(screen.getElement());
       const hand = [...el.querySelectorAll('.opp-hand-cards .card-back img')].map((img) => img.getAttribute('src'));
-      const deck = q(el, '.deck-widget-img')!.getAttribute('src');
+      const deck = q(el, '#my-deck .pile-back')!.getAttribute('src');
       screen.destroy();
       return [deck, hand.length, ...new Set(hand)];
     };

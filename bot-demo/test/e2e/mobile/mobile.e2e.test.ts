@@ -118,6 +118,19 @@ describe('mobile (E12): the screens without a server', () => {
         await harness(d, 'board');
         await playAnyway(device, page);
         await look(page, 'board', device);
+        // The piles: a tap on the deck says what it holds, for two seconds. The field at its foot, where the
+        // action bar lies on none of it.
+        await page.evaluate(() => {
+          const field = document.querySelector('.game-area')!;
+          field.scrollTop = field.scrollHeight;
+        });
+        await tap(page, '#my-deck');
+        const told = page.locator('#my-deck > .pile-tip');
+        expect(await told.isVisible(), "the deck's tip").toBe(true);
+        expect(await told.innerText()).toMatch(/^Your deck: \d+ cards? left$/);
+        await look(page, 'board-deck-told', device);
+        await advance(context, 2100);
+        expect(await told.isVisible(), "the deck's tip, two seconds on").toBe(false);
         await hold(context, page, '.player-area .ancient-col .card');
         await page.waitForSelector('#card-sheet');
         await look(page, 'board-sheet-ancient', device);
@@ -280,7 +293,7 @@ describe('mobile (E12): the screens without a server', () => {
     writeFileSync(join(SHOTS_DIR, 'end-turn-places.json'), `${JSON.stringify(places, null, 2)}\n`);
   });
 
-  it('the action bar lies on none of the player\'s cards, nor on the yard, once the field is at its foot: with a finger, and in small windows with a mouse', async () => {
+  it('the action bar lies on none of the player\'s cards, nor on their piles, once the field is at its foot: with a finger, and in small windows with a mouse', async () => {
     const WINDOWS: readonly Device[] = [
       { name: 'window-390x844', width: 390, height: 844, dpr: 1 },
       { name: 'window-600x700', width: 600, height: 700, dpr: 1 },
@@ -298,7 +311,7 @@ describe('mobile (E12): the screens without a server', () => {
             const field = document.querySelector('.game-area')!;
             field.scrollTop = field.scrollHeight;
             const found: string[] = [];
-            const targets = [...document.querySelectorAll<HTMLElement>('#btn-my-yard, #ritual-zone, .player-area .card[data-id]')];
+            const targets = [...document.querySelectorAll<HTMLElement>('#btn-my-yard, #my-deck, #ritual-zone, .player-area .card[data-id]')];
             for (const button of document.querySelectorAll('.action-bar button')) {
               const b = button.getBoundingClientRect();
               for (const target of targets) {

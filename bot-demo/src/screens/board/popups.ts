@@ -142,12 +142,13 @@ export function ritualPopup(gs: GameState, seat: Seat): string {
       </div>`;
 }
 
+/** A yard's cards, the top of the pile first: the one that lies face up on the board. */
 export function yardPopup(gs: GameState, seat: Seat, whose: 'mine' | 'opp'): string {
   const { yard } = whose === 'opp' ? getOpponentState(gs, seat.uid) : getPlayerState(gs, seat.uid);
   return popup({
     id: 'graveyard-overlay', look: 'dialog-yard', tone: 'green',
     title: `${icon('yard')} ${whose === 'opp' ? `${esc(seat.opponent)}'s graveyard` : 'Your graveyard'} (${yard.length} cards)`,
-    body: yard.length > 0 ? `<div class="graveyard-grid">${yard.map(c => cardHtml(c)).join('')}</div>` : text('Empty graveyard'),
+    body: yard.length > 0 ? `<div class="graveyard-grid">${[...yard].reverse().map(c => cardHtml(c)).join('')}</div>` : text('Empty graveyard'),
     foot: button('btn-close-yard', 'btn-green', 'Close'),
   });
 }

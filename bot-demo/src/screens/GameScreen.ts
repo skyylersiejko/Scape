@@ -169,6 +169,9 @@ export class GameScreen {
   // Turn popup state
   private turnPopupVisible = false;
   private turnPopupTimerId: ReturnType<typeof setTimeout> | null = null;
+  /** The deck whose tip a tap shows (its id), and the timer that puts the tip away again. */
+  private told: string | null = null;
+  private toldTimerId: ReturnType<typeof setTimeout> | null = null;
 
   // Spacebar listener
   private spacebarHandler: ((e: KeyboardEvent) => void) | null = null;
@@ -360,6 +363,18 @@ export class GameScreen {
     if (this.turnPopupTimerId !== null) clearTimeout(this.turnPopupTimerId);
     this.turnPopupVisible = true;
     this.turnPopupTimerId = this.clock.later(() => this.dismissTurnPopup(), 3000);
+  }
+
+  /** A tap on a deck says what it holds for two seconds, as the pointer over it does. */
+  private tell(pile: string): void {
+    if (this.toldTimerId !== null) clearTimeout(this.toldTimerId);
+    this.told = pile;
+    this.render();
+    this.toldTimerId = this.clock.later(() => {
+      this.toldTimerId = null;
+      this.told = null;
+      this.render();
+    }, 2000);
   }
 
   private dismissTurnPopup(): void {
@@ -886,7 +901,7 @@ export class GameScreen {
     Object.assign(this.container.dataset, boardData(gs, this.seat.uid));
     const view = boardView(gs, {
       seat: this.seat, wide, over, handOrder: this.handOrder, selected: this.selectedCard, cardBacks: this.cardBacks,
-      stop: this.phaseBreakpoint, logOpen: this.logOpen, can: t => this.can(t), needsLandscape: () => this.needsLandscape(),
+      stop: this.phaseBreakpoint, logOpen: this.logOpen, told: this.told, can: t => this.can(t), needsLandscape: () => this.needsLandscape(),
       plays: () => legalOf(gs, this.seat.uid, 'playCard', this.rules()).map(a => a.cardId),
     });
     const html = `
@@ -979,6 +994,8 @@ export class GameScreen {
     // Windows
     'btn-my-yard': () => this.open('yard'),
     'btn-opp-yard': () => this.open('their-yard'),
+    'my-deck': () => this.tell('my-deck'),
+    'opp-deck': () => this.tell('opp-deck'),
     'btn-rituals': () => this.open('rituals'),
     'btn-settings': () => this.open('settings'),
     'btn-pause-settings': () => this.open('settings'),

@@ -1,10 +1,10 @@
-// The board of a phone or a small window (style.css): each side's zones one under the other, the hand at
-// the foot. What a side has no room for on a low screen scrolls.
+// The board of a phone or a small window (style.css): each side's zones one under the other, its piles (the
+// deck and the yard) at the end, the hand at the foot. What a side has no room for on a low screen scrolls.
 import type { GamePhase } from '../../types';
 import { finalBlowStriker } from '../../game/pending';
 import { standingLandscapes } from '../../game/rules';
 import { icon } from '../../ui/icons';
-import { discardThreeButton, ground, stopButton, willowThinks, wpLook, type View } from './view';
+import { discardThreeButton, ground, piles, stopButton, willowThinks, wpLook, type View } from './view';
 import { PHASES, logHtml, phaseOf } from './words';
 
 /** How much of the log's end its bar holds. */
@@ -21,6 +21,8 @@ export function phoneBoard(v: View): string {
   const combat = gs.phase === 'combat';
   /** What the mouse can do here, in the player's own play phases. (A finger has the card's sheet.) */
   const tip = (text: string): string => (myTurn && (gs.phase === 'play1' || gs.phase === 'play2') ? `<span class="mouse-tip">(${text})</span>` : '');
+  const theirPiles = piles(v, 'theirs');
+  const myPiles = piles(v, 'mine');
   return `
       ${infoBar(v)}
       <div class="game-area">
@@ -47,10 +49,7 @@ export function phoneBoard(v: View): string {
                 <div class="battlefield-zone opp-being-zone ${v.picksAttacker ? 'block-targets-active' : ''}" id="opp-being-zone">${cards.oppBeings}</div>
               </div>
             </div>
-            <div class="yard-col">
-              <button class="yard-btn" id="btn-opp-yard">${icon('yard', { label: 'Yard' })} ${opp.yard.length}</button>
-              <div class="small-print">YARD</div>
-            </div>
+            <div class="piles">${theirPiles.deck}${theirPiles.yard}</div>
           </div>
         </div>
 
@@ -88,11 +87,7 @@ export function phoneBoard(v: View): string {
                   cards.ritual || `<div class="ritual-hint">Drag ${icon('landscape', { label: 'landscapes' })}/${icon('being', { label: 'beings' })}/${icon('spell', { label: 'spells' })}<br>to form rituals</div>`}</div>
                 <div class="small-print ritual-count">${ps.ritualZone.length}/${forming.length > 0 ? '?' : '2'}</div>
               </div>
-              <div class="yard-col">
-                <button class="yard-btn" id="btn-my-yard">${icon('yard', { label: 'Yard' })} ${ps.yard.length}</button>
-                <div class="small-print">YARD</div>
-                <div class="small-print">EXL: ${ps.exile.length}</div>
-              </div>
+              <div class="piles">${myPiles.yard}${myPiles.deck}</div>
             </div>
           </div>
           ${v.actionBar}
@@ -100,10 +95,6 @@ export function phoneBoard(v: View): string {
       </div>
 
       <div class="hand-area" id="hand-area">
-        <div class="deck-widget">
-          <img class="deck-widget-img" src="${table.cardBacks.mine}" alt="Deck" />
-          <span class="deck-widget-count">${ps.deck.length}</span>
-        </div>
         <div class="hand-label">HAND (${v.hand.length}) — drag to reorder · drag to zone to play · SPACE = pass priority</div>
         ${discardThreeButton(table)}
         <div class="hand-cards" id="hand-cards">${cards.hand}</div>
