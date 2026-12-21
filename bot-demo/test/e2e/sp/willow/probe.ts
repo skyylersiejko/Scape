@@ -190,8 +190,7 @@ export function probePage(): Snapshot {
     const buttons: Record<string, ButtonView> = {};
     for (const b of qa('button[id]', gameRoot)) {
       if (!visible(b)) continue;
-      // aria-disabled: a button that takes no press for a moment yet, as where Pass Priority stands on the wide board.
-      buttons[b.id] = { text: text(b), disabled: (b as HTMLButtonElement).disabled || b.getAttribute('aria-disabled') === 'true' };
+      buttons[b.id] = { text: text(b), disabled: (b as HTMLButtonElement).disabled };
     }
 
     const who = (side: string | undefined): 'you' | 'bot' | null => (side === 'you' ? 'you' : side === 'them' ? 'bot' : null);

@@ -156,7 +156,7 @@ describe('the scripted player', () => {
     expect(labels(two)).toEqual(['attack with all (2)', 'done declaring attackers']);
   });
 
-  it('passes before the damage, in either turn, and waits while the button takes no press yet', () => {
+  it('passes before the damage, in either turn, and waits while the button is disabled', () => {
     // The wide board's button says only "Pass Priority": its line says the rest.
     const pass = (disabled: boolean) => ({ 'btn-pass-priority': { text: '[bolt] Pass Priority', disabled } });
     expect(labels(view({ phase: 'COMBAT · PRE-DAMAGE', buttons: pass(false) }))).toEqual(['pass priority before damage']);

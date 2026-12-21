@@ -886,11 +886,8 @@ describe('with the real engine and Willow', () => {
       const s = withPlayer(lastWpIgnite(), HUMAN, (ps) => ({ ...ps, battlefield: [...ps.battlefield, ...cards('merfolk', 1, 9400)] }));
       const { lc, el, sent } = openLocal(s);
       click(q(el, '#btn-next-phase')); // play 1 → combat
-      // Each button that takes the place of Pass Priority takes a press 0.4 s later.
-      await vi.advanceTimersByTimeAsync(400);
       click(q(el, '#btn-next-phase')); // Choose Attackers: through pre-combat to the attackers
       click(q(el, '#my-being-zone .card[data-id="c9400"]'));
-      await vi.advanceTimersByTimeAsync(400);
       click(q(el, '#btn-done-attackers')); // → pre-damage, the player holding priority
       expect([lc.state.combatStep, lc.state.priorityPlayer]).toEqual(['pre-damage', HUMAN]);
       // The line says "Last answers before the damage."
