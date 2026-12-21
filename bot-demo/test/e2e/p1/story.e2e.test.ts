@@ -139,18 +139,19 @@ describe.skipIf(!ENABLED)(`the long story (${PROJECT})`, () => {
         expect(await until(`${p.name}'s stakes`, () => read(p.page, '#match-stakes'), (now) => now !== '')).toBe('Ranked · Placement game: no rating change');
       }
 
-      // The desktop board's own places for the match's items: the chat button between the opponent's beings and his
-      // yard, the stakes under his name in the bar at the top (board.e2e.test.ts looks at them in every size).
+      // The desktop board's own places for the match's items: the chat button right of the opponent's beings, clear of
+      // his yard (at the far left, under his Ancient), the stakes under his name in the bar at the top
+      // (board.e2e.test.ts looks at them in every size).
       const corner = await chatCorner(ann.page);
       expect(corner.button.left, "the chat button stands right of the opponent's beings").toBeGreaterThanOrEqual(corner.beings.right);
-      expect(corner.button.right, 'and left of his yard').toBeLessThanOrEqual(corner.yard.left);
+      expect(corner.button.left, 'and clear of his yard at the far left').toBeGreaterThanOrEqual(corner.yard.right);
       expect(corner.stakes.bottom, 'the stakes line is in the bar at the top').toBeLessThanOrEqual(corner.bar.bottom);
       expect(corner.stakes.right, "left of the opponent's WP").toBeLessThanOrEqual(corner.wp.left);
       // Bob's words show where his name is, and push nothing.
       await sayInMatch(bob, 'good luck, Ann');
       await until("Ann's bubble", () => read(ann.page, '#match-chat-bubble'), (now) => now === 'Bob: good luck, Ann');
       const floating = await chatCorner(ann.page);
-      // The button grows by its unread count ("Chat1"), away from the yard, and lies on no being even then.
+      // The button grows by its unread count ("Chat1") to its left, its right edge kept, and lies on no being even then.
       const where = ({ right, top, bottom }: Box) => ({ right, top, bottom });
       expect(where(floating.button), 'the button stays where it was').toEqual(where(corner.button));
       expect(floating.button.left, "still right of the opponent's beings").toBeGreaterThanOrEqual(floating.beings.right);

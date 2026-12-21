@@ -6,7 +6,7 @@ import { toActOf } from '../../../src/match/online/moves.ts';
 import { replay, type ReplayResult } from '../../../src/match/online/replay.ts';
 import { movesOf, type StoredMove } from '../../lib/log.ts';
 import { launchChrome } from '../lib/browser.ts';
-import { clickVisible } from '../lib/input.ts';
+import { clickInBox, clickVisible } from '../lib/input.ts';
 import {
   Namespace, assertConsole, backToLobby, noContestShown, pageModule, press, projectFromEnv, sleep, startMatch,
   suiteEnabled, text, until, views, winTitle, withPlayers, type Player,
@@ -59,6 +59,7 @@ interface Reading {
 const LANDSCAPE_IN_HAND = '#hand-cards .hand-card[data-def="landscape"]';
 const LANDSCAPE = '#my-landscapes .card[data-def="landscape"]';
 const RITUAL_CARD = '#ritual-zone .card';
+const RETURN_FROM_RITUAL = '#card-sheet .card-sheet-item[data-item="ritual-remove"]';
 
 const phaseText = (page: Page) => text(page, '.center-phase-text');
 
@@ -89,11 +90,17 @@ async function drag(page: Page, card: string, zone: string): Promise<void> {
   await page.mouse.up();
 }
 
-/** One move that keeps the turn, made on the screen. In PLAY 1 this can go on for ever. */
+/**
+ * One move that keeps the turn, made on the screen. In PLAY 1 this can go on for ever.
+ * A card goes back from the ritual zone by its box: the right-click opens it, its item takes the card back.
+ */
 async function keepTheTurn(page: Page): Promise<void> {
   await clearTurnPopup(page);
   if ((await phaseText(page)) !== 'PLAY 1') return press(page, '#btn-next-phase');
-  if (await page.$(RITUAL_CARD)) return clickVisible(page.locator(RITUAL_CARD).first(), { button: 'right' });
+  if (await page.$(RITUAL_CARD)) {
+    await clickVisible(page.locator(RITUAL_CARD).first(), { button: 'right' });
+    if (await clickInBox(page, RETURN_FROM_RITUAL, 5_000)) return;
+  }
   if (await page.$(LANDSCAPE)) return drag(page, LANDSCAPE, '#ritual-zone');
   return clickVisible(page.locator(LANDSCAPE_IN_HAND).first());
 }

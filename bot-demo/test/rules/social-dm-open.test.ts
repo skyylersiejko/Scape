@@ -145,13 +145,14 @@ describe.skipIf(!DB_EMU)('direct messages between players who are no friends', (
     const outcome = (p: Promise<unknown>) => p.then(() => 'ok', (e: unknown) => (/permission.denied/i.test(String(e)) ? 'denied' : Promise.reject(e)));
     expect(await outcome(ask(ann, C.DM_LIST_QUERY_MAX))).toBe('ok');
     expect(Object.keys((await ann.db.ref(path).orderByChild('at').limitToLast(5).once('value')).val() ?? {})).toContain(ben.uid);
+    // Each read is handled from its start: the database may refuse a later one before the loop reaches it.
     for (const [what, p] of [
-      ['too many', ask(ann, C.DM_LIST_QUERY_MAX + 1)],
-      ['another order', ask(ann, 5, 's')],
-      ['without a query', ann.db.ref(path).once('value')],
-      ['by another player', ask(ben, 5)],
-      ['by a stranger', w.s.anon().ref(path).orderByChild('at').limitToLast(5).once('value')],
-    ] as const) expect([what, await outcome(p)]).toEqual([what, 'denied']);
+      ['too many', outcome(ask(ann, C.DM_LIST_QUERY_MAX + 1))],
+      ['another order', outcome(ask(ann, 5, 's'))],
+      ['without a query', outcome(ann.db.ref(path).once('value'))],
+      ['by another player', outcome(ask(ben, 5))],
+      ['by a stranger', outcome(w.s.anon().ref(path).orderByChild('at').limitToLast(5).once('value'))],
+    ] as const) expect([what, await p]).toEqual([what, 'denied']);
     expect(await outcome(ann.db.ref(list(ann, ben)).once('value'))).toBe('ok');
     expect(await outcome(ben.db.ref(list(ann, ben)).once('value'))).toBe('denied');
     for (const who of [ann, ben, await w.admin()]) await w.refuses(who, { 'her row': { [list(ann, ben)]: null }, 'his row': { [list(ben, ann)]: null }, 'her list': { [path]: null } });
