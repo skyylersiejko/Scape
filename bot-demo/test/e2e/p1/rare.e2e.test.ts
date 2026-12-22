@@ -301,7 +301,7 @@ function imagine(plan: ReadonlySet<number> | null, usedAt: Array<number | null>)
       if (!now) return rest; // the Field waits for its deck size: no Grow meanwhile
       return [{
         key: `ancient ${a.id}`, label: 'use Field of Imagination', selector: `.player-area .ancient-col .card[data-id="${a.id}"]`,
-        how: 'dblclick', remember: (m) => { m.usedAncient = true; usedAt.push(deck); },
+        how: 'click', then: '#card-sheet .card-sheet-item[data-item="use-ancient"]', remember: (m) => { m.usedAncient = true; usedAt.push(deck); },
       }, ...rest];
     }
     const grow = g.hand.find((c) => c.def === 'grow');

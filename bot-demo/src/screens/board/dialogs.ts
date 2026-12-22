@@ -122,6 +122,14 @@ const BUG_LINKS = [
 
 const costOf = (c: CardInstance): number => CARD_DEFS[c.defId]?.cost ?? 0;
 
+/** What a Cancel of `me`'s hand costs as a new Ancient: "It costs 3 WP, all you have, and leaves the game. The new one takes the place of Misty Isle." */
+export function exilePrice(me: PlayerGameState, cancelId: CardId): string {
+  const card = me.hand.find(c => c.id === cancelId);
+  const { cost, have } = card ? priceOf(me, card) : { cost: 0, have: 0 };
+  return `It costs ${cost} WP${cost >= have ? ', all you have,' : ''} and leaves the game.`
+    + (me.ancient ? ` The new one takes the place of ${nameOf(me.ancient)}.` : '');
+}
+
 /** A card and its numbers: "Merfolk (2/2)", "Ignite (1WP)", "Landscape". */
 function nameOf(c: CardInstance): string {
   const def = CARD_DEFS[c.defId];
@@ -194,17 +202,8 @@ export class BoardDialogs {
       : { title: 'Cancel', sign: 'cancel' as const, text: 'There is no card on the stack to cancel.' };
     const exile = this.legal('exileCancel').find(a => a.cardId === cardId);
     this.target(cardId, { ...words, close: 'Back' }, aims, exile && [{
-      id: 'btn-exile-cancel', label: option([iconEl('ancient'), ' Exile it for a new Ancient'], this.exilePrice(cardId)), pick: () => this.host.move(exile),
+      id: 'btn-exile-cancel', label: option([iconEl('ancient'), ' Exile it for a new Ancient'], exilePrice(this.mine(), cardId)), pick: () => this.host.move(exile),
     }]);
-  }
-
-  /** "It costs 3 WP, all you have, and leaves the game. The new one takes the place of Misty Isle." */
-  private exilePrice(cancelId: CardId): string {
-    const me = this.mine();
-    const card = me.hand.find(c => c.id === cancelId);
-    const { cost, have } = card ? priceOf(me, card) : { cost: 0, have: 0 };
-    return `It costs ${cost} WP${cost >= have ? ', all you have,' : ''} and leaves the game.`
-      + (me.ancient ? ` The new one takes the place of ${nameOf(me.ancient)}.` : '');
   }
 
   /** What the card in the hand is aimed at, from `aims`, and what else can be done with it (`more`). `close` is the word on the way back. */

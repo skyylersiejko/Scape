@@ -31,8 +31,8 @@ export interface Action {
   /** What the player did, in words; goes into the transcript (no card ids). */
   label: string;
   selector: string;
-  how: 'click' | 'dblclick' | 'rightclick';
-  /** Clicked at once after `selector`, in what that opened: an item of the card's box, which a right-click opens. */
+  how: 'click' | 'rightclick';
+  /** Clicked at once after `selector`, in what that opened: an item of the card's box, which a right click opens (on an Ancient a click). */
   then?: string;
   /** Applied to the turn memory after the action is performed. */
   remember?: (mem: TurnMemory) => void;
@@ -154,7 +154,8 @@ function ancientActions(v: GameView, mem: TurnMemory): Action[] {
     key: `ancient ${a.id}`,
     label: `use Ancient ${a.name}`,
     selector: `.player-area .ancient-col .card[data-id="${a.id}"]`,
-    how: 'dblclick',
+    how: 'click',
+    then: '#card-sheet .card-sheet-item[data-item="use-ancient"]',
     remember: (m) => { m.usedAncient = true; },
   }];
 }
@@ -250,7 +251,7 @@ function stackActions(v: GameView): Action[] {
     out.push(handCard(cancel, `cast Cancel on Willow's ${top.card}`));
   }
   const what = top ? `${top.owner === 'you' ? 'my' : "Willow's"} ${top.card}` : 'the stack';
-  if (v.buttons['btn-pass-in-stack']) out.push(click('#btn-pass-in-stack', `pass priority on ${what}`));
+  if (v.buttons['btn-pass-in-stack']) out.push(...button(v, 'btn-pass-in-stack', `pass priority on ${what}`));
   else out.push(...button(v, 'btn-pass-priority', `pass priority on ${what}`));
   return out;
 }
@@ -277,6 +278,10 @@ export function decide(v: GameView, mem: TurnMemory, opts: PolicyOptions = DEFAU
     return [click(`#target-overlay .btn-target[data-target="${pick.target}"]`, `target ${pick.label}`,
       `target ${pick.target}`, (m) => { m.pendingTarget = null; })];
   }
+  // On the wide board a Cancel with two or more cards to take opens out the stack: the top one, the one it was cast for.
+  if (o.stackPicks && o.stackPicks.length > 0) {
+    return [click(`.stack-col.is-choosing .stack-pick[data-cancel-at="${o.stackPicks[0]}"]`, 'cancel the top card of the stack')];
+  }
   if (o.waspPayment) {
     if (o.waspPayment.optionB) return [click('#btn-wasp-extra', 'pay for Wasp with 3 landscapes')];
     if (o.waspPayment.optionA) return [click('#btn-wasp-discard', 'pay for Wasp with 2 landscapes and a discard')];
@@ -302,7 +307,7 @@ export function decide(v: GameView, mem: TurnMemory, opts: PolicyOptions = DEFAU
   const mine = v.priority === 'you';
   if (v.stack.length > 0) return mine ? stackActions(v) : [];
   const pass = v.buttons['btn-pass-priority'];
-  if (pass && /before damage/i.test(pass.text)) return [click('#btn-pass-priority', 'pass priority before damage')];
+  if (pass && v.phase === 'COMBAT · PRE-DAMAGE') return button(v, 'btn-pass-priority', 'pass priority before damage');
   if (v.turn !== 'you' || !mine) return [];
 
   switch (v.phase) {

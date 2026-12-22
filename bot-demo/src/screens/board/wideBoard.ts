@@ -12,7 +12,7 @@ import { icon } from '../../ui/icons';
 import type { CardInstance, PlayerGameState } from '../../types';
 import { passButton, stackColumn } from './popups';
 import { fan, lies, upright } from './cards';
-import { discardThreeButton, ground, piles, stopButton, willowThinks, wpLook, type View } from './view';
+import { discardThreeButton, ground, groundUrl, piles, stopButton, willowThinks, wpLook, type View } from './view';
 import { FINAL_BLOW_LINE, PHASES, hasPassed, logHtml, ownedCard, phaseOf } from './words';
 
 /** How much of the log is there: its last line is in view, the ones before it when it is opened. */
@@ -69,7 +69,7 @@ export function wideBoard(v: View): string {
           </div>
         </div>
 
-        <div class="center-phase-banner">
+        <div class="center-phase-banner" style="background-image:url('${groundUrl(gs.phase)}')">
           <span class="center-phase-text">${phaseOf(gs.phase).name.toUpperCase()}</span>
           <span class="center-turn-label ${myTurn ? 'turn-yours' : 'turn-bot'}">${myTurn ? 'Your turn' : `${them}'s turn`}</span>
           ${whatNow(v)}
@@ -93,7 +93,7 @@ export function wideBoard(v: View): string {
             </div>
           </div>
         </div>
-        ${table.over ? '' : stackColumn(gs, seat)}
+        ${table.over ? '' : stackColumn(gs, seat, table.cancelling)}
       </div>
 
       <div class="hand-area" id="hand-area">
@@ -129,6 +129,7 @@ function whatNow(v: View): string {
   const top = gs.stack.at(-1);
   if (top) {
     if (striker !== null && myPriority) return line(FINAL_BLOW_LINE, ' id="final-blow-stack-line"');
+    if (table.cancelling && myPriority) return line('Click the card on the stack that your Cancel takes. Escape: not now.');
     const card = esc(ownedCard(seat, top.playerId, top.cardDefId));
     if (!myPriority) return line(hasPassed(gs, seat.uid) ? `You passed. If ${them} passes too, the stack resolves.` : `${them} may answer ${card}.`);
     return line(hasPassed(gs, v.opp.uid) ? `${them} passed. If you pass too, the stack resolves.` : `Answer ${card}, or pass.`);

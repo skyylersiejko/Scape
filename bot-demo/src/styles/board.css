@@ -26,10 +26,13 @@
   --life: max(clamp(36px, 6vh, 56px), 4.67vh);
   --foot-h: calc(var(--hand-h) + var(--life) / 2 + 8px);
   --foot-side: clamp(150px, 17vw, 440px);
+  /* Each button at the foot where Pass Priority stands, and the log's line under them. */
+  --pass-h: max(48px, 5vh);
+  --log-h: 30px;
   /* The stack's column at the right, which no row reaches. An online match has its chat and auto-pass over it. */
   --stack-w: clamp(176px, 15vw, 400px);
   --chip-h: 30px;
-  /* An attacker lies on its side: this is its height. */
+  /* An attacker lies on its side: this is its height, the least it has (the attack zone has them larger while they fit). */
   --attacker-w: max(clamp(42px, 7vh, 80px), 5.56vh);
   /* What each side has while the attack zone is there. Its rows keep that place all game long: so far from the
      bar at the top, or from the hand. */
@@ -40,6 +43,10 @@
   --being-w: calc(var(--being-h) * 5 / 7);
   --land-h: calc(var(--being-h) * .66);
   --land-w: calc(var(--land-h) * 5 / 7);
+  /* The room between the two rows of beings, from card to card, however high the line between them is: the game area
+     (from the bar at the top to the foot) less each side's two rows (each 4 px more above and below its cards), the
+     other player's 6 px at the top, and the player's half WP and 4 px at the foot. */
+  --between: calc(var(--screen-h) - var(--top) - var(--foot-h) - var(--life) / 2 - 2 * (var(--being-h) + var(--land-h) + var(--row-gap)) - 34px);
   --ancient-h: var(--being-h);
   --ancient-w: var(--being-w);
   /* The words at the start of a row. */
@@ -123,6 +130,11 @@
 .wide .opponent-area .card:is(.exhausted, .turned) .tooltip { top: 50%; bottom: auto; left: calc(108% - 95px); transform-origin: 50% 0; }
 .wide .ancient-col .card.exhausted .tooltip { top: auto; bottom: 0; left: -8%; transform: rotate(-90deg) scale(1.43); transform-origin: 0 100%; }
 .wide .opponent-area .ancient-col .card.exhausted .tooltip { top: 100%; bottom: auto; left: 108%; transform-origin: 0 0; }
+/* While there are blocks, an attacker is explained at the side away from its blocker. */
+.wide .game-area:has(> .player-area .is-blocking) .opponent-area .attacker .tooltip { top: auto; bottom: 110%; }
+.wide .game-area:has(> .player-area .is-blocking) .opponent-area .attacker.turned .tooltip { bottom: 50%; left: calc(-95px - 8%); transform-origin: 50% 100%; }
+.wide .game-area:has(> .opponent-area .is-blocking) .attack-zone .attacker .tooltip { top: 110%; bottom: auto; }
+.wide .game-area:has(> .opponent-area .is-blocking) .attack-zone .attacker.turned .tooltip { top: 50%; left: calc(108% - 95px); transform-origin: 50% 0; }
 
 /* ── The bar at the top: the other player, the phases, the clock ────────────────────────────── */
 
@@ -181,7 +193,8 @@
    stack; then it has few buttons, and otherwise it needs the room. */
 .wide .game-area { perspective: none; overflow: visible; }
 .wide .game-area > :is(.opponent-area, .player-area), .wide .game-area:has(> .stack-col) > .center-phase-banner { padding-right: calc(var(--stack-w) + 24px); }
-.wide .game-area-bg { background-size: 100% 250%; background-position: 50% 0; opacity: .38; }
+/* The phase's picture at full strength: its stone, above its bar (y 318 of 800), over the whole ground. */
+.wide .game-area-bg { background-size: 100% 260%; background-position: 50% 0; opacity: 1; }
 .wide .opponent-area, .wide .player-area { gap: 0; flex: 1 1 0; min-height: 0; border: 0; transform: none; }
 .wide .opponent-area { justify-content: flex-start; padding: 6px 12px 0; }
 .wide .player-area { justify-content: flex-end; padding: 0 12px calc(var(--life) / 2 + 4px); }
@@ -207,6 +220,22 @@
 .wide .landscape-zone { --w: var(--land-w); --h: var(--land-h); --gap: 6px; height: calc(var(--land-h) + 8px); }
 .wide :is(.my-being-zone, .opp-being-zone) { --w: var(--being-w); --h: var(--being-h); height: calc(var(--being-h) + 8px); }
 .wide .being-slot { border: 2px dashed #8a4438; }
+/* A blocker stands in front of its attacker, as far from its place as board/blockers.ts says; the place stays, dashed in
+   the colour of its line. Its side is over the line between the sides then, and what explains an attacker opens away from it. */
+.wide .being-slot.is-blocking { --by: #00ffff; position: relative; border-color: var(--by); }
+.wide .opponent-area .being-slot.is-blocking { --by: #ff8c00; }
+.wide .being-slot > .card { position: absolute; top: -2px; left: -2px; margin: 0; }
+.wide .being-slot > .card:hover, .wide .fan:has(> .is-blocking) > .card:hover { z-index: 60 !important; }
+/* The places it has left lie under the row's other cards, and the pointer finds the card before them in all that they leave in view. */
+:where(.wide .fan:has(> .is-blocking) > .card) { z-index: 1; }
+.wide .being-slot.is-blocking { pointer-events: none; }
+.wide .being-slot.is-blocking > .card { pointer-events: auto; }
+.wide .fan > .card:has(+ .is-blocking) { --free: 2; }
+.wide .fan > .card:has(+ .is-blocking + .is-blocking) { --free: 3; }
+.wide .fan > .card:has(+ .is-blocking)::before { width: min(var(--w), var(--free) * (var(--w) + var(--after))); }
+.wide .fan > :is(.exhausted, .turned):has(+ .is-blocking)::before { width: auto; height: min(var(--long), (var(--long) + var(--after)) * (1 + (var(--free) - 1) * var(--standing) / var(--lying))); }
+.wide .being-slot > .card.blocker:not(.selected)::after { box-shadow: 0 0 0 2px var(--by), 0 0 18px var(--by), 4px 4px 0 2px #000; }
+.wide .game-area > :is(.opponent-area, .player-area):has(.is-blocking) { z-index: 4; }
 .wide .drag-over { outline: 2px dashed var(--neon-gold); outline-offset: -2px; background: rgba(255,224,102,.08); }
 
 .wide .ancient-col { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
@@ -232,20 +261,18 @@
 
 /* ── The line between the rows: the phase, whose turn, what to do, the buttons ──────────────── */
 
-.wide .center-phase-banner { --lit: var(--sage); --neon: var(--neon-green); justify-content: flex-start; gap: 12px; min-height: var(--band); padding: 0 14px; border: 0; border-top: 2px solid #000; border-bottom: 2px solid #000; background: linear-gradient(180deg, var(--lit) 0 3px, var(--panel) 3px, var(--panel) calc(100% - 3px), var(--ink) calc(100% - 3px)); }
-.wide[data-phase='replenish'] .center-phase-banner { --lit: var(--sky); --neon: var(--neon-cyan); }
-.wide[data-phase='draw'] .center-phase-banner { --lit: var(--lav); --neon: var(--neon-cyan); }
-.wide[data-phase='combat'] .center-phase-banner { --lit: var(--salmon); --neon: var(--neon-red); }
-.wide[data-phase='end'] .center-phase-banner { --lit: var(--gold); --neon: var(--neon-gold); }
-.wide .center-phase-text { flex: none; font-size: 16px; letter-spacing: 0; color: var(--neon); text-shadow: 2px 2px 0 #000; }
+/* The bar of the phase's picture (y 318 to 355 of its 800, in the phase's colour), stretched to the line. The picture
+   comes inline with the line (wideBoard.ts), as the ground's does: a url() in a custom property is read from the style
+   sheet's folder, which the app's relative paths miss. Its words are white with a hard shadow, to be read on every bar. */
+.wide .center-phase-banner { --on-bar: #fff; --on-bar-shadow: 2px 2px 0 #000; justify-content: flex-start; gap: 12px; min-height: var(--band); padding: 0 14px; border: 0; border-top: 2px solid #000; border-bottom: 2px solid #000; background-color: transparent; background-position: 50% calc(318 / 762 * 100%); background-size: 100% calc(800 / 38 * 100%); background-repeat: no-repeat; }
+.wide .center-phase-text { flex: none; font-size: 16px; letter-spacing: 0; color: var(--on-bar); text-shadow: var(--on-bar-shadow); }
 .wide .center-turn-label { flex: none; max-width: 24vw; padding: 7px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 15px/1.1 'Share Tech Mono', monospace; letter-spacing: 0; background: var(--ink); text-shadow: none; }
 .wide .center-turn-label.turn-bot { background: var(--ink); box-shadow: none; text-shadow: none; }
 /* Two lines at most, beside the attack zone four. */
-.wide .center-phase-desc { position: static; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; flex: 0 1 auto; min-width: 0; padding: 0; overflow: hidden; font: 15px/1.3 'Share Tech Mono', monospace; color: #fff; text-shadow: 1px 1px 0 #000; transform: none; background: none; border: 0; animation: none; }
-/* The rituals the player's cards can form (wideBoard.ts): gold, each one's name a tag of its own, all of them. */
+.wide .center-phase-desc { position: static; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; flex: 0 1 auto; min-width: 0; padding: 0; overflow: hidden; font: 15px/1.3 'Share Tech Mono', monospace; font-weight: bold; color: var(--on-bar); text-shadow: var(--on-bar-shadow); transform: none; background: none; border: 0; animation: none; }
+/* The rituals the player's cards can form (wideBoard.ts): each one's name a gold tag of its own, all of them. */
 .wide .center-phase-desc.forms-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; -webkit-line-clamp: none; line-clamp: none; overflow: visible; }
-.wide .forms-lead { display: inline-flex; align-items: center; gap: 6px; color: var(--neon-gold); text-shadow: 0 0 8px rgba(255, 224, 102, .6), 1px 1px 0 #000; }
-.wide .forms-lead b { font-weight: normal; }
+.wide .forms-lead { display: inline-flex; align-items: center; gap: 6px; }
 .wide .forms-lead img { width: 1.35em; height: 1.35em; }
 .wide .forms-tag { padding: 4px 9px; color: #1b1426; background: var(--gold); border: 2px solid #000; box-shadow: 2px 2px 0 #000, 0 0 14px rgba(255, 224, 102, .55); text-shadow: none; white-space: nowrap; }
 /* The words between them, for whoever reads the line out. */
@@ -254,10 +281,20 @@
 .wide .action-bar-left, .wide .action-bar-right { flex-wrap: nowrap; gap: 8px; }
 .wide .action-bar button { height: 36px; padding: 0 12px !important; font-size: 14px !important; font-weight: normal !important; letter-spacing: 0 !important; text-transform: none; white-space: nowrap; box-shadow: var(--key-dark) !important; }
 
-/* One that flies stands: as tall as the others lie. */
-.wide .attack-zone { --w: calc(var(--attacker-w) * 5 / 7); --h: var(--attacker-w); --long: calc(var(--attacker-w) * 7 / 5); --standing: 25; --lying: 49; flex: 1 1 0; justify-content: center; min-width: min(300px, 30vw); min-height: 0; height: calc(var(--attacker-w) + 18px); margin: 6px 0; padding: 4px 8px; }
+/* The player's attackers, across the line between the two sides. One or two are as high as the room between the two
+   rows of beings, 8 px clear of each. As more join they get smaller, as long as they fit side by side (100cqw: the
+   zone's width, in what is in it), down to --attacker-w; only then do they overlap. One that flies stands: as tall as
+   the others lie. The zone keeps its height, so the line keeps its own: they reach out of it. */
+.wide .attack-zone {
+  --a: clamp(var(--attacker-w), (100cqw - 8px * (var(--up) + var(--tap) - 1)) / (var(--up) * 5 / 7 + var(--tap) * 7 / 5), var(--between) - 16px);
+  --w: calc(var(--a) * 5 / 7); --h: var(--a); --long: calc(var(--a) * 7 / 5); --standing: 25; --lying: 49; flex: 1 1 0; justify-content: center; min-width: min(300px, 30vw); min-height: 0; height: calc(var(--attacker-w) + 18px); margin: 6px 0; padding: 4px 8px;
+}
+/* Its dark ground on the bar's red, so that its cards stand out, grows with them. Where a being is dragged in, it shows. */
+.wide .attack-zone, .wide .attack-zone.drag-over { background: none !important; border-color: transparent !important; box-shadow: none !important; outline: 0; }
+.wide .attack-zone::before { content: ''; position: absolute; inset: 50% 0 auto; height: calc(var(--a) + 14px); translate: 0 -50%; background: rgba(27, 20, 38, .8); border: 2px dashed #1b1426; pointer-events: none; }
+.wide .attack-zone.drag-over::before { border-color: var(--green); outline: 2px dashed var(--neon-gold); outline-offset: -2px; box-shadow: 0 0 12px var(--green); }
 .wide .center-phase-banner:has(.attack-zone) .center-phase-desc { -webkit-line-clamp: 4; line-clamp: 4; }
-.wide .attack-zone.fan > :is(.turned, .exhausted) { width: var(--attacker-w); height: var(--long); margin: 0 calc((var(--long) - var(--attacker-w)) / 2 + var(--after)) 0 calc((var(--long) - var(--attacker-w)) / 2); }
+.wide .attack-zone.fan > :is(.turned, .exhausted) { width: var(--a); height: var(--long); margin: 0 calc((var(--long) - var(--a)) / 2 + var(--after)) 0 calc((var(--long) - var(--a)) / 2); }
 .wide .attack-zone .card-image { min-height: 0; }
 .wide .attack-zone.fan > .card:not(.turned, .exhausted) .card-image img { object-fit: contain; }
 .wide .drop-hint { font-size: 14px; opacity: 1; }
@@ -297,10 +334,11 @@
 /* Pass Priority at the right of the hand, by the cards the player plays, over the log: wherever the player has priority. */
 /* It never makes the foot higher than the hand needs: what it holds stands at the foot of it. */
 .wide .foot-right { position: relative; display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; gap: 10px; align-self: stretch; min-width: 0; contain: size; }
-.wide .foot-right > button { width: min(100%, 340px); min-height: max(48px, 5vh); padding: 8px 12px; font-size: max(16px, 1.3vh); letter-spacing: 0; text-transform: none; box-shadow: 4px 4px 0 #000, 0 0 22px rgba(255, 224, 102, .45); }
+/* One box, whatever its words say: where the foot is narrow they take two lines in it. */
+.wide .foot-right > button { flex: none; width: min(100%, 340px); height: var(--pass-h); padding: 2px 12px; font-size: max(16px, 1.3vh); letter-spacing: 0; text-transform: none; box-shadow: 4px 4px 0 #000, 0 0 22px rgba(255, 224, 102, .45); }
 
 /* The log: its last line, and a button that opens all of it over the player's side, over Pass Priority too. */
-.wide .log-bar { position: static; display: flex; align-items: center; gap: 8px; align-self: stretch; height: 30px; padding: 0; border: 0; background: none; }
+.wide .log-bar { position: static; display: flex; align-items: center; gap: 8px; align-self: stretch; height: var(--log-h); padding: 0; border: 0; background: none; }
 .wide .game-log { flex: 1 1 0; min-width: 0; height: 22px; padding: 0 2px; overflow: hidden; border: 0; background: none; font-size: 12px; }
 .wide .game-log-entry { line-height: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wide .log-toggle { flex: none; height: 28px; padding: 0 10px; font-size: 12px; letter-spacing: 0; text-transform: none; box-shadow: 2px 2px 0 #000; }
@@ -325,10 +363,10 @@
   position: relative; display: block; flex: none; height: calc(var(--ph) * var(--f) + 10px); max-height: none; margin-top: 6px; overflow: visible;
 }
 .wide .stack-pile > .stack-entry { position: absolute; left: 50%; bottom: 0; width: var(--pw); height: var(--ph); padding: 0; transform: translateX(calc(-50% + var(--x) * var(--pw) * .1)) translateY(calc(var(--d) * var(--step) * -1)) rotate(var(--r)); }
-.wide .stack-pile > .stack-entry:hover { z-index: 20 !important; }
+.wide .stack-col:not(.is-choosing) .stack-pile > .stack-entry:hover { z-index: 20 !important; }
 .wide .stack-pile .card { width: 100%; height: 100%; margin: 0; box-shadow: 4px 4px 0 #000; }
 .wide .stack-pile .tooltip { display: none; }
-.wide .stack-pile > :not(.stack-top, :hover) .card { filter: brightness(.8); }
+.wide .stack-col:not(.is-choosing) .stack-pile > :not(.stack-top, :hover) .card { filter: brightness(.8); }
 .wide .stack-pile > .stack-top .card { outline: 2px solid var(--neon-gold); box-shadow: 4px 4px 0 #000, 0 0 18px rgba(255, 224, 102, .4); }
 .wide .stack-no { position: absolute; top: -9px; left: -9px; z-index: 3; min-width: 22px; padding: 1px 5px; font: 14px/18px 'Share Tech Mono', monospace; text-align: center; color: var(--cream); background: var(--ink); border: 2px solid #000; }
 .wide .stack-top > .stack-no { color: #1b1426; background: var(--gold); }
@@ -340,6 +378,30 @@
 .wide .stack-pile .stack-badge { display: none; }
 .wide .stack-top-line { flex: none; font: 13px/1.4 'Share Tech Mono', monospace; color: var(--cream); text-align: center; overflow-wrap: anywhere; }
 .wide .stack-top-line b { font-weight: normal; color: var(--gold); }
+/* A Cancel aimed at the stack (popups.ts): its pile opens out, every card straight, in a place of its own, its name in
+   view (in a low window too: these cards are larger than the board's) and in a green frame. The part of each card in
+   view is its button, at least --pick high (a fingertip with a finger), the top card whole; nothing comes to the front
+   under the pointer. The cards are as large as the column has room for under its title and over the button for a new
+   Ancient (--chrome: those two, the gaps and the edges). Where the column's usual place is too low for that, it
+   reaches further down, to --clear over the foot of the board: the corner under it stays free for an online match's
+   turn notice. The board is as high as the window less its bar and its foot. */
+.wide .game-area > .stack-col.is-choosing {
+  --pick: 26px; --clear: 56px; --chrome: 136px;
+  --room: calc(var(--screen-h) - var(--top) - var(--foot-h) - 2 * var(--chip-h) - 24px - var(--clear) - var(--chrome) - 10px);
+  --f: calc(1 + var(--deep) * .17);
+  --pw: max(36px, min(calc(var(--being-w) * 1.25), calc(var(--stack-w) - 60px), calc(var(--room) / (1.4 * var(--f))), calc((var(--room) - var(--deep) * var(--pick)) / 1.4)));
+  --ph: calc(var(--pw) * 7 / 5);
+  --step: max(calc(var(--ph) * .17), var(--pick));
+  --below: clamp(var(--clear), calc(100% - 2 * var(--chip-h) - 24px - var(--chrome) - var(--ph) - var(--deep) * var(--step) - 10px), 26%);
+  bottom: var(--below); max-height: calc(100% - 2 * var(--chip-h) - 24px - var(--below));
+}
+.wide .stack-col.is-choosing .stack-pile { --f: inherit; --pw: inherit; --ph: inherit; --step: inherit; height: calc(var(--ph) + var(--deep) * var(--step) + 10px); }
+.wide .stack-col.is-choosing .stack-pile .card { outline: 2px solid var(--green); box-shadow: 4px 4px 0 #000; }
+.wide .stack-col.is-choosing .card-name { display: block; }
+.wide .stack-pick { position: absolute; inset: 0 0 auto; z-index: 4; width: auto; height: var(--step); min-height: 0; padding: 0; background: none; border: 0; box-shadow: none; transform: none; }
+.wide .stack-top > .stack-pick { height: 100%; }
+.wide .stack-pick:is(:hover, :focus-visible) { background: rgba(109, 255, 138, .12); outline: 3px solid var(--neon-gold); outline-offset: 1px; }
+.wide .stack-col.is-choosing > #btn-exile-for-ancient { flex: none; padding: 6px 10px; font-size: 13px; line-height: 1.3; letter-spacing: 0; text-transform: none; white-space: normal; }
 
 /* ── Around the board: an online match's own items, each where no card is ───────────────────── */
 
@@ -390,6 +452,12 @@
 #online-match:has(> .wide):has(.match-chrome-top .match-notice:not([hidden])) :is(.player-stats, .match-stakes) { visibility: hidden; }
 /* The turn window's notice: at the foot of the stack's column, over the log. */
 #online-match:has(> .wide) .match-window-notice { position: fixed; bottom: calc(100vh - var(--screen-h) + var(--foot-h) + 8px); bottom: calc(100dvh - var(--screen-h) + var(--foot-h) + 8px); right: var(--edge); width: max-content; max-width: var(--stack-w); margin: 0; padding: 1px 8px; white-space: normal; }
+/* Two buttons there, Attack with All over Done Attacking, reach out of the foot of a low window: over them then. 26 px:
+   the gap under each one, and the foot's own under the log. */
+#online-match:has(> .wide):has(.foot-right > button + button) .match-window-notice {
+  bottom: calc(100vh - var(--screen-h) + max(var(--foot-h), var(--log-h) + 2 * var(--pass-h) + 26px) + 8px);
+  bottom: calc(100dvh - var(--screen-h) + max(var(--foot-h), var(--log-h) + 2 * var(--pass-h) + 26px) + 8px);
+}
 
 /* ── Narrower windows ───────────────────────────────────────────────────────────────────────── */
 
@@ -407,8 +475,9 @@
 @media (max-width: 1200px) {
   :is(.wide, #online-match:has(> .wide)) .if-room { display: none; }
 }
-/* The phase by its name, the others as squares (their names are in their tooltips). */
-@media (max-width: 1240px), (max-width: 1300px) and (pointer: coarse) {
+/* The phase by its name, the others as squares (their names are in their tooltips): up to 1300 px wide the bar,
+   with the other player's piles in it, leaves the clock no room for a name otherwise. */
+@media (max-width: 1300px) {
   .wide .phase-step:not(.active) { width: 12px; height: 12px; padding: 0; overflow: hidden; font-size: 0 !important; }
 }
 @media (max-width: 1150px) {
@@ -454,14 +523,14 @@
 /* ── Touch screens: every control the size of a fingertip (style.css has its rules for phones) ─ */
 
 @media (pointer: coarse) {
-  .game-screen.wide, .match-chrome { --top: 56px; --band: 54px; --attacker-w: clamp(66px, 9.4vh, 100px); --chip-h: 44px; --opp-pile-w: 44px; }
+  .game-screen.wide, .match-chrome { --top: 56px; --band: 54px; --attacker-w: clamp(66px, 9.4vh, 100px); --chip-h: 44px; --opp-pile-w: 44px; --log-h: 46px; }
+  .wide .game-area > .stack-col.is-choosing { --pick: 44px; }
   .wide :is(.zone-label, .phase-step, .priority-timer, .center-phase-desc, .center-turn-label, .ritual-hint, .game-log, .stack-entry, .stack-badge, .drop-hint) { font-size: 13px !important; }
   .wide .zone-row > .zone-label b { font-size: 18px; }
   .wide :is(.ritual-pos, .stack-title) { font-size: 12px !important; }
   .wide .action-bar button { height: 46px; min-height: 44px; }
   .wide .center-phase-banner:has(.attack-zone) .action-bar { gap: 2px; }
   .wide .center-phase-banner:has(.attack-zone) .action-bar button { height: 44px; min-height: 44px; }
-  .wide .log-bar { height: 46px; }
   .wide .log-toggle { height: 44px; min-width: 64px; }
   #online-match .wide .opponent-area { padding-left: 12px; }
   /* In two lines beside a button as tall as a fingertip. */

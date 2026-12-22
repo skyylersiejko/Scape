@@ -602,7 +602,8 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
     if (first !== wil) await playBoth([person(wil), person(yann)], { enough: async () => (await matchView(wil.page)).turn === wil.uid && (await matchView(wil.page)).phase === 'play1', limitMs: 120_000 });
     await until('Wil may act', async () => (await matchView(wil.page)).phase === 'play1' && !(await visible(wil.page, '#turn-popup-overlay')), Boolean, 30_000);
     const ancient = await wil.page.$eval('.player-area .ancient-col .card', (c) => (c as HTMLElement).dataset.id ?? '');
-    await wil.page.dblclick(`.player-area .ancient-col .card[data-id="${ancient}"]`);
+    await wil.page.click(`.player-area .ancient-col .card[data-id="${ancient}"]`);
+    await wil.page.click('#card-sheet .card-sheet-item[data-item="use-ancient"]');
     const picker = await until('the Volcano picker', () => wil.page.$$eval('.overlay .btn-target', (b) => b.map((x) => `${x.querySelector('img.ico[src$="/target.svg"]') ? '[target] ' : ''}${x.textContent?.trim() ?? ''}`)), (t) => t.length > 0, 10_000);
     // The player to hit (the opponent's beings, Insects of his Nest, may be there too).
     expect(picker.filter((target) => target.startsWith('[target]')), `the targets: ${picker.join(' | ')}`).toEqual(['[target] Yann']);

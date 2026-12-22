@@ -38,9 +38,9 @@ const QUIET_TYPES = new Set(['log', 'debug', 'info', 'dir', 'dirxml', 'table', '
  * A file of the app's own that nobody waits for any more: the page was loaded again while a part of
  * the app, a card's picture or an icon was still on its way, or the picture's row was drawn again. The browser
  * breaks the request off, and asks again where the file is needed. One that is missing answers 404,
- * which counts.
+ * which counts. The dev server serves the app's files outside bot-demo (the website's rulebook) under /@fs/.
  */
-const OWN_FILE = /\/cards\/\w+\.png$|\/icons\/[\w-]+\.svg$|\/bot-demo\/(?:src|assets|node_modules)\//;
+const OWN_FILE = /\/cards\/\w+\.png$|\/icons\/[\w-]+\.svg$|\/bot-demo\/(?:src|assets|node_modules|@fs)\//;
 const isCutOff = (e: ConsoleEntry): boolean =>
   e.kind === 'requestfailed' && e.text === 'net::ERR_ABORTED' && OWN_FILE.test(e.url ?? '');
 

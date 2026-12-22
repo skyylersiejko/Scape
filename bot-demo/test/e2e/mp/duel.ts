@@ -127,7 +127,6 @@ async function perform(page: Page, action: Action): Promise<boolean> {
     await clickVisible(page.locator(action.selector), {
       timeout: CLICK_MS,
       button: action.how === 'rightclick' ? 'right' : 'left',
-      clickCount: action.how === 'dblclick' ? 2 : 1,
     });
     return action.then ? await clickInBox(page, action.then, CLICK_MS) : true;
   } catch {

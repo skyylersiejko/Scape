@@ -126,9 +126,10 @@ const sacrifice = (root: HTMLElement, land: HTMLElement | null) => {
   rightClick(land);
   click(q(root, '#card-sheet .card-sheet-item[data-item="sacrifice-landscape"]'));
 };
-const doubleClick = (el: HTMLElement | null) => {
-  expect(el, 'element to double-click').not.toBeNull();
-  el!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+/** A click opens the Ancient's box; its Use Ancient uses it. */
+const useAncient = (root: HTMLElement, ancient: HTMLElement | null) => {
+  click(ancient);
+  click(q(root, '#card-sheet .card-sheet-item[data-item="use-ancient"]'));
 };
 const space = () => document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', bubbles: true }));
 /** Every full-screen layer on the screen, in drawing order (the last one is on top). */
@@ -658,23 +659,23 @@ describe('the fifth Field of Imagination use needs at least 1 WP', () => {
     ({ ...setSide(localGame(HUMAN, 'field_of_imagination'), HUMAN, { wp }), p1FieldOfImaginationSacCount: uses });
   const ancient = (el: HTMLElement) => q(el, '.player-area .card[data-def="field_of_imagination"]');
 
-  it('below 1 WP the double-click does not send the fifth use, and a toast says why', () => {
+  it('below 1 WP Use Ancient does not send the fifth use, and a toast says why', () => {
     const { el, sent } = openLocal(imagination(4, 0));
-    doubleClick(ancient(el));
+    useAncient(el, ancient(el));
     expect(sent).toEqual([]);
     expect(q(el, '#notice-toast .ritual-toast-msg')!.textContent).toBe('You need at least 1 WP for the fifth Field of Imagination.');
   });
 
   it('guard: at 1 WP the fifth use is sent, and wins', () => {
     const { lc, el, sent } = openLocal(imagination(4, 1));
-    doubleClick(ancient(el));
+    useAncient(el, ancient(el));
     expect(sent).toEqual(accepted(HUMAN, [{ t: 'useAncient' }]));
     expect([lc.state.winner, lc.state.endReason]).toEqual([HUMAN, 'imagination']);
   });
 
   it('guard: uses one to four are sent below 1 WP as before', () => {
     const { el, sent } = openLocal(imagination(3, 0));
-    doubleClick(ancient(el));
+    useAncient(el, ancient(el));
     expect(moves(sent, HUMAN)).toEqual([{ t: 'useAncient' }]);
   });
 });
@@ -880,17 +881,17 @@ describe('with the real engine and Willow', () => {
       expect(refused(sent)).toEqual([]);
     });
 
-    it('opened at pre-damage (the last-WP Ignite cast before damage): the popup, no "Pass Priority (before damage)"; "Accept defeat" declines, it is not a combat pass: no damage, Willow wins by life', async () => {
+    it('opened at pre-damage (the last-WP Ignite cast before damage): the popup, no Pass Priority; "Accept defeat" declines, it is not a combat pass: no damage, Willow wins by life', async () => {
       // The player's Merfolk attacks; Willow has no beings, so blocks are skipped.
       const s = withPlayer(lastWpIgnite(), HUMAN, (ps) => ({ ...ps, battlefield: [...ps.battlefield, ...cards('merfolk', 1, 9400)] }));
       const { lc, el, sent } = openLocal(s);
       click(q(el, '#btn-next-phase')); // play 1 → combat
-      click(q(el, '#btn-next-phase')); // → pre-combat
-      click(q(el, '#btn-next-phase')); // → attackers
+      click(q(el, '#btn-next-phase')); // Choose Attackers: through pre-combat to the attackers
       click(q(el, '#my-being-zone .card[data-id="c9400"]'));
       click(q(el, '#btn-done-attackers')); // → pre-damage, the player holding priority
       expect([lc.state.combatStep, lc.state.priorityPlayer]).toEqual(['pre-damage', HUMAN]);
-      expect(seen(q(el, '#btn-pass-priority'))).toBe('[bolt] Pass Priority (before damage)');
+      // The line says "Last answers before the damage."
+      expect(seen(q(el, '#btn-pass-priority'))).toBe('[bolt] Pass Priority');
 
       await castIntoOwnWindow(el);
       expect(lc.state.finalBlow).toEqual({ uid: HUMAN, both: false });

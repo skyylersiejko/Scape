@@ -15,7 +15,7 @@ function side(extra: Partial<SideView> = {}): SideView {
 
 const noOverlays: OverlayViews = {
   turnPopup: null, win: null, damageChoice: null, target: null, ancientChoice: null,
-  waspPayment: null, waspDiscard: null, ritualTarget: null, other: [],
+  waspPayment: null, waspDiscard: null, ritualTarget: null, stackPicks: null, other: [],
 };
 
 function view(extra: Partial<GameView> = {}): GameView {

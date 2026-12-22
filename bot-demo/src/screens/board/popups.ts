@@ -13,7 +13,8 @@ import { icon } from '../../ui/icons';
 import { wonHow } from '../../ui/won';
 import type { GamePhase, GameState, PlayerGameState } from '../../types';
 import { cardHtml, kindIcon } from './cards';
-import { FINAL_BLOW_LINE, PHASES, hasPassed, phaseOf, targetOf, type Seat } from './words';
+import { FINAL_BLOW_LINE, PHASES, hasPassed, ownedCard, phaseOf, targetOf, type Seat } from './words';
+import type { Table } from './view';
 import '../../styles/dialogs.css';
 
 interface Parts {
@@ -110,10 +111,24 @@ export function stackPopup(gs: GameState, seat: Seat): string {
  * are. Pass Priority is there whenever the game waits for it (`pass`), also with nothing on the stack. The
  * line in the middle of the board says what to do. While a card of the other player's is put onto the stack,
  * the player has priority before the game waits for them: then the stack's own Pass, as on a phone.
+ *
+ * While the player aims a Cancel at it (`cancelling`), its pile opens out and each card is a button: a click casts the
+ * Cancel at it. Under the pile, the Cancel's other use when the rules allow it now: it leaves the game for a new
+ * Ancient, at its price (the line in the middle says how to leave it all).
  */
-export function stackColumn(gs: GameState, seat: Seat): string {
+export function stackColumn(gs: GameState, seat: Seat, cancelling: Table['cancelling'] = null): string {
   const top = gs.stack.at(-1);
   if (!top) return '';
+  if (cancelling) {
+    const { exile } = cancelling;
+    const label = exile && `${icon('ancient')} Exile it for a new Ancient: ${exile.cost} WP${exile.all ? ', all you have' : ''}`;
+    return `
+      <div class="stack-popup stack-col is-choosing" style="--deep:${gs.stack.length - 1}">
+        <div class="stack-title">${icon('cancel')} Cancel which one?</div>
+        <div class="stack-list stack-pile">${stackPile(gs, seat, true)}</div>
+        ${exile ? `<button id="btn-exile-for-ancient" class="btn-green" title="${esc(exile.price)}">${label}</button>` : ''}
+      </div>`;
+  }
   const by = top.playerId === seat.uid ? 'you' : esc(seat.opponent);
   const at = top.target ? ` → ${esc(targetOf(gs, seat, top.target, top.playerId))}` : '';
   return `
@@ -142,19 +157,25 @@ const LEAN = [0, -1, 1, -1, 1, -1] as const;
 /**
  * The cards on the stack beside a big board, as a pile: the top one in front and straight, each one under it a little
  * higher, to one side and askew. Each has its number on its corner, and its number, whose it is and what it is aimed at
- * in words, which the pointer on it shows beside the pile, bringing it to the front.
+ * in words, which the pointer on it shows beside the pile, bringing it to the front. To be chosen (`choosing`), every
+ * card has a place of its own and lies straight, and the part of it in view is a button that names it.
  */
-function stackPile(gs: GameState, seat: Seat): string {
+function stackPile(gs: GameState, seat: Seat, choosing = false): string {
   const them = esc(seat.opponent);
   const n = gs.stack.length;
   return [...gs.stack].reverse().map((entry, i) => {
-    const d = Math.min(i, PILE_DEPTH);
-    const at = entry.target ? `<span class="stack-target">→ ${esc(targetOf(gs, seat, entry.target, entry.playerId))}</span>` : '';
+    const d = choosing ? i : Math.min(i, PILE_DEPTH);
+    const aim = entry.target ? targetOf(gs, seat, entry.target, entry.playerId) : '';
+    const at = aim ? `<span class="stack-target">→ ${esc(aim)}</span>` : '';
+    const pick = choosing
+      ? `<button type="button" class="stack-pick" data-cancel-at="${entry.id}" aria-label="${esc(`Cancel ${n - i} · ${ownedCard(seat, entry.playerId, entry.cardDefId)}${aim && ` → ${aim}`}`)}"></button>`
+      : '';
     return `
-        <div class="stack-entry${i === 0 ? ' stack-top' : ''}" style="--d:${d};--r:${TILT[d]}deg;--x:${LEAN[d]};z-index:${n - i}">
+        <div class="stack-entry${i === 0 ? ' stack-top' : ''}" style="--d:${d};--r:${choosing ? 0 : TILT[d]}deg;--x:${choosing ? 0 : LEAN[d]};z-index:${n - i}">
           ${cardHtml({ id: entry.cardInstanceId, defId: entry.cardDefId, exhausted: false, counters: 0 })}
           <span class="stack-no" aria-hidden="true">${n - i}</span>
           <div class="stack-entry-info"><span class="stack-badge">${n - i}</span> <span>${CARD_DEFS[entry.cardDefId]?.name ?? '?'} (${entry.playerId === seat.uid ? 'YOU' : them})</span>${at && ` ${at}`}</div>
+          ${pick}
         </div>`;
   }).join('');
 }

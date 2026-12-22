@@ -4,11 +4,12 @@
 import type { ActionType } from '../../game/actions/types';
 import { CARD_DEFS } from '../../game/constants';
 import { getOpponentState, getPartialRitualMatches, getPlayerState, ritualChances } from '../../game/engine';
-import { getPending } from '../../game/pending';
+import { getPending, opponentOf } from '../../game/pending';
 import { canAttack, canBlock, isBeing, isLandscape, landscapesOf, priceOf } from '../../game/rules';
 import { esc } from '../../ui/escape';
 import { icon } from '../../ui/icons';
 import type { CardInstance, GamePhase, GameState, PendingKind, PlayerGameState } from '../../types';
+import { blocksOf } from './blockers';
 import { cardHtml, kindIcon, mouseHint, type CardLook } from './cards';
 import { phaseOf, type Seat } from './words';
 
@@ -23,6 +24,12 @@ export interface Table {
   readonly handOrder: readonly string[];
   /** The card the player has picked: a spell to aim, or a being to block with. */
   readonly selected: string | null;
+  /**
+   * On the wide board, the player's Cancel aimed at the stack (`selected`): its pile opens out for a click on the card
+   * that it takes. `exile`: what its other use costs, a new Ancient for it, when the rules allow that now: its WP, whether
+   * that is all the player has, and the whole price in words.
+   */
+  readonly cancelling: { readonly exile: { readonly cost: number; readonly all: boolean; readonly price: string } | null } | null;
   /** The pictures for the player's deck and for the other one's hand. */
   readonly cardBacks: { readonly mine: string; readonly theirs: string };
   /** The phase at which a local game stops. */
@@ -87,6 +94,10 @@ export function boardView(gs: GameState, table: Table) {
   /** The being picked to block, while its attacker isn't. */
   const blocker = blocking ? ps.battlefield.find(c => c.id === selected) : undefined;
   const inRitual = (c: CardInstance): boolean => opp.ritualZone.includes(c);
+  // On the wide board a blocker stands in front of its attacker (blockers.ts), and its place in the row stays.
+  const inFront = new Set(table.wide ? [seat.uid, opponentOf(gs, seat.uid)].flatMap(uid => blocksOf(gs, uid).map(b => b.blocker)) : []);
+  const being = (c: CardInstance, look: CardLook): string =>
+    (inFront.has(c.id) ? `<div class="being-slot is-blocking">${card(c, { ...look, blocking: true })}</div>` : card(c, look));
 
   const forming = getPartialRitualMatches(gs, seat.uid);
   const buttons = actionBar(gs, table, chances.size > 0);
@@ -109,7 +120,7 @@ export function boardView(gs: GameState, table: Table) {
       oppAncient: opp.ancient ? card(opp.ancient) : NO_ANCIENT,
       oppLandscapes: oppLandscapes.map(c => card(c, { inRitual: inRitual(c) })).join(''),
       oppBeings: [
-        ...oppBeings.map(c => card(c, {
+        ...oppBeings.map(c => being(c, {
           attacking: attacking(c), inRitual: inRitual(c), interactive: attacking(c) && blocker !== undefined && canBlock(blocker, c),
         })),
         ...opp.limbo.filter(isBeing).map(c => card(c, { onStack: true })),
@@ -118,7 +129,7 @@ export function boardView(gs: GameState, table: Table) {
         || '<div class="drop-hint">Pick your attackers</div>',
       myAncient: ps.ancient ? card(ps.ancient, { interactive: myPriority }) : NO_ANCIENT,
       myBeings: [
-        ...myBeings.map(c => (myAttackers.includes(c) ? '<div class="being-slot"></div>' : card(c, {
+        ...myBeings.map(c => (myAttackers.includes(c) ? '<div class="being-slot"></div>' : being(c, {
           interactive: myTurn || blocking, draggable: myTurn && (gs.phase === 'play1' || gs.phase === 'play2'),
           attacking: attacking(c), blocking: !!ps.blockers[c.id], picksAttacker: c === blocker,
         }))),
@@ -200,8 +211,9 @@ export const discardThreeButton = (table: Table): string =>
 
 /** The ground under the cards has the phase's color. */
 const GROUND: Readonly<Record<GamePhase, string>> = { replenish: 'lightblue', draw: 'blue', play1: 'green', combat: 'red', play2: 'green', end: 'yellow' };
-export const ground = (phase: GamePhase): string =>
-  `<div class="game-area-bg" style="background-image:url('${import.meta.env.BASE_URL}arena/Scape_Ground_${GROUND[phase]}.png')"></div>`;
+/** The phase's picture: its dark stone is the ground, and on the wide board its bar of the phase's colour is the line between the sides. */
+export const groundUrl = (phase: GamePhase): string => `${import.meta.env.BASE_URL}arena/Scape_Ground_${GROUND[phase]}.png`;
+export const ground = (phase: GamePhase): string => `<div class="game-area-bg" style="background-image:url('${groundUrl(phase)}')"></div>`;
 
 /** What is on the board, as data for the styles and the browser tests: numbers and words the wide board puts into sentences. */
 export function boardData(gs: GameState, uid: string): Record<string, string | number> {
@@ -230,21 +242,35 @@ function actionBar(gs: GameState, { seat, wide, can }: Table, ritual: boolean): 
   const passing = (look: string, label = `${icon('bolt')} Pass Priority`): string => button('btn-pass-priority', look, label, wide ? ' title="Or press Space"' : '');
   const playing = (wait === 'main' || wait === 'early') && gs.phase !== 'combat';
 
+  // On the wide board the place of Pass Priority, at the foot, holds the next step of a fight too, so that the mouse
+  // can stay there through it; the line keeps the rest. A phone has them all in its bar.
   if (wait === 'blocks') {
-    right.push(button('btn-done-blocks', 'btn-green pulse-anim', `${icon('block')} Done Blocking`));
+    const done = button('btn-done-blocks', 'btn-green pulse-anim', `${icon('block')} Done Blocking`);
+    if (wide) pass = done;
+    else right.push(done);
   } else if (wait !== 'main' && wait !== 'early') {
-    // Label the window the player is actually in, so "pass" is not ambiguous.
-    pass = passing('btn-gold pulse-anim', wait === 'predamage' ? `${icon('bolt')} Pass Priority (before damage)` : undefined);
+    // Label the window the player is actually in, so "pass" is not ambiguous. The wide board's line says it
+    // ("Last answers before the damage"), and the button at its foot has room for two words.
+    pass = passing('btn-gold pulse-anim', wait === 'predamage' && !wide ? `${icon('bolt')} Pass Priority (before damage)` : undefined);
   } else if (playing) {
     // End Turn first on the left: never where Pass Priority stands (at the right end, or on the wide
     // board at the foot of the stack), so a second quick press on Pass Priority can't end the turn.
     left.push(button('btn-end-turn', '', `${icon('end-turn')} End Turn`));
-    pass = passing('btn-gold');
+    // In the first play phase a pass on an empty stack goes into combat when a being can attack (engine.ts
+    // advancePhase): the wide board's button says so.
+    const intoCombat = wide && gs.phase === 'play1' && gs.stack.length === 0 && getPlayerState(gs, seat.uid).battlefield.some(canAttack);
+    pass = passing('btn-gold', intoCombat ? `${icon('attack')} Enter Combat` : undefined);
     right.push(button('btn-next-phase', 'btn-green', `${icon('play')} Next Phase`));
   } else if (gs.combatStep === 'attackers') {
     const more = moreAttackers(getPlayerState(gs, seat.uid)).length;
-    if (more > 0) left.push(button('btn-attack-all', 'btn-danger', `${icon('attack')} Attack with All (${more})`));
-    right.push(button('btn-done-attackers', 'btn-danger', `${icon('check')} Done Declaring Attackers`));
+    const all = more > 0 ? button('btn-attack-all', 'btn-danger', `${icon('attack')} Attack with All (${more})`) : '';
+    if (wide) pass = `${all}${button('btn-done-attackers', 'btn-danger pulse-anim', `${icon('check')} Done Attacking`)}`;
+    else {
+      if (all) left.push(all);
+      right.push(button('btn-done-attackers', 'btn-danger', `${icon('check')} Done Declaring Attackers`));
+    }
+  } else if (wide) {
+    pass = button('btn-next-phase', 'btn-danger', `${icon('attack')} Choose Attackers`);
   } else {
     right.push(button('btn-next-phase', 'btn-green', `${icon('play')} ${gs.combatStep === 'pre' ? 'Enter Attackers Phase' : 'Enter Combat'}`));
   }

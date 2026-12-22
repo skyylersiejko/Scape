@@ -301,7 +301,7 @@ pure helper tests `*.unit.test.ts`. Add new folders to `lib/tsconfig.json`'s
 | `lib/clock.ts` | `installPausedClock(context, start)`, `advance(context, ms)`, `DEFAULT_CLOCK_START` |
 | `lib/console.ts` | `ConsoleCapture` (`entries`, `problems()`, `unexpected(rules)`), `assertNoUnexpectedConsole(captures, rules)`, `KNOWN_PREEXISTING`, `formatEntry` |
 | `lib/artifacts.ts` | `saveFailureArtifacts(page, name, { console, json, error })` (screenshot, DOM, console, JSON, error into `test-results/<name>/`), `resultsDir(name)` |
-| `lib/input.ts` | `clickVisible(locator, { button, clickCount, timeout })` |
+| `lib/input.ts` | `clickVisible(locator, { button, timeout })` |
 | `lib/cups.ts` | `cupFrom(from)` and `cupTable(k, at, more)`: a Saturday Cup around the moment of the run, and the rows of one that was played |
 | `lib/paths.ts` | `BOT_DEMO_DIR`, `TEST_RESULTS_DIR`, `E2E_DIST_DIR`, `VITE_CONFIG_FILE` |
 

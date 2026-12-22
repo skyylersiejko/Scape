@@ -1,8 +1,10 @@
-// The lines of the blocks, over the board: from a blocker to the attacker it blocks, the viewer's in
-// cyan and the other player's in orange, and from the being the viewer has picked to the pointer.
+// The lines of the blocks, over the board: from a blocker to the attacker it blocks until the damage, the
+// viewer's in cyan and the other player's in orange, and from the being the viewer has picked to the pointer.
 import type { CardId, Uid } from '../../game/actions/types';
-import { getOpponentState, getPlayerState } from '../../game/engine';
+import { getPlayerState } from '../../game/engine';
+import { opponentOf } from '../../game/pending';
 import type { GameState } from '../../types';
+import { blocksOf } from './blockers';
 
 const MINE = '#00ffff';
 const THEIRS = '#ff8c00';
@@ -16,14 +18,12 @@ interface Line { readonly from: CardId; readonly to: CardId | 'pointer'; readonl
 function linesOf(gs: GameState, uid: Uid, picked: CardId | null): Line[] {
   if (gs.phase !== 'combat') return [];
   const mine = getPlayerState(gs, uid);
-  const lines = (blockers: Readonly<Record<CardId, CardId>>, color: string): Line[] =>
-    Object.entries(blockers).map(([from, to]) => ({ from, to, color }));
-  // The viewer's own only while they can still be changed.
+  const lines = (by: Uid, color: string): Line[] => blocksOf(gs, by).map(({ blocker, attacker }) => ({ from: blocker, to: attacker, color }));
   const blocking = gs.combatStep === 'blocks' && gs.currentTurn !== uid;
   return [
     ...(blocking && picked !== null && mine.battlefield.some((c) => c.id === picked) ? [{ from: picked, to: 'pointer', color: MINE } as const] : []),
-    ...(blocking ? lines(mine.blockers, MINE) : []),
-    ...lines(getOpponentState(gs, uid).blockers, THEIRS),
+    ...lines(uid, MINE),
+    ...lines(opponentOf(gs, uid), THEIRS),
   ];
 }
 

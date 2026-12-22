@@ -113,24 +113,31 @@ describe("the wide board's line between the two sides", () => {
     expect([...el.querySelectorAll('.center-phase-desc .forms-tag')].map((t) => t.textContent)).toEqual(['Ignite Surge', 'Primal Ignite']);
   });
 
-  // Pass Priority is not among them: it stands at the right of the hand (popups.ts passButton).
-  it.each<[string, GameState, string[], boolean]>([
-    ['Ann\'s play phase', at(ANN, 'play1'), ['[end-turn] End Turn', '[ritual] Rituals', '[play] Next Phase'], true],
-    ['ten cards in her yard', having(at(ANN, 'play1'), { yard: LANDS(10) }), ['[end-turn] End Turn', '[ritual] Rituals', '[skull] Last Breath', '[play] Next Phase'], true],
-    ['two landscapes in her ritual zone', having(at(ANN, 'play1'), { ritualZone: LANDS(2) }), ['[end-turn] End Turn', '[ritual] Rituals', '[draw] Draw a card', '[play] Next Phase'], true],
-    ['her attackers', at(ANN, 'combat', 'attackers'), ['[attack] Attack with All (1)', '[check] Done Declaring Attackers'], false],
-    ['her attackers, and a spell to study', having(at(ANN, 'combat', 'attackers'), { yard: ['ignite'], battlefield: ['landscape'] }), ['[ritual] Rituals', '[check] Done Declaring Attackers'], false],
-    ['her answer in Bo\'s turn', at(BO, 'play2', 'none', ANN), [], true],
-    ['the same, and a spell to study', having(at(BO, 'play2', 'none', ANN), { yard: ['ignite'], battlefield: ['landscape'] }), ['[ritual] Rituals'], true],
-    ['the same, and a spell that she can\'t pay for', having(at(BO, 'play2', 'none', ANN), { yard: ['spike'], battlefield: ['landscape'] }), [], true],
-    ['the same, and ten cards in her yard', having(at(BO, 'play2', 'none', ANN), { yard: LANDS(10) }), ['[skull] Last Breath'], true],
-    ['the same, and two landscapes in her ritual zone', having(at(BO, 'play2', 'none', ANN), { ritualZone: LANDS(2) }), ['[draw] Draw a card'], true],
-    ['Bo has priority', having(at(BO, 'play2'), { yard: [...LANDS(10), 'ignite'], battlefield: ['landscape'], ritualZone: LANDS(2) }), [], false],
-  ])('the buttons beside it are what the rules allow now: %s', (_when, state, expected, pass) => {
+  // Pass Priority is not among them, nor the next step of a fight: they stand at the right of the hand (popups.ts
+  // passButton), so that the mouse can stay there through it. In the first play phase Pass Priority goes into combat
+  // when a being can attack (Ann's Merfolk), and says so.
+  const PASS = ['btn-pass-priority [bolt] Pass Priority'];
+  it.each<[string, GameState, string[], string[]]>([
+    ['Ann\'s play phase', at(ANN, 'play1'), ['[end-turn] End Turn', '[ritual] Rituals', '[play] Next Phase'], ['btn-pass-priority [attack] Enter Combat']],
+    ['her play phase, nobody to attack', having(at(ANN, 'play1'), { battlefield: ['landscape'] }), ['[end-turn] End Turn', '[ritual] Rituals', '[play] Next Phase'], PASS],
+    ['her second play phase', at(ANN, 'play2'), ['[end-turn] End Turn', '[ritual] Rituals', '[play] Next Phase'], PASS],
+    ['ten cards in her yard', having(at(ANN, 'play1'), { yard: LANDS(10) }), ['[end-turn] End Turn', '[ritual] Rituals', '[skull] Last Breath', '[play] Next Phase'], PASS],
+    ['two landscapes in her ritual zone', having(at(ANN, 'play1'), { ritualZone: LANDS(2) }), ['[end-turn] End Turn', '[ritual] Rituals', '[draw] Draw a card', '[play] Next Phase'], PASS],
+    ['her start of combat', at(ANN, 'combat'), [], ['btn-next-phase [attack] Choose Attackers']],
+    ['her attackers', at(ANN, 'combat', 'attackers'), [], ['btn-attack-all [attack] Attack with All (1)', 'btn-done-attackers [check] Done Attacking']],
+    ['her attackers, and a spell to study', having(at(ANN, 'combat', 'attackers'), { yard: ['ignite'], battlefield: ['landscape'] }), ['[ritual] Rituals'], ['btn-done-attackers [check] Done Attacking']],
+    ['her blocks in Bo\'s turn', at(BO, 'combat', 'blocks', ANN), [], ['btn-done-blocks [block] Done Blocking']],
+    ['before the damage', at(ANN, 'combat', 'pre-damage'), [], PASS],
+    ['her answer in Bo\'s turn', at(BO, 'play2', 'none', ANN), [], PASS],
+    ['the same, and a spell to study', having(at(BO, 'play2', 'none', ANN), { yard: ['ignite'], battlefield: ['landscape'] }), ['[ritual] Rituals'], PASS],
+    ['the same, and a spell that she can\'t pay for', having(at(BO, 'play2', 'none', ANN), { yard: ['spike'], battlefield: ['landscape'] }), [], PASS],
+    ['the same, and ten cards in her yard', having(at(BO, 'play2', 'none', ANN), { yard: LANDS(10) }), ['[skull] Last Breath'], PASS],
+    ['the same, and two landscapes in her ritual zone', having(at(BO, 'play2', 'none', ANN), { ritualZone: LANDS(2) }), ['[draw] Draw a card'], PASS],
+    ['Bo has priority', having(at(BO, 'play2'), { yard: [...LANDS(10), 'ignite'], battlefield: ['landscape'], ritualZone: LANDS(2) }), [], []],
+  ])('the buttons beside it are what the rules allow now: %s', (_when, state, expected, foot) => {
     const { el } = open(state);
     expect([...el.querySelectorAll('.action-bar button')].map((b) => seen(b).trim())).toEqual(expected);
-    expect([...el.querySelectorAll('.foot-right > button')].map((b) => `${b.id} ${seen(b).trim()}`))
-      .toEqual(pass ? ['btn-pass-priority [bolt] Pass Priority'] : []);
+    expect([...el.querySelectorAll('.foot-right > button')].map((b) => `${b.id} ${seen(b).trim()}`)).toEqual(foot);
   });
 
   it.each([

@@ -75,6 +75,17 @@ describe('the wide board, laid out as in Magic', () => {
     }
   });
 
+  it("the line between the sides carries its phase's picture itself, whose bar it shows, as the ground does", () => {
+    // Not through a custom property: a url() there is read from the style sheet's folder, which the app's relative paths miss.
+    const pictures = { replenish: 'lightblue', draw: 'blue', play1: 'green', combat: 'red', play2: 'green', end: 'yellow' } as const;
+    for (const [phase, colour] of Object.entries(pictures)) {
+      const { el } = open({ ...annsTurn(), phase: phase as GameState['phase'] });
+      expect(el.querySelector<HTMLElement>('.center-phase-banner')!.style.backgroundImage, phase).toContain(`arena/Scape_Ground_${colour}.png`);
+      expect(el.querySelector<HTMLElement>('.game-area-bg')!.style.backgroundImage, phase).toContain(`arena/Scape_Ground_${colour}.png`);
+      expect(el.querySelector('.game-area')!.getAttribute('style') ?? '', phase).not.toContain('url(');
+    }
+  });
+
   it("each side's landscapes lie on its outside, its beings towards the middle", () => {
     const { el } = open(annsTurn());
     expect(kinds(el, '.game-area').filter((k) => k.endsWith('-area') || k.startsWith('center'))).toEqual(['opponent-area', 'center-phase-banner', 'player-area']);

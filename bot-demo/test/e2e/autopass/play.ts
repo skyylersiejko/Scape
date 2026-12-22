@@ -176,7 +176,7 @@ async function click(page: Page, action: Action): Promise<boolean> {
   try {
     await page.mouse.move(0, 0);
     await clickVisible(page.locator(action.selector), {
-      timeout: CLICK_MS, button: action.how === 'rightclick' ? 'right' : 'left', clickCount: action.how === 'dblclick' ? 2 : 1,
+      timeout: CLICK_MS, button: action.how === 'rightclick' ? 'right' : 'left',
     });
     return action.then ? await clickInBox(page, action.then, CLICK_MS) : true;
   } catch {

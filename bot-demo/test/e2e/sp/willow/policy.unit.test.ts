@@ -25,7 +25,7 @@ function side(extra: Partial<SideView> = {}): SideView {
 
 const noOverlays: OverlayViews = {
   turnPopup: null, win: null, damageChoice: null, target: null, ancientChoice: null,
-  waspPayment: null, waspDiscard: null, ritualTarget: null, other: [],
+  waspPayment: null, waspDiscard: null, ritualTarget: null, stackPicks: null, other: [],
 };
 
 function view(extra: Partial<GameView> = {}): GameView {
@@ -80,6 +80,13 @@ describe('the scripted player', () => {
   it('asked which card its Cancel takes, it takes the top one', () => {
     const picker = view({ overlays: { ...noOverlays, target: [{ target: 's3', text: "3 · Willow's Cancel" }, { target: 's2', text: '2 · your Cancel' }, { target: 's1', text: "1 · Willow's Spike" }] } });
     expect(decide(picker, newTurnMemory())[0].selector).toBe('#target-overlay .btn-target[data-target="s3"]');
+  });
+
+  it('with the stack opened out for its Cancel on the wide board, it takes the top card there', () => {
+    const pile = view({ turn: 'bot', buttons: btn('btn-pass-in-stack', 'btn-pass-priority'), hand: [inHand('Cancel', 'spell', 3)], overlays: { ...noOverlays, stackPicks: ['s3', 's2', 's1'] } });
+    expect(decide(pile, newTurnMemory()).map((a) => [a.selector, a.label])).toEqual([
+      ['.stack-col.is-choosing .stack-pick[data-cancel-at="s3"]', 'cancel the top card of the stack'],
+    ]);
   });
 
   it("does not answer Willow's stack before the game asks (no action-bar Pass button yet)", () => {
@@ -147,6 +154,16 @@ describe('the scripted player', () => {
     expect(labels(one)).toEqual(['attack with Pondus', 'done declaring attackers']);
     const two = view({ phase: 'COMBAT · ATTACKERS', you: side({ beings: [ready, being('Merfolk', 2, 2)] }), buttons: btn('btn-attack-all', 'btn-done-attackers') });
     expect(labels(two)).toEqual(['attack with all (2)', 'done declaring attackers']);
+  });
+
+  it('passes before the damage, in either turn, and waits while the button is disabled', () => {
+    // The wide board's button says only "Pass Priority": its line says the rest.
+    const pass = (disabled: boolean) => ({ 'btn-pass-priority': { text: '[bolt] Pass Priority', disabled } });
+    expect(labels(view({ phase: 'COMBAT · PRE-DAMAGE', buttons: pass(false) }))).toEqual(['pass priority before damage']);
+    expect(labels(view({ phase: 'COMBAT · PRE-DAMAGE', turn: 'bot', buttons: pass(false) }))).toEqual(['pass priority before damage']);
+    expect(labels(view({ phase: 'COMBAT · PRE-DAMAGE', buttons: pass(true) }))).toEqual([]);
+    const attack = view({ phase: 'COMBAT · ATTACKERS', you: side({ beings: [being('Pondus', 3, 3), being('Merfolk', 2, 2)] }), buttons: btn('btn-attack-all', 'btn-done-attackers') });
+    expect(labels({ ...attack, buttons: { ...attack.buttons, 'btn-attack-all': { text: 'btn-attack-all', disabled: true } } })).toEqual(['done declaring attackers']);
   });
 
   it('waits through replenish and draw', () => {

@@ -713,7 +713,7 @@ button.btn-target.is-player:hover { background:#d06a5a; }
   .action-bar button, .action-bar button#btn-pass-priority, .action-bar button#btn-next-phase,
   .action-bar button#btn-end-turn { min-height: 46px; }
   .btn-settings { font-size: 20px; }
-  /* The mouse's and keyboard's hints (double-click, right-click, drag, SPACE) say nothing to a
+  /* The mouse's and keyboard's hints (click, right-click, drag, SPACE) say nothing to a
      finger: the action sheet does it all (§6.6). The ritual popup goes as at ≤ 767 px (§6.2): over a
      tablet's board it hides your Ancient, and the sheet and Rituals carry rituals. */
   .mouse-tip, .ritual-zone .ritual-hint, .hand-label,

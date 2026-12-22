@@ -79,6 +79,37 @@ describe('the windows over the board', () => {
     expect((column.querySelector('.stack-pile') as HTMLElement).style.getPropertyValue('--deep')).toBe('5');
   });
 
+  it("the wide board's stack with a Cancel aimed at it: each card straight in a place of its own, a button that names it, a new Ancient under the pile", () => {
+    const stack = [
+      { id: 's1', cardDefId: 'ignite', playerId: BOT, target: 'opponent' },
+      { id: 's2', cardDefId: 'cancel', playerId: HUMAN, target: 's1' },
+      { id: 's3', cardDefId: 'cancel', playerId: BOT, target: 's2' },
+    ];
+    const s = { ...genesis(), priorityPlayer: HUMAN, stack } as GameState;
+    const price = 'It costs 3 WP and leaves the game. The new one takes the place of Misty Isle.';
+    const column = draw(stackColumn(s, willow, { exile: { cost: 3, all: false, price } }));
+    expect(words(column, '.stack-title')).toEqual(['[cancel] Cancel which one?']);
+    // From the top down, mine too; every one in a place of its own (deeper than a pile shows otherwise), none askew.
+    expect([...column.querySelectorAll<HTMLElement>('.stack-pick')].map((b) => [b.dataset.cancelAt, b.getAttribute('aria-label')])).toEqual([
+      ['s3', "Cancel 3 · Willow's Cancel → your Cancel (2)"],
+      ['s2', "Cancel 2 · your Cancel → Willow's Ignite (1)"],
+      ['s1', "Cancel 1 · Willow's Ignite → You"],
+    ]);
+    const place = (e: HTMLElement) => ['--d', '--r', '--x'].map((v) => e.style.getPropertyValue(v));
+    expect([...column.querySelectorAll<HTMLElement>('.stack-entry')].map(place)).toEqual([['0', '0deg', '0'], ['1', '0deg', '0'], ['2', '0deg', '0']]);
+    expect((column.querySelector('.stack-col') as HTMLElement).style.getPropertyValue('--deep')).toBe('2');
+    const exile = column.querySelector<HTMLElement>('#btn-exile-for-ancient')!;
+    expect([seen(exile), exile.title]).toEqual(['[ancient] Exile it for a new Ancient: 3 WP', price]);
+    expect(column.querySelector('.stack-top-line')).toBeNull();
+    // With the last WP it says so; when the rules do not allow it now, there is no button.
+    expect(words(draw(stackColumn(s, willow, { exile: { cost: 3, all: true, price } })), '#btn-exile-for-ancient')).toEqual(['[ancient] Exile it for a new Ancient: 3 WP, all you have']);
+    expect(draw(stackColumn(s, willow, { exile: null })).querySelector('#btn-exile-for-ancient')).toBeNull();
+    // A name is text.
+    const theirs = draw(stackColumn(s, hostile, { exile: null }));
+    expect(theirs.querySelector('img[src="x"]')).toBeNull();
+    expect(theirs.querySelector('.stack-pick')!.getAttribute('aria-label')).toBe(`Cancel 3 · ${HOSTILE}'s Cancel → your Cancel (2)`);
+  });
+
   it("Flock Control offers the other player's beings, and nothing else of theirs", () => {
     const s: GameState = { ...combat(), pendingRitualTarget: { ritualName: 'Flock Control', uid: HUMAN } };
     const withLand = withPlayer(s, BOT, (p) => ({ ...p, battlefield: [...p.battlefield, makeInstance('landscape', 'b2')] }));
