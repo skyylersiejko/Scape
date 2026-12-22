@@ -23,7 +23,7 @@ import type { GameConfig } from '../types';
  * shapes, action encoding, rules, or anything that changes how a log replays
  * (engine rules, RNG consumption order, id scheme, digest).
  */
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 // ---------------------------------------------------------------------------
 // Limits: the protocol's timings and bounds. They are built-in constants, never
@@ -379,6 +379,7 @@ export const ACTION_TYPES = [
   'playCard',
   'declareAttackers',
   'declareBlockers',
+  'withdrawBlockers',
   'finishBlocks',
   'chooseDamageMode',
   'useAncient',
@@ -389,6 +390,7 @@ export const ACTION_TYPES = [
   'ritualAdd',
   'ritualRemove',
   'ritualDraw',
+  'ritualForm',
   'resolveRitualTarget',
   'cancelRitualTarget',
   'cultivate',

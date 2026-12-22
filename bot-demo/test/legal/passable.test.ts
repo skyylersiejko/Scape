@@ -43,12 +43,13 @@ function passed(s: GameState, kind = getPending(s)?.kind): GameState {
   return passed(act(s, wait.actors[0], { t: 'passPriority' })!, kind);
 }
 
-/** What needs no priority: landscapes given up, the ritual zone, three cards discarded for one. `all` is every card there is, whoever's it is. */
+/** What needs no priority: landscapes given up, the ritual zone and its rituals, three cards discarded for one. `all` is every card there is, whoever's it is. */
 function freeMoves(s: GameState, uid: Uid): GameAction[] {
   const all = [...cardsOf(s.p1State), ...cardsOf(s.p2State)].map(c => c.id);
   const [one, two, three] = getPlayerState(s, uid).hand.map(c => c.id);
   return [
     { t: 'ritualDraw' },
+    { t: 'ritualForm' },
     ...(three === undefined ? [] : [{ t: 'discardThree' as const, cardIds: [one, two, three] as [string, string, string] }]),
     ...all.flatMap((cardId): GameAction[] => [{ t: 'sacrificeLandscape', cardId }, { t: 'ritualAdd', cardId }, { t: 'ritualRemove', cardId }]),
     ...(s.pendingRitualTarget ? all.map((target): GameAction => ({ t: 'resolveRitualTarget', target })) : []),

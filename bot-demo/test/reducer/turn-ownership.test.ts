@@ -160,7 +160,9 @@ describe('engine review F1: the player who is not toAct cannot act out of turn o
     // Had the first step been taken, the second and the target would be refused too.
     const first = accepted(applyAction(s, C, { t: 'ritualAdd', cardId: 'c902' }, local(NOW + 2000)));
     expect(rejected(applyAction(first, C, { t: 'ritualAdd', cardId: 'c903' }, online(NOW + 2001)))).toBe(NOT_YOUR_TURN);
-    const second = accepted(applyAction(first, C, { t: 'ritualAdd', cardId: 'c903' }, local(NOW + 2001)));
+    const laid = accepted(applyAction(first, C, { t: 'ritualAdd', cardId: 'c903' }, local(NOW + 2001)));
+    expect(rejected(applyAction(laid, C, { t: 'ritualForm' }, online(NOW + 2002)))).toBe(NOT_YOUR_TURN);
+    const second = accepted(applyAction(laid, C, { t: 'ritualForm' }, local(NOW + 2002)));
     expect(second.pendingRitualTarget).toEqual({ ritualName: 'Flock Control', uid: C });
     expect(rejected(applyAction(second, C, { t: 'resolveRitualTarget', target: 'c904' }, online(NOW + 2002)))).toBe(NOT_YOUR_TURN);
     expect(rejected(applyAction(second, C, { t: 'cancelRitualTarget' }, online(NOW + 2002)))).toBe(NOT_YOUR_TURN);

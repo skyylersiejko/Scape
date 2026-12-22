@@ -3,11 +3,14 @@
 // frames. Everything here follows from the state and from what the player has picked: markup, no listeners.
 import type { ActionType } from '../../game/actions/types';
 import { CARD_DEFS } from '../../game/constants';
-import { getOpponentState, getPartialRitualMatches, getPlayerState, ritualChances } from '../../game/engine';
+import {
+  TWO_FOR_A_CARD, getOpponentState, getPartialRitualMatches, getPlayerState, readyRitual, ritualChances, ritualProgress,
+} from '../../game/engine';
 import { getPending, opponentOf } from '../../game/pending';
 import { canAttack, canBlock, isBeing, isLandscape, landscapesOf, priceOf } from '../../game/rules';
 import { esc } from '../../ui/escape';
 import { icon } from '../../ui/icons';
+import { recipeCard } from '../../ui/rulesLookup';
 import type { CardInstance, GamePhase, GameState, PendingKind, PlayerGameState } from '../../types';
 import { blocksOf } from './blockers';
 import { cardHtml, kindIcon, mouseHint, type CardLook } from './cards';
@@ -101,6 +104,7 @@ export function boardView(gs: GameState, table: Table) {
 
   const forming = getPartialRitualMatches(gs, seat.uid);
   const buttons = actionBar(gs, table, chances.size > 0);
+  const head = ritualHead(gs, table);
 
   return {
     gs, seat, table, ps, opp, myTurn, myPriority, oppLandscapes, oppBeings, myLandscapes, myBeings, hand, myAttackers, attacking, blocking,
@@ -114,8 +118,14 @@ export function boardView(gs: GameState, table: Table) {
     lands: landscapesOf(gs, seat.uid),
     /** The rituals that the cards in the player's ritual zone can still form. */
     forming,
-    /** The ritual zone glows: a ritual is begun there, or one can be formed now. */
-    ritualLit: forming.length > 0 || chances.size > 0,
+    /** The ritual zone glows: a ritual is begun there, its cards make one up, or one can be formed now. */
+    ritualLit: forming.length > 0 || chances.size > 0 || head.ready,
+    /** Over the ritual zone: the button of the ritual its cards make up, and Undo. */
+    ritualHead: head.html,
+    /** Its cards make up a ritual: the gold button that forms it is there. */
+    ritualReady: head.ready,
+    /** Under the ritual zone: the rituals its cards are on the way to. */
+    onTheWay: onTheWay(gs, seat.uid),
     cards: {
       oppAncient: opp.ancient ? card(opp.ancient) : NO_ANCIENT,
       oppLandscapes: oppLandscapes.map(c => card(c, { inRitual: inRitual(c) })).join(''),
@@ -154,6 +164,38 @@ export function boardView(gs: GameState, table: Table) {
 }
 
 const NO_ANCIENT = '<div class="no-ancient">NO<br>ANCIENT</div>';
+
+/**
+ * Over the ritual zone, once cards lie there: the ritual they make up, as the gold button that forms it (two of one
+ * name: the one that gives them up for a card), and Undo, which sends every card back where it came from.
+ */
+function ritualHead(gs: GameState, { seat, can }: Table): { html: string; ready: boolean } {
+  if (getPlayerState(gs, seat.uid).ritualZone.length === 0) return { html: '', ready: false };
+  const formed = can('ritualForm') ? readyRitual(gs, seat.uid) : undefined;
+  const draw = can('ritualDraw');
+  const buttons = [
+    formed ? `<button id="btn-zone-form" class="btn-gold">${icon('ritual')} Form ${esc(formed.name)}</button>` : '',
+    draw ? `<button id="btn-zone-draw" class="btn-gold">${icon('draw')} Draw a card for both</button>` : '',
+    can('ritualRemove') ? `<button id="btn-zone-undo" title="Every card of the zone goes back where it came from">${icon('return')}<span class="undo-word"> Undo</span></button>` : '',
+  ].join('');
+  return { html: buttons && `<div class="ritual-head">${buttons}</div>`, ready: !!formed || draw };
+}
+
+/**
+ * Under the ritual zone: each ritual its cards are on the way to, how many of its cards lie there, and the card it takes
+ * next. Where the window leaves little room the styles show only the names and the numbers; the whole line is the tooltip.
+ */
+function onTheWay(gs: GameState, uid: string): string {
+  const ways = ritualProgress(gs, uid).map(({ name, have, of, next }) => {
+    const { words } = recipeCard(next);
+    const which = name === TWO_FOR_A_CARD ? 'another' : /^[aeiou]/i.test(words) ? 'an' : 'a';
+    return { name, count: `${have} of ${of}`, next: `, next ${which} ${words}` };
+  });
+  if (ways.length === 0) return '';
+  const whole = `On the way: ${ways.map(w => `${w.name} ${w.count}${w.next}`).join(' · ')}`;
+  const entries = ways.map(w => `<span class="way-entry"><b>${esc(w.name)}</b> ${w.count.replaceAll(' ', '&nbsp;')}<span class="way-next">${esc(w.next)}</span></span>`);
+  return `<div class="ritual-way" title="${esc(whole)}"><span class="way-lead">On the way: </span>${entries.join(' · ')}</div>`;
+}
 
 const cardCount = (n: number): string => `${n} ${n === 1 ? 'card' : 'cards'}`;
 

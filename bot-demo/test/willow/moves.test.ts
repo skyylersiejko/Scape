@@ -68,7 +68,7 @@ const ANCIENT: Row[] = [
 
 const RITUALS: Row[] = [
   ['two Wasps for the player\'s Shroon', { turn: 'me', me: { field: [...lands(5), 'wasp', 'wasp'] }, opp: { field: ['insect', 'shroon'] } },
-    [{ t: 'ritualAdd', cardId: '$me.wasp' }, { t: 'ritualAdd', cardId: '$me.wasp#2' }, { t: 'resolveRitualTarget', target: '$opp.shroon' }]],
+    [{ t: 'ritualAdd', cardId: '$me.wasp' }, { t: 'ritualAdd', cardId: '$me.wasp#2' }, { t: 'ritualForm' }, { t: 'resolveRitualTarget', target: '$opp.shroon' }]],
   ['... but not for a Merfolk', { turn: 'me', me: { field: [...lands(5), 'wasp', 'wasp'] }, opp: { field: ['insect', 'merfolk'] } }, [ADVANCE]],
   ['Evolve, with many landscapes: one becomes a being', { turn: 'me', me: { wp: 20, field: lands(8) } }, [{ t: 'evolve', wp: 8, landscapeId: '$me.landscape' }]],
   ['... but not with two', { turn: 'me', me: { wp: 20, field: lands(2) } }, [ADVANCE]],

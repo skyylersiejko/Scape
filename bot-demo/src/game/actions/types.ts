@@ -20,6 +20,7 @@ export type GameAction =
   | { t: 'playCard'; cardId: CardId; target?: Target; pay?: WaspPay }
   | { t: 'declareAttackers'; cardIds: CardId[]; on: boolean }
   | { t: 'declareBlockers'; pairs: [CardId, CardId][] } // [blocker, attacker]
+  | { t: 'withdrawBlockers'; cardIds: CardId[] } // the blocks of these beings taken back
   | { t: 'finishBlocks' }
   | { t: 'chooseDamageMode'; mode: 'additive' | 'multiplicative' }
   | { t: 'useAncient'; target?: Target }
@@ -30,6 +31,7 @@ export type GameAction =
   | { t: 'ritualAdd'; cardId: CardId }
   | { t: 'ritualRemove'; cardId: CardId }
   | { t: 'ritualDraw' } // the two of one name in the ritual zone for a card
+  | { t: 'ritualForm' } // the ritual that the ritual zone makes up happens
   | { t: 'resolveRitualTarget'; target: Target }
   | { t: 'cancelRitualTarget' }
   | { t: 'cultivate'; yardBeingId: CardId; sacrificeIds: CardId[] }
@@ -85,10 +87,10 @@ export type HandlerTable = { [K in ActionType]?: ActionHandler<K> };
 export const ACTION_FAMILIES = {
   turn: ['advancePhase', 'endTurn', 'claimTimeout', 'claimAbandon'],
   priority: ['passPriority'],
-  combat: ['declareAttackers', 'declareBlockers', 'finishBlocks', 'chooseDamageMode'],
+  combat: ['declareAttackers', 'declareBlockers', 'withdrawBlockers', 'finishBlocks', 'chooseDamageMode'],
   plays: ['playCard'],
   ancients: ['selectAncient', 'reselectAncient', 'useAncient', 'recycle', 'exileCancel'],
-  rituals: ['ritualAdd', 'ritualRemove', 'ritualDraw', 'resolveRitualTarget', 'cancelRitualTarget'],
+  rituals: ['ritualAdd', 'ritualRemove', 'ritualDraw', 'ritualForm', 'resolveRitualTarget', 'cancelRitualTarget'],
   abilities: ['cultivate', 'study', 'evolve', 'nourish', 'lastBreath'],
   sacrifice: ['sacrificeLandscape', 'sacAncientAndLandscapes'],
   discard: ['discard', 'discardThree'],

@@ -26,7 +26,7 @@ const [, , LAPTOP, , LOW, , SQUARE, , SMALLEST] = SIZES;
 const TABLETS = [[1180, 820], [1024, 690]] as const;
 /** The harness's positions, and an online match's own items around some of them. */
 const SCENES = [
-  'play', 'crowd', 'tapped', 'attack', 'buttons', 'charge', 'horde', 'block', 'answer', 'cancel', 'choosing', 'waiting', 'bare', 'play&local', 'crowd&local',
+  'play', 'crowd', 'tapped', 'attack', 'buttons', 'charge', 'horde', 'block', 'answer', 'cancel', 'choosing', 'waiting', 'starting', 'both', 'bare', 'play&local', 'crowd&local',
   'blocks', 'blocked', 'overrun', 'blocks&around=ranked&notices', 'overrun&around=casual&notices',
   'crowd&around=casual&notices', 'block&around=ranked&notices', 'attack&around=casual&notices', 'answer&around=ranked', 'charge&around=casual',
 ];

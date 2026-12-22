@@ -38,7 +38,7 @@ export function everyAction(s: GameState, uid: Uid): GameAction[] {
   const aimed = <A extends GameAction>(a: A): GameAction[] => [a, ...targets.map(target => ({ ...a, target }))];
   const out: GameAction[] = [
     { t: 'passPriority' }, { t: 'finishBlocks' }, { t: 'advancePhase' }, { t: 'endTurn' },
-    { t: 'ritualDraw' }, { t: 'cancelRitualTarget' }, { t: 'lastBreath' }, { t: 'concede' }, { t: 'claimTimeout' }, { t: 'claimAbandon' },
+    { t: 'ritualDraw' }, { t: 'ritualForm' }, { t: 'cancelRitualTarget' }, { t: 'lastBreath' }, { t: 'concede' }, { t: 'claimTimeout' }, { t: 'claimAbandon' },
     { t: 'chooseDamageMode', mode: 'additive' }, { t: 'chooseDamageMode', mode: 'multiplicative' },
     ...aimed({ t: 'useAncient' }),
     ...targets.map((target): GameAction => ({ t: 'resolveRitualTarget', target })),

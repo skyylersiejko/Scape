@@ -1,6 +1,6 @@
 # Scape online play: the contract
 
-Protocol version 4. Version 1 is of Thu 3 Dec 2026 (the `contract` agent, Phase 0), version 2 of Thu 17 Dec 2026 (`p1-contract`, Phase 1), version 3 of Sun 20 Dec 2026, version 4 of Mon 21 Dec 2026. §14 lists what changed.
+Protocol version 5. Version 1 is of Thu 3 Dec 2026 (the `contract` agent, Phase 0), version 2 of Thu 17 Dec 2026 (`p1-contract`, Phase 1), version 3 of Sun 20 Dec 2026, versions 4 and 5 of Mon 21 Dec 2026. §14 lists what changed.
 
 | | |
 |---|---|
@@ -9,7 +9,7 @@ Protocol version 4. Version 1 is of Thu 3 Dec 2026 (the `contract` agent, Phase 
 | Tests | `bot-demo/test/contract/` (the doc-sync test keeps the five machine-readable tables below equal to the code) |
 | Rules evidence | The two rules spikes, run on the RTDB emulator: `bot-demo/tools/rules/spike/VERDICT.md` (Phase 0: GO, every check passed) and `bot-demo/tools/rules/spike-p1/VERDICT-P1.md` (Phase 1) |
 | Rules | `database.rules.json`, generated from `contract.ts` by `bot-demo/tools/rules/`, tested in `bot-demo/test/rules/`. What each rule must do stands in §4 here and in §4 of `SOCIAL.md`; the README (`bot-demo/tools/rules/README.md`) says how the file is built, checked and tested. |
-| State of version 4 | `contract.ts`, `elo.ts` and `tools/config` have all of it. All of its rules are in use and tested: the head (§4.7), accounts (§4.11), ranked play (§4.12), disputes and rulings (§4.13), chat, friends and moderation (`SOCIAL.md`). The engine, the replay and both clients follow the turn window (§6.8). The clients of accounts, chat, friends, ranked play (queue, pairing, apply, ok, disputes, the pending lock), moderation and the admins' desk for disputes and rulings (`src/admin/disputes`, `src/net/disputes.ts`) are built. |
+| State of version 5 | `contract.ts`, `elo.ts` and `tools/config` have all of it. All of its rules are in use and tested: the head (§4.7), accounts (§4.11), ranked play (§4.12), disputes and rulings (§4.13), chat, friends and moderation (`SOCIAL.md`). The engine, the replay and both clients follow the turn window (§6.8). The clients of accounts, chat, friends, ranked play (queue, pairing, apply, ok, disputes, the pending lock), moderation and the admins' desk for disputes and rulings (`src/admin/disputes`, `src/net/disputes.ts`) are built. |
 | Precedence | This document wins over the plans and research drafts it came from. Change it together with the code, and bump `PROTOCOL_VERSION` for anything incompatible (§11). |
 
 Two players open Scape, enter an online lobby, press **Play Online** or **Play Ranked**, are paired, and play a complete match, with reloads, disconnects and timeouts handled. It runs on the free Spark plan: Realtime Database (RTDB) and Firebase Auth (anonymous guests; email and password), no Cloud Functions. Clients are trusted to run the same engine; the security rules enforce everything they can. **Play vs Willow** is local and does not touch anything in this document.
@@ -80,7 +80,7 @@ Tests use the **test values** (`TEST_LIMITS`): the emulator's `now` is real time
 <!-- contract-constants:begin -->
 | Name | Value | Test value | Unit | Enforced by | Meaning |
 |---|---|---|---|---|---|
-| `PROTOCOL_VERSION` | 4 | 4 | version | rules, clients | Carried as `v` by queue entries and match meta; the rules accept only this value. A client older than `config/version/engine` asks for a reload. |
+| `PROTOCOL_VERSION` | 5 | 5 | version | rules, clients | Carried as `v` by queue entries and match meta; the rules accept only this value. A client older than `config/version/engine` asks for a reload. |
 | `turnShownMs` | 30000 | 2000 | ms | clients, engine | Turn and priority deadline shown to players, counted from `head.at`. The pending player's own client applies its default here. Every engine timer used in play is at most this. |
 | `turnGraceMs` | 15000 | 1000 | ms | clients | Network grace after a shown deadline (the turn's and the window's). |
 | `turnMs` | 45000 | 3000 | ms | rules | `turnShownMs + turnGraceMs`: from `head.at`, the waiting player may write `claimTimeout`. |
@@ -131,7 +131,7 @@ Invariants (tested for the production, test and two-browser values): `turnMs = t
 <!-- contract-vocab:begin -->
 | Vocabulary | Values |
 |---|---|
-| `ACTION_TYPES` | `selectAncient`, `reselectAncient`, `advancePhase`, `endTurn`, `passPriority`, `playCard`, `declareAttackers`, `declareBlockers`, `finishBlocks`, `chooseDamageMode`, `useAncient`, `recycle`, `exileCancel`, `sacrificeLandscape`, `discardThree`, `ritualAdd`, `ritualRemove`, `ritualDraw`, `resolveRitualTarget`, `cancelRitualTarget`, `cultivate`, `study`, `evolve`, `nourish`, `lastBreath`, `sacAncientAndLandscapes`, `discard`, `concede`, `claimTimeout`, `claimAbandon` |
+| `ACTION_TYPES` | `selectAncient`, `reselectAncient`, `advancePhase`, `endTurn`, `passPriority`, `playCard`, `declareAttackers`, `declareBlockers`, `withdrawBlockers`, `finishBlocks`, `chooseDamageMode`, `useAncient`, `recycle`, `exileCancel`, `sacrificeLandscape`, `discardThree`, `ritualAdd`, `ritualRemove`, `ritualDraw`, `ritualForm`, `resolveRitualTarget`, `cancelRitualTarget`, `cultivate`, `study`, `evolve`, `nourish`, `lastBreath`, `sacAncientAndLandscapes`, `discard`, `concede`, `claimTimeout`, `claimAbandon` |
 | `BUDGET_FREE_ACTIONS` | `concede`, `claimTimeout`, `claimAbandon` |
 | `ANCIENT_IDS` | `nest_of_swarm`, `misty_isle`, `smoldering_volcano`, `cavern_of_the_see`, `field_of_imagination` |
 | `MATCH_MODES` | `casual`, `ranked` |
@@ -506,7 +506,7 @@ A dispute (§4.9) stops the match. Its **record** puts it on the admins' list.
 <!-- contract-config:begin -->
 | Key | Value | Test value | Used by | Meaning |
 |---|---|---|---|---|
-| `version/engine` | 4 | 4 | clients | The `PROTOCOL_VERSION` a client must have. An older page says "Reload to update". |
+| `version/engine` | 5 | 5 | clients | The `PROTOCOL_VERSION` a client must have. An older page says "Reload to update". |
 | `season/k` | S1 | S1 | rules, clients | The current season's key: `lb/{season}`. |
 | `season/name` | Season 1 | Season 1 | clients | Its name. |
 | `season/start` | 0 | 0 | clients | When it began, in ms; 0 means from the start. |
@@ -675,6 +675,7 @@ The 30 actions are `GameAction` in `bot-demo/src/game/actions/types.ts`. `parseA
 | `playCard` | `cardId`; `target?`; `pay?`: `{k: 'discard', cardId}`, `{k: 'extraLandscape'}` or `{k: 'sacrificeLandscape'}` | plays | `pay` is a Wasp's second price (§8); `pay.cardId` must differ from `cardId`. A Cancel's `target` is the stack entry it takes (§8). |
 | `declareAttackers` | `cardIds`: id list; `on`: boolean | combat | |
 | `declareBlockers` | `pairs`: 1–52 `[blocker, attacker]`, each blocker once, blocker ≠ attacker | combat | |
+| `withdrawBlockers` | `cardIds`: id list | combat | The defender takes back the blocks of these beings, before `finishBlocks` (§8). |
 | `finishBlocks` | none | combat | The defender ends the blocks step. |
 | `chooseDamageMode` | `mode`: `additive` or `multiplicative` | combat | |
 | `useAncient` | `target?` | ancients | Only Smoldering Volcano takes a target. Its player keeps priority (§8). |
@@ -685,6 +686,7 @@ The 30 actions are `GameAction` in `bot-demo/src/game/actions/types.ts`. `parseA
 | `ritualAdd` | `cardId` | rituals | In the opponent's turn only for two of one name (§8). |
 | `ritualRemove` | `cardId` | rituals | |
 | `ritualDraw` | none | rituals | The two of one name in the ritual zone for a card (§8). |
+| `ritualForm` | none | rituals | The ritual that the cards of the ritual zone make up happens (§8). |
 | `resolveRitualTarget` | `target` | rituals | |
 | `cancelRitualTarget` | none | rituals | |
 | `cultivate` | `yardBeingId`; `sacrificeIds`: id list without `yardBeingId` | abilities | |
@@ -946,6 +948,7 @@ A game against Willow and an online game have one set of rules: every move has o
 - **In play** is also what lies in the ritual zone, until its ritual happens: such a being can be hit or taken, such a landscape counts and can be destroyed, and both stand up with the others. They can't attack, block or pay.
 - **A Wasp's second price** (`pay`) is part of the play: a card of the hand, a third landscape that is exhausted, or a landscape that is given up, for no WP (an exhausted one, also one of the two that were just exhausted for the Wasp). Without it the Wasp is refused, Willow's too.
 - **A phase ends on an empty stack.** `advancePhase` and `endTurn` are refused while the stack has cards.
+- **A block can be taken back.** Until `finishBlocks`, the defender holding priority with an empty stack may take back the blocks of their beings (`withdrawBlockers`): each stands in its place again, and its attacker goes unblocked unless another being blocks it. One that doesn't block is passed over; at least one must change.
 - **Blocks continue after the stack resolves.** A spell cast during blocks does not end the blocks step; the defender ends it with `finishBlocks`. Only when the stack has left nothing that can be blocked is the step over with it.
 
 **The stack, Cancel and Ancients** (19 Dec 2026):
@@ -962,7 +965,7 @@ A game against Willow and an online game have one set of rules: every move has o
 
 - **Study** needs only priority, so it is an answer too, also in the opponent's turn. The spell goes onto the stack like one from the hand (`StackEntry.studied`), and can be answered. Its price is cards in play that are worth its cost together, no more and no less: a being counts its power, a landscape 1. Its caster also takes twice the cost as damage, at once. When the card leaves the stack, resolved or not, it goes into the exile instead of the yard.
 - **The ritual zone** needs no priority (§7). In its player's own turn a card goes in if it fits the next place of a ritual, in the opponent's turn only for two permanents of one name. A card that is taken back returns as it was, tapped or not and with its damage.
-- **Two permanents of one name** in the ritual zone wait, because longer rituals begin with two landscapes: `ritualDraw` gives both up for a card. Any other ritual happens as soon as its last card is in. Flock Control asks besides for a being of the opponent's in play: until there is one its two flyers wait too.
+- **A ritual waits to be formed.** Once the cards of the ritual zone make up a ritual, it waits there until its player forms it: `ritualForm`, in their own turn, makes it happen, and its spells cost their WP then (a ritual's Ignite when its target is chosen). Until then its cards can be taken back, and it waits into later turns too. Two permanents of one name are given up for a card with `ritualDraw`, in either turn; longer rituals begin with two landscapes too. Flock Control asks besides for a being of the opponent's in play: until there is one, its two flyers make up no ritual.
 - **Three beings of one name.** An Ignite or a Spike that its player casts in their own turn at one of at least three beings of one name that the opponent has in play hits all of them but that one.
 - **A spell costs its WP in a ritual too.** The Ignite of Ignite Surge and Primal Ignite is paid for when its target is chosen (`resolveRitualTarget`); without a target it costs nothing, and the cards of the ritual stay in the yard. Void Cancel, the Cancel that exiles the opponent's yard, is paid for at once. The card that completes such a ritual is refused as long as its player can't pay.
 - **Misty Isle** prevents all damage for the rest of the turn it was used in (`GameState.mistTurn`): in combat, and of spells, Ancients, rituals and Study. A spell can be cast all the same, and costs what it costs.
@@ -1077,4 +1080,8 @@ Chat, friends, direct messages, blocks, reports, mutes, ranked bans and the mode
   - **Premium** (Sun 20 Dec 2026, Phase 4, Part K; §3): `premium/{uid}`, a new top-level name, described in SOCIAL.md §4.12, and the macro `PREMIUM`. Matches stay as they are, so the protocol version stays.
 - **v4, Mon 21 Dec 2026:** a countered Ignite adds nothing to the other Ignites. `PROTOCOL_VERSION` is 4, because a log with a countered Ignite and another Ignite on the stack replays to other damage. Version 3 was never deployed, so there is nothing to migrate; whoever releases this sets `config/version/engine` to 4 (§4.14).
   - **The stack** (§8): when the stack begins to resolve, which entries its Cancels will take is worked out once, from the top down, and an Ignite deals 1 more only for every other Ignite that none of them takes. Before, a countered Ignite still added its 1. A stack ritual still counts every card played, countered or not.
+  - **Unchanged:** everything else: the handshake, the encoding of an action, the log, the digest, the turn window, results and ranked play.
+- **v5, Mon 21 Dec 2026:** the defender can take a block back before Done Blocking, and a ritual waits to be formed. `PROTOCOL_VERSION` is 5, because a log with the new moves does not replay on a version-4 client. Version 4 was never deployed, so there is nothing to migrate; whoever releases this sets `config/version/engine` to 5 (§4.14).
+  - **Combat** (§8): `withdrawBlockers {cardIds}` takes back the blocks of these beings, in the blocks step, by the defender holding priority with an empty stack.
+  - **Rituals** (§8): a ritual no longer happens when its last card goes into the zone. It waits there until its player forms it with `ritualForm`, which checks its WP again.
   - **Unchanged:** everything else: the handshake, the encoding of an action, the log, the digest, the turn window, results and ranked play.

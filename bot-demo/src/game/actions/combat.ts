@@ -1,7 +1,7 @@
 // Combat: who attacks, who blocks, the end of the blocks, and how the damage counts.
 import type { GameState } from '../../types';
 import {
-  chooseCombatDamageMode, declareAttacker, declareBlocker, getPlayerState, resetPriority,
+  chooseCombatDamageMode, declareAttacker, declareBlocker, getPlayerState, resetPriority, withdrawBlocker,
 } from '../engine';
 import { opponentOf } from '../pending';
 import { illegal, type ActionHandler, type HandlerTable } from './types';
@@ -41,6 +41,16 @@ const declareBlockers: ActionHandler<'declareBlockers'> = (state, actor, action)
   return next === state ? illegal('no blocker changed') : next;
 };
 
+/** The defender takes back the blocks of these beings, until they are done blocking. One that doesn't block is passed over; at least one must change. */
+const withdrawBlockers: ActionHandler<'withdrawBlockers'> = (state, actor, action) => {
+  if (state.currentTurn === actor) return illegal('only the defender takes blocks back');
+  if (!inStep(state, 'blocks')) return illegal('not the blocks step');
+  if (state.priorityPlayer !== actor) return illegal('you do not hold priority');
+  if (state.stack.length > 0) return illegal('the stack is not empty');
+  const next = action.cardIds.reduce((at, blockerId) => withdrawBlocker(at, actor, blockerId), state);
+  return next === state ? illegal('no blocker changed') : next;
+};
+
 /** The defender is done blocking. */
 const finishBlocks: ActionHandler<'finishBlocks'> = (state, actor) => {
   if (!inStep(state, 'blocks')) return illegal('not the blocks step');
@@ -59,6 +69,7 @@ const chooseDamageMode: ActionHandler<'chooseDamageMode'> = (state, actor, actio
 export const combatHandlers: HandlerTable = {
   declareAttackers,
   declareBlockers,
+  withdrawBlockers,
   finishBlocks,
   chooseDamageMode,
 };

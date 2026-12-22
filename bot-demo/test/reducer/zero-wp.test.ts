@@ -1033,9 +1033,10 @@ describe.each(MODES)('Settled 7 (%s): both below 1, the window goes to the playe
 
 describe.each(MODES)('E2 (%s): a zero drops a held ritual target', (_mode, mk) => {
   const wasps = (uid: string) => [card(id(uid, 55), 'wasp'), card(id(uid, 56), 'wasp')];
-  /** `holder` puts its two Wasps in the ritual zone: Flock Control fires and waits for its target. */
+  /** `holder` puts its two Wasps in the ritual zone and forms Flock Control: it waits for its target. */
   const flockControl = (s: GameState, holder: string): GameState => {
-    const t = step(step(s, holder, { t: 'ritualAdd', cardId: id(holder, 55) }, mk()), holder, { t: 'ritualAdd', cardId: id(holder, 56) }, mk());
+    const laid = step(step(s, holder, { t: 'ritualAdd', cardId: id(holder, 55) }, mk()), holder, { t: 'ritualAdd', cardId: id(holder, 56) }, mk());
+    const t = step(laid, holder, { t: 'ritualForm' }, mk());
     expect(t.pendingRitualTarget).toEqual({ ritualName: 'Flock Control', uid: holder });
     return t;
   };

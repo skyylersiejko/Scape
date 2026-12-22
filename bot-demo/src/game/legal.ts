@@ -16,7 +16,7 @@ import type { CardInstance, CardType, GameState, PendingKind, PlayerGameState } 
 import { mainActionError } from './actions/abilities';
 import type { ActionOf, ActionType, CardId, GameAction, Target, Uid } from './actions/types';
 import { ANCIENTS, CARD_DEFS, WIN_CONDITION_LANDSCAPES } from './constants';
-import { getOpponentState, getPlayerState, makeInstance, setPlayerState } from './engine';
+import { completesRitual, getOpponentState, getPlayerState, makeInstance, readyRitual, setPlayerState } from './engine';
 import { getPending, opponentOf } from './pending';
 import { applyAction } from './reducer';
 import { inPlay, priceOf, studyDamage, studyWorth } from './rules';
@@ -195,11 +195,13 @@ const GENERATORS: { readonly [T in ActionType]: (b: Board) => Array<ActionOf<T>>
   declareAttackers: attackers,
   declareBlockers: ({ me, opp }) => ids(me.battlefield.filter(isBeing))
     .flatMap(blocker => opp.attackers.map((attacker): ActionOf<'declareBlockers'> => ({ t: 'declareBlockers', pairs: [[blocker, attacker]] }))),
+  withdrawBlockers: ({ me }) => Object.keys(me.blockers).map(cardId => ({ t: 'withdrawBlockers', cardIds: [cardId] })),
   chooseDamageMode: () => [{ t: 'chooseDamageMode', mode: 'additive' }, { t: 'chooseDamageMode', mode: 'multiplicative' }],
   sacrificeLandscape: ({ me }) => ids(me.battlefield.filter(isLandscape)).map(cardId => ({ t: 'sacrificeLandscape', cardId })),
   ritualAdd: ({ me }) => ids([...me.battlefield, ...me.hand.filter(isSpell)]).map(cardId => ({ t: 'ritualAdd', cardId })),
   ritualRemove: ({ me }) => ids(me.ritualZone).map(cardId => ({ t: 'ritualRemove', cardId })),
   ritualDraw: ({ me }) => (me.ritualZone.length === 2 ? [{ t: 'ritualDraw' }] : []),
+  ritualForm: ({ me }) => (me.ritualZone.length > 0 ? [{ t: 'ritualForm' }] : []),
   resolveRitualTarget: b => toDamage(b).map(target => ({ t: 'resolveRitualTarget', target })),
   cancelRitualTarget: () => [{ t: 'cancelRitualTarget' }],
   cultivate: b => (inMain(b) ? cultivations(b) : []),
@@ -284,11 +286,13 @@ const CARDS_OF: { readonly [T in ActionType]: (a: ActionOf<T>, me: PlayerGameSta
   exileCancel: a => [a.cardId],
   declareAttackers: a => (a.cardIds.length === 1 ? a.cardIds : []),
   declareBlockers: a => a.pairs.map(([blocker]) => blocker),
+  withdrawBlockers: a => a.cardIds,
   chooseDamageMode: noCard,
   sacrificeLandscape: a => [a.cardId],
   ritualAdd: a => [a.cardId],
   ritualRemove: a => [a.cardId],
   ritualDraw: (_, me) => ids(me.ritualZone),
+  ritualForm: (_, me) => ids(me.ritualZone),
   resolveRitualTarget: noCard,
   cancelRitualTarget: noCard,
   cultivate: a => [a.yardBeingId, ...a.sacrificeIds],
@@ -489,6 +493,14 @@ function gainsNow(w: Window, moves: readonly GameAction[]): boolean {
 }
 
 const add = (c: CardInstance): GameAction => ({ t: 'ritualAdd', cardId: c.id });
+const FORM: GameAction = { t: 'ritualForm' };
+
+/** `uid`'s moves into the ritual zone whose card completes a ritual that is formed then: only after one of them can Form make one happen. */
+function completingAdds(s: GameState, uid: Uid): GameAction[] {
+  const board = boardOf(s, uid);
+  const cards = new Map([...board.me.battlefield, ...board.me.hand].map(c => [c.id, c]));
+  return GENERATORS.ritualAdd(board).filter(({ cardId }) => completesRitual(s, uid, cards.get(cardId)!));
+}
 
 /**
  * What I could do here without priority, as plans:
@@ -496,7 +508,7 @@ const add = (c: CardInstance): GameAction => ({ t: 'ritualAdd', cardId: c.id });
  *   whatever giving up fewer would (Flame Wave finds no landscape, a Cancel of mine finds five
  *   cards in the yard and exiles the opponent's);
  * - two beings of one name for a card, each being with another of its name;
- * - Flock Control on each of the opponent's beings, which takes two moves before it fires.
+ * - Flock Control on each of the opponent's beings, which takes three moves before it fires: its two flyers and Form.
  */
 function anyTimePlans(w: Window): GameAction[][] {
   const board = boardOf(w.tidied, w.uid);
@@ -507,7 +519,7 @@ function anyTimePlans(w: Window): GameAction[][] {
   });
   const flyers = beings.filter(c => CARD_DEFS[c.defId].isFlyer).slice(0, 2);
   const flock = flyers.length < 2 ? [] : ids(inPlay(board.opp).filter(isBeing))
-    .map((target): GameAction[] => [...flyers.map(add), { t: 'resolveRitualTarget', target }]);
+    .map((target): GameAction[] => [...flyers.map(add), FORM, { t: 'resolveRitualTarget', target }]);
   return [[...GENERATORS.sacrificeLandscape(board), ...GENERATORS.discardThree(board).slice(0, 1)], ...pairs, ...flock];
 }
 
@@ -591,16 +603,17 @@ function withVolcano(s: GameState, uid: Uid): GameState {
 
 /**
  * Whether the opponent could bring me to 0 WP after I pass in `s`, before I can act again:
- * damage that never uses the stack, from Smoldering Volcano or from a ritual's Ignite, also
- * of a ritual that takes them one more card.
+ * damage that never uses the stack, from Smoldering Volcano or from a ritual's Ignite: one that
+ * waits in their ritual zone, or one that takes them one more card, formed then.
  */
 function canBeFinished(w: Window, s: GameState): boolean {
   const foe = opponentOf(s, w.uid);
   return [tryIt(w, PASS, s) ?? s, projectWindow(s, w.ctx)].some(at => {
-    const completed = GENERATORS.ritualAdd(boardOf(at, foe)).flatMap(a => {
-      const next = attempt(at, foe, a, w.ctx);
+    const formed = (from: GameState | null): GameState[] => {
+      const next = from && readyRitual(from, foe) ? attempt(from, foe, FORM, w.ctx) : null;
       return next?.pendingRitualTarget ? [next] : [];
-    });
+    };
+    const completed = [...formed(at), ...completingAdds(at, foe).flatMap(a => formed(attempt(at, foe, a, w.ctx)))];
     const hits = (from: GameState, t: 'useAncient' | 'resolveRitualTarget'): boolean => {
       const hit = attempt(from, foe, { t, target: 'opponent' }, w.ctx);
       return hit !== null && mine(w, hit).willPower < 1;
@@ -641,9 +654,16 @@ const REASONS: { readonly [R in ResponseReason]: (w: Window) => boolean } = {
   ability: w => swarmBlocks(w).some(plan => make(w, plan, w.tidied) !== null)
     || [...ancientPlans(w), ...studyPlans(w)].some(plan => gainsNow(w, plan)),
 
-  /** One move that makes a ritual of what lies in the zone. Every ritual gives notice of itself. */
-  ritualFires: w => (['ritualAdd', 'ritualDraw'] as const).some(t => GENERATORS[t](boardOf(w.state, w.uid))
-    .some(a => tryIt(w, a)?.pendingRitualPopup !== undefined)),
+  /**
+   * A ritual of what lies in the zone: formed now, or after one more card. Two of a name given up for a card.
+   * Every ritual gives notice of itself.
+   */
+  ritualFires: w => {
+    const fires = (s: GameState | null): boolean =>
+      s !== null && readyRitual(s, w.uid) !== undefined && tryIt(w, FORM, s)?.pendingRitualPopup !== undefined;
+    return fires(w.state) || completingAdds(w.state, w.uid).some(a => fires(tryIt(w, a)))
+      || GENERATORS.ritualDraw(boardOf(w.state, w.uid)).some(a => tryIt(w, a)?.pendingRitualPopup !== undefined);
+  },
 
   /** At blocks: a legal block, also by a being that first comes back from the ritual zone. */
   block: w => w.kind === 'blocks' && can(w, 'declareBlockers', w.tidied),

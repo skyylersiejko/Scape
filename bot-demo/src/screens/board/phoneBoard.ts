@@ -83,6 +83,7 @@ export function phoneBoard(v: View): string {
               <div class="ritual-col">
                 <div class="zone-label ritual-zone-label">${icon('ritual')} RITUAL</div>
                 ${forming.length > 0 ? `<div class="ritual-hint-active">${forming.map(name => `${icon('ritual')} ${name}`).join('<br>')}</div>` : ''}
+                ${v.ritualHead}
                 <div class="ritual-zone ${forming.length > 0 ? 'ritual-zone-forming' : ''}" id="ritual-zone" data-drop="ritual">${
                   cards.ritual || `<div class="ritual-hint">Drag ${icon('landscape', { label: 'landscapes' })}/${icon('being', { label: 'beings' })}/${icon('spell', { label: 'spells' })}<br>to form rituals</div>`}</div>
                 <div class="small-print ritual-count">${ps.ritualZone.length}/${forming.length > 0 ? '?' : '2'}</div>

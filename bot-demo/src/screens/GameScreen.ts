@@ -269,6 +269,11 @@ export class GameScreen {
         this.stopCancelling();
         return;
       }
+      if (e.key === 'Escape' && this.pickedBlocker() !== null && !this.hasOpenModal()) {
+        this.selectedCard = null;
+        this.render();
+        return;
+      }
       if (e.code !== 'Space' || e.repeat || keepsSpace(e.target)) return;
       e.preventDefault();
       if (this.turnPopupVisible) {
@@ -538,6 +543,16 @@ export class GameScreen {
   /** A move by the player's own hand: one that the game refuses says why. Online `submit` says it, when the answer comes. */
   private tryMove(action: GameAction): void {
     if (!this.act(action)) this.showNoticeToast(refusalText(this.refusal, this.seat.opponent));
+  }
+
+  /** Undo over the ritual zone: its cards go back where they came from, in their order. */
+  private undoRitual(): void {
+    for (const { id } of getPlayerState(this.gameState, this.seat.uid).ritualZone) {
+      if (!this.act({ t: 'ritualRemove', cardId: id })) {
+        this.showNoticeToast(refusalText(this.refusal, this.seat.opponent));
+        return;
+      }
+    }
   }
 
   /** A choice that a window asks for. Refused, the window is drawn as it is now. */
@@ -891,6 +906,7 @@ export class GameScreen {
       case 'ritual-draw': this.tryMove({ t: 'ritualDraw' }); break;
       case 'attack':
       case 'no-attack': this.clickMyBeing(sheet.cardId); break;
+      case 'no-block': this.tryMove({ t: 'withdrawBlockers', cardIds: [sheet.cardId] }); break;
     }
   }
 
@@ -1136,6 +1152,9 @@ export class GameScreen {
     'btn-damage-multiplicative': () => this.act({ t: 'chooseDamageMode', mode: 'multiplicative' }),
     'btn-cancel-ritual-target': () => this.actOrDraw({ t: 'cancelRitualTarget' }),
     'btn-ritual-draw': () => this.tryMove({ t: 'ritualDraw' }),
+    'btn-zone-form': () => this.tryMove({ t: 'ritualForm' }),
+    'btn-zone-draw': () => this.tryMove({ t: 'ritualDraw' }),
+    'btn-zone-undo': () => this.undoRitual(),
     'btn-last-breath': () => this.askLastBreath(),
     'btn-discard-three': () => this.dialogs.discardThree(),
     'btn-exile-for-ancient': () => this.exileCancel(),
@@ -1194,7 +1213,33 @@ export class GameScreen {
     e.preventDefault();
     const card = on.closest<HTMLElement>('.card[data-id]');
     if (!card || card.closest('.overlay') || this.matchOver(this.gameState)) return;
+    if (this.takeBackBlock(card.dataset.id!)) return;
     this.openSheet(card.dataset.id!, true);
+  }
+
+  /** In the player's blocks step: their being that they picked to block, or null. */
+  private pickedBlocker(): string | null {
+    const gs = this.gameState;
+    const picked = this.selectedCard;
+    if (picked === null || gs.phase !== 'combat' || gs.combatStep !== 'blocks' || gs.currentTurn === this.seat.uid) return null;
+    return getPlayerState(gs, this.seat.uid).battlefield.some(c => c.id === picked) ? picked : null;
+  }
+
+  /**
+   * A right click in the player's blocks step on their being that blocks takes its block back, and on the being they
+   * picked puts it down. Its box stays a long press away on a phone, with "Don't block" in it.
+   */
+  private takeBackBlock(cardId: string): boolean {
+    if (this.pickedBlocker() === cardId) {
+      this.selectedCard = null;
+      this.render();
+      return true;
+    }
+    const gs = this.gameState;
+    if (gs.phase !== 'combat' || gs.combatStep !== 'blocks' || gs.currentTurn === this.seat.uid) return false;
+    if (!Object.hasOwn(getPlayerState(gs, this.seat.uid).blockers, cardId)) return false;
+    this.tryMove({ t: 'withdrawBlockers', cardIds: [cardId] });
+    return true;
   }
 
   /** Opens one of the player's own windows over the board, or closes the one that is open. */

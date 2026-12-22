@@ -25,6 +25,8 @@
 //   wasp     as play, with a Wasp in the hand, which can be paid for in three ways
 //   bare     the first turn: nothing in play, no Ancient left
 //   waiting  as play, with every button there is: two landscapes wait in the ritual zone, ten cards lie in the yard
+//   starting as play: one landscape waits in the ritual zone, on the way to three rituals (the longest line under it)
+//   both     as play: two Wasps wait in the ritual zone, which make up two rituals (two gold buttons over it)
 //   studying the opponent's Ignite on the stack, and what Study costs in the player's yard: spells and a being
 //   over     as play, and the player has won
 //
@@ -174,6 +176,8 @@ function state(): GameState {
       return pass.state;
     }
     case 'waiting': return game({ ...PLAY, ...EVERY_BUTTON }, THEIRS);
+    case 'starting': return game({ ...PLAY, ritualZone: ['landscape'] }, THEIRS);
+    case 'both': return game({ ...PLAY, ritualZone: ['wasp', 'wasp'] }, THEIRS);
     case 'studying': {
       const s: GameState = { ...game({ ...PLAY, yard: ['ignite', 'spike', 'cancel', 'grow', 'pondus', 'landscape', 'landscape'] }, THEIRS), currentTurn: them, priorityPlayer: them };
       const ignite = getPlayerState(s, them).hand.find((c) => c.defId === 'ignite')!;
