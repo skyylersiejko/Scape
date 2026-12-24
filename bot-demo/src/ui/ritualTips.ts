@@ -121,8 +121,9 @@ const GAP = 8;
 
 /**
  * The tooltips of the elements with data-ritual under `root`, while `isOn()`. One at a time, in the document's body so
- * that no drawing of the screen takes it away; it goes when the pointer or the focus leaves, on Escape, on a scroll, and
- * when its element is drawn away, unless the mouse still rests on the same ritual's element drawn anew.
+ * that no drawing of the screen takes it away. It goes when the pointer or the focus leaves, and on Escape. A scroll or
+ * a new window size moves it with its element while the mouse or the focus stays there, and takes it away otherwise.
+ * When its element is drawn anew, it moves to the new one under a mouse that rests there, and goes otherwise.
  */
 export function attachRitualTips(root: HTMLElement, isOn: () => boolean = ritualTipsOn): RitualTips {
   const doc = root.ownerDocument;
@@ -137,6 +138,23 @@ export function attachRitualTips(root: HTMLElement, isOn: () => boolean = ritual
     shown = null;
     tipEl?.remove();
     tipEl = null;
+  };
+
+  /** The window's size, as far as the document knows it. */
+  const view = (): { width: number; height: number } =>
+    ({ width: doc.defaultView?.innerWidth ?? 0, height: doc.defaultView?.innerHeight ?? 0 });
+
+  /** The tooltip over its element where there is room, else under it; never past the window's edges. */
+  const place = (target: HTMLElement): void => {
+    if (!tipEl) return;
+    const at = target.getBoundingClientRect();
+    const size = tipEl.getBoundingClientRect();
+    const { width, height } = view();
+    const above = at.top - size.height - GAP;
+    const top = above >= GAP ? above : Math.min(at.bottom + GAP, Math.max(GAP, height - size.height - GAP));
+    const left = Math.min(Math.max(GAP, at.left + at.width / 2 - size.width / 2), Math.max(GAP, width - size.width - GAP));
+    tipEl.style.top = `${Math.round(top)}px`;
+    tipEl.style.left = `${Math.round(left)}px`;
   };
 
   const show = (target: HTMLElement, fromPointer: boolean): void => {
@@ -155,17 +173,7 @@ export function attachRitualTips(root: HTMLElement, isOn: () => boolean = ritual
     tipEl.innerHTML = ritualTipHtml(tip, target.dataset.ritualNow ?? '');
     tipEl.style.visibility = 'hidden';
     doc.body.appendChild(tipEl);
-    // Over the element where there is room, else under it; never past the window's edges.
-    const at = target.getBoundingClientRect();
-    const size = tipEl.getBoundingClientRect();
-    const view = doc.defaultView;
-    const width = view?.innerWidth ?? size.width;
-    const height = view?.innerHeight ?? size.height;
-    const above = at.top - size.height - GAP;
-    const top = above >= GAP ? above : Math.min(at.bottom + GAP, Math.max(GAP, height - size.height - GAP));
-    const left = Math.min(Math.max(GAP, at.left + at.width / 2 - size.width / 2), Math.max(GAP, width - size.width - GAP));
-    tipEl.style.top = `${Math.round(top)}px`;
-    tipEl.style.left = `${Math.round(left)}px`;
+    place(target);
     tipEl.style.visibility = '';
     shown = target;
     target.setAttribute('aria-describedby', 'ritual-tip');
@@ -205,7 +213,17 @@ export function attachRitualTips(root: HTMLElement, isOn: () => boolean = ritual
   const onKey = (e: KeyboardEvent): void => {
     if (e.key === 'Escape') hide();
   };
-  const onScroll = (): void => hide();
+  /** A scroll or a new window size: the tooltip moves with its element while the mouse or the focus stays on it. */
+  const onShift = (): void => {
+    if (!shown) return;
+    const at = shown.getBoundingClientRect();
+    const { width, height } = view();
+    const stays = byPointer
+      ? pointer !== null && named(doc.elementFromPoint(pointer.x, pointer.y)) === shown
+      : doc.activeElement === shown && at.bottom > 0 && at.top < height && at.right > 0 && at.left < width;
+    if (stays) place(shown);
+    else hide();
+  };
 
   root.addEventListener('pointerover', onOver);
   root.addEventListener('pointermove', onMove, { passive: true });
@@ -213,8 +231,8 @@ export function attachRitualTips(root: HTMLElement, isOn: () => boolean = ritual
   root.addEventListener('focusin', onFocusIn);
   root.addEventListener('focusout', onFocusOut);
   doc.addEventListener('keydown', onKey);
-  doc.defaultView?.addEventListener('scroll', onScroll, true);
-  doc.defaultView?.addEventListener('resize', onScroll);
+  doc.defaultView?.addEventListener('scroll', onShift, true);
+  doc.defaultView?.addEventListener('resize', onShift);
 
   return {
     check: () => {
@@ -238,8 +256,8 @@ export function attachRitualTips(root: HTMLElement, isOn: () => boolean = ritual
       root.removeEventListener('focusin', onFocusIn);
       root.removeEventListener('focusout', onFocusOut);
       doc.removeEventListener('keydown', onKey);
-      doc.defaultView?.removeEventListener('scroll', onScroll, true);
-      doc.defaultView?.removeEventListener('resize', onScroll);
+      doc.defaultView?.removeEventListener('scroll', onShift, true);
+      doc.defaultView?.removeEventListener('resize', onShift);
     },
   };
 }

@@ -124,7 +124,7 @@ describe('when it shows', () => {
     expect(shown()).toBeNull();
   });
 
-  it("the keyboard's focus shows it, and Escape, a scroll or the focus leaving takes it away", () => {
+  it("the keyboard's focus shows it; Escape, or the focus leaving, takes it away", () => {
     const { root, form, plain } = board();
     tips = attachRitualTips(root);
     form.matches = (sel: string) => sel === ':focus-visible' || Element.prototype.matches.call(form, sel);
@@ -133,11 +133,39 @@ describe('when it shows', () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(shown()).toBeNull();
     form.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
-    window.dispatchEvent(new Event('scroll'));
-    expect(shown()).toBeNull();
-    form.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
     form.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: plain }));
     expect(shown()).toBeNull();
+  });
+
+  it('a scroll moves it with its element while the mouse or the focus stays there, and takes it away otherwise', () => {
+    const { root, form, plain } = board();
+    tips = attachRitualTips(root);
+    let rect = new DOMRect(100, 300, 80, 30);
+    form.getBoundingClientRect = () => rect;
+    let under: Element | null = form.querySelector('.inner');
+    vi.spyOn(document, 'elementFromPoint').mockImplementation(() => under);
+    const top = () => document.querySelector<HTMLElement>('#ritual-tip')?.style.top ?? null;
+
+    pointer(form, 'pointerover');
+    const first = top();
+    rect = new DOMRect(100, 200, 80, 30);
+    window.dispatchEvent(new Event('scroll'));
+    expect(shown(), 'still under the mouse').not.toBeNull();
+    expect([first, top()], 'moved with its element').toEqual(['292px', '192px']);
+    under = plain;
+    window.dispatchEvent(new Event('scroll'));
+    expect(shown(), 'another element under the mouse now').toBeNull();
+
+    // The keyboard's: while its element has the focus and is in view.
+    form.matches = (sel: string) => sel === ':focus-visible' || Element.prototype.matches.call(form, sel);
+    form.focus();
+    form.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    expect(document.activeElement).toBe(form);
+    window.dispatchEvent(new Event('resize'));
+    expect(shown(), 'focused and in view').not.toBeNull();
+    rect = new DOMRect(100, -100, 80, 30);
+    window.dispatchEvent(new Event('scroll'));
+    expect(shown(), 'scrolled out of view').toBeNull();
   });
 
   it('drawn anew under a mouse that rests on it, it moves to the new element; under the keyboard, or elsewhere, it goes', () => {
