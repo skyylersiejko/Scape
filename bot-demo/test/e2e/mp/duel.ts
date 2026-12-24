@@ -76,11 +76,13 @@ const isFinalBlowAnswer = (a: Action): boolean => a.key === STRIKE.key || a.key 
  */
 export function decideOnline(v: GameView, mem: TurnMemory): Action[] {
   const actions = decide(v, mem, DEFAULT_POLICY_OPTIONS);
+  // A window that waits for its OK lies over the final blow's popup too: read first.
+  if (v.overlays.told && !v.overlays.win) return actions;
   if (!v.overlays.win && finalBlowShown(v)) return [...finalBlowAnswer(v), ...(v.overlays.turnPopup ? actions : [])];
   if (actions.length > 0) return actions;
   const o = v.overlays;
   const overlay = o.turnPopup || o.win || o.damageChoice || o.target || o.ancientChoice || o.waspPayment
-    || o.waspDiscard || o.ritualTarget || o.other.length > 0;
+    || o.waspDiscard || o.ritualTarget || o.told || o.other.length > 0;
   const pass = v.buttons['btn-pass-priority'];
   if (!overlay && v.turn !== 'you' && v.priority === 'you' && pass && !pass.disabled) return [PASS];
   return [];

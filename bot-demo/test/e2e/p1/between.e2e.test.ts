@@ -838,13 +838,13 @@ const overlaps = (page: Page, over: string[], under: string[]) => page.evaluate(
 /** What a calm player leaves out (as in rare.e2e.test.ts): landscapes, spells, beings, attacks, sacrifices. */
 const NOT_CALM = /^(play Landscape|cast |summon |attack with|sacrifice )/;
 const calm = (g: GameView, mem: TurnMemory): Action[] => decideOnline(g, mem).filter((a) => !NOT_CALM.test(a.label));
-/** Calm in the opponent's turn; in its own it does nothing at all (past the turn's popup), so its clock runs. */
+/** Calm in the opponent's turn; in its own it does nothing at all (past the turn's popup and a window with OK), so its clock runs. */
 const waitsInHisTurn = (g: GameView, mem: TurnMemory): Action[] =>
-  g.turn !== 'you' || g.overlays.turnPopup ? calm(g, mem) : [];
+  g.turn !== 'you' || g.overlays.turnPopup || g.overlays.told ? calm(g, mem) : [];
 /** Ends its own turn as soon as it can; calm otherwise. */
 function endsHerTurn(g: GameView, mem: TurnMemory): Action[] {
   const end = g.buttons['btn-end-turn'];
-  if (g.turn === 'you' && !g.overlays.turnPopup && end && !end.disabled) return [{ key: 'click #btn-end-turn', label: 'end turn', selector: '#btn-end-turn', how: 'click' }];
+  if (g.turn === 'you' && !g.overlays.turnPopup && !g.overlays.told && end && !end.disabled) return [{ key: 'click #btn-end-turn', label: 'end turn', selector: '#btn-end-turn', how: 'click' }];
   return calm(g, mem);
 }
 

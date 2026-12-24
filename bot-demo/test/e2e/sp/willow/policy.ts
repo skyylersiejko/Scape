@@ -263,6 +263,8 @@ function stackActions(v: GameView): Action[] {
 export function decide(v: GameView, mem: TurnMemory, opts: PolicyOptions = DEFAULT_POLICY_OPTIONS): Action[] {
   const o = v.overlays;
   if (o.win) return [];
+  // Over everything until it is read: what the stack did, or the other player's Ancient.
+  if (o.told) return [click('#btn-told-ok', `read "${o.told.title}"`)];
   if (o.turnPopup) return [click('#btn-turn-popup-okay', 'dismiss the turn popup')];
   if (o.ancientChoice && o.ancientChoice.length > 0) {
     const pick = o.ancientChoice.find((a) => a.def === opts.regrowAncient) ?? o.ancientChoice[0];

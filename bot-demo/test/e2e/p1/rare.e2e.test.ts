@@ -262,7 +262,7 @@ const PASS_IDS = ['btn-pass-in-stack', 'btn-pass-priority'];
 /** Passes whenever it holds priority, and does nothing else (the final blow's opponent: it does not race). */
 function passesOnly(g: GameView, mem: TurnMemory): Action[] {
   if (g.overlays.win) return [];
-  if (g.overlays.turnPopup) return decideOnline(g, mem);
+  if (g.overlays.turnPopup || g.overlays.told) return decideOnline(g, mem);
   if (g.priority !== 'you') return [];
   const id = PASS_IDS.find((b) => g.buttons[b] && !g.buttons[b].disabled);
   return id ? [{ key: `click #${id}`, label: 'pass priority', selector: `#${id}`, how: 'click' }] : [];
@@ -293,7 +293,7 @@ function imagine(plan: ReadonlySet<number> | null, usedAt: Array<number | null>)
     const rest = calm(g, mem);
     const a = g.you.ancient;
     const main = (g.phase === 'PLAY 1' || g.phase === 'PLAY 2') && g.turn === 'you' && g.priority === 'you' && g.stack.length === 0
-      && !g.overlays.turnPopup && !g.overlays.win && g.overlays.other.length === 0;
+      && !g.overlays.turnPopup && !g.overlays.told && !g.overlays.win && g.overlays.other.length === 0;
     if (!main) return rest;
     if (a?.def === 'field_of_imagination') {
       const deck = g.you.deck;

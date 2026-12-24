@@ -68,6 +68,7 @@
         "enter combat",
         "pass priority on Willow's Grow",
         "enter the attackers step",
+        "read \"Willow used an Ancient\"",
         "enter the attackers step",
         "attack with all (2)",
         "done declaring attackers",
@@ -179,7 +180,9 @@
         "target Willow's Wasp",
         "pass priority on Willow's Cancel",
         "pass priority on Willow's Grow",
+        "read \"THE STACK RESOLVED\"",
         "cast Grow",
+        "read \"Willow used an Ancient\"",
         "pass priority on my Grow",
         "choose new Ancient Nest of Swarm",
         "use Ancient Nest of Swarm",
@@ -220,7 +223,7 @@
     {
       "turn": 4,
       "who": "bot",
-      "at": 61200,
+      "at": 61300,
       "phase": "REPLENISH",
       "you": {
         "wp": 17,
@@ -273,7 +276,7 @@
     {
       "turn": 5,
       "who": "you",
-      "at": 97500,
+      "at": 97600,
       "phase": "REPLENISH",
       "you": {
         "wp": 13,
@@ -331,7 +334,7 @@
     {
       "turn": 6,
       "who": "bot",
-      "at": 104700,
+      "at": 104800,
       "phase": "REPLENISH",
       "you": {
         "wp": 13,
@@ -369,6 +372,7 @@
         "dismiss the turn popup",
         "pass priority on Willow's Pondus",
         "pass priority on Willow's Spike",
+        "read \"THE STACK RESOLVED\"",
         "pass priority before damage"
       ],
       "log": [
@@ -386,7 +390,7 @@
     {
       "turn": 7,
       "who": "you",
-      "at": 141400,
+      "at": 142100,
       "phase": "REPLENISH",
       "you": {
         "wp": 7,
@@ -446,7 +450,7 @@
     {
       "turn": 8,
       "who": "bot",
-      "at": 148700,
+      "at": 149400,
       "phase": "REPLENISH",
       "you": {
         "wp": 7,
@@ -499,7 +503,7 @@
     {
       "turn": 9,
       "who": "you",
-      "at": 183200,
+      "at": 183900,
       "phase": "REPLENISH",
       "you": {
         "wp": 7,
@@ -561,7 +565,7 @@
     {
       "turn": 10,
       "who": "bot",
-      "at": 191800,
+      "at": 192500,
       "phase": "REPLENISH",
       "you": {
         "wp": 7,
@@ -614,7 +618,7 @@
     {
       "turn": 11,
       "who": "you",
-      "at": 227100,
+      "at": 227800,
       "phase": "REPLENISH",
       "you": {
         "wp": 7,
@@ -678,7 +682,7 @@
     "result": "victory",
     "title": "VICTORY!",
     "text": "You defeated the bot!",
-    "at": 234500,
+    "at": 235200,
     "you": {
       "wp": 6,
       "hand": 6,

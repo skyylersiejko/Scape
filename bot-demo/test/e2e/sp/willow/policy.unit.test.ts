@@ -25,7 +25,7 @@ function side(extra: Partial<SideView> = {}): SideView {
 
 const noOverlays: OverlayViews = {
   turnPopup: null, win: null, damageChoice: null, target: null, ancientChoice: null,
-  waspPayment: null, waspDiscard: null, ritualTarget: null, stackPicks: null, other: [],
+  waspPayment: null, waspDiscard: null, ritualTarget: null, stackPicks: null, told: null, other: [],
 };
 
 function view(extra: Partial<GameView> = {}): GameView {
@@ -43,6 +43,12 @@ describe('the scripted player', () => {
   it('dismisses the turn popup before anything else', () => {
     const v = view({ overlays: { ...noOverlays, turnPopup: { title: 'YOUR TURN' } }, buttons: btn('btn-next-phase') });
     expect(labels(v)).toEqual(['dismiss the turn popup']);
+  });
+
+  it("reads a window that waits for its OK first, over the turn popup too: what the stack did, or Willow's Ancient", () => {
+    const told = { id: 'stack-result-overlay', title: 'THE STACK RESOLVED' };
+    const v = view({ overlays: { ...noOverlays, told, turnPopup: { title: 'YOUR TURN' } }, buttons: btn('btn-next-phase') });
+    expect(decide(v, newTurnMemory()).map((a) => [a.key, a.label])).toEqual([['click #btn-told-ok', 'read "THE STACK RESOLVED"']]);
   });
 
   it('waits on the game-over screen', () => {
