@@ -71,7 +71,10 @@ describe.each([P1, P2])('pre-damage with %s attacking', T => {
     let s = step(turnState(T), T, { t: 'advancePhase' }, ctx);
     s = step(s, T, { t: 'advancePhase' }, ctx);
     s = step(s, T, { t: 'advancePhase' }, ctx);
-    expect([s.phase, s.combatStep]).toEqual(['combat', 'attackers']);
+    // Before the attackers N may answer: T's step on hands N priority, and N's pass begins the attackers step.
+    expect([s.phase, s.combatStep, s.priorityPlayer]).toEqual(['combat', 'pre', N]);
+    s = step(s, N, { t: 'passPriority' }, ctx);
+    expect([s.phase, s.combatStep, s.priorityPlayer]).toEqual(['combat', 'attackers', T]);
     s = step(s, T, { t: 'declareAttackers', cardIds: [cid(T, 'mer')], on: true }, ctx);
     s = step(s, T, { t: 'advancePhase' }, ctx);
     expect([s.combatStep, s.priorityPlayer]).toEqual(['blocks', N]);
@@ -286,9 +289,12 @@ describe('AFK', () => {
   it('a voluntary action resets the count', () => {
     let s = idleTurn(2, online).s;
     s = step(s, P1, { t: 'advancePhase' }, online(s.deadline!.at - 1));
-    expect(s.timeouts).toEqual({ [P1]: 0 });
+    // P1's own step on before the attackers: P2 may answer first, and passes.
+    expect([s.timeouts, s.priorityPlayer]).toEqual([{ [P1]: 0 }, P2]);
+    s = step(s, P2, { t: 'passPriority' }, online(s.deadline!.at - 1));
+    expect([s.combatStep, s.priorityPlayer]).toEqual(['attackers', P1]);
     s = idleTurn(1, online, s).s;
-    expect([s.timeouts, s.winner]).toEqual([{ [P1]: 1 }, undefined]);
+    expect([s.timeouts?.[P1], s.winner]).toEqual([1, undefined]);
   });
 
   it('the cfg limit applies, and a limit of 0 turns the forfeit off', () => {

@@ -445,10 +445,15 @@ describe('the second click of a double click', () => {
 describe('the place of Pass Priority through a fight', () => {
   const attacking = (): GameState => ({ ...online(ANN, [], []), phase: 'combat' });
 
-  it('Choose Attackers goes on to them in one press; a single click on a button in its place counts at once', async () => {
-    const { ctl, el } = open(attacking());
+  it('Choose Attackers goes on to them in one press, once the other player has passed before them; a single click on a button in its place counts at once', async () => {
+    const { ctl, el, bo } = open(attacking());
     await click(el, '#btn-next-phase', [900, 600]);
     expect(ctl.acts).toEqual([{ t: 'advancePhase' }, { t: 'advancePhase' }]);
+    // Bo may answer before the attackers (protocol 6).
+    expect([ctl.state.phase, ctl.state.combatStep, ctl.state.priorityPlayer]).toEqual(['combat', 'pre', BO]);
+    expect(q(el, '.center-phase-desc')!.textContent).toBe('Bo may answer before your attack.');
+    bo(pass);
+    await settle();
     expect([ctl.state.phase, ctl.state.combatStep]).toEqual(['combat', 'attackers']);
     expect([...el.querySelectorAll('.foot-right > button')].map(b => b.id)).toEqual(['btn-attack-all', 'btn-done-attackers']);
     expect(el.querySelector('.foot-right > button[aria-disabled]')).toBeNull();
@@ -457,8 +462,10 @@ describe('the place of Pass Priority through a fight', () => {
   });
 
   it('the second click of a double click on Choose Attackers does not also press what has come under the pointer', async () => {
-    const { ctl, el } = open(attacking());
+    const { ctl, el, bo } = open(attacking());
     await click(el, '#btn-next-phase', [900, 600]);
+    bo(pass); // at once: Bo has nothing to answer with
+    await settle();
     await click(el, '#btn-done-attackers', [902, 601], 2);
     expect(ctl.acts).toEqual([{ t: 'advancePhase' }, { t: 'advancePhase' }]);
     expect(ctl.state.combatStep).toBe('attackers');
@@ -466,8 +473,9 @@ describe('the place of Pass Priority through a fight', () => {
 
   // A Mac set to slow counts clicks on one spot up to 1.7 s apart as one run: the browser calls the second a double click.
   it('a click of its own a moment later is no double click, whatever the browser counts: it presses what has come there', async () => {
-    const { ctl, el } = open(attacking());
+    const { ctl, el, bo } = open(attacking());
     await click(el, '#btn-next-phase', [900, 600]);
+    bo(pass);
     await vi.advanceTimersByTimeAsync(300);
     await click(el, '#btn-done-attackers', [902, 601], 2);
     expect(ctl.acts).toEqual([{ t: 'advancePhase' }, { t: 'advancePhase' }, { t: 'advancePhase' }]);
@@ -475,8 +483,10 @@ describe('the place of Pass Priority through a fight', () => {
   });
 
   it('a quick run of clicks is one double click to its end: each within 0.2 s of the one before', async () => {
-    const { ctl, el } = open(attacking());
+    const { ctl, el, bo } = open(attacking());
     await click(el, '#btn-next-phase', [900, 600]);
+    bo(pass);
+    await settle();
     for (const detail of [2, 3]) {
       await vi.advanceTimersByTimeAsync(150);
       await click(el, '#btn-done-attackers', [902, 601], detail);

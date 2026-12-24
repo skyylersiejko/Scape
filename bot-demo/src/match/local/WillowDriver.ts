@@ -9,6 +9,7 @@
 import type { GameDeadline, PendingKind } from '../../types';
 import type { GameAction } from '../../game/actions/types';
 import { willowsMoves } from '../../game/ai';
+import { responseReasons } from '../../game/legal';
 import { EARLY_AUTO_MS, getPending, timerFor, type Pending } from '../../game/pending';
 import type { LocalBotController } from '../LocalBotController';
 import type { GameClock } from './clock';
@@ -33,6 +34,8 @@ export class WillowDriver {
   private left: number | null = null;
   /** What the screen counts down. */
   countdown: GameDeadline | null = null;
+  /** The wait is the player's answer before Willow's attackers with nothing to play: it passes by itself. */
+  private passing = false;
 
   constructor(
     private readonly ctl: LocalBotController,
@@ -44,6 +47,7 @@ export class WillowDriver {
   /** The game has moved, or begins: what does it wait for now? */
   next(): void {
     const pending = getPending(this.ctl.state);
+    this.passing = pending !== null && this.passesItself(pending);
     const ms = pending && this.time(pending);
     this.wait = pending && ms !== null ? { ...pending, at: this.ctl.now() + ms } : null;
     this.countdown = ms !== null && ms > SHORT_MS ? this.wait : null;
@@ -78,7 +82,18 @@ export class WillowDriver {
   /** How long this wait lasts. Null: for as long as the player likes, who has their Ancient to choose. */
   private time({ actors, kind }: Pending): number | null {
     if (actors.includes(BOT_UID)) return kind === 'pregame' ? 0 : ANSWERS.has(kind) ? ANSWER_MS : MOVE_MS;
-    return kind === 'pregame' ? null : kind === 'early' ? EARLY_AUTO_MS : timerFor(this.ctl.state, kind);
+    return kind === 'pregame' ? null : kind === 'early' || this.passing ? EARLY_AUTO_MS : timerFor(this.ctl.state, kind);
+  }
+
+  /**
+   * The player may answer before Willow's attackers (actions/priority.ts). With nothing they could do there
+   * (responseReasons, as online auto-pass asks it) the window goes by after a moment, as replenish and draw
+   * do, so that it costs no click in every turn of hers. With a spell to cast it waits as every answer does.
+   */
+  private passesItself({ actors, kind }: Pending): boolean {
+    const { state } = this.ctl;
+    if (kind !== 'respond' || actors.includes(BOT_UID) || state.phase !== 'combat' || state.combatStep !== 'pre') return false;
+    return state.stack.length === 0 && responseReasons(state, actors[0], { now: this.ctl.now(), online: false }).length === 0;
   }
 
   private arm(): void {
@@ -89,7 +104,7 @@ export class WillowDriver {
   private due(): void {
     const { actors, kind } = this.wait!;
     if (actors.includes(BOT_UID)) this.move();
-    else this.ctl.actNow(kind === 'early' ? { t: 'advancePhase' } : { t: 'claimTimeout' });
+    else this.ctl.actNow(kind === 'early' ? { t: 'advancePhase' } : this.passing ? { t: 'passPriority' } : { t: 'claimTimeout' });
   }
 
   /** She makes her moves for as long as the game waits for her: the player may answer a card before she plays the next one. */

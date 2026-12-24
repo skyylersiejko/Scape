@@ -189,7 +189,9 @@ describe('random play: the rules and the replay agree on every attempt', () => {
   // Every client's clock is wrong by up to 3 s, the pending player acts, claims or idles, now
   // and then for a whole window, or takes nearly all the time of each step. The waiting player
   // tries to claim at random moments and right at both edges, or only some time after the first.
-  it.each([['the test limits', 24, TEST_LIMITS], ['the production limits', 24, LIMITS]] as const)('%s, %i games', (_name, games, base) => {
+  // With the production limits a window outlasts its 180 s only after a long run of one player's moves, and since
+  // protocol 6 the other player's answer before the attackers cuts the turn player's run in two: more games to see it.
+  it.each([['the test limits', 24, TEST_LIMITS], ['the production limits', 64, LIMITS]] as const)('%s, %i games', (_name, games, base) => {
     const limits: Limits = { ...base, maxSeq: 3_000, maxActsPerPlayer: 1_499 };
     const { turnMs, windowMs } = limits;
     const seen = { byTurn: 0, byWindowOnly: 0, refused: 0, strikes: 0, strikesByWindow: 0, slow: 0, won: 0, moves: 0 };

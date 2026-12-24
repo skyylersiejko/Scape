@@ -41,8 +41,8 @@ const PASS: GameAction = { t: 'passPriority' };
 /** A Cancel at the first card on the stack: the new game has made 128 cards, c0 to c127, and its next id is that card's. */
 const cancel = (cardId: string): GameAction => ({ t: 'playCard', cardId, target: 'c128' });
 const NEXT: Move = [P1, { t: 'advancePhase' }];
-/** From the first main phase to the choice of the attackers. */
-const TO_THE_ATTACK: readonly Move[] = [NEXT, NEXT, NEXT];
+/** From the first main phase to the choice of the attackers: P2 may answer before them, and passes. */
+const TO_THE_ATTACK: readonly Move[] = [NEXT, NEXT, NEXT, [P2, PASS]];
 const mine = (...defs: string[]): CardInstance[] => defs.map((d, i) => card(`c${i + 1}`, d));
 const theirs = (...defs: string[]): CardInstance[] => defs.map((d, i) => card(`c${i + 51}`, d));
 const draws = (from: number) => [0, 1, 2, 3, 4].map((i) => card(`c${from + i}`, 'insect'));
@@ -384,7 +384,7 @@ describe('whole games at random', () => {
     };
     return { ...start, p1State: side(start.p1State), p2State: side(start.p2State) };
   };
-  const games = Array.from({ length: 90 }, (_, i) => {
+  const games = Array.from({ length: 120 }, (_, i) => {
     const updates: MatchUpdate[] = [];
     const [start] = playGame(i + 1, i % 2 === 0 ? 'natural' : 'wild', 250, { hear: (u) => updates.push(deepFreeze(u)), deal: i % 3 === 0 ? flyers : undefined });
     return { start, updates };
@@ -416,7 +416,8 @@ describe('whole games at random', () => {
       let byAnything = 0;
       for (const { state, move, events } of updates) {
         const lost = getPlayerState(before, loser).willPower - getPlayerState(state, loser).willPower;
-        const paid = move!.by === loser && ['playCard', 'evolve', 'study', 'lastBreath'].includes(move!.action.t);
+        // What the loser paid for themselves (observe.ts, PAID_MOVES): an exiled Cancel too, which the window before the attackers lets a defender use.
+        const paid = move!.by === loser && ['playCard', 'ritualAdd', 'ritualForm', 'resolveRitualTarget', 'evolve', 'study', 'lastBreath', 'exileCancel'].includes(move!.action.t);
         if (lost > 0 && !paid) {
           byAnything += lost;
           const { attackers, battlefield } = getPlayerState(before, end.winner);

@@ -1,6 +1,6 @@
 # Scape online play: the contract
 
-Protocol version 5. Version 1 is of Thu 3 Dec 2026 (the `contract` agent, Phase 0), version 2 of Thu 17 Dec 2026 (`p1-contract`, Phase 1), version 3 of Sun 20 Dec 2026, versions 4 and 5 of Mon 21 Dec 2026. §14 lists what changed.
+Protocol version 6. Version 1 is of Thu 3 Dec 2026 (the `contract` agent, Phase 0), version 2 of Thu 17 Dec 2026 (`p1-contract`, Phase 1), version 3 of Sun 20 Dec 2026, versions 4 and 5 of Mon 21 Dec 2026, version 6 of Wed 23 Dec 2026. §14 lists what changed.
 
 | | |
 |---|---|
@@ -9,7 +9,7 @@ Protocol version 5. Version 1 is of Thu 3 Dec 2026 (the `contract` agent, Phase 
 | Tests | `bot-demo/test/contract/` (the doc-sync test keeps the five machine-readable tables below equal to the code) |
 | Rules evidence | The two rules spikes, run on the RTDB emulator: `bot-demo/tools/rules/spike/VERDICT.md` (Phase 0: GO, every check passed) and `bot-demo/tools/rules/spike-p1/VERDICT-P1.md` (Phase 1) |
 | Rules | `database.rules.json`, generated from `contract.ts` by `bot-demo/tools/rules/`, tested in `bot-demo/test/rules/`. What each rule must do stands in §4 here and in §4 of `SOCIAL.md`; the README (`bot-demo/tools/rules/README.md`) says how the file is built, checked and tested. |
-| State of version 5 | `contract.ts`, `elo.ts` and `tools/config` have all of it. All of its rules are in use and tested: the head (§4.7), accounts (§4.11), ranked play (§4.12), disputes and rulings (§4.13), chat, friends and moderation (`SOCIAL.md`). The engine, the replay and both clients follow the turn window (§6.8). The clients of accounts, chat, friends, ranked play (queue, pairing, apply, ok, disputes, the pending lock), moderation and the admins' desk for disputes and rulings (`src/admin/disputes`, `src/net/disputes.ts`) are built. |
+| State of version 6 | `contract.ts`, `elo.ts` and `tools/config` have all of it. All of its rules are in use and tested: the head (§4.7), accounts (§4.11), ranked play (§4.12), disputes and rulings (§4.13), chat, friends and moderation (`SOCIAL.md`). The engine, the replay and both clients follow the turn window (§6.8). The clients of accounts, chat, friends, ranked play (queue, pairing, apply, ok, disputes, the pending lock), moderation and the admins' desk for disputes and rulings (`src/admin/disputes`, `src/net/disputes.ts`) are built. |
 | Precedence | This document wins over the plans and research drafts it came from. Change it together with the code, and bump `PROTOCOL_VERSION` for anything incompatible (§11). |
 
 Two players open Scape, enter an online lobby, press **Play Online** or **Play Ranked**, are paired, and play a complete match, with reloads, disconnects and timeouts handled. It runs on the free Spark plan: Realtime Database (RTDB) and Firebase Auth (anonymous guests; email and password), no Cloud Functions. Clients are trusted to run the same engine; the security rules enforce everything they can. **Play vs Willow** is local and does not touch anything in this document.
@@ -80,7 +80,7 @@ Tests use the **test values** (`TEST_LIMITS`): the emulator's `now` is real time
 <!-- contract-constants:begin -->
 | Name | Value | Test value | Unit | Enforced by | Meaning |
 |---|---|---|---|---|---|
-| `PROTOCOL_VERSION` | 5 | 5 | version | rules, clients | Carried as `v` by queue entries and match meta; the rules accept only this value. A client older than `config/version/engine` asks for a reload. |
+| `PROTOCOL_VERSION` | 6 | 6 | version | rules, clients | Carried as `v` by queue entries and match meta; the rules accept only this value. A client older than `config/version/engine` asks for a reload. |
 | `turnShownMs` | 30000 | 2000 | ms | clients, engine | Turn and priority deadline shown to players, counted from `head.at`. The pending player's own client applies its default here. Every engine timer used in play is at most this. |
 | `turnGraceMs` | 15000 | 1000 | ms | clients | Network grace after a shown deadline (the turn's and the window's). |
 | `turnMs` | 45000 | 3000 | ms | rules | `turnShownMs + turnGraceMs`: from `head.at`, the waiting player may write `claimTimeout`. |
@@ -506,7 +506,7 @@ A dispute (§4.9) stops the match. Its **record** puts it on the admins' list.
 <!-- contract-config:begin -->
 | Key | Value | Test value | Used by | Meaning |
 |---|---|---|---|---|
-| `version/engine` | 5 | 5 | clients | The `PROTOCOL_VERSION` a client must have. An older page says "Reload to update". |
+| `version/engine` | 6 | 6 | clients | The `PROTOCOL_VERSION` a client must have. An older page says "Reload to update". |
 | `season/k` | S1 | S1 | rules, clients | The current season's key: `lb/{season}`. |
 | `season/name` | Season 1 | Season 1 | clients | Its name. |
 | `season/start` | 0 | 0 | clients | When it began, in ms; 0 means from the start. |
@@ -801,7 +801,7 @@ The reducer (`game/pending.ts`, `actions/turn.ts`) decides who is pending, the d
 | `damageChoice` | the turn player | priority | additive damage | yes |
 | `blocks` | the defender | blocks (`turnShownMs`) | `finishBlocks` | yes |
 | `predamage` | the priority holder | priority | pass | yes |
-| `respond` (no move leads to it since 19 Dec 2026, §8) | the non-turn priority holder | priority | pass (priority returns) | yes |
+| `respond` (before the attackers since version 6, §8) | the non-turn priority holder | priority | pass (before the attackers it is the second pass: the attackers step begins) | yes |
 | `early` (replenish, draw; never online, §7) | the turn player | priority | `advancePhase` | no |
 | `main` | the turn player | priority | `advancePhase` | yes |
 | `pregame` | players without an Ancient | pregame (`ancientMs`) | abort, no contest | no (never online, §7) |
@@ -948,6 +948,7 @@ A game against Willow and an online game have one set of rules: every move has o
 - **In play** is also what lies in the ritual zone, until its ritual happens: such a being can be hit or taken, such a landscape counts and can be destroyed, and both stand up with the others. They can't attack, block or pay.
 - **A Wasp's second price** (`pay`) is part of the play: a card of the hand, a third landscape that is exhausted, or a landscape that is given up, for no WP (an exhausted one, also one of the two that were just exhausted for the Wasp). Without it the Wasp is refused, Willow's too.
 - **A phase ends on an empty stack.** `advancePhase` and `endTurn` are refused while the stack has cards.
+- **Answers before the attackers** (version 6). In the combat step `pre` the turn player holds priority first. Their `passPriority`, or their `advancePhase`, which is the same move there, hands priority to the other player, who may cast a spell, use an ability, or pass. Once both have passed in succession on the empty stack, the attackers step begins with priority to the turn player. A stack that resolves in the step opens the round again with the turn player, as before the damage.
 - **A block can be taken back.** Until `finishBlocks`, the defender holding priority with an empty stack may take back the blocks of their beings (`withdrawBlockers`): each stands in its place again, and its attacker goes unblocked unless another being blocks it. One that doesn't block is passed over; at least one must change.
 - **Blocks continue after the stack resolves.** A spell cast during blocks does not end the blocks step; the defender ends it with `finishBlocks`. Only when the stack has left nothing that can be blocked is the step over with it.
 
@@ -1085,3 +1086,6 @@ Chat, friends, direct messages, blocks, reports, mutes, ranked bans and the mode
   - **Combat** (§8): `withdrawBlockers {cardIds}` takes back the blocks of these beings, in the blocks step, by the defender holding priority with an empty stack.
   - **Rituals** (§8): a ritual no longer happens when its last card goes into the zone. It waits there until its player forms it with `ritualForm`, which checks its WP again.
   - **Unchanged:** everything else: the handshake, the encoding of an action, the log, the digest, the turn window, results and ranked play.
+- **v6, Wed 23 Dec 2026** (the owner: "also make sure you allow priority check precombat on opponents turn willow did not allow that"): the other player may answer before the attackers. `PROTOCOL_VERSION` is 6, because a log with the new window does not replay on a version-5 client, and version 5 was released (1.4.0, 21 Dec 2026): a version-5 page asks for a reload once `config/version/engine` is 6, and the rules accept only `v === 6`.
+  - **Combat** (§8, §6.8): in the step `pre` the turn player's pass, or `advancePhase`, hands priority to the other player; once both have passed on the empty stack, the attackers step begins. Its wait is `respond`, whose default is that second pass.
+  - **Unchanged:** everything else: the moves and their encoding, the log, the digest, the turn window, results and ranked play.

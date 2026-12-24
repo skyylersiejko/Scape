@@ -5,7 +5,7 @@ import type { CardInstance, GameState } from '../../../src/types';
 import type { GameAction } from '../../../src/game/actions/types';
 import { ANCIENTS } from '../../../src/game/constants';
 import { getPlayerState, makeInstance } from '../../../src/game/engine';
-import { getPending } from '../../../src/game/pending';
+import { EARLY_AUTO_MS, getPending } from '../../../src/game/pending';
 import { LocalBotController } from '../../../src/match/LocalBotController';
 import { GameClock } from '../../../src/match/local/clock';
 import { BOT_UID } from '../../../src/match/local/WillowDriver';
@@ -61,6 +61,13 @@ function blockingTable(): GameState {
 async function until(there: () => boolean): Promise<void> {
   for (let i = 0; i < 400 && !there(); i++) await vi.advanceTimersByTimeAsync(50);
   expect(there()).toBe(true);
+}
+
+/** Willow goes into combat. The player holds an Ignite, so their window before her attackers waits for them: they pass it. */
+async function passBeforeHerAttack(game: Table): Promise<void> {
+  await until(() => game.mine() === 'respond');
+  expect([game.ctl.state.phase, game.ctl.state.combatStep]).toEqual(['combat', 'pre']);
+  expect(game.act({ t: 'passPriority' })).toBe(true);
 }
 
 /** The player's turn, an Ignite on Willow just cast, and her think time and pass behind it. */
@@ -244,6 +251,7 @@ describe('Willow\'s driver: the player\'s time', () => {
     ['at once', 0],
   ] as const)('a spell cast while blocking, %s: it is played out, and the blocks go on with their whole time', async (_name, later) => {
     const game = open(blockingTable());
+    await passBeforeHerAttack(game);
     await until(() => game.mine() === 'blocks');
     await vi.advanceTimersByTimeAsync(later);
     const wp = getPlayerState(game.ctl.state, BOT).willPower;
@@ -265,6 +273,7 @@ describe('Willow\'s driver: the player\'s time', () => {
     const game = open(withPlayer(blockingTable(), HUMAN, (ps) => ({
       ...ps, ancient: makeInstance('nest_of_swarm', 'c9500'), battlefield: [...ps.battlefield, ...cards('landscape', 2, 9020)],
     })));
+    await passBeforeHerAttack(game);
     await until(() => game.mine() === 'blocks');
     for (const move of [{ t: 'declareBlockers', pairs: [['c9010', 'c9200']] }, { t: 'useAncient' }, { t: 'sacrificeLandscape', cardId: 'c9020' }] as GameAction[]) {
       await vi.advanceTimersByTimeAsync(20_000);
@@ -283,12 +292,54 @@ describe('Willow\'s driver: the player\'s time', () => {
       : kind === 'blocks' ? blockingTable() : withPlayer(blockingTable(), HUMAN, (ps) => ({ ...ps, battlefield: [] }));
     const game = open(cavern(s));
     if (kind === 'stack') game.act({ t: 'playCard', cardId: 'c9000', target: 'opponent' });
+    else await passBeforeHerAttack(game);
     await until(() => game.mine() === kind);
     expect(game.act({ t: 'useAncient' })).toBe(true);
     expect(game.mine()).toBe('recycle');
     await vi.advanceTimersByTimeAsync(30_000);
     expect(game.by(HUMAN).at(-1)).toBe('claimTimeout');
     expect([game.mine(), game.left()]).toEqual([kind, 30_000]);
+  });
+
+  it('before her attackers the player may answer: with a spell in hand the window waits for them, and what they cast resolves before she attacks', async () => {
+    const game = open(blockingTable());
+    await until(() => game.mine() === 'respond');
+    expect(game.ctl.state.combatStep).toBe('pre');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect([game.mine(), game.by(HUMAN)]).toEqual(['respond', []]);
+    const wp = getPlayerState(game.ctl.state, BOT).willPower;
+    expect(game.act({ t: 'playCard', cardId: 'c9000', target: 'opponent' })).toBe(true);
+    await until(() => game.mine() === 'stack');
+    expect(game.act({ t: 'passPriority' })).toBe(true);
+    expect([game.ctl.state.stack.length, getPlayerState(game.ctl.state, BOT).willPower, game.ctl.state.combatStep]).toEqual([0, wp - 2, 'pre']);
+    expect(getPlayerState(game.ctl.state, BOT).attackers).toEqual([]);
+    // She steps on again, and with nothing left to play the player's window goes by itself.
+    await until(() => game.mine() === 'blocks');
+    expect(game.by(HUMAN)).toEqual(['playCard', 'passPriority', 'passPriority']);
+    expect(getPlayerState(game.ctl.state, BOT).attackers).toEqual(['c9200']);
+  });
+
+  it('with nothing to answer, the player\'s window before her attackers goes by itself in a moment, with no countdown', async () => {
+    const game = open(withPlayer(table(BOT, 'replenish'), BOT, (ps) => ({ ...ps, battlefield: cards('merfolk', 1, 9200) })));
+    await until(() => game.mine() === 'respond');
+    expect([game.ctl.state.combatStep, game.driver.countdown, game.by(HUMAN)]).toEqual(['pre', null, []]);
+    await vi.advanceTimersByTimeAsync(EARLY_AUTO_MS);
+    expect(game.by(HUMAN)).toEqual(['passPriority']);
+    expect(game.ctl.state.combatStep).not.toBe('pre');
+  });
+
+  it('when the player goes into combat, Willow has her answer before the attackers: she thinks for a moment, counted down', async () => {
+    const s = withPlayer(table(HUMAN, 'play1'), HUMAN, (ps) => ({ ...ps, battlefield: cards('merfolk', 1, 9010) }));
+    const game = open(withPlayer(s, BOT, (ps) => ({ ...ps, hand: cards('ignite', 1, 9100) })));
+    while (!(game.ctl.state.phase === 'combat' && game.ctl.state.combatStep === 'pre')) expect(game.act({ t: 'advancePhase' })).toBe(true);
+    expect(game.mine()).toBe('main');
+    expect(game.act({ t: 'advancePhase' })).toBe(true);
+    expect([getPending(game.ctl.state), game.left()]).toEqual([{ kind: 'respond', actors: [BOT] }, 1_200]);
+    await vi.advanceTimersByTimeAsync(1_199);
+    expect(game.by(BOT)).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(game.by(BOT)).toHaveLength(1);
+    expect(['passPriority', 'playCard']).toContain(game.by(BOT)[0]);
   });
 });
 

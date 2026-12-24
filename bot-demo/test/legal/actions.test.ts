@@ -165,13 +165,13 @@ describe('in real games', () => {
   const toAct = (s: GameState): Uid => getPending(s)!.actors[0];
 
   it('the sample has every wait of a running game, and nearly every move', () => {
-    // Not 'respond': no move gives the other player priority on an empty stack (an Ancient's player goes on).
+    // 'respond': the other player may answer before the attackers (protocol 6).
     expect([...sample.keys()].sort()).toEqual([
-      'blocks', 'damageChoice', 'discard', 'finalBlow in a final blow', 'main', 'predamage', 'recycle', 'stack', 'stack in a final blow',
+      'blocks', 'damageChoice', 'discard', 'finalBlow in a final blow', 'main', 'predamage', 'recycle', 'respond', 'stack', 'stack in a final blow',
     ]);
     const moves = new Set(states.flatMap(s => legal(s, toAct(s), NOW).map(a => a.t)));
-    // The Ancient pick comes before a game, and no game here completes a ritual that is formed: those are in EXAMPLES.
-    expect(Object.values(ACTION_FAMILIES).flat().filter(t => !moves.has(t))).toEqual(['selectAncient', 'ritualForm', 'resolveRitualTarget', 'cancelRitualTarget']);
+    // The Ancient pick comes before a game, and no game here forms a ritual that asks for a target: those are in EXAMPLES.
+    expect(Object.values(ACTION_FAMILIES).flat().filter(t => !moves.has(t))).toEqual(['selectAncient', 'resolveRitualTarget', 'cancelRitualTarget']);
   });
 
   it('nothing legal is missed, by the player the game waits on or, locally, by either', { timeout: 60_000 }, () => {

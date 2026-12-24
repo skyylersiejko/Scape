@@ -194,7 +194,7 @@ describe('useAncient', () => {
       });
       const done = play(s, [
         [P1, { t: 'useAncient' }],
-        [P1, { t: 'advancePhase' }], [P1, { t: 'advancePhase' }], [P1, { t: 'advancePhase' }],
+        [P1, { t: 'advancePhase' }], [P1, { t: 'advancePhase' }], [P1, { t: 'advancePhase' }], [P2, { t: 'passPriority' }],
         [P1, { t: 'declareAttackers', cardIds: ['p1-pondus', 'p1-merfolk'], on: true }],
         [P1, { t: 'advancePhase' }],
         [P2, { t: 'declareBlockers', pairs: [['p2-insect', 'p1-merfolk']] }],

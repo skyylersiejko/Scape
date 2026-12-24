@@ -34,6 +34,8 @@ function rules(ctx: ApplyCtx) {
   /** The next phase or step of the turn player. */
   const next = (s: GameState): GameState => {
     if (s.combatStep === 'blocks') return act(s, opponentOf(s, s.currentTurn), { t: 'finishBlocks' });
+    // Before the attackers the other player may answer: having priority there, they pass.
+    if (s.combatStep === 'pre' && s.priorityPlayer !== s.currentTurn) return act(s, s.priorityPlayer, { t: 'passPriority' });
     if (s.combatStep !== 'pre-damage' || s.pendingDamageChoice) return act(s, s.currentTurn, { t: 'advancePhase' });
     const x = act(s, s.priorityPlayer, { t: 'passPriority' });
     return act(x, opponentOf(x, s.priorityPlayer), { t: 'passPriority' });

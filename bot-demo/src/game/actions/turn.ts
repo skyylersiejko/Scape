@@ -1,7 +1,7 @@
 // The course of a turn: the next phase, the end of the turn, a timeout that ran out, a win
 // against a player who went away.
 import type { GameState, PendingKind } from '../../types';
-import { addLog, advancePhase as engineAdvance, getOpponentState, getPlayerState, resetPriority } from '../engine';
+import { addLog, advancePhase as engineAdvance, getOpponentState, getPlayerState, recordPriorityPass, resetPriority } from '../engine';
 import { deadlineMatches, getPending, timedOut, timeoutCountsTowardAfk } from '../pending';
 import { illegal, type ActionHandler, type ApplyCtx, type Dispatch, type HandlerResult, type HandlerTable, type Uid } from './types';
 
@@ -23,13 +23,21 @@ export const STACK_TIMEOUT_LOG = 'Priority timed out — auto-passed.';
 /** `aborted.why` and `endReason` when nobody picked an Ancient in time. */
 export const PREGAME_ABORT_REASON = 'noancient';
 
-/** The blocks and the last answers before the damage end in other ways: finishBlocks and passPriority. */
+/**
+ * The blocks and the last answers before the damage end in other ways: finishBlocks and passPriority.
+ * Before the attackers the step on is the turn player's pass: the other player may answer first (priority.ts).
+ */
 const advancePhase: ActionHandler<'advancePhase'> = (state, actor, _action, ctx) => {
   if (state.currentTurn !== actor) return illegal('not your turn');
   if (state.priorityPlayer !== actor) return illegal('you do not hold priority');
   if (state.stack.length > 0) return illegal('the stack is not empty');
   if (state.phase === 'combat' && (state.combatStep === 'blocks' || state.combatStep === 'pre-damage')) {
     return illegal('this step ends by passing priority');
+  }
+  if (state.phase === 'combat' && state.combatStep === 'pre') {
+    // The same as passPriority there: the other player may answer, and once both have passed the attackers step begins.
+    const { state: passed, bothPassed } = recordPriorityPass(state, actor);
+    return bothPassed ? engineAdvance(passed, passed.currentTurn) : passed;
   }
   return nextStep(state, ctx);
 };

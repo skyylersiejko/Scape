@@ -163,11 +163,19 @@ function formsLine(forming: readonly string[], draw: boolean): string {
   return `<span class="center-phase-desc forms-line"><span class="forms-lead">${icon('ritual')}${lead}</span>${sep(': ')}${tags}</span>`;
 }
 
-function fightLine({ gs, myTurn, them }: View): string {
+function fightLine(v: View): string {
+  const { gs, myTurn, them } = v;
   switch (gs.combatStep) {
     case 'attackers': return myTurn ? 'Click the beings that attack.' : `${them} picks the attackers.`;
     case 'blocks': return myTurn ? `${them} picks the blockers.` : 'Click your being, then the attacker it blocks.';
     case 'pre-damage': return 'Last answers before the damage.';
+    case 'pre': return preLine(v);
     default: return myTurn ? 'Your beings can attack now.' : `${them} goes into combat.`;
   }
+}
+
+/** Before the attackers: the turn player first, then the other may cast a spell (actions/priority.ts). */
+function preLine({ myTurn, myPriority, them }: View): string {
+  if (myTurn) return myPriority ? 'Your beings can attack now.' : `${them} may answer before your attack.`;
+  return myPriority ? `${them} goes into combat: answer now, or pass.` : `${them} goes into combat.`;
 }

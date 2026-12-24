@@ -104,12 +104,19 @@ function response(s: GameState, uid: Uid): GameAction | undefined {
   return tries.find(a => act(s, uid, a));
 }
 
-/** What is worth comparing about one player: more of each is better for them. */
-function worth(p: PlayerGameState): Record<string, number> {
-  const inPlay = [...p.battlefield, ...p.ritualZone].filter(c => isLandscape(c) || isBeing(c));
+/** A player's landscapes and beings in play, those of the ritual zone included. */
+const inPlayOf = (p: PlayerGameState): CardInstance[] => [...p.battlefield, ...p.ritualZone].filter(c => isLandscape(c) || isBeing(c));
+
+/**
+ * What is worth comparing about one player: more of each is better for them. Damage counts only on the cards of
+ * `both`, when it is given: a card that is gone takes its damage with it, and that is no gain.
+ */
+function worth(p: PlayerGameState, both?: ReadonlySet<string>): Record<string, number> {
+  const inPlay = inPlayOf(p);
+  const hurt = both ? inPlay.filter(c => both.has(c.id)) : inPlay;
   const out: Record<string, number> = {
     'WP': p.willPower, 'cards in hand': p.hand.length, 'cards in the yard': p.yard.length, 'Ancient': p.ancient ? 1 : 0,
-    'untapped cards': inPlay.filter(c => !c.exhausted).length, 'no damage': -inPlay.reduce((n, c) => n + c.counters, 0),
+    'untapped cards': inPlay.filter(c => !c.exhausted).length, 'no damage': -hurt.reduce((n, c) => n + c.counters, 0),
   };
   for (const c of inPlay) out[c.defId] = (out[c.defId] ?? 0) + 1;
   return out;
@@ -124,9 +131,15 @@ function lost(now: GameState, later: GameState, uid: Uid): string[] {
     Object.keys({ ...more, ...less }).filter(k => (more[k] ?? 0) > (less[k] ?? 0)).map(k => `${who}: ${k}`);
   const foe = opponentOf(now, uid);
   if (now.winner || later.winner) return (now.winner === uid && later.winner !== uid) || (later.winner === foe && now.winner !== foe) ? ['the game'] : [];
+  // The cards of one player in play in both lines.
+  const both = (who: Uid): Set<string> => {
+    const there = new Set(inPlayOf(getPlayerState(later, who)).map(c => c.id));
+    return new Set(inPlayOf(getPlayerState(now, who)).map(c => c.id).filter(id => there.has(id)));
+  };
+  const [mine, theirs] = [both(uid), both(foe)];
   return [
-    ...short(worth(getPlayerState(now, uid)), worth(getPlayerState(later, uid)), 'less of mine'),
-    ...short(worth(getPlayerState(later, foe)), worth(getPlayerState(now, foe)), 'more of theirs'),
+    ...short(worth(getPlayerState(now, uid), mine), worth(getPlayerState(later, uid), mine), 'less of mine'),
+    ...short(worth(getPlayerState(later, foe), theirs), worth(getPlayerState(now, foe), theirs), 'more of theirs'),
   ];
 }
 
