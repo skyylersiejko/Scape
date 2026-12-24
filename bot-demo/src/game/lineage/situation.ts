@@ -17,12 +17,13 @@ import { CARD_DEFS } from '../constants';
 import { getOpponentState, getPlayerState } from '../engine';
 import { getPending } from '../pending';
 import { canAttack, damagePrevented, inPlay, isBeing, isLandscape, powerOf, priceOf } from '../rules';
+import { LINEAGE_KEY_MAX } from '../../net/contract';
 import { codeOf } from './codes';
 
 export type DecisionKind = 'm' | 'k' | 'b' | 'a' | 'd' | 'r';
 
 /** The longest name, and the most cards one list of it names. */
-export const KEY_MAX = 120;
+export const KEY_MAX = LINEAGE_KEY_MAX;
 const LIST_MAX = 10;
 
 /** The kind of decision `uid` faces in `state`; null where the game doesn't wait for them, or for nothing a lesson is about. */

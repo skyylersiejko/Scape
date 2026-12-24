@@ -19,10 +19,11 @@ import type { GameAction, Target, Uid } from '../actions/types';
 import { getOpponentState, getPlayerState } from '../engine';
 import { opponentOf } from '../pending';
 import { canAttack, canBlock } from '../rules';
+import { LINEAGE_MOVE_MAX } from '../../net/contract';
 import { codeOf, codesOf } from './codes';
 import type { DecisionKind } from './situation';
 
-export const MOVE_MAX = 48;
+export const MOVE_MAX = LINEAGE_MOVE_MAX;
 
 const ADVANCE: GameAction = { t: 'advancePhase' };
 const FINISH: GameAction = { t: 'finishBlocks' };

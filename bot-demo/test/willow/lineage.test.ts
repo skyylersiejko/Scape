@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import type { GameAction } from '../../src/game/actions/types';
 import { CARD_DEFS } from '../../src/game/constants';
+import { LINEAGE_CODE_RE } from '../../src/net/contract';
 import { CODES, codeOf } from '../../src/game/lineage/codes';
 import { MOVE_MAX, gistOf, movesOfGist } from '../../src/game/lineage/gist';
 import { KEY_MAX, decisionKind, situationOf } from '../../src/game/lineage/situation';
@@ -13,8 +14,8 @@ import {
 import { idOf, position, type Spec } from '../legal/positions';
 import { P1, P2, other } from '../reducer/fixtures';
 
-/** The characters a lineage's text may have (CONTRACT §4.19, LINEAGE_TEXT_RE). */
-const TEXT = /^[a-z0-9_:;,.|>=+-]+$/;
+/** The characters a lineage's text may have (CONTRACT §4.19). */
+const TEXT = LINEAGE_CODE_RE;
 
 describe('the codes', () => {
   it('each card of the game has one code of its own, two letters (an evolved being: e and its Will-Power)', () => {

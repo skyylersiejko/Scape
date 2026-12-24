@@ -5,6 +5,8 @@
 // The owner, 24 Dec 2026: "holding a copy of all learned decisions from the player. call this a lineage", at most
 // 250 of them ("i would say 250"). When it is full a new lesson takes the place of the weakest, if it is stronger.
 
+import { LINEAGE_GAIN_MAX, LINEAGE_MAX, LINEAGE_N_MAX, LINEAGE_USES_MAX, lineageSlot } from '../../net/contract';
+
 export interface Lesson {
   /** The situation (situation.ts) and the move (gist.ts). */
   readonly k: string;
@@ -22,12 +24,13 @@ export interface Lesson {
 /** The lessons by slot. */
 export type Lineage = Readonly<Record<string, Lesson>>;
 
-export const LINEAGE_MAX = 250;
-export const N_MAX = 999;
-export const GAIN_MAX = 1000;
-export const USES_MAX = 99_999;
+// The limits are the contract's, which the database rules hold every lesson to.
+export { LINEAGE_MAX };
+export const N_MAX = LINEAGE_N_MAX;
+export const GAIN_MAX = LINEAGE_GAIN_MAX;
+export const USES_MAX = LINEAGE_USES_MAX;
 
-export const slotName = (i: number): string => `e${String(i).padStart(3, '0')}`;
+export const slotName = lineageSlot;
 export const SLOTS: readonly string[] = Array.from({ length: LINEAGE_MAX }, (_, i) => slotName(i));
 
 export interface Changed {

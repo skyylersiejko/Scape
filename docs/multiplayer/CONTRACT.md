@@ -68,6 +68,8 @@ Both spikes ran on the emulator only; production behaviour is an open risk (§12
 | Season key | `S` and 1–4 digits (`SEASON_KEY_RE`), never a bare number (fact 5). | rules on `lb/$s` |
 | Elo row key | `r00` … `r32` (`ELO_ROW_RE`). | rules on `meta/qa` and `meta/qb`, before any lookup (fact 13) |
 | Dispute record key | `{mid}_{uid}` (`DISPUTE_RECORD_KEY_RE`, `disputeRecordKey(mid, uid)`). One flat list, so one query finds the newest. | rules on `mod/disputes/$k` |
+| Lineage slot | `e000` … `e249` (`LINEAGE_SLOT_RE`, `lineageSlot(i)`): one for each of the `LINEAGE_MAX` lessons of a lineage. | rules on `lineage/$uid/e/$slot` |
+| Lineage code | Lowercase letters, digits and the marks `_ : ; , . \| > = + -` (`LINEAGE_CODE_RE`): a lesson's situation and move, in the card codes of `src/game/lineage/`. | rules on a lesson's `k` and `m`; `lessonOf` (`src/net/lineageRecord.ts`) |
 | UTC day | `utcDay(ms)`, days since the epoch. | rules (`DAY`, §4.11) |
 | Timestamps | Milliseconds since the epoch, server time. | rules (`=== now`) |
 
@@ -117,6 +119,13 @@ Tests use the **test values** (`TEST_LIMITS`): the emulator's `now` is real time
 | `DISPUTES_QUERY_MAX` | 100 | 100 | records | rules, clients | Largest `limitToLast(n)` on `mod/disputes` (§4.13). |
 | `CUP_QUERY_MAX` | 50 | 50 | rows | rules, clients | Largest `limitToLast(n)` of a cup's table, on `cup/{k}/s` (§4.17). |
 | `PAST_RING` | 20 | 20 | games | rules, clients | Games each player's list of past games keeps, `past/{uid}` (§4.18). |
+| `LINEAGE_MAX` | 250 | 250 | lessons | rules, clients | Lessons a player's lineage holds, in slots `e000` … `e249` (§4.19). |
+| `LINEAGE_KEY_MAX` | 120 | 120 | characters | rules, clients | Longest situation `k` of a lesson. |
+| `LINEAGE_MOVE_MAX` | 48 | 48 | characters | rules, clients | Longest move `m` of a lesson. |
+| `LINEAGE_N_MAX` | 999 | 999 | times | rules, clients | Most confirmations `n` of a lesson. |
+| `LINEAGE_GAIN_MAX` | 1000 | 1000 | WP | rules, clients | Largest average gain `g` of a lesson, in Willow's measure of a position. |
+| `LINEAGE_USES_MAX` | 99999 | 99999 | uses | rules, clients | Most uses `u` of a lesson by Willow. |
+| `LINEAGE_GAP_MS` | 5000 | 5000 | ms | rules, clients | Shortest time between two writes of a lineage that keep it; Forget may come at any time (§4.19). |
 | `NEWS_TITLE_MAX` | 40 | 40 | characters | rules, clients | Longest title of a piece of news (§4.14). |
 | `NEWS_TEXT_MAX` | 100 | 100 | characters | rules, clients | Longest text of one. |
 | `NIGHTS_NEEDED` | 7 | 7 | days | rules, clients | UTC days with a ranked win that the achievement `nights` asks for (§4.15). |
@@ -155,7 +164,7 @@ Invariants (tested for the production, test and two-browser values): `turnMs = t
 | `REPORTED_ACHIEVEMENTS` | `willow`, `teacher`, `ritual`, `above`, `times`, `thread`, `untouched` |
 | `ACHIEVEMENT_IDS` | `first`, `win1`, `win10`, `win50`, `run3`, `run5`, `settled`, `expert`, `master`, `nights`, `bronze`, `silver`, `gold`, `champion`, `giant`, `imagine`, `nest_of_swarm`, `misty_isle`, `smoldering_volcano`, `cavern_of_the_see`, `field_of_imagination`, `willow`, `teacher`, `ritual`, `above`, `times`, `thread`, `untouched` |
 | `SHOP_ITEMS` | `bone`, `ink` |
-| `TOP_LEVEL_NAMES` | `presence`, `mm`, `matches`, `active`, `usernames`, `profiles`, `em`, `ratings`, `history`, `lb`, `wallet`, `rk`, `ach`, `shop`, `cup`, `past`, `rate`, `chat`, `mchat`, `dm`, `dml`, `friends`, `freq`, `blocks`, `prefs`, `mod`, `admins`, `mods`, `premium`, `config` |
+| `TOP_LEVEL_NAMES` | `presence`, `mm`, `matches`, `active`, `usernames`, `profiles`, `em`, `ratings`, `history`, `lb`, `wallet`, `rk`, `ach`, `shop`, `cup`, `past`, `lineage`, `rate`, `chat`, `mchat`, `dm`, `dml`, `friends`, `freq`, `blocks`, `prefs`, `mod`, `admins`, `mods`, `premium`, `config` |
 <!-- contract-vocab:end -->
 
 The vocabularies of chat, friends and moderation (`RATE_KINDS`, `EMOTES`, `REPORT_KINDS`, `MOD_ACTS`, …) are in `docs/multiplayer/SOCIAL.md`.
@@ -214,6 +223,7 @@ All paths are from the database root. **NR** means the database as it will be af
 | `cup/{k}/top` | `cupTopPath(k)` | `{u, n, p}` | who takes the first place |
 | `past/{uid}` | `pastPath(uid)` | the player's last `PAST_RING` online games | (container) |
 | `past/{uid}/{slot}` | `pastRowPath(uid, n)` | `{s, m, k, c?, o, n?, r, a?, b?, t, l, d?, at}` | the owner, after the game's result (§4.18) |
+| `lineage/{uid}` | `lineagePath(uid)` | `{on, v, at, e?}`; `e/{slot}` = `{k, m, n, g, u, at}` | the owner, a verified account with its inbox, one version more at each write, `LINEAGE_GAP_MS` apart; the owner deletes it at any time (§4.19) |
 | `mod/disputes/{mid}_{uid}` | `disputeRecordPath(mid, uid)` | `{m, u, k, why, seq, at}` | the disputer, once (§4.13) |
 | `mod/disputes/{mid}_{uid}/x` | `disputeDiagnosticsPath(mid, uid)` | `{v, hp?, hx?, d?, ua?, cv?}` | the disputer, once, after the record |
 | `mod/disputes/{mid}_{uid}/rv` | `disputeReviewPath(mid, uid)` | `{by, r, at, note?, log}` | an admin, once |
@@ -244,6 +254,7 @@ The path builders throw on a malformed uid, mid, seq or key, so bad data can nev
 | Ruling (§4.13) | `rulingUpdate(input, ts)` | the ruling, and for a disputed match both `rk/dz` counts down and both `rk/pz` markers gone, with their `mod/log` entries; on request the reviews and the whole apply |
 | Switch (§4.14) | `configFlagUpdate(flag, value, by, log, ts)` | `config/flags/{flag}`, its `mod/log` entry |
 | News (§4.14) | `newsUpdate(slot, row, by, log, ts)` | `config/news/{slot}`, its `mod/log` entry |
+| Willow's lineage (§4.19) | `lineageUpdate(uid, w, ts)` | `lineage/{uid}`: `on`, `v` one more, `at`, and each slot that changed, or its delete |
 
 ### 4.1 `presence/{uid}`: lobby presence
 
@@ -661,6 +672,19 @@ Each player's last `PAST_RING` online games, ranked, quick play and cup, for the
 
 **The client** (`src/net/pastGames.ts`, `src/screens/match/past.ts`). A part of the online match screen writes the game once: a casual one as soon as it is final or a no contest; a ranked one once it is applied, with `d`, or as a no contest; and, if the player leaves the result screen before the apply, without `d`. It reads the ring first, skips a match that is there already and takes the next number. The lobby reads the ring once each time it opens. Games that end before both Ancients were picked have no turns and are left out.
 
+### 4.19 Willow's lineage: `lineage/{uid}`
+
+What Willow has learned from one player, for that player's own games against her (the owner, 24 Dec 2026: "holding a copy of all learned decisions from the player. call this a lineage"). After a game against her the player's device goes over the player's decisions and keeps each one that beat her own move in the same situation (`src/game/lineage/`); in a later game she plays the player's move where the situation comes again. Learning belongs to an account, is off until the player turns it on, and needs a verified inbox. Nothing in a match, a rating or anybody else's Willow depends on it.
+
+**`lineage/{uid}`** = `{on, v, at, e?}`: whether learning is `on`; the version `v`, one more at every write; the time `at` of the last write; and the lessons `e`, at most `LINEAGE_MAX`, by slot `e000` … `e249` (`lineageSlot(i)`, `LINEAGE_SLOT_RE`). **`e/{slot}`** = `{k, m, n, g, u, at}`: the situation `k` and the player's move `m` (`LINEAGE_CODE_RE`, at most `LINEAGE_KEY_MAX` and `LINEAGE_MOVE_MAX` characters), how often it was confirmed `n` (1 … `LINEAGE_N_MAX`), its average gain `g` (0 … `LINEAGE_GAIN_MAX`), how often Willow played it `u` (0 … `LINEAGE_USES_MAX`), and `at`.
+
+- **Read:** the owner alone: the whole row, at most about 60 KB (250 lessons of the longest, measured on the emulator), or `v` alone, a few bytes, to learn whether another device has written since.
+- **Write:** the owner, an account with a verified inbox of its own (`POSTER`), in one update made by `lineageUpdate(uid, w, ts)`: `v` one more than the row's (1 for a new row), at least `LINEAGE_GAP_MS` after its `at`, with `at` and the `at` of each lesson it writes equal to `now`. Only the slots that changed are sent; a lesson that is gone is deleted in the same update. A write made from an older version is refused: the device reads the row again, merges the lessons by situation and writes once more. Turning learning on or off writes `on` the same way.
+- **Delete:** the owner deletes the whole row at any time (Forget), also within the gap. A field or a lesson alone goes only in an update with the next version.
+- **Validate:** all of the above, and nothing else: no other field, no bare value in place of the row, of `e` or of a lesson, no slot outside `e000` … `e249`.
+
+**The device** keeps a copy (§9), so Willow learns also without a connection; `src/net/lineageRows.ts` brings the two into step at the next online visit.
+
 ## 5. Action vocabulary and encoding
 
 The 30 actions are `GameAction` in `bot-demo/src/game/actions/types.ts`. `parseAction` accepts exactly these shapes: the listed keys and no others, the listed types, and the cross-field checks. A key whose value is `undefined` counts as absent (JSON drops it); `null` is never valid. Id lists hold 1 to `ACTION_MAX_IDS` distinct card ids.
@@ -1002,6 +1026,7 @@ Every client of this version decides winners this way. One that doesn't would di
 - `DEBUG_STORAGE_PREFIX + mid`: a JSON debug log saved when a match ends as no contest; the newest `DEBUG_LOGS_KEPT` (5) are kept. Fields: `v` (PROTOCOL_VERSION), `mid`, `me`, `savedAt` (local ms), `why`, `seq`, `meta`, `setup`, `head`, `actions` (raw, as read), `presence`, `result`, `digests` (this client's digest per seq), `userAgent`. Also logged with `console.warn('[scape] no contest', …)`. The log stays on the device. What an admin sees of a dispute is its record and the match itself (§4.13); a record that could not be written is written at the next start, from this log.
 - `DEVICE_ACHIEVEMENTS_KEY` (`src/net/achievementRecord.ts`, written by `src/net/achievements.ts`): the player's achievements as every screen shows them, and the games against Willow, `{of, got, willow, willowGames, willowPast, combat}`. `got` holds the id of each unlocked one with its proof, as in `ach/{uid}` (§4.15); `willow` counts the games won against Willow and `willowGames` those played to their end, won or lost (a record without it counts its wins as its games); `willowPast` holds the last `PAST_RING` of them, oldest first, each `{r, a?, b?, t, l, at}` as in `past/{uid}` (§4.18) with `l` counted from the start of the game; and `combat` is the most damage in one combat. `of` is the account it belongs to, null for a guest: the rows of an account are copied in when it is opened here, what the record has and the database lacks is handed in, and what another account left here goes. Emptied by Sign out and by going on as a guest.
 - `DEVICE_SKIN_KEY` (`src/net/skins.ts`): the card back (§4.16) of whoever plays in this browser, `{of, skin}`, so that every game has it, also one against Willow without a connection. `of` is the account whose profile this is a copy of, null for what a guest has made; `skin` is null for the game's own. Emptied as the achievements are.
+- `DEVICE_LINEAGE_KEY` (`src/net/lineageRecord.ts`): Willow's lineage of the account that plays here (§4.19), `{of, on, v, e, dirty}`: whose it is, whether learning is on, the version of `lineage/{uid}` it is in step with, the lessons by slot, and the slots changed since, to be written. Willow plays it only while it is on and `of` is the account of `DEVICE_ACHIEVEMENTS_KEY`, so a guest in the same browser plays her as she is. Emptied as the achievements are.
 
 ## 10. What this guarantees, honestly
 
@@ -1018,6 +1043,7 @@ Every client of this version decides winners this way. One that doesn't would di
 - **Farming and win trading.** Placement, the rating gap, the caps and one account per inbox make it slow, not impossible: addresses from alias services count as separate inboxes. The top of the board needs an admin's eye.
 - **Wasting a player's time.** A determined staller can still take `windowMs` (3 minutes) for each time it gets the turn: once or twice in a turn without cards, and once more for every card it plays, because each card hands the turn over and starts a new window (§6.8). Pausing a chosen player's ranked play costs a griefer three accounts, each with its own inbox.
 - **Seven of the achievements** (`REPORTED_ACHIEVEMENTS`, §4.15) are the player's own word. They unlock looks only: parts of a card back (§4.16).
+- **Willow's lineage** (§4.19) is the player's own word: a player can put any well-formed lessons into its own row. They change only that player's own games against Willow.
 - **Floods.** The rules can't limit reads: a script can burn the Spark download quota. 100 connections is Spark's cap. What one player sends to everybody is limited: one write that leaves its lobby row online and one casual join every 2 s (§4.1, §4.2). That counts per player, and guests are free.
 
 ## 11. Changing this contract
@@ -1093,3 +1119,4 @@ Chat, friends, direct messages, blocks, reports, mutes, ranked bans and the mode
 - **v7, Thu 24 Dec 2026** (the owner: "i would double check the stack logic and make sure that the stack always resolves before the stack rituals"; "its rules as written, comes after the stack"): the Double Cancel Spike happens after the stack. `PROTOCOL_VERSION` is 7, because a log with a Double Cancel Spike replays differently on a version-6 client, and version 6 was released (1.4.1, 24 Dec 2026): a version-6 page asks for a reload once `config/version/engine` is 7, and the rules accept only `v === 7`.
   - **The stack** (§8): both Cancels' WP comes back after every card has resolved, not when the Spike is put on the stack; the Spike's 2 more are dealt then too, at its target if still there, and judged. A move's ritual messages are all shown, in order (`pendingRitualPopup` may hold several).
   - **Unchanged:** everything else: the moves and their encoding, the log, the digest, the turn window, results and ranked play.
+  - **Willow's lineage** (Thu 24 Dec 2026, N20.9; §2, §3, §4.19, §9, §10): `lineage/{uid}`, a new top-level name, where a player's device keeps what Willow has learned from that player. Matches stay as they are, so the protocol version stays.

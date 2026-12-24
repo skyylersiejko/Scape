@@ -43,6 +43,7 @@ The generator is plain Node 24 with no dependencies. It imports the two contract
 | `lib/skins.mjs` | `shop`, and the check of a card back |
 | `lib/cup.mjs` | `cup` |
 | `lib/past.mjs` | `past` |
+| `lib/lineage.mjs` | `lineage` |
 | `lib/disputes.mjs` | `mod/disputes` |
 | `lib/social.mjs` | `rate`, `friends`, `freq`, `blocks`, `prefs` |
 | `lib/chat.mjs` | `chat`, `mchat`, `dm`, `dml` |

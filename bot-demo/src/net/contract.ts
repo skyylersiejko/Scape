@@ -178,6 +178,22 @@ export const CUP_QUERY_MAX = 50;
 export const PAST_RING = 20;
 
 // ---------------------------------------------------------------------------
+// Willow's lineage, lineage/{uid} (§4.19): what she has learned from one player, for that player's
+// own Willow. Compiled into the rules: fixed once live. game/lineage/store.ts keeps lessons in them.
+
+/** Most lessons a lineage holds, in slots e000 … e249 (the owner, 24 Dec 2026: "i would say 250"). */
+export const LINEAGE_MAX = 250;
+/** Longest situation (`k`, game/lineage/situation.ts) and move (`m`, gist.ts) of a lesson, in characters. */
+export const LINEAGE_KEY_MAX = 120;
+export const LINEAGE_MOVE_MAX = 48;
+/** Most confirmations of a lesson (`n`), its largest average gain (`g`) and most uses by Willow (`u`). */
+export const LINEAGE_N_MAX = 999;
+export const LINEAGE_GAIN_MAX = 1_000;
+export const LINEAGE_USES_MAX = 99_999;
+/** Shortest time between two writes of a lineage that keep it; a delete (Forget) may come at any time. */
+export const LINEAGE_GAP_MS = 5_000;
+
+// ---------------------------------------------------------------------------
 // Identifier and value formats. The rules use the same formats.
 
 /** Firebase Auth uids: 1-128 ASCII letters or digits (test uids such as 'p1' fit). */
@@ -290,6 +306,10 @@ export const ELO_ROW_RE = /^r[0-9]{2}$/;
 export const CUP_KEY_RE = /^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/;
 /** Keys of mod/disputes: the match id, '_', the disputer's uid. */
 export const DISPUTE_RECORD_KEY_RE = /^[-0-9A-Za-z_]{20}_[A-Za-z0-9]{1,128}$/;
+/** Slots of a lineage's lessons, lineage/{uid}/e/{slot}: e000 … e249 (LINEAGE_MAX, lineageSlot(i)). */
+export const LINEAGE_SLOT_RE = /^e([01][0-9]{2}|2[0-4][0-9])$/;
+/** What a lesson's situation and move are written in: lowercase card codes, digits and a few marks. */
+export const LINEAGE_CODE_RE = /^[a-z0-9_:;,.|>=+-]+$/;
 
 export function isUid(v: unknown): v is Uid {
   return typeof v === 'string' && UID_RE.test(v);
@@ -705,6 +725,28 @@ export interface HistoryRow {
   at: number;
 }
 /**
+ * lineage/{uid}/e/{slot}: one lesson Willow has learned from the player (game/lineage/store.ts): in
+ * this situation the player's move beat hers. The player's own word, which changes only the
+ * player's own Willow.
+ */
+export interface LineageLesson {
+  /** The situation and the move: LINEAGE_CODE_RE, at most LINEAGE_KEY_MAX and LINEAGE_MOVE_MAX characters. */
+  k: string;
+  m: string;
+  /** Confirmations 1 … LINEAGE_N_MAX, average gain 0 … LINEAGE_GAIN_MAX, Willow's uses 0 … LINEAGE_USES_MAX. */
+  n: number;
+  g: number;
+  u: number;
+  at: number;
+}
+/** lineage/{uid}: whether learning is on, its version (one more at each write) and the lessons by slot. */
+export interface LineageRow {
+  on: boolean;
+  v: number;
+  at: number;
+  e?: Record<string, LineageLesson>;
+}
+/**
  * past/{uid}/{slot}: one of the player's last PAST_RING online games, written by the player's own
  * page once the result is settled. The rules check what the match says; `t` and `l` are the
  * page's word.
@@ -1103,6 +1145,7 @@ export const ACHIEVEMENTS_ROOT = 'ach';
 export const SHOP_ROOT = 'shop';
 export const CUP_ROOT = 'cup';
 export const PAST_ROOT = 'past';
+export const LINEAGE_ROOT = 'lineage';
 export const DISPUTES_ROOT = 'mod/disputes';
 export const CONFIG_ROOT = 'config';
 
@@ -1127,6 +1170,7 @@ export const TOP_LEVEL_NAMES = [
   'shop',
   'cup',
   'past',
+  'lineage',
   'rate',
   'chat',
   'mchat',
@@ -1352,6 +1396,16 @@ export function pastPath(uid: Uid): string {
 }
 export function pastRowPath(uid: Uid, n: number): string {
   return `${pastPath(uid)}/${pastSlot(n)}`;
+}
+
+/** The slot of a lineage's lesson i, 0 … LINEAGE_MAX - 1: e000 … e249. */
+export function lineageSlot(i: number): string {
+  if (!Number.isSafeInteger(i) || i < 0 || i >= LINEAGE_MAX) throw new Error(`contract: bad lineage slot ${shown(i)}`);
+  return `e${String(i).padStart(3, '0')}`;
+}
+/** Willow's lineage of one player: read whole or by `v`, and written, by that player alone (§4.19). */
+export function lineagePath(uid: Uid): string {
+  return `${LINEAGE_ROOT}/${uidSeg(uid)}`;
 }
 
 /** The key of uid's dispute record in match mid. */
@@ -1782,6 +1836,28 @@ export function cupScoreUpdate(i: CupScoreInput, ts: ServerStamp): Record<string
   if (i.top === null || row.p > i.top.p) {
     const top: CupTop = { u: i.uid, n: i.name, p: row.p };
     out[cupTopPath(i.k)] = top;
+  }
+  return out;
+}
+
+// Willow's lineage.
+
+/** One write of a lineage (§4.19), made from what the device last read or wrote. */
+export interface LineageWrite {
+  /** The version the device is in step with; 0 where there is no row. The write makes it one more. */
+  v: number;
+  on: boolean;
+  /** The slots that changed: the lesson as it is now, or null where it was dropped. */
+  slots: Readonly<Record<string, Omit<LineageLesson, 'at'> | null>>;
+}
+
+/** The switch, the next version, the time, and each changed lesson with the same time. */
+export function lineageUpdate(uid: Uid, w: LineageWrite, ts: ServerStamp): Record<string, unknown> {
+  if (!Number.isSafeInteger(w.v) || w.v < 0) throw new Error(`contract: bad lineage version ${shown(w.v)}`);
+  const row = lineagePath(uid);
+  const out: Record<string, unknown> = { [`${row}/on`]: w.on, [`${row}/v`]: w.v + 1, [`${row}/at`]: ts };
+  for (const [slot, l] of Object.entries(w.slots)) {
+    out[`${row}/e/${seg('lineage slot', LINEAGE_SLOT_RE, slot)}`] = l === null ? null : { k: l.k, m: l.m, n: l.n, g: l.g, u: l.u, at: ts };
   }
   return out;
 }

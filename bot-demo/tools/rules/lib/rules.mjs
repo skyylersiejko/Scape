@@ -15,6 +15,7 @@ import { activeRules, presenceRules, queueRules } from './lobby.mjs';
 import { matchesRules } from './matches.mjs';
 import { modRules } from './mod.mjs';
 import { PRODUCTION_LIMITS, PRODUCTION_RINGS, TOP_LEVEL_NAMES, rulesParams } from './params.mjs';
+import { lineageRules } from './lineage.mjs';
 import { pastRules } from './past.mjs';
 import { premiumRules } from './premium.mjs';
 import { historyRules, lbRules, rankedQueueRules, ratingsRules, rkRules, walletRules } from './ranked.mjs';
@@ -47,6 +48,7 @@ const MODULES = {
   shop: shopRules,
   cup: cupRules,
   past: pastRules,
+  lineage: lineageRules,
   rate: rateRules,
   chat: chatRules,
   mchat: mchatRules,
