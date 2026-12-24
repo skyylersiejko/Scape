@@ -117,6 +117,17 @@ describe('the board of a wide window', () => {
     return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && hit !== null && el.contains(hit);
   });
 
+  /** Pass Priority until the stack has resolved and its window says what each card did (Willow may answer first). */
+  async function passUntilTold(page: Page): Promise<void> {
+    const told = page.locator('#stack-result-overlay');
+    for (let i = 0; i < 40 && (await told.count()) === 0; i++) {
+      const pass = page.locator('#btn-pass-priority:enabled, #btn-pass-in-stack:enabled').first();
+      if (await pass.isVisible()) await pass.click();
+      await page.waitForTimeout(500);
+    }
+    await told.waitFor();
+  }
+
   for (const size of SIZES) {
     it(`${size.join(' x ')}: every card in view, nothing over it, and all of it readable`, () => inWindow(size, async (page) => {
       for (const scene of SCENES) {
@@ -246,6 +257,7 @@ describe('the board of a wide window', () => {
           const at = await strip(p.locator('#my-landscapes .card').first());
           await p.mouse.click(at.x, at.y, { button: 'right' });
         }],
+        ['stack-result', 'cancel&local', passUntilTold],
       ];
       for (const [name, scene, open] of dialogs) {
         await show(page, scene);
@@ -286,6 +298,112 @@ describe('the board of a wide window', () => {
       await mine.click();
       expect(await board()).toEqual({ moves: ['playCard'], target: at });
       expect(await choosing.count()).toBe(0);
+    }));
+  }
+
+  it("after a stack of three: the window says what each card did, until OK; Willow waits for it; in the windows' pixel frame", () => inWindow(LAPTOP, async (page) => {
+    await show(page, 'cancel&local');
+    await passUntilTold(page);
+    const lines = await page.locator('#stack-result-overlay .told-list li').allInnerTexts();
+    expect(lines.length, lines.join(' | ')).toBeGreaterThanOrEqual(3);
+    expect(lines.every((line, i) => i >= 3 || /^\d+ · /.test(line)), lines.join(' | ')).toBe(true);
+    const frame = await page.locator('#stack-result-overlay .dialog').evaluate((el) => {
+      const css = getComputedStyle(el);
+      return { border: css.borderTopWidth, dither: css.backgroundImage.includes('repeating-conic-gradient'), bevel: css.boxShadow.includes('inset') };
+    });
+    expect(frame).toEqual({ border: '3px', dither: true, bevel: true });
+    const state = () => page.evaluate(() => JSON.stringify((window as unknown as { __board: { state(): unknown } }).__board.state()));
+    const before = await state();
+    await page.waitForTimeout(3000);
+    expect(await state(), 'Willow waits while the window is open').toBe(before);
+    await page.click('#btn-told-ok');
+    expect(await page.locator('#stack-result-overlay').count()).toBe(0);
+  }));
+
+  it('the Ancient zones in gray pixel art, a tab over each; two Cancels on the stack each with its slight tilt while one is aimed', () => inWindow(LAPTOP, async (page) => {
+    await show(page, 'choosing');
+    expect(await page.locator('.ancient-col').evaluateAll((cols) => cols.map((col) => {
+      const zone = col.querySelector('.ancient-zone');
+      const css = zone && getComputedStyle(zone);
+      return [col.querySelector('.ancient-tab')?.textContent, !!css && css.backgroundImage.includes('repeating-conic-gradient') && css.backgroundImage.includes('rgb(58, 58, 69)'), zone?.querySelectorAll('.card').length];
+    }))).toEqual([['Ancient', true, 1], ['Ancient', true, 1]]);
+    const turns = await page.locator('.stack-col.is-choosing .stack-pile > .stack-entry').evaluateAll((cards) => cards.map((c) => getComputedStyle(c).transform));
+    expect(turns.length).toBe(3);
+    expect(new Set(turns).size, 'no two cards of the pile lie exactly on top of each other').toBe(3);
+  }));
+
+  for (const size of [LAPTOP, SMALLEST]) {
+    it(`${size.join(' x ')}: a ritual's tooltip under the mouse or the keyboard, whole in the window and over everything; through a drawing anew; none when switched off`, () => inWindow(size, async (page) => {
+      const tip = page.locator('#ritual-tip');
+      const said = async () => (await tip.innerText()).replace(/\s+/g, ' ').trim();
+      const shows = async (target: Locator, starts: string): Promise<string> => {
+        await target.hover();
+        await tip.waitFor();
+        const words = await said();
+        expect(words.startsWith(starts), `${starts}: ${words}`).toBe(true);
+        expect(await onTop(tip), `${starts}: the tooltip is whole in the window and on top`).toBe(true);
+        expect(await target.getAttribute('aria-describedby')).toBe('ritual-tip');
+        return words;
+      };
+      const none = async () => {
+        await page.waitForTimeout(200);
+        expect(await tip.count()).toBe(0);
+      };
+
+      await show(page, 'crowd');
+      await shows(page.locator('#btn-rituals'), 'Rituals');
+      await shows(page.locator('#btn-discard-three'), 'Discard 3, draw 1');
+      await page.mouse.move(1, 1);
+      await none();
+      // The Rituals window: a stack ritual's row says that it comes after the stack; the tooltip is over the window.
+      await page.click('#btn-rituals');
+      expect(await shows(page.locator('#ritual-modal-overlay [data-ritual="Knowledge Draw"]').first(), 'Knowledge Draw'))
+        .toContain('It happens after every card of the stack has resolved.');
+      expect(await shows(page.locator('#btn-ritual-study'), 'Study')).not.toContain('after every card of the stack');
+
+      // Under the ritual zone: what each ritual is, and where it stands; the tags of the line between the sides.
+      await show(page, 'starting');
+      expect(await shows(page.locator('.ritual-way .way-entry').first(), 'Ignite Surge')).toContain('On the way: 1 of 4, next a Landscape');
+      await shows(page.locator('.forms-tag').first(), 'Ignite Surge');
+      // The keyboard: Tab onto a ritual shows its tooltip; Escape takes it away.
+      await page.mouse.move(1, 1);
+      await none();
+      let named: string | null = null;
+      for (let i = 0; i < 60 && named === null; i++) {
+        await page.keyboard.press('Tab');
+        named = await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.ritual ?? null);
+      }
+      expect(named, 'Tab reaches a ritual').not.toBeNull();
+      await tip.waitFor();
+      expect(await page.evaluate(() => document.activeElement?.getAttribute('aria-describedby'))).toBe('ritual-tip');
+      await page.keyboard.press('Escape');
+      await none();
+
+      // A move draws the board anew: the tooltip stays on the button under the resting mouse, now a new one.
+      await show(page, 'crowd');
+      await shows(page.locator('#btn-discard-three'), 'Discard 3, draw 1');
+      await page.$eval('#btn-discard-three', (el) => el.setAttribute('data-was', ''));
+      await page.evaluate(() => (window as unknown as { __board: { nudge(): void } }).__board.nudge());
+      await page.waitForFunction(() => !document.querySelector('#btn-discard-three')?.hasAttribute('data-was'));
+      expect(await tip.count()).toBe(1);
+      expect(await page.locator('#btn-discard-three').getAttribute('aria-describedby')).toBe('ritual-tip');
+      expect(await onTop(tip)).toBe(true);
+
+      // Off in the settings: none, and the plain title back; still off in a page opened again; on again.
+      await page.click('#btn-settings');
+      await page.click('#btn-settings-ritual-tips');
+      expect(await page.locator('#btn-settings-ritual-tips').getAttribute('aria-pressed')).toBe('false');
+      await page.click('#btn-settings-close');
+      await page.hover('#btn-rituals');
+      await none();
+      expect(await page.locator('#btn-discard-three').getAttribute('title')).toBe('Three cards of your hand for a new one');
+      await show(page, 'crowd');
+      await page.hover('#btn-rituals');
+      await none();
+      await page.click('#btn-settings');
+      await page.click('#btn-settings-ritual-tips');
+      await page.click('#btn-settings-close');
+      await shows(page.locator('#btn-rituals'), 'Rituals');
     }));
   }
 

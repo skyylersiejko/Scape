@@ -23,6 +23,7 @@ import {
 import { RotateHint, lockZoom } from '../ui/RotateHint';
 import { RulesTab, type SideTab } from '../ui/RulesTab';
 import { skinUrl } from '../ui/skin';
+import { attachRitualTips, ritualTipsOn, setRitualTips, type RitualTips } from '../ui/ritualTips';
 import { standBlockers } from './board/blockers';
 import { BlockLines } from './board/blockLines';
 import { cardHtml } from './board/cards';
@@ -31,7 +32,7 @@ import { attachDragging, type Zone } from './board/dragging';
 import { phoneBoard } from './board/phoneBoard';
 import {
   RITUALS, damageChoicePopup, finalBlowPopup, newAncientPopup, noContestPopup, pausePopup, resultPopup, ritualPopup, ritualTargetPopup,
-  ritualsPopup, settingsPopup, stackPopup, stopPopup, stoppedPopup, turnPopup, yardPopup,
+  ritualsPopup, settingsPopup, stackPopup, stackResultPopup, stopPopup, stoppedPopup, theirAncientPopup, turnPopup, yardPopup,
 } from './board/popups';
 import { boardData, boardView, moreAttackers, type Table } from './board/view';
 import { wideBoard } from './board/wideBoard';
@@ -120,8 +121,13 @@ export class GameScreen {
   private refusal = '';
   /** A discard modal is scheduled (scheduleDiscardModal). */
   private discardModalScheduled = false;
-  /** The newest ritual popup not shown yet (showUnshownPopup). */
+  /** The ritual messages of the newest move that raised any, not shown yet, one per line (showUnshownPopup). */
   private unshownPopup: string | null = null;
+  /**
+   * What happened that the player is to read before going on, as windows with OK, the first one shown: the stack's
+   * result, the other player's Ancient (board/popups.ts). Against Willow the game waits while one is there.
+   */
+  private toRead: string[] = [];
   private gameState: GameState;
   private selectedCard: string | null = null;
   /** On the wide board, the Cancel of the hand that the player aims at a card on the stack, also `selectedCard` (castCancel). */
@@ -207,11 +213,14 @@ export class GameScreen {
 
   /** The board's keys: Space passes priority (or dismisses the turn popup), Escape takes back a Cancel aimed at the stack. */
   private keyHandler: ((e: KeyboardEvent) => void) | null = null;
+  /** The tooltips of the rituals, on the root through every drawing (ui/ritualTips.ts). */
+  private readonly tips: RitualTips;
 
   constructor(onNav: NavCallback, opts: GameScreenOptions) {
     this.onNav = onNav;
     this.container = document.createElement('div');
     this.container.className = 'game-screen';
+    this.tips = attachRitualTips(this.container);
     // A finger's way to the card actions: the listeners stay on the root through every render.
     this.gestures = new CardGestures(this.container, this.clock, {
       longPress: (cardId) => this.openSheet(cardId),
@@ -272,6 +281,11 @@ export class GameScreen {
       if (e.key === 'Escape' && this.pickedBlocker() !== null && !this.hasOpenModal()) {
         this.selectedCard = null;
         this.render();
+        return;
+      }
+      if (this.toRead.length > 0 && (e.key === 'Enter' || e.code === 'Space') && !e.repeat && !keepsSpace(e.target)) {
+        e.preventDefault();
+        this.dismissTold();
         return;
       }
       if (e.code !== 'Space' || e.repeat || keepsSpace(e.target)) return;
@@ -347,8 +361,8 @@ export class GameScreen {
     popup.className = 'ritual-toast';
     popup.innerHTML = `
       <div class="ritual-toast-icon">${icon('ritual', { size: 32 })}</div>
-      <div class="ritual-toast-msg">${logLineHtml(inWords(this.gameState, this.seat, msg))}</div>
-      ${/^\S+ [-\dA-Z ]+: /.test(msg) ? '<div class="ritual-toast-sub">RITUAL ACTIVATED</div>' : ''}
+      ${msg.split('\n').map(line => `<div class="ritual-toast-msg">${logLineHtml(inWords(this.gameState, this.seat, line))}</div>`).join('')}
+      ${msg.split('\n').some(line => /^\S+ [-\dA-Z ]+: /.test(line)) ? '<div class="ritual-toast-sub">RITUAL ACTIVATED</div>' : ''}
     `;
     this.container.appendChild(popup);
 
@@ -419,6 +433,14 @@ export class GameScreen {
     }, 2000);
   }
 
+  /** The player has read the window with OK that is shown: the next one, or the board; against Willow the game goes on when none is left. */
+  private dismissTold(): void {
+    if (this.toRead.length === 0) return;
+    this.toRead.shift();
+    this.render();
+    if (this.toRead.length === 0) this.haltOrGoOn();
+  }
+
   private dismissTurnPopup(): void {
     if (this.turnPopupTimerId !== null) {
       clearTimeout(this.turnPopupTimerId);
@@ -431,7 +453,7 @@ export class GameScreen {
 
   /** The game stands still: a pause, or a phase stop. Nothing acts then. Online there is neither. */
   private isHalted(): boolean {
-    return this.gamePaused || this.breakpointHitPhase !== null;
+    return this.gamePaused || this.breakpointHitPhase !== null || (this.local !== null && this.toRead.length > 0);
   }
 
   /** The pause or the phase stop has come or gone: Willow and the clock stand still, or go on. */
@@ -445,7 +467,24 @@ export class GameScreen {
   /** Every change of the game arrives here, the player's own moves included. */
   private onUpdate(u: MatchUpdate): void {
     if (this.destroyed) return;
-    for (const e of u.events) if (e.k === 'popup') this.unshownPopup = e.message;
+    const before = this.gameState;
+    const said = u.events.flatMap(e => (e.k === 'popup' ? [e.message] : []));
+    const waiting = this.toRead.length;
+    // The stack has resolved: what each card did, and its rituals after it, in a window with OK. A game that
+    // ended with it shows its result instead. One card alone says what it did on the board, and raises no
+    // ritual: a stack ritual takes two cards or more.
+    if (u.move !== null && before.stack.length >= 2 && u.state.stack.length === 0 && !u.state.winner && !u.state.aborted) {
+      const log = u.events.flatMap(e => (e.k === 'log' ? e.lines : []));
+      this.toRead.push(stackResultPopup(before, u.state, this.seat, said, log));
+    } else if (said.length > 0) {
+      this.unshownPopup = said.join('\n');
+    }
+    // The other player has used their Ancient.
+    if (u.move?.action.t === 'useAncient' && u.move.by !== this.seat.uid) {
+      const ancient = getPlayerState(before, u.move.by).ancient;
+      if (ancient) this.toRead.push(theirAncientPopup(before, this.seat, u.move.by, ancient.defId, u.move.action.target));
+    }
+    if (this.toRead.length !== waiting) this.haltOrGoOn();
     if (u.noContest) this.noContest = u.noContest.why || 'No contest';
     const stop = this.phaseBreakpoint;
     if (stop !== null && u.state.phase === stop && this.gameState.phase !== stop && u.state.currentTurn === this.seat.uid) {
@@ -976,7 +1015,8 @@ export class GameScreen {
     const cancelling = this.aimedCancel(gs, wide && !over);
     const view = boardView(gs, {
       seat: this.seat, wide, over, handOrder: this.handOrder, selected: this.selectedCard, cancelling, cardBacks: this.cardBacks,
-      stop: this.phaseBreakpoint, logOpen: this.logOpen, told: this.told, can: t => this.can(t), needsLandscape: () => this.needsLandscape(),
+      stop: this.phaseBreakpoint, logOpen: this.logOpen, told: this.told, ritualTips: ritualTipsOn(), can: t => this.can(t),
+      needsLandscape: () => this.needsLandscape(),
       plays: () => legalOf(gs, this.seat.uid, 'playCard', this.rules()).map(a => a.cardId),
     });
     const html = `
@@ -989,6 +1029,8 @@ export class GameScreen {
     // a note. A dialog over it is something to take away (reopen puts those back that have to stay).
     if (html !== this.drawn.html || this.boardParts() !== this.drawn.parts) this.drawBoard(html, over);
     this.rulesTab.update();
+    // A tooltip whose element is drawn away goes with it.
+    this.tips.check();
 
     this.showBlocks();
     this.updateTimerDisplay();
@@ -1083,9 +1125,11 @@ export class GameScreen {
       this.opened === 'rituals' && ritualsPopup(t => this.can(t)),
       this.turnPopupVisible && turnPopup(gs.currentTurn === seat.uid, seat),
       this.gamePaused && pausePopup(),
-      this.opened === 'settings' && settingsPopup(seat.online, this.gamePaused),
+      this.opened === 'settings' && settingsPopup(seat.online, this.gamePaused, ritualTipsOn()),
       this.opened === 'stop' && stopPopup(this.phaseBreakpoint),
       this.breakpointHitPhase && stoppedPopup(this.breakpointHitPhase),
+      // What happened, over everything else until its OK.
+      this.toRead[0],
     ].filter(Boolean).join('');
   }
 
@@ -1097,6 +1141,12 @@ export class GameScreen {
   /** What each button does, by its id. A window that a click beside it closes is in here with the id of its overlay. */
   private readonly does: Readonly<Partial<Record<string, () => void>>> = {
     'btn-back-lobby': () => this.onNav('lobby'),
+    'btn-told-ok': () => this.dismissTold(),
+    'btn-settings-ritual-tips': () => {
+      setRitualTips(!ritualTipsOn());
+      this.tips.hide();
+      this.render();
+    },
     'btn-picker-back': () => this.leavePicker(),
 
     // Windows
@@ -1478,6 +1528,7 @@ export class GameScreen {
     }
     this.wide?.removeEventListener('change', this.onWide);
     this.rulesTab.dispose();
+    this.tips.detach();
     this.side?.dispose();
     this.gestures.dispose();
     this.releaseDrags();

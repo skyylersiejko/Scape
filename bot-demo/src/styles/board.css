@@ -241,6 +241,12 @@
 .wide .drag-over { outline: 2px solid var(--neon-gold); outline-offset: -2px; background: rgba(255,224,102,.08); }
 
 .wide .ancient-col { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+/* The Ancient's zone in gray pixel art (the owner, 24 Dec 2026): a gray tab drawn as a key, as the ritual zone's gold one,
+   and under it a gray dithered box framed as the zones are. The box reaches 6 px past the column on each side, into the
+   side's edge and the gap before the rows, so that the card keeps its size and the rows their place. */
+.wide .ancient-col > .ancient-tab { flex: none; padding: 3px 8px; line-height: 1.2; white-space: nowrap; color: #e8e8ee; background: #6d6d7a; border: 2px solid #000; box-shadow: inset 2px 2px 0 rgba(255, 255, 255, .35), inset -2px -2px 0 rgba(0, 0, 0, .3), 3px 3px 0 #000; }
+.wide .ancient-zone { margin: 0 -6px; padding: 4px; background: repeating-conic-gradient(#3a3a45 0 25%, #42424e 0 50%) 0 0 / 4px 4px; border: 2px solid #000; box-shadow: var(--frame); }
+@supports (corner-shape: notch) { .wide .ancient-zone { border-radius: 4px; corner-shape: notch; } }
 .wide .ancient-col :is(.card, .no-ancient) { width: var(--ancient-w); height: var(--ancient-h); }
 .wide .ancient-col .card-name { white-space: normal; line-height: 1.15; }
 /* A tapped Ancient lies smaller, so that it stays in its place; its name keeps its size. */
@@ -339,7 +345,7 @@
 
 /* Why a move did not happen: in place of this line's words, beside its buttons. */
 .wide .center-phase-banner:has(> .ritual-toast) > :is(.center-phase-text, .center-turn-label, .center-phase-desc) { visibility: hidden; }
-.wide .center-phase-banner > .ritual-toast { position: absolute; top: 50%; left: 8px; z-index: 60; display: flex; align-items: center; gap: 10px; min-width: 0; max-width: min(560px, calc(100vw - 490px)); padding: 8px 14px; border-width: 2px; box-shadow: 3px 3px 0 #000; transform: translateY(-50%); animation: none; }
+.wide .center-phase-banner > .ritual-toast { position: absolute; top: 50%; left: 8px; z-index: 60; display: flex; align-items: center; gap: 10px; min-width: 0; max-width: min(560px, calc(100vw - 490px)); padding: 8px 14px; border-width: 2px; box-shadow: var(--bevel-small), inset 0 0 0 4px var(--gold-d), 3px 3px 0 #000; transform: translateY(-50%); animation: none; }
 .wide .center-phase-banner > .ritual-toast > .ritual-toast-icon { margin: 0; font-size: 18px; animation: none; }
 .wide .center-phase-banner > .ritual-toast > .ritual-toast-msg { margin: 0; font: 15px/1.3 'Share Tech Mono', monospace; text-align: left; text-shadow: none; }
 .wide .center-phase-banner > .ritual-toast.ritual-toast-fade { opacity: 0; transition: opacity .5s; }
@@ -416,7 +422,7 @@
 .wide .stack-pile .stack-badge { display: none; }
 .wide .stack-top-line { flex: none; font: 13px/1.4 'Share Tech Mono', monospace; color: var(--cream); text-align: center; overflow-wrap: anywhere; }
 .wide .stack-top-line b { font-weight: normal; color: var(--gold); }
-/* A Cancel aimed at the stack (popups.ts): its pile opens out, every card straight, in a place of its own, its name in
+/* A Cancel aimed at the stack (popups.ts): its pile opens out, every card a little askew, in a place of its own, its name in
    view (in a low window too: these cards are larger than the board's) and in a green frame. The part of each card in
    view is its button, at least --pick high (a fingertip with a finger), the top card whole; nothing comes to the front
    under the pointer. The cards are as large as the column has room for under its title and over the button for a new
@@ -439,6 +445,11 @@
 .wide .stack-pick { position: absolute; inset: 0 0 auto; z-index: 4; width: auto; height: var(--step); min-height: 0; padding: 0; background: none; border: 0; box-shadow: none; transform: none; }
 .wide .stack-top > .stack-pick { height: 100%; }
 .wide .stack-pick:is(:hover, :focus-visible) { background: rgba(109, 255, 138, .12); outline: 3px solid var(--neon-gold); outline-offset: 1px; }
+/* While a Cancel is aimed each card keeps its slant (popups.ts CHOOSING_SLANT), but its button stands upright on the
+   strip of it that is in view, so that no two buttons meet; the card itself shows the one under the pointer or the keyboard. */
+.wide .stack-col.is-choosing .stack-pick { transform: rotate(calc(var(--r) * -1)); }
+.wide .stack-col.is-choosing .stack-pick:is(:hover, :focus-visible) { background: none; outline: none; }
+.wide .stack-col.is-choosing .stack-entry:has(> .stack-pick:is(:hover, :focus-visible)) .card { outline: 3px solid var(--neon-gold); outline-offset: 1px; }
 .wide .stack-col.is-choosing > #btn-exile-for-ancient { flex: none; padding: 6px 10px; font-size: 13px; line-height: 1.3; letter-spacing: 0; text-transform: none; white-space: normal; }
 
 /* ── Around the board: an online match's own items, each where no card is ───────────────────── */

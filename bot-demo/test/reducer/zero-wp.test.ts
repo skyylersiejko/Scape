@@ -622,10 +622,10 @@ describe.each(MODES)('the zero rule and FINAL BLOW (%s)', (_mode, mk) => {
       .toEqual([defender, 'life', 'combat', 'blocks', `${defender} WINS!`]);
   });
 
-  it.each(SEATS)("test 17: %s's Spike and the Double Cancel Spike's +2 bring the opponent to zero: no STACK WAR draw, the striker holds priority, the history stays", (me) => {
+  it.each(SEATS)("test 17: %s's Spike, then the Double Cancel Spike's 2 more after the stack, bring the opponent to zero: no STACK WAR draw, the striker holds priority, the history stays", (me) => {
     const opp = other(me);
-    // The 2 more are the Spike's own: it brings the opponent to zero (6 - 4 - 2) with the
-    // other four cards still under it.
+    // Since version 7 the stack ritual comes after the stack: the Spike deals 4, every other card
+    // resolves, and then the ritual's 2 more bring the opponent to zero (6 - 4 - 2).
     const spec: Spec = {
       wp: 1, hand: [], oppWp: 6,
       stack: [['me', 'insect'], ['opp', 'merfolk'], ['opp', 'cancel'], ['me', 'cancel'], ['me', 'spike']],
@@ -633,10 +633,11 @@ describe.each(MODES)('the zero rule and FINAL BLOW (%s)', (_mode, mk) => {
     const start = deepFreeze({ ...position(spec, me, opp), finalBlow: undefined, stackWarPlayer: me });
     const s = step(step(start, me, PASS, mk()), opp, PASS, mk());
     expect([wp(s, me), wp(s, opp)]).toEqual([1, 0]);
-    expect(s.log.slice(-4)).toEqual([
-      '⚡ DOUBLE CANCEL SPIKE: Spike deals +2 bonus damage!', 'Spike resolved.',
-      `⚡ ${opp} hit 0 WP: the stack is emptied (4 cards to the yard).`, windowLine(opp),
+    expect(s.log.slice(-7)).toEqual([
+      'Spike resolved.', 'Cancel countered Cancel.', 'Cancel resolved.', 'Merfolk entered the battlefield.', 'Insect entered the battlefield.',
+      '⚡ DOUBLE CANCEL SPIKE: both Cancels are free, and the Spike deals 2 more!', windowLine(opp),
     ]);
+    expect(s.stack).toEqual([]);
     expectWindow(s, opp, false);
     expect(s.stackWarPlayer).toBeUndefined();
     for (const uid of [me, opp]) {
@@ -654,9 +655,9 @@ describe.each(MODES)('the zero rule and FINAL BLOW (%s)', (_mode, mk) => {
 
   // A player who paid its last WP hits zero when the last entry leaves the stack empty,
   // before any stack ritual: the one that the history would complete never happens
-  // (Knowledge Draw's cards). The Double Cancel Spike's +2 is no such case: it counts with
-  // the Spike, the first card to resolve.
-  it.each(CASES)("test 17: %s pays its last 3 WP for a Spike over two Cancels on %s's turn: the Spike hits with its +2, and the payer is at zero on the emptied stack; with no blow the opponent wins by life", (payer, turn) => {
+  // (Knowledge Draw's cards). Since version 7 the Double Cancel Spike is such a ritual too:
+  // it comes after the stack, so neither its 2 more nor its free Cancels happen.
+  it.each(CASES)("test 17: %s pays its last 3 WP for a Spike over two Cancels on %s's turn: the Spike hits for 4, and the payer hits zero on the empty stack before the Double Cancel Spike; with no blow the opponent wins by life", (payer, turn) => {
     const opp = other(payer);
     // The payer's Ignite, two Cancels of the opponent's at it, then the Spike, which makes both free.
     let s = patchPlayer(turnState(turn, payer), payer, {
@@ -670,13 +671,14 @@ describe.each(MODES)('the zero rule and FINAL BLOW (%s)', (_mode, mk) => {
     s = step(s, opp, cast(id(opp, 51), ignited), mk());
     expect(wp(s, opp)).toBe(13 - 3 - 3);
     s = step(s, payer, cast(id(payer, 51), 'opponent'), mk());
-    expect([wp(s, payer), wp(s, opp), s.stack.length]).toEqual([0, 13, 4]);
+    // Nothing comes back while the stack is built: the ritual waits for the stack.
+    expect([wp(s, payer), wp(s, opp), s.stack.length]).toEqual([0, 13 - 3 - 3, 4]);
     const { state, events } = stepWith(step(s, opp, PASS, mk()), payer, PASS, mk());
-    expect([state.winner, state.endReason, state.finalBlow, wp(state, opp)]).toEqual([opp, 'life', undefined, 13 - 4 - 2]);
-    expect(state.log.slice(-6)).toEqual([
-      '⚡ DOUBLE CANCEL SPIKE: Spike deals +2 bonus damage!', 'Spike resolved.',
-      'Cancel countered Ignite.', 'Cancel resolved.', 'Cancel resolved.', `${opp} WINS!`,
+    expect([state.winner, state.endReason, state.finalBlow, wp(state, opp)]).toEqual([opp, 'life', undefined, 13 - 3 - 3 - 4]);
+    expect(state.log.slice(-5)).toEqual([
+      'Spike resolved.', 'Cancel countered Ignite.', 'Cancel resolved.', 'Cancel resolved.', `${opp} WINS!`,
     ]);
+    expect(state.log.some(line => line.includes('DOUBLE CANCEL SPIKE'))).toBe(false);
     expect(gameOvers(events)).toEqual([{ k: 'gameOver', winner: opp, why: 'life' }]);
   });
 

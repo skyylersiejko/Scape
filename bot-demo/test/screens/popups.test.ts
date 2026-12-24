@@ -79,7 +79,7 @@ describe('the windows over the board', () => {
     expect((column.querySelector('.stack-pile') as HTMLElement).style.getPropertyValue('--deep')).toBe('5');
   });
 
-  it("the wide board's stack with a Cancel aimed at it: each card straight in a place of its own, a button that names it, a new Ancient under the pile", () => {
+  it("the wide board's stack with a Cancel aimed at it: each card a little askew in a place of its own, a button that names it, a new Ancient under the pile", () => {
     const stack = [
       { id: 's1', cardDefId: 'ignite', playerId: BOT, target: 'opponent' },
       { id: 's2', cardDefId: 'cancel', playerId: HUMAN, target: 's1' },
@@ -89,14 +89,19 @@ describe('the windows over the board', () => {
     const price = 'It costs 3 WP and leaves the game. The new one takes the place of Misty Isle.';
     const column = draw(stackColumn(s, willow, { exile: { cost: 3, all: false, price } }));
     expect(words(column, '.stack-title')).toEqual(['[cancel] Cancel which one?']);
-    // From the top down, mine too; every one in a place of its own (deeper than a pile shows otherwise), none askew.
+    // From the top down, mine too; every one in a place of its own (deeper than a pile shows otherwise), a little less
+    // askew than in the pile: two Cancels, one on the other, never look like one card (the owner, 24 Dec 2026).
     expect([...column.querySelectorAll<HTMLElement>('.stack-pick')].map((b) => [b.dataset.cancelAt, b.getAttribute('aria-label')])).toEqual([
       ['s3', "Cancel 3 · Willow's Cancel → your Cancel (2)"],
       ['s2', "Cancel 2 · your Cancel → Willow's Ignite (1)"],
       ['s1', "Cancel 1 · Willow's Ignite → You"],
     ]);
     const place = (e: HTMLElement) => ['--d', '--r', '--x'].map((v) => e.style.getPropertyValue(v));
-    expect([...column.querySelectorAll<HTMLElement>('.stack-entry')].map(place)).toEqual([['0', '0deg', '0'], ['1', '0deg', '0'], ['2', '0deg', '0']]);
+    expect([...column.querySelectorAll<HTMLElement>('.stack-entry')].map(place)).toEqual([['0', '0deg', '0'], ['1', '-4.2deg', '-0.6'], ['2', '3.6deg', '0.6']]);
+    // Past the sixth card the slants come round again: no two cards next to each other lie alike.
+    const seven = { ...s, stack: Array.from({ length: 7 }, (_, i) => ({ id: `t${i}`, cardDefId: 'ignite', playerId: BOT, target: 'opponent' })) } as GameState;
+    expect([...draw(stackColumn(seven, willow, { exile: null })).querySelectorAll<HTMLElement>('.stack-entry')].map(e => e.style.getPropertyValue('--r')))
+      .toEqual(['0deg', '-4.2deg', '3.6deg', '-3deg', '2.4deg', '-3.6deg', '-4.2deg']);
     expect((column.querySelector('.stack-col') as HTMLElement).style.getPropertyValue('--deep')).toBe('2');
     const exile = column.querySelector<HTMLElement>('#btn-exile-for-ancient')!;
     expect([seen(exile), exile.title]).toEqual(['[ancient] Exile it for a new Ancient: 3 WP', price]);
@@ -124,9 +129,12 @@ describe('the windows over the board', () => {
   it('the phase stop, the settings and the turn: what only a local game has', () => {
     expect(words(draw(stopPopup('combat')), '.bp-phase-btn.btn-danger')).toEqual(['Combat [check] ACTIVEAttack & block']);
     expect(draw(stopPopup(null)).querySelector('#btn-bp-clear')).toBeNull();
-    const buttons = (online: boolean) => words(draw(settingsPopup(online, false)), '.dialog-choices button');
-    expect(buttons(false)).toEqual(['[pause] Pause Game', '[home] Leave this game(it ends)', '[flag] Concede', '[bug] Report a Bug']);
-    expect(buttons(true)).toEqual(['[home] Exit to Lobby(game stays active)', '[flag] Concede', '[bug] Report a Bug']);
+    const buttons = (online: boolean, tips = true) => words(draw(settingsPopup(online, false, tips)), '.dialog-choices button');
+    const tipsOn = '[ritual] Ritual tooltips: On(hover a ritual to read its rule)';
+    expect(buttons(false)).toEqual(['[pause] Pause Game', '[home] Leave this game(it ends)', '[flag] Concede', '[bug] Report a Bug', tipsOn]);
+    expect(buttons(true)).toEqual(['[home] Exit to Lobby(game stays active)', '[flag] Concede', '[bug] Report a Bug', tipsOn]);
+    expect(buttons(true, false).at(-1)).toBe('[ritual] Ritual tooltips: Off(off on this device)');
+    expect(draw(settingsPopup(true, false, false)).querySelector('#btn-settings-ritual-tips')?.getAttribute('aria-pressed')).toBe('false');
     expect(draw(turnPopup(true, willow)).querySelector('#btn-turn-popup-yield')).not.toBeNull();
     expect(draw(turnPopup(true, hostile)).querySelector('#btn-turn-popup-yield')).toBeNull();
   });

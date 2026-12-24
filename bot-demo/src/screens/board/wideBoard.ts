@@ -8,6 +8,7 @@
 import { finalBlowStriker, owedChoice } from '../../game/pending';
 import { isBeing } from '../../game/rules';
 import { esc } from '../../ui/escape';
+import { ritualAttrs } from '../../ui/ritualTips';
 import { icon } from '../../ui/icons';
 import type { CardInstance, PlayerGameState } from '../../types';
 import { passButton, stackColumn } from './popups';
@@ -34,6 +35,8 @@ export function wideBoard(v: View): string {
               </div>`;
   const landsLabel = (n: number, played: string): string => `<b>${n}</b> ${n === 1 ? 'landscape' : 'landscapes'}${played}`;
   const beingsLabel = (n: number): string => `<b>${n}</b> ${n === 1 ? 'being' : 'beings'}`;
+  /** A side's Ancient in its zone: a gray frame under a gray tab, as the ritual zone is gold under its own. */
+  const ancient = (card: string): string => `<div class="zone-label ancient-tab">Ancient</div><div class="ancient-zone">${card}</div>`;
   return `
       <div class="game-info-bar">
         <div class="player-stats">
@@ -59,7 +62,7 @@ export function wideBoard(v: View): string {
         ${ground(gs.phase)}
         <div class="opponent-area ${myPriority ? '' : 'priority-active'}">
           <div class="side-grid">
-            <div class="ancient-col">${cards.oppAncient}</div>
+            <div class="ancient-col">${ancient(cards.oppAncient)}</div>
             <div class="rows">
               ${row('landscapes', landsLabel(v.oppLandscapes.length, ''),
                 `<div class="landscape-zone opp-landscape-zone fan" id="opp-landscapes" style="${tapped(v.oppLandscapes)}">${cards.oppLandscapes}</div>`)}
@@ -79,7 +82,7 @@ export function wideBoard(v: View): string {
 
         <div class="player-area ${myPriority ? 'priority-active' : ''}">
           <div class="side-grid">
-            <div class="ancient-col">${cards.myAncient}</div>
+            <div class="ancient-col">${ancient(cards.myAncient)}</div>
             <div class="rows">
               ${row('beings', beingsLabel(v.myBeings.length),
                 `<div class="battlefield-zone my-being-zone fan" id="my-being-zone" data-drop="being" style="${beings(ps, v.myBeings)}">${cards.myBeings}</div>`)}
@@ -159,7 +162,7 @@ function formsLine(forming: readonly string[], draw: boolean): string {
   const n = forming.length;
   const sep = (words: string): string => `<span class="forms-sep">${words}</span>`;
   const lead = draw ? 'Draw a card for both, or go on' : `<b>${n}</b> ritual${n === 1 ? '' : 's'} ready`;
-  const tags = forming.map((name, i) => `<span class="forms-tag">${esc(name)}</span>${sep(i === n - 1 ? '.' : ', ')}`).join('');
+  const tags = forming.map((name, i) => `<span class="forms-tag"${ritualAttrs(name)} tabindex="0">${esc(name)}</span>${sep(i === n - 1 ? '.' : ', ')}`).join('');
   return `<span class="center-phase-desc forms-line"><span class="forms-lead">${icon('ritual')}${lead}</span>${sep(': ')}${tags}</span>`;
 }
 

@@ -30,7 +30,8 @@
 //   studying the opponent's Ignite on the stack, and what Study costs in the player's yard: spells and a being
 //   over     as play, and the player has won
 //
-// window.__board: ready, the screen's state, and the moves that the screen has asked for (online only).
+// window.__board: ready, the screen's state, and the moves that the screen has asked for (online only); nudge(), online only:
+// the opponent's WP one less, so that the board is drawn anew as after a move.
 import '../../../src/style.css';
 import { createInitialGameState, getPlayerState } from '../../../src/game/engine';
 import { applyAction } from '../../../src/game/reducer';
@@ -241,4 +242,7 @@ if (scene === 'block') {
 if (scene === 'choosing') screen.getElement().querySelector<HTMLElement>('#hand-cards .card[data-def="cancel"]')!.click();
 (window as unknown as { __board: unknown }).__board = {
   ready: true, state: () => ctl.state, moves: () => (ctl instanceof FakeOnlineController ? ctl.acts.map((move) => move.t) : []), screen,
+  nudge: () => {
+    if (ctl instanceof FakeOnlineController) ctl.snapshot(withPlayer(ctl.state, them, (p) => ({ ...p, willPower: p.willPower - 1 })));
+  },
 };
