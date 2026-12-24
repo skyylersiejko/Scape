@@ -42,8 +42,11 @@ export function streakText(st: number): string {
   return st <= -2 ? `${-st} losses in a row` : '';
 }
 
-function gamesText({ g, w, l }: Rating): string {
-  return g === 0 ? 'No ranked games yet' : `${g} ${g === 1 ? 'game' : 'games'}: ${w} won, ${l} lost`;
+/** "5 games: 2 won, 1 lost, 2 against Willow". Every game against a player is a win or a loss; the rest were placement games against Willow (N20.10). */
+export function gamesText({ g, w, l }: Pick<Rating, 'g' | 'w' | 'l'>): string {
+  if (g === 0) return 'No ranked games yet';
+  const willow = g - w - l;
+  return `${g} ${g === 1 ? 'game' : 'games'}: ${w} won, ${l} lost${willow > 0 ? `, ${willow} against Willow` : ''}`;
 }
 
 export const rankedPanel: LobbyPanel = {

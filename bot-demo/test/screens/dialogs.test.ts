@@ -40,6 +40,13 @@ function againstWillow(spec: Spec): Table {
   return { el: mount(screen.getElement()), me: HUMAN, them: BOT, state: () => ctl.state, mine: name => idOf(ctl.state, HUMAN, name) };
 }
 
+/** A placement game against Willow (N20.10): the same game, counted back in the lobby. */
+function placementGame(spec: Spec): Table {
+  const ctl = new LocalBotController(seated(spec, HUMAN, BOT), HUMAN, { now: () => Date.now() });
+  screen = new GameScreen(() => {}, { controller: ctl, placement: true });
+  return { el: mount(screen.getElement()), me: HUMAN, them: BOT, state: () => ctl.state, mine: name => idOf(ctl.state, HUMAN, name) };
+}
+
 function online(spec: Spec): Table & { ctl: FakeOnlineController } {
   const ctl = new FakeOnlineController(seated(spec, ANN, BO), ANN);
   screen = new GameScreen(() => {}, { controller: ctl, opponentName: 'Bo' });
@@ -668,13 +675,15 @@ describe('leaving', () => {
   const words = (el: HTMLElement, sel: string): string => seen(q(el, sel)).trim();
 
   it.each([
-    ['against Willow', againstWillow, '[home] Leave this game(it ends)', 'Back to the start page'],
-    ['online', online, '[home] Exit to Lobby(game stays active)', 'Return to Lobby'],
-  ] as const)('%s, the settings and the result say where it leads and what becomes of the game', async (_, open, leave, back) => {
+    ['against Willow', againstWillow, '[home] Leave this game(it ends)', 'This will count as a loss.', 'Back to the start page'],
+    ['a placement game against Willow', placementGame, "[home] Leave this game(it won't count)", "This placement game won't count.", 'Return to Lobby'],
+    ['online', online, '[home] Exit to Lobby(game stays active)', 'This will count as a loss.', 'Return to Lobby'],
+  ] as const)('%s, the settings and the result say where it leads and what becomes of the game', async (_, open, leave, concede, back) => {
     const t = open({});
     await click(t.el, '#btn-settings');
     expect(words(t.el, '#btn-settings-lobby')).toBe(leave);
     await click(t.el, '#btn-settings-concede');
+    expect(words(t.el, '#game-question-body')).toBe(concede);
     await click(t.el, '#btn-question-confirm');
     expect(words(t.el, '#win-overlay #btn-back-lobby')).toBe(back);
   });

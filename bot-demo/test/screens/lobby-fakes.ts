@@ -49,8 +49,11 @@ function deferred(): Deferred {
  * finishJoin() or failJoin(); cancel() goes idle at once unless holdCancel is set.
  */
 export class FakeMatchmaker implements Matchmaker {
-  /** This matchmaker's calls: 'join', 'cancel', 'setWillow:true', 'reset', 'dispose'. */
+  /** This matchmaker's calls: 'join', 'cancel', 'setWillow:true', 'leaveWith', 'reset', 'dispose'. */
   readonly calls: string[] = [];
+  /** What the last leaveWith() was given. */
+  leftWith: Readonly<Record<string, unknown>> | null = null;
+  private pendingLeave: ((taken: boolean) => void) | null = null;
   /** When true, cancel() waits for finishCancel() or failCancel(). */
   holdCancel = false;
   private current: MatchmakingState;
@@ -129,6 +132,21 @@ export class FakeMatchmaker implements Matchmaker {
   setWillow(on: boolean): void {
     this.record(`setWillow:${on}`);
     if (this.current.phase === 'searching') this.set({ ...this.current, willow: on });
+  }
+
+  /** Waits for finishLeaveWith(). */
+  leaveWith(extra: Readonly<Record<string, unknown>>): Promise<boolean> {
+    this.record('leaveWith');
+    if (this.current.phase !== 'searching') return Promise.resolve(false);
+    this.leftWith = extra;
+    return new Promise((resolve) => { this.pendingLeave = resolve; });
+  }
+
+  /** The pending leaveWith() is answered: taken (idle, as mm says) or refused (the search goes on). */
+  finishLeaveWith(taken: boolean): void {
+    if (taken) this.set({ phase: 'idle' });
+    this.pendingLeave?.(taken);
+    this.pendingLeave = null;
   }
 
   reset(): void {

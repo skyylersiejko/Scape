@@ -59,6 +59,9 @@
 //   first ratings row if there is none, and puts the rating into the entry. The same watch ends the
 //   search when something goes missing later, such as ranked being switched off: the rules would
 //   refuse every pairing from then on, and the player would wait for nothing.
+// - The entry goes out with the delete of a placement game against Willow left open (rk/wt/{me},
+//   rankedJoinUpdate): the rules take no join while one is there. leaveWith() ends a search in one
+//   update with such a ticket, for the lobby's offer (N20.10).
 // - Who pairs with whom: from the oldest entry on, each one that is still free gets the oldest
 //   later one within config/limits/maxGap.
 // - A pairing freezes both ratings and what is at stake, and the rules take only the true values.
@@ -91,6 +94,7 @@ import {
   rankedQueueEntryPath,
   ratingPath,
   rkPpPath,
+  rkWtPath,
   utcDay,
   voidPath,
   type Limits,
@@ -174,6 +178,15 @@ export interface Matchmaker {
    */
   setWillow(on: boolean): void;
   /**
+   * searching → idle in ONE update: the queue entry goes, with `extra` (N20.10: the ticket of a placement
+   * game against Willow, willowTicketUpdate). Meanwhile this player makes no pairing attempt and the entry
+   * is not written again; one that was in flight is answered first, and a match it made wins. True once the
+   * server has taken the update: then the search is over, as after cancel(). False when it is refused, a
+   * pairing by someone else first, say: a match made with the entry is followed ('paired'), and otherwise
+   * the search goes on as before. False at once unless searching.
+   */
+  leaveWith(extra: Readonly<Record<string, unknown>>): Promise<boolean>;
+  /**
    * paired → idle, once the player has gone to the match (the match route holds its own
    * connection). Releases the matchmaker's connection hold. Also error → idle.
    */
@@ -231,6 +244,21 @@ export function casualJoinUpdate(uid: Uid, ts: ServerStamp): Record<string, unkn
     [queueEntryPath(uid)]: { at: ts, v: PROTOCOL_VERSION },
     [queueStampPath(uid)]: { at: ts },
   };
+}
+
+/** A ranked entry (§6.12): when it was written, the protocol version and the player's rating. */
+export interface RankedEntry {
+  readonly at: ServerStamp;
+  readonly v: number;
+  readonly r: number;
+}
+
+/**
+ * A ranked join: the entry, and the delete of a placement game against Willow left open (rk/wt/{uid}, N20.10),
+ * in one update. The rules take no join while a ticket is there after it.
+ */
+export function rankedJoinUpdate(uid: Uid, entry: RankedEntry): Record<string, unknown> {
+  return { [rankedQueueEntryPath(uid)]: entry, [rkWtPath(uid)]: null };
 }
 
 /** What the player is told. Short and plain. */
@@ -352,6 +380,11 @@ interface Session {
   blocks: unknown;
   /** The rows of a ranked pairing are being read; no other partner is looked for meanwhile. */
   preparing: boolean;
+  /** What ranked needs, as watchRanked last said; undefined before it has. Looked at again after leaveWith() was refused. */
+  missing: Pick<Missing, 'what' | 'text'> | null | undefined;
+  /** leaveWith() is in flight, and cancel() was called meanwhile. */
+  handing: Promise<boolean> | null;
+  cancelAfter: boolean;
   /** Our own pairing update is in flight (set before the SDK raises its local events). */
   pairingInFlight: boolean;
   pairing: Promise<void> | null;
@@ -500,6 +533,9 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
       owners: new Map(),
       blocks: undefined,
       preparing: false,
+      missing: undefined,
+      handing: null,
+      cancelAfter: false,
       pairingInFlight: false,
       pairing: null,
       ownMid: null,
@@ -668,6 +704,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
    * is the match we are being paired for, and active/{me} tells the rest.
    */
   function onMissing(s: Session, missing: Pick<Missing, 'what' | 'text'> | null): void {
+    s.missing = missing;
     if (!queued(s) || missing?.what === 'loading' || (s.admitted && missing?.what === 'pending')) return;
     if (missing) {
       giveUp(s, missing.text);
@@ -733,10 +770,10 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
             if (!current()) return;
             if (!(s.stage === 'searching' && isObject(s.entry))) {
               if (s.mode === 'ranked') {
-                const entry = { at: db.serverTimestamp(), v: PROTOCOL_VERSION, r: await ownRating() };
+                const entry: RankedEntry = { at: db.serverTimestamp(), v: PROTOCOL_VERSION, r: await ownRating() };
                 if (!current()) return;
                 s.entrySent = true;
-                await db.set(s.in.entry, entry);
+                await db.update(db.ref(client.db), rankedJoinUpdate(me, entry));
               } else {
                 const wait = joinedAt + QUEUE_JOIN_GAP_MS + JOIN_GAP_MARGIN_MS - ctx.serverNow();
                 if (wait > 0) {
@@ -1241,6 +1278,10 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
 
   function cancel(): Promise<void> {
     const s = session;
+    if (s?.handing) {
+      s.cancelAfter = true; // leaveWith() is in flight: once it is answered, the search is over either way
+      return s.handing.then(() => {});
+    }
     if (!s || !queued(s)) {
       if (state.phase === 'error' && session === null) setState(IDLE); // nothing queued: clear the error
       return Promise.resolve();
@@ -1288,6 +1329,64 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
     setState({ phase: 'searching', since, willow: on, ...modeOf(s) });
   }
 
+  /**
+   * N20.10: the search ends in one update with `extra`. While it is in flight the session is `leaving`, as after
+   * cancel(): no attempt of ours, the entry is not written again, and active/{me} waits. The watchers stay, so
+   * that a refused update leaves the search as it was. A cancel() meanwhile ends the search either way.
+   */
+  function leaveWith(extra: Readonly<Record<string, unknown>>): Promise<boolean> {
+    const s = session;
+    if (!s || !queued(s) || s.stage !== 'searching' || state.phase !== 'searching') return Promise.resolve(false);
+    s.leaving = true;
+    const handing = handOver(s, extra);
+    s.handing = handing;
+    return handing;
+  }
+
+  async function handOver(s: Session, extra: Readonly<Record<string, unknown>>): Promise<boolean> {
+    if (s.pairing) await s.pairing; // answered first: a match it made wins
+    if (s.ownMid === null && live(s) && session === s) {
+      let taken = false;
+      try {
+        await db.update(db.ref(client.db), { ...extra, [s.in.entryPath(me)]: null });
+        taken = true;
+      } catch (error) {
+        if (!isPermissionDenied(error)) report(error, 'leave');
+      }
+      if (taken) {
+        s.handing = null;
+        // Never awaited: an onDisconnect request may go unanswered when the connection drops.
+        db.onDisconnect(s.in.entry).cancel().catch((error: unknown) => report(error, 'leave'));
+        if (live(s) && session === s) {
+          closeSession(s);
+          session = null;
+          void ctx.presence.setStatus('lobby');
+          setState(IDLE);
+        }
+        return true;
+      }
+    }
+    // Refused, or our own attempt made a match: one made with the entry wins, and nothing else has changed.
+    const mid = s.ownMid ?? (isMatchId(s.active) ? s.active : live(s) ? await readValue(activeRef) : null);
+    s.handing = null;
+    if (!live(s) || session !== s) return false;
+    s.leaving = false;
+    if (isMatchId(mid)) {
+      enterPaired(s, mid);
+      return false;
+    }
+    if (s.cancelAfter) {
+      await cancel();
+      return false;
+    }
+    if (s.missing !== undefined) onMissing(s, s.missing); // what ranked lacks now ends the search
+    if (!queued(s)) return false;
+    if (s.entry === null) establish(s); // deleted meanwhile: its null event came while we were leaving
+    else checkOwnClaim(s);
+    evaluate(s);
+    return false;
+  }
+
   function reset(): void {
     if (state.phase !== 'paired' && state.phase !== 'error') return;
     const s = session;
@@ -1318,6 +1417,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
     join,
     cancel,
     setWillow,
+    leaveWith,
     reset,
     dispose,
   };

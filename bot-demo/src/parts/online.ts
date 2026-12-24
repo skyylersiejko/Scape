@@ -25,6 +25,7 @@ import { accountLineageOf } from '../net/lineageRows';
 import { createMatchmaker, type Matchmaker } from '../net/matchmaking';
 import { startPresence, type PresenceHandle } from '../net/presence';
 import { serverNow, watchServerTime } from '../net/serverTime';
+import { lobbyPlacement } from '../net/willowPlacement';
 import { LobbyScreen } from '../screens/LobbyScreen';
 import * as lobbyPanels from '../screens/lobby/panel-items';
 import { mountMatchFoundBanner, type MatchFoundBanner } from '../screens/MatchFoundBanner';
@@ -207,6 +208,7 @@ function createLobby(session: OnlineSession, { mm, ...ctx }: ShellContext): AppS
     news: configOf(session.client),
     cup: cupOf(me),
     account: accountOf(me),
+    placement: lobbyPlacement({ ...me, serverNow }, mm),
   });
 }
 

@@ -41,6 +41,8 @@ describe('routes', () => {
     expect(main.parseRoute('#')).toEqual({ name: 'start' });
     expect(main.parseRoute('#/')).toEqual({ name: 'start' });
     expect(main.parseRoute('#/willow')).toEqual({ name: 'willow' });
+    expect(main.parseRoute('#/willow/placement')).toEqual({ name: 'placement' });
+    expect(main.parseRoute('#/willow/placement/x')).toBeNull();
     expect(main.parseRoute('#/lobby/')).toEqual({ name: 'lobby' });
     expect(main.parseRoute('#/match/-Nx_9abcdefghijklmno')).toEqual({ name: 'match', mid: '-Nx_9abcdefghijklmno' });
     expect(main.parseRoute('#/match/')).toBeNull();
@@ -52,7 +54,7 @@ describe('routes', () => {
   });
 
   it('formats hashes that parse back', () => {
-    for (const route of [{ name: 'start' }, { name: 'willow' }, { name: 'lobby' }, { name: 'match', mid: 'test-match-000000001' }] as const) {
+    for (const route of [{ name: 'start' }, { name: 'willow' }, { name: 'placement' }, { name: 'lobby' }, { name: 'match', mid: 'test-match-000000001' }] as const) {
       expect(main.parseRoute(main.routeHash(route))).toEqual(route);
     }
   });

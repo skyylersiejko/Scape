@@ -12,7 +12,13 @@
 //
 //   idle --Play Online--> joining --> searching --paired--> "Opponent found" --1.5 s--> #/match/<mid>
 //                                         |-- Cancel --> idle
-//                                         '-- Play Willow while you wait --> #/willow, still queued
+//                                         |-- Play Willow while you wait --> #/willow, still queued
+//                                         '-- Play Willow as placement game N/10 --> #/willow/placement, the search over
+//
+// The last one is ranked's, for a player in placement whose search has found nobody in the matchmaker's first try
+// (N20.10; the owner, 24 Dec 2026: "you may play willow for your first 10 ranking matches if no opponents are
+// available"). It asks first, then ends the search with the game's ticket (net/willowPlacement.ts). Back in the lobby the
+// game is counted, and the line says so.
 //
 // While the player has an unfinished match (active/{me}, from the router's watchActiveMatch) that
 // line offers the way back, and Quick play waits: the queue refuses a player with an active match.
@@ -39,6 +45,7 @@ import { isUsername, type NewsPlace } from '../net/contract';
 import type { FirebaseClient } from '../net/firebase';
 import { activityOf } from '../net/friends';
 import { isSearching, type Matchmaker, type MatchmakingState } from '../net/matchmaking';
+import { NEWER_INITIATES_AFTER_MS } from '../net/pairing';
 import {
   LOBBY_LIST_LIMIT,
   subscribeOnline,
@@ -49,8 +56,9 @@ import {
 } from '../net/presence';
 import { clockText } from '../ui/clockText';
 import { el } from '../ui/dom';
+import type { LobbyPlacement, PlacementGame } from '../net/willowPlacement';
 import { iconEl } from '../ui/icons';
-import { mountFriendButton } from '../ui/friend-actions';
+import { askFirst, mountFriendButton } from '../ui/friend-actions';
 import { picture, pictureOf, portrait } from '../ui/portrait';
 import { TabBar } from '../ui/TabBar';
 import { playCard } from './lobby/boxes';
@@ -97,10 +105,30 @@ export interface LobbyScreenOptions {
    * open. Default: none, the bar then shows what the page started with (the router passes net/account.ts).
    */
   readonly account?: { subscribe(listener: (account: Pick<Account, 'username' | 'picture'>) => void): () => void };
+  /**
+   * Placement games against Willow (N20.10): where the player stands, the count of what this device played as the
+   * lobby opens, and the way into one. Default: none, then no offer (the router passes net/willowPlacement.ts).
+   */
+  readonly placement?: LobbyPlacement;
 }
 
 /** How long "Opponent found: <name>" shows in the lobby before the match opens. */
 export const PAIRED_DELAY_MS = 1500;
+/**
+ * A ranked search in placement offers a game against Willow once the matchmaker's first try has found nobody (server
+ * ms after the entry): an older entry is paired at once, and ours asks for a newer one after this long.
+ */
+export const PLACEMENT_OFFER_AFTER_MS = NEWER_INITIATES_AFTER_MS;
+/** What the player agrees to before a placement game against Willow (N20.10). */
+export const PLACEMENT_CONFIRM_TEXT = "Your search ends. Play it to the end: a game you leave or concede doesn't count.";
+/** The offer, beside the search. */
+export const placementOfferText = ({ game, of }: PlacementGame): string =>
+  `No ranked opponent yet. You can play this placement game against Willow: it counts as game ${game} of ${of} and changes no rating.`;
+/** What the line says when a placement game couldn't begin. */
+export const PLACEMENT_ERRORS = Object.freeze({
+  refused: "Couldn't start the placement game. Your search goes on.",
+  failed: "Couldn't start the placement game. Play Ranked to search again.",
+});
 export { LOBBY_LIST_LIMIT };
 const LESS_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
 const TAB_LABELS: Readonly<Record<LobbyTabOrPeople, string>> = {
@@ -209,6 +237,19 @@ export class LobbyScreen implements AppScreen {
   private pairedMid: string | null = null;
   /** The player's unfinished match, as watchActiveMatch last reported it. */
   private activeMid: string | null = null;
+  private readonly placement: LobbyPlacement | null;
+  /** The next placement game, or null when the player is placed or it isn't known. */
+  private placementNext: PlacementGame | null = null;
+  /** The question before a placement game, while it is open. */
+  private placementAsk: AbortController | null = null;
+  /** The placement game is being started. */
+  private placementStarting = false;
+  /** Why the last one couldn't begin, until the next search. */
+  private placementError: string | null = null;
+  /** The placement game counted as this lobby opened, until the next search. */
+  private placementCounted: PlacementGame | null = null;
+  /** Shows the offer once the search is old enough. */
+  private offerTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private readonly ctx: OnlineContext,
@@ -216,6 +257,7 @@ export class LobbyScreen implements AppScreen {
     options: LobbyScreenOptions = {},
   ) {
     this.pairedDelayMs = options.pairedDelayMs ?? PAIRED_DELAY_MS;
+    this.placement = options.placement ?? null;
     this.subscribe = options.subscribeOnline ?? subscribeOnline;
     this.listLimit = options.onlineLimit ?? LOBBY_LIST_LIMIT;
     const media = options.matchMedia ?? windowMatchMedia;
@@ -328,6 +370,25 @@ export class LobbyScreen implements AppScreen {
         this.render();
       }));
     }
+    if (this.placement) {
+      // As with the panels, what fails here costs the offer and the count, never the lobby.
+      const placement = this.placement;
+      try {
+        this.cleanups.push(placement.watch((next) => {
+          if (this.destroyed) return;
+          this.placementNext = next;
+          this.render();
+        }));
+      } catch (error) {
+        console.warn('[scape] lobby: placement games could not be followed:', error);
+      }
+      // What this device played since: counted, or let go (net/willowPlacement.ts).
+      Promise.resolve().then(() => placement.settle()).then((counted) => {
+        if (this.destroyed || counted === null) return;
+        this.placementCounted = counted;
+        this.render();
+      }, (error: unknown) => console.warn('[scape] lobby: the placement game could not be counted:', error));
+    }
 
     // The list of who is online listens while it is on screen (syncOnline), and stops with the lobby.
     this.cleanups.push(() => this.detachOnline());
@@ -411,6 +472,8 @@ export class LobbyScreen implements AppScreen {
     }
     this.stopElapsedTimer();
     this.stopPairedTimer();
+    this.stopOfferTimer();
+    this.placementAsk?.abort();
   }
 
   // ── Matchmaking ─────────────────────────────────────────────────────────────
@@ -420,7 +483,59 @@ export class LobbyScreen implements AppScreen {
     this.state = state;
     if (state.phase !== 'idle') this.joinError = null;
     if (state.phase !== 'searching') this.cancelError = null;
+    if (state.phase === 'joining') this.placementError = this.placementCounted = null; // a new search
+    if (!this.rankedSearch()) this.placementAsk?.abort(); // what it asked about is over
     this.render();
+  }
+
+  /** A ranked search, not into "Willow while you wait". */
+  private rankedSearch(): boolean {
+    const state = this.state;
+    return state.phase === 'searching' && state.mode === 'ranked' && !state.willow;
+  }
+
+  /** The placement game a ranked search may become now; null while there is no offer. */
+  private placementOffer(): PlacementGame | null {
+    const state = this.state;
+    if (!this.placement || this.placementNext === null || !this.rankedSearch() || state.phase !== 'searching') return null;
+    return this.ctx.serverNow() - state.since >= PLACEMENT_OFFER_AFTER_MS ? this.placementNext : null;
+  }
+
+  /** Asks first; the search goes on meanwhile, and a pairing closes the question. */
+  private askPlacement(): void {
+    const next = this.placementOffer();
+    if (next === null || this.placementAsk || this.placementStarting || this.cancelling) return;
+    const ask = new AbortController();
+    this.placementAsk = ask;
+    void askFirst({
+      id: 'lobby-placement-dialog',
+      title: `Play placement game ${next.game} of ${next.of} against Willow?`,
+      text: PLACEMENT_CONFIRM_TEXT,
+      confirm: 'Play',
+      cancel: 'Keep searching',
+    }, { signal: ask.signal }).then((yes) => {
+      if (this.placementAsk === ask) this.placementAsk = null;
+      if (yes && !this.destroyed) this.startPlacement();
+    });
+  }
+
+  private startPlacement(): void {
+    const placement = this.placement;
+    if (!placement || this.placementStarting || this.placementOffer() === null) return;
+    this.placementStarting = true;
+    this.placementError = null;
+    this.render();
+    void placement.start().then((answer) => {
+      this.placementStarting = false;
+      if (this.destroyed) return;
+      if (answer === 'started') {
+        this.ctx.navigate({ name: 'placement' }, { replace: true });
+        return;
+      }
+      // A pairing that came first shows itself; anything else is said.
+      if (this.state.phase !== 'paired') this.placementError = PLACEMENT_ERRORS[answer];
+      this.render();
+    });
   }
 
   private playOnline(): void {
@@ -454,7 +569,7 @@ export class LobbyScreen implements AppScreen {
   }
 
   private cancelSearch(): void {
-    if (this.cancelling || this.mm.state().phase !== 'searching') return;
+    if (this.cancelling || this.placementStarting || this.mm.state().phase !== 'searching') return;
     this.cancelling = true;
     this.cancelError = null;
     this.render();
@@ -474,7 +589,7 @@ export class LobbyScreen implements AppScreen {
   }
 
   private willowWhileWaiting(): void {
-    if (this.cancelling || this.mm.state().phase !== 'searching') return;
+    if (this.cancelling || this.placementStarting || this.mm.state().phase !== 'searching') return;
     this.mm.setWillow(true);
     this.ctx.navigate({ name: 'willow' });
   }
@@ -563,7 +678,9 @@ export class LobbyScreen implements AppScreen {
     }
     switch (state.phase) {
       case 'idle':
-        return this.joinError === null ? ['idle', null] : ['error', this.errorLine(this.joinError)];
+        if (this.joinError !== null) return ['error', this.errorLine(this.joinError)];
+        if (this.placementError !== null) return ['error', this.line(el('span', { class: 'is-bad', attrs: { id: 'lobby-placement-error', role: 'alert' } }, this.placementError), null)];
+        return this.placementCounted === null ? ['idle', null] : ['idle', this.countedLine(this.placementCounted)];
       case 'joining':
         return ['joining', this.joiningLine()];
       case 'searching':
@@ -598,25 +715,41 @@ export class LobbyScreen implements AppScreen {
   private searchingLine(): HTMLElement {
     this.elapsedEl = el('span', { class: 'lobby-search-elapsed', attrs: { id: 'lobby-search-elapsed', role: 'timer' } });
     const ranked = this.state.phase === 'searching' && this.state.mode === 'ranked';
+    const offer = this.placementOffer();
+    const busy = this.cancelling || this.placementStarting;
+    const error = this.cancelError ?? this.placementError;
     return this.line(
       [this.sword(),
-        el('span', { attrs: { id: 'lobby-mm-status' } }, this.cancelling ? 'Leaving the queue…' : 'Searching for an opponent…'),
+        el('span', { attrs: { id: 'lobby-mm-status' } },
+          this.cancelling ? 'Leaving the queue…' : this.placementStarting ? 'Starting the placement game…' : 'Searching for an opponent…'),
         this.elapsedEl],
-      this.cancelError === null
-        ? el('p', { attrs: { id: 'lobby-search-about' } },
-          ranked ? 'You will be paired with a ranked player near your rating.' : 'You will be paired with the next player who presses Play Online.',
-          ' Leaving the lobby ends the search.')
-        : el('p', { class: 'is-bad', attrs: { id: 'lobby-cancel-error', role: 'alert' } }, this.cancelError),
+      error !== null
+        ? el('p', { class: 'is-bad', attrs: { id: this.cancelError !== null ? 'lobby-cancel-error' : 'lobby-placement-error', role: 'alert' } }, error)
+        : offer !== null
+          ? el('p', { attrs: { id: 'lobby-search-about' } }, placementOfferText(offer))
+          : el('p', { attrs: { id: 'lobby-search-about' } },
+            ranked ? 'You will be paired with a ranked player near your rating.' : 'You will be paired with the next player who presses Play Online.',
+            ' Leaving the lobby ends the search.'),
+      ...(offer !== null ? [el('button', {
+        class: 'btn-gold',
+        attrs: { id: 'btn-lobby-placement', type: 'button', disabled: busy },
+        on: { click: () => this.askPlacement() },
+      }, `Play Willow as placement game ${offer.game}/${offer.of}`)] : []),
       el('button', {
-        attrs: { id: 'btn-lobby-willow-wait', type: 'button', disabled: this.cancelling },
+        attrs: { id: 'btn-lobby-willow-wait', type: 'button', disabled: busy },
         on: { click: () => this.willowWhileWaiting() },
       }, 'Play Willow while you wait'),
       el('button', {
         class: 'btn-danger',
-        attrs: { id: 'btn-lobby-cancel', type: 'button', disabled: this.cancelling },
+        attrs: { id: 'btn-lobby-cancel', type: 'button', disabled: busy },
         on: { click: () => this.cancelSearch() },
       }, 'Cancel'),
     );
+  }
+
+  /** A placement game against Willow was counted as the lobby opened. */
+  private countedLine({ game, of }: PlacementGame): HTMLElement {
+    return this.line(el('span', { attrs: { id: 'lobby-placement-counted' } }, `Placement game ${game} of ${of} counted.`), null);
   }
 
   private pairedLine(name: string | null): HTMLElement {
@@ -646,6 +779,14 @@ export class LobbyScreen implements AppScreen {
 
   private syncTimers(): void {
     const state = this.state;
+    // The offer comes once the search is old enough: one drawing then.
+    this.stopOfferTimer();
+    if (this.placement && this.placementNext !== null && this.rankedSearch() && state.phase === 'searching' && this.placementOffer() === null) {
+      this.offerTimer = setTimeout(() => {
+        this.offerTimer = null;
+        this.render();
+      }, state.since + PLACEMENT_OFFER_AFTER_MS - this.ctx.serverNow() + 1);
+    }
     if (state.phase === 'searching') {
       if (this.elapsedTimer === null) this.elapsedTimer = setInterval(() => this.updateElapsed(), ELAPSED_TICK_MS);
     } else {
@@ -673,6 +814,11 @@ export class LobbyScreen implements AppScreen {
   private stopPairedTimer(): void {
     if (this.pairedTimer !== null) clearTimeout(this.pairedTimer);
     this.pairedTimer = null;
+  }
+
+  private stopOfferTimer(): void {
+    if (this.offerTimer !== null) clearTimeout(this.offerTimer);
+    this.offerTimer = null;
   }
 
   // ── What is on screen ───────────────────────────────────────────────────────

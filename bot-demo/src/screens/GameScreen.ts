@@ -88,6 +88,11 @@ export interface GameScreenOptions {
   cardBacks?: { readonly mine: string | null; readonly theirs: string | null };
   /** A tab under the Rules tab: an online match's Chats tab (ui/ChatDock.ts). The screen disposes it when it goes. */
   side?: SideTab | null;
+  /**
+   * A placement game against Willow (N20.10, parts/willow.ts): the way back leads to the lobby, where it is counted,
+   * and the player is told that a game left or conceded doesn't count.
+   */
+  placement?: boolean;
 }
 
 /**
@@ -112,6 +117,8 @@ export class GameScreen {
   private readonly seat: Seat;
   /** The pictures for the viewer's deck and for the opponent's hand. */
   private readonly cardBacks: { readonly mine: string; readonly theirs: string };
+  /** A placement game against Willow (GameScreenOptions.placement). */
+  private readonly placement: boolean;
   private readonly unsubscribe: () => void;
   /** Repaints the countdown. */
   private tickId: ReturnType<typeof setInterval> | null = null;
@@ -246,6 +253,7 @@ export class GameScreen {
     if (!online && !this.local) throw new Error('GameScreen: a local game needs a LocalBotController');
     this.seat = { uid: this.ctl.viewerUid, opponent: online ? opts.opponentName ?? 'Opponent' : BOT_USER.name, online };
     this.cardBacks = { mine: skinUrl(opts.cardBacks?.mine ?? null), theirs: skinUrl(opts.cardBacks?.theirs ?? null) };
+    this.placement = !online && opts.placement === true;
     this.side = opts.side ?? null;
     if (this.side) this.rulesTab.attach(this.side);
     this.gameState = this.ctl.state;
@@ -818,7 +826,7 @@ export class GameScreen {
     this.ask({
       title: 'Concede this game?',
       sign: 'flag',
-      body: 'This will count as a loss.',
+      body: this.placement ? "This placement game won't count." : 'This will count as a loss.',
       confirm: 'Concede',
       onConfirm: () => {
         if (this.matchOver(this.gameState)) return;
@@ -1104,7 +1112,7 @@ export class GameScreen {
 
   /** The match is over: its result, and nothing over it. A no contest can come after the ending move, and takes the result's place. */
   private ending(gs: GameState): string {
-    return gs.winner && this.noContest === null ? resultPopup(gs, this.seat) : noContestPopup(this.noContest ?? 'The game ended before it started.');
+    return gs.winner && this.noContest === null ? resultPopup(gs, this.seat, this.placement) : noContestPopup(this.noContest ?? 'The game ended before it started.');
   }
 
   /** The windows over the board: what goes on, what the state asks of the player, and what they have opened. The later one lies over the earlier. The wide board has the stack in a column of its own. */
@@ -1125,7 +1133,7 @@ export class GameScreen {
       this.opened === 'rituals' && ritualsPopup(t => this.can(t)),
       this.turnPopupVisible && turnPopup(gs.currentTurn === seat.uid, seat),
       this.gamePaused && pausePopup(),
-      this.opened === 'settings' && settingsPopup(seat.online, this.gamePaused, ritualTipsOn()),
+      this.opened === 'settings' && settingsPopup(seat.online, this.gamePaused, ritualTipsOn(), this.placement),
       this.opened === 'stop' && stopPopup(this.phaseBreakpoint),
       this.breakpointHitPhase && stoppedPopup(this.breakpointHitPhase),
       // What happened, over everything else until its OK.

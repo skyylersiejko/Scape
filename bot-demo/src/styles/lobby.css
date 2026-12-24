@@ -312,7 +312,7 @@
 /* The chat needs the room more than the news do. */
 [data-layout='narrow'][data-tab='people'] .lobby-banner { display: none; }
 /* On a tab that isn't Play, a search is one short line. */
-[data-layout='narrow']:not([data-tab='play']) :is(.lobby-search-text p:not(.is-bad), #btn-lobby-willow-wait) { display: none; }
+[data-layout='narrow']:not([data-tab='play']) :is(.lobby-search-text p:not(.is-bad), #btn-lobby-willow-wait, #btn-lobby-placement) { display: none; }
 [data-layout='narrow']:not([data-tab='play']) .lobby-search-text { flex-basis: 160px; }
 
 /* A phone: the tabs at the foot of the screen, and no frame around the page. */

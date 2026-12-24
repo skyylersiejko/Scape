@@ -52,6 +52,14 @@ it.each(['#/account', '#/profile', '#/profile/opp1', '#/leaderboard', '#/friends
     expect($('#btn-play')).not.toBeNull();
   });
 
+it('#/willow/placement with no placement game noted leads to the lobby, which says online play is unavailable', () => {
+  setHash('#/');
+  setHash('#/willow/placement');
+  expect(location.hash).toBe('#/lobby');
+  expect($('#online-message')!.textContent).toBe("Online play isn't available in this build yet");
+  expect(document.querySelector('.game-screen')).toBeNull();
+});
+
 it('#/admin does not say what it is for', () => {
   setHash('#/admin');
   expect($('#app')!.textContent).not.toMatch(/admin|staff|moderat/i);

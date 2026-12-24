@@ -102,6 +102,10 @@ vi.mock('../../src/net/achievementRows', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/net/achievementRows')>()),
   accountAchievementsOf: ({ uid }: { uid: string }) => { state.achievementsOf.push(uid); },
 }));
+// And the lobby's placement games against Willow (N20.10). Their own tests: test/net/willow-placement.test.ts.
+vi.mock('../../src/net/willowPlacement', () => ({
+  lobbyPlacement: () => ({ watch: () => () => {}, settle: async () => null, start: async () => 'refused' }),
+}));
 vi.mock('../../src/match/online/resolver', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/match/online/resolver')>()),
   resolvePending: () => ({ state: { kind: 'idle' }, subscribe: () => () => {}, stop: () => {} }),

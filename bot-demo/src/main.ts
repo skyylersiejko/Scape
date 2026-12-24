@@ -3,6 +3,7 @@ import { MATCH_ID_RE, isUid } from './net/contract';
 import { ONLINE_UNAVAILABLE_MESSAGE, fetchSdk, resolveOnlineConfig, type FirebaseClient } from './net/firebase';
 import type { Matchmaker } from './net/matchmaking';
 import type { PresenceHandle } from './net/presence';
+import { placementWaits } from './net/placementRecord';
 import { browserStore } from './net/store';
 import { reloadForFiles } from './net/version';
 import { PartMissing, part } from './parts/part';
@@ -14,6 +15,10 @@ import { el } from './ui/dom';
 //   #/             start screen (also the empty hash)
 //   #/willow       local game against Willow (parts/willow.ts); never loads Firebase (a player who
 //                  queued in the lobby stays connected through the matchmaker: Willow while you wait)
+//   #/willow/placement
+//                  a placement game against Willow (N20.10): the one the lobby has just noted on this
+//                  device (net/placementRecord.ts), local too. Without one it leads to the lobby,
+//                  which says what became of it; leaving the game leads there as well
 //   #/lobby        online lobby (LobbyScreen): who is online, and Play Online through the
 //                  page's one Matchmaker; Return to match instead while the player has an
 //                  unfinished match (active/{me}). The first lobby that opens after sign-in goes
@@ -42,6 +47,7 @@ export interface AppScreen {
 export type Route =
   | { readonly name: 'start' }
   | { readonly name: 'willow' }
+  | { readonly name: 'placement' }
   | OnlineRoute;
 
 /** The routes that need the servers (parts/online.ts). A profile without `uid` is the player's own. */
@@ -84,6 +90,7 @@ export function parseRoute(hash: string): Route | null {
   if (path.length > 1 && path.endsWith('/')) path = path.slice(0, -1);
   if (path === '' || path === '/') return { name: 'start' };
   if (path === '/willow') return { name: 'willow' };
+  if (path === '/willow/placement') return { name: 'placement' };
   if (path === '/lobby') return { name: 'lobby' };
   const match = /^\/match\/([^/]+)$/.exec(path);
   if (match && MATCH_ID_RE.test(match[1])) return { name: 'match', mid: match[1] };
@@ -101,6 +108,7 @@ export function routeHash(route: Route): string {
   switch (route.name) {
     case 'start': return '#/';
     case 'willow': return '#/willow';
+    case 'placement': return '#/willow/placement';
     case 'lobby': return '#/lobby';
     case 'match': return `#/match/${route.mid}`;
     case 'profile': return route.uid === undefined ? '#/profile' : `#/profile/${route.uid}`;
@@ -154,6 +162,10 @@ function goStart(): void {
   navigateTo({ name: 'start' }, { replace: true });
 }
 
+function goLobby(): void {
+  navigateTo({ name: 'lobby' }, { replace: true });
+}
+
 function show(route: Route): void {
   if (!root) return;
   const key = routeHash(route);
@@ -165,6 +177,9 @@ function show(route: Route): void {
       break;
     case 'willow':
       openWillow(key, gen);
+      break;
+    case 'placement':
+      openPlacement(key, gen);
       break;
     default:
       openOnline(key, gen, route);
@@ -234,6 +249,22 @@ function fetchWillow(): void {
 function openWillow(key: string, gen: number): void {
   type Willow = NonNullable<typeof willow.here>;
   const create = ({ createWillowScreen }: Willow) => () => createWillowScreen(goStart);
+  if (willow.here) {
+    mount(key, null, create(willow.here));
+    return;
+  }
+  mount(key, null, message('Scape', 'Loading…'));
+  willow.load().then((here) => swap(gen, create(here)), (error: unknown) => cannotOpen(gen, 'Scape', error));
+}
+
+/** Only a placement game that the lobby has noted, once: anything else is the lobby's to settle. */
+function openPlacement(key: string, gen: number): void {
+  if (!placementWaits(browserStore())) {
+    goLobby();
+    return;
+  }
+  type Willow = NonNullable<typeof willow.here>;
+  const create = ({ createPlacementScreen }: Willow) => () => createPlacementScreen(goLobby);
   if (willow.here) {
     mount(key, null, create(willow.here));
     return;

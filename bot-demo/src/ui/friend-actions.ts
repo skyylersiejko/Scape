@@ -195,6 +195,8 @@ export interface Question {
   readonly text: string;
   /** The word on the button that goes ahead. */
   readonly confirm: string;
+  /** The word on the button that doesn't. Default: Cancel. */
+  readonly cancel?: string;
 }
 
 /** Over everything, the match's chrome (1100) and the match-found banner (10000) too. */
@@ -202,22 +204,29 @@ const DIALOG_LAYER = 11_000;
 
 /**
  * A question with two answers, over whatever is on screen: true for `confirm`, false for Cancel,
- * Escape or a press beside it. While it is open no key reaches anything else, the board's keys
- * neither. Focus goes back where it was.
+ * Escape or a press beside it, and when `signal` aborts (what it asked about is gone). While it is
+ * open no key reaches anything else, the board's keys neither. Focus goes back where it was.
  */
-export function askFirst(question: Question): Promise<boolean> {
+export function askFirst(question: Question, { signal }: { readonly signal?: AbortSignal } = {}): Promise<boolean> {
   const { id } = question;
   document.getElementById(id)?.closest('.friends-dialog-layer')?.remove(); // one at a time
+  if (signal?.aborted) return Promise.resolve(false);
   return new Promise((resolve) => {
     const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    let ended = false;
     const end = (answer: boolean) => {
+      if (ended) return;
+      ended = true;
       window.removeEventListener('keydown', keys, true);
+      signal?.removeEventListener('abort', gone);
       layer.remove();
       before?.focus();
       resolve(answer);
     };
+    const gone = () => end(false);
+    signal?.addEventListener('abort', gone);
     const yes = el('button', { class: 'friends-dialog-yes', attrs: { id: `btn-${id}-confirm`, type: 'button' }, on: { click: () => end(true) } }, question.confirm);
-    const no = el('button', { attrs: { id: `btn-${id}-cancel`, type: 'button' }, on: { click: () => end(false) } }, 'Cancel');
+    const no = el('button', { attrs: { id: `btn-${id}-cancel`, type: 'button' }, on: { click: () => end(false) } }, question.cancel ?? 'Cancel');
     const keys = (event: KeyboardEvent) => {
       event.stopPropagation();
       if (event.key === 'Escape') {

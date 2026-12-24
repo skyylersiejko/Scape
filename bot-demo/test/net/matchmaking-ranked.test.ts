@@ -6,9 +6,9 @@ import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Missing } from '../../src/net/account';
 import { configOf } from '../../src/net/config';
-import { LIMITS, PROTOCOL_VERSION, initRatingUpdate, pairUpdate, rankedPairUpdate, utcDay } from '../../src/net/contract';
+import { LIMITS, PROTOCOL_VERSION, initRatingUpdate, pairUpdate, rankedPairUpdate, utcDay, willowTicketUpdate } from '../../src/net/contract';
 import {
-  JOIN_TIMEOUT_MS, MATCHMAKING_ERRORS, QUEUE_QUERY_LIMIT, REFUSED_FOR_MS, createMatchmaker, type Matchmaker,
+  JOIN_TIMEOUT_MS, MATCHMAKING_ERRORS, QUEUE_QUERY_LIMIT, REFUSED_FOR_MS, createMatchmaker, rankedJoinUpdate, type Matchmaker,
   type MatchmakingState,
 } from '../../src/net/matchmaking';
 import { NEWER_INITIATES_AFTER_MS, compareEntries, eligibleEntries, planRankedPairing, type QueueCandidate } from '../../src/net/pairing';
@@ -46,6 +46,9 @@ const writes = (calls: Call[]): Call[] => calls.filter((call) => !READS.has(call
 const rating = (r: number, g = 20) => ({ r, g, w: 0, l: g, st: 0, bs: 0, best: r, dd: 0, dn: 0, at: 1 });
 const entry = (at: number, r?: number, extra: Record<string, unknown> = {}) =>
   ({ at, v: PROTOCOL_VERSION, ...(r !== undefined && { r }), ...extra });
+/** The ranked join with rating `r`: the entry, and the delete of a placement ticket left open (N20.10). */
+const joinWrite = (r: number): Call => ['update', '', rankedJoinUpdate(ME, { at: SERVER_TS, v: PROTOCOL_VERSION, r })];
+const isJoin = ([what, , value]: Call): boolean => what === 'update' && typeof value === 'object' && value !== null && ENTRY in value;
 
 interface Rig {
   db: MatchDatabase;
@@ -94,7 +97,8 @@ function rig(gate: Gate = null): Rig {
 
 const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 /** Pairing updates: every update but a casual join (the entry with its stamp rate/u1/q). */
-const updates = (r: Rig) => r.db.calls.filter((call) => call[0] === 'update' && !Object.hasOwn(call[2] as object, 'rate/u1/q'));
+/** Our pairing updates: no join, casual (with its stamp) or ranked (the whole entry). */
+const updates = (r: Rig) => r.db.calls.filter((call) => call[0] === 'update' && !Object.hasOwn(call[2] as object, 'rate/u1/q') && !isJoin(call));
 /** Whom our pairing updates named, in order. */
 const tried = (r: Rig): unknown[] => updates(r).flatMap(([, , update]) =>
   Object.entries(update as Record<string, { b?: string }>).filter(([path]) => path.endsWith('/meta')).map(([, meta]) => meta.b));
@@ -219,7 +223,7 @@ describe("join('ranked')", () => {
     await joined;
     expect(writes(r.db.calls)).toEqual([
       ['onDisconnect.remove', ENTRY],
-      ['set', ENTRY, { at: SERVER_TS, v: PROTOCOL_VERSION, r: 1312 }],
+      joinWrite(1312),
     ]);
     expect(r.mm.state()).toEqual({ phase: 'searching', mode: 'ranked', since: r.now(), willow: false });
     expect(r.presence.statuses).toEqual(['queue']);
@@ -232,7 +236,7 @@ describe("join('ranked')", () => {
     expect(writes(r.db.calls)).toEqual([
       ['onDisconnect.remove', ENTRY],
       ['update', '', initRatingUpdate(ME, 1200, SERVER_TS)],
-      ['set', ENTRY, { at: SERVER_TS, v: PROTOCOL_VERSION, r: 1200 }],
+      joinWrite(1200),
     ]);
   });
 
@@ -245,7 +249,7 @@ describe("join('ranked')", () => {
     r.db.reads.set('ratings/u1', rating(1200, 0));
     first.reject(permissionDenied());
     await joined;
-    expect(writes(r.db.calls).at(-1)).toEqual(['set', ENTRY, { at: SERVER_TS, v: PROTOCOL_VERSION, r: 1200 }]);
+    expect(writes(r.db.calls).at(-1)).toEqual(joinWrite(1200));
     expect(r.errors).toEqual([]);
   });
 
@@ -274,7 +278,7 @@ describe("join('ranked')", () => {
   it('a join that the rules refuse says so, and can be tried again', async () => {
     const r = rig();
     r.db.reads.set('ratings/u1', rating(1200));
-    r.db.holdNextSet(rejected(permissionDenied()));
+    r.db.holdNextUpdate(rejected(permissionDenied()));
     await expect(r.mm.join('ranked')).rejects.toThrow(MATCHMAKING_ERRORS.join);
     expectGone(r);
     await r.mm.join('ranked');
@@ -545,7 +549,7 @@ describe('a ranked search', () => {
     r.say(PENDING);
     r.say(null);
     expect(r.mm.state()).toMatchObject({ phase: 'searching', mode: 'ranked' });
-    expect(writes(r.db.calls).filter(([what]) => what === 'set')).toHaveLength(1);
+    expect(writes(r.db.calls).filter(isJoin)).toHaveLength(1);
   });
 
   it('a pairing that was accepted just before something went missing still counts', async () => {
@@ -604,7 +608,7 @@ describe('a ranked search', () => {
     await tick();
     expect(writes(r.db.calls.slice(before))).toEqual([
       ['onDisconnect.remove', ENTRY],
-      ['set', ENTRY, { at: SERVER_TS, v: PROTOCOL_VERSION, r: 1231 }],
+      joinWrite(1231),
     ]);
   });
 
@@ -615,7 +619,7 @@ describe('a ranked search', () => {
     r.db.emit(ENTRY, entry(r.now(), 1200, { claim: { by: 'u2', m: MID } }));
     await tick(1_100);
     expect(writes(r.db.calls.slice(before)).map(([what, path]) => [what, path])).toEqual([
-      ['remove', ENTRY], ['onDisconnect.remove', ENTRY], ['set', ENTRY],
+      ['remove', ENTRY], ['onDisconnect.remove', ENTRY], ['update', ''],
     ]);
   });
 
@@ -628,5 +632,145 @@ describe('a ranked search', () => {
     expect(r.db.calls.filter(([what]) => what === 'remove')).toEqual([['remove', 'mm/r/gone']]);
     expect(r.db.listenerCount(ownWindowPath(t, ME, 'mm/r'))).toBe(1);
     expect(r.db.queries.filter(({ path }) => path === 'mm/r')).toHaveLength(1);
+  });
+});
+
+// ── Into a placement game against Willow (N20.10) ─────────────────────────────
+
+describe('leaveWith()', () => {
+  const TICKET = willowTicketUpdate(ME, SERVER_TS);
+  /** An update that makes a ticket (a ranked join deletes one). */
+  const isTicket = ([what, , value]: Call): boolean =>
+    what === 'update' && typeof value === 'object' && value !== null && (value as Record<string, unknown>)['rk/wt/u1'] != null;
+
+  it('ends the search in one update with the ticket, and writes the entry no more', async () => {
+    const r = rig();
+    await searching(r);
+    const held = deferred();
+    r.db.holdNextUpdate(held);
+    const before = r.db.calls.length;
+    const left = r.mm.leaveWith(TICKET);
+    await tick();
+    expect(writes(r.db.calls.slice(before))).toEqual([['update', '', { 'mm/r/u1': null, 'rk/wt/u1': { at: SERVER_TS } }]]);
+    r.db.emit(ENTRY, null); // the SDK's own copy of the update
+    await tick(5_000);
+    expect(writes(r.db.calls.slice(before))).toHaveLength(1);
+    expect(r.mm.state()).toMatchObject({ phase: 'searching', mode: 'ranked' });
+    held.resolve();
+    expect(await left).toBe(true);
+    expect(r.mm.state()).toEqual({ phase: 'idle' });
+    expect(writes(r.db.calls.slice(before + 1))).toEqual([['onDisconnect.cancel', ENTRY]]);
+    expect(r.presence.statuses).toEqual(['queue', 'lobby']);
+    expectGone(r);
+    expect(r.errors).toEqual([]);
+  });
+
+  it('makes no pairing attempt of its own while it is in flight', async () => {
+    const r = rig();
+    const t = r.now();
+    await searching(r, t);
+    const held = deferred();
+    r.db.holdNextUpdate(held);
+    const left = r.mm.leaveWith(TICKET);
+    queue(r, { u1: entry(t, 1200), u2: entry(t + 10, 1200) });
+    await tick(1_000);
+    expect(r.db.calls.filter(([what, path]) => what === 'get' && path === 'ratings/u2')).toEqual([]);
+    held.resolve();
+    expect(await left).toBe(true);
+    expect(tried(r)).toEqual([]);
+  });
+
+  it('refused, the search goes on as it was, and pairs as ever', async () => {
+    const r = rig();
+    const t = r.now();
+    await searching(r, t);
+    refuse(r);
+    const before = r.db.calls.length;
+    expect(await r.mm.leaveWith(TICKET)).toBe(false);
+    expect(r.mm.state()).toMatchObject({ phase: 'searching', mode: 'ranked' });
+    expect(r.db.calls.slice(before).filter(([what, path]) => what === 'get' && path === ACTIVE)).toHaveLength(1); // nobody paired first
+    r.db.reads.set(`matches/${FIRST_MID}/meta`, meta(ME, 'u2'));
+    queue(r, { u1: entry(t, 1200), u2: entry(t + 10, 1200) });
+    await tick();
+    expect(tried(r)).toEqual(['u2']);
+    expect(r.mm.state()).toMatchObject({ phase: 'paired', mid: FIRST_MID });
+    expect(r.errors).toEqual([]);
+  });
+
+  it('a pairing by somebody else that came first wins', async () => {
+    const r = rig();
+    await searching(r);
+    const held = deferred();
+    r.db.holdNextUpdate(held);
+    const left = r.mm.leaveWith(TICKET);
+    await tick();
+    r.db.reads.set(`matches/${MID}/meta`, meta('u2', ME));
+    r.db.emit(ACTIVE, MID); // their pairing came first: ours is refused
+    held.reject(permissionDenied());
+    expect(await left).toBe(false);
+    await tick();
+    expect(r.mm.state()).toMatchObject({ phase: 'paired', mid: MID });
+  });
+
+  it('our own attempt in flight is answered first, and a match it made wins', async () => {
+    const r = rig();
+    const t = r.now();
+    await searching(r, t);
+    r.db.reads.set(`matches/${FIRST_MID}/meta`, meta(ME, 'u2'));
+    const attempt = deferred();
+    r.db.holdNextUpdate(attempt);
+    queue(r, { u1: entry(t, 1200), u2: entry(t + 10, 1200) });
+    await tick();
+    expect(tried(r)).toEqual(['u2']);
+    const left = r.mm.leaveWith(TICKET);
+    attempt.resolve();
+    expect(await left).toBe(false);
+    await tick();
+    expect(r.mm.state()).toMatchObject({ phase: 'paired', mid: FIRST_MID });
+    expect(r.db.calls.filter(isTicket)).toEqual([]);
+  });
+
+  it('a cancel() meanwhile ends the search, also when the update is refused', async () => {
+    const r = rig();
+    await searching(r);
+    const held = deferred();
+    r.db.holdNextUpdate(held);
+    const left = r.mm.leaveWith(TICKET);
+    await tick();
+    let cancelled = false;
+    void r.mm.cancel().then(() => { cancelled = true; });
+    expect(r.mm.state()).toMatchObject({ phase: 'searching' });
+    held.reject(permissionDenied());
+    expect(await left).toBe(false);
+    await tick();
+    expect(cancelled).toBe(true);
+    expect(r.mm.state()).toEqual({ phase: 'idle' });
+    expect(writes(r.db.calls).slice(-2)).toEqual([['remove', ENTRY], ['onDisconnect.cancel', ENTRY]]);
+    expectGone(r);
+  });
+
+  it('what ranked lacked meanwhile ends a search that the update could not end', async () => {
+    const r = rig();
+    await searching(r);
+    const held = deferred();
+    r.db.holdNextUpdate(held);
+    const left = r.mm.leaveWith(TICKET);
+    await tick();
+    r.say(CLOSED);
+    expect(r.mm.state()).toMatchObject({ phase: 'searching' });
+    held.reject(permissionDenied());
+    expect(await left).toBe(false);
+    await tick();
+    expect(r.mm.state()).toEqual({ phase: 'error', mode: 'ranked', message: CLOSED!.text });
+  });
+
+  it('does nothing unless searching', async () => {
+    const r = rig(LOADING);
+    expect(await r.mm.leaveWith(TICKET)).toBe(false);
+    void r.mm.join('ranked');
+    await tick();
+    expect(r.mm.state()).toEqual({ phase: 'joining', mode: 'ranked' });
+    expect(await r.mm.leaveWith(TICKET)).toBe(false);
+    expect(r.db.calls.filter(isTicket)).toEqual([]);
   });
 });
