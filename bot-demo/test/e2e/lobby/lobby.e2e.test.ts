@@ -387,6 +387,26 @@ describe('online lobby harness', () => {
     });
   }
 
+  // The owner, 24 Dec 2026: the lobby's chat "a bit taller", "about 50px". Where it has a place of its own it has 50 px
+  // more (162 and 252-294 px before), and Play Online still lies whole in the open tab, also while searching.
+  const CHAT_AT_LEAST: ReadonlyArray<readonly [SizeName, number]> = [['app', 210], ['middle', 300]];
+  for (const [size, least] of CHAT_AT_LEAST) {
+    it(`the chat at ${SIZES[size].width}x${SIZES[size].height} (${size}): at least ${least} px high, and Play Online whole, idle and searching`, async (ctx) => {
+      if (!available) ctx.skip();
+      for (const state of ['idle', 'searching']) {
+        await look(`lobby-chat-${state}-${size}`, size, state, '&full=1', async (page) => {
+          const box = (selector: string) => page.locator(selector).evaluate((el) => {
+            const r = el.getBoundingClientRect();
+            return { top: r.top, bottom: r.bottom, height: r.height };
+          });
+          const [chat, tab, play] = [await box('#lobby-section-chat'), await box('.lobby-pages'), await box('#btn-lobby-play')];
+          expect(chat.height, `${state}: the chat's height`).toBeGreaterThanOrEqual(least);
+          expect(play.top >= tab.top && play.bottom <= tab.bottom, `${state}: Play Online lies whole in the open tab`).toBe(true);
+        });
+      }
+    });
+  }
+
   for (const size of BANNER_SIZES) {
     it(`the match-found banner over Willow at ${SIZES[size].width}x${SIZES[size].height}`, async (ctx) => {
       if (!available) ctx.skip();

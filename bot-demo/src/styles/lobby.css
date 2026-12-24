@@ -119,16 +119,18 @@
 #lobby-section-chat, #lobby-section-past, #lobby-section-friends, #lobby-section-players { grid-area: side; }
 
 /* Who is online and the past games as wide as the drawing has them at 1440 pixels: 352, the middle 674. Where
-   the window is at least 900 px high the chat stands under the open tab, a quarter of the column's height (at
-   least 176 px: its bar, a few lines, the line to write in), and the tab has all the rest. In a lower window the
-   tab needs the middle's whole height: the chat is at the top on the right. */
+   the window is at least 900 px high the chat stands under the open tab, a quarter of the column's height and 50 px
+   more (at least 226 px: its bar, some lines, the line to write in), and the tab has all the rest. In a lower window
+   the tab needs the middle's whole height: the chat is at the top on the right, over the past games.
+   The owner, 24 Dec 2026: the chat "a bit taller", "about 50px". Over the past games it has a row of 110 px of its
+   own besides its 6 parts of 11: 50 px more than the 6 parts were, 50 px less for the past games' 5. */
 [data-layout='wide'] .lobby-columns {
-  grid-template: 'players tabs chat' auto 'players pages chat' minmax(0, 6fr) 'players pages past' minmax(0, 5fr)
+  grid-template: 'players tabs chat' auto 'players pages chat' minmax(0, 6fr) 'players pages chat' 110px 'players pages past' minmax(0, 5fr)
     / minmax(240px, 0.52fr) minmax(0, 1fr) minmax(270px, 0.52fr);
 }
 @media (min-height: 900px) {
   [data-layout='wide'] .lobby-columns {
-    grid-template: 'players tabs past' auto 'players pages past' minmax(0, 1fr) 'players chat past' minmax(176px, 26%)
+    grid-template: 'players tabs past' auto 'players pages past' minmax(0, 1fr) 'players chat past' minmax(226px, calc(26% + 50px))
       / minmax(240px, 0.52fr) minmax(0, 1fr) minmax(270px, 0.52fr);
   }
   /* "Staff never ask for your password" at the right of the chat's bar (38 px above its border): the shorter chat keeps
@@ -145,7 +147,7 @@
   grid-template: 'players tabs switch' auto 'players pages side' minmax(0, 1fr) / minmax(240px, 0.52fr) minmax(0, 1fr) minmax(270px, 0.52fr);
 }
 [data-layout='medium'] .lobby-columns {
-  grid-template: 'tabs chat' auto 'pages chat' minmax(0, 6fr) 'pages switch' auto 'pages side' minmax(0, 5fr) / minmax(0, 1fr) 290px;
+  grid-template: 'tabs chat' auto 'pages chat' minmax(0, 6fr) 'pages chat' 110px 'pages switch' auto 'pages side' minmax(0, 5fr) / minmax(0, 1fr) 290px;
 }
 [data-layout='medium'][data-chat='shared'] .lobby-columns {
   grid-template: 'tabs switch' auto 'pages side' minmax(0, 1fr) / minmax(0, 1fr) 290px;
