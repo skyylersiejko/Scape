@@ -26,6 +26,12 @@ function take(s: GameState, uid: string, defId: string, zone: Zone): [GameState,
   return [next, card];
 }
 
+/**
+ * The state as the reducer hands it to a move: the last move's ritual messages cleared, so that the messages
+ * afterwards are this move's alone (reducer.ts). The engine's own call is made on it.
+ */
+const asGiven = (s: GameState): GameState => ({ ...s, pendingRitualPopup: undefined });
+
 /** Both Ancients chosen through the reducer, then (test setup) the human's play 1 with priority. */
 function humanMainPhase(): GameState {
   const ctl = new LocalBotController(genesis(), HUMAN, { now: () => T });
@@ -180,7 +186,7 @@ describe('the local screen', () => {
     pick('#cultivate-yard-select', yardMerfolk.id);
     check('sac-being-cb', [insect1.id, insect2.id]);
     click(q(el, '#btn-cultivate-confirm'));
-    expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(cultivate(before, HUMAN, yardMerfolk.id, [insect1.id, insect2.id])));
+    expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(cultivate(asGiven(before), HUMAN, yardMerfolk.id, [insect1.id, insect2.id])));
     expect(q(el, '#cultivate-overlay')).toBeNull();
 
     // Evolve: 1 WP turns a landscape into a 1/1.
@@ -189,7 +195,7 @@ describe('the local screen', () => {
     (q(el, '#evolve-wp-input') as unknown as HTMLInputElement).value = '1';
     pick('#evolve-land-select', land1.id);
     click(q(el, '#btn-evolve-confirm'));
-    expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(evolve(before, HUMAN, 1, land1.id)));
+    expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(evolve(asGiven(before), HUMAN, 1, land1.id)));
 
     // Nourish: Pondus brings a landscape back from the yard.
     before = ctl.state;
@@ -197,7 +203,7 @@ describe('the local screen', () => {
     pick('#nourish-being-select', pondus.id);
     pick('#nourish-land-select', yardLand.id);
     click(q(el, '#btn-nourish-confirm'));
-    expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(nourish(before, HUMAN, pondus.id, yardLand.id)));
+    expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(nourish(asGiven(before), HUMAN, pondus.id, yardLand.id)));
     expect(getPlayerState(ctl.state, HUMAN).hand.some(c => c.id === yardLand.id)).toBe(true);
 
     // A bad number is refused and changes nothing.
@@ -215,7 +221,7 @@ describe('the local screen', () => {
     pick('#study-spell-select', yardIgnite.id);
     check('sac-card-cb', [land2.id]);
     click(q(el, '#btn-study-confirm'));
-    expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(study(before, HUMAN, yardIgnite.id, [land2.id], 'opponent')));
+    expect(stripBookkeeping(ctl.state)).toEqual(stripBookkeeping(study(asGiven(before), HUMAN, yardIgnite.id, [land2.id], 'opponent')));
   });
 
   it('sacrificing the Ancient and two landscapes owes a discard; the modal shows from the state until it is made', () => {
