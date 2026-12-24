@@ -19,6 +19,7 @@ import {
   type PageAccount,
 } from '../../src/net/account';
 import { achievementsOfPage } from '../../src/net/achievements';
+import { DEVICE_LINEAGE_KEY, writeLineage } from '../../src/net/lineageRecord';
 import { GUEST_NAME_STORAGE_KEY, GUEST_PICTURE_STORAGE_KEY, isGuestName, keepGuestPicture } from '../../src/net/auth';
 import { readConfig } from '../../src/net/config';
 import { ANCIENT_IDS, PRESENCE_GAP_MS } from '../../src/net/contract';
@@ -612,17 +613,19 @@ describe('signing out', () => {
     expect([isGuestName(next), next === 'Guest-1234']).toEqual([true, false]);
   });
 
-  it('leaves the next guest none of the account\'s achievements, nor its card back', async () => {
+  it('leaves the next guest none of the account\'s achievements, nor its card back, nor what Willow learned from it', async () => {
     const { me, mm } = await page(new FakeWorld(verified), { ...FOX, ...INBOX });
     const achievements = achievementsOfPage();
     achievements.belongTo('u1', { win1: 5 });
     achievements.beatWillow();
     keepSkin({ of: 'u1', skin: '13469' }, memory);
+    writeLineage(memory, { of: 'u1', on: true, v: 3, e: {}, dirty: [] });
     const done = me.signOut(mm);
     await settle();
     await done;
     expect(achievements.record).toEqual({ of: null, got: {}, willow: 0, willowGames: 0, willowPast: [], combat: 0 });
     expect(keptSkin(memory)).toEqual(NO_SKIN);
+    expect(store.has(DEVICE_LINEAGE_KEY)).toBe(false);
   });
 
   it('is refused while a match is running, and the account is not forgotten', async () => {
@@ -667,10 +670,12 @@ describe('signing out', () => {
     expect(me.state).toMatchObject({ step: 'guest', signedOut: true });
     achievementsOfPage().belongTo('u9', { win1: 5 });
     keepSkin({ of: 'u9', skin: '13469' }, memory);
+    writeLineage(memory, { of: 'u9', on: true, v: 3, e: {}, dirty: [] });
     me.stayGuest();
     expect(me.state).toMatchObject({ step: 'guest', signedOut: false, skin: null });
     expect(store.has(ACCOUNT_MARK_KEY)).toBe(false);
     expect(achievementsOfPage().record.got).toEqual({});
+    expect(store.has(DEVICE_LINEAGE_KEY)).toBe(false);
   });
 });
 

@@ -11,11 +11,13 @@ import type { GameAction, Uid } from '../game/actions/types';
 import { applyAction } from '../game/reducer';
 import type { ActResult, MatchController, MatchListener, MatchUpdate } from './MatchController';
 import type { GameClock } from './local/clock';
-import { WillowDriver } from './local/WillowDriver';
+import { WillowDriver, type WillowLessons } from './local/WillowDriver';
 
 export interface LocalBotControllerOptions {
   /** Clock for `ApplyCtx.now` and `now()`. Default: Date.now. */
   now?: () => number;
+  /** What Willow has learned from the player, while learning is on: her driver plays it (local/learning.ts). */
+  willow?: WillowLessons;
 }
 
 export class LocalBotController implements MatchController {
@@ -26,6 +28,7 @@ export class LocalBotController implements MatchController {
   private readonly listeners = new Set<MatchListener>();
   /** Willow's side of the game and its clock, once a screen shows it (startWillow). */
   private driver: WillowDriver | null = null;
+  private readonly lessons: WillowLessons | undefined;
   private disposed = false;
 
   /**
@@ -40,6 +43,7 @@ export class LocalBotController implements MatchController {
     this.current = initial;
     this.viewerUid = viewerUid;
     this.clock = opts.now ?? (() => Date.now());
+    this.lessons = opts.willow;
   }
 
   get state(): GameState {
@@ -72,7 +76,7 @@ export class LocalBotController implements MatchController {
   /** Willow takes the other seat, on the clock of the screen that shows the game. A game has one driver: the one before leaves. */
   startWillow(clock: GameClock): WillowDriver {
     this.driver?.dispose();
-    this.driver = new WillowDriver(this, clock);
+    this.driver = new WillowDriver(this, clock, this.lessons);
     return this.driver;
   }
 

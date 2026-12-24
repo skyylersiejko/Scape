@@ -3,8 +3,8 @@
 // between. Either way it gives up when a new game begins (`stopped`).
 import { study, type StudyInput, type StudyResult } from '../../game/lineage/study';
 
-/** About how long the page lends the study at a time. */
-export const SLICE_MS = 12;
+/** About how long the page lends the study at a time: half a frame, so that nothing on screen stutters. */
+export const SLICE_MS = 8;
 
 export interface RunOptions {
   /** A new game has begun: the study is no longer wanted. */
@@ -73,6 +73,10 @@ export function runStudy(input: StudyInput, opts: RunOptions = {}): Promise<Stud
       event.preventDefault?.();
       finish(onPage(input, stopped, now));
     };
-    worker.postMessage(input);
+    try {
+      worker.postMessage(input);
+    } catch {
+      finish(onPage(input, stopped, now)); // something of the game that a worker can't take
+    }
   });
 }

@@ -35,6 +35,9 @@ export { friendsPanel } from '../../ui/FriendsPanel';
 // Past games
 export { pastGamesPanel } from './PastGamesPanel';
 
+// Willow learns from you
+export { lineagePanel } from './LineagePanel';
+
 // Staff
 export { staffPanel } from './StaffPanel';
 

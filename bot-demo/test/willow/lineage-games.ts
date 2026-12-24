@@ -30,7 +30,9 @@ export const keepsOneBack: Policy = (s, uid) => {
  * One game from a seed: the player with `policy`, Willow with `lineage` if any (her lessons played are on the tape),
  * the Nest of Swarm and Misty Isle as their Ancients. `onDecision` sees each state in which somebody is to move.
  */
-export function game(seed: number, policy: Policy, lineage?: Lineage, onDecision?: (s: GameState, uid: Uid) => void): { tape: GameTape; end: GameState } {
+export function game(
+  seed: number, policy: Policy, lineage?: Lineage, onDecision?: (s: GameState, uid: Uid) => void, setup?: (ctl: LocalBotController) => void,
+): { tape: GameTape; end: GameState } {
   const hex = ((seed * 2654435761) >>> 0).toString(16).padStart(8, '0').repeat(4);
   let s = createInitialGameState('local_bot_game', PLAYER, WILLOW, { seed: hex, now: 0 });
   for (const [uid, defId] of [[PLAYER, 'nest_of_swarm'], [WILLOW, 'misty_isle']] as const) {
@@ -39,6 +41,7 @@ export function game(seed: number, policy: Policy, lineage?: Lineage, onDecision
     s = r.state;
   }
   const ctl = new LocalBotController(s, PLAYER, { now: () => 0 });
+  setup?.(ctl);
   const tape = new GameTape(ctl, PLAYER);
   for (let n = 0; n < 4000 && !ctl.state.winner; n++) {
     const wait = getPending(ctl.state);

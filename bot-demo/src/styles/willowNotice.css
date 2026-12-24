@@ -1,0 +1,12 @@
+/* What Willow made of the game (ui/WillowNotice.ts): one line at the foot of the page once a game is over. It lets
+   every click through to what lies under it, goes by itself, and never stands over a game being played. */
+.willow-notice {
+  position: fixed; z-index: 9998; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom));
+  display: flex; justify-content: center; pointer-events: none;
+}
+.willow-notice-box { max-width: 460px; padding: 8px 14px; background: #211936f2; border: 2px solid var(--neon-green); box-shadow: 3px 3px 0 #000a; }
+.willow-notice p { margin: 0; font: 400 12px/1.6 'Press Start 2P', monospace; color: var(--text); text-align: center; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: no-preference) {
+  .willow-notice-box { animation: willow-notice-in 0.25s steps(4); }
+  @keyframes willow-notice-in { from { opacity: 0; transform: translateY(16px); } }
+}

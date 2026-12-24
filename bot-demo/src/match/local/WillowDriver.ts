@@ -6,9 +6,10 @@
 // It works on the controller alone. The screen hears of Willow's moves as it hears of every other
 // one (MatchController.subscribe), shows the `countdown`, and says when the game stands still.
 // Online there is no Willow and no local clock, so no driver.
-import type { GameDeadline, PendingKind } from '../../types';
-import type { GameAction } from '../../game/actions/types';
-import { willowsMoves } from '../../game/ai';
+import type { GameDeadline, GameState, PendingKind } from '../../types';
+import type { GameAction, Uid } from '../../game/actions/types';
+import { willowsChoice, willowsMoves, type WillowChoice } from '../../game/ai';
+import type { Lineage } from '../../game/lineage/store';
 import { responseReasons } from '../../game/legal';
 import { EARLY_AUTO_MS, getPending, timerFor, type Pending } from '../../game/pending';
 import type { LocalBotController } from '../LocalBotController';
@@ -26,6 +27,13 @@ const ANSWERS: ReadonlySet<PendingKind> = new Set<PendingKind>(['stack', 'predam
 /** A shorter wait isn't counted down: it is over before anybody reads a number. */
 const SHORT_MS = 1000;
 
+/** What Willow has learned from the player, while learning is on (local/learning.ts): she plays its lessons. */
+export interface WillowLessons {
+  readonly lineage: Lineage;
+  /** She played a lesson: from `before`, `moves` instead of her own. The game's tape keeps it for her check after the game. */
+  readonly played?: (before: GameState, by: Uid, moves: readonly GameAction[], lesson: NonNullable<WillowChoice['lesson']>) => void;
+}
+
 export class WillowDriver {
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** What the game waits for, and until when: then Willow moves, or the player's time is up. */
@@ -40,6 +48,7 @@ export class WillowDriver {
   constructor(
     private readonly ctl: LocalBotController,
     private readonly clock: GameClock,
+    private readonly lessons?: WillowLessons,
   ) {
     this.next();
   }
@@ -119,7 +128,11 @@ export class WillowDriver {
 
   private decide(): readonly GameAction[] {
     try {
-      return willowsMoves(this.ctl.state, BOT_UID);
+      if (!this.lessons) return willowsMoves(this.ctl.state, BOT_UID);
+      // Her lookup costs what her own move does (a fraction of a millisecond, measured): the game's pace stays hers.
+      const choice = willowsChoice(this.ctl.state, BOT_UID, this.lessons.lineage);
+      if (choice.lesson) this.lessons.played?.(this.ctl.state, BOT_UID, choice.moves, choice.lesson);
+      return choice.moves;
     } catch (e) {
       console.warn('Willow:', e);
       return [];

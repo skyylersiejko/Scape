@@ -5,8 +5,9 @@ import type { Lesson } from '../../src/game/lineage/store';
 import type { StudyResult } from '../../src/game/lineage/study';
 import { DEVICE_ACHIEVEMENTS_KEY } from '../../src/net/achievementRecord';
 import {
-  DEVICE_LINEAGE_KEY, EMPTY_LINEAGE, activeLineage, clearLineage, keepStudy, learnedHere, lessonOf, readLineage, writeLineage, type LineageRecord,
+  DEVICE_LINEAGE_KEY, EMPTY_LINEAGE, activeLineage, clearLineage, learnedHere, lessonOf, readLineage, writeLineage, type LineageRecord,
 } from '../../src/net/lineageRecord';
+import { keepStudy } from '../../src/match/local/learning';
 import { memoryStore, type KeyValueStore } from '../../src/net/store';
 
 const LESSON: Lesson = { k: 'k|me:in,in,mf|them:wa|wp:4|dp:0', m: 'k:in.in', n: 1, g: 4.75, u: 0, at: 1_000 };

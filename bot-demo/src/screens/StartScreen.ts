@@ -6,6 +6,7 @@
 // match goes on.
 
 import { readRecord, willowLine } from '../net/achievementRecord';
+import { learnedHere } from '../net/lineageRecord';
 import { LIMITS, SECRET_STORAGE_PREFIX, isMatchId, type MatchId } from '../net/contract';
 import { onlineAvailable } from '../net/firebase';
 import { onlineLimits } from '../net/limits';
@@ -46,9 +47,13 @@ function buildWaitingNote(mid: MatchId): HTMLElement {
 
 // ── The screen ────────────────────────────────────────────────────────────────
 
-/** "Against Willow: 12 games, 5 wins"; null before the first one. */
+/** "Against Willow: 12 games, 5 wins", and "She has learned 39 moves from you." while learning is on; null before anything. */
 function willowNow(): string | null {
-  return willowLine(readRecord(browserStore()));
+  const store = browserStore();
+  const games = willowLine(readRecord(store));
+  const learned = learnedHere(store) ?? 0;
+  const lessons = learned > 0 ? `${games === null ? 'Willow has' : 'She has'} learned ${learned} ${learned === 1 ? 'move' : 'moves'} from you.` : null;
+  return games !== null && lessons !== null ? `${games}. ${lessons}` : games ?? lessons;
 }
 
 export interface StartScreenActions {

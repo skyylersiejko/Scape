@@ -21,6 +21,7 @@ import { configOf } from '../net/config';
 import { cupOf } from '../net/cup';
 import { getFirebase, type FirebaseClient } from '../net/firebase';
 import { onlineLimits } from '../net/limits';
+import { accountLineageOf } from '../net/lineageRows';
 import { createMatchmaker, type Matchmaker } from '../net/matchmaking';
 import { startPresence, type PresenceHandle } from '../net/presence';
 import { serverNow, watchServerTime } from '../net/serverTime';
@@ -106,6 +107,7 @@ export function createOnline(app: { readonly navigate: Navigate; readonly curren
     // is chosen in any screen or tab (net/account.ts), not only once the lobby has opened.
     accountOf({ client, uid: me.uid });
     accountAchievementsOf({ client, uid: me.uid });
+    accountLineageOf({ client, uid: me.uid });
     showCrown(cupOf({ client, uid: me.uid }));
     const mm = createMatchmaker({ client, uid: me.uid, presence, serverNow }, { limits: onlineLimits() });
     mm.subscribe(({ phase }) => {

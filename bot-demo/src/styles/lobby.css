@@ -215,6 +215,9 @@
 .lobby-tile-text { flex: 1 1 160px; min-width: 0; }
 .lobby-tile-title { display: block; font: 400 15px/1.3 'Share Tech Mono', monospace; color: var(--text); text-shadow: none; overflow-wrap: anywhere; }
 .lobby-tile :is(p, .lobby-tile-note) { display: block; font-size: 13px; line-height: 1.4; color: var(--text-dim); overflow-wrap: anywhere; }
+/* Willow learns from you (LineagePanel.ts): the switch, and Forget beside it, smaller. */
+.lobby-lineage-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.lobby-screen.lobby-online .lobby-lineage-buttons .lobby-tile-small { font-size: 12px; color: var(--text-dim); }
 
 /* ── Small buttons in a row, one of them pressed: what a tab shows ───────────── */
 

@@ -44,6 +44,7 @@ import {
   type RatingRow,
 } from './contract';
 import type { FirebaseClient } from './firebase';
+import { clearLineage } from './lineageRecord';
 import { Listeners } from './listeners';
 import type { Matchmaker } from './matchmaking';
 import { ownPresence } from './presence';
@@ -941,6 +942,7 @@ export function createAccount(
         renewGuestName(store);
         await authSdk.signOut(client.auth);
         achievementsOfPage().clear(); // the next guest has none yet
+        clearLineage(store); // nor what Willow learned from the account
         keepSkin(NO_SKIN, store);
       }).catch((error: unknown) => {
         setMark(true);
@@ -952,6 +954,7 @@ export function createAccount(
     stayGuest() {
       setMark(false);
       achievementsOfPage().clear(); // they were the account's
+      clearLineage(store); // as was what Willow learned
       keepSkin(NO_SKIN, store);
       publish();
     },
