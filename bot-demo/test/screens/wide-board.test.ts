@@ -109,7 +109,12 @@ describe('the wide board, laid out as in Magic', () => {
     expect(kinds(el, '.game-info-bar .opp-hand-row').slice(0, 2)).toEqual(['piles', 'opp-wp-circle']);
     expect(pileIds(el, '.hand-area > .discard-col')).toEqual(['my-deck', 'btn-my-yard']);
     expect([...el.querySelector('.hand-area > .discard-col')!.children].map((c) => c.id || c.classList[0])).toEqual(['piles', 'btn-discard-three']);
-    for (const side of ['.opponent-area', '.player-area']) expect(kinds(el, `${side} .ancient-col`)).toEqual(['card']);
+    // Each Ancient in its gray zone, under its gray tab (the owner, 24 Dec 2026), as the ritual zone is under its gold one.
+    for (const side of ['.opponent-area', '.player-area']) {
+      expect(kinds(el, `${side} .ancient-col`)).toEqual(['zone-label', 'ancient-zone']);
+      expect(kinds(el, `${side} .ancient-zone`)).toEqual(['card']);
+      expect(el.querySelector(`${side} .ancient-tab`)?.textContent).toBe('Ancient');
+    }
     expect(el.querySelector('.player-area .ritual-col > #ritual-zone')).not.toBeNull();
     expect(el.querySelectorAll('.pile')).toHaveLength(4);
   });

@@ -241,6 +241,12 @@
 .wide .drag-over { outline: 2px solid var(--neon-gold); outline-offset: -2px; background: rgba(255,224,102,.08); }
 
 .wide .ancient-col { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+/* The Ancient's zone in gray pixel art (the owner, 24 Dec 2026): a gray tab drawn as a key, as the ritual zone's gold one,
+   and under it a gray dithered box framed as the zones are. The box reaches 6 px past the column on each side, into the
+   side's edge and the gap before the rows, so that the card keeps its size and the rows their place. */
+.wide .ancient-col > .ancient-tab { flex: none; padding: 3px 8px; line-height: 1.2; white-space: nowrap; color: #e8e8ee; background: #6d6d7a; border: 2px solid #000; box-shadow: inset 2px 2px 0 rgba(255, 255, 255, .35), inset -2px -2px 0 rgba(0, 0, 0, .3), 3px 3px 0 #000; }
+.wide .ancient-zone { margin: 0 -6px; padding: 4px; background: repeating-conic-gradient(#3a3a45 0 25%, #42424e 0 50%) 0 0 / 4px 4px; border: 2px solid #000; box-shadow: var(--frame); }
+@supports (corner-shape: notch) { .wide .ancient-zone { border-radius: 4px; corner-shape: notch; } }
 .wide .ancient-col :is(.card, .no-ancient) { width: var(--ancient-w); height: var(--ancient-h); }
 .wide .ancient-col .card-name { white-space: normal; line-height: 1.15; }
 /* A tapped Ancient lies smaller, so that it stays in its place; its name keeps its size. */
