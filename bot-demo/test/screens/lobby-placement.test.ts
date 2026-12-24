@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
-// The lobby's placement games against Willow (N20.10): the offer of a ranked search in placement that has found
-// nobody in the matchmaker's first try, the question before it, the way into the game, and the count back in the
-// lobby. Fakes for the matchmaker and for net/willowPlacement.ts (its own tests: test/net/willow-placement.test.ts).
+// The lobby's placement games against Willow (N20.10): the offer of a ranked search in placement, from its first
+// second until it ends (N20.14), the question before it, the way into the game, and the count back in the lobby.
+// Fakes for the matchmaker and for net/willowPlacement.ts (its own tests: test/net/willow-placement.test.ts).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MatchmakingState } from '../../src/net/matchmaking';
 import type { LobbyPlacement, PlacementGame, PlacementStart } from '../../src/net/willowPlacement';
 import {
-  LobbyScreen, PLACEMENT_CONFIRM_TEXT, PLACEMENT_ERRORS, PLACEMENT_OFFER_AFTER_MS, placementOfferText,
+  LobbyScreen, PLACEMENT_CONFIRM_TEXT, PLACEMENT_ERRORS, placementOfferText,
 } from '../../src/screens/LobbyScreen';
 import { FakeMatchmaker, fakeContext, fakeOnline, paired, searching } from './lobby-fakes';
 
@@ -76,16 +76,14 @@ afterEach(() => {
 });
 
 describe('the offer', () => {
-  it('comes once the matchmaker\'s first try has found nobody, beside the search', () => {
+  it('is there from the search\'s first second, beside it, and stays while the search goes on (N20.14)', () => {
     const { ctx } = setup(ranked(Date.now() + 5_000)); // now on the server clock
-    expect(offer()).toBeNull();
-    vi.advanceTimersByTime(PLACEMENT_OFFER_AFTER_MS - 1);
-    expect(offer()).toBeNull();
-    vi.advanceTimersByTime(2);
     expect(offer()!.textContent).toBe('Play Willow as placement game 5/10');
     expect(text('#lobby-search-about')).toBe(placementOfferText(GAME_5));
     expect(text('#lobby-search-about')).toBe('No ranked opponent yet. You can play this placement game against Willow: it counts as game 5 of 10 and changes no rating.');
     expect([...$('.lobby-search-buttons')!.children].map((b) => b.id)).toEqual(['btn-lobby-placement', 'btn-lobby-willow-wait', 'btn-lobby-cancel']);
+    vi.advanceTimersByTime(10 * 60_000);
+    expect(offer()!.textContent).toBe('Play Willow as placement game 5/10');
     expect(ctx.serverNow()).toBeGreaterThan(0);
   });
 

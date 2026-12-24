@@ -15,10 +15,10 @@
 //                                         |-- Play Willow while you wait --> #/willow, still queued
 //                                         '-- Play Willow as placement game N/10 --> #/willow/placement, the search over
 //
-// The last one is ranked's, for a player in placement whose search has found nobody in the matchmaker's first try
-// (N20.10; the owner, 24 Dec 2026: "you may play willow for your first 10 ranking matches if no opponents are
-// available"). It asks first, then ends the search with the game's ticket (net/willowPlacement.ts). Back in the lobby the
-// game is counted, and the line says so.
+// The last one is ranked's, for a player in placement, from the search's first second until it ends (N20.10; the
+// owner, 24 Dec 2026: "you may play willow for your first 10 ranking matches if no opponents are available", and
+// N20.14: "keep the button up during finding a match if applicable"). It asks first, then ends the search with the
+// game's ticket (net/willowPlacement.ts). Back in the lobby the game is counted, and the line says so.
 //
 // While the player has an unfinished match (active/{me}, from the router's watchActiveMatch) that
 // line offers the way back, and Quick play waits: the queue refuses a player with an active match.
@@ -45,7 +45,6 @@ import { isUsername, type NewsPlace } from '../net/contract';
 import type { FirebaseClient } from '../net/firebase';
 import { activityOf } from '../net/friends';
 import { isSearching, type Matchmaker, type MatchmakingState } from '../net/matchmaking';
-import { NEWER_INITIATES_AFTER_MS } from '../net/pairing';
 import {
   LOBBY_LIST_LIMIT,
   subscribeOnline,
@@ -114,11 +113,6 @@ export interface LobbyScreenOptions {
 
 /** How long "Opponent found: <name>" shows in the lobby before the match opens. */
 export const PAIRED_DELAY_MS = 1500;
-/**
- * A ranked search in placement offers a game against Willow once the matchmaker's first try has found nobody (server
- * ms after the entry): an older entry is paired at once, and ours asks for a newer one after this long.
- */
-export const PLACEMENT_OFFER_AFTER_MS = NEWER_INITIATES_AFTER_MS;
 /** What the player agrees to before a placement game against Willow (N20.10). */
 export const PLACEMENT_CONFIRM_TEXT = "Your search ends. Play it to the end: a game you leave or concede doesn't count.";
 /** The offer, beside the search. */
@@ -248,8 +242,6 @@ export class LobbyScreen implements AppScreen {
   private placementError: string | null = null;
   /** The placement game counted as this lobby opened, until the next search. */
   private placementCounted: PlacementGame | null = null;
-  /** Shows the offer once the search is old enough. */
-  private offerTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private readonly ctx: OnlineContext,
@@ -472,7 +464,6 @@ export class LobbyScreen implements AppScreen {
     }
     this.stopElapsedTimer();
     this.stopPairedTimer();
-    this.stopOfferTimer();
     this.placementAsk?.abort();
   }
 
@@ -494,11 +485,10 @@ export class LobbyScreen implements AppScreen {
     return state.phase === 'searching' && state.mode === 'ranked' && !state.willow;
   }
 
-  /** The placement game a ranked search may become now; null while there is no offer. */
+  /** The placement game a ranked search may become, from its first second; null while there is no offer. */
   private placementOffer(): PlacementGame | null {
-    const state = this.state;
-    if (!this.placement || this.placementNext === null || !this.rankedSearch() || state.phase !== 'searching') return null;
-    return this.ctx.serverNow() - state.since >= PLACEMENT_OFFER_AFTER_MS ? this.placementNext : null;
+    if (!this.placement || this.placementNext === null || !this.rankedSearch()) return null;
+    return this.placementNext;
   }
 
   /** Asks first; the search goes on meanwhile, and a pairing closes the question. */
@@ -779,14 +769,6 @@ export class LobbyScreen implements AppScreen {
 
   private syncTimers(): void {
     const state = this.state;
-    // The offer comes once the search is old enough: one drawing then.
-    this.stopOfferTimer();
-    if (this.placement && this.placementNext !== null && this.rankedSearch() && state.phase === 'searching' && this.placementOffer() === null) {
-      this.offerTimer = setTimeout(() => {
-        this.offerTimer = null;
-        this.render();
-      }, state.since + PLACEMENT_OFFER_AFTER_MS - this.ctx.serverNow() + 1);
-    }
     if (state.phase === 'searching') {
       if (this.elapsedTimer === null) this.elapsedTimer = setInterval(() => this.updateElapsed(), ELAPSED_TICK_MS);
     } else {
@@ -814,11 +796,6 @@ export class LobbyScreen implements AppScreen {
   private stopPairedTimer(): void {
     if (this.pairedTimer !== null) clearTimeout(this.pairedTimer);
     this.pairedTimer = null;
-  }
-
-  private stopOfferTimer(): void {
-    if (this.offerTimer !== null) clearTimeout(this.offerTimer);
-    this.offerTimer = null;
   }
 
   // ── What is on screen ───────────────────────────────────────────────────────

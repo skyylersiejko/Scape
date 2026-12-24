@@ -8,9 +8,10 @@
 // would have done without it: a lesson that proves worse loses a confirmation, one that proves better gains one.
 //
 // "Clearly better" (the owner's answer 3): by a card (2.5) on average, and better on 5 deals of 6. Where that rule
-// can't decide, because the study of a decision was cut short or the rule is set aside (`rule: 'majority'`), the
-// owner's answer 9 decides: "guess a number and if greater than 50% take the opponents move", the number being the
-// share of the deals on which the player's move came out better.
+// can't decide, because some of the deals couldn't be played out, Willow rolls a dice (the owner, 24 Dec 2026: "if
+// willow cant decide on a move roll a dice if its more than 50% then choose the players. else dont."): 1 to 100, from
+// the game's seed and the decision's place in it, and more than 50 takes the player's move. A lesson she played is
+// judged without a dice (the owner's "no" to one): on fewer deals, better on more than half of them and on average.
 //
 // A generator that stops after every play-on, so that it can run in a worker at once or on the page in slices
 // (match/local/studyRunner.ts). The same input gives the same lessons.
@@ -19,8 +20,9 @@ import type { GameAction, Uid } from '../actions/types';
 import { positionValue, willowsMoves } from '../ai';
 import { getPending, opponentOf } from '../pending';
 import { applyAction } from '../reducer';
+import { nextInt } from '../rng';
 import { gistOf } from './gist';
-import { redeal } from './redeal';
+import { redeal, seedOf } from './redeal';
 import { situationOf, type DecisionKind } from './situation';
 import { chain, confirm, learn, used, type Changed, type Lineage } from './store';
 
@@ -43,8 +45,6 @@ export interface StudyInput {
   readonly seed: string;
   /** The time the lessons are dated. */
   readonly at: number;
-  /** `majority`: the owner's rule of answer 9 for every decision, not only where the first can't decide. */
-  readonly rule?: 'strict' | 'majority';
 }
 
 export interface StudyResult {
@@ -135,15 +135,28 @@ function* compare(decision: Decision, mine: readonly GameAction[], other: readon
 const mean = (xs: readonly number[]): number => xs.reduce((a, b) => a + b, 0) / xs.length;
 
 /**
- * Whether the first branch was clearly better: by a card on average and on 5 deals of 6. Where that can't be asked
- * (fewer deals, or `majority`), the owner's rule: better on more than half of the deals, and on average.
+ * Whether the first branch was clearly better (answer 3): by a card on average and on 5 deals of 6. Null where that
+ * can't be asked: fewer than all the deals could be played out.
  */
-export function better(diffs: readonly number[], rule: 'strict' | 'majority' = 'strict'): boolean {
-  if (diffs.length === 0) return false;
-  const wins = diffs.filter(d => d > 0).length;
-  if (rule === 'strict' && diffs.length === DEALS) return mean(diffs) >= CARD && wins >= DEALS - 1;
-  return wins / diffs.length > 0.5 && mean(diffs) > 0;
+export function clearlyBetter(diffs: readonly number[]): boolean | null {
+  if (diffs.length < DEALS) return null;
+  return mean(diffs) >= CARD && diffs.filter(d => d > 0).length >= DEALS - 1;
 }
+
+/** Better on more than half of the deals, and on average: how a lesson she played is judged on fewer deals. */
+export function betterOnMost(diffs: readonly number[]): boolean {
+  if (diffs.length === 0) return false;
+  return diffs.filter(d => d > 0).length / diffs.length > 0.5 && mean(diffs) > 0;
+}
+
+/** The dice where Willow can't decide: 1 to 100, the same for the same seed. */
+export function diceRoll(seed: string): number {
+  return nextInt(seedOf(seed), 100)[0] + 1;
+}
+
+/** "if its more than 50% then choose the players. else dont." */
+export const DICE_TAKES_ABOVE = 50;
+export const takesThePlayers = (roll: number): boolean => roll > DICE_TAKES_ABOVE;
 
 /** Worse by a card on average: a lesson Willow played that proved wrong. */
 const worse = (diffs: readonly number[]): boolean => diffs.length > 0 && mean(diffs) <= -CARD;
@@ -181,7 +194,9 @@ export function* study(input: StudyInput, clock: () => number = Date.now): Gener
       if (m === null || m === gistOf(before, by, kind, hers)) continue;
       compared += 1;
       const diffs = yield* compare(decision, moves, hers, `${seed}/${index}`);
-      if (better(diffs, diffs.length < DEALS ? 'majority' : input.rule)) found.push({ k, m, gain: Math.max(0, mean(diffs)) });
+      const clear = clearlyBetter(diffs);
+      // Where she can't decide, the dice: more than 50 takes the player's move, with no gain measured.
+      if (clear ?? takesThePlayers(diceRoll(`${seed}/${index}/dice`))) found.push({ k, m, gain: clear ? Math.max(0, mean(diffs)) : 0 });
     } else if (by === opponentOf(before, player) && decision.lesson) {
       // A lesson she played: against what she would have done without it, from her side.
       const { lesson } = decision;
@@ -190,7 +205,7 @@ export function* study(input: StudyInput, clock: () => number = Date.now): Gener
       checked += 1;
       const diffs = yield* compare(decision, moves, lesson.own, `${seed}/${index}`);
       if (worse(diffs)) willow.push(l => confirm(l, lesson.k, lesson.m, -1, at));
-      else if (better(diffs, diffs.length < DEALS ? 'majority' : input.rule)) willow.push(l => confirm(l, lesson.k, lesson.m, 1, at));
+      else if (clearlyBetter(diffs) ?? betterOnMost(diffs)) willow.push(l => confirm(l, lesson.k, lesson.m, 1, at));
     }
   }
   // The largest gains first, and no more than the budget's.

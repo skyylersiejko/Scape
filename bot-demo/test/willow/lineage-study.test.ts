@@ -1,7 +1,7 @@
 // What Willow learns from a game (game/lineage/study.ts) and how she plays it (ai.ts willowsChoice). The owner, 24 Dec
 // 2026: "if the opponent did a better job at any decision it would add that state to its understanding and keep it
-// for later games"; answer 3, "better" by a card on average and on 5 deals of 6; answer 9, where that can't decide,
-// "if graetor than 50% take the opponents move". Without a lineage she plays exactly as she always has.
+// for later games"; answer 3, "better" by a card on average and on 5 deals of 6; where that can't decide, "roll a dice
+// if its more than 50% then choose the players. else dont." Without a lineage she plays exactly as she always has.
 import { describe, expect, it } from 'vitest';
 import type { GameState } from '../../src/types';
 import type { GameAction } from '../../src/game/actions/types';
@@ -9,26 +9,43 @@ import { positionValue, willowsChoice, willowsMoves } from '../../src/game/ai';
 import { gistOf, movesOfGist } from '../../src/game/lineage/gist';
 import { redeal } from '../../src/game/lineage/redeal';
 import { decisionKind, situationOf } from '../../src/game/lineage/situation';
-import { BUDGET, better, studyAll, type Decision } from '../../src/game/lineage/study';
+import {
+  BUDGET, DICE_TAKES_ABOVE, betterOnMost, clearlyBetter, diceRoll, studyAll, takesThePlayers, type Decision,
+} from '../../src/game/lineage/study';
 import type { Lineage } from '../../src/game/lineage/store';
 import { idOf, position, type Spec } from '../legal/positions';
 import { P1, P2, other } from '../reducer/fixtures';
 import { PLAYER, WILLOW, game, keepsOneBack } from './lineage-games';
 
-describe('"better"', () => {
+describe('"clearly better", and the dice where Willow can\'t decide', () => {
   it('by a card on average and on 5 deals of 6', () => {
-    expect(better([4, 4, 4, 4, 4, -1])).toBe(true);
-    expect(better([3, 3, 3, 3, -1, -1]), 'only 4 of 6').toBe(false);
-    expect(better([2, 2, 2, 2, 2, 2]), 'less than a card on average').toBe(false);
+    expect(clearlyBetter([4, 4, 4, 4, 4, -1])).toBe(true);
+    expect(clearlyBetter([3, 3, 3, 3, -1, -1]), 'only 4 of 6').toBe(false);
+    expect(clearlyBetter([2, 2, 2, 2, 2, 2]), 'less than a card on average').toBe(false);
   });
 
-  it("where that can't decide (fewer deals, or the owner's rule throughout): better on more than half, and on average", () => {
-    expect(better([1, 1, -0.5])).toBe(true);
-    expect(better([1, -1])).toBe(false);
-    expect(better([2, 2, 2, -1, -1, -1], 'majority'), 'half is not more than half').toBe(false);
-    expect(better([0.5, 0.5, 0.5, 0.5, -0.5, -0.5], 'majority')).toBe(true);
-    expect(better([0.5, 0.5, 0.5, 0.5, -1, -1], 'majority'), 'better more often, but not on average').toBe(false);
-    expect(better([])).toBe(false);
+  it("can't be asked where fewer than all six deals were played out, none included", () => {
+    expect(clearlyBetter([9, 9, 9, 9, 9])).toBeNull();
+    expect(clearlyBetter([])).toBeNull();
+  });
+
+  it("the dice: 1 to 100, the same for the same seed; more than 50 takes the player's move (the owner, 24 Dec 2026)", () => {
+    const rolls = Array.from({ length: 400 }, (_, i) => diceRoll(`g/${i}/dice`));
+    expect(rolls.every(roll => Number.isInteger(roll) && roll >= 1 && roll <= 100)).toBe(true);
+    expect(diceRoll('g/7/dice')).toBe(rolls[7]);
+    const above = rolls.filter(takesThePlayers).length;
+    expect(above, 'about half of the rolls').toBeGreaterThan(160);
+    expect(above, 'about half of the rolls').toBeLessThan(240);
+    expect([DICE_TAKES_ABOVE, takesThePlayers(50), takesThePlayers(51)]).toEqual([50, false, true]);
+  });
+
+  it('a lesson she played is judged on fewer deals without a dice: better on more than half, and on average', () => {
+    expect(betterOnMost([1, 1, -0.5])).toBe(true);
+    expect(betterOnMost([1, -1])).toBe(false);
+    expect(betterOnMost([2, 2, 2, -1, -1, -1]), 'half is not more than half').toBe(false);
+    expect(betterOnMost([0.5, 0.5, 0.5, 0.5, -0.5, -0.5])).toBe(true);
+    expect(betterOnMost([0.5, 0.5, 0.5, 0.5, -1, -1]), 'better more often, but not on average').toBe(false);
+    expect(betterOnMost([])).toBe(false);
   });
 });
 
@@ -99,6 +116,27 @@ describe('the study of a game', () => {
     expect(result.checked).toBe(1);
     expect(result.lineage.e000).toEqual({ k, m: 'k:in.in', n: expect.any(Number), g: 4, u: 1, at: 9 });
     expect([1, 2, 3]).toContain(result.lineage.e000.n);
+  });
+
+  it("where no deal can be played out she can't decide: the dice takes the player's move above 50, else not, with no gain", () => {
+    // The player's two Insects are spent, so their attack with both is refused on every deal.
+    const spec: Spec = { turn: 'me', at: 'attackers', me: { field: ['merfolk', 'insect', 'insect'] }, opp: { wp: 20, field: ['wasp'] } };
+    const fresh = position(spec, P1);
+    const battlefield = fresh.p1State.battlefield.map(card => (card.defId === 'insect' ? { ...card, exhausted: true } : card));
+    const before: GameState = { ...fresh, p1State: { ...fresh.p1State, battlefield } };
+    const insects = battlefield.filter(card => card.defId === 'insect').map(card => card.id);
+    const decision: Decision = { before, by: P1, kind: 'k', moves: [{ t: 'declareAttackers', cardIds: insects, on: true }] };
+    const outcomes = Array.from({ length: 12 }, (_, i) => {
+      const seed = `dice${i}`;
+      const result = studyAll({ decisions: [decision], player: P1, lineage: {}, seed, at: 1 });
+      return { compared: result.compared, takes: takesThePlayers(diceRoll(`${seed}/0/dice`)), learned: result.learned, lesson: result.lineage.e000 };
+    });
+    for (const { compared, takes, learned, lesson } of outcomes) {
+      expect(compared).toBe(1);
+      expect(learned).toBe(takes ? 1 : 0);
+      if (takes) expect(lesson).toEqual({ k: expect.any(String), m: 'k:in.in', n: 1, g: 0, u: 0, at: 1 });
+    }
+    expect(new Set(outcomes.map(({ takes }) => takes)), 'both faces came up').toEqual(new Set([true, false]));
   });
 });
 
