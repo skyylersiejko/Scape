@@ -40,7 +40,7 @@ const OUT = join(BOT_DEMO, 'test-results', 'electron');
 
 /** Checks that share visits to the app. C4 and C5 look at every visit. */
 const GROUPS = [
-  { name: 'page', checks: ['C1', 'C2', 'C3', 'C4', 'C5', 'C11', 'C12'], run: pageGroup },
+  { name: 'page', checks: ['C1', 'C2', 'C3', 'C4', 'C5', 'C11', 'C12', 'C16'], run: pageGroup },
   { name: 'guards', checks: ['C1', 'C5', 'C14', 'C15'], run: guardsGroup },
   { name: 'online', checks: ['C4', 'C5', 'C6', 'C8', 'C9', 'C10'], run: onlineGroup },
   { name: 'accounts', checks: ['C5', 'C7'], run: accountsGroup },

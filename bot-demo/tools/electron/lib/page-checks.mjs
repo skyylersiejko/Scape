@@ -288,7 +288,7 @@ export async function openSettings(page) {
 }
 
 /** The scripted player (test/e2e) plays until the player's second turn begins, so Willow has had one. */
-async function playUntilWillowMoved(page) {
+export async function playUntilWillowMoved(page) {
   const enough = new Error('enough');
   const seat = newSeat('player', () => page);
   let sawWillow = false;

@@ -1,5 +1,6 @@
-// The visits to the app that need no server: C1, C2, C3, C11, C12 and the offline part of C4.
+// The visits to the app that need no server: C1, C2, C3, C11, C12, C16 and the offline part of C4.
 import { watchConsole } from './console-check.mjs';
+import { checkStudy } from './learning-check.mjs';
 import {
   checkBadNetwork, checkDownload, checkFeatures, checkKept, checkOrigin, checkPictures, checkSecondCopy, checkSha256, checkUnknownRoute, playWillow,
 } from './page-checks.mjs';
@@ -11,7 +12,7 @@ const NO_NETWORK = [
 ];
 
 export async function pageGroup({ checks, desktops, ports, shot }) {
-  const { C1, C2, C3, C4, C5, C11, C12 } = checks;
+  const { C1, C2, C3, C4, C5, C11, C12, C16 } = checks;
   const profile = desktops.profile('page');
 
   const first = await C1.part('Starting the app', () => desktops.start('first start', profile));
@@ -23,6 +24,7 @@ export async function pageGroup({ checks, desktops, ports, shot }) {
   await C11.part('Browser features', () => checkFeatures(C11, first));
   await C4.part('An unknown route', () => checkUnknownRoute(C4, first.page));
   await C4.part('A game against Willow', () => playWillow(checks, first, shot));
+  await C16.part('What Willow learns after a game', () => checkStudy(C16, first, shot));
   await C11.part('Saving a file', () => checkDownload(C11, first));
   await C5.part('Console', () => watchConsole(C5, first));
   await C1.part('Closing the app', async () => {

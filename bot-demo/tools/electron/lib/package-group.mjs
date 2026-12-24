@@ -1,8 +1,9 @@
-// C13: C1, C3, C5 and C8 again in the package that electron-builder makes: the files are in one
+// C13: C1, C3, C5, C8 and C16 again in the package that electron-builder makes: the files are in one
 // archive (app.asar), and Electron runs as the app itself.
 import { watchConsole } from './console-check.mjs';
 import { checkReload, checkSamePlayer } from './online-checks.mjs';
 import { buildPackage, removePackage } from './package.mjs';
+import { checkStudy } from './learning-check.mjs';
 import { checkOrigin, checkPictures } from './page-checks.mjs';
 import { Check } from './report.mjs';
 import { goOnline } from './screens.mjs';
@@ -15,7 +16,7 @@ export async function packageGroup({ checks: { C13 }, desktops, keep, shot }) {
     return;
   }
   C13.measure('packageMegabytes', made.megabytes);
-  const again = { C1: new Check('C1'), C3: new Check('C3'), C5: new Check('C5'), C8: new Check('C8') };
+  const again = { C1: new Check('C1'), C3: new Check('C3'), C5: new Check('C5'), C8: new Check('C8'), C16: new Check('C16') };
   const profile = desktops.profile('package');
   const start = (label) => desktops.start(label, profile, { executable: made.executable });
   try {
@@ -25,6 +26,7 @@ export async function packageGroup({ checks: { C13 }, desktops, keep, shot }) {
       C13.fact('isPackaged', await first.app.evaluate(({ app }) => app.isPackaged));
       await checkOrigin(again.C1, first);
       await checkPictures(again.C3, first);
+      await checkStudy(again.C16, first, shot);
       const me = await goOnline(first.page, 'the package');
       await shot(first.page, 'package-lobby');
       await checkReload(again.C8, first.page, me);
