@@ -107,3 +107,12 @@
   /* 16 px: a smaller list would make an iPhone zoom in. */
   .dialog select { min-height: 44px; font-size: 16px; }
 }
+
+/* What happened, until its OK (popups.ts: stackResultPopup, theirAncientPopup): what each card of the stack did, the top
+   one first, then what came after it. */
+.dialog.is-told { width: min(460px, calc(100vw - 24px)); }
+.told-list { margin: 0; padding: 0; list-style: none; }
+.told-list > li { padding: 6px 8px; color: var(--cream); border-bottom: 2px solid rgba(0, 0, 0, .35); }
+.told-list > li:last-child { border-bottom: 0; }
+.told-then { color: var(--gold); font: 10px/1.6 'Press Start 2P', monospace; }
+.told-then-list > li { color: var(--gold); }

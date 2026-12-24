@@ -4,16 +4,17 @@
 // (GameScreen.ts). The dialogs that put a move together are dialogs.ts.
 import type { ActionType, Target } from '../../game/actions/types';
 import { ANCIENTS, CARD_DEFS } from '../../game/constants';
-import { getOpponentState, getPartialRitualMatches, getPlayerState, unblockedAttackers } from '../../game/engine';
+import { getOpponentState, getPartialRitualMatches, getPlayerState, stackOutcomes, unblockedAttackers, type StackOutcome } from '../../game/engine';
 import { finalBlowPlan } from '../../game/finalBlow';
 import { finalBlowStriker } from '../../game/pending';
 import { damageOf, inPlay, powerOf } from '../../game/rules';
 import { esc } from '../../ui/escape';
+import { logLineHtml } from '../../ui/logText';
 import { icon } from '../../ui/icons';
 import { wonHow } from '../../ui/won';
 import type { GamePhase, GameState, PlayerGameState } from '../../types';
 import { cardHtml, kindIcon } from './cards';
-import { FINAL_BLOW_LINE, PHASES, hasPassed, ownedCard, phaseOf, targetOf, type Seat } from './words';
+import { FINAL_BLOW_LINE, PHASES, hasPassed, inWords, ownedCard, phaseOf, targetOf, type Seat } from './words';
 import type { Table } from './view';
 import '../../styles/dialogs.css';
 
@@ -206,6 +207,80 @@ export function yardPopup(gs: GameState, seat: Seat, whose: 'mine' | 'opp'): str
     title: `${icon('yard')} ${whose === 'opp' ? `${esc(seat.opponent)}'s graveyard` : 'Your graveyard'} (${yard.length} cards)`,
     body: yard.length > 0 ? `<div class="graveyard-grid">${[...yard].reverse().map(c => cardHtml(c)).join('')}</div>` : text('Empty graveyard'),
     foot: button('btn-close-yard', 'btn-green', 'Close'),
+  });
+}
+
+// ── What happened, until the player has read it (the owner, 24 Dec 2026) ─────
+//
+// The stack resolves in one move, and the board shows only where it ends; the other player's Ancient is one
+// line of the log. These two say it, and stay until the player presses OK (GameScreen: `toRead`). Against
+// Willow the game waits for the OK.
+
+/** `words` with its first letter a capital. */
+const capital = (words: string): string => words.charAt(0).toUpperCase() + words.slice(1);
+
+/** Where a zero stopped the resolution: "… hit 0 WP: the stack is emptied (2 cards to the yard)." in the move's log. */
+const EMPTIED = /the stack is emptied \((\d+) cards?/;
+
+/**
+ * What each card of the stack did, by the engine's own rule (stackOutcomes), the top one first, numbered as the pile
+ * numbers them. `emptied`: how many cards a zero took off the stack unresolved: the deepest of those still there then.
+ */
+export function stackLines(before: GameState, seat: Seat, emptied = 0): string[] {
+  const n = before.stack.length;
+  const place = new Map(before.stack.map((e, i) => [e.id, i + 1]));
+  const outcomes = stackOutcomes(before.stack);
+  // The cards still on the stack when the zero came, which left it unresolved: those under the card that brought it
+  // (at `cut`, one that resolved) that no Cancel from there up had taken. The highest such place that leaves `emptied` cards.
+  let unresolved = new Set<string>();
+  for (let cut = n - 1; cut >= 0 && emptied > 0; cut--) {
+    if (outcomes[n - 1 - cut].k === 'taken') continue;
+    const above = new Set(before.stack.slice(cut).map(e => e.id));
+    const left = outcomes.filter(o => place.get(o.entry.id)! - 1 < cut && !(o.k === 'taken' && above.has(o.by.id)));
+    if (left.length === emptied) {
+      unresolved = new Set(left.map(o => o.entry.id));
+      break;
+    }
+  }
+  const owned = (e: { playerId: string; cardDefId: string }) => ownedCard(seat, e.playerId, e.cardDefId);
+  const line = (o: StackOutcome): string => {
+    const who = capital(owned(o.entry));
+    // A card cast from the yard (STUDY) leaves the game instead (engine: outOfLimbo).
+    if (unresolved.has(o.entry.id)) return `${who} ${o.entry.studied ? 'was exiled' : 'went to the yard'} without resolving.`;
+    switch (o.k) {
+      case 'taken': return `${who} did nothing: ${owned(o.by)} took it.`;
+      case 'takes': return `${who} took ${owned(o.what)}.`;
+      case 'idle': return `${who} did nothing: what it was aimed at was gone.`;
+      case 'resolves': return `${who} resolved${o.entry.target ? ` → ${targetOf(before, seat, o.entry.target, o.entry.playerId)}` : ''}.`;
+    }
+  };
+  return outcomes.map(o => `${place.get(o.entry.id)} · ${line(o)}`);
+}
+
+/** The stack has resolved: what each card did, then what came after it (`said`: the move's ritual messages; `log`: its log lines). */
+export function stackResultPopup(before: GameState, after: GameState, seat: Seat, said: readonly string[], log: readonly string[]): string {
+  const cut = log.find(line => EMPTIED.test(line));
+  const emptied = cut ? Number(EMPTIED.exec(cut)![1]) : 0;
+  const rows = stackLines(before, seat, emptied).map(words => `<li>${esc(words)}</li>`).join('');
+  const then = [...(cut ? [cut] : []), ...said].map(message => `<li>${logLineHtml(inWords(after, seat, message))}</li>`).join('');
+  return popup({
+    id: 'stack-result-overlay', look: 'is-told', tone: 'gold', title: `${icon('stack')} THE STACK RESOLVED`,
+    body: `<ol class="told-list">${rows}</ol>${then && `<p class="told-then">Then:</p><ul class="told-list told-then-list">${then}</ul>`}`,
+    foot: button('btn-told-ok', 'btn-green', 'OK'),
+  });
+}
+
+/**
+ * The other player (`by`) has used their Ancient (`defId`): which one, what it was aimed at (`target`, Smoldering Volcano),
+ * and what it does in the rule book's words. `before`: the state the move was made in.
+ */
+export function theirAncientPopup(before: GameState, seat: Seat, by: string, defId: string, target?: string): string {
+  const def = CARD_DEFS[defId];
+  const aimed = target === undefined ? '' : ` → ${esc(targetOf(before, seat, target, by))}`;
+  return popup({
+    id: 'their-ancient-overlay', look: 'is-told', tone: 'cyan', title: `${icon('ancient')} ${esc(seat.opponent)} used an Ancient`,
+    body: `${text(`<b>${esc(def?.name ?? 'An Ancient')}</b>${aimed}`)}${def?.description ? text(esc(def.description)) : ''}`,
+    foot: button('btn-told-ok', 'btn-green', 'OK'),
   });
 }
 

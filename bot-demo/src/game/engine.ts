@@ -493,6 +493,42 @@ function countered(stack: readonly StackEntry[]): ReadonlySet<string> {
 }
 
 /**
+ * What an entry of the stack does as the stack resolves, by the same rule as `countered` (resolveSpellEffect):
+ * a Cancel above takes it; it is a Cancel and takes the entry it is aimed at; it is a Cancel that finds that
+ * entry gone; or it resolves.
+ */
+export type StackOutcome =
+  | { readonly entry: StackEntry; readonly k: 'taken'; readonly by: StackEntry }
+  | { readonly entry: StackEntry; readonly k: 'takes'; readonly what: StackEntry }
+  | { readonly entry: StackEntry; readonly k: 'idle' }
+  | { readonly entry: StackEntry; readonly k: 'resolves' };
+
+/** What each entry of `stack` does as it resolves, the top one first (StackOutcome). A zero or a win can stop it on the way. */
+export function stackOutcomes(stack: readonly StackEntry[]): StackOutcome[] {
+  const takenBy = new Map<string, StackEntry>();
+  const outcomes: StackOutcome[] = [];
+  for (let i = stack.length - 1; i >= 0; i--) {
+    const entry = stack[i];
+    const by = takenBy.get(entry.id);
+    if (by) {
+      outcomes.push({ entry, k: 'taken', by });
+    } else if (CARD_DEFS[entry.cardDefId]?.spellType === 'cancel' && entry.target !== undefined) {
+      // Its target lies under it: still there unless a Cancel above took it first.
+      const what = stack.find(e => e.id === entry.target);
+      if (what && !takenBy.has(what.id)) {
+        takenBy.set(what.id, entry);
+        outcomes.push({ entry, k: 'takes', what });
+      } else {
+        outcomes.push({ entry, k: 'idle' });
+      }
+    } else {
+      outcomes.push({ entry, k: 'resolves' });
+    }
+  }
+  return outcomes;
+}
+
+/**
  * The damage that the cards of the stack, as it is now, add to each other: an Ignite deals 1 more
  * for every other Ignite that no Cancel will take. (The Double Cancel Spike's 2 more come after the
  * stack, with the ritual: completeStackRitual.)

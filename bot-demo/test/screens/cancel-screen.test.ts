@@ -597,8 +597,10 @@ describe('blocking with cards on the stack', () => {
     expect(ctl.acts.slice(sent)).toEqual([pass]);
     bo(pass);
 
-    // The stack has resolved: she blocks, and her Space ends the step.
+    // The stack has resolved: what each card did, until OK (told.test.ts). Then she blocks, and her Space ends the step.
     expect([ctl.state.combatStep, ctl.state.priorityPlayer, ctl.state.stack.length]).toEqual(['blocks', ANN, 0]);
+    expect(q(el, '#stack-result-overlay')).not.toBeNull();
+    await click(el, '#btn-told-ok');
     expect(q(el, '#btn-done-blocks')).not.toBeNull();
     expect(q(el, '#btn-pass-priority')).toBeNull();
     await click(el, '#my-being-zone .card[data-id="c9300"]');
