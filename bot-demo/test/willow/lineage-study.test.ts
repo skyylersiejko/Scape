@@ -66,7 +66,11 @@ describe('the study of a game', () => {
   it('the same game studied again gives the same lessons', () => {
     const { tape } = game(1, keepsOneBack);
     const input = { decisions: tape.decisions, player: PLAYER, lineage: {}, seed: 'g1', at: 1 };
-    expect(studyAll(input)).toEqual(studyAll(input));
+    // A clock that stands still: on a busy machine the budget's time must not cut one of the two short.
+    const still = () => 0;
+    const first = studyAll(input, still);
+    expect(first.cut).toBe(false);
+    expect(studyAll(input, still)).toEqual(first);
   });
 
   it('where the player did as she would have, nothing is compared and nothing learned', () => {
