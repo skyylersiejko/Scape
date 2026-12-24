@@ -445,6 +445,11 @@
 .wide .stack-pick { position: absolute; inset: 0 0 auto; z-index: 4; width: auto; height: var(--step); min-height: 0; padding: 0; background: none; border: 0; box-shadow: none; transform: none; }
 .wide .stack-top > .stack-pick { height: 100%; }
 .wide .stack-pick:is(:hover, :focus-visible) { background: rgba(109, 255, 138, .12); outline: 3px solid var(--neon-gold); outline-offset: 1px; }
+/* While a Cancel is aimed each card keeps its slant (popups.ts CHOOSING_SLANT), but its button stands upright on the
+   strip of it that is in view, so that no two buttons meet; the card itself shows the one under the pointer or the keyboard. */
+.wide .stack-col.is-choosing .stack-pick { transform: rotate(calc(var(--r) * -1)); }
+.wide .stack-col.is-choosing .stack-pick:is(:hover, :focus-visible) { background: none; outline: none; }
+.wide .stack-col.is-choosing .stack-entry:has(> .stack-pick:is(:hover, :focus-visible)) .card { outline: 3px solid var(--neon-gold); outline-offset: 1px; }
 .wide .stack-col.is-choosing > #btn-exile-for-ancient { flex: none; padding: 6px 10px; font-size: 13px; line-height: 1.3; letter-spacing: 0; text-transform: none; white-space: normal; }
 
 /* ── Around the board: an online match's own items, each where no card is ───────────────────── */
