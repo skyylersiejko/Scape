@@ -3,6 +3,7 @@
 // throws, never mutates its inputs, and reads nothing but its arguments.
 import type { GameState } from '../types';
 import type { GameEvent } from './events';
+import { ritualMessages } from './engine';
 import { finalBlowRefusal } from './finalBlow';
 import {
   computeDeadline, deadlineMatches, finalBlowStriker, gameConfig, getPending, isStarted, opponentOf, owedChoice,
@@ -186,7 +187,7 @@ function eventsFor(
   const events: GameEvent[] = [];
   const lines = appendedLogLines(prev.log ?? [], next.log ?? []);
   if (lines.length > 0) events.push({ k: 'log', lines });
-  if (next.pendingRitualPopup) events.push({ k: 'popup', message: next.pendingRitualPopup });
+  for (const message of ritualMessages(next)) events.push({ k: 'popup', message });
   if (t === 'claimTimeout' && pendingBefore) {
     for (const uid of pendingBefore.actors) events.push({ k: 'timeout', uid, kind: pendingBefore.kind });
   }
