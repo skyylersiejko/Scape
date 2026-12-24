@@ -1,6 +1,6 @@
 {
   "name": "scape-website",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "The website of Scape, the card game: scapecg.com",
   "main": "src/index.js",
   "dependencies": {

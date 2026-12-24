@@ -15,7 +15,7 @@ import Cards from "../Cards/Cards";
 import Foot from "../Foot/Foot";
 
 // The site's version: release.sh finds this one line and writes each new version in it.
-const VERSION = <span className={"Site_Version"}> version 1.4.0</span>;
+const VERSION = <span className={"Site_Version"}> version 1.4.1</span>;
 
 const LINKS = [
   ["#about", "What is Scape?"],
