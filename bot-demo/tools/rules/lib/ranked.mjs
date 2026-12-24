@@ -1,4 +1,4 @@
-// Ranked play: mm/r (the queue), rk/{pend, pp, pair, dz, pz}, ratings, history,
+// Ranked play: mm/r (the queue), rk/{pend, pp, pair, dz, pz, wt}, ratings, history,
 // lb and wallet. CONTRACT.md §4.12. Matches and their results are in matches.mjs.
 //
 // A finished ranked game is applied once, in one update that creates the match's
@@ -55,6 +55,8 @@ export function rankedQueueRules(p) {
           "root.child('ratings/' + $uid + '/r').isNumber()",
           `${NEW('r')} === root.child('ratings/' + $uid + '/r').val()`,
           `${NEW('at')} === now`,
+          // A placement game against Willow that was left open ends with the next search: the join deletes its ticket.
+          `!${NR(3)}.child('rk/wt/' + $uid).exists()`,
           capOk('$uid'),
           CFGN('limits/maxOpenDisputes'),
           or("!root.child('rk/dz/' + $uid + '/n').exists()", `root.child('rk/dz/' + $uid + '/n').val() < ${CFG('limits/maxOpenDisputes')}`),
@@ -75,7 +77,47 @@ export function rankedQueueRules(p) {
 }
 
 export function rkRules() {
-  return { pend: pendRules(), pp: pairingsRules(), pair: gamesRules(), dz: openDisputesRules(), pz: pausedPairRules() };
+  return { pend: pendRules(), pp: pairingsRules(), pair: gamesRules(), dz: openDisputesRules(), pz: pausedPairRules(), wt: willowTicketRules() };
+}
+
+/**
+ * rk/wt/{uid} = {at}: a placement game against Willow (N20.10; the owner, 24 Dec 2026: "you may play willow for your
+ * first 10 ranking matches if no opponents are available"). Its owner makes it in the update that ends a ranked search
+ * nobody has paired yet, while in placement and allowed to play ranked today. It goes with the ratings write that
+ * counts the game (ratingsRules' WILLOW), when the game doesn't count, or with the next ranked join.
+ */
+function willowTicketRules() {
+  const RATING = (f) => `root.child('ratings/' + $uid + '/${f}')`;
+  return {
+    $uid: {
+      '.read': and(AUTH, 'auth.uid === $uid'),
+      '.write': and(
+        AUTH,
+        'auth.uid === $uid',
+        or(
+          and(
+            '!data.exists()',
+            'newData.exists()',
+            POSTER,
+            `${CFG('flags/ranked')} === true`,
+            `!${RBAN('$uid')}`,
+            `${RATING('g')}.isNumber()`,
+            `${RATING('g')}.val() < ${CFG('elo/place')}`,
+            "root.child('mm/r/' + $uid).exists()",
+            "!root.child('mm/r/' + $uid + '/claim').exists()",
+            `!${NR(3)}.child('mm/r/' + $uid).exists()`,
+            "!root.child('active/' + $uid).exists()",
+            "!root.child('rk/pend/' + $uid).exists()",
+            capOk('$uid'),
+          ),
+          '!newData.exists()',
+        ),
+      ),
+      '.validate': "newData.hasChildren(['at'])",
+      at: IS_NOW,
+      $other: OTHER_FALSE,
+    },
+  };
 }
 
 /** rk/pend/{uid} = mid: the ranked match that is not settled yet. */
@@ -212,7 +254,10 @@ function pausedPairRules() {
 
 const RATING_FIELDS = ['r', 'g', 'w', 'l', 'st', 'bs', 'best', 'dd', 'dn', 'at'];
 
-/** ratings/{uid} = {r, g, w, l, st, bs, best, dd, dn, at, m?}: the first row by its owner, every later one by an apply. */
+/**
+ * ratings/{uid} = {r, g, w, l, st, bs, best, dd, dn, at, m?}: the first row by its owner, every later one by an apply,
+ * or by its owner for a placement game against Willow played to its end (WILLOW).
+ */
 export function ratingsRules() {
   const m = NEW('m');
   /** What the match moves this rating by: applied/da for seat a, applied/db for seat b. */
@@ -250,10 +295,29 @@ export function ratingsRules() {
     `${NEW('dn')} === ${tern(`${OLD('dd')} === ${DAY}`, `${OLD('dn')} + 1`, '1')}`,
     `${NEW('at')} === now`,
   );
+  /**
+   * A placement game against Willow, played to its end: one game more and the day's count, nothing else. The row then
+   * names no match, so that the cup can't take its last game again. Its ticket goes in the same update.
+   */
+  const WILLOW = and(
+    'data.exists()',
+    'auth.uid === $uid',
+    POSTER,
+    `!${RBAN('$uid')}`,
+    `${OLD('g')} < ${CFG('elo/place')}`,
+    "root.child('rk/wt/' + $uid).exists()",
+    `!${NR(2)}.child('rk/wt/' + $uid).exists()`,
+    `${NEW('g')} === ${OLD('g')} + 1`,
+    ...['r', 'w', 'l', 'st', 'bs', 'best'].map((f) => `${NEW(f)} === ${OLD(f)}`),
+    `${NEW('dd')} === ${DAY}`,
+    `${NEW('dn')} === ${tern(`${OLD('dd')} === ${DAY}`, `${OLD('dn')} + 1`, '1')}`,
+    `${NEW('at')} === now`,
+    "!newData.hasChild('m')",
+  );
   return {
     $uid: {
       '.read': AUTH,
-      '.write': and(AUTH, 'newData.exists()', or(FIRST, APPLY)),
+      '.write': and(AUTH, 'newData.exists()', or(FIRST, APPLY, WILLOW)),
       '.validate': `newData.hasChildren([${RATING_FIELDS.map((f) => `'${f}'`).join(', ')}])`,
       ...Object.fromEntries(RATING_FIELDS.map((f) => [f, IS_NUMBER])),
       m: IS_STRING,

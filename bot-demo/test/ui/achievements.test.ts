@@ -72,7 +72,7 @@ describe('unlocked', () => {
 });
 
 describe('progress', () => {
-  const rating = { r: 1250, g: 4, w: 3, st: 2 };
+  const rating = { r: 1250, g: 5, w: 3, l: 1, st: 2 }; // one placement game against Willow: g - w - l
 
   it('counts what the player has of what is needed', () => {
     const now = standing({ got: { misty_isle: 5, nest_of_swarm: 5, cavern_of_the_see: 5 }, willow: 5, combat: 12 }, { rating, nights: 2 });
@@ -112,7 +112,7 @@ describe('progress', () => {
 
 describe('what comes next', () => {
   it('the one that is closest; of several as close, the first of the list', () => {
-    const now = standing({ got: { first: 5 }, willow: 5 }, { rating: { r: 1216, g: 1, w: 1, st: 1 } });
+    const now = standing({ got: { first: 5 }, willow: 5 }, { rating: { r: 1216, g: 1, w: 1, l: 0, st: 1 } });
     expect(nextOf(now, true)?.name).toBe('On a roll'); // a third
     expect(nextOf(standing({ got: { first: 5 } }), true)?.name).toBe('First blood');
     expect(nextOf(standing(), true)?.name).toBe('First steps');
@@ -142,6 +142,6 @@ describe('what they open of a card back', () => {
 
   it('one sentence says how to open one or more of them', () => {
     expect(howToUnlock(locksOf('001f7'))).toBe('Win a ranked game with each of the five Ancients to unlock this.');
-    expect(howToUnlock(locksOf('381fb'))).toBe('Complete a ritual and finish your placement games and win with 1 WP left to unlock this.');
+    expect(howToUnlock(locksOf('381fb'))).toBe('Complete a ritual and finish your placement games against other players and win with 1 WP left to unlock this.');
   });
 });

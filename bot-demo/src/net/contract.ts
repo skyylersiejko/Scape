@@ -699,7 +699,8 @@ export interface Profile {
  * ratings/{uid}: r rating, g ranked games, w wins, l losses, st streak (wins
  * count up from 1, losses down from -1), bs best win streak, best best rating,
  * dn ranked games applied on the UTC day dd, m the last applied match (absent
- * until the first).
+ * until the first, and after a placement game against Willow). g counts the
+ * placement games against Willow too: g - w - l of them (N20.10).
  */
 export interface RatingRow {
   r: number;
@@ -985,18 +986,26 @@ export const RANK_TITLES: Readonly<Record<string, ConfigTitle>> = Object.freeze(
 // Achievements: ach/{uid}/{id} (§4.15). The value of a row is what proves it: a match id where
 // one match does, a cup's key where that cup does, else the server's time of the moment it was unlocked.
 
-/** Proven by ratings/{uid}: its field `f` is at least `min`; 'place' stands for config/elo/place. */
+/**
+ * Proven by ratings/{uid}: its field `f` is at least `min`; 'place' stands for config/elo/place. `wl` is w + l: the
+ * games against real opponents. Placement games against Willow count in g only, and earn no achievement about ranked
+ * games (the owner, 24 Dec 2026: "achievments about ranked games are only from opponent").
+ */
 export const RATED_ACHIEVEMENTS = {
-  first: { f: 'g', min: 1 },
+  first: { f: 'wl', min: 1 },
   win1: { f: 'w', min: 1 },
   win10: { f: 'w', min: 10 },
   win50: { f: 'w', min: 50 },
   run3: { f: 'bs', min: 3 },
   run5: { f: 'bs', min: 5 },
-  settled: { f: 'g', min: 'place' },
+  settled: { f: 'wl', min: 'place' },
   expert: { f: 'best', min: 1400 },
   master: { f: 'best', min: 1600 },
-} as const satisfies Readonly<Record<string, { readonly f: 'g' | 'w' | 'bs' | 'best'; readonly min: number | 'place' }>>;
+} as const satisfies Readonly<Record<string, { readonly f: 'g' | 'w' | 'bs' | 'best' | 'wl'; readonly min: number | 'place' }>>;
+/** The number of a ratings row that a rated achievement looks at (RATED_ACHIEVEMENTS). */
+export function ratedCount(row: Pick<RatingRow, 'g' | 'w' | 'l' | 'bs' | 'best'>, f: 'g' | 'w' | 'bs' | 'best' | 'wl'): number {
+  return f === 'wl' ? row.w + row.l : row[f];
+}
 /** `nights`: this many UTC days with a ranked win, counted in ach/{uid}/days. */
 export const NIGHTS_NEEDED = 7;
 /** `giant`: this many rating points for one win. */
@@ -1351,6 +1360,10 @@ export function rkDzPath(uid: Uid): string {
 /** The pair marker: x and y can't meet in ranked until this match's dispute is ruled. */
 export function rkPzPath(x: Uid, y: Uid): string {
   return `${RK_ROOT}/pz/${pairSeg(x, y)}`;
+}
+/** The ticket of a placement game against Willow (WillowTicket), from its start until it is counted or dropped. */
+export function rkWtPath(uid: Uid): string {
+  return `${RK_ROOT}/wt/${uidSeg(uid)}`;
 }
 
 export function achievementsPath(uid: Uid): string {
@@ -1749,6 +1762,43 @@ export function newWalletRow(old: WalletRow | null, won: boolean, day: number, s
 /** A pair counter (rk/pair or rk/pp) after one more: it starts again at 1 on a new UTC day. */
 export function newPairRow(old: PairRow | null, day: number, mid: MatchId): PairRow {
   return { d: day, n: old && old.d === day ? old.n + 1 : 1, m: mid };
+}
+
+/** rk/wt/{uid}: a placement game against Willow began at `at`, when its ranked search ended (N20.10). */
+export interface WillowTicket {
+  at: number;
+}
+
+/**
+ * A placement game against Willow begins (N20.10; the owner, 24 Dec 2026: "you may play willow for your first 10
+ * ranking matches if no opponents are available"): the ranked search ends and the ticket is made, in one update. The
+ * rules take it only while nobody has paired the search, the player is in placement and may play ranked today.
+ */
+export function willowTicketUpdate(uid: Uid, ts: ServerStamp): Record<string, unknown> {
+  const ticket: Stamped<WillowTicket> = { at: ts };
+  return { [rankedQueueEntryPath(uid)]: null, [rkWtPath(uid)]: ticket };
+}
+
+/**
+ * A placement game against Willow, played to its end, counts: one game more and the day's count (`day`, the UTC day),
+ * nothing else: no rating, win, loss or streak, and the row names no match. The ticket goes with it. A player placed
+ * by it goes on the board at the rating it has: `board` names the season and the username, null for a banned player.
+ */
+export function willowPlacementUpdate(
+  uid: Uid,
+  old: RatingNumbers,
+  day: number,
+  ts: ServerStamp,
+  { place, board }: { readonly place: number; readonly board: { readonly season: string; readonly name: string } | null },
+): Record<string, unknown> {
+  const { r, g, w, l, st, bs, best, dd, dn } = old;
+  const rating: Stamped<RatingRow> = { r, g: g + 1, w, l, st, bs, best, dd: day, dn: dd === day ? dn + 1 : 1, at: ts };
+  const out: Record<string, unknown> = { [ratingPath(uid)]: rating, [rkWtPath(uid)]: null };
+  if (rating.g >= place && board) {
+    const row: LbRow = { r, n: board.name };
+    out[leaderboardRowPath(board.season, uid)] = row;
+  }
+  return out;
 }
 
 /**

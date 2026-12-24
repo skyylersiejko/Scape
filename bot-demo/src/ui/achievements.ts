@@ -61,7 +61,8 @@ export const ACHIEVEMENTS: readonly Achievement[] = [
   { rows: ['win1'], name: 'First blood', how: 'Win a ranked game.', emblem: 'sword', where: 'ranked', rank: 4 },
   { rows: ['win10'], name: 'Ten wins', how: `Win ${win10.min} ranked games.`, emblem: 'sword', where: 'ranked', rank: 7, count: wins(win10.min) },
   { rows: ['run3'], name: 'On a roll', how: `Win ${run3.min} ranked games in a row.`, emblem: 'star', where: 'ranked', rank: 6, count: inARow(run3.min) },
-  { rows: ['settled'], name: 'Settled', how: 'Finish your placement games.', emblem: 'tree', where: 'ranked', rank: 5, count: ({ counts, elo }) => elo && { have: counts.rating?.g ?? 0, of: elo.place } },
+  // Games against other players only: placement games against Willow don't count here (N20.10).
+  { rows: ['settled'], name: 'Settled', how: 'Finish your placement games against other players.', emblem: 'tree', where: 'ranked', rank: 5, count: ({ counts, elo }) => elo && { have: counts.rating ? counts.rating.w + counts.rating.l : 0, of: elo.place } },
   { rows: ['run5'], name: 'Unstoppable', how: `Win ${run5.min} ranked games in a row.`, emblem: 'star', where: 'ranked', rank: 18, count: inARow(run5.min) },
   { rows: ['bronze'], name: 'Cup player', how: `Score ${CUP_BADGES.bronze} points in a Saturday Cup.`, emblem: 'crown', where: 'ranked', rank: 8, count: inTheCup(CUP_BADGES.bronze) },
   { rows: ['silver'], name: 'Cup silver', how: `Score ${CUP_BADGES.silver} points in a Saturday Cup.`, emblem: 'crown', where: 'ranked', rank: 13, count: inTheCup(CUP_BADGES.silver) },

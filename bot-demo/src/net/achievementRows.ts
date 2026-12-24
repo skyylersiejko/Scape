@@ -31,6 +31,7 @@ import {
   isMatchId,
   metaPath,
   pickPath,
+  ratedCount,
   ratingPath,
   walletPath,
   winDaysPath,
@@ -50,7 +51,7 @@ import { serverNow } from './serverTime';
 /** The player's own numbers that achievements count. */
 export interface AchievementCounts {
   /** From ratings/{me}; null before the first ranked game. */
-  readonly rating: Pick<RatingRow, 'r' | 'g' | 'w' | 'st'> | null;
+  readonly rating: Pick<RatingRow, 'r' | 'g' | 'w' | 'l' | 'st'> | null;
   /** UTC days with a ranked win. */
   readonly nights: number;
   /** Points in the Saturday Cup, until it is over: the next one begins at 0. */
@@ -74,10 +75,10 @@ export function achievementRowsOf(raw: unknown): AchievementRows {
   return days ? { ...rows, days } : rows;
 }
 
-type OwnRating = Pick<RatingRow, 'r' | 'g' | 'w' | 'st' | 'bs' | 'best' | 'm'>;
+type OwnRating = Pick<RatingRow, 'r' | 'g' | 'w' | 'l' | 'st' | 'bs' | 'best' | 'm'>;
 
 function ownRating(raw: unknown): OwnRating | null {
-  const numbers = numbersAt(raw, ['r', 'g', 'w', 'st', 'bs', 'best']);
+  const numbers = numbersAt(raw, ['r', 'g', 'w', 'l', 'st', 'bs', 'best']);
   const m = field(raw, 'm');
   return numbers && { ...numbers, ...(isMatchId(m) ? { m } : {}) };
 }
@@ -226,7 +227,7 @@ export class AccountAchievements {
     for (const id of Object.keys(RATED_ACHIEVEMENTS) as RatedAchievement[]) {
       const { f, min } = RATED_ACHIEVEMENTS[id];
       const needed = min === 'place' ? place : min;
-      if (this.rating && needed !== undefined && this.rating[f] >= needed) proven.push([id, null]);
+      if (this.rating && needed !== undefined && ratedCount(this.rating, f) >= needed) proven.push([id, null]);
     }
     if ((rows.days?.n ?? 0) >= NIGHTS_NEEDED) proven.push(['nights', null]);
     const { now, mine, winner } = this.cup;
