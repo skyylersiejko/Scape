@@ -1,0 +1,25 @@
+/* Play Online's window over the home page (ui/signInWindow.ts, N20.11). Its frame is the dialogs' own (style.css,
+   dialogs.css); the account page's tabs and forms fill it (account.css). It lies over the chat dock (dock.css,
+   9000) and under the match-found banner and the friends' questions. */
+
+.signin-layer { z-index: 9500; padding: 12px; }
+.dialog.signin-window { gap: 14px; width: min(460px, 100%); padding: 22px 24px 20px; }
+.signin-window > h1 { font-size: 15px; line-height: 1.6; color: var(--gold); text-align: center; outline: none; }
+/* What it holds scrolls when the screen is low; the heading and the foot stay in sight. The 4 px around it are
+   for the line of the focus, which the edge of what scrolls would cut off. */
+.signin-window > .signin-body { flex: 0 1 auto; min-height: 0; margin: -4px; padding: 4px; overflow-y: auto; overscroll-behavior: contain; }
+.signin-connecting { font-size: 14px; line-height: 1.5; text-align: center; }
+
+/* ── The foot: the way on without an account ─────────────────────────────────── */
+
+.signin-foot { display: flex; flex-direction: column; gap: 10px; padding-top: 14px; border-top: 2px solid var(--border); }
+.signin-foot-text { font-size: 12px; line-height: 1.5; color: var(--text-dim); text-align: center; }
+.signin-foot-text[hidden] { display: none; }
+.signin-foot button { width: 100%; min-height: 44px; font-size: 13px; }
+
+/* The home page behind it only shows. */
+.signin-behind > .start-screen { pointer-events: none; }
+@media (pointer: coarse) and (max-width: 900px), (pointer: coarse) and (max-height: 500px) {
+  .signin-behind > .start-screen { height: 100dvh; }
+}
+@media (max-width: 599.98px) { .dialog.signin-window { padding: 16px 14px 14px; } }

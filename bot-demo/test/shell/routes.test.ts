@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // The online routes whose screens have files of their own (parts/online.ts: #/account, #/profile,
-// #/leaderboard, #/friends, #/admin), with fakes for Firebase, sign-in, presence, the matchmaker and
+// #/leaderboard, #/friends, #/admin, and #/signin, Play Online's window: N20.11), with fakes for Firebase, sign-in, presence, the matchmaker and
 // the screens: each opens its own screen on the page's one session; leaving at any moment, also
 // while the connection or the screen's code is on its way, builds nothing and gives the
 // connection hold back; and a screen that fails never takes the router with it. Also what the
@@ -35,6 +35,8 @@ const fakes = vi.hoisted(() => {
     chromeItems: undefined as unknown,
     /** Whose achievements the session follows. */
     achievementsOf: [] as string[],
+    /** The page's account: a guest, or ('loading') an account whose token is being read. */
+    accountStep: 'loading',
   };
 
   function screen(name: string) {
@@ -92,7 +94,7 @@ vi.mock('../../src/net/budget', async (importOriginal) => {
 // test/net/cup*, test/match/ranked/pending*.
 vi.mock('../../src/net/account', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/net/account')>()),
-  accountOf: () => ({ state: { step: 'loading' }, subscribe: () => () => {} }),
+  accountOf: () => ({ state: { step: state.accountStep }, subscribe: () => () => {} }),
 }));
 vi.mock('../../src/net/cup', async (importOriginal) => {
   const { noCup } = await import('../screens/lobby-fakes');
@@ -219,6 +221,7 @@ describe('hashes', () => {
     ['#/leaderboard', { name: 'leaderboard' }],
     ['#/friends', { name: 'friends' }],
     ['#/admin', { name: 'admin' }],
+    ['#/signin', { name: 'signin' }],
   ])('%s is a route', (hash, route) => {
     expect(main.parseRoute(hash)).toEqual(route);
     expect(main.routeHash(route)).toBe(hash);
@@ -226,7 +229,7 @@ describe('hashes', () => {
 
   it.each([
     '#/profile/not-a-uid', '#/profile/a/b', '#/profile/<img src=x>', '#/profile/%61', `#/profile/${'a'.repeat(129)}`,
-    '#/account/x', '#/leaderboard?all', '#/friends/me1', '#/admin/reports', '#/ADMIN', '#account',
+    '#/account/x', '#/leaderboard?all', '#/friends/me1', '#/admin/reports', '#/ADMIN', '#account', '#/signin/x', '#/sign-in',
   ])('%s is none', (hash) => {
     expect(main.parseRoute(hash)).toBeNull();
   });
@@ -374,4 +377,89 @@ it('the lobby gets the listed panels, the match screen the listed chrome items',
   setHash(`#/match/${MID}`);
   await vi.waitFor(() => expect($('#online-match')).not.toBeNull());
   expect(state.chromeItems).toEqual([{ id: 'a chrome item' }]);
+});
+
+describe("Play Online's window (N20.11)", () => {
+  const MARK = 'scape_account_v1';
+  const inWindow = () => $('#signin-window');
+  type Window = { readonly onContinue: () => void; readonly onClose: () => void };
+  const windowOf = (built: (typeof state.built)[number]) => (built.args[1] as { readonly window: Window }).window;
+
+  beforeEach(() => {
+    state.accountStep = 'guest';
+    localStorage.removeItem(MARK);
+    setHash('#/');
+  });
+  afterEach(() => {
+    state.accountStep = 'loading';
+    localStorage.removeItem(MARK);
+  });
+
+  it('opens over the start screen at once for a browser without an account, then holds the account page', async () => {
+    $('#btn-play-online')!.click();
+    expect(location.hash).toBe('#/signin');
+    // At once, while the page connects: it says so, and the way on works already.
+    expect(inWindow()!.querySelector('#online-message')!.textContent).toBe('Connecting…');
+    expect(inWindow()!.querySelector('#btn-signin-continue')!.textContent).toBe('Continue as guest');
+    // The start screen behind it is a picture: out of reach, and without the real one's ids.
+    const behind = $('.signin-behind')!;
+    expect([behind.hasAttribute('inert'), behind.getAttribute('aria-hidden'), behind.querySelectorAll('.start-screen > button').length]).toEqual([true, 'true', 2]);
+    expect([onStart(), $('#btn-play-online')]).toEqual([false, null]);
+
+    await vi.waitFor(() => expect($('#fake-account')).not.toBeNull());
+    expect(state.built).toEqual([{ name: 'account', ctx: expect.objectContaining({ uid: 'me1' }), args: [undefined, { window: { onContinue: expect.any(Function), onClose: expect.any(Function) } }] }]);
+    expect($('.signin-behind .start-screen')).not.toBeNull(); // the start screen is still behind it
+    expect(state.holds).toBe(1);
+
+    windowOf(state.built[0]).onContinue();
+    expect(location.hash).toBe('#/lobby');
+    await vi.waitFor(() => expect($('#lobby-screen')).not.toBeNull());
+    expect(state.log).toEqual(['build account', 'destroy account']);
+  });
+
+  it('Continue as guest works while the page connects, and the window is never built', async () => {
+    $('#btn-play-online')!.click();
+    $('#btn-signin-continue')!.click();
+    expect(location.hash).toBe('#/lobby');
+    await vi.waitFor(() => expect($('#lobby-screen')).not.toBeNull());
+    await flush();
+    expect(state.built).toEqual([]);
+  });
+
+  it('Esc goes back to the start screen it was opened from, at once or from the account page', async () => {
+    const back = vi.spyOn(history, 'back');
+    $('#btn-play-online')!.click();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(inWindow()).toBeNull()); // history.back(): the entry it was opened from
+    expect([location.hash, onStart()]).toEqual(['#/', true]);
+
+    $('#btn-play-online')!.click();
+    await vi.waitFor(() => expect($('#fake-account')).not.toBeNull());
+    windowOf(state.built[0]).onClose();
+    await vi.waitFor(() => expect($('#fake-account')).toBeNull());
+    expect([location.hash, onStart(), back.mock.calls.length]).toEqual(['#/', true, 2]);
+  });
+
+  it('a window that was not opened from the start screen closes to a new one', async () => {
+    const back = vi.spyOn(history, 'back');
+    await open('#/signin', 'account');
+    windowOf(state.built[0]).onClose();
+    expect([location.hash, onStart(), back.mock.calls.length]).toEqual(['#/', true, 0]);
+  });
+
+  it('a browser signed in to an account goes from Play Online straight to the lobby', async () => {
+    localStorage.setItem(MARK, '1');
+    $('#btn-play-online')!.click();
+    expect(location.hash).toBe('#/lobby');
+    await vi.waitFor(() => expect($('#lobby-screen')).not.toBeNull());
+    expect(inWindow()).toBeNull();
+  });
+
+  it('an account that comes to the window goes on to the lobby: the page that loads again after signing in there', async () => {
+    state.accountStep = 'loading';
+    setHash('#/signin');
+    await vi.waitFor(() => expect(location.hash).toBe('#/lobby'));
+    await vi.waitFor(() => expect($('#lobby-screen')).not.toBeNull());
+    expect(state.built).toEqual([]);
+  });
 });

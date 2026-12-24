@@ -5,6 +5,10 @@
 // One view at a time, after the account's next step (AccountStep). A view is built once and stays
 // while it applies, so what the player has typed survives everything that happens meanwhile. Signing
 // in and out load the page again.
+//
+// The same screen is Play Online's window over the home page (#/signin, N20.11; ui/signInWindow.ts):
+// it opens on Sign in, has neither Back to Lobby nor Sign out, and at its foot Continue as guest, or
+// Continue once the account is made, leads to the lobby.
 
 import '../styles/account.css';
 import '../styles/page.css';
@@ -21,6 +25,7 @@ import {
 } from '../net/account';
 import { isPlainEmail, isUsername } from '../net/contract';
 import { el, type Child } from '../ui/dom';
+import { SignInWindow } from '../ui/signInWindow';
 
 type View = 'loading' | 'create' | 'sign-in' | 'forgot' | 'username' | 'verify' | 'inbox' | 'ready';
 type Tone = 'error' | 'good' | 'note';
@@ -45,8 +50,29 @@ interface Field {
   readonly hint: HTMLElement;
 }
 
+/** Play Online's window (N20.11): what its foot does, and Esc. */
+export interface AccountWindow {
+  /** Continue as guest, or Continue once there is an account: on to the lobby. */
+  readonly onContinue: () => void;
+  /** Esc: the window closes, and the home page stays. */
+  readonly onClose: () => void;
+}
+
+export interface AccountScreenOptions {
+  /** In Play Online's window over the home page instead of a page of its own. */
+  readonly window?: AccountWindow;
+}
+
+/** The keyboard goes to the email field where there is one: not on a touch screen, where it would bring up the keys. */
+const finePointer = (): boolean => typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches;
+
 export class AccountScreen implements AppScreen {
+  /** What says which view is shown and whether an action is under way (#account-screen). */
   private readonly root: HTMLElement;
+  /** What the router mounts: the page, or the window's layer. */
+  private readonly element: HTMLElement;
+  /** Play Online's window, or null on the account page. */
+  private readonly frame: SignInWindow | null;
   private readonly title = el('h1', { class: 'account-title', attrs: { id: 'account-title', tabindex: -1 } });
   private readonly body = el('div', { class: 'account-body' });
   /** One line that says what happened. Each view puts it where the player is looking. */
@@ -66,35 +92,49 @@ export class AccountScreen implements AppScreen {
   private leaving: Array<() => void> = [];
   private refreshing: Array<() => void> = [];
 
-  constructor(private readonly ctx: ShellContext, account?: PageAccount) {
+  constructor(private readonly ctx: ShellContext, account?: PageAccount, options: AccountScreenOptions = {}) {
     this.account = account ?? accountOf(ctx);
     this.state = this.account.state;
-    this.wanted = this.state.signedOut ? 'sign-in' : 'create';
-    this.root = el('div', { class: 'page account-screen', attrs: { id: 'account-screen' } },
-      el('main', { class: 'page-card account-card', attrs: { 'aria-labelledby': 'account-title' } },
-        this.title,
-        this.body,
-        el('button', {
-          class: 'account-back',
-          attrs: { id: 'btn-account-back', type: 'button' },
-          on: { click: () => ctx.navigate({ name: 'lobby' }, { replace: true }) },
-        }, 'Back to Lobby'),
-      ),
-    );
+    this.wanted = this.state.signedOut || options.window ? 'sign-in' : 'create';
+    if (options.window) {
+      this.root = el('div', { class: 'account-screen signin-body', attrs: { id: 'account-screen' } }, this.body);
+      this.frame = new SignInWindow({ title: this.title, content: this.root, ...options.window });
+      this.element = this.frame.element;
+    } else {
+      this.root = el('div', { class: 'page account-screen', attrs: { id: 'account-screen' } },
+        el('main', { class: 'page-card account-card', attrs: { 'aria-labelledby': 'account-title' } },
+          this.title,
+          this.body,
+          el('button', {
+            class: 'account-back',
+            attrs: { id: 'btn-account-back', type: 'button' },
+            on: { click: () => ctx.navigate({ name: 'lobby' }, { replace: true }) },
+          }, 'Back to Lobby'),
+        ),
+      );
+      this.frame = null;
+      this.element = this.root;
+    }
     this.cleanups.push(this.account.subscribe((state) => {
       this.state = state;
       this.render();
     }));
+    if (this.frame) {
+      // Once the router has put the window on the page.
+      const timer = setTimeout(() => this.frame?.focus(finePointer() ? this.body.querySelector<HTMLElement>('#account-email') : null), 0);
+      this.cleanups.push(() => clearTimeout(timer));
+    }
   }
 
   getElement(): HTMLElement {
-    return this.root;
+    return this.element;
   }
 
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
     for (const cleanup of [...this.cleanups.splice(0), ...this.leaving.splice(0)]) cleanup();
+    this.frame?.destroy();
   }
 
   // ── Views ──
@@ -114,12 +154,13 @@ export class AccountScreen implements AppScreen {
       const focused = this.body.contains(document.activeElement) ? document.activeElement!.id : null;
       this.view = view;
       this.root.dataset.view = view;
-      this.title.textContent = TITLES[view] ?? 'Account';
+      this.title.textContent = TITLES[view] ?? (this.frame ? 'Play Online' : 'Account');
       this.body.replaceChildren(...this.build(view));
       // The keyboard goes on from the same button, or from the top of what is new.
       if (focused !== null) (this.body.querySelector<HTMLElement>(`[id="${focused}"]`) ?? this.title).focus();
     }
     for (const refresh of this.refreshing) refresh();
+    this.frame?.setGuest(this.state.step === 'guest');
   }
 
   private currentView(): View {
@@ -130,15 +171,17 @@ export class AccountScreen implements AppScreen {
   }
 
   private build(view: View): HTMLElement[] {
+    // The window leads on to the lobby, where the account tile has the rest.
+    const leave = this.frame ? [] : [this.signOutPart()];
     switch (view) {
       case 'loading': return [this.loadingPart()];
       case 'create': return [this.tabs(), this.createForm()];
       case 'sign-in': return [this.tabs(), this.signInForm()];
       case 'forgot': return [this.forgotForm()];
-      case 'username': return [this.usernameForm(), this.signOutPart()];
-      case 'verify': return [this.verifyPart(), this.profilePart(), this.signOutPart()];
-      case 'inbox': return [this.inboxPart(), this.profilePart(), this.signOutPart()];
-      case 'ready': return [this.readyPart(), this.profilePart(), this.signOutPart()];
+      case 'username': return [this.usernameForm(), ...leave];
+      case 'verify': return [this.verifyPart(), this.profilePart(), ...leave];
+      case 'inbox': return [this.inboxPart(), this.profilePart(), ...leave];
+      case 'ready': return [this.readyPart(), this.profilePart(), ...leave];
     }
   }
 

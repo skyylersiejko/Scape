@@ -42,7 +42,7 @@ afterEach(() => {
   expect(fetched).toEqual([]);
 });
 
-it.each(['#/account', '#/profile', '#/profile/opp1', '#/leaderboard', '#/friends', '#/admin'])(
+it.each(['#/signin', '#/account', '#/profile', '#/profile/opp1', '#/leaderboard', '#/friends', '#/admin'])(
   '%s says online play is unavailable; Back leads to the start screen', async (hash) => {
     setHash(hash);
     expect($('#online-message')!.textContent).toBe("Online play isn't available in this build yet");

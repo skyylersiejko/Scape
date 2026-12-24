@@ -1,4 +1,5 @@
 import './style.css';
+import { hasAccountMark } from './net/accountMark';
 import { MATCH_ID_RE, isUid } from './net/contract';
 import { ONLINE_UNAVAILABLE_MESSAGE, fetchSdk, resolveOnlineConfig, type FirebaseClient } from './net/firebase';
 import type { Matchmaker } from './net/matchmaking';
@@ -7,8 +8,9 @@ import { placementWaits } from './net/placementRecord';
 import { browserStore } from './net/store';
 import { reloadForFiles } from './net/version';
 import { PartMissing, part } from './parts/part';
-import { StartScreen } from './screens/StartScreen';
+import { StartScreen, underWindow } from './screens/StartScreen';
 import { el } from './ui/dom';
+import { SignInWindow, closeToHome, markOpenedFromHome } from './ui/signInWindow';
 
 // ── App shell: hash router ────────────────────────────────────────────────────
 //
@@ -19,6 +21,11 @@ import { el } from './ui/dom';
 //                  a placement game against Willow (N20.10): the one the lobby has just noted on this
 //                  device (net/placementRecord.ts), local too. Without one it leads to the lobby,
 //                  which says what became of it; leaving the game leads there as well
+//   #/signin       Play Online's window over the start screen (N20.11): the account page's Sign in and
+//                  Create account, and at its foot Continue as guest, which leads to the lobby. The start
+//                  screen's Play Online opens it for a browser that is not signed in to an account
+//                  (net/accountMark.ts); an account goes on to the lobby, and an unfinished match is
+//                  resumed from here as from the first lobby
 //   #/lobby        online lobby (LobbyScreen): who is online, and Play Online through the
 //                  page's one Matchmaker; Return to match instead while the player has an
 //                  unfinished match (active/{me}). The first lobby that opens after sign-in goes
@@ -52,6 +59,7 @@ export type Route =
 
 /** The routes that need the servers (parts/online.ts). A profile without `uid` is the player's own. */
 export type OnlineRoute =
+  | { readonly name: 'signin' }
   | { readonly name: 'lobby' }
   | { readonly name: 'match'; readonly mid: string }
   | { readonly name: 'account' }
@@ -91,6 +99,7 @@ export function parseRoute(hash: string): Route | null {
   if (path === '' || path === '/') return { name: 'start' };
   if (path === '/willow') return { name: 'willow' };
   if (path === '/willow/placement') return { name: 'placement' };
+  if (path === '/signin') return { name: 'signin' };
   if (path === '/lobby') return { name: 'lobby' };
   const match = /^\/match\/([^/]+)$/.exec(path);
   if (match && MATCH_ID_RE.test(match[1])) return { name: 'match', mid: match[1] };
@@ -112,6 +121,7 @@ export function routeHash(route: Route): string {
     case 'lobby': return '#/lobby';
     case 'match': return `#/match/${route.mid}`;
     case 'profile': return route.uid === undefined ? '#/profile' : `#/profile/${route.uid}`;
+    case 'signin':
     case 'account':
     case 'leaderboard':
     case 'friends':
@@ -238,8 +248,49 @@ function createStartScreen(): AppScreen {
   else window.addEventListener('load', fetchWillow, { once: true });
   return new StartScreen({
     onStart: () => navigateTo({ name: 'willow' }),
-    onPlayOnline: () => navigateTo({ name: 'lobby' }),
+    onPlayOnline: playOnline,
   });
+}
+
+/**
+ * Play Online: the window with Sign in for a browser that is not signed in to an account (N20.11),
+ * else the lobby. A build without online play says so on the lobby's route, as before.
+ */
+function playOnline(): void {
+  if (!resolveOnlineConfig(import.meta.env).ok || hasAccountMark(browserStore())) {
+    navigateTo({ name: 'lobby' });
+    return;
+  }
+  navigateTo({ name: 'signin' });
+  markOpenedFromHome();
+}
+
+/**
+ * The window while the page connects: it says so, and Continue as guest and Esc work at once. The
+ * account page's forms take its place (parts/online.ts).
+ */
+function signInConnecting(): AppScreen {
+  return underWindow(new SignInWindowScreen());
+}
+
+class SignInWindowScreen implements AppScreen {
+  private readonly frame = new SignInWindow({
+    title: el('h1', { attrs: { id: 'signin-title', tabindex: -1 } }, 'Play Online'),
+    content: el('div', { class: 'signin-body' },
+      el('p', { class: 'signin-connecting', attrs: { id: 'online-message', role: 'status' } }, 'Connecting…')),
+    onContinue: () => navigateTo({ name: 'lobby' }, { replace: true }),
+    onClose: () => closeToHome(navigateTo),
+  });
+  private readonly timer = setTimeout(() => this.frame.focus(), 0); // once the router has put it on the page
+
+  getElement(): HTMLElement {
+    return this.frame.element;
+  }
+
+  destroy(): void {
+    clearTimeout(this.timer);
+    this.frame.destroy();
+  }
 }
 
 function fetchWillow(): void {
@@ -275,6 +326,7 @@ function openPlacement(key: string, gen: number): void {
 
 /** The heading while an online route connects and when it can't open. */
 const ONLINE_TITLES: Readonly<Record<OnlineRoute['name'], string>> = {
+  signin: 'Play Online',
   lobby: 'Play Online',
   match: 'Play Online',
   account: 'Account',
@@ -299,7 +351,7 @@ function openOnline(key: string, gen: number, route: OnlineRoute): void {
   // Taken before mount() releases the last route's: between two online routes nobody lets go.
   let release = online.here?.hold() ?? null;
   const open = () => gen === generation;
-  mount(key, () => release?.(), message(title, 'Connecting…'));
+  mount(key, () => release?.(), route.name === 'signin' ? signInConnecting : message(title, 'Connecting…'));
   fetchSdk().catch(() => {}); // beside the part, which needs it next and says when it failed
   online.load().then((part) => {
     if (!open()) return null;

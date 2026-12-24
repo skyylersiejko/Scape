@@ -4,6 +4,8 @@
 // Before all of that, when there is one: the online match this browser has left and not seen the
 // result of (#match-waiting). The page and the desktop app open here after a restart, while that
 // match goes on.
+//
+// The same page lies still under Play Online's window (#/signin, N20.11): underWindow().
 
 import { readRecord, willowLine } from '../net/achievementRecord';
 import { learnedHere } from '../net/lineageRecord';
@@ -111,4 +113,26 @@ export class StartScreen {
     this.root.replaceWith(next);
     this.root = next;
   }
+}
+
+/** A screen as the router mounts it (main.ts AppScreen). */
+interface Mountable {
+  getElement(): HTMLElement;
+  destroy(): void;
+}
+
+/**
+ * The start screen under a window that is a screen of its own: Play Online's sign-in (N20.11). Behind
+ * the window it is only a picture: out of reach, following nothing, and without the ids of the real
+ * one, which is not on the page meanwhile. Closing the window is the window's: it leads to a route.
+ */
+export function underWindow(over: Mountable): Mountable {
+  const home = new StartScreen({ onStart: () => {}, onPlayOnline: () => {} });
+  const picture = home.getElement();
+  home.destroy();
+  for (const node of picture.querySelectorAll('[id]')) node.removeAttribute('id');
+  const root = el('div', { class: 'signin-route' },
+    el('div', { class: 'signin-behind', attrs: { inert: true, 'aria-hidden': 'true' } }, picture),
+    over.getElement());
+  return { getElement: () => root, destroy: () => over.destroy() };
 }

@@ -5,6 +5,7 @@
 // a pushed history entry and browser Back is history.back() (happy-dom fires popstate and
 // hashchange, as a browser does). Only "Play Willow while you wait" keeps the player queued.
 import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { ACCOUNT_MARK_KEY } from '../../src/net/accountMark';
 import type { FakePresence, MatchDatabase } from '../net/matchmaking.fakes';
 
 const h = vi.hoisted(() => ({
@@ -85,6 +86,9 @@ const leaveCalls = () =>
 beforeAll(async () => {
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.spyOn(console, 'info').mockImplementation(() => {});
+  // This browser is signed in to an account (as accountOf above has it), so Play Online goes straight to
+  // the lobby, without the sign-in window that a guest gets (N20.11: test/shell/routes.test.ts).
+  localStorage.setItem(ACCOUNT_MARK_KEY, '1');
   document.body.innerHTML = '<div id="app"></div>';
   location.hash = '#/';
   await import('../../src/main');

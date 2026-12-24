@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // What works when Scape's desktop app runs from its packaged files, at its own address
 // (app://scape)? This builds the app for the local emulators, stages it as the package lays it
-// out, runs checks C1-C15 in it, and writes test-results/electron/report.json: for each check
+// out, runs checks C1-C17 in it, and writes test-results/electron/report.json: for each check
 // pass, fail, pending or skipped, what was found and how long it took.
 //
 // From bot-demo/, with Scape's emulators up (about two minutes):
@@ -42,7 +42,7 @@ const OUT = join(BOT_DEMO, 'test-results', 'electron');
 const GROUPS = [
   { name: 'page', checks: ['C1', 'C2', 'C3', 'C4', 'C5', 'C11', 'C12', 'C16'], run: pageGroup },
   { name: 'guards', checks: ['C1', 'C5', 'C14', 'C15'], run: guardsGroup },
-  { name: 'online', checks: ['C4', 'C5', 'C6', 'C8', 'C9', 'C10'], run: onlineGroup },
+  { name: 'online', checks: ['C4', 'C5', 'C6', 'C8', 'C9', 'C10', 'C17'], run: onlineGroup },
   { name: 'accounts', checks: ['C5', 'C7'], run: accountsGroup },
   { name: 'package', checks: ['C13'], run: packageGroup },
 ];

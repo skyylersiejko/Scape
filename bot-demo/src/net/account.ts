@@ -14,6 +14,7 @@
 import type { User } from 'firebase/auth';
 import type { OnlineContext, Route } from '../main';
 import { readActiveMatch } from '../match/online/rejoin';
+import { ACCOUNT_MARK_KEY, hasAccountMark } from './accountMark';
 import { achievementsOfPage } from './achievements';
 import { isPermissionDenied } from './answers';
 import { endPlayer, getGuestName, getGuestPicture, keepGuestPicture, renewGuestName } from './auth';
@@ -518,8 +519,7 @@ export const VERIFY_LOOK_FOR_MS = 600_000;
 const OFFLINE_WAIT_MS = 5_000;
 /** The claim of the inbox is tried again this long after it got no answer. */
 const INBOX_AGAIN_MS = 10_000;
-/** Set while this browser is signed in to an account, so that a lost sign-in can be told from none. */
-export const ACCOUNT_MARK_KEY = 'scape_account_v1';
+export { ACCOUNT_MARK_KEY } from './accountMark';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -594,11 +594,7 @@ export function createAccount(
   // ── The mark of a signed-in browser ──
 
   function readMark(): boolean {
-    try {
-      return store?.getItem(ACCOUNT_MARK_KEY) === '1';
-    } catch {
-      return false;
-    }
+    return hasAccountMark(store);
   }
   function setMark(on: boolean): void {
     try {

@@ -2,6 +2,7 @@ import type { Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import type { MatchNode, RankedMeta, RatingRow } from '../../../src/net/contract.ts';
 import { modPath, mutePath } from '../../../src/net/social-contract.ts';
+import { playOnline } from '../../../tools/play-online.mjs';
 import { dockWindow, friendRows as rowsOf, openDock, openLobby, until, type Player } from '../mp/harness.ts';
 import {
   ENABLED, PHONE_SIDE, PROJECT, World, account, testConfig, blocksIn, inLobby, lieOn, lobbyNames, lobbyTab, misfits, note, pairRanked, person, pick,
@@ -66,7 +67,7 @@ describe.skipIf(!ENABLED)(`the long story (${PROJECT})`, () => {
       await ann.page.goto(world.url);
       await ann.page.waitForSelector('#btn-play-online');
       shots.start = await shot(ann.page, 'story-01-start');
-      await pressAs(ann, '#btn-play-online');
+      await playOnline(ann.page, (selector) => pressAs(ann, selector)); // and Continue as guest in its window (N20.11)
       await until('the lobby route', () => ann.page.evaluate(() => location.hash), (h) => h === '#/lobby');
       await openLobby(ann, world.url);
       await openLobby(bob, world.url);

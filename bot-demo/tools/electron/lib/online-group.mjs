@@ -1,4 +1,4 @@
-// The visits that need the emulators: C6, C8, C9, C10 and the online part of C4. One player on
+// The visits that need the emulators: C6, C8, C9, C10, C17 and the online part of C4. One player on
 // one profile: first time online, a crash, back again for a match, closed in the middle of it,
 // back for the rest.
 import { join } from 'node:path';
@@ -8,11 +8,12 @@ import {
   MISSING_MATCH, checkCrash, checkGoodbye, checkOriginHeaders, checkPresence, checkReload, checkSamePlayer, checkSignIn, refusedOrigin, tourOnlineScreens, untilOnDisk,
 } from './online-checks.mjs';
 import { goOnline } from './screens.mjs';
+import { checkSignInWindow } from './signin-check.mjs';
 import { APP, sdkChunks } from './stage.mjs';
 
 export async function onlineGroup(run) {
   const { backend, checks, desktops, ports, shot } = run;
-  const { C4, C5, C6, C8, C9, C10 } = checks;
+  const { C4, C5, C6, C8, C9, C10, C17 } = checks;
   const chunks = sdkChunks(join(APP, 'dist'));
   const profile = desktops.profile('player');
 
@@ -26,6 +27,7 @@ export async function onlineGroup(run) {
     return;
   }
   await shot(first.page, 'lobby');
+  await C17.part("Play Online's window", () => checkSignInWindow(C17, first, shot), () => shot(first.page, 'signin-window-failed'));
   await C6.part('What a server sees', () => checkOriginHeaders(C6, first, ports.anyServer));
   await C9.part('Presence', () => checkPresence(C9, first, backend, me, chunks));
   await C4.part('The online screens', () => tourOnlineScreens(C4, first.page), () => shot(first.page, 'online-screens-failed'));
