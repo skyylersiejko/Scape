@@ -154,25 +154,34 @@ const PILE_DEPTH = 5;
 /** Each depth's slant, in degrees, and the side it leans to: the top one straight. */
 const TILT = [0, -7, 6, -5, 4, -6] as const;
 const LEAN = [0, -1, 1, -1, 1, -1] as const;
+/**
+ * How askew the cards lie while the player chooses one: less than in the pile, so that each card's button stays on top
+ * in the middle of the part of it in view, but enough that two cards of one name never look like one (the owner, 24 Dec 2026).
+ */
+const CHOOSING_SLANT = 0.6;
 
 /**
  * The cards on the stack beside a big board, as a pile: the top one in front and straight, each one under it a little
  * higher, to one side and askew. Each has its number on its corner, and its number, whose it is and what it is aimed at
  * in words, which the pointer on it shows beside the pile, bringing it to the front. To be chosen (`choosing`), every
- * card has a place of its own and lies straight, and the part of it in view is a button that names it.
+ * card has a place of its own and lies a little less askew (CHOOSING_SLANT; past the sixth the slants come round
+ * again), and the part of it in view is a button that names it.
  */
 function stackPile(gs: GameState, seat: Seat, choosing = false): string {
   const them = esc(seat.opponent);
   const n = gs.stack.length;
   return [...gs.stack].reverse().map((entry, i) => {
     const d = choosing ? i : Math.min(i, PILE_DEPTH);
+    const slant = choosing ? (d === 0 ? 0 : ((d - 1) % PILE_DEPTH) + 1) : d;
+    const r = choosing ? TILT[slant] * CHOOSING_SLANT : TILT[slant];
+    const x = choosing ? LEAN[slant] * CHOOSING_SLANT : LEAN[slant];
     const aim = entry.target ? targetOf(gs, seat, entry.target, entry.playerId) : '';
     const at = aim ? `<span class="stack-target">→ ${esc(aim)}</span>` : '';
     const pick = choosing
       ? `<button type="button" class="stack-pick" data-cancel-at="${entry.id}" aria-label="${esc(`Cancel ${n - i} · ${ownedCard(seat, entry.playerId, entry.cardDefId)}${aim && ` → ${aim}`}`)}"></button>`
       : '';
     return `
-        <div class="stack-entry${i === 0 ? ' stack-top' : ''}" style="--d:${d};--r:${choosing ? 0 : TILT[d]}deg;--x:${choosing ? 0 : LEAN[d]};z-index:${n - i}">
+        <div class="stack-entry${i === 0 ? ' stack-top' : ''}" style="--d:${d};--r:${+r.toFixed(2)}deg;--x:${+x.toFixed(2)};z-index:${n - i}">
           ${cardHtml({ id: entry.cardInstanceId, defId: entry.cardDefId, exhausted: false, counters: 0 })}
           <span class="stack-no" aria-hidden="true">${n - i}</span>
           <div class="stack-entry-info"><span class="stack-badge">${n - i}</span> <span>${CARD_DEFS[entry.cardDefId]?.name ?? '?'} (${entry.playerId === seat.uid ? 'YOU' : them})</span>${at && ` ${at}`}</div>

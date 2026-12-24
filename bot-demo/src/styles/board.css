@@ -416,7 +416,7 @@
 .wide .stack-pile .stack-badge { display: none; }
 .wide .stack-top-line { flex: none; font: 13px/1.4 'Share Tech Mono', monospace; color: var(--cream); text-align: center; overflow-wrap: anywhere; }
 .wide .stack-top-line b { font-weight: normal; color: var(--gold); }
-/* A Cancel aimed at the stack (popups.ts): its pile opens out, every card straight, in a place of its own, its name in
+/* A Cancel aimed at the stack (popups.ts): its pile opens out, every card a little askew, in a place of its own, its name in
    view (in a low window too: these cards are larger than the board's) and in a green frame. The part of each card in
    view is its button, at least --pick high (a fingertip with a finger), the top card whole; nothing comes to the front
    under the pointer. The cards are as large as the column has room for under its title and over the button for a new
