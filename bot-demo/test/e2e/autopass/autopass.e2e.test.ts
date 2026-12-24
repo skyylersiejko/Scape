@@ -65,6 +65,8 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`auto-pass in two browsers
     for (let tries = 1; ; tries++) {
       try {
         await closeTurnPopup(page);
+        // A new Ancient to choose (after a Grow or a Cancel) covers the whole board, the switch too: chosen first.
+        if (await page.locator('#ancient-choice-overlay').count() > 0) await press(page, '#ancient-choice-overlay .btn-ancient-choice >> nth=0');
         await press(page, '#btn-auto-pass');
         break;
       } catch (error) {

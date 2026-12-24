@@ -8,9 +8,14 @@
 // |                                            | for the blocks step see below                  |
 // | before the damage, no card on the stack    | the same, and once both have passed the damage |
 // |                                            | is dealt                                       |
+// | before the attackers, no card on the stack | the same, the turn player first; once both     |
+// |                                            | have passed the attackers step begins          |
 // | the blocks step, by the defender           | the blocks are done (finishBlocks)             |
 // | otherwise, by the turn player              | the next phase                                 |
 // | otherwise, by the other player             | priority goes back to the turn player          |
+//
+// Before the attackers the other player may cast a spell too: the turn player's step on there
+// (advancePhase, turn.ts) is their pass, and priority goes to the other player first.
 //
 // A stack that resolves during the blocks step: the blocks go on, and the defender gets priority
 // back and ends the step. When the stack has left nothing that can be blocked (it killed the only
@@ -34,7 +39,7 @@ import { illegal, type ActionHandler, type HandlerResult, type HandlerTable, typ
  */
 function afterResolution(state: GameState): GameState {
   if (finalBlowStriker(state)) return state;
-  if (inStep(state, 'pre-damage')) return beginPriorityWindow(state, state.currentTurn);
+  if (inStep(state, 'pre-damage') || inStep(state, 'pre')) return beginPriorityWindow(state, state.currentTurn);
   if (inStep(state, 'blocks')) {
     return anyBlockPossible(state) ? resetPriority(state, opponentOf(state, state.currentTurn)) : finishBlocksOp(state);
   }
@@ -69,7 +74,8 @@ const passPriority: ActionHandler<'passPriority'> = (state, actor, _action, ctx)
     const { state: passed, bothPassed } = recordPriorityPass(state, actor);
     return bothPassed ? afterResolution(resolveEntireStack(passed)) : passed;
   }
-  if (inStep(state, 'pre-damage')) {
+  // Before the attackers and before the damage both players pass in succession, as over a stack.
+  if (inStep(state, 'pre') || inStep(state, 'pre-damage')) {
     const { state: passed, bothPassed } = recordPriorityPass(state, actor);
     return bothPassed ? advancePhase(passed, passed.currentTurn) : passed;
   }

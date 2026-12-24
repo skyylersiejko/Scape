@@ -87,7 +87,6 @@ const KEEPS: readonly Row[] = [
   ['the card that Cavern of the See asks for', me => turnState(me, me, { pendingRecycle: { uid: me } }),
     me => ({ t: 'recycle', cardId: cid(other(me), 'ign1') })],
   ['main phase to combat', me => turnState(me), () => advance],
-  ['combat to the attackers step', me => combatState(me, 'pre'), () => advance],
   ['choosing attackers', me => combatState(me, 'attackers'), me => ({ t: 'declareAttackers', cardIds: [cid(me, 'mer')], on: true })],
   ['going on without an attack, up to the pass before damage', me => combatState(me, 'attackers'), () => advance],
   ['choosing blockers', me => combatState(other(me), 'blocks', me),
@@ -116,6 +115,7 @@ const ENDS: readonly Row[] = [
   ['an attack the other player can block', me => patchPlayer(combatState(me, 'attackers'), me, { attackers: [cid(me, 'mer')] }), () => advance],
   ['done blocking', me => combatState(other(me), 'blocks', me), () => ({ t: 'finishBlocks' })],
   ['the pass before damage', me => combatState(me, 'pre-damage'), () => ({ t: 'passPriority' })],
+  ['going on to the attackers: the other player may answer first', me => combatState(me, 'pre'), () => advance],
   ['answering a card with a pass', me => withStack(turnState(other(me)), other(me), me), () => ({ t: 'passPriority' })],
   ['answering a card with one of your own', me => withStack(turnState(other(me)), other(me), me),
     me => ({ t: 'playCard', cardId: cid(me, 'ign1'), target: 'opponent' })],
@@ -329,13 +329,13 @@ describe.each(SEATS)('whole turns (%s)', (_seat, me) => {
     // turn goes in one run, with no strike, and then the game waits for the other player.
     for (const [by, from] of [[me, L.windowShownMs], [you, L.windowMs]] as const) {
       const r = claimAll(s, by, T0 + from);
-      // A creature could attack, so the run ends where combat asks the other player. With
-      // the answer the turn comes back, in the second main phase, with a whole new window.
-      expect(r.phases).toEqual(['play1', 'combat/none', 'combat/pre', 'combat/attackers', 'combat/pre-damage']);
-      expect(r.counts).toEqual([0, 0, 0, 0, 0]);
+      // A creature could attack, so the run ends before the attackers, where the other player
+      // may answer first. With their pass the turn comes back, at the attackers, with a whole new window.
+      expect(r.phases).toEqual(['play1', 'combat/none', 'combat/pre']);
+      expect(r.counts).toEqual([0, 0, 0]);
       expect([r.state.winner, toActOf(r.state)]).toEqual([undefined, you]);
       const back = act(r.state, you, { t: 'passPriority' }, r.at + 1_000);
-      expect([back.phase, back.deadline]).toEqual(['play2', {
+      expect([`${back.phase}/${back.combatStep}`, back.deadline]).toEqual(['combat/attackers', {
         actors: [me], kind: 'main', since: r.at + 1_000, windowAt: r.at + 1_000, at: r.at + 1_000 + L.turnShownMs,
       }]);
       const plain = claimAll(noBeings(s, me), by, T0 + from);

@@ -66,13 +66,12 @@
         "play Landscape",
         "next phase",
         "enter combat",
+        "pass priority on Willow's Grow",
+        "enter the attackers step",
+        "enter the attackers step",
         "attack with all (2)",
         "done declaring attackers",
         "pass priority before damage",
-        "pass priority on Willow's Grow",
-        "pass priority before damage",
-        "pass priority before damage",
-        "additive damage (2)",
         "end turn"
       ],
       "log": [
@@ -82,14 +81,13 @@
         "WILLOW cast Grow — on stack.",
         "Grow resolved.",
         "WILLOW used Ancient: Nest of Swarm.",
-        "YOU chose additive unblocked damage.",
         "Combat resolved."
       ]
     },
     {
       "turn": 2,
       "who": "bot",
-      "at": 6900,
+      "at": 9000,
       "phase": "REPLENISH",
       "you": {
         "wp": 25,
@@ -97,11 +95,8 @@
         "deck": 57,
         "landscapes": 1,
         "landscapesExhausted": 0,
-        "beings": [
-          "Insect (exhausted)",
-          "Insect (exhausted)"
-        ],
-        "yard": 0,
+        "beings": [],
+        "yard": 2,
         "ancient": null,
         "handCards": [
           "Shroon",
@@ -114,16 +109,13 @@
         "exile": 0
       },
       "bot": {
-        "wp": 20,
+        "wp": 22,
         "hand": 6,
         "deck": 56,
         "landscapes": 1,
         "landscapesExhausted": 0,
-        "beings": [
-          "Insect",
-          "Insect"
-        ],
-        "yard": 1,
+        "beings": [],
+        "yard": 3,
         "ancient": null
       },
       "actions": [
@@ -145,19 +137,16 @@
     {
       "turn": 3,
       "who": "you",
-      "at": 12800,
+      "at": 44900,
       "phase": "REPLENISH",
       "you": {
-        "wp": 21,
+        "wp": 23,
         "hand": 7,
         "deck": 56,
         "landscapes": 1,
         "landscapesExhausted": 0,
-        "beings": [
-          "Insect",
-          "Insect"
-        ],
-        "yard": 0,
+        "beings": [],
+        "yard": 2,
         "ancient": null,
         "handCards": [
           "Shroon",
@@ -171,17 +160,15 @@
         "exile": 0
       },
       "bot": {
-        "wp": 20,
+        "wp": 22,
         "hand": 4,
         "deck": 55,
         "landscapes": 2,
         "landscapesExhausted": 2,
         "beings": [
-          "Insect (exhausted)",
-          "Insect (exhausted)",
           "Wasp"
         ],
-        "yard": 2,
+        "yard": 4,
         "ancient": null
       },
       "actions": [
@@ -198,10 +185,10 @@
         "use Ancient Nest of Swarm",
         "next phase",
         "enter combat",
-        "attack with all (4)",
+        "attack with all (2)",
         "done declaring attackers",
         "pass priority before damage",
-        "additive damage (3)",
+        "additive damage (1)",
         "summon Pondus",
         "pass priority on my Pondus",
         "end turn"
@@ -233,21 +220,19 @@
     {
       "turn": 4,
       "who": "bot",
-      "at": 28000,
+      "at": 61200,
       "phase": "REPLENISH",
       "you": {
-        "wp": 15,
+        "wp": 17,
         "hand": 3,
         "deck": 54,
         "landscapes": 4,
         "landscapesExhausted": 4,
         "beings": [
           "Insect (exhausted)",
-          "Insect (exhausted)",
-          "Insect (exhausted)",
           "Pondus"
         ],
-        "yard": 3,
+        "yard": 5,
         "ancient": null,
         "handCards": [
           "Shroon",
@@ -257,25 +242,20 @@
         "exile": 0
       },
       "bot": {
-        "wp": 11,
+        "wp": 15,
         "hand": 3,
         "deck": 53,
         "landscapes": 3,
         "landscapesExhausted": 0,
         "beings": [
-          "Insect",
-          "Insect",
           "Wasp"
         ],
-        "yard": 4,
+        "yard": 6,
         "ancient": null
       },
       "actions": [
         "dismiss the turn popup",
         "pass priority on Willow's Wasp",
-        "select Pondus to block",
-        "block Willow's Insect with Pondus",
-        "done blocking",
         "pass priority before damage"
       ],
       "log": [
@@ -293,21 +273,19 @@
     {
       "turn": 5,
       "who": "you",
-      "at": 34500,
+      "at": 97500,
       "phase": "REPLENISH",
       "you": {
-        "wp": 10,
+        "wp": 13,
         "hand": 4,
         "deck": 53,
         "landscapes": 4,
         "landscapesExhausted": 0,
         "beings": [
           "Insect",
-          "Insect",
-          "Insect",
           "Pondus"
         ],
-        "yard": 3,
+        "yard": 5,
         "ancient": null,
         "handCards": [
           "Shroon",
@@ -318,30 +296,25 @@
         "exile": 0
       },
       "bot": {
-        "wp": 11,
+        "wp": 15,
         "hand": 1,
         "deck": 52,
         "landscapes": 5,
         "landscapesExhausted": 3,
         "beings": [
-          "Insect (exhausted)",
           "Wasp",
           "Wasp"
         ],
-        "yard": 5,
+        "yard": 6,
         "ancient": null
       },
       "actions": [
         "dismiss the turn popup",
-        "cast Ignite at Willow's Insect",
-        "target Willow's Insect",
-        "pass priority on my Ignite",
         "next phase",
         "enter combat",
-        "attack with all (4)",
+        "attack with all (2)",
         "done declaring attackers",
         "pass priority before damage",
-        "additive damage (2)",
         "summon Cephalodon",
         "pass priority on my Cephalodon",
         "end turn"
@@ -350,9 +323,6 @@
         "--- Turn 5: YOU ---",
         "YOU drew 1 card(s).",
         "WILLOW drew 1 card(s).",
-        "YOU cast Ignite → #2 — on stack.",
-        "Ignite resolved.",
-        "YOU chose additive unblocked damage.",
         "Combat resolved.",
         "YOU played Cephalodon (exhausted 4 landscape(s)) — on stack.",
         "Cephalodon entered the battlefield."
@@ -361,31 +331,30 @@
     {
       "turn": 6,
       "who": "bot",
-      "at": 42100,
+      "at": 104700,
       "phase": "REPLENISH",
       "you": {
-        "wp": 9,
-        "hand": 3,
+        "wp": 13,
+        "hand": 4,
         "deck": 52,
         "landscapes": 4,
         "landscapesExhausted": 4,
         "beings": [
-          "Insect (exhausted)",
-          "Insect (exhausted)",
           "Pondus (exhausted)",
           "Cephalodon"
         ],
-        "yard": 5,
+        "yard": 6,
         "ancient": null,
         "handCards": [
           "Shroon",
           "Cephalodon",
+          "Ignite",
           "Cephalodon"
         ],
         "exile": 0
       },
       "bot": {
-        "wp": 9,
+        "wp": 15,
         "hand": 2,
         "deck": 51,
         "landscapes": 5,
@@ -407,7 +376,7 @@
         "WILLOW drew 1 card(s).",
         "YOU drew 1 card(s).",
         "WILLOW played Pondus (exhausted 3 landscape(s)) — on stack.",
-        "WILLOW cast Spike → #3 — on stack.",
+        "WILLOW cast Spike → #2 — on stack.",
         "Spike resolved.",
         "Pondus entered the battlefield.",
         "WILLOW chose multiplicative unblocked damage.",
@@ -417,31 +386,30 @@
     {
       "turn": 7,
       "who": "you",
-      "at": 48800,
+      "at": 141400,
       "phase": "REPLENISH",
       "you": {
-        "wp": 3,
-        "hand": 4,
+        "wp": 7,
+        "hand": 5,
         "deck": 51,
         "landscapes": 4,
         "landscapesExhausted": 0,
         "beings": [
-          "Insect",
-          "Insect",
           "Pondus"
         ],
-        "yard": 6,
+        "yard": 7,
         "ancient": null,
         "handCards": [
           "Shroon",
           "Cephalodon",
+          "Ignite",
           "Cephalodon",
           "Ignite"
         ],
         "exile": 0
       },
       "bot": {
-        "wp": 6,
+        "wp": 12,
         "hand": 1,
         "deck": 50,
         "landscapes": 5,
@@ -458,13 +426,11 @@
         "play Landscape",
         "next phase",
         "enter combat",
-        "attack with all (3)",
+        "attack with Pondus",
         "done declaring attackers",
         "pass priority before damage",
-        "additive damage (2)",
         "summon Shroon",
         "pass priority on my Shroon",
-        "sacrifice a Landscape for 1 Will-Power",
         "end turn"
       ],
       "log": [
@@ -472,27 +438,23 @@
         "YOU drew 1 card(s).",
         "WILLOW drew 1 card(s).",
         "YOU played a Landscape.",
-        "YOU chose additive unblocked damage.",
         "Combat resolved.",
         "YOU played Shroon (exhausted 5 landscape(s)) — on stack.",
-        "Shroon entered the battlefield.",
-        "YOU sacrificed a Landscape for 1 WP."
+        "Shroon entered the battlefield."
       ]
     },
     {
       "turn": 8,
       "who": "bot",
-      "at": 55200,
+      "at": 148700,
       "phase": "REPLENISH",
       "you": {
-        "wp": 4,
-        "hand": 3,
+        "wp": 7,
+        "hand": 4,
         "deck": 50,
-        "landscapes": 4,
-        "landscapesExhausted": 4,
+        "landscapes": 5,
+        "landscapesExhausted": 5,
         "beings": [
-          "Insect (exhausted)",
-          "Insect (exhausted)",
           "Pondus (exhausted)",
           "Shroon"
         ],
@@ -500,13 +462,14 @@
         "ancient": null,
         "handCards": [
           "Cephalodon",
+          "Ignite",
           "Cephalodon",
           "Ignite"
         ],
         "exile": 0
       },
       "bot": {
-        "wp": 4,
+        "wp": 12,
         "hand": 2,
         "deck": 49,
         "landscapes": 5,
@@ -536,17 +499,15 @@
     {
       "turn": 9,
       "who": "you",
-      "at": 59700,
+      "at": 183200,
       "phase": "REPLENISH",
       "you": {
-        "wp": 4,
-        "hand": 4,
+        "wp": 7,
+        "hand": 5,
         "deck": 49,
-        "landscapes": 4,
+        "landscapes": 5,
         "landscapesExhausted": 0,
         "beings": [
-          "Insect",
-          "Insect",
           "Pondus",
           "Shroon"
         ],
@@ -554,6 +515,7 @@
         "ancient": null,
         "handCards": [
           "Cephalodon",
+          "Ignite",
           "Cephalodon",
           "Ignite",
           "Shroon"
@@ -561,7 +523,7 @@
         "exile": 0
       },
       "bot": {
-        "wp": 4,
+        "wp": 12,
         "hand": 1,
         "deck": 48,
         "landscapes": 7,
@@ -574,15 +536,138 @@
         "dismiss the turn popup",
         "next phase",
         "enter combat",
-        "attack with all (4)",
+        "attack with all (2)",
         "done declaring attackers",
         "pass priority before damage",
-        "multiplicative damage (15)"
+        "pass priority on Willow's Spike",
+        "pass priority before damage",
+        "additive damage (5)",
+        "summon Shroon",
+        "pass priority on my Shroon",
+        "end turn"
       ],
       "log": [
         "--- Turn 9: YOU ---",
         "YOU drew 1 card(s).",
         "WILLOW drew 1 card(s).",
+        "📚 STUDY: Spike cast from yard! WILLOW takes 6 WP damage (the spell will be exiled).",
+        "Spike resolved.",
+        "YOU chose additive unblocked damage.",
+        "Combat resolved.",
+        "YOU played Shroon (exhausted 5 landscape(s)) — on stack.",
+        "Shroon entered the battlefield."
+      ]
+    },
+    {
+      "turn": 10,
+      "who": "bot",
+      "at": 191800,
+      "phase": "REPLENISH",
+      "you": {
+        "wp": 7,
+        "hand": 5,
+        "deck": 48,
+        "landscapes": 5,
+        "landscapesExhausted": 5,
+        "beings": [
+          "Shroon (exhausted)",
+          "Shroon"
+        ],
+        "yard": 8,
+        "ancient": null,
+        "handCards": [
+          "Cephalodon",
+          "Ignite",
+          "Cephalodon",
+          "Ignite",
+          "Wasp"
+        ],
+        "exile": 0
+      },
+      "bot": {
+        "wp": 1,
+        "hand": 2,
+        "deck": 47,
+        "landscapes": 4,
+        "landscapesExhausted": 0,
+        "beings": [],
+        "yard": 12,
+        "ancient": null
+      },
+      "actions": [
+        "dismiss the turn popup",
+        "pass priority on Willow's Cephalodon",
+        "select Shroon to block",
+        "block Willow's Cephalodon with Shroon",
+        "done blocking",
+        "pass priority before damage"
+      ],
+      "log": [
+        "--- Turn 10: WILLOW ---",
+        "WILLOW drew 1 card(s).",
+        "YOU drew 1 card(s).",
+        "WILLOW played Cephalodon (exhausted 4 landscape(s)) — on stack.",
+        "Cephalodon entered the battlefield.",
+        "Combat resolved."
+      ]
+    },
+    {
+      "turn": 11,
+      "who": "you",
+      "at": 227100,
+      "phase": "REPLENISH",
+      "you": {
+        "wp": 7,
+        "hand": 6,
+        "deck": 47,
+        "landscapes": 5,
+        "landscapesExhausted": 0,
+        "beings": [
+          "Shroon",
+          "Shroon"
+        ],
+        "yard": 8,
+        "ancient": null,
+        "handCards": [
+          "Cephalodon",
+          "Ignite",
+          "Cephalodon",
+          "Ignite",
+          "Wasp",
+          "Insect"
+        ],
+        "exile": 0
+      },
+      "bot": {
+        "wp": 1,
+        "hand": 2,
+        "deck": 46,
+        "landscapes": 4,
+        "landscapesExhausted": 4,
+        "beings": [],
+        "yard": 13,
+        "ancient": null
+      },
+      "actions": [
+        "dismiss the turn popup",
+        "cast Ignite at Willow",
+        "target Willow",
+        "pass priority on my Ignite",
+        "next phase",
+        "enter combat",
+        "attack with all (2)",
+        "done declaring attackers",
+        "pass priority before damage",
+        "multiplicative damage (25)"
+      ],
+      "log": [
+        "--- Turn 11: YOU ---",
+        "YOU drew 1 card(s).",
+        "WILLOW drew 1 card(s).",
+        "YOU cast Ignite → opponent — on stack.",
+        "WILLOW sacrificed a Landscape for 1 WP.",
+        "WILLOW sacrificed a Landscape for 1 WP.",
+        "Ignite resolved.",
         "YOU chose multiplicative unblocked damage.",
         "Combat resolved.",
         "YOU WINS!"
@@ -593,38 +678,37 @@
     "result": "victory",
     "title": "VICTORY!",
     "text": "You defeated the bot!",
-    "at": 63400,
+    "at": 234500,
     "you": {
-      "wp": 4,
-      "hand": 5,
-      "deck": 48,
-      "landscapes": 4,
+      "wp": 6,
+      "hand": 6,
+      "deck": 46,
+      "landscapes": 5,
       "landscapesExhausted": 0,
       "beings": [
-        "Insect (exhausted)",
-        "Insect (exhausted)",
-        "Pondus (exhausted)",
+        "Shroon (exhausted)",
         "Shroon (exhausted)"
       ],
-      "yard": 7,
+      "yard": 9,
       "ancient": null,
       "handCards": [
         "Cephalodon",
         "Cephalodon",
         "Ignite",
-        "Shroon",
-        "Wasp"
+        "Wasp",
+        "Insect",
+        "Merfolk"
       ],
       "exile": 0
     },
     "bot": {
       "wp": 0,
-      "hand": 2,
-      "deck": 47,
-      "landscapes": 7,
-      "landscapesExhausted": 0,
+      "hand": 3,
+      "deck": 45,
+      "landscapes": 2,
+      "landscapesExhausted": 2,
       "beings": [],
-      "yard": 10,
+      "yard": 15,
       "ancient": null
     }
   },

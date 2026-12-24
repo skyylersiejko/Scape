@@ -23,7 +23,7 @@ import type { GameConfig } from '../types';
  * shapes, action encoding, rules, or anything that changes how a log replays
  * (engine rules, RNG consumption order, id scheme, digest).
  */
-export const PROTOCOL_VERSION = 5;
+export const PROTOCOL_VERSION = 6;
 
 // ---------------------------------------------------------------------------
 // Limits: the protocol's timings and bounds. They are built-in constants, never

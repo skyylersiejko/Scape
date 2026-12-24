@@ -295,6 +295,7 @@ export function advancePhase(state: GameState, uid: string): GameState {
     case 'end': return endTurn(state);
   }
   switch (state.combatStep) {
+    // Before the attackers both players may act, the turn player first (actions/priority.ts).
     case 'none': return to({ combatStep: 'pre' });
     case 'pre': return to({ combatStep: 'attackers' });
     // With nothing to block, or nobody to do it, straight to the last answers before the damage.

@@ -744,6 +744,13 @@ describe('with the real engine and Willow', () => {
     return withDeck(setSide(s, BOT, { wp: botWp, lands: [], hand: cards('ignite', 1, 9300) }), BOT, []);
   }
 
+  /** Willow goes into combat: the player, with a spell in hand, has its answer before her attackers, and passes it. */
+  async function passBeforeWillowsAttack(lc: LocalBotController, el: HTMLElement): Promise<void> {
+    await until(() => lc.state.combatStep === 'pre' && lc.state.priorityPlayer === HUMAN && !!q(el, '#btn-pass-priority')
+      && !q(el, '#turn-popup-overlay'), 10_000, 'the player\'s answer before Willow\'s attackers');
+    click(q(el, '#btn-pass-priority'));
+  }
+
   /** From the board: End Turn; Willow's turn casts its Ignite at the player; the player passes, Willow passes, it resolves. */
   async function endTurnIntoWillowsIgnite(lc: LocalBotController, el: HTMLElement): Promise<void> {
     click(q(el, '#btn-end-turn'));
@@ -887,6 +894,8 @@ describe('with the real engine and Willow', () => {
       const { lc, el, sent } = openLocal(s);
       click(q(el, '#btn-next-phase')); // play 1 → combat
       click(q(el, '#btn-next-phase')); // Choose Attackers: through pre-combat to the attackers
+      await vi.advanceTimersByTimeAsync(1_200); // Willow may answer before the attackers: she passes
+      expect(lc.state.combatStep).toBe('attackers');
       click(q(el, '#my-being-zone .card[data-id="c9400"]'));
       click(q(el, '#btn-done-attackers')); // → pre-damage, the player holding priority
       expect([lc.state.combatStep, lc.state.priorityPlayer]).toEqual(['pre-damage', HUMAN]);
@@ -900,7 +909,8 @@ describe('with the real engine and Willow', () => {
       expect(q(el, '.action-bar')).toBeNull();
       expect(q(el, '#btn-pass-priority')).toBeNull();
       await vi.advanceTimersByTimeAsync(5_000); // no auto-pass for Willow, nothing else runs
-      expect(moves(sent, BOT)).toEqual([{ t: 'passPriority' }]);
+      // Her pass before the attackers, and over the Ignite.
+      expect(moves(sent, BOT)).toEqual([{ t: 'passPriority' }, { t: 'passPriority' }]);
 
       click(q(el, '#final-blow-decline'));
       expect(result(lc.state)).toEqual([BOT, 'life']);
@@ -1059,6 +1069,7 @@ describe('with the real engine and Willow', () => {
       s = withDeck(setSide(s, BOT, { wp: 2, lands: cards('merfolk', 1, 9400), hand: [] }), BOT, []);
       const { lc, el, sent } = openLocal(s);
       click(q(el, '#btn-end-turn'));
+      await passBeforeWillowsAttack(lc, el);
       // Willow attacks with the Merfolk; at pre-damage Willow passes, then the player.
       await until(() => lc.state.combatStep === 'pre-damage' && lc.state.priorityPlayer === HUMAN && !!q(el, '#btn-pass-priority')
         && !q(el, '#turn-popup-overlay'), 10_000, 'the player\'s pass before damage');
@@ -1096,6 +1107,7 @@ describe('with the real engine and Willow', () => {
       s = withDeck(setSide(s, BOT, { wp: 3, lands: cards('merfolk', 1, 9400), hand: [] }), BOT, []);
       const { lc, el, sent } = openLocal(s);
       click(q(el, '#btn-end-turn'));
+      await passBeforeWillowsAttack(lc, el);
       await until(() => lc.state.combatStep === 'blocks' && !!q(el, '#btn-done-blocks') && !q(el, '#turn-popup-overlay'),
         10_000, 'the player\'s blocks step');
       expect(lc.state.p2State.attackers).toEqual(['c9400']);

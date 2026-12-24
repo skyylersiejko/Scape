@@ -1,0 +1,122 @@
+# The Windows installer of each release, checked on real Windows machines (an x64 Windows Server
+# 2022 and 2025, and Windows 11 on ARM, where the x64 app runs emulated): it installs the way a
+# double-click does, the app the installer starts has to show a window, the page in it the start
+# screen, and so does the app started from its desktop shortcut. What it saw (screenshots, the
+# app's log, the page's words, Windows' error and Defender logs) is kept as an artifact.
+# Runs when a release is published, or by hand for any release.
+name: Windows installer check
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release whose installer is checked, such as v1.4.1
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-11-arm, windows-2022, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      TAG: ${{ github.event.release.tag_name || github.event.inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+
+      - name: The machine
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Get-ComputerInfo -Property WindowsProductName, WindowsVersion, OsBuildNumber, OsArchitecture | Format-List | Tee-Object out\machine.txt
+          "processor: $env:PROCESSOR_ARCHITECTURE, $((Get-CimInstance Win32_Processor).Name)" | Tee-Object out\machine.txt -Append
+
+      - name: The installer of the release
+        shell: pwsh
+        run: |
+          $version = $env:TAG.TrimStart('v')
+          New-Item -ItemType Directory -Force dl | Out-Null
+          Invoke-WebRequest -Uri "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:TAG/Scape-Setup-$version-win.exe" -OutFile "dl\Scape-Setup-$version-win.exe"
+          Get-ChildItem dl | Format-Table Name, Length
+          Get-FileHash dl\*.exe -Algorithm SHA256 | Format-List
+          Get-AuthenticodeSignature dl\*.exe | Format-List Status, StatusMessage
+
+      - name: Install as a double-click does, and wait for the app it starts
+        shell: pwsh
+        run: |
+          . "$env:GITHUB_WORKSPACE\.github\windows-check\check.ps1"
+          $setup = (Get-ChildItem dl\Scape-Setup-*-win.exe).FullName
+          $start = Get-Date
+          $start.ToString('o') | Set-Content out\start.txt
+          $p = Start-Process -FilePath $setup -PassThru
+          foreach ($s in 2, 4, 7, 11) {
+            Start-Sleep -Seconds ([Math]::Max(0, $s - [int]((Get-Date) - $start).TotalSeconds))
+            Shot "installing-${s}s"
+          }
+          if (-not $p.WaitForExit(300000)) { Shot 'installer-stuck'; throw 'the installer is still running after 5 minutes' }
+          "installer exit code $($p.ExitCode) after $([int]((Get-Date) - $start).TotalSeconds) s"
+          if ($p.ExitCode -ne 0) { throw "the installer ended with $($p.ExitCode)" }
+          $link = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Scape.lnk'
+          "start menu shortcut: $(Test-Path (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Scape.lnk'))"
+          if (-not (Test-Path $link)) { throw 'no desktop shortcut' }
+          $exe = (New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath
+          "installed at: $exe"
+          if (-not (Test-Path $exe)) { throw 'the shortcut leads nowhere' }
+          $exe | Set-Content out\exe.txt
+          Start-Sleep -Seconds 20
+          Shot 'after-install'
+          Apps 'after the installer'
+
+      - name: Start the installed app with its log and a debugging port
+        shell: pwsh
+        run: |
+          . "$env:GITHUB_WORKSPACE\.github\windows-check\check.ps1"
+          Get-Process Scape -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 3
+          $env:ELECTRON_ENABLE_LOGGING = '1'
+          $app = Start-Process -FilePath (Get-Content out\exe.txt) -ArgumentList '--enable-logging', '--remote-debugging-port=9333' -RedirectStandardError out\app-stderr.txt -RedirectStandardOutput out\app-stdout.txt -PassThru
+          Start-Sleep -Seconds 25
+          Shot 'app'
+          Apps 'started by hand'
+          node "$env:GITHUB_WORKSPACE\.github\windows-check\page.mjs" 9333 | Tee-Object out\page.txt
+          Get-Process Scape -ErrorAction SilentlyContinue | Stop-Process -Force
+          if (-not (Select-String -Path out\page.txt -Pattern '"text":"START' -Quiet)) { throw 'the page does not show the start screen' }
+
+      - name: Start it from its shortcut, as a user does
+        shell: pwsh
+        run: |
+          . "$env:GITHUB_WORKSPACE\.github\windows-check\check.ps1"
+          Start-Sleep -Seconds 3
+          Start-Process -FilePath (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Scape.lnk')
+          Start-Sleep -Seconds 25
+          Shot 'shortcut'
+          Apps 'started from the shortcut'
+
+      - name: What Windows recorded
+        if: always()
+        shell: pwsh
+        run: |
+          $start = if (Test-Path out\start.txt) { [datetime](Get-Content out\start.txt) } else { (Get-Date).AddHours(-1) }
+          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $start } -ErrorAction SilentlyContinue |
+            Where-Object { $_.Level -le 3 -or $_.Message -match 'Scape' } |
+            Format-List TimeCreated, ProviderName, Id, LevelDisplayName, Message | Out-File out\application-events.txt
+          Get-MpThreatDetection -ErrorAction SilentlyContinue | Format-List | Out-File out\defender-detections.txt
+          Get-ChildItem (Join-Path $env:LOCALAPPDATA 'CrashDumps') -ErrorAction SilentlyContinue | Format-Table Name, Length | Out-File out\crashdumps.txt
+          Get-Content out\application-events.txt -TotalCount 80
+          Get-Content out\defender-detections.txt
+          Get-Content out\app-stderr.txt -TotalCount 80 -ErrorAction SilentlyContinue
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-installer-check-${{ matrix.os }}
+          path: out

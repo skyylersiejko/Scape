@@ -293,7 +293,8 @@ function actionBar(gs: GameState, { seat, wide, can }: Table, ritual: boolean): 
   } else if (wait !== 'main' && wait !== 'early') {
     // Label the window the player is actually in, so "pass" is not ambiguous. The wide board's line says it
     // ("Last answers before the damage"), and the button at its foot has room for two words.
-    pass = passing('btn-gold pulse-anim', wait === 'predamage' && !wide ? `${icon('bolt')} Pass Priority (before damage)` : undefined);
+    const before = wait === 'predamage' ? 'damage' : wait === 'respond' && gs.phase === 'combat' && gs.combatStep === 'pre' ? 'attackers' : null;
+    pass = passing('btn-gold pulse-anim', before && !wide ? `${icon('bolt')} Pass Priority (before ${before})` : undefined);
   } else if (playing) {
     // End Turn first on the left: never where Pass Priority stands (at the right end, or on the wide
     // board at the foot of the stack), so a second quick press on Pass Priority can't end the turn.

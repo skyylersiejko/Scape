@@ -448,15 +448,19 @@ function canWait(w: Window, moves: readonly GameAction[]): boolean {
     && position(here) === position(later.stack.length > 0 ? projectWindow(later, w.ctx) : later);
 }
 
+/** A player's landscapes and beings in play, those of the ritual zone included. */
+const keptOf = (p: PlayerGameState): CardInstance[] => [...p.battlefield, ...p.ritualZone].filter(c => isLandscape(c) || isBeing(c));
+
 /**
  * What is worth having, for one player: more of each is better for them. Their yard is left out: a card more or
- * less there is too little to stop for.
+ * less there is too little to stop for. Damage counts only on the cards of `both`, those in play either way: a card
+ * that is gone takes its damage with it, and that is no gain.
  */
-function worth(p: PlayerGameState): Record<string, number> {
-  const kept = [...p.battlefield, ...p.ritualZone].filter(c => isLandscape(c) || isBeing(c));
+function worth(p: PlayerGameState, both: ReadonlySet<CardId>): Record<string, number> {
+  const kept = keptOf(p);
   const out: Record<string, number> = {
     wp: p.willPower, hand: p.hand.length, ancient: p.ancient ? 1 : 0,
-    untapped: kept.filter(c => !c.exhausted).length, unhurt: -kept.reduce((n, c) => n + c.counters, 0),
+    untapped: kept.filter(c => !c.exhausted).length, unhurt: -kept.reduce((n, c) => n + (both.has(c.id) ? c.counters : 0), 0),
   };
   for (const c of kept) out[c.defId] = (out[c.defId] ?? 0) + 1;
   return out;
@@ -470,8 +474,16 @@ function betterIn(a: GameState, b: GameState, uid: Uid): boolean {
   const foe = opponentOf(a, uid);
   if (a.winner || b.winner) return (a.winner === uid && b.winner !== uid) || (b.winner === foe && a.winner !== foe);
   const more = (x: Record<string, number>, y: Record<string, number>) => Object.keys({ ...x, ...y }).some(k => (x[k] ?? 0) > (y[k] ?? 0));
-  return more(worth(getPlayerState(a, uid)), worth(getPlayerState(b, uid)))
-    || more(worth(getPlayerState(b, foe)), worth(getPlayerState(a, foe)));
+  // One player's worth in `a` and in `b`.
+  const sides = (who: Uid): [Record<string, number>, Record<string, number>] => {
+    const [inA, inB] = [getPlayerState(a, who), getPlayerState(b, who)];
+    const there = new Set(ids(keptOf(inB)));
+    const both = new Set(ids(keptOf(inA)).filter(id => there.has(id)));
+    return [worth(inA, both), worth(inB, both)];
+  };
+  const [mineA, mineB] = sides(uid);
+  const [theirsA, theirsB] = sides(foe);
+  return more(mineA, mineB) || more(theirsB, theirsA);
 }
 
 /**
@@ -566,24 +578,32 @@ function ancientPlans(w: Window): GameAction[][] {
  * The spells of my yard that I could study here, as plans, each after as many landscapes given
  * up as it takes to survive it. Each spell once, at every target but my own cards in play: hurting
  * those is never worth a stop. With another price only where the price itself can come to something:
- * it gives up a card that I am about to lose, or it keeps every landscape for a Grow that brings my tenth.
+ * it gives up a card that I am about to lose; it keeps a card that the first price gives up and that
+ * the window does something to or that does something in it (hurt, tapped or gone by its end, or in
+ * combat); or it keeps every landscape for a Grow that brings my tenth.
  */
 function studyPlans(w: Window): GameAction[][] {
   const board = boardOf(w.tidied, w.uid);
   const { me } = board;
-  const kept = new Set(ids(mine(w, w.end).battlefield));
+  const atEnd = new Map(mine(w, w.end).battlefield.map(c => [c.id, c]));
+  const kept = new Set(atEnd.keys());
   const mineInPlay = new Set(ids(inPlay(me)));
   const landscapes = new Set(ids(inPlay(me).filter(isLandscape)));
+  const touched = new Set([...me.attackers, ...Object.keys(me.blockers), ...ids(inPlay(me).filter(c => {
+    const then = atEnd.get(c.id);
+    return !then || then.counters !== c.counters || then.exhausted !== c.exhausted;
+  }))]);
   // The generator gives a spell's first price at every target, then its other prices.
-  const firstPrice = new Map<CardId, string>();
+  const firstPrice = new Map<CardId, readonly CardId[]>();
   return GENERATORS.study(board).flatMap(study => {
     const spell = me.yard.find(c => c.id === study.yardSpellId)!;
     if (!isFirstCopy(me.yard, spell) || mineInPlay.has(study.target ?? '')) return [];
     const given = study.sacrificeIds;
-    const price = given.join();
-    if (!firstPrice.has(spell.id)) firstPrice.set(spell.id, price);
+    if (!firstPrice.has(spell.id)) firstPrice.set(spell.id, given);
+    const first = firstPrice.get(spell.id)!;
     const tenth = spell.defId === 'grow' && landscapes.size === WIN_CONDITION_LANDSCAPES - 1 && !given.some(id => landscapes.has(id));
-    if (price !== firstPrice.get(spell.id) && !tenth && given.every(id => kept.has(id))) return [];
+    const keepsTouched = first.some(id => touched.has(id) && !given.includes(id));
+    if (given.join() !== first.join() && !tenth && !keepsTouched && given.every(id => kept.has(id))) return [];
     const lands = GENERATORS.sacrificeLandscape(board).filter(a => !given.includes(a.cardId));
     const short = Math.max(0, studyDamage(w.state, spell) + 1 - me.willPower);
     return lands.length < short ? [] : [[...lands.slice(0, short), study]];
@@ -682,9 +702,12 @@ const REASONS: { readonly [R in ResponseReason]: (w: Window) => boolean } = {
     || anyTimePlans(w).some(plan => !canWait(w, plan))
     || (canBeFinished(w, w.state) && !canBeFinished(w, w.harvested)),
 
-  /** I still have a ritual's target or a new Ancient to choose, or a ritual's message has just come up. */
+  /**
+   * I still have a ritual's target or a new Ancient to choose, or a ritual's message has just come up. Or the damage
+   * choice, which the attacker may make over a live stack: the damage is dealt before the stack resolves.
+   */
   decision: w => w.state.pendingRitualPopup !== undefined
-    || (['resolveRitualTarget', 'cancelRitualTarget', 'reselectAncient'] as const).some(t => can(w, t)),
+    || (['resolveRitualTarget', 'cancelRitualTarget', 'reselectAncient', 'chooseDamageMode'] as const).some(t => can(w, t)),
 };
 
 /**

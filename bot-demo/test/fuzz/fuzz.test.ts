@@ -110,7 +110,8 @@ describe('fuzz: a failure comes with its seed, step and a short move list', () =
   };
 
   it('is shortened to fewer moves that still show it, and printed', { timeout: 30_000 }, () => {
-    const spec = specFor(5);
+    // A seed whose game crowds the battlefields (since the answers before the attackers, protocol 6, seed 5's does not).
+    const spec = specFor(6);
     const g = playFuzzGame(spec, { level: 'ci', probe: crowded });
     const found = g.violations.find(v => v.id === 'probe');
     expect(found).toBeDefined();
@@ -122,7 +123,7 @@ describe('fuzz: a failure comes with its seed, step and a short move list', () =
     const again = replaySteps(spec, r.steps, r.idleSince, { probe: crowded, level: 'ci' });
     expect(again.violations.map(v => [v.id, v.step])).toEqual([['probe', r.steps.length]]);
     const text = reproText(r);
-    expect(text).toContain(`seed 5 (${spec.mode}`);
+    expect(text).toContain(`seed 6 (${spec.mode}`);
     expect(text).toContain(`probe at step ${found!.step}`);
     expect(text.split('\n').length).toBe(2 + (r.idleSince !== null ? 1 : 0) + r.steps.length);
   });

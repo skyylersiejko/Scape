@@ -26,9 +26,10 @@ function pass(s: GameState, by: string): GameState {
     const r = recordPriorityPass(s, by);
     if (!r.bothPassed) return r.state;
     const resolved = resolveEntireStack(r.state);
-    return inStep(resolved, 'pre-damage') ? beginPriorityWindow(resolved, resolved.currentTurn) : resolved;
+    return inStep(resolved, 'pre-damage') || inStep(resolved, 'pre') ? beginPriorityWindow(resolved, resolved.currentTurn) : resolved;
   }
-  if (inStep(s, 'pre-damage')) {
+  // Before the damage and before the attackers both pass in turn.
+  if (inStep(s, 'pre-damage') || inStep(s, 'pre')) {
     const r = recordPriorityPass(s, by);
     return r.bothPassed ? advancePhase(r.state, r.state.currentTurn) : r.state;
   }
@@ -114,6 +115,13 @@ function candidates(s: GameState, tried: Set<string>): Candidate[] {
   }
   if (inStep(s, 'pre-damage')) {
     add({ label: `${holder} passes before damage`, by: holder, action: { t: 'passPriority' }, engine: x => pass(x, holder) });
+    return out;
+  }
+  // Before the attackers the turn player's step on is its pass (actions/turn.ts), and then the other player passes.
+  if (inStep(s, 'pre')) {
+    add(holder === turn
+      ? { label: `${turn} advances`, by: turn, action: { t: 'advancePhase' }, engine: x => pass(x, turn) }
+      : { label: `${holder} passes before the attackers`, by: holder, action: { t: 'passPriority' }, engine: x => pass(x, holder) });
     return out;
   }
   if (holder !== turn) {
