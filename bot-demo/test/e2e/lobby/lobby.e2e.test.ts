@@ -7,6 +7,7 @@ import { launchChrome, newE2EContext, type E2EContext, type NetworkOptions } fro
 import { assertNoUnexpectedConsole, type ConsoleCapture } from '../lib/console.ts';
 import { clickVisible } from '../lib/input.ts';
 import { TEST_RESULTS_DIR } from '../lib/paths.ts';
+import { versionProblems } from '../lib/versionLabel.ts';
 
 /**
  * Visual check of the online lobby, with its tabs, banner and columns, and of the match-found banner.
@@ -354,6 +355,7 @@ describe('online lobby harness', () => {
           expect(await cutWords(page)).toEqual([]);
           expect(await smallLetters(page)).toEqual([]);
           expect(await onScreen(page, c.primary), `${c.primary} on screen without scrolling`).toBe(true);
+          expect(await versionProblems(page), 'the version in the corner').toEqual([]);
         });
       });
     }
@@ -376,6 +378,7 @@ describe('online lobby harness', () => {
             expect(await sidewaysOverflow(page, LOBBY_PARTS), `${tab} ${part}`).toEqual([]);
             expect(await cutWords(page), `${tab} ${part}`).toEqual([]);
             expect(await smallLetters(page)).toEqual([]);
+            expect(await versionProblems(page), `${tab} ${part}: the version in the corner`).toEqual([]);
           }
         }
         // The end of the list must be reachable.

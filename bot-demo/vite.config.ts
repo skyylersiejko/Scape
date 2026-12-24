@@ -1,5 +1,6 @@
 import { defineConfig, searchForWorkspaceRoot, type Plugin } from 'vite';
 import { liveProject } from './tools/live';
+import { versionLabel } from './tools/versionLabel';
 
 const base = '/bot-demo/';
 
@@ -19,7 +20,7 @@ const typefaceWithThePage: Plugin = {
 
 export default defineConfig(({ mode }) => ({
   base,
-  plugins: [typefaceWithThePage],
+  plugins: [typefaceWithThePage, versionLabel()],
   define: liveProject(mode),
   // The Rules tab reads the website's rule book (src/rulebook.json), so that the game and the website
   // say the same words. It sits outside this folder; the dev server may serve that one file too.

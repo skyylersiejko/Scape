@@ -5,6 +5,7 @@ import { GUEST_NAME_STORAGE_KEY } from '../../../src/net/auth.ts';
 import { GUEST_NAME_RE, emailKey, inboxPath } from '../../../src/net/contract.ts';
 import { deleteUsers, newAddress, resetByMail, verifyByMail } from '../../net/account-emulator.ts';
 import { launchChrome } from '../lib/browser.ts';
+import { versionProblems } from '../lib/versionLabel.ts';
 import { assertNoUnexpectedConsole, type AllowRule } from '../lib/console.ts';
 import {
   AUTH_USER_KEY, Namespace, hash, lobbyPhase, openLobby, openOwnAccount, press, projectFromEnv, reopen, sleep, suiteEnabled, text, until,
@@ -420,11 +421,15 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`accounts in the browser (
         expect(await hash(page)).toBe('#/signin');
       };
 
-      // A first visit: the window, on Sign in. Esc closes it, and the start screen stays.
+      // A first visit: the window, on Sign in. Esc closes it, and the start screen stays. The version is in the
+      // corner of each screen (N20.12) and lies over nothing.
       await page.goto(url);
+      await page.waitForSelector('#btn-play-online');
+      expect(await versionProblems(page), 'the start screen').toEqual([]);
       await press(page, '#btn-play-online');
       await inWindow('sign-in');
       expect([await read(page, '#account-title'), await read(page, '#btn-signin-continue')]).toEqual(['Play Online', 'Continue as guest']);
+      expect(await versionProblems(page), 'the window').toEqual([]);
       await page.keyboard.press('Escape');
       // Back in history to the page it was opened from: a first visit has no hash.
       await until('the start screen', () => hash(page), (now) => now === '' || now === '#/');
@@ -439,6 +444,8 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`accounts in the browser (
       const guest = (await read(page, '#lobby-you')).replace(/^You are /, '');
       expect(guest).toMatch(GUEST_NAME_RE);
       const uid = (await uidOf(page))!;
+      await page.waitForSelector('#btn-chat-dock', { state: 'visible' });
+      expect(await versionProblems(page), 'the lobby, with the chat bar').toEqual([]);
 
       // Each time a guest presses Play Online: the window again. An account made there keeps the
       // guest's games (the same uid), asks for the email, and Continue leads to the lobby.
@@ -458,6 +465,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`accounts in the browser (
       // Signed out, the browser is a guest's again: Play Online opens the window, and signing in there
       // loads the page again into the lobby, as the account.
       await toAccount(page, 'verify');
+      expect(await versionProblems(page), 'the account page').toEqual([]);
       await press(page, '#btn-account-sign-out');
       await account(page, 'create');
       await until('a new guest', () => uidOf(page), (now) => now !== null && now !== uid);

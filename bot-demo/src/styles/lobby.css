@@ -336,7 +336,8 @@
   [data-layout='narrow'][data-tab='people'] .lobby-columns { grid-template: 'switch' auto 'side' minmax(0, 1fr) 'tabs' auto / minmax(0, 1fr); }
   .lobby-pages { --pad: 10px; background: none; border: 0; }
   .lobby-side .lobby-panel { border-width: 0; box-shadow: none; }
-  .lobby-tabs { gap: 0; background: var(--bg2); border-top: 2px solid var(--border); }
+  /* 20 px under the tabs for the version in the corner (style.css #app-version). */
+  .lobby-tabs { gap: 0; padding-bottom: 20px; background: var(--bg2); border-top: 2px solid var(--border); }
   .lobby-online .lobby-tabs .lobby-tab { flex-basis: 0; min-height: 50px; padding: 4px 2px; font-size: 13px; background: none; border: 0; border-radius: 0; box-shadow: none; }
   .lobby-tab-long { display: none; }
   .lobby-tab-short { display: inline; }

@@ -3,9 +3,10 @@
    in a match the list and the windows are in the Chats tab's panel (chats.css). The friends' rows in the list
    are friends.css's. A phone has no dock: its lobby has the threads in People. */
 
+/* It leaves the corner to the version (style.css #app-version): 100 px from the right edge, not 20. */
 .chat-dock {
-  position: fixed; z-index: 9000; right: calc(20px + env(safe-area-inset-right)); bottom: 0;
-  display: flex; align-items: flex-end; gap: 12px; max-width: calc(100vw - 40px); pointer-events: none;
+  position: fixed; z-index: 9000; right: calc(var(--version-room) + 16px + env(safe-area-inset-right)); bottom: 0;
+  display: flex; align-items: flex-end; gap: 12px; max-width: calc(100vw - var(--version-room) - 36px); pointer-events: none;
 }
 .chat-dock[hidden], :is(.chat-dock, .chats-panel) [hidden] { display: none !important; }
 .chat-dock > * { pointer-events: auto; }
