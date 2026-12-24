@@ -13,6 +13,7 @@ import { CARD_DEFS } from '../../src/game/constants';
 import { createInitialGameState, getPlayerState } from '../../src/game/engine';
 import { applyAction } from '../../src/game/reducer';
 import { GameScreen } from '../../src/screens/GameScreen';
+import { RITUAL_TIPS_KEY } from '../../src/ui/ritualTips';
 import { seen } from '../ui/seen';
 import { DESKTOP, FakeOnlineController, PHONE, SEED, T, mount, windowSize, withPlayer } from '../match/local/fakes';
 
@@ -64,6 +65,7 @@ afterEach(() => {
   screen?.destroy();
   screen = null;
   document.body.innerHTML = '';
+  localStorage.removeItem(RITUAL_TIPS_KEY);
   vi.useRealTimers();
 });
 
@@ -242,12 +244,21 @@ describe('the wide board, laid out as in Magic', () => {
     ann({ t: 'ritualAdd', cardId: 'c9150' });
     expect([head(), way()]).toEqual([['zone-label Ritual', 'btn-zone-undo [return] Undo'],
       'On the way: Ignite Surge 1 of 4, next a Landscape · Primal Ignite 1 of 5, next a Landscape · Two for a Card 1 of 2, next another Landscape']);
-    // The whole line is its tooltip too: where the window is small the styles show the names and the numbers only.
-    expect(el.querySelector('.ritual-way')?.getAttribute('title')).toBe(way());
+    // Where the window is small the styles show the names and the numbers only: each ritual's tooltip says where it
+    // stands (ui/ritualTips.ts); with the tooltips switched off, the whole line is its title.
     expect([...el.querySelectorAll('.ritual-way > .way-entry')].map((e) => seen(e.firstChild))).toEqual(['Ignite Surge', 'Primal Ignite', 'Two for a Card']);
+    expect([...el.querySelectorAll<HTMLElement>('.ritual-way > .way-entry')].map((e) => [e.dataset.ritual, e.dataset.ritualNow])).toEqual([
+      ['Ignite Surge', 'On the way: 1 of 4, next a Landscape'],
+      ['Primal Ignite', 'On the way: 1 of 5, next a Landscape'],
+      ['Two for a Card', 'On the way: 1 of 2, next another Landscape'],
+    ]);
+    expect(el.querySelector('.ritual-way')?.hasAttribute('title'), 'no title under the tooltips').toBe(false);
+    localStorage.setItem(RITUAL_TIPS_KEY, 'off');
     ann({ t: 'ritualAdd', cardId: 'c9151' });
     expect(head()).toEqual(['btn-zone-draw [draw] Draw a card for both', 'btn-zone-undo [return] Undo']);
     expect(way()).toBe('On the way: Ignite Surge 2 of 4, next an Ignite · Primal Ignite 2 of 5, next an Insect');
+    expect(el.querySelector('.ritual-way')?.getAttribute('title')).toBe(way());
+    localStorage.removeItem(RITUAL_TIPS_KEY);
     ann({ t: 'ritualAdd', cardId: 'c9101' });
     expect([head(), way()]).toEqual([['zone-label Ritual', 'btn-zone-undo [return] Undo'], 'On the way: Ignite Surge 3 of 4, next a Merfolk']);
     ann({ t: 'ritualAdd', cardId: 'c9152' });

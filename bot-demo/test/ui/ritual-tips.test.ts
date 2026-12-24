@@ -1,0 +1,192 @@
+// @vitest-environment happy-dom
+// The ritual tooltips (ui/ritualTips.ts; the owner, 24 Dec 2026: "put tool tips on all ritual based buttons (can be
+// turned off in settings. on by default)"). Every name the game uses for a ritual finds the rule book's entry; a stack
+// ritual says that it comes after the stack; the tooltip shows on a mouse's hover and the keyboard's focus, never on a
+// touch, and only while the setting is on, which is this device's and on until switched off.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { RITUAL_RECIPES, TWO_FOR_A_CARD } from '../../src/game/engine';
+import { RITUALS } from '../../src/screens/board/popups';
+import {
+  DISCARD_THREE, RITUALS_MENU, RITUAL_TIPS_KEY, attachRitualTips, ritualAttrs, ritualOfMessage, ritualTip, ritualTipsOn, setRitualTips,
+} from '../../src/ui/ritualTips';
+import { ENTRIES, OTHER_RITUALS } from '../../src/ui/rulesLookup';
+
+/** Every ritual message the engine raises, one of each kind, as it writes them (engine.ts). */
+const MESSAGES: ReadonlyArray<readonly [message: string, ritual: string]> = [
+  ['🔥 IGNITE SURGE: Ignite charges with +1 bonus damage! Choose a target.', 'Ignite Surge'],
+  ['🔥 PRIMAL IGNITE: Ignite charges with +1 bonus damage! Choose a target.', 'Primal Ignite'],
+  ['🦅 FLOCK CONTROL: Sacrifice two flyers — choose an opponent being to gain control of!', 'Flock Control'],
+  ["🚫 VOID CANCEL: 5-card yard threshold met — opponent's graveyard exiled!", 'Void Cancel'],
+  ["🚫 5-YARD RITUAL: Exiled opponent's graveyard & countered Grow!", 'Void Cancel'],
+  ['⚡ DOUBLE CANCEL SPIKE: both Cancels are free, and the Spike deals 2 more!', 'Double Cancel Spike'],
+  ['⭐ POWER SUMMON: A Merfolk token enters the battlefield!', 'Power Summon'],
+  ["🔥 FLAME WAVE: Opponent's landscape is destroyed!", 'Flame Wave'],
+  ['⚡ STORM FLYER: A 3/1 flyer token enters the battlefield!', 'Storm Flyer'],
+  ['🌀 ANCIENT STASIS: Both Grow spells cancel — neither player re-selects their Ancient!', 'Ancient Stasis'],
+  ['📖 KNOWLEDGE DRAW: Grow + Cancel ritual — each player draws a card!', 'Knowledge Draw'],
+  ['🌱 CULTIVATE: Merfolk summoned from yard (exhausted, cannot attack)!', 'Cultivate'],
+  ['📚 STUDY: Ignite cast from yard! p1 takes 2 WP damage (the spell will be exiled).', 'Study'],
+  ['🌀 EVOLVE: Landscape transformed into 2/0 being! Spent 2 WP.', 'Evolve'],
+  ['🌿 NOURISH: Merfolk sacrificed — Landscape returned to hand!', 'Nourish'],
+  ['💀 LAST BREATH: Exile your entire yard — WP set to 1. Desperate times!', 'Last Breath'],
+  ['🌟 ANCIENT SACRIFICE: Drew 3 cards. You must discard 1 card.', 'Sac Ancient + 2 Lands'],
+  ['⚔ STACK WAR: p2 draws a card for playing the last card!', 'Stack War'],
+  ['🌿 TWO FOR A CARD: p1 gave up two of the same name (Insect) and drew a card.', TWO_FOR_A_CARD],
+];
+
+let tips: ReturnType<typeof attachRitualTips> | null = null;
+
+beforeEach(() => {
+  localStorage.clear();
+  document.body.innerHTML = '';
+});
+
+afterEach(() => {
+  tips?.detach();
+  tips = null;
+  vi.restoreAllMocks();
+});
+
+describe('what each tooltip says', () => {
+  it('every name the game uses for a ritual finds the rule book: the engine\'s, the windows\', the buttons\'', () => {
+    const names = [
+      ...RITUAL_RECIPES.map(r => r.name), ...OTHER_RITUALS.map(r => r.name), ...RITUALS.map(r => r.name),
+      TWO_FOR_A_CARD, DISCARD_THREE, RITUALS_MENU,
+    ];
+    expect(names.filter(name => ritualTip(name) === null)).toEqual([]);
+    expect(ritualTip('Not a ritual')).toBeNull();
+  });
+
+  it("a ritual's line is the rule book's, word for word; only a stack ritual says that it comes after the stack", () => {
+    for (const entry of ENTRIES.filter(e => e.kind === 'ritual')) {
+      const tip = ritualTip(entry.title)!;
+      expect(tip.text, entry.title).toBe(entry.text);
+      expect(tip.recipe, entry.title).toEqual(entry.recipe);
+      expect(tip.afterStack, entry.title).toBe(RITUAL_RECIPES.some(r => r.name === entry.title && r.where === 'stack'));
+    }
+    expect(ritualTip('KNOWLEDGE DRAW')?.title).toBe('Knowledge Draw');
+    expect(ritualTip(DISCARD_THREE)?.text).toBe('You may discard 3 cards and draw a card anytime');
+  });
+
+  it('the ritual a message of the game names at its start, if it names one', () => {
+    for (const [message, ritual] of MESSAGES) expect(ritualOfMessage(message), message).toBe(ritual);
+    expect(ritualOfMessage('⚡ p1 hit 0 WP: the stack is emptied (1 card to the yard).')).toBeNull();
+    expect(ritualOfMessage('Cancel resolved.')).toBeNull();
+  });
+
+  it('the attributes are text', () => {
+    expect(ritualAttrs('Knowledge Draw')).toBe(' data-ritual="Knowledge Draw"');
+    expect(ritualAttrs('<b>', 'On the way: 1 of 4')).toBe(' data-ritual="&lt;b&gt;" data-ritual-now="On the way: 1 of 4"');
+  });
+});
+
+describe('the setting', () => {
+  it('is on until it is switched off on this device, and on again when switched on', () => {
+    expect(ritualTipsOn()).toBe(true);
+    setRitualTips(false);
+    expect([ritualTipsOn(), localStorage.getItem(RITUAL_TIPS_KEY)]).toEqual([false, 'off']);
+    setRitualTips(true);
+    expect([ritualTipsOn(), localStorage.getItem(RITUAL_TIPS_KEY)]).toEqual([true, null]);
+  });
+});
+
+describe('when it shows', () => {
+  /** A root with a ritual's button and a plain one. */
+  function board(): { root: HTMLElement; form: HTMLElement; plain: HTMLElement } {
+    const root = document.createElement('div');
+    root.innerHTML = `<button id="form"${ritualAttrs('Knowledge Draw', 'On the way: 1 of 2')}><span class="inner">Form</span></button><button id="plain">Other</button>`;
+    document.body.appendChild(root);
+    return { root, form: root.querySelector<HTMLElement>('#form')!, plain: root.querySelector<HTMLElement>('#plain')! };
+  }
+  const pointer = (el: Element, type: 'pointerover' | 'pointerout', pointerType = 'mouse', relatedTarget: Element | null = null) =>
+    el.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType, relatedTarget }));
+  const shown = (): string | null => document.querySelector('#ritual-tip')?.textContent?.replace(/\s+/g, ' ').trim() ?? null;
+
+  it('a mouse on it: the tooltip, with what stands now first; it goes when the mouse leaves', () => {
+    const { root, form, plain } = board();
+    tips = attachRitualTips(root);
+    pointer(form.querySelector('.inner')!, 'pointerover');
+    expect(shown()).toBe('Knowledge Draw Stack ritual · whenever a stack exists On the way: 1 of 2 Grow→Cancel grow/cancel: Each player draws a card. '
+      + 'It happens after every card of the stack has resolved.');
+    expect(form.getAttribute('aria-describedby')).toBe('ritual-tip');
+    // Within the element it stays; out of it, it goes.
+    pointer(form.querySelector('.inner')!, 'pointerout', 'mouse', form);
+    expect(shown()).not.toBeNull();
+    pointer(form, 'pointerout', 'mouse', plain);
+    expect(shown()).toBeNull();
+    expect(form.hasAttribute('aria-describedby')).toBe(false);
+  });
+
+  it('a touch shows none: the touch is the press', () => {
+    const { root, form } = board();
+    tips = attachRitualTips(root);
+    pointer(form, 'pointerover', 'touch');
+    expect(shown()).toBeNull();
+  });
+
+  it("the keyboard's focus shows it, and Escape, a scroll or the focus leaving takes it away", () => {
+    const { root, form, plain } = board();
+    tips = attachRitualTips(root);
+    form.matches = (sel: string) => sel === ':focus-visible' || Element.prototype.matches.call(form, sel);
+    form.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    expect(shown()).toContain('Knowledge Draw');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(shown()).toBeNull();
+    form.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    window.dispatchEvent(new Event('scroll'));
+    expect(shown()).toBeNull();
+    form.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    form.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: plain }));
+    expect(shown()).toBeNull();
+  });
+
+  it('drawn anew under a mouse that rests on it, it moves to the new element; under the keyboard, or elsewhere, it goes', () => {
+    const { root } = board();
+    tips = attachRitualTips(root);
+    const html = root.innerHTML;
+    const redraw = () => {
+      root.innerHTML = html;
+      return { form: root.querySelector<HTMLElement>('#form')!, plain: root.querySelector<HTMLElement>('#plain')! };
+    };
+    let under: Element | null = null;
+    vi.spyOn(document, 'elementFromPoint').mockImplementation(() => under);
+
+    pointer(root.querySelector('#form')!, 'pointerover');
+    let now = redraw();
+    under = now.form.querySelector('.inner');
+    tips.check();
+    expect(shown()).toContain('Knowledge Draw');
+    expect(now.form.getAttribute('aria-describedby'), 'the new element is the one described').toBe('ritual-tip');
+
+    now = redraw();
+    under = now.plain;
+    tips.check();
+    expect(shown(), 'the mouse is on another element now').toBeNull();
+
+    now.form.matches = (sel: string) => sel === ':focus-visible' || Element.prototype.matches.call(now.form, sel);
+    now.form.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    expect(shown()).toContain('Knowledge Draw');
+    const again = redraw();
+    under = again.form;
+    tips.check();
+    expect(shown(), 'a focus does not survive the drawing').toBeNull();
+  });
+
+  it('with the setting off, none; drawn away, it goes with its element; detached, nothing listens', () => {
+    const { root, form } = board();
+    let on = false;
+    tips = attachRitualTips(root, () => on);
+    pointer(form, 'pointerover');
+    expect(shown()).toBeNull();
+    on = true;
+    pointer(form, 'pointerover');
+    expect(shown()).not.toBeNull();
+    root.innerHTML = '';
+    tips.check();
+    expect(shown()).toBeNull();
+    const again = board();
+    tips.detach();
+    pointer(again.form, 'pointerover');
+    expect(shown()).toBeNull();
+  });
+});

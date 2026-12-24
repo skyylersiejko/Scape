@@ -23,6 +23,7 @@ import {
 import { RotateHint, lockZoom } from '../ui/RotateHint';
 import { RulesTab, type SideTab } from '../ui/RulesTab';
 import { skinUrl } from '../ui/skin';
+import { attachRitualTips, ritualTipsOn, setRitualTips, type RitualTips } from '../ui/ritualTips';
 import { standBlockers } from './board/blockers';
 import { BlockLines } from './board/blockLines';
 import { cardHtml } from './board/cards';
@@ -212,11 +213,14 @@ export class GameScreen {
 
   /** The board's keys: Space passes priority (or dismisses the turn popup), Escape takes back a Cancel aimed at the stack. */
   private keyHandler: ((e: KeyboardEvent) => void) | null = null;
+  /** The tooltips of the rituals, on the root through every drawing (ui/ritualTips.ts). */
+  private readonly tips: RitualTips;
 
   constructor(onNav: NavCallback, opts: GameScreenOptions) {
     this.onNav = onNav;
     this.container = document.createElement('div');
     this.container.className = 'game-screen';
+    this.tips = attachRitualTips(this.container);
     // A finger's way to the card actions: the listeners stay on the root through every render.
     this.gestures = new CardGestures(this.container, this.clock, {
       longPress: (cardId) => this.openSheet(cardId),
@@ -1011,7 +1015,8 @@ export class GameScreen {
     const cancelling = this.aimedCancel(gs, wide && !over);
     const view = boardView(gs, {
       seat: this.seat, wide, over, handOrder: this.handOrder, selected: this.selectedCard, cancelling, cardBacks: this.cardBacks,
-      stop: this.phaseBreakpoint, logOpen: this.logOpen, told: this.told, can: t => this.can(t), needsLandscape: () => this.needsLandscape(),
+      stop: this.phaseBreakpoint, logOpen: this.logOpen, told: this.told, ritualTips: ritualTipsOn(), can: t => this.can(t),
+      needsLandscape: () => this.needsLandscape(),
       plays: () => legalOf(gs, this.seat.uid, 'playCard', this.rules()).map(a => a.cardId),
     });
     const html = `
@@ -1024,6 +1029,8 @@ export class GameScreen {
     // a note. A dialog over it is something to take away (reopen puts those back that have to stay).
     if (html !== this.drawn.html || this.boardParts() !== this.drawn.parts) this.drawBoard(html, over);
     this.rulesTab.update();
+    // A tooltip whose element is drawn away goes with it.
+    this.tips.check();
 
     this.showBlocks();
     this.updateTimerDisplay();
@@ -1118,7 +1125,7 @@ export class GameScreen {
       this.opened === 'rituals' && ritualsPopup(t => this.can(t)),
       this.turnPopupVisible && turnPopup(gs.currentTurn === seat.uid, seat),
       this.gamePaused && pausePopup(),
-      this.opened === 'settings' && settingsPopup(seat.online, this.gamePaused),
+      this.opened === 'settings' && settingsPopup(seat.online, this.gamePaused, ritualTipsOn()),
       this.opened === 'stop' && stopPopup(this.phaseBreakpoint),
       this.breakpointHitPhase && stoppedPopup(this.breakpointHitPhase),
       // What happened, over everything else until its OK.
@@ -1135,6 +1142,11 @@ export class GameScreen {
   private readonly does: Readonly<Partial<Record<string, () => void>>> = {
     'btn-back-lobby': () => this.onNav('lobby'),
     'btn-told-ok': () => this.dismissTold(),
+    'btn-settings-ritual-tips': () => {
+      setRitualTips(!ritualTipsOn());
+      this.tips.hide();
+      this.render();
+    },
     'btn-picker-back': () => this.leavePicker(),
 
     // Windows
@@ -1516,6 +1528,7 @@ export class GameScreen {
     }
     this.wide?.removeEventListener('change', this.onWide);
     this.rulesTab.dispose();
+    this.tips.detach();
     this.side?.dispose();
     this.gestures.dispose();
     this.releaseDrags();

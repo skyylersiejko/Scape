@@ -8,6 +8,7 @@
 import { finalBlowStriker, owedChoice } from '../../game/pending';
 import { isBeing } from '../../game/rules';
 import { esc } from '../../ui/escape';
+import { ritualAttrs } from '../../ui/ritualTips';
 import { icon } from '../../ui/icons';
 import type { CardInstance, PlayerGameState } from '../../types';
 import { passButton, stackColumn } from './popups';
@@ -161,7 +162,7 @@ function formsLine(forming: readonly string[], draw: boolean): string {
   const n = forming.length;
   const sep = (words: string): string => `<span class="forms-sep">${words}</span>`;
   const lead = draw ? 'Draw a card for both, or go on' : `<b>${n}</b> ritual${n === 1 ? '' : 's'} ready`;
-  const tags = forming.map((name, i) => `<span class="forms-tag">${esc(name)}</span>${sep(i === n - 1 ? '.' : ', ')}`).join('');
+  const tags = forming.map((name, i) => `<span class="forms-tag"${ritualAttrs(name)} tabindex="0">${esc(name)}</span>${sep(i === n - 1 ? '.' : ', ')}`).join('');
   return `<span class="center-phase-desc forms-line"><span class="forms-lead">${icon('ritual')}${lead}</span>${sep(': ')}${tags}</span>`;
 }
 

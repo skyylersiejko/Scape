@@ -129,9 +129,12 @@ describe('the windows over the board', () => {
   it('the phase stop, the settings and the turn: what only a local game has', () => {
     expect(words(draw(stopPopup('combat')), '.bp-phase-btn.btn-danger')).toEqual(['Combat [check] ACTIVEAttack & block']);
     expect(draw(stopPopup(null)).querySelector('#btn-bp-clear')).toBeNull();
-    const buttons = (online: boolean) => words(draw(settingsPopup(online, false)), '.dialog-choices button');
-    expect(buttons(false)).toEqual(['[pause] Pause Game', '[home] Leave this game(it ends)', '[flag] Concede', '[bug] Report a Bug']);
-    expect(buttons(true)).toEqual(['[home] Exit to Lobby(game stays active)', '[flag] Concede', '[bug] Report a Bug']);
+    const buttons = (online: boolean, tips = true) => words(draw(settingsPopup(online, false, tips)), '.dialog-choices button');
+    const tipsOn = '[ritual] Ritual tooltips: On(hover a ritual to read its rule)';
+    expect(buttons(false)).toEqual(['[pause] Pause Game', '[home] Leave this game(it ends)', '[flag] Concede', '[bug] Report a Bug', tipsOn]);
+    expect(buttons(true)).toEqual(['[home] Exit to Lobby(game stays active)', '[flag] Concede', '[bug] Report a Bug', tipsOn]);
+    expect(buttons(true, false).at(-1)).toBe('[ritual] Ritual tooltips: Off(off on this device)');
+    expect(draw(settingsPopup(true, false, false)).querySelector('#btn-settings-ritual-tips')?.getAttribute('aria-pressed')).toBe('false');
     expect(draw(turnPopup(true, willow)).querySelector('#btn-turn-popup-yield')).not.toBeNull();
     expect(draw(turnPopup(true, hostile)).querySelector('#btn-turn-popup-yield')).toBeNull();
   });

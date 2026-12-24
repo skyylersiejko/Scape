@@ -10,6 +10,7 @@ import { finalBlowStriker } from '../../game/pending';
 import { damageOf, inPlay, powerOf } from '../../game/rules';
 import { esc } from '../../ui/escape';
 import { logLineHtml } from '../../ui/logText';
+import { ritualAttrs, ritualOfMessage } from '../../ui/ritualTips';
 import { icon } from '../../ui/icons';
 import { wonHow } from '../../ui/won';
 import type { GamePhase, GameState, PlayerGameState } from '../../types';
@@ -271,7 +272,10 @@ export function stackResultPopup(before: GameState, after: GameState, seat: Seat
   const cut = log.find(line => EMPTIED.test(line));
   const emptied = cut ? Number(EMPTIED.exec(cut)![1]) : 0;
   const rows = stackLines(before, seat, emptied).map(words => `<li>${esc(words)}</li>`).join('');
-  const then = [...(cut ? [cut] : []), ...said].map(message => `<li>${logLineHtml(inWords(after, seat, message))}</li>`).join('');
+  const then = [...(cut ? [cut] : []), ...said].map((message) => {
+    const ritual = ritualOfMessage(message);
+    return `<li${ritual ? `${ritualAttrs(ritual)} tabindex="0"` : ''}>${logLineHtml(inWords(after, seat, message))}</li>`;
+  }).join('');
   return popup({
     id: 'stack-result-overlay', look: 'is-told', tone: 'gold', title: `${icon('stack')} THE STACK RESOLVED`,
     body: `<ol class="told-list">${rows}</ol>${then && `<p class="told-then">Then:</p><ul class="told-list told-then-list">${then}</ul>`}`,
@@ -394,33 +398,33 @@ export const RITUALS = [
   { t: 'sacAncientAndLandscapes', id: 'btn-ritual-sac-ancient', name: 'SAC ANCIENT + 2 LANDS', desc: 'Sacrifice ancient + 2 landscapes → draw 3 cards, discard 1' },
 ] as const;
 
-/** What else the Rituals window tells, in groups of a title and rows of a name and what it does. */
-const RULES: ReadonlyArray<readonly [title: string, rows: ReadonlyArray<readonly [name: string, what: string]>]> = [
+/** What else the Rituals window tells, in groups of a title and rows of a name, what it does and the ritual it is (its tooltip). */
+const RULES: ReadonlyArray<readonly [title: string, rows: ReadonlyArray<readonly [name: string, what: string, ritual?: string]>]> = [
   ['On the stack: one after the other, by either player', [
-    ['Cancel, Cancel, Spike', 'the Spike deals 2 more, and both Cancels are free'],
-    ['Ignite, Ignite, Grow', 'a landscape of the other player is destroyed'],
-    ['Flyer, Cancel, Ignite', 'a 3/1 flyer'],
-    ['Shroon, Spike, Grow', 'a Merfolk'],
-    ['Grow, Cancel', 'each player draws a card'],
-    ['Grow, Grow', 'one from each player: neither chooses a new Ancient'],
-    ['Five cards or more', 'whoever played the last one draws a card (Stack War)'],
+    ['Cancel, Cancel, Spike', 'the Spike deals 2 more, and both Cancels are free', 'Double Cancel Spike'],
+    ['Ignite, Ignite, Grow', 'a landscape of the other player is destroyed', 'Flame Wave'],
+    ['Flyer, Cancel, Ignite', 'a 3/1 flyer', 'Storm Flyer'],
+    ['Shroon, Spike, Grow', 'a Merfolk', 'Power Summon'],
+    ['Grow, Cancel', 'each player draws a card', 'Knowledge Draw'],
+    ['Grow, Grow', 'one from each player: neither chooses a new Ancient', 'Ancient Stasis'],
+    ['Five cards or more', 'whoever played the last one draws a card (Stack War)', 'Stack War'],
   ]],
   ['In the ritual zone: on your turn, in this order', [
-    ['2 landscapes, Ignite, Merfolk', 'an Ignite that deals 3'],
-    ['2 landscapes, 2 Insects, Ignite', 'the same'],
-    ['2 flyers', 'you take a being of the other player and draw a card'],
-    ['Cancel', "with 5 cards in your yard: the other player's yard is exiled"],
+    ['2 landscapes, Ignite, Merfolk', 'an Ignite that deals 3', 'Ignite Surge'],
+    ['2 landscapes, 2 Insects, Ignite', 'the same', 'Primal Ignite'],
+    ['2 flyers', 'you take a being of the other player and draw a card', 'Flock Control'],
+    ['Cancel', "with 5 cards in your yard: the other player's yard is exiled", 'Void Cancel'],
     ['A spell in it', 'costs its WP there too'],
   ]],
   ['Whenever you like', [
-    ['2 landscapes or 2 beings of one name', 'in the ritual zone: a card for both'],
-    ['3 cards of your hand', 'a new one for them'],
+    ['2 landscapes or 2 beings of one name', 'in the ritual zone: a card for both', 'Two for a Card'],
+    ['3 cards of your hand', 'a new one for them', 'Discard 3, draw 1'],
     ['A landscape', '1 WP for it'],
   ]],
   ['Whenever you have priority', [
     ['Your Ancient', 'its ability, and it leaves the game'],
     ['A Cancel of your hand', 'exiled for its cost: a new Ancient'],
-    ['Last Breath', 'with 10 cards in your yard: the yard is exiled, and your WP become 1'],
+    ['Last Breath', 'with 10 cards in your yard: the yard is exiled, and your WP become 1', 'Last Breath'],
   ]],
   ['Prices and damage', [
     ['Grow', 'costs 3 more for each one you have cast this turn'],
@@ -432,7 +436,7 @@ const RULES: ReadonlyArray<readonly [title: string, rows: ReadonlyArray<readonly
     ['without a card cast', 'you draw one card more'],
   ]],
   ['The game is won', [
-    ['at 0 WP of the other player', 'who may have a last strike first (Final Blow). With both at 0 the last card on the stack decides'],
+    ['at 0 WP of the other player', 'who may have a last strike first (Final Blow). With both at 0 the last card on the stack decides', 'Final Blow'],
     ['with 10 landscapes', 'or the 5th Field of Imagination'],
     ['with one of each', 'when your turn begins: a landscape and all six beings in play, all four spells in your yard'],
     ['with an empty deck', 'when your turn ends'],
@@ -446,25 +450,29 @@ export const ritualsPopup = (can: (t: ActionType) => boolean): string => popup({
   body: `<div class="rituals">
       <div class="rituals-menu">
         ${text('Study works whenever you have priority, the others in your own play phase:')}
-        ${RITUALS.map(({ t, id, name, desc }) => `<button id="${id}" class="btn-gold" ${can(t) ? '' : 'disabled'}>${name}${small(desc)}</button>`).join('')}
+        ${RITUALS.map(({ t, id, name, desc }) => `<button id="${id}" class="btn-gold"${ritualAttrs(name)} ${can(t) ? '' : 'disabled'}>${name}${small(desc)}</button>`).join('')}
       </div>
       ${RULES.map(([title, rows]) => `
       <section class="rules-group">
         <h3>${title}</h3>
-        <dl>${rows.map(([name, what]) => `<div><dt>${name}</dt> <dd>${what}</dd></div>`).join('')}</dl>
+        <dl>${rows.map(([name, what, ritual]) => `<div${ritual ? `${ritualAttrs(ritual)} tabindex="0"` : ''}><dt>${name}</dt> <dd>${what}</dd></div>`).join('')}</dl>
       </section>`).join('')}
     </div>`,
   foot: button('btn-close-ritual-modal', 'btn-flat btn-green', 'Close'),
 });
 
-/** A game against Willow can stand still, and ends when the player leaves. A match online goes on without them. */
-export const settingsPopup = (online: boolean, paused: boolean): string => popup({
+/**
+ * A game against Willow can stand still, and ends when the player leaves. A match online goes on without them. `tips`:
+ * the ritual tooltips are on (ui/ritualTips.ts), switched here.
+ */
+export const settingsPopup = (online: boolean, paused: boolean, tips = true): string => popup({
   id: 'settings-overlay', look: 'is-message', tone: 'cyan', title: `${icon('gear')} SETTINGS`,
   body: `<div class="dialog-choices">
       ${online ? '' : button('btn-settings-pause', paused ? 'btn-green' : 'btn-gold', paused ? `${icon('play')} Resume Game` : `${icon('pause')} Pause Game`)}
       ${button('btn-settings-lobby', 'btn-green', online ? `${icon('home')} Exit to Lobby${small('(game stays active)')}` : `${icon('home')} Leave this game${small('(it ends)')}`)}
       ${button('btn-settings-concede', 'btn-danger', `${icon('flag')} Concede`)}
       ${button('btn-settings-bug', 'btn-gold', `${icon('bug')} Report a Bug`)}
+      <button id="btn-settings-ritual-tips" class="btn-flat" aria-pressed="${tips}">${icon('ritual')} Ritual tooltips: ${tips ? 'On' : 'Off'}${small(tips ? '(hover a ritual to read its rule)' : '(off on this device)')}</button>
     </div>`,
   foot: button('btn-settings-close', 'btn-green', `${icon('close')} Close`),
 });

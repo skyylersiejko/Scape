@@ -10,6 +10,7 @@ import { getPending, opponentOf } from '../../game/pending';
 import { canAttack, canBlock, isBeing, isLandscape, landscapesOf, priceOf } from '../../game/rules';
 import { esc } from '../../ui/escape';
 import { icon } from '../../ui/icons';
+import { DISCARD_THREE, RITUALS_MENU, ritualAttrs } from '../../ui/ritualTips';
 import { recipeCard } from '../../ui/rulesLookup';
 import type { CardInstance, GamePhase, GameState, PendingKind, PlayerGameState } from '../../types';
 import { blocksOf } from './blockers';
@@ -41,6 +42,8 @@ export interface Table {
   readonly logOpen: boolean;
   /** The pile whose tip a tap shows for a moment, by its id; null: none. */
   readonly told: string | null;
+  /** The ritual tooltips are on (ui/ritualTips.ts): where they explain, the board draws no title of its own. */
+  readonly ritualTips: boolean;
   /** Whether the rules let the player make a move of this kind now. */
   can(t: ActionType): boolean;
   /** The ids of the cards in the player's hand that the rules let them play now. */
@@ -125,7 +128,7 @@ export function boardView(gs: GameState, table: Table) {
     /** Its cards make up a ritual: the gold button that forms it is there. */
     ritualReady: head.ready,
     /** Under the ritual zone: the rituals its cards are on the way to. */
-    onTheWay: onTheWay(gs, seat.uid),
+    onTheWay: onTheWay(gs, seat.uid, table.ritualTips),
     cards: {
       oppAncient: opp.ancient ? card(opp.ancient) : NO_ANCIENT,
       oppLandscapes: oppLandscapes.map(c => card(c, { inRitual: inRitual(c) })).join(''),
@@ -174,8 +177,8 @@ function ritualHead(gs: GameState, { seat, can }: Table): { html: string; ready:
   const formed = can('ritualForm') ? readyRitual(gs, seat.uid) : undefined;
   const draw = can('ritualDraw');
   const buttons = [
-    formed ? `<button id="btn-zone-form" class="btn-gold">${icon('ritual')} Form ${esc(formed.name)}</button>` : '',
-    draw ? `<button id="btn-zone-draw" class="btn-gold">${icon('draw')} Draw a card for both</button>` : '',
+    formed ? `<button id="btn-zone-form" class="btn-gold"${ritualAttrs(formed.name)}>${icon('ritual')} Form ${esc(formed.name)}</button>` : '',
+    draw ? `<button id="btn-zone-draw" class="btn-gold"${ritualAttrs(TWO_FOR_A_CARD)}>${icon('draw')} Draw a card for both</button>` : '',
     can('ritualRemove') ? `<button id="btn-zone-undo" title="Every card of the zone goes back where it came from">${icon('return')}<span class="undo-word"> Undo</span></button>` : '',
   ].join('');
   return { html: buttons && `<div class="ritual-head">${buttons}</div>`, ready: !!formed || draw };
@@ -183,9 +186,10 @@ function ritualHead(gs: GameState, { seat, can }: Table): { html: string; ready:
 
 /**
  * Under the ritual zone: each ritual its cards are on the way to, how many of its cards lie there, and the card it takes
- * next. Where the window leaves little room the styles show only the names and the numbers; the whole line is the tooltip.
+ * next. Where the window leaves little room the styles show only the names and the numbers. Each ritual's tooltip says
+ * where it stands and what it is (`tips`); with the tooltips off the whole line is the title.
  */
-function onTheWay(gs: GameState, uid: string): string {
+function onTheWay(gs: GameState, uid: string, tips: boolean): string {
   const ways = ritualProgress(gs, uid).map(({ name, have, of, next }) => {
     const { words } = recipeCard(next);
     const which = name === TWO_FOR_A_CARD ? 'another' : /^[aeiou]/i.test(words) ? 'an' : 'a';
@@ -193,8 +197,8 @@ function onTheWay(gs: GameState, uid: string): string {
   });
   if (ways.length === 0) return '';
   const whole = `On the way: ${ways.map(w => `${w.name} ${w.count}${w.next}`).join(' · ')}`;
-  const entries = ways.map(w => `<span class="way-entry"><b>${esc(w.name)}</b> ${w.count.replaceAll(' ', '&nbsp;')}<span class="way-next">${esc(w.next)}</span></span>`);
-  return `<div class="ritual-way" title="${esc(whole)}"><span class="way-lead">On the way: </span>${entries.join(' · ')}</div>`;
+  const entries = ways.map(w => `<span class="way-entry"${ritualAttrs(w.name, `On the way: ${w.count}${w.next}`)} tabindex="0"><b>${esc(w.name)}</b> ${w.count.replaceAll(' ', '&nbsp;')}<span class="way-next">${esc(w.next)}</span></span>`);
+  return `<div class="ritual-way"${tips ? '' : ` title="${esc(whole)}"`}><span class="way-lead">On the way: </span>${entries.join(' · ')}</div>`;
 }
 
 const cardCount = (n: number): string => `${n} ${n === 1 ? 'card' : 'cards'}`;
@@ -249,7 +253,7 @@ export const stopButton = ({ seat, stop }: Table, label: string): string => (sea
 
 /** At the hand: always there, so that nothing beside it moves, and dark while the rules don't allow it. (A finger has the card's sheet as well.) */
 export const discardThreeButton = (table: Table): string =>
-  `<button id="btn-discard-three" title="Three cards of your hand for a new one" ${table.can('discardThree') ? '' : 'disabled'}>Discard 3, draw 1</button>`;
+  `<button id="btn-discard-three"${table.ritualTips ? ritualAttrs(DISCARD_THREE) : ' title="Three cards of your hand for a new one"'} ${table.can('discardThree') ? '' : 'disabled'}>Discard 3, draw 1</button>`;
 
 /** The ground under the cards has the phase's color. */
 const GROUND: Readonly<Record<GamePhase, string>> = { replenish: 'lightblue', draw: 'blue', play1: 'green', combat: 'red', play2: 'green', end: 'yellow' };
@@ -318,9 +322,9 @@ function actionBar(gs: GameState, { seat, wide, can }: Table, ritual: boolean): 
     right.push(button('btn-next-phase', 'btn-green', `${icon('play')} ${gs.combatStep === 'pre' ? 'Enter Attackers Phase' : 'Enter Combat'}`));
   }
   // Study and Last Breath need only priority, as a spell does, and two cards of one name are a card at any time.
-  if (playing || can('study')) left.push(button('btn-rituals', ritual ? 'btn-gold pulse-anim' : 'btn-gold', `${icon('ritual')} Rituals`));
-  if (can('lastBreath')) left.push(button('btn-last-breath', 'btn-danger', `${icon('skull')} Last Breath`));
-  if (can('ritualDraw')) left.push(button('btn-ritual-draw', 'btn-green', `${icon('draw')} Draw a card`));
+  if (playing || can('study')) left.push(button('btn-rituals', ritual ? 'btn-gold pulse-anim' : 'btn-gold', `${icon('ritual')} Rituals`, ritualAttrs(RITUALS_MENU)));
+  if (can('lastBreath')) left.push(button('btn-last-breath', 'btn-danger', `${icon('skull')} Last Breath`, ritualAttrs('Last Breath')));
+  if (can('ritualDraw')) left.push(button('btn-ritual-draw', 'btn-green', `${icon('draw')} Draw a card`, ritualAttrs(TWO_FOR_A_CARD)));
   // On a phone Pass Priority stands first at the right end of the bar.
   if (pass && !wide) right.unshift(pass);
   if (left.length + right.length === 0) return { bar: '', pass };
