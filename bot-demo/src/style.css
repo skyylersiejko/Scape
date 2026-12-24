@@ -32,6 +32,9 @@
   /* A key: light above, shade below. */
   --key: inset 2px 2px 0 rgba(255, 255, 255, 0.3), inset -2px -2px 0 rgba(0, 0, 0, 0.3);
   --key-dark: inset 2px 2px 0 rgba(255, 255, 255, 0.1), inset -2px -2px 0 rgba(0, 0, 0, 0.35);
+  /* A window over the board, drawn as a key is: light above and left, shade below and right; a small one's thinner. */
+  --bevel-window: inset 3px 3px 0 rgba(255, 255, 255, .22), inset -3px -3px 0 rgba(0, 0, 0, .5);
+  --bevel-small: inset 2px 2px 0 rgba(255, 255, 255, .2), inset -2px -2px 0 rgba(0, 0, 0, .45);
 
   /* The names the screens use. */
   --bg: var(--night);
@@ -84,6 +87,26 @@ input[type="range"]::-moz-range-thumb {
 
 /* A panel: a black frame with a lighter edge inside, as the cards are framed. */
 .pixel-box { border: 2px solid #000; box-shadow: inset 0 0 0 2px var(--bevel); background: var(--panel); }
+/* The windows over the board in pixel art, as the keys and the zones are drawn (the owner, 24 Dec 2026): a black frame
+   with notched corners, light above and left inside it and shade below and right, a fine pixel dither in the panel
+   (--panel-of: its colour), the hard black shadow. The toasts and the turn have a gold band inside the frame. A phone's
+   stack and ritual windows are smaller: a thinner frame. Each window's own rule says where it stands and how large
+   it is; a window with a coloured edge (dialogs.css: glows-*) keeps it, under the bevel. */
+:is(.dialog, .card-sheet, .turn-popup, .ritual-toast, .ritual-zone-popup) {
+  --panel-of: var(--panel);
+  background: repeating-conic-gradient(var(--panel-of) 0 25%, color-mix(in srgb, var(--panel-of) 92%, #fff) 0 50%) 0 0 / 4px 4px;
+  border: 3px solid #000;
+  box-shadow: var(--bevel-window), 6px 6px 0 #000;
+}
+:is(.turn-popup, .ritual-toast) { box-shadow: var(--bevel-window), inset 0 0 0 6px var(--gold-d), 6px 6px 0 #000; }
+:is(.card-sheet, .ritual-zone-popup) { --panel-of: var(--bg2); }
+.ritual-zone-popup { border-width: 2px; box-shadow: var(--bevel-small), 4px 4px 0 #000; }
+/* The wide board's stack is a zone, framed as the zones are (board.css): only a phone's is a window. */
+.stack-popup:not(.stack-col) {
+  background: repeating-conic-gradient(var(--bg2) 0 25%, color-mix(in srgb, var(--bg2) 92%, #fff) 0 50%) 0 0 / 4px 4px;
+  border: 2px solid #000;
+  box-shadow: var(--bevel-small), 4px 4px 0 #000;
+}
 /* The pixel icons (ui/icons.ts): whole pixels, on the line of the words beside them, never squeezed by a row. */
 .ico { display: inline-block; width: 16px; height: 16px; flex: none; vertical-align: -3px; image-rendering: pixelated; }
 .ico-32 { width: 32px; height: 32px; vertical-align: middle; }
@@ -106,6 +129,7 @@ button.btn-danger { background: var(--salmon); color: var(--ink); box-shadow: va
 button.btn-danger:hover { background: var(--salmon-l); color: var(--ink); }
 /* Pixel corners, notched as on the card frames, where the browser draws them (Chrome and the desktop app); elsewhere square. */
 @supports (corner-shape: notch) { :is(button, input, textarea, select, .pixel-box, .dialog, .lobby-panel) { border-radius: 4px; corner-shape: notch; } }
+@supports (corner-shape: notch) { :is(.dialog, .card-sheet, .turn-popup, .ritual-toast, .ritual-zone-popup, .stack-popup:not(.stack-col)) { border-radius: 6px; } }
 /* Flat, in plain letters: the buttons of the lobby's pages. */
 button.btn-flat { min-height: 40px; padding: 4px 16px; font-size: 14px; line-height: 1.3; letter-spacing: 0; text-transform: none; color: var(--text); background: var(--flat); box-shadow: none; }
 button.btn-flat:hover { transform: none; background: var(--bevel); box-shadow: none; }
@@ -394,7 +418,7 @@ h3 { font-size: 10px; color: var(--text); }
 .priority-field-bot { color:var(--neon-red); background:var(--ink); border:1px solid var(--neon-red); }
 
 /* ── Stack popup ───────────────────────────────────────────────────── */
-.stack-popup { position:fixed; top:38%; transform:translateY(-50%); right:130px; width:260px; background:var(--bg2); border:2px solid #000; padding:8px; z-index:200; box-shadow:inset 0 0 0 2px var(--bevel), 4px 4px 0 #000; }
+.stack-popup { position:fixed; top:38%; transform:translateY(-50%); right:130px; width:260px; padding:8px; z-index:200; }
 .stack-title { font-family:'Press Start 2P',monospace; font-size:9px; color:var(--cream); text-shadow:1px 1px 0 #000; margin-bottom:6px; }
 .stack-list { display:flex; flex-direction:column; gap:4px; max-height:260px; overflow-y:auto; }
 .stack-entry { display:flex; flex-direction:column; gap:2px; padding:4px 6px; background:var(--bg3); border:1px solid var(--border); font-size:10px; }
@@ -494,7 +518,7 @@ button.btn-target.is-player:hover { background:#d06a5a; }
 .ritual-zone .card { width: 80px; height: 112px; }
 
 /* ── Ritual popup ────────────────────────────────────────────────────── */
-.ritual-toast { position:fixed; top:50%; left:50%; transform:translate(-50%, -50%); background:var(--panel); border:3px solid #000; box-shadow:inset 0 0 0 2px var(--gold-d), 4px 4px 0 #000; color:var(--gold); font-family:'Press Start 2P',monospace; padding:28px 36px; z-index:700; text-align:center; max-width:460px; min-width:260px; word-break:break-word; animation:ritualPopupIn 0.35s cubic-bezier(0.2,0.9,0.4,1.2); pointer-events:none; }
+.ritual-toast { position:fixed; top:50%; left:50%; transform:translate(-50%, -50%); color:var(--gold); font-family:'Press Start 2P',monospace; padding:28px 36px; z-index:700; text-align:center; max-width:460px; min-width:260px; word-break:break-word; animation:ritualPopupIn 0.35s cubic-bezier(0.2,0.9,0.4,1.2); pointer-events:none; }
 .ritual-toast-icon { font-size:32px; margin-bottom:12px; animation:ritualIconSpin 0.6s ease-out; display:block; }
 .ritual-toast-msg { font-size:13px; line-height:1.7; color:var(--cream); text-shadow:var(--pixel-shadow); margin-bottom:8px; }
 .ritual-toast-sub { font-size:8px; color:var(--text-dim); letter-spacing:3px; }
@@ -509,8 +533,8 @@ button.btn-target.is-player:hover { background:#d06a5a; }
 .final-blow-info { font-family:'Press Start 2P',monospace; font-size:8px; color:var(--red); animation:pulse 1s infinite; }
 
 /* ── Ritual zone floating popup (bottom-right when forming) ──────────── */
-.ritual-zone-popup { position:fixed; bottom:240px; left:8px; width:200px; background:var(--bg2); border:2px solid #000; padding:8px; z-index:190; box-shadow:inset 0 0 0 2px var(--bevel), 4px 4px 0 #000; pointer-events:none; }
-.ritual-zone-popup-forming { border-color:var(--neon-gold) !important; box-shadow:0 0 0 2px var(--neon-gold), 4px 4px 0 #000 !important; }
+.ritual-zone-popup { position:fixed; bottom:240px; left:8px; width:200px; padding:8px; z-index:190; pointer-events:none; }
+.ritual-zone-popup-forming { border-color:var(--neon-gold) !important; box-shadow:var(--bevel-small), 0 0 0 2px var(--neon-gold), 4px 4px 0 #000 !important; }
 .ritual-zone-popup-forming::after { content:''; position:absolute; inset:-2px; pointer-events:none; box-shadow:0 0 20px var(--gold), 0 0 40px #ffe06680; opacity:0; animation:glowHigh 1.5s ease-in-out infinite; }
 .ritual-popup-title { font-family:'Press Start 2P',monospace; font-size:9px; color:var(--purple-bright); margin-bottom:6px; }
 .ritual-popup-list { display:flex; flex-direction:column; gap:3px; max-height:120px; overflow-y:auto; }
@@ -525,7 +549,7 @@ button.btn-target.is-player:hover { background:#d06a5a; }
 
 /* ── Turn popup ──────────────────────────────────────────────────────── */
 .turn-popup-overlay { position:fixed; inset:0; background:rgba(0,0,0,0.65); display:flex; align-items:center; justify-content:center; z-index:800; }
-.turn-popup { background:var(--panel); border:3px solid #000; padding:24px 32px; text-align:center; box-shadow:inset 0 0 0 2px var(--gold-d), 6px 6px 0 #000; min-width:260px; }
+.turn-popup { padding:24px 32px; text-align:center; min-width:260px; }
 .turn-popup-title { font-family:'Press Start 2P',monospace; font-size:16px; color:var(--gold); text-shadow:var(--pixel-shadow); margin-bottom:10px; letter-spacing:2px; }
 .turn-popup-title.yours { color:var(--neon-green); }
 .turn-popup-title.bots { color:var(--salmon); }

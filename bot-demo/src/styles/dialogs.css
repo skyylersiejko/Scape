@@ -12,9 +12,7 @@
   padding: 18px;
   font-size: 14px;
   line-height: 1.45;
-  background: var(--panel);
-  border: 2px solid #000;
-  box-shadow: inset 0 0 0 2px var(--bevel), 6px 6px 0 #000;
+  /* Its frame and panel: style.css, with the other windows over the board. */
   outline: none;
   /* The browser's own parts, boxes and lists, in dark. */
   color-scheme: dark;
@@ -71,9 +69,9 @@
 .graveyard-grid { display: flex; flex-wrap: wrap; gap: 6px; }
 /* A final blow, a phase stop, a pause. */
 /* A window that asks for an answer now (the final blow, the phase stop) has the neon edge; the pause is quiet. */
-.dialog.glows-red { box-shadow: inset 0 0 0 2px var(--salmon-d), 0 0 0 2px var(--neon-red), 0 0 24px rgba(255, 107, 125, .35), 6px 6px 0 #000; }
-.dialog.glows-gold { box-shadow: inset 0 0 0 2px var(--gold-d), 0 0 0 2px var(--neon-gold), 0 0 24px rgba(255, 224, 102, .3), 6px 6px 0 #000; }
-.dialog.glows-cyan { box-shadow: inset 0 0 0 2px var(--sky-d), 6px 6px 0 #000; }
+.dialog.glows-red { box-shadow: var(--bevel-window), inset 0 0 0 6px var(--salmon-d), 0 0 0 2px var(--neon-red), 0 0 24px rgba(255, 107, 125, .35), 6px 6px 0 #000; }
+.dialog.glows-gold { box-shadow: var(--bevel-window), inset 0 0 0 6px var(--gold-d), 0 0 0 2px var(--neon-gold), 0 0 24px rgba(255, 224, 102, .3), 6px 6px 0 #000; }
+.dialog.glows-cyan { box-shadow: var(--bevel-window), inset 0 0 0 6px var(--sky-d), 6px 6px 0 #000; }
 
 /* ── The Rituals window ─────────────────────────────────────────────────────────────────────── */
 

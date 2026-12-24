@@ -339,7 +339,7 @@
 
 /* Why a move did not happen: in place of this line's words, beside its buttons. */
 .wide .center-phase-banner:has(> .ritual-toast) > :is(.center-phase-text, .center-turn-label, .center-phase-desc) { visibility: hidden; }
-.wide .center-phase-banner > .ritual-toast { position: absolute; top: 50%; left: 8px; z-index: 60; display: flex; align-items: center; gap: 10px; min-width: 0; max-width: min(560px, calc(100vw - 490px)); padding: 8px 14px; border-width: 2px; box-shadow: 3px 3px 0 #000; transform: translateY(-50%); animation: none; }
+.wide .center-phase-banner > .ritual-toast { position: absolute; top: 50%; left: 8px; z-index: 60; display: flex; align-items: center; gap: 10px; min-width: 0; max-width: min(560px, calc(100vw - 490px)); padding: 8px 14px; border-width: 2px; box-shadow: var(--bevel-small), inset 0 0 0 4px var(--gold-d), 3px 3px 0 #000; transform: translateY(-50%); animation: none; }
 .wide .center-phase-banner > .ritual-toast > .ritual-toast-icon { margin: 0; font-size: 18px; animation: none; }
 .wide .center-phase-banner > .ritual-toast > .ritual-toast-msg { margin: 0; font: 15px/1.3 'Share Tech Mono', monospace; text-align: left; text-shadow: none; }
 .wide .center-phase-banner > .ritual-toast.ritual-toast-fade { opacity: 0; transition: opacity .5s; }
