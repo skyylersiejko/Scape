@@ -7,6 +7,7 @@ import { launchChrome, newE2EContext, type E2EContext, type NetworkOptions } fro
 import { assertNoUnexpectedConsole, type ConsoleCapture } from '../lib/console.ts';
 import { clickVisible } from '../lib/input.ts';
 import { TEST_RESULTS_DIR } from '../lib/paths.ts';
+import { versionProblems } from '../lib/versionLabel.ts';
 
 /**
  * Visual check of the online lobby, with its tabs, banner and columns, and of the match-found banner.
@@ -354,6 +355,7 @@ describe('online lobby harness', () => {
           expect(await cutWords(page)).toEqual([]);
           expect(await smallLetters(page)).toEqual([]);
           expect(await onScreen(page, c.primary), `${c.primary} on screen without scrolling`).toBe(true);
+          expect(await versionProblems(page), 'the version in the corner').toEqual([]);
         });
       });
     }
@@ -376,6 +378,7 @@ describe('online lobby harness', () => {
             expect(await sidewaysOverflow(page, LOBBY_PARTS), `${tab} ${part}`).toEqual([]);
             expect(await cutWords(page), `${tab} ${part}`).toEqual([]);
             expect(await smallLetters(page)).toEqual([]);
+            expect(await versionProblems(page), `${tab} ${part}: the version in the corner`).toEqual([]);
           }
         }
         // The end of the list must be reachable.
@@ -386,6 +389,86 @@ describe('online lobby harness', () => {
       });
     });
   }
+
+  // The owner, 24 Dec 2026: the lobby's chat "a bit taller", "about 50px". Where it has a place of its own it has 50 px
+  // more (162 and 252-294 px before), and Play Online still lies whole in the open tab, also while searching.
+  const CHAT_AT_LEAST: ReadonlyArray<readonly [SizeName, number]> = [['app', 210], ['middle', 300]];
+  for (const [size, least] of CHAT_AT_LEAST) {
+    it(`the chat at ${SIZES[size].width}x${SIZES[size].height} (${size}): at least ${least} px high, and Play Online whole, idle and searching`, async (ctx) => {
+      if (!available) ctx.skip();
+      for (const state of ['idle', 'searching']) {
+        await look(`lobby-chat-${state}-${size}`, size, state, '&full=1', async (page) => {
+          const box = (selector: string) => page.locator(selector).evaluate((el) => {
+            const r = el.getBoundingClientRect();
+            return { top: r.top, bottom: r.bottom, height: r.height };
+          });
+          const [chat, tab, play] = [await box('#lobby-section-chat'), await box('.lobby-pages'), await box('#btn-lobby-play')];
+          expect(chat.height, `${state}: the chat's height`).toBeGreaterThanOrEqual(least);
+          expect(play.top >= tab.top && play.bottom <= tab.bottom, `${state}: Play Online lies whole in the open tab`).toBe(true);
+        });
+      }
+    });
+  }
+
+  // N20.10: a ranked search in placement that has found nobody offers a placement game against Willow, beside the
+  // search. At every size its button and Cancel are whole and on screen, and nothing sticks out sideways.
+  for (const size of SIZE_NAMES) {
+    const { width, height } = SIZES[size];
+    it(`the placement offer at ${width}x${height} (${size})`, async (ctx) => {
+      if (!available) ctx.skip();
+      await look(`lobby-placement-${size}`, size, 'searching', '&full=1&ranked=1&placement=1', async (page) => {
+        expect(await text(page, '#btn-lobby-placement')).toBe('Play Willow as placement game 5/10');
+        for (const button of ['#btn-lobby-placement', '#btn-lobby-cancel']) expect(await onScreen(page, button), button).toBe(true);
+        expect(await sidewaysOverflow(page, LOBBY_PARTS)).toEqual([]);
+        expect(await cutWords(page)).toEqual([]);
+        expect(await smallLetters(page)).toEqual([]);
+      });
+    });
+  }
+
+  it('the placement offer asks first, then opens the game in the lobby\'s place; back in the lobby the count is said', async (ctx) => {
+    if (!available) ctx.skip();
+    const shot = async (page: Page, name: string) => {
+      const path = join(SHOTS_DIR, `${name}.png`);
+      await page.screenshot({ path, animations: 'disabled' });
+      shots.push(path);
+    };
+    for (const [name, size, state, query, check] of [
+      ['lobby-placement-ask', 'app', 'searching', '&ranked=1&placement=1', async (e2e: E2EContext, page: Page) => {
+        await clickVisible(page.locator('#btn-lobby-placement'));
+        expect(await page.locator('#lobby-placement-dialog').isVisible()).toBe(true);
+        expect(await text(page, '#lobby-placement-dialog-title')).toBe('Play placement game 5 of 10 against Willow?');
+        expect(await text(page, '#lobby-placement-dialog-text')).toBe("Your search ends. Play it to the end: a game you leave or concede doesn't count.");
+        await shot(page, 'lobby-placement-ask-app');
+        await clickVisible(page.locator('#btn-lobby-placement-dialog-cancel'));
+        expect(await page.locator('#lobby-placement-dialog').count()).toBe(0);
+        expect((await harnessView(page)).calls).toEqual(['setWillow:false']);
+        await clickVisible(page.locator('#btn-lobby-placement'));
+        await clickVisible(page.locator('#btn-lobby-placement-dialog-confirm'));
+        await e2e.advance(10);
+        const h = await harnessView(page);
+        expect(h.calls).toEqual(['setWillow:false', 'placement start', 'leaveWith']);
+        expect(h.routes).toEqual([{ route: { name: 'placement' }, replace: true }]);
+      }],
+      ['lobby-placement-counted', 'phone', 'idle', '&placement=1&counted=1', async (_e2e: E2EContext, page: Page) => {
+        expect(await text(page, '#lobby-placement-counted')).toBe('Placement game 5 of 10 counted.');
+        expect(await onScreen(page, '#lobby-placement-counted')).toBe(true);
+        expect(await sidewaysOverflow(page, LOBBY_PARTS)).toEqual([]);
+        await shot(page, 'lobby-placement-counted-phone');
+      }],
+    ] as const) {
+      const { e2e, page, console } = await open(size, state, query);
+      try {
+        await check(e2e, page);
+        assertNoUnexpectedConsole(console);
+      } catch (e) {
+        await saveFailureArtifacts(page, name, { console, error: e });
+        throw e;
+      } finally {
+        await e2e.close();
+      }
+    }
+  });
 
   for (const size of BANNER_SIZES) {
     it(`the match-found banner over Willow at ${SIZES[size].width}x${SIZES[size].height}`, async (ctx) => {

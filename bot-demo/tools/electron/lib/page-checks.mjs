@@ -4,6 +4,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { playOnline } from '../../play-online.mjs';
 import { brokenPictures, goTo, settled } from './screens.mjs';
 import { silentServer } from './servers.mjs';
 import { APP, pictures } from './stage.mjs';
@@ -114,7 +115,7 @@ export async function checkBadNetwork({ C3, C4 }, desktops, port, beforeClosing)
     });
     await desktop.page.waitForSelector('#btn-play', { timeout: 15_000 });
 
-    await press(desktop.page, '#btn-play-online');
+    await playOnline(desktop.page, (selector) => press(desktop.page, selector));
     const message = await until('a message', () => text(desktop.page, '#online-message'), (t) => t !== '' && !t.startsWith('Connecting'), 30_000);
     C4.fact('withoutNetwork', message);
     await addScreen(C4, desktop.page, 'Online: no connection');
@@ -288,7 +289,7 @@ export async function openSettings(page) {
 }
 
 /** The scripted player (test/e2e) plays until the player's second turn begins, so Willow has had one. */
-async function playUntilWillowMoved(page) {
+export async function playUntilWillowMoved(page) {
   const enough = new Error('enough');
   const seat = newSeat('player', () => page);
   let sawWillow = false;

@@ -382,7 +382,8 @@
 .wide .foot-right > button { flex: none; width: min(100%, 340px); height: var(--pass-h); padding: 2px 12px; font-size: max(16px, 1.3vh); letter-spacing: 0; text-transform: none; box-shadow: 4px 4px 0 #000, 0 0 22px rgba(255, 224, 102, .45); }
 
 /* The log: its last line, and a button that opens all of it over the player's side, over Pass Priority too. */
-.wide .log-bar { position: static; display: flex; align-items: center; gap: 8px; align-self: stretch; height: var(--log-h); padding: 0; border: 0; background: none; }
+/* The Log button and the last line end before the version in the corner (style.css #app-version). */
+.wide .log-bar { position: static; display: flex; align-items: center; gap: 8px; align-self: stretch; height: var(--log-h); padding: 0 var(--version-room) 0 0; border: 0; background: none; }
 .wide .game-log { flex: 1 1 0; min-width: 0; height: 22px; padding: 0 2px; overflow: hidden; border: 0; background: none; font-size: 12px; }
 .wide .game-log-entry { line-height: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wide .log-toggle { flex: none; height: 28px; padding: 0 10px; font-size: 12px; letter-spacing: 0; text-transform: none; box-shadow: 2px 2px 0 #000; }

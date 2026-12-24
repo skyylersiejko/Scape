@@ -68,6 +68,8 @@ Both spikes ran on the emulator only; production behaviour is an open risk (§12
 | Season key | `S` and 1–4 digits (`SEASON_KEY_RE`), never a bare number (fact 5). | rules on `lb/$s` |
 | Elo row key | `r00` … `r32` (`ELO_ROW_RE`). | rules on `meta/qa` and `meta/qb`, before any lookup (fact 13) |
 | Dispute record key | `{mid}_{uid}` (`DISPUTE_RECORD_KEY_RE`, `disputeRecordKey(mid, uid)`). One flat list, so one query finds the newest. | rules on `mod/disputes/$k` |
+| Lineage slot | `e000` … `e249` (`LINEAGE_SLOT_RE`, `lineageSlot(i)`): one for each of the `LINEAGE_MAX` lessons of a lineage. | rules on `lineage/$uid/e/$slot` |
+| Lineage code | Lowercase letters, digits and the marks `_ : ; , . \| > = + -` (`LINEAGE_CODE_RE`): a lesson's situation and move, in the card codes of `src/game/lineage/`. | rules on a lesson's `k` and `m`; `lessonOf` (`src/net/lineageRecord.ts`) |
 | UTC day | `utcDay(ms)`, days since the epoch. | rules (`DAY`, §4.11) |
 | Timestamps | Milliseconds since the epoch, server time. | rules (`=== now`) |
 
@@ -117,6 +119,13 @@ Tests use the **test values** (`TEST_LIMITS`): the emulator's `now` is real time
 | `DISPUTES_QUERY_MAX` | 100 | 100 | records | rules, clients | Largest `limitToLast(n)` on `mod/disputes` (§4.13). |
 | `CUP_QUERY_MAX` | 50 | 50 | rows | rules, clients | Largest `limitToLast(n)` of a cup's table, on `cup/{k}/s` (§4.17). |
 | `PAST_RING` | 20 | 20 | games | rules, clients | Games each player's list of past games keeps, `past/{uid}` (§4.18). |
+| `LINEAGE_MAX` | 250 | 250 | lessons | rules, clients | Lessons a player's lineage holds, in slots `e000` … `e249` (§4.19). |
+| `LINEAGE_KEY_MAX` | 120 | 120 | characters | rules, clients | Longest situation `k` of a lesson. |
+| `LINEAGE_MOVE_MAX` | 48 | 48 | characters | rules, clients | Longest move `m` of a lesson. |
+| `LINEAGE_N_MAX` | 999 | 999 | times | rules, clients | Most confirmations `n` of a lesson. |
+| `LINEAGE_GAIN_MAX` | 1000 | 1000 | WP | rules, clients | Largest average gain `g` of a lesson, in Willow's measure of a position. |
+| `LINEAGE_USES_MAX` | 99999 | 99999 | uses | rules, clients | Most uses `u` of a lesson by Willow. |
+| `LINEAGE_GAP_MS` | 5000 | 5000 | ms | rules, clients | Shortest time between two writes of a lineage that keep it; Forget may come at any time (§4.19). |
 | `NEWS_TITLE_MAX` | 40 | 40 | characters | rules, clients | Longest title of a piece of news (§4.14). |
 | `NEWS_TEXT_MAX` | 100 | 100 | characters | rules, clients | Longest text of one. |
 | `NIGHTS_NEEDED` | 7 | 7 | days | rules, clients | UTC days with a ranked win that the achievement `nights` asks for (§4.15). |
@@ -155,7 +164,7 @@ Invariants (tested for the production, test and two-browser values): `turnMs = t
 | `REPORTED_ACHIEVEMENTS` | `willow`, `teacher`, `ritual`, `above`, `times`, `thread`, `untouched` |
 | `ACHIEVEMENT_IDS` | `first`, `win1`, `win10`, `win50`, `run3`, `run5`, `settled`, `expert`, `master`, `nights`, `bronze`, `silver`, `gold`, `champion`, `giant`, `imagine`, `nest_of_swarm`, `misty_isle`, `smoldering_volcano`, `cavern_of_the_see`, `field_of_imagination`, `willow`, `teacher`, `ritual`, `above`, `times`, `thread`, `untouched` |
 | `SHOP_ITEMS` | `bone`, `ink` |
-| `TOP_LEVEL_NAMES` | `presence`, `mm`, `matches`, `active`, `usernames`, `profiles`, `em`, `ratings`, `history`, `lb`, `wallet`, `rk`, `ach`, `shop`, `cup`, `past`, `rate`, `chat`, `mchat`, `dm`, `dml`, `friends`, `freq`, `blocks`, `prefs`, `mod`, `admins`, `mods`, `premium`, `config` |
+| `TOP_LEVEL_NAMES` | `presence`, `mm`, `matches`, `active`, `usernames`, `profiles`, `em`, `ratings`, `history`, `lb`, `wallet`, `rk`, `ach`, `shop`, `cup`, `past`, `lineage`, `rate`, `chat`, `mchat`, `dm`, `dml`, `friends`, `freq`, `blocks`, `prefs`, `mod`, `admins`, `mods`, `premium`, `config` |
 <!-- contract-vocab:end -->
 
 The vocabularies of chat, friends and moderation (`RATE_KINDS`, `EMOTES`, `REPORT_KINDS`, `MOD_ACTS`, …) are in `docs/multiplayer/SOCIAL.md`.
@@ -193,17 +202,18 @@ All paths are from the database root. **NR** means the database as it will be af
 | `usernames/{key}` | `usernamePath(key)` | uid, or `-` for a reserved name | an account, once, with its profile; `key = usernameKey(name)` |
 | `profiles/{uid}` | `profilePath(uid)` | `{n, k, at, i?, s?}` | the account, once, with its username; later only `i` and `s` |
 | `em/{ekey}` | `inboxPath(ekey)` | uid | a verified account, once; `ekey = emailKey(its email)` |
-| `ratings/{uid}` | `ratingPath(uid)` | `{r, g, w, l, st, bs, best, dd, dn, at, m?}` | the owner, once, with the first values; then only the apply |
+| `ratings/{uid}` | `ratingPath(uid)` | `{r, g, w, l, st, bs, best, dd, dn, at, m?}` | the owner, once, with the first values; then the apply, or the owner for a placement game against Willow (§4.12) |
 | `history/{uid}` | `historyPath(uid)` | the player's ranked games | (container) |
 | `history/{uid}/{mid}` | `historyRowPath(uid, mid)` | `{o, n, w, d, r, why, at}` | the apply, once |
 | `lb/{season}` | `leaderboardPath(season)` | the season's board | (container) |
-| `lb/{season}/{uid}` | `leaderboardRowPath(season, uid)` | `{r, n}` | anyone, but only the exact truth; in practice the apply |
+| `lb/{season}/{uid}` | `leaderboardRowPath(season, uid)` | `{r, n}` | anyone, but only the exact truth; in practice the apply, or the count of the placement game against Willow that places |
 | `wallet/{uid}` | `walletPath(uid)` | `{sp, fw, m}` | the apply |
 | `rk/pend/{uid}` | `rkPendPath(uid)` | mid | the ranked pairing update; cleared by either player or an admin once that match is settled; anyone signed in may delete it where there is none |
 | `rk/pp/{x}/{y}` | `rkPpPath(x, y)` | `{d, n, m}` | the ranked pairing update, both directions |
 | `rk/pair/{x}/{y}` | `rkPairPath(x, y)` | `{d, n, m}` | the apply, both directions |
 | `rk/dz/{uid}` | `rkDzPath(uid)` | `{n, m, log?}` | a match's first ranked dispute, for both players; admins |
 | `rk/pz/{x}/{y}` | `rkPzPath(x, y)` | mid | a match's first ranked dispute, both directions; deleted with the ruling |
+| `rk/wt/{uid}` | `rkWtPath(uid)` | `{at}` | the owner, in the update that ends its ranked search for a placement game against Willow; deleted with the game's count, by the owner, or with its next ranked join |
 | `ach/{uid}` | `achievementsPath(uid)` | what the player has unlocked | (container) |
 | `ach/{uid}/{id}` | `achievementPath(uid, id)` | number, mid, or a cup's key | the account, once each (§4.15) |
 | `ach/{uid}/days` | `winDaysPath(uid)` | `{n, d}` | the account, once for each day with a ranked win |
@@ -214,6 +224,7 @@ All paths are from the database root. **NR** means the database as it will be af
 | `cup/{k}/top` | `cupTopPath(k)` | `{u, n, p}` | who takes the first place |
 | `past/{uid}` | `pastPath(uid)` | the player's last `PAST_RING` online games | (container) |
 | `past/{uid}/{slot}` | `pastRowPath(uid, n)` | `{s, m, k, c?, o, n?, r, a?, b?, t, l, d?, at}` | the owner, after the game's result (§4.18) |
+| `lineage/{uid}` | `lineagePath(uid)` | `{on, v, at, e?}`; `e/{slot}` = `{k, m, n, g, u, at}` | the owner, a verified account with its inbox, one version more at each write, `LINEAGE_GAP_MS` apart; the owner deletes it at any time (§4.19) |
 | `mod/disputes/{mid}_{uid}` | `disputeRecordPath(mid, uid)` | `{m, u, k, why, seq, at}` | the disputer, once (§4.13) |
 | `mod/disputes/{mid}_{uid}/x` | `disputeDiagnosticsPath(mid, uid)` | `{v, hp?, hx?, d?, ua?, cv?}` | the disputer, once, after the record |
 | `mod/disputes/{mid}_{uid}/rv` | `disputeReviewPath(mid, uid)` | `{by, r, at, note?, log}` | an admin, once |
@@ -235,6 +246,8 @@ The path builders throw on a malformed uid, mid, seq or key, so bad data can nev
 | Username (§4.11) | `claimUsernameUpdate(uid, name, ts, picture?)` | `usernames/{key}`, `profiles/{uid}` |
 | Inbox (§4.11) | `inboxClaimUpdate(uid, email)` | `em/{ekey}` |
 | First rating (§4.12) | `initRatingUpdate(uid, start, ts)` | `ratings/{uid}` |
+| A placement game against Willow begins (§4.12) | `willowTicketUpdate(uid, ts)` | deletes `mm/r/{uid}`; `rk/wt/{uid}` |
+| A placement game against Willow counts (§4.12) | `willowPlacementUpdate(uid, old, day, ts, {place, board})` | `ratings/{uid}`; deletes `rk/wt/{uid}`; if it places and the player is not banned, `lb` |
 | Ranked pairing (§6.12) | `rankedPairUpdate(input, ts)` | the meta; for both players the `mm/r` claim, `active`, `rk/pend` and `rk/pp` |
 | Apply (§6.12) | `applyUpdate(input, ts)` | `applied`; for both players `ratings`, `history`, `rk/pair`, `wallet` and, if placed, `lb`; deletes locks |
 | Apply with the loser's consent (§6.12) | `okAndApplyUpdate(input, ts)` | the same and `ok/{me}` |
@@ -244,6 +257,7 @@ The path builders throw on a malformed uid, mid, seq or key, so bad data can nev
 | Ruling (§4.13) | `rulingUpdate(input, ts)` | the ruling, and for a disputed match both `rk/dz` counts down and both `rk/pz` markers gone, with their `mod/log` entries; on request the reviews and the whole apply |
 | Switch (§4.14) | `configFlagUpdate(flag, value, by, log, ts)` | `config/flags/{flag}`, its `mod/log` entry |
 | News (§4.14) | `newsUpdate(slot, row, by, log, ts)` | `config/news/{slot}`, its `mod/log` entry |
+| Willow's lineage (§4.19) | `lineageUpdate(uid, w, ts)` | `lineage/{uid}`: `on`, `v` one more, `at`, and each slot that changed, or its delete |
 
 ### 4.1 `presence/{uid}`: lobby presence
 
@@ -447,7 +461,7 @@ The rules know who is asking from the token and a few nodes. They use these name
 
 **`mm/r/{uid}`** = `{at, v, r, claim?}`: the ranked queue. It works like `mm/q` (§4.2), with these differences:
 
-- **Join** also needs: `POSTER`; `config/flags/ranked === true`; no root `rk/pend/{uid}`; `r` is a number equal to root `ratings/{uid}/r`, so the ratings row comes first; the daily cap is not reached (root `ratings/{uid}/dd !== DAY`, or its `dn < config/limits/rankedPerDay`); root `rk/dz/{uid}/n` is absent or `< config/limits/maxOpenDisputes`; not `RBAN($uid)`.
+- **Join** also needs: `POSTER`; `config/flags/ranked === true`; no root `rk/pend/{uid}`; `r` is a number equal to root `ratings/{uid}/r`, so the ratings row comes first; the daily cap is not reached (root `ratings/{uid}/dd !== DAY`, or its `dn < config/limits/rankedPerDay`); root `rk/dz/{uid}/n` is absent or `< config/limits/maxOpenDisputes`; not `RBAN($uid)`; no NR `rk/wt/{uid}`: a join deletes a ticket that was left open, in the same update.
 - **Leave**, **stale delete**, **too-old delete** and the query: the same.
 - **Claim slot:** the same, with NR `meta/mode === 'ranked'`.
 
@@ -457,6 +471,7 @@ The rules know who is asking from the token and a few nodes. They use these name
 
 - **First row:** `auth.uid === $uid`; `POSTER`; root `profiles/{uid}/n` is a string; `r === config/elo/start`; `best === r`; every other number `0`; no `m`; `at === now`.
 - **Apply:** a row exists; `m` is a ranked match `$uid` played in, whose `applied` is new in this update (root absent, NR present). With `D` = NR `applied/da` if `$uid` is `a`, else `db`, and *won* = NR `applied/w === $uid`: `r` is `data.r + D`, but not below `config/elo/floor`; `g` one more; `w` or `l` one more; `st` one step on, or back to `1` or `-1` when the streak turns; `bs` and `best` the larger of old and new; `dd === DAY`; `dn` one more if `data.dd === DAY`, else `1`; `at === now`. `newRatingRow(old, delta, won, floor, day)` computes it, with `delta` from `applyDeltas(meta, w)`.
+- **A placement game against Willow, played to its end** (N20.10): `auth.uid === $uid`; `POSTER`; not `RBAN($uid)`; `data.g < config/elo/place`; root `rk/wt/{uid}` exists and NR doesn't (the ticket goes in the same update); `g` one more; `r`, `w`, `l`, `st`, `bs` and `best` unchanged; `dd === DAY`; `dn` one more if `data.dd === DAY`, else `1`; `at === now`; no `m`, so the row names no match and the cup has nothing to take (§4.17). `willowPlacementUpdate(uid, old, day, ts, {place, board})` writes it, and the board row when the game places. `g − w − l` is the number of such games.
 - Never deleted.
 
 **`history/{uid}/{mid}`** = `{o, n, w, d, r, why, at}`: one applied game, as `$uid` saw it. Written once, only with that match's new `applied`: `o` is the opponent, `n` root `profiles/{o}/n`, `w` whether `$uid` won, `r` NR `ratings/{uid}/r`, `d` the real change (NR minus root `ratings/{uid}/r`, so the floor and placement show), `why` the claim's reason or `ruled` (`HISTORY_WHYS`), `at === now`.
@@ -481,6 +496,12 @@ The rules know who is asking from the token and a few nodes. They use these name
 - **An admin** may set another player's count to any `n >= 0` with a linked log entry (`act` `dz`, `tgt` the uid, the same `n`). Its own only in the update that rules on a disputed match of its own (§4.9), so never on a dispute it raised itself, and `m` names that match: exactly one lower, and `0`, or no row, stays `0`; `rulingUpdate()` writes it so. The player can never lower it.
 
 **`rk/pz/{x}/{y}`** = the mid of a disputed match: these two can't meet in ranked until it has been ruled. Written in both directions by the first dispute, under the same conditions as `rk/dz`, if there is none. Deleted only by an admin, when NR has that match's `ruling`.
+
+**`rk/wt/{uid}`** = `{at}`: a placement game against Willow (N20.10; the owner, 24 Dec 2026: "you may play willow for your first 10 ranking matches if no opponents are available"). The game itself is local: the database sees only the ticket and the count, so the count is the player's word (§10).
+
+- **Made** by `auth.uid === $uid`, as `POSTER`, in the update that ends its ranked search (`willowTicketUpdate(uid, ts)`): `!data.exists()`; `config/flags/ranked === true`; not `RBAN($uid)`; root `ratings/{uid}/g` a number below `config/elo/place`; root `mm/r/{uid}` exists without a `claim`, and NR has no `mm/r/{uid}`; no root `active/{uid}` and no root `rk/pend/{uid}`; the daily cap not reached (as for the join); `at === now`.
+- **Deleted** by its owner at any time: with the count (`ratings`, above), when the game doesn't count (left, conceded), or with its next ranked join.
+- Read by its owner.
 
 ### 4.13 Disputes, their records and rulings: `mod/disputes/{mid}_{uid}`
 
@@ -574,7 +595,8 @@ A dispute (§4.9) stops the match. Its **record** puts it on the admins' list.
 **`ach/{uid}/{id}`** = its proof: a match id where one match shows it, a cup's key where that cup does, else the server's time. One row for each thing the player has unlocked (`ACHIEVEMENT_IDS`), written once by the account itself, never changed, never deleted by a client.
 
 - **Write:** `auth.uid === $uid`; `ACCOUNT` (the email need not be verified); `!data.exists()`; and one of these:
-  - **By the ratings,** value `now`: root `ratings/{uid}` has what `RATED_ACHIEVEMENTS` asks for: `first` `g >= 1`; `win1`, `win10` and `win50` `w >= 1`, `10` and `50`; `run3` and `run5` `bs >= 3` and `5`; `settled` `g >= config/elo/place`; `expert` and `master` `best >= 1400` and `1600`.
+  - **By the ratings,** value `now`: root `ratings/{uid}` has what `RATED_ACHIEVEMENTS` asks for: `first` `w + l >= 1`; `win1`, `win10` and `win50` `w >= 1`, `10` and `50`; `run3` and `run5` `bs >= 3` and `5`; `settled` `w + l >= config/elo/place`; `expert` and `master` `best >= 1400` and `1600`.
+    `w + l` counts the games against real opponents: placement games against Willow count in `g` only, and earn no achievement about ranked games (the owner, 24 Dec 2026). `ratedCount(row, f)` reads the number a rated achievement asks for.
   - **By the days,** value `now`: `nights`, with root `ach/{uid}/days/n >= NIGHTS_NEEDED`.
   - **By a match,** the value is its id (§2, checked before it becomes a part of a path). `first`: `$uid` is one of its players and it has a `result/claim`. The others ask for root `history/{uid}/{mid}/w === true`, so for a ranked win that has been applied, and: `giant` for `d >= GIANT_GAIN`; an Ancient's id for `setup/anc/{uid}/d === $id`, the Ancient the game began with; `imagine` for `why === 'game'`, a game begun with Field of Imagination, and an own `useAncient` as the action at `claim/seq`, because the fifth use ends the game in that move. An Ancient taken later, after a Grow, doesn't count.
   - **By a cup,** the value is its key (`CUP_KEY_RE`, also checked first). `bronze`, `silver` and `gold`: root `cup/{k}/s/{uid}/p` is at least 6, 12 and 20 (`CUP_BADGES`). `champion`: root `cup/{k}/top/u === $uid` with `p >= CUP_CROWN_MIN`, and `now > config/cups/{k}/end`.
@@ -634,7 +656,7 @@ Every ranked game that is paired in a cup's hours (`config/cups/{k}`, §4.14) br
 **`cup/{k}/s/{uid}`** = `{n, p, w, l, g, at}`: the username, the points, games won and lost, the player's count of ranked games with the last one that was handed in, and when.
 
 - **Write:** `auth.uid === $uid`, and all of these:
-  - **The game:** `m = root ratings/{uid}/m`, the last match that was applied to the player's rating, which only an apply writes. `root matches/{m}/meta/at` is at least `from` and less than `to` of `config/cups/{k}`, and `now <= end`.
+  - **The game:** `m = root ratings/{uid}/m`, the last match that was applied to the player's rating, which only an apply writes; it must be a match id. A placement game against Willow leaves the row without one (§4.12), so it hands in nothing. `root matches/{m}/meta/at` is at least `from` and less than `to` of `config/cups/{k}`, and `now <= end`.
   - **Once:** `g === root ratings/{uid}/g`, and more than `data.g` (or than 0).
   - **A win** (`root ratings/{uid}/st > 0`): `w` one more, `l` the same, `p` more by `config/cup/win`, or by `config/cup/run` when `st >= CUP_RUN` and `data.w >= CUP_RUN - 1`: the third win in a row and every further one, all of them in this cup.
   - **A loss** (`st < 0`): only with `root history/{uid}/{m}/why === 'game'`, so one that was played to its end; `l` one more, `w` the same, `p` more by `config/cup/loss`. A conceded game, a timeout, a game that was left and a ruling bring the loser nothing.
@@ -660,6 +682,19 @@ Each player's last `PAST_RING` online games, ranked, quick play and cup, for the
 - Never deleted by a client. The match may be pruned later; the row keeps what the player saw.
 
 **The client** (`src/net/pastGames.ts`, `src/screens/match/past.ts`). A part of the online match screen writes the game once: a casual one as soon as it is final or a no contest; a ranked one once it is applied, with `d`, or as a no contest; and, if the player leaves the result screen before the apply, without `d`. It reads the ring first, skips a match that is there already and takes the next number. The lobby reads the ring once each time it opens. Games that end before both Ancients were picked have no turns and are left out.
+
+### 4.19 Willow's lineage: `lineage/{uid}`
+
+What Willow has learned from one player, for that player's own games against her (the owner, 24 Dec 2026: "holding a copy of all learned decisions from the player. call this a lineage"). After a game against her the player's device goes over the player's decisions and keeps each one that beat her own move in the same situation (`src/game/lineage/`); in a later game she plays the player's move where the situation comes again. Learning belongs to an account, is off until the player turns it on, and needs a verified inbox. Nothing in a match, a rating or anybody else's Willow depends on it.
+
+**`lineage/{uid}`** = `{on, v, at, e?}`: whether learning is `on`; the version `v`, one more at every write; the time `at` of the last write; and the lessons `e`, at most `LINEAGE_MAX`, by slot `e000` … `e249` (`lineageSlot(i)`, `LINEAGE_SLOT_RE`). **`e/{slot}`** = `{k, m, n, g, u, at}`: the situation `k` and the player's move `m` (`LINEAGE_CODE_RE`, at most `LINEAGE_KEY_MAX` and `LINEAGE_MOVE_MAX` characters), how often it was confirmed `n` (1 … `LINEAGE_N_MAX`), its average gain `g` (0 … `LINEAGE_GAIN_MAX`), how often Willow played it `u` (0 … `LINEAGE_USES_MAX`), and `at`.
+
+- **Read:** the owner alone: the whole row, at most about 60 KB (250 lessons of the longest, measured on the emulator), or `v` alone, a few bytes, to learn whether another device has written since.
+- **Write:** the owner, an account with a verified inbox of its own (`POSTER`), in one update made by `lineageUpdate(uid, w, ts)`: `v` one more than the row's (1 for a new row), at least `LINEAGE_GAP_MS` after its `at`, with `at` and the `at` of each lesson it writes equal to `now`. Only the slots that changed are sent; a lesson that is gone is deleted in the same update. A write made from an older version is refused: the device reads the row again, merges the lessons by situation and writes once more. Turning learning on or off writes `on` the same way.
+- **Delete:** the owner deletes the whole row at any time (Forget), also within the gap. A field or a lesson alone goes only in an update with the next version.
+- **Validate:** all of the above, and nothing else: no other field, no bare value in place of the row, of `e` or of a lesson, no slot outside `e000` … `e249`.
+
+**The device** keeps a copy (§9), so Willow learns also without a connection; `src/net/lineageRows.ts` brings the two into step at the next online visit.
 
 ## 5. Action vocabulary and encoding
 
@@ -842,11 +877,17 @@ A ranked match is played like a casual one (§6.3 to §6.11). What differs comes
 
 **Queue and pairing,** as in §6.2, with these differences:
 
-1. **Join** `mm/r/{me}` with `{at: TS, v: PROTOCOL_VERSION, r}`, `r` being your rating.
+1. **Join** `mm/r/{me}` with `{at: TS, v: PROTOCOL_VERSION, r}`, `r` being your rating, in one update with the delete of a placement game's ticket left open: `rankedJoinUpdate(me, entry)` (`src/net/matchmaking.ts`, §4.12).
 2. **Find a partner** among the entries within `maxGap` of you. Neighbours in the queue may not fit, so everybody goes through it in the same way: from the oldest entry on, each entry that is still free gets the oldest later one it fits. Within a pair the older entry initiates at once, the newer after 5 s.
 3. **Pair:** read `ratings/{them}` and both `rk/pp` rows, look up `stakes = rankedStakes(config.elo.rows, mine.r, theirs.r)`, and send `rankedPairUpdate({mid, a: me, b: them, ratings, stakes, place: config.elo.place, day: utcDay(serverNow()), pairings}, TS)`. A refusal is a lost race, or it has a reason you can't see, such as their block or their ranked ban: leave that player out for 60 s.
 
 The match screen can show what is at stake from the meta: `a` wins `sa` or loses `sb`, `b` wins `sb` or loses `sa`, and nothing moves when `pl` is true.
+
+**A placement game against Willow** (N20.10, `src/net/willowPlacement.ts`). While the player is in placement (`ratings/{me}/g` below `config/elo/place`), a ranked search that has found nobody in the matchmaker's first try (`PLACEMENT_OFFER_AFTER_MS`, 5 s after the entry, when a newer entry asks too) offers the next placement game against Willow, beside "Play Willow while you wait". It counts toward placement only (§4.12):
+
+1. **Start,** once the player has agreed that a game left or conceded doesn't count: one update ends the search and makes the ticket, `willowTicketUpdate(me, TS)` through the matchmaker's `leaveWith()`. Meanwhile the matchmaker makes no pairing attempt and doesn't write the entry again; an attempt already in flight is answered first. Refused, the search goes on as it was, and a pairing that came first wins. Then read `rk/wt/{me}/at` back and note the game on the device (§9); a ticket whose time can't be read is deleted again.
+2. **The game** is local, on `#/willow/placement`, against Willow as she is for everybody; learning still goes over it afterwards (§4.19). The device notes how it ended: won, lost, conceded by the player, or left before its end (also by a page that goes away).
+3. **The count,** as a lobby opens, never at the same time as a start: read `rk/wt/{me}`. A game this device played to its end, won or lost, under that same ticket counts: `willowPlacementUpdate(me, old, utcDay(serverNow()), TS, {place, board})`, the ratings row just read, and the board row of `config/season/k` with the username when it places. Refused twice, the update goes without the board row; refused once more, or placed meanwhile, the ticket is deleted instead. The ticket of a game left, conceded or never begun is deleted, and so is one this device knows nothing of. A game still being played, in another tab say, is left alone: the next ranked join deletes its ticket if it never comes back.
 
 **After the game** the result changes both ratings once it is final (FINAL, §4.9):
 
@@ -1002,6 +1043,8 @@ Every client of this version decides winners this way. One that doesn't would di
 - `DEBUG_STORAGE_PREFIX + mid`: a JSON debug log saved when a match ends as no contest; the newest `DEBUG_LOGS_KEPT` (5) are kept. Fields: `v` (PROTOCOL_VERSION), `mid`, `me`, `savedAt` (local ms), `why`, `seq`, `meta`, `setup`, `head`, `actions` (raw, as read), `presence`, `result`, `digests` (this client's digest per seq), `userAgent`. Also logged with `console.warn('[scape] no contest', …)`. The log stays on the device. What an admin sees of a dispute is its record and the match itself (§4.13); a record that could not be written is written at the next start, from this log.
 - `DEVICE_ACHIEVEMENTS_KEY` (`src/net/achievementRecord.ts`, written by `src/net/achievements.ts`): the player's achievements as every screen shows them, and the games against Willow, `{of, got, willow, willowGames, willowPast, combat}`. `got` holds the id of each unlocked one with its proof, as in `ach/{uid}` (§4.15); `willow` counts the games won against Willow and `willowGames` those played to their end, won or lost (a record without it counts its wins as its games); `willowPast` holds the last `PAST_RING` of them, oldest first, each `{r, a?, b?, t, l, at}` as in `past/{uid}` (§4.18) with `l` counted from the start of the game; and `combat` is the most damage in one combat. `of` is the account it belongs to, null for a guest: the rows of an account are copied in when it is opened here, what the record has and the database lacks is handed in, and what another account left here goes. Emptied by Sign out and by going on as a guest.
 - `DEVICE_SKIN_KEY` (`src/net/skins.ts`): the card back (§4.16) of whoever plays in this browser, `{of, skin}`, so that every game has it, also one against Willow without a connection. `of` is the account whose profile this is a copy of, null for what a guest has made; `skin` is null for the game's own. Emptied as the achievements are.
+- `DEVICE_PLACEMENT_KEY` (`src/net/placementRecord.ts`): the placement game against Willow that this device plays (§6.12), `{of, at, start, end, how}`: the account it counts for, the time of its ticket `rk/wt/{of}/at`, when it began and ended here (null until then), and how it ended, `won`, `lost`, `conceded` or `left`. One at a time: a new game takes its place, the lobby counts it or lets it go, and the record of another account stays for that account.
+- `DEVICE_LINEAGE_KEY` (`src/net/lineageRecord.ts`): Willow's lineage of the account that plays here (§4.19), `{of, on, v, e, dirty}`: whose it is, whether learning is on, the version of `lineage/{uid}` it is in step with, the lessons by slot, and the slots changed since, to be written. Willow plays it only while it is on and `of` is the account of `DEVICE_ACHIEVEMENTS_KEY`, so a guest in the same browser plays her as she is. Emptied as the achievements are.
 
 ## 10. What this guarantees, honestly
 
@@ -1018,6 +1061,8 @@ Every client of this version decides winners this way. One that doesn't would di
 - **Farming and win trading.** Placement, the rating gap, the caps and one account per inbox make it slow, not impossible: addresses from alias services count as separate inboxes. The top of the board needs an admin's eye.
 - **Wasting a player's time.** A determined staller can still take `windowMs` (3 minutes) for each time it gets the turn: once or twice in a turn without cards, and once more for every card it plays, because each card hands the turn over and starts a new window (§6.8). Pausing a chosen player's ranked play costs a griefer three accounts, each with its own inbox.
 - **Seven of the achievements** (`REPORTED_ACHIEVEMENTS`, §4.15) are the player's own word. They unlock looks only: parts of a card back (§4.16).
+- **Placement games against Willow** (§4.12) are the player's own word: the rules check that the game began from a ranked search nobody had paired, in placement, and count it once, but they never see the game. Ten such games place a player at its rating without one real opponent, and a second account gets placed as fast. They move no rating, win, loss or streak, bring no SP, cup points or achievement about ranked games, and are counted in `g − w − l`.
+- **Willow's lineage** (§4.19) is the player's own word: a player can put any well-formed lessons into its own row. They change only that player's own games against Willow.
 - **Floods.** The rules can't limit reads: a script can burn the Spark download quota. 100 connections is Spark's cap. What one player sends to everybody is limited: one write that leaves its lobby row online and one casual join every 2 s (§4.1, §4.2). That counts per player, and guests are free.
 
 ## 11. Changing this contract
@@ -1093,3 +1138,5 @@ Chat, friends, direct messages, blocks, reports, mutes, ranked bans and the mode
 - **v7, Thu 24 Dec 2026** (the owner: "i would double check the stack logic and make sure that the stack always resolves before the stack rituals"; "its rules as written, comes after the stack"): the Double Cancel Spike happens after the stack. `PROTOCOL_VERSION` is 7, because a log with a Double Cancel Spike replays differently on a version-6 client, and version 6 was released (1.4.1, 24 Dec 2026): a version-6 page asks for a reload once `config/version/engine` is 7, and the rules accept only `v === 7`.
   - **The stack** (§8): both Cancels' WP comes back after every card has resolved, not when the Spike is put on the stack; the Spike's 2 more are dealt then too, at its target if still there, and judged. A move's ritual messages are all shown, in order (`pendingRitualPopup` may hold several).
   - **Unchanged:** everything else: the moves and their encoding, the log, the digest, the turn window, results and ranked play.
+  - **Willow's lineage** (Thu 24 Dec 2026, N20.9; §2, §3, §4.19, §9, §10): `lineage/{uid}`, a new top-level name, where a player's device keeps what Willow has learned from that player. Matches stay as they are, so the protocol version stays.
+  - **Placement games against Willow** (Thu 24 Dec 2026, N20.10; §4.12, §4.15, §4.17, §6.12, §9, §10): `rk/wt/{uid}`, the ticket made in the update that ends a ranked search nobody has paired, and a third way to write `ratings/{uid}`: one game more and the day's count, nothing else, the row naming no match. A ranked join deletes a ticket left open (`rankedJoinUpdate`); the cup needs the row to name a match. `first` and `settled` count `w + l`, the games against real opponents. The offer, the start, the local game and the count back in the lobby are §6.12's; the device keeps the game in `DEVICE_PLACEMENT_KEY`. Matches stay as they are, so the protocol version stays.

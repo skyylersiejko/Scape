@@ -299,8 +299,11 @@ export function theirAncientPopup(before: GameState, seat: Seat, by: string, def
 
 // ── The result ───────────────────────────────────────────────────────────────
 
-/** How the game was won stands here against Willow. Online the match's own box over this one says it (ui/match/ResultStatus.ts). */
-export function resultPopup(gs: GameState, seat: Seat): string {
+/**
+ * How the game was won stands here against Willow. Online the match's own box over this one says it (ui/match/ResultStatus.ts).
+ * A placement game against Willow (`placement`) goes back to the lobby, where it is counted.
+ */
+export function resultPopup(gs: GameState, seat: Seat, placement = false): string {
   const won = gs.winner === seat.uid;
   const how = seat.online ? '' : wonHow(gs.endReason, won, seat.opponent);
   const them = esc(seat.opponent);
@@ -310,7 +313,7 @@ export function resultPopup(gs: GameState, seat: Seat): string {
     title: won ? `${icon('trophy')} VICTORY!` : `${icon('skull')} DEFEAT!`,
     body: text(won ? `You defeated ${seat.online ? them : 'the bot'}!` : `${seat.online ? them : 'The bot'} won this time!`)
       + (how && `<p id="win-how">${esc(how[0].toUpperCase() + how.slice(1))}.</p>`),
-    foot: button('btn-back-lobby', 'btn-green', seat.online ? 'Return to Lobby' : 'Back to the start page'),
+    foot: button('btn-back-lobby', 'btn-green', seat.online || placement ? 'Return to Lobby' : 'Back to the start page'),
   });
 }
 
@@ -463,13 +466,14 @@ export const ritualsPopup = (can: (t: ActionType) => boolean): string => popup({
 
 /**
  * A game against Willow can stand still, and ends when the player leaves. A match online goes on without them. `tips`:
- * the ritual tooltips are on (ui/ritualTips.ts), switched here.
+ * the ritual tooltips are on (ui/ritualTips.ts), switched here. A placement game against Willow (`placement`) that is
+ * left doesn't count.
  */
-export const settingsPopup = (online: boolean, paused: boolean, tips = true): string => popup({
+export const settingsPopup = (online: boolean, paused: boolean, tips = true, placement = false): string => popup({
   id: 'settings-overlay', look: 'is-message', tone: 'cyan', title: `${icon('gear')} SETTINGS`,
   body: `<div class="dialog-choices">
       ${online ? '' : button('btn-settings-pause', paused ? 'btn-green' : 'btn-gold', paused ? `${icon('play')} Resume Game` : `${icon('pause')} Pause Game`)}
-      ${button('btn-settings-lobby', 'btn-green', online ? `${icon('home')} Exit to Lobby${small('(game stays active)')}` : `${icon('home')} Leave this game${small('(it ends)')}`)}
+      ${button('btn-settings-lobby', 'btn-green', online ? `${icon('home')} Exit to Lobby${small('(game stays active)')}` : `${icon('home')} Leave this game${small(placement ? "(it won't count)" : '(it ends)')}`)}
       ${button('btn-settings-concede', 'btn-danger', `${icon('flag')} Concede`)}
       ${button('btn-settings-bug', 'btn-gold', `${icon('bug')} Report a Bug`)}
       <button id="btn-settings-ritual-tips" class="btn-flat" aria-pressed="${tips}">${icon('ritual')} Ritual tooltips: ${tips ? 'On' : 'Off'}${small(tips ? '(hover a ritual to read its rule)' : '(off on this device)')}</button>

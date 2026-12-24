@@ -11,10 +11,19 @@ import { GameClock } from '../../../src/match/local/clock';
 import { BOT_UID } from '../../../src/match/local/WillowDriver';
 import { BOT, HUMAN, T, genesis, withPlayer } from './fakes';
 
-const willow = vi.hoisted(() => ({ decide: null as null | (() => never) }));
+const willow = vi.hoisted(() => ({ decide: null as null | (() => never), chosen: [] as unknown[][] }));
 vi.mock('../../../src/game/ai', async (original) => {
   const real = await original<typeof import('../../../src/game/ai')>();
-  return { ...real, willowsMoves: (...args: Parameters<typeof real.willowsMoves>) => (willow.decide ?? real.willowsMoves)(...args) };
+  return {
+    ...real,
+    willowsMoves: (...args: Parameters<typeof real.willowsMoves>) => (willow.decide ?? real.willowsMoves)(...args),
+    // Her choice with a lineage: as she makes it, and noted; each one is said to be a lesson she played.
+    willowsChoice: (...args: Parameters<typeof real.willowsChoice>) => {
+      willow.chosen.push(args);
+      const own = real.willowsMoves(args[0], args[1]);
+      return { moves: own, lesson: { k: 'k|test', m: 'k:-', own } };
+    },
+  };
 });
 
 const cards = (defId: string, n: number, from: number): CardInstance[] =>
@@ -82,6 +91,7 @@ async function playerWaitingOnStack(): Promise<Table> {
 
 beforeEach(() => {
   willow.decide = null;
+  willow.chosen = [];
   vi.useFakeTimers({ now: T });
   vi.spyOn(Math, 'random').mockReturnValue(0.5);
 });
@@ -388,5 +398,31 @@ describe('Willow\'s driver: with the game', () => {
     const { ctl } = open(table(HUMAN, 'play1'));
     ctl.startWillow(new GameClock());
     expect(vi.getTimerCount()).toBe(1);
+  });
+});
+
+describe("Willow's driver: what she has learned from the player", () => {
+  it('without a lineage she plays as always, and no lesson is looked for', async () => {
+    const game = open(blockingTable());
+    await passBeforeHerAttack(game);
+    await until(() => game.by(BOT).includes('declareAttackers'));
+    expect(willow.chosen).toEqual([]);
+  });
+
+  it("with one she makes her choice by it, plays the choice's moves, and tells the game's tape which lesson she played", async () => {
+    const lineage = { e000: { k: 'k|test', m: 'k:-', n: 1, g: 3, u: 0, at: 1 } };
+    const played = vi.fn();
+    const ctl = new LocalBotController(blockingTable(), HUMAN, { now: () => Date.now(), willow: { lineage, played } });
+    ctl.startWillow(new GameClock());
+    const theirs: string[] = [];
+    ctl.subscribe(({ move }) => { if (move?.by === BOT) theirs.push(move.action.t); });
+    await until(() => getPending(ctl.state)?.kind === 'respond' && getPending(ctl.state)?.actors[0] === HUMAN);
+    ctl.actNow({ t: 'passPriority' });
+    await until(() => theirs.includes('declareAttackers'));
+    expect(willow.chosen.length).toBeGreaterThan(0);
+    expect(willow.chosen.every(([, uid, l]) => uid === BOT_UID && l === lineage)).toBe(true);
+    expect(played).toHaveBeenCalledTimes(willow.chosen.length);
+    const [before, by, moves, lesson] = played.mock.calls[0];
+    expect([typeof before.turnNumber, by, Array.isArray(moves), lesson.k, lesson.m]).toEqual(['number', BOT_UID, true, 'k|test', 'k:-']);
   });
 });

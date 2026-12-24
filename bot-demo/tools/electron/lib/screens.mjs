@@ -1,5 +1,6 @@
 // What a player can do on a screen of the app: the buttons that lead back, and the steps the
 // checks share. Everything goes through the page, as a player would.
+import { playOnline } from '../../play-online.mjs';
 import { AUTH_USER_KEY, GUEST_NAME_RE, UID_RE, USERNAME_RE, hash, press, text, until } from './suite.mjs';
 
 /**
@@ -43,13 +44,13 @@ export const storedUid = (page) => page.evaluate((key) => {
 }, AUTH_USER_KEY);
 
 /**
- * Presses Play Online on the start screen and waits for what follows: the connected lobby, or the
- * player's unfinished match. Resolves to { uid, name, mid, ms, at }: name is null in a match, `ms`
+ * Presses Play Online on the start screen (and Continue as guest in its window: tools/play-online.mjs)
+ * and waits for what follows: the connected lobby, or the player's unfinished match. Resolves to { uid, name, mid, ms, at }: name is null in a match, `ms`
  * is how long it took, `at` when it was done (performance.now()).
  */
 export async function goOnline(page, who) {
   const from = performance.now();
-  await press(page, '#btn-play-online');
+  await playOnline(page, (selector) => press(page, selector));
   const where = await until(`${who} online`, async () => {
     const at = await hash(page);
     if (at.startsWith('#/match/')) return at;

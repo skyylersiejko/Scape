@@ -18,7 +18,9 @@ const H = (field) => `root.child('history/' + $uid + '/' + ${VALUE} + '/${field}
 export function achievementRules(p) {
   const { rated, nights, badges, crown, giant, reported } = p.achievements;
   const rating = (f) => `root.child('ratings/' + $uid + '/${f}').val()`;
-  const RATED = or(...Object.entries(rated).map(([id, { f, min }]) => and(`$id === '${id}'`, `${rating(f)} >= ${min === 'place' ? CFG('elo/place') : min}`)));
+  /** `wl`: the games against real opponents, wins and losses (placement games against Willow count only in g). */
+  const counted = (f) => (f === 'wl' ? `(${rating('w')} + ${rating('l')})` : rating(f));
+  const RATED = or(...Object.entries(rated).map(([id, { f, min }]) => and(`$id === '${id}'`, `${counted(f)} >= ${min === 'place' ? CFG('elo/place') : min}`)));
   const NIGHTS = and("$id === 'nights'", `root.child('ach/' + $uid + '/days/n').val() >= ${nights}`);
   const FIRST = and("$id === 'first'", or(`${M('meta/a')}.val() === $uid`, `${M('meta/b')}.val() === $uid`), `${M('result/claim')}.exists()`);
   const begunWith = `root.child('matches/' + ${VALUE} + '/setup/anc/' + $uid + '/d').val()`;

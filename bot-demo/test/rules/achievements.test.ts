@@ -66,14 +66,16 @@ describe.skipIf(!DB_EMU)('achievements', () => {
 
   it('what ratings show: from the number on, with the server\'s time, once', async () => {
     const place = CONFIG.elo.place;
-    for (const [id, { f, min }] of Object.entries(RATED_ACHIEVEMENTS) as Array<[keyof typeof RATED_ACHIEVEMENTS, { f: 'g' | 'w' | 'bs' | 'best'; min: number | 'place' }]>) {
+    for (const [id, { f, min }] of Object.entries(RATED_ACHIEVEMENTS) as Array<[keyof typeof RATED_ACHIEVEMENTS, { f: 'g' | 'w' | 'bs' | 'best' | 'wl'; min: number | 'place' }]>) {
       const p = await s.seedPlayer(uid('rated'));
       const need = min === 'place' ? place : min;
       const rating = ratingOf({ g: 0, w: 0, l: 0, bs: 0, best: 1200 });
+      // `wl`: the games against real opponents, here as wins; g counts placement games against Willow too.
+      const at = (n: number) => (f === 'wl' ? { g: n + 5, w: n, l: 0 } : { [f]: n });
       expect([id, 'no rating', await put(p, id, TS)]).toEqual([id, 'no rating', 'denied']);
-      await s.put(ratingPath(p.uid), { ...rating, [f]: need - 1 });
+      await s.put(ratingPath(p.uid), { ...rating, ...at(need - 1) });
       expect([id, need - 1, await put(p, id, TS)]).toEqual([id, need - 1, 'denied']);
-      await s.put(ratingPath(p.uid), { ...rating, [f]: need });
+      await s.put(ratingPath(p.uid), { ...rating, ...at(need) });
       expect([id, await taken(p, id, notTimes)]).toEqual([id, []]);
       expect([id, need, await put(p, id, TS)]).toEqual([id, need, 'accepted']);
       for (const value of [TS, null, newMid()]) expect([id, 'again', await put(p, id, value)]).toEqual([id, 'again', 'denied']);

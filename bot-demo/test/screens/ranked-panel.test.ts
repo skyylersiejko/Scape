@@ -236,6 +236,13 @@ describe('the card', () => {
     expect(card()).toEqual(['1250', 'Adept', '10 games: 5 won, 5 lost', '2 losses in a row', null]);
   });
 
+  it('counts the placement games against Willow apart: every game against a player is a win or a loss (N20.10)', async () => {
+    const { world } = await lobby(undefined, { ...FOX, 'ratings/me1': rating(1200, 5, { w: 2, l: 1 }) });
+    expect(card()).toEqual(['1200', 'Provisional', '5 games: 2 won, 1 lost, 2 against Willow', null, 'Placement 5/10']);
+    world.put({ 'ratings/me1': rating(1200, 10, { w: 0, l: 0 }) });
+    expect(card()[2]).toBe('10 games: 0 won, 0 lost, 10 against Willow');
+  });
+
   it("follows the titles in /config, and says when the rating can't be read", async () => {
     const { world } = await lobby(undefined, { ...FOX, 'ratings/me1': rating(1500, 30) });
     expect(card()[1]).toBe('Expert');

@@ -674,3 +674,136 @@ describe('with the real account', () => {
     account.stop();
   });
 });
+
+describe("in Play Online's window over the start screen (N20.11)", () => {
+  let shown: AccountScreen | null = null;
+  afterEach(() => {
+    shown?.destroy();
+    shown = null;
+    vi.unstubAllGlobals();
+  });
+
+  function openWindow(state: Account) {
+    const { ctx, navigate } = fakeContext();
+    const mm = new FakeMatchmaker({ phase: 'idle' });
+    const account = new FakeAccount(state);
+    const onContinue = vi.fn();
+    const onClose = vi.fn();
+    shown = new AccountScreen({ ...ctx, mm } as ShellContext, account, { window: { onContinue, onClose } });
+    document.body.replaceChildren(shown.getElement());
+    return { account, screen: shown, navigate, mm, onContinue, onClose };
+  }
+  const foot = () => ({
+    text: need('#signin-foot-text').hidden ? null : need('#signin-foot-text').textContent,
+    button: need('#btn-signin-continue').textContent,
+  });
+  /** A key as the player presses it, where the keyboard is. */
+  function key(name: string, shiftKey = false): void {
+    (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: name, shiftKey, bubbles: true, cancelable: true }));
+  }
+
+  it('opens on Sign in, as a window named Play Online, with the way on as a guest at its foot and no Back to Lobby', () => {
+    const { onContinue, navigate } = openWindow(GUEST);
+    expect(view()).toBe('sign-in');
+    expect(need('#account-title').textContent).toBe('Play Online');
+    const box = need('#signin-window');
+    expect([box.getAttribute('role'), box.getAttribute('aria-modal'), box.getAttribute('aria-labelledby')]).toEqual(['dialog', 'true', 'account-title']);
+    expect(box.contains(need('#account-screen'))).toBe(true);
+    expect([button('create').textContent, button('sign-in').getAttribute('aria-pressed')]).toEqual(['Create account', 'true']);
+    expect([field('email').autocomplete, field('password').autocomplete]).toEqual(['username', 'current-password']);
+    expect(button('forgot').textContent).toBe('Forgot your password?');
+    expect($('#btn-account-back')).toBeNull();
+    expect(foot()).toEqual({ text: 'Casual games need no account.', button: 'Continue as guest' });
+    need('#btn-signin-continue').click();
+    expect(onContinue).toHaveBeenCalledTimes(1);
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('signs in as the page does', async () => {
+    const { account, mm } = openWindow(GUEST);
+    type('email', EMAIL);
+    type('password', PASSWORD);
+    await press('sign-in-go');
+    expect(account.signIn).toHaveBeenCalledExactlyOnceWith(EMAIL, PASSWORD, mm);
+  });
+
+  it('makes an account as the page does, then asks for the email to be verified, and Continue leads on', async () => {
+    const { account, onContinue } = openWindow(GUEST);
+    await press('create');
+    expect(view()).toBe('create');
+    type('username', 'Fox');
+    type('email', EMAIL);
+    type('password', PASSWORD);
+    const made = hold<Created>();
+    account.create.mockReturnValue(made.promise);
+    await press('create-go');
+    expect(account.create).toHaveBeenCalledExactlyOnceWith({ username: 'Fox', email: EMAIL, password: PASSWORD });
+    account.set(UNVERIFIED); // the account is there before the answer
+    made.resolve(DONE);
+    await settle();
+    expect(view()).toBe('verify');
+    expect(need('#account-title').textContent).toBe('Verify your email');
+    expect(all()).toContain(EMAIL);
+    expect(message()).toEqual({ tone: 'good', text: 'Your account is made.' });
+    expect(foot()).toEqual({ text: null, button: 'Continue' });
+    need('#btn-signin-continue').click();
+    expect(onContinue).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([['username', NO_NAME], ['verify', UNVERIFIED], ['inbox', TAKEN], ['ready', READY]] as const)(
+    'has no Sign out (%s): the lobby is where the window leads', (step, state) => {
+      openWindow(state);
+      expect(view()).toBe(step);
+      expect($('#btn-account-sign-out')).toBeNull();
+      expect(foot()).toEqual({ text: null, button: 'Continue' });
+    });
+
+  it('a player whose sign-in was lost gets Sign in again, and can play on as a guest', async () => {
+    const { account } = openWindow(SIGNED_OUT);
+    expect(all()).toContain('You were signed out.');
+    await press('guest');
+    expect(account.stayGuest).toHaveBeenCalledTimes(1);
+    expect(view()).toBe('create');
+    expect(foot().button).toBe('Continue as guest');
+  });
+
+  it('Esc closes it, and Tab goes round inside it', () => {
+    const { onClose } = openWindow(GUEST);
+    const last = need('#btn-signin-continue');
+    last.focus();
+    key('Tab');
+    expect(document.activeElement).toBe(button('create'));
+    key('Tab', true);
+    expect(document.activeElement).toBe(last);
+    field('email').focus();
+    key('Tab'); // inside the window, the browser's own Tab
+    expect(document.activeElement).toBe(field('email'));
+    key('Escape');
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([['a mouse', true, '#account-email'], ['a touch screen', false, '#signin-window']] as const)(
+    'gives the keyboard to the window as it opens: with %s, to %s', async (_, fine, target) => {
+      vi.stubGlobal('matchMedia', (query: string) => ({ matches: fine && query === '(pointer: fine)' }));
+      openWindow(GUEST);
+      expect(document.activeElement).not.toBe(need(target));
+      await settle();
+      expect(document.activeElement).toBe(need(target));
+    });
+
+  it('leaves the keyboard where the player has put it before the window gave it a place', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(pointer: fine)' }));
+    openWindow(GUEST);
+    field('password').focus(); // a quick player, or a password manager
+    await settle();
+    expect(document.activeElement).toBe(field('password'));
+  });
+
+  it('once it is gone, takes no keys any more', () => {
+    const { screen, onClose } = openWindow(GUEST);
+    screen.destroy();
+    document.body.append(screen.getElement()); // even where it is still on the page
+    key('Escape');
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});

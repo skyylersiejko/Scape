@@ -21,15 +21,19 @@ import { configOf } from '../net/config';
 import { cupOf } from '../net/cup';
 import { getFirebase, type FirebaseClient } from '../net/firebase';
 import { onlineLimits } from '../net/limits';
+import { accountLineageOf } from '../net/lineageRows';
 import { createMatchmaker, type Matchmaker } from '../net/matchmaking';
 import { startPresence, type PresenceHandle } from '../net/presence';
 import { serverNow, watchServerTime } from '../net/serverTime';
+import { lobbyPlacement } from '../net/willowPlacement';
 import { LobbyScreen } from '../screens/LobbyScreen';
 import * as lobbyPanels from '../screens/lobby/panel-items';
 import { mountMatchFoundBanner, type MatchFoundBanner } from '../screens/MatchFoundBanner';
+import { underWindow } from '../screens/StartScreen';
 import { showAchievements } from '../ui/AchievementNotice';
 import { mountChatDock, type ChatDock } from '../ui/ChatDock';
 import { showCrown } from '../ui/crown';
+import { closeToHome } from '../ui/signInWindow';
 import { part } from './part';
 
 export interface OnlinePart {
@@ -106,6 +110,7 @@ export function createOnline(app: { readonly navigate: Navigate; readonly curren
     // is chosen in any screen or tab (net/account.ts), not only once the lobby has opened.
     accountOf({ client, uid: me.uid });
     accountAchievementsOf({ client, uid: me.uid });
+    accountLineageOf({ client, uid: me.uid });
     showCrown(cupOf({ client, uid: me.uid }));
     const mm = createMatchmaker({ client, uid: me.uid, presence, serverNow }, { limits: onlineLimits() });
     mm.subscribe(({ phase }) => {
@@ -139,6 +144,16 @@ export function createOnline(app: { readonly navigate: Navigate; readonly curren
   /** Fetches the code of a route's screen. Rejects when offline, or when a new version replaced the files. */
   async function screenOf(route: OnlineRoute): Promise<(session: OnlineSession) => AppScreen> {
     switch (route.name) {
+      case 'signin': {
+        // Play Online's window over the start screen (N20.11): the account page in its window mode.
+        const { AccountScreen } = await account.load();
+        return (session) => underWindow(new AccountScreen(contextOf(session), undefined, {
+          window: {
+            onContinue: () => app.navigate({ name: 'lobby' }, { replace: true }),
+            onClose: () => closeToHome(app.navigate),
+          },
+        }));
+      }
       case 'lobby':
         return (session) => createLobby(session, contextOf(session));
       case 'match': {
@@ -174,9 +189,9 @@ export function createOnline(app: { readonly navigate: Navigate; readonly curren
   return {
     hold: () => page.hold(),
     async open(route, here) {
-      // Only the lobby that signs the guest in resumes an unfinished match: later ones
-      // (e.g. after leaving a match that goes on) offer Return to match instead.
-      const resume = route.name === 'lobby' && opening === null;
+      // Only the lobby, or Play Online's window, that signs the guest in resumes an unfinished match:
+      // later lobbies (e.g. after leaving a match that goes on) offer Return to match instead.
+      const resume = (route.name === 'lobby' || route.name === 'signin') && opening === null;
       const screen = screenOf(route);
       screen.catch(() => {}); // heard below
       await page.admitted();
@@ -186,6 +201,12 @@ export function createOnline(app: { readonly navigate: Navigate; readonly curren
       settlePending(session);
       if (active && here()) {
         app.navigate({ name: 'match', mid: active.mid }, { replace: true });
+        return null;
+      }
+      // The window is for guests. An account goes on to the lobby: so does the page that loads again
+      // after signing in there.
+      if (route.name === 'signin' && accountOf(session).state.step !== 'guest') {
+        if (here()) app.navigate({ name: 'lobby' }, { replace: true });
         return null;
       }
       const create = await screen;
@@ -205,6 +226,7 @@ function createLobby(session: OnlineSession, { mm, ...ctx }: ShellContext): AppS
     news: configOf(session.client),
     cup: cupOf(me),
     account: accountOf(me),
+    placement: lobbyPlacement({ ...me, serverNow }, mm),
   });
 }
 

@@ -60,6 +60,13 @@ vi.mock('../../src/net/achievementRows', async (importOriginal) => ({
     return { counts: { rating: null, nights: 0 }, subscribe: () => () => {} };
   },
 }));
+vi.mock('../../src/net/lineageRows', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/net/lineageRows')>()),
+  accountLineageOf: (ctx: { uid: string }) => {
+    fakes.steps.push(`lineage ${ctx.uid}`);
+    return { view: { ready: false, on: false, learned: 0, busy: false }, subscribe: () => () => {} };
+  },
+}));
 vi.mock('../../src/net/cup', async (importOriginal) => {
   const { noCup } = await import('../screens/lobby-fakes');
   return {
@@ -153,8 +160,8 @@ describe('rejoin', () => {
     expect($('#lobby-screen')).toBeNull();
   });
 
-  it('the session starts the account, its achievements and its cup, and the resolver of an open ranked result after the look for the running match', () => {
-    expect(fakes.steps).toEqual(['account me1', 'achievements me1', 'cup me1', 'look for the running match', 'resolver', 'account me1']); // the last for the match: the card back
+  it("the session starts the account, its achievements, Willow's lineage and its cup, and the resolver of an open ranked result after the look for the running match", () => {
+    expect(fakes.steps).toEqual(['account me1', 'achievements me1', 'lineage me1', 'cup me1', 'look for the running match', 'resolver', 'account me1']); // the last for the match: the card back
     expect(fakes.resolvers).toHaveLength(1);
     const [{ client, options }] = fakes.resolvers;
     expect(client).toEqual({});

@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { launchChrome } from '../lib/browser.ts';
 import { ConsoleCapture, assertNoUnexpectedConsole } from '../lib/console.ts';
 import { TEST_RESULTS_DIR } from '../lib/paths.ts';
+import { versionProblems } from '../lib/versionLabel.ts';
 import { problems, type Asked } from './look.ts';
 
 /**
@@ -135,6 +136,7 @@ describe('the board of a wide window', () => {
         expect(await page.locator('.game-screen.wide').count(), 'the wide board').toBe(1);
         expect(await look(page, scene, MOUSE), scene).toEqual([]);
         expect(await pilesPlace(page), `${scene}: the piles`).toEqual([]);
+        expect(await versionProblems(page), `${scene}: the version`).toEqual([]);
       }
       // The longest name is cut after the clock, where it says whose time it is, and nowhere does it push anything.
       await show(page, `crowd&around=ranked&notices&name=${LONGEST}`);
@@ -149,6 +151,17 @@ describe('the board of a wide window', () => {
         await show(page, scene);
         expect(await look(page, `tablet-${scene}`, FINGER), scene).toEqual([]);
         expect(await pilesPlace(page), `${scene}: the piles`).toEqual([]);
+        expect(await versionProblems(page), `${scene}: the version`).toEqual([]);
+      }
+    }, true));
+  }
+
+  // The version in the corner (N20.12) on the board of a phone and of a tablet held upright, in every position.
+  for (const size of [[390, 844], [844, 390], [768, 1024]] as const) {
+    it(`${size.join(' x ')}, a touch screen: the version in the corner lies over nothing`, () => inWindow(size, async (page) => {
+      for (const scene of SCENES) {
+        await show(page, scene);
+        expect(await versionProblems(page), scene).toEqual([]);
       }
     }, true));
   }

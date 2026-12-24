@@ -140,6 +140,8 @@ export const TITLES = {
   C13: 'The real package (electron-builder)',
   C14: 'The window goes nowhere else',
   C15: 'A dropped file is ignored',
+  C16: "Willow's study runs after the game, in a worker",
+  C17: "Play Online's window: Sign in, or Continue as guest",
 };
 
 export function newChecks() {

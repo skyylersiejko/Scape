@@ -15,6 +15,9 @@ import { ANCIENTS, CARD_DEFS } from './constants';
 import { getOpponentState, getPlayerState } from './engine';
 import { cheapestBlows, finalBlowPlan, stackDamageTo, type FinalBlowPlan } from './finalBlow';
 import { attempt, enumerateActions, projectWindow, type LegalCtx } from './legal';
+import { gistOf, movesOfGist } from './lineage/gist';
+import { decisionKind, situationOf, type DecisionKind } from './lineage/situation';
+import { lessonFor, type Lineage } from './lineage/store';
 import { finalBlowStriker, getPending, opponentOf } from './pending';
 import { canAttack, canBlock, damagePrevented, inPlay, landscapesOf, powerOf, toughnessLeft } from './rules';
 
@@ -197,9 +200,16 @@ function attack(state: GameState, uid: string): GameAction[] {
 
 /**
  * Willow's next moves where the game waits for her, to be made one after the other for as long as it
- * does: the player may answer a card before she plays the next one, and then she is asked again.
+ * does: the player may answer a card before she plays the next one, and then she is asked again. With a
+ * player's `lineage` she plays what she has learned from them where it fits (willowsChoice); without one,
+ * as she always has.
  */
-export function willowsMoves(state: GameState, uid: string): readonly GameAction[] {
+export function willowsMoves(state: GameState, uid: string, lineage?: Lineage): readonly GameAction[] {
+  return lineage ? willowsChoice(state, uid, lineage).moves : baseline(state, uid);
+}
+
+/** Her own moves, as she plays without a lineage. */
+function baseline(state: GameState, uid: string): readonly GameAction[] {
   const kind = getPending(state)?.kind;
   const me = getPlayerState(state, uid);
   switch (kind) {
@@ -223,6 +233,54 @@ export function willowsMoves(state: GameState, uid: string): readonly GameAction
   const plan = best(state, uid, plans(state, uid), ENOUGH);
   if (plan.length > 0) return plan;
   return kind === 'main' ? [ADVANCE] : kind === 'blocks' ? [...blocks(state, uid), { t: 'finishBlocks' }] : [PASS];
+}
+
+// ─── What she has learned from a player (lineage/) ─────────────────────────────
+
+/** A lesson's move worth this much less than her own, by her own look one move ahead, is left: a rough name can fit a position the lesson doesn't suit. */
+const GUARD = 3;
+
+/** Her moves, and the lesson she plays with them: its situation, its move, and what she would have done without it. */
+export interface WillowChoice {
+  readonly moves: readonly GameAction[];
+  readonly lesson?: { readonly k: string; readonly m: string; readonly own: readonly GameAction[] };
+}
+
+/** Her moves of this kind of decision whose gist is `gist`; null when she has none. */
+function movesOf(state: GameState, uid: string, kind: DecisionKind, gist: string): readonly GameAction[] | null {
+  if (kind === 'k' || kind === 'b') return movesOfGist(state, uid, kind, gist);
+  const candidates: Array<readonly GameAction[]> = kind === 'd' || kind === 'r'
+    ? legal(state, uid, [kind === 'd' ? 'discard' : 'recycle']).map(plan => plan.moves)
+    : [...plans(state, uid).map(plan => plan.moves), [kind === 'm' ? ADVANCE : PASS]];
+  return candidates.find(moves => gistOf(state, uid, kind, moves) === gist) ?? null;
+}
+
+/**
+ * Her next moves with a player's lineage: where it has a lesson for the situation and she can make its move, that
+ * move, unless it is worth clearly less than her own. The landscape that she plays first, a new Ancient and a ritual's
+ * target come before any lesson.
+ */
+export function willowsChoice(state: GameState, uid: string, lineage: Lineage): WillowChoice {
+  const own = baseline(state, uid);
+  const kind = decisionKind(state, uid);
+  const me = getPlayerState(state, uid);
+  if (kind === null || me.needsNewAncient || state.pendingRitualTarget?.uid === uid) return { moves: own };
+  if (kind === 'm' && landscapesOf(state, uid).left > 0 && me.hand.some(isLandscape)) return { moves: own };
+  const k = situationOf(state, uid, kind);
+  const found = k === null ? null : lessonFor(lineage, k);
+  if (k === null || found === null || gistOf(state, uid, kind, own) === found.lesson.m) return { moves: own };
+  const moves = movesOf(state, uid, kind, found.lesson.m);
+  const after = moves && made(state, uid, moves);
+  if (!moves || !after) return { moves: own };
+  const mine = made(state, uid, own);
+  const value = valueFor(state, uid);
+  if (mine && value(after) < value(mine) - GUARD) return { moves: own };
+  return { moves, lesson: { k, m: found.lesson.m, own } };
+}
+
+/** How good `state` is for `uid` once its open window is over, with their own hand seen: the measure of a study (lineage/study.ts). */
+export function positionValue(state: GameState, uid: string): number {
+  return worth(settled(state, uid), uid, new Set(getPlayerState(state, uid).hand.map(c => c.id)));
 }
 
 // ─── Final blow ──────────────────────────────────────────────────────────────

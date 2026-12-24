@@ -119,16 +119,18 @@
 #lobby-section-chat, #lobby-section-past, #lobby-section-friends, #lobby-section-players { grid-area: side; }
 
 /* Who is online and the past games as wide as the drawing has them at 1440 pixels: 352, the middle 674. Where
-   the window is at least 900 px high the chat stands under the open tab, a quarter of the column's height (at
-   least 176 px: its bar, a few lines, the line to write in), and the tab has all the rest. In a lower window the
-   tab needs the middle's whole height: the chat is at the top on the right. */
+   the window is at least 900 px high the chat stands under the open tab, a quarter of the column's height and 50 px
+   more (at least 226 px: its bar, some lines, the line to write in), and the tab has all the rest. In a lower window
+   the tab needs the middle's whole height: the chat is at the top on the right, over the past games.
+   The owner, 24 Dec 2026: the chat "a bit taller", "about 50px". Over the past games it has a row of 110 px of its
+   own besides its 6 parts of 11: 50 px more than the 6 parts were, 50 px less for the past games' 5. */
 [data-layout='wide'] .lobby-columns {
-  grid-template: 'players tabs chat' auto 'players pages chat' minmax(0, 6fr) 'players pages past' minmax(0, 5fr)
+  grid-template: 'players tabs chat' auto 'players pages chat' minmax(0, 6fr) 'players pages chat' 110px 'players pages past' minmax(0, 5fr)
     / minmax(240px, 0.52fr) minmax(0, 1fr) minmax(270px, 0.52fr);
 }
 @media (min-height: 900px) {
   [data-layout='wide'] .lobby-columns {
-    grid-template: 'players tabs past' auto 'players pages past' minmax(0, 1fr) 'players chat past' minmax(176px, 26%)
+    grid-template: 'players tabs past' auto 'players pages past' minmax(0, 1fr) 'players chat past' minmax(226px, calc(26% + 50px))
       / minmax(240px, 0.52fr) minmax(0, 1fr) minmax(270px, 0.52fr);
   }
   /* "Staff never ask for your password" at the right of the chat's bar (38 px above its border): the shorter chat keeps
@@ -145,7 +147,7 @@
   grid-template: 'players tabs switch' auto 'players pages side' minmax(0, 1fr) / minmax(240px, 0.52fr) minmax(0, 1fr) minmax(270px, 0.52fr);
 }
 [data-layout='medium'] .lobby-columns {
-  grid-template: 'tabs chat' auto 'pages chat' minmax(0, 6fr) 'pages switch' auto 'pages side' minmax(0, 5fr) / minmax(0, 1fr) 290px;
+  grid-template: 'tabs chat' auto 'pages chat' minmax(0, 6fr) 'pages chat' 110px 'pages switch' auto 'pages side' minmax(0, 5fr) / minmax(0, 1fr) 290px;
 }
 [data-layout='medium'][data-chat='shared'] .lobby-columns {
   grid-template: 'tabs switch' auto 'pages side' minmax(0, 1fr) / minmax(0, 1fr) 290px;
@@ -213,6 +215,9 @@
 .lobby-tile-text { flex: 1 1 160px; min-width: 0; }
 .lobby-tile-title { display: block; font: 400 15px/1.3 'Share Tech Mono', monospace; color: var(--text); text-shadow: none; overflow-wrap: anywhere; }
 .lobby-tile :is(p, .lobby-tile-note) { display: block; font-size: 13px; line-height: 1.4; color: var(--text-dim); overflow-wrap: anywhere; }
+/* Willow learns from you (LineagePanel.ts): the switch, and Forget beside it, smaller. */
+.lobby-lineage-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.lobby-screen.lobby-online .lobby-lineage-buttons .lobby-tile-small { font-size: 12px; color: var(--text-dim); }
 
 /* ── Small buttons in a row, one of them pressed: what a tab shows ───────────── */
 
@@ -307,7 +312,7 @@
 /* The chat needs the room more than the news do. */
 [data-layout='narrow'][data-tab='people'] .lobby-banner { display: none; }
 /* On a tab that isn't Play, a search is one short line. */
-[data-layout='narrow']:not([data-tab='play']) :is(.lobby-search-text p:not(.is-bad), #btn-lobby-willow-wait) { display: none; }
+[data-layout='narrow']:not([data-tab='play']) :is(.lobby-search-text p:not(.is-bad), #btn-lobby-willow-wait, #btn-lobby-placement) { display: none; }
 [data-layout='narrow']:not([data-tab='play']) .lobby-search-text { flex-basis: 160px; }
 
 /* A phone: the tabs at the foot of the screen, and no frame around the page. */
@@ -331,7 +336,8 @@
   [data-layout='narrow'][data-tab='people'] .lobby-columns { grid-template: 'switch' auto 'side' minmax(0, 1fr) 'tabs' auto / minmax(0, 1fr); }
   .lobby-pages { --pad: 10px; background: none; border: 0; }
   .lobby-side .lobby-panel { border-width: 0; box-shadow: none; }
-  .lobby-tabs { gap: 0; background: var(--bg2); border-top: 2px solid var(--border); }
+  /* 20 px under the tabs for the version in the corner (style.css #app-version). */
+  .lobby-tabs { gap: 0; padding-bottom: 20px; background: var(--bg2); border-top: 2px solid var(--border); }
   .lobby-online .lobby-tabs .lobby-tab { flex-basis: 0; min-height: 50px; padding: 4px 2px; font-size: 13px; background: none; border: 0; border-radius: 0; box-shadow: none; }
   .lobby-tab-long { display: none; }
   .lobby-tab-short { display: inline; }

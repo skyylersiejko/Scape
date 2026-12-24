@@ -5,6 +5,7 @@ import { GUEST_NAME_STORAGE_KEY } from '../../../src/net/auth.ts';
 import { GUEST_NAME_RE, emailKey, inboxPath } from '../../../src/net/contract.ts';
 import { deleteUsers, newAddress, resetByMail, verifyByMail } from '../../net/account-emulator.ts';
 import { launchChrome } from '../lib/browser.ts';
+import { versionProblems } from '../lib/versionLabel.ts';
 import { assertNoUnexpectedConsole, type AllowRule } from '../lib/console.ts';
 import {
   AUTH_USER_KEY, Namespace, hash, lobbyPhase, openLobby, openOwnAccount, press, projectFromEnv, reopen, sleep, suiteEnabled, text, until,
@@ -22,6 +23,8 @@ import {
  *    asks first, and "Use here" takes over. The sign-in belongs to the browser, so what one tab does
  *    happens to the other one too (net/auth.ts followSignIn).
  * 3. A forgotten password, and the two reasons why an inbox is refused.
+ * 4. Play Online's window over the start screen (N20.11): Esc keeps the start screen, Continue as guest
+ *    leads to the lobby, and an account made there, or signed in to there, lands in the lobby.
  *
  * It clears the database namespace of its project, demo-scape-accounts-e2e unless
  * E2E_ACCOUNTS_PROJECT names another one, and deletes the Auth users it made, by uid. From bot-demo/:
@@ -400,5 +403,84 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`accounts in the browser (
 
       assertQuiet([ann]);
       assertQuiet([bob], [REFUSED_INBOX]);
+    }));
+
+  it("Play Online's window: Esc keeps the start screen, Continue as guest leads on, and an account made or signed in to there lands in the lobby", () =>
+    withPlayers(browser, 'accounts-window', ['ann', 'bob'], async (ann) => {
+      const { page } = ann;
+      ann.ctx.context.on('response', (res) => {
+        if (res.url().includes('accounts:signUp')) void res.json().then(({ localId }: { localId: string }) => uids.add(localId), () => {});
+      });
+      const email = newAddress();
+      const inWindow = (wanted: string) => until(`the window: ${wanted}`,
+        () => page.evaluate(() => document.querySelector<HTMLElement>('#signin-window #account-screen')?.dataset.view ?? '').catch(() => ''),
+        (now) => now === wanted, 30_000);
+      const playOnlineHere = async () => {
+        await page.evaluate(() => { location.hash = '#/'; });
+        await press(page, '#btn-play-online');
+        expect(await hash(page)).toBe('#/signin');
+      };
+
+      // A first visit: the window, on Sign in. Esc closes it, and the start screen stays. The version is in the
+      // corner of each screen (N20.12) and lies over nothing.
+      await page.goto(url);
+      await page.waitForSelector('#btn-play-online');
+      expect(await versionProblems(page), 'the start screen').toEqual([]);
+      await press(page, '#btn-play-online');
+      await inWindow('sign-in');
+      expect([await read(page, '#account-title'), await read(page, '#btn-signin-continue')]).toEqual(['Play Online', 'Continue as guest']);
+      expect(await versionProblems(page), 'the window').toEqual([]);
+      await page.keyboard.press('Escape');
+      // Back in history to the page it was opened from: a first visit has no hash.
+      await until('the start screen', () => hash(page), (now) => now === '' || now === '#/');
+      await page.waitForSelector('#btn-play-online');
+      expect(await page.$('#signin-window')).toBeNull();
+
+      // Continue as guest: the lobby, as a guest, as Play Online was before.
+      await press(page, '#btn-play-online');
+      await inWindow('sign-in');
+      await press(page, '#btn-signin-continue');
+      await until('the lobby', () => read(page, '#lobby-connection'), (now) => now === 'Connected', 30_000);
+      const guest = (await read(page, '#lobby-you')).replace(/^You are /, '');
+      expect(guest).toMatch(GUEST_NAME_RE);
+      const uid = (await uidOf(page))!;
+      await page.waitForSelector('#btn-chat-dock', { state: 'visible' });
+      expect(await versionProblems(page), 'the lobby, with the chat bar').toEqual([]);
+
+      // Each time a guest presses Play Online: the window again. An account made there keeps the
+      // guest's games (the same uid), asks for the email, and Continue leads to the lobby.
+      await playOnlineHere();
+      await inWindow('sign-in');
+      await press(page, '#btn-account-create');
+      await fill(page, { username: 'Kit', email, password: PASSWORD });
+      await press(page, '#btn-account-create-go');
+      await inWindow('verify');
+      await message(page, 'Your account is made.');
+      expect([await read(page, '#account-title'), await read(page, '#btn-signin-continue'), await page.$('#btn-account-sign-out')])
+        .toEqual(['Verify your email', 'Continue', null]);
+      await press(page, '#btn-signin-continue');
+      await inLobby(page, 'Kit');
+      expect(await uidOf(page)).toBe(uid);
+
+      // Signed out, the browser is a guest's again: Play Online opens the window, and signing in there
+      // loads the page again into the lobby, as the account.
+      await toAccount(page, 'verify');
+      expect(await versionProblems(page), 'the account page').toEqual([]);
+      await press(page, '#btn-account-sign-out');
+      await account(page, 'create');
+      await until('a new guest', () => uidOf(page), (now) => now !== null && now !== uid);
+      await playOnlineHere();
+      await inWindow('sign-in');
+      await fill(page, { email, password: PASSWORD });
+      await press(page, '#btn-account-sign-in-go');
+      await inLobby(page, 'Kit');
+      expect([await hash(page), await uidOf(page)]).toEqual(['#/lobby', uid]);
+
+      // An account goes from Play Online straight to the lobby.
+      await page.evaluate(() => { location.hash = '#/'; });
+      await press(page, '#btn-play-online');
+      await inLobby(page, 'Kit');
+      expect(await page.$('#signin-window')).toBeNull();
+      assertQuiet([ann]);
     }));
 });

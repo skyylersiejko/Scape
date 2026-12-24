@@ -108,8 +108,8 @@ describe('two runs', () => {
   });
 });
 
-it('has C1 to C15, in order, and the table shows each with its reason', () => {
-  expect(Object.keys(TITLES)).toEqual(Array.from({ length: 15 }, (_, i) => `C${i + 1}`));
+it('has C1 to C17, in order, and the table shows each with its reason', () => {
+  expect(Object.keys(TITLES)).toEqual(Array.from({ length: 17 }, (_, i) => `C${i + 1}`));
   const checks = newChecks();
   checks.C1.fact('origin', 'app://scape');
   checks.C2.problem('Wrong sum.');

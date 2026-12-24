@@ -163,12 +163,22 @@ describe('what the own rating proves', () => {
   });
 
   it('Settled waits for the number of placement games', async () => {
-    const p = await page({ config: null, 'ratings/me1': rating({ g: 90 }) });
+    const p = await page({ config: null, 'ratings/me1': rating({ g: 90, l: 90 }) });
     await p.open();
     expect(p.unlocked).toEqual(['first']);
     p.world.put({ config: CONFIG });
     await later();
     expect(p.unlocked).toEqual(['first', 'settled']);
+  });
+
+  it('placement games against Willow (g without w or l) prove neither First nor Settled', async () => {
+    const { place } = CONFIG.elo;
+    const p = await page({ 'ratings/me1': rating({ g: place }) });
+    await p.open();
+    expect(p.unlocked).toEqual([]);
+    p.world.put({ 'ratings/me1': rating({ g: place + 1, l: 1 }) });
+    await later();
+    expect(p.unlocked).toEqual(['first']);
   });
 
   it('a result that the server refuses proves nothing: it is gone again before the page looks', async () => {

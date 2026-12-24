@@ -134,6 +134,8 @@ describe('the windows over the board', () => {
     expect(buttons(false)).toEqual(['[pause] Pause Game', '[home] Leave this game(it ends)', '[flag] Concede', '[bug] Report a Bug', tipsOn]);
     expect(buttons(true)).toEqual(['[home] Exit to Lobby(game stays active)', '[flag] Concede', '[bug] Report a Bug', tipsOn]);
     expect(buttons(true, false).at(-1)).toBe('[ritual] Ritual tooltips: Off(off on this device)');
+    // A placement game against Willow (N20.10): leaving it costs the placement game.
+    expect(words(draw(settingsPopup(false, false, true, true)), '#btn-settings-lobby')).toEqual(["[home] Leave this game(it won't count)"]);
     expect(draw(settingsPopup(true, false, false)).querySelector('#btn-settings-ritual-tips')?.getAttribute('aria-pressed')).toBe('false');
     expect(draw(turnPopup(true, willow)).querySelector('#btn-turn-popup-yield')).not.toBeNull();
     expect(draw(turnPopup(true, hostile)).querySelector('#btn-turn-popup-yield')).toBeNull();
@@ -142,6 +144,13 @@ describe('the windows over the board', () => {
   it('a ritual is offered when the rules allow a choice in its dialog', () => {
     const page = draw(ritualsPopup((t) => t === 'study'));
     expect([...page.querySelectorAll('.rituals-menu button:not(:disabled)')].map((b) => b.id)).toEqual(['btn-ritual-study']);
+  });
+
+  it('a placement game against Willow goes back to the lobby, where it is counted', () => {
+    const over: GameState = { ...combat(), winner: HUMAN, endReason: 'life' };
+    const back = (placement?: boolean) => draw(resultPopup(over, willow, placement)).querySelector('#btn-back-lobby')?.textContent;
+    expect(back()).toBe('Back to the start page');
+    expect(back(true)).toBe('Return to Lobby');
   });
 
   it("the other player's name stays text", () => {

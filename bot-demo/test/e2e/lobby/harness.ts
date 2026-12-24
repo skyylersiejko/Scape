@@ -4,6 +4,9 @@
 // network), or, for state=banner, a real Willow game with the match-found banner over it.
 // Served by the e2e dev server at <base>test/e2e/lobby/index.html?state=<state>, with state
 // one of idle, joining, searching, paired, error, active, banner, and:
+//   &ranked=1   the search is a ranked one
+//   &placement=1  the player is in placement, at game 5 of 10: a ranked search offers a game against Willow (N20.10)
+//   &counted=1  and the lobby opens with such a game just counted
 //   &capped=1   the list of who is online is cut
 //   &news=<n>   so many pieces of news (0-5), the second as long as the rules allow
 //   &cup=1      the clock of the next Saturday Cup on the banner
@@ -19,6 +22,7 @@ import { NEWS_SLOTS, NEWS_TEXT_MAX, NEWS_TITLE_MAX } from '../../../src/net/cont
 import type { FirebaseClient } from '../../../src/net/firebase';
 import type { Matchmaker, MatchmakingState } from '../../../src/net/matchmaking';
 import type { NewsItem } from '../../../src/net/news';
+import type { LobbyPlacement } from '../../../src/net/willowPlacement';
 import type { OnlineUser, PresenceHandle, PresenceStatus } from '../../../src/net/presence';
 import { BOT_USER, GameScreen } from '../../../src/screens/GameScreen';
 import { LobbyScreen, type SubscribeOnline } from '../../../src/screens/LobbyScreen';
@@ -82,6 +86,14 @@ class HarnessMatchmaker implements Matchmaker {
     if (this.current.phase === 'searching') this.set({ ...this.current, willow: on });
   }
 
+  /** Taken at once, as the server would. */
+  leaveWith(): Promise<boolean> {
+    harness.calls.push('leaveWith');
+    if (this.current.phase !== 'searching') return Promise.resolve(false);
+    this.set({ phase: 'idle' });
+    return Promise.resolve(true);
+  }
+
   reset(): void {
     harness.calls.push('reset');
     if (this.current.phase === 'paired') this.set({ phase: 'idle' });
@@ -100,7 +112,7 @@ class HarnessMatchmaker implements Matchmaker {
 function initialState(): MatchmakingState {
   switch (view) {
     case 'joining': return { phase: 'joining' };
-    case 'searching': return { phase: 'searching', since: Date.now() - 42_000, willow: false };
+    case 'searching': return { phase: 'searching', since: Date.now() - 42_000, willow: false, ...(params.get('ranked') === '1' && { mode: 'ranked' as const }) };
     case 'paired':
     case 'banner': return { phase: 'paired', mid: HARNESS_MID, opponent: OPPONENT };
     case 'error': return { phase: 'error', message: ERROR_MESSAGE };
@@ -109,6 +121,18 @@ function initialState(): MatchmakingState {
 }
 
 const mm = new HarnessMatchmaker(initialState());
+/** Game 5 of 10: what the player's rating would say (net/willowPlacement.ts). */
+const placement: LobbyPlacement | undefined = params.get('placement') === '1' ? {
+  watch(listener) {
+    listener({ game: 5, of: 10 });
+    return () => {};
+  },
+  settle: async () => (params.get('counted') === '1' ? { game: 5, of: 10 } : null),
+  async start() {
+    harness.calls.push('placement start');
+    return (await mm.leaveWith()) ? 'started' : 'refused';
+  },
+} : undefined;
 const myStatus: PresenceStatus = view === 'searching' || view === 'paired' ? 'queue' : 'lobby';
 const players: OnlineUser[] = [
   { uid: 'harnessA1', name: 'Guest-0007', st: 'match', picture: 'a1' },
@@ -206,6 +230,7 @@ if (view === 'banner') {
     news: { value: { news }, subscribe: () => () => {} },
     cup: params.get('cup') === '1' ? { now: { begun: null, next: nextCup, over: null, until: null }, subscribe: () => () => {} } : null,
     ...(view === 'active' ? { watchActiveMatch: (listener: (mid: string | null) => void) => { listener(HARNESS_MID); return () => {}; } } : {}),
+    placement,
   });
   app.replaceChildren(screen.getElement());
   current = screen;

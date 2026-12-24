@@ -19,7 +19,10 @@ import { PROTOCOL_VERSION, utcDay, type MatchMode, type RatingRow } from '../../
 import { createFirebaseClient, deleteFirebaseClient, resolveOnlineConfig, type FirebaseClient, type OnlineConfig } from '../../src/net/firebase';
 import { createMatchmaker, type Matchmaker, type MatchmakerOptions, type MatchmakingState } from '../../src/net/matchmaking';
 import { startPresence, type PresenceHandle } from '../../src/net/presence';
+import { beginPlacement, endPlacement, readPlacement, type PlacementEnd } from '../../src/net/placementRecord';
 import { isServerTimeKnown, serverNow, watchServerTime } from '../../src/net/serverTime';
+import { memoryStore as deviceStore } from '../../src/net/store';
+import { settlePlacement, startPlacement } from '../../src/net/willowPlacement';
 import { AUTH_HOST, deleteUsers, verifyByMail } from './account-emulator';
 import { memoryStore } from './fakes';
 
@@ -402,6 +405,74 @@ describe.skipIf(!DB_HOST)(`ranked matchmaking on the emulators (${PROJECT_ID})`,
     goOnline(alice.client.db);
     expect(await until('the entry', () => rest(`mm/r/${alice.uid}`))).toMatchObject({ r: 1231 });
     expect(mm.state()).toMatchObject({ phase: 'searching', mode: 'ranked' });
+  });
+
+  // ── Placement games against Willow (N20.10) ──
+
+  /** Alice's ranked search becomes a placement game, played on her device and ended `how`. */
+  async function placementGame(how: PlacementEnd | null): Promise<{ store: ReturnType<typeof deviceStore>; at: number }> {
+    const a = matchmaker(alice);
+    await a.join('ranked');
+    const store = deviceStore();
+    expect(await startPlacement({ client: alice.client, uid: alice.uid, serverNow }, a, store)).toBe('started');
+    expect(a.state()).toEqual({ phase: 'idle' });
+    expect(await rest(`mm/r/${alice.uid}`)).toBeNull();
+    const { at } = await rest(`rk/wt/${alice.uid}`);
+    expect(readPlacement(store)).toEqual({ of: alice.uid, at, start: null, end: null, how: null });
+    if (how !== null) {
+      beginPlacement(store);
+      endPlacement(store, how);
+    }
+    return { store, at };
+  }
+  const settle = (store: ReturnType<typeof deviceStore>) => settlePlacement({ client: alice.client, uid: alice.uid, serverNow }, store);
+
+  it('a placement game against Willow: its ticket ends the search, and back in the lobby it counts once; the game that places goes on the board', async () => {
+    await rate(alice, 1200, 0);
+    const first = await placementGame('lost');
+    expect(await settle(first.store)).toEqual({ game: 1, of: 2 });
+    expect(await rest(`ratings/${alice.uid}`)).toMatchObject({ r: 1200, g: 1, w: 0, l: 0, st: 0, dd: utcDay(serverNow()), dn: 1 });
+    expect(await rest(`ratings/${alice.uid}/m`)).toBeNull();
+    expect(await rest(`rk/wt/${alice.uid}`)).toBeNull();
+    expect(readPlacement(first.store)).toBeNull();
+    expect(await settle(first.store)).toBeNull(); // once
+
+    const second = await placementGame('won');
+    expect(await settle(second.store)).toEqual({ game: 2, of: 2 });
+    expect(await rest(`ratings/${alice.uid}`)).toMatchObject({ g: 2, w: 0, l: 0, dn: 2 });
+    expect(await rest(`lb/S1/${alice.uid}`)).toEqual({ r: 1200, n: 'Alice' });
+    await rest('lb', 'DELETE');
+  });
+
+  it('a placement game conceded does not count: its ticket goes, and the rating stays', async () => {
+    await rate(alice, 1200, 0);
+    const { store } = await placementGame('conceded');
+    expect(await settle(store)).toBeNull();
+    expect(await rest(`rk/wt/${alice.uid}`)).toBeNull();
+    expect(await rest(`ratings/${alice.uid}`)).toMatchObject({ g: 0 });
+  });
+
+  it('a ticket left open goes with the next ranked join, and the search goes on', async () => {
+    await rate(alice, 1200, 0);
+    const { store } = await placementGame(null);
+    const again = matchmaker(alice);
+    await again.join('ranked');
+    expect(again.state()).toMatchObject({ phase: 'searching', mode: 'ranked' });
+    expect(await rest(`rk/wt/${alice.uid}`)).toBeNull();
+    expect(await settle(store)).toBeNull();
+    expect(readPlacement(store)).toBeNull();
+  });
+
+  it('a placed player gets no ticket: the rules refuse it and the search goes on', async () => {
+    await rate(alice, 1200, 2);
+    const a = matchmaker(alice);
+    await a.join('ranked');
+    const store = deviceStore();
+    expect(await startPlacement({ client: alice.client, uid: alice.uid, serverNow }, a, store)).toBe('refused');
+    expect(a.state()).toMatchObject({ phase: 'searching', mode: 'ranked' });
+    expect(await rest(`rk/wt/${alice.uid}`)).toBeNull();
+    expect(await rest(`mm/r/${alice.uid}`)).toMatchObject({ v: PROTOCOL_VERSION, r: 1200 });
+    expect(readPlacement(store)).toBeNull();
   });
 
   it('signing out ends a ranked search on the server, and the account is offline', async () => {

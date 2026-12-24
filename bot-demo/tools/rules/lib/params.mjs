@@ -100,6 +100,8 @@ export function rulesParams(limits = C.LIMITS, rings = S.RINGS) {
       disputeKey: C.DISPUTE_RECORD_KEY_RE,
       slot: S.SLOT_RE,
       emote: S.EMOTE_RE,
+      lineageSlot: C.LINEAGE_SLOT_RE,
+      lineageCode: C.LINEAGE_CODE_RE,
     }),
     /** Word lists, for enumCheck(…) and oneOf(…). */
     vocab: Object.freeze({
@@ -146,6 +148,15 @@ export function rulesParams(limits = C.LIMITS, rings = S.RINGS) {
     cup: Object.freeze({ run: C.CUP_RUN }),
     /** Slots of each player's last games (past.mjs). */
     past: Object.freeze({ ring: C.PAST_RING }),
+    /** Willow's lineage of each player: the bounds of a lesson, and the shortest time between two writes (lineage.mjs). */
+    lineage: Object.freeze({
+      keyMax: C.LINEAGE_KEY_MAX,
+      moveMax: C.LINEAGE_MOVE_MAX,
+      nMax: C.LINEAGE_N_MAX,
+      gainMax: C.LINEAGE_GAIN_MAX,
+      usesMax: C.LINEAGE_USES_MAX,
+      gapMs: C.LINEAGE_GAP_MS,
+    }),
     /** No username key begins with this: it would look like a guest's name. */
     guestPrefix: C.USERNAME_GUEST_PREFIX,
     /** The fields a report of each kind, and a log entry of each act, carries beside the common ones. */
