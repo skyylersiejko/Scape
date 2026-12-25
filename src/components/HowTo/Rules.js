@@ -59,4 +59,28 @@ export const PROXY_IMAGES = [
   Scape_Back,
 ];
 
+/** The game's words and what they stand for in other card games: How to play's terminology, and the kit's rule book's
+ *  (bot-demo/tools/kit). */
+export const TERMS = [
+  ["Exhaust", "Tap"],
+  ["Harvested", "Sac or use"],
+  ["Ritual", "sequence of actions that must occur to create an event"],
+  ["Being", "creature"],
+  ["Ancient", "Commander"],
+  ["Will-Power (WP)", "life"],
+  ["Landscape", "basic land"],
+  ["Replenish", "untap and upkeep"],
+  ["Yard", "discard pile"],
+  ["Recycle", "shuffle your hand into your deck and draw that many cards."],
+  ["/", "add to the stack or play card with forward order"],
+];
+
+/** What each kind of card can do: the words under each card of the gallery, and of the kit's rule book. */
+export const ABILITIES = {
+  Being: ["Nourish", "Cultivate"],
+  Ancient: ["Sacrifice any time to use the ancient ability. Then, remove the ancient from the game."],
+  Spell: ["Cast a spell anytime", "Study"],
+  Landscape: ["Evolve"],
+};
+
 export default rules;

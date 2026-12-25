@@ -1,0 +1,107 @@
+/* The kit's rule book in print: US Letter pages in a purple of the website's dusk, its panels, colours and two
+   typefaces (src/styles.css, which comes first). Chrome writes a shadowed line of Share Tech Mono twice into a PDF's
+   text, so no shadow falls under it here; the pixel type keeps the website's. */
+:root { --page: #2f1f45; }
+
+@page {
+  size: letter;
+  margin: 0.5in 0.55in 0.62in;
+  background: #2f1f45;
+  @bottom-left { content: "SCAPE · RULE BOOK"; font: 7px 'Press Start 2P', monospace; color: #b3a5d8; }
+  @bottom-right { content: counter(page); font: 8px 'Press Start 2P', monospace; color: #e8c547; }
+}
+@page :first {
+  margin: 0;
+  @bottom-left { content: none; }
+  @bottom-right { content: none; }
+}
+html, body { background: var(--page); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { margin: 0; }
+.Book.App { min-height: 0; overflow: visible; }
+.px-head .right { text-shadow: none; }
+
+/* The cover: the website's dusk over the whole page, the logo, the words, what the book holds. */
+.Cover { position: relative; width: 8.5in; height: 11in; overflow: hidden; break-after: page; background: var(--night); }
+.Cover_Sky { position: absolute; left: 0; top: 0; width: 8.5in; height: 11in; image-rendering: pixelated; }
+.Cover_In { position: relative; display: flex; flex-direction: column; align-items: center; text-align: center; padding-top: 0.95in; }
+.Cover_Logo { width: 288px; height: 288px; image-rendering: pixelated; }
+.Cover_Title { margin-top: 10px; font: 38px/1.2 'Press Start 2P', monospace; color: var(--cream); text-shadow: 4px 4px 0 #000; }
+.Cover_Blocks { display: flex; gap: 6px; margin: 22px 0 20px; }
+.Cover_Blocks i { width: 22px; height: 9px; border: 1px solid #000; }
+.Cover_Tagline { max-width: 540px; font-size: 17px; line-height: 1.5; color: var(--cream); }
+.Cover_Kit { margin-top: 16px; font: 10px 'Press Start 2P', monospace; color: var(--gold-l); text-shadow: 2px 2px 0 #000; }
+.Cover_Contents { margin-top: 30px; width: 330px; text-align: left; }
+.Cover_Contents a { display: flex; align-items: center; gap: 10px; padding: 8px 14px; font-size: 15px; color: var(--text); }
+.Cover_Contents a + a { border-top: 2px solid #000; }
+
+/* A part starts a page, under its heading as on the website. */
+.Part { break-before: page; }
+.Part .Heading { font-size: 22px; }
+.Part .Heading_Blocks { margin: 12px 0 16px; }
+.Part .Lead { margin: -4px 0 16px; font-size: 14px; color: var(--lav-l); }
+
+/* How to play: the terms, then each part of the rule book in its panel. */
+.Terms_Panel, .Rules_Part { margin-bottom: 14px; break-inside: avoid; }
+.Terms { columns: 2; column-gap: 26px; padding: 12px 16px; font-size: 13.5px; line-height: 1.4; }
+.Terms li { break-inside: avoid; margin-bottom: 6px; }
+.Terms strong { font-weight: normal; color: var(--gold-l); }
+.Rules_Part ul { display: grid; gap: 7px; padding: 12px 16px 14px; }
+.Rules_Part li { position: relative; padding-left: 20px; font-size: 14px; line-height: 1.45; color: var(--text); }
+.Rules_Part li::before { content: ''; position: absolute; left: 0; top: 7px; width: 6px; height: 6px; background: var(--b, var(--sage)); box-shadow: 2px 2px 0 #000; }
+
+/* Rituals: two to a row, each with its kind, its cards and its line. */
+.Rituals_Grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.Ritual { display: flex; flex-direction: column; break-inside: avoid; }
+.Ritual .px-head.big { font-size: 12px; padding: 9px 12px 8px; }
+.Ritual_Kind { padding: 10px 14px 0; margin-bottom: 10px; font: 7px/1.6 'Press Start 2P', monospace; color: var(--muted); text-transform: uppercase; }
+.Recipe { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 3px; padding: 0 10px 10px; }
+.Recipe_Step { display: flex; align-items: flex-start; gap: 3px; }
+.Recipe_Card { display: flex; flex-direction: column; align-items: center; gap: 5px; width: 52px; }
+.Recipe_Card > span:last-child { font-size: 11px; line-height: 1.2; text-align: center; color: var(--muted); }
+.Recipe_Tile { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; background: var(--night-2); border: 3px solid #000; box-shadow: inset 0 0 0 2px var(--bevel); }
+@supports (corner-shape: notch) { .Recipe_Tile { border-radius: 4px; corner-shape: notch; } }
+.Recipe_Plus, .Recipe_Or { padding-top: 14px; color: var(--lav); }
+.Recipe_Plus { font: 13px 'Press Start 2P', monospace; }
+.Recipe_Or { font-size: 13px; margin: 0 3px; }
+.Ritual_Line { display: flex; align-items: flex-start; gap: 8px; margin: auto 12px 12px; padding: 8px 10px; font-size: 13.5px; line-height: 1.4; color: var(--cream); background: var(--night-2); border: 3px solid #000; }
+.Ritual_Line .ico { margin-top: 1px; }
+
+/* The cards: four to a row, each on its checkered mat, as in the website's gallery. */
+.Cards_Gallery { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.Tile { display: flex; flex-direction: column; break-inside: avoid; }
+.Tile_Mat {
+  display: flex; align-items: center; justify-content: center; height: 140px; background-color: var(--night-2); border-bottom: 3px solid #000;
+  background-image:
+    linear-gradient(45deg, rgba(255, 255, 255, 0.02) 25%, transparent 25%, transparent 75%, rgba(255, 255, 255, 0.02) 75%),
+    linear-gradient(45deg, rgba(255, 255, 255, 0.02) 25%, transparent 25%, transparent 75%, rgba(255, 255, 255, 0.02) 75%);
+  background-size: 8px 8px; background-position: 0 0, 4px 4px;
+}
+.Tile .Card_Picture { --k: 2; }
+.Tile_Info { padding: 8px 10px 10px; }
+.Tile_Name { font-size: 14px; font-weight: normal; color: var(--cream); }
+.Tile_Type { display: flex; align-items: center; gap: 6px; margin-top: 3px; font-size: 11.5px; color: var(--muted); }
+.Tile_Count { margin-left: auto; padding: 2px 4px 1px; font: 8px 'Press Start 2P', monospace; color: var(--ink); background: var(--gold); border: 2px solid #000; }
+.Tile_Rules { margin-top: 6px; font-size: 10.5px; color: var(--muted); }
+.Tile_Text { margin-top: 5px; font-size: 12px; line-height: 1.4; color: var(--text); }
+.Tile_Abilities { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.Tile_Abilities li { padding: 1px 5px; font-size: 10.5px; line-height: 1.35; color: var(--lav-l); background: var(--panel-2); border: 2px solid #000; }
+
+/* Your deck: two columns on one page; each card its picture, count and name, with its file in the kit under it. */
+.Deck { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
+.Deck_Col { display: grid; gap: 14px; }
+.Deck_Kind, .Proxy, .Backs, .Deck_Total { break-inside: avoid; }
+.Deck_Kind ul { display: grid; gap: 5px; padding: 8px 12px 10px; }
+.Deck_Row { display: grid; grid-template-columns: auto 34px 1fr; align-items: center; column-gap: 10px; }
+.Deck_Row .Card_Picture { --k: 0.62; filter: none; }
+.Deck_N { font: 10px 'Press Start 2P', monospace; color: var(--gold-l); }
+.Deck_Name { display: flex; flex-direction: column; font-size: 13.5px; line-height: 1.25; color: var(--cream); }
+.Deck_File { font-size: 10.5px; color: var(--muted); }
+.Deck_Total { display: flex; align-items: center; gap: 14px; padding: 10px 16px; font-size: 14px; color: var(--muted); }
+.Deck_Total_N { font: 18px 'Press Start 2P', monospace; color: var(--gold); text-shadow: 2px 2px 0 #000; }
+.Proxy ul { display: grid; gap: 4px; padding: 10px 16px 6px; font-size: 12.5px; line-height: 1.35; }
+.Proxy_Cost { padding: 0 16px 12px; color: var(--gold-l); font-size: 12.5px; }
+.Backs_In { display: flex; align-items: flex-end; gap: 18px; padding: 12px 16px; }
+.Backs_In figure { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 0; }
+.Backs_In figcaption { font-size: 10.5px; color: var(--muted); }
+.Backs_In .Card_Picture { --k: 1.2; }
+.Backs_Logo { width: 70px; height: 70px; image-rendering: pixelated; }
