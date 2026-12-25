@@ -1,7 +1,7 @@
 // How to play: the rule book, word for word (Rules.js: rulebook.json, which the game's Rules tab reads too, and the
 // cards), with a search and a key for each of its parts; beside it the video and the words of the game.
 import React, { useState } from "react";
-import rules from "./Rules";
+import rules, { TERMS } from "./Rules";
 import "./HowTo.css";
 import Heading from "../Heading/Heading";
 import Icon from "../Icon/Icon";
@@ -11,20 +11,6 @@ const SECTIONS = Object.keys(rules);
 const COLOURS = ["sage", "sky", "salmon", "lav", "gold"];
 /** The parts open at first; the others are a click away. */
 const FIRST_OPEN = SECTIONS.slice(0, 2);
-
-const TERMS = [
-  ["Exhaust", "Tap"],
-  ["Harvested", "Sac or use"],
-  ["Ritual", "sequence of actions that must occur to create an event"],
-  ["Being", "creature"],
-  ["Ancient", "Commander"],
-  ["Will-Power (WP)", "life"],
-  ["Landscape", "basic land"],
-  ["Replenish", "untap and upkeep"],
-  ["Yard", "discard pile"],
-  ["Recycle", "shuffle your hand into your deck and draw that many cards."],
-  ["/", "add to the stack or play card with forward order"],
-];
 
 const titleOf = (section) => section.replace(/_/g, " ");
 

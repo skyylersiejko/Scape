@@ -10,6 +10,7 @@
     "watch": "tsc && vite build --watch",
     "preview": "vite preview",
     "icons": "node tools/icons/build.mjs",
+    "kit": "node tools/kit/build.mjs",
     "electron:dev": "ELECTRON_DEV=true electron .",
     "electron:build": "tsc && vite build --config vite.electron.config.ts && electron-builder",
     "electron:build:live": "tsc && vite build --config vite.electron.config.ts --mode live && electron-builder",

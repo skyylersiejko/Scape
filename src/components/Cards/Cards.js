@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import "./Cards.css";
 import CardData from "../../CardData";
+import { ABILITIES } from "../HowTo/Rules";
 import Heading from "../Heading/Heading";
 import Icon from "../Icon/Icon";
 import CardPicture from "./CardPicture";
@@ -10,13 +11,9 @@ import CardPicture from "./CardPicture";
 const CARDS = Object.values(CardData);
 const KINDS = ["Ancient", "Being", "Spell", "Landscape"];
 
-/** What each kind of card can do. */
+/** What each kind of card can do (Rules.js, which the kit's rule book reads too). */
 function Abilities({ card }) {
-  if (card.type === "Being") return <><li>Nourish</li><li>Cultivate</li></>;
-  if (card.type === "Ancient") return <li>Sacrifice any time to use the ancient ability. Then, remove the ancient from the game.</li>;
-  if (card.type === "Spell") return <><li>Cast a spell anytime</li><li>Study</li></>;
-  if (card.type === "Landscape") return <li>Evolve</li>;
-  return null;
+  return (ABILITIES[card.type] || []).map((ability) => <li key={ability}>{ability}</li>);
 }
 
 function Tile({ card }) {
