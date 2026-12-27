@@ -1,0 +1,925 @@
+/* The game's two typefaces ship with it (public/fonts/, SIL Open Font License, the text beside each
+   file): nothing is fetched from another site, so a network that doesn't answer can't hold the first
+   paint, and the desktop app shows them offline. They are the original files, only compressed: their
+   names are reserved, so a file with fewer letters would need a name of its own. */
+@font-face {
+  font-family: 'Press Start 2P';
+  src: url('/fonts/press-start-2p/PressStart2P-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Share Tech Mono';
+  src: url('/fonts/share-tech-mono/ShareTechMono-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  /* The colours of the card pictures, over the night of the lobby's banner: muted, in black pixel frames. */
+  --night: #120c1e; --night-2: #19122a; --panel: #211936; --panel-2: #2a2142; --bevel: #3b2f57; --ink: #15101f; --cream: #f1e9d2;
+  --sage: #95c772; --sage-l: #bedfa7; --sage-d: #66874e; --sage-dd: #415632;
+  --sky: #8fb9d4; --sky-l: #bddbee; --sky-d: #3c6c8b;
+  --salmon: #df8476; --salmon-l: #e1a092; --salmon-d: #c75b4b;
+  --lav: #b3a5d8; --lav-l: #d6cdee; --lav-d: #6041b0;
+  --plum: #5b4067; --plum-l: #6b5e70;
+  --gold-l: #f3e3a0; --gold-d: #b8960a;
+  /* Neon is for what is live now: your turn and its phase, priority, a ritual that can be formed, the control you are on,
+     a new message, who is online. */
+  --neon-green: #6dff8a; --neon-gold: #ffe066; --neon-cyan: #6ff3ff; --neon-pink: #ff7ad9; --neon-red: #ff6b7d;
+  /* A key: light above, shade below. */
+  --key: inset 2px 2px 0 rgba(255, 255, 255, 0.3), inset -2px -2px 0 rgba(0, 0, 0, 0.3);
+  --key-dark: inset 2px 2px 0 rgba(255, 255, 255, 0.1), inset -2px -2px 0 rgba(0, 0, 0, 0.35);
+  /* A window over the board, drawn as a key is: light above and left, shade below and right; a small one's thinner. */
+  --bevel-window: inset 3px 3px 0 rgba(255, 255, 255, .22), inset -3px -3px 0 rgba(0, 0, 0, .5);
+  --bevel-small: inset 2px 2px 0 rgba(255, 255, 255, .2), inset -2px -2px 0 rgba(0, 0, 0, .45);
+
+  /* The names the screens use. */
+  --bg: var(--night);
+  --bg2: var(--night-2);
+  --bg3: var(--panel);
+  --purple-dark: var(--panel-2);
+  --purple: var(--bevel);
+  --purple-light: var(--lav-d);
+  --purple-bright: var(--lav);
+  --green: var(--sage);
+  --green-dim: var(--sage-l);
+  --green-dark: var(--sage-dd);
+  --cyan: var(--sky);
+  --red: var(--salmon);
+  --gold: #e8c547;
+  --text: #e6dcf3;
+  --text-dim: #a99cc4;
+  --border: #000;
+  --border-bright: var(--bevel);
+  /* The lobby and its pages: the ground, lines, boxes, buttons, headings. */
+  --lobby-ground: radial-gradient(ellipse at 50% 100%, #41563233, transparent 60%), var(--bg);
+  --page-ground: radial-gradient(ellipse at 50% 0%, #3b2f5733, transparent 70%), radial-gradient(ellipse at 50% 100%, #41563222, transparent 70%), var(--bg);
+  --line: var(--bevel);
+  --box: var(--panel);
+  --flat: var(--panel-2);
+  --soft: var(--lav-l);
+  --card-bg: var(--panel);
+  --card-border: #000;
+  --pixel-shadow: 2px 2px 0 #000;
+  --glow-green: 0 0 8px rgba(109, 255, 138, 0.6);
+  --glow-purple: 0 0 8px rgba(255, 224, 102, 0.45);
+  --glow-gold: 0 0 8px rgba(255, 224, 102, 0.6);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { background: var(--bg); color: var(--text); font-family: 'Share Tech Mono', monospace; height: 100vh; height: 100dvh; width: 100vw; overflow: hidden; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
+#app { height: 100vh; overflow: hidden; display: flex; flex-direction: column; }
+
+/* Range slider thumb */
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 12px; height: 12px; border-radius: 0;
+  background: var(--gold); border: 2px solid var(--bg);
+  box-shadow: 1px 1px 0 var(--purple); cursor: pointer;
+}
+input[type="range"]::-moz-range-thumb {
+  width: 12px; height: 12px; border-radius: 0;
+  background: var(--gold); border: 2px solid var(--bg);
+  box-shadow: 1px 1px 0 var(--purple); cursor: pointer;
+}
+
+/* A panel: a black frame with a lighter edge inside, as the cards are framed. */
+.pixel-box { border: 2px solid #000; box-shadow: inset 0 0 0 2px var(--bevel); background: var(--panel); }
+/* The windows over the board in pixel art, as the keys and the zones are drawn (the owner, 24 Dec 2026): a black frame
+   with notched corners, light above and left inside it and shade below and right, a fine pixel dither in the panel
+   (--panel-of: its colour), the hard black shadow. The toasts and the turn have a gold band inside the frame. A phone's
+   stack and ritual windows are smaller: a thinner frame. Each window's own rule says where it stands and how large
+   it is; a window with a coloured edge (dialogs.css: glows-*) keeps it, under the bevel. */
+:is(.dialog, .card-sheet, .turn-popup, .ritual-toast, .ritual-zone-popup) {
+  --panel-of: var(--panel);
+  background: repeating-conic-gradient(var(--panel-of) 0 25%, color-mix(in srgb, var(--panel-of) 92%, #fff) 0 50%) 0 0 / 4px 4px;
+  border: 3px solid #000;
+  box-shadow: var(--bevel-window), 6px 6px 0 #000;
+}
+:is(.turn-popup, .ritual-toast) { box-shadow: var(--bevel-window), inset 0 0 0 6px var(--gold-d), 6px 6px 0 #000; }
+:is(.card-sheet, .ritual-zone-popup) { --panel-of: var(--bg2); }
+.ritual-zone-popup { border-width: 2px; box-shadow: var(--bevel-small), 4px 4px 0 #000; }
+/* The wide board's stack is a zone, framed as the zones are (board.css): only a phone's is a window. */
+.stack-popup:not(.stack-col) {
+  background: repeating-conic-gradient(var(--bg2) 0 25%, color-mix(in srgb, var(--bg2) 92%, #fff) 0 50%) 0 0 / 4px 4px;
+  border: 2px solid #000;
+  box-shadow: var(--bevel-small), 4px 4px 0 #000;
+}
+/* The pixel icons (ui/icons.ts): whole pixels, on the line of the words beside them, never squeezed by a row. */
+.ico { display: inline-block; width: 16px; height: 16px; flex: none; vertical-align: -3px; image-rendering: pixelated; }
+.ico-32 { width: 32px; height: 32px; vertical-align: middle; }
+.ico-48 { width: 48px; height: 48px; vertical-align: middle; }
+/* Where the keyboard is, on every screen. A button draws the line inside itself in a small window, where much
+   stands at an edge that would cut it off. The margin keeps room for the line when a page scrolls to a control. */
+:is(button, a, input, select, textarea) { scroll-margin: 6px; }
+:is(button, a, input, select, textarea):focus-visible { outline: 2px solid var(--neon-gold); outline-offset: 2px; }
+@media (max-width: 900px), (max-height: 500px) { button:focus-visible { outline-offset: -4px; } }
+/* A button is a pixel key in the cards' colours: a black frame, light above and shade below. The one the pointer is on
+   has the neon edge; pressed, it goes down. */
+button { font-family: 'Share Tech Mono', monospace; cursor: pointer; border: 2px solid #000; background: var(--panel-2); color: var(--text); padding: 8px 16px; text-transform: uppercase; letter-spacing: 1px; font-size: 12px; transition: background 0.1s, transform 0.1s; box-shadow: var(--key-dark); }
+button:hover { background: var(--bevel); color: #fff; outline: 2px solid var(--neon-gold); outline-offset: 1px; }
+button:active { transform: translate(1px, 2px); box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.35); }
+button.btn-green { background: var(--sage); color: var(--ink); box-shadow: var(--key); }
+button.btn-green:hover { background: var(--sage-l); color: var(--ink); }
+button.btn-gold { background: var(--gold); color: var(--ink); box-shadow: var(--key); }
+button.btn-gold:hover { background: var(--gold-l); color: var(--ink); }
+button.btn-danger { background: var(--salmon); color: var(--ink); box-shadow: var(--key); }
+button.btn-danger:hover { background: var(--salmon-l); color: var(--ink); }
+/* Pixel corners, notched as on the card frames, where the browser draws them (Chrome and the desktop app); elsewhere square. */
+@supports (corner-shape: notch) { :is(button, input, textarea, select, .pixel-box, .dialog, .lobby-panel) { border-radius: 4px; corner-shape: notch; } }
+@supports (corner-shape: notch) { :is(.dialog, .card-sheet, .turn-popup, .ritual-toast, .ritual-zone-popup, .stack-popup:not(.stack-col)) { border-radius: 6px; } }
+/* Flat, in plain letters: the buttons of the lobby's pages. */
+button.btn-flat { min-height: 40px; padding: 4px 16px; font-size: 14px; line-height: 1.3; letter-spacing: 0; text-transform: none; color: var(--text); background: var(--flat); box-shadow: none; }
+button.btn-flat:hover { transform: none; background: var(--bevel); box-shadow: none; }
+button.btn-flat.btn-green { color: var(--ink); background: var(--sage); box-shadow: var(--key); }
+button.btn-flat.btn-green:hover { background: var(--sage-l); }
+button:disabled { opacity: 0.4; cursor: not-allowed; transform: none !important; box-shadow: none !important; }
+input, textarea { font-family: 'Share Tech Mono', monospace; background: var(--bg3); border: 2px solid var(--border); color: var(--text); padding: 8px 12px; font-size: 13px; width: 100%; }
+input:focus, textarea:focus { border-color: #000; box-shadow: 0 0 0 2px var(--neon-gold); }
+input::placeholder { color: var(--text-dim); }
+h1, h2, h3 { font-family: 'Press Start 2P', monospace; text-shadow: var(--pixel-shadow); }
+h1 { font-size: 20px; color: var(--cream); }
+h2 { font-size: 14px; color: var(--lav); }
+h3 { font-size: 10px; color: var(--text); }
+/* A being's face, and a player's picture: a face in its frame (ui/portrait.ts). */
+.portrait { display: block; flex: none; background-color: var(--bg3); background-repeat: no-repeat; image-rendering: pixelated; }
+.picture { display: block; flex: none; width: fit-content; }
+/* The dusk landscape (ui/landscape.ts) fills its box: the lobby's banner, and the start screen behind everything. */
+.landscape { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 100%; image-rendering: pixelated; }
+/* Fixed: on a phone the screen scrolls, and the landscape stays. */
+.start-screen { position: relative; isolation: isolate; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; height: 100vh; }
+.start-screen > .landscape { position: fixed; z-index: -1; }
+.start-screen > img { max-width: min(420px, 80vw); height: auto; }
+.start-screen > button { padding: 16px 48px; font-family: 'Press Start 2P', monospace; font-size: 14px; color: var(--cream); background: var(--panel-2); box-shadow: var(--key-dark); }
+.start-screen > #btn-play { color: var(--ink); background: var(--gold); box-shadow: var(--key); }
+.start-screen > .start-willow { padding: 6px 12px; font-size: 15px; color: var(--gold); background: #19122acc; box-shadow: none; }
+
+/* ── One message in place of a screen (main.ts) ───────────────────────────── */
+.message-screen { display: flex; align-items: center; justify-content: center; height: 100vh; background: #120c1e; }
+.message-screen > .pixel-box { display: flex; flex-direction: column; align-items: center; gap: 16px; min-width: min(420px, 90vw); padding: 32px 40px; text-align: center; }
+
+.navbar { display: flex; align-items: center; gap: 8px; padding: 12px 20px; background: var(--bg2); border-bottom: 2px solid var(--border); flex-wrap: wrap; }
+.navbar-brand { font-family: 'Press Start 2P', monospace; font-size: 14px; color: var(--sage); text-shadow: var(--pixel-shadow); margin-right: 16px; cursor: pointer; }
+.navbar-btn { font-size: 10px; padding: 6px 12px; }
+.online-dot { width: 8px; height: 8px; background: var(--neon-green); border: 1px solid #000; display: inline-block; box-shadow: var(--glow-green); animation: pulse 2s infinite; }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+.lobby-screen { padding: 0; display: flex; flex-direction: column; height: 100vh; }
+/* ── The boxes of the lobby and the profile ── */
+.lobby-panel { display: flex; flex-direction: column; background: var(--panel); border: 2px solid #000; box-shadow: inset 0 0 0 2px var(--bevel); overflow: hidden; }
+.lobby-panel-header { font-family: 'Press Start 2P', monospace; font-size: 8px; color: var(--cream); text-shadow: 1px 1px 0 #000; text-transform: uppercase; letter-spacing: 1px; padding: 6px 10px; background: var(--plum); border-bottom: 2px solid #000; display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.lobby-panel-content { overflow-y: auto; flex: 1; padding: 6px; }
+.lobby-online-count { margin-left: auto; background: var(--ink); color: var(--neon-green); font-size: 9px; padding: 1px 5px; border: 1px solid #000; }
+.lobby-player-row { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-bottom: 1px solid var(--bg3); transition: background 0.1s; }
+.lobby-player-row:hover { background: var(--bg3); }
+.lobby-empty { padding: 10px 6px; font-size: 10px; color: var(--text-dim); }
+@keyframes spin-sword { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+
+/* A card is its own picture, which prints its frame, its art, its type and its power and toughness: no box
+   around it. Every picture is 512 x 512 px with the card's frame at x 88-415, y 24-487, so the picture is cut
+   to the frame and the card's box is the frame. Over the art its name; as badges what the picture can't say
+   (the price in the hand, the damage taken); its state as a glow round it (::after; the wide board's rows
+   use ::before for where the pointer finds a card). */
+.card { width: 112px; height: 158px; display: block; cursor: pointer; position: relative; flex-shrink: 0; image-rendering: pixelated; }
+.card:hover { z-index: 10; }
+.card:hover > .card-image { filter: brightness(1.15); }
+.card.exhausted { transform: rotate(90deg) !important; margin: 0 20px; }
+/* Tapped: darker, not see-through, or overlapping cards show two in one place. */
+.card.exhausted > .card-image { filter: brightness(.55) saturate(.7); }
+/* An attacker lies on its side; the margins give the layout its turned size. */
+.card.turned { transform: rotate(90deg) !important; margin: calc((var(--being-w) - var(--being-h)) / 2) calc((var(--being-h) - var(--being-w)) / 2); }
+.card-image { position: absolute; inset: 0; overflow: hidden; }
+.card-image img { position: absolute; left: calc(-100% * 88 / 328); top: calc(-100% * 24 / 464); width: calc(100% * 512 / 328); height: calc(100% * 512 / 464); max-width: none; image-rendering: pixelated; }
+.card-image-placeholder { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 35px; background: var(--card-bg); border: 2px solid var(--card-border); }
+.card-name { position: absolute; top: 2%; left: 4%; right: 4%; z-index: 1; padding: 0 3px; font: 12px/1.35 'Share Tech Mono', monospace; color: #fff; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: #000000a6; text-shadow: 1px 1px 0 #000; pointer-events: none; }
+/* Its numbers and badges lie over the picture. Power and toughness are printed on it: their words are for a screen reader. */
+.card-stats { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.card-power, .card-toughness { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.card-counters, .card-price, .card-cost { position: absolute; padding: 1px 4px; font: 12px/1.25 'Share Tech Mono', monospace; white-space: nowrap; border: 1px solid; box-shadow: 1px 1px 0 #000; }
+/* The damage it has taken this turn: at the left, over the power. */
+.card-counters { left: -3px; bottom: 20%; color: #fff; background: #c75b4b; border-color: #df8476; }
+/* In the hand: what it costs now, at the top right. */
+.card-price, .card-cost { top: -5px; right: -5px; color: var(--gold); background: #2a2412; border-color: var(--gold); }
+.card-price { color: var(--green); background: #1f2a18; border-color: var(--green); }
+/* A phone's hand fills the screen's width: there the badges stay inside the card's corner, or the last card's stands off the screen. */
+.game-screen:not(.wide) .hand-card :is(.card-price, .card-cost) { top: 0; right: 0; }
+.card-dots { position: absolute; top: 10%; right: 12%; z-index: 1; display: flex; gap: 2px; flex-wrap: wrap; max-width: 20px; pointer-events: none; }
+.hand-card .card-dots { display: none; }
+.dot { width: 4px; height: 4px; background: var(--gold); border-radius: 50%; box-shadow: 0 0 0 1px #000; }
+/* What a card is about now. A glow that pulses fades between still shadows: Chrome blends an animated
+   opacity, where an animated box-shadow is drawn anew on every frame. */
+.card::after { content: ''; position: absolute; inset: 0; border-radius: 5%/3.5%; pointer-events: none; opacity: 0; }
+.card:is(.selected, .attacker, .blocker, .on-stack, .can-play, .fits-ritual, .card-ancient)::after { opacity: 1; }
+.card-ancient::after { box-shadow: 0 0 0 1px #ffe06699, 0 0 8px #ffe06666; }
+.card.can-play::after { box-shadow: 0 0 0 2px #6dff8ab3, 0 0 10px #6dff8a66; }
+.card.on-stack { opacity: .75; }
+.card.on-stack::after { box-shadow: 0 0 0 2px var(--purple-bright), 0 0 10px var(--purple-bright); }
+.card.fits-ritual::after { box-shadow: 0 0 0 2px var(--gold), 0 0 16px var(--gold); animation: glowHigh 1.6s ease-in-out infinite; }
+.card.attacker::after { box-shadow: 0 0 0 2px var(--red), 0 0 12px var(--red); animation: none; }
+.card.blocker::after { box-shadow: 0 0 0 2px var(--cyan), 0 0 12px var(--cyan); animation: none; }
+.card.selected::after { box-shadow: 0 0 0 3px var(--green), 0 0 16px var(--green); animation: none; }
+.game-screen { height:100vh; height:100dvh; width:100vw; display:flex; flex-direction:column; background:linear-gradient(180deg, var(--bg) 0%, var(--bg2) 100%); padding:0; overflow:hidden; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.game-info-bar { display: flex; align-items: center; justify-content: space-between; padding: 4px 12px; background: var(--bg2); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); flex-wrap: nowrap; gap: 8px; flex-shrink:0; }
+.player-stats { display: flex; align-items: center; gap: 12px; font-size: 11px; }
+.side-counts { font-size: 9px; color: var(--text-dim); }
+.wp-label-player { color: var(--gold); font-family: 'Press Start 2P', monospace; font-size: 13px; text-shadow: var(--pixel-shadow); }
+.wp-label-opp { color: var(--red); font-family: 'Press Start 2P', monospace; font-size: 13px; }
+.wp-value { font-family: 'Press Start 2P', monospace; font-size: 18px; color: var(--gold); text-shadow: var(--pixel-shadow); }
+.phase-indicator { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+.phase-step { padding: 3px 6px; font-size: 9px; font-family: 'Press Start 2P', monospace; border: 1px solid var(--border); color: var(--text-dim); }
+.phase-step.active { border-color: var(--neon-green); color: var(--neon-green); background: var(--ink); box-shadow: var(--glow-green); }
+.combat-step { font-size: 7px; color: var(--text-dim); }
+.profile-screen { max-width: 600px; margin: 0 auto; padding: 20px; }
+.friends-screen { display: grid; grid-template-columns: 280px 1fr; gap: 0; min-height: 100vh; padding: 0; }
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: var(--purple); border: 1px solid var(--border); }
+::-webkit-scrollbar-thumb:hover { background: var(--lav-d); }
+.tooltip-container { position: relative; }
+.tooltip { display: none; position: absolute; bottom: 110%; left: 50%; transform: translateX(-50%); background: var(--bg2); border: 2px solid var(--border); padding: 8px; width: 160px; font-size: 10px; z-index: 200; pointer-events: none; color: var(--text); box-shadow: 4px 4px 0 rgba(0,0,0,0.6); }
+.tooltip-container:hover .tooltip { display: block; }
+.overlay { position: fixed; inset: 0; background: #08050e88; display: flex; align-items: center; justify-content: center; z-index: 1000; }
+/* The game's version in the bottom-right corner of every screen (N20.12; tools/versionLabel.ts puts it into each page):
+   yellow pixel letters over a hard black shadow, which reads on any background, over everything and never in the
+   way of a click. What would stand in that corner leaves it --version-room: the chat dock (dock.css), the wide board's
+   log bar (board.css), a phone lobby's tabs (lobby.css) and the log line of a phone's or a tablet's board (below). */
+:root { --version-room: 84px; }
+#app-version {
+  position: fixed; right: calc(8px + env(safe-area-inset-right)); bottom: calc(6px + env(safe-area-inset-bottom)); z-index: 2147483000;
+  font: 12px/1 'Press Start 2P', monospace; color: var(--neon-gold); text-shadow: 2px 2px 0 #000;
+  pointer-events: none; user-select: none; white-space: nowrap;
+}
+
+.flex { display: flex; }
+.text-dim { color: var(--text-dim); }
+.w-full { width: 100%; }
+.mt-8 { margin-top: 8px; }
+
+/* ── Ancient Selection ───────────────────────────────────────────── */
+.ancient-selection-screen { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; align-items:center; padding:24px 20px; background:radial-gradient(ellipse at 50% 0%, #3d341544 0%, transparent 70%), var(--bg); }
+.ancient-selection-header { text-align:center; margin-bottom:24px; }
+.ancient-selection-title { font-family:'Press Start 2P',monospace; font-size:16px; color:var(--gold); text-shadow:var(--pixel-shadow); margin-bottom:8px; }
+.ancient-selection-subtitle { font-size:11px; color:var(--text-dim); max-width:500px; }
+.ancient-selection-grid { display:flex; flex-wrap:wrap; gap:16px; justify-content:center; max-width:900px; }
+.ancient-selection-hand { margin-top:20px; }
+.ancient-selection-hand h2 { font-size:11px; font-weight:normal; text-align:center; color:var(--text-dim); margin-bottom:8px; }
+.ancient-selection-cards { display:flex; gap:8px; justify-content:center; }
+.ancient-selection-cards .card { width:104px; height:147px; cursor:default; }
+/* In a small window the Ancients scroll, and the hand stays in sight at its foot: all of it in one row. */
+@media (max-width: 900px), (max-height: 620px) {
+  .ancient-selection-screen { padding:24px 16px 0; }
+  .ancient-selection-grid { margin-bottom:16px; }
+  .ancient-selection-hand { position:sticky; bottom:0; align-self:stretch; margin:auto -16px 0; padding:8px; background:var(--bg2); border-top:2px solid var(--border); }
+  .ancient-selection-hand h2 { margin-bottom:6px; }
+  .ancient-selection-cards { gap:4px; }
+  .ancient-selection-cards .card { flex:0 1 72px; min-width:0; height:auto; aspect-ratio:112 / 158; }
+}
+@media (max-height: 500px) {
+  .ancient-selection-hand { display:flex; align-items:center; justify-content:center; gap:12px; }
+  .ancient-selection-hand h2 { margin:0; }
+  .ancient-selection-cards .card { flex-basis:48px; }
+}
+.ancient-select-card { width:160px; border:2px solid var(--gold); background:var(--bg2); padding:12px; cursor:pointer; transition:all 0.15s; box-shadow:0 0 8px #ffe06644; }
+.ancient-select-card:hover { border-color:#fff; box-shadow:0 0 20px var(--gold); transform:translateY(-4px) scale(1.03); background:var(--bg3); }
+.ancient-select-img { width:100%; height:120px; position:relative; overflow:hidden; background:#19122a; margin-bottom:8px; display:flex; align-items:center; justify-content:center; }
+.ancient-select-img img { width:100%; height:100%; object-fit:cover; }
+.ancient-select-sign { position:absolute; }
+.ancient-select-name { font-family:'Press Start 2P',monospace; font-size:8px; color:var(--gold); margin-bottom:6px; }
+.ancient-select-desc { font-size:9px; color:var(--text-dim); line-height:1.4; }
+
+/* ── Game layout zones ───────────────────────────────────────────── */
+.game-area { position:relative; flex:1; display:flex; flex-direction:column; overflow:hidden; min-height:0; perspective:1800px; perspective-origin:50% 20%; }
+.opponent-area, .player-area { display:flex; flex-direction:column; gap:2px; padding:4px 20px; flex:1; min-height:0; overflow:visible; }
+.opponent-area { background:transparent; transform:rotateX(6deg); transform-origin:top center; transform-style:flat; border-bottom:2px solid #2a214255; }
+.player-area { background:transparent; transform:rotateX(-4deg); transform-origin:bottom center; transform-style:flat; border-top:2px solid #21193655; }
+.area-row { display:flex; gap:6px; align-items:flex-start; flex-wrap:nowrap; overflow:hidden; }
+.ancient-col { display:flex; flex-direction:column; align-items:center; gap:2px; flex-shrink:0; }
+.ancient-col :is(.card, .no-ancient) { width:112px; height:158px; }
+.no-ancient { display:flex; align-items:center; justify-content:center; border:1px dashed var(--border); font-size:9px; text-align:center; color:var(--text-dim); }
+.opp-zones-col { display:flex; flex-direction:column; flex:1; gap:3px; min-width:0; }
+.landscape-col { display:flex; flex-direction:column; gap:2px; flex:1; min-width:0; }
+.piles { display:flex; gap:4px; flex-shrink:0; }
+.zone-label { font-family:'Press Start 2P',monospace; font-size:6px; color:var(--text-dim); text-transform:uppercase; letter-spacing:1px; white-space:nowrap; }
+/* The small board's labels share a row with their neighbours: a long one ends in an ellipsis, never over the next. */
+.game-screen:not(.wide) .zone-label { overflow:hidden; text-overflow:ellipsis; }
+.zone-label.is-attack { color:var(--red); }
+.zone-label.is-blocks { color:var(--cyan); }
+.small-print { font-size:7px; color:var(--text-dim); }
+/* What the mouse can do there. */
+.mouse-tip { font-size:7px; color:var(--green-dim); }
+.ancient-col > .mouse-tip { color:var(--gold); }
+/* A phone's Ancient in its zone, in gray pixel art as on the wide board (board.css): a gray dithered box framed as the
+   zones are, with its name under the card in it. The frame takes 5 px on each side from the zones beside it. */
+.game-screen:not(.wide) .ancient-col { padding:3px; background:repeating-conic-gradient(#3a3a45 0 25%, #42424e 0 50%) 0 0 / 4px 4px; border:2px solid #000; box-shadow:var(--bevel-small); }
+.game-screen:not(.wide) .ancient-col > .zone-label { color:#e8e8ee; }
+.landscape-zone { display:flex; flex-wrap:wrap; gap:3px; min-height:50px; padding:4px 6px; background:transparent; border:1px solid var(--green-dark); position:relative; box-shadow:inset 0 2px 8px rgba(0,0,0,0.4), 0 2px 4px rgba(0,0,0,0.3); overflow:visible; }
+.landscape-zone.my-landscape-zone { border-color:var(--green-dark); }
+.my-being-zone, .opp-being-zone { display:flex; flex-wrap:wrap; gap:4px; padding:4px; background:transparent; border:1px solid var(--border); position:relative; box-shadow:inset 0 4px 12px rgba(0,0,0,0.5), 0 2px 6px rgba(0,0,0,0.4); overflow:visible; }
+.my-being-zone { min-height:80px; }
+.opp-being-zone { min-height:80px; }
+/* Beings' cards — fit without scrolling; their size on each screen is in --being-w and --being-h */
+.game-screen { --being-w:100px; --being-h:140px; }
+.my-being-zone .card, .opp-being-zone .card, .attack-zone .card, .being-slot { width:var(--being-w); height:var(--being-h); }
+/* A phone's rows: too small for a name, which the card's box (touch and hold) shows. All landscapes are the same card.
+   The hand's cards say it in the smallest print a phone has, where they are wide enough for it (not on a phone on its side). */
+.game-screen:not(.wide) :is(.opponent-area, .player-area, .center-phase-banner, .ritual-zone) .card-name, .landscape-zone .card-name { display:none; }
+.game-screen:not(.wide) .hand-area .card-name { font-size:11px; }
+/* The place in the row an attacker left, and comes back to */
+.being-slot { border:1px dashed var(--border); flex-shrink:0; }
+.battlefield-zone { display:flex; flex-wrap:wrap; gap:6px; min-height:80px; padding:6px; background:transparent; border:1px solid var(--border); overflow:visible; }
+/* As tall as an attacker on its side; one that stands upright (a flyer) is no taller. The cards are
+   smaller than the row's, which is under the zone and needs the height. */
+.attack-zone { --being-w:84px; --being-h:118px; display:flex; flex-wrap:wrap; align-items:center; gap:5px; min-height:calc(var(--being-w) + 14px); padding:5px; background:#2a1512; border:2px dashed var(--red); flex-shrink:0; }
+.attack-zone .card:not(.turned) { width:calc(var(--being-w) * 5 / 7); height:var(--being-w); }
+.drop-hint { color:var(--red); font-size:8px; align-self:center; padding:4px; opacity:0.6; }
+.opp-being-col { display:flex; flex-direction:column; gap:2px; flex:1; min-width:0; }
+
+/* Landscape zone for player bottom row — larger than opponent's */
+.my-landscape-zone { min-height:70px !important; overflow:visible !important; }
+
+/* Drag-drop feedback */
+.drag-over { border-color:var(--green) !important; box-shadow:0 0 12px var(--green) !important; background:rgba(109, 255, 138, 0.05) !important; }
+.drag-over-card { border-color:var(--cyan) !important; }
+.dragging { opacity:0.5; transform:scale(0.95); }
+/* A card under way (screens/board/dragging.ts): in front of everything, whole, a little askew, with its shadow. The pointer passes through it to what is under it. */
+.held-card { position:fixed !important; z-index:1000; margin:0 !important; pointer-events:none; transition:none !important; outline:2px solid var(--neon-gold); box-shadow:12px 16px 0 rgba(0,0,0,.45), 0 0 26px rgba(255,224,102,.5) !important; }
+.drag-on { -webkit-user-select:none; user-select:none; }
+.drag-on, .drag-on * { cursor:grabbing !important; }
+.hand-card { width: 125px; height: 175px; cursor: grab; flex-shrink: 1; min-width: 60px; }
+.hand-card:active { cursor: grabbing; }
+.card.is-idle { cursor: default; }
+
+/* Landscape card in zone (player gets larger cards) */
+.landscape-zone .card { width: 55px; height: 77px; }
+.my-landscape-zone .card { width: 72px; height: 100px; }
+.landscape-zone .card .card-dots { display: none; }
+
+/* ── Hand area ─────────────────────────────────────────────────────── */
+.hand-area { padding:10px 8px 6px; background:linear-gradient(180deg, var(--bg2) 0%, #120c1e 100%); border-top:2px solid var(--border); height:210px; flex-shrink:0; transform:perspective(900px) rotateX(-6deg); transform-origin:bottom center; box-shadow:0 -8px 24px rgba(0,0,0,0.5), inset 0 8px 16px rgba(0,0,0,0.3); position:relative; display:flex; flex-direction:column; align-items:center; overflow:visible; }
+
+/* ── Deck image (bottom-left during play) ─────────────────────────── */
+.hand-label { font-family:'Press Start 2P',monospace; font-size:6px; color:var(--text-dim); margin-bottom:4px; text-align:center; }
+#btn-discard-three { position:absolute; top:2px; right:8px; z-index:2; padding:1px 8px; font-size:10px; letter-spacing:0; text-transform:none; box-shadow:none; }
+.wide #btn-discard-three { position:static; }
+.hand-cards { display:flex; gap:4px; overflow-x:auto; align-items:flex-end; justify-content:center; padding-bottom:2px; height:calc(100% - 18px); max-width:100%; }
+
+/* ── WP Circles (floating over field) ──────────────────────────────── */
+.my-wp-circle { position:fixed; bottom:65px; left:50%; transform:translateX(-50%); width:64px; height:64px; border-radius:50%; background:rgba(18, 12, 30, 0.92); border:3px solid var(--gold); display:flex; align-items:center; justify-content:center; z-index:120; box-shadow:0 0 20px rgba(255, 224, 102, 0.45), 0 0 40px rgba(255, 224, 102, 0.2), 4px 4px 0 rgba(0,0,0,0.6); pointer-events:none; }
+.opp-wp-circle { position:relative; flex-shrink:0; width:56px; height:56px; border-radius:50%; background:rgba(33, 25, 54, 0.92); border:3px solid var(--red); display:flex; align-items:center; justify-content:center; z-index:5; box-shadow:0 0 20px rgba(255, 107, 125, 0.45), 0 0 40px rgba(255, 107, 125, 0.2), 4px 4px 0 rgba(0,0,0,0.6); pointer-events:none; }
+.my-wp-circle .wp-value { font-size:22px; }
+.opp-wp-circle .wp-value { color:var(--red); }
+/* 10 or less, and 5 or less. */
+.wp-value.is-mid { color:var(--gold); }
+.wp-value.is-low { color:var(--red); }
+.opp-wp-circle .wp-value.is-low { color:#ff6b7d; }
+
+/* ── Settings button ────────────────────────────────────────────────── */
+.btn-settings { background:transparent; border:1px solid var(--cyan); color:var(--cyan); font-size:14px; padding:2px 6px; cursor:pointer; line-height:1; transition:all 0.15s; box-shadow:none; font-family:inherit; }
+.btn-settings:hover { background:rgba(111, 243, 255, 0.1); box-shadow:0 0 8px var(--cyan); transform:none; }
+
+/* ── Action bar ────────────────────────────────────────────────────── */
+.action-bar { display:flex; justify-content:space-between; align-items:center; padding:6px 12px; flex-wrap:wrap; gap:6px; background:linear-gradient(180deg, transparent 0%, rgba(0,0,0,0.3) 100%); flex-shrink:0; position:relative; z-index:50; }
+.action-bar-left { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+.action-bar-right { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+.action-bar button { font-size:11px; padding:8px 16px; }
+.action-bar button#btn-pass-priority, .action-bar button#btn-next-phase, .action-bar button#btn-end-turn { font-size:12px; padding:10px 20px; letter-spacing:1px; font-weight:bold; }
+
+/* ── Log bar ───────────────────────────────────────────────────────── */
+.log-bar { display:flex; padding:0; background:var(--bg); border-top:2px solid var(--border); height:28px; flex-shrink:0; }
+.game-log { flex:1; height:100%; overflow-y:auto; padding:4px 8px; background:var(--bg); border-top:2px solid var(--border); font-size:9px; color:var(--text-dim); }
+.game-log-entry { line-height:1.4; }
+.game-log-entry:last-child { color:var(--text); }
+/* A phone's or a tablet's board has the log at its foot: its lines end before the version (#app-version). */
+.game-screen:not(.wide) .game-log { padding-right: var(--version-room); }
+
+/* ── Priority UI ──────────────────────────────────────────────────── */
+.priority-mine { font-family:'Press Start 2P',monospace; font-size:8px; color:var(--neon-green); text-shadow:var(--pixel-shadow); }
+.priority-theirs { font-family:'Press Start 2P',monospace; font-size:8px; color:var(--neon-red); text-shadow:var(--pixel-shadow); }
+.priority-banner-player { background:var(--ink); border:1px solid var(--neon-green); color:var(--neon-green); font-size:10px; padding:4px 8px; margin-bottom:6px; }
+.priority-banner-theirs { background:var(--ink); border:1px solid var(--neon-red); color:var(--neon-red); font-size:10px; padding:4px 8px; margin-bottom:6px; }
+.phase-col { display:flex; flex-direction:column; align-items:center; gap:4px; }
+.turn-info { display:flex; gap:8px; align-items:center; }
+.turn-info #btn-stop-auto { margin-left:4px; padding:2px 6px; font-size:7px; }
+.turn-banner { padding:4px 10px; border:1px solid currentColor; font-family:'Press Start 2P',monospace; font-size:11px; letter-spacing:1px; }
+.turn-banner.is-mine { color:var(--neon-green); background:var(--ink); }
+.turn-banner.is-theirs { color:var(--salmon); background:var(--ink); }
+.turn-yours { font-family:'Press Start 2P',monospace; font-size:8px; color:var(--green); }
+.turn-theirs { font-family:'Press Start 2P',monospace; font-size:8px; color:var(--red); }
+
+/* ── Priority field illumination ─────────────────────────────────── */
+/* The glow pulses all match long: two still shadows cross-fade. Chrome only blends an animated opacity,
+   but draws an animated box-shadow anew on every frame, which took a third of a processor core. */
+.opponent-area.priority-active, .player-area.priority-active { position: relative; isolation: isolate; }
+.priority-active::before, .priority-active::after { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none; animation: glowLow 2s ease-in-out infinite; }
+.priority-active::after { opacity: 0; animation-name: glowHigh; }
+@keyframes glowLow { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
+@keyframes glowHigh { 0%, 100% { opacity: 0; } 50% { opacity: 1; } }
+.opponent-area.priority-active {
+  background: linear-gradient(180deg, rgba(255, 107, 125, 0.25) 0%, rgba(255, 107, 125, 0.08) 100%);
+  border-bottom: 3px solid rgba(255, 107, 125, 0.8);
+  transition: all 0.3s ease;
+}
+.player-area.priority-active {
+  background: linear-gradient(0deg, rgba(109, 255, 138, 0.25) 0%, rgba(109, 255, 138, 0.08) 100%);
+  border-top: 3px solid rgba(109, 255, 138, 0.8);
+  transition: all 0.3s ease;
+}
+.opponent-area.priority-active::before { box-shadow: inset 0 0 40px rgba(255, 107, 125, 0.3), 0 0 20px rgba(255, 107, 125, 0.2); }
+.opponent-area.priority-active::after { box-shadow: inset 0 0 60px rgba(255, 107, 125, 0.5), 0 0 40px rgba(255, 107, 125, 0.4); }
+.player-area.priority-active::before { box-shadow: inset 0 0 40px rgba(109, 255, 138, 0.3), 0 0 20px rgba(109, 255, 138, 0.2); }
+.player-area.priority-active::after { box-shadow: inset 0 0 60px rgba(109, 255, 138, 0.5), 0 0 40px rgba(109, 255, 138, 0.4); }
+.priority-field-label { font-family:'Press Start 2P',monospace; font-size:8px; text-align:center; padding:3px 8px; margin-bottom:3px; letter-spacing:1px; }
+.priority-field-player { color:var(--neon-green); background:var(--ink); border:1px solid var(--neon-green); }
+.priority-field-theirs { color:var(--neon-red); background:var(--ink); border:1px solid var(--neon-red); }
+
+/* ── Stack popup ───────────────────────────────────────────────────── */
+.stack-popup { position:fixed; top:38%; transform:translateY(-50%); right:130px; width:260px; padding:8px; z-index:200; }
+.stack-title { font-family:'Press Start 2P',monospace; font-size:9px; color:var(--cream); text-shadow:1px 1px 0 #000; margin-bottom:6px; }
+.stack-list { display:flex; flex-direction:column; gap:4px; max-height:260px; overflow-y:auto; }
+.stack-entry { display:flex; flex-direction:column; gap:2px; padding:4px 6px; background:var(--bg3); border:1px solid var(--border); font-size:10px; }
+.stack-entry.stack-top { border-color:var(--gold); }
+.stack-entry-row { display:flex; align-items:center; gap:6px; }
+.stack-card-preview { width:40px; height:56px; flex-shrink:0; border:1px solid var(--border); overflow:hidden; background:var(--bg2); display:flex; align-items:center; justify-content:center; }
+.stack-card-img { width:100%; height:100%; object-fit:cover; }
+.stack-card-img-placeholder { font-size:18px; text-align:center; }
+.stack-entry-info { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.stack-target { color:var(--text-dim); }
+.stack-badge { display:inline-block; font-family:'Press Start 2P',monospace; font-size:8px; color:var(--gold); margin-right:4px; }
+.stack-badge-small { position:absolute; bottom:2px; right:2px; font-size:7px; color:var(--purple-bright); background:var(--bg2); padding:1px 2px; }
+
+/* A side's deck and yard (board/view.ts piles): the card back or the top card, its number on it, and a tip that says what it holds. */
+.pile { position:relative; display:block; flex:none; width:44px; height:62px; padding:0; color:var(--cream); background:none; border:0; box-shadow:none; text-transform:none; letter-spacing:0; }
+.pile:hover { background:none; transform:none; }
+.pile-back, img.pile-face { display:block; width:calc(100% - var(--t, 0) * 3px); height:calc(100% - var(--t, 0) * 3px); object-fit:cover; border:2px solid #000; image-rendering:pixelated; }
+span.pile-face, .pile-empty { display:grid; place-items:center; width:100%; height:100%; }
+span.pile-face { background:var(--panel); border:2px solid #000; }
+.pile-empty { background:#120c1e80; border:2px dashed var(--bevel); }
+/* A thicker deck: a layer of card edges for every 15 cards (data-thick). */
+.deck-pile[data-thick='1'] { --t:1; }
+.deck-pile[data-thick='2'] { --t:2; }
+.deck-pile[data-thick='3'] { --t:3; }
+.deck-pile[data-thick='1'] .pile-back { box-shadow:2px 2px 0 var(--bevel), 3px 3px 0 #000; }
+.deck-pile[data-thick='2'] .pile-back { box-shadow:2px 2px 0 var(--bevel), 3px 3px 0 #000, 5px 5px 0 var(--bevel), 6px 6px 0 #000; }
+.deck-pile[data-thick='3'] .pile-back { box-shadow:2px 2px 0 var(--bevel), 3px 3px 0 #000, 5px 5px 0 var(--bevel), 6px 6px 0 #000, 8px 8px 0 var(--bevel), 9px 9px 0 #000; }
+.pile-count, .pile-exile { position:absolute; z-index:1; display:flex; align-items:center; gap:2px; padding:0 3px; font:12px/16px 'Share Tech Mono',monospace; color:var(--cream); background:var(--ink); border:1px solid #000; white-space:nowrap; }
+.pile-count { left:0; bottom:0; }
+/* A card of the player's yard can be cast now: a still ring, as on a card of the hand that can be played. */
+.pile.can-cast::after { content:''; position:absolute; inset:0; pointer-events:none; box-shadow:0 0 0 2px #6dff8ab3, 0 0 10px #6dff8a66; }
+.pile-exile { top:0; right:0; color:var(--lav-l); }
+/* At once, not after the browser's slow tip: under the pointer, on the keyboard's focus, and for a moment after a tap (is-told). */
+.pile-tip { position:absolute; z-index:40; top:50%; right:calc(100% + 6px); transform:translateY(-50%); display:none; width:max-content; max-width:220px; padding:6px 10px; font:13px/1.4 'Share Tech Mono',monospace; text-align:left; white-space:normal; color:var(--cream); background:var(--panel); border:2px solid var(--neon-cyan); box-shadow:4px 4px 0 #000; pointer-events:none; }
+.pile:is(:focus-visible, .is-told) > .pile-tip { display:block; }
+@media (hover: hover) { .pile:hover > .pile-tip { display:block; } }
+
+/* ── Willow is thinking ──────────────────────── */
+.willow-thinking { position:fixed; bottom:8px; left:50%; transform:translateX(-50%); font-size:10px; color:var(--red); background:var(--bg2); padding:4px 12px; border:1px solid var(--red); z-index:500; pointer-events:none; }
+
+/* ── Pulse animation ───────────────────────────────────────────────── */
+.pulse-anim { position:relative; box-shadow:var(--key) !important; }
+.pulse-anim::after { content:''; position:absolute; inset:-2px; pointer-events:none; box-shadow:0 0 0 2px var(--neon-gold), 0 0 12px var(--neon-gold); opacity:0; animation:glowHigh 1s infinite; }
+
+/* ── Btn-gold ─────────────────────────────────────────────────────── */
+
+/* ── Target picker buttons ────────────────────────────────────────── */
+.btn-target { display:block; width:100%; text-align:left; }
+.btn-target + .btn-target { margin-top:6px; }
+button.btn-target.is-player { color:#fff; background:#c75b4b; border-color:var(--red); }
+button.btn-target.is-player:hover { background:#d06a5a; }
+
+/* ── Opponent hand card backs ──────────────────────────────────────── */
+.opp-hand-row { display:flex; align-items:center; gap:6px; padding:2px 0; }
+.opp-hand-center { justify-content:center; flex-wrap:wrap; }
+.opp-hand-cards { display:flex; flex-wrap:wrap; justify-content:center; gap:0; transform:perspective(400px) rotateX(8deg); transform-origin:top center; }
+.card-back { width:38px; height:55px; background:var(--bg3); border:2px solid var(--purple); border-radius:0; position:relative; flex-shrink:0; margin-left:-12px; box-shadow:2px 3px 0 #000, -1px 0 0 rgba(96, 65, 176, 0.3); overflow:hidden; }
+.card-back:first-child { margin-left:0; }
+.card-back-inner { width:100%; height:100%; display:flex; align-items:center; justify-content:center; }
+.card-back-inner img { width:100%; height:100%; object-fit:cover; }
+.card-back::after { content:''; position:absolute; inset:2px; border:1px solid var(--border); pointer-events:none; }
+
+/* ── Block assignment UI ───────────────────────────────────────────── */
+.block-targets-active .card.attacker { cursor:crosshair !important; }
+.block-targets-active .card.attacker::after { box-shadow:0 0 0 2px var(--cyan), 0 0 18px var(--cyan); animation:glowHigh 1s ease-in-out infinite; }
+.block-select-indicator { position:absolute; top:2px; left:2px; font-size:10px; background:rgba(0,0,0,0.8); padding:1px 3px; color:var(--cyan); pointer-events:none; }
+/* The lines between blockers and attackers (screens/board/blockLines.ts), in the window's own coordinates. */
+#block-svg { position:fixed; top:0; left:0; width:100vw; height:100vh; pointer-events:none; z-index:150; }
+
+/* ── Center phase banner ─────────────────────────────────────────────── */
+.center-phase-banner { display:flex; align-items:center; justify-content:center; gap:16px; padding:5px 0; border-top:2px solid var(--border); border-bottom:2px solid var(--border); background:linear-gradient(90deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.6) 30%, rgba(0,0,0,0.6) 70%, rgba(0,0,0,0) 100%); flex-shrink:0; position:relative; z-index:5; }
+.center-phase-text { font-family:'Press Start 2P',monospace; font-size:11px; color:var(--neon-green); text-shadow:var(--pixel-shadow); letter-spacing:2px; }
+.center-turn-label { font-family:'Press Start 2P',monospace; font-size:13px; padding:5px 14px; border:2px solid currentColor; letter-spacing:2px; }
+.center-turn-label.turn-yours { color:var(--neon-green); background:var(--ink); border-color:var(--neon-green); box-shadow:var(--glow-green); }
+.center-turn-label.turn-theirs { color:var(--salmon); background:var(--ink); border-color:#000; box-shadow:none; }
+.center-phase-desc { font-size:8px; color:var(--text-dim); font-family:'Share Tech Mono',monospace; }
+
+/* ── Priority timer ─────────────────────────────────────────────────── */
+.priority-timer { font-family:'Press Start 2P',monospace; font-size:9px; padding:2px 6px; border:1px solid currentColor; color:var(--gold); background:rgba(0,0,0,0.4); }
+.priority-timer.is-urgent { color:var(--red); }
+.priority-timer .ico { margin-right: 4px; }
+
+/* ── Ritual zone ────────────────────────────────────────────────────── */
+.ritual-col { display:flex; flex-direction:column; align-items:center; gap:2px; flex-shrink:0; }
+.ritual-zone { display:flex; flex-direction:column; gap:4px; min-height:140px; max-height:200px; min-width:110px; padding:8px; background:#120c1e; border:2px dashed #6041b088; position:relative; overflow-y:auto; }
+.ritual-zone.drag-over { border-color:var(--neon-gold) !important; box-shadow:0 0 10px rgba(255,224,102,.5) !important; background:rgba(255,224,102,.08) !important; }
+/* Gold while a ritual is begun there, or can be formed now (screens/board/view.ts): a still glow, and one that fades in and out over it. */
+.ritual-zone.ritual-zone-forming, .ritual-zone.ritual-lit { border-color:var(--neon-gold) !important; box-shadow:0 0 10px #ffe06680; }
+.ritual-zone.ritual-lit::after { content:''; position:absolute; inset:-2px; pointer-events:none; box-shadow:0 0 18px var(--neon-gold), 0 0 36px #ffe06673; opacity:0; animation:glowHigh 1.5s ease-in-out infinite; }
+.ritual-zone-label { color:var(--purple-bright) !important; font-size:7px !important; }
+.ritual-card-slot { position:relative; display:flex; align-items:center; gap:2px; }
+.ritual-pos { font-family:'Press Start 2P',monospace; font-size:7px; color:var(--purple-bright); min-width:10px; text-align:center; }
+.ritual-hint { font-size:8px; color:var(--text-dim); text-align:center; padding:4px; line-height:1.5; }
+/* Over the zone, once cards lie there (screens/board/view.ts): the button that forms the ritual its cards make up, and Undo. */
+.ritual-head { display:flex; flex-direction:column; align-items:stretch; gap:4px; max-width:130px; }
+.ritual-head button { min-height:32px; padding:4px 6px; font-size:9px; line-height:1.3; letter-spacing:0; text-transform:none; }
+.ritual-hint-active { font-size:7px; color:var(--gold); text-align:center; padding:2px 4px; line-height:1.5; font-family:'Press Start 2P',monospace; animation:ritualNamePulse 2s infinite; max-width:90px; word-break:break-word; }
+@keyframes ritualNamePulse { 0%,100% { opacity:1; } 50% { opacity:0.6; } }
+.ritual-zone .card { width: 80px; height: 112px; }
+
+/* ── Ritual popup ────────────────────────────────────────────────────── */
+.ritual-toast { position:fixed; top:50%; left:50%; transform:translate(-50%, -50%); color:var(--gold); font-family:'Press Start 2P',monospace; padding:28px 36px; z-index:700; text-align:center; max-width:460px; min-width:260px; word-break:break-word; animation:ritualPopupIn 0.35s cubic-bezier(0.2,0.9,0.4,1.2); pointer-events:none; }
+.ritual-toast-icon { font-size:32px; margin-bottom:12px; animation:ritualIconSpin 0.6s ease-out; display:block; }
+.ritual-toast-msg { font-size:13px; line-height:1.7; color:var(--cream); text-shadow:var(--pixel-shadow); margin-bottom:8px; }
+.ritual-toast-sub { font-size:8px; color:var(--text-dim); letter-spacing:3px; }
+@keyframes ritualPopupIn { from { opacity:0; transform:translate(-50%, -50%) scale(0.65); } to { opacity:1; transform:translate(-50%, -50%) scale(1); } }
+@keyframes ritualIconSpin { from { transform:rotate(-30deg) scale(0.5); } to { transform:rotate(0deg) scale(1); } }
+/* Drawn again with the board: it is there already. */
+.ritual-toast-stays, .ritual-toast-stays > .ritual-toast-icon { animation:none; }
+.ritual-toast-fade { animation:ritualPopupOut 0.55s ease-in forwards; }
+@keyframes ritualPopupOut { to { opacity:0; transform:translate(-50%, -50%) scale(0.8); } }
+
+/* The other player's final blow, in the info bar. */
+.final-blow-info { font-family:'Press Start 2P',monospace; font-size:8px; color:var(--red); animation:pulse 1s infinite; }
+
+/* ── Ritual zone floating popup (bottom-right when forming) ──────────── */
+.ritual-zone-popup { position:fixed; bottom:240px; left:8px; width:200px; padding:8px; z-index:190; pointer-events:none; }
+.ritual-zone-popup-forming { border-color:var(--neon-gold) !important; box-shadow:var(--bevel-small), 0 0 0 2px var(--neon-gold), 4px 4px 0 #000 !important; }
+.ritual-zone-popup-forming::after { content:''; position:absolute; inset:-2px; pointer-events:none; box-shadow:0 0 20px var(--gold), 0 0 40px #ffe06680; opacity:0; animation:glowHigh 1.5s ease-in-out infinite; }
+.ritual-popup-title { font-family:'Press Start 2P',monospace; font-size:9px; color:var(--purple-bright); margin-bottom:6px; }
+.ritual-popup-list { display:flex; flex-direction:column; gap:3px; max-height:120px; overflow-y:auto; }
+.ritual-popup-entry { display:flex; gap:4px; align-items:center; padding:3px 5px; background:var(--bg3); border:1px solid var(--border); font-size:10px; color:var(--text); }
+.ritual-popup-forms { margin-top:4px; font-size:11px; color:var(--gold); }
+.ritual-popup-how { margin-top:4px; font-size:11px; color:var(--text-dim); }
+
+/* ── Player main row / bottom row ────────────────────────────────────── */
+.player-main-row { display:flex; gap:6px; flex:1; min-height:0; overflow:visible; align-items:flex-start; }
+.player-zones-col { display:flex; flex-direction:column; gap:3px; flex:1; min-width:0; overflow:visible; }
+.player-side-col { display:flex; flex-direction:column; gap:4px; align-items:center; flex-shrink:0; }
+
+/* ── Turn popup ──────────────────────────────────────────────────────── */
+.turn-popup-overlay { position:fixed; inset:0; background:rgba(0,0,0,0.65); display:flex; align-items:center; justify-content:center; z-index:800; }
+.turn-popup { padding:24px 32px; text-align:center; min-width:260px; }
+.turn-popup-title { font-family:'Press Start 2P',monospace; font-size:16px; color:var(--gold); text-shadow:var(--pixel-shadow); margin-bottom:10px; letter-spacing:2px; }
+.turn-popup-title.yours { color:var(--neon-green); }
+.turn-popup-title.theirs { color:var(--salmon); }
+.turn-popup-hint { font-size:13px; color:var(--text-dim); margin-bottom:16px; }
+.turn-popup-buttons { display:flex; gap:10px; justify-content:center; flex-wrap:wrap; }
+.turn-popup-buttons button { padding:6px 14px; font-size:13px; }
+
+/* ── Scape Ground phase background ───────────────────────────────────── */
+.game-area-bg { position:absolute; inset:0; z-index:0; background-size:100% 160%; background-position:center calc(64% + 183px); background-repeat:no-repeat; opacity:0.5; pointer-events:none; transition:background-image 0.6s ease; }
+.game-area > *:not(.game-area-bg) { position:relative; z-index:1; }
+
+/* ── Touch-friendly defaults for iOS / iPadOS ────────────────────── */
+@supports (-webkit-touch-callout: none) {
+  html, body { height: -webkit-fill-available; }
+  #app { height: -webkit-fill-available; }
+  .game-screen { height: -webkit-fill-available; }
+}
+
+/* Prevent double-tap zoom and callout menus on cards */
+.card, .hand-card, .card-back, button,
+.ancient-select-card, .pile {
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* ── iPad portrait (768-834px wide) ──────────────────────────────── */
+@media (max-width: 900px) {
+  .hand-card { min-width: 50px; }
+  .hand-area { height: 170px; padding: 6px 4px 4px; }
+  .hand-cards { gap: 2px; }
+  .game-screen, .attack-zone { --being-w: 78px; --being-h: 109px; }
+  .my-being-zone .card .card-name, .opp-being-zone .card .card-name, .attack-zone .card .card-name { font-size: 6px; }
+  .landscape-zone .card { width: 42px; height: 59px; }
+  .landscape-zone .card .card-name { font-size: 5px; }
+  .card { width: 90px; height: 126px; }
+  .card-name { font-size: 7px; }
+  .card-stats { font-size: 9px; padding: 1px 3px; }
+  .opponent-area, .player-area { padding: 3px 10px; }
+  .area-row { gap: 4px; }
+  .game-info-bar { padding: 3px 8px; gap: 4px; flex-wrap: wrap; }
+  .wp-label-player, .wp-label-opp { font-size: 10px; }
+  .phase-indicator { gap: 2px; }
+  .phase-step { padding: 2px 4px; font-size: 7px; }
+  .center-phase-text { font-size: 9px; }
+  .center-turn-label { font-size: 7px; padding: 2px 6px; }
+  .center-phase-desc { font-size: 7px; }
+  .action-bar { padding: 4px 8px; gap: 4px; }
+  .action-bar button { font-size: 10px; padding: 8px 12px; min-height: 44px; }
+  .action-bar button#btn-pass-priority,
+  .action-bar button#btn-next-phase,
+  .action-bar button#btn-end-turn { font-size: 10px; padding: 8px 14px; min-height: 44px; }
+  .log-bar { height: 24px; }
+  .game-log { font-size: 8px; padding: 3px 6px; }
+  .ritual-zone { min-width: 85px; min-height: 110px; padding: 6px; }
+  .ritual-zone .card { width: 65px; height: 91px; }
+  .ritual-zone .card .card-name { font-size: 5px; }
+  .stack-popup { right: 10px; width: 220px; }
+  .stack-title { font-size: 8px; }
+  .stack-entry { font-size: 9px; }
+  .stack-card-preview { width: 34px; height: 48px; }
+  .my-wp-circle { width: 54px; height: 54px; bottom: 55px; }
+  .my-wp-circle .wp-value { font-size: 18px; }
+  .opp-wp-circle { width: 48px; height: 48px; }
+  .opp-wp-circle .wp-value { font-size: 15px; }
+  .card-back { width: 30px; height: 44px; margin-left: -10px; }
+  .opponent-area { transform: rotateX(4deg); }
+  .player-area { transform: rotateX(-3deg); }
+  .game-area { perspective: 1400px; }
+  .ancient-select-card { width: 140px; padding: 10px; }
+  .ancient-select-img { height: 100px; }
+  .ancient-selection-title { font-size: 13px; }
+  .ritual-zone-popup { width: 170px; bottom: 200px; left: 4px; }
+  .priority-field-label { font-size: 7px; }
+  .turn-popup { padding: 20px 24px; min-width: 220px; }
+  .turn-popup-title { font-size: 13px; }
+}
+
+/* ── iPad portrait short height (e.g. 768×1024 w/ browser chrome) ─── */
+@media (max-width: 900px) and (max-height: 900px) {
+  .hand-area { height: 150px; }
+  .hand-card { width: 75px; height: 105px; }
+  .game-screen, .attack-zone { --being-w: 70px; --being-h: 98px; }
+  .my-being-zone, .opp-being-zone { min-height: 60px; }
+  .landscape-zone { min-height: 40px; }
+  .my-landscape-zone { min-height: 50px !important; }
+  .center-phase-banner { padding: 3px 0; }
+}
+
+/* ── iPhone landscape / small tablets (600-767px) ────────────────── */
+@media (max-width: 767px) {
+  .hand-card { min-width: 40px; }
+  .hand-area { height: 140px; padding: 4px 4px 2px; }
+  .hand-cards { gap: 1px; }
+  .game-screen, .attack-zone { --being-w: 64px; --being-h: 90px; }
+  .landscape-zone .card { width: 36px; height: 50px; }
+  .card { width: 75px; height: 105px; }
+  .card-name { font-size: 6px; }
+  .card-stats { font-size: 8px; }
+  .opponent-area, .player-area { padding: 2px 6px; gap: 1px; }
+  .area-row { gap: 3px; }
+  .game-info-bar { padding: 2px 6px; font-size: 9px; }
+  .wp-label-player, .wp-label-opp { font-size: 8px; }
+  .phase-step { padding: 1px 3px; font-size: 6px; }
+  .center-phase-text { font-size: 7px; letter-spacing: 1px; }
+  .center-turn-label { font-size: 6px; }
+  .action-bar button { font-size: 9px; padding: 6px 10px; }
+  .action-bar button#btn-pass-priority,
+  .action-bar button#btn-next-phase,
+  .action-bar button#btn-end-turn { font-size: 9px; padding: 8px 12px; }
+  .ritual-zone { min-width: 70px; min-height: 90px; padding: 4px; }
+  .ritual-zone .card { width: 55px; height: 77px; }
+  .stack-popup { right: 4px; width: 200px; top: 30%; }
+  .my-wp-circle { width: 48px; height: 48px; bottom: 48px; }
+  .my-wp-circle .wp-value { font-size: 16px; }
+  .opp-wp-circle { width: 42px; height: 42px; }
+  .opp-wp-circle .wp-value { font-size: 13px; }
+  .card-back { width: 26px; height: 38px; margin-left: -8px; }
+  .opponent-area { transform: rotateX(3deg); }
+  .player-area { transform: rotateX(-2deg); }
+  .game-area { perspective: 1200px; }
+  .ancient-selection-grid { gap: 10px; }
+  .ancient-select-card { width: 120px; padding: 8px; }
+  .ancient-select-img { height: 80px; }
+  .ancient-select-name { font-size: 7px; }
+  .ancient-selection-title { font-size: 11px; }
+  .turn-popup { padding: 16px 20px; min-width: 200px; }
+  .turn-popup-title { font-size: 11px; }
+  .log-bar { height: 22px; }
+  .game-log { font-size: 7px; }
+  .ritual-zone-popup { display: none; }
+  h1 { font-size: 16px; }
+  h2 { font-size: 11px; }
+}
+
+/* ── iPhone portrait (< 480px) ───────────────────────────────────── */
+@media (max-width: 480px) {
+  .hand-card { min-width: 35px; }
+  .hand-area { height: 120px; }
+  .game-screen, .attack-zone { --being-w: 55px; --being-h: 77px; }
+  .attack-zone .card:not(.turned) { width: var(--being-w); height: var(--being-h); }
+  .landscape-zone .card { width: 30px; height: 42px; }
+  .card { width: 60px; height: 84px; }
+  .card-name { font-size: 5px; }
+  .card-stats { font-size: 7px; }
+  .card-image-placeholder { font-size: 20px; }
+  .opponent-area, .player-area { padding: 2px 4px; }
+  .game-info-bar { padding: 2px 4px; }
+  .phase-indicator { display: none; }
+  .center-phase-text { font-size: 6px; }
+  .action-bar { padding: 3px 4px; }
+  .action-bar button { font-size: 8px; padding: 6px 8px; }
+  .my-wp-circle { width: 40px; height: 40px; bottom: 40px; border-width: 2px; }
+  .my-wp-circle .wp-value { font-size: 13px; }
+  .opp-wp-circle { width: 36px; height: 36px; border-width: 2px; }
+  .opp-wp-circle .wp-value { font-size: 11px; }
+  .card-back { width: 22px; height: 32px; margin-left: -6px; }
+  .opponent-area { transform: none; }
+  .player-area { transform: none; }
+  .game-area { perspective: none; }
+  .ancient-select-card { width: 100px; padding: 6px; }
+  .ancient-select-img { height: 65px; }
+  .ancient-selection-title { font-size: 9px; }
+  .stack-popup { right: 2px; left: 2px; width: auto; top: 25%; }
+  .log-bar { height: 20px; }
+}
+
+/* ── Touch screens: phones and tablets ───────────────────────────────
+   Everything here is under (pointer: coarse) or a phone's height, so a desktop with a mouse looks
+   as it did. Card faces keep their small names and numbers (the action sheet's Card details shows
+   the card at full size); every other text is 11 px at least,
+   and every control 44x44 at least. */
+@media (pointer: coarse) {
+  /* Every button of the app, the size of a fingertip. */
+  button, [role="button"], [role="tab"] { min-height: 44px; min-width: 44px; }
+  .zone-label, .ritual-zone-label, .hand-label, .phase-step, .priority-mine, .priority-theirs,
+  .priority-field-label, .priority-timer, .center-phase-desc, .turn-yours, .turn-theirs, .ritual-pos,
+  .ritual-hint, .ritual-hint-active, .game-log, .stack-title, .stack-entry, .stack-badge, .drop-hint,
+  .willow-thinking, .priority-banner-player,
+  .priority-banner-theirs, .ancient-select-name, .ancient-select-desc,
+  .side-counts, .combat-step, .small-print, .no-ancient { font-size: 11px !important; }
+  .turn-info #btn-stop-auto { font-size: 11px; }
+  .ritual-head button { font-size: 11px; }
+  .game-screen button, .game-screen [role="button"] { min-height: 44px; min-width: 44px; }
+  /* A dialog's list of choices scrolls; its buttons never squeeze their text to fit. */
+  .game-screen .overlay button { flex-shrink: 0; }
+  /* The board leans back a few degrees (rotateX), which takes a pixel or two off what is on it. */
+  .action-bar button, .action-bar button#btn-pass-priority, .action-bar button#btn-next-phase,
+  .action-bar button#btn-end-turn { min-height: 46px; }
+  .btn-settings { font-size: 20px; }
+  /* The mouse's and keyboard's hints (click, right-click, drag, SPACE) say nothing to a
+     finger: the action sheet does it all (§6.6). The ritual popup goes as at ≤ 767 px (§6.2): over a
+     tablet's board it hides your Ancient, and the sheet and Rituals carry rituals. */
+  .mouse-tip, .ritual-zone .ritual-hint, .hand-label,
+  .game-screen:not(.wide) #btn-discard-three, .ritual-zone-popup { display: none; }
+  .ritual-hint-active { font-family: 'Share Tech Mono', monospace; }
+}
+/* An online match's own buttons float over the board at fixed places (screens/match/chrome.ts):
+   the chat's (slot side, 12 px from the left, 88 px down) and auto-pass's (slot corner, at the
+   right, 52 px down on these screens). The opponent's side leaves the chat button its room. */
+@media (pointer: coarse) {
+  #online-match .opponent-area { padding-left: 64px; }
+}
+/* A desktop's board keeps its layout; the slot side becomes a row there, the chat button first.
+   In a ranked match the stakes line then stands beside the button, not above it, so neither comes
+   down over the opponent's Ancient (about 120 px down). The opponent's words float beside the
+   button, over the stakes line, rather than pushing it along. */
+@media (pointer: fine) and (min-width: 901px) and (min-height: 600px) {
+  .match-chrome-side { --match-side-flow: row; }
+  .match-chrome-side .matchchat-place { order: -1; }
+  .match-chrome-side .matchchat-bubble { position: absolute; top: 0; left: calc(100% + 8px); width: max-content; }
+}
+/* What the narrower blocks above shrink below 11 px. */
+@media (pointer: coarse) and (max-width: 900px) {
+  .center-phase-text, .center-turn-label, .wp-label-player, .wp-label-opp, .ancient-selection-title,
+  .game-info-bar, .action-bar button, .action-bar button#btn-pass-priority,
+  .action-bar button#btn-next-phase, .action-bar button#btn-end-turn { font-size: 11px; }
+  .card-back { width: 26px; height: 38px; }
+  .hand-card { min-width: 44px; }
+  .landscape-zone .card { width: 46px; height: 64px; }
+}
+/* A phone held upright (Play anyway): the board is taller than the screen, so the field scrolls
+   (its first render shows your side) and the action bar stays at its foot, as on a phone on its
+   side; each side as tall as it needs; the Ancients as big as the other cards (not 112x158); the
+   forming ritual's names left to Rituals; landscapes a fingertip wide; the picker two Ancients to
+   a row, so that a name has the room of its longest word. */
+@media (pointer: coarse) and (max-width: 480px) {
+  .game-area { overflow-x: hidden; overflow-y: auto; }
+  .opponent-area, .player-area { flex: 0 0 auto; }
+  .action-bar { position: sticky; bottom: 0; }
+  .ancient-col :is(.card, .no-ancient) { width: 60px; height: 84px; }
+  .ritual-col > .ritual-hint-active { display: none; }
+  .landscape-zone .card, .my-landscape-zone .card { width: 44px; height: 62px; }
+  .ancient-select-card { width: calc(50% - 5px); }
+}
+/* The board of a phone, a tablet held upright or a window under 901 px, with a finger or a mouse: each side is
+   at least as tall as its cards, and when both don't fit the field scrolls, with the action bar at its foot.
+   So the bar lies on nothing once the field is at its foot, where it is first shown. A phone on its side
+   has rules of its own (below). */
+@media (min-height: 600px), (orientation: portrait) {
+  .game-screen:not(.wide) .game-area { overflow-x: hidden; overflow-y: auto; }
+  .game-screen:not(.wide) :is(.opponent-area, .player-area, .player-main-row) { flex: 1 0 auto; }
+  .game-screen:not(.wide) .action-bar { position: sticky; bottom: 0; }
+}
+/* A window as narrow as a phone held upright, with a finger or a mouse: online, the info bar leaves
+   the chat button and auto-pass their room (at the same places there, see above), and says the
+   turn, priority and the clock in the narrower typeface, each on a line of its own when they don't
+   fit on one, so that a long name never pushes the clock off the screen. */
+@media (max-width: 480px) {
+  #online-match .game-info-bar { padding-left: 64px; padding-right: 124px; }
+  #online-match .turn-info { flex-wrap: wrap; }
+  #online-match .turn-info > span { font-family: 'Share Tech Mono', monospace; letter-spacing: 0; }
+}
+/* The start screen on a phone or a small tablet: the logo leaves the buttons their room. */
+@media (pointer: coarse) and (max-width: 900px), (pointer: coarse) and (max-height: 500px) {
+  #app > .start-screen { height: 100dvh; }
+  .start-screen > img { max-height: 30vh; width: auto; }
+}
+
+/* ── A phone on its side: each side of the board in one row ─────────
+   390 px of height (less the browser's bars) holds the info bar, the opponent's row, yours, the
+   action bar and the hand. What the info bar already says (phase, turn, priority) leaves the field,
+   with the deck widget (D: in the info bar), the hand's mouse hints and the ritual popup (as at
+   ≤ 767 px: the sheet and Rituals show rituals). A zone with more cards than room scrolls sideways;
+   should a side still need more height (combat's attack zone), the field scrolls and the action
+   bar stays at its foot. A wider window less than 600 px high has this board too: the wide board's
+   two rows a side need 600 px (styles/board.css). */
+@media (max-height: 599px) and (orientation: landscape) {
+  .game-area { perspective: none; overflow-x: hidden; overflow-y: auto; }
+  .opponent-area, .player-area { transform: none; flex: 0 0 auto; padding: 2px 8px; gap: 2px; }
+  /* Room to spare goes between the two sides, so your row and the action bar sit on the hand. */
+  .player-area { margin-top: auto; }
+  .center-phase-banner, .priority-field-label, .hand-label, .ritual-zone-popup, .log-bar { display: none; }
+  /* Cards a fingertip wide; their print keeps its size (§6.2), cut short where the card ends. */
+  .card { width: 44px; height: 62px; }
+  .hand-area .card-name, .card-dots { display: none; }
+  .card.exhausted { margin: 0 9px; }
+  .ancient-col :is(.card, .no-ancient) { width: 44px; height: 62px; }
+  .game-screen, .attack-zone { --being-w: 44px; --being-h: 62px; }
+  .my-landscape-zone .card, .landscape-zone .card, .ritual-zone .card { width: 44px; height: 62px; }
+  .battlefield-zone, .my-being-zone, .opp-being-zone, .landscape-zone, .my-landscape-zone {
+    flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; min-height: 72px !important; padding: 4px; gap: 3px;
+    scrollbar-width: none;
+  }
+  .ancient-col > .zone-label, .opp-hand-row > .zone-label { display: none; }
+
+  /* The info bar, one row: the phase it is (not all six), the turn, whose priority it is, then
+     you; while the clock runs it names whose window it is, so it stands in for the priority
+     label. The turn and the clock in the narrower typeface, and a long name cut short rather
+     than taking a second row. */
+  .game-info-bar { flex-wrap: nowrap; padding: 0 8px; }
+  .turn-info:has(> #priority-timer:not([hidden])) > :is(.priority-mine, .priority-theirs) { display: none; }
+  .turn-info > span { font-family: 'Share Tech Mono', monospace; font-size: 12px !important; letter-spacing: 0; }
+  .game-info-bar > *, .phase-col, .turn-info { min-width: 0; }
+  .player-stats { overflow: hidden; }
+  .player-stats > *, .turn-info > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .player-stats > button, .turn-info > button { flex-shrink: 0; }
+  .phase-col { flex-direction: row; gap: 6px; }
+  .phase-step:not(.active) { display: none; }
+  /* Online: the chat button (left) and auto-pass (right) float over the ends of the opponent's
+     row (screens/match/chrome.ts), which keeps them free; your row starts below the chat button. */
+  #online-match .opponent-area { padding-left: 64px; padding-right: 124px; }
+  #online-match .player-area { padding-top: 10px; }
+
+  /* The opponent: hand, Ancient, landscapes beside beings, yard. */
+  .opponent-area { flex-direction: row; align-items: center; gap: 6px; }
+  .opp-hand-row { flex-shrink: 0; flex-wrap: nowrap; }
+  .opp-wp-circle { width: 32px; height: 32px; }
+  .opp-hand-cards { flex-wrap: nowrap; transform: none; }
+  .opponent-area .area-row { flex: 1; min-width: 0; align-items: center; }
+  .opp-zones-col { flex-direction: row; }
+  .opponent-area .landscape-col { flex: 0 1 auto; max-width: 40%; }
+  .opponent-area .landscape-col > .zone-label, .opp-being-col > .zone-label { display: none; }
+
+  /* You: Ancient, beings beside landscapes, ritual, yard; the action bar under them. */
+  .player-zones-col { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-auto-flow: row dense; gap: 1px 6px; }
+  .player-zones-col > .zone-label:is(.is-attack, .is-blocks), .player-zones-col > .attack-zone { grid-column: 1 / -1; }
+  .player-zones-col > .zone-label:has(+ #my-being-zone), #my-being-zone { grid-column: 1; }
+  .player-zones-col > .zone-label:has(+ #my-landscapes), #my-landscapes { grid-column: 2; }
+  /* Combat's attack zone: a third column, so the row keeps its height. */
+  .player-zones-col:has(> .attack-zone) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .player-zones-col:has(> .attack-zone) > .zone-label:is(.is-attack, .is-blocks), .player-zones-col > .attack-zone { grid-column: 1; }
+  .player-zones-col:has(> .attack-zone) > .zone-label:has(+ #my-being-zone),
+  .player-zones-col:has(> .attack-zone) > #my-being-zone { grid-column: 2; }
+  .player-zones-col:has(> .attack-zone) > .zone-label:has(+ #my-landscapes),
+  .player-zones-col:has(> .attack-zone) > #my-landscapes { grid-column: 3; }
+  .attack-zone { flex-wrap: nowrap; overflow-x: auto; min-height: 72px; padding: 4px; }
+  .attack-zone .card:not(.turned) { width: var(--being-w); height: var(--being-h); }
+  .player-side-col { flex-direction: row; align-items: flex-start; }
+  .ritual-col > :is(.ritual-hint-active, .ritual-count) { display: none; }
+  .ritual-zone { flex-direction: row; min-width: 52px; min-height: 72px; max-height: none; padding: 4px; overflow: visible; }
+  .action-bar { position: sticky; bottom: 0; padding: 2px 0 calc(2px + env(safe-area-inset-bottom, 0px)); }
+  .action-bar button { min-height: 36px; padding: 4px 8px; font-size: 8px; }
+
+  /* The hand: one row that scrolls sideways; your WP at its left end, over no card. */
+  .hand-area { height: auto; padding: 4px 8px 4px 56px; transform: none; }
+  .hand-cards { height: auto; justify-content: flex-start; }
+  .hand-card { min-width: 44px; flex-shrink: 0; }
+  .my-wp-circle { width: 36px; height: 36px; left: calc(8px + env(safe-area-inset-left, 0px)); bottom: calc(14px + env(safe-area-inset-bottom, 0px)); transform: none; }
+
+  .stack-popup { top: 50%; max-height: calc(100dvh - 16px); overflow-y: auto; }
+  .stack-list { max-height: none; }
+}
+/* One that is wider than 900 px has room for more of the stack. */
+@media (min-width: 901px) and (max-height: 599px) and (pointer: coarse) {
+  .stack-popup { right: 80px; width: 240px; }
+}
+/* A phone on its side is a touch screen: a fingertip's action bar (§6.2). */
+@media (max-height: 599px) and (orientation: landscape) and (pointer: coarse) {
+  .action-bar button,
+  .action-bar button#btn-pass-priority,
+  .action-bar button#btn-next-phase,
+  .action-bar button#btn-end-turn { min-height: 44px; padding: 6px 10px; font-size: 11px; letter-spacing: 0; }
+}

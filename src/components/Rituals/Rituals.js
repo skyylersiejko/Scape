@@ -1,5 +1,5 @@
 // The rituals as recipes: the cards that make each one, and its line of the rule book, word for word. rituals.json is the
-// list of the game's Rules tab, in its order (bot-demo/test/ui/site-rituals.test.ts checks that it still is).
+// list of the game's Rules tab, in its order (willow/test/ui/site-rituals.test.ts checks that it still is).
 import React from "react";
 import "./Rituals.css";
 import rulebook from "../../rulebook.json";

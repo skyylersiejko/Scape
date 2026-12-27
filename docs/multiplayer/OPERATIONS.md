@@ -5,7 +5,7 @@ database's security rules decide what each player may write. This page says what
 carries, what to look at each week and each day, and what to do when something goes wrong. Its
 last two sections are the staff's guides: how to handle a report and how to judge a disputed game.
 Everything here is done in the Firebase console (the Scape project), on the game's staff page
-(`#/admin`) or, for the prune and the sweep, with a command in `bot-demo/`.
+(`#/admin`) or, for the prune and the sweep, with a command in `willow/`.
 
 ## The short answer
 
@@ -27,7 +27,7 @@ an hour.
 
 ## What things cost, measured
 
-The byte probe (`bot-demo/test/tools/budget.probe.ts`) played the game in Chrome on the
+The byte probe (`willow/test/tools/budget.probe.ts`) played the game in Chrome on the
 emulators with the production rules, limits and `/config`, and counted every frame of each
 page's database connection, last on 20 Dec 2026. The numbers are what the database sends to a player
 (downloads are billed, uploads are free), with the WebSocket header and the TLS record of each frame
@@ -193,7 +193,7 @@ It keeps the players' histories (`history`), the dispute records and the locks; 
 match's chat (`mchat`) with it, and the chats of matches that are gone.
 
 **On your own computer, against the emulator** (to practise; this is what it does by default),
-from `bot-demo/`:
+from `willow/`:
 
 ```
 node tools/prune/prune.mjs            # says what it would delete; deletes nothing
@@ -222,7 +222,7 @@ game sets its row offline when the player leaves, but a script can leave a row o
 and enough of them fill everybody's list. The sweep sets offline each row that has said online
 for 12 hours or more. It changes only `on` and `at`, never the name or the status, and the
 game of a player who is really online turns the row back on by itself about 2 seconds later (until
-then the player shows as offline). Run it with the prune, from `bot-demo/`:
+then the player shows as offline). Run it with the prune, from `willow/`:
 
 ```
 node tools/prune/sweep.mjs            # says how many rows it would set offline; writes nothing
@@ -353,7 +353,7 @@ Every Saturday from noon to 3 PM in Los Angeles every ranked game counts, and th
 the crown for a week. It runs by itself: nobody starts it, ends it or counts points. What it needs
 is a calendar with the next Saturdays, and that one you renew.
 
-**Every three months, the calendar.** From `bot-demo/`:
+**Every three months, the calendar.** From `willow/`:
 
 ```
 node tools/config/cups.mjs > cups.json
@@ -534,17 +534,17 @@ it), switch it off until step 4.
 
 1. **The rules:** deploy `database.rules.json` (`firebase deploy --only database` from the
    repository's top folder).
-2. **`/config`:** the values of `bot-demo/tools/config/config.prod.json`, written once at
-   `/config` (for example `firebase database:set /config bot-demo/tools/config/config.prod.json`).
+2. **`/config`:** the values of `willow/tools/config/config.prod.json`, written once at
+   `/config` (for example `firebase database:set /config willow/tools/config/config.prod.json`).
    This is the only time all of `/config` is written. Right after it the calendar of the Saturday Cup
    ("The Saturday Cup"), which that file doesn't hold.
 3. **`seed.json`, once:** the reserved usernames and the lobby chat's first counter, as one update
-   from the root (`firebase database:update / bot-demo/tools/config/seed.json`). Never again.
+   from the root (`firebase database:update / willow/tools/config/seed.json`). Never again.
 4. **Email/Password on:** Authentication, Sign-in method, Email/Password. Switch on Anonymous there
    too if it isn't on yet: every player starts as a guest, you as well.
 5. **You sign up** in the game. The reserved names are taken now, for you too.
 6. **You as admin:** add yourself under `admins` ("Making somebody admin or moderator").
-7. **The six checks the emulator can't do** (`bot-demo/tools/rules/spike-p1/VERDICT-P1.md`,
+7. **The six checks the emulator can't do** (`willow/tools/rules/spike-p1/VERDICT-P1.md`,
    "Check once in production"), with two test accounts:
    1. The rules deploy, and a lobby message with a line break in it is refused.
    2. After verifying its email, an account's next post is accepted: the sign-in now says
@@ -561,7 +561,7 @@ it), switch it off until step 4.
 
 ## How the numbers were measured, and measuring again
 
-- `bot-demo/test/tools/budget.probe.ts` is the probe; `bot-demo/tools/budget/vitest.probe.config.ts`
+- `willow/test/tools/budget.probe.ts` is the probe; `willow/tools/budget/vitest.probe.config.ts`
   says how to run it (Chrome, the emulators, about 8 minutes for three matches, as here; about 11 with
   `BUDGET_MATCHES=6`). It writes `test-results/budget/bytes.json`.
 - `node tools/budget/budget.mjs --distill <bytes.json> …` turns probe runs into `measured.json`
