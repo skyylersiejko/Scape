@@ -225,7 +225,7 @@ it('passing loses nothing wherever there is no reason to stop', { timeout: 120_0
   expect(windows.flatMap(([s, uid]) => misses(s, uid))).toEqual([]);
 
   // And by brute force, on some of them: what is legal there is passing, leaving, the free moves, what can be studied, used or
-  // played later, and Last Breath, which helps nobody who has WP.
+  // played later, and Last Breath, which costs more than it saves with more than 1 WP and no danger.
   const harmless: ActionType[] = [
     'passPriority', 'finishBlocks', 'concede', 'claimTimeout', 'claimAbandon', 'sacrificeLandscape', 'ritualAdd', 'ritualRemove', 'ritualDraw',
     'discardThree', 'study', 'useAncient', 'exileCancel', 'lastBreath',

@@ -498,7 +498,7 @@ describe('a Wasp', () => {
 });
 
 describe.each(KINDS)('a turn that would end without a landscape in play %s', (_, open) => {
-  const NONE: Spec = { me: { field: ['insect'], hand: ['landscape'] }, opp: { field: ['landscape'] } };
+  const NONE: Spec = { me: { had: true, field: ['insect'], hand: ['landscape'] }, opp: { field: ['landscape'] } };
 
   it.each<[button: string, at: 'play1' | 'play2' | 'end']>([
     ['#btn-end-turn', 'play1'],
@@ -535,6 +535,26 @@ describe.each(KINDS)('a turn that would end without a landscape in play %s', (_,
     expect(t.state().currentTurn).toBe(t.them);
   });
 
+  it('nor is anything asked when the other player has none: the turn\'s end wins, with none of one\'s own too', async () => {
+    for (const me of [{ field: ['landscape'] }, { had: true }]) {
+      const t = open({ at: 'play2', me, opp: { had: true } });
+      expect(q(t.el, '.center-phase-desc')!.textContent).not.toContain('you lose');
+      await click(t.el, '#btn-end-turn');
+      expect([t.state().winner, t.state().endReason, q(t.el, '#game-question')]).toEqual([t.me, 'noLandscapes', null]);
+    }
+  });
+
+  it('Last Breath says what it does, and what follows without a landscape', async () => {
+    const yard = Array<string>(10).fill('insect');
+    for (const [me, warns] of [[{ yard, field: ['landscape'] }, false], [{ yard, had: true }, true]] as const) {
+      const t = open({ at: 'play1', me, opp: { field: ['landscape'] } });
+      await click(t.el, '#btn-last-breath');
+      const said = q(t.el, '#game-question')!.textContent!;
+      expect(said).toContain('nothing deals damage, to you or to the other player');
+      expect(said.includes('no landscape in play')).toBe(warns);
+    }
+  });
+
   it('on the way to another phase nothing is asked', async () => {
     const t = open(NONE);
     await click(t.el, '#btn-next-phase');
@@ -560,11 +580,11 @@ describe.each(KINDS)('a turn that would end without a landscape in play %s', (_,
 
 it('against Willow the result says how the game was won; online the match\'s own item does', async () => {
   for (const [, open] of KINDS) {
-    const t = open({ at: 'play2', me: { field: ['insect'] }, opp: { field: ['landscape'] } });
+    const t = open({ at: 'play2', me: { had: true, field: ['insect'] }, opp: { field: ['landscape'] } });
     await click(t.el, '#btn-end-turn');
     await click(t.el, '#btn-question-confirm');
     expect(overlays(t.el)).toContain('win-overlay');
-    expect(q(t.el, '#win-how')?.textContent).toBe(open === againstWillow ? 'You had no landscape in play at the end of your turn.' : undefined);
+    expect(q(t.el, '#win-how')?.textContent).toBe(open === againstWillow ? 'You had no landscape in play at the end of a turn.' : undefined);
     screen!.destroy();
   }
   screen = null;

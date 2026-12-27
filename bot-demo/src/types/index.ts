@@ -70,7 +70,7 @@ export interface GameState {
   // Ritual tracking
   stackHistoryPlays: Array<{ defId: string; playerId: string }>;
   stackWarPlayer?: string;
-  /** The turn (turnNumber) in which Misty Isle was used: nothing deals damage until it ends. */
+  /** The turn (turnNumber) in which Misty Isle or Last Breath was used: nothing deals damage until it ends. */
   mistTurn?: number;
   pendingRitualPopup?: string;
   pendingRitualTarget?: { ritualName: string; uid: string; igniteBoost?: number };
@@ -167,7 +167,7 @@ export interface PlayerGameState {
   turnsWithoutLandscape: number;
   /** ... in which they cast nothing. A card cast in the other player's turn starts the count again. */
   turnsWithoutCast: number;
-  /** Whether a landscape of theirs has ever come into play. Without one nobody loses for having none. */
+  /** Whether a landscape of theirs has ever come into play. From then on they lose when a turn, anybody's, ends with none of theirs in play. */
   hadLandscape: boolean;
 }
 

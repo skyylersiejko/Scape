@@ -249,12 +249,14 @@ export function stepFindings(prev: GameState, by: Uid, action: GameAction, next:
     if (finalBlowPlan(undecided, loser)) bad('finalBlow', `${loser} lost (${next.endReason}) with a final blow in hand and no window`);
   }
 
-  // A turn that has passed on: its player had cards left to draw, and a landscape in play or never one.
+  // A turn that has passed on: its player had cards left to draw, and both players a landscape in play or never one.
   const turnPlayer = prev.currentTurn;
   if (next.currentTurn !== turnPlayer && next.endReason !== 'everyKind') {
     if (playerOf(prev, turnPlayer).deck.length === 0) bad('end', `the turn of ${turnPlayer} passed on with an empty deck`);
-    const ps = playerOf(next, turnPlayer);
-    if (ps.hadLandscape && landscapesInPlay(ps) === 0) bad('end', `the turn of ${turnPlayer} passed on without a landscape in play`);
+    for (const uid of [next.player1, next.player2]) {
+      const ps = playerOf(next, uid);
+      if (ps.hadLandscape && landscapesInPlay(ps) === 0) bad('end', `the turn of ${turnPlayer} passed on, and ${uid} has no landscape in play`);
+    }
     if (hasEveryKind(playerOf(next, next.currentTurn))) bad('end', `the turn of ${next.currentTurn} began with one of every kind, and the game goes on`);
   }
 
@@ -280,7 +282,9 @@ export function stepFindings(prev: GameState, by: Uid, action: GameAction, next:
         if (turnPlayer !== w || next.currentTurn !== w || playerOf(next, w).deck.length > 0) bad('end', `deck on ${action.t}: the winner ${w} has ${playerOf(next, w).deck.length} cards left, in the turn of ${turnPlayer}`);
         break;
       case 'noLandscapes':
-        if (turnPlayer !== loser || next.currentTurn !== loser || landscapesInPlay(playerOf(next, loser)) > 0) bad('end', `noLandscapes on ${action.t}: the loser ${loser} has ${landscapesInPlay(playerOf(next, loser))} in play, in the turn of ${turnPlayer}`);
+        // Either player's turn; when neither has one, its player wins.
+        if (next.currentTurn !== turnPlayer || !playerOf(next, loser).hadLandscape || landscapesInPlay(playerOf(next, loser)) > 0
+          || (w !== turnPlayer && playerOf(next, w).hadLandscape && landscapesInPlay(playerOf(next, w)) === 0)) bad('end', `noLandscapes on ${action.t}: the loser ${loser} has ${landscapesInPlay(playerOf(next, loser))} in play, in the turn of ${turnPlayer}`);
         break;
       case 'imagination': {
         const n = w === next.player1 ? next.p1FieldOfImaginationSacCount : next.p2FieldOfImaginationSacCount;

@@ -22,6 +22,8 @@ export interface Side {
   /** Default 10. */
   wp?: number;
   field?: string[];
+  /** They have had a landscape. Default: whether one lies in play. */
+  had?: boolean;
   hand?: string[];
   yard?: string[];
   /** The ritual zone. */
@@ -86,6 +88,7 @@ export function position(spec: Spec, me: Uid): GameState {
       ancient: side.ancient === undefined ? null : make(side.ancient),
       deck: (side.deck ?? Array<string>(5).fill('merfolk')).map(make),
       limbo,
+      hadLandscape: side.had ?? [...(side.field ?? []), ...(side.zone ?? [])].some(name => name.startsWith('landscape')),
       ...(side.needsNewAncient ? { needsNewAncient: true } : {}),
     });
   }

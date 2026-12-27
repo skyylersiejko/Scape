@@ -6,7 +6,7 @@
 // it, as a pile. At the foot the player's WP over the hand; at its left the player's deck and yard, under Discard 3,
 // draw 1; at its right Pass Priority, by the cards the player plays, over the log.
 import { finalBlowStriker, owedChoice } from '../../game/pending';
-import { isBeing } from '../../game/rules';
+import { isBeing, landless } from '../../game/rules';
 import { esc } from '../../ui/escape';
 import { ritualAttrs } from '../../ui/ritualTips';
 import { icon } from '../../ui/icons';
@@ -122,7 +122,7 @@ export function wideBoard(v: View): string {
 
 /** The line between the two sides: what goes on, or what the player can do now. */
 function whatNow(v: View): string {
-  const { gs, seat, table, myTurn, myPriority, them, forming } = v;
+  const { gs, seat, table, ps, myTurn, myPriority, them, forming } = v;
   const line = (text: string, attrs = ''): string => `<span class="center-phase-desc"${attrs}>${text}</span>`;
   if (table.over) return line('');
   const striker = finalBlowStriker(gs);
@@ -140,6 +140,7 @@ function whatNow(v: View): string {
   }
   if (gs.phase === 'combat') return line(fightLine(v));
   if (!myTurn) {
+    if (landless(ps)) return line('You have no landscape in play: you lose the game when this turn ends.');
     return line(myPriority ? 'You can cast a spell now, or pass.'
       : gs.phase === 'replenish' ? `${them}'s cards stand up again.`
       : gs.phase === 'draw' ? 'Each player draws a card.'

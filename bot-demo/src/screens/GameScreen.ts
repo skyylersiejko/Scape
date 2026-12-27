@@ -5,7 +5,7 @@ import type { ActionType, GameAction } from '../game/actions/types';
 import { finalBlowPlan } from '../game/finalBlow';
 import { attempt, canDo, legalActionsForCard, legalOf, whyIllegal, type LegalCtx } from '../game/legal';
 import { finalBlowStriker, isStarted } from '../game/pending';
-import { inPlay, isBeing, isLandscape, priceOf } from '../game/rules';
+import { inPlay, isBeing, isLandscape, landless, priceOf } from '../game/rules';
 import { LocalBotController } from '../match/LocalBotController';
 import type { ActResult, MatchController, MatchUpdate } from '../match/MatchController';
 import { GameClock } from '../match/local/clock';
@@ -76,7 +76,7 @@ function coarsePointer(): boolean {
 }
 
 /** What follows from having none, in the questions about the last landscape. */
-const NO_LANDSCAPE = 'Whoever has no landscape in play when their turn ends loses the game.';
+const NO_LANDSCAPE = 'Whoever has no landscape in play when a turn ends, yours or theirs, loses the game.';
 
 /** What the screen shows. */
 export interface GameScreenOptions {
@@ -614,7 +614,9 @@ export class GameScreen {
 
   /** Whether the player's turn can't end now without losing them the game: they have no landscape in play. */
   private needsLandscape(): boolean {
-    return this.whatIf({ t: 'endTurn' })?.endReason === 'noLandscapes';
+    const end = this.whatIf({ t: 'endTurn' });
+    // The other player may be the one without: then the turn's end wins.
+    return end?.endReason === 'noLandscapes' && end.winner !== this.seat.uid;
   }
 
   /**
@@ -837,10 +839,13 @@ export class GameScreen {
   }
 
   private askLastBreath(): void {
+    const next = this.whatIf({ t: 'lastBreath' });
+    const without = next !== null && landless(getPlayerState(next, this.seat.uid));
     this.ask({
       title: 'Last Breath',
       sign: 'skull',
-      body: 'Exile your entire yard and set WP to 1?',
+      body: 'Your whole yard is exiled and your WP become 1. For the rest of this turn nothing deals damage, to you or to the other player. '
+        + `What you pay still counts: at 0 WP you lose.${without ? ` And you have no landscape in play. ${NO_LANDSCAPE}` : ''}`,
       confirm: 'Last Breath',
       onConfirm: () => this.tryMove({ t: 'lastBreath' }),
     });

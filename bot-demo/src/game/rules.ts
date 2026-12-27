@@ -24,6 +24,9 @@ export const canAttack = (card: CardInstance): boolean => isBeing(card) && !card
 export const canBlock = (blocker: CardInstance, attacker: CardInstance): boolean =>
   canAttack(blocker) && (!!CARD_DEFS[blocker.defId]?.isFlyer || !CARD_DEFS[attacker.defId]?.isFlyer);
 
+/** Whether a player has had a landscape and has none in play now: whoever hasn't by the end of a turn, anybody's, loses the game. */
+export const landless = (ps: PlayerGameState): boolean => ps.hadLandscape && !inPlay(ps).some(isLandscape);
+
 /** The beings that can block. Which attacker each may block, `canBlock` says. */
 export const standingBeings = (ps: PlayerGameState): CardInstance[] => ps.battlefield.filter(c => isBeing(c) && !c.exhausted);
 
@@ -55,7 +58,7 @@ const DAMAGE: Readonly<Record<string, number>> = { ignite: 2, spike: 4, smolderi
 /** What a spell or an Ancient deals to what it is aimed at; 0 for one that deals no damage. An Ignite deals 1 more for every other one on the stack. */
 export const damageOf = (defId: string): number => DAMAGE[defId] ?? 0;
 
-/** Whether nothing deals damage now: Misty Isle was used this turn. What somebody pays is no damage. */
+/** Whether nothing deals damage now: Misty Isle or Last Breath was used this turn. What somebody pays is no damage. */
 export const damagePrevented = (state: GameState): boolean => state.mistTurn === state.turnNumber;
 
 /** What a card in play is worth when it is given up to study a spell, which has to come to the spell's cost: a being its power, a landscape 1. */

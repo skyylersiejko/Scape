@@ -395,7 +395,7 @@ export function finalBlowPopup(gs: GameState, seat: Seat): string {
 /** The rituals of the Rituals window, each with the dialog of its name (dialogs.ts). */
 export const RITUALS = [
   { t: 'cultivate', id: 'btn-ritual-cultivate', name: 'CULTIVATE', desc: 'Sacrifice beings (equal total power) → summon a being from yard (exhausted)' },
-  { t: 'study', id: 'btn-ritual-study', name: 'STUDY', desc: 'Sacrifice beings (their power) and landscapes (1 each) worth exactly its cost → cast a spell from your yard. You take twice its cost as damage' },
+  { t: 'study', id: 'btn-ritual-study', name: 'STUDY', desc: 'Sacrifice beings (their power) and landscapes (1 each) worth exactly its cost → cast a spell from your yard. You take twice its cost as damage. A being that blocks deals no damage once it is given up' },
   { t: 'evolve', id: 'btn-ritual-evolve', name: 'EVOLVE', desc: 'Spend WP ≤ landscape count → transform a landscape into a WP/WP-2 being' },
   { t: 'nourish', id: 'btn-ritual-nourish', name: 'NOURISH', desc: 'Sacrifice a being → return a landscape from yard to hand' },
   { t: 'sacAncientAndLandscapes', id: 'btn-ritual-sac-ancient', name: 'SAC ANCIENT + 2 LANDS', desc: 'Sacrifice ancient + 2 landscapes → draw 3 cards, discard 1' },
@@ -427,7 +427,7 @@ const RULES: ReadonlyArray<readonly [title: string, rows: ReadonlyArray<readonly
   ['Whenever you have priority', [
     ['Your Ancient', 'its ability, and it leaves the game'],
     ['A Cancel of your hand', 'exiled for its cost: a new Ancient'],
-    ['Last Breath', 'with 10 cards in your yard: the yard is exiled, and your WP become 1', 'Last Breath'],
+    ['Last Breath', 'with 10 cards in your yard: the yard is exiled, your WP become 1, and nothing deals damage for the rest of the turn', 'Last Breath'],
   ]],
   ['Prices and damage', [
     ['Grow', 'costs 3 more for each one you have cast this turn'],
@@ -443,7 +443,7 @@ const RULES: ReadonlyArray<readonly [title: string, rows: ReadonlyArray<readonly
     ['with 10 landscapes', 'or the 5th Field of Imagination'],
     ['with one of each', 'when your turn begins: a landscape and all six beings in play, all four spells in your yard'],
     ['with an empty deck', 'when your turn ends'],
-    ['without a landscape', 'by the other player: when their turn ends and they have none in play'],
+    ['without a landscape', 'on the other side when a turn ends, yours or theirs, once they have had one. With none on either side the player whose turn it is wins'],
   ]],
 ];
 
