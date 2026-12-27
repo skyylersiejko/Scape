@@ -263,6 +263,24 @@ export function canDo(state: GameState, uid: Uid, t: ActionType, ctx: LegalCtx):
   return (GENERATORS[t] as (b: Board) => GameAction[])(boardOf(state, uid)).some(action => attempt(state, uid, action, ctx) !== null);
 }
 
+/** What casts a card of the yard, or brings it to the hand: a spell is studied, a being cultivated, a landscape comes back with Nourish. */
+export type YardUse = 'study' | 'cultivate' | 'nourish';
+
+/** The cards of `uid`'s yard that they can use now, each with what does it. The moves it takes, dialogs.ts puts together. */
+export function yardCasts(state: GameState, uid: Uid, ctx: LegalCtx): ReadonlyMap<CardId, YardUse> {
+  const usable = new Map<CardId, YardUse>();
+  const board = boardOf(state, uid);
+  const look = <T extends YardUse>(t: T, cardOf: (a: ActionOf<T>) => CardId): void => {
+    for (const a of (GENERATORS[t] as (b: Board) => Array<ActionOf<T>>)(board)) {
+      if (!usable.has(cardOf(a)) && attempt(state, uid, a, ctx) !== null) usable.set(cardOf(a), t);
+    }
+  };
+  look('study', a => a.yardSpellId);
+  look('cultivate', a => a.yardBeingId);
+  look('nourish', a => a.yardLandscapeId);
+  return usable;
+}
+
 /** Why the rules refuse `action` by `uid` now, in the reducer's words. Null: they allow it. */
 export function whyIllegal(state: GameState, uid: Uid, action: GameAction, ctx: LegalCtx): string | null {
   const result = applyAction(state, uid, action, ctx);

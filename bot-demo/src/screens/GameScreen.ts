@@ -3,7 +3,7 @@ import { CARD_DEFS, ANCIENTS } from '../game/constants';
 import { getPlayerState, getOpponentState } from '../game/engine';
 import type { ActionType, GameAction } from '../game/actions/types';
 import { finalBlowPlan } from '../game/finalBlow';
-import { attempt, canDo, legalActionsForCard, legalOf, whyIllegal, type LegalCtx } from '../game/legal';
+import { attempt, canDo, legalActionsForCard, legalOf, whyIllegal, yardCasts, type LegalCtx } from '../game/legal';
 import { finalBlowStriker, isStarted } from '../game/pending';
 import { inPlay, isBeing, isLandscape, landless, priceOf } from '../game/rules';
 import { LocalBotController } from '../match/LocalBotController';
@@ -15,7 +15,7 @@ import { esc } from '../ui/escape';
 import { icon, iconEl } from '../ui/icons';
 import { logLineHtml } from '../ui/logText';
 import { giveBack, keepsSpace } from '../ui/keyboard';
-import { refusalText, whyNotPlay } from '../ui/refusals';
+import { refusalText, whyNotFromYard, whyNotPlay } from '../ui/refusals';
 import {
   CardGestures, SHEET_GUARD_MS, attachQuestion, attachSheet, questionHtml, sheetHtml, sheetItems,
   type GameQuestion, type SheetItemId, type SheetView,
@@ -274,6 +274,11 @@ export class GameScreen {
         this.selectedCard = null;
         this.render();
       },
+      leftYard: (cardId, made) => {
+        // The card is on its way: the yard's window would cover where it goes.
+        if (made) this.open(null);
+        else this.yardButton(cardId)?.focus();
+      },
     });
     // A game handed over with both Ancients chosen (online: a rejoin) skips the picker.
     if (isStarted(this.gameState) || this.gameState.winner || this.gameState.aborted || this.noContest !== null) this.gamePhase = 'playing';
@@ -284,6 +289,10 @@ export class GameScreen {
     this.keyHandler = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && this.cancelling !== null && !this.hasOpenModal()) {
         this.stopCancelling();
+        return;
+      }
+      if (e.key === 'Escape' && this.opened === 'yard' && !e.defaultPrevented && [...this.container.querySelectorAll('.overlay')].at(-1)?.id === 'graveyard-overlay') {
+        this.open(null);
         return;
       }
       if (e.key === 'Escape' && this.pickedBlocker() !== null && !this.hasOpenModal()) {
@@ -1030,6 +1039,7 @@ export class GameScreen {
       seat: this.seat, wide, over, handOrder: this.handOrder, selected: this.selectedCard, cancelling, cardBacks: this.cardBacks,
       stop: this.phaseBreakpoint, logOpen: this.logOpen, told: this.told, ritualTips: ritualTipsOn(), can: t => this.can(t),
       needsLandscape: () => this.needsLandscape(),
+      yardLit: () => !over && (this.can('study') || this.can('cultivate')),
       plays: () => legalOf(gs, this.seat.uid, 'playCard', this.rules()).map(a => a.cardId),
     });
     const html = `
@@ -1127,7 +1137,7 @@ export class GameScreen {
     return [
       !wide && stackPopup(gs, seat),
       !wide && ritualPopup(gs, seat),
-      this.opened === 'yard' && yardPopup(gs, seat, 'mine'),
+      this.opened === 'yard' && yardPopup(gs, seat, 'mine', yardCasts(gs, seat.uid, this.rules())),
       this.opened === 'their-yard' && yardPopup(gs, seat, 'opp'),
       // It waits while somebody has a final blow: the rules refuse the choice there, and the window, which has
       // no Close, would cover the striker's Pass and the other player's hand.
@@ -1163,7 +1173,11 @@ export class GameScreen {
     'btn-picker-back': () => this.leavePicker(),
 
     // Windows
-    'btn-my-yard': () => this.open('yard'),
+    'btn-my-yard': () => {
+      this.open('yard');
+      // The keyboard goes on from the first card that can be used.
+      this.container.querySelector<HTMLElement>('.card.can-play > .yard-press')?.focus({ preventScroll: true });
+    },
     'btn-opp-yard': () => this.open('their-yard'),
     'my-deck': () => this.tell('my-deck'),
     'opp-deck': () => this.tell('opp-deck'),
@@ -1249,6 +1263,22 @@ export class GameScreen {
     else if (button.matches('.btn-ancient-choice')) this.actOrDraw({ t: 'reselectAncient', defId: defid! });
     else if (button.matches('#ritual-target-overlay .btn-target')) this.actOrDraw({ t: 'resolveRitualTarget', target: target! });
     else if (button.matches('.stack-pick')) this.cancelAt(button.dataset.cancelAt!);
+    else if (button.matches('.yard-press')) this.fromYard(button.dataset.yardCard!);
+  }
+
+  private yardButton(cardId: string): HTMLElement | null {
+    return this.container.querySelector<HTMLElement>(`.yard-press[data-yard-card="${cardId}"]`);
+  }
+
+  /** A card of the player's open yard was pressed: it is cast (or comes back to the hand), or the window says why it can't be. */
+  private fromYard(cardId: string): void {
+    const gs = this.ctl.state;
+    const { uid, opponent } = this.seat;
+    if (yardCasts(gs, uid, this.rules()).has(cardId)) return this.dialogs.fromYard(cardId);
+    const card = getPlayerState(gs, uid).yard.find(c => c.id === cardId);
+    const why = this.container.querySelector('#yard-why');
+    // Written into the window as it is: a drawing would take the keyboard's place in it.
+    if (card && why) why.textContent = whyNotFromYard(gs, uid, card, opponent);
   }
 
   private clickCard(card: HTMLElement | null): void {

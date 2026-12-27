@@ -546,7 +546,7 @@ describe.each(KINDS)('a turn that would end without a landscape in play %s', (_,
 
   it('Last Breath says what it does, and what follows without a landscape', async () => {
     const yard = Array<string>(10).fill('insect');
-    for (const [me, warns] of [[{ yard, field: ['landscape'] }, false], [{ yard, had: true }, true]] as const) {
+    for (const [me, warns] of [[{ yard, field: ['landscape'] }, false], [{ yard, had: true }, true]] as Array<[Spec['me'], boolean]>) {
       const t = open({ at: 'play1', me, opp: { field: ['landscape'] } });
       await click(t.el, '#btn-last-breath');
       const said = q(t.el, '#game-question')!.textContent!;

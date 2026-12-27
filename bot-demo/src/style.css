@@ -464,6 +464,8 @@ span.pile-face { background:var(--panel); border:2px solid #000; }
 .deck-pile[data-thick='3'] .pile-back { box-shadow:2px 2px 0 var(--bevel), 3px 3px 0 #000, 5px 5px 0 var(--bevel), 6px 6px 0 #000, 8px 8px 0 var(--bevel), 9px 9px 0 #000; }
 .pile-count, .pile-exile { position:absolute; z-index:1; display:flex; align-items:center; gap:2px; padding:0 3px; font:12px/16px 'Share Tech Mono',monospace; color:var(--cream); background:var(--ink); border:1px solid #000; white-space:nowrap; }
 .pile-count { left:0; bottom:0; }
+/* A card of the player's yard can be cast now: a still ring, as on a card of the hand that can be played. */
+.pile.can-cast::after { content:''; position:absolute; inset:0; pointer-events:none; box-shadow:0 0 0 2px #6dff8ab3, 0 0 10px #6dff8a66; }
 .pile-exile { top:0; right:0; color:var(--lav-l); }
 /* At once, not after the browser's slow tip: under the pointer, on the keyboard's focus, and for a moment after a tap (is-told). */
 .pile-tip { position:absolute; z-index:40; top:50%; right:calc(100% + 6px); transform:translateY(-50%); display:none; width:max-content; max-width:220px; padding:6px 10px; font:13px/1.4 'Share Tech Mono',monospace; text-align:left; white-space:normal; color:var(--cream); background:var(--panel); border:2px solid var(--neon-cyan); box-shadow:4px 4px 0 #000; pointer-events:none; }

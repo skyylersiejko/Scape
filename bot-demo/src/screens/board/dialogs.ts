@@ -12,13 +12,14 @@ import type { CardInstance, GameState, PlayerGameState } from '../../types';
 import type { ActionOf, ActionType, CardId, GameAction, Target, Uid } from '../../game/actions/types';
 import { CARD_DEFS } from '../../game/constants';
 import { getOpponentState, getPlayerState } from '../../game/engine';
-import { legalOf, whyIllegal, type LegalCtx } from '../../game/legal';
+import { attempt, legalOf, whyIllegal, yardCasts, type LegalCtx, type YardUse } from '../../game/legal';
 import { owedChoice } from '../../game/pending';
-import { damageOf, inPlay, isBeing, isLandscape, powerOf, priceOf, studyDamage, studyWorth } from '../../game/rules';
+import { damageOf, inPlay, isBeing, isLandscape, landless, powerOf, priceOf, studyDamage, studyWorth } from '../../game/rules';
 import { el, type Child } from '../../ui/dom';
 import { iconEl, type IconName } from '../../ui/icons';
 import { refusalText } from '../../ui/refusals';
 import { kindOf } from './cards';
+import { canStillPay, onlyWay } from './payment';
 import '../../styles/dialogs.css';
 
 /** The game's screen, as its dialogs need it. */
@@ -40,6 +41,8 @@ export interface DialogHost {
   late(): void;
   /** A picker was left without a choice. */
   left(): void;
+  /** The dialogs of the yard's card `cardId` are over: `made`, its move goes out next. */
+  leftYard(cardId: CardId, made: boolean): void;
 }
 
 /** Something a card can be aimed at, and what it is called. Plain text. */
@@ -93,8 +96,8 @@ interface Form extends Pick<DialogParts, 'title' | 'sign' | 'tone' | 'text'> {
   readonly progress?: () => string;
   /** The move as the fields are now, or what is still missing, as a sentence. */
   readonly read: () => GameAction | string;
-  /** It was closed, with the move or without. */
-  readonly closed?: () => void;
+  /** It was closed: with the move (`made`), which goes out next, or without. */
+  readonly closed?: (made: boolean) => void;
 }
 
 /** A form that is paid with ticked cards: what they are worth together has to be what is asked for. */
@@ -165,6 +168,17 @@ const boxes = (name: string, className: string, cards: readonly CardInstance[]):
     cards.map(c => el('label', { class: 'dialog-box' },
       el('input', { class: className, attrs: { type: 'checkbox', value: c.id } }), asItIs(c))));
 
+/** A card to give up: a box with its picture, what it is worth and what it does now. */
+const givenCard = (c: CardInstance, worth: string, doing: string): HTMLElement => {
+  const picture = CARD_DEFS[c.defId]?.imageUrl;
+  return el('label', { class: 'give-card' },
+    el('input', { class: 'give-cb', attrs: { type: 'checkbox', value: c.id } }),
+    picture ? el('span', { class: 'give-face' }, el('img', { attrs: { src: picture, alt: '', draggable: 'false' } })) : el('span', { class: 'give-face' }, kindSign(c)),
+    el('span', { class: 'give-name' }, asItIs(c)),
+    el('span', { class: 'dialog-small' }, worth),
+    doing && el('span', { class: 'give-doing' }, doing));
+};
+
 /** The ticked cards of `boxes`. */
 const tickedIn = (cards: HTMLElement): CardId[] => [...cards.querySelectorAll('input')].filter(box => box.checked).map(box => box.value);
 
@@ -183,6 +197,8 @@ const button = (id: string, className: string, label: string, click: () => void)
 export class BoardDialogs {
   /** The cards ticked in "Discard 3, draw 1"; null while it is closed. */
   private discarding: readonly CardId[] | null = null;
+  /** The card of the yard that is being cast, as far as the player has come: `target` once it is chosen, then what they have ticked. Null: none. */
+  private casting: { readonly cardId: CardId; readonly target?: Target; readonly ticked?: readonly CardId[] } | null = null;
   /** "Report a Bug" is open. */
   private reporting = false;
 
@@ -252,6 +268,7 @@ export class BoardDialogs {
     if (this.discarding && this.legal('discardThree').length > 0) this.discardThree(this.discarding);
     else this.discarding = null;
     if (this.reporting) this.bug();
+    if (this.casting) this.goOnCasting(this.casting);
   }
 
   /** The player has used the Cavern of the See: the other hand, and which of its cards goes back. Nothing but the choice closes it. */
@@ -321,6 +338,98 @@ export class BoardDialogs {
       unit: n => several(n, 'card', 'cards'),
       action: ([one, two, three]) => ({ t: 'discardThree', cardIds: [one, two, three] }),
       closed: () => { this.discarding = null; },
+    });
+  }
+
+  // ── A card of the yard ─────────────────────────────────────────────────────
+
+  /** The player pressed a card of their yard that they can use: what it is aimed at, if there is a choice, then what they give up for it. */
+  fromYard(cardId: CardId): void {
+    const { card, use, aims } = this.yardCard(cardId);
+    if (!card || !use) return this.host.late();
+    if (aims.length <= 1) return this.giveUp(card, use, aims[0]);
+    this.casting = { cardId };
+    const { name } = CARD_DEFS[card.defId];
+    this.pick({
+      id: 'yard-aim-overlay', title: `Cast ${name} at…`, sign: 'book', tone: 'green', text: 'Choose the target. What you give up for it comes next.',
+      choices: aims.map(aim => ({ ...this.targetChoice(aim.target, aim.label, { t: 'passPriority' }), pick: () => this.giveUp(card, use, aim) })),
+      cancel: { id: 'btn-yard-aim-cancel' },
+    }, () => {
+      this.casting = null;
+      this.host.leftYard(cardId, false);
+    });
+  }
+
+  /** The card of the player's yard, what can be done with it now, and what it can be aimed at. */
+  private yardCard(cardId: CardId): { card: CardInstance | undefined; use: YardUse | undefined; aims: readonly Aim[] } {
+    const card = this.mine().yard.find(c => c.id === cardId);
+    const use = yardCasts(this.host.state(), this.host.uid, this.host.rules()).get(cardId);
+    return { card, use, aims: card && use === 'study' ? this.aimsOf(card) : [] };
+  }
+
+  /** The board was drawn again: the dialog is there as it was, unless the card can't be used any more or its target is gone. */
+  private goOnCasting({ cardId, target, ticked }: NonNullable<BoardDialogs['casting']>): void {
+    const { card, use, aims } = this.yardCard(cardId);
+    this.casting = null;
+    if (!card || !use) return;
+    if (ticked === undefined) return this.fromYard(cardId);
+    const aim = aims.find(a => a.target === target);
+    if (aim || target === undefined) this.giveUp(card, use, aim, ticked);
+  }
+
+  /** What the player gives up for `card`: cards worth its price exactly. Where there is one way only it is ticked already. */
+  private giveUp(card: CardInstance, use: YardUse, aim: Aim | undefined, before?: readonly CardId[]): void {
+    const { battlefield, attackers, blockers } = this.mine();
+    const cards = use === 'study' ? battlefield.filter(c => studyWorth(c) > 0) : battlefield.filter(isBeing);
+    const worth = use === 'study' ? studyWorth : use === 'cultivate' ? powerOf : () => 1;
+    const need = use === 'study' ? costOf(card) : use === 'cultivate' ? powerOf(card) : 1;
+    const doing = (c: CardInstance): string => (Object.hasOwn(blockers, c.id) ? 'blocking' : attackers.includes(c.id) ? 'attacking' : '');
+    const { name } = CARD_DEFS[card.defId];
+    const target = aim?.target;
+    const action = (ids: CardId[]): GameAction => (use === 'study' ? { t: 'study', yardSpellId: card.id, sacrificeIds: ids, ...(target === undefined ? {} : { target }) }
+      : use === 'cultivate' ? { t: 'cultivate', yardBeingId: card.id, sacrificeIds: ids }
+      : { t: 'nourish', beingId: ids[0], yardLandscapeId: card.id });
+
+    const price = el('div', { class: 'give-cards', attrs: { role: 'group', 'aria-label': 'What you give up' } },
+      cards.map(c => givenCard(c, use === 'nourish' ? '' : use === 'study' ? `worth ${worth(c)}` : `${worth(c)} power`, doing(c))));
+    const inputs = [...price.querySelectorAll('input')];
+    const ticked = before?.filter(id => cards.some(c => c.id === id)) ?? onlyWay(cards, need, worth, c => `${asItIs(c)} ${doing(c)}`) ?? [];
+    for (const box of inputs) box.checked = ticked.includes(box.value);
+    const keep = (): void => {
+      const now = tickedIn(price);
+      const open = canStillPay(cards, now, need, worth);
+      for (const box of inputs) box.disabled = !open.has(box.value);
+      this.casting = { cardId: card.id, target, ticked: now };
+    };
+    price.addEventListener('change', keep);
+    keep();
+
+    const given = (): number => cards.filter(c => tickedIn(price).includes(c.id)).reduce((sum, c) => sum + worth(c), 0);
+    const progress = (): string => {
+      const ids = tickedIn(price);
+      const after = given() === need ? attempt(this.host.state(), this.host.uid, action(ids), this.host.rules()) : null;
+      const damage = use === 'study' ? studyDamage(this.host.state(), card) : 0;
+      return [
+        use === 'nourish' ? '' : `Given up: ${given()} of ${need}${use === 'cultivate' ? ' power' : ''}.`,
+        use !== 'study' ? '' : damage === 0 ? 'You take no damage this turn.' : `You take ${damage} damage${damage >= this.mine().willPower ? ', all the WP you have' : ''}.`,
+        cards.some(c => ids.includes(c.id) && doing(c) === 'blocking') ? 'A being that blocks deals no damage once it is given up. Its attacker stays blocked.' : '',
+        after && !after.winner && landless(getPlayerState(after, this.host.uid)) ? 'That leaves you without a landscape: you lose the game when this turn ends, unless you get another.' : '',
+      ].filter(Boolean).join(' ');
+    };
+    const being = CARD_DEFS[card.defId].type === 'being';
+    this.form({
+      name: 'yard-cast', sign: use === 'study' ? 'book' : use === 'cultivate' ? 'sprout' : 'landscape', tone: use === 'study' ? 'purple' : 'green',
+      title: use === 'nourish' ? 'Take back a landscape' : `${being ? 'Summon' : 'Cast'} ${name}${aim ? ` → ${aim.label}` : ''}`,
+      text: use === 'study' ? `Which do you give up? Cards worth exactly ${need}: a being counts its power, a landscape 1. The spell leaves the game afterwards.`
+        : use === 'cultivate' ? `Which beings do you give up? They need exactly ${need} power together. ${name} comes back exhausted.`
+        : 'Which being do you give up? The landscape comes back into your hand.',
+      confirm: use === 'study' ? 'Cast' : use === 'cultivate' ? 'Summon' : 'Take it back',
+      fields: price, progress,
+      read: () => (given() === need ? action(tickedIn(price)) : use === 'nourish' ? 'Choose the being that you give up.' : `It costs ${need}${use === 'cultivate' ? ' power' : ''}, and you have given up ${given()}.`),
+      closed: (made) => {
+        this.casting = null;
+        this.host.leftYard(card.id, made);
+      },
     });
   }
 
@@ -471,10 +580,11 @@ export class BoardDialogs {
     return overlay;
   }
 
-  private pick({ choices, cancel, ...parts }: Picker): void {
+  /** `left`: what follows when it is left without a choice. */
+  private pick({ choices, cancel, ...parts }: Picker, left = (): void => this.host.left()): void {
     const leave = (): void => {
       overlay.remove();
-      this.host.left();
+      left();
     };
     const overlay = this.open({
       ...parts,
@@ -508,9 +618,9 @@ export class BoardDialogs {
       hint.textContent = text;
     };
     const tell = (): void => say(progress?.() ?? '');
-    const close = (): void => {
+    const close = (made = false): void => {
       overlay.remove();
-      closed?.();
+      closed?.(made);
     };
     const overlay = this.open({
       ...parts, id: `${name}-overlay`, body: fields, hint,
@@ -519,12 +629,12 @@ export class BoardDialogs {
           const action = read();
           const missing = typeof action === 'string' ? action : this.refusal(action);
           if (missing !== null) return say(missing, true);
-          close();
+          close(true);
           this.host.move(action as GameAction);
         }),
-        button(`btn-${name}-cancel`, '', 'Cancel', close),
+        button(`btn-${name}-cancel`, '', 'Cancel', () => close()),
       ],
-      escape: close,
+      escape: () => close(),
     });
     overlay.addEventListener('change', tell);
     tell();

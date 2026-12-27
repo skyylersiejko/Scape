@@ -185,6 +185,22 @@ describe('mobile (E12): the screens without a server', () => {
           }
         }
 
+        // The yard: what can be cast from it, and what is given up for one of its cards.
+        await harness(d, 'rituals');
+        await playAnyway(device, page);
+        // Held upright, the buttons lie over the pile until the board is scrolled to its end.
+        await page.locator('.game-area').evaluate(el => { el.scrollTop = el.scrollHeight; });
+        await tap(page, '#btn-my-yard');
+        await page.waitForSelector('.graveyard-grid');
+        await look(page, 'board-yard', device);
+        await tap(page, '.graveyard-grid > .card.can-play > .yard-press');
+        await page.waitForSelector('#yard-aim-overlay, #yard-cast-overlay');
+        if (await page.locator('#yard-aim-overlay').count()) await tap(page, '#yard-aim-overlay .btn-target');
+        await page.waitForSelector('#yard-cast-overlay');
+        await look(page, 'board-yard-price', device);
+        await tap(page, '#btn-yard-cast-cancel');
+        await tap(page, '#btn-close-yard');
+
         await harness(d, 'discard');
         await playAnyway(device, page);
         await advance(context, 500);
