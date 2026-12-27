@@ -13,6 +13,7 @@ import { esc } from '../../ui/escape';
 import { logLineHtml } from '../../ui/logText';
 import { ritualAttrs, ritualOfMessage } from '../../ui/ritualTips';
 import { icon } from '../../ui/icons';
+import { VOLUMES, type FxSettings } from '../../fx/settings';
 import { wonHow } from '../../ui/won';
 import type { CardInstance, GamePhase, GameState, PlayerGameState } from '../../types';
 import { cardHtml, kindIcon, type CardLook } from './cards';
@@ -494,7 +495,7 @@ export const ritualsPopup = (can: (t: ActionType) => boolean): string => popup({
  * the ritual tooltips are on (ui/ritualTips.ts), switched here. A placement game against Willow (`placement`) that is
  * left doesn't count.
  */
-export const settingsPopup = (online: boolean, paused: boolean, tips = true, placement = false): string => popup({
+export const settingsPopup = (online: boolean, paused: boolean, tips = true, placement = false, fx: FxSettings = { sound: true, volume: 2, motion: true }): string => popup({
   id: 'settings-overlay', look: 'is-message', tone: 'cyan', title: `${icon('gear')} SETTINGS`,
   body: `<div class="dialog-choices">
       ${online ? '' : button('btn-settings-pause', paused ? 'btn-green' : 'btn-gold', paused ? `${icon('play')} Resume Game` : `${icon('pause')} Pause Game`)}
@@ -502,6 +503,9 @@ export const settingsPopup = (online: boolean, paused: boolean, tips = true, pla
       ${button('btn-settings-concede', 'btn-danger', `${icon('flag')} Concede`)}
       ${button('btn-settings-bug', 'btn-gold', `${icon('bug')} Report a Bug`)}
       <button id="btn-settings-ritual-tips" class="btn-flat" aria-pressed="${tips}">${icon('ritual')} Ritual tooltips: ${tips ? 'On' : 'Off'}${small(tips ? '(hover a ritual to read its rule)' : '(off on this device)')}</button>
+      <button id="btn-settings-sound" class="btn-flat" data-fx-setting aria-pressed="${fx.sound}">${icon('bell')} Sound: ${fx.sound ? 'On' : 'Off'}</button>
+      <button id="btn-settings-volume" class="btn-flat" data-fx-setting ${fx.sound ? '' : 'disabled'}>${icon('bell')} Volume: ${fx.volume} of ${VOLUMES.length}${small('(press for the next step)')}</button>
+      <button id="btn-settings-motion" class="btn-flat" data-fx-setting aria-pressed="${fx.motion}">${icon('bolt')} Animations: ${fx.motion ? 'On' : 'Off'}</button>
     </div>`,
   foot: button('btn-settings-close', 'btn-green', `${icon('close')} Close`),
 });

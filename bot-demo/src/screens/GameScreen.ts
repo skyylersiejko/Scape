@@ -23,6 +23,8 @@ import {
 import { RotateHint, lockZoom } from '../ui/RotateHint';
 import { RulesTab, type SideTab } from '../ui/RulesTab';
 import { skinUrl } from '../ui/skin';
+import { BoardFx } from '../fx/BoardFx';
+import { fxSettings, nextVolume, setMotion, setSound } from '../fx/settings';
 import { attachRitualTips, ritualTipsOn, setRitualTips, type RitualTips } from '../ui/ritualTips';
 import { standBlockers } from './board/blockers';
 import { BlockLines } from './board/blockLines';
@@ -159,6 +161,9 @@ export class GameScreen {
   // can cancel all of them.
   private readonly clock = new GameClock();
 
+  /** The sounds and the animations. */
+  private readonly fx: BoardFx;
+
   // UI state
   private gamePhase: 'ancient-selection' | 'playing' = 'ancient-selection';
   /** The window over the board that the player has opened. */
@@ -282,6 +287,7 @@ export class GameScreen {
     });
     // A game handed over with both Ancients chosen (online: a rejoin) skips the picker.
     if (isStarted(this.gameState) || this.gameState.winner || this.gameState.aborted || this.noContest !== null) this.gamePhase = 'playing';
+    this.fx = new BoardFx(this.container, this.seat.uid);
     this.unsubscribe = this.ctl.subscribe((u) => this.onUpdate(u));
     // Initialize hand order
     this.handOrder = getPlayerState(this.gameState, this.seat.uid).hand.map(c => c.id);
@@ -397,6 +403,7 @@ export class GameScreen {
    * in the middle, which covers no card; on a phone it looks like the ritual toast.
    */
   private showNoticeToast(msg: string): void {
+    this.fx.refused();
     this.container.querySelector('#notice-toast')?.remove();
     const toast = document.createElement('div');
     toast.id = 'notice-toast';
@@ -510,7 +517,9 @@ export class GameScreen {
       this.haltOrGoOn();
     }
     if (this.matchOver(u.state)) this.stopForMatchEnd();
+    const show = this.fx.change({ before, after: u.state, move: u.move, events: u.events });
     this.setState();
+    show();
   }
 
   /**
@@ -832,6 +841,13 @@ export class GameScreen {
     attachQuestion(this.container, () => this.answerQuestion(true), () => this.answerQuestion(false));
   }
 
+  /** A setting of the sounds or the animations, which can be heard or seen at once. */
+  private fxSetting(change: () => void): void {
+    change();
+    this.fx.settingsChanged();
+    this.render();
+  }
+
   /** Concede: the settings close and the game ends as the player's loss. */
   private askConcede(): void {
     this.ask({
@@ -1038,6 +1054,7 @@ export class GameScreen {
     const sheetView = over ? null : this.sheetView(gs);
     const wide = this.wide?.matches ?? false;
     this.container.classList.toggle('wide', wide);
+    this.container.classList.toggle('is-still', !fxSettings().motion);
     Object.assign(this.container.dataset, boardData(gs, this.seat.uid));
     const cancelling = this.aimedCancel(gs, wide && !over);
     const view = boardView(gs, {
@@ -1153,7 +1170,7 @@ export class GameScreen {
       this.opened === 'rituals' && ritualsPopup(t => this.can(t)),
       this.turnPopupVisible && turnPopup(gs.currentTurn === seat.uid, seat),
       this.gamePaused && pausePopup(),
-      this.opened === 'settings' && settingsPopup(seat.online, this.gamePaused, ritualTipsOn(), this.placement),
+      this.opened === 'settings' && settingsPopup(seat.online, this.gamePaused, ritualTipsOn(), this.placement, fxSettings()),
       this.opened === 'stop' && stopPopup(this.phaseBreakpoint),
       this.breakpointHitPhase && stoppedPopup(this.breakpointHitPhase),
       // What happened, over everything else until its OK.
@@ -1175,6 +1192,9 @@ export class GameScreen {
       this.tips.hide();
       this.render();
     },
+    'btn-settings-sound': () => this.fxSetting(() => setSound(!fxSettings().sound)),
+    'btn-settings-volume': () => this.fxSetting(nextVolume),
+    'btn-settings-motion': () => this.fxSetting(() => setMotion(!fxSettings().motion)),
     'btn-picker-back': () => this.leavePicker(),
 
     // Windows
@@ -1577,6 +1597,7 @@ export class GameScreen {
     this.wide?.removeEventListener('change', this.onWide);
     this.rulesTab.dispose();
     this.tips.detach();
+    this.fx.dispose();
     this.side?.dispose();
     this.gestures.dispose();
     this.releaseDrags();

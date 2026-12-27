@@ -129,11 +129,15 @@ describe('the windows over the board', () => {
   it('the phase stop, the settings and the turn: what only a local game has', () => {
     expect(words(draw(stopPopup('combat')), '.bp-phase-btn.btn-danger')).toEqual(['Combat [check] ACTIVEAttack & block']);
     expect(draw(stopPopup(null)).querySelector('#btn-bp-clear')).toBeNull();
+    const fx = ['[bell] Sound: On', '[bell] Volume: 2 of 4(press for the next step)', '[bolt] Animations: On'];
     const buttons = (online: boolean, tips = true) => words(draw(settingsPopup(online, false, tips)), '.dialog-choices button');
     const tipsOn = '[ritual] Ritual tooltips: On(hover a ritual to read its rule)';
-    expect(buttons(false)).toEqual(['[pause] Pause Game', '[home] Leave this game(it ends)', '[flag] Concede', '[bug] Report a Bug', tipsOn]);
-    expect(buttons(true)).toEqual(['[home] Exit to Lobby(game stays active)', '[flag] Concede', '[bug] Report a Bug', tipsOn]);
-    expect(buttons(true, false).at(-1)).toBe('[ritual] Ritual tooltips: Off(off on this device)');
+    expect(buttons(false)).toEqual(['[pause] Pause Game', '[home] Leave this game(it ends)', '[flag] Concede', '[bug] Report a Bug', tipsOn, ...fx]);
+    expect(buttons(true)).toEqual(['[home] Exit to Lobby(game stays active)', '[flag] Concede', '[bug] Report a Bug', tipsOn, ...fx]);
+    expect(buttons(true, false).at(-4)).toBe('[ritual] Ritual tooltips: Off(off on this device)');
+    const off = draw(settingsPopup(true, false, true, false, { sound: false, volume: 4, motion: false }));
+    expect(words(off, '.dialog-choices button').slice(-3)).toEqual(['[bell] Sound: Off', '[bell] Volume: 4 of 4(press for the next step)', '[bolt] Animations: Off']);
+    expect(off.querySelector<HTMLButtonElement>('#btn-settings-volume')!.disabled).toBe(true);
     // A placement game against Willow (N20.10): leaving it costs the placement game.
     expect(words(draw(settingsPopup(false, false, true, true)), '#btn-settings-lobby')).toEqual(["[home] Leave this game(it won't count)"]);
     expect(draw(settingsPopup(true, false, false)).querySelector('#btn-settings-ritual-tips')?.getAttribute('aria-pressed')).toBe('false');
