@@ -26,6 +26,8 @@ const WILL_POWER: Readonly<Record<Who, string>> = { me: '.my-wp-circle', them: '
 
 export class Motion {
   private layer: HTMLElement | null = null;
+  /** The cards of the board that wait unseen for their picture to land, and until when. */
+  private readonly unseen = new Map<string, number>();
 
   constructor(private readonly board: HTMLElement) {}
 
@@ -49,7 +51,17 @@ export class Motion {
     };
   }
 
+  /** The board has been drawn anew: the cards that wait are other elements now. */
+  redrawn(): void {
+    const now = performance.now();
+    for (const [id, until] of this.unseen) {
+      if (until > now) this.fade(id, until - now);
+      else this.unseen.delete(id);
+    }
+  }
+
   clear(): void {
+    this.unseen.clear();
     this.layer?.remove();
     this.layer = null;
   }
@@ -124,7 +136,13 @@ export class Motion {
 
   /** The card of the board itself waits unseen until its picture has landed. */
   private hide(spot: Spot, until: number): void {
-    if (spot.id !== undefined) this.card(spot.id)?.animate([{ opacity: 0 }, { opacity: 0 }], { duration: until });
+    if (spot.id === undefined) return;
+    this.unseen.set(spot.id, performance.now() + until);
+    this.fade(spot.id, until);
+  }
+
+  private fade(id: string, duration: number): void {
+    this.card(id)?.animate([{ opacity: 0 }, { opacity: 0 }], { duration });
   }
 
   private picture(defId: string | null): HTMLElement {

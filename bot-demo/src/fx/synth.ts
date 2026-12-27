@@ -4,7 +4,7 @@
 import { SOUNDS, type SoundName, type Voice } from './sounds';
 import type { Volume } from './settings';
 
-/** At most so many voices at a time: more only sum up to a crackle. */
+/** At most so many voices at a time, those included that are still to come: more only sum up to a crackle. */
 export const MOST_VOICES = 8;
 const REST_MS = 4000;
 const LOUDNESS: Readonly<Record<Volume, number>> = { 1: 0.05, 2: 0.12, 3: 0.24, 4: 0.42 };
@@ -27,8 +27,8 @@ const newContext = (): Context | null => (typeof AudioContext === 'undefined' ? 
 export class Synth {
   private ctx: Context | null = null;
   private grain: AudioBuffer | null = null;
-  /** When each voice that has been started ends, by the context's clock. */
-  private ends: number[] = [];
+  /** The voices that sound or are still to come, with their times by the context's clock. */
+  private voices: Array<{ readonly from: number; readonly to: number; readonly stop: () => void }> = [];
   private rest: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly open: () => Context | null = newContext) {}
@@ -45,15 +45,17 @@ export class Synth {
     if (!ctx || document.hidden) return;
     this.resume();
     const start = ctx.currentTime + delay / 1000;
-    this.ends = this.ends.filter(end => end > ctx.currentTime);
+    this.voices = this.voices.filter(v => v.to > ctx.currentTime);
     for (const voice of SOUNDS[name] as readonly Voice[]) {
-      if (this.ends.length >= MOST_VOICES) return;
-      this.voice(ctx, voice, start + (voice.at ?? 0), LOUDNESS[volume]);
+      const at = start + (voice.at ?? 0);
+      if (this.voices.filter(v => v.from < at + voice.for && v.to > at).length < MOST_VOICES) this.voice(ctx, voice, at, LOUDNESS[volume]);
     }
   }
 
-  /** Quiet at once, until the next sound. */
+  /** Quiet at once, until the next sound: what was still to come doesn't come any more. */
   hush(): void {
+    for (const { stop } of this.voices) stop();
+    this.voices = [];
     if (this.rest !== null) clearTimeout(this.rest);
     this.rest = null;
     if (this.ctx?.state === 'running') this.ctx.suspend().catch(() => {});
@@ -64,12 +66,12 @@ export class Synth {
     this.ctx?.close().catch(() => {});
     this.ctx = null;
     this.grain = null;
-    this.ends = [];
   }
 
   private resume(): void {
     if (!this.ctx) return;
-    if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+    // Not only 'suspended': on an iPhone a call or the locked screen leaves it 'interrupted'.
+    if (this.ctx.state !== 'running' && this.ctx.state !== 'closed') this.ctx.resume().catch(() => {});
     if (this.rest !== null) clearTimeout(this.rest);
     this.rest = setTimeout(() => this.hush(), REST_MS);
   }
@@ -103,6 +105,12 @@ export class Synth {
     source.onended = () => gain.disconnect();
     source.start(at);
     source.stop(at + long);
-    this.ends.push(at + long);
+    this.voices.push({
+      from: at, to: at + long,
+      stop: () => {
+        source.stop();
+        gain.disconnect();
+      },
+    });
   }
 }

@@ -45,6 +45,11 @@ export class BoardFx {
     }, () => {});
   }
 
+  /** The board has been drawn anew. */
+  redrawn(): void {
+    safely(() => this.motion.redrawn(), undefined);
+  }
+
   /** The player's move was refused. */
   refused(): void {
     this.play('refused');

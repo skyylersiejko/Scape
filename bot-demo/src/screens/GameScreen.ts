@@ -845,7 +845,10 @@ export class GameScreen {
   private fxSetting(change: () => void): void {
     change();
     this.fx.settingsChanged();
+    // Drawn anew, the window has new buttons: the keyboard stays on the one that was pressed.
+    const at = this.container.contains(document.activeElement) ? document.activeElement?.id : '';
     this.render();
+    if (at) this.container.querySelector<HTMLElement>(`#${at}`)?.focus({ preventScroll: true });
   }
 
   /** Concede: the settings close and the game ends as the player's loss. */
@@ -1127,6 +1130,7 @@ export class GameScreen {
     // The small board's top bar has the side tab's button, before the book: the bar is drawn anew, the button is kept.
     if (this.side) this.container.querySelector('.game-info-bar #btn-rules')?.before(this.side.barButton);
     this.drawn = { html, parts: this.boardParts() };
+    this.fx.redrawn();
 
     // A ritual's toast has its own time, whatever is drawn meanwhile.
     if (toast) {

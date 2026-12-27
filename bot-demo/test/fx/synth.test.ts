@@ -7,14 +7,15 @@ import { MOST_VOICES, Synth, noise } from '../../src/fx/synth';
 function fakeContext() {
   const param = () => ({ setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() });
   const started: number[] = [];
-  const source = () => ({ connect: vi.fn(), start: (at: number) => { started.push(at); }, stop: vi.fn(), frequency: param(), playbackRate: param(), onended: null });
+  const stop = vi.fn();
+  const source = () => ({ connect: vi.fn(), start: (at: number) => { started.push(at); }, stop, frequency: param(), playbackRate: param(), onended: null });
   const ctx = {
     currentTime: 0, sampleRate: 48000, state: 'running', destination: {},
     createGain: () => ({ gain: param(), connect: vi.fn(), disconnect: vi.fn() }), createOscillator: source, createBufferSource: source,
     createBuffer: () => ({ copyToChannel: vi.fn() }),
     suspend: vi.fn(async () => { ctx.state = 'suspended'; }), resume: vi.fn(async () => { ctx.state = 'running'; }), close: vi.fn(async () => {}),
   };
-  return { ctx, started };
+  return { ctx, started, stop };
 }
 let hidden = false;
 beforeEach(() => {
@@ -52,11 +53,36 @@ describe('with a context', () => {
 
   it('never has more than eight voices, and has room again when they have ended', () => {
     const { synth, started, ctx } = awake();
-    for (let i = 0; i < 6; i++) synth.play('ritual', 2);
+    for (let i = 0; i < 12; i++) synth.play('press', 2);
     expect(started).toHaveLength(MOST_VOICES);
     ctx.currentTime = 10;
     synth.play('press', 2);
     expect(started).toHaveLength(MOST_VOICES + 1);
+  });
+
+  it('counts only what sounds at the same time: the tune at the end of a long stack is whole', () => {
+    const { synth, started } = awake();
+    [0, 170, 340].forEach(at => { synth.play('ignite', 2, at); synth.play('hit', 2, at + 170); });
+    const before = started.length;
+    synth.play('win', 2, 850);
+    expect(started.length - before).toBe(SOUNDS.win.length);
+  });
+
+  it('hushed in the middle of a tune, the rest of it doesn\'t come later', () => {
+    const { synth, started, stop } = awake();
+    synth.play('win', 2);
+    stop.mockClear();
+    synth.hush();
+    expect(stop).toHaveBeenCalledTimes(SOUNDS.win.length);
+    synth.play('ritual', 2);
+    expect(started).toHaveLength(SOUNDS.win.length + SOUNDS.ritual.length);
+  });
+
+  it('wakes again after a call or a locked iPhone', () => {
+    const { synth, ctx } = awake();
+    ctx.state = 'interrupted';
+    synth.wake();
+    expect(ctx.resume).toHaveBeenCalledOnce();
   });
 
   it('rests when it has been quiet, wakes for the next, and is silent while the page is hidden', async () => {

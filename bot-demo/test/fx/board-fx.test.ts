@@ -88,6 +88,16 @@ describe('the settings', () => {
   });
 });
 
+it('the keyboard stays on a setting that it has pressed', async () => {
+  const t = open(YARD);
+  await t.click('#btn-settings');
+  for (const words of ['3 of 4', '4 of 4', '1 of 4']) {
+    t.el.querySelector<HTMLElement>('#btn-settings-volume')!.focus();
+    await t.click('#btn-settings-volume');
+    expect([document.activeElement?.id, document.activeElement?.textContent?.includes(words)]).toEqual(['btn-settings-volume', true]);
+  }
+});
+
 it('a match that catches up shows only its last move', async () => {
   const t = open(YARD);
   const fx = (screen as unknown as { fx: { change(c: derived.Change): () => void } }).fx;
