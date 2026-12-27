@@ -6,6 +6,7 @@ import { mainActionError } from '../game/actions/abilities';
 import type { Uid } from '../game/actions/types';
 import { CARD_DEFS } from '../game/constants';
 import { getPlayerState } from '../game/engine';
+import { finalBlowStriker } from '../game/pending';
 import { isBeing, landscapesOf, powerOf, priceOf } from '../game/rules';
 
 /** The reasons a player can meet, as the code gives them, and what the screen says. */
@@ -98,6 +99,7 @@ export function whyNotFromYard(state: GameState, uid: Uid, card: CardInstance, o
   const no = `${def?.name ?? 'That card'} can't be used now.`;
   if (!def) return no;
   if (state.priorityPlayer !== uid) return notYet(opponent);
+  if (finalBlowStriker(state) !== null) return 'During a final blow only an Ignite or a Spike from the hand can be cast.';
   if (def.type === 'spell') {
     if (def.spellType === 'cancel' && state.stack.length === 0) return SENTENCES['there is no card on the stack to cancel'];
     return `${def.name} costs ${def.cost}: give up beings (their power) and landscapes (1 each) worth exactly ${def.cost}. What you have in play can't make that.`;

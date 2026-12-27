@@ -365,6 +365,8 @@ const ROWS: Record<ResponseReason, Row[]> = {
         ['nothing to give up', { me: { field: [] } }, []],
         ['... but ten cards in the yard: Last Breath would save me', { me: { field: [], yard: times(10, 'insect') } }, ['danger']],
         ['... or seven, and three cards of the hand for them', { me: { field: [], hand: times(3, 'insect'), yard: times(7, 'insect') } }, ['danger']],
+        ['... or eight, and two landscapes for them', { me: { wp: 1, field: times(2, 'landscape'), yard: times(8, 'insect') } }, ['danger']],
+        ['... seven and two are too few', { me: { wp: 1, field: times(2, 'landscape'), yard: times(7, 'insect') } }, []],
         ['... nine are too few', { me: { field: [], yard: times(9, 'insect') } }, []],
         ['on my own turn, with my card on the stack', MY_TURN, ['danger']],
         ['in the end step too: it needs only priority', { at: 'end' }, ['danger']],
@@ -377,6 +379,8 @@ const ROWS: Record<ResponseReason, Row[]> = {
       but: [
         ['one WP more', { me: { wp: 4 } }, []],
         ['the last card for it is missing', { opp: { field: [] } }, []],
+        ['nothing to give up', { me: { field: [] } }, []],
+        ['... but ten cards in the yard: Last Breath would save me', { me: { field: [], yard: times(10, 'insect') } }, ['danger']],
         ['on my own turn', MY_TURN, []],
       ],
     },

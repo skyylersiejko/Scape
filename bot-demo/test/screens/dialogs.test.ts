@@ -578,6 +578,35 @@ describe.each(KINDS)('a turn that would end without a landscape in play %s', (_,
   });
 });
 
+describe('the last landscapes, given up in the other player\'s turn', () => {
+  it('for a card: only after a question', async () => {
+    for (const [, open] of KINDS) {
+      const t = open({ turn: 'opp', stack: [['opp', 'pondus']], me: { zone: ['landscape', 'landscape'] }, opp: { field: ['landscape'] } });
+      await click(t.el, '#btn-zone-draw, #btn-ritual-draw');
+      expect(q(t.el, '#game-question')!.textContent).toContain('Give up your last landscape?');
+      expect(getPlayerState(t.state(), t.me).ritualZone).toHaveLength(2);
+      await click(t.el, '#btn-question-confirm');
+      expect(getPlayerState(t.state(), t.me).ritualZone).toHaveLength(0);
+      screen!.destroy();
+    }
+    screen = null;
+  });
+
+  it('nothing is asked in a turn whose end would win', async () => {
+    const t = againstWillow({ me: { zone: ['landscape', 'landscape'] }, opp: { had: true } });
+    await click(t.el, '#btn-zone-draw, #btn-ritual-draw');
+    expect([q(t.el, '#game-question'), getPlayerState(t.state(), t.me).ritualZone]).toEqual([null, []]);
+  });
+
+  it('for a spell of the yard: the Rituals\' own form says it too', async () => {
+    const t = againstWillow({ turn: 'opp', stack: [['opp', 'pondus']], me: { wp: 20, yard: ['ignite'], field: ['landscape'] }, opp: { field: ['landscape'] } });
+    await click(t.el, '#btn-rituals');
+    await click(t.el, '#btn-ritual-study');
+    q(t.el, '#study-overlay .sac-card-cb')!.click();
+    expect(q(t.el, '#study-overlay .dialog-hint')!.textContent).toContain('leaves you without a landscape');
+  });
+});
+
 it('against Willow the result says how the game was won; online the match\'s own item does', async () => {
   for (const [, open] of KINDS) {
     const t = open({ at: 'play2', me: { had: true, field: ['insect'] }, opp: { field: ['landscape'] } });

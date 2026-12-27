@@ -543,9 +543,7 @@
         "attack with all (2)",
         "done declaring attackers",
         "pass priority before damage",
-        "pass priority on Willow's Spike",
         "pass priority before damage",
-        "additive damage (5)",
         "summon Shroon",
         "pass priority on my Shroon",
         "end turn"
@@ -554,9 +552,7 @@
         "--- Turn 9: YOU ---",
         "YOU drew 1 card(s).",
         "WILLOW drew 1 card(s).",
-        "📚 STUDY: Spike cast from yard! WILLOW takes 6 WP damage (the spell will be exiled).",
-        "Spike resolved.",
-        "YOU chose additive unblocked damage.",
+        "💀 LAST BREATH: The whole yard is exiled, WP set to 1, and nothing deals damage for the rest of this turn!",
         "Combat resolved.",
         "YOU played Shroon (exhausted 5 landscape(s)) — on stack.",
         "Shroon entered the battlefield."
@@ -565,7 +561,7 @@
     {
       "turn": 10,
       "who": "bot",
-      "at": 192500,
+      "at": 191300,
       "phase": "REPLENISH",
       "you": {
         "wp": 7,
@@ -574,10 +570,11 @@
         "landscapes": 5,
         "landscapesExhausted": 5,
         "beings": [
+          "Pondus (exhausted)",
           "Shroon (exhausted)",
           "Shroon"
         ],
-        "yard": 8,
+        "yard": 7,
         "ancient": null,
         "handCards": [
           "Cephalodon",
@@ -592,10 +589,10 @@
         "wp": 1,
         "hand": 2,
         "deck": 47,
-        "landscapes": 4,
+        "landscapes": 7,
         "landscapesExhausted": 0,
         "beings": [],
-        "yard": 12,
+        "yard": 0,
         "ancient": null
       },
       "actions": [
@@ -618,7 +615,7 @@
     {
       "turn": 11,
       "who": "you",
-      "at": 227800,
+      "at": 226600,
       "phase": "REPLENISH",
       "you": {
         "wp": 7,
@@ -627,10 +624,11 @@
         "landscapes": 5,
         "landscapesExhausted": 0,
         "beings": [
+          "Pondus",
           "Shroon",
           "Shroon"
         ],
-        "yard": 8,
+        "yard": 7,
         "ancient": null,
         "handCards": [
           "Cephalodon",
@@ -646,10 +644,10 @@
         "wp": 1,
         "hand": 2,
         "deck": 46,
-        "landscapes": 4,
+        "landscapes": 7,
         "landscapesExhausted": 4,
         "beings": [],
-        "yard": 13,
+        "yard": 1,
         "ancient": null
       },
       "actions": [
@@ -659,16 +657,17 @@
         "pass priority on my Ignite",
         "next phase",
         "enter combat",
-        "attack with all (2)",
+        "attack with all (3)",
         "done declaring attackers",
         "pass priority before damage",
-        "multiplicative damage (25)"
+        "multiplicative damage (75)"
       ],
       "log": [
         "--- Turn 11: YOU ---",
         "YOU drew 1 card(s).",
         "WILLOW drew 1 card(s).",
         "YOU cast Ignite → opponent — on stack.",
+        "WILLOW sacrificed a Landscape for 1 WP.",
         "WILLOW sacrificed a Landscape for 1 WP.",
         "WILLOW sacrificed a Landscape for 1 WP.",
         "Ignite resolved.",
@@ -682,7 +681,7 @@
     "result": "victory",
     "title": "VICTORY!",
     "text": "You defeated the bot!",
-    "at": 235200,
+    "at": 234000,
     "you": {
       "wp": 6,
       "hand": 6,
@@ -690,10 +689,11 @@
       "landscapes": 5,
       "landscapesExhausted": 0,
       "beings": [
+        "Pondus (exhausted)",
         "Shroon (exhausted)",
         "Shroon (exhausted)"
       ],
-      "yard": 9,
+      "yard": 8,
       "ancient": null,
       "handCards": [
         "Cephalodon",
@@ -709,10 +709,10 @@
       "wp": 0,
       "hand": 3,
       "deck": 45,
-      "landscapes": 2,
-      "landscapesExhausted": 2,
+      "landscapes": 4,
+      "landscapesExhausted": 1,
       "beings": [],
-      "yard": 15,
+      "yard": 4,
       "ancient": null
     }
   },

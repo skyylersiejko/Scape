@@ -27,6 +27,12 @@ export const canBlock = (blocker: CardInstance, attacker: CardInstance): boolean
 /** Whether a player has had a landscape and has none in play now: whoever hasn't by the end of a turn, anybody's, loses the game. */
 export const landless = (ps: PlayerGameState): boolean => ps.hadLandscape && !inPlay(ps).some(isLandscape);
 
+/** Whether this turn's end, as things are, loses `uid` the game for want of a landscape. In their own turn an empty deck, or the other player's want of one, wins it first (engine.ts, endStep). */
+export function losesLandless(state: GameState, uid: string): boolean {
+  const [me, foe] = state.player1 === uid ? [state.p1State, state.p2State] : [state.p2State, state.p1State];
+  return landless(me) && !(state.currentTurn === uid && (me.deck.length === 0 || landless(foe)));
+}
+
 /** The beings that can block. Which attacker each may block, `canBlock` says. */
 export const standingBeings = (ps: PlayerGameState): CardInstance[] => ps.battlefield.filter(c => isBeing(c) && !c.exhausted);
 

@@ -13,8 +13,8 @@ import type { ActionOf, ActionType, CardId, GameAction, Target, Uid } from '../.
 import { CARD_DEFS } from '../../game/constants';
 import { getOpponentState, getPlayerState } from '../../game/engine';
 import { attempt, legalOf, whyIllegal, yardCasts, type LegalCtx, type YardUse } from '../../game/legal';
-import { owedChoice } from '../../game/pending';
-import { damageOf, inPlay, isBeing, isLandscape, landless, powerOf, priceOf, studyDamage, studyWorth } from '../../game/rules';
+import { finalBlowStriker, owedChoice } from '../../game/pending';
+import { damageOf, inPlay, isBeing, isLandscape, losesLandless, powerOf, priceOf, studyDamage, studyWorth } from '../../game/rules';
 import { el, type Child } from '../../ui/dom';
 import { iconEl, type IconName } from '../../ui/icons';
 import { refusalText } from '../../ui/refusals';
@@ -407,13 +407,11 @@ export class BoardDialogs {
     const given = (): number => cards.filter(c => tickedIn(price).includes(c.id)).reduce((sum, c) => sum + worth(c), 0);
     const progress = (): string => {
       const ids = tickedIn(price);
-      const after = given() === need ? attempt(this.host.state(), this.host.uid, action(ids), this.host.rules()) : null;
       const damage = use === 'study' ? studyDamage(this.host.state(), card) : 0;
       return [
         use === 'nourish' ? '' : `Given up: ${given()} of ${need}${use === 'cultivate' ? ' power' : ''}.`,
         use !== 'study' ? '' : damage === 0 ? 'You take no damage this turn.' : `You take ${damage} damage${damage >= this.mine().willPower ? ', all the WP you have' : ''}.`,
         cards.some(c => ids.includes(c.id) && doing(c) === 'blocking') ? 'A being that blocks deals no damage once it is given up. Its attacker stays blocked.' : '',
-        after && !after.winner && landless(getPlayerState(after, this.host.uid)) ? 'That leaves you without a landscape: you lose the game when this turn ends, unless you get another.' : '',
       ].filter(Boolean).join(' ');
     };
     const being = CARD_DEFS[card.defId].type === 'being';
@@ -617,7 +615,7 @@ export class BoardDialogs {
       hint.classList.toggle('is-wrong', wrong);
       hint.textContent = text;
     };
-    const tell = (): void => say(progress?.() ?? '');
+    const tell = (): void => say([progress?.(), this.lastLandscape(read())].filter(Boolean).join(' '));
     const close = (made = false): void => {
       overlay.remove();
       closed?.(made);
@@ -638,6 +636,15 @@ export class BoardDialogs {
     });
     overlay.addEventListener('change', tell);
     tell();
+  }
+
+  /** What to know before `move`, when it takes the player's last landscape out of play. */
+  private lastLandscape(move: GameAction | string): string {
+    const { uid } = this.host;
+    const before = this.host.state();
+    const after = typeof move === 'string' || losesLandless(before, uid) ? null : attempt(before, uid, move, this.host.rules());
+    return after && !after.winner && finalBlowStriker(after) === null && losesLandless(after, uid)
+      ? 'That leaves you without a landscape: you lose the game when this turn ends, unless you get another.' : '';
   }
 
   private paid({ price, which, fits, need, worth, unit, besides, action, ...form }: Paid): void {

@@ -5,7 +5,7 @@ import type { ActionType, GameAction } from '../game/actions/types';
 import { finalBlowPlan } from '../game/finalBlow';
 import { attempt, canDo, legalActionsForCard, legalOf, whyIllegal, yardCasts, type LegalCtx } from '../game/legal';
 import { finalBlowStriker, isStarted } from '../game/pending';
-import { inPlay, isBeing, isLandscape, landless, priceOf } from '../game/rules';
+import { isBeing, isLandscape, losesLandless, priceOf } from '../game/rules';
 import { LocalBotController } from '../match/LocalBotController';
 import type { ActResult, MatchController, MatchUpdate } from '../match/MatchController';
 import { GameClock } from '../match/local/clock';
@@ -849,7 +849,7 @@ export class GameScreen {
 
   private askLastBreath(): void {
     const next = this.whatIf({ t: 'lastBreath' });
-    const without = next !== null && landless(getPlayerState(next, this.seat.uid));
+    const without = next !== null && losesLandless(next, this.seat.uid);
     this.ask({
       title: 'Last Breath',
       sign: 'skull',
@@ -964,7 +964,7 @@ export class GameScreen {
       case 'sacrifice-landscape': this.sacrificeLandscapeFlow(sheet.cardId); break;
       case 'ritual-add': this.tryMove({ t: 'ritualAdd', cardId: sheet.cardId }); break;
       case 'ritual-remove': this.returnFromRitual(sheet.cardId); break;
-      case 'ritual-draw': this.tryMove({ t: 'ritualDraw' }); break;
+      case 'ritual-draw': this.giveUpFlow({ t: 'ritualDraw' }); break;
       case 'attack':
       case 'no-attack': this.clickMyBeing(sheet.cardId); break;
       case 'no-block': this.tryMove({ t: 'withdrawBlockers', cardIds: [sheet.cardId] }); break;
@@ -1006,13 +1006,18 @@ export class GameScreen {
     });
   }
 
-  /** Sacrifice a landscape for 1 WP (an item of the card's box). The last one in play only after a question, but not in a final blow, which ends the game. */
+  /** Sacrifice a landscape for 1 WP (an item of the card's box). */
   private sacrificeLandscapeFlow(cardId: string): void {
     const card = getPlayerState(this.gameState, this.seat.uid).battlefield.find(c => c.id === cardId);
     if (!card || !isLandscape(card)) return;
-    const action: GameAction = { t: 'sacrificeLandscape', cardId };
+    this.giveUpFlow({ t: 'sacrificeLandscape', cardId });
+  }
+
+  /** A move that can take landscapes out of play. When it takes the last one, and the turn's end would then lose the game, only after a question; but not in a final blow, which ends the game. */
+  private giveUpFlow(action: GameAction): void {
+    const { uid } = this.seat;
     const next = this.whatIf(action);
-    if (!next || finalBlowStriker(next) !== null || inPlay(getPlayerState(next, this.seat.uid)).some(isLandscape)) {
+    if (!next || next.winner || finalBlowStriker(next) !== null || losesLandless(this.ctl.state, uid) || !losesLandless(next, uid)) {
       this.tryMove(action);
       return;
     }
@@ -1228,9 +1233,9 @@ export class GameScreen {
     'btn-damage-additive': () => this.act({ t: 'chooseDamageMode', mode: 'additive' }),
     'btn-damage-multiplicative': () => this.act({ t: 'chooseDamageMode', mode: 'multiplicative' }),
     'btn-cancel-ritual-target': () => this.actOrDraw({ t: 'cancelRitualTarget' }),
-    'btn-ritual-draw': () => this.tryMove({ t: 'ritualDraw' }),
-    'btn-zone-form': () => this.tryMove({ t: 'ritualForm' }),
-    'btn-zone-draw': () => this.tryMove({ t: 'ritualDraw' }),
+    'btn-ritual-draw': () => this.giveUpFlow({ t: 'ritualDraw' }),
+    'btn-zone-form': () => this.giveUpFlow({ t: 'ritualForm' }),
+    'btn-zone-draw': () => this.giveUpFlow({ t: 'ritualDraw' }),
     'btn-zone-undo': () => this.undoRitual(),
     'btn-last-breath': () => this.askLastBreath(),
     'btn-discard-three': () => this.dialogs.discardThree(),

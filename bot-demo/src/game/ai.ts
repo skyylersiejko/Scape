@@ -213,15 +213,23 @@ const turnLoses = (state: GameState, uid: string): boolean =>
   landless(getPlayerState(state, uid)) && made(state, uid, [{ t: 'endTurn' }])?.winner === opponentOf(state, uid);
 
 /**
- * How she looks for a landscape before such a turn ends, once no plan of hers brings one (a Grow does): a being given up
- * for one of the yard, which she then plays, or three cards for a new one, again and again. None: there is no way.
+ * How she looks for a landscape in such a turn, before her beings attack: a plan of hers that brings one or wins (a Grow
+ * does), a being given up for one of the yard, which she then plays, three cards for a new one, or two of a kind in play,
+ * again and again. None: there is no way.
  */
 function seekLandscape(state: GameState, uid: string): readonly GameAction[] {
-  if (landscapesOf(state, uid).left <= 0) return [];
+  const all = plans(state, uid);
+  const saves = best(state, uid, all.filter(({ after }) => {
+    const then = settled(after, uid);
+    return then.winner === uid || (!then.winner && !landless(getPlayerState(then, uid)));
+  }));
+  if (saves.length > 0 || landscapesOf(state, uid).left <= 0) return saves;
   const beings = new Map(getPlayerState(state, uid).battlefield.map(c => [c.id, beingWorth(c)]));
   const [cheapest] = legal(state, uid, ['nourish']).flatMap(({ moves: [move] }) => (move.t === 'nourish' ? [move] : []))
     .sort((a, b) => (beings.get(a.beingId) ?? 0) - (beings.get(b.beingId) ?? 0));
-  return cheapest ? [cheapest] : legal(state, uid, ['discardThree'])[0]?.moves ?? [];
+  if (cheapest) return [cheapest];
+  const [three] = legal(state, uid, ['discardThree']);
+  return three ? three.moves : best(state, uid, all.filter(({ moves }) => moves.some(m => m.t === 'ritualDraw')));
 }
 
 /**
@@ -256,12 +264,12 @@ function baseline(state: GameState, uid: string): readonly GameAction[] {
     const landscape = landscapesOf(state, uid).left > 0 ? me.hand.find(isLandscape) : undefined;
     if (landscape) return [{ t: 'playCard', cardId: landscape.id }];
   }
-  const plan = best(state, uid, plans(state, uid), ENOUGH);
-  if (plan.length > 0) return plan;
-  if (kind === 'main' && state.phase === 'play2' && turnLoses(state, uid)) {
+  if (kind === 'main' && turnLoses(state, uid)) {
     const search = seekLandscape(state, uid);
     if (search.length > 0) return search;
   }
+  const plan = best(state, uid, plans(state, uid), ENOUGH);
+  if (plan.length > 0) return plan;
   return kind === 'main' ? [ADVANCE] : kind === 'blocks' ? [...blocks(state, uid), { t: 'finishBlocks' }] : [PASS];
 }
 
@@ -296,7 +304,7 @@ export function willowsChoice(state: GameState, uid: string, lineage: Lineage): 
   const me = getPlayerState(state, uid);
   if (kind === null || me.needsNewAncient || state.pendingRitualTarget?.uid === uid) return { moves: own };
   if (kind === 'm' && landscapesOf(state, uid).left > 0 && me.hand.some(isLandscape)) return { moves: own };
-  if (kind === 'm' && state.phase === 'play2' && turnLoses(state, uid)) return { moves: own };
+  if (kind === 'm' && turnLoses(state, uid)) return { moves: own };
   const k = situationOf(state, uid, kind);
   const found = k === null ? null : lessonFor(lineage, k);
   if (k === null || found === null || gistOf(state, uid, kind, own) === found.lesson.m) return { moves: own };

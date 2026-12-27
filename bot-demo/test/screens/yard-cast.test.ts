@@ -176,6 +176,31 @@ describe('a card pressed there', () => {
     }
   });
 
+  it('says nothing of losing when the other player has none either: the turn\'s end wins then', async () => {
+    const t = open({ me: { wp: 20, yard: ['ignite'], field: ['landscape'] }, opp: { had: true } });
+    await click(t, '#btn-my-yard');
+    await press(t, 'ignite');
+    expect([ticked(t).length, hint(t)]).toEqual([1, 'Given up: 1 of 1. You take 2 damage.']);
+  });
+
+  it.each([[6, 'You take 6 damage, all the WP you have.'], [7, 'You take 6 damage.']])('at %i WP a Spike says: %s', async (wp, words) => {
+    const t = open({ me: { wp, yard: ['spike'], field: ['pondus'] } });
+    await click(t, '#btn-my-yard');
+    await press(t, 'spike');
+    await click(t, '#yard-aim-overlay [data-target="opponent"]');
+    expect(hint(t)).toBe(`Given up: 3 of 3. ${words}`);
+  });
+
+  it('during a final blow a card says that only the hand can answer', async () => {
+    const t = open({
+      turn: 'opp', me: { wp: 5, yard: ['spike'], field: ['landscape', 'landscape', 'landscape'] }, opp: { wp: 0 },
+      stack: [['opp', 'spike']], over: { finalBlow: { uid: P2 } } as Partial<GameState>,
+    });
+    await click(t, '#btn-my-yard');
+    await press(t, 'spike');
+    expect(q(t, '#yard-why')!.textContent).toBe('During a final blow only an Ignite or a Spike from the hand can be cast.');
+  });
+
   it('a drawing of the board keeps target and ticks; when the card can\'t be used any more its dialog goes', async () => {
     const t = open({ me: { wp: 20, yard: ['spike'], field: ['merfolk', 'insect', 'landscape', 'landscape'] } });
     await click(t, '#btn-my-yard');
