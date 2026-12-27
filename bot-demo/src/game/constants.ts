@@ -117,7 +117,7 @@ for (let wp = 1; wp <= 12; wp++) {
   };
 }
 
-// 3/1 flyer token (created by flyer/cancel/ignite stack ritual)
+// 3/1 flyer token (created by flyer/cancel/ignite stack ritual). Its picture is its own: the Wasp's prints 2|3.
 CARD_DEFS['flyer_token'] = {
   id: 'flyer_token',
   name: 'Storm Flyer',
@@ -128,7 +128,7 @@ CARD_DEFS['flyer_token'] = {
   dots: 3,
   isFlyer: true,
   description: 'Created by the Storm Flyer ritual. Has flying.',
-  imageUrl: `${CARD_IMAGE_BASE}being_flyer.png`,
+  imageUrl: `${CARD_IMAGE_BASE}storm_flyer.png`,
 };
 
 export function buildStandardDeck(): string[] {
